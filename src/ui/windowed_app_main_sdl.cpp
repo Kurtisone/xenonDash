@@ -334,18 +334,24 @@ void InstallCrashReporter(const char* folder) {
 
 }  // namespace
 
-// The app folder (game/, config, logs, user data): a skate1/ folder at the
+// The folder name below: games built for Android set it with
+// REX_ANDROID_APP_FOLDER.
+#ifndef REX_ANDROID_APP_FOLDER
+#define REX_ANDROID_APP_FOLDER "skate1"
+#endif
+
+// The app folder (game/, config, logs, user data): such a folder at the
 // root of the internal storage or of a microSD card, readable with the "All
 // files access" permission and reachable by any file manager or transfer, if
 // it holds game/default.xex; else the app's own external files folder
 // (Android/data/<package>/files), which needs no permission.
 std::string FindAppRoot() {
-  std::vector<std::string> candidates = {"/storage/emulated/0/skate1"};
+  std::vector<std::string> candidates = {"/storage/emulated/0/" REX_ANDROID_APP_FOLDER};
   if (DIR* storage = opendir("/storage")) {
     while (dirent* entry = readdir(storage)) {
       std::string name = entry->d_name;
       if (name != "." && name != ".." && name != "emulated" && name != "self") {
-        candidates.push_back("/storage/" + name + "/skate1");
+        candidates.push_back("/storage/" + name + "/" REX_ANDROID_APP_FOLDER);
       }
     }
     closedir(storage);
