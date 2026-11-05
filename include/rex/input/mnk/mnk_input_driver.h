@@ -10,6 +10,8 @@
  */
 #pragma once
 
+#include <chrono>
+
 #include <rex/input/input_driver.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
@@ -75,6 +77,8 @@ class MnkInputDriver final : public InputDriver,
 
   std::mutex state_mutex_;
   bool key_down_[256] = {};
+  // Appuis survenus depuis la dernière interrogation (frappes brèves).
+  bool key_latched_[256] = {};
 
   // Mouse delta tracking. Fractional because relative motion arrives in
   // fractions of a pixel, and truncating each event drops slow movement.
@@ -101,6 +105,13 @@ class MnkInputDriver final : public InputDriver,
 
   // Keystroke queue
   std::queue<X_INPUT_KEYSTROKE> keystroke_queue_;
+
+  // Synthèse des keystrokes à partir des transitions de l'état manette émulé
+  // (les UI XUI, comme le Dashboard, ne lisent que XamInputGetKeystrokeEx).
+  uint32_t keystroke_last_buttons_ = 0;
+  int keystroke_repeat_idx_ = -1;
+  bool keystroke_repeating_ = false;
+  std::chrono::steady_clock::time_point keystroke_repeat_time_{};
 
   // Packet number incremented on state change
   uint32_t packet_number_ = 0;
