@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/filesystem.h>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -759,8 +760,18 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
     }
 
     rex::platform::DynamicLibrary library_local;
-    if (!library_local.Load(std::filesystem::path(recomp->shared_lib_name),
-                            rex::platform::SymbolResolution::kImmediate)) {
+    // Nom de cible CMake (« dash_xam ») : sous Linux le fichier est libdash_xam.so, à côté de l'exécutable
+    // (dlopen ne complète ni le préfixe « lib » ni le suffixe).
+    std::filesystem::path lib_path(recomp->shared_lib_name);
+#if !defined(_WIN32)
+    if (!lib_path.has_extension() && !lib_path.has_parent_path()) {
+      std::filesystem::path soname = "lib" + recomp->shared_lib_name + ".so";
+      auto beside_exe = rex::filesystem::GetExecutableFolder() / soname;
+      std::error_code ec;
+      lib_path = std::filesystem::exists(beside_exe, ec) ? beside_exe : soname;
+    }
+#endif
+    if (!library_local.Load(lib_path, rex::platform::SymbolResolution::kImmediate)) {
       REXSYS_ERROR("Failed to load shared library for module '{}'", recomp->pe_name);
     } else {
       auto register_func = reinterpret_cast<runtime::FunctionDispatcher::RegisterFn>(
