@@ -558,6 +558,49 @@ void XeCryptHmacSha_entry(mapped_void key, u32 key_size_in, mapped_void inp_1, u
   std::memcpy(out, digest, std::min((uint32_t)out_size, 0x14u));
 }
 
+// XECRYPT_HMACSHA_STATE : deux états SHA-1 consécutifs (interne, externe), 0xB0 octets.
+// Init(state, clé, taille) / Update(state, données, taille) / Final(state, sortie, taille).
+void XeCryptHmacShaInit_entry(ppc_ptr_t<XECRYPT_SHA_STATE> state, mapped_void key, u32 key_size) {
+  uint8_t tmp_key[0x40] = {};
+  uint8_t kpad_i[0x40], kpad_o[0x40];
+  if (key_size > 0x40) {
+    sha1::SHA1 sha_key;
+    sha_key.processBytes(key, key_size);
+    sha_key.finalize(tmp_key);
+  } else if (key_size) {
+    std::memcpy(tmp_key, key, key_size);
+  }
+  for (uint32_t i = 0; i < 0x40; i++) {
+    kpad_i[i] = tmp_key[i] ^ 0x36;
+    kpad_o[i] = tmp_key[i] ^ 0x5C;
+  }
+  XECRYPT_SHA_STATE* inner = state;
+  XECRYPT_SHA_STATE* outer = inner + 1;
+  XeCryptShaInit_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(inner));
+  XeCryptShaUpdate_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(inner),
+                         mapped_void::from_host(kpad_i), 0x40);
+  XeCryptShaInit_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(outer));
+  XeCryptShaUpdate_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(outer),
+                         mapped_void::from_host(kpad_o), 0x40);
+}
+
+void XeCryptHmacShaUpdate_entry(ppc_ptr_t<XECRYPT_SHA_STATE> state, mapped_void input,
+                                u32 input_size) {
+  XeCryptShaUpdate_entry(state, input, input_size);
+}
+
+void XeCryptHmacShaFinal_entry(ppc_ptr_t<XECRYPT_SHA_STATE> state, ppc_ptr_t<uint8_t> out,
+                               u32 out_size) {
+  XECRYPT_SHA_STATE* inner = state;
+  XECRYPT_SHA_STATE* outer = inner + 1;
+  uint8_t digest[0x14];
+  XeCryptShaFinal_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(inner),
+                        ppc_ptr_t<uint8_t>::from_host(digest), 0x14);
+  XeCryptShaUpdate_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(outer),
+                         mapped_void::from_host(digest), 0x14);
+  XeCryptShaFinal_entry(ppc_ptr_t<XECRYPT_SHA_STATE>::from_host(outer), out, out_size);
+}
+
 // Keys
 // TODO: Array of keys we need
 
@@ -678,9 +721,6 @@ REX_EXPORT_STUB(__imp__XeCryptHmacMd5Init);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Update);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Final);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5);
-REX_EXPORT_STUB(__imp__XeCryptHmacShaInit);
-REX_EXPORT_STUB(__imp__XeCryptHmacShaUpdate);
-REX_EXPORT_STUB(__imp__XeCryptHmacShaFinal);
 REX_EXPORT_STUB(__imp__XeCryptHmacShaVerify);
 REX_EXPORT_STUB(__imp__XeCryptMd5Init);
 REX_EXPORT_STUB(__imp__XeCryptMd5Update);
@@ -801,6 +841,9 @@ REX_EXPORT(__imp__XeCryptAesKey, rex::kernel::xboxkrnl::XeCryptAesKey_entry)
 REX_EXPORT(__imp__XeCryptAesEcb, rex::kernel::xboxkrnl::XeCryptAesEcb_entry)
 REX_EXPORT(__imp__XeCryptAesCbc, rex::kernel::xboxkrnl::XeCryptAesCbc_entry)
 REX_EXPORT(__imp__XeCryptHmacSha, rex::kernel::xboxkrnl::XeCryptHmacSha_entry)
+REX_EXPORT(__imp__XeCryptHmacShaInit, rex::kernel::xboxkrnl::XeCryptHmacShaInit_entry)
+REX_EXPORT(__imp__XeCryptHmacShaUpdate, rex::kernel::xboxkrnl::XeCryptHmacShaUpdate_entry)
+REX_EXPORT(__imp__XeCryptHmacShaFinal, rex::kernel::xboxkrnl::XeCryptHmacShaFinal_entry)
 REX_EXPORT(__imp__XeKeysHmacSha, rex::kernel::xboxkrnl::XeKeysHmacSha_entry)
 REX_EXPORT(__imp__XeKeysAesCbcUsingKey, rex::kernel::xboxkrnl::XeKeysAesCbcUsingKey_entry)
 REX_EXPORT(__imp__XeKeysObscureKey, rex::kernel::xboxkrnl::XeKeysObscureKey_entry)

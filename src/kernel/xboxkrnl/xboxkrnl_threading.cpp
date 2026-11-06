@@ -1176,24 +1176,49 @@ void KeInitializeDpc_entry(ppc_ptr_t<XDPC> dpc, mapped_void routine, mapped_void
 }
 
 u32 KeInsertQueueDpc_entry(ppc_ptr_t<XDPC> dpc, u32 arg1, u32 arg2) {
-  assert_always("DPC does not dispatch yet; going to hang!");
+  const uint32_t dpc_ptr = dpc.guest_address();
+  const uint32_t list_entry_ptr = dpc_ptr + 4;
+  auto* ks = REX_KERNEL_STATE();
 
-  uint32_t list_entry_ptr = dpc.guest_address() + 4;
+  {
+    auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+    auto dpc_list = ks->dpc_list();
 
-  // Lock dispatcher.
-  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
-  auto dpc_list = REX_KERNEL_STATE()->dpc_list();
+    // If already in a queue, abort.
+    if (dpc_list->IsQueued(list_entry_ptr)) {
+      return 0;
+    }
 
-  // If already in a queue, abort.
-  if (dpc_list->IsQueued(list_entry_ptr)) {
-    return 0;
+    // Prep DPC.
+    dpc->arg1 = (uint32_t)arg1;
+    dpc->arg2 = (uint32_t)arg2;
+
+    dpc_list->Insert(list_entry_ptr);
   }
 
-  // Prep DPC.
-  dpc->arg1 = (uint32_t)arg1;
-  dpc->arg2 = (uint32_t)arg2;
-
-  dpc_list->Insert(list_entry_ptr);
+  // Dispatch the DPC asynchronously on the kernel dispatch thread (at DISPATCH_LEVEL).
+  ks->QueueDeferred([ks, dpc_ptr, list_entry_ptr]() {
+    uint32_t routine, context, a1, a2;
+    {
+      auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+      auto dpc_list = ks->dpc_list();
+      if (!dpc_list->IsQueued(list_entry_ptr)) {
+        return;  // KeRemoveQueueDpc ran first
+      }
+      dpc_list->Remove(list_entry_ptr);
+      auto* d = ks->memory()->TranslateVirtual<XDPC*>(dpc_ptr);
+      routine = d->routine;
+      context = d->context;
+      a1 = d->arg1;
+      a2 = d->arg2;
+    }
+    auto* thread = rex::system::XThread::GetCurrentThread();
+    uint64_t args[] = {dpc_ptr, context, a1, a2};
+    auto scope = ks->BeginDPCImpersonation();
+    ks->function_dispatcher()->ExecuteInterrupt(thread->thread_state(), routine, args,
+                                                rex::countof(args));
+    ks->EndDPCImpersonation(scope);
+  });
 
   return 1;
 }

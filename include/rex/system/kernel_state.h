@@ -224,6 +224,9 @@ class KernelState {
     return kernel_guest_globals_ + offsetof(KernelGuestGlobals, idle_process);
   }
 
+  // Exécute fn sur le fil « Kernel Dispatch » (utilisé pour les DPC mis en file).
+  void QueueDeferred(std::function<void()> fn);
+
   DPCImpersonationScope BeginDPCImpersonation();
   void EndDPCImpersonation(const DPCImpersonationScope& scope);
 
