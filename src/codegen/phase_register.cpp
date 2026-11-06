@@ -459,6 +459,10 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
     size_t unresolvedCount = 0;
 
     for (const auto& sym : binary.importSymbols()) {
+      // Import sans thunk (adresse 0 : fonction importée seulement par pointeur, ex. dash 2.0.7258) : rien à
+      // enregistrer, et une entrée à l'adresse 0 ferait échouer l'enregistrement des fonctions au démarrage.
+      if (sym.address == 0)
+        continue;
       auto at_pos = sym.name.find('@');
       if (at_pos == std::string::npos) {
         REXCODEGEN_ERROR("Invalid import format (missing @): {}", sym.name);
