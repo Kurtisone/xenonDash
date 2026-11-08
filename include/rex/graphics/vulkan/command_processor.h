@@ -37,11 +37,16 @@
 #include <rex/graphics/vulkan/texture_cache.h>
 #include <rex/graphics/xenos.h>
 #include <rex/hash.h>
+#include <rex/perf/counter.h>
 #include <rex/system/kernel_state.h>
 #include <rex/ui/vulkan/linked_type_descriptor_set_allocator.h>
 #include <rex/ui/vulkan/presenter.h>
 #include <rex/ui/vulkan/provider.h>
 #include <rex/ui/vulkan/upload_buffer_pool.h>
+
+namespace rex::graphics::nrhi {
+class Device;
+}
 
 namespace rex::graphics::vulkan {
 
@@ -204,6 +209,21 @@ class VulkanCommandProcessor : public CommandProcessor {
   // scope. Submission must be open.
   void EndRenderPass();
 
+  // Recording into the stream spliced in before the current render pass, so
+  // shared memory uploads that no draw of the pass has read yet don't end it.
+  // Only valid while InRenderPass(); the shared memory buffer barriers around
+  // the spliced copies are added when the render pass ends.
+  bool InRenderPass() const { return in_render_pass_; }
+  uint64_t render_pass_serial() const { return render_pass_serial_; }
+  DeferredCommandBuffer& BeginRecordingBeforeRenderPass(VkBuffer shared_memory_buffer,
+                                                       VkPipelineStageFlags access_stages) {
+    pre_render_pass_shared_memory_buffer_ = shared_memory_buffer;
+    pre_render_pass_shared_memory_stages_ = access_stages;
+    deferred_command_buffer_.BeginPreRenderPass();
+    return deferred_command_buffer_;
+  }
+  void EndRecordingBeforeRenderPass() { deferred_command_buffer_.EndPreRenderPass(); }
+
   VkDescriptorSetLayout GetSingleTransientDescriptorLayout(
       SingleTransientDescriptorLayout transient_descriptor_layout) const {
     return descriptor_set_layouts_single_transient_[size_t(transient_descriptor_layout)];
@@ -238,6 +258,9 @@ class VulkanCommandProcessor : public CommandProcessor {
                                     bool keep_dynamic_blend_constants = false,
                                     bool keep_dynamic_stencil_mask_ref = false);
   void BindExternalComputePipeline(VkPipeline pipeline);
+  uint32_t BeginGpuTimestampedRegion(rex::perf::DrawBucket bucket) {
+    return BeginGpuTimestampedDraw(bucket);
+  }
   void SetViewport(const VkViewport& viewport);
   void SetScissor(const VkRect2D& scissor);
 
@@ -268,6 +291,8 @@ class VulkanCommandProcessor : public CommandProcessor {
   bool IssueCopy() override;
 
  private:
+  friend class VulkanTextureCache;
+
   struct CommandBuffer {
     VkCommandPool pool;
     VkCommandBuffer buffer;
@@ -423,9 +448,12 @@ class VulkanCommandProcessor : public CommandProcessor {
   // Keep primary-buffer-end submit behavior aligned with D3D12: only submit
   // when immediate submission is safe.
   bool CanEndSubmissionImmediately() const;
+  void DebugRecordResolve(uint32_t address, uint32_t length, bool scaled);
 
   void ClearTransientDescriptorPools();
   bool IssueCopy_ReadbackResolvePath();
+  bool DownscaleScaledResolveToSharedMemory(uint32_t start_unscaled, uint32_t length_unscaled,
+                                            uint32_t pixel_size_log2);
   bool IssueDraw_MemexportReadbackFullPath(uint32_t total_size);
   bool IssueDraw_MemexportReadbackFastPath(uint32_t total_size);
 
@@ -440,6 +468,14 @@ class VulkanCommandProcessor : public CommandProcessor {
   void DisableHostOcclusionQueries();
   uint64_t NormalizeOcclusionSamples(uint64_t samples) const;
   void WriteGuestOcclusionResult(uint32_t sample_count_address, uint64_t samples);
+  bool InitializeGpuTimestampResources();
+  void ShutdownGpuTimestampResources();
+  void BeginGpuTimestampFrame();
+  void EndGpuTimestampFrame();
+  void ResolveGpuTimestampFrame(VkCommandBuffer command_buffer);
+  void ProcessGpuTimestampResults();
+  uint32_t BeginGpuTimestampedDraw(rex::perf::DrawBucket bucket);
+  void EndGpuTimestampedDraw(uint32_t start_query);
   void InvalidateAllVertexBufferResidency();
   void InvalidateVertexBufferResidency(uint32_t vfetch_index);
   void InvalidateVertexBufferResidencyRange(uint32_t first_vfetch, uint32_t last_vfetch);
@@ -491,6 +527,7 @@ class VulkanCommandProcessor : public CommandProcessor {
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
       bool shader_32bit_index_dma, uint32_t compute_memexport_vertex_count,
       const draw_util::ViewportInfo& viewport_info, uint32_t used_texture_mask,
+      uint64_t vertex_shader_hash, uint64_t pixel_shader_hash,
       reg::RB_DEPTHCONTROL normalized_depth_control, uint32_t normalized_color_mask);
   bool UpdateBindings(const VulkanShader* vertex_shader, const VulkanShader* pixel_shader);
   // Allocates a descriptor set and fills one or two VkWriteDescriptorSet
@@ -535,6 +572,24 @@ class VulkanCommandProcessor : public CommandProcessor {
   // Tracks whether any draw in the current frame used an async placeholder
   // graphics pipeline and may have produced incomplete output.
   bool frame_used_async_placeholder_pipeline_ = false;
+  uint32_t async_placeholder_consecutive_frame_skips_ = 0;
+  bool async_placeholder_skip_fallback_logged_ = false;
+  uint32_t debug_frame_draws_ = 0;
+  uint32_t debug_frame_copy_resolves_ = 0;
+  uint32_t debug_frame_raster_draws_ = 0;
+  uint32_t debug_frame_color_draws_ = 0;
+  uint32_t debug_frame_depth_stencil_draws_ = 0;
+  uint32_t debug_frame_texture_draws_ = 0;
+  uint32_t debug_frame_placeholder_draws_ = 0;
+  uint32_t debug_frame_no_effect_draws_ = 0;
+  uint32_t debug_frame_memexport_draws_ = 0;
+  uint32_t debug_frame_resolve_ranges_ = 0;
+  uint32_t debug_frame_scaled_resolve_ranges_ = 0;
+  uint64_t debug_frame_resolve_bytes_ = 0;
+  static constexpr uint32_t kDebugFrameResolveRangeSamples = 6;
+  std::array<uint32_t, kDebugFrameResolveRangeSamples> debug_frame_resolve_addresses_ = {};
+  std::array<uint32_t, kDebugFrameResolveRangeSamples> debug_frame_resolve_lengths_ = {};
+  std::array<bool, kDebugFrameResolveRangeSamples> debug_frame_resolve_scaled_ = {};
   // Guest frame index, since some transient resources can be reused across
   // submissions. Values updated in the beginning of a frame.
   uint64_t frame_current_ = 1;
@@ -569,9 +624,19 @@ class VulkanCommandProcessor : public CommandProcessor {
 
   std::unique_ptr<ui::vulkan::VulkanUploadBufferPool> uniform_buffer_pool_;
 
+  // Native-render RHI device (rex/graphics/native_rhi.h), created lazily on
+  // the first swap with a native guest-output renderer registered.
+  nrhi::Device* native_rhi_device_ = nullptr;
+
   // Descriptor set layouts used by different shaders.
   VkDescriptorSetLayout descriptor_set_layout_empty_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout descriptor_set_layout_constants_ = VK_NULL_HANDLE;
+  // Whether the guest constant buffer descriptors are pushed via
+  // VK_KHR_push_descriptor instead of being written to transient descriptor
+  // sets (vulkan_push_constants_descriptors and driver support, applied at
+  // setup; descriptor_set_layout_constants_ is created with the push
+  // descriptor flag and must not be used with vkAllocateDescriptorSets then).
+  bool constants_push_descriptors_used_ = false;
   std::array<VkDescriptorSetLayout, size_t(SingleTransientDescriptorLayout::kCount)>
       descriptor_set_layouts_single_transient_{};
   VkDescriptorSetLayout descriptor_set_layout_shared_memory_and_edram_ = VK_NULL_HANDLE;
@@ -604,6 +669,21 @@ class VulkanCommandProcessor : public CommandProcessor {
   std::unordered_map<TextureDescriptorSetLayoutKey, std::vector<VkDescriptorSet>,
                      TextureDescriptorSetLayoutKey::Hasher>
       texture_transient_descriptor_sets_free_;
+  // Frame-local reuse of transient texture/sampler descriptor sets: XXH3 of
+  // the binding contents (stage, counts, image views, samplers) -> a set
+  // already written with those contents this frame. Transient sets are
+  // recycled only after their frame completes on the GPU, so within a frame
+  // their contents are immutable and the same set can simply be rebound
+  // instead of allocating and writing a new one for every draw. Cleared at
+  // frame open.
+  std::unordered_map<uint64_t, VkDescriptorSet, rex::IdentityHasher<uint64_t>>
+      texture_transient_descriptor_set_reuse_cache_;
+  // Content hashes of the texture descriptor sets currently recorded in
+  // current_graphics_descriptor_sets_, indexed [0] = vertex, [1] = pixel. The
+  // valid flag is false when the recorded set's contents are unknown (frame
+  // open, write failure, or reuse disabled).
+  bool current_texture_descriptor_set_hash_valid_[2] = {};
+  uint64_t current_texture_descriptor_set_hashes_[2] = {};
 
   std::unique_ptr<VulkanSharedMemory> shared_memory_;
 
@@ -741,6 +821,50 @@ class VulkanCommandProcessor : public CommandProcessor {
     uint32_t host_index = UINT32_MAX;
     bool valid = false;
   } active_occlusion_query_;
+  // MoltenVK maps timestamp queries to Metal counter sample buffers with a
+  // small per-pool limit, so keep the per-frame query budget modest there.
+#if REX_PLATFORM_MAC
+  static constexpr uint32_t kMaxGpuTimestampQueriesPerFrame = 1024;
+#else
+  static constexpr uint32_t kMaxGpuTimestampQueriesPerFrame = 4096;
+#endif
+  VkQueryPool gpu_timestamp_query_pool_ = VK_NULL_HANDLE;
+  VkBuffer gpu_timestamp_readback_buffer_ = VK_NULL_HANDLE;
+  VkDeviceMemory gpu_timestamp_readback_memory_ = VK_NULL_HANDLE;
+  uint32_t gpu_timestamp_readback_memory_type_ = UINT32_MAX;
+  VkDeviceSize gpu_timestamp_readback_memory_size_ = 0;
+  uint64_t* gpu_timestamp_readback_mapping_ = nullptr;
+  bool gpu_timestamp_resources_available_ = false;
+  bool gpu_timestamp_draws_enabled_ = false;
+  struct GpuTimestampFrame {
+    uint64_t frame = 0;
+    uint64_t submission = 0;
+    // Submission index when the frame began - for counting the queue
+    // submissions the frame spans in the profile log.
+    uint64_t first_submission = 0;
+    uint32_t query_base = 0;
+    uint32_t query_count = 0;
+    uint32_t frame_start_query = UINT32_MAX;
+    uint32_t frame_end_query = UINT32_MAX;
+    bool pending = false;
+    bool active_bucket_valid = false;
+    rex::perf::DrawBucket active_bucket = rex::perf::DrawBucket::kMainColorDepth;
+    uint32_t active_bucket_index = UINT32_MAX;
+    std::vector<rex::perf::DrawBucket> buckets;
+    std::vector<uint32_t> bucket_start_queries;
+    std::vector<uint32_t> bucket_end_queries;
+  };
+  std::array<GpuTimestampFrame, kMaxFramesInFlight> gpu_timestamp_frames_;
+  // Averaged full-frame GPU time attribution, logged periodically when bucket
+  // timestamps are enabled.
+  static constexpr uint32_t kGpuProfileLogFrameInterval = 120;
+  uint64_t gpu_profile_bucket_us_[size_t(rex::perf::DrawBucket::kCount)] = {};
+  // Interval counts per bucket over the same logging window (distinguishes
+  // "more intervals" from "same intervals, slower").
+  uint64_t gpu_profile_bucket_n_[size_t(rex::perf::DrawBucket::kCount)] = {};
+  uint64_t gpu_profile_span_us_ = 0;
+  uint64_t gpu_profile_submissions_ = 0;
+  uint32_t gpu_profile_frames_ = 0;
   struct VertexBufferState {
     uint32_t address = UINT32_MAX;
     uint32_t size = UINT32_MAX;
@@ -788,12 +912,34 @@ class VulkanCommandProcessor : public CommandProcessor {
   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_vertex_;
   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_pixel_;
 
+  // State the per-draw binding fast path compares against
+  // (vulkan_reuse_unchanged_draw_bindings): when the previous draw in the same
+  // submission used the same shaders, identical sampler parameters and the
+  // texture cache's binding views are unchanged, the sampler cache walks and
+  // the texture descriptor gather/hash in UpdateBindings are skipped.
+  bool draw_binding_state_valid_ = false;
+  uint64_t draw_binding_submission_ = 0;
+  const VulkanShader* draw_binding_vertex_shader_ = nullptr;
+  const VulkanShader* draw_binding_pixel_shader_ = nullptr;
+  uint64_t draw_binding_texture_generation_ = 0;
+  // Set by IssueDraw for the draw currently being issued, consumed by
+  // UpdateBindings.
+  bool texture_bindings_unchanged_this_draw_ = false;
+
   // Cache render pass currently started in the command buffer with the
   // framebuffer. For dynamic rendering, current_render_pass_ is VK_NULL_HANDLE
   // but in_render_pass_ is true.
   VkRenderPass current_render_pass_;
   const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;
   bool in_render_pass_ = false;
+  // Where the current render pass begins in the deferred command buffer, and
+  // a counter of render passes entered.
+  size_t render_pass_begin_position_ = 0;
+  uint64_t render_pass_serial_ = 0;
+  VkBuffer pre_render_pass_shared_memory_buffer_ = VK_NULL_HANDLE;
+  // Stages that may access the shared memory buffer around the moved copies.
+  VkPipelineStageFlags pre_render_pass_shared_memory_stages_ = 0;
+  void SplicePreRenderPassCommands();
 
   // Currently bound graphics pipeline, either from the pipeline cache (with
   // potentially deferred creation - current_external_graphics_pipeline_ is

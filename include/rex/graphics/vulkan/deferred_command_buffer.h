@@ -31,6 +31,28 @@ class DeferredCommandBuffer {
   void Reset();
   void Execute(VkCommandBuffer command_buffer);
 
+  // Commands recorded between BeginPreRenderPass and EndPreRenderPass go to a
+  // side stream instead of the end, to be spliced in before the current render
+  // pass began (SpliceBefore) without ending it, which is costly on tiled GPUs.
+  size_t Position() const { return command_stream_.size(); }
+  void BeginPreRenderPass() { write_stream_ = &pre_render_pass_stream_; }
+  void EndPreRenderPass() { write_stream_ = &command_stream_; }
+  bool HasPreRenderPass() const { return !pre_render_pass_stream_.empty(); }
+  // Commands recorded between BeginSplice and EndSplice, around
+  // AppendPreRenderPass, are inserted at position in the main stream.
+  void BeginSplice() { write_stream_ = &splice_stream_; }
+  void AppendPreRenderPass() {
+    splice_stream_.insert(splice_stream_.end(), pre_render_pass_stream_.begin(),
+                          pre_render_pass_stream_.end());
+    pre_render_pass_stream_.clear();
+  }
+  void EndSplice(size_t position) {
+    write_stream_ = &command_stream_;
+    command_stream_.insert(command_stream_.begin() + position, splice_stream_.begin(),
+                           splice_stream_.end());
+    splice_stream_.clear();
+  }
+
   // render_pass_begin->pNext of all barriers must be null.
   void CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
                             VkSubpassContents contents) {
@@ -164,6 +186,28 @@ class DeferredCommandBuffer {
                 sizeof(VkImageSubresourceRange) * range_count);
   }
 
+  VkImageSubresourceRange* CmdClearDepthStencilImageEmplace(
+      VkImage image, VkImageLayout image_layout, const VkClearDepthStencilValue* depth_stencil,
+      uint32_t range_count) {
+    const size_t header_size =
+        rex::align(sizeof(ArgsVkClearDepthStencilImage), alignof(VkImageSubresourceRange));
+    uint8_t* args_ptr = reinterpret_cast<uint8_t*>(
+        WriteCommand(Command::kVkClearDepthStencilImage,
+                     header_size + sizeof(VkImageSubresourceRange) * range_count));
+    auto& args = *reinterpret_cast<ArgsVkClearDepthStencilImage*>(args_ptr);
+    args.image = image;
+    args.image_layout = image_layout;
+    args.depth_stencil = *depth_stencil;
+    args.range_count = range_count;
+    return reinterpret_cast<VkImageSubresourceRange*>(args_ptr + header_size);
+  }
+  void CmdVkClearDepthStencilImage(VkImage image, VkImageLayout image_layout,
+                                   const VkClearDepthStencilValue* depth_stencil,
+                                   uint32_t range_count, const VkImageSubresourceRange* ranges) {
+    std::memcpy(CmdClearDepthStencilImageEmplace(image, image_layout, depth_stencil, range_count),
+                ranges, sizeof(VkImageSubresourceRange) * range_count);
+  }
+
   VkBufferCopy* CmdCopyBufferEmplace(VkBuffer src_buffer, VkBuffer dst_buffer,
                                      uint32_t region_count) {
     const size_t header_size = rex::align(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy));
@@ -207,6 +251,26 @@ class DeferredCommandBuffer {
                               VkImageLayout dst_image_layout, uint32_t region_count,
                               const VkBufferImageCopy* regions) {
     std::memcpy(CmdCopyBufferToImageEmplace(src_buffer, dst_image, dst_image_layout, region_count),
+                regions, sizeof(VkBufferImageCopy) * region_count);
+  }
+
+  VkBufferImageCopy* CmdCopyImageToBufferEmplace(VkImage src_image, VkImageLayout src_image_layout,
+                                                 VkBuffer dst_buffer, uint32_t region_count) {
+    const size_t header_size =
+        rex::align(sizeof(ArgsVkCopyImageToBuffer), alignof(VkBufferImageCopy));
+    uint8_t* args_ptr = reinterpret_cast<uint8_t*>(WriteCommand(
+        Command::kVkCopyImageToBuffer, header_size + sizeof(VkBufferImageCopy) * region_count));
+    auto& args = *reinterpret_cast<ArgsVkCopyImageToBuffer*>(args_ptr);
+    args.src_image = src_image;
+    args.src_image_layout = src_image_layout;
+    args.dst_buffer = dst_buffer;
+    args.region_count = region_count;
+    return reinterpret_cast<VkBufferImageCopy*>(args_ptr + header_size);
+  }
+  void CmdVkCopyImageToBuffer(VkImage src_image, VkImageLayout src_image_layout,
+                              VkBuffer dst_buffer, uint32_t region_count,
+                              const VkBufferImageCopy* regions) {
+    std::memcpy(CmdCopyImageToBufferEmplace(src_image, src_image_layout, dst_buffer, region_count),
                 regions, sizeof(VkBufferImageCopy) * region_count);
   }
 
@@ -294,6 +358,29 @@ class DeferredCommandBuffer {
     std::memcpy(args_ptr + sizeof(ArgsVkPushConstants), values, size);
   }
 
+  // Pushes uniform buffer descriptors (bindings 0 through buffer_count - 1 of
+  // the set, one buffer each) via VK_KHR_push_descriptor - the extension must
+  // be available and the set layout must have been created with the push
+  // descriptor flag.
+  void CmdVkPushUniformBufferDescriptorSet(VkPipelineBindPoint pipeline_bind_point,
+                                           VkPipelineLayout layout, uint32_t set,
+                                           uint32_t buffer_count,
+                                           const VkDescriptorBufferInfo* buffer_infos) {
+    size_t arguments_size = rex::align(sizeof(ArgsVkPushUniformBufferDescriptorSet),
+                                       alignof(VkDescriptorBufferInfo));
+    size_t buffer_infos_offset = arguments_size;
+    arguments_size += sizeof(VkDescriptorBufferInfo) * buffer_count;
+    uint8_t* args_ptr = reinterpret_cast<uint8_t*>(
+        WriteCommand(Command::kVkPushUniformBufferDescriptorSet, arguments_size));
+    auto& args = *reinterpret_cast<ArgsVkPushUniformBufferDescriptorSet*>(args_ptr);
+    args.pipeline_bind_point = pipeline_bind_point;
+    args.layout = layout;
+    args.set = set;
+    args.buffer_count = buffer_count;
+    std::memcpy(args_ptr + buffer_infos_offset, buffer_infos,
+                sizeof(VkDescriptorBufferInfo) * buffer_count);
+  }
+
   void CmdVkSetBlendConstants(const float* blend_constants) {
     auto& args = *reinterpret_cast<ArgsVkSetBlendConstants*>(
         WriteCommand(Command::kVkSetBlendConstants, sizeof(ArgsVkSetBlendConstants)));
@@ -351,6 +438,15 @@ class DeferredCommandBuffer {
     std::memcpy(args_ptr + header_size, viewports, sizeof(VkViewport) * viewport_count);
   }
 
+  void CmdVkWriteTimestamp(VkPipelineStageFlagBits pipeline_stage, VkQueryPool query_pool,
+                           uint32_t query) {
+    auto& args = *reinterpret_cast<ArgsVkWriteTimestamp*>(
+        WriteCommand(Command::kVkWriteTimestamp, sizeof(ArgsVkWriteTimestamp)));
+    args.pipeline_stage = pipeline_stage;
+    args.query_pool = query_pool;
+    args.query = query;
+  }
+
  private:
   enum class Command {
     kVkBeginRenderPass,
@@ -361,8 +457,10 @@ class DeferredCommandBuffer {
     kVkBindVertexBuffers,
     kVkClearAttachments,
     kVkClearColorImage,
+    kVkClearDepthStencilImage,
     kVkCopyBuffer,
     kVkCopyBufferToImage,
+    kVkCopyImageToBuffer,
     kVkCopyQueryPoolResults,
     kVkDispatch,
     kVkDraw,
@@ -373,6 +471,7 @@ class DeferredCommandBuffer {
     kVkEndRendering,
     kVkPipelineBarrier,
     kVkPushConstants,
+    kVkPushUniformBufferDescriptorSet,
     kVkResetQueryPool,
     kVkSetBlendConstants,
     kVkSetDepthBias,
@@ -381,6 +480,7 @@ class DeferredCommandBuffer {
     kVkSetStencilReference,
     kVkSetStencilWriteMask,
     kVkSetViewport,
+    kVkWriteTimestamp,
   };
 
   struct CommandHeader {
@@ -467,6 +567,15 @@ class DeferredCommandBuffer {
     static_assert(alignof(VkImageSubresourceRange) <= alignof(uintmax_t));
   };
 
+  struct ArgsVkClearDepthStencilImage {
+    VkImage image;
+    VkImageLayout image_layout;
+    VkClearDepthStencilValue depth_stencil;
+    uint32_t range_count;
+    // Followed by aligned VkImageSubresourceRange[].
+    static_assert(alignof(VkImageSubresourceRange) <= alignof(uintmax_t));
+  };
+
   struct ArgsVkCopyBuffer {
     VkBuffer src_buffer;
     VkBuffer dst_buffer;
@@ -479,6 +588,15 @@ class DeferredCommandBuffer {
     VkBuffer src_buffer;
     VkImage dst_image;
     VkImageLayout dst_image_layout;
+    uint32_t region_count;
+    // Followed by aligned VkBufferImageCopy[].
+    static_assert(alignof(VkBufferImageCopy) <= alignof(uintmax_t));
+  };
+
+  struct ArgsVkCopyImageToBuffer {
+    VkImage src_image;
+    VkImageLayout src_image_layout;
+    VkBuffer dst_buffer;
     uint32_t region_count;
     // Followed by aligned VkBufferImageCopy[].
     static_assert(alignof(VkBufferImageCopy) <= alignof(uintmax_t));
@@ -526,6 +644,12 @@ class DeferredCommandBuffer {
     uint32_t query_count;
   };
 
+  struct ArgsVkWriteTimestamp {
+    VkPipelineStageFlagBits pipeline_stage;
+    VkQueryPool query_pool;
+    uint32_t query;
+  };
+
   struct ArgsVkPipelineBarrier {
     VkPipelineStageFlags src_stage_mask;
     VkPipelineStageFlags dst_stage_mask;
@@ -546,6 +670,15 @@ class DeferredCommandBuffer {
     uint32_t offset;
     uint32_t size;
     // Followed by `size` bytes of values.
+  };
+
+  struct ArgsVkPushUniformBufferDescriptorSet {
+    VkPipelineBindPoint pipeline_bind_point;
+    VkPipelineLayout layout;
+    uint32_t set;
+    uint32_t buffer_count;
+    // Followed by aligned VkDescriptorBufferInfo[buffer_count].
+    static_assert(alignof(VkDescriptorBufferInfo) <= alignof(uintmax_t));
   };
 
   struct ArgsVkSetBlendConstants {
@@ -583,6 +716,9 @@ class DeferredCommandBuffer {
 
   // uintmax_t to ensure uint64_t and pointer alignment of all structures.
   std::vector<uintmax_t> command_stream_;
+  std::vector<uintmax_t> pre_render_pass_stream_;
+  std::vector<uintmax_t> splice_stream_;
+  std::vector<uintmax_t>* write_stream_ = &command_stream_;
 };
 
 }  // namespace rex::graphics::vulkan

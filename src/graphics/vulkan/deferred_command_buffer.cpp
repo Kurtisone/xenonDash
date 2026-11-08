@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -30,6 +31,9 @@ DeferredCommandBuffer::DeferredCommandBuffer(const VulkanCommandProcessor& comma
 
 void DeferredCommandBuffer::Reset() {
   command_stream_.clear();
+  pre_render_pass_stream_.clear();
+  splice_stream_.clear();
+  write_stream_ = &command_stream_;
 }
 
 void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
@@ -138,6 +142,16 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                 rex::align(sizeof(ArgsVkClearColorImage), alignof(VkImageSubresourceRange))));
       } break;
 
+      case Command::kVkClearDepthStencilImage: {
+        auto& args = *reinterpret_cast<const ArgsVkClearDepthStencilImage*>(stream);
+        dfn.vkCmdClearDepthStencilImage(
+            command_buffer, args.image, args.image_layout, &args.depth_stencil, args.range_count,
+            reinterpret_cast<const VkImageSubresourceRange*>(
+                reinterpret_cast<const uint8_t*>(stream) +
+                rex::align(sizeof(ArgsVkClearDepthStencilImage),
+                           alignof(VkImageSubresourceRange))));
+      } break;
+
       case Command::kVkCopyBuffer: {
         auto& args = *reinterpret_cast<const ArgsVkCopyBuffer*>(stream);
         dfn.vkCmdCopyBuffer(command_buffer, args.src_buffer, args.dst_buffer, args.region_count,
@@ -154,6 +168,16 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             reinterpret_cast<const VkBufferImageCopy*>(
                 reinterpret_cast<const uint8_t*>(stream) +
                 rex::align(sizeof(ArgsVkCopyBufferToImage), alignof(VkBufferImageCopy))));
+      } break;
+
+      case Command::kVkCopyImageToBuffer: {
+        auto& args = *reinterpret_cast<const ArgsVkCopyImageToBuffer*>(stream);
+        dfn.vkCmdCopyImageToBuffer(
+            command_buffer, args.src_image, args.src_image_layout, args.dst_buffer,
+            args.region_count,
+            reinterpret_cast<const VkBufferImageCopy*>(
+                reinterpret_cast<const uint8_t*>(stream) +
+                rex::align(sizeof(ArgsVkCopyImageToBuffer), alignof(VkBufferImageCopy))));
       } break;
 
       case Command::kVkCopyQueryPoolResults: {
@@ -266,6 +290,34 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             reinterpret_cast<const uint8_t*>(stream) + sizeof(ArgsVkPushConstants));
       } break;
 
+      case Command::kVkPushUniformBufferDescriptorSet: {
+        auto& args = *reinterpret_cast<const ArgsVkPushUniformBufferDescriptorSet*>(stream);
+        size_t offset_bytes = rex::align(sizeof(ArgsVkPushUniformBufferDescriptorSet),
+                                         alignof(VkDescriptorBufferInfo));
+        const VkDescriptorBufferInfo* buffer_infos = reinterpret_cast<const VkDescriptorBufferInfo*>(
+            reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
+        constexpr uint32_t kMaxPushedUniformBuffers = 8;
+        assert_true(args.buffer_count <= kMaxPushedUniformBuffers);
+        VkWriteDescriptorSet writes[kMaxPushedUniformBuffers];
+        uint32_t write_count = std::min(args.buffer_count, kMaxPushedUniformBuffers);
+        for (uint32_t i = 0; i < write_count; ++i) {
+          VkWriteDescriptorSet& write = writes[i];
+          write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+          write.pNext = nullptr;
+          // dstSet is ignored for push descriptors.
+          write.dstSet = VK_NULL_HANDLE;
+          write.dstBinding = i;
+          write.dstArrayElement = 0;
+          write.descriptorCount = 1;
+          write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+          write.pImageInfo = nullptr;
+          write.pBufferInfo = &buffer_infos[i];
+          write.pTexelBufferView = nullptr;
+        }
+        dfn.vkCmdPushDescriptorSetKHR(command_buffer, args.pipeline_bind_point, args.layout,
+                                      args.set, write_count, writes);
+      } break;
+
       case Command::kVkResetQueryPool: {
         auto& args = *reinterpret_cast<const ArgsVkResetQueryPool*>(stream);
         dfn.vkCmdResetQueryPool(command_buffer, args.query_pool, args.first_query,
@@ -312,6 +364,11 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                              reinterpret_cast<const VkViewport*>(
                                  reinterpret_cast<const uint8_t*>(stream) +
                                  rex::align(sizeof(ArgsVkSetViewport), alignof(VkViewport))));
+      } break;
+
+      case Command::kVkWriteTimestamp: {
+        auto& args = *reinterpret_cast<const ArgsVkWriteTimestamp*>(stream);
+        dfn.vkCmdWriteTimestamp(command_buffer, args.pipeline_stage, args.query_pool, args.query);
       } break;
 
       default:
@@ -416,12 +473,13 @@ void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering
 void* DeferredCommandBuffer::WriteCommand(Command command, size_t arguments_size_bytes) {
   size_t arguments_size_elements =
       (arguments_size_bytes + sizeof(uintmax_t) - 1) / sizeof(uintmax_t);
-  size_t offset = command_stream_.size();
-  command_stream_.resize(offset + kCommandHeaderSizeElements + arguments_size_elements);
-  CommandHeader& header = *reinterpret_cast<CommandHeader*>(command_stream_.data() + offset);
+  std::vector<uintmax_t>& stream = *write_stream_;
+  size_t offset = stream.size();
+  stream.resize(offset + kCommandHeaderSizeElements + arguments_size_elements);
+  CommandHeader& header = *reinterpret_cast<CommandHeader*>(stream.data() + offset);
   header.command = command;
   header.arguments_size_elements = uint32_t(arguments_size_elements);
-  return command_stream_.data() + (offset + kCommandHeaderSizeElements);
+  return stream.data() + (offset + kCommandHeaderSizeElements);
 }
 
 }  // namespace rex::graphics::vulkan

@@ -79,6 +79,10 @@ class SharedMemory {
   bool RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count);
   bool RequestRange(uint32_t start, uint32_t length);
 
+  const uint8_t* DebugTranslatePhysical(uint32_t address) const {
+    return memory_.TranslatePhysical<const uint8_t*>(address);
+  }
+
   // Marks the range and, if not exact_range, potentially its surroundings
   // (to up to the first GPU-written page, as an access violation exception
   // count optimization) as modified by the CPU, also invalidating GPU-written
@@ -139,6 +143,13 @@ class SharedMemory {
   // overall bounds of pages to be uploaded.
   virtual bool UploadRanges(
       const std::vector<std::pair<uint32_t, uint32_t>>& upload_page_ranges) = 0;
+
+  // After RequestRange(s), with the byte ranges the GPU is about to access
+  // (uploaded first if they were invalid).
+  virtual void OnRangesRequested(const std::pair<uint32_t, uint32_t>* ranges, size_t count) {
+    (void)ranges;
+    (void)count;
+  }
 
  private:
   memory::Memory& memory_;

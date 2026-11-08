@@ -12,6 +12,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -44,6 +45,7 @@ enum class ReadbackResolveMode {
   kFast,
   kSome,
   kFull,
+  kAuto,
 };
 
 struct SwapState {
@@ -247,6 +249,7 @@ class CommandProcessor {
 
   uint32_t primary_buffer_ptr_ = 0;
   uint32_t primary_buffer_size_ = 0;
+  uint32_t current_packet_ptr_ = 0;
 
   uint32_t read_ptr_index_ = 0;
   uint32_t read_ptr_update_freq_ = 0;
@@ -276,8 +279,25 @@ class CommandProcessor {
   // Set by backend command processors to their legacy memexport readback cvar
   // name (for explicit-override compatibility).
   const char* legacy_readback_memexport_cvar_name_ = nullptr;
+  // Whether the legacy backend cvar above is set, refreshed once per frame
+  // (looking a cvar up by name is too slow for every draw).
+  mutable bool legacy_readback_memexport_overridden_ = false;
+  mutable bool legacy_readback_memexport_override_checked_ = false;
 
  private:
+  // CPU-side frame attribution for the GPU emulation thread (gpu_cpu_profile
+  // cvar): manages the rex::perf::cpu_profile enable state and logs the
+  // per-bucket breakdown every kCpuProfileLogFrameInterval frames. Called once
+  // per guest frame from the XE_SWAP packet handler.
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+  void CpuProfileOnFrameEnd();
+
+  static constexpr uint32_t kCpuProfileLogFrameInterval = 120;
+  uint32_t cpu_profile_frames_ = 0;
+  uint64_t cpu_profile_window_start_ticks_ = 0;
+  std::chrono::steady_clock::time_point cpu_profile_window_start_time_{};
+#endif
+
   reg::DC_LUT_30_COLOR gamma_ramp_256_entry_table_[256] = {};
   reg::DC_LUT_PWL_DATA gamma_ramp_pwl_rgb_[128][3] = {};
   uint32_t gamma_ramp_rw_component_ = 0;

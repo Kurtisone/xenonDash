@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <cstdio>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/math.h>
+#include <rex/platform.h>
 #include <rex/thread.h>
 #include <rex/memory.h>
 #include <rex/graphics/util/draw.h>
@@ -427,6 +429,10 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
         rex::path_to_utf8(pipeline_storage_file_path));
     return;
   }
+  // "a+" leaves the read position at the end of the file on BSD-derived C
+  // libraries (Android's bionic, macOS): reading the header there failed, and
+  // the storage was truncated and rebuilt on every launch. Writes still append.
+  std::rewind(pipeline_storage_file_);
   pipeline_storage_file_flush_needed_ = false;
   // 'XEPS'.
   const uint32_t pipeline_storage_magic = 0x53504558;
@@ -513,6 +519,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
     return;
   }
   ++shader_storage_index_;
+  std::rewind(shader_storage_file_);  // See the pipeline storage above.
   shader_storage_file_flush_needed_ = false;
   struct {
     uint32_t magic;
@@ -3024,12 +3031,12 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
   // be created from the disk storage.
 
   if (creation_arguments.pixel_shader) {
-    REXGPU_INFO("Creating graphics pipeline state with VS {:016X}, PS {:016X}",
-                creation_arguments.vertex_shader->shader().ucode_data_hash(),
-                creation_arguments.pixel_shader->shader().ucode_data_hash());
+    REXGPU_DEBUG("Creating graphics pipeline state with VS {:016X}, PS {:016X}",
+                 creation_arguments.vertex_shader->shader().ucode_data_hash(),
+                 creation_arguments.pixel_shader->shader().ucode_data_hash());
   } else {
-    REXGPU_INFO("Creating graphics pipeline state with VS {:016X}",
-                creation_arguments.vertex_shader->shader().ucode_data_hash());
+    REXGPU_DEBUG("Creating graphics pipeline state with VS {:016X}",
+                 creation_arguments.vertex_shader->shader().ucode_data_hash());
   }
 
   const PipelineDescription& description = creation_arguments.pipeline->first;
@@ -3213,7 +3220,14 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
       assert_unhandled_case(description.primitive_topology);
       return false;
   }
+#if REX_PLATFORM_MAC
+  // Metal always has primitive restart enabled in the paths MoltenVK exposes.
+  // Requesting it disabled produces VK_ERROR_FEATURE_NOT_PRESENT pipeline
+  // creation warnings and repeated failed/retried pipeline setup on macOS.
+  input_assembly_state.primitiveRestartEnable = VK_TRUE;
+#else
   input_assembly_state.primitiveRestartEnable = description.primitive_restart ? VK_TRUE : VK_FALSE;
+#endif
 
   VkPipelineViewportStateCreateInfo viewport_state;
   viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -3669,7 +3683,9 @@ void VulkanPipelineCache::StorageWriteThread() {
         storage_write_flush_pipelines_ = false;
         flush_pipelines = true;
       }
-      if (!shader && !write_pipeline) {
+      // A flush taken from the request flags runs at the top of the loop; waiting first would
+      // leave the written data in the stdio buffer until the next storage request.
+      if (!shader && !write_pipeline && !flush_shaders && !flush_pipelines) {
         storage_write_request_cond_.wait(lock);
         continue;
       }
