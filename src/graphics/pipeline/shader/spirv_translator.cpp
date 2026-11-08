@@ -21,10 +21,13 @@
 #include <fmt/format.h>
 
 #include <rex/assert.h>
+#include <rex/cvar.h>
 #include <rex/graphics/pipeline/shader/spirv.h>
 #include <rex/graphics/pipeline/shader/spirv_translator.h>
 #include <rex/math.h>
 #include <rex/string/buffer.h>
+
+REXCVAR_DECLARE(bool, vulkan_shader_float_controls);
 
 namespace rex::graphics {
 
@@ -54,9 +57,9 @@ SpirvShaderTranslator::Features::Features(const ui::vulkan::VulkanDevice* const 
       cull_distance(vulkan_device->properties().shaderCullDistance),
       image_view_format_swizzle(vulkan_device->properties().imageViewFormatSwizzle),
       signed_zero_inf_nan_preserve_float32(
-          vulkan_device->properties().shaderSignedZeroInfNanPreserveFloat32),
-      denorm_flush_to_zero_float32(vulkan_device->properties().shaderDenormFlushToZeroFloat32),
-      rounding_mode_rte_float32(vulkan_device->properties().shaderRoundingModeRTEFloat32),
+          REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderSignedZeroInfNanPreserveFloat32),
+      denorm_flush_to_zero_float32(REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderDenormFlushToZeroFloat32),
+      rounding_mode_rte_float32(REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderRoundingModeRTEFloat32),
       fragment_shader_sample_interlock(vulkan_device->properties().fragmentShaderSampleInterlock),
       demote_to_helper_invocation(vulkan_device->properties().shaderDemoteToHelperInvocation),
       sample_rate_shading(vulkan_device->properties().sampleRateShading) {

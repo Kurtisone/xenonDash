@@ -61,6 +61,10 @@ REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
                     "Render tessellation as wireframe")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+REXCVAR_DEFINE_BOOL(vulkan_shader_float_controls, true, "GPU/Vulkan",
+                    "Use the float control execution modes in shaders where the device has them. Off on Adreno "
+                    "with the Qualcomm driver: with them gl_FragCoord.xy reads as 0");
+
 namespace rex::graphics::vulkan {
 
 namespace {
@@ -1866,10 +1870,10 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
   if (cull_distance_count) {
     builder.addCapability(spv::CapabilityCullDistance);
   }
-  bool denorm_flush_to_zero_float32 = device_properties.shaderDenormFlushToZeroFloat32;
+  bool denorm_flush_to_zero_float32 = REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderDenormFlushToZeroFloat32;
   bool signed_zero_inf_nan_preserve_float32 =
-      device_properties.shaderSignedZeroInfNanPreserveFloat32;
-  bool rounding_mode_rte_float32 = device_properties.shaderRoundingModeRTEFloat32;
+      REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderSignedZeroInfNanPreserveFloat32;
+  bool rounding_mode_rte_float32 = REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderRoundingModeRTEFloat32;
   if (spirv_version < spv::Spv_1_4) {
     if (denorm_flush_to_zero_float32 || signed_zero_inf_nan_preserve_float32 ||
         rounding_mode_rte_float32) {
