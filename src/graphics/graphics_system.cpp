@@ -12,7 +12,9 @@
 #include <rex/graphics/graphics_system.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -22,11 +24,14 @@
 #include <rex/cvar.h>
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/flags.h>
+#include <rex/graphics/native_rhi.h>
+#include <rex/graphics/nvidia_app_profile.h>
 #include <rex/kernel/xboxkrnl/video.h>
 #include <rex/logging.h>
 #include <rex/stream.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xthread.h>
+#include <rex/thread.h>
 #include <rex/ui/graphics_provider.h>
 #include <rex/ui/window.h>
 #include <rex/ui/windowed_app_context.h>
@@ -38,6 +43,25 @@ REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, 
 REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
                     "Store shaders persistently and load them when loading games to avoid "
                     "runtime spikes and freezes when playing the game not for the first time.");
+
+REXCVAR_DEFINE_BOOL(vblank_host_clock_pacing, false, "GPU",
+                    "Pace guest vblank from an absolute host-clock schedule instead of repeatedly "
+                    "polling the guest clock")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_INT32(vblank_precise_sleep_margin_us, 1000, "GPU",
+                     "How early the vblank worker should wake before the target for precise wait")
+    .range(0, 5000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_INT32(vblank_precise_spin_us, 150, "GPU",
+                     "Final vblank wait window that should busy-spin for tighter pacing")
+    .range(0, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_BOOL(vblank_no_vsync_use_present_limiter, false, "GPU",
+                    "Use the host present limiter FPS as the guest no-vsync vblank cadence")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 namespace {
 
@@ -59,6 +83,46 @@ rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
 }  // namespace
 
 namespace rex::graphics {
+
+namespace {
+
+uint64_t TicksToUsInteger(uint64_t ticks, uint64_t frequency) {
+  return frequency ? ticks * 1000000ull / frequency : 0;
+}
+
+uint64_t UsToTicksInteger(uint64_t us, uint64_t frequency) {
+  return us * frequency / 1000000ull;
+}
+
+void PreciseWaitUntilHostTick(uint64_t target_host_tick, uint64_t host_frequency) {
+  const uint64_t sleep_margin_ticks = UsToTicksInteger(
+      uint64_t(std::max(0, REXCVAR_GET(vblank_precise_sleep_margin_us))), host_frequency);
+  const uint64_t spin_ticks = UsToTicksInteger(
+      uint64_t(std::max(0, REXCVAR_GET(vblank_precise_spin_us))), host_frequency);
+
+  while (true) {
+    uint64_t now = chrono::Clock::QueryHostTickCount();
+    if (now >= target_host_tick) {
+      return;
+    }
+    uint64_t remaining_ticks = target_host_tick - now;
+    if (remaining_ticks > sleep_margin_ticks && sleep_margin_ticks) {
+      uint64_t sleep_ticks = remaining_ticks - sleep_margin_ticks;
+      uint64_t sleep_us = TicksToUsInteger(sleep_ticks, host_frequency);
+      if (sleep_us >= 1000) {
+        rex::thread::Sleep(std::chrono::microseconds(sleep_us));
+      } else {
+        rex::thread::MaybeYield();
+      }
+    } else if (remaining_ticks > spin_ticks && spin_ticks) {
+      rex::thread::MaybeYield();
+    } else {
+      std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+  }
+}
+
+}  // namespace
 
 // Nvidia Optimus/AMD PowerXpress support.
 // These exports force the process to trigger the discrete GPU in multi-GPU
@@ -82,6 +146,10 @@ X_STATUS GraphicsSystem::SetupPresentation(ui::WindowedAppContext* app_context) 
   }
 
   if (!provider_) {
+    // Before the driver loads: make sure our NVIDIA application profile
+    // requests maximum performance so load-screen lulls cannot park the GPU
+    // in a low P-state for the rest of the session.
+    ApplyNvidiaMaxPerformanceProfile();
     CreateProvider(true);
     if (!provider_) {
       REXGPU_ERROR("Unable to create graphics provider");
@@ -156,17 +224,98 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
         uint64_t guest_tick_frequency = chrono::Clock::guest_tick_frequency();
         uint64_t vsync_interval_ticks =
             std::max(uint64_t(1), uint64_t(double(guest_tick_frequency) / refresh_rate_hz));
-        uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);
-        uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
-        while (vsync_worker_running_) {
-          uint64_t current_time = chrono::Clock::QueryGuestTickCount();
-          uint64_t interval_ticks =
-              REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
-          while (current_time - last_frame_time >= interval_ticks) {
-            MarkVblank();
-            last_frame_time += interval_ticks;
+        uint64_t host_tick_frequency = chrono::Clock::QueryHostTickFrequency();
+        uint64_t vsync_interval_host_ticks =
+            std::max(uint64_t(1), uint64_t(double(host_tick_frequency) / refresh_rate_hz));
+        auto get_no_vsync_interval_ticks = [](uint64_t frequency) {
+          double no_vsync_rate_hz = 1000.0;
+          if (REXCVAR_GET(vblank_no_vsync_use_present_limiter) &&
+              rex::cvar::Query<bool>("d3d12_present_frame_limiter")) {
+            no_vsync_rate_hz =
+                std::clamp(rex::cvar::Query<double>("d3d12_present_frame_limiter_fps"), 1.0,
+                           1000.0);
           }
-          rex::thread::Sleep(std::chrono::milliseconds(1));
+          return std::max(uint64_t(1), uint64_t(double(frequency) / no_vsync_rate_hz));
+        };
+        uint64_t no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
+        uint64_t no_vsync_interval_host_ticks = get_no_vsync_interval_ticks(host_tick_frequency);
+        uint64_t initial_interval_ticks =
+            REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
+        uint64_t next_frame_time = chrono::Clock::QueryGuestTickCount() + initial_interval_ticks;
+        uint64_t next_frame_host_tick =
+            chrono::Clock::QueryHostTickCount() +
+            (REXCVAR_GET(vsync) ? vsync_interval_host_ticks : no_vsync_interval_host_ticks);
+        while (vsync_worker_running_) {
+          if (REXCVAR_GET(vblank_host_clock_pacing)) {
+            bool vsync_enabled = REXCVAR_GET(vsync);
+            no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
+            no_vsync_interval_host_ticks = get_no_vsync_interval_ticks(host_tick_frequency);
+            uint64_t interval_ticks =
+                vsync_enabled ? vsync_interval_ticks : no_vsync_interval_ticks;
+            uint64_t interval_host_ticks =
+                vsync_enabled ? vsync_interval_host_ticks : no_vsync_interval_host_ticks;
+
+            if (vsync_enabled) {
+              PreciseWaitUntilHostTick(next_frame_host_tick, host_tick_frequency);
+            } else {
+              rex::thread::Sleep(std::chrono::milliseconds(1));
+            }
+
+            uint64_t current_host_tick = chrono::Clock::QueryHostTickCount();
+            if (current_host_tick >= next_frame_host_tick) {
+              constexpr uint32_t kMaxVblanksPerWake = 3;
+              uint32_t vblanks_sent = 0;
+              uint64_t current_guest_tick = chrono::Clock::QueryGuestTickCount();
+              do {
+                MarkVblank();
+                next_frame_time += interval_ticks;
+                next_frame_host_tick += interval_host_ticks;
+                ++vblanks_sent;
+              } while (vsync_worker_running_ && vblanks_sent < kMaxVblanksPerWake &&
+                       current_host_tick >= next_frame_host_tick);
+
+              if (current_host_tick >= next_frame_host_tick) {
+                next_frame_time = current_guest_tick + interval_ticks;
+                next_frame_host_tick = current_host_tick + interval_host_ticks;
+              }
+            }
+            continue;
+          }
+
+          uint64_t current_time = chrono::Clock::QueryGuestTickCount();
+          bool vsync_enabled = REXCVAR_GET(vsync);
+          no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
+          uint64_t interval_ticks = vsync_enabled ? vsync_interval_ticks : no_vsync_interval_ticks;
+
+          if (current_time >= next_frame_time) {
+            constexpr uint32_t kMaxVblanksPerWake = 3;
+            uint32_t vblanks_sent = 0;
+            do {
+              MarkVblank();
+              next_frame_time += interval_ticks;
+              ++vblanks_sent;
+            } while (vsync_worker_running_ && vblanks_sent < kMaxVblanksPerWake &&
+                     current_time >= next_frame_time);
+
+            if (current_time >= next_frame_time) {
+              next_frame_time = current_time + interval_ticks;
+            }
+          }
+
+          current_time = chrono::Clock::QueryGuestTickCount();
+          if (!vsync_enabled) {
+            rex::thread::Sleep(std::chrono::milliseconds(1));
+          } else if (next_frame_time > current_time) {
+            uint64_t sleep_ticks = next_frame_time - current_time;
+            uint64_t sleep_us = sleep_ticks * 1000000 / guest_tick_frequency;
+            if (sleep_us > 2000) {
+              rex::thread::Sleep(std::chrono::microseconds(sleep_us - 1000));
+            } else {
+              rex::thread::MaybeYield();
+            }
+          } else {
+            rex::thread::MaybeYield();
+          }
         }
         return 0;
       }));
@@ -179,6 +328,8 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
 }
 
 void GraphicsSystem::Shutdown() {
+  shutting_down_.store(true, std::memory_order_release);
+
   if (command_processor_) {
     command_processor_->Shutdown();
     command_processor_.reset();
@@ -295,7 +446,7 @@ void GraphicsSystem::SetInterruptCallback(uint32_t callback, uint32_t user_data)
 }
 
 void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
-  if (!interrupt_callback_) {
+  if (shutting_down_.load(std::memory_order_acquire) || !interrupt_callback_) {
     return;
   }
 
@@ -341,6 +492,15 @@ void GraphicsSystem::InvalidateGpuMemory() {
 
 void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_root,
                                              uint32_t title_id, bool blocking) {
+  // Native-render RHI shader bytecode cache: the D3D12 backend runtime-
+  // compiles its HLSL, and the largest scene shader costs seconds on the
+  // render thread at first-frame pipeline creation; cached bytecode turns
+  // every launch after the first into a file read. The host reaches the plugin
+  // through IGraphicsSystem only, so the directory is derived here, before the
+  // guest module starts drawing.
+  if (!cache_root.empty()) {
+    nrhi::SetShaderBytecodeCacheDirectory((cache_root / "nrhi_shaders").string().c_str());
+  }
   if (!REXCVAR_GET(store_shaders)) {
     return;
   }
