@@ -43,6 +43,11 @@ extern "C" REX_GPU_PLUGIN_EXPORT void rex_gpu_set_native_guest_output_renderer(
   rex::graphics::SetNativeGuestOutputRenderer(renderer, user_data);
 }
 
+extern "C" REX_GPU_PLUGIN_EXPORT void rex_gpu_set_native_command_sink(
+    rex::graphics::NativeCommandSink sink, void* user_data) {
+  rex::graphics::SetNativeCommandSink(sink, user_data);
+}
+
 extern "C" REX_GPU_PLUGIN_EXPORT rex::system::IGraphicsSystem* rex_gpu_create(
     uint32_t abi_version, const rex::system::GpuCreateInfo* info) {
   if (abi_version != rex::system::kGpuPluginAbiVersion) {

@@ -22,6 +22,7 @@
 #include <rex/perf/counter.h>
 #include <rex/chrono/clock.h>
 #include <rex/graphics/command_processor.h>
+#include <rex/graphics/native_guest_renderer.h>
 #include <rex/graphics/flags.h>
 #include <rex/graphics/graphics_system.h>
 #include <rex/graphics/pipeline/texture/info.h>
@@ -1061,6 +1062,16 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
   uint32_t frontbuffer_height = reader->ReadAndSwap<uint32_t>();
   reader->AdvanceRead((count - 4) * sizeof(uint32_t));
 
+  if (HasNativeCommandSink()) {
+    NativeCommandEvent event;
+    event.kind = NativeCommandEvent::Kind::kSwap;
+    event.registers = register_file_->values;
+    event.front_buffer = frontbuffer_ptr;
+    event.width = frontbuffer_width;
+    event.height = frontbuffer_height;
+    SendNativeCommand(event);
+  }
+
   {
     PROFILE_SCOPE_COUNTER(kCpuSwapUs);
     IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
@@ -1566,7 +1577,36 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
   // we don't support yet.
   reader->AdvanceRead(count_remaining * sizeof(uint32_t));
 
-  if (draw_succeeded && !REXCVAR_GET(gpu_skip_guest_draws)) {
+  bool skip_guest_draw = REXCVAR_GET(gpu_skip_guest_draws);
+  if (draw_succeeded && HasNativeCommandSink()) {
+    NativeCommandEvent event;
+    event.kind = register_file_->Get<reg::RB_MODECONTROL>().edram_mode == xenos::EdramMode::kCopy
+                     ? NativeCommandEvent::Kind::kCopy
+                     : NativeCommandEvent::Kind::kDraw;
+    event.registers = register_file_->values;
+    event.primitive = uint32_t(vgt_draw_initiator.prim_type);
+    event.count = vgt_draw_initiator.num_indices;
+    event.indexed = is_indexed;
+    if (is_indexed) {
+      event.indices_32bit = index_buffer_info.format == xenos::IndexFormat::kInt32;
+      event.index_address = index_buffer_info.guest_base;
+      event.index_endian = uint32_t(index_buffer_info.endianness);
+      event.index_size = index_buffer_info.length;
+    }
+    if (Shader* shader = active_vertex_shader()) {
+      event.vs_ucode = shader->ucode_dwords();
+      event.vs_dwords = uint32_t(shader->ucode_data().size());
+      event.vs_hash = shader->ucode_data_hash();
+    }
+    if (Shader* shader = active_pixel_shader()) {
+      event.ps_ucode = shader->ucode_dwords();
+      event.ps_dwords = uint32_t(shader->ucode_data().size());
+      event.ps_hash = shader->ucode_data_hash();
+    }
+    skip_guest_draw = SendNativeCommand(event);
+  }
+
+  if (draw_succeeded && !skip_guest_draw) {
     auto viz_query = register_file_->Get<reg::PA_SC_VIZ_QUERY>();
     if (!(viz_query.viz_query_ena && viz_query.kill_pix_post_hi_z)) {
       // TODO(Triang3l): Don't drop the draw call completely if the vertex

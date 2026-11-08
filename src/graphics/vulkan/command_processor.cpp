@@ -10,6 +10,9 @@
  */
 
 #include <algorithm>
+#include <cstdio>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <array>
 #include <atomic>
@@ -62,6 +65,10 @@
 #include <rex/ui/vulkan/util.h>
 
 // Legacy backend compatibility aliases for shared readback controls.
+REXCVAR_DEFINE_STRING(gpu_shader_dump_dir, "", "GPU/Vulkan",
+                      "Write each shader's microcode and analysis to this folder as it is first "
+                      "drawn with, for the native renderer's shader build");
+
 REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
                     "Read render-to-texture results on the CPU")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -4310,6 +4317,56 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       }
       return true;
     }
+  }
+  if (!REXCVAR_GET(gpu_shader_dump_dir).empty()) {
+    static std::set<uint64_t> dumped;
+    auto dump = [&](VulkanShader* shader, char type) {
+      if (!shader || !dumped.insert(shader->ucode_data_hash()).second) {
+        return;
+      }
+      pipeline_cache_->AnalyzeShaderUcode(*shader);
+      std::string dir = REXCVAR_GET(gpu_shader_dump_dir);
+      std::string name = fmt::format("{}/{:016X}.{}", dir, shader->ucode_data_hash(), type);
+      if (FILE* f = fopen(name.c_str(), "wb")) {
+        fwrite(shader->ucode_dwords(), 4, shader->ucode_data().size(), f);
+        fclose(f);
+      }
+      std::string meta = fmt::format(
+          "{} {:016X} dwords={} regs={} interp={:X} colors={:X} depth={} kill={} memexport={} "
+          "dyn={} program_cntl={:08X} context_misc={:08X} interpolator_cntl={:08X}",
+          type, shader->ucode_data_hash(), shader->ucode_data().size(),
+          shader->register_static_address_bound(), shader->writes_interpolators(),
+          shader->writes_color_targets(), uint32_t(shader->writes_depth()),
+          uint32_t(shader->kills_pixels()), uint32_t(shader->memexport_eM_written()),
+          uint32_t(shader->uses_register_dynamic_addressing()),
+          regs.values[XE_GPU_REG_SQ_PROGRAM_CNTL], regs.values[XE_GPU_REG_SQ_CONTEXT_MISC],
+          regs.values[XE_GPU_REG_SQ_INTERPOLATOR_CNTL]);
+      for (const auto& binding : shader->vertex_bindings()) {
+        meta += fmt::format(" vb{}:{}", binding.fetch_constant, binding.stride_words);
+        for (const auto& attribute : binding.attributes) {
+          const auto& a = attribute.fetch_instr.attributes;
+          meta += fmt::format(",{}:{}:{}:{}", a.offset, uint32_t(a.data_format),
+                              uint32_t(a.is_signed), attribute.fetch_instr.result.storage_index);
+        }
+      }
+      for (const auto& binding : shader->texture_bindings()) {
+        meta += fmt::format(" tex{}:{}", binding.fetch_constant,
+                            uint32_t(binding.fetch_instr.dimension));
+      }
+      for (uint32_t loop = 0; loop < 32; ++loop) {
+        uint32_t value = regs.values[XE_GPU_REG_SHADER_CONSTANT_LOOP_00 + loop];
+        if (value) {
+          meta += fmt::format(" loop{}={:08X}", loop, value);
+        }
+      }
+      meta += '\n';
+      if (FILE* f = fopen((dir + "/meta.txt").c_str(), "ab")) {
+        fwrite(meta.data(), 1, meta.size(), f);
+        fclose(f);
+      }
+    };
+    dump(vertex_shader, 'v');
+    dump(static_cast<VulkanShader*>(active_pixel_shader()), 'p');
   }
   bool memexport_used_pixel = pixel_shader && (pixel_shader->memexport_eM_written() != 0);
   if (memexport_used_pixel) {

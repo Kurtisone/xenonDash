@@ -54,6 +54,8 @@ REXCVAR_DEFINE_BOOL(native_render_suppress_exempt_depth_only, true, "GPU",
 namespace rex::graphics {
 namespace {
 
+std::atomic<NativeCommandSink> g_command_sink{nullptr};
+std::atomic<void*> g_command_sink_user_data{nullptr};
 std::atomic<NativeGuestOutputRenderer> g_renderer{nullptr};
 std::atomic<void*> g_renderer_user_data{nullptr};
 // True while the registered renderer actually replaced the last presented
@@ -213,6 +215,20 @@ bool ShouldSuppressPassAtPitch(uint32_t surface_pitch) {
       // guessing which small surfaces matter.
       return !(surface_pitch == 1024 || surface_pitch <= 512);
   }
+}
+
+void SetNativeCommandSink(NativeCommandSink sink, void* user_data) {
+  g_command_sink_user_data.store(user_data);
+  g_command_sink.store(sink);
+  // Memory exports must reach guest memory: the renderer reads textures from there.
+  if (sink) rex::cvar::SetFlagByName("readback_memexport", "true");
+}
+
+bool HasNativeCommandSink() { return g_command_sink.load() != nullptr; }
+
+bool SendNativeCommand(const NativeCommandEvent& event) {
+  NativeCommandSink sink = g_command_sink.load();
+  return sink && sink(event, g_command_sink_user_data.load());
 }
 
 }  // namespace rex::graphics
