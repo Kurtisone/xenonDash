@@ -1149,6 +1149,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
   static void* ThreadStartRoutine(void* parameter);
   inline bool signaled() const override { return signaled_; }
   inline void post_execution() override {
+    // Every satisfied wait gets here, and a thread object can be waited on many times: joining twice is undefined
+    // (glibc lets it pass, bionic aborts on the invalid pthread_t).
+    if (joined_.exchange(true)) {
+      return;
+    }
     if (thread_) {
       pthread_join(thread_, nullptr);
     }
@@ -1162,6 +1167,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #endif
   }
   pthread_t thread_;
+  std::atomic<bool> joined_{false};
   bool signaled_;
   int exit_code_;
   State state_;             // Protected by state_mutex_
