@@ -26,6 +26,7 @@
 
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
+#include <rex/std_compat.h>
 #include <rex/system/achievement_manager.h>
 #include <rex/system/thread_state.h>
 #include <rex/thread/fiber.h>
@@ -284,7 +285,6 @@ class KernelState {
   void OnThreadExecute(XThread* thread);
   void OnThreadExit(XThread* thread);
   object_ref<XThread> GetThreadByID(uint32_t thread_id);
-
   FiberInfo* LookupFiber(uint32_t guest_addr);
   void RegisterFiber(uint32_t guest_addr, const FiberInfo& info);
   void UnregisterFiber(uint32_t guest_addr);
@@ -296,6 +296,9 @@ class KernelState {
   void UnregisterNotifyListener(XNotifyListener* listener);
   void BroadcastNotification(XNotificationID id, uint32_t data);
 
+  void SetUserContext(uint32_t user_index, uint32_t context_id, uint32_t value);
+  std::optional<uint32_t> GetUserContext(uint32_t user_index, uint32_t context_id) const;
+
   util::NativeList* dpc_list() { return &dpc_list_; }
 
   void CompleteOverlapped(uint32_t overlapped_ptr, X_RESULT result);
@@ -306,23 +309,24 @@ class KernelState {
   void CompleteOverlappedImmediateEx(uint32_t overlapped_ptr, X_RESULT result,
                                      uint32_t extended_error, uint32_t length);
 
-  void CompleteOverlappedDeferred(std::function<void()> completion_callback,
+  void CompleteOverlappedDeferred(std::move_only_function<void()> completion_callback,
                                   uint32_t overlapped_ptr, X_RESULT result,
-                                  std::function<void()> pre_callback = nullptr,
-                                  std::function<void()> post_callback = nullptr);
-  void CompleteOverlappedDeferredEx(std::function<void()> completion_callback,
+                                  std::move_only_function<void()> pre_callback = nullptr,
+                                  std::move_only_function<void()> post_callback = nullptr);
+  void CompleteOverlappedDeferredEx(std::move_only_function<void()> completion_callback,
                                     uint32_t overlapped_ptr, X_RESULT result,
                                     uint32_t extended_error, uint32_t length,
-                                    std::function<void()> pre_callback = nullptr,
-                                    std::function<void()> post_callback = nullptr);
+                                    std::move_only_function<void()> pre_callback = nullptr,
+                                    std::move_only_function<void()> post_callback = nullptr);
 
-  void CompleteOverlappedDeferred(std::function<X_RESULT()> completion_callback,
+  void CompleteOverlappedDeferred(std::move_only_function<X_RESULT()> completion_callback,
                                   uint32_t overlapped_ptr,
-                                  std::function<void()> pre_callback = nullptr,
-                                  std::function<void()> post_callback = nullptr);
+                                  std::move_only_function<void()> pre_callback = nullptr,
+                                  std::move_only_function<void()> post_callback = nullptr);
   void CompleteOverlappedDeferredEx(
-      std::function<X_RESULT(uint32_t&, uint32_t&)> completion_callback, uint32_t overlapped_ptr,
-      std::function<void()> pre_callback = nullptr, std::function<void()> post_callback = nullptr);
+      std::move_only_function<X_RESULT(uint32_t&, uint32_t&)> completion_callback,
+      uint32_t overlapped_ptr, std::move_only_function<void()> pre_callback = nullptr,
+      std::move_only_function<void()> post_callback = nullptr);
 
   bool Save(stream::ByteStream* stream);
   bool Restore(stream::ByteStream* stream);
@@ -366,6 +370,9 @@ class KernelState {
   std::vector<object_ref<XNotifyListener>> notify_listeners_;
   bool has_notified_startup_ = false;
 
+  mutable std::mutex user_contexts_mutex_;
+  std::unordered_map<uint64_t, uint32_t> user_contexts_;
+
   // Protected by global_critical_region_.
   std::unordered_map<uint32_t, FiberInfo> fiber_map_;
 
@@ -397,7 +404,7 @@ class KernelState {
   // Must be guarded by the global critical region.
   util::NativeList dpc_list_;
   std::condition_variable_any dispatch_cond_;
-  std::list<std::function<void()>> dispatch_queue_;
+  std::list<std::move_only_function<void()>> dispatch_queue_;
 
   friend class XObject;
 };

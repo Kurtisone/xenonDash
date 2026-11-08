@@ -12,18 +12,24 @@
 #include <rex/rex_app.h>
 
 #include <cstdlib>
+#include <functional>
+#include <string>
 
 #include <rex/assert.h>
+#include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/ui/flags.h>
 #include <rex/kernel/crt/heap.h>
 #include <rex/filesystem.h>
 #include <rex/logging/sink.h>
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/ui/overlay/achievement_toast.h>
 #include <rex/ui/overlay/achievements_overlay.h>
 #include <rex/ui/overlay/console_overlay.h>
 #include <rex/ui/overlay/debug_overlay.h>
+#include <rex/ui/overlay/fps_overlay.h>
+#include <rex/ui/overlay/quit_overlay.h>
 #include <rex/ui/overlay/settings_overlay.h>
 #include <rex/audio/audio_system.h>
 #include <rex/audio/sdl/sdl_audio_system.h>
@@ -39,12 +45,35 @@
 #include <rex/ui/keybinds.h>
 #include <rex/version.h>
 
+#if REX_PLATFORM_LINUX
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#endif
+
+#if REX_PLATFORM_WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <fmt/format.h>
 #include <imgui.h>
+#include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <optional>
 #include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
 
 REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
                       "GPU emulation plugin to load at startup (e.g. 'xenos'); empty disables "
@@ -53,6 +82,231 @@ REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
 
 namespace rex {
 
+namespace {
+
+// Changes one line of the config, keeping the player's comments and order
+// (SaveConfigValues rewrites the file sorted, without them).
+void SetConfigLine(const std::filesystem::path& path, std::string_view key, const std::string& value) {
+  if (path.empty()) {
+    return;
+  }
+  const std::string assignment = fmt::format("{} = {}", key, value);
+  std::string text, line;
+  bool replaced = false;
+  {
+    std::ifstream in(path);
+    while (std::getline(in, line)) {
+      const size_t equals = line.find_first_not_of(" \t", key.size());
+      if (line.rfind(key, 0) == 0 && equals != std::string::npos && line[equals] == '=') {
+        line = assignment;
+        replaced = true;
+      }
+      text += line + '\n';
+    }
+  }
+  if (!replaced) {
+    text += assignment + '\n';
+  }
+  auto temporary = path;
+  temporary += ".tmp";
+  std::ofstream(temporary, std::ios::binary) << text;
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+}
+
+constexpr bool kBlockShaderStorageStartup =
+#if REX_PLATFORM_WIN32
+    true;
+#else
+    false;
+#endif
+
+#if REX_PLATFORM_LINUX
+std::string Trim(std::string value) {
+  const auto first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return "";
+  }
+  const auto last = value.find_last_not_of(" \t\r\n");
+  return value.substr(first, last - first + 1);
+}
+
+std::string UnquoteOsReleaseValue(std::string value) {
+  value = Trim(std::move(value));
+  if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+    std::string unquoted;
+    unquoted.reserve(value.size() - 2);
+    bool escaped = false;
+    for (size_t i = 1; i + 1 < value.size(); ++i) {
+      const char ch = value[i];
+      if (escaped) {
+        unquoted.push_back(ch);
+        escaped = false;
+      } else if (ch == '\\') {
+        escaped = true;
+      } else {
+        unquoted.push_back(ch);
+      }
+    }
+    return unquoted;
+  }
+  return value;
+}
+
+std::optional<std::string> ReadOsReleaseValue(std::string_view key) {
+  std::ifstream file("/etc/os-release");
+  std::string line;
+  while (std::getline(file, line)) {
+    const auto equals = line.find('=');
+    if (equals == std::string::npos) {
+      continue;
+    }
+    if (std::string_view(line.data(), equals) == key) {
+      return UnquoteOsReleaseValue(line.substr(equals + 1));
+    }
+  }
+  return std::nullopt;
+}
+
+std::string TruncateForLog(std::string value) {
+  constexpr size_t kMaxLength = 512;
+  if (value.size() <= kMaxLength) {
+    return value;
+  }
+  value.resize(kMaxLength);
+  value += "...";
+  return value;
+}
+
+void LogEnvIfSet(const char* name) {
+  const char* value = std::getenv(name);
+  if (value && *value) {
+    REXLOG_INFO("  {}={}", name, TruncateForLog(value));
+  }
+}
+
+void LogLinuxRuntimeDiagnostics() {
+  REXLOG_INFO("Linux runtime diagnostics:");
+
+  const auto pretty_name = ReadOsReleaseValue("PRETTY_NAME");
+  const auto id = ReadOsReleaseValue("ID");
+  const auto version_id = ReadOsReleaseValue("VERSION_ID");
+  if (pretty_name) {
+    REXLOG_INFO("  OS: {}", *pretty_name);
+  }
+  if (id || version_id) {
+    REXLOG_INFO("  OS ID: {} {}", id.value_or("unknown"), version_id.value_or(""));
+  }
+
+  utsname uts = {};
+  if (uname(&uts) == 0) {
+    REXLOG_INFO("  Kernel: {} {} {}", uts.sysname, uts.release, uts.machine);
+  }
+#ifdef __GLIBC__
+  REXLOG_INFO("  glibc: {}", gnu_get_libc_version());
+#endif
+
+#if defined(__clang__)
+  REXLOG_INFO("  Compiler: clang {}", __clang_version__);
+#elif defined(__GNUC__)
+  REXLOG_INFO("  Compiler: GCC {}.{}.{}", __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__);
+#endif
+
+  REXLOG_INFO("Linux session environment:");
+  LogEnvIfSet("XDG_SESSION_TYPE");
+  LogEnvIfSet("XDG_CURRENT_DESKTOP");
+  LogEnvIfSet("DESKTOP_SESSION");
+  LogEnvIfSet("DISPLAY");
+  LogEnvIfSet("WAYLAND_DISPLAY");
+  LogEnvIfSet("GDK_BACKEND");
+  LogEnvIfSet("SDL_VIDEODRIVER");
+  LogEnvIfSet("LD_LIBRARY_PATH");
+
+  REXLOG_INFO("Steam runtime environment:");
+  LogEnvIfSet("SteamAppId");
+  LogEnvIfSet("SteamGameId");
+  LogEnvIfSet("STEAM_COMPAT_APP_ID");
+  LogEnvIfSet("STEAM_COMPAT_CLIENT_INSTALL_PATH");
+  LogEnvIfSet("STEAM_COMPAT_DATA_PATH");
+  LogEnvIfSet("STEAM_RUNTIME");
+  LogEnvIfSet("STEAM_RUNTIME_LIBRARY_PATH");
+  LogEnvIfSet("STEAM_RUNTIME_HEAVY");
+  LogEnvIfSet("PRESSURE_VESSEL_RUNTIME");
+  LogEnvIfSet("PRESSURE_VESSEL_APP_ID");
+  LogEnvIfSet("container");
+
+  REXLOG_INFO("Steam Deck / gamescope environment:");
+  LogEnvIfSet("SteamDeck");
+  LogEnvIfSet("STEAMOS");
+  LogEnvIfSet("GAMESCOPE_WAYLAND_DISPLAY");
+  LogEnvIfSet("GAMESCOPE_EXTERNAL_OVERLAY");
+  LogEnvIfSet("ENABLE_GAMESCOPE_WSI");
+  LogEnvIfSet("MESA_VK_WSI_PRESENT_MODE");
+  LogEnvIfSet("RADV_PERFTEST");
+  LogEnvIfSet("VK_ICD_FILENAMES");
+  LogEnvIfSet("VK_DRIVER_FILES");
+}
+
+#endif
+
+// Once a close is requested the process must terminate even if a teardown
+// step deadlocks (a wedged GPU worker or guest thread otherwise leaves a
+// not-responding process the user has to kill): give the orderly shutdown a
+// grace window, then force the exit.
+void StartForcedExitWatchdog(const char* reason) {
+  std::thread([reason]() {
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    // The teardown this guards can wedge with the process heap lock orphaned
+    // (a guest thread suspended or terminated mid-allocation), so the kill
+    // path must not allocate or run lock-taking shutdown: logging and
+    // std::_Exit are both off-limits on Windows (ExitProcess acquires the
+    // heap lock inside RtlExitUserProcess, deadlocking the watchdog itself).
+    // TerminateProcess skips user-mode cleanup entirely; on POSIX std::_Exit
+    // is a plain exit_group with no lock use. The marker is emitted through
+    // heap-free primitives only.
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "%s watchdog terminating process after shutdown timeout\n",
+                  reason);
+#if REX_PLATFORM_WIN32
+    OutputDebugStringA(msg);
+    HANDLE log_handle = GetStdHandle(STD_ERROR_HANDLE);
+    if (log_handle != INVALID_HANDLE_VALUE && log_handle != nullptr) {
+      DWORD written = 0;
+      WriteFile(log_handle, msg, DWORD(std::strlen(msg)), &written, nullptr);
+    }
+    TerminateProcess(GetCurrentProcess(), EXIT_SUCCESS);
+#else
+    ssize_t written = write(STDERR_FILENO, msg, std::strlen(msg));
+    (void)written;
+    std::_Exit(EXIT_SUCCESS);
+#endif
+  }).detach();
+}
+
+}  // namespace
+
+REXCVAR_DEFINE_BOOL(advanced_settings_overlay_enabled, false, "UI/Advanced",
+                    "Enable the developer cvar browser on F4")
+    .debug_only();
+
+REXCVAR_DEFINE_STRING(gpu_backend, "auto", "GPU",
+                      "Graphics API used for rendering (auto, d3d12, vulkan). Auto prefers "
+                      "Direct3D 12 when available. Applied at startup; when the selected API "
+                      "fails to initialize, any other compiled-in backend is tried.")
+    .allowed({"auto", "d3d12", "vulkan"})
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
+REXCVAR_DEFINE_BOOL(quit_dialog, false, "UI",
+                    "Offer a \"Quit the game?\" dialog on Escape and on the menu_chord controller "
+                    "chord (RB+Start by default), for games without a quit option of their own")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
+REXCVAR_DEFINE_BOOL(input_require_window_focus, false, "Input",
+                    "Ignore controller input while the game window is not focused (the window "
+                    "focus state is unreliable under gamescope and on Android)");
+REXCVAR_DEFINE_BOOL(show_fps_counter, false, "UI", "Show the guest FPS counter overlay")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
 // --- ReXApp ---
 
 ReXApp::~ReXApp() = default;
@@ -60,6 +314,18 @@ ReXApp::~ReXApp() = default;
 ReXApp::ReXApp(ui::WindowedAppContext& ctx, std::string_view name, PPCImageInfo ppc_info,
                std::string_view usage)
     : WindowedApp(ctx, name, usage), ppc_info_(ppc_info) {}
+
+std::string_view ReXApp::GetBuildTitle() const {
+  return REXGLUE_BUILD_TITLE;
+}
+
+std::string_view ReXApp::GetBuildStamp() const {
+  return REXGLUE_BUILD_STAMP;
+}
+
+std::string ReXApp::GetWindowTitle() const {
+  return std::string(GetName()) + " " + std::string(GetBuildTitle());
+}
 
 std::unique_ptr<ui::ImGuiDialog> ReXApp::CreateAchievementsOverlay() {
   if (!runtime_ || !runtime_->kernel_state() || !imgui_drawer_ || !immediate_drawer_) {
@@ -96,16 +362,62 @@ bool ReXApp::OnInitialize() {
     return true;
   }
 
+#if REX_PLATFORM_MAC
+  // Let the platform event loop run once before runtime setup. SDL creates the
+  // Cocoa window synchronously, but the app may not visibly activate if guest
+  // initialization starts before the first event-loop pass.
+  app_context().CallInUIThreadDeferred([this, paths = std::move(*paths)]() mutable {
+    if (shutting_down_.load(std::memory_order_acquire))
+      return;
+    if (!ConstructRuntime(paths)) {
+      app_context().QuitFromUIThread();
+      return;
+    }
+    LaunchModule();
+  });
+#else
   if (!ConstructRuntime(*paths))
     return false;
   LaunchModule();
+#endif
   return true;
 }
 
 bool ReXApp::SetupEnvironment() {
-  auto exe_dir = rex::filesystem::GetExecutableFolder();
+  // App root, not executable folder: inside a macOS .app bundle the config
+  // and logs stay next to the bundle, where users can find them.
+  auto exe_dir = rex::filesystem::GetAppRootFolder();
+  auto config_path = exe_dir / (std::string(GetName()) + ".toml");
+
+  // Load config before resolving cvar-backed paths such as game_data_root.
+  if (std::filesystem::exists(config_path))
+    rex::cvar::LoadConfig(config_path);
+
+  toml::table config_table;
+  bool has_config_table = false;
+  if (std::filesystem::exists(config_path)) {
+    try {
+      config_table = toml::parse_file(config_path.string());
+      has_config_table = true;
+    } catch (const toml::parse_error&) {
+      has_config_table = false;
+    }
+  }
+
+  auto config_string = [&](std::string_view key) -> std::optional<std::string> {
+    if (!has_config_table) {
+      return std::nullopt;
+    }
+    if (auto value = config_table[key].value<std::string>()) {
+      return *value;
+    }
+    return std::nullopt;
+  };
 
   std::filesystem::path game_dir;
+  if (auto config_value = config_string("game_data_root")) {
+    game_dir = *config_value;
+  }
   std::string game_data_cvar = REXCVAR_GET(game_data_root);
   if (!game_data_cvar.empty()) {
     game_dir = game_data_cvar;
@@ -113,15 +425,22 @@ bool ReXApp::SetupEnvironment() {
 
   // User data: cvar override, or platform user directory
   std::filesystem::path user_dir;
+  if (auto config_value = config_string("user_data_root")) {
+    user_dir = *config_value;
+  }
   std::string user_data_cvar = REXCVAR_GET(user_data_root);
   if (!user_data_cvar.empty()) {
     user_dir = user_data_cvar;
-  } else {
+  }
+  if (user_dir.empty()) {
     user_dir = rex::filesystem::GetUserFolder() / GetName();
   }
 
   // Update data: cvar override, or empty (opt-in)
   std::filesystem::path update_dir;
+  if (auto config_value = config_string("update_data_root")) {
+    update_dir = *config_value;
+  }
   std::string update_data_cvar = REXCVAR_GET(update_data_root);
   if (!update_data_cvar.empty()) {
     update_dir = update_data_cvar;
@@ -129,21 +448,31 @@ bool ReXApp::SetupEnvironment() {
 
   // Cache: cvar override, or user_dir/cache
   std::filesystem::path cache_dir;
+  // cache_path is the pre-0.10 name of cache_root, still honored in configs.
+  if (auto config_value = config_string("cache_path")) {
+    cache_dir = *config_value;
+  }
+  if (auto config_value = config_string("cache_root")) {
+    cache_dir = *config_value;
+  }
   std::string cache_root_cvar = REXCVAR_GET(cache_root);
   if (!cache_root_cvar.empty()) {
     cache_dir = cache_root_cvar;
-  } else {
+  }
+  if (cache_dir.empty()) {
     cache_dir = user_dir / "cache";
   }
 
   std::filesystem::path metadata_dir;
+  if (auto config_value = config_string("metadata_root")) {
+    metadata_dir = *config_value;
+  }
   std::string metadata_root_cvar = REXCVAR_GET(metadata_root);
   if (!metadata_root_cvar.empty()) {
     metadata_dir = metadata_root_cvar;
   }
 
-  PathConfig path_config{game_dir,  user_dir,     update_dir,
-                         cache_dir, metadata_dir, exe_dir / (std::string(GetName()) + ".toml")};
+  PathConfig path_config{game_dir, user_dir, update_dir, cache_dir, metadata_dir, config_path};
   OnConfigurePaths(path_config);
   game_data_root_ = path_config.game_data_root;
   user_data_root_ = path_config.user_data_root;
@@ -153,24 +482,21 @@ bool ReXApp::SetupEnvironment() {
   config_path_ = path_config.config_path;
   resolved_defaults_ = std::move(path_config);
 
-  // Load config FIRST so log cvars have final values
-  if (std::filesystem::exists(config_path_))
+  // OnConfigurePaths may point at another config file; load it as well so log
+  // cvars have final values.
+  if (config_path_ != config_path && std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
 
-  // Late-phase logging
-  std::string log_file_cvar = REXCVAR_GET(log_file);
   std::string log_level_str = REXCVAR_GET(log_level);
   if (REXCVAR_GET(log_verbose) && log_level_str == "info")
     log_level_str = "trace";
 
-  auto category_levels = rex::ParseCategoryLevelsFromConfig(config_path_);
-  auto log_config = rex::BuildLogConfig(log_file_cvar.empty() ? nullptr : log_file_cvar.c_str(),
-                                        log_level_str, category_levels);
-  if (log_file_cvar.empty()) {
-    log_config.app_name = std::string(GetName());
-    log_config.log_dir = (exe_dir / "logs").string();
-  }
-
+  auto log_config =
+      rex::BuildLogConfig(log_level_str, rex::ParseCategoryLevelsFromConfig(config_path_));
+  log_config.app_name = std::string(GetName());
+  log_config.log_dir = exe_dir / "logs";
+  OnConfigureLogging(log_config);
+  rex::ApplyLogCvarOverrides(log_config);
   rex::InitLogging(log_config);
   rex::RegisterLogLevelCallback();
 
@@ -182,7 +508,12 @@ bool ReXApp::SetupEnvironment() {
   if (std::filesystem::exists(config_path_))
     REXLOG_DEBUG("Loaded config: {}", config_path_.filename().string());
 
-  REXLOG_DEBUG("{} starting", GetName());
+  // Include the build title so support logs identify the exact build.
+  if (auto build_title = GetBuildTitle(); !build_title.empty()) {
+    REXLOG_INFO("{} starting {}", GetName(), build_title);
+  } else {
+    REXLOG_INFO("{} starting", GetName());
+  }
   if (!game_data_root_.empty()) {
     REXLOG_DEBUG("  Game directory: {}", game_data_root_.string());
   }
@@ -196,6 +527,9 @@ bool ReXApp::SetupEnvironment() {
   if (!metadata_root_.empty()) {
     REXLOG_DEBUG("  Metadata root:  {}", metadata_root_.string());
   }
+#if REX_PLATFORM_LINUX
+  LogLinuxRuntimeDiagnostics();
+#endif
 
   return true;
 }
@@ -207,8 +541,30 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
     return false;
   }
-  if (!std::filesystem::is_directory(paths.game_data_root)) {
-    auto msg = fmt::format("--game_data_root does not exist: {}", paths.game_data_root.string());
+  // The error_code form: on Android an inaccessible folder (permissions) makes
+  // the throwing form abort the app before anything is shown.
+  std::error_code game_dir_error;
+  if (!std::filesystem::is_directory(paths.game_data_root, game_dir_error)) {
+    auto msg = game_dir_error
+                   ? fmt::format("--game_data_root cannot be read: {} ({})",
+                                 paths.game_data_root.string(), game_dir_error.message())
+                   : fmt::format("--game_data_root does not exist: {}",
+                                 paths.game_data_root.string());
+#if REX_PLATFORM_ANDROID
+    // Which component Android refuses, and whose it is.
+    REXLOG_ERROR("App uid {} gid {}", getuid(), getgid());
+    std::filesystem::path component;
+    for (const auto& part : paths.game_data_root / "default.xex") {
+      component /= part;
+      struct stat st;
+      if (stat(component.c_str(), &st) == 0) {
+        REXLOG_ERROR("  {}: uid {} gid {} mode {:o}", component.string(), st.st_uid, st.st_gid,
+                     st.st_mode);
+      } else {
+        REXLOG_ERROR("  {}: {}", component.string(), strerror(errno));
+      }
+    }
+#endif
     REXLOG_ERROR("{}", msg);
     rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
     return false;
@@ -224,6 +580,18 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
       std::make_unique<rex::Runtime>(paths.game_data_root, paths.user_data_root,
                                      paths.update_data_root, paths.cache_root, paths.metadata_root);
   runtime_->set_app_context(&app_context());
+  config_.config_path = paths.config_path;
+
+  // Recompiled guest code is linked into the host executable, while the kernel
+  // imports live in rexruntime. Keep the exe-side clock state in sync with
+  // Runtime::Setup so mftb and KeQueryPerformanceFrequency agree.
+  rex::chrono::Clock::set_guest_tick_frequency(50000000);
+  rex::chrono::Clock::set_guest_system_time_base(rex::chrono::Clock::QueryHostSystemTime());
+  rex::chrono::Clock::set_guest_time_scalar(1.0);
+  auto guest_tick_ratio = rex::chrono::Clock::guest_tick_ratio();
+  REXLOG_INFO("Host guest clock initialized: frequency={} ratio={}/{}",
+              rex::chrono::Clock::guest_tick_frequency(), guest_tick_ratio.first,
+              guest_tick_ratio.second);
 
   // Window and ImGui drawer already exist from SetupPresentation; publish them
   // to the runtime before Setup so hooks and native rendering see them.
@@ -248,13 +616,32 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     ppc_info_.register_modules(runtime_->kernel_state());
   }
 
-  if (imgui_drawer_) {
-    auto* input_sys = static_cast<rex::input::InputSystem*>(runtime_->input_system());
-    if (input_sys) {
-      input_sys->SetActiveCallback([this]() {
-        if (!debug_overlay_ && !console_overlay_ && !settings_overlay_ && !achievements_overlay_)
-          return true;
-        return !imgui_drawer_->GetIO().WantCaptureMouse;
+  if (auto* input_sys = static_cast<rex::input::InputSystem*>(runtime_->input_system())) {
+    input_sys->SetActiveCallback([this]() {
+      // No guest input while the window is in the background, or while an
+      // interactive overlay or the quit dialog takes it. Passive dialogs (FPS
+      // counter, achievement toast) stay registered for the whole session, so
+      // HasDialogs() alone would gate the game permanently.
+      // Opt-in: the SDL window's focus state isn't reliable everywhere (on
+      // the Steam Deck and on Android the title screen never took Start).
+      if (REXCVAR_GET(input_require_window_focus) && window_ && !window_->HasFocus()) {
+        return false;
+      }
+      if (quit_dialog_open_.load(std::memory_order_acquire)) {
+        return false;
+      }
+      if (!imgui_drawer_ ||
+          (!debug_overlay_ && !console_overlay_ && !settings_overlay_ && !achievements_overlay_)) {
+        return true;
+      }
+      const auto& io = imgui_drawer_->GetIO();
+      return !io.WantCaptureMouse && !io.WantCaptureKeyboard;
+    });
+    // The controller chord (menu_chord, RB+Start by default) offers to quit
+    // the game. It fires on the guest thread that polls input.
+    if (REXCVAR_GET(quit_dialog)) {
+      input_sys->SetMenuChordCallback([this]() {
+        app_context().CallInUIThread([this]() { ToggleQuitDialog(); });
       });
     }
   }
@@ -313,8 +700,34 @@ bool ReXApp::SetupPresentation() {
 
   OnPreSetup(config_);
 
-  if (!config_.graphics && !config_.gpu_plugin.empty()) {
-    config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin);
+  // Candidate plugin backends in preference order. The gpu_backend cvar
+  // (already loaded from the config/settings files by SetupEnvironment) puts
+  // the requested API first; "auto" prefers Direct3D 12 where it exists. When
+  // the first candidate fails to come up, the next one is tried.
+  std::vector<const char*> backends;
+  const std::string requested = REXCVAR_GET(gpu_backend);
+#if REX_PLATFORM_WIN32
+  if (requested == "vulkan") {
+    backends = {"vulkan", "d3d12"};
+  } else {
+    backends = {"d3d12", "vulkan"};
+  }
+#else
+  if (requested == "d3d12") {
+    REXLOG_WARN("gpu_backend=d3d12 is not available on this platform; using vulkan");
+  }
+  backends = {"vulkan"};
+#endif
+
+  const bool plugin_graphics = !config_.graphics && !config_.gpu_plugin.empty();
+  size_t backend_index = 0;
+  if (plugin_graphics) {
+    for (; backend_index < backends.size(); ++backend_index) {
+      config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin, backends[backend_index]);
+      if (config_.graphics) {
+        break;
+      }
+    }
     if (!config_.graphics) {
       // Fatal by design: no silent headless fallback.
       auto msg =
@@ -326,23 +739,39 @@ bool ReXApp::SetupPresentation() {
   }
 
   if (config_.graphics) {
-    X_STATUS status = config_.graphics->SetupPresentation(&app_context());
-    if (XFAILED(status)) {
+    for (;;) {
+      X_STATUS status = config_.graphics->SetupPresentation(&app_context());
+      if (!XFAILED(status)) {
+        if (plugin_graphics) {
+          REXLOG_INFO("Graphics backend: {} (gpu_backend={})", backends[backend_index], requested);
+        }
+        break;
+      }
       REXLOG_ERROR("Graphics presentation setup failed: {:08X}", status);
-      return false;
+      // A consumer-provided graphics system has no fallback.
+      if (!plugin_graphics) {
+        return false;
+      }
+      std::unique_ptr<rex::system::IGraphicsSystem> next;
+      while (!next && ++backend_index < backends.size()) {
+        next = rex::system::LoadGpuPlugin(config_.gpu_plugin, backends[backend_index]);
+      }
+      if (!next) {
+        return false;
+      }
+      REXLOG_WARN("Trying the {} graphics backend instead", backends[backend_index]);
+      config_.graphics = std::move(next);
     }
   }
 
   // Create window
-  window_ = rex::ui::Window::Create(app_context(), GetName(), 1280, 720);
+  window_ = rex::ui::Window::Create(app_context(), GetName());
   if (!window_) {
     REXLOG_ERROR("Failed to create window");
     return false;
   }
 
-  // Set window title with SDK build stamp
-  std::string title = std::string(GetName()) + " " + REXGLUE_BUILD_TITLE;
-  window_->SetTitle(title);
+  window_->SetTitle(GetWindowTitle());
 
   window_->AddListener(this);
   window_->AddInputListener(this, 0);
@@ -350,11 +779,40 @@ bool ReXApp::SetupPresentation() {
   if (REXCVAR_GET(fullscreen)) {
     window_->SetFullscreen(true);
   }
-  rex::cvar::RegisterChangeCallback("fullscreen", [this](std::string_view, std::string_view value) {
-    if (window_) {
-      window_->SetFullscreen(rex::string::from_string<bool>(value, false));
-    }
+  window_->SetMonitor(REXCVAR_GET(monitor));
+
+  auto on_window_cvar = [this](const char* name, std::function<void(std::string_view)> apply) {
+    rex::cvar::RegisterChangeCallback(
+        name, [this, apply = std::move(apply)](std::string_view, std::string_view value) {
+          app_context().CallInUIThread([this, apply, value = std::string(value)] {
+            if (window_) {
+              apply(value);
+            }
+          });
+        });
+  };
+
+  on_window_cvar("fullscreen", [this](std::string_view value) {
+    window_->SetFullscreen(rex::string::from_string<bool>(value, false));
   });
+  on_window_cvar("fullscreen_exclusive",
+                 [this](std::string_view) { window_->RefreshFullscreen(); });
+  on_window_cvar("monitor", [this](std::string_view value) {
+    window_->SetMonitor(rex::string::from_string<int32_t>(value, 0));
+  });
+  auto apply_window_size = [this](std::string_view) {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    rex::ui::Window::ResolveConfiguredLogicalSize(width, height);
+    window_->SetDesiredLogicalSize(width, height);
+  };
+  on_window_cvar("window_width", apply_window_size);
+  on_window_cvar("window_height", apply_window_size);
+  on_window_cvar("resolution", [this, apply_window_size](std::string_view value) {
+    apply_window_size(value);
+    window_->RefreshFullscreen();
+  });
+
   window_->Open();
 
   auto* graphics_system = config_.graphics.get();
@@ -394,14 +852,70 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
   // gated eager font upload in SetImmediateDrawer is skipped (font uploads
   // lazily on the first Draw instead).
   imgui_drawer_->SetPresenterAndImmediateDrawer(presenter, drawer);
-  rex::ui::RegisterBind("bind_debug_overlay", "F3", "Toggle debug overlay", [this] {
-    if (debug_overlay_) {
-      debug_overlay_.reset();
-    } else {
-      debug_overlay_ =
-          std::make_unique<ui::DebugOverlayDialog>(imgui_drawer_.get(), frame_stats_provider_);
+  // Guest frame statistics come from the emulated-Xenos presenter; detached
+  // mode has none, so the FPS counter stays off there.
+  auto update_guest_frame_stats_enabled = [this, presenter]() {
+    if (presenter) {
+      presenter->SetGuestFrameStatsEnabled(fps_overlay_ != nullptr || debug_overlay_ != nullptr);
     }
-  });
+  };
+  if (presenter) {
+    if (!frame_stats_provider_) {
+      frame_stats_provider_ = [presenter]() {
+        ui::Presenter::GuestFrameStats stats = presenter->GetGuestFrameStats();
+        return ui::FrameStats{stats.frame_time_ms, stats.fps, stats.frame_count};
+      };
+    }
+    rex::ui::RegisterBind("bind_fps_counter", "F2", "Toggle FPS counter",
+                          [this, presenter, update_guest_frame_stats_enabled] {
+                            if (fps_overlay_) {
+                              fps_overlay_.reset();
+                            } else {
+                              fps_overlay_ = std::make_unique<ui::FpsOverlayDialog>(
+                                  imgui_drawer_.get(), presenter);
+                            }
+                            REXCVAR_SET(show_fps_counter, fps_overlay_ != nullptr);
+                            update_guest_frame_stats_enabled();
+                            if (!config_path_.empty()) {
+                              rex::cvar::SaveConfigValues(config_path_, {"show_fps_counter"});
+                            }
+                          });
+    if (REXCVAR_GET(show_fps_counter)) {
+      fps_overlay_ = std::make_unique<ui::FpsOverlayDialog>(imgui_drawer_.get(), presenter);
+    }
+    // The settings menu (and console/config reload) write show_fps_counter
+    // through cvar::SetFlagByName - without a change callback the value
+    // only stuck on disk and the overlay object never followed (the menu
+    // toggle looked dead). Add/RemoveDialog are safe mid-draw: the drawer
+    // iterates by index and adjusts it on removal. The F2 bind above
+    // already syncs the overlay itself before setting the cvar, so this
+    // callback no-ops for that path.
+    rex::cvar::RegisterChangeCallback(
+        "show_fps_counter",
+        [this, presenter, update_guest_frame_stats_enabled](std::string_view, std::string_view) {
+          const bool want = REXCVAR_GET(show_fps_counter);
+          if (want == (fps_overlay_ != nullptr)) {
+            return;
+          }
+          if (want) {
+            fps_overlay_ = std::make_unique<ui::FpsOverlayDialog>(imgui_drawer_.get(), presenter);
+          } else {
+            fps_overlay_.reset();
+          }
+          update_guest_frame_stats_enabled();
+        });
+  }
+  rex::ui::RegisterBind("bind_debug_overlay", "F3", "Toggle debug overlay",
+                        [this, update_guest_frame_stats_enabled] {
+                          if (debug_overlay_) {
+                            debug_overlay_.reset();
+                          } else {
+                            debug_overlay_ = std::make_unique<ui::DebugOverlayDialog>(
+                                imgui_drawer_.get(), frame_stats_provider_, GetBuildStamp());
+                          }
+                          update_guest_frame_stats_enabled();
+                        });
+  update_guest_frame_stats_enabled();
   rex::ui::RegisterBind("bind_console", "Backtick", "Toggle console overlay", [this] {
     if (console_overlay_) {
       console_overlay_.reset();
@@ -410,12 +924,20 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
     }
   });
   rex::ui::RegisterBind("bind_settings", "F4", "Toggle settings overlay", [this] {
+    if (!REXCVAR_GET(advanced_settings_overlay_enabled)) {
+      return;
+    }
     if (settings_overlay_) {
       settings_overlay_.reset();
     } else {
       settings_overlay_ = std::make_unique<ui::SettingsDialog>(imgui_drawer_.get(), config_path_);
     }
   });
+  // Only when enabled: a bound key is consumed, and apps may use Escape.
+  if (REXCVAR_GET(quit_dialog)) {
+    rex::ui::RegisterBind("bind_quit", "Escape", "Open the quit dialog",
+                          [this] { ToggleQuitDialog(); });
+  }
   rex::ui::RegisterBind("bind_achievements", "F7", "Toggle achievements overlay", [this] {
     if (achievements_overlay_) {
       achievements_overlay_.reset();
@@ -425,6 +947,109 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
   });
 
   OnCreateDialogs(imgui_drawer_.get());
+}
+
+ReXApp::VideoSettings ReXApp::MakeVideoSettings() {
+  // Offered when the app has a frame_rate_cap setting (a live one).
+  VideoSettings video;
+  ui::QuitDialog::FrameRate& frame_rate = video.frame_rate;
+  const std::string cap = rex::cvar::GetFlagByName("frame_rate_cap");
+  if (!cap.empty()) {
+    frame_rate.rates = {30, 40, 60};
+    frame_rate.format = ui::QuitDialog::Text("Frame rate: %d FPS", "Images par seconde : %d");
+    frame_rate.current = std::atoi(cap.c_str());
+    frame_rate.set = [this](int rate) {
+      rex::cvar::SetFlagByName("frame_rate_cap", std::to_string(rate));
+      SetConfigLine(config_path_, "frame_rate_cap", std::to_string(rate));
+    };
+  }
+  // Offered when the app renders natively: how much larger than the console.
+  ui::QuitDialog::FrameRate& resolution = video.resolution;
+  const std::string scale = rex::cvar::GetFlagByName("native_gpu_render_scale");
+  if (!scale.empty()) {
+    resolution.rates = {720, 1080, 1440};
+    resolution.current = std::atoi(scale.c_str()) * 720 / 100;
+    resolution.format = ui::QuitDialog::Text("Resolution: %dp", "Résolution : %dp");
+    resolution.set = [this](int lines) {
+      const std::string percent = std::to_string(lines * 100 / 720);
+      rex::cvar::SetFlagByName("native_gpu_render_scale", percent);
+      SetConfigLine(config_path_, "native_gpu_render_scale", percent);
+    };
+  }
+  // And its shape.
+  ui::QuitDialog::FrameRate& aspect = video.aspect;
+  const std::string width = rex::cvar::GetFlagByName("native_gpu_aspect");
+  if (!width.empty()) {
+    aspect.rates = {16, 21, 32};
+    aspect.current = std::atoi(width.c_str());
+    aspect.format = ui::QuitDialog::Text("Format: %d:9", "Format : %d:9");
+    aspect.set = [this](int value) {
+      rex::cvar::SetFlagByName("native_gpu_aspect", std::to_string(value));
+      SetConfigLine(config_path_, "native_gpu_aspect", std::to_string(value));
+    };
+  }
+  // Vsync is the swapchain's present mode, on the Vulkan presenter.
+  ui::QuitDialog::Vsync& vsync = video.vsync;
+  const std::string immediate = rex::cvar::GetFlagByName("vulkan_allow_present_mode_immediate");
+  auto* graphics_system = runtime_ ? runtime_->graphics_system() : nullptr;
+  if (!immediate.empty() && graphics_system && graphics_system->presenter()) {
+    vsync.enabled = immediate == "false";
+    vsync.set = [this, presenter = graphics_system->presenter()](bool enabled) {
+      const std::string value = enabled ? "false" : "true";
+      for (const char* name : {"vulkan_allow_present_mode_immediate", "vulkan_allow_present_mode_mailbox"}) {
+        rex::cvar::SetFlagByName(name, value);
+        SetConfigLine(config_path_, name, value);
+      }
+      // A new swapchain, outside the UI drawers.
+      app_context().CallInUIThreadDeferred([presenter] { presenter->OnSurfaceResizeFromUIThread(); });
+    };
+  }
+  return video;
+}
+
+void ReXApp::ToggleQuitDialog() {
+  if (quit_dialog_) {
+    quit_dialog_.reset();
+    quit_dialog_open_.store(false, std::memory_order_release);
+    return;
+  }
+  if (!imgui_drawer_ || shutting_down_.load(std::memory_order_acquire)) {
+    return;
+  }
+  auto poll_gamepad = [this]() {
+    ui::QuitDialog::Gamepad pad;
+    auto* input_sys =
+        runtime_ ? static_cast<rex::input::InputSystem*>(runtime_->input_system()) : nullptr;
+    rex::input::X_INPUT_GAMEPAD gamepad = {};
+    if (input_sys && input_sys->GetUiGamepadState(&gamepad)) {
+      pad.connected = true;
+      pad.buttons = static_cast<uint16_t>(gamepad.buttons);
+      pad.thumb_ly = static_cast<int16_t>(gamepad.thumb_ly);
+    }
+    return pad;
+  };
+  // Both actions run inside the dialog's own draw, so tear it down afterwards.
+  auto on_quit = [this]() {
+    app_context().CallInUIThreadDeferred([this]() {
+      quit_dialog_.reset();
+      quit_dialog_open_.store(false, std::memory_order_release);
+      if (window_) {
+        window_->RequestClose();
+      }
+    });
+  };
+  auto on_cancel = [this]() {
+    app_context().CallInUIThreadDeferred([this]() {
+      quit_dialog_.reset();
+      quit_dialog_open_.store(false, std::memory_order_release);
+    });
+  };
+  VideoSettings video = MakeVideoSettings();
+  quit_dialog_ = std::make_unique<ui::QuitDialog>(imgui_drawer_.get(), std::move(poll_gamepad),
+                                                  std::move(on_quit), std::move(on_cancel),
+                                                  std::move(video.frame_rate), std::move(video.vsync),
+                                                  std::move(video.resolution), std::move(video.aspect));
+  quit_dialog_open_.store(true, std::memory_order_release);
 }
 
 void ReXApp::LaunchModule() {
@@ -455,13 +1080,17 @@ void ReXApp::LaunchModule() {
       app_context().QuitFromUIThread();
       return;
     }
+#if REX_PLATFORM_MAC
+    main_thread_ = main_thread;
+#endif
 
     auto* graphics_system = runtime_->graphics_system();
     if (graphics_system && !runtime_->cache_root().empty()) {
       uint32_t title_id = runtime_->kernel_state()->title_id();
       if (title_id != 0) {
         REXLOG_INFO("Initializing shader storage for title {:08X}...", title_id);
-        graphics_system->InitializeShaderStorage(runtime_->cache_root(), title_id, true);
+        graphics_system->InitializeShaderStorage(runtime_->cache_root(), title_id,
+                                                 kBlockShaderStorageStartup);
       }
     }
 
@@ -498,7 +1127,13 @@ void ReXApp::OnKeyDown(ui::KeyEvent& e) {
 void ReXApp::OnClosing(ui::UIEvent& e) {
   (void)e;
   REXLOG_INFO("Window closing, shutting down...");
+  StartForcedExitWatchdog("Window close");
   shutting_down_.store(true, std::memory_order_release);
+#if REX_PLATFORM_MAC
+  if (main_thread_ && main_thread_->is_running()) {
+    main_thread_->Terminate(0);
+  }
+#endif
   if (runtime_ && runtime_->kernel_state()) {
     runtime_->kernel_state()->TerminateTitle();
   }
@@ -557,13 +1192,26 @@ void ReXApp::OnDestroy() {
   // Notify subclass before cleanup
   OnShutdown();
 
+#if REX_PLATFORM_MAC
+  shutting_down_.store(true, std::memory_order_release);
+  if (main_thread_ && main_thread_->is_running()) {
+    main_thread_->Terminate(0);
+  }
+#endif
+
   // Unregister overlay keybinds before destroying dialogs
+  rex::ui::UnregisterBind("bind_fps_counter");
   rex::ui::UnregisterBind("bind_debug_overlay");
   rex::ui::UnregisterBind("bind_console");
   rex::ui::UnregisterBind("bind_settings");
   rex::ui::UnregisterBind("bind_achievements");
+  rex::ui::UnregisterBind("bind_quit");
+  // The show_fps_counter callback captures `this` - drop it before teardown.
+  rex::cvar::UnregisterChangeCallbacks("show_fps_counter");
 
   // ImGui cleanup (reverse of setup)
+  fps_overlay_.reset();
+  quit_dialog_.reset();
   if (achievement_notification_listener_ != 0) {
     if (runtime_ && runtime_->kernel_state()) {
       achievements().UnregisterCallback(achievement_notification_listener_);
@@ -597,6 +1245,15 @@ void ReXApp::OnDestroy() {
   }
   if (module_thread_.joinable()) {
     module_thread_.join();
+  }
+#if REX_PLATFORM_MAC
+  main_thread_ = nullptr;
+#endif
+  // Input drivers may still be registered as window listeners. Detach them
+  // before destroying the SDL window so their backend state is released in
+  // listener order.
+  if (runtime_ && runtime_->input_system()) {
+    static_cast<rex::input::InputSystem*>(runtime_->input_system())->Shutdown();
   }
   if (window_) {
     window_->RemoveInputListener(this);

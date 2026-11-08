@@ -27,13 +27,14 @@
 #include <rex/stream.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/mmio_handler.h>
+#include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
 #include <rex/thread.h>
 
 // TODO(benvanik): move xbox.h out
 #include <rex/system/xtypes.h>
 
-REXCVAR_DEFINE_BOOL(protect_zero, true, "Memory", "Protect the zero page from reads and writes")
+REXCVAR_DEFINE_BOOL(protect_zero, false, "Memory", "Protect the zero page from reads and writes")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
@@ -42,6 +43,13 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
 REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
 namespace rex::memory {
+
+thread_local PhysicalMemoryInvalidationDiagnostics physical_memory_invalidation_diagnostics_;
+
+const PhysicalMemoryInvalidationDiagnostics& GetPhysicalMemoryInvalidationDiagnostics() {
+  return physical_memory_invalidation_diagnostics_;
+}
+
 
 uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_shift) {
   return rex::round_up(value, page_size) >> page_size_shift;
@@ -207,6 +215,16 @@ bool Memory::Initialize() {
                               !REXCVAR_GET(protect_zero)
                                   ? memory::kMemoryProtectRead | memory::kMemoryProtectWrite
                                   : memory::kMemoryProtectNoAccess);
+  // Some titles read through a null base with a positive offset above the
+  // protected zero page during startup. Keep the guest heap metadata unchanged,
+  // but commit this host page so raw recompiled loads don't crash before guest
+  // initialization can finish.
+  if (!rex::memory::AllocFixed(virtual_membase_ + 0x10000, 0x10000,
+                               rex::memory::AllocationType::kCommit,
+                               rex::memory::PageAccess::kReadWrite)) {
+    REXSYS_ERROR("Unable to commit low null-offset page at 0x00010000");
+    return false;
+  }
   heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, memory::kMemoryAllocationReserve,
                              memory::kMemoryProtectNoAccess);
 
@@ -609,7 +627,8 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
           reinterpret_cast<uintptr_t>(host_address) & ~(uintptr_t(host_page_size - 1));
       if (rex::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
                                rex::memory::PageAccess::kReadWrite, nullptr)) {
-        REXSYS_WARN(
+        // Also reached when another thread has just cleared the same watch.
+        REXSYS_DEBUG(
             "Recovered stale physical page protection for guest {:08X} (host {:016X}, "
             "guest_protect {:08X})",
             virtual_address, static_cast<uint64_t>(page_base), guest_protect);
@@ -2247,6 +2266,23 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
                heap_size_ - (physical_address_start - physical_address_offset));
   uint32_t unwatch_first = 0;
   uint32_t unwatch_last = UINT32_MAX;
+
+  PhysicalMemoryInvalidationDiagnostics previous_diagnostics =
+      physical_memory_invalidation_diagnostics_;
+  physical_memory_invalidation_diagnostics_ = {};
+  physical_memory_invalidation_diagnostics_.valid = true;
+  physical_memory_invalidation_diagnostics_.virtual_address = virtual_address;
+  physical_memory_invalidation_diagnostics_.physical_address = physical_address_start;
+  physical_memory_invalidation_diagnostics_.length = physical_length;
+  physical_memory_invalidation_diagnostics_.exact_range = unwatch_exact_range;
+  physical_memory_invalidation_diagnostics_.unprotect = unprotect;
+  if (rex::runtime::ThreadState* thread_state = rex::runtime::ThreadState::Get()) {
+    physical_memory_invalidation_diagnostics_.thread_id = thread_state->thread_id();
+    if (PPCContext* ppc_context = thread_state->context()) {
+      physical_memory_invalidation_diagnostics_.lr = static_cast<uint32_t>(ppc_context->lr);
+      physical_memory_invalidation_diagnostics_.stack = ppc_context->r1.u32;
+    }
+  }
   for (auto invalidation_callback : memory_->physical_memory_invalidation_callbacks_) {
     std::pair<uint32_t, uint32_t> callback_unwatch_range =
         invalidation_callback->first(invalidation_callback->second, physical_address_start,
@@ -2258,6 +2294,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
                                      std::max(callback_unwatch_range.second, uint32_t(1)) - 1));
     }
   }
+  physical_memory_invalidation_diagnostics_ = previous_diagnostics;
   if (!unwatch_exact_range) {
     // Always unwatch at least the requested pages.
     unwatch_first = std::min(unwatch_first, physical_address_start);

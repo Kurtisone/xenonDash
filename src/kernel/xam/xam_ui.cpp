@@ -21,6 +21,7 @@ REXCVAR_DEFINE_BOOL(headless, false, "Kernel",
                     "Don't display any UI, using defaults for prompts as needed");
 #include <rex/kernel/xam/private.h>
 #include <rex/hook.h>
+#include <rex/input/input_system.h>
 #include <rex/types.h>
 #include <rex/system/xtypes.h>
 #include <rex/thread.h>
@@ -54,6 +55,35 @@ using namespace rex::system;
 
 extern std::atomic<int> xam_dialogs_shown_;
 
+namespace {
+
+// Holds guest input for as long as a dialog is on screen, so the title does
+// not act on the presses driving it - including the one that dismisses it.
+class ScopedGuestInputBlock {
+ public:
+  ScopedGuestInputBlock() {
+    auto* runtime = REX_KERNEL_STATE()->emulator();
+    input_system_ =
+        runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
+    if (input_system_) {
+      input_system_->AddUIInputBlocker();
+    }
+  }
+  ~ScopedGuestInputBlock() {
+    if (input_system_) {
+      input_system_->RemoveUIInputBlocker();
+    }
+  }
+
+  ScopedGuestInputBlock(const ScopedGuestInputBlock&) = delete;
+  ScopedGuestInputBlock& operator=(const ScopedGuestInputBlock&) = delete;
+
+ private:
+  rex::input::InputSystem* input_system_ = nullptr;
+};
+
+}  // namespace
+
 class XamDialog : public rex::ui::ImGuiDialog {
  public:
   void set_close_callback(std::function<void()> close_callback) {
@@ -81,6 +111,7 @@ X_RESULT xeXamDispatchDialog(T* dialog, std::function<X_RESULT(T*)> close_callba
     REX_KERNEL_STATE()->BroadcastNotification(0x9, true);
   };
   auto run = [dialog, close_callback]() -> X_RESULT {
+    ScopedGuestInputBlock input_block;
     X_RESULT result;
     dialog->set_close_callback(
         [&dialog, &result, &close_callback]() { result = close_callback(dialog); });
@@ -122,6 +153,7 @@ X_RESULT xeXamDispatchDialogEx(T* dialog,
     REX_KERNEL_STATE()->BroadcastNotification(0x9, true);
   };
   auto run = [dialog, close_callback](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
+    ScopedGuestInputBlock input_block;
     rex::ui::WindowedAppContext* app_context = REX_KERNEL_STATE()->emulator()->app_context();
     X_RESULT result;
     dialog->set_close_callback([&dialog, &result, &extended_error, &length, &close_callback]() {
@@ -366,28 +398,36 @@ class KeyboardInputDialog : public XamDialog {
   bool cancelled() const { return cancelled_; }
 
   void OnDraw(ImGuiIO& io) override {
-    bool first_draw = false;
     if (!has_opened_) {
       ImGui::OpenPopup(title_.c_str());
       has_opened_ = true;
-      first_draw = true;
+      focus_request_frames_ = 10;
     }
     if (ImGui::BeginPopupModal(title_.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       if (description_.size()) {
         ImGui::TextWrapped("%s", description_.c_str());
       }
-      if (first_draw) {
+      if (focus_request_frames_) {
         ImGui::SetKeyboardFocusHere();
       }
       if (ImGui::InputText("##body", text_buffer_.data(), text_buffer_.size(),
                            ImGuiInputTextFlags_EnterReturnsTrue)) {
-        text_ = std::string(text_buffer_.data(), text_buffer_.size());
+        // Note: constructing from the pointer only - the buffer is
+        // NUL-padded to max_length, and (data, size) would keep the padding.
+        text_ = std::string(text_buffer_.data());
         cancelled_ = false;
         ImGui::CloseCurrentPopup();
         Close();
       }
+      if (focus_request_frames_) {
+        if (ImGui::IsItemActive()) {
+          focus_request_frames_ = 0;
+        } else {
+          --focus_request_frames_;
+        }
+      }
       if (ImGui::Button("OK")) {
-        text_ = std::string(text_buffer_.data(), text_buffer_.size());
+        text_ = std::string(text_buffer_.data());
         cancelled_ = false;
         ImGui::CloseCurrentPopup();
         Close();
@@ -408,6 +448,7 @@ class KeyboardInputDialog : public XamDialog {
 
  private:
   bool has_opened_ = false;
+  uint32_t focus_request_frames_ = 0;
   std::string title_;
   std::string description_;
   std::string default_text_;

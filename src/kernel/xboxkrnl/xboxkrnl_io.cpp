@@ -169,7 +169,12 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   *handle_out = handle;
   if (XFAILED(result)) {
-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    // Games probe loose files before their archives: not finding one is routine.
+    if (result == X_STATUS_NO_SUCH_FILE) {
+      REXKRNL_DEBUG("[NtCreateFile] not found: path='{}'", target_path);
+    } else {
+      REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+    }
   } else {
     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
@@ -455,7 +460,7 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
                                mapped_void object_attribs, u32 num_concurrent_threads) {
-  auto completion = new XIOCompletion(REX_KERNEL_STATE());
+  auto completion = object_ref<XIOCompletion>(new XIOCompletion(REX_KERNEL_STATE()));
   if (out_handle) {
     *out_handle = completion->handle();
   }
@@ -488,7 +493,7 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
 
   auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
   if (!port) {
-    status = X_STATUS_INVALID_HANDLE;
+    return X_STATUS_INVALID_HANDLE;
   }
 
   uint64_t timeout_ticks = timeout ? static_cast<uint32_t>(*timeout)

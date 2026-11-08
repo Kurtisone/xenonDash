@@ -12,6 +12,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -135,6 +136,94 @@ void ApplyTomlTable(const toml::table& table, const std::string& prefix) {
       }
     }
   }
+}
+
+bool WriteConfigValue(toml::table& config, const FlagEntry& entry, const std::string& value) {
+  switch (entry.type) {
+    case FlagType::Boolean:
+      config.insert_or_assign(entry.name, value == "true" || value == "1" || value == "yes");
+      return true;
+    case FlagType::Int32:
+    case FlagType::Int64: {
+      int64_t parsed = 0;
+      auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+      if (ec == std::errc()) {
+        config.insert_or_assign(entry.name, parsed);
+        return true;
+      }
+      return false;
+    }
+    case FlagType::Uint32:
+    case FlagType::Uint64: {
+      uint64_t parsed = 0;
+      auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+      if (ec == std::errc()) {
+        if (parsed <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+          config.insert_or_assign(entry.name, static_cast<int64_t>(parsed));
+        } else {
+          config.insert_or_assign(entry.name, value);
+        }
+        return true;
+      }
+      return false;
+    }
+    case FlagType::Double: {
+      double parsed = 0.0;
+      if (ParseDouble(value, parsed)) {
+        config.insert_or_assign(entry.name, parsed);
+        return true;
+      }
+      return false;
+    }
+    case FlagType::String:
+      config.insert_or_assign(entry.name, value);
+      return true;
+    case FlagType::Command:
+      return false;
+  }
+  return false;
+}
+
+bool WriteConfigFile(const std::filesystem::path& config_path, const toml::table& config) {
+  if (auto parent = config_path.parent_path(); !parent.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec) {
+      REXLOG_ERROR("SaveConfig: failed to create {}: {}", parent.string(), ec.message());
+      return false;
+    }
+  }
+
+  // Write to a temporary sibling and rename it over the target so an
+  // interrupted write (crash, power loss, full disk) cannot leave a truncated
+  // config file behind.
+  std::filesystem::path temp_path = config_path;
+  temp_path += ".tmp";
+  {
+    std::ofstream file(temp_path, std::ios::trunc);
+    if (!file) {
+      REXLOG_ERROR("SaveConfig: failed to open {}", temp_path.string());
+      return false;
+    }
+    file << "# Auto-generated cvar configuration\n";
+    file << config;
+    file.flush();
+    if (!file) {
+      REXLOG_ERROR("SaveConfig: failed to write {}", temp_path.string());
+      std::error_code ec;
+      std::filesystem::remove(temp_path, ec);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(temp_path, config_path, ec);
+  if (ec) {
+    REXLOG_ERROR("SaveConfig: failed to replace {}: {}", config_path.string(), ec.message());
+    std::error_code remove_ec;
+    std::filesystem::remove(temp_path, remove_ec);
+    return false;
+  }
+  return true;
 }
 
 // todo(tomc): move restart manager to Runtime
@@ -691,21 +780,72 @@ bool IsFinalized() {
 }
 
 void SaveConfig(const std::filesystem::path& config_path) {
-  std::string content = SerializeToTOML();
-  if (content.empty()) {
-    REXLOG_DEBUG("SaveConfig: no modified flags to save");
-    return;
-  }
-
   try {
-    std::ofstream file(config_path);
-    if (!file) {
-      REXLOG_ERROR("SaveConfig: failed to open {}", config_path.string());
-      return;
+    toml::table config;
+
+    {
+      std::lock_guard lock(GetRegistryMutex());
+      for (const auto& entry : GetRegistryStorage()) {
+        if (entry.getter() == entry.default_value) {
+          continue;
+        }
+
+        const std::string value = entry.getter();
+        WriteConfigValue(config, entry, value);
+      }
     }
-    file << "# Auto-generated cvar configuration\n";
-    file << content;
-    REXLOG_INFO("Saved config to {}", config_path.string());
+
+    if (WriteConfigFile(config_path, config)) {
+      REXLOG_INFO("Saved config to {}", config_path.string());
+    }
+  } catch (const std::exception& e) {
+    REXLOG_ERROR("SaveConfig: {}", e.what());
+  }
+}
+
+void SaveConfigValues(const std::filesystem::path& config_path,
+                      std::initializer_list<std::string_view> names) {
+  SaveConfigValues(config_path, std::vector<std::string_view>(names));
+}
+
+void SaveConfigValues(const std::filesystem::path& config_path,
+                      const std::vector<std::string_view>& names) {
+  try {
+    // Merge into the existing file so keys saved by other callers survive. A
+    // malformed existing file must not abort the save: it would never load
+    // anyway, and rewriting it from the current cvar values is the only way
+    // persistence can recover.
+    toml::table config;
+    if (std::filesystem::exists(config_path)) {
+      try {
+        config = toml::parse_file(config_path.string());
+      } catch (const toml::parse_error& err) {
+        REXLOG_WARN("SaveConfigValues: existing config {} is malformed ({}), rewriting it",
+                    config_path.string(), err.description());
+      }
+    }
+
+    {
+      std::lock_guard lock(GetRegistryMutex());
+      auto& index = GetRegistryIndex();
+      auto& registry = GetRegistryStorage();
+      for (std::string_view name : names) {
+        auto it = index.find(std::string(name));
+        if (it == index.end()) {
+          REXLOG_WARN("SaveConfigValues: unknown cvar '{}'", name);
+          continue;
+        }
+        const auto& entry = registry[it->second];
+        if (entry.type == FlagType::Command) {
+          continue;
+        }
+        WriteConfigValue(config, entry, entry.getter());
+      }
+    }
+
+    if (WriteConfigFile(config_path, config)) {
+      REXLOG_INFO("Saved config to {}", config_path.string());
+    }
   } catch (const std::exception& e) {
     REXLOG_ERROR("SaveConfig: {}", e.what());
   }

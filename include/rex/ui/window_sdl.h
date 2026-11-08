@@ -34,6 +34,7 @@ class WindowSDL final : public Window {
   void* GetNativeWindowHandle() const override;
   bool SetRelativeMouseMode(bool enable) override;
   bool WarpMouseToCenter(int32_t& x_out, int32_t& y_out) override;
+  bool GetDisplayPixelSize(uint32_t& width, uint32_t& height) const override;
 
   // Called by SDLWindowedAppContext on the UI thread.
   void HandleWindowEvent(SDL_Event& event);
@@ -42,14 +43,24 @@ class WindowSDL final : public Window {
   void HandleMouseEvent(SDL_Event& event);
   void HandleDropEvent(SDL_Event& event);
   void HandlePaintEvent();
+#if REX_PLATFORM_ANDROID
+  // Android destroys the window's native surface while the app is in the
+  // background and makes a new one when it comes back. Called on the UI thread
+  // for SDL_EVENT_WILL_ENTER_BACKGROUND / SDL_EVENT_DID_ENTER_FOREGROUND.
+  void OnAndroidEnterBackground();
+  void OnAndroidEnterForeground();
+#endif
 
  protected:
   uint32_t GetLatestDpiImpl() const override;
+  float QueryDisplayRefreshHzImpl() const override;
 
   bool OpenImpl() override;
   void RequestCloseImpl() override;
 
   void ApplyNewFullscreen() override;
+  void ApplyNewMonitor() override;
+  void ApplyNewDesiredLogicalSize() override;
   void ApplyNewTitle() override;
   void ApplyNewMouseCapture() override;
   void ApplyNewMouseRelease() override;
@@ -71,6 +82,8 @@ class WindowSDL final : public Window {
   void PerformClose();
   void DestroySDLWindow();
 
+  void ApplyFullscreenModeNow();
+  void CenterOnConfiguredDisplay();
   void ApplyCursorVisibilityNow();
   void ApplyTextInputActiveNow();
   void RearmCursorAutoHideTimer();
@@ -78,6 +91,17 @@ class WindowSDL final : public Window {
   // Ratio between SDL window coordinates and the physical pixels listeners
   // expect. Never zero.
   float GetPixelDensity() const;
+
+#if REX_PLATFORM_ANDROID
+  // Reattaches the presenter once SDL has the new native window.
+  void SyncAndroidSurface();
+  static uint32_t AndroidResumeTimerCallback(void* userdata, SDL_TimerID timer_id,
+                                             uint32_t interval);
+  // The ANativeWindow the presenter's surface was made for.
+  void* android_native_window_ = nullptr;
+  bool android_in_background_ = false;
+  std::atomic<int> android_resume_checks_{0};
+#endif
 
   SDL_Window* sdl_window_ = nullptr;
   SDL_WindowID sdl_window_id_ = 0;

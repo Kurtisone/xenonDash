@@ -39,11 +39,21 @@ class ImGuiDialog {
 
   void Draw();
 
+  // Whether the dialog needs the UI to repaint continuously while it's open
+  // (interactive dialogs - input handling, animations). Passive readouts
+  // should return false so they only repaint when something else (such as a
+  // new guest output frame) triggers a paint - a continuous repaint loop
+  // presents without new guest frames, inflating externally measured FPS and
+  // burning CPU/GPU.
+  virtual bool WantsContinuousRepaint() const { return true; }
+
  protected:
   ImGuiDialog(ImGuiDrawer* imgui_drawer);
 
   ImGuiDrawer* imgui_drawer() const { return imgui_drawer_; }
   ImGuiIO& GetIO();
+  void SetDrawActive(bool active);
+  bool IsDrawActive() const { return is_draw_active_; }
 
   // Closes the dialog and returns to any waiters.
   void Close();
@@ -54,6 +64,7 @@ class ImGuiDialog {
 
  private:
   ImGuiDrawer* imgui_drawer_ = nullptr;
+  bool is_draw_active_ = true;
   bool has_close_pending_ = false;
   std::vector<rex::thread::Fence*> waiting_fences_;
 };

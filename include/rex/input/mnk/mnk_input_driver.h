@@ -38,6 +38,11 @@ class MnkInputDriver final : public InputDriver,
 
   void EnumerateDevices(std::vector<DeviceInfo>& out) override;
   X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) override;
+  // Keyboard/mouse reach the host UI directly; exposing the emulated pad here
+  // would double-apply every keypress in overlay navigation.
+  X_RESULT GetDeviceStateUi(DeviceId, X_INPUT_STATE*) override {
+    return X_ERROR_DEVICE_NOT_CONNECTED;
+  }
   X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                  X_INPUT_CAPABILITIES* out_caps) override;
   X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) override;
@@ -49,6 +54,7 @@ class MnkInputDriver final : public InputDriver,
   // WindowInputListener
   void OnKeyDown(rex::ui::KeyEvent& e) override;
   void OnKeyUp(rex::ui::KeyEvent& e) override;
+  void OnKeyChar(rex::ui::KeyEvent& e) override;
   void OnMouseDown(rex::ui::MouseEvent& e) override;
   void OnMouseUp(rex::ui::MouseEvent& e) override;
   void OnMouseMove(rex::ui::MouseEvent& e) override;
@@ -62,6 +68,15 @@ class MnkInputDriver final : public InputDriver,
   bool IsEnabled() const;
   void SetKeyState(uint16_t vk, bool down);
   void EnqueueKeystroke(uint16_t vk_pad, bool down);
+  /// Appends to the keystroke queue, evicting the oldest entry once it is full.
+  void PushKeystroke(const X_INPUT_KEYSTROKE& ks);
+  /// Queues one raw key for the guest, with its unicode and modifier state.
+  /// Passthrough only.
+  void EnqueueRawKeystroke(const rex::ui::KeyEvent& e, bool down);
+  /// Re-evaluates every bind against the current key state and queues a
+  /// keystroke for each pad button that changed. Call with state_mutex_ held
+  /// after any key or mouse button moves.
+  void RefreshBoundKeystrokesLocked();
 
   // Called from the guest thread. The rest of the capture path stays on the UI
   // thread, since every Window call in it reaches SDL.
@@ -103,8 +118,12 @@ class MnkInputDriver final : public InputDriver,
 
   std::atomic<bool> has_focus_{true};
 
-  // Keystroke queue
+  // Keystroke queue. In passthrough it carries raw keys; otherwise the
+  // VK_PAD_* codes of the bound buttons.
   std::queue<X_INPUT_KEYSTROKE> keystroke_queue_;
+  // Which binds were pressed at the last evaluation, to diff against. One bit
+  // per entry of the bind table.
+  uint32_t bound_pressed_ = 0;
 
   // Synthèse des keystrokes à partir des transitions de l'état manette émulé
   // (les UI XUI, comme le Dashboard, ne lisent que XamInputGetKeystrokeEx).

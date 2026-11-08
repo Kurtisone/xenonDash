@@ -45,18 +45,26 @@ endfunction()
 # runtime DLL staging is the host's job (see rexglue_configure_target).
 #==========================================================
 function(rexglue_apply_target_settings target_name)
+    set(_rexglue_target_processor "${CMAKE_SYSTEM_PROCESSOR}")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES _rexglue_osx_arch_count)
+        if(_rexglue_osx_arch_count EQUAL 1)
+            set(_rexglue_target_processor "${CMAKE_OSX_ARCHITECTURES}")
+        endif()
+    endif()
+
     if(UNIX AND NOT APPLE)
         # Large executable support
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        if(_rexglue_target_processor MATCHES "x86_64|AMD64")
             target_link_options(${target_name} PRIVATE -Wl,--no-relax)
             target_compile_options(${target_name} PRIVATE -mcmodel=large)
-        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
+        elseif(_rexglue_target_processor MATCHES "aarch64|ARM64")
             target_compile_options(${target_name} PRIVATE -march=armv8-a)
         endif()
     endif()
 
-    if(NOT MSVC)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    if(NOT MSVC AND NOT APPLE)
+        if(_rexglue_target_processor MATCHES "x86_64|AMD64")
             target_compile_options(${target_name} PRIVATE -msse4.1)
         endif()
     endif()
@@ -83,6 +91,18 @@ function(rexglue_configure_target target_name)
 
     target_compile_definitions(${target_name} PRIVATE
         REXGLUE_BUILD_CONFIG="$<CONFIG>")
+
+    if(TARGET imgui::imgui)
+        # Headers only. The ImGui implementation lives inside the runtime
+        # library (which exports it); linking the object library here would
+        # give the host its own second copy of ImGui with a separate,
+        # never-initialized context (GImGui == nullptr), so any host-side
+        # ImGuiDialog subclass would crash on its first ImGui:: call.
+        target_include_directories(${target_name} PRIVATE
+            $<TARGET_PROPERTY:imgui::imgui,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}/rexglue-sdk/include)
 
     if(UNIX AND NOT APPLE)
         set_target_properties(${target_name} PROPERTIES
@@ -202,7 +222,12 @@ function(rexglue_configure_module_target target_name)
         )
     endif()
 
-    if(UNIX AND NOT APPLE)
+    if(APPLE)
+        set_target_properties(${target_name} PROPERTIES
+            INSTALL_RPATH "@loader_path"
+            BUILD_WITH_INSTALL_RPATH ON
+        )
+    elseif(UNIX AND NOT APPLE)
         set_target_properties(${target_name} PROPERTIES
             INSTALL_RPATH "$ORIGIN"
             BUILD_WITH_INSTALL_RPATH ON

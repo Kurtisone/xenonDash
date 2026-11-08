@@ -15,6 +15,9 @@
 #include "pe/pe_image.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <unordered_map>
 
 #include <fmt/format.h>
@@ -31,6 +34,10 @@
 #include <rex/system/xex_module.h>
 #include <rex/system/xmodule.h>
 #include <rex/types.h>
+
+REXCVAR_DEFINE_BOOL(writable_code_segments, false, "Memory",
+                    "Enables a program to write to its own code segments in memory")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 static const uint8_t xe_xex2_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x28, 0xFD, 0xC3,
                                                0x40, 0x58, 0x3F, 0xBB, 0x08, 0x96, 0xBF, 0x91};
@@ -57,6 +64,62 @@ void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
 }
 
 namespace rex::runtime {
+
+namespace {
+
+std::string DumpSafeModuleName(std::string_view name) {
+  std::string safe;
+  safe.reserve(name.size());
+  for (char ch : name) {
+    const bool allowed = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                         (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.';
+    safe.push_back(allowed ? ch : '_');
+  }
+  return safe.empty() ? "module" : safe;
+}
+
+void MaybeDumpLoadedXexImage(const XexModule& module) {
+  const char* dump_dir_value = std::getenv("REXGLUE_DUMP_XEX_IMAGE_DIR");
+  if (!dump_dir_value || !*dump_dir_value) {
+    return;
+  }
+
+  std::error_code ec;
+  const std::filesystem::path dump_dir = std::filesystem::path(dump_dir_value);
+  std::filesystem::create_directories(dump_dir, ec);
+  if (ec) {
+    REXLOG_WARN("Failed to create XEX dump directory {}: {}", dump_dir.string(), ec.message());
+    return;
+  }
+
+  const std::string safe_name = DumpSafeModuleName(module.name());
+  const std::filesystem::path image_path =
+      dump_dir / fmt::format("{}_{:08X}_{:08X}.bin", safe_name, module.base_address(),
+                             module.image_size());
+  std::ofstream image_file(image_path, std::ios::binary);
+  if (!image_file) {
+    REXLOG_WARN("Failed to open XEX image dump {}", image_path.string());
+    return;
+  }
+
+  const uint8_t* image_data = module.memory()->TranslateVirtual(module.base_address());
+  image_file.write(reinterpret_cast<const char*>(image_data), module.image_size());
+  image_file.close();
+
+  const std::filesystem::path meta_path =
+      dump_dir / fmt::format("{}_{:08X}_{:08X}.txt", safe_name, module.base_address(),
+                             module.image_size());
+  std::ofstream meta_file(meta_path);
+  if (meta_file) {
+    meta_file << "name=" << module.name() << "\n";
+    meta_file << fmt::format("base=0x{:08X}\n", module.base_address());
+    meta_file << fmt::format("size=0x{:08X}\n", module.image_size());
+    meta_file << fmt::format("entry=0x{:08X}\n", module.entry_point());
+  }
+  REXLOG_INFO("Dumped loaded XEX image {} to {}", module.name(), image_path.string());
+}
+
+}  // namespace
 
 using rex::system::KernelState;
 
@@ -932,6 +995,9 @@ bool XexModule::LoadContinue() {
     REXLOG_ERROR("Failed to load XEX PE headers!");
     return false;
   }
+  REXLOG_INFO("XEX image loaded at {:08X}-{:08X} (size {:08X})", base_address_,
+              base_address_ + image_size(), image_size());
+  MaybeDumpLoadedXexImage(*this);
 
   // Parse any "unsafe" headers into safer variants
   xex2_opt_generic_u32* alternate_titleids;
@@ -1011,7 +1077,10 @@ bool XexModule::LoadContinue() {
     }
   }
 
-  // Setup memory protection.
+  // Native recomp code performs direct host stores for guest writes. Some
+  // titles write to pages described as read-only in the XEX metadata, so keep
+  // loaded image pages writable instead of letting host page protection turn
+  // valid guest stores into access violations.
   for (uint32_t i = 0, page = 0; i < sec_header->page_descriptor_count; i++) {
     // Byteswap the bitfield manually.
     xex2_page_descriptor desc;
@@ -1022,7 +1091,10 @@ bool XexModule::LoadContinue() {
     switch (desc.info) {
       case XEX_SECTION_CODE:
       case XEX_SECTION_READONLY_DATA:
-        heap->Protect(address, size, memory::kMemoryProtectRead);
+        heap->Protect(address, size,
+                      REXCVAR_GET(writable_code_segments)
+                          ? memory::kMemoryProtectRead | memory::kMemoryProtectWrite
+                          : memory::kMemoryProtectRead);
         break;
       case XEX_SECTION_DATA:
         heap->Protect(address, size, memory::kMemoryProtectRead | memory::kMemoryProtectWrite);

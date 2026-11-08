@@ -17,15 +17,22 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 
 #include <rex/image_info.h>
+#include <rex/platform.h>
+#include <rex/logging/types.h>
 #include <rex/runtime.h>
+#if REX_PLATFORM_MAC
+#include <rex/system/xthread.h>
+#endif
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
 #include <rex/ui/immediate_drawer.h>
 #include <rex/ui/overlay/debug_overlay.h>
+#include <rex/ui/overlay/quit_overlay.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app.h>
@@ -49,6 +56,8 @@ struct PathConfig {
 namespace ui {
 class AchievementNotificationDialog;
 class ConsoleDialog;
+class FpsOverlayDialog;
+class QuitDialog;
 class SettingsDialog;
 }  // namespace ui
 
@@ -89,6 +98,16 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
  public:
   ~ReXApp() override;
 
+  // The settings the quit dialog offers, each with its live setter (which also
+  // saves it). An app can offer them in its own menus.
+  struct VideoSettings {
+    ui::QuitDialog::FrameRate frame_rate;
+    ui::QuitDialog::FrameRate resolution;
+    ui::QuitDialog::FrameRate aspect;
+    ui::QuitDialog::Vsync vsync;
+  };
+  VideoSettings MakeVideoSettings();
+
  protected:
   ReXApp(ui::WindowedAppContext& ctx, std::string_view name, PPCImageInfo ppc_info,
          std::string_view usage = "");
@@ -113,6 +132,8 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   /// Called after path defaults are computed, before Runtime is constructed.
   /// Override to adjust game/user/update data paths programmatically.
   virtual void OnConfigurePaths(PathConfig& paths) { (void)paths; }
+
+  virtual void OnConfigureLogging(LogConfig& config) { (void)config; }
 
   /// Called after SetupPresentation returns (window and ImGui drawer are live)
   /// and before Runtime construction. Override to resolve paths from user
@@ -148,6 +169,15 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
 
   /// Called after logging is initialized. Add log sinks here.
   virtual void OnPostInitLogging() {}
+
+  /// Product-specific title suffix shown in the host window title.
+  virtual std::string_view GetBuildTitle() const;
+
+  /// Product-specific build stamp shown in debug overlays.
+  virtual std::string_view GetBuildStamp() const;
+
+  /// Product-specific host window title.
+  virtual std::string GetWindowTitle() const;
 
   /// Called after Runtime::LoadXexImage() succeeds. The XEX is loaded and
   /// mapped into guest memory but the module has not launched.
@@ -268,6 +298,8 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   // independently of how the presenter/drawer were obtained. `presenter` may be
   // null (detached mode).
   void SetupOverlays(ui::Presenter* presenter, ui::ImmediateDrawer* drawer);
+  // Opens or closes the "Quit the game?" dialog. UI thread only.
+  void ToggleQuitDialog();
 
   // WindowedApp overrides
   bool OnInitialize() override;
@@ -296,6 +328,9 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   std::filesystem::path metadata_root_;
   std::unique_ptr<Runtime> runtime_;
   std::unique_ptr<ui::Window> window_;
+#if REX_PLATFORM_MAC
+  system::object_ref<system::XThread> main_thread_;
+#endif
   std::thread module_thread_;
   std::atomic<bool> shutting_down_{false};
   std::unique_ptr<ui::ImmediateDrawer> immediate_drawer_;
@@ -306,6 +341,10 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   std::unique_ptr<ui::DebugOverlayDialog> debug_overlay_;
   std::unique_ptr<ui::ConsoleDialog> console_overlay_;
   std::unique_ptr<ui::SettingsDialog> settings_overlay_;
+  std::unique_ptr<ui::FpsOverlayDialog> fps_overlay_;
+  std::unique_ptr<ui::QuitDialog> quit_dialog_;
+  // Mirrors quit_dialog_ for the input gate, which runs on guest threads.
+  std::atomic<bool> quit_dialog_open_{false};
   std::unique_ptr<ui::ImGuiDialog> achievements_overlay_;
   std::shared_ptr<ui::AchievementNotificationDialog> achievement_notification_;
   uint64_t achievement_notification_listener_ = 0;

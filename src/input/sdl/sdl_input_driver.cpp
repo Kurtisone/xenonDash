@@ -9,12 +9,16 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
+#include <string_view>
 
 #include <rex/assert.h>
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/input/flags.h>
 #include <rex/input/sdl/sdl_input_driver.h>
 #include <rex/logging.h>
@@ -22,6 +26,12 @@
 
 REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
                       "Path to SDL gamecontroller mappings file");
+REXCVAR_DEFINE_BOOL(hid_hide_steam_input_duplicates, true, "Input",
+                    "When Steam Input exposes its virtual gamepad, hide the physical Valve "
+                    "controllers it already stands for (Steam Deck, Steam Controller), so one "
+                    "pad does not show up as two players");
+REXCVAR_DEFINE_UINT32(hid_sdl_rumble_duration_ms, 100, "Input",
+                      "SDL rumble pulse duration for nonzero XInput vibration");
 
 namespace rex::input::sdl {
 
@@ -29,6 +39,126 @@ namespace {
 
 // SDL clamps to SDL_MAX_RUMBLE_DURATION_MS, which is not a public constant.
 constexpr uint32_t kRumbleDurationMs = 0xFFFF;
+
+const char* JoystickTypeName(SDL_JoystickType t) {
+  switch (t) {
+    case SDL_JOYSTICK_TYPE_UNKNOWN:
+      return "Unknown";
+    case SDL_JOYSTICK_TYPE_GAMEPAD:
+      return "Gamepad";
+    case SDL_JOYSTICK_TYPE_WHEEL:
+      return "Wheel";
+    case SDL_JOYSTICK_TYPE_ARCADE_STICK:
+      return "ArcadeStick";
+    case SDL_JOYSTICK_TYPE_FLIGHT_STICK:
+      return "FlightStick";
+    case SDL_JOYSTICK_TYPE_DANCE_PAD:
+      return "DancePad";
+    case SDL_JOYSTICK_TYPE_GUITAR:
+      return "Guitar";
+    case SDL_JOYSTICK_TYPE_DRUM_KIT:
+      return "DrumKit";
+    case SDL_JOYSTICK_TYPE_ARCADE_PAD:
+      return "ArcadePad";
+    case SDL_JOYSTICK_TYPE_THROTTLE:
+      return "Throttle";
+    default:
+      return "?";
+  }
+}
+
+const char* XInputSubTypeName(uint8_t s) {
+  switch (s) {
+    case XINPUT_DEVSUBTYPE_GAMEPAD:
+      return "GAMEPAD";
+    case XINPUT_DEVSUBTYPE_WHEEL:
+      return "WHEEL";
+    case XINPUT_DEVSUBTYPE_ARCADE_STICK:
+      return "ARCADE_STICK";
+    case XINPUT_DEVSUBTYPE_FLIGHT_STICK:
+      return "FLIGHT_STICK";
+    case XINPUT_DEVSUBTYPE_DANCE_PAD:
+      return "DANCE_PAD";
+    case XINPUT_DEVSUBTYPE_GUITAR:
+      return "GUITAR";
+    case XINPUT_DEVSUBTYPE_GUITAR_ALTERNATE:
+      return "GUITAR_ALTERNATE";
+    case XINPUT_DEVSUBTYPE_DRUM_KIT:
+      return "DRUM_KIT";
+    case XINPUT_DEVSUBTYPE_GUITAR_BASS:
+      return "GUITAR_BASS";
+    case XINPUT_DEVSUBTYPE_ARCADE_PAD:
+      return "ARCADE_PAD";
+    default:
+      return "?";
+  }
+}
+
+// 'needle' must be lowercase ASCII.
+bool NameContainsCI(const char* name, std::string_view needle) {
+  if (!name || needle.empty()) {
+    return false;
+  }
+  const std::string_view haystack(name);
+  return std::search(
+             haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) == static_cast<unsigned char>(b);
+             }) != haystack.end();
+}
+
+// SDL_JoystickType numbering diverges from XINPUT_DEVSUBTYPE_* past value 6,
+// so it cannot simply be cast.
+uint8_t SdlTypeToXInputSubType(SDL_JoystickType t, const char* name) {
+  switch (t) {
+    case SDL_JOYSTICK_TYPE_GAMEPAD:
+      // SDL's XInput backend bakes the SubType into the device name, e.g.
+      // "XInput Guitar #1".
+      if (NameContainsCI(name, "guitar")) {
+        return XINPUT_DEVSUBTYPE_GUITAR;
+      }
+      if (NameContainsCI(name, "drum")) {
+        return XINPUT_DEVSUBTYPE_DRUM_KIT;
+      }
+      if (NameContainsCI(name, "wheel")) {
+        return XINPUT_DEVSUBTYPE_WHEEL;
+      }
+      if (NameContainsCI(name, "dancepad") || NameContainsCI(name, "dance pad")) {
+        return XINPUT_DEVSUBTYPE_DANCE_PAD;
+      }
+      if (NameContainsCI(name, "flightstick") || NameContainsCI(name, "flight stick") ||
+          NameContainsCI(name, "hotas")) {
+        return XINPUT_DEVSUBTYPE_FLIGHT_STICK;
+      }
+      if (NameContainsCI(name, "arcadepad") || NameContainsCI(name, "arcade pad")) {
+        return XINPUT_DEVSUBTYPE_ARCADE_PAD;
+      }
+      if (NameContainsCI(name, "arcade")) {
+        return XINPUT_DEVSUBTYPE_ARCADE_STICK;
+      }
+      return XINPUT_DEVSUBTYPE_GAMEPAD;
+    case SDL_JOYSTICK_TYPE_WHEEL:
+      return XINPUT_DEVSUBTYPE_WHEEL;
+    case SDL_JOYSTICK_TYPE_ARCADE_STICK:
+      return XINPUT_DEVSUBTYPE_ARCADE_STICK;
+    case SDL_JOYSTICK_TYPE_FLIGHT_STICK:
+      return XINPUT_DEVSUBTYPE_FLIGHT_STICK;
+    case SDL_JOYSTICK_TYPE_DANCE_PAD:
+      return XINPUT_DEVSUBTYPE_DANCE_PAD;
+    case SDL_JOYSTICK_TYPE_GUITAR:
+      return XINPUT_DEVSUBTYPE_GUITAR;
+    case SDL_JOYSTICK_TYPE_DRUM_KIT:
+      return XINPUT_DEVSUBTYPE_DRUM_KIT;
+    case SDL_JOYSTICK_TYPE_ARCADE_PAD:
+      return XINPUT_DEVSUBTYPE_ARCADE_PAD;
+    default:
+      return XINPUT_DEVSUBTYPE_GAMEPAD;
+  }
+}
+
+uint8_t GamepadSubType(SDL_Gamepad* gamepad) {
+  return SdlTypeToXInputSubType(SDL_GetJoystickType(SDL_GetGamepadJoystick(gamepad)),
+                                SDL_GetGamepadName(gamepad));
+}
 
 }  // namespace
 
@@ -56,6 +186,10 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
     attached_window_ = window;
     window->AddListener(this);
     window->app_context().CallInUIThreadSynchronous([this]() {
+      // Match Xenia's SDL setup: keep SDL from calling timeBeginPeriod(1) and
+      // weakening the process-wide NT timer resolution requested on startup.
+      SDL_SetHintWithPriority(SDL_HINT_TIMER_RESOLUTION, "0", SDL_HINT_OVERRIDE);
+
       // Initialize SDL events subsystem
       if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
         REXLOG_ERROR("SDL: Failed to init events subsystem: {}", SDL_GetError());
@@ -95,18 +229,23 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
       }
       SDL_Gamepad_initialized_ = true;
 
-      // Load custom controller mappings if available
+      // Load custom controller mappings if available. A relative path is
+      // resolved against the application root rather than the working
+      // directory, which is undefined when launched from a bundle/Finder.
       if (!REXCVAR_GET(hid_mappings_file).empty()) {
         std::filesystem::path mappings_path(REXCVAR_GET(hid_mappings_file));
+        if (mappings_path.is_relative()) {
+          mappings_path = rex::filesystem::GetAppRootFolder() / mappings_path;
+        }
         if (!std::filesystem::exists(mappings_path)) {
           REXLOG_WARN("SDL GameControllerDB: file '{}' does not exist.",
-                      REXCVAR_GET(hid_mappings_file));
+                      mappings_path.string());
         } else {
           auto mappings_result =
-              SDL_AddGamepadMappingsFromFile(REXCVAR_GET(hid_mappings_file).c_str());
+              SDL_AddGamepadMappingsFromFile(mappings_path.string().c_str());
           if (mappings_result < 0) {
             REXLOG_ERROR("SDL GameControllerDB: error loading file '{}': {}.",
-                         REXCVAR_GET(hid_mappings_file), mappings_result);
+                         mappings_path.string(), mappings_result);
           } else {
             REXLOG_INFO("SDL GameControllerDB: loaded {} mappings.", mappings_result);
           }
@@ -125,6 +264,7 @@ void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
           [this]() { attached_window_->app_context().ExecutePendingFunctionsFromUIThread(); });
     }
     for (auto& controller : controllers_) {
+      StopRumbleLocked(controller);
       SDL_CloseGamepad(controller.sdl);
     }
     controllers_.clear();
@@ -152,7 +292,28 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
 
   auto guard = DrainAndLock();
 
+  // Under Steam (Steam Deck game mode, Big Picture) SDL can see both Steam
+  // Input's virtual gamepad and the Valve hardware behind it; both then get a
+  // guest user and every press acts twice. Keep the virtual pad, which carries
+  // the user's Steam Input configuration.
+  constexpr uint16_t kValveVendorId = 0x28DE;
+  constexpr uint16_t kSteamVirtualGamepadProductId = 0x11FF;
+  bool steam_virtual_present = false;
+  if (REXCVAR_GET(hid_hide_steam_input_duplicates)) {
+    for (const auto& controller : controllers_) {
+      if (SDL_GetGamepadVendor(controller.sdl) == kValveVendorId &&
+          SDL_GetGamepadProduct(controller.sdl) == kSteamVirtualGamepadProductId) {
+        steam_virtual_present = true;
+        break;
+      }
+    }
+  }
+
   for (const auto& controller : controllers_) {
+    if (steam_virtual_present && SDL_GetGamepadVendor(controller.sdl) == kValveVendorId &&
+        SDL_GetGamepadProduct(controller.sdl) != kSteamVirtualGamepadProductId) {
+      continue;
+    }
     DeviceInfo info;
     info.id = controller.id;
     const char* name = SDL_GetGamepadName(controller.sdl);
@@ -161,6 +322,7 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(controller.sdl)), guid_text,
                      static_cast<int>(sizeof(guid_text)));
     info.guid = guid_text;
+    info.subtype = GamepadSubType(controller.sdl);
     info.synthetic = false;
     out.push_back(info);
   }
@@ -224,6 +386,23 @@ X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   return X_ERROR_SUCCESS;
 }
 
+X_RESULT SDLInputDriver::GetDeviceStateUi(DeviceId id, X_INPUT_STATE* out_state) {
+  assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
+
+  QueueControllerUpdate();
+
+  auto guard = DrainAndLock();
+
+  auto controller = FindController(id);
+  if (!controller) {
+    return X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+  // Raw state, no is_active gating, and no packet/state_changed bookkeeping -
+  // that belongs to the guest-facing GetDeviceState path.
+  std::memcpy(out_state, &controller->state, sizeof(*out_state));
+  return X_ERROR_SUCCESS;
+}
+
 X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) {
   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
 
@@ -236,13 +415,18 @@ X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibr
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  // XInput vibration holds until the guest changes it, but SDL rumble expires,
-  // and a zero duration expires on the next SDL_UpdateJoysticks. Arm it for
-  // SDL's maximum instead; each call cancels the previous effect anyway.
-  return SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed,
-                           vibration->right_motor_speed, kRumbleDurationMs)
-             ? X_ERROR_SUCCESS
-             : X_ERROR_FUNCTION_FAILED;
+  // Pulse rather than hold: a nonzero request rumbles for
+  // hid_sdl_rumble_duration_ms, and a zero request stops immediately.
+  const bool has_rumble = vibration->left_motor_speed || vibration->right_motor_speed;
+  const uint32_t duration_ms =
+      has_rumble ? std::clamp(REXCVAR_GET(hid_sdl_rumble_duration_ms), uint32_t(1),
+                              uint32_t(1000))
+                 : 0;
+  if (!SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed,
+                         vibration->right_motor_speed, duration_ms)) {
+    return X_ERROR_FUNCTION_FAILED;
+  }
+  return X_ERROR_SUCCESS;
 }
 
 X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
@@ -422,6 +606,9 @@ std::unique_lock<std::mutex> SDLInputDriver::DrainAndLock() {
 
 void SDLInputDriver::ProcessEventLocked(const SDL_Event& event) {
   switch (event.type) {
+    case SDL_EVENT_JOYSTICK_ADDED:
+      OnJoystickDeviceAddedLocked(event);
+      break;
     case SDL_EVENT_GAMEPAD_ADDED:
       OnControllerDeviceAddedLocked(event);
       break;
@@ -440,22 +627,55 @@ void SDLInputDriver::ProcessEventLocked(const SDL_Event& event) {
   }
 }
 
+void SDLInputDriver::StopRumbleLocked(ControllerState& state) {
+  if (state.sdl) {
+    SDL_RumbleGamepad(state.sdl, 0, 0, 0);
+  }
+}
+
+void SDLInputDriver::OnJoystickDeviceAddedLocked(const SDL_Event& event) {
+  // Devices SDL cannot promote to a gamepad, such as some guitars and drum
+  // kits, never reach the gamepad event and would otherwise vanish silently.
+  const SDL_JoystickID id = event.jdevice.which;
+  const char* name = SDL_GetJoystickNameForID(id);
+  char guid_text[33] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid_text, static_cast<int>(sizeof(guid_text)));
+  const bool is_gamepad = SDL_IsGamepad(id);
+  REXLOG_INFO(
+      "SDL JoystickAdded: \"{}\", VendorID(0x{:04X}), ProductID(0x{:04X}), GUID({}), "
+      "HasGamepadMapping({})",
+      name ? name : "?", SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id), guid_text,
+      is_gamepad);
+  if (!is_gamepad) {
+    REXLOG_WARN(
+        "SDL JoystickAdded: \"{}\" has no gamepad mapping, so it will not be usable. Add one to "
+        "the file named by --hid_mappings_file.",
+        name ? name : "?");
+  }
+}
+
 void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
   const auto controller = SDL_OpenGamepad(event.gdevice.which);
   if (!controller) {
     assert_always();
     return;
   }
+  char guid_text[33] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(controller)), guid_text,
+                   static_cast<int>(sizeof(guid_text)));
+  const SDL_JoystickType joy_type = SDL_GetJoystickType(SDL_GetGamepadJoystick(controller));
+  const uint8_t subtype = GamepadSubType(controller);
   REXLOG_INFO(
       "SDL OnControllerDeviceAdded: \"{}\", "
       "JoystickType({}), "
       "GameControllerType({}), "
+      "XInputSubType({} = 0x{:02X}), "
       "VendorID(0x{:04X}), "
-      "ProductID(0x{:04X})",
-      SDL_GetGamepadName(controller),
-      static_cast<int>(SDL_GetJoystickType(SDL_GetGamepadJoystick(controller))),
-      static_cast<int>(SDL_GetGamepadType(controller)), SDL_GetGamepadVendor(controller),
-      SDL_GetGamepadProduct(controller));
+      "ProductID(0x{:04X}), "
+      "GUID({})",
+      SDL_GetGamepadName(controller), JoystickTypeName(joy_type),
+      static_cast<int>(SDL_GetGamepadType(controller)), XInputSubTypeName(subtype), subtype,
+      SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller), guid_text);
 
   // SDL_GetGamepadPlayerIndex is deliberately ignored: on Windows it reports
   // the XInput user index the OS assigned, which is unrelated to connection
@@ -472,15 +692,27 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
 
   REXLOG_INFO("SDL OnControllerDeviceAdded: connection order {}, device {}.", ordinal,
               static_cast<uint64_t>(state.id));
+  const char* mapping = SDL_GetGamepadMapping(controller);
+  REXLOG_INFO("SDL Controller {}: {}", ordinal, mapping ? mapping : "<none>");
 }
 
 void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
   auto idx = GetControllerIndexFromInstanceID(event.gdevice.which);
   if (!idx) {
-    REXLOG_WARN("SDL OnControllerDeviceRemoved: Ignored. Unknown device.");
+    // Expected when the pad was never opened, e.g. it had no gamepad mapping.
+    REXLOG_WARN("SDL OnControllerDeviceRemoved: Ignored, instance_id({}) not in use.",
+                event.gdevice.which);
     return;
   }
-  SDL_CloseGamepad(controllers_.at(*idx).sdl);
+  StopRumbleLocked(controllers_.at(*idx));
+  SDL_Gamepad* removed = controllers_.at(*idx).sdl;
+  const char* removed_name = SDL_GetGamepadName(removed);
+  char removed_guid[33] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(removed)), removed_guid,
+                   static_cast<int>(sizeof(removed_guid)));
+  REXLOG_INFO("SDL OnControllerDeviceRemoved: \"{}\", GUID({}).", removed_name ? removed_name : "?",
+              removed_guid);
+  SDL_CloseGamepad(removed);
   controllers_.erase(controllers_.begin() + static_cast<ptrdiff_t>(*idx));
 
   // LEDs only. Guest user assignment does not shift, because InputSystem holds
@@ -560,7 +792,7 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
   static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0);
   static_assert(SDL_GAMEPAD_BUTTON_DPAD_RIGHT == 14);
 
-  auto idx = GetControllerIndexFromInstanceID(event.gdevice.which);
+  auto idx = GetControllerIndexFromInstanceID(event.gbutton.which);
   if (!idx) {
     // The pad can be removed between the event being posted and drained.
     return;
@@ -636,9 +868,16 @@ void SDLInputDriver::UpdateXCapabilities(ControllerState& state) {
   // should not be a problem, when in doubt disable the RAWINPUT driver via hint
   // (env var).
 
-  if (SDL_GetJoystickConnectionState(SDL_GetGamepadJoystick(state.sdl)) ==
-      SDL_JOYSTICK_CONNECTION_WIRELESS) {
+  SDL_Joystick* joystick = SDL_GetGamepadJoystick(state.sdl);
+  if (SDL_GetJoystickConnectionState(joystick) == SDL_JOYSTICK_CONNECTION_WIRELESS) {
     cap_flags |= X_INPUT_CAPS_WIRELESS;
+  } else {
+    // Backends leaving the connection state UNKNOWN still report power.
+    const SDL_PowerState power_state = SDL_GetJoystickPowerInfo(joystick, nullptr);
+    if (power_state == SDL_POWERSTATE_ON_BATTERY || power_state == SDL_POWERSTATE_CHARGING ||
+        power_state == SDL_POWERSTATE_CHARGED) {
+      cap_flags |= X_INPUT_CAPS_WIRELESS;
+    }
   }
 
   // Check if all navigational buttons are present
@@ -654,8 +893,8 @@ void SDLInputDriver::UpdateXCapabilities(ControllerState& state) {
   }
 
   auto& c = state.caps;
-  c.type = 0x01;      // XINPUT_DEVTYPE_GAMEPAD
-  c.sub_type = 0x01;  // XINPUT_DEVSUBTYPE_GAMEPAD
+  c.type = XINPUT_DEVTYPE_GAMEPAD;
+  c.sub_type = GamepadSubType(state.sdl);
   c.flags = cap_flags;
   c.gamepad.buttons = 0xF3FF | (REXCVAR_GET(guide_button) ? X_INPUT_GAMEPAD_GUIDE : 0x0);
   c.gamepad.left_trigger = 0xFF;

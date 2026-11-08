@@ -2,6 +2,8 @@
 
 # Core UI sources
 set(REXUI_CORE_SOURCES
+    fonts_inter.cpp
+    graphics_device_list.cpp
     graphics_upload_buffer_pool.cpp
     graphics_util.cpp
     image_decode.cpp
@@ -27,6 +29,12 @@ set(REXUI_OVERLAY_SOURCES
     overlay/achievements_overlay.cpp
     overlay/debug_overlay.cpp
     overlay/console_overlay.cpp
+    overlay/fps_overlay.cpp
+    overlay/quit_overlay.cpp
+    overlay/acquire_wizard_overlay.cpp
+    overlay/install_wizard_overlay.cpp
+    overlay/wizard_screen.cpp
+    overlay/simple_settings_overlay.cpp
     overlay/console_commands.cpp
     overlay/settings_overlay.cpp
 )
@@ -72,6 +80,9 @@ elseif(APPLE)
     set(REXUI_PLATFORM_SOURCES
         surface_mac.cpp
     )
+elseif(ANDROID)
+    # surface_android.h is header-only.
+    set(REXUI_PLATFORM_SOURCES)
 else()
     set(REXUI_PLATFORM_SOURCES
         surface_gnulinux.cpp
@@ -146,7 +157,9 @@ if(REXGLUE_USE_VULKAN)
 endif()
 
 # Platform-specific dependencies
-if(UNIX AND NOT APPLE)
+if(ANDROID)
+    target_link_libraries(rexui PUBLIC android log)
+elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_XCB REQUIRED x11-xcb)
     # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every
@@ -169,7 +182,7 @@ if(WIN32)
     target_link_libraries(rexui PUBLIC dxgi dxguid)
 endif()
 
-# D3D12 backend dependencies
+# D3D12 backend dependencies (dxgi/dxguid linked unconditionally on Windows above)
 if(REXGLUE_USE_D3D12)
     target_link_libraries(rexui PUBLIC dxc-headers)
 endif()

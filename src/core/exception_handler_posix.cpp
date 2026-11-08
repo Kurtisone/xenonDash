@@ -21,6 +21,7 @@
 
 #include <signal.h>
 
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 
@@ -36,9 +37,7 @@ namespace rex::arch {
 bool signal_handlers_installed_ = false;
 struct sigaction original_sigill_handler_;
 struct sigaction original_sigsegv_handler_;
-#if REX_PLATFORM_MAC
 struct sigaction original_sigbus_handler_;
-#endif
 
 // This can be as large as needed, but isn't often needed.
 // As we will be sometimes firing many exceptions we want to avoid having to
@@ -48,6 +47,38 @@ constexpr size_t kMaxHandlerCount = 8;
 // All custom handlers, left-aligned and null terminated.
 // Executed in order.
 std::pair<ExceptionHandler::Handler, void*> handlers_[kMaxHandlerCount];
+
+static void DispatchUnhandledSignal(int signal_number, siginfo_t* signal_info,
+                                    void* signal_context) {
+  struct sigaction* original_handler = nullptr;
+  if (signal_number == SIGILL) {
+    original_handler = &original_sigill_handler_;
+  } else if (signal_number == SIGSEGV) {
+    original_handler = &original_sigsegv_handler_;
+  } else if (signal_number == SIGBUS) {
+    original_handler = &original_sigbus_handler_;
+  }
+
+  if (original_handler) {
+    if ((original_handler->sa_flags & SA_SIGINFO) && original_handler->sa_sigaction) {
+      original_handler->sa_sigaction(signal_number, signal_info, signal_context);
+      return;
+    }
+    if (original_handler->sa_handler == SIG_IGN) {
+      return;
+    }
+    if (original_handler->sa_handler != SIG_DFL && original_handler->sa_handler) {
+      original_handler->sa_handler(signal_number);
+      return;
+    }
+
+    sigaction(signal_number, original_handler, nullptr);
+  } else {
+    signal(signal_number, SIG_DFL);
+  }
+  raise(signal_number);
+  std::_Exit(128 + signal_number);
+}
 
 static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                      void* signal_context) {
@@ -167,18 +198,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
     case SIGILL:
       ex.InitializeIllegalInstruction(&thread_context);
       break;
-    case SIGBUS:
-      // On macOS, SIGBUS (KERN_PROTECTION_FAILURE) is raised for writes to
-      // read-protected pages — the same scenario that raises SIGSEGV on Linux.
-      // Fall through to treat it as an access violation.
-#if !REX_PLATFORM_MAC
-      // On non-Mac POSIX, SIGBUS is a bus error (misaligned access), not a
-      // protection fault — don't handle it here.
-      assert_unhandled_case(signal_number);
-      return;
-#endif
-      [[fallthrough]];
-    case SIGSEGV: {
+    case SIGSEGV:
+    case SIGBUS: {
       Exception::AccessViolationOperation access_violation_operation;
 #if REX_ARCH_AMD64
       // x86_pf_error_code::X86_PF_WRITE
@@ -417,6 +438,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       return;
     }
   }
+
+  DispatchUnhandledSignal(signal_number, signal_info, signal_context);
 }
 
 void ExceptionHandler::Install(Handler fn, void* data) {
@@ -433,11 +456,9 @@ void ExceptionHandler::Install(Handler fn, void* data) {
     if (sigaction(SIGSEGV, &signal_handler, &original_sigsegv_handler_) != 0) {
       assert_always("Failed to install new SIGSEGV handler");
     }
-#if REX_PLATFORM_MAC
     if (sigaction(SIGBUS, &signal_handler, &original_sigbus_handler_) != 0) {
       assert_always("Failed to install new SIGBUS handler");
     }
-#endif
     signal_handlers_installed_ = true;
   }
 
@@ -478,11 +499,9 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
       if (sigaction(SIGSEGV, &original_sigsegv_handler_, NULL) != 0) {
         assert_always("Failed to restore original SIGSEGV handler");
       }
-#if REX_PLATFORM_MAC
       if (sigaction(SIGBUS, &original_sigbus_handler_, NULL) != 0) {
         assert_always("Failed to restore original SIGBUS handler");
       }
-#endif
       signal_handlers_installed_ = false;
     }
   }

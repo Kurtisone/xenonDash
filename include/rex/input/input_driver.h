@@ -38,6 +38,15 @@ class InputDriver {
   virtual void EnumerateDevices(std::vector<DeviceInfo>& out) = 0;
 
   virtual X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) = 0;
+  // Raw pad state for host UI overlays (settings navigation). Unlike
+  // GetDeviceState, this must NOT be gated on is_active() - it is exactly the
+  // path used while guest input is suppressed by an open overlay. Drivers that
+  // self-gate GetDeviceState override this; drivers that emulate a pad from
+  // keyboard/mouse override it to report not-connected (the host UI already
+  // receives keyboard/mouse directly).
+  virtual X_RESULT GetDeviceStateUi(DeviceId id, X_INPUT_STATE* out_state) {
+    return GetDeviceState(id, out_state);
+  }
   virtual X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                          X_INPUT_CAPABILITIES* out_caps) = 0;
   virtual X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) = 0;

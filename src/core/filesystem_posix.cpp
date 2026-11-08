@@ -10,10 +10,13 @@
  */
 
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <iostream>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -27,10 +30,14 @@
 #include <rex/assert.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/platform/env.h>
 #include <rex/string.h>
 
 #include <dirent.h>
+#if REX_PLATFORM_ANDROID
+#include <dlfcn.h>
+#endif
 #include <ftw.h>
 #include <libgen.h>
 #include <pwd.h>
@@ -91,9 +98,22 @@ std::filesystem::path GetExecutablePath() {
   std::error_code ec;
   std::filesystem::path canonical_path = std::filesystem::weakly_canonical(executable_path, ec);
   return ec ? std::filesystem::path(executable_path) : canonical_path;
+#elif REX_PLATFORM_ANDROID
+  // /proc/self/exe is the zygote's app_process. The app's own code is this
+  // shared library, extracted into the APK's native library folder next to
+  // the GPU plugin.
+  Dl_info info;
+  if (!dladdr(reinterpret_cast<void*>(&GetExecutablePath), &info) || !info.dli_fname) {
+    return {};
+  }
+  return std::filesystem::path(info.dli_fname);
 #else
   char buff[FILENAME_MAX] = "";
-  readlink("/proc/self/exe", buff, FILENAME_MAX);
+  ssize_t length = readlink("/proc/self/exe", buff, FILENAME_MAX - 1);
+  if (length < 0) {
+    return {};
+  }
+  buff[length] = '\0';
   std::string s(buff);
   return s;
 #endif
@@ -102,6 +122,43 @@ std::filesystem::path GetExecutablePath() {
 std::filesystem::path GetExecutableFolder() {
   return GetExecutablePath().parent_path();
 }
+
+std::filesystem::path GetAppRootFolder() {
+#if REX_PLATFORM_ANDROID
+  // The "executable" is the zygote's app_process; the Android entry point
+  // sets this to the app's external files folder, where the user copies the
+  // game and the config.
+  if (auto root = rex::platform::env::get("REX_APP_ROOT")) {
+    return std::filesystem::path(*root);
+  }
+#endif
+  auto folder = GetExecutableFolder();
+#if REX_PLATFORM_MAC
+  // <root>/<name>.app/Contents/MacOS/<exe> -> <root>
+  if (folder.filename() == "MacOS") {
+    const auto contents = folder.parent_path();
+    const auto bundle = contents.parent_path();
+    if (contents.filename() == "Contents" && bundle.extension() == ".app") {
+      return bundle.parent_path();
+    }
+  }
+#endif
+  return folder;
+}
+
+#if REX_PLATFORM_ANDROID
+bool IsAndroidContentUri(const std::string_view source) {
+  return source.substr(0, 10) == "content://";
+}
+
+int OpenAndroidContentFileDescriptor(const std::string_view uri, const char* mode) {
+  // Opening content:// URIs needs a ContentResolver call through JNI; the
+  // game is read from a plain folder instead, so this is not wired up.
+  (void)uri;
+  (void)mode;
+  return -1;
+}
+#endif  // REX_PLATFORM_ANDROID
 
 std::filesystem::path GetUserFolder() {
   // get preferred data home
@@ -124,7 +181,14 @@ std::filesystem::path GetUserFolder() {
 }
 
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
-  return fopen(path.c_str(), std::string(mode).c_str());
+  FILE* file = fopen(path.c_str(), std::string(mode).c_str());
+  // Callers of "a+" read existing contents first (as on Windows and glibc), but BSD libc
+  // (macOS) starts an "a+" stream at the end of the file. Writes still append either way.
+  if (file && mode.find('a') != std::string_view::npos &&
+      mode.find('+') != std::string_view::npos) {
+    rewind(file);
+  }
+  return file;
 }
 
 bool Seek(FILE* file, int64_t offset, int origin) {

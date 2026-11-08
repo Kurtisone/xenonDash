@@ -10,8 +10,13 @@
  */
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
+#include <string>
+#include <string_view>
 
+#include <rex/cvar.h>
 #include <rex/dbg.h>
 #include <rex/input/device_assignment.h>
 #include <rex/input/flags.h>
@@ -23,19 +28,93 @@
 #include <rex/input/state_merge.h>
 #include <rex/input/xinput/xinput_input_driver.h>
 #include <rex/logging.h>
+#include <rex/platform.h>
+#include <rex/ui/ui_event.h>
+#include <rex/ui/window_listener.h>
+#include <rex/system/kernel_state.h>
 
-REXCVAR_DEFINE_STRING(input_backend, "sdl", "Input", "Input backend: sdl, xinput")
+namespace {
+
+constexpr const char* kDefaultInputBackend =
+#if REX_PLATFORM_WIN32
+    "xinput";
+#else
+    "sdl";
+#endif
+
+}  // namespace
+
+REXCVAR_DEFINE_STRING(input_backend, kDefaultInputBackend, "Input", "Input backend: sdl, xinput")
     .allowed({"sdl", "xinput"});
 
 REXCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
+// Back+Start is deliberately not the default: Steam Input uses View+Menu
+// (Back+Start) as its Guide-button chord on pads without a Guide button, so
+// opening our settings would also pop the Steam overlay.
+REXCVAR_DEFINE_STRING(menu_chord, "rb+start", "Input",
+                      "Controller chord that toggles the settings menu. Buttons joined by '+': "
+                      "a, b, x, y, lb, rb, l3, r3, back, start, dpad_up, dpad_down, dpad_left, "
+                      "dpad_right. Empty disables the chord.");
+REXCVAR_DEFINE_BOOL(hid_rumble_enabled, true, "Input", "Enable controller vibration");
+REXCVAR_DEFINE_UINT32(hid_rumble_min_motor_speed, 0x1000, "Input",
+                      "Minimum XInput motor speed forwarded to host controllers")
+    .range(0, 0xFFFF);
+
+REXCVAR_DEFINE_BOOL(vibration, true, "Input", "Enable controller vibration");
+
+REXCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
+                      "Deadzone applied to the left stick, as a fraction of its range")
+    .range(0.0, 1.0);
+REXCVAR_DEFINE_DOUBLE(right_stick_deadzone_percentage, 0.0, "Input",
+                      "Deadzone applied to the right stick, as a fraction of its range")
+    .range(0.0, 1.0);
 namespace rex::input {
 
 namespace {
+
+uint16_t ChordButtonFromToken(std::string_view token) {
+  if (token == "a") return X_INPUT_GAMEPAD_A;
+  if (token == "b") return X_INPUT_GAMEPAD_B;
+  if (token == "x") return X_INPUT_GAMEPAD_X;
+  if (token == "y") return X_INPUT_GAMEPAD_Y;
+  if (token == "lb") return X_INPUT_GAMEPAD_LEFT_SHOULDER;
+  if (token == "rb") return X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+  if (token == "l3") return X_INPUT_GAMEPAD_LEFT_THUMB;
+  if (token == "r3") return X_INPUT_GAMEPAD_RIGHT_THUMB;
+  if (token == "back" || token == "select" || token == "view") return X_INPUT_GAMEPAD_BACK;
+  if (token == "start" || token == "menu") return X_INPUT_GAMEPAD_START;
+  if (token == "dpad_up") return X_INPUT_GAMEPAD_DPAD_UP;
+  if (token == "dpad_down") return X_INPUT_GAMEPAD_DPAD_DOWN;
+  if (token == "dpad_left") return X_INPUT_GAMEPAD_DPAD_LEFT;
+  if (token == "dpad_right") return X_INPUT_GAMEPAD_DPAD_RIGHT;
+  return 0;
+}
+
+// "lb+rb+start" -> button mask; 0 when empty or no token parses (chord off).
+uint16_t ChordMaskFromSpec(std::string_view spec) {
+  uint16_t mask = 0;
+  std::string token;
+  for (size_t i = 0; i <= spec.size(); ++i) {
+    char c = i < spec.size() ? spec[i] : '+';
+    if (c == '+' || c == ',' || c == ' ') {
+      if (!token.empty()) {
+        mask |= ChordButtonFromToken(token);
+        token.clear();
+      }
+      continue;
+    }
+    token.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return mask;
+}
 
 // Synthetic devices are parked past every physical ordinal so they cannot push
 // a real pad off guest user 0. SlotAssignment routes them by their synthetic
 // flag and never reads this value.
 constexpr uint32_t kSyntheticOrdinal = UINT32_MAX;
+
+// XN_SYS_INPUTDEVICESCHANGED
+constexpr uint32_t kXNotificationSystemInputDevicesChanged = 0x00000012;
 
 }  // namespace
 
@@ -48,6 +127,15 @@ X_STATUS InputSystem::Setup() {
 }
 
 void InputSystem::Shutdown() {
+  if (window_) {
+    rex::ui::UIEvent closing_event(window_);
+    for (auto& driver : drivers_) {
+      if (auto* window_listener = dynamic_cast<rex::ui::WindowListener*>(driver.get())) {
+        window_listener->OnClosing(closing_event);
+      }
+    }
+    window_ = nullptr;
+  }
   // device_owners_ holds raw driver pointers.
   devices_.clear();
   device_owners_.clear();
@@ -66,9 +154,14 @@ void InputSystem::AttachWindow(rex::ui::Window* window) {
 }
 
 void InputSystem::SetActiveCallback(std::function<bool()> callback) {
+  active_callback_ = callback;
   for (auto& driver : drivers_) {
     driver->set_is_active_callback(callback);
   }
+}
+
+void InputSystem::SetMenuChordCallback(std::function<void()> callback) {
+  menu_chord_callback_ = std::move(callback);
 }
 
 void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignment) {
@@ -184,6 +277,24 @@ const DeviceInfo* InputSystem::DeviceInfoFor(DeviceId id) const {
   return nullptr;
 }
 
+DeviceId InputSystem::ChooseDeviceForUser(uint32_t user_index) const {
+  if (!assignment_) {
+    return DeviceId::kInvalid;
+  }
+  std::vector<DeviceId> ids;
+  assignment_->DevicesForUser(user_index, ids);
+  if (ids.empty()) {
+    return DeviceId::kInvalid;
+  }
+  // Prefer the pad in hand, so button glyphs follow it rather than whichever
+  // device enumerated first.
+  DeviceId chosen = active_devices_.Active(user_index);
+  if (std::find(ids.begin(), ids.end(), chosen) == ids.end()) {
+    chosen = ids.front();
+  }
+  return chosen;
+}
+
 X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                       X_INPUT_CAPABILITIES* out_caps) {
   SCOPE_profile_cpu_f("hid");
@@ -192,19 +303,7 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
   }
 
   RefreshDevices();
-  std::vector<DeviceId> ids;
-  assignment_->DevicesForUser(user_index, ids);
-  if (ids.empty()) {
-    return X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-
-  // Prefer the pad in hand, so button glyphs follow it rather than whichever
-  // device enumerated first.
-  DeviceId chosen = active_devices_.Active(user_index);
-  if (std::find(ids.begin(), ids.end(), chosen) == ids.end()) {
-    chosen = ids.front();
-  }
-
+  DeviceId chosen = ChooseDeviceForUser(user_index);
   auto* driver = DriverForDevice(chosen);
   if (!driver) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
@@ -212,7 +311,68 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
   return driver->GetDeviceCapabilities(chosen, flags, out_caps);
 }
 
+void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
+  if (user_index >= kMaxGuestUsers || connected_users_.test(user_index) == connected) {
+    return;
+  }
+  connected_users_.set(user_index, connected);
+  if (connected) {
+    REXLOG_INFO("New controller connected to slot {}.", user_index);
+  } else {
+    REXLOG_INFO("Controller disconnected from slot {}.", user_index);
+  }
+
+  // Titles poll capabilities off this rather than every frame, so without it
+  // a pad plugged in mid-game is never noticed.
+  if (auto* kernel_state = REX_KERNEL_STATE()) {
+    kernel_state->BroadcastNotification(kXNotificationSystemInputDevicesChanged, 0);
+  }
+
+  if (!connected) {
+    user_max_joystick_value_[user_index] = {};
+    consumed_buttons_[user_index] = 0;
+    return;
+  }
+
+  // Deadzone percentages scale against the device's own range.
+  DeviceId chosen = ChooseDeviceForUser(user_index);
+  auto* driver = DriverForDevice(chosen);
+  if (!driver) {
+    return;
+  }
+  X_INPUT_CAPABILITIES caps = {};
+  if (driver->GetDeviceCapabilities(chosen, 0, &caps) != X_ERROR_SUCCESS) {
+    return;
+  }
+  user_max_joystick_value_[user_index] = {{caps.gamepad.thumb_lx, caps.gamepad.thumb_ly},
+                                          {caps.gamepad.thumb_rx, caps.gamepad.thumb_ry}};
+}
+
 X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+  SCOPE_profile_cpu_f("hid");
+
+  // A dialog owns the controller.
+  if (ui_input_blockers_.load() > 0) {
+    if (out_state) {
+      std::memset(out_state, 0, sizeof(*out_state));
+    }
+    return X_ERROR_SUCCESS;
+  }
+
+  X_RESULT result = GetStateForUI(user_index, out_state);
+
+  if (result == X_ERROR_SUCCESS && out_state && user_index < kMaxGuestUsers &&
+      consumed_buttons_[user_index] != 0) {
+    const uint16_t buttons = out_state->gamepad.buttons;
+    // Each button leaves the mask once the player lets go of it.
+    consumed_buttons_[user_index] &= buttons;
+    out_state->gamepad.buttons = static_cast<uint16_t>(buttons & ~consumed_buttons_[user_index]);
+  }
+
+  return result;
+}
+
+X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_state) {
   SCOPE_profile_cpu_f("hid");
   if (!assignment_) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
@@ -243,23 +403,173 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   }
 
   if (!any) {
+    UpdateConnectedUser(user_index, false);
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
+  UpdateConnectedUser(user_index, true);
+  AdjustDeadzoneLevels(user_index, &merged.gamepad);
+  if (static_cast<uint16_t>(merged.gamepad.buttons) != 0 && user_index < kMaxGuestUsers) {
+    last_used_user_ = user_index;
+  }
+
+  const uint16_t menu_chord_buttons = ChordMaskFromSpec(REXCVAR_GET(menu_chord));
+  const bool menu_chord_down =
+      menu_chord_buttons != 0 &&
+      (static_cast<uint16_t>(merged.gamepad.buttons) & menu_chord_buttons) == menu_chord_buttons;
+  if (menu_chord_down && !menu_chord_down_ && menu_chord_callback_) {
+    menu_chord_callback_();
+  }
+  menu_chord_down_ = menu_chord_down;
+
+  if (active_callback_ && !active_callback_()) {
+    std::memset(&merged.gamepad, 0, sizeof(merged.gamepad));
+  }
+
   if (out_state) {
     *out_state = merged;
   }
   return X_ERROR_SUCCESS;
 }
 
+bool InputSystem::GetUiGamepadState(X_INPUT_GAMEPAD* out_gamepad) {
+  X_INPUT_GAMEPAD merged = {};
+  bool any = false;
+
+  auto merge_axis = [](int16_t a, int16_t b) -> int16_t {
+    return (std::abs(static_cast<int>(a)) >= std::abs(static_cast<int>(b))) ? a : b;
+  };
+
+  // Every device of every driver, regardless of guest user assignment.
+  std::vector<DeviceInfo> enumerated;
+  for (auto& driver : drivers_) {
+    enumerated.clear();
+    driver->EnumerateDevices(enumerated);
+    for (const DeviceInfo& info : enumerated) {
+      X_INPUT_STATE state = {};
+      if (driver->GetDeviceStateUi(info.id, &state) != X_ERROR_SUCCESS) {
+        continue;
+      }
+      any = true;
+      merged.buttons = static_cast<uint16_t>(merged.buttons) |
+                       static_cast<uint16_t>(state.gamepad.buttons);
+      merged.left_trigger = std::max(merged.left_trigger, state.gamepad.left_trigger);
+      merged.right_trigger = std::max(merged.right_trigger, state.gamepad.right_trigger);
+      merged.thumb_lx = merge_axis(merged.thumb_lx, state.gamepad.thumb_lx);
+      merged.thumb_ly = merge_axis(merged.thumb_ly, state.gamepad.thumb_ly);
+      merged.thumb_rx = merge_axis(merged.thumb_rx, state.gamepad.thumb_rx);
+      merged.thumb_ry = merge_axis(merged.thumb_ry, state.gamepad.thumb_ry);
+    }
+  }
+
+  if (out_gamepad) {
+    *out_gamepad = merged;
+  }
+  return any;
+}
+
+void InputSystem::AddUIInputBlocker() {
+  ui_input_blockers_.fetch_add(1);
+}
+
+void InputSystem::RemoveUIInputBlocker() {
+  // Whatever is held right now stays masked until released, so the press that
+  // dismissed the dialog is not also read as a press in the game.
+  X_INPUT_STATE state = {};
+  for (uint32_t user_index = 0; user_index < kMaxGuestUsers; user_index++) {
+    if (GetStateForUI(user_index, &state) == X_ERROR_SUCCESS) {
+      consumed_buttons_[user_index] |= static_cast<uint16_t>(state.gamepad.buttons);
+    }
+  }
+
+  ui_input_blockers_.fetch_sub(1);
+}
+
+bool InputSystem::GetVibrationEnabled() const {
+  return REXCVAR_GET(vibration);
+}
+
+void InputSystem::ToggleVibration() {
+  REXCVAR_SET(vibration, !REXCVAR_GET(vibration));
+  // The guest's next SetState may never come while a motor is running.
+  X_INPUT_VIBRATION silence = {};
+  for (uint32_t user_index = 0; user_index < kMaxGuestUsers; user_index++) {
+    SetState(user_index, &silence);
+  }
+}
+
+void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gamepad) const {
+  if (user_index >= kMaxGuestUsers || !gamepad) {
+    return;
+  }
+
+  // Radial: the cutoff follows the stick's angle, so a diagonal is not held to
+  // a larger displacement than a cardinal push.
+  auto apply = [](double percentage, const JoystickValue& max, int16_t& axis_x, int16_t& axis_y) {
+    if (percentage <= 0.0 || percentage >= 1.0) {
+      return;
+    }
+    const double deadzone_x = max.first * percentage;
+    const double deadzone_y = max.second * percentage;
+    const double theta = std::atan2(static_cast<double>(axis_y), static_cast<double>(axis_x));
+    const double cutoff_x = std::cos(theta) * deadzone_x;
+    const double cutoff_y = std::sin(theta) * deadzone_y;
+    if (axis_x > -cutoff_x && axis_x < cutoff_x) {
+      axis_x = 0;
+    }
+    if (axis_y > -cutoff_y && axis_y < cutoff_y) {
+      axis_y = 0;
+    }
+  };
+
+  const auto& maxima = user_max_joystick_value_[user_index];
+  int16_t lx = gamepad->thumb_lx;
+  int16_t ly = gamepad->thumb_ly;
+  apply(REXCVAR_GET(left_stick_deadzone_percentage), maxima.first, lx, ly);
+  gamepad->thumb_lx = lx;
+  gamepad->thumb_ly = ly;
+
+  int16_t rx = gamepad->thumb_rx;
+  int16_t ry = gamepad->thumb_ry;
+  apply(REXCVAR_GET(right_stick_deadzone_percentage), maxima.second, rx, ry);
+  gamepad->thumb_rx = rx;
+  gamepad->thumb_ry = ry;
+}
+
+X_INPUT_VIBRATION InputSystem::ModifyVibrationLevel(const X_INPUT_VIBRATION* vibration) const {
+  X_INPUT_VIBRATION modified = *vibration;
+  if (!REXCVAR_GET(vibration)) {
+    modified.left_motor_speed = 0;
+    modified.right_motor_speed = 0;
+  }
+  return modified;
+}
+
 X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
   SCOPE_profile_cpu_f("hid");
+  if (!vibration) {
+    return X_ERROR_BAD_ARGUMENTS;
+  }
   if (!assignment_) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+
+  X_INPUT_VIBRATION filtered_vibration = {};
+  if (REXCVAR_GET(hid_rumble_enabled)) {
+    const uint32_t min_motor_speed = REXCVAR_GET(hid_rumble_min_motor_speed);
+    const auto filter_motor = [min_motor_speed](uint16_t speed) -> uint16_t {
+      return speed >= min_motor_speed ? speed : 0;
+    };
+    filtered_vibration.left_motor_speed =
+        filter_motor(static_cast<uint16_t>(vibration->left_motor_speed));
+    filtered_vibration.right_motor_speed =
+        filter_motor(static_cast<uint16_t>(vibration->right_motor_speed));
   }
 
   RefreshDevices();
   std::vector<DeviceId> ids;
   assignment_->DevicesForUser(user_index, ids);
+
+  const X_INPUT_VIBRATION modified = ModifyVibrationLevel(vibration);
 
   // Every pad on this user belongs to the same player, so all of them buzz.
   // Only pads decide the result: synthetic devices accept any vibration and
@@ -274,7 +584,13 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
     if (!driver || !info) {
       continue;
     }
-    X_RESULT result = driver->SetDeviceVibration(id, vibration);
+    // Both switches apply: hid_rumble_* filters the guest's speeds, and the
+    // vibration setting (settings menu) silences everything.
+    X_INPUT_VIBRATION per_device = filtered_vibration;
+    if (!modified.left_motor_speed && !modified.right_motor_speed) {
+      per_device = {};
+    }
+    X_RESULT result = driver->SetDeviceVibration(id, &per_device);
     if (info->synthetic) {
       any_synthetic = true;
       continue;

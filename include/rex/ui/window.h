@@ -153,9 +153,7 @@ class Window {
   };
 
   static std::unique_ptr<Window> Create(WindowedAppContext& app_context,
-                                        const std::string_view title,
-                                        uint32_t desired_logical_width,
-                                        uint32_t desired_logical_height);
+                                        const std::string_view title);
 
   virtual ~Window();
 
@@ -217,6 +215,20 @@ class Window {
     return dpi ? dpi : GetMediumDpi();
   }
 
+  // Last known refresh rate (Hz) of the display a window occupies, 0 while
+  // unknown. Published by the common code on window open and focus gain;
+  // readable from any thread (frame pacers, settings UI).
+  static float CachedDisplayRefreshHz();
+
+  // Refresh-derived automatic frame cap for the given display refresh rate,
+  // 0 while the refresh is unknown. Presents run with tearing allowed, so on
+  // a VRR display any present arriving faster than the panel's minimum
+  // refresh period tears; the cap must sit far enough below the refresh rate
+  // that swap-to-present jitter cannot cross it. A fixed margin that is
+  // ample at 60 Hz is too thin at 144 Hz, so the margin scales with the
+  // refresh rate. Single source of the policy for pacers and settings UI.
+  static float AutoFrameCapHz(float refresh_hz);
+
   // Round trips are not guaranteed to return the same results.
   static constexpr uint32_t ConvertSizeDpi(uint32_t size, uint32_t new_dpi, uint32_t old_dpi) {
     // Always rounding up to prevent zero sizes (unless the input is zero) as
@@ -259,6 +271,9 @@ class Window {
   // user resizes a non-maximized window.
   uint32_t GetDesiredLogicalWidth() const { return desired_logical_width_; }
   uint32_t GetDesiredLogicalHeight() const { return desired_logical_height_; }
+  void SetDesiredLogicalSize(uint32_t new_desired_logical_width,
+                             uint32_t new_desired_logical_height);
+  static void ResolveConfiguredLogicalSize(uint32_t& width_out, uint32_t& height_out);
 
   // 0 width or height may be returned even in case of an open window with a
   // valid non-zero-area surface depending on the platform.
@@ -269,10 +284,20 @@ class Window {
   uint32_t GetActualLogicalWidth() const { return SizeToLogical(GetActualPhysicalWidth()); }
   uint32_t GetActualLogicalHeight() const { return SizeToLogical(GetActualPhysicalHeight()); }
 
+  virtual bool GetDisplayPixelSize(uint32_t& width, uint32_t& height) const {
+    (void)width;
+    (void)height;
+    return false;
+  }
+
   // Desired state stored by the common Window, modifiable both externally and
   // by the implementation (including from SetFullscreen itself).
   bool IsFullscreen() const { return fullscreen_; }
   void SetFullscreen(bool new_fullscreen);
+  void RefreshFullscreen();
+
+  int32_t GetMonitor() const { return monitor_; }
+  void SetMonitor(int32_t new_monitor);
 
   // Desired state stored by the common Window, externally modifiable, read-only
   // in the implementation.
@@ -331,6 +356,7 @@ class Window {
   // the cursor in fullscreen, to allow going into the fullscreen mode to hide
   // the cursor instantly.
   void SetCursorVisibility(CursorVisibility new_cursor_visibility);
+
 
   uint32_t GetCursorAutoHideDelayMs() const { return cursor_auto_hide_delay_ms_; }
   // Idle time before kAutoHidden hides the cursor. Takes effect the next time
@@ -461,6 +487,14 @@ class Window {
   // medium DPI (0 returned from it will also be treated as medium DPI).
   virtual uint32_t GetLatestDpiImpl() const { return GetMediumDpi(); }
 
+  // Refresh rate (Hz) of the display the window currently occupies, or 0 when
+  // the platform can't report it. UI thread only (native display queries);
+  // consumers on other threads read the cache below.
+  virtual float QueryDisplayRefreshHzImpl() const { return 0.0f; }
+  // Re-query the display refresh rate and publish it to the process-wide
+  // cache (UI thread; called by the common code on open and focus gain).
+  void UpdateCachedDisplayRefresh();
+
   // Deletion of the window may (and must) not happen in OpenImpl, the listeners
   // are deferred, so there's no need to use WindowDestructionReceiver in it.
   // In case of failure, the implementation must not leave itself in an
@@ -514,6 +548,8 @@ class Window {
   // ApplyNew* means that the value has actually been changed to something
   // different than it was previously.
   virtual void ApplyNewFullscreen() {}
+  virtual void ApplyNewMonitor() {}
+  virtual void ApplyNewDesiredLogicalSize() {}
   virtual void ApplyNewTitle() {}
   // can_apply_state_in_current_phase whether the window is in a life cycle
   // phase that would normally accept Apply calls (the native window surely
@@ -712,6 +748,7 @@ class Window {
   uint32_t actual_physical_height_ = 0;
 
   bool fullscreen_ = false;
+  int32_t monitor_ = 0;
 
   std::string title_;
 

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -58,9 +59,76 @@ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_mailbox, true, "UI/Vulkan",
 REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
                     "Allow FIFO relaxed present mode");
 
+REXCVAR_DEFINE_BOOL(vulkan_present_timing_log, false, "UI/Vulkan",
+                    "Log averaged Vulkan host presentation timing")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .debug_only();
+
+REXCVAR_DEFINE_UINT32(vulkan_present_timing_interval, 120, "UI/Vulkan",
+                      "Number of presented frames per Vulkan timing log entry")
+    .range(1, 10000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .debug_only();
+
 namespace rex {
 namespace ui {
 namespace vulkan {
+
+namespace {
+
+struct VulkanPresentTimingStats {
+  uint64_t frames = 0;
+  uint64_t ui_thread_frames = 0;
+  uint64_t acquire_us = 0;
+  uint64_t consume_and_record_us = 0;
+  uint64_t end_command_buffer_us = 0;
+  uint64_t submit_us = 0;
+  uint64_t present_us = 0;
+  uint64_t total_us = 0;
+};
+
+uint64_t ElapsedUs(std::chrono::steady_clock::time_point start,
+                   std::chrono::steady_clock::time_point end) {
+  return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
+}
+
+void AccumulateAndMaybeLogPresentTiming(bool execute_ui_drawers, uint64_t acquire_us,
+                                        uint64_t consume_and_record_us,
+                                        uint64_t end_command_buffer_us, uint64_t submit_us,
+                                        uint64_t present_us, uint64_t total_us) {
+  static VulkanPresentTimingStats stats;
+  if (!REXCVAR_GET(vulkan_present_timing_log)) {
+    stats = {};
+    return;
+  }
+
+  ++stats.frames;
+  if (execute_ui_drawers) {
+    ++stats.ui_thread_frames;
+  }
+  stats.acquire_us += acquire_us;
+  stats.consume_and_record_us += consume_and_record_us;
+  stats.end_command_buffer_us += end_command_buffer_us;
+  stats.submit_us += submit_us;
+  stats.present_us += present_us;
+  stats.total_us += total_us;
+
+  const uint32_t interval = std::max(uint32_t(1), REXCVAR_GET(vulkan_present_timing_interval));
+  if (stats.frames < interval) {
+    return;
+  }
+
+  const uint64_t frames = stats.frames;
+  REXLOG_INFO(
+      "VulkanPresenter timing: frames={}, ui_thread={}, avg_total_us={}, avg_acquire_us={}, "
+      "avg_record_us={}, avg_end_cmd_us={}, avg_submit_us={}, avg_present_us={}",
+      frames, stats.ui_thread_frames, stats.total_us / frames, stats.acquire_us / frames,
+      stats.consume_and_record_us / frames, stats.end_command_buffer_us / frames,
+      stats.submit_us / frames, stats.present_us / frames);
+  stats = {};
+}
+
+}  // namespace
 
 #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
 namespace {
@@ -129,9 +197,6 @@ VulkanPresenter::PaintContext::Submission::~Submission() {
     dfn.vkDestroyCommandPool(device, draw_command_pool_, nullptr);
   }
 
-  if (present_semaphore_ != VK_NULL_HANDLE) {
-    dfn.vkDestroySemaphore(device, present_semaphore_, nullptr);
-  }
   if (acquire_semaphore_ != VK_NULL_HANDLE) {
     dfn.vkDestroySemaphore(device, acquire_semaphore_, nullptr);
   }
@@ -152,13 +217,8 @@ bool VulkanPresenter::PaintContext::Submission::Initialize() {
         "semaphore");
     return false;
   }
-  if (dfn.vkCreateSemaphore(device, &semaphore_create_info, nullptr, &present_semaphore_) !=
-      VK_SUCCESS) {
-    REXLOG_ERROR(
-        "VulkanPresenter: Failed to create a swapchain image presentation "
-        "semaphore");
-    return false;
-  }
+  // Note: the presentation-wait semaphores are per-swapchain-image, not
+  // per-submission - see PaintContext::swapchain_present_semaphores.
 
   VkCommandPoolCreateInfo command_pool_create_info;
   command_pool_create_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -213,6 +273,17 @@ VulkanPresenter::~VulkanPresenter() {
 
   const VulkanDevice::Functions& dfn = vulkan_device_->functions();
   const VkDevice device = vulkan_device_->device();
+
+  // All paint submissions have completed and the swapchains (whose pending
+  // present operations' semaphore waits are assumed to be tracked internally
+  // by the WSI, as described above) have been destroyed - the present-wait
+  // semaphores of the current and all retired swapchains
+  // (PrepareForSwapchainRetirement moves the current ones into the retired
+  // list) can now be destroyed.
+  for (VkSemaphore retired_present_semaphore : paint_context_.retired_present_semaphores) {
+    dfn.vkDestroySemaphore(device, retired_present_semaphore, nullptr);
+  }
+  paint_context_.retired_present_semaphores.clear();
 
   if (paint_context_.swapchain_render_pass != VK_NULL_HANDLE) {
     dfn.vkDestroyRenderPass(device, paint_context_.swapchain_render_pass, nullptr);
@@ -617,7 +688,8 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
       if (submit_result != VK_SUCCESS) {
         REXLOG_ERROR(
             "VulkanPresenter: Failed to submit the guest output capturing "
-            "command buffer");
+            "command buffer ({})",
+            vk::to_string(vk::Result(submit_result)));
         fence_acqusition.SubmissionFailedOrDropped();
         dfn.vkDestroyCommandPool(device, command_pool, nullptr);
         dfn.vkDestroyBuffer(device, buffer, nullptr);
@@ -763,6 +835,14 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
   // The retirement or destruction of the swapchain here will also cause
   // awaiting completion of the usage of the swapchain and the surface on the
   // GPU.
+#if REX_PLATFORM_MAC
+  // Native macOS fullscreen transitions can reconfigure the CAMetalLayer behind
+  // MoltenVK without making the existing VkSurface visibly recoverable. Rebind
+  // from the layer instead of preserving the old surface through the transition.
+  if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
+    paint_context_.DestroySwapchainAndVulkanSurface();
+  }
+#endif
   if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
     VkSwapchainKHR old_swapchain = paint_context_.PrepareForSwapchainRetirement();
     bool surface_unusable;
@@ -1034,6 +1114,32 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
       return SurfacePaintConnectResult::kFailure;
     }
     paint_context_.swapchain_framebuffers.emplace_back(image_view, framebuffer);
+  }
+
+  // Create one presentation-wait semaphore per swapchain image, always fresh
+  // for a new swapchain (the previous swapchain's semaphores were moved to
+  // retired_present_semaphores by PrepareForSwapchainRetirement). The paint
+  // submission signals the semaphore of the acquired image, and
+  // vkQueuePresentKHR waits on it - re-signaling is safe because the image
+  // index has just been re-acquired, proving its previous present (and thus
+  // the presentation engine's wait on this semaphore) has completed.
+  assert_true(paint_context_.swapchain_present_semaphores.empty());
+  paint_context_.swapchain_present_semaphores.reserve(paint_context_.swapchain_images.size());
+  VkSemaphoreCreateInfo present_semaphore_create_info;
+  present_semaphore_create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+  present_semaphore_create_info.pNext = nullptr;
+  present_semaphore_create_info.flags = 0;
+  for (size_t i = 0; i < paint_context_.swapchain_images.size(); ++i) {
+    VkSemaphore present_semaphore;
+    if (dfn.vkCreateSemaphore(device, &present_semaphore_create_info, nullptr,
+                              &present_semaphore) != VK_SUCCESS) {
+      REXLOG_ERROR(
+          "VulkanPresenter: Failed to create a swapchain image presentation "
+          "semaphore");
+      paint_context_.DestroySwapchainAndVulkanSurface();
+      return SurfacePaintConnectResult::kFailure;
+    }
+    paint_context_.swapchain_present_semaphores.push_back(present_semaphore);
   }
 
   is_vsync_implicit_out = paint_context_.swapchain_is_fifo;
@@ -1381,7 +1487,8 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   // interfering with GPU command processing, and also to allow tearing so
   // variable refresh rate may be used where it's available.
   // Note: If the priorities here are changes, update the cvar descriptions.
-  if (REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
+  constexpr bool allow_immediate_present_mode = true;
+  if (allow_immediate_present_mode && REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
       std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_IMMEDIATE_KHR) !=
           present_modes.cend()) {
     // Allowing tearing to reduce latency, and possibly variable refresh rate
@@ -1436,6 +1543,22 @@ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
     dfn.vkDestroyImageView(device, framebuffer.image_view, nullptr);
   }
   swapchain_framebuffers.clear();
+  // The retired swapchain may still have presents in flight, and
+  // vkQueuePresentKHR provides no host-visible signal for the completion of
+  // its semaphore wait operations (the submission fences awaited above only
+  // cover the vkQueueSubmit that signaled them). Retire the per-image
+  // present-wait semaphores instead of destroying or reusing them - a new set
+  // is created for the new swapchain, so no stale pending signal can ever be
+  // carried over into it (that carry-over caused
+  // SYNC-HAZARD-PRESENT-AFTER-WRITE: a present pairing with an old signal
+  // leaves the new frame's swapchain image writes unordered against
+  // presentation). Semaphores are tiny and swapchain recreations are rare, so
+  // the retired list stays small; it's destroyed in ~VulkanPresenter once all
+  // submissions have completed and the swapchains have been destroyed.
+  retired_present_semaphores.insert(retired_present_semaphores.end(),
+                                    swapchain_present_semaphores.begin(),
+                                    swapchain_present_semaphores.end());
+  swapchain_present_semaphores.clear();
   swapchain_images.clear();
   swapchain_extent.width = 0;
   swapchain_extent.height = 0;
@@ -1529,6 +1652,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
 }
 
 Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
+  const auto timing_start = std::chrono::steady_clock::now();
   // Begin the submission in place of the one not currently potentially used on
   // the GPU.
   uint64_t current_paint_submission_index =
@@ -1569,9 +1693,11 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
 
   VkSemaphore acquire_semaphore = paint_submission.acquire_semaphore();
   uint32_t swapchain_image_index;
+  const auto timing_acquire_start = std::chrono::steady_clock::now();
   VkResult acquire_result =
       dfn.vkAcquireNextImageKHR(device, paint_context_.swapchain, UINT64_MAX, acquire_semaphore,
                                 VK_NULL_HANDLE, &swapchain_image_index);
+  const auto timing_acquire_end = std::chrono::steady_clock::now();
   switch (acquire_result) {
     case VK_SUCCESS:
     case VK_SUBOPTIMAL_KHR:
@@ -1579,7 +1705,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_ERROR_DEVICE_LOST:
       REXLOG_ERROR(
           "VulkanPresenter: Failed to acquire the swapchain image as the "
-          "device has been lost");
+          "device has been lost ({})",
+          vk::to_string(vk::Result(acquire_result)));
       return PaintResult::kGpuLostResponsible;
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
@@ -1591,7 +1718,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
           "dropped as the swapchain or the surface has become outdated");
       return PaintResult::kNotPresentedConnectionOutdated;
     default:
-      REXLOG_ERROR("VulkanPresenter: Failed to acquire the swapchain image");
+      REXLOG_ERROR("VulkanPresenter: Failed to acquire the swapchain image ({})",
+                   vk::to_string(vk::Result(acquire_result)));
       return PaintResult::kNotPresented;
   }
 
@@ -1832,6 +1960,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
                 paint_context_.guest_output_image_paint_last_submission);
             util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
                                        swapchain_effect_pipeline.swapchain_pipeline);
+            swapchain_effect_pipeline.swapchain_format = VK_FORMAT_UNDEFINED;
           }
           if (swapchain_effect_pipeline.swapchain_pipeline == VK_NULL_HANDLE) {
             assert_true(CanGuestOutputPaintEffectBeFinal(swapchain_effect));
@@ -1840,6 +1969,9 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
                 swapchain_effect, paint_context_.swapchain_render_pass);
             if (swapchain_effect_pipeline.swapchain_pipeline == VK_NULL_HANDLE) {
               guest_output_flow.effect_count = 0;
+            } else {
+              swapchain_effect_pipeline.swapchain_format =
+                  paint_context_.swapchain_render_pass_format;
             }
           }
         }
@@ -2153,7 +2285,9 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
 
   dfn.vkCmdEndRenderPass(draw_command_buffer);
 
+  const auto timing_end_command_buffer_start = std::chrono::steady_clock::now();
   dfn.vkEndCommandBuffer(draw_command_buffer);
+  const auto timing_end_command_buffer_end = std::chrono::steady_clock::now();
 
   VkPipelineStageFlags acquire_semaphore_wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   VkCommandBuffer command_buffers[2];
@@ -2174,7 +2308,14 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     paint_context_.ui_setup_command_buffer_current_index = SIZE_MAX;
   }
   command_buffers[command_buffer_count++] = draw_command_buffer;
-  VkSemaphore present_semaphore = paint_submission.present_semaphore();
+  // Signal the presentation-wait semaphore belonging to the acquired swapchain
+  // image (not a per-submission one - the submission ring's fence can't prove
+  // the presentation engine has finished waiting on a present semaphore, only
+  // re-acquisition of the same image can, so per-image semaphores are the only
+  // safe pooling; see PaintContext::swapchain_present_semaphores).
+  assert_true(size_t(swapchain_image_index) < paint_context_.swapchain_present_semaphores.size());
+  VkSemaphore present_semaphore =
+      paint_context_.swapchain_present_semaphores[swapchain_image_index];
   VkSubmitInfo submit_info;
   submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
   submit_info.pNext = nullptr;
@@ -2185,6 +2326,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   submit_info.pCommandBuffers = command_buffers;
   submit_info.signalSemaphoreCount = 1;
   submit_info.pSignalSemaphores = &present_semaphore;
+  const auto timing_submit_start = std::chrono::steady_clock::now();
   {
     VulkanSubmissionTracker::FenceAcquisition fence_acqusition(
         paint_context_.submission_tracker.AcquireFenceToAdvanceSubmission());
@@ -2208,7 +2350,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
       }
     }
     if (submit_result != VK_SUCCESS) {
-      REXLOG_ERROR("VulkanPresenter: Failed to submit command buffers");
+      REXLOG_ERROR("VulkanPresenter: Failed to submit command buffers ({})",
+                   vk::to_string(vk::Result(submit_result)));
       fence_acqusition.SubmissionFailedOrDropped();
       ui_fence_acquisition.SubmissionFailedOrDropped();
       if (ui_setup_command_buffer_index != SIZE_MAX) {
@@ -2226,6 +2369,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
       return PaintResult::kNotPresentedConnectionOutdated;
     }
   }
+  const auto timing_submit_end = std::chrono::steady_clock::now();
 
   VkPresentInfoKHR present_info;
   present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -2237,11 +2381,20 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   present_info.pImageIndices = &swapchain_image_index;
   present_info.pResults = nullptr;
   VkResult present_result;
+  const auto timing_present_start = std::chrono::steady_clock::now();
   {
     const VulkanDevice::Queue::Acquisition queue_acquisition =
         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
   }
+  const auto timing_present_end = std::chrono::steady_clock::now();
+  AccumulateAndMaybeLogPresentTiming(
+      execute_ui_drawers, ElapsedUs(timing_acquire_start, timing_acquire_end),
+      ElapsedUs(timing_acquire_end, timing_submit_start),
+      ElapsedUs(timing_end_command_buffer_start, timing_end_command_buffer_end),
+      ElapsedUs(timing_submit_start, timing_submit_end),
+      ElapsedUs(timing_present_start, timing_present_end),
+      ElapsedUs(timing_start, timing_present_end));
   switch (present_result) {
     case VK_SUCCESS:
       return PaintResult::kPresented;
@@ -2250,7 +2403,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_ERROR_DEVICE_LOST:
       REXLOG_ERROR(
           "VulkanPresenter: Failed to present the swapchain image as the "
-          "device has been lost");
+          "device has been lost ({})",
+          vk::to_string(vk::Result(present_result)));
       return PaintResult::kGpuLostResponsible;
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
@@ -2264,7 +2418,8 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
       // however, this should have no effect on anything here likely.
       return PaintResult::kNotPresentedConnectionOutdated;
     default:
-      REXLOG_ERROR("VulkanPresenter: Failed to present the swapchain image");
+      REXLOG_ERROR("VulkanPresenter: Failed to present the swapchain image ({})",
+                   vk::to_string(vk::Result(present_result)));
       // The image is in an acquired state - but now, it will be in it forever.
       // To avoid that, recreate the swapchain - don't return just
       // kNotPresented.
@@ -2589,6 +2744,9 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
   VkPipelineInputAssemblyStateCreateInfo input_assembly_state = {};
   input_assembly_state.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+#if REX_PLATFORM_MAC
+  input_assembly_state.primitiveRestartEnable = VK_TRUE;
+#endif
 
   VkPipelineViewportStateCreateInfo viewport_state = {};
   viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;

@@ -9,6 +9,7 @@
  * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
  */
 
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
@@ -45,6 +46,40 @@
 #define rex_ftruncate64 ftruncate64
 #endif
 
+#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID
+#include <linux/fs.h>  // PROCMAP_QUERY (Linux 6.11+)
+#ifndef PROCMAP_QUERY
+// Older kernel headers (the Steam Deck build container): the ABI is stable and
+// the kernel answers ENOTTY when it lacks the ioctl, so what decides is the
+// running kernel, not the one built against.
+#define PROCMAP_QUERY _IOWR('f', 17, struct procmap_query)
+enum {
+  PROCMAP_QUERY_VMA_READABLE = 0x01,
+  PROCMAP_QUERY_VMA_WRITABLE = 0x02,
+  PROCMAP_QUERY_VMA_EXECUTABLE = 0x04,
+  PROCMAP_QUERY_VMA_SHARED = 0x08,
+};
+struct procmap_query {
+  uint64_t size;
+  uint64_t query_flags;
+  uint64_t query_addr;
+  uint64_t vma_start;
+  uint64_t vma_end;
+  uint64_t vma_flags;
+  uint64_t vma_page_size;
+  uint64_t vma_offset;
+  uint64_t inode;
+  uint32_t dev_major;
+  uint32_t dev_minor;
+  uint32_t vma_name_size;
+  uint32_t build_id_size;
+  uint64_t vma_name_addr;
+  uint64_t build_id_addr;
+};
+#endif
+#include <sys/ioctl.h>
+#endif
+
 #if REX_PLATFORM_ANDROID
 #include <string.h>
 
@@ -54,7 +89,7 @@
 #include <linux/ashmem.h>
 
 // TODO(tomc): Android or maybe na. idk
-// #include "xenia/base/main_android.h"
+#include <rex/main_android.h>
 #endif
 
 namespace rex {
@@ -127,9 +162,13 @@ uint32_t ToPosixProtectFlags(PageAccess access) {
     case PageAccess::kReadWrite:
       return PROT_READ | PROT_WRITE;
     case PageAccess::kExecuteReadOnly:
-      return PROT_READ | PROT_EXEC;
+      // Statically recompiled guest code executes from the host image, never
+      // from guest pages, so execute requests are served without PROT_EXEC.
+      // This keeps the process W^X: no path through this layer can create
+      // executable memory.
+      return PROT_READ;
     case PageAccess::kExecuteReadWrite:
-      return PROT_READ | PROT_WRITE | PROT_EXEC;
+      return PROT_READ | PROT_WRITE;
     default:
       assert_unhandled_case(access);
       return PROT_NONE;
@@ -170,9 +209,63 @@ static bool ParseProcMapsLine(const std::string& line, LinuxMapEntry& out) {
   return out.start < out.end;
 }
 
+#ifdef PROCMAP_QUERY
+// Looks up the mapping containing the address with the PROCMAP_QUERY ioctl
+// (Linux 6.11+): one lookup rather than reading and parsing all of
+// /proc/self/maps, which has thousands of lines once guest memory is watched
+// page by page, and which the access violation handler queries on every write
+// watch fault while holding the global critical region. Returns 1 if found, 0 if
+// the address is not mapped, -1 if the kernel lacks the ioctl.
+static int QueryMapEntry(uintptr_t addr, LinuxMapEntry& out_entry) {
+  static std::atomic<bool> unsupported{false};
+  if (unsupported.load(std::memory_order_relaxed)) {
+    return -1;
+  }
+  // One descriptor per thread: concurrent queries never share one.
+  struct MapsFile {
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    ~MapsFile() {
+      if (fd >= 0) {
+        close(fd);
+      }
+    }
+  };
+  thread_local MapsFile maps;
+  if (maps.fd < 0) {
+    return -1;
+  }
+  procmap_query query = {};
+  query.size = sizeof(query);
+  query.query_addr = addr;
+  if (ioctl(maps.fd, PROCMAP_QUERY, &query) != 0) {
+    if (errno == ENOENT) {
+      return 0;
+    }
+    if (errno == ENOTTY) {
+      unsupported.store(true, std::memory_order_relaxed);
+    }
+    return -1;
+  }
+  out_entry = LinuxMapEntry{};
+  out_entry.start = uintptr_t(query.vma_start);
+  out_entry.end = uintptr_t(query.vma_end);
+  out_entry.perms[0] = (query.vma_flags & PROCMAP_QUERY_VMA_READABLE) ? 'r' : '-';
+  out_entry.perms[1] = (query.vma_flags & PROCMAP_QUERY_VMA_WRITABLE) ? 'w' : '-';
+  out_entry.perms[2] = (query.vma_flags & PROCMAP_QUERY_VMA_EXECUTABLE) ? 'x' : '-';
+  out_entry.perms[3] = (query.vma_flags & PROCMAP_QUERY_VMA_SHARED) ? 's' : 'p';
+  return 1;
+}
+#endif  // PROCMAP_QUERY
+
 // Find the mapping entry in /proc/self/maps that contains the given address
 static bool FindEntryForAddress(void* address, LinuxMapEntry& out_entry) {
   const uintptr_t addr = reinterpret_cast<uintptr_t>(address);
+#ifdef PROCMAP_QUERY
+  int queried = QueryMapEntry(addr, out_entry);
+  if (queried >= 0) {
+    return queried != 0;
+  }
+#endif  // PROCMAP_QUERY
   std::ifstream maps("/proc/self/maps");
   if (!maps.is_open())
     return false;
@@ -483,6 +576,11 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
     shm_unlink(full_path.c_str());
     return kFileMappingHandleInvalid;
   }
+  // Nothing reopens the object by name: unlink it now so the descriptor alone
+  // keeps it alive. Otherwise a crash or kill leaves the whole guest memory
+  // file (4.5 GB) in /dev/shm until reboot, and once tmpfs fills up the next
+  // launch stalls with a black screen.
+  shm_unlink(full_path.c_str());
   return static_cast<FileMappingHandle>(ret);
 #endif
 }

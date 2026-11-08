@@ -13,7 +13,6 @@
 
 #include <rex/ui/window_sdl.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -35,6 +34,8 @@
 #include <SDL3/SDL_metal.h>
 
 #include <rex/ui/surface_mac.h>
+#elif REX_PLATFORM_ANDROID
+#include <rex/ui/surface_android.h>
 #else
 #include <X11/Xlib-xcb.h>
 #include <rex/ui/surface_gnulinux.h>
@@ -43,42 +44,6 @@
 namespace rex::ui {
 
 namespace {
-
-uint32_t ResolveWindowWidth(uint32_t requested_width) {
-  if (REXCVAR_GET(window_width) > 0) {
-    return uint32_t(REXCVAR_GET(window_width));
-  }
-  if (!rex::cvar::HasNonDefaultValue("window_width")) {
-    if (rex::cvar::HasNonDefaultValue("video_mode_width") && REXCVAR_GET(video_mode_width) > 0) {
-      return uint32_t(std::clamp(REXCVAR_GET(video_mode_width), 1, 8192));
-    }
-    int32_t preset_width = 0;
-    int32_t preset_height = 0;
-    if (rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
-                                                                       preset_height)) {
-      return uint32_t(std::clamp(preset_width, 1, 8192));
-    }
-  }
-  return requested_width;
-}
-
-uint32_t ResolveWindowHeight(uint32_t requested_height) {
-  if (REXCVAR_GET(window_height) > 0) {
-    return uint32_t(REXCVAR_GET(window_height));
-  }
-  if (!rex::cvar::HasNonDefaultValue("window_height")) {
-    if (rex::cvar::HasNonDefaultValue("video_mode_height") && REXCVAR_GET(video_mode_height) > 0) {
-      return uint32_t(std::clamp(REXCVAR_GET(video_mode_height), 1, 8192));
-    }
-    int32_t preset_width = 0;
-    int32_t preset_height = 0;
-    if (rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
-                                                                       preset_height)) {
-      return uint32_t(std::clamp(preset_height, 1, 8192));
-    }
-  }
-  return requested_height;
-}
 
 // SDL timer callback (runs on SDL's timer thread): defer the actual hide to
 // the UI thread. The deferred function only touches the global SDL cursor and
@@ -116,12 +81,11 @@ MouseEvent::Button TranslateSDLMouseButton(Uint8 button) {
 }  // namespace
 
 std::unique_ptr<Window> Window::Create(WindowedAppContext& app_context,
-                                       const std::string_view title, uint32_t desired_logical_width,
-                                       uint32_t desired_logical_height) {
-  desired_logical_width = ResolveWindowWidth(desired_logical_width);
-  desired_logical_height = ResolveWindowHeight(desired_logical_height);
-  return std::make_unique<WindowSDL>(app_context, title, desired_logical_width,
-                                     desired_logical_height);
+                                       const std::string_view title) {
+  uint32_t width = 0;
+  uint32_t height = 0;
+  ResolveConfiguredLogicalSize(width, height);
+  return std::make_unique<WindowSDL>(app_context, title, width, height);
 }
 
 WindowSDL::WindowSDL(WindowedAppContext& app_context, const std::string_view title,
@@ -152,26 +116,10 @@ bool WindowSDL::OpenImpl() {
   sdl_window_id_ = SDL_GetWindowID(sdl_window_);
   sdl_app_context().RegisterWindow(sdl_window_id_, this);
 
-  // Center on the requested display before fullscreen so SDL resolves
-  // fullscreen against it. 1-based enumeration order; 0 = system default.
-  if (int32_t monitor_index = REXCVAR_GET(monitor); monitor_index > 0) {
-    int display_count = 0;
-    SDL_DisplayID* displays = SDL_GetDisplays(&display_count);
-    if (displays) {
-      if (monitor_index <= display_count) {
-        SDL_DisplayID display = displays[monitor_index - 1];
-        SDL_SetWindowPosition(sdl_window_, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
-                              SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-      } else {
-        REXLOG_WARN("monitor cvar is {} but only {} display(s) present; using default",
-                    monitor_index, display_count);
-      }
-      SDL_free(displays);
-    }
-  }
+  CenterOnConfiguredDisplay();
 
   if (IsFullscreen()) {
-    // Borderless desktop fullscreen (a NULL display mode is SDL3's default).
+    ApplyFullscreenModeNow();
     SDL_SetWindowFullscreen(sdl_window_, true);
   }
 #if REX_PLATFORM_MAC
@@ -277,9 +225,34 @@ bool WindowSDL::WarpMouseToCenter(int32_t& x_out, int32_t& y_out) {
   return true;
 }
 
+bool WindowSDL::GetDisplayPixelSize(uint32_t& width, uint32_t& height) const {
+  if (!sdl_window_) {
+    return false;
+  }
+  const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(sdl_window_));
+  if (!mode) {
+    return false;
+  }
+  width = uint32_t(float(mode->w) * mode->pixel_density);
+  height = uint32_t(float(mode->h) * mode->pixel_density);
+  return width > 0 && height > 0;
+}
+
 float WindowSDL::GetPixelDensity() const {
   float density = sdl_window_ ? SDL_GetWindowPixelDensity(sdl_window_) : 1.0f;
   return density > 0.0f ? density : 1.0f;
+}
+
+float WindowSDL::QueryDisplayRefreshHzImpl() const {
+  if (!sdl_window_) {
+    return 0.0f;
+  }
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(sdl_window_);
+  if (!display) {
+    return 0.0f;
+  }
+  const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
+  return mode != nullptr && mode->refresh_rate > 0.0f ? mode->refresh_rate : 0.0f;
 }
 
 uint32_t WindowSDL::GetLatestDpiImpl() const {
@@ -295,7 +268,97 @@ void WindowSDL::ApplyNewFullscreen() {
   if (!sdl_window_) {
     return;
   }
+  ApplyFullscreenModeNow();
   SDL_SetWindowFullscreen(sdl_window_, IsFullscreen());
+}
+
+void WindowSDL::ApplyNewMonitor() {
+  if (!sdl_window_) {
+    return;
+  }
+  const bool was_fullscreen = IsFullscreen();
+  if (was_fullscreen) {
+    SDL_SetWindowFullscreen(sdl_window_, false);
+    SDL_SyncWindow(sdl_window_);
+  }
+  CenterOnConfiguredDisplay();
+  if (was_fullscreen) {
+    ApplyFullscreenModeNow();
+    SDL_SetWindowFullscreen(sdl_window_, true);
+  }
+}
+
+void WindowSDL::ApplyNewDesiredLogicalSize() {
+  if (!sdl_window_ || (SDL_GetWindowFlags(sdl_window_) &
+                       (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+    return;
+  }
+#if REX_PLATFORM_MAC
+  SDL_SetWindowSize(sdl_window_, int(GetDesiredLogicalWidth()), int(GetDesiredLogicalHeight()));
+#else
+  SDL_SetWindowSize(sdl_window_, int(SizeToPhysical(GetDesiredLogicalWidth())),
+                    int(SizeToPhysical(GetDesiredLogicalHeight())));
+#endif
+}
+
+void WindowSDL::CenterOnConfiguredDisplay() {
+  const int32_t monitor_index = GetMonitor();
+  if (!sdl_window_ || monitor_index <= 0) {
+    return;
+  }
+  int display_count = 0;
+  SDL_DisplayID* displays = SDL_GetDisplays(&display_count);
+  if (!displays) {
+    return;
+  }
+  if (monitor_index <= display_count) {
+    SDL_DisplayID display = displays[monitor_index - 1];
+    SDL_SetWindowPosition(sdl_window_, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+                          SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+  } else {
+    REXLOG_WARN("monitor cvar is {} but only {} display(s) present; using default", monitor_index,
+                display_count);
+  }
+  SDL_free(displays);
+}
+
+void WindowSDL::ApplyFullscreenModeNow() {
+  if (!sdl_window_) {
+    return;
+  }
+  if (!REXCVAR_GET(fullscreen_exclusive)) {
+    SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
+    return;
+  }
+
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(sdl_window_);
+  int32_t width = 0;
+  int32_t height = 0;
+  if (!rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(width, height) ||
+      width <= 0 || height <= 0) {
+    const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+    if (!desktop) {
+      REXLOG_WARN("No desktop mode for display {}: staying borderless", uint32_t(display));
+      SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
+      return;
+    }
+    width = desktop->w;
+    height = desktop->h;
+  }
+
+  SDL_DisplayMode mode = {};
+  if (!SDL_GetClosestFullscreenDisplayMode(display, width, height, 0.0f, true, &mode)) {
+    REXLOG_WARN("Display {} has no mode near {}x{}: staying borderless", uint32_t(display), width,
+                height);
+    SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
+    return;
+  }
+  if (!SDL_SetWindowFullscreenMode(sdl_window_, &mode)) {
+    REXLOG_WARN("SDL_SetWindowFullscreenMode({}x{}) failed: {}", mode.w, mode.h, SDL_GetError());
+    return;
+  }
+  REXLOG_INFO("Exclusive fullscreen mode {}x{} @ {:.3g}Hz on display {}", mode.w, mode.h,
+              mode.refresh_rate, uint32_t(display));
 }
 
 void WindowSDL::ApplyNewTitle() {
@@ -398,6 +461,15 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
       SDL_Metal_DestroyView(metal_view);
     }
   }
+#elif REX_PLATFORM_ANDROID
+  if (allowed_types & Surface::kTypeFlag_AndroidNativeWindow) {
+    auto* native_window = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(sdl_window_), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
+    if (native_window) {
+      android_native_window_ = native_window;
+      return std::make_unique<AndroidNativeWindowSurface>(native_window);
+    }
+  }
 #else
   SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);
   if (allowed_types & Surface::kTypeFlag_WaylandSurface) {
@@ -436,8 +508,62 @@ void WindowSDL::RequestPaintImpl() {
 
 void WindowSDL::HandlePaintEvent() {
   paint_pending_.store(false, std::memory_order_release);
+#if REX_PLATFORM_ANDROID
+  SyncAndroidSurface();
+#endif
   OnPaint();
 }
+
+#if REX_PLATFORM_ANDROID
+void WindowSDL::OnAndroidEnterBackground() {
+  // The native window is about to go away: stop presenting to it.
+  android_in_background_ = true;
+  if (HasSurface()) {
+    OnSurfaceChanged(false);
+  }
+  android_native_window_ = nullptr;
+}
+
+void WindowSDL::OnAndroidEnterForeground() {
+  android_in_background_ = false;
+  SyncAndroidSurface();
+  // The new surface may only arrive after the resume, and nothing paints
+  // while there is no surface: poll for it for a few seconds.
+  android_resume_checks_.store(50, std::memory_order_relaxed);
+  SDL_AddTimer(100, AndroidResumeTimerCallback, this);
+}
+
+uint32_t WindowSDL::AndroidResumeTimerCallback(void* userdata, SDL_TimerID timer_id,
+                                               uint32_t interval) {
+  (void)timer_id;
+  auto* window = static_cast<WindowSDL*>(userdata);
+  if (window->android_resume_checks_.fetch_sub(1, std::memory_order_relaxed) <= 1) {
+    return 0;
+  }
+  // Runs on SDL's timer thread; the check itself happens on the UI thread.
+  SDL_Event event{};
+  event.type = window->sdl_app_context().paint_event_type();
+  event.user.windowID = window->sdl_window_id_;
+  SDL_PushEvent(&event);
+  return interval;
+}
+
+void WindowSDL::SyncAndroidSurface() {
+  if (android_in_background_ || !sdl_window_ || phase() != Phase::kOpen) {
+    return;
+  }
+  void* native_window = SDL_GetPointerProperty(SDL_GetWindowProperties(sdl_window_),
+                                               SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+  if (!native_window || (native_window == android_native_window_ && HasSurface())) {
+    return;
+  }
+  REXLOG_INFO("Android: attaching the presenter to the new native window");
+  OnSurfaceChanged(true);
+  if (HasSurface()) {
+    android_resume_checks_.store(0, std::memory_order_relaxed);
+  }
+}
+#endif
 
 void WindowSDL::HandleWindowEvent(SDL_Event& event) {
   WindowDestructionReceiver destruction_receiver(this);

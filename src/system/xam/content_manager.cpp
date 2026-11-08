@@ -85,12 +85,23 @@ ContentManager::ContentManager(KernelState* kernel_state, const std::filesystem:
 
 ContentManager::~ContentManager() = default;
 
+void ContentManager::SetContentTypeRoot(XContentType content_type, std::filesystem::path root) {
+  content_type_roots_[uint32_t(content_type)] = std::move(root);
+}
+
 std::filesystem::path ContentManager::ResolvePackageRoot(uint64_t xuid, XContentType content_type,
                                                          uint32_t title_id) {
   if (title_id == kCurrentlyRunningTitleId) {
     title_id = kernel_state_->title_id();
   }
   auto xuid_str = fmt::format("{:016X}", xuid);
+
+  // Overridden types use a flattened single-title layout: root/xuid/
+  auto override_it = content_type_roots_.find(uint32_t(content_type));
+  if (override_it != content_type_roots_.end()) {
+    return override_it->second / xuid_str;
+  }
+
   auto title_id_str = fmt::format("{:08X}", title_id);
   auto content_type_str = fmt::format("{:08X}", uint32_t(content_type));
 
@@ -126,9 +137,16 @@ std::filesystem::path ContentManager::ResolvePackageHeaderPath(const std::string
   }
 
   auto xuid_str = fmt::format("{:016X}", xuid);
+  std::string final_name = std::string(file_name) + ".header";
+
+  // Overridden types keep headers beside their data: root/xuid/Headers/
+  auto override_it = content_type_roots_.find(uint32_t(content_type));
+  if (override_it != content_type_roots_.end()) {
+    return override_it->second / xuid_str / kGameContentHeaderDirName / final_name;
+  }
+
   auto title_id_str = fmt::format("{:08X}", title_id);
   auto content_type_str = fmt::format("{:08X}", uint32_t(content_type));
-  std::string final_name = std::string(file_name) + ".header";
 
   // Header root path:
   // content_root/xuid/title_id/Headers/content_type/filename.header
@@ -155,9 +173,9 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
       continue;
     }
 
-    XCONTENT_AGGREGATE_DATA content_data;
-    if (XSUCCEEDED(ReadContentHeaderFile(rex::path_to_utf8(file_info.name), xuid, title_id,
-                                         content_type, content_data))) {
+    XCONTENT_AGGREGATE_DATA content_data{};
+    if (ReadContentHeaderFile(rex::path_to_utf8(file_info.name), xuid, title_id, content_type,
+                              content_data) == X_ERROR_SUCCESS) {
       result.emplace_back(std::move(content_data));
     } else {
       content_data.device_id = device_id;
@@ -375,7 +393,8 @@ X_RESULT ContentManager::DeleteContent(uint64_t xuid, const XCONTENT_AGGREGATE_D
   auto package_path = ResolvePackagePath(xuid, data);
   std::error_code ec;
   auto dir_removed = std::filesystem::remove_all(package_path, ec);
-  if (ec) {
+  if (ec ||
+      std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
   }
 
@@ -427,7 +446,8 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
 
   std::error_code ec;
   auto dir_removed = std::filesystem::remove_all(package_path, ec);
-  if (ec) {
+  if (ec ||
+      std::filesystem::status(package_path, ec).type() != std::filesystem::file_type::not_found) {
     return X_ERROR_ACCESS_DENIED;
   }
 
@@ -442,11 +462,11 @@ X_RESULT ContentManager::UnmountAndDeleteContent(uint64_t xuid,
 
 std::filesystem::path ContentManager::ResolveGameUserContentPath() {
   auto title_id = fmt::format("{:08X}", kernel_state_->title_id());
-  auto user_name = rex::to_path(kernel_state_->user_profile()->name());
+  auto user_id = fmt::format("{:016X}", kernel_state_->user_profile()->xuid());
 
   // Per-game per-profile data location:
-  // content_root/title_id/profile/user_name
-  return root_path_ / title_id / kGameUserContentDirName / user_name;
+  // content_root/title_id/profile/xuid
+  return root_path_ / title_id / kGameUserContentDirName / user_id;
 }
 
 std::unordered_map<string::string_key_case, ContentPackage*,

@@ -41,6 +41,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #endif
 
@@ -180,7 +181,7 @@ struct XNetStartupParams {
   uint8_t cfgQosPairWaitTimeInSeconds;
 };
 
-XNetStartupParams xnet_startup_params = {};
+XNetStartupParams xnet_startup_params = {0};
 
 u32 NetDll_XNetStartup_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params) {
   if (params) {
@@ -377,7 +378,7 @@ u32 NetDll_WSAWaitForMultipleEvents_entry(u32 num_events, mapped_u32 events, u32
 }
 
 u32 NetDll_WSACreateEvent_entry() {
-  XEvent* ev = new XEvent(REX_KERNEL_STATE());
+  auto ev = object_ref<XEvent>(new XEvent(REX_KERNEL_STATE()));
   ev->Initialize(true, false);
   return ev->handle();
 }
@@ -579,13 +580,13 @@ u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
 }
 
 u32 NetDll_socket_entry(u32 caller, u32 af, u32 type, u32 protocol) {
-  XSocket* socket = new XSocket(REX_KERNEL_STATE());
+  auto socket = object_ref<XSocket>(new XSocket(REX_KERNEL_STATE()));
   X_STATUS result =
       socket->Initialize(XSocket::AddressFamily((uint32_t)af), XSocket::Type((uint32_t)type),
                          XSocket::Protocol((uint32_t)protocol));
 
   if (XFAILED(result)) {
-    socket->Release();
+    socket->ReleaseHandle();
 
     uint32_t error = xboxkrnl::xeRtlNtStatusToDosError(result);
     XThread::SetLastError(error);
@@ -763,7 +764,10 @@ struct host_set {
       }
       // Convert from Xenia -> native
       auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(socket_handle);
-      assert_not_null(socket);
+      if (!socket) {
+        this->count = i;
+        break;
+      }
       this->sockets[i] = socket;
     }
   }
@@ -798,20 +802,20 @@ struct host_set {
 i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                         ppc_ptr_t<x_fd_set> writefds, ppc_ptr_t<x_fd_set> exceptfds,
                         mapped_void timeout_ptr) {
-  host_set host_readfds = {};
-  fd_set native_readfds = {};
+  host_set host_readfds = {0};
+  fd_set native_readfds = {0};
   if (readfds) {
     host_readfds.Load(readfds);
     host_readfds.Store(&native_readfds);
   }
-  host_set host_writefds = {};
-  fd_set native_writefds = {};
+  host_set host_writefds = {0};
+  fd_set native_writefds = {0};
   if (writefds) {
     host_writefds.Load(writefds);
     host_writefds.Store(&native_writefds);
   }
-  host_set host_exceptfds = {};
-  fd_set native_exceptfds = {};
+  host_set host_exceptfds = {0};
+  fd_set native_exceptfds = {0};
   if (exceptfds) {
     host_exceptfds.Load(exceptfds);
     host_exceptfds.Store(&native_exceptfds);

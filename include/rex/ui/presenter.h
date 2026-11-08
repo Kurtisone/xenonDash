@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <condition_variable>
@@ -358,6 +359,67 @@ class Presenter {
   bool RefreshGuestOutput(uint32_t frontbuffer_width, uint32_t frontbuffer_height,
                           uint32_t display_aspect_ratio_x, uint32_t display_aspect_ratio_y,
                           std::function<bool(GuestOutputRefreshContext& context)> refresher);
+
+  // Guest frame pacing measured at RefreshGuestOutput - one sample per guest
+  // swap, independent of how many times the host paints (UI repaints while a
+  // dialog is open present without a new guest frame, so host present rate is
+  // not a valid guest FPS measurement). Thread-safe.
+  struct GuestFrameStats {
+    // Averaged over the sampling window (zero when no recent frames).
+    double fps = 0.0;
+    double frame_time_ms = 0.0;
+    // Time the guest output producer (GPU emulation thread) reported spending
+    // blocked on host GPU waits during the last frame, via
+    // AddGuestFrameWaitMicroseconds. Near frame_time_ms = host GPU bound,
+    // near zero = producer thread bound.
+    double wait_ms = 0.0;
+    // Host GPU time span of the most recently measured guest frame (first to
+    // last command on the device timeline), via
+    // SetGuestFrameGpuSpanMicroseconds. Zero when the backend doesn't report
+    // it.
+    double gpu_ms = 0.0;
+    // Optional GPU time breakdown of the measured frame (guest draws,
+    // resolves, render target dumps), via
+    // SetGuestFrameGpuBreakdownMicroseconds. All zero when the backend isn't
+    // measuring buckets.
+    double gpu_draw_ms = 0.0;
+    double gpu_resolve_ms = 0.0;
+    double gpu_dump_ms = 0.0;
+    // Total guest frames since startup.
+    uint64_t frame_count = 0;
+  };
+  GuestFrameStats GetGuestFrameStats() const;
+  bool GuestFrameStatsEnabled() const {
+    return guest_frame_stats_enabled_.load(std::memory_order_relaxed);
+  }
+  void SetGuestFrameStatsEnabled(bool enabled);
+  // Reports time the guest output producer spent blocked waiting for the host
+  // GPU; accumulated into the current frame's stats and reset at the next
+  // RefreshGuestOutput. Thread-safe.
+  void AddGuestFrameWaitMicroseconds(uint64_t wait_us) {
+    if (!GuestFrameStatsEnabled()) {
+      return;
+    }
+    guest_frame_wait_accumulator_us_.fetch_add(wait_us, std::memory_order_relaxed);
+  }
+  // Reports the host GPU time span of a completed guest frame (measured by
+  // the backend, typically a few frames behind real time). Thread-safe.
+  void SetGuestFrameGpuSpanMicroseconds(uint64_t gpu_span_us) {
+    if (!GuestFrameStatsEnabled()) {
+      return;
+    }
+    guest_frame_gpu_span_us_.store(gpu_span_us, std::memory_order_relaxed);
+  }
+  // Reports the GPU time breakdown of a completed guest frame. Thread-safe.
+  void SetGuestFrameGpuBreakdownMicroseconds(uint64_t draw_us, uint64_t resolve_us,
+                                             uint64_t dump_us) {
+    if (!GuestFrameStatsEnabled()) {
+      return;
+    }
+    guest_frame_gpu_draw_us_.store(draw_us, std::memory_order_relaxed);
+    guest_frame_gpu_resolve_us_.store(resolve_us, std::memory_order_relaxed);
+    guest_frame_gpu_dump_us_.store(dump_us, std::memory_order_relaxed);
+  }
   // The implementation must be callable from any thread, including from
   // multiple at the same time, and it should acquire the latest guest output
   // image via ConsumeGuestOutput.
@@ -679,6 +741,35 @@ class Presenter {
                                                uint32_t host_rt_width, uint32_t host_rt_height,
                                                uint32_t max_rt_width, uint32_t max_rt_height,
                                                const GuestOutputPaintConfig& config) const;
+ public:
+  bool GetSurfacePaintConnectionSize(uint32_t& width_out, uint32_t& height_out) const {
+    width_out = surface_width_in_paint_connection_;
+    height_out = surface_height_in_paint_connection_;
+    return width_out && height_out;
+  }
+
+  // Final letterboxed rectangle (render-target pixels) the guest output was
+  // last painted into, cached by GetGuestOutputPaintFlow. width/height are 0
+  // until the first guest output paint. For UI-thread consumers that want to
+  // frame themselves to the game image rather than the whole window (e.g. the
+  // settings overlay on non-16:9 displays).
+  struct GuestOutputPaintRect {
+    int32_t x = 0;
+    int32_t y = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+  };
+  GuestOutputPaintRect GetLastGuestOutputPaintRect() const {
+    const uint64_t packed = last_guest_output_paint_rect_.load(std::memory_order_relaxed);
+    GuestOutputPaintRect rect;
+    rect.x = int32_t(int16_t(packed & 0xFFFF));
+    rect.y = int32_t(int16_t((packed >> 16) & 0xFFFF));
+    rect.width = uint32_t(uint16_t((packed >> 32) & 0xFFFF));
+    rect.height = uint32_t(uint16_t((packed >> 48) & 0xFFFF));
+    return rect;
+  }
+
+ protected:
   // is_8bpc_out_ref is where to write whether the source actually has no more
   // than 8 bits of precision per channel (though the image provided by the
   // refresher may still have a higher storage precision) - if not written, it
@@ -955,6 +1046,8 @@ class Presenter {
   // accessible only by the guest output refreshing - it's the image that the
   // refresher may write to.
   uint32_t guest_output_mailbox_writable_ = 1;
+  std::mutex guest_output_mailbox_producer_wait_mutex_;
+  std::condition_variable guest_output_mailbox_producer_wait_condition_;
   // The guest output images may be consumed by two operations - painting, and
   // capturing to a CPU-side buffer. These two usually never happen in parallel
   // in reality though, as they're usually not even needed both at once in the
@@ -976,6 +1069,30 @@ class Presenter {
   // Accessible only by refreshing, whether the last refresh contained an image
   // rather than being blank.
   bool guest_output_active_last_refresh_ = false;
+
+  // Guest frame timestamps for GetGuestFrameStats, written by the refreshing
+  // thread, read by any thread. Sized to cover the stats window even at very
+  // high frame rates.
+  static constexpr size_t kGuestFrameTimestampCount = 512;
+  std::atomic<bool> guest_frame_stats_enabled_{false};
+  // Packed x/y/width/height as 4x16-bit, written by GetGuestOutputPaintFlow
+  // (paint thread, const method - hence mutable), read from the UI thread via
+  // GetLastGuestOutputPaintRect.
+  mutable std::atomic<uint64_t> last_guest_output_paint_rect_{0};
+  mutable std::mutex guest_frame_stats_mutex_;
+  std::array<std::chrono::steady_clock::time_point, kGuestFrameTimestampCount>
+      guest_frame_timestamps_{};
+  size_t guest_frame_timestamp_next_ = 0;
+  size_t guest_frame_timestamp_count_ = 0;
+  uint64_t guest_frame_total_count_ = 0;
+  std::atomic<uint64_t> guest_frame_wait_accumulator_us_{0};
+  // Captured from the accumulator at each guest output refresh; guarded by
+  // guest_frame_stats_mutex_.
+  uint64_t guest_frame_last_wait_us_ = 0;
+  std::atomic<uint64_t> guest_frame_gpu_span_us_{0};
+  std::atomic<uint64_t> guest_frame_gpu_draw_us_{0};
+  std::atomic<uint64_t> guest_frame_gpu_resolve_us_{0};
+  std::atomic<uint64_t> guest_frame_gpu_dump_us_{0};
 
   // Ordered by the Z order, and then by the time of addition.
   // Note: All the iteration logic involving this Z ordering must be the same as

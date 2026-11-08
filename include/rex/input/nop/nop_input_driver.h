@@ -23,6 +23,11 @@ class NopInputDriver final : public InputDriver {
 
   void EnumerateDevices(std::vector<DeviceInfo>& out) override;
   X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) override;
+  // The spoofed always-connected pad exists only so the guest doesn't pause;
+  // it must not read as a real pad to host UI overlays.
+  X_RESULT GetDeviceStateUi(DeviceId, X_INPUT_STATE*) override {
+    return X_ERROR_DEVICE_NOT_CONNECTED;
+  }
   X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
                                  X_INPUT_CAPABILITIES* out_caps) override;
   X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) override;

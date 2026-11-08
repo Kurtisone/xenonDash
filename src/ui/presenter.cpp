@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <utility>
 
 #include <rex/assert.h>
@@ -29,14 +31,35 @@
 REXCVAR_DEFINE_BOOL(host_present_from_non_ui_thread, true, "UI/Presenter",
                     "Allow presentation from non-UI thread");
 
+REXCVAR_DEFINE_BOOL(presenter_strict_guest_output_backpressure, false, "UI/Presenter",
+                    "Block guest output when it would replace an unpresented frame in the "
+                    "presenter mailbox")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_INT32(presenter_strict_guest_output_backpressure_timeout_ms, 100, "UI/Presenter",
+                     "Maximum time strict guest output backpressure may wait before allowing a "
+                     "mailbox frame replacement")
+    .range(0, 1000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_INT32(presenter_present_cadence_swaps, 600, "UI/Presenter",
+                     "Swaps per presenter_present_cadence_log line")
+    .range(10, 100000);
+REXCVAR_DEFINE_BOOL(presenter_present_cadence_log, false, "UI/Presenter",
+                    "Log guest present cadence statistics every 600 swaps: average/max "
+                    "swap-to-swap interval, standard deviation, and frame-to-frame jitter "
+                    "(mean absolute successive difference). Attributes perceived judder to "
+                    "irregular present timing versus low frame rate.")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
 REXCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
-REXCVAR_DEFINE_INT32(present_safe_area_x, 90, "UI/Presenter",
+REXCVAR_DEFINE_INT32(present_safe_area_x, 100, "UI/Presenter",
                      "Horizontal safe area percentage (0-100)")
     .range(0, 100);
 
-REXCVAR_DEFINE_INT32(present_safe_area_y, 90, "UI/Presenter",
+REXCVAR_DEFINE_INT32(present_safe_area_y, 100, "UI/Presenter",
                      "Vertical safe area percentage (0-100)")
     .range(0, 100);
 
@@ -409,8 +432,10 @@ void Presenter::OnSurfaceResizeFromUIThread() {
   bool request_repaint;
   UpdateSurfacePaintConnectionFromUIThread(&request_repaint, true);
 
-  // Request to repaint as soon as possible in the UI thread if needed.
-  if (request_repaint) {
+  // Request to repaint as soon as possible in the UI thread if needed. Active
+  // UI drawers need a repaint after every resize even if the connection reports
+  // unchanged, because UI-only presentation has no guest frame to kick it.
+  if (request_repaint || !ui_drawers_.empty()) {
     RequestPaintOrConnectionRecoveryViaWindow(true);
   }
 }
@@ -567,6 +592,50 @@ bool Presenter::RefreshGuestOutput(
       return false;
     }
     guest_output_active_last_refresh_ = true;
+    // Present-cadence telemetry: the interval between guest output refreshes
+    // is the cadence the host presents at (painting is triggered per
+    // refresh), which VRR displays turn directly into perceived smoothness.
+    // jitter = mean absolute successive frame-to-frame difference, the
+    // judder-relevant metric; sd and max catch slow drift and hitches.
+    if (REXCVAR_GET(presenter_present_cadence_log)) {
+      static std::chrono::steady_clock::time_point s_cad_prev{};
+      static double s_cad_sum = 0, s_cad_sumsq = 0, s_cad_max = 0;
+      static double s_cad_jitter_sum = 0, s_cad_last = 0;
+      static uint32_t s_cad_n = 0;
+      const auto cad_now = std::chrono::steady_clock::now();
+      if (s_cad_prev.time_since_epoch().count() != 0) {
+        const double ms =
+            std::chrono::duration<double, std::milli>(cad_now - s_cad_prev).count();
+        s_cad_sum += ms;
+        s_cad_sumsq += ms * ms;
+        s_cad_max = std::max(s_cad_max, ms);
+        if (s_cad_n != 0) {
+          s_cad_jitter_sum += std::abs(ms - s_cad_last);
+        }
+        s_cad_last = ms;
+        if (++s_cad_n >= uint32_t(REXCVAR_GET(presenter_present_cadence_swaps))) {
+          const double avg = s_cad_sum / s_cad_n;
+          const double var = std::max(0.0, s_cad_sumsq / s_cad_n - avg * avg);
+          REXLOG_INFO(
+              "present-cadence: avg={:.2f}ms sd={:.2f} jitter={:.3f} max={:.2f} "
+              "({} swaps)",
+              avg, std::sqrt(var), s_cad_jitter_sum / (s_cad_n - 1), s_cad_max, s_cad_n);
+          s_cad_sum = s_cad_sumsq = s_cad_max = s_cad_jitter_sum = s_cad_last = 0;
+          s_cad_n = 0;
+        }
+      }
+      s_cad_prev = cad_now;
+    }
+    if (GuestFrameStatsEnabled()) {
+      std::lock_guard<std::mutex> stats_lock(guest_frame_stats_mutex_);
+      guest_frame_timestamps_[guest_frame_timestamp_next_] = std::chrono::steady_clock::now();
+      guest_frame_timestamp_next_ = (guest_frame_timestamp_next_ + 1) % kGuestFrameTimestampCount;
+      guest_frame_timestamp_count_ =
+          std::min(guest_frame_timestamp_count_ + 1, kGuestFrameTimestampCount);
+      ++guest_frame_total_count_;
+      guest_frame_last_wait_us_ =
+          guest_frame_wait_accumulator_us_.exchange(0, std::memory_order_relaxed);
+    }
   } else {
     // Request presenting a blank image if there was a true image previously,
     // but not now.
@@ -574,6 +643,26 @@ bool Presenter::RefreshGuestOutput(
       return false;
     }
     guest_output_active_last_refresh_ = false;
+  }
+
+  if (REXCVAR_GET(presenter_strict_guest_output_backpressure)) {
+    const int32_t timeout_ms =
+        REXCVAR_GET(presenter_strict_guest_output_backpressure_timeout_ms);
+    std::unique_lock<std::mutex> producer_wait_lock(
+        guest_output_mailbox_producer_wait_mutex_);
+    auto ready_consumed = [&]() {
+      uint32_t acquired_and_ready =
+          guest_output_mailbox_acquired_and_ready_.load(std::memory_order_acquire);
+      return (acquired_and_ready & 3) == ((acquired_and_ready >> 2) & 3);
+    };
+    if (!ready_consumed()) {
+      if (timeout_ms <= 0) {
+        guest_output_mailbox_producer_wait_condition_.wait(producer_wait_lock, ready_consumed);
+      } else {
+        guest_output_mailbox_producer_wait_condition_.wait_for(
+            producer_wait_lock, std::chrono::milliseconds(timeout_ms), ready_consumed);
+      }
+    }
   }
 
   // Make the new image the next to present on the host (the "ready" one),
@@ -647,6 +736,105 @@ bool Presenter::RefreshGuestOutput(
   }
 
   return is_active;
+}
+
+void Presenter::SetGuestFrameStatsEnabled(bool enabled) {
+  const bool was_enabled = GuestFrameStatsEnabled();
+  if (enabled == was_enabled) {
+    return;
+  }
+  if (!enabled) {
+    guest_frame_stats_enabled_.store(false, std::memory_order_relaxed);
+    return;
+  }
+
+  std::lock_guard<std::mutex> stats_lock(guest_frame_stats_mutex_);
+  guest_frame_timestamps_ = {};
+  guest_frame_timestamp_next_ = 0;
+  guest_frame_timestamp_count_ = 0;
+  guest_frame_total_count_ = 0;
+  guest_frame_last_wait_us_ = 0;
+  guest_frame_wait_accumulator_us_.store(0, std::memory_order_relaxed);
+  guest_frame_gpu_span_us_.store(0, std::memory_order_relaxed);
+  guest_frame_gpu_draw_us_.store(0, std::memory_order_relaxed);
+  guest_frame_gpu_resolve_us_.store(0, std::memory_order_relaxed);
+  guest_frame_gpu_dump_us_.store(0, std::memory_order_relaxed);
+  guest_frame_stats_enabled_.store(true, std::memory_order_relaxed);
+}
+
+Presenter::GuestFrameStats Presenter::GetGuestFrameStats() const {
+  if (!GuestFrameStatsEnabled()) {
+    return {};
+  }
+
+  // Average over up to the last second of frames. Measuring the window from
+  // the oldest in-window frame to the present time (rather than to the newest
+  // frame) makes the reported FPS decay naturally when the guest stops
+  // producing frames instead of freezing at the last value.
+  constexpr std::chrono::steady_clock::duration kWindow = std::chrono::seconds(1);
+  const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+  const std::chrono::steady_clock::time_point window_start = now - kWindow;
+
+  GuestFrameStats stats;
+  std::lock_guard<std::mutex> stats_lock(guest_frame_stats_mutex_);
+  stats.frame_count = guest_frame_total_count_;
+  stats.wait_ms = double(guest_frame_last_wait_us_) / 1000.0;
+  stats.gpu_ms = double(guest_frame_gpu_span_us_.load(std::memory_order_relaxed)) / 1000.0;
+  stats.gpu_draw_ms = double(guest_frame_gpu_draw_us_.load(std::memory_order_relaxed)) / 1000.0;
+  stats.gpu_resolve_ms =
+      double(guest_frame_gpu_resolve_us_.load(std::memory_order_relaxed)) / 1000.0;
+  stats.gpu_dump_ms = double(guest_frame_gpu_dump_us_.load(std::memory_order_relaxed)) / 1000.0;
+  size_t frames_in_window = 0;
+  std::chrono::steady_clock::time_point oldest_in_window;
+  std::chrono::steady_clock::time_point newest_in_window;
+  for (size_t i = 0; i < guest_frame_timestamp_count_; ++i) {
+    // Walk from the newest sample backwards.
+    size_t index =
+        (guest_frame_timestamp_next_ + kGuestFrameTimestampCount - 1 - i) %
+        kGuestFrameTimestampCount;
+    const std::chrono::steady_clock::time_point timestamp = guest_frame_timestamps_[index];
+    if (timestamp < window_start) {
+      break;
+    }
+    if (!frames_in_window) {
+      newest_in_window = timestamp;
+    }
+    oldest_in_window = timestamp;
+    ++frames_in_window;
+  }
+  if (!frames_in_window) {
+    return stats;
+  }
+  const double span_to_now_seconds =
+      std::chrono::duration_cast<std::chrono::duration<double>>(now - oldest_in_window).count();
+  double span_between_frames_seconds = 0.0;
+  if (frames_in_window >= 2) {
+    span_between_frames_seconds =
+        std::chrono::duration_cast<std::chrono::duration<double>>(newest_in_window -
+                                                                  oldest_in_window)
+            .count();
+  }
+  if (span_between_frames_seconds > 0.0 && span_to_now_seconds > 0.0) {
+    const double mean_interval_seconds =
+        span_between_frames_seconds / double(frames_in_window - 1);
+    stats.frame_time_ms = mean_interval_seconds * 1000.0;
+    // Rate = frame intervals per second, not frames per second: N frames span
+    // only N - 1 intervals, so dividing the frame count by the span reads up
+    // to one FPS high (oscillating with sampling phase, e.g. 140-141 at a
+    // steady 140). The partial interval elapsed since the newest frame is
+    // included so a steady source reads exactly its rate regardless of
+    // phase, but clamped to one interval so the estimate still decays toward
+    // zero when the guest stops producing frames.
+    const double partial_interval = std::min(
+        (span_to_now_seconds - span_between_frames_seconds) / mean_interval_seconds, 1.0);
+    stats.fps = (double(frames_in_window - 1) + partial_interval) / span_to_now_seconds;
+  } else if (span_to_now_seconds > 0.0) {
+    // A single frame in the window (or coincident timestamps): no interval to
+    // measure, keep the frame-count estimate.
+    stats.fps = double(frames_in_window) / span_to_now_seconds;
+    stats.frame_time_ms = 1000.0 / stats.fps;
+  }
+  return stats;
 }
 
 void Presenter::SetGuestOutputPaintConfigFromUIThread(const GuestOutputPaintConfig& new_config) {
@@ -838,6 +1026,9 @@ std::unique_lock<std::mutex> Presenter::ConsumeGuestOutput(
              std::memory_order_relaxed)) {
     desired_acquired_and_ready =
         (old_acquired_and_ready & ~uint32_t(3)) | (old_acquired_and_ready >> 2);
+  }
+  if (old_acquired_and_ready != desired_acquired_and_ready) {
+    guest_output_mailbox_producer_wait_condition_.notify_all();
   }
   uint32_t mailbox_index = desired_acquired_and_ready & 3;
   // Give the current acquired image to the caller, or UINT32_MAX if it's
@@ -1259,6 +1450,16 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
     }
   }
 
+  // Cache the final letterboxed rectangle for UI-thread consumers
+  // (GetLastGuestOutputPaintRect). Values fit 16 bits comfortably (8K wide is
+  // 7680); reached only on the successful path, so degenerate flows keep the
+  // previous rectangle.
+  last_guest_output_paint_rect_.store(
+      uint64_t(uint16_t(int16_t(flow.output_x))) |
+          (uint64_t(uint16_t(int16_t(flow.output_y))) << 16) |
+          (uint64_t(uint16_t(output_width)) << 32) | (uint64_t(uint16_t(output_height)) << 48),
+      std::memory_order_relaxed);
+
   return flow;
 }
 
@@ -1414,12 +1615,12 @@ bool Presenter::RequestPaintOrConnectionRecoveryViaWindow(bool force_ui_thread_p
   // theoretically. For safety, check whether the window exists unconditionally.
   assert_not_null(window_);
   assert_not_null(surface_);
+  if (force_ui_thread_paint_tick) {
+    ForceUIThreadPaintTick();
+  }
   if (ui_thread_paint_requested_.exchange(true, std::memory_order_relaxed)) {
     // Invalidation pending already, no need to do it twice.
     return false;
-  }
-  if (force_ui_thread_paint_tick) {
-    ForceUIThreadPaintTick();
   }
   window_->RequestPaint();
   return true;

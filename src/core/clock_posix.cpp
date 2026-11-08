@@ -31,8 +31,9 @@ uint64_t Clock::host_tick_frequency_platform() {
   assert_zero(error);
   assert_zero(res.tv_sec);  // Sub second resolution is required.
 
-  // Convert nano seconds to hertz. Resolution is 1ns on most systems.
-  return 1000000000ull / res.tv_nsec;
+  // host_tick_count_platform returns elapsed nanoseconds, not ticks in units of
+  // clock_getres. Report the frequency for those returned units.
+  return 1000000000ull;
 #endif
 }
 

@@ -16,6 +16,7 @@
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
 #include <rex/perf/counter.h>
+#include <rex/platform.h>
 #include <rex/ppc/context.h>          // PPCFuncMapping
 #include <rex/platform/exceptions.h>  // SEH exception support
 #include <rex/kernel/crt/heap.h>
@@ -94,6 +95,11 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     return X_STATUS_UNSUCCESSFUL;
   }
   instance_ = this;
+
+  if (!config.config_path.empty() && std::filesystem::exists(config.config_path)) {
+    REXSYS_INFO("Runtime applying config: {}", config.config_path.string());
+    rex::cvar::LoadConfig(config.config_path);
+  }
 
   auto fail = [this](X_STATUS status, std::string_view reason) {
     REXSYS_ERROR("Runtime::Setup failed: {}", reason);
@@ -278,10 +284,22 @@ void Runtime::Shutdown() {
     input_system_.reset();
   }
   kernel_state_.reset();
+#if REX_PLATFORM_MAC
+  // macOS tears down guest threads asynchronously. During process exit, a late
+  // guest callback can still hold references into the dispatcher or mapped
+  // guest memory after the owning systems have stopped. Keep those mappings
+  // alive until the process exits; the OS reclaims them immediately afterward.
+  function_dispatcher_.release();
+#else
   function_dispatcher_.reset();
+#endif
   export_resolver_.reset();
   file_system_.reset();
+#if REX_PLATFORM_MAC
+  memory_.release();
+#else
   memory_.reset();
+#endif
 
   rex::perf::Profiler::Shutdown();
   setup_complete_ = false;

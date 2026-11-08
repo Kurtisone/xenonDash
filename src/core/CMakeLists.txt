@@ -11,6 +11,7 @@ add_library(rexcore OBJECT
     exception_handler.cpp
     filesystem.cpp
     filesystem_wildcard.cpp
+    guest_presence.cpp
     hash.cpp
     logging.cpp
     memory.cpp
@@ -67,6 +68,7 @@ elseif(UNIX)
         mapped_memory_posix.cpp
         math_gcc.cpp
         memory_posix.cpp
+        main_android.cpp
         platform/console_posix.cpp
         platform/env_posix.cpp
         seh_posix.cpp
@@ -98,10 +100,16 @@ target_include_directories(rexcore PRIVATE
     ${PROJECT_SOURCE_DIR}/thirdparty/cli11/include
 )
 
-if(APPLE)
-    target_link_libraries(rexcore PRIVATE pthread)
+if(ANDROID)
+    # Bionic's libc has the pthread and rt functions.
+    target_link_libraries(rexcore PRIVATE dl android log)
 elseif(UNIX)
-    target_link_libraries(rexcore PRIVATE pthread rt dl)
+    target_link_libraries(rexcore PRIVATE pthread dl)
+    if(NOT APPLE)
+        target_link_libraries(rexcore PRIVATE rt)
+    endif()
+elseif(WIN32)
+    target_link_libraries(rexcore PUBLIC ws2_32)
 endif()
 
 target_link_libraries(rexcore
@@ -132,6 +140,5 @@ endif()
 
 if(REXGLUE_ENABLE_PERF_COUNTERS)
     target_sources(rexcore PRIVATE perf/counter.cpp)
-    target_compile_definitions(rexcore PUBLIC
-        $<$<NOT:$<CONFIG:Release>>:REXGLUE_ENABLE_PERF_COUNTERS>)
+    target_compile_definitions(rexcore PUBLIC REXGLUE_ENABLE_PERF_COUNTERS)
 endif()

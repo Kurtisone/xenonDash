@@ -29,6 +29,14 @@
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <sys/socket.h>
+#if REX_PLATFORM_MAC
+#ifdef IPPROTO_TCP
+#undef IPPROTO_TCP
+#endif
+#ifdef IPPROTO_UDP
+#undef IPPROTO_UDP
+#endif
+#endif
 #endif
 
 namespace rex::system {
@@ -61,7 +69,12 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
 }
 
 X_STATUS XSocket::Close() {
+  if (native_handle_ == uint64_t(-1)) {
+    return X_STATUS_SUCCESS;
+  }
+
   int ret = rex::net::socket_close(native_handle_);
+  native_handle_ = -1;
   if (ret != 0) {
     return X_STATUS_UNSUCCESSFUL;
   }
