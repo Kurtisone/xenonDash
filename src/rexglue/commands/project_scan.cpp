@@ -54,6 +54,8 @@ std::string RenderRexglueCmake(std::string_view project_name, std::string_view s
       {"sdk_version", std::string(sdk_version)},
       {"entrypoint_out_dir", std::string(entrypoint_out_dir)},
   };
+  // Generated files and the manifest carry the project's name as written, with any underscore.
+  data["names"]["original"] = std::string(project_name);
   return registry.render("init/rexglue_cmake", data.dump());
 }
 
