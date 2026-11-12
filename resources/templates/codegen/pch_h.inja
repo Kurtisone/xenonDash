@@ -52,6 +52,15 @@
 extern const rex::PPCImageInfo {{ project }}_PPCImageConfig;
 extern PPCFuncMapping {{ project }}_PPCFuncMappings[];
 
+// Compatibilité XenonDash : les projets à une seule image gardent les noms historiques (les noms préfixés
+// par le projet, repris de Trials ReVolution, permettent d'en lier plusieurs dans un même binaire).
+#ifndef PPCImageConfig
+#define PPCImageConfig {{ project }}_PPCImageConfig
+#endif
+#ifndef PPCFuncMappings
+#define PPCFuncMappings {{ project }}_PPCFuncMappings
+#endif
+
 //=============================================================================
 // Function Definition Macros
 //=============================================================================
