@@ -77,11 +77,14 @@ class FunctionDispatcher : public IModuleRegistrar {
   // Shared thunk region size per module.
   static constexpr uint32_t kThunkReserveSize = 0x10000;  // 64KB
 
-  // rexglue function table management (per-module table at IMAGE_BASE + IMAGE_SIZE)
+  // rexglue function table management. The per-module table sits at table_base; 0 means the
+  // default IMAGE_BASE + IMAGE_SIZE. Overlaps with the images, tables and code of the modules
+  // already registered are refused (physical check: heaps 0x8/0x9 alias each other).
   // Set is_entrypoint=true exactly once for the host-loaded entrypoint so
   // AllocateThunk(caller_address=0) can route to its pool.
   bool InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
-                               uint32_t image_size, bool is_entrypoint = false);
+                               uint32_t image_size, uint32_t table_base = 0,
+                               bool is_entrypoint = false);
   bool SetFunction(uint32_t guest_address, ::PPCFunc* func) override;
   ::PPCFunc* GetFunction(uint32_t guest_address);
   bool HasAnyFunctionTable() const { return !module_tables_.empty(); }
@@ -120,6 +123,7 @@ class FunctionDispatcher : public IModuleRegistrar {
     uint32_t code_size;
     uint32_t image_base;
     uint32_t image_size;
+    uint32_t table_base;
     uint32_t next_thunk_address;
     uint32_t thunk_limit;
   };

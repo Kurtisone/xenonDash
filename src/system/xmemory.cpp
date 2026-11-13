@@ -804,9 +804,11 @@ bool Memory::Restore(stream::ByteStream* stream) {
 //=============================================================================
 
 bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
-                                     uint32_t image_size) {
+                                     uint32_t image_size, uint32_t table_base) {
   constexpr uint32_t kThunkReserveSize = runtime::FunctionDispatcher::kThunkReserveSize;
-  uint32_t table_base = image_base + image_size;
+  if (table_base == 0) {
+    table_base = image_base + image_size;
+  }
   uint32_t table_size = (code_size + kThunkReserveSize) * 2;
 
   REXSYS_DEBUG(
@@ -814,15 +816,58 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
       "(+{:08X} thunk reserve)",
       table_base, table_size, code_base, code_base + code_size, kThunkReserveSize);
 
-  // La table suit l'image : elle doit vivre dans le tas XEX qui contient l'image
-  // (0x8xxxxxxx pour un jeu, 0x9xxxxxxx pour un module système comme dash.xex).
+  // La table vit dans un tas XEX (0x8xxxxxxx ou 0x9xxxxxxx). Ces deux tas sont des vues du même
+  // fichier : la plage correspondante de l'autre tas (bit 28 inversé) est réservée avec la table,
+  // sans quoi ce tas pourrait y allouer et écraser la table.
   auto* table_heap = LookupHeap(table_base);
   if (!table_heap || (table_heap != &heaps_.v80000000 && table_heap != &heaps_.v90000000) ||
-      !table_heap->AllocFixed(
-          table_base, table_size, 0x10000,
-          memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
-          memory::kMemoryProtectRead | memory::kMemoryProtectWrite)) {
-    REXSYS_ERROR("Failed to allocate function table at {:08X}", table_base);
+      uint64_t(table_base) + table_size > 0xA0000000ull) {
+    REXSYS_ERROR("Function table {:08X}-{:08X} is outside the XEX heaps (0x80000000-0x9FFFFFFF)",
+                 table_base, table_base + table_size);
+    return false;
+  }
+  auto* alias_heap = table_heap == &heaps_.v80000000 ? &heaps_.v90000000 : &heaps_.v80000000;
+  const uint32_t alias_page = alias_heap->page_size();
+  const uint32_t alias_start = (table_base ^ 0x10000000u) & ~(alias_page - 1);
+  const uint32_t alias_end = rex::align((table_base ^ 0x10000000u) + table_size, alias_page);
+  const uint32_t alias_size = alias_end - alias_start;
+
+  {
+    std::lock_guard lock(function_tables_mutex_);
+    for (const auto& entry : function_tables_) {
+      uint64_t entry_size = (uint64_t(entry.code_size) + entry.thunk_reserve) * 2;
+      if (memory::GuestRangesOverlap(table_base, table_size, entry.table_base, entry_size)) {
+        REXSYS_ERROR(
+            "Function table {:08X}-{:08X} overlaps (physically) the table {:08X}-{:08X} of code "
+            "{:08X}",
+            table_base, table_base + table_size, entry.table_base, entry.table_base + entry_size,
+            entry.code_base);
+        return false;
+      }
+    }
+  }
+
+  // AllocFixed ne refuse une plage déjà prise que pour une réservation seule (Reserve|Commit n'a
+  // pas ce contrôle) : la plage est donc d'abord réservée seule, puis validée.
+  constexpr uint32_t kRw = memory::kMemoryProtectRead | memory::kMemoryProtectWrite;
+  if (!table_heap->AllocFixed(table_base, table_size, 0x10000, memory::kMemoryAllocationReserve,
+                              kRw)) {
+    REXSYS_ERROR("Function table {:08X}-{:08X} overlaps pages already in use", table_base,
+                 table_base + table_size);
+    return false;
+  }
+  if (!table_heap->AllocFixed(table_base, table_size, 0x10000,
+                              memory::kMemoryAllocationCommit, kRw)) {
+    REXSYS_ERROR("Failed to commit function table at {:08X}", table_base);
+    table_heap->Release(table_base);
+    return false;
+  }
+  if (!alias_heap->AllocFixed(alias_start, alias_size, alias_page,
+                              memory::kMemoryAllocationReserve, kRw)) {
+    REXSYS_ERROR(
+        "Function table {:08X}: alias {:08X}-{:08X} already in use in the other XEX heap",
+        table_base, alias_start, alias_start + alias_size);
+    table_heap->Release(table_base);
     return false;
   }
 
@@ -834,6 +879,8 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
       .code_base = code_base,
       .code_size = code_size,
       .thunk_reserve = kThunkReserveSize,
+      .alias_base = alias_start,
+      .alias_size = alias_size,
   });
 
   return true;
@@ -842,6 +889,7 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
 bool Memory::DestroyFunctionTable(uint32_t code_base) {
   uint32_t table_base = 0;
   uint32_t table_size = 0;
+  uint32_t alias_base = 0;
   uint32_t logged_code_base = 0;
   uint32_t logged_code_size = 0;
   {
@@ -854,6 +902,7 @@ bool Memory::DestroyFunctionTable(uint32_t code_base) {
     }
     table_base = it->table_base;
     table_size = (it->code_size + it->thunk_reserve) * 2;
+    alias_base = it->alias_base;
     logged_code_base = it->code_base;
     logged_code_size = it->code_size;
     function_tables_.erase(it);
@@ -864,6 +913,11 @@ bool Memory::DestroyFunctionTable(uint32_t code_base) {
 
   if (auto* table_heap = LookupHeap(table_base)) {
     table_heap->Release(table_base);
+  }
+  if (alias_base != 0) {
+    if (auto* alias_heap = LookupHeap(alias_base)) {
+      alias_heap->Release(alias_base);
+    }
   }
   return true;
 }

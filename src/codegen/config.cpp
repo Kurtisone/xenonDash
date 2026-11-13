@@ -91,6 +91,9 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
   if (auto v = toml["symbol_prefix"].value<std::string>()) {
     MergeScalar(cfg.symbolPrefix, *v, "symbol_prefix");
   }
+  if (auto v = toml["function_table_base"].value<int64_t>()) {
+    MergeScalar(cfg.functionTableBase, static_cast<uint32_t>(*v), "function_table_base");
+  }
   if (auto v = toml["file_path"].value<std::string>()) {
     MergeScalar(cfg.filePath, *v, "file_path");
   }

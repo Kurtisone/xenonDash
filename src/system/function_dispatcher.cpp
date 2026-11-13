@@ -23,6 +23,7 @@
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/thread_state.h>
+#include <rex/system/xmemory.h>
 
 namespace rex::runtime {
 
@@ -196,7 +197,7 @@ uint64_t FunctionDispatcher::ExecuteInterrupt(ThreadState* thread_state, uint32_
 
 bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t code_size,
                                                  uint32_t image_base, uint32_t image_size,
-                                                 bool is_entrypoint) {
+                                                 uint32_t table_base, bool is_entrypoint) {
   std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
 
   if (is_entrypoint && entrypoint_code_base_ != 0) {
@@ -205,26 +206,53 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     return false;
   }
 
-  uint32_t new_table_end = image_base + image_size + (code_size + kThunkReserveSize) * 2;
-  uint32_t new_code_end = code_base + code_size + kThunkReserveSize;
+  if (table_base == 0) {
+    table_base = image_base + image_size;
+  }
+  const uint32_t table_size = (code_size + kThunkReserveSize) * 2;
+  const uint32_t code_span = code_size + kThunkReserveSize;
+
+  // Le code est inclus dans l'image : seules les paires image/table, table/code et code/code
+  // sont comparées. Le recouvrement est vérifié en adresses physiques (tas 0x8/0x9 aliasés).
+  if (rex::memory::GuestRangesOverlap(table_base, table_size, image_base, image_size)) {
+    REXLOG_ERROR("InitializeFunctionTable: table [{:08X}, {:08X}) overlaps the image [{:08X}, {:08X}) "
+                 "of module {:08X}",
+                 table_base, table_base + table_size, image_base, image_base + image_size,
+                 code_base);
+    return false;
+  }
   for (const auto& existing : module_tables_) {
-    uint32_t existing_table_end =
-        existing.image_base + existing.image_size + (existing.code_size + kThunkReserveSize) * 2;
-    uint32_t existing_code_end = existing.code_base + existing.code_size + kThunkReserveSize;
-    if (image_base < existing_table_end && new_table_end > existing.image_base) {
-      REXLOG_ERROR("Module image range [{:08X}, {:08X}) overlaps existing [{:08X}, {:08X})",
-                   image_base, new_table_end, existing.image_base, existing_table_end);
-      return false;
-    }
-    if (code_base < existing_code_end && new_code_end > existing.code_base) {
-      REXLOG_ERROR("Module code range [{:08X}, {:08X}) overlaps existing [{:08X}, {:08X})",
-                   code_base, new_code_end, existing.code_base, existing_code_end);
+    const uint32_t existing_table_size = (existing.code_size + kThunkReserveSize) * 2;
+    const uint32_t existing_code_span = existing.code_size + kThunkReserveSize;
+    const bool clash =
+        rex::memory::GuestRangesOverlap(image_base, image_size, existing.image_base,
+                                        existing.image_size) ||
+        rex::memory::GuestRangesOverlap(image_base, image_size, existing.table_base,
+                                        existing_table_size) ||
+        rex::memory::GuestRangesOverlap(table_base, table_size, existing.image_base,
+                                        existing.image_size) ||
+        rex::memory::GuestRangesOverlap(table_base, table_size, existing.table_base,
+                                        existing_table_size) ||
+        rex::memory::GuestRangesOverlap(table_base, table_size, existing.code_base,
+                                        existing_code_span) ||
+        rex::memory::GuestRangesOverlap(code_base, code_span, existing.table_base,
+                                        existing_table_size) ||
+        rex::memory::GuestRangesOverlap(code_base, code_span, existing.code_base,
+                                        existing_code_span);
+    if (clash) {
+      REXLOG_ERROR(
+          "InitializeFunctionTable: module {:08X} (image [{:08X}, {:08X}), table [{:08X}, {:08X})) "
+          "overlaps module {:08X} (image [{:08X}, {:08X}), table [{:08X}, {:08X}))",
+          code_base, image_base, image_base + image_size, table_base, table_base + table_size,
+          existing.code_base, existing.image_base, existing.image_base + existing.image_size,
+          existing.table_base, existing.table_base + existing_table_size);
       return false;
     }
   }
 
-  if (!memory_->InitializeFunctionTable(code_base, code_size, image_base, image_size)) {
-    REXLOG_ERROR("Failed to initialize guest memory function table");
+  if (!memory_->InitializeFunctionTable(code_base, code_size, image_base, image_size,
+                                        table_base)) {
+    REXLOG_ERROR("Failed to initialize guest memory function table at {:08X}", table_base);
     return false;
   }
 
@@ -233,6 +261,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
       .code_size = code_size,
       .image_base = image_base,
       .image_size = image_size,
+      .table_base = table_base,
       .next_thunk_address = code_base + code_size,
       .thunk_limit = code_base + code_size + kThunkReserveSize,
   });
@@ -241,8 +270,10 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     entrypoint_code_base_ = code_base;
   }
 
-  REXLOG_INFO("Function table initialized for module: code={:08X}-{:08X}, image={:08X}-{:08X}",
-              code_base, code_base + code_size, image_base, image_base + image_size);
+  REXLOG_INFO(
+      "Function table initialized for module: code={:08X}-{:08X}, image={:08X}-{:08X}, "
+      "table={:08X}",
+      code_base, code_base + code_size, image_base, image_base + image_size, table_base);
   return true;
 }
 

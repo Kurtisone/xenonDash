@@ -27,7 +27,8 @@ const rex::PPCImageInfo {{ project }}_PPCImageConfig = {
         .non_argument_as_local = {{ config_flags.non_argument_as_local }},
         .non_volatile_as_local = {{ config_flags.non_volatile_as_local }},
     },
-};
+{% if has_table_base %}    .table_base = REX_TABLE_BASE,
+{% endif %}};
 
 PPCFuncMapping {{ project }}_PPCFuncMappings[] = {
 {% for fn in functions %}{% if not fn.below_code_base or fn.is_import %}	{ {{ fn.address }}, {{ fn.name }} },

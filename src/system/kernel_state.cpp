@@ -701,6 +701,30 @@ void KernelState::LoadKernelModule(object_ref<KernelModule> kernel_module) {
   kernel_modules_.push_back(std::move(kernel_module));
 }
 
+namespace {
+
+// Réserve, dans l'autre tas XEX (0x8/0x9, même mémoire physique), la plage de l'image d'un module
+// recompilé : sans cela, ce tas peut y allouer et écraser le code ou les données du module.
+// Réservation seule : refuse une page déjà prise.
+bool ReserveImageAlias(memory::Memory* memory, uint32_t base, uint32_t size) {
+  const uint32_t alias = base ^ 0x10000000u;
+  auto* heap = memory->LookupHeap(alias);
+  if (!heap) {
+    return false;
+  }
+  const uint32_t page = heap->page_size();
+  const uint32_t start = alias & ~(page - 1);
+  const uint32_t end = (alias + size + page - 1) & ~(page - 1);
+  const bool ok =
+      heap->AllocFixed(start, end - start, page, memory::kMemoryAllocationReserve,
+                       memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
+  REXSYS_INFO("Module image alias {:08X}-{:08X} (image {:08X}): {}", start, end, base,
+              ok ? "reserved" : "already in use");
+  return ok;
+}
+
+}  // namespace
+
 object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_name,
                                                    bool call_entry) {
   // Some games try to load relative to launch module, others specify full path.
@@ -802,9 +826,12 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
               recomp->pe_name, image_info->image_base,
               image_info->image_base + image_info->image_size, xex->base_address(),
               xex->base_address() + xex->image_size());
+        } else if (!ReserveImageAlias(memory_, image_info->image_base, image_info->image_size)) {
+          REXSYS_ERROR("Image alias of module '{}' already in use in the other XEX heap",
+                       recomp->pe_name);
         } else if (!function_dispatcher_->InitializeFunctionTable(
                        image_info->code_base, image_info->code_size, image_info->image_base,
-                       image_info->image_size)) {
+                       image_info->image_size, image_info->table_base)) {
           REXSYS_ERROR("InitializeFunctionTable failed for module '{}'", recomp->pe_name);
         } else {
           function_dispatcher_->RegisterModule(lib_key, image_info->code_base, register_func);

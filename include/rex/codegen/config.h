@@ -108,6 +108,10 @@ struct RecompilerConfig {
   // from the module's position in the manifest (entrypoint = false, modules = true).
   std::optional<bool> isDll;
 
+  // Base guest de la table de dispatch du module (function_table_base dans le TOML). 0 = défaut,
+  // fin de l'image (IMAGE_BASE + IMAGE_SIZE). Alignée sur 64 Ko, dans les tas 0x8/0x9.
+  uint32_t functionTableBase = 0;
+
   // === Manual overrides ===
   std::unordered_map<uint32_t, FunctionConfig> functions;  ///< Function/chunk configuration
   std::unordered_map<uint32_t, JumpTable> switchTables;

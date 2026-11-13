@@ -17,7 +17,7 @@
 #endif
 
 #define REX_LOOKUP_FUNC(x, y) \
-  (*(PPCFunc**)(x + REX_IMAGE_BASE + REX_IMAGE_SIZE + (u64(u32(y) - REX_CODE_BASE) * 2)))
+  (*(PPCFunc**)(x + {% if has_table_base %}REX_TABLE_BASE{% else %}REX_IMAGE_BASE + REX_IMAGE_SIZE{% endif %} + (u64(u32(y) - REX_CODE_BASE) * 2)))
 
 #define REX_CALL_INDIRECT_FUNC(x)                                                          \
   do {                                                                                     \

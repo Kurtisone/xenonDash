@@ -47,6 +47,9 @@ struct PPCImageInfo {
   bool rexcrt_heap = false;  ///< Set by codegen when [rexcrt] has heap functions
   RegisterModulesFunc register_modules = nullptr;  ///< Set by codegen for multi-binary projects
   PPCCodegenFlags codegen_flags{};                 ///< Set by codegen from the config flags
+  /// Base guest de la table de dispatch (0 = fin de l'image). Réglé par codegen (function_table_base).
+  /// Ajouté en fin de structure pour ne pas décaler les champs existants.
+  u32 table_base = 0;
 };
 
 }  // namespace rex

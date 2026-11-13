@@ -70,7 +70,7 @@ TEST_CASE("FunctionDispatcher: AllocateThunk(0) uses the entrypoint pool only wh
   constexpr uint32_t kImageSize = 0x100000u;
 
   REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize,
-                                             /*is_entrypoint=*/true));
+                                             /*table_base=*/0, /*is_entrypoint=*/true));
 
   uint32_t thunk = dispatcher.AllocateThunk(&DummyFn, 0);
   CHECK(thunk >= kModA + kCodeSize);
@@ -173,6 +173,105 @@ TEST_CASE("FunctionDispatcher: UnregisterModule on unknown id returns nullopt",
   rex::runtime::ExportResolver resolver;
   rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
   CHECK_FALSE(dispatcher.UnregisterModule("nope").has_value());
+}
+
+// Les tests partagent une seule instance de Memory : chaque cas utilise des adresses distinctes.
+
+TEST_CASE("FunctionDispatcher: relocated table receives the function slots",
+          "[runtime][dispatcher]") {
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  constexpr uint32_t kImageBase = 0x8A000000u;
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+  constexpr uint32_t kTableBase = 0x8C000000u;
+
+  REQUIRE(dispatcher.InitializeFunctionTable(kImageBase, kCodeSize, kImageBase, kImageSize,
+                                             kTableBase));
+  REQUIRE(dispatcher.SetFunction(kImageBase + 0x40, &DummyFn));
+
+  // Slot de l'adresse invitée à table_base + (adresse - code_base) * 2.
+  CHECK(*memory.TranslateVirtual<PPCFunc**>(kTableBase + 0x40 * 2) == &DummyFn);
+  CHECK(dispatcher.GetFunction(kImageBase + 0x40) == &DummyFn);
+}
+
+TEST_CASE("FunctionDispatcher: table_base 0 keeps the default IMAGE_BASE + IMAGE_SIZE table",
+          "[runtime][dispatcher]") {
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  constexpr uint32_t kImageBase = 0x8F000000u;
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+
+  REQUIRE(dispatcher.InitializeFunctionTable(kImageBase, kCodeSize, kImageBase, kImageSize));
+  REQUIRE(dispatcher.SetFunction(kImageBase + 0x40, &DummyFn));
+  CHECK(*memory.TranslateVirtual<PPCFunc**>(kImageBase + kImageSize + 0x40 * 2) == &DummyFn);
+}
+
+TEST_CASE("FunctionDispatcher: overlapping tables (direct, alias, outside heaps) are refused",
+          "[runtime][dispatcher]") {
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+
+  // Module A : table en 0x8E000000, alias 0x9E000000 réservé dans le tas 0x9.
+  constexpr uint32_t kImageA = 0x8D000000u;
+  constexpr uint32_t kTableA = 0x8E000000u;
+  REQUIRE(dispatcher.InitializeFunctionTable(kImageA, kCodeSize, kImageA, kImageSize, kTableA));
+
+  // Module B : sa table tombe sur l'alias de la table de A (même mémoire physique).
+  constexpr uint32_t kImageB = 0x8B000000u;
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageB, kCodeSize, kImageB, kImageSize,
+                                                 kTableA + 0x10000000u));
+
+  // Module C : sa table chevauche directement celle de A.
+  constexpr uint32_t kImageC = 0x8B800000u;
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageC, kCodeSize, kImageC, kImageSize,
+                                                 kTableA + 0x20000u));
+
+  // Table hors des tas 0x8/0x9 : refusée par la mémoire.
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageC, kCodeSize, kImageC, kImageSize,
+                                                 0x40100000u));
+
+  // Un refus ne laisse rien derrière : B et C s'enregistrent ensuite à l'emplacement par défaut
+  // (B) et à une table libre (C).
+  CHECK(dispatcher.InitializeFunctionTable(kImageB, kCodeSize, kImageB, kImageSize));
+  CHECK(dispatcher.InitializeFunctionTable(kImageC, kCodeSize, kImageC, kImageSize,
+                                           0x8BC00000u));
+}
+
+TEST_CASE("FunctionDispatcher: table refused when its alias is already in use",
+          "[runtime][dispatcher]") {
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+  constexpr uint32_t kImageBase = 0x8E800000u;
+  constexpr uint32_t kTableBase = 0x8E900000u;
+  constexpr uint32_t kBusyPage = 0x9E900000u + 0x2000u;  // dans l'alias de la table
+
+  // Une page de l'alias est prise dans le tas 0x9 : la table doit être refusée et rien ne reste
+  // enregistré.
+  REQUIRE(memory.LookupHeap(kBusyPage)
+              ->AllocFixed(kBusyPage, 0x1000, 0x1000,
+                           rex::memory::kMemoryAllocationReserve |
+                               rex::memory::kMemoryAllocationCommit,
+                           rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite));
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageBase, kCodeSize, kImageBase, kImageSize,
+                                                 kTableBase));
+
+  memory.LookupHeap(kBusyPage)->Release(kBusyPage);
+  CHECK(dispatcher.InitializeFunctionTable(kImageBase, kCodeSize, kImageBase, kImageSize,
+                                           kTableBase));
 }
 
 namespace {

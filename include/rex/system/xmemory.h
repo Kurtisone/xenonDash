@@ -561,11 +561,12 @@ class Memory {
   //==========================================================================
   // Recompiled Code Function Table API
   //==========================================================================
-  // Per-module function dispatch table at IMAGE_BASE + IMAGE_SIZE, indexed by
-  // (guest_addr - code_base) * 2. Internally locked: callers may invoke from
-  // any thread.
+  // Per-module function dispatch table at table_base (IMAGE_BASE + IMAGE_SIZE when table_base
+  // is the module's default), indexed by (guest_addr - code_base) * 2. The table lives in the
+  // 0x8/0x9 XEX heaps; its alias in the other heap is reserved with it. Internally locked:
+  // callers may invoke from any thread.
   bool InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
-                               uint32_t image_size);
+                               uint32_t image_size, uint32_t table_base);
   bool DestroyFunctionTable(uint32_t code_base);
   // Returns false if guest_address is outside every registered module range.
   bool SetFunction(uint32_t guest_address, PPCFunc* host_function);
@@ -597,6 +598,8 @@ class Memory {
     uint32_t code_base;
     uint32_t code_size;
     uint32_t thunk_reserve;
+    uint32_t alias_base;  // Plage réservée dans l'autre tas 0x8/0x9 (0 = aucune)
+    uint32_t alias_size;
   };
   std::vector<FunctionTableEntry> function_tables_;
   mutable std::mutex function_tables_mutex_;
@@ -639,5 +642,28 @@ class Memory {
   std::vector<std::pair<PhysicalMemoryInvalidationCallback, void*>*>
       physical_memory_invalidation_callbacks_;
 };
+
+/// Vrai si [a, a + a_len) et [b, b + b_len) se recouvrent en mémoire physique. Les tas 0x80000000
+/// (pages de 64 Ko) et 0x90000000 (pages de 4 Ko) sont deux vues du même fichier partagé : une
+/// adresse et son alias (bit 28 inversé) désignent la même mémoire.
+inline bool GuestRangesOverlap(uint64_t a, uint64_t a_len, uint64_t b, uint64_t b_len) {
+  if (a < b + b_len && b < a + a_len) {
+    return true;
+  }
+  constexpr uint64_t kAliasPeriod = 0x10000000ull;
+  constexpr uint64_t kWindowBase = 0x80000000ull;
+  constexpr uint64_t kWindowEnd = 0xA0000000ull;
+  if (a < kWindowBase || a >= kWindowEnd || b < kWindowBase || b >= kWindowEnd) {
+    return false;
+  }
+  if (a_len >= kAliasPeriod || b_len >= kAliasPeriod) {
+    return true;
+  }
+  const uint64_t pa = a & (kAliasPeriod - 1);
+  const uint64_t pb = b & (kAliasPeriod - 1);
+  const uint64_t b_from_a = (pb + kAliasPeriod - pa) & (kAliasPeriod - 1);
+  const uint64_t a_from_b = (pa + kAliasPeriod - pb) & (kAliasPeriod - 1);
+  return b_from_a < a_len || a_from_b < b_len;
+}
 
 }  // namespace rex::memory
