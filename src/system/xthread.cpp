@@ -1454,6 +1454,11 @@ void XHostThread::Execute() {
   // Let the kernel know we are starting.
   kernel_state_->OnThreadExecute(this);
 
+  // Le contexte d'un fil hôte n'est pas initialisé par XThread::Execute : fpscr.csr/fpu_csr restent à 0, et le premier
+  // `disableFlushModeUnconditional` du code recompilé (appels de callbacks invités du fil audio) pose MXCSR = 0, soit
+  // toutes les exceptions flottantes démasquées (SIGFPE sur une division par zéro, comportement de la console : infini).
+  thread_state_->context()->fpscr.InitHost();
+
   int ret = host_fn_();
 
   // Exit.

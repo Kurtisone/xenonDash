@@ -549,7 +549,7 @@ int XexModule::ReadImage(const void* xex_addr, size_t xex_length, bool use_dev_k
     return result_code;
   }
 
-  if (is_patch() || is_valid_executable()) {
+  if (is_patch() || is_valid_executable() || is_resource_module()) {
     return 0;
   }
 
@@ -990,6 +990,14 @@ bool XexModule::LoadContinue() {
   }
 
   finished_load_ = true;
+
+  if (!is_valid_executable() && is_resource_module()) {
+    // Module de ressources (pas de PE, pas d'imports) : l'image est mappée telle quelle.
+    REXLOG_INFO("XEX resource module loaded at {:08X}-{:08X} (size {:08X})", base_address_,
+                base_address_ + image_size(), image_size());
+    PopulateBinaryData();
+    return true;
+  }
 
   if (ReadPEHeaders()) {
     REXLOG_ERROR("Failed to load XEX PE headers!");

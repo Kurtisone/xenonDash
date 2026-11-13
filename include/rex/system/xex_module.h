@@ -179,6 +179,17 @@ class XexModule : public Module {
     return *(uint32_t*)buffer == 0x905A4D;
   }
 
+  // Module de ressources : DLL sans point d'entrée dont l'image décodée n'est pas un PE (ex. huduiskin.xex : archive de
+  // ressources nommées, lues par XexGetModuleSection). Le chargeur les mappe sans analyser de PE ni d'imports.
+  bool is_resource_module() {
+    if (!(xex_header()->module_flags & XEX_MODULE_DLL_MODULE)) {
+      return false;
+    }
+    uint32_t entry = 0;
+    xex2_opt_resource_info* resources = nullptr;
+    return !GetOptHeader(XEX_HEADER_ENTRY_POINT, &entry) && GetOptHeader(XEX_HEADER_RESOURCE_INFO, &resources);
+  }
+
   bool is_patch() const {
     assert_not_null(xex_header());
     if (!xex_header()) {
