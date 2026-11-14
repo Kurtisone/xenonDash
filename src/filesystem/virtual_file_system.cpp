@@ -392,7 +392,14 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   }
   if (!entry) {
     // Create if needed (either new or as a replacement).
-    entry = CreatePath(path, !is_directory ? kFileAttributeNormal : kFileAttributeDirectory);
+    const uint32_t new_attributes = !is_directory ? kFileAttributeNormal : kFileAttributeDirectory;
+    // Parent already resolved above : create the entry directly under it. CreatePath() splits the path and resolves its first
+    // component alone, which fails for absolute device paths ("\Device\Harddisk0\Partition1\...", no device named "Device").
+    if (parent_entry) {
+      entry = parent_entry->CreateEntry(rex::string::utf8_find_name_from_guest_path(path), new_attributes);
+    } else {
+      entry = CreatePath(path, new_attributes);
+    }
     if (!entry) {
       return X_STATUS_ACCESS_DENIED;
     }

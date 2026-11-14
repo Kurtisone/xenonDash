@@ -594,9 +594,12 @@ int32_t format_core(uint8_t* base, Data& data, Args& args, const bool wide) {
             char* start = end;
             start[0] = '\0';
 
-            while (precision-- > 0 || value != 0) {
-              auto digit = (int32_t)(value % radix);
-              value /= radix;
+            // Les conversions se font sur un entier NON SIGNÉ : avec int64_t, une valeur 64 bits dont le bit de poids fort est
+            // posé (%I64X d'un XUID 0xE...) donnait des restes négatifs, des chiffres faux et une chaîne tronquée.
+            uint64_t uvalue = static_cast<uint64_t>(value);
+            while (precision-- > 0 || uvalue != 0) {
+              auto digit = (int32_t)(uvalue % static_cast<uint64_t>(radix));
+              uvalue /= static_cast<uint64_t>(radix);
               assert_true(digit < (int32_t)strlen(digits));
               *--start = digits[digit];
             }
