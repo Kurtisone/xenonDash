@@ -707,6 +707,9 @@ namespace {
 // recompilé : sans cela, ce tas peut y allouer et écraser le code ou les données du module.
 // Réservation seule : refuse une page déjà prise.
 bool ReserveImageAlias(memory::Memory* memory, uint32_t base, uint32_t size) {
+  if (!memory::XexHeapsAliased()) {
+    return true;  // tas 0x8 et 0x9 indépendants : rien à réserver
+  }
   const uint32_t alias = base ^ 0x10000000u;
   auto* heap = memory->LookupHeap(alias);
   if (!heap) {
@@ -839,6 +842,7 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
           auto lib_it = module_libraries_.find(lib_key);
           assert_true(lib_it != module_libraries_.end());
           lib_it->second = std::move(library_local);
+          recompiled_module_keys_[module->path()] = lib_key;
           wired_recomp = true;
         }
       }
@@ -897,8 +901,22 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
   {
     auto global_lock = global_critical_region_.Acquire();
 
-    auto recomp = FindRecompiledModule(module->path());
+    // Module recompilé : retrouvé par son chemin absolu (table remplie au chargement), sinon par le chemin tel quel.
+    std::optional<RecompiledModuleInfo> recomp;
+    if (auto key_it = recompiled_module_keys_.find(module->path());
+        key_it != recompiled_module_keys_.end()) {
+      for (const auto& info : recompiled_modules_) {
+        if (info.guest_path == key_it->second) {
+          recomp = info;
+          break;
+        }
+      }
+      recompiled_module_keys_.erase(key_it);
+    } else {
+      recomp = FindRecompiledModule(module->path());
+    }
     if (recomp) {
+      REXSYS_INFO("Unloading recompiled module '{}'", recomp->guest_path);
       const std::string& key = recomp->guest_path;
       auto cleared_range = function_dispatcher_->UnregisterModule(key);
       if (cleared_range) {

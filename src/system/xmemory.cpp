@@ -9,6 +9,8 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
+#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -43,6 +45,13 @@ REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
 REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
 namespace rex::memory {
+
+// Mode des tas XEX (voir XexHeapsAliased dans xmemory.h) : fixé à Memory::Initialize, avant la création des vues.
+static std::atomic<bool> g_xex_heaps_aliased{false};
+
+bool XexHeapsAliased() {
+  return g_xex_heaps_aliased.load(std::memory_order_relaxed);
+}
 
 thread_local PhysicalMemoryInvalidationDiagnostics physical_memory_invalidation_diagnostics_;
 
@@ -140,6 +149,12 @@ Memory::~Memory() {
 }
 
 bool Memory::Initialize() {
+  {
+    const char* alias = std::getenv("REX_ALIAS_XEX_HEAPS");
+    g_xex_heaps_aliased.store(alias && *alias && *alias != '0');
+    REXSYS_INFO("XEX heaps 0x80000000/0x90000000: {}",
+                XexHeapsAliased() ? "aliased (same file mapping, REX_ALIAS_XEX_HEAPS)" : "separate mappings");
+  }
   file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
 
   // Create main page file-backed mapping. This is all reserved but
@@ -300,10 +315,11 @@ static const struct {
         0x0000000080000000ull,
     },
     //  (256mb) - xex 4k pages
+    // Décalage propre dans le fichier ; en mode aliasé (hérité, voir MapTarget) celui du tas 0x80000000.
     {
         0x90000000,
         0x9FFFFFFF,
-        0x0000000080000000ull,
+        0x0000000090000000ull,
     },
     //  (512mb) - physical 64k pages
     {
@@ -330,6 +346,14 @@ static const struct {
         0x0000000100000000ull,
     },
 };
+// Décalage dans le fichier de la vue n : le tas 0x90000000 partage celui de 0x80000000 en mode aliasé.
+static uint64_t MapTarget(size_t n) {
+  if (map_info[n].virtual_address_start == 0x90000000ull && XexHeapsAliased()) {
+    return 0x0000000080000000ull;
+  }
+  return map_info[n].target_address;
+}
+
 #if REX_PLATFORM_MAC
 int Memory::MapViewsMac() {
   assert_true(rex::countof(map_info) == rex::countof(views_.all_views));
@@ -353,7 +377,7 @@ int Memory::MapViewsMac() {
   for (size_t n = 0; n < rex::countof(map_info); n++) {
     size_t view_size = static_cast<size_t>(map_info[n].virtual_address_end -
                                            map_info[n].virtual_address_start + 1);
-    size_t file_offset = static_cast<size_t>(map_info[n].target_address & granularity_mask);
+    size_t file_offset = static_cast<size_t>(MapTarget(n) & granularity_mask);
     void* target_address = mapping_base + map_info[n].virtual_address_start;
     void* result = mmap(target_address, view_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
                         mapping_, file_offset);
@@ -385,7 +409,7 @@ int Memory::MapViews(uint8_t* mapping_base) {
     views_.all_views[n] = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
         mapping_, mapping_base + map_info[n].virtual_address_start,
         map_info[n].virtual_address_end - map_info[n].virtual_address_start + 1,
-        rex::memory::PageAccess::kReadWrite, map_info[n].target_address & granularity_mask));
+        rex::memory::PageAccess::kReadWrite, MapTarget(n) & granularity_mask));
     if (!views_.all_views[n]) {
       // Failed, so bail and try again.
       UnmapViews();
@@ -826,10 +850,13 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
                  table_base, table_base + table_size);
     return false;
   }
+  // Alias de la table dans l'autre tas (mode aliasé seulement : sinon les deux tas sont indépendants).
+  const bool aliased = XexHeapsAliased();
   auto* alias_heap = table_heap == &heaps_.v80000000 ? &heaps_.v90000000 : &heaps_.v80000000;
   const uint32_t alias_page = alias_heap->page_size();
-  const uint32_t alias_start = (table_base ^ 0x10000000u) & ~(alias_page - 1);
-  const uint32_t alias_end = rex::align((table_base ^ 0x10000000u) + table_size, alias_page);
+  const uint32_t alias_start = aliased ? (table_base ^ 0x10000000u) & ~(alias_page - 1) : 0;
+  const uint32_t alias_end =
+      aliased ? rex::align((table_base ^ 0x10000000u) + table_size, alias_page) : 0;
   const uint32_t alias_size = alias_end - alias_start;
 
   {
@@ -862,8 +889,8 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
     table_heap->Release(table_base);
     return false;
   }
-  if (!alias_heap->AllocFixed(alias_start, alias_size, alias_page,
-                              memory::kMemoryAllocationReserve, kRw)) {
+  if (aliased && !alias_heap->AllocFixed(alias_start, alias_size, alias_page,
+                                          memory::kMemoryAllocationReserve, kRw)) {
     REXSYS_ERROR(
         "Function table {:08X}: alias {:08X}-{:08X} already in use in the other XEX heap",
         table_base, alias_start, alias_start + alias_size);

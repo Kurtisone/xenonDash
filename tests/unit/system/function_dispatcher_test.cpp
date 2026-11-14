@@ -214,6 +214,9 @@ TEST_CASE("FunctionDispatcher: table_base 0 keeps the default IMAGE_BASE + IMAGE
 
 TEST_CASE("FunctionDispatcher: overlapping tables (direct, alias, outside heaps) are refused",
           "[runtime][dispatcher]") {
+  if (!rex::memory::XexHeapsAliased()) {
+    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec REX_ALIAS_XEX_HEAPS=1");
+  }
   auto& memory = GetTestMemory();
   rex::runtime::ExportResolver resolver;
   rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
@@ -247,8 +250,39 @@ TEST_CASE("FunctionDispatcher: overlapping tables (direct, alias, outside heaps)
                                            0x8BC00000u));
 }
 
+TEST_CASE("FunctionDispatcher: separate XEX heaps (default) have no alias overlap",
+          "[runtime][dispatcher]") {
+  if (rex::memory::XexHeapsAliased()) {
+    SKIP("REX_ALIAS_XEX_HEAPS=1 : tas XEX aliasés");
+  }
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  // Une image en 0x9xxxxxxx et une table en 0x8xxxxxxx de mêmes huit bits bas ne se recouvrent pas.
+  CHECK_FALSE(rex::memory::GuestRangesOverlap(0x917D0000u, 0x17000u, 0x817E0000u, 0x70000u));
+  CHECK(rex::memory::GuestRangesOverlap(0x817D0000u, 0x17000u, 0x817E0000u, 0x70000u));
+
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+  constexpr uint32_t kImageA = 0x8D100000u;
+  constexpr uint32_t kTableA = 0x8E100000u;
+  REQUIRE(dispatcher.InitializeFunctionTable(kImageA, kCodeSize, kImageA, kImageSize, kTableA));
+  // L'« alias » de la table de A est libre : une autre table y tient.
+  constexpr uint32_t kImageB = 0x8B100000u;
+  CHECK(dispatcher.InitializeFunctionTable(kImageB, kCodeSize, kImageB, kImageSize,
+                                           kTableA + 0x10000000u));
+  // Un recouvrement direct reste refusé.
+  constexpr uint32_t kImageC = 0x8B900000u;
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageC, kCodeSize, kImageC, kImageSize,
+                                                 kTableA + 0x20000u));
+}
+
 TEST_CASE("FunctionDispatcher: table refused when its alias is already in use",
           "[runtime][dispatcher]") {
+  if (!rex::memory::XexHeapsAliased()) {
+    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec REX_ALIAS_XEX_HEAPS=1");
+  }
   auto& memory = GetTestMemory();
   rex::runtime::ExportResolver resolver;
   rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);

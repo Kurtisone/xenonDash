@@ -390,6 +390,10 @@ class KernelState {
   std::vector<TerminateNotification> terminate_notifications_;
   std::vector<RecompiledModuleInfo> recompiled_modules_;
   std::unordered_map<std::string, rex::platform::DynamicLibrary> module_libraries_;
+  // Chemin absolu (UserModule::path()) d'un module recompilé chargé -> clé de sa table (guest_path normalisé). UserModule::path()
+  // est le chemin absolu du VFS, pas celui passé à LoadUserModule : sans cette table, le déchargement ne retrouvait pas le module
+  // recompilé (bibliothèque et table de fonctions jamais libérées, rechargement refusé).
+  std::unordered_map<std::string, std::string> recompiled_module_keys_;
   // FreeLibrary deferred to teardown so guest threads still in unloaded code
   // don't return into freed pages. Drained at the end of ~KernelState.
   std::vector<rex::platform::DynamicLibrary> deferred_unload_libraries_;

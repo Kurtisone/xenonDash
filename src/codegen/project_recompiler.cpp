@@ -374,6 +374,29 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
     }
   }
 
+  // Tous les XEX sont chargés ensemble en mémoire : deux modules dont les images se recouvrent s'écrasent l'un l'autre
+  // (leur code généré serait faux). Le recouvrement n'est donc admis que si aucun des deux n'est à (re)générer (modules à
+  // jour, ignorés) : une construction qui n'a rien à faire réussit, et un module qui recouvre un autre se génère seul
+  // (`--target`, un groupe de modules sans recouvrement à la fois).
+  for (size_t i = 0; i < contexts.size(); ++i) {
+    uint32_t a_base = contexts[i].ctx.binary().baseAddress();
+    uint32_t a_end = a_base + contexts[i].ctx.binary().imageSize();
+    for (size_t j = i + 1; j < contexts.size(); ++j) {
+      if (skip[i] && skip[j])
+        continue;
+      uint32_t b_base = contexts[j].ctx.binary().baseAddress();
+      uint32_t b_end = b_base + contexts[j].ctx.binary().imageSize();
+      if (a_base < b_end && b_base < a_end) {
+        return Err<void>(
+            ErrorCategory::Validation,
+            fmt::format("Module '{}' [{:08X}, {:08X}) overlaps '{}' [{:08X}, {:08X}): generate "
+                        "overlapping modules one group at a time with --target",
+                        contexts[i].module->targetName, a_base, a_end, contexts[j].module->targetName,
+                        b_base, b_end));
+      }
+    }
+  }
+
   std::vector<std::chrono::steady_clock::time_point> module_started_at(contexts.size());
   for (size_t i = 0; i < contexts.size(); ++i) {
     if (skip[i])
@@ -392,21 +415,6 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
       } else {
         REXLOG_ERROR("Analysis failed for '{}'", entry.module->targetName);
         return result;
-      }
-    }
-  }
-
-  for (size_t i = 0; i < contexts.size(); ++i) {
-    uint32_t a_base = contexts[i].ctx.binary().baseAddress();
-    uint32_t a_end = a_base + contexts[i].ctx.binary().imageSize();
-    for (size_t j = i + 1; j < contexts.size(); ++j) {
-      uint32_t b_base = contexts[j].ctx.binary().baseAddress();
-      uint32_t b_end = b_base + contexts[j].ctx.binary().imageSize();
-      if (a_base < b_end && b_base < a_end) {
-        return Err<void>(ErrorCategory::Validation,
-                         fmt::format("Module '{}' [{:08X}, {:08X}) overlaps '{}' [{:08X}, {:08X})",
-                                     contexts[i].module->targetName, a_base, a_end,
-                                     contexts[j].module->targetName, b_base, b_end));
       }
     }
   }

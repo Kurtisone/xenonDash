@@ -643,12 +643,23 @@ class Memory {
       physical_memory_invalidation_callbacks_;
 };
 
-/// Vrai si [a, a + a_len) et [b, b + b_len) se recouvrent en mémoire physique. Les tas 0x80000000
-/// (pages de 64 Ko) et 0x90000000 (pages de 4 Ko) sont deux vues du même fichier partagé : une
-/// adresse et son alias (bit 28 inversé) désignent la même mémoire.
+/// Vrai si les tas XEX 0x80000000 (pages de 64 Ko) et 0x90000000 (pages de 4 Ko) sont deux vues du même
+/// fichier partagé (une adresse et son alias, bit 28 inversé, désignent alors la même mémoire). Faux par
+/// défaut : chaque tas a sa propre mémoire, comme les deux espaces d'adresses de la console. Le mode hérité
+/// (aliasé, comme Xenia) s'obtient avec REX_ALIAS_XEX_HEAPS=1 dans l'environnement, lu à Memory::Initialize.
+/// Pourquoi : des modules recompilés dont la base 0x9xxxxxxx recouvre l'alias d'une image 0x8xxxxxxx
+/// (ex. vk.xex 0x917D0000 et xam.xex 0x817E0000) se détruisaient mutuellement au chargement.
+bool XexHeapsAliased();
+
+/// Vrai si [a, a + a_len) et [b, b + b_len) se recouvrent en mémoire physique. En mode aliasé, une
+/// adresse des tas 0x8/0x9 et son alias (bit 28 inversé) désignent la même mémoire ; sinon le
+/// recouvrement est celui des adresses.
 inline bool GuestRangesOverlap(uint64_t a, uint64_t a_len, uint64_t b, uint64_t b_len) {
   if (a < b + b_len && b < a + a_len) {
     return true;
+  }
+  if (!XexHeapsAliased()) {
+    return false;
   }
   constexpr uint64_t kAliasPeriod = 0x10000000ull;
   constexpr uint64_t kWindowBase = 0x80000000ull;
