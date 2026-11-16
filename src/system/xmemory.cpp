@@ -584,7 +584,7 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
   }
   uint32_t virtual_address = HostToGuestVirtual(host_address);
   BaseHeap* heap = LookupHeap(virtual_address);
-  if (!heap || heap->heap_type() != memory::HeapType::kGuestPhysical) {
+  if (!heap) {
     REXSYS_ERROR(
         "Unhandled guest access violation: {} of guest 0x{:08X} (host 0x{:016X}) on thread 0x{:X}",
         is_write ? "write" : "read", virtual_address, reinterpret_cast<uintptr_t>(host_address),
@@ -592,15 +592,18 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
     return false;
   }
 
-  // Access violation callbacks from the guest are triggered when the global
-  // critical region mutex is locked once.
-  //
-  // Will be rounded to physical page boundaries internally, so just pass 1 as
-  // the length - guranteed not to cross page boundaries also.
-  auto physical_heap = static_cast<PhysicalHeap*>(heap);
-  if (physical_heap->TriggerCallbacks(std::move(global_lock_locked_once), virtual_address, 1,
-                                      is_write, false)) {
-    return true;
+  // Les callbacks de faute invité sont déclenchés quand le mutex de région critique est pris une
+  // fois. Seuls les heaps PHYSIQUES en ont ; les heaps virtuels (v00000000, où SystemHeapAlloc
+  // alloue) n'en ont pas. On ne peut donc pas exiger kGuestPhysical : un module recompilé (XAM,
+  // HUD) qui écrit dans une allocation SystemHeapAlloc produisait sinon un « Unhandled guest
+  // access violation » définitif, alors que la page est légitimement réservée+commise. Le chemin
+  // de récupération plus bas (QueryProtect / QueryRegionInfo) est générique et s'applique aux deux.
+  if (heap->heap_type() == memory::HeapType::kGuestPhysical) {
+    auto physical_heap = static_cast<PhysicalHeap*>(heap);
+    if (physical_heap->TriggerCallbacks(std::move(global_lock_locked_once), virtual_address, 1,
+                                        is_write, false)) {
+      return true;
+    }
   }
 
   // Recovery path for stale host protection state in physical memory:
