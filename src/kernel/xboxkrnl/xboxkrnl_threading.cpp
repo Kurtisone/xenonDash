@@ -128,6 +128,13 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
     REXKRNL_WARN("[ExCreateThread] Guest is creating a system thread!");
     guest_process = REX_KERNEL_STATE()->GetSystemProcess();
   }
+  // REX_LOG_THREADS=1 : trace le point d'entree de chaque thread invite. Sans cela, un thread
+  // cree par adresse est invisible : on sait qu'il existe, pas quel code il execute.
+  static const bool log_threads = std::getenv("REX_LOG_THREADS") != nullptr;
+  if (log_threads) {
+    REXKRNL_INFO("[ExCreateThread] entree={:08X} contexte={:08X} drapeaux={:X}",
+                 start_address.guest_address(), start_context.guest_address(), creation_flags);
+  }
 
   // Inherit default stack size
   uint32_t actual_stack_size = stack_size;
