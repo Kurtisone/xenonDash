@@ -9,7 +9,14 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
+#include <cstdlib>
+#include <mutex>
+#include <set>
+#include <utility>
 #include <vector>
+
+#include <rex/logging.h>
 
 #include <rex/chrono/clock.h>
 #include <rex/stream.h>
@@ -213,7 +220,50 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
                                 : std::chrono::milliseconds::max();
 
   XThread::CheckTitleTermination();
+  // Diagnostic (REX_LOG_WAITS=1) : carte des attentes noyau. Une seule ligne par couple
+  // (thread, handle), avec le delai demande et le resultat. Sert a identifier un interblocage
+  // d'initialisation : XAM laisse tous ses threads invites en attente d'objets que rien ne
+  // signale. Inactif par defaut, aucun effet sur le comportement.
+  static const bool log_wait = std::getenv("REX_LOG_WAITS") != nullptr;
+  uint64_t wait_ms = 0;
   auto result = rex::thread::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  if (log_wait) {
+    static std::mutex mu;
+    static std::set<std::pair<uint64_t, uint32_t>> seen;
+    static long n = 0;
+    const uint64_t tid = rex::thread::current_thread_id();
+    const uint32_t h = handle();
+    bool first = false;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      first = seen.insert({tid, h}).second && ++n <= 500;
+    }
+    if (first) {
+      const char* what = "?";
+      switch (type()) {
+        case Type::Event: what = "Event"; break;
+        case Type::Mutant: what = "Mutant"; break;
+        case Type::Semaphore: what = "Semaphore"; break;
+        case Type::IOCompletion: what = "IOCompletion"; break;
+        case Type::NotifyListener: what = "NotifyListener"; break;
+        case Type::File: what = "File"; break;
+        case Type::Enumerator: what = "Enumerator"; break;
+        case Type::Module: what = "Module"; break;
+        case Type::Socket: what = "Socket"; break;
+        default: break;
+      }
+      const char* res = result == rex::thread::WaitResult::kSuccess   ? "signale"
+                        : result == rex::thread::WaitResult::kTimeout ? "delai"
+                                                                     : "autre";
+      if (opt_timeout) {
+        wait_ms = TimeoutTicksToMs(*opt_timeout);
+        REXSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} delai={}ms -> {}", what, h, tid, wait_ms,
+                    res);
+      } else {
+        REXSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} sans delai -> {}", what, h, tid, res);
+      }
+    }
+  }
   XThread::CheckTitleTermination();
   switch (result) {
     case rex::thread::WaitResult::kSuccess:
