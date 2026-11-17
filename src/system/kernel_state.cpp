@@ -11,6 +11,7 @@
 
 #include <rex/filesystem.h>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -867,6 +868,13 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
                   module->name());
     } else {
       auto* thread = XThread::GetCurrentThread();
+      // REX_LOG_DLLMAIN=1 : trace chaque DllMain appele. Sert a savoir si l'entree d'un module
+      // comme hud.xex est seulement executee : sans cette trace, un module muet ne distingue pas
+      // « entree jamais appelee » de « entree appelee mais sans effet ».
+      static const bool log_dllmain = std::getenv("REX_LOG_DLLMAIN") != nullptr;
+      if (log_dllmain)
+        REXSYS_INFO("[dllmain] '{}' entry={:08X} -> DLL_PROCESS_ATTACH", module->name(),
+                    module->entry_point());
       uint64_t args[] = {module->hmodule_ptr(), 1 /* DLL_PROCESS_ATTACH */, 0};
       uint64_t dllmain_ret =
           function_dispatcher_->Execute(thread->thread_state(), module->entry_point(), args, 3);
