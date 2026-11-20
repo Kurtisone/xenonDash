@@ -132,8 +132,12 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
   // cree par adresse est invisible : on sait qu'il existe, pas quel code il execute.
   static const bool log_threads = std::getenv("REX_LOG_THREADS") != nullptr;
   if (log_threads) {
-    REXKRNL_INFO("[ExCreateThread] entree={:08X} contexte={:08X} drapeaux={:X}",
-                 start_address.guest_address(), start_context.guest_address(), creation_flags);
+    uint32_t _appelant = 0;
+    if (auto* _cur = XThread::GetCurrentThread()) {
+      if (auto* _c = _cur->thread_state()->context()) _appelant = (uint32_t)_c->lr;
+    }
+    REXKRNL_INFO("[ExCreateThread] entree={:08X} contexte={:08X} drapeaux={:X} appelant(lr)={:08X}",
+                 start_address.guest_address(), start_context.guest_address(), creation_flags, _appelant);
   }
 
   // Inherit default stack size

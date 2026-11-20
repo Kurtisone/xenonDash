@@ -583,6 +583,16 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
     return false;
   }
   uint32_t virtual_address = HostToGuestVirtual(host_address);
+  // REX_LOG_GUEST_FAULTS=1 : compte et journalise les fautes invitees. Une tempete de fautes
+  // (meme page, des milliers de fois) est un symptome de protection d'hote sans cesse retiree,
+  // pas une fonction manquante : ce compteur est le moyen de la voir.
+  static const bool log_faults = std::getenv("REX_LOG_GUEST_FAULTS") != nullptr;
+  if (log_faults) {
+    static std::atomic<int> _av{0};
+    int _n = ++_av;
+    if (_n <= 12 || (_n % 200) == 0)
+      REXSYS_WARN("[av] faute {} de 0x{:08X} (n={})", is_write ? "ecriture" : "lecture", virtual_address, _n);
+  }
   BaseHeap* heap = LookupHeap(virtual_address);
   if (!heap) {
     REXSYS_ERROR(
@@ -655,10 +665,13 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
       if (rex::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
                                rex::memory::PageAccess::kReadWrite, nullptr)) {
         // Also reached when another thread has just cleared the same watch.
-        REXSYS_DEBUG(
-            "Recovered stale physical page protection for guest {:08X} (host {:016X}, "
-            "guest_protect {:08X})",
-            virtual_address, static_cast<uint64_t>(page_base), guest_protect);
+        if (log_faults) {
+          static std::atomic<int> _rc{0};
+          int _r = ++_rc;
+          if (_r <= 20 || (_r % 2000) == 0)
+            REXSYS_WARN("[rec2] page restauree en ecriture : invite=0x{:08X} hote=0x{:016X} (n={})",
+                        virtual_address, static_cast<uint64_t>(page_base), _r);
+        }
         return true;
       }
     }
