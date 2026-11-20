@@ -590,8 +590,31 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
   if (log_faults) {
     static std::atomic<int> _av{0};
     int _n = ++_av;
-    if (_n <= 12 || (_n % 200) == 0)
-      REXSYS_WARN("[av] faute {} de 0x{:08X} (n={})", is_write ? "ecriture" : "lecture", virtual_address, _n);
+    if (_n <= 8 || (_n % 200000) == 0) {
+      uint32_t _gp = 0;
+      BaseHeap* _h = LookupHeap(virtual_address);
+      if (_h) _h->QueryProtect(virtual_address, &_gp);
+      // Protection hote reelle, lue dans /proc/self/maps : elle seule explique qu'une faute
+      // survienne alors que la table invite autorise l'ecriture.
+      unsigned long _vs = 0, _ve = 0;
+      char _perm[8] = "?";
+      { FILE* _f = std::fopen("/proc/self/maps", "r");
+        if (_f) {
+          char _line[512];
+          const unsigned long _a = reinterpret_cast<uintptr_t>(host_address);
+          while (std::fgets(_line, sizeof(_line), _f)) {
+            unsigned long _s2 = 0, _e2 = 0;
+            char _p2[8] = {0};
+            if (std::sscanf(_line, "%lx-%lx %7s", &_s2, &_e2, _p2) == 3 && _a >= _s2 && _a < _e2) {
+              _vs = _s2; _ve = _e2; std::snprintf(_perm, sizeof(_perm), "%s", _p2); break;
+            }
+          }
+          std::fclose(_f);
+        } }
+      REXSYS_WARN("[av] faute {} de 0x{:08X} heap=0x{:08X} protect_invite=0x{:08X} hote={}-{} perm={} (n={})",
+                  is_write ? "ecriture" : "lecture", virtual_address,
+                  _h ? (uint32_t)_h->heap_base() : 0u, _gp, _vs, _ve, _perm, _n);
+    }
   }
   BaseHeap* heap = LookupHeap(virtual_address);
   if (!heap) {

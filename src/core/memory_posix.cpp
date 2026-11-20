@@ -565,15 +565,36 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
       assert_always();
       return kFileMappingHandleInvalid;
   }
-  oflag |= O_CREAT;
+  // memfd_create d'abord : c'est un fichier anonyme adosse a la memoire, sans passer par tmpfs.
+  // Avec shm_open, le fichier vit dans /dev/shm, dont la taille par defaut (souvent 64 Mo dans un
+  // conteneur, parfois moins sur une distribution configuree serre) est tres inferieure aux 4,5 Go
+  // de l'arene invitee. ftruncate reussit alors sur un tmpfs non rempli, mais toute ecriture dans
+  // les pages non stockables leve SIGBUS en pleine execution : le symptome est une tempete de
+  // fautes d'ecriture et un ecran noir, sans aucun message. memfd n'a pas cette limite, la
+  // memoire etant allouee a la demande par le noyau.
   auto full_path = MakeShmName(path);
-  int ret = shm_open(full_path.c_str(), oflag, 0777);
+  int ret = -1;
+#if defined(__linux__) && defined(MFD_CLOEXEC)
+  ret = memfd_create(full_path.c_str(), MFD_CLOEXEC);
+#endif
   if (ret < 0) {
-    return kFileMappingHandleInvalid;
+    oflag |= O_CREAT;
+    ret = shm_open(full_path.c_str(), oflag, 0777);
+    if (ret < 0) {
+      REXSYS_ERROR("CreateFileMappingHandle: shm_open a echoue pour 0x{:X} octets : {}", length,
+                   std::strerror(errno));
+      return kFileMappingHandleInvalid;
+    }
   }
   if (rex_ftruncate64(ret, static_cast<off_t>(length)) != 0) {
+    const int err = errno;
     close(ret);
     shm_unlink(full_path.c_str());
+    REXSYS_ERROR(
+        "CreateFileMappingHandle: impossible de dimensionner la memoire invitee a 0x{:X} octets "
+        "({}) : la memoire de l'invite ne pourra pas etre ecrite (SIGBUS en execution). "
+        "Elargir /dev/shm ou autoriser memfd_create.",
+        length, std::strerror(err));
     return kFileMappingHandleInvalid;
   }
   // Nothing reopens the object by name: unlink it now so the descriptor alone
