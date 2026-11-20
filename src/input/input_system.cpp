@@ -172,6 +172,9 @@ void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignme
 }
 
 void InputSystem::RefreshDevices() {
+  // Plusieurs fils appellent cette fonction (voir devices_mutex_) : sans verrou, la reconstruction
+  // des vecteurs se fait pendant qu'un autre fil les parcourt.
+  std::lock_guard<std::mutex> devices_lock(devices_mutex_);
   std::vector<DeviceInfo> seen;
   std::vector<InputDriver*> owners;
   std::vector<DeviceInfo> enumerated;
@@ -260,6 +263,7 @@ void InputSystem::RefreshDevices() {
 }
 
 InputDriver* InputSystem::DriverForDevice(DeviceId id) {
+  std::lock_guard<std::mutex> devices_lock(devices_mutex_);
   for (size_t i = 0; i < devices_.size(); i++) {
     if (devices_[i].id == id) {
       return device_owners_[i];
@@ -269,6 +273,7 @@ InputDriver* InputSystem::DriverForDevice(DeviceId id) {
 }
 
 const DeviceInfo* InputSystem::DeviceInfoFor(DeviceId id) const {
+  std::lock_guard<std::mutex> devices_lock(devices_mutex_);
   for (const auto& device : devices_) {
     if (device.id == id) {
       return &device;

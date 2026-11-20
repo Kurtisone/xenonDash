@@ -15,6 +15,7 @@
 #include <atomic>
 #include <bitset>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -89,6 +90,13 @@ class InputSystem : public system::IInputSystem {
   X_INPUT_VIBRATION ModifyVibrationLevel(const X_INPUT_VIBRATION* vibration) const;
 
   rex::ui::Window* window_ = nullptr;
+
+  // RefreshDevices() reconstruit devices_/device_owners_, et il est appele depuis plusieurs fils :
+  // le thread principal (lame Guide, GetStateForUI) et les fils invites (GetState, XInputGetState).
+  // Sans ce verrou, un fil remplit les vecteurs pendant qu'un autre les lit ou les trie — c'est un
+  // plantage dans std::stable_sort (segfault observe le 2026-11-20 sur Steam Deck, pile :
+  // GuideFrame -> GetStateForUI -> RefreshDevices -> std::__merge_adaptive).
+  mutable std::mutex devices_mutex_;
 
   std::vector<std::unique_ptr<InputDriver>> drivers_;
   std::function<bool()> active_callback_ = nullptr;
