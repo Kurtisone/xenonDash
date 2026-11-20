@@ -104,6 +104,16 @@ bool VirtualFileSystem::RegisterDevice(std::unique_ptr<Device> device) {
   return true;
 }
 
+void VirtualFileSystem::DumpState() {
+  auto global_lock = global_critical_region_.Acquire();
+  for (const auto& d : devices_) {
+    REXFS_INFO("VFS device : '{}'", d->mount_path());
+  }
+  for (const auto& s : symlinks_) {
+    REXFS_INFO("VFS symlink : '{}' -> '{}'", s.first, s.second);
+  }
+}
+
 bool VirtualFileSystem::UnregisterDevice(const std::string_view path) {
   auto global_lock = global_critical_region_.Acquire();
   for (auto it = devices_.begin(); it != devices_.end(); ++it) {
@@ -178,6 +188,7 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
   // Resolve symlinks.
   std::string resolved_path;
   bool had_symlink = ResolveSymbolicLink(normalized_path, resolved_path);
+  const std::string pre_symlink_path = normalized_path;
   if (had_symlink) {
     normalized_path = resolved_path;
   }
@@ -186,6 +197,17 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
   auto it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
     return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
   });
+  if (it == devices_.cend() && had_symlink && normalized_path != pre_symlink_path) {
+    // Lien symbolique pendant : sa cible a ete desenregistree (paquet de contenu ferme, etc.).
+    // Retenter avec le chemin d'origine avant d'echouer — sinon un montage legitime sur le meme
+    // prefixe devient invisible des qu'un lien du meme nom pointe vers un peripherique mort.
+    REXFS_WARN("VFS: '{}' -> cible de lien symbolique sans peripherique ({}), essai du chemin d'origine",
+               path, normalized_path);
+    normalized_path = pre_symlink_path;
+    it = std::find_if(devices_.cbegin(), devices_.cend(), [&](const auto& d) {
+      return rex::string::utf8_starts_with_case(normalized_path, d->mount_path());
+    });
+  }
   if (it == devices_.cend()) {
     REXFS_WARN("VFS: '{}' -> [no device]", path);
     // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is

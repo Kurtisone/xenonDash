@@ -40,6 +40,9 @@ class VirtualFileSystem {
 
   Entry* ResolvePath(const std::string_view path);
 
+  // Diagnostic : journalise les peripheriques et liens symboliques enregistres.
+  void DumpState();
+
   Entry* CreatePath(const std::string_view path, uint32_t attributes);
   bool DeletePath(const std::string_view path);
 
