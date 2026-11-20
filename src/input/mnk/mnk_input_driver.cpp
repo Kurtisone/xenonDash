@@ -56,7 +56,10 @@ REXCVAR_DEFINE_STRING(keybind_dpad_right, "Shift+Right", "Input/Keybinds/Control
                       "D-pad right");
 REXCVAR_DEFINE_STRING(keybind_back, "Z,Tab", "Input/Keybinds/Controller", "Back button");
 REXCVAR_DEFINE_STRING(keybind_start, "X,Return", "Input/Keybinds/Controller", "Start button");
-REXCVAR_DEFINE_STRING(keybind_guide, "", "Input/Keybinds/Controller", "Guide button");
+// "G" par defaut : sans cette touche, le bouton Guide est inatteignable au clavier et il n'y a
+// aucun moyen d'ouvrir le Guide de la console sur une machine sans manette. Le bouton Guide de la
+// manette reste prioritaire quand elle est branchee.
+REXCVAR_DEFINE_STRING(keybind_guide, "G", "Input/Keybinds/Controller", "Guide button");
 
 REXCVAR_DEFINE_BOOL(mnk_passthrough, false, "Input",
                     "Surface raw keystrokes to the title instead of emulating a pad, for "
