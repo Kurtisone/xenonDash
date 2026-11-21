@@ -316,9 +316,14 @@ u32 XamQueryLiveHiveW_entry(mapped_wstring name, mapped_void out_buf, u32 out_si
 }
 
 u32 XamLoaderGetDvdTrayState_entry(mapped_u32 out_state) {
-  // 0 = tray open, 1 = tray closed with disc
+  // XDVD_TRAY_STATE : 0 = ouvert, 1 = fermé (contenu indéterminé), 2 = fermé SANS disque, 3 = fermé avec disque.
+  // « 1 » était interprété par XAM comme « un disque est présent » : il lisait alors \Device\CdRom0 (vide depuis la
+  // suppression du disque simulé) et affichait une boîte d'erreur au démarrage (« Unrecognized Disc » ou
+  // « Game Error », selon le flux de boot — mesure du 2026-11-21). Le lecteur est vide par défaut
+  // (directive utilisateur : le lecteur CD reste vide) ; l'état 3 pourra être posé par le Dash si un
+  // disque de jeu est un jour réellement simulé.
   if (out_state)
-    *out_state = 1;
+    *out_state = 2;
   return X_STATUS_SUCCESS;
 }
 
