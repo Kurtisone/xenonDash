@@ -13,6 +13,8 @@
  *              role as a function dispatch table rather than a CPU emulator.
  */
 
+#include <atomic>
+
 #include <rex/assert.h>
 #include <rex/dbg.h>
 #include <rex/logging.h>
@@ -50,9 +52,18 @@ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
     if (!saved_lr) break;  // thread entry: the next frame is unmapped
     sp = caller_sp;
   }
-  // Skate2Port: include the caller's return address to locate the call site.
-  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X} (lr=0x{:08X})",
-            ctx.last_indirect_target, static_cast<uint32_t>(ctx.lr));
+  // Non fatal (banc 2026-11-21) : les appels indirects vers 0 viennent de notre environnement
+  // incomplet (vtable d'un sous-objet de tâche jamais construite côté invité, etc.), pas d'un
+  // bug du code invité. Abandonner le processus entier pour un appel de destructeur raté figeait
+  // le Dashboard (« freeze » de la sortie de Game Library sur machine). On journalise (borné),
+  // on rend 0 et on reprend après le bctrl — Execute() traite déjà l'absence de fonction sans fatal.
+  static std::atomic<int> trap_count{0};
+  const int n = ++trap_count;
+  if (n <= 20 || (n % 500) == 0) {
+    REXSYS_WARN("[trap] appel indirect non enregistre 0x{:08X} (lr=0x{:08X}) ignore (n={})",
+                ctx.last_indirect_target, static_cast<uint32_t>(ctx.lr), n);
+  }
+  ctx.r3.u64 = 0;
 }
 
 PPCFunc* ResolveIndirectFunction(uint32_t guest_address) {
