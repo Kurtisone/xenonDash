@@ -150,8 +150,13 @@ bool VirtualFileSystem::UnregisterSymbolicLink(const std::string_view path) {
 }
 
 bool VirtualFileSystem::FindSymbolicLink(const std::string_view path, std::string& target) {
+  // Correspondance SENSIBLE a la casse : les liens de noms ne différant que par la casse (ex.
+  // « game: » monte par l'hote et « GAME: » pose par XAM pour le lecteur de disque) sont deux
+  // volumes DISTINCTS. En insensible, le choix entre les deux est arbitraire (ordre de la map) :
+  // les chargements de modules tombaient tantot sur le volume du titre, tantot sur le lecteur
+  // vide (mesure du 2026-11-21, docs/xam_13604_compilation.md).
   auto it = std::find_if(symlinks_.cbegin(), symlinks_.cend(), [&](const auto& s) {
-    return rex::string::utf8_starts_with_case(path, s.first);
+    return rex::string::utf8_starts_with(path, s.first);
   });
   if (it == symlinks_.cend()) {
     return false;
@@ -165,7 +170,7 @@ bool VirtualFileSystem::ResolveSymbolicLink(const std::string_view path, std::st
   bool was_resolved = false;
   while (true) {
     auto it = std::find_if(symlinks_.cbegin(), symlinks_.cend(), [&](const auto& s) {
-      return rex::string::utf8_starts_with_case(result, s.first);
+      return rex::string::utf8_starts_with(result, s.first);
     });
     if (it == symlinks_.cend()) {
       break;
