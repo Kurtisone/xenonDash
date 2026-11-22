@@ -124,6 +124,54 @@ void ReportBinaryInfo(ProgressReporter* reporter, std::string_view display_name,
 ProjectRecompiler::ProjectRecompiler(ManifestConfig manifest) : manifest_(std::move(manifest)) {}
 
 Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
+  // Passe unique, puis, si des modules à générer se recouvrent (sans --force/--ignore-stamp), découpage en groupes sans
+  // recouvrement : chaque groupe est généré par une passe ciblée (comme `--target`), puis la passe finale trouve tout à
+  // jour. Chaque passe crée son runtime ; elles ne se chevauchent donc jamais.
+  deletedFiles_.clear();
+  writtenFiles_.clear();
+  unchangedFiles_.clear();
+  skippedModules_.clear();
+  groupingRequested_ = false;
+  auto first = RunOnce(opts);
+  if (!first || !groupingRequested_)
+    return first;
+  groupingRequested_ = false;
+
+  std::vector<std::string> written, deleted, unchanged, skipped;
+  auto append = [](std::vector<std::string>& dst, const std::vector<std::string>& src) {
+    dst.insert(dst.end(), src.begin(), src.end());
+  };
+  auto collect = [&] {
+    append(written, writtenFiles_);
+    append(deleted, deletedFiles_);
+    append(unchanged, unchangedFiles_);
+    append(skipped, skippedModules_);
+  };
+
+  auto groups = pendingGroups_;
+  pendingGroups_.clear();
+  for (const auto& group : groups) {
+    ProjectRecompilerOptions sub = opts;
+    sub.targets = group;
+    if (auto result = RunOnce(sub); !result)
+      return result;
+    collect();
+  }
+
+  groupingDone_ = true;
+  auto result = RunOnce(opts);
+  groupingDone_ = false;
+  if (!result)
+    return result;
+  collect();
+  writtenFiles_ = std::move(written);
+  deletedFiles_ = std::move(deleted);
+  unchangedFiles_ = std::move(unchanged);
+  skippedModules_ = std::move(skipped);
+  return result;
+}
+
+Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   namespace fs = std::filesystem;
 
   deletedFiles_.clear();
@@ -146,10 +194,11 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
 
   std::vector<ModuleEntry> allModules;
   allModules.push_back({DeriveTargetNameFromFilePath(manifest_.entrypoint.recompiler.filePath), "",
-                        false, std::move(manifest_.entrypoint.recompiler)});
+                        false, manifest_.entrypoint.recompiler});
   for (auto& mod : manifest_.modules) {
+    // Copie : le manifeste doit rester intact pour les passes suivantes (génération par groupes).
     allModules.push_back({DeriveTargetNameFromFilePath(mod.recompiler.filePath), mod.guestPath,
-                          true, std::move(mod.recompiler)});
+                          true, mod.recompiler});
   }
 
   if (!opts.targets.empty()) {
@@ -375,26 +424,64 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
   }
 
   // Tous les XEX sont chargés ensemble en mémoire : deux modules dont les images se recouvrent s'écrasent l'un l'autre
-  // (leur code généré serait faux). Le recouvrement n'est donc admis que si aucun des deux n'est à (re)générer (modules à
-  // jour, ignorés) : une construction qui n'a rien à faire réussit, et un module qui recouvre un autre se génère seul
-  // (`--target`, un groupe de modules sans recouvrement à la fois).
-  for (size_t i = 0; i < contexts.size(); ++i) {
+  // (leur code généré serait faux). Le recouvrement n'est donc admis que si aucun des deux n'est à (re)générer. Sinon,
+  // les modules à générer sont répartis en groupes sans recouvrement : chaque groupe est généré par un Run ciblé
+  // (comme `--target`), puis la passe finale trouve tout à jour. Avec --force/--ignore-stamp, le recouvrement reste refusé.
+  auto imagesOverlap = [&](size_t i, size_t j) {
     uint32_t a_base = contexts[i].ctx.binary().baseAddress();
     uint32_t a_end = a_base + contexts[i].ctx.binary().imageSize();
+    uint32_t b_base = contexts[j].ctx.binary().baseAddress();
+    uint32_t b_end = b_base + contexts[j].ctx.binary().imageSize();
+    return a_base < b_end && b_base < a_end;
+  };
+  bool anyOverlap = false;
+  for (size_t i = 0; i < contexts.size(); ++i) {
     for (size_t j = i + 1; j < contexts.size(); ++j) {
-      if (skip[i] && skip[j])
+      if ((skip[i] && skip[j]) || !imagesOverlap(i, j))
         continue;
-      uint32_t b_base = contexts[j].ctx.binary().baseAddress();
-      uint32_t b_end = b_base + contexts[j].ctx.binary().imageSize();
-      if (a_base < b_end && b_base < a_end) {
+      if (opts.force || opts.ignoreStamp || groupingDone_) {
         return Err<void>(
             ErrorCategory::Validation,
             fmt::format("Module '{}' [{:08X}, {:08X}) overlaps '{}' [{:08X}, {:08X}): generate "
                         "overlapping modules one group at a time with --target",
-                        contexts[i].module->targetName, a_base, a_end, contexts[j].module->targetName,
-                        b_base, b_end));
+                        contexts[i].module->targetName, contexts[i].ctx.binary().baseAddress(),
+                        contexts[i].ctx.binary().baseAddress() + contexts[i].ctx.binary().imageSize(),
+                        contexts[j].module->targetName, contexts[j].ctx.binary().baseAddress(),
+                        contexts[j].ctx.binary().baseAddress() + contexts[j].ctx.binary().imageSize()));
       }
+      anyOverlap = true;
     }
+  }
+  if (anyOverlap) {
+    // Groupes gloutons : un module rejoint le premier groupe où il ne recouvre aucun membre.
+    std::vector<std::vector<size_t>> groups;
+    for (size_t i = 0; i < contexts.size(); ++i) {
+      // L'entrée (non DLL) n'a pas de --target : elle est générée par la passe finale.
+      if (skip[i] || !contexts[i].module->isDll)
+        continue;
+      bool placed = false;
+      for (auto& group : groups) {
+        if (std::none_of(group.begin(), group.end(), [&](size_t j) { return imagesOverlap(i, j); })) {
+          group.push_back(i);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed)
+        groups.push_back({i});
+    }
+
+    // Pas de génération ici : Run exécute les groupes, chacun avec son propre runtime (celui de cette passe est détruit
+    // au retour).
+    pendingGroups_.clear();
+    for (const auto& group : groups) {
+      std::vector<std::string> names;
+      for (size_t i : group)
+        names.push_back(contexts[i].module->targetName);
+      pendingGroups_.push_back(std::move(names));
+    }
+    groupingRequested_ = true;
+    return Ok();
   }
 
   std::vector<std::chrono::steady_clock::time_point> module_started_at(contexts.size());
