@@ -729,13 +729,13 @@ bool build_vcmpbfp(BuilderContext& ctx) {
   auto vD = ctx.v(ctx.insn.operands[0]);
 
   // Use v_temp as intermediate storage
-  // gt_mask = (vA > vB) & 0x80000000
+  // gt_mask = !(vA <= vB) & 0x80000000. Un NaN met les deux bits : cmple est faux pour NaN, andnot le
+  // renverse. (simde_mm_cmpnle_ps est un alias de cmpgt chez simde : inutilisable ici.)
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, simde_mm_and_ps(simde_mm_cmpgt_ps(simde_mm_load_ps({}.f32), "
+      "\tsimde_mm_store_ps({}.f32, simde_mm_andnot_ps(simde_mm_cmple_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_load_ps({}.f32)), simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000)))));",
       ctx.v_temp(), vA, vB);
-  // lt_neg_mask = !(vA >= -vB) & 0x40000000. This intentionally treats
-  // unordered lanes as out-of-bounds, matching Xenia's vcmpbfp lowering.
+  // lt_neg_mask = !(vA >= -vB) & 0x40000000. Les voies non ordonnées sont hors bornes.
   ctx.println(
       "\tsimde_mm_store_ps({}.f32, simde_mm_andnot_ps(simde_mm_cmpge_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_xor_ps(simde_mm_load_ps({}.f32), "
@@ -751,12 +751,15 @@ bool build_vcmpbfp(BuilderContext& ctx) {
   // CR6 from vD: movemask_ps only checks bit 31, but lower-bound violations only
   // set bit 30. Shift left by 1 to move bit 30 into bit 31, then OR with original
   // so movemask detects both upper and lower bound violations.
-  if (isRecordForm(ctx.insn))
+  if (isRecordForm(ctx.insn)) {
     ctx.println(
         "\t{}.setFromMask(simde_mm_castsi128_ps(simde_mm_or_si128("
         "simde_mm_load_si128((simde__m128i*){}.f32), "
         "simde_mm_slli_epi32(simde_mm_load_si128((simde__m128i*){}.f32), 1))), 0xF);",
         ctx.cr(6), vD, vD);
+    // vcmpbfp. ne met que le bit 2 de CR6 : le bit 0 reste à zéro.
+    ctx.println("\t{}.lt = 0;", ctx.cr(6));
+  }
   return true;
 }
 
