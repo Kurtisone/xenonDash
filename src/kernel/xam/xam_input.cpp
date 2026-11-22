@@ -268,12 +268,50 @@ u32 XamInputSetState_entry(u32 user_index, u32 unk, ppc_ptr_t<X_INPUT_VIBRATION>
   return is->SetState(actual_user_index, vibration);
 }
 
+namespace {
+
+// Prend la prochaine touche. Avec ANY_USER, interroge les utilisateurs 0 à 3 dans l'ordre et
+// renvoie le premier qui en a une (user_index reçoit alors cet utilisateur). Sinon, 0xFF vaut 0.
+// Portage partiel de rexglue 90888a9b : la sélection de périphériques par flags (clavier/manette)
+// n'est pas portée, nos pilotes ne distinguent pas les sources.
+u32 TakeKeystroke(uint32_t& user_index, uint32_t flags, X_INPUT_KEYSTROKE* keystroke) {
+  *keystroke = {};
+  auto* is = input_system();
+  if (flags & XINPUT_FLAG_ANY_USER) {
+    X_RESULT worst = X_ERROR_DEVICE_NOT_CONNECTED;
+    for (uint32_t candidate = 0; candidate < 4; ++candidate) {
+      if (candidate == 0 && PopSyntheticKeystroke(keystroke)) {
+        user_index = 0;
+        return X_ERROR_SUCCESS;
+      }
+      X_RESULT result = is->GetKeystroke(candidate, flags, keystroke);
+      if (result == X_ERROR_SUCCESS) {
+        user_index = candidate;
+        return result;
+      }
+      if (result == X_ERROR_EMPTY) {
+        worst = X_ERROR_EMPTY;
+      }
+    }
+    return worst;
+  }
+  uint32_t actual_user_index = user_index;
+  if ((actual_user_index & 0xFF) == 0xFF) {
+    // Always pin user to 0.
+    actual_user_index = 0;
+  }
+  if (actual_user_index == 0 && PopSyntheticKeystroke(keystroke)) {
+    return X_ERROR_SUCCESS;
+  }
+  return is->GetKeystroke(actual_user_index, flags, keystroke);
+}
+
+}  // namespace
+
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetkeystroke(v=vs.85).aspx
 u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYSTROKE> keystroke) {
-  // https://github.com/CodeAsm/ffplay360/blob/master/Common/AtgXime.cpp
   // user index = index or XUSER_INDEX_ANY
   // flags = XINPUT_FLAG_GAMEPAD (| _ANYUSER | _ANYDEVICE)
-
   if (!keystroke) {
     return X_ERROR_BAD_ARGUMENTS;
   }
@@ -283,21 +321,10 @@ u32 XamInputGetKeystroke_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_KEYS
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  uint32_t actual_user_index = user_index;
-  if ((actual_user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
-    // Always pin user to 0.
-    actual_user_index = 0;
-  }
-
-  if (actual_user_index == 0 && PopSyntheticKeystroke(keystroke)) {
-    return X_ERROR_SUCCESS;
-  }
-
-  auto* is = input_system();
-  return is->GetKeystroke(actual_user_index, flags, keystroke);
+  return TakeKeystroke(user_index, flags, keystroke);
 }
 
-// Same as non-ex, just takes a pointer to user index.
+// Same as non-ex, just takes a pointer to user index. Writes the user back only with ANY_USER.
 u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
                                  ppc_ptr_t<X_INPUT_KEYSTROKE> keystroke) {
   if (!keystroke) {
@@ -310,15 +337,9 @@ u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
   }
 
   uint32_t user_index = *user_index_ptr;
-  if ((user_index & 0xFF) == 0xFF || (flags & XINPUT_FLAG_ANY_USER)) {
-    // Always pin user to 0.
-    user_index = 0;
-  }
-
-  auto* is = input_system();
-  auto result = is->GetKeystroke(user_index, flags, keystroke);
-  if (XSUCCEEDED(result)) {
-    *user_index_ptr = keystroke->user_index;
+  u32 result = TakeKeystroke(user_index, flags, keystroke);
+  if (result == X_ERROR_SUCCESS && (flags & XINPUT_FLAG_ANY_USER)) {
+    *user_index_ptr = user_index;
   }
   return result;
 }

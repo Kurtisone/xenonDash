@@ -525,14 +525,23 @@ void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_nam
   const std::vector<object_ref<XFile>> all_files_handles =
       kernel_state_->object_table()->GetObjectsByType<XFile>(XObject::Type::File);
 
-  std::string resolved_path = "";
-  kernel_state_->file_system()->FindSymbolicLink(std::string(root_name) + ':', resolved_path);
+  std::string resolved_path;
+  if (!kernel_state_->file_system()->FindSymbolicLink(std::string(root_name) + ':',
+                                                      resolved_path) ||
+      resolved_path.empty()) {
+    return;
+  }
 
+  const auto is_separator = [](char c) { return c == '\\' || c == '/'; };
+  const std::string_view root = resolved_path;
   for (const object_ref<XFile>& file : all_files_handles) {
     std::string file_path = file->entry()->absolute_path();
-    bool is_file_inside_content = rex::string::utf8_starts_with(file_path, resolved_path);
-
-    if (is_file_inside_content) {
+    if (!rex::string::utf8_starts_with(file_path, resolved_path)) {
+      continue;
+    }
+    // Comparer par composants complets : "root" ne doit pas capturer "root2/...".
+    const std::string_view rest = std::string_view(file_path).substr(root.size());
+    if (rest.empty() || is_separator(rest.front()) || is_separator(root.back())) {
       file->ReleaseHandle();
     }
   }

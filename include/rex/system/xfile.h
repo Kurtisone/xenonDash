@@ -112,6 +112,7 @@ class XFile : public XObject {
 
   void SetFindPattern(const std::string_view pattern) {
     find_engine_.SetRule(pattern);
+    find_started_ = true;
     find_index_ = 0;
   }
 
@@ -143,6 +144,7 @@ class XFile : public XObject {
 
   rex::filesystem::WildcardEngine find_engine_;
   size_t find_index_ = 0;
+  bool find_started_ = false;
 
   bool is_synchronous_ = false;
 };

@@ -328,7 +328,7 @@ bool build_mtlr(BuilderContext& ctx) {
 bool build_mtmsrd(BuilderContext& ctx) {
   if (!ctx.config().skipMsr) {
     // Update MSR bits
-    ctx.println("\tctx.msr = ({}.u32 & 0x8020) | (ctx.msr & ~0x8020);",
+    ctx.println("\tctx.msr = ({}.u32 & 0x8002) | (ctx.msr & ~0x8002);",
                 ctx.r(ctx.insn.operands[0]));
     // Global lock mechanism:
     // R13 = enter lock (disable interrupts)

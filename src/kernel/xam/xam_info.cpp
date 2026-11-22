@@ -209,14 +209,14 @@ u32 XamGetCurrentTitleId_entry() {
 }
 
 u32 XamGetExecutionId_entry(mapped_u32 info_ptr) {
+  *info_ptr = 0;
   auto module = REX_KERNEL_STATE()->GetExecutableModule();
-  assert_not_null(module);
 
-  uint32_t guest_hdr_ptr;
-  X_STATUS result = module->GetOptHeader(XEX_HEADER_EXECUTION_INFO, &guest_hdr_ptr);
-
-  if (XFAILED(result)) {
-    return result;
+  // GetOptHeader(u32*) renvoie bien une adresse invitée.
+  uint32_t guest_hdr_ptr = 0;
+  if (!module || XFAILED(module->GetOptHeader(XEX_HEADER_EXECUTION_INFO, &guest_hdr_ptr)) ||
+      guest_hdr_ptr == 0) {
+    return X_STATUS_NOT_FOUND;
   }
 
   *info_ptr = guest_hdr_ptr;
@@ -293,21 +293,36 @@ void XamLoaderTerminateTitle_entry() {
   REX_KERNEL_STATE()->TerminateTitle();
 }
 
-u32 XamAlloc_entry(u32 unk, u32 size, mapped_u32 out_ptr) {
-  assert_true(unk == 0);
+namespace {
+constexpr uint32_t kXamAllocWorkspace = 0x10000000;
+constexpr uint32_t kXamAllocSystem = 0x04000000;
+}  // namespace
 
-  // Allocate from the heap. Not sure why XAM does this specially, perhaps
-  // it keeps stuff in a separate heap?
+// Renvoie des HRESULT console (rexglue f305a281 + 41259246). Nous n'avons qu'un seul tas
+// (SystemHeap) : les indicateurs workspace et système y aboutissent tous deux.
+u32 XamAlloc_entry(u32 flags, u32 size, mapped_u32 out_ptr) {
+  if (!out_ptr) {
+    return X_E_INVALIDARG;
+  }
+  *out_ptr = 0;
+  // Flags 0 sélectionne le tas de travail, comme kXamAllocWorkspace.
+  if (flags != 0 && !(flags & (kXamAllocWorkspace | kXamAllocSystem))) {
+    return X_E_UNEXPECTED;
+  }
+
   uint32_t ptr = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
+  if (!ptr) {
+    return X_E_OUTOFMEMORY;
+  }
   *out_ptr = ptr;
-
-  return X_ERROR_SUCCESS;
+  return X_E_SUCCESS;
 }
 
-u32 XamFree_entry(mapped_u32 ptr) {
+void XamFree_entry(mapped_u32 ptr) {
+  if (!ptr.guest_address()) {
+    return;
+  }
   REX_KERNEL_MEMORY()->SystemHeapFree(ptr.guest_address());
-
-  return X_ERROR_SUCCESS;
 }
 
 u32 XamQueryLiveHiveW_entry(mapped_wstring name, mapped_void out_buf, u32 out_size,

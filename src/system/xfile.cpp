@@ -65,18 +65,22 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
 
     // Always restart the search?
     find_index_ = 0;
+    find_started_ = true;
     entry = file_->entry()->IterateChildren(find_engine_, &find_index_);
     if (!entry) {
       return X_STATUS_NO_SUCH_FILE;
     }
   } else {
+    // Premier appel sans motif : NO_SUCH_FILE si vide, puis NO_MORE_FILES.
+    const bool started = !find_started_;
+    find_started_ = true;
     if (restart) {
       find_index_ = 0;
     }
 
     entry = file_->entry()->IterateChildren(find_engine_, &find_index_);
     if (!entry) {
-      return X_STATUS_NO_MORE_FILES;
+      return started ? X_STATUS_NO_SUCH_FILE : X_STATUS_NO_MORE_FILES;
     }
   }
 
@@ -84,7 +88,7 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
   const auto& entry_name = entry->name();
   if (reinterpret_cast<uint8_t*>(&out_info->file_name[0]) + entry_name.size() > end) {
     assert_always("Buffer overflow?");
-    return X_STATUS_NO_SUCH_FILE;
+    return X_STATUS_BUFFER_OVERFLOW;
   }
 
   out_info->next_entry_offset = 0;
