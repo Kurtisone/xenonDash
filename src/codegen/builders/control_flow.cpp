@@ -90,13 +90,13 @@ bool build_b(BuilderContext& ctx) {
 bool build_bl(BuilderContext& ctx) {
   uint32_t target = ctx.insn.operands[0];
 
-  // Always set LR (unless skipLr)
-  if (!ctx.config().skipLr)
-    ctx.println("\tctx.lr = 0x{:X};", ctx.base + 4);
-
   // Use graph to classify the target
   // true = call instruction, so own-base means recursive call (not loop back)
   auto kind = ctx.graph().classifyTarget(target, ctx.fn.base(), true);
+
+  // Always set LR (unless skipLr) ; un import lit LR (retour, deroulement), donc toujours pose
+  if (!ctx.config().skipLr || kind == TargetKind::Import)
+    ctx.println("\tctx.lr = 0x{:X};", ctx.base + 4);
 
   switch (kind) {
     case TargetKind::InternalLabel:

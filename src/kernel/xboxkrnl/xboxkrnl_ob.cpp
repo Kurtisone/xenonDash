@@ -154,6 +154,20 @@ u32 ObReferenceObjectByName_entry(mapped_string name, u32 attributes, u32 object
   return result;
 }
 
+// Ajoute une reference pointeur a l'objet (symetrique de ObDereferenceObject). Une adresse
+// sans objet enregistre est ignoree.
+void ObReferenceObject_entry(u32 native_ptr) {
+  REXKRNL_IMPORT_TRACE("ObReferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
+  if (!native_ptr || native_ptr == 0xDEADF00D) {
+    return;
+  }
+  auto object = XObject::GetNativeObject<XObject>(
+      REX_KERNEL_STATE(), REX_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
+  if (object) {
+    object->RetainHandle();
+  }
+}
+
 u32 ObDereferenceObject_entry(u32 native_ptr) {
   REXKRNL_IMPORT_TRACE("ObDereferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
   // Check if a dummy value from ObReferenceObjectByHandle.
@@ -189,7 +203,12 @@ u32 ObCreateSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr,
 }
 
 u32 ObDeleteSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr) {
-  auto path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr);
+  // Meme normalisation que ObCreateSymbolicLink (chemin canonique, prefixe \??\ retire).
+  auto path = rex::string::utf8_canonicalize_guest_path(
+      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr));
+  if (rex::string::utf8_starts_with(path, u8"\\??\\")) {
+    path = path.substr(4);
+  }
   if (!REX_KERNEL_FS()->UnregisterSymbolicLink(path)) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -249,6 +268,7 @@ REX_EXPORT(__imp__ObOpenObjectByPointer, rex::kernel::xboxkrnl::ObOpenObjectByPo
 REX_EXPORT(__imp__ObLookupThreadByThreadId, rex::kernel::xboxkrnl::ObLookupThreadByThreadId_entry)
 REX_EXPORT(__imp__ObReferenceObjectByHandle, rex::kernel::xboxkrnl::ObReferenceObjectByHandle_entry)
 REX_EXPORT(__imp__ObReferenceObjectByName, rex::kernel::xboxkrnl::ObReferenceObjectByName_entry)
+REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)
 REX_EXPORT(__imp__ObDereferenceObject, rex::kernel::xboxkrnl::ObDereferenceObject_entry)
 REX_EXPORT(__imp__ObCreateSymbolicLink, rex::kernel::xboxkrnl::ObCreateSymbolicLink_entry)
 REX_EXPORT(__imp__ObDeleteSymbolicLink, rex::kernel::xboxkrnl::ObDeleteSymbolicLink_entry)
@@ -262,7 +282,6 @@ REX_EXPORT_STUB(__imp__ObInsertObject);
 REX_EXPORT_STUB(__imp__ObIsTitleObject);
 REX_EXPORT_STUB(__imp__ObLookupAnyThreadByThreadId);
 REX_EXPORT_STUB(__imp__ObMakeTemporaryObject);
-REX_EXPORT_STUB(__imp__ObReferenceObject);
 REX_EXPORT_STUB(__imp__ObTranslateSymbolicLink);
 REX_EXPORT_STUB(__imp__NtCreateDirectoryObject);
 REX_EXPORT_STUB(__imp__NtCreateSymbolicLinkObject);

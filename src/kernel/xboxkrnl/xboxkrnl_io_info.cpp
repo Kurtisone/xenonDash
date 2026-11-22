@@ -308,7 +308,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
     }
     case XFileAllocationInformation: {
       auto info = info_ptr.as<X_FILE_ALLOCATION_INFORMATION*>();
-      result = file->SetLength(info->allocation_size);
+      result = file->SetAllocation(info->allocation_size);
       out_length = sizeof(*info);
 
       // Update the file entry information.

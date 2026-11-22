@@ -530,6 +530,8 @@ bool build_vcmpgtsh(BuilderContext& ctx);
 bool build_vcmpgtsw(BuilderContext& ctx);
 
 // Vector conversion
+bool build_mtvscr(BuilderContext& ctx);
+bool build_mfvscr(BuilderContext& ctx);
 bool build_vctsxs(BuilderContext& ctx);
 bool build_vctuxs(BuilderContext& ctx);
 bool build_vcfsx(BuilderContext& ctx);

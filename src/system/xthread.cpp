@@ -186,6 +186,7 @@ void XThread::set_name(const std::string_view name) {
 static uint8_t next_cpu = 0;
 static uint8_t GetFakeCpuNumber(uint8_t proc_mask) {
   // NOTE: proc_mask is logical processors, not physical processors or cores.
+  proc_mask &= 0x3F;  // seuls 6 threads materiels existent ; les bits 6-7 sont ignores
   if (!proc_mask) {
     next_cpu = (next_cpu + 1) % 6;
     return next_cpu;  // is this reasonable?
@@ -1072,6 +1073,7 @@ struct ThreadSavedState {
     uint8_t xer_ov;
     uint8_t xer_so;
     uint8_t vscr_sat;
+    uint8_t vscr_nj;
     uint32_t pc;
   } context;
 };
@@ -1185,6 +1187,7 @@ static void SaveContext(const PPCContext* ctx, ThreadSavedState& state) {
   state.context.xer_ov = ctx->xer.ov;
   state.context.xer_so = ctx->xer.so;
   state.context.vscr_sat = ctx->vscr_sat;
+  state.context.vscr_nj = ctx->vscr_nj;
 }
 
 // Load ThreadSavedState into PPCContext
@@ -1296,6 +1299,7 @@ static void LoadContext(PPCContext* ctx, const ThreadSavedState& state) {
   ctx->xer.ov = state.context.xer_ov;
   ctx->xer.so = state.context.xer_so;
   ctx->vscr_sat = state.context.vscr_sat;
+  ctx->vscr_nj = state.context.vscr_nj;
 }
 
 bool XThread::Save(stream::ByteStream* stream) {

@@ -213,15 +213,30 @@ void BuilderContext::emit_function_call(uint32_t address) {
       // them back afterwards. Only registers already localized here can be live at
       // this point, so that set is the whole live-in the funclet can see.
       if (targetFn->sharesRegisters() && localizeNonVolatiles()) {
+        // f14-f31 et v14-v31 / v64-v127 sont localises de la meme facon que r14-r31
+        // (voir f() et v()) : sans cette copie le funclet lit des zeros.
+        auto vmxShared = [](size_t i) { return i < 32 || i >= 64; };
         for (size_t i = 14; i < 32; ++i) {
           if (locals.r[i])
             println("\tctx.r{} = r{};", i, i);
+          if (locals.f[i])
+            println("\tctx.f{} = f{};", i, i);
+        }
+        for (size_t i = 14; i < 128; ++i) {
+          if (vmxShared(i) && locals.v[i])
+            println("\tctx.v{} = v{};", i, i);
         }
         emitCtx.reference(name);
         println("\t{}(ctx, base);", name);
         for (size_t i = 14; i < 32; ++i) {
           if (locals.r[i])
             println("\tr{} = ctx.r{};", i, i);
+          if (locals.f[i])
+            println("\tf{} = ctx.f{};", i, i);
+        }
+        for (size_t i = 14; i < 128; ++i) {
+          if (vmxShared(i) && locals.v[i])
+            println("\tv{} = ctx.v{};", i, i);
         }
         return;
       }

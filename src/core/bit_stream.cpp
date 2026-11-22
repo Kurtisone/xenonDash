@@ -38,6 +38,9 @@ uint64_t BitStream::Peek(size_t num_bits) {
   // We can't read in 9 bytes (easily), so we limit it.
   assert_false(num_bits > 57);
   assert_false(offset_bits_ + num_bits > size_bits_);
+  if (num_bits == 0) {
+    return 0;
+  }
 
   size_t offset_bytes = offset_bits_ >> 3;
   size_t rel_offset_bits = offset_bits_ - (offset_bytes << 3);

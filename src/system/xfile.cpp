@@ -294,6 +294,17 @@ X_STATUS XFile::SetLength(size_t length) {
   return file_->SetLength(length);
 }
 
+// NT : FileAllocationInformation ne fait jamais grandir le fichier (EOF inchange) ;
+// seul un allocation_size inferieur a la taille courante tronque.
+X_STATUS XFile::SetAllocation(size_t size) {
+  std::lock_guard<std::mutex> lock(file_lock_);
+  entry()->update();
+  if (size >= entry()->size()) {
+    return X_STATUS_SUCCESS;
+  }
+  return file_->SetLength(size);
+}
+
 X_STATUS XFile::Rename(const std::filesystem::path& file_path) {
   std::lock_guard<std::mutex> lock(file_lock_);
   return entry()->Rename(file_path);

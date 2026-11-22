@@ -310,6 +310,7 @@ struct alignas(0x40) PPCContext {
   PPCCRRegister cr7;
   PPCFPSCRRegister fpscr;
   uint8_t vscr_sat = 0;  // VSCR saturation flag (for vector ops)
+  uint8_t vscr_nj = 0;   // VSCR non-Java bit, tel que stocke par mtvscr (occupe du padding)
 
   /**
    * Last indirect call target address. Set by REX_CALL_INDIRECT_FUNC before

@@ -895,6 +895,22 @@ bool build_vcmpgtsw(BuilderContext& ctx) {
 // Vector Conversion
 //=============================================================================
 
+// mtvscr : conserve le bit de saturation (bit 0) et le bit non-Java (bit 16) du mot 3 de vB.
+bool build_mtvscr(BuilderContext& ctx) {
+  ctx.println("\tctx.vscr_sat = {}.u32[0] & 1;", ctx.v(ctx.insn.operands[0]));
+  ctx.println("\tctx.vscr_nj = ({}.u32[0] >> 16) & 1;", ctx.v(ctx.insn.operands[0]));
+  return true;
+}
+
+// mfvscr : lit SAT et NJ dans le mot 3 de vD, les autres mots sont mis a zero.
+bool build_mfvscr(BuilderContext& ctx) {
+  ctx.println("\t{}.u32[0] = uint32_t(ctx.vscr_sat) | (uint32_t(ctx.vscr_nj) << 16);",
+              ctx.v(ctx.insn.operands[0]));
+  ctx.println("\t{}.u32[1] = 0;", ctx.v(ctx.insn.operands[0]));
+  ctx.println("\t{}.u64[1] = 0;", ctx.v(ctx.insn.operands[0]));
+  return true;
+}
+
 bool build_vctsxs(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
   ctx.print("\tsimde_mm_store_si128((simde__m128i*){}.s32, rex::ppc::simde_mm_vctsxs(",

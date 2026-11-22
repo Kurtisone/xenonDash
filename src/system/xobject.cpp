@@ -289,6 +289,11 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
                                       TimeoutTicksToMs(*opt_timeout)))
                                 : std::chrono::milliseconds::max();
 
+  // Rien a attendre : l'attente est satisfaite d'emblee.
+  if (!wait_object->GetWaitHandle()) {
+    return X_STATUS_SUCCESS;
+  }
+
   auto result =
       rex::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
                                  alertable ? true : false, timeout_ms);
@@ -312,10 +317,26 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
 X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_type,
                                uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,
                                uint64_t* opt_timeout) {
-  std::vector<rex::thread::WaitHandle*> wait_handles(count);
-  for (size_t i = 0; i < count; ++i) {
-    wait_handles[i] = objects[i]->GetWaitHandle();
-    assert_not_null(wait_handles[i]);
+  // Un objet sans handle d'attente (rien a attendre) est considere comme signale.
+  // WaitAny : le premier tel objet satisfait l'attente ; WaitAll : il est simplement ignore.
+  std::vector<rex::thread::WaitHandle*> wait_handles;
+  wait_handles.reserve(count);
+  std::vector<uint32_t> wait_indices;
+  wait_indices.reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    auto* handle = objects[i]->GetWaitHandle();
+    if (!handle) {
+      if (wait_type) {
+        objects[i]->WaitCallback();
+        return X_STATUS(i);
+      }
+      continue;
+    }
+    wait_handles.push_back(handle);
+    wait_indices.push_back(i);
+  }
+  if (wait_handles.empty()) {
+    return X_STATUS_SUCCESS;
   }
 
   auto timeout_ms = opt_timeout ? std::chrono::milliseconds(chrono::Clock::ScaleGuestDurationMillis(
@@ -329,9 +350,9 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
     XThread::CheckTitleTermination();
     switch (result.first) {
       case rex::thread::WaitResult::kSuccess:
-        objects[result.second]->WaitCallback();
+        objects[wait_indices[result.second]]->WaitCallback();
 
-        return X_STATUS(result.second);
+        return X_STATUS(wait_indices[result.second]);
       case rex::thread::WaitResult::kUserCallback:
         // Or X_STATUS_ALERTED?
         return X_STATUS_USER_APC;
@@ -340,7 +361,9 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
         return X_STATUS_TIMEOUT;
       default:
       case rex::thread::WaitResult::kAbandoned:
-        return X_STATUS(X_STATUS_ABANDONED_WAIT_0 + result.second);
+        return X_STATUS(X_STATUS_ABANDONED_WAIT_0 +
+                        (result.second < wait_indices.size() ? wait_indices[result.second]
+                                                             : result.second));
       case rex::thread::WaitResult::kFailed:
         return X_STATUS_UNSUCCESSFUL;
     }
@@ -350,7 +373,7 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
     XThread::CheckTitleTermination();
     switch (result) {
       case rex::thread::WaitResult::kSuccess:
-        for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t i : wait_indices) {
           objects[i]->WaitCallback();
         }
 

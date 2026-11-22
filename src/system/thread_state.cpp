@@ -34,6 +34,7 @@ ThreadState::ThreadState(uint32_t thread_id, uint32_t stack_base, uint32_t pcr_a
   // Set initial registers
   context_->r1.u64 = stack_base;    // Stack pointer
   context_->r13.u64 = pcr_address;  // PCR address
+  context_->vscr_nj = 1;            // le materiel demarre chaque thread avec VSCR NJ = 1
 
   // Note(tomc): the rexglue abi passes memory base via 'base' parameter to each function call,
   // so we don't need to store it in the context like JIT did.

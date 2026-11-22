@@ -542,6 +542,8 @@ static const std::unordered_map<int, Builder>& GetDispatchTable() {
       //=====================================================================
       // Vector - Conversion
       //=====================================================================
+      {PPC_INST_MTVSCR, build_mtvscr},
+      {PPC_INST_MFVSCR, build_mfvscr},
       {PPC_INST_VCTSXS, build_vctsxs},
       {PPC_INST_VCFPSXWS128, build_vctsxs},  // Alias
       {PPC_INST_VCTUXS, build_vctuxs},
