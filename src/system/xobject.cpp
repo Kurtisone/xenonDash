@@ -461,15 +461,26 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
     as_type = header->type;
   }
 
+  const uint32_t guest_ptr = kernel_state->memory()->HostToGuestVirtual(native_ptr);
+
   if (header->wait_list_flink == kXObjSignature) {
     // Already initialized.
     // TODO: assert if the type of the object != as_type
     uint32_t handle = header->wait_list_blink;
     auto object = kernel_state->object_table()->LookupObject<XObject>(handle);
 
-    // TODO(benvanik): assert nothing has been changed in the struct.
-    return object;
-  } else {
+    // A stale header (handle since reassigned) may resolve to an unrelated
+    // object: reject it when that object is bound to another guest struct,
+    // and treat the header as a first use (fresh object created below).
+    // Objects stashed without a bound struct (guest_object() == 0, e.g. a
+    // timer attached to its KTIMER by an external KeInitializeTimerEx hook)
+    // cannot be checked and are trusted as before.
+    if (object && (object->guest_object() == guest_ptr || object->guest_object() == 0)) {
+      // TODO(benvanik): assert nothing has been changed in the struct.
+      return object;
+    }
+  }
+  {
     // First use, create new.
     // https://www.nirsoft.net/kernel_struct/vista/KOBJECTS.html
     XObject* object = nullptr;
@@ -513,9 +524,10 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
         return NULL;
     }
 
-    // Stash pointer in struct.
+    // Bind the object to its guest struct (guest address) and stash the
+    // handle in it, so later lookups can validate the header.
     // FIXME: This assumes the object contains a dispatch header (some don't!)
-    StashHandle(header, object->handle());
+    object->SetNativePointer(guest_ptr, true);
 
     return object_ref<XObject>(object);
   }
