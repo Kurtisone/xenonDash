@@ -60,13 +60,11 @@ u32 RtlCompareMemoryUlong_entry(mapped_void source, u32 length, u32 pattern) {
     return 0;
   }
 
+  // Like Windows: count leading BYTES matching the repeated (big-endian) pattern.
+  const uint8_t* p = source;
   uint32_t n = 0;
-  for (uint32_t i = 0; i < (length / 4); i++) {
-    // FIXME: This assumes as_array returns rex::be
-    uint32_t val = source.as_array<uint32_t>()[i];
-    if (val == pattern) {
-      n++;
-    }
+  while (n < length && p[n] == static_cast<uint8_t>(pattern >> (24 - 8 * (n & 3)))) {
+    n++;
   }
 
   return n;
