@@ -640,6 +640,13 @@ bool build_vavguh(BuilderContext& ctx) {
   return true;
 }
 
+bool build_vavguw(BuilderContext& ctx) {
+  // vavguw: vD[i] = (vA[i] + vB[i] + 1) >> 1, sur 33 bits, non signé, mot par mot (chaque mot lu avant d'être écrit).
+  ctx.println("\tfor (int i = 0; i < 4; i++) {}.u32[i] = uint32_t((uint64_t({}.u32[i]) + {}.u32[i] + 1) >> 1);",
+              ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
+  return true;
+}
+
 //=============================================================================
 // Vector Logical
 //=============================================================================

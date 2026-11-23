@@ -111,6 +111,8 @@ static const std::unordered_map<int, Builder>& GetDispatchTable() {
       {PPC_INST_CREQV, build_creqv},
       {PPC_INST_CRNAND, build_crnand},
       {PPC_INST_CRNOR, build_crnor},
+      {PPC_INST_CRNOT, build_crnot},
+      {PPC_INST_CRMOVE, build_crmove},
       {PPC_INST_CROR, build_cror},
       {PPC_INST_CRORC, build_crorc},
       {PPC_INST_CRXOR, build_crxor},
@@ -500,6 +502,7 @@ static const std::unordered_map<int, Builder>& GetDispatchTable() {
       {PPC_INST_VAVGSW, build_vavgsw},
       {PPC_INST_VAVGUB, build_vavgub},
       {PPC_INST_VAVGUH, build_vavguh},
+      {PPC_INST_VAVGUW, build_vavguw},
 
       //=====================================================================
       // Vector - Logical

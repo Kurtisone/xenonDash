@@ -107,6 +107,8 @@ bool build_crandc(BuilderContext& ctx);
 bool build_creqv(BuilderContext& ctx);
 bool build_crnand(BuilderContext& ctx);
 bool build_crnor(BuilderContext& ctx);
+bool build_crnot(BuilderContext& ctx);
+bool build_crmove(BuilderContext& ctx);
 bool build_cror(BuilderContext& ctx);
 bool build_crorc(BuilderContext& ctx);
 bool build_crxor(BuilderContext& ctx);
@@ -504,6 +506,7 @@ bool build_vavgsh(BuilderContext& ctx);
 bool build_vavgsw(BuilderContext& ctx);
 bool build_vavgub(BuilderContext& ctx);
 bool build_vavguh(BuilderContext& ctx);
+bool build_vavguw(BuilderContext& ctx);
 
 // Vector logical
 bool build_vand(BuilderContext& ctx);

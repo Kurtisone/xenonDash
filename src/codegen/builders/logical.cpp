@@ -473,4 +473,24 @@ bool build_crxor(BuilderContext& ctx) {
   return true;
 }
 
+// crmove crD,crA (cror crD,crA,crA) et crnot crD,crA (crnor crD,crA,crA) : formes simplifiées décodées à part par le
+// désassembleur ; seuls les deux premiers opérandes (BT, BA) sont lus, le troisième (BBA) étant une copie de BA.
+static void emitCRBitCopy(BuilderContext& ctx, bool invert) {
+  const uint32_t crD = ctx.insn.operands[0], crA = ctx.insn.operands[1];
+  ctx.println("\t{}.{} = {}{}.{};", ctx.cr(crD / 4), crBitName(crD % 4), invert ? "!" : "", ctx.cr(crA / 4),
+              crBitName(crA % 4));
+}
+
+bool build_crmove(BuilderContext& ctx) {
+  // crmove: CR[crD] = CR[crA]
+  emitCRBitCopy(ctx, false);
+  return true;
+}
+
+bool build_crnot(BuilderContext& ctx) {
+  // crnot: CR[crD] = ~CR[crA]
+  emitCRBitCopy(ctx, true);
+  return true;
+}
+
 }  // namespace rex::codegen
