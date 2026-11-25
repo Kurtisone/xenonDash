@@ -143,15 +143,31 @@ void RtlRaiseException_entry(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
   rex::debug::Break();
 }
 
-void KeBugCheckEx_entry(u32 code, u32 param1, u32 param2, u32 param3, u32 param4) {
-  REXKRNL_DEBUG("*** STOP: 0x{:08X} (0x{:08X}, 0x{:08X}, 0x{:08X}, 0x{:08X})", code, param1, param2,
-                param3, param4);
-  fflush(stdout);
-  rex::debug::Break();
-  assert_always();
+// KeBugCheck / KeBugCheckEx : écran STOP de la console, qui ne revient jamais. Revenir (ancien comportement : journal
+// de niveau debug, Break() sans débogueur, assert_always() vide en Release) laissait le code invité continuer après un
+// état jugé irrécupérable : erreurs secondaires sans lien avec la cause, voire exécution du code placé après l'appel,
+// qui appartient souvent à la fonction suivante. Arrêt déterministe : code, paramètres, appelant invité (lr = adresse
+// de retour de l'appel) et fil au niveau critique, journal vidé, puis abort() (pile hôte dans le débogueur ou le
+// fichier core). Le recompilateur termine aussi le bloc après un bl vers ces imports (FunctionGraph::isNoReturn).
+[[noreturn]] void KeBugCheckEx_entry(u32 code, u32 param1, u32 param2, u32 param3, u32 param4) {
+  uint32_t lr = 0;
+  uint32_t handle = 0;
+  uint32_t thread_id = 0;
+  if (auto* thread = XThread::GetCurrentThread()) {
+    handle = thread->handle();
+    thread_id = thread->thread_id();
+    if (auto* state = thread->thread_state(); state && state->context()) {
+      lr = static_cast<uint32_t>(state->context()->lr);
+    }
+  }
+  REX_FATAL_CAT(::rex::log::krnl(),
+                "*** STOP: 0x{:08X} (0x{:08X}, 0x{:08X}, 0x{:08X}, 0x{:08X}), appelant lr=0x{:08X}, fil {:08X} "
+                "(id {:X})",
+                static_cast<uint32_t>(code), static_cast<uint32_t>(param1), static_cast<uint32_t>(param2),
+                static_cast<uint32_t>(param3), static_cast<uint32_t>(param4), lr, handle, thread_id);
 }
 
-void KeBugCheck_entry(u32 code) {
+[[noreturn]] void KeBugCheck_entry(u32 code) {
   KeBugCheckEx_entry(code, 0, 0, 0, 0);
 }
 

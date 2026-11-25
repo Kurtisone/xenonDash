@@ -799,6 +799,10 @@ FunctionNode* FunctionGraph::addImportFunction(uint32_t address, std::string_vie
   // Add as function with IMPORT authority
   auto* node = addFunction(address, 4, FunctionAuthority::IMPORT, resolvedName, true);
   REXCODEGEN_TRACE("FunctionGraph: added import function 0x{:08X} -> {}", address, resolvedName);
+  // Ne reviennent jamais sur la console (écran STOP) ; le SDK les rend fatales (xboxkrnl_debug.cpp).
+  if (resolvedName == "__imp__KeBugCheck" || resolvedName == "__imp__KeBugCheckEx") {
+    noReturn_.insert(address);
+  }
   return node;
 }
 

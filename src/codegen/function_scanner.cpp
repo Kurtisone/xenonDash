@@ -1819,7 +1819,8 @@ std::optional<JumpTable> detectJumpTable(DecodedBinary& decoded, uint32_t bctrAd
 BlockDiscoveryResult discoverBlocks(
     DecodedBinary& decoded, uint32_t entryPoint, const CodeRegion& containingRegion,
     const std::unordered_set<uint32_t>& knownFunctions, uint32_t pdataSize,
-    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables) {
+    const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables,
+    const std::unordered_set<uint32_t>* noReturnTargets) {
   BlockDiscoveryResult result;
   std::unordered_set<uint32_t> visited;
   std::unordered_set<uint32_t> blockStarts;
@@ -1897,6 +1898,16 @@ BlockDiscoveryResult discoverBlocks(
             // Track as external call for function discovery
             if (!isInternalTarget(*target)) {
               result.externalCalls.push_back(*target);
+            }
+
+            // Appel sans retour (KeBugCheck...) : l'instruction suivante n'est pas atteinte par ce chemin. Sans cet arrêt,
+            // la fonction absorbait le code qui suit, souvent le début de la fonction suivante (XAM 13604 : la fin de
+            // 0x819BF2D0 contenait une copie de 0x819BF2E0). Un appel conditionnel (bcl) garde son chemin de repli.
+            if (noReturnTargets && !isConditional(*insn) && noReturnTargets->contains(*target)) {
+              REXCODEGEN_TRACE("discoverBlocks: 0x{:08X} appel sans retour vers 0x{:08X}, fin de bloc", addr,
+                               *target);
+              block.size = addr - blockStart + 4;
+              break;
             }
           }
           // Calls don't terminate block, fall through

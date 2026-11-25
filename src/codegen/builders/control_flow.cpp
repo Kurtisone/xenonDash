@@ -109,6 +109,10 @@ bool build_bl(BuilderContext& ctx) {
     case TargetKind::Import:
       ctx.emit_function_call(target);
       ctx.csrState = CSRState::Unknown;  // Call could change CSR state
+      // Import sans retour (KeBugCheck...) : la découverte a terminé le bloc ici et le bloc émis ensuite n'est pas
+      // forcément contigu ; sans ce return, le C++ y entrerait si l'appel revenait.
+      if (kind == TargetKind::Import && ctx.graph().isNoReturn(target))
+        ctx.println("\treturn;");
       break;
 
     case TargetKind::Unknown:

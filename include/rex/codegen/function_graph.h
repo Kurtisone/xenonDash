@@ -13,6 +13,8 @@
 
 #include <rex/codegen/function_node.h>
 
+#include <unordered_set>
+
 namespace rex::codegen {
 
 //=============================================================================
@@ -90,6 +92,12 @@ class FunctionGraph {
 
   // Check if address is an import (FunctionNode with IMPORT authority)
   bool isImport(uint32_t addr) const;
+
+  // Imports sans retour (KeBugCheck, KeBugCheckEx : arrêt de la console), repérés par addImportFunction d'après le nom
+  // résolu. Un bl vers l'un d'eux termine le bloc à la découverte (le code qui suit l'appel n'appartient pas à la
+  // fonction ; souvent c'est le début de la suivante) et l'émetteur écrit un return après l'appel.
+  bool isNoReturn(uint32_t addr) const { return noReturn_.contains(addr); }
+  const std::unordered_set<uint32_t>& noReturnTargets() const { return noReturn_; }
 
   // Iterate all functions (includes imports with IMPORT authority)
   const std::unordered_map<uint32_t, std::unique_ptr<FunctionNode>>& functions() const {
@@ -212,6 +220,7 @@ class FunctionGraph {
   std::unordered_map<uint32_t, bool> functionHasXrefs_;  // entry -> hasXrefs
   std::vector<std::pair<uint32_t, uint32_t>> chunks_;    // base, size pairs
   std::unordered_map<uint32_t, uint32_t> chunkParents_;  // chunk base -> parent base
+  std::unordered_set<uint32_t> noReturn_;                // thunks d'imports sans retour
   std::string symbolPrefix_;
   MemoryReader memoryReader_;
 

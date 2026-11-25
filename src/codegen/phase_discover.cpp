@@ -148,7 +148,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
   }
   auto result = discoverBlocks(decoded, funcAddr, *region,
                                effectiveKnownFunctions ? *effectiveKnownFunctions : knownFunctions,
-                               pdataSize, &ctx.Config().switchTables);
+                               pdataSize, &ctx.Config().switchTables, &graph.noReturnTargets());
 
   if (result.blocks.empty()) {
     REXCODEGEN_WARN("Analyze: no blocks found for function 0x{:08X}", funcAddr);
