@@ -534,6 +534,16 @@ class Memory {
   // Frees memory allocated with SystemHeapAlloc.
   void SystemHeapFree(uint32_t address, uint32_t* out_region_size = nullptr);
 
+  // Double mappage (MmDoubleMapMemory) : les pages de [source, source + length) deviennent aussi visibles à
+  // [view, view + length), par une seconde projection des mêmes pages du fichier de la mémoire invitée. Les deux plages
+  // doivent être alignées sur 4 Ko, disjointes et dans les vues virtuelles 0x00000000-0x7EFFFFFF (projetées à
+  // l'identité). Chaque page de la vue prend la protection de la page source correspondante. Faux si refusé.
+  bool MapAlias(uint32_t view, uint32_t source, uint32_t length);
+
+  // Retire un double mappage (MmUnmapMemory) : [view, view + length) retrouve ses propres pages (contenu d'avant le
+  // double mappage) et la protection que lui donne son tas.
+  bool UnmapAlias(uint32_t view, uint32_t length);
+
   // Gets the heap for the address space containing the given address.
   const BaseHeap* LookupHeap(uint32_t address) const;
 

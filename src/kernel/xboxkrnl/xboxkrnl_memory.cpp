@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <atomic>
 #include <cstring>
 
 #include <rex/assert.h>
@@ -421,6 +422,34 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
   heap->Release(base_address);
 }
 
+// MmDoubleMapMemory(vue, source, pages, indicateurs) : seconde projection des pages de la source à l'adresse de la vue
+// (Memory::MapAlias). Seul appelant connu : XamFiber_SwitchTo de XAM (2.0.13604, 0x819BF160), qui projette les pages
+// fournies par l'appelant au sommet de la zone de pile d'une fibre, puis les retire par MmUnmapMemory au changement
+// suivant ou à la suppression de la fibre (XamFiber_Delete). Indicateurs (0 dans XAM) ignorés.
+u32 MmDoubleMapMemory_entry(u32 view, u32 source, u32 page_count, u32 flags) {
+  const uint32_t v = view, s = source, n = page_count;
+  if (!n || n > 0x10000 || !REX_KERNEL_MEMORY()->MapAlias(v, s, n << 12)) {
+    REXKRNL_WARN("MmDoubleMapMemory(vue {:08X}, source {:08X}, {} pages, indicateurs {:#x}) refusé", v, s, n,
+                 uint32_t(flags));
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 4) {
+    REXKRNL_INFO("MmDoubleMapMemory : vue {:08X}-{:08X} = pages de {:08X}", v, v + (n << 12) - 1, s);
+  }
+  return X_STATUS_SUCCESS;
+}
+
+// MmUnmapMemory(vue, pages) : retire un double mappage (Memory::UnmapAlias).
+u32 MmUnmapMemory_entry(u32 view, u32 page_count) {
+  const uint32_t v = view, n = page_count;
+  if (!n || n > 0x10000 || !REX_KERNEL_MEMORY()->UnmapAlias(v, n << 12)) {
+    REXKRNL_WARN("MmUnmapMemory(vue {:08X}, {} pages) refusé", v, n);
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  return X_STATUS_SUCCESS;
+}
+
 u32 MmQueryAddressProtect_entry(u32 base_address) {
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
   uint32_t access;
@@ -750,8 +779,8 @@ REX_EXPORT(__imp__MmDeleteKernelStack, rex::kernel::xboxkrnl::MmDeleteKernelStac
 
 REX_EXPORT(__imp__ExAllocatePoolWithTag, rex::kernel::xboxkrnl::ExAllocatePoolWithTag_entry)
 REX_EXPORT_STUB(__imp__ExQueryPoolBlockSize);
-REX_EXPORT_STUB(__imp__MmDoubleMapMemory);
-REX_EXPORT_STUB(__imp__MmUnmapMemory);
+REX_EXPORT(__imp__MmDoubleMapMemory, rex::kernel::xboxkrnl::MmDoubleMapMemory_entry)
+REX_EXPORT(__imp__MmUnmapMemory, rex::kernel::xboxkrnl::MmUnmapMemory_entry)
 REX_EXPORT(__imp__MmIsAddressValid, rex::kernel::xboxkrnl::MmIsAddressValid_entry)
 REX_EXPORT_STUB(__imp__MmLockAndMapSegmentArray);
 REX_EXPORT_STUB(__imp__MmLockUnlockBufferPages);

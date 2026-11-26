@@ -428,6 +428,61 @@ void Memory::UnmapViews() {
   }
 }
 
+rex::memory::PageAccess ToPageAccess(uint32_t protect);
+
+namespace {
+// Décalage dans le fichier de la mémoire invitée d'une plage entièrement contenue dans une vue virtuelle
+// (0x00000000-0x3FFFFFFF ou 0x40000000-0x7EFFFFFF, projetées à l'identité) ; faux sinon.
+bool VirtualFileOffset(uint32_t address, uint32_t length, uint64_t& offset) {
+  for (size_t n = 0; n < 2; ++n) {
+    if (length && address >= map_info[n].virtual_address_start &&
+        uint64_t(address) + length - 1 <= map_info[n].virtual_address_end) {
+      offset = map_info[n].target_address + (address - map_info[n].virtual_address_start);
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+// Projette les pages du fichier à partir de `file_offset` sur [address, address + length), puis donne à chaque page la
+// protection que le tas attribue à la page `protect_from + i` (pages réservées non engagées : aucun accès).
+static bool ProjectPages(rex::memory::FileMappingHandle mapping, uint8_t* host, uint64_t file_offset, uint32_t length,
+                         BaseHeap* heap, uint32_t protect_from) {
+  if (rex::memory::MapFileView(mapping, host, length, rex::memory::PageAccess::kNoAccess, size_t(file_offset)) != host) {
+    return false;
+  }
+  for (uint32_t off = 0; off < length; off += 0x1000) {
+    uint32_t protect = 0;
+    if (heap) {
+      heap->QueryProtect(protect_from + off, &protect);
+    }
+    const rex::memory::PageAccess access = ToPageAccess(protect);
+    if (access != rex::memory::PageAccess::kNoAccess) {
+      rex::memory::Protect(host + off, 0x1000, access, nullptr);
+    }
+  }
+  return true;
+}
+
+bool Memory::MapAlias(uint32_t view, uint32_t source, uint32_t length) {
+  uint64_t view_offset = 0, source_offset = 0;
+  if (!length || ((view | source | length) & 0xFFF) || !VirtualFileOffset(view, length, view_offset) ||
+      !VirtualFileOffset(source, length, source_offset) ||
+      (uint64_t(view) < uint64_t(source) + length && uint64_t(source) < uint64_t(view) + length)) {
+    return false;
+  }
+  return ProjectPages(mapping_, virtual_membase_ + view, source_offset, length, LookupHeap(source), source);
+}
+
+bool Memory::UnmapAlias(uint32_t view, uint32_t length) {
+  uint64_t view_offset = 0;
+  if (!length || ((view | length) & 0xFFF) || !VirtualFileOffset(view, length, view_offset)) {
+    return false;
+  }
+  return ProjectPages(mapping_, virtual_membase_ + view, view_offset, length, LookupHeap(view), view);
+}
+
 void Memory::Reset() {
   heaps_.v00000000.Reset();
   heaps_.v40000000.Reset();
