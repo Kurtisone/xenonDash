@@ -11,6 +11,24 @@
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
+#include <rex/system/xtypes.h>
+
+namespace rex::kernel::xboxkrnl {
+X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer, uint16_t buffer_size,
+                               uint16_t* required_size);
+}  // namespace rex::kernel::xboxkrnl
+
+namespace rex::kernel::xam {
+// XamIsIptvEnabled() : 0 si le client IPTV (Microsoft Mediaroom) est activé, E_FAIL sinon. Même règle que XAM 13604
+// (export 1301, 0x818B86E0) : bit 0x1000 de XCONFIG_USER_RETAIL_FLAGS (3/0x000C). Le stub générique rendait 0 : le
+// Dashboard affichait alors un emplacement Mediaroom vide dans My Xbox (condition EcoMediaroomEnabled, mesure du 2026-11-26).
+u32 XamIsIptvEnabled_entry() {
+  uint8_t flags[4] = {};
+  if (XFAILED(xboxkrnl::xeExGetXConfigSetting(3, 0x000C, flags, sizeof(flags), nullptr))) return X_E_FAIL;
+  const uint32_t retail_flags = uint32_t(flags[0]) << 24 | uint32_t(flags[1]) << 16 | uint32_t(flags[2]) << 8 | flags[3];
+  return (retail_flags & 0x1000) ? X_E_SUCCESS : X_E_FAIL;
+}
+}  // namespace rex::kernel::xam
 
 // kinda gross but oh well
 REX_EXPORT_STUB(__imp__CancelWaitableTimer);
@@ -508,7 +526,7 @@ REX_EXPORT_STUB(__imp__XamIsCurrentTitleDatacenterDash);
 REX_EXPORT_STUB(__imp__XamIsCurrentTitleIptv);
 REX_EXPORT_STUB(__imp__XamIsDataCenterMode);
 REX_EXPORT_STUB(__imp__XamIsDvrRecording);
-REX_EXPORT_STUB(__imp__XamIsIptvEnabled);
+REX_EXPORT(__imp__XamIsIptvEnabled, rex::kernel::xam::XamIsIptvEnabled_entry);
 REX_EXPORT_STUB(__imp__XamIsNatalPlaybackEnabled);
 REX_EXPORT_STUB(__imp__XamIsNetworkCaptivePortal);
 REX_EXPORT_STUB(__imp__XamIsNuiAutomationEnabled);
