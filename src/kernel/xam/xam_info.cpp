@@ -330,17 +330,16 @@ u32 XamQueryLiveHiveW_entry(mapped_wstring name, mapped_void out_buf, u32 out_si
   return X_STATUS_INVALID_PARAMETER_1;
 }
 
-u32 XamLoaderGetDvdTrayState_entry(mapped_u32 out_state) {
-  // XDVD_TRAY_STATE : 0 = ouvert, 1 = fermé (contenu indéterminé), 2 = fermé SANS disque, 3 = fermé avec disque.
-  // « 1 » était interprété par XAM comme « un disque est présent » : il lisait alors \Device\CdRom0 (vide depuis la
-  // suppression du disque simulé) et affichait une boîte d'erreur au démarrage (« Unrecognized Disc » ou
-  // « Game Error », selon le flux de boot — mesure du 2026-11-21). Le lecteur est vide par défaut
-  // (directive utilisateur : le lecteur CD reste vide) ; l'état 3 pourra être posé par le Dash si un
-  // disque de jeu est un jour réellement simulé.
-  if (out_state)
-    *out_state = 2;
-  return X_STATUS_SUCCESS;
-}
+// XamLoaderGetDvdTrayState() : SANS argument, rend l'état du plateau. Énumération de XAM 2.0.13604 (sub_81884580 convertit
+// la réponse SMC 0x0A : 0x62 fermé, 0x64 fermeture, 0x60 ouvert, 0x63 ouverture) : 0 = fermé (le média se lit ensuite par
+// XamLoaderGetMediaInfo), 1 = fermeture, 2 = ouvert, 3 = ouverture, 4 = fermé, détection du média en cours. Le Dashboard
+// l'utilise ainsi : tuile du plateau (0-1 -> HalOpenCloseODDTray(1), 2-3 -> HalOpenCloseODDTray(0)), disque de jeu
+// cherché seulement à l'état 0. Le lecteur reste vide (directive utilisateur) : plateau fermé, et
+// XamLoaderGetMediaInfo/Ex répondent « aucun média ».
+// Version précédente : un pointeur de sortie en r3, où elle écrivait l'état. r3 contenait ce qu'y avait laissé l'appelant :
+// dans le Dashboard 13604, `this` du gestionnaire de l'« Async Loader » (sub_922A47D8), dont la vtable devenait 2, d'où un
+// appel indirect nul à sa destruction au retour de la Game Library (mesure du 2026-11-26).
+u32 XamLoaderGetDvdTrayState_entry() { return 0; }
 
 u32 XamSwapDisc_entry(u32 disc_number) {
   // Stub for multi-disc games. Single-disc games (like Blue Dragon's reblue test)
