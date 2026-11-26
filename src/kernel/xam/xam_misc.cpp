@@ -20,8 +20,9 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
 
 namespace rex::kernel::xam {
 // XamIsIptvEnabled() : 0 si le client IPTV (Microsoft Mediaroom) est activé, E_FAIL sinon. Même règle que XAM 13604
-// (export 1301, 0x818B86E0) : bit 0x1000 de XCONFIG_USER_RETAIL_FLAGS (3/0x000C). Le stub générique rendait 0 : le
-// Dashboard affichait alors un emplacement Mediaroom vide dans My Xbox (condition EcoMediaroomEnabled, mesure du 2026-11-26).
+// (export 1301, 0x818B86E0) : bit 0x1000 de XCONFIG_USER_RETAIL_FLAGS (3/0x000C). Le stub générique n'écrivait pas r3 : le
+// Dashboard relisait son propre r3 (adresse de l'objet condition, < 0x80000000), soit un succès, et affichait un emplacement
+// Mediaroom vide dans My Xbox (condition EcoMediaroomEnabled, sub_922FA490 cas 7, mesure du 2026-11-26).
 u32 XamIsIptvEnabled_entry() {
   uint8_t flags[4] = {};
   if (XFAILED(xboxkrnl::xeExGetXConfigSetting(3, 0x000C, flags, sizeof(flags), nullptr))) return X_E_FAIL;
