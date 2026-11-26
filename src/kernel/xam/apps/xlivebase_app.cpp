@@ -10,6 +10,11 @@
  */
 
 #include <rex/kernel/xam/apps/xlivebase_app.h>
+
+#include <algorithm>
+#include <mutex>
+#include <vector>
+
 #include <rex/logging.h>
 #include <rex/thread.h>
 
@@ -78,10 +83,18 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       return X_E_SUCCESS;
     }
   }
-  REXKRNL_ERROR(
-      "Unimplemented XLIVEBASE message app={:08X}, msg={:08X}, arg1={:08X}, "
-      "arg2={:08X}",
-      app_id(), message, buffer_ptr, buffer_length);
+  // Service Xbox Live absent (hors ligne) : X_E_FAIL, que l'appelant gère (Dashboard 13604 : 0x00058003 au démarrage et
+  // après un changement de fuseau, sub_92260938). Un avertissement par message.
+  static std::mutex warned_mutex;
+  static std::vector<uint32_t> warned;
+  {
+    std::lock_guard lock(warned_mutex);
+    if (std::find(warned.begin(), warned.end(), message) == warned.end()) {
+      warned.push_back(message);
+      REXKRNL_WARN("Unimplemented XLIVEBASE message app={:08X}, msg={:08X}, arg1={:08X}, arg2={:08X} (X_E_FAIL)",
+                   app_id(), message, buffer_ptr, buffer_length);
+    }
+  }
   return X_E_FAIL;
 }
 

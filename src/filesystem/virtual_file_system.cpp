@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <rex/filesystem/vfs.h>
 #include <rex/logging.h>
@@ -214,11 +215,34 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
     });
   }
   if (it == devices_.cend()) {
-    REXFS_WARN("VFS: '{}' -> [no device]", path);
-    // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
-    // not an actual problem nor something we care about.
-    if (path != "ShaderDumpxe:\\CompareBackEnds") {
-      REXFS_ERROR("ResolvePath({}) failed - device not found", path);
+    // Périphérique absent : résultat normal pour l'invité (l'appelant reçoit « chemin introuvable »), que XAM et le
+    // Dashboard provoquent par conception : sondage de \Device\UpdateStorage0..15 et de \Device\Mass0 à la recherche de
+    // mises à jour, DASHUSER: (profil monté par XamProfileOpen) tant qu'aucun profil n'est connecté, modules optionnels...
+    // Un avertissement par famille de périphériques (nom sans ses chiffres finaux), les accès suivants en debug.
+    std::string family = normalized_path;
+    if (rex::string::utf8_starts_with_case(family, "\\Device\\")) {
+      const size_t end = family.find('\\', 8);
+      family = family.substr(0, end);
+    } else if (const size_t colon = family.find(':'); colon != std::string::npos) {
+      family = family.substr(0, colon + 1);
+    } else {
+      family = "(chemin relatif)";
+    }
+    while (!family.empty() && family.back() >= '0' && family.back() <= '9') family.pop_back();
+    static std::mutex missing_mutex;
+    static std::vector<std::string> missing_families;
+    bool first = false;
+    {
+      std::lock_guard lock(missing_mutex);
+      if (std::find(missing_families.begin(), missing_families.end(), family) == missing_families.end()) {
+        missing_families.push_back(family);
+        first = true;
+      }
+    }
+    if (first) {
+      REXFS_WARN("VFS: '{}' -> aucun périphérique (famille « {} » ; accès suivants en debug)", path, family);
+    } else {
+      REXFS_DEBUG("VFS: '{}' -> aucun périphérique", path);
     }
     return nullptr;
   }

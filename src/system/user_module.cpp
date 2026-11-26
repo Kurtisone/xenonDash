@@ -55,7 +55,9 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
   // TODO(benvanik): make this code shared?
   auto fs_entry = kernel_state_->file_system()->ResolvePath(path);
   if (!fs_entry) {
-    REXSYS_ERROR("File not found: {}", path);
+    // Module absent : résultat normal pour un module optionnel (XAM 13604 : secexp.xex, cert.xex, xstudio.xex) ; un échec
+    // de l'image principale est signalé en erreur par Runtime::LoadXexImage.
+    REXSYS_WARN("Module introuvable : {} (X_STATUS_NO_SUCH_FILE)", path);
     return X_STATUS_NO_SUCH_FILE;
   }
 

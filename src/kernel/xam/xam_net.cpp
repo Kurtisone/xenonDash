@@ -12,7 +12,10 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 #if REX_PLATFORM_MAC
 #include <sys/select.h>
@@ -225,9 +228,18 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, mapped_void buffer_ptr,
       }
       std::memcpy(buffer_ptr, &xnet_startup_params, sizeof(XNetStartupParams));
       return 0;
-    default:
-      REXKRNL_ERROR("NetDll_XNetGetOpt: option {} unimplemented", option_id);
+    default: {
+      // Option non implémentée : WSAEINVAL, que l'appelant gère (Dashboard 13604 : option 11004 au démarrage). Un
+      // avertissement par option.
+      static std::mutex warned_mutex;
+      static std::vector<uint32_t> warned;
+      std::lock_guard lock(warned_mutex);
+      if (std::find(warned.begin(), warned.end(), uint32_t(option_id)) == warned.end()) {
+        warned.push_back(option_id);
+        REXKRNL_WARN("NetDll_XNetGetOpt: option {} non implémentée (WSAEINVAL)", uint32_t(option_id));
+      }
       return 0x2726;  // WSAEINVAL
+    }
   }
 }
 
