@@ -46,7 +46,6 @@ std::atomic<long> g_xexstart_calls{0};
 std::atomic<long> g_powerup_calls{0};
 std::atomic<long> g_vdswap_calls{0};
 std::atomic<long> g_textinput_calls{0};
-std::atomic<long> g_natal_calls{0};
 std::atomic<long> g_hive_calls{0};
 std::atomic<long> g_devstats_calls{0};
 std::atomic<long> g_etxlogs_calls{0};
@@ -349,15 +348,7 @@ REX_HOOK_RAW(__imp__XInputdGetLastTextInputTime) {
   ctx.r3.u64 = 1167;
 }
 
-// UsbdGetNatalHardwareVersion() : version du materiel Kinect (1 ou 2 = present). Appelants :
-// xam/dash_recomp.9.cpp:4954, 20.cpp:16413, 46.cpp:17083, 51.cpp:16903 ; toute valeur autre que 1/2
-// prend le chemin « pas de Kinect » (erreur 0x8007048F pour le premier). On renvoie 0 : aucun Kinect.
-REX_HOOK_RAW(__imp__UsbdGetNatalHardwareVersion) {
-  (void)base;
-  if (++g_natal_calls == 1)
-    REXLOG_INFO("[usbd] UsbdGetNatalHardwareVersion : 0 (pas de Kinect)");
-  ctx.r3.u64 = 0;
-}
+// UsbdGetNatalHardwareVersion : kernel_kinect.cpp (1 avec un Kinect 1414 branché, 0 sinon).
 
 // XamGetLiveHiveValueW(nom, tampon, taille, -1, 0) : valeur de la « ruche » Xbox LIVE. Appelants :
 // dash/dash_recomp.88.cpp:7543 (r3 < 0 = ignore le tampon, renvoie l'erreur) et dash_recomp.108.cpp:5739
