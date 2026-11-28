@@ -152,6 +152,11 @@ class Renderer {
 
   // Reads back a resolved texture (RGBA8, or R16G16 as 4 bytes per texel) by
   // its guest address.
+  // Like ReadResolved, but in the middle of a frame: the commands recorded so far are submitted and waited for (synchronous readback,
+  // for guest code that reads a Resolve's result on the CPU, as the Kinect runtime does); recording then goes on in the same frame.
+  // `scale_x`/`scale_y` are the host texture's scale over the guest one (1 unless the render scale is raised).
+  bool ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
+                       uint32_t& bytes_per_pixel, float& scale_x, float& scale_y);
   bool ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32_t& width,
                     uint32_t& height);
 

@@ -1869,6 +1869,54 @@ bool Renderer::ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32
   return ReadHostTexture(it->second, rgba, width, height);
 }
 
+bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
+                               uint32_t& bytes_per_pixel, float& scale_x, float& scale_y) {
+  auto it = resolved_.find(address & 0xFFFFF000);
+  if (it == resolved_.end() || !it->second.texture) return false;
+  Texture& texture = it->second;
+  width = texture.width;
+  height = texture.height;
+  format = texture.format;
+  scale_x = texture.scale_x;
+  scale_y = texture.scale;
+  uint32_t bpp = 0;
+  switch (format) {
+    case RenderFormat::R8_UNORM: bpp = 1; break;
+    case RenderFormat::R16_FLOAT: case RenderFormat::R16_UNORM: case RenderFormat::R8G8_UNORM: bpp = 2; break;
+    case RenderFormat::R8G8B8A8_UNORM: case RenderFormat::B8G8R8A8_UNORM: case RenderFormat::R16G16_UNORM: case RenderFormat::R16G16_FLOAT:
+    case RenderFormat::R32_FLOAT: case RenderFormat::R32_UINT: bpp = 4; break;
+    case RenderFormat::R16G16B16A16_FLOAT: case RenderFormat::R16G16B16A16_UNORM: case RenderFormat::R32G32_FLOAT: bpp = 8; break;
+    case RenderFormat::R32G32B32A32_FLOAT: bpp = 16; break;
+    default: return false;
+  }
+  bytes_per_pixel = bpp;
+  auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(width) * height * bpp));
+  Frame& frame = frames_[frame_];
+  Transition(texture.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  VkBufferImageCopy region{};
+  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  region.imageSubresource.layerCount = 1;
+  region.imageExtent = {width, height, 1};
+  vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(texture.texture.get())->vk,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(readback.get())->vk, 1, &region);
+  Transition(texture.texture.get(), RenderTextureLayout::SHADER_READ);
+  commands_->end();
+  const RenderCommandList* lists[] = {commands_};
+  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, frame.fence.get());
+  queue_->waitForCommandFence(frame.fence.get());
+  const uint8_t* mapped = static_cast<const uint8_t*>(readback->map());
+  data.assign(mapped, mapped + size_t(width) * height * bpp);
+  readback->unmap();
+  // The frame goes on in the same command list: what a render pass had bound has to be bound again.
+  commands_->begin();
+  current_targets_ = {};
+  main_layout_bound_ = false;
+  bound_pipeline_ = nullptr;
+  has_bound_viewport_ = has_bound_bias_ = false;
+  ++stats_["resolve readbacks"];
+  return true;
+}
+
 bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
   if (!crop_source_ || crop_source_->format != RenderFormat::R8G8B8A8_UNORM) return false;
   return ReadHostTexture(*crop_source_, rgba, width, height);

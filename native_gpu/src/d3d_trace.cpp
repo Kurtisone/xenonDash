@@ -146,6 +146,14 @@ void TraceFrame(uint32_t a) {
 }
 }  // namespace ngpu
 
+#define NGPU_HEX_I(a) 0x##a
+#define NGPU_HEX(a) NGPU_HEX_I(a)
+#ifdef NGP_Resolve
+constexpr uint32_t kOracleResolve = NGPU_HEX(NGP_Resolve);
+#else
+constexpr uint32_t kOracleResolve = 0;
+#endif
+extern "C" __attribute__((weak)) void ngpu_oracle_resolve_after(uint32_t, uint32_t, uint32_t, uint32_t, uint8_t*);
 #define X(A)                                                                          \
   extern "C" void __imp__sub_##A(PPCContext& __restrict, uint8_t*);                   \
   extern "C" __attribute__((weak)) bool ngpu_hook_##A(PPCContext&, uint8_t*);         \
@@ -157,6 +165,12 @@ void TraceFrame(uint32_t a) {
       try { if (ngpu_hook_##A(ctx, base)) return; }                                   \
       catch (const std::exception& e) { std::fprintf(stderr, "[ngpu] EXCEPTION dans le crochet %08X : %s\n", 0x##A, e.what()); }   \
     }                            \
+    if (0x##A == kOracleResolve && !ngpu::Enabled() && ngpu_oracle_resolve_after) {   \
+      const uint32_t o3 = ctx.r3.u32, o4 = ctx.r4.u32, o8 = ctx.r8.u32, olr = (uint32_t)ctx.lr; \
+      __imp__sub_##A(ctx, base);                                                      \
+      ngpu_oracle_resolve_after(o3, o4, o8, olr, base);                               \
+      return;                                                                         \
+    }                                                                                 \
     __imp__sub_##A(ctx, base);                                                        \
   }
 #include NGPU_ENTRIES_FILE
