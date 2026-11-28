@@ -81,7 +81,11 @@ for l in $LIBS; do cp "$R/sdk/lib/$l" "$A/usr/bin/$l"; done
 for m in "$BDIR/$BUILD"/libdash_*.so; do
   [ -f "$m" ] && cp "$m" "$A/usr/bin/" && echo "module recompilé embarqué : $(basename "$m")"
 done
-if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
+# Capteur Kinect (common/src/kinect) : libusb-1.0 (LGPL) embarquée, dash y est lié et une distribution peut ne pas l'avoir.
+# L'accès au capteur sans root demande la règle udev tools/kinect/60-xenondash-kinect.rules (README).
+USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
+[ -n "$USB" ] && cp -L "$USB" "$A/usr/bin/" && echo "libusb embarquée : $(basename "$USB")"
+if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
 # Dépendances dynamiques non système : SDL3, spdlog, ffmpeg... sont liés statiquement. Reste : libc/libstdc++/X11/
 # wayland/xcb/Vulkan (loader et pilote) du système, volontairement non embarqués.
 echo "dépendances système restantes :"

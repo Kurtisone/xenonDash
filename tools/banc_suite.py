@@ -245,6 +245,8 @@ def cmd_run(a):
     os.makedirs(banc.DEFAULT_RUNS, exist_ok=True)
     shutil.copytree(snap, data, symlinks=True)
     env = list(a.env)
+    if not any(e.startswith("DASH_KINECT=") for e in env):
+        env.append("DASH_KINECT=0")  # références figées sans capteur : le vrai Kinect branché changerait les écrans
     if os.path.isdir(os.path.join(rd, "jeux")):
         env.insert(0, f"XENONDASH_GAMES_DIR={os.path.join(rd, 'jeux')}")
     lib = os.path.join(rd, "bibliotheque")

@@ -1,0 +1,843 @@
+// kinect - pilote hôte Linux du capteur Kinect Xbox 360 (modèle 1414), via libusb.
+//
+// Protocole (connaissance publique du PrimeSense PS1080, tel que documenté par OpenKinect) :
+//
+// Commandes caméra, par transferts de contrôle sur le périphérique (sans interface réclamée) :
+//   envoi    0x40, bRequest 0, wValue 0, wIndex 0, données = en-tête 8 octets + charge utile
+//   réponse  0xC0, bRequest 0, lecture répétée (512 octets) jusqu'à ce que la longueur soit > 0
+//   en-tête  uint16 magie ('G','M' à l'envoi, 'R','B' en réponse), uint16 longueur de la
+//            charge utile en mots de 16 bits, uint16 opcode, uint16 numéro de séquence (« tag »)
+//   opcodes  0x02 lecture de registre {reg}, 0x03 écriture {reg, valeur},
+//            0x40 informations de registration, 0x04 plan zéro (« zero plane »)
+//
+// Flux : interface 0 (réglage unique, observé sur la 1414), points d'accès isochrones 0x81 (vidéo) et 0x82
+// (profondeur). Chaque paquet isochrone porte un en-tête de 12 octets :
+//   'R','B', pad, drapeau, inconnu, séquence (8 bits), longueur utile (uint16), horodatage (uint32)
+//   drapeau : 0x7n profondeur, 0x8n vidéo ; n = 1 début, 2 milieu, 5 fin d'image.
+//
+// Moteur (045e:02b0), transferts de contrôle :
+//   0x40/0x31 inclinaison (wValue = demi-degrés signés), 0x40/0x06 LED (wValue = mode),
+//   0xC0/0x32 état (10 octets : 2 d'en-tête, ax ay az en int16 gros-boutiste, angle int8 en
+//   demi-degrés, statut).
+
+#include "kinect_host.h"
+
+#include <libusb.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <thread>
+
+namespace dash::kinect {
+
+namespace {
+
+constexpr uint16_t kVid = 0x045e;
+constexpr uint16_t kPidCamera = 0x02ae;
+constexpr uint16_t kPidMotor = 0x02b0;
+constexpr uint16_t kPidAudio = 0x02ad;
+
+constexpr uint8_t kEpVideo = 0x81;
+constexpr uint8_t kEpDepth = 0x82;
+
+// Registres du PS1080 (valeurs publiques d'OpenKinect ; non toutes vérifiées sur ce matériel).
+constexpr uint16_t kRegVideoStart = 0x05;   // 1 démarre, 0 arrête
+constexpr uint16_t kRegDepthStart = 0x06;   // 2 démarre, 0 arrête
+constexpr uint16_t kRegVideoFormat = 0x0c;  // 0 = Bayer ; kVideoFormatIr = infrarouge
+constexpr uint16_t kRegVideoRes = 0x0d;     // 1 = VGA
+constexpr uint16_t kRegVideoFps = 0x0e;
+constexpr uint16_t kRegDepthFormat = 0x12;  // 3 = 11 bits
+constexpr uint16_t kRegDepthRes = 0x13;     // 1 = VGA ; 0 = QVGA (non garanti)
+constexpr uint16_t kRegDepthFps = 0x14;
+constexpr uint16_t kRegDepthMirror = 0x17;  // 0 = pas de miroir
+constexpr uint16_t kRegProjectorCycle = 0x105;
+constexpr uint16_t kVideoFormatIr = 0x05;   // à confirmer sur matériel
+
+constexpr size_t kHdrLen = 12;
+
+std::string UsbErr(int r) { return libusb_strerror(static_cast<libusb_error>(r)); }
+
+std::string OpenHint(int r) {
+  std::string s = UsbErr(r);
+  if (r == LIBUSB_ERROR_ACCESS) {
+    s += " : installer la règle udev tools/kinect/60-xenondash-kinect.rules "
+         "(puis udevadm control --reload && udevadm trigger, ou rebrancher le capteur)";
+  }
+  return s;
+}
+
+uint16_t Le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t Le32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+void PutLe16(uint8_t* p, uint16_t v) {
+  p[0] = static_cast<uint8_t>(v);
+  p[1] = static_cast<uint8_t>(v >> 8);
+}
+
+}  // namespace
+
+void UnpackDepth11(const uint8_t* packed, size_t packed_len, uint16_t* out, size_t pixels) {
+  auto byte = [&](size_t i) -> uint32_t { return i < packed_len ? packed[i] : 0; };
+  for (size_t i = 0; i < pixels; ++i) {
+    size_t bit = i * 11;
+    size_t b = bit >> 3;
+    unsigned shift = static_cast<unsigned>(bit & 7);
+    uint32_t v = (byte(b) << 16) | (byte(b + 1) << 8) | byte(b + 2);
+    out[i] = static_cast<uint16_t>((v >> (24 - 11 - shift)) & 0x7ff);
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+
+struct Host::Impl {
+  struct Slot {
+    libusb_device_handle* h = nullptr;
+    DeviceInfo info;
+  };
+
+  struct Stream {
+    Impl* owner = nullptr;
+    StreamKind kind = StreamKind::Depth;
+    uint8_t ep = 0;
+    uint8_t flag_type = 0;  // 7 profondeur, 8 vidéo
+    std::vector<size_t> sizes;  // tailles d'image acceptées
+    uint32_t width = 0, height = 0;
+    bool running = false;
+    std::atomic<bool> stopping{false};
+    std::atomic<int> active{0};
+    std::vector<libusb_transfer*> xfers;
+    std::vector<std::vector<uint8_t>> bufs;
+    // réassemblage (touché seulement par le fil d'événements)
+    std::vector<uint8_t> acc;
+    bool in_frame = false, bad = false;
+    uint8_t last_seq = 0;
+    uint32_t ts = 0;
+    uint32_t lost = 0;
+    std::atomic<uint32_t> n_pkts{0}, n_err{0}, n_magic{0};
+    std::atomic<int> err_status{0};
+    uint8_t last_hdr[12] = {};
+    // résultats (sous mu)
+    FramePtr last;
+    StreamStats stats;
+    FrameCallback cb;
+  };
+
+  libusb_context* ctx = nullptr;
+  libusb_hotplug_callback_handle hp_handle = 0;
+  bool hotplug = false;
+  std::atomic<bool> run{false};
+  std::atomic<bool> rescan_req{false};
+  std::thread ev;
+  std::thread::id ev_id;
+
+  mutable std::mutex mu;       // état, images, callbacks
+  std::condition_variable cv;
+  std::mutex rescan_mu;
+  std::mutex cmd_mu;           // sérialise les commandes PS1080
+  uint16_t seq = 0;
+  std::mutex stream_mu;        // démarrage/arrêt des flux
+  bool iface_claimed = false;
+
+  Slot cam, motor, audio;
+  HotplugCallback hp_cb;
+  std::string last_error;
+  Stream depth, video;
+
+  Slot& SlotOf(Device d) { return d == Device::Camera ? cam : (d == Device::Motor ? motor : audio); }
+  const Slot& SlotOf(Device d) const {
+    return d == Device::Camera ? cam : (d == Device::Motor ? motor : audio);
+  }
+
+  void SetError(const std::string& s) {
+    std::lock_guard<std::mutex> l(mu);
+    last_error = s;
+  }
+
+  // ---- énumération ----
+  void DoRescan();
+  void CloseSlot(Device d);
+  void Loop();
+
+  // ---- commandes ----
+  libusb_device_handle* Handle(Device d) {
+    std::lock_guard<std::mutex> l(mu);
+    return SlotOf(d).h;
+  }
+  bool Cmd(uint16_t op, const void* in, size_t in_len, void* out, size_t* out_len);
+  bool WriteReg(uint16_t r, uint16_t v) {
+    uint8_t p[4];
+    PutLe16(p, r);
+    PutLe16(p + 2, v);
+    uint8_t rep[16];
+    size_t n = sizeof(rep);
+    return Cmd(0x03, p, 4, rep, &n);
+  }
+  bool Fetch(uint16_t op, std::vector<uint8_t>* out);
+
+  // ---- flux ----
+  bool StartStream(Stream& s, int which_mode);
+  void StopStream(Stream& s);
+  void StopStreamLocked(Stream& s);
+  void WaitStopped(Stream& s);
+  void ProcessPacket(Stream& s, const uint8_t* d, size_t n);
+  void FinishFrame(Stream& s);
+  static void LIBUSB_CALL IsoCb(libusb_transfer* t);
+  static int LIBUSB_CALL HotplugCb(libusb_context*, libusb_device*, libusb_hotplug_event, void* ud);
+  void ReleaseInterfaceIfIdle();
+
+  bool MotorCtrl(uint8_t type, uint8_t req, uint16_t val, uint8_t* data, uint16_t len);
+};
+
+// ---- énumération / hotplug -----------------------------------------------------------
+
+int LIBUSB_CALL Host::Impl::HotplugCb(libusb_context*, libusb_device*, libusb_hotplug_event,
+                                      void* ud) {
+  static_cast<Impl*>(ud)->rescan_req = true;  // le travail se fait dans le fil d'événements
+  return 0;
+}
+
+void Host::Impl::CloseSlot(Device d) {
+  if (d == Device::Camera) {
+    StopStream(depth);
+    StopStream(video);
+  }
+  std::lock_guard<std::mutex> cl(cmd_mu);
+  libusb_device_handle* h;
+  {
+    std::lock_guard<std::mutex> l(mu);
+    h = SlotOf(d).h;
+    SlotOf(d).h = nullptr;
+    SlotOf(d).info.open = false;
+  }
+  if (h) libusb_close(h);
+}
+
+void Host::Impl::DoRescan() {
+  std::lock_guard<std::mutex> rl(rescan_mu);
+  libusb_device** list = nullptr;
+  ssize_t n = libusb_get_device_list(ctx, &list);
+  if (n < 0) {
+    SetError("libusb_get_device_list : " + UsbErr(static_cast<int>(n)));
+    return;
+  }
+  struct Seen {
+    bool found = false;
+    libusb_device* dev = nullptr;
+    int bus = 0, addr = 0;
+    uint16_t bcd = 0;
+    uint8_t iserial = 0, iproduct = 0;
+  } seen[3];
+  for (ssize_t i = 0; i < n; ++i) {
+    libusb_device_descriptor dd;
+    if (libusb_get_device_descriptor(list[i], &dd) != 0 || dd.idVendor != kVid) continue;
+    int idx = dd.idProduct == kPidCamera ? 0 : dd.idProduct == kPidMotor ? 1
+              : dd.idProduct == kPidAudio ? 2 : -1;
+    if (idx < 0 || seen[idx].found) continue;
+    seen[idx] = {true, list[i], libusb_get_bus_number(list[i]), libusb_get_device_address(list[i]),
+                 dd.bcdDevice, dd.iSerialNumber, dd.iProduct};
+  }
+  struct Notice {
+    Device d;
+    bool present;
+  };
+  std::vector<Notice> notices;
+  const Device devs[3] = {Device::Camera, Device::Motor, Device::Audio};
+  for (int i = 0; i < 3; ++i) {
+    Device d = devs[i];
+    bool was_present, same;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      Slot& sl = SlotOf(d);
+      was_present = sl.info.present;
+      same = seen[i].found && sl.info.bus == seen[i].bus && sl.info.address == seen[i].addr;
+    }
+    if (was_present && !same) {  // retrait (ou ré-énumération sous une autre adresse)
+      CloseSlot(d);
+      {
+        std::lock_guard<std::mutex> l(mu);
+        SlotOf(d).info = DeviceInfo{};
+      }
+      notices.push_back({d, false});
+      was_present = false;
+    }
+    if (!seen[i].found) continue;
+    bool need_open;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      Slot& sl = SlotOf(d);
+      if (!was_present) {
+        sl.info = DeviceInfo{};
+        sl.info.present = true;
+        sl.info.bus = seen[i].bus;
+        sl.info.address = seen[i].addr;
+        sl.info.bcd_device = seen[i].bcd;
+        notices.push_back({d, true});
+      }
+      need_open = sl.h == nullptr;
+    }
+    if (!need_open) continue;
+    libusb_device_handle* h = nullptr;
+    int r = libusb_open(seen[i].dev, &h);
+    if (r != 0) {
+      std::lock_guard<std::mutex> l(mu);
+      SlotOf(d).info.error = OpenHint(r);
+      continue;
+    }
+    if (d == Device::Camera) libusb_set_auto_detach_kernel_driver(h, 1);
+    char buf[128] = {};
+    std::string serial, product;
+    if (seen[i].iserial &&
+        libusb_get_string_descriptor_ascii(h, seen[i].iserial, reinterpret_cast<unsigned char*>(buf),
+                                           sizeof(buf)) > 0)
+      serial = buf;
+    std::memset(buf, 0, sizeof(buf));
+    if (seen[i].iproduct &&
+        libusb_get_string_descriptor_ascii(h, seen[i].iproduct, reinterpret_cast<unsigned char*>(buf),
+                                           sizeof(buf)) > 0)
+      product = buf;
+    std::lock_guard<std::mutex> l(mu);
+    Slot& sl = SlotOf(d);
+    sl.h = h;
+    sl.info.open = true;
+    sl.info.serial = serial;
+    sl.info.product = product;
+    sl.info.error.clear();
+  }
+  libusb_free_device_list(list, 1);
+  HotplugCallback cb;
+  {
+    std::lock_guard<std::mutex> l(mu);
+    cb = hp_cb;
+  }
+  if (cb)
+    for (auto& nt : notices) cb(nt.d, nt.present);
+}
+
+void Host::Impl::Loop() {
+  ev_id = std::this_thread::get_id();
+  auto last_scan = std::chrono::steady_clock::now();
+  while (run) {
+    timeval tv{0, 100000};
+    libusb_handle_events_timeout_completed(ctx, &tv, nullptr);
+    auto now = std::chrono::steady_clock::now();
+    bool pending_open;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      pending_open = (cam.info.present && !cam.h) || (motor.info.present && !motor.h) ||
+                     (audio.info.present && !audio.h);
+    }
+    // sondage de secours sans hotplug, ou nouvelle tentative d'ouverture (droits udev tardifs)
+    auto period = std::chrono::seconds(hotplug ? 2 : 1);
+    bool due = (!hotplug || pending_open) && now - last_scan >= period;
+    if (rescan_req.exchange(false) || due) {
+      last_scan = now;
+      DoRescan();
+    }
+  }
+}
+
+// ---- commandes PS1080 ----------------------------------------------------------------------
+
+bool Host::Impl::Cmd(uint16_t op, const void* in, size_t in_len, void* out, size_t* out_len) {
+  std::lock_guard<std::mutex> cl(cmd_mu);
+  libusb_device_handle* h = Handle(Device::Camera);
+  if (!h) {
+    SetError("caméra non ouverte");
+    return false;
+  }
+  if (in_len & 1) {
+    SetError("charge utile de commande de longueur impaire");
+    return false;
+  }
+  std::vector<uint8_t> msg(8 + in_len);
+  msg[0] = 'G';
+  msg[1] = 'M';
+  PutLe16(&msg[2], static_cast<uint16_t>(in_len / 2));
+  PutLe16(&msg[4], op);
+  uint16_t tag = ++seq;
+  PutLe16(&msg[6], tag);
+  if (in_len) std::memcpy(&msg[8], in, in_len);
+  int r = libusb_control_transfer(h, 0x40, 0, 0, 0, msg.data(), static_cast<uint16_t>(msg.size()),
+                                  1000);
+  if (r != static_cast<int>(msg.size())) {
+    SetError("envoi de commande 0x" + std::to_string(op) + " : " + (r < 0 ? UsbErr(r) : "court"));
+    return false;
+  }
+  uint8_t rep[512];
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+  for (;;) {
+    r = libusb_control_transfer(h, 0xC0, 0, 0, 0, rep, sizeof(rep), 1000);
+    if (r > 0) break;
+    if (r < 0 && r != LIBUSB_ERROR_TIMEOUT) {
+      SetError("lecture de réponse : " + UsbErr(r));
+      return false;
+    }
+    if (std::chrono::steady_clock::now() > deadline) {
+      SetError("pas de réponse à la commande (délai)");
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  if (r < 8 || rep[0] != 'R' || rep[1] != 'B') {
+    SetError("réponse sans en-tête RB");
+    return false;
+  }
+  if (Le16(rep + 4) != op || Le16(rep + 6) != tag) {
+    SetError("réponse décalée (opcode ou séquence différents)");
+    return false;
+  }
+  size_t plen = std::min<size_t>(static_cast<size_t>(Le16(rep + 2)) * 2, static_cast<size_t>(r - 8));
+  if (out && out_len) {
+    size_t n = std::min(plen, *out_len);
+    std::memcpy(out, rep + 8, n);
+    *out_len = n;
+  } else if (out_len) {
+    *out_len = plen;
+  }
+  return true;
+}
+
+bool Host::Impl::Fetch(uint16_t op, std::vector<uint8_t>* out) {
+  // Les paramètres exacts de ces commandes ne sont pas garantis : on essaie sans charge utile,
+  // puis avec deux mots nuls.
+  uint8_t zero[4] = {};
+  std::vector<uint8_t> buf(512);
+  for (size_t in_len : {size_t{0}, size_t{4}}) {
+    size_t n = buf.size();
+    if (Cmd(op, zero, in_len, buf.data(), &n)) {
+      buf.resize(n);
+      *out = std::move(buf);
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---- flux isochrones -----------------------------------------------------------------------
+
+void Host::Impl::ProcessPacket(Stream& s, const uint8_t* d, size_t n) {
+  s.n_pkts++;
+  std::memcpy(s.last_hdr, d, std::min<size_t>(n, 12));
+  if (n < kHdrLen || d[0] != 'R' || d[1] != 'B') {
+    s.n_magic++;
+    return;
+  }
+  uint8_t flag = d[3], seqn = d[5];
+  if ((flag >> 4) != s.flag_type) return;
+  uint8_t phase = flag & 0x0f;
+  size_t len = std::min<size_t>(Le16(d + 6), n - kHdrLen);
+  if (phase == 1) {
+    s.acc.clear();
+    s.in_frame = true;
+    s.bad = false;
+    s.ts = Le32(d + 8);
+    s.last_seq = seqn;
+  } else {
+    if (!s.in_frame) return;
+    uint8_t expect = static_cast<uint8_t>(s.last_seq + 1);
+    if (seqn != expect) {
+      s.bad = true;
+      s.lost += static_cast<uint8_t>(seqn - expect);
+    }
+    s.last_seq = seqn;
+  }
+  s.acc.insert(s.acc.end(), d + kHdrLen, d + kHdrLen + len);
+  if (s.acc.size() > s.sizes.back() + 4096) s.bad = true;
+  if (phase == 5) {
+    s.in_frame = false;
+    FinishFrame(s);
+  }
+}
+
+void Host::Impl::FinishFrame(Stream& s) {
+  bool size_ok = std::find(s.sizes.begin(), s.sizes.end(), s.acc.size()) != s.sizes.end();
+  if (s.bad || !size_ok) {
+    std::lock_guard<std::mutex> l(mu);
+    s.stats.dropped++;
+    s.stats.lost_packets = s.lost;
+    if (!size_ok) s.stats.last_bad_size = static_cast<uint32_t>(s.acc.size());
+    return;
+  }
+  auto f = std::make_shared<Frame>();
+  f->kind = s.kind;
+  f->width = s.width;
+  f->height = s.kind == StreamKind::Depth ? s.height
+                                          : static_cast<uint32_t>(s.acc.size() / s.width);
+  f->timestamp = s.ts;
+  f->lost_packets = s.lost;
+  f->packed = s.acc;
+  if (s.kind == StreamKind::Depth) {
+    f->depth.resize(static_cast<size_t>(f->width) * f->height);
+    UnpackDepth11(f->packed.data(), f->packed.size(), f->depth.data(), f->depth.size());
+  }
+  FrameCallback cb;
+  {
+    std::lock_guard<std::mutex> l(mu);
+    f->index = ++s.stats.frames;
+    s.stats.lost_packets = s.lost;
+    s.last = f;
+    cb = s.cb;
+  }
+  cv.notify_all();
+  if (cb) cb(f);
+}
+
+void LIBUSB_CALL Host::Impl::IsoCb(libusb_transfer* t) {
+  auto* s = static_cast<Stream*>(t->user_data);
+  Impl* o = s->owner;
+  if (t->status == LIBUSB_TRANSFER_CANCELLED || t->status == LIBUSB_TRANSFER_NO_DEVICE) {
+    s->active--;
+    return;
+  }
+  const uint8_t* p = t->buffer;
+  for (int i = 0; i < t->num_iso_packets; ++i) {
+    auto& pd = t->iso_packet_desc[i];
+    if (pd.status == LIBUSB_TRANSFER_COMPLETED) {
+      if (pd.actual_length > 0) o->ProcessPacket(*s, p, pd.actual_length);
+    } else {
+      s->n_err++;
+      s->err_status = pd.status;
+    }
+    p += pd.length;
+  }
+  if (s->stopping || libusb_submit_transfer(t) != 0) s->active--;
+}
+
+bool Host::Impl::StartStream(Stream& s, int mode) {
+  std::lock_guard<std::mutex> sl(stream_mu);
+  libusb_device_handle* h = Handle(Device::Camera);
+  if (!h) {
+    SetError("caméra non ouverte : " + cam.info.error);
+    return false;
+  }
+  if (s.running) return true;
+  const bool is_depth = &s == &depth;
+  s.owner = this;
+  s.kind = is_depth ? StreamKind::Depth : (mode == 1 ? StreamKind::Infrared : StreamKind::Color);
+  s.ep = is_depth ? kEpDepth : kEpVideo;
+  s.flag_type = is_depth ? 7 : 8;
+  if (is_depth) {
+    s.width = mode == 1 ? 320 : 640;
+    s.height = mode == 1 ? 240 : 480;
+    s.sizes = {static_cast<size_t>(s.width) * s.height * 11 / 8};
+  } else {
+    s.width = 640;
+    s.height = 480;
+    s.sizes = mode == 1 ? std::vector<size_t>{307200, 312320} : std::vector<size_t>{307200};
+  }
+  if (!iface_claimed) {
+    int r = libusb_claim_interface(h, 0);
+    if (r != 0) {
+      SetError("claim_interface : " + OpenHint(r));
+      return false;
+    }
+    // Le descripteur de la 1414 n'a qu'un réglage (0) portant déjà les deux points d'accès
+    // isochrones ; pas de set_interface_alt_setting.
+    iface_claimed = true;
+  }
+  libusb_device* dev = libusb_get_device(h);
+  int pkt = libusb_get_max_iso_packet_size(dev, s.ep);
+  if (pkt <= 0) pkt = is_depth ? 1760 : 1920;
+
+  s.acc.clear();
+  s.in_frame = s.bad = false;
+  s.lost = 0;
+  s.n_pkts = s.n_err = s.n_magic = 0;
+  s.err_status = 0;
+  {
+    std::lock_guard<std::mutex> l(mu);
+    s.stats = StreamStats{};
+    s.last.reset();
+  }
+  constexpr int kXfers = 16, kPkts = 16;
+  s.stopping = false;
+  s.active = 0;
+  s.bufs.assign(kXfers, std::vector<uint8_t>(static_cast<size_t>(pkt) * kPkts));
+  s.xfers.assign(kXfers, nullptr);
+  for (int i = 0; i < kXfers; ++i) {
+    libusb_transfer* t = libusb_alloc_transfer(kPkts);
+    libusb_fill_iso_transfer(t, h, s.ep, s.bufs[i].data(), static_cast<int>(s.bufs[i].size()), kPkts,
+                             &Impl::IsoCb, &s, 1000);
+    libusb_set_iso_packet_lengths(t, static_cast<unsigned>(pkt));
+    s.xfers[i] = t;
+  }
+  s.running = true;  // doit précéder la configuration : StopStream s'appuie dessus
+
+  bool ok;
+  if (is_depth) {
+    ok = WriteReg(kRegProjectorCycle, 0) && WriteReg(kRegDepthStart, 0) &&
+         WriteReg(kRegDepthFormat, 3) && WriteReg(kRegDepthRes, mode == 1 ? 0 : 1) &&
+         WriteReg(kRegDepthFps, 30) && WriteReg(kRegDepthMirror, 0) &&
+         WriteReg(kRegDepthStart, 2);
+  } else {
+    ok = WriteReg(kRegVideoStart, 0) && WriteReg(kRegVideoRes, 1) && WriteReg(kRegVideoFps, 30) &&
+         WriteReg(kRegVideoFormat, mode == 1 ? kVideoFormatIr : 0) && WriteReg(kRegVideoStart, 1);
+  }
+  if (ok) {
+    for (auto* t : s.xfers) {
+      s.active++;
+      int r = libusb_submit_transfer(t);
+      if (r != 0) {
+        s.active--;
+        SetError("submit_transfer : " + UsbErr(r));
+        ok = false;
+        break;
+      }
+    }
+  }
+  if (!ok) {
+    StopStreamLocked(s);
+    return false;
+  }
+  return true;
+}
+
+void Host::Impl::WaitStopped(Stream& s) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (s.active > 0 && std::chrono::steady_clock::now() < deadline) {
+    if (std::this_thread::get_id() == ev_id) {
+      timeval tv{0, 10000};
+      libusb_handle_events_timeout_completed(ctx, &tv, nullptr);
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+}
+
+void Host::Impl::ReleaseInterfaceIfIdle() {
+  if (!iface_claimed || depth.running || video.running) return;
+  libusb_device_handle* h = Handle(Device::Camera);
+  if (h) libusb_release_interface(h, 0);
+  iface_claimed = false;
+}
+
+void Host::Impl::StopStreamLocked(Stream& s) {
+  if (!s.running) return;
+  s.stopping = true;
+  if (Handle(Device::Camera)) WriteReg(&s == &depth ? kRegDepthStart : kRegVideoStart, 0);
+  for (auto* t : s.xfers) libusb_cancel_transfer(t);
+  WaitStopped(s);
+  if (s.active == 0) {
+    for (auto*& t : s.xfers) {
+      libusb_free_transfer(t);
+      t = nullptr;
+    }
+    s.xfers.clear();
+    s.bufs.clear();
+  }  // sinon : fuite volontaire plutôt que libération d'un transfert encore vivant
+  s.running = false;
+  ReleaseInterfaceIfIdle();
+}
+
+void Host::Impl::StopStream(Stream& s) {
+  std::lock_guard<std::mutex> sl(stream_mu);
+  StopStreamLocked(s);
+}
+
+bool Host::Impl::MotorCtrl(uint8_t type, uint8_t req, uint16_t val, uint8_t* data, uint16_t len) {
+  libusb_device_handle* h = Handle(Device::Motor);
+  if (!h) {
+    SetError("moteur non ouvert : " + motor.info.error);
+    return false;
+  }
+  int r = libusb_control_transfer(h, type, req, val, 0, data, len, 1000);
+  if (r < 0) {
+    SetError("transfert moteur : " + UsbErr(r));
+    return false;
+  }
+  return true;
+}
+
+// ---- API publique --------------------------------------------------------------------------
+
+Host::Host() : impl_(std::make_unique<Impl>()) {}
+Host::~Host() { Stop(); }
+
+bool Host::Start() {
+  Impl& o = *impl_;
+  if (o.ctx) return true;
+  int r = libusb_init(&o.ctx);
+  if (r != 0) {
+    o.ctx = nullptr;
+    o.SetError("libusb_init : " + UsbErr(r));
+    return false;
+  }
+  o.hotplug = libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG) != 0;
+  if (o.hotplug) {
+    r = libusb_hotplug_register_callback(
+        o.ctx, static_cast<libusb_hotplug_event>(LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED |
+                                                 LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT),
+        LIBUSB_HOTPLUG_NO_FLAGS, kVid, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY,
+        &Impl::HotplugCb, &o, &o.hp_handle);
+    if (r != 0) o.hotplug = false;
+  }
+  o.DoRescan();
+  o.run = true;
+  o.ev = std::thread([&o] { o.Loop(); });
+  return true;
+}
+
+void Host::Stop() {
+  Impl& o = *impl_;
+  if (!o.ctx) return;
+  StopStreams();
+  o.run = false;
+  if (o.ev.joinable()) o.ev.join();
+  o.ev_id = std::this_thread::get_id();  // l'arrêt des flux restants pompe les événements ici
+  for (Device d : {Device::Camera, Device::Motor, Device::Audio}) o.CloseSlot(d);
+  if (o.hotplug) libusb_hotplug_deregister_callback(o.ctx, o.hp_handle);
+  libusb_exit(o.ctx);
+  o.ctx = nullptr;
+}
+
+void Host::Rescan() {
+  if (impl_->ctx) impl_->DoRescan();
+}
+
+void Host::SetHotplugCallback(HotplugCallback cb) {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  impl_->hp_cb = std::move(cb);
+}
+
+bool Host::HotplugNative() const { return impl_->hotplug; }
+
+DeviceInfo Host::Info(Device d) const {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  return impl_->SlotOf(d).info;
+}
+
+bool Host::Command(uint16_t opcode, const void* in, size_t in_len, void* out, size_t* out_len) {
+  return impl_->Cmd(opcode, in, in_len, out, out_len);
+}
+
+bool Host::ReadRegister(uint16_t reg, uint16_t* value) {
+  uint8_t p[2];
+  PutLe16(p, reg);
+  uint8_t rep[16];
+  size_t n = sizeof(rep);
+  if (!impl_->Cmd(0x02, p, 2, rep, &n)) return false;
+  // la réponse est {reg, valeur} ; on tolère une réponse réduite à la seule valeur
+  if (value) *value = n >= 4 ? Le16(rep + 2) : (n >= 2 ? Le16(rep) : 0);
+  return n >= 2;
+}
+
+bool Host::WriteRegister(uint16_t reg, uint16_t value) { return impl_->WriteReg(reg, value); }
+bool Host::FetchRegInfoRaw(std::vector<uint8_t>* out) { return impl_->Fetch(0x40, out); }
+bool Host::FetchZeroPlaneRaw(std::vector<uint8_t>* out) { return impl_->Fetch(0x04, out); }
+
+bool Host::StartDepth(DepthMode m) {
+  return impl_->StartStream(impl_->depth, m == DepthMode::Qvga320x240 ? 1 : 0);
+}
+bool Host::StartVideo(VideoMode m) {
+  return impl_->StartStream(impl_->video, m == VideoMode::InfraredVga ? 1 : 0);
+}
+void Host::StopDepth() { impl_->StopStream(impl_->depth); }
+void Host::StopVideo() { impl_->StopStream(impl_->video); }
+void Host::StopStreams() {
+  StopDepth();
+  StopVideo();
+}
+bool Host::DepthRunning() const { return impl_->depth.running; }
+bool Host::VideoRunning() const { return impl_->video.running; }
+
+void Host::SetDepthCallback(FrameCallback cb) {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  impl_->depth.cb = std::move(cb);
+}
+void Host::SetVideoCallback(FrameCallback cb) {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  impl_->video.cb = std::move(cb);
+}
+FramePtr Host::LastDepth() const {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  return impl_->depth.last;
+}
+FramePtr Host::LastVideo() const {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  return impl_->video.last;
+}
+static StreamStats Snapshot(std::mutex& mu, Host::Impl::Stream& s) {
+  std::lock_guard<std::mutex> l(mu);
+  StreamStats st = s.stats;
+  st.iso_packets = s.n_pkts;
+  st.iso_errors = s.n_err;
+  st.bad_magic = s.n_magic;
+  st.last_iso_status = s.err_status;
+  std::memcpy(st.last_header, s.last_hdr, 12);
+  return st;
+}
+StreamStats Host::DepthStats() const { return Snapshot(impl_->mu, impl_->depth); }
+StreamStats Host::VideoStats() const { return Snapshot(impl_->mu, impl_->video); }
+
+static FramePtr WaitFor(Host::Impl& o, std::mutex& mu, std::condition_variable& cv, FramePtr* last,
+                        uint32_t after, int timeout_ms) {
+  std::unique_lock<std::mutex> l(mu);
+  cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+              [&] { return *last && (*last)->index > after; });
+  (void)o;
+  return (*last && (*last)->index > after) ? *last : nullptr;
+}
+FramePtr Host::WaitDepth(uint32_t after, int timeout_ms) {
+  return WaitFor(*impl_, impl_->mu, impl_->cv, &impl_->depth.last, after, timeout_ms);
+}
+FramePtr Host::WaitVideo(uint32_t after, int timeout_ms) {
+  return WaitFor(*impl_, impl_->mu, impl_->cv, &impl_->video.last, after, timeout_ms);
+}
+
+bool Host::SetTilt(int degrees) {
+  degrees = std::clamp(degrees, -31, 31);
+  return impl_->MotorCtrl(0x40, 0x31, static_cast<uint16_t>(static_cast<int16_t>(degrees * 2)),
+                          nullptr, 0);
+}
+
+bool Host::StopMotor() {
+  MotorState st;
+  if (!GetMotorState(&st)) return false;
+  return impl_->MotorCtrl(0x40, 0x31,
+                          static_cast<uint16_t>(static_cast<int16_t>(std::lround(st.angle_deg * 2))),
+                          nullptr, 0);
+}
+
+bool Host::GetMotorState(MotorState* s) {
+  uint8_t b[10] = {};
+  libusb_device_handle* h = impl_->Handle(Device::Motor);
+  if (!h) {
+    impl_->SetError("moteur non ouvert : " + impl_->motor.info.error);
+    return false;
+  }
+  int r = libusb_control_transfer(h, 0xC0, 0x32, 0, 0, b, sizeof(b), 1000);
+  if (r < 10) {
+    impl_->SetError("état du moteur : " + (r < 0 ? UsbErr(r) : std::string("réponse courte")));
+    return false;
+  }
+  auto be16 = [&](int i) { return static_cast<int16_t>((b[i] << 8) | b[i + 1]); };
+  MotorState m;
+  m.valid = true;
+  m.accel_x = be16(2);
+  m.accel_y = be16(4);
+  m.accel_z = be16(6);
+  m.angle_deg = static_cast<int8_t>(b[8]) / 2.0;
+  m.status = b[9];
+  if (s) *s = m;
+  return true;
+}
+
+bool Host::SetLed(int mode) {
+  if (mode < 0 || mode > 6) return false;
+  return impl_->MotorCtrl(0x40, 0x06, static_cast<uint16_t>(mode), nullptr, 0);
+}
+
+std::string Host::LastError() const {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  return impl_->last_error;
+}
+
+}  // namespace dash::kinect

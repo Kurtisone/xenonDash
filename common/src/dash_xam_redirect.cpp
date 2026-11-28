@@ -858,6 +858,13 @@ constexpr const char* kAvatarImports =
     "XamAvatarInitialize,XamAvatarShutdown,XamAvatarGetManifestLocalUser,XamAvatarGetManifestsByXuid,"
     "XamAvatarGetAssetsResultSize,XamAvatarGetAssets,XamAvatarGenerateMipMaps,XamAvatarSetCustomAsset,"
     "XamAvatarLoadAnimation,XamAvatarManifestGetBodyType,XamAvatarGetMetadataRandom";
+// Capteur Kinect : statut, suivi du HUD, micro de discussion : servis par XAM recompilé (machine d'état du capteur, alimentée par le
+// HLE noyau de kernel_kinect.cpp) et non par les stubs du SDK. XamNuiIsDeviceReady et XamIsNuiAutomationEnabled restent aux
+// accroches de kernel_stubs.cpp (retour 0) : à rediriger quand ces deux accroches y seront retirées.
+constexpr const char* kNuiImports =
+    "XamNuiGetDeviceStatus,XamNuiHudGetEngagedTrackingID,XamNuiHudSetEngagedTrackingID,"
+    "XamNuiPlayerEngagementUpdate,XamNuiSkeletonGetBestSkeletonIndex,XamNuiSkeletonScoreUpdate,XamNuiSetForceDeviceOff,"
+    "XamNuiGetSupportString,XamNuiEnableChatMic,XamNuiIsChatMicEnabled,XamNuiIsDeviceReady,XamIsNuiAutomationEnabled";
 bool ProfileModeXam();
 void AvatarCall(Slot& s, PPCContext& ctx, uint8_t* base) {
   const uint32_t a3 = ctx.r3.u32, a4 = ctx.r4.u32, a5 = ctx.r5.u32;
@@ -1227,6 +1234,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
                     "XGetLanguage,";  // SDK : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
     redirect_list += kAvatarImports;
+    redirect_list += std::string(",") + kNuiImports;
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
     REXLOG_INFO("[xamredir] DASH_PROFILE_MODE=xam : redirections {}", redirect_list);
   } else {
@@ -1646,3 +1654,27 @@ DASH_XAM_REDIRECT_HOOK(XGetAVPack)
 DASH_XAM_REDIRECT_HOOK(XGetLanguage)
 DASH_XAM_REDIRECT_HOOK(XGetVideoStandard)
 DASH_XAM_REDIRECT_HOOK(XGetVideoMode)
+DASH_XAM_REDIRECT_HOOK(XamNuiGetDeviceStatus)
+DASH_XAM_REDIRECT_HOOK(XamNuiHudGetEngagedTrackingID)
+DASH_XAM_REDIRECT_HOOK(XamNuiHudSetEngagedTrackingID)
+DASH_XAM_REDIRECT_HOOK(XamNuiPlayerEngagementUpdate)
+DASH_XAM_REDIRECT_HOOK(XamNuiSkeletonGetBestSkeletonIndex)
+DASH_XAM_REDIRECT_HOOK(XamNuiSkeletonScoreUpdate)
+DASH_XAM_REDIRECT_HOOK(XamNuiSetForceDeviceOff)
+DASH_XAM_REDIRECT_HOOK(XamNuiGetSupportString)
+DASH_XAM_REDIRECT_HOOK(XamNuiEnableChatMic)
+DASH_XAM_REDIRECT_HOOK(XamNuiIsChatMicEnabled)
+// Le SDK n'a pour ces deux-là qu'un REX_EXPORT_STUB (r3 inchangé, lu comme « vrai ») : sans XAM recompilé, 0 (pas de Kinect,
+// pas d'automatisation). Avec XAM : l'état réel de sa machine d'état du capteur (kernel_kinect.cpp).
+#define DASH_XAM_REDIRECT_HOOK_OR_ZERO(fn)                                    \
+  static dash::xamredir::Slot g_slot_##fn{#fn};                               \
+  REX_HOOK_RAW(__imp__##fn) {                                                 \
+    if (g_slot_##fn.guest.load()) {                                           \
+      dash::xamredir::Dispatch(g_slot_##fn, ctx, base);                       \
+    } else {                                                                  \
+      ctx.r3.u64 = 0;                                                         \
+    }                                                                         \
+  }
+DASH_XAM_REDIRECT_HOOK_OR_ZERO(XamNuiIsDeviceReady)
+DASH_XAM_REDIRECT_HOOK_OR_ZERO(XamIsNuiAutomationEnabled)
+#undef DASH_XAM_REDIRECT_HOOK_OR_ZERO

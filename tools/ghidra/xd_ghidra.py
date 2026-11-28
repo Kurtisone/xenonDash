@@ -41,6 +41,11 @@ MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/2
 XUI_MODULES = ("signin", "gamerprofile", "createprofile", "Guide_AvatarMiniCreator")
 for _m in XUI_MODULES:
     MODULES[_m] = "flash/" + _m.replace("_", ".") + ".xex"
+# Modules NUI du Dashboard (SystemExtPartition/20352400, non recompilés) : pas de code généré, les débuts de fonctions viennent de .pdata
+# et des motifs d'aides de registres ; imports de dash.xex (par ordinal) nommés dash_ord<N>.
+PDATA_MODULES = {"dashnui": "dashnui.xex", "nuihub": "dash.nuihub.xex", "nuifirstuse": "dash.NuiFirstUse.xex"}
+for _m, _f in PDATA_MODULES.items():
+    MODULES[_m] = "SystemExtPartition/20352400/" + _f
 SDK_XAM_EXPORTS = os.path.join(ROOT, "third_party/xenondash-sdk/src/kernel/xam/export_table.inc")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HELPER_RE = re.compile(r"\t// bl? 0x([0-9a-f]+)\n(?:\t[^\n]*\n)?\t(__(?:save|rest)[a-z]+_\d+)\(ctx, base\)")
@@ -173,15 +178,108 @@ def helpers(gen_dir):
     return res
 
 
+def pdata_starts(img, info):
+    """Débuts de fonctions d'après .pdata (enregistrements de 8 octets : début, drapeaux/longueur)."""
+    base = info["base"]
+    with open(img, "rb") as f:
+        d = f.read()
+    out = set()
+    for name, va, size, _ in info["sections"]:
+        if name == ".pdata":
+            for o in range(va - base, va - base + size - 7, 8):
+                a, w = struct.unpack(">II", d[o:o + 8])
+                if w and base <= a < base + info["size"]:
+                    out.add(a)
+    return sorted(out)
+
+
+def pattern_helpers(img, info):
+    """Aides de sauvegarde/restauration des registres repérées par leur code (sans code généré) : {adresse d'entrée: nom}."""
+    base = info["base"]
+    with open(img, "rb") as f:
+        d = f.read()
+    res = {}
+    # (nom, premier mot, mots de fin) : 18 mots (r14..r31 ou f14..f31), le déplacement croît de 8 et le registre de 1
+    pats = [("__savegprlr", 0xF9C1FF68, (0x9181FFF8, 0x4E800020)),
+            ("__restgprlr", 0xE9C1FF68, (0x8181FFF8, 0x7D8803A6, 0x4E800020)),
+            ("__savefpr", 0xD9C1FF70, (0x4E800020,)),
+            ("__restfpr", 0xC9C1FF70, (0x4E800020,))]
+    for name, w0, tail in pats:
+        want = [w0 + i * 0x00200008 for i in range(18)] + list(tail)
+        packed = struct.pack(">%dI" % len(want), *want)
+        for _, va, size, flags in info["sections"]:
+            if not flags & 2:
+                continue
+            o = d.find(packed, va - base, va - base + size)
+            while o >= 0:
+                for i in range(18):
+                    res[base + o + 4 * i] = f"{name}_{14 + i}"
+                o = d.find(packed, o + 4, va - base + size)
+    return res
+
+
+def pe_exports(img, info):
+    """Exports nommés d'un module NUI : répertoire d'export de .edata (champs en little-endian dans l'image de xexinfo,
+    adresses relatives à la base de l'image, noms relatifs au début de .edata)."""
+    base = info["base"]
+    with open(img, "rb") as f:
+        d = f.read()
+    out = []
+    for name, va, size, _ in info["sections"]:
+        if name == ".edata":
+            o = va - base
+            nf, nn, af, an, ao = struct.unpack("<5I", d[o + 0x14:o + 0x28])
+            funcs = struct.unpack(f"<{nf}I", d[o + af:o + af + 4 * nf])
+            for i in range(nn):
+                no, od = struct.unpack("<I", d[o + an + 4 * i:o + an + 4 * i + 4])[0], struct.unpack("<H", d[o + ao + 2 * i:o + ao + 2 * i + 2])[0]
+                out.append((funcs[od] + base, d[o + no:d.index(b"\0", o + no)].decode()))
+    return out
+
+
+def dash_imports(xex, img, info):
+    """{adresse du thunk: (bibliothèque, ordinal)} : un import de fonction = enregistrement variable (type 0, ordinal) suivi du thunk."""
+    base = info["base"]
+    with open(xex, "rb") as f:
+        x = f.read()
+    with open(img, "rb") as f:
+        d = f.read()
+    nhdr = struct.unpack(">I", x[0x14:0x18])[0]
+    opt = dict(struct.unpack(">II", x[0x18 + i * 8:0x20 + i * 8]) for i in range(nhdr))
+    off = opt.get(0x000103FF)
+    if not off:
+        return {}
+    _, strsz, nlib = struct.unpack(">III", x[off:off + 12])
+    names = [n.decode() for n in x[off + 12:off + 12 + strsz].split(b"\0") if n]
+    p = off + 12 + strsz
+    out = {}
+    for _ in range(nlib):
+        size = struct.unpack(">I", x[p:p + 4])[0]
+        nameidx, nimp = struct.unpack(">HH", x[p + 0x24:p + 0x28])
+        addrs = [struct.unpack(">I", x[p + 0x28 + j * 4:p + 0x2C + j * 4])[0] for j in range(nimp)]
+        j = 0
+        while j < len(addrs):
+            rec = struct.unpack("<I", d[addrs[j] - base:addrs[j] - base + 4])[0]
+            if rec >> 24 == 0 and j + 1 < len(addrs):
+                out[addrs[j + 1]] = (names[nameidx], rec & 0xFFFF)
+                j += 2
+            else:
+                j += 1
+        p += size
+    return out
+
+
 def build_entries(module, data):
     xex, img, info = image(module, data)
     base = info["base"]
-    if module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0-avatar)
+    pd = module in PDATA_MODULES
+    if pd:
+        gen = None
+    elif module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0-avatar)
         gen = os.path.join(ROOT, "dashboards", VERSION + "-avatar", "generated", "avatar")
     else:
         gen = os.path.join(ROOT, "dashboards", VARIANT, "generated", *(("dash", module) if module in XUI_MODULES else (module,)))
-    part = os.path.join(gen, "codegen.partition.json")
-    if not os.path.exists(part):
+    part = os.path.join(gen, "codegen.partition.json") if gen else None
+    if not pd and not os.path.exists(part):
         sys.exit(f"code généré absent : {part} (il est produit par la compilation de {VARIANT})")
     code = [(va, va + size) for _, va, size, flags in info["sections"] if flags & 2]
     E = {}
@@ -195,10 +293,14 @@ def build_entries(module, data):
             if kind != "fn":
                 cur.update(kind=kind, size=size)
 
-    with open(part) as f:
-        for k in json.load(f)["assignments"]:
-            put(int(k, 16), "fn", "sub_" + k.upper())
-    for a, n in helpers(gen).items():
+    if pd:
+        for a in pdata_starts(img, info):
+            put(a, "fn", "sub_%08X" % a)
+    else:
+        with open(part) as f:
+            for k in json.load(f)["assignments"]:
+                put(int(k, 16), "fn", "sub_" + k.upper())
+    for a, n in (pattern_helpers(img, info) if pd else helpers(gen)).items():
         put(a, "inl", n, prio=P_HELPER)
     for a, n in info["syms"]:
         n = n[len("__imp__"):] if n.startswith("__imp__") else n
@@ -206,7 +308,15 @@ def build_entries(module, data):
             put(a, "imp", n, 16, P_IMPORT)
         else:
             put(a, "lbl", n, prio=P_IMPORT)
+    if pd:
+        for a, (lib, o) in dash_imports(xex, img, info).items():
+            if lib == "dash.xex":
+                put(a, "imp", f"dash_ord{o}", 16, P_IMPORT)
     nexp = 0
+    if pd:
+        for a, n in pe_exports(img, info):
+            put(a, "fn", n, prio=P_EXPORT)
+            nexp += 1
     if module == "xam":
         for a, n, kind in xam_exports(xex, img, base):
             put(a, "fn" if kind == "kFunction" else "lbl", n, prio=P_EXPORT)

@@ -25,3 +25,31 @@ adresse	nom	commentaire
 0x819BF160	XamFiber_SwitchTo	Bascule vers la fibre r3 si elle n'est pas la fibre courante (KTHREAD+0x164) : si sa pile n'est pas celle de r4, MmUnmapMemory de l'ancienne vue puis MmDoubleMapMemory de min(r5, taille) pages de r4 au sommet de sa zone de pile ; contrôle de débordement (RaiseException 0xC00000FD) ; puis XamFiber_Switch. Seul appelant de XamFiber_Switch ; une fibre suspendue y revient (LR invité 0x819BF248). MmDoubleMapMemory et MmUnmapMemory sont des stubs du SDK : ici aucune pile n'est remappée (à vérifier si XAM dépend de l'alias). Décompilé par Ghidra (2026-11-25).
 0x819BF2D0	XamFiber_Start	Départ d'une fibre neuve, contexte invité déjà chargé (r1 = pile de la fibre, r31 = routine de départ).
 0x819BF2E0	XamFiber_Switch	Change de fibre : sauvegarde le contexte courant (KTHREAD+356), charge celui de la fibre r3 (r14-r31 à +168, f14-f31, v64-v127, CR à +312, LR à +44, r1 à +64) puis saute à KeSetCurrentStackPointers. Remplacée par src_xam_patch/xam_fiber_switch.cpp (vraie bascule de pile hôte).
+0x819DAAE8	NatalDevice_StateMachine	Boucle d'etat du capteur Natal (etat courant 0x81C2B2A4, 22 etats) ; appelle UsbdGetNatalHub/HardwareVersion, PsCam/Detroit/Mca ; thread (a verifier).
+0x819D9FE0	NatalDevice_SetState	(nouvel etat, force, numero de ligne) : ecrit l'etat 0x81C2B2A4 ; force 0 si le drapeau concentrateur 0x81C2B2F4 est nul.
+0x819DB930	NatalDevice_RecordSetStatus	(enregistrement, statut) : met a jour le statut courant/stable d'un des 5 enregistrements 0x81C2B2F4+20*i (concentrateur, Detroit, Mca, PsCam, ?).
+0x819DBBE8	NatalHub_NotificationCallback	Rappel passe a UsbdNatalHubRegisterNotificationCallback (par 819DC788) : r3 = statut (0xC000009D = absent), r4 = second argument deduplique.
+0x819DBD50	NatalDetroit_NotificationCallback	Rappel enregistre par DetroitDeviceRequest code 0xF0B10 (sub_819DC490) ; r3 = statut.
+0x819DBEE0	NatalMca_NotificationCallback	Rappel enregistre par McaDeviceRequest code 24 (sub_819DC2C0) ; r3 = statut.
+0x819DC0F0	NatalPsCam_NotificationCallback	Rappel enregistre par PsCamDeviceRequest code 45 (sub_819DC310, bloc +24) ; r3 = statut (0xC000009C/0xC000009D).
+0x819DC788	NatalDevice_RegisterCallbacks	Enregistre les 4 rappels d'etat (Usbd hub, Detroit, Mca, PsCam code 45), dans cet ordre (confirme par les STUB du banc).
+0x819DC310	NatalPsCam_RegisterNotification	PsCam code 45 : bloc de 28 octets, +24 = rappel 0x819DC0F0.
+0x819DC858	NatalPsCam_ApplyDepthCalibration	Lit XamNuiGetDepthCalibration (48 octets) puis PsCam code 40 (bloc +4..+51).
+0x819DC8B0	NatalPsCam_SetCode40	PsCam code 40 avec deux flottants (+4,+8) ; appele par l'export 0x818C7888.
+0x819DC908	NatalPsCam_GetCode44	PsCam code 44 : sortie deux flottants (+4,+8) ; export 0x818C7778.
+0x819DC7C8	NatalPsCam_Code21	PsCam code 21 asynchrone (rappel 0x81B306F8, evenement KEVENT) ; appele a l'etat 9 apres le code 40.
+0x81B30A18	NatalPsCam_FirmwareCmd	(opcode u16, donnees, octets, delai ms, tampon reponse, octets, &octets recus) : PsCam code 0x13 asynchrone, attend l'evenement si 0x103.
+0x81B306F8	NatalPsCam_CompletionCb	Rappel d'achevement (bloc, statut) : ctx=bloc+16 ; ctx[0]=statut ; KeSetEvent(ctx+4).
+0x81B2FA38	NatalPsCam_ListFlashFiles	opcode 19 : liste des fichiers de la flash du capteur (entrees de 22 octets, 512 octets par page).
+0x81B2FB80	NatalPsCam_ReadFlashFile	opcode 16 : lecture d'un fichier de flash par morceaux.
+0x81B2FC40	NatalPsCam_WriteFlashFile	opcodes 13,14,15 : ECRITURE d'un fichier de flash (danger : ne pas relayer au materiel reel).
+0x81B2FEE8	NatalPsCam_DeleteFlashFile	opcode 17 : suppression d'un fichier de flash (danger).
+0x81B2F248	NatalPsCam_GetParam	PsCam code 20 : parametre (+24) -> valeur (+28) ; ids >= 2001.
+0x81B2F370	NatalDevice_GetParam	Aiguillage par plage d'ids : >=2001 PsCam code 20, 1001..2000 Detroit (81B2F050), 1..1000 Mca (81B2EF30).
+0x81B2F410	NatalDevice_GetSerialNumber	(tampon, taille) : numero de serie 12 caracteres via Detroit (type 1) ou Mca code 43 (type 2) ; export XamNuiGetDeviceSerialNumber.
+0x819F4BE8	NatalDevice_GetHardwareType	Garde 0xDEADC0DE ; PsCam code 0 puis code 34 -> type (1 : 0x104..0x10B, 2 : 0x201..0x2FF) et indice.
+0x819F4478	NatalMotor_SetAngle	Garde 0xDEADBEEF ; type 1 : Detroit code 0x33148/0x3314C, type 2 : Mca code 37 ; puis PsCam code 47 (barriere).
+0x819F45C8	NatalMotor_GetStatus	Garde 0xDEADBEEF, tampon 64 octets ; type 1 : Detroit 0xF0410 (65 octets), type 2 : Mca code 35.
+0x819DC990	NatalPsCam_SetFanLevel	opcode 3 : donnees {0x0201, niveau} ; niveau 100 -> 1.
+0x81B30D60	NatalDevice_FirmwareCompareAndUpdate	Attend l'etat PsCam {8,2,4}, code 13 (version), opcode 5, compare aux versions du paquet NATALDEVICEPACKAGE.
+0x81B30C78	NatalPsCam_WaitState	(delai ms, liste d'etats, n, &etat) : boucle PsCam code 0 (etat en +4) toutes les 100 ms jusqu'a un etat de la liste ; 0xD0000184 si delai.
