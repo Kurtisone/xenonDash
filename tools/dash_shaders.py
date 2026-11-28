@@ -65,7 +65,7 @@ def xxh3(data):
 
 def microcode_key(container):
     """XXH3-64 du microcode d'un conteneur (partie virtuelle puis physique) ; None si ce n'est pas un conteneur."""
-    if len(container) < 0x30 or struct.unpack(">I", container[:4])[0] & 0xFFFFFFFE != 0x102A1100:
+    if len(container) < 0x30 or struct.unpack(">I", container[:4])[0] & 0xFFFFFFEE != 0x102A1100:  # 0x102A1100/01 ; 0x102A1110/11 (dashnui.xex)
         return None
     vsize = struct.unpack(">I", container[4:8])[0]
     shader = struct.unpack(">I", container[0x18:0x1C])[0]
@@ -81,7 +81,7 @@ def extract(image, out):
     os.makedirs(out, exist_ok=True)
     n = 0
     for o in range(0, len(d) - 0x30, 4):
-        if d[o:o + 3] != b"\x10\x2a\x11" or d[o + 3] & 0xFE != 0:
+        if d[o:o + 3] != b"\x10\x2a\x11" or d[o + 3] & 0xEE != 0:  # 0x00/0x01 (dash.xex, dashnui.xex) et 0x10/0x11 (dashnui.xex)
             continue
         magic = d[o + 3]
         vsize, psize = struct.unpack(">II", d[o + 4:o + 12])
@@ -90,9 +90,11 @@ def extract(image, out):
         shader = struct.unpack(">I", d[o + 0x18:o + 0x1C])[0]
         if shader >= vsize:
             continue
-        kind = "VS" if magic & 1 else "PS"
+        kind = "VS" if magic & 1 else "PS"  # le bit 0 distingue vertex et pixel shader dans les deux variantes
+        blob = bytearray(d[o:o + vsize + psize])
+        blob[3] &= 1  # 0x102A1110/11 (dashnui.xex) -> 0x102A1100/01 : XenosRecomp ne connait que ces deux marques ; le reste de l'en-tete est identique
         with open(os.path.join(out, f"{img.base + o:08X}_{kind}.bin"), "wb") as f:
-            f.write(d[o:o + vsize + psize])
+            f.write(blob)
         n += 1
     print(f"{n} conteneurs -> {out}", flush=True)
     return n

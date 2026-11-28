@@ -52,12 +52,13 @@ def sha(path):
     return h.hexdigest()
 
 
-def generate_part(root, part, xex, xenos_root, tmp, force):
-    """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex). Lève pd.StageError en cas d'échec."""
+def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
+    """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex) ; `extra_xex` : autres images dont les conteneurs
+    s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes). Lève pd.StageError."""
     dest = os.path.join(root, "shaders", part)
     stamp_path = dest + ".stamp"
     xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
-    stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"])
+    stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or [])])
     if not force and os.path.isfile(stamp_path) and os.path.isdir(dest):
         if open(stamp_path).read().strip() == stamp:
             say(f"{part} : déjà généré ({len(os.listdir(dest))} fichiers)")
@@ -73,6 +74,11 @@ def generate_part(root, part, xex, xenos_root, tmp, force):
         pe = os.path.join(tmp, "dash.pe")
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "dash_xexinfo.txt"))
         ds.extract(pe, bins)
+        for i, extra in enumerate(extra_xex or []):  # dashnui.xex : shaders du suivi du squelette (GPU), même dossier de sortie
+            epe = os.path.join(tmp, f"extra{i}.pe")
+            pd.run([pd.XEXINFO, extra, epe], log_path=os.path.join(tmp, f"extra{i}_xexinfo.txt"))
+            say(f"{part} : conteneurs de {os.path.basename(extra)}")
+            ds.extract(epe, bins)
         done, fails = ds.translate(bins, new, xenos_root, log=say)
     else:
         src = os.path.join(tmp, "xam_rekey.xex")
@@ -118,7 +124,11 @@ def generate_native_shaders(root, force=False):
         os.makedirs(os.path.join(root, "shaders"), exist_ok=True)
         tmp = tempfile.mkdtemp(prefix=f"xenondash-{part}-")
         try:
-            generate_part(root, part, xex, xenos, tmp, force)
+            extra = None
+            if part == "dash":
+                nui = os.path.join(root, "SystemExtPartition", "20352400", "dashnui.xex")
+                extra = [nui] if os.path.isfile(nui) else None
+            generate_part(root, part, xex, xenos, tmp, force, extra)
         except (pd.StageError, OSError, RuntimeError) as e:
             say(f"ÉCHEC {part} : {e}")
             failed.append(part)

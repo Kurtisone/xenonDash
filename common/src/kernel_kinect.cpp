@@ -12,6 +12,10 @@
 //     présent, le retrait (0xC000009D) au débranchement, avec 2 s d'hystérésis (le moteur fait ré-énumérer le capteur) ;
 //   - toutes les requêtes sont servies en SYNCHRONE (retour 0) : XAM n'attend que si r3 == 0x103.
 // DASH_KINECT=0 : capteur absent (concentrateur nul, comme sans HLE). DASH_KINECT_TRACE=1 : chaque requête est journalisée.
+// DASH_KINECT_RECORD=<dossier> : écrit les N premières images (DASH_KINECT_RECORD_N, 90 par défaut) profondeur et couleur telles que
+// remises à dashnui (depth_NNNN.bin : 0x96000 octets, mots 16 bits grand-boutistes ; color_NNNN.bin : 0x4B000 octets Bayer ; meta.txt :
+// version de la caméra, numéro de série, numéros d'image). DASH_KINECT_REPLAY=<dossier> : rejoue ces images en boucle à 30 i/s à la place
+// du matériel (capteur « présent » simulé : mêmes réponses PsCam/Detroit/Mca, sans libusb ; moteur et accéléromètre à zéro).
 // Sans libusb à la compilation (DASH_HAVE_LIBUSB non défini) ou sans accès au matériel : « capteur absent ».
 
 #include <algorithm>
@@ -20,6 +24,7 @@
 #include <condition_variable>
 #include <deque>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -28,6 +33,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -110,6 +116,7 @@ struct Sensor {
   dash::kinect::Host* host = nullptr;  // jamais détruit (libusb se referme avec le processus)
 #endif
   bool started = false;
+  bool replay = false;              // DASH_KINECT_REPLAY : capteur simulé par des images enregistrées
   std::atomic<bool> usable{false};  // matériel présent et utilisable au démarrage
   Cb cb[kDevCount];
   std::mutex mu;
@@ -184,6 +191,7 @@ using dash::kinect::Device;
 
 bool DesiredPresent(Dev d) {
   Sensor& s = S();
+  if (s.replay) return true;
   if (!s.host || !s.usable.load()) return false;
   switch (d) {
     case kHub:
@@ -194,8 +202,69 @@ bool DesiredPresent(Dev d) {
   }
 }
 #else
-bool DesiredPresent(Dev) { return false; }
+bool DesiredPresent(Dev) { return S().replay; }
 #endif
+
+// ---- enregistrement et rejeu des images (DASH_KINECT_RECORD / DASH_KINECT_REPLAY) ------------------------------------------------
+// Les images sont enregistrées telles que remises à dashnui (profondeur : 0x96000 octets, mots 16 bits grand-boutistes ; couleur :
+// 0x4B000 octets Bayer) : le rejeu les recopie telles quelles dans les tampons des requêtes PsCam code 5. Fichiers non versionnés
+// (images du capteur d'un utilisateur) : dossier hors dépôt.
+struct Replay {
+  std::vector<std::vector<uint8_t>> frames[2];  // 0 profondeur, 1 couleur
+  uint32_t first_index[2] = {0, 0};             // numéro d'image de la première image enregistrée
+  uint16_t bcd = 0x010B;                        // version de la caméra (code PsCam 34)
+  std::string serial;                           // chiffres du numéro de série
+  std::string record_dir;                       // enregistrement en cours (vide : aucun)
+  uint32_t record_n = 90;
+  std::atomic<uint32_t> recorded[2]{0, 0};
+  std::mutex mu;
+  bool meta_written = false;
+};
+Replay& RP() {
+  static Replay* r = new Replay;
+  return *r;
+}
+
+bool ReadWholeFile(const fs::path& p, std::vector<uint8_t>* out) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  return true;
+}
+
+// Charge le dossier de rejeu ; faux (et message) s'il ne contient pas au moins une image de chaque flux.
+bool LoadReplay(const std::string& dir) {
+  Replay& rp = RP();
+  const char* names[2] = {"depth", "color"};
+  const size_t sizes[2] = {0x96000, 0x4B000};
+  for (int k = 0; k < 2; ++k) {
+    for (uint32_t i = 0;; ++i) {
+      std::vector<uint8_t> v;
+      if (!ReadWholeFile(fs::path(dir) / fmt::format("{}_{:04}.bin", names[k], i), &v)) break;
+      if (v.size() != sizes[k]) {
+        REXLOG_WARN("[kinect] rejeu : {}_{:04}.bin a {} octets (attendu {}) : ignoré", names[k], i, v.size(), sizes[k]);
+        break;
+      }
+      rp.frames[k].push_back(std::move(v));
+    }
+  }
+  std::ifstream meta(fs::path(dir) / "meta.txt");
+  std::string line;
+  while (std::getline(meta, line)) {
+    unsigned v = 0;
+    if (std::sscanf(line.c_str(), "bcd=%x", &v) == 1) rp.bcd = static_cast<uint16_t>(v);
+    else if (line.rfind("serial=", 0) == 0) rp.serial = line.substr(7);
+    else if (std::sscanf(line.c_str(), "first_depth_index=%u", &v) == 1) rp.first_index[0] = v;
+    else if (std::sscanf(line.c_str(), "first_color_index=%u", &v) == 1) rp.first_index[1] = v;
+  }
+  if (rp.frames[0].empty() || rp.frames[1].empty()) {
+    REXLOG_WARN("[kinect] rejeu : {} ne contient pas d'images (depth_NNNN.bin / color_NNNN.bin)", dir);
+    return false;
+  }
+  REXLOG_INFO("[kinect] REJEU de {} : {} images de profondeur et {} de couleur en boucle (caméra bcd 0x{:04X}), sans matériel", dir,
+              rp.frames[0].size(), rp.frames[1].size(), rp.bcd);
+  return true;
+}
 
 // Démarre le pilote hôte (une fois) et décide si le capteur est présent. Appelé par les premiers imports Usbd/PsCam.
 void InitSensor() {
@@ -206,6 +275,22 @@ void InitSensor() {
     if (EnvOff("DASH_KINECT")) {
       REXLOG_INFO("[kinect] DASH_KINECT=0 : capteur absent (concentrateur nul)");
       return;
+    }
+    if (const char* r = std::getenv("DASH_KINECT_REPLAY"); r && *r) {
+      if (LoadReplay(r)) {
+        s.replay = true;
+        s.usable = true;
+        return;
+      }
+      REXLOG_WARN("[kinect] DASH_KINECT_REPLAY inutilisable : capteur absent");
+      return;
+    }
+    if (const char* r = std::getenv("DASH_KINECT_RECORD"); r && *r) {
+      RP().record_dir = r;
+      if (const char* n = std::getenv("DASH_KINECT_RECORD_N"); n && *n) RP().record_n = static_cast<uint32_t>(std::max(1, std::atoi(n)));
+      std::error_code ec;
+      fs::create_directories(RP().record_dir, ec);
+      REXLOG_INFO("[kinect] ENREGISTREMENT des {} premières images dans {}", RP().record_n, RP().record_dir);
     }
 #ifdef DASH_HAVE_LIBUSB
     s.host = new dash::kinect::Host;
@@ -418,48 +503,111 @@ void CallGuest3(rex::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t
   fn(ctx, base);
 }
 
-#ifdef DASH_HAVE_LIBUSB
-void OnFrame(int kind, const dash::kinect::FramePtr& f) {
+std::string SerialNumber12();
+
+// Prend la requête d'image la plus ancienne du flux ; faux si aucune n'est en attente.
+bool TakeRequest(int kind, StreamReq* r) {
   Streams& st = ST();
-  StreamReq r;
-  {
-    std::lock_guard<std::mutex> l(st.mu);
-    if (st.pend[kind].empty()) {
-      st.dropped[kind]++;  // aucune requête en attente : l'image est perdue (comme un tampon DMA absent)
-      return;
-    }
-    r = st.pend[kind].front();
-    st.pend[kind].pop_front();
+  std::lock_guard<std::mutex> l(st.mu);
+  if (st.pend[kind].empty()) {
+    st.dropped[kind]++;  // aucune requête en attente : l'image est perdue (comme un tampon DMA absent)
+    return false;
   }
+  *r = st.pend[kind].front();
+  st.pend[kind].pop_front();
+  return true;
+}
+
+// Enregistrement d'une image remise à dashnui (DASH_KINECT_RECORD) : depth_NNNN.bin / color_NNNN.bin, meta.txt.
+void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index) {
+  Replay& rp = RP();
+  if (rp.record_dir.empty()) return;
+  const uint32_t n = rp.recorded[kind].load();
+  if (n >= rp.record_n) return;
+  std::lock_guard<std::mutex> l(rp.mu);
+  const char* name = kind == 0 ? "depth" : "color";
+  {
+    std::ofstream f(fs::path(rp.record_dir) / fmt::format("{}_{:04}.bin", name, n), std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(data), nbytes);
+  }
+  if (n == 0 || !rp.meta_written) {
+    std::ofstream m(fs::path(rp.record_dir) / "meta.txt", std::ios::app);
+    if (!rp.meta_written) {
+      rp.meta_written = true;
+      uint16_t bcd = 0x010B;
+#ifdef DASH_HAVE_LIBUSB
+      if (S().host) bcd = S().host->Info(Device::Camera).bcd_device;
+#endif
+      m << fmt::format("bcd={:04X}\nserial={}\n", bcd, SerialNumber12());
+    }
+    m << fmt::format("first_{}_index={}\n", name, index);
+  }
+  const uint32_t done = rp.recorded[kind].fetch_add(1) + 1;
+  if (done == rp.record_n) REXLOG_INFO("[kinect] enregistrement : {} images {} écrites dans {}", done, name, rp.record_dir);
+}
+
+// Remplit le tampon de la requête avec l'image `src` (déjà au format invité), écrit le numéro d'image et poste l'achèvement.
+void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t src_bytes, uint32_t index) {
+  Streams& st = ST();
+  const uint32_t need = kind == 0 ? kDepthBytes : kVideoBytes;
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
   uint32_t status = 0, nbytes = 0;
-  if (kind == 0) {
-    if (f->depth.size() >= 640u * 480u && r.len >= kDepthBytes) {
-      uint8_t* d = base + r.buf;
-      const uint16_t* s = f->depth.data();
-      for (uint32_t i = 0; i < 640u * 480u; ++i) {  // mots grand-boutistes
-        d[2 * i] = static_cast<uint8_t>(s[i] >> 8);
-        d[2 * i + 1] = static_cast<uint8_t>(s[i]);
-      }
-      nbytes = kDepthBytes;
-    } else {
-      status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
-    }
+  if (src_bytes >= need && r.len >= need) {
+    std::memcpy(base + r.buf, src, need);
+    nbytes = need;
+    RecordFrame(kind, src, need, index);
   } else {
-    if (f->packed.size() >= kVideoBytes && r.len >= kVideoBytes) {
-      std::memcpy(base + r.buf, f->packed.data(), kVideoBytes);
-      nbytes = kVideoBytes;
-    } else {
-      status = 0xC0000206u;
-    }
+    status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
   }
-  if (r.seq) W32(base, r.seq, f->index);
+  if (r.seq) W32(base, r.seq, index);
   if (status != 0) st.dropped[kind]++;
   std::lock_guard<std::mutex> l(st.mu);
   st.done.push_back({r.block, r.cb, status, nbytes, kind});
   st.cv.notify_all();
 }
+
+#ifdef DASH_HAVE_LIBUSB
+void OnFrame(int kind, const dash::kinect::FramePtr& f) {
+  StreamReq r;
+  if (!TakeRequest(kind, &r)) return;
+  if (kind == 0) {
+    thread_local std::vector<uint8_t> be(kDepthBytes);
+    if (f->depth.size() >= 640u * 480u) {
+      const uint16_t* s = f->depth.data();
+      for (uint32_t i = 0; i < 640u * 480u; ++i) {  // mots grand-boutistes
+        be[2 * i] = static_cast<uint8_t>(s[i] >> 8);
+        be[2 * i + 1] = static_cast<uint8_t>(s[i]);
+      }
+      CompleteRequest(0, r, be.data(), kDepthBytes, f->index);
+    } else {
+      CompleteRequest(0, r, nullptr, 0, f->index);
+    }
+  } else {
+    CompleteRequest(1, r, f->packed.data(), static_cast<uint32_t>(f->packed.size()), f->index);
+  }
+}
 #endif
+
+// Rejeu : une image de chaque flux toutes les 33,3 ms quand une requête est en attente ; ordre des images déterministe (le numéro
+// d'image avance seulement quand une image est remise).
+void ReplayLoop() {
+  Replay& rp = RP();
+  uint32_t n[2] = {0, 0};
+  auto next = std::chrono::steady_clock::now();
+  for (;;) {
+    next += std::chrono::microseconds(33333);
+    const auto now = std::chrono::steady_clock::now();
+    if (next < now - std::chrono::milliseconds(100)) next = now;
+    std::this_thread::sleep_until(next);
+    for (int k = 0; k < 2; ++k) {
+      StreamReq r;
+      if (!TakeRequest(k, &r)) continue;
+      const auto& v = rp.frames[k][n[k] % rp.frames[k].size()];
+      CompleteRequest(k, r, v.data(), static_cast<uint32_t>(v.size()), rp.first_index[k] + n[k]);
+      ++n[k];
+    }
+  }
+}
 
 void StreamLoop(rex::system::KernelState* ks) {
   Streams& st = ST();
@@ -547,6 +695,9 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
 #else
   (void)set_cb;
 #endif
+  if (need_thread && S().replay) {
+    std::thread([] { ReplayLoop(); }).detach();
+  }
   if (need_thread) {
 #ifdef DASH_HAVE_LIBUSB
     // Sortie normale du processus : les flux du capteur sont arrêtés (sinon il continue d'émettre ; mesuré après un SIGKILL : registre 0x06 = 2).
@@ -601,6 +752,7 @@ bool ReadMotor(dash::kinect::MotorState* out) {
 // Numéro de série de 12 caractères (XAM refuse toute autre longueur) d'après les descripteurs USB.
 std::string SerialNumber12() {
   std::string raw;
+  if (S().replay) raw = RP().serial;
 #ifdef DASH_HAVE_LIBUSB
   Sensor& s = S();
   if (s.host) {
@@ -702,6 +854,7 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
     case 21: return 0;  // activation
     case 34: {          // version matérielle : bcdDevice, octets échangés
       uint16_t bcd = 0x0107;
+      if (s.replay) bcd = RP().bcd;
 #ifdef DASH_HAVE_LIBUSB
       if (s.host) {
         const uint16_t v = s.host->Info(Device::Camera).bcd_device;

@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 #include <rex/system/function_dispatcher.h>
@@ -17,14 +18,17 @@
 
 namespace ngpu {
 namespace {
-std::atomic<uint32_t> g_dev{0};
+// Plusieurs peripheriques D3D (le Dashboard et celui de dashnui.xex) : chacun a son bloc de retour a publier. Le premier recoit le vblank.
+constexpr int kMaxDevices = 4;
+std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
 void Loop() {
   auto* mem = rex::system::kernel_memory();
   for (;;) {
-    uint32_t dev = g_dev.load();
-    if (dev) {
+    for (auto& slot : g_devs) {
+      const uint32_t dev = slot.load();
+      if (!dev) continue;
       auto* d = mem->TranslateVirtual<uint8_t*>(dev);
       uint32_t idp = Be32(d + ngpu_profile::kFencePtr);
       if (idp) {
@@ -35,14 +39,32 @@ void Loop() {
     std::this_thread::sleep_for(std::chrono::microseconds(100));
   }
 }
+// Vrai si `dev` vient d'etre ajoute.
+bool AddDevice(uint32_t dev) {
+  static std::mutex m;
+  std::lock_guard<std::mutex> lock(m);
+  for (auto& slot : g_devs) {
+    if (slot.load() == dev) return false;
+  }
+  for (auto& slot : g_devs) {
+    if (slot.load() == 0) {
+      slot.store(dev);
+      return true;
+    }
+  }
+  return false;
+}
 }  // namespace
 
 // Interruption de retour de balayage (vblank) : le D3D invité compte les images affichées et libère les échanges en
 // attente (dev+16532, file des Swap à +16684/+16688) dans son gestionnaire 92121210(dev), appelé en temps normal par le
 // GPU à 60 Hz via le rappel enregistré par VdSetGraphicsInterruptCallback. Sans GPU on appelle ce gestionnaire nous-mêmes.
-static rex::system::object_ref<rex::system::XHostThread> g_vblank;
+static rex::system::object_ref<rex::system::XHostThread> g_vblank[4];  // un fil par peripherique (le Dashboard, puis dashnui)
+static int g_vblank_count = 0;
 static void StartVblank(uint32_t dev) {
-  g_vblank = rex::system::object_ref<rex::system::XHostThread>(
+  if (g_vblank_count >= 4) return;
+  auto& slot = g_vblank[g_vblank_count++];
+  slot = rex::system::object_ref<rex::system::XHostThread>(
       new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev]() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
@@ -55,8 +77,8 @@ static void StartVblank(uint32_t dev) {
         }
         return 0;
       }));
-  g_vblank->set_name("native-vblank");
-  g_vblank->Create();
+  slot->set_name("native-vblank");
+  slot->Create();
 }
 
 // Mémorise le périphérique D3D invité et démarre le fil de complétion (premier appel).
@@ -64,11 +86,9 @@ void NullGpuAttach(uint32_t dev) {
   if (!dev) return;
   // D3D n'a pas fini de s'initialiser tant que le pointeur de retour du GPU est nul : ne rien declencher avant.
   if (!Be32(rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(dev) + ngpu_profile::kFencePtr)) return;
-  g_dev = dev;
-  if (!g_started.exchange(true)) {
-    std::thread(Loop).detach();
-    if (!std::getenv("DASH_NGPU_NOVBLANK")) StartVblank(dev);
-  }
+  if (!AddDevice(dev)) return;  // deja connu
+  if (!g_started.exchange(true)) std::thread(Loop).detach();
+  if (!std::getenv("DASH_NGPU_NOVBLANK")) StartVblank(dev);
 }
 // Publie tout de suite la consommation complète (utilisé par les crochets d'attente de fence).
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev) {
