@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -368,6 +369,218 @@ void RegisterCallback(Dev d, uint32_t cb) {
   }
 }
 
+// ---- flux d'images de la caméra (PsCam code 5), servis à dashnui -----------------------------------------------------------
+// dashnui (sub_9E6ACB48) soumet des requêtes asynchrones : bloc PsCam {+0 code 5, +16 contexte, +20 rappel, +24 flux (4 = profondeur,
+// 2 = couleur), +28 tampon physique, +32 longueur, +40 pointeur vers le mot « numéro d'image »} et attend 0x103 (en cours). À
+// l'arrivée d'une image du capteur (kinect_host), la requête la plus ancienne du flux est remplie, le numéro d'image écrit, puis
+// le rappel invité rappel(bloc, statut, octets) est appelé depuis un fil invité (modèle de l'arrivée de XAM, ArrivalLoop).
+// Formats (mesurés dans sub_9E6B0370 / sub_9E6B0718 de dashnui) : profondeur 640x480 = 0x96000 octets (mots 16 bits ; 0x67200 =
+// 11 bits empaqueté, drapeau 0x80, que dashnui fait dépaqueter par le code 30), couleur 640x480 Bayer 8 bits = 0x4B000 octets.
+// Hypothèse : mots de profondeur = valeur brute de 11 bits (0..2047, 2047 = invalide), en grand-boutiste.
+struct StreamReq {
+  uint32_t block = 0, cb = 0, buf = 0, len = 0, seq = 0;
+};
+struct StreamDone {
+  uint32_t block = 0, cb = 0, status = 0, nbytes = 0;
+  int kind = -1;  // 0 profondeur, 1 couleur, -1 annulation
+};
+struct Streams {
+  std::mutex mu;
+  std::condition_variable cv;
+  std::deque<StreamReq> pend[2];  // 0 = profondeur, 1 = couleur
+  std::deque<StreamDone> done;
+  bool thread_started = false;
+  bool callbacks_set = false;
+  bool want[2] = {false, false};
+  bool stop_req = false;
+  std::atomic<uint32_t> delivered[2]{0, 0}, dropped[2]{0, 0};
+};
+Streams& ST() {
+  static Streams* s = new Streams;
+  return *s;
+}
+constexpr uint32_t kDepthBytes = 0x96000u, kVideoBytes = 0x4B000u, kStatusCancelled = 0xC0000120u;
+
+void CallGuest3(rex::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, uint32_t r5) {
+  auto* ts = rex::runtime::ThreadState::Get();
+  if (!ts || !cb) return;
+  uint8_t* base = ks->memory()->virtual_membase();
+  PPCFunc* fn = ks->function_dispatcher()->GetFunction(cb);
+  if (!fn) {
+    REXLOG_WARN("[kinect] rappel de flux 0x{:08X} : fonction absente", cb);
+    return;
+  }
+  PPCContext ctx = *ts->context();
+  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+  ctx.r3.u64 = r3;
+  ctx.r4.u64 = r4;
+  ctx.r5.u64 = r5;
+  fn(ctx, base);
+}
+
+#ifdef DASH_HAVE_LIBUSB
+void OnFrame(int kind, const dash::kinect::FramePtr& f) {
+  Streams& st = ST();
+  StreamReq r;
+  {
+    std::lock_guard<std::mutex> l(st.mu);
+    if (st.pend[kind].empty()) {
+      st.dropped[kind]++;  // aucune requête en attente : l'image est perdue (comme un tampon DMA absent)
+      return;
+    }
+    r = st.pend[kind].front();
+    st.pend[kind].pop_front();
+  }
+  uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
+  uint32_t status = 0, nbytes = 0;
+  if (kind == 0) {
+    if (f->depth.size() >= 640u * 480u && r.len >= kDepthBytes) {
+      uint8_t* d = base + r.buf;
+      const uint16_t* s = f->depth.data();
+      for (uint32_t i = 0; i < 640u * 480u; ++i) {  // mots grand-boutistes
+        d[2 * i] = static_cast<uint8_t>(s[i] >> 8);
+        d[2 * i + 1] = static_cast<uint8_t>(s[i]);
+      }
+      nbytes = kDepthBytes;
+    } else {
+      status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
+    }
+  } else {
+    if (f->packed.size() >= kVideoBytes && r.len >= kVideoBytes) {
+      std::memcpy(base + r.buf, f->packed.data(), kVideoBytes);
+      nbytes = kVideoBytes;
+    } else {
+      status = 0xC0000206u;
+    }
+  }
+  if (r.seq) W32(base, r.seq, f->index);
+  if (status != 0) st.dropped[kind]++;
+  std::lock_guard<std::mutex> l(st.mu);
+  st.done.push_back({r.block, r.cb, status, nbytes, kind});
+  st.cv.notify_all();
+}
+#endif
+
+void StreamLoop(rex::system::KernelState* ks) {
+  Streams& st = ST();
+  auto last_log = std::chrono::steady_clock::now();
+  uint32_t last_n[2] = {0, 0};
+  for (;;) {
+    bool start[2] = {false, false}, stop = false;
+    std::deque<StreamDone> run;
+    {
+      std::unique_lock<std::mutex> l(st.mu);
+      if (st.done.empty() && !st.stop_req) st.cv.wait_for(l, std::chrono::milliseconds(250));
+      for (int k = 0; k < 2; ++k) start[k] = st.want[k];
+      stop = st.stop_req;
+      st.stop_req = false;
+      run.swap(st.done);
+    }
+#ifdef DASH_HAVE_LIBUSB
+    Sensor& s = S();
+    if (s.host) {
+      if (stop) {
+        s.host->StopStreams();
+        REXLOG_INFO("[kinect] flux caméra arrêtés (demande de dashnui, code 2)");
+      }
+      if (start[0] && !s.host->DepthRunning()) {
+        const bool ok = s.host->StartDepth();
+        REXLOG_INFO("[kinect] flux de profondeur 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
+        if (!ok) {
+          std::lock_guard<std::mutex> l(st.mu);
+          st.want[0] = false;
+        }
+      }
+      if (start[1] && !s.host->VideoRunning()) {
+        const bool ok = s.host->StartVideo();
+        REXLOG_INFO("[kinect] flux couleur (Bayer) 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
+        if (!ok) {
+          std::lock_guard<std::mutex> l(st.mu);
+          st.want[1] = false;
+        }
+      }
+    }
+#endif
+    for (const auto& d : run) {
+      CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
+      if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_log >= std::chrono::seconds(1)) {
+      const double secs = std::chrono::duration<double>(now - last_log).count();
+      const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();
+      if (n0 != last_n[0] || n1 != last_n[1])
+        REXLOG_INFO("[kinect] images remises aux rappels de dashnui : profondeur {:.1f}/s, couleur {:.1f}/s (totaux {} et {}, perdues {} et {})",
+                    (n0 - last_n[0]) / secs, (n1 - last_n[1]) / secs, n0, n1, st.dropped[0].load(), st.dropped[1].load());
+      last_n[0] = n0;
+      last_n[1] = n1;
+      last_log = now;
+    }
+  }
+}
+
+// PsCam code 5 : requête d'image. Renvoie 0x103 (en cours) ; l'achèvement passe par le rappel de la requête.
+uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
+  Streams& st = ST();
+  const uint32_t id = R32(base, b + 24);
+  const int kind = id == 4 ? 0 : id == 2 ? 1 : -1;
+  if (kind < 0) {
+    REXLOG_WARN("[kinect] PsCam code 5 : flux {} inconnu", id);
+    return 0xC000000Du;  // STATUS_INVALID_PARAMETER
+  }
+  StreamReq r{b, R32(base, b + 20), R32(base, b + 28), R32(base, b + 32), R32(base, b + 40)};
+  bool need_thread = false, set_cb = false;
+  {
+    std::lock_guard<std::mutex> l(st.mu);
+    st.pend[kind].push_back(r);
+    st.want[kind] = true;
+    need_thread = !st.thread_started;
+    st.thread_started = true;
+    set_cb = !st.callbacks_set;
+    st.callbacks_set = true;
+  }
+#ifdef DASH_HAVE_LIBUSB
+  if (set_cb && S().host) {
+    S().host->SetDepthCallback([](const dash::kinect::FramePtr& f) { OnFrame(0, f); });
+    S().host->SetVideoCallback([](const dash::kinect::FramePtr& f) { OnFrame(1, f); });
+  }
+#else
+  (void)set_cb;
+#endif
+  if (need_thread) {
+#ifdef DASH_HAVE_LIBUSB
+    // Sortie normale du processus : les flux du capteur sont arrêtés (sinon il continue d'émettre ; mesuré après un SIGKILL : registre 0x06 = 2).
+    std::atexit([] {
+      if (S().host) S().host->StopStreams();
+    });
+#endif
+    auto* ks = REX_KERNEL_STATE();
+    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
+    host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+      StreamLoop(ks);
+      return 0;
+    }));
+    host->set_name("Kinect stream");
+    host->Create();
+  }
+  st.cv.notify_all();
+  return 0x103;
+}
+
+// PsCam code 2 (arrêt de la caméra, sub_9E6B02D8 à l'arrêt de dashnui) : annule les requêtes en attente et arrête les flux.
+uint32_t StreamCancel() {
+  Streams& st = ST();
+  std::lock_guard<std::mutex> l(st.mu);
+  for (int k = 0; k < 2; ++k) {
+    for (const auto& r : st.pend[k]) st.done.push_back({r.block, r.cb, kStatusCancelled, 0, -1});
+    st.pend[k].clear();
+    st.want[k] = false;
+  }
+  st.stop_req = true;
+  st.cv.notify_all();
+  return 0;
+}
+
 // ---- moteur, accéléromètre, LED, série ---------------------------------------------------------------------------------------
 #ifdef DASH_HAVE_LIBUSB
 bool ReadMotor(dash::kinect::MotorState* out) {
@@ -451,7 +664,7 @@ uint32_t PsCamFirmwareCmd(uint8_t* base, uint32_t b) {
   return st;
 }
 
-uint32_t PsCam(uint8_t* base, uint32_t b) {
+uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
   const uint32_t code = R32(base, b);
   Sensor& s = S();
   if (code == 45) {  // enregistrement du rappel d'état de la caméra
@@ -460,15 +673,27 @@ uint32_t PsCam(uint8_t* base, uint32_t b) {
   }
   if (!Present()) return kStatusNotConnected;
   switch (code) {
-    case 0:  // état de l'appareil : 8 = application en marche
-      W32(base, b + 4, 8);
+    case 0:  // état de l'appareil : 8 = application en marche (XAM accepte {8, 2, 4}) ; dashnui (sub_9E6B0038, lr dans 0x9E49xxxx-0x9E82xxxx)
+             // ne tient pour prêt que 2 ou 4 (4 = mise en route complète : codes 27, 11…), l'état 8 le laisse « non prêt » (mesuré)
+      W32(base, b + 4, (lr >= 0x9E490000u && lr < 0x9E830000u) ? 4 : 8);
       return 0;
     case 13:  // version du firmware chargé : +16 u8, +17 u8, +18 u16, +20 u16 (jamais plus ancienne que le paquet : versions 0)
       base[b + 16] = 1;
       base[b + 17] = 0;
       W16(base, b + 18, 1);
       W16(base, b + 20, 0);
+      if (lr >= 0x9E490000u && lr < 0x9E830000u) {  // dashnui (sub_9E6AFEF8) lit en plus +4 / +5 : < 5 ou 0 = calibration simple (code 11)
+        base[b + 4] = 0;
+        base[b + 5] = 0;
+      }
       return 0;
+    case 2: return StreamCancel();  // arrêt de la caméra par dashnui : annule les images en attente, arrête les flux
+    case 5: return StreamSubmit(base, b);  // requête d'image (asynchrone, 0x103)
+    case 11:  // calibration simple (sub_9E6AF6D8) : 4212 octets, 13 réels + table de 2048 mots 16 ; sans calibration de la flash : zéros (hypothèse)
+      std::memset(base + b + 4, 0, 4208);
+      return 0;
+    case 24:  // table brute -> disparité (8192 mots 16 bits en +8, nombre en +12) : absente, dashnui construit la table identité
+      return R32(base, b + 8) ? kStatusNotFound : 0;
     case 19:
       return PsCamFirmwareCmd(base, b);
     case 20:  // GetParam(id, +24) -> valeur (+28) : 0 (ventilateur 2104 = arrêté)
@@ -649,6 +874,24 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
 
 // ---- imports noyau ----------------------------------------------------------------------------------------------------------
 
+namespace dash::kinect_hle {
+bool SensorPresent() { return Present(); }
+
+// Attend (au plus `timeout_ms`) que la machine d'état du capteur de XAM 13604 (0x81C2B2A4) atteigne l'état 12 (prêt). Sur la console
+// le capteur est prêt bien avant le démarrage du Dashboard ; ici XAM met environ 5 s à y arriver (état 1 : attente du démarrage
+// système, 3 s de temporisation à l'état 11) et le Dashboard interroge XamNuiGetDeviceStatus une seule fois, à son initialisation.
+bool WaitXamReady(int timeout_ms) {
+  if (!Present()) return false;
+  const auto t0 = std::chrono::steady_clock::now();
+  const uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  for (;;) {
+    if (R32(base, 0x81C2B2A4u) == 12) return true;
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeout_ms)) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+}
+}  // namespace dash::kinect_hle
+
 // UsbdGetNatalHub() : poignée opaque non nulle quand le capteur est présent, 0 sinon.
 REX_HOOK_RAW(__imp__UsbdGetNatalHub) {
   (void)base;
@@ -692,7 +935,7 @@ REX_HOOK_RAW(__imp__UsbdNatalHubRegisterNotificationCallback) {
 
 REX_HOOK_RAW(__imp__PsCamDeviceRequest) {
   const uint32_t b = ctx.r3.u32;
-  const uint32_t r = PsCam(base, b);
+  const uint32_t r = PsCam(base, b, static_cast<uint32_t>(ctx.lr));
   if (Trace()) REXLOG_INFO("[kinect-trace] PsCam code={} -> 0x{:08X} bloc: {}", R32(base, b), r, Hex(base, b, 56));
   ctx.r3.u64 = r;
 }

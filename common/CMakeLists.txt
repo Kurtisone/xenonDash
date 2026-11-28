@@ -37,6 +37,7 @@ add_library(xenondash_common OBJECT
     src/kernel_video.cpp
     src/kernel_xinputd.cpp
     src/kernel_kinect.cpp
+    src/kernel_nui_imports.cpp
     src/dash_test_pads.cpp
 )
 # Pilote hôte du capteur Kinect (libusb) : sans libusb-1.0 (pkg-config) le HLE se compile sans matériel (capteur toujours absent).
@@ -52,6 +53,9 @@ else()
   message(STATUS "xenondash_common : libusb-1.0 introuvable, HLE du capteur Kinect sans matériel")
 endif()
 target_include_directories(xenondash_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# libmspack (lzxd, lié dans librexruntime) : décodeur LZX persistant des LDI* (xam_kernel_stubs.cpp).
+target_include_directories(xenondash_common PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/xenondash-sdk/thirdparty/libmspack/libmspack/mspack)
 # Racine de XenonDash (tools/recipe_build.py, moteur de recettes) ; XENONDASH_ROOT dans l'environnement la remplace.
 get_filename_component(XENONDASH_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/.. ABSOLUTE)
 target_compile_definitions(xenondash_common PRIVATE XENONDASH_ROOT_DIR="${XENONDASH_ROOT_DIR}")

@@ -4,6 +4,8 @@
 
 #include "kernel_sdk_fn.h"
 
+#include <strings.h>
+
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -327,6 +329,36 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         ctx.r3.u64 = guest;
       }
     }
+  }
+  fn(ctx, base);
+}
+
+// XdfLoadXexFromCache(nom, drapeaux, version minimale, &module) : le Dashboard charge ses modules « système » (dashnui.xex, par
+// sub_921751D0 : nom nu, drapeaux 8) par le cache XDF, que le SDK ne connaît pas (stub : r3 inchangé, *module jamais écrit, puis
+// XexGetProcedureAddress sur un module nul). Pour dashnui.xex (module recompilé, partition système étendue), même sémantique que
+// XexLoadImage avec le chemin enregistré dans le manifeste ; les autres noms gardent le stub du SDK (comportement inchangé).
+extern "C" REX_FUNC(__imp__XexLoadImage);
+REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
+  static PPCFunc* fn = dash::SdkFunction("__imp__XdfLoadXexFromCache");
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  if (ctx.r3.u32 && lr >= 0x92000000u && lr < 0x93000000u &&
+      strcasecmp(reinterpret_cast<const char*>(base + ctx.r3.u32), "dashnui.xex") == 0) {
+    static uint32_t guest = 0;
+    static std::once_flag once;
+    std::call_once(once, [&] {
+      constexpr std::string_view kNui = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex";
+      guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(kNui.size() + 1));
+      std::memcpy(base + guest, kNui.data(), kNui.size());
+      base[guest + kNui.size()] = 0;
+    });
+    const uint32_t out = ctx.r6.u32, flags = ctx.r4.u32;
+    ctx.r3.u64 = guest;
+    __imp__XexLoadImage(ctx, base);
+    uint32_t h = 0;
+    if (out) std::memcpy(&h, base + out, 4);
+    REXLOG_INFO("[nui] XdfLoadXexFromCache(\"dashnui.xex\", flags 0x{:X}) par dash.xex (lr=0x{:08X}) -> XexLoadImage 0x{:08X}, module 0x{:08X}", flags,
+                lr, ctx.r3.u32, __builtin_bswap32(h));
+    return;
   }
   fn(ctx, base);
 }

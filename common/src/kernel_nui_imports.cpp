@@ -1,0 +1,166 @@
+// xenondash common - imports de dashnui.xex recompilé que le SDK ne sert pas (docs/xam_recompile.md, work/notes/dashnui_recomp.md).
+//
+// dashnui.xex (runtime NUI de Kinect, chargé par dash.xex) importe 100 fonctions de dash.xex par ordinal (bibliothèque D3D du
+// Dashboard) et des fonctions noyau/XAM. Ici :
+//   - dash::nui::CallDashExport : exécute la fonction recompilée de dash.xex portant l'ordinal (table d'exports de dash.xex, base
+//     10000) ; appelée par les thunks de dashboards/.../src_xui/dashnui_dash_imports.cpp (produit par tools/gen_nui_dash_imports.py) ;
+//   - les imports noyau dont le SDK n'a qu'un stub (qui laisse r3, souvent « succès » à tort, et n'écrit pas ses sorties) :
+//     KeSetTimer, EtxProducerLog/Unregister, KeSave/RestoreFloatingPointState, RtlUpcase/DowncaseUnicodeChar, XeKeysGetConsoleID,
+//     XAudio*RenderDriver*. Les imports `xam.xex` de dashnui passent par XAM recompilé (tools/gen_module_xam_imports.py).
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/ppc/context.h>
+#include <rex/ppc/function.h>
+#include <rex/system/function_dispatcher.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/user_module.h>
+#include <rex/system/xex_module.h>
+#include <rex/system/xtimer.h>
+
+namespace dash::nui {
+
+namespace {
+constexpr uint16_t kDashOrdBase = 10000;
+constexpr int kMaxThunks = 512;
+struct Cache {
+  std::atomic<uint32_t> thunk{0};
+  std::atomic<PPCFunc*> fn{nullptr};
+  std::atomic<uint32_t> addr{0};
+};
+Cache g_cache[kMaxThunks];
+std::atomic<int> g_unresolved{0};
+}  // namespace
+
+// Exécute la fonction de dash.xex d'ordinal `ordinal` avec le contexte de l'appelant (comme le ferait le thunk du chargeur).
+void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base) {
+  Cache* c = nullptr;
+  for (int i = 0; i < kMaxThunks; ++i) {
+    uint32_t t = g_cache[i].thunk.load();
+    if (t == thunk) { c = &g_cache[i]; break; }
+    if (t == 0) {
+      uint32_t expected = 0;
+      if (g_cache[i].thunk.compare_exchange_strong(expected, thunk) || expected == thunk) { c = &g_cache[i]; break; }
+    }
+  }
+  if (!c) { ctx.r3.u64 = 0; return; }
+  PPCFunc* fn = c->fn.load();
+  if (!fn) {
+    auto* ks = REX_KERNEL_STATE();
+    auto exe = ks ? ks->GetExecutableModule() : nullptr;
+    uint32_t addr = 0;
+    if (exe && exe->xex_module()) addr = exe->xex_module()->GetProcAddress(ordinal);
+    fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
+    if (!fn) {
+      if (g_unresolved.fetch_add(1) < 40)
+        REXLOG_WARN("[nui] import dash.xex #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente de dash.xex recompilé", ordinal, thunk,
+                    static_cast<uint32_t>(ctx.lr), addr);
+      ctx.r3.u64 = 0;
+      return;
+    }
+    c->addr.store(addr);
+    c->fn.store(fn);
+    REXLOG_INFO("[nui] import dash.xex #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", ordinal - 0, addr, static_cast<uint32_t>(ctx.lr));
+  }
+  fn(ctx, base);
+}
+
+}  // namespace dash::nui
+
+// ---- noyau ------------------------------------------------------------------------------------------------------------------
+
+// KeSetTimer(timer, dueTime, dpc) : comme KeSetTimerEx (kernel_timers.cpp) sans période. Renvoie TRUE si la minuterie était armée.
+REX_HOOK_RAW(__imp__KeSetTimer) {
+  using rex::system::X_KTIMER;
+  using rex::system::XTimer;
+  auto* t = reinterpret_cast<X_KTIMER*>(base + ctx.r3.u32);
+  auto timer = rex::system::XObject::GetNativeObject<XTimer>(REX_KERNEL_STATE(), t, t->header.type);
+  if (!timer) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  const uint8_t was_set = t->header.inserted;
+  timer->Cancel();
+  timer->SetTimer(static_cast<int64_t>(ctx.r4.s64), 0, ctx.r5.u32, 0, false);
+  t->header.inserted = 1;
+  ctx.r3.u64 = was_set ? 1 : 0;
+}
+
+// Traces de télémétrie (ETW de la console) : sans destinataire.
+REX_HOOK_RAW(__imp__EtxProducerLog) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__EtxProducerUnregister) { (void)base; ctx.r3.u64 = 0; }
+
+// KeSaveFloatingPointState / KeRestoreFloatingPointState : sans objet sur l'hôte (état flottant par fil), succès.
+REX_HOOK_RAW(__imp__KeSaveFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__KeRestoreFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
+
+namespace {
+// Majuscule/minuscule d'un caractère UTF-16 : ASCII, Latin-1, grec et cyrillique de base (assez pour les noms de fichiers et de profils).
+uint16_t Upcase(uint16_t c) {
+  if (c >= 'a' && c <= 'z') return c - 0x20;
+  if (c < 0x80) return c;
+  if ((c >= 0xE0 && c <= 0xFE && c != 0xF7)) return c - 0x20;
+  if (c == 0xFF) return 0x178;
+  if (c == 0xB5) return 0x39C;
+  if (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) return c - 0x20;
+  if (c >= 0x430 && c <= 0x44F) return c - 0x20;
+  if (c >= 0x450 && c <= 0x45F) return c - 0x50;
+  if (c >= 0x100 && c <= 0x17F && c != 0x131 && c != 0x138 && c != 0x149 && c != 0x17F) {
+    const bool odd_lower = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
+    if (odd_lower ? (c & 1) == 0 : (c & 1) == 1) return c - 1;
+  }
+  return c;
+}
+uint16_t Downcase(uint16_t c) {
+  if (c >= 'A' && c <= 'Z') return c + 0x20;
+  if (c < 0x80) return c;
+  if ((c >= 0xC0 && c <= 0xDE && c != 0xD7)) return c + 0x20;
+  if (c == 0x178) return 0xFF;
+  if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) return c + 0x20;
+  if (c >= 0x410 && c <= 0x42F) return c + 0x20;
+  if (c >= 0x400 && c <= 0x40F) return c + 0x50;
+  if (c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x138 && c != 0x149 && c != 0x17F) {
+    const bool odd_lower = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
+    if (odd_lower ? (c & 1) == 1 : (c & 1) == 0) return c + 1;
+  }
+  return c;
+}
+}  // namespace
+
+REX_HOOK_RAW(__imp__RtlUpcaseUnicodeChar) { (void)base; ctx.r3.u64 = Upcase(static_cast<uint16_t>(ctx.r3.u32)); }
+REX_HOOK_RAW(__imp__RtlDowncaseUnicodeChar) { (void)base; ctx.r3.u64 = Downcase(static_cast<uint16_t>(ctx.r3.u32)); }
+
+// XeKeysGetConsoleID(PBYTE consoleId, PCHAR hexString) : identifiant de console (5 octets) et sa forme hexadécimale (12 caractères + 0).
+// Pas d'identifiant de console : zéros (valeur neutre, rien de fabriqué) ; seules les sorties demandées sont écrites.
+REX_HOOK_RAW(__imp__XeKeysGetConsoleID) {
+  if (ctx.r3.u32) std::memset(base + ctx.r3.u32, 0, 5);
+  if (ctx.r4.u32) {
+    std::memset(base + ctx.r4.u32, '0', 12);
+    base[ctx.r4.u32 + 12] = 0;
+  }
+  ctx.r3.u64 = 0;
+}
+
+// Annulation d'écho multicanal du pilote audio (clients MEC) : aucun pilote ici. Le client est « enregistré » (poignée écrite par r4),
+// la capture ne rend aucune trame (le tampon de l'appelant est laissé tel quel), le compteur d'horloge avance de 1 par 256 échantillons
+// de 48 kHz (5,33 ms).
+REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
+  if (ctx.r4.u32) {
+    uint32_t v = __builtin_bswap32(1);
+    std::memcpy(base + ctx.r4.u32, &v, 4);
+  }
+  ctx.r3.u64 = 0;
+}
+REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__XAudioCaptureRenderDriverFrame) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__XAudioGetRenderDriverTic) {
+  (void)base;
+  static const auto t0 = std::chrono::steady_clock::now();
+  const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+  ctx.r3.u64 = static_cast<uint32_t>(us * 3 / 16000);  // 1 par 5,333 ms
+}

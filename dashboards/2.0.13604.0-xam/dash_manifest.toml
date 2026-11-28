@@ -90,3 +90,15 @@ guest_path = "\\sep\\20352400\\Guide.AvatarMiniCreator.xex"
 out_directory_path = "generated/dash/Guide_AvatarMiniCreator"
 function_table_base = 0x84F00000
 includes = ["Guide_AvatarMiniCreator_overrides.toml", "Guide_AvatarMiniCreator_auto_overrides.toml"]
+
+# dashnui.xex (runtime NUI de Kinect : flux de profondeur/couleur, suivi du squelette, voix, identité) recompilé comme module.
+# dash.xex le charge par XexLoadImage("dashnui.xex") (nom nu, quand le mode d'expérience annonce le Kinect) ; common/src/dash_xam_runtime.cpp
+# renvoie ce nom vers ce guest_path (partition système étendue, fichier 20352400/dashnui.xex du dossier de données). Base fixe 0x9E490000
+# (au-dessus de dash.xex, 0x92000000-0x92EA8000), table de fonctions 0x85000000 (physique, hors des autres). Copie du fichier dans
+# assets/sep/ (assets n'est pas versionné), comme Guide.AvatarMiniCreator.xex.
+[[modules]]
+file_path = "assets/sep/dashnui.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex"
+out_directory_path = "generated/dash/dashnui"
+function_table_base = 0x85000000
+includes = ["dashnui_overrides.toml", "dashnui_auto_overrides.toml"]

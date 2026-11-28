@@ -7,7 +7,7 @@ d'analyser, et signin.xex, createprofile.xex et gamerprofile.xex ont la même ba
 les autres (code généré faux). Le codegen du SDK (fork) refuse donc un recouvrement dès qu'un des deux modules est à générer.
 Les modules sont générés par groupes sans base commune (`--target`) : {xam, hud, vk, deviceselector, ximecore, signin},
 puis createprofile, puis gamerprofile, puis Guide_AvatarMiniCreator (même base) ; une exécution complète finale (tous les modules
-à jour, donc ignorés) écrit les fichiers de projet des neuf modules.
+à jour, donc ignorés) écrit les fichiers de projet des dix modules (dashnui.xex : base 0x9E490000, sans recouvrement).
 Ensuite : correctif des instructions de XAM (tools/xam_unimpl_patch.py) et fichiers d'imports `xam.xex` des modules
 (tools/gen_module_xam_imports.py).
 
@@ -17,8 +17,8 @@ import hashlib, os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 RG = os.path.join(ROOT, "sdk/bin/rexglue")
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator"]
-GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin"], ["createprofile"], ["gamerprofile"],
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui"]
+GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui"], ["createprofile"], ["gamerprofile"],
           ["Guide_AvatarMiniCreator"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
@@ -49,7 +49,7 @@ for group in GROUPS:
     run(RG, "codegen", "--ignore-stamp", MANIFEST, "--target", *group)
     print("groupe", group, "ok", flush=True)
 # Exécution complète : tous les modules sont à jour (ignorés), elle réécrit module_registry.cpp et dll_targets.cmake pour
-# les neuf modules. C'est aussi ce que fait la construction CMake (étape « Generating recompiled code »).
+# les dix modules. C'est aussi ce que fait la construction CMake (étape « Generating recompiled code »).
 run(RG, "codegen", MANIFEST)
 print("exécution complète ok", flush=True)
 
@@ -58,6 +58,10 @@ for m in ["hud"] + XUI:
     out = os.path.join(P, "src_hud/hud_xam_imports.cpp" if m == "hud" else f"src_xui/{m}_xam_imports.cpp")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_module_xam_imports.py"), os.path.join(GEN, m), out], check=True)
+# Imports `dash.xex` de dashnui (100 ordinaux D3D du Dashboard) : thunks définis à partir de la table d'imports de l'XEX.
+nui_xex = os.path.join(P, "assets/sep/dashnui.xex")
+if os.path.exists(nui_xex):
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, "src_xui/dashnui_dash_imports.cpp")], check=True)
 # Cohérence generated/ <-> entrées : CMakeLists.txt compare cette empreinte à celle du configure (FATAL_ERROR si l'écart est réel).
 with open(os.path.join(P, "generated", "inputs.sha256"), "w") as f:
     f.write(inputs_digest() + "\n")

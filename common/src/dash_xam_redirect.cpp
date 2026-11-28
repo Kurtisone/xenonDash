@@ -40,6 +40,11 @@
 #include <rex/system/xthread.h>
 #include <rex/types.h>
 
+namespace dash::kinect_hle {
+bool SensorPresent();               // common/src/kernel_kinect.cpp : capteur Kinect réel présent et utilisable
+bool WaitXamReady(int timeout_ms);  // idem : attend l'état « prêt » (12) de la machine d'état du capteur de XAM
+}
+
 namespace ngpu {
 // Vrai tant que le HUD de XAM (boite de message, clavier...) a quelque chose a montrer (native_gpu/src/hud_front.cpp, palier N2) ;
 // symbole faible : absent des executables sans rendu natif du HUD.
@@ -1614,7 +1619,26 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
     dash::xamredir::CallModuleImport(imp, ctx, base);
     return;
   }
-  if (static_cast<uint32_t>(ctx.lr) != 0x9231DC44u) {  // retour du bl de sub_9231DC28
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  // Chargement du runtime NUI (sub_92172590, retour 0x921725B0 : `mode & 2` = expérience Kinect, puis XexLoadImage("dashnui.xex")) :
+  // il doit suivre la présence du capteur. Capteur présent : valeur de XAM recompilé (bit 0x2 vérifié par le journal) ; absent
+  // (DASH_KINECT=0, libusb inutilisable, rien de branché) : r3 = 0 et *pMode non écrit, comportement inchangé.
+  if (lr == 0x921725B0u && dash::kinect_hle::SensorPresent()) {
+    // Ce fil est le travailleur d'initialisation du NUI (sub_92172AB8), pas le fil de l'interface : il attend que XAM ait un capteur
+    // prêt (sinon sub_92172590 lit XamNuiGetDeviceStatus « pas prêt » une seule fois et crée un hôte NUI vide).
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ready = dash::kinect_hle::WaitXamReady(20000);
+    REXLOG_INFO("[nui] attente du capteur prêt de XAM : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    const uint32_t out = ctx.r3.u32;
+    dash::xamredir::CallModuleImport(imp, ctx, base);
+    uint32_t mode = 0;
+    std::memcpy(&mode, base + out, 4);
+    mode = __builtin_bswap32(mode);
+    REXLOG_INFO("[nui] XamPackageManagerGetExperienceMode (sub_92172590) : capteur présent, XAM rend r3=0x{:08X}, mode=0x{:X}", ctx.r3.u32, mode);
+    return;
+  }
+  if (lr != 0x9231DC44u) {  // retour du bl de sub_9231DC28
     ctx.r3.u64 = 0;
     return;
   }
@@ -1631,6 +1655,39 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
     return;
   }
   dash::xamredir::CallModuleImport(imp, ctx, base);
+}
+// XamPackageManagerFindPackageContainingIndexedXEX (ordinal 1600) : sub_92177218 (init du NUI, par dash.xex) cherche « database.gmsodf »
+// du paquet NUIPACK (FFFE07DF00000008) par cet appel puis l'ouvre (XamContentOpenFile) ; le stub du SDK laissait r3 = pointeur du nom, lu
+// comme erreur (mesuré le 2026-11-28 : sub_92177218 rend 0x92003AB4). Avec le capteur : export de XAM recompilé (index de system.manifest) ;
+// sans capteur : HLE du SDK comme avant (le NUI n'est pas initialisé).
+REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
+  static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerFindPackageContainingIndexedXEX");
+  static dash::xamredir::ModuleImport imp{"XamPackageManagerFindPackageContainingIndexedXEX", 1600};
+  if (!dash::kinect_hle::SensorPresent()) {
+    if (hle) hle(ctx, base);
+    return;
+  }
+  const std::string name = ctx.r3.u32 ? reinterpret_cast<const char*>(base + ctx.r3.u32) : "";
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  const uint32_t out = ctx.r4.u32;
+  dash::xamredir::CallModuleImport(imp, ctx, base);
+  REXLOG_INFO("[nui] XamPackageManagerFindPackageContainingIndexedXEX(\"{}\") lr=0x{:08X} -> 0x{:08X}, chemin \"{}\"", name, lr, ctx.r3.u32,
+              out ? std::string(reinterpret_cast<const char*>(base + out), strnlen(reinterpret_cast<const char*>(base + out), 260)) : "");
+}
+// XamContentOpenFile (ordinal 617) : le SDK rend ERROR_FILE_NOT_FOUND (« arguments assumed »). sub_92177218 monte le paquet NUIPACK
+// sous la racine « NUIPACK » avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX : XAM recompilé
+// (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au SDK.
+REX_HOOK_RAW(__imp__XamContentOpenFile) {
+  static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
+  static dash::xamredir::ModuleImport imp{"XamContentOpenFile", 617};
+  if (ctx.r4.u32 && std::strcmp(reinterpret_cast<const char*>(base + ctx.r4.u32), "NUIPACK") == 0 &&
+      dash::kinect_hle::SensorPresent()) {
+    const std::string path = ctx.r5.u32 ? reinterpret_cast<const char*>(base + ctx.r5.u32) : "";
+    dash::xamredir::CallModuleImport(imp, ctx, base);
+    REXLOG_INFO("[nui] XamContentOpenFile(NUIPACK, \"{}\") -> 0x{:08X}", path, ctx.r3.u32);
+    return;
+  }
+  if (hle) hle(ctx, base);
 }
 #define DASH_XAM_AVATAR_HOOK(fn)                         \
   static dash::xamredir::Slot g_slot_##fn{#fn};          \

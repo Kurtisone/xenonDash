@@ -105,7 +105,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -113,6 +113,16 @@ foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Gui
         target_include_directories(dash_${xui_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
     endif()
 endforeach()
+
+# dashnui.xex (runtime NUI de Kinect, chargé par dash.xex) : fichier non versionné (assets/sep/dashnui.xex, copie de 20352400/dashnui.xex de la
+# mise à jour). Ses 100 imports par ordinal de dash.xex (D3D du Dashboard) sont définis dans src_xui/dashnui_dash_imports.cpp (produit par
+# tools/gen_nui_dash_imports.py) : ils appellent dash::nui::CallDashExport (common/src/kernel_nui_imports.cpp).
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/dashnui.xex)
+    message(WARNING "assets/sep/dashnui.xex absent : module NUI (dash_dashnui) non construit, pas de Kinect dans le Dashboard.")
+endif()
+if(TARGET dash_dashnui)
+    target_sources(dash_dashnui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dashnui_dash_imports.cpp)
+endif()
 
 # Crochets D3D de XAM (palier N2) : définitions fortes des sub_<adresse> de la bibliothèque D3D liée dans xam.xex ;
 # elles appellent hudd3d_call (exécutable : src/hud_d3d_trace.cpp, puis native_gpu/src/hud_front.cpp).
