@@ -35,6 +35,11 @@
 #include <thread>
 #include <vector>
 
+#include <sys/uio.h>
+#include <unistd.h>
+
+#include <cmath>
+
 #include <fmt/format.h>
 
 #include <rex/filesystem/devices/host_path_device.h>
@@ -82,9 +87,31 @@ void W16(uint8_t* b, uint32_t a, uint16_t v) {
   std::memcpy(b + a, &v, 2);
 }
 
+bool SafeR32(const uint8_t* base, uint32_t a, uint32_t* v) {  // lecture qui ne plante pas sur une adresse invitée non mappée
+  uint32_t raw = 0;
+  iovec lo{&raw, 4};
+  iovec re{const_cast<uint8_t*>(base) + a, 4};
+  if (process_vm_readv(getpid(), &lo, 1, &re, 1, 0) != 4) return false;
+  *v = __builtin_bswap32(raw);
+  return true;
+}
+
 bool EnvOff(const char* name) {
   const char* e = std::getenv(name);
   return e && (std::string_view(e) == "0" || std::string_view(e) == "off" || std::string_view(e) == "false");
+}
+// DASH_KINECT_TILT=0 : les demandes d'inclinaison de XAM / dashnui sont journalisées mais jamais relayées au moteur.
+// DASH_KINECT_TILT=sim : idem, et l'inclinaison demandée est SIMULÉE dans l'accéléromètre servi (le moteur réel ne bouge pas).
+bool TiltSim() {
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_KINECT_TILT");
+    return e && std::string_view(e) == "sim";
+  }();
+  return on;
+}
+bool TiltRelay() {
+  static const bool on = !EnvOff("DASH_KINECT_TILT") && !TiltSim();
+  return on;
 }
 bool Trace() {
   static const bool on = [] {
@@ -131,6 +158,8 @@ struct Sensor {
   uint32_t mca_counter = 1;                                                 // compteur de chargements audio (code Mca 23)
   uint32_t led_mode = 0xFFFFFFFFu;
   int last_tilt = 1000;
+  std::atomic<bool> cam_running{false};  // dashnui a démarré la caméra (PsCam code 27) et ne l'a pas arrêtée (code 2) : état 2
+  std::atomic<int> sim_tilt{0};  // DASH_KINECT_TILT=sim : inclinaison simulée (degrés), reflétée par l'accéléromètre
   std::chrono::steady_clock::time_point motor_read_at{};
 #ifdef DASH_HAVE_LIBUSB
   dash::kinect::MotorState motor_cache;
@@ -214,6 +243,8 @@ struct Replay {
   uint32_t first_index[2] = {0, 0};             // numéro d'image de la première image enregistrée
   uint16_t bcd = 0x010B;                        // version de la caméra (code PsCam 34)
   std::string serial;                           // chiffres du numéro de série
+  int16_t accel[3] = {0, 819, 0};               // accéléromètre servi en rejeu (capteur à plat par défaut)
+  double angle = 0;                             // angle du moteur (degrés) lu à l'enregistrement
   std::string record_dir;                       // enregistrement en cours (vide : aucun)
   uint32_t record_n = 90;
   std::atomic<uint32_t> recorded[2]{0, 0};
@@ -254,6 +285,9 @@ bool LoadReplay(const std::string& dir) {
     unsigned v = 0;
     if (std::sscanf(line.c_str(), "bcd=%x", &v) == 1) rp.bcd = static_cast<uint16_t>(v);
     else if (line.rfind("serial=", 0) == 0) rp.serial = line.substr(7);
+    else if (int ax, ay, az; std::sscanf(line.c_str(), "accel=%d,%d,%d", &ax, &ay, &az) == 3) {
+      rp.accel[0] = static_cast<int16_t>(ax), rp.accel[1] = static_cast<int16_t>(ay), rp.accel[2] = static_cast<int16_t>(az);
+    } else if (double a; std::sscanf(line.c_str(), "angle=%lf", &a) == 1) rp.angle = a;
     else if (std::sscanf(line.c_str(), "first_depth_index=%u", &v) == 1) rp.first_index[0] = v;
     else if (std::sscanf(line.c_str(), "first_color_index=%u", &v) == 1) rp.first_index[1] = v;
   }
@@ -264,6 +298,83 @@ bool LoadReplay(const std::string& dir) {
   REXLOG_INFO("[kinect] REJEU de {} : {} images de profondeur et {} de couleur en boucle (caméra bcd 0x{:04X}), sans matériel", dir,
               rp.frames[0].size(), rp.frames[1].size(), rp.bcd);
   return true;
+}
+
+// ---- calibration de profondeur (PsCam codes 11 et 24) ---------------------------------------------------------------------------
+// Paramètres fixes du PS1080 (commande 0x04 « get fixed params », charge utile de 5 mots nuls : LECTURE SEULE) : 322 octets ; le
+// premier mot (2 octets) est nul, puis la structure ; à l'octet 94 de la réponse, quatre flottants LE : distance émetteur-CMOS
+// (7,5), distance CMOS IR-RGB (2,3), distance de référence (120), taille de pixel de référence (0,1042) (mesuré sur le capteur).
+// Le tableau « décalage brut -> profondeur » que le pilote noyau fournit à dashnui (code 11, 2048 mots) est ici calculé par la
+// formule d'OpenNI (ShiftToDepth) avec ces paramètres : m = (i/4 - K - 0,375) * taille_pixel ; z = 10 * (m * ZPD / (dcl - m) + ZPD)
+// (K = 200, coefficient 4, échelle 10 : valeurs de la structure ; accord à 1 % avec 1/z = 3,3309 - 0,0030711 i, mesure de Burrus).
+struct DepthCal {
+  float dcl = 7.5f, rcmos = 2.3f, zpd = 120.0f, zpps = 0.1042f;
+  int k = 200;
+  bool from_device = false;
+  uint16_t t[2048] = {};  // profondeur en mm (13 bits) pour chaque valeur brute 0..2047 ; 0 = invalide
+};
+std::vector<uint8_t>& FixedParamsRaw() {
+  static std::vector<uint8_t> raw;
+  return raw;
+}
+const DepthCal& Cal() {
+  static const DepthCal* cal = [] {
+    auto* c = new DepthCal;
+    std::vector<uint8_t> raw;
+    if (S().replay) {
+      ReadWholeFile(fs::path(std::getenv("DASH_KINECT_REPLAY")) / "fixed_params.bin", &raw);
+    }
+#ifdef DASH_HAVE_LIBUSB
+    else if (S().host && S().host->Info(Device::Camera).open) {
+      const uint8_t zero[10] = {};
+      raw.resize(512);
+      size_t n = raw.size();
+      if (S().host->Command(0x04, zero, sizeof(zero), raw.data(), &n)) raw.resize(n);
+      else raw.clear();
+    }
+#endif
+#ifdef DASH_HAVE_LIBUSB
+    if (S().host && !S().replay) {  // échantillon de l'accéléromètre pour meta.txt (rejeu complet)
+      dash::kinect::MotorState m;
+      if (S().host->GetMotorState(&m)) {
+        RP().accel[0] = m.accel_x, RP().accel[1] = m.accel_y, RP().accel[2] = m.accel_z;
+        RP().angle = m.angle_deg;
+      }
+    }
+#endif
+    if (raw.size() >= 94 + 16) {
+      auto f = [&](size_t o) {
+        float v;
+        std::memcpy(&v, raw.data() + o, 4);  // LE hôte
+        return v;
+      };
+      const float a = f(94), b = f(98), z = f(102), p = f(106);
+      if (a > 0 && z > 0 && p > 0 && a < 100 && z < 1000) {
+        c->dcl = a, c->rcmos = b, c->zpd = z, c->zpps = p;
+        c->from_device = true;
+      }
+      FixedParamsRaw() = raw;
+    }
+    for (int i = 0; i < 2048; ++i) {
+      const double m = (i / 4.0 - c->k - 0.375) * c->zpps;
+      const double d = c->dcl - m;
+      double z = 0;
+      if (d > 0.0) z = 10.0 * (m * c->zpd / d + c->zpd);
+      c->t[i] = (i >= 2047 || z < 100.0 || z >= 8192.0) ? 0 : static_cast<uint16_t>(std::lround(z));
+    }
+    REXLOG_INFO("[kinect] calibration de profondeur ({}) : émetteur-CMOS {:.3f}, référence {:.1f}, pixel {:.4f}, K {} ; t[600]={} t[800]={} t[1000]={} mm",
+                c->from_device ? "paramètres fixes du capteur" : "valeurs par défaut", c->dcl, c->zpd, c->zpps, c->k, c->t[600], c->t[800], c->t[1000]);
+    return c;
+  }();
+  return *cal;
+}
+// Conversion de profondeur remise à dashnui : DASH_KINECT_DEPTH=raw laisse les valeurs brutes de 11 bits ; par défaut (hypothèse) mm.
+bool DepthInMm() {
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_KINECT_DEPTH");
+    return !(e && std::string_view(e) == "raw");
+  }();
+  return on;
 }
 
 // Démarre le pilote hôte (une fois) et décide si le capteur est présent. Appelé par les premiers imports Usbd/PsCam.
@@ -538,7 +649,11 @@ void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index)
 #ifdef DASH_HAVE_LIBUSB
       if (S().host) bcd = S().host->Info(Device::Camera).bcd_device;
 #endif
-      m << fmt::format("bcd={:04X}\nserial={}\n", bcd, SerialNumber12());
+      m << fmt::format("bcd={:04X}\nserial={}\naccel={},{},{}\nangle={:.1f}\n", bcd, SerialNumber12(), rp.accel[0], rp.accel[1], rp.accel[2], rp.angle);
+      if (!FixedParamsRaw().empty()) {
+        std::ofstream fp(fs::path(rp.record_dir) / "fixed_params.bin", std::ios::binary | std::ios::trunc);
+        fp.write(reinterpret_cast<const char*>(FixedParamsRaw().data()), static_cast<std::streamsize>(FixedParamsRaw().size()));
+      }
     }
     m << fmt::format("first_{}_index={}\n", name, index);
   }
@@ -553,7 +668,17 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
   uint32_t status = 0, nbytes = 0;
   if (src_bytes >= need && r.len >= need) {
-    std::memcpy(base + r.buf, src, need);
+    if (kind == 0 && DepthInMm()) {  // valeurs brutes de 11 bits -> profondeur en mm (même table que le code 11) ; l'enregistrement garde le brut
+      const DepthCal& c = Cal();
+      for (uint32_t i = 0; i < need; i += 2) {
+        const uint16_t raw = static_cast<uint16_t>((src[i] << 8) | src[i + 1]);
+        const uint16_t mm = raw < 2048 ? c.t[raw] : 0;
+        base[r.buf + i] = static_cast<uint8_t>(mm >> 8);
+        base[r.buf + i + 1] = static_cast<uint8_t>(mm);
+      }
+    } else {
+      std::memcpy(base + r.buf, src, need);
+    }
     nbytes = need;
     RecordFrame(kind, src, need, index);
   } else {
@@ -654,6 +779,24 @@ void StreamLoop(rex::system::KernelState* ks) {
       if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
     }
     const auto now = std::chrono::steady_clock::now();
+    if (const char* peek = std::getenv("DASH_KINECT_PEEK"); peek && *peek) {  // diagnostic : mots invités lus toutes les 2 s (liste d'adresses hex)
+      static auto last_peek = now;
+      if (now - last_peek >= std::chrono::seconds(2)) {
+        last_peek = now;
+        std::string line;
+        const uint8_t* mem = ks->memory()->virtual_membase();
+        std::string list = peek;
+        for (size_t pos = 0; pos < list.size();) {
+          size_t comma = list.find(',', pos);
+          if (comma == std::string::npos) comma = list.size();
+          const uint32_t a = static_cast<uint32_t>(std::strtoul(list.substr(pos, comma - pos).c_str(), nullptr, 16));
+          uint32_t v = 0;
+          line += SafeR32(mem, a, &v) ? fmt::format(" {:08X}={:08X}", a, v) : fmt::format(" {:08X}=?", a);
+          pos = comma + 1;
+        }
+        REXLOG_INFO("[kinect-peek]{}", line);
+      }
+    }
     if (now - last_log >= std::chrono::seconds(1)) {
       const double secs = std::chrono::duration<double>(now - last_log).count();
       const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();
@@ -676,6 +819,7 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
     REXLOG_WARN("[kinect] PsCam code 5 : flux {} inconnu", id);
     return 0xC000000Du;  // STATUS_INVALID_PARAMETER
   }
+  Cal();  // première lecture des paramètres fixes ICI (fil invité), jamais dans le rappel libusb
   StreamReq r{b, R32(base, b + 20), R32(base, b + 28), R32(base, b + 32), R32(base, b + 40)};
   bool need_thread = false, set_cb = false;
   {
@@ -827,7 +971,7 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
   switch (code) {
     case 0:  // état de l'appareil : 8 = application en marche (XAM accepte {8, 2, 4}) ; dashnui (sub_9E6B0038, lr dans 0x9E49xxxx-0x9E82xxxx)
              // ne tient pour prêt que 2 ou 4 (4 = mise en route complète : codes 27, 11…), l'état 8 le laisse « non prêt » (mesuré)
-      W32(base, b + 4, (lr >= 0x9E490000u && lr < 0x9E830000u) ? 4 : 8);
+      W32(base, b + 4, (lr >= 0x9E490000u && lr < 0x9E830000u) ? (s.cam_running.load() ? 2 : 4) : 8);
       return 0;
     case 13:  // version du firmware chargé : +16 u8, +17 u8, +18 u16, +20 u16 (jamais plus ancienne que le paquet : versions 0)
       base[b + 16] = 1;
@@ -839,11 +983,25 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
         base[b + 5] = 0;
       }
       return 0;
-    case 2: return StreamCancel();  // arrêt de la caméra par dashnui : annule les images en attente, arrête les flux
+    case 27: s.cam_running = true; return 0;  // mise en route (+28 = 1 ou 3) : l'état rendu au code 0 devient 2 (en marche)
+    case 2: s.cam_running = false; return StreamCancel();  // arrêt de la caméra par dashnui : annule les images en attente, arrête les flux
     case 5: return StreamSubmit(base, b);  // requête d'image (asynchrone, 0x103)
-    case 11:  // calibration simple (sub_9E6AF6D8) : 4212 octets, 13 réels + table de 2048 mots 16 ; sans calibration de la flash : zéros (hypothèse)
+    case 11: {  // calibration simple (sub_9E6AF6D8), disposition lue dans le code de dashnui (voir work/notes/nui_calib.md §2) :
+                // +8..+96 : 12 réels BE (deux jeux de 6, rangés en flottants à 0x9E7F80B0 et 0x9E7F80D8 : non établis, zéros) ;
+                // +104 : réel f2 (échelle de la table inverse) ; +112 : 2048 mots 16 BE = profondeur (mm, 13 bits, 0 = invalide) par
+                // valeur brute ; +4212 : mot 16 K (décalage constant). dashnui en tire la table inverse « profondeur -> décalage »
+                // out[v] = 16 * f2 * (i/4 - K) (i = plus grand indice de la table avec t[i] <= v).
+      const DepthCal& c = Cal();
       std::memset(base + b + 4, 0, 4208);
+      const double f2 = 1.0;  // hypothèse (non établie)
+      uint64_t bits;
+      std::memcpy(&bits, &f2, 8);
+      bits = __builtin_bswap64(bits);
+      std::memcpy(base + b + 104, &bits, 8);
+      for (int i = 0; i < 2048; ++i) W16(base, b + 112 + 2 * i, c.t[i]);
+      W16(base, b + 4212, static_cast<uint16_t>(c.k));
       return 0;
+    }
     case 24:  // table brute -> disparité (8192 mots 16 bits en +8, nombre en +12) : absente, dashnui construit la table identité
       return R32(base, b + 8) ? kStatusNotFound : 0;
     case 19:
@@ -926,23 +1084,63 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       }
       return 0;
     }
-    case 0x0F0410: {  // état du moteur : 65 octets ; entiers 16 bits BE à partir de +8 (accéléromètre x,y,z en +14,+16,+18)
+    case 0x0F0410: {  // état du moteur : 65 octets (disposition établie dans XAM : voir work/notes/nui_calib.md §1)
+      // sub_819F45C8 (NatalMotor_GetStatus) lit : neuf entiers 16 bits signés BE en +8..+24 (trois triplets x,y,z), un mot en +34
+      // dont les 2 bits de poids faible (octet +37) sont les drapeaux de mouvement, un octet d'état en +38 ; le statut du bloc
+      // (+12 du bloc de requête) doit rester 0. XamNuiCameraElevationGetAngle (818CAB80) en déduit l'angle : atan2(+24, +22) en
+      // degrés + 0,5, tronqué (cas sans calibration d'accéléromètre) : le triplet +20/+22/+24 est donc l'accéléromètre (x, y, z),
+      // y vertical à plat (mesuré : y = 823 ~ 1 g, z ~ 0). Les deux autres triplets reçoivent le même vecteur (usage non établi).
       if (!ptr) return 0;
       std::memset(base + ptr, 0, 65);
+      int16_t ax = s.replay ? RP().accel[0] : 0, ay = s.replay ? RP().accel[1] : 819, az = s.replay ? RP().accel[2] : 0;  // rejeu : valeurs enregistrées
+      uint8_t status = 0;
+      double angle = 0;
 #ifdef DASH_HAVE_LIBUSB
       dash::kinect::MotorState m;
-      if (ReadMotor(&m)) {
-        W16(base, ptr + 14, static_cast<uint16_t>(m.accel_x));
-        W16(base, ptr + 16, static_cast<uint16_t>(m.accel_y));
-        W16(base, ptr + 18, static_cast<uint16_t>(m.accel_z));
-        W16(base, ptr + 20, static_cast<uint16_t>((static_cast<uint8_t>(static_cast<int8_t>(m.angle_deg * 2)) << 8) | m.status));
+      if (!s.replay && ReadMotor(&m)) {
+        ax = m.accel_x;
+        ay = m.accel_y;
+        az = m.accel_z;
+        status = m.status;
+        angle = m.angle_deg;
       }
 #endif
+      if (TiltSim()) {  // moteur simulé : gravité tournée de l'angle demandé (angle XAM = atan2(z, y), mesuré sur le matériel : -14 deg -> z = -189)
+        const double th = s.sim_tilt.load() * M_PI / 180.0;
+        ax = 0;
+        ay = static_cast<int16_t>(std::lround(819.0 * std::cos(th)));
+        az = static_cast<int16_t>(std::lround(819.0 * std::sin(th)));
+        angle = s.sim_tilt.load();
+      }
+      for (uint32_t off : {8u, 14u, 20u}) {
+        W16(base, ptr + off, static_cast<uint16_t>(ax));
+        W16(base, ptr + off + 2, static_cast<uint16_t>(ay));
+        W16(base, ptr + off + 4, static_cast<uint16_t>(az));
+      }
+      // Octet d'état (+38) : XAM le range tel quel (table identité 0..9 relue en mémoire invitée à 0x81BE7A08, mesuré) dans
+      // TiltGetStatus.état ; statut brut du moteur (0 arrêté, 1 butée, 4 en mouvement, 8 indéfini) [hypothèse : mêmes valeurs].
+      // Drapeaux (+37, 2 bits) : mouvement (4) -> 1 [hypothèse].
+      if (TiltSim()) status = 0;
+      base[ptr + 37] = (status & 4) ? 1 : 0;
+      base[ptr + 38] = status <= 9 ? status : 0;
+      static std::atomic<int> n{0};
+      if (Trace() && n.fetch_add(1) < 3) {
+        REXLOG_INFO("[kinect-trace] Detroit 0xF0410 : accel ({}, {}, {}) angle matériel {:.1f} statut {} ; table 0x81BE7A08 : {} ; vecteur 0x81C06860 : {}",
+                    ax, ay, az, angle, status, Hex(base, 0x81BE7A08, 40), Hex(base, 0x81C06860, 32));
+      }
       return 0;
     }
     case 0x033148:  // inclinaison : +24 = angle (degrés, entier 16 bits)
     case 0x03314C: {
       const int deg = std::clamp(static_cast<int>(static_cast<int16_t>(R16(base, b + 24))), -kMaxTiltDegrees, kMaxTiltDegrees);
+      static std::atomic<int> nt{0};
+      if (!TiltRelay()) {
+        if (TiltSim()) s.sim_tilt = deg;
+        if (nt.fetch_add(1) < 20)
+          REXLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) : journalisée, NON relayée (DASH_KINECT_TILT={})", deg, code,
+                      TiltSim() ? "sim, angle simulé" : "0");
+        return 0;
+      }
 #ifdef DASH_HAVE_LIBUSB
       if (s.host) {
         const bool ok = s.host->SetTilt(deg);
@@ -957,7 +1155,7 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
     }
     case 0x033040: {  // arrêt du mouvement
 #ifdef DASH_HAVE_LIBUSB
-      if (s.host) s.host->StopMotor();
+      if (s.host && TiltRelay()) s.host->StopMotor();
 #endif
       return 0;
     }
@@ -1093,8 +1291,22 @@ REX_HOOK_RAW(__imp__PsCamDeviceRequest) {
   ctx.r3.u64 = r;
 }
 
+// Remontée de la pile invitée par les chaînes de retour (adresse de retour sauvegardée en -8(SP de l'appelant)).
+std::string GuestBacktrace(const uint8_t* base, uint32_t sp, int n) {
+  std::string out = fmt::format(" (sp 0x{:08X})", sp);
+  for (int i = 0; i < n; ++i) {
+    uint32_t caller = 0, lr = 0;
+    if (!SafeR32(base, sp, &caller) || caller <= sp || caller - sp > 0x100000u || !SafeR32(base, caller - 8, &lr)) break;
+    out += fmt::format(" 0x{:08X}", lr);
+    sp = caller;
+  }
+  return out;
+}
+
 REX_HOOK_RAW(__imp__DetroitDeviceRequest) {
   const uint32_t b = ctx.r3.u32;
+  if (const uint32_t c = R32(base, b + 8); (c == 0x03314C || c == 0x033148) && !TiltRelay())
+    REXLOG_INFO("[kinect] inclinaison : appelant lr 0x{:08X}, pile :{}", static_cast<uint32_t>(ctx.lr), GuestBacktrace(base, ctx.r1.u32, 10));
   const uint32_t r = Detroit(base, b);
   W32(base, b + 12, r);  // statut de la requête (XAM le relit ici quand r3 n'est pas utilisé)
   if (Trace())
