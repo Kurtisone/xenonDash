@@ -14,10 +14,11 @@
 // Signatures relevées dans le code recompilé (dashboards/2.0.13604.0-xam/generated/xam/) :
 //   HalSendSMCMessage(r3 = buffer d'entree, r4 = buffer de sortie) ; retour teste `< 0`, donc
 //   0 = succes. EtxProducerRegister et XeKeysGetStatus ne sont pas inspectés au-delà de r3.
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -33,6 +34,10 @@
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/lzx.h>
+extern "C" {
+#include <mspack.h>
+#include <lzx.h>
+}
 
 namespace {
 
@@ -387,11 +392,60 @@ REX_HOOK_RAW(__imp__EtxConsumerProcessLogs) {
 //                          r7 = espace de travail ou 0, r8 = UINT* cbSrcBufferMin, r9 = HANDLE* sortie) ; 0 = succès.
 //   LDIDecompress(r3 = handle, r4 = source, r5 = taille source, r6 = destination, r7 = UINT* taille destination, entrée/sortie).
 //   LDIResetDecompression(r3 = handle), LDIDestroyDecompression(r3 = handle) ; 0 = succès.
-// Les deux appelants remettent l'état à zéro entre deux blocs (Reset, ou Create/Destroy par bloc) : chaque LDIDecompress est
-// décodé comme un flux LZX indépendant (lzx_decompress du SDK, libmspack), la taille de destination demandée étant exacte.
+// Chaque poignée garde un décodeur LZX persistant (lzxd de libmspack, exporté par librexruntime) : fenêtre, R0-R2 et état de bloc
+// survivent d'un appel à l'autre. dashnui.xex enchaîne ainsi les morceaux de database.gmsodf (un cadre de 32 Ko par appel, sans
+// Reset) ; décodé appel par appel comme un flux indépendant, le 2e morceau échouait (« erreur LZX 11 », 24484 -> 32768 octets).
+// Les appelants de XAM remettent l'état à zéro entre deux blocs (Reset, ou Create/Destroy par bloc) : comportement inchangé.
+// Chaque morceau est un cadre complet aligné sur 16 bits : le tampon de bits est vidé au début de chaque appel (comme le
+// réalignement de fin de cadre du format CAB). Pour ne pas laisser lzxd entamer le cadre suivant (sa boucle va jusqu'à
+// offset/32768 + 1), on demande taille - 1 octets (un seul cadre décodé) puis le dernier octet, pris dans le reste du cadre.
 namespace {
+struct LdiFile {
+  const uint8_t* src = nullptr;
+  uint8_t* dst = nullptr;
+  uint32_t size = 0, pos = 0;
+};
+int LdiRead(mspack_file* f, void* buf, int n) {
+  auto* lf = reinterpret_cast<LdiFile*>(f);
+  const uint32_t k = std::min<uint32_t>(uint32_t(n), lf->size - lf->pos);
+  std::memcpy(buf, lf->src + lf->pos, k);
+  lf->pos += k;
+  return int(k);
+}
+int LdiWrite(mspack_file* f, void* buf, int n) {
+  auto* lf = reinterpret_cast<LdiFile*>(f);
+  const uint32_t k = std::min<uint32_t>(uint32_t(n), lf->size - lf->pos);
+  std::memcpy(lf->dst + lf->pos, buf, k);
+  lf->pos += k;
+  return int(k);
+}
+void* LdiAlloc(mspack_system*, size_t n) { return std::calloc(n, 1); }
+void LdiFree(void* p) { std::free(p); }
+void LdiCopy(void* s, void* d, size_t n) { std::memcpy(d, s, n); }
+void LdiMessage(mspack_file*, const char*, ...) {}
+mspack_system* LdiSys() {
+  static mspack_system sys = [] {
+    mspack_system s{};
+    s.read = LdiRead;
+    s.write = LdiWrite;
+    s.alloc = LdiAlloc;
+    s.free = LdiFree;
+    s.copy = LdiCopy;
+    s.message = LdiMessage;
+    return s;
+  }();
+  return &sys;
+}
+struct LdiState {
+  uint32_t window = 0;
+  lzxd_stream* lzx = nullptr;
+  LdiFile in, out;
+  ~LdiState() {
+    if (lzx) lzxd_free(lzx);
+  }
+};
 std::mutex g_ldi_mu;
-std::unordered_map<uint32_t, uint32_t> g_ldi_window;  // handle -> taille de fenêtre
+std::unordered_map<uint32_t, std::unique_ptr<LdiState>> g_ldi;  // poignée -> décodeur
 uint32_t g_ldi_next = 0x4C440001u;
 std::atomic<long> g_ldi_calls{0}, g_ldi_errors{0};
 uint32_t LdiRd32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
@@ -410,7 +464,9 @@ REX_HOOK_RAW(__imp__LDICreateDecompression) {
   {
     std::lock_guard<std::mutex> lock(g_ldi_mu);
     h = g_ldi_next++;
-    g_ldi_window[h] = window;
+    auto st = std::make_unique<LdiState>();
+    st->window = window;
+    g_ldi[h] = std::move(st);
   }
   LdiWr32(base + out, h);
   if (g_ldi_calls.fetch_add(1) < 4)
@@ -420,23 +476,43 @@ REX_HOOK_RAW(__imp__LDICreateDecompression) {
 
 REX_HOOK_RAW(__imp__LDIDecompress) {
   const uint32_t h = ctx.r3.u32, src = ctx.r4.u32, src_size = ctx.r5.u32, dst = ctx.r6.u32, pdst = ctx.r7.u32;
-  uint32_t window = 0;
-  {
-    std::lock_guard<std::mutex> lock(g_ldi_mu);
-    auto it = g_ldi_window.find(h);
-    if (it != g_ldi_window.end()) window = it->second;
-  }
   const uint32_t dst_size = pdst ? LdiRd32(base + pdst) : 0;
-  if (!window || !src || !dst || !dst_size || dst_size > window) {
+  std::lock_guard<std::mutex> lock(g_ldi_mu);
+  auto it = g_ldi.find(h);
+  LdiState* st = it != g_ldi.end() ? it->second.get() : nullptr;
+  if (!st || !src || !src_size || !dst || !dst_size || dst_size > LZX_FRAME_SIZE) {
     REXLOG_WARN("[ldi] LDIDecompress(handle {:08X}, source {} octets, destination {} octets) : paramètres refusés", h, src_size,
                 dst_size);
     ctx.r3.u64 = 2;  // MDI_ERROR_BAD_PARAMETERS
     return;
   }
-  const int rc = lzx_decompress(base + src, src_size, base + dst, dst_size, window, nullptr, 0);
-  if (rc != 0) {
+  st->in = LdiFile{base + src, nullptr, src_size, 0};
+  st->out = LdiFile{nullptr, base + dst, dst_size, 0};
+  if (!st->lzx) {
+    st->lzx = lzxd_init(LdiSys(), reinterpret_cast<mspack_file*>(&st->in), reinterpret_cast<mspack_file*>(&st->out),
+                        __builtin_ctz(st->window), 0, 0x10000, 0, 0);
+  }
+  int rc = st->lzx ? MSPACK_ERR_OK : MSPACK_ERR_NOMEMORY;
+  if (st->lzx) {
+    lzxd_stream* z = st->lzx;
+    z->input = reinterpret_cast<mspack_file*>(&st->in);
+    z->output = reinterpret_cast<mspack_file*>(&st->out);
+    z->i_ptr = z->i_end = z->inbuf;  // nouveau cadre : tampons de bits et d'entrée vidés
+    z->bit_buffer = 0;
+    z->bits_left = 0;
+    z->input_end = 0;
+    if (dst_size < LZX_FRAME_SIZE) lzxd_set_output_length(z, z->offset + dst_size);  // dernier cadre, plus court
+    rc = dst_size > 1 ? lzxd_decompress(z, dst_size - 1) : MSPACK_ERR_OK;
+    if (rc == MSPACK_ERR_OK) rc = lzxd_decompress(z, 1);
+    if (rc == MSPACK_ERR_OK && st->out.pos != dst_size) rc = MSPACK_ERR_DECRUNCH;
+  }
+  if (rc != MSPACK_ERR_OK) {
     if (g_ldi_errors.fetch_add(1) < 8)
       REXLOG_WARN("[ldi] LDIDecompress(handle {:08X}, {} -> {} octets) : erreur LZX {}", h, src_size, dst_size, rc);
+    if (st->lzx) {  // état inutilisable : le prochain appel repart d'un flux neuf
+      lzxd_free(st->lzx);
+      st->lzx = nullptr;
+    }
     ctx.r3.u64 = 4;  // MDI_ERROR_FAILED
     return;
   }
@@ -446,12 +522,21 @@ REX_HOOK_RAW(__imp__LDIDecompress) {
 REX_HOOK_RAW(__imp__LDIResetDecompression) {
   (void)base;
   std::lock_guard<std::mutex> lock(g_ldi_mu);
-  ctx.r3.u64 = g_ldi_window.count(ctx.r3.u32) ? 0 : 2;
+  auto it = g_ldi.find(ctx.r3.u32);
+  if (it == g_ldi.end()) {
+    ctx.r3.u64 = 2;
+    return;
+  }
+  if (it->second->lzx) {  // flux neuf au prochain LDIDecompress
+    lzxd_free(it->second->lzx);
+    it->second->lzx = nullptr;
+  }
+  ctx.r3.u64 = 0;
 }
 
 REX_HOOK_RAW(__imp__LDIDestroyDecompression) {
   (void)base;
   std::lock_guard<std::mutex> lock(g_ldi_mu);
-  g_ldi_window.erase(ctx.r3.u32);
+  g_ldi.erase(ctx.r3.u32);
   ctx.r3.u64 = 0;
 }

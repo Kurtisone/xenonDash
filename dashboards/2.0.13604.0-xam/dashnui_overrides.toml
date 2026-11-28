@@ -1,0 +1,2 @@
+# Corrections manuelles de dashnui.xex (runtime NUI) : aucune pour l instant (voir dashnui_auto_overrides.toml, ecrit par tools/codegen_module.py).
+[functions]
