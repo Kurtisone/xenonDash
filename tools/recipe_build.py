@@ -1139,33 +1139,37 @@ class Build:
         # vers un second point d'entree, Kinect Adventures! 0x82B33308) sans declarer la fonction. L'adresse devient une fonction
         # utilisateur, le codegen est refait (la boucle reprend son etat : une passe) puis la compilation reprend.
         repairs = 0
-        regenerated = set()
+        patched = set()
         while rc != 0 and self.mode == "generic" and repairs < 4:
             text = open(lp, errors="replace").read()
-            hits = re.findall(r"(/\S*?generated/default/xdgame_recomp\.(\d+)\.cpp):\d+:\d+: error: use of undeclared identifier '(sub_[0-9A-F]{8})'", text)
+            hits = re.findall(r"(/\S*?generated/default)/xdgame_recomp\.(\d+)\.cpp:\d+:\d+: error: use of undeclared identifier '(sub_[0-9A-F]{8})'", text)
             if not hits:
                 break
             new_fn = add_user_functions(self.info["title_id"], [int(h[2][4:], 16) for h in hits], "compilation : appel d'une fonction non declaree")
-            # Un fichier genere dont le contenu n'a pas change n'est pas reecrit par le codegen, mais son en-tete par partition
-            # (xdgame_funcs.N.h) doit declarer la fonction nouvelle : on supprime ces fichiers pour qu'ils soient regeneres.
-            stale = sorted({(h[0], h[1]) for h in hits if h[1] not in regenerated})
-            if not new_fn and not stale:
+            if new_fn:   # fonction inconnue du codegen : on la lui declare puis on refait la passe (la boucle reprend son etat)
+                try:
+                    os.remove(self.stamp("codegen"))
+                except OSError:
+                    pass
+                self.do_codegen(prog)
+            # Le codegen ne declare dans l'en-tete d'une partition (xdgame_funcs.N.h) que les fonctions qu'il voit appelees ;
+            # un appel terminal conditionnel (bdz/bne vers une fonction, Kinect Adventures! 0x82D232F8) lui echappe : on ajoute
+            # la declaration a l'en-tete de la partition fautive (idempotent, refait apres chaque codegen).
+            todo = sorted({(h[0], h[1], h[2]) for h in hits if (h[1], h[2]) not in patched})
+            if not new_fn and not todo:
                 break
             repairs += 1
-            for path, num in stale:
-                regenerated.add(num)
-                for f in (path, os.path.join(os.path.dirname(path), f"xdgame_funcs.{num}.h")):
-                    try:
-                        os.remove(f)
-                    except OSError:
-                        pass
-            try:
-                os.remove(self.stamp("codegen"))     # la liste des fonctions n'a peut-etre pas change : on force la passe
-            except OSError:
-                pass
-            log(f"{len(set(h[2] for h in hits))} fonction(s) appelee(s) mais non declaree(s) ({len(new_fn)} nouvelle(s)) -> nouveau codegen, "
-                f"{len(stale)} fichier(s) regenere(s) (reparation {repairs}) : " + ", ".join(sorted(set(h[2] for h in hits))[:8]))
-            self.do_codegen(prog)
+            for d, num, fn in todo:
+                hp = os.path.join(d, f"xdgame_funcs.{num}.h")
+                try:
+                    if f"DECLARE_REX_FUNC({fn});" not in open(hp).read():
+                        with open(hp, "a") as f:
+                            f.write(f"DECLARE_REX_FUNC({fn});\n")
+                except OSError:
+                    continue
+                patched.add((num, fn))
+            log(f"{len(set(h[2] for h in hits))} fonction(s) appelee(s) mais non declaree(s) ({len(new_fn)} nouvelle(s) au codegen, "
+                f"{len(todo)} declaration(s) ajoutee(s) aux en-tetes, reparation {repairs}) : " + ", ".join(sorted(set(h[2] for h in hits))[:8]))
             run_logged(["cmake", "-S", proj, "-B", bdir], lp)
             rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
         if rc != 0:   # mode generique : imports du XEX sans implementation (ordinaux inconnus) -> stubs generes, puis 2e passe
