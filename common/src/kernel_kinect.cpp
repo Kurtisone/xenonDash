@@ -469,14 +469,16 @@ void WatchXamState(rex::system::KernelState* ks) {
   // État 1 (attente du démarrage système) : sub_819DAAE8 ne sort que si l'objet système (0x81BFAA24) n'a aucune application active
   // (+748 == 0) ou si la chaîne de mise à jour de XAM a passé sa 3e étape (XamUpdateChainPass3FromPass2, qui pose 0x81BFD1A0 = 1,
   // seul lecteur : cette machine d'état). Le Dashboard est lancé directement, sans cette chaîne : on pose le drapeau, comme à la
-  // fin du démarrage d'une console sans mise à jour. Mesuré : sans cela l'état 1 dure indéfiniment (étape système == 5, +748 == 1).
+  // fin du démarrage d'une console sans mise à jour. Mesuré : sans cela l'état 1 dure indéfiniment (+748 == 1). L'étape de l'objet
+  // système n'est pas exigée : mesurée tantôt à 5, tantôt figée à 1 (2026-11-29, capteur réel), et ce drapeau n'a pas d'autre lecteur.
   constexpr uint32_t kUpdateChainDoneFlag = 0x81BFD1A0u;
   if (st == 1 && R32(base, kUpdateChainDoneFlag) == 0) {
     static int ticks = 0;
     const uint32_t p = R32(base, 0x81BFAA24u);
-    if (p && R32(base, p) == 5 && R32(base, p + 748) != 0 && ++ticks >= 10) {  // 1 s d'attente effective
+    if (p && R32(base, p + 748) != 0 && ++ticks >= 10) {  // 1 s d'attente effective
       W32(base, kUpdateChainDoneFlag, 1);
-      REXLOG_INFO("[kinect] XAM état 1 : démarrage système terminé sans chaîne de mise à jour : drapeau 0x{:08X} posé", kUpdateChainDoneFlag);
+      REXLOG_INFO("[kinect] XAM état 1 : démarrage système terminé sans chaîne de mise à jour (étape {}) : drapeau 0x{:08X} posé",
+                  R32(base, p), kUpdateChainDoneFlag);
     }
   }
   if ((Trace() || st == 1) && st <= 1) {  // diagnostic (état 1 : toujours, au plus toutes les 5 s) : conditions de sortie de l'état 1 (démarrage système : objet 0x81BFAA24, étape == 5)
