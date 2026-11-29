@@ -296,6 +296,18 @@ static std::string KeyName(uint64_t key) {
   return name;
 }
 
+// Boucle « jouer -> reconstruire » (DASH_NGPU_MISSING=<dossier>) : le conteneur d'un shader sans SPIR-V est ecrit pour tools/dash_shaders.py.
+static void WriteMissingContainer(uint64_t key, bool pixel, const std::vector<uint8_t>& container) {
+  const std::string dir = MissingDir();
+  if (dir.empty()) return;
+  char name[48];
+  std::snprintf(name, sizeof name, "/%016llX_%s.bin", (unsigned long long)key, pixel ? "PS" : "VS");
+  if (FILE* f = std::fopen((dir + name).c_str(), "wb")) {
+    std::fwrite(container.data(), 1, container.size(), f);
+    std::fclose(f);
+  }
+}
+
 // Enregistre l'objet depuis sa propre memoire (aucun crochet de creation necessaire). Renvoie nullptr si ce n'est pas un shader.
 const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pixel) {
   auto it = g.objects.find(object);
@@ -312,7 +324,10 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
           const std::string path = ShaderDir() + (std::string("/") + KeyName(info.key));
           if (EnsureCore()) {
             if (FileExists(path)) g.core->shaders().AddFile(info.key, path);
-            else ReportMissingShader(info.key, pixel, object);
+            else {
+              ReportMissingShader(info.key, pixel, object);
+              WriteMissingContainer(info.key, pixel, cit->second);
+            }
           }
         }
         return &(g.objects[object] = std::move(info));
@@ -358,15 +373,8 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
       if (FileExists(path)) {
         g.core->shaders().AddFile(info.key, path);
       } else {
-        const std::string dir = MissingDir();
         ReportMissingShader(info.key, pixel, object);
-        if (!dir.empty()) {  // boucle « jouer -> reconstruire » : le conteneur est ecrit pour tools/dash_shaders.py
-          std::snprintf(name, sizeof name, "/%016llX_%s.bin", (unsigned long long)info.key, pixel ? "PS" : "VS");
-          if (FILE* f = std::fopen((dir + name).c_str(), "wb")) {
-            std::fwrite(container.data(), 1, container.size(), f);
-            std::fclose(f);
-          }
-        }
+        WriteMissingContainer(info.key, pixel, container);
       }
     }
     g.containers.emplace(info.key, std::move(container));
