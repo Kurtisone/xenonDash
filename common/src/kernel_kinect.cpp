@@ -479,7 +479,7 @@ void WatchXamState(rex::system::KernelState* ks) {
       REXLOG_INFO("[kinect] XAM état 1 : démarrage système terminé sans chaîne de mise à jour : drapeau 0x{:08X} posé", kUpdateChainDoneFlag);
     }
   }
-  if (Trace() && st <= 1) {  // diagnostic : conditions de sortie de l'état 1 (démarrage système : objet 0x81BFAA24, étape == 5)
+  if ((Trace() || st == 1) && st <= 1) {  // diagnostic (état 1 : toujours, au plus toutes les 5 s) : conditions de sortie de l'état 1 (démarrage système : objet 0x81BFAA24, étape == 5)
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     if (now - last > std::chrono::seconds(5)) {

@@ -7,8 +7,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 
 #include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/ppc/context.h>
 #include <rex/types.h>
 
 #include "kernel_sdk_fn.h"
@@ -56,9 +59,48 @@ namespace dash::xconfig {
 uint32_t Language();
 }
 REX_HOOK_RAW(__imp__XamGetLanguage) { (void)base; ctx.r3.u64 = dash::xconfig::Language(); }
-// XamSetDashContext(ctx) / XamGetDashContext() : contexte courant du Dashboard (conservé tel quel).
-REX_HOOK_RAW(__imp__XamSetDashContext) { (void)base; dash::stubs::g_dash_context = ctx.r3.u32; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamGetDashContext) { (void)base; ctx.r3.u64 = dash::stubs::g_dash_context.load(); }
+// XamSetDashContext(ctx) / XamGetDashContext() : contexte courant du Dashboard. Sur la console l'état est tenu par XAM (export 460/461 :
+// mot 0x81BFE098, diffusé par XNotifyBroadcast, jamais persisté, 0 au démarrage) et XAM le relit lui-même (sub_818C3628, sub_81ABED80,
+// sub_8187EBB8...) : avec un capteur Kinect (réel ou rejeu) les deux imports exécutent donc les exports de XAM recompilé. Sans capteur
+// (dont DASH_KINECT=0) ou avant la liaison de XAM : l'ancienne copie locale, comportement inchangé.
+namespace dash::xamredir {
+bool DashContextViaXam();  // common/src/dash_xam_redirect.cpp : capteur présent et XAM recompilé lié
+bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
+}  // namespace dash::xamredir
+// Valeur posée avant la liaison de XAM (le Dashboard écrit 0 au démarrage, avant que XAM soit prêt) : reportée une fois dans XAM.
+static void SyncEarlyDashContext(PPCContext& ctx, uint8_t* base) {
+  static std::once_flag synced;
+  std::call_once(synced, [&] {
+    if (const u32 early = dash::stubs::g_dash_context.load()) {
+      PPCContext c = ctx;
+      c.r3.u64 = early;
+      dash::xamredir::CallXamExport("XamSetDashContext", c, base);
+    }
+  });
+}
+REX_HOOK_RAW(__imp__XamSetDashContext) {
+  if (dash::xamredir::DashContextViaXam()) {
+    SyncEarlyDashContext(ctx, base);
+    dash::stubs::g_dash_context = ctx.r3.u32;
+    const u32 value = ctx.r3.u32, lr = static_cast<u32>(ctx.lr);
+    if (dash::xamredir::CallXamExport("XamSetDashContext", ctx, base)) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 64)  // 0x81BFE098 : mot d'état de XAM (sub_818B8468) ; reste à l'ancienne valeur si XAM refuse (privilège 8)
+        REXLOG_INFO("[dashctx] XamSetDashContext({}) lr=0x{:08X} -> XAM : mot 0x81BFE098 = {}", value, lr,
+                    __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + 0x81BFE098u)));
+      return;
+    }
+  }
+  dash::stubs::g_dash_context = ctx.r3.u32;
+  ctx.r3.u64 = 0;
+}
+REX_HOOK_RAW(__imp__XamGetDashContext) {
+  if (dash::xamredir::DashContextViaXam()) {
+    SyncEarlyDashContext(ctx, base);
+    if (dash::xamredir::CallXamExport("XamGetDashContext", ctx, base)) return;
+  }
+  ctx.r3.u64 = dash::stubs::g_dash_context.load();
+}
 // XamGetLanguageLocaleFallbackString(langue) : pointeur vers une chaîne large (UTF-16 big-endian) « en-US ».
 REX_HOOK_RAW(__imp__XamGetLanguageLocaleFallbackString) {
   static std::atomic<u32> addr{0};

@@ -948,6 +948,13 @@ bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+// Contexte du Dashboard (XamSetDashContext / XamGetDashContext, kernel_stubs.cpp) : tenu par XAM recompilé dès qu'un capteur Kinect est
+// présent (réel ou rejeu) et que XAM est lié ; sinon l'ancienne copie locale (DASH_KINECT=0 : comportement inchangé).
+bool DashContextViaXam() {
+  static const bool off = [] { const char* e = std::getenv("DASH_DASHCTX_XAM"); return e && e[0] == '0'; }();  // diagnostic : ancienne copie locale
+  return !off && g_configured.load() && dash::kinect_hle::SensorPresent();
+}
+
 // Vrai si l'adresse invitée (lr d'un appelant) appartient au module chargé de ce nom (ex. "hud.xex").
 bool CallerInModule(uint32_t address, std::string_view module_name) {
   rex::system::KernelState* ks = g_ks.load();
@@ -1637,6 +1644,34 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
     mode = __builtin_bswap32(mode);
     REXLOG_INFO("[nui] XamPackageManagerGetExperienceMode (sub_92172590) : capteur présent, XAM rend r3=0x{:08X}, mode=0x{:X}", ctx.r3.u32, mode);
     return;
+  }
+  // « Premier usage du Kinect à faire » (sub_92321690, retour 0x923216B0) : `mode & 2` = expérience Kinect, puis RETAIL_FLAGS 3/0x000C bit
+  // 0x20000000 et état du capteur (XamNuiGetDeviceStatus : 0 = prêt rend 1). Sert [obj+344] (0x92969498) de sub_92171EE8 : non nul, le
+  // Dashboard lance l'OOBE Kinect (« Welcome », « Kinect Sensor ») et initialise le NUI avec le squelette (0x4000011B, mesuré le 2026-11-28).
+  // Avec le HLE (*pMode non écrit, resté à 1) ce contrôle ne passait jamais : NUI léger (0x40000332) au menu. Console d'usine avec un
+  // Kinect : valeur de XAM recompilé (mode 2 mesuré). Les modules du premier usage (dash.NuiFirstUse.xex, natalsu) ne sont pas
+  // recompilés : le parcours ne peut pas s'achever et reviendrait à chaque lancement ; par défaut le HLE est donc gardé (Kinect
+  // « déjà configuré » : menu principal, NUI léger) et DASH_KINECT_FIRSTUSE=1 choisit la console d'usine (OOBE Kinect, squelette).
+  // Poser RETAIL_FLAGS 0x20000000 fait rendre le mode 1 par XAM : dashnui n'est plus chargé (sub_92172590) et le Dashboard plante.
+  if (lr == 0x923216B0u && dash::kinect_hle::SensorPresent()) {
+    static const bool first_use = [] {
+      const char* e = std::getenv("DASH_KINECT_FIRSTUSE");
+      const bool on = e && e[0] == '1';
+      if (on) REXLOG_INFO("[nui] DASH_KINECT_FIRSTUSE=1 : console d'usine, premier usage du Kinect à faire (mode Kinect de XAM)");
+      return on;
+    }();
+    if (first_use) {
+      // Appeler le gestionnaire de paquets de XAM pendant son démarrage fait parfois rester la machine d'état du capteur à l'état 1
+      // (étape système == 1, mesuré 7 essais sur 12) : même attente que pour le travailleur NUI ci-dessus.
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool ready = dash::kinect_hle::WaitXamReady(20000);
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) == 0)
+        REXLOG_INFO("[nui] premier usage Kinect : attente de XAM prêt : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+      dash::xamredir::CallModuleImport(imp, ctx, base);
+      return;
+    }
   }
   if (lr != 0x9231DC44u) {  // retour du bl de sub_9231DC28
     ctx.r3.u64 = 0;
