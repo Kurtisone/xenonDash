@@ -102,6 +102,11 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 - Déclencheurs de diagnostic (désactivés par défaut) : `DASH_TEST_NUIHUB=<s>` ou `=boot` ; Guide Kinect : `DASH_XAM_REDIRECT=XamShowNuiGuideUI
   DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiGuideUI:0,0"` ; `DASH_NUI_IMPORT_STATS=1`. Aucun shader dans ces deux modules.
 
+- Kinect Tuner : le Hub appelle `XamShowNuiTroubleshooterUI(255, 0, 0x200000)` ; XAM charge alors `\sep\20352400\Guide.NuiTroubleshooter.xex`
+  (XUI de XAM, non recompilé : refusé, XAM affiche « Some Xbox 360 features are missing or corrupt »). Déclencheur : `DASH_XAM_REDIRECT=XamShowNuiTroubleshooterUI
+  DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiTroubleshooterUI:255,0,0x200000"`. La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
+- Bandeau noir en haut du Hub et de l'OOBE corrigé dans `ngpu_core` (`TrackEdram` : écriture de profondeur seulement avec `Z_ENABLE`).
+
 ## Reste
 
 Chaîne de suivi par image de dashnui (aucune trame : cadre de vue noir, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,

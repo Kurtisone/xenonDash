@@ -1732,8 +1732,10 @@ void Renderer::Draw(const DrawCall& call) {
   const uint64_t pushConstants[] = {upload_address_ + vsConstants, upload_address_ + psConstants,
                                     upload_address_ + sharedConstants};
 
+  // Z_WRITE_ENABLE counts only with Z_ENABLE: the Dashboard's off-screen passes leave the write bit set with the test off and a
+  // depth base of 0, which is not a write to EDRAM (taking it for one cleared the first tiles of the main surface: black band).
   TrackEdram(state, color, depth, blend.renderTargetWriteMask != 0,
-             desc.depthWriteEnabled || (desc.stencilEnabled && desc.stencilWriteMask), ViewportBottom(state),
+             (desc.depthEnabled && desc.depthWriteEnabled) || (desc.stencilEnabled && desc.stencilWriteMask), ViewportBottom(state),
              true);
 
   // Viewport from the D3D viewport transform (the shaders invert Y).
