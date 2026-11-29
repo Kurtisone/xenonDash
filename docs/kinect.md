@@ -79,6 +79,19 @@ dans le SDK (`a5b04cc3`) : 10 démarrages sur 10. Diagnostic : `LD_PRELOAD` d'un
 pour attacher gdb à un `dash` bloqué (`ptrace_scope` = 1 ; sous gdb lancé par `--gdb`, la course ne se produit plus), puis lecture de la mémoire
 invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
+## Kinect Hub et gestes (mesuré le 2026-11-29, notes `work/notes/nui_hub.md`)
+
+- Message `0x41` = charge `dash.nuihub.xex`, `0x42` = `dash.natalpregame.xex` (chaînes lues en mémoire ; inversés dans les notes plus anciennes).
+  La chaîne `sub_9216B190` ← `sub_9216B740` ← `sub_92174AA8` ne part qu'à l'initialisation de `dash.xex` (données de lancement `[0x929694C8]`) :
+  aucun geste en cours d'exécution ne poste `0x41` ; l'émetteur reste à trouver.
+- Côté XAM : `0x2B002` → `XamNuiHudInterpretFrame` → moteur d'engagement du HUD → `XNotifyBroadcast(0x6001A)` → `XamShowNuiGuideUI` (Guide Kinect).
+- Rejeu `rec3` : les 6 squelettes restent à l'état 0 (personne suivie) ; sujet trop près (tête hors champ, jambes coupées, sol invisible).
+  Enregistrement à refaire (`rec4`) : capteur à 0°, 2,5 à 3 m, corps entier dans l'image, pièce dégagée ; 5 s immobile, main droite levée
+  au-dessus de l'épaule 5 s puis petit signe 3 s, main baissée 3 s, puis (hypothèse, geste du Guide Kinect) main gauche sur la hanche et bras
+  droit écarté à ~45° vers le bas 3 s ; 30 s (`DASH_KINECT_RECORD_N=900`).
+- Corrigé : `ObDereferenceObject` sur les corps de `ObCreateObject` (pools d'images de dashnui) ne passe plus au SDK, qui détruisait leur
+  événement et libérait son handle (repris par un fichier : SIGSEGV en premier usage).
+
 ## Reste
 
 Chaîne de suivi par image de dashnui (aucune trame : cadre de vue noir, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
