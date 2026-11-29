@@ -673,6 +673,19 @@ def read_user_functions(title_id):
     return out
 
 
+def add_user_functions(title_id, addrs, why):
+    """Declare des fonctions au codegen generique (missing_functions.toml) ; renvoie les adresses reellement ajoutees."""
+    known = read_user_functions(title_id)
+    new = sorted(a for a in set(addrs) if a not in known)
+    if new:
+        p = user_functions_path(title_id)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a") as f:
+            for a in new:
+                f.write(f"0x{a:08X} = {{}}  # {why}\n")
+    return new
+
+
 def extra_modules(game_dir, xex):
     """XEX secondaires et DLL du jeu (non recompiles par le mode generique)."""
     out = []
@@ -1119,7 +1132,25 @@ class Build:
                 total["n"] = n
                 prog.sub(a / n, f"compilation {a}/{n}")
         build_cmd = ["cmake", "--build", bdir, "-j", str(jobs), "--target", self.recipe["codegen"]["project"]]
+        if self.mode == "generic":
+            build_cmd += ["--", "-k", "0"]     # toutes les erreurs d'un coup (ninja s'arrete sinon au premier fichier en echec)
         rc = run_logged(build_cmd, lp, on_line=on_line, check=self.mode != "generic")
+        # Mode generique : « use of undeclared identifier 'sub_XXXXXXXX' » = le codegen a emis un appel (branchement inconditionnel
+        # vers un second point d'entree, Kinect Adventures! 0x82B33308) sans declarer la fonction. L'adresse devient une fonction
+        # utilisateur, le codegen est refait (la boucle reprend son etat : une passe) puis la compilation reprend.
+        repairs = 0
+        while rc != 0 and self.mode == "generic" and repairs < 4:
+            text = open(lp, errors="replace").read()
+            undecl = sorted(set(re.findall(r"use of undeclared identifier '(sub_[0-9A-F]{8})'", text)))
+            new_fn = add_user_functions(self.info["title_id"], [int(x[4:], 16) for x in undecl], "compilation : appel d'une fonction non declaree") if undecl else []
+            if not new_fn:
+                break
+            repairs += 1
+            log(f"{len(new_fn)} fonction(s) appelee(s) mais non declaree(s) -> declarees, nouveau codegen (reparation {repairs}) : "
+                + ", ".join(f"0x{a:08X}" for a in new_fn[:8]))
+            self.do_codegen(prog)
+            run_logged(["cmake", "-S", proj, "-B", bdir], lp)
+            rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
         if rc != 0:   # mode generique : imports du XEX sans implementation (ordinaux inconnus) -> stubs generes, puis 2e passe
             text = open(lp, errors="replace").read()
             undef = sorted(set(re.findall(r"undefined (?:reference to|symbol:) [`']?(sub_[0-9A-F]{8})", text)))
