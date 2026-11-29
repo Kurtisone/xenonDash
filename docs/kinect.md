@@ -1,0 +1,54 @@
+# Capteur Kinect natif (Dashboard Kinect 2.0.13604)
+
+Chantier lancé le 2026-11-28 avec un Kinect 1414 réel (caméra `045e:02ae`, moteur `02b0`, audio `02ad`). Notes détaillées des agents (non versionnées) :
+`work/notes/kinect_pscam.md` (interface noyau vue par XAM), `dashnui.md` (runtime NUI), `kernel_kinect.md`, `dashnui_recomp.md`, `nui_gpu.md`, `nui_calib.md`, `nui_skel.md`.
+
+## Architecture
+
+Sur la console, le pilote de la caméra est dans le **noyau** ; XAM ne fait que **gérer** le capteur (présence, version, firmware, calibration, moteur, LED, ventilateur)
+et le moteur NUI du Dashboard est **`dashnui.xex`** (flux, plan du sol, suivi du squelette sur GPU, voix, identité), chargé par `dash.xex`. `dash.nuihub.xex` (Kinect Hub),
+`dash.NuiFirstUse.xex` (premier usage) et `nuihud.xex` s'appuient dessus. Ici :
+
+| Couche | Fichier | Rôle |
+|---|---|---|
+| Pilote hôte | `common/src/kinect/kinect_host.{h,cpp}` | libusb : commandes PS1080, registres, profondeur 11 bits et Bayer 640x480 à 30 i/s, moteur, LED, accéléromètre, hotplug |
+| HLE noyau | `common/src/kernel_kinect.cpp` | `UsbdGetNatal*`, `UsbdNatalHubRegisterNotificationCallback`, `PsCamDeviceRequest`, `DetroitDeviceRequest`, `McaDeviceRequest` |
+| Imports de dashnui | `common/src/kernel_nui_imports.cpp`, `src_xui/dashnui_*_imports.cpp` | imports noyau/XAM manquants ; 100 ordinaux D3D de `dash.xex` |
+| Module | `[[modules]]` dashnui de `dash_manifest.toml` | base `0x9E490000`, table `0x85000000` ; fichier `assets/sep/dashnui.xex` (non versionné) |
+| Rendu | `native_gpu/src/front_profile.cpp`, `ngpu_core/src/renderer.cpp` | front D3D propre à dashnui, 41 shaders traduits (patch XenosRecomp 0011), Resolve relus en mémoire invitée |
+
+Sécurité : **aucune écriture de flash, de firmware ni de paramètre persistant** n'atteint le capteur (PsCam code 19 opcodes 13/14/15/17 simulés, flash vide en mémoire,
+paquet `NATALDEVICEPACKAGE` synthétique, versions déclarées à jour). Seuls passent au matériel : registres de flux, lecture des paramètres fixes, état et accéléromètre,
+inclinaison (bornée à ±27°), LED.
+
+## Faits établis
+
+- XAM : machine d'état `sub_819DAAE8` (état `0x81C2B2A4`), prête à l'état 12 (~5,5 s) ; `XamNuiIsDeviceReady` = bit 1 de `0x81C2B2AC`. L'état 1 attend la chaîne de mise à jour
+  (drapeau `0x81BFD1A0`, posé par le HLE : le Dashboard est lancé sans elle). Rappels d'arrivée appelés juste après leur enregistrement.
+- PsCam : bloc dont le 1er mot est le code ; 0x103 = asynchrone (rappel `cb(bloc, statut)` en invité). Code 0 : état (8 pour XAM, 2 pour dashnui une fois démarré : 4 lui fait
+  abandonner le traitement). Code 5 : 2 jeux de 4 tampons physiques (profondeur `0x96000` mots 16 bits BE, couleur Bayer `0x4B000`). Code 11 : table de calibration servie
+  depuis les paramètres fixes réels (PS1080 opcode 0x04, lecture seule).
+- Detroit `0xF0410` : accéléromètre x,y,z (int16 BE en +8/+14/+20) ; `XamNuiCameraElevationGetAngle` = atan2(az, ay). L'auto-inclinaison de dashnui demande -25° tant que le sol est
+  inconnu, puis 0°.
+- `dash.xex` charge dashnui par `XdfLoadXexFromCache` quand `XamPackageManagerGetExperienceMode() & 2` ; NUIPACK (`FFFE07DF00000008`, `database.gmsodf`, `hands.gmsodf`)
+  trouvé et monté par XAM recompilé ; `LDIDecompress` garde un décodeur LZX par poignée (`xam_kernel_stubs.cpp`).
+- Contexte du Dashboard (`XamGet/SetDashContext`) tenu par XAM (`0x81BFE098`). Menu principal d'une console configurée : NUI léger (drapeaux `0x40000332`) ; le suivi complet
+  (`0x4000011B`) est celui du premier usage Kinect (contexte 3).
+
+## Variables
+
+`DASH_KINECT=0` (capteur absent, comportement d'avant ; posé par la suite du banc), `DASH_KINECT_TRACE=1` (chaque requête), `DASH_KINECT_TILT=0|sim` (inclinaison journalisée
+seulement, ou simulée), `DASH_KINECT_RECORD=<dossier>` (+ `DASH_KINECT_RECORD_N`, 90 images par défaut) et `DASH_KINECT_REPLAY=<dossier>` (rejeu à 30 i/s sans matériel),
+`DASH_KINECT_FIRSTUSE=1` (chemin du premier usage), `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP` / `DASH_NGPU_NUIREADBACK=0` (Resolve de dashnui).
+Outil : `tools/kinect/kinect_probe` (`info`, `depth`, `color`, `tilt`, `led`, `accel`, `calib`). Enregistrements de référence hors dépôt : `work/kinect/rec2` (personne assise).
+
+## Pièges
+
+- Un capteur incliné vers le bas (auto-inclinaison) regarde le bureau : profondeur 100 % invalide. Vérifier `kinect_probe accel` et remettre `tilt 0` avant d'enregistrer.
+- Un arrêt par SIGKILL laisse le flux actif (registre 0x06 = 2) : sans danger, le démarrage suivant le reconfigure.
+- Le `dash.log` d'un essai avec capteur grossit vite (`DASH_KINECT_TRACE`).
+
+## Reste
+
+Geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
+pointeur `0x9E7F5698` jamais écrit) ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine.

@@ -59,5 +59,10 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
 7. **Bibliothèques média** : lecture d'un média ; sources Computer, Portable Device et Current Disc.
 8. **Lecteur optique réel** exposé en `\Device\CdRom0` (sans vrai lecteur : vide et muet).
 9. **Jeux** : XDK tardives (Trials Fusion : image noire) ; Crackdown refusé par le mode générique (Resolve 0,83, Swap 0,75 < 0,85 : recette dédiée) ; ISO et GOD réels.
-10. **Kinect** (capteur branché sur la machine de développement, USB `045e:02ae` caméra, `02b0` moteur, `02ad` audio) : servir les imports NUI en natif ; chantier à lancer seulement à la demande de l'utilisateur.
+10. **Kinect** (chantier lancé le 2026-11-28, capteur 1414 branché sur la machine de développement : `045e:02ae` caméra, `02b0` moteur, `02ad` audio ; règle udev
+   `tools/kinect/60-xenondash-kinect.rules`). Fait : pilote hôte libusb (`common/src/kinect/`), HLE noyau `Usbd*Natal*`/`PsCam`/`Detroit`/`Mca` (`kernel_kinect.cpp` :
+   XAM voit le capteur prêt, flash et firmware simulés, jamais écrits), `dashnui.xex` (runtime NUI du Dashboard) recompilé et alimenté à 30 i/s, son travail GPU en rendu
+   natif (41 shaders, Resolve relus), calibration et moteur réels, enregistrement/rejeu (`DASH_KINECT_RECORD`/`REPLAY`). Menu principal en NUI léger (`0x40000332`, comme
+   sur console). Reste : geste de la main → Kinect Hub (`dash.nuihub.xex` à recompiler, essai avec une personne debout) ; suivi complet sans trame `0x2B002`
+   (`DASH_KINECT_FIRSTUSE=1`, `sub_9E70BFC8`) ; audio des micros et voix (firmware `audios.bin`, Mca code 30) ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).
