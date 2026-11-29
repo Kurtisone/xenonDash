@@ -10,6 +10,8 @@
 #include "renderer.h"
 
 #include <string_view>
+#include <set>
+#include <tuple>
 #include <cfloat>
 #include <thread>
 #include <chrono>
@@ -1303,6 +1305,15 @@ void Renderer::Draw(const DrawCall& call) {
   Shader* ps = call.ps_key ? GetShader(call.ps_key) : nullptr;  // ps_key 0 : sans pixel shader (profondeur / stencil seuls)
   if (!vs || (call.ps_key && !ps)) {
     ++stats_["draw skipped: shader not in cache"];
+    // Once per missing key: the facade names the shaders it could not find when the game creates them, but a key the
+    // renderer cannot turn into a shader (not in the cache, or a cache entry that failed to build) was silent.
+    static std::set<uint64_t> reported;
+    for (const auto& [missing, key, kind] : {std::tuple<bool, uint64_t, const char*>{!vs, call.vs_key, "vertex"},
+                                              {call.ps_key && !ps, call.ps_key, "pixel"}}) {
+      if (missing && reported.insert(key).second) {
+        fprintf(stderr, "[ngpu] draw skipped: %s shader %016llX not available to the renderer\n", kind, (unsigned long long)key);
+      }
+    }
     return;
   }
 
