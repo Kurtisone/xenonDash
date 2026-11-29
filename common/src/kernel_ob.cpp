@@ -7,8 +7,8 @@
 // Ici : ObCreateObject alloue le corps de l'objet (mémoire invitée du tas système, remise à zéro, précédée d'un
 // en-tête de 16 octets : compte de pointeurs, compte de handles, type) ; ObInsertObject lui attribue un handle propre
 // à ce fichier ; ObReferenceObjectByHandle et NtClose reconnaissent ces handles et passent les autres au SDK.
-// Limites : le corps n'est jamais libéré (ObDereferenceObject du SDK ignore ces objets) et les procédures du type
-// (destructeur, fermeture) ne sont pas appelées.
+// Le compte de pointeurs de l'en-tête suit ObReferenceObject(ByHandle) / ObDereferenceObject, qui ne passent jamais au SDK
+// pour ces corps. Limites : le corps n'est jamais libéré et les procédures du type (destructeur, fermeture) ne sont pas appelées.
 
 #include <atomic>
 #include <cstdint>
@@ -41,6 +41,19 @@ std::unordered_set<uint32_t> g_bodies;                    // corps créés par O
 std::atomic<uint32_t> g_next_handle{kHandleBase + 4};
 
 uint32_t* Word(uint8_t* base, uint32_t guest) { return reinterpret_cast<uint32_t*>(base + guest); }
+
+bool IsOurBody(uint32_t body) {
+  std::lock_guard lock(g_mutex);
+  return g_bodies.count(body) != 0;
+}
+
+// Compte de pointeurs de l'en-tête (corps - 16), comme celui du noyau de la console : +1 par référence, -1 par déréférence.
+void AdjustPointerCount(uint8_t* base, uint32_t body, int delta) {
+  std::lock_guard lock(g_mutex);
+  uint32_t* w = Word(base, body - kHeader);
+  const int32_t n = static_cast<int32_t>(__builtin_bswap32(*w)) + delta;
+  *w = __builtin_bswap32(static_cast<uint32_t>(n < 0 ? 0 : n));
+}
 
 }  // namespace
 
@@ -114,6 +127,7 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
       if (it != g_handle_to_body.end()) body = it->second;
     }
     if (body) {
+      AdjustPointerCount(base, body, +1);  // libérée par l'ObDereferenceObject de l'appelant
       if (out) *Word(base, out) = __builtin_bswap32(body);
       ctx.r3.u64 = 0;
       return;
@@ -145,11 +159,9 @@ REX_HOOK_RAW(__imp__NtClose) {
 REX_HOOK_RAW(__imp__ObReferenceObject) {
   const uint32_t ea = ctx.r3.u32;
   if (!ea) return;
-  {
-    std::lock_guard lock(g_mutex);
-    for (const auto& [h, body] : g_handle_to_body) {
-      if (body == ea) return;
-    }
+  if (IsOurBody(ea)) {
+    AdjustPointerCount(base, ea, +1);
+    return;
   }
   auto* header = reinterpret_cast<rex::system::X_DISPATCH_HEADER*>(base + ea);
   auto lock = rex::thread::global_critical_region::AcquireDirect();
@@ -191,6 +203,15 @@ REX_HOOK_RAW(__imp__ExCreateThread) {
 REX_HOOK_RAW(__imp__ObDereferenceObject) {
   static PPCFunc* sdk = dash::SdkFunction("__imp__ObDereferenceObject");
   const uint32_t ea = ctx.r3.u32;
+  // Corps créé par ObCreateObject (objets de XAM et de dashnui : pools d'images à événement intégré) : inconnu du SDK, qui
+  // détruisait à chaque appel l'événement du pool et libérait son handle (repris ensuite par un fichier : KeSetEvent ->
+  // XEvent::Set sur un HostPathFile, SIGSEGV mesuré 5 sur 5 en premier usage Kinect ; dash.xex déréférence ces corps ~200 fois
+  // par seconde, chaque fois après ObReferenceObjectByHandle). Ici seul le compte de pointeurs de l'en-tête est décrémenté.
+  if (ea && IsOurBody(ea)) {
+    AdjustPointerCount(base, ea, -1);
+    ctx.r3.u64 = 0;
+    return;
+  }
   if (ea && ea != 0xDEADF00D) {
     if (auto* self = rex::system::XThread::GetCurrentThread(); self && self->guest_object() == ea) {
       static std::atomic<int> n{0};
