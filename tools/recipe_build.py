@@ -624,6 +624,13 @@ def gen_generic_profile(report, dest, missing_dir):
             hooked[f"Create{kind}Shader"] = wrap
             inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t container = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
                        f" XdFrontOnShaderCreate(base, ctx.r3.u32, container); }}  // Create{kind}Shader")
+    for kind in ("Vertex", "Pixel"):   # constructeur d'objet appele par le jeu sur un objet qu'il a alloue (objet = r3, partie physique = r4)
+        ip = roles.get(f"Create{kind}ShaderInPlace")
+        if ip and ok(f"Create{kind}ShaderInPlace"):
+            a = f"{ip:08X}"
+            hooked[f"Create{kind}ShaderInPlace"] = ip
+            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t object = ctx.r3.u32, physical = ctx.r4.u32;"
+                       f" __imp__sub_{a}(ctx, base); XdFrontOnShaderCreateInPlace(base, object, physical); }}  // Create{kind}ShaderInPlace")
     open(os.path.join(dest, "d3d_hooks.generated.inc"), "w").write("\n".join(inc) + "\n")
     ng = ["// genere par tools/recipe_build.py (mode generique) : attentes de la XDK D3D, voir null_gpu.cpp"]
     a = f"{roles['WaitFence']:08X}"

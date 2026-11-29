@@ -241,28 +241,50 @@ void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t si
   }
 }
 
-void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container) {
+// `physical` : adresse de la partie physique quand le jeu la tient a part du conteneur (objet construit en place : conteneur copie
+// dans l'objet, microcode alloue ailleurs) ; 0 : elle suit la partie virtuelle du conteneur.
+void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t physical = 0) {
   if (!object || !container || (REX_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
   const bool pixel = !(REX_LOAD_U32(container) & 1);
   const uint32_t virtual_size = REX_LOAD_U32(container + 4);
+  const uint32_t physical_size = REX_LOAD_U32(container + 8);
   const uint32_t shader = container + REX_LOAD_U32(container + 0x18);
   const uint32_t size = REX_LOAD_U32(shader + 4);
-  const uint64_t hash = XXH3_64bits(base + container + virtual_size + REX_LOAD_U32(shader), size);
+  const uint32_t microcode = (physical ? physical : container + virtual_size) + REX_LOAD_U32(shader);
+  const uint64_t hash = XXH3_64bits(base + microcode, size);
   const bool known = g_known.count(hash) != 0;
+  // conteneur complet (partie virtuelle puis partie physique) : copie contigue, quelle que soit la disposition en memoire du jeu
+  const auto whole = [&] {
+    std::vector<uint8_t> out(base + container, base + container + virtual_size);
+    const uint8_t* phys = base + (physical ? physical : container + virtual_size);
+    out.insert(out.end(), phys, phys + physical_size);
+    return out;
+  };
   std::lock_guard<std::mutex> lock(g_shader_mutex);
-  g_objects[object] = {known ? hash : 0, REX_LOAD_U32(container + 8)};
+  g_objects[object] = {known ? hash : 0, physical_size};
   if (known) {
-    if (!g_containers.count(hash)) {
-      g_containers.emplace(hash, std::vector<uint8_t>(base + container, base + container + virtual_size +
-                                                                            REX_LOAD_U32(container + 8)));
-    }
+    if (!g_containers.count(hash)) g_containers.emplace(hash, whole());
     return;
   }
   ++g_misses;
   if (g_missing_logged.insert(hash).second) {
     REXLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X}) : draw skipped, microcode written to {}",
                 pixel ? "pixel" : "vertex", hash, object, xd_profile::kMissingShaderDir);
-    DumpMissingShader(hash, pixel, base + container, size_t(virtual_size) + REX_LOAD_U32(container + 8));
+    const std::vector<uint8_t> data = whole();
+    DumpMissingShader(hash, pixel, data.data(), data.size());
+  }
+}
+
+// Constructeur d'objet shader appele par le jeu sur un objet qu'il a alloue lui-meme (objet = r3, partie physique = r4) : le
+// conteneur y a ete copie plus tot, a un decalage qui depend de la XDK (vertex +872, pixel +40 pour la 2.0.11775) ; on le retrouve par sa
+// signature plutot que par un decalage code en dur.
+void OnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) {
+  if (!object || !physical) return;
+  for (uint32_t off = 8; off <= 1024; off += 4) {
+    if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+      OnShaderCreate(base, object, object + off, physical);
+      return;
+    }
   }
 }
 
@@ -424,6 +446,7 @@ void RendererThread() {
 #include "d3d_hooks.generated.inc"
 
 void XdFrontOnShaderCreate(uint8_t* base, uint32_t object, uint32_t container) { OnShaderCreate(base, object, container); }
+void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) { OnShaderCreateInPlace(base, object, physical); }
 
 void XdFrontOnGpuConstants(uint8_t* base, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address) {
   FlushPendingConstants(base);   // le bloc precedent est ecrit : le jeu ne reserve le suivant qu'apres
