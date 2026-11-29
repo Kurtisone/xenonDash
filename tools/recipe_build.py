@@ -1139,15 +1139,32 @@ class Build:
         # vers un second point d'entree, Kinect Adventures! 0x82B33308) sans declarer la fonction. L'adresse devient une fonction
         # utilisateur, le codegen est refait (la boucle reprend son etat : une passe) puis la compilation reprend.
         repairs = 0
+        regenerated = set()
         while rc != 0 and self.mode == "generic" and repairs < 4:
             text = open(lp, errors="replace").read()
-            undecl = sorted(set(re.findall(r"use of undeclared identifier '(sub_[0-9A-F]{8})'", text)))
-            new_fn = add_user_functions(self.info["title_id"], [int(x[4:], 16) for x in undecl], "compilation : appel d'une fonction non declaree") if undecl else []
-            if not new_fn:
+            hits = re.findall(r"(/\S*?generated/default/xdgame_recomp\.(\d+)\.cpp):\d+:\d+: error: use of undeclared identifier '(sub_[0-9A-F]{8})'", text)
+            if not hits:
+                break
+            new_fn = add_user_functions(self.info["title_id"], [int(h[2][4:], 16) for h in hits], "compilation : appel d'une fonction non declaree")
+            # Un fichier genere dont le contenu n'a pas change n'est pas reecrit par le codegen, mais son en-tete par partition
+            # (xdgame_funcs.N.h) doit declarer la fonction nouvelle : on supprime ces fichiers pour qu'ils soient regeneres.
+            stale = sorted({(h[0], h[1]) for h in hits if h[1] not in regenerated})
+            if not new_fn and not stale:
                 break
             repairs += 1
-            log(f"{len(new_fn)} fonction(s) appelee(s) mais non declaree(s) -> declarees, nouveau codegen (reparation {repairs}) : "
-                + ", ".join(f"0x{a:08X}" for a in new_fn[:8]))
+            for path, num in stale:
+                regenerated.add(num)
+                for f in (path, os.path.join(os.path.dirname(path), f"xdgame_funcs.{num}.h")):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+            try:
+                os.remove(self.stamp("codegen"))     # la liste des fonctions n'a peut-etre pas change : on force la passe
+            except OSError:
+                pass
+            log(f"{len(set(h[2] for h in hits))} fonction(s) appelee(s) mais non declaree(s) ({len(new_fn)} nouvelle(s)) -> nouveau codegen, "
+                f"{len(stale)} fichier(s) regenere(s) (reparation {repairs}) : " + ", ".join(sorted(set(h[2] for h in hits))[:8]))
             self.do_codegen(prog)
             run_logged(["cmake", "-S", proj, "-B", bdir], lp)
             rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
