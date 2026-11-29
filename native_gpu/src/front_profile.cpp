@@ -65,6 +65,7 @@ bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak)
 // dash_guide_front.cpp quand la lame est active. Renvoie true si l'image a ete modifiee.
 bool GuideComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak));
 void NullGpuAttach(uint32_t dev);
+void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context);
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev);
 void NextFrame();
 }  // namespace ngpu
@@ -1025,6 +1026,17 @@ NGPU_HOOK(NGP_Resolve) {
   if (InNui(lr)) NuiResolved(base, tex, lr, flags, resolve);
   return true;
 }
+// InsertCallback(dev, type, fonction, contexte) : voir null_gpu.cpp. Seulement pour les appels de dashnui.xex (la chaine de suivi du
+// squelette en depend) ; ceux de la bibliotheque D3D elle-meme (sub_921966E0...) gardent leur comportement, sans GPU pour les executer.
+#ifdef NGP_InsertCallback
+NGPU_HOOK(NGP_InsertCallback) {
+  const uint32_t type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32, lr = uint32_t(ctx.lr);
+  NGPU_ORIG(NGP_InsertCallback);
+  static const bool relay = [] { const char* e = std::getenv("DASH_NGPU_GPUCALLBACKS"); return !e || std::strcmp(e, "0") != 0; }();  // =0 : diagnostic (ancien comportement)
+  if (relay && InNui(lr)) ngpu::NullGpuInsertCallback(type, fn, context);
+  return true;
+}
+#endif
 // BeginTiling : non suivi (rendu sans tuiles) ; l'effacement qu'il emet passe par ClearF.
 NGPU_HOOK(NGP_BeginTiling) {
   TraceSeq("BeginTiling");

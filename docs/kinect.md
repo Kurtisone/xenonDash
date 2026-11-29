@@ -65,7 +65,12 @@ accepté par dashnui (`0x40000332 & 0x208`) : suivi `[0x9E7F5F6C]` = 1, capteur 
 l'événement « trame de squelette prête » (`0x9E7F5F70`) n'est jamais signalé : `NuiSkeletonGetNextFrame` (`0x9E6A4AE0`) expire (`0x8000000A`),
 `dash.xex` ne demande donc pas les images et la texture du cadre (`0x929BD2AC`) reste nulle. Le cadre noir, le geste de la main et le Kinect Hub
 ont la même cause : la chaîne de suivi par image de dashnui (`sub_9E6B1EA0`, publication par `sub_9E6A4478`/`sub_9E6A4510`) ne produit aucune
-trame, en mode léger comme complet. `ObOpenObjectByPointer` rend désormais un handle valide
+trame, en mode léger comme complet.
+**Corrigé (2026-11-29)** : dashnui enchaîne sa chaîne de suivi par `D3DDevice::InsertCallback` (`0x921989F0`, deux rappels par image : `9E6B0F80`
+différé, `9E6AC2F8` immédiat), que le GPU nul n'exécutait jamais. Relais natif (`null_gpu.cpp`, fil `native-gpu-callbacks`, ordre d'insertion ;
+`DASH_NGPU_GPUCALLBACKS=0` le coupe) : trame signalée, images demandées par `dash.xex` (30/s), ~28 messages `0x2B002`/s à XAM en rejeu `rec3`.
+Le cadre reste noir : son tampon (pool 1, type 5, `0xBD1E0000`, 320x240) n'est jamais écrit (rédacteur de la silhouette non identifié ;
+l'oracle xenos est noir aussi). `DASH_KINECT_FIRSTUSE=1` avec le relais : SIGSEGV dans `CompleteRequest` (`kernel_kinect.cpp`), à examiner. `ObOpenObjectByPointer` rend désormais un handle valide
 pour les objets de `ObCreateObject` (flux d'images de dashnui, `kernel_ob.cpp`).
 
 Écran noir au démarrage avec capteur (1 essai réel sur 2, 3 rejeux sur 5) : **défaut du SDK** `ExReleaseReadWriteLock` (écrivain en attente jamais
