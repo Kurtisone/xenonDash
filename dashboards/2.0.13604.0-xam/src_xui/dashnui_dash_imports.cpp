@@ -1,4 +1,4 @@
-// Imports `dash.xex` de dashnui.xex recompilé : 100 fonctions de la bibliothèque D3D du Dashboard, par ordinal.
+// Imports `dash.xex` de dashnui.xex recompilé : 100 fonctions du Dashboard, par ordinal.
 // FICHIER PRODUIT par tools/gen_nui_dash_imports.py à partir de l'en-tête XEX : ne pas éditer.
 //
 // Le codegen déclare `sub_<thunk>` sans le définir : on le définit ici (définition forte, dans la DLL). Chaque thunk appelle
@@ -10,10 +10,13 @@
 
 namespace dash::nui {
 void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base);
+void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base);
 }
 
 #define NUI_DASH_IMPORT(thunk, ordinal) \
   extern "C" void sub_##thunk(PPCContext& ctx, uint8_t* base) { dash::nui::CallDashExport(ordinal, 0x##thunk, ctx, base); }
+#define NUI_MODULE_IMPORT(module, thunk, ordinal) \
+  extern "C" void sub_##thunk(PPCContext& ctx, uint8_t* base) { dash::nui::CallModuleExport(module, ordinal, 0x##thunk, ctx, base); }
 
 NUI_DASH_IMPORT(9E7338B0, 10498)
 NUI_DASH_IMPORT(9E733770, 10499)

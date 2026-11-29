@@ -620,6 +620,47 @@ void RunUiCallEnv(rex::system::KernelState* ks) {
   }
 }
 
+// DASH_TEST_NUIHUB=<secondes> (ou « boot », voir XamLoaderGetLaunchData) : déclencheur de DIAGNOSTIC (désactivé par défaut) du Kinect Hub recompilé. Fait ce que dash.xex fait à son
+// initialisation quand ses données de lancement portent la commande 0x41 (sub_9216B740 -> sub_9216B190 : commande en +4 de la structure) :
+// appelle sub_9216B190 avec une structure {?, 0x41, ...} (sub_9224F430(0) puis sub_9216E270 : charge dash.nuihub.xex par
+// XdfLoadXexFromCache, crée l'application). L'appel doit se faire sur le fil principal du Dashboard (celui qui exécute ses messages) : un
+// autre fil exécutait l'initialisation du Hub en parallèle du fil principal (mesuré : STOP 0xF5 de la bibliothèque D3D). Il est donc fait
+// dans le crochet de XamIsUIActive (appelé par la boucle principale), une seule fois, `secondes` après la configuration. Ne force aucun
+// autre état. Aucun geste réel ne déclenche ce chemin aujourd'hui (work/notes/nui_hub.md).
+std::atomic<int64_t> g_nuihub_due_ms{0};  // 0 : désarmé
+int64_t NuiHubNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+void ArmNuiHubTest() {
+  const char* e = std::getenv("DASH_TEST_NUIHUB");
+  if (!e || !*e || std::string_view(e) == "boot") return;  // « boot » : voir XamLoaderGetLaunchData
+  g_nuihub_due_ms.store(NuiHubNowMs() + std::atoi(e) * 1000LL);
+}
+void MaybeRunNuiHubTest(PPCContext& caller, uint8_t* base) {
+  const int64_t due = g_nuihub_due_ms.load(std::memory_order_relaxed);
+  if (!due || NuiHubNowMs() < due) return;
+  int64_t expected = due;
+  if (!g_nuihub_due_ms.compare_exchange_strong(expected, 0)) return;
+  auto* ks = g_ks.load();
+  auto* fn = ks ? ks->function_dispatcher()->GetFunction(0x9216B190) : nullptr;
+  if (!fn) {
+    REXLOG_WARN("[nuihub] test : sub_9216B190 absente de dash.xex recompilé");
+    return;
+  }
+  const uint32_t data = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x100);
+  std::memset(base + data, 0, 0x100);
+  *reinterpret_cast<uint32_t*>(base + data + 4) = __builtin_bswap32(0x41);
+  PPCContext ctx = caller;
+  ctx.r1.u64 = (static_cast<uint32_t>(caller.r1.u64) - 0x400) & ~0xFull;
+  ctx.r3.u64 = data;
+  ctx.r4.u64 = 0;
+  ctx.r5.u64 = 0;
+  REXLOG_INFO("[nuihub] test : sub_9216B190(commande 0x41) appelée sur le fil principal (DASH_TEST_NUIHUB, lr=0x{:08X})",
+              static_cast<uint32_t>(caller.lr));
+  (*fn)(ctx, base);
+  REXLOG_INFO("[nuihub] test : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
+}
+
 void StartTestThread(rex::system::KernelState* ks, const char* env, const char* thread_name,
                      std::function<void(rex::system::KernelState*)> body) {
   const char* test = std::getenv(env);
@@ -848,6 +889,7 @@ bool XamSceneAboveRest(const uint8_t* base) {
 // lecture des touches, image figée sur « Sign In » (mesure du 2026-11-23). On ajoute donc l'état de XAM : scène au-dessus du
 // repos. L'export de XAM (+164 de l'état UI) ne convient pas tel quel : il vaut 1 au repos à cause de la scène de boot.
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
+  MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
   Dispatch(s, ctx, base);
   if (ctx.r3.u32 == 0 && g_xam.load() && XamSceneAboveRest(base)) ctx.r3.u64 = 1;
 }
@@ -1307,6 +1349,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
   StartTestThread(ks, "DASH_TEST_SIGNIN", "XAM test signin",
                   [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
   StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](rex::system::KernelState* k) { RunUiCallEnv(k); });
+  ArmNuiHubTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
                   [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
 
@@ -1420,7 +1463,25 @@ DASH_XAM_REDIRECT_HOOK(XamInputGetState)
 DASH_XAM_REDIRECT_HOOK(XamInputSetState)
 DASH_XAM_REDIRECT_HOOK(XamInputGetKeystrokeEx)
 DASH_XAM_REDIRECT_HOOK(XamLoaderSetLaunchData)
-DASH_XAM_REDIRECT_HOOK(XamLoaderGetLaunchData)
+// XamLoaderGetLaunchData : DASH_TEST_NUIHUB=boot (diagnostic, désactivé par défaut) donne au Dashboard, une seule fois et au démarrage,
+// des données de lancement dont la commande (+4) est 0x41 : dash.xex charge alors dash.nuihub.xex par sa propre chaîne d'initialisation
+// (sub_92174AA8 -> sub_9216B740 -> sub_9216B190), comme s'il était lancé pour le Kinect Hub. Rien d'autre n'est forcé.
+static dash::xamredir::Slot g_slot_XamLoaderGetLaunchData{"XamLoaderGetLaunchData"};
+REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
+  const uint32_t buf = ctx.r3.u32, size = ctx.r4.u32, lr = static_cast<uint32_t>(ctx.lr);
+  dash::xamredir::Dispatch(g_slot_XamLoaderGetLaunchData, ctx, base);
+  static std::atomic<bool> done{false};
+  static const bool boot = [] {
+    const char* e = std::getenv("DASH_TEST_NUIHUB");
+    return e && std::string_view(e) == "boot";
+  }();
+  if (boot && buf && size >= 8 && lr >= 0x92000000u && lr < 0x93000000u && !done.exchange(true)) {
+    std::memset(base + buf, 0, size);
+    *reinterpret_cast<uint32_t*>(base + buf + 4) = __builtin_bswap32(0x41);
+    ctx.r3.u64 = 0;
+    REXLOG_INFO("[nuihub] test : données de lancement {{commande 0x41}} données à dash.xex (DASH_TEST_NUIHUB=boot, lr=0x{:08X})", lr);
+  }
+}
 DASH_XAM_REDIRECT_HOOK(XamLoaderTerminateTitle)
 DASH_XAM_REDIRECT_HOOK(XamLoaderGetDvdTrayState)
 DASH_XAM_REDIRECT_HOOK(XamTaskCloseHandle)

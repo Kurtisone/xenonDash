@@ -102,3 +102,25 @@ guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex"
 out_directory_path = "generated/dash/dashnui"
 function_table_base = 0x85000000
 includes = ["dashnui_overrides.toml", "dashnui_auto_overrides.toml"]
+
+# nuihud.xex (fenêtres du Guide Kinect : XamShowNuiGuideUI -> message 0x21030 de l'application 254 -> sub_8189BE20 charge « nuihud.xex »)
+# recompilé comme module. Fichier de la partition système étendue (copie dans assets/sep/, non versionné). Base fixe 0x90100000 : la même que
+# signin, createprofile, gamerprofile et Guide.AvatarMiniCreator (un seul XUI de cette base est chargé à la fois) : génération à part
+# (--target, tools/regen_xam_modules.py). Table de fonctions 0x85500000 (physique ; celle de dashnui occupe 0x85000000-0x853D9038 : la table de chaque module est grande comme 2 fois son code).
+[[modules]]
+file_path = "assets/sep/nuihud.xex"
+guest_path = "\\sep\\20352400\\nuihud.xex"
+out_directory_path = "generated/dash/nuihud"
+function_table_base = 0x85500000
+includes = ["nuihud_overrides.toml", "nuihud_auto_overrides.toml"]
+
+# dash.nuihub.xex (Kinect Hub : application du Dashboard, chargée par dash.xex via XdfLoadXexFromCache("dash.nuihub.xex"), message 0x41 de
+# sub_9216B190 -> sub_9216E270) recompilé comme module. Base fixe 0x9CE80000 (0x68000), sans recouvrement ; table 0x85400000 (après celle de dashnui, 0x85000000-0x853D9038). Ses imports de
+# dash.xex (132 fonctions par ordinal) et de dashnui.xex (5) sont définis dans src_xui/dash_nuihub_dash_imports.cpp
+# (tools/gen_nui_dash_imports.py).
+[[modules]]
+file_path = "assets/sep/dash.nuihub.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex"
+out_directory_path = "generated/dash/dash_nuihub"
+function_table_base = 0x85400000
+includes = ["dash_nuihub_overrides.toml", "dash_nuihub_auto_overrides.toml"]

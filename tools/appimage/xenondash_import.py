@@ -126,8 +126,11 @@ def generate_native_shaders(root, force=False):
         try:
             extra = None
             if part == "dash":
-                nui = os.path.join(root, "SystemExtPartition", "20352400", "dashnui.xex")
-                extra = [nui] if os.path.isfile(nui) else None
+                # dashnui.xex (suivi du squelette : 41 shaders) et dash.nuihub.xex (Kinect Hub ; aucun conteneur de shader mesuré le 2026-11-29,
+                # il dessine par la bibliothèque D3D de dash.xex) : leurs conteneurs 0x102A11xx s'ajoutent à ceux de dash.xex.
+                # nuihud.xex (Guide Kinect) : aucun conteneur non plus, il dessine avec les shaders de XAM (partie hud).
+                extra = [x for x in (os.path.join(root, "SystemExtPartition", "20352400", n) for n in ("dashnui.xex", "dash.nuihub.xex"))
+                         if os.path.isfile(x)] or None
             generate_part(root, part, xex, xenos, tmp, force, extra)
         except (pd.StageError, OSError, RuntimeError) as e:
             say(f"ÉCHEC {part} : {e}")

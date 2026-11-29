@@ -105,7 +105,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -122,6 +122,18 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/dashnui.xex)
 endif()
 if(TARGET dash_dashnui)
     target_sources(dash_dashnui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dashnui_dash_imports.cpp)
+endif()
+
+# nuihud.xex (fenêtres du Guide Kinect, chargé par XAM pour XamShowNuiGuideUI) et dash.nuihub.xex (Kinect Hub, chargé par dash.xex) : fichiers
+# non versionnés (assets/sep/, copies de 20352400/ de la mise à jour). Les imports de dash.xex (132) et de dashnui.xex (5) de dash.nuihub.xex sont
+# définis dans src_xui/dash_nuihub_dash_imports.cpp (tools/gen_nui_dash_imports.py ; dash::nui::CallDashExport / CallModuleExport).
+foreach(nui_xex nuihud dash.nuihub)
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/${nui_xex}.xex)
+        message(WARNING "assets/sep/${nui_xex}.xex absent : module ${nui_xex} non construit (Guide Kinect / Kinect Hub indisponibles).")
+    endif()
+endforeach()
+if(TARGET dash_dash_nuihub)
+    target_sources(dash_dash_nuihub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dash_nuihub_dash_imports.cpp)
 endif()
 
 # Crochets D3D de XAM (palier N2) : définitions fortes des sub_<adresse> de la bibliothèque D3D liée dans xam.xex ;

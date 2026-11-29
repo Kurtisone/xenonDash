@@ -334,31 +334,47 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
 }
 
 // XdfLoadXexFromCache(nom, drapeaux, version minimale, &module) : le Dashboard charge ses modules « système » (dashnui.xex, par
-// sub_921751D0 : nom nu, drapeaux 8) par le cache XDF, que le SDK ne connaît pas (stub : r3 inchangé, *module jamais écrit, puis
-// XexGetProcedureAddress sur un module nul). Pour dashnui.xex (module recompilé, partition système étendue), même sémantique que
-// XexLoadImage avec le chemin enregistré dans le manifeste ; les autres noms gardent le stub du SDK (comportement inchangé).
+// sub_921751D0 : nom nu, drapeaux 8 ; dash.nuihub.xex, par sub_924268A0 via sub_9216E270 : message 0x41) par le cache XDF, que le SDK ne
+// connaît pas (stub : r3 inchangé, *module jamais écrit, puis XexGetProcedureAddress sur un module nul). Pour ces modules (recompilés,
+// partition système étendue), même sémantique que XexLoadImage avec le chemin enregistré dans le manifeste ; les autres noms gardent le
+// stub du SDK (comportement inchangé).
 extern "C" REX_FUNC(__imp__XexLoadImage);
+namespace {
+struct CacheModule {
+  const char* name;
+  const char* path;
+  uint32_t guest;  // chaîne invitée du chemin (allouée au premier usage)
+};
+CacheModule g_cache_modules[] = {
+    {"dashnui.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex", 0},
+    {"dash.nuihub.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex", 0},
+};
+}  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
   static PPCFunc* fn = dash::SdkFunction("__imp__XdfLoadXexFromCache");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
-  if (ctx.r3.u32 && lr >= 0x92000000u && lr < 0x93000000u &&
-      strcasecmp(reinterpret_cast<const char*>(base + ctx.r3.u32), "dashnui.xex") == 0) {
-    static uint32_t guest = 0;
-    static std::once_flag once;
-    std::call_once(once, [&] {
-      constexpr std::string_view kNui = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex";
-      guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(kNui.size() + 1));
-      std::memcpy(base + guest, kNui.data(), kNui.size());
-      base[guest + kNui.size()] = 0;
-    });
-    const uint32_t out = ctx.r6.u32, flags = ctx.r4.u32;
-    ctx.r3.u64 = guest;
-    __imp__XexLoadImage(ctx, base);
-    uint32_t h = 0;
-    if (out) std::memcpy(&h, base + out, 4);
-    REXLOG_INFO("[nui] XdfLoadXexFromCache(\"dashnui.xex\", flags 0x{:X}) par dash.xex (lr=0x{:08X}) -> XexLoadImage 0x{:08X}, module 0x{:08X}", flags,
-                lr, ctx.r3.u32, __builtin_bswap32(h));
-    return;
+  if (ctx.r3.u32 && lr >= 0x92000000u && lr < 0x93000000u) {
+    const char* req = reinterpret_cast<const char*>(base + ctx.r3.u32);
+    for (auto& m : g_cache_modules) {
+      if (strcasecmp(req, m.name) != 0) continue;
+      static std::mutex mu;
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        if (!m.guest) {
+          const size_t n = std::strlen(m.path);
+          m.guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(n + 1));
+          std::memcpy(base + m.guest, m.path, n + 1);
+        }
+      }
+      const uint32_t out = ctx.r6.u32, flags = ctx.r4.u32;
+      ctx.r3.u64 = m.guest;
+      __imp__XexLoadImage(ctx, base);
+      uint32_t h = 0;
+      if (out) std::memcpy(&h, base + out, 4);
+      REXLOG_INFO("[nui] XdfLoadXexFromCache(\"{}\", flags 0x{:X}) par dash.xex (lr=0x{:08X}) -> XexLoadImage 0x{:08X}, module 0x{:08X}", m.name,
+                  flags, lr, ctx.r3.u32, __builtin_bswap32(h));
+      return;
+    }
   }
   fn(ctx, base);
 }
