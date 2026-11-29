@@ -682,13 +682,36 @@ void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index)
   if (done == rp.record_n) REXLOG_INFO("[kinect] enregistrement : {} images {} écrites dans {}", done, name, rp.record_dir);
 }
 
+// Vrai si [a, a+n) est entièrement validé (committé et inscriptible) dans la table de tas invitée. On interroge la table invitée, PAS la
+// protection hôte : les pages surveillées en écriture par le GPU sont en lecture seule côté hôte et la faute est traitée par le SDK
+// (invalidation du cache de textures), comme pour une écriture du processeur.
+bool GuestRangeWritable(uint32_t a, uint32_t n) {
+  auto* mem = REX_KERNEL_STATE()->memory();
+  const uint64_t end = static_cast<uint64_t>(a) + n;
+  while (a < end) {
+    auto* heap = mem->LookupHeap(a);
+    rex::memory::HeapAllocationInfo hi{};
+    if (!heap || !heap->QueryRegionInfo(a, &hi) || !(hi.state & rex::memory::kMemoryAllocationCommit) ||
+        !(hi.protect & rex::memory::kMemoryProtectWrite) || hi.region_size == 0)
+      return false;
+    a = hi.base_address + hi.region_size;
+  }
+  return true;
+}
+
 // Remplit le tampon de la requête avec l'image `src` (déjà au format invité), écrit le numéro d'image et poste l'achèvement.
 void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t src_bytes, uint32_t index) {
   Streams& st = ST();
   const uint32_t need = kind == 0 ? kDepthBytes : kVideoBytes;
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
   uint32_t status = 0, nbytes = 0;
-  if (src_bytes >= need && r.len >= need) {
+  if (src_bytes >= need && r.len >= need && !GuestRangeWritable(r.buf, need)) {
+    // Tampon libéré / non committé pendant que la requête était en attente (dashnui se réinitialise) : sur la console le DMA écrit dans
+    // la RAM sans effet ; ici on annule la requête au lieu d'écrire hors d'un tampon valide.
+    static std::atomic<uint32_t> n_bad{0};
+    if (n_bad.fetch_add(1) < 5) REXLOG_WARN("[kinect] flux {} : tampon invité 0x{:08X} (+0x{:X}) non committé, requête 0x{:08X} annulée", kind, r.buf, need, r.block);
+    status = kStatusCancelled;
+  } else if (src_bytes >= need && r.len >= need) {
     if (kind == 0 && DepthInMm()) {  // valeurs brutes de 11 bits -> profondeur en mm (même table que le code 11) ; l'enregistrement garde le brut
       const DepthCal& c = Cal();
       for (uint32_t i = 0; i < need; i += 2) {
@@ -705,7 +728,7 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
   } else {
     status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
   }
-  if (r.seq) W32(base, r.seq, index);
+  if (r.seq && status == 0) W32(base, r.seq, index);
   if (status != 0) st.dropped[kind]++;
   std::lock_guard<std::mutex> l(st.mu);
   st.done.push_back({r.block, r.cb, status, nbytes, kind});
