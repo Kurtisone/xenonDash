@@ -455,6 +455,19 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   const ShaderObject pixel = FindShaderObject(ps);
   call.vs_key = vertex.key;
   call.ps_key = pixel.key;
+  if (!vertex.key || !pixel.key) {   // objet jamais vu par un crochet de creation (ou de microcode inconnu) : dit lequel, une fois
+    static std::unordered_set<uint32_t> reported;
+    for (const uint32_t object : {vertex.key ? 0u : vs, pixel.key ? 0u : ps}) {
+      if (object && reported.insert(object).second && reported.size() <= 12) {
+        std::lock_guard<std::mutex> lock(g_shader_mutex);
+        const bool registered = g_objects.count(object) != 0;
+        REXLOG_WARN("native_gpu: draw with {} shader object {:08X} : {} (words {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}), {} object(s) registered",
+                    object == vs ? "vertex" : "pixel", object, registered ? "created but microcode not in the cache" : "never created through the hooked Create*Shader",
+                    REX_LOAD_U32(object), REX_LOAD_U32(object + 4), REX_LOAD_U32(object + 8), REX_LOAD_U32(object + 12),
+                    REX_LOAD_U32(object + 16), REX_LOAD_U32(object + 20), g_objects.size());
+      }
+    }
+  }
   call.vs_physical = base + REX_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
   call.vs_physical_size = vertex.physical_size;
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
