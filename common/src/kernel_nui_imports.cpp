@@ -8,6 +8,8 @@
 //     KeSetTimer, EtxProducerLog/Unregister, KeSave/RestoreFloatingPointState, RtlUpcase/DowncaseUnicodeChar, XeKeysGetConsoleID,
 //     XAudio*RenderDriver*. Les imports `xam.xex` de dashnui passent par XAM recompilé (tools/gen_module_xam_imports.py).
 
+#include "kernel_sdk_fn.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -86,6 +88,53 @@ void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* 
     c->addr.store(addr);
     c->fn.store(fn);
     REXLOG_INFO("[nui] import dash.xex #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", ordinal - 0, addr, static_cast<uint32_t>(ctx.lr));
+    static const bool ret_log = [] { const char* e = std::getenv("DASH_NUI_IMPORT_STATS"); return e && e[0] == '1'; }();
+    if (ret_log) {  // diagnostic : valeur de retour du premier appel (échec d'un import du Dashboard par un module NUI)
+      const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+      fn(ctx, base);
+      REXLOG_INFO("[nui] import dash.xex #{} : premier retour r3=0x{:08X} (lr=0x{:08X})", ordinal, ctx.r3.u32, lr);
+      return;
+    }
+  }
+  fn(ctx, base);
+}
+
+// Exécute la fonction d'ordinal `ordinal` du module recompilé `module` (chemin invité ou nom reconnu par KernelState::GetModule), avec le
+// contexte de l'appelant : imports de dashnui.xex par dash.nuihub.xex (src_xui/dash_nuihub_dash_imports.cpp). Même cache de thunks que
+// CallDashExport (les adresses de thunk de modules distincts ne se recouvrent pas). Module absent (non chargé) : r3 = 0, avertissement.
+void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base) {
+  Cache* c = nullptr;
+  for (int i = 0; i < kMaxThunks; ++i) {
+    uint32_t t = g_cache[i].thunk.load();
+    if (t == thunk) { c = &g_cache[i]; break; }
+    if (t == 0) {
+      uint32_t expected = 0;
+      if (g_cache[i].thunk.compare_exchange_strong(expected, thunk) || expected == thunk) { c = &g_cache[i]; break; }
+    }
+  }
+  if (!c) { ctx.r3.u64 = 0; return; }
+  PPCFunc* fn = c->fn.load();
+  if (!fn) {
+    auto* ks = REX_KERNEL_STATE();
+    uint32_t addr = 0;
+    rex::system::object_ref<rex::system::XModule> mod = ks ? ks->GetModule(module) : nullptr;
+    if (!mod) {
+      // Nom nu (« dashnui.xex ») : le module est enregistré sous son chemin de la partition système étendue.
+      mod = ks ? ks->GetModule(std::string("\\Device\\Harddisk0\\SystemExtPartition\\20352400\\") + module) : nullptr;
+    }
+    auto* um = mod ? dynamic_cast<rex::system::UserModule*>(mod.get()) : nullptr;
+    if (um && um->xex_module()) addr = um->xex_module()->GetProcAddress(ordinal);
+    fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
+    if (!fn) {
+      if (g_unresolved.fetch_add(1) < 40)
+        REXLOG_WARN("[nui] import {} #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente (module {})", module, ordinal, thunk,
+                    static_cast<uint32_t>(ctx.lr), addr, mod ? "chargé" : "non chargé");
+      ctx.r3.u64 = 0;
+      return;
+    }
+    c->addr.store(addr);
+    c->fn.store(fn);
+    REXLOG_INFO("[nui] import {} #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", module, ordinal, addr, static_cast<uint32_t>(ctx.lr));
   }
   fn(ctx, base);
 }
@@ -93,6 +142,35 @@ void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* 
 }  // namespace dash::nui
 
 // ---- noyau ------------------------------------------------------------------------------------------------------------------
+
+// XexGetModuleHandle((char*)-1, &handle) : module appelant (le CRT de dash.nuihub.xex l'emploie pour construire le locator de ressource
+// « section://<module>,nuihub#... » de son habillage). Le SDK lit -1 comme un pointeur de chaîne (introuvable : *handle = 0), puis le
+// XuiLoadSkin du Dashboard rend E_FAIL (mesuré le 2026-11-29 : import dash.xex #10226 -> 0x80004005, Kinect Hub sans scène).
+// Ici : le module recompilé de la partition système étendue dont l'image contient l'appelant (ctx.lr) ; sinon le SDK.
+REX_HOOK_RAW(__imp__XexGetModuleHandle) {
+  static PPCFunc* sdk = dash::SdkFunction("__imp__XexGetModuleHandle");
+  if (ctx.r3.u32 == 0xFFFFFFFFu && ctx.r4.u32) {
+    auto* ks = REX_KERNEL_STATE();
+    const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+    static const char* const kCandidates[] = {"dash.nuihub.xex", "dashnui.xex", "nuihud.xex"};
+    for (const char* n : kCandidates) {
+      auto mod = ks ? ks->GetModule(std::string("\\Device\\Harddisk0\\SystemExtPartition\\20352400\\") + n) : nullptr;
+      auto* um = mod ? dynamic_cast<rex::system::UserModule*>(mod.get()) : nullptr;
+      if (!um || !um->xex_module()) continue;
+      const uint32_t b = um->xex_module()->base_address();
+      if (lr < b || lr >= b + um->xex_module()->image_size()) continue;
+      const uint32_t h = __builtin_bswap32(um->hmodule_ptr());
+      std::memcpy(base + ctx.r4.u32, &h, 4);
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 4)
+        REXLOG_INFO("[nui] XexGetModuleHandle(-1) par {} (lr=0x{:08X}) -> module 0x{:08X}", n, lr, um->hmodule_ptr());
+      ctx.r3.u64 = 0;
+      return;
+    }
+  }
+  sdk(ctx, base);
+}
+
 
 // KeSetTimer(timer, dueTime, dpc) : comme KeSetTimerEx (kernel_timers.cpp) sans période. Renvoie TRUE si la minuterie était armée.
 REX_HOOK_RAW(__imp__KeSetTimer) {

@@ -92,6 +92,16 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 - Corrigé : `ObDereferenceObject` sur les corps de `ObCreateObject` (pools d'images de dashnui) ne passe plus au SDK, qui détruisait leur
   événement et libérait son handle (repris par un fichier : SIGSEGV en premier usage).
 
+## Modules NUI recompilés (2026-11-29, notes `work/notes/nui_modules.md`)
+
+- `nuihud.xex` (Guide Kinect, 317 fonctions, base `0x90100000`, groupe de génération propre, table `0x85500000`) : chargé par XAM sur
+  `XamShowNuiGuideUI` (message `0x21030`, `sub_8189BE20`) ; XAM décharge le XUI de même base avant (jamais deux à la fois). Affiche « Kinect Guide ».
+- `dash.nuihub.xex` (Kinect Hub, 783 fonctions, base `0x9CE80000`, table `0x85400000`) : chargé par `dash.xex` (`0x41`, `XdfLoadXexFromCache`) ;
+  132 imports par ordinal de `dash.xex` et 5 de dashnui (`src_xui/dash_nuihub_dash_imports.cpp`, `tools/gen_nui_dash_imports.py`). Affiche
+  « Kinect Hub » (Open Tray, Kinect Tuner, Sign In). `XexGetModuleHandle(-1)` (module courant), non géré par le SDK, est servi par l'exécutable.
+- Déclencheurs de diagnostic (désactivés par défaut) : `DASH_TEST_NUIHUB=<s>` ou `=boot` ; Guide Kinect : `DASH_XAM_REDIRECT=XamShowNuiGuideUI
+  DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiGuideUI:0,0"` ; `DASH_NUI_IMPORT_STATS=1`. Aucun shader dans ces deux modules.
+
 ## Reste
 
 Chaîne de suivi par image de dashnui (aucune trame : cadre de vue noir, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,

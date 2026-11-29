@@ -6,8 +6,9 @@ Pourquoi pas un seul `rexglue codegen --ignore-stamp` : le codegen charge TOUS l
 d'analyser, et signin.xex, createprofile.xex et gamerprofile.xex ont la même base fixe 0x90100000 : le dernier chargé écrase
 les autres (code généré faux). Le codegen du SDK (fork) refuse donc un recouvrement dès qu'un des deux modules est à générer.
 Les modules sont générés par groupes sans base commune (`--target`) : {xam, hud, vk, deviceselector, ximecore, signin},
-puis createprofile, puis gamerprofile, puis Guide_AvatarMiniCreator (même base) ; une exécution complète finale (tous les modules
-à jour, donc ignorés) écrit les fichiers de projet des dix modules (dashnui.xex : base 0x9E490000, sans recouvrement).
+puis createprofile, puis gamerprofile, puis Guide_AvatarMiniCreator, puis nuihud (même base 0x90100000 que ces quatre : XAM n'en charge qu'un à la fois) ; une
+exécution complète finale (tous les modules à jour, donc ignorés) écrit les fichiers de projet des douze modules (dashnui.xex : base
+0x9E490000 ; dash.nuihub.xex : 0x9CE80000, sans recouvrement : même groupe que dashnui).
 Ensuite : correctif des instructions de XAM (tools/xam_unimpl_patch.py) et fichiers d'imports `xam.xex` des modules
 (tools/gen_module_xam_imports.py).
 
@@ -17,9 +18,9 @@ import hashlib, os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 RG = os.path.join(ROOT, "sdk/bin/rexglue")
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui"]
-GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui"], ["createprofile"], ["gamerprofile"],
-          ["Guide_AvatarMiniCreator"]]
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "nuihud"]
+GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub"], ["createprofile"], ["gamerprofile"],
+          ["Guide_AvatarMiniCreator"], ["nuihud"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
 MANIFEST = os.path.join(P, "dash_manifest.toml")
@@ -58,10 +59,12 @@ for m in ["hud"] + XUI:
     out = os.path.join(P, "src_hud/hud_xam_imports.cpp" if m == "hud" else f"src_xui/{m}_xam_imports.cpp")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_module_xam_imports.py"), os.path.join(GEN, m), out], check=True)
-# Imports `dash.xex` de dashnui (100 ordinaux D3D du Dashboard) : thunks définis à partir de la table d'imports de l'XEX.
-nui_xex = os.path.join(P, "assets/sep/dashnui.xex")
-if os.path.exists(nui_xex):
-    subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, "src_xui/dashnui_dash_imports.cpp")], check=True)
+# Imports `dash.xex` de dashnui (100 ordinaux D3D du Dashboard) et de dash.nuihub (132 de dash.xex, 5 de dashnui) : thunks définis à partir
+# de la table d'imports de l'XEX.
+for xex_name, out_name in (("dashnui", "dashnui_dash_imports"), ("dash.nuihub", "dash_nuihub_dash_imports")):
+    nui_xex = os.path.join(P, f"assets/sep/{xex_name}.xex")
+    if os.path.exists(nui_xex):
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, f"src_xui/{out_name}.cpp")], check=True)
 # Cohérence generated/ <-> entrées : CMakeLists.txt compare cette empreinte à celle du configure (FATAL_ERROR si l'écart est réel).
 with open(os.path.join(P, "generated", "inputs.sha256"), "w") as f:
     f.write(inputs_digest() + "\n")
