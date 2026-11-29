@@ -11,7 +11,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -38,7 +40,25 @@ std::atomic<int> g_unresolved{0};
 }  // namespace
 
 // Exécute la fonction de dash.xex d'ordinal `ordinal` avec le contexte de l'appelant (comme le ferait le thunk du chargeur).
+// DASH_NUI_IMPORT_STATS=1 : appels de dashnui vers dash.xex par ordinal, journalises toutes les 5 s (diagnostic : activite GPU par image).
+static void CountImport(uint16_t ordinal) {
+  static const bool on = [] { const char* e = std::getenv("DASH_NUI_IMPORT_STATS"); return e && e[0] == '1'; }();
+  if (!on) return;
+  static std::atomic<uint64_t> counts[2048];
+  static std::atomic<int64_t> next_log{0};
+  if (ordinal >= kDashOrdBase && ordinal < kDashOrdBase + 2048) counts[ordinal - kDashOrdBase]++;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t due = next_log.load();
+  if (now < due || !next_log.compare_exchange_strong(due, now + 5000)) return;
+  if (due == 0) return;  // premier passage : amorce
+  std::string line;
+  for (int i = 0; i < 2048; ++i)
+    if (const uint64_t n = counts[i].load()) line += " #" + std::to_string(kDashOrdBase + i) + "=" + std::to_string(n);
+  REXLOG_INFO("[nui-imports]{}", line);
+}
+
 void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base) {
+  CountImport(ordinal);
   Cache* c = nullptr;
   for (int i = 0; i < kMaxThunks; ++i) {
     uint32_t t = g_cache[i].thunk.load();
