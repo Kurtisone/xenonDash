@@ -188,3 +188,33 @@ fence_value = ["WaitFence", 10780, "disp"]
 drain_ptr_word = ["WaitDrain", 60, "disp"]
 second_word = ["WaitSecond", 4, "disp"]
 reg_copy_dest_base = ["Resolve", 10652, "disp"]
+
+[kinect-11775]
+description = "Kinect Adventures! (4D5308ED v0.0.0.3), D3D9 2.0.11775.3 (XGRAPHC) ; disposition du Dashboard 13604 ; Wait* validees au desassemblage"
+[kinect-11775.roles]
+BeginVertices = 0x82C36420
+DrawVertices = 0x82C36E68
+DrawIndexedVertices = 0x82C37280
+Clear = 0x82C3B2C8
+BeginTiling = 0x82C3D1B8
+Resolve = 0x82C3CED8
+Swap = 0x82C22638
+CreateVertexShader = 0x82C28618
+CreatePixelShader = 0x82C28270
+SetVertexShader = 0x82C28708
+SetPixelShader = 0x82C28360
+VblankHandler = 0x82C21E30
+WaitFence = 0x82C24EF0
+WaitDrain = 0x82C23FD0
+WaitSecond = 0x82C239A0
+[kinect-11775.relations]
+SetVertexShader = ["after", "SetPixelShader"]
+CreateVertexShader = ["after", "CreatePixelShader"]
+[kinect-11775.fields]
+vertex_shader = ["SetVertexShader", 12872, "disp"]
+pixel_shader = ["SetPixelShader", 12868, "disp"]
+index_buffer = ["DrawIndexedVertices", 12612, "disp"]
+fence_ptr = ["WaitFence", 10896, "disp"]
+fence_value = ["WaitFence", 10908, "disp"]
+drain_ptr_word = ["WaitDrain", 60, "disp"]
+second_word = ["WaitSecond", 4, "disp"]
