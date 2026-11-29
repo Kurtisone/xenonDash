@@ -48,7 +48,13 @@ Outil : `tools/kinect/kinect_probe` (`info`, `depth`, `color`, `tilt`, `led`, `a
 - Un arrêt par SIGKILL laisse le flux actif (registre 0x06 = 2) : sans danger, le démarrage suivant le reconfigure.
 - Le `dash.log` d'un essai avec capteur grossit vite (`DASH_KINECT_TRACE`).
 
+## Essai avec une personne (2026-11-29)
+
+Utilisateur debout à ~2,5 m, main levée 30 s, menu principal par défaut : capteur prêt en 5,5 s, 30 i/s sans perte, enregistrement `work/kinect/rec3`
+(900 images). Le Dashboard affiche en bas à droite le **cadre de la vue Kinect** (bordure blanche) mais son contenu reste **noir** (sur console : silhouette du joueur) ;
+le geste n'ouvre rien (Kinect Hub non recompilé). Prochaine cible visible : le contenu de ce cadre (texture produite par dashnui, rendue par `dash.xex`).
+
 ## Reste
 
-Geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
+Contenu du cadre de la vue Kinect (noir) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
 pointeur `0x9E7F5698` jamais écrit) ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine.
