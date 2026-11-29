@@ -1356,6 +1356,10 @@ void ExReleaseReadWriteLock_entry(ppc_ptr_t<X_ERWLOCK> lock_ptr) {
   }
 
   if (!lock_ptr->readers_entry_count) {
+    // Libération par le détenteur exclusif : les lecteurs en attente d'abord, sinon un écrivain en attente (lock_count >= 0 :
+    // il y a forcément un attendant). L'ancien code décrémentait ensuite readers_entry_count (0 -> -1) et repartait sans
+    // réveiller l'écrivain : interblocage mesuré le 2026-11-29 (fil de démarrage de XAM dans sub_818BE5F0, verrou
+    // 0x81C06354 du gestionnaire de paquets : lock_count 0, writers_waiting 1, readers_entry_count 0xFFFFFFFF).
     auto readers_waiting_count = lock_ptr->readers_waiting_count;
     if (readers_waiting_count) {
       lock_ptr->readers_waiting_count = 0;
@@ -1364,10 +1368,8 @@ void ExReleaseReadWriteLock_entry(ppc_ptr_t<X_ERWLOCK> lock_ptr) {
       xeKeReleaseSemaphore(&lock_ptr->reader_semaphore, 1, readers_waiting_count, 0);
       return;
     }
-  }
-
-  auto readers_entry_count = --lock_ptr->readers_entry_count;
-  if (readers_entry_count) {
+  } else if (--lock_ptr->readers_entry_count) {
+    // Libération par un lecteur : seul le dernier lecteur sortant passe la main à l'écrivain en attente.
     xeKeKfReleaseSpinLock(ctx, &lock_ptr->spin_lock, old_irql);
     return;
   }
