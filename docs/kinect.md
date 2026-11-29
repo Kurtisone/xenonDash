@@ -107,7 +107,12 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   pages Sensor Position, Sensor Angle, Body Tracking. Le mode `0x200000` (appel du Hub) n'est qu'une vérification matérielle sans interface quand le
   capteur est sain ; l'interface : `DASH_XAM_REDIRECT=XamShowNuiTroubleshooterUI DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiTroubleshooterUI:255,0,0x800000"`.
   Sa vue caméra (panneau droit) reste vide : le tampon type 5 (320x240, 16 bits) passé par la trame `0x2B002` (+0xAC4) n'est jamais écrit par dashnui,
-  même cause que le cadre Kinect noir du Dashboard (auteur de l'écriture non identifié). 9 conteneurs de shaders `0x102A0E0x` (tools/hud_shaders.py). La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
+  même cause que le cadre Kinect noir du Dashboard (auteur de l'écriture non identifié).
+- Vue Kinect (cadre noir, notes `work/notes/nui_view2.md`) : en mode léger dashnui ne dessine ni ne résout rien après l'init ; en mode complet
+  son moteur tourne sans dessin. Le chemin GPU de `sub_9E70C830` dépend du périphérique `[0x9E7F5698]` (structure de configuration `0x9E7F5680` :
+  4, nombre, 480, 640…), nul dans l'image, écrit par aucun code de dashnui, ni passé par `dash.xex` (`NuipInitialize(drapeaux, 1, 0x92003AA0 ×3)`,
+  `sub_92177218`), ni importé (aucun import de variable) : très probablement nul aussi sur la console (chemin optionnel). **Hypothèse retenue** : la
+  vue ne montre que les silhouettes des joueurs suivis, noire sans personne (rec3) ; à vérifier avec `rec4`. 9 conteneurs de shaders `0x102A0E0x` (tools/hud_shaders.py). La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
 - Bandeau noir en haut du Hub et de l'OOBE corrigé dans `ngpu_core` (`TrackEdram` : écriture de profondeur seulement avec `Z_ENABLE`).
 
 ## Reste
