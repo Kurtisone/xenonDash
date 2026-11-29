@@ -15,6 +15,7 @@
 #define NGP_ClearF 92195E98                 // (dev, drapeaux, rect*, couleur* (4 float BE), f1 = z, r8 = stencil)
 #define NGP_BeginTiling 92196370            // (dev, drapeaux, nombre, rects, couleur*, ...)
 #define NGP_Resolve 921A57B8                // (dev, drapeaux, rect source, texture, point destination, ...)
+#define NGP_InsertCallback 921989F0         // (dev, type 0 immediat / 1 differe, fonction, contexte) : D3DDevice::InsertCallback
 #define NGP_Swap 9218EAB0                   // appelle VdSwap
 #define NGP_CreateVertexShader 9219D0F0     // (conteneur) -> objet
 #define NGP_CreatePixelShader 9219CF08
