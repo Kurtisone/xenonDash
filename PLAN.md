@@ -63,6 +63,9 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    `tools/kinect/60-xenondash-kinect.rules`). Fait : pilote hôte libusb (`common/src/kinect/`), HLE noyau `Usbd*Natal*`/`PsCam`/`Detroit`/`Mca` (`kernel_kinect.cpp` :
    XAM voit le capteur prêt, flash et firmware simulés, jamais écrits), `dashnui.xex` (runtime NUI du Dashboard) recompilé et alimenté à 30 i/s, son travail GPU en rendu
    natif (41 shaders, Resolve relus), calibration et moteur réels, enregistrement/rejeu (`DASH_KINECT_RECORD`/`REPLAY`). Menu principal en NUI léger (`0x40000332`, comme
-   sur console). Reste : geste de la main → Kinect Hub (`dash.nuihub.xex` à recompiler, essai avec une personne debout) ; suivi complet sans trame `0x2B002`
-   (`DASH_KINECT_FIRSTUSE=1`, `sub_9E70BFC8`) ; audio des micros et voix (firmware `audios.bin`, Mca code 30) ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
+   sur console). Fait aussi (29/11) : verrou RW du SDK (interblocage au démarrage), rappels D3D `InsertCallback` relayés (trames `0x2B002` publiées),
+   plus de plantage en premier usage (`ObDereferenceObject` des objets de `ObCreateObject`), Guide Kinect (`nuihud.xex`), Kinect Hub (`dash.nuihub.xex`) et
+   Kinect Tuner (`Guide.NuiTroubleshooter.xex`) recompilés et affichés (déclencheurs de diagnostic), bandeau noir du rendu natif corrigé. Reste : enregistrement
+   `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
+   recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).

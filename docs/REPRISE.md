@@ -1,8 +1,9 @@
 # Reprise du projet par une autre session ou un autre modèle
 
 Ce document permet de reprendre le travail sans l'historique de conversation. Dernière mise à jour : 2026-11-29.
-**Kinect (29/11)** : chantier du capteur réel en cours, voir [kinect.md](kinect.md) et PLAN To-Do 10 (XAM voit le capteur prêt, `dashnui.xex` recompilé traite les images
-en natif ; geste vers le Kinect Hub et suivi complet restent à valider).
+**Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
+Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie) et Kinect Adventures. Nettoyage du disque le 29/11 :
+dossiers `out/` de la copie principale supprimés (recompiler avant usage), copies de banc et bacs à sable `work/` (`unified-test`, `lotC`, `xamproj`, …) supprimés.
 **État bref** : AppImage `XenonDash-Kinect.AppImage` validée sur le Steam Deck (27/11) : hub, Guide, connexion et création de profil, clavier virtuel, plusieurs manettes, bibliothèques,
 Clock, résolution, succès et toasts par XAM. Le 28/11 : **Customize Avatar ouvre le vrai éditeur `AvatarEditor.xex` recompilé** (second exécutable `avatar`, aller-retour par le superviseur,
 validé au banc et depuis l'AppImage, à vérifier sur le Deck), icônes de ses grilles nettes, retour sur My Xbox ; paramètres système persistants (`xconfig.toml` dans le dossier
