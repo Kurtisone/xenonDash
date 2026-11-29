@@ -117,5 +117,7 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
 ## Reste
 
-Chaîne de suivi par image de dashnui (aucune trame : cadre de vue noir, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
-pointeur `0x9E7F5698` jamais écrit) ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine.
+Enregistrement `rec4` avec une personne suivie (protocole plus haut) : vérifier que les squelettes passent à l'état 2, que le geste ouvre le Guide
+Kinect (`XNotifyBroadcast(0x6001A)`) et que la vue Kinect montre la silhouette ; émetteur du message `0x41` (Kinect Hub) en cours d'exécution ;
+navigation à la main dans le Hub ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine ;
+recompilation générique avec Kinect Adventures.
