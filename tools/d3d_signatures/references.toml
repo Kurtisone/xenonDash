@@ -155,3 +155,36 @@ texture_table = ["SetTexture", 3180, "imm"]
 vertex_constants = ["BeginVertices", 1920, "imm"]
 pixel_constants = ["BeginVertices", 6016, "imm"]
 reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
+
+[kinect-4802]
+description = "Kinect Adventures! (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage (ppc_dis) contre la structure de Skate"
+[kinect-4802.roles]
+BeginVertices = 0x826B91E0
+EndVertices = 0x826B9678
+DrawVertices = 0x826B9C08
+DrawIndexedVertices = 0x826B9FF8
+Clear = 0x826C04A0
+BeginTiling = 0x826BD488
+Resolve = 0x826BE578
+Swap = 0x826BCA98
+CreateVertexShader = 0x826B3748
+CreatePixelShader = 0x826B3338
+SetPixelShader = 0x826B3458
+SetVertexShader = 0x826B3848
+VblankHandler = 0x826BC2D0
+WaitFence = 0x826BB4F0
+WaitDrain = 0x826BAC90
+WaitSecond = 0x826BA678
+[kinect-4802.relations]
+EndVertices = ["after_end", "BeginVertices"]
+SetVertexShader = ["after", "SetPixelShader"]
+CreateVertexShader = ["after", "CreatePixelShader"]
+[kinect-4802.fields]
+vertex_shader = ["SetVertexShader", 12416, "disp"]
+pixel_shader = ["SetPixelShader", 12412, "disp"]
+index_buffer = ["DrawIndexedVertices", 12156, "disp"]
+fence_ptr = ["WaitFence", 10768, "disp"]
+fence_value = ["WaitFence", 10780, "disp"]
+drain_ptr_word = ["WaitDrain", 60, "disp"]
+second_word = ["WaitSecond", 4, "disp"]
+reg_copy_dest_base = ["Resolve", 10652, "disp"]
