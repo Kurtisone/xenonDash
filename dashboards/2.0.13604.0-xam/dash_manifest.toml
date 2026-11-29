@@ -124,3 +124,15 @@ guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex
 out_directory_path = "generated/dash/dash_nuihub"
 function_table_base = 0x85400000
 includes = ["dash_nuihub_overrides.toml", "dash_nuihub_auto_overrides.toml"]
+
+# Guide.NuiTroubleshooter.xex (Kinect Tuner : XUI de XAM ; XamShowNuiTroubleshooterUI, sub_8189A9E0, charge
+# XexLoadImage("\sep\20352400\Guide.NuiTroubleshooter.xex") : ce chemin est le guest_path). Fichier de la partition système étendue (copie
+# dans assets/sep/, non versionné). Base fixe 0x90100000 (0xA3000), la même que nuihud, signin, createprofile, gamerprofile et
+# Guide.AvatarMiniCreator (un seul XUI de cette base est chargé à la fois) : génération à part (--target, tools/regen_xam_modules.py).
+# Table de fonctions 0x85600000 (physique ; après celle de nuihud, 0x85500000 ; la table est grande comme 2 fois le code, 0x87EF8).
+[[modules]]
+file_path = "assets/sep/Guide.NuiTroubleshooter.xex"
+guest_path = "\\sep\\20352400\\Guide.NuiTroubleshooter.xex"
+out_directory_path = "generated/dash/Guide_NuiTroubleshooter"
+function_table_base = 0x85600000
+includes = ["Guide_NuiTroubleshooter_overrides.toml", "Guide_NuiTroubleshooter_auto_overrides.toml"]

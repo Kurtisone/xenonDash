@@ -6,8 +6,8 @@ Pourquoi pas un seul `rexglue codegen --ignore-stamp` : le codegen charge TOUS l
 d'analyser, et signin.xex, createprofile.xex et gamerprofile.xex ont la même base fixe 0x90100000 : le dernier chargé écrase
 les autres (code généré faux). Le codegen du SDK (fork) refuse donc un recouvrement dès qu'un des deux modules est à générer.
 Les modules sont générés par groupes sans base commune (`--target`) : {xam, hud, vk, deviceselector, ximecore, signin},
-puis createprofile, puis gamerprofile, puis Guide_AvatarMiniCreator, puis nuihud (même base 0x90100000 que ces quatre : XAM n'en charge qu'un à la fois) ; une
-exécution complète finale (tous les modules à jour, donc ignorés) écrit les fichiers de projet des douze modules (dashnui.xex : base
+puis createprofile, puis gamerprofile, puis Guide_AvatarMiniCreator, puis nuihud et Guide_NuiTroubleshooter (même base 0x90100000 que ces quatre : XAM n'en charge qu'un à la fois) ; une
+exécution complète finale (tous les modules à jour, donc ignorés) écrit les fichiers de projet des treize modules (dashnui.xex : base
 0x9E490000 ; dash.nuihub.xex : 0x9CE80000, sans recouvrement : même groupe que dashnui).
 Ensuite : correctif des instructions de XAM (tools/xam_unimpl_patch.py) et fichiers d'imports `xam.xex` des modules
 (tools/gen_module_xam_imports.py).
@@ -18,9 +18,9 @@ import hashlib, os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 RG = os.path.join(ROOT, "sdk/bin/rexglue")
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "nuihud"]
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "nuihud", "Guide_NuiTroubleshooter"]
 GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub"], ["createprofile"], ["gamerprofile"],
-          ["Guide_AvatarMiniCreator"], ["nuihud"]]
+          ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
 MANIFEST = os.path.join(P, "dash_manifest.toml")

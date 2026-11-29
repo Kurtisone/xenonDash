@@ -103,8 +103,11 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiGuideUI:0,0"` ; `DASH_NUI_IMPORT_STATS=1`. Aucun shader dans ces deux modules.
 
 - Kinect Tuner : le Hub appelle `XamShowNuiTroubleshooterUI(255, 0, 0x200000)` ; XAM charge alors `\sep\20352400\Guide.NuiTroubleshooter.xex`
-  (XUI de XAM, non recompilé : refusé, XAM affiche « Some Xbox 360 features are missing or corrupt »). Déclencheur : `DASH_XAM_REDIRECT=XamShowNuiTroubleshooterUI
-  DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiTroubleshooterUI:255,0,0x200000"`. La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
+  (XUI de XAM, 1937 fonctions, base `0x90100000`, groupe de génération propre, table `0x85600000`), recompilé : menu Tracking / Audio / Calibration,
+  pages Sensor Position, Sensor Angle, Body Tracking. Le mode `0x200000` (appel du Hub) n'est qu'une vérification matérielle sans interface quand le
+  capteur est sain ; l'interface : `DASH_XAM_REDIRECT=XamShowNuiTroubleshooterUI DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiTroubleshooterUI:255,0,0x800000"`.
+  Sa vue caméra (panneau droit) reste vide : le tampon type 5 (320x240, 16 bits) passé par la trame `0x2B002` (+0xAC4) n'est jamais écrit par dashnui,
+  même cause que le cadre Kinect noir du Dashboard (auteur de l'écriture non identifié). 9 conteneurs de shaders `0x102A0E0x` (tools/hud_shaders.py). La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
 - Bandeau noir en haut du Hub et de l'OOBE corrigé dans `ngpu_core` (`TrackEdram` : écriture de profondeur seulement avec `Z_ENABLE`).
 
 ## Reste

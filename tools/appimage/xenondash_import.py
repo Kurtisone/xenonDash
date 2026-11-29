@@ -54,7 +54,7 @@ def sha(path):
 
 def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex) ; `extra_xex` : autres images dont les conteneurs
-    s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes). Lève pd.StageError."""
+    s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes ; Guide.NuiTroubleshooter.xex pour hud). Lève pd.StageError."""
     dest = os.path.join(root, "shaders", part)
     stamp_path = dest + ".stamp"
     xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
@@ -86,6 +86,14 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
         pe = os.path.join(tmp, "xam.pe")
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "xam_xexinfo.txt"))
         hs.extract(pe, bins)
+        for i, extra in enumerate(extra_xex or []):  # Guide.NuiTroubleshooter.xex (Kinect Tuner) : ses propres conteneurs 0x102A0E0x
+            epe = os.path.join(tmp, f"hextra{i}.pe")
+            pd.run([pd.XEXINFO, extra, epe], log_path=os.path.join(tmp, f"hextra{i}_xexinfo.txt"))
+            say(f"{part} : conteneurs de {os.path.basename(extra)}")
+            ebins = os.path.join(tmp, f"{part}-extra{i}")
+            hs.extract(epe, ebins)
+            for name in os.listdir(ebins):  # noms préfixés : les adresses de deux images peuvent coïncider
+                shutil.copyfile(os.path.join(ebins, name), os.path.join(bins, f"x{i}_{name}"))
         done, fails = hs.translate(bins, new, xenos_root)
     if done == 0:
         raise pd.StageError("aucun shader traduit (voir ci-dessus)")
@@ -131,6 +139,11 @@ def generate_native_shaders(root, force=False):
                 # nuihud.xex (Guide Kinect) : aucun conteneur non plus, il dessine avec les shaders de XAM (partie hud).
                 extra = [x for x in (os.path.join(root, "SystemExtPartition", "20352400", n) for n in ("dashnui.xex", "dash.nuihub.xex"))
                          if os.path.isfile(x)] or None
+            elif part == "hud":
+                # Guide.NuiTroubleshooter.xex (Kinect Tuner, XUI de XAM recompilé) : 9 conteneurs de shaders propres (mesuré le 2026-11-29),
+                # d'ancien format comme ceux de xam.xex ; nuihud.xex n'en a aucun.
+                tuner = os.path.join(root, "SystemExtPartition", "20352400", "Guide.NuiTroubleshooter.xex")
+                extra = [tuner] if os.path.isfile(tuner) else None
             generate_part(root, part, xex, xenos, tmp, force, extra)
         except (pd.StageError, OSError, RuntimeError) as e:
             say(f"ÉCHEC {part} : {e}")

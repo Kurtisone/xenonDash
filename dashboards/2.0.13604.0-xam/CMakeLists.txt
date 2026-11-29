@@ -105,7 +105,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Guide_NuiTroubleshooter)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -132,6 +132,10 @@ foreach(nui_xex nuihud dash.nuihub)
         message(WARNING "assets/sep/${nui_xex}.xex absent : module ${nui_xex} non construit (Guide Kinect / Kinect Hub indisponibles).")
     endif()
 endforeach()
+# Guide.NuiTroubleshooter.xex (Kinect Tuner, chargé par XAM pour XamShowNuiTroubleshooterUI) : aucun import hors xam.xex / noyau.
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.NuiTroubleshooter.xex)
+    message(WARNING "assets/sep/Guide.NuiTroubleshooter.xex absent : module Guide_NuiTroubleshooter non construit (Kinect Tuner indisponible).")
+endif()
 if(TARGET dash_dash_nuihub)
     target_sources(dash_dash_nuihub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dash_nuihub_dash_imports.cpp)
 endif()
