@@ -462,6 +462,14 @@ def find_xex(d):
     return None
 
 
+def ensure_default_xex(game):
+    """Dossier extrait dans NOTRE cache : lien `default.xex` vers `Default.xex` (le runtime ouvre le nom en minuscules, sensible a la casse)."""
+    x = find_xex(game)
+    if x and os.path.basename(x) != "default.xex" and not os.path.lexists(os.path.join(game, "default.xex")):
+        os.symlink(os.path.basename(x), os.path.join(game, "default.xex"))
+    return os.path.join(game, "default.xex") if x else None
+
+
 def resolve_source(arg, cache_parent_for_iso):
     """Renvoie (dossier_du_jeu, chemin_default_xex). Un dossier contient default.xex ; ISO, STFS, GOD... sont extraits (cache)
     par tools/xcontainer.py (lot A) ; repli sur tools/extract_iso.py pour une ISO si xcontainer est absent."""
@@ -490,7 +498,7 @@ def resolve_source(arg, cache_parent_for_iso):
         r = subprocess.run([sys.executable, "-I", xc, "extract", arg, out], stdout=subprocess.PIPE, text=True)
         game = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
         if r.returncode == 0 and game and find_xex(game):
-            return game, find_xex(game)
+            return game, ensure_default_xex(game)
         raise RecipeError(f"extraction de {arg} par xcontainer.py echouee")
     if arg.lower().endswith(".iso") and os.path.isfile(arg):
         out = os.path.join(cache_parent_for_iso, "iso-" + hashlib.sha256(arg.encode()).hexdigest()[:10])
@@ -500,7 +508,7 @@ def resolve_source(arg, cache_parent_for_iso):
             r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "extract_iso.py"), arg, out])
             if r.returncode != 0:
                 raise RecipeError("extraction de l'ISO echouee")
-        return out, find_xex(out) or os.path.join(out, "default.xex")
+        return out, ensure_default_xex(out) or os.path.join(out, "default.xex")
     raise RecipeError(f"source non reconnue : {arg} (dossier avec default.xex, .xex, ISO, STFS, GOD)")
 
 
