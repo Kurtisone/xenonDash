@@ -451,13 +451,24 @@ def run_logged(cmd, log_path, cwd=None, env=None, on_line=None, check=True, time
 # --------------------------------------------------------------------------------------------------
 # Sources (dossier du jeu, ISO)
 # --------------------------------------------------------------------------------------------------
+def find_xex(d):
+    """Chemin du default.xex de d, sans tenir compte de la casse (Kinect Adventures! : « Default.xex »), ou None."""
+    try:
+        for f in os.listdir(d):
+            if f.lower() == "default.xex" and os.path.isfile(os.path.join(d, f)):
+                return os.path.join(d, f)
+    except OSError:
+        pass
+    return None
+
+
 def resolve_source(arg, cache_parent_for_iso):
     """Renvoie (dossier_du_jeu, chemin_default_xex). Un dossier contient default.xex ; ISO, STFS, GOD... sont extraits (cache)
     par tools/xcontainer.py (lot A) ; repli sur tools/extract_iso.py pour une ISO si xcontainer est absent."""
     arg = os.path.abspath(os.path.expanduser(arg))
     if os.path.isdir(arg):
-        x = os.path.join(arg, "default.xex")
-        if os.path.isfile(x):
+        x = find_xex(arg)
+        if x:
             return arg, x
     if arg.lower().endswith(".xex") and os.path.isfile(arg):
         return os.path.dirname(arg), arg
@@ -478,18 +489,18 @@ def resolve_source(arg, cache_parent_for_iso):
         os.makedirs(out, exist_ok=True)
         r = subprocess.run([sys.executable, "-I", xc, "extract", arg, out], stdout=subprocess.PIPE, text=True)
         game = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-        if r.returncode == 0 and game and os.path.isfile(os.path.join(game, "default.xex")):
-            return game, os.path.join(game, "default.xex")
+        if r.returncode == 0 and game and find_xex(game):
+            return game, find_xex(game)
         raise RecipeError(f"extraction de {arg} par xcontainer.py echouee")
     if arg.lower().endswith(".iso") and os.path.isfile(arg):
         out = os.path.join(cache_parent_for_iso, "iso-" + hashlib.sha256(arg.encode()).hexdigest()[:10])
-        if not os.path.isfile(os.path.join(out, "default.xex")):
+        if not find_xex(out):
             os.makedirs(out, exist_ok=True)
             log(f"extraction de l'ISO {arg} -> {out}")
             r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "extract_iso.py"), arg, out])
             if r.returncode != 0:
                 raise RecipeError("extraction de l'ISO echouee")
-        return out, os.path.join(out, "default.xex")
+        return out, find_xex(out) or os.path.join(out, "default.xex")
     raise RecipeError(f"source non reconnue : {arg} (dossier avec default.xex, .xex, ISO, STFS, GOD)")
 
 
