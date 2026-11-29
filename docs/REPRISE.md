@@ -1,6 +1,8 @@
 # Reprise du projet par une autre session ou un autre modèle
 
-Ce document permet de reprendre le travail sans l'historique de conversation. Dernière mise à jour : 2026-11-28.
+Ce document permet de reprendre le travail sans l'historique de conversation. Dernière mise à jour : 2026-11-29.
+**Kinect (29/11)** : chantier du capteur réel en cours, voir [kinect.md](kinect.md) et PLAN To-Do 10 (XAM voit le capteur prêt, `dashnui.xex` recompilé traite les images
+en natif ; geste vers le Kinect Hub et suivi complet restent à valider).
 **État bref** : AppImage `XenonDash-Kinect.AppImage` validée sur le Steam Deck (27/11) : hub, Guide, connexion et création de profil, clavier virtuel, plusieurs manettes, bibliothèques,
 Clock, résolution, succès et toasts par XAM. Le 28/11 : **Customize Avatar ouvre le vrai éditeur `AvatarEditor.xex` recompilé** (second exécutable `avatar`, aller-retour par le superviseur,
 validé au banc et depuis l'AppImage, à vérifier sur le Deck), icônes de ses grilles nettes, retour sur My Xbox ; paramètres système persistants (`xconfig.toml` dans le dossier
@@ -27,7 +29,8 @@ Notes d'agents non versionnées : `work/notes/`. Objectif en cours : le Dashboar
 | [xam_recompile.md](xam_recompile.md) | XAM, HUD et modules XUI 13604 recompilés : architecture, paliers, correctifs, profil, Guide, avatar |
 | [ngpu_core.md](ngpu_core.md) | noyau de rendu natif Vulkan, façades D3D (6770, 13604, HUD), shaders, parité mesurée |
 | [jeux.md](jeux.md) | bibliothèque, formats, lancement, recettes, recompilateur générique |
-| [ghidra.md](ghidra.md) | projet Ghidra de XAM et de `dash.xex` : noms partagés, décompilation |
+| [ghidra.md](ghidra.md) | projet Ghidra de XAM et de `dash.xex` : noms partagés, décompilation (aussi `dashnui`, `nuihub`, `nuifirstuse`) |
+| [kinect.md](kinect.md) | capteur Kinect natif : pilote hôte, HLE noyau, `dashnui.xex` recompilé, variables, pièges |
 
 Interfaces du Dashboard (les confondre fausse la documentation) : **Blades** 2.0.1888 à 6770, **NXE** 2.0.7357 à 9199 (aucune version portée), **Kinect** 2.0.12611 à 13604, **Metro** 2.0.14699 à 17559.
 Le 2.0.13604 est un **Kinect**. `dashboards/2.0.13604.0-xam` est la seule variante (depuis le 2026-11-26, XAM recompilé par défaut ; `main.cpp` pose `DASH_XAM_MODULE=2` et `DASH_PROFILE_MODE=xam`, HLE du SDK en repli).
