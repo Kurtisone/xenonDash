@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -36,6 +37,7 @@ constexpr uint32_t kHeader = 16;
 
 std::mutex g_mutex;
 std::unordered_map<uint32_t, uint32_t> g_handle_to_body;  // handle -> adresse invitée du corps
+std::unordered_set<uint32_t> g_bodies;                    // corps créés par ObCreateObject
 std::atomic<uint32_t> g_next_handle{kHandleBase + 4};
 
 uint32_t* Word(uint8_t* base, uint32_t guest) { return reinterpret_cast<uint32_t*>(base + guest); }
@@ -56,6 +58,10 @@ REX_HOOK_RAW(__imp__ObCreateObject) {
   *Word(base, raw) = __builtin_bswap32(1);      // compte de pointeurs
   *Word(base, raw + 8) = __builtin_bswap32(type);
   const uint32_t body = raw + kHeader;
+  {
+    std::lock_guard lock(g_mutex);
+    g_bodies.insert(body);
+  }
   if (out) *Word(base, out) = __builtin_bswap32(body);
   ctx.r3.u64 = 0;
 }
@@ -70,6 +76,30 @@ REX_HOOK_RAW(__imp__ObInsertObject) {
   }
   if (out) *Word(base, out) = __builtin_bswap32(handle);
   ctx.r3.u64 = 0;
+}
+
+// ObOpenObjectByPointer(objet, &handle) : dashnui (NuiImageStreamOpen, sub_9E6AB748) ouvre ses flux d'images ainsi, apres ObCreateObject.
+// Le SDK ne connait pas ces corps : il rendait un handle (0xF80003FC) que son ObReferenceObjectByHandle refusait (0x80070006) et
+// NuiImageStreamGetNextFrame echouait toujours. Un corps cree par ObCreateObject recoit ici un handle propre a ce fichier.
+REX_HOOK_RAW(__imp__ObOpenObjectByPointer) {
+  static PPCFunc* sdk = dash::SdkFunction("__imp__ObOpenObjectByPointer");
+  const uint32_t body = ctx.r3.u32, out = ctx.r4.u32;
+  bool ours = false;
+  {
+    std::lock_guard lock(g_mutex);
+    ours = g_bodies.count(body) != 0;
+  }
+  if (ours && out) {
+    const uint32_t handle = g_next_handle.fetch_add(4);
+    {
+      std::lock_guard lock(g_mutex);
+      g_handle_to_body[handle] = body;
+    }
+    *Word(base, out) = __builtin_bswap32(handle);
+    ctx.r3.u64 = 0;
+    return;
+  }
+  if (sdk) sdk(ctx, base);
 }
 
 // ObReferenceObjectByHandle(handle, type, &objet)

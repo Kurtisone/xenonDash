@@ -136,7 +136,16 @@ struct Cb {
   bool reported = false;          // dernier état annoncé à XAM (seulement le fil d'arrivée)
   std::chrono::steady_clock::time_point absent_since{};
   bool absent_timer = false;
+  std::atomic<int64_t> registered_ms{0};  // instant de l'enregistrement (ms, horloge monotone) : l'arrivée n'est annoncée qu'après kArrivalDelayMs
 };
+// Délai minimal entre l'enregistrement d'un rappel et l'annonce de l'arrivée. Avec le matériel, l'énumération USB prend ~100 ms et XAM a
+// déjà atteint l'attente de l'arrivée ; en rejeu (aucune énumération) l'annonce partait dans la milliseconde, avant que le fil de
+// démarrage de XAM ait fini d'initialiser (mesuré le 2026-11-29 : 3 essais sur 3, l'objet système restait à l'étape 1, le HUD de XAM
+// ne se chargeait jamais et l'écran restait noir).
+constexpr int64_t kArrivalDelayMs = 150;
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 struct Sensor {
 #ifdef DASH_HAVE_LIBUSB
@@ -239,7 +248,9 @@ bool DesiredPresent(Dev) { return S().replay; }
 // 0x4B000 octets Bayer) : le rejeu les recopie telles quelles dans les tampons des requêtes PsCam code 5. Fichiers non versionnés
 // (images du capteur d'un utilisateur) : dossier hors dépôt.
 struct Replay {
-  std::vector<std::vector<uint8_t>> frames[2];  // 0 profondeur, 1 couleur
+  std::string dir;                              // dossier de rejeu : les images sont lues à la demande (810 Mo pour rec3 : les précharger
+                                                // retardait de 3,7 s le fil de démarrage de XAM, qui n'atteignait plus son étape 5)
+  uint32_t count[2] = {0, 0};                   // nombre d'images par flux (0 profondeur, 1 couleur)
   uint32_t first_index[2] = {0, 0};             // numéro d'image de la première image enregistrée
   uint16_t bcd = 0x010B;                        // version de la caméra (code PsCam 34)
   std::string serial;                           // chiffres du numéro de série
@@ -259,8 +270,12 @@ Replay& RP() {
 bool ReadWholeFile(const fs::path& p, std::vector<uint8_t>* out) {
   std::ifstream f(p, std::ios::binary);
   if (!f) return false;
-  out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-  return true;
+  f.seekg(0, std::ios::end);
+  const auto n = f.tellg();
+  if (n < 0) return false;
+  f.seekg(0);
+  out->resize(static_cast<size_t>(n));
+  return static_cast<bool>(f.read(reinterpret_cast<char*>(out->data()), n));
 }
 
 // Charge le dossier de rejeu ; faux (et message) s'il ne contient pas au moins une image de chaque flux.
@@ -268,15 +283,17 @@ bool LoadReplay(const std::string& dir) {
   Replay& rp = RP();
   const char* names[2] = {"depth", "color"};
   const size_t sizes[2] = {0x96000, 0x4B000};
+  rp.dir = dir;
   for (int k = 0; k < 2; ++k) {
     for (uint32_t i = 0;; ++i) {
-      std::vector<uint8_t> v;
-      if (!ReadWholeFile(fs::path(dir) / fmt::format("{}_{:04}.bin", names[k], i), &v)) break;
-      if (v.size() != sizes[k]) {
-        REXLOG_WARN("[kinect] rejeu : {}_{:04}.bin a {} octets (attendu {}) : ignoré", names[k], i, v.size(), sizes[k]);
+      std::error_code ec;
+      const auto sz = fs::file_size(fs::path(dir) / fmt::format("{}_{:04}.bin", names[k], i), ec);
+      if (ec) break;
+      if (sz != sizes[k]) {
+        REXLOG_WARN("[kinect] rejeu : {}_{:04}.bin a {} octets (attendu {}) : ignoré", names[k], i, sz, sizes[k]);
         break;
       }
-      rp.frames[k].push_back(std::move(v));
+      rp.count[k]++;
     }
   }
   std::ifstream meta(fs::path(dir) / "meta.txt");
@@ -291,12 +308,12 @@ bool LoadReplay(const std::string& dir) {
     else if (std::sscanf(line.c_str(), "first_depth_index=%u", &v) == 1) rp.first_index[0] = v;
     else if (std::sscanf(line.c_str(), "first_color_index=%u", &v) == 1) rp.first_index[1] = v;
   }
-  if (rp.frames[0].empty() || rp.frames[1].empty()) {
+  if (rp.count[0] == 0 || rp.count[1] == 0) {
     REXLOG_WARN("[kinect] rejeu : {} ne contient pas d'images (depth_NNNN.bin / color_NNNN.bin)", dir);
     return false;
   }
   REXLOG_INFO("[kinect] REJEU de {} : {} images de profondeur et {} de couleur en boucle (caméra bcd 0x{:04X}), sans matériel", dir,
-              rp.frames[0].size(), rp.frames[1].size(), rp.bcd);
+              rp.count[0], rp.count[1], rp.bcd);
   return true;
 }
 
@@ -488,8 +505,9 @@ void WatchXamState(rex::system::KernelState* ks) {
       last = now;
       const uint32_t p = R32(base, 0x81BFAA24u), g = R32(base, 0x81BFD1A0u);
       if (p)
-        REXLOG_INFO("[kinect-trace] état {} : objet système 0x{:08X} étape={} +636={} +748={} ; global 0x81BFD1A0={}", st, p,
-                    R32(base, p), R32(base, p + 636), R32(base, p + 748), g);
+        REXLOG_INFO("[kinect-trace] état {} : objet système 0x{:08X} étape={} +636={} +748={} ; global 0x81BFD1A0={} ; chargeur +632={} +640={} +728={} +892={} +900={}",
+                    st, p, R32(base, p), R32(base, p + 636), R32(base, p + 748), g, R32(base, p + 632), R32(base, p + 640), R32(base, p + 728),
+                    R32(base, p + 892), R32(base, p + 900));
     }
   }
   if (st != last_state || ((fl ^ last_flags) & 0x2u)) {
@@ -518,7 +536,7 @@ void ArrivalLoop(rex::system::KernelState* ks) {
       if (!cb) continue;
       const bool want = DesiredPresent(static_cast<Dev>(d));
       if (want) c.absent_timer = false;
-      if (want && !c.reported) {
+      if (want && !c.reported && NowMs() - c.registered_ms.load() >= kArrivalDelayMs) {
         c.reported = true;
         REXLOG_INFO("[kinect] {} : arrivée annoncée à XAM (rappel 0x{:08X}, statut 0)", kDevName[d], cb);
         CallGuest(ks, cb, 0, 0, kDevName[d]);
@@ -558,6 +576,7 @@ void RegisterCallback(Dev d, uint32_t cb) {
   const bool present = Present();
   REXLOG_INFO("[kinect] {} : rappel d'état 0x{:08X} enregistré (capteur {})", kDevName[d], cb, present ? "présent" : "absent");
   Cb& c = s.cb[d];
+  c.registered_ms.store(NowMs());
   c.addr.store(cb);
   c.reported = false;  // un nouvel enregistrement redemande l'état courant
   if (present) {
@@ -729,7 +748,9 @@ void ReplayLoop() {
     for (int k = 0; k < 2; ++k) {
       StreamReq r;
       if (!TakeRequest(k, &r)) continue;
-      const auto& v = rp.frames[k][n[k] % rp.frames[k].size()];
+      static const char* names[2] = {"depth", "color"};
+      thread_local std::vector<uint8_t> v;
+      if (!ReadWholeFile(fs::path(rp.dir) / fmt::format("{}_{:04}.bin", names[k], n[k] % rp.count[k]), &v)) v.assign(k == 0 ? 0x96000 : 0x4B000, 0);
       CompleteRequest(k, r, v.data(), static_cast<uint32_t>(v.size()), rp.first_index[k] + n[k]);
       ++n[k];
     }

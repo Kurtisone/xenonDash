@@ -52,9 +52,23 @@ Outil : `tools/kinect/kinect_probe` (`info`, `depth`, `color`, `tilt`, `led`, `a
 
 Utilisateur debout à ~2,5 m, main levée 30 s, menu principal par défaut : capteur prêt en 5,5 s, 30 i/s sans perte, enregistrement `work/kinect/rec3`
 (900 images). Le Dashboard affiche en bas à droite le **cadre de la vue Kinect** (bordure blanche) mais son contenu reste **noir** (sur console : silhouette du joueur) ;
-le geste n'ouvre rien (Kinect Hub non recompilé). Prochaine cible visible : le contenu de ce cadre (texture produite par dashnui, rendue par `dash.xex`).
+le geste n'ouvre rien (Kinect Hub non recompilé).
+
+Cadre noir, cause établie (statique) : la boucle NUI de `dash.xex` (`sub_92171C88` → `sub_921774C8`) ne demande les images que si
+`NuiSkeletonGetNextFrame` réussit, donc seulement avec le suivi complet (`0x4000011B`). Au menu principal d'une console configurée, `sub_92171EE8`
+ne le choisit que si `[0x929694A0]` (lecture I2C par le SMC, commande `0x11`, périphérique `0x90`, registre 3, `sub_92177A40`, tentée seulement si
+`XboxHardwareInfo.Flags & 0xF0000000`, type de carte mère) **et** `XboxHardwareInfo.Flags & 0x1000` (matériel « Argon » : XAM appelle
+`HalGetNotedArgonErrors` sous ce bit). Le HLE annonce `Flags = 0x220` : NUI léger, cadre noir. Reproduire une console à port Kinect demanderait
+de simuler cette révision et le protocole I2C du SMC (hypothèse : console Slim) ; non fait. `ObOpenObjectByPointer` rend désormais un handle valide
+pour les objets de `ObCreateObject` (flux d'images de dashnui, `kernel_ob.cpp`).
+
+Écran noir au démarrage avec capteur (1 essai réel sur 2, 3 rejeux sur 5) : **défaut du SDK** `ExReleaseReadWriteLock` (écrivain en attente jamais
+réveillé après un détenteur exclusif), fil de démarrage de XAM bloqué dans `sub_818BE5F0` (verrou `0x81C06354` du gestionnaire de paquets). Corrigé
+dans le SDK (`a5b04cc3`) : 10 démarrages sur 10. Diagnostic : `LD_PRELOAD` d'une bibliothèque qui appelle `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)`
+pour attacher gdb à un `dash` bloqué (`ptrace_scope` = 1 ; sous gdb lancé par `--gdb`, la course ne se produit plus), puis lecture de la mémoire
+invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
 ## Reste
 
-Contenu du cadre de la vue Kinect (noir) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
+Contenu du cadre de la vue Kinect (révision de console à port Kinect à simuler, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
 pointeur `0x9E7F5698` jamais écrit) ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine.
