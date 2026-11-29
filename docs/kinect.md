@@ -58,8 +58,14 @@ Cadre noir, cause établie (statique) : la boucle NUI de `dash.xex` (`sub_92171C
 `NuiSkeletonGetNextFrame` réussit, donc seulement avec le suivi complet (`0x4000011B`). Au menu principal d'une console configurée, `sub_92171EE8`
 ne le choisit que si `[0x929694A0]` (lecture I2C par le SMC, commande `0x11`, périphérique `0x90`, registre 3, `sub_92177A40`, tentée seulement si
 `XboxHardwareInfo.Flags & 0xF0000000`, type de carte mère) **et** `XboxHardwareInfo.Flags & 0x1000` (matériel « Argon » : XAM appelle
-`HalGetNotedArgonErrors` sous ce bit). Le HLE annonce `Flags = 0x220` : NUI léger, cadre noir. Reproduire une console à port Kinect demanderait
-de simuler cette révision et le protocole I2C du SMC (hypothèse : console Slim) ; non fait. `ObOpenObjectByPointer` rend désormais un handle valide
+`HalGetNotedArgonErrors` sous ce bit) ; sinon (console « Fat », la référence de l'utilisateur) NUI léger `0x40000332`, chemin normal.
+`[0x92969498]` = configuration Kinect à faire (OOBE « Kinect Sensor », `DASH_KINECT_FIRSTUSE=1`).
+**Mesuré en NUI léger** (mémoire invitée lue par `/proc`) : `NuiSkeletonTrackingEnable(…, 2)` est appelé par `sub_92177218` dans les deux modes et
+accepté par dashnui (`0x40000332 & 0x208`) : suivi `[0x9E7F5F6C]` = 1, capteur `[0x9E7F5700]` = 1, ~30 images/s traitées (`0x9E7F823C`). Mais
+l'événement « trame de squelette prête » (`0x9E7F5F70`) n'est jamais signalé : `NuiSkeletonGetNextFrame` (`0x9E6A4AE0`) expire (`0x8000000A`),
+`dash.xex` ne demande donc pas les images et la texture du cadre (`0x929BD2AC`) reste nulle. Le cadre noir, le geste de la main et le Kinect Hub
+ont la même cause : la chaîne de suivi par image de dashnui (`sub_9E6B1EA0`, publication par `sub_9E6A4478`/`sub_9E6A4510`) ne produit aucune
+trame, en mode léger comme complet. `ObOpenObjectByPointer` rend désormais un handle valide
 pour les objets de `ObCreateObject` (flux d'images de dashnui, `kernel_ob.cpp`).
 
 Écran noir au démarrage avec capteur (1 essai réel sur 2, 3 rejeux sur 5) : **défaut du SDK** `ExReleaseReadWriteLock` (écrivain en attente jamais
@@ -70,5 +76,5 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
 ## Reste
 
-Contenu du cadre de la vue Kinect (révision de console à port Kinect à simuler, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
+Chaîne de suivi par image de dashnui (aucune trame : cadre de vue noir, voir plus haut) ; geste de la main → Kinect Hub (essai avec une personne debout, puis `dash.nuihub.xex` à recompiler) ; suivi complet qui n'émet aucune trame `0x2B002` (`sub_9E70BFC8`,
 pointeur `0x9E7F5698` jamais écrit) ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine.
