@@ -46,6 +46,33 @@ XENOSRECOMP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(XENOSRECOMP)))
 STAGES = ["identify", "prepare", "extract", "scaffold", "codegen", "shaders", "compile", "bootstrap"]
 RECIPE_SCHEMA = 1
 ENGINE_REV = 2   # a incrementer quand la disposition des produits du cache (bin/, build.ok...) change
+# Mode titre (XD_XAM, docs/jeux.md) : XAM 13604 recompile charge dans le processus du jeu. Sa table de dispatch (0x84000000) et celles de ses
+# modules (0x84800000-0x856xxxxx) recouvriraient la table du jeu placee par defaut a la fin de son image (Kinect Adventures! : 0x83DE0000,
+# ~37 Mo) : la table du jeu est deplacee au-dessus (le SDK refuse tout recouvrement au chargement).
+XAM_TITLE_TABLE_BASE = 0x86000000
+# Bibliotheques des modules de XAM 13604 recompiles (dashboards/2.0.13604.0-xam) ; dashnui et dash.nuihub sont des modules du Dashboard.
+XAM_LIBS_SKIP = ("libdash_dashnui.so", "libdash_dash_nuihub.so")
+
+
+def xam_libs_dir():
+    d = os.environ.get("XD_XAM_LIBS") or os.path.join(ROOT, "dashboards", "2.0.13604.0-xam", "out", "build", "linux-amd64-relwithdebinfo")
+    return d if os.path.isfile(os.path.join(d, "libdash_xam.so")) else None
+
+
+def xam_title_wanted(xex, image_path):
+    """XD_XAM=1/0 impose ; sinon automatique : un titre Kinect (imports XamNui* de xam.xex) heberge XAM recompile (capteur, Guide Kinect,
+    identite NUI : services de XAM sans equivalent HLE fidele). Renvoie (bool, raison)."""
+    e = os.environ.get("XD_XAM")
+    if e in ("0", "1"):
+        return e == "1", f"XD_XAM={e}"
+    xam = {}
+    path = os.path.join(ROOT, "third_party", "xenondash-sdk", "src", "kernel", "xam", "export_table.inc")
+    for m in re.finditer(r"XE_EXPORT\(\s*(\w+),\s*(0x[0-9A-Fa-f]+),\s*(\w+),\s*(\w+)\)", open(path).read()):
+        xam[int(m.group(2), 16)] = m.group(3)
+    img = d3d_match.Image(image_path, xex=xex)
+    nui = sorted({xam.get(o, "") for lib, o in img.thunks.values() if lib.startswith("xam")} - {""})
+    nui = [n for n in nui if n.startswith("XamNui")]
+    return bool(nui), (f"titre Kinect ({len(nui)} imports XamNui*)" if nui else "aucun import XamNui*")
 
 
 class RecipeError(Exception):
@@ -900,12 +927,26 @@ class Build:
             self.scaffold_generic(proj, gen, name)
         else:
             prof = gen_d3d_profile(self.rdir, r, gen)
+        # mode titre (XAM recompile dans le processus du jeu) : sources de l'hote, table de dispatch deplacee
+        self.xam = False
+        if self.mode == "generic":
+            self.xam, why = xam_title_wanted(self.xex, self.image_path)
+            if self.xam and not xam_libs_dir():
+                log(f"AVERTISSEMENT : XAM recompile voulu ({why}) mais libdash_xam.so introuvable (XD_XAM_LIBS) : le jeu demarrera "
+                    "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0-xam)")
+            log(f"XAM 13604 recompile dans le processus du jeu : {'oui' if self.xam else 'non'} ({why})")
+        xam_dir = os.path.join(proj, "xam")
+        if self.xam:
+            sync_tree(os.path.join(self.rdir, "xam"), xam_dir)
+        else:
+            shutil.rmtree(xam_dir, ignore_errors=True)
         # manifeste ReXGlue
         files = list(cg.get("files", [])) + (["functions.generated.toml"] if self.mode == "generic" else [])
         includes = ", ".join(f'"{n}"' for n in files)
+        table = f"function_table_base = 0x{XAM_TITLE_TABLE_BASE:08X}\n" if self.xam else ""
         manifest = (f'[project]\nname = "{name}"\nsdk_version = "0.10.0"\ngame_root = "{self.game_dir}"\n\n'
                     f'[entrypoint]\nfile_path = "{self.xex}"\nout_directory_path = "{cg["out_directory"]}"\n'
-                    f'includes = [{includes}]\n')
+                    f'{table}includes = [{includes}]\n')
         write_if_changed(os.path.join(proj, f"{name}_manifest.toml"), manifest)
         # CMakeLists du jeu depuis le gabarit
         t = open(os.path.join(TEMPLATE, "CMakeLists.txt")).read()
@@ -915,6 +956,9 @@ class Build:
         rt = open(os.path.join(self.rdir, r.get("runtime", {}).get("file", "runtime.toml"))).read()
         rt = re.sub(r"(?m)^game_data_root\s*=.*\n", "", rt)
         rt += f"\ngame_data_root = '{self.game_dir}'\n"
+        if self.xam and os.environ.get("XD_XAM_DATA"):
+            # dossier de donnees du Dashboard 13604 (flash, disque dur, partition systeme etendue) ; defaut du jeu sinon
+            rt += f"xam_data_root = '{os.path.abspath(os.environ['XD_XAM_DATA'])}'\n"
         if r.get("render", {}).get("mode") == "native":
             # reglages d'execution propres au rendu natif (d3d_profile.toml [runtime]) : ils remplacent ceux de runtime.toml
             for k, v in prof.get("runtime", {}).items():
@@ -1002,6 +1046,8 @@ class Build:
             rev = self.keyparts["sdk_hash"] + loop_rev + hashlib.sha256(json.dumps(
                 [sorted(self.hooked_seeds()), sorted(self.crt_roles(rep_).items()), sorted(self.rexcrt_roles(rep_).items()),
                  sorted(read_user_functions(self.info["title_id"]).items())]).encode()).hexdigest()[:12]
+            if getattr(self, "xam", False):
+                rev += f"t{XAM_TITLE_TABLE_BASE:08X}"   # table de dispatch deplacee (mode titre) : autre code genere
         if self.stamped("codegen", rev) and os.path.isfile(os.path.join(out, "sources.cmake")) and not self.force:
             log("codegen deja fait (cache)")
             return
@@ -1144,7 +1190,11 @@ class Build:
               "-DREXGLUE_ENABLE_TRACY=OFF", "-DREXGLUE_ENABLE_PERF_COUNTERS=OFF", "-DREXGLUE_RECOMP_DEBUG_INFO=none",
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
               f"-DXD_SHADER_CACHE={os.path.join(self.cache, 'shaders', 'shader_cache.cpp')}",
-              f"-DXD_NGPU_PREBUILT={pre or ''}"] + ccache_args()
+              f"-DXD_NGPU_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
+        if getattr(self, "xam", False):
+            # routage des imports xam.xex du jeu vers XAM recompile (definitions faibles ; common/ l'emporte quand il les accroche)
+            run_logged([sys.executable, os.path.join(TOOLS, "gen_title_xam_imports.py"),
+                        os.path.join(proj, self.recipe["codegen"]["out_directory"]), os.path.join(proj, "xam", "title_xam_imports.cpp")], lp)
         prog.sub(0.0, "configuration (cmake)")
         run_logged(cm, lp)
         jobs = self.jobs or int(b.get("jobs", 0)) or max(2, min(os.cpu_count() or 4, int(mem_available_gb() / 2.2)))
@@ -1224,6 +1274,16 @@ class Build:
         if not any(f.startswith("librexruntime") for f in os.listdir(bin_dir)):
             raise RecipeError("librexruntime.so introuvable (SDK installe dans sdk/ ?)")
         shutil.copy(os.path.join(proj, f"{exe}.runtime.toml"), os.path.join(bin_dir, f"{exe}.toml"))
+        libs = xam_libs_dir() if getattr(self, "xam", False) else None
+        if libs:
+            # modules de XAM recompiles (dlopen a cote de l'executable, games/_generic/xam/xam_module_registry.cpp) ; produits locaux,
+            # jamais versionnes
+            n = 0
+            for f in sorted(os.listdir(libs)):
+                if f.startswith("libdash_") and f.endswith(".so") and f not in XAM_LIBS_SKIP:
+                    shutil.copy(os.path.join(libs, f), bin_dir)
+                    n += 1
+            log(f"{n} modules de XAM recompiles copies depuis {libs}")
 
     # -- etape bootstrap (test d'amorcage)
     def do_bootstrap(self, prog):

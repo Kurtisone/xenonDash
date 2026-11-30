@@ -40,6 +40,7 @@
 #include <rex/system/xobject.h>
 #include <rex/system/xtypes.h>
 #include <rex/types.h>
+#include "dash_xam_runtime.h"
 
 REXCVAR_DEFINE_STRING(dash_gamertag, "Joueur", "Dash",
                       "Gamertag du profil local (15 caractères au plus)");
@@ -134,7 +135,7 @@ uint64_t LocalXuid() { return system::kernel_state()->user_profile()->xuid(); }
 // complement a faire quand ce parcours sera actif.
 bool ProfileExistsOnDisk() {
   std::error_code ec;
-  auto dir = std::filesystem::absolute(REXCVAR_GET(game_data_root)) / "profiles";
+  auto dir = dash::xamrt::DataRoot() / "profiles";
   // 1. Marqueur explicite du profil local.
   if (std::filesystem::is_regular_file(dir / fmt::format("{:016X}", LocalXuid()) / ".created", ec)) return true;
   // 2. Marqueur d'un autre profil (creation ulterieure, XUID different du runtime).
@@ -145,7 +146,7 @@ bool ProfileExistsOnDisk() {
 }
 
 std::filesystem::path ProfileDir(uint64_t xuid) {
-  return std::filesystem::absolute(REXCVAR_GET(game_data_root)) / "profiles" /
+  return dash::xamrt::DataRoot() / "profiles" /
          fmt::format("{:016X}", xuid);
 }
 
@@ -335,7 +336,7 @@ std::vector<uint8_t> LoadGamerPic(uint64_t xuid, bool small) {
   uint32_t n = uint32_t(std::clamp(REXCVAR_GET(dash_gamerpic), 0, 12));
   auto name = fmt::format("{}_fffe07d10002{:04x}0001{:04x}.png", small ? 32 : 64, n, n);
   static std::vector<uint8_t> shrdres =
-      ReadFile(std::filesystem::absolute(REXCVAR_GET(game_data_root)) / "flash" / "shrdres.xzp");
+      ReadFile(dash::xamrt::DataRoot() / "flash" / "shrdres.xzp");
   auto builtin = ReadFromXzp(shrdres, name);
   if (!builtin.empty()) return builtin;
 
@@ -444,13 +445,13 @@ u32 XamBuildLegacySystemResourceLocator_entry(mapped_wstring filename, mapped_vo
 
 }  // namespace dash::resources
 
-REX_HOOK(__imp__XamBuildLegacySystemResourceLocator,
-         dash::resources::XamBuildLegacySystemResourceLocator_entry)
+DASH_XAM_TITLE_HOOK(XamBuildLegacySystemResourceLocator, dash::resources::XamBuildLegacySystemResourceLocator_entry)
 
 // XamPackageManagerGetFilePathW(nom, tampon, taille_en_caractères) : le Dashboard Metro (17559) résout ses
 // « langpack://<nom> » (dashcomm.xzp, consoles.xzp, network.xzp...) par le gestionnaire de paquets de XAM. Les ressources
 // du Dashboard sont fournies comme fichiers de la flash (media:\<nom>.xzp) ; on renvoie ce chemin.
 REX_HOOK_RAW(__imp__XamPackageManagerGetFilePathW) {
+  DASH_XAM_TITLE(XamPackageManagerGetFilePathW);
   const uint32_t name_ptr = ctx.r3.u32, out_ptr = ctx.r4.u32, count = ctx.r5.u32;
   std::u16string name;
   if (name_ptr) {

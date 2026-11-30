@@ -54,6 +54,7 @@
 #include <rex/system/xthread.h>
 
 #include "kernel_sdk_fn.h"
+#include "dash_xam_runtime.h"
 #ifdef DASH_HAVE_LIBUSB
 #include "kinect/kinect_host.h"
 #endif
@@ -1006,6 +1007,14 @@ uint32_t PsCamFirmwareCmd(uint8_t* base, uint32_t b) {
   return st;
 }
 
+// Appelant « runtime NUI » de la caméra (et non le fil de gestion du capteur de XAM) : dashnui.xex du Dashboard (0x9E490000-0x9E830000), ou,
+// quand un jeu héberge XAM (mode titre), la bibliothèque NUI liée dans le jeu, c'est-à-dire tout appelant hors de l'image de XAM et de ses
+// modules XUI. Le runtime NUI ne tient la caméra pour prête qu'à l'état 2 ou 4 (code 0), XAM accepte 8.
+bool NuiClient(uint32_t lr) {
+  if (lr >= 0x9E490000u && lr < 0x9E830000u) return true;
+  return dash::xamrt::TitleMode() && !dash::xamrt::InXamImage(lr);
+}
+
 uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
   const uint32_t code = R32(base, b);
   Sensor& s = S();
@@ -1017,14 +1026,14 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
   switch (code) {
     case 0:  // état de l'appareil : 8 = application en marche (XAM accepte {8, 2, 4}) ; dashnui (sub_9E6B0038, lr dans 0x9E49xxxx-0x9E82xxxx)
              // ne tient pour prêt que 2 ou 4 (4 = mise en route complète : codes 27, 11…), l'état 8 le laisse « non prêt » (mesuré)
-      W32(base, b + 4, (lr >= 0x9E490000u && lr < 0x9E830000u) ? (s.cam_running.load() ? 2 : 4) : 8);
+      W32(base, b + 4, NuiClient(lr) ? (s.cam_running.load() ? 2 : 4) : 8);
       return 0;
     case 13:  // version du firmware chargé : +16 u8, +17 u8, +18 u16, +20 u16 (jamais plus ancienne que le paquet : versions 0)
       base[b + 16] = 1;
       base[b + 17] = 0;
       W16(base, b + 18, 1);
       W16(base, b + 20, 0);
-      if (lr >= 0x9E490000u && lr < 0x9E830000u) {  // dashnui (sub_9E6AFEF8) lit en plus +4 / +5 : < 5 ou 0 = calibration simple (code 11)
+      if (NuiClient(lr)) {  // dashnui (sub_9E6AFEF8) lit en plus +4 / +5 : < 5 ou 0 = calibration simple (code 11)
         base[b + 4] = 0;
         base[b + 5] = 0;
       }

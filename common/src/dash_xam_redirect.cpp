@@ -367,8 +367,20 @@ void NoteAvatarManifestChanged(uint32_t hr) {
   }
 }
 
+bool WaitConfiguredForTitle(uint32_t lr);
+void RefuseTitleImport(const char* name, PPCContext& ctx);
+
 void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = s.guest.load();
+  // Mode titre : tous les imports xam.xex du titre vont à XAM recompilé (Configure les lie tous) ; jamais au HLE du SDK.
+  if (!fn && dash::xamrt::TitleMode()) {
+    WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
+    fn = s.guest.load();
+    if (!fn) {
+      RefuseTitleImport(s.name, ctx);
+      return;
+    }
+  }
   const uint64_t n = s.calls.fetch_add(1) + 1;
   if (n == 1 || n % 1000 == 0) {
     REXLOG_INFO("[xamredir] {} : appel {} par {}", s.name, n, fn ? "XAM recompilé" : "HLE");
@@ -415,6 +427,51 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
 std::atomic<rex::system::UserModule*> g_xam{nullptr};
 std::atomic<bool> g_configured{false};  // Configure a lié les imports redirigés (XAM recompilé chargé de façon asynchrone)
 std::atomic<rex::runtime::ExportResolver*> g_resolver{nullptr};
+
+// Mode titre (jeu hébergeant XAM) : un appel du TITRE (adresse de retour hors de l'image de XAM et de ses modules XUI) attend que XAM
+// recompilé soit lié (chargement asynchrone, dash_xam_host.cpp) ; sur la console XAM est prêt avant le premier appel d'un titre.
+// Borné : DASH_XAM_TITLE_WAIT_MS (60 s par défaut). Les appels de XAM lui-même (pendant son DllMain) ne sont jamais retenus.
+bool WaitConfiguredForTitle(uint32_t lr) {
+  if (g_configured.load()) return true;
+  if (!dash::xamrt::TitleMode() || dash::xamrt::InXamImage(lr)) return false;
+  static const int limit_ms = [] {
+    const char* e = std::getenv("DASH_XAM_TITLE_WAIT_MS");
+    return e && *e ? std::atoi(e) : 60000;
+  }();
+  static std::atomic<bool> gave_up{false};
+  if (gave_up.load()) return false;
+  const auto t0 = std::chrono::steady_clock::now();
+  while (!g_configured.load()) {
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(limit_ms)) {
+      gave_up.store(true);
+      REXLOG_ERROR("[xamredir] mode titre : XAM recompilé toujours pas lié après {} ms : les imports du titre sont REFUSÉS", limit_ms);
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  static std::atomic<bool> logged{false};
+  if (!logged.exchange(true))
+    REXLOG_INFO("[xamredir] mode titre : premier appel du titre (lr=0x{:08X}) retenu {} ms, le temps que XAM recompilé soit lié", lr,
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+  return true;
+}
+
+// Mode titre, repli : aucun export de XAM recompilé pour cet import (ou XAM absent). Le HLE du SDK n'est PAS appelé (il simulerait un
+// succès) : l'appel est refusé avec E_FAIL (0x80004005, non nul pour les deux conventions de retour de XAM : code Win32 et HRESULT) et
+// le refus est journalisé une fois par import.
+void RefuseTitleImport(const char* name, PPCContext& ctx) {
+  static std::mutex mu;
+  static std::vector<std::string> seen;
+  {
+    std::lock_guard lock(mu);
+    if (std::find(seen.begin(), seen.end(), name) == seen.end()) {
+      seen.emplace_back(name);
+      REXLOG_ERROR("[xamredir] mode titre : {} refusé (lr=0x{:08X}) : XAM recompilé {} ; aucun repli HLE (E_FAIL)", name,
+                   static_cast<uint32_t>(ctx.lr), g_xam.load() ? "n'a pas cet export" : "n'est pas chargé");
+    }
+  }
+  ctx.r3.u64 = 0x80004005u;
+}
 
 // Ordinal d'un export de XAM (table « xam.xex » du SDK, mêmes ordinaux que la console). 0 si absent.
 uint16_t FindOrdinal(rex::runtime::ExportResolver* resolver, std::string_view name) {
@@ -890,6 +947,13 @@ bool XamSceneAboveRest(const uint8_t* base) {
 // repos. L'export de XAM (+164 de l'état UI) ne convient pas tel quel : il vaut 1 au repos à cause de la scène de boot.
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
+  // Mode titre : l'export de XAM (+164 de l'état UI) vaut 1 au repos (scène de boot de l'application 252 toujours empilée, voir plus
+  // haut) : le titre se croirait sous une interface système en permanence. L'état réel est la pile de scènes au-dessus du repos.
+  if (dash::xamrt::TitleMode()) {
+    WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
+    ctx.r3.u64 = (g_xam.load() && XamSceneAboveRest(base)) ? 1 : 0;
+    return;
+  }
   Dispatch(s, ctx, base);
   if (ctx.r3.u32 == 0 && g_xam.load() && XamSceneAboveRest(base)) ctx.r3.u64 = 1;
 }
@@ -966,7 +1030,16 @@ bool ProfileModeXam() {
   return on;
 }
 
+bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base) {
+  WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
+  if (!CallXamExport(name, ctx, base)) RefuseTitleImport(name, ctx);
+  return true;
+}
+
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
+  // Mode titre : un appel du titre attend la liaison de XAM (sinon le cache ci-dessous retiendrait « absent » pour toujours).
+  WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
+  if (!g_configured.load() && dash::xamrt::TitleMode()) return false;
   static std::mutex mu;
   static std::unordered_map<std::string, PPCFunc*> cache;
   PPCFunc* fn = nullptr;
@@ -1174,6 +1247,7 @@ bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
 void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = imp.fn.load();
   if (!fn) {
+    WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));  // mode titre : appel du titre retenu jusqu'à la liaison de XAM
     rex::system::KernelState* ks = g_ks.load();
     rex::system::UserModule* xam = g_xam.load();
     uint32_t addr = 0;
@@ -1184,6 +1258,11 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
     bool cacheable = true;
     if (fn) {
       imp.guest.store(true);
+    } else if (dash::xamrt::TitleMode() && (g_configured.load() || !dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr)))) {
+      // Mode titre : pas de repli HLE (voir RefuseTitleImport). Seuls les appels de XAM lui-même avant sa liaison (DllMain) gardent le
+      // repli ci-dessous, comme dans le Dashboard.
+      RefuseTitleImport(imp.name, ctx);
+      return;
     } else {
       // Repli : HLE du SDK via RTLD_NEXT (FindHle). dlsym(RTLD_DEFAULT) renverrait le hook de l'exécutable lui-même
       // (récursion infinie). Tant que XAM recompilé n'est pas chargé, le repli n'est pas mémorisé (nouvelle tentative).
@@ -1279,7 +1358,16 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
   // Palier N5 : hors mode profil, la boîte de message du HUD est quand même redirigée dès que XAM recompilé est chargé
   // (fonction purement d'interface, sans sémantique de profil — socle de dash_xam_hud_ui.cpp).
   static std::string redirect_list;
-  if (ProfileModeXam()) {
+  if (dash::xamrt::TitleMode()) {
+    // Mode titre (jeu hébergeant XAM) : TOUS les imports à accroche de common/ vont à XAM recompilé ; les autres imports xam.xex du titre
+    // sont routés par le fichier généré du jeu (tools/gen_title_xam_imports.py, CallModuleImport).
+    redirect_list.clear();
+    for (Slot* slot : Slots()) {
+      if (!redirect_list.empty()) redirect_list += ",";
+      redirect_list += slot->name;
+    }
+    REXLOG_INFO("[xamredir] mode titre : {} imports à accroche de common/ redirigés vers XAM recompilé", Slots().size());
+  } else if (ProfileModeXam()) {
     redirect_list = "XGetVideoMode,XamUserGetXUID,XamUserGetSigninState,XamUserLogon,XamUserLogonEx,XamUserCheckPrivilege,XamUserIsOnlineEnabled,"
                     "XamShowMessageBoxUI,XamShowMessageBoxUIEx,"
                     "XamShowKeyboardUI,XamShowSigninUI,XamShowSigninUIp,XamShowCreateProfileUI,XamShowDeviceSelectorUI,"
@@ -1500,6 +1588,8 @@ std::mutex g_xmp_mutex;
 std::vector<uint32_t> g_xmp_requests;  // XOVERLAPPED des requêtes asynchrones confiées à XAM
 
 bool XmpToXam(uint32_t app) {
+  // Mode titre : toutes les applications de XAM (0xFA lecteur multimédia, 0xFB, 0xFC, 0xFE...) reçoivent les messages du titre.
+  if (dash::xamrt::TitleMode()) return true;
   static const bool hle = std::getenv("DASH_XMP_HLE") != nullptr;
   return app == kAppXmp && !hle;
 }
@@ -1656,6 +1746,7 @@ REX_HOOK_RAW(__imp__XamIsUIActive) {
 // dash.xex ne l'appelle que si XamPackageManagerGetExperienceMode a le bit 0x2 et si XamPackageManagerGetFileSize trouve
 // l'éditeur : les deux sont servis par XAM recompilé pour cet appel (voir plus bas).
 REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
+  DASH_XAM_TITLE(XamLaunchAvatarEditor);
   static dash::xamredir::ModuleImport imp{"XamLaunchAvatarEditor", 2011};
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
@@ -1664,12 +1755,14 @@ REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
 // (sub_922FA490, cas 7) : le stub du SDK n'écrivait pas r3 (resté = adresse de l'objet condition, lue comme un succès) et My Xbox
 // montrait un emplacement Mediaroom vide (mesure du 2026-11-26).
 REX_HOOK_RAW(__imp__XamIsIptvEnabled) {
+  DASH_XAM_TITLE(XamIsIptvEnabled);
   static dash::xamredir::ModuleImport imp{"XamIsIptvEnabled", 1301};
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
 // XamPackageManagerGetExperienceMode (ordinal 1606) de dash.xex : export réel de XAM recompilé (sub_818BC250) au lieu du HLE du SDK
 // (renvoie 0 sans écrire *pMode). Même schéma que hud_xam_imports.cpp / gamerprofile_xam_imports.cpp. Aucune valeur forcée.
 REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
+  DASH_XAM_TITLE(XamPackageManagerGetExperienceMode);
   // Redirection globale désactivée par défaut : elle fait basculer le démarrage vers AvatarEditor.xex (le hub n'apparaît
   // plus ; DASH_XAM_EXPERIENCE_REDIRECT=1 la réactive, diagnostic). Même résultat que le HLE du SDK (r3 = 0, *pMode non
   // écrit) partout sauf « Customize Avatar » : sub_9231DC28 lit *pMode (appel d'adresse de retour 0x9231DC44, bit 0x2
@@ -1744,6 +1837,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
 // XAM recompilé : il trouve AvatarEditor.xex dans l'index des paquets (15 556 608 octets mesurés), l'éditeur lui-même
 // n'étant pas recompilé (XamLaunchAvatarEditor est servi par le MiniCreator, option 2).
 REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
+  DASH_XAM_TITLE(XamPackageManagerGetFileSize);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerGetFileSize");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetFileSize", 1608};
   if (static_cast<uint32_t>(ctx.lr) != 0x9231DC64u) {
@@ -1757,6 +1851,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
 // comme erreur (mesuré le 2026-11-28 : sub_92177218 rend 0x92003AB4). Avec le capteur : export de XAM recompilé (index de system.manifest) ;
 // sans capteur : HLE du SDK comme avant (le NUI n'est pas initialisé).
 REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
+  DASH_XAM_TITLE(XamPackageManagerFindPackageContainingIndexedXEX);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerFindPackageContainingIndexedXEX");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerFindPackageContainingIndexedXEX", 1600};
   if (!dash::kinect_hle::SensorPresent()) {
@@ -1774,6 +1869,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
 // sous la racine « NUIPACK » avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX : XAM recompilé
 // (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au SDK.
 REX_HOOK_RAW(__imp__XamContentOpenFile) {
+  DASH_XAM_TITLE(XamContentOpenFile);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
   static dash::xamredir::ModuleImport imp{"XamContentOpenFile", 617};
   if (ctx.r4.u32 && std::strcmp(reinterpret_cast<const char*>(base + ctx.r4.u32), "NUIPACK") == 0 &&
@@ -1822,7 +1918,7 @@ DASH_XAM_REDIRECT_HOOK(XamNuiIsChatMicEnabled)
 #define DASH_XAM_REDIRECT_HOOK_OR_ZERO(fn)                                    \
   static dash::xamredir::Slot g_slot_##fn{#fn};                               \
   REX_HOOK_RAW(__imp__##fn) {                                                 \
-    if (g_slot_##fn.guest.load()) {                                           \
+    if (g_slot_##fn.guest.load() || dash::xamrt::TitleMode()) {               \
       dash::xamredir::Dispatch(g_slot_##fn, ctx, base);                       \
     } else {                                                                  \
       ctx.r3.u64 = 0;                                                         \

@@ -51,6 +51,7 @@
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xfile.h>
+#include "dash_xam_runtime.h"
 
 namespace {
 
@@ -88,7 +89,7 @@ void PutBe32(uint8_t* base, uint32_t ea, uint32_t v) { *reinterpret_cast<uint32_
 
 // Dossier hôte du volume d'un paquet, d'après son chemin invité (« ...\Content\<XUID>\<titre>\<type>\<nom> »).
 fs::path VolumeDir(const std::string& guest_path) {
-  const fs::path root = fs::absolute(REXCVAR_GET(game_data_root));
+  const fs::path root = dash::xamrt::DataRoot();
   std::string rel = guest_path;
   const size_t c = rel.find("\\Content\\");
   rel = c == std::string::npos ? rel : rel.substr(c + 9);

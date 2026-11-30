@@ -37,6 +37,7 @@
 extern "C" {
 #include <mspack.h>
 #include <lzx.h>
+#include "dash_xam_redirect.h"
 }
 
 namespace {
@@ -359,6 +360,7 @@ REX_HOOK_RAW(__imp__XInputdGetLastTextInputTime) {
 // dash/dash_recomp.88.cpp:7543 (r3 < 0 = ignore le tampon, renvoie l'erreur) et dash_recomp.108.cpp:5739
 // (r3 != 0 = chemin « absent »). Hors ligne : aucune valeur, ERROR_NOT_FOUND (0x80070490, negatif).
 REX_HOOK_RAW(__imp__XamGetLiveHiveValueW) {
+  DASH_XAM_TITLE(XamGetLiveHiveValueW);
   (void)base;
   if (++g_hive_calls == 1)
     REXLOG_INFO("[live] XamGetLiveHiveValueW : valeur absente (hors ligne)");

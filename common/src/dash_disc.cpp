@@ -28,6 +28,8 @@
 
 #include "dash_gpd.h"
 #include "dash_launch.h"
+#include "dash_xam_runtime.h"
+#include "dash_xam_redirect.h"
 
 namespace rex::kernel::xam {
 uint32_t xeXamNotifyCreateListener(uint64_t mask, uint32_t is_system, uint32_t max_version);
@@ -47,7 +49,7 @@ constexpr uint32_t kXnMediaChanged = 0x8000000D;  // paramètre : type de média
 std::vector<uint8_t> LoadIcon(const launch::Game& g) {
   auto rel = [](const std::string& p) {
     fs::path x(p);
-    return x.is_absolute() ? x : fs::absolute(REXCVAR_GET(game_data_root)) / x;
+    return x.is_absolute() ? x : dash::xamrt::DataRoot() / x;
   };
   if (!g.icon.empty()) {
     std::ifstream f(rel(g.icon), std::ios::binary);
@@ -56,7 +58,7 @@ std::vector<uint8_t> LoadIcon(const launch::Game& g) {
   std::vector<fs::path> cand;
   if (!g.spa.empty()) cand.push_back(rel(g.spa));
   std::error_code dir_ec;  // sans dossier « profiles » (premier lancement sans profil) : aucun candidat, pas d'exception
-  for (auto& e : fs::directory_iterator(fs::absolute(REXCVAR_GET(game_data_root)) / "profiles", fs::directory_options::skip_permission_denied, dir_ec)) {
+  for (auto& e : fs::directory_iterator(dash::xamrt::DataRoot() / "profiles", fs::directory_options::skip_permission_denied, dir_ec)) {
     if (e.is_directory()) cand.push_back(e.path() / fmt::format("{:08X}.gpd", g.title_id));
   }
   for (auto& c : cand) {
@@ -107,6 +109,7 @@ REX_HOOK_RAW(__imp__XexTransformImageKey) {
 
 // Un écouteur système vient d'être créé : il n'a pas vu la notification de média -> la rediffuser.
 REX_HOOK_RAW(__imp__XamNotifyCreateListenerInternal) {
+  DASH_XAM_TITLE(XamNotifyCreateListenerInternal);
   (void)base;
   uint64_t mask = ctx.r3.u64;
   { static int _a=0; if (++_a<=4) REXLOG_WARN("[gate] XamNotifyCreateListenerInternal(mask=0x{:016X}, is_system={}, max_version={})", mask, ctx.r4.u32, ctx.r5.u32); }
@@ -115,6 +118,7 @@ REX_HOOK_RAW(__imp__XamNotifyCreateListenerInternal) {
 }
 
 REX_HOOK_RAW(__imp__XamNotifyCreateListener) {
+  DASH_XAM_TITLE(XamNotifyCreateListener);
   (void)base;
   uint64_t mask = ctx.r3.u64;
   ctx.r3.u64 = rex::kernel::xam::xeXamNotifyCreateListener(mask, 0, ctx.r4.u32);

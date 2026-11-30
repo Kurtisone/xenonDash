@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // XenonDash - application minimale d'un jeu recompile en mode generique : aucun crochet propre au jeu, rendu natif par ngpu_core
 // (aucun plugin GPU), chemins portables comme les recettes (jeu a cote de l'executable ou game_data_root absolu).
+// XD_XAM (tools/recipe_build.py) : XAM 13604 recompile est charge dans le processus du jeu (games/_generic/xam/xam_title_host.cpp).
 #pragma once
+
+#include <filesystem>
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/rex_app.h>
 
 #include "xd_front.h"
+
+#ifdef XD_XAM
+void XdXamPreSetup();
+void XdXamStart(rex::Runtime* runtime, const std::filesystem::path& game_root);
+#endif
 
 class GenericApp : public rex::ReXApp {
  public:
@@ -18,8 +26,18 @@ class GenericApp : public rex::ReXApp {
   }
 
   // Rendu natif : aucun plugin GPU (zero emulation) ; le D3D invite est remplace par les crochets de la facade.
-  void OnPreSetup(rex::RuntimeConfig& config) override { config.gpu_plugin.clear(); }
-  void OnPostSetup() override { XdFrontStart(runtime()); }
+  void OnPreSetup(rex::RuntimeConfig& config) override {
+    config.gpu_plugin.clear();
+#ifdef XD_XAM
+    XdXamPreSetup();
+#endif
+  }
+  void OnPostSetup() override {
+    XdFrontStart(runtime());
+#ifdef XD_XAM
+    XdXamStart(runtime(), game_data_root());
+#endif
+  }
 
   void OnConfigurePaths(rex::PathConfig& paths) override {
     const auto exe_dir = rex::filesystem::GetAppRootFolder();

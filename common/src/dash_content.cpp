@@ -34,6 +34,7 @@
 #include <rex/system/xenumerator.h>
 #include <rex/system/xtypes.h>
 #include <rex/types.h>
+#include "dash_xam_redirect.h"
 
 namespace dash::achievements {
 std::u16string Utf8ToUtf16(const std::string& s);
@@ -444,15 +445,15 @@ int32_t XamUniSortCmpString_entry(mapped_void a, mapped_void b, u32 max_chars, u
 }  // namespace
 }  // namespace dash::content
 
-REX_HOOK(__imp__XamContentAggregateCreateEnumerator, dash::content::XamContentAggregateCreateEnumerator_entry)
-REX_HOOK(__imp__XamContentCreateEnumeratorInternal, dash::content::XamContentCreateEnumeratorInternal_entry)
-REX_HOOK(__imp__XamContentGetMetaDataInternal, dash::content::XamContentGetMetaDataInternal_entry)
-REX_HOOK(__imp__XamContentDeleteInternal, dash::content::XamContentDeleteInternal_entry)
-REX_HOOK(__imp__XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
-REX_HOOK(__imp__XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
-REX_HOOK(__imp__XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
-REX_HOOK(__imp__XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
-REX_HOOK(__imp__XamContentCreateEnumerator, dash::content::XamContentCreateEnumerator_entry)
+DASH_XAM_TITLE_HOOK(XamContentAggregateCreateEnumerator, dash::content::XamContentAggregateCreateEnumerator_entry)
+DASH_XAM_TITLE_HOOK(XamContentCreateEnumeratorInternal, dash::content::XamContentCreateEnumeratorInternal_entry)
+DASH_XAM_TITLE_HOOK(XamContentGetMetaDataInternal, dash::content::XamContentGetMetaDataInternal_entry)
+DASH_XAM_TITLE_HOOK(XamContentDeleteInternal, dash::content::XamContentDeleteInternal_entry)
+DASH_XAM_TITLE_HOOK(XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
+DASH_XAM_TITLE_HOOK(XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
+DASH_XAM_TITLE_HOOK(XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
+DASH_XAM_TITLE_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
+DASH_XAM_TITLE_HOOK(XamContentCreateEnumerator, dash::content::XamContentCreateEnumerator_entry)
 
 // Fonctions encore en stub : journalisées (r3 conservé, comme REX_EXPORT_STUB).
 #define DASH_LOG_STUB(name)                                                                              \
@@ -465,6 +466,7 @@ REX_HOOK(__imp__XamContentCreateEnumerator, dash::content::XamContentCreateEnume
 // (sub_922293F0 : memset(+38364, 0, 36) dans l'enregistrement d'une tâche de chargement CLoaderTask) ; sans
 // réussite de l'appel (sub_9222B550), la tâche échoue et « My Games » reste grisé. Contenu : zéros (voir docs/technique.md).
 REX_HOOK_RAW(__imp__XamContentGetAttributesInternal) {
+  DASH_XAM_TITLE(XamContentGetAttributesInternal);
   uint32_t out = ctx.r4.u32;
   if (out) std::memset(base + out, 0, 36);
   REXLOG_INFO("[dash] XamContentGetAttributesInternal(contenu={:#x}, attributs={:#x}, {:#x}) -> 0", ctx.r3.u32, out,

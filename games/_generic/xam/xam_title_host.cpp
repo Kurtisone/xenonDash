@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// XenonDash - démarrage de XAM 13604 recompilé dans le processus d'un jeu (mode titre, XD_XAM ; voir common/src/dash_xam_host.h).
+//
+// Le jeu est dans le lecteur de disque, la flash, le disque dur (profils, contenu) et la partition système étendue sont ceux du dossier de
+// données du Dashboard Kinect (xam_data_root, défaut ${XDG_DATA_HOME:-~/.local/share}/xenondash/2.0.13604.0-xam). Tous les imports
+// xam.xex du jeu vont à XAM recompilé ; si XAM est indisponible, ils sont refusés (journal), jamais simulés par le HLE du SDK.
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+
+#include <rex/cvar.h>
+#include <rex/filesystem.h>
+#include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/system/kernel_state.h>
+
+#include "dash_launch.h"
+#include "dash_session.h"
+#include "dash_xam_host.h"
+#include "dash_xam_runtime.h"
+
+REXCVAR_DEFINE_STRING(xam_data_root, "", "XAM",
+                      "Kinect Dashboard 13604 data folder (flash, hard disk, system extended partition) used by the recompiled XAM");
+
+void XdRegisterXamModules(rex::system::KernelState* kernel_state);  // xam_module_registry.cpp
+
+namespace {
+namespace fs = std::filesystem;
+
+fs::path DefaultDataRoot() {
+  if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) return fs::path(x) / "xenondash" / "2.0.13604.0-xam";
+  const char* home = std::getenv("HOME");
+  return fs::path(home ? home : ".") / ".local" / "share" / "xenondash" / "2.0.13604.0-xam";
+}
+}  // namespace
+
+// Avant la construction du runtime : XAM recompilé avec son point d'entrée et ses profils (comme le Dashboard, main.cpp de la variante
+// -xam). Une valeur déjà posée reste prioritaire (diagnostic).
+void XdXamPreSetup() {
+  setenv("DASH_XAM_MODULE", "2", 0);
+  setenv("DASH_PROFILE_MODE", "xam", 0);
+}
+
+// Après la façade de rendu (XdFrontStart : liens D:/GAME:), avant le lancement du titre.
+void XdXamStart(rex::Runtime* runtime, const fs::path& game_root) {
+  // Mode titre dès maintenant : même si XAM manque, ses imports sont refusés plutôt que servis par le HLE.
+  dash::xamrt::SetTitleMode(true);
+  fs::path data = REXCVAR_GET(xam_data_root);
+  if (data.empty()) data = DefaultDataRoot();
+  std::error_code ec;
+  data = fs::absolute(data, ec);
+  const fs::path exe_dir = rex::filesystem::GetExecutableFolder();
+  if (!fs::is_regular_file(data / "xam.xex") || !fs::is_regular_file(data / "flash" / "xam.xex")) {
+    REXLOG_ERROR("[xamhost] mode titre : {} n'est pas un dossier de données du Dashboard 13604 (xam.xex, flash/xam.xex) : XAM recompilé "
+                 "non chargé, les imports xam.xex du jeu seront REFUSÉS (réglage xam_data_root)",
+                 data.string());
+    return;
+  }
+  if (!fs::is_regular_file(exe_dir / "libdash_xam.so")) {
+    REXLOG_ERROR("[xamhost] mode titre : libdash_xam.so absent de {} : XAM recompilé non chargé, les imports xam.xex du jeu seront REFUSÉS",
+                 exe_dir.string());
+    return;
+  }
+  auto* ks = runtime->kernel_state();
+  XdRegisterXamModules(ks);
+  // Shaders SPIR-V du HUD de XAM (native_gpu/src/hud_front.cpp) : ceux du Dashboard.
+  setenv("DASH_HUD_SHADERS", (data / "shaders" / "hud").string().c_str(), 0);
+  // Titre natif sous le superviseur : XamLoaderLaunchTitle(NULL) = retour au Dashboard (common/src/dash_launch.cpp).
+  dash::launch::SetChildMode(true);
+  if (!dash::xamhost::Start(runtime, {.data_root = data, .game_root = game_root, .title = true})) {
+    REXLOG_ERROR("[xamhost] mode titre : XAM recompilé non démarré (DASH_XAM_MODULE absent ?) : imports xam.xex REFUSÉS");
+    return;
+  }
+  REXLOG_INFO("[xamhost] mode titre : XAM 13604 recompilé en chargement (données {}, jeu {})", data.string(), game_root.string());
+  // Session léguée par le Dashboard (comptes connectés, données de lancement) : après le lancement du chargement de XAM, avant le titre.
+  dash::session::Restore(ks);
+}

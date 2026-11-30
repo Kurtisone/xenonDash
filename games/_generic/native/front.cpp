@@ -80,6 +80,9 @@ REXCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Generic",
 REXCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Generic", "Frame number to write to native_gpu_dump_path (0 = none)");
 
 namespace ngpu {
+// HUD de XAM recompile (boites de message, Guide, notifications : native_gpu/src/hud_front.cpp), lie seulement quand le jeu heberge XAM
+// (XD_XAM) : symbole faible, nul sinon. Superpose l'overlay du HUD a l'image du jeu (pixels A2B10G10R10) ; vrai si l'image est modifiee.
+bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak));
 bool Verbose() { return std::getenv("DASH_NGPU_VERBOSE") != nullptr; }
 bool Observe() { return false; }
 bool Enabled() { return true; }
@@ -394,6 +397,11 @@ void RenderFrame(Frame& frame) {
   if (const uint32_t* pixels = g_renderer->presented()) {
     const uint32_t w = g_renderer->presented_width(), h = g_renderer->presented_height();
     const uint64_t n = ++g_rendered;
+    if (ngpu::HudComposite) {  // comme le Dashboard (native_gpu/src/front_profile.cpp) : le HUD de XAM par-dessus l'image du titre
+      static std::vector<uint32_t> composed;
+      composed.assign(pixels, pixels + size_t(w) * h);
+      if (ngpu::HudComposite(composed.data(), w, h)) pixels = composed.data();
+    }
     const int32_t dump = REXCVAR_GET(native_gpu_dump_frame);
     if (dump > 0 && uint64_t(dump) == n && !REXCVAR_GET(native_gpu_dump_path).empty()) {
       WritePpm10(REXCVAR_GET(native_gpu_dump_path), pixels, w, h);

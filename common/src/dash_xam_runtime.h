@@ -30,6 +30,28 @@ void MountFlash(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::
 // Répertoire d'état de XAM recompilé : DASH_XAM_STATE, sinon ${XDG_DATA_HOME:-~/.local/share}/xenondash/xam.
 std::filesystem::path StateDir();
 
+// Racine des données de XAM : flash/, SystemExtPartition/, profiles/, .stfs/ et le disque dur de la console (Content\...). Pour le
+// Dashboard c'est game_data_root (le Dashboard est le titre de ce dossier) ; pour un jeu qui héberge XAM (mode titre, voir
+// dash_xam_host.h) c'est le dossier de données du Dashboard, distinct du dossier du jeu.
+std::filesystem::path DataRoot();
+void SetDataRoot(const std::filesystem::path& root);
+
+// Mode titre : XAM recompilé est chargé dans le processus d'un JEU (et non du Dashboard). Les imports xam.xex du titre vont tous à
+// XAM recompilé ; le HLE du SDK n'est plus qu'un repli qui refuse (dash_xam_redirect.cpp).
+bool TitleMode();
+void SetTitleMode(bool on);
+
+// Préfixe des chemins de modules de XAM : « game: » pour le Dashboard (game: = son dossier de données), « xamdata: » en mode titre
+// (lien vers le disque dur de XAM : game: y est le disque du jeu). Les chemins normalisés des modules recompilés (xam.xex,
+// flash/hud.xex...) sont les mêmes dans les deux cas.
+const char* ModulePrefix();
+
+// Mode titre : remplace les montages du SDK (game_data_root = \Device\Harddisk0\Partition1, game:, d:) par ceux de la console qui exécute
+// un jeu sur disque : le jeu dans le lecteur (\Device\CdRom0, liens game:, d:, GAME:, D:), le disque dur sur la racine de XAM
+// (\Device\Harddisk0\Partition1 et xamdata: -> \Device\XamHdd, lecture/écriture), flash et partition système étendue de XAM.
+void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& data_root,
+                       const std::filesystem::path& game_root);
+
 // Monte \Device\Harddisk0\Partition1 et \Device\MU0 sur des répertoires d'état (lecture/écriture). Répertoire racine :
 // DASH_XAM_STATE, sinon ${XDG_DATA_HOME:-~/.local/share}/xenondash/xam. Appelée seulement quand XAM est un module.
 void MountXamDevices(rex::filesystem::VirtualFileSystem* vfs);
@@ -68,6 +90,7 @@ bool InXamImage(uint32_t addr);
 
 // Corrige des variables du noyau initialisées par le SDK de façon incompatible avec XAM recompilé. Appelée avant le
 // chargement de XAM. Voir dash_xam_runtime.cpp.
-void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver);
+// `kernel_version` : version système annoncée (XboxKrnlVersion, format de l'en-tête d'exécution) ; 0 = celle de l'exécutable (le Dashboard).
+void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version = 0);
 
 }  // namespace dash::xamrt
