@@ -211,6 +211,9 @@ WaitSecond = 0x82C239A0
 # constructeurs d'objet shader (objet = r3, partie physique = r4), appeles par les enveloppes ET par le jeu sur ses propres objets
 CreateVertexShaderInPlace = 0x82C28520
 CreatePixelShaderInPlace = 0x82C28238
+# D3DDevice::InsertCallback (dev, type 0 immediat / 1 differe, fonction, contexte) : meme code que 921989F0 du Dashboard 13604 ; la
+# bibliotheque NUI du jeu (sub_82D24290) s'en sert pour enchainer sa chaine de suivi (le GPU appelle la fonction a ce point du flux).
+InsertCallback = 0x82C25480
 [kinect-11775.relations]
 SetVertexShader = ["after", "SetPixelShader"]
 CreateVertexShader = ["after", "CreatePixelShader"]
