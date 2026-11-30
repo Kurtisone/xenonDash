@@ -22,6 +22,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <set>
 #include <condition_variable>
 #include <cmath>
 #include <cstdio>
@@ -493,6 +494,14 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   const ShaderObject pixel = FindShaderObject(ps);
   call.vs_key = vertex.key;
   call.ps_key = pixel.key;
+  if (Trace()) {   // paires de shaders distinctes (les 80 premieres) : ce que le jeu dessine, et quand
+    static std::set<std::pair<uint64_t, uint64_t>> pairs;
+    static const auto t0 = std::chrono::steady_clock::now();
+    if (pairs.size() < 80 && pairs.emplace(vertex.key, pixel.key).second) {
+      REXLOG_INFO("native_gpu trace: new draw vs {:016X} ps {:016X} primitive {} count {} at {:.1f}s", vertex.key, pixel.key,
+                  call.primitive, call.count, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+  }
   if (!vertex.key || !pixel.key) {   // objet jamais vu par un crochet de creation (ou de microcode inconnu) : dit lequel, une fois
     static std::unordered_set<uint32_t> reported;
     for (const uint32_t object : {vertex.key ? 0u : vs, pixel.key ? 0u : ps}) {
@@ -659,7 +668,9 @@ void XdFrontOnSwap(uint8_t* base) {
   CloseInlineDraw(base);
   if (Trace()) {
     static uint32_t swaps = 0;
-    if (swaps++ < 600) {
+    static size_t last_calls = size_t(-1);
+    if (g_recording.calls.size() != last_calls && swaps++ < 3000) {
+      last_calls = g_recording.calls.size();
       REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded, device {:08X}, front buffer {:08X}", swaps, g_recording.calls.size(),
                   g_device, g_recording.front_buffer);
     }
