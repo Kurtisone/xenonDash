@@ -173,20 +173,11 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
 
 
 // KeSetTimer(timer, dueTime, dpc) : comme KeSetTimerEx (kernel_timers.cpp) sans période. Renvoie TRUE si la minuterie était armée.
+namespace dash::timers {
+uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc);
+}
 REX_HOOK_RAW(__imp__KeSetTimer) {
-  using rex::system::X_KTIMER;
-  using rex::system::XTimer;
-  auto* t = reinterpret_cast<X_KTIMER*>(base + ctx.r3.u32);
-  auto timer = rex::system::XObject::GetNativeObject<XTimer>(REX_KERNEL_STATE(), t, t->header.type);
-  if (!timer) {
-    ctx.r3.u64 = 0;
-    return;
-  }
-  const uint8_t was_set = t->header.inserted;
-  timer->Cancel();
-  timer->SetTimer(static_cast<int64_t>(ctx.r4.s64), 0, ctx.r5.u32, 0, false);
-  t->header.inserted = 1;
-  ctx.r3.u64 = was_set ? 1 : 0;
+  ctx.r3.u64 = dash::timers::SetTimer(base, ctx.r3.u32, static_cast<int64_t>(ctx.r4.s64), 0, ctx.r5.u32);
 }
 
 // Traces de télémétrie (ETW de la console) : sans destinataire.

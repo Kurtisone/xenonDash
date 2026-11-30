@@ -188,11 +188,17 @@ REX_HOOK_RAW(__imp__EtxConsumerRegister) {
 // contexte (sub_819231E8 ne charge que r3) et n'utilise que r3 — ecrire la page pointee a
 // segfaulte au boot quand elle n'etait pas commitee (banc 2026-11-21). Les appelants qui lisent
 // *r4 l'ont pre-rempli a zero : 0 = lien absent, le meme etat que r3.
+// Bit 0x10000 : etat du lien DETERMINE (negociation du PHY terminee) ; les bits XNET_ETHERNET_LINK_* (0x01 actif, ...) sont
+// en dessous. XNetGetEthernetLinkStatus de XAM (sub_81910F30) masque 0x70000 ; la machine a etats de XNet (sub_8192CEF0,
+// etats 1 et 6) attend ce bit avant de conclure : sans lui elle restait dans l'etat 6 et XNetGetTitleXnAddr rendait
+// « en attente » pour toujours. Avec lui (et sans le bit 0x01) : etat 0, drapeaux 0x80000010, XNetGetTitleXnAddr rend
+// ETHERNET | TROUBLESHOOT, ce que voit un titre sur une console sans cable.
+constexpr uint32_t kNicLinkDetermined = 0x10000;
 REX_HOOK_RAW(__imp__NicGetLinkState) {
   (void)base;
   if (++g_nic_calls == 1)
-    REXLOG_INFO("[net] NicGetLinkState : pas de lien (hors ligne)");
-  ctx.r3.u64 = 0;
+    REXLOG_INFO("[net] NicGetLinkState : etat determine, pas de lien (hors ligne)");
+  ctx.r3.u64 = kNicLinkDetermined;
 }
 
 // NicGetStats(-1, r4) : compteurs du NIC (octets/paquets emis et recus). r3 = -1 (« tous les NIC »),
