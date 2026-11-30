@@ -247,8 +247,10 @@ enum TextureFormat : uint32_t {
   kTex_DXT1 = 18,
   kTex_DXT2_3 = 19,
   kTex_DXT4_5 = 20,
+  kTex_16 = 24,
   kTex_16_16 = 25,
   kTex_16_16_16_16 = 26,
+  kTex_16_FLOAT = 30,
   kTex_16_16_FLOAT = 31,
   kTex_16_16_16_16_FLOAT = 32,
   kTex_32_FLOAT = 36,
@@ -264,7 +266,7 @@ struct TextureBlock {
 inline TextureBlock GetTextureBlock(uint32_t format) {
   switch (format) {
     case kTex_8: return {1, 1};
-    case kTex_8_8: return {1, 2};
+    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: return {1, 2};
     case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
     case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: return {1, 8};
     case kTex_DXT1: return {4, 8};
