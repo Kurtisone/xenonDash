@@ -68,4 +68,8 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    Kinect Tuner (`Guide.NuiTroubleshooter.xex`) recompilés et affichés (déclencheurs de diagnostic), bandeau noir du rendu natif corrigé. Reste : enregistrement
    `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
    recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
+   Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
+   DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés ; le jeu tourne à ≈ 60 i/s avec le capteur réel mais l'image reste **noire** (un dessin par image).
+   Prochaines étapes : relire les Resolve du périphérique NUI au point de chaque rappel (comme `NuiResolved` du Dashboard) ; trouver ce qu'attend la tâche principale
+   (`sub_82A39248`) ; profil connecté en mode titre. Détail : [docs/jeux.md](docs/jeux.md), section Kinect Adventures!.
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).

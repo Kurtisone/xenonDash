@@ -196,6 +196,27 @@ préfixe séparé, `XD_SDK=<préfixe>`). Il faut réinstaller le SDK à jour dan
 `ObDereferenceObject(0)` sans effet (il fermait le handle de la vidéo d'intro et faisait afficher l'erreur « disque sale »). Résultat : NUI initialisée, le jeu interroge l'angle du capteur (`XamNuiCameraElevationGetAngle`) en boucle. Il manque un capteur : relier `PsCamDeviceRequest` à `common/src/kernel_kinect.cpp`
 (capteur réel ou relecture d'enregistrement) et implémenter `LDICreateDecompression` / `LDIDecompress` (LZX des exemplaires de squelette).
 Reste : menus et jeu (profil, Kinect : `XamAvatarManifestGetBodyType`, `NetDll_getsockopt`, message XAM `0x2B001` en stub), audio réel, jeu complet à vérifier sur machine avec GPU et son.
+**Mode titre (XAM 13604 recompilé dans le processus du jeu), 30/11 au soir** : quatre causes de blocage trouvées et corrigées, chacune prouvée au débogueur.
+1. *Gel après 7 images* : corruption du tas (mutex `lp_fence` de lavapipe écrasé, double libération) par deux fils pilotant deux périphériques D3D (`4004BC80` affichage, `400B5E80` NUI, plus `41F06C80`)
+   à travers les globales de la façade générique. `front.cpp` : un enregistrement par périphérique (`DeviceRec`, `g_rec_mutex`), le travail des périphériques sans `Swap` rendu avant l'image
+   suivante (`Frame::before`), borne de 256 Mo ; le crochet `Swap` et `GpuBeginShaderConstantF4` passent le périphérique ; le GPU nul publie la fence de chacun.
+2. *Écran noir, fil principal dans `sub_82AFB5F8`* (`while (!XNetGetTitleXnAddr()) Sleep(100)`) : le jeu démarre XNet par `XexGetProcedureAddress(xam.xex, 80)` (`sub_82D8B350`) ; le noyau du SDK
+   rendait le relais HLE (stub) au lieu de l'export de XAM recompilé. Mode titre : `XexGetProcedureAddress` sur xam.xex rend l'export recompilé (`TitleXamProcedureAddress`, `kernel_stubs.cpp`).
+3. La pile XNet de XAM restait dans son état 6 : sa minuterie de 200 ms (`KeSetTimerEx(xnet+0x28, -200 ms, 200, DPC xnet+8)`) ne battait pas, l'accroche passait le KDPC comme routine **APC**
+   à `XTimer::SetTimer`. `kernel_timers.cpp` : à l'échéance le DPC est mis en file (`KeInsertQueueDpc`, fil de répartition du noyau), pour `KeSetTimerEx` et `KeSetTimer`.
+4. Toujours l'état 6 : la machine d'états (`sub_8192CEF0`, états 1 et 6) attend le bit `0x10000` de `NicGetLinkState` (état du lien déterminé, masqué par `XNetGetEthernetLinkStatus`). Rendu : `0x10000`
+   (déterminé, pas de lien) ; XNet passe à l'état 0, drapeaux `0x80000011`, `XNetGetTitleXnAddr` = ETHERNET | TROUBLESHOOT, comme une console sans câble.
+Aussi : rôle facultatif `InsertCallback` (`d3d_match.py`, famille `kinect-11775` : `0x82C25480`, appelé par la NUI du jeu `sub_82D24290`), relayé par le GPU nul générique (fil `native-gpu-callbacks`) ;
+avant, un seul rappel inséré, jamais appelé. **État observé** : boucle principale du jeu (`sub_82B05620`), environ 60 images/s présentées, capteur réel à 30 i/s (profondeur et couleur),
+inclinaison -25° puis 0°, NUI qui tourne (≈ 90 rappels GPU/s), boîte de démarrage du HUD fermée, `XN_SYS_UI` revenu à 0. **Mais l'image reste noire** : un seul dessin plein écran par image
+(vs `3EA3E5DD863CF47C`, ps `788DFF622882F233`), image du jeu noire avant la composition du HUD (vérifié au débogueur), ni logo ni copyright.
+**Blocage suivant, non résolu** : la tâche de la boucle principale (objet `0x417DFA00`, vtable `0x82247198`, mise à jour `sub_82A39248` → `sub_82C4BE18` → `sub_82C5BCE8`) n'avance pas. Les imports
+XAM scrutés (≈ 15 s) : `XamUserGetDeviceContext` (utilisateurs 0 à 3 → `0x8007048F`, aucun profil connecté en mode titre), `XamXStudioRequest` (`0x1004` → E_FAIL, outil Kinect Studio absent),
+`XamNuiCameraTiltGetStatus`. Pistes : (a) le travail GPU de la NUI n'est pas relu (`ReadResolvedNow` du Dashboard) : la façade générique rend ce travail au `Swap` suivant, après que les rappels
+ont été appelés, la NUI lit donc une mémoire périmée ; il faut rendre le périphérique NUI au point du rappel et relire ses Resolve (pavage, boutisme) avant de mettre le rappel en file ;
+(b) aucun profil connecté (le mode HLE en avait un ; l'intro s'affichait alors) ; (c) textures 1D ignorées (`dimension 0 format 24/25/26/6`).
+Outils de diagnostic employés (hors dépôt) : préchargement `PR_SET_PTRACER_ANY` pour attacher gdb, lecture de `/proc/<pid>/mem` (mémoire invitée à `0x100000000`), points d'arrêt Python gdb
+sur `dash::xamredir::CallModuleImport` (décompte des imports) et sur `XNotifyGetNext` de XAM (`sub_8187DA88`).
 
 ## 7. Reste à faire
 
