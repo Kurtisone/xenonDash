@@ -191,6 +191,10 @@ captures : logo brodé « Microsoft Game Studios » (tissu texturé) puis « (C)
 liens `D:` / `GAME:` en majuscules (le SDK récent compare les liens en respectant la casse) ; trace `XD_NGPU_TRACE=1` enrichie (paires de shaders dessinées, décompte dessins/effacements/résolutions par `Swap`).
 **SDK** : l'ancien `sdk/` (14/11) plante au bout d'une minute dans `InputSystem::RefreshDevices` (course entre fils, déjà corrigée dans `third_party/xenondash-sdk` depuis le 22/11) ; la construction a été validée avec un SDK reconstruit à part (`cmake --preset linux-amd64`,
 préfixe séparé, `XD_SDK=<préfixe>`). Il faut réinstaller le SDK à jour dans `sdk/` (procédure REPRISE).
+**Kinect (30/11, soir)** : le jeu reste sur l'écran de copyright parce que son menu n'est piloté que par la Kinect (aucune entrée manette, `-NOCAMERA` ne change rien). Quatre défauts du SDK retenaient la bibliothèque NUI du jeu, corrigés sur la branche `xam-content-openfile` du sous-module `xenondash-sdk` :
+`XamContentOpenFile` (montage des paquets STFS `Database.xmplr` et `NuiIdentity.bin.be`), messages XAM `0x2C009` / `0x2B004` / `0x2B001` acceptés (`0x2C00C` reste en échec voulu : le jeu retombe sur ses valeurs par défaut), `ObCreateObject` en échec propre,
+`ObDereferenceObject(0)` sans effet (il fermait le handle de la vidéo d'intro et faisait afficher l'erreur « disque sale »). Résultat : NUI initialisée, le jeu interroge l'angle du capteur (`XamNuiCameraElevationGetAngle`) en boucle. Il manque un capteur : relier `PsCamDeviceRequest` à `common/src/kernel_kinect.cpp`
+(capteur réel ou relecture d'enregistrement) et implémenter `LDICreateDecompression` / `LDIDecompress` (LZX des exemplaires de squelette).
 Reste : menus et jeu (profil, Kinect : `XamAvatarManifestGetBodyType`, `NetDll_getsockopt`, message XAM `0x2B001` en stub), audio réel, jeu complet à vérifier sur machine avec GPU et son.
 
 ## 7. Reste à faire
