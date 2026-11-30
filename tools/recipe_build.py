@@ -70,7 +70,8 @@ def xam_title_wanted(xex, image_path):
     for m in re.finditer(r"XE_EXPORT\(\s*(\w+),\s*(0x[0-9A-Fa-f]+),\s*(\w+),\s*(\w+)\)", open(path).read()):
         xam[int(m.group(2), 16)] = m.group(3)
     img = d3d_match.Image(image_path, xex=xex)
-    nui = sorted({xam.get(o, "") for lib, o in img.thunks.values() if lib.startswith("xam")} - {""})
+    # bibliotheques autres que le noyau (d3d_match relit mal le nom de xam.xex de certains XEX : on ne s'y fie pas)
+    nui = sorted({xam.get(o, "") for lib, o in img.thunks.values() if not lib.startswith("xboxkrnl")} - {""})
     nui = [n for n in nui if n.startswith("XamNui")]
     return bool(nui), (f"titre Kinect ({len(nui)} imports XamNui*)" if nui else "aucun import XamNui*")
 
