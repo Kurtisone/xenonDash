@@ -23,6 +23,9 @@ REXCVAR_DEFINE_STRING(xam_data_root, "", "XAM",
                       "Kinect Dashboard 13604 data folder (flash, hard disk, system extended partition) used by the recompiled XAM");
 
 void XdRegisterXamModules(rex::system::KernelState* kernel_state);  // xam_module_registry.cpp
+namespace dash::testpads {
+void Init();  // manettes SDL virtuelles de test (DASH_TEST_PAD_FIFO, common/src/dash_test_pads.cpp), sans effet sinon
+}
 
 namespace {
 namespace fs = std::filesystem;
@@ -63,6 +66,7 @@ void XdXamStart(rex::Runtime* runtime, const fs::path& game_root) {
   }
   auto* ks = runtime->kernel_state();
   XdRegisterXamModules(ks);
+  dash::testpads::Init();
   // Shaders SPIR-V du HUD de XAM (native_gpu/src/hud_front.cpp) : ceux du Dashboard.
   setenv("DASH_HUD_SHADERS", (data / "shaders" / "hud").string().c_str(), 0);
   // Titre natif sous le superviseur : XamLoaderLaunchTitle(NULL) = retour au Dashboard (common/src/dash_launch.cpp).
