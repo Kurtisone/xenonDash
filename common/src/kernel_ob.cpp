@@ -17,6 +17,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -134,6 +135,88 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
     }
   }
   sdk(ctx, base);
+}
+
+// --- Attente sur un handle de ce fichier (NtWaitForSingleObjectEx, NtWaitForMultipleObjectsEx) -------------------------------
+//
+// Le noyau de la console attend l'objet « attendable » d'un corps : le champ DefaultObject du descripteur OBJECT_TYPE (+0x14)
+// est soit un décalage dans le corps (valeur positive : l'objet de répartition est en corps + décalage), soit l'adresse d'un objet
+// global (valeur négative, adresse noyau). Le SDK ne connaît pas ces handles : il rendait STATUS_INVALID_PARAMETER sans attendre.
+// Constaté (gdb, 30/11) : Kinect Adventures! en mode titre attend son écouteur de notifications de XAM (XamNotifyCreateListener,
+// sub_8187D9A8 : type 0x81BE1014 « Notf », DefaultObject = 0xC, événement dans le corps) et deux événements par
+// NtWaitForMultipleObjectsEx(WaitAny) : 0xC000000D environ 2 700 fois par seconde, aucune notification lue.
+namespace {
+
+constexpr uint32_t kStatusInvalidHandle = 0xC0000008u;
+
+// Adresse invitée de l'objet de répartition d'un handle de ce fichier ; 0 si le handle n'est pas d'ici.
+uint32_t WaitableOf(uint8_t* base, uint32_t handle) {
+  if (handle < kHandleBase + 4 || handle >= kHandleBase + 0x01000000u) return 0;
+  uint32_t body = 0;
+  {
+    std::lock_guard lock(g_mutex);
+    auto it = g_handle_to_body.find(handle);
+    if (it != g_handle_to_body.end()) body = it->second;
+  }
+  if (!body) return 0;
+  const uint32_t type = __builtin_bswap32(*Word(base, body - kHeader + 8));
+  if (!type) return body;
+  const uint32_t def = __builtin_bswap32(*Word(base, type + 0x14));
+  return (def & 0x80000000u) ? def : body + def;
+}
+
+bool IsOurHandle(uint32_t handle) { return handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u; }
+
+rex::system::object_ref<rex::system::XObject> ObjectOf(uint8_t* base, uint32_t handle) {
+  if (IsOurHandle(handle)) {
+    const uint32_t ea = WaitableOf(base, handle);
+    if (!ea) return nullptr;
+    return rex::system::XObject::GetNativeObject<rex::system::XObject>(REX_KERNEL_STATE(), base + ea);
+  }
+  return REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
+}
+
+}  // namespace
+
+// NtWaitForSingleObjectEx(handle, mode, alertable, délai*)
+REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
+  static PPCFunc* sdk = dash::SdkFunction("__imp__NtWaitForSingleObjectEx");
+  const uint32_t handle = ctx.r3.u32;
+  if (!IsOurHandle(handle)) return sdk(ctx, base);
+  auto object = ObjectOf(base, handle);
+  if (!object) {
+    ctx.r3.u64 = kStatusInvalidHandle;
+    return;
+  }
+  const uint32_t mode = ctx.r4.u32, alertable = ctx.r5.u32, tp = ctx.r6.u32;
+  uint64_t timeout = tp ? __builtin_bswap64(*reinterpret_cast<uint64_t*>(base + tp)) : 0;
+  const uint32_t r = object->Wait(3, mode, alertable, tp ? &timeout : nullptr);
+  if (alertable && r == 0xC0u /* STATUS_USER_APC */) rex::system::XThread::GetCurrentThread()->DeliverAPCs();
+  ctx.r3.u64 = r;
+}
+
+// NtWaitForMultipleObjectsEx(nombre, handles*, type, mode, alertable, délai*)
+REX_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
+  static PPCFunc* sdk = dash::SdkFunction("__imp__NtWaitForMultipleObjectsEx");
+  const uint32_t count = ctx.r3.u32, handles = ctx.r4.u32;
+  bool ours = false;
+  for (uint32_t i = 0; i < count && i < 64 && handles; ++i) ours |= IsOurHandle(__builtin_bswap32(*Word(base, handles + 4 * i)));
+  if (!ours) return sdk(ctx, base);
+  std::vector<rex::system::object_ref<rex::system::XObject>> objects;
+  for (uint32_t i = 0; i < count; ++i) {
+    auto o = ObjectOf(base, __builtin_bswap32(*Word(base, handles + 4 * i)));
+    if (!o) {
+      ctx.r3.u64 = 0xC000000Du;  // STATUS_INVALID_PARAMETER, comme le SDK
+      return;
+    }
+    objects.push_back(std::move(o));
+  }
+  const uint32_t wait_type = ctx.r5.u32, mode = ctx.r6.u32, alertable = ctx.r7.u32, tp = ctx.r8.u32;
+  uint64_t timeout = tp ? __builtin_bswap64(*reinterpret_cast<uint64_t*>(base + tp)) : 0;
+  const uint32_t r = rex::system::XObject::WaitMultiple(count, reinterpret_cast<rex::system::XObject**>(objects.data()), wait_type, 6,
+                                                        mode, alertable, tp ? &timeout : nullptr);
+  if (alertable && r == 0xC0u) rex::system::XThread::GetCurrentThread()->DeliverAPCs();
+  ctx.r3.u64 = r;
 }
 
 // NtClose(handle)
