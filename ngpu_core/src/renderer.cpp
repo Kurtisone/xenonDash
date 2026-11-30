@@ -1359,8 +1359,7 @@ void Renderer::Draw(const DrawCall& call) {
   std::vector<RenderInputSlot>& inputSlots = vertexLayout.slots;
   std::vector<uint32_t>& slotFetch = vertexLayout.slot_fetch;
   auto& halfSwaps = vertexLayout.half_swaps;
-  // Rectangle lists: float elements per slot (byte offset, components), to extrapolate the 4th vertex.
-  std::vector<std::vector<std::pair<uint32_t, uint32_t>>> rectFloats;
+  auto& rectFloats = vertexLayout.rect_floats;   // rectangle lists: float elements per slot, for the 4th vertex
   auto& narrowed = vertexLayout.narrowed;
   auto& packed = vertexLayout.packed;
   bool& packedNormals = vertexLayout.packed_normals;
@@ -1541,7 +1540,7 @@ void Renderer::Draw(const DrawCall& call) {
         uint8_t* o = out.data() + size_t(r) * 4 * stride;
         std::memcpy(o, v, size_t(3) * stride);
         std::memcpy(o + 3 * stride, v + 2 * stride, stride);
-        for (const auto& [offset, components] : rectFloats[slot]) {
+        for (const auto& [offset, components] : rectFloats.size() > slot ? rectFloats[slot] : std::vector<std::pair<uint32_t, uint32_t>>{}) {
           for (uint32_t c = 0; c < components; ++c) {
             float a, b, d;
             std::memcpy(&a, v + offset + 4 * c, 4);
