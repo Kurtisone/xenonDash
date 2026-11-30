@@ -707,6 +707,12 @@ void XdFrontOnSwap(uint8_t* base) {
 
 void XdFrontStart(rex::Runtime* runtime) {
   g_memory = runtime->memory();
+  // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du SDK la correspondance est sensible a la casse et
+  // les jeux ouvrent « D:\... » : memes liens en majuscules, vers le meme volume.
+  if (auto* file_system = runtime->file_system()) {
+    file_system->RegisterSymbolicLink("D:", "\\Device\\Harddisk0\\Partition1");
+    file_system->RegisterSymbolicLink("GAME:", "\\Device\\Harddisk0\\Partition1");
+  }
   // Cache de shaders compile avec le jeu : SPIR-V par cle de microcode
   native_gpu::StaticShaderProvider provider;
   if (!provider.Initialize()) {
