@@ -185,8 +185,13 @@ aliasés, booléens sans nom lus dans `g_Booleans`, compteur d'entrées exact). 
 Mise à jour 30/11 (suite) : **plus aucun des 3 245 shaders collectés n'est refusé** (contrôle d'en-tête exact : un pixel shader sans interpolant a 8 octets après `Shader`, pas 12 ; emplacements Vulkan `POSITION2/3` = 20/21, côté XenosRecomp et `ngpu_core`).
 Le repli audio silencieux n'était pas cadencé (`audio_silent_realtime`, désormais activé dans `games/_generic/runtime.toml`) : sans périphérique ALSA le moteur ne rendait que 10 trames puis le jeu attendait l'audio ; avec la cadence il charge ses shaders et dessine.
 `ngpu_core` gère la primitive 8 (liste de rectangles, 3 sommets par rectangle, 4ᵉ = v1+v2−v0 sur les champs flottants). Les dessins « primitive 8 / objet shader jamais créé » restants sont ceux du `Clear` interne de D3D (objet shader interne vide) : du bruit.
-**Toujours bloqué : aucune image présentée.** Le jeu n'enregistre qu'un `Clear` (et ce dessin interne) par `Swap`, jamais de `Resolve` : il ne dessine rien lui-même. Le fil principal est dans sa boucle de jeu normale (`sub_82B05620`, `Sleep(9)`, mise à jour par méthode virtuelle `0x82A39248`) ;
-les fichiers se chargent (seuls les `Xbox360TOC_<langue>.txt` et `English(US)\*.bnk` absents, normal). Pistes restantes : message XAM `app 0xFE msg 0x2B001` non implémenté (renvoie `X_E_FAIL`), intro vidéo (Bink, absent), profil/Kinect/contenu ; identifier par une trace des appels `Xam*`/`Nt*` du fil principal.
+**Résultat (30/11) : le jeu affiche son intro en natif.** La cause du « rien affiché » : le jeu appelle la fonction interne de `Resolve` (`0x82C3BD90`, texture r8, point de destination r9) directement depuis huit fonctions, l'enveloppe publique (`0x82C3CED8`) seulement depuis trois ; sans `Resolve`
+vu, aucun tampon avant. Les deux sont maintenant crochetées (`ResolveInner`, rôle validé de la famille `kinect-11775`, l'appel imbriqué dans l'enveloppe n'est pas compté deux fois). Résultat : 7 résolutions par image, première image 1280x720, ≈ 44 vues/s sous llvmpipe ;
+captures : logo brodé « Microsoft Game Studios » (tissu texturé) puis « (C) 2010 MICROSOFT CORPORATION. » (vidéo d'intro `Adventures101.usm` décodée par le jeu). Autres corrections de la série : objets shader inconnus portant un conteneur enregistrés au dessin ;
+liens `D:` / `GAME:` en majuscules (le SDK récent compare les liens en respectant la casse) ; trace `XD_NGPU_TRACE=1` enrichie (paires de shaders dessinées, décompte dessins/effacements/résolutions par `Swap`).
+**SDK** : l'ancien `sdk/` (14/11) plante au bout d'une minute dans `InputSystem::RefreshDevices` (course entre fils, déjà corrigée dans `third_party/xenondash-sdk` depuis le 22/11) ; la construction a été validée avec un SDK reconstruit à part (`cmake --preset linux-amd64`,
+préfixe séparé, `XD_SDK=<préfixe>`). Il faut réinstaller le SDK à jour dans `sdk/` (procédure REPRISE).
+Reste : menus et jeu (profil, Kinect : `XamAvatarManifestGetBodyType`, `NetDll_getsockopt`, message XAM `0x2B001` en stub), audio réel, jeu complet à vérifier sur machine avec GPU et son.
 
 ## 7. Reste à faire
 
