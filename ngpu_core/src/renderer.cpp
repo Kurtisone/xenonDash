@@ -93,6 +93,8 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
       // TexCoord 8+ : VS de maillages skinnés du Dashboard 13604 (920636B0...) — d'accord avec le
       // côté invité (patches/xenosrecomp/0007, USAGE_LOCATIONS de XenosRecomp).
       {5, 8, 16}, {5, 9, 17}, {5, 10, 18}, {5, 11, 19},
+      // Position 2/3 : VS de Kinect Adventures! (patches/xenosrecomp/0012).
+      {0, 2, 20}, {0, 3, 21},
   };
   for (const auto& entry : kLocations) {
     if (entry.usage == usage && entry.index == index) return int32_t(entry.location);
