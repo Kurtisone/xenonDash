@@ -671,8 +671,10 @@ void XdFrontOnSwap(uint8_t* base) {
     static size_t last_calls = size_t(-1);
     if (g_recording.calls.size() != last_calls && swaps++ < 3000) {
       last_calls = g_recording.calls.size();
-      REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded, device {:08X}, front buffer {:08X}", swaps, g_recording.calls.size(),
-                  g_device, g_recording.front_buffer);
+      size_t kinds[3] = {};
+      for (const DeferredCall& recorded : g_recording.calls) ++kinds[size_t(recorded.kind)];
+      REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}", swaps,
+                  g_recording.calls.size(), kinds[0], kinds[1], kinds[2], g_device, g_recording.front_buffer);
     }
   }
   if (g_device) ngpu::NullGpuAttach(g_device, base);
