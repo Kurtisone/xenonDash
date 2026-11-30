@@ -640,13 +640,14 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       g_recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
       break;
     }
-    case k_Resolve: {  // (device, flags, source rect, texture, dest point, ...)
+    case k_ResolveInner:  // meme appel, disposition interne : r6 = r7 = 0, texture r8, point de destination r9
+    case k_Resolve: {     // (device, flags, source rect, texture, dest point, ...)
       ng::ResolveCall call;
       call.flags = before.r4.u32;
       call.has_rect = ReadRect(base, before.r5.u32, call.rect);
       // Disposition de l'enveloppe publique : texture r6, point de destination r7. Disposition interne (XDK 2.0.11775, qui est celle
       // que le jeu appelle le plus souvent) : r6 = r7 = 0, texture r8, point r9.
-      const uint32_t dest_point = (before.r6.u32 == 0 && before.r7.u32 == 0) ? before.r9.u32 : before.r7.u32;
+      const uint32_t dest_point = function == k_ResolveInner ? before.r9.u32 : before.r7.u32;
       if (dest_point) {
         call.has_dest_point = true;
         call.dest_x = int32_t(REX_LOAD_U32(dest_point));
@@ -664,6 +665,12 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       break;
   }
 }
+
+namespace {
+thread_local int t_resolve_nest = 0;
+}
+void XdFrontResolveNest(int delta) { t_resolve_nest += delta; }
+bool XdFrontResolveNested() { return t_resolve_nest > 0; }
 
 void XdFrontOnSwap(uint8_t* base) {
   if (!g_renderer) return;

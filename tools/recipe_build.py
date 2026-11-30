@@ -579,6 +579,7 @@ def gen_generic_profile(report, dest, missing_dir):
          "#pragma once", "#include <cstdint>", "namespace xd_profile {"]
     for i, r in enumerate(AFTER_ROLES, 1):
         h.append(f"constexpr uint32_t k_{r} = {i};")
+    h.append(f"constexpr uint32_t k_ResolveInner = {len(AFTER_ROLES) + 1};")
     h.append(f"constexpr const char* kMissingShaderDir = \"{missing_dir}\";")
     for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word"):
         h.append(f"constexpr uint32_t kNull_{k} = 0x{off[k]:X}u;")
@@ -602,6 +603,17 @@ def gen_generic_profile(report, dest, missing_dir):
             continue
         a = f"{roles[r]:08X}"
         hooked[r] = roles[r]
+        inner = roles.get("ResolveInner")
+        if r == "Resolve" and inner and inner != roles[r] and ok("ResolveInner"):
+            # Le jeu appelle aussi la fonction interne directement (Kinect Adventures! : huit appelants contre trois pour l'enveloppe) :
+            # les deux sont crochetees, l'appel interne imbrique dans l'enveloppe n'est pas compte deux fois.
+            b = f"{inner:08X}"
+            hooked["ResolveInner"] = inner
+            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; XdFrontResolveNest(1); __imp__sub_{a}(ctx, base);"
+                       f" XdFrontResolveNest(-1); XdFrontOnCall(xd_profile::k_Resolve, before, ctx.r3.u32, base); }}  // Resolve")
+            inc.append(f"REX_HOOK_RAW(sub_{b}) {{ const PPCContext before = ctx; __imp__sub_{b}(ctx, base);"
+                       f" if (!XdFrontResolveNested()) XdFrontOnCall(xd_profile::k_ResolveInner, before, ctx.r3.u32, base); }}  // ResolveInner")
+            continue
         inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
                    f" XdFrontOnCall(xd_profile::k_{r}, before, ctx.r3.u32, base); }}  // {r}")
     a = f"{roles['Swap']:08X}"
