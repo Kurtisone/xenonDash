@@ -196,6 +196,16 @@ REX_HOOK_RAW(__imp__NetDll_WSAStartupEx) {
   fn(ctx, base);
 }
 
+// XexGetProcedureAddress(module, ordinal ou nom, &adresse). Mode titre : un titre qui cherche un export de xam.xex à l'exécution
+// reçoit celui de XAM recompilé, comme ses imports statiques. Kinect Adventures! (sub_82D8B350) prend NetDll_XNetStartupEx (ordinal 80)
+// ainsi dès que XamGetSystemVersion (servi par XAM) dépasse 2.0.10930 : le relais du SDK (stub) laissait la pile réseau de XAM jamais
+// démarrée, et NetDll_XNetGetTitleXnAddr (XAM) rendait « en attente » pour toujours (boucle de sub_82AFB5F8, écran noir).
+REX_HOOK_RAW(__imp__XexGetProcedureAddress) {
+  static PPCFunc* sdk = dash::SdkFunction("__imp__XexGetProcedureAddress");
+  if (dash::xamredir::TitleXamProcedureAddress(ctx, base)) return;
+  sdk(ctx, base);
+}
+
 REX_EXPORT(__imp__XUsbcamCreate, dash::stubs::XUsbcamCreate_entry)
 REX_EXPORT(__imp__XUsbcamGetState, dash::stubs::XUsbcamGetState_entry)
 REX_EXPORT_STUB_RETURN(__imp__XUsbcamDestroy, 0)
