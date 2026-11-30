@@ -644,10 +644,13 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       ng::ResolveCall call;
       call.flags = before.r4.u32;
       call.has_rect = ReadRect(base, before.r5.u32, call.rect);
-      if (before.r7.u32) {
+      // Disposition de l'enveloppe publique : texture r6, point de destination r7. Disposition interne (XDK 2.0.11775, qui est celle
+      // que le jeu appelle le plus souvent) : r6 = r7 = 0, texture r8, point r9.
+      const uint32_t dest_point = (before.r6.u32 == 0 && before.r7.u32 == 0) ? before.r9.u32 : before.r7.u32;
+      if (dest_point) {
         call.has_dest_point = true;
-        call.dest_x = int32_t(REX_LOAD_U32(before.r7.u32));
-        call.dest_y = int32_t(REX_LOAD_U32(before.r7.u32 + 4));
+        call.dest_x = int32_t(REX_LOAD_U32(dest_point));
+        call.dest_y = int32_t(REX_LOAD_U32(dest_point + 4));
       }
       call.clear_depth = float(before.f1.f64);
       const size_t snapshot = SnapshotState(base);
