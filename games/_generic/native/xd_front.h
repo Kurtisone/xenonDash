@@ -14,13 +14,13 @@ class Runtime;
 void XdFrontStart(rex::Runtime* runtime);
 // Un appel D3D crochete s'est execute : `before` = ses arguments, `result` = r3 (d3d_hooks.generated.inc).
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base);
-// Appele depuis le crochet de Swap, avant le Swap d'origine.
-void XdFrontOnSwap(uint8_t* base);
+// Appele depuis le crochet de Swap (`device` = r3), avant le Swap d'origine.
+void XdFrontOnSwap(uint8_t* base, uint32_t device);
 void XdFrontResolveNest(int delta);   // appel de la fonction Resolve publique en cours (l'appel interne imbrique n'est pas compte)
 bool XdFrontResolveNested();
 // Un shader vient d'etre construit par la XDK : `object` (resultat) et `container` (conteneur 0x102A11xx) pour le registre de shaders.
 void XdFrontOnShaderCreate(uint8_t* base, uint32_t object, uint32_t container);
 void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical);
-// GpuBeginShaderConstantF4 vient de reserver `count` vecteurs a partir du registre `start` (sommets ou pixels) : `address` est
-// l'adresse invitee ou le jeu va les ecrire.
-void XdFrontOnGpuConstants(uint8_t* base, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address);
+// GpuBeginShaderConstantF4 vient de reserver, sur `device`, `count` vecteurs a partir du registre `start` (sommets ou pixels) :
+// `address` est l'adresse invitee ou le jeu va les ecrire.
+void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address);
