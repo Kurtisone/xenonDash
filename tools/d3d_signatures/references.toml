@@ -198,7 +198,7 @@ DrawIndexedVertices = 0x82C37280
 Clear = 0x82C3B2C8
 BeginTiling = 0x82C3D1B8
 Resolve = 0x82C3CED8
-# ResolveInner = 0x82C3BD90 (retrouvee par la famille dash-13604) : le jeu l appelle directement depuis huit fonctions, l enveloppe depuis trois.
+ResolveInner = 0x82C3BD90   # le jeu l appelle directement depuis huit fonctions, l enveloppe depuis trois.
 Swap = 0x82C22638
 CreateVertexShader = 0x82C28618
 CreatePixelShader = 0x82C28270
@@ -216,6 +216,7 @@ SetVertexShader = ["after", "SetPixelShader"]
 CreateVertexShader = ["after", "CreatePixelShader"]
 CreateVertexShaderInPlace = ["callee_of", "CreateVertexShader"]
 CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
+ResolveInner = ["callee_of", "Resolve"]
 [kinect-11775.fields]
 vertex_shader = ["SetVertexShader", 12872, "disp"]
 pixel_shader = ["SetPixelShader", 12868, "disp"]
