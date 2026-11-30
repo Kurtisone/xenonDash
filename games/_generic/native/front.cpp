@@ -474,6 +474,21 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
     }
     return;
   }
+  // Objet jamais vu par un crochet de creation (copie memoire d'un objet existant, constructeur non crochete) mais qui porte un conteneur :
+  // enregistre au dessin, la partie physique etant celle que l'objet designe.
+  for (const uint32_t object : {vs, ps}) {
+    if (!object) continue;
+    {
+      std::lock_guard<std::mutex> lock(g_shader_mutex);
+      if (g_objects.count(object)) continue;
+    }
+    for (uint32_t off = 8; off <= 1024; off += 4) {
+      if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+        OnShaderCreate(base, object, object + off, REX_LOAD_U32(object + xd_profile::kShader_physical_ptr));
+        break;
+      }
+    }
+  }
   const ShaderObject vertex = FindShaderObject(vs);
   const ShaderObject pixel = FindShaderObject(ps);
   call.vs_key = vertex.key;
@@ -489,6 +504,13 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
                     REX_LOAD_U32(object), REX_LOAD_U32(object + 4), REX_LOAD_U32(object + 8), REX_LOAD_U32(object + 12),
                     REX_LOAD_U32(object + 16), REX_LOAD_U32(object + 20), g_objects.size());
         std::string dump;
+        for (uint32_t off = 0; off <= 1024; off += 4) {
+          if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+            REXLOG_WARN("native_gpu: object {:08X} holds a shader container at +{}, physical pointer {:08X}", object, off,
+                        uint32_t(REX_LOAD_U32(object + xd_profile::kShader_physical_ptr)));
+            break;
+          }
+        }
         for (uint32_t i = 0; i < 48; ++i) {
           char word[16];
           std::snprintf(word, sizeof(word), "%08X%s", uint32_t(REX_LOAD_U32(object + 4 * i)), i % 8 == 7 ? "\n  " : " ");
