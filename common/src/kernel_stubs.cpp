@@ -18,6 +18,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/util/string_utils.h>
 #include <rex/system/xobject.h>
+#include "dash_xam_redirect.h"
 
 namespace dash::stubs {
 
@@ -58,7 +59,8 @@ std::atomic<u32> g_dash_context{0};
 namespace dash::xconfig {
 uint32_t Language();
 }
-REX_HOOK_RAW(__imp__XamGetLanguage) { (void)base; ctx.r3.u64 = dash::xconfig::Language(); }
+REX_HOOK_RAW(__imp__XamGetLanguage) {
+  DASH_XAM_TITLE(XamGetLanguage); (void)base; ctx.r3.u64 = dash::xconfig::Language(); }
 // XamSetDashContext(ctx) / XamGetDashContext() : contexte courant du Dashboard. Sur la console l'état est tenu par XAM (export 460/461 :
 // mot 0x81BFE098, diffusé par XNotifyBroadcast, jamais persisté, 0 au démarrage) et XAM le relit lui-même (sub_818C3628, sub_81ABED80,
 // sub_8187EBB8...) : avec un capteur Kinect (réel ou rejeu) les deux imports exécutent donc les exports de XAM recompilé. Sans capteur
@@ -79,6 +81,7 @@ static void SyncEarlyDashContext(PPCContext& ctx, uint8_t* base) {
   });
 }
 REX_HOOK_RAW(__imp__XamSetDashContext) {
+  DASH_XAM_TITLE(XamSetDashContext);
   if (dash::xamredir::DashContextViaXam()) {
     SyncEarlyDashContext(ctx, base);
     dash::stubs::g_dash_context = ctx.r3.u32;
@@ -95,6 +98,7 @@ REX_HOOK_RAW(__imp__XamSetDashContext) {
   ctx.r3.u64 = 0;
 }
 REX_HOOK_RAW(__imp__XamGetDashContext) {
+  DASH_XAM_TITLE(XamGetDashContext);
   if (dash::xamredir::DashContextViaXam()) {
     SyncEarlyDashContext(ctx, base);
     if (dash::xamredir::CallXamExport("XamGetDashContext", ctx, base)) return;
@@ -103,6 +107,7 @@ REX_HOOK_RAW(__imp__XamGetDashContext) {
 }
 // XamGetLanguageLocaleFallbackString(langue) : pointeur vers une chaîne large (UTF-16 big-endian) « en-US ».
 REX_HOOK_RAW(__imp__XamGetLanguageLocaleFallbackString) {
+  DASH_XAM_TITLE(XamGetLanguageLocaleFallbackString);
   static std::atomic<u32> addr{0};
   u32 a = addr.load();
   if (!a) {
@@ -125,12 +130,14 @@ inline void PutWide(uint8_t* base, u32 addr, const char16_t* s, size_t n) {
 }
 }  // namespace dash::stubs
 REX_HOOK_RAW(__imp__XamGetLanguageTypeface) {
+  DASH_XAM_TITLE(XamGetLanguageTypeface);
   const u32 size = ctx.r4.u32, out = ctx.r5.u32;
   constexpr size_t n = sizeof(dash::stubs::kTypefaceLocator) / 2;  // avec le zéro final
   if (out && size >= n) dash::stubs::PutWide(base, out, dash::stubs::kTypefaceLocator, n);
   ctx.r3.u64 = 0;
 }
 REX_HOOK_RAW(__imp__XamGetLanguageTypefacePatch) {
+  DASH_XAM_TITLE(XamGetLanguageTypefacePatch);
   static std::atomic<u32> addr{0};
   u32 a = addr.load();
   if (!a) {
@@ -143,7 +150,8 @@ REX_HOOK_RAW(__imp__XamGetLanguageTypefacePatch) {
 }
 // Pas de mode de préproduction. XamNuiIsDeviceReady et XamIsNuiAutomationEnabled : dash_xam_redirect.cpp (XAM recompilé,
 // 0 sans XAM), le capteur lui-même : kernel_kinect.cpp.
-REX_HOOK_RAW(__imp__XamGetStagingMode) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__XamGetStagingMode) {
+  DASH_XAM_TITLE(XamGetStagingMode); (void)base; ctx.r3.u64 = 0; }
 // IoDismountVolumeByName(nom) : démontage d'un volume. Le stub du SDK renvoie une valeur non nulle ; la machine d'état
 // du stockage de XAM (thread système) le rappelle alors sans fin. Il n'y a pas de volume à démonter : STATUS_SUCCESS.
 REX_HOOK_RAW(__imp__IoDismountVolumeByName) { (void)base; ctx.r3.u64 = 0; }
@@ -183,6 +191,7 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByName) {
 // il quittait aussitôt avec 80004005 (« This feature is temporarily unavailable », palier N4). Même traitement que WSAStartup :
 // démarrage de Winsock sans réseau (les opérations de socket échouent ensuite d'elles-mêmes).
 REX_HOOK_RAW(__imp__NetDll_WSAStartupEx) {
+  DASH_XAM_TITLE(NetDll_WSAStartupEx);
   static PPCFunc* fn = dash::SdkFunction("__imp__NetDll_WSAStartup");
   fn(ctx, base);
 }

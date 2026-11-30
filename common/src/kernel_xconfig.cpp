@@ -36,6 +36,7 @@
 #include "host_timezone.h"
 #include "kernel_sdk_fn.h"
 #include "timezone_table.h"
+#include "dash_xam_runtime.h"
 
 REXCVAR_DECLARE(std::string, game_data_root);
 REXCVAR_DECLARE(uint32_t, user_language);
@@ -60,7 +61,7 @@ uint32_t Key(uint32_t category, uint32_t setting) { return (category & 0xFFFF) <
 // Ancien format : `console_000C = <entier>` (7/0x000C seul), toujours lu.
 bool Persistable(uint32_t category) { return category >= 3 && category <= 7; }
 
-std::filesystem::path PersistPath() { return std::filesystem::absolute(REXCVAR_GET(game_data_root)) / "xconfig.toml"; }
+std::filesystem::path PersistPath() { return dash::xamrt::DataRoot() / "xconfig.toml"; }
 
 std::string ToHex(const std::vector<uint8_t>& b) {
   std::string s;

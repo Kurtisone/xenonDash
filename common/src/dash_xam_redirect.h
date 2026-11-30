@@ -17,6 +17,8 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/function.h>
 
+#include "dash_xam_runtime.h"
+
 namespace rex::system {
 class KernelState;
 class UserModule;
@@ -58,6 +60,10 @@ bool XamSceneAboveRest(const uint8_t* base);
 // Exécute l'export `name` de XAM recompilé avec le contexte `ctx`. Faux (rien d'exécuté) si XAM n'est pas chargé ou n'a pas cet export.
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
 
+// Mode titre (dash::xamrt::TitleMode) : import `name` du titre servi par XAM recompilé, après l'attente de sa liaison ; sans export,
+// refus journalisé (E_FAIL), jamais le HLE du SDK. Rend toujours vrai (l'appel est traité).
+bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base);
+
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).
 uint32_t PutWide(const char16_t* s);
 
@@ -88,10 +94,24 @@ uint64_t UserXuid(const PPCContext& ctx, uint8_t* base, uint32_t user);
 // Accroche typée (comme REX_HOOK) qui, en mode profil XAM, exécute l'export de XAM recompilé de même nom.
 #define DASH_XAM_FWD_HOOK(name, function)                                                               \
   extern "C" REX_FUNC(__imp__##name) {                                                                  \
+    if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return;         \
     if (dash::xamredir::ProfileModeXam() && dash::xamredir::CallXamExport(#name, ctx, base)) return;   \
     rex::ppc::HostToGuestFunction<function>(ctx, base);                                                \
   }
 
 // Idem pour une accroche brute : à placer en tête du corps.
 #define DASH_XAM_FWD(name)                                                                              \
+  if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return;             \
   if (dash::xamredir::ProfileModeXam() && dash::xamredir::CallXamExport(#name, ctx, base)) return
+
+// Accroche du Dashboard (comportement propre au Dashboard, HLE) qu'un TITRE hébergeant XAM ne doit pas voir : en mode titre l'import va
+// à XAM recompilé (CallTitleExport). À placer en tête du corps d'une accroche brute.
+#define DASH_XAM_TITLE(name) \
+  if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return
+
+// Idem pour une accroche typée (REX_HOOK(__imp__<name>, function)).
+#define DASH_XAM_TITLE_HOOK(name, function)                                                             \
+  extern "C" REX_FUNC(__imp__##name) {                                                                  \
+    if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return;         \
+    rex::ppc::HostToGuestFunction<function>(ctx, base);                                                \
+  }

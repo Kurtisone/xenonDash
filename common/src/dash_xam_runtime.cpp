@@ -33,6 +33,10 @@
 #include <rex/system/user_module.h>
 #include <rex/system/xex_module.h>
 #include <rex/system/xthread.h>
+#include "dash_xam_redirect.h"
+#include <rex/cvar.h>
+
+REXCVAR_DECLARE(std::string, game_data_root);
 
 namespace dash::xamrt {
 
@@ -45,6 +49,27 @@ fs::path StateDir() {
   const char* home = std::getenv("HOME");
   return fs::path(home ? home : ".") / ".local" / "share" / "xenondash" / "xam";
 }
+
+namespace {
+std::atomic<bool> g_title_mode{false};
+std::mutex g_data_root_mu;
+fs::path g_data_root;  // vide : game_data_root
+}  // namespace
+
+fs::path DataRoot() {
+  {
+    std::lock_guard lock(g_data_root_mu);
+    if (!g_data_root.empty()) return g_data_root;
+  }
+  return fs::absolute(REXCVAR_GET(game_data_root));
+}
+void SetDataRoot(const fs::path& root) {
+  std::lock_guard lock(g_data_root_mu);
+  g_data_root = root.empty() ? fs::path() : fs::absolute(root);
+}
+bool TitleMode() { return g_title_mode.load(); }
+void SetTitleMode(bool on) { g_title_mode.store(on); }
+const char* ModulePrefix() { return TitleMode() ? "xamdata:" : "game:"; }
 
 namespace {
 
@@ -133,6 +158,35 @@ void MountXamDevices(rex::filesystem::VirtualFileSystem* vfs) {
   Mount(vfs, "\\Device\\MU0", root / "mu0", false);
 }
 
+void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& data_root, const fs::path& game_root) {
+  // Flash de la console (\SystemRoot) : polices, xam.xex, hud.xex, modules XUI.
+  Mount(vfs, "\\SystemRoot", data_root / "flash", true);
+  Mount(vfs, "\\Device\\Flash", data_root / "flash", true);
+  // Disque dur : la racine de XAM (Content\<XUID>\..., profils, cache). Le SDK y avait monté game_data_root (le dossier du jeu) : ce
+  // montage est retiré. Le NullDevice \Device\Harddisk0 du SDK (accès bruts aux partitions) masquerait un nouveau montage direct (le
+  // VFS prend le premier préfixe enregistré, voir MountSystemExtPartition) : périphérique hôte de nom propre, et lien de la console.
+  if (!vfs->UnregisterDevice("\\Device\\Harddisk0\\Partition1"))
+    REXLOG_WARN("[xamhost] \\Device\\Harddisk0\\Partition1 du SDK introuvable (montage du jeu non retiré)");
+  Mount(vfs, "\\Device\\XamHdd", data_root, false);
+  vfs->RegisterSymbolicLink("\\Device\\Harddisk0\\Partition1", "\\Device\\XamHdd");
+  // Chemins des modules de XAM en mode titre (ModulePrefix) : xamdata:\xam.xex, xamdata:\flash\hud.xex (mêmes chemins normalisés
+  // que les modules enregistrés par le Dashboard : xam.xex, flash/hud.xex).
+  vfs->RegisterSymbolicLink("xamdata:", "\\Device\\XamHdd");
+  Mount(vfs, "\\Device\\MU0", StateDir() / "mu0", false);
+  MountSystemExtPartition(vfs, data_root / "SystemExtPartition");
+  // Lecteur de disque : le jeu (lecture seule), comme sur la console qui exécute un jeu sur disque. game:, d: (minuscules, posés par le
+  // SDK) et GAME:, D: (majuscules, comparaison des liens sensible à la casse) désignent le lecteur. UnregisterSymbolicLink compare
+  // sans tenir compte de la casse : on retire toutes les variantes avant de reposer les quatre liens.
+  Mount(vfs, "\\Device\\CdRom0", game_root, true);
+  for (const char* link : {"game:", "d:"}) {
+    while (vfs->UnregisterSymbolicLink(link)) {
+    }
+  }
+  for (const char* link : {"game:", "d:", "GAME:", "D:"}) vfs->RegisterSymbolicLink(link, "\\Device\\CdRom0");
+  REXLOG_INFO("[xamhost] mode titre : jeu sur \\Device\\CdRom0 ({}), disque dur et flash de XAM sur {}", game_root.string(),
+              data_root.string());
+}
+
 // Chemin sous lequel le module de la partition système étendue `name` (résolu par le VFS en `resolved`, sous
 // kSystemExtHostDevice) est enregistré comme recompilé ; nullopt s'il ne l'est pas. FindRecompiledModule compare le chemin
 // normalisé à l'égalité stricte, et le chargeur du SDK (LoadUserModule) refait la même recherche avec le chemin reçu : le
@@ -178,7 +232,7 @@ void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const fs::
 // EventSynchronizationObject (réarmement automatique) : le premier KeWaitForSingleObject consomme le signal, les suivants
 // bloquent pour toujours (le fil d'initialisation de XAM, sub_81878E10, attend cet événement après un autre fil).
 // Sur la console c'est un événement de notification (type 0) signalé en permanence.
-void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver) {
+void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version) {
   // XboxHardwareInfo.Flags (xboxkrnl 0x156) : le SDK renvoie 0x20 seul (disque dur présent). L'initialisation du HUD de
   // XAM (sub_81872230 : sub_818A2F90, qui charge huduiskin.xex et hud.xex) n'est lancée que si le bit 0x200 est posé.
   if (auto* hw = resolver ? resolver->GetExportByOrdinal("xboxkrnl.exe", 0x0156) : nullptr; hw && hw->variable_ptr) {
@@ -193,8 +247,9 @@ void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolv
   if (auto* kv = resolver ? resolver->GetExportByOrdinal("xboxkrnl.exe", 0x0158) : nullptr; kv && kv->variable_ptr) {
     auto mod = ks->GetExecutableModule();
     const auto* info = mod && mod->xex_module() ? mod->xex_module()->opt_execution_info() : nullptr;
-    if (info) {
-      const uint32_t v = info->version_value;  // majeur:4 mineur:4 build:16 qfe:8
+    if (info || kernel_version) {
+      // Jeu hébergeant XAM (mode titre) : la version du système (celle du Dashboard), pas celle du jeu.
+      const uint32_t v = kernel_version ? kernel_version : uint32_t(info->version_value);  // majeur:4 mineur:4 build:16 qfe:8
       uint8_t* p = ks->memory()->virtual_membase() + kv->variable_ptr;
       const uint16_t major = v >> 28, minor = (v >> 24) & 0xF, build = (v >> 8) & 0xFFFF;
       const uint8_t qfe = v & 0xFF;
@@ -314,7 +369,7 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         std::lock_guard<std::mutex> lock(mu);
         auto it = cache.find(name);
         if (it == cache.end()) {
-          const std::string full = std::string("game:\\flash\\") + name;
+          const std::string full = std::string(dash::xamrt::ModulePrefix()) + "\\flash\\" + name;
           uint32_t g = 0;
           if (REX_KERNEL_FS()->ResolvePath(std::string("\\SystemRoot\\") + name)) {
             g = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(full.size() + 1));
@@ -325,7 +380,7 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         guest = it->second;
       }
       if (guest) {
-        REXLOG_INFO("[xam] XexLoadImage(\"{}\") -> game:\\flash\\{}", name, name);
+        REXLOG_INFO("[xam] XexLoadImage(\"{}\") -> {}\\flash\\{}", name, dash::xamrt::ModulePrefix(), name);
         ctx.r3.u64 = guest;
       }
     }
@@ -351,6 +406,7 @@ CacheModule g_cache_modules[] = {
 };
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
+  DASH_XAM_TITLE(XdfLoadXexFromCache);
   static PPCFunc* fn = dash::SdkFunction("__imp__XdfLoadXexFromCache");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   if (ctx.r3.u32 && lr >= 0x92000000u && lr < 0x93000000u) {

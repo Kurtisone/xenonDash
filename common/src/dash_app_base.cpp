@@ -23,6 +23,7 @@
 #include "dash_input.h"
 #include "dash_session.h"
 #include "dash_launch.h"
+#include "dash_xam_host.h"
 #include "dash_xam_redirect.h"
 #include "dash_xam_runtime.h"
 #include "null_audio.h"
@@ -109,50 +110,9 @@ void DashAppBase::OnPostSetup() {
   dash::hudui::Init(runtime()->kernel_state());
   // La flash (\SystemRoot, \Device\Flash) est montée avant XAM : son point d'entrée lit ces chemins.
   dash::xamrt::MountFlash(runtime()->file_system(), game_data_root() / "flash");
-  // P4 (prototype) : XAM recompilé comme module ReXGlue (voir docs/technique.md, « XAM recompilé »). Actif seulement si le projet
-  // déclare le module (`[[modules]]` dans dash_manifest.toml) ET si DASH_XAM_MODULE est défini.
-  if (std::getenv("DASH_XAM_MODULE")) {
-    auto* ks = runtime()->kernel_state();
-    if (ks->FindRecompiledModule("xam.xex")) {
-      dash::xamrt::MountXamDevices(runtime()->file_system());
-      dash::xamrt::MountSystemExtPartition(runtime()->file_system(), game_data_root() / "SystemExtPartition");
-      dash::xamrt::FixKernelVariables(ks, runtime()->export_resolver());
-      // DASH_XAM_MODULE=1 : chargement seul ; =2 : + point d'entrée (DllMain/DLL_PROCESS_ATTACH) sur un thread invité.
-      const bool run_entry = std::string_view(std::getenv("DASH_XAM_MODULE")) == "2";
-      auto* resolver = runtime()->export_resolver();
-      auto load = [ks, resolver, run_entry]() {
-        // DASH_XAM_ALT=<nom> : charger un AUTRE module que xam.xex. Experience controlee pour
-        // savoir si c'est le chargement (la machinerie) ou XAM (son contenu) qui coupe
-        // l'affichage : si n'importe quel module produit le meme effet, le coupable est la
-        // machinerie de chargement, pas XAM.
-        std::string module_path = "game:\\xam.xex";
-        if (const char* alt = std::getenv("DASH_XAM_ALT"); alt && *alt)
-          module_path = std::string("game:\\") + alt;
-        auto xam = ks->LoadUserModule(module_path, run_entry);
-        REXLOG_INFO("[dash] module xam.xex recompilé : {}", xam ? "chargé" : "ÉCHEC");
-        if (xam) dash::xamrt::SetXamImageRange(xam->xex_module()->base_address(), xam->xex_module()->image_size());
-        // Palier E : redirection des imports XAM du Dashboard (DASH_XAM_REDIRECT), voir dash_xam_redirect.h.
-        dash::xamredir::Configure(ks, resolver, xam.get());
-        return 0;
-      };
-      // Chargement ASYNCHRONE : le faire ici, sur le thread principal et avant le premier dessin,
-      // bloquait le Dashboard (aucun appel D3D -> aucun device Vulkan -> ecran noir, voir
-      // docs/xam_recompile.md). On rend la main et XAM s'installe pendant que la boucle de
-      // rendu demarre. DASH_XAM_SYNC=1 retablit l'ancien comportement synchrone (diagnostic).
-      const bool sync = std::getenv("DASH_XAM_SYNC") != nullptr;
-      if (sync) {
-        if (run_entry) {
-          dash::xamrt::RunInSystemProcess(ks, load);
-        } else {
-          load();
-        }
-      } else {
-        dash::xamrt::RunInSystemProcessAsync(ks, load);
-      }
-    } else {
-      REXLOG_WARN("[dash] DASH_XAM_MODULE défini mais le projet ne déclare pas de module xam.xex");
-    }
-  }
+  // XAM recompilé comme module ReXGlue (voir docs/technique.md, « XAM recompilé ») : hôte partagé avec les jeux (dash_xam_host.h).
+  // Actif seulement si le projet déclare le module (`[[modules]]` dans dash_manifest.toml) ET si DASH_XAM_MODULE est défini.
+  dash::xamhost::Start(runtime(), {.data_root = game_data_root(), .game_root = {}, .title = false});
   // Session léguée par le processus précédent (Dashboard -> éditeur d'avatar -> Dashboard) : après le lancement du chargement de XAM
   // (la connexion en dépend), avant le démarrage du titre : les comptes sont reconnectés quand le titre vérifie l'utilisateur.
   dash::session::Restore(runtime()->kernel_state());

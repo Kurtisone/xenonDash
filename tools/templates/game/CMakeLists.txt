@@ -67,6 +67,28 @@ else()
     rexglue_setup_target(@NAME@ GPU_PLUGINS xenos)
 endif()
 
+# XD_XAM : XAM 13604 recompile charge dans le processus du jeu (mode titre, common/src/dash_xam_host.h). Le runtime partage des Dashboards
+# (common/ : accroches du noyau, capteur Kinect, redirection des imports xam.xex), le HUD de XAM en rendu natif (hud_front.cpp), les
+# fonctions de l'executable appelees par les modules recompiles (libdash_*.so, poses a cote de l'executable) et le routage des imports
+# xam.xex du jeu (xam/title_xam_imports.cpp, produit par tools/gen_title_xam_imports.py).
+option(XD_XAM "Heberger XAM 13604 recompile (mode titre)" OFF)
+if(XD_XAM)
+    if(NOT XD_NATIVE_GPU)
+        message(FATAL_ERROR "XD_XAM exige XD_NATIVE_GPU (le HUD de XAM est compose par la facade native)")
+    endif()
+    add_subdirectory(${XD_ROOT}/common xenondash_common)
+    file(GLOB XAM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/xam/*.cpp)
+    set(XD_DASH_SRC ${XD_ROOT}/dashboards/2.0.13604.0-xam/src)
+    target_sources(@NAME@ PRIVATE ${XAM_SOURCES}
+        ${XD_ROOT}/native_gpu/src/hud_front.cpp
+        ${XD_DASH_SRC}/hud_d3d_trace.cpp ${XD_DASH_SRC}/xam_neutralize.cpp ${XD_DASH_SRC}/kernel_video_output.cpp)
+    target_include_directories(@NAME@ PRIVATE ${XD_ROOT}/native_gpu/profiles ${XD_ROOT}/native_gpu/src ${XD_ROOT}/common/src)
+    target_link_libraries(@NAME@ PRIVATE xenondash_common)
+    target_compile_definitions(@NAME@ PRIVATE XD_XAM=1)
+    # Les modules recompiles (dlopen) appellent des fonctions de l'executable (hudd3d_call, xam_skip_device_auth...).
+    set_target_properties(@NAME@ PROPERTIES ENABLE_EXPORTS ON)
+endif()
+
 # librexruntime a cote de l'executable (le SDK l'ecrit dans son dossier ; l'hote ne cherche qu'a cote de lui).
 if(NOT WIN32 AND TARGET rexruntime)
     add_custom_command(TARGET @NAME@ POST_BUILD

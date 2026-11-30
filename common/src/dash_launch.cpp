@@ -52,6 +52,8 @@
 #include "dash_gpd.h"
 #include "dash_launch.h"
 #include "dash_session.h"
+#include "dash_xam_runtime.h"
+#include "dash_xam_redirect.h"
 
 REXCVAR_DEFINE_STRING(dash_xenia, "", "Dash",
                       "Commande Xenia pour les jeux `xenia = \"...\"` de games.toml (défaut : [xenia] command, "
@@ -86,7 +88,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path RegistryPath() { return fs::absolute(REXCVAR_GET(game_data_root)) / "games.toml"; }
+fs::path RegistryPath() { return dash::xamrt::DataRoot() / "games.toml"; }
 
 uint32_t ParseHex(const std::string& s) { return uint32_t(std::strtoul(s.c_str(), nullptr, 16)); }
 
@@ -287,7 +289,7 @@ std::vector<std::string> SelfArgs() {
 // au décalage 0x20) ; le jeu doit déjà y figurer (les entrées ne sont pas créées : taille fixe du fichier).
 void TouchLastPlayed(uint32_t title_id) {
   std::error_code ec;
-  auto profiles = fs::absolute(REXCVAR_GET(game_data_root)) / "profiles";
+  auto profiles = dash::xamrt::DataRoot() / "profiles";
   if (!fs::is_directory(profiles, ec)) return;
   uint64_t ft = (uint64_t(std::time(nullptr)) + 11644473600ull) * 10000000ull;
   for (auto& d : fs::directory_iterator(profiles, ec)) {
@@ -983,10 +985,39 @@ void Init() {
 
 }  // namespace dash::launch
 
+namespace {
+// Retour au Dashboard demandé par un titre natif lancé par le Dashboard : les comptes connectés et les données de lancement passent
+// au Dashboard par le fichier de session ; le processus quitte et le superviseur relance le Dashboard.
+[[noreturn]] void ReturnToDashboard(PPCContext& ctx, uint8_t* base) {
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, base);
+  if (auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex")) {
+    if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
+  }
+  dash::session::Write(s);
+  REXLOG_INFO("[dash] retour au Dashboard demandé par le titre : le processus se termine, le superviseur relance le Dashboard");
+  rex::FlushLogging();
+  std::_Exit(0);
+}
+
+// Mode titre (jeu hébergeant XAM recompilé) : lancer un exécutable est une affaire de processus (sur la console le noyau remplace le
+// titre ; ici le jeu est un exécutable natif). Chemin NULL = retour au Dashboard ; un autre exécutable n'est pas pris en charge par
+// l'hôte : refus journalisé (E_FAIL), jamais un faux succès.
+bool TitleModeLaunch(const char* fn, PPCContext& ctx, uint8_t* base, uint32_t path) {
+  if (!dash::xamrt::TitleMode()) return false;
+  if (!path) ReturnToDashboard(ctx, base);
+  REXLOG_ERROR("[dash] mode titre : {}({}) refusé : lancer un autre exécutable depuis un jeu natif n'est pas pris en charge (E_FAIL)",
+               fn, dash::launch::GuestStr(base, path));
+  ctx.r3.u64 = 0x80004005u;
+  return true;
+}
+}  // namespace
+
 // Les trois fonctions de lancement du Dashboard. Le Dashboard attend que XAM ne revienne pas : le processus
 // quitte dans LaunchGame ; si aucun jeu ne correspond, on revient (le Dashboard continue).
 REX_HOOK_RAW(__imp__XamLoaderLaunchTitle) {
   uint32_t path = ctx.r3.u32;
+  if (TitleModeLaunch("XamLoaderLaunchTitle", ctx, base, path)) return;
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitle", dash::launch::GuestStr(base, path), ctx.r4.u32);
   ctx.r3.u64 = 0x80004005u;  // E_FAIL : le jeu n'a pas été lancé (construction en cours, refus ou jeu inconnu)
 }
@@ -997,17 +1028,8 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
   // Titre natif lancé par le Dashboard (éditeur d'avatar) : chemin NULL = requête 10 de XAM, retour au Dashboard. Les comptes connectés
   // et les données de lancement que le titre vient de poser (XamLoaderSetLaunchData) passent au Dashboard par le fichier de session ; le
   // processus quitte et le superviseur relance le Dashboard.
-  if (dash::launch::ChildMode() && ctx.r3.u32 == 0) {
-    dash::session::Session s;
-    s.xuid = dash::session::SignedInXuids(ctx, base);
-    if (auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex")) {
-      if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
-    }
-    dash::session::Write(s);
-    REXLOG_INFO("[dash] retour au Dashboard demandé par le titre : le processus se termine, le superviseur relance le Dashboard");
-    rex::FlushLogging();
-    std::_Exit(0);
-  }
+  if (dash::launch::ChildMode() && ctx.r3.u32 == 0) ReturnToDashboard(ctx, base);
+  if (TitleModeLaunch("XamLoaderLaunchTitleEx", ctx, base, ctx.r3.u32)) return;
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitleEx", dash::launch::GuestStr(base, ctx.r3.u32), ctx.r6.u32);
   ctx.r3.u64 = 0x80004005u;  // E_FAIL : le jeu n'a pas été lancé (construction en cours, refus ou jeu inconnu)
 }
@@ -1015,6 +1037,7 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
 // Kinect (13604) / Metro (17559) : « Play Game » du disque passe par XamLoaderLaunchTitleForReason(chemin ou NULL, raison...)
 // (NULL = lancer le disque). Même traitement que XamLoaderLaunchTitle.
 REX_HOOK_RAW(__imp__XamLoaderLaunchTitleForReason) {
+  if (TitleModeLaunch("XamLoaderLaunchTitleForReason", ctx, base, ctx.r3.u32)) return;
   REXLOG_INFO("[dash] XamLoaderLaunchTitleForReason(r3={:#x} r4={:#x} r5={:#x} r6={:#x})", ctx.r3.u64, ctx.r4.u64,
               ctx.r5.u64, ctx.r6.u64);
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitleForReason", dash::launch::GuestStr(base, ctx.r3.u32), ctx.r4.u32);
@@ -1026,6 +1049,7 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleForReason) {
 // Simulation de disque supprimée (demande utilisateur, 2026-11-21) : toujours « aucun média ». Un vrai lecteur
 // optique sera câblé ici plus tard.
 REX_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
+  DASH_XAM_TITLE(XamLoaderGetMediaInfo);
   uint32_t type = 0, title = 0;
   auto put = [&](uint32_t addr, uint32_t v) {
     if (addr) *reinterpret_cast<uint32_t*>(base + addr) = __builtin_bswap32(v);
@@ -1050,6 +1074,7 @@ REX_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
 // (« aucun média », c = 0 ; 0xFFFFFFFE faisait traiter la Games Library comme vide). Un vrai lecteur optique
 // sera câblé ici plus tard.
 REX_HOOK_RAW(__imp__XamLoaderGetMediaInfoEx) {
+  DASH_XAM_TITLE(XamLoaderGetMediaInfoEx);
   auto put = [&](uint32_t addr, uint32_t v) {
     if (addr) *reinterpret_cast<uint32_t*>(base + addr) = __builtin_bswap32(v);
   };

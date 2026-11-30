@@ -32,6 +32,7 @@
 #include <rex/types.h>
 
 #include "dash_launch.h"
+#include "dash_xam_redirect.h"
 
 namespace dash::disc {
 std::vector<uint8_t> IconFor(const launch::Game& g);
@@ -149,6 +150,7 @@ bool TryUnmount(const std::string& root) {
 
 // XamContentCreateInternal(racine, XCONTENT_AGGREGATE_DATA*, indicateurs, &disposition, &licences, cache, taille, overlapped)
 REX_HOOK_RAW(__imp__XamContentCreateInternal) {
+  DASH_XAM_TITLE(XamContentCreateInternal);
   uint32_t root_ptr = ctx.r3.u32, content = ctx.r4.u32, flags = ctx.r5.u32, disp = ctx.r6.u32, lic = ctx.r7.u32,
            ov = ctx.r10.u32;
   if (root_ptr && content) {
@@ -172,6 +174,7 @@ REX_HOOK_RAW(__imp__XamContentCreateInternal) {
 }
 
 REX_HOOK_RAW(__imp__XamContentClose) {
+  DASH_XAM_TITLE(XamContentClose);
   if (ctx.r3.u32) {
     std::string root(reinterpret_cast<const char*>(base + ctx.r3.u32));
     if (dash::library::TryUnmount(root)) {
@@ -192,6 +195,7 @@ REX_HOOK_RAW(__imp__XamContentClose) {
 // (sub_921A6128). Les jeux du registre sont lancés par le chemin habituel (superviseur + retour au Dashboard) ;
 // ne revient pas si le lancement réussit. Sinon : erreur (« Game Not Found »).
 REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
+  DASH_XAM_TITLE(XamContentLaunchImageInternal);
   uint32_t content = ctx.r3.u32;
   REXLOG_INFO("[dash] XamContentLaunchImageInternal(contenu={:#x}, indicateurs={:#x})", content, ctx.r4.u32);
   if (content) {
@@ -205,6 +209,7 @@ REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
 
 // Kinect/Metro : variante Ex (contenu, indicateurs, masque) de « Play Game » ; même traitement.
 REX_HOOK_RAW(__imp__XamContentLaunchImageInternalEx) {
+  DASH_XAM_TITLE(XamContentLaunchImageInternalEx);
   uint32_t content = ctx.r3.u32;
   REXLOG_INFO("[dash] XamContentLaunchImageInternalEx(contenu={:#x}, indicateurs={:#x}, {:#x})", content, ctx.r4.u32,
               ctx.r5.u32);

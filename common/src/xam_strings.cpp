@@ -26,6 +26,8 @@
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include "kernel_sdk_fn.h"
+#include "dash_xam_runtime.h"
+#include "dash_xam_redirect.h"
 
 REXCVAR_DECLARE(std::string, game_data_root);
 
@@ -72,7 +74,7 @@ StringTable& Table() {
 void LoadTable(StringTable& t) {
   if (t.loaded) return;
   t.loaded = true;
-  const fs::path file = fs::absolute(REXCVAR_GET(game_data_root)) / "flash" / "dashcomm.xzp";
+  const fs::path file = dash::xamrt::DataRoot() / "flash" / "dashcomm.xzp";
   std::ifstream in(file, std::ios::binary);
   if (!in) {
     REXLOG_WARN("[strings] {} introuvable : textes XAM vides", file.string());
@@ -98,6 +100,7 @@ void LoadTable(StringTable& t) {
 }  // namespace
 
 REX_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
+  DASH_XAM_TITLE(XamLookupCommonStringByIndex);
   (void)base;
   StringTable& t = Table();
   const uint32_t index = ctx.r3.u32;

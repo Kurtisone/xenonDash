@@ -35,6 +35,7 @@
 #include <rex/types.h>
 
 #include "dash_gpd.h"
+#include "dash_xam_redirect.h"
 
 namespace dash::profile {
 std::filesystem::path ProfileDir(uint64_t xuid);
@@ -425,10 +426,8 @@ int32_t GpdGamerscore() {
 
 }  // namespace dash::achievements
 
-REX_HOOK(__imp__XamUserCreateTitlesPlayedEnumerator,
-         dash::achievements::XamUserCreateTitlesPlayedEnumerator_entry)
-REX_HOOK(__imp__XamUserCreateAchievementEnumerator,
-         dash::achievements::XamUserCreateAchievementEnumerator_entry)
-REX_HOOK(__imp__XamReadTile, dash::achievements::XamReadTile_entry)
-REX_HOOK(__imp__XamIsSystemTitleId, dash::achievements::XamIsSystemTitleId_entry)
-REX_HOOK(__imp__XamIsXbox1TitleId, dash::achievements::XamIsXbox1TitleId_entry)
+DASH_XAM_TITLE_HOOK(XamUserCreateTitlesPlayedEnumerator, dash::achievements::XamUserCreateTitlesPlayedEnumerator_entry)
+DASH_XAM_TITLE_HOOK(XamUserCreateAchievementEnumerator, dash::achievements::XamUserCreateAchievementEnumerator_entry)
+DASH_XAM_TITLE_HOOK(XamReadTile, dash::achievements::XamReadTile_entry)
+DASH_XAM_TITLE_HOOK(XamIsSystemTitleId, dash::achievements::XamIsSystemTitleId_entry)
+DASH_XAM_TITLE_HOOK(XamIsXbox1TitleId, dash::achievements::XamIsXbox1TitleId_entry)
