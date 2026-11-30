@@ -357,6 +357,8 @@ class Renderer {
     std::vector<plume::RenderInputSlot> slots;
     std::vector<uint32_t> slot_fetch;
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> half_swaps, narrowed, packed;
+    // Float elements per slot (byte offset, components): the 4th vertex of a rectangle list is extrapolated from them.
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> rect_floats;
     std::vector<uint64_t> slot_layouts;
     // Indexed fetches (XenosRecomp's xeIndexedVertexFetch): the element's rank in the header and
     // the patched fetch (slot, stride, offset, format).
