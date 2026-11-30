@@ -228,13 +228,28 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
  
                  bool result = smolv::Encode(spirv->GetBufferPointer(), spirv->GetBufferSize(), shader.spirv, smolv::kEncodeFlagStripDebugInfo);
                  assert(result);
-@@ -177,6 +188,9 @@
+@@ -175,8 +186,15 @@
+         std::vector<uint8_t> dxil;
+         std::vector<uint8_t> spirv;
  
++        size_t emittedEntries = 0;   // la table ne contient que les shaders compiles : le compteur doit en dire autant
++
          for (auto& [hash, shader] : shaders)
          {
 +            if (shader.spirv.empty())
 +                continue;   // écarté plus haut (échec DXC)
 +
++            ++emittedEntries;
++
              f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {} }},",
                  hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0, spirv.size(), shader.spirv.size(), shader.specConstantsMask);
  
+@@ -233,7 +251,7 @@
+ 
+         f.println("const size_t g_spirvCacheCompressedSize = {};", spirvCompressed.size());
+         f.println("const size_t g_spirvCacheDecompressedSize = {};", spirv.size());
+-        f.println("const size_t g_shaderCacheEntryCount = {};", shaders.size());
++        f.println("const size_t g_shaderCacheEntryCount = {};", emittedEntries);
+ 
+         writeAllBytes(output, f.out.data(), f.out.size());
+     }
