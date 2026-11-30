@@ -488,6 +488,13 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
                     object == vs ? "vertex" : "pixel", object, registered ? "created but microcode not in the cache" : "never created through the hooked Create*Shader",
                     REX_LOAD_U32(object), REX_LOAD_U32(object + 4), REX_LOAD_U32(object + 8), REX_LOAD_U32(object + 12),
                     REX_LOAD_U32(object + 16), REX_LOAD_U32(object + 20), g_objects.size());
+        std::string dump;
+        for (uint32_t i = 0; i < 48; ++i) {
+          char word[16];
+          std::snprintf(word, sizeof(word), "%08X%s", uint32_t(REX_LOAD_U32(object + 4 * i)), i % 8 == 7 ? "\n  " : " ");
+          dump += word;
+        }
+        REXLOG_WARN("native_gpu: object {:08X} (48 words) :\n  {}", object, dump);
       }
     }
   }
