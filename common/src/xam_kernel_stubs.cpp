@@ -37,8 +37,8 @@
 extern "C" {
 #include <mspack.h>
 #include <lzx.h>
-#include "dash_xam_redirect.h"
 }
+#include "dash_xam_redirect.h"
 
 namespace {
 
