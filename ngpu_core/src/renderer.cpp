@@ -164,6 +164,8 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
     case kTex_DXT1: return RenderFormat::BC1_UNORM;
     case kTex_DXT2_3: return RenderFormat::BC2_UNORM;
     case kTex_DXT4_5: return RenderFormat::BC3_UNORM;
+    case kTex_16: return s ? RenderFormat::R16_SNORM : RenderFormat::R16_UNORM;  // images de profondeur de la NUI (Kinect)
+    case kTex_16_FLOAT: return RenderFormat::R16_FLOAT;
     case kTex_16_16: return s ? RenderFormat::R16G16_SNORM : RenderFormat::R16G16_UNORM;
     case kTex_16_16_16_16: return s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM;
     case kTex_16_16_FLOAT: return RenderFormat::R16G16_FLOAT;
