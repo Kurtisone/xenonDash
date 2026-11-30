@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -54,6 +55,7 @@
 #include "d3d_profile.generated.h"
 #include "device.h"
 #include "device_layout.h"
+#include "xenos_decode.h"
 #include "xd_project.h"
 #include "ngpu.h"
 #include "shader_cache.h"
@@ -144,6 +146,8 @@ struct DeferredCall {
   ng::ResolveCall resolve;
   size_t inline_vertices = SIZE_MAX;
   size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
+  uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
+  uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
 };
 struct Frame {
   std::vector<DeferredCall> calls;
@@ -373,7 +377,48 @@ void ReadColor(uint8_t* base, uint32_t address, float color[4]) {
   }
 }
 
-void RenderDeferredCalls(Frame& frame) {
+// ---- relecture d'un Resolve vers la memoire invitee (travail des peripheriques NUI, comme NuiResolved du Dashboard) ----
+// La NUI du jeu (suivi du squelette) lit sur le processeur le resultat de ses Resolve, que le GPU de la console ecrit en memoire
+// invitee ; ici le rendu est dans une texture hote : elle est relue (soumission + attente) et ecrite a la destination, en pavage
+// materiel (32x32) et avec l'endianness de la texture de destination. Refusee (comptee) si l'echelle de rendu n'est pas 1.
+std::atomic<uint64_t> g_readbacks{0}, g_readbacks_refused{0};
+void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) {
+  const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000;   // RB_COPY_DEST_BASE
+  const uint32_t pitch = state.Reg(0x231A) & 0x3FFF;      // RB_COPY_DEST_PITCH
+  const uint32_t height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+  if (!dest || !pitch || !height) return;
+  int32_t rect[4] = {0, 0, int32_t(pitch), int32_t(height)};
+  if (call.resolve.has_rect) std::copy(call.resolve.rect, call.resolve.rect + 4, rect);
+  const uint32_t x0 = uint32_t(call.resolve.has_dest_point ? call.resolve.dest_x : rect[0]);
+  const uint32_t y0 = uint32_t(call.resolve.has_dest_point ? call.resolve.dest_y : rect[1]);
+  const uint32_t rw = uint32_t(rect[2] - rect[0]), rh = uint32_t(rect[3] - rect[1]);
+  std::vector<uint8_t> data;
+  uint32_t w = 0, h = 0, bpp = 0;
+  plume::RenderFormat fmt = plume::RenderFormat::UNKNOWN;
+  float sx = 1, sy = 1;
+  if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
+    if (++g_readbacks_refused <= 4)
+      REXLOG_WARN("native_gpu: NUI resolve to {:08X} not read back (host format {}, scale {})", dest, int(fmt), sx);
+    return;
+  }
+  uint8_t* mem = g_memory->TranslatePhysical(dest);
+  const uint32_t log2bpp = bpp == 1 ? 0 : bpp == 2 ? 1 : bpp == 4 ? 2 : bpp == 8 ? 3 : 4;
+  for (uint32_t row = 0; row < rh && y0 + row < h; ++row) {
+    for (uint32_t col = 0; col < rw && x0 + col < w; ++col) {
+      const uint32_t px = x0 + col, py = y0 + row;
+      uint8_t pixel[16];
+      std::memcpy(pixel, data.data() + (size_t(py) * w + px) * bpp, bpp);
+      if (bpp >= 4) xenos::SwapEndian(pixel, bpp, call.resolve_endian);
+      else if (bpp == 2 && call.resolve_endian == 1) std::swap(pixel[0], pixel[1]);
+      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), pitch, log2bpp), pixel, bpp);
+    }
+  }
+  if (++g_readbacks <= (Trace() ? 40u : 1u))
+    REXLOG_INFO("native_gpu: resolve read back #{} : {}x{} at {:08X} (point {},{}), {} bytes/pixel, endian {}, lr {:08X}", g_readbacks.load(), rw, rh, dest, x0,
+                y0, bpp, call.resolve_endian, call.lr);
+}
+
+void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   for (DeferredCall& call : frame.calls) {
     const xenos::DeviceState state{frame.arena.data() + call.state};
     switch (call.kind) {
@@ -390,6 +435,7 @@ void RenderDeferredCalls(Frame& frame) {
       case DeferredCall::Kind::kResolve:
         call.resolve.state = state;
         g_renderer->Resolve(call.resolve);
+        if (read_back) ReadBackResolve(call, state);
         break;
     }
   }
@@ -399,6 +445,12 @@ void RenderDeferredCalls(Frame& frame) {
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
 std::optional<Frame> g_queued;
+// Travail d'un peripherique NUI a rendre et relire avant un rappel InsertCallback (XdFrontOnInsertCallback attend `done`).
+struct NuiJob {
+  Frame frame;
+  bool done = false;
+};
+std::deque<NuiJob*> g_nui_jobs;
 bool g_busy = false;
 std::atomic<uint64_t> g_rendered{0};
 std::chrono::steady_clock::duration g_thread_time{};
@@ -415,15 +467,9 @@ void WritePpm10(const std::string& path, const uint32_t* pixels, uint32_t width,
   std::fclose(f);
 }
 
-void RenderFrame(Frame& frame) {
-  const auto start = std::chrono::steady_clock::now();
-  g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
-  g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
-  g_renderer->BeginFrame();
-  for (Frame& other : frame.before) RenderDeferredCalls(other);
-  RenderDeferredCalls(frame);
-  g_renderer->EndFrame(frame.front_buffer);
-  // Le moteur a une image de retard : presented() est l'image precedente, deja terminee.
+// Le moteur a une image de retard : presented() est l'image precedente, deja terminee (nulle si elle n'avait pas de tampon avant,
+// comme un travail NUI seul : l'image d'affichage d'avant est alors presentee apres ce travail).
+void PresentFinished() {
   if (const uint32_t* pixels = g_renderer->presented()) {
     const uint32_t w = g_renderer->presented_width(), h = g_renderer->presented_height();
     const uint64_t n = ++g_rendered;
@@ -440,6 +486,28 @@ void RenderFrame(Frame& frame) {
     ngpu::VkPresentPacked(pixels, w, h);
     if (n == 1) REXLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
   }
+}
+
+void RenderFrame(Frame& frame) {
+  const auto start = std::chrono::steady_clock::now();
+  g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
+  g_renderer->BeginFrame();
+  for (Frame& other : frame.before) RenderDeferredCalls(other);
+  RenderDeferredCalls(frame);
+  g_renderer->EndFrame(frame.front_buffer);
+  PresentFinished();
+  g_thread_time += std::chrono::steady_clock::now() - start;
+}
+
+// Travail NUI seul, ses Resolve relus en memoire invitee au fil de l'eau (un Resolve suivant peut lire la cible d'un precedent).
+void RenderNuiJob(Frame& frame) {
+  const auto start = std::chrono::steady_clock::now();
+  g_renderer->BeginFrame();
+  for (Frame& other : frame.before) RenderDeferredCalls(other, true);
+  RenderDeferredCalls(frame, true);
+  g_renderer->EndFrame(0);
+  PresentFinished();
   g_thread_time += std::chrono::steady_clock::now() - start;
 }
 
@@ -461,19 +529,31 @@ void LogRendererIssues() {
 void RendererThread() {
   for (;;) {
     Frame frame;
+    NuiJob* job = nullptr;
     {
       std::unique_lock<std::mutex> lock(g_queue_mutex);
-      g_queue_cv.wait(lock, [] { return g_queued.has_value(); });
-      frame = std::move(*g_queued);
-      g_queued.reset();
+      g_queue_cv.wait(lock, [] { return g_queued.has_value() || !g_nui_jobs.empty(); });
+      // Une image deja confiee passe d'abord : elle porte le travail NUI plus ancien (Frame::before).
+      if (g_queued) {
+        frame = std::move(*g_queued);
+        g_queued.reset();
+      } else {
+        job = g_nui_jobs.front();
+        g_nui_jobs.pop_front();
+      }
       g_busy = true;
     }
-    RenderFrame(frame);
-    static uint32_t rendered = 0;
-    if (++rendered % 300 == 0) LogRendererIssues();
+    if (job) {
+      RenderNuiJob(job->frame);
+    } else {
+      RenderFrame(frame);
+      static uint32_t rendered = 0;
+      if (++rendered % 300 == 0) LogRendererIssues();
+    }
     {
       std::lock_guard<std::mutex> lock(g_queue_mutex);
       g_busy = false;
+      if (job) job->done = true;
     }
     g_queue_cv.notify_all();
   }
@@ -701,6 +781,12 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       call.clear_depth = float(before.f1.f64);
       const size_t snapshot = SnapshotState(base);
       g_cur->recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
+      // Texture de destination (r8 en disposition interne, r6 sinon) : sa constante de fetch (+28 de l'objet D3D) donne l'endianness
+      // des donnees ecrites en memoire invitee, utile a la relecture des Resolve de la NUI (XdFrontOnInsertCallback).
+      const uint32_t tex = function == k_ResolveInner ? before.r8.u32 : before.r6.u32;
+      g_cur->recording.calls.back().lr = uint32_t(before.lr);
+      if (tex > 0x10000 && tex < 0xF0000000u && (REX_LOAD_U32(tex + 28) & 3) == 2)
+        g_cur->recording.calls.back().resolve_endian = (REX_LOAD_U32(tex + 32) >> 6) & 3;
       if (!(call.flags & 4)) {
         g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
       }
@@ -781,6 +867,49 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     g_queued = std::move(frame);
   }
   g_queue_cv.notify_all();
+}
+
+// InsertCallback(device, type, fonction, contexte) : sur la console le rappel est execute quand le GPU atteint ce point du flux de
+// commandes, donc apres tout le travail soumis avant lui (un seul GPU pour tous les peripheriques) et l'ecriture de ses Resolve en
+// memoire. Ce travail (celui du peripherique appelant et celui des peripheriques sans Swap, NUI) est donc rendu ici, ses Resolve relus
+// en memoire invitee, avant que le rappel soit mis en file (null_gpu.cpp) ; le fil appelant attend la fin. Si le peripherique
+// appelant est celui de l'affichage, l'image en cours est rendue en deux parties (le reste au Swap), les cibles de rendu persistant
+// d'une partie a l'autre. Kinect Adventures! insere ses rappels NUI (sub_82D24290) sur le peripherique d'affichage juste apres le
+// Swap : rien a rendre, aucune attente, tant que sa NUI n'emet pas de travail GPU.
+void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
+  if (!g_renderer) return;
+  NuiJob job;
+  {
+    std::lock_guard<std::mutex> lock(g_rec_mutex);
+    auto it = g_recs.find(device);
+    if (it == g_recs.end()) return;
+    g_cur = it->second.get();
+    FlushPendingConstants(base);
+    CloseInlineDraw(base);
+    for (auto& [other_device, other] : g_recs) {
+      if (other_device == device || other->swaps || other->recording.calls.empty() || other->inl.open) continue;
+      job.frame.before.push_back(std::move(other->recording));
+      other->recording = Frame{};
+    }
+    if (!g_cur->recording.calls.empty()) {
+      const uint32_t front = g_cur->recording.front_buffer;
+      job.frame.calls = std::move(g_cur->recording.calls);
+      job.frame.arena = std::move(g_cur->recording.arena);
+      g_cur->recording = Frame{};
+      g_cur->recording.front_buffer = front;  // la suite de l'image garde son tampon avant (son Resolve a pu preceder le rappel)
+    }
+    if (job.frame.calls.empty() && job.frame.before.empty()) return;
+  }
+  {
+    std::unique_lock<std::mutex> lock(g_queue_mutex);
+    g_nui_jobs.push_back(&job);
+  }
+  g_queue_cv.notify_all();
+  std::unique_lock<std::mutex> lock(g_queue_mutex);
+  g_queue_cv.wait(lock, [&] { return job.done; });
+  static std::atomic<uint64_t> jobs{0};
+  if (++jobs == 1)
+    REXLOG_INFO("native_gpu: InsertCallback on device {:08X} : work submitted before it rendered, resolves read back", device);
 }
 
 void XdFrontStart(rex::Runtime* runtime) {
