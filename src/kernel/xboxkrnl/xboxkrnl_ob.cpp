@@ -179,8 +179,10 @@ void ObReferenceObject_entry(u32 native_ptr) {
 
 u32 ObDereferenceObject_entry(u32 native_ptr) {
   REXKRNL_IMPORT_TRACE("ObDereferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
-  // Check if a dummy value from ObReferenceObjectByHandle.
-  if (native_ptr == 0xDEADF00D) {
+  // Null pointer (titles release objects they never obtained, e.g. an absent device) or a dummy value from
+  // ObReferenceObjectByHandle: nothing to release. Translating 0 used to create a fake object whose handle was stored at
+  // guest address 0 and later closed an unrelated file handle.
+  if (!native_ptr || native_ptr == 0xDEADF00D) {
     return 0;
   }
 
