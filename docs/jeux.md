@@ -150,6 +150,7 @@ XDK testées :
 |---|---|---|---|---|
 | Skate | 2.0.5632 | 16/16 | 12688 / 12428 / 10896 | supporté |
 | Dashboard 6770 | 2.0.6132.4 | 15/16 (BeginTiling 0,77) | 12688 / 12428 / 10896 | refusé (a sa façade) |
+| Kinect Adventures! (4D5308ED) | 2.0.11775.3 | 16/16 (familles `kinect-4802`, `kinect-11775`) | 12872 / 12612 / 10896 | supporté |
 | Dashboard 13604 | 2.0.20158 | 6/16 | 12872 / 12612 / 10896 | refusé |
 | Dashboard 17559 | 2.0.17559 | 5/16 | 13072 / 12812 / 11024 | refusé |
 | Trials Fusion | 2.0.21256 | 3/16 | 13072 / 12812 / 11024 | refusé |
@@ -175,6 +176,14 @@ compilation OK, `D3DDevice captured at 40852680`, première image 1024x608 mais 
   `E2E_CACHE_FROM` (cache copié, sans recompilation), `E2E_CORES`. Le HOME doit être sur un disque (une tmpfs de 16 Go est refusée par le contrôle des 40 Go ; `XD_MIN_DISK_GB` l'abaisse).
 - `python3 -m unittest discover -s tools/tests -p 'test_library_*.py'` (`XD_TEST_TMP` : dossier temporaire ; ISO, GOD, STFS synthétiques dans `test_library_formats.py`).
 - Référence (Skate en lien) : scan en 2 s, A -> recompilation à froid 25 min sous charge, « LANCEMENT de 45410813 », Skate natif à l'écran, retour au Dashboard, 0 FATAL.
+
+**Kinect Adventures! (4D5308ED, XDK 2.0.11775.3), état au 30/11** : génération sans recette jusqu'à un jeu natif qui démarre (`ngpu_core on`, `D3DDevice captured`, ≈ 80 vues/s du fil de rendu, 4 026 shaders servis). Étapes ajoutées pour y arriver :
+références D3D `kinect-4802` / `kinect-11775` (`tools/d3d_signatures/references.toml`) ; `Default.xex` trouvé sans tenir compte de la casse (`find_xex`, lien `default.xex` dans les caches extraits) ; boucle de réparation de la compilation
+(`recipe_build.py`, identifiants `sub_XXXXXXXX` non déclarés : ajout aux fonctions utilisateur et aux en-têtes `xdgame_funcs.N.h`, 4 passes au plus) ; crochets sur les constructeurs de shader « en place » (`CreateVertexShaderInPlace` /
+`CreatePixelShaderInPlace`, le jeu construit l'objet dans sa propre mémoire) ; patch XenosRecomp 0012 (shader invalide ou refusé par DXC écarté sans faire tomber le cache, `kill` de vertex shader omis, interpolants Normal/Tangent/Binormal/Color2+
+aliasés, booléens sans nom lus dans `g_Booleans`, compteur d'entrées exact). Les shaders manquants sont consignés dans `missing_shaders/` puis servis à la construction suivante (3 245 collectés ; 31 restent refusés dont 6 par DXC).
+**Bloqué : aucune image présentée.** Le jeu n'enregistre qu'un `Clear` par `Swap` (aucun `Resolve`, aucun dessin) après 6 dessins sans shader. Le fil principal (`xstart` → `sub_82B05620`) boucle en `Sleep(9)` sur une méthode virtuelle qui
+attend un état (profil, Kinect, contenu ou message XAM `app 0xFE msg 0x2B001`, non implémenté) ; la cause n'est pas établie. Piste : tracer les `Xam*`/`NtCreateFile` du fil principal et les 6 shaders en échec DXC (`partial explicit stage input location`).
 
 ## 7. Reste à faire
 
