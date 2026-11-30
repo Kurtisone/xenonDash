@@ -56,7 +56,16 @@ u32 ObOpenObjectByName_entry(mapped_void obj_attributes_ptr, mapped_void object_
   return result;
 }
 
+// Kernel object creation is not emulated: report a clean failure (the generic stub left r3 = first argument, which titles read
+// as success and then used a non-existent object, e.g. the Kinect camera driver objects).
+u32 ObCreateObject_entry(u32 object_type, u32 attributes, u32 mode, u32 body_size, u32 out_object) {
+  return 0xC000009A;  // STATUS_INSUFFICIENT_RESOURCES
+}
+
 u32 ObOpenObjectByPointer_entry(mapped_void object_ptr, mapped_u32 out_handle_ptr) {
+  if (!object_ptr || !out_handle_ptr) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
   auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
   if (!object) {
     return X_STATUS_UNSUCCESSFUL;
@@ -276,7 +285,7 @@ REX_EXPORT(__imp__NtDuplicateObject, rex::kernel::xboxkrnl::NtDuplicateObject_en
 REX_EXPORT(__imp__NtClose, rex::kernel::xboxkrnl::NtClose_entry)
 REX_EXPORT(__imp__NtQueryEvent, rex::kernel::xboxkrnl::NtQueryEvent_entry)
 
-REX_EXPORT_STUB(__imp__ObCreateObject);
+REX_EXPORT(__imp__ObCreateObject, rex::kernel::xboxkrnl::ObCreateObject_entry)
 REX_EXPORT_STUB(__imp__ObGetWaitableObject);
 REX_EXPORT_STUB(__imp__ObInsertObject);
 REX_EXPORT_STUB(__imp__ObIsTitleObject);

@@ -99,6 +99,15 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                     (uint32_t)data->unk_04);
       return X_E_SUCCESS;
     }
+    // NUI services (Kinect library of the title, XMsgInProcessCall to app 0xFE). Without a sensor nothing ever happens, so
+    // registrations succeed and are never called back; 0x2C00C / 0x2A005 / 0x2A006 (setting reads) keep failing on purpose:
+    // the title then falls back on its built-in defaults.
+    case 0x0002C009:  // register / unregister the identity callback (buffer: callback pointer)
+    case 0x0002B004:  // NUI shutdown notification
+    case 0x0002B001: {  // inactivity timer (0, 30000, 60000, 120000 ms)
+      REXKRNL_DEBUG("XamApp(0x{:08X}) accepted", message);
+      return X_E_SUCCESS;
+    }
   }
   REXKRNL_ERROR(
       "Unimplemented XAM message app={:08X}, msg={:08X}, arg1={:08X}, "
