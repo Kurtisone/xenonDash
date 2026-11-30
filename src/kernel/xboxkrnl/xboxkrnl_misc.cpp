@@ -22,6 +22,11 @@
 
 namespace rex::kernel::xboxkrnl {
 
+// Camera (Kinect) device request: no sensor is attached, report "device not connected".
+u32 PsCamDeviceRequest_entry(u32 a, u32 b, u32 c, u32 d) {
+  return 0xC000009D;  // STATUS_DEVICE_NOT_CONNECTED
+}
+
 void KeEnableFpuExceptions_entry(u32 enabled) {
   // TODO(benvanik): can we do anything about exceptions?
 }
@@ -118,7 +123,7 @@ REX_EXPORT_STUB(__imp__NomnilGetExtension);
 REX_EXPORT_STUB(__imp__NomnilSetLed);
 REX_EXPORT_STUB(__imp__NomnilStartCloseDevice);
 REX_EXPORT_STUB(__imp__NullCableRequest);
-REX_EXPORT_STUB(__imp__PsCamDeviceRequest);
+REX_EXPORT(__imp__PsCamDeviceRequest, rex::kernel::xboxkrnl::PsCamDeviceRequest_entry)
 REX_EXPORT_STUB(__imp__RmcDeviceRequest);
 REX_EXPORT_STUB(__imp__TidDeviceRequest);
 REX_EXPORT_STUB(__imp__TitleDeviceAuthRequest);

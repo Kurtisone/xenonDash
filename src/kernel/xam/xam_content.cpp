@@ -10,6 +10,7 @@
  */
 
 #include <rex/cvar.h>
+#include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -259,8 +260,33 @@ u32 XamContentCreateInternal_entry(mapped_string root_name, mapped_void content_
 u32 XamContentOpenFile_entry(u32 user_index, mapped_string root_name, mapped_string path, u32 flags,
                              mapped_u32 disposition_ptr, mapped_u32 license_mask_ptr,
                              mapped_void overlapped_ptr) {
-  // TODO(gibbed): arguments assumed based on XamContentCreate.
-  return X_ERROR_FILE_NOT_FOUND;
+  // Arguments assumed based on XamContentCreate: mounts the STFS package at `path` (e.g. "game:\\Database.xmplr")
+  // under `root_name:`.
+  const std::string root(root_name.value());
+  const std::string guest_path(path.value());
+  auto run = [root, guest_path](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
+    X_RESULT result = X_ERROR_FILE_NOT_FOUND;
+    auto* entry = REX_KERNEL_STATE()->file_system()->ResolvePath(guest_path);
+    if (auto* host_entry = dynamic_cast<rex::filesystem::HostPathEntry*>(entry)) {
+      result = REX_KERNEL_STATE()->content_manager()->OpenContentFile(root, host_entry->host_path());
+    }
+    REXKRNL_DEBUG("XamContentOpenFile({}, {}) -> {:08X}", root, guest_path, static_cast<uint32_t>(result));
+    extended_error = X_HRESULT_FROM_WIN32(result);
+    length = 0;
+    return result;
+  };
+  if (disposition_ptr) {
+    *disposition_ptr = 0;
+  }
+  if (license_mask_ptr) {
+    *license_mask_ptr = 0;
+  }
+  if (!overlapped_ptr) {
+    uint32_t extended_error, length;
+    return run(extended_error, length);
+  }
+  REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
+  return X_ERROR_IO_PENDING;
 }
 
 u32 XamContentFlush_entry(mapped_string root_name, mapped_void overlapped_ptr) {

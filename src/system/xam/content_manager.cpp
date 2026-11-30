@@ -46,8 +46,15 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
   content_data_ = data;
 
   auto fs = kernel_state_->file_system();
-  auto device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
-                                                                  /*allow_share_delete=*/true);
+  std::unique_ptr<rex::filesystem::Device> device;
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(package_path, ec)) {
+    // Package file (XamContentOpenFile): its files are served by the STFS container.
+    device = std::make_unique<rex::filesystem::StfsContainerDevice>(device_path_, package_path);
+  } else {
+    device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
+                                                               /*allow_share_delete=*/true);
+  }
   device->Initialize();
   fs->RegisterDevice(std::move(device));
   fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
@@ -344,6 +351,23 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
     package = DetachPackage(it);
   }
   delete package;
+  return X_ERROR_SUCCESS;
+}
+
+X_RESULT ContentManager::OpenContentFile(const std::string_view root_name,
+                                         const std::filesystem::path& host_path) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(host_path, ec) ||
+      !rex::filesystem::StfsContainerDevice::ReadPackageHeader(host_path)) {
+    return X_ERROR_FILE_NOT_FOUND;
+  }
+  auto package = std::make_unique<ContentPackage>(kernel_state_, root_name,
+                                                  XCONTENT_AGGREGATE_DATA{}, host_path);
+  auto global_lock = global_critical_region_.Acquire();
+  if (open_packages_.count(string::string_key_case(root_name))) {
+    return X_ERROR_ALREADY_EXISTS;
+  }
+  open_packages_.insert({string::string_key_case::create(root_name), package.release()});
   return X_ERROR_SUCCESS;
 }
 

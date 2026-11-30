@@ -19,6 +19,11 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
 }  // namespace rex::kernel::xboxkrnl
 
 namespace rex::kernel::xam {
+
+// Xbox Studio request (developer kit service): unavailable on a retail-like machine.
+u32 XamXStudioRequest_entry(u32 request, u32 data) {
+  return 0x80004005;  // E_FAIL
+}
 // XamIsIptvEnabled() : 0 si le client IPTV (Microsoft Mediaroom) est activé, E_FAIL sinon. Même règle que XAM 13604
 // (export 1301, 0x818B86E0) : bit 0x1000 de XCONFIG_USER_RETAIL_FLAGS (3/0x000C). Le stub générique n'écrivait pas r3 : le
 // Dashboard relisait son propre r3 (adresse de l'objet condition, < 0x80000000), soit un succès, et affichait un emplacement
@@ -790,7 +795,7 @@ REX_EXPORT_STUB(__imp__XamWebInstrumentationSetUserVarNoEscape);
 REX_EXPORT_STUB(__imp__XamWriteBiometricData);
 REX_EXPORT_STUB(__imp__XamWriteGamerTileEx);
 REX_EXPORT_STUB(__imp__XamWriteTile);
-REX_EXPORT_STUB(__imp__XamXStudioRequest);
+REX_EXPORT(__imp__XamXStudioRequest, rex::kernel::xam::XamXStudioRequest_entry)
 REX_EXPORT_STUB(__imp__XamXgiBlobTrackerSetMockInfo);
 REX_EXPORT_STUB(__imp__XamXlfsInitializeUploadQueue);
 REX_EXPORT_STUB(__imp__XamXlfsInitializeUploadQueueWithTestHooks);
