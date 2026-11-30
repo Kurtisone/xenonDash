@@ -197,9 +197,8 @@ DrawVertices = 0x82C36E68
 DrawIndexedVertices = 0x82C37280
 Clear = 0x82C3B2C8
 BeginTiling = 0x82C3D1B8
-# Resolve : la fonction interne (0x82C3BD90, texture dans r8, point de destination dans r9) : le jeu l appelle directement depuis huit
-# fonctions, l enveloppe publique 0x82C3CED8 (texture dans r6, point dans r7) seulement depuis trois ; l interne couvre les deux.
-Resolve = 0x82C3BD90
+Resolve = 0x82C3CED8
+# ResolveInner = 0x82C3BD90 (retrouvee par la famille dash-13604) : le jeu l appelle directement depuis huit fonctions, l enveloppe depuis trois.
 Swap = 0x82C22638
 CreateVertexShader = 0x82C28618
 CreatePixelShader = 0x82C28270

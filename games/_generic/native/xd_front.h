@@ -16,6 +16,8 @@ void XdFrontStart(rex::Runtime* runtime);
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base);
 // Appele depuis le crochet de Swap, avant le Swap d'origine.
 void XdFrontOnSwap(uint8_t* base);
+void XdFrontResolveNest(int delta);   // appel de la fonction Resolve publique en cours (l'appel interne imbrique n'est pas compte)
+bool XdFrontResolveNested();
 // Un shader vient d'etre construit par la XDK : `object` (resultat) et `container` (conteneur 0x102A11xx) pour le registre de shaders.
 void XdFrontOnShaderCreate(uint8_t* base, uint32_t object, uint32_t container);
 void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical);
