@@ -91,8 +91,10 @@ void NullGpuAttach(uint32_t dev, uint8_t* base);
 
 namespace {
 
-uint32_t g_device = 0;   // D3DDevice invite : capture a l'execution (aucune adresse generique)
-uint32_t g_device_candidate = 0;
+// Peripheriques D3D invites : captures a l'execution (aucune adresse generique). Un jeu peut en piloter plusieurs a la fois depuis
+// plusieurs fils (Kinect Adventures! : le peripherique d'affichage sur son fil de rendu, un second sur le fil principal des que la
+// bibliotheque NUI tourne) : chacun a son propre enregistrement (DeviceRec, plus bas), tous sous g_rec_mutex.
+thread_local uint32_t t_device_candidate = 0;
 
 // Disposition de l'ombre du peripherique du jeu (profil genere).
 const xenos::DeviceLayout& Layout() {
@@ -132,20 +134,65 @@ struct PendingConstants {
   uint32_t address, start, count;
   bool pixel;
 };
-std::vector<PendingConstants> g_pending_constants;
-uint8_t g_gpu_constants[2][256 * 16];   // [0] sommets, [1] pixels : octets invites
-uint32_t g_gpu_first[2] = {256, 256}, g_gpu_last[2] = {0, 0};   // plage de registres deja ecrits par cette voie
-uint64_t g_gpu_constant_sets = 0;
+
+// ---- enregistrement de l'image, par peripherique ----
+struct DeferredCall {
+  enum class Kind { kDraw, kClear, kResolve } kind;
+  size_t state;  // decalage de l'ombre dans l'arene de l'image
+  ng::DrawCall draw;
+  ng::ClearCall clear;
+  ng::ResolveCall resolve;
+  size_t inline_vertices = SIZE_MAX;
+  size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
+};
+struct Frame {
+  std::vector<DeferredCall> calls;
+  std::vector<uint8_t> arena;
+  uint32_t front_buffer = 0;
+  bool dump = false;
+  // Travail des peripheriques qui ne presentent pas (NUI) enregistre depuis le Swap precedent : rendu avant l'image, dans l'ordre.
+  std::vector<Frame> before;
+};
+// Dessin a sommets en ligne ouvert par BeginVertices (voir CloseInlineDraw).
+struct InlineDraw {
+  bool open = false;
+  size_t state = 0;
+  uint32_t vertices = 0, primitive = 0, count = 0, stride = 0, vs = 0, ps = 0;
+};
+struct DeviceRec {
+  uint32_t device = 0;
+  bool swaps = false;  // a deja appele Swap : peripherique d'affichage
+  Frame recording;
+  InlineDraw inl;
+  std::vector<PendingConstants> pending;
+  uint8_t gpu_constants[2][256 * 16] = {};   // [0] sommets, [1] pixels : octets invites
+  uint32_t gpu_first[2] = {256, 256}, gpu_last[2] = {0, 0};   // plage de registres deja ecrits par cette voie
+  uint64_t constant_sets = 0;
+  uint64_t dropped = 0;  // enregistrements abandonnes faute de Swap pour les emporter (borne memoire)
+};
+std::mutex g_rec_mutex;
+std::map<uint32_t, std::unique_ptr<DeviceRec>> g_recs;
+DeviceRec* g_cur = nullptr;   // peripherique de l'appel en cours : valable seulement sous g_rec_mutex
+
+// Enregistrement du peripherique (cree au premier appel), sous g_rec_mutex.
+DeviceRec& Rec(uint32_t device) {
+  std::unique_ptr<DeviceRec>& rec = g_recs[device];
+  if (!rec) {
+    rec = std::make_unique<DeviceRec>();
+    rec->device = device;
+  }
+  return *rec;
+}
 
 void FlushPendingConstants(uint8_t* base) {
-  for (const PendingConstants& p : g_pending_constants) {
+  for (const PendingConstants& p : g_cur->pending) {
     if (p.start >= 256 || !p.address) continue;
     const uint32_t count = std::min(p.count, 256 - p.start);
-    std::memcpy(g_gpu_constants[p.pixel] + 16 * p.start, base + p.address, 16 * count);
-    g_gpu_first[p.pixel] = std::min(g_gpu_first[p.pixel], p.start);
-    g_gpu_last[p.pixel] = std::max(g_gpu_last[p.pixel], p.start + count);
+    std::memcpy(g_cur->gpu_constants[p.pixel] + 16 * p.start, base + p.address, 16 * count);
+    g_cur->gpu_first[p.pixel] = std::min(g_cur->gpu_first[p.pixel], p.start);
+    g_cur->gpu_last[p.pixel] = std::max(g_cur->gpu_last[p.pixel], p.start + count);
   }
-  g_pending_constants.clear();
+  g_cur->pending.clear();
 }
 
 rex::memory::Memory* g_memory = nullptr;
@@ -299,35 +346,17 @@ ShaderObject FindShaderObject(uint32_t object) {
   return it == g_objects.end() ? ShaderObject{} : it->second;
 }
 
-// ---- enregistrement de l'image ----
-struct DeferredCall {
-  enum class Kind { kDraw, kClear, kResolve } kind;
-  size_t state;  // decalage de l'ombre dans l'arene de l'image
-  ng::DrawCall draw;
-  ng::ClearCall clear;
-  ng::ResolveCall resolve;
-  size_t inline_vertices = SIZE_MAX;
-  size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
-};
-struct Frame {
-  std::vector<DeferredCall> calls;
-  std::vector<uint8_t> arena;
-  uint32_t front_buffer = 0;
-  bool dump = false;
-};
-Frame g_recording;
-
 size_t SnapshotState(uint8_t* base) {
-  std::vector<uint8_t>& arena = g_recording.arena;
+  std::vector<uint8_t>& arena = g_cur->recording.arena;
   const size_t offset = arena.size();
   arena.resize(offset + xenos::kCanonicalStateSize);
   uint8_t* state = arena.data() + offset;
-  xenos::Canonicalize(Layout(), base + g_device, state);
+  xenos::Canonicalize(Layout(), base + g_cur->device, state);
   for (int pixel = 0; pixel < 2; ++pixel) {
-    if (g_gpu_first[pixel] >= g_gpu_last[pixel]) continue;
+    if (g_cur->gpu_first[pixel] >= g_cur->gpu_last[pixel]) continue;
     const uint32_t block = pixel ? xenos::device::kPixelConstants : xenos::device::kVertexConstants;
-    std::memcpy(state + block + 16 * g_gpu_first[pixel], g_gpu_constants[pixel] + 16 * g_gpu_first[pixel],
-                16 * (g_gpu_last[pixel] - g_gpu_first[pixel]));
+    std::memcpy(state + block + 16 * g_cur->gpu_first[pixel], g_cur->gpu_constants[pixel] + 16 * g_cur->gpu_first[pixel],
+                16 * (g_cur->gpu_last[pixel] - g_cur->gpu_first[pixel]));
   }
   return offset;
 }
@@ -391,6 +420,7 @@ void RenderFrame(Frame& frame) {
   g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
   g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
+  for (Frame& other : frame.before) RenderDeferredCalls(other);
   RenderDeferredCalls(frame);
   g_renderer->EndFrame(frame.front_buffer);
   // Le moteur a une image de retard : presented() est l'image precedente, deja terminee.
@@ -457,22 +487,20 @@ void RendererThread() {
 void XdFrontOnShaderCreate(uint8_t* base, uint32_t object, uint32_t container) { OnShaderCreate(base, object, container); }
 void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) { OnShaderCreateInPlace(base, object, physical); }
 
-void XdFrontOnGpuConstants(uint8_t* base, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address) {
+void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address) {
+  std::lock_guard<std::mutex> lock(g_rec_mutex);
+  if (!g_recs.count(device)) return;   // peripherique pas encore capture
+  g_cur = &Rec(device);
   FlushPendingConstants(base);   // le bloc precedent est ecrit : le jeu ne reserve le suivant qu'apres
   if (!address || !count) return;
-  g_pending_constants.push_back({address, start, count, pixel != 0});
-  ++g_gpu_constant_sets;
+  g_cur->pending.push_back({address, start, count, pixel != 0});
+  ++g_cur->constant_sets;
 }
 
 namespace {
 // Dessin a sommets en ligne ouvert par BeginVertices : D3D emet le paquet et l'etat des BeginVertices, le jeu ecrit les sommets
 // ensuite. Sans crochet EndVertices (fonction de trois instructions, fondue dans le code des XDK tardives), le dessin est clos au
-// prochain appel D3D suivi.
-struct InlineDraw {
-  bool open = false;
-  size_t state = 0;
-  uint32_t vertices = 0, primitive = 0, count = 0, stride = 0, vs = 0, ps = 0;
-} g_inline;
+// prochain appel D3D suivi du meme peripherique.
 
 void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t vs, uint32_t ps) {
   static uint64_t unbound = 0;
@@ -540,7 +568,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   call.vs_physical = base + REX_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
   call.vs_physical_size = vertex.physical_size;
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
-  std::vector<uint8_t>& arena = g_recording.arena;
+  std::vector<uint8_t>& arena = g_cur->recording.arena;
   if (call.inline_vertices) {
     deferred.inline_vertices = arena.size();
     arena.insert(arena.end(), call.inline_vertices, call.inline_vertices + call.inline_size);
@@ -549,48 +577,57 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
     deferred.vs_physical = arena.size();
     arena.insert(arena.end(), call.vs_physical, call.vs_physical + call.vs_physical_size);
   }
-  g_recording.calls.push_back(deferred);
+  g_cur->recording.calls.push_back(deferred);
 }
 
 void CloseInlineDraw(uint8_t* base) {
-  if (!g_inline.open) return;
-  g_inline.open = false;
-  if (!g_inline.vertices) return;
+  InlineDraw& inl = g_cur->inl;
+  if (!inl.open) return;
+  inl.open = false;
+  if (!inl.vertices) return;
   ng::DrawCall call;
-  call.primitive = g_inline.primitive;
-  call.count = g_inline.count;
-  call.inline_vertices = base + g_inline.vertices;
-  call.inline_size = g_inline.count * g_inline.stride;
-  RecordDraw(base, call, g_inline.state, g_inline.vs, g_inline.ps);
+  call.primitive = inl.primitive;
+  call.count = inl.count;
+  call.inline_vertices = base + inl.vertices;
+  call.inline_size = inl.count * inl.stride;
+  RecordDraw(base, call, inl.state, inl.vs, inl.ps);
 }
 }  // namespace
 
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base) {
   using namespace xd_profile;
   const uint32_t device = before.r3.u32;   // seules des methodes du peripherique retrouvees a haute confiance sont crochetees
-  if (device != g_device) {
-    if (PlausibleDevice(base, device) && device == g_device_candidate) {
-      REXLOG_INFO("native_gpu: D3DDevice captured at {:08X}{}", device, g_device ? " (replaces the previous one)" : "");
-      g_device = device;
-    } else {
-      g_device_candidate = device;
+  if (!g_renderer) return;
+  std::lock_guard<std::mutex> lock(g_rec_mutex);
+  if (!g_recs.count(device)) {
+    // Capture : deux appels de suite du meme fil avec le meme pointeur plausible.
+    if (!PlausibleDevice(base, device) || device != t_device_candidate) {
+      t_device_candidate = device;
+      return;
     }
+    REXLOG_INFO("native_gpu: D3DDevice captured at {:08X}{}, lr {:08X}", device,
+                g_recs.empty() ? "" : " (another device, recorded on its own)", uint32_t(before.lr));
   }
-  if (!g_renderer || !g_device || device != g_device) return;
+  g_cur = &Rec(device);
+  // Borne memoire : un peripherique dont personne n'emporte l'enregistrement (aucun Swap de longtemps) perd le plus ancien.
+  if (g_cur->recording.arena.size() > (size_t(256) << 20) && !g_cur->inl.open) {
+    if (++g_cur->dropped <= 3) REXLOG_WARN("native_gpu: device {:08X} : 256 MB recorded without a Swap, dropped", device);
+    g_cur->recording = Frame{};
+  }
   FlushPendingConstants(base);
   if (function != k_EndVertices) CloseInlineDraw(base);
-  const uint32_t vs = REX_LOAD_U32(g_device + Layout().vertex_shader);
-  const uint32_t ps = REX_LOAD_U32(g_device + Layout().pixel_shader);
+  const uint32_t vs = REX_LOAD_U32(device + Layout().vertex_shader);
+  const uint32_t ps = REX_LOAD_U32(device + Layout().pixel_shader);
   if (Trace()) {
     static uint32_t traced = 0;
     if (traced++ < 400) {
-      REXLOG_INFO("native_gpu trace: call {} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X} result {:08X} vs {:08X} ps {:08X} constant sets {}",
-                  function, before.r4.u32, before.r5.u32, before.r6.u32, before.r7.u32, result, vs, ps, g_gpu_constant_sets);
+      REXLOG_INFO("native_gpu trace: call {} device {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X} result {:08X} vs {:08X} ps {:08X} constant sets {}",
+                  function, device, before.r4.u32, before.r5.u32, before.r6.u32, before.r7.u32, result, vs, ps, g_cur->constant_sets);
     }
   }
   switch (function) {
     case k_BeginVertices:  // (device, prim, count, stride) -> pointeur de sommets
-      g_inline = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};
+      g_cur->inl = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};
       break;
     case k_EndVertices:  // (device)
       CloseInlineDraw(base);
@@ -604,7 +641,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r6.u32;
         call.count = before.r7.u32;
         // Objet tampon d'indices : +0 bit 31 = indices 32 bits, +24 donnees, +28 taille.
-        const uint32_t indices = REX_LOAD_U32(g_device + Layout().index_buffer);
+        const uint32_t indices = REX_LOAD_U32(device + Layout().index_buffer);
         if (!indices) break;
         call.indices_32bit = REX_LOAD_U32(indices) >> 31;
         call.indices_address = g_memory->GetPhysicalAddress(REX_LOAD_U32(indices + 24));
@@ -624,7 +661,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       ReadColor(base, before.r6.u32, call.color);
       call.depth = float(before.f1.f64);
       call.stencil = before.r7.u32;
-      g_recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
+      g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
       break;
     }
     case k_BeginTiling: {  // (device, flags, count, tile rects, clear color, ...) : rendu sans tuiles, un effacement de toutes
@@ -645,7 +682,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         ReadColor(base, before.r7.u32, call.color);
       }
       call.depth = float(before.f1.f64);
-      g_recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
+      g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
       break;
     }
     case k_ResolveInner:  // meme appel, disposition interne : r6 = r7 = 0, texture r8, point de destination r9
@@ -663,9 +700,9 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       }
       call.clear_depth = float(before.f1.f64);
       const size_t snapshot = SnapshotState(base);
-      g_recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
+      g_cur->recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
       if (!(call.flags & 4)) {
-        g_recording.front_buffer = xenos::DeviceState{g_recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
+        g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
       }
       break;
     }
@@ -680,22 +717,48 @@ thread_local int t_resolve_nest = 0;
 void XdFrontResolveNest(int delta) { t_resolve_nest += delta; }
 bool XdFrontResolveNested() { return t_resolve_nest > 0; }
 
-void XdFrontOnSwap(uint8_t* base) {
+void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   if (!g_renderer) return;
-  FlushPendingConstants(base);
-  CloseInlineDraw(base);
-  if (Trace()) {
-    static uint32_t swaps = 0;
-    static size_t last_calls = size_t(-1);
-    if (g_recording.calls.size() != last_calls && swaps++ < 3000) {
-      last_calls = g_recording.calls.size();
-      size_t kinds[3] = {};
-      for (const DeferredCall& recorded : g_recording.calls) ++kinds[size_t(recorded.kind)];
-      REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}", swaps,
-                  g_recording.calls.size(), kinds[0], kinds[1], kinds[2], g_device, g_recording.front_buffer);
+  Frame frame;
+  size_t recorded_calls = 0, recorded_bytes = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_rec_mutex);
+    auto it = g_recs.find(device);
+    if (it == g_recs.end()) return;   // peripherique jamais capture : rien d'enregistre
+    DeviceRec& rec = *it->second;
+    g_cur = &rec;
+    FlushPendingConstants(base);
+    CloseInlineDraw(base);
+    if (!rec.swaps) {
+      rec.swaps = true;
+      REXLOG_INFO("native_gpu: device {:08X} presents (Swap)", device);
+    }
+    if (Trace()) {
+      static uint32_t swaps = 0;
+      static size_t last_calls = size_t(-1);
+      if (rec.recording.calls.size() != last_calls && swaps++ < 3000) {
+        last_calls = rec.recording.calls.size();
+        size_t kinds[3] = {};
+        for (const DeferredCall& recorded : rec.recording.calls) ++kinds[size_t(recorded.kind)];
+        REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}",
+                    swaps, rec.recording.calls.size(), kinds[0], kinds[1], kinds[2], device, rec.recording.front_buffer);
+      }
+    }
+    recorded_calls = rec.recording.calls.size();
+    recorded_bytes = rec.recording.arena.size();
+    frame = std::move(rec.recording);
+    rec.recording = Frame{};
+    rec.recording.calls.reserve(recorded_calls + recorded_calls / 4);
+    rec.recording.arena.reserve(recorded_bytes + recorded_bytes / 4);
+    // Ce que les peripheriques sans Swap (NUI) ont enregistre depuis : rendu avant l'image, comme le GPU l'aurait execute entre-temps.
+    // Un dessin en ligne encore ouvert (sommets en cours d'ecriture par l'autre fil) garde son enregistrement jusqu'au Swap suivant.
+    for (auto& [other_device, other] : g_recs) {
+      if (other->swaps || other->recording.calls.empty() || other->inl.open) continue;
+      frame.before.push_back(std::move(other->recording));
+      other->recording = Frame{};
     }
   }
-  if (g_device) ngpu::NullGpuAttach(g_device, base);
+  ngpu::NullGpuAttach(device, base);
   const auto swap_start = std::chrono::steady_clock::now();
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;
@@ -711,18 +774,13 @@ void XdFrontOnSwap(uint8_t* base) {
     stats_start = swap_start;
     stats_frames = 0;
   }
-  const size_t recorded_calls = g_recording.calls.size();
-  const size_t recorded_bytes = g_recording.arena.size();
   // Confie l'image des que le fil de rendu a pris la precedente (au plus une image en attente derriere celle en cours).
   {
     std::unique_lock<std::mutex> lock(g_queue_mutex);
     g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
-    g_queued = std::move(g_recording);
+    g_queued = std::move(frame);
   }
   g_queue_cv.notify_all();
-  g_recording = Frame{};
-  g_recording.calls.reserve(recorded_calls + recorded_calls / 4);
-  g_recording.arena.reserve(recorded_bytes + recorded_bytes / 4);
 }
 
 void XdFrontStart(rex::Runtime* runtime) {
