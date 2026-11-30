@@ -1285,12 +1285,17 @@ void Renderer::Draw(const DrawCall& call) {
   const xenos::DeviceState& state = call.state;
   RenderPrimitiveTopology topology;
   bool quads = false;
+  bool rects = false;
   switch (call.primitive) {
     case 1: topology = RenderPrimitiveTopology::POINT_LIST; break;
     case 2: topology = RenderPrimitiveTopology::LINE_LIST; break;
     case 3: topology = RenderPrimitiveTopology::LINE_STRIP; break;
     case 4: topology = RenderPrimitiveTopology::TRIANGLE_LIST; break;
     case 6: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;
+    case 8:  // rectangle list: 3 vertices per rectangle, the 4th (v1 + v2 - v0) is built below
+      topology = RenderPrimitiveTopology::TRIANGLE_LIST;
+      rects = true;
+      break;
     case 13:  // quad list: expanded to triangles below
       topology = RenderPrimitiveTopology::TRIANGLE_LIST;
       quads = true;
@@ -1299,8 +1304,8 @@ void Renderer::Draw(const DrawCall& call) {
       ++stats_["draw skipped: primitive " + std::to_string(call.primitive)];
       return;
   }
-  if (quads && call.indices_size) {
-    ++stats_["draw skipped: indexed quad list"];
+  if ((quads || rects) && call.indices_size) {
+    ++stats_["draw skipped: indexed quad or rectangle list"];
     return;
   }
   Shader* vs = GetShader(call.vs_key);
@@ -1314,6 +1319,9 @@ void Renderer::Draw(const DrawCall& call) {
                                               {call.ps_key && !ps, call.ps_key, "pixel"}}) {
       if (missing && reported.insert(key).second) {
         fprintf(stderr, "[ngpu] draw skipped: %s shader %016llX not available to the renderer\n", kind, (unsigned long long)key);
+        char text[96];
+        snprintf(text, sizeof(text), "draw skipped: %s shader %016llX not available to the renderer", kind, (unsigned long long)key);
+        ++stats_[text];
       }
     }
     return;
@@ -1351,6 +1359,8 @@ void Renderer::Draw(const DrawCall& call) {
   std::vector<RenderInputSlot>& inputSlots = vertexLayout.slots;
   std::vector<uint32_t>& slotFetch = vertexLayout.slot_fetch;
   auto& halfSwaps = vertexLayout.half_swaps;
+  // Rectangle lists: float elements per slot (byte offset, components), to extrapolate the 4th vertex.
+  std::vector<std::vector<std::pair<uint32_t, uint32_t>>> rectFloats;
   auto& narrowed = vertexLayout.narrowed;
   auto& packed = vertexLayout.packed;
   bool& packedNormals = vertexLayout.packed_normals;
@@ -1448,6 +1458,7 @@ void Renderer::Draw(const DrawCall& call) {
       slotFetch.push_back(fetch.fetch_slot);
       inputSlots.emplace_back(slot, fetch.stride * 4);
       halfSwaps.emplace_back();
+      rectFloats.emplace_back();
       narrowed.emplace_back();
       packed.emplace_back();
     }
@@ -1456,6 +1467,14 @@ void Renderer::Draw(const DrawCall& call) {
     }
     if (fetch.format == xenos::k_10_11_11 && !raw) {
       narrowed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
+    }
+    if (!raw) {
+      const uint32_t components = fetch.format == xenos::k_32_FLOAT           ? 1
+                                  : fetch.format == xenos::k_32_32_FLOAT      ? 2
+                                  : fetch.format == xenos::k_32_32_32_FLOAT   ? 3
+                                  : fetch.format == xenos::k_32_32_32_32_FLOAT ? 4
+                                                                              : 0;
+      if (components) rectFloats[slot].emplace_back(uint32_t(fetch.offset * 4), components);
     }
     if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
       halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 1);
@@ -1507,6 +1526,37 @@ void Renderer::Draw(const DrawCall& call) {
         }
       }
     };
+    if (rects) {
+      // Rectangle list: v0, v1, v2 of each rectangle are read from the guest, converted, and a 4th vertex
+      // (v1 + v2 - v0 on the float elements, v2 for the others) is appended: 4 vertices per rectangle.
+      const uint8_t* source = call.inline_vertices ? call.inline_vertices
+                                                    : physical_ + (fetch.address & 0x1FFFFFFF) + size_t(call.start) * stride;
+      const size_t available = call.inline_vertices ? call.inline_size : (fetch.size > call.start * stride ? fetch.size - call.start * stride : 0);
+      const uint32_t rectCount = stride ? uint32_t(std::min<size_t>(call.count / 3, std::min<size_t>(available / stride / 3, 16383))) : 0;
+      std::vector<uint8_t> in(source, source + size_t(rectCount) * 3 * stride);
+      convert(in.data(), uint32_t(in.size()), call.inline_vertices ? 2 : fetch.endian);
+      std::vector<uint8_t> out(size_t(rectCount) * 4 * stride);
+      for (uint32_t r = 0; r < rectCount; ++r) {
+        const uint8_t* v = in.data() + size_t(r) * 3 * stride;
+        uint8_t* o = out.data() + size_t(r) * 4 * stride;
+        std::memcpy(o, v, size_t(3) * stride);
+        std::memcpy(o + 3 * stride, v + 2 * stride, stride);
+        for (const auto& [offset, components] : rectFloats[slot]) {
+          for (uint32_t c = 0; c < components; ++c) {
+            float a, b, d;
+            std::memcpy(&a, v + offset + 4 * c, 4);
+            std::memcpy(&b, v + stride + offset + 4 * c, 4);
+            std::memcpy(&d, v + 2 * stride + offset + 4 * c, 4);
+            const float e = b + d - a;
+            std::memcpy(o + 3 * stride + offset + 4 * c, &e, 4);
+          }
+        }
+      }
+      if (out.empty()) out.resize(stride ? stride : 4);
+      const uint64_t at = Allocate(out.data(), out.size(), 16);
+      vertexViews.push_back({upload_->at(at), uint32_t(out.size())});
+      continue;
+    }
     if (call.inline_vertices) {
       // Inline vertices live in the command buffer: converted every time.
       convert_buffer_.assign(call.inline_vertices, call.inline_vertices + call.inline_size);
@@ -1858,6 +1908,19 @@ void Renderer::Draw(const DrawCall& call) {
     }
     commands_->setIndexBuffer(&view);
     commands_->drawIndexedInstanced(call.count, 1, call.start, int32_t(call.base_vertex), 0);
+  } else if (rects) {
+    const uint32_t rectCount = std::min<uint32_t>(call.count / 3, 16383);
+    std::vector<uint16_t> indices;
+    for (uint32_t r = 0; r < rectCount; ++r) {
+      const uint16_t v = uint16_t(4 * r);
+      for (uint16_t i : {0, 1, 2, 1, 3, 2}) indices.push_back(uint16_t(v + i));
+    }
+    if (!indices.empty()) {
+      const uint64_t at = Allocate(indices.data(), indices.size() * 2, 16);
+      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 2), RenderFormat::R16_UINT};
+      commands_->setIndexBuffer(&view);
+      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0);
+    }
   } else if (quads) {
     const uint32_t quadCount = call.count / 4;
     std::vector<uint16_t> indices;
