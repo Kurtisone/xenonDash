@@ -7,6 +7,9 @@ log_level = 'info'
 mnk_mode = true
 show_fps_counter = false
 quit_dialog = true
+# Sans peripherique audio hote (ALSA absent, session sans son) le moteur retombe sur un pilote silencieux ; non cadence, il ne
+# rend plus les trames au jeu apres la premiere rafale et Wwise (Kinect Adventures!) attend indefiniment. Cadence temps reel.
+audio_silent_realtime = true
 keybind_a = 'Space'
 keybind_b = 'Control'
 keybind_x = 'Shift'
