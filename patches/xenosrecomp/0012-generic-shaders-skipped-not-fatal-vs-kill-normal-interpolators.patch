@@ -9,13 +9,16 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
 - shader_recompiler : en-tete de conteneur controle (taille du code, elements de sommet, interpolants dans virtualSize/physicalSize ;
   blobs a mots aleatoires pris pour des conteneurs), puis table de definitions de constantes controlee ; drapeau `invalid`.
 - Un kill (clip) dans un vertex shader n'est pas emis (memexport de Kinect Adventures!) : DXC refuse OpKill hors fragment.
-- Interpolants de semantique Normal/Tangent/Binormal (Kinect Adventures!, XDK 2.0.11775) : ranges sous un alias TexCoord haut,
+- Interpolants de semantique Normal/Tangent/Binormal/Color2+ (Kinect Adventures!, XDK 2.0.11775) : ranges sous un alias TexCoord haut,
   identique cote vertex (export) et pixel (entree), car le lien se fait par nom et non par registre.
+- Booleens sans nom (b128... : shaders dont la table de constantes ne les liste pas) : lus dans g_Booleans (bits 0-7 vertex, 16-23 pixel),
+  au lieu d'un identifiant non declare (1242 erreurs sur 3245 shaders).
+- Le compteur g_shaderCacheEntryCount ne compte que les entrees ecrites (sinon la recherche dichotomique lit hors de la table).
 
 ---
 --- a/XenosRecomp/shader_recompiler.cpp
 +++ b/XenosRecomp/shader_recompiler.cpp
-@@ -126,6 +126,26 @@
+@@ -126,6 +126,31 @@
      { DeclUsage::Color, 1 }
  };
  
@@ -30,6 +33,11 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
 +    case DeclUsage::Normal: base = 15; break;
 +    case DeclUsage::Tangent: base = 13; break;
 +    case DeclUsage::Binormal: base = 11; break;
++    case DeclUsage::Color:
++        if (usageIndex < 2)
++            return;   // Color0 et Color1 sont des interpolants natifs
++        base = 11;    // Color2 -> TexCoord9, Color3 -> TexCoord8
++        break;
 +    default: return;
 +    }
 +    int32_t index = base - int32_t(usageIndex);
@@ -42,7 +50,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
  static constexpr std::string_view TEXTURE_DIMENSIONS[] = 
  {
      "2D",
-@@ -645,7 +665,8 @@
+@@ -645,7 +670,8 @@
              return result;
          };
  
@@ -52,7 +60,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
      {
      case AluVectorOpcode::KillEq:
          indent();
-@@ -1208,7 +1229,7 @@
+@@ -1208,7 +1234,7 @@
          println("eMw |= {}u;", 1u << (instr.vectorDest - uint32_t(ExportRegister::ExportData0)));
      }
  
@@ -61,7 +69,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
      {
          indent();
          out += "clip(ps != 0.0 ? -1 : 1);\n";
-@@ -1233,6 +1254,42 @@
+@@ -1233,6 +1259,42 @@
  {
      const auto shaderContainer = reinterpret_cast<const ShaderContainer*>(shaderData);
  
@@ -104,7 +112,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
      assert((shaderContainer->flags & 0xFFFFFF00) == 0x102A1100);
  
      // Extensions de Trials ReVolution (export mémoire, LOD, pixels invités, ...) : seulement avec
-@@ -1568,6 +1625,60 @@
+@@ -1568,6 +1630,60 @@
  
      if (shaderContainer->definitionTableOffset != NULL)
      {
@@ -165,7 +173,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
          auto definitionTable = reinterpret_cast<const DefinitionTable*>(shaderData + shaderContainer->definitionTableOffset);
          auto definitions = definitionTable->definitions;
          while (*definitions != 0)
-@@ -1638,7 +1749,10 @@
+@@ -1638,7 +1754,10 @@
          if (isPixelShader)
          {
              value = reinterpret_cast<const PixelShader*>(shader)->interpolators[i];
@@ -177,7 +185,7 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
              printedRegisters[interpolator.reg] = true;
          }
          else
-@@ -1649,7 +1763,10 @@
+@@ -1649,7 +1768,10 @@
              // le header des VS du Dashboard 13604 compactionne ses listes (trous d'interpolateurs
              // non utilisés), et les exports référencent le registre réel — indexer par position
              // faisait rater la recherche et planter le recompilateur (SIGSEGV, 64 VS mesurés).
@@ -189,6 +197,24 @@ correctif un seul shader en echec faisait tomber (SIGSEGV) toute la generation d
          }
      }
  
+@@ -1924,7 +2046,16 @@
+                         if (findResult != boolConstants.end())
+                             println("if ((g_Booleans & {}) {}= 0)", findResult->second, cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
+                         else
+-                            println("if (b{} {}= 0)", uint32_t(cfInstr.condJmp.boolAddress), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
++                        {
++                            // Booleen sans nom (shader sans table de constantes, ou constante non listee) : il vit dans g_Booleans, fourni par
++                            // le rendu : bits 0-7 pour les 8 premiers booleens du vertex shader, 16-23 pour ceux du pixel shader (adresses 128 a 135).
++                            const uint32_t address = cfInstr.condJmp.boolAddress;
++                            const uint32_t index = isPixelShader && address >= 128 ? address - 128 : address;
++                            if (index < 8)
++                                println("if ((g_Booleans & (1u << {})) {}= 0)", index + (isPixelShader ? 16 : 0), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
++                            else
++                                println("if ((g_Booleans & 0u) {}= 0)", cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
++                        }
+                     }
+ 
+                     if (simpleControlFlow)
 --- a/XenosRecomp/shader_recompiler.h
 +++ b/XenosRecomp/shader_recompiler.h
 @@ -27,6 +27,7 @@
