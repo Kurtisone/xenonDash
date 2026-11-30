@@ -646,12 +646,13 @@ def gen_generic_profile(report, dest, missing_dir):
                    f" XdFrontOnCall(xd_profile::k_{r}, before, ctx.r3.u32, base); }}  // {r}")
     a = f"{roles['Swap']:08X}"
     hooked["Swap"] = roles["Swap"]
-    inc.append(f"REX_HOOK_RAW(sub_{a}) {{ XdFrontOnSwap(base); __imp__sub_{a}(ctx, base); }}  // Swap")
+    # Le peripherique (r3) est passe : un jeu peut en piloter plusieurs depuis plusieurs fils (front.cpp, DeviceRec).
+    inc.append(f"REX_HOOK_RAW(sub_{a}) {{ XdFrontOnSwap(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // Swap")
     if ok("GpuBeginShaderConstantF4"):   # (peripherique, pixel, premier registre, nombre) -> adresse des constantes a ecrire
         a = f"{roles['GpuBeginShaderConstantF4']:08X}"
         hooked["GpuBeginShaderConstantF4"] = roles["GpuBeginShaderConstantF4"]
-        inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t pixel = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;"
-                   f" __imp__sub_{a}(ctx, base); XdFrontOnGpuConstants(base, pixel, start, count, ctx.r3.u32); }}  // GpuBeginShaderConstantF4")
+        inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32, pixel = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;"
+                   f" __imp__sub_{a}(ctx, base); XdFrontOnGpuConstants(base, device, pixel, start, count, ctx.r3.u32); }}  // GpuBeginShaderConstantF4")
     for kind in ("Vertex", "Pixel"):
         inner, wrap = roles.get(f"Create{kind}ShaderInner"), roles[f"Create{kind}Shader"]
         if inner and ok(f"Create{kind}ShaderInner"):   # constructeur sur place (objet = r3, &info = r5, info[0] = conteneur)
@@ -683,6 +684,12 @@ def gen_generic_profile(report, dest, missing_dir):
     ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
               f" const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);"
               f" if (idp) ngpu::PutBe32(base + idp + xd_profile::kNull_second_word, ctx.r5.u32); __imp__sub_{a}(ctx, base); }}  // WaitSecond")
+    if ok("InsertCallback"):   # (peripherique, type, fonction, contexte) : le GPU appellerait la fonction a ce point du flux (null_gpu.cpp)
+        a = f"{roles['InsertCallback']:08X}"
+        hooked["InsertCallback"] = roles["InsertCallback"]
+        ng.append("namespace ngpu { void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context); }")
+        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
+                  f" __imp__sub_{a}(ctx, base); ngpu::NullGpuInsertCallback(type, fn, context); }}  // InsertCallback")
     open(os.path.join(dest, "d3d_nullgpu_hooks.generated.inc"), "w").write("\n".join(ng) + "\n")
     for r in ("WaitFence", "WaitDrain", "WaitSecond"):
         hooked[r] = roles[r]

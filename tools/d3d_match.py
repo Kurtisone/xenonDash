@@ -587,7 +587,7 @@ REQUIRED_ROLES = ["DrawVertices", "DrawIndexedVertices", "Clear", "Resolve", "Sw
 # Roles crochetes seulement s'ils sont retrouves avec confiance : un jeu peut ne pas les contenir (BeginTiling : rendu sans tuiles
 # predicatees ; Begin/EndVertices fondus dans le code du jeu par l'editeur de liens ; GpuBeginShaderConstantF4 : jeux qui
 # ecrivent leurs constantes directement dans le tampon de commandes). Leur absence est signalee (`optional_missing`).
-OPTIONAL_ROLES = ["BeginVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4"]
+OPTIONAL_ROLES = ["BeginVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback"]
 MIN_CONFIDENCE = 0.85
 FIELD_MIN_CONFIDENCE = 0.75    # lecture d'un decalage : un jumeau proche (Set{Vertex,Pixel}ShaderConstantF) baisse la confiance sans fausser le champ
 # Fonctions XAPI du jeu que le SDK remplace par les siennes (section [rexcrt] du codegen) : les fibres. Sans cela SwitchToFiber
