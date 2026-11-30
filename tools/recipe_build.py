@@ -687,9 +687,11 @@ def gen_generic_profile(report, dest, missing_dir):
     if ok("InsertCallback"):   # (peripherique, type, fonction, contexte) : le GPU appellerait la fonction a ce point du flux (null_gpu.cpp)
         a = f"{roles['InsertCallback']:08X}"
         hooked["InsertCallback"] = roles["InsertCallback"]
+        # Peripherique sans Swap (NUI) : son travail est rendu et ses Resolve relus en memoire invitee avant le rappel (front.cpp).
         ng.append("namespace ngpu { void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context); }")
-        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
-                  f" __imp__sub_{a}(ctx, base); ngpu::NullGpuInsertCallback(type, fn, context); }}  // InsertCallback")
+        ng.append("void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);")
+        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
+                  f" __imp__sub_{a}(ctx, base); XdFrontOnInsertCallback(base, dev); ngpu::NullGpuInsertCallback(type, fn, context); }}  // InsertCallback")
     open(os.path.join(dest, "d3d_nullgpu_hooks.generated.inc"), "w").write("\n".join(ng) + "\n")
     for r in ("WaitFence", "WaitDrain", "WaitSecond"):
         hooked[r] = roles[r]

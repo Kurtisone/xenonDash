@@ -16,6 +16,8 @@ void XdFrontStart(rex::Runtime* runtime);
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base);
 // Appele depuis le crochet de Swap (`device` = r3), avant le Swap d'origine.
 void XdFrontOnSwap(uint8_t* base, uint32_t device);
+// Rappel InsertCallback du peripherique `device` : rend et relit son travail (peripherique sans Swap, NUI) avant le rappel.
+void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);
 void XdFrontResolveNest(int delta);   // appel de la fonction Resolve publique en cours (l'appel interne imbrique n'est pas compte)
 bool XdFrontResolveNested();
 // Un shader vient d'etre construit par la XDK : `object` (resultat) et `container` (conteneur 0x102A11xx) pour le registre de shaders.
