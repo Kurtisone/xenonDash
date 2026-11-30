@@ -1036,6 +1036,30 @@ bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  if (!dash::xamrt::TitleMode() || dash::xamrt::InXamImage(lr) || !ctx.r3.u32 || !ctx.r4.u32 || !ctx.r5.u32) return false;
+  rex::system::KernelState* ks = REX_KERNEL_STATE();
+  auto module = ks ? rex::system::XModule::GetFromHModule(ks, base + ctx.r3.u32) : nullptr;
+  if (!module || module->module_type() != rex::system::XModule::ModuleType::kKernelModule || !module->Matches("xam.xex")) return false;
+  WaitConfiguredForTitle(lr);
+  rex::system::UserModule* xam = g_xam.load();
+  const uint32_t what = ctx.r4.u32;
+  const bool by_name = (what & 0xFFFF0000u) != 0;
+  const std::string name = by_name ? std::string(reinterpret_cast<const char*>(base + what)) : std::string();
+  const uint32_t addr = !xam ? 0 : by_name ? xam->GetProcAddressByName(name) : xam->GetProcAddressByOrdinal(static_cast<uint16_t>(what));
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 32) {
+    REXLOG_INFO("[xamredir] mode titre : XexGetProcedureAddress(xam.xex, {}) par le titre (lr=0x{:08X}) -> XAM recompilé 0x{:08X}",
+                by_name ? name : std::to_string(what), lr, addr);
+  }
+  if (!addr) return false;   // export absent de XAM recompilé : comportement du noyau du SDK
+  const uint32_t value = __builtin_bswap32(addr);
+  std::memcpy(base + ctx.r5.u32, &value, 4);
+  ctx.r3.u64 = 0;   // X_STATUS_SUCCESS
+  return true;
+}
+
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
   // Mode titre : un appel du titre attend la liaison de XAM (sinon le cache ci-dessous retiendrait « absent » pour toujours).
   WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));

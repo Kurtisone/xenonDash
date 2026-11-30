@@ -64,6 +64,11 @@ bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
 // refus journalisé (E_FAIL), jamais le HLE du SDK. Rend toujours vrai (l'appel est traité).
 bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base);
 
+// Mode titre : XexGetProcedureAddress(module, ordinal ou nom, &adresse) appelé par le TITRE sur le module xam.xex du noyau : l'adresse
+// rendue est celle de l'export de XAM recompilé (comme ses imports, routés par CallModuleImport), pas le relais HLE du SDK. Vrai si
+// l'appel est traité (r3 = 0, adresse écrite) ; faux : le noyau du SDK le traite (autre module, appelant XAM, export absent).
+bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base);
+
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).
 uint32_t PutWide(const char16_t* s);
 
