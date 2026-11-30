@@ -182,8 +182,11 @@ références D3D `kinect-4802` / `kinect-11775` (`tools/d3d_signatures/reference
 (`recipe_build.py`, identifiants `sub_XXXXXXXX` non déclarés : ajout aux fonctions utilisateur et aux en-têtes `xdgame_funcs.N.h`, 4 passes au plus) ; crochets sur les constructeurs de shader « en place » (`CreateVertexShaderInPlace` /
 `CreatePixelShaderInPlace`, le jeu construit l'objet dans sa propre mémoire) ; patch XenosRecomp 0012 (shader invalide ou refusé par DXC écarté sans faire tomber le cache, `kill` de vertex shader omis, interpolants Normal/Tangent/Binormal/Color2+
 aliasés, booléens sans nom lus dans `g_Booleans`, compteur d'entrées exact). Les shaders manquants sont consignés dans `missing_shaders/` puis servis à la construction suivante (3 245 collectés ; 31 restent refusés dont 6 par DXC).
-**Bloqué : aucune image présentée.** Le jeu n'enregistre qu'un `Clear` par `Swap` (aucun `Resolve`, aucun dessin) après 6 dessins sans shader. Le fil principal (`xstart` → `sub_82B05620`) boucle en `Sleep(9)` sur une méthode virtuelle qui
-attend un état (profil, Kinect, contenu ou message XAM `app 0xFE msg 0x2B001`, non implémenté) ; la cause n'est pas établie. Piste : tracer les `Xam*`/`NtCreateFile` du fil principal et les 6 shaders en échec DXC (`partial explicit stage input location`).
+Mise à jour 30/11 (suite) : **plus aucun des 3 245 shaders collectés n'est refusé** (contrôle d'en-tête exact : un pixel shader sans interpolant a 8 octets après `Shader`, pas 12 ; emplacements Vulkan `POSITION2/3` = 20/21, côté XenosRecomp et `ngpu_core`).
+Le repli audio silencieux n'était pas cadencé (`audio_silent_realtime`, désormais activé dans `games/_generic/runtime.toml`) : sans périphérique ALSA le moteur ne rendait que 10 trames puis le jeu attendait l'audio ; avec la cadence il charge ses shaders et dessine.
+`ngpu_core` gère la primitive 8 (liste de rectangles, 3 sommets par rectangle, 4ᵉ = v1+v2−v0 sur les champs flottants). Les dessins « primitive 8 / objet shader jamais créé » restants sont ceux du `Clear` interne de D3D (objet shader interne vide) : du bruit.
+**Toujours bloqué : aucune image présentée.** Le jeu n'enregistre qu'un `Clear` (et ce dessin interne) par `Swap`, jamais de `Resolve` : il ne dessine rien lui-même. Le fil principal est dans sa boucle de jeu normale (`sub_82B05620`, `Sleep(9)`, mise à jour par méthode virtuelle `0x82A39248`) ;
+les fichiers se chargent (seuls les `Xbox360TOC_<langue>.txt` et `English(US)\*.bnk` absents, normal). Pistes restantes : message XAM `app 0xFE msg 0x2B001` non implémenté (renvoie `X_E_FAIL`), intro vidéo (Bink, absent), profil/Kinect/contenu ; identifier par une trace des appels `Xam*`/`Nt*` du fil principal.
 
 ## 7. Reste à faire
 
