@@ -11,6 +11,11 @@ et pistes dans [jeux.md](jeux.md) (section Kinect Adventures!). Lancement de vé
 de `common/`) ; lancement sous Xvfb avec lavapipe (`VK_ICD_FILENAMES=.../lvp_icd.json`) ; RADV sous Xvfb perd sa surface et le processus meurt (erreur X).
 Changements de `common/` qui touchent aussi le Dashboard : DPC des minuteries `KeSetTimer(Ex)` réellement mis en file, `NicGetLinkState` = `0x10000` (XNet de XAM passe en « pas de câble »),
 attentes `NtWaitFor*` sur les handles `0xF9…` des objets de XAM (`kernel_ob.cpp`) ; `ngpu_core` : textures `k_16` / `k_16_FLOAT`.
+Le 1er/12 (même branche) : `ngpu_core` lit les textures 1D et `k_DXT3A_AS_1_1_1_1`, ne diffère plus une texture réécrite dans les 8 dernières images (vidéo en flux ; touche
+aussi Skate et le Dashboard) ; `ExTerminateTitleProcess` termine le titre en mode titre (« Exit To Dashboard » sans capteur). NUI du jeu démarrée 19 fois sur 19.
+Ouverts : textes superposés de l'écran « espace de jeu » (le jeu n'efface jamais sa cible, la vidéo est un calque transparent : comparer à la console), menu à valider
+avec une personne devant le capteur. Diagnostics : `DASH_NGPU_CLEARLOG=1`, `DASH_NGPU_DRAWTEX=<s>` (+ `DASH_NGPU_DRAWTEX_VERTS=1`), `DASH_NGPU_TEXLOG=1` (reports
+`[tex deferred]`), `DASH_KINECT_ARRIVAL_DELAY_MS`, `DASH_TRACE_XEXLOAD=1`. Détail : [jeux.md](jeux.md).
 **État bref** : AppImage `XenonDash-Kinect.AppImage` validée sur le Steam Deck (27/11) : hub, Guide, connexion et création de profil, clavier virtuel, plusieurs manettes, bibliothèques,
 Clock, résolution, succès et toasts par XAM. Le 28/11 : **Customize Avatar ouvre le vrai éditeur `AvatarEditor.xex` recompilé** (second exécutable `avatar`, aller-retour par le superviseur,
 validé au banc et depuis l'AppImage, à vérifier sur le Deck), icônes de ses grilles nettes, retour sur My Xbox ; paramètres système persistants (`xconfig.toml` dans le dossier
