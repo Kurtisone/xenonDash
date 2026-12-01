@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+struct PPCContext;
+
 namespace dash::launch {
 
 struct Game {
@@ -64,6 +66,10 @@ bool LaunchAvatarEditor();
 // quitte le processus).
 void SetChildMode(bool on);
 bool ChildMode();
+// Mode titre : XamLoaderLaunchTitleEx de XAM lui-même (Guide, « Exit To Dashboard ») termine le titre (ExTerminateTitleProcess) puis
+// charge l'exécutable suivant (XexLoadExecutable). Appelé par le crochet de XexLoadExecutable : renvoie false si le titre n'a pas été
+// terminé (chargement normal) ; sinon le processus du titre se termine (retour au Dashboard par le superviseur) et ne revient pas.
+bool TitleModeLoadAfterTermination(PPCContext& ctx, uint8_t* base, const std::string& name);
 void Init();                     // --dash_launch
 
 }  // namespace dash::launch

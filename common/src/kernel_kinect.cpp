@@ -137,13 +137,21 @@ struct Cb {
   bool reported = false;          // dernier état annoncé à XAM (seulement le fil d'arrivée)
   std::chrono::steady_clock::time_point absent_since{};
   bool absent_timer = false;
-  std::atomic<int64_t> registered_ms{0};  // instant de l'enregistrement (ms, horloge monotone) : l'arrivée n'est annoncée qu'après kArrivalDelayMs
+  std::atomic<int64_t> registered_ms{0};  // instant de l'enregistrement (ms, horloge monotone) : l'arrivée n'est annoncée qu'après ArrivalDelayMs()
 };
 // Délai minimal entre l'enregistrement d'un rappel et l'annonce de l'arrivée. Avec le matériel, l'énumération USB prend ~100 ms et XAM a
 // déjà atteint l'attente de l'arrivée ; en rejeu (aucune énumération) l'annonce partait dans la milliseconde, avant que le fil de
 // démarrage de XAM ait fini d'initialiser (mesuré le 2026-11-29 : 3 essais sur 3, l'objet système restait à l'étape 1, le HUD de XAM
 // ne se chargeait jamais et l'écran restait noir).
-constexpr int64_t kArrivalDelayMs = 150;
+// DASH_KINECT_ARRIVAL_DELAY_MS (diagnostic) : délai plus long, comme un capteur lent à s'énumérer (USB, micrologiciel) ; sert à
+// vérifier qu'un titre lancé avant que XAM ait un capteur prêt démarre quand même sa NUI (mode titre, dash_xam_redirect.cpp).
+int64_t ArrivalDelayMs() {
+  static const int64_t ms = [] {
+    const char* e = std::getenv("DASH_KINECT_ARRIVAL_DELAY_MS");
+    return e && *e ? std::max<int64_t>(150, std::atoll(e)) : int64_t(150);
+  }();
+  return ms;
+}
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -537,7 +545,7 @@ void ArrivalLoop(rex::system::KernelState* ks) {
       if (!cb) continue;
       const bool want = DesiredPresent(static_cast<Dev>(d));
       if (want) c.absent_timer = false;
-      if (want && !c.reported && NowMs() - c.registered_ms.load() >= kArrivalDelayMs) {
+      if (want && !c.reported && NowMs() - c.registered_ms.load() >= ArrivalDelayMs()) {
         c.reported = true;
         REXLOG_INFO("[kinect] {} : arrivée annoncée à XAM (rappel 0x{:08X}, statut 0)", kDevName[d], cb);
         CallGuest(ks, cb, 0, 0, kDevName[d]);
