@@ -40,6 +40,7 @@ add_library(xenondash_common OBJECT
     src/kernel_kinect.cpp
     src/kernel_nui_imports.cpp
     src/dash_test_pads.cpp
+    src/crash_trace.cpp
 )
 # Pilote hôte du capteur Kinect (libusb) : sans libusb-1.0 (pkg-config) le HLE se compile sans matériel (capteur toujours absent).
 find_package(PkgConfig QUIET)

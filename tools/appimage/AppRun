@@ -33,15 +33,19 @@ Données : $DATA
   --kinect-check               état du capteur Kinect (nœuds USB, droits, mode d'accès) et quitte
   --install-udev               installe la règle udev permanente du capteur Kinect (mot de passe administrateur) et quitte
   --uninstall-udev             retire cette règle et quitte
+  --diag                       lance le Dashboard ~60 s (XENONDASH_DIAG_SECONDS) puis écrit UN fichier à envoyer :
+                               logs/diag-<date>.txt (système, GPU/Vulkan, Wayland/X11, capteur, images rendues, journal complet)
   --help                       cette aide
 Les autres options sont transmises au Dashboard (ex. --log_level=trace). Python 3 système requis pour l'import.
+Journal : chaque lancement écrit logs/xenondash-<date>.log (sortie de l'AppImage, messages du rendu et journal du runtime,
+trace en cas de plantage ; 10 derniers gardés, logs/latest.log = le dernier) sous ${XENONDASH_DATA:-~/.local/share/xenondash}.
 Sans option et sans données, une fenêtre (zenity/kdialog) ou la console demande les chemins.
 Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash propose une fois par session une ACL temporaire
 (pkexec ou sudo) sur ses seuls nœuds USB. XENONDASH_KINECT_ACCESS=auto (défaut) | none (ne rien faire) | udev (règle attendue).
 USG
 }
 
-UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME=
+UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0
 KINECT="$SHARE/tools/kinect_access.sh"
 while [ $# -gt 0 ]; do
   case $1 in
@@ -62,10 +66,45 @@ while [ $# -gt 0 ]; do
     --shrdres-xam=*) XAM=${1#*=}; shift;;
     --reimport) REIMPORT=1; shift;;
     --regen-shaders) REGEN_SHADERS=1; shift;;
+    --diag) DIAG=1; shift;;
     --games-dir) GAMES_ONLY=1; shift;;
     *) break;;
   esac
 done
+
+# ---- Journal de session (un fichier par lancement) ----
+# Tout ce que l'AppRun, l'import, les outils et le Dashboard écrivent sur stdout/stderr (messages [ngpu]/[hud] du rendu compris,
+# trace de plantage de common/src/crash_trace.cpp) va dans logs/xenondash-<date>.log, en plus du terminal ; le journal du runtime
+# (--log_file) y est ajouté à la fin du lancement. C'est le fichier à envoyer (ou celui de --diag). XENONDASH_NO_LOG=1 : désactivé.
+ROOTDATA=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}
+LOGDIR=$ROOTDATA/logs
+SESSION_LOG= RUNTIME_LOG=
+STAMP=$(date +%Y%m%d-%H%M%S)
+if [ -z "${XENONDASH_NO_LOG:-}" ] && mkdir -p "$LOGDIR" 2>/dev/null; then
+  # rotation courte : les 9 plus récents restent, plus celui-ci
+  ls -1t "$LOGDIR"/xenondash-*.log 2>/dev/null | tail -n +10 | while IFS= read -r f; do rm -f "$f"; done
+  ls -1t "$LOGDIR"/diag-*.txt 2>/dev/null | tail -n +6 | while IFS= read -r f; do rm -f "$f"; done
+  SESSION_LOG=$LOGDIR/xenondash-$STAMP-$$.log
+  RUNTIME_LOG=$LOGDIR/.runtime-$STAMP-$$.log
+  FIFO=$LOGDIR/.fifo-$$
+  rm -f "$FIFO"
+  if mkfifo "$FIFO" 2>/dev/null; then
+    tee -a "$SESSION_LOG" < "$FIFO" &
+    exec > "$FIFO" 2>&1
+    rm -f "$FIFO"
+    ln -sfn "$(basename "$SESSION_LOG")" "$LOGDIR/latest.log"
+  else
+    SESSION_LOG= RUNTIME_LOG=
+  fi
+fi
+session_header() {
+  echo "XenonDash : journal de cette session : $SESSION_LOG"
+  echo "  date $(date '+%Y-%m-%d %H:%M:%S %z') ; AppImage ${APPIMAGE:-$0} ; version $VERSION ; rendu $GPU ; build $(cat "$SHARE/build" 2>/dev/null || echo ?)"
+  echo "  système : $( (. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-?} (${ID:-?} ${VERSION_ID:-?})") ) ; noyau $(uname -r) ; glibc $(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)"
+  echo "  session : XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-} XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-} SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-} VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-}${SteamDeck:+ SteamDeck=$SteamDeck}${SteamGamepadUI:+ SteamGamepadUI=$SteamGamepadUI}${GAMESCOPE_WAYLAND_DISPLAY:+ GAMESCOPE_WAYLAND_DISPLAY=$GAMESCOPE_WAYLAND_DISPLAY}"
+  echo "  arguments : $*"
+}
+[ -n "$SESSION_LOG" ] && session_header "$@"
 
 # Demande d'un chemin : $1 = texte, $2 = 1 si obligatoire. Écrit le chemin (ou rien) sur stdout.
 ask() {
@@ -184,7 +223,7 @@ if [ -f "$COMPAT/libstdc++.so.6" ]; then
   if [ -z "$HOSTCXX" ] || [ -z "$NEED" ] || ! grep -aq "$NEED" "$HOSTCXX"; then
     LD_LIBRARY_PATH=$COMPAT${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH
     export XD_COMPAT_LIBS=$COMPAT
-    echo "XenonDash : libstdc++ de l'hôte sans $NEED : celle de l'AppImage est utilisée" >&2
+    echo "XenonDash : libstdc++ de l'hôte ($(grep -ao 'GLIBCXX_3\.4\.[0-9]*' "${HOSTCXX:-/dev/null}" 2>/dev/null | sort -V | tail -1)) plus ancienne que $NEED (machine de build) : celle de l'AppImage, compatible avec l'ancienne, est utilisée (normal sur SteamOS 3.9)" >&2
   fi
 fi
 [ -f "$SHARE/tools/glibc_compat.py" ] && export XD_GLIBC_COMPAT=$SHARE/tools/glibc_compat.py
@@ -196,6 +235,85 @@ fi
 
 # xxhsum (XXH3 des shaders) : embarqué dans l'AppImage (tools/xxhsum), sinon celui du système
 [ -x "$SHARE/tools/xxhsum" ] && export XD_XXHSUM=$SHARE/tools/xxhsum
+
+# ---- Lancement de l'exécutable (Dashboard ou éditeur d'avatar) ----
+# Avec un journal de session : l'exécutable est un processus fils (l'AppRun reste pour noter son code de sortie, un éventuel
+# signal, et ajouter le journal du runtime au journal de session) ; sans journal : exec comme avant, journal du runtime dans $2.
+run_main() {
+  exe=$1; fallback_log=$2; shift 2
+  if [ -z "$SESSION_LOG" ]; then
+    exec "$exe" --log_file="$fallback_log" "$@"
+  fi
+  "$exe" --log_file="$RUNTIME_LOG" --log_flush_interval=1 "$@" &
+  CHILD=$!
+  trap 'kill -TERM $CHILD 2>/dev/null' TERM HUP
+  trap ':' INT
+  if [ "$DIAG" = 1 ]; then
+    n=0; lim=${XENONDASH_DIAG_SECONDS:-60}
+    echo "XenonDash --diag : le Dashboard tourne $lim s (essayer la sélection du profil, dire « Xbox »...), puis le rapport est écrit"
+    while [ "$n" -lt "$lim" ] && kill -0 "$CHILD" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+    if kill -0 "$CHILD" 2>/dev/null; then
+      echo "XenonDash --diag : arrêt du Dashboard après $n s"
+      kill -TERM "$CHILD" 2>/dev/null
+      n=0; while [ "$n" -lt 10 ] && kill -0 "$CHILD" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+      kill -KILL "$CHILD" 2>/dev/null
+    fi
+  fi
+  rc=0
+  while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD"; rc=$?; done
+  wait "$CHILD" 2>/dev/null; r2=$?; [ "$r2" != 127 ] && rc=$r2
+  if [ "$rc" -gt 128 ]; then
+    sig=$((rc - 128)); name=$(kill -l "$sig" 2>/dev/null)
+    echo "XenonDash : $(basename "$exe") terminé par le signal $sig (${name:-?}) (code $rc)"
+  else
+    echo "XenonDash : $(basename "$exe") terminé, code $rc"
+  fi
+  if [ -f "$RUNTIME_LOG" ]; then
+    sleep 1  # laisse tee écrire ce qui précède
+    { echo "===== journal du runtime ($(basename "$exe"), --log_file) ====="; cat "$RUNTIME_LOG"; echo "===== fin du journal du runtime ====="; } >> "$SESSION_LOG"
+    rm -f "$RUNTIME_LOG"
+    echo "XenonDash : journal complet : $SESSION_LOG"
+  fi
+  [ "$DIAG" = 1 ] && write_diag
+  case $rc in
+    0|130|143) ;;
+    *) command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash s'est arrêté (code $rc)" "Journal : $SESSION_LOG" 2>/dev/null;;
+  esac
+  exit "$rc"
+}
+
+# Rapport --diag : un seul fichier texte (résumé puis journal de session complet).
+write_diag() {
+  REPORT=$LOGDIR/diag-$STAMP.txt
+  sleep 1
+  {
+    echo "===== XenonDash : rapport de diagnostic ($STAMP) ====="
+    session_header
+    echo
+    echo "--- processeur / mémoire ---"
+    grep -m1 'model name' /proc/cpuinfo 2>/dev/null; grep -E '^(MemTotal|MemAvailable)' /proc/meminfo 2>/dev/null
+    echo "--- GPU (DRM) ---"
+    for c in /sys/class/drm/card[0-9]; do [ -e "$c/device/vendor" ] && echo "$(basename "$c") : vendor $(cat "$c/device/vendor") device $(cat "$c/device/device") pilote $(basename "$(readlink -f "$c/device/driver")")"; done
+    ls -l /dev/dri 2>/dev/null
+    echo "--- Vulkan ---"
+    if command -v vulkaninfo >/dev/null 2>&1; then vulkaninfo --summary 2>&1 | head -60; else echo "vulkaninfo absent ; pilotes ICD :"; ls /usr/share/vulkan/icd.d /etc/vulkan/icd.d 2>/dev/null; fi
+    echo "--- libstdc++ ---"
+    echo "hôte : ${HOSTCXX:-?} ; requise : ${NEED:-?} ; LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}"
+    echo "--- capteur Kinect ---"
+    [ -f "$KINECT" ] && sh "$KINECT" check 2>&1 | head -30
+    echo "--- données ---"
+    ls -la "$DATA" 2>&1 | head -40
+    for p in dash hud avatar; do [ -f "$DATA/shaders/$p.stamp" ] && echo "shaders/$p : $(ls "$DATA/shaders/$p" 2>/dev/null | wc -l) fichiers, $(wc -l < "$DATA/shaders/$p-echecs.txt" 2>/dev/null || echo ?) échecs"; done
+    echo "--- lignes clés du journal ---"
+    grep -aE '\[ngpu\]|\[hud\]|ERREUR|\[error\]|\[critical\]|FATAL|\*\*\*|Window closing|terminé|accès au capteur|\[kinect\] (capteur|énumération)|XamUserLogonEx\(' "$SESSION_LOG" | head -300
+    [ -f "$LOGDIR/diag-$STAMP-image.ppm" ] && echo "image du tampon d'affichage : $LOGDIR/diag-$STAMP-image.ppm (facultatif, à joindre si demandé)"
+    echo
+    echo "===== journal de session complet ($SESSION_LOG) ====="
+    cat "$SESSION_LOG"
+  } > "$REPORT" 2>&1
+  echo "XenonDash --diag : rapport écrit : $REPORT (fichier à envoyer)"
+  command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : diagnostic terminé" "Fichier à envoyer : $REPORT" 2>/dev/null
+}
 
 # Éditeur d'avatar (2e exécutable, AvatarEditor.xex recompilé) : le Dashboard cède la place au superviseur, qui relance l'AppImage avec
 # XENONDASH_EXE=avatar (le montage de l'AppImage d'où tournait le Dashboard disparaît avec lui). Chemin court : pas d'import ni de contrôle
@@ -209,7 +327,7 @@ if [ "${XENONDASH_EXE:-dash}" = avatar ]; then
     DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
   fi
   cd "$DATA" || exit 1
-  exec "$HERE/usr/bin/avatar" --game_data_root="$DATA" --log_file="$DATA/avatar.log" "$@"
+  run_main "$HERE/usr/bin/avatar" "$DATA/avatar.log" --game_data_root="$DATA" "$@"
 fi
 
 IMPORTED=0
@@ -295,4 +413,5 @@ fi
 # rebranchements ; tools/appimage/kinect_access.sh). Jamais bloquant : sans accès, le Dashboard démarre sans capteur.
 [ -f "$KINECT" ] && sh "$KINECT" ensure
 cd "$DATA" || exit 1
-exec "$HERE/usr/bin/dash" --game_data_root="$DATA" $GPU_ARG --log_file="$DATA/dash.log" "$@"
+[ "$DIAG" = 1 ] && [ -n "$SESSION_LOG" ] && export DASH_NGPU_DUMP="${XENONDASH_DIAG_DUMP_FRAME:-600}:$LOGDIR/diag-$STAMP-image.ppm"
+run_main "$HERE/usr/bin/dash" "$DATA/dash.log" --game_data_root="$DATA" $GPU_ARG "$@"

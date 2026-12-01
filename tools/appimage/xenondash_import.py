@@ -59,11 +59,21 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     stamp_path = dest + ".stamp"
     xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
     stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or [])])
+    why = "régénération demandée" if force else None
     if not force and os.path.isfile(stamp_path) and os.path.isdir(dest):
-        if open(stamp_path).read().strip() == stamp:
+        old = open(stamp_path).read().strip()
+        if old == stamp:
             say(f"{part} : déjà généré ({len(os.listdir(dest))} fichiers)")
             return
-    say(f"{part} : génération depuis {os.path.basename(xex)} (XenosRecomp {xenos_root})")
+        # Cause écrite dans le journal : une régénération à chaque lancement serait un défaut (le tampon est sur le disque des données).
+        o, n = old.split("|"), stamp.split("|")
+        names = ["XEX source", "XenosRecomp", "version du format"] + [os.path.basename(x) for x in (extra_xex or [])]
+        changed = [names[i] if i < len(names) else f"entrée {i}" for i in range(max(len(o), len(n)))
+                   if i >= len(o) or i >= len(n) or o[i] != n[i]]
+        why = "changé : " + ", ".join(changed)
+    elif not force:
+        why = "première génération" if not os.path.isfile(stamp_path) else "dossier absent"
+    say(f"{part} : génération depuis {os.path.basename(xex)} ({why} ; XenosRecomp {xenos_root} ; cache {dest})")
     bins = os.path.join(tmp, f"{part}-bins")
     new = os.path.join(root, "shaders", f".new-{part}")
     shutil.rmtree(new, ignore_errors=True)

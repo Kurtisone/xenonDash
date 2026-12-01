@@ -114,6 +114,8 @@ LD_LIBRARY_PATH=$A/usr/bin ldd "$A/usr/bin/dash" | awk '{print "  " $1}'
 S=$A/usr/share/xenondash
 echo "$V" > "$S/version"
 echo "$GPU" > "$S/gpu"
+# Identité du build (journal de session et --diag de l'AppRun) : commit du dépôt et empreinte du runtime.
+echo "$(git -C "$R" describe --always --dirty 2>/dev/null || echo ?) runtime $RTFP $(date +%Y-%m-%d)" > "$S/build"
 # Variante XAM : si le module XAM recompilé est embarqué, l'AppRun activera le mode XAM
 # (DASH_XAM_MODULE=2 : chargement + point d'entrée ; DASH_PROFILE_MODE=xam : parcours console).
 if [ -f "$A/usr/bin/libdash_xam.so" ]; then
@@ -194,8 +196,9 @@ rsvg-convert -w 256 -h 256 "$R/tools/appimage/xenondash.svg" -o "$A/xenondash.pn
 cp "$A/xenondash.png" "$A/usr/share/icons/hicolor/256x256/apps/xenondash.png"
 cp "$A/xenondash.png" "$A/.DirIcon"
 
-mkdir -p "$R/out/appimage"
-OUT=$R/out/appimage/XenonDash-Kinect.AppImage
+# APPIMAGE_OUT=<chemin> : destination (ex. la copie principale du dépôt depuis un worktree)
+OUT=${APPIMAGE_OUT:-$R/out/appimage/XenonDash-Kinect.AppImage}
+mkdir -p "$(dirname "$OUT")"
 ARCH=x86_64 "$TOOLS/appimagetool" --appimage-extract-and-run --no-appstream "$A" "$OUT"
 ls -la "$OUT"; sha256sum "$OUT"
 echo "taille : $(du -h "$OUT" | cut -f1) compressée, $(du -sh "$A" | cut -f1) décompressée"
