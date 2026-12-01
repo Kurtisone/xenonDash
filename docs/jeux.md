@@ -231,11 +231,42 @@ ses Resolve en mémoire invitée (pavage, endianness de la texture de destinatio
 ses rappels (`82D23FF8` type 1, `82D1F6C8` type 0) sur le périphérique d'affichage juste après le `Swap`, sans travail entre deux : rien à rendre. Seules deux relectures
 au démarrage (64x30, `0x14D40000`, appel `82D4C700`, périphérique `41F06C80`) : avec le rejeu `rec3` (aucun squelette suivi, voir kinect.md) la NUI du jeu ne lance
 pas de travail GPU par image ; à valider avec une personne devant le capteur réel (ou `rec4`). Textures : `k_16` et `k_16_FLOAT` (images de profondeur) ajoutées à
-`ngpu_core` ; restent ignorées, seulement dans les 300 premières images (aucune hausse ensuite, intro et copyright corrects) : 1D (`k_8_8_8_8`, `k_16`, `k_16_16`,
-`k_16_16_16_16`, ≤ 3 fois chacune) et 2D `k_DXT3A_AS_1_1_1_1` (26 fois). Hypothèse : l'écran « espace de jeu » superpose plusieurs langues de son titre (masque
-`k_DXT3A_AS_1_1_1_1` ignoré ?), à vérifier. Démarrage de la NUI du jeu (périphérique `41F06C80`, rappels GPU) absent dans 1 lancement sur 3, sans cause trouvée.
-Sans capteur (`DASH_KINECT=0`), XAM affiche « Exit To Dashboard » par-dessus l'image du jeu.
+`ngpu_core`.
+**1er/12** : `ngpu_core` lit les textures **1D** (largeur sur 24 bits, rangée unique non alignée sur 32, toujours linéaires, sans mips empaquetés, comme
+`GetGuestTextureLayout` du SDK ; échantillonnées comme une 2D d'une rangée, comme le fait XenosRecomp) et **`k_DXT3A_AS_1_1_1_1`** (format 61 : blocs 4x4 de
+8 octets, 4 bits par texel, bit 3 = R, 2 = G, 1 = B, 0 = A comme `pixel_formats.xesli`, développés en RGBA8). Ces dernières sont la pyramide d'images de la NUI
+(160x120, 640x240…), plus rejetées. Restent ignorées quelques 1D plus larges que 16 384 (formats 6 et 26, constantes visiblement périmées ; le SDK ignore lui aussi
+les 1D au-delà de 8 192). L'hypothèse « masque DXT3A ignoré = titres superposés » est **réfutée** : la superposition persiste avec ces textures.
+**Vidéo en flux** : le budget de 5 ms par image des mises à jour de texture différait des plans Y/U/V/A de la vidéo (2048x1024, réécrits à chaque image, deux jeux
+alternés) : plans de trames différentes, fond noir et fantômes. Une texture réécrite dans les 8 dernières images n'est plus différée (`Texture::upload_frame`) ;
+mesuré : les 8 plans téléversés à chaque image, aucun report sauf l'atlas de glyphes, intro et dessin de la pièce cohérents.
+**Superposition des textes de l'écran « espace de jeu »** (« CLEAR YOUR PLAY AREA! », « IF SPACE ALLOWS, PLAY SIDE-BY-SIDE! » mêlés), cause établie côté
+rendu : chaque image fait 3 dessins (vs `3EA3E5DD863CF47C` : vidéo `C42B0F227AE6FB55`, puis deux textes `5F942217C3D6625A` en sommets en ligne, un quadrilatère par
+glyphe pris dans un atlas `k_8` 1024x1024 écrit par le processeur), **sans aucun effacement ni Resolve avec effacement** (traces `DASH_NGPU_CLEARLOG=1`,
+`DASH_NGPU_DRAWTEX=<s>` + `DASH_NGPU_DRAWTEX_VERTS=1` ; les 10 appels de `Clear` du jeu passent tous par la fonction crochetée, pas de chemin interne comme pour
+`Resolve`). Le plan A de la vidéo est nul hors des traits de la pièce (vidé) : la vidéo est un calque transparent, et les textes des images successives
+(animations d'échelle) s'accumulent dans la cible couleur, qui garde son contenu d'une image à l'autre comme l'EDRAM. Non tranché : ce que montre la console
+(même accumulation, ou EDRAM réécrite entre deux images par un autre périphérique, NUI ou HUD de XAM) ; à comparer avec un oracle ou une capture de console.
+Shaders NUI encore refusés par DXC (`254D11F9618BF423`, `474372609840CE90` : `i16` non déclaré, `&&` sur des vecteurs) : 2 dessins de segmentation NUI ignorés.
+**Démarrage de la NUI du jeu** (« absent 1 fois sur 3 ») : **non reproduit** sur la construction courante, 19 lancements sur 19 avec capture du périphérique
+(`41F06C80`/`41FD6C80`), plus de 1 000 rappels GPU et relectures : traces actives ou non, processeur limité à 3 puis 2 cœurs (`taskset`), 12 fils de charge, sans
+`session.txt`, arrivée du capteur retardée de 10 s (`DASH_KINECT_ARRIVAL_DELAY_MS`, diagnostic : la NUI est capturée avant l'arrivée, l'hypothèse « titre plus
+rapide que XAM » est réfutée). Machine d'états du capteur dans XAM (`0x81C2B2A4`) 0→1→3→7→8→9→10→11→12 à chaque fois. Les échecs observés datent des
+constructions antérieures à `a636834` / `13d88a7` (journaux effacés par la reconstruction sur place) : cause non prouvée, à revérifier avec le capteur USB.
+**Sans capteur** (`DASH_KINECT=0`) : XAM affiche « Kinect — This game requires a Kinect Sensor » (Exit Game), puis « Exit To Dashboard » (Yes/No), comme la console.
+Yes : XAM appelle son propre `XamLoaderLaunchTitleEx` (lr `0x9010F510`), `XamAppUnloadStack`, `ExTerminateTitleProcess` puis `XexLoadExecutable("\SystemRoot\dash.xex")` ;
+`ExTerminateTitleProcess` était un stub et le jeu continuait (copyright). Désormais, en mode titre, le titre est terminé au chargement suivant (`dash_launch.cpp`,
+`TitleModeLoadAfterTermination`) : session écrite, processus terminé (code 0), le superviseur relance le Dashboard. Un autre exécutable que le Dashboard n'est pas
+pris en charge (journalisé, retour au Dashboard). Hors mode titre (Dashboard, éditeur d'avatar), `ExTerminateTitleProcess` ne fait rien, comme avant.
 Non-régression du Dashboard (variante `-xam` reconstruite avec ces changements de `common/` et `ngpu_core`, rendu natif lavapipe, 60 s) : canal Welcome affiché, aucune erreur.
+Le 1er/12 : `banc_suite.py` sur la variante `-xam` reconstruite : **OK**, 10 points de contrôle identiques aux références, 0 ligne `[error]` (un premier passage KO venait
+d'un `session.txt` laissé par un essai de Kinect Adventures! : profil déjà connecté au démarrage ; à effacer avant le banc). Skate sur recette, reconstruit (`59320b0a…`)
+contre la construction du 24/11 (`be450851…`), 60 s, mêmes touches : mêmes écrans jusqu'à « Choisir skateur », même cadence (≈ 9,7 i/s sous lavapipe pendant une
+compilation), mêmes journaux. Skate en mode générique était refusé (« décalages du périphérique non lus : pixel_shader ») depuis l'ajout de la famille `kinect-4802` :
+`SetPixelShader` y a le même score que `skate-5632` mais un contrôle en échec ; à égalité, `d3d_match.py` retient désormais la famille dont les contrôles passent.
+Skate générique reconstruit (`89e1d3ca…`, 1 007 s) : 1er lancement image noire faute de shaders (142 collectés), puis `--stages shaders,compile` et 2e lancement :
+menus natifs (« Attention : aucun profil skate trouvé »), aucun dessin ignoré, ≈ 6,6 i/s contre 9,7 sur recette (pas de mesure générique antérieure pour comparer).
+Le jeu en zone ouverte (flux de textures) n'a pas été atteint au banc.
 Outils de diagnostic employés (hors dépôt) : préchargement `PR_SET_PTRACER_ANY` pour attacher gdb, lecture de `/proc/<pid>/mem` (mémoire invitée à `0x100000000`), points d'arrêt Python gdb
 sur `dash::xamredir::CallModuleImport` (décompte des imports) et sur `XNotifyGetNext` de XAM (`sub_8187DA88`).
 

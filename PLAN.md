@@ -71,7 +71,10 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
    DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés. Le 30/11 (nuit) : **intro, écran « espace de jeu » et copyright affichés en mode titre**
    (attente du jeu sur l'écouteur de notifications de XAM, handle `0xF9…`, servie par `kernel_ob.cpp`) ; profil connecté par `session.txt` ; travail GPU soumis avant chaque
-   `InsertCallback` rendu et ses Resolve relus en mémoire invitée ; textures `k_16` / `k_16_FLOAT`. Reste : le menu, piloté par la Kinect, demande une personne suivie
-   (capteur réel ou `rec4` ; `rec3` n'a aucun squelette suivi) ; textures 1D et `k_DXT3A_AS_1_1_1_1` ; démarrage de la NUI du jeu parfois absent (1 lancement sur 3).
+   `InsertCallback` rendu et ses Resolve relus en mémoire invitée ; textures `k_16` / `k_16_FLOAT`. Le 1er/12 : textures 1D et `k_DXT3A_AS_1_1_1_1`, plans vidéo en flux
+   jamais différés (fond et dessin de la pièce cohérents), « Exit To Dashboard » sans capteur termine le titre proprement (`ExTerminateTitleProcess` en mode titre) ;
+   NUI du jeu démarrée 19 fois sur 19 (échec « 1 sur 3 » non reproduit). Reste : le menu, piloté par la Kinect, demande une personne suivie (capteur réel ou `rec4` ;
+   `rec3` n'a aucun squelette suivi) ; textes superposés de l'écran « espace de jeu » (aucun effacement par le jeu, accumulation sous la vidéo transparente :
+   comportement de la console à établir) ; 2 shaders NUI refusés par DXC.
    Détail : [docs/jeux.md](docs/jeux.md), section Kinect Adventures!.
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).
