@@ -370,6 +370,38 @@ void NoteAvatarManifestChanged(uint32_t hr) {
 bool WaitConfiguredForTitle(uint32_t lr);
 void RefuseTitleImport(const char* name, PPCContext& ctx);
 
+// Trame de squelettes du Kinect vue par dash.xex (sub_9216F930 : XamNuiSkeletonScoreUpdate(trame, …), r3 = copie de la trame de
+// NuiSkeletonGetNextFrame). Disposition lue dans XAM (sub_81B3F7F0, cœur de XamNuiSkeletonScoreUpdate) : 6 squelettes de 448 octets
+// à partir de +0x30, état de suivi en +0 (2 = suivi ; 0 non suivi, 1 position seule), identifiant de suivi en +4. Les mots +8/+12
+// sont journalisés bruts (numéro et drapeaux supposés, non vérifiés). Journal toujours actif et borné : la première trame, puis à chaque changement
+// du nombre de squelettes suivis (64 lignes au plus), et toutes les 60 s. La vue Kinect du menu (cadre en bas à droite) et le panneau
+// caméra du Kinect Tuner ne montrent que les joueurs suivis : ce journal dit si le capteur réel en suit un (Steam Deck, 1er/12).
+void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
+  if (!frame) return;
+  static std::mutex mu;
+  static int last_tracked = -1, lines = 0;
+  static int64_t last_ms = 0;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  auto rd = [base](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + a)); };
+  int tracked = 0, positioned = 0;
+  std::string states;
+  for (uint32_t i = 0; i < 6; ++i) {
+    const uint32_t st = rd(frame + 0x30 + 448 * i);
+    tracked += st == 2;
+    positioned += st == 1;
+    states += fmt::format("{}{}/{:X}", i ? " " : "", st, rd(frame + 0x34 + 448 * i));
+  }
+  std::lock_guard<std::mutex> lock(mu);
+  if ((tracked != last_tracked && lines < 64) || now - last_ms >= 60000) {
+    ++lines;
+    last_tracked = tracked;
+    last_ms = now;
+    REXLOG_INFO("[nui] trame de squelettes (mots +8 {:08X}, +12 {:08X}) : {} suivi(s), {} en position seule, état/identifiant [{}]",
+                rd(frame + 8), rd(frame + 12), tracked, positioned, states);
+  }
+}
+
 void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = s.guest.load();
   // Mode titre : tous les imports xam.xex du titre vont à XAM recompilé (Configure les lie tous) ; jamais au HLE du runtime.
@@ -399,6 +431,7 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[xamredir] {}([{}], drapeaux {:08X}, overlapped {:08X}) lr={:08X}", s.name, list, ctx.r4.u32, ctx.r5.u32,
                 static_cast<uint32_t>(ctx.lr));
   }
+  if (std::string_view(s.name) == "XamNuiSkeletonScoreUpdate") LogSkeletonFrame(ctx.r3.u32, base);
   if (fn && std::string_view(s.name) == "XNotifyQueueUI") {  // message système posté à la file de tâches de XAM (SetTitleCall)
     dash::xamrt::SetTitleCall(true);
     fn(ctx, base);
@@ -940,11 +973,75 @@ bool XamSceneAboveRest(const uint8_t* base) {
   return depth > rest.load();
 }
 
-// XamIsUIActive du Dashboard : le HLE ne compte que ses propres boîtes (xam_dialogs_shown_), jamais les scènes de XAM recompilé.
-// Après XamShowSigninUIp, dash.xex attend « interface active » puis « interface fermée » (boucles sur XamIsUIActive en
-// 0x923165D4 et 0x923165F0, puis XNotifyBroadcast) : avec 0 en permanence, il tournait sans fin dans la première boucle — plus de
-// lecture des touches, image figée sur « Sign In » (mesure du 2026-11-23). On ajoute donc l'état de XAM : scène au-dessus du
-// repos. L'export de XAM (+164 de l'état UI) ne convient pas tel quel : il vaut 1 au repos à cause de la scène de boot.
+// Détecteur de boucle d'attente (journal toujours actif, borné à 16 signalements) : dash.xex appelle XamIsUIActive à chaque image depuis
+// plusieurs points ; sa mise à jour principale (ex. 0x9216F4C8) s'arrête quand il entre dans une boucle qui ne fait qu'attendre une
+// interface de XAM en redessinant (connexion par le hub, sub_92316428 : 0x923165D8 « attendre ouverte », 0x923165F4 « attendre
+// fermée »). L'écran semble alors figé alors que les images continuent d'être présentées (Steam Deck, 1er/12). Un point d'appel
+// « régulier » (≥ 10 appels/s sur 3 s) muet depuis 8 s pendant que d'autres appellent encore est signalé, avec l'état de
+// l'interface de XAM, puis sa reprise.
+void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
+  struct LrStat {
+    int64_t first = 0, last = 0;
+    uint64_t calls = 0;
+    bool regular = false, reported = false;
+  };
+  static std::mutex mu;
+  static std::unordered_map<uint32_t, LrStat> stats;
+  static int reports = 0;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  auto ui = [base](uint32_t off) {
+    return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + off));
+  };
+  std::lock_guard<std::mutex> lock(mu);
+  // DASH_UIACTIVE_TRACE=1 : chaque changement de (réponse, masque +0, pile +36, export +164), avec l'appelant.
+  static const bool trace = [] {
+    const char* e = std::getenv("DASH_UIACTIVE_TRACE");
+    return e && *e && *e != '0';
+  }();
+  if (trace) {
+    static uint64_t prev = ~0ull;
+    const uint32_t m0 = ui(0), d = ui(36), e = ui(164);
+    const uint64_t key = (uint64_t(answer) << 48) ^ (uint64_t(m0) << 16) ^ ((d & 0xFF) << 8) ^ (e & 0xFF);
+    if (key != prev) {
+      prev = key;
+      REXLOG_INFO("[uiactive] lr {:08X} -> {} ; masque +0 {:08X}, pile +36 {}, export +164 {}", lr, answer, m0, d, e);
+    }
+  }
+  LrStat& st = stats[lr];
+  if (st.reported) {
+    REXLOG_INFO("[gel] reprise : dash.xex rappelle XamIsUIActive depuis lr {:08X} après {} s", lr, (now - st.last) / 1000);
+    st.reported = false;
+  }
+  if (!st.calls || now - st.last > 2000) {  // série interrompue : on recommence la mesure de régularité
+    st.first = now;
+    st.calls = 0;
+  }
+  ++st.calls;
+  st.last = now;
+  if (!st.regular && now - st.first >= 3000 && st.calls * 1000 >= 10 * static_cast<uint64_t>(now - st.first)) st.regular = true;
+  if (reports >= 16) return;
+  for (auto& [where, o] : stats) {
+    if (where == lr || !o.regular || o.reported || now - o.last < 8000) continue;
+    o.reported = true;
+    ++reports;
+    REXLOG_WARN("[gel] dash.xex n'appelle plus XamIsUIActive depuis lr {:08X} (appel régulier) depuis {} s, mais encore depuis lr {:08X} "
+                "(réponse {}) : boucle d'attente d'une interface de XAM ? XAM : masque +0 = {:08X}, pile de scènes +36 = {}, "
+                "export XamIsUIActive (+164) = {}",
+                where, (now - o.last) / 1000, lr, answer, ui(0), ui(36), ui(164));
+  }
+}
+
+// XamIsUIActive du Dashboard = export de XAM recompilé (mot 0x81BFCB8C, +164 de l'état UI : posé au chargement d'une application
+// système d'interface, remis à 0 à son déchargement), plus les boîtes propres au HLE (xam_dialogs_shown_).
+// Après XamShowSigninUIp, dash.xex attend « interface active » puis « interface fermée » (sub_92316428 : boucles en 0x923165D8 et
+// 0x923165F4, puis XNotifyBroadcast 0x80040016) ; avec le HLE seul (0 en permanence) il restait dans la première boucle (mesure du
+// 2026-11-23). La correction d'alors (« pile de scènes +36 au-dessus du repos ») figeait la seconde : le repos, appris au démarrage,
+// tombe à 0 quand la boîte d'erreur de démarrage du HUD se ferme, puis le HUD rechargé remet la pile à 1 : XamIsUIActive valait 1 en
+// permanence, et après une connexion par le hub (Sign In > profil : signin.xex sans scène visible, question Xbox LIVE répondue Non)
+// dash.xex attendait sans fin la fermeture (« freeze après la connexion au profil », Steam Deck du 1er/12, reproduit au banc).
+// Mesure (DASH_UIACTIVE_TRACE=1) : l'export vaut 0 au repos, 1 de 0,35 s après XamShowSigninUIp au déchargement de signin.xex.
+// DASH_UIACTIVE_SCENES=1 rétablit l'ancien critère (diagnostic).
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
   // Mode titre : l'export de XAM (+164 de l'état UI) vaut 1 au repos (scène de boot de l'application 252 toujours empilée, voir plus
@@ -954,8 +1051,18 @@ void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
     ctx.r3.u64 = (g_xam.load() && XamSceneAboveRest(base)) ? 1 : 0;
     return;
   }
+  static const bool scenes = [] {
+    const char* e = std::getenv("DASH_UIACTIVE_SCENES");
+    return e && *e && *e != '0';
+  }();
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   Dispatch(s, ctx, base);
-  if (ctx.r3.u32 == 0 && g_xam.load() && XamSceneAboveRest(base)) ctx.r3.u64 = 1;
+  if (ctx.r3.u32 == 0 && g_xam.load() && g_configured.load()) {
+    const bool xam_ui = scenes ? XamSceneAboveRest(base)
+                               : __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCB8Cu)) != 0;
+    if (xam_ui) ctx.r3.u64 = 1;
+  }
+  WatchModalWait(lr, ctx.r3.u32, base);
 }
 
 // Avatar du hub : dash.xex lie sa propre bibliothèque d'avatar (rendu 3D par le Dashboard) et ne demande à XAM que l'état
@@ -1397,6 +1504,9 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     "XamShowKeyboardUI,XamShowSigninUI,XamShowSigninUIp,XamShowCreateProfileUI,XamShowDeviceSelectorUI,"
                     "XamShowGamerCardUIForXUID,XamShowGuideUI,"
                     "XamShowAchievementsUIEx,XamShowGamerCardUI,XNotifyQueueUI,"
+                    // Kinect Tuner des réglages du Dashboard (sub_92305A70 : mode 0x840000, sub_92267068 : 0x40000) : XAM charge
+                    // Guide.NuiTroubleshooter.xex (recompilé) ; le HLE du runtime rendait 0 sans rien afficher (Deck, 1er/12).
+                    "XamShowNuiTroubleshooterUI,"
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
                     "XGetLanguage,";  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
     redirect_list += kAvatarImports;
