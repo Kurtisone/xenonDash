@@ -54,6 +54,8 @@ CODEGEN_SKIP_DIRS = ["src/audio", "src/graphics", "src/input", "src/ui", "src/sy
 CODEGEN_SKIP_THIRDPARTY = {"FFmpeg", "ffmpeg-overlay", "sdl3", "imgui", "glslang", "spirv-tools", "spirv-headers",
                            "vulkan-headers", "vulkan-loader", "vulkan-memory-allocator", "moltenvk", "tracy",
                            "renderdoc", "dxbc", "dxc", "stb", "libmspack", "catch2"}
+# Fichiers du codegen sans effet sur le code d'un jeu (commande `rexglue recompile-tests` des tests du runtime)
+CODEGEN_SKIP_FILES = {"src/rexglue/commands/test_recompiler.cpp"}
 HASH_SUFFIXES_SKIP = (".pyc", ".md")
 
 
@@ -160,6 +162,8 @@ def _files(codegen):
                 if f.endswith(HASH_SUFFIXES_SKIP):
                     continue
                 rel = os.path.join(rdp, f)
+                if codegen and rel in CODEGEN_SKIP_FILES:
+                    continue
                 if codegen and rel.startswith("src/kernel/") and f.endswith(".cpp") and f != "kernel_init.cpp":
                     continue    # implémentations HLE : sans effet sur le code généré (les noms viennent des .inc)
                 out.append((rel, os.path.join(dp, f)))

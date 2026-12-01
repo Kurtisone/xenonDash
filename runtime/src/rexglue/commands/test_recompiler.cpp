@@ -416,6 +416,8 @@ bool RecompileTests(std::string_view binDir, std::string_view asmDir, std::strin
   templateData["image_size"] = "100000";
   templateData["code_base"] = "82010000";
   templateData["code_size"] = "100000";
+  // Gabarits partagés avec le codegen (_indirect_call) : pas de function_table_base pour les tests
+  templateData["has_table_base"] = false;
 
   templateData["tests"] = nlohmann::json::array();
   size_t totalTests = 0;
