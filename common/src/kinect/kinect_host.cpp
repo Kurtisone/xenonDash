@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -63,11 +64,18 @@ constexpr size_t kHdrLen = 12;
 
 std::string UsbErr(int r) { return libusb_strerror(static_cast<libusb_error>(r)); }
 
-std::string OpenHint(int r) {
+// Droits refusés : le nœud /dev/bus/usb/BBB/DDD appartient à root. Deux remèdes au choix : l'ACL temporaire posée par l'AppImage
+// (tools/appimage/kinect_access.sh, XENONDASH_KINECT_ACCESS) ou la règle udev permanente. L'ouverture est retentée toutes les 2 s
+// tant que le capteur est présent : une ACL posée pendant l'exécution suffit.
+std::string OpenHint(int r, int bus = -1, int addr = -1) {
   std::string s = UsbErr(r);
   if (r == LIBUSB_ERROR_ACCESS) {
-    s += " : installer la règle udev tools/kinect/60-xenondash-kinect.rules "
-         "(puis udevadm control --reload && udevadm trigger, ou rebrancher le capteur)";
+    char node[48] = "";
+    if (bus >= 0) std::snprintf(node, sizeof(node), " (/dev/bus/usb/%03d/%03d)", bus, addr);
+    s += std::string(node) +
+         " : accès USB refusé ; lancer XenonDash par l'AppImage (ACL temporaire proposée, XENONDASH_KINECT_ACCESS=auto) "
+         "ou règle udev permanente (AppImage --install-udev, ou tools/kinect/60-xenondash-kinect.rules puis "
+         "udevadm control --reload && udevadm trigger)";
   }
   return s;
 }
@@ -288,7 +296,7 @@ void Host::Impl::DoRescan() {
     int r = libusb_open(seen[i].dev, &h);
     if (r != 0) {
       std::lock_guard<std::mutex> l(mu);
-      SlotOf(d).info.error = OpenHint(r);
+      SlotOf(d).info.error = OpenHint(r, seen[i].bus, seen[i].addr);
       continue;
     }
     if (d == Device::Camera) libusb_set_auto_detach_kernel_driver(h, 1);

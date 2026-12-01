@@ -29,17 +29,26 @@ Données : $DATA
   --regen-shaders              refait les shaders SPIR-V du rendu natif (dash.xex et xam.xex importés), puis quitte
   --games-dir                  affiche le dossier de jeux (défaut ~/XenonDash/Games, \$XENONDASH_GAMES_DIR) et quitte
   --data-dir                   affiche le dossier de données et quitte
+  --kinect-check               état du capteur Kinect (nœuds USB, droits, mode d'accès) et quitte
+  --install-udev               installe la règle udev permanente du capteur Kinect (mot de passe administrateur) et quitte
+  --uninstall-udev             retire cette règle et quitte
   --help                       cette aide
 Les autres options sont transmises au Dashboard (ex. --log_level=trace). Python 3 système requis pour l'import.
 Sans option et sans données, une fenêtre (zenity/kdialog) ou la console demande les chemins.
+Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash propose une fois par session une ACL temporaire
+(pkexec ou sudo) sur ses seuls nœuds USB. XENONDASH_KINECT_ACCESS=auto (défaut) | none (ne rien faire) | udev (règle attendue).
 USG
 }
 
 UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0
+KINECT="$SHARE/tools/kinect_access.sh"
 while [ $# -gt 0 ]; do
   case $1 in
     --help|-h) usage; exit 0;;
     --data-dir) echo "$DATA"; exit 0;;
+    --kinect-check) exec sh "$KINECT" check;;
+    --install-udev) exec sh "$KINECT" install-udev "$SHARE/kinect/60-xenondash-kinect.rules";;
+    --uninstall-udev) exec sh "$KINECT" uninstall-udev;;
     --import) UPDATE=$2; shift 2;;
     --import=*) UPDATE=${1#*=}; shift;;
     --modules) MODULES=$2; shift 2;;
@@ -246,5 +255,8 @@ if [ -f "$SHARE/xam" ]; then
   DASH_XAM_MODULE=$(cat "$SHARE/xam") ; export DASH_XAM_MODULE
   DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
 fi
+# Capteur Kinect : accès aux nœuds USB sans règle udev (ACL temporaire proposée une fois par session, veilleur root qui suit les
+# rebranchements ; tools/appimage/kinect_access.sh). Jamais bloquant : sans accès, le Dashboard démarre sans capteur.
+[ -f "$KINECT" ] && sh "$KINECT" ensure
 cd "$DATA" || exit 1
 exec "$HERE/usr/bin/dash" --game_data_root="$DATA" $GPU_ARG --log_file="$DATA/dash.log" "$@"
