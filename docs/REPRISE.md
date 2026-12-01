@@ -132,6 +132,8 @@ Règle : le README reste court et destiné aux utilisateurs ; tout détail techn
   `make_appimage.sh`) ; `python3 tools/runtime.py status` dit si `out/runtime` est à jour, `ensure --force` force. Dans un worktree neuf : `git submodule update --init
   --recursive` (sous-modules de `runtime/thirdparty`), puis les `assets/` du Dashboard (copies ou liens physiques : le codegen refuse un lien symbolique vers l'extérieur).
   Un changement de commit d'un sous-module de `runtime/thirdparty` est vu par `runtime.py` (empreinte), pas par les dépendances du configure : `tools/runtime.py ensure`.
+  Tests du runtime : `python3 tools/runtime.py test` (arbre `out/runtime/tests`) ; au 1er/12, 1700 sur 1707 passent, 7 échecs antérieurs à la fusion
+  (calendrier `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
 
 ## Suite
 
