@@ -514,7 +514,11 @@ def match_image(img, sigs):
             for r in mt.best(sig, topn=4):
                 ok, total, notes = check_candidate(img, sig, r)
                 entry = dict(r, family=fam, sig=sig, ok=ok, total=total, notes=notes)
-                if r["addr"] not in pool or entry["score"] > pool[r["addr"]]["score"]:
+                # meme fonction vue par deux familles : le meilleur score, puis, a egalite, la famille dont les controles passent
+                # (SetPixelShader de Skate : signatures skate-5632 et kinect-4802 identiques, seule la premiere voit son controle reussir ;
+                # garder la seconde baissait la confiance sous le seuil de lecture des champs et le mode generique refusait Skate)
+                rank = lambda e: (e["score"], e["ok"] / e["total"] if e["total"] else 1.0)
+                if r["addr"] not in pool or rank(entry) > rank(pool[r["addr"]]):
                     pool[r["addr"]] = entry
         pools[role] = sorted(pool.values(), key=lambda e: -e["score"])
     # passe 1 : meilleur de chaque role
