@@ -1,5 +1,11 @@
 # Ghidra : XAM et Dashboard Kinect 2.0.13604
 
+Projet Ghidra de XAM et de `dash.xex` (aussi `dashnui`, `nuihub`, `nuifirstuse`) : noms partagés et décompilation.
+À lire avant toute rétro-ingénierie : `tools/ghidra/xd_ghidra.py`, noms établis dans `symbols/`.
+Consigner tout nom établi dans `symbols/2.0.13604.0/`.
+
+Sommaire : Prérequis ; Commandes ; D'où viennent les noms ; Ce que fait XdApplySymbols.java ; Limites.
+
 But : lire une fonction en C décompilé à côté du code généré par ReXGlue, avec des noms partagés par toutes les sessions (fichier de symboles versionné). Ghidra ne sert qu'à **comprendre** :
 le Dashboard reste recompilé, rien de Ghidra n'est exécuté.
 

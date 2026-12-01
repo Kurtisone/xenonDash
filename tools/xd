@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""xd : commandes courantes du chantier XenonDash (enveloppes des outils existants).
+
+usage: tools/xd <commande> [options]      (tools/xd help : liste ; tools/xd <commande> -h : options)
+
+  status    git, branches, worktrees, empreinte du runtime, disque, processus de test
+  build     compile le Dashboard 13604 xam (cmake preset linux-amd64-relwithdebinfo)
+  runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
+  appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect-deck.AppImage, taille, sha256
+  test      tests Python rapides (tools/tests) ; --suite : banc visuel (~4 min) ; --runtime : tests catch2
+  run       lance le Dashboard (Xvfb + lavapipe, copie des données) via tools/banc.py, capture PNG, arrêt
+  png       convertit une capture PPM ou XWD en PNG (tools/ppm2png.py)
+  log       résume un journal dash.log (erreurs, gels, squelettes, présentations) en ~30 lignes
+  clean     arrête les processus de test, supprime les temporaires (--dry-run pour simuler)
+  sync      fast-forward sur main, poussée, nettoyage des branches/worktrees fusionnés (--dry-run)
+  worktree  crée un worktree jetable (assets et sous-modules compris) : tools/xd worktree <nom>
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+RACINE = os.path.dirname(ICI)
+VERSION = "2.0.13604.0-xam"
+DASH = os.path.join(RACINE, "dashboards", VERSION)
+PRESET = "linux-amd64-relwithdebinfo"
+APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
+DECK = os.path.expanduser("~/XenonDash/XenonDash-Kinect-deck.AppImage")
+PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "weston")
+
+
+def erreur(msg, code=1):
+    print(f"xd : {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def sh(cmd, cwd=None, check=True, capture=False, dry=False, env=None):
+    """Lance une commande (liste). dry : l'affiche seulement."""
+    aff = " ".join(cmd)
+    if dry:
+        print(f"[simulation] {aff}")
+        return ""
+    if not capture:
+        print(f"$ {aff}", flush=True)
+    r = subprocess.run(cmd, cwd=cwd or RACINE, text=True, env=env,
+                       stdout=subprocess.PIPE if capture else None, stderr=subprocess.STDOUT if capture else None)
+    if check and r.returncode != 0:
+        erreur(f"échec ({r.returncode}) : {aff}\n{r.stdout or ''}".rstrip(), r.returncode or 1)
+    return (r.stdout or "").strip() if capture else r.returncode
+
+
+def git(*a, check=True, cwd=None):
+    return sh(["git", *a], cwd=cwd, capture=True, check=check)
+
+
+def racine_principale():
+    """Copie principale du dépôt (première entrée de git worktree list)."""
+    for l in git("worktree", "list", "--porcelain").splitlines():
+        if l.startswith("worktree "):
+            return l[9:]
+    return RACINE
+
+
+def pids(nom):
+    r = subprocess.run(["pgrep", "-x", nom, "-u", str(os.getuid())], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split()]
+
+
+def sha256(chemin):
+    h = hashlib.sha256()
+    with open(chemin, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def taille_humaine(n):
+    return f"{n} octets ({n / 1e6:.1f} Mo)"
+
+
+def verifie_assets():
+    if not os.path.exists(os.path.join(DASH, "assets", "dash.xex")):
+        erreur(f"assets du Dashboard absents ({DASH}/assets) : copie principale ou `tools/xd worktree <nom>` (liens physiques)")
+
+
+# --------------------------------------------------------------------------- commandes
+def c_status(a):
+    print("== git")
+    print(git("status", "-sb").splitlines()[0])
+    sale = git("status", "--porcelain")
+    print(f"fichiers modifiés : {len(sale.splitlines())}" if sale else "arbre propre")
+    print(git("log", "--oneline", "-1"))
+    br = [b for b in git("branch", "-a", "--format=%(refname:short)").split() if b not in ("origin", "origin/HEAD")]
+    tags = git("tag").split()
+    print(f"branches : {' '.join(br)}")
+    print(f"étiquettes : {' '.join(tags) if tags else 'aucune'}")
+    wt = [l[9:] for l in git("worktree", "list", "--porcelain").splitlines() if l.startswith("worktree ")]
+    print(f"worktrees ({len(wt)}) : " + " ; ".join(wt))
+    if set(br) - {"main", "origin/main"} or tags or len(wt) > 1:
+        print("  -> hors régime (une seule branche main, aucune étiquette, aucun worktree) : voir `tools/xd sync`")
+    print("== runtime")
+    sh([sys.executable, os.path.join(ICI, "runtime.py"), "status"], check=False)
+    print("== disque")
+    for p in {RACINE, os.path.expanduser("~")}:
+        u = shutil.disk_usage(p)
+        print(f"{p} : {u.free / 1e9:.0f} Go libres sur {u.total / 1e9:.0f} Go")
+    print("== processus de test")
+    tout = {n: pids(n) for n in PROCESSUS}
+    actifs = {n: p for n, p in tout.items() if p}
+    print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
+    print("== AppImage")
+    for f in (APPIMAGE, DECK):
+        if os.path.exists(f):
+            print(f"{f} : {taille_humaine(os.path.getsize(f))}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(f)))}")
+        else:
+            print(f"{f} : absente")
+
+
+def c_runtime(a):
+    sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"] + (["--force"] if a.force else []))
+
+
+def c_build(a):
+    if not a.dry_run:
+        verifie_assets()
+    sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"], dry=a.dry_run)
+    sh(["cmake", "--preset", PRESET], cwd=DASH, dry=a.dry_run)
+    sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
+
+
+def c_appimage(a):
+    if not a.no_build:
+        c_build(a)
+    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")
+    cmd = [os.path.join(ICI, "make_appimage.sh"), VERSION] + a.extra
+    if a.dry_run:
+        sh(cmd, dry=True)
+        print(f"[simulation] copie {APPIMAGE} -> {DECK}")
+        return
+    sh(cmd, env=env)
+    if not os.path.exists(APPIMAGE):
+        erreur(f"AppImage non produite : {APPIMAGE}")
+    os.makedirs(os.path.dirname(DECK), exist_ok=True)
+    shutil.copy2(APPIMAGE, DECK)
+    print(f"AppImage : {DECK}\ntaille : {taille_humaine(os.path.getsize(DECK))}\nsha256 : {sha256(DECK)}")
+
+
+def c_test(a):
+    if a.runtime:
+        sh([sys.executable, os.path.join(ICI, "runtime.py"), "test"])
+    elif a.suite:
+        sh([sys.executable, os.path.join(ICI, "banc_suite.py"), "run"] + a.extra)
+    else:
+        sh([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"] + a.extra)
+
+
+def c_run(a):
+    base = racine_principale()
+    ref = a.data_ref or os.path.join(base, "work/banc/refs", VERSION, "donnees")
+    if not os.path.isdir(ref):
+        erreur(f"instantané de données absent : {ref} (voir docs/banc.md ; `tools/banc.py` ne copie jamais les données)")
+    dash = os.path.join(DASH, "out/build", PRESET, "dash")
+    if not os.path.exists(dash):
+        erreur(f"{dash} absent : `tools/xd build`")
+    runs = os.environ.get("XD_BANC_RUNS", os.path.join(base, "work/banc"))
+    donnees = os.path.join(runs, f"{a.nom}-donnees")
+    banc = [sys.executable, os.path.join(ICI, "banc.py")]
+    if a.dry_run:
+        print(f"[simulation] copie {ref} -> {donnees}")
+    else:
+        if pids("dash"):
+            erreur("un dash tourne déjà (OOM, touches mal adressées) : `tools/xd clean`")
+        shutil.rmtree(donnees, ignore_errors=True)
+        shutil.copytree(ref, donnees, symlinks=True)
+    cmd = banc + ["start", a.nom, "--data", donnees, "--boot", str(a.secs)]
+    for e in a.env:
+        cmd += ["--env", e]
+    sh(cmd, dry=a.dry_run)
+    png = os.path.join(runs, a.nom, f"{a.nom}_0.png")
+    if a.dry_run:
+        return
+    if a.out and os.path.exists(png):
+        shutil.copy2(png, a.out)
+        png = a.out
+    print(f"capture : {png}")
+    if not a.keep:
+        sh(banc + ["stop", a.nom], check=False)
+    else:
+        print(f"lancé : touches `tools/banc.py keys {a.nom} <touche>`, arrêt `tools/banc.py stop {a.nom}`")
+
+
+def c_png(a):
+    sh([sys.executable, os.path.join(ICI, "ppm2png.py"), a.entree, a.sortie])
+
+
+def c_log(a):
+    if not os.path.isfile(a.fichier):
+        erreur(f"journal introuvable : {a.fichier}")
+    n = lignes = erreurs = critiques = swaps = lancements = 0
+    err, gel, nui, ngpu = {}, [], [], []
+    premier = dernier = ""
+    stops = []
+    with open(a.fichier, errors="replace") as f:
+        for l in f:
+            lignes += 1
+            m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", l)
+            if m:
+                premier = premier or m.group(1)
+                dernier = m.group(1)
+            if "dash starting" in l:
+                lancements += 1
+            if "[error]" in l:
+                erreurs += 1
+                k = re.sub(r"0x[0-9A-Fa-f]+|\d+", "#", l.split("] ", 4)[-1].strip())[:110]
+                err[k] = err.get(k, 0) + 1
+            if "[critical]" in l or "[FATAL]" in l or "*** STOP" in l:
+                critiques += 1
+                stops.append(l.strip()[:170])
+            if "[gel]" in l:
+                gel.append(l.strip()[:170])
+            if "[nui] trame de squelettes" in l:
+                nui.append(l.strip())
+            if "VdSwap" in l or "[present]" in l:
+                swaps += 1
+            if "[ngpu]" in l and re.search(r"swapchain|surface|non noirs|diag", l):
+                ngpu.append(l.strip()[:170])
+    print(f"{a.fichier} : {lignes} lignes, {premier} -> {dernier}, {lancements} lancement(s) (`dash starting`)")
+    print(f"erreurs [error] : {erreurs} ; critiques/FATAL/STOP : {critiques} ; présentations (VdSwap) : {swaps}")
+    for k, v in sorted(err.items(), key=lambda x: -x[1])[:5]:
+        print(f"  {v:6d} x {k}")
+    for s in stops[:3]:
+        print(f"  ! {s}")
+    print(f"gels [gel] : {len(gel)}")
+    for g in gel[:3]:
+        print(f"  {g}")
+    print(f"trames de squelettes [nui] : {len(nui)}")
+    for t in (nui[:1] + nui[-2:] if len(nui) > 3 else nui):
+        print(f"  {t[:170]}")
+    suivis = [int(m.group(1)) for t in nui for m in [re.search(r"(\d+) suivi", t)] if m]
+    if suivis:
+        print(f"  suivis : max {max(suivis)}, dernier {suivis[-1]}")
+    if ngpu:
+        print(f"lignes [ngpu] utiles : {len(ngpu)}")
+        for g in ngpu[:2] + ngpu[-1:]:
+            print(f"  {g}")
+
+
+def c_clean(a):
+    base = racine_principale()
+    print("== processus (par nom exact, jamais pgrep -f)")
+    for n in PROCESSUS:
+        for p in pids(n):
+            if p == os.getpid():
+                continue
+            print(f"{'[simulation] ' if a.dry_run else ''}arrêt de {n} (pid {p})")
+            if not a.dry_run:
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except OSError as e:
+                    print(f"  échec : {e}")
+    print("== temporaires")
+    cibles = [os.path.join("/tmp", x) for x in os.listdir("/tmp") if x.startswith(("xd-", "xdtest", "xenondash-tmp"))]
+    for sous in ("runs",):
+        for d in os.listdir(os.path.join(RACINE, "dashboards")):
+            p = os.path.join(RACINE, "dashboards", d, sous)
+            if os.path.isdir(p):
+                cibles.append(p)
+    for dp, dn, _ in os.walk(os.path.join(RACINE, "tools")):
+        cibles += [os.path.join(dp, d) for d in dn if d == "__pycache__"]
+    if RACINE != base and os.path.isdir(os.path.join(RACINE, "out")):  # out/ d'un worktree : jamais celui de la copie principale
+        cibles.append(os.path.join(RACINE, "out"))
+    for p in cibles:
+        # garde-fous : jamais work/, firmware/, ~/XenonDash
+        if any(x in p.split(os.sep) for x in ("work", "firmware")) or p.startswith(os.path.expanduser("~/XenonDash")):
+            continue
+        print(f"{'[simulation] ' if a.dry_run else ''}suppression {p}")
+        if not a.dry_run:
+            shutil.rmtree(p, ignore_errors=True)
+    if not cibles:
+        print("rien à supprimer")
+
+
+def c_sync(a):
+    dry = a.dry_run
+    base = racine_principale()
+    if git("status", "--porcelain"):
+        if not dry:
+            erreur("arbre non propre : commit d'abord")
+        print("(simulation) arbre non propre : une vraie synchronisation s'arrêterait ici")
+    git("fetch", "origin", "--prune")
+    cur = git("rev-parse", "--abbrev-ref", "HEAD")
+    rc = subprocess.run(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"], cwd=RACINE).returncode
+    if rc != 0:
+        erreur(f"{cur} n'est pas un fast-forward de origin/main : rebase (`git rebase origin/main`) puis relance")
+    ahead = git("rev-list", "--count", "origin/main..HEAD")
+    print(f"{cur} : {ahead} commit(s) devant origin/main")
+    if int(ahead):
+        sh(["git", "push", "origin", "HEAD:main"], dry=dry)
+    if not dry:
+        git("fetch", "origin")
+    # main local : avancé dans la copie principale (où il est extrait)
+    cible = "HEAD" if dry else "origin/main"
+    if git("rev-parse", "main") != git("rev-parse", cible):
+        if git("status", "--porcelain", cwd=base):
+            print("copie principale non propre : main local non avancé")
+        else:
+            sh(["git", "-C", base, "merge", "--ff-only", cible if not dry else "HEAD"], dry=dry)
+    # branches locales fusionnées
+    for b in git("branch", "--merged", "main", "--format=%(refname:short)").split():
+        if b not in ("main", cur):
+            sh(["git", "branch", "-d", b], check=False, dry=dry)
+    # worktrees fusionnés (sauf la copie principale, le courant, les verrouillés)
+    bloc = git("worktree", "list", "--porcelain").split("\n\n")
+    for e in bloc:
+        d = dict(l.split(" ", 1) if " " in l else (l, "") for l in e.splitlines())
+        chem, br = d.get("worktree", ""), d.get("branch", "").replace("refs/heads/", "")
+        if not chem or chem in (base, RACINE) or "locked" in d:
+            continue
+        if br and subprocess.run(["git", "merge-base", "--is-ancestor", br, "origin/main"], cwd=RACINE).returncode == 0:
+            sh(["git", "worktree", "remove", "--force", chem], dry=dry)
+            sh(["git", "branch", "-D", br], check=False, dry=dry)
+    sh(["git", "worktree", "prune"], dry=dry)
+    # branches distantes autres que main
+    for b in git("branch", "-r", "--format=%(refname:short)").split():
+        if b.startswith("origin/") and b not in ("origin/main", "origin/HEAD"):
+            if subprocess.run(["git", "merge-base", "--is-ancestor", b, "origin/main"], cwd=RACINE).returncode == 0:
+                sh(["git", "push", "origin", "--delete", b[7:]], check=False, dry=dry)
+            else:
+                print(f"branche distante non fusionnée laissée : {b}")
+    # contrôle final
+    reste = [b for b in git("branch", "-a", "--format=%(refname:short)").split() if b not in ("origin", "origin/HEAD")]
+    tags = git("tag").split()
+    print(f"branches : {' '.join(reste)} ; étiquettes : {' '.join(tags) or 'aucune'}")
+    if tags:
+        print("ATTENTION : des étiquettes existent (le dépôt n'en veut aucune)")
+    if cur != "main":
+        print(f"worktree courant ({cur}) : quitte-le (ExitWorktree remove ou `git worktree remove`) puis supprime sa branche.")
+
+
+def c_worktree(a):
+    base = racine_principale()
+    chem = os.path.join(base, ".claude", "worktrees", a.nom)
+    if os.path.exists(chem):
+        erreur(f"existe déjà : {chem}")
+    sh(["git", "-C", base, "fetch", "origin"], dry=a.dry_run)
+    sh(["git", "-C", base, "worktree", "add", "-b", f"wt-{a.nom}", chem, "origin/main"], dry=a.dry_run)
+    # assets importés (ignorés par git) : liens physiques (le codegen refuse un lien symbolique vers l'extérieur)
+    for d in sorted(os.listdir(os.path.join(base, "dashboards"))):
+        src = os.path.join(base, "dashboards", d, "assets")
+        if os.path.isdir(src):
+            dst = os.path.join(chem, "dashboards", d, "assets")
+            sh(["cp", "-al", src, dst], dry=a.dry_run)
+    if not a.no_submodules:
+        sh(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], cwd=chem if not a.dry_run else base, dry=a.dry_run)
+    print(f"worktree prêt : {chem} (branche wt-{a.nom}) ; fin : `tools/xd sync`")
+
+
+# --------------------------------------------------------------------------- analyse des arguments
+def main():
+    ap = argparse.ArgumentParser(prog="xd", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", metavar="commande")
+
+    def cmd(nom, fn, aide, dry=False):
+        p = sp.add_parser(nom, help=aide, description=aide)
+        p.set_defaults(fn=fn)
+        if dry:
+            p.add_argument("--dry-run", action="store_true", help="affiche sans exécuter")
+        return p
+
+    cmd("help", lambda a: ap.print_help(), "affiche cette aide")
+    cmd("status", c_status, "état du dépôt, du runtime, du disque, des processus")
+    p = cmd("runtime", c_runtime, "runtime.py ensure")
+    p.add_argument("--force", action="store_true")
+    p = cmd("build", c_build, "compile le Dashboard 13604 xam", dry=True)
+    p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
+    p = cmd("appimage", c_appimage, "AppImage : build, make_appimage.sh, copie, sha256", dry=True)
+    p.add_argument("--no-build", action="store_true", help="sans recompiler le Dashboard")
+    p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
+    p.add_argument("extra", nargs="*", help="options de make_appimage.sh (--no-build-tools, ...)")
+    p = cmd("test", c_test, "tests Python rapides ; --suite banc visuel ; --runtime tests du runtime")
+    p.add_argument("--suite", action="store_true")
+    p.add_argument("--runtime", action="store_true")
+    p.add_argument("extra", nargs="*")
+    p = cmd("run", c_run, "lance le Dashboard sous Xvfb + lavapipe (banc.py) et capture", dry=True)
+    p.add_argument("nom", nargs="?", default="xdrun")
+    p.add_argument("--secs", type=int, default=60, help="attente avant capture (défaut 60)")
+    p.add_argument("--env", action="append", default=[], help="K=V ajouté à l'environnement de dash")
+    p.add_argument("--out", help="copie de la capture PNG")
+    p.add_argument("--keep", action="store_true", help="ne pas arrêter dash (piloter avec banc.py keys)")
+    p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
+    p = cmd("png", c_png, "PPM (ou XWD) vers PNG")
+    p.add_argument("entree")
+    p.add_argument("sortie")
+    p = cmd("log", c_log, "résumé d'un journal dash.log")
+    p.add_argument("fichier")
+    cmd("clean", c_clean, "arrête les processus de test et supprime les temporaires", dry=True)
+    cmd("sync", c_sync, "fast-forward, poussée et nettoyage vers l'unique branche main", dry=True)
+    p = cmd("worktree", c_worktree, "worktree jetable avec assets et sous-modules", dry=True)
+    p.add_argument("nom")
+    p.add_argument("--no-submodules", action="store_true")
+    a = ap.parse_args()
+    if not a.cmd:
+        ap.print_help()
+        return
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

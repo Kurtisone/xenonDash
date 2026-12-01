@@ -66,5 +66,5 @@ personnel uniquement, ne les partagez pas. Utilisez du contenu dont vous êtes p
 
 ## Pour les développeurs
 
-Compiler, porter une version, XAM, rendu natif, reprise du travail : [docs/REPRISE.md](docs/REPRISE.md) (carte de la documentation) et [PLAN.md](PLAN.md) (décisions, To-Do).
+Compiler, porter une version, XAM, rendu natif, reprise du travail : [CLAUDE.md](CLAUDE.md) (carte de la documentation), [docs/REPRISE.md](docs/REPRISE.md) et [PLAN.md](PLAN.md) (décisions, To-Do).
 Un seul dépôt : `git clone --recursive`, le moteur de recompilation (`runtime/`) se construit tout seul au premier build ([docs/compilation.md](docs/compilation.md)).
