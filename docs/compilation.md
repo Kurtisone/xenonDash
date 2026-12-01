@@ -1,5 +1,11 @@
 # Compilation et environnement de build (XenonDash 13604)
 
+Commandes de build : runtime (automatique), codegen, Dashboard, AppImage, conteneur podman, banc visuel.
+À lire pour compiler hors du poste de développement ou comprendre les fichiers absents du dépôt.
+Raccourcis : `tools/xd build`, `tools/xd appimage`.
+
+Sommaire : Hors poste de développement ; Étapes ; Banc visuel.
+
 Commandes de build. Mise en place depuis un clone et architecture du runtime : [technique.md](technique.md), « Mise en place et construction ».
 
 ## Hors poste de développement
@@ -45,6 +51,6 @@ EOF
 Un vrai GPU ne présente pas sur Xvfb (`No DRI3 support`) et la capture de la session réelle (`:0`) est noire. Le focus est obligatoire : `xdotool windowfocus $(xdotool search --onlyvisible . | tail -1)`.
 Pour reproduire la machine de l'utilisateur, monter ses vrais jeux (`-v /home/deck/XenonDash/Games:/games:ro`, `XENONDASH_GAMES_DIR=/games`) : une entrée synthétique sans fichiers plante en memset au premier present.
 Lancement minimal : `DISPLAY=:N DASH_AUDIO=nop VK_ICD_FILENAMES=… dash --game_data_root=~/.local/share/xenondash/2.0.13604.0-xam`, attendre **60 s** avant la capture (noire avant).
-Résultat attendu : XMB (Xbox LIVE, My Xbox, Welcome, Getting Started, Kinect for Xbox 360, Family First). Pour un banc pas à pas : `tools/banc.py` ([REPRISE.md](REPRISE.md)).
+Résultat attendu : XMB (Xbox LIVE, My Xbox, Welcome, Getting Started, Kinect for Xbox 360, Family First). Pour un banc pas à pas : `tools/banc.py` ([banc.md](banc.md)).
 
 **Sous gdb** : `handle SIGSEGV nostop noprint pass` est obligatoire (sinon gdb intercepte les fautes avant le récupérateur du runtime, `[rec2]`, et fabrique des plantages qui n'existent pas hors gdb).
