@@ -1212,7 +1212,7 @@ class Build:
         # 3. XenosRecomp unifie
         prog.update(message="XenosRecomp (SPIR-V)")
         env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
-               "LD_LIBRARY_PATH": os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64")}
+               "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
         run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))
@@ -1243,7 +1243,7 @@ class Build:
         run_logged([sys.executable, "-I", os.path.join(self.rdir, "tools", "scan_shaders.py"), self.game_dir, image, inp, missing], lp)
         prog.update(message="XenosRecomp (SPIR-V)")
         env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
-               "LD_LIBRARY_PATH": os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64")}
+               "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
         run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))

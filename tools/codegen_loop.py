@@ -80,7 +80,9 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
              max_iter=14, log=print, tick=None, extra=None, seeds=None, rexcrt=None, state_path=None, discover=True):
     """image : tools/d3d_match.Image. Renvoie un dict de statistiques ; leve CodegenError si pas de convergence."""
     import func_discover
-    env = dict(os.environ, LD_LIBRARY_PATH=runtime_lib)
+    # libstdc++ embarquee (AppImage sur SteamOS : XD_COMPAT_LIBS) en tete, puis l'environnement herite
+    env = dict(os.environ, LD_LIBRARY_PATH=":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), runtime_lib,
+                                                                os.environ.get("LD_LIBRARY_PATH")) if p))
     extra = dict(extra or {})
     rexcrt = dict(rexcrt or {})
     extra = {a: v for a, v in extra.items() if a not in rexcrt.values()}
