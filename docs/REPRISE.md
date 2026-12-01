@@ -4,10 +4,13 @@ Ce document permet de reprendre le travail sans l'historique de conversation. De
 **Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
 Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie). Nettoyage du disque le 29/11 :
 dossiers `out/` de la copie principale supprimés (recompiler avant usage), copies de banc et bacs à sable `work/` (`unified-test`, `lotC`, `xamproj`, …) supprimés.
-**Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`)** : le jeu tourne (≈ 60 i/s, capteur réel, NUI et rappels GPU actifs) mais l'image reste noire ; état, causes corrigées
-et pistes dans [jeux.md](jeux.md) (section Kinect Adventures!). Construction : `tools/recipe_build.py build <iso> --stages scaffold,compile,bootstrap` (le cache « à jour » ne voit pas un changement
+**Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`)** : intro, écran « espace de jeu » et copyright affichés (≈ 45-55 i/s sous lavapipe), profil connecté par
+`session.txt` ; le menu attend un joueur Kinect suivi : à valider capteur branché, une personne devant (ou rejeu `rec4`, `rec3` n'a aucun squelette suivi). État, causes corrigées
+et pistes dans [jeux.md](jeux.md) (section Kinect Adventures!). Lancement de vérification : `printf 'xuid0=<XUID>\n' > ~/.local/share/xenondash/xam/session.txt`, puis dans
+`~/.local/share/xenondash/games/4D5308ED/<empreinte>/bin` : `env -u LD_LIBRARY_PATH VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json [DASH_KINECT_REPLAY=work/kinect/rec4] ./xdgame`. Construction : `tools/recipe_build.py build <iso> --stages scaffold,compile,bootstrap` (le cache « à jour » ne voit pas un changement
 de `common/`) ; lancement sous Xvfb avec lavapipe (`VK_ICD_FILENAMES=.../lvp_icd.json`) ; RADV sous Xvfb perd sa surface et le processus meurt (erreur X).
-Changements de `common/` qui touchent aussi le Dashboard : DPC des minuteries `KeSetTimer(Ex)` réellement mis en file, `NicGetLinkState` = `0x10000` (XNet de XAM passe en « pas de câble »).
+Changements de `common/` qui touchent aussi le Dashboard : DPC des minuteries `KeSetTimer(Ex)` réellement mis en file, `NicGetLinkState` = `0x10000` (XNet de XAM passe en « pas de câble »),
+attentes `NtWaitFor*` sur les handles `0xF9…` des objets de XAM (`kernel_ob.cpp`) ; `ngpu_core` : textures `k_16` / `k_16_FLOAT`.
 **État bref** : AppImage `XenonDash-Kinect.AppImage` validée sur le Steam Deck (27/11) : hub, Guide, connexion et création de profil, clavier virtuel, plusieurs manettes, bibliothèques,
 Clock, résolution, succès et toasts par XAM. Le 28/11 : **Customize Avatar ouvre le vrai éditeur `AvatarEditor.xex` recompilé** (second exécutable `avatar`, aller-retour par le superviseur,
 validé au banc et depuis l'AppImage, à vérifier sur le Deck), icônes de ses grilles nettes, retour sur My Xbox ; paramètres système persistants (`xconfig.toml` dans le dossier

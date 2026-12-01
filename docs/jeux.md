@@ -215,6 +215,27 @@ XAM scrutés (≈ 15 s) : `XamUserGetDeviceContext` (utilisateurs 0 à 3 → `0x
 `XamNuiCameraTiltGetStatus`. Pistes : (a) le travail GPU de la NUI n'est pas relu (`ReadResolvedNow` du Dashboard) : la façade générique rend ce travail au `Swap` suivant, après que les rappels
 ont été appelés, la NUI lit donc une mémoire périmée ; il faut rendre le périphérique NUI au point du rappel et relire ses Resolve (pavage, boutisme) avant de mettre le rappel en file ;
 (b) aucun profil connecté (le mode HLE en avait un ; l'intro s'affichait alors) ; (c) textures 1D ignorées (`dimension 0 format 24/25/26/6`).
+**Suite (30/11, nuit) : intro, écran « espace de jeu » et copyright affichés en mode titre.** Cause de l'image noire, prouvée au débogueur : un fil du jeu
+(`sub_82C87A10`) attend par `NtWaitForMultipleObjectsEx(WaitAny)` son écouteur de notifications de XAM et deux événements. L'écouteur est un objet que XAM recompilé
+crée par `ObCreateObject` / `ObInsertObject` (`sub_8187D9A8`, type `0x81BE1014` « Notf », handle `0xF9000040` de `kernel_ob.cpp`) ; le SDK ne connaît pas ces handles et
+rendait `0xC000000D` sans attendre, environ 2 700 fois par seconde : le jeu ne lisait aucune notification et ne quittait pas son chargement (dernier fichier ouvert :
+`AvatarAssetPack:\`). `kernel_ob.cpp` sert maintenant `NtWaitForSingleObjectEx` et `NtWaitForMultipleObjectsEx` pour ses handles comme le noyau de la console :
+l'objet attendu est celui du champ `DefaultObject` du descripteur de type (+0x14 : décalage dans le corps s'il est positif, ici l'événement à corps + 0xC ; adresse
+d'un objet global sinon). Résultat : logo « Good Science », écran « espace de jeu » (silhouettes devant la télévision), puis « (C) 2010 MICROSOFT CORPORATION. »,
+où le jeu attend un joueur Kinect (comme en HLE).
+Profil : `session.txt` (`xuid0=<XUID>` dans `~/.local/share/xenondash/xam/`, écrit par le Dashboard au lancement) est lu en mode titre et `XamUserLogon` rejoué dans
+XAM recompilé (`[session] connexion rejouée … 0x00000000`) ; `XamUserGetSigninInfo(0)` réussit. `XamUserGetDeviceContext` échoue toujours : c'est la table des
+périphériques vocaux de XAM (`sub_818AD508`, `XVoicedSendVPort`), vide sans casque, normal ; le HLE du SDK rendait un succès pour l'utilisateur 0.
+NUI et GPU : `InsertCallback` rend désormais, avant de mettre le rappel en file, le travail soumis avant lui (périphérique appelant et périphériques sans `Swap`) et relit
+ses Resolve en mémoire invitée (pavage, endianness de la texture de destination, comme `NuiResolved` du Dashboard) ; le fil appelant attend. Kinect Adventures! insère
+ses rappels (`82D23FF8` type 1, `82D1F6C8` type 0) sur le périphérique d'affichage juste après le `Swap`, sans travail entre deux : rien à rendre. Seules deux relectures
+au démarrage (64x30, `0x14D40000`, appel `82D4C700`, périphérique `41F06C80`) : avec le rejeu `rec3` (aucun squelette suivi, voir kinect.md) la NUI du jeu ne lance
+pas de travail GPU par image ; à valider avec une personne devant le capteur réel (ou `rec4`). Textures : `k_16` et `k_16_FLOAT` (images de profondeur) ajoutées à
+`ngpu_core` ; restent ignorées, seulement dans les 300 premières images (aucune hausse ensuite, intro et copyright corrects) : 1D (`k_8_8_8_8`, `k_16`, `k_16_16`,
+`k_16_16_16_16`, ≤ 3 fois chacune) et 2D `k_DXT3A_AS_1_1_1_1` (26 fois). Hypothèse : l'écran « espace de jeu » superpose plusieurs langues de son titre (masque
+`k_DXT3A_AS_1_1_1_1` ignoré ?), à vérifier. Démarrage de la NUI du jeu (périphérique `41F06C80`, rappels GPU) absent dans 1 lancement sur 3, sans cause trouvée.
+Sans capteur (`DASH_KINECT=0`), XAM affiche « Exit To Dashboard » par-dessus l'image du jeu.
+Non-régression du Dashboard (variante `-xam` reconstruite avec ces changements de `common/` et `ngpu_core`, rendu natif lavapipe, 60 s) : canal Welcome affiché, aucune erreur.
 Outils de diagnostic employés (hors dépôt) : préchargement `PR_SET_PTRACER_ANY` pour attacher gdb, lecture de `/proc/<pid>/mem` (mémoire invitée à `0x100000000`), points d'arrêt Python gdb
 sur `dash::xamredir::CallModuleImport` (décompte des imports) et sur `XNotifyGetNext` de XAM (`sub_8187DA88`).
 

@@ -69,7 +69,9 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
    recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
    Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
-   DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés ; le jeu tourne à ≈ 60 i/s avec le capteur réel mais l'image reste **noire** (un dessin par image).
-   Prochaines étapes : relire les Resolve du périphérique NUI au point de chaque rappel (comme `NuiResolved` du Dashboard) ; trouver ce qu'attend la tâche principale
-   (`sub_82A39248`) ; profil connecté en mode titre. Détail : [docs/jeux.md](docs/jeux.md), section Kinect Adventures!.
+   DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés. Le 30/11 (nuit) : **intro, écran « espace de jeu » et copyright affichés en mode titre**
+   (attente du jeu sur l'écouteur de notifications de XAM, handle `0xF9…`, servie par `kernel_ob.cpp`) ; profil connecté par `session.txt` ; travail GPU soumis avant chaque
+   `InsertCallback` rendu et ses Resolve relus en mémoire invitée ; textures `k_16` / `k_16_FLOAT`. Reste : le menu, piloté par la Kinect, demande une personne suivie
+   (capteur réel ou `rec4` ; `rec3` n'a aucun squelette suivi) ; textures 1D et `k_DXT3A_AS_1_1_1_1` ; démarrage de la NUI du jeu parfois absent (1 lancement sur 3).
+   Détail : [docs/jeux.md](docs/jeux.md), section Kinect Adventures!.
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).
