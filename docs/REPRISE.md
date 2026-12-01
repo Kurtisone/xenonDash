@@ -21,6 +21,8 @@ Tuner s'ouvre (menu, Sensor Position), sa fermeture rend la main. Celui du Guide
 boucle d'attente de `dash.xex`, avec masque +0, pile +36 et export +164 de XAM ; puis `[gel] reprise`), `[nui] trame de squelettes`
 (états de suivi des 6 squelettes de la trame lue par `dash.xex`, à chaque changement du nombre de suivis et toutes les 60 s) : dira si le
 capteur réel du Deck suit l'utilisateur, condition supposée de la silhouette dans la vue Kinect (cadre noir, hypothèse non prouvée).
+AppImage de ce correctif : `~/XenonDash/XenonDash-Kinect-deck.AppImage` (203 618 808 octets, sha256 `362b2003…eabef9`) ; testée sous
+Xvfb + lavapipe (connexion par le hub OK, `[nui]` présent, aucun `[gel]`) ; banc RADV/weston non disponible sur la machine. Suite du banc : 10/10.
 Ancien constat (branche `deck-radv-diag`), « cadre noir après la sélection du profil » : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
 développement, weston 15 headless extrait hors système, voir [technique.md](technique.md), AppImage) : Welcome, Guide, connexion par le Guide (X puis A), My Xbox
 connecté avec l'avatar, rejeu Kinect `rec2` : tout s'affiche (95-99 % de pixels non noirs). Seul élément noir : la vue Kinect en bas à droite (silhouettes des seuls
