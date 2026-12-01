@@ -1,3 +1,7 @@
+> **XenonDash** : ce dossier est le runtime de XenonDash (fork de ReXGlue, ex-dépôt `xenondash-sdk` fusionné avec son historique). Il n'est plus
+> installé à part : `tools/runtime.py` le construit dans `out/runtime/` quand ses sources changent (voir `docs/technique.md`). Le texte ci-dessous est
+> celui de ReXGlue en amont, où « SDK » désigne ce même runtime.
+
 > [!CAUTION]
 > This project is in early development. Expect things to not work quite right and there to be significant changes and breaking public API updates as development progresses. Contributions and feedback are welcome, but please be aware that the codebase is still evolving rapidly.
 
