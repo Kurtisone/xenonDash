@@ -14,7 +14,7 @@ struct TexInfo {
 };
 
 TexInfo DescribeTexture(const FetchConst& f);
-// Adresse physique hôte d'une base de texture : les vues invitées 0xE0000000+ (pages de 4 Ko) sont décalées de 0x1000 par le SDK
+// Adresse physique hôte d'une base de texture : les vues invitées 0xE0000000+ (pages de 4 Ko) sont décalées de 0x1000 par le runtime
 // (comme le plugin « xenos » : sans ce décalage, on lit la page voisine).
 inline uint32_t PhysAddr(uint32_t base) { return (base & 0x1FFFFFFFu) + (base >= 0xE0000000u ? 0x1000u : 0u); }
 // Taille en octets de la zone de données lue (pour la détection de modifications).

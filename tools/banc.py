@@ -14,7 +14,7 @@ Sous-commandes :
         retire une variable de l'environnement de dash (Dashboards sans XAM recompilé, 6770 ou 17559 : --unset
         DASH_XAM_MODULE --unset DASH_PROFILE_MODE, dont la seule présence active XAM recompilé ; le Dashboard Kinect,
         variante unique, les remet lui-même) ; --gdb lance dash sous gdb, qui écrit dans
-        out.log la pile du fil fautif, l'instruction et les registres de la faute quand un signal échappe au SDK
+        out.log la pile du fil fautif, l'instruction et les registres de la faute quand un signal échappe au runtime
         (plantage sans autre trace), puis les commandes gdb du fichier F ; P est lu avant le lancement (points
         d'arrêt ou de surveillance)
   keys  <nom> <touche>... [--pause S]   envoie les touches (tools/xkeys.py), attend S s (3), capture la suivante
@@ -162,7 +162,7 @@ def cmd_start(a):
         "DISPLAY": f":{a.display}",
         "VK_ICD_FILENAMES": LVP,
         "DASH_AUDIO": "nop",
-        "LD_LIBRARY_PATH": os.path.join(ROOT, "sdk/lib"),
+        "LD_LIBRARY_PATH": os.path.join(ROOT, "out/runtime/stage/lib"),   # runtime du dépôt (tools/runtime.py) ; dash a aussi sa copie voisine
         # Comme tools/appimage/AppRun (variante XAM) :
         "DASH_XAM_MODULE": "2",
         "DASH_PROFILE_MODE": "xam",
@@ -197,11 +197,11 @@ def cmd_start(a):
             env.pop(k, None)
     gdb_x, gdb_pre = getattr(a, "gdb_x", None), getattr(a, "gdb_pre", None)
     if getattr(a, "gdb", False) or gdb_x or gdb_pre:
-        # Plantage sans trace (le noyau n'en garde pas de core) : gdb laisse passer au gestionnaire d'exceptions du SDK
+        # Plantage sans trace (le noyau n'en garde pas de core) : gdb laisse passer au gestionnaire d'exceptions du runtime
         # les signaux qu'il traite (accès MMIO, surveillance d'écriture du GPU) et s'arrête sur raise(), qu'appelle
         # DispatchUnhandledSignal (core/exception_handler_posix.cpp) pour un signal qu'il ne traite pas, après avoir
         # rétabli le traitement par défaut. La pile du fil fautif va dans out.log, puis le cadre 3 (raise, gestionnaire
-        # du SDK, cadre du signal, puis la fonction fautive) : instruction et registres au moment de la faute ; ensuite
+        # du runtime, cadre du signal, puis la fonction fautive) : instruction et registres au moment de la faute ; ensuite
         # les commandes du fichier --gdb-x, s'il y en a un, et gdb termine dash. Le fichier --gdb-pre est lu avant le
         # lancement (points d'arrêt ou de surveillance, en Python au besoin).
         extra = ["-x", os.path.abspath(gdb_x)] if gdb_x else []

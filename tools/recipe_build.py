@@ -33,13 +33,15 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import codegen_loop
 import d3d_match
+import runtime as xd_runtime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAMES = os.path.join(ROOT, "games")
 TOOLS = os.path.join(ROOT, "tools")
 TEMPLATE = os.path.join(TOOLS, "templates", "game")
-SDK = os.environ.get("XD_SDK", os.path.join(ROOT, "sdk"))
-REXGLUE = os.path.join(SDK, "bin", "rexglue")
+# Runtime (runtime/ du depot) : tools/runtime.py le construit ou le reconstruit si ses sources ont change (empreinte) ; dans
+# l'AppImage, runtime precompile embarque (out/runtime/stage). REXGLUE n'est utilisable qu'apres rexglue_bin().
+REXGLUE = xd_runtime.rexglue()
 XENOSRECOMP = os.environ.get(
     "XD_XENOSRECOMP", os.path.join(ROOT, "work", "XenosRecomp-unified", "build", "XenosRecomp", "XenosRecomp"))
 XENOSRECOMP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(XENOSRECOMP)))
@@ -48,7 +50,7 @@ RECIPE_SCHEMA = 1
 ENGINE_REV = 2   # a incrementer quand la disposition des produits du cache (bin/, build.ok...) change
 # Mode titre (XD_XAM, docs/jeux.md) : XAM 13604 recompile charge dans le processus du jeu. Sa table de dispatch (0x84000000) et celles de ses
 # modules (0x84800000-0x856xxxxx) recouvriraient la table du jeu placee par defaut a la fin de son image (Kinect Adventures! : 0x83DE0000,
-# ~37 Mo) : la table du jeu est deplacee au-dessus (le SDK refuse tout recouvrement au chargement).
+# ~37 Mo) : la table du jeu est deplacee au-dessus (le runtime refuse tout recouvrement au chargement).
 XAM_TITLE_TABLE_BASE = 0x86000000
 # Bibliotheques des modules de XAM 13604 recompiles (dashboards/2.0.13604.0-xam) ; dashnui et dash.nuihub sont des modules du Dashboard.
 XAM_LIBS_SKIP = ("libdash_dashnui.so", "libdash_dash_nuihub.so")
@@ -91,7 +93,7 @@ def xam_title_wanted(xex, image_path):
     if e in ("0", "1"):
         return e == "1", f"XD_XAM={e}"
     xam = {}
-    path = os.path.join(ROOT, "third_party", "xenondash-sdk", "src", "kernel", "xam", "export_table.inc")
+    path = xd_runtime.export_table("xam")
     for m in re.finditer(r"XE_EXPORT\(\s*(\w+),\s*(0x[0-9A-Fa-f]+),\s*(\w+),\s*(\w+)\)", open(path).read()):
         xam[int(m.group(2), 16)] = m.group(3)
     img = d3d_match.Image(image_path, xex=xex)
@@ -202,8 +204,7 @@ def decode_image(xex, work):
     """Image PE decodee (dechiffree/decompressee) par `rexglue dump-xex` ; renvoie (chemin, sha256)."""
     out = os.path.join(work, "image")
     shutil.rmtree(out, ignore_errors=True)
-    r = subprocess.run([REXGLUE, "dump-xex", xex, out], env=dict(os.environ, LD_LIBRARY_PATH=os.path.join(SDK, "lib")),
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run([rexglue_bin(), "dump-xex", xex, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     bins = [f for f in os.listdir(out)] if os.path.isdir(out) else []
     bins = [f for f in bins if f.endswith(".bin")]
     if r.returncode != 0 or not bins:
@@ -242,14 +243,50 @@ def match_xex(recipe, info):
     return None
 
 
-def sdk_id():
-    h = hashlib.sha256()
-    for p in (REXGLUE, os.path.join(SDK, "lib", "librexruntime.so")):
-        if os.path.isfile(p):
-            h.update(open(p, "rb").read())
-    v = subprocess.run([REXGLUE, "--version"], env=dict(os.environ, LD_LIBRARY_PATH=os.path.join(SDK, "lib")),
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip().splitlines()
-    return (v[-1] if v else "?"), h.hexdigest()[:12]
+_RUNTIME_READY = False
+
+
+def rexglue_bin():
+    """rexglue du runtime a jour : premier appel = tools/runtime.py ensure (reconstruction si les sources du runtime ont change ;
+    rien a faire dans l'AppImage, runtime precompile)."""
+    global _RUNTIME_READY
+    if not _RUNTIME_READY:
+        try:
+            xd_runtime.ensure()
+        except RuntimeError as e:
+            raise RecipeError(f"runtime indisponible : {e}")
+        _RUNTIME_READY = True
+    return REXGLUE
+
+
+def ensure_engine():
+    """Moteur de recompilation a jour avant le calcul de la cle du cache (developpement seulement ; l'AppImage embarque des outils
+    precompiles) : runtime (tools/runtime.py, reconstruit si ses sources ont change) et XenosRecomp unifie (tools/build_xenosrecomp.sh,
+    reconstruit si la serie patches/xenosrecomp a change ; sans effet sinon). XD_XENOSRECOMP designe un binaire fourni : rien a construire."""
+    rexglue_bin()
+    script = os.path.join(TOOLS, "build_xenosrecomp.sh")
+    if xd_runtime.packaged() or os.environ.get("XD_XENOSRECOMP") or not os.path.isfile(script):
+        return
+    pdir = os.path.join(ROOT, "patches", "xenosrecomp")
+    want = hashlib.sha256(b"".join(open(os.path.join(pdir, f), "rb").read() for f in sorted(os.listdir(pdir))
+                                   if f.endswith(".patch"))).hexdigest()
+    stamp = os.path.join(XENOSRECOMP_DIR, ".unified-patches")
+    have = open(stamp).read().strip() if os.path.isfile(stamp) else ""
+    if os.path.isfile(XENOSRECOMP) and have.startswith(want):
+        return
+    log("XenosRecomp unifie absent ou serie de correctifs modifiee : tools/build_xenosrecomp.sh")
+    r = subprocess.run(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if r.returncode or not os.path.isfile(XENOSRECOMP):
+        raise RecipeError("construction de XenosRecomp impossible :\n" + r.stdout[-1500:])
+
+
+def runtime_id():
+    """(empreinte du codegen, empreinte complete) des sources du runtime (tools/runtime.py). La premiere entre dans la cle du
+    cache et le cachet du codegen (le code genere n'en depend pas autrement) ; la seconde dans build.ok (compilation)."""
+    try:
+        return xd_runtime.fingerprint("codegen"), xd_runtime.fingerprint()
+    except RuntimeError as e:
+        raise RecipeError(f"runtime indisponible : {e}")
 
 
 def xenosrecomp_id():
@@ -311,7 +348,7 @@ def ngpu_prebuilt(b, env_flags, logp):
             log("ngpu_core precompile : construction unique (partagee entre les jeux)")
             run_logged(["cmake", "-S", src, "-B", tmp, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
                         "-DCMAKE_CXX_COMPILER=clang++", f"-DCMAKE_C_FLAGS={env_flags}", f"-DCMAKE_CXX_FLAGS={env_flags}",
-                        f"-DREXSDK_PREFIX={SDK}"] + ccache_args(), logp)
+                        ] + ccache_args(), logp)
             run_logged(["cmake", "--build", tmp, "-j", str(max(2, min(os.cpu_count() or 4, int(mem_available_gb() / 2.2))))], logp)
             out = d + ".tmp"
             shutil.rmtree(out, ignore_errors=True)
@@ -359,14 +396,16 @@ def recipe_rev(rdir):
 
 
 def cache_key(info, recipe, rdir):
-    sdk_ver, sdk_hash = sdk_id()
-    parts = [info["sha256_image"], str(recipe["schema"]), sdk_hash, xenosrecomp_id(), recipe_codegen_rev(rdir, recipe)]
+    rt_codegen, rt_full = runtime_id()
+    # empreinte « codegen » du runtime seulement : une retouche du noyau HLE (implementations, audio, GPU...) garde la cle et le
+    # code genere ; elle ne relance que la compilation (build.ok porte l'empreinte complete, Build.ok)
+    parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, xenosrecomp_id(), recipe_codegen_rev(rdir, recipe)]
     if recipe.get("generic"):
         # recipe_rev (moteur + gabarit + ngpu_core) n'entre PAS dans la cle : une retouche du moteur ne doit pas refaire le codegen
         # (~13 min). Elle reste verifiee dans build.ok (Build.ok) : elle ne relance que la compilation.
         parts.append("generic")
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16], {
-        "xex_image": info["sha256_image"], "sdk": sdk_ver, "sdk_hash": sdk_hash, "xenosrecomp": xenosrecomp_id(),
+        "xex_image": info["sha256_image"], "runtime_codegen": rt_codegen, "runtime": rt_full, "xenosrecomp": xenosrecomp_id(),
         "codegen_rev": parts[-1]}
 
 
@@ -897,7 +936,10 @@ class Build:
         if not os.path.isfile(p):
             return False
         try:
-            if json.load(open(p)).get("recipe_rev") != recipe_rev(self.rdir):
+            ok = json.load(open(p))
+            if ok.get("recipe_rev") != recipe_rev(self.rdir):
+                return False
+            if ok.get("keyparts", {}).get("runtime") != runtime_id()[1]:   # runtime reconstruit : recompiler le jeu (pas de codegen)
                 return False
             if self.mode == "generic":    # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
                 missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
@@ -923,10 +965,12 @@ class Build:
         for tool in ("clang", "clang++", "cmake", "ninja", "python3"):
             if not shutil.which(tool):
                 errs.append(f"outil manquant : {tool}")
-        for p, hint in ((REXGLUE, "SDK installe dans sdk/ (voir docs/technique.md)"),
-                        (XENOSRECOMP, "XenosRecomp unifie : tools/build_xenosrecomp.sh")):
-            if not os.path.isfile(p):
-                errs.append(f"{p} manquant : {hint}")
+        try:
+            rexglue_bin()     # construit le runtime s'il est absent ou perime (developpement)
+        except RecipeError as e:
+            errs.append(str(e))
+        if not os.path.isfile(XENOSRECOMP):
+            errs.append(f"{XENOSRECOMP} manquant : XenosRecomp unifie : tools/build_xenosrecomp.sh")
         if self.container:
             errs.append("l'option conteneur (--container) est documentee (docs/jeux.md) mais non implementee ici")
         if errs:
@@ -1058,7 +1102,7 @@ class Build:
 
     @staticmethod
     def rexcrt_roles(rep):
-        """Fonctions XAPI du jeu remplacees par celles du SDK ([rexcrt]) : les fibres, seulement si les cinq sont retrouvees."""
+        """Fonctions XAPI du jeu remplacees par celles du runtime ([rexcrt]) : les fibres, seulement si les cinq sont retrouvees."""
         got = {k: int(v["addr"], 16) for k, v in rep["roles"].items()
                if k in d3d_match.REXCRT_ROLES and v["confidence"] >= d3d_match.REXCRT_MIN_CONFIDENCE}
         return got if len(got) == len(d3d_match.REXCRT_ROLES) else {}
@@ -1072,13 +1116,13 @@ class Build:
         proj = os.path.join(self.cache, "project")
         name = self.recipe["codegen"]["project"]
         out = os.path.join(proj, self.recipe["codegen"]["out_directory"])
-        rev = self.keyparts["codegen_rev"] + self.keyparts["sdk_hash"]
+        rev = self.keyparts["codegen_rev"] + self.keyparts["runtime_codegen"]
         if self.mode == "generic":
             # ce qui change le code genere : la boucle, la decouverte, les fonctions crochetees/CRT/XAPI de l'analyse, les fonctions
             # declarees a l'execution ; pas le noyau de rendu ni la facade (une retouche de ngpu_core ne refait pas le codegen)
             rep_ = json.load(open(os.path.join(self.cache, "analysis.json")))
             loop_rev = sha256_tree([(TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")])[:12]
-            rev = self.keyparts["sdk_hash"] + loop_rev + hashlib.sha256(json.dumps(
+            rev = self.keyparts["runtime_codegen"] + loop_rev + hashlib.sha256(json.dumps(
                 [sorted(self.hooked_seeds()), sorted(self.crt_roles(rep_).items()), sorted(self.rexcrt_roles(rep_).items()),
                  sorted(read_user_functions(self.info["title_id"]).items())]).encode()).hexdigest()[:12]
             if getattr(self, "xam", False):
@@ -1093,7 +1137,7 @@ class Build:
 
         passes = {"i": 0, "n": 1}   # compteur de passes du codegen : entre dans le pourcentage (jamais en dessous de l'estime au temps)
         prog.tick_fn = lambda: prog.sub(min(0.95, max((time.time() - t0) / est, passes["i"] / max(1, passes["n"]))), None)
-        env = {"LD_LIBRARY_PATH": os.path.join(SDK, "lib")}
+        rexglue_bin()
         if self.mode == "generic":
             img = d3d_match.Image(os.path.join(self.cache, "image", next(f for f in os.listdir(os.path.join(self.cache, "image"))
                                                                           if f.endswith(".bin"))), xex=self.xex)
@@ -1107,7 +1151,7 @@ class Build:
                     os.remove(state)
             open(srev, "w").write(loop_rev)
             try:
-                stats = codegen_loop.run_loop(REXGLUE, os.path.join(SDK, "lib"), proj, f"{name}_manifest.toml", out, f"{name}_init.cpp",
+                stats = codegen_loop.run_loop(REXGLUE, xd_runtime.lib_dir(), proj, f"{name}_manifest.toml", out, f"{name}_init.cpp",
                                               img, os.path.join(proj, "functions.generated.toml"), ldir, crt.get("setjmp"),
                                               crt.get("longjmp"), log=log,
                                               tick=lambda i, n: (passes.update(i=i, n=n),
@@ -1125,7 +1169,7 @@ class Build:
                 f"{stats['continuations']} continuations, {stats['static_dropped']} candidats rejetes)")
         else:
             run_logged([REXGLUE, "--force", "codegen", f"{name}_manifest.toml"], os.path.join(self.cache, "codegen.log"),
-                       cwd=proj, env=env)
+                       cwd=proj)
         if not os.path.isfile(os.path.join(out, "sources.cmake")):
             raise RecipeError("codegen : sources.cmake absent")
         self.set_stamp("codegen", rev)
@@ -1134,7 +1178,7 @@ class Build:
     def do_shaders(self, prog):
         proj = os.path.join(self.cache, "project")
         sh = os.path.join(self.cache, "shaders")
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["sdk_hash"]
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"]
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
@@ -1163,7 +1207,7 @@ class Build:
         # 2. shaders compiles dans l'executable (lus dans l'image decodee)
         prog.update(message="shaders de l'executable")
         img = os.path.join(sh, "image")
-        run_logged([REXGLUE, "dump-xex", self.xex, img], lp, env={"LD_LIBRARY_PATH": os.path.join(SDK, "lib")})
+        run_logged([rexglue_bin(), "dump-xex", self.xex, img], lp)
         run_logged(py + [os.path.join(tools, s["image_shaders"]), img, inp], lp)
         # 3. XenosRecomp unifie
         prog.update(message="XenosRecomp (SPIR-V)")
@@ -1183,7 +1227,7 @@ class Build:
         """Recolte generique (balayage des fichiers du jeu et de l'image) + shaders manques d'une partie precedente."""
         missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["sdk_hash"] + f"m{nmiss}"
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}"
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
@@ -1217,7 +1261,7 @@ class Build:
         native = self.recipe.get("render", {}).get("mode") == "native"
         arch = b.get("arch_flags", "-march=x86-64-v2")
         pre = ngpu_prebuilt(self, (os.environ.get("CXXFLAGS", "") + " " + arch).strip(), lp) if native else None
-        cm = ["cmake", "-S", proj, "-B", bdir, "-G", "Ninja", f"-DCMAKE_PREFIX_PATH={SDK}", "-DCMAKE_BUILD_TYPE=Release",
+        cm = ["cmake", "-S", proj, "-B", bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
               "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
               # concatene aux flags de l'environnement (CFLAGS/CXXFLAGS : -isystem et -resource-dir de la toolchain embarquee)
               f"-DCMAKE_C_FLAGS={(os.environ.get('CFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
@@ -1306,14 +1350,10 @@ class Build:
         os.makedirs(bin_dir)
         exe = self.recipe["codegen"]["project"]
         shutil.copy(os.path.join(bdir, exe), bin_dir)
-        for d in (bdir, os.path.join(SDK, "lib")):     # librexruntime.so : RUNPATH $ORIGIN, donc a cote du binaire
-            for f in os.listdir(d):
-                if f.startswith("librexruntime") and (f.endswith(".so") or ".so." in f):
-                    shutil.copy(os.path.join(d, f), bin_dir)
-            if any(f.startswith("librexruntime") for f in os.listdir(bin_dir)):
-                break
-        if not any(f.startswith("librexruntime") for f in os.listdir(bin_dir)):
-            raise RecipeError("librexruntime.so introuvable (SDK installe dans sdk/ ?)")
+        # librexruntime.so : RUNPATH $ORIGIN, donc a cote du binaire (celle du runtime contre lequel le jeu vient d'etre lie)
+        if not os.path.isfile(xd_runtime.library()):
+            raise RecipeError(f"librexruntime.so introuvable ({xd_runtime.library()})")
+        shutil.copy(xd_runtime.library(), bin_dir)
         shutil.copy(os.path.join(proj, f"{exe}.runtime.toml"), os.path.join(bin_dir, f"{exe}.toml"))
         libs = xam_libs_dir() if getattr(self, "xam", False) else None
         if libs:
@@ -1575,6 +1615,8 @@ def main():
         if args.cmd == "identify":
             print(json.dumps(identify_report(args.source, args.generic), indent=1))
             return 0
+        if args.cmd == "build":
+            ensure_engine()     # avant la cle du cache : elle depend du runtime et de XenosRecomp
         b = Build(args.source, force=getattr(args, "force", False),
                   stages=[s for s in getattr(args, "stages", "").split(",") if s] or None,
                   jobs=getattr(args, "jobs", None), container=getattr(args, "container", False), generic=args.generic)

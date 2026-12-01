@@ -1,6 +1,6 @@
 // dash - backend audio "silencieux" pour machines sans carte son.
 //
-// Le NopAudioSystem du SDK refuse de créer un pilote (X_STATUS_NOT_IMPLEMENTED), ce
+// Le NopAudioSystem du runtime refuse de créer un pilote (X_STATUS_NOT_IMPLEMENTED), ce
 // qui fait échouer XAudioRegisterRenderDriverClient : le Dashboard désenregistre alors
 // la classe XUI XuiSoundXAudio et aucune scène ne se charge.
 //

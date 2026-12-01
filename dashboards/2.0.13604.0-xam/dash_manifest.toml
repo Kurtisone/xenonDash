@@ -14,7 +14,7 @@ includes = ["dash_overrides.toml", "overrides.toml"]
 file_path = "assets/flash/xam.xex"
 guest_path = "game:\\xam.xex"
 out_directory_path = "generated/xam"
-# Table de dispatch de XAM relocalisée (réglage du SDK) : le défaut (fin de l'image, 0x81D50000)
+# Table de dispatch de XAM relocalisée (réglage du runtime) : le défaut (fin de l'image, 0x81D50000)
 # recouvre le début de dash.xex (0x82000000 en adresse physique) ; voir docs/xam_recompile.md, palier B.
 function_table_base = 0x84000000
 includes = ["xam_overrides.toml", "xam_auto_overrides.toml"]
@@ -33,7 +33,7 @@ includes = ["hud_overrides.toml", "hud_auto_overrides.toml"]
 # Modules XUI du HUD de XAM (palier N3), recompilés comme modules. XAM les charge à la demande par XexLoadImage("<nom>.xex")
 # (nom nu renvoyé vers game:\flash\<nom>.xex par common/src/dash_xam_runtime.cpp) et les décharge ensuite (XexUnloadImage).
 # Bases fixes (non relocalisables) : vk 0x917D0000 (recouvre l'alias de XAM 0x817E0000 si les tas 0x8/0x9 sont aliasés :
-# SDK, tas séparés par défaut), deviceselector 0x916D0000, ximecore 0x91680000 ; signin, createprofile et gamerprofile ont la
+# runtime, tas séparés par défaut), deviceselector 0x916D0000, ximecore 0x91680000 ; signin, createprofile et gamerprofile ont la
 # MÊME base 0x90100000 : XAM n'en charge qu'un à la fois (docs/xam_recompile.md, palier N3).
 # Une table de dispatch par module, distincte (0x84900000-0x84E7AC18, libre).
 

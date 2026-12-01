@@ -1,4 +1,4 @@
-// XamLookupCommonStringByIndex(index) : texte d'un message de XAM, par index. Le SDK laisse cette
+// XamLookupCommonStringByIndex(index) : texte d'un message de XAM, par index. Le runtime laisse cette
 // fonction en REX_EXPORT_STUB (renvoie r3 inchangé) : XAM recevait donc l'index à la place d'un
 // pointeur de chaîne, et ses boîtes (titre et texte) s'affichaient vides ou fausses.
 //
@@ -25,7 +25,7 @@
 #include <rex/ppc/context.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 #include "dash_xam_runtime.h"
 #include "dash_xam_redirect.h"
 

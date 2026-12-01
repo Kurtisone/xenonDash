@@ -1,6 +1,6 @@
 # {{ names.original }} - ReXGlue Recompiled Project
 #
-# SDK boilerplate lives in generated/rexglue.cmake.
+# Runtime boilerplate lives in generated/rexglue.cmake (needs cmake/xenondash_runtime.cmake first).
 
 cmake_minimum_required(VERSION 3.25)
 project({{ names.original }} LANGUAGES CXX)

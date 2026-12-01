@@ -14,7 +14,7 @@ code recompilé (dash.xex)  --appels D3D-->  d3d_trace.cpp : enveloppeur par fon
 XAM (xam.xex, D3D 2099 propre) --> src_xam_d3d/ + hud_front.cpp --> SECONDE instance de ngpu_core --> image 852x480 superposée (HUD)
 ```
 
-- **Aucun plugin GPU** : `app.h` vide `config.gpu_plugin` (sauf `DASH_NGPU_DISABLE`), le SDK passe en mode détaché (fenêtre SDL seule), sans modification du SDK. `-DDASH_NATIVE_GPU=OFF` n'inclut pas `native_gpu`.
+- **Aucun plugin GPU** : `app.h` vide `config.gpu_plugin` (sauf `DASH_NGPU_DISABLE`), le runtime passe en mode détaché (fenêtre SDL seule), sans modification du runtime. `-DDASH_NATIVE_GPU=OFF` n'inclut pas `native_gpu`.
 - **Façade par profil** (`NGPU_PROFILE`, 6770 par défaut, fixé à 13604 par le CMakeLists de 13604) : `profiles/dash6770.h`, `dash13604.h`, `hud_xam13604.h` (macros `NGP_*` : adresses et décalages, sans contenu Microsoft).
 - **GPU nul** : le D3D invité scrute un bloc de retour écrit par le GPU. Un fil écrit « tout consommé » (`*(dev+fence_ptr)` ; WaitFence/Drain/Second satisfaits) et un **fil vblank 60 Hz** appelle le gestionnaire d'interruption invité.
   `Direct3D_CreateDevice` n'est pas remplacée (l'original tourne grâce au GPU nul). L'attache du GPU nul attend que `*(dev+fence_ptr)` soit non nul.
@@ -105,7 +105,7 @@ D3D 2.0.5526 ; bibliothèque D3D de `0x92120000` à `~0x925D0000`. Un seul péri
 | `92138C50`, `92138FF0`, `92139D88` | émetteurs PM4 de groupes de registres depuis le cache du périphérique (`dev+10368/10444/10528/10548`, `RB_BLENDCONTROL0 = +10552`, `RB_COLOR_MASK = +10460`) |
 
 Cause racine des écarts, à garder :
-1. **Adresse des textures de la région E** (`>= 0xE0000000`, pages de 4 Ko) : le SDK décale la mémoire de **+0x1000** ; lire `physical_membase + (base & 0x1FFFFFFF) + 0x1000` (`PhysAddr()` dans `guest_tex.h`, et aux fetch constants de l'ombre dans `front6770.cpp` / `front_profile.cpp`). Sans cela on lit la page voisine (dégradés 128x1 d'un autre dessin, couches dupliquées).
+1. **Adresse des textures de la région E** (`>= 0xE0000000`, pages de 4 Ko) : le runtime décale la mémoire de **+0x1000** ; lire `physical_membase + (base & 0x1FFFFFFF) + 0x1000` (`PhysAddr()` dans `guest_tex.h`, et aux fetch constants de l'ombre dans `front6770.cpp` / `front_profile.cpp`). Sans cela on lit la page voisine (dégradés 128x1 d'un autre dessin, couches dupliquées).
 2. Les lignes verticales, arcs et calques fantômes de l'ancien backend venaient de la lecture des fetch constants dans l'**objet D3DTexture**, sans l'état d'échantillonnage (clamp, filtres) que `SetTexture`/`SetSamplerState` fusionnent dans l'**ombre** ; le noyau n'est pas en cause.
 3. Le microcode du VS du conteneur a des `vfetch` au format 0 (D3D les complète) : la façade copie le VS et recrit les `vfetch` d'après la déclaration (fente 0, format, décalage, pas ; mini-fetch et `exp_adjust` retirés), une copie par (VS, déclaration, pas) ; éléments absents : swizzle « constantes seulement ».
 4. Les registres d'état sont valides **avant** le `Swap` d'origine : résoudre d'abord, puis laisser le `Swap` s'exécuter.
@@ -181,7 +181,7 @@ dashboards/2.0.13604.0-xam/e2e_natif.sh [secondes] [affichage]   # AppImage nati
 native_gpu/tools/run_headless_native.sh <affichage> <secondes> <nom>   # DASH_BIN=<binaire oracle> pour l'oracle ; capture runs/<nom>.png
 ```
 
-- Un build natif dont la version de SDK diffère de celle du `librexgpu-xenos.so` copié plante au démarrage de l'oracle : utiliser le build `-DDASH_NATIVE_GPU=OFF` pour l'oracle. 6770 : `-DDASH_NATIVE_GPU=ON` + `NGPU_CORE` (ON par défaut ; OFF = ancien backend).
+- Un build natif dont la version du runtime diffère de celle du `librexgpu-xenos.so` copié plante au démarrage de l'oracle : utiliser le build `-DDASH_NATIVE_GPU=OFF` pour l'oracle. 6770 : `-DDASH_NATIVE_GPU=ON` + `NGPU_CORE` (ON par défaut ; OFF = ancien backend).
 - `e2e_natif.sh` a été déplacé depuis la variante supprimée : les mesures de la section 5 ne sont pas encore refaites sur `-xam`.
 - **Diagnostics** (variables d'environnement) : `DASH_NGPU_DRAWINFO=<image>` (état, constantes, premiers sommets), `DASH_NGPU_DRAWRANGE=a:b` (bissection) et `DRAWSKIP=a:b`, `DASH_NGPU_REGVARY=<image>`, `REGDUMP=<image>`, `DASH_NGPU_DUMP=<image>:f.ppm` (image présentée),
   `DUMPRES` (texture résolue), `DASH_NGPU_STATS=1`, `DASH_NGPU_EVLOG`, `DASH_NGPU_GAMMA`, `DASH_NGPU_PIXLOG=<image>:x,y`, `DASH_NGPU_TEXPIX`, `DASH_NGPU_POINT=1`, `DASH_NGPU_NODRAW=1`, `DASH_NGPU_UPMAX=N`,

@@ -7,9 +7,6 @@ title_id = "_generic"
 name = "generic"
 generic = true
 
-[sdk]
-series = "main"             # branche du fork ReXGlue (information, non lue par les outils)
-
 [codegen]
 project = "xdgame"                   # les sources de la facade incluent generated/default/xdgame_init.h (via gen/xd_project.h)
 out_directory = "generated/default"

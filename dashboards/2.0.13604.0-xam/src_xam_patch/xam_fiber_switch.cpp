@@ -17,11 +17,11 @@
 // La fibre sortante est associée à la fibre hôte en cours sur ce fil (ou au contexte natif du fil s'il n'en exécute aucune).
 // sub_819BF0A8 (suppression d'une fibre) libère la fibre hôte qu'on avait créée.
 //
-// Pourquoi pas rex::thread::Fiber : son backend POSIX alloue la pile dans un std::vector (fiber_posix.cpp, SDK 69764e9),
+// Pourquoi pas rex::thread::Fiber : son backend POSIX alloue la pile dans un std::vector (fiber_posix.cpp, runtime 69764e9),
 // donc sans page de garde (un débordement écrase le tas en silence) et entièrement engagée (le vector la remplit de zéros).
 // Ici la pile est un mmap de kHostStackSize octets réservés sans engagement (MAP_NORESERVE : seules les pages touchées
 // comptent dans le RSS) avec une page PROT_NONE en bas : un débordement donne un SIGSEGV immédiat. On ne touche pas non plus
-// à Fiber::tls_current_ du SDK (CreateFiber/SwitchToFiber invités restent indépendants).
+// à Fiber::tls_current_ du runtime (CreateFiber/SwitchToFiber invités restent indépendants).
 //
 // Garde-fous (chacun retombe sur l'ancien comportement « bascule invitée seule » avec un WARN, comme une fibre inconnue) :
 //  - fil propriétaire : chaque fibre hôte note le pthread qui l'a créée et qui l'exécute (mis à jour à chaque bascule).

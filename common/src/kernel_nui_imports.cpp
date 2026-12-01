@@ -1,14 +1,14 @@
-// xenondash common - imports de dashnui.xex recompilé que le SDK ne sert pas (docs/xam_recompile.md, work/notes/dashnui_recomp.md).
+// xenondash common - imports de dashnui.xex recompilé que le runtime ne sert pas (docs/xam_recompile.md, work/notes/dashnui_recomp.md).
 //
 // dashnui.xex (runtime NUI de Kinect, chargé par dash.xex) importe 100 fonctions de dash.xex par ordinal (bibliothèque D3D du
 // Dashboard) et des fonctions noyau/XAM. Ici :
 //   - dash::nui::CallDashExport : exécute la fonction recompilée de dash.xex portant l'ordinal (table d'exports de dash.xex, base
 //     10000) ; appelée par les thunks de dashboards/.../src_xui/dashnui_dash_imports.cpp (produit par tools/gen_nui_dash_imports.py) ;
-//   - les imports noyau dont le SDK n'a qu'un stub (qui laisse r3, souvent « succès » à tort, et n'écrit pas ses sorties) :
+//   - les imports noyau dont le runtime n'a qu'un stub (qui laisse r3, souvent « succès » à tort, et n'écrit pas ses sorties) :
 //     KeSetTimer, EtxProducerLog/Unregister, KeSave/RestoreFloatingPointState, RtlUpcase/DowncaseUnicodeChar, XeKeysGetConsoleID,
 //     XAudio*RenderDriver*. Les imports `xam.xex` de dashnui passent par XAM recompilé (tools/gen_module_xam_imports.py).
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 #include <atomic>
 #include <chrono>
@@ -144,11 +144,11 @@ void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCC
 // ---- noyau ------------------------------------------------------------------------------------------------------------------
 
 // XexGetModuleHandle((char*)-1, &handle) : module appelant (le CRT de dash.nuihub.xex l'emploie pour construire le locator de ressource
-// « section://<module>,nuihub#... » de son habillage). Le SDK lit -1 comme un pointeur de chaîne (introuvable : *handle = 0), puis le
+// « section://<module>,nuihub#... » de son habillage). Le runtime lit -1 comme un pointeur de chaîne (introuvable : *handle = 0), puis le
 // XuiLoadSkin du Dashboard rend E_FAIL (mesuré le 2026-11-29 : import dash.xex #10226 -> 0x80004005, Kinect Hub sans scène).
-// Ici : le module recompilé de la partition système étendue dont l'image contient l'appelant (ctx.lr) ; sinon le SDK.
+// Ici : le module recompilé de la partition système étendue dont l'image contient l'appelant (ctx.lr) ; sinon le runtime.
 REX_HOOK_RAW(__imp__XexGetModuleHandle) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__XexGetModuleHandle");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__XexGetModuleHandle");
   if (ctx.r3.u32 == 0xFFFFFFFFu && ctx.r4.u32) {
     auto* ks = REX_KERNEL_STATE();
     const uint32_t lr = static_cast<uint32_t>(ctx.lr);
@@ -168,7 +168,7 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
       return;
     }
   }
-  sdk(ctx, base);
+  rt(ctx, base);
 }
 
 

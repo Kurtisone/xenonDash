@@ -12,7 +12,7 @@ FB=$D/runs/$N.fb; mkdir -p $FB
 Xvfb :79 -screen 0 1280x720x24 -fbdir $FB >/dev/null 2>&1 & XP=$!
 sleep 1
 env VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json} ${DASH_ENV:-} DISPLAY=:79 \
-    DASH_AUDIO=${DASH_AUDIO:-nop} LD_LIBRARY_PATH=$P/sdk/lib \
+    DASH_AUDIO=${DASH_AUDIO:-nop} LD_LIBRARY_PATH=$P/out/runtime/stage/lib \
     ${DASH_GDB:+gdb -q -batch -ex "set debuginfod enabled off" -ex "handle SIGSEGV SIG32 SIG33 SIG34 SIG35 SIGUSR1 SIGUSR2 SIGPIPE nostop noprint pass" -ex run --args} \
     $D/out/build/linux-amd64-relwithdebinfo/dash --game_data_root=$D/assets ${DASH_ARGS:-} \
     > $D/runs/$N.out 2>&1 & DP=$!

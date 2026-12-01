@@ -10,7 +10,7 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
 
 | Sujet | Décision |
 |---|---|
-| Runtime | **ReXGlue en fork** (`third_party/xenondash-sdk`, branche `main` ; contient les anciennes `xenondash` et `unified`) : noyau HLE, audio, entrées. Le remplacer reviendrait à réécrire Xenia |
+| Runtime | **ReXGlue dérivé, intégré au dépôt** (`runtime/`, ex-dépôt `xenondash-sdk` fusionné avec son historique le 2026-12-01) : noyau HLE, audio, entrées, codegen. Construit automatiquement quand ses sources changent (`tools/runtime.py`). Le remplacer reviendrait à réécrire Xenia |
 | XAM | **Recompilé** (module ReXGlue) quand un `xam.xex` complet et déchiffrable de la même version existe ; sinon HLE. Blades 6770 : base 1888 indéchiffrable, HLE |
 | Versions | Une par interface ; 6717, 7258, 5759, 4532, 2255 restent en l'état |
 | Zéro émulation | GPU par rendu natif D3D (`ngpu_core`, shaders traduits hors ligne) ; jeux recompilés seulement, un jeu sans rendu natif est refusé ; Xenia et le plugin `xenos` ne servent que d'oracle de comparaison |
@@ -20,7 +20,7 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
 
 ## Phases
 
-- **P0 Restructuration multi-versions (fait)** : `common/` partagé, `dashboards/<version>/`, SDK en sous-module du fork. [docs/technique.md](docs/technique.md).
+- **P0 Restructuration multi-versions (fait)** : `common/` partagé, `dashboards/<version>/`, runtime ReXGlue dérivé (dépôt unique depuis le 2026-12-01). [docs/technique.md](docs/technique.md).
 - **P1 Contenu, Stored Game Items (fait)** : sauvegardes et téléchargements en paquets STFS par profil, énumération, métadonnées, suppression, copie, import (`tools/content_import.py`). Reste : voir To-Do.
 - **P2 Chaîne de portage (fait)** : `tools/port_dashboard.sh` (extraction, assets, codegen en boucle, build, smoke) ; 6770 régénéré à l'identique.
 - **P3 Versions Blades (en partie, reporté)** : 6717 OK ; 7258 partiel ; 5759 et 4532 écran noir ; 2255 impossible (deltas sans base). Tableau : [docs/technique.md](docs/technique.md).
@@ -31,14 +31,14 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
   glibc abaissées, libstdc++ de compatibilité), recompilation de jeux contre un sysroot embarqué (SteamOS sans en-têtes), mode titre depuis l'AppImage
   ([docs/technique.md](docs/technique.md), « Steam Deck ») ; Kinect Adventures! construit depuis l'AppImage extraite sans en-têtes système.
 - **P7 Rendu natif D3D (fait pour le Kinect)** : noyau `ngpu_core`, façades 6770, 13604 et HUD de XAM, parité mesurée contre l'oracle `xenos` ([docs/ngpu_core.md](docs/ngpu_core.md)). Reste : voir To-Do (32:9 reporté).
-- **P8 Fusion des ports, recompilation à la demande (fait en grande partie)** : SDK et XenosRecomp unifiés, noyau commun, recettes (`games/<TitleID>/`, `tools/recipe_build.py`), bibliothèque de jeux, recompilateur générique
+- **P8 Fusion des ports, recompilation à la demande (fait en grande partie)** : runtime et XenosRecomp unifiés, noyau commun, recettes (`games/<TitleID>/`, `tools/recipe_build.py`), bibliothèque de jeux, recompilateur générique
   ([docs/jeux.md](docs/jeux.md)). Skate de bout en bout depuis la Game Library (12 à 25 min à froid) ; Skate en mode générique atteint son écran-titre. Les fenêtres ImGui sont retirées : le rendu est natif, aucune fenêtre ImGui ;
   la progression de construction passe par une boîte de message de XAM (palier N5). Reste : voir To-Do.
 
 ## Risques connus
 
 - Lavapipe (rendu logiciel sous Xvfb) se fige sur certaines transitions : les points que le banc ne vérifie pas se testent sur le Deck.
-- Exceptions C++ du Dashboard fatales (`RtlUnwind` absent du SDK) ; stubs du SDK qui renvoient leur 1er argument ou n'écrivent pas leurs sorties : à auditer ([docs/REPRISE.md](docs/REPRISE.md), « Pièges »).
+- Exceptions C++ du Dashboard fatales (`RtlUnwind` absent du runtime) ; stubs du runtime qui renvoient leur 1er argument ou n'écrivent pas leurs sorties : à auditer ([docs/REPRISE.md](docs/REPRISE.md), « Pièges »).
 - Temps, disque et mémoire de la recompilation d'un jeu ; chaîne de compilation chez l'utilisateur.
 
 ## To-Do (Kinect 13604)
@@ -55,7 +55,7 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    cette déconnexion ne passe donc jamais par là, ni sur console. La connexion par signin (`0x425`) non plus. Reste à trouver d'où venait le toast observé au banc avec `f97da85`
    (autre chemin de déconnexion, par le hub, `XamUserLogon` de `dash.xex` ?) : ne pas chercher dans les notifications XN_.
 3. **Interface Xbox** : relier le bouton « Achievements » du hub (`dash_guide_actions.cpp`) ; texte d'une boîte ouverte figé (`XuiTextElementSetText`) ; progression d'une vraie construction ;
-   `XamIsUIActive` encore au HLE (relances de la boîte de résolution) ; autres imports d'interface en stubs du SDK, non appelés hors ligne.
+   `XamIsUIActive` encore au HLE (relances de la boîte de résolution) ; autres imports d'interface en stubs du runtime, non appelés hors ligne.
 4. **Profil** : `XamUserReadProfileSettings(Ex)` et `Write` vers XAM (lecture par XAM : image du joueur absente ; voir [docs/xam_recompile.md](docs/xam_recompile.md)).
 5. **Succès** débloqués par un titre (aucun profil de test n'en a), notifications `XN_` de déblocage.
 6. **Résolutions et format d'image** : le mode choisi est annoncé mais le rendu reste en 1280x720 ; étirement 32:9 (reporté).

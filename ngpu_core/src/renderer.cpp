@@ -5,7 +5,7 @@
 // constantes partagees XenosRecomp). Texte d'origine : "skate1 - native D3D layer: renderer".
 // Modifications par rapport a Skate1Native (voir docs/ngpu_core.md) : cache de shaders via ShaderProvider au lieu
 // des tables compilees, listes de shaders d'interface et plage de pitch de la scene dans un Profile, taille du
-// tampon d'indices/sommets en ligne (UP) ; aucune dependance au jeu ni au SDK.
+// tampon d'indices/sommets en ligne (UP) ; aucune dependance au jeu ni au runtime.
 
 #include "renderer.h"
 
@@ -895,7 +895,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     if (inserted) ++stats_["textures (3D)"];
     return &guest;
   }
-  if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hôte (le SDK les ignore au-delà de 8192)
+  if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hôte (le runtime les ignore au-delà de 8192)
     ++stats_["texture skipped: 1D wider than 16384, format " + std::to_string(t.format)];
     return nullptr;
   }

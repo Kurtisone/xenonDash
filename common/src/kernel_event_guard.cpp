@@ -1,12 +1,12 @@
 // xenondash common - garde de KeResetEvent pour XAM recompilé (voir docs/xam_recompile.md, palier H).
 //
-// Le SDK associe à un KEVENT invité son objet natif par une signature écrite dans l'en-tête (wait_list_flink = 'REX\0',
+// Le runtime associe à un KEVENT invité son objet natif par une signature écrite dans l'en-tête (wait_list_flink = 'REX\0',
 // wait_list_blink = handle) ; XObject::GetNativeObject fait confiance à ce couple. XAM recompilé réutilise la mémoire
 // de ses objets (tâches du fil de répartition, sub_81890650) sans passer par le noyau : l'en-tête peut contenir la
-// signature d'un ancien objet dont le handle a été recyclé pour un objet d'un autre type ; le SDK convertit alors
+// signature d'un ancien objet dont le handle a été recyclé pour un objet d'un autre type ; le runtime convertit alors
 // l'objet en XEvent et XEvent::Reset() déréférence un pointeur invalide (SIGSEGV, 1 démarrage sur 6).
-// Ici : avant l'appel du SDK, un en-tête signé dont le handle ne désigne pas un événement est effacé (le SDK recrée alors
-// l'objet natif depuis le type de l'en-tête), sous le verrou global du SDK pour ne pas courir avec GetNativeObject.
+// Ici : avant l'appel du runtime, un en-tête signé dont le handle ne désigne pas un événement est effacé (le runtime recrée alors
+// l'objet natif depuis le type de l'en-tête), sous le verrou global du runtime pour ne pas courir avec GetNativeObject.
 
 #include <atomic>
 #include <cstdint>
@@ -20,7 +20,7 @@
 #include <rex/thread.h>
 
 #include "dash_xam_runtime.h"
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 namespace {
 
@@ -45,7 +45,7 @@ void GuardEvent(const char* api, uint32_t ea, uint8_t* base) {
 }  // namespace
 
 REX_HOOK_RAW(__imp__KeResetEvent) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__KeResetEvent");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__KeResetEvent");
   if (dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr))) GuardEvent("KeResetEvent", ctx.r3.u32, base);
   fn(ctx, base);
 }

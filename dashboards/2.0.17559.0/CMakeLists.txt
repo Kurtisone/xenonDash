@@ -1,6 +1,6 @@
 # dash 2.0.17559.0 - projet ReXGlue (gabarit : tools/templates/dashboard, copié par tools/port_dashboard.sh).
 #
-# Le boilerplate du SDK est dans generated/rexglue.cmake (écrit par `rexglue codegen`).
+# Le boilerplate du runtime est dans generated/rexglue.cmake (écrit par `rexglue codegen`), après cmake/xenondash_runtime.cmake.
 
 cmake_minimum_required(VERSION 3.25)
 project(dash LANGUAGES CXX)
@@ -8,6 +8,8 @@ project(dash LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Runtime du dépôt (runtime/) : construit ou reconstruit automatiquement quand ses sources changent.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/xenondash_runtime.cmake)
 include(generated/rexglue.cmake)
 
 # Code partagé entre versions (bibliothèque OBJECT : tous les hooks sont liés)
@@ -24,3 +26,4 @@ endif()
 
 target_link_libraries(dash PRIVATE xenondash_common)
 rexglue_setup_target(dash)
+xd_runtime_beside(dash)

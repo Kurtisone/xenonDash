@@ -1,6 +1,6 @@
 // Notifications de XAM recompilé destinées au Dashboard.
 //
-// Le Dashboard écoute les notifications du HLE du SDK (XNotifyGetNext HLE), pas celles de XAM recompilé (deux files distinctes) ;
+// Le Dashboard écoute les notifications du HLE du runtime (XNotifyGetNext HLE), pas celles de XAM recompilé (deux files distinctes) ;
 // seules XN_SYS_SIGNINCHANGED et PROFILESETTINGCHANGED sont déjà rediffusées (common/src/dash_xam_redirect.cpp).
 //
 // Mesure du 2026-11-27 (« les liens vers Game, Video, Music Library ne fonctionnent pas », Guide > Media/Games) : XAM traite le choix

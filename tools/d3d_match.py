@@ -39,8 +39,8 @@ import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "d3d_signatures")
-SDK = os.environ.get("XD_SDK", os.path.join(ROOT, "sdk"))
-REXGLUE = os.path.join(SDK, "bin", "rexglue")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import runtime as xd_runtime   # noqa: E402  (runtime/ du depot : rexglue, construit au besoin)
 
 # Ordinaux xboxkrnl.exe (stables d'une XDK a l'autre) des imports graphiques servant d'ancres.
 KERNEL_ORDINALS = {
@@ -86,8 +86,8 @@ def estimate_xdk(libs):
 def decode_xex(xex, outdir):
     """rexglue dump-xex -> image PE decodee ; renvoie le chemin du .bin."""
     shutil.rmtree(outdir, ignore_errors=True)
-    r = subprocess.run([REXGLUE, "dump-xex", xex, outdir], env=dict(os.environ, LD_LIBRARY_PATH=os.path.join(SDK, "lib")),
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    xd_runtime.ensure(quiet=True)
+    r = subprocess.run([xd_runtime.rexglue(), "dump-xex", xex, outdir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     bins = [f for f in os.listdir(outdir) if f.endswith(".bin")] if os.path.isdir(outdir) else []
     if r.returncode != 0 or not bins:
         raise RuntimeError("rexglue dump-xex a echoue : " + r.stdout[-500:])
@@ -594,7 +594,7 @@ REQUIRED_ROLES = ["DrawVertices", "DrawIndexedVertices", "Clear", "Resolve", "Sw
 OPTIONAL_ROLES = ["BeginVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback"]
 MIN_CONFIDENCE = 0.85
 FIELD_MIN_CONFIDENCE = 0.75    # lecture d'un decalage : un jumeau proche (Set{Vertex,Pixel}ShaderConstantF) baisse la confiance sans fausser le champ
-# Fonctions XAPI du jeu que le SDK remplace par les siennes (section [rexcrt] du codegen) : les fibres. Sans cela SwitchToFiber
+# Fonctions XAPI du jeu que le runtime remplace par les siennes (section [rexcrt] du codegen) : les fibres. Sans cela SwitchToFiber
 # recompile change la pile invitee sous une pile hote inchangee. Appliquees seulement si les cinq sont retrouvees.
 REXCRT_ROLES = ["ConvertThreadToFiber", "ConvertFiberToThread", "CreateFiber", "DeleteFiber", "SwitchToFiber"]
 REXCRT_MIN_CONFIDENCE = 0.9

@@ -4,11 +4,11 @@
 # l'argument <version> choisit seulement l'arbre de build (dashboards/<version>) dont embarquer le
 # binaire et les modules recompilés — le mode XAM s'active tout seul quand libdash_xam.so est là.
 # usage: tools/make_appimage.sh <version> [--no-strip] [--no-build-tools] [--no-toolchain]
-# --no-build-tools : sans les outils de recompilation de jeux (SDK, ngpu_core, XenosRecomp...) : AppImage légère, sans « Play Game »
+# --no-build-tools : sans les outils de recompilation de jeux (runtime précompilé, ngpu_core, XenosRecomp...) : AppImage légère, sans « Play Game »
 # --no-toolchain : sans clang/cmake/ninja embarqués (les jeux devront être recompilés ailleurs) ;
 #                 par défaut la toolchain est embarquée si elle est trouvée sur la machine de build
 # pour les jeux à recompiler.
-# Le binaire dash (déjà compilé : preset linux-amd64-relwithdebinfo) et les bibliothèques du SDK sont embarqués ;
+# Le binaire dash (déjà compilé : preset linux-amd64-relwithdebinfo) et la bibliothèque du runtime (runtime/) sont embarqués ;
 # AUCUN fichier Microsoft (dash.xex, polices, modules, shrdres) : import au premier lancement.
 # Usage personnel : le binaire contient une traduction du code Microsoft, l'AppImage n'est pas redistribuable.
 # Build embarqué : BUILD_DIR=<nom> (sous dashboards/<v>/out/build/) ou chemin absolu d'un dossier de build. Par défaut : out/build/native si le CMakeLists de la
@@ -45,10 +45,18 @@ echo "build embarqué : $BUILD (rendu : $GPU)"
 if [ $GPU = native ] && grep -a -q 'librexgpu-xenos' "$BIN"; then
   echo "le binaire natif référence encore le plugin xenos : refusé" >&2; exit 1
 fi
-for f in sdk/lib/librexruntime.so tools/xexinfo/build/xexinfo; do
-  [ -f "$R/$f" ] || { echo "manquant : $f" >&2; exit 1; }
-done
-[ $GPU = xenos ] && { [ -f "$R/sdk/lib/librexgpu-xenos.so" ] || { echo "manquant : sdk/lib/librexgpu-xenos.so" >&2; exit 1; }; }
+# Runtime (runtime/ du dépôt) : construit ou reconstruit si ses sources ont changé (empreinte, tools/runtime.py). Le Dashboard doit
+# avoir été construit contre CE runtime (librexruntime.so posée à côté de dash par cmake/xenondash_runtime.cmake) : les jeux
+# recompilés depuis l'AppImage se lient au runtime embarqué et chargent les mêmes modules libdash_*.so (mode titre).
+RT=$(python3 "$R/tools/runtime.py" ensure --print-stage) || { echo "runtime : construction impossible (out/runtime/build.log)" >&2; exit 1; }
+RTFP=$(python3 "$R/tools/runtime.py" fingerprint)
+if ! cmp -s "$RT/lib/librexruntime.so" "$BDIR/$BUILD/librexruntime.so"; then
+  echo "le Dashboard ($BDIR/$BUILD) n'a pas été reconstruit depuis la dernière modification du runtime : cmake --build d'abord" >&2
+  exit 1
+fi
+echo "runtime embarqué : empreinte $RTFP"
+[ -f "$R/tools/xexinfo/build/xexinfo" ] || { echo "manquant : tools/xexinfo/build/xexinfo" >&2; exit 1; }
+[ $GPU = xenos ] && { [ -f "$RT/lib/librexgpu-xenos.so" ] || { echo "manquant : librexgpu-xenos.so du runtime" >&2; exit 1; }; }
 TOOLS=$R/work/appimage-tools
 mkdir -p "$TOOLS"
 # appimagetool : version « continuous » (non figée), sans somme de contrôle vérifiée. APPIMAGETOOL_URL=<url> pour imposer une
@@ -76,7 +84,7 @@ else
   echo "avertissement : éditeur d'avatar absent ($AV) : Customize Avatar retombera sur le MiniCreator" >&2
 fi
 LIBS="librexruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librexgpu-xenos.so"
-for l in $LIBS; do cp "$R/sdk/lib/$l" "$A/usr/bin/$l"; done
+for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done
 # Modules recompilés de la variante (libdash_xam.so, libdash_hud.so…) : le chargeur les cherche
 # à côté de l'exécutable (GetExecutableFolder). Sans eux, l'AppImage retombe en mode HLE : pas de
 # Guide, pas de HUD XAM (mesure du 2026-11-21 : lancement neutre, « Registering module » absent).
@@ -114,29 +122,29 @@ if [ -f "$A/usr/bin/libdash_xam.so" ]; then
 fi
 cp "$R/games.example.toml" "$S/"
 # Import (xenondash_import.py) : ces modules suffisent aussi à la génération des shaders natifs (dash_shaders, hud_shaders)
-for f in port_dashboard.py stfs.py xex_resource.py xex_rekey.py xzp_alias.py d3d_match.py dash_shaders.py hud_shaders.py; do cp "$R/tools/$f" "$S/tools/"; done
+for f in port_dashboard.py runtime.py stfs.py xex_resource.py xex_rekey.py xzp_alias.py d3d_match.py dash_shaders.py hud_shaders.py; do cp "$R/tools/$f" "$S/tools/"; done
 # Capteur Kinect : accès sans règle udev (AppRun) et règle permanente facultative (--install-udev)
 cp "$R/tools/appimage/kinect_access.sh" "$R/tools/appimage/glibc_compat.py" "$S/tools/"
 mkdir -p "$S/kinect"; cp "$R/tools/kinect/60-xenondash-kinect.rules" "$S/kinect/"
 # --- Outils de recompilation de jeux (recipe_build.py, bibliothèque de jeux) : la liste ci-dessous est faite pour être étendue
 # (tout ce que le moteur de recettes appelle sous tools/ doit y figurer : tous les *.py, les dossiers de données, le gabarit).
 TOOLS_DIRS="d3d_signatures templates"          # dossiers de tools/ copiés en entier
-ROOT_DIRS="games ngpu_core native_gpu patches common" # dossiers du dépôt copiés en entier (recettes, rendu natif, correctifs XenosRecomp,
-                                                     # runtime commun lié aux jeux en mode titre)
+ROOT_DIRS="games ngpu_core native_gpu patches common cmake" # dossiers du dépôt copiés en entier (recettes, rendu natif, correctifs XenosRecomp,
+                                                     # code commun lié aux jeux en mode titre, import du runtime par CMake)
 # Toolchain de compilation (clang, clang++, cmake, ninja) : permet de recompiler un jeu depuis
 # l'AppImage, sans rien installer sur l'hôte. ~290 Mo : c'est le prix d'un clang autonome
 # (libLLVM + libclang-cpp). --no-toolchain pour l'omettre.
 if [ $BUILD_TOOLS = 1 ] && [ $TOOLCHAIN = 1 ]; then
   if command -v clang >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
-    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" "$R/sdk/lib/librexruntime.so" || \
+    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" "$RT/lib/librexruntime.so" || \
       echo "avertissement : toolchain non embarquée (les jeux ne pourront pas être recompilés depuis l'AppImage)" >&2
   else
     echo "avertissement : clang/cmake/ninja absents de la machine de build : toolchain non embarquée" >&2
   fi
 fi
 if [ $BUILD_TOOLS = 1 ]; then
-  for need in sdk/bin/rexglue sdk/include sdk/lib work/XenosRecomp-unified/build/XenosRecomp/XenosRecomp; do
-    [ -e "$R/$need" ] || { echo "manquant : $need (voir tools/build_xenosrecomp.sh et le SDK installé dans sdk/) ; --no-build-tools pour s'en passer" >&2; exit 1; }
+  for need in work/XenosRecomp-unified/build/XenosRecomp/XenosRecomp; do
+    [ -e "$R/$need" ] || { echo "manquant : $need (voir tools/build_xenosrecomp.sh) ; --no-build-tools pour s'en passer" >&2; exit 1; }
   done
   cp "$R"/tools/*.py "$S/tools/"
   for d in $TOOLS_DIRS; do cp -a "$R/tools/$d" "$S/tools/"; done
@@ -148,21 +156,22 @@ if [ $BUILD_TOOLS = 1 ]; then
   rm -rf "$S/games/"*/tests            # tests des recettes : inutiles à l'exécution
   # Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, gabarit tools/templates/game, XD_XAM) : sources de l'hôte du
   # Dashboard 13604 liées au jeu, en-têtes libmspack (common/), tables d'exports du noyau (tools/recipe_build.py,
-  # gen_title_xam_imports.py). Code XenonDash/libre uniquement (aucun fichier Microsoft).
+  # gen_title_xam_imports.py), aux mêmes chemins que dans le dépôt (runtime/...). Code XenonDash/libre uniquement (aucun fichier Microsoft).
   mkdir -p "$S/dashboards/2.0.13604.0-xam"
   cp -a "$R/dashboards/2.0.13604.0-xam/src" "$S/dashboards/2.0.13604.0-xam/"
-  TP=third_party/xenondash-sdk
-  mkdir -p "$S/$TP/thirdparty/libmspack/libmspack" "$S/$TP/src/kernel"
-  cp -a "$R/$TP/thirdparty/libmspack/libmspack/mspack" "$S/$TP/thirdparty/libmspack/libmspack/"
-  (cd "$R/$TP/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/$TP/src/kernel/" \;)
-  mkdir -p "$S/sdk"; cp -a "$R/sdk/." "$S/sdk/"   # (sdk/ peut être un lien) binaire rexglue, en-têtes, bibliothèques statiques, cmake : le projet d'un jeu s'y lie
+  mkdir -p "$S/runtime/thirdparty/libmspack/libmspack" "$S/runtime/src/kernel"
+  cp -a "$R/runtime/thirdparty/libmspack/libmspack/mspack" "$S/runtime/thirdparty/libmspack/libmspack/"
+  (cd "$R/runtime/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/runtime/src/kernel/" \;)
+  # Runtime précompilé (rexglue, librexruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
+  # jeu l'importe par cmake/xenondash_runtime.cmake ; tools/runtime.py y lit l'empreinte (fingerprint.json), sans reconstruction.
+  mkdir -p "$S/out/runtime/stage"; cp -a "$RT/." "$S/out/runtime/stage/"
   XR=work/XenosRecomp-unified
   mkdir -p "$S/$XR/build/XenosRecomp"
   cp "$R/$XR/build/XenosRecomp/XenosRecomp" "$S/$XR/build/XenosRecomp/"
   cp "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxcompiler.so" "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxil.so" "$S/$XR/build/XenosRecomp/"
   mkdir -p "$S/$XR/XenosRecomp"; cp "$R/$XR/XenosRecomp/shader_common.h" "$S/$XR/XenosRecomp/"   # lu par XenosRecomp à l'exécution (3e argument)
   mkdir -p "$S/$XR/thirdparty/dxc-bin/bin/x64"; cp "$R/$XR/thirdparty/dxc-bin/bin/x64/dxc-linux" "$S/$XR/thirdparty/dxc-bin/bin/x64/"
-  if [ $STRIP = 1 ]; then strip --strip-unneeded "$S/$XR/build/XenosRecomp/XenosRecomp" "$S/sdk/bin/rexglue" 2>/dev/null || true; fi
+  if [ $STRIP = 1 ]; then strip --strip-unneeded "$S/$XR/build/XenosRecomp/XenosRecomp" "$S/out/runtime/stage/bin/rexglue" 2>/dev/null || true; fi
   echo "outils de recompilation embarqués : $(du -sh "$S" | cut -f1) (non compressé)"
 fi
 cp "$R/tools/appimage/xenondash_import.py" "$S/tools/"

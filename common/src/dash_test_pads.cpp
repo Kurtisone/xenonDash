@@ -1,7 +1,7 @@
 // xenondash common - manettes SDL virtuelles de test (banc sans manette réelle).
 //
 // DASH_TEST_PAD_FIFO=<chemin> : crée un tube nommé lu ligne à ligne par un fil hôte. Commandes :
-//   attach <n>              branche la manette virtuelle <n> (0 à 3) : « Test Pad <n> », reconnue par le pilote SDL du SDK comme
+//   attach <n>              branche la manette virtuelle <n> (0 à 3) : « Test Pad <n> », reconnue par le pilote SDL du runtime comme
 //                           une vraie manette (ordinal libre le plus bas = utilisateur de l'InputSystem = port de XAM)
 //   detach <n>              la débranche
 //   <n> <bouton> 1|0        appuie / relâche : a b x y back guide start ls rs lb rb up down left right
@@ -78,7 +78,7 @@ void Detach(int n) {
 }
 
 void Loop(std::string path) {
-  // Le sous-système joystick est initialisé par le pilote SDL du SDK (fenêtre créée) : attendre qu'il le soit.
+  // Le sous-système joystick est initialisé par le pilote SDL du runtime (fenêtre créée) : attendre qu'il le soit.
   for (int i = 0; i < 600 && !SDL_WasInit(SDL_INIT_GAMEPAD); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   ::unlink(path.c_str());
   if (::mkfifo(path.c_str(), 0600) != 0) {

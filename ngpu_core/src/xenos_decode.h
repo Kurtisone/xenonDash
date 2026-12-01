@@ -183,7 +183,7 @@ inline void SwapEndian(uint8_t* data, size_t size, uint32_t endian) {
   }
 }
 
-// Texture fetch constant (6 dwords, xe_gpu_texture_fetch_t in the SDK).
+// Texture fetch constant (6 dwords, xe_gpu_texture_fetch_t in the runtime).
 struct TextureFetch {
   bool valid;         // type == texture
   uint32_t format;    // TextureFormat
@@ -219,7 +219,7 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   t.address = d[1] & 0xFFFFF000;
   t.dimension = (d[5] >> 9) & 3;
   if (t.dimension == 0) {
-    // 1D : largeur sur 24 bits, une seule rangée, toujours linéaire (size_1d du SDK).
+    // 1D : largeur sur 24 bits, une seule rangée, toujours linéaire (size_1d du runtime).
     t.width = (d[2] & 0xFFFFFF) + 1;
     t.height = 1;
     t.depth = 1;
@@ -282,7 +282,7 @@ inline TextureBlock GetTextureBlock(uint32_t format) {
 }
 
 // Offset of block (x, y) in a tiled 2D surface (pitch in blocks), from the
-// SDK's texture util (Xenia, after UModel).
+// runtime's texture util (Xenia, after UModel).
 inline int32_t TiledOffset2D(int32_t x, int32_t y, uint32_t pitch, uint32_t bytes_per_block_log2) {
   pitch = (pitch + 31) & ~31u;
   const int32_t macro = ((x >> 5) + (y >> 5) * int32_t(pitch >> 5)) << (bytes_per_block_log2 + 7);
@@ -312,7 +312,7 @@ inline uint32_t Log2Ceil(uint32_t v) {
 }
 inline uint32_t NextPow2(uint32_t v) { return 1u << Log2Ceil(v); }
 
-// Where one mip level of a 2D or cube texture is in guest memory (the SDK's
+// Where one mip level of a 2D or cube texture is in guest memory (the runtime's
 // GetGuestTextureLayout and GetPackedMipOffset, from Xenia).
 struct MipLevel {
   uint32_t address;       // physical address of the level (or of its packed tail)
@@ -372,7 +372,7 @@ inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
     uint32_t row_bytes = m.pitch_blocks * block.bytes;
     if (!t.tiled && stored != 0) row_bytes = align(row_bytes, 256);
     if (!t.tiled) m.pitch_blocks = row_bytes / block.bytes;
-    // Les rangées sont comptées par tuiles de 32, sauf en 1D (une rangée, GetGuestTextureLayout du SDK).
+    // Les rangées sont comptées par tuiles de 32, sauf en 1D (une rangée, GetGuestTextureLayout du runtime).
     const uint32_t rows = t.dimension == 0 ? 1 : align(align(rows_texels, block.size) / block.size, 32);
     m.slice_bytes = align(row_bytes * rows, 4096);
     if (stored == 0) {
@@ -424,7 +424,7 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
 
 // k_DXT3A_AS_1_1_1_1 : blocs de 4x4 texels de 8 octets (alpha DXT3, petit-boutiste après
 // SwapEndian, texel (x, y) aux bits 4 * (4y + x)) dont chaque bit est une composante :
-// bit 3 rouge, bit 2 vert, bit 1 bleu, bit 0 alpha (ordre du SDK, XeDXT3AAs1111TwoBlocksRowToBGRA4).
+// bit 3 rouge, bit 2 vert, bit 1 bleu, bit 0 alpha (ordre du runtime, XeDXT3AAs1111TwoBlocksRowToBGRA4).
 // Décompresse `blocks_x` x `blocks_y` blocs en texels R8G8B8A8 (0 ou 255), rangées de
 // `blocks_x * 4` texels.
 inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
@@ -447,7 +447,7 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
 }
 
 // Offset of block (x, y, z) in a tiled 3D volume (pitch and height in
-// blocks), from the SDK's texture util (XGRAPHICS::TileVolume).
+// blocks), from the runtime's texture util (XGRAPHICS::TileVolume).
 inline int32_t TiledOffset3D(int32_t x, int32_t y, int32_t z, uint32_t pitch, uint32_t height,
                              uint32_t bytes_per_block_log2) {
   pitch = (pitch + 31) & ~31u;

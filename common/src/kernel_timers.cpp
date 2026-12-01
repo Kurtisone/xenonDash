@@ -1,6 +1,6 @@
 // xenondash common - minuteries du noyau (KeInitializeTimerEx, KeSetTimerEx, KeCancelTimer) pour XAM recompilé.
 //
-// Le SDK implémente les minuteries par handle (NtCreateTimer, NtSetTimerEx), mais :
+// Le runtime implémente les minuteries par handle (NtCreateTimer, NtSetTimerEx), mais :
 // - KeSetTimerEx et KeCancelTimer sont des stubs (r3 inchangé) ;
 // - KeInitializeTimerEx ne crée pas l'objet hôte, et XObject::GetNativeObject refuse les objets de type 8/9
 //   (minuterie dans la mémoire invitée) : KeWaitForMultipleObjects renvoie alors STATUS_INVALID_PARAMETER.
@@ -8,9 +8,9 @@
 // KeWaitForMultipleObjects : il recevait 0xC000000D en boucle (100 % d'un cœur) et ne distribuait aucune tâche.
 // Ici : l'objet hôte (XTimer) est créé à l'initialisation et rattaché à l'en-tête invité, comme le fait
 // XObject::StashHandle (signature « REX\0 » dans wait_list_flink, handle dans wait_list_blink).
-// DPC (KeSetTimerEx/KeSetTimer, 4e/3e argument) : à chaque échéance le DPC est mis en file (KeInsertQueueDpc du SDK : routine
+// DPC (KeSetTimerEx/KeSetTimer, 4e/3e argument) : à chaque échéance le DPC est mis en file (KeInsertQueueDpc du runtime : routine
 // exécutée par le fil de répartition du noyau, avec la date système en arguments 1 et 2), comme le fait le noyau de la console.
-// XTimer::SetTimer du SDK ne connaît que la routine APC de NtSetTimerEx : lui passer l'adresse du KDPC mettait une APC vers une
+// XTimer::SetTimer du runtime ne connaît que la routine APC de NtSetTimerEx : lui passer l'adresse du KDPC mettait une APC vers une
 // structure de données sur le fil appelant, jamais exécutée. La minuterie périodique de 200 ms de la pile réseau de XAM
 // (sub_819246F8 : KeSetTimerEx(xnet+0x28, -200 ms, 200, xnet+8)) ne battait donc pas : XNet restait dans son état 6 et
 // XNetGetTitleXnAddr rendait « en attente » pour toujours (Kinect Adventures! boucle dessus avant son intro).
@@ -88,7 +88,7 @@ void ArmTimerDpc(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t peri
 
 namespace dash::timers {
 
-// KeSetTimerEx / KeSetTimer : arme la minuterie invitée (objet attendable du SDK) et, si `dpc` est non nul, son DPC. Renvoie
+// KeSetTimerEx / KeSetTimer : arme la minuterie invitée (objet attendable du runtime) et, si `dpc` est non nul, son DPC. Renvoie
 // TRUE si la minuterie était déjà armée, FALSE sinon (ou si l'objet est inconnu).
 uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc) {
   X_KTIMER* t = TimerAt(base, ktimer);

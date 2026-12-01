@@ -30,7 +30,7 @@ défaut `${XDG_DATA_HOME:-~/.local/share}/xenondash/library/games.auto.toml`), m
 
 ## 2. « Play Game » dans le hub 13604
 
-- **Cause racine (corrigée)** : `XamLoaderGetMediaInfoEx` était un stub du SDK. Le hub l'appelle (`sub_92236178`, `sub_922447F8`, `sub_92244748`, `sub_923133E0`) avec trois sorties avant toute action
+- **Cause racine (corrigée)** : `XamLoaderGetMediaInfoEx` était un stub du runtime. Le hub l'appelle (`sub_92236178`, `sub_922447F8`, `sub_92244748`, `sub_923133E0`) avec trois sorties avant toute action
   et abandonne en silence sur des valeurs de pile aléatoires (il compare la 3e à 0 et à -2). Correctif dans `dash_launch.cpp` : a = type de média (1 = disque de jeu, 0 sans disque), b = TitleID, c = 0 ;
   retour 0. Sémantique déduite des comparaisons du hub, non documentée ; -2 faisait afficher « aucun jeu ».
 - A sur « Play Skate » ou Play Game appelle `XamLoaderLaunchTitleEx(NULL, 0x12)` (NULL = « lancer le disque ») que `Resolve()` associe au jeu -> `LaunchGame`. Les trois imports de lancement renvoient `E_FAIL` s'ils reviennent.
@@ -55,7 +55,7 @@ défaut `${XDG_DATA_HOME:-~/.local/share}/xenondash/library/games.auto.toml`), m
 
 STFS : table de hachage tous les 170 blocs (L0), 28 900 (L1), 4 913 000 (L2) ; 1 bloc par table pour LIVE/PIRS (bit 0 de `0x37B`), 2 pour CON ; extraction refuse chemins absolus et `..`.
 SVOD : partie `DataNNNN` = 1 bloc de hachage maître + 203 sous-parties de (1 + 204 blocs de 4096 octets) ; volume XDVDFS au secteur 32 du flux reconstruit, décalages `0x2000`, `0x1000`, puis la liste ISO.
-Identité : en-tête XEX2 (TitleID, MediaID, version) ; nom et icône : ressource XDBF du XEX (chaîne et image `0x8000`), image décodée par `rexglue dump-xex` (`$XD_SDK/bin/rexglue` ou `$XD_REXGLUE`),
+Identité : en-tête XEX2 (TitleID, MediaID, version) ; nom et icône : ressource XDBF du XEX (chaîne et image `0x8000`), image décodée par `rexglue dump-xex` (runtime construit, `out/runtime/stage/bin/rexglue`, ou `$XD_REXGLUE`),
 à défaut `tools/xexinfo/build/xexinfo` (`$XD_XEXINFO`), à défaut en-tête STFS/GOD, sinon `Titre <TitleID>` sans icône.
 
 ```
@@ -96,7 +96,7 @@ tools/recipe_build.py identify|build|status|launch-info|clean <source> [--generi
 
 Étapes : `identify` (XEX, `rexglue dump-xex`, SHA-256, verrou) -> `prepare` (disque, RAM, outils) -> `extract` -> `scaffold` (gabarit `tools/templates/game/`) -> `codegen` (`rexglue codegen`) -> `shaders` (récolte + XenosRecomp,
 `shader_cache.cpp`) -> `compile` (cmake + ninja, clang hôte, `-march=x86-64-v2`, tâches = min(cœurs, RAM / 2,2 Go)) -> `bootstrap` (Xvfb + lavapipe : noyau et première image native). `--container` non implémenté.
-Cache : `$XDG_DATA_HOME/xenondash/games/<TitleID>/<clé>/` (`project/`, `shaders/`, `bin/`, `build.ok`, `progress.json`, journaux `*.log`, `stamps/`) ; clé = SHA-256 de (image XEX, schéma, SDK, XenosRecomp,
+Cache : `$XDG_DATA_HOME/xenondash/games/<TitleID>/<clé>/` (`project/`, `shaders/`, `bin/`, `build.ok`, `progress.json`, journaux `*.log`, `stamps/`) ; clé = SHA-256 de (image XEX, schéma, empreinte « codegen » du runtime, XenosRecomp,
 `[codegen]` + fichiers de codegen). Changer hooks ou façade ne refait ni codegen ni shaders. `recipe_build.py clean <TitleID>` libère tout.
 Skate : clé `d86199b86b4ee9d2`, image décodée `5b7c7cf4a9c2dafe55b13aaa1d91b5930aafbb94b5effc852ed8ac3f84196fb9` (version 0.0.0.3, MediaID `21D6D331`), 348 shaders, `shader_cache.cpp`
 `06880cfb8e8c044d1bab59f16db8544f35a0b1f786d0b7edcbab4e2f89e59553` (identique à Skate1Native) ; cache ≈ 600 Mo, build à froid 12 min sans charge (codegen 124 s, shaders 197 s, compilation 357 s, amorçage 43 s),
@@ -169,8 +169,8 @@ compilation OK, `D3DDevice captured at 40852680`, première image 1024x608 mais 
 ## 6. AppImage et test de bout en bout
 
 `tools/make_appimage.sh 2.0.13604.0-xam` produit `out/appimage/XenonDash-Kinect.AppImage` (49,9 Mo ; 19,8 Mo avec `--no-build-tools`, sans recompilation de jeux). Embarqué sous `usr/share/xenondash/` : `tools/*.py`, `d3d_signatures/`, `templates/`,
-`xexinfo`, `games/` (sans `tests/`), `ngpu_core/`, `native_gpu/`, `patches/`, `sdk/`, XenosRecomp (avec `shader_common.h`, lu à l'exécution : sans lui SIGSEGV), `libdxcompiler.so`/`libdxil.so` ; listes `TOOLS_DIRS` / `ROOT_DIRS` extensibles.
-`AppRun` crée le lien `~/.local/share/xenondash/runtime-<version>` vers `usr/share/xenondash`, exporté comme `XENONDASH_ROOT` (`ToolsRoot()`), d'où `recipe_build.py` déduit sa racine (chemins stables) ; il pose aussi `XD_SDK`,
+`xexinfo`, `games/` (sans `tests/`), `ngpu_core/`, `native_gpu/`, `patches/`, `cmake/`, runtime précompilé (`out/runtime/stage`), XenosRecomp (avec `shader_common.h`, lu à l'exécution : sans lui SIGSEGV), `libdxcompiler.so`/`libdxil.so` ; listes `TOOLS_DIRS` / `ROOT_DIRS` extensibles.
+`AppRun` crée le lien `~/.local/share/xenondash/runtime-<version>` vers `usr/share/xenondash`, exporté comme `XENONDASH_ROOT` (`ToolsRoot()`), d'où `recipe_build.py` déduit sa racine (chemins stables, runtime compris) ; il pose aussi
 `XD_XENOSRECOMP`, `LD_LIBRARY_PATH`. Prérequis hôte, non embarqués : python3 3.11+, clang, cmake, ninja, GPU Vulkan, 40 Go libres (exigés par la recette ; Skate en pèse 0,6).
 - `dashboards/2.0.13604.0-xam/e2e_jeux.sh` : Xvfb `:94`, lavapipe, HOME temporaire, import du firmware, lien vers le jeu, `taskset` 6 cœurs. Variables : `E2E_GAME` (obligatoire), `E2E_OUT`, `E2E_HOME`, `E2E_DISPLAY`,
   `E2E_CACHE_FROM` (cache copié, sans recompilation), `E2E_CORES`. Le HOME doit être sur un disque (une tmpfs de 16 Go est refusée par le contrôle des 40 Go ; `XD_MIN_DISK_GB` l'abaisse).
@@ -190,7 +190,7 @@ vu, aucun tampon avant. Les deux sont maintenant crochetées (`ResolveInner`, r�
 captures : logo brodé « Microsoft Game Studios » (tissu texturé) puis « (C) 2010 MICROSOFT CORPORATION. » (vidéo d'intro `Adventures101.usm` décodée par le jeu). Autres corrections de la série : objets shader inconnus portant un conteneur enregistrés au dessin ;
 liens `D:` / `GAME:` en majuscules (le SDK récent compare les liens en respectant la casse) ; trace `XD_NGPU_TRACE=1` enrichie (paires de shaders dessinées, décompte dessins/effacements/résolutions par `Swap`).
 **SDK** : l'ancien `sdk/` (14/11) plante au bout d'une minute dans `InputSystem::RefreshDevices` (course entre fils, déjà corrigée dans `third_party/xenondash-sdk` depuis le 22/11) ; la construction a été validée avec un SDK reconstruit à part (`cmake --preset linux-amd64`,
-préfixe séparé, `XD_SDK=<préfixe>`). Il faut réinstaller le SDK à jour dans `sdk/` (procédure REPRISE).
+préfixe séparé, `XD_SDK=<préfixe>`). Il faut réinstaller le SDK à jour dans `sdk/` (procédure REPRISE). *(Caduc depuis le 1er/12 : runtime dans `runtime/`, reconstruit automatiquement, voir technique.md.)*
 **Kinect (30/11, soir)** : le jeu reste sur l'écran de copyright parce que son menu n'est piloté que par la Kinect (aucune entrée manette, `-NOCAMERA` ne change rien). Quatre défauts du SDK retenaient la bibliothèque NUI du jeu, corrigés sur la branche `xam-content-openfile` du sous-module `xenondash-sdk` :
 `XamContentOpenFile` (montage des paquets STFS `Database.xmplr` et `NuiIdentity.bin.be`), messages XAM `0x2C009` / `0x2B004` / `0x2B001` acceptés (`0x2C00C` reste en échec voulu : le jeu retombe sur ses valeurs par défaut), `ObCreateObject` en échec propre,
 `ObDereferenceObject(0)` sans effet (il fermait le handle de la vidéo d'intro et faisait afficher l'erreur « disque sale »). Résultat : NUI initialisée, le jeu interroge l'angle du capteur (`XamNuiCameraElevationGetAngle`) en boucle. Il manque un capteur : relier `PsCamDeviceRequest` à `common/src/kernel_kinect.cpp`

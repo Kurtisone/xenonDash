@@ -25,7 +25,7 @@ trap cleanup EXIT INT TERM
 BIN=$D/out/build/linux-amd64-relwithdebinfo/dash
 LOGDIR=$D/out/build/linux-amd64-relwithdebinfo/logs
 env VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json} MESA_VK_WSI_PRESENT_MODE=immediate \
-    ${DASH_ENV:-} DISPLAY=$DISP DASH_AUDIO=${DASH_AUDIO:-nop} LD_LIBRARY_PATH=$P/sdk/lib \
+    ${DASH_ENV:-} DISPLAY=$DISP DASH_AUDIO=${DASH_AUDIO:-nop} LD_LIBRARY_PATH=$P/out/runtime/stage/lib \
     ${DASH_GDB:+gdb -q -batch -ex "set debuginfod enabled off" -ex "handle SIGSEGV SIG32 SIG33 SIG34 SIG35 SIGUSR1 SIGUSR2 SIGPIPE nostop noprint pass" ${DASH_GDB_SCRIPT:+-x $DASH_GDB_SCRIPT} -ex run --args} \
     $BIN --game_data_root=$D/assets --log_flush_interval=1 ${DASH_ARGS:-} > $D/runs/$N.out 2>&1 &
 sleep $W

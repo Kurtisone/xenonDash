@@ -2,7 +2,7 @@
 
 #include "dash_xam_runtime.h"
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 #include <strings.h>
 
@@ -100,7 +100,7 @@ class SystemHostThread : public rex::system::XThread {
 
   void Execute() override {
     ks_->OnThreadExecute(this);
-    thread_state()->context()->fpscr.InitHost();  // comme XHostThread::Execute du SDK (exceptions flottantes masquées)
+    thread_state()->context()->fpscr.InitHost();  // comme XHostThread::Execute du runtime (exceptions flottantes masquées)
     int ret = fn_();
     Exit(ret);
   }
@@ -162,11 +162,11 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
   // Flash de la console (\SystemRoot) : polices, xam.xex, hud.xex, modules XUI.
   Mount(vfs, "\\SystemRoot", data_root / "flash", true);
   Mount(vfs, "\\Device\\Flash", data_root / "flash", true);
-  // Disque dur : la racine de XAM (Content\<XUID>\..., profils, cache). Le SDK y avait monté game_data_root (le dossier du jeu) : ce
-  // montage est retiré. Le NullDevice \Device\Harddisk0 du SDK (accès bruts aux partitions) masquerait un nouveau montage direct (le
+  // Disque dur : la racine de XAM (Content\<XUID>\..., profils, cache). Le runtime y avait monté game_data_root (le dossier du jeu) : ce
+  // montage est retiré. Le NullDevice \Device\Harddisk0 du runtime (accès bruts aux partitions) masquerait un nouveau montage direct (le
   // VFS prend le premier préfixe enregistré, voir MountSystemExtPartition) : périphérique hôte de nom propre, et lien de la console.
   if (!vfs->UnregisterDevice("\\Device\\Harddisk0\\Partition1"))
-    REXLOG_WARN("[xamhost] \\Device\\Harddisk0\\Partition1 du SDK introuvable (montage du jeu non retiré)");
+    REXLOG_WARN("[xamhost] \\Device\\Harddisk0\\Partition1 du runtime introuvable (montage du jeu non retiré)");
   Mount(vfs, "\\Device\\XamHdd", data_root, false);
   vfs->RegisterSymbolicLink("\\Device\\Harddisk0\\Partition1", "\\Device\\XamHdd");
   // Chemins des modules de XAM en mode titre (ModulePrefix) : xamdata:\xam.xex, xamdata:\flash\hud.xex (mêmes chemins normalisés
@@ -175,7 +175,7 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
   Mount(vfs, "\\Device\\MU0", StateDir() / "mu0", false);
   MountSystemExtPartition(vfs, data_root / "SystemExtPartition");
   // Lecteur de disque : le jeu (lecture seule), comme sur la console qui exécute un jeu sur disque. game:, d: (minuscules, posés par le
-  // SDK) et GAME:, D: (majuscules, comparaison des liens sensible à la casse) désignent le lecteur. UnregisterSymbolicLink compare
+  // runtime) et GAME:, D: (majuscules, comparaison des liens sensible à la casse) désignent le lecteur. UnregisterSymbolicLink compare
   // sans tenir compte de la casse : on retire toutes les variantes avant de reposer les quatre liens.
   Mount(vfs, "\\Device\\CdRom0", game_root, true);
   for (const char* link : {"game:", "d:"}) {
@@ -189,11 +189,11 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
 
 // Chemin sous lequel le module de la partition système étendue `name` (résolu par le VFS en `resolved`, sous
 // kSystemExtHostDevice) est enregistré comme recompilé ; nullopt s'il ne l'est pas. FindRecompiledModule compare le chemin
-// normalisé à l'égalité stricte, et le chargeur du SDK (LoadUserModule) refait la même recherche avec le chemin reçu : le
+// normalisé à l'égalité stricte, et le chargeur du runtime (LoadUserModule) refait la même recherche avec le chemin reçu : le
 // guest_path du manifeste emploie l'alias de XAM (\sep\20352400\...) ; un appel par un autre alias de la même partition
 // (\Device\Harddisk0\SystemExtPartition\...) serait refusé à tort, ou chargé sans son code recompilé. On essaie donc aussi
 // le chemin relatif à la partition sous chacun des alias connus, en vérifiant que l'alias résout vers le même fichier ;
-// l'appelant passe alors ce chemin-là au SDK.
+// l'appelant passe alors ce chemin-là au runtime.
 std::optional<std::string> RecompiledSystemExtPath(rex::system::KernelState* ks, const char* name,
                                                    const std::string& resolved) {
   if (ks->FindRecompiledModule(name)) return std::string(name);
@@ -219,7 +219,7 @@ void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const fs::
                 dir.string());
     return;
   }
-  // Le SDK enregistre avant nous un NullDevice sur \Device\Harddisk0 (accès bruts aux partitions) et le VFS prend le premier
+  // Le runtime enregistre avant nous un NullDevice sur \Device\Harddisk0 (accès bruts aux partitions) et le VFS prend le premier
   // périphérique dont le préfixe correspond : un montage direct sous \Device\Harddisk0\SystemExtPartition serait masqué
   // (« entry not found ... on device '\Device\Harddisk0' »). Le chemin de la console est donc un lien symbolique (résolu
   // avant la recherche du périphérique) vers un périphérique hôte de nom propre.
@@ -228,19 +228,19 @@ void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const fs::
   vfs->RegisterSymbolicLink("\\Device\\Harddisk0\\SystemExtPartition", host);
 }
 
-// UsbdBootEnumerationDoneEvent (xboxkrnl 0x2DB) : le SDK l'initialise signalé avec type = 1, soit
+// UsbdBootEnumerationDoneEvent (xboxkrnl 0x2DB) : le runtime l'initialise signalé avec type = 1, soit
 // EventSynchronizationObject (réarmement automatique) : le premier KeWaitForSingleObject consomme le signal, les suivants
 // bloquent pour toujours (le fil d'initialisation de XAM, sub_81878E10, attend cet événement après un autre fil).
 // Sur la console c'est un événement de notification (type 0) signalé en permanence.
 void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version) {
-  // XboxHardwareInfo.Flags (xboxkrnl 0x156) : le SDK renvoie 0x20 seul (disque dur présent). L'initialisation du HUD de
+  // XboxHardwareInfo.Flags (xboxkrnl 0x156) : le runtime renvoie 0x20 seul (disque dur présent). L'initialisation du HUD de
   // XAM (sub_81872230 : sub_818A2F90, qui charge huduiskin.xex et hud.xex) n'est lancée que si le bit 0x200 est posé.
   if (auto* hw = resolver ? resolver->GetExportByOrdinal("xboxkrnl.exe", 0x0156) : nullptr; hw && hw->variable_ptr) {
     auto* flags = reinterpret_cast<uint32_t*>(ks->memory()->virtual_membase() + hw->variable_ptr);
     *flags = __builtin_bswap32(__builtin_bswap32(*flags) | 0x200u);
     REXLOG_INFO("[dash] XboxHardwareInfo.Flags = 0x{:08X}", __builtin_bswap32(*flags));
   }
-  // XboxKrnlVersion (xboxkrnl 0x158) : le SDK annonce 2.15.65535.0. Sur la console le noyau et le Dashboard sont de la même
+  // XboxKrnlVersion (xboxkrnl 0x158) : le runtime annonce 2.15.65535.0. Sur la console le noyau et le Dashboard sont de la même
   // version système ; XAM compare la version de system.manifest (partition système étendue) à celle du noyau
   // (sub_818BE8B8 : sub_818BF860 contre sub_818B4E80) et ignore un manifeste d'une autre version : l'index de son
   // gestionnaire de paquets restait vide. On reprend la version du Dashboard (en-tête d'exécution de l'exécutable).
@@ -297,37 +297,37 @@ void RunInSystemProcessAsync(rex::system::KernelState* ks, std::function<int()> 
 }  // namespace dash::xamrt
 
 // KeGetCurrentProcessType : 2 (système) pour le code de XAM recompilé, quel que soit le fil (voir SetXamImageRange). Le
-// code appelant est reconnu par l'adresse de retour (ctx.lr). La fonction du SDK vient de kernel_sdk_fn.h.
+// code appelant est reconnu par l'adresse de retour (ctx.lr). La fonction du runtime vient de kernel_runtime_fn.h.
 namespace {
 thread_local bool t_title_call = false;
 }
 void dash::xamrt::SetTitleCall(bool on) { t_title_call = on; }
 
 REX_HOOK_RAW(__imp__KeGetCurrentProcessType) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__KeGetCurrentProcessType");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__KeGetCurrentProcessType");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   fn(ctx, base);
   if (dash::xamrt::InXamImage(lr)) ctx.r3.u64 = (t_title_call && lr == 0x8187BAC4u) ? 1 : 2;
 }
 
-// KeBugCheck / KeBugCheckEx : plus de crochet ici. Le SDK (xboxkrnl_debug.cpp) arrête le programme au niveau critique
+// KeBugCheck / KeBugCheckEx : plus de crochet ici. Le runtime (xboxkrnl_debug.cpp) arrête le programme au niveau critique
 // avec le code, les paramètres, l'appelant invité (lr) et le fil : « [FATAL] *** STOP: 0x… » dans dash.log, puis abort().
 
 // XexLoadImage : XAM charge ses modules d'interface par leur nom nu ("hud.xex", "signin.xex", "vk.xex"...), que la console
-// cherche dans la flash. Le SDK résout un nom nu dans le dossier du module exécutable (ici \Device\Harddisk0\Partition1,
+// cherche dans la flash. Le runtime résout un nom nu dans le dossier du module exécutable (ici \Device\Harddisk0\Partition1,
 // le périphérique d'état de XAM) : le fichier n'y est pas. Pour les appels venant de XAM, un nom nu présent dans la
 // flash (\SystemRoot) est remplacé par game:\flash\<nom> (même fichier ; ce chemin est celui que le manifeste donne aux
-// modules recompilés, ex. game:\flash\hud.xex) ; les autres noms passent tels quels au SDK.
+// modules recompilés, ex. game:\flash\hud.xex) ; les autres noms passent tels quels au runtime.
 //
 // Un module de la partition système étendue (MountSystemExtPartition) qui n'est pas recompilé est
-// refusé (STATUS_OBJECT_NAME_NOT_FOUND, *hmodule = 0) : son code n'existe pas ici, le SDK chargerait une image dont le
+// refusé (STATUS_OBJECT_NAME_NOT_FOUND, *hmodule = 0) : son code n'existe pas ici, le runtime chargerait une image dont le
 // point d'entrée n'est pas dans la table des fonctions. Cas observé : après connexion d'un profil sans avatar, signin.xex
 // trouve Guide.AvatarMiniCreator.xex dans l'index des paquets (XamPackageManagerGetFileSize) et appelle
 // XamShowAvatarMiniCreatorUI ; XAM chargeait alors ce module non recompilé et le Guide restait un panneau vide. Refusé,
 // XAM revient au HUD. Limité à cette partition : les modules de ressources de la flash (huduiskin.xex...) se chargent
 // sans code recompilé et doivent passer.
 REX_HOOK_RAW(__imp__XexLoadImage) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__XexLoadImage");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__XexLoadImage");
   if (dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr)) && ctx.r3.u32) {
     const char* name = reinterpret_cast<const char*>(base + ctx.r3.u32);
     // XAM passe par ses propres liens symboliques (ex. \sep\20352400\Guide.AvatarMiniCreator.xex) : le chemin est résolu
@@ -338,7 +338,7 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
       auto recomp = ks->GetModule(name) ? std::optional<std::string>(name)
                                         : dash::xamrt::RecompiledSystemExtPath(ks, name, entry->absolute_path());
       if (recomp && *recomp != name) {
-        // Même module, autre alias : le SDK doit recevoir le chemin enregistré pour câbler le code recompilé.
+        // Même module, autre alias : le runtime doit recevoir le chemin enregistré pour câbler le code recompilé.
         static std::mutex amu;
         static std::map<std::string, uint32_t> alias_cache;  // chemin enregistré -> chaîne invitée
         std::lock_guard<std::mutex> lock(amu);
@@ -389,10 +389,10 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
 }
 
 // XdfLoadXexFromCache(nom, drapeaux, version minimale, &module) : le Dashboard charge ses modules « système » (dashnui.xex, par
-// sub_921751D0 : nom nu, drapeaux 8 ; dash.nuihub.xex, par sub_924268A0 via sub_9216E270 : message 0x41) par le cache XDF, que le SDK ne
+// sub_921751D0 : nom nu, drapeaux 8 ; dash.nuihub.xex, par sub_924268A0 via sub_9216E270 : message 0x41) par le cache XDF, que le runtime ne
 // connaît pas (stub : r3 inchangé, *module jamais écrit, puis XexGetProcedureAddress sur un module nul). Pour ces modules (recompilés,
 // partition système étendue), même sémantique que XexLoadImage avec le chemin enregistré dans le manifeste ; les autres noms gardent le
-// stub du SDK (comportement inchangé).
+// stub du runtime (comportement inchangé).
 extern "C" REX_FUNC(__imp__XexLoadImage);
 namespace {
 struct CacheModule {
@@ -407,7 +407,7 @@ CacheModule g_cache_modules[] = {
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
   DASH_XAM_TITLE(XdfLoadXexFromCache);
-  static PPCFunc* fn = dash::SdkFunction("__imp__XdfLoadXexFromCache");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__XdfLoadXexFromCache");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   if (ctx.r3.u32 && lr >= 0x92000000u && lr < 0x93000000u) {
     const char* req = reinterpret_cast<const char*>(base + ctx.r3.u32);

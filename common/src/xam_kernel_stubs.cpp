@@ -1,7 +1,7 @@
 // xenondash common - stubs noyau dont l'initialisation de XAM a besoin (palier N3+).
 //
 // XAM recompilé démarre une trentaine de threads qui appellent des fonctions noyau laissées en
-// REX_EXPORT_STUB par le SDK. Le stub renvoie r3 inchangé, c'est-à-dire une valeur arbitraire :
+// REX_EXPORT_STUB par le runtime. Le stub renvoie r3 inchangé, c'est-à-dire une valeur arbitraire :
 // l'appelant prend alors un chemin imprévisible. Ces hooks répondent de façon déterministe, dans
 // la ligne du projet (aucune clé de console fabriquée) :
 //
@@ -31,7 +31,7 @@
 #include <rex/ppc/context.h>
 #include "dash_launch.h"
 #include "dash_xam_runtime.h"
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/lzx.h>
@@ -100,13 +100,13 @@ REX_HOOK_RAW(__imp__XeKeysGetStatus) {
 }
 
 // XeKeysVerifyRSASignature(r3 = indice de clé publique Microsoft, r4 = condensat SHA-1 de 20 octets, r5 = signature de
-// 256 octets) : BOOL. Le stub du SDK renvoyait r3 inchangé (l'indice 0 = FALSE). Appelants observés (mesure du 23/11) :
+// 256 octets) : BOOL. Le stub du runtime renvoyait r3 inchangé (l'indice 0 = FALSE). Appelants observés (mesure du 23/11) :
 // la validation de system.manifest par le gestionnaire de paquets de XAM (sub_818BEF98, lr 0x818BF0C0, après sa propre
 // comparaison SHA-1 du contenu, 0x8B050015 sinon) et celle des en-têtes des paquets FFFE07DF de la partition système
 // étendue (sub_8185A438, lr 0x8185A4C4). Avec FALSE le manifeste est rejeté (0x8B050012) et l'index (0x81C06280 +164)
 // reste vide.
 // Les clés publiques de Microsoft sont dans l'hyperviseur, absentes ici : la signature n'est pas recalculée, elle est
-// acceptée comme le fait déjà le SDK pour ses vérifications sœurs (XeCryptBnDwLePkcs1Verify,
+// acceptée comme le fait déjà le runtime pour ses vérifications sœurs (XeCryptBnDwLePkcs1Verify,
 // XeKeysConsoleSignatureVerification). L'intégrité du contenu reste vérifiée par XAM (SHA-1).
 REX_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
   (void)base;
@@ -116,7 +116,7 @@ REX_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
 }
 
 // XexLoadImageHeaders(r3 = ANSI_STRING* chemin, r4 = tampon, r5 = taille) : charge l'en-tête XEX2 d'un fichier dans le
-// tampon. Le SDK renvoie STATUS_NOT_IMPLEMENTED. Appelant observé : la validation de system.manifest par XAM (sub_81868700,
+// tampon. Le runtime renvoie STATUS_NOT_IMPLEMENTED. Appelant observé : la validation de system.manifest par XAM (sub_81868700,
 // pour chaque .xex de \Device\Harddisk0\SystemExtPartition\20352400) ; il retente avec 64 Kio sur STATUS_BUFFER_TOO_SMALL,
 // puis compare le SHA-1 des 256 octets de signature (*(tampon+0x10) + 8 : le champ « security_offset » devenu pointeur)
 // au condensat du manifeste. Le noyau rend donc l'en-tête avec ce champ relogé ; les autres champs restent des décalages.
@@ -252,7 +252,7 @@ REX_HOOK_RAW(__imp__XexStartExecutable) {
 }
 
 // XexLoadExecutable(nom, &handle, types de module, version minimale) : charge un executif. Stub du
-// SDK. XAM l'appelle juste avant XexStartExecutable, sur le chemin du demarrage d'un executif (voir
+// runtime. XAM l'appelle juste avant XexStartExecutable, sur le chemin du demarrage d'un executif (voir
 // la chaine du HUD ; appelant 0x818783AC : r3 = r31, r4 = r24, r5 = r23, r6 = lwz 268(r1)).
 //
 // r3 est un PCHAR (chaine C dans un tableau de 256 octets de la structure du chargeur de XAM), PAS
@@ -300,7 +300,7 @@ REX_HOOK_RAW(__imp__XexLoadExecutable) {
 // VdDisplayFatalError (« erreur fatale d'affichage ») si ce bit est a 1 et saute l'erreur s'il est a 0 (polarite
 // detaillee dans le corps ci-dessous) : le bit doit donc etre a 0.
 //
-// Le stub du SDK ne remplissait rien. On remplit ici toute la structure : demarrage normal (mise sous tension par
+// Le stub du runtime ne remplissait rien. On remplit ici toute la structure : demarrage normal (mise sous tension par
 // l'utilisateur, ce qui est la verite sur un PC), bit 0 de l'octet 4 a 0.
 REX_HOOK_RAW(__imp__HalGetPowerUpCause) {
   const uint32_t out = ctx.r3.u32;
@@ -342,14 +342,14 @@ REX_HOOK_RAW(__imp__VdDisplayFatalError) {
 
 // VdSwap : appel par lequel le code invite presente une image. Sans lui, le presentateur natif ne
 // recoit jamais d'image — d'ou un ecran noir meme quand le HUD dessine. Observation seule : on note
-// l'appel, puis on rend la main au SDK (qui fait le travail de presentation).
+// l'appel, puis on rend la main au runtime (qui fait le travail de presentation).
 REX_HOOK_RAW(__imp__VdSwap) {
-  // On COMPTE, puis on laisse le SDK presenter : le remplacer sans l'appeler supprimerait
+  // On COMPTE, puis on laisse le runtime presenter : le remplacer sans l'appeler supprimerait
   // l'affichage au lieu de l'observer.
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdSwap");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSwap");
   if (++g_vdswap_calls <= 6)
     REXLOG_INFO("[swap] VdSwap appele (r3=0x{:08X}) lr=0x{:08X}", ctx.r3.u32, uint32_t(ctx.lr));
-  if (sdk) sdk(ctx, base);
+  if (rt) rt(ctx, base);
 }
 
 // XInputdGetLastTextInputTime(index_manette, uint64_t* sortie) : appelant xam/dash_recomp.38.cpp:4780
@@ -395,7 +395,7 @@ REX_HOOK_RAW(__imp__EtxConsumerProcessLogs) {
   ctx.r3.u64 = 0;
 }
 
-// Décompression LZX du noyau (LDI*). Le SDK les laisse en stub (r3 = 0 inchangé, rien d'écrit) : XAM croit avoir décompressé
+// Décompression LZX du noyau (LDI*). Le runtime les laisse en stub (r3 = 0 inchangé, rien d'écrit) : XAM croit avoir décompressé
 // et lit un tampon vide. Mesuré le 2026-11-23 : le travail de XamAvatarGetAssets (fil de l'application d'avatar 242) appelle
 // LDICreateDecompression puis échoue en ERROR_FUNCTION_FAILED / E_FAIL (OVERLAPPED du Dashboard) : le hub garde la silhouette.
 // Signatures relevées dans XAM recompilé (sub_81B22B?? et sub_81A62DA8) :

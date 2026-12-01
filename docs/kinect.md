@@ -98,9 +98,9 @@ Le cadre reste noir : son tampon (pool 1, type 5, `0xBD1E0000`, 320x240) n'est j
 l'oracle xenos est noir aussi). `DASH_KINECT_FIRSTUSE=1` avec le relais : SIGSEGV dans `CompleteRequest` (`kernel_kinect.cpp`), à examiner. `ObOpenObjectByPointer` rend désormais un handle valide
 pour les objets de `ObCreateObject` (flux d'images de dashnui, `kernel_ob.cpp`).
 
-Écran noir au démarrage avec capteur (1 essai réel sur 2, 3 rejeux sur 5) : **défaut du SDK** `ExReleaseReadWriteLock` (écrivain en attente jamais
+Écran noir au démarrage avec capteur (1 essai réel sur 2, 3 rejeux sur 5) : **défaut du runtime** `ExReleaseReadWriteLock` (écrivain en attente jamais
 réveillé après un détenteur exclusif), fil de démarrage de XAM bloqué dans `sub_818BE5F0` (verrou `0x81C06354` du gestionnaire de paquets). Corrigé
-dans le SDK (`a5b04cc3`) : 10 démarrages sur 10. Diagnostic : `LD_PRELOAD` d'une bibliothèque qui appelle `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)`
+dans le runtime (`a5b04cc3`) : 10 démarrages sur 10. Diagnostic : `LD_PRELOAD` d'une bibliothèque qui appelle `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)`
 pour attacher gdb à un `dash` bloqué (`ptrace_scope` = 1 ; sous gdb lancé par `--gdb`, la course ne se produit plus), puis lecture de la mémoire
 invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
@@ -114,7 +114,7 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   Enregistrement à refaire (`rec4`) : capteur à 0°, 2,5 à 3 m, corps entier dans l'image, pièce dégagée ; 5 s immobile, main droite levée
   au-dessus de l'épaule 5 s puis petit signe 3 s, main baissée 3 s, puis (hypothèse, geste du Guide Kinect) main gauche sur la hanche et bras
   droit écarté à ~45° vers le bas 3 s ; 30 s (`DASH_KINECT_RECORD_N=900`).
-- Corrigé : `ObDereferenceObject` sur les corps de `ObCreateObject` (pools d'images de dashnui) ne passe plus au SDK, qui détruisait leur
+- Corrigé : `ObDereferenceObject` sur les corps de `ObCreateObject` (pools d'images de dashnui) ne passe plus au runtime, qui détruisait leur
   événement et libérait son handle (repris par un fichier : SIGSEGV en premier usage).
 
 ## Modules NUI recompilés (2026-11-29, notes `work/notes/nui_modules.md`)
@@ -123,7 +123,7 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   `XamShowNuiGuideUI` (message `0x21030`, `sub_8189BE20`) ; XAM décharge le XUI de même base avant (jamais deux à la fois). Affiche « Kinect Guide ».
 - `dash.nuihub.xex` (Kinect Hub, 783 fonctions, base `0x9CE80000`, table `0x85400000`) : chargé par `dash.xex` (`0x41`, `XdfLoadXexFromCache`) ;
   132 imports par ordinal de `dash.xex` et 5 de dashnui (`src_xui/dash_nuihub_dash_imports.cpp`, `tools/gen_nui_dash_imports.py`). Affiche
-  « Kinect Hub » (Open Tray, Kinect Tuner, Sign In). `XexGetModuleHandle(-1)` (module courant), non géré par le SDK, est servi par l'exécutable.
+  « Kinect Hub » (Open Tray, Kinect Tuner, Sign In). `XexGetModuleHandle(-1)` (module courant), non géré par le runtime, est servi par l'exécutable.
 - Déclencheurs de diagnostic (désactivés par défaut) : `DASH_TEST_NUIHUB=<s>` ou `=boot` ; Guide Kinect : `DASH_XAM_REDIRECT=XamShowNuiGuideUI
   DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiGuideUI:0,0"` ; `DASH_NUI_IMPORT_STATS=1`. Aucun shader dans ces deux modules.
 

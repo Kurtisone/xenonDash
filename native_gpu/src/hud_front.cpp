@@ -542,7 +542,7 @@ void PublishOverlay() {
     ++g_overlay.seq;
   }
   // Notification systeme « interface systeme affichee » (XN_SYS_UI, 9) : sur la console XAM la diffuse aux titres a l'ouverture et a la
-  // fermeture du HUD ; le XAM recompile la garde dans ses propres ecouteurs, que le Dashboard (noyau du SDK) ne lit pas.
+  // fermeture du HUD ; le XAM recompile la garde dans ses propres ecouteurs, que le Dashboard (noyau du runtime) ne lit pas.
   //
   // OFF par defaut (DASH_HUD_NOTIFY=1 pour l'activer). Mesure du 2026-11-21 : la diffusion se
   // declenchait sur les pixels du chrome de chargement du HUD (barre + anneau du boot) — or le

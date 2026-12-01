@@ -3,7 +3,7 @@
 //
 // Le jeu est dans le lecteur de disque, la flash, le disque dur (profils, contenu) et la partition système étendue sont ceux du dossier de
 // données du Dashboard Kinect (xam_data_root, défaut ${XDG_DATA_HOME:-~/.local/share}/xenondash/2.0.13604.0-xam). Tous les imports
-// xam.xex du jeu vont à XAM recompilé ; si XAM est indisponible, ils sont refusés (journal), jamais simulés par le HLE du SDK.
+// xam.xex du jeu vont à XAM recompilé ; si XAM est indisponible, ils sont refusés (journal), jamais simulés par le HLE du runtime.
 #include <cstdlib>
 #include <filesystem>
 #include <string>

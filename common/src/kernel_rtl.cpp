@@ -1,4 +1,4 @@
-// xenondash common - fonctions Rtl* de chaînes que le SDK laisse en stub (r3 inchangé = statut aléatoire).
+// xenondash common - fonctions Rtl* de chaînes que le runtime laisse en stub (r3 inchangé = statut aléatoire).
 //
 // XAM recompilé construit ses chemins de contenu (« Content\<XUID>\<titre>\<type>\... ») avec RtlAppendStringToString : un statut
 // quelconque devenait E_UNEXPECTED (0x8000FFFF) dans sub_8185CD38 et la création d'un profil échouait avant tout accès fichier

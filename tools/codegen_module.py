@@ -5,6 +5,9 @@ usage: codegen_module.py <projet> <manifeste.toml> <nom> <image.pe> <base_hex> <
 Écrit <projet>/<nom>_auto_overrides.toml (cibles non résolues + fonctions par pointeur)."""
 import os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import runtime as xd_runtime  # noqa: E402
+xd_runtime.ensure()
 proj, manifest, name, pe, base = sys.argv[1:6]
 ts, tsz = int(sys.argv[6], 16), int(sys.argv[7], 16)
 ranges = sys.argv[8:]
@@ -19,7 +22,7 @@ def write():
         for a, s in sorted(ptr.items()): f.write(f"0x{a:08X} = {{}}  # ref 0x{s:08X}\n")
 write()
 for it in range(1, 40):
-    p = subprocess.run([os.path.join(ROOT, "sdk/bin/rexglue"), "codegen", manifest], cwd=proj,
+    p = subprocess.run([xd_runtime.rexglue(), "codegen", manifest], cwd=proj,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     out = p.stdout
     print(f"codegen #{it}: rc={p.returncode}", flush=True)

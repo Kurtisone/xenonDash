@@ -1,12 +1,12 @@
 // xenondash common - garde des clients audio du noyau pour XAM recompilé.
 //
-// XAM recompilé a son propre moteur audio : un fil l'appelle (callback invité lancé par le fil audio du SDK) et appelle
+// XAM recompilé a son propre moteur audio : un fil l'appelle (callback invité lancé par le fil audio du runtime) et appelle
 // XAudioSubmitRenderDriverFrame, tandis qu'un autre fil désinscrit puis réinscrit le client
-// (XAudioUnregisterRenderDriverClient, sub_819FBE28). AudioSystem::SubmitFrame du SDK ne vérifie pas que le client
+// (XAudioUnregisterRenderDriverClient, sub_819FBE28). AudioSystem::SubmitFrame du runtime ne vérifie pas que le client
 // existe encore (assert seulement) : après la désinscription, `clients_[index].driver` est nul et le fil audio plante
 // (SIGSEGV dans SubmitFrame, constaté par gdb).
 // Ici : les clients inscrits sont suivis ; une soumission pour un client absent est ignorée (succès), et la
-// désinscription attend les soumissions en cours. Les fonctions du SDK sont appelées telles quelles.
+// désinscription attend les soumissions en cours. Les fonctions du runtime sont appelées telles quelles.
 
 #include <atomic>
 #include <cstdint>
@@ -16,11 +16,11 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/function.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 namespace {
 
-constexpr uint32_t kMaxClients = 64;  // le SDK en gère 8 (kMaximumClientCount)
+constexpr uint32_t kMaxClients = 64;  // le runtime en gère 8 (kMaximumClientCount)
 
 std::shared_mutex g_mutex;
 std::atomic<bool> g_registered[kMaxClients];
@@ -29,7 +29,7 @@ std::atomic<bool> g_registered[kMaxClients];
 
 // XAudioRegisterRenderDriverClient(PXAUDIO_CALLBACK* callback, DWORD* driver) : *driver = 0x4155 0000 | indice.
 REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__XAudioRegisterRenderDriverClient");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioRegisterRenderDriverClient");
   const uint32_t driver_ptr = ctx.r4.u32;
   fn(ctx, base);
   if (ctx.r3.u32 == 0 && driver_ptr) {
@@ -40,7 +40,7 @@ REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
 
 // XAudioUnregisterRenderDriverClient(driver)
 REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__XAudioUnregisterRenderDriverClient");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioUnregisterRenderDriverClient");
   const uint32_t v = ctx.r3.u32;
   std::unique_lock lock(g_mutex);
   if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) g_registered[v & 0xFFFFu] = false;
@@ -49,7 +49,7 @@ REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
 
 // XAudioSubmitRenderDriverFrame(driver, samples)
 REX_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__XAudioSubmitRenderDriverFrame");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioSubmitRenderDriverFrame");
   const uint32_t v = ctx.r3.u32;
   std::shared_lock lock(g_mutex);
   if ((v & 0xFFFF0000u) != 0x41550000u || (v & 0xFFFFu) >= kMaxClients || !g_registered[v & 0xFFFFu]) {
@@ -59,7 +59,7 @@ REX_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
   fn(ctx, base);
 }
 
-// Réglages du « ducker » (atténuation du son du titre pendant les sons du système) : le SDK les laisse en stub (f1
+// Réglages du « ducker » (atténuation du son du titre pendant les sons du système) : le runtime les laisse en stub (f1
 // inchangé). Le moteur audio de XAM divise par le temps de relâchement (sub_81BAB930, fdivs f0 = f13 / (f1 * c)) : avec
 // f1 nul ou ancien, la division par zéro lève SIGFPE (exceptions flottantes hôtes démasquées par le code invité).
 // Valeur renvoyée : 1.0 pour chaque lecture (niveau, seuil, durées), pas de ducker actif.

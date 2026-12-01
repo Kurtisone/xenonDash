@@ -3,7 +3,7 @@
 // Sur une Xbox 360, le bouton Xbox de la manette fait apparaitre le Guide : un volet qui glisse
 // par-dessus l'image, quel que soit l'ecran affiche. Sur console il est dessine par le systeme
 // (hud.xex, via XamShowGuideUI). Ici, en rendu natif, aucune superposition ImGui n'est disponible
-// (DASH_NATIVE_GPU detache le presentateur du SDK) : cette lame est donc composee dans l'image
+// (DASH_NATIVE_GPU detache le presentateur du runtime) : cette lame est donc composee dans l'image
 // finale, exactement comme le HUD de XAM (native_gpu/src/hud_front.cpp, HudComposite).
 //
 // Le module ne depend que d'un tampon RGBA8 : il ne sait rien de Vulkan ni de D3D. Le dessin

@@ -1,6 +1,6 @@
 // xenondash common - XeCryptMd5 (palier N4).
 //
-// Le SDK laisse XeCryptMd5 en stub (sortie non écrite). XAM en dérive le nom du périphérique d'un paquet de contenu
+// Le runtime laisse XeCryptMd5 en stub (sortie non écrite). XAM en dérive le nom du périphérique d'un paquet de contenu
 // (`\Device\Package_<MD5 du chemin>`) : avec la sortie d'origine (octets 0xBE de la pile) tous les paquets portaient le même nom et
 // le compte de l'énumération de profils échouait au redémarrage. MD5 standard (RFC 1321), sans dépendance.
 // XeCryptMd5(entrée1, taille1, entrée2, taille2, entrée3, taille3, sortie, tailleSortie) : même forme que XeCryptSha.

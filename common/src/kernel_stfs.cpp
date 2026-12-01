@@ -3,7 +3,7 @@
 // Sur la console, XAM crée un paquet de contenu (en-tête « CON » écrit par XAM lui-même avec NtWriteFile), puis demande au
 // pilote STFS du noyau d'en faire un périphérique (StfsCreateDevice) : le système de fichiers qui est DANS le paquet (arbre
 // de hachage, table de fichiers, blocs) est tenu par le noyau, que XAM pilote par quelques codes (StfsControlDevice 0 à 5).
-// Le SDK laisse ces deux fonctions en stub. Ici : le « volume » d'un paquet est un DOSSIER hôte, enregistré dans le système de
+// Le runtime laisse ces deux fonctions en stub. Ici : le « volume » d'un paquet est un DOSSIER hôte, enregistré dans le système de
 // fichiers virtuel sous le nom de périphérique que XAM a choisi ; XAM y crée ses fichiers (`Account`, ...) par NtCreateFile
 // sur le nom de montage qu'il lie à ce périphérique (ObCreateSymbolicLink, kernel_ob.cpp).
 //
@@ -11,7 +11,7 @@
 //   Content\<XUID>\FFFE07D1\00010000\<XUID>  (paquet de profil) -> <game_data_root>/profiles/<XUID>/ (dossier du profil du Dashboard)
 //   paquet STFS existant (fichier hôte lisible, ex. les paquets système d'avatar FFFE07DF0000000x de la mise à jour, sous
 //   SystemExtPartition\Content\0000000000000000\FFFE07DF\00008000)  -> volume en lecture seule lu DANS le paquet
-//                                                                   (StfsContainerDevice du SDK : table de fichiers, blocs)
+//                                                                   (StfsContainerDevice du runtime : table de fichiers, blocs)
 //   autre paquet                                                -> <game_data_root>/.stfs/<chemin relatif du paquet>/
 // Hors paquets existants, ce n'est PAS un volume STFS : aucune structure STFS n'est écrite dans le paquet (seul l'en-tête l'est,
 // par XAM), aucun hachage, aucune clé de console. Un paquet créé ici n'est lisible que par ce noyau natif.

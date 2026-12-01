@@ -1,5 +1,5 @@
 // native_gpu : backend Vulkan minimal (palier 2 : Clear + Swap). Vulkan 1.3, bibliothèque système (libvulkan),
-// fenêtre = celle créée par le SDK (SDL3) : on lit son SDL_Window par SDL_GetWindows() et on crée la surface X11 /
+// fenêtre = celle créée par le runtime (SDL3) : on lit son SDL_Window par SDL_GetWindows() et on crée la surface X11 /
 // Wayland nous-mêmes (la fenêtre n'a pas le fanion SDL_WINDOW_VULKAN).
 
 #include "vk_backend.h"

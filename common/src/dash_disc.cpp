@@ -125,5 +125,5 @@ REX_HOOK_RAW(__imp__XamNotifyCreateListener) {
   if ((mask & 0x23) == 0x23) dash::disc::ScheduleMediaNotification();
 }
 
-// XMsgStartIORequest(Ex) : routés par dash_xam_redirect.cpp (XMP vers XAM recompilé, le reste au HLE du SDK). L'ancienne
+// XMsgStartIORequest(Ex) : routés par dash_xam_redirect.cpp (XMP vers XAM recompilé, le reste au HLE du runtime). L'ancienne
 // réponse « nom + icône du disque » de l'application 0xFB a disparu avec la simulation de disque.

@@ -1,7 +1,7 @@
 // xenondash common - XeKeysObfuscate / XeKeysUnObfuscate locaux (palier N4).
 //
 // Sur la console, ces deux fonctions du noyau protègent le fichier `Account` d'un profil avec une clé propre à la console
-// (XAM : sub_81864C38, 380 octets en clair -> 404 octets sur disque). Le SDK les laisse en stub : le fichier recevait des octets
+// (XAM : sub_81864C38, 380 octets en clair -> 404 octets sur disque). Le runtime les laisse en stub : le fichier recevait des octets
 // de pile. Il n'y a ici NI clé de console NI chiffrement : le format est LOCAL, sans valeur de sécurité, et illisible par une
 // console (aucun contenu protégé n'est lu ni produit). Sortie = en-tête de 24 octets (étiquette « XDASHOBF », longueur, CRC-32,
 // remplissage) suivi des données telles quelles ; l'en-tête permet à XeKeysUnObfuscate de refuser un fichier qui n'en vient pas.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ngpu_core : noyau de rendu natif Vulkan commun au Dashboard et aux jeux (P8, voir docs/ngpu_core.md).
-# Reprise de Skate1Native (GPL-3.0) sur plume (MIT). Independant du jeu et du SDK : peripherique Vulkan, textures + detuilage +
+# Reprise de Skate1Native (GPL-3.0) sur plume (MIT). Independant du jeu et du runtime : peripherique Vulkan, textures + detuilage +
 # formats, cibles de rendu (EDRAM), resolves, pipelines, shaders XenosRecomp par cle de microcode.
 #
 # Utilisation : add_subdirectory(ngpu_core) puis target_link_libraries(<cible> PRIVATE ngpu_core).
@@ -39,9 +39,10 @@ endforeach()
 set(NGPU_VOLK_RENAME "${CMAKE_CURRENT_BINARY_DIR}/ngpu_volk_rename.h")
 file(WRITE "${NGPU_VOLK_RENAME}" "${_ngpu_rename}")
 
-# En-tete seul : XXH_INLINE_ALL. Pris dans le SDK du projet (sous-module) ou le prefixe installe.
+# En-tete seul : XXH_INLINE_ALL. Pris dans le runtime du depot (runtime/thirdparty/xxHash) ou, dans une copie empaquetee
+# (AppImage, sans sous-modules), dans les en-tetes du runtime precompile (out/runtime/stage/include).
 find_path(NGPU_XXHASH_DIR xxhash.h
-  HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/xenondash-sdk/thirdparty/xxHash ${REXSDK_PREFIX}/include
+  HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/thirdparty/xxHash ${CMAKE_CURRENT_SOURCE_DIR}/../out/runtime/stage/include
   NO_DEFAULT_PATH)
 if(NOT NGPU_XXHASH_DIR)
   find_path(NGPU_XXHASH_DIR xxhash.h REQUIRED)

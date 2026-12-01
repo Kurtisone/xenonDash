@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Remplace les REX_UNIMPLEMENTED du code généré de XAM par leur équivalent C++.
 
-Le recompilateur du SDK (fork third_party/xenondash-sdk, version de la révision courante) n'émet pas trois
+Le recompilateur du runtime (runtime/, version de la révision courante) n'émet pas trois
 instructions présentes dans XAM 13604 : `crmove` et `crnot` (manipulations de bits du registre de condition,
 dash_recomp.2.cpp) et `vavguw` (moyenne non signée de mots, dash_recomp.54.cpp). Le code généré lève alors
 `std::runtime_error`. Ce script réécrit ces lignes en C++ direct, à partir de la ligne de commentaire qui précède
-(le mnémonique et les opérandes émis par le SDK). Il ne touche à aucune autre ligne et peut être relancé.
+(le mnémonique et les opérandes émis par le runtime). Il ne touche à aucune autre ligne et peut être relancé.
 
 Usage : tools/xam_unimpl_patch.py <dossier generated/xam>
 Sortie : nombre de remplacements, puis les REX_UNIMPLEMENTED laissés tels quels (inconnus).
@@ -55,7 +55,7 @@ def patch_file(path):
         if not m or i == 0:
             continue
         indent, _addr, name = m.group(1), m.group(2), m.group(3)
-        # Commentaire du SDK juste au-dessus : « // <mnémonique> <opérandes> » (une ligne « // UNIMPLEMENTED: »
+        # Commentaire du runtime juste au-dessus : « // <mnémonique> <opérandes> » (une ligne « // UNIMPLEMENTED: »
         # peut s'intercaler entre les deux).
         c = None
         for j in (i - 1, i - 2):

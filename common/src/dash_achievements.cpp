@@ -213,7 +213,7 @@ struct AchievementDetails {  // X_ACHIEVEMENT_DETAILS, 36 octets
   be<uint32_t> flags;
 };
 static_assert(sizeof(AchievementDetails) == 36);
-constexpr size_t kStringBufferSize = 464;  // par succès, comme le SDK
+constexpr size_t kStringBufferSize = 464;  // par succès, comme le runtime
 
 class AchievementEnumerator : public system::XEnumerator {
  public:
@@ -342,7 +342,7 @@ u32 XamReadTile_entry(u32 tile_type, u32 title_id, u64 tile_id, u32 user_index,
 }
 
 // Titre système ? (Dashboard 0xFFFExxxx, applications système 0x58xxxxxx sauf les jeux Arcade
-// 0x5841xxxx). Le stub du SDK renvoyait l'identifiant lui-même : tout jeu passait pour système.
+// 0x5841xxxx). Le stub du runtime renvoyait l'identifiant lui-même : tout jeu passait pour système.
 u32 XamIsSystemTitleId_entry(u32 title_id) {
   if (title_id == 0) return 1;
   if ((title_id >> 16) == 0xFFFE) return 1;

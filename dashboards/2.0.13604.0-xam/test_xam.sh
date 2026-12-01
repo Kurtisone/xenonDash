@@ -19,11 +19,11 @@ for f in "assets/dash.xex" "assets/flash/xam.xex"; do
   [ -f "$D/$f" ] || { echo "manquant : $D/$f" >&2; exit 1; }
 done
 
-# Le tas invité est un mappage partagé de 4,5 Go. Avec le SDK à jour (memfd_create) la
-# taille de /dev/shm n'importe plus ; avec un SDK ancien, il faut ~5 Go libres.
+# Le tas invité est un mappage partagé de 4,5 Go. Avec le runtime à jour (memfd_create) la
+# taille de /dev/shm n'importe plus ; avec un runtime ancien, il faut ~5 Go libres.
 SHM_KB=$(df -k /dev/shm 2>/dev/null | awk 'NR==2 {print $2}')
 if [ -n "${SHM_KB:-}" ] && [ "$SHM_KB" -lt 5000000 ]; then
-  echo "note : /dev/shm = $((SHM_KB / 1024)) Mo (suffisant avec le SDK à jour)." >&2
+  echo "note : /dev/shm = $((SHM_KB / 1024)) Mo (suffisant avec le runtime à jour)." >&2
 fi
 
 # AUTOPROFILE=1 : profil synthétique hors ligne (cvar en argument), pour comparer avec une console
@@ -40,9 +40,9 @@ echo "touches : A = Espace ou ';'   B = Retour arrière   Start = Entrée   G = 
 echo
 
 if [ -n "${1:-}" ]; then
-  env $ENVV LD_LIBRARY_PATH="$P/sdk/lib" timeout "$1" \
+  env $ENVV LD_LIBRARY_PATH="$P/out/runtime/stage/lib" timeout "$1" \
     "$D/out/build/linux-amd64-relwithdebinfo/dash" --game_data_root="$D/assets" $ARGS
 else
-  exec env $ENVV LD_LIBRARY_PATH="$P/sdk/lib" \
+  exec env $ENVV LD_LIBRARY_PATH="$P/out/runtime/stage/lib" \
     "$D/out/build/linux-amd64-relwithdebinfo/dash" --game_data_root="$D/assets" $ARGS
 fi

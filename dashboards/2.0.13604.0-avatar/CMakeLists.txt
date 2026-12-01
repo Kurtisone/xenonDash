@@ -2,32 +2,15 @@
 # rendu natif (native_gpu/ profil avatar13604, même D3D que dash.xex) et mêmes modules XAM/HUD recompilés que dashboards/2.0.13604.0-xam
 # (bibliothèques libdash_*.so posées à côté de l'exécutable, voir src/module_registry.cpp). Prototype de phase 1.
 #
-# Le boilerplate du SDK est dans generated/rexglue.cmake (écrit par `rexglue codegen avatar_manifest.toml`).
+# Le boilerplate du runtime est dans generated/rexglue.cmake (écrit par `rexglue codegen avatar_manifest.toml`).
 cmake_minimum_required(VERSION 3.25)
 project(avatar LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# SDK du dépôt (sdk/) uniquement, comme dashboards/2.0.13604.0-xam/CMakeLists.txt.
-if(NOT REXSDK_DIR)
-    get_filename_component(_xd_sdk "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk" ABSOLUTE)
-    set(_xd_ver_file "${_xd_sdk}/lib/cmake/rexglue/rexglueConfigVersion.cmake")
-    if(NOT EXISTS "${_xd_ver_file}")
-        message(FATAL_ERROR "SDK rexglue introuvable : ${_xd_ver_file} (installer le SDK dans sdk/, voir docs/compilation.md)")
-    endif()
-    file(STRINGS "${_xd_ver_file}" _xd_ver_line REGEX "^set\\(PACKAGE_VERSION \"[^\"]+\"\\)")
-    if(NOT _xd_ver_line MATCHES "PACKAGE_VERSION \"([^\"]+)\"")
-        message(FATAL_ERROR "Version du SDK illisible dans ${_xd_ver_file}")
-    endif()
-    set(REXSDK_VERSION "${CMAKE_MATCH_1}" CACHE STRING "Override SDK version (leave empty for default)" FORCE)
-    set(CMAKE_PREFIX_PATH "${_xd_sdk}")
-    set(rexglue_DIR "${_xd_sdk}/lib/cmake/rexglue" CACHE PATH "Paquet rexglue du dépôt" FORCE)
-    set(CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH OFF)
-    set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)
-    set(CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY OFF)
-endif()
-
+# Runtime du dépôt (runtime/), comme dashboards/2.0.13604.0-xam/CMakeLists.txt.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/xenondash_runtime.cmake)
 include(generated/rexglue.cmake)
 
 # Le registre des modules est celui du Dashboard (src/module_registry.cpp), pas celui du codegen (vide : aucun [[modules]]).
@@ -51,3 +34,4 @@ target_compile_definitions(avatar PRIVATE DASH_NATIVE_GPU=1)
 # Les modules (dlopen) appellent des fonctions de l'exécutable (hudd3d_call, xam_skip_device_auth...).
 set_target_properties(avatar PROPERTIES ENABLE_EXPORTS ON)
 rexglue_setup_target(avatar)
+xd_runtime_beside(avatar)

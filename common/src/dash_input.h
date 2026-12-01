@@ -1,6 +1,6 @@
 // dash - clavier → manette adapté au Dashboard.
 //
-// Le pilote "mnk" du SDK est réglé pour un jeu de tir (ZQSD = stick gauche, flèches = stick
+// Le pilote "mnk" du runtime est réglé pour un jeu de tir (ZQSD = stick gauche, flèches = stick
 // droit, Maj+flèches = croix). Le Dashboard se pilote surtout à la croix et avec A/B :
 // on active le pilote par défaut et on remplace chaque raccourci QUI A ENCORE SA VALEUR
 // D'ORIGINE (une valeur passée en ligne de commande, --keybind_a=..., est respectée).
@@ -39,8 +39,8 @@ REXCVAR_DECLARE(std::string, keybind_guide);
 
 namespace dash::input {
 
-inline void Rebind(std::string& bind, const char* sdk_default, const char* dash_value) {
-  if (bind == sdk_default) bind = dash_value;
+inline void Rebind(std::string& bind, const char* runtime_default, const char* dash_value) {
+  if (bind == runtime_default) bind = dash_value;
 }
 
 // Disposition Dashboard (positions QWERTY) :
@@ -68,13 +68,13 @@ inline void ApplyDashKeyboardLayout() {
   Rebind(REXCVAR_GET(keybind_right_trigger), "E,O", "3");
   Rebind(REXCVAR_GET(keybind_back), "Z,Tab", "Tab");
   Rebind(REXCVAR_GET(keybind_start), "X,Return", "P");
-  // Bouton Guide (lame Xbox) : G. Le SDK le laisse VIDE par defaut
+  // Bouton Guide (lame Xbox) : G. Le runtime le laisse VIDE par defaut
   // (REXCVAR_DEFINE_STRING(keybind_guide, "", ...)), ce qui rend le Guide inatteignable au clavier
   // sans option. On le lie ici pour qu'il fonctionne des le premier lancement.
   Rebind(REXCVAR_GET(keybind_guide), "", "G");
 }
 
-// Bouton Guide des manettes : le pilote SDL du SDK l'ignore tant que `guide_button` est faux (valeur par défaut), si bien que le
+// Bouton Guide des manettes : le pilote SDL du runtime l'ignore tant que `guide_button` est faux (valeur par défaut), si bien que le
 // bouton Xbox d'une manette (« guide » du mappage SDL, aussi « misc1 » du Steam Deck et le pavé tactile PlayStation) n'arrivait jamais
 // au Dashboard : seule la touche G ouvrait le Guide. Actif par défaut ; DASH_GUIDE_BUTTON=0 le retire (diagnostic).
 inline void ApplyDashGuideButton() {

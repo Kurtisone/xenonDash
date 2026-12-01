@@ -1,7 +1,7 @@
 # xenondash_common : code partagé par tous les Dashboards (profil, GPD/succès, entrées, audio silencieux,
 # interfaces XAM ImGui, montage de la flash, stubs noyau).
 #
-# Bibliothèque OBJECT (et non STATIC) : les REX_HOOK(__imp__Xxx, ...) remplacent des fonctions du SDK à
+# Bibliothèque OBJECT (et non STATIC) : les REX_HOOK(__imp__Xxx, ...) remplacent des fonctions du runtime à
 # l'édition de liens, sans être référencés ; dans une archive statique le linker écarterait ces objets.
 # Les fichiers objets sont donc ajoutés directement à l'exécutable de chaque version.
 
@@ -56,7 +56,7 @@ endif()
 target_include_directories(xenondash_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # libmspack (lzxd, lié dans librexruntime) : décodeur LZX persistant des LDI* (xam_kernel_stubs.cpp).
 target_include_directories(xenondash_common PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/xenondash-sdk/thirdparty/libmspack/libmspack/mspack)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../runtime/thirdparty/libmspack/libmspack/mspack)
 # Racine de XenonDash (tools/recipe_build.py, moteur de recettes) ; XENONDASH_ROOT dans l'environnement la remplace.
 get_filename_component(XENONDASH_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/.. ABSOLUTE)
 target_compile_definitions(xenondash_common PRIVATE XENONDASH_ROOT_DIR="${XENONDASH_ROOT_DIR}")

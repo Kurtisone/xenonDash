@@ -4,7 +4,8 @@ Document pour les développeurs : architecture commune, portage d'une version, n
 Utilisation : [README](../README.md). Reprise du travail : [REPRISE.md](REPRISE.md). Version prioritaire : **Kinect 2.0.13604** (rendu natif, XAM et HUD
 recompilés) : [xam_recompile.md](xam_recompile.md), [ngpu_core.md](ngpu_core.md), [jeux.md](jeux.md). Les sections « Contrôles » et « Profil joueur » décrivent surtout le 6770 (HLE).
 
-Recompilation statique de `dash.xex` en C++ avec [ReXGlue](https://github.com/rexglue/xenondash-sdk) (runtime dérivé de Xenia) et [XenonRecomp](https://github.com/hedge-dev/XenonRecomp).
+Recompilation statique de `dash.xex` en C++ par le runtime de XenonDash (`runtime/`, dérivé de [ReXGlue](https://github.com/rexglue/rexglue-sdk), lui-même dérivé de Xenia :
+outil de codegen `rexglue` et bibliothèque `librexruntime`) et [XenonRecomp](https://github.com/hedge-dev/XenonRecomp).
 Le dépôt ne contient **aucun fichier Microsoft** (firmware, XEX, polices, ressources), aucun jeu ni code généré : tout est fourni ou régénéré localement.
 
 ## Architecture commune
@@ -16,7 +17,9 @@ Le dépôt ne contient **aucun fichier Microsoft** (firmware, XEX, polices, ress
 | `ngpu_core/`, `native_gpu/` | noyau de rendu natif Vulkan et façades D3D ([ngpu_core.md](ngpu_core.md)) |
 | `games/<TitleID>/` | recettes de jeux ([jeux.md](jeux.md)) ; `games.example.toml` : modèle du registre `games.toml` |
 | `firmware/<version>/` | mises à jour système extraites (non versionné) ; modules flash XeBuilds dans `firmware/xebuild-<n>/` |
-| `sdk/` | SDK ReXGlue installé depuis le sous-module `third_party/xenondash-sdk` (branche `main` du fork) ; `patches/` : historique des correctifs et `patches/xenosrecomp/` |
+| `runtime/` | runtime (ex-dépôt `xenondash-sdk`, fusionné avec son historique le 2026-12-01) : `src/` (noyau HLE, système, codegen, audio, entrées, GPU émulé), `include/rex/`, `resources/templates/` (gabarits du codegen), `thirdparty/` (sous-modules externes : FFmpeg, SDL, fmt…) |
+| `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | construction automatique du runtime (empreinte des sources) et import de ses cibles par les projets CMake ; produits dans `out/runtime/` (non versionné) |
+| `patches/` | historique des correctifs et `patches/xenosrecomp/` (série appliquée par `tools/build_xenosrecomp.sh`) |
 | `tools/`, `work/` | outils Python/C++ ; sorties d'analyse (non versionné) |
 
 Partagé : tout `common/`, le noyau de rendu, le gabarit `tools/templates/dashboard/`. Propre à une version : manifeste, bornes de fonctions, `version_stubs.cpp`, `diag_hooks.cpp`,
@@ -27,17 +30,28 @@ adresses des profils D3D. Les Dashboards ne communiquent avec XAM recompilé que
 Dépendances (Arch) : `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcommon xorg-server-xvfb`. Hors poste de développement : [compilation.md](compilation.md).
 
 ```sh
-git submodule update --init --recursive
-git clone --recursive https://github.com/hedge-dev/XenonRecomp.git third_party/XenonRecomp
-git -C third_party/XenonRecomp checkout ddd128bcca99fe8bfbb99bea583c972351fa6ace
-cmake -S third_party/xenondash-sdk --preset linux-amd64 -DCMAKE_INSTALL_PREFIX=$PWD/sdk
-cmake --build third_party/xenondash-sdk/out/build/linux-amd64 --config Release --target install
-cmake -S tools/xexinfo -B tools/xexinfo/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DXENONRECOMP_DIR=$PWD/third_party/XenonRecomp
-cmake --build tools/xexinfo/build          # outil d'analyse XEX
-cd dashboards/<version> && ../../sdk/bin/rexglue codegen dash_manifest.toml      # ~30 s à 2 min
-cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-relwithdebinfo -j12   # ~10 min la première fois
+git clone --recursive <url du dépôt XenonDash> && cd XenonDash   # ou, après un clone simple : git submodule update --init --recursive
+python3 tools/runtime.py ensure        # facultatif : le configure d'un Dashboard le fait (≈ 3 à 10 min la première fois)
+cd dashboards/2.0.13604.0-xam          # assets/ à fournir (fichiers Microsoft, voir compilation.md)
+python3 ../../tools/regen_xam_modules.py                              # codegen de dash.xex, XAM et modules XUI, ≈ 2 à 6 min
+cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-relwithdebinfo -j12   # ≈ 10 min la première fois
 ./run_headless.sh 40 essai      # Xvfb + capture runs/essai.png ; DASH_AUDIO=nop : audio silencieux (common/src/null_audio.h)
+python3 -m unittest discover -s tools/tests               # tests Python (depuis la racine) ; python3 tools/runtime.py test : tests catch2 du runtime
 ```
+
+**Runtime : construction automatique.** Il n'y a plus de runtime « installé » ni de préfixe à maintenir. `tools/runtime.py` calcule une empreinte des sources de
+`runtime/` (sha256 de `src/`, `include/`, `resources/`, `cmake/`, des `CMakeLists.txt`, des dépendances internes de `thirdparty/`, des commits des sous-modules, du compilateur et des
+options) et, si elle diffère de `out/runtime/stage/fingerprint.json`, reconstruit le runtime (Ninja incrémental dans `out/runtime/build`, Release, `-march=x86-64-v2`) puis
+installe ses produits dans `out/runtime/stage` (`bin/rexglue`, `lib/librexruntime.so`, paquet CMake, en-têtes). Les projets incluent `cmake/xenondash_runtime.cmake` avant
+`generated/rexglue.cmake` : il appelle `runtime.py ensure` au configure, importe les cibles `rex::runtime` / `rex::rexglue` et déclare les sources du runtime comme
+dépendances du configure, si bien qu'une modification de `runtime/` relance, au `cmake --build` suivant, le configure, la reconstruction du runtime et la recompilation ou
+l'édition de liens du projet. `xd_runtime_beside(<cible>)` copie `librexruntime.so` à côté de l'exécutable (plus de `LD_LIBRARY_PATH`). Un seul runtime par copie du dépôt :
+le Dashboard, ses modules `libdash_*.so` et les jeux en mode titre chargent la même bibliothèque dans un processus. `tools/recipe_build.py` le construit au besoin avant
+de calculer la clé d'un jeu ; elle porte l'empreinte « codegen » (`runtime.py fingerprint --codegen` : sans les implémentations HLE du noyau, l'audio, le GPU, l'interface ni
+les entrées) : une retouche du noyau ne refait que la compilation du jeu (`build.ok` porte l'empreinte complète), pas ses ~20 min de codegen. Outils annexes construits au besoin :
+`tools/build_xexinfo.sh` (XenonRecomp épinglé `ddd128b` cloné dans `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (`work/XenosRecomp-unified`).
+Historique du runtime : `git log -- runtime/<chemin>` depuis la fusion, `git log <commit de fusion>^2 -- <chemin sans runtime/>` avant (les commits de l'ancien dépôt
+gardent leurs identifiants : `7151265f`, `a5b04cc3`… cités dans la documentation restent valables).
 
 Journaux : `out/build/<preset>/logs/` ; `--log_level=trace` pour tout voir. Sous Xvfb, RADV ne peut pas présenter (pas de DRI3) : lavapipe
 (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`, `MESA_VK_WSI_PRESENT_MODE=immediate`, via `DASH_ENV`), sinon la capture reste noire même si le rendu est correct.
@@ -66,13 +80,13 @@ Corrections manuelles : `dash_overrides.toml` (bornes, `[[midasm_hook]]`, `setjm
 
 ## Noyau et HLE : correctifs et causes
 
-**SDK (fork, sous-module)** :
+**Runtime (`runtime/`, ex-fork ReXGlue `xenondash-sdk`)** :
 - `xmemory.cpp` : la table des fonctions indirectes allait toujours dans le tas `0x8xxxxxxx` ; `dash.xex` est en `0x92000000` : choisir le tas qui contient l'adresse.
 - Clavier (`src/input/mnk/`) : aucun événement de touche n'était produit ; les XUI ne lisent que `XamInputGetKeystrokeEx` : événements synthétisés depuis l'état manette, appuis brefs mémorisés.
 - `function.h` : arguments entiers lus sur 32 bits (un XUID `B13EBABEBABEBABE` devenait `BABEBABE`) : registre complet pour les `u64`, pointeurs sur 32 bits.
 - `KeInsertQueueDpc` ne dispatchait pas (`assert_always`, DPC seulement mise en file) : le D3D 17559 soumet ses tampons imbriqués par DPC, d'où l'écran noir et le fence 0x0D jamais publié ; la DPC s'exécute maintenant sur le fil « Kernel Dispatch » (`8eb253f`).
 - `XeCryptHmacSha*` implémentés (étaient des stubs) ; imports sans thunk (adresse 0) ignorés au codegen (7258) ; `LoadUserModule` charge `libXXX.so` à côté de l'exécutable ; `KeBugCheck` fatal ([REPRISE.md](REPRISE.md)).
-- SDK unifié (`main`, ex-`unified`, 11 commits au-dessus de `c94f5eb`) : travaux de Skate1Native et de Trials (`linux-android/0001..0008`) ; conflit `mnk_input_driver` résolu en gardant la file de touches liées de Skate puis la synthèse depuis la manette ; D3D12 écarté.
+- Runtime unifié (ex-branche `main` du fork, ex-`unified`, 11 commits au-dessus de `c94f5eb`) : travaux de Skate1Native et de Trials (`linux-android/0001..0008`) ; conflit `mnk_input_driver` résolu en gardant la file de touches liées de Skate puis la synthèse depuis la manette ; D3D12 écarté.
   Reste : isoler l'émulation GPU (`REX_GPU_EMULATION=OFF`).
 - XenosRecomp unifié : `patches/xenosrecomp/` (série) + `tools/build_xenosrecomp.sh` (clone amont `990d03b`, ≈ 30 s) : clés de microcode et SPIR-V brut (Skate), tables de constantes absentes (Dashboard), export mémoire/LOD/`cube` (Trials, `XENOS_RECOMP_TRIALS=1`).
   Les clés de cache doivent inclure l'empreinte de la série et ces variables.
@@ -80,13 +94,13 @@ Corrections manuelles : `dash_overrides.toml` (bornes, `[[midasm_hook]]`, `setjm
 **Runtime (`common/`)** :
 - Audio : sans pilote, le Dashboard désenregistre `XuiSoundXAudio` et ses scènes échouent (`0x80300004`) : `null_audio.h`, cadencé à 48 kHz.
 - `DashAppBase::OnPostSetup` remet l'image de l'exécutable en lecture/écriture (le 17559 écrit dans ses ressources XEX : faute en boucle).
-- `KeGetImagePageTableEntry` : le Dashboard teste le bit 0 de l'entrée, le SDK y mettait l'indice de page (`KeBugCheck(0xF7)` une page sur deux) ; `KeQueryInterruptTime` renvoyait 0 : horloge monotone en 100 ns (`kernel_stubs.cpp`).
+- `KeGetImagePageTableEntry` : le Dashboard teste le bit 0 de l'entrée, le runtime y mettait l'indice de page (`KeBugCheck(0xF7)` une page sur deux) ; `KeQueryInterruptTime` renvoyait 0 : horloge monotone en 100 ns (`kernel_stubs.cpp`).
 - `setjmp`/`longjmp` du CRT (Lua) à déclarer dans `dash_overrides.toml` (sinon `longjmp` « revient » et le Dashboard appelle `exit()`) : 13604 `0x9288D320`/`0x9288CEF0`, 17559 `0x9291C760`/`0x9291C330`.
-- Stubs du SDK qui renvoient leur 1er argument (valeur aléatoire) à remplacer : `XamGetLanguage`, `XamGetDashContext`/`XamSetDashContext`, `XamIsNuiAutomationEnabled`, `XamNuiIsDeviceReady`, `XamGetStagingMode`,
+- Stubs du runtime qui renvoient leur 1er argument (valeur aléatoire) à remplacer : `XamGetLanguage`, `XamGetDashContext`/`XamSetDashContext`, `XamIsNuiAutomationEnabled`, `XamNuiIsDeviceReady`, `XamGetStagingMode`,
   `XamGetLanguageLocaleFallbackString` (`en-US`), `XamGetLanguageTypeface` (`file://media:/SegoeXbox-Light.xtt`), `XamIsSystemTitleId`/`XamIsXbox1TitleId` (le « vrai » faisait de tout jeu un titre système : exception C++ fatale dans Achievements).
 - `XamBuildLegacySystemResourceLocator` : le localisateur `file://media:/shrdres.xzp#X` est coupé à la barre oblique par ce XUI ancien ; renvoyer `file://media:\shrdres.xzp#X` (`dash_profile.cpp`).
 - 17559 : ressources `langpack://L..<nom>.xzp` servies par `XamPackageManagerGetFilePathW` (`media:\<nom>.xzp`), XZP extraits de `dash.xex` à l'import (35 fichiers).
-- Profil et Recent Games (13604, 17559) : le hub sonde toutes les 5 s les réglages `0x63E80044`, `0x7008004F`, `0x61180050` (le SDK échoue en bloc si l'un est inconnu), puis `XamUserGetUserTenure`, `XamUserGetSubscriptionType`,
+- Profil et Recent Games (13604, 17559) : le hub sonde toutes les 5 s les réglages `0x63E80044`, `0x7008004F`, `0x61180050` (le runtime échoue en bloc si l'un est inconnu), puis `XamUserGetUserTenure`, `XamUserGetSubscriptionType`,
   `XamProfileFindAccount`, `XamUserGetIndexFromXUID`. Sans profil « reconnu », la Games Library n'énumère pas. `dash_profile.cpp` déclare les réglages, `dash_user.cpp` répond (profil local hors ligne, `xuid_online = 0`).
 - `XLIVEBASE 0xFC/0x58003` (17559) : répondre « succès » laisse le hub sur un fond vide ; l'échec est conservé.
 - Polices : le Dashboard ouvre `XenonJKLatin.xtt` ; sans elle, 20 000 échecs `0xC000000F` et tuiles sans texte. 13604 : la mise à jour n'a que des `.xttp` (jamais lus) : polices 6770 ou XeBuilds en substitution.
@@ -111,7 +125,7 @@ Déclencheurs : **F5** (liste du registre ; Back + Y à la manette), tout appel 
 
 **Mécanisme** : le Dashboard ne reste pas en veille (deux fenêtres Vulkan et deux pilotes audio bloquent). Il lance un superviseur détaché (`/bin/sh -c`, nouvelle session) et quitte (`_Exit`) ; le superviseur exécute
 `( unset LD_LIBRARY_PATH; cd <cwd>; <commande> )` puis relance le même exécutable avec les mêmes arguments (sauf `--dash_launch*`) et `DASH_RETURNED_FROM=<TitleID>`. Le code de retour du jeu est sans importance ; le Dashboard repart
-sur Games (état du profil sur disque) ; le jeu trouve seul ses bibliothèques. Journal : « LANCEMENT de ... », « superviseur : sh -c ... ». Les hooks remplacent `LaunchTitle`/`LaunchTitleEx` du SDK (qui terminait le Dashboard sans rien lancer).
+sur Games (état du profil sur disque) ; le jeu trouve seul ses bibliothèques. Journal : « LANCEMENT de ... », « superviseur : sh -c ... ». Les hooks remplacent `LaunchTitle`/`LaunchTitleEx` du runtime (qui terminait le Dashboard sans rien lancer).
 Imports du Dashboard 6770 : `XamLoaderLaunchTitle` (`0x9273988C`), `LaunchTitleEx` (`0x92739FCC`), `GetMediaInfo` (`0x9273A05C`), `SetLaunchData`/`GetLaunchData`, `GetDvdTrayState`, `GetPriorTitleId`, `TerminateTitle` ; `sub_921152A8` enveloppe `LaunchTitle`
 (chemin NULL = lancer le disque ; jetons `XLNI_DET_MEDIA`, `XLNI_DASH_ARCADE`) ; `sub_92274218`/`sub_9229E428` : données de lancement de type 38 (relance d'un titre système).
 Disque réel (à faire, `\Device\CdRom0`) : le Dashboard dépile `0x8000000D` (paramètre = type de média, 1 = jeu), ouvre `\Device\Cdrom0\default.xex`, vérifie l'en-tête XEX2 (clés `0x40006`, `0x2FF`, `0x3FF`, `XexTransformImageKey`) et demande
@@ -125,7 +139,7 @@ Disque réel (à faire, `\Device\CdRom0`) : le Dashboard dépile `0x8000000D` (p
 
 ## Contrôles
 
-Manette : toute manette SDL. Clavier (positions QWERTY ; `common/src/dash_input.h`, remplace le mappage du SDK) : flèches = croix, Entrée/Espace = A, Échap/Retour arrière = B, X/Y, Q/E = LB/RB, 1/3 = LT/RT, Tab = Back,
+Manette : toute manette SDL. Clavier (positions QWERTY ; `common/src/dash_input.h`, remplace le mappage du runtime) : flèches = croix, Entrée/Espace = A, Échap/Retour arrière = B, X/Y, Q/E = LB/RB, 1/3 = LT/RT, Tab = Back,
 P = Start (valide « Done » du clavier virtuel), WASD = stick gauche, Maj + flèches = stick droit, G = Guide, F5/F6 = liste et scan des jeux. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E`.
 
 ## Profil joueur, succès et contenu
@@ -139,7 +153,7 @@ Succès et jeux joués : fichiers **GPD** (XDBF ; `dash_gpd.h`, `dash_achievemen
 (`XamShowAchievementsUI`, vers XAM : [To-Do](../PLAN.md)).
 
 Contenu (`dash_content.cpp`) : arbre de paquets STFS `profiles/<XUID>/Content/<TitleID>/<ContentType>/<paquet>` (partagé : `profiles/0000000000000000/`) ; types `00000001` sauvegarde, `00000002` téléchargement, `00080000` démo, `00030000` thème,
-`00020000` image de joueur, `00010000` profil. Remplace les implémentations du SDK : `XamContentAggregateCreateEnumerator` (élément 0x150 : `XCONTENT_AGGREGATE_DATA` + taille BE64 en `+0x148`), `XamContentCreateEnumerator(Internal)` (0x134),
+`00020000` image de joueur, `00010000` profil. Remplace les implémentations du runtime : `XamContentAggregateCreateEnumerator` (élément 0x150 : `XCONTENT_AGGREGATE_DATA` + taille BE64 en `+0x148`), `XamContentCreateEnumerator(Internal)` (0x134),
 `GetMetaDataInternal` (en-tête STFS `0x344..0x971A`), `GetLocalizedString`, `DeleteInternal`, `CopyInternal`/`MoveInternal` (appareil non inscriptible : `ERROR_ACCESS_DENIED` ; même appareil : `ERROR_ALREADY_EXISTS`),
 `XamProfileLoadAccountInfo` (liste de profils du Dashboard bâtie sur les contenus `0x10000` : un paquet virtuel du profil local est ajouté, sinon « Unknown Profile »), `XamUniSortCmpString` (UTF-16BE ; le stub renvoyait r3 et donnait une ligne par paquet).
 Stored Game Items n'est pas filtré par jeu : c'est le comportement du Dashboard 6770 (scène `DeviceSelector.xur` sans paramètre), pas un défaut. Downloads ouvre le Marketplace en ligne (non simulé). Suppression vérifiée de bout en bout.
@@ -179,7 +193,8 @@ ni en-têtes ni éditeur de liens utilisables. L'AppRun pose `CFLAGS`/`CXXFLAGS=
 Après l'édition de liens, `recipe_build.py` (`portable_bin`) copie les libstdc++ de compatibilité à côté du jeu si l'hôte en a besoin (`XD_COMPAT_LIBS`) et abaisse les
 versions glibc au niveau de l'hôte (`XD_GLIBC_COMPAT`). **Mode titre** (jeu Kinect, XAM recompilé dans le processus du jeu) : l'AppRun pose `XD_XAM_LIBS=<AppImage>/usr/bin`
 (modules recompilés) et `XD_XAM_DATA=<données du Dashboard>` ; l'AppImage embarque `common/`, `dashboards/2.0.13604.0-xam/src`, les en-têtes libmspack et les tables
-d'exports du noyau (`third_party/xenondash-sdk/src/kernel/*/export_table*.inc`) que le gabarit du jeu et `recipe_build.py` lisent. Construction dans
+d'exports du noyau (`runtime/src/kernel/*/export_table*.inc`) que le gabarit du jeu et `recipe_build.py` lisent, et le runtime précompilé (`out/runtime/stage` : `rexglue`,
+`librexruntime.so`, en-têtes, paquet CMake, `fingerprint.json`), aux mêmes chemins que dans le dépôt (aucune reconstruction possible dans l'AppImage). Construction dans
 `~/.local/share/xenondash/games/<TitleID>/<clé>/` comme sur le poste de développement (40 Go libres exigés, `XD_MIN_DISK_GB`).
 **Sur le Deck** :
 1. Mode Bureau ; copier `XenonDash-Kinect.AppImage` dans `~/XenonDash/` (à côté : le dossier `$SystemUpdate` ou le paquet de la mise à jour 13604, les polices) ;
@@ -208,7 +223,7 @@ masqué (espace de noms), cache vide : codegen générique 66 077 fonctions, 793
 | 2.0.2255.0 | impossible | deltas `.xexp` sur la base 1888 chiffrée, sans clé |
 
 Portage du 13604 : `tools/port_dashboard.sh firmware/2.0.13604.0 2.0.13604.0` (paquet `su20076000_00000000`, sha256 `a2e9b70c…`), 3 itérations de codegen, aucun stub d'import supplémentaire, ≈ 4 min ;
-aucune correction de `common/` ni du SDK n'était nécessaire au départ (les stubs et le correctif DPC du palier 17559 suffisaient). Écran de départ : blades Welcome, Xbox LIVE, My Xbox, Game Library.
+aucune correction de `common/` ni du runtime n'était nécessaire au départ (les stubs et le correctif DPC du palier 17559 suffisaient). Écran de départ : blades Welcome, Xbox LIVE, My Xbox, Game Library.
 Ces versions restent en l'état (une version par interface : Blades 6770, Kinect 13604, Metro 17559). Polices et modules flash des versions Blades : archive XeBuilds (`--flash-dir`) ; 5759 et 4532 empruntent ceux de 6717.
 
 ## Inventaire des fonctions
@@ -222,12 +237,12 @@ Ces versions restent en l'état (une version par interface : Blades 6770, Kinect
 
 Fusion des ports (inventaire de novembre 2026) : XenonDash est **GPL-3.0** (`LICENSE`) car il reprend le code de Skate1Native (GPL-3.0, lui-même dérivé d'UnleashedRecomp);
 composants MIT/BSD/zlib/Apache-2.0 et FFmpeg/libmspack (LGPL) compatibles, avis dans `ngpu_core/THIRD_PARTY.md`. Les fichiers Microsoft, EA, RedLynx et `generated/` ne sont jamais versionnés ni distribués. Skate1Native
-et Trials reposent sur ReXGlue 0.10.0 (`c94f5eb`) : leurs correctifs sont dans la branche `main` du fork (voir « SDK unifié »). Le rendu de Skate est devenu `ngpu_core` ([ngpu_core.md](ngpu_core.md)) ; les recettes, le moteur
+et Trials reposent sur ReXGlue 0.10.0 (`c94f5eb`) : leurs correctifs sont dans `runtime/` (voir « Runtime unifié »). Le rendu de Skate est devenu `ngpu_core` ([ngpu_core.md](ngpu_core.md)) ; les recettes, le moteur
 `recipe_build.py` et la recompilation générique : [jeux.md](jeux.md). Décision : zéro émulation, un jeu sans rendu natif est refusé.
 
 ## Problèmes connus
 
-- `0x9222D378 -> 0x9222D328` (6770) : retour d'un funclet `catch` dans sa fonction parente, non géré (seulement si une exception C++ est levée) ; une exception C++ du Dashboard reste fatale (`RtlUnwind` absent du SDK).
+- `0x9222D378 -> 0x9222D328` (6770) : retour d'un funclet `catch` dans sa fonction parente, non géré (seulement si une exception C++ est levée) ; une exception C++ du Dashboard reste fatale (`RtlUnwind` absent du runtime).
 - Lavapipe : le GPU émulé se bloque sur un fence après quelques changements d'onglet ; non observé sur vrai GPU.
 - `XboxKrnlBaseVersion` (variable noyau) non implémentée. Stubs : `XGetAudioFlags`, `HalGetCurrentAVPack` (écrit pour 13604 dans `kernel_video_output.cpp`), messages XMP du HLE (dans `-xam`, ceux du Dashboard vont à XAM).
 - Icônes partagées (Ⓖ, boutons, zones) du 6770 : celles du XAM 17559, plus récentes que la 6770 (les originales sont dans le `xam.xex` de base 1888, déchiffrable avec la clé XEX1).
