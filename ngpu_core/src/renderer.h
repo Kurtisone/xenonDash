@@ -216,6 +216,7 @@ class Renderer {
     uint32_t resolved_size = 0;  // the guest memory a resolve writes
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
+    uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
   };
   uint32_t ResolvedIndex(Texture& texture, uint32_t swizzle);
   bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);

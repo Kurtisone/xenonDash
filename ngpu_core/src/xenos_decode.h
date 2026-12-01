@@ -218,7 +218,12 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   t.endian = (d[1] >> 6) & 3;
   t.address = d[1] & 0xFFFFF000;
   t.dimension = (d[5] >> 9) & 3;
-  if (t.dimension == 2) {
+  if (t.dimension == 0) {
+    // 1D : largeur sur 24 bits, une seule rangée, toujours linéaire (size_1d du SDK).
+    t.width = (d[2] & 0xFFFFFF) + 1;
+    t.height = 1;
+    t.depth = 1;
+  } else if (t.dimension == 2) {
     t.width = (d[2] & 0x7FF) + 1;
     t.height = ((d[2] >> 11) & 0x7FF) + 1;
     t.depth = ((d[2] >> 22) & 0x3FF) + 1;
@@ -235,7 +240,7 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   t.lod_bias = float(int32_t(d[4] << 10) >> 22) / 32.0f;
   t.mip_min_level = (d[4] >> 2) & 0xF;
   t.mip_max_level = (d[4] >> 6) & 0xF;
-  t.packed_mips = (d[5] >> 11) & 1;
+  t.packed_mips = t.dimension != 0 && ((d[5] >> 11) & 1);  // pas de queue de mips empaquetée en 1D
   t.mip_address = d[5] & 0xFFFFF000;
   return t;
 }
@@ -254,6 +259,7 @@ enum TextureFormat : uint32_t {
   kTex_16_16_FLOAT = 31,
   kTex_16_16_16_16_FLOAT = 32,
   kTex_32_FLOAT = 36,
+  kTex_DXT3A_AS_1_1_1_1 = 61,  // blocs DXT3A (4 bits par texel), chaque bit une composante de 1 bit
 };
 
 // Block size (texels) and bytes per block of a texture format, 0 bytes if
@@ -269,7 +275,7 @@ inline TextureBlock GetTextureBlock(uint32_t format) {
     case kTex_8_8: case kTex_16: case kTex_16_FLOAT: return {1, 2};
     case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
     case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: return {1, 8};
-    case kTex_DXT1: return {4, 8};
+    case kTex_DXT1: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
     case kTex_DXT2_3: case kTex_DXT4_5: return {4, 16};
     default: return {1, 0};
   }
@@ -293,7 +299,8 @@ inline uint32_t TextureByteSize(const TextureFetch& t) {
   const uint32_t bytes = block.bytes ? block.bytes : 4;
   const uint32_t pitch_blocks = (std::max(t.pitch, t.width) + block.size - 1) / block.size;
   const uint32_t blocks_y = (t.height + block.size - 1) / block.size;
-  const uint32_t slice = (((pitch_blocks + 31) & ~31u) * ((blocks_y + 31) & ~31u) * bytes + 4095) & ~4095u;
+  const uint32_t rows = t.dimension == 0 ? 1 : ((blocks_y + 31) & ~31u);  // 1D : une rangée, sans pavage
+  const uint32_t slice = (((pitch_blocks + 31) & ~31u) * rows * bytes + 4095) & ~4095u;
   const uint32_t slices = t.dimension == 2 ? ((t.depth + 3) & ~3u) : t.depth;
   return slice * std::max(slices, 1u);
 }
@@ -365,7 +372,8 @@ inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
     uint32_t row_bytes = m.pitch_blocks * block.bytes;
     if (!t.tiled && stored != 0) row_bytes = align(row_bytes, 256);
     if (!t.tiled) m.pitch_blocks = row_bytes / block.bytes;
-    const uint32_t rows = align(align(rows_texels, block.size) / block.size, 32);
+    // Les rangées sont comptées par tuiles de 32, sauf en 1D (une rangée, GetGuestTextureLayout du SDK).
+    const uint32_t rows = t.dimension == 0 ? 1 : align(align(rows_texels, block.size) / block.size, 32);
     m.slice_bytes = align(row_bytes * rows, 4096);
     if (stored == 0) {
       m.address = t.address;
@@ -376,7 +384,8 @@ inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
         const uint32_t p = align(align(std::max(NextPow2(t.width) >> l, 1u), block.size) / block.size, 32);
         uint32_t rb = p * block.bytes;
         if (!t.tiled) rb = align(rb, 256);
-        const uint32_t r = align(align(std::max(NextPow2(t.height) >> l, 1u), block.size) / block.size, 32);
+        const uint32_t r =
+            t.dimension == 0 ? 1 : align(align(std::max(NextPow2(t.height) >> l, 1u), block.size) / block.size, 32);
         offset += align(rb * r, 4096) * (t.dimension == 3 ? 6 : 1);
       }
       m.address = t.mip_address + offset;
@@ -411,6 +420,30 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
   }
   SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
   return row_bytes;
+}
+
+// k_DXT3A_AS_1_1_1_1 : blocs de 4x4 texels de 8 octets (alpha DXT3, petit-boutiste après
+// SwapEndian, texel (x, y) aux bits 4 * (4y + x)) dont chaque bit est une composante :
+// bit 3 rouge, bit 2 vert, bit 1 bleu, bit 0 alpha (ordre du SDK, XeDXT3AAs1111TwoBlocksRowToBGRA4).
+// Décompresse `blocks_x` x `blocks_y` blocs en texels R8G8B8A8 (0 ou 255), rangées de
+// `blocks_x * 4` texels.
+inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
+  const size_t row_texels = size_t(blocks_x) * 4;
+  for (uint32_t by = 0; by < blocks_y; ++by) {
+    for (uint32_t bx = 0; bx < blocks_x; ++bx) {
+      const uint8_t* b = blocks + (size_t(by) * blocks_x + bx) * 8;
+      uint64_t bits = 0;
+      for (int i = 7; i >= 0; --i) bits = bits << 8 | b[i];
+      for (uint32_t i = 0; i < 16; ++i) {
+        const uint32_t nibble = uint32_t(bits >> (4 * i)) & 0xF;
+        uint8_t* texel = out + ((size_t(by) * 4 + i / 4) * row_texels + size_t(bx) * 4 + i % 4) * 4;
+        texel[0] = (nibble & 8) ? 255 : 0;
+        texel[1] = (nibble & 4) ? 255 : 0;
+        texel[2] = (nibble & 2) ? 255 : 0;
+        texel[3] = (nibble & 1) ? 255 : 0;
+      }
+    }
+  }
 }
 
 // Offset of block (x, y, z) in a tiled 3D volume (pitch and height in
