@@ -13,7 +13,8 @@ pouvait bloquer `vkAcquireNextImageKHR` 22 s dans le thread du Dashboard (attent
 Deck : B (0x2000) ne quitte pas ; « Window closing » = fermeture de la fenêtre ou signal (désormais attribuée) ; `ReadProfileSettingsEx` xuid 0 → 0x57 existe aussi au banc
 (sans effet visible) ; la boucle du Dashboard tournait encore (pas de gel ni de plantage). Il manque les lignes `[ngpu]` du Deck (stderr non journalisé jusqu'ici) :
 **prochaine étape = le fichier de `XenonDash-Kinect.AppImage --diag`** (`~/.local/share/xenondash/logs/diag-<date>.txt`). Commande vocale « Xbox » : hors de portée
-(aucun flux audio du capteur ; détail et étapes dans kinect.md).
+(aucun flux audio du capteur ; détail et étapes dans kinect.md). AppImage de cette branche : `fe13ccd2…` (203 610 616 octets, commit `353fa51`, runtime
+`010af944…`), testée 60 s sous Xvfb + lavapipe (My Xbox, 0 `[error]`, shaders réutilisés au 2e lancement) et en `--diag` sous weston + RADV.
 **Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
 Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie). Nettoyage du disque le 29/11 :
 dossiers `out/` de la copie principale supprimés (recompiler avant usage), copies de banc et bacs à sable `work/` (`unified-test`, `lotC`, `xamproj`, …) supprimés.
