@@ -23,7 +23,7 @@ boucle d'attente de `dash.xex`, avec masque +0, pile +36 et export +164 de XAM ;
 capteur réel du Deck suit l'utilisateur, condition supposée de la silhouette dans la vue Kinect (cadre noir, hypothèse non prouvée).
 AppImage de ce correctif : `~/XenonDash/XenonDash-Kinect-deck.AppImage` (203 618 808 octets, sha256 `362b2003…eabef9`) ; testée sous
 Xvfb + lavapipe (connexion par le hub OK, `[nui]` présent, aucun `[gel]`) ; banc RADV/weston non disponible sur la machine. Suite du banc : 10/10.
-Ancien constat (branche `deck-radv-diag`), « cadre noir après la sélection du profil » : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
+Ancien constat (diagnostic du Deck), « cadre noir après la sélection du profil » : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
 développement, weston 15 headless extrait hors système, voir [technique.md](technique.md), AppImage) : Welcome, Guide, connexion par le Guide (X puis A), My Xbox
 connecté avec l'avatar, rejeu Kinect `rec2` : tout s'affiche (95-99 % de pixels non noirs). Seul élément noir : la vue Kinect en bas à droite (silhouettes des seuls
 joueurs suivis, voir [kinect.md](kinect.md)) ; c'est peut-être le « cadre noir » observé. Trouvé et corrigé : sous Wayland, le FIFO de Mesa (fifo-v1/commit-timing)
@@ -36,7 +36,7 @@ Deck : B (0x2000) ne quitte pas ; « Window closing » = fermeture de la fenêtr
 **Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
 Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie). Nettoyage du disque le 29/11 :
 dossiers `out/` de la copie principale supprimés (recompiler avant usage), copies de banc et bacs à sable `work/` (`unified-test`, `lotC`, `xamproj`, …) supprimés.
-**Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`)** : intro, écran « espace de jeu » et copyright affichés (≈ 45-55 i/s sous lavapipe), profil connecté par
+**Kinect Adventures! en mode titre (30/11)** : intro, écran « espace de jeu » et copyright affichés (≈ 45-55 i/s sous lavapipe), profil connecté par
 `session.txt` ; le menu attend un joueur Kinect suivi : à valider capteur branché, une personne devant (ou rejeu `rec4`, `rec3` n'a aucun squelette suivi). État, causes corrigées
 et pistes dans [jeux.md](jeux.md) (section Kinect Adventures!). Lancement de vérification : `printf 'xuid0=<XUID>\n' > ~/.local/share/xenondash/xam/session.txt`, puis dans
 `~/.local/share/xenondash/games/4D5308ED/<empreinte>/bin` : `env -u LD_LIBRARY_PATH VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json [DASH_KINECT_REPLAY=work/kinect/rec4] ./xdgame`. Construction : `tools/recipe_build.py build <iso> --stages scaffold,compile,bootstrap` (le cache « à jour » ne voit pas un changement
@@ -166,3 +166,33 @@ Règle : le README reste court et destiné aux utilisateurs ; tout détail techn
 ## Suite
 
 Voir la section **To-Do** de [PLAN.md](../PLAN.md), seule liste du projet.
+
+### Prochaine session : le suivi de squelette (Kinect) ne produit aucun joueur
+
+État au 2026-12-01 au soir, après trois essais sur le Steam Deck avec le vrai capteur (AppImage `out/appimage/XenonDash-Kinect.AppImage`, à reconstruire par
+`tools/make_appimage.sh 2.0.13604.0-xam` : le Dashboard doit d'abord être compilé, ses assets importés sont dans la copie principale ou un worktree qui les a) :
+- Corrigés : écran noir/rendu RADV (présentation Vulkan à attente bornée), gel après la connexion (`XamIsUIActive` : export de XAM), Kinect Tuner des réglages
+  (redirigé vers XAM), construction de jeux sur SteamOS (libstdc++ embarquée héritée par `rexglue`/XenosRecomp, `XD_COMPAT_LIBS`). Journal complet par lancement :
+  `~/.local/share/xenondash/logs/`, rapport `--diag`.
+- **Non résolu** : la vue Kinect (cadre en bas à droite) reste noire ; dans Kinect Tuner > Hand Tracking, la vue profondeur verte, la silhouette blanche et
+  les mains violettes n'apparaissent pas. Journal `[nui] trame de squelettes` : « 0 suivi(s) » pendant 2 min, alors que profondeur et couleur arrivent aux rappels
+  de `dashnui` à 30/s sans perte. Donc le suivi invité (`dashnui.xex`) ne produit aucun squelette ; ce n'est pas (seulement) un défaut d'affichage. Il n'est pas
+  établi que le joueur était dans le champ (2,5 à 3 m, corps entier) pendant ces trames.
+- Pistes, non prouvées : requêtes caméra `PsCam` 25, 33, 35, 36 répondues « inconnu : succès sans données » (`kernel_kinect.cpp`) ; paquet capteur
+  `NATALDEVICEPACKAGE` synthétique (versions 0, `audios.bin` vide) ; données d'étalonnage de la profondeur ; fichiers de modèle du suivi chargés par
+  `XamContentOpenFile` (ordinal 617, lr `0x921772AC`) ; format ou échelle des images de profondeur remises aux rappels.
+- **Enquête à mener** : (1) lister ce que `dashnui.xex` et XAM demandent au capteur avant de produire un squelette (`DASH_KINECT_TRACE=1`, journaux `[kinect]`,
+  décompilation Ghidra de `dashnui.xex`, voir [ghidra.md](ghidra.md)) ; (2) comparer avec l'enregistrement de référence `rec2`/`rec4` (DASH_KINECT_REPLAY) : le
+  suivi a-t-il déjà produit un joueur en rejeu ? ; (3) identifier la source des données manquantes (réponses PsCam réelles par capture USB, paquet
+  capteur du Dashboard 13604 d'origine) ; (4) corriger de façon fidèle, sans simuler de squelette. Test final : debout à 2,5 à 3 m, bras écartés, puis
+  `--diag` avec la ligne `[nui] trame de squelettes`.
+- **Hors de portée tant que l'audio n'est pas fourni** : la commande vocale « Xbox » (voir [kinect.md](kinect.md)).
+- À décider par l'utilisateur : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers de code Microsoft traduit, versionnés depuis `148eea1`, contraire à la
+  règle du dépôt) ; archivage du dépôt forge `xenondash-sdk`.
+
+### Organisation du dépôt
+
+Une seule branche `main` (= `origin/main`), aucune étiquette, aucun worktree permanent. Pour un travail isolé : worktree et branche temporaires, fast-forward sur
+`main`, poussée, puis suppression de la branche et du worktree. `.claude/` n'est pas versionné. Les données de l'utilisateur (`work/`, `firmware/`, jeux dans
+`~/XenonDash`) ne sont jamais dans le dépôt. Un build neuf du Dashboard exige les assets importés (`dashboards/2.0.13604.0-xam/assets/…`, par l'import au premier
+lancement) : sans eux la génération de code échoue (« DLL XEX not found: …Guide.AvatarMiniCreator.xex »).

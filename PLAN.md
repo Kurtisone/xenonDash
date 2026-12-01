@@ -79,7 +79,7 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
    recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix (hors de portée pour l'instant : aucun flux audio, firmware `audios.bin` réel non transmis ; étapes dans kinect.md) ; AppImage à tester avec le capteur (accès sans udev par ACL temporaire,
    1er/12 : à valider sur le Deck en Mode Bureau et en Mode Jeu). Détail : [docs/kinect.md](docs/kinect.md).
-   Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
+   Kinect Adventures! en mode titre (30/11) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
    DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés. Le 30/11 (nuit) : **intro, écran « espace de jeu » et copyright affichés en mode titre**
    (attente du jeu sur l'écouteur de notifications de XAM, handle `0xF9…`, servie par `kernel_ob.cpp`) ; profil connecté par `session.txt` ; travail GPU soumis avant chaque
    `InsertCallback` rendu et ses Resolve relus en mémoire invitée ; textures `k_16` / `k_16_FLOAT`. Le 1er/12 : textures 1D et `k_DXT3A_AS_1_1_1_1`, plans vidéo en flux
@@ -88,4 +88,7 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    `rec3` n'a aucun squelette suivi) ; textes superposés de l'écran « espace de jeu » (aucun effacement par le jeu, accumulation sous la vidéo transparente :
    comportement de la console à établir) ; 2 shaders NUI refusés par DXC.
    Détail : [docs/jeux.md](docs/jeux.md), section Kinect Adventures!.
+   **Prochaine étape (2/12)** : enquête sur ce qui alimente le suivi de squelette (le Deck affiche « 0 suivi(s) » malgré 30 images/s de profondeur : codes `PsCam`
+   25/33/35/36 sans données, paquet capteur synthétique, données d'étalonnage, modèle du suivi) ; vue Kinect noire et Hand Tracking du Kinect Tuner en dépendent.
+   Détail et pistes : [docs/REPRISE.md](docs/REPRISE.md), « Prochaine session ».
 Reportés à la demande de l'utilisateur : Blades (6770) et Metro (17559).
