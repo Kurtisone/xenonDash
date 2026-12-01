@@ -155,6 +155,46 @@ et la chaîne de recompilation des jeux. **Aucun fichier Microsoft.** Prérequis
 `--reimport`, `--data-dir`, `--games-dir`, `--help` ; `XENONDASH_DATA` change la racine. Tests : `tools/test_appimage.sh <version> xebuild-6770` (HOME temporaire, Xvfb + lavapipe), `dashboards/2.0.13604.0-xam/e2e_natif.sh`.
 **Usage personnel uniquement** : le binaire contient une traduction du code Microsoft ; ne jamais versionner ni publier les AppImages.
 
+### Steam Deck (SteamOS) — 2026-12-01
+
+**Construire** (machine Arch) : `tools/make_appimage.sh 2.0.13604.0-xam` ; `BUILD_DIR=<chemin absolu>` prend un dossier de build hors de l'arbre (le binaire `dash`
+et ses `libdash_*.so` — XAM, HUD, nuihud, signin, Guide…, tous embarqués), `AVATAR_BIN=<chemin>` l'éditeur d'avatar ; `--no-build-tools` (sans recompilation de jeux),
+`--no-toolchain`. XenosRecomp vient de `tools/build_xenosrecomp.sh` (série `patches/xenosrecomp`, 0012 comprise). Rien de Microsoft ni de clé n'est embarqué.
+**Portabilité** (mesurée avec les paquets de SteamOS 3.9 stable : glibc 2.43, libstdc++ 16.1 = `GLIBCXX_3.4.35`) : la machine de build a glibc 2.44 et libstdc++ 16.2.
+- `librexruntime.so`, `dash`, `libLLVM`… exigeaient `sqrtf`/`atan2f`/`acosf`/`asinf`/`log10f@GLIBC_2.43` et `cosh`/`sinh@GLIBC_2.44` (fonctions réversionnées par glibc,
+  l'ancienne version `GLIBC_2.2.5` existe toujours) : `tools/appimage/glibc_compat.py` réécrit ces entrées de version vers `GLIBC_2.2.5` dans tous les ELF de l'AppDir
+  (sauf le sysroot) et signale ce qui ne peut pas l'être (rien aujourd'hui ; journal `work/appimage/glibc_compat-<v>.log`, seuil `GLIBC_MAX`, défaut 2.41).
+- `libstdc++.so.6` et `libgcc_s.so.1` de la machine de build dans `usr/lib/compat` (`needs` = `GLIBCXX_3.4.36`) : l'AppRun ne les met dans `LD_LIBRARY_PATH` que si la
+  libstdc++ de l'hôte n'a pas cette version (une plus récente de l'hôte reste prioritaire, Mesa la partage).
+- Laissés à l'hôte (ldd) : `libvulkan.so.1` (+ pilote Mesa : le Vulkan natif du Deck, RADV sous Gamescope ; aucun ICD forcé), `libX11`, `libxcb`, `libXext`, `libSM`, `libICE`,
+  `libudev`, `libuuid`, `libwayland-client`, `libffi` ; SDL3, ffmpeg, spdlog sont statiques. `libusb-1.0` est embarquée.
+- Seule exception restante : `toolchain/lib/libcurl.so.4` (chargée par cmake) exige `__memset_explicit_chk@GLIBC_2.43` (fonction fortify sans ancienne version) :
+  la recompilation de jeux demande SteamOS ≥ 3.9 (glibc 2.43) ; le Dashboard lui-même n'en dépend pas.
+- Toolchain : binaires réels dans `toolchain/real/bin` (cmake exige un dossier `bin` dont le parent contient `share/cmake` ; `real/lib` et `real/share` sont des liens
+  vers `../lib` et `../share`, où clang trouve aussi `lib/clang/<ver>`), modules CMake 4 copiés depuis `/usr/share/cmake` (sans numéro de version).
+**Recompilation de jeux depuis l'AppImage** (`Play Game`, ou `--build-game <ISO|dossier>` dans un terminal) : la toolchain embarquée (`toolchain/bin` = enveloppes qui posent
+`LD_LIBRARY_PATH` pour les seuls outils ; clang, clang++, lld, cmake, ninja, pkg-config) compile contre un **sysroot** (`toolchain/sysroot` : en-têtes glibc, Linux,
+libstdc++, X11, Vulkan, libusb, xxhash ; crt*.o, `libc.so`, `libm.so`, `libstdc++.so`, `libX11.so`, `libvulkan.so`, `libusb-1.0.so` et leurs dépendances), car SteamOS n'a
+ni en-têtes ni éditeur de liens utilisables. L'AppRun pose `CFLAGS`/`CXXFLAGS=--sysroot`, `LDFLAGS=-fuse-ld=lld`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_LIBDIR`/`PKG_CONFIG_SYSROOT_DIR`.
+Après l'édition de liens, `recipe_build.py` (`portable_bin`) copie les libstdc++ de compatibilité à côté du jeu si l'hôte en a besoin (`XD_COMPAT_LIBS`) et abaisse les
+versions glibc au niveau de l'hôte (`XD_GLIBC_COMPAT`). **Mode titre** (jeu Kinect, XAM recompilé dans le processus du jeu) : l'AppRun pose `XD_XAM_LIBS=<AppImage>/usr/bin`
+(modules recompilés) et `XD_XAM_DATA=<données du Dashboard>` ; l'AppImage embarque `common/`, `dashboards/2.0.13604.0-xam/src`, les en-têtes libmspack et les tables
+d'exports du noyau (`third_party/xenondash-sdk/src/kernel/*/export_table*.inc`) que le gabarit du jeu et `recipe_build.py` lisent. Construction dans
+`~/.local/share/xenondash/games/<TitleID>/<clé>/` comme sur le poste de développement (40 Go libres exigés, `XD_MIN_DISK_GB`).
+**Sur le Deck** :
+1. Mode Bureau ; copier `XenonDash-Kinect.AppImage` dans `~/XenonDash/` (à côté : le dossier `$SystemUpdate` ou le paquet de la mise à jour 13604, les polices) ;
+   `chmod +x XenonDash-Kinect.AppImage` (ou Propriétés → Exécutable) ; double-clic. Premier lancement : import (plusieurs minutes, notifications).
+2. Jeux : ISO, dossiers extraits (`default.xex`), GOD, XBLA dans `~/XenonDash/Games` (créé au premier lancement) ; F6 ou relance pour rescanner.
+3. Kinect : le brancher avant le lancement ; si ses nœuds USB sont inaccessibles, XenonDash propose une ACL temporaire (mot de passe administrateur : le compte `deck`
+   n'en a pas par défaut, en créer un avec `passwd` dans Konsole). Pour s'en passer en Mode Jeu : `./XenonDash-Kinect.AppImage --install-udev` une fois (règle
+   permanente, à refaire si une mise à jour de SteamOS l'efface), ou lancer une fois en Mode Bureau (l'ACL tient jusqu'au débranchement ou au redémarrage).
+   Détail : [kinect.md](kinect.md), « Accès au capteur sans règle udev ».
+4. Steam : Steam → Ajouter un jeu → Ajouter un jeu non-Steam → Parcourir → choisir l'AppImage (filtre « Tous les fichiers ») ; il apparaît alors en Mode Jeu. Si FUSE manque :
+   option de lancement `APPIMAGE_EXTRACT_AND_RUN=1 %command%`.
+**Vérifié ici** (Arch, Xvfb + lavapipe) vs **à vérifier sur le Deck** : voir [REPRISE.md](REPRISE.md) (faits du 1er/12). Build du 1er/12 : 203 598 328 octets
+(195 Mo, 733 Mo décompressée : toolchain ~450 Mo dont sysroot ~62 Mo), sha256 `d8b383fe…6108c9b`. Kinect Adventures! construit depuis l'AppImage extraite, `/usr/include`
+masqué (espace de noms), cache vide : codegen générique 66 077 fonctions, 793 shaders, compilation et édition de liens au sysroot, test d'amorçage passé.
+
 ## État par version
 
 | Version | État | Notes |
