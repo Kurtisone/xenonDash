@@ -1,4 +1,4 @@
-// native_gpu : backend Vulkan (SDL + Vulkan directement, sans le plugin « xenos » du SDK).
+// native_gpu : backend Vulkan (SDL + Vulkan directement, sans le plugin « xenos » du runtime).
 #pragma once
 
 #include <cstddef>

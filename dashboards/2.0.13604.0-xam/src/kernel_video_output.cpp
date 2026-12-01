@@ -1,6 +1,6 @@
 // Sortie vidéo de la console (Dashboard Kinect 13604, variante -xam) : prise AV, découverte de l'affichage, mode réel.
 //
-// Le SDK laisse HalGetCurrentAVPack, VdGetDisplayDiscoveryData et VdQueryRealVideoMode en stubs : r3 inchangé, aucune
+// Le runtime laisse HalGetCurrentAVPack, VdGetDisplayDiscoveryData et VdQueryRealVideoMode en stubs : r3 inchangé, aucune
 // sortie écrite. La liste des résolutions des Paramètres du Dashboard en dépend :
 //  - XGetAVPack de XAM (sub_818CAD20) n'est qu'un saut vers HalGetCurrentAVPack : il renvoyait le r3 laissé par son
 //    appelant. sub_9225E410 et sub_9225D640 (dash.xex) choisissent la liste selon la prise : 3/4/6/8 ont une liste de
@@ -13,21 +13,21 @@
 //    liste pour désigner l'entrée courante.
 // Avec les stubs, ces choix lisaient des résidus de registres et de pile invités : la liste apparaissait ou non selon les
 // appels précédents (elle a disparu quand les fibres de XAM ont reçu leur propre pile hôte). Ici, des sorties déterministes,
-// cohérentes avec le XGetAVPack du SDK (6 = VGA) : prise VGA, liaison VGA (+29 = 1, aucun indicateur, taille physique de
+// cohérentes avec le XGetAVPack du runtime (6 = VGA) : prise VGA, liaison VGA (+29 = 1, aucun indicateur, taille physique de
 // l'écran inconnue : +21/+22 = 0, que les appelants ignorent), mode réel = mode configuré (VdQueryVideoMode).
 // VdReadEEDIDBlock et VdEnumerateVideoModes gardent leur stub : le Dashboard remet son tampon EDID à zéro avant l'appel
 // (bloc 0 : r3 = 0, échec), et avec la liaison VGA (type 4) le rappel d'énumération (sub_9225CB30) renvoie 0 d'emblée
 // sans rien ajouter : ne pas l'appeler revient au même.
-// DASH_VIDEO_DISCOVERY=0 rétablit les stubs du SDK (comparaison).
+// DASH_VIDEO_DISCOVERY=0 rétablit les stubs du runtime (comparaison).
 //
 // Changement de résolution (Paramètres > Console Settings > Display > Screen Resolution, mesure du 2026-11-27) : le Dashboard
 // (sub_9225EC80) appelle VdSetDisplayModeOverride(f1 = fréquence, r3 = largeur, r4 = hauteur) ; un retour nul signifie « mode refusé » et
 // il remet aussitôt les réglages (XConfig 3/0x15 et 3/0x0A, vus dans le journal) sans afficher la confirmation : choisir 1080 « ne faisait
-// rien » (le SDK renvoie 0). Sur la console le noyau applique le mode au contrôleur d'affichage (retour non nul), le Dashboard écrit alors
+// rien » (le runtime renvoie 0). Sur la console le noyau applique le mode au contrôleur d'affichage (retour non nul), le Dashboard écrit alors
 // XConfig 3/0x15, pose la question « voyez-vous l'image ? » (10 s) et garde le mode si on répond Oui ; Non ou le délai : il appelle
 // VdSetDisplayModeOverride(0, 0, 0) et remet les réglages précédents. Ici : le mode annoncé (VdQueryVideoMode, VdQueryRealVideoMode,
 // VdQueryVideoFlags, donc XGetVideoMode de XAM et la ligne « Current Setting » du Dashboard) devient celui demandé, retour non nul ;
-// (0, 0) revient au mode configuré du SDK. Le rendu natif ne change pas : le Dashboard dessine toujours dans son tampon de 1280x720
+// (0, 0) revient au mode configuré du runtime. Le rendu natif ne change pas : le Dashboard dessine toujours dans son tampon de 1280x720
 // (le matériel le met à l'échelle) et la fenêtre hôte reste telle quelle.
 
 #include <atomic>
@@ -40,19 +40,19 @@
 #include <rex/ppc/context.h>
 #include <rex/ppc/function.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 static void QueryMode(PPCContext& __restrict ctx, uint8_t* base);
 
 namespace {
-// Mode demandé par VdSetDisplayModeOverride ; width == 0 : aucun (mode configuré du SDK).
+// Mode demandé par VdSetDisplayModeOverride ; width == 0 : aucun (mode configuré du runtime).
 struct ModeOverride {
   std::atomic<uint32_t> width{0}, height{0};
   std::atomic<float> refresh{0.f};
 };
 ModeOverride g_override;
 
-constexpr uint32_t kAvPackVga = 6;          // valeur du XGetAVPack du SDK (variante sans XAM)
+constexpr uint32_t kAvPackVga = 6;          // valeur du XGetAVPack du runtime (variante sans XAM)
 constexpr uint32_t kDiscoverySize = 35;     // taille passée par tous les appelants (dash.xex et XAM)
 constexpr uint32_t kLinkOffset = 29;        // u32 grand-boutiste non aligné : type de liaison
 constexpr uint32_t kLinkVga = 1;
@@ -67,18 +67,18 @@ bool Enabled() {
 }  // namespace
 
 REX_HOOK_RAW(__imp__HalGetCurrentAVPack) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__HalGetCurrentAVPack");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__HalGetCurrentAVPack");
   if (!Enabled()) {
-    sdk(ctx, base);
+    rt(ctx, base);
     return;
   }
   ctx.r3.u64 = kAvPackVga;
 }
 
 REX_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdGetDisplayDiscoveryData");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdGetDisplayDiscoveryData");
   if (!Enabled()) {
-    sdk(ctx, base);
+    rt(ctx, base);
     return;
   }
   const uint32_t p = ctx.r3.u32;
@@ -104,19 +104,19 @@ REX_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
 }
 
 REX_HOOK_RAW(__imp__VdQueryRealVideoMode) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdQueryRealVideoMode");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryRealVideoMode");
   if (!Enabled() || !ctx.r3.u32) {
-    sdk(ctx, base);
+    rt(ctx, base);
     return;
   }
   QueryMode(ctx, base);
 }
 
-// X_VIDEO_MODE (48 octets, grand-boutiste) : le mode configuré du SDK, remplacé par le mode demandé s'il y en a un.
+// X_VIDEO_MODE (48 octets, grand-boutiste) : le mode configuré du runtime, remplacé par le mode demandé s'il y en a un.
 static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
-  static PPCFunc* sdk_mode = dash::SdkFunction("__imp__VdQueryVideoMode");
+  static PPCFunc* rt_mode = dash::RuntimeFunction("__imp__VdQueryVideoMode");
   const uint32_t p = ctx.r3.u32;
-  sdk_mode(ctx, base);
+  rt_mode(ctx, base);
   const uint32_t w = g_override.width.load(), h = g_override.height.load();
   if (!Enabled() || !p || !w) return;
   auto put32 = [&](uint32_t off, uint32_t v) {
@@ -138,10 +138,10 @@ static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
 REX_HOOK_RAW(__imp__VdQueryVideoMode) { QueryMode(ctx, base); }
 
 REX_HOOK_RAW(__imp__VdQueryVideoFlags) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdQueryVideoFlags");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryVideoFlags");
   const uint32_t w = g_override.width.load();
   if (!Enabled() || !w) {
-    sdk(ctx, base);
+    rt(ctx, base);
     return;
   }
   const uint32_t h = g_override.height.load();
@@ -149,9 +149,9 @@ REX_HOOK_RAW(__imp__VdQueryVideoFlags) {
 }
 
 REX_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdSetDisplayModeOverride");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSetDisplayModeOverride");
   if (!Enabled()) {
-    sdk(ctx, base);
+    rt(ctx, base);
     return;
   }
   const uint32_t w = ctx.r3.u32, h = ctx.r4.u32;

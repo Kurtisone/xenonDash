@@ -914,7 +914,7 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
 
 void XdFrontStart(rex::Runtime* runtime) {
   g_memory = runtime->memory();
-  // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du SDK la correspondance est sensible a la casse et
+  // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du runtime la correspondance est sensible a la casse et
   // les jeux ouvrent « D:\... » : memes liens en majuscules, vers le meme volume.
   if (auto* file_system = runtime->file_system()) {
     file_system->RegisterSymbolicLink("D:", "\\Device\\Harddisk0\\Partition1");

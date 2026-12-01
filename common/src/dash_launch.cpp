@@ -16,7 +16,7 @@
 //     cd <cwd> ; <commande du jeu> ; cd <répertoire initial> ; exec <le même exécutable + les mêmes arguments>
 // Quand le jeu se termine (quel que soit son code de retour), le Dashboard est relancé à l'identique
 // (variable DASH_RETURNED_FROM=<TitleID> dans son environnement, journalisée). LD_LIBRARY_PATH du Dashboard
-// est retiré de l'environnement du jeu (il pointerait vers le SDK du Dashboard) sauf `keep_ld_library_path`.
+// est retiré de l'environnement du jeu (il pointerait vers le runtime du Dashboard) sauf `keep_ld_library_path`.
 
 #include <algorithm>
 #include <atomic>
@@ -865,7 +865,7 @@ bool LaunchAvatarEditor() {
   g.title_id = 0x584D07D1;
   g.name = "Avatar Editor";
   g.kind = "native";
-  g.keep_ld = true;  // SDK partagé : même LD_LIBRARY_PATH que le Dashboard
+  g.keep_ld = true;  // runtime partagé : même LD_LIBRARY_PATH que le Dashboard
   g.command = "exec " + Q(exe);
   const auto args = SelfArgs();
   // Sous AppImage, le montage d'où tourne le Dashboard disparaît avec lui : le superviseur relance l'AppImage (comme pour le retour au
@@ -1021,7 +1021,7 @@ std::atomic<bool> g_title_terminated{false};
 // (titre Kinect sans capteur, Guide), mesuré le 2026-12-01 avec Kinect Adventures! (XamLoaderLaunchTitleEx de XAM, lr 0x9010F510, puis
 // XamAppUnloadStack, ExTerminateTitleProcess, XexLoadExecutable("\SystemRoot\dash.xex")). En mode titre, le titre natif est ce
 // processus : la fin effective a lieu au chargement suivant (TitleModeLoadAfterTermination), une fois connu l'exécutable demandé.
-// Hors mode titre (Dashboard, éditeur d'avatar lancé par XamLaunchAvatarEditor) : rien, comme le stub du SDK.
+// Hors mode titre (Dashboard, éditeur d'avatar lancé par XamLaunchAvatarEditor) : rien, comme le stub du runtime.
 REX_HOOK_RAW(__imp__ExTerminateTitleProcess) {
   (void)base;
   if (dash::xamrt::TitleMode()) {

@@ -64,7 +64,7 @@ uint32_t PutWide(const char16_t* s) {
 
 namespace {
 
-// Un import : nom sans préfixe, HLE du SDK (résolu à la demande), export de XAM recompilé (si redirigé).
+// Un import : nom sans préfixe, HLE du runtime (résolu à la demande), export de XAM recompilé (si redirigé).
 struct Slot {
   explicit Slot(const char* n);
 
@@ -89,10 +89,10 @@ Slot* FindSlot(std::string_view name) {
   return nullptr;
 }
 
-// HLE du SDK pour `sym` (ex. __imp__XGetLanguage). Sous Linux, la bibliothèque du SDK référence ses propres exports
+// HLE du runtime pour `sym` (ex. __imp__XGetLanguage). Sous Linux, la bibliothèque du runtime référence ses propres exports
 // par la GOT : sa table de registre (rex::ppc::FindPPCFuncByName) pointe alors sur le hook de l'exécutable (interposition
 // ELF), et le repli s'appellerait lui-même. dlsym(RTLD_NEXT) depuis l'exécutable renvoie la définition suivante, celle
-// du SDK. Sous Windows, les DLL ne s'interposent pas : la table de registre suffit.
+// du runtime. Sous Windows, les DLL ne s'interposent pas : la table de registre suffit.
 PPCFunc* FindHle(const std::string& sym) {
 #if defined(_WIN32)
   return rex::ppc::FindPPCFuncByName(sym.c_str());
@@ -108,7 +108,7 @@ void NoteAvatarManifestChanged(uint32_t hr);
 std::atomic<int> g_manifest_refresh{0};  // lectures du manifeste restant à tenter après XamAvatarSetManifest
 std::atomic<rex::system::KernelState*> g_ks{nullptr};
 
-// Exécute l'import : XAM recompilé si redirigé, sinon le HLE du SDK (même fonction que sans ce fichier).
+// Exécute l'import : XAM recompilé si redirigé, sinon le HLE du runtime (même fonction que sans ce fichier).
 // Trace : première exécution de chaque import (voie et compteur), puis tous les 1000 appels.
 void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
   // Entrees : tant que le HUD est affiche (et jusqu'au relachement de tous les boutons ensuite), le Dashboard ne recoit plus rien, comme un
@@ -136,7 +136,7 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     if (hud || wait_release.load()) {
       if (is_key) {
         if (hud) {
-          // La file de frappes du HLE (pilote clavier du SDK, jusqu'à 256 frappes) est vidée et jetée : XAM lit ses touches par
+          // La file de frappes du HLE (pilote clavier du runtime, jusqu'à 256 frappes) est vidée et jetée : XAM lit ses touches par
           // xinputd, pas par cette file. Laissées en attente, les frappes faites dans le Guide étaient livrées au Dashboard à sa
           // fermeture, dès que la première frappe relâchée levait l'attente : le A qui connecte le profil ouvrait ensuite la tuile
           // sélectionnée (System Settings, Getting Started ; mesure du 2026-11-25).
@@ -175,7 +175,7 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     }
   }
   // Connexion/déconnexion d'un utilisateur dans XAM recompilé : XAM diffuse XN_SYS_SIGNINCHANGED dans ses propres files de
-  // notification ; le Dashboard écoute celles du HLE (XamNotifyCreateListener/XNotifyGetNext du SDK). La notification est donc
+  // notification ; le Dashboard écoute celles du HLE (XamNotifyCreateListener/XNotifyGetNext du runtime). La notification est donc
   // rediffusée côté HLE quand l'état de connexion d'un utilisateur change (palier N4, mode profil XAM).
   // Diagnostic : XAM interroge XamUserGetXUID en boucle (1000+ appels mesures le 2026-11-20) quand
   // aucun profil n'existe : il attend un XUID qui ne vient jamais. On journalise la valeur rendue.
@@ -372,7 +372,7 @@ void RefuseTitleImport(const char* name, PPCContext& ctx);
 
 void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = s.guest.load();
-  // Mode titre : tous les imports xam.xex du titre vont à XAM recompilé (Configure les lie tous) ; jamais au HLE du SDK.
+  // Mode titre : tous les imports xam.xex du titre vont à XAM recompilé (Configure les lie tous) ; jamais au HLE du runtime.
   if (!fn && dash::xamrt::TitleMode()) {
     WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
     fn = s.guest.load();
@@ -456,7 +456,7 @@ bool WaitConfiguredForTitle(uint32_t lr) {
   return true;
 }
 
-// Mode titre, repli : aucun export de XAM recompilé pour cet import (ou XAM absent). Le HLE du SDK n'est PAS appelé (il simulerait un
+// Mode titre, repli : aucun export de XAM recompilé pour cet import (ou XAM absent). Le HLE du runtime n'est PAS appelé (il simulerait un
 // succès) : l'appel est refusé avec E_FAIL (0x80004005, non nul pour les deux conventions de retour de XAM : code Win32 et HRESULT) et
 // le refus est journalisé une fois par import.
 void RefuseTitleImport(const char* name, PPCContext& ctx) {
@@ -473,7 +473,7 @@ void RefuseTitleImport(const char* name, PPCContext& ctx) {
   ctx.r3.u64 = 0x80004005u;
 }
 
-// Ordinal d'un export de XAM (table « xam.xex » du SDK, mêmes ordinaux que la console). 0 si absent.
+// Ordinal d'un export de XAM (table « xam.xex » du runtime, mêmes ordinaux que la console). 0 si absent.
 uint16_t FindOrdinal(rex::runtime::ExportResolver* resolver, std::string_view name) {
   if (!resolver) return 0;
   for (const auto& table : resolver->tables()) {
@@ -771,7 +771,7 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
   std::memset(base + overlapped, 0, 0x20);
 
   // Neuf arguments : le 9e (overlapped) est sur la pile, à r1 + 0x54 de l'appelant. XAM le lit à 1412(r1) après un
-  // stwu de 1328 octets : 1412 - 1328 = 0x54 (convention du SDK, FunctionDispatcher::Execute).
+  // stwu de 1328 octets : 1412 - 1328 = 0x54 (convention du runtime, FunctionDispatcher::Execute).
   PPCContext ctx = *ts->context();
   const uint32_t sp = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
   *reinterpret_cast<uint32_t*>(base + sp + 0x54) = __builtin_bswap32(overlapped);
@@ -959,7 +959,7 @@ void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
 }
 
 // Avatar du hub : dash.xex lie sa propre bibliothèque d'avatar (rendu 3D par le Dashboard) et ne demande à XAM que l'état
-// (XamAvatarInitialize, sub_923C4A4C) puis manifeste, assets et animations. Le HLE du SDK fait échouer XamAvatarInitialize
+// (XamAvatarInitialize, sub_923C4A4C) puis manifeste, assets et animations. Le HLE du runtime fait échouer XamAvatarInitialize
 // (~0, xam_avatar.cpp) : l'octet « avatar prêt » 0x929BBAE4 reste nul, XAvatarGetManifestLocalUser (sub_923C5890) renvoie
 // 0x8000FFFF sans appeler XAM, et le hub affiche l'avatar gris par défaut au lieu de l'avatar du profil. En mode profil XAM, ces
 // imports sont servis par XAM recompilé (kAvatarImports, liste de base de Configure) : XAM lit les paquets système d'avatar
@@ -970,7 +970,7 @@ constexpr const char* kAvatarImports =
     "XamAvatarGetAssetsResultSize,XamAvatarGetAssets,XamAvatarGenerateMipMaps,XamAvatarSetCustomAsset,"
     "XamAvatarLoadAnimation,XamAvatarManifestGetBodyType,XamAvatarGetMetadataRandom";
 // Capteur Kinect : statut, suivi du HUD, micro de discussion : servis par XAM recompilé (machine d'état du capteur, alimentée par le
-// HLE noyau de kernel_kinect.cpp) et non par les stubs du SDK. XamNuiIsDeviceReady et XamIsNuiAutomationEnabled restent aux
+// HLE noyau de kernel_kinect.cpp) et non par les stubs du runtime. XamNuiIsDeviceReady et XamIsNuiAutomationEnabled restent aux
 // accroches de kernel_stubs.cpp (retour 0) : à rediriger quand ces deux accroches y seront retirées.
 constexpr const char* kNuiImports =
     "XamNuiGetDeviceStatus,XamNuiHudGetEngagedTrackingID,XamNuiHudSetEngagedTrackingID,"
@@ -1053,7 +1053,7 @@ bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[xamredir] mode titre : XexGetProcedureAddress(xam.xex, {}) par le titre (lr=0x{:08X}) -> XAM recompilé 0x{:08X}",
                 by_name ? name : std::to_string(what), lr, addr);
   }
-  if (!addr) return false;   // export absent de XAM recompilé : comportement du noyau du SDK
+  if (!addr) return false;   // export absent de XAM recompilé : comportement du noyau du runtime
   const uint32_t value = __builtin_bswap32(addr);
   std::memcpy(base + ctx.r5.u32, &value, 4);
   ctx.r3.u64 = 0;   // X_STATUS_SUCCESS
@@ -1288,7 +1288,7 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       RefuseTitleImport(imp.name, ctx);
       return;
     } else {
-      // Repli : HLE du SDK via RTLD_NEXT (FindHle). dlsym(RTLD_DEFAULT) renverrait le hook de l'exécutable lui-même
+      // Repli : HLE du runtime via RTLD_NEXT (FindHle). dlsym(RTLD_DEFAULT) renverrait le hook de l'exécutable lui-même
       // (récursion infinie). Tant que XAM recompilé n'est pas chargé, le repli n'est pas mémorisé (nouvelle tentative).
       cacheable = ks && xam;
       fn = FindHle(std::string("__imp__") + imp.name);
@@ -1398,7 +1398,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     "XamShowGamerCardUIForXUID,XamShowGuideUI,"
                     "XamShowAchievementsUIEx,XamShowGamerCardUI,XNotifyQueueUI,"
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
-                    "XGetLanguage,";  // SDK : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
+                    "XGetLanguage,";  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
     redirect_list += kAvatarImports;
     redirect_list += std::string(",") + kNuiImports;
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
@@ -1599,7 +1599,7 @@ DASH_XAM_REDIRECT_HOOK(XamLoaderGetDvdTrayState)
 DASH_XAM_REDIRECT_HOOK(XamTaskCloseHandle)
 // ---- Lecteur multimédia de XAM (application 0xFA, XMP) ----
 // Les messages XMsg du Dashboard destinés à XMP vont à XAM recompilé : son application XMP est enregistrée (table des
-// applications de XAM, 0x81C06F78 - 0xB8 * id) et initialisée (objet du lecteur en 0x81C07688), alors que le HLE du SDK
+// applications de XAM, 0x81C06F78 - 0xB8 * id) et initialisée (objet du lecteur en 0x81C07688), alors que le HLE du runtime
 // (xmp_app.cpp, repris de Xenia) ne connaît que les messages des jeux. Mesure du 2026-11-26 : la Video Library
 // (EcNavToVideoLibrary, scène MediaSourceSelection.xur) envoie 0x0007002B pendant le chargement de sa scène ; le HLE rendait
 // X_E_FAIL, la scène échouait (0x8007065B) et le Dashboard revenait au canal Welcome. Les autres applications (0xFB, 0xFC,
@@ -1717,7 +1717,7 @@ DASH_XAM_REDIRECT_HOOK(XamAppUnloadStack)
 DASH_XAM_REDIRECT_HOOK(XamFormatDateString)
 DASH_XAM_REDIRECT_HOOK(XamFormatTimeString)
 // Imports de l'éditeur d'avatar (AvatarEditor.xex, dashboards/2.0.13604.0-avatar) : hooks sans redirection par défaut (le Dashboard ne les
-// importe pas), activés par DASH_XAM_REDIRECT dans le main de l'éditeur. Sans eux le HLE du SDK les laisse en stubs : XamAvatarEnumAssets
+// importe pas), activés par DASH_XAM_REDIRECT dans le main de l'éditeur. Sans eux le HLE du runtime les laisse en stubs : XamAvatarEnumAssets
 // rendait sans rien écrire et l'éditeur le rappelait en boucle (12 millions de lignes de journal en 50 s, un cœur à 100 %).
 DASH_XAM_REDIRECT_HOOK(XamAvatarBeginEnumAssets)
 DASH_XAM_REDIRECT_HOOK(XamAvatarEnumAssets)
@@ -1733,7 +1733,7 @@ DASH_XAM_REDIRECT_HOOK(XamPngEncodeEx)
 DASH_XAM_REDIRECT_HOOK(XamWriteGamerTile)
 DASH_XAM_REDIRECT_HOOK(XamWriteGamerTileEx)
 DASH_XAM_REDIRECT_HOOK(XamWriteTile)
-DASH_XAM_REDIRECT_HOOK(XamUserProfileSync)  // « Save and Exit » : le stub du SDK rendait un résidu de r3 (« Can't save your avatar »)
+DASH_XAM_REDIRECT_HOOK(XamUserProfileSync)  // « Save and Exit » : le stub du runtime rendait un résidu de r3 (« Can't save your avatar »)
 // Autres imports d'interface du Dashboard (inventaire docs/xam_recompile.md) : hooks sans redirection par défaut, pour mesurer les appels
 // ([xamredir] <nom> : appel 1 par HLE) ; ajoutés à la liste de Configure quand ils sont redirigés.
 DASH_XAM_REDIRECT_HOOK(XamShowAchievementsUIEx)
@@ -1775,20 +1775,20 @@ REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
 // XamIsIptvEnabled (ordinal 1301) : export réel de XAM recompilé (0x818B86E0, bit 0x1000 de RETAIL_FLAGS 3/0x000C lu par
-// ExGetXConfigSetting), repli sur le HLE du SDK (même règle) sans XAM recompilé. Condition EcoMediaroomEnabled de dash.xex
-// (sub_922FA490, cas 7) : le stub du SDK n'écrivait pas r3 (resté = adresse de l'objet condition, lue comme un succès) et My Xbox
+// ExGetXConfigSetting), repli sur le HLE du runtime (même règle) sans XAM recompilé. Condition EcoMediaroomEnabled de dash.xex
+// (sub_922FA490, cas 7) : le stub du runtime n'écrivait pas r3 (resté = adresse de l'objet condition, lue comme un succès) et My Xbox
 // montrait un emplacement Mediaroom vide (mesure du 2026-11-26).
 REX_HOOK_RAW(__imp__XamIsIptvEnabled) {
   DASH_XAM_TITLE(XamIsIptvEnabled);
   static dash::xamredir::ModuleImport imp{"XamIsIptvEnabled", 1301};
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
-// XamPackageManagerGetExperienceMode (ordinal 1606) de dash.xex : export réel de XAM recompilé (sub_818BC250) au lieu du HLE du SDK
+// XamPackageManagerGetExperienceMode (ordinal 1606) de dash.xex : export réel de XAM recompilé (sub_818BC250) au lieu du HLE du runtime
 // (renvoie 0 sans écrire *pMode). Même schéma que hud_xam_imports.cpp / gamerprofile_xam_imports.cpp. Aucune valeur forcée.
 REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
   DASH_XAM_TITLE(XamPackageManagerGetExperienceMode);
   // Redirection globale désactivée par défaut : elle fait basculer le démarrage vers AvatarEditor.xex (le hub n'apparaît
-  // plus ; DASH_XAM_EXPERIENCE_REDIRECT=1 la réactive, diagnostic). Même résultat que le HLE du SDK (r3 = 0, *pMode non
+  // plus ; DASH_XAM_EXPERIENCE_REDIRECT=1 la réactive, diagnostic). Même résultat que le HLE du runtime (r3 = 0, *pMode non
   // écrit) partout sauf « Customize Avatar » : sub_9231DC28 lit *pMode (appel d'adresse de retour 0x9231DC44, bit 0x2
   // requis) puis, avec XamPackageManagerGetFileSize("AvatarEditor.xex") non nul, appelle XamLaunchAvatarEditor (option 2 :
   // MiniCreator). Avec le HLE (*pMode = 0), dash prend la branche « requires update ». Pour cet appel : valeur de XAM
@@ -1857,7 +1857,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
   }
   dash::xamredir::CallModuleImport(imp, ctx, base);  // mesuré le 2026-11-26 : mode 0x2, r3 = 0
 }
-// XamPackageManagerGetFileSize (ordinal 1608) : HLE du SDK (0) partout ; pour « Customize Avatar » (retour 0x9231DC64),
+// XamPackageManagerGetFileSize (ordinal 1608) : HLE du runtime (0) partout ; pour « Customize Avatar » (retour 0x9231DC64),
 // XAM recompilé : il trouve AvatarEditor.xex dans l'index des paquets (15 556 608 octets mesurés), l'éditeur lui-même
 // n'étant pas recompilé (XamLaunchAvatarEditor est servi par le MiniCreator, option 2).
 REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
@@ -1871,9 +1871,9 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
 // XamPackageManagerFindPackageContainingIndexedXEX (ordinal 1600) : sub_92177218 (init du NUI, par dash.xex) cherche « database.gmsodf »
-// du paquet NUIPACK (FFFE07DF00000008) par cet appel puis l'ouvre (XamContentOpenFile) ; le stub du SDK laissait r3 = pointeur du nom, lu
+// du paquet NUIPACK (FFFE07DF00000008) par cet appel puis l'ouvre (XamContentOpenFile) ; le stub du runtime laissait r3 = pointeur du nom, lu
 // comme erreur (mesuré le 2026-11-28 : sub_92177218 rend 0x92003AB4). Avec le capteur : export de XAM recompilé (index de system.manifest) ;
-// sans capteur : HLE du SDK comme avant (le NUI n'est pas initialisé).
+// sans capteur : HLE du runtime comme avant (le NUI n'est pas initialisé).
 REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   DASH_XAM_TITLE(XamPackageManagerFindPackageContainingIndexedXEX);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerFindPackageContainingIndexedXEX");
@@ -1889,9 +1889,9 @@ REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   REXLOG_INFO("[nui] XamPackageManagerFindPackageContainingIndexedXEX(\"{}\") lr=0x{:08X} -> 0x{:08X}, chemin \"{}\"", name, lr, ctx.r3.u32,
               out ? std::string(reinterpret_cast<const char*>(base + out), strnlen(reinterpret_cast<const char*>(base + out), 260)) : "");
 }
-// XamContentOpenFile (ordinal 617) : le SDK rend ERROR_FILE_NOT_FOUND (« arguments assumed »). sub_92177218 monte le paquet NUIPACK
+// XamContentOpenFile (ordinal 617) : le runtime rend ERROR_FILE_NOT_FOUND (« arguments assumed »). sub_92177218 monte le paquet NUIPACK
 // sous la racine « NUIPACK » avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX : XAM recompilé
-// (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au SDK.
+// (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au runtime.
 REX_HOOK_RAW(__imp__XamContentOpenFile) {
   DASH_XAM_TITLE(XamContentOpenFile);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
@@ -1937,7 +1937,7 @@ DASH_XAM_REDIRECT_HOOK(XamNuiSetForceDeviceOff)
 DASH_XAM_REDIRECT_HOOK(XamNuiGetSupportString)
 DASH_XAM_REDIRECT_HOOK(XamNuiEnableChatMic)
 DASH_XAM_REDIRECT_HOOK(XamNuiIsChatMicEnabled)
-// Le SDK n'a pour ces deux-là qu'un REX_EXPORT_STUB (r3 inchangé, lu comme « vrai ») : sans XAM recompilé, 0 (pas de Kinect,
+// Le runtime n'a pour ces deux-là qu'un REX_EXPORT_STUB (r3 inchangé, lu comme « vrai ») : sans XAM recompilé, 0 (pas de Kinect,
 // pas d'automatisation). Avec XAM : l'état réel de sa machine d'état du capteur (kernel_kinect.cpp).
 #define DASH_XAM_REDIRECT_HOOK_OR_ZERO(fn)                                    \
   static dash::xamredir::Slot g_slot_##fn{#fn};                               \

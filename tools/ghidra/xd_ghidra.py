@@ -9,7 +9,7 @@ sont pas décodées : une fonction qui en contient s'arrête à la première). L
   2. aides de sauvegarde/restauration des registres (__savegprlr_NN, __restfpr_NN...), lues dans le code généré et
      marquées « inline » (sinon le décompilateur prend r3 pour leur valeur de retour et perd le premier argument) ;
   3. imports (thunks et variables, sortie de xexinfo), nommés sans le préfixe __imp__ ;
-  4. exports de XAM (table d'exports du XEX, noms d'après les ordinaux du SDK : third_party/xenondash-sdk) ;
+  4. exports de XAM (table d'exports du XEX, noms d'après les ordinaux du runtime : runtime/src/kernel/xam/export_table.inc) ;
   5. le fichier de symboles versionné symbols/<version>/<module>.tsv (noms et commentaires de notre analyse).
 
 Sous-commandes :
@@ -46,7 +46,7 @@ for _m in XUI_MODULES:
 PDATA_MODULES = {"dashnui": "dashnui.xex", "nuihub": "dash.nuihub.xex", "nuifirstuse": "dash.NuiFirstUse.xex"}
 for _m, _f in PDATA_MODULES.items():
     MODULES[_m] = "SystemExtPartition/20352400/" + _f
-SDK_XAM_EXPORTS = os.path.join(ROOT, "third_party/xenondash-sdk/src/kernel/xam/export_table.inc")
+RUNTIME_XAM_EXPORTS = os.path.join(ROOT, "runtime/src/kernel/xam/export_table.inc")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HELPER_RE = re.compile(r"\t// bl? 0x([0-9a-f]+)\n(?:\t[^\n]*\n)?\t(__(?:save|rest)[a-z]+_\d+)\(ctx, base\)")
 
@@ -143,9 +143,9 @@ def image(module, data):
 
 
 def xam_exports(xex, img, base):
-    """(adresse, nom, genre SDK) des exports de XAM : table pointée par l'en-tête de sécurité du XEX (+0x160)."""
+    """(adresse, nom, genre runtime) des exports de XAM : table pointée par l'en-tête de sécurité du XEX (+0x160)."""
     names = {}
-    with open(SDK_XAM_EXPORTS) as f:
+    with open(RUNTIME_XAM_EXPORTS) as f:
         for m in re.finditer(r"XE_EXPORT\(\s*xam\s*,\s*(0x[0-9A-Fa-f]+)\s*,\s*(\w+)\s*,\s*(\w+)", f.read()):
             names[int(m.group(1), 16)] = (m.group(2), m.group(3))
     with open(xex, "rb") as f:

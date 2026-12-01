@@ -4,7 +4,7 @@
 // rendu natif) ni a Vulkan : on ecrit dans un tampon RGBA8, celui que la presentation vient de
 // produire. Le texte est rasterise a la main avec une police bitmap 5x7 integrée : c'est laid a
 // grande echelle, mais lisible, sans dependance, et suffisant pour un volet de navigation. Une
-// version ulterieure pourra rasteriser la vraie police du Dashboard (freetype est dans le SDK).
+// version ulterieure pourra rasteriser la vraie police du Dashboard (freetype est dans le runtime).
 #include "dash_guide.h"
 
 #include <algorithm>

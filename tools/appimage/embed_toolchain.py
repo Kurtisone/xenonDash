@@ -8,7 +8,7 @@ libstdc++, X11, Vulkan, libusb de la machine de build, objets de démarrage (crt
 libstdc++.so, libX11.so, libvulkan.so, libusb-1.0.so... et leurs dépendances ELF) ; lld comme éditeur de liens. Les binaires
 produits s'exécutent ensuite avec les bibliothèques de l'hôte (abaissement des versions glibc par glibc_compat.py au besoin).
 
-L'AppImage embarque déjà le SDK (rexglue), XenosRecomp et dxc.
+L'AppImage embarque déjà le runtime précompilé (rexglue, librexruntime.so : out/runtime/stage), XenosRecomp et dxc.
 
 Usage interne par make_appimage.sh :
     python3 tools/appimage/embed_toolchain.py <sources> <dest> [<bibliothèque liée aux jeux>...]
@@ -168,7 +168,7 @@ def embed_sysroot(sysroot: pathlib.Path, extra=()):
         if ".so" in name and src.resolve().suffix != ".a":
             sos.append(src.resolve())
     # dépendances ELF des bibliothèques de liaison (libX11 -> libxcb -> libXau...) et des bibliothèques partagées extérieures liées
-    # aux jeux (librexruntime.so du SDK : libwayland-client, libffi...), noms .so.N
+    # aux jeux (librexruntime.so du runtime : libwayland-client, libffi...), noms .so.N
     for so in sos + [pathlib.Path(x) for x in extra]:
         for dep in ldd_deps(so, skip=("linux-vdso",)):
             for cand in (pathlib.Path("/usr/lib") / dep.name, dep):

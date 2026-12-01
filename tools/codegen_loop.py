@@ -13,7 +13,7 @@ Avant la 1re passe, tools/func_discover.py declare les fonctions feuilles attein
 debut est plausible ; si le codegen echoue sans cible exploitable, ces candidats sont retires par paliers (data-in, code, puis tous) et
 la passe est refaite : un faux positif ne peut pas bloquer la boucle. L'etat de la boucle est memorise (state_path) : une relance
 apres l'ajout d'une fonction decouverte a l'execution ne coute qu'une passe (rexglue ne reecrit que les fichiers qui changent).
-Les imports sans thunk et les ordinaux inconnus sont traites par le SDK (patch unified) et par les stubs generes a la compilation
+Les imports sans thunk et les ordinaux inconnus sont traites par le runtime (runtime/) et par les stubs generes a la compilation
 (`write_auto_stubs`). Aucune dependance a port_dashboard.py (ses fonctions sont couplees a son contexte) : ce module est le
 pendant generique, a factoriser dans l'autre sens plus tard.
 """
@@ -41,7 +41,7 @@ def write_overrides(path, unresolved, ptr, cont, setjmp=None, longjmp=None, extr
         lines.append(f"setjmp_address = 0x{setjmp:08X}")
     if longjmp:
         lines.append(f"longjmp_address = 0x{longjmp:08X}")
-    if rexcrt:   # fonctions du jeu remplacees par celles du SDK (fibres XAPI... : detectees par d3d_match.py)
+    if rexcrt:   # fonctions du jeu remplacees par celles du runtime (fibres XAPI... : detectees par d3d_match.py)
         lines += ["", "[rexcrt]"] + [f"{k} = 0x{a:08X}" for k, a in sorted(rexcrt.items(), key=lambda kv: kv[1])]
     # une adresse ne figure qu'une fois (TOML) : continuation > cible non resolue > pointeur
     extra = extra or {}
@@ -76,11 +76,11 @@ def block_end(data, base, start):
     return a
 
 
-def run_loop(rexglue, sdk_lib, proj, manifest, gen_dir, init_name, image, overrides, log_dir, setjmp=None, longjmp=None,
+def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, overrides, log_dir, setjmp=None, longjmp=None,
              max_iter=14, log=print, tick=None, extra=None, seeds=None, rexcrt=None, state_path=None, discover=True):
     """image : tools/d3d_match.Image. Renvoie un dict de statistiques ; leve CodegenError si pas de convergence."""
     import func_discover
-    env = dict(os.environ, LD_LIBRARY_PATH=sdk_lib)
+    env = dict(os.environ, LD_LIBRARY_PATH=runtime_lib)
     extra = dict(extra or {})
     rexcrt = dict(rexcrt or {})
     extra = {a: v for a, v in extra.items() if a not in rexcrt.values()}
@@ -223,7 +223,7 @@ def run_loop(rexglue, sdk_lib, proj, manifest, gen_dir, init_name, image, overri
 def write_auto_stubs(path, symbols):
     """Stubs retournant 0 pour les imports du XEX sans implementation (thunks « sub_XXXXXXXX » = ordinaux inconnus)."""
     with open(path, "w") as f:
-        f.write("// Genere par tools/codegen_loop.py : imports du XEX sans implementation dans le SDK (ordinaux inconnus).\n"
+        f.write("// Genere par tools/codegen_loop.py : imports du XEX sans implementation dans le runtime (ordinaux inconnus).\n"
                 "// Stubs retournant 0 ; a remplacer par une vraie implementation si le jeu les utilise.\n"
                 "#include <rex/hook.h>\n#include <rex/types.h>\n\n")
         for s in symbols:

@@ -1,6 +1,6 @@
 // dash - fenêtres du HUD de XAM appelées depuis l'hôte (palier N5, docs/xam_recompile.md).
 //
-// Le rendu est natif : le présentateur SDK est détaché, aucune superposition ImGui (les fenêtres ImGui de
+// Le rendu est natif : le présentateur runtime est détaché, aucune superposition ImGui (les fenêtres ImGui de
 // dash_xam_ui.cpp ont été retirées). Ce fichier fournit les vraies fenêtres Xbox du HUD de XAM (boîte de message, palier N2 : rendue nativement par-dessus le
 // hub, entrées du Dashboard suspendues pendant l'affichage) :
 // - progression de construction d'un jeu (dash_launch.cpp) : boîte au démarrage, boîte à l'échec ; au succès le jeu se

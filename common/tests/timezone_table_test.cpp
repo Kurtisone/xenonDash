@@ -175,7 +175,7 @@ void Scan(const char* path, uint32_t lo) {
     return;
   }
   const uint32_t hi = lo + uint32_t(img.size());
-  const uint8_t* base = img.data() - lo;  // base[a] = octet de l'adresse invitée a, comme la mémoire invitée du SDK
+  const uint8_t* base = img.data() - lo;  // base[a] = octet de l'adresse invitée a, comme la mémoire invitée du runtime
   const Table t = dash::tz::FindTable(base, lo, hi);
   std::printf("%s : ", path);
   if (!t.count) {

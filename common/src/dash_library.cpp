@@ -11,7 +11,7 @@
 // Sur console, un jeu Arcade installé est un paquet STFS contenant ArcadeInfo.xml et l'image du jeu ; ici le paquet
 // n'existe pas : XamContentCreateInternal est intercepté pour les contenus virtuels du registre (`library = true`),
 // un répertoire contenant l'ArcadeInfo.xml généré est monté sous le nom de racine demandé, et XamContentClose le
-// démonte. Les autres contenus passent au SDK.
+// démonte. Les autres contenus passent au runtime.
 
 #include <cstdio>
 #include <filesystem>

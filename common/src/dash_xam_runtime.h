@@ -37,7 +37,7 @@ std::filesystem::path DataRoot();
 void SetDataRoot(const std::filesystem::path& root);
 
 // Mode titre : XAM recompilé est chargé dans le processus d'un JEU (et non du Dashboard). Les imports xam.xex du titre vont tous à
-// XAM recompilé ; le HLE du SDK n'est plus qu'un repli qui refuse (dash_xam_redirect.cpp).
+// XAM recompilé ; le HLE du runtime n'est plus qu'un repli qui refuse (dash_xam_redirect.cpp).
 bool TitleMode();
 void SetTitleMode(bool on);
 
@@ -46,7 +46,7 @@ void SetTitleMode(bool on);
 // flash/hud.xex...) sont les mêmes dans les deux cas.
 const char* ModulePrefix();
 
-// Mode titre : remplace les montages du SDK (game_data_root = \Device\Harddisk0\Partition1, game:, d:) par ceux de la console qui exécute
+// Mode titre : remplace les montages du runtime (game_data_root = \Device\Harddisk0\Partition1, game:, d:) par ceux de la console qui exécute
 // un jeu sur disque : le jeu dans le lecteur (\Device\CdRom0, liens game:, d:, GAME:, D:), le disque dur sur la racine de XAM
 // (\Device\Harddisk0\Partition1 et xamdata: -> \Device\XamHdd, lecture/écriture), flash et partition système étendue de XAM.
 void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& data_root,
@@ -88,7 +88,7 @@ void SetTitleCall(bool on);
 // Vrai si `addr` (adresse invitée, ex. ctx.lr) est dans l'image de XAM recompilé ou d'un module XUI du HUD (hud, vk, signin...).
 bool InXamImage(uint32_t addr);
 
-// Corrige des variables du noyau initialisées par le SDK de façon incompatible avec XAM recompilé. Appelée avant le
+// Corrige des variables du noyau initialisées par le runtime de façon incompatible avec XAM recompilé. Appelée avant le
 // chargement de XAM. Voir dash_xam_runtime.cpp.
 // `kernel_version` : version système annoncée (XboxKrnlVersion, format de l'en-tête d'exécution) ; 0 = celle de l'exécutable (le Dashboard).
 void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version = 0);

@@ -53,7 +53,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xthread.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 #include "dash_xam_runtime.h"
 #ifdef DASH_HAVE_LIBUSB
 #include "kinect/kinect_host.h"
@@ -692,7 +692,7 @@ void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index)
 }
 
 // Vrai si [a, a+n) est entièrement validé (committé et inscriptible) dans la table de tas invitée. On interroge la table invitée, PAS la
-// protection hôte : les pages surveillées en écriture par le GPU sont en lecture seule côté hôte et la faute est traitée par le SDK
+// protection hôte : les pages surveillées en écriture par le GPU sont en lecture seule côté hôte et la faute est traitée par le runtime
 // (invalidation du cache de textures), comme pour une écriture du processeur.
 bool GuestRangeWritable(uint32_t a, uint32_t n) {
   auto* mem = REX_KERNEL_STATE()->memory();

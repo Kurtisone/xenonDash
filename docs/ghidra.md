@@ -28,7 +28,7 @@ Par priorité croissante (`xd_ghidra.py entries <module>` écrit la liste sans l
 1. ReXGlue : débuts de fonctions (`generated/<module>/codegen.partition.json`), `sub_XXXXXXXX` ;
 2. aides de sauvegarde et restauration des registres (`__savegprlr_27`, `__restfpr_14`...) ;
 3. imports : thunks (16 octets, `nop nop nop blr`) et variables, d'après `xexinfo`, sans `__imp__` ;
-4. exports de XAM (1345) : table désignée par l'en-tête de sécurité du XEX, noms d'après les ordinaux du SDK (`export_table.inc`) ; vérifié : ordinal 772 `XamShowGuideUI` = `0x81898630`, `XGetAVPack` = `0x818CAD20` ;
+4. exports de XAM (1345) : table désignée par l'en-tête de sécurité du XEX, noms d'après les ordinaux du runtime (`export_table.inc`) ; vérifié : ordinal 772 `XamShowGuideUI` = `0x81898630`, `XGetAVPack` = `0x818CAD20` ;
 5. `symbols/2.0.13604.0/<module>.tsv` (versionné) : nos noms et commentaires.
 
 Règles de `symbols/` : noms issus de notre analyse (aucun symbole Microsoft), seulement ce qui est établi ; une hypothèse se dit dans le commentaire ; nom vide = nom automatique et commentaire seul.
@@ -39,7 +39,7 @@ Règles de `symbols/` : noms issus de notre analyse (aucun symbole Microsoft), s
 - appels terminaux : `b fonction` reçoit le flot CALL_RETURN (sinon l'appel disparaît du C) : 8 470 dans XAM, 18 127 dans `dash.xex`.
 
 Durées : import de XAM 35 s (16 474 fonctions), de `dash.xex` 68 s (32 877 fonctions). Méthode vérifiée sur `sub_819BE610` (XAM) : `XamFiberQueue_Pump`, passe d'un répartiteur de requêtes à fibres, boucle à 100 % d'un cœur
-avant le correctif des fibres ; `XamFiber_SwitchTo` (ex-`sub_819BF160`) remappe la pile par `MmDoubleMapMemory`/`MmUnmapMemory`, deux stubs du SDK (aucune pile remappée ici). Contre-épreuve sur `dash.xex` :
+avant le correctif des fibres ; `XamFiber_SwitchTo` (ex-`sub_819BF160`) remappe la pile par `MmDoubleMapMemory`/`MmUnmapMemory`, deux stubs du runtime (aucune pile remappée ici). Contre-épreuve sur `dash.xex` :
 `Dash_BuildVideoModeList` redonne le décodage manuel de la liste des résolutions (tables `0x9201D2D4`, `0x9201D330`).
 
 ## Limites

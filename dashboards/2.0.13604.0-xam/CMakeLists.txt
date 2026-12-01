@@ -1,7 +1,7 @@
 # dash 2.0.13604.0 (Dashboard Kinect) avec XAM 13604 recompilé (modules ReXGlue) : seule variante 13604 depuis le 2026-11-26
 # (l'ancienne variante sans XAM, dont celle-ci était une copie, est supprimée ; ses overrides de dash.xex sont ici).
 #
-# Le boilerplate du SDK est dans generated/rexglue.cmake (écrit par `rexglue codegen`).
+# Le boilerplate du runtime est dans generated/rexglue.cmake (écrit par `rexglue codegen`), après cmake/xenondash_runtime.cmake.
 
 cmake_minimum_required(VERSION 3.25)
 project(dash LANGUAGES CXX)
@@ -50,35 +50,13 @@ if(NOT XD_SKIP_GENERATED_CHECK)
     endif()
 endif()
 
-# SDK : version EXACTE et SDK du dépôt (sdk/) uniquement, jamais celui du système ni un autre CMAKE_PREFIX_PATH. generated/rexglue.cmake
-# est réécrit par le codegen (« DO NOT EDIT », find_package(rexglue 0.10.0 sans EXACT) : on impose donc ici, avant son inclusion,
-# la version (REXSDK_VERSION -> find_package(... EXACT)) et le dossier du paquet (rexglue_DIR). Après une reconstruction du SDK
-# dont le numéro change, la version est relue automatiquement dans rexglueConfigVersion.cmake du SDK installé.
-if(NOT REXSDK_DIR)
-    get_filename_component(_xd_sdk "${CMAKE_CURRENT_SOURCE_DIR}/../../sdk" ABSOLUTE)
-    set(_xd_ver_file "${_xd_sdk}/lib/cmake/rexglue/rexglueConfigVersion.cmake")
-    if(NOT EXISTS "${_xd_ver_file}")
-        message(FATAL_ERROR "SDK rexglue introuvable : ${_xd_ver_file} (installer le SDK dans sdk/, voir docs/compilation.md)")
-    endif()
-    file(STRINGS "${_xd_ver_file}" _xd_ver_line REGEX "^set\\(PACKAGE_VERSION \"[^\"]+\"\\)")
-    if(NOT _xd_ver_line MATCHES "PACKAGE_VERSION \"([^\"]+)\"")
-        message(FATAL_ERROR "Version du SDK illisible dans ${_xd_ver_file}")
-    endif()
-    set(XD_REXGLUE_VERSION "${CMAKE_MATCH_1}")
-    message(STATUS "SDK rexglue ${XD_REXGLUE_VERSION} (lu dans sdk/)")
-    set(REXSDK_VERSION "${XD_REXGLUE_VERSION}" CACHE STRING "Override SDK version (leave empty for default)" FORCE)
-    set(CMAKE_PREFIX_PATH "${_xd_sdk}")
-    set(rexglue_DIR "${_xd_sdk}/lib/cmake/rexglue" CACHE PATH "Paquet rexglue du dépôt" FORCE)
-    set(CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH OFF)
-    set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)
-    set(CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY OFF)
-endif()
-
+# Runtime du dépôt (runtime/) : construit ou reconstruit automatiquement quand ses sources changent (cmake/xenondash_runtime.cmake).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/xenondash_runtime.cmake)
 include(generated/rexglue.cmake)
 
-# Module XAM (cible dash_xam, créée par generated/dash/dll_targets.cmake) : le gabarit du SDK (fork, commit e28335b) ne
+# Module XAM (cible dash_xam, créée par generated/dash/dll_targets.cmake) : le gabarit du codegen (runtime/, commit e28335b) ne
 # range plus {projet}_register.cpp dans les sources : ReXModule_Register / ReXModule_GetImageInfo manquaient dans la DLL
-# (« ReXModule_Register not found »). On ajoute le fichier généré à la cible. À retirer quand le SDK le rétablit
+# (« ReXModule_Register not found »). On ajoute le fichier généré à la cible. À retirer quand le gabarit le rétablit
 # (docs/xam_recompile.md).
 if(TARGET dash_xam)
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/generated/xam/dash_register.cpp)
@@ -173,7 +151,7 @@ endif()
 target_link_libraries(dash PRIVATE xenondash_common)
 
 # Rendu natif D3D : Dashboard par native_gpu/front_profile.cpp, HUD de XAM par native_gpu/src/hud_front.cpp (palier N2).
-# Le rendu natif est le seul chemin (le repli présentateur SDK / ImGui a été retiré).
+# Le rendu natif est le seul chemin (le repli présentateur du runtime / ImGui a été retiré).
 set(NGPU_PROFILE 13604 CACHE STRING "Version du D3D invité (native_gpu/CMakeLists.txt)" FORCE)
 set(NGPU_HUD ON CACHE BOOL "Facade du HUD de XAM" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../native_gpu xenondash_native_gpu)
@@ -183,3 +161,5 @@ target_compile_definitions(dash PRIVATE DASH_NATIVE_GPU=1)
 # xam_overrides.toml, src/xam_neutralize.cpp) : leurs symboles doivent figurer dans la table dynamique de l'exécutable.
 set_target_properties(dash PROPERTIES ENABLE_EXPORTS ON)
 rexglue_setup_target(dash)
+# librexruntime.so à côté de dash (et des libdash_*.so) : lancement sans LD_LIBRARY_PATH.
+xd_runtime_beside(dash)

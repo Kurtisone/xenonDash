@@ -11,7 +11,7 @@
 // réglable (--dash_gamertag). Son contenu est un dossier hôte inscriptible :
 //   <game_data_root>/profiles/<XUID en hexadécimal>/
 //
-// Ces fonctions remplacent celles du SDK à l'édition de liens (le code généré les appelle
+// Ces fonctions remplacent celles du runtime à l'édition de liens (le code généré les appelle
 // directement) ; REX_HOOK et non REX_EXPORT pour ne pas doubler l'enregistrement par nom.
 
 #include <algorithm>
@@ -58,7 +58,7 @@ REXCVAR_DEFINE_BOOL(dash_auto_profile, false, "Dash",
 REXCVAR_DEFINE_INT32(dash_gamerzone, 1, "Dash",
                      "Zone : 0 aucune, 1 Recreation, 2 Pro, 3 Family, 4 Underground");
 
-// Défini dans le SDK (xam_enum.cpp) sans en-tête public.
+// Défini dans le runtime (xam_enum.cpp) sans en-tête public.
 namespace rex::kernel::xam {
 uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, rex::MappedPtr<void> buffer,
                         uint32_t buffer_length, uint32_t* items_returned, uint32_t overlapped);
@@ -222,7 +222,7 @@ u32 XamProfileEnumerate_entry(u32 handle, u32 flags, mapped_void buffer, u32 ove
 // XamProfileLoadAccountInfo(appareil, xuid, &compte) : lit le compte d'un profil dont le paquet
 // (contenu de type « profil », 0x10000) est sur l'appareil. Le Dashboard construit sa liste de
 // profils avec ce compte (nom du propriétaire d'un contenu, sinon « Unknown Profile »). Valeur
-// négative = échec. Seul le profil local existe ; le stub du SDK renvoyait r3 sans rien écrire.
+// négative = échec. Seul le profil local existe ; le stub du runtime renvoyait r3 sans rien écrire.
 u32 XamProfileLoadAccountInfo_entry(u32 device_id, u64 xuid, mapped_void account) {
   bool found = xuid != 0 && xuid == LocalXuid();
   REXLOG_INFO("[dash] XamProfileLoadAccountInfo(appareil={}, {:016X}) -> {}", device_id, uint64_t(xuid),
@@ -380,7 +380,7 @@ u32 XamReadTileEx_entry(u32 tile_type, u32 title_id, u64 tile_id, u32 user_index
 // --- Réglages du profil (carte joueur) ---------------------------------------
 
 // Le Dashboard lit la carte en une requête (type de joueur, image, Gamerscore, zone, réputation,
-// devise, région, 0x1004003A). Le SDK fait échouer TOUTE la requête si un seul réglage lui est
+// devise, région, 0x1004003A). Le runtime fait échouer TOUTE la requête si un seul réglage lui est
 // inconnu : on déclare les manquants et on applique les valeurs de la ligne de commande.
 void ApplyProfileSettings() {
   using Profile = system::xam::UserProfile;
@@ -394,7 +394,7 @@ void ApplyProfileSettings() {
   for (uint32_t id : {kGamerType, kUnknown3A}) {
     if (!profile->GetSetting(id)) profile->AddSetting(std::make_unique<Profile::Int32Setting>(id, 0));
   }
-  // Réglages lus toutes les 5 s par le hub Kinect/Metro pour décider si le profil est connecté (sans eux le SDK fait
+  // Réglages lus toutes les 5 s par le hub Kinect/Metro pour décider si le profil est connecté (sans eux le runtime fait
   // échouer toute la requête : « Sign In / 1 Profile Found ») : 0x63E80044 (binaire, 0x3E8 octets), 0x7008004F (date),
   // 0x61180050 (binaire, 0x118 octets). Valeurs « vides » (profil sans données Live).
   profile->AddSetting(std::make_unique<Profile::BinarySetting>(0x63E80044, std::vector<uint8_t>(0x3E8, 0)));

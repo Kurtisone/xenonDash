@@ -1,4 +1,5 @@
-# ReXGlue SDK - Xbox 360 Recompilation Toolkit
+# Runtime de XenonDash (dérivé de ReXGlue) : bibliothèque rexruntime et outil de codegen rexglue.
+# Construit par tools/runtime.py (out/runtime) ; importé par cmake/xenondash_runtime.cmake.
 cmake_minimum_required(VERSION 3.25)
 
 if(APPLE)
@@ -199,10 +200,10 @@ add_compile_definitions(REXGLUE_BUILD_CONFIG="$<CONFIG>")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rex_pch.cmake)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rex_version.cmake)
-rex_resolve_version(REXGLUE_FULL_VERSION
-    FLOOR_MAJOR ${PROJECT_VERSION_MAJOR}
-    FLOOR_MINOR ${PROJECT_VERSION_MINOR}
-    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+# XenonDash : le runtime fait partie du dépôt XenonDash (runtime/). Sa version ne dépend plus des étiquettes git v* de
+# l'ancien dépôt rexglue (git describe lancé ici lirait celles de XenonDash) : version fixe du projet. L'identité d'une
+# construction est l'empreinte des sources (tools/runtime.py, out/runtime/stage/fingerprint.json).
+set(REXGLUE_FULL_VERSION "${PROJECT_VERSION}")
 
 # Strip the -id trailer (if any) for the numeric-only version.
 string(REGEX REPLACE "-.*$" "" REXGLUE_NUMERIC_VERSION "${REXGLUE_FULL_VERSION}")
@@ -236,10 +237,11 @@ configure_file(
     @ONLY
 )
 
-# Output directories (multi-config appends /<Config>/ automatically)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${REXGLUE_ROOT}/out/${REX_PLATFORM}")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${REXGLUE_ROOT}/out/${REX_PLATFORM}")
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${REXGLUE_ROOT}/out/${REX_PLATFORM}")
+# Output directories (multi-config appends /<Config>/ automatically). XenonDash : dans l'arbre de construction, pas
+# dans les sources (deux constructions du runtime, p. ex. out/runtime/build et out/runtime/tests, s'y écrasaient).
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out/${REX_PLATFORM}")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out/${REX_PLATFORM}")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out/${REX_PLATFORM}")
 
 # Sanitizer support for debugging memory corruption and undefined behavior
 if(REXGLUE_ENABLE_SANITIZERS)

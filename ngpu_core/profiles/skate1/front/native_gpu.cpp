@@ -47,7 +47,7 @@ void StartNativeGpu(rex::Runtime* runtime) {
   StartShaderRegistry(runtime->memory());
   StartFrameCapture(runtime->memory());
 #ifdef __ANDROID__
-  // A custom driver (adrenotools) is only reachable through the SDK's handle.
+  // A custom driver (adrenotools) is only reachable through the runtime's handle.
   if (void* driver = rex::ui::vulkan::GetLoaderLibraryOverride()) {
     if (auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(driver, "vkGetInstanceProcAddr"))) {
       volkInitializeCustom(proc);

@@ -1,7 +1,7 @@
-// xenondash common - XeCryptRandom : octets aléatoires (le SDK écrit 0xFD partout).
+// xenondash common - XeCryptRandom : octets aléatoires (le runtime écrit 0xFD partout).
 //
 // XAM recompilé tire des nombres aléatoires par échantillonnage avec rejet (sub_81A71EE8 : tirer un nombre dans
-// [0, borne], recommencer s'il dépasse la borne). Avec la sortie constante 0xFDFDFDFD du SDK, le tirage dépasse toujours
+// [0, borne], recommencer s'il dépasse la borne). Avec la sortie constante 0xFDFDFDFD du runtime, le tirage dépasse toujours
 // la borne 0x89ABCDEF et la boucle ne se termine jamais : c'est la cause du démarrage sans fin de l'application 0xFA
 // (musicplayer.xex) de XAM (palier G). Ici : octets du générateur du système (getrandom). Ce n'est pas une clé de console.
 

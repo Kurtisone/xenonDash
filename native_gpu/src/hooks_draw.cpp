@@ -176,7 +176,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
   // (process_vm_readv rend EFAULT au lieu de planter si la plage n'est pas mappée).
   std::vector<uint8_t> raw(sz + 8);
   // La mémoire physique (GPU) est lue comme le fait le plugin : physical_membase + (adresse & 0x1FFFFFFF). Les vues invitées
-  // 0xA/0xC/0xE... diffèrent (décalages de pages du SDK) et ne donnent pas toujours le même contenu.
+  // 0xA/0xC/0xE... diffèrent (décalages de pages du runtime) et ne donnent pas toujours le même contenu.
   bool got = false;
   {
     const uint8_t* src = rex::system::kernel_memory()->TranslatePhysical(PhysAddr(ti.base));

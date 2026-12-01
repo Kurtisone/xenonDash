@@ -19,8 +19,9 @@ dashboards/*/runs/
 dashboards/*/*.log
 tools/xexinfo/build/
 tools/xexinfo/build.log
+tools/xexinfo/build.configure.log
 work/
-third_party/
+/third_party/
 __pycache__/
 
 # Régénérations de test de tools/port_dashboard.sh

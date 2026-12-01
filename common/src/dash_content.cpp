@@ -50,7 +50,7 @@ namespace dash::content {
 
 using namespace rex;
 
-constexpr uint32_t kDeviceHdd = 1;  // identifiant du disque dur factice du SDK (DummyDeviceId::HDD)
+constexpr uint32_t kDeviceHdd = 1;  // identifiant du disque dur factice du runtime (DummyDeviceId::HDD)
 constexpr uint32_t kAnyType = 0xFFFFFFFF;
 
 struct Item {
@@ -425,7 +425,7 @@ u32 XamContentMoveInternal_entry(mapped_void owner, mapped_void device, mapped_v
 // XamUniSortCmpString(a, b, nb_car_max, indicateurs) : compare deux chaînes UTF-16BE (au plus nb_car_max
 // caractères) ; < 0, 0 ou > 0. Le Dashboard s'en sert pour trier et regrouper la liste Games de
 // l'explorateur de stockage : il y cherche le jeu par son nom avec une recherche dichotomique. Le stub du
-// SDK renvoyait r3 (jamais 0), donc aucun regroupement : une ligne par paquet. Indicateur 1 = sans casse.
+// runtime renvoyait r3 (jamais 0), donc aucun regroupement : une ligne par paquet. Indicateur 1 = sans casse.
 int32_t XamUniSortCmpString_entry(mapped_void a, mapped_void b, u32 max_chars, u32 flags) {
   auto* pa = static_cast<const be<uint16_t>*>(static_cast<void*>(a));
   auto* pb = static_cast<const be<uint16_t>*>(static_cast<void*>(b));

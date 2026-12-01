@@ -3,7 +3,7 @@
 //
 // Un paquet « CON » est signé par la clé PRIVÉE de la console : XAM signe l'en-tête à l'écriture (sub_8185A5B0) et le vérifie à la
 // lecture (sub_8185A438, sinon ERROR_FILE_CORRUPT 0x80070570 : le profil créé n'était plus connectable après un redémarrage de
-// l'interface, « Couldn't sign in your profile »). Le SDK renvoie 0 (échec pour ces fonctions qui rendent un BOOL).
+// l'interface, « Couldn't sign in your profile »). Le runtime renvoie 0 (échec pour ces fonctions qui rendent un BOOL).
 // Aucune clé de console n'est fabriquée ni contournée : une clé SECRÈTE LOCALE de 32 octets, tirée au hasard au premier usage et
 // rangée dans le dossier d'état de XAM (local_console.key), signe par HMAC-SHA-256. Une signature n'est valable que sur
 // l'installation qui l'a produite ; un paquet venu d'une vraie console (signé par une autre clé) est refusé comme avant.

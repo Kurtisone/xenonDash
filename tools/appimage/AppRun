@@ -273,7 +273,7 @@ Déposez-y vos jeux (ISO, dossiers extraits avec default.xex, paquets XBLA, GOD.
   fi
 fi
 if [ "$GAMES_ONLY" = 1 ]; then echo "$GAMES_DIR"; exit 0; fi
-export XENONDASH_ROOT=$LINK XD_SDK=$LINK/sdk XENONDASH_AUTOSCAN=1 XENONDASH_GAMES_DIR=$GAMES_DIR
+export XENONDASH_ROOT=$LINK XENONDASH_AUTOSCAN=1 XENONDASH_GAMES_DIR=$GAMES_DIR
 # Construction d'un jeu depuis le terminal : même moteur et même environnement que « Play Game » (cache dans
 # ~/.local/share/xenondash/games/<TitleID>/), journal à l'écran.
 if [ -n "$BUILD_GAME" ]; then

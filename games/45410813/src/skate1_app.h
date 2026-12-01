@@ -32,8 +32,8 @@ class Skate1App : public rex::ReXApp {
   }
 
   // Override virtual hooks for customization:
-  // Profiling builds (TRACY=1 / PERF=1 tools/steamdeck/build.sh): the SDK's
-  // Tracy client has a manual lifetime and nothing in the SDK starts it, nor
+  // Profiling builds (TRACY=1 / PERF=1 tools/steamdeck/build.sh): the runtime's
+  // Tracy client has a manual lifetime and nothing in the runtime starts it, nor
   // opens the perf_log_csv per-frame counter log.
   void OnPostInitLogging() override {
     rex::perf::Profiler::Startup();

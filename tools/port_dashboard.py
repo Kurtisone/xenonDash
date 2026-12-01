@@ -30,8 +30,9 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
 TEMPLATE = os.path.join(TOOLS, "templates", "dashboard")
-SDK = os.path.join(ROOT, "sdk")            # préfixe d'installation du SDK (--sdk-prefix pour en essayer un autre)
-REXGLUE = os.path.join(SDK, "bin", "rexglue")
+sys.path.insert(0, TOOLS)
+import runtime as xd_runtime  # noqa: E402  (runtime/ du dépôt : rexglue et librexruntime, construits au besoin)
+REXGLUE = xd_runtime.rexglue()
 BUILD_DIR_NAME = PRESET = "linux-amd64-relwithdebinfo"
 XEXINFO = os.path.join(TOOLS, "xexinfo", "build", "xexinfo")
 STAGES = ["extract", "assets", "pe", "scaffold", "codegen", "build", "smoke", "compare"]
@@ -486,13 +487,8 @@ def stage_build(a, ctx):
     dest = ctx["dest"]
     bdir = os.path.join(dest, "out", "build", BUILD_DIR_NAME)
     if not os.path.exists(os.path.join(bdir, "build.ninja")):
-        if BUILD_DIR_NAME == PRESET:
-            run(["cmake", "--preset", PRESET, f"-DCMAKE_PREFIX_PATH={SDK}"], cwd=dest,
-                log_path=os.path.join(ctx["work"], "cmake_configure.log"))
-        else:  # SDK alternatif : dossier de compilation à part, mêmes variables que le préréglage
-            run(["cmake", "-S", dest, "-B", bdir, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang",
-                 "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DCMAKE_PREFIX_PATH={SDK}"],
-                cwd=dest, log_path=os.path.join(ctx["work"], "cmake_configure.log"))
+        # runtime importé par cmake/xenondash_runtime.cmake (gabarit) : rien à passer au configure
+        run(["cmake", "--preset", PRESET], cwd=dest, log_path=os.path.join(ctx["work"], "cmake_configure.log"))
     for attempt in (1, 2):
         lp = os.path.join(ctx["work"], f"build{attempt}.log")
         t0 = time.time()
@@ -506,7 +502,7 @@ def stage_build(a, ctx):
         if attempt == 1 and undef:
             sp = os.path.join(dest, "src", "auto_stubs.cpp")
             with open(sp, "w") as f:
-                f.write("// Généré par tools/port_dashboard.sh : imports du XEX sans implémentation dans le SDK\n"
+                f.write("// Généré par tools/port_dashboard.sh : imports du XEX sans implémentation dans le runtime\n"
                         "// (thunks « sub_XXXXXXXX » = ordinaux inconnus, voir « Cannot resolve ordinal » dans le journal\n"
                         "// de codegen). Stubs retournant 0 ; à remplacer par une vraie implémentation si utilisés.\n"
                         "#include <rex/hook.h>\n#include <rex/types.h>\n\n")
@@ -517,7 +513,7 @@ def stage_build(a, ctx):
         raise StageError("compilation en échec :\n" + "\n".join(out.splitlines()[-30:]))
     link = os.path.join(bdir, "librexgpu-xenos.so")
     if not os.path.lexists(link):
-        os.symlink(os.path.join(SDK, "lib", "librexgpu-xenos.so"), link)
+        os.symlink(os.path.join(xd_runtime.lib_dir(), "librexgpu-xenos.so"), link)
     if not os.path.exists(os.path.join(bdir, "dash")):
         raise StageError("l'exécutable dash n'a pas été produit")
 
@@ -591,7 +587,7 @@ def stage_smoke(a, ctx):
             raise StageError("Xvfb n'a pas démarré")
         env = dict(os.environ, DISPLAY=f":{disp}", DASH_AUDIO="nop", MESA_VK_WSI_PRESENT_MODE="immediate",
                    VK_ICD_FILENAMES=os.environ.get("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.json"),
-                   LD_LIBRARY_PATH=os.path.join(SDK, "lib"))
+                   LD_LIBRARY_PATH=xd_runtime.lib_dir())
         with open(out_path, "w") as fo:
             dash = subprocess.Popen([exe, f"--game_data_root={os.path.join(dest, 'assets')}", "--gpu_plugin=xenos",
                                      "--log_flush_interval=1"], env=env, stdout=fo, stderr=subprocess.STDOUT,
@@ -689,22 +685,18 @@ def main():
     ap.add_argument("--compare-with", help="projet de référence à comparer (tables de fonctions, overrides)")
     ap.add_argument("--reference-png", help="capture de référence à comparer au test de fumée")
     ap.add_argument("--max-diff", type=float, default=4.0, help="écart moyen toléré avec --reference-png, sur 255 (défaut 4)")
-    ap.add_argument("--sdk-prefix", help="préfixe d'installation d'un autre SDK (défaut : sdk/) ; la compilation se fait alors dans "
-                                         "out/build/linux-amd64-relwithdebinfo-<nom du préfixe>, sans toucher à la compilation habituelle")
     ap.add_argument("--smoke-seconds", type=int, default=40)
     ap.add_argument("--smoke-name", default="smoke")
     ap.add_argument("--max-iter", type=int, default=12, help="itérations maximales de la boucle codegen")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     a = ap.parse_args()
-    if a.sdk_prefix:
-        global SDK, REXGLUE, BUILD_DIR_NAME
-        SDK = os.path.abspath(a.sdk_prefix)
-        REXGLUE = os.path.join(SDK, "bin", "rexglue")
-        if os.path.realpath(SDK) != os.path.realpath(os.path.join(ROOT, "sdk")):
-            BUILD_DIR_NAME = f"{PRESET}-{os.path.basename(SDK.rstrip('/'))}"
-
-    for tool, hint in ((REXGLUE, "SDK installé (cmake --build ... --target install)"),
-                       (XEXINFO, "tools/xexinfo (voir docs/technique.md)")):
+    wanted = set(a.stages.split(",")) if a.stages else set(STAGES)
+    if {"codegen", "build", "smoke"} & wanted and not xd_runtime.packaged():
+        try:
+            xd_runtime.ensure()      # runtime absent ou sources modifiées : (re)construction automatique
+        except RuntimeError as e:
+            sys.exit(f"runtime indisponible : {e}")
+    for tool, hint in ((XEXINFO, "tools/xexinfo (voir docs/technique.md)"),):
         if not os.path.exists(tool):
             sys.exit(f"outil manquant : {tool} -- {hint}")
     if a.shrdres_xam is None:

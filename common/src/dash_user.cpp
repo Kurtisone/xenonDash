@@ -1,9 +1,9 @@
 // dash - état de connexion (« sign-in ») et compte du profil local, pour les Dashboards Kinect et Metro.
 //
-// Le SDK laisse en stub (r3 inchangé = valeur de retour aléatoire) la plupart des fonctions XamUser* /
+// Le runtime laisse en stub (r3 inchangé = valeur de retour aléatoire) la plupart des fonctions XamUser* /
 // XamProfile* que le hub Kinect/Metro interroge pour décider si un profil est connecté (tuile « Sign In /
 // 1 Profile Found » sinon). Ici : un profil local, hors ligne (connecté localement, sans Xbox LIVE),
-// cohérent avec XamUserGetSigninState (1 = connecté localement) du SDK.
+// cohérent avec XamUserGetSigninState (1 = connecté localement) du runtime.
 //
 // Les signatures viennent de la lecture du code recompilé du Dashboard (voir docs/technique.md, « Profil joueur »).
 

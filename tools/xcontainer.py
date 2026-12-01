@@ -20,7 +20,7 @@ CLI :  xcontainer.py info <chemin>            JSON : format, métadonnées, iden
 qui n'ont rien à extraire).
 
 Le nom et l'icône viennent de la ressource XDBF du XEX (ressource nommée par le TitleID) : cela demande l'image
-décodée, obtenue par `rexglue dump-xex` (SDK) ou `xexinfo` ; à défaut, l'en-tête STFS (nom, miniature de titre).
+décodée, obtenue par `rexglue dump-xex` (runtime) ou `xexinfo` ; à défaut, l'en-tête STFS (nom, miniature de titre).
 """
 import argparse
 import hashlib
@@ -230,16 +230,12 @@ def xdbf_title(blob):
 
 def find_decoder():
     """Outil qui décode l'image d'un XEX : ('rexglue'|'xexinfo', chemin, env) ou None."""
-    sdk = os.environ.get("XD_SDK", os.path.join(ROOT, "sdk"))
-    cands = [("rexglue", os.environ.get("XD_REXGLUE") or os.path.join(sdk, "bin", "rexglue")),
+    # rexglue du runtime déjà construit (out/runtime/stage, aussi dans l'AppImage) : jamais de construction ici (scan de bibliothèque)
+    cands = [("rexglue", os.environ.get("XD_REXGLUE") or os.path.join(ROOT, "out", "runtime", "stage", "bin", "rexglue")),
              ("xexinfo", os.environ.get("XD_XEXINFO") or os.path.join(ROOT, "tools", "xexinfo", "build", "xexinfo"))]
     for kind, p in cands:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
-            env = dict(os.environ)
-            lib = os.path.join(sdk, "lib")
-            if kind == "rexglue":
-                env["LD_LIBRARY_PATH"] = lib + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
-            return kind, p, env
+            return kind, p, dict(os.environ)    # rexglue : RUNPATH $ORIGIN/../lib, sans LD_LIBRARY_PATH
     for kind in ("rexglue", "xexinfo"):
         p = shutil.which(kind)
         if p:

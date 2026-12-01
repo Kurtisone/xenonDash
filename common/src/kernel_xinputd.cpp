@@ -30,7 +30,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xthread.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 namespace {
 
@@ -153,7 +153,7 @@ extern "C" uint32_t dash_xinputd_pad_mask() { return g_pad_mask.load(); }
 
 // DrvSetUserBindingCallback(callback) : mémorisé ; l'arrivée de la manette virtuelle est lancée.
 REX_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
-  static PPCFunc* fn = dash::SdkFunction("__imp__DrvSetUserBindingCallback");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__DrvSetUserBindingCallback");
   if (fn) fn(ctx, base);
   const uint32_t cb = ctx.r3.u32;
   REXLOG_INFO("[xinputd] DrvSetUserBindingCallback(0x{:08X})", cb);

@@ -2,7 +2,7 @@
 // FICHIER PRODUIT par tools/gen_module_xam_imports.py à partir du code généré (105 imports) : ne pas éditer.
 //
 // Chaque `__imp__<Nom>` est masqué : dans la DLL du module, l'appel se lie à cette définition (pas à celle de
-// l'exécutable ni du SDK) et passe par dash::xamredir::CallModuleImport, qui exécute l'export de XAM recompilé de même
+// l'exécutable ni du runtime) et passe par dash::xamredir::CallModuleImport, qui exécute l'export de XAM recompilé de même
 // ordinal.
 
 #include <cstdint>

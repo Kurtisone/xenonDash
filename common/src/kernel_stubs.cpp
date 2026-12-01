@@ -1,6 +1,6 @@
 // xenondash common - imports noyau/XAM manquants dans le runtime ReXGlue.
 //
-// - XUsbcam* : xboxkrnl_usbcam.cpp est exclu de la compilation du SDK
+// - XUsbcam* : xboxkrnl_usbcam.cpp est exclu de la compilation du runtime
 //   (src/kernel/CMakeLists.txt). On reprend son comportement (d'après Xenia) :
 //   Create réussit, GetState indique "pas de caméra", le reste échoue proprement.
 // (sub_92739D9C, spécifique à 6770, est dans dashboards/2.0.6770.0/src/version_stubs.cpp.)
@@ -14,7 +14,7 @@
 #include <rex/ppc/context.h>
 #include <rex/types.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 #include <rex/system/kernel_state.h>
 #include <rex/system/util/string_utils.h>
 #include <rex/system/xobject.h>
@@ -34,21 +34,21 @@ u32 XUsbcamGetState_entry() {
 }
 
 // KeGetImagePageTableEntry : le Dashboard Metro (17559) valide ses pointeurs de code avec le bit 0 (« page valide »)
-// de l'entrée de table de pages ; l'implémentation du SDK y met l'indice de page (bit 0 aléatoire) -> KeBugCheck(0xF7).
+// de l'entrée de table de pages ; l'implémentation du runtime y met l'indice de page (bit 0 aléatoire) -> KeBugCheck(0xF7).
 // On renvoie une entrée valide pour toute adresse d'image XEX (0x80000000-0x9FFFFFFF).
 u32 KeGetImagePageTableEntry_entry(u32 address) {
   if (address < 0x80000000u || address > 0x9FFFFFFFu) return 0;
   return (0x40000000u | ((address >> 12) << 1) | 1u) & 0x400FFFFFu;
 }
 
-// KeQueryInterruptTime : temps depuis le démarrage en unités de 100 ns. Le SDK en fait un stub (0) : le Dashboard Metro
+// KeQueryInterruptTime : temps depuis le démarrage en unités de 100 ns. Le runtime en fait un stub (0) : le Dashboard Metro
 // 17559 boucle alors indéfiniment sur son horloge (sub_921AFF68).
 u64 KeQueryInterruptTime_entry() {
   using namespace std::chrono;
   return static_cast<u64>(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count() / 100);
 }
 
-// Fonctions XAM que le SDK laisse en « STUB » (r3 inchangé = valeur de retour aléatoire). Le Dashboard Metro (17559)
+// Fonctions XAM que le runtime laisse en « STUB » (r3 inchangé = valeur de retour aléatoire). Le Dashboard Metro (17559)
 // les interroge en boucle (état Kinect, contexte du Dashboard, langue) : on renvoie des valeurs saines.
 std::atomic<u32> g_dash_context{0};
 
@@ -152,17 +152,17 @@ REX_HOOK_RAW(__imp__XamGetLanguageTypefacePatch) {
 // 0 sans XAM), le capteur lui-même : kernel_kinect.cpp.
 REX_HOOK_RAW(__imp__XamGetStagingMode) {
   DASH_XAM_TITLE(XamGetStagingMode); (void)base; ctx.r3.u64 = 0; }
-// IoDismountVolumeByName(nom) : démontage d'un volume. Le stub du SDK renvoie une valeur non nulle ; la machine d'état
+// IoDismountVolumeByName(nom) : démontage d'un volume. Le stub du runtime renvoie une valeur non nulle ; la machine d'état
 // du stockage de XAM (thread système) le rappelle alors sans fin. Il n'y a pas de volume à démonter : STATUS_SUCCESS.
 REX_HOOK_RAW(__imp__IoDismountVolumeByName) { (void)base; ctx.r3.u64 = 0; }
 
-// DrvGetContentStorageNotification(tampon) : le SDK en fait un stub qui laisse r3 inchangé. Le thread de stockage de XAM
+// DrvGetContentStorageNotification(tampon) : le runtime en fait un stub qui laisse r3 inchangé. Le thread de stockage de XAM
 // (sub_8185C5E0) l'appelle en boucle tant que r3 >= 0 : il tournait à 100 % d'un cœur sans jamais signaler la fin de
 // l'énumération initiale, et le fil d'initialisation de XAM (sub_81859780, attente de l'événement 0x81BE0DF8) restait bloqué.
 // Aucun périphérique de stockage USB : échec (STATUS_UNSUCCESSFUL), la boucle se termine et signale l'événement.
 REX_HOOK_RAW(__imp__DrvGetContentStorageNotification) { (void)base; ctx.r3.u64 = 0xC0000001u; }
 
-// ObReferenceObjectByName(PANSI_STRING nom, attributs, type, contexte, *objet) : le SDK prend `nom` pour une chaîne C
+// ObReferenceObjectByName(PANSI_STRING nom, attributs, type, contexte, *objet) : le runtime prend `nom` pour une chaîne C
 // (l'adresse de l'ANSI_STRING est lue comme du texte : nom vide, recherche toujours en échec). XAM (threads système)
 // appelle ensuite ObDereferenceObject(*objet) sans contrôler le statut : *objet n'est pas écrit et garde une valeur
 // ancienne (0xBEBEBEBE, pointeurs d'objets précédents). Ce déréférencement décrémente le compte de handles d'un objet
@@ -186,24 +186,24 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByName) {
   ctx.r3.u64 = kStatusNameNotFound;
 }
 
-// NetDll_WSAStartupEx(appelant, version, &WSADATA, drapeaux) : le SDK n'implémente que NetDll_WSAStartup (succès, WSADATA rempli) et
+// NetDll_WSAStartupEx(appelant, version, &WSADATA, drapeaux) : le runtime n'implémente que NetDll_WSAStartup (succès, WSADATA rempli) et
 // laisse la variante Ex en stub (r3 inchangé = 2, soit un échec). signin.xex l'appelle par XexGetProcedureAddress(xam.xex, 36) :
 // il quittait aussitôt avec 80004005 (« This feature is temporarily unavailable », palier N4). Même traitement que WSAStartup :
 // démarrage de Winsock sans réseau (les opérations de socket échouent ensuite d'elles-mêmes).
 REX_HOOK_RAW(__imp__NetDll_WSAStartupEx) {
   DASH_XAM_TITLE(NetDll_WSAStartupEx);
-  static PPCFunc* fn = dash::SdkFunction("__imp__NetDll_WSAStartup");
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__NetDll_WSAStartup");
   fn(ctx, base);
 }
 
 // XexGetProcedureAddress(module, ordinal ou nom, &adresse). Mode titre : un titre qui cherche un export de xam.xex à l'exécution
 // reçoit celui de XAM recompilé, comme ses imports statiques. Kinect Adventures! (sub_82D8B350) prend NetDll_XNetStartupEx (ordinal 80)
-// ainsi dès que XamGetSystemVersion (servi par XAM) dépasse 2.0.10930 : le relais du SDK (stub) laissait la pile réseau de XAM jamais
+// ainsi dès que XamGetSystemVersion (servi par XAM) dépasse 2.0.10930 : le relais du runtime (stub) laissait la pile réseau de XAM jamais
 // démarrée, et NetDll_XNetGetTitleXnAddr (XAM) rendait « en attente » pour toujours (boucle de sub_82AFB5F8, écran noir).
 REX_HOOK_RAW(__imp__XexGetProcedureAddress) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__XexGetProcedureAddress");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__XexGetProcedureAddress");
   if (dash::xamredir::TitleXamProcedureAddress(ctx, base)) return;
-  sdk(ctx, base);
+  rt(ctx, base);
 }
 
 REX_EXPORT(__imp__XUsbcamCreate, dash::stubs::XUsbcamCreate_entry)

@@ -1,9 +1,9 @@
 // xenondash common - appels vidéo du noyau pour XAM recompilé et le HUD (palier G).
 //
-// VdQuerySystemCommandBuffer : le SDK le laisse en stub (r3 inchangé, soit 0). XAM l'appelle dans des boucles d'attente
+// VdQuerySystemCommandBuffer : le runtime le laisse en stub (r3 inchangé, soit 0). XAM l'appelle dans des boucles d'attente
 // (sub_8189DFF0 : « répéter tant que le résultat est nul », fil du HUD) : avec un résultat nul, le fil tourne sans fin à
 // 100 % d'un cœur (4,5 millions d'appels en 20 s). Ici : 1 (tampon de commandes système disponible) pour les appels venant
-// de XAM ; les autres appelants gardent le stub du SDK. Le HUD n'écrit pas dans ce tampon par cet appel.
+// de XAM ; les autres appelants gardent le stub du runtime. Le HUD n'écrit pas dans ce tampon par cet appel.
 
 #include <cstring>
 #include <iterator>
@@ -13,15 +13,15 @@
 #include <rex/ppc/function.h>
 
 #include "dash_xam_runtime.h"
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 REX_HOOK_RAW(__imp__VdQuerySystemCommandBuffer) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdQuerySystemCommandBuffer");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQuerySystemCommandBuffer");
   if (dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr))) ctx.r3.u64 = 1;
-  else sdk(ctx, base);
+  else rt(ctx, base);
 }
 
-// VdSetSystemCommandBuffer(descripteur) : le SDK l'ignore (stub). XAM l'appelle à chaque image du HUD (rendu XUI de XAM
+// VdSetSystemCommandBuffer(descripteur) : le runtime l'ignore (stub). XAM l'appelle à chaque image du HUD (rendu XUI de XAM
 // recompilé : commandes GPU dans un tampon système). DASH_TRACE_VD=<n> : journalise les n premiers descripteurs (14 mots)
 // et les premiers mots du tampon désigné (diagnostic, palier G).
 #include <algorithm>
@@ -118,7 +118,7 @@ DisplayOverlay GetDisplayOverlay() {
 }  // namespace dash::vd
 
 REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdSetSystemCommandBuffer");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSetSystemCommandBuffer");
   static const long max_trace = [] {
     const char* e = std::getenv("DASH_TRACE_VD");
     return e && *e ? std::atol(e) : 0L;
@@ -191,13 +191,13 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
       }
     }
   }
-  // Ne PAS appeler le stub du SDK : il journalise « __imp__VdSetSystemCommandBuffer STUB » à chaque
+  // Ne PAS appeler le stub du runtime : il journalise « __imp__VdSetSystemCommandBuffer STUB » à chaque
   // invocation, et XAM l'appelle plusieurs fois par image du HUD. Mesure du 2026-11-20 : 371 443
   // lignes en 40 s, soit ~80 % du journal et l'essentiel du temps perdu ; l'utilisateur a
-  // interrompu un chargement qui n'avançait plus. Le SDK n'implémente rien (stub), donc absorber
+  // interrompu un chargement qui n'avançait plus. Le runtime n'implémente rien (stub), donc absorber
   // l'appel ne change pas le comportement — seulement le bruit et le coût.
   // DASH_TRACE_VD=1 rétablit la trace détaillée si on en a besoin.
-  (void)sdk;
+  (void)rt;
   ctx.r3.u64 = 0;  // succès
 }
 
@@ -205,7 +205,7 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
 // Sur la console le noyau appelle les rappels enregistres par VdRegisterXamGraphicsNotification (celui de XAM : sub_818A04F8, r3 = 0, r4 = message
 // 1 a 9, r5 = donnees) : message 1 = VdCallGraphicsNotificationRoutines(1, BufferScaling...) du D3D du titre (tailles du tampon d'image et
 // de la surface de dessin, 64 octets : u16 fb_largeur, fb_hauteur, bb_largeur, bb_hauteur puis rectangles), message 2 = X_DISPLAY_INFO (88
-// octets, tailles de l'affichage aux decalages 0x48/0x4A). Le SDK n'en fait rien (stubs) : XAM gardait des zeros et ses calculs de mise en page
+// octets, tailles de l'affichage aux decalages 0x48/0x4A). Le runtime n'en fait rien (stubs) : XAM gardait des zeros et ses calculs de mise en page
 // divisaient par zero (le premier dessin de chaque image du HUD avait des sommets NaN). DASH_XAM_GFXNOTIFY=0 : n'envoie rien.
 #include <array>
 #include <chrono>
@@ -251,12 +251,12 @@ void CallXamGfxCallback(uint32_t cb, uint32_t message, const uint8_t* data, size
 }
 }  // namespace
 
-// VdRegisterXamGraphicsNotification(rappel, contexte) : le SDK l'ignore (stub) ; ici le rappel est memorise et recoit aussitot (fil dedie,
+// VdRegisterXamGraphicsNotification(rappel, contexte) : le runtime l'ignore (stub) ; ici le rappel est memorise et recoit aussitot (fil dedie,
 // apres un court delai : XAM acheve son initialisation) le message 2 puis le dernier message 1 deja emis par le D3D du titre.
 REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdRegisterXamGraphicsNotification");
-  static PPCFunc* info_fn = dash::SdkFunction("__imp__VdGetCurrentDisplayInformation");
-  if (sdk) sdk(ctx, base);
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdRegisterXamGraphicsNotification");
+  static PPCFunc* info_fn = dash::RuntimeFunction("__imp__VdGetCurrentDisplayInformation");
+  if (rt) rt(ctx, base);
   const uint32_t cb = ctx.r3.u32;
   REXLOG_INFO("[vd] VdRegisterXamGraphicsNotification(0x{:08X}, 0x{:08X}) lr={:08X}", cb, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
   if (!cb || !info_fn || !GfxNotifyEnabled()) return;
@@ -272,7 +272,7 @@ REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
       auto* ts = rex::runtime::ThreadState::Get();
       if (!ts) return 0;
       uint8_t* mem = ks->memory()->virtual_membase();
-      PPCFunc* info = dash::SdkFunction("__imp__VdGetCurrentDisplayInformation");
+      PPCFunc* info = dash::RuntimeFunction("__imp__VdGetCurrentDisplayInformation");
       if (!info) return 0;
       const uint32_t data = ks->memory()->SystemHeapAlloc(0x58);
       std::memset(mem + data, 0, 0x58);
@@ -299,7 +299,7 @@ REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
 // VdCallGraphicsNotificationRoutines(message, donnees) : appele par le D3D du titre (dash.xex, XDK 20158 : message 1, BufferScaling) ; le
 // noyau le transmet aux rappels enregistres (ici celui de XAM). Memorise pour un rappel enregistre plus tard.
 REX_HOOK_RAW(__imp__VdCallGraphicsNotificationRoutines) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__VdCallGraphicsNotificationRoutines");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdCallGraphicsNotificationRoutines");
   const uint32_t message = ctx.r3.u32, data = ctx.r4.u32;
   if (GfxNotifyEnabled() && message == 1 && data) {
     std::array<uint8_t, 64> copy;
@@ -315,5 +315,5 @@ REX_HOOK_RAW(__imp__VdCallGraphicsNotificationRoutines) {
                 (copy[0] << 8) | copy[1], (copy[2] << 8) | copy[3], (copy[4] << 8) | copy[5], (copy[6] << 8) | copy[7]);
     if (cb) CallXamGfxCallback(cb, 1, copy.data(), copy.size(), ctx, base);
   }
-  if (sdk) sdk(ctx, base);
+  if (rt) rt(ctx, base);
 }

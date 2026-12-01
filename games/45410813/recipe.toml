@@ -5,9 +5,6 @@ schema = 1
 title_id = "45410813"
 name = "Skate"
 
-[sdk]
-series = "main"             # branche `main` du fork ReXGlue (contient l'ancienne `unified`, docs/technique.md, « Noyau et HLE : correctifs et causes »)
-
 # Verrou : hachage SHA-256 de l'image PE decodee (dechiffree, decompressee) du default.xex, verifie contre le XEX de l'utilisateur.
 # Hors de ces hachages : pas de recompilation (mode generique : P8, etape 6).
 [[xex]]

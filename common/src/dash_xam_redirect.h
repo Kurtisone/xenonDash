@@ -1,6 +1,6 @@
 // xenondash common - redirection des imports XAM du Dashboard vers XAM recompilé (palier E, docs/xam_recompile.md).
 //
-// Le Dashboard appelle ses imports XAM par `__imp__<Nom>(ctx, base)`. Ces symboles sont, par défaut, le HLE du SDK
+// Le Dashboard appelle ses imports XAM par `__imp__<Nom>(ctx, base)`. Ces symboles sont, par défaut, le HLE du runtime
 // (src/kernel/xam). Chaque import XAM a ici un hook dans l'exécutable : si son nom figure dans DASH_XAM_REDIRECT, le
 // hook exécute l'export de même nom de XAM recompilé (module chargé, résolu par ordinal) ; sinon il appelle le HLE.
 //
@@ -35,7 +35,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
 // Palier G : imports `xam.xex` d'un module recompilé (hud.xex...). Le module définit, pour chaque import XAM, un
 // `__imp__<Nom>` masqué (dashboards/<projet>/src/hud_xam_imports.cpp, produit par tools/gen_module_xam_imports.py) qui
 // appelle CallModuleImport : l'export de même ordinal de XAM recompilé s'exécute avec le même contexte ; si XAM n'en
-// a pas, repli sur le symbole visible de l'exécutable (accroche de common/ ou HLE du SDK).
+// a pas, repli sur le symbole visible de l'exécutable (accroche de common/ ou HLE du runtime).
 struct ModuleImport {
   const char* name;
   uint16_t ordinal;
@@ -61,12 +61,12 @@ bool XamSceneAboveRest(const uint8_t* base);
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
 
 // Mode titre (dash::xamrt::TitleMode) : import `name` du titre servi par XAM recompilé, après l'attente de sa liaison ; sans export,
-// refus journalisé (E_FAIL), jamais le HLE du SDK. Rend toujours vrai (l'appel est traité).
+// refus journalisé (E_FAIL), jamais le HLE du runtime. Rend toujours vrai (l'appel est traité).
 bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base);
 
 // Mode titre : XexGetProcedureAddress(module, ordinal ou nom, &adresse) appelé par le TITRE sur le module xam.xex du noyau : l'adresse
-// rendue est celle de l'export de XAM recompilé (comme ses imports, routés par CallModuleImport), pas le relais HLE du SDK. Vrai si
-// l'appel est traité (r3 = 0, adresse écrite) ; faux : le noyau du SDK le traite (autre module, appelant XAM, export absent).
+// rendue est celle de l'export de XAM recompilé (comme ses imports, routés par CallModuleImport), pas le relais HLE du runtime. Vrai si
+// l'appel est traité (r3 = 0, adresse écrite) ; faux : le noyau du runtime le traite (autre module, appelant XAM, export absent).
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base);
 
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).

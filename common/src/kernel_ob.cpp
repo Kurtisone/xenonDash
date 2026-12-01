@@ -2,12 +2,12 @@
 //
 // XAM déclare ses propres types d'objets (descripteur OBJECT_TYPE dans ses données, étiquette 'Nfto') et crée ses
 // ordonnanceurs de tâches avec ObCreateObject / ObInsertObject (sub_8187D9A8, sub_818C3CD0, sub_818924D8, sub_81A56A38).
-// Le SDK les laisse en stubs (r3 inchangé) : *objet n'est jamais écrit, la fonction de XAM renvoie un objet nul, et
+// Le runtime les laisse en stubs (r3 inchangé) : *objet n'est jamais écrit, la fonction de XAM renvoie un objet nul, et
 // l'initialisation du sous-système d'audio de XAM échoue (E_FAIL de l'application 0xFD).
 // Ici : ObCreateObject alloue le corps de l'objet (mémoire invitée du tas système, remise à zéro, précédée d'un
 // en-tête de 16 octets : compte de pointeurs, compte de handles, type) ; ObInsertObject lui attribue un handle propre
-// à ce fichier ; ObReferenceObjectByHandle et NtClose reconnaissent ces handles et passent les autres au SDK.
-// Le compte de pointeurs de l'en-tête suit ObReferenceObject(ByHandle) / ObDereferenceObject, qui ne passent jamais au SDK
+// à ce fichier ; ObReferenceObjectByHandle et NtClose reconnaissent ces handles et passent les autres au runtime.
+// Le compte de pointeurs de l'en-tête suit ObReferenceObject(ByHandle) / ObDereferenceObject, qui ne passent jamais au runtime
 // pour ces corps. Limites : le corps n'est jamais libéré et les procédures du type (destructeur, fermeture) ne sont pas appelées.
 
 #include <atomic>
@@ -29,11 +29,11 @@
 #include <rex/thread.h>
 #include <rex/types.h>
 
-#include "kernel_sdk_fn.h"
+#include "kernel_runtime_fn.h"
 
 namespace {
 
-constexpr uint32_t kHandleBase = 0xF9000000u;  // le SDK utilise 0xF8000000 + n
+constexpr uint32_t kHandleBase = 0xF9000000u;  // le runtime utilise 0xF8000000 + n
 constexpr uint32_t kHeader = 16;
 
 std::mutex g_mutex;
@@ -93,10 +93,10 @@ REX_HOOK_RAW(__imp__ObInsertObject) {
 }
 
 // ObOpenObjectByPointer(objet, &handle) : dashnui (NuiImageStreamOpen, sub_9E6AB748) ouvre ses flux d'images ainsi, apres ObCreateObject.
-// Le SDK ne connait pas ces corps : il rendait un handle (0xF80003FC) que son ObReferenceObjectByHandle refusait (0x80070006) et
+// Le runtime ne connait pas ces corps : il rendait un handle (0xF80003FC) que son ObReferenceObjectByHandle refusait (0x80070006) et
 // NuiImageStreamGetNextFrame echouait toujours. Un corps cree par ObCreateObject recoit ici un handle propre a ce fichier.
 REX_HOOK_RAW(__imp__ObOpenObjectByPointer) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__ObOpenObjectByPointer");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__ObOpenObjectByPointer");
   const uint32_t body = ctx.r3.u32, out = ctx.r4.u32;
   bool ours = false;
   {
@@ -113,12 +113,12 @@ REX_HOOK_RAW(__imp__ObOpenObjectByPointer) {
     ctx.r3.u64 = 0;
     return;
   }
-  if (sdk) sdk(ctx, base);
+  if (rt) rt(ctx, base);
 }
 
 // ObReferenceObjectByHandle(handle, type, &objet)
 REX_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__ObReferenceObjectByHandle");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__ObReferenceObjectByHandle");
   const uint32_t handle = ctx.r3.u32, out = ctx.r5.u32;
   if (handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u) {
     uint32_t body = 0;
@@ -134,14 +134,14 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
       return;
     }
   }
-  sdk(ctx, base);
+  rt(ctx, base);
 }
 
 // --- Attente sur un handle de ce fichier (NtWaitForSingleObjectEx, NtWaitForMultipleObjectsEx) -------------------------------
 //
 // Le noyau de la console attend l'objet « attendable » d'un corps : le champ DefaultObject du descripteur OBJECT_TYPE (+0x14)
 // est soit un décalage dans le corps (valeur positive : l'objet de répartition est en corps + décalage), soit l'adresse d'un objet
-// global (valeur négative, adresse noyau). Le SDK ne connaît pas ces handles : il rendait STATUS_INVALID_PARAMETER sans attendre.
+// global (valeur négative, adresse noyau). Le runtime ne connaît pas ces handles : il rendait STATUS_INVALID_PARAMETER sans attendre.
 // Constaté (gdb, 30/11) : Kinect Adventures! en mode titre attend son écouteur de notifications de XAM (XamNotifyCreateListener,
 // sub_8187D9A8 : type 0x81BE1014 « Notf », DefaultObject = 0xC, événement dans le corps) et deux événements par
 // NtWaitForMultipleObjectsEx(WaitAny) : 0xC000000D environ 2 700 fois par seconde, aucune notification lue.
@@ -180,9 +180,9 @@ rex::system::object_ref<rex::system::XObject> ObjectOf(uint8_t* base, uint32_t h
 
 // NtWaitForSingleObjectEx(handle, mode, alertable, délai*)
 REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__NtWaitForSingleObjectEx");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__NtWaitForSingleObjectEx");
   const uint32_t handle = ctx.r3.u32;
-  if (!IsOurHandle(handle)) return sdk(ctx, base);
+  if (!IsOurHandle(handle)) return rt(ctx, base);
   auto object = ObjectOf(base, handle);
   if (!object) {
     ctx.r3.u64 = kStatusInvalidHandle;
@@ -197,16 +197,16 @@ REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
 
 // NtWaitForMultipleObjectsEx(nombre, handles*, type, mode, alertable, délai*)
 REX_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__NtWaitForMultipleObjectsEx");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__NtWaitForMultipleObjectsEx");
   const uint32_t count = ctx.r3.u32, handles = ctx.r4.u32;
   bool ours = false;
   for (uint32_t i = 0; i < count && i < 64 && handles; ++i) ours |= IsOurHandle(__builtin_bswap32(*Word(base, handles + 4 * i)));
-  if (!ours) return sdk(ctx, base);
+  if (!ours) return rt(ctx, base);
   std::vector<rex::system::object_ref<rex::system::XObject>> objects;
   for (uint32_t i = 0; i < count; ++i) {
     auto o = ObjectOf(base, __builtin_bswap32(*Word(base, handles + 4 * i)));
     if (!o) {
-      ctx.r3.u64 = 0xC000000Du;  // STATUS_INVALID_PARAMETER, comme le SDK
+      ctx.r3.u64 = 0xC000000Du;  // STATUS_INVALID_PARAMETER, comme le runtime
       return;
     }
     objects.push_back(std::move(o));
@@ -221,7 +221,7 @@ REX_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
 
 // NtClose(handle)
 REX_HOOK_RAW(__imp__NtClose) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__NtClose");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__NtClose");
   const uint32_t handle = ctx.r3.u32;
   if (handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u) {
     std::lock_guard lock(g_mutex);
@@ -230,14 +230,14 @@ REX_HOOK_RAW(__imp__NtClose) {
       return;
     }
   }
-  sdk(ctx, base);
+  rt(ctx, base);
 }
 
-// ObReferenceObject(objet) : le SDK en fait un stub, alors que ObDereferenceObject libère bien un handle (ReleaseHandle).
+// ObReferenceObject(objet) : le runtime en fait un stub, alors que ObDereferenceObject libère bien un handle (ReleaseHandle).
 // XAM recompilé appelle ObReferenceObject sur des objets qu'il garde (fils, événements) puis ObDereferenceObject à la fin :
 // sans le +1, le compte de handles tombe à zéro trop tôt, l'objet natif est détruit et un fil encore en cours de démarrage
 // lit son XThread libéré (SIGSEGV dans XThread::Create()::$_0 sur `thread_->set_name`, 1 démarrage sur 6, gdb).
-// Ici : un objet déjà associé à un objet natif (en-tête signé par le SDK) reçoit RetainHandle ; les corps de ce fichier
+// Ici : un objet déjà associé à un objet natif (en-tête signé par le runtime) reçoit RetainHandle ; les corps de ce fichier
 // et les mémoires sans objet natif sont laissés tels quels.
 REX_HOOK_RAW(__imp__ObReferenceObject) {
   const uint32_t ea = ctx.r3.u32;
@@ -254,14 +254,14 @@ REX_HOOK_RAW(__imp__ObReferenceObject) {
 }
 
 // ExCreateThread avec le drapeau 0x80 : la console rend le POINTEUR de l'objet fil (et non un handle) avec une référence
-// que l'appelant libère par ObDereferenceObject. Le SDK ne prend pas cette référence : l'ObDereferenceObject de XAM
+// que l'appelant libère par ObDereferenceObject. Le runtime ne prend pas cette référence : l'ObDereferenceObject de XAM
 // libère alors l'auto-référence du fil (RetainHandle dans XThread::Create), l'XThread est détruit pendant que son fil hôte
 // démarre ou se termine (SIGSEGV dans XThread::Create()::$_0 sur `thread_` nul, ou dans Thread::Exit ; 1 démarrage sur 6).
-// Ici : après l'appel du SDK, une référence de handle supplémentaire est prise pour ce cas.
+// Ici : après l'appel du runtime, une référence de handle supplémentaire est prise pour ce cas.
 REX_HOOK_RAW(__imp__ExCreateThread) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__ExCreateThread");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__ExCreateThread");
   const uint32_t handle_ptr = ctx.r3.u32, flags = ctx.r9.u32;  // 7e argument : r9
-  sdk(ctx, base);
+  rt(ctx, base);
   if (ctx.r3.u32 != 0 || !handle_ptr) return;
   const uint32_t out = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + handle_ptr));
   rex::system::object_ref<rex::system::XObject> object;
@@ -272,7 +272,7 @@ REX_HOOK_RAW(__imp__ExCreateThread) {
   }
   if (!object) return;
   if (flags & 0x80) object->RetainHandle();
-  // Le fil n'est jamais détruit : XThread::Exit du SDK libère le dernier handle puis appelle Thread::Exit sur le
+  // Le fil n'est jamais détruit : XThread::Exit du runtime libère le dernier handle puis appelle Thread::Exit sur le
   // PosixThread que ~XThread vient de supprimer (use-after-free constaté par gdb : ~XThread dans XThread::Exit), et un
   // NtClose du créateur avant le démarrage du fil hôte le prive de son XThread. Un compte de pointeurs en plus (jamais
   // rendu) évite les deux ; fuite : quelques centaines d'octets par fil.
@@ -280,13 +280,13 @@ REX_HOOK_RAW(__imp__ExCreateThread) {
 }
 
 // ObDereferenceObject(objet) : un fil qui se libère lui-même (code de démarrage/sortie de fil du Dashboard et de XAM, appelé
-// juste avant ExTerminateThread) libérerait une seconde fois l'auto-référence que XThread::Exit du SDK libère déjà :
+// juste avant ExTerminateThread) libérerait une seconde fois l'auto-référence que XThread::Exit du runtime libère déjà :
 // l'XThread est détruit pendant que son fil hôte démarre ou sort (SIGSEGV sporadique, 1 démarrage sur 6, constaté par gdb :
 // `thread_` nul dans XThread::Create()::$_0, ou Thread::Exit). Un fil qui déréférence son propre objet est ignoré.
 REX_HOOK_RAW(__imp__ObDereferenceObject) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__ObDereferenceObject");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__ObDereferenceObject");
   const uint32_t ea = ctx.r3.u32;
-  // Corps créé par ObCreateObject (objets de XAM et de dashnui : pools d'images à événement intégré) : inconnu du SDK, qui
+  // Corps créé par ObCreateObject (objets de XAM et de dashnui : pools d'images à événement intégré) : inconnu du runtime, qui
   // détruisait à chaque appel l'événement du pool et libérait son handle (repris ensuite par un fichier : KeSetEvent ->
   // XEvent::Set sur un HostPathFile, SIGSEGV mesuré 5 sur 5 en premier usage Kinect ; dash.xex déréférence ces corps ~200 fois
   // par seconde, chaque fois après ObReferenceObjectByHandle). Ici seul le compte de pointeurs de l'en-tête est décrémenté.
@@ -304,9 +304,9 @@ REX_HOOK_RAW(__imp__ObDereferenceObject) {
       ctx.r3.u64 = 0;
       return;
     }
-    // En-tête périmé : la mémoire invitée d'un objet natif libéré garde la signature du SDK (kXObjSignature) et son
+    // En-tête périmé : la mémoire invitée d'un objet natif libéré garde la signature du runtime (kXObjSignature) et son
     // ancien handle ; XAM la réutilise pour un objet initialisé sans appel au noyau (KeInitialize* en ligne). Le handle,
-    // lui, a pu être réattribué entre-temps : le SDK libérait alors le handle d'un AUTRE objet. Constaté le 2026-11-22 :
+    // lui, a pu être réattribué entre-temps : le runtime libérait alors le handle d'un AUTRE objet. Constaté le 2026-11-22 :
     // ObDereferenceObject(0x30199010) depuis lr=0x818C3F2C libérait le handle du module hud.xex (son LDR garde le handle),
     // repris aussitôt par un événement : XexGetModuleSection(hud) -> STATUS_INVALID_HANDLE, toute ressource
     // section://@0,hud# en E_FAIL (table de chaînes, GuideMain.xur) et le Guide se refermait (2 démarrages sur 5).
@@ -326,13 +326,13 @@ REX_HOOK_RAW(__imp__ObDereferenceObject) {
       }
     }
   }
-  sdk(ctx, base);
+  rt(ctx, base);
 }
 
 // --- Liens symboliques de XAM (\System??\__tmp0000000B: -> \Device\Harddisk0\Partition1\) ------------------------------------
 //
 // XAM monte ses périphériques de contenu sous un nom temporaire `\System??\__tmpXXXXXXXX:` (espace de noms DOS du processus
-// système) puis ouvre `__tmpXXXXXXXX:\Content\...` sans préfixe. Le SDK retire seulement `\??\` : le lien était enregistré
+// système) puis ouvre `__tmpXXXXXXXX:\Content\...` sans préfixe. Le runtime retire seulement `\??\` : le lien était enregistré
 // sous `\System??\__tmp...:`, jamais retrouvé (« VFS: '__tmp0000000B:\' -> [no device] »), et la création d'un profil
 // échouait en ERROR_FILE_NOT_FOUND (palier N4). Ici : `\System??\` et `\??\` sont retirés à la création et à la suppression.
 namespace {
@@ -366,7 +366,7 @@ REX_HOOK_RAW(__imp__ObDeleteSymbolicLink) {
 }
 
 // ObTranslateSymbolicLink(OBJECT_ATTRIBUTES* nom, ANSI_STRING* résultat) : nom d'un lien (ou d'un chemin qui commence par un lien)
-// -> chemin réel. Le SDK en fait un stub : XAM (sub_8185DD80) obtenait un chemin vide et ouvrait '' pour créer son paquet.
+// -> chemin réel. Le runtime en fait un stub : XAM (sub_8185DD80) obtenait un chemin vide et ouvrait '' pour créer son paquet.
 REX_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
   constexpr uint32_t kStatusNameNotFound = 0xC0000034u, kStatusBufferTooSmall = 0xC0000023u;
   const uint32_t attrs = ctx.r3.u32, out = ctx.r4.u32;
@@ -402,13 +402,13 @@ REX_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
   ctx.r3.u64 = 0;
 }
 
-// NtOpenSymbolicLinkObject(&handle, OBJECT_ATTRIBUTES*) : XAM interroge ses liens sous la forme `\System??\<nom>:` ; le SDK ne
+// NtOpenSymbolicLinkObject(&handle, OBJECT_ATTRIBUTES*) : XAM interroge ses liens sous la forme `\System??\<nom>:` ; le runtime ne
 // retire que `\??\` après avoir refusé tout chemin qui contient un `?` (« objet invalide », 0xC0000033 : XAM ne retrouvait pas le
 // périphérique de son conteneur et ne le fermait jamais : l'en-tête du paquet n'était ni écrit ni signé). Le nom est réécrit sans
 // préfixe (`<nom>:`, comme l'enregistre ObCreateSymbolicLink ci-dessus ; copie sous le pointeur de pile de l'appelant) avant le
-// traitement du SDK.
+// traitement du runtime.
 REX_HOOK_RAW(__imp__NtOpenSymbolicLinkObject) {
-  static PPCFunc* sdk = dash::SdkFunction("__imp__NtOpenSymbolicLinkObject");
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__NtOpenSymbolicLinkObject");
   const uint32_t attrs = ctx.r4.u32;
   if (attrs) {
     const uint32_t name_ptr = __builtin_bswap32(*Word(base, attrs + 4));
@@ -425,5 +425,5 @@ REX_HOOK_RAW(__imp__NtOpenSymbolicLinkObject) {
       *Word(base, attrs + 4) = __builtin_bswap32(tmp);
     }
   }
-  sdk(ctx, base);
+  rt(ctx, base);
 }

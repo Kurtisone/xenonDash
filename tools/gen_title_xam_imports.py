@@ -3,11 +3,11 @@
 
 usage: gen_title_xam_imports.py <code généré du jeu> <sortie.cpp>
 
-Lit le code généré du jeu (`__imp__<Nom>`), garde les fonctions exportées par `xam.xex` (table d'exports du SDK, ordinaux de la
+Lit le code généré du jeu (`__imp__<Nom>`), garde les fonctions exportées par `xam.xex` (table d'exports du runtime, ordinaux de la
 console) et écrit, pour chacune, un `__imp__<Nom>` FAIBLE de l'exécutable qui appelle dash::xamredir::CallModuleImport
-(common/src/dash_xam_redirect.cpp) : l'appel du jeu atteint l'export de même ordinal de XAM recompilé, jamais le HLE du SDK (en mode
+(common/src/dash_xam_redirect.cpp) : l'appel du jeu atteint l'export de même ordinal de XAM recompilé, jamais le HLE du runtime (en mode
 titre, un export absent de XAM est refusé et journalisé). Les accroches FORTES de common/ (même nom) l'emportent à l'édition de liens :
-elles envoient elles-mêmes à XAM en mode titre (DASH_XAM_TITLE). Les imports `xboxkrnl` restent au noyau du SDK et à common/."""
+elles envoient elles-mêmes à XAM en mode titre (DASH_XAM_TITLE). Les imports `xboxkrnl` restent au noyau du runtime et à common/."""
 import os
 import re
 import sys
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def table(lib):
     d = {}
-    path = os.path.join(ROOT, f"third_party/xenondash-sdk/src/kernel/{lib}/export_table.inc")
+    path = os.path.join(ROOT, f"runtime/src/kernel/{lib}/export_table.inc")
     for m in re.finditer(r"XE_EXPORT\(\s*(\w+),\s*(0x[0-9A-Fa-f]+),\s*(\w+),\s*(\w+)\)", open(path).read()):
         d[m.group(3)] = (int(m.group(2), 16), m.group(4))
     return d
@@ -36,7 +36,7 @@ def main():
         "// Imports `xam.xex` du jeu : routés vers XAM 13604 recompilé (mode titre, XD_XAM).\n"
         f"// FICHIER PRODUIT par tools/gen_title_xam_imports.py à partir du code généré ({len(sel)} fonctions) : ne pas éditer.\n"
         "// Définitions faibles : une accroche forte de common/ du même nom l'emporte (elle envoie à XAM en mode titre).\n"
-        + (f"// Variables importées (non routées, servies par le SDK) : {', '.join(var)}\n" if var else "")
+        + (f"// Variables importées (non routées, servies par le runtime) : {', '.join(var)}\n" if var else "")
         + "\n#include <cstdint>\n\n#include <rex/ppc/context.h>\n\n#include \"dash_xam_redirect.h\"\n\n"
         "#define TITLE_XAM_IMPORT(name, ordinal)                                                         \\\n"
         "  extern \"C\" __attribute__((weak)) void __imp__##name(PPCContext& ctx, uint8_t* base) {         \\\n"

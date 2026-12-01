@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Projet de jeu recompile d'une recette XenonDash (@NAME@) : gabarit de tools/recipe_build.py, copie dans le cache
-# ~/.local/share/xenondash/games/<TitleID>/<cle>/project/. Le boilerplate du SDK est dans generated/rexglue.cmake (rexglue codegen).
+# ~/.local/share/xenondash/games/<TitleID>/<cle>/project/. Runtime : cmake/xenondash_runtime.cmake du depot (runtime precompile,
+# reconstruit si ses sources ont change) ; boilerplate du codegen dans generated/rexglue.cmake (rexglue codegen).
 cmake_minimum_required(VERSION 3.25)
 project(@NAME@ LANGUAGES CXX)
 
@@ -8,6 +9,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(XD_ROOT "@XENONDASH_ROOT@")
 
+include(${XD_ROOT}/cmake/xenondash_runtime.cmake)
 include(generated/rexglue.cmake)
 
 # Hooks du jeu (recette : games/<TitleID>/src)
@@ -27,7 +29,7 @@ if(XD_NATIVE_GPU)
         find_package(Vulkan REQUIRED)
         find_package(X11 REQUIRED)
         find_path(NGPU_XXHASH_DIR xxhash.h
-            HINTS ${XD_ROOT}/third_party/xenondash-sdk/thirdparty/xxHash NO_DEFAULT_PATH)
+            HINTS ${XD_ROOT}/runtime/thirdparty/xxHash ${XD_RUNTIME_STAGE}/include NO_DEFAULT_PATH)
         if(NOT NGPU_XXHASH_DIR)
             find_path(NGPU_XXHASH_DIR xxhash.h REQUIRED)
         endif()
@@ -89,9 +91,5 @@ if(XD_XAM)
     set_target_properties(@NAME@ PROPERTIES ENABLE_EXPORTS ON)
 endif()
 
-# librexruntime a cote de l'executable (le SDK l'ecrit dans son dossier ; l'hote ne cherche qu'a cote de lui).
-if(NOT WIN32 AND TARGET rexruntime)
-    add_custom_command(TARGET @NAME@ POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rexruntime> $<TARGET_FILE_DIR:@NAME@>
-        VERBATIM)
-endif()
+# librexruntime.so a cote de l'executable (RUNPATH $ORIGIN : l'hote ne cherche qu'a cote de lui).
+xd_runtime_beside(@NAME@)
