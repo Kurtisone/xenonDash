@@ -29,6 +29,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
+#include "dash_launch.h"
 #include "dash_xam_runtime.h"
 #include "kernel_sdk_fn.h"
 #include <rex/runtime.h>
@@ -266,6 +267,8 @@ REX_HOOK_RAW(__imp__XexLoadExecutable) {
     const char* s = reinterpret_cast<const char*>(base + name_ptr);
     name.assign(s, strnlen(s, 256));
   }
+  // Mode titre, titre termine par XAM (« Exit To Dashboard ») : le processus du titre se termine ici, ne revient pas.
+  dash::launch::TitleModeLoadAfterTermination(ctx, base, name);
   // Echec honnete pour un executif de la partition systeme etendue sans code recompile (ex.
   // \sep\20352400\AvatarEditor.xex, lance par XamLaunchAvatarEditor apres ExTerminateTitleProcess) :
   // un succes sans chargement laissait XAM croire le titre demarre. Le module de demarrage

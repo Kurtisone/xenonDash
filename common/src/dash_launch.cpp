@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -1011,7 +1012,35 @@ bool TitleModeLaunch(const char* fn, PPCContext& ctx, uint8_t* base, uint32_t pa
   ctx.r3.u64 = 0x80004005u;
   return true;
 }
+
+std::atomic<bool> g_title_terminated{false};
 }  // namespace
+
+// ExTerminateTitleProcess : sur la console, le noyau termine le processus du titre ; XAM charge ensuite l'exécutable suivant
+// (XexLoadExecutable puis XexStartExecutable). Appelé par XAM recompilé quand il lance lui-même un exécutable : « Exit To Dashboard »
+// (titre Kinect sans capteur, Guide), mesuré le 2026-12-01 avec Kinect Adventures! (XamLoaderLaunchTitleEx de XAM, lr 0x9010F510, puis
+// XamAppUnloadStack, ExTerminateTitleProcess, XexLoadExecutable("\SystemRoot\dash.xex")). En mode titre, le titre natif est ce
+// processus : la fin effective a lieu au chargement suivant (TitleModeLoadAfterTermination), une fois connu l'exécutable demandé.
+// Hors mode titre (Dashboard, éditeur d'avatar lancé par XamLaunchAvatarEditor) : rien, comme le stub du SDK.
+REX_HOOK_RAW(__imp__ExTerminateTitleProcess) {
+  (void)base;
+  if (dash::xamrt::TitleMode()) {
+    g_title_terminated = true;
+    REXLOG_INFO("[dash] mode titre : ExTerminateTitleProcess(0x{:X}) par XAM : le titre se termine au chargement suivant", ctx.r3.u32);
+  }
+  ctx.r3.u64 = 0;
+}
+
+bool dash::launch::TitleModeLoadAfterTermination(PPCContext& ctx, uint8_t* base, const std::string& name) {
+  if (!dash::xamrt::TitleMode() || !g_title_terminated.load()) return false;
+  std::string lower(name);
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  if (lower != "\\systemroot\\dash.xex")
+    REXLOG_ERROR("[dash] mode titre : XAM charge \"{}\" après la fin du titre ; lancer un autre exécutable depuis un jeu natif n'est pas "
+                 "pris en charge : retour au Dashboard",
+                 name);
+  ReturnToDashboard(ctx, base);
+}
 
 // Les trois fonctions de lancement du Dashboard. Le Dashboard attend que XAM ne revienne pas : le processus
 // quitte dans LaunchGame ; si aucun jeu ne correspond, on revient (le Dashboard continue).
