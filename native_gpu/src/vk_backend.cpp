@@ -143,7 +143,10 @@ bool CreateInstanceDevice() {
   std::vector<VkPhysicalDevice> pds(pc); vkEnumeratePhysicalDevices(g.inst, &pc, pds.data());
   if (!pc) { NGPU_ERR("aucun périphérique Vulkan"); return false; }
   g.phys = pds[0];
-  for (auto p : pds) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(p, &pr); if (pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { g.phys = p; break; } }
+  // GPU dédié, sinon intégré (Steam Deck), sinon le premier (lavapipe) : un rendu logiciel listé en tête ne doit pas l'emporter.
+  auto rank = [](VkPhysicalDeviceType t) { return t == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : t == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : t == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1; };
+  int best = -1;
+  for (auto p : pds) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(p, &pr); if (rank(pr.deviceType) > best) { best = rank(pr.deviceType); g.phys = p; } }
   VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(g.phys, &pr);
   std::fprintf(stderr, "[ngpu] Vulkan : %s (API %u.%u)\n", pr.deviceName, VK_VERSION_MAJOR(pr.apiVersion), VK_VERSION_MINOR(pr.apiVersion));
   vkGetPhysicalDeviceMemoryProperties(g.phys, &g.memprops);
@@ -245,8 +248,16 @@ bool EnsureSurface() {
     ci.display = (wl_display*)wd; ci.surface = (wl_surface*)ws;
     VKC(g.pfnWl(g.inst, &ci, nullptr, &g.surf));
   } else {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      std::fprintf(stderr, "[ngpu] aucune surface X11 ni Wayland pour la fenêtre (pilote vidéo SDL « %s ») : rendu sans présentation\n",
+                   SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
+    }
     return false;
   }
+  std::fprintf(stderr, "[ngpu] surface Vulkan %s (pilote vidéo SDL « %s »)\n", (xd && xw && g.pfnXlib) ? "X11 (Xlib)" : "Wayland",
+               SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
   VkBool32 sup = VK_FALSE;
   vkGetPhysicalDeviceSurfaceSupportKHR(g.phys, g.qfam, g.surf, &sup);
   if (!sup) { NGPU_ERR("la file graphique ne présente pas sur cette surface"); return false; }
@@ -277,10 +288,21 @@ bool EnsureSwapchain() {
     std::vector<VkPresentModeKHR> pms(pm); vkGetPhysicalDeviceSurfacePresentModesKHR(g.phys, g.surf, &pm, pms.data());
     if (std::getenv("DASH_NGPU_IMMEDIATE")) for (auto m : pms) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) ci.presentMode = m; }
   ci.clipped = VK_TRUE;
+  if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)) {
+    // Wayland/X11 de Mesa annoncent toujours OPAQUE ; sinon prendre ce que la surface accepte (l'alpha du tampon vaut 1)
+    for (VkCompositeAlphaFlagBitsKHR a : {VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})
+      if (caps.supportedCompositeAlpha & a) { ci.compositeAlpha = a; break; }
+  }
+  if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+    NGPU_ERR("la surface n'accepte pas TRANSFER_DST (usages 0x%x) : la copie du tampon d'image vers l'écran est impossible", caps.supportedUsageFlags);
   VKC(vkCreateSwapchainKHR(g.dev, &ci, nullptr, &g.sc));
   g.scfmt = sf.format; g.scext = ext;
   uint32_t ic = 0; vkGetSwapchainImagesKHR(g.dev, g.sc, &ic, nullptr);
   g.scimgs.resize(ic); vkGetSwapchainImagesKHR(g.dev, g.sc, &ic, g.scimgs.data());
+  std::fprintf(stderr, "[ngpu] swapchain %ux%u (surface %ux%u%s), format %d espace %d (%u formats proposés), %u images (min %u), présentation %d, alpha 0x%x (proposés 0x%x), usages 0x%x\n",
+               ext.width, ext.height, caps.currentExtent.width, caps.currentExtent.height, caps.currentExtent.width == 0xFFFFFFFFu ? " : libre" : "",
+               (int)sf.format, (int)sf.colorSpace, fc, ic, ci.minImageCount, (int)ci.presentMode, (unsigned)ci.compositeAlpha,
+               (unsigned)caps.supportedCompositeAlpha, (unsigned)caps.supportedUsageFlags);
   return true;
 }
 
@@ -524,6 +546,10 @@ uint64_t VkPresent() {
   if (!EnsureSwapchain()) { Submit(); return g.presented; }
   uint32_t idx = 0;
   VkResult r = vkAcquireNextImageKHR(g.dev, g.sc, UINT64_MAX, g.sem_acq, VK_NULL_HANDLE, &idx);
+  if (r != VK_SUCCESS) {
+    static uint64_t bad = 0;
+    if (bad++ < 5 || bad % 600 == 0) std::fprintf(stderr, "[ngpu] vkAcquireNextImageKHR -> %d (fois %llu)\n", (int)r, (unsigned long long)bad);
+  }
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { Submit(); DestroySwapchain(); return g.presented; }
   if (r != VK_SUCCESS) { Submit(); return g.presented; }
   VkImage si = g.scimgs[idx];
@@ -543,7 +569,13 @@ uint64_t VkPresent() {
   if (vkQueueSubmit(g.queue, 1, &sub, g.fence) != VK_SUCCESS) return g.presented;
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &g.sem_done; pi.swapchainCount = 1; pi.pSwapchains = &g.sc; pi.pImageIndices = &idx;
-  vkQueuePresentKHR(g.queue, &pi);
+  const VkResult pr = vkQueuePresentKHR(g.queue, &pi);
+  if (pr != VK_SUCCESS) {
+    static uint64_t bad = 0;
+    if (bad++ < 5 || bad % 600 == 0) std::fprintf(stderr, "[ngpu] vkQueuePresentKHR -> %d (fois %llu)\n", (int)pr, (unsigned long long)bad);
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) { vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX); DestroySwapchain(); }
+  }
+  if (g.presented == 0) std::fprintf(stderr, "[ngpu] première image présentée (swapchain %ux%u)\n", g.scext.width, g.scext.height);
   vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX);
   vkQueueWaitIdle(g.queue);
   if (n_log()) { static const auto t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[ngpu] image %llu t=%.2f : %llu dessins\n", (unsigned long long)g.presented + 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)g.draws_frame); }
@@ -575,6 +607,21 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
         row[4 * x + 1] = uint8_t(((p >> 10) & 1023) >> 2);
         row[4 * x + 2] = uint8_t(((p >> 20) & 1023) >> 2);
         row[4 * x + 3] = 255;
+      }
+    }
+    // Diagnostic permanent et bon marché (quelques images seulement) : part de pixels non noirs de l'image du noyau de rendu.
+    // Distingue « le rendu est noir » de « l'image n'atteint pas l'écran » (journal de session, --diag de l'AppImage).
+    {
+      const uint64_t n = g.presented + 1;
+      if (n == 1 || n == 10 || n == 60 || n == 300 || n == 900 || n % 3600 == 0) {
+        uint64_t lit = 0;
+        for (uint32_t y = 0; y < ch; ++y)
+          for (uint32_t x = 0; x < cw; ++x) {
+            const uint32_t p = pixels[size_t(y) * w + x];
+            if ((p & 1023) > 16 || ((p >> 10) & 1023) > 16 || ((p >> 20) & 1023) > 16) ++lit;
+          }
+        std::fprintf(stderr, "[ngpu] image %llu : %.1f %% de pixels non noirs (%ux%u)\n", (unsigned long long)n,
+                     cw && ch ? 100.0 * double(lit) / (double(cw) * ch) : 0.0, cw, ch);
       }
     }
     Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);

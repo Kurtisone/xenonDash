@@ -205,6 +205,8 @@ bool SDLCALL SDLWindowedAppContext::WatchEvent(void* userdata, SDL_Event* event)
 }
 
 void SDLWindowedAppContext::ProcessQuitRequest() {
+  // SDL_EVENT_QUIT: SIGINT/SIGTERM (SDL's signal handlers), session logout, or the last window going away.
+  REXLOG_INFO("SDL quit request (SIGINT/SIGTERM, session end or application quit): closing the window");
   // Use the normal close-request path rather than terminating the message loop
   // directly. Window listeners use OnClosing to stop guest, audio and GPU
   // threads; bypassing it leaves the process hanging during teardown.

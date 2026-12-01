@@ -616,6 +616,11 @@ void WindowSDL::HandleWindowEvent(SDL_Event& event) {
       OnRestored(destruction_receiver);
       break;
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+      // Who asked: a real event comes from the window system (close button, Alt+F4, compositor);
+      // SDLWindowedAppContext::ProcessQuitRequest() synthesizes one with timestamp 0 for SDL_EVENT_QUIT.
+      if (event.common.timestamp) {
+        REXLOG_INFO("Window close requested by the window system (close button, Alt+F4 or compositor)");
+      }
       // SDL destroys nothing on its own; this is the veto point.
       if (SendCloseRequestToListeners(destruction_receiver)) {
         if (!destruction_receiver.IsWindowDestroyed()) {

@@ -238,8 +238,14 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
           mappings_path = rex::filesystem::GetAppRootFolder() / mappings_path;
         }
         if (!std::filesystem::exists(mappings_path)) {
-          REXLOG_WARN("SDL GameControllerDB: file '{}' does not exist.",
-                      mappings_path.string());
+          // The default file is optional: SDL3 ships its own mapping database (the Steam Deck
+          // controller and common pads are in it). Only a path the user asked for is worth a warning.
+          if (rex::cvar::HasNonDefaultValue("hid_mappings_file")) {
+            REXLOG_WARN("SDL GameControllerDB: file '{}' does not exist.", mappings_path.string());
+          } else {
+            REXLOG_DEBUG("SDL GameControllerDB: no '{}', using SDL's built-in mappings.",
+                         mappings_path.string());
+          }
         } else {
           auto mappings_result =
               SDL_AddGamepadMappingsFromFile(mappings_path.string().c_str());
