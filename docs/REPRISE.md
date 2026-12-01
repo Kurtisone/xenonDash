@@ -100,6 +100,12 @@ Règle : le README reste court et destiné aux utilisateurs ; tout détail techn
 - **Paramètres système** : `ExSetXConfigSetting` (catégories 3 à 7) persisté dans `<données>/xconfig.toml` (`kernel_xconfig.cpp`, seulement les valeurs différentes du défaut) ;
   `XamGetLanguage` lit la langue persistée, `XGetLanguage` servi par XAM. Family Settings non vérifié au banc.
 - **Terminal** : `[ngpu-diag]` seulement avec `DASH_NGPU_DIAG=1` ; les dessins sans pixel shader à masque couleur nul (passe de profondeur de l'avatar) sont rendus.
+- **AppImage Steam Deck** (2026-12-01, `tools/make_appimage.sh 2.0.13604.0-xam`, détail dans [technique.md](technique.md) « Steam Deck ») : accès Kinect sans règle udev
+  (ACL temporaire, `XENONDASH_KINECT_ACCESS`, `--install-udev`), glibc abaissée (`glibc_compat.py`), libstdc++ de compatibilité, toolchain + sysroot pour recompiler un jeu,
+  mode titre (XAM recompilé) sans variable manuelle. **Vérifié ici** : tests `test_kinect_access.py` (nœuds factices), extract-and-run 60 s sous Xvfb + lavapipe
+  (Welcome affiché, capteur factice inaccessible → Dashboard sans capteur), construction complète de Kinect Adventures! depuis l'AppImage extraite avec `/usr/include`
+  masqué (sysroot, lld), exigences de versions contrôlées contre les paquets de SteamOS 3.9. **À vérifier sur le Deck** : ACL réelle via pkexec sous KDE (compte `deck`
+  sans mot de passe), Mode Jeu/Gamescope, RADV, durée et place d'une recompilation, capteur réel avec Kinect Adventures!.
 - **Fibres de XAM** (`src_xam_patch/xam_fiber_switch.cpp`) : `sub_819BF2E0` bascule vraiment de pile (ucontext) ; sans cela un fil tourne à 99 % d'un cœur ; `DASH_XAM_FIBER_FIX=0` désactive.
 
 ## Pièges

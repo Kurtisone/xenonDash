@@ -27,6 +27,9 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
 - **P4 XAM recompilé (Kinect fait en grande partie)** : 17559 en HLE affiché, prototype de XAM recompilé ; 13604 : XAM, HUD et 8 modules XUI recompilés, redirection des imports, entrées, profil, Guide, avatar ([docs/xam_recompile.md](docs/xam_recompile.md)). Reste : voir To-Do. Metro reporté.
 - **P5 Lancement des jeux (fait)** : registre `games.toml`, hooks `XamLoaderLaunchTitle*`, superviseur détaché qui relance le Dashboard au retour ; My Games, Play Game ([docs/technique.md](docs/technique.md), [docs/jeux.md](docs/jeux.md)).
 - **P6 AppImage (fait)** : `XenonDash-Kinect.AppImage` (rendu natif, import au premier lancement, shaders générés, chaîne de recompilation embarquée). Reste : voir To-Do (tests sur le Deck).
+  1er/12 : accès au capteur Kinect sans règle udev (ACL temporaire, [docs/kinect.md](docs/kinect.md)), portabilité SteamOS 3.9 stable (glibc 2.43, libstdc++ 16.1 : versions
+  glibc abaissées, libstdc++ de compatibilité), recompilation de jeux contre un sysroot embarqué (SteamOS sans en-têtes), mode titre depuis l'AppImage
+  ([docs/technique.md](docs/technique.md), « Steam Deck ») ; Kinect Adventures! construit depuis l'AppImage extraite sans en-têtes système.
 - **P7 Rendu natif D3D (fait pour le Kinect)** : noyau `ngpu_core`, façades 6770, 13604 et HUD de XAM, parité mesurée contre l'oracle `xenos` ([docs/ngpu_core.md](docs/ngpu_core.md)). Reste : voir To-Do (32:9 reporté).
 - **P8 Fusion des ports, recompilation à la demande (fait en grande partie)** : SDK et XenosRecomp unifiés, noyau commun, recettes (`games/<TitleID>/`, `tools/recipe_build.py`), bibliothèque de jeux, recompilateur générique
   ([docs/jeux.md](docs/jeux.md)). Skate de bout en bout depuis la Game Library (12 à 25 min à froid) ; Skate en mode générique atteint son écran-titre. Les fenêtres ImGui sont retirées : le rendu est natif, aucune fenêtre ImGui ;
@@ -67,7 +70,8 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    plus de plantage en premier usage (`ObDereferenceObject` des objets de `ObCreateObject`), Guide Kinect (`nuihud.xex`), Kinect Hub (`dash.nuihub.xex`) et
    Kinect Tuner (`Guide.NuiTroubleshooter.xex`) recompilés et affichés (déclencheurs de diagnostic), bandeau noir du rendu natif corrigé. Reste : enregistrement
    `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
-   recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur. Détail : [docs/kinect.md](docs/kinect.md).
+   recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur (accès sans udev par ACL temporaire,
+   1er/12 : à valider sur le Deck en Mode Bureau et en Mode Jeu). Détail : [docs/kinect.md](docs/kinect.md).
    Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
    DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés. Le 30/11 (nuit) : **intro, écran « espace de jeu » et copyright affichés en mode titre**
    (attente du jeu sur l'écouteur de notifications de XAM, handle `0xF9…`, servie par `kernel_ob.cpp`) ; profil connecté par `session.txt` ; travail GPU soumis avant chaque
