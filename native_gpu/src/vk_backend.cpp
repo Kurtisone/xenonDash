@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <mutex>
 #include <unordered_map>
@@ -54,6 +55,8 @@ struct State {
   std::vector<VkImage> scimgs;
   VkSemaphore sem_acq = VK_NULL_HANDLE, sem_done = VK_NULL_HANDLE;
   uint64_t presented = 0;
+  bool fifo_stalled = false;   // FIFO bloqué par le compositeur : repli sans FIFO (VkPresent)
+  uint32_t acquire_timeouts = 0;
   bool recording = false;
   bool draw_ok = false;
   bool rendering = false;
@@ -286,7 +289,11 @@ bool EnsureSwapchain() {
   ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // toujours disponible ; MESA_VK_WSI_PRESENT_MODE=immediate le contourne sous Mesa
   { uint32_t pm = 0; vkGetPhysicalDeviceSurfacePresentModesKHR(g.phys, g.surf, &pm, nullptr);
     std::vector<VkPresentModeKHR> pms(pm); vkGetPhysicalDeviceSurfacePresentModesKHR(g.phys, g.surf, &pm, pms.data());
-    if (std::getenv("DASH_NGPU_IMMEDIATE")) for (auto m : pms) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) ci.presentMode = m; }
+    if (std::getenv("DASH_NGPU_IMMEDIATE")) for (auto m : pms) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) ci.presentMode = m;
+    if (g.fifo_stalled) {  // repli après un blocage de FIFO (voir VkPresent) : MAILBOX, sinon IMMEDIATE ; cadence de 60 Hz tenue par l'hôte
+      for (auto m : pms) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) ci.presentMode = m;
+      for (auto m : pms) if (m == VK_PRESENT_MODE_MAILBOX_KHR) ci.presentMode = m;
+    } }
   ci.clipped = VK_TRUE;
   if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)) {
     // Wayland/X11 de Mesa annoncent toujours OPAQUE ; sinon prendre ce que la surface accepte (l'alpha du tampon vaut 1)
@@ -545,10 +552,26 @@ uint64_t VkPresent() {
   }
   if (!EnsureSwapchain()) { Submit(); return g.presented; }
   uint32_t idx = 0;
-  VkResult r = vkAcquireNextImageKHR(g.dev, g.sc, UINT64_MAX, g.sem_acq, VK_NULL_HANDLE, &idx);
+  // Attente bornée : le compositeur peut ne plus rendre d'image (fenêtre masquée ou réduite, protocole Wayland fifo-v1/commit-timing
+  // de Mesa qui attend un « latch » jamais venu : mesuré sous weston, vkAcquireNextImageKHR bloqué 22 s). Le thread invité du Dashboard
+  // présente ici : il ne doit jamais rester bloqué par l'hôte. Sans image libre après 100 ms, cette image est sautée (le tampon est gardé).
+  VkResult r = vkAcquireNextImageKHR(g.dev, g.sc, 100ull * 1000 * 1000, g.sem_acq, VK_NULL_HANDLE, &idx);
   if (r != VK_SUCCESS) {
     static uint64_t bad = 0;
-    if (bad++ < 5 || bad % 600 == 0) std::fprintf(stderr, "[ngpu] vkAcquireNextImageKHR -> %d (fois %llu)\n", (int)r, (unsigned long long)bad);
+    if (bad++ < 5 || bad % 600 == 0)
+      std::fprintf(stderr, "[ngpu] vkAcquireNextImageKHR -> %d%s (fois %llu)\n", (int)r,
+                   r == VK_TIMEOUT || r == VK_NOT_READY ? " : aucune image rendue par le compositeur en 100 ms, image sautée" : "",
+                   (unsigned long long)bad);
+  }
+  // FIFO qui ne rend plus d'image alors que la fenêtre existe (3 attentes vaines de suite) : swapchain recréée sans FIFO, une fois.
+  if (r == VK_TIMEOUT || r == VK_NOT_READY) {
+    if (++g.acquire_timeouts >= 3 && !g.fifo_stalled) {
+      g.fifo_stalled = true;
+      std::fprintf(stderr, "[ngpu] présentation FIFO bloquée par le compositeur : swapchain recréée en MAILBOX/IMMEDIATE, cadence de 60 Hz tenue par l'hôte\n");
+      Submit(); vkDeviceWaitIdle(g.dev); DestroySwapchain(); return g.presented;
+    }
+  } else {
+    g.acquire_timeouts = 0;
   }
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { Submit(); DestroySwapchain(); return g.presented; }
   if (r != VK_SUCCESS) { Submit(); return g.presented; }
@@ -576,6 +599,13 @@ uint64_t VkPresent() {
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) { vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX); DestroySwapchain(); }
   }
   if (g.presented == 0) std::fprintf(stderr, "[ngpu] première image présentée (swapchain %ux%u)\n", g.scext.width, g.scext.height);
+  if (g.fifo_stalled) {  // sans FIFO, rien ne cadence la boucle du Dashboard : 60 images/s au plus, comme la synchro verticale de la console
+    using clk = std::chrono::steady_clock;
+    static clk::time_point next = clk::now();
+    next += std::chrono::nanoseconds(16666667);
+    const auto now = clk::now();
+    if (next > now) std::this_thread::sleep_until(next); else next = now;
+  }
   vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX);
   vkQueueWaitIdle(g.queue);
   if (n_log()) { static const auto t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[ngpu] image %llu t=%.2f : %llu dessins\n", (unsigned long long)g.presented + 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)g.draws_frame); }
@@ -612,7 +642,9 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     // Diagnostic permanent et bon marché (quelques images seulement) : part de pixels non noirs de l'image du noyau de rendu.
     // Distingue « le rendu est noir » de « l'image n'atteint pas l'écran » (journal de session, --diag de l'AppImage).
     {
-      const uint64_t n = g.presented + 1;
+      // Compteur propre aux images du noyau : g.presented compte aussi les VkPresent() directs (hooks_frame), qui feraient sauter les paliers.
+      static uint64_t packed = 0;
+      const uint64_t n = ++packed;
       if (n == 1 || n == 10 || n == 60 || n == 300 || n == 900 || n % 3600 == 0) {
         uint64_t lit = 0;
         for (uint32_t y = 0; y < ch; ++y)
@@ -620,8 +652,10 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
             const uint32_t p = pixels[size_t(y) * w + x];
             if ((p & 1023) > 16 || ((p >> 10) & 1023) > 16 || ((p >> 20) & 1023) > 16) ++lit;
           }
-        std::fprintf(stderr, "[ngpu] image %llu : %.1f %% de pixels non noirs (%ux%u)\n", (unsigned long long)n,
-                     cw && ch ? 100.0 * double(lit) / (double(cw) * ch) : 0.0, cw, ch);
+        static const auto t0 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "[ngpu] image %llu : %.1f %% de pixels non noirs (%ux%u), t=%.1f s, %llu présentations\n", (unsigned long long)n,
+                     cw && ch ? 100.0 * double(lit) / (double(cw) * ch) : 0.0, cw, ch,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)g.presented);
       }
     }
     Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
