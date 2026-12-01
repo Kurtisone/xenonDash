@@ -54,7 +54,9 @@ class KinectAccess(unittest.TestCase):
         for p in self.procs:
             p.kill()
             p.wait()
-        subprocess.run(["pkill", "-f", f"root-watch {os.getuid()} {self.sysfs}"], check=False)
+        pidf = os.path.join(self.run, "xenondash-kinect-watch.pid")   # veilleur encore vivant (essai interrompu)
+        if os.path.isfile(pidf):
+            subprocess.run(["kill", rd(pidf).strip()], stderr=subprocess.DEVNULL, check=False)
         shutil.rmtree(self.t, ignore_errors=True)
 
     def plug(self, slot, pid, bus, dev):

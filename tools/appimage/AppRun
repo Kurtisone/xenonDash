@@ -29,6 +29,7 @@ Données : $DATA
   --regen-shaders              refait les shaders SPIR-V du rendu natif (dash.xex et xam.xex importés), puis quitte
   --games-dir                  affiche le dossier de jeux (défaut ~/XenonDash/Games, \$XENONDASH_GAMES_DIR) et quitte
   --data-dir                   affiche le dossier de données et quitte
+  --build-game <ISO|dossier>   recompile un jeu (comme « Play Game », journal dans le terminal) puis quitte
   --kinect-check               état du capteur Kinect (nœuds USB, droits, mode d'accès) et quitte
   --install-udev               installe la règle udev permanente du capteur Kinect (mot de passe administrateur) et quitte
   --uninstall-udev             retire cette règle et quitte
@@ -40,7 +41,7 @@ Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash
 USG
 }
 
-UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0
+UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME=
 KINECT="$SHARE/tools/kinect_access.sh"
 while [ $# -gt 0 ]; do
   case $1 in
@@ -49,6 +50,8 @@ while [ $# -gt 0 ]; do
     --kinect-check) exec sh "$KINECT" check;;
     --install-udev) exec sh "$KINECT" install-udev "$SHARE/kinect/60-xenondash-kinect.rules";;
     --uninstall-udev) exec sh "$KINECT" uninstall-udev;;
+    --build-game) BUILD_GAME=$2; shift 2;;
+    --build-game=*) BUILD_GAME=${1#*=}; shift;;
     --import) UPDATE=$2; shift 2;;
     --import=*) UPDATE=${1#*=}; shift;;
     --modules) MODULES=$2; shift 2;;
@@ -148,20 +151,47 @@ if [ -x "$XRE/XenosRecomp" ]; then
   export XD_XENOSRECOMP=$XRE/XenosRecomp
   LD_LIBRARY_PATH=$XRE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH
 fi
-# Toolchain embarquée (clang, clang++, cmake, ninja) : permet à « Play Game » de recompiler un jeu
-# sans rien installer. Les chemins sont relatifs à $LINK (lien stable vers le contenu monté).
+# Toolchain embarquée (clang, clang++, lld, cmake, ninja, pkg-config ; tools/appimage/embed_toolchain.py) : permet à « Play Game »
+# de recompiler un jeu sans rien installer. Les chemins sont relatifs à $LINK (lien stable vers le contenu monté). bin/ ne contient
+# que des enveloppes (LD_LIBRARY_PATH des outils posé par elles seules). Le jeu est compilé contre le sysroot embarqué
+# (en-têtes glibc/Linux/libstdc++/X11/Vulkan/libusb, crt*.o, bibliothèques de liaison) : SteamOS n'a pas d'en-têtes de développement.
 TC=$LINK/toolchain
 if [ -x "$TC/bin/clang" ] && [ -x "$TC/bin/cmake" ] && [ -x "$TC/bin/ninja" ]; then
   PATH=$TC/bin:$PATH; export PATH
-  LD_LIBRARY_PATH=$TC/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH
-  # clang embarqué : ses en-têtes et les en-têtes C++ sont dans la toolchain, pas sur l'hôte.
   export CC=$TC/bin/clang CXX=$TC/bin/clang++
-  # version de clang : le plus grand numero de dossier sous lib/clang/ (pas de version figee)
-  CLANGVER=$(ls -1 "$TC/lib/clang" 2>/dev/null | grep -E '^[0-9]+' | sort -n | tail -1)
-  export CFLAGS="-resource-dir=$TC/lib/clang/${CLANGVER:-20} --gcc-toolchain=/usr -isystem $TC/include/c++ -isystem $TC/include/x86_64-linux-gnu/c++"
-  export CXXFLAGS=$CFLAGS
-  # cmake a besoin de ses modules (CMAKE_ROOT), embarqués sous toolchain/share/cmake-*
-  for d in "$TC"/share/cmake-*; do [ -d "$d" ] && CMAKE_ROOT=$d && export CMAKE_ROOT && break; done
+  if [ -d "$TC/sysroot/usr/include" ]; then
+    SR=$TC/sysroot
+    export CFLAGS="--sysroot=$SR" CXXFLAGS="--sysroot=$SR" LDFLAGS="--sysroot=$SR -fuse-ld=lld"
+    # find_package/find_path (Vulkan, X11, xxhash) : le sysroot d'abord ; pkg-config (libusb-1.0) : le sysroot seulement
+    CMAKE_PREFIX_PATH=$SR/usr${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}; export CMAKE_PREFIX_PATH
+    export PKG_CONFIG_LIBDIR=$SR/usr/lib/pkgconfig:$SR/usr/share/pkgconfig PKG_CONFIG_SYSROOT_DIR=$SR
+  fi
+  # cmake a besoin de ses modules (CMAKE_ROOT), embarqués sous toolchain/share/cmake (CMake 4) ou cmake-X.Y
+  for d in "$TC"/share/cmake-* "$TC"/share/cmake; do [ -d "$d/Modules" ] && CMAKE_ROOT=$d && export CMAKE_ROOT && break; done
+fi
+
+# Portabilité (SteamOS) : libstdc++/libgcc_s de la machine de build (usr/lib/compat), utilisées SEULEMENT si celles de l'hôte n'ont
+# pas la version GLIBCXX requise (une plus récente de l'hôte reste prioritaire, pour les pilotes Mesa qui la partagent). Les jeux
+# construits ici les reçoivent à côté de leur exécutable (XD_COMPAT_LIBS, tools/recipe_build.py). Les versions de symboles glibc
+# trop récentes sont abaissées à la construction de l'AppImage (glibc_compat.py) et, pour un jeu compilé ici, après son édition
+# de liens (XD_GLIBC_COMPAT).
+COMPAT=$HERE/usr/lib/compat
+if [ -f "$COMPAT/libstdc++.so.6" ]; then
+  NEED=$(cat "$COMPAT/needs" 2>/dev/null)
+  HOSTCXX=$(ldconfig -p 2>/dev/null | awk '/libstdc\+\+\.so\.6 \(libc6,x86-64\)/ {print $NF; exit}')
+  [ -z "$HOSTCXX" ] && for c in /usr/lib/libstdc++.so.6 /usr/lib64/libstdc++.so.6 /usr/lib/x86_64-linux-gnu/libstdc++.so.6; do
+    [ -f "$c" ] && HOSTCXX=$c && break; done
+  if [ -z "$HOSTCXX" ] || [ -z "$NEED" ] || ! grep -aq "$NEED" "$HOSTCXX"; then
+    LD_LIBRARY_PATH=$COMPAT${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH
+    export XD_COMPAT_LIBS=$COMPAT
+    echo "XenonDash : libstdc++ de l'hôte sans $NEED : celle de l'AppImage est utilisée" >&2
+  fi
+fi
+[ -f "$SHARE/tools/glibc_compat.py" ] && export XD_GLIBC_COMPAT=$SHARE/tools/glibc_compat.py
+# Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, docs/jeux.md) : modules recompilés de l'AppImage et données
+# du Dashboard (flash, partition système étendue, profil) pour tools/recipe_build.py.
+if [ -f "$HERE/usr/bin/libdash_xam.so" ]; then
+  export XD_XAM_LIBS=$HERE/usr/bin XD_XAM_DATA=$DATA
 fi
 
 # xxhsum (XXH3 des shaders) : embarqué dans l'AppImage (tools/xxhsum), sinon celui du système
@@ -244,6 +274,12 @@ Déposez-y vos jeux (ISO, dossiers extraits avec default.xex, paquets XBLA, GOD.
 fi
 if [ "$GAMES_ONLY" = 1 ]; then echo "$GAMES_DIR"; exit 0; fi
 export XENONDASH_ROOT=$LINK XD_SDK=$LINK/sdk XENONDASH_AUTOSCAN=1 XENONDASH_GAMES_DIR=$GAMES_DIR
+# Construction d'un jeu depuis le terminal : même moteur et même environnement que « Play Game » (cache dans
+# ~/.local/share/xenondash/games/<TitleID>/), journal à l'écran.
+if [ -n "$BUILD_GAME" ]; then
+  BUILD_GAME=$(readlink -f "$BUILD_GAME")
+  exec python3 -I "$SHARE/tools/recipe_build.py" build "$BUILD_GAME"
+fi
 
 # Le plugin GPU xenos n'est passé qu'aux builds émulés (le build natif n'en a pas besoin).
 GPU_ARG=
