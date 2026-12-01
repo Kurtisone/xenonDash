@@ -272,7 +272,7 @@ def _run(cmd, logf, quiet):
         for line in p.stdout:
             lf.write(line)
             tail = (tail + [line])[-40:]
-            if not quiet and (line.startswith("[") or "error" in line or "FAILED" in line):
+            if not quiet and (line.startswith("[") or "error:" in line or "FAILED" in line or "CMake Error" in line):
                 sys.stderr.write("\r" + line.rstrip()[:150].ljust(150) if line.startswith("[") else line)
                 sys.stderr.flush()
         rc = p.wait()
