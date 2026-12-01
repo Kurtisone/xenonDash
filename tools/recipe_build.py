@@ -59,6 +59,31 @@ def xam_libs_dir():
     return d if os.path.isfile(os.path.join(d, "libdash_xam.so")) else None
 
 
+def portable_bin(bin_dir):
+    """Construction depuis l'AppImage (variables posees par AppRun) : le binaire du jeu doit tourner avec les bibliotheques de l'hote.
+    XD_COMPAT_LIBS : libstdc++/libgcc_s de l'AppImage, copiees a cote de l'executable (RUNPATH $ORIGIN) quand celles de l'hote sont trop
+    anciennes (AppRun ne la pose que dans ce cas). XD_GLIBC_COMPAT : tools/appimage/glibc_compat.py, qui abaisse les versions de
+    symboles glibc exigees au-dela de la glibc de l'hote (fonctions mathematiques reversionnees par glibc 2.43/2.44, sysroot plus
+    recent que SteamOS)."""
+    compat = os.environ.get("XD_COMPAT_LIBS")
+    if compat and os.path.isdir(compat):
+        for f in sorted(os.listdir(compat)):
+            if ".so" in f:
+                shutil.copy(os.path.join(compat, f), bin_dir)
+        log(f"bibliotheques de compatibilite copiees depuis {compat} (libstdc++ de l'hote trop ancienne)")
+    tool = os.environ.get("XD_GLIBC_COMPAT")
+    if tool and os.path.isfile(tool):
+        host = os.confstr("CS_GNU_LIBC_VERSION").split()[-1]
+        elfs = [os.path.join(bin_dir, f) for f in sorted(os.listdir(bin_dir))
+                if os.path.isfile(os.path.join(bin_dir, f)) and open(os.path.join(bin_dir, f), "rb").read(4) == b"\x7fELF"]
+        r = subprocess.run([sys.executable, "-I", tool, "--max", host] + elfs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True)
+        for line in r.stdout.splitlines():
+            log(line)
+        if r.returncode:
+            log(f"AVERTISSEMENT : le jeu exige une glibc plus recente que celle de l'hote ({host}) : il risque de ne pas demarrer")
+
+
 def xam_title_wanted(xex, image_path):
     """XD_XAM=1/0 impose ; sinon automatique : un titre Kinect (imports XamNui* de xam.xex) heberge XAM recompile (capteur, Guide Kinect,
     identite NUI : services de XAM sans equivalent HLE fidele). Renvoie (bool, raison)."""
@@ -1294,6 +1319,7 @@ class Build:
                     shutil.copy(os.path.join(libs, f), bin_dir)
                     n += 1
             log(f"{n} modules de XAM recompiles copies depuis {libs}")
+        portable_bin(bin_dir)
 
     # -- etape bootstrap (test d'amorcage)
     def do_bootstrap(self, prog):

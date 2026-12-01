@@ -11,7 +11,7 @@
 # Le binaire dash (déjà compilé : preset linux-amd64-relwithdebinfo) et les bibliothèques du SDK sont embarqués ;
 # AUCUN fichier Microsoft (dash.xex, polices, modules, shrdres) : import au premier lancement.
 # Usage personnel : le binaire contient une traduction du code Microsoft, l'AppImage n'est pas redistribuable.
-# Build embarqué : BUILD_DIR=<nom> (sous dashboards/<v>/out/build/). Par défaut : out/build/native si le CMakeLists de la
+# Build embarqué : BUILD_DIR=<nom> (sous dashboards/<v>/out/build/) ou chemin absolu d'un dossier de build. Par défaut : out/build/native si le CMakeLists de la
 # version met DASH_NATIVE_GPU à ON (13604), sinon linux-amd64-relwithdebinfo. Le mode de rendu part dans
 # usr/share/xenondash/gpu (native : plus de plugin xenos, shaders SPIR-V générés à l'import ; xenos : émulation, comme avant).
 set -eu
@@ -32,6 +32,7 @@ BDIR=$R/dashboards/$V/out/build
 # Build par défaut : celui que le projet prévoit (option DASH_NATIVE_GPU ON dans son CMakeLists.txt => native), sinon émulé
 if grep -q '^option(DASH_NATIVE_GPU .* ON)' "$R/dashboards/$V/CMakeLists.txt" 2>/dev/null; then WANT=native; else WANT=linux-amd64-relwithdebinfo; fi
 BUILD=${BUILD_DIR:-$WANT}
+case $BUILD in /*) BDIR=$(dirname "$BUILD"); BUILD=$(basename "$BUILD");; esac
 BIN=$BDIR/$BUILD/dash
 [ -x "$BIN" ] || { echo "binaire absent : $BIN (compiler d'abord le projet)" >&2; exit 1; }
 GPU=xenos
@@ -66,7 +67,8 @@ mkdir -p "$A/usr/bin" "$A/usr/share/xenondash/tools"
 cp "$BIN" "$A/usr/bin/dash"
 # Éditeur d'avatar (2e exécutable, dashboards/<version sans -xam>-avatar) : même dossier de build, mêmes libdash_*.so (octet pour octet
 # ceux du Dashboard : le chargeur les cherche à côté de l'exécutable). Le superviseur le relance par l'AppImage (XENONDASH_EXE=avatar).
-AV=$R/dashboards/$(echo "$V" | sed 's/-xam$//')-avatar/out/build/$BUILD/avatar
+# AVATAR_BIN=<chemin> : exécutable de l'éditeur d'avatar pris ailleurs (build hors de l'arbre).
+AV=${AVATAR_BIN:-$R/dashboards/$(echo "$V" | sed 's/-xam$//')-avatar/out/build/$BUILD/avatar}
 if [ -x "$AV" ]; then
   cp "$AV" "$A/usr/bin/avatar"
   echo "éditeur d'avatar embarqué : $AV"
@@ -85,6 +87,16 @@ done
 # Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
 [ -n "$USB" ] && cp -L "$USB" "$A/usr/bin/" && echo "libusb embarquée : $(basename "$USB")"
+# Portabilité SteamOS (glibc et libstdc++ plus anciennes que sur la machine de build Arch) : libstdc++/libgcc_s de la machine de
+# build dans usr/lib/compat (l'AppRun ne les active que si celles de l'hôte n'ont pas la version GLIBCXX la plus récente, notée
+# dans « needs ») ; versions de symboles glibc abaissées plus bas (glibc_compat.py).
+mkdir -p "$A/usr/lib/compat"
+for l in libstdc++.so.6 libgcc_s.so.1; do
+  P=$(ldd "$A/usr/bin/dash" | awk -v l="$l" '$1 == l {print $3}')
+  [ -n "$P" ] && cp -L "$P" "$A/usr/lib/compat/$l"
+done
+strings "$A/usr/lib/compat/libstdc++.so.6" | grep -E '^GLIBCXX_[0-9.]+$' | sort -V | tail -1 > "$A/usr/lib/compat/needs"
+echo "libstdc++ de compatibilité : $(cat "$A/usr/lib/compat/needs")"
 if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
 # Dépendances dynamiques non système : SDL3, spdlog, ffmpeg... sont liés statiquement. Reste : libc/libstdc++/X11/
 # wayland/xcb/Vulkan (loader et pilote) du système, volontairement non embarqués.
@@ -104,18 +116,19 @@ cp "$R/games.example.toml" "$S/"
 # Import (xenondash_import.py) : ces modules suffisent aussi à la génération des shaders natifs (dash_shaders, hud_shaders)
 for f in port_dashboard.py stfs.py xex_resource.py xex_rekey.py xzp_alias.py d3d_match.py dash_shaders.py hud_shaders.py; do cp "$R/tools/$f" "$S/tools/"; done
 # Capteur Kinect : accès sans règle udev (AppRun) et règle permanente facultative (--install-udev)
-cp "$R/tools/appimage/kinect_access.sh" "$S/tools/"
+cp "$R/tools/appimage/kinect_access.sh" "$R/tools/appimage/glibc_compat.py" "$S/tools/"
 mkdir -p "$S/kinect"; cp "$R/tools/kinect/60-xenondash-kinect.rules" "$S/kinect/"
 # --- Outils de recompilation de jeux (recipe_build.py, bibliothèque de jeux) : la liste ci-dessous est faite pour être étendue
 # (tout ce que le moteur de recettes appelle sous tools/ doit y figurer : tous les *.py, les dossiers de données, le gabarit).
 TOOLS_DIRS="d3d_signatures templates"          # dossiers de tools/ copiés en entier
-ROOT_DIRS="games ngpu_core native_gpu patches" # dossiers du dépôt copiés en entier (recettes, rendu natif, correctifs XenosRecomp)
+ROOT_DIRS="games ngpu_core native_gpu patches common" # dossiers du dépôt copiés en entier (recettes, rendu natif, correctifs XenosRecomp,
+                                                     # runtime commun lié aux jeux en mode titre)
 # Toolchain de compilation (clang, clang++, cmake, ninja) : permet de recompiler un jeu depuis
 # l'AppImage, sans rien installer sur l'hôte. ~290 Mo : c'est le prix d'un clang autonome
 # (libLLVM + libclang-cpp). --no-toolchain pour l'omettre.
 if [ $BUILD_TOOLS = 1 ] && [ $TOOLCHAIN = 1 ]; then
   if command -v clang >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
-    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" || \
+    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" "$R/sdk/lib/librexruntime.so" || \
       echo "avertissement : toolchain non embarquée (les jeux ne pourront pas être recompilés depuis l'AppImage)" >&2
   else
     echo "avertissement : clang/cmake/ninja absents de la machine de build : toolchain non embarquée" >&2
@@ -133,7 +146,16 @@ if [ $BUILD_TOOLS = 1 ]; then
   cp "$XXH" "$S/tools/xxhsum"
   find "$S" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
   rm -rf "$S/games/"*/tests            # tests des recettes : inutiles à l'exécution
-  cp -a "$R/sdk" "$S/sdk"              # binaire rexglue, en-têtes, bibliothèques statiques, cmake : le projet d'un jeu s'y lie
+  # Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, gabarit tools/templates/game, XD_XAM) : sources de l'hôte du
+  # Dashboard 13604 liées au jeu, en-têtes libmspack (common/), tables d'exports du noyau (tools/recipe_build.py,
+  # gen_title_xam_imports.py). Code XenonDash/libre uniquement (aucun fichier Microsoft).
+  mkdir -p "$S/dashboards/2.0.13604.0-xam"
+  cp -a "$R/dashboards/2.0.13604.0-xam/src" "$S/dashboards/2.0.13604.0-xam/"
+  TP=third_party/xenondash-sdk
+  mkdir -p "$S/$TP/thirdparty/libmspack/libmspack" "$S/$TP/src/kernel"
+  cp -a "$R/$TP/thirdparty/libmspack/libmspack/mspack" "$S/$TP/thirdparty/libmspack/libmspack/"
+  (cd "$R/$TP/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/$TP/src/kernel/" \;)
+  mkdir -p "$S/sdk"; cp -a "$R/sdk/." "$S/sdk/"   # (sdk/ peut être un lien) binaire rexglue, en-têtes, bibliothèques statiques, cmake : le projet d'un jeu s'y lie
   XR=work/XenosRecomp-unified
   mkdir -p "$S/$XR/build/XenosRecomp"
   cp "$R/$XR/build/XenosRecomp/XenosRecomp" "$S/$XR/build/XenosRecomp/"
@@ -145,6 +167,16 @@ if [ $BUILD_TOOLS = 1 ]; then
 fi
 cp "$R/tools/appimage/xenondash_import.py" "$S/tools/"
 mkdir -p "$S/tools/xexinfo/build"; cp "$R/tools/xexinfo/build/xexinfo" "$S/tools/xexinfo/build/"
+# Versions de symboles glibc : abaissées pour SteamOS (fonctions mathématiques réversionnées par glibc 2.43/2.44) ; ce qui ne peut
+# pas l'être est signalé (l'AppImage exigerait alors une glibc récente). Le sysroot (bibliothèques de liaison) n'est pas touché.
+GLOG=$R/work/appimage/glibc_compat-$V.log
+if find "$A" -path "$S/toolchain/sysroot" -prune -o -type f \( -perm -u+x -o -name '*.so*' \) -print0 | \
+     xargs -0 python3 "$R/tools/appimage/glibc_compat.py" --max "${GLIBC_MAX:-2.41}" > "$GLOG" 2>&1; then
+  echo "glibc : $(grep -c abaissé "$GLOG") entrées de version abaissées (glibc > ${GLIBC_MAX:-2.41} non requise ; détail : $GLOG)"
+else
+  grep EXIGE "$GLOG" >&2
+  echo "AVERTISSEMENT : des binaires exigent une glibc plus récente que ${GLIBC_MAX:-2.41} (détail : $GLOG)" >&2
+fi
 cp "$R/tools/appimage/AppRun" "$A/AppRun"; chmod +x "$A/AppRun"
 sed "s/@VERSION@/$V/g" "$R/tools/appimage/xenondash.desktop" > "$A/xenondash.desktop"
 cp "$R/tools/appimage/xenondash.svg" "$A/xenondash.svg"
@@ -157,3 +189,4 @@ mkdir -p "$R/out/appimage"
 OUT=$R/out/appimage/XenonDash-Kinect.AppImage
 ARCH=x86_64 "$TOOLS/appimagetool" --appimage-extract-and-run --no-appstream "$A" "$OUT"
 ls -la "$OUT"; sha256sum "$OUT"
+echo "taille : $(du -h "$OUT" | cut -f1) compressée, $(du -sh "$A" | cut -f1) décompressée"
