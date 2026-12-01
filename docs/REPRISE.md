@@ -5,6 +5,15 @@ Ce document permet de reprendre le travail sans l'historique de conversation. De
 `XD_SDK`. Le runtime se construit seul quand ses sources changent (`tools/runtime.py`, empreinte ; `cmake/xenondash_runtime.cmake`) : voir [technique.md](technique.md),
 « Mise en place et construction ». Après un `git pull` de cette fusion dans une copie existante : `git submodule sync && git submodule update --init --recursive`,
 puis supprimer à la main `sdk/`, `sdk-unified/` et `third_party/xenondash-sdk/` (non versionnés désormais).
+**Deck, « cadre noir après la sélection du profil » (1er/12, branche `deck-radv-diag`)** : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
+développement, weston 15 headless extrait hors système, voir [technique.md](technique.md), AppImage) : Welcome, Guide, connexion par le Guide (X puis A), My Xbox
+connecté avec l'avatar, rejeu Kinect `rec2` : tout s'affiche (95-99 % de pixels non noirs). Seul élément noir : la vue Kinect en bas à droite (silhouettes des seuls
+joueurs suivis, voir [kinect.md](kinect.md)) ; c'est peut-être le « cadre noir » observé. Trouvé et corrigé : sous Wayland, le FIFO de Mesa (fifo-v1/commit-timing)
+pouvait bloquer `vkAcquireNextImageKHR` 22 s dans le thread du Dashboard (attente désormais bornée à 100 ms, repli MAILBOX + cadence de 60 Hz). Établi depuis le journal du
+Deck : B (0x2000) ne quitte pas ; « Window closing » = fermeture de la fenêtre ou signal (désormais attribuée) ; `ReadProfileSettingsEx` xuid 0 → 0x57 existe aussi au banc
+(sans effet visible) ; la boucle du Dashboard tournait encore (pas de gel ni de plantage). Il manque les lignes `[ngpu]` du Deck (stderr non journalisé jusqu'ici) :
+**prochaine étape = le fichier de `XenonDash-Kinect.AppImage --diag`** (`~/.local/share/xenondash/logs/diag-<date>.txt`). Commande vocale « Xbox » : hors de portée
+(aucun flux audio du capteur ; détail et étapes dans kinect.md).
 **Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
 Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie). Nettoyage du disque le 29/11 :
 dossiers `out/` de la copie principale supprimés (recompiler avant usage), copies de banc et bacs à sable `work/` (`unified-test`, `lotC`, `xamproj`, …) supprimés.

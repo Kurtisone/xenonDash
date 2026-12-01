@@ -44,6 +44,9 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
 ## To-Do (Kinect 13604)
 Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Deck. **Validé sur le Deck le 2026-11-27** : lancement et texte, manette du Deck et Afterglow
 (Guide, clavier virtuel, bouton Guide de chaque manette, rebranchement), bibliothèques depuis le Guide, Clock, question de résolution, sous-menu Profile, connexion, création de profil.
+0. **Deck : « cadre noir » après la sélection du profil** (1er/12) : non reproduit au banc RADV + Wayland (connexion, My Xbox, avatar, rejeu Kinect affichés) ; blocage
+   FIFO de Wayland corrigé (attente bornée, repli MAILBOX). Attendre le fichier `--diag` du Deck (lignes `[ngpu]` : surface, swapchain, part de pixels non noirs)
+   avant toute autre hypothèse ; vérifier si le « cadre » est la vue Kinect (noire sans joueur suivi). Détail : [docs/REPRISE.md](docs/REPRISE.md).
 1. **Avatar (priorité)** — 2026-11-28 : Customize Avatar ouvre le **vrai éditeur** `AvatarEditor.xex` recompilé (second exécutable `avatar`, aller-retour par le superviseur, AppImage `f19d6c5a…`) ;
    au banc : Change My Features, My Style, changement d'habit, Save and Exit, avatar modifié dans My Xbox et conservé après relance. **À vérifier sur le Deck** (journal `avatar.log` à côté de `dash.log`).
    Corrigés le 28/11 : icônes des grilles (Resolve recadré, [docs/ngpu_core.md](docs/ngpu_core.md)), 2 pixel shaders à constante de boucle `i16` (91/91), retour sur My Xbox
@@ -70,7 +73,7 @@ Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Dec
    plus de plantage en premier usage (`ObDereferenceObject` des objets de `ObCreateObject`), Guide Kinect (`nuihud.xex`), Kinect Hub (`dash.nuihub.xex`) et
    Kinect Tuner (`Guide.NuiTroubleshooter.xex`) recompilés et affichés (déclencheurs de diagnostic), bandeau noir du rendu natif corrigé. Reste : enregistrement
    `rec4` avec une personne suivie (geste → Guide/Hub, silhouette dans la vue Kinect, aujourd'hui noire faute de joueur suivi ; protocole dans kinect.md) ;
-   recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix ; AppImage à tester avec le capteur (accès sans udev par ACL temporaire,
+   recompilation générique avec Kinect Adventures (`~/XenonDash/Games`) ; audio des micros et voix (hors de portée pour l'instant : aucun flux audio, firmware `audios.bin` réel non transmis ; étapes dans kinect.md) ; AppImage à tester avec le capteur (accès sans udev par ACL temporaire,
    1er/12 : à valider sur le Deck en Mode Bureau et en Mode Jeu). Détail : [docs/kinect.md](docs/kinect.md).
    Kinect Adventures! en mode titre (30/11, branche `worktree-ka-generique`) : plus de gel (périphériques D3D séparés), XNet de XAM démarré (export 80 par `XexGetProcedureAddress`,
    DPC des minuteries, lien « déterminé »), rappels `InsertCallback` relayés. Le 30/11 (nuit) : **intro, écran « espace de jeu » et copyright affichés en mode titre**
