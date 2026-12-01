@@ -42,6 +42,31 @@ seulement, ou simulée), `DASH_KINECT_RECORD=<dossier>` (+ `DASH_KINECT_RECORD_N
 `DASH_KINECT_FIRSTUSE=1` (chemin du premier usage), `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP` / `DASH_NGPU_NUIREADBACK=0` (Resolve de dashnui).
 Outil : `tools/kinect/kinect_probe` (`info`, `depth`, `color`, `tilt`, `led`, `accel`, `calib`). Enregistrements de référence hors dépôt : `work/kinect/rec2` (personne assise).
 
+## Accès au capteur sans règle udev (AppImage, 2026-12-01)
+
+Les nœuds `/dev/bus/usb/BBB/DDD` du capteur (`045e:02ad` audio, `02ae` caméra, `02b0` moteur) appartiennent à root (0664) : libusb ne peut pas les ouvrir
+en écriture (`LIBUSB_ERROR_ACCESS`, message de `kinect_host.cpp` avec le nœud et les deux remèdes). Sur SteamOS, `/etc` et `/usr` ne survivent pas
+(toujours) aux mises à jour : la règle udev reste **facultative**. Mécanisme par défaut, `tools/appimage/kinect_access.sh` appelé par l'AppRun avant le Dashboard :
+1. nœuds du capteur trouvés par sysfs (`/sys/bus/usb/devices/*/idVendor`, `idProduct`, `busnum`, `devnum`) ; s'ils sont lisibles et écrivables : rien à faire ;
+2. sinon, une question (kdialog, zenity, ou terminal ; bornée à 120 s, 60 s sous Gamescope) : « Autoriser » / « Pas maintenant » / « Ne plus demander » ;
+3. « Autoriser » : **une** élévation par session, `pkexec` (agent polkit de KDE en Mode Bureau ; si absent, code 127) puis `sudo -A` avec une fenêtre de mot de passe,
+   puis `sudo` en terminal. Elle lance un **veilleur root** (le script se passe lui-même en argument à `sh -c` : root ne peut pas lire le montage FUSE de l'AppImage)
+   qui pose `setfacl -m u:<uid>:rw` sur ces seuls nœuds et les resurveille chaque seconde : un capteur rebranché (nouveau numéro de périphérique) reçoit l'ACL
+   en ≤ 1 s, et `kinect_host` retente l'ouverture toutes les 2 s. Le veilleur s'arrête 30 s après le dernier processus XenonDash de l'utilisateur
+   (`dash`, `avatar`, `xdgame`, `AppRun` : le superviseur relance l'AppImage entre Dashboard et jeu). Rien n'est installé : l'ACL disparaît au débranchement
+   ou au redémarrage. Ni `chmod` ni `chown`. Journal : `~/.local/share/xenondash/kinect-access.log`.
+4. sans accès (refus, pas d'élévation possible, pas de fenêtre) : message clair (console + notification) et le Dashboard démarre **sans capteur** ; un refus n'est
+   plus redemandé pendant la session pour les mêmes nœuds (`$XDG_RUNTIME_DIR/xenondash-kinect-refused`).
+Le capteur doit être branché **avant** le lancement (le HLE ne déclare le capteur utilisable qu'au démarrage) ; un rebranchement en cours de session est suivi.
+Réglages : `XENONDASH_KINECT_ACCESS=auto` (défaut) | `none` (ne rien faire) | `udev` (règle attendue, aucune élévation) ; à défaut, premier mot de
+`~/.config/xenondash/kinect-access` (écrit `none` par « Ne plus demander »). Règle permanente pour qui la veut : `XenonDash-Kinect.AppImage --install-udev`
+(copie `60-xenondash-kinect.rules` dans `/etc/udev/rules.d`, `udevadm control --reload`, `udevadm trigger`), `--uninstall-udev` ; à refaire si une mise à jour
+de SteamOS l'efface. Diagnostic : `--kinect-check` (nœuds, droits, mode, veilleur). Tests sans matériel : `python3 -m unittest tools/tests/test_kinect_access.py`
+(faux sysfs et `/dev/bus/usb` par `XENONDASH_KINECT_SYSFS` / `XENONDASH_KINECT_DEVFS`, élévation simulée par `XENONDASH_KINECT_ELEVATE`, réponse imposée
+`XENONDASH_KINECT_ANSWER`, rebranchement, fin de session, modes, règle udev dans un dossier de test `XENONDASH_KINECT_UDEV_DIR`).
+**Non vérifié sur matériel** (capteur débranché le 1er/12) : vraie ACL sur un vrai nœud, `pkexec` sous KDE du Deck, comportement en Mode Jeu (Gamescope : pas d'agent
+polkit, fenêtres peut-être invisibles ; d'où la borne de temps), compte `deck` sans mot de passe (à créer avec `passwd` pour pouvoir élever).
+
 ## Pièges
 
 - Un capteur incliné vers le bas (auto-inclinaison) regarde le bureau : profondeur 100 % invalide. Vérifier `kinect_probe accel` et remettre `tilt 0` avant d'enregistrer.
@@ -119,5 +144,5 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
 
 Enregistrement `rec4` avec une personne suivie (protocole plus haut) : vérifier que les squelettes passent à l'état 2, que le geste ouvre le Guide
 Kinect (`XNotifyBroadcast(0x6001A)`) et que la vue Kinect montre la silhouette ; émetteur du message `0x41` (Kinect Hub) en cours d'exécution ;
-navigation à la main dans le Hub ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine ;
+navigation à la main dans le Hub ; audio (firmware `audios.bin`, Mca code 30, voix) ; AppImage avec capteur sur une autre machine (accès sans udev à valider sur le Deck) ;
 recompilation générique avec Kinect Adventures.

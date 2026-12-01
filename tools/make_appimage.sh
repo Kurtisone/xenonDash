@@ -82,7 +82,7 @@ for m in "$BDIR/$BUILD"/libdash_*.so; do
   [ -f "$m" ] && cp "$m" "$A/usr/bin/" && echo "module recompilé embarqué : $(basename "$m")"
 done
 # Capteur Kinect (common/src/kinect) : libusb-1.0 (LGPL) embarquée, dash y est lié et une distribution peut ne pas l'avoir.
-# L'accès au capteur sans root demande la règle udev tools/kinect/60-xenondash-kinect.rules (README).
+# Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
 [ -n "$USB" ] && cp -L "$USB" "$A/usr/bin/" && echo "libusb embarquée : $(basename "$USB")"
 if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
@@ -103,6 +103,9 @@ fi
 cp "$R/games.example.toml" "$S/"
 # Import (xenondash_import.py) : ces modules suffisent aussi à la génération des shaders natifs (dash_shaders, hud_shaders)
 for f in port_dashboard.py stfs.py xex_resource.py xex_rekey.py xzp_alias.py d3d_match.py dash_shaders.py hud_shaders.py; do cp "$R/tools/$f" "$S/tools/"; done
+# Capteur Kinect : accès sans règle udev (AppRun) et règle permanente facultative (--install-udev)
+cp "$R/tools/appimage/kinect_access.sh" "$S/tools/"
+mkdir -p "$S/kinect"; cp "$R/tools/kinect/60-xenondash-kinect.rules" "$S/kinect/"
 # --- Outils de recompilation de jeux (recipe_build.py, bibliothèque de jeux) : la liste ci-dessous est faite pour être étendue
 # (tout ce que le moteur de recettes appelle sous tools/ doit y figurer : tous les *.py, les dossiers de données, le gabarit).
 TOOLS_DIRS="d3d_signatures templates"          # dossiers de tools/ copiés en entier
