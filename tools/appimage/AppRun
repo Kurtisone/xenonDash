@@ -305,7 +305,7 @@ write_diag() {
     ls -la "$DATA" 2>&1 | head -40
     for p in dash hud avatar; do [ -f "$DATA/shaders/$p.stamp" ] && echo "shaders/$p : $(ls "$DATA/shaders/$p" 2>/dev/null | wc -l) fichiers, $(wc -l < "$DATA/shaders/$p-echecs.txt" 2>/dev/null || echo ?) échecs"; done
     echo "--- lignes clés du journal ---"
-    grep -aE '\[ngpu\]|\[hud\]|ERREUR|\[error\]|\[critical\]|FATAL|\*\*\*|Window closing|terminé|accès au capteur|\[kinect\] (capteur|énumération)|XamUserLogonEx\(' "$SESSION_LOG" | head -300
+    grep -aE '\[ngpu\]|\[hud\]|ERREUR|\[error\]|\[critical\]|FATAL|\*\*\*|Window closing|Window close requested|SDL quit request|terminé|accès au capteur|\[kinect\] (capteur|énumération)|XamUserLogonEx\(' "$SESSION_LOG" | head -300
     [ -f "$LOGDIR/diag-$STAMP-image.ppm" ] && echo "image du tampon d'affichage : $LOGDIR/diag-$STAMP-image.ppm (facultatif, à joindre si demandé)"
     echo
     echo "===== journal de session complet ($SESSION_LOG) ====="
