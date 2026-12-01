@@ -171,6 +171,7 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
     case kTex_16_16_FLOAT: return RenderFormat::R16G16_FLOAT;
     case kTex_16_16_16_16_FLOAT: return RenderFormat::R16G16B16A16_FLOAT;
     case kTex_32_FLOAT: return RenderFormat::R32_FLOAT;
+    case kTex_DXT3A_AS_1_1_1_1: return RenderFormat::R8G8B8A8_UNORM;  // décompressé au chargement (ExpandDXT3AAs1111)
     default: return RenderFormat::UNKNOWN;
   }
 }
@@ -817,9 +818,18 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     }
     // Streaming rewrites many textures at once: past the frame's budget, keep
     // the old one for now rather than stall the frame. It stays dirty.
+    // Except a texture the game rewrites frame after frame (the planes of a
+    // video it decodes, Y/U/V/A in the same memory each time): deferred, its
+    // planes would come from different frames (Kinect Adventures!: wrong
+    // colors and alpha, background video never shown).
     constexpr double kUpdateBudgetMs = 5.0;
-    if (guest.texture && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
+    constexpr uint64_t kRewrittenWithinFrames = 8;  // a 30 fps video, two sets of planes, at 60 frames/s: 4
+    const bool rewritten_often = guest.upload_frame + kRewrittenWithinFrames >= frame_number_;
+    if (guest.texture && !rewritten_often && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
       ++timings_.textures_deferred;
+      if (static const bool textureLog = getenv("DASH_NGPU_TEXLOG") != nullptr; textureLog)  // debugging
+        fprintf(stderr, "[tex deferred f%llu] %08X %ux%u last upload f%llu\n", (unsigned long long)frame_number_, t.address, t.width,
+                t.height, (unsigned long long)guest.upload_frame);
       return &guest;
     }
     // A write nearby or of the same data (pages are watched as a whole): keep it.
@@ -851,7 +861,9 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - watch_start).count();
   }
   guest.content_hash = TextureContentHash(t, byteSize);
-  guest.dimension = t.dimension;
+  guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
+  // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
+  guest.dimension = t.dimension == 0 ? 1 : t.dimension;
   const RenderFormat format = TextureFormat(t);
   if (t.dimension == 2 && format != RenderFormat::UNKNOWN) {
     // Volume (color grading LUTs).
@@ -883,7 +895,11 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     if (inserted) ++stats_["textures (3D)"];
     return &guest;
   }
-  if ((t.dimension != 1 && t.dimension != 3) || format == RenderFormat::UNKNOWN) {
+  if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hôte (le SDK les ignore au-delà de 8192)
+    ++stats_["texture skipped: 1D wider than 16384, format " + std::to_string(t.format)];
+    return nullptr;
+  }
+  if (t.dimension == 2 || format == RenderFormat::UNKNOWN) {
     ++stats_["texture skipped: dimension " + std::to_string(t.dimension) + " format " +
              std::to_string(t.format)];
     return nullptr;
@@ -892,7 +908,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
   const std::vector<xenos::MipLevel> levels = xenos::GetMipLevels(t);
   static const bool textureLog = getenv("DASH_NGPU_TEXLOG") != nullptr;  // debugging
   if (textureLog)
-    fprintf(stderr, "[tex] %08X %ux%u fmt %u endian %u %s pitch %u mips %zu mip_address %08X swizzle %03X\n", t.address, t.width,
+    fprintf(stderr, "[tex f%llu] %08X %ux%u fmt %u endian %u %s pitch %u mips %zu mip_address %08X swizzle %03X\n", (unsigned long long)frame_number_, t.address, t.width,
             t.height, t.format, t.endian, t.tiled ? "tiled" : "linear", t.pitch, levels.size(), t.mip_address, t.swizzle);
   if (static const char* dump = getenv("DASH_NGPU_TEXDUMP"); dump && textureLog) {  // raw guest bytes of the textures of a size "WxH" into $DASH_NGPU_TEXDUMP_DIR
     uint32_t w = 0, h = 0;
@@ -922,6 +938,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - create_start).count();
   Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
   const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
+  const bool expand1111 = t.format == xenos::kTex_DXT3A_AS_1_1_1_1;  // blocs de 8 octets -> texels RGBA8
   for (uint32_t level = 0; level < levels.size(); ++level) {
     const xenos::MipLevel& m = levels[level];
     const uint32_t blocksX = (m.width + block.size - 1) / block.size;
@@ -930,10 +947,18 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
       // In cached memory: the upload buffer is slow to write out of order and to
       // read back (the byte swap), which froze the game at each new zone.
       const uint64_t levelSize = uint64_t(blocksX) * blocksY * block.bytes;
-      const uint64_t at = Allocate(nullptr, levelSize, 512);
       convert_buffer_.resize(levelSize);
       xenos::UntileLevel(physical_, t, m, slice, convert_buffer_.data());
-      std::memcpy(upload_memory_ + at, convert_buffer_.data(), levelSize);
+      uint64_t at;
+      if (expand1111) {
+        std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
+        xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data());
+        at = Allocate(nullptr, texels.size(), 512);
+        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+      } else {
+        at = Allocate(nullptr, levelSize, 512);
+        std::memcpy(upload_memory_ + at, convert_buffer_.data(), levelSize);
+      }
       commands_->copyTextureRegion(
           RenderTextureCopyLocation::Subresource(guest.texture.get(), level, slice),
           RenderTextureCopyLocation::PlacedFootprint(upload_, format, m.width, m.height, 1,
@@ -1123,6 +1148,11 @@ void Renderer::Clear(const ClearCall& call) {
     rect = RenderRect(int32_t(call.rect[0] * color.scale_x), int32_t(call.rect[1] * color.scale),
                       int32_t(call.rect[2] * color.scale_x), int32_t(call.rect[3] * color.scale));
   }
+  if (static const bool clearLog = getenv("DASH_NGPU_CLEARLOG") != nullptr; clearLog)  // debugging
+    fprintf(stderr, "[clear f%llu] flags %X rect %d %d,%d,%d,%d color %g %g %g %g surface %08X color_info %08X depth_info %08X -> %ux%u %p\n",
+            (unsigned long long)frame_number_, call.flags, call.has_rect, call.rect[0], call.rect[1], call.rect[2], call.rect[3], call.color[0],
+            call.color[1], call.color[2], call.color[3], call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO),
+            call.state.Reg(xenos::reg::RB_DEPTH_INFO), color.width, color.height, (void*)color.texture.get());
   TrackEdram(call.state, color, depth, call.flags & 0xF, call.flags & 0x30,
              call.has_rect ? uint32_t(std::max(call.rect[3], 0)) : ViewportBottom(call.state), false);
   if (call.flags & 0xF) {
@@ -1629,7 +1659,20 @@ void Renderer::Draw(const DrawCall& call) {
   }
   if (drawTex && drawTexFrame == frame_number_) {
     static uint64_t drawIndex = 0;
-    fprintf(stderr, "[drawtex f%llu %llu]", (unsigned long long)frame_number_, (unsigned long long)drawIndex++);
+    fprintf(stderr, "[drawtex f%llu %llu] vs %016llX ps %016llX", (unsigned long long)frame_number_, (unsigned long long)drawIndex++,
+            (unsigned long long)call.vs_key, (unsigned long long)call.ps_key);
+    fprintf(stderr, " prim %u count %u %s surface %08X color_info %08X blend %08X mask %08X", call.primitive, call.count,
+            call.inline_vertices ? "inline" : "fetch", state.Reg(xenos::reg::RB_SURFACE_INFO), state.Reg(xenos::reg::RB_COLOR_INFO),
+            state.Reg(xenos::reg::RB_BLENDCONTROL0), state.Reg(xenos::reg::RB_COLOR_MASK));
+    if (call.inline_vertices && call.inline_size >= 48 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: first inline words
+      fprintf(stderr, " v:");
+      for (uint32_t w = 0; w < std::min<uint32_t>(call.inline_size / 4, 1024); ++w) fprintf(stderr, " %08X", xenos::LoadBE32(call.inline_vertices + 4 * w));
+    }
+    for (uint32_t c = 0; c < 3; ++c) {  // constantes de pixel c0..c2 de l'ombre (teinte, fondu)
+      const uint8_t* p = state.data + xenos::device::kPixelConstants + 16 * c;
+      fprintf(stderr, " c%u(%g %g %g %g)", c, xenos::LoadBEFloat(p), xenos::LoadBEFloat(p + 4), xenos::LoadBEFloat(p + 8),
+              xenos::LoadBEFloat(p + 12));
+    }
     for (uint32_t slot = 0; slot < 16; ++slot) {
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
       if (t.valid)
