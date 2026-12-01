@@ -42,6 +42,31 @@ seulement, ou simulée), `DASH_KINECT_RECORD=<dossier>` (+ `DASH_KINECT_RECORD_N
 `DASH_KINECT_FIRSTUSE=1` (chemin du premier usage), `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP` / `DASH_NGPU_NUIREADBACK=0` (Resolve de dashnui).
 Outil : `tools/kinect/kinect_probe` (`info`, `depth`, `color`, `tilt`, `led`, `accel`, `calib`). Enregistrements de référence hors dépôt : `work/kinect/rec2` (personne assise).
 
+## Commande vocale « Xbox » : état (2026-12-01)
+
+**Hors de portée pour l'instant : dire « Xbox » ne peut rien déclencher.** Aucune donnée audio n'atteint XAM ni `dashnui`, et la reconnaissance
+ne sera jamais simulée (pas de mot-clé détecté par l'hôte ni d'événement fabriqué). Ce qui existe et ce qui manque, maillon par maillon :
+
+| Maillon | Sur la console | Ici |
+|---|---|---|
+| Matériel | `045e:02ad` (réseau de 4 micros) : sans firmware en RAM, il ne produit rien ; le firmware est rechargé à **chaque** mise sous tension | énuméré et ouvert par `kinect_host` (« audio présent (ouvert) »), rien d'autre |
+| Firmware audio | `audios.bin` du paquet `NATALDEVICEPACKAGE` (`FFFE07DF00000001` de la partition système étendue), envoyé par XAM en morceaux (Mca code 8), fin par le code 9 | **le vrai fichier est déjà dans l'import de l'utilisateur** : `SystemExtPartition/Content/0000000000000000/FFFE07DF/00008000/FFFE07DF00000001` (STFS : `audios.bin` 473 088 octets, `fwversions.txt` 01.02.0708.00, `detroit.bin`, `NuiCam*.bin`, `pmc.bin`, `2bl.bin` ; lu par `tools/stfs.py`) ; le HLE monte pourtant un paquet **synthétique** (versions 0, `audios.bin` vide) pour qu'aucune mise à jour de flash n'atteigne le capteur : XAM n'envoie donc aucun octet (Mca 8 jamais appelé avec des données) |
+| Flux audio | Mca code 30 : lecture des échantillons du réseau de micros (avec annulation d'écho / formation de faisceau, `XamVoiceGetMicArrayAudioEx`, `XamVoiceSetMicArrayBeamAngle`) | `McaDeviceRequest` code 30 rend « succès sans données » ; `XamVoiceGetMicArrayAudioEx` est appelé par `dashnui` (journal : « appel 1 par XAM recompilé ») et ne reçoit rien |
+| Reconnaissance | moteur de parole de la NUI (`dashnui.xex` : « voix » ; modèles acoustiques et grammaires dans les paquets de langue du système) | code recompilé présent, jamais alimenté ; emplacement exact des ressources de reconnaissance **non établi** (à chercher : imports et chaînes de `dashnui`, paquets `FFFE07DF*` de langue) |
+
+Ce qu'il faudrait, dans l'ordre (chaque étape mesurable sur le capteur réel, aucune n'est faisable sans lui) :
+1. **Envoi du firmware audio au matériel** par le chemin de la console : monter, pour le seul `audios.bin`, le fichier réel du paquet `FFFE07DF00000001` (les autres
+   fichiers et les versions restent synthétiques : aucune écriture de flash caméra/moteur), laisser XAM le découper (Mca 8/9) et transmettre ces morceaux au
+   chargeur d'amorçage USB du `02ad` (protocole documenté par libfreenect, `audios.bin` étant le fichier que son `fwfetcher` extrait de cette même mise à jour) ;
+   vérifier la ré-énumération du périphérique et la réponse des codes Mca 0/2/26 (état et versions réels au lieu des constantes actuelles).
+2. **Capture isochrone** des 4 canaux (libusb, transferts iso du `02ad` une fois démarré), file circulaire cadencée, puis réponse du Mca code 30 au format
+   attendu par XAM (taille de bloc, fréquence, entrelacement, horodatage : à établir par décompilation de l'appelant du code 30 dans XAM, `tools/ghidra/xd_ghidra.py`).
+3. **Ressources de reconnaissance** : identifier ce que `dashnui` ouvre pour la parole (journal `DASH_TRACE_XEXLOAD=1`, `XamContentOpenFile`, VFS) et
+   l'importer de la mise à jour officielle si ce n'est pas déjà fait.
+4. Seulement alors : dire « Xbox » devant le capteur et observer les notifications NUI de `dashnui` (sans aucun raccourci côté hôte).
+Le capteur étant débranché sur le poste de développement, ces étapes restent à faire avec le matériel ; elles n'ont pas été commencées pour ne rien livrer
+sans mesure (une transmission de firmware non vérifiée à un périphérique réel est exclue).
+
 ## Accès au capteur sans règle udev (AppImage, 2026-12-01)
 
 Les nœuds `/dev/bus/usb/BBB/DDD` du capteur (`045e:02ad` audio, `02ae` caméra, `02b0` moteur) appartiennent à root (0664) : libusb ne peut pas les ouvrir

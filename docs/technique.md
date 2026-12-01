@@ -169,6 +169,26 @@ et la chaîne de recompilation des jeux. **Aucun fichier Microsoft.** Prérequis
 `--reimport`, `--data-dir`, `--games-dir`, `--help` ; `XENONDASH_DATA` change la racine. Tests : `tools/test_appimage.sh <version> xebuild-6770` (HOME temporaire, Xvfb + lavapipe), `dashboards/2.0.13604.0-xam/e2e_natif.sh`.
 **Usage personnel uniquement** : le binaire contient une traduction du code Microsoft ; ne jamais versionner ni publier les AppImages.
 
+**Journal de session et diagnostic (2026-12-01)**. Chaque lancement écrit **un** fichier `~/.local/share/xenondash/logs/xenondash-<date>-<pid>.log`
+(`logs/latest.log` pointe dessus ; 10 gardés) : en-tête (AppImage, commit et empreinte du runtime lus dans `usr/share/xenondash/build`, système, glibc,
+variables de session Wayland/X11, `VK_ICD_FILENAMES`), puis tout stdout/stderr de l'AppRun, de l'import et du Dashboard (lignes `[ngpu]`/`[hud]` du rendu
+comprises : un `tee` sur un tube nommé), le code de sortie ou le signal du Dashboard (l'AppRun ne fait plus `exec` : il attend le fils), et enfin le journal du
+runtime (`--log_file` dans `logs/.runtime-*`, `--log_flush_interval=1`, recopié à la fin). Un signal fatal écrit `*** XenonDash : plantage, signal …` et la pile hôte
+(`common/src/crash_trace.cpp`, installé avant le gestionnaire du runtime qui lui chaîne les fautes qu'il ne traite pas ; `DASH_CRASH_TRACE=0`). Une sortie anormale
+affiche une notification avec le chemin du journal. `XENONDASH_NO_LOG=1` : ancien comportement (`exec`, `dash.log` dans le dossier de données).
+`--diag` : lance le Dashboard `XENONDASH_DIAG_SECONDS` (60 par défaut), l'arrête proprement (SIGTERM puis SIGKILL après 10 s), puis écrit
+`logs/diag-<date>.txt` = résumé (processeur, mémoire, GPU DRM, `vulkaninfo --summary` s'il existe, libstdc++, `--kinect-check`, contenu des données et des
+shaders, lignes clés) suivi du journal complet : **le fichier à envoyer**. L'image du tampon d'affichage à l'image 600 est aussi écrite (`diag-<date>-image.ppm`,
+facultative). Côté rendu, toujours journalisés : surface (X11/Wayland, pilote vidéo SDL), paramètres de la swapchain (format, espace, mode de présentation,
+alpha, usages), première image présentée, erreurs d'acquisition/présentation, et la **part de pixels non noirs** de l'image du noyau aux images 1, 10, 60, 300,
+900 puis toutes les 3600 : « rendu noir » et « image qui n'atteint pas l'écran » se distinguent sans capture. La fermeture est attribuée (« Window close
+requested by the window system » pour un vrai événement de fenêtre, « SDL quit request » pour SIGINT/SIGTERM ou fin de session).
+**Banc RADV + Wayland sans session graphique** (poste de développement, GPU Renoir) : weston 15 extrait dans un dossier privé (paquets Arch `weston`, `libinput`,
+`libevdev`, `mtdev`, `libwacom`, `seatd`, `libunwind`, `lua`, `libgudev` décompressés, rien d'installé), `WESTON_MODULE_MAP` vers ses modules,
+`weston --backend=headless --renderer=gl --shell=kiosk-shell.so --debug` (rendu GL sur `/dev/dri/renderD128` : dmabuf annoncé, donc le WSI Wayland de RADV
+fonctionne), client lancé avec `WAYLAND_DISPLAY=<socket> SDL_VIDEODRIVER=wayland VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json`, capture par
+`weston-screenshooter`. Xvfb + RADV reste impossible (pas de DRI3).
+
 ### Steam Deck (SteamOS) — 2026-12-01
 
 **Construire** (machine Arch) : `tools/make_appimage.sh 2.0.13604.0-xam` ; `BUILD_DIR=<chemin absolu>` prend un dossier de build hors de l'arbre (le binaire `dash`
