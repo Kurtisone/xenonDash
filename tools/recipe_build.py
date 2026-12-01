@@ -1271,6 +1271,12 @@ class Build:
             if not new_fn and not todo:
                 break
             repairs += 1
+            # Le build refait lui-meme le codegen quand une entree de codegen.d a change (functions.toml apres add_user_functions) :
+            # ce codegen-la reecrirait l'en-tete sans la declaration ajoutee (construction neuve, cache vide). On le laisse donc
+            # passer avant d'ajouter les declarations (cible <projet>_codegen ; le codegen n'ecrit que les fichiers changes).
+            run_logged(["cmake", "-S", proj, "-B", bdir], lp)
+            run_logged(["cmake", "--build", bdir, "--target", self.recipe["codegen"]["project"] + "_codegen"], lp, check=False)
+            todo = sorted({(h[0], h[1], h[2]) for h in hits})
             for d, num, fn in todo:
                 hp = os.path.join(d, f"xdgame_funcs.{num}.h")
                 try:
