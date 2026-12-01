@@ -44,7 +44,11 @@ livrées en AppImage et capables de **lancer des jeux** recompilés à la demand
 ## To-Do (Kinect 13604)
 Par ordre de priorité. Ce que le banc ne peut pas vérifier se teste sur le Deck. **Validé sur le Deck le 2026-11-27** : lancement et texte, manette du Deck et Afterglow
 (Guide, clavier virtuel, bouton Guide de chaque manette, rebranchement), bibliothèques depuis le Guide, Clock, question de résolution, sous-menu Profile, connexion, création de profil.
-0. **Deck : « cadre noir » après la sélection du profil** (1er/12) : non reproduit au banc RADV + Wayland (connexion, My Xbox, avatar, rejeu Kinect affichés) ; blocage
+0. **Deck : freeze après la connexion au profil** (1er/12 au soir) : **corrigé** (connexion par My Xbox > Sign In > profil : `XamIsUIActive`
+   valait 1 en permanence, `dash.xex` attendait sans fin la fermeture de signin ; désormais export de XAM, voir REPRISE). Kinect Tuner des
+   réglages du Dashboard redirigé vers XAM (s'ouvre). À vérifier sur le Deck avec la nouvelle AppImage ; cadre noir de la vue Kinect : lire les
+   lignes `[nui] trame de squelettes` du journal (personne suivie ou non) avant toute autre hypothèse.
+   Ancien point « cadre noir » après la sélection du profil : non reproduit au banc RADV + Wayland (connexion, My Xbox, avatar, rejeu Kinect affichés) ; blocage
    FIFO de Wayland corrigé (attente bornée, repli MAILBOX). Attendre le fichier `--diag` du Deck (lignes `[ngpu]` : surface, swapchain, part de pixels non noirs)
    avant toute autre hypothèse ; vérifier si le « cadre » est la vue Kinect (noire sans joueur suivi). Détail : [docs/REPRISE.md](docs/REPRISE.md).
 1. **Avatar (priorité)** — 2026-11-28 : Customize Avatar ouvre le **vrai éditeur** `AvatarEditor.xex` recompilé (second exécutable `avatar`, aller-retour par le superviseur, AppImage `f19d6c5a…`) ;

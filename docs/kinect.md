@@ -156,7 +156,9 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   (XUI de XAM, 1937 fonctions, base `0x90100000`, groupe de génération propre, table `0x85600000`), recompilé : menu Tracking / Audio / Calibration,
   pages Sensor Position, Sensor Angle, Body Tracking. Le mode `0x200000` (appel du Hub) n'est qu'une vérification matérielle sans interface quand le
   capteur est sain ; l'interface : `DASH_XAM_REDIRECT=XamShowNuiTroubleshooterUI DASH_TEST_UI=25 DASH_TEST_UI_CALL="XamShowNuiTroubleshooterUI:255,0,0x800000"`.
-  Sa vue caméra (panneau droit) reste vide : le tampon type 5 (320x240, 16 bits) passé par la trame `0x2B002` (+0xAC4) n'est jamais écrit par dashnui,
+  Depuis le 1er/12 (soir), `XamShowNuiTroubleshooterUI` de `dash.xex` (System Settings > Kinect Settings > Kinect Tuner, mode `0x840000`)
+  est redirigé par défaut vers XAM : le Tuner s'ouvre aussi depuis les réglages (il partait au HLE du runtime, qui ne fait rien).
+  Sa vue caméra (panneau droit, « Hand tracking ») reste vide : le tampon type 5 (320x240, 16 bits) passé par la trame `0x2B002` (+0xAC4) n'est jamais écrit par dashnui,
   même cause que le cadre Kinect noir du Dashboard (auteur de l'écriture non identifié).
 - Vue Kinect (cadre noir, notes `work/notes/nui_view2.md`) : en mode léger dashnui ne dessine ni ne résout rien après l'init ; en mode complet
   son moteur tourne sans dessin. Le chemin GPU de `sub_9E70C830` dépend du périphérique `[0x9E7F5698]` (structure de configuration `0x9E7F5680` :
@@ -164,6 +166,10 @@ invitée par `/proc/<pid>/mem` à `0x100000000 + adresse`.
   `sub_92177218`), ni importé (aucun import de variable) : très probablement nul aussi sur la console (chemin optionnel). **Hypothèse retenue** : la
   vue ne montre que les silhouettes des joueurs suivis, noire sans personne (rec3) ; à vérifier avec `rec4`. 9 conteneurs de shaders `0x102A0E0x` (tools/hud_shaders.py). La manette ne déplace pas la sélection dans le Hub (hypothèse : piloté par la main NUI).
 - Bandeau noir en haut du Hub et de l'OOBE corrigé dans `ngpu_core` (`TrackEdram` : écriture de profondeur seulement avec `Z_ENABLE`).
+
+Journal `[nui] trame de squelettes` (toujours actif, 1er/12) : états de suivi des 6 squelettes de la trame que `dash.xex` passe à
+`XamNuiSkeletonScoreUpdate` (`sub_9216F930`), à la première trame, à chaque changement du nombre de suivis et toutes les 60 s.
+Avec le capteur réel et une personne devant, il tranche l'hypothèse « vue noire faute de joueur suivi ».
 
 ## Reste
 

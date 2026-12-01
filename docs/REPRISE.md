@@ -5,7 +5,23 @@ Ce document permet de reprendre le travail sans l'historique de conversation. De
 `XD_SDK`. Le runtime se construit seul quand ses sources changent (`tools/runtime.py`, empreinte ; `cmake/xenondash_runtime.cmake`) : voir [technique.md](technique.md),
 « Mise en place et construction ». Après un `git pull` de cette fusion dans une copie existante : `git submodule sync && git submodule update --init --recursive`,
 puis supprimer à la main `sdk/`, `sdk-unified/` et `third_party/xenondash-sdk/` (non versionnés désormais).
-**Deck, « cadre noir après la sélection du profil » (1er/12, branche `deck-radv-diag`)** : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
+**Deck, « freeze après la connexion au profil » (1er/12 au soir) : cause trouvée et corrigée.** Reproduit au banc en environnement frais
+(HOME neuf, import, création du profil par le Guide, déconnexion, puis **My Xbox > Sign In > tuile du profil**, le chemin du Deck) : `dash.xex`
+(`sub_92316428`) appelle `XamUserLogonEx` puis `XamShowSigninUIp` et attend « interface ouverte » (`0x923165D8`) puis « interface fermée »
+(`0x923165F4`) en ne faisant que redessiner. Notre `XamIsUIActive` (HLE + « pile de scènes +36 au-dessus du repos ») valait **1 en permanence** :
+le repos appris au démarrage tombe à 0 quand la boîte d'erreur de démarrage du HUD se ferme, puis la pile revient à 1 (HUD rechargé). Le
+Dashboard restait donc dans la seconde boucle : images présentées, touches ignorées. Mesure (`DASH_UIACTIVE_TRACE=1`) : l'export de XAM
+(`0x81BFCB8C`, +164 de l'état UI) vaut 0 au repos, 1 pendant signin. Correctif : `XamIsUIActive` du Dashboard = HLE OU cet export
+(`DASH_UIACTIVE_SCENES=1` rétablit l'ancien critère) ; le mode titre garde la pile de scènes. Vérifié : connexion par le hub → My Xbox connecté
+avec l'avatar. Le banc précédent connectait par le Guide (scène visible), d'où l'absence de reproduction.
+**Kinect Tuner du Dashboard** (System Settings > Kinect Settings > Kinect Tuner, `sub_92305A70`, mode `0x840000`) : partait au HLE du runtime
+(retour 0, rien d'affiché ; journal du Deck « XamShowNuiTroubleshooterUI : appel 1 par HLE »). Redirigé par défaut vers XAM recompilé : le
+Tuner s'ouvre (menu, Sensor Position), sa fermeture rend la main. Celui du Guide passait déjà par XAM.
+**Nouveaux journaux toujours actifs** : `[gel]` (un appelant régulier de `XamIsUIActive` muet depuis 8 s pendant qu'un autre appelle encore :
+boucle d'attente de `dash.xex`, avec masque +0, pile +36 et export +164 de XAM ; puis `[gel] reprise`), `[nui] trame de squelettes`
+(états de suivi des 6 squelettes de la trame lue par `dash.xex`, à chaque changement du nombre de suivis et toutes les 60 s) : dira si le
+capteur réel du Deck suit l'utilisateur, condition supposée de la silhouette dans la vue Kinect (cadre noir, hypothèse non prouvée).
+Ancien constat (branche `deck-radv-diag`), « cadre noir après la sélection du profil » : non reproduit. Banc RADV + Wayland réel (GPU Renoir de la machine de
 développement, weston 15 headless extrait hors système, voir [technique.md](technique.md), AppImage) : Welcome, Guide, connexion par le Guide (X puis A), My Xbox
 connecté avec l'avatar, rejeu Kinect `rec2` : tout s'affiche (95-99 % de pixels non noirs). Seul élément noir : la vue Kinect en bas à droite (silhouettes des seuls
 joueurs suivis, voir [kinect.md](kinect.md)) ; c'est peut-être le « cadre noir » observé. Trouvé et corrigé : sous Wayland, le FIFO de Mesa (fifo-v1/commit-timing)
