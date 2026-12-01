@@ -20,10 +20,7 @@ dashboards/*/*.log
 tools/xexinfo/build/
 tools/xexinfo/build.log
 work/
-sdk/
-sdk-unified/
-third_party/*
-!third_party/xenondash-sdk
+third_party/
 __pycache__/
 
 # Régénérations de test de tools/port_dashboard.sh

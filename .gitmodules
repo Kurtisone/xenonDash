@@ -1,4 +1,70 @@
-[submodule "third_party/xenondash-sdk"]
-	path = third_party/xenondash-sdk
-	url = forgejo:kurtisone/xenondash-sdk.git
-	branch = main
+# Dépendances externes du runtime (runtime/thirdparty) : mêmes URL et commits que dans l'ancien dépôt xenondash-sdk.
+# Clone : git clone --recursive (ou git submodule update --init --recursive) ; voir docs/technique.md.
+[submodule "runtime/thirdparty/libmspack"]
+	path = runtime/thirdparty/libmspack
+	url = https://github.com/kyz/libmspack.git
+[submodule "runtime/thirdparty/glslang"]
+	path = runtime/thirdparty/glslang
+	url = https://github.com/KhronosGroup/glslang.git
+[submodule "runtime/thirdparty/FFmpeg"]
+	path = runtime/thirdparty/FFmpeg
+	url = https://github.com/wmarti/FFmpeg.git
+	branch = xenia-ffmpeg-canary-full
+[submodule "runtime/thirdparty/tomlplusplus"]
+	path = runtime/thirdparty/tomlplusplus
+	url = https://github.com/marzer/tomlplusplus.git
+[submodule "runtime/thirdparty/simde"]
+	path = runtime/thirdparty/simde
+	url = https://github.com/simd-everywhere/simde.git
+[submodule "runtime/thirdparty/xxHash"]
+	path = runtime/thirdparty/xxHash
+	url = https://github.com/Cyan4973/xxHash.git
+[submodule "runtime/thirdparty/spdlog"]
+	path = runtime/thirdparty/spdlog
+	url = https://github.com/gabime/spdlog.git
+[submodule "runtime/thirdparty/fmt"]
+	path = runtime/thirdparty/fmt
+	url = https://github.com/fmtlib/fmt.git
+[submodule "runtime/thirdparty/catch2"]
+	path = runtime/thirdparty/catch2
+	url = https://github.com/catchorg/Catch2.git
+[submodule "runtime/thirdparty/utfcpp"]
+	path = runtime/thirdparty/utfcpp
+	url = https://github.com/nemtrif/utfcpp.git
+[submodule "runtime/thirdparty/vulkan-headers"]
+	path = runtime/thirdparty/vulkan-headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+[submodule "runtime/thirdparty/vulkan-loader"]
+	path = runtime/thirdparty/vulkan-loader
+	url = https://github.com/KhronosGroup/Vulkan-Loader.git
+[submodule "runtime/thirdparty/moltenvk"]
+	path = runtime/thirdparty/moltenvk
+	url = https://github.com/KhronosGroup/MoltenVK.git
+[submodule "runtime/thirdparty/vulkan-memory-allocator"]
+	path = runtime/thirdparty/vulkan-memory-allocator
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+[submodule "runtime/thirdparty/imgui"]
+	path = runtime/thirdparty/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "runtime/thirdparty/spirv-tools"]
+	path = runtime/thirdparty/spirv-tools
+	url = https://github.com/KhronosGroup/SPIRV-Tools.git
+[submodule "runtime/thirdparty/spirv-headers"]
+	path = runtime/thirdparty/spirv-headers
+	url = https://github.com/KhronosGroup/SPIRV-Headers.git
+[submodule "runtime/thirdparty/cli11"]
+	path = runtime/thirdparty/cli11
+	url = https://github.com/CLIUtils/CLI11
+[submodule "runtime/thirdparty/o1heap"]
+	path = runtime/thirdparty/o1heap
+	url = https://github.com/pavel-kirienko/o1heap.git
+[submodule "runtime/thirdparty/sdl3"]
+	path = runtime/thirdparty/sdl3
+	url = https://github.com/libsdl-org/SDL
+	branch = release-3.4.x
+[submodule "runtime/thirdparty/inja"]
+	path = runtime/thirdparty/inja
+	url = https://github.com/pantor/inja.git
+[submodule "runtime/thirdparty/tracy"]
+	path = runtime/thirdparty/tracy
+	url = https://github.com/wolfpld/tracy.git
