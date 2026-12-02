@@ -129,7 +129,9 @@ Blades : polices/flash via XeBuilds (`--flash-dir`) ; 5759/4532 empruntent 6717.
 
 ## Licences
 
-GPL-3.0 (code Skate1Native ← UnleashedRecomp) ; MIT/BSD/zlib/Apache/LGPL compatibles, `ngpu_core/THIRD_PARTY.md`. Skate1Native/Trials = ReXGlue 0.10.0 `c94f5eb`, correctifs dans `runtime/`.
+GPL-3.0 (code Skate1Native ← UnleashedRecomp) ; MIT/BSD/zlib/Apache/LGPL compatibles, `ngpu_core/THIRD_PARTY.md`.
+⚠ `TekRantGaming/Trials-ReVolution-Collection` : AUCUNE licence (vérifié 2/12), aucun accord → ✗ reprendre son code. Ses `sdk-patches/0001-0021` (entrés dans `runtime/` par les imports `bde9d2b`/`773df68`) et notre portage Vulkan de ses correctifs (`3e949bc`) retirés le 2/12. Reste : nos fichiers du fork (portage Linux, `xenosrecomp/` 0003). ⚠ L’historique git contient encore le code retiré.
+ Skate1Native/Trials = ReXGlue 0.10.0 `c94f5eb`, correctifs dans `runtime/`.
 
 ## Problèmes connus
 

@@ -7,7 +7,7 @@ Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux co
 |---|---|---|
 | 0001 | Skate1Native (GPL-3.0) | clé = hachage microcode, SPIR-V sans zstd, normales demi-flottantes, registres non nommés |
 | 0002 | XenonDash | shaders sans table de constantes, échantillonneurs non nommés |
-| 0003 | Trials ReVolution | memexport, LOD texture, branche else, cube, pixels invités |
+| 0003 | XenonDash, écrit pour le fork Trials ReVolution (`tools/native/xenosrecomp.patch`, 473/473 lignes `git blame` Kurtisone) | memexport, LOD texture, branche else, cube, pixels invités |
 | 0004 | XenonDash | 0003 derrière `XENOS_RECOMP_TRIALS` |
 | 0005 | XenonDash | indice tfetch masqué à 16 échantillonneurs |
 | 0006 | XenonDash | `SampleLevel` en VS, entrées dédoublonnées |
