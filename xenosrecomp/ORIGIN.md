@@ -1,0 +1,19 @@
+# xenosrecomp : origine
+
+Amont `hedge-dev/XenosRecomp` `990d03b`, MIT (`LICENSE.md`, `README.md` d'origine). Intégré le 2026-12-02 : sources corrigées directement ici (✗ série de patches ; ancienne série : `git show 0fe481e:patches/xenosrecomp/<f>`, en-têtes = causes et mesures).
+Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux commits de l'amont. Build : `tools/build_xenosrecomp.sh` → `build/` (ignoré).
+
+| n° | origine | changement |
+|---|---|---|
+| 0001 | Skate1Native (GPL-3.0) | clé = hachage microcode, SPIR-V sans zstd, normales demi-flottantes, registres non nommés |
+| 0002 | XenonDash | shaders sans table de constantes, échantillonneurs non nommés |
+| 0003 | Trials ReVolution | memexport, LOD texture, branche else, cube, pixels invités |
+| 0004 | XenonDash | 0003 derrière `XENOS_RECOMP_TRIALS` |
+| 0005 | XenonDash | indice tfetch masqué à 16 échantillonneurs |
+| 0006 | XenonDash | `SampleLevel` en VS, entrées dédoublonnées |
+| 0007 | XenonDash | locations TexCoord 8+ |
+| 0008 | XenonDash | en-têtes VS 13604 : listes compactées, fetch non déclarées, textures 1D |
+| 0009 | XenonDash | vfetch indexé (palettes d'os) |
+| 0010 | XenonDash | constantes de boucle PS i16..31 hors Trials |
+| 0011 | XenonDash | 64 registres, exports mémoire sans nom omis (dashnui) |
+| 0012 | XenonDash | shader invalide/refusé DXC écarté, VS kill, interpolants Normal+, booléens sans nom |

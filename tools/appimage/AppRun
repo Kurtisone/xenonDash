@@ -185,7 +185,7 @@ ready() { [ -f "$DATA/.ready" ] && [ -f "$DATA/dash.xex" ]; }
 LINK=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}/runtime-$VERSION
 mkdir -p "$(dirname "$LINK")" 2>/dev/null
 ln -sfn "$SHARE" "$LINK"
-XRE=$LINK/work/XenosRecomp-unified/build/XenosRecomp
+XRE=$LINK/xenosrecomp/build/XenosRecomp
 if [ -x "$XRE/XenosRecomp" ]; then
   export XD_XENOSRECOMP=$XRE/XenosRecomp
   LD_LIBRARY_PATH=$XRE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH

@@ -21,6 +21,7 @@ dashboards/*/out/
 dashboards/*/runs/
 dashboards/*/*.log
 tools/xexinfo/build/
+xenosrecomp/build/
 tools/xexinfo/build.log
 tools/xexinfo/build.configure.log
 work/

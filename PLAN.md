@@ -30,11 +30,13 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 
 ## Entretien
 
+- ⚠ `dashboards/2.0.13604.0-xam/assets/sep/` ABSENT de la copie principale (constaté 2/12) : `xd build` neuf impossible ; 5 XEX à recopier (source : `20352400/` de la MAJ ou `SystemExtPartition/20352400/` des données importées).
 - ✗ **Décision utilisateur** : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
 - ✗ Tests runtime : 7 échecs/1707 (1/12) à corriger ou marquer.
 - ✗ À la prochaine modif de `runtime/` : 2 commentaires citent `xam_13604_compilation.md` (→ `xam_recompile.md`).
 - ✗ `work/notes/` (hors dépôt, cité par `kinect.md`) : exemplaire unique ; sauvegarder ou distiller.
-- ✗ Reconstruire `work/XenosRecomp-unified` (RUNPATH périmé).
+- ✗ `XENOS_RECOMP_TRIALS` activé nulle part (Trials refusé) : garder ou retirer le code Trials ReVolution de `xenosrecomp/`.
+- ✗ XenonRecomp (`xexinfo`) encore cloné dans `third_party/` : intégrer ?
 
 ## Risques
 

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ngpu_core : reprise de Skate1Native tools/d3d/compile_native_shaders.sh (commit 81805f51), chemins adaptes.
 # Compile the core's own shaders (ngpu_core/src/shaders/*.hlsl) to SPIR-V embedded in
-# ngpu_core/src/shaders/native_shaders.h, with the DXC of XenosRecomp (tools/build_xenosrecomp.sh -> work/XenosRecomp-unified).
+# ngpu_core/src/shaders/native_shaders.h, with the DXC of XenosRecomp (tools/build_xenosrecomp.sh -> xenosrecomp).
 set -euo pipefail
 cd "$(dirname "$0")/../.."  # ngpu_core/
-XR="${XENOSRECOMP:-$PWD/../work/XenosRecomp-unified}"
+XR="${XENOSRECOMP:-$PWD/../xenosrecomp}"
 DXC="$XR/thirdparty/dxc-bin/bin/x64/dxc-linux"
 export LD_LIBRARY_PATH="$XR/thirdparty/dxc-bin/lib/x64"
 OUT=${OUT:-src/shaders/native_shaders.h}

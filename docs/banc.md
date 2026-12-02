@@ -31,4 +31,3 @@ gdb : `handle SIGSEGV nostop noprint pass` obligatoire (sinon faux plantages `[r
 - `dash_shaders.py` : `xxhsum`≤0.8.1.
 - `generated/**` : sondes temporaires seulement.
 - Runtime : `runtime.py status` / `ensure --force`.
-- `work/XenosRecomp-unified` : RUNPATH vers un worktree supprimé → ✗ `libdxcompiler.so` hors outils qui posent `LD_LIBRARY_PATH` ; reconstruire : `build_xenosrecomp.sh`.

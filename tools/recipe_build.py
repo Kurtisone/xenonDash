@@ -43,7 +43,7 @@ TEMPLATE = os.path.join(TOOLS, "templates", "game")
 # l'AppImage, runtime precompile embarque (out/runtime/stage). REXGLUE n'est utilisable qu'apres rexglue_bin().
 REXGLUE = xd_runtime.rexglue()
 XENOSRECOMP = os.environ.get(
-    "XD_XENOSRECOMP", os.path.join(ROOT, "work", "XenosRecomp-unified", "build", "XenosRecomp", "XenosRecomp"))
+    "XD_XENOSRECOMP", os.path.join(ROOT, "xenosrecomp", "build", "XenosRecomp", "XenosRecomp"))
 XENOSRECOMP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(XENOSRECOMP)))
 STAGES = ["identify", "prepare", "extract", "scaffold", "codegen", "shaders", "compile", "bootstrap"]
 RECIPE_SCHEMA = 1
@@ -261,20 +261,12 @@ def rexglue_bin():
 
 def ensure_engine():
     """Moteur de recompilation a jour avant le calcul de la cle du cache (developpement seulement ; l'AppImage embarque des outils
-    precompiles) : runtime (tools/runtime.py, reconstruit si ses sources ont change) et XenosRecomp unifie (tools/build_xenosrecomp.sh,
-    reconstruit si la serie patches/xenosrecomp a change ; sans effet sinon). XD_XENOSRECOMP designe un binaire fourni : rien a construire."""
+    precompiles) : runtime (tools/runtime.py, reconstruit si ses sources ont change) et XenosRecomp (tools/build_xenosrecomp.sh,
+    compilation incrementale de xenosrecomp/). XD_XENOSRECOMP designe un binaire fourni : rien a construire."""
     rexglue_bin()
     script = os.path.join(TOOLS, "build_xenosrecomp.sh")
     if xd_runtime.packaged() or os.environ.get("XD_XENOSRECOMP") or not os.path.isfile(script):
         return
-    pdir = os.path.join(ROOT, "patches", "xenosrecomp")
-    want = hashlib.sha256(b"".join(open(os.path.join(pdir, f), "rb").read() for f in sorted(os.listdir(pdir))
-                                   if f.endswith(".patch"))).hexdigest()
-    stamp = os.path.join(XENOSRECOMP_DIR, ".unified-patches")
-    have = open(stamp).read().strip() if os.path.isfile(stamp) else ""
-    if os.path.isfile(XENOSRECOMP) and have.startswith(want):
-        return
-    log("XenosRecomp unifie absent ou serie de correctifs modifiee : tools/build_xenosrecomp.sh")
     r = subprocess.run(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if r.returncode or not os.path.isfile(XENOSRECOMP):
         raise RecipeError("construction de XenosRecomp impossible :\n" + r.stdout[-1500:])
@@ -290,11 +282,11 @@ def runtime_id():
 
 
 def xenosrecomp_id():
-    pdir = os.path.join(ROOT, "patches", "xenosrecomp")
     h = hashlib.sha256()
-    if os.path.isdir(pdir):
-        for f in sorted(os.listdir(pdir)):
-            h.update(open(os.path.join(pdir, f), "rb").read())
+    common = os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")   # lu par XenosRecomp a l'execution
+    if os.path.isfile(common):
+        with open(common, "rb") as f:
+            h.update(f.read())
     if os.path.isfile(XENOSRECOMP):   # hachage du binaire (pas seulement sa taille : un correctif peut garder la meme taille)
         with open(XENOSRECOMP, "rb") as f:
             for blk in iter(lambda: f.read(1 << 20), b""):
@@ -970,7 +962,7 @@ class Build:
         except RecipeError as e:
             errs.append(str(e))
         if not os.path.isfile(XENOSRECOMP):
-            errs.append(f"{XENOSRECOMP} manquant : XenosRecomp unifie : tools/build_xenosrecomp.sh")
+            errs.append(f"{XENOSRECOMP} manquant : XenosRecomp : tools/build_xenosrecomp.sh")
         if self.container:
             errs.append("l'option conteneur (--container) est documentee (docs/jeux.md) mais non implementee ici")
         if errs:
@@ -1209,7 +1201,7 @@ class Build:
         img = os.path.join(sh, "image")
         run_logged([rexglue_bin(), "dump-xex", self.xex, img], lp)
         run_logged(py + [os.path.join(tools, s["image_shaders"]), img, inp], lp)
-        # 3. XenosRecomp unifie
+        # 3. XenosRecomp
         prog.update(message="XenosRecomp (SPIR-V)")
         env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
                "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
