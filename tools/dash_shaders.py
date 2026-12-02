@@ -115,7 +115,7 @@ def batch(src, out, root, text_fix=None, log=None):
         name = f[:-4]
         h, o = f"{out}/ui_{name}.hlsl", f"{out}/ui_{name}.spv"
         try:
-            r = subprocess.run([X, os.path.join(src, "ui", f), h, INC], capture_output=True, text=True, timeout=60)
+            r = subprocess.run([X, os.path.join(src, "ui", f), h, INC], capture_output=True, text=True, env=env, timeout=60)
             if r.returncode != 0 or not os.path.exists(h):
                 fails.append((name, "recomp", (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1][:160]))
             else:

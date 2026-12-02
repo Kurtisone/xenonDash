@@ -37,7 +37,7 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 ## Variables
 
 `DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`.
-`tools/kinect/kinect_probe info|depth|color|tilt|led|accel|calib`.
+`tools/kinect/` → `kinect_probe info|depth|color|tilt|led|accel|calib`.
 ⚠ tilt bas = depth 100 % invalide (`accel`, `tilt 0` avant enregistrement). SIGKILL laisse le flux actif (reg 06=2), sans danger.
 
 ## Voix « Xbox » : ✗ hors portée (jamais simulée)
@@ -51,7 +51,7 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 
 Étapes : `historique/kinect.md`.
 
-## Accès USB sans udev (AppImage)
+## Accès au capteur sans udev (AppImage)
 
 Nœuds root 0664 → `LIBUSB_ERROR_ACCESS`. `tools/appimage/kinect_access.sh` (AppRun) : sysfs → si RW rien ; sinon question (kdialog/zenity/tty ; 120 s, 60 Gamescope) Autoriser/Pas maintenant/Ne plus demander ; 1 élévation/session : `pkexec` (127 si absent) → `sudo -A` → `sudo` ; veilleur root (script passé à `sh -c` : root ne lit pas le FUSE) pose `setfacl u:<uid>:rw` sur ces nœuds, resurveille 1 s (rebranchement ≤1 s ; host retente 2 s), s'arrête 30 s après dernier `dash|avatar|xdgame|AppRun`. ✗ chmod/chown/installation. Log `~/.local/share/xenondash/kinect-access.log`. Refus → démarre sans capteur, mémorisé session (`$XDG_RUNTIME_DIR/xenondash-kinect-refused`).
 Brancher AVANT lancement. `XENONDASH_KINECT_ACCESS=auto|none|udev` | 1er mot de `~/.config/xenondash/kinect-access`. `--install-udev` (`60-xenondash-kinect.rules`, perdu aux MAJ SteamOS ?), `--uninstall-udev`, `--kinect-check`.

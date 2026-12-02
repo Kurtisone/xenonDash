@@ -16,6 +16,7 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 ## To-Do Kinect 13604 (priorité ; ~ = en cours/à vérifier Deck)
 
 - ~ **Squelette** : « 0 suivi(s) », vue noire, Hand Tracking → `REPRISE.md`.
+- ✗ **SIGSEGV `DASH_KINECT_FIRSTUSE=1`** (`CompleteRequest`, `kernel_kinect.cpp`) : bloque le test du suivi complet.
 - ~ **Deck, AppImage 1/12** : gel post-connexion, Kinect Tuner réglages, accès USB ACL → valider Mode Bureau + Mode Jeu.
 - ~ **Avatar** : `AvatarEditor.xex` recompilé, ✓ banc, à vérifier Deck. Reste : Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profil de la seule manette 2, icônes de grilles (`xam_recompile.md`).
 - ✗ **Toast « signed out »** : déconnexion hors de l'étape XAM qui met le toast en file ; chercher autre chemin (pas dans `XN_`).
@@ -26,6 +27,14 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 - ✗ **Médias** : lecture ; sources Computer/Portable Device/Current Disc ; lecteur réel `\Device\CdRom0`.
 - ~ **Jeux** : Kinect Adventures! intro+copyright (menu attend joueur suivi) ; Trials Fusion image noire ; Crackdown (recette dédiée) ; ISO/GOD réels.
 - ✗ **Audio Kinect** (micros, voix « Xbox ») : sans firmware `audios.bin` servi (`kinect.md`).
+
+## Entretien
+
+- ✗ **Décision utilisateur** : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
+- ✗ Tests runtime : 7 échecs/1707 (1/12) à corriger ou marquer.
+- ✗ À la prochaine modif de `runtime/` : 2 commentaires citent `xam_13604_compilation.md` (→ `xam_recompile.md`).
+- ✗ `work/notes/` (hors dépôt, cité par `kinect.md`) : exemplaire unique ; sauvegarder ou distiller.
+- ✗ Reconstruire `work/XenosRecomp-unified` (RUNPATH périmé).
 
 ## Risques
 

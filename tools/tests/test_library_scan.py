@@ -34,7 +34,7 @@ def patched_xex(title_id):
     return bytes(x)
 
 
-@unittest.skipUnless(os.path.isfile(tf.SKATE_XEX) and os.path.isdir(tf.TRIALS_PKG_DIR), "jeux réels absents")
+@unittest.skipUnless(os.path.isfile(tf.SKATE_XEX) and os.path.isdir(tf.TRIALS_PKG_DIR) and tf.DECODEUR, "jeux réels ou décodeur XEX absents")
 class Scan(tf.TmpCase):
     def setUp(self):
         super().setUp()

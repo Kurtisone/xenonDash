@@ -7,7 +7,7 @@
 - Journaux toujours actifs : `[gel]` (boucle d'attente `dash.xex`) ; `[nui] trame de squelettes` (états des 6, à chaque changement + /60 s). Deck : `~/.local/share/xenondash/logs/`, rapport `AppImage --diag` ; résumé `tools/xd log f`.
 - Kinect natif servi (pilote hôte, HLE noyau, `dashnui` 30 i/s, Guide Kinect, Hub, Tuner recompilés) → `kinect.md`. Kinect Adventures! : intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Dépôt unique, runtime dans `runtime/` (✗ sous-module SDK, `sdk/`, `XD_SDK`). Interfaces : Blades 1888-6770, NXE 7357-9199 (✗ portée), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0-xam` unique variante Kinect (`main.cpp` : `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
-- Ouverts en tête : vue Kinect noire ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`.
+- Ouverts en tête : vue Kinect noire ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
 
 ## ⚠ Pièges majeurs (complet : `banc.md`)
 
@@ -31,6 +31,7 @@ Pistes `?` :
 3. étalonnage profondeur
 4. modèles de suivi chargés par `XamContentOpenFile` (ord 617, lr `0x921772AC`)
 5. format/échelle des images de profondeur remises aux rappels
+6. suivi complet (`4000011B`) = chemin first use (`DASH_KINECT_FIRSTUSE=1`), qui plante aujourd'hui (SIGSEGV `CompleteRequest`) : le corriger permettrait de tester ce mode.
 
 Enquête : (1) lister ce que `dashnui`+XAM demandent avant un squelette (`DASH_KINECT_TRACE=1`, `[kinect]`, Ghidra) ; (2) rejeu `rec2`/`rec4` (`DASH_KINECT_REPLAY`) : un joueur a-t-il déjà été suivi ? ; (3) source des données manquantes (réponses PsCam réelles, paquet d'origine) ; (4) corriger fidèlement, ✗ squelette simulé. Test final : debout 2,5-3 m bras écartés → `--diag`, ligne `[nui]`.
 Hors portée sans audio : commande vocale « Xbox ».

@@ -7,7 +7,8 @@
 - **`tools/banc_suite.py run`** (~4 min, rc 0/1) : Welcome, My Xbox, Game/Video Library, Console Settings, Screen Resolution, Guide, Sign In, Guide connecté ; captures vs réfs ; log sans `*** STOP`/`[fibre]`, découverte affichage présente, 0 `[error]` hors `ERROR_ALLOWED` (vide) ; CPU/fil après Guide. Régressions témoins `--env DASH_VIDEO_DISCOVERY=0`, `DASH_XAM_FIBER_FIX=0`. Réfs `<copie principale>/work/banc/refs/2.0.13604.0-xam` ; changement voulu : 2 `run`, regarder, `refs <exec> --calib <autre>` ; `init` refait l'instantané.
 - **Watchpoint in-process** (qui écrit ?) : `perf_event_open` `PERF_TYPE_BREAKPOINT`, `HW_BREAKPOINT_W`, `bp_addr`=hôte, `sigtrap=1 remove_on_exec=1 inherit=1 inherit_thread=1`, sur chaque `/proc/self/task` ; SIGTRAP `si_code==TRAP_PERF` → `backtrace_symbols_fd`, chaîner. OK avec `ptrace_scope=1 perf_event_paranoid=2`. Code temporaire `dashboards/<v>/src/` (GLOB), à retirer.
 - Visuel = capture regardée. Écran X par tâche, `ulimit -c 0`, `XKEYS_HOLD=0.12` (0.8 si entrées lentes ; appuis ignorés pendant animations).
-- Shaders : `DASH_NGPU_SHADERS`/`DASH_HUD_SHADERS` ; 258/258 dash, 34/34 HUD (mesure banc ; import : 33/34).
+- Shaders : `DASH_NGPU_SHADERS`/`DASH_HUD_SHADERS` ; 258/258 dash (banc), 34/34 HUD (2/12).
+- Docs ↔ code : `tools/tests/test_docs.py` (chemins et variables cités, renvois du code vers une section ou un palier des docs) ; renommer une section citée = le test casse.
 - Manifeste/overrides changés → `regen_xam_modules.py` puis build.
 - Builds longs en fond, attente bornée, 1 à la fois, 1 agent par groupe de fichiers.
 
@@ -30,3 +31,4 @@ gdb : `handle SIGSEGV nostop noprint pass` obligatoire (sinon faux plantages `[r
 - `dash_shaders.py` : `xxhsum`≤0.8.1.
 - `generated/**` : sondes temporaires seulement.
 - Runtime : `runtime.py status` / `ensure --force`.
+- `work/XenosRecomp-unified` : RUNPATH vers un worktree supprimé → ✗ `libdxcompiler.so` hors outils qui posent `LD_LIBRARY_PATH` ; reconstruire : `build_xenosrecomp.sh`.
