@@ -1,3 +1,6 @@
+# État local de Claude Code (worktrees jetables, réglages)
+.claude/
+
 # Fichiers Microsoft (firmware, exécutables, polices, ressources) : ne jamais versionner
 firmware/
 dashboards/*/assets/

@@ -9,6 +9,7 @@ import hashlib
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,23 @@ TRIALS_PKG_DIR = os.path.join(HOME, "Projects/TrialsReVolution/Trials Fusion XBL
 TRIALS_XEX = os.path.join(HOME, "Projects/TrialsReVolution/games/trials_fusion/assets/default.xex")
 FIRMWARE_PIRS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware/2.0.13604.0/su20076000_00000000")
 SKATE_XEX = os.path.join(SKATE_DIR, "default.xex")
+
+
+def _decodeur_copie_principale():
+    """Dans un worktree, rexglue et xexinfo ne sont pas construits : emprunter ceux de la copie principale (lecture seule)."""
+    if xc.find_decoder():
+        return
+    r = subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    if r.returncode:
+        return
+    racine = os.path.dirname(r.stdout.strip())
+    for var, rel in (("XD_REXGLUE", "out/runtime/stage/bin/rexglue"), ("XD_XEXINFO", "tools/xexinfo/build/xexinfo")):
+        if os.path.isfile(os.path.join(racine, rel)):
+            os.environ.setdefault(var, os.path.join(racine, rel))
+
+
+_decodeur_copie_principale()
+DECODEUR = xc.find_decoder() is not None        # sans décodeur, les noms et icônes des jeux réels sont illisibles
 
 
 # ---------------------------------------------------------------------------------------------
@@ -260,7 +278,7 @@ class TmpCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
 
-@unittest.skipUnless(os.path.isfile(SKATE_XEX), "Skate absent")
+@unittest.skipUnless(os.path.isfile(SKATE_XEX) and DECODEUR, "Skate ou décodeur XEX absent")
 class RealSkate(unittest.TestCase):
     def test_dir(self):
         self.assertEqual(xc.detect(SKATE_DIR), "dir")

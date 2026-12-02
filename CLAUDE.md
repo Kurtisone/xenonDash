@@ -34,7 +34,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `worktree n` | worktree jetable + assets (hardlinks) + sous-modules |
 
 `--dry-run` : `build appimage run clean sync worktree`. À froid : runtime 3-10 min, codegen 2-6, Dashboard ~10. Requis : `dashboards/2.0.13604.0-xam/assets/` (hors dépôt).
-`test` : 24 tests ; dans un worktree 2 échecs `test_library_*` (nom « skate. »), verts en copie principale.
+`test` : 27 tests, dont `test_docs.py` (cohérence docs ↔ code) ; worktree : décodeur XEX emprunté à la copie principale.
 
 ## Carte
 

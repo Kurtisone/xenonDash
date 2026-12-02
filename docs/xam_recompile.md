@@ -2,6 +2,10 @@
 
 Chargés dans le processus du Dashboard, rendu natif. Mesures nov. 2026 au banc. Paliers A-N5 et correctifs datés : `historique/xam_recompile.md`.
 
+## Paliers (repères cités par le code ; récit : `historique/xam_recompile.md`)
+
+palier A XAM décodé + codegen · palier B hub noir = tables de fonctions superposées à dash · palier C `function_table_base` · palier D hub avec XAM · palier E redirection des imports · palier F `XamShowMessageBoxUI` acceptée · palier G HUD recompilé + imports des modules · palier H manette virtuelle `XInputd*` · palier N2 rendu natif du HUD · palier N3 vk/createprofile, tas 8/9 séparés, `regen_xam_modules.py` · palier N4 profil par XAM + STFS · palier N5 boîtes HUD depuis l'hôte.
+
 ## Modules (`dash_manifest.toml` `[[modules]]`, 13)
 
 | module | chemin invité | base | table | rôle |
@@ -79,7 +83,7 @@ D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVert
 - Fond atténué : 1er dessin (quad plein, vs `509E…` ps `4D19…`, `ColorFactor` .22) sauté, facteur appliqué au Dashboard dans la bbox (? vs console).
 - `VdRegisterXamGraphicsNotification`/`VdCallGraphicsNotificationRoutines` (`kernel_video.cpp`) : rappel `818A04F8` msg 2 (`X_DISPLAY_INFO`) puis 1, sinon sommets NaN. `VdQuerySystemCommandBuffer`=1.
 - Overlay D1OVL (reg `1860-186B`, PM4 type0 dans tampon système) : toasts 244x90 bas-centre, sans entrées.
-- Shaders `tools/hud_shaders.py extract|translate` : 34 conteneurs `102A0E0x` (29 PS 5 VS), 33 OK (✗ VS `817F9550` jamais demandé) ; nom = XXH3-64 microcode vfetch à 0 ; `DASH_HUD_SHADERS`.
+- Shaders `tools/hud_shaders.py extract|translate` : 34 conteneurs `102A0E0x` (29 PS 5 VS), 34/34 traduits (mesuré 2/12) ; nom = XXH3-64 microcode vfetch à 0 ; `DASH_HUD_SHADERS`.
 - HUD tourne dès image 2 (chrome de chargement sans demande ; `DASH_HUD_CHROME=1`).
 
 ## Entrées (palier H, `common/src/kernel_xinputd.cpp`)

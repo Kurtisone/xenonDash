@@ -55,14 +55,21 @@ EOF
 ```
 `tools/container/in_container.sh` : runtime+Dashboard+AppImage (dépôt monté au même chemin).
 
-## Porter une version
+## Porter une nouvelle version
 
 `tools/port_dashboard.sh firmware/<v> <v>` (`port_dashboard.py --help`). Procédure : `historique/technique.md`. 13604 : paquet `su20076000_00000000` sha256 `a2e9b70c…`, 3 itérations, ~4 min.
 
 ## XAM recompilé
 
 13604 : `xam_recompile.md`. Prototype 17559 (`2.0.17559.0-xam`, reporté) : `tools/codegen_module.py`, 19 972 fn, 906 imports noyau fournis ; `DASH_XAM_MODULE=1` charge, `=2` + entrée `0x81696AF0` (7 fils) ; bloqué : 1er fil lit `0x274` (singleton non init : `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Imports Dashboard liés au HLE à la compilation → servir par XAM = `REX_HOOK_RAW` + `XexModule::GetProcAddress`.
-Correctifs noyau/HLE datés : `historique/technique.md`.
+
+## Noyau et HLE : correctifs et causes
+
+Archivés : `historique/technique.md`.
+
+## Profil joueur, succès et contenu
+
+6770 (HLE) : `historique/technique.md`. 13604 : XAM recompilé, `xam_recompile.md` « Profil / stockage ».
 
 ## Lancer des jeux (`common/src/dash_launch.cpp` ; suite : `jeux.md`)
 

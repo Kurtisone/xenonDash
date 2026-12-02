@@ -37,9 +37,9 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 - Constantes de boucle PS `i16..31` : `SharedConstants.pixelLoops` (+1312), patch 0010 ; `SHADER_VERSION` 2.
 - `ShaderProvider` : `Map` (fichiers) | `Static` (Skate). `PhysicalWriteWatcher` (pages protégées). `Profile` : `interface_/corner_vertex_shaders`, `scene_pitch_min/max` (vide au Dashboard).
 
-## 13604 (`front_profile.cpp`), D3D 2.0.20158
+## Dashboard Kinect 13604 (`front_profile.cpp`), D3D 2.0.20158
 
-Famille `dash-13604` (`d3d_signatures/references.toml`) ; `d3d_match analyze` 20 rôles à 1,0 (circulaire ; preuve = rendu).
+Famille `dash-13604` (`d3d_signatures/references.toml`) ; `d3d_match analyze` (mesuré 2/12) : supported, 11/11 requis, 3/4 optionnels (✗ `GpuBeginShaderConstantF4`), 25/35 rôles ≥0,85 ; avec `--exclude dash-13604` : supported aussi (23/35). Circulaire pour les adresses ; preuve = rendu.
 
 | rôle | adresse | détail |
 |---|---|---|
@@ -67,9 +67,10 @@ Famille `dash-13604` (`d3d_signatures/references.toml`) ; `d3d_match analyze` 20
 
 Détail → `xam_recompile.md`. Layout `hud_xam13604.h` : registres canoniques+1088 ; shaders courants `+12944` PS, `+12948` VS. Objets : conteneur ancien `102A0E0x` (VS `+592`, PS `+52`), microcode `+28/+0C` ; clé XXH3 vfetch=0 ; `hud_shaders.py` → `<clé>.spv/.cont`. Sortie `ReadResolved` (WaitIdle+buffer neuf, OK ~30 i/s) → `ngpu::HudComposite` (bilinéaire).
 
-## 6770 (reportée)
+## Façade 6770 (reportée)
 
-`historique/ngpu_core.md`.
+Adresses, tables, rampe d'affichage : `historique/ngpu_core.md`.
+« D3D entry points » (cité par `references.toml`) = table des fonctions tracées de TrialsReVolution (appui des signatures `fusion-21256`).
 
 ## Shaders
 
@@ -105,6 +106,6 @@ dashboards/2.0.13604.0-xam/e2e_natif.sh [s] [display]
 native_gpu/tools/run_headless_native.sh <display> <s> <nom>                                # DASH_BIN=oracle
 ```
 - ⚠ runtime ≠ `librexgpu-xenos.so` copié → oracle plante au boot.
-- Diag : `DASH_NGPU_{DRAWINFO=img, DRAWRANGE=a:b, DRAWSKIP=a:b, REGVARY=img, REGDUMP=img, DUMP=img:f.ppm, DUMPRES, STATS=1, EVLOG, GAMMA, PIXLOG=img:x,y, TEXPIX, POINT=1, NODRAW=1, UPMAX=N, NUIDUMP, NUIREADBACK=0, GPUCALLBACKS=0}`. `DASH_NGPU_OBSERVE=N`+xenos (oracle dessine N premiers) vs `UPMAX` → 1er dessin divergent. `DASH_NGPU_DIAG=1` → `[ngpu-diag]` (fps, temps/600 img, boucle HUD).
+- Diag : `DASH_NGPU_{DRAWINFO=img, DRAWRANGE=a:b, DRAWSKIP=a:b, REGVARY=img, REGDUMP=img, DUMP=img:f.ppm, DUMPRES, STATS=1, EVLOG, GAMMA, PIXLOG, TEXPIX, POINT=1, NODRAW=1, UPMAX=N, NUIDUMP, NUIREADBACK=0, GPUCALLBACKS=0}`. `DASH_NGPU_PIXLOG=img:x,y`. `DASH_NGPU_OBSERVE=N`+xenos (oracle dessine N premiers) vs `UPMAX` → 1er dessin divergent. `DASH_NGPU_DIAG=1` → `[ngpu-diag]` (fps, temps/600 img, boucle HUD).
 
 Docs anciennes : `git show d96c252:docs/{ngpu_core,rendu_natif}.md`.

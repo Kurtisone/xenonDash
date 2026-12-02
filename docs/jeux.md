@@ -97,7 +97,7 @@ Limite : fn par pointeur invisibles → « Call to invalid or unregistered funct
 | Skate | 5632 | 16/16 | 12688/12428/10896 | ✓ |
 | Dash 6770 | 6132.4 | 15/16 (BeginTiling .77) | idem | refus (façade propre) |
 | Kinect Adventures! 4D5308ED | 11775.3 | 16/16 | 12872/12612/10896 | ✓ |
-| Dash 13604 | 20158 | 6/16 (avant famille `dash-13604` ? cf `ngpu_core.md` : 20 rôles) | idem | refus (façade propre) |
+| Dash 13604 | 20158 | 11/11 requis (2/12 ; aussi sans famille `dash-13604`) | 12872/12612/10896 | ✓ matcher (façade propre) |
 | Dash 17559 | 17559 | 5/16 | 13072/12812/11024 | refus |
 | Trials Fusion | 21256 | 3/16 | idem 17559 | refus |
 
@@ -117,6 +117,6 @@ AppImage 49,9 Mo à la mesure avant toolchain (19,8 `--no-build-tools`) ; actuel
 
 ## Reste
 
-Trials ; Dash 13604/17559 génériques (✗ Clear, Vblank (13604), Swap (17559)) ; « fonction non enregistrée » non fatal (tout collecter) ; flot `lis/addi` ; RefPack/zlib ; cache pipelines ; codegen incrémental ; Skate en générique ; recettes Trials ; `--container` ; ISO/GOD/STFS e2e non vérifiés ; tuile My Xbox/« All Games » ; options AppImage non rejouées à la relance ; Skate : copie CPU 720p, gamma 1,16 approx, MSAA, `.sk1c`.
+Trials ; Dash 17559 générique (✗ Swap) ; 13604 : verdict générique ✓, build générique non essayé ; « fonction non enregistrée » non fatal (tout collecter) ; flot `lis/addi` ; RefPack/zlib ; cache pipelines ; codegen incrémental ; Skate en générique ; recettes Trials ; `--container` ; ISO/GOD/STFS e2e non vérifiés ; tuile My Xbox/« All Games » ; options AppImage non rejouées à la relance ; Skate : copie CPU 720p, gamma 1,16 approx, MSAA, `.sk1c`.
 
 Docs anciennes : `git show d96c252:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.
