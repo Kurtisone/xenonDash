@@ -12,7 +12,7 @@ Recompilation statique : `runtime/` (dérivé ReXGlue ← Xenia : codegen `rexgl
 | `games/<TitleID>/` | recettes ; `games.example.toml` |
 | `runtime/` | ex-`xenondash-sdk` (fusionné avec historique 1/12) : `src/`, `include/rex/`, `resources/templates/`, `thirdparty/` (sous-modules FFmpeg, SDL, fmt…) |
 | `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | build auto runtime → `out/runtime/` |
-| `patches/` | historique + `xenosrecomp/` (série) |
+| `xenosrecomp/` | traducteur de shaders (sources intégrées, `ORIGIN.md`) |
 | `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | non versionnés |
 | `symbols/2.0.13604.0/` | noms RE |
 
@@ -36,7 +36,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 - `xd_runtime_beside(cible)` : `librexruntime.so` copiée près de l'exe (RUNPATH `$ORIGIN`, ✗ `LD_LIBRARY_PATH`). 1 runtime par copie : Dashboard, `libdash_*.so`, jeux mode titre.
 - Empreinte `--codegen` (sans HLE noyau, audio, GPU, UI, entrées) = clé de cache des jeux ; retouche noyau → recompile sans codegen (~20 min épargnées ; `build.ok` porte l'empreinte complète).
 - Codegen 1 module : `python3 tools/runtime.py rexglue codegen dash_manifest.toml` (⚠ `--target` isolé : voir `xam_recompile.md`).
-- Outils à la demande : `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (→ `work/XenosRecomp-unified`).
+- Outils à la demande : `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compile `xenosrecomp/`, sous-modules requis).
 - Historique runtime : `git log -- runtime/<p>` après fusion ; `git log <merge>^2 -- <p sans runtime/>` avant (anciens hash valides : `7151265f`, `a5b04cc3`).
 - Tests : `python3 -m unittest discover -s tools/tests` ; `runtime.py test` (`out/runtime/tests` ; 1/12 : 1700/1707, 7 échecs antérieurs : `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
 - Logs build : `out/build/<preset>/logs/` ; `--log_level=trace`.

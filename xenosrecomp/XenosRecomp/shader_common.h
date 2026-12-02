@@ -1,0 +1,473 @@
+#ifndef SHADER_COMMON_H_INCLUDED
+#define SHADER_COMMON_H_INCLUDED
+
+#define SPEC_CONSTANT_R11G11B10_NORMAL  (1 << 0)
+#define SPEC_CONSTANT_ALPHA_TEST        (1 << 1)
+// Normals, tangents and binormals fetched as half floats (raw 16-bit values).
+#define SPEC_CONSTANT_HALF_NORMAL       (1 << 5)
+
+#ifdef UNLEASHED_RECOMP
+    #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
+    #define SPEC_CONSTANT_ALPHA_TO_COVERAGE (1 << 3)
+    #define SPEC_CONSTANT_REVERSE_Z         (1 << 4)
+#endif
+
+#if !defined(__cplusplus) || defined(__INTELLISENSE__)
+
+#define FLT_MIN asfloat(0xff7fffff)
+#define FLT_MAX asfloat(0x7f7fffff)
+
+// Le LOD implicite (Sample) n'est légal qu'en fragment/compute : un vertex shader doit passer par
+// SampleLevel. Le recompilateur définit XENOS_VERTEX_SHADER pour les VS (VS du Dashboard 13604
+// échantillonnant via tfetch2D, mesuré le 2026-11-21).
+#ifdef XENOS_VERTEX_SHADER
+#define XENOS_SAMPLE(texture, sampler, coord) (texture).SampleLevel(sampler, coord, 0.0)
+#else
+#define XENOS_SAMPLE(texture, sampler, coord) (texture).Sample(sampler, coord)
+#endif
+
+#ifdef __spirv__
+
+struct PushConstants
+{
+    uint64_t VertexShaderConstants;
+    uint64_t PixelShaderConstants;
+    uint64_t SharedConstants;
+};
+
+[[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
+
+#define g_Booleans                 vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 256)
+#define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
+#define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
+#define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
+#ifdef XENOS_TRIALS_EXT
+#define g_PosScale                 vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 288)
+#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 360)
+#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 372)
+#define g_TexExpScale(i)           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 296 + (i) * 4)
+#define g_TexBiasBits(i)           ((vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 392 + ((i) >> 3) * 4) >> (((i) & 7) * 4)) & 15)
+// Memory export: the buffer that holds the exported guest memory, and its regions (guest start and end in bytes, offset).
+#define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 384)
+#define g_ExportRegions            (g_PushConstants.SharedConstants + 400)
+#define EXPORT_REGION_COUNT        8
+#endif
+
+[[vk::constant_id(0)]] const uint g_SpecConstants = 0;
+
+#define g_SpecConstants() g_SpecConstants
+
+#else
+
+#define DEFINE_SHARED_CONSTANTS() \
+    uint g_Booleans : packoffset(c16.x); \
+    uint g_SwappedTexcoords : packoffset(c16.y); \
+    float2 g_HalfPixelOffset : packoffset(c16.z); \
+    float g_AlphaThreshold : packoffset(c17.x);
+
+#ifdef XENOS_TRIALS_EXT
+#define g_ScreenMul float3(1.0, 1.0, 1.0)
+#define g_ScreenAdd float3(0.0, 0.0, 0.0)
+#endif
+
+uint g_SpecConstants();
+
+#endif
+
+Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);
+Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
+TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
+SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
+
+uint2 getTexture2DDimensions(Texture2D<float4> texture)
+{
+    uint2 dimensions;
+    texture.GetDimensions(dimensions.x, dimensions.y);
+    return dimensions;
+}
+
+float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+}
+
+#ifdef XENOS_TRIALS_EXT
+#ifdef __spirv__
+
+// Memory export, as the SDK's translator does it: eA holds the stream (base address, index, format, count) in the
+// bits of a float4, eM0 to eM4 the elements, written in the format and byte order the stream names.
+uint exportSwap(uint v, uint endian)
+{
+    if (endian == 1)
+        return ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+    if (endian == 2 || endian >= 4)
+        return (v << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
+    if (endian == 3)
+        return (v << 16) | (v >> 16);
+    return v;
+}
+
+uint4 exportSwap128(uint4 v, uint endian)
+{
+    if (endian == 4)
+        v = v.yxwz;
+    else if (endian == 5)
+        v = v.wzyx;
+    return uint4(exportSwap(v.x, endian), exportSwap(v.y, endian), exportSwap(v.z, endian), exportSwap(v.w, endian));
+}
+
+// The element as dwords; log2Size is its size in bytes (7 when the format is not one memory export takes).
+uint4 exportPack(float4 v, uint format, bool swapRedBlue, bool isSigned, bool isNorm, out uint log2Size)
+{
+    if (swapRedBlue)
+        v = v.zyxw;
+    uint4 widths = 0;
+    log2Size = 2;
+    switch (format)
+    {
+    case 2: case 8: case 9: widths = uint4(8, 0, 0, 0); log2Size = 0; break;
+    case 3: widths = uint4(5, 5, 5, 1); log2Size = 1; break;
+    case 4: widths = uint4(5, 6, 5, 0); log2Size = 1; break;
+    case 5: widths = uint4(5, 5, 6, 0); log2Size = 1; break;
+    case 6: case 14: case 50: widths = uint4(8, 8, 8, 8); break;
+    case 7: case 54: widths = uint4(10, 10, 10, 2); break;
+    case 10: widths = uint4(8, 8, 0, 0); log2Size = 1; break;
+    case 15: widths = uint4(4, 4, 4, 4); log2Size = 1; break;
+    case 16: case 55: widths = uint4(11, 11, 10, 0); break;
+    case 17: case 56: widths = uint4(10, 11, 11, 0); break;
+    case 24: widths = uint4(16, 0, 0, 0); log2Size = 1; break;
+    case 25: widths = uint4(16, 16, 0, 0); break;
+    case 26: widths = uint4(16, 16, 16, 16); log2Size = 3; break;
+    case 30: log2Size = 1; return uint4(f32tof16(v.x), 0, 0, 0);
+    case 31: log2Size = 2; return uint4(f32tof16(v.x) | (f32tof16(v.y) << 16), 0, 0, 0);
+    case 32: log2Size = 3; return uint4(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16), 0, 0);
+    case 36: log2Size = 2; return uint4(asuint(v.x), 0, 0, 0);
+    case 37: log2Size = 3; return uint4(asuint(v.x), asuint(v.y), 0, 0);
+    case 38: log2Size = 4; return asuint(v);
+    default: log2Size = 7; return 0;
+    }
+    uint4 packed = 0;
+    uint offset = 0;
+    for (uint c = 0; c < 4; ++c)
+    {
+        uint width = widths[c];
+        if (width == 0)
+            break;
+        float f = isnan(v[c]) ? 0.0 : v[c];
+        uint bits;
+        if (isSigned)
+        {
+            if (isNorm)
+                f = clamp(f, -1.0, 1.0) * float((1u << (width - 1)) - 1);
+            bits = uint(int(f + (f < 0.0 ? -0.5 : 0.5)));
+        }
+        else
+        {
+            if (isNorm)
+                f = saturate(f) * float((1u << width) - 1);
+            bits = uint(max(f, 0.0) + 0.5);
+        }
+        bits &= (1u << width) - 1;
+        // Two 16-bit components share each dword.
+        uint dword = log2Size == 3 ? c / 2 : 0;
+        uint shift = log2Size == 3 ? (c & 1) * 16 : offset;
+        packed[dword] |= bits << shift;
+        offset += width;
+    }
+    return packed;
+}
+
+// Where a guest address (and the bytes after it) are in the export buffer, 0 outside every region.
+uint64_t exportAddress(uint address, uint size)
+{
+    [unroll]
+    for (uint i = 0; i < EXPORT_REGION_COUNT; ++i)
+    {
+        uint4 region = vk::RawBufferLoad<uint4>(g_ExportRegions + i * 16);
+        if (address >= region.x && address + size <= region.y)
+            return g_ExportMemory + region.z + (address - region.x);
+    }
+    return 0;
+}
+
+void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4 eM4, uint written)
+{
+    uint4 stream = asuint(eA);
+    // The hardware validates the upper bits of the stream.
+    if (any((stream >> uint4(30, 23, 23, 23)) != uint4(1, 0x96, 0x96, 0x96)))
+        return;
+    uint info = stream.z;
+    uint endian = info & 7;
+    uint format = (info >> 8) & 63;
+    bool isSigned = (info & (1u << 16)) != 0;
+    bool isNorm = (info & (1u << 17)) == 0;
+    bool swapRedBlue = (info & (1u << 19)) != 0;
+    uint index = stream.y & 0x7FFFFF;
+    uint count = stream.w & 0x7FFFFF;
+    // Elements past the end of the stream are not stored.
+    uint remaining = uint(clamp(int(count) - int(index), 0, 5));
+    float4 elements[5] = { eM0, eM1, eM2, eM3, eM4 };
+    [unroll]
+    for (uint i = 0; i < 5; ++i)
+    {
+        if ((written & (1u << i)) == 0 || i >= remaining)
+            continue;
+        uint log2Size;
+        uint4 value = exportSwap128(exportPack(elements[i], format, swapRedBlue, isSigned, isNorm, log2Size), endian);
+        if (log2Size > 4)
+            continue;
+        uint address = (stream.x << 2) + ((index + i) << log2Size);
+        uint64_t target = exportAddress(address, 1u << log2Size);
+        if (target == 0)
+            continue;
+        if (log2Size < 2)
+        {
+            // Part of a dword: the rest is kept.
+            uint shift = (address & (log2Size == 0 ? 3 : 2)) * 8;
+            uint64_t dword = target - (address & 3);
+            uint mask = (log2Size == 0 ? 0xFFu : 0xFFFFu) << shift;
+            vk::RawBufferStore<uint>(dword, (vk::RawBufferLoad<uint>(dword) & ~mask) | ((value.x << shift) & mask));
+        }
+        else
+        {
+            for (uint d = 0; d < (1u << (log2Size - 2)); ++d)
+                vk::RawBufferStore<uint>(target + d * 4, value[d]);
+        }
+    }
+}
+
+#endif
+#endif
+
+#ifdef XENOS_TRIALS_EXT
+// A level the shader picked (setTexLOD), and texel rather than normalized coordinates.
+float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    uint width, height, levels;
+    texture.GetDimensions(0, width, height, levels);
+    // A level past the last one reads zero (the page table's seed frames fetch level 8 of 8 to start a level over).
+    if (uint(max(lod, 0.0)) >= levels)
+        return 0.0;
+    texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
+    float2 dimensions = float2(width, height);
+    float2 uv = denormalized ? (texCoord + offset) / dimensions : texCoord + offset / dimensions;
+    return texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod);
+}
+
+float compTexLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    return texture.CalculateLevelOfDetail(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+}
+
+float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset) / getTexture2DDimensions(texture));
+}
+
+#endif
+float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    return select(isnan(texCoord), 0.0, frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5));
+}
+
+float w0(float a)
+{
+    return (1.0f / 6.0f) * (a * (a * (-a + 3.0f) - 3.0f) + 1.0f);
+}
+
+float w1(float a)
+{
+    return (1.0f / 6.0f) * (a * a * (3.0f * a - 6.0f) + 4.0f);
+}
+
+float w2(float a)
+{
+    return (1.0f / 6.0f) * (a * (a * (-3.0f * a + 3.0f) + 3.0f) + 1.0f);
+}
+
+float w3(float a)
+{
+    return (1.0f / 6.0f) * (a * a * a);
+}
+
+float g0(float a)
+{
+    return w0(a) + w1(a);
+}
+
+float g1(float a)
+{
+    return w2(a) + w3(a);
+}
+
+float h0(float a)
+{
+    return -1.0f + w1(a) / (w0(a) + w1(a)) + 0.5f;
+}
+
+float h1(float a)
+{
+    return 1.0f + w3(a) / (w2(a) + w3(a)) + 0.5f;
+}
+
+float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    uint2 dimensions = getTexture2DDimensions(texture);
+    
+    float x = texCoord.x * dimensions.x + offset.x;
+    float y = texCoord.y * dimensions.y + offset.y;
+
+    x -= 0.5f;
+    y -= 0.5f;
+    float px = floor(x);
+    float py = floor(y);
+    float fx = x - px;
+    float fy = y - py;
+
+    float g0x = g0(fx);
+    float g1x = g1(fx);
+    float h0x = h0(fx);
+    float h1x = h1(fx);
+    float h0y = h0(fy);
+    float h1y = h1(fy);
+
+    float4 r =
+        g0(fy) * (g0x * XENOS_SAMPLE(texture, samplerState, float2(px + h0x, py + h0y) / float2(dimensions)) +
+            g1x * XENOS_SAMPLE(texture, samplerState, float2(px + h1x, py + h0y) / float2(dimensions))) +
+        g1(fy) * (g0x * XENOS_SAMPLE(texture, samplerState, float2(px + h0x, py + h1y) / float2(dimensions)) +
+            g1x * XENOS_SAMPLE(texture, samplerState, float2(px + h1x, py + h1y) / float2(dimensions)));
+
+    return r;
+}
+
+float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
+{
+    return XENOS_SAMPLE(g_Texture3DDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+}
+
+struct CubeMapData
+{
+    float3 cubeMapDirections[2];
+    uint cubeMapIndex;
+};
+
+float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
+{
+    return XENOS_SAMPLE(g_TextureCubeDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
+}
+
+#ifdef XENOS_TRIALS_EXT
+float4 texBias(uint bits, float4 value)
+{
+    return select(bool4(bits & 1, bits & 2, bits & 4, bits & 8), value * 2.0 - 1.0, value);
+}
+
+#endif
+float4 tfetchR11G11B10(uint4 value)
+{
+    if (g_SpecConstants() & SPEC_CONSTANT_R11G11B10_NORMAL)
+    {
+        return float4(
+            (value.x & 0x00000400 ? -1.0 : 0.0) + ((value.x & 0x3FF) / 1024.0),
+            (value.x & 0x00200000 ? -1.0 : 0.0) + (((value.x >> 11) & 0x3FF) / 1024.0),
+            (value.x & 0x80000000 ? -1.0 : 0.0) + (((value.x >> 22) & 0x1FF) / 512.0),
+            0.0);
+    }
+    else if (g_SpecConstants() & SPEC_CONSTANT_HALF_NORMAL)
+    {
+        return f16tof32(value);
+    }
+    else
+    {
+        return asfloat(value);
+    }
+}
+
+// vfetch indexé (palette d'os) : table de 32 entrées de 32 octets à SharedConstants + 288, remplie
+// par l'hôte. Entrée : adresse (uint2), pas en dwords | format << 8, décalage en dwords (signé),
+// taille en octets. Données déjà converties en petit-boutiste par l'hôte. Formats flottants 32 bits.
+#ifdef __spirv__
+float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
+{
+    uint64_t entry = g_PushConstants.SharedConstants + 288 + element * 32;
+    uint4 e = vk::RawBufferLoad<uint4>(entry);
+    uint size = vk::RawBufferLoad<uint>(entry + 16);
+    uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
+    if (base == 0)
+        return 0.0;
+    uint stride = e.z & 0xFF;
+    uint format = (e.z >> 8) & 0x3F;
+    int i = int(rounded ? floor(index + 0.5) : floor(index));
+    int dword = max(i, 0) * int(stride) + asint(e.w);
+    uint bytes = format == 38 ? 16 : format == 57 ? 12 : format == 37 ? 8 : 4;
+    if (dword < 0 || uint(dword) * 4 + bytes > size)
+        return 0.0;
+    uint64_t at = base + uint64_t(dword) * 4;
+    switch (format)
+    {
+    case 36: return float4(asfloat(vk::RawBufferLoad<uint>(at)), 0.0, 0.0, 1.0);
+    case 37: return float4(asfloat(vk::RawBufferLoad<uint2>(at)), 0.0, 1.0);
+    case 57: return float4(asfloat(vk::RawBufferLoad<uint3>(at)), 1.0);
+    case 38: return asfloat(vk::RawBufferLoad<uint4>(at));
+    }
+    return 0.0;
+}
+#else
+float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
+{
+    return 0.0;
+}
+#endif
+
+float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
+{
+    return (swappedTexcoords & (1ull << semanticIndex)) != 0 ? value.yxwz : value;
+}
+
+float4 cube(float4 value, inout CubeMapData cubeMapData)
+{
+    uint index = cubeMapData.cubeMapIndex;
+    cubeMapData.cubeMapDirections[index] = value.xyz;
+    ++cubeMapData.cubeMapIndex;
+    
+    return float4(0.0, 0.0, 0.0, index);
+}
+
+float4 dst(float4 src0, float4 src1)
+{
+    float4 dest;
+    dest.x = 1.0;
+    dest.y = src0.y * src1.y;
+    dest.z = src0.z;
+    dest.w = src1.w;
+    return dest;
+}
+
+float4 max4(float4 src0)
+{
+    return max(max(src0.x, src0.y), max(src0.z, src0.w));
+}
+
+float2 getPixelCoord(uint resourceDescriptorIndex, float2 texCoord)
+{
+    return getTexture2DDimensions(g_Texture2DDescriptorHeap[resourceDescriptorIndex]) * texCoord;
+}
+
+float computeMipLevel(float2 pixelCoord)
+{
+    float2 dx = ddx(pixelCoord);
+    float2 dy = ddy(pixelCoord);
+    float deltaMaxSqr = max(dot(dx, dx), dot(dy, dy));
+    return max(0.0, 0.5 * log2(deltaMaxSqr));
+}
+
+#endif
+
+#endif

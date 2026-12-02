@@ -1,6 +1,6 @@
 # XenonDash (docs agent, format dense)
 
-Dashboards X360 → natif Linux : `dash.xex`+`xam.xex`+modules XUI recompilés C++ (runtime ReXGlue dérivé `runtime/`), D3D natif Vulkan (`ngpu_core`), AppImage (Steam Deck).
+Dashboards X360 → natif Linux : `dash.xex`+`xam.xex`+modules XUI recompilés C++ (runtime ReXGlue dérivé `runtime/`), D3D natif Vulkan (`ngpu_core`), shaders traduits par `xenosrecomp/`, AppImage (Steam Deck).
 Front : Kinect 2.0.13604 (`dashboards/2.0.13604.0-xam`), capteur Kinect natif, jeux recompilés. Blades/Metro reportés.
 Reprise : ce fichier + `docs/REPRISE.md` + `PLAN.md`. Reste à la demande.
 

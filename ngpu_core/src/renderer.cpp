@@ -91,9 +91,9 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
       {5, 2, 6},  {5, 3, 7},  {10, 0, 8}, {2, 0, 9},  {1, 0, 10}, {10, 1, 11},
       {5, 4, 12}, {5, 5, 13}, {5, 6, 14}, {5, 7, 15}, {0, 1, 15},
       // TexCoord 8+ : VS de maillages skinnés du Dashboard 13604 (920636B0...) — d'accord avec le
-      // côté invité (patches/xenosrecomp/0007, USAGE_LOCATIONS de XenosRecomp).
+      // côté invité (xenosrecomp/ORIGIN.md 0007, USAGE_LOCATIONS de XenosRecomp).
       {5, 8, 16}, {5, 9, 17}, {5, 10, 18}, {5, 11, 19},
-      // Position 2/3 : VS de Kinect Adventures! (patches/xenosrecomp/0012).
+      // Position 2/3 : VS de Kinect Adventures! (xenosrecomp/ORIGIN.md 0012).
       {0, 2, 20}, {0, 3, 21},
   };
   for (const auto& entry : kLocations) {

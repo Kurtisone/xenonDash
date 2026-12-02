@@ -110,7 +110,7 @@ Skate générique : 115 154 fn (10 476 par ptr), 177 shaders (recette 348), devi
 
 ## AppImage / e2e
 
-AppImage 49,9 Mo à la mesure avant toolchain (19,8 `--no-build-tools`) ; actuelle → `technique.md`. `usr/share/xenondash/` : `tools/*.py d3d_signatures templates xexinfo games/ ngpu_core native_gpu patches cmake`, `out/runtime/stage`, XenosRecomp (+`shader_common.h` sinon SIGSEGV), `libdxcompiler/libdxil` ; `TOOLS_DIRS/ROOT_DIRS`. AppRun : lien `~/.local/share/xenondash/runtime-<v>` = `XENONDASH_ROOT` (chemins stables), `XD_XENOSRECOMP`. Hôte hors toolchain embarquée : python ≥3.11, clang, cmake, ninja, 40 Go.
+AppImage 49,9 Mo à la mesure avant toolchain (19,8 `--no-build-tools`) ; actuelle → `technique.md`. `usr/share/xenondash/` : `tools/*.py d3d_signatures templates xexinfo games/ ngpu_core native_gpu common cmake`, `out/runtime/stage`, XenosRecomp (+`shader_common.h` sinon SIGSEGV), `libdxcompiler/libdxil` ; `TOOLS_DIRS/ROOT_DIRS`. AppRun : lien `~/.local/share/xenondash/runtime-<v>` = `XENONDASH_ROOT` (chemins stables), `XD_XENOSRECOMP`. Hôte hors toolchain embarquée : python ≥3.11, clang, cmake, ninja, 40 Go.
 - `13604-xam/e2e_jeux.sh` : Xvfb :94, HOME temp, `taskset` 6 ; `E2E_{GAME (requis),OUT,HOME,DISPLAY,CACHE_FROM,CORES}`. HOME sur disque (tmpfs 16 Go refusé).
 - `unittest -p 'test_library_*.py'` (`XD_TEST_TMP`).
 - Réf Skate : scan 2 s, froid 25 min sous charge, natif, retour, 0 FATAL.

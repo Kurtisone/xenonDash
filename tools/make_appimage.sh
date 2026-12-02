@@ -131,7 +131,7 @@ mkdir -p "$S/kinect"; cp "$R/tools/kinect/60-xenondash-kinect.rules" "$S/kinect/
 # --- Outils de recompilation de jeux (recipe_build.py, bibliothèque de jeux) : la liste ci-dessous est faite pour être étendue
 # (tout ce que le moteur de recettes appelle sous tools/ doit y figurer : tous les *.py, les dossiers de données, le gabarit).
 TOOLS_DIRS="d3d_signatures templates"          # dossiers de tools/ copiés en entier
-ROOT_DIRS="games ngpu_core native_gpu patches common cmake" # dossiers du dépôt copiés en entier (recettes, rendu natif, correctifs XenosRecomp,
+ROOT_DIRS="games ngpu_core native_gpu common cmake"         # dossiers du dépôt copiés en entier (recettes, rendu natif,
                                                      # code commun lié aux jeux en mode titre, import du runtime par CMake)
 # Toolchain de compilation (clang, clang++, cmake, ninja) : permet de recompiler un jeu depuis
 # l'AppImage, sans rien installer sur l'hôte. ~290 Mo : c'est le prix d'un clang autonome
@@ -145,7 +145,7 @@ if [ $BUILD_TOOLS = 1 ] && [ $TOOLCHAIN = 1 ]; then
   fi
 fi
 if [ $BUILD_TOOLS = 1 ]; then
-  for need in work/XenosRecomp-unified/build/XenosRecomp/XenosRecomp; do
+  for need in xenosrecomp/build/XenosRecomp/XenosRecomp; do
     [ -e "$R/$need" ] || { echo "manquant : $need (voir tools/build_xenosrecomp.sh) ; --no-build-tools pour s'en passer" >&2; exit 1; }
   done
   cp "$R"/tools/*.py "$S/tools/"
@@ -167,7 +167,7 @@ if [ $BUILD_TOOLS = 1 ]; then
   # Runtime précompilé (rexglue, librexruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
   # jeu l'importe par cmake/xenondash_runtime.cmake ; tools/runtime.py y lit l'empreinte (fingerprint.json), sans reconstruction.
   mkdir -p "$S/out/runtime/stage"; cp -a "$RT/." "$S/out/runtime/stage/"
-  XR=work/XenosRecomp-unified
+  XR=xenosrecomp
   mkdir -p "$S/$XR/build/XenosRecomp"
   cp "$R/$XR/build/XenosRecomp/XenosRecomp" "$S/$XR/build/XenosRecomp/"
   cp "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxcompiler.so" "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxil.so" "$S/$XR/build/XenosRecomp/"
