@@ -70,7 +70,6 @@ Détail → `xam_recompile.md`. Layout `hud_xam13604.h` : registres canoniques+1
 ## Façade 6770 (reportée)
 
 Adresses, tables, rampe d'affichage : `historique/ngpu_core.md`.
-« D3D entry points » (cité par `references.toml`) = table des fonctions tracées de TrialsReVolution (appui des signatures `fusion-21256`).
 
 ## Shaders
 
