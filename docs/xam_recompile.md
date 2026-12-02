@@ -1,282 +1,158 @@
-# XAM, HUD et modules XUI 13604 recompilés
+# XAM, HUD, XUI 13604 recompilés (`dashboards/2.0.13604.0-xam`)
 
-XAM, HUD et modules XUI 13604 recompilés : architecture, redirection des imports, entrées, profil, variables d'environnement, pièges, problèmes ouverts.
-À lire pour toute interface Xbox (Guide, profil, avatar, boîtes de message).
-Paliers et correctifs datés : `historique/xam_recompile.md`.
+Chargés dans le processus du Dashboard, rendu natif. Mesures nov. 2026 au banc. Paliers A-N5 et correctifs datés : `historique/xam_recompile.md`.
 
-Sommaire : Architecture ; 2-3. Paliers, correctifs et causes ; Variables d'environnement ; État actuel ; Pièges ; Problèmes ouverts.
+## Modules (`dash_manifest.toml` `[[modules]]`, 13)
 
-Dashboard Kinect 2.0.13604 (`dashboards/2.0.13604.0-xam/`, seule variante) : `xam.xex`, `hud.xex` et les modules XUI de la flash sont
-recompilés par ReXGlue et chargés dans le processus du Dashboard. Le rendu est natif (aucun plugin GPU, aucune émulation). Ce
-document remplace `xam_13604_compilation.md`, `xam_etat.md` et `avatar_hub.md` : les journaux datés et les pistes réfutées sont dans
-git (liste en fin de fichier). État courant : `docs/REPRISE.md`. Les mesures datent de novembre 2026, au banc (Xvfb + lavapipe).
-
-## 1. Architecture
-
-### Modules recompilés (`dash_manifest.toml`, entrées `[[modules]]`)
-
-| Module | Chemin invité | Base fixe | `function_table_base` | Rôle |
+| module | chemin invité | base | table | rôle |
 |---|---|---|---|---|
-| `xam` | `game:\xam.xex` | `0x817E0000` (taille `0x570000`) | `0x84000000` | XAM : applications système, profils, UI, noyau de session |
-| `hud` | `game:\flash\hud.xex` | `0x913E0000` | `0x84800000` | HUD : boîtes, Guide, scène XUI (1133 fonctions) |
-| `vk` | `game:\flash\vk.xex` | `0x917D0000` | `0x84900000` | clavier virtuel |
-| `signin` | `game:\flash\signin.xex` | `0x90100000` | `0x84A00000` | connexion / « No Profiles Found » |
-| `createprofile` | `game:\flash\createprofile.xex` | `0x90100000` | `0x84B00000` | « Enter Profile Name » |
-| `gamerprofile` | `game:\flash\gamerprofile.xex` | `0x90100000` | `0x84C00000` | carte de joueur |
-| `deviceselector` | `game:\flash\deviceselector.xex` | `0x916D0000` | `0x84D00000` | sélecteur de périphérique (compilé, non essayé) |
-| `ximecore` | `game:\flash\ximecore.xex` | `0x91680000` | `0x84E00000` | éditeur de méthode de saisie (compilé, non essayé) |
-| `Guide_AvatarMiniCreator` | `\sep\20352400\Guide.AvatarMiniCreator.xex` | `0x90100000` | `0x84F00000` | choix d'avatar |
+| xam | `game:\xam.xex` | `817E0000` (+570000) | `84000000` | apps système, profils, UI, session |
+| hud | `game:\flash\hud.xex` | `913E0000` | `84800000` | boîtes, Guide (1133 fn) |
+| vk | `…\flash\vk.xex` | `917D0000` | `84900000` | clavier virtuel |
+| signin | `…\flash\signin.xex` | `90100000` | `84A00000` | connexion / No Profiles |
+| createprofile | `…\flash\` | `90100000` | `84B00000` | nom de profil |
+| gamerprofile | `…\flash\` | `90100000` | `84C00000` | carte joueur |
+| deviceselector | `…\flash\` | `916D0000` | `84D00000` | non essayé |
+| ximecore | `…\flash\` | `91680000` | `84E00000` | IME, non essayé |
+| Guide_AvatarMiniCreator | `\sep\20352400\Guide.AvatarMiniCreator.xex` | `90100000` | `84F00000` | choix avatar |
+| dashnui | `\Device\Harddisk0\SystemExtPartition\20352400\dashnui.xex` | `9E490000` | `85000000` | NUI (`kinect.md`) |
+| dash_nuihub | `…\20352400\dash.nuihub.xex` | `9CE80000` | `85400000` | Kinect Hub |
+| nuihud | `\sep\20352400\nuihud.xex` | | `85500000` | HUD NUI |
+| Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | | `85600000` | |
 
-`huduiskin.xex` n'est pas du code : archive de ressources (`XamStrings.xus`), chargée par le runtime comme « module de ressources ».
-`AvatarEditor.xex` (éditeur complet, 15 Mo) n'est pas recompilé.
+`huduiskin.xex` = ressources (`XamStrings.xus`), pas de code. `AvatarEditor.xex` = exe séparé (`dashboards/2.0.13604.0-avatar`).
 
-### Bases fixes et tables de fonctions
-- Les XEX ne sont pas relocalisables (la « `.reloc` » décodée n'est pas une table). `signin`, `createprofile`, `gamerprofile` et
-  `Guide_AvatarMiniCreator` partagent `0x90100000` : un seul est chargé à la fois, à la demande (sur console aussi).
-- Chaque table de fonctions est placée avec `function_table_base` (clé TOML de `[[modules]]`, ajoutée au codegen du runtime ; sans la clé :
-  fin de l'image). Par défaut la table de XAM tombait en `0x81D50000`, soit `0x82000000-0x82477098` : le début de dash.xex (les tas
-  `0x8` et `0x9` étaient deux vues du même fichier). Elle détruisait l'enregistrement d'import `0x92000D64` (FATAL de `DASH_XAM_MODULE=1`).
-- Le runtime sépare désormais les tas XEX `0x8` et `0x9` par défaut (`REX_ALIAS_XEX_HEAPS=1` rétablit l'alias). `vk` (`0x917D0000`)
-  recouvrait sinon l'image de XAM : le codegen lisait des tables de saut à zéro (SIGILL « switch case out of range »).
-- `UnloadUserModule` du runtime retrouve le module par une table de clés (`recompiled_module_keys_`) : le rechargement d'un XUI marche.
-- Plages physiques : dash.xex `0x82000000-0x82EA8000`, XAM `0x817E0000-0x81D50000`, HUD `0x813E0000-0x8142C000` ; tables sans recouvrement.
+## Bases et tables
 
-### Régénération
-- `python3 tools/regen_xam_modules.py` (runtime construit au besoin, environ 2 à 6 min) : codegen par groupes `--target` (le codegen charge tous
-  les XEX avant d'analyser) : {xam, hud, vk, deviceselector, ximecore, signin}, puis createprofile, gamerprofile,
-  Guide_AvatarMiniCreator ; chemin ABSOLU du manifeste (sinon l'empreinte diffère et CMake régénère tout) ; puis
-  `tools/xam_unimpl_patch.py` (crmove `0x81936D14`, crnot `0x81936D28`, vavguw `0x81B19A48` ; le runtime 69764e99 les génère maintenant) et
-  `tools/gen_module_xam_imports.py` (fichiers `src_hud/`, `src_xui/`). À relancer après tout changement de manifeste ou d'overrides.
-- Les overrides par module (`<nom>_overrides.toml`, `<nom>_auto_overrides.toml`) viennent de `tools/codegen_module.py` ; XAM : 16 914
-  fonctions, 9 cibles non résolues, 83 fonctions par pointeur. Le code généré (`generated/`) n'est pas versionné ; les sondes qu'on y
-  met sont perdues à la régénération.
-- Un `rexglue codegen --target` isolé écrase `dll_targets.cmake` et `module_registry.cpp` : passer par le script. Le registre porte
-  des chemins normalisés (`flash/<nom>.xex`). `CMakeLists.txt` ajoute `generated/<dir>/dash_register.cpp` (le gabarit du runtime l'a retiré
-  en `e28335b`) et `ENABLE_EXPORTS ON` sur `dash` (la DLL appelle `xam_skip_device_auth`, `hudd3d_call`, `CallModuleImport`).
-- Fichiers (Microsoft, ignorés par git) : `assets/flash/xam.xex` et lien `assets/xam.xex` (`game:\xam.xex` est lu à la racine ; `assets`
-  est un lien de répertoire). `xam.xex` est chiffré avec la clé XEX1 : `tools/xex_rekey.py` (AES : `cryptography`, sinon libcrypto, sinon
-  Python pur ; `XEX_REKEY_AES=` force) le rechiffre en retail ; la version se lit par `tools/xexinfo/build/xexinfo` (`xboxkrnl v2.0.13604`).
-  Source correcte : `xeBuild-Data-13604.zip`. Le rechiffré doit être aux DEUX emplacements (flash ET racine des données) : code de
-  chargement 2 = hash de bloc invalide (mauvaise clé), pas fichier absent.
+- XEX non relocalisables. Base `90100000` partagée → 1 seul chargé à la fois (comme console).
+- `function_table_base` (clé `[[modules]]` ajoutée au codegen ; défaut fin d'image) : sans, table XAM en `81D50000` = `82000000-82477098` → écrasait dash.xex (FATAL import `92000D64`). Tables sans recouvrement PHYSIQUE (dash `82000000-82EA8000`, XAM `817E0000-81D50000`, HUD `813E0000-8142C000`).
+- Tas `0x8`/`0x9` séparés (`REX_ALIAS_XEX_HEAPS=1` = alias) ; sinon vk recouvrait XAM (tables de saut nulles, SIGILL « switch case out of range »).
+- `UnloadUserModule` : `recompiled_module_keys_` → rechargement XUI OK.
 
-### Chargement (`dash_app_base.cpp`, `dash_xam_runtime.{h,cpp}`)
-- `main.cpp` pose par défaut `DASH_XAM_MODULE=2` (module chargé et point d'entrée exécuté ; `1` = chargé sans point d'entrée) et
-  `DASH_PROFILE_MODE=xam` ; une valeur déjà posée l'emporte. Ordre : flash montée (`MountFlash`) avant XAM ; `Partition1`, `MU0`
-  et `\Device\CdRom0` (dossier vide) sur `DASH_XAM_STATE` (défaut `${XDG_DATA_HOME:-~/.local/share}/xenondash/xam`) ; `game:` sur la flash.
-- XAM se charge sur un thread système asynchrone (`RunInSystemProcess`, `XThread` du processus système ; `DASH_XAM_SYNC=1` : synchrone).
-  `KeGetCurrentProcessType()` rend 2 si `ctx.lr` est dans l'image de XAM ou des modules HUD (`InXamImage`, `0x90000000-0x91800000`).
-- Hook `XexLoadImage` : un nom nu demandé par XAM (`hud.xex`, `vk.xex`…) devient `game:\flash\<nom>` ; le module `Guide.AvatarMiniCreator`
-  est reconnu sous `\sep` et sous `\Device\Harddisk0\SystemExtPartition`, les autres XEX de cette partition sont refusés.
-- Modules de ressources (`huduiskin.xex`) : runtime `XexModule::is_resource_module()` ; `XexGetModuleSection` lit les ressources nommées.
-- XAM charge et décharge les XUI à la demande : `sub_8189BE20` (application 254) copie le nom dans l'état du HUD (`0x81BFCAE8 + 224`),
-  `sub_81894210` fait `XexLoadImage(nom, 0x40000008)`, `sub_818943E8` décharge ; le module termine par `XamAppUnloadSelf`.
-- `[[midasm_hook]]` de `xam_overrides.toml` : `sub_818CD070` (écoute `\Device\DeviceAuth`, sinon `KeBugCheck(0x29)`) est neutralisée
-  par `xam_skip_device_auth` (`src/xam_neutralize.cpp`). Applications de XAM : table statique `0x817E4B60` (0xFC xlivebase, 0xFD uvbase,
-  0xFB xgi, 0xFA musicplayer, 0xF7 LiveMessenger, 0xF5 ximecore, 0xF4 Community, 0xF2/0xF3 avatar, 0xF8 cert), enregistrées par `sub_818951C8`.
-- `KeBugCheck`/`KeBugCheckEx` journalisent (`[kernel] KeBugCheck… lr=`), puis arrêt fatal (runtime `7f60045f`) ; le recompilateur termine le bloc après le `bl`.
+## Régénération
 
-### Redirection des imports du Dashboard (`common/src/dash_xam_redirect.{h,cpp}`)
-- Un hook `REX_HOOK_RAW(__imp__<Nom>)` par import `xam.xex` du Dashboard (macro `DASH_XAM_REDIRECT_HOOK`). `Dispatch` exécute l'export de
-  XAM recompilé de même ordinal (`GetProcAddressByOrdinal`, puis `FunctionDispatcher::GetFunction`) avec le même `ctx`, sinon le HLE du runtime.
-  Piège : `librexruntime.so` exporte aussi `__imp__<Nom>` ; le repli HLE passe par `dlsym(RTLD_NEXT)` (sinon récursion).
-- Liste par défaut (mode profil XAM) : `XGetVideoMode`, `XamUserGetXUID`, `XamUserGetSigninState`, `XamUserLogon(Ex)`,
-  `XamUserCheckPrivilege`, `XamUserIsOnlineEnabled`, `XamShowMessageBoxUI(Ex)`, `XamShowKeyboardUI`, `XamShowSigninUI(p)`,
-  `XamShowCreateProfileUI`, `XamShowDeviceSelectorUI`, `XamShowGamerCardUIForXUID`, `XamShowGuideUI`, `XamShowAchievementsUIEx`,
-  `XamShowGamerCardUI`, `XNotifyQueueUI`, les imports d'avatar
-  (`kAvatarImports`) ; `DASH_XAM_REDIRECT` ajoute, `DASH_XAM_NOREDIRECT` retire. Les accroches de `dash_profile.cpp` / `dash_user.cpp`
-  (`XamUserGetName`, `XamUserGetGamerTag`, `XamProfile*`, `XamReadTileEx`) passent la main à l'export de XAM (`DASH_XAM_FWD`).
-  Restent au HLE : `XamUserReadProfileSettings(Ex)`/`Write` (rediriger plante : `0x7008004F` lu comme pointeur), sauf la synchro du gamertag.
-- Les messages vers l'application 0xFA (XMP : `XMsgInProcessCall`, `XMsgSystemProcessCall`, `XMsgStartIORequest(Ex)`) vont à XAM ;
-  les autres applications restent au HLE (`DASH_XMP_HLE=1` : tout au HLE).
-- Les modules recompilés appellent `__imp__<Nom>` masqués générés (`gen_module_xam_imports.py`) qui appellent `CallModuleImport` : l'export de
-  XAM de même ordinal est exécuté ; sinon repli `dlsym(RTLD_DEFAULT)` avec avertissement. Les imports `xboxkrnl` restent au noyau du runtime.
-- Imports d'interface (`XamShow*UI`, `XNotifyQueueUI`, `XamResumeUpdaterUI`) : tous ont un hook ; ceux qui ne sont pas dans la liste par
-  défaut restent des `REX_EXPORT_STUB` du runtime (r3 résiduel, aucune fenêtre : le runtime n'a de vraie interface HLE que pour la boîte de message,
-  le clavier et le sélecteur de périphérique, déjà redirigés). Mesure (banc, appel par `DASH_TEST_UI_CALL`) : redirigés, Marketplace, Games,
-  Live signup/upsell, Nui hardware/troubleshooter reviennent `0` ; amis, messages, invitations, Nui amis/jeux/guide/signin/boîte : `5` ;
-  parties, Gold, code d'accès : `0x57`. Aucun n'est appelé dans le parcours normal hors ligne (Marketplace et Live demandent une connexion
-  Live : la tuile ouvre déjà la boîte « Xbox LIVE » de XAM par `XamShowMessageBoxUI`) ; ils restent hors de la liste par défaut, activables
-  par `DASH_XAM_REDIRECT=<noms>`.
-- Signatures : `XamShowMessageBoxUI` a 9 arguments (le 9e à `r1 + 0x54`) ; `XamShowGuideUI` un seul (`user_index`).
-- `XamUserGetSigninState` : `XN_SYS_SIGNINCHANGED` est rediffusé côté HLE (le Dashboard écoute les files du runtime, pas celles de XAM).
-- `AvatarEditorOption2` : `XamLaunchAvatarEditor` (ordinal 2011) lance l'éditeur réel, 2e exécutable `avatar`
-  (`dashboards/2.0.13604.0-avatar`, AvatarEditor.xex recompilé, même base 0x92000000 que dash.xex : un processus à part, relancé par le superviseur
-  de `LaunchGame`). Le Dashboard écrit `<DASH_XAM_STATE>/session.txt` (`common/src/dash_session.cpp` : XUID des 4 emplacements, données de
-  lancement `EPIX` de 0x10C octets construites comme XAM 13604 : +4 utilisateur, +8 r4, +12 chaîne large) puis cède la place. L'éditeur lit le
-  fichier avant le démarrage du titre (`DashAppBase::OnPostSetup`), pose les données de lancement et rejoue `XamUserLogon(XUID[4], 0x424)` dans
-  son XAM recompilé (4 s). « Save and Exit » : l'éditeur écrit le manifeste (XamAvatarSetManifest : GPD du profil, réglage 0x63E80044) puis
-  `XamLoaderSetLaunchData` et `XamLoaderLaunchTitleEx(NULL)` : le processus réécrit `session.txt` (comptes, données de retour de 1020 octets) et
-  quitte, le superviseur relance le Dashboard, qui reconnecte le compte. Pas de B au menu principal de l'éditeur. Chemin de l'exécutable :
-  `DASH_AVATAR_EXE` (diagnostic), sinon `avatar` à côté du Dashboard, sinon le dossier de build voisin (`-xam` -> `-avatar`). Repli (journalisé) sur
-  l'option 2 si l'exécutable est absent : `XamShowAvatarMiniCreatorUI(user, 2)` (ordinal 1700), ouverture différée depuis le MiniCreator (un appel
-  synchrone après `XamAppUnloadStack` renvoie 5). Les appels de `signin.xex` (profil sans avatar), de `createprofile.xex` et du MiniCreator (Y)
-  gardent l'option 2. AppImage : `make_appimage.sh` embarque `usr/bin/avatar` (mêmes libdash_*.so que le Dashboard) ; le superviseur relance
-  l'AppImage avec `XENONDASH_EXE=avatar` (le montage du Dashboard disparaît avec lui) et l'AppRun lance `avatar` sur les mêmes données (chemin
-  court, journal `avatar.log`). L'import génère `shaders/avatar` depuis `SystemExtPartition/20352400/AvatarEditor.xex` (89 shaders sur 91 ;
-  `92093410_PS` et `92093B30_PS` : constante de boucle `i16` des pixel shaders, non fournie hors extensions Trials). Banc : `banc.py start --appimage`.
-  Restes mesurés (phase 3) : icônes d'objets des grilles (Tops...) vides ou brouillées alors que XamPngDecode réussit (PNG 64x64 et 32x32 bien décodés,
-  pas de texture périmée ni de shader manquant : à chercher côté textures XUI). Retour au Dashboard : voir « Retour de l'éditeur d'avatar » (section 5).
-- « Customize Avatar » de dash.xex (`sub_9231DC28`) : `XamPackageManagerGetExperienceMode` (retour `0x9231DC44`) et `XamPackageManagerGetFileSize`
-  (retour `0x9231DC64`) vont à XAM recompilé pour CET appel seulement (mesuré le 2026-11-26 : mode `0x2`, `AvatarEditor.xex` 15 556 608 octets
-  dans l'index) ; ailleurs le HLE (r3 = 0), car la redirection globale ouvre `AvatarEditor.xex` au démarrage. Le Dashboard appelle alors
-  `XamLaunchAvatarEditor`, servi par l'option 2. Le MiniCreator n'a pas de bouton B (légende A / Y) : on ne quitte le choix qu'en choisissant.
-- Après `XamAvatarSetManifest` (choix d'avatar), le manifeste donné au profil HLE est relu aux lectures suivantes de `0x63E80044` et
-  `XN_SYS_PROFILESETTINGCHANGED` (0xE) est rediffusé (sinon My Xbox gardait l'ancien avatar, ou la silhouette grise pour un profil neuf).
-  Le compte est cherché à son emplacement (XUID du profil HLE comparé à `XamUserGetXUID` 0 à 3), pas à l'emplacement 0 : connecté par la seconde manette, le profil
-  n'était jamais relu (`0x80070525`, Steam Deck du 2026-11-27). Même recherche pour l'alignement du profil HLE (`SyncHleProfileWithXam`).
-- Question Xbox LIVE de `signin.xex` (`sub_90109110`, `XamShowMessageBox` au retour `0x9010917C`, chaîne `0x1D` de sa table) : « An update may be required to connect to
-  Xbox LIVE. [...] Do you want to sign in to Xbox LIVE? », posée à la connexion d'un profil qui a un XUID en ligne (compte `+0x28`, `sub_90109DB8`) tant que le bit `0x4`
-  de XCONFIG_USER_RETAIL_FLAGS (3/0x000C) est nul (`sub_90104F78`). Oui pose les bits `0x4` et `0x10000000` (`sub_90109078`) et XAM tente une connexion Xbox LIVE
-  (« One or more profiles aren't valid... », mesuré au banc) ; Non connecte hors ligne. `LivePromptAnsweredNo` appelle le rappel de la boîte (r9) avec Non, sans boîte ;
-  `DASH_LIVE_PROMPT=1` la montre. Banc : compte de l'instantané avec un XUID en ligne de test (copie, CRC-32 de l'en-tête `XDASHOBF` recalculé).
+- `python3 tools/regen_xam_modules.py` après tout changement manifeste/overrides, puis build. Groupes `--target` (codegen charge tous les XEX) : {xam hud vk deviceselector ximecore signin dashnui dash_nuihub}, createprofile, gamerprofile, AvatarMiniCreator, nuihud, NuiTroubleshooter. Chemin ABSOLU du manifeste (sinon empreinte ≠ → CMake régénère tout). Puis `xam_unimpl_patch.py` (crmove `81936D14`, crnot `81936D28`, vavguw `81B19A48`), `gen_module_xam_imports.py` (→ `src_hud/ src_xui/`), NUI : `gen_nui_dash_imports.py`.
+- ⚠ `rexglue codegen --target` isolé écrase `dll_targets.cmake` et `module_registry.cpp` : passer par le script.
+- Overrides `<m>_overrides.toml`/`_auto_` via `tools/codegen_module.py` ; XAM 16 914 fn, 9 non résolues, 83 par pointeur.
+- CMake ajoute `generated/<d>/dash_register.cpp` ; `ENABLE_EXPORTS ON` sur `dash` (`xam_skip_device_auth`, `hudd3d_call`, `CallModuleImport`).
+- `xam.xex` (clé XEX1) : `tools/xex_rekey.py` (AES `cryptography`|libcrypto|python ; `XEX_REKEY_AES=`) → retail ; `assets/flash/xam.xex` ET racine (`assets/xam.xex`) ; code chargement 2 = hash de bloc (mauvaise clé). Source `xeBuild-Data-13604.zip`. Version : `xexinfo` (`xboxkrnl v2.0.13604`).
 
-### Rendu natif du HUD (palier N2)
-- XAM embarque sa propre D3D9 2.0.2099.16 (celle du Dashboard : 2.0.20158) : groupes de registres décalés de 1088 octets, shaders à
-  `+12944` (pixel) et `+12948` (vertex). Adresses invitées (`native_gpu/profiles/hud_xam13604.h`) : `BeginVertices 819C8E38`,
-  `EndVertices 819C90B8`, `DrawVerticesUP 819C90D8`, `SetTexture 819C8C60`, `SetVertexShader 819C6BE8`, `SetPixelShader 819C69D0`,
-  `Resolve 819CA3E0`, soumission `819CC490` (`VdSetSystemCommandBuffer`), image du HUD `sub_818A1368` (← `sub_818A1B58` ← `sub_818A2500`).
-- Aucun PM4 exécuté : `src_xam_d3d/xam_d3d_hooks.cpp` (+ `xam_d3d_entries.inc`, 1347 adresses `819B0000-819F0000`) définit des `sub_<adresse>`
-  forts qui appellent `hudd3d_call` ; `native_gpu/src/hud_front.cpp` est la façade (second noyau `ngpu_core`, `ngpu_core` non modifié).
-  Cible effacée avant chaque image (D3D ne la vide jamais) ; soumission limitée à 60 Hz.
-- Surface 852x480 relue à la soumission, puis `ngpu::HudComposite` la compose sur l'image du Dashboard en 1280x720, alpha prémultiplié.
-  `ngpu::HudActive()` (16 pixels d'alpha >= 8) suspend les entrées du Dashboard jusqu'au relâchement des boutons.
-- Fond atténué : le premier dessin de l'image (quad plein écran, `vs 509E…`, `ps 4D19…`, `ColorFactor` 0,22) n'est pas rendu ; son facteur
-  multiplie l'image du Dashboard, dans la boîte englobante de l'overlay seulement (lecture déduite, non vérifiée sur console).
-- `VdRegisterXamGraphicsNotification` / `VdCallGraphicsNotificationRoutines` (`kernel_video.cpp`) : rappel `sub_818A04F8`, messages 2
-  (`X_DISPLAY_INFO`) puis 1 ; sans eux les sommets du quad étaient NaN. `VdQuerySystemCommandBuffer` rend 1 pour XAM.
-- Plan overlay D1OVL (registres `0x1860-0x186B`, PM4 type 0 dans le tampon système) : notifications (« a signed out ») composées à leur
-  fenêtre (244x90, bas centre) sans prendre les entrées.
-- Shaders : `tools/hud_shaders.py extract|translate` : 34 conteneurs `0x102A0E0x` (29 PS, 5 VS), 33/34 traduits (échec : VS `817F9550`,
-  jamais demandé). Nom = XXH3-64 du microcode, vfetch mis à zéro ; `DASH_HUD_SHADERS=<dossier>` (Dashboard : `DASH_NGPU_SHADERS`).
-- Le HUD tourne en continu dès l'image 2 : sans demande, il dessine le chrome de chargement (barre + anneau) ; `DASH_HUD_CHROME=1` l'affiche toujours.
+## Chargement (`dash_app_base.cpp`, `dash_xam_runtime.{h,cpp}`, `dash_xam_host.cpp`)
 
-### Entrées (palier H, `common/src/kernel_xinputd.cpp`)
-- XAM découvre une manette par `DrvSetUserBindingCallback(0x818AD898)` ; un fil hôte appelle son rappel `(poignée, id, type 0, retrait, &port)` :
-  `0x10000001 + N` pour l'emplacement N de l'`InputSystem` du runtime (`SlotAssignment` : ordinal N = utilisateur N, le clavier du pilote MnK est
-  sur l'utilisateur 0). Emplacement 0 annoncé au démarrage (port quelconque, comme avant) ; 1 à 3 annoncés à la connexion d'une manette
-  (relevé toutes les 250 ms, port imposé = emplacement) et retirés (`r6 = 1`) après 1 s d'absence. XAM range le port par poignée (`sub_818AD508`) :
-  tableau `0x81BFD948` (entrée `+8 + 8 * (7 * port + type)`). `XInputdGetCapabilities` (manette standard), `XInputdReadState(id)` =
-  `InputSystem::GetState(id - 0x10000001)`, `XInputdNotify` (sans effet).
-- `src_xam_patch/xam_input_patch.cpp` : `sub_818C4240` (cœur de `XamInputGetState`) (1) lit la manette virtuelle du port quand XAM répond `0x48F` avec le
-  drapeau système `0x80000000`, (2) y ajoute l'état des autres manettes annoncées (boutons OU, gâchettes max, sticks de plus grande amplitude ;
-  `DASH_XAM_INPUT_MERGE=0` le retire). Mesuré le 2026-11-27 (manettes SDL virtuelles, `DASH_TEST_PAD_FIFO`) : les interfaces du HUD (Guide, clavier virtuel,
-  boîtes) ne lisent QUE le port de leur utilisateur (`XamInputGetKeystrokeEx` par utilisateur, `sub_818C63E8`, flags système, utilisateur 0) ; annoncer la
-  manette 1 ne suffit donc pas (Guide sourd), la fusion fait répondre chaque manette. Cause de « l'Afterglow ne répond plus » (Steam Deck, 2026-11-27) : une
-  seule manette virtuelle (`0x10000001` lisait `GetState(0)`), l'Afterglow étant l'utilisateur 1.
-- Bouton Guide : le pilote SDL ignore `guide_button` faux (défaut) : le bouton Xbox des manettes n'arrivait jamais ; `dash_input.h` l'active
-  (`DASH_GUIDE_BUTTON=0` le retire). `dash_guide_front.cpp` lit les utilisateurs 0 à 3 ; `RequestGuide(utilisateur)` appelle `XamShowGuideUI(utilisateur)` pour
-  la manette qui a appuyé (le Guide ouvert par la manette 1 est piloté par toutes les manettes et le clavier).
-- Le Dashboard lit l'`InputSystem` par le HLE du runtime (`XamInputGetState`/`GetKeystrokeEx` avec `ANY_USER` : utilisateurs 0 à 3) ; le HUD lit le même ; l'exclusivité est côté
-  Dashboard (voir `HudActive`). Frappes du HLE vidées tant que le HUD a le focus. Touches de test : `tools/xkeys.py` (`XKEYS_HOLD=0.12`).
-- **Manettes de test sans matériel** : `DASH_TEST_PAD_FIFO=<tube>` (+ `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`) crée des manettes SDL virtuelles
-  (`common/src/dash_test_pads.cpp`) : `echo "attach 0" > tube`, `attach 1`, `detach 1`, `1 down 1` / `1 down 0` (a b x y back guide start ls rs lb rb up down left right),
-  `1 axis lx 20000`. L'ordinal suit l'ordre de branchement (la première manette est l'utilisateur 0).
+- `main.cpp` défaut `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`. Flash montée avant XAM ; `Partition1 MU0 \Device\CdRom0`(vide) sur `DASH_XAM_STATE` (`${XDG_DATA_HOME:-~/.local/share}/xenondash/xam`) ; `game:`=flash.
+- Chargé sur thread système async (`RunInSystemProcess` ; `DASH_XAM_SYNC=1`). `KeGetCurrentProcessType`=2 si lr dans XAM/HUD (`InXamImage`, `90000000-91800000`).
+- Hook `XexLoadImage` : nom nu → `game:\flash\<n>` ; MiniCreator reconnu sous `\sep` et SystemExtPartition, autres XEX refusés.
+- Ressources : `XexModule::is_resource_module()`, `XexGetModuleSection`.
+- XUI à la demande : `8189BE20` (app 254) copie le nom en `81BFCAE8+224`, `81894210` `XexLoadImage(n,40000008)`, `818943E8` décharge ; fin `XamAppUnloadSelf`.
+- `[[midasm_hook]]` : `818CD070` (`\Device\DeviceAuth` sinon `KeBugCheck(29)`) neutralisé (`src/xam_neutralize.cpp`). Apps XAM : table `817E4B60` (FC xlivebase FD uvbase FB xgi FA musicplayer F7 LiveMessenger F5 ximecore F4 Community F2/F3 avatar F8 cert), `818951C8`.
+- `KeBugCheck(Ex)` journalise puis fatal (`7f60045f`).
 
-### Stockage du profil (palier N4)
-- XAM écrit un paquet CON (`Content\<XUID>\FFFE07D1\00010000\<XUID>`) et demande au pilote STFS du noyau de monter le volume. Pilote
-  minimal `common/src/kernel_stfs.cpp` dont le volume est un dossier hôte : `<game_data_root>/profiles/<XUID>/` (autres paquets :
-  `.stfs/`). Codes de `StfsControlDevice` : 0 début d'écriture, 1 fin, 2 vérification, 3 empreinte (36 octets, SHA-256 des fichiers), 4
-  validation, 5 état. Un paquet créé ici n'est lisible que par ce noyau.
-- Compte : `Account` = 24 octets (« XDASHOBF », longueur, CRC-32) + données en clair (`kernel_obfuscate.cpp`). En-tête signé par HMAC-SHA-256
-  avec une clé locale tirée au hasard (`<état XAM>/local_console.key`, `kernel_localkey.cpp`). XUID aléatoire hors ligne `0xE…`
-  (`sub_818AFAD0`). Aucune clé de console fabriquée, aucune protection contournée. Profil de test : supprimer `profiles/<XUID>` et `Content/<XUID>`.
-- `dash_auto_profile` (défaut `false`) : sans profil, `XamUserGetName`/`GetGamerTag` rendent une chaîne vide avec succès.
+## Redirection imports Dashboard (`common/src/dash_xam_redirect.{h,cpp}`)
 
-### Partition système étendue (avatar)
-- `signin.xex` n'appelle `XamShowAvatarMiniCreatorUI` que si `XamPackageManagerGetFileSize("Guide.AvatarMiniCreator.xex")` est non nul ; XAM
-  lit son index dans `system.manifest` (signé) de `\Device\Harddisk0\SystemExtPartition\`. `MountSystemExtPartition` monte
-  `<données>/SystemExtPartition` sur `\Device\HostSystemExtPartition` avec un lien (le NullDevice du runtime masquerait un montage direct) ;
-  `XboxKrnlVersion` reprend celle du Dashboard.
-- `tools/appimage/xenondash_import.py` (`build_system_ext`) reconstruit l'arbre depuis `$SystemUpdate` (`system.manifest` à la racine ;
-  `FFFE07DF0000000{1,2,6,8}` dans `Content/0000000000000000/FFFE07DF/00008000/` ; `Xna_TitleLauncher.xex` dans `32000100/` ; le reste dans
-  `20352400/`) dans `<dst>.new`, puis remplace (atomique). `AppRun --system-ext-only` répare une installation sans partition.
+- `REX_HOOK_RAW(__imp__N)` (`DASH_XAM_REDIRECT_HOOK`) ; `Dispatch` → export XAM même ordinal (`GetProcAddressByOrdinal`→`FunctionDispatcher::GetFunction`) même ctx, sinon HLE via `dlsym(RTLD_NEXT)` (⚠ `librexruntime.so` exporte aussi `__imp__N` : récursion).
+- Défaut : `XGetVideoMode XamUser{GetXUID,GetSigninState,Logon(Ex),CheckPrivilege,IsOnlineEnabled} XamShow{MessageBoxUI(Ex),KeyboardUI,SigninUI(p),CreateProfileUI,DeviceSelectorUI,GamerCardUIForXUID,GamerCardUI,GuideUI,AchievementsUIEx} XNotifyQueueUI` + `kAvatarImports`. `DASH_XAM_REDIRECT` / `DASH_XAM_NOREDIRECT`. `XamUserGetName/GetGamerTag`, `XamProfile*`, `XamReadTileEx` (`dash_profile.cpp`, `dash_user.cpp`) → `DASH_XAM_FWD`.
+- Restent HLE : `XamUserReadProfileSettings(Ex)/Write` (redirection plante, `7008004F` lu en pointeur) sauf synchro gamertag.
+- App `0xFA` (XMP : `XMsgInProcessCall XMsgSystemProcessCall XMsgStartIORequest(Ex)`) → XAM (`DASH_XMP_HLE=1`).
+- Modules : `__imp__N` générés → `CallModuleImport` → export XAM, sinon `dlsym(RTLD_DEFAULT)`+warn ; `xboxkrnl` = runtime.
+- Autres `XamShow*UI` : hook sans redirection = `REX_EXPORT_STUB` (r3 résiduel, aucune fenêtre ; runtime n'a de vraie UI que boîte, clavier, sélecteur). Si redirigés (`DASH_TEST_UI_CALL`) : Marketplace, Games, Live signup/upsell, Nui hardware/troubleshooter → 0 ; amis, messages, invitations, Nui amis/jeux/guide/signin/boîte → 5 ; parties, Gold, code accès → `0x57`. Jamais appelés hors ligne.
+- Signatures : `XamShowMessageBoxUI` 9 args (9e `r1+0x54`) ; `XamShowGuideUI(user)`.
+- `XN_SYS_SIGNINCHANGED` rediffusé côté HLE (Dashboard écoute les files runtime).
+- `XamIsUIActive` = HLE ∨ `81BFCB8C`+164 (`DASH_UIACTIVE_SCENES=1` ancien).
+- « Customize Avatar » (`9231DC28`) : `XamPackageManagerGetExperienceMode` (ret `9231DC44`) / `GetFileSize` (`9231DC64`) → XAM pour cet appel seul (mode 2, 15 556 608 o) ; ailleurs HLE (global ⇒ ouvre AvatarEditor au boot).
+- Après `XamAvatarSetManifest` : manifeste relu (`0x63E80044`) + `XN_SYS_PROFILESETTINGCHANGED`(E). Compte cherché par XUID dans slots 0-3 (pas slot 0 ; sinon `80070525` en manette 2) ; idem `SyncHleProfileWithXam`.
+- Question Live de signin (`90109110`, ret `9010917C`, chaîne 1D) : XUID en ligne (compte+28, `90109DB8`) et bit 4 de XCONFIG_USER_RETAIL_FLAGS (3/000C) nul (`90104F78`). Oui → bits 4|10000000 (`90109078`) + tentative Live. `LivePromptAnsweredNo` répond Non (r9) sans boîte ; `DASH_LIVE_PROMPT=1` la montre. Banc : XUID en ligne de test, recalculer CRC-32 `XDASHOBF`.
 
-## 2-3. Paliers, correctifs et causes
+## Éditeur d'avatar
 
-Archivés (récit de la mise au point, tables paliers A à N5 et correctifs noyau/runtime) : [historique/xam_recompile.md](historique/xam_recompile.md).
+- `AvatarEditorOption2` : `XamLaunchAvatarEditor` (ord 2011) → exe `avatar` (base 92000000 = dash → processus séparé, superviseur `LaunchGame`).
+- Dashboard écrit `<DASH_XAM_STATE>/session.txt` (`dash_session.cpp` : 4 XUID, launch data `EPIX` 0x10C o : +4 user, +8 r4, +12 wstr) ; éditeur lit avant titre (`OnPostSetup`), rejoue `XamUserLogon(XUID[4],424)` (4 s). Save : `XamAvatarSetManifest` (GPD `63E80044`) → `XamLoaderSetLaunchData`+`LaunchTitleEx(NULL)` → `session.txt` (+1020 o retour), quitte, Dashboard relancé et reconnecte. Pas de B au menu principal.
+- Exe : `DASH_AVATAR_EXE` | `avatar` voisin | build `-avatar`. Absent → repli journalisé option 2 `XamShowAvatarMiniCreatorUI(user,2)` (ord 1700, différé : synchro après `XamAppUnloadStack` → 5). signin (sans avatar), createprofile, MiniCreator (Y) gardent option 2. MiniCreator sans B (A/Y).
+- AppImage : `usr/bin/avatar`, relance `XENONDASH_EXE=avatar`, log `avatar.log` ; shaders `shaders/avatar` (89/91 à la mesure, 91/91 avec patch 0010).
+- Retour vers My Xbox : commande 35 (`dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` → Welcome) ; silhouette grise : `historique/xam_recompile.md`.
+- Reste : icônes de grilles vides/brouillées malgré `XamPngDecode` OK (côté textures XUI ? ; resolve recadré : `ngpu_core.md`).
 
-## 4. Variables d'environnement
+## Rendu HUD (palier N2)
 
-| Variable | Effet |
+D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVertices `819C8E38`, EndVertices `819C90B8`, DrawVerticesUP `819C90D8`, SetTexture `819C8C60`, SetVS `819C6BE8`, SetPS `819C69D0`, Resolve `819CA3E0`, soumission `819CC490` (`VdSetSystemCommandBuffer`), image `818A1368`←`818A1B58`←`818A2500`.
+- ✗ PM4 : `src_xam_d3d/xam_d3d_hooks.cpp` (+`xam_d3d_entries.inc` 1347 adresses `819B0000-819F0000`) `sub_` forts → `hudd3d_call` → `native_gpu/src/hud_front.cpp` (2e `ngpu_core`). Cible effacée avant image ; soumission ≤60 Hz.
+- 852x480 → `ngpu::HudComposite` sur 1280x720 alpha prémultiplié. `HudActive()` (16 px alpha≥8) suspend entrées Dashboard jusqu'au relâchement.
+- Fond atténué : 1er dessin (quad plein, vs `509E…` ps `4D19…`, `ColorFactor` .22) sauté, facteur appliqué au Dashboard dans la bbox (? vs console).
+- `VdRegisterXamGraphicsNotification`/`VdCallGraphicsNotificationRoutines` (`kernel_video.cpp`) : rappel `818A04F8` msg 2 (`X_DISPLAY_INFO`) puis 1, sinon sommets NaN. `VdQuerySystemCommandBuffer`=1.
+- Overlay D1OVL (reg `1860-186B`, PM4 type0 dans tampon système) : toasts 244x90 bas-centre, sans entrées.
+- Shaders `tools/hud_shaders.py extract|translate` : 34 conteneurs `102A0E0x` (29 PS 5 VS), 33 OK (✗ VS `817F9550` jamais demandé) ; nom = XXH3-64 microcode vfetch à 0 ; `DASH_HUD_SHADERS`.
+- HUD tourne dès image 2 (chrome de chargement sans demande ; `DASH_HUD_CHROME=1`).
+
+## Entrées (palier H, `common/src/kernel_xinputd.cpp`)
+
+- XAM : `DrvSetUserBindingCallback(818AD898)` ; fil hôte appelle (handle, id=`10000001+N`, type 0, retrait, &port), N=slot `InputSystem` (clavier MnK=user 0). Slot 0 annoncé au boot ; 1-3 à la connexion (poll 250 ms, port=slot), retrait r6=1 après 1 s. Port par handle `818AD508`, table `81BFD948` (`+8+8*(7*port+type)`). `XInputdReadState(id)`=`GetState(id-10000001)`.
+- `src_xam_patch/xam_input_patch.cpp` sur `818C4240` : (1) manette virtuelle si XAM répond `48F` + flag `80000000`, (2) fusion des autres (boutons OU, gâchettes max, sticks max ; `DASH_XAM_INPUT_MERGE=0`). Raison : UI HUD ne lit que le port de son user (`818C63E8`).
+- Bouton Guide : `dash_input.h` active `guide_button` SDL (`DASH_GUIDE_BUTTON=0`) ; `dash_guide_front.cpp` lit users 0-3 → `XamShowGuideUI(user)`.
+- Dashboard lit via HLE (`ANY_USER` 0-3) ; frappes HLE vidées quand HUD focus. Test `tools/xkeys.py` `XKEYS_HOLD=0.12`.
+- Manettes virtuelles : `DASH_TEST_PAD_FIFO=<fifo>` + `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` (`dash_test_pads.cpp`) : `attach 0`, `detach 1`, `1 down 1|0` (a b x y back guide start ls rs lb rb up down left right), `1 axis lx 20000`. Ordinal = ordre de branchement.
+
+## Profil / stockage (palier N4)
+
+- XAM écrit CON `Content\<XUID>\FFFE07D1\00010000\<XUID>` ; pilote STFS minimal `kernel_stfs.cpp`, volume = `<game_data_root>/profiles/<XUID>/` (autres `.stfs/`). `StfsControlDevice` : 0 début écriture, 1 fin, 2 vérif, 3 empreinte (36 o SHA-256), 4 validation, 5 état. Paquets lisibles par ce noyau seul.
+- `Account` 24 o (`XDASHOBF`, len, CRC-32) + clair (`kernel_obfuscate.cpp`) ; HMAC-SHA-256 clé locale aléatoire `<état>/local_console.key` (`kernel_localkey.cpp`) ; XUID offline `0xE…` (`818AFAD0`). ✗ clé console fabriquée. Reset : supprimer `profiles/<XUID>` + `Content/<XUID>`.
+- `dash_auto_profile`=false : sans profil gamertag vide, succès.
+- Banc ✓ : « No Profiles Found » → createprofile + vk → `XamProfileCreate` → Logon → My Xbox ; redémarrage « 1 Profile Found ». Gamertag XMB : synchro HLE (`cd7f3b0`). `DASH_TEST_SIGNIN`.
+
+## Partition système étendue
+
+- signin appelle MiniCreator si `XamPackageManagerGetFileSize` ≠0 ; index `system.manifest` (signé). `MountSystemExtPartition` : `<données>/SystemExtPartition` sur `\Device\HostSystemExtPartition` + lien (NullDevice masquerait) ; `XboxKrnlVersion` = Dashboard.
+- `xenondash_import.py:build_system_ext` depuis `$SystemUpdate` (manifeste racine ; `FFFE07DF0000000{1,2,6,8}` → `Content/0000000000000000/FFFE07DF/00008000/` ; `Xna_TitleLauncher.xex` → `32000100/` ; reste → `20352400/`), atomique via `.new`. Réparer : `AppRun --system-ext-only`.
+
+## Guide
+
+G → `ShowXamGuide` → `XamShowGuideUI` (772, `81898630`) → portier `8189F0D0` → msg `20004117` app 254 (`8187B960`) → `8000000B/80000007` (req `402E9B80`, scène +4) → `8189BE20` (scène 21015) → `818A21B0("hud.xex")`. Portier refuse (5) si `81BFCAE8`≠0 → `ShowXamGuide` le met à 0 le temps de l'appel. Ouvreur exige `81BFCAE8`+172≠0, +176≠0, +216=0 ; posés par fil HUD (`818A2F90`→`818A2C98`) avec `XeKeysGetStatus=4`. Boîtes fermées au B. `DASH_HUD_DISABLE=1` : Guide accepté invisible.
+
+## Médias
+
+XMP → XAM : `MediaSourceSelection.xur` (`dashcommon.xzp`) envoie `0007002B` (HLE : `8007065B`, retour Welcome). Table `81893EE0` (`81C06F78-B8*id`), objet `81C07688`.
+
+## Variables
+
+| var | effet |
 |---|---|
-| `DASH_XAM_MODULE` | `2` (défaut de `main.cpp`) module + point d'entrée ; `1` module seul ; une valeur déjà posée l'emporte |
-| `DASH_PROFILE_MODE` | `xam` (défaut) : profils et redirections de session par XAM |
-| `DASH_XAM_STATE` | dossier d'état des périphériques factices |
-| `DASH_XAM_REDIRECT` / `DASH_XAM_NOREDIRECT` | ajoute / retire des imports redirigés (liste de noms) |
-| `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | retour au comportement antérieur (diagnostic) |
-| `DASH_XAM_EXPERIENCE_REDIRECT=1`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | `GetExperienceMode` vers XAM ; messages XMP au HLE ; stubs vidéo du runtime |
-| `DASH_XEKEYS_STATUS=<hex>` | valeur de `XeKeysGetStatus` (défaut `0x4`) |
-| `DASH_XAM_TRACE_MODULE=<n>`, `DASH_XAM_EXPORTS=<ordinaux>`, `DASH_XAM_ALT=<nom>` | trace `[xamtrace]` ; adresse invitée des exports ; charge un autre module à la place de XAM |
-| `DASH_HUD_SHADERS`, `DASH_NGPU_SHADERS` | dossiers de shaders traduits du HUD / du Dashboard |
-| `DASH_HUD_NOTIFY=1` | diffuse `XN_SYS_UI` aux titres (off : bloque le système UI) |
-| `DASH_HUD_DISABLE`, `DASH_HUD_NOIDLE`, `DASH_HUD_NODIM_SKIP`, `DASH_HUD_NODRAW`, `DASH_HUD_CHROME`, `DASH_HUD_MSGBOX_KEEP`, `DASH_XAM_NO_BOOTBOX` | diagnostics du rendu et des boîtes du HUD |
-| `DASH_HUD_RESOLVES`, `DASH_HUD_EVLOG`, `DASH_HUD_DUMP`, `DASH_HUD_STATS`, `DASH_HUD_DRAWRANGE`, `DASH_HUD_TEXDUMP`, `DASH_HUD_CALLERS`, `DASH_HUD_D3D_TRACE|SEQ|SEQT|DEVDUMP|PROBE` | traces et dumps du HUD (`hud_front.cpp`, `hud_d3d_trace.cpp`) |
-| `DASH_TRACE_VD`, `DASH_TRACE_VD_SCAN`, `DASH_TRACE_VD_DUMP` | descripteur et contenu PM4 du tampon système |
-| `DASH_GUIDE_TRACE=1`, `DASH_LOGON_TRACE=1`, `DASH_WATCH_APPS=1` | traces de l'ouverture du Guide, de la tâche de connexion (`sub_818B2BF8`), de l'application active `0x817E4B64` |
-| `DASH_TEST_MSGBOX`, `DASH_TEST_KEYBOARD`, `DASH_TEST_SIGNIN`, `DASH_TEST_CREATEPROFILE`, `DASH_TEST_GUIDE`, `DASH_TEST_BUILDBOX=start|fail|progress` (secondes ; `_WAIT` borne l'attente), `DASH_TEST_UI=<s>` + `DASH_TEST_UI_CALL="Import:arg,arg,w:texte;..."`, `DASH_TEST_PEEK=<adresse>` | déclenchent une fenêtre du HUD sans manette (`DASH_TEST_UI_CALL` appelle n'importe quel import hooké) ; mémoire invitée |
-| `DASH_RETURN_CHANNEL=0` | retour de l'éditeur d'avatar sur Welcome au lieu de My Xbox (diagnostic) |
-| `DASH_AUDIO=nop`, `DASH_RETURNED_FROM`, `DASH_XENIA` | audio muet ; titre dont on revient ; binaire Xenia |
-| `REX_LOG_THREADS`, `REX_LOG_DLLMAIN` | instrumentation du runtime (création de fils, `DllMain`) |
+| `DASH_XAM_MODULE` | 2 module+entrée, 1 module |
+| `DASH_PROFILE_MODE` | `xam` ; ⚠ inutile sans MODULE (capture « OK » = HLE) |
+| `DASH_XAM_STATE`, `DASH_XAM_REDIRECT`, `DASH_XAM_NOREDIRECT` | |
+| `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | diagnostic (ancien comportement) |
+| `DASH_XAM_EXPERIENCE_REDIRECT=1`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
+| `DASH_XEKEYS_STATUS=hex` | défaut 4 |
+| `DASH_XAM_TRACE_MODULE=n`, `DASH_XAM_EXPORTS=ords`, `DASH_XAM_ALT=nom` | `[xamtrace]` ; adresses ; autre module |
+| `DASH_HUD_SHADERS`, `DASH_NGPU_SHADERS` | |
+| `DASH_HUD_NOTIFY=1` | `XN_SYS_UI` aux titres (off : bloque UI système) |
+| `DASH_HUD_{DISABLE,NOIDLE,NODIM_SKIP,NODRAW,CHROME,MSGBOX_KEEP}`, `DASH_XAM_NO_BOOTBOX` | diag |
+| `DASH_HUD_{RESOLVES,EVLOG,DUMP,STATS,DRAWRANGE,TEXDUMP,CALLERS,D3D_TRACE,D3D_SEQ,D3D_SEQT,D3D_DEVDUMP,D3D_PROBE}` | traces `hud_front.cpp`, `hud_d3d_trace.cpp` |
+| `DASH_TRACE_VD{,_SCAN,_DUMP}` | tampon système |
+| `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_WATCH_APPS` (`817E4B64`) | |
+| `DASH_TEST_{MSGBOX,KEYBOARD,SIGNIN,CREATEPROFILE,GUIDE}=s`, `DASH_TEST_BUILDBOX=start\|fail\|progress` (`_WAIT`), `DASH_TEST_UI=s`+`DASH_TEST_UI_CALL="Import:a,b,w:txt;…"`, `DASH_TEST_PEEK=addr` | fenêtres sans manette |
+| `DASH_RETURN_CHANNEL=0`, `DASH_AUDIO=nop`, `DASH_RETURNED_FROM`, `DASH_XENIA`, `DASH_AVATAR_EXE` | |
+| `REX_LOG_THREADS`, `REX_LOG_DLLMAIN`, `REX_ALIAS_XEX_HEAPS` | runtime |
 
-Reproduire un essai : `cd dashboards/2.0.13604.0-xam && cmake --preset linux-amd64-relwithdebinfo && cmake --build out/build/linux-amd64-relwithdebinfo -j 6`
-puis `DASH_DISPLAY=92 DASH_RUNS=<dossier> DASH_ENV="…" ./run_headless.sh 40 essai` (`input_test.sh` pour les touches ; `DASH_ROOT` remplace
-`--game_data_root=assets`). Le plugin GPU `xenos` n'est pas utilisé (`DASH_GPU_ARG=` vide). gdb : `-batch`, `handle SIGSEGV nostop noprint pass`,
-SIGINT envoyé à gdb (ptrace interdit). Journal complet : `DASH_ARGS=--log_flush_interval=1`.
+Repro : build puis `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 40 essai` (`input_test.sh` touches ; `DASH_ROOT` ; `DASH_ARGS=--log_flush_interval=1` ; `DASH_GPU_ARG=` vide).
 
-## 5. État actuel
+## ⚠ Pièges
 
-### Profil (N4)
-Au banc : sans profil, tuile « Sign In / No Profiles Found » ; A ouvre « Create Profile », `createprofile.xex` + clavier `vk.xex`, création
-effective (`XamProfileCreate` puis `XamProfileGetCreationStatus` = 0), `XamUserLogon`, profil visible dans My Xbox. Redémarrage : « 1 Profile
-Found », liste « Player1 / HDD ». Connexion par Sign In sans code d'accès (« Enter Pass Code » vient d'un runtime sans `7151265f`) ; gamertag
-sur le XMB (`XamUserReadProfileSettings` synchronisé avec le profil HLE, `cd7f3b0`). `DASH_TEST_SIGNIN` ouvre la vraie fenêtre de `signin.xex`.
+- `/dev/shm` 64 Mo (conteneur) : arène 4,5 Go → SIGBUS ; runtime utilise `memfd_create`.
+- Lire `ctx.lr/r3` à l'entrée ; adresses PPC via `lis/addi` (grep littéral inutile). Objets `0x40…` = vue physique (`TranslatePhysical`).
+- gdb : `handle SIGSEGV nostop noprint pass` ; watchpoint alias hôte (`182000D64`, pas `192000D64`) ; ptrace interdit → SIGINT à gdb.
+- Runtime périmé près de l'exe → « Enter Pass Code » (manque `7151265f`).
+- `Partition1`/`game:` masquent la flash ; `GAME:`≠`game:`.
+- `.xexp` = delta, inutilisable. Hooks `common/` liés à tous les Dashboards ; ceux XAM actifs seulement si appelant dans XAM.
+- `XeKeysVerifyRSASignature`=TRUE (SHA-1 contenu vérifié ; `8185A4C4`, `818BF0C0`). `XexLoadExecutable` (lr `818783AC`) lit nom vide : ✗ faire échouer avant correction ; `XexStartExecutable` (lr `8187A028`) sur fil système.
+- XAM instance unique : ✗ état par titre/processus.
 
-### Guide
-Chaîne : G ou bouton Guide → `ShowXamGuide` (`dash_xam_redirect.cpp`) → `XamShowGuideUI` (ordinal 772, `0x81898630`) → portier `sub_8189F0D0`
-→ message `0x20004117` à l'application 254 (`sub_8187B960`) → répartiteur `0x8000000B`/`0x80000007` (requête `0x402E9B80`, scène en +4) →
-chargeur `sub_8189BE20` (scène `0x21015`) → ouvreur `sub_818A21B0("hud.xex")`. Le portier refuse (r3 = 5) tant que le mot `0x81BFCAE8` (masque de
-bits : 0 → 4 au boot → 0) est non nul ; `ShowXamGuide` le remet à 0 le temps de l'appel (toujours nécessaire). L'ouvreur exige
-`UIstate(0x81BFCAE8)+172 != 0`, `+176 != 0`, `+216 == 0` ; avec `XeKeysGetStatus = 0x4` le fil du HUD (`sub_818A2F90` → `sub_818A2C98`) les pose
-lui-même (plus de `0x80000012` à la main). Le Guide s'affiche (lames Marketplace/Games/Home/Media/Settings, Sign In, horloge locale) et les boîtes
-système se ferment au bouton B. Le Guide et le HUD sont inséparables (`DASH_HUD_DISABLE=1` : accepté mais invisible).
+## Ouverts
 
-### Avatar (retour de l'éditeur, banc)
+- Option 2 sans B ; créer un profil au nom existant « a » → « must begin with a letter » (code erreur « nom pris » ? non mesuré).
+- `ReadProfileSettings` via XAM : gamertag+avatar OK, image joueur disparaît (réglage `402C0011` absent du GPD ?).
+- HUD : booléennes PS (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip ; ~34 i/s lavapipe (`ReadResolved`+`WaitIdle`) → attendre vsync.
+- Texte de boîte figé (`XuiTextElementSetText` ✗ essayé) ; toast recouvre « Masquer ».
+- Bouton Achievements hub non relié (`kActionAchievements`, `dash_guide_actions.cpp`) ; déblocage par titre non testé.
+- `\Device\CdRom0` réel, médias.
+- Alias de réservations ni sauvés ni libérés au déchargement ; `BaseHeap::Reset` vide la table de pages à chaque XEX.
+- signin/createprofile/gamerprofile simultanés impossible.
 
-Retour de l'éditeur vers My Xbox (commande `0x35`, `dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` désactive) et causes de la silhouette grise de l'avatar : [historique/xam_recompile.md](historique/xam_recompile.md).
-
-### Médias et Video Library
-Les messages XMP vont à XAM : la scène `MediaSourceSelection.xur` (`dashcommon.xzp`) envoie `0x0007002B`, inconnu du HLE (X_E_FAIL, `0x8007065B`, retour au canal
-Welcome). Application XMP : table de `sub_81893EE0` (`0x81C06F78 - 0xB8 * id`), objet `0x81C07688`.
-
-## 6. Pièges
-- `/dev/shm` de 64 Mo (conteneur) : l'arène invitée (4,5 Go, `MAP_SHARED`) donne un SIGBUS par écriture au-delà (1,6 M de fautes, écran noir) ; runtime : `memfd_create`.
-- Instrumentation : lire `ctx.lr`/`r3` à l'entrée de la fonction, pas après un `bl` ; adresses PowerPC par `lis`/`addi` (pas de `grep` du littéral) ;
-  mesurer à l'exécution plutôt que recalculer. Les objets en `0x40…` sont en vue physique (`TranslatePhysical`) : le descripteur de `VdSetSystemCommandBuffer` donne une adresse physique.
-- gdb : `handle SIGSEGV nostop noprint pass` (suivi de pages du runtime) ; watchpoint sur l'alias hôte (`0x182000D64`), pas `0x192000D64`.
-- Bibliothèque du runtime : `RUNPATH=$ORIGIN`, copie posée à côté de l'exécutable à chaque édition de liens (`xd_runtime_beside`) ; une copie périmée régresse (« Enter Pass Code »).
-- `DASH_PROFILE_MODE=xam` seul ne suffit pas : il faut aussi `DASH_XAM_MODULE` ; sans module, le Dashboard répond par le HLE (une capture « qui marche » peut être du HLE).
-- `Partition1` et `game:` masquent la flash (même point de montage) ; `GAME:` (lecteur) et `game:` (titre) sont deux volumes distincts.
-- Déchiffrement `.xex` : fichiers d'autres versions inutilisables (un `.xexp` est un delta). Hooks de `common/` liés à tous les Dashboards ; ceux qui dépendent de XAM
-  ne s'activent que pour un appelant dans l'image de XAM.
-- `XeKeysVerifyRSASignature` rend TRUE en dur (compromis accepté ; le SHA-1 du contenu reste vérifié) : 5 appels au démarrage (appelants `0x8185A4C4`, `0x818BF0C0`).
-  `XexLoadExecutable` (lr `0x818783AC`) lit un nom vide : ne pas le faire échouer avant de corriger la lecture. `XexStartExecutable` (lr `0x8187A028`) exécute la fonction sur un fil système.
-- Instance unique de XAM : tout ce qui dépend de l'état « titre » (nom du titre en cours, messages par processus) ne peut pas fonctionner.
-- Les lignes `[ngpu]` du rendu natif sont sur stderr, jamais dans `dash.log` ; `dash.log` est tronqué sans `--log_flush_interval=1`.
-
-## 7. Problèmes ouverts
-- MiniCreator d'option 2 sans bouton B ; avatar complet (`AvatarEditor.xex`) à recompiler ; créer un profil nommé `a` (déjà existant) affiche « must begin with a letter » (hypothèse : code d'erreur « nom pris » mal traduit ; non mesuré).
-- `XamUserReadProfileSettings(Ex)`/`Write` toujours au HLE ; contenu lié au profil HLE. Mesure : `DASH_XAM_REDIRECT=XamUserReadProfileSettings,XamUserReadProfileSettingsEx`
-  (lecture par XAM) donne gamertag et avatar corrects, mais l'image du joueur (haut à droite) disparaît (hypothèse : un réglage lu par le hub, ex. `0x402C0011`, absent du GPD) :
-  désactivé par défaut tant que ce réglage n'est pas rempli.
-- Rendu du HUD : constantes booléennes de pixel shader (`+0x2780`/`+0x2790` supposés, `CopyAlpha` `817E59F0`/`817E5B70` non vérifiés), gamma, MSAA,
-  plans de coupe ; cadence ≈ 34 images/s sous lavapipe (`ReadResolved` + `WaitIdle`) : le HUD devrait attendre un vsync.
-- Le texte d'une boîte de message ouverte ne se met pas à jour (`XuiTextElementSetText` non essayé : l'avancement passe par des notifications) ; le toast recouvre l'étiquette du bouton « Masquer » pendant son affichage.
-- Achievements : le Guide et la fiche profil s'ouvrent, mais le bouton « Achievements » du hub n'a pas été relié (`kActionAchievements` de `dash_guide_actions.cpp` journalise seulement) ; succès débloqués par un titre jamais testés (aucun profil avec succès au banc).
-- Lecteur optique réel exposé en `\Device\CdRom0` ; lecture d'un média ; sources Computer, Portable Device, Current Disc.
-- Défauts du runtime contournés dans `common/` (liste en section 3) ; réservations d'alias non sauvegardées ni libérées au déchargement ; `BaseHeap::Reset` efface la table de pages à chaque XEX chargé.
-- `signin`/`createprofile`/`gamerprofile` en même temps : impossible (bases identiques).
-
-Historique détaillé avant condensation : `git show d96c252:docs/xam_recompile.md`
-Historique détaillé avant condensation : `git show d96c252:docs/xam_13604_compilation.md`
-Historique détaillé avant condensation : `git show d96c252:docs/xam_etat.md`
-Historique détaillé avant condensation : `git show d96c252:docs/avatar_hub.md`
+Docs anciennes : `git show d96c252:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.

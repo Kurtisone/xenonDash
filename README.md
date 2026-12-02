@@ -36,7 +36,8 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 |---|---|
 | Dashboard Kinect : hub, My Xbox, Xbox LIVE (hors ligne), Game Library, succès, navigation | fonctionne |
 | Profil local, création de profil et connexion comme sur console (clavier virtuel, fenêtres XAM) | fonctionne (hors ligne) |
-| Bouton Guide (`G`), icône Gamerscore, avatar prédéfini sur le XMB (éditeur d'avatar complet : non disponible) | fonctionne (au banc ; à confirmer sur Steam Deck) |
+| Bouton Guide (`G`), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; éditeur à confirmer sur Steam Deck) |
+| Capteur Kinect (modèle 1414) | images reçues, mais aucun joueur n'est encore suivi |
 | Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
 | Jeux : Skate | fonctionne ; autres titres à tester (Trials Fusion : image noire, refusé) |
 | Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770, 6717) et Metro (17559) | indisponibles ; non prioritaires |
@@ -67,4 +68,4 @@ personnel uniquement, ne les partagez pas. Utilisez du contenu dont vous êtes p
 ## Pour les développeurs
 
 Compiler, porter une version, XAM, rendu natif, reprise du travail : [CLAUDE.md](CLAUDE.md) (carte de la documentation), [docs/REPRISE.md](docs/REPRISE.md) et [PLAN.md](PLAN.md) (décisions, To-Do).
-Un seul dépôt : `git clone --recursive`, le moteur de recompilation (`runtime/`) se construit tout seul au premier build ([docs/compilation.md](docs/compilation.md)).
+Un seul dépôt : `git clone --recursive`, le moteur de recompilation (`runtime/`) se construit tout seul au premier build ([docs/technique.md](docs/technique.md)). Les documents de `docs/` sont écrits en notation dense, pour des agents.
