@@ -130,6 +130,9 @@ def c_build(a):
     if not a.dry_run:
         verifie_assets()
     sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"], dry=a.dry_run)
+    # arbre neuf : le build seul ne génère que dash.xex (édition de liens en échec) ; tous les modules d'abord
+    if not os.path.exists(os.path.join(DASH, "generated", "inputs.sha256")):
+        sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--preset", PRESET], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
 
@@ -168,7 +171,7 @@ def c_run(a):
     dash = os.path.join(DASH, "out/build", PRESET, "dash")
     if not os.path.exists(dash):
         erreur(f"{dash} absent : `tools/xd build`")
-    runs = os.environ.get("XD_BANC_RUNS", os.path.join(base, "work/banc"))
+    runs = os.environ.get("XD_BANC_RUNS", os.path.join(RACINE, "work/banc"))   # même dossier que banc.py (celui du worktree)
     donnees = os.path.join(runs, f"{a.nom}-donnees")
     banc = [sys.executable, os.path.join(ICI, "banc.py")]
     if a.dry_run:

@@ -83,8 +83,8 @@ Recette si XEX verrouillé, sinon `games/_generic/` (`--generic`, `XD_GENERIC=1`
 - jetons PPC lâches/serrés ; signatures `tools/d3d_signatures/*.json` ← `references.toml` (jetons, consts, imports, champs device, relations `after_end/after/callee_of`) ; candidats 5-grammes sur `.pdata` + 14 jetons ; score moyen, contrôles (`VdSwap`), unicité, marge.
 - REQUIRED (11) : DrawVertices DrawIndexedVertices Clear Resolve Swap CreateVS/PS VblankHandler WaitFence WaitDrain WaitSecond. OPTIONAL : Begin/EndVertices BeginTiling GpuBeginShaderConstantF4. Offsets : vertex_shader pixel_shader index_buffer fence_ptr fence_value drain_ptr_word second_word fetch_* reg_surface_info reg_copy_dest_base.
 - `D3DDevice` capturé à l'exécution (r3 1er hook, validé 2×).
-- supported = 11 requis ≥0,85 + offsets VS/PS/index+4 GPU nul. Layout → `ngpu_core/src/device_layout.h` (canonisé). `fusion-21256` experimental : refus sauf `XD_ALLOW_UNSUPPORTED=1`. ✗ baisser le seuil.
-- Familles : `skate-5632` `dash-6770`(6132) `dash-13604` `kinect-4802` `kinect-11775` `crt-13604` `crt-17559` (setjmp) `xapi-21256` (fibres) `fusion-21256`.
+- supported = 11 requis ≥0,85 + offsets VS/PS/index+4 GPU nul. Layout → `ngpu_core/src/device_layout.h` (canonisé). Famille `experimental` (aucune aujourd’hui) : refus sauf `XD_ALLOW_UNSUPPORTED=1`. ✗ baisser le seuil.
+- Familles : `skate-5632` `dash-6770`(6132) `dash-13604` `kinect-4802` `kinect-11775` `crt-13604` `crt-17559` (setjmp). Familles 21256 (D3D, fibres) retirées 2/12 : adresses reprises de Trials ReVolution (sans licence).
 
 **Façade** `_generic/native/{front,null_gpu}.cpp`, `src/` GenericApp ; pilotée par `gen/*.generated.*`. Vs Skate : ✗ image élargie/liste UI, échelle 1, Swap généré, `Layout()`. Shader absent : log, dessin sauté, microcode écrit.
 
@@ -106,7 +106,7 @@ Skate générique : 115 154 fn (10 476 par ptr), 177 shaders (recette 348), devi
 
 **Kinect Adventures!** : générique ✓ intro, « espace de jeu », copyright en mode titre (XAM dans le processus ; `XD_XAM`). Menu attend joueur suivi (réel|rejeu `rec4`). Ouvert : textes superposés, 2 shaders NUI refusés DXC. ⚠ `Resolve` interne, audio cadencé, runtime à jour.
 
-**Trials Fusion XBLA** : refus (13 rôles <.85, ombre ≠ : vs 13072, ib 12812, `vertex_constants_slot` -304). `XD_ALLOW_UNSUPPORTED=1` : 58 674 fn, compile, device `40852680`, 1024x608 NOIRE (`draw without a bound shader in the device shadow`) ; piste `GpuLoadShaders` ?. Manque : refs 20158/21256, ombre paramétrable, fibres XAPI, 61/253 fn par ptr, `UplayBrowser.xex`, Bink, DLC ; Dashboard n'affiche pas `reason`.
+**Trials Fusion XBLA** : refus (mesures ci-après avec la famille 21256, retirée) (13 rôles <.85, ombre ≠ : vs 13072, ib 12812, `vertex_constants_slot` -304). `XD_ALLOW_UNSUPPORTED=1` : 58 674 fn, compile, device `40852680`, 1024x608 NOIRE (`draw without a bound shader in the device shadow`) ; piste `GpuLoadShaders` ?. Manque : refs 20158/21256, ombre paramétrable, fibres XAPI, 61/253 fn par ptr, `UplayBrowser.xex`, Bink, DLC ; Dashboard n'affiche pas `reason`.
 
 ## AppImage / e2e
 

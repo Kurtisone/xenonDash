@@ -22,7 +22,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | cmd | effet |
 |---|---|
 | `status` | git, branches, worktrees, empreinte runtime, disque, processus de test |
-| `build` | runtime + Dashboard 13604-xam (preset `linux-amd64-relwithdebinfo`) |
+| `build` | runtime (+ codegen de tous les modules si `generated/inputs.sha256` absent) + Dashboard 13604-xam (preset `linux-amd64-relwithdebinfo`) |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect-deck.AppImage`, taille, sha256 |
 | `test` | Python rapides ; `--suite` banc visuel ~4 min ; `--runtime` catch2 |

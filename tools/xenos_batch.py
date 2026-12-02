@@ -6,7 +6,7 @@ Un sous-processus par shader (XenosRecomp plante ou s'arrête sur assert/entrée
 Aucune sortie n'est destinée à être versionnée (dérivés de microcode Microsoft)."""
 import sys, os, subprocess, glob, collections
 src, out = sys.argv[1:3]
-root = sys.argv[3] if len(sys.argv) > 3 else 'work/XenosRecomp'
+root = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'xenosrecomp')
 X = f'{root}/build/XenosRecomp/XenosRecomp'
 DXC = f'{root}/thirdparty/dxc-bin/bin/x64/dxc-linux'
 INC = f'{root}/XenosRecomp/shader_common.h'

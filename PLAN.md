@@ -30,9 +30,6 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 
 ## Entretien
 
-- ✗ `xd build` en arbre neuf : édition de liens en échec (`__imp__sub_92300258`) tant que `tools/regen_xam_modules.py` n’a pas tourné ; le lancer si `generated/inputs.sha256` absent.
-- ✗ `xd run` depuis un worktree : cherche la capture sous la copie principale, `banc.py` l’écrit dans le worktree (`--out` ignoré).
-- ⚠ `dashboards/2.0.13604.0-xam/assets/sep/` ABSENT de la copie principale (constaté 2/12) : `xd build` neuf impossible ; 5 XEX à recopier (source : `20352400/` de la MAJ ou `SystemExtPartition/20352400/` des données importées).
 - ✗ **Décision utilisateur** : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
 - ✗ Tests runtime : 7 échecs/1707 (1/12) à corriger ou marquer.
 - ✗ À la prochaine modif de `runtime/` : 2 commentaires citent `xam_13604_compilation.md` (→ `xam_recompile.md`).
