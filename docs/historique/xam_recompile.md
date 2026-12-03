@@ -40,7 +40,7 @@
 | `kernel_event_guard.cpp` | XAM réutilise la mémoire d'objets sans `KeInitializeEvent` : signature `REX\0` périmée, `KeResetEvent` plante (`sub_81890650`) |
 | `ObReferenceObject`/`ExCreateThread`/auto-déréférencement (`kernel_ob.cpp`) | `ObReferenceObject` stub, drapeau `0x80` sans référence, `XThread::Exit` libère avant `Thread::Exit` : `XThread` détruit trop tôt. Fuite de quelques centaines d'octets par fil |
 | `VdSetSystemCommandBuffer`, `VdQuerySystemCommandBuffer` (`kernel_video.cpp`) | stub journalisé 371 443 fois ; l'interrogation sans pause tenait un fil à 100 % |
-| `game:` / `\Device\CdRom0` | `GAME:` → `\Device\CdRom0` (posé par XAM) pendait : `game:\flash\<nom>` échouait une fois sur deux ; CdRom0 monté sur un dossier VIDE ; runtime `766678d`, `0bc075f` : liens sensibles à la casse |
+| `game:` / `\Device\CdRom0` | `GAME:` → `\Device\CdRom0` (posé par XAM) pendait : `game:\flash\<nom>` échouait une fois sur deux ; CdRom0 monté sur un dossier VIDE ; runtime `fc20408`, `8a6582a` : liens sensibles à la casse |
 | `XamPackageManagerGetExperienceMode` = 0 | stub à r3 résiduel ; vers XAM pour « Customize Avatar » seulement (`DASH_XAM_EXPERIENCE_REDIRECT=1` : partout, ouvre `AvatarEditor.xex` au démarrage) |
 | `XamIsIptvEnabled` (export 1301, `RETAIL_FLAGS & 0x1000`) | le stub laissait r3 ; `EcoMediaroomEnabled` ajoutait un emplacement Mediaroom vide dans My Xbox |
 | `XamLoaderGetDvdTrayState` sans argument (`sub_81884580`) | l'ancien prototype écrivait 2 par r3 dans la vtable de l'Async Loader : appel nul dans `sub_922AA018` (lr `0x922AA0D8`) ; trouvé par point d'arrêt matériel |
@@ -50,8 +50,8 @@
 | RMW XConfig (`kernel_xconfig.cpp`) | `ExReadModifyWriteXConfigSettingUlong` part de la valeur du runtime : Getting Started effaçait le bit `0x40` « console configurée » et déconnectait les profils |
 | Réglages persistants (`kernel_xconfig.cpp`, `kernel_stubs.cpp`) | XConfig 3 (utilisateur, dont langue 3/9, `RETAIL_FLAGS` 3/0xC : Welcome masqué, horloge 24 h, effets sonores, niveaux de référence 3/0x29), 4..7 (console : arrêt auto 7/2, lecture auto 7/6) et fuseau 3/1..7 écrits par `ExSetXConfigSetting`/`ExReadModifyWriteXConfigSettingUlong` vont dans `<game_data_root>/xconfig.toml` (table `[xconfig]`, clé `<catégorie>_<réglage hexa>`, octets en hexa ; fusion avec le fichier, renommage atomique ; une valeur égale à la valeur par défaut n'est pas écrite ; supprimer une ligne rend le défaut). Les catégories 1 et 2 (sécurisées, statistiques) restent en mémoire. La langue de l'interface vient de `XamGetLanguage` (HLE, `dash::xconfig::Language()` = 3/9 persisté, 1 sans fichier) et de `XGetLanguage` (redirigé vers XAM par défaut) : avant, le HLE rendait toujours 1 et la langue choisie était perdue même quand le réglage était gardé. Non couvert : date et heure (horloge de l'hôte), région (grisée), Remote Control (aucune écriture observée), Family Settings (code d'accès non pilotable au banc), réglages par profil (`XamUserWriteProfileSettings` : binaires seulement, utilisateur 0) |
 | Fuseau horaire (`kernel_xconfig.cpp`, `host_timezone.h`, `timezone_table.h`) | XConfig 3/1..7 depuis l'hôte, table cherchée dans l'image de tout Dashboard ; noms vides en 17559 (ils font planter Clock) |
-| Trap non fatal (runtime `function_dispatcher.cpp`, `f2c7948`) | appel indirect invité vers 0 avortait le processus (sortie de Game Library) ; journal borné, `r3 = 0` |
-| Journal sans `[error]` (runtime `dec33681`) | périphériques/modules absents, XLIVEBASE hors ligne : un avertissement par cas ; `tools/banc_suite.py` échoue sur toute ligne `[error]` |
+| Trap non fatal (runtime `function_dispatcher.cpp`, `0828034`) | appel indirect invité vers 0 avortait le processus (sortie de Game Library) ; journal borné, `r3 = 0` |
+| Journal sans `[error]` (runtime `bca1c674`) | périphériques/modules absents, XLIVEBASE hors ligne : un avertissement par cas ; `tools/banc_suite.py` échoue sur toute ligne `[error]` |
 | Fibres de XAM (`src_xam_patch/xam_fiber_switch.cpp`) | `sub_819BF2E0` recompilé revenait sur la pile hôte de l'appelant (fil à 99 % CPU) ; vraie bascule ucontext, pile mmap gardée ; `DASH_XAM_FIBER_FIX=0` désactive |
 | `DASH_HUD_NOTIFY` en opt-in | la diffusion `XN_SYS_UI` sur les pixels du chrome re-posait le bit « interface active » : Guide bloqué sur son panneau de chargement |
 | Frappes pendant le Guide | le A qui connecte un profil ouvrait ensuite la tuile du Dashboard : file du HLE vidée tant que le HUD a le focus |
@@ -77,7 +77,7 @@ Retour du Deck du 27/11 (lot deckB), mesures au banc :
   `XamAppUnloadStack`, stub du runtime qui laissait la boîte ouverte : redirigé vers XAM (liste par défaut). Avec la prise AV 6 (VGA) le Dashboard repose
   la question tant qu'on ne répond pas Yes (boucle de `sub_9225EC80`) ; les deux premières relances échouent (`XamShowMessageBoxUI` rend 5 tant que la
   boîte précédente n'est pas déchargée, `XamIsUIActive` restant celui du HLE). Le rendu natif ne change pas de résolution (tampon 1280x720).
-- « Profile » / Customize Avatar du menu principal : non reproduits (HEAD et AppImage du Deck contiennent 8b078c8). Journal ciblé `[xamredir]
+- « Profile » / Customize Avatar du menu principal : non reproduits (HEAD et AppImage du Deck contiennent 09c6272). Journal ciblé `[xamredir]
   XamShowGamerCardUIForXUID(utilisateur, xuid) -> code`. Toast de déconnexion : non affiché au banc, même sans les redirections ci-dessus ; XAM n'appelle
   pas `XNotifyQueueUI` (journal ciblé `[notify] XNotifyQueueUI type ... -> code`), seulement `XamUser` 0x20003 (déconnexion) ; cause à établir (To-Do 9).
 
@@ -103,11 +103,11 @@ Interface Xbox seule (To-Do 1 et 4) :
   simule une construction de 6 étapes (état fictif lu par le même surveillant que la vraie, jamais de simulation de disque).
 
 ### Runtime (`runtime/`)
-- `7348c20` : `AccessViolationCallback` refusait les tas `kGuestVirtual`. `core/memory_posix.cpp` : `memfd_create` d'abord (voir pièges).
+- `724f873` : `AccessViolationCallback` refusait les tas `kGuestVirtual`. `core/memory_posix.cpp` : `memfd_create` d'abord (voir pièges).
 - `InputSystem::devices_mutex_` : `RefreshDevices()` sans verrou, appelé par `GuideFrame` et les fils invités (plantage `std::stable_sort`).
 - `XHostThread::Execute` appelle `fpscr.InitHost()` (sinon `MXCSR = 0`, exceptions flottantes démasquées : SIGFPE dans `sub_81A06F88`).
 - `xex_module.cpp` : modules de ressources sans PE. `xmemory.cpp` : tas 0x8/0x9 séparés. `virtual_file_system.cpp` : `OpenFile` sous le parent résolu.
-- `keybind_guide = "G"` par défaut. `7151265f` : `RtlCompareMemoryUlong` compte par octets (sans lui, « Enter Pass Code »). `69764e99` : `vavguw`,
+- `keybind_guide = "G"` par défaut. `d787e8fe` : `RtlCompareMemoryUlong` compte par octets (sans lui, « Enter Pass Code »). `afa94c4b` : `vavguw`,
   `crmove`, `crnot`. À corriger dans le runtime puis retirer les hooks de `common/` : `ObReferenceObjectByName`, `XeCryptRandom`, minuteries,
   `ObCreateObject`, `XThread::Exit`.
 
@@ -124,8 +124,8 @@ Interface Xbox seule (To-Do 1 et 4) :
 
 ### Avatar (banc, 2026-11-24)
 - L'avatar choisi s'affiche en couleur sur le XMB. Causes de la silhouette grise, toutes corrigées : `LDI*` (LZX) stubs (`xam_kernel_stubs.cpp`,
-  `243b35e`) ; `vavguw`/`crmove`/`crnot` absents du recompilateur (`69764e99`) ; `vfetch` indexé des os ignoré par XenosRecomp (patch
-  `0009-dash13604-indexed-vfetch.patch`, `105b468`) ; hauteur de texture résolue `y + destHeight` sous tuilage prédit (`ngpu_core/src/renderer.cpp`, `687ecab`).
+  `e53d076`) ; `vavguw`/`crmove`/`crnot` absents du recompilateur (`afa94c4b`) ; `vfetch` indexé des os ignoré par XenosRecomp (patch
+  `0009-dash13604-indexed-vfetch.patch`, `b88dd18`) ; hauteur de texture résolue `y + destHeight` sous tuilage prédit (`ngpu_core/src/renderer.cpp`, `108d24f`).
 - Option 2 (retenue) : choix d'avatar à la place de l'éditeur ; réglage `0x63E80044` (1000 octets) écrit dans `profiles/<XUID>/FFFE07D1.gpd`.
   Option 1 (éditeur complet recompilé) : retirer l'appel à `AvatarEditorOption2`.
 - Carte d'ombre noire (passes de profondeur seule ignorées) : sans effet visible, pas de correctif. `XexLoadImage` refuse les XEX d'avatar non recompilés

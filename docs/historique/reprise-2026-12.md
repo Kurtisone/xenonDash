@@ -35,7 +35,7 @@ pouvait bloquer `vkAcquireNextImageKHR` 22 s dans le thread du Dashboard (attent
 Deck : B (0x2000) ne quitte pas ; « Window closing » = fermeture de la fenêtre ou signal (désormais attribuée) ; `ReadProfileSettingsEx` xuid 0 → 0x57 existe aussi au banc
 (sans effet visible) ; la boucle du Dashboard tournait encore (pas de gel ni de plantage). Il manque les lignes `[ngpu]` du Deck (stderr non journalisé jusqu'ici) :
 **prochaine étape = le fichier de `XenonDash-Kinect.AppImage --diag`** (`~/.local/share/xenondash/logs/diag-<date>.txt`). Commande vocale « Xbox » : hors de portée
-(aucun flux audio du capteur ; détail et étapes dans kinect.md). AppImage de cette branche : `fe13ccd2…` (203 610 616 octets, commit `353fa51`, runtime
+(aucun flux audio du capteur ; détail et étapes dans kinect.md). AppImage de cette branche : `fe13ccd2…` (203 610 616 octets, commit `0086e92`, runtime
 `010af944…`), testée 60 s sous Xvfb + lavapipe (My Xbox, 0 `[error]`, shaders réutilisés au 2e lancement) et en `--diag` sous weston + RADV.
 **Kinect (29/11)** : capteur réel servi en natif, voir [kinect.md](kinect.md) et PLAN To-Do 10. XAM voit le capteur prêt, `dashnui.xex` traite les images à 30 i/s,
 Guide Kinect, Kinect Hub et Kinect Tuner recompilés. En attente de l'utilisateur : enregistrement `rec4` (personne suivie). Nettoyage du disque le 29/11 :
@@ -57,16 +57,16 @@ Clock, résolution, succès et toasts par XAM. Le 28/11 : **Customize Avatar ouv
 validé au banc et depuis l'AppImage, à vérifier sur le Deck), icônes de ses grilles nettes, retour sur My Xbox ; paramètres système persistants (`xconfig.toml` dans le dossier
 de données, langue appliquée). Corrigés le 27/11 au soir, à vérifier sur le Deck : boîte « mise à jour » à la connexion (question Xbox LIVE de signin, réponse Non automatique)
 et avatar choisi non relu pour un profil de la seconde manette. Ouverts en tête : profil de la seule manette 2 absent du hub, toast « signed out » absent (PLAN, To-Do 1 et 2).
-Détail avant condensation : `git show d96c252:docs/REPRISE.md`.
+Détail avant condensation : `git show edeedcf:docs/REPRISE.md`.
 
 ## Faits récents (27/11 au 1er/12)
 
 
 - **Une seule variante Kinect** `dashboards/2.0.13604.0-xam`, XAM recompilé par défaut (l'ancienne variante HLE est supprimée).
 - **Fuseau horaire** : XConfig 3/1..7 vient de l'hôte (`TZ` ou `/etc/localtime`, `common/src/host_timezone.h`), rapproché de la table des fuseaux du Dashboard (cherchée dans l'image chargée, `timezone_table.h`). Un nom absent de la table
-  (« CET ») faisait réécrire GMT au démarrage. **17559 : noms laissés vides** (`kernel_xconfig.cpp`) : plantage de Clock non expliqué (cause non trouvée), détail dans `git show d96c252:docs/REPRISE.md`.
+  (« CET ») faisait réécrire GMT au démarrage. **17559 : noms laissés vides** (`kernel_xconfig.cpp`) : plantage de Clock non expliqué (cause non trouvée), détail dans `git show edeedcf:docs/REPRISE.md`.
 - **Police** : `dash_font_patch.cpp` ne remplace la police principale (JKLatin) par XenonSCLatin que si `flash/XenonSCLatin.xtt` est importée ; sinon tout le texte disparaissait. Le glyphe Gamerscore U+E00A n'est que dans SCLatin ; `DASH_FONT_PATCH=0` désactive.
-- **KeBugCheck fatal** (runtime `7f60045f`) : `[FATAL] *** STOP: 0x<code> ... appelant lr=0x…` puis `abort()` ; `xd_ghidra.py decompile <module> 0x<lr>` donne l'appelant. Le recompilateur termine aussi le bloc après un `bl` vers KeBugCheck.
+- **KeBugCheck fatal** (runtime `14c5f205`) : `[FATAL] *** STOP: 0x<code> ... appelant lr=0x…` puis `abort()` ; `xd_ghidra.py decompile <module> 0x<lr>` donne l'appelant. Le recompilateur termine aussi le bloc après un `bl` vers KeBugCheck.
 - **Manettes** (2026-11-27) : une manette virtuelle XInputd par emplacement de l'`InputSystem` (`kernel_xinputd.cpp`) et fusion des autres manettes dans les lectures système de XAM
   (`xam_input_patch.cpp`, `DASH_XAM_INPUT_MERGE=0`) : le Guide, le clavier virtuel et les boîtes ne lisent que le port de leur utilisateur. Bouton Guide SDL activé (`DASH_GUIDE_BUTTON=0`).
   Banc sans matériel : `DASH_TEST_PAD_FIFO=<tube>` (manettes SDL virtuelles, `dash_test_pads.cpp`, syntaxe dans [xam_recompile.md](xam_recompile.md)).

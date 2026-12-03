@@ -21,7 +21,7 @@ gdb : `handle SIGSEGV nostop noprint pass` obligatoire (sinon faux plantages `[r
 
 ## ⚠ Pièges
 
-- « Enter pass code » : signin attend `RtlCompareMemoryUlong`=4 ; runtime sans `7151265f` rend 1. `RUNPATH=$ORIGIN`, mais `LD_LIBRARY_PATH` l'emporte.
+- « Enter pass code » : signin attend `RtlCompareMemoryUlong`=4 ; runtime sans `d787e8fe` rend 1. `RUNPATH=$ORIGIN`, mais `LD_LIBRARY_PATH` l'emporte.
 - `REX_EXPORT_STUB` : r3 (souvent ptr de sortie) = « succès », sorties non écrites → écran variable entre builds ; chercher `STUB`. Sans arg, r3=`this`<80000000 = HRESULT OK (`XamIsIptvEnabled`). Prototype faux pire (`XamLoaderGetDvdTrayState`). Cas : liste résolutions (`kernel_video_output.cpp`).
 - Touches (`common/src/dash_input.h`) : Entrée=A, P=Start, Tab=Back.
 - `dash.log` ≠ stdout (`[ngpu]` stderr ; `> run.out 2>&1`), tronqué sans flush, cumulatif (depuis dernier `dash starting`). Demander le fichier `~/.local/share/xenondash/2.0.13604.0-xam/dash.log` (AppImage : `logs/`). Traces `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_HUD_RESOLVES`.

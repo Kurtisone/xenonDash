@@ -35,4 +35,4 @@ Pistes `?` :
 
 Enquête : (1) lister ce que `dashnui`+XAM demandent avant un squelette (`DASH_KINECT_TRACE=1`, `[kinect]`, Ghidra) ; (2) rejeu `rec2`/`rec4` (`DASH_KINECT_REPLAY`) : un joueur a-t-il déjà été suivi ? ; (3) source des données manquantes (réponses PsCam réelles, paquet d'origine) ; (4) corriger fidèlement, ✗ squelette simulé. Test final : debout 2,5-3 m bras écartés → `--diag`, ligne `[nui]`.
 Hors portée sans audio : commande vocale « Xbox ».
-Décisions utilisateur : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés depuis `148eea1`, contraire à la règle) ; archivage forge `xenondash-sdk`.
+Décisions utilisateur : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés depuis `6561058`, contraire à la règle) ; archivage forge `xenondash-sdk`.

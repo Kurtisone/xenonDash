@@ -31,7 +31,7 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 - ✓ corrigé 29/11 : chaîne enchaînée par `D3DDevice::InsertCallback` (`921989F0`, 2/image : `9E6B0F80` différé, `9E6AC2F8` immédiat) jamais exécuté par GPU nul → relais `null_gpu.cpp` (`native-gpu-callbacks`, ordre d'insertion ; `DASH_NGPU_GPUCALLBACKS=0`). → trames signalées, images 30/s, ~28 msg `2B002`/s à XAM (rejeu `rec3`).
 - ✗ Reste : cadre noir, tampon silhouette (pool 1 type 5 `BD1E0000` 320x240) jamais écrit (rédacteur ? ; oracle noir aussi) ; capteur réel Deck : 0 squelette suivi (`REPRISE.md`).
 - `DASH_KINECT_FIRSTUSE=1` + relais → SIGSEGV `CompleteRequest` (`kernel_kinect.cpp`) à examiner.
-- ✓ `ObOpenObjectByPointer` : handle valide pour `ObCreateObject` (`kernel_ob.cpp`). ✓ écran noir au boot = runtime `ExReleaseReadWriteLock` (écrivain jamais réveillé ; XAM `818BE5F0`, verrou `81C06354`), corrigé `a5b04cc3` (10/10). Debug : `LD_PRELOAD` avec `prctl(PR_SET_PTRACER,ANY)`, mémoire invitée `/proc/<pid>/mem` à `100000000+addr`.
+- ✓ `ObOpenObjectByPointer` : handle valide pour `ObCreateObject` (`kernel_ob.cpp`). ✓ écran noir au boot = runtime `ExReleaseReadWriteLock` (écrivain jamais réveillé ; XAM `818BE5F0`, verrou `81C06354`), corrigé `6ae5586d` (10/10). Debug : `LD_PRELOAD` avec `prctl(PR_SET_PTRACER,ANY)`, mémoire invitée `/proc/<pid>/mem` à `100000000+addr`.
 - Essai 29/11 : debout 2,5 m, 30 i/s sans perte, `work/kinect/rec3` (900 img). Hors dépôt : `rec2` (assis).
 
 ## Variables
