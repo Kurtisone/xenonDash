@@ -28,7 +28,9 @@ Observé (3 essais Deck, capteur réel) : cadre Kinect noir ; Tuner > Hand Track
 Fait 3/12 (`kinect.md` Faits/Vue noire) : calibration complète (code 14, registration réelle par op 16) ; images en mm ✓ ; FIRSTUSE ne plante plus ; PsCam 36 = propriétés caméra ; `rec2`/`rec3` mal cadrés (table, tête hors champ) → rejeu non probant.
 ⚠ Menu = NUI léger `40000332` sans drapeau squelette 8 : « 0 suivi » au menu peut être normal ; suivi complet = FIRSTUSE (`4000011B`).
 
-Avec le capteur (ordre) :
+Fait 3/12 soir : `rec4`/`rec5` corps entier (`rec5` avec `reginfo.bin`) ; 0 squelette dans dashnui même en complet + calibration complète, en direct et au rejeu (`kinect.md` Vue noire) → suite sans capteur : rejeu `rec5` FIRSTUSE, Resolve de dashnui par image (nombre, contenu non nul, `DASH_NGPU_NUIDUMP`) vs oracle xenos, export mémoire `980AE518`, formats 61/2 ; puis `sub_9E6BC028`/`sub_9E70B5B8` (VMX128) sur l'entrée.
+
+Avec le capteur (ordre, fait 3/12) :
 1. `kinect_probe calib` → « reg info : 118 octets » (sinon corriger `FetchAlgorithmParam`) ; log dash « calibration servie à dashnui : complète ».
 2. Enregistrer `rec4` : capteur ≥ 0,6 m du sol, rien devant, joueur 2-3 m tête+pieds visibles, bras écartés, 20 s (`DASH_KINECT_RECORD=work/kinect/rec4`, `_N=600`) → contrôle `depth_*.bin`/`color_*.bin` + `reginfo.bin`.
 3. `DASH_KINECT_REPLAY=rec4` × (défaut, `DASH_KINECT_FIRSTUSE=1`) → ligne `[nui] trame de squelettes`.
