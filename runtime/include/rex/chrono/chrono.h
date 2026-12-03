@@ -86,25 +86,20 @@ struct NtSystemClock {
 
   // To convert XSystemClock to sys, do clock_cast<WinSystemTime>(tp) first
   // Only available for Host domain (Guest time must be converted via clock_cast)
-  static constexpr std::chrono::system_clock::time_point to_sys(const time_point& tp)
+  // Le résultat garde le pas de 100 ns : system_clock::duration (ns int64 avec libstdc++) ne couvre que 1677-2262,
+  // et une date de 1601 (FILETIME nul) y débordait (2185-07-21). Correctif repris de l'amont ReXGlue (v0.12).
+  static constexpr std::chrono::sys_time<duration> to_sys(const time_point& tp)
     requires(domain_ == Domain::Host)
   {
-    using sys_duration = std::chrono::system_clock::duration;
-    using sys_time = std::chrono::system_clock::time_point;
-
-    auto dp = tp;
-    dp += unix_epoch_delta();
-    auto cdp = std::chrono::time_point_cast<sys_duration>(dp);
-    return sys_time{cdp.time_since_epoch()};
+    return std::chrono::sys_time<duration>{tp.time_since_epoch() + unix_epoch_delta()};
   }
 
-  static constexpr time_point from_sys(const std::chrono::system_clock::time_point& tp)
+  template <typename SysDuration>
+  static constexpr time_point from_sys(const std::chrono::sys_time<SysDuration>& tp)
     requires(domain_ == Domain::Host)
   {
     auto ctp = std::chrono::time_point_cast<duration>(tp);
-    auto dp = time_point{ctp.time_since_epoch()};
-    dp -= unix_epoch_delta();
-    return dp;
+    return time_point{ctp.time_since_epoch() - unix_epoch_delta()};
   }
 
   [[nodiscard]] static time_point now() noexcept {

@@ -642,7 +642,7 @@ REX_EXPORT_STUB(__imp__XamPackageManagerGetAuthoritativeManifestVersion);
 // XamPackageManagerGetExperienceMode : le Dashboard pilote son demarrage avec le « mode
 // d'experience » du paquet courant (0 = experience complete). Le stub generique laissait r3
 // tel quel (valeur residuelle de l'appelant) et la machine a etats du boot restait sur l'ecran
-// de chargement du systeme UI (mesure du 2026-11-21, docs/xam_13604_compilation.md).
+// de chargement du systeme UI (mesure du 2026-11-21, docs/xam_recompile.md).
 REX_EXPORT_STUB_RETURN(__imp__XamPackageManagerGetExperienceMode, 0);
 REX_EXPORT_STUB(__imp__XamPackageManagerGetFeatureRequiresUpdateStrings);
 REX_EXPORT_STUB(__imp__XamPackageManagerGetFilePathW);

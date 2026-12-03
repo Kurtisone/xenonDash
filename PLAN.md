@@ -32,8 +32,8 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 ## Entretien
 
 - ✗ **Décision utilisateur** : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
-- ✗ Tests runtime : 7 échecs/1707 (1/12) à corriger ou marquer.
-- ✗ À la prochaine modif de `runtime/` : 2 commentaires citent `xam_13604_compilation.md` (→ `xam_recompile.md`).
+- ✓ Tests runtime 1707/1707 (3/12) : `to_sys`/`from_sys` en 100 ns (ns int64 de libstdc++ débordait avant 1677 : FILETIME nul → 2185), test Depfile (échappement), `vrsqrtefp128` = estimation Xenon (table), pas Xenia exact.
+- ✗ **Décision utilisateur, amont ReXGlue** : v0.12.0 (`880528c8`, 28/11) = 461 commits après notre base `c94f5eb`, réorganisé (2268 fichiers, 299 renommages, `src/kernel/xam`→`src/xam`) ; 248/305 de nos fichiers runtime touchés des deux côtés. Fusion complète (jours) ou reprise ciblée (~60 correctifs noyau/codegen/mémoire : fibres `7a60e45c` `6937495b`, section critique BE `a04d6fcf`, r0/r11/r12 `0c304f32`, vue physique `5b8e119e`, `dcbz` `d8dbcd56`…). Lire : `git fetch https://github.com/rexglue/rexglue-sdk main:refs/amont/main`.
 - ✗ `work/notes/` (hors dépôt, cité par `kinect.md`) : exemplaire unique ; sauvegarder ou distiller.
 - ✗ `XENOS_RECOMP_TRIALS` activé nulle part (Trials refusé) : garder ou retirer les extensions Trials de `xenosrecomp/` (0003-4, code à nous).
 - ✗ XenonRecomp (`xexinfo`) encore cloné dans `third_party/` : intégrer ?
