@@ -102,8 +102,10 @@ class Host {
   bool Command(uint16_t opcode, const void* in, size_t in_len, void* out, size_t* out_len);
   bool ReadRegister(uint16_t reg, uint16_t* value);
   bool WriteRegister(uint16_t reg, uint16_t value);
-  // Données de calibration, brutes (commandes 0x40 « reg info » et 0x04 « zero plane »).
+  // Données de calibration, brutes, en lecture seule : registration (opcode 0x16, id 0x40 : 2 octets d'en-tête + 29 int32
+  // LE) et paramètres fixes (opcode 0x04, plan zéro à +94). FetchAlgorithmParam : opcode 0x16 {id, 0, résolution, i/s, 0}.
   bool FetchRegInfoRaw(std::vector<uint8_t>* out);
+  bool FetchAlgorithmParam(uint16_t id, uint16_t resolution, uint16_t fps, std::vector<uint8_t>* out);
   bool FetchZeroPlaneRaw(std::vector<uint8_t>* out);
 
   // ---- Flux ----

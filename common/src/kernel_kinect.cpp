@@ -338,6 +338,11 @@ struct DepthCal {
   int k = 200;
   bool from_device = false;
   uint16_t t[2048] = {};  // profondeur en mm (13 bits) pour chaque valeur brute 0..2047 ; 0 = invalide
+  // Registration du PS1080 (opcode 0x16 id 0x40, réponse brute : 2 octets d'en-tête + 29 int32 LE) ; vide si non lue.
+  std::vector<uint8_t> reg;
+  // Calibration complète servie à dashnui (code 13 +4/+5, code 14) : seulement avec la registration réelle ;
+  // DASH_KINECT_FULLCAL=0 force la simple (code 11), =1 force la complète même sans registration (champs nuls : diagnostic).
+  bool full = false;
 };
 std::vector<uint8_t>& FixedParamsRaw() {
   static std::vector<uint8_t> raw;
@@ -381,6 +386,20 @@ const DepthCal& Cal() {
       }
       FixedParamsRaw() = raw;
     }
+    if (S().replay) {
+      ReadWholeFile(fs::path(std::getenv("DASH_KINECT_REPLAY")) / "reginfo.bin", &c->reg);
+    }
+#ifdef DASH_HAVE_LIBUSB
+    else if (S().host && S().host->Info(Device::Camera).open && !S().host->FetchRegInfoRaw(&c->reg)) {
+      REXLOG_WARN("[kinect] registration (opcode 0x16 id 0x40) illisible : {}", S().host->LastError());
+      c->reg.clear();
+    }
+#endif
+    if (c->reg.size() < 118) c->reg.clear();
+    c->full = !c->reg.empty();
+    if (const char* e = std::getenv("DASH_KINECT_FULLCAL"); e && *e) c->full = std::string_view(e) != "0";
+    REXLOG_INFO("[kinect] calibration servie à dashnui : {} (registration {})", c->full ? "complète (code 14)" : "simple (code 11)",
+                c->reg.empty() ? "absente" : "du capteur");
     for (int i = 0; i < 2048; ++i) {
       const double m = (i / 4.0 - c->k - 0.375) * c->zpps;
       const double d = c->dcl - m;
@@ -683,6 +702,10 @@ void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index)
       if (!FixedParamsRaw().empty()) {
         std::ofstream fp(fs::path(rp.record_dir) / "fixed_params.bin", std::ios::binary | std::ios::trunc);
         fp.write(reinterpret_cast<const char*>(FixedParamsRaw().data()), static_cast<std::streamsize>(FixedParamsRaw().size()));
+      }
+      if (!Cal().reg.empty()) {
+        std::ofstream fr(fs::path(rp.record_dir) / "reginfo.bin", std::ios::binary | std::ios::trunc);
+        fr.write(reinterpret_cast<const char*>(Cal().reg.data()), static_cast<std::streamsize>(Cal().reg.size()));
       }
     }
     m << fmt::format("first_{}_index={}\n", name, index);
@@ -1041,9 +1064,11 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
       base[b + 17] = 0;
       W16(base, b + 18, 1);
       W16(base, b + 20, 0);
-      if (NuiClient(lr)) {  // dashnui (sub_9E6AFEF8) lit en plus +4 / +5 : < 5 ou 0 = calibration simple (code 11)
-        base[b + 4] = 0;
-        base[b + 5] = 0;
+      if (NuiClient(lr)) {  // dashnui (sub_9E6AFEF8) lit en plus +4 / +5 : < 5 ou 0 = calibration simple (code 11), sinon complète
+                            // (code 14, sub_9E6AF900). Sens exact de +4/+5 non établi : 5/1 = plus petites valeurs du chemin complet.
+        const bool full = Cal().full;
+        base[b + 4] = full ? 5 : 0;
+        base[b + 5] = full ? 1 : 0;
       }
       return 0;
     case 27: s.cam_running = true; return 0;  // mise en route (+28 = 1 ou 3) : l'état rendu au code 0 devient 2 (en marche)
@@ -1063,6 +1088,38 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
       std::memcpy(base + b + 104, &bits, 8);
       for (int i = 0; i < 2048; ++i) W16(base, b + 112 + 2 * i, c.t[i]);
       W16(base, b + 4212, static_cast<uint16_t>(c.k));
+      return 0;
+    }
+    case 14: {  // calibration complète (sub_9E6AF900, bloc lu de +0x0C à +0x10B0, disposition lue dans le code de dashnui) :
+                // +0x08..+0x7B : registration PS1080 (29 int32 BE, ordre OpenKinect dx_center, ax, bx, cx, dx, dx_start, ay… ;
+                // dashnui étend dx/dy_start sur 19 bits, les dérivées sur 21, l'ordre 3 sur 27 : format du capteur) ;
+                // +0x1088 ZPD (mm), +0x1090 ZPPS (mm), +0x1098 u16 largeur du capteur (1280 : x_scale = /640), +0x109A u16 10,
+                // +0x10A0 décalage 0,375, +0x10A8 distance CMOS IR-RGB (cm) : dashnui en tire la table profondeur -> décalage RGB
+                // (formule OpenNI depth_to_rgb_shift, ×16), la table de validité < 4000 mm et les flottants de registration.
+                // Rôles de 1280/10/0,375 : hypothèse (constantes OpenNI correspondant à la formule).
+      const DepthCal& c = Cal();
+      std::memset(base + b + 4, 0, 0x10B0 - 4);
+      for (size_t i = 0; i < 29 && c.reg.size() >= 2 + 4 * (i + 1); ++i) {
+        uint32_t v;
+        std::memcpy(&v, c.reg.data() + 2 + 4 * i, 4);  // LE hôte
+        W32(base, b + 8 + 4 * static_cast<uint32_t>(i), v);
+      }
+      auto wd = [&](uint32_t o, double d) {
+        uint64_t bits;
+        std::memcpy(&bits, &d, 8);
+        bits = __builtin_bswap64(bits);
+        std::memcpy(base + b + o, &bits, 8);
+      };
+      wd(0x1088, c.zpd);
+      wd(0x1090, c.zpps);
+      W16(base, b + 0x1098, 1280);
+      W16(base, b + 0x109A, 10);
+      wd(0x10A0, 0.375);
+      wd(0x10A8, c.rcmos);
+      static std::atomic<uint32_t> n{0};
+      if (n.fetch_add(1) < 2)
+        REXLOG_INFO("[kinect] PsCam code 14 : calibration complète (registration {}, ZPD {:.1f}, ZPPS {:.4f}, RGB {:.2f})",
+                    c.reg.empty() ? "nulle" : "du capteur", c.zpd, c.zpps, c.rcmos);
       return 0;
     }
     case 24:  // table brute -> disparité (8192 mots 16 bits en +8, nombre en +12) : absente, dashnui construit la table identité
