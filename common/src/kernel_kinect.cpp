@@ -413,14 +413,18 @@ const DepthCal& Cal() {
   }();
   return *cal;
 }
-// Conversion de profondeur remise à dashnui : DASH_KINECT_DEPTH=raw laisse les valeurs brutes de 11 bits ; par défaut (hypothèse) mm.
-bool DepthInMm() {
-  static const bool on = [] {
+// Conversion de profondeur remise à dashnui (DASH_KINECT_DEPTH) : mm (défaut, hypothèse) ; raw = brut 11 bits ; essais : raw4 = brut << 2
+// (disparité 13 bits ?), mm8 = mm << 3 (convention NUI, indice joueur dans les 3 bits bas).
+enum class DepthMode { kMm, kRaw, kRaw4, kMm8 };
+DepthMode GetDepthMode() {
+  static const DepthMode m = [] {
     const char* e = std::getenv("DASH_KINECT_DEPTH");
-    return !(e && std::string_view(e) == "raw");
+    const std::string_view v = e ? e : "";
+    return v == "raw" ? DepthMode::kRaw : v == "raw4" ? DepthMode::kRaw4 : v == "mm8" ? DepthMode::kMm8 : DepthMode::kMm;
   }();
-  return on;
+  return m;
 }
+bool DepthInMm() { return GetDepthMode() != DepthMode::kRaw; }
 
 // Démarre le pilote hôte (une fois) et décide si le capteur est présent. Appelé par les premiers imports Usbd/PsCam.
 void InitSensor() {
@@ -748,7 +752,9 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
       const DepthCal& c = Cal();
       for (uint32_t i = 0; i < need; i += 2) {
         const uint16_t raw = static_cast<uint16_t>((src[i] << 8) | src[i + 1]);
-        const uint16_t mm = raw < 2048 ? c.t[raw] : 0;
+        const DepthMode m = GetDepthMode();
+        const uint16_t mm = m == DepthMode::kRaw4 ? static_cast<uint16_t>(raw << 2)
+                            : raw < 2048 ? static_cast<uint16_t>(m == DepthMode::kMm8 ? c.t[raw] << 3 : c.t[raw]) : 0;
         base[r.buf + i] = static_cast<uint8_t>(mm >> 8);
         base[r.buf + i + 1] = static_cast<uint8_t>(mm);
       }
