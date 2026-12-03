@@ -397,8 +397,10 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     ++lines;
     last_tracked = tracked;
     last_ms = now;
-    REXLOG_INFO("[nui] trame de squelettes (mots +8 {:08X}, +12 {:08X}) : {} suivi(s), {} en position seule, état/identifiant [{}]",
-                rd(frame + 8), rd(frame + 12), tracked, positioned, states);
+    std::string head;
+    for (uint32_t o = 0; o < 0x30; o += 4) head += fmt::format("{}{:08X}", o ? " " : "", rd(frame + o));
+    REXLOG_INFO("[nui] trame de squelettes 0x{:08X} (en-tête +0..+2F : {}) : {} suivi(s), {} en position seule, état/identifiant [{}]",
+                frame, head, tracked, positioned, states);
   }
 }
 
