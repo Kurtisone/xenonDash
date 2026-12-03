@@ -146,7 +146,13 @@ constexpr uint32_t kRoundDown = 0x03;
 constexpr uint32_t kRoundMask = 0x03;
 
 struct FPSCRRegister {
-  uint32_t csr;
+  // Un registre neuf a toutes les exceptions masquées (0 les démasquerait sur x86) (amont d8a93be7).
+  static constexpr uint32_t MaskedCsr() noexcept {
+    uint32_t word = 0;
+    platform::FPSCRPlatform::InitHostExceptions(word);
+    return word;
+  }
+  uint32_t csr = MaskedCsr();
   uint32_t fpu_csr;
   uint32_t vmx_csr;
   bool vmx_mode;

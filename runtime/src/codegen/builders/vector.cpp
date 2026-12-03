@@ -573,6 +573,11 @@ bool build_vminuh(BuilderContext& ctx) {
   return true;
 }
 
+bool build_vmaxuw(BuilderContext& ctx) {  // amont c901aa7f
+  ctx.emit_vec_int_binary("max_epu32", "u32");
+  return true;
+}
+
 bool build_vminuw(BuilderContext& ctx) {
   ctx.emit_vec_int_binary("min_epu32", "u32");
   return true;

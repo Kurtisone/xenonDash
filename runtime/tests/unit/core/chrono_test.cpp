@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <rex/chrono/chrono.h>
+#include <rex/chrono/chrono_steady_cast.h>
 
 using rex::chrono::WinSystemClock;
 
@@ -314,4 +315,15 @@ TEST_CASE("weekday c_encoding returns 0=Sunday through 6=Saturday", "[chrono]") 
   CHECK(weekday{sys_days{year{2021} / month{1} / day{1}}}.c_encoding() == 5);
   // 2000-01-01 is Saturday (6)
   CHECK(weekday{sys_days{year{2000} / month{1} / day{1}}}.c_encoding() == 6);
+}
+
+TEST_CASE("NT times converted to steady clock keep early and far future times ordered", "[chrono]") {
+  // amont 56bebb0e : FILETIME 0 et maximal ne doivent plus déborder les ns de steady_clock
+  const auto before = std::chrono::steady_clock::now();
+  const auto epoch = std::chrono::clock_cast<std::chrono::steady_clock>(WinSystemClock::from_file_time(kFtNtEpoch));
+  const auto far_future =
+      std::chrono::clock_cast<std::chrono::steady_clock>(WinSystemClock::from_file_time(0x7FFFFFFFFFFFFFFFull));
+  const auto after = std::chrono::steady_clock::now();
+  REQUIRE(epoch < before);
+  REQUIRE(far_future > after);
 }

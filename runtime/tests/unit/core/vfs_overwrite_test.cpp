@@ -1,3 +1,4 @@
+#include <chrono>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -30,7 +31,7 @@ class ScopedStore {
  public:
   ScopedStore() {
     root_ = std::filesystem::temp_directory_path() /
-            ("rexglue_vfs_overwrite_" + std::to_string(counter_++));
+            ("rexglue_vfs_overwrite_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + std::to_string(counter_++));  // horodatage : ctest lance les cas en parallèle, 1 processus chacun
     std::error_code ec;
     std::filesystem::remove_all(root_, ec);
     std::filesystem::create_directories(root_, ec);

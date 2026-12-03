@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 
 #include <rex/chrono/chrono_steady_cast.h>
@@ -329,7 +330,7 @@ u32 RtlImageXexHeaderField_entry(ppc_ptr_t<xex2_header> xex_header, u32 field_dw
 #pragma pack(push, 1)
 struct X_RTL_CRITICAL_SECTION {
   X_DISPATCH_HEADER header;
-  int32_t lock_count;                // 0x10 -1 -> 0 on first lock
+  rex::be<int32_t> lock_count;       // 0x10 -1 -> 0 on first lock (gros-boutiste comme sur la console ; amont a04d6fcf)
   rex::be<int32_t> recursion_count;  // 0x14  0 -> 1 on first lock
   rex::be<uint32_t> owning_thread;   // 0x18 PKTHREAD 0 unless locked
 };
@@ -374,20 +375,38 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(ppc_ptr_t<X_RTL_CRITICAL_SECT
   return xeRtlInitializeCriticalSectionAndSpinCount(cs, cs.guest_address(), spin_count);
 }
 
+namespace {
+// lock_count est un mot gros-boutiste de la mémoire invitée : opérations atomiques sur la valeur permutée.
+volatile int32_t* LockCountWord(X_RTL_CRITICAL_SECTION* cs) {
+  return reinterpret_cast<volatile int32_t*>(reinterpret_cast<uint8_t*>(cs) + offsetof(X_RTL_CRITICAL_SECTION, lock_count));
+}
+int32_t ToGuest(int32_t v) { return static_cast<int32_t>(__builtin_bswap32(static_cast<uint32_t>(v))); }
+bool TryAcquireLockCount(X_RTL_CRITICAL_SECTION* cs) { return rex::thread::atomic_cas(ToGuest(-1), ToGuest(0), LockCountWord(cs)); }
+// Ajoute delta à lock_count et rend la nouvelle valeur.
+int32_t AddLockCount(X_RTL_CRITICAL_SECTION* cs, int32_t delta) {
+  volatile int32_t* w = LockCountWord(cs);
+  for (;;) {
+    const int32_t raw = *w;
+    const int32_t next = ToGuest(raw) + delta;
+    if (rex::thread::atomic_cas(raw, ToGuest(next), w)) return next;
+  }
+}
+}  // namespace
+
 void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
   uint32_t cur_thread = XThread::GetCurrentThread()->guest_object();
   uint32_t spin_count = cs->header.absolute * 256;
 
   if (cs->owning_thread == cur_thread) {
     // We already own the lock.
-    rex::thread::atomic_inc(&cs->lock_count);
+    AddLockCount(cs, 1);
     cs->recursion_count++;
     return;
   }
 
   // Spin loop
   while (spin_count--) {
-    if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
+    if (TryAcquireLockCount(cs)) {
       // Acquired.
       cs->owning_thread = cur_thread;
       cs->recursion_count = 1;
@@ -395,7 +414,7 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
     }
   }
 
-  if (rex::thread::atomic_inc(&cs->lock_count) != 0) {
+  if (AddLockCount(cs, 1) != 0) {
     // Create a full waiter.
     xeKeWaitForSingleObject(reinterpret_cast<void*>(cs.host_address()), 8, 0, 0, nullptr);
   }
@@ -408,14 +427,14 @@ void RtlEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
 u32 RtlTryEnterCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
   uint32_t thread = XThread::GetCurrentThread()->guest_object();
 
-  if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
+  if (TryAcquireLockCount(cs)) {
     // Able to steal the lock right away.
     cs->owning_thread = thread;
     cs->recursion_count = 1;
     return 1;
   } else if (cs->owning_thread == thread) {
     // Already own the lock.
-    rex::thread::atomic_inc(&cs->lock_count);
+    AddLockCount(cs, 1);
     ++cs->recursion_count;
     return 1;
   }
@@ -432,13 +451,13 @@ void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
   if (--cs->recursion_count != 0) {
     assert_true(cs->recursion_count >= 0);
 
-    rex::thread::atomic_dec(&cs->lock_count);
+    AddLockCount(cs, -1);
     return;
   }
 
   // Not owned - unlock!
   cs->owning_thread = 0;
-  if (rex::thread::atomic_dec(&cs->lock_count) != -1) {
+  if (AddLockCount(cs, -1) != -1) {
     // There were waiters - wake one of them.
     xeKeSetEvent(reinterpret_cast<X_KEVENT*>(cs.host_address()), 1, 0);
   }

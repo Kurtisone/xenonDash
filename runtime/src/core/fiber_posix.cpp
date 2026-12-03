@@ -161,7 +161,7 @@ void Fiber::SwitchTo(Fiber* target) {
 void Fiber::Destroy() {
   // Thread fibers are destroyed from the owning thread itself.
   if (is_thread_fiber_) {
-    tls_current_ = nullptr;
+    if (tls_current_ == this) tls_current_ = nullptr;  // détruite par un autre fil : garder la fibre courante de l'appelant (amont 6937495b)
   } else {
     assert(this != tls_current_ && "Destroy called on the currently running fiber");
   }

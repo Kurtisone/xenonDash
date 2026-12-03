@@ -443,6 +443,13 @@ bool VirtualFileOffset(uint32_t address, uint32_t length, uint64_t& offset) {
   }
   return false;
 }
+
+// Vue physique brute (tas physique de base 0, sous les alias A0/C0/E0) : toujours lisible/inscriptible côté hôte, car l'hôte
+// (GPU, DMA) y écrit ; la protection d'une page d'alias ne s'y répercute pas (amont 5b8e119e).
+static bool IsRawPhysicalView(memory::HeapType type, uint32_t base) {
+  return type == memory::HeapType::kGuestPhysical && base == 0;
+}
+
 }  // namespace
 
 // Projette les pages du fichier à partir de `file_offset` sur [address, address + length), puis donne à chaque page la
@@ -1549,7 +1556,9 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
                           : rex::memory::AllocationType::kReserve;
     void* result =
         rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
+                                page_count << page_size_shift_, alloc_type,
+                                IsRawPhysicalView(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
+                                                                          : ToPageAccess(protect));
     if (!result) {
       REXSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
       return false;
@@ -1712,7 +1721,9 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
                           : rex::memory::AllocationType::kReserve;
     void* result =
         rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
+                                page_count << page_size_shift_, alloc_type,
+                                IsRawPhysicalView(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
+                                                                          : ToPageAccess(protect));
     if (!result) {
       REXSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
       return false;
@@ -1820,7 +1831,7 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
     // TODO(benvanik): figure out why games are using memory after releasing
     // it. It's possible this is some virtual/physical stuff where the GPU
     // still can access it.
-    if (REXCVAR_GET(protect_on_release)) {
+    if (REXCVAR_GET(protect_on_release) && !IsRawPhysicalView(heap_type_, heap_base_)) {
       if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
                                 base_page_entry.region_page_count << page_size_shift_,
                                 rex::memory::PageAccess::kNoAccess, nullptr)) {
@@ -1900,7 +1911,7 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
 
   // Change host protection directly when guest pages are at least as large as
   // host pages. Smaller guest pages are reconciled after the page table update.
-  if (page_size_ >= memory_->system_page_size_) {
+  if (page_size_ >= memory_->system_page_size_ && !IsRawPhysicalView(heap_type_, heap_base_)) {
     const uint32_t page_count = end_page_number - start_page_number + 1;
     memory::PageAccess old_protect_access;
     if (!rex::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
