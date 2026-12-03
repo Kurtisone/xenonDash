@@ -28,7 +28,7 @@ Observé (3 essais Deck, capteur réel) : cadre Kinect noir ; Tuner > Hand Track
 Fait 3/12 (`kinect.md` Faits/Vue noire) : calibration complète (code 14, registration réelle par op 16) ; images en mm ✓ ; FIRSTUSE ne plante plus ; PsCam 36 = propriétés caméra ; `rec2`/`rec3` mal cadrés (table, tête hors champ) → rejeu non probant.
 ⚠ Menu = NUI léger `40000332` sans drapeau squelette 8 : « 0 suivi » au menu peut être normal ; suivi complet = FIRSTUSE (`4000011B`).
 
-Fait 3/12 soir : `rec4`/`rec5` corps entier (`rec5` avec `reginfo.bin`) ; 0 squelette dans dashnui même en complet + calibration complète, en direct et au rejeu (`kinect.md` Vue noire) → suite sans capteur : rejeu `rec5` FIRSTUSE, Resolve de dashnui par image (nombre, contenu non nul, `DASH_NGPU_NUIDUMP`) vs oracle xenos, export mémoire `980AE518`, formats 61/2 ; puis `sub_9E6BC028`/`sub_9E70B5B8` (VMX128) sur l'entrée.
+Fait 3/12 soir : `rec4`/`rec5` corps entier (`rec5` avec `reginfo.bin`) ; 0 squelette dans dashnui même en complet + calibration complète, en direct et au rejeu (`kinect.md` Vue noire) → mesuré ensuite : aucun Resolve par image (150, init), soumission `sub_9E6B1260` ≈29×/image en complet, `921A7850` = PM4 brut (WAIT_REG_MEM + segment) → piste « PM4 de dashnui non exécuté » (`kinect.md` Vue noire). Suite sans capteur : nommer `921A7850`/`sub_92197FA8`, crochet diagnostic kick `92198738` (paquets entre deux kicks), oracle xenos + `rec5` (Resolve par image ? squelette ?) ; si confirmé : décision d'architecture (exécution native des tampons de commande de dashnui vs règle « façade D3D »).
 
 Avec le capteur (ordre, fait 3/12) :
 1. `kinect_probe calib` → « reg info : 118 octets » (sinon corriger `FetchAlgorithmParam`) ; log dash « calibration servie à dashnui : complète ».
