@@ -155,7 +155,7 @@ bool VirtualFileSystem::FindSymbolicLink(const std::string_view path, std::strin
   // « game: » monte par l'hote et « GAME: » pose par XAM pour le lecteur de disque) sont deux
   // volumes DISTINCTS. En insensible, le choix entre les deux est arbitraire (ordre de la map) :
   // les chargements de modules tombaient tantot sur le volume du titre, tantot sur le lecteur
-  // vide (mesure du 2026-11-21, docs/xam_13604_compilation.md).
+  // vide (mesure du 2026-11-21, docs/xam_recompile.md).
   auto it = std::find_if(symlinks_.cbegin(), symlinks_.cend(), [&](const auto& s) {
     return rex::string::utf8_starts_with(path, s.first);
   });
