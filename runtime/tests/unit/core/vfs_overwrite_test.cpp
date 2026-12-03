@@ -123,3 +123,22 @@ TEST_CASE("VFS overwrite of a file held open by a reader keeps the file", "[file
 
   CHECK(std::filesystem::exists(store.host_path()));
 }
+
+TEST_CASE("VFS entry size follows writes and length changes of an open file", "[filesystem][vfs]") {
+  // amont 3755349d : listes de dossier et attributs lisent entry->size() sans relire l'hôte
+  ScopedStore store;
+  rex::filesystem::File* writer = nullptr;
+  FileAction action = FileAction::kDoesNotExist;
+  REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kOpen, FileAccess::kGenericWrite,
+                               false, true, &writer, &action) == X_STATUS_SUCCESS);
+  CHECK(writer->entry()->size() == kOriginal.size());
+  const std::array<uint8_t, 6> payload{'1', '2', '3', '4', '5', '6'};
+  size_t written = 0;
+  REQUIRE(writer->WriteSync(std::span<const uint8_t>(payload), 10, &written) == X_STATUS_SUCCESS);
+  CHECK(writer->entry()->size() == 16);
+  REQUIRE(writer->WriteSync(std::span<const uint8_t>(payload).first(1), 0, &written) == X_STATUS_SUCCESS);
+  CHECK(writer->entry()->size() == 16);  // une écriture interne ne réduit pas
+  REQUIRE(writer->SetLength(2) == X_STATUS_SUCCESS);
+  CHECK(writer->entry()->size() == 2);
+  writer->Destroy();
+}

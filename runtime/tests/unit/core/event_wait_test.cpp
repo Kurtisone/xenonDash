@@ -1,0 +1,65 @@
+/**
+ * @file        tests/unit/core/event_wait_test.cpp
+ * @brief       Attente multiple et Set/Reset immédiat (pulse) sur les événements POSIX.
+ */
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include <catch2/catch_test_macros.hpp>
+#include <rex/thread.h>
+
+using namespace std::chrono_literals;
+using rex::thread::Event;
+using rex::thread::WaitHandle;
+using rex::thread::WaitResult;
+
+// Un Set suivi aussitôt d'un Reset pendant une attente multiple doit la satisfaire (comme sur la console), même entre
+// deux sondages de l'attente (amont a7cae756).
+TEST_CASE("WaitAny returns the manual reset event set then reset while waiting", "[thread][event]") {
+  for (int round = 0; round < 20; ++round) {
+    auto a = Event::CreateManualResetEvent(false);
+    auto b = Event::CreateManualResetEvent(false);
+    std::atomic<int> index{-1};
+    std::atomic<int> result{-1};
+    std::thread waiter([&] {
+      WaitHandle* handles[] = {b.get(), a.get()};
+      auto r = rex::thread::WaitAny(handles, 2, false, 2000ms);
+      result = static_cast<int>(r.first);
+      index = static_cast<int>(r.second);
+    });
+    std::this_thread::sleep_for(20ms);  // l'attente est inscrite
+    a->Set();
+    a->Reset();
+    waiter.join();
+    REQUIRE(result == static_cast<int>(WaitResult::kSuccess));
+    REQUIRE(index == 1);
+  }
+}
+
+TEST_CASE("Pulse wakes a thread in a multiple wait", "[thread][event]") {
+  auto a = Event::CreateAutoResetEvent(false);
+  auto b = Event::CreateManualResetEvent(false);
+  std::atomic<int> result{-1};
+  std::thread waiter([&] {
+    WaitHandle* handles[] = {a.get(), b.get()};
+    result = static_cast<int>(rex::thread::WaitAny(handles, 2, false, 2000ms).first);
+  });
+  std::this_thread::sleep_for(20ms);
+  b->Pulse();
+  waiter.join();
+  REQUIRE(result == static_cast<int>(WaitResult::kSuccess));
+}
+
+TEST_CASE("An unsatisfied multiple wait times out and leaves the event usable", "[thread][event]") {
+  auto a = Event::CreateAutoResetEvent(false);
+  auto b = Event::CreateAutoResetEvent(false);
+  WaitHandle* handles[] = {a.get(), b.get()};
+  REQUIRE(rex::thread::WaitAny(handles, 2, false, 30ms).first == WaitResult::kTimeout);
+  a->Set();  // aucun fil inscrit : l'événement reste signalé
+  auto r = rex::thread::WaitAny(handles, 2, false, 30ms);
+  REQUIRE(r.first == WaitResult::kSuccess);
+  REQUIRE(r.second == 0);
+  REQUIRE(rex::thread::WaitAny(handles, 2, false, 10ms).first == WaitResult::kTimeout);  // auto-reset consommé
+}

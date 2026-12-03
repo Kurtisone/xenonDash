@@ -37,6 +37,7 @@ struct CreateOptions {
   static const uint32_t FILE_DIRECTORY_FILE = 0x00000001;
   // Optimization - files access will be sequential, not random.
   static const uint32_t FILE_SEQUENTIAL_ONLY = 0x00000004;
+  static const uint32_t FILE_NO_INTERMEDIATE_BUFFERING = 0x00000008;
   static const uint32_t FILE_SYNCHRONOUS_IO_ALERT = 0x00000010;
   static const uint32_t FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
   static const uint32_t FILE_NON_DIRECTORY_FILE = 0x00000040;
@@ -157,6 +158,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
     bool synchronous = (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_ALERT) ||
                        (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_NONALERT);
     file = object_ref<XFile>(new XFile(REX_KERNEL_STATE(), vfs_file, synchronous));
+    file->set_unbuffered((create_options & CreateOptions::FILE_NO_INTERMEDIATE_BUFFERING) != 0);
 
     // Handle ref is incremented, so return that.
     handle = file->handle();
@@ -198,7 +200,8 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
                      mapped_void apc_context, ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block,
                      mapped_void buffer, u32 buffer_length, mapped_u64 byte_offset_ptr) {
   uint64_t byte_offset = byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : 0;
-  const bool apc_requested = (static_cast<uint32_t>(apc_routine_ptr) & ~1u) != 0;
+  // Bits 0-1 de la routine APC = drapeaux (code aligné sur 4), masqués comme la console (amont 4c31c2e9).
+  const bool apc_requested = (static_cast<uint32_t>(apc_routine_ptr) & ~3u) != 0;
   REXKRNL_IMPORT_TRACE(
       "NtReadFile",
       "handle={:#x} event={:#x} apc={:#x} apc_ctx={:#x} iosb={:#x} buf={:#x} len={:#x} offset={}",
@@ -234,10 +237,10 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       // Queue the APC callback. It must be delivered via the APC mechanism even
       // though were are completing immediately.
       // Low bit probably means do not queue to IO ports.
-      if ((uint32_t)apc_routine_ptr & ~1) {
+      if ((uint32_t)apc_routine_ptr & ~3) {
         if (apc_context && result == X_STATUS_SUCCESS) {
           auto thread = XThread::GetCurrentThread();
-          uint32_t apc_routine = static_cast<uint32_t>(apc_routine_ptr) & ~1u;
+          uint32_t apc_routine = static_cast<uint32_t>(apc_routine_ptr) & ~3u;
           uint32_t apc_ctx = apc_context.guest_address();
           uint32_t apc_arg1 = io_status_block.guest_address();
           REXKRNL_IMPORT_TRACE("NtReadFile",
@@ -275,6 +278,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
     REXKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (apc_requested={}, apc_queued={})", result,
                           apc_requested, apc_queued);
   }
+  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
+    return X_STATUS_PENDING;
+  }
   return result;
 }
 
@@ -309,10 +315,10 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
       // Queue the APC callback. It must be delivered via the APC mechanism even
       // though were are completing immediately.
       // Low bit probably means do not queue to IO ports.
-      if ((uint32_t)apc_routine_ptr & ~1) {
+      if ((uint32_t)apc_routine_ptr & ~3) {
         if (apc_context) {
           auto thread = XThread::GetCurrentThread();
-          thread->EnqueueApc(static_cast<uint32_t>(apc_routine_ptr) & ~1u,
+          thread->EnqueueApc(static_cast<uint32_t>(apc_routine_ptr) & ~3u,
                              apc_context.guest_address(), io_status_block.guest_address(), 0);
         }
       }
@@ -327,6 +333,9 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
     ev->Set(0, false);
   }
 
+  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
+    return X_STATUS_PENDING;
+  }
   return result;
 }
 
@@ -364,10 +373,10 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
       // Queue the APC callback. It must be delivered via the APC mechanism even
       // though were are completing immediately.
       // Low bit probably means do not queue to IO ports.
-      if ((uint32_t)apc_routine & ~1) {
+      if ((uint32_t)apc_routine & ~3) {
         if (apc_context) {
           auto thread = XThread::GetCurrentThread();
-          thread->EnqueueApc(static_cast<uint32_t>(apc_routine) & ~1u, apc_context.guest_address(),
+          thread->EnqueueApc(static_cast<uint32_t>(apc_routine) & ~3u, apc_context.guest_address(),
                              io_status_block.guest_address(), 0);
         }
       }
@@ -382,6 +391,9 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
     ev->Set(0, false);
   }
 
+  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
+    return X_STATUS_PENDING;
+  }
   return result;
 }
 
