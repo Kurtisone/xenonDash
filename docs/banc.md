@@ -21,6 +21,7 @@ gdb : `handle SIGSEGV nostop noprint pass` obligatoire (sinon faux plantages `[r
 
 ## ⚠ Pièges
 
+- Codegen runtime modifié (`runtime/src/codegen/`) : `xd build` ne régénère pas → `rm dashboards/2.0.13604.0-xam/generated/inputs.sha256`. Runtime réinstallé : PCH `out/build/*/CMakeFiles/dash_recomp.dir/cmake_pch.hxx.pch` périmé (« has been modified since the precompiled header ») → le supprimer.
 - « Enter pass code » : signin attend `RtlCompareMemoryUlong`=4 ; runtime sans `d787e8fe` rend 1. `RUNPATH=$ORIGIN`, mais `LD_LIBRARY_PATH` l'emporte.
 - `REX_EXPORT_STUB` : r3 (souvent ptr de sortie) = « succès », sorties non écrites → écran variable entre builds ; chercher `STUB`. Sans arg, r3=`this`<80000000 = HRESULT OK (`XamIsIptvEnabled`). Prototype faux pire (`XamLoaderGetDvdTrayState`). Cas : liste résolutions (`kernel_video_output.cpp`).
 - Touches (`common/src/dash_input.h`) : Entrée=A, P=Start, Tab=Back.

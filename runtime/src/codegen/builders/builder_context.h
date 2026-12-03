@@ -104,6 +104,9 @@ struct BuilderContext {
   /// Get the function graph (single source of truth for function info)
   const FunctionGraph& graph() const;
 
+  /// Cible setjmp/longjmp d'un thunk réduit à un `b` vers l'une d'elles, sinon `address`.
+  uint32_t resolve_jump_thunk(uint32_t address) const;
+
   //=========================================================================
   // Register Accessors
   //=========================================================================

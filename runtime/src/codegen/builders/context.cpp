@@ -18,6 +18,7 @@
 #include <rex/logging.h>
 
 #include "../codegen_logging.h"
+#include "../ppc/instruction.h"
 #include <rex/system/export_resolver.h>
 
 namespace rex::codegen {
@@ -172,8 +173,26 @@ const CallTarget* BuilderContext::findCallTarget(uint32_t site) const {
   return nullptr;
 }
 
+uint32_t BuilderContext::resolve_jump_thunk(uint32_t address) const {
+  const auto& cfg = config();
+  if (address == cfg.longJmpAddress || address == cfg.setJmpAddress) return address;
+  const auto* thunk = graph().getFunction(address);
+  if (!thunk || thunk->isImport() || thunk->size() != 4 || thunk->instructions().size() != 1) return address;
+  const auto* insn = thunk->instructions().front();
+  const uint32_t word = insn->code;
+  if ((word >> 26) != 18 || (word & 3) != 0) return address;  // b seul (ni AA ni LK)
+  const int32_t offset = static_cast<int32_t>((word & 0x03FFFFFC) << 6) >> 6;
+  const uint32_t target = insn->address + offset;
+  if (cfg.longJmpAddress != 0 && target == cfg.longJmpAddress) return target;
+  if (cfg.setJmpAddress != 0 && target == cfg.setJmpAddress) return target;
+  return address;
+}
+
 void BuilderContext::emit_function_call(uint32_t address) {
   const auto& cfg = config();
+  // Un thunk `b setjmp` appelé comme fonction : ppc_setjmp doit s'exécuter dans le cadre de l'appelant, pas dans celui
+  // du thunk qui retourne aussitôt (longjmp vers un cadre mort) (amont cc04cca2).
+  address = resolve_jump_thunk(address);
 
   if (address == cfg.longJmpAddress) {
     // Use custom ppc_longjmp that uses guest address as key (not for storage)
