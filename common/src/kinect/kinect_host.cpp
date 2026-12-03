@@ -8,7 +8,8 @@
 //   en-tête  uint16 magie ('G','M' à l'envoi, 'R','B' en réponse), uint16 longueur de la
 //            charge utile en mots de 16 bits, uint16 opcode, uint16 numéro de séquence (« tag »)
 //   opcodes  0x02 lecture de registre {reg}, 0x03 écriture {reg, valeur},
-//            0x40 informations de registration, 0x04 plan zéro (« zero plane »)
+//            0x04 paramètres fixes (plan zéro à +94), 0x16 paramètre d'algorithme {id, format, résolution, i/s, décalage}
+//            (id 0x40 registration : 2 + 116 octets, 29 int32 LE ; 0x41 marges ; 0x00 décalage constant). Toutes en LECTURE.
 //
 // Flux : interface 0 (réglage unique, observé sur la 1414), points d'accès isochrones 0x81 (vidéo) et 0x82
 // (profondeur). Chaque paquet isochrone porte un en-tête de 12 octets :
@@ -738,7 +739,22 @@ bool Host::ReadRegister(uint16_t reg, uint16_t* value) {
 }
 
 bool Host::WriteRegister(uint16_t reg, uint16_t value) { return impl_->WriteReg(reg, value); }
-bool Host::FetchRegInfoRaw(std::vector<uint8_t>* out) { return impl_->Fetch(0x40, out); }
+// Registration (OpenKinect : opcode 0x16, id 0x40, résolution 1 = VGA, 30 i/s) : réponse de 118 octets attendue.
+bool Host::FetchRegInfoRaw(std::vector<uint8_t>* out) { return FetchAlgorithmParam(0x40, 1, 30, out) && out->size() >= 118; }
+bool Host::FetchAlgorithmParam(uint16_t id, uint16_t resolution, uint16_t fps, std::vector<uint8_t>* out) {
+  uint8_t p[10];
+  PutLe16(p, id);
+  PutLe16(p + 2, 0);
+  PutLe16(p + 4, resolution);
+  PutLe16(p + 6, fps);
+  PutLe16(p + 8, 0);
+  std::vector<uint8_t> buf(512);
+  size_t n = buf.size();
+  if (!impl_->Cmd(0x16, p, sizeof(p), buf.data(), &n)) return false;
+  buf.resize(n);
+  *out = std::move(buf);
+  return true;
+}
 bool Host::FetchZeroPlaneRaw(std::vector<uint8_t>* out) { return impl_->Fetch(0x04, out); }
 
 bool Host::StartDepth(DepthMode m) {

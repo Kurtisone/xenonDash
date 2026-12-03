@@ -14,7 +14,7 @@ Console : pilote caméra = noyau ; XAM gère (présence, version, FW, calib, mot
 | module | manifeste | `9E490000`, table `85000000`, `assets/sep/dashnui.xex` |
 | rendu | `front_profile.cpp`, `renderer.cpp` | front D3D dashnui, 41 shaders (patch 0011), Resolve relus en mémoire invitée |
 
-SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 13/14/15/17 simulés, flash vide en RAM, `NATALDEVICEPACKAGE` synthétique, versions « à jour »). Matériel : registres de flux, lecture params fixes, état/accéléro, tilt ±27°, LED.
+SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 13/14/15/17 simulés, flash vide en RAM, `NATALDEVICEPACKAGE` synthétique, versions « à jour »). Matériel : registres de flux, lecture params fixes (op 04) et registration (op 16 id 40), état/accéléro, tilt ±27°, LED.
 
 ## Faits
 
@@ -22,6 +22,9 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 - PsCam : mot0=code ; `103` async (`cb(bloc,statut)` invité). Code 0 état (8 XAM ; 2 dashnui démarré ; 4 = dashnui abandonne). Code 5 : 2×4 buffers physiques (depth `96000` u16 BE, Bayer `4B000`). Code 11 : calib depuis params réels (PS1080 op 04, RO).
 - Detroit `F0410` : accéléro int16 BE +8/+14/+20 ; angle=atan2(az,ay). Auto-tilt -25° tant que sol inconnu puis 0°.
 - dash charge dashnui via `XdfLoadXexFromCache` si `GetExperienceMode()&2` ; NUIPACK (`FFFE07DF00000008`, `database.gmsodf`, `hands.gmsodf`) monté par XAM ; `LDIDecompress` 1 LZX/handle (`xam_kernel_stubs.cpp`).
+- Calibration (`sub_9E6AFEF8`) : code 13 +4 ≥ 5 ∧ +5 ≠ 0 → complète `sub_9E6AF900` (code 14), sinon simple `sub_9E6AF6D8` (code 11 : 12 réels nuls, `f2`=1 ?). Bloc 14 : +08 `reg_info` PS1080 (29 int32 BE, ordre OpenKinect ; dx/dy_start 19 bits, dérivées 21, ordre 3 27), +1088 ZPD, +1090 ZPPS, +1098 u16 1280, +109A u16 10, +10A0 0,375, +10A8 dcmos_rcmos (rôles 1280/10/0,375 `?`, formule OpenNI `depth_to_rgb_shift`) → tables `[9E7F80F0]` (mm → décalage RGB ×16, 0x2000), `[9E7F8128]` (< 4000 mm sinon 8000 ; jamais rempli en simple), flottants `9E7F80A0/80C8` (lus par `sub_9E6A9A10` profondeur→couleur, `sub_9E70BA48` par image). Table indexée par mm → images profondeur en mm ✓ (statique).
+- Registration hôte : opcode 16 {40, 0, 1, 30, 0} → 2+116 o (`FetchRegInfoRaw` ; ancien op 40 → « 02 00 ») `?` matériel. Complète servie seulement si lue (capteur, ou `reginfo.bin` au rejeu ; l'enregistrement l'écrit) ; `DASH_KINECT_FULLCAL=0|1` force.
+- PsCam 36 (`sub_9E6A8088/8518`) = propriétés caméra (enregistrements 0xBC/flux, +1C &F, +4C..+58, +5C) ; 5 appels à l'entrée FIRSTUSE.
 - Contexte `XamGet/SetDashContext` (`81BFE098`). Menu console configurée : NUI léger (`40000332`) ; suivi complet `4000011B` = first use (contexte 3).
 
 ## Vue noire / squelette
@@ -30,13 +33,15 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 - Mesuré léger : `NuiSkeletonTrackingEnable(…,2)` (`92177218`) accepté ; suivi `[9E7F5F6C]`=1, capteur `[9E7F5700]`=1, ~30 i/s (`9E7F823C`) ; événement `9E7F5F70` jamais signalé → `GetNextFrame` (`9E6A4AE0`) `8000000A` → texture `929BD2AC` nulle. Chaîne `9E6B1EA0`, publication `9E6A4478/9E6A4510`.
 - ✓ corrigé 29/11 : chaîne enchaînée par `D3DDevice::InsertCallback` (`921989F0`, 2/image : `9E6B0F80` différé, `9E6AC2F8` immédiat) jamais exécuté par GPU nul → relais `null_gpu.cpp` (`native-gpu-callbacks`, ordre d'insertion ; `DASH_NGPU_GPUCALLBACKS=0`). → trames signalées, images 30/s, ~28 msg `2B002`/s à XAM (rejeu `rec3`).
 - ✗ Reste : cadre noir, tampon silhouette (pool 1 type 5 `BD1E0000` 320x240) jamais écrit (rédacteur ? ; oracle noir aussi) ; capteur réel Deck : 0 squelette suivi (`REPRISE.md`).
-- `DASH_KINECT_FIRSTUSE=1` + relais → SIGSEGV `CompleteRequest` (`kernel_kinect.cpp`) à examiner.
+- ✓ `DASH_KINECT_FIRSTUSE=1` + relais : SIGSEGV disparu (3/3 vivants 45-60 s, 3/12, rejeu `rec3`) ; capture OOBE noire (lavapipe ?).
+- Mesuré 3/12, rejeu `rec3` : léger/FIRSTUSE × calibration simple/complète (registration nulle) → « 0 suivi(s) » dans les 4, sans plantage.
+- ⚠ `rec2`/`rec3` inexploitables pour le suivi : plateau de table au bas du champ (profondeur invalide sous ligne ~320/~355), tête hors cadre (`color_0300`). Il faut un enregistrement corps entier.
 - ✓ `ObOpenObjectByPointer` : handle valide pour `ObCreateObject` (`kernel_ob.cpp`). ✓ écran noir au boot = runtime `ExReleaseReadWriteLock` (écrivain jamais réveillé ; XAM `818BE5F0`, verrou `81C06354`), corrigé `6ae5586d` (10/10). Debug : `LD_PRELOAD` avec `prctl(PR_SET_PTRACER,ANY)`, mémoire invitée `/proc/<pid>/mem` à `100000000+addr`.
 - Essai 29/11 : debout 2,5 m, 30 i/s sans perte, `work/kinect/rec3` (900 img). Hors dépôt : `rec2` (assis).
 
 ## Variables
 
-`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`.
+`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_FULLCAL=0|1`, `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`.
 `tools/kinect/` → `kinect_probe info|depth|color|tilt|led|accel|calib`.
 ⚠ tilt bas = depth 100 % invalide (`accel`, `tilt 0` avant enregistrement). SIGKILL laisse le flux actif (reg 06=2), sans danger.
 

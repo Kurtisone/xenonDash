@@ -16,7 +16,8 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 ## To-Do Kinect 13604 (priorité ; ~ = en cours/à vérifier Deck)
 
 - ~ **Squelette** : « 0 suivi(s) », vue noire, Hand Tracking → `REPRISE.md`.
-- ✗ **SIGSEGV `DASH_KINECT_FIRSTUSE=1`** (`CompleteRequest`, `kernel_kinect.cpp`) : bloque le test du suivi complet.
+- ✓ **SIGSEGV `DASH_KINECT_FIRSTUSE=1`** : plus reproduit (3/3, 3/12) ; capture OOBE noire sous lavapipe à vérifier.
+- ~ **Calibration complète** (code 14, registration op 16) : à vérifier capteur (`REPRISE.md`).
 - ~ **Deck, AppImage 1/12** : gel post-connexion, Kinect Tuner réglages, accès USB ACL → valider Mode Bureau + Mode Jeu.
 - ~ **Avatar** : `AvatarEditor.xex` recompilé, ✓ banc, à vérifier Deck. Reste : Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profil de la seule manette 2, icônes de grilles (`xam_recompile.md`).
 - ✗ **Toast « signed out »** : déconnexion hors de l'étape XAM qui met le toast en file ; chercher autre chemin (pas dans `XN_`).

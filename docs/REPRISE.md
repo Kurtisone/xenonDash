@@ -25,14 +25,13 @@
 
 Observé (3 essais Deck, capteur réel) : cadre Kinect noir ; Tuner > Hand Tracking sans profondeur/silhouette/mains ; `[nui]` « 0 suivi(s) » 2 min, profondeur+couleur 30/s sans perte → `dashnui` ne produit aucun squelette. ? joueur dans le champ (2,5-3 m, corps entier) non établi. Analyse du cadre noir : `kinect.md` « Vue noire ».
 
-Pistes `?` :
-1. `PsCam` 25/33/35/36 → « succès sans données » (`kernel_kinect.cpp`)
-2. `NATALDEVICEPACKAGE` synthétique (versions 0, `audios.bin` vide)
-3. étalonnage profondeur
-4. modèles de suivi chargés par `XamContentOpenFile` (ord 617, lr `0x921772AC`)
-5. format/échelle des images de profondeur remises aux rappels
-6. suivi complet (`4000011B`) = chemin first use (`DASH_KINECT_FIRSTUSE=1`), qui plante aujourd'hui (SIGSEGV `CompleteRequest`) : le corriger permettrait de tester ce mode.
+Fait 3/12 (`kinect.md` Faits/Vue noire) : calibration complète (code 14, registration réelle par op 16) ; images en mm ✓ ; FIRSTUSE ne plante plus ; PsCam 36 = propriétés caméra ; `rec2`/`rec3` mal cadrés (table, tête hors champ) → rejeu non probant.
+⚠ Menu = NUI léger `40000332` sans drapeau squelette 8 : « 0 suivi » au menu peut être normal ; suivi complet = FIRSTUSE (`4000011B`).
 
-Enquête : (1) lister ce que `dashnui`+XAM demandent avant un squelette (`DASH_KINECT_TRACE=1`, `[kinect]`, Ghidra) ; (2) rejeu `rec2`/`rec4` (`DASH_KINECT_REPLAY`) : un joueur a-t-il déjà été suivi ? ; (3) source des données manquantes (réponses PsCam réelles, paquet d'origine) ; (4) corriger fidèlement, ✗ squelette simulé. Test final : debout 2,5-3 m bras écartés → `--diag`, ligne `[nui]`.
+Avec le capteur (ordre) :
+1. `kinect_probe calib` → « reg info : 118 octets » (sinon corriger `FetchAlgorithmParam`) ; log dash « calibration servie à dashnui : complète ».
+2. Enregistrer `rec4` : capteur ≥ 0,6 m du sol, rien devant, joueur 2-3 m tête+pieds visibles, bras écartés, 20 s (`DASH_KINECT_RECORD=work/kinect/rec4`, `_N=600`) → contrôle `depth_*.bin`/`color_*.bin` + `reginfo.bin`.
+3. `DASH_KINECT_REPLAY=rec4` × (défaut, `DASH_KINECT_FIRSTUSE=1`) → ligne `[nui] trame de squelettes`.
+Si 0 suivi avec `rec4` : `sub_9E70BFC8`/`sub_9E70B6D0` (VMX128, Ghidra ✗) ; modèles `XamContentOpenFile` (ord 617, lr `921772AC`) ; `NATALDEVICEPACKAGE` synthétique ; PsCam 25/33/35. ✗ squelette simulé.
 Hors portée sans audio : commande vocale « Xbox ».
 Décisions utilisateur : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés depuis `6561058`, contraire à la règle) ; archivage forge `xenondash-sdk`.
