@@ -22,7 +22,7 @@ if(NGPU_PROFILE STREQUAL "13604" OR NGPU_PROFILE STREQUAL "avatar13604")
     set(NGPU_PROFILE_FILE dash13604.h)
     set(NGPU_ENTRIES_FILE d3d13604_entries.inc)
   endif()
-  set(NGPU_SOURCES src/d3d_trace.cpp src/null_gpu.cpp src/vk_backend.cpp src/front_profile.cpp
+  set(NGPU_SOURCES src/d3d_trace.cpp src/null_gpu.cpp src/vk_backend.cpp src/front_profile.cpp src/pm4_diag.cpp
                    src/dash_guide_front.cpp)
   # NGPU_HUD (defini par le projet avec XAM recompile) : facade du HUD de XAM (D3D 2099), crochets appeles par dash_xam (palier N2).
   option(NGPU_HUD "Facade du HUD de XAM recompile (hud_front.cpp)" OFF)
