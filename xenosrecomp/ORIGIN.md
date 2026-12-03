@@ -1,6 +1,6 @@
 # xenosrecomp : origine
 
-Amont `hedge-dev/XenosRecomp` `990d03b`, MIT (`LICENSE.md`, `README.md` d'origine). Intégré le 2026-12-02 : sources corrigées directement ici (✗ série de patches ; ancienne série : `git show 0fe481e:patches/xenosrecomp/<f>`, en-têtes = causes et mesures).
+Amont `hedge-dev/XenosRecomp` `990d03b`, MIT (`LICENSE.md`, `README.md` d'origine). Intégré le 2026-12-02 : sources corrigées directement ici (✗ série de patches ; ancienne série : `git show adc4177:patches/xenosrecomp/<f>`, en-têtes = causes et mesures).
 Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux commits de l'amont. Build : `tools/build_xenosrecomp.sh` → `build/` (ignoré).
 
 | n° | origine | changement |

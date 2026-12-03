@@ -119,4 +119,4 @@ AppImage 49,9 Mo à la mesure avant toolchain (19,8 `--no-build-tools`) ; actuel
 
 Trials ; Dash 17559 générique (✗ Swap) ; 13604 : verdict générique ✓, build générique non essayé ; « fonction non enregistrée » non fatal (tout collecter) ; flot `lis/addi` ; RefPack/zlib ; cache pipelines ; codegen incrémental ; Skate en générique ; recettes Trials ; `--container` ; ISO/GOD/STFS e2e non vérifiés ; tuile My Xbox/« All Games » ; options AppImage non rejouées à la relance ; Skate : copie CPU 720p, gamma 1,16 approx, MSAA, `.sk1c`.
 
-Docs anciennes : `git show d96c252:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.
+Docs anciennes : `git show edeedcf:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.

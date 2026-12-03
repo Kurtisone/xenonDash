@@ -77,7 +77,7 @@ Shaders NUI encore refusés par DXC (`254D11F9618BF423`, `474372609840CE90` : `i
 (`41F06C80`/`41FD6C80`), plus de 1 000 rappels GPU et relectures : traces actives ou non, processeur limité à 3 puis 2 cœurs (`taskset`), 12 fils de charge, sans
 `session.txt`, arrivée du capteur retardée de 10 s (`DASH_KINECT_ARRIVAL_DELAY_MS`, diagnostic : la NUI est capturée avant l'arrivée, l'hypothèse « titre plus
 rapide que XAM » est réfutée). Machine d'états du capteur dans XAM (`0x81C2B2A4`) 0→1→3→7→8→9→10→11→12 à chaque fois. Les échecs observés datent des
-constructions antérieures à `a636834` / `13d88a7` (journaux effacés par la reconstruction sur place) : cause non prouvée, à revérifier avec le capteur USB.
+constructions antérieures à `0da2f87` / `81d866d` (journaux effacés par la reconstruction sur place) : cause non prouvée, à revérifier avec le capteur USB.
 **Sans capteur** (`DASH_KINECT=0`) : XAM affiche « Kinect — This game requires a Kinect Sensor » (Exit Game), puis « Exit To Dashboard » (Yes/No), comme la console.
 Yes : XAM appelle son propre `XamLoaderLaunchTitleEx` (lr `0x9010F510`), `XamAppUnloadStack`, `ExTerminateTitleProcess` puis `XexLoadExecutable("\SystemRoot\dash.xex")` ;
 `ExTerminateTitleProcess` était un stub et le jeu continuait (copyright). Désormais, en mode titre, le titre est terminé au chargement suivant (`dash_launch.cpp`,

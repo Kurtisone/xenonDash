@@ -107,4 +107,4 @@ native_gpu/tools/run_headless_native.sh <display> <s> <nom>                     
 - ⚠ runtime ≠ `librexgpu-xenos.so` copié → oracle plante au boot.
 - Diag : `DASH_NGPU_{DRAWINFO=img, DRAWRANGE=a:b, DRAWSKIP=a:b, REGVARY=img, REGDUMP=img, DUMP=img:f.ppm, DUMPRES, STATS=1, EVLOG, GAMMA, PIXLOG, TEXPIX, POINT=1, NODRAW=1, UPMAX=N, NUIDUMP, NUIREADBACK=0, GPUCALLBACKS=0}`. `DASH_NGPU_PIXLOG=img:x,y`. `DASH_NGPU_OBSERVE=N`+xenos (oracle dessine N premiers) vs `UPMAX` → 1er dessin divergent. `DASH_NGPU_DIAG=1` → `[ngpu-diag]` (fps, temps/600 img, boucle HUD).
 
-Docs anciennes : `git show d96c252:docs/{ngpu_core,rendu_natif}.md`.
+Docs anciennes : `git show edeedcf:docs/{ngpu_core,rendu_natif}.md`.

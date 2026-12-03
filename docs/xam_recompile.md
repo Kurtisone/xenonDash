@@ -49,7 +49,7 @@ palier A XAM décodé + codegen · palier B hub noir = tables de fonctions super
 - Ressources : `XexModule::is_resource_module()`, `XexGetModuleSection`.
 - XUI à la demande : `8189BE20` (app 254) copie le nom en `81BFCAE8+224`, `81894210` `XexLoadImage(n,40000008)`, `818943E8` décharge ; fin `XamAppUnloadSelf`.
 - `[[midasm_hook]]` : `818CD070` (`\Device\DeviceAuth` sinon `KeBugCheck(29)`) neutralisé (`src/xam_neutralize.cpp`). Apps XAM : table `817E4B60` (FC xlivebase FD uvbase FB xgi FA musicplayer F7 LiveMessenger F5 ximecore F4 Community F2/F3 avatar F8 cert), `818951C8`.
-- `KeBugCheck(Ex)` journalise puis fatal (`7f60045f`).
+- `KeBugCheck(Ex)` journalise puis fatal (`14c5f205`).
 
 ## Redirection imports Dashboard (`common/src/dash_xam_redirect.{h,cpp}`)
 
@@ -99,7 +99,7 @@ D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVert
 - XAM écrit CON `Content\<XUID>\FFFE07D1\00010000\<XUID>` ; pilote STFS minimal `kernel_stfs.cpp`, volume = `<game_data_root>/profiles/<XUID>/` (autres `.stfs/`). `StfsControlDevice` : 0 début écriture, 1 fin, 2 vérif, 3 empreinte (36 o SHA-256), 4 validation, 5 état. Paquets lisibles par ce noyau seul.
 - `Account` 24 o (`XDASHOBF`, len, CRC-32) + clair (`kernel_obfuscate.cpp`) ; HMAC-SHA-256 clé locale aléatoire `<état>/local_console.key` (`kernel_localkey.cpp`) ; XUID offline `0xE…` (`818AFAD0`). ✗ clé console fabriquée. Reset : supprimer `profiles/<XUID>` + `Content/<XUID>`.
 - `dash_auto_profile`=false : sans profil gamertag vide, succès.
-- Banc ✓ : « No Profiles Found » → createprofile + vk → `XamProfileCreate` → Logon → My Xbox ; redémarrage « 1 Profile Found ». Gamertag XMB : synchro HLE (`cd7f3b0`). `DASH_TEST_SIGNIN`.
+- Banc ✓ : « No Profiles Found » → createprofile + vk → `XamProfileCreate` → Logon → My Xbox ; redémarrage « 1 Profile Found ». Gamertag XMB : synchro HLE (`760dc82`). `DASH_TEST_SIGNIN`.
 
 ## Partition système étendue
 
@@ -142,7 +142,7 @@ Repro : build puis `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh
 - `/dev/shm` 64 Mo (conteneur) : arène 4,5 Go → SIGBUS ; runtime utilise `memfd_create`.
 - Lire `ctx.lr/r3` à l'entrée ; adresses PPC via `lis/addi` (grep littéral inutile). Objets `0x40…` = vue physique (`TranslatePhysical`).
 - gdb : `handle SIGSEGV nostop noprint pass` ; watchpoint alias hôte (`182000D64`, pas `192000D64`) ; ptrace interdit → SIGINT à gdb.
-- Runtime périmé près de l'exe → « Enter Pass Code » (manque `7151265f`).
+- Runtime périmé près de l'exe → « Enter Pass Code » (manque `d787e8fe`).
 - `Partition1`/`game:` masquent la flash ; `GAME:`≠`game:`.
 - `.xexp` = delta, inutilisable. Hooks `common/` liés à tous les Dashboards ; ceux XAM actifs seulement si appelant dans XAM.
 - `XeKeysVerifyRSASignature`=TRUE (SHA-1 contenu vérifié ; `8185A4C4`, `818BF0C0`). `XexLoadExecutable` (lr `818783AC`) lit nom vide : ✗ faire échouer avant correction ; `XexStartExecutable` (lr `8187A028`) sur fil système.
@@ -159,4 +159,4 @@ Repro : build puis `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh
 - Alias de réservations ni sauvés ni libérés au déchargement ; `BaseHeap::Reset` vide la table de pages à chaque XEX.
 - signin/createprofile/gamerprofile simultanés impossible.
 
-Docs anciennes : `git show d96c252:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.
+Docs anciennes : `git show edeedcf:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.

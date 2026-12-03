@@ -37,7 +37,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 - Empreinte `--codegen` (sans HLE noyau, audio, GPU, UI, entrées) = clé de cache des jeux ; retouche noyau → recompile sans codegen (~20 min épargnées ; `build.ok` porte l'empreinte complète).
 - Codegen 1 module : `python3 tools/runtime.py rexglue codegen dash_manifest.toml` (⚠ `--target` isolé : voir `xam_recompile.md`).
 - Outils à la demande : `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compile `xenosrecomp/`, sous-modules requis).
-- Historique runtime : `git log -- runtime/<p>` après fusion ; `git log <merge>^2 -- <p sans runtime/>` avant (anciens hash valides : `7151265f`, `a5b04cc3`).
+- Historique runtime : `git log -- runtime/<p>` après fusion ; `git log <merge>^2 -- <p sans runtime/>` avant (anciens hash valides : `d787e8fe`, `6ae5586d`).
 - Tests : `python3 -m unittest discover -s tools/tests` ; `runtime.py test` (`out/runtime/tests` ; 1/12 : 1700/1707, 7 échecs antérieurs : `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
 - Logs build : `out/build/<preset>/logs/` ; `--log_level=trace`.
 
@@ -130,7 +130,7 @@ Blades : polices/flash via XeBuilds (`--flash-dir`) ; 5759/4532 empruntent 6717.
 ## Licences
 
 GPL-3.0 (code Skate1Native ← UnleashedRecomp) ; MIT/BSD/zlib/Apache/LGPL compatibles, `ngpu_core/THIRD_PARTY.md`.
-⚠ `TekRantGaming/Trials-ReVolution-Collection` : AUCUNE licence (vérifié 2/12), aucun accord → ✗ reprendre son code. Ses `sdk-patches/0001-0021` (entrés dans `runtime/` par les imports `bde9d2b`/`773df68`) et notre portage Vulkan de ses correctifs (`3e949bc`) retirés le 2/12. Reste : nos fichiers du fork (portage Linux, `xenosrecomp/` 0003). ⚠ L’historique git contient encore le code retiré.
+⚠ `TekRantGaming/Trials-ReVolution-Collection` : AUCUNE licence (vérifié 2/12), aucun accord → ✗ reprendre son code. Ses `sdk-patches/0001-0021` (entrés dans `runtime/` par les imports `3e7537e`/`9ffe3e4`) et notre portage Vulkan de ses correctifs (`72b3def`) retirés le 2/12. Reste : nos fichiers du fork (portage Linux, `xenosrecomp/` 0003). Historique de `main` (ici et `xenondash-sdk`) réécrit le 3/12 pour l’en retirer ; ⚠ tout clone antérieur : re-cloner, ✗ fusionner.
  Skate1Native/Trials = ReXGlue 0.10.0 `c94f5eb`, correctifs dans `runtime/`.
 
 ## Problèmes connus
@@ -141,4 +141,4 @@ GPL-3.0 (code Skate1Native ← UnleashedRecomp) ; MIT/BSD/zlib/Apache/LGPL compa
 - 6770 : icônes partagées = XAM 17559.
 - 13604 natif : ✗ ImGui (lanceur F5, succès) ; progression via boîte XAM.
 
-Docs avant condensation : `git show d96c252:docs/{technique,fusion_ports,inventaire_dashboard}.md` ; version prose : `git show 928280e:docs/<f>.md`.
+Docs avant condensation : `git show edeedcf:docs/{technique,fusion_ports,inventaire_dashboard}.md` ; version prose : `git show acbf124:docs/<f>.md`.
