@@ -167,6 +167,16 @@ void HostPathEntry::update() {
   }
 }
 
+void HostPathEntry::GrowSize(uint64_t end) {
+  if (end <= size_) return;
+  SetSize(end);
+}
+
+void HostPathEntry::SetSize(uint64_t length) {
+  size_ = length;
+  allocation_size_ = rex::round_up(length, device()->bytes_per_sector());
+}
+
 bool HostPathEntry::SetAttributes(uint64_t attributes) {
   if (device_->is_read_only()) {
     return false;

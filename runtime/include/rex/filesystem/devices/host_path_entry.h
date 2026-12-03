@@ -39,6 +39,11 @@ class HostPathEntry : public Entry {
   std::unique_ptr<memory::MappedMemory> OpenMapped(memory::MappedMemory::Mode mode, size_t offset,
                                                    size_t length) override;
   void update() override;
+  // Taille tenue à jour par les fichiers ouverts : après une écriture qui étend (GrowSize) ou un changement de
+  // longueur (SetSize), sans relire l'hôte ; les listes de dossier et attributs voyaient l'ancienne taille
+  // (amont 3755349d).
+  void GrowSize(uint64_t end);
+  void SetSize(uint64_t length);
   bool SetAttributes(uint64_t attributes) override;
   bool SetCreateTimestamp(uint64_t timestamp) override;
   bool SetAccessTimestamp(uint64_t timestamp) override;

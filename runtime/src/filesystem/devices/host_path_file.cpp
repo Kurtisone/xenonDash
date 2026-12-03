@@ -114,6 +114,9 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
   }
 
   if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written)) {
+    if (out_bytes_written && *out_bytes_written) {
+      static_cast<HostPathEntry*>(entry())->GrowSize(byte_offset + *out_bytes_written);
+    }
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;
@@ -126,6 +129,7 @@ X_STATUS HostPathFile::SetLength(size_t length) {
   }
 
   if (file_handle_->SetLength(length)) {
+    static_cast<HostPathEntry*>(entry())->SetSize(length);
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;

@@ -110,6 +110,10 @@ class XFile : public XObject {
   static object_ref<XFile> Restore(KernelState* kernel_state, stream::ByteStream* stream);
 
   bool is_synchronous() const { return is_synchronous_; }
+  // Ouvert avec FILE_NO_INTERMEDIATE_BUFFERING : E/S asynchrone rendue en attente (STATUS_PENDING) comme la console,
+  // même terminée avant le retour (amont dd16b5f4).
+  bool is_unbuffered() const { return is_unbuffered_; }
+  void set_unbuffered(bool v) { is_unbuffered_ = v; }
 
   void SetFindPattern(const std::string_view pattern) {
     find_engine_.SetRule(pattern);
@@ -148,6 +152,7 @@ class XFile : public XObject {
   bool find_started_ = false;
 
   bool is_synchronous_ = false;
+  bool is_unbuffered_ = false;
 };
 
 }  // namespace rex::system

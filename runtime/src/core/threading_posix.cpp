@@ -380,6 +380,25 @@ class PosixConditionBase {
                         ? std::chrono::steady_clock::time_point::max()
                         : start_time + timeout;
 
+    // Le fil s'inscrit comme attente sur chaque objet (ticket) avant le premier test : un Set suivi d'un Reset (pulse,
+    // poignée de main d'une variable de condition) pendant l'attente la satisfait comme sur la console, même s'il
+    // tombe entre deux sondages (amont a7cae756, adapté aux tickets de PosixCondition<Event>).
+    for (auto* h : handles) {
+      std::lock_guard<std::mutex> g(h->mutex_);
+      h->OnWaitEnter();
+    }
+    // Sortie : verrous tenus (`held`) ou repris un à un ; `taken` = objets consommés.
+    auto leave = [&handles](bool held, const std::vector<bool>& taken) {
+      for (size_t i = 0; i < handles.size(); ++i) {
+        if (held) {
+          handles[i]->OnWaitExit(taken[i]);
+        } else {
+          std::lock_guard<std::mutex> g(handles[i]->mutex_);
+          handles[i]->OnWaitExit(false);
+        }
+      }
+    };
+
     while (true) {
       size_t first_signaled = std::numeric_limits<size_t>::max();
       bool condition_met = false;
@@ -439,13 +458,16 @@ class PosixConditionBase {
       }
 
       if (condition_met) {
+        std::vector<bool> taken(handles.size(), wait_all);
         if (wait_all) {
           for (size_t i = 0; i < handles.size(); ++i) {
             handles[i]->post_execution();
           }
         } else {
           handles[first_signaled]->post_execution();
+          taken[first_signaled] = true;
         }
+        leave(true, taken);
         return std::make_pair(WaitResult::kSuccess, first_signaled);
       }
 
@@ -453,6 +475,7 @@ class PosixConditionBase {
 
       auto now = std::chrono::steady_clock::now();
       if (now >= end_time) {
+        leave(false, std::vector<bool>(handles.size(), false));
         return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
       }
 
@@ -535,12 +558,20 @@ class PosixCondition<Event> : public PosixConditionBase {
   }
 
  private:
+  // Ticket du fil courant sur cet objet, s'il y attend (une attente multiple en tient un par objet).
+  const uint64_t* MyTicket() const {
+    for (const auto& t : tls_tickets_) {
+      if (t.first == this) return &t.second;
+    }
+    return nullptr;
+  }
   bool eligible() const {
-    return !manual_reset_ && release_count_ > 0 && tls_wait_object_ == this &&
-           tls_ticket_ < release_boundary_;
+    const uint64_t* t = MyTicket();
+    return !manual_reset_ && release_count_ > 0 && t && *t < release_boundary_;
   }
   bool released_by_earlier_set() const {
-    return manual_reset_ && tls_wait_object_ == this && tls_ticket_ < release_boundary_;
+    const uint64_t* t = MyTicket();
+    return manual_reset_ && t && *t < release_boundary_;
   }
   inline bool signaled() const override {
     return signal_ || eligible() || released_by_earlier_set();
@@ -556,14 +587,14 @@ class PosixCondition<Event> : public PosixConditionBase {
     }
   }
   void OnWaitEnter() override {
-    tls_wait_object_ = this;
-    tls_ticket_ = next_ticket_++;
+    tls_tickets_.emplace_back(this, next_ticket_++);
     ++waiters_;
   }
   void OnWaitExit(bool consumed) override {
-    const bool was_eligible = !manual_reset_ && tls_ticket_ < release_boundary_;
+    const uint64_t* t = MyTicket();
+    const bool was_eligible = !manual_reset_ && t && *t < release_boundary_;
     --waiters_;
-    tls_wait_object_ = nullptr;
+    std::erase_if(tls_tickets_, [this](const auto& e) { return e.first == this; });
     if (was_eligible && eligible_waiters_ > 0) {
       --eligible_waiters_;
     }
@@ -581,12 +612,10 @@ class PosixCondition<Event> : public PosixConditionBase {
   uint32_t eligible_waiters_ = 0;
   uint64_t next_ticket_ = 0;
   uint64_t release_boundary_ = 0;
-  static thread_local const PosixCondition<Event>* tls_wait_object_;
-  static thread_local uint64_t tls_ticket_;
+  static thread_local std::vector<std::pair<const PosixCondition<Event>*, uint64_t>> tls_tickets_;
 };
 
-thread_local const PosixCondition<Event>* PosixCondition<Event>::tls_wait_object_ = nullptr;
-thread_local uint64_t PosixCondition<Event>::tls_ticket_ = 0;
+thread_local std::vector<std::pair<const PosixCondition<Event>*, uint64_t>> PosixCondition<Event>::tls_tickets_;
 
 template <>
 class PosixCondition<Semaphore> : public PosixConditionBase {
