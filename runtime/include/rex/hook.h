@@ -64,8 +64,10 @@
 #define REX_STUB_RETURN(subroutine, value)                                                \
   extern "C" REX_FUNC(subroutine) {                                                       \
     (void)base;                                                                           \
-    REXKRNL_WARN("{} STUB - returning {:#x}", #subroutine, static_cast<uint32_t>(value)); \
-    ctx.r3.u64 = (value);                                                                 \
+    const auto rex_stub_value_ = (value); /* évaluée une fois (amont 15e5db88) */         \
+    REXKRNL_WARN("{} STUB - returning {:#x}", #subroutine,                                \
+                 static_cast<uint32_t>(rex_stub_value_));                                 \
+    ctx.r3.u64 = rex_stub_value_;                                                         \
   }
 
 // Export: hook + register in global registry for kernel ordinal lookup.

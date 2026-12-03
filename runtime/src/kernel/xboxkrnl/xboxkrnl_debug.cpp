@@ -12,6 +12,11 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <algorithm>
+#include <iterator>
+#include <string>
+
+#include <fmt/format.h>
 #include <rex/dbg.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -138,8 +143,17 @@ void RtlRaiseException_entry(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
     }
   }
 
+  // Exception non gérée : la journaliser (code, drapeaux, adresse, paramètres) avant Break (amont d6315951).
+  const uint32_t count = std::min<uint32_t>(record->number_parameters,
+                                            static_cast<uint32_t>(std::size(record->exception_information)));
+  std::string parameters;
+  for (uint32_t i = 0; i < count; ++i) {
+    parameters += fmt::format("{}{:08X}", i ? " " : "", static_cast<uint32_t>(record->exception_information[i]));
+  }
+  REXKRNL_ERROR("RtlRaiseException : code {:08X}, drapeaux {:08X}, adresse {:08X}, paramètres [{}]",
+                static_cast<uint32_t>(record->code), static_cast<uint32_t>(record->exception_flags),
+                static_cast<uint32_t>(record->exception_address), parameters);
   // TODO(benvanik): unwinding.
-  // This is going to suck.
   rex::debug::Break();
 }
 

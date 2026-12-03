@@ -12,6 +12,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <rex/thread/fiber.h>
 
+#include <latch>
+#include <thread>
+
 using rex::thread::Fiber;
 
 // Globals - fiber entry functions cannot capture closures.
@@ -42,4 +45,24 @@ TEST_CASE("rex::thread::Fiber - basic context switch", "[fiber]") {
   f->Destroy();
   s_main->Destroy();
   s_main = nullptr;
+}
+
+TEST_CASE("Destroying another thread's fiber keeps the caller's current fiber", "[fiber]") {
+  // amont 6937495b
+  Fiber* other = nullptr;
+  std::latch converted(1);
+  std::latch destroyed(1);
+  std::thread owner([&] {
+    other = Fiber::ConvertCurrentThread();
+    converted.count_down();
+    destroyed.wait();
+  });
+  converted.wait();
+  Fiber* mine = Fiber::ConvertCurrentThread();
+  other->Destroy();
+  Fiber* current = Fiber::Current();
+  destroyed.count_down();
+  owner.join();
+  REQUIRE(current == mine);
+  mine->Destroy();
 }

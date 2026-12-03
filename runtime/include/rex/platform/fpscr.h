@@ -45,7 +45,7 @@ struct FPSCRPlatform {
 
   static inline void setcsr(u32 csr) noexcept { simde_mm_setcsr(csr); }
 
-  static inline void InitHostExceptions(u32& csr) noexcept {
+  static constexpr void InitHostExceptions(u32& csr) noexcept {
     csr |= ExceptionMask;  // Set mask bits to disable exceptions
   }
 };
@@ -80,7 +80,7 @@ struct FPSCRPlatform {
     __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr));
   }
 
-  static inline void InitHostExceptions(u32& csr) noexcept {
+  static constexpr void InitHostExceptions(u32& csr) noexcept {
     csr &= ~ExceptionMask;  // Clear enable bits to disable exceptions
   }
 };

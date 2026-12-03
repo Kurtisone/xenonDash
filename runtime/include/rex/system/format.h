@@ -685,6 +685,7 @@ int32_t format_core(uint8_t* base, Data& data, Args& args, const bool wide) {
             } else {
               *rex::memory::GuestPtr<rex::be<u32>*>(base, pointer) = (u32)count;
             }
+            state = FS_Unknown;  // reprendre le texte après %n (amont 8e53fff3)
             continue;
           }
 

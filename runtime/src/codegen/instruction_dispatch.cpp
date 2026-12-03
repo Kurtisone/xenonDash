@@ -492,6 +492,7 @@ static const std::unordered_map<int, Builder>& GetDispatchTable() {
       {PPC_INST_VMINUH, build_vminuh},
       {PPC_INST_VMAXUB, build_vmaxub},
       {PPC_INST_VMINUB, build_vminub},
+      {PPC_INST_VMAXUW, build_vmaxuw},
       {PPC_INST_VMINUW, build_vminuw},
 
       //=====================================================================
