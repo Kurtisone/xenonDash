@@ -38,7 +38,8 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
   - déjà chez nous : `c9f19382` `02a002f8` `ab61f2e6` `e5b48481` `6319e236` `925a88da` `66660e55`. ✗ applicables (registres non localisés, pas de séries millicode) : `0c304f32` `e8f302da` `d9574f1d` `32195385`.
   - ✓ lot 2 : `a7cae756` (attente multiple inscrite par ticket sur chaque événement : Set+Reset/Pulse pendant `WaitAny` la satisfait ; réécrit pour `PosixCondition<Event>`), `3755349d` (taille d'entrée hôte suivie par écriture/`SetLength`), `dd16b5f4` (lecture/écriture asynchrone `FILE_NO_INTERMEDIATE_BUFFERING` → `STATUS_PENDING`), `4c31c2e9` partiel (routine APC `& ~3`).
   - ✗ écartés : `b5c771f9` (certificat console fabriqué + toute signature acceptée : règle du dépôt) ; `cc6f243c` `7171f7bc` `93f853af` `3821d8a9` + reste de `4c31c2e9` (modèle d'objets/fils v0.12 : `MutantObject`, `title_state`, registre de fils, arrêt coopératif ; chez nous `XMutant`, `Terminate` par signal).
-  - ✗ reportés (jeux) : `7a60e45c` (DeleteFiber d'elle-même, fibres XAPI) ; `cc04cca2` (thunk setjmp) ; `d8dbcd56` `dcbz` 128 o `?` (Xenia : 32, `dcbz128` : 128).
+  - ✓ lot 3 (jeux) : `d8dbcd56` `dcbz` = 128 o (mesuré dans dash : pas de 0x80, boucle `92438C14`) ; `cc04cca2` thunk `b setjmp/longjmp` résolu à l'appel (dash : aucun thunk setjmp, neutre) ; `7a60e45c` DeleteFiber de la fibre créée courante (libérait la pile en cours d'usage) → libérée depuis la fibre du fil puis `Exit`.
+  - `b5c771f9` inutile : signature console déjà servie par `common/src/kernel_localkey.cpp` (clé locale HMAC).
 - ✗ `work/notes/` (hors dépôt, cité par `kinect.md`) : exemplaire unique ; sauvegarder ou distiller.
 - ✗ `XENOS_RECOMP_TRIALS` activé nulle part (Trials refusé) : garder ou retirer les extensions Trials de `xenosrecomp/` (0003-4, code à nous).
 - ✗ XenonRecomp (`xexinfo`) encore cloné dans `third_party/` : intégrer ?

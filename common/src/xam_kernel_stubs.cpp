@@ -106,8 +106,8 @@ REX_HOOK_RAW(__imp__XeKeysGetStatus) {
 // étendue (sub_8185A438, lr 0x8185A4C4). Avec FALSE le manifeste est rejeté (0x8B050012) et l'index (0x81C06280 +164)
 // reste vide.
 // Les clés publiques de Microsoft sont dans l'hyperviseur, absentes ici : la signature n'est pas recalculée, elle est
-// acceptée comme le fait déjà le runtime pour ses vérifications sœurs (XeCryptBnDwLePkcs1Verify,
-// XeKeysConsoleSignatureVerification). L'intégrité du contenu reste vérifiée par XAM (SHA-1).
+// acceptée comme le fait déjà le runtime pour XeCryptBnDwLePkcs1Verify (la signature console, elle, est servie par la clé
+// locale de kernel_localkey.cpp). L'intégrité du contenu reste vérifiée par XAM (SHA-1).
 REX_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
   (void)base;
   REXLOG_INFO("[xekeys] XeKeysVerifyRSASignature(cle {}) lr={:08X} : signature acceptee (cle publique absente)",

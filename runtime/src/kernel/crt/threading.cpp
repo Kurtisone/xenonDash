@@ -94,6 +94,25 @@ static void FiberEntryPoint(void* raw_arg) {
   std::terminate();
 }
 
+// Fibre créée qui s'est supprimée elle-même (DeleteFiber sur la fibre courante) : libérée par la fibre du fil une fois
+// quittée, sa pile ne peut pas l'être pendant qu'elle tourne dessus (amont 7a60e45c).
+thread_local uint32_t t_deleted_fiber = 0;
+
+/// Libère une fibre sur laquelle le fil ne tourne pas : pile invitée, fibre hôte, inscription, bloc de contexte.
+void ReleaseFiber(KernelState* ks, memory::Memory* mem, uint32_t fiber_addr) {
+  auto* info = ks->LookupFiber(fiber_addr);
+  if (info) {
+    if (!info->is_thread_fiber && info->guest_stack_bottom) {
+      mem->LookupHeap(0x70000000)->Release(info->guest_stack_bottom);
+    }
+    if (info->host_fiber) {
+      info->host_fiber->Destroy();
+    }
+    ks->UnregisterFiber(fiber_addr);
+  }
+  mem->SystemHeapFree(fiber_addr);
+}
+
 /// Helper for ConvertFiberToThread logic, shared by ConvertFiberToThread_entry
 /// and DeleteFiber_entry (self-delete case).
 u32 ConvertFiberToThread_impl(XThread* thread) {
@@ -264,6 +283,13 @@ void DeleteFiber_entry(mapped_void lpFiber) {
   if (static_cast<uint32_t>(kthread->fiber_ptr) == fiber_addr) {
     REXKRNL_DEBUG("DeleteFiber: self-delete fiber={:#010x}", fiber_addr);
     PROFILE_FIBER_LEAVE;
+    auto* self = ks->LookupFiber(fiber_addr);
+    if (self && self->host_fiber && thread->main_fiber() && self->host_fiber != thread->main_fiber()) {
+      // Fibre créée : la fibre du fil reprend dans SwitchToFiber_entry, libère celle-ci puis termine le fil.
+      t_deleted_fiber = fiber_addr;
+      rex::thread::Fiber::SwitchTo(thread->main_fiber());
+      return;  // jamais atteint
+    }
     ConvertFiberToThread_impl(thread);
     thread->Exit(1);  // does not return
     return;
@@ -271,17 +297,7 @@ void DeleteFiber_entry(mapped_void lpFiber) {
 
   REXKRNL_DEBUG("DeleteFiber: fiber={:#010x}", fiber_addr);
 
-  auto* info = ks->LookupFiber(fiber_addr);
-  if (info) {
-    if (!info->is_thread_fiber && info->guest_stack_bottom) {
-      mem->LookupHeap(0x70000000)->Release(info->guest_stack_bottom);
-    }
-    if (info->host_fiber) {
-      info->host_fiber->Destroy();
-    }
-    ks->UnregisterFiber(fiber_addr);
-  }
-  mem->SystemHeapFree(fiber_addr);
+  ReleaseFiber(ks, mem, fiber_addr);
 }
 
 void SwitchToFiber_entry(mapped_void lpFiber) {
@@ -327,6 +343,13 @@ void SwitchToFiber_entry(mapped_void lpFiber) {
   // Host fiber switch -- suspends here, resumes when switched back
   rex::thread::Fiber::SwitchTo(target_info->host_fiber);
   // Resumed: non-volatile regs and stack state already restored by the fiber that switched back.
+  if (t_deleted_fiber) {
+    // Reprise par une fibre créée qui s'est supprimée : DeleteFiber de la fibre courante = ExitThread.
+    ReleaseFiber(ks, mem, std::exchange(t_deleted_fiber, 0u));
+    kthread->fiber_ptr = current_addr;
+    ConvertFiberToThread_impl(thread);
+    thread->Exit(1);  // does not return
+  }
 }
 
 }  // namespace rex::kernel::crt
