@@ -800,9 +800,14 @@ void OnFrame(int kind, const dash::kinect::FramePtr& f) {
 void ReplayLoop() {
   Replay& rp = RP();
   uint32_t n[2] = {0, 0};
+  // DASH_KINECT_REPLAY_MS=N (diagnostic) : une image toutes les N ms au lieu de 33,3 (rendu logiciel trop lent pour 30 i/s).
+  static const long period_us = [] {
+    const char* e = std::getenv("DASH_KINECT_REPLAY_MS");
+    return e && *e ? std::max(1L, std::atol(e)) * 1000L : 33333L;
+  }();
   auto next = std::chrono::steady_clock::now();
   for (;;) {
-    next += std::chrono::microseconds(33333);
+    next += std::chrono::microseconds(period_us);
     const auto now = std::chrono::steady_clock::now();
     if (next < now - std::chrono::milliseconds(100)) next = now;
     std::this_thread::sleep_until(next);

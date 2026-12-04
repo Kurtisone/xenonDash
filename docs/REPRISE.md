@@ -8,7 +8,7 @@
 - Kinect natif servi (pilote hôte, HLE noyau, `dashnui` 30 i/s, Guide Kinect, Hub, Tuner recompilés) → `kinect.md`. Kinect Adventures! : intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Dépôt unique, runtime dans `runtime/` (✗ sous-module SDK, `sdk/`, `XD_SDK`). Interfaces : Blades 1888-6770, NXE 7357-9199 (✗ portée), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0-xam` unique variante Kinect (`main.cpp` : `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
 - ✓ 4/12 : squelette suivi (état 2) au rejeu `rec4`/`rec5` en FIRSTUSE (`wt-squelette`) ; capteur réel à vérifier.
-- Ouverts en tête : capture FIRSTUSE noire ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
+- Ouverts en tête : menu NUI léger sans joueur (geste → Hub ✗) ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
 
 ## ⚠ Pièges majeurs (complet : `banc.md`)
 
@@ -43,7 +43,8 @@ Fait 4/12 soir, 3 causes en chaîne (chacune mesurée, capture regardée ; `kine
 - alias EDRAM couleur → stencil : moitiés de 40 échantillons de chaque tuile de 80 échangées (`AliasColorToDepth`) → forêt écrite sur des colonnes fausses.
 Résultat : `rec5` suivi < 1 s (2/2), tenu jusqu'au rebouclage (~56 s, reprise 0,5 s) ; `rec4` suivi à 19 s ; banc visuel 10/10.
 ✓ Chemin utilisateur corrigé (4/12 soir) : la génération ne posait pas `XENOS_RECOMP_NGPU` → 0 suivi hors jeu retraduit à la main ; `dashnui.xex` traduit en mode NGPU, `SHADER_VERSION` 3 → régénération automatique (vérifiée sur copie des données). Banc : `DASH_NGPU_SHADERS=<dossier retraduit>` tant que l'instantané `refs` est ancien.
-Reste : capture FIRSTUSE noire malgré le suivi (4 captures identiques sur > 100 s, avant/après Entrée, Échap, g ; dash vivant, `native-gpu-call` 53 % d'un cœur ; hub NUI léger affiché normalement avec le même jeu de shaders) ; au menu (NUI léger `40000332`) 0 suivi, cadre noir ; 4ᵉ sommet des rectangles calculé avant le VS (NaN sur v0 : 1 triangle éliminé au lieu du rectangle) ; coût CPU/GPU du suivi sur Deck non mesuré.
+Fait 4/12 nuit (`kinect.md` CAUSE 5, relais, Menu) : FIRSTUSE noir = fronts ngpu saturés (2 → 4) → OOBE Welcome affichée, suivi ✓ ; rappels GPU de dashnui retenus jusqu'au kick (tampons plus exécutés sur le fil principal de dash).
+Reste : (1) menu NUI léger (chemin Fat) : moteur léger exécuté à chaque image, 0 joueur publié → ni geste vers le Hub ni vue ; cause dans la méthode +8 de l'objet `[9E7F8964]` (VMX128) ; (2) OOBE FIRSTUSE insensible aux touches (« Continue » grisé), `dash.NuiFirstUse.xex`/`dash.natalpregame.xex` ✗ recompilés ; 4ᵉ sommet des rectangles calculé avant le VS (NaN sur v0) ; coût du suivi sur Deck non mesuré ; lavapipe : 3,6 images NUI/s.
 Diagnostics (env) : `DASH_NGPU_NUICMDLOG=2` + `DASH_NGPU_NUICMDAT=150` + `DASH_NGPU_NUIDRAWREAD=1` (trace seulement si un joueur est détecté), `DASH_NGPU_NUIDUMP=dossier`, `DASH_NGPU_TEXSTAT=adresse`, `DASH_NGPU_ALIASLOG` ; mémoire physique : `/proc/<pid>/mem` à `100000000+A0000000+phys` (⚠ fenêtre `E0000000` décalée de 0x1000).
 
 Avec le capteur : `kinect_probe calib` → « reg info : 118 octets » ; dash avec `DASH_KINECT_FIRSTUSE=1`, joueur 2-3 m corps entier, bras écartés → ligne `[nui] trame de squelettes` ; Deck : AppImage reconstruite.
