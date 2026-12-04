@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <plume_render_interface.h>
@@ -179,6 +180,8 @@ class Renderer {
   // Copie PM4 reecrite en memoire invitee (format de destination converti sur le CPU) : la texture resolue hote, au format de la
   // cible source, n'est plus celle que les passes suivantes echantillonnent (masque DXT3A_AS_1_1_1_1 de dashnui) ; la memoire fait foi.
   void ForgetResolved(uint32_t address);
+  // Masque DXT3A_AS_1_1_1_1 ecrit en memoire par une copie de dashnui, rouge au bit 0 (voir ExpandDXT3AAs1111).
+  void MarkLowRedMask(uint32_t address) { low_red_masks_.insert(address & 0x1FFFF000); }
   // Diagnostic (trace PM4) : cible couleur `target` de l'etat courant relue apres un dessin : pixels non nuls et leur rectangle.
   std::string DebugColorStats(const xenos::DeviceState& state, uint32_t target);
   void FinishExports();
@@ -354,6 +357,7 @@ class Renderer {
   std::unordered_map<uint64_t, uint32_t> sampler_indices_;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers_;
   std::unordered_map<uint64_t, Texture> surfaces_;   // EDRAM render targets
+  std::unordered_set<uint32_t> low_red_masks_;       // masques de dashnui a rouge au bit 0 (MarkLowRedMask)
   std::unordered_map<uint32_t, Texture> resolved_;   // by destination address
   std::map<std::pair<plume::RenderTexture*, plume::RenderTexture*>,
            std::unique_ptr<plume::RenderFramebuffer>> framebuffers_;

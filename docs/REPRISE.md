@@ -1,13 +1,14 @@
 # Reprise
 
-## État (2026-12-01)
+## État (2026-12-04)
 
 - AppImage `XenonDash-Kinect.AppImage` (natif, XAM + éditeur d'avatar recompilés) validée Deck 27/11 : hub, Guide, profils, clavier virtuel, manettes, bibliothèques, Clock, résolution.
 - Corrigés 1/12 soir, À REVÉRIFIER Deck : gel post-connexion (`XamIsUIActive` = HLE ∨ export XAM `0x81BFCB8C`+164 ; `DASH_UIACTIVE_SCENES=1` = ancien critère) ; Kinect Tuner des réglages → XAM ; présentation Vulkan à attente bornée (Wayland).
 - Journaux toujours actifs : `[gel]` (boucle d'attente `dash.xex`) ; `[nui] trame de squelettes` (états des 6, à chaque changement + /60 s). Deck : `~/.local/share/xenondash/logs/`, rapport `AppImage --diag` ; résumé `tools/xd log f`.
 - Kinect natif servi (pilote hôte, HLE noyau, `dashnui` 30 i/s, Guide Kinect, Hub, Tuner recompilés) → `kinect.md`. Kinect Adventures! : intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Dépôt unique, runtime dans `runtime/` (✗ sous-module SDK, `sdk/`, `XD_SDK`). Interfaces : Blades 1888-6770, NXE 7357-9199 (✗ portée), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0-xam` unique variante Kinect (`main.cpp` : `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
-- Ouverts en tête : vue Kinect noire ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
+- ✓ 4/12 : squelette suivi (état 2) au rejeu `rec4`/`rec5` en FIRSTUSE (`wt-squelette`) ; capteur réel à vérifier.
+- Ouverts en tête : capture FIRSTUSE noire ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
 
 ## ⚠ Pièges majeurs (complet : `banc.md`)
 
@@ -21,7 +22,7 @@
 - « DLL XEX not found: …Guide.AvatarMiniCreator.xex » = assets non importés.
 - Lavapipe se fige sur certaines transitions ; RADV+Xvfb perd la surface → banc = lavapipe, reste = Deck.
 
-## Prochaine session : squelette Kinect (0 joueur)
+## Prochaine session : squelette Kinect au capteur réel
 
 Observé (3 essais Deck, capteur réel) : cadre Kinect noir ; Tuner > Hand Tracking sans profondeur/silhouette/mains ; `[nui]` « 0 suivi(s) » 2 min, profondeur+couleur 30/s sans perte → `dashnui` ne produit aucun squelette. ? joueur dans le champ (2,5-3 m, corps entier) non établi. Analyse du cadre noir : `kinect.md` « Vue noire ».
 
@@ -36,13 +37,15 @@ Fait 4/12 (branche `wt-squelette`, banc `rec5` rejeu complet, `$CLAUDE_JOB_DIR/t
 - `PA_CL_CLIP_CNTL` bit 16 : sans découpage (rectangles à drapeau z : v0 0, v1/v2 1, 4ᵉ 2 → découpés) ;
 - fetch `stacked` (mot 1 bit 10, couches mot 2 bits 26-31) : tableau 2D → texture 3D hôte ;
 - cibles MRT non exportées par le PS (Location du SPIR-V) → masque d'écriture 0 ; tuiles EDRAM des cibles 1-3 attribuées (`TrackEdram` ne suivait que 0 → BodyPartClear effaçait les centroïdes).
-Bloquant : grand tampon dessin #4 (PS `740605339558BACD`) écrit `oC1` (bits de propositions) seulement si `trunc(centroïde.w × 0,5)` ∉ {0, `UnaryResidence1.y`=4} ; il lit la couche 0 (VS : z = 0) dont .w = poids 0,27-0,56 ; dessin #2 (PS `92538C8F08D76F70`) : les 4 cibles = positions 3D (m), drapeaux entiers (`r7.w`) jamais calculés (branches `if (p0)` non prises) → copie 55 nulle → 0 proposition (seuil `[9E496CF0]` = 0,0, lecture CPU destructive, RE `sub_9E72D6D8`). Suite : instrumenter PS 9253 (conditions des drapeaux : seuils `BodyPartBaseThresholds0`, densités) ; ? ordre des couches / sens de z des tableaux empilés.
-Diagnostics (env) : `DASH_NGPU_NUIDRAWREAD` (cibles relues après chaque dessin tracé), `DASH_NGPU_NUIDUMP=dossier` (mémoire des textures), `DASH_NGPU_TEXSTAT=adresse`, `DASH_NGPU_ALIASLOG`, `DASH_NGPU_NOSTENCIL` (essai) ; PS instrumenté : HLSL XenosRecomp modifié → dxc → dossier `DASH_NGPU_SHADERS` séparé.
+Fait 4/12 soir, 3 causes en chaîne (chacune mesurée, capture regardée ; `kinect.md` « Vue noire ») :
+- XenosRecomp perdait le décalage des fetchs 3D (4 couches d'une 2D empilée lues à la couche 0) → pyramide nulle (`xenosrecomp/ORIGIN.md` 0013) ;
+- masques `DXT3A_AS_1_1_1_1` écrits par copie : rouge = bit 0 du quartet (VS `DF517706E3D0D1F2` les relit en 16_16_16_16 entiers) → un triangle sur deux éliminé (`MarkLowRedMask`) ;
+- alias EDRAM couleur → stencil : moitiés de 40 échantillons de chaque tuile de 80 échangées (`AliasColorToDepth`) → forêt écrite sur des colonnes fausses.
+Résultat : `rec5` suivi < 1 s (2/2), tenu jusqu'au rebouclage (~56 s, reprise 0,5 s) ; `rec4` suivi à 19 s ; banc visuel 10/10.
+⚠ Données utilisateur : shaders à retraduire (`--regen-shaders` ; AppImage neuve : tampon d'empreinte → automatique). Banc : `DASH_NGPU_SHADERS=<dossier retraduit>` tant que l'instantané `refs` est ancien.
+Reste : capture FIRSTUSE noire malgré le suivi ; au menu (NUI léger `40000332`) 0 suivi, cadre noir ; 4ᵉ sommet des rectangles calculé avant le VS (NaN sur v0 : 1 triangle éliminé au lieu du rectangle) ; coût CPU/GPU du suivi sur Deck non mesuré.
+Diagnostics (env) : `DASH_NGPU_NUICMDLOG=2` + `DASH_NGPU_NUICMDAT=150` + `DASH_NGPU_NUIDRAWREAD=1` (trace seulement si un joueur est détecté), `DASH_NGPU_NUIDUMP=dossier`, `DASH_NGPU_TEXSTAT=adresse`, `DASH_NGPU_ALIASLOG` ; mémoire physique : `/proc/<pid>/mem` à `100000000+A0000000+phys` (⚠ fenêtre `E0000000` décalée de 0x1000).
 
-Avec le capteur (ordre, fait 3/12) :
-1. `kinect_probe calib` → « reg info : 118 octets » (sinon corriger `FetchAlgorithmParam`) ; log dash « calibration servie à dashnui : complète ».
-2. Enregistrer `rec4` : capteur ≥ 0,6 m du sol, rien devant, joueur 2-3 m tête+pieds visibles, bras écartés, 20 s (`DASH_KINECT_RECORD=work/kinect/rec4`, `_N=600`) → contrôle `depth_*.bin`/`color_*.bin` + `reginfo.bin`.
-3. `DASH_KINECT_REPLAY=rec4` × (défaut, `DASH_KINECT_FIRSTUSE=1`) → ligne `[nui] trame de squelettes`.
-Si 0 suivi avec `rec4` : `sub_9E70BFC8`/`sub_9E70B6D0` (VMX128, Ghidra ✗) ; modèles `XamContentOpenFile` (ord 617, lr `921772AC`) ; `NATALDEVICEPACKAGE` synthétique ; PsCam 25/33/35. ✗ squelette simulé.
+Avec le capteur : `kinect_probe calib` → « reg info : 118 octets » ; dash avec `DASH_KINECT_FIRSTUSE=1`, joueur 2-3 m corps entier, bras écartés → ligne `[nui] trame de squelettes` ; Deck : AppImage reconstruite.
 Hors portée sans audio : commande vocale « Xbox ».
 Décisions utilisateur : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés depuis `6561058`, contraire à la règle) ; archivage forge `xenondash-sdk`.

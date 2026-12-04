@@ -17,3 +17,4 @@ Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux co
 | 0010 | XenonDash | constantes de boucle PS i16..31 hors Trials |
 | 0011 | XenonDash | 64 registres, exports mémoire sans nom omis (dashnui) |
 | 0012 | XenonDash | shader invalide/refusé DXC écarté, VS kill, interpolants Normal+, booléens sans nom |
+| 0013 | XenonDash | décalage en texels des fetchs 3D (`tfetch3D(…, offset)`) : couches des 2D empilées (dashnui) |

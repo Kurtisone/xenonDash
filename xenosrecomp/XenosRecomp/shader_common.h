@@ -140,6 +140,11 @@ float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex,
     texture.GetDimensions(0, width, height, depth, levels);
     return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord / float3(width, height, depth));
 }
+
+float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
+{
+    return tfetch3DDenorm(resourceDescriptorIndex, samplerDescriptorIndex, texCoord + offset);
+}
 #endif
 
 #if defined(XENOS_TRIALS_EXT) || defined(XENOS_NGPU_EXT)
@@ -400,6 +405,13 @@ float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex
 float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
 {
     return XENOS_SAMPLE(g_Texture3DDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+}
+
+float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
+{
+    uint width, height, depth, levels;
+    g_Texture3DDescriptorHeap[resourceDescriptorIndex].GetDimensions(0, width, height, depth, levels);
+    return tfetch3D(resourceDescriptorIndex, samplerDescriptorIndex, texCoord + offset / float3(width, height, depth));
 }
 
 struct CubeMapData

@@ -51,9 +51,9 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `docs/ghidra.md` | décompilation, symboles |
 | `docs/historique/` | ARCHIVE (récits datés) : ✗ lire sauf besoin |
 
-## État (2026-12-02)
+## État (2026-12-04)
 
 - AppImage Kinect validée Deck 27/11 ; correctifs 1/12 (gel post-connexion, Kinect Tuner, présentation Wayland, USB par ACL) à revérifier sur Deck.
 - 13 modules recompilés (XAM, HUD, XUI, NUI) + éditeur d'avatar (exe `avatar`) ; Guide, profils, bibliothèques ✓ ; Kinect Adventures! : intro en mode titre.
-- Capteur réel servi (30 i/s profondeur+couleur) mais squelette ✗ : « 0 suivi(s) », vue Kinect noire. → prochaine session (`REPRISE.md`).
+- ✓ Squelette suivi au rejeu (`rec4`/`rec5`, FIRSTUSE, `wt-squelette`) ; capteur réel à vérifier. → prochaine session (`REPRISE.md`).
 - Décision utilisateur en attente : `dashboards/2.0.13604.0-avatar/generated/` versionné (code MS traduit) ; archivage dépôt `xenondash-sdk`.

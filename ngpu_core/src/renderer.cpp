@@ -1098,7 +1098,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       uint64_t at;
       if (expand1111) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
-        xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data());
+        xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data(), low_red_masks_.count(t.address & 0x1FFFF000) != 0);
         if (static const uint32_t statMask = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
             statMask && level == 0 && (t.address & 0x1FFFFFFF) == statMask) {  // diagnostic : texels non nuls du masque envoye au GPU
           static int lines = 0;
@@ -1337,7 +1337,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
 }
 
 // Les tuiles EDRAM de la profondeur appartiennent a une couleur 32 bits (8_8_8_8) de meme taille : sur le materiel, la profondeur
-// relit ces bits (D24S8 : profondeur = 24 bits hauts, stencil = octet bas = R). Passe de classification de dashnui : couleur ecrite
+// relit ces bits (D24S8 : profondeur = 24 bits hauts, stencil = octet bas = R ; moities de tuile de 40 echantillons echangees). Passe de classification de dashnui : couleur ecrite
 // a la base 0x168 (pas 160) puis test de stencil NOTEQUAL 0 a la meme base. Relecture de la couleur, conversion, envoi dans la
 // profondeur ; les tuiles passent ensuite a la profondeur.
 void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth) {
@@ -1381,7 +1381,10 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
   uint64_t marked = 0;
   for (uint32_t y = 0; y < height; ++y) {
     for (uint32_t x = 0; x < width; ++x) {
-      const uint8_t* p = color + (size_t(y) * owner->width + x) * 4;
+      // Tuiles de profondeur : les deux moities de 40 echantillons de chaque tuile de 80 sont echangees par rapport a la couleur
+      // (dashnui pre-permute la couleur qu'il relit en stencil : colonne de sortie 0-39 <- entree 40-79, etc.).
+      const uint32_t swapped = x % 80 < 40 ? x + 40 : x - 40;
+      const uint8_t* p = color + (size_t(y) * owner->width + (swapped < owner->width ? swapped : x)) * 4;
       const uint32_t v = uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
       const float z = float(v >> 8) / 16777215.0f;
       std::memcpy(out + (size_t(y) * width + x) * 4, &z, 4);
