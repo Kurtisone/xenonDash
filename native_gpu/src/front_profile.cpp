@@ -66,7 +66,8 @@ bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak)
 // dash_guide_front.cpp quand la lame est active. Renvoie true si l'image a ete modifiee.
 bool GuideComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak));
 void NullGpuAttach(uint32_t dev);
-void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context);
+void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context, uint32_t dev);
+void NullGpuKick(uint32_t dev);
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev);
 void NextFrame();
 }  // namespace ngpu
@@ -1661,7 +1662,9 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   x.base = base;
   x.state = state;
   x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
-  static const bool copies_log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '2'; }();
+  static const bool copies_log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '2' || e[0] == '3'); }();
+  // =3 : trace meme sans joueur (moteur leger du menu : parametre de joueur nul)
+  static const bool any_player = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '3'; }();
   static std::map<uint32_t, uint64_t> traced;
   static const uint64_t trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::strtoull(e, nullptr, 0) : 40ull; }();
   // Trace d'une image : a partir de la trace_at-ieme execution, le premier tampon a selecteur (passe de tete) dont le parametre de
@@ -1672,7 +1675,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   // Chaque adresse (petit, intermediaire, grand tampon) tracee une fois, a sa trace_at-ieme execution ou apres, parametre de joueur non nul.
   if (copies_log && ++traced[cmdbuf] >= trace_at && trace_phase < 2) {
     const uint32_t player = ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(0x1DB9E020));
-    if (player && !traced_frame.count(cmdbuf)) { traced_frame.insert(cmdbuf); trace_now = true; }
+    if ((player || any_player) && !traced_frame.count(cmdbuf)) { traced_frame.insert(cmdbuf); trace_now = true; }
     if (traced_frame.size() >= 3) trace_phase = 2;
     if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
   }
@@ -1735,7 +1738,12 @@ NGPU_HOOK(921A7F08) {
   }
   NGPU_ORIG(921A7F08);
   static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUICMD"); return !e || std::strcmp(e, "0") != 0; }();
-  if (on && cmdbuf && g_nui_front) ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
+  // Un seul fil a la fois sur le front de dashnui (normalement le relais des rappels ; voir NullGpuKick).
+  static std::mutex exec_mutex;
+  if (on && cmdbuf && g_nui_front) {
+    std::lock_guard<std::mutex> lock(exec_mutex);
+    ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
+  }
   return true;
 }
 
@@ -1743,14 +1751,22 @@ NGPU_HOOK(921A7F08) {
 // squelette en depend) ; ceux de la bibliotheque D3D elle-meme (sub_921966E0...) gardent leur comportement, sans GPU pour les executer.
 #ifdef NGP_InsertCallback
 NGPU_HOOK(NGP_InsertCallback) {
-  const uint32_t type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32, lr = uint32_t(ctx.lr);
+  const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32, lr = uint32_t(ctx.lr);
   if (InNui(lr)) NuiParamsTrace("InsertCallback", fn, context);
   NGPU_ORIG(NGP_InsertCallback);
   static const bool relay = [] { const char* e = std::getenv("DASH_NGPU_GPUCALLBACKS"); return !e || std::strcmp(e, "0") != 0; }();  // =0 : diagnostic (ancien comportement)
-  if (relay && InNui(lr)) ngpu::NullGpuInsertCallback(type, fn, context);
+  if (relay && InNui(lr)) ngpu::NullGpuInsertCallback(type, fn, context, dev);
   return true;
 }
 #endif
+
+// 10780 (92198738, dev) : kick (soumission du segment courant de l'anneau). Libere les rappels inseres par dashnui sur ce peripherique.
+NGPU_HOOK(92198738) {
+  const uint32_t dev = ctx.r3.u32, lr = uint32_t(ctx.lr);
+  NGPU_ORIG(92198738);
+  if (InNui(lr)) ngpu::NullGpuKick(dev);
+  return true;
+}
 // BeginTiling : non suivi (rendu sans tuiles) ; l'effacement qu'il emet passe par ClearF.
 NGPU_HOOK(NGP_BeginTiling) {
   TraceSeq("BeginTiling");

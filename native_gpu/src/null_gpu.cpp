@@ -99,11 +99,16 @@ void NullGpuAttach(uint32_t dev) {
 // pour enchainer sa chaine de suivi : rappel differe 9E6B0F80 qui prend l'image traitee, puis rappel immediat 9E6AC2F8 qui reveille son
 // fil de travail). Les Resolve de dashnui sont relus de facon synchrone dans leur crochet : tout travail GPU anterieur est donc termine
 // quand le rappel est mis en file. Un seul fil execute les rappels dans l'ordre d'insertion (celui du GPU).
+// Le GPU ne lit l'anneau qu'apres le kick (10780, fin de sub_9E6B1260) : un rappel insere reste en attente jusqu'au kick de son
+// peripherique (NullGpuKick). Sans cela, le rappel differe 9E6B0F80 passait avant la fin de sub_9E6B1260, dont l'appel de 9E6AC350
+// executait alors les tampons de commande de dashnui (11561) sur le fil principal du Dashboard (rappel vblank appele par la
+// presentation 9218EAB0) : interface affamee sur lavapipe (OOBE du premier usage figee, mesure le 2026-12-04).
 namespace {
-struct GpuCallback { uint32_t type, fn, context; };
+struct GpuCallback { uint32_t type, fn, context, dev; };
 std::mutex g_cb_mu;
 std::condition_variable g_cb_cv;
 std::deque<GpuCallback> g_cb_queue;
+std::deque<GpuCallback> g_cb_pending;  // inseres, kick de leur peripherique pas encore vu
 bool g_cb_started = false;
 rex::system::object_ref<rex::system::XHostThread> g_cb_thread;
 std::atomic<uint64_t> g_cb_run{0};
@@ -132,11 +137,11 @@ void CallbackLoop() {
 }  // namespace
 
 // Met en file le rappel (type, fonction, contexte) inseré par D3DDevice::InsertCallback.
-void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context) {
+void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context, uint32_t dev) {
   if (!fn) return;
   {
     std::lock_guard<std::mutex> lock(g_cb_mu);
-    g_cb_queue.push_back({type, fn, context});
+    g_cb_pending.push_back({type, fn, context, dev});
     if (!g_cb_started) {
       g_cb_started = true;
       g_cb_thread = rex::system::object_ref<rex::system::XHostThread>(
@@ -148,7 +153,23 @@ void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context) {
       g_cb_thread->Create();
     }
   }
-  g_cb_cv.notify_one();
+}
+// Kick du peripherique `dev` : ses rappels en attente passent dans la file du relais, dans l'ordre d'insertion.
+void NullGpuKick(uint32_t dev) {
+  bool moved = false;
+  {
+    std::lock_guard<std::mutex> lock(g_cb_mu);
+    for (auto it = g_cb_pending.begin(); it != g_cb_pending.end();) {
+      if (it->dev != dev) {
+        ++it;
+        continue;
+      }
+      g_cb_queue.push_back(*it);
+      it = g_cb_pending.erase(it);
+      moved = true;
+    }
+  }
+  if (moved) g_cb_cv.notify_one();
 }
 // Publie tout de suite la consommation complète (utilisé par les crochets d'attente de fence).
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev) {
