@@ -203,6 +203,7 @@ struct TextureFetch {
   uint32_t mip_address;  // physical, levels >= 1 (0 = none)
   uint32_t mip_min_level, mip_max_level;
   bool packed_mips;   // levels of 16 texels or less share one tile
+  bool stacked;       // 2D empilee (tableau, mot 1 bit 10) : `depth` couches 2D pavees, lues par tfetch3D (dashnui : centroides)
 };
 
 inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) {
@@ -233,6 +234,8 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
     t.width = (d[2] & 0x1FFF) + 1;
     t.height = ((d[2] >> 13) & 0x1FFF) + 1;
     t.depth = t.dimension == 3 ? 6 : 1;
+    t.stacked = t.dimension == 1 && ((d[1] >> 10) & 1);
+    if (t.stacked) t.depth = ((d[2] >> 26) & 0x3F) + 1;  // size_stack : 13 + 13 + 6 bits
   }
   t.swizzle = (d[3] >> 1) & 0xFFF;
   t.is_integer = d[3] & 1;

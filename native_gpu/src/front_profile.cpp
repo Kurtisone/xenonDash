@@ -1543,7 +1543,8 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
   if (x.trace_copies && mode == 4) {
     static const bool after = std::getenv("DASH_NGPU_NUIDRAWREAD") != nullptr;  // diagnostic : cible relue apres chaque dessin trace
     if (after)
-      std::fprintf(stderr, "[nui-draw] #%u apres : %s\n", x.draws, g.core->renderer().DebugColorStats(st, 0).c_str());
+      for (uint32_t t = 0; t < std::max(1u, src.color_targets); ++t)
+        std::fprintf(stderr, "[nui-draw] #%u apres : %s\n", x.draws, g.core->renderer().DebugColorStats(st, t).c_str());
   }
 }
 
