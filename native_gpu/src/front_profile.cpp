@@ -114,12 +114,14 @@ struct Front {
   std::vector<Pending> pending;
 };
 // Le Dashboard et dashnui.xex (qui cree son propre peripherique D3D sur la meme bibliotheque) ont chacun leur noyau de rendu, leur
-// EDRAM et leurs textures : g_fronts[0] et g_fronts[1] = les deux peripheriques, dans l'ordre de reconnaissance (dashnui s'initialise avant le premier
+// EDRAM et leurs textures : g_fronts[0..kFronts-1] = les peripheriques, dans l'ordre de reconnaissance. En suivi complet (premier usage),
+// dashnui en cree deux (principal + enregistrement de ses tampons de commande, 11081) : avec 2 fronts, celui du Dashboard etait ignore
+// et rien n'etait presente (ecran noir, mesure le 2026-12-04). Dashnui s'initialise avant le premier
 // dessin du Dashboard : l'ordre ne dit pas lequel est lequel ; une relecture est demandee par l'appelant : lr dans dashnui). `g` est le front du
 // peripherique de l'appel en cours (SelectFront, en tete de chaque crochet).
-Front g_fronts[3];  // [2] : front neutre (device 0, jamais attribue) pour les appels d'un peripherique pas encore reconnu
-constexpr int kFronts = 2;
-thread_local Front* t_front = &g_fronts[2];
+constexpr int kFronts = 4;
+Front g_fronts[kFronts + 1];  // [kFronts] : front neutre (device 0, jamais attribue) pour les appels d'un peripherique pas encore reconnu
+thread_local Front* t_front = &g_fronts[kFronts];
 // Adresse physique du microcode (celle d'IM_LOAD) -> objet shader D3D, tous fronts confondus (les objets sont souvent vus d'abord par le
 // front neutre, a la creation) : sert au frontal PM4 des tampons de commande de dashnui.
 std::mutex g_microcode_mutex;
@@ -238,7 +240,7 @@ bool PlausibleDevice(const uint8_t* base, uint32_t device) {
 // reconnu apres deux sightings de suite (comme avant) et prend le premier front libre : le Dashboard d'abord, dashnui ensuite.
 void SelectFront(const uint8_t* base, uint32_t device) {
   static const bool trace_cand = std::getenv("DASH_NGPU_DEVCAND") != nullptr;
-  t_front = &g_fronts[2];
+  t_front = &g_fronts[kFronts];
   for (Front& f : g_fronts) {
     if (f.device == device && device) {
       t_front = &f;
@@ -254,7 +256,7 @@ void SelectFront(const uint8_t* base, uint32_t device) {
   for (uint32_t c : cands) {
     if (c != device) continue;
     for (Front& f : g_fronts) {
-      if (&f == &g_fronts[2] || f.device) continue;
+      if (&f == &g_fronts[kFronts] || f.device) continue;
       f.device = device;
       std::fprintf(stderr, "[ngpu] D3DDevice capture a %08X (front %d)\n", device, int(&f - g_fronts));
       t_front = &f;
@@ -322,13 +324,13 @@ static void WriteMissingContainer(uint64_t key, bool pixel, const std::vector<ui
 const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pixel) {
   auto it = g.objects.find(object);
   if (it != g.objects.end() && it->second.pixel == pixel) return &it->second;
-  if (&g != &g_fronts[2]) {
-    std::lock_guard<std::mutex> lock(g_fronts[2].mutex);
-    auto nit = g_fronts[2].objects.find(object);
-    if (nit != g_fronts[2].objects.end() && nit->second.pixel == pixel) {
+  if (&g != &g_fronts[kFronts]) {
+    std::lock_guard<std::mutex> lock(g_fronts[kFronts].mutex);
+    auto nit = g_fronts[kFronts].objects.find(object);
+    if (nit != g_fronts[kFronts].objects.end() && nit->second.pixel == pixel) {
       ShaderObject info = nit->second;
-      auto cit = g_fronts[2].containers.find(info.key);
-      if (cit != g_fronts[2].containers.end()) {
+      auto cit = g_fronts[kFronts].containers.find(info.key);
+      if (cit != g_fronts[kFronts].containers.end()) {
         if (!g.containers.count(info.key)) {
           g.containers.emplace(info.key, cit->second);
           const std::string path = ShaderDir() + (std::string("/") + KeyName(info.key));
@@ -363,7 +365,7 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
   // Le front neutre (appels de creation, ou le peripherique n'est pas connu) memorise l'objet tel qu'il etait a la creation, avant que
   // la bibliotheque D3D ne patche le microcode (vfetch) : un front reel le reprend a son premier dessin (la cle doit rester celle de la
   // creation, comme quand il n'y avait qu'un seul peripherique).
-  Front& neutral = g_fronts[2];
+  Front& neutral = g_fronts[kFronts];
   const bool is_neutral = &g == &neutral;
   if (!pixel) {
     const uint32_t f18 = Be32(shader + 0x18), count = Be32(shader + 0x1C);
@@ -741,7 +743,7 @@ NGPU_HOOK(NGP_CreateVertexShader) {
       std::lock_guard<std::mutex> lock(g_fronts[i].mutex);
       g_fronts[i].objects.erase(object);
     }
-    t_front = &g_fronts[2];
+    t_front = &g_fronts[kFronts];
     std::lock_guard<std::mutex> lock(g.mutex);
     g.objects.erase(object);
     RegisterObject(base, object, false);
@@ -756,7 +758,7 @@ NGPU_HOOK(NGP_CreatePixelShader) {
       std::lock_guard<std::mutex> lock(g_fronts[i].mutex);
       g_fronts[i].objects.erase(object);
     }
-    t_front = &g_fronts[2];
+    t_front = &g_fronts[kFronts];
     std::lock_guard<std::mutex> lock(g.mutex);
     g.objects.erase(object);
     RegisterObject(base, object, true);
