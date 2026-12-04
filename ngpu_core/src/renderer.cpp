@@ -1071,6 +1071,19 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       if (expand1111) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
         xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data());
+        if (static const uint32_t statMask = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
+            statMask && level == 0 && (t.address & 0x1FFFFFFF) == statMask) {  // diagnostic : texels non nuls du masque envoye au GPU
+          static int lines = 0;
+          uint32_t x0 = ~0u, x1 = 0, y0 = ~0u, y1 = 0, n = 0;
+          for (uint32_t y = 0; y < blocksY * 4; ++y)
+            for (uint32_t x = 0; x < blocksX * 4; ++x)
+              if (std::memcmp(texels.data() + (size_t(y) * blocksX * 4 + x) * 4, "\0\0\0\0", 4)) {
+                ++n; x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+              }
+          if (lines++ < 200)
+            fprintf(stderr, "[texstat] masque %08X %ux%u pas %u blocs, tuiles %d : %u non nuls x %u-%u y %u-%u\n", t.address, m.width, m.height,
+                    m.pitch_blocks, int(t.tiled), n, x0, x1, y0, y1);
+        }
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
       } else if (scaled.components) {
@@ -1293,7 +1306,14 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
 void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth) {
   const uint32_t tile = state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF;
   const Texture* owner = edram_owners_[tile];
-  if (!owner || owner == &depth || !owner->texture || !depth.texture) return;
+  if (!owner || owner == &depth || !owner->texture || !depth.texture) {
+    if (static const int aliasLog = getenv("DASH_NGPU_ALIASLOG") ? atoi(getenv("DASH_NGPU_ALIASLOG")) : 0; aliasLog) {
+      static int lines = 0;
+      if (lines++ < aliasLog)
+        fprintf(stderr, "[alias] tuile %03X : %s\n", tile, !owner ? "sans proprietaire" : owner == &depth ? "deja la profondeur" : "sans texture");
+    }
+    return;
+  }
   if (owner->format != RenderFormat::R8G8B8A8_UNORM || owner->scale != 1.0f || owner->scale_x != 1.0f || depth.scale != 1.0f ||
       depth.scale_x != 1.0f) {
     ++stats_["EDRAM alias color -> depth: unsupported, format " + std::to_string(int(owner->format)) + " " + std::to_string(owner->width) + "x" +
@@ -1351,6 +1371,12 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
   ++stats_["EDRAM alias color -> depth (stencil)"];
   if (static const bool log = getenv("DASH_NGPU_NUICMDLOG") != nullptr; log && marked)
     ++stats_["EDRAM alias color -> depth: non-zero stencil"];
+  if (static const int aliasLog = getenv("DASH_NGPU_ALIASLOG") ? atoi(getenv("DASH_NGPU_ALIASLOG")) : 0; aliasLog) {
+    static int lines = 0;
+    if (lines++ < aliasLog)
+      fprintf(stderr, "[alias] tuile %03X couleur %ux%u -> profondeur %ux%u : %llu stencil non nuls\n", tile, owner->width, owner->height,
+              depth.width, depth.height, (unsigned long long)marked);
+  }
 }
 
 void Renderer::Clear(const ClearCall& call) {
@@ -1398,6 +1424,19 @@ void Renderer::RetireResolved(Texture& dest) {
   retired_textures_.push_back(std::move(dest.texture));
   retired_views_.push_back(std::move(dest.view));
   for (auto& [swizzle, entry] : dest.swizzled_views) retired_views_.push_back(std::move(entry.first));
+}
+
+void Renderer::ForgetResolved(uint32_t address) {
+  auto it = resolved_.find(address & 0xFFFFF000);
+  if (it == resolved_.end()) return;
+  RetireResolved(it->second);
+  if (it->second.index) retired_slots_.emplace_back(1, it->second.index);
+  for (const auto& [swizzle, entry] : it->second.swizzled_views) {
+    if (entry.second) retired_slots_.emplace_back(1, entry.second);
+  }
+  resolved_.erase(it);
+  ++texture_generation_;
+  ++stats_["PM4 resolved textures replaced by the guest copy"];
 }
 
 void Renderer::Resolve(const ResolveCall& call) {
@@ -2020,7 +2059,8 @@ void Renderer::Draw(const DrawCall& call) {
   desc.depthFunction = RenderComparisonFunction(((depthControl >> 4) & 7) + 1);
   // Stencil (RB_DEPTHCONTROL bit 0; front func/fail/zpass/zfail at 8/11/14/17,
   // back at 20/23/26/29 when bit 7; RB_STENCILREFMASK ref/mask/writemask).
-  desc.stencilEnabled = depthControl & 1;
+  static const bool noStencil = getenv("DASH_NGPU_NOSTENCIL") != nullptr;  // essai diagnostic (dessins PM4)
+  desc.stencilEnabled = (depthControl & 1) && !(noStencil && call.honor_vte);
   if (desc.stencilEnabled) {
     const uint32_t refMask = state.Reg(0x210D);
     desc.stencilReference = refMask & 0xFF;

@@ -1112,6 +1112,9 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
           const uint32_t px = (info.x + bx) * 4 + i % 4, py = (info.y + by) * 4 + i / 4;
           if (px >= w || py >= h) continue;
           HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
+          // Cible 8888 copiee dans l'ordre memoire (Renderer::Resolve mode 3 : x = bleu) : composantes logiques retablies
+          // (masque de dashnui : joueur 1 rouge, 2 vert, 3 les deux ; la foret relit x + 2y + 4z + 8w).
+          if (fmt == plume::RenderFormat::R8G8B8A8_UNORM) std::swap(v[0], v[2]);
           const uint64_t nibble = (v[0] >= 0.5f ? 8u : 0u) | (v[1] >= 0.5f ? 4u : 0u) | (v[2] >= 0.5f ? 2u : 0u) | (v[3] >= 0.5f ? 1u : 0u);
           bits |= nibble << (4 * i);
         }
@@ -1372,6 +1375,7 @@ void Pm4Copy(Pm4Exec& x) {
   const bool ok = NuiWriteBack(info, -1, false);
   if (ok) ++x.readback;
   if (ok && g.watcher) g.watcher->Written(info.dest, info.pitch * info.height * 16);  // borne haute (16 octets par pixel)
+  if (ok) g.core->renderer().ForgetResolved(info.dest);
   if (ok) g.core->renderer().GuestMemoryWritten();
   if (x.trace_copies) {
     uint32_t nz = 0;
@@ -1466,7 +1470,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
                  ngpu::Be32(f + 12), ngpu::Be32(f + 16), ngpu::Be32(f + 36));
     {
       std::string cs;
-      for (uint32_t c : {0u, 1u, 4u, 5u, 6u, 7u, 40u}) {
+      for (uint32_t c : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 40u}) {
         char t[96];
         float v[4];
         for (uint32_t i = 0; i < 4; ++i) {
@@ -1477,6 +1481,9 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
         cs += t;
       }
       std::fprintf(stderr, "[nui-draw] #%u constantes PS%s\n", x.draws, cs.c_str());
+      std::fprintf(stderr, "[nui-draw] #%u boucles PS i16-i19 %08X %08X %08X %08X\n", x.draws,
+                   ngpu::Be32(x.state + xenos::device::kPixelLoopConstants), ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 4),
+                   ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 8), ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 12));
       std::string vcs;
       for (uint32_t c = 0; c < 6; ++c) {
         char t[96];
