@@ -2010,7 +2010,10 @@ void Renderer::Draw(const DrawCall& call) {
   }
   // Emplacements 0-19 (16-19 : echantillonneurs de VS du frontal PM4), puis tables PS (0-15) et VS (registres 0-3).
   uint32_t t2d[20]{}, t3d[20]{}, tcube[20]{}, tsamp[20]{};
-  for (uint32_t slot = 0; slot < (call.honor_vte ? 20u : 16u); ++slot) {
+  // Fetch 16-19 : textures des vertex shaders (VTF) sur Xenos, pour les deux chemins (PM4 de dashnui et D3D). Le chemin D3D lisait les
+  // fetch 0-3 : le cadre Kinect du menu (passes de points de dash, vs CE950F3EB8C7788D, profondeur k_16 entiere en fetch 16) lisait la
+  // texture du pixel shader (halo 32x32) et exportait des contours sans profondeur (cadre noir).
+  for (uint32_t slot = 0; slot < 20u; ++slot) {
     // A fetch constant already seen, with no texture changed since.
     const uint8_t* fetchConstant = state.data + xenos::device::kFetchConstants + 24 * slot;
     uint32_t words[3];
@@ -2059,7 +2062,7 @@ void Renderer::Draw(const DrawCall& call) {
   std::memcpy(shared.textureCubeIndices, tcube, sizeof shared.textureCubeIndices);
   std::memcpy(shared.samplerIndices, tsamp, sizeof shared.samplerIndices);
   {
-    const uint32_t first = call.honor_vte ? 16u : 0u;
+    constexpr uint32_t first = 16u;
     std::memcpy(shared.vsTexture2DIndices, t2d + first, sizeof shared.vsTexture2DIndices);
     std::memcpy(shared.vsTexture3DIndices, t3d + first, sizeof shared.vsTexture3DIndices);
     std::memcpy(shared.vsTextureCubeIndices, tcube + first, sizeof shared.vsTextureCubeIndices);
