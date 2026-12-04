@@ -1093,6 +1093,15 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         // Diagnostic (DASH_NGPU_TEXSTAT=adresse hex) : valeurs envoyees au GPU, texels pairs du niveau 0, modulo 4.
         static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
         static int statLines = 0;
+        if (statAddress && level == 0 && (t.address & 0x1FFFFFFF) == statAddress && scaled.components != 1 && statLines < 20000) {
+          const float* f = reinterpret_cast<const float*>(upload_memory_ + at);
+          uint64_t nonzero = 0;
+          float mx = 0;
+          for (uint64_t k = 0; k < count; ++k) { nonzero += f[k] != 0.0f; mx = std::max(mx, std::fabs(f[k])); }
+          ++statLines;
+          fprintf(stderr, "[texstat] %08X %ux%u f%u e%u entier %d : %llu/%llu valeurs non nulles, max %g\n", t.address, m.width, m.height,
+                  t.format, t.endian, int(t.is_integer), (unsigned long long)nonzero, (unsigned long long)count, mx);
+        }
         if (statAddress && level == 0 && ((t.address & 0x1FFFFFFF) == statAddress || (statAddress == 1 && t.width == 320 && t.height == 240 && t.format == 24)) && scaled.components == 1 && statLines < 20000) {
           const float* f = reinterpret_cast<const float*>(upload_memory_ + at);
           uint32_t mod[4] = {}, nonzero = 0;
@@ -2073,7 +2082,11 @@ void Renderer::Draw(const DrawCall& call) {
                                              (depthControl >> 26) & 7, (depthControl >> 29) & 7)
                                : desc.stencilFrontFace;
   }
-  desc.depthClipEnabled = true;
+  // PA_CL_CLIP_CNTL (0x2204) bit 16 CLIP_DISABLE : frontal PM4 (dashnui) sans decoupage. Ses rectangles portent un drapeau de sommet en z
+  // (v0 0, v1/v2 1, quatrieme sommet v1 + v2 - v0 = 2) : decoupes en z > 1, les tuiles des parties du corps ne produisaient aucun pixel.
+  const bool clipDisabled = call.honor_vte && ((state.Reg(0x2204) >> 16) & 1);
+  desc.depthClipEnabled = !clipDisabled;
+  if (call.honor_vte) ++stats_[clipDisabled ? "PM4 draws without clipping" : "PM4 draws with clipping"];
   desc.dynamicDepthBiasEnabled = true;
   desc.primitiveTopology = topology;
   // PA_SU_SC_MODE_CNTL: cull front, cull back, and the front face (clockwise when
@@ -2399,6 +2412,70 @@ bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uin
   readback->unmap();
   ++stats_["resolve readbacks"];
   return true;
+}
+
+std::string Renderer::DebugColorStats(const xenos::DeviceState& state, uint32_t target) {
+  Texture& texture = GetColorSurface(state, target);
+  if (!texture.texture) return "sans texture";
+  uint32_t bpp = 0;
+  switch (texture.format) {
+    case RenderFormat::R8_UNORM: bpp = 1; break;
+    case RenderFormat::R16_FLOAT: case RenderFormat::R16_UNORM: case RenderFormat::R8G8_UNORM: bpp = 2; break;
+    case RenderFormat::R8G8B8A8_UNORM: case RenderFormat::B8G8R8A8_UNORM: case RenderFormat::R16G16_UNORM: case RenderFormat::R16G16_FLOAT:
+    case RenderFormat::R32_FLOAT: case RenderFormat::R32_UINT: bpp = 4; break;
+    case RenderFormat::R16G16B16A16_FLOAT: case RenderFormat::R16G16B16A16_UNORM: case RenderFormat::R32G32_FLOAT: bpp = 8; break;
+    case RenderFormat::R32G32B32A32_FLOAT: bpp = 16; break;
+    default: return "format " + std::to_string(int(texture.format));
+  }
+  const uint32_t width = texture.width, height = texture.height;
+  auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(width) * height * bpp));
+  Transition(texture.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  VkBufferImageCopy region{};
+  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  region.imageSubresource.layerCount = 1;
+  region.imageExtent = {width, height, 1};
+  vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(texture.texture.get())->vk,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(readback.get())->vk, 1, &region);
+  Transition(texture.texture.get(), RenderTextureLayout::COLOR_WRITE);
+  SubmitAndWait();
+  const uint8_t* m = static_cast<const uint8_t*>(readback->map());
+  uint32_t x0 = width, y0 = height, x1 = 0, y1 = 0;
+  uint64_t n = 0;
+  for (uint32_t y = 0; y < height; ++y)
+    for (uint32_t x = 0; x < width; ++x) {
+      const uint8_t* q = m + (size_t(y) * width + x) * bpp;
+      bool nz = false;
+      for (uint32_t k = 0; k < bpp; ++k) nz |= q[k] != 0;
+      if (nz) { ++n; x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+    }
+  std::string values;
+  if (texture.format == RenderFormat::R16G16B16A16_FLOAT) {  // diagnostic de shader instrumente : histogramme de x, premiers pixels
+    auto half = [](uint16_t h) {
+      const uint32_t e = (h >> 10) & 0x1F, f = h & 0x3FF;
+      const float v = e == 0 ? std::ldexp(float(f), -24) : e == 31 ? INFINITY : std::ldexp(float(f | 0x400), int(e) - 25);
+      return (h & 0x8000) ? -v : v;
+    };
+    std::map<int, uint64_t> histogram;
+    int shown = 0;
+    for (uint32_t y = 0; y < height && y < 240; ++y)
+      for (uint32_t x = 0; x < width; ++x) {
+        const uint16_t* q = reinterpret_cast<const uint16_t*>(m + (size_t(y) * width + x) * 8);
+        if (!(q[0] | q[1] | q[2] | q[3])) continue;
+        ++histogram[int(half(q[0]))];
+        if (shown++ < 6) {
+          char b[96];
+          snprintf(b, sizeof b, " (%u,%u : %g %g %g %g)", x, y, half(q[0]), half(q[1]), half(q[2]), half(q[3]));
+          values += b;
+        }
+      }
+    values += " ; x :";
+    for (const auto& [k, c] : histogram) values += " " + std::to_string(k) + "=" + std::to_string(c);
+  }
+  readback->unmap();
+  char text[160];
+  snprintf(text, sizeof text, "cible %u %ux%u format %d : %llu pixels non nuls x %u-%u y %u-%u", target, width, height, int(texture.format),
+           (unsigned long long)n, x0, x1, y0, y1);
+  return text + values;
 }
 
 void Renderer::SubmitAndWait() {

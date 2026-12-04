@@ -1129,7 +1129,10 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
   // Taille du pixel de destination : celle du format de la copie (le pixel hote est converti) ; format inconnu : rien d'ecrit.
   float probe[4] = {0, 0, 0, 1};
   uint8_t scratch[16];
-  const uint32_t dbpp = DestPixel(info.format, probe, scratch, info.number_type | (info.swap_red_blue ? 0x100u : 0u), info.scale);
+  // Cible 8888 relue dans l'ordre memoire (Renderer::Resolve mode 3, value.bgra : rouge et bleu deja echanges) : l'ordre logique est
+  // retabli puis le bit d'echange de la copie (RB_COPY_DEST_INFO bit 24) applique -> echange si les deux different.
+  const bool swap = info.swap_red_blue != (fmt == plume::RenderFormat::R8G8B8A8_UNORM);
+  const uint32_t dbpp = DestPixel(info.format, probe, scratch, info.number_type | (swap ? 0x100u : 0u), info.scale);
   if (!dbpp || !HostPixel(fmt, data.data(), probe)) {
     ++refused;
     static std::atomic<int> unknown{0};
@@ -1145,7 +1148,7 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
       float v[4];
       HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
       uint8_t pixel[16];
-      DestPixel(info.format, v, pixel, info.number_type | (info.swap_red_blue ? 0x100u : 0u), info.scale);
+      DestPixel(info.format, v, pixel, info.number_type | (swap ? 0x100u : 0u), info.scale);
       // Endianness : par mot de 32 bits des 4, 8 et 16 octets ; un pixel de 16 bits n'a que le cas 8in16 ; 8 bits : rien.
       if (dbpp >= 4) xenos::SwapEndian(pixel, dbpp, info.endian);
       else if (dbpp == 2 && info.endian == 1) std::swap(pixel[0], pixel[1]);
@@ -1251,6 +1254,7 @@ namespace {
 
 struct Pm4Exec {
   uint8_t* base = nullptr;
+  uint32_t cmdbuf = 0;        // adresse du tampon (traces)
   uint8_t* state = nullptr;   // ombre canonique (kCanonicalStateSize octets)
   uint64_t mask = ~0ull;      // SET_BIN_MASK_HI:LO
   uint64_t select = ~0ull;    // SET_BIN_SELECT_HI:LO
@@ -1470,7 +1474,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
                  ngpu::Be32(f + 12), ngpu::Be32(f + 16), ngpu::Be32(f + 36));
     {
       std::string cs;
-      for (uint32_t c : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 40u}) {
+      for (uint32_t c : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 40u}) {
         char t[96];
         float v[4];
         for (uint32_t i = 0; i < 4; ++i) {
@@ -1505,6 +1509,15 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
         char tb[80];
         std::snprintf(tb, sizeof tb, " t%u:%08X %ux%u f%u sw%03X", slot, t.address, t.width, t.height, t.format, t.swizzle);
         ts += tb;
+        // Diagnostic (DASH_NGPU_NUIDUMP=dossier) : memoire de la texture au moment du dessin trace (reproduction CPU des shaders).
+        if (static const char* dump = std::getenv("DASH_NGPU_NUIDUMP"); dump) {
+          char path[256];
+          std::snprintf(path, sizeof path, "%s/%08X_d%u_t%u_%08X_%ux%u_f%u.bin", dump, x.cmdbuf, x.draws, slot, t.address, t.width, t.height, t.format);
+          if (FILE* out = std::fopen(path, "wb")) {
+            std::fwrite(rex::system::kernel_memory()->TranslatePhysical(t.address & 0x1FFFFFFF), 1, xenos::TextureByteSize(t), out);
+            std::fclose(out);
+          }
+        }
       }
       std::fprintf(stderr, "[nui-draw] #%u textures%s\n", x.draws, ts.c_str());
     }
@@ -1527,6 +1540,11 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
                  st.Reg(0x2201), st.Reg(0x2205), st.Reg(0x2206), st.Reg(0x2111), st.Reg(0x2112), st.Reg(0x2113), st.Reg(0x2114), st.Reg(0x210D), st.Reg(0x2002));
   }
   ExecuteDraw(x.base, vs_obj, ps_obj, x.state, g.vs_copy.data(), uint32_t(g.vs_copy.size()), src, nullptr);
+  if (x.trace_copies && mode == 4) {
+    static const bool after = std::getenv("DASH_NGPU_NUIDRAWREAD") != nullptr;  // diagnostic : cible relue apres chaque dessin trace
+    if (after)
+      std::fprintf(stderr, "[nui-draw] #%u apres : %s\n", x.draws, g.core->renderer().DebugColorStats(st, 0).c_str());
+  }
 }
 
 void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth);
@@ -1635,6 +1653,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
   Snapshot(base, state);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
   Pm4Exec x;
+  x.cmdbuf = cmdbuf;
   x.base = base;
   x.state = state;
   x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
@@ -1646,13 +1665,11 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   static int trace_phase = 0;  // 0 attente, 1 image en cours, 2 fait
   static std::set<uint32_t> traced_frame;
   bool trace_now = false;
+  // Chaque adresse (petit, intermediaire, grand tampon) tracee une fois, a sa trace_at-ieme execution ou apres, parametre de joueur non nul.
   if (copies_log && ++traced[cmdbuf] >= trace_at && trace_phase < 2) {
     const uint32_t player = ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(0x1DB9E020));
-    if (trace_phase == 0 && select_hi && player) { trace_phase = 1; traced_frame.clear(); }
-    if (trace_phase == 1) {
-      if (traced_frame.count(cmdbuf)) trace_phase = 2;
-      else { traced_frame.insert(cmdbuf); trace_now = true; }
-    }
+    if (player && !traced_frame.count(cmdbuf)) { traced_frame.insert(cmdbuf); trace_now = true; }
+    if (traced_frame.size() >= 3) trace_phase = 2;
     if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
   }
   x.trace_copies = trace_now;
