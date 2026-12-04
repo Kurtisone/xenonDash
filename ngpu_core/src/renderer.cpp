@@ -732,6 +732,24 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
     if (!shader_provider_->Find(key, spirv)) return nullptr;
     info.valid = true;
     info.shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
+    {
+      // Sorties du SPIR-V : OpDecorate (71) Location (30), OpVariable (59) de classe Output (3) ; bits des Location des sorties.
+      const uint32_t* w = reinterpret_cast<const uint32_t*>(spirv.data());
+      const size_t n = spirv.size() / 4;
+      std::unordered_map<uint32_t, uint32_t> locations;
+      std::vector<uint32_t> outputs;
+      for (size_t i = 5; i < n;) {
+        const uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (!count) break;
+        if (op == 71 && count >= 4 && w[i + 2] == 30) locations[w[i + 1]] = w[i + 3];
+        if (op == 59 && count >= 4 && w[i + 3] == 3) outputs.push_back(w[i + 2]);
+        i += count;
+      }
+      uint32_t mask = 0;
+      for (uint32_t id : outputs)
+        if (auto l = locations.find(id); l != locations.end() && l->second < 4) mask |= 1u << l->second;
+      if (mask) info.color_outputs = mask;
+    }
     if (const uint8_t* data = container_ ? container_(key) : nullptr) {
       const uint32_t shader = xenos::LoadBE32(data + 0x18);
       info.microcode_offset = xenos::LoadBE32(data + shader);
@@ -975,17 +993,27 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   guest.content_hash = TextureContentHash(t, byteSize);
   guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
   // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
-  guest.dimension = t.dimension == 0 ? 1 : t.dimension;
+  guest.dimension = t.stacked ? 2 : t.dimension == 0 ? 1 : t.dimension;
   const ScaledTexture scaled = TextureScaling(t);
   const RenderFormat format = scaled.components ? ScaledFormat(scaled) : TextureFormat(t);
   if (scaled.components && inserted) ++stats_["textures read as integers or scaled (num_format, exp_adjust)"];
-  if (t.dimension == 2 && format != RenderFormat::UNKNOWN) {
-    // Volume (color grading LUTs).
+  if ((t.dimension == 2 || t.stacked) && format != RenderFormat::UNKNOWN) {
+    // Volume (color grading LUTs), ou 2D empilee chargee couche par couche (pavage 2D, couches alignees sur 4 Ko) dans une texture 3D
+    // hote : le shader la lit par tfetch3D ; fetchs ponctuels, coordonnee z = couche (k / profondeur, ou k en texels).
     const uint64_t guestSize = uint64_t(t.width) * t.height * t.depth * xenos::GetTextureBlock(t.format).bytes;
     const uint64_t size = scaled.components ? uint64_t(t.width) * t.height * t.depth * scaled.components * 4 : guestSize;
     const uint64_t at = Allocate(nullptr, size, 512);
     convert_buffer_.resize(guestSize);
-    if (!xenos::UntileTexture3D(physical_, t, convert_buffer_.data())) {
+    if (t.stacked) {
+      const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
+      if (block.size != 1 || !block.bytes) {
+        ++stats_["texture skipped: compressed stacked 2D"];
+        return nullptr;
+      }
+      for (uint32_t z = 0; z < t.depth; ++z)
+        xenos::UntileTexture(physical_, t, z, convert_buffer_.data() + size_t(z) * t.width * t.height * block.bytes);
+      if (inserted) ++stats_["textures (stacked 2D as 3D)"];
+    } else if (!xenos::UntileTexture3D(physical_, t, convert_buffer_.data())) {
       ++stats_["texture skipped: linear or compressed 3D"];
       return nullptr;
     }
@@ -2117,6 +2145,10 @@ void Renderer::Draw(const DrawCall& call) {
     b.blendEnabled = !(b.srcBlend == RenderBlend::ONE && b.dstBlend == RenderBlend::ZERO && b.blendOp == RenderBlendOperation::ADD &&
                        b.srcBlendAlpha == RenderBlend::ONE && b.dstBlendAlpha == RenderBlend::ZERO && b.blendOpAlpha == RenderBlendOperation::ADD);
     b.renderTargetWriteMask = uint8_t((state.Reg(xenos::reg::RB_COLOR_MASK) >> (4 * t)) & 0xF);
+    if (ps && !((ps->color_outputs >> t) & 1)) {
+      b.renderTargetWriteMask = 0;  // cible non exportee par le pixel shader : intacte (Xenos)
+      if (t) ++stats_["MRT targets not exported by the pixel shader (kept)"];
+    }
   }
   RenderBlendDesc& blend = desc.renderTargetBlend[0];
   uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
@@ -2470,6 +2502,25 @@ std::string Renderer::DebugColorStats(const xenos::DeviceState& state, uint32_t 
       }
     values += " ; x :";
     for (const auto& [k, c] : histogram) values += " " + std::to_string(k) + "=" + std::to_string(c);
+  }
+  if (texture.format == RenderFormat::R8G8B8A8_UNORM) {  // octets : valeurs distinctes les plus frequentes
+    std::map<uint32_t, uint64_t> histogram;
+    for (uint32_t y = 0; y < height && y < 240; ++y)
+      for (uint32_t x = 0; x < width; ++x) {
+        uint32_t v;
+        std::memcpy(&v, m + (size_t(y) * width + x) * 4, 4);
+        ++histogram[v];
+      }
+    std::vector<std::pair<uint64_t, uint32_t>> top;
+    for (const auto& [v, c] : histogram) top.emplace_back(c, v);
+    std::sort(top.rbegin(), top.rend());
+    values += " ; octets :";
+    for (size_t i = 0; i < top.size() && i < 8; ++i) {
+      char b[48];
+      snprintf(b, sizeof b, " %u,%u,%u,%u=%llu", top[i].second & 0xFF, (top[i].second >> 8) & 0xFF, (top[i].second >> 16) & 0xFF,
+               top[i].second >> 24, (unsigned long long)top[i].first);
+      values += b;
+    }
   }
   readback->unmap();
   char text[160];

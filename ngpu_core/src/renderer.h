@@ -223,6 +223,9 @@ class Renderer {
     };
     std::vector<Element> elements;
     std::unique_ptr<plume::RenderShader> shader;
+    // Cibles couleur exportees (bit t : sortie Location t du SPIR-V). Xenos laisse intacte une cible que le pixel shader n'exporte pas ;
+    // Vulkan y ecrirait une valeur indefinie (dashnui : passe BodyPartClear, oC0 seul sur 4 cibles liees).
+    uint32_t color_outputs = 0xF;
   };
   struct Texture {
     float scale = 1.0f;  // host pixels per guest pixel, vertically
