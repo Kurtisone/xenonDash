@@ -83,6 +83,7 @@ D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVert
 - Fond atténué : 1er dessin (quad plein, vs `509E…` ps `4D19…`, `ColorFactor` .22) sauté, facteur appliqué au Dashboard dans la bbox (? vs console).
 - `VdRegisterXamGraphicsNotification`/`VdCallGraphicsNotificationRoutines` (`kernel_video.cpp`) : rappel `818A04F8` msg 2 (`X_DISPLAY_INFO`) puis 1, sinon sommets NaN. `VdQuerySystemCommandBuffer`=1.
 - Overlay D1OVL (reg `1860-186B`, PM4 type0 dans tampon système) : toasts 244x90 bas-centre, sans entrées.
+- Indicateur du geste Kinect Guide (bras gauche à 45°) : même plan, surface 360x361 fenêtre (0,304)-(360,665), plan activé ~2 s. ⚠ Même adresse physique que le HUD 852x480 (`1F488000`) ; plan désactivé + surface de la taille de la fenêtre → ni composition plein écran ni `HudActive()` (`OverlayPlaneHidden`, `hud_front.cpp`) ; avant 4/12 : anneau étiré ×3,6/×2 sur tout l'écran.
 - Shaders `tools/hud_shaders.py extract|translate` : 34 conteneurs `102A0E0x` (29 PS 5 VS), 34/34 traduits (mesuré 2/12) ; nom = XXH3-64 microcode vfetch à 0 ; `DASH_HUD_SHADERS`.
 - HUD tourne dès image 2 (chrome de chargement sans demande ; `DASH_HUD_CHROME=1`).
 

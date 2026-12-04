@@ -737,6 +737,15 @@ bool OverlayPlaneShown(const dash::vd::DisplayOverlay& plane) {
          plane.x1 > plane.x0 && plane.y1 > plane.y0;
 }
 
+// Surface du plan overlay alors que XAM a désactivé le plan (fin d'un toast, indicateur du geste du Kinect Guide : surface 360x361,
+// fenêtre (0,304)-(360,665), plan activé ~2 s) : la dernière image résolue reste publiée, mais rien ne l'affiche sur la console.
+// Sans ce test, elle passait par la composition plein écran (étirée de 360x361 à 1280x720) et HudActive() bloquait les entrées.
+// ⚠ Le HUD plein écran (852x480) réutilise la même adresse physique (1F488000) : seule la taille de la fenêtre du plan les distingue.
+bool OverlayPlaneHidden(const dash::vd::DisplayOverlay& plane) {
+  return !plane.enabled && plane.surface && ((plane.surface ^ g_overlay.surface) & 0x1FFFF000u) == 0 &&
+         int32_t(g_overlay.w) == plane.x1 - plane.x0 && int32_t(g_overlay.h) == plane.y1 - plane.y0;
+}
+
 // Superposition (alpha premultiplie) d'un pixel RGBA8 de l'overlay sur un pixel A2B10G10R10 du Dashboard.
 inline void Over(uint32_t& p, const float c[4]) {
   const float alpha = c[3] / 255.0f;
@@ -776,7 +785,7 @@ bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) {
     CompositePlane(pixels, w, h, plane);
     return true;
   }
-  if (!g_overlay.visible) return false;
+  if (!g_overlay.visible || OverlayPlaneHidden(plane)) return false;
   const uint32_t ow = g_overlay.w, oh = g_overlay.h;
   const uint8_t* src = g_overlay.rgba.data();
   const float dim = g_overlay.dim;
@@ -813,7 +822,7 @@ bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) {
 bool HudActive() {
   const dash::vd::DisplayOverlay plane = dash::vd::GetDisplayOverlay();
   std::lock_guard<std::mutex> lock(g_overlay.mutex);
-  return g_overlay.visible && !OverlayPlaneShown(plane);
+  return g_overlay.visible && !OverlayPlaneShown(plane) && !OverlayPlaneHidden(plane);
 }
 }  // namespace ngpu
 
