@@ -2246,6 +2246,26 @@ void Renderer::Draw(const DrawCall& call) {
   TrackEdram(state, color, depth, blend.renderTargetWriteMask != 0,
              (desc.depthEnabled && desc.depthWriteEnabled) || (desc.stencilEnabled && desc.stencilWriteMask && stencilOps),
              ViewportBottom(state), true);
+  // MRT (frontal PM4) : les tuiles des cibles 1-3 ecrites passent aussi a leur surface. Sans cela une passe suivante dont la cible 0
+  // reprend ces tuiles (dashnui : BodyPartClear, cible 0 en 0xC0 = cible 3 du dessin precedent) les croyait a une autre surface et
+  // les effacait (centroides perdus).
+  if (colorTargets > 1) {
+    const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO);
+    const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u), msaa = (surfaceInfo >> 16) & 3;
+    const uint32_t height = std::min(ViewportBottom(state), kMaxSurfaceHeight);
+    static constexpr uint32_t kColorInfoMrt[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
+    for (uint32_t t = 1; t < colorTargets; ++t) {
+      if (!desc.renderTargetBlend[t].renderTargetWriteMask) continue;
+      const uint32_t info = state.Reg(kColorInfoMrt[t]);
+      const uint32_t format = (info >> 16) & 0xF;
+      const bool wide = format == 5 || format == 7 || format == 15;
+      const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
+      const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (height + tileHeight - 1) / tileHeight;
+      for (uint32_t row = 0; row < rows; ++row)
+        for (uint32_t column = 0; column < columns; ++column) edram_owners_[((info & 0xFFF) + row * columns + column) & 2047] = colors[t];
+    }
+    last_edram_use_ = {};
+  }
 
   // Viewport from the D3D viewport transform (the shaders invert Y).
   // The interface keeps its 16:9 shape, in the middle of a wider picture.
