@@ -51,6 +51,15 @@ struct PushConstants
 #define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 384)
 #define g_ExportRegions            (g_PushConstants.SharedConstants + 400)
 #define EXPORT_REGION_COUNT        8
+#elif defined(XENOS_NGPU_EXT)
+// Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
+// position (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du viewport).
+#define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 1376)
+#define g_ExportRegions            (g_PushConstants.SharedConstants + 1392)
+#define EXPORT_REGION_COUNT        8
+#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
+#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
+// + 1552 : table des fetch constantes de sommets (xeRawVertexFetch), 96 x 16 octets.
 #endif
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
@@ -92,7 +101,48 @@ float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
     return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
 }
 
-#ifdef XENOS_TRIALS_EXT
+// Texture 1D : une 2D d'une rangée (tfetch2D, comme avant) ; plus large qu'une image hôte, le rendu natif la replie en
+// plusieurs rangées contiguës (largeur = rangée * rangées) : texel u * largeur + décalage, sans filtrage, borné.
+float4 tfetch1D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    uint2 dimensions = getTexture2DDimensions(texture);
+    if (dimensions.y <= 1)
+        return tfetch2D(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset);
+    int width = int(dimensions.x * dimensions.y);
+    int texel = clamp(int(floor(texCoord.x * float(width) + offset.x)), 0, width - 1);
+    return texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0));
+}
+
+#ifdef XENOS_NGPU_EXT
+// Coordonnees en texels (UnnormalizedTextureCoords du fetch) : 1D (repliee ou non), 2D, 3D.
+float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset) / getTexture2DDimensions(texture));
+}
+
+float4 tfetch1DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    uint2 dimensions = getTexture2DDimensions(texture);
+    if (dimensions.y <= 1)
+        return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], float2((texCoord.x + offset.x) / float(dimensions.x), 0.5));
+    int width = int(dimensions.x * dimensions.y);
+    int texel = clamp(int(floor(texCoord.x + offset.x)), 0, width - 1);
+    return texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0));
+}
+
+float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
+{
+    Texture3D<float4> texture = g_Texture3DDescriptorHeap[resourceDescriptorIndex];
+    uint width, height, depth, levels;
+    texture.GetDimensions(0, width, height, depth, levels);
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord / float3(width, height, depth));
+}
+#endif
+
+#if defined(XENOS_TRIALS_EXT) || defined(XENOS_NGPU_EXT)
 #ifdef __spirv__
 
 // Memory export, as the SDK's translator does it: eA holds the stream (base address, index, format, count) in the
@@ -423,6 +473,86 @@ float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
 float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
 {
     return 0.0;
+}
+#endif
+
+#if defined(XENOS_NGPU_EXT) && defined(__spirv__)
+// vfetch hors en-tete (rendu natif ngpu) : table par emplacement de fetch constante (0..95) a SharedConstants + 1552,
+// {adresse basse, haute, taille, 0}, donnees en petit-boutiste (converties par l'hote). flags : 1 signe, 2 entier (sinon normalise).
+float xeRawComponent(uint bits, uint width, uint flags)
+{
+    bool isSigned = (flags & 1) != 0, isInteger = (flags & 2) != 0;
+    if (isSigned)
+    {
+        int v = int(bits << (32 - width)) >> (32 - width);
+        return isInteger ? float(v) : max(float(v) / float((1u << (width - 1)) - 1), -1.0);
+    }
+    return isInteger ? float(bits) : float(bits) / float(width == 32 ? 4294967295.0 : float((1u << width) - 1));
+}
+
+// Indice du sommet invite (+ 3088 : {base, listes de rectangles}) : le rendu developpe un rectangle en 4 sommets hote ; le 4e
+// (v1 + v2 - v0, apres le VS sur le materiel) est code -(1 + indice de v0) et recompose par xeRawVertexFetch.
+float xeVertexIndex(uint vertexId)
+{
+    int2 v = vk::RawBufferLoad<int2>(g_PushConstants.SharedConstants + 3088);
+    if (v.y == 0)
+        return float(int(vertexId) + v.x);
+    int first = v.x + int(vertexId / 4) * 3;
+    uint k = vertexId % 4;
+    return k < 3 ? float(first + int(k)) : -float(first + 1);
+}
+
+float4 xeRawVertexFetchAt(uint4 e, int i, uint stride, int offset, uint format, uint flags, int expAdjust);
+
+float4 xeRawVertexFetch(uint slot, float index, bool rounded, uint stride, int offset, uint format, uint flags, int expAdjust)
+{
+    uint4 e = vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 1552 + slot * 16);
+    if (e.x == 0 && e.y == 0)
+        return 0.0;  // table vide (hors frontal PM4) : comme un vfetch hors en-tete avant (zero)
+    if (index < 0.0)
+    {
+        int first = int(-index) - 1;
+        float4 a = xeRawVertexFetchAt(e, first, stride, offset, format, flags, expAdjust);
+        float4 b = xeRawVertexFetchAt(e, first + 1, stride, offset, format, flags, expAdjust);
+        float4 c = xeRawVertexFetchAt(e, first + 2, stride, offset, format, flags, expAdjust);
+        return b + c - a;
+    }
+    return xeRawVertexFetchAt(e, int(rounded ? floor(index + 0.5) : floor(index)), stride, offset, format, flags, expAdjust);
+}
+
+float4 xeRawVertexFetchAt(uint4 e, int i, uint stride, int offset, uint format, uint flags, int expAdjust)
+{
+    uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
+    int dword = max(i, 0) * int(stride) + offset;
+    uint bytes = (format == 38 || format == 35) ? 16 : format == 57 ? 12 : (format == 37 || format == 34 || format == 26 || format == 32) ? 8 : 4;
+    if (dword < 0 || uint(dword) * 4 + bytes > e.z)
+        return float4(0.0, 0.0, 0.0, 1.0);
+    uint64_t at = base + uint64_t(dword) * 4;
+    uint4 w = uint4(vk::RawBufferLoad<uint>(at), bytes > 4 ? vk::RawBufferLoad<uint>(at + 4) : 0u,
+                    bytes > 8 ? vk::RawBufferLoad<uint>(at + 8) : 0u, bytes > 12 ? vk::RawBufferLoad<uint>(at + 12) : 0u);
+    float4 v = float4(0.0, 0.0, 0.0, 1.0);
+    switch (format)
+    {
+    case 6: v = float4(xeRawComponent(w.x & 0xFF, 8, flags), xeRawComponent((w.x >> 8) & 0xFF, 8, flags),
+                       xeRawComponent((w.x >> 16) & 0xFF, 8, flags), xeRawComponent(w.x >> 24, 8, flags)); break;
+    case 7: v = float4(xeRawComponent(w.x & 0x3FF, 10, flags), xeRawComponent((w.x >> 10) & 0x3FF, 10, flags),
+                       xeRawComponent((w.x >> 20) & 0x3FF, 10, flags), xeRawComponent(w.x >> 30, 2, flags)); break;
+    case 25: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags), 0.0, 1.0); break;
+    case 26: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags),
+                        xeRawComponent(w.y & 0xFFFF, 16, flags), xeRawComponent(w.y >> 16, 16, flags)); break;
+    case 31: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), 0.0, 1.0); break;
+    case 32: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), f16tof32(w.y), f16tof32(w.y >> 16)); break;
+    case 33: v = float4(xeRawComponent(w.x, 32, flags), 0.0, 0.0, 1.0); break;
+    case 34: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), 0.0, 1.0); break;
+    case 35: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), xeRawComponent(w.z, 32, flags), xeRawComponent(w.w, 32, flags)); break;
+    case 36: v = float4(asfloat(w.x), 0.0, 0.0, 1.0); break;
+    case 37: v = float4(asfloat(w.xy), 0.0, 1.0); break;
+    case 57: v = float4(asfloat(w.xyz), 1.0); break;
+    case 38: v = asfloat(w); break;
+    }
+    if (format != 36 && format != 37 && format != 57 && format != 38 && format != 31 && format != 32)
+        v *= exp2(float(expAdjust));
+    return v;
 }
 #endif
 

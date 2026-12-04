@@ -59,6 +59,13 @@ struct DrawCall {
   // (le Dashboard 13604 coupe ses textes ainsi). Hors de la plage, ou has_scissor faux : toute la cible.
   bool has_scissor = false;
   int32_t scissor[4] = {};
+  // Cibles couleur simultanees (MRT) : 1 = RB_COLOR_INFO seule (facades D3D) ; 2..4 = aussi RB_COLOR1/2/3_INFO, masques et
+  // melanges par cible (frontal PM4 des tampons de commande de dashnui).
+  uint32_t color_targets = 1;
+  // PA_CL_VTE_CNTL (0x2206) respecte : sans echelle ni decalage x/y (bits 0-3), sommets en coordonnees de fenetre, ramenes en NDC
+  // par le VS (g_ScreenMul / g_ScreenAdd, shaders XENOS_RECOMP_NGPU) sur un viewport couvrant la surface. Frontal PM4 de dashnui
+  // (VTE 0x400) ; les facades D3D gardent la transformation de viewport sans condition.
+  bool honor_vte = false;
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.
@@ -70,6 +77,7 @@ struct ClearCall {
   float color[4] = {};
   float depth = 1.0f;    // the Z argument (f1)
   uint32_t stencil = 0;  // the stencil argument
+  uint32_t color_target = 0;  // cible couleur effacee (0..3, RB_COLORn_INFO)
 };
 
 // Resolve(flags, source rect, texture, dest point, ...): flags & 4 = depth,
@@ -78,12 +86,14 @@ struct ClearCall {
 struct ResolveCall {
   xenos::DeviceState state;
   uint32_t flags = 0;
+  bool unscaled = false;  // frontal PM4 : surfaces a la taille invitee (pas d'echelle de scene), comme ses dessins
   bool has_rect = false;
   int32_t rect[4] = {};
   bool has_dest_point = false;
   int32_t dest_x = 0;
   int32_t dest_y = 0;
   float clear_depth = 1.0f;  // ClearZ (f1), for flags 0x200
+  uint32_t color_target = 0;  // cible couleur source (0..3, RB_COPY_CONTROL bits 0-2 ; les facades D3D : 0)
 };
 
 // Tells the renderer when the game writes guest memory it has converted
@@ -155,6 +165,18 @@ class Renderer {
   // Like ReadResolved, but in the middle of a frame: the commands recorded so far are submitted and waited for (synchronous readback,
   // for guest code that reads a Resolve's result on the CPU, as the Kinect runtime does); recording then goes on in the same frame.
   // `scale_x`/`scale_y` are the host texture's scale over the guest one (1 unless the render scale is raised).
+  // Export memoire (memexport, XenosRecomp XENOS_NGPU_EXT) : fenetres de kExportWindowSize octets de memoire invitee physique,
+  // servies aux shaders (g_ExportMemory / g_ExportRegions) des dessins dont COHER_DEST_BASE_0..7 (0x2006-0x200D) en nomme une.
+  // ExportWindow ouvre une fenetre (fresh : nouvelle, a remplir depuis la memoire invitee ; nullptr : plus de place) ;
+  // FinishExports soumet et attend le GPU, puis ExportedBytes donne les octets ecrits (nullptr hors fenetre).
+  static constexpr uint32_t kExportWindowSize = 4u << 20, kExportWindows = 8;
+  uint8_t* ExportWindow(uint32_t guest_base, bool& fresh);
+  const uint8_t* ExportedBytes(uint32_t guest_address, uint32_t size) const;
+  bool ExportsPending() const { return exports_pending_; }
+  // Memoire invitee reecrite hors du CPU (export memoire, relecture d'une copie) : les liaisons de textures memorisees par fetch
+  // constante (bindings_) sont a refaire, le cache des textures invitees reverifiant ensuite ses pages.
+  void GuestMemoryWritten() { ++texture_generation_; }
+  void FinishExports();
   bool ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
                        uint32_t& bytes_per_pixel, float& scale_x, float& scale_y);
   bool ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32_t& width,
@@ -232,16 +254,21 @@ class Renderer {
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
-  Texture& GetColorSurface(const xenos::DeviceState& state);
+  bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
+  Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0);
   Texture& GetDepthSurface(const xenos::DeviceState& state);
   Texture& CreateSurface(uint64_t key, uint32_t width, uint32_t height, plume::RenderFormat format,
                          bool depth);
   void Transition(plume::RenderTexture* texture, plume::RenderTextureLayout layout);
   void SetTargets(plume::RenderTexture* color, plume::RenderTexture* depth);
+  void SubmitAndWait();  // soumet la liste en cours, attend, puis la reprend (etat lie a refaire)
+  void SetTargetsMrt(plume::RenderTexture* const* colors, uint32_t count, plume::RenderTexture* depth);
   void SetMainLayout();
   // Records which EDRAM tiles the pass's targets write (`height` rows from the
   // top). With `check`, first clears the color target's tiles that another
   // surface wrote since it did.
+  // Alias EDRAM : couleur 8888 relue comme D24S8 aux memes tuiles (frontal PM4 de dashnui : stencil ecrit en couleur).
+  void AliasColorToDepth(const xenos::DeviceState& state, Texture& depth);
   void TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool color_written,
                   bool depth_written, uint32_t height, bool check);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
@@ -328,6 +355,16 @@ class Renderer {
   std::vector<std::unique_ptr<plume::RenderTextureView>> retired_views_;
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> retired_framebuffers_;
   std::pair<plume::RenderTexture*, plume::RenderTexture*> current_targets_{};
+  // MRT : cibles liees (couleurs 0..3, profondeur) ; mrt_bound_ tant que ce jeu est lie (current_targets_.first = couleur 0).
+  std::map<std::array<plume::RenderTexture*, 5>, std::unique_ptr<plume::RenderFramebuffer>> mrt_framebuffers_;
+  std::array<plume::RenderTexture*, 5> mrt_targets_{};
+  bool mrt_bound_ = false;
+  std::unique_ptr<plume::RenderBuffer> export_buffer_;
+  uint8_t* export_memory_ = nullptr;
+  uint64_t export_address_ = 0;
+  std::array<uint32_t, kExportWindows> export_bases_{};
+  uint32_t export_count_ = 0;
+  bool exports_pending_ = false;
   // The surface that last wrote each EDRAM tile (5120 bytes). Surfaces at
   // overlapping EDRAM ranges share memory on the GPU but not here.
   std::vector<const Texture*> edram_owners_ = std::vector<const Texture*>(2048);

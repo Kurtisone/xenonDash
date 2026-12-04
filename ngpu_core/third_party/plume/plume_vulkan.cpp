@@ -1611,6 +1611,18 @@ namespace plume {
             dynamicStates.emplace_back(VK_DYNAMIC_STATE_DEPTH_BIAS);
         }
 
+        // XenonDash : facteur de melange constant (RB_BLEND_RED..ALPHA du Xenos) fixe par le rendu (vkCmdSetBlendConstants).
+        bool blendConstants = false;
+        for (const VkPipelineColorBlendAttachmentState &a : colorBlendAttachments) {
+            for (VkBlendFactor f : {a.srcColorBlendFactor, a.dstColorBlendFactor, a.srcAlphaBlendFactor, a.dstAlphaBlendFactor}) {
+                blendConstants |= a.blendEnable && (f == VK_BLEND_FACTOR_CONSTANT_COLOR || f == VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR ||
+                                                    f == VK_BLEND_FACTOR_CONSTANT_ALPHA || f == VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA);
+            }
+        }
+        if (blendConstants) {
+            dynamicStates.emplace_back(VK_DYNAMIC_STATE_BLEND_CONSTANTS);
+        }
+
         VkPipelineDynamicStateCreateInfo dynamicState = {};
         dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
         dynamicState.pDynamicStates = dynamicStates.data();

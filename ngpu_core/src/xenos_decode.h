@@ -198,6 +198,8 @@ struct TextureFetch {
   uint32_t mag_filter, min_filter, mip_filter, aniso_filter;
   float lod_bias;
   bool is_signed;     // all components signed
+  bool is_integer;    // num_format (dword 3 bit 0) : 1 = valeurs entieres brutes, pas normalisees
+  int32_t exp_adjust; // dword 3 bits 13-18 (signe) : valeur lue multipliee par 2^exp_adjust
   uint32_t mip_address;  // physical, levels >= 1 (0 = none)
   uint32_t mip_min_level, mip_max_level;
   bool packed_mips;   // levels of 16 texels or less share one tile
@@ -233,6 +235,8 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
     t.depth = t.dimension == 3 ? 6 : 1;
   }
   t.swizzle = (d[3] >> 1) & 0xFFF;
+  t.is_integer = d[3] & 1;
+  t.exp_adjust = int32_t(d[3] << 13) >> 26;
   t.mag_filter = (d[3] >> 19) & 3;
   t.min_filter = (d[3] >> 21) & 3;
   t.mip_filter = (d[3] >> 23) & 3;

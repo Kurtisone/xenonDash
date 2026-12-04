@@ -60,8 +60,38 @@ struct SharedConstants {
   } indexedFetches[32]{};
   // Pixel shader loop constants i16..i31 (XenosRecomp patch 0010): the iteration count is the low byte.
   uint32_t pixelLoops[16]{};
+  // Export memoire (XenosRecomp XENOS_NGPU_EXT) : adresse du tampon d'export, puis fenetres {debut, fin, decalage} invitees.
+  uint64_t exportMemory{};
+  uint64_t padding2{};
+  struct ExportRegion {
+    uint32_t start, end, offset, padding;
+  } exportRegions[8]{};
+  // Transformation de position des VS (XenosRecomp g_ScreenMul / g_ScreenAdd) : identite, sauf sommets en coordonnees de fenetre.
+  float screenMul[4] = {1.0f, 1.0f, 1.0f, 0.0f};
+  float screenAdd[4] = {};
+  // vfetch hors en-tete (XenosRecomp xeRawVertexFetch, XENOS_NGPU_EXT) : fetch constantes de sommets par emplacement, donnees
+  // en petit-boutiste dans le tampon d'envoi. Remplie pour les dessins du frontal PM4 seulement.
+  struct RawFetch {
+    uint32_t address_low, address_high, size, padding;
+  } rawFetches[96]{};
+  // xeVertexIndex : indice invite = base + SV_VertexID, ou rectangles developpes en 4 sommets (rects != 0).
+  int32_t vertexBase = 0;
+  uint32_t vertexRects = 0;
+  uint32_t padding3[2]{};
+  // Echantillonneurs de VS (XenosRecomp XENOS_NGPU_EXT, registres 0-3) : fetch constantes 16-19 pour le frontal PM4, 0-3 sinon.
+  uint32_t vsTexture2DIndices[4]{};
+  uint32_t vsTexture3DIndices[4]{};
+  uint32_t vsTextureCubeIndices[4]{};
+  uint32_t vsSamplerIndices[4]{};
 };
 static_assert(offsetof(SharedConstants, pixelLoops) == 1312, "XenosRecomp's pixel loop constants");
+static_assert(offsetof(SharedConstants, exportMemory) == 1376, "XenosRecomp's g_ExportMemory (XENOS_NGPU_EXT)");
+static_assert(offsetof(SharedConstants, exportRegions) == 1392, "XenosRecomp's g_ExportRegions (XENOS_NGPU_EXT)");
+static_assert(offsetof(SharedConstants, rawFetches) == 1552, "XenosRecomp's xeRawVertexFetch table (XENOS_NGPU_EXT)");
+static_assert(offsetof(SharedConstants, vertexBase) == 3088, "XenosRecomp's xeVertexIndex (XENOS_NGPU_EXT)");
+static_assert(offsetof(SharedConstants, vsTexture2DIndices) == 3104 && offsetof(SharedConstants, vsSamplerIndices) == 3152,
+              "XenosRecomp's vertex shader sampler table (XENOS_NGPU_EXT)");
+static_assert(offsetof(SharedConstants, screenMul) == 1520 && offsetof(SharedConstants, screenAdd) == 1536, "XenosRecomp's g_ScreenMul/Add (XENOS_NGPU_EXT)");
 static_assert(offsetof(SharedConstants, indexedFetches) == 288, "XenosRecomp's xeIndexedVertexFetch table");
 
 struct ResolvePushConstants {
@@ -173,6 +203,47 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
     case kTex_32_FLOAT: return RenderFormat::R32_FLOAT;
     case kTex_DXT3A_AS_1_1_1_1: return RenderFormat::R8G8B8A8_UNORM;  // décompressé au chargement (ExpandDXT3AAs1111)
     default: return RenderFormat::UNKNOWN;
+  }
+}
+
+// Texture lue en entiers (num_format 1) ou mise a l'echelle (exp_adjust) : formats 8/16 bits sans equivalent hote direct, convertis
+// au chargement en flottants 32 bits (valeur entiere brute, ou normalisee, fois 2^exp_adjust). Passe de classification de dashnui :
+// profondeur 16_16_16_16 en entiers (etiquette du joueur dans les bits bas), 01017690 = exp_adjust 11.
+struct ScaledTexture {
+  uint32_t components = 0;  // 0 : pas de conversion
+  uint32_t bits = 0;        // 8 ou 16 par composante
+};
+static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
+  if (!t.is_integer && !t.exp_adjust) return {};
+  switch (t.format) {
+    case xenos::kTex_8: return {1, 8};
+    case xenos::kTex_8_8: return {2, 8};
+    case xenos::kTex_8_8_8_8: return {4, 8};
+    case xenos::kTex_16: return {1, 16};
+    case xenos::kTex_16_16: return {2, 16};
+    case xenos::kTex_16_16_16_16: return {4, 16};
+    default: return {};
+  }
+}
+static RenderFormat ScaledFormat(const ScaledTexture& s) {
+  return s.components == 1 ? RenderFormat::R32_FLOAT : s.components == 2 ? RenderFormat::R32G32_FLOAT : RenderFormat::R32G32B32A32_FLOAT;
+}
+// count composantes (ordre hote, apres permutation d'octets) -> flottants.
+static void ConvertScaled(const xenos::TextureFetch& t, const ScaledTexture& s, const uint8_t* in, size_t count, float* out) {
+  const float scale = std::ldexp(1.0f, t.exp_adjust);
+  for (size_t i = 0; i < count; ++i) {
+    float v;
+    if (s.bits == 8) {
+      const uint8_t b = in[i];
+      v = t.is_signed ? float(int8_t(b)) : float(b);
+      if (!t.is_integer) v = t.is_signed ? std::max(v / 127.0f, -1.0f) : v / 255.0f;
+    } else {
+      uint16_t h;
+      std::memcpy(&h, in + 2 * i, 2);
+      v = t.is_signed ? float(int16_t(h)) : float(h);
+      if (!t.is_integer) v = t.is_signed ? std::max(v / 32767.0f, -1.0f) : v / 65535.0f;
+    }
+    out[i] = v * scale;
   }
 }
 
@@ -404,7 +475,7 @@ void Renderer::Transition(RenderTexture* texture, RenderTextureLayout layout) {
 void Renderer::SetTargets(RenderTexture* color, RenderTexture* depth) {
   Transition(color, RenderTextureLayout::COLOR_WRITE);
   if (depth) Transition(depth, RenderTextureLayout::DEPTH_WRITE);
-  if (current_targets_ == std::make_pair(color, depth)) return;
+  if (!mrt_bound_ && current_targets_ == std::make_pair(color, depth)) return;
   auto& framebuffer = framebuffers_[{color, depth}];
   if (!framebuffer) {
     const RenderTexture* attachments[] = {color};
@@ -412,6 +483,28 @@ void Renderer::SetTargets(RenderTexture* color, RenderTexture* depth) {
   }
   commands_->setFramebuffer(framebuffer.get());
   current_targets_ = {color, depth};
+  mrt_bound_ = false;
+}
+
+void Renderer::SetTargetsMrt(RenderTexture* const* colors, uint32_t count, RenderTexture* depth) {
+  std::array<RenderTexture*, 5> key{};
+  for (uint32_t i = 0; i < count && i < 4; ++i) {
+    key[i] = colors[i];
+    Transition(colors[i], RenderTextureLayout::COLOR_WRITE);
+  }
+  key[4] = depth;
+  if (depth) Transition(depth, RenderTextureLayout::DEPTH_WRITE);
+  if (mrt_bound_ && mrt_targets_ == key && current_targets_ == std::make_pair(colors[0], depth)) return;
+  auto& framebuffer = mrt_framebuffers_[key];
+  if (!framebuffer) {
+    const RenderTexture* attachments[4] = {};
+    for (uint32_t i = 0; i < count && i < 4; ++i) attachments[i] = colors[i];
+    framebuffer = device_->createFramebuffer(RenderFramebufferDesc(attachments, std::min(count, 4u), depth));
+  }
+  commands_->setFramebuffer(framebuffer.get());
+  current_targets_ = {colors[0], depth};
+  mrt_targets_ = key;
+  mrt_bound_ = true;
 }
 
 void Renderer::SetMainLayout() {
@@ -777,14 +870,31 @@ uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byt
   return hash;
 }
 
-Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
+Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
+  // 1D plus large qu'une image hote (16384) : repliee en k rangees contigues de W/k texels (W/k multiple de 32 = pas lineaire
+  // exact), lue par tfetch1D de XenosRecomp (indice de texel = u * largeur * hauteur). Trame de profondeur brute de dashnui :
+  // 19200 texels 16_16_16_16 -> 9600 x 2.
+  xenos::TextureFetch t = fetch;
+  if (t.dimension == 0 && t.width > 16384) {
+    for (uint32_t k = 2; k <= 64; ++k) {
+      if (t.width % k || (t.width / k) % 32 || t.width / k > 16384) continue;
+      t.dimension = 1;
+      t.width /= k;
+      t.height = k;
+      t.pitch = t.width;
+      t.tiled = false;
+      break;
+    }
+  }
   const uint32_t fields[] = {t.format, t.endian, t.tiled, t.pitch, t.address, t.mip_address, t.dimension,
-                             t.width, t.height, t.depth, t.swizzle, t.is_signed};
+                             t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust)};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
   const uint32_t byteSize = xenos::TextureByteSize(t);
   static const bool verifyTextures = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
-  if (!inserted && !verifyTextures && guest.texture &&
+  // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies) : contenu compare a chaque dessin, sans report.
+  const bool exact = unscaled_;
+  if (!inserted && !verifyTextures && !exact && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
     return &guest;
@@ -812,7 +922,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
       }
     }
     if (!guest.texture ||
-        !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
+        !(exact || watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                        (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
       return guest.texture ? &guest : nullptr;
     }
@@ -825,7 +935,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     constexpr double kUpdateBudgetMs = 5.0;
     constexpr uint64_t kRewrittenWithinFrames = 8;  // a 30 fps video, two sets of planes, at 60 frames/s: 4
     const bool rewritten_often = guest.upload_frame + kRewrittenWithinFrames >= frame_number_;
-    if (guest.texture && !rewritten_often && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
+    if (guest.texture && !exact && !rewritten_often && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
       ++timings_.textures_deferred;
       if (static const bool textureLog = getenv("DASH_NGPU_TEXLOG") != nullptr; textureLog)  // debugging
         fprintf(stderr, "[tex deferred f%llu] %08X %ux%u last upload f%llu\n", (unsigned long long)frame_number_, t.address, t.width,
@@ -839,6 +949,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
         guest.watch_stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
         if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
         ++timings_.textures_unchanged;
+        if (exact) ++stats_["PM4 textures compared: unchanged"];
         return &guest;
       }
     }
@@ -849,6 +960,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     if (guest.index) retired_slots_.emplace_back(guest.dimension, guest.index);
     guest.index = 0;
     ++stats_["textures re-uploaded"];
+    if (exact) ++stats_["PM4 textures compared: re-uploaded"];
   }
   ++timings_.textures;
   ++texture_generation_;
@@ -864,17 +976,23 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
   guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
   // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
   guest.dimension = t.dimension == 0 ? 1 : t.dimension;
-  const RenderFormat format = TextureFormat(t);
+  const ScaledTexture scaled = TextureScaling(t);
+  const RenderFormat format = scaled.components ? ScaledFormat(scaled) : TextureFormat(t);
+  if (scaled.components && inserted) ++stats_["textures read as integers or scaled (num_format, exp_adjust)"];
   if (t.dimension == 2 && format != RenderFormat::UNKNOWN) {
     // Volume (color grading LUTs).
-    const uint64_t size = uint64_t(t.width) * t.height * t.depth * xenos::GetTextureBlock(t.format).bytes;
+    const uint64_t guestSize = uint64_t(t.width) * t.height * t.depth * xenos::GetTextureBlock(t.format).bytes;
+    const uint64_t size = scaled.components ? uint64_t(t.width) * t.height * t.depth * scaled.components * 4 : guestSize;
     const uint64_t at = Allocate(nullptr, size, 512);
-    convert_buffer_.resize(size);
+    convert_buffer_.resize(guestSize);
     if (!xenos::UntileTexture3D(physical_, t, convert_buffer_.data())) {
       ++stats_["texture skipped: linear or compressed 3D"];
       return nullptr;
     }
-    std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
+    if (scaled.components)
+      ConvertScaled(t, scaled, convert_buffer_.data(), size / 4, reinterpret_cast<float*>(upload_memory_ + at));
+    else
+      std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
     guest.format = format;
     guest.width = t.width;
     guest.height = t.height;
@@ -895,7 +1013,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
     if (inserted) ++stats_["textures (3D)"];
     return &guest;
   }
-  if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hôte (le runtime les ignore au-delà de 8192)
+  if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hote et sans repli exact (voir plus haut)
     ++stats_["texture skipped: 1D wider than 16384, format " + std::to_string(t.format)];
     return nullptr;
   }
@@ -955,6 +1073,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& t) {
         xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data());
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+      } else if (scaled.components) {
+        const uint64_t count = levelSize * 8 / scaled.bits;
+        at = Allocate(nullptr, count * 4, 512);
+        ConvertScaled(t, scaled, convert_buffer_.data(), count, reinterpret_cast<float*>(upload_memory_ + at));
       } else {
         at = Allocate(nullptr, levelSize, 512);
         std::memcpy(upload_memory_ + at, convert_buffer_.data(), levelSize);
@@ -1036,21 +1158,30 @@ static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch) {
 
 // The scene and what works at its size; the small passes stay as they are.
 float Renderer::SurfaceScale(uint32_t pitch) const {
+  if (unscaled_) return 1.0f;
   return pitch >= profile_.scene_pitch_min && pitch <= profile_.scene_pitch_max ? render_scale_ : 1.0f;
 }
 float Renderer::SurfaceWide(uint32_t pitch) const {
+  if (unscaled_) return 1.0f;
   return pitch >= profile_.scene_pitch_min && pitch <= profile_.scene_pitch_max ? render_wide_ : 1.0f;
 }
 
-Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state) {
+Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, uint32_t target) {
   const uint32_t surface = state.Reg(xenos::reg::RB_SURFACE_INFO);
-  const uint32_t color = state.Reg(xenos::reg::RB_COLOR_INFO);
+  static constexpr uint32_t kColorInfo[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};  // RB_COLOR{,1,2,3}_INFO
+  const uint32_t color = state.Reg(kColorInfo[target & 3]);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const uint32_t format = (color >> 16) & 0xF;
   const float scale = SurfaceScale(pitch);
   const uint32_t width = SurfaceWidth(state, pitch);
   const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format) << 12 | uint64_t(width) << 16 |
                        uint64_t(scale * 4.0f) << 40 | uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
+  if (target & 3) {  // MRT : sans le cache de la cible 0
+    Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
+    other.scale = scale;
+    other.scale_x = scale * SurfaceWide(pitch);
+    return other;
+  }
   if (key != last_color_key_ || !last_color_) {
     last_color_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
@@ -1139,8 +1270,77 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   }
 }
 
+// Les tuiles EDRAM de la profondeur appartiennent a une couleur 32 bits (8_8_8_8) de meme taille : sur le materiel, la profondeur
+// relit ces bits (D24S8 : profondeur = 24 bits hauts, stencil = octet bas = R). Passe de classification de dashnui : couleur ecrite
+// a la base 0x168 (pas 160) puis test de stencil NOTEQUAL 0 a la meme base. Relecture de la couleur, conversion, envoi dans la
+// profondeur ; les tuiles passent ensuite a la profondeur.
+void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth) {
+  const uint32_t tile = state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF;
+  const Texture* owner = edram_owners_[tile];
+  if (!owner || owner == &depth || !owner->texture || !depth.texture) return;
+  if (owner->format != RenderFormat::R8G8B8A8_UNORM || owner->scale != 1.0f || owner->scale_x != 1.0f || depth.scale != 1.0f ||
+      depth.scale_x != 1.0f) {
+    ++stats_["EDRAM alias color -> depth: unsupported, format " + std::to_string(int(owner->format)) + " " + std::to_string(owner->width) + "x" +
+             std::to_string(owner->height) + " echelle " + std::to_string(owner->scale_x) + "/" + std::to_string(owner->scale) + " -> " +
+             std::to_string(depth.width) + "x" + std::to_string(depth.height) + " echelle " + std::to_string(depth.scale) + ", surface " +
+             std::to_string(state.Reg(xenos::reg::RB_SURFACE_INFO))];
+    return;
+  }
+  if (owner->width != depth.width) {  // autre pas ou MSAA (dessin #4 de dashnui : pas 320 en 4x sur la couleur 640) : pas de conversion
+    ++stats_["EDRAM alias color -> depth: width differs"];
+    return;
+  }
+  const uint32_t width = owner->width, height = std::min(owner->height, depth.height);
+  auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(owner->width) * owner->height * 4));
+  Transition(owner->texture.get(), RenderTextureLayout::COPY_SOURCE);
+  VkBufferImageCopy region{};
+  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  region.imageSubresource.layerCount = 1;
+  region.imageExtent = {owner->width, owner->height, 1};
+  vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(owner->texture.get())->vk,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(readback.get())->vk, 1, &region);
+  Transition(owner->texture.get(), RenderTextureLayout::SHADER_READ);
+  SubmitAndWait();
+  const uint8_t* color = static_cast<const uint8_t*>(readback->map());
+  const uint64_t depthBytes = uint64_t(width) * height * 4;
+  auto upload = device_->createBuffer(RenderBufferDesc::UploadBuffer(depthBytes + uint64_t(width) * height));
+  uint8_t* out = static_cast<uint8_t*>(upload->map());
+  uint64_t marked = 0;
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < width; ++x) {
+      const uint8_t* p = color + (size_t(y) * owner->width + x) * 4;
+      const uint32_t v = uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+      const float z = float(v >> 8) / 16777215.0f;
+      std::memcpy(out + (size_t(y) * width + x) * 4, &z, 4);
+      out[depthBytes + size_t(y) * width + x] = uint8_t(v);
+      marked += (v & 0xFF) != 0;
+    }
+  }
+  readback->unmap();
+  upload->unmap();
+  Transition(depth.texture.get(), RenderTextureLayout::COPY_DEST);
+  VkBufferImageCopy regions[2]{};
+  regions[0].imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+  regions[0].imageExtent = {width, height, 1};
+  regions[1].bufferOffset = depthBytes;
+  regions[1].imageSubresource = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 0, 1};
+  regions[1].imageExtent = {width, height, 1};
+  vkCmdCopyBufferToImage(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanBuffer*>(upload.get())->vk,
+                         static_cast<VulkanTexture*>(depth.texture.get())->vk, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, regions);
+  Transition(depth.texture.get(), RenderTextureLayout::DEPTH_WRITE);
+  retired_buffers_.push_back(std::move(upload));
+  for (size_t t = 0; t < edram_owners_.size(); ++t)
+    if (edram_owners_[t] == owner) edram_owners_[t] = &depth;
+  last_edram_use_ = {};
+  ++stats_["EDRAM alias color -> depth (stencil)"];
+  if (static const bool log = getenv("DASH_NGPU_NUICMDLOG") != nullptr; log && marked)
+    ++stats_["EDRAM alias color -> depth: non-zero stencil"];
+}
+
 void Renderer::Clear(const ClearCall& call) {
-  Texture& color = GetColorSurface(call.state);
+  if (unscaled_) last_color_ = last_depth_ = nullptr;
+  unscaled_ = false;  // facades D3D : echelle de scene
+  Texture& color = GetColorSurface(call.state, call.color_target);
   Texture& depth = GetDepthSurface(call.state);
   SetTargets(color.texture.get(), depth.texture.get());
   RenderRect rect(0, 0, int32_t(color.width), int32_t(color.height));
@@ -1185,8 +1385,11 @@ void Renderer::RetireResolved(Texture& dest) {
 }
 
 void Renderer::Resolve(const ResolveCall& call) {
+  // Frontal PM4 (dashnui) : surfaces sans echelle de scene ; la cle de surface (echelle comprise) change, d'ou last_* oublies.
+  if (unscaled_ != call.unscaled) last_color_ = last_depth_ = nullptr;
+  unscaled_ = call.unscaled;
   const bool depth = call.flags & 4;
-  Texture& source = depth ? GetDepthSurface(call.state) : GetColorSurface(call.state);
+  Texture& source = depth ? GetDepthSurface(call.state) : GetColorSurface(call.state, call.color_target);
   uint32_t address = call.state.Reg(0x2319) & 0xFFFFF000;  // RB_COPY_DEST_BASE
   const uint32_t destPitch = call.state.Reg(0x231A) & 0x3FFF;      // RB_COPY_DEST_PITCH
   const uint32_t destHeight = (call.state.Reg(0x231A) >> 16) & 0x3FFF;
@@ -1309,11 +1512,14 @@ void Renderer::Resolve(const ResolveCall& call) {
     for (int c = 0; c < 4; ++c) clear.color[c] = float((color >> (8 * c)) & 0xFF) / 255.0f;
     clear.depth = call.clear_depth;
     clear.flags |= (call.flags & 0x200) ? 0x20 : 0;
+    clear.color_target = call.color_target;
     Clear(clear);
   }
 }
 
 void Renderer::Draw(const DrawCall& call) {
+  if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
+  unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   const xenos::DeviceState& state = call.state;
   RenderPrimitiveTopology topology;
   bool quads = false;
@@ -1648,6 +1854,29 @@ void Renderer::Draw(const DrawCall& call) {
       entry.size = lastSize;
     }
   }
+  // Frontal PM4 : chaque fetch constante de sommets valide (type 3), donnees converties une fois par dessin (taille bornee).
+  if (call.honor_vte) {
+    // Rectangles : sommets hote 4r + k, indice invite start + 3r + k ; sinon SV_VertexID inclut deja start.
+    shared.vertexBase = rects ? int32_t(call.start) : 0;
+    shared.vertexRects = rects ? 1u : 0u;
+    std::unordered_map<uint64_t, uint64_t> uploaded;  // (adresse, taille, boutisme) -> adresse hote
+    for (uint32_t slot = 0; slot < 96; ++slot) {
+      if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
+      const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
+      const uint32_t address = fetch.address & 0x1FFFFFFF;
+      // Borne : toutes les fetch constantes valides sont envoyees a chaque dessin (rectangles de dashnui : 0x144 octets).
+      if (!fetch.size || fetch.size > (256u << 10) || uint64_t(address) + fetch.size > 0x20000000ull) continue;
+      const uint64_t key = uint64_t(address) | uint64_t(fetch.size) << 29 | uint64_t(fetch.endian) << 62;
+      auto [it, fresh] = uploaded.try_emplace(key, 0);
+      if (fresh) {
+        convert_buffer_.assign(physical_ + address, physical_ + address + fetch.size);
+        xenos::SwapEndian(convert_buffer_.data(), fetch.size, fetch.endian);
+        const uint64_t at = Allocate(convert_buffer_.data(), fetch.size, 16);
+        it->second = upload_address_ + at;
+      }
+      shared.rawFetches[slot] = {uint32_t(it->second), uint32_t(it->second >> 32), fetch.size, 0};
+    }
+  }
   static const char* drawTex = getenv("DASH_NGPU_DRAWTEX");  // debugging: textures of each draw of the first frame after that many seconds
   static const auto processStart = std::chrono::steady_clock::now();
   static uint64_t drawTexFrame = 0;
@@ -1680,17 +1909,19 @@ void Renderer::Draw(const DrawCall& call) {
     }
     fputc('\n', stderr);
   }
-  for (uint32_t slot = 0; slot < 16; ++slot) {
+  // Emplacements 0-19 (16-19 : echantillonneurs de VS du frontal PM4), puis tables PS (0-15) et VS (registres 0-3).
+  uint32_t t2d[20]{}, t3d[20]{}, tcube[20]{}, tsamp[20]{};
+  for (uint32_t slot = 0; slot < (call.honor_vte ? 20u : 16u); ++slot) {
     // A fetch constant already seen, with no texture changed since.
     const uint8_t* fetchConstant = state.data + xenos::device::kFetchConstants + 24 * slot;
     uint32_t words[3];
     std::memcpy(words, fetchConstant, 12);
     SlotBinding& binding = bindings_[((words[0] * 2654435761u) ^ (words[1] * 40503u) ^ words[2]) >> 22];
     if (binding.generation == texture_generation_ && !std::memcmp(binding.fetch, fetchConstant, 24)) {
-      shared.texture2DIndices[slot] = binding.texture_2d;
-      shared.texture3DIndices[slot] = binding.texture_3d;
-      shared.textureCubeIndices[slot] = binding.texture_cube;
-      shared.samplerIndices[slot] = binding.sampler;
+      t2d[slot] = binding.texture_2d;
+      t3d[slot] = binding.texture_3d;
+      tcube[slot] = binding.texture_cube;
+      tsamp[slot] = binding.sampler;
       continue;
     }
     const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
@@ -1711,25 +1942,49 @@ void Renderer::Draw(const DrawCall& call) {
       ++stats_["resolved textures overwritten by the game"];
     }
     if (resolved != resolved_.end()) {
-      shared.texture2DIndices[slot] = ResolvedIndex(resolved->second, t.swizzle);
+      t2d[slot] = ResolvedIndex(resolved->second, t.swizzle);
     } else if (Texture* texture = GetGuestTexture(t)) {
-      (texture->dimension == 3   ? shared.textureCubeIndices
-       : texture->dimension == 2 ? shared.texture3DIndices
-                                 : shared.texture2DIndices)[slot] = texture->index;
+      (texture->dimension == 3   ? tcube
+       : texture->dimension == 2 ? t3d
+                                 : t2d)[slot] = texture->index;
     }
-    shared.samplerIndices[slot] = GetSampler(t);
+    tsamp[slot] = GetSampler(t);
     std::memcpy(binding.fetch, fetchConstant, 24);
     binding.generation = texture_generation_;
-    binding.texture_2d = shared.texture2DIndices[slot];
-    binding.texture_3d = shared.texture3DIndices[slot];
-    binding.texture_cube = shared.textureCubeIndices[slot];
-    binding.sampler = shared.samplerIndices[slot];
+    binding.texture_2d = t2d[slot];
+    binding.texture_3d = t3d[slot];
+    binding.texture_cube = tcube[slot];
+    binding.sampler = tsamp[slot];
+  }  std::memcpy(shared.texture2DIndices, t2d, sizeof shared.texture2DIndices);
+  std::memcpy(shared.texture3DIndices, t3d, sizeof shared.texture3DIndices);
+  std::memcpy(shared.textureCubeIndices, tcube, sizeof shared.textureCubeIndices);
+  std::memcpy(shared.samplerIndices, tsamp, sizeof shared.samplerIndices);
+  {
+    const uint32_t first = call.honor_vte ? 16u : 0u;
+    std::memcpy(shared.vsTexture2DIndices, t2d + first, sizeof shared.vsTexture2DIndices);
+    std::memcpy(shared.vsTexture3DIndices, t3d + first, sizeof shared.vsTexture3DIndices);
+    std::memcpy(shared.vsTextureCubeIndices, tcube + first, sizeof shared.vsTextureCubeIndices);
+    std::memcpy(shared.vsSamplerIndices, tsamp + first, sizeof shared.vsSamplerIndices);
   }
+
 
   // Targets.
   Texture& color = GetColorSurface(state);
   Texture& depth = GetDepthSurface(state);
-  SetTargets(color.texture.get(), depth.texture.get());
+  if (call.honor_vte && (state.Reg(0x2200) & 3)) AliasColorToDepth(state, depth);  // RB_DEPTHCONTROL : stencil ou z actif
+  const uint32_t colorTargets = std::clamp(call.color_targets, 1u, 4u);
+  Texture* colors[4] = {&color, nullptr, nullptr, nullptr};
+  if (colorTargets > 1) {  // MRT (frontal PM4) : cibles 1..3 = RB_COLOR1/2/3_INFO
+    RenderTexture* attachments[4] = {color.texture.get()};
+    for (uint32_t t = 1; t < colorTargets; ++t) {
+      colors[t] = &GetColorSurface(state, t);
+      attachments[t] = colors[t]->texture.get();
+    }
+    SetTargetsMrt(attachments, colorTargets, depth.texture.get());
+    ++stats_["draws (MRT)"];
+  } else {
+    SetTargets(color.texture.get(), depth.texture.get());
+  }
   SetMainLayout();
 
   // Pipeline.
@@ -1768,23 +2023,29 @@ void Renderer::Draw(const DrawCall& call) {
   if (cullBits == 0 || cullBits == 3) {
     desc.cullMode = RenderCullMode::NONE;
   } else {
-    desc.cullMode = (cullBits == 1) == frontClockwise ? RenderCullMode::FRONT : RenderCullMode::BACK;
+    const bool front = (cullBits == 1) == frontClockwise;
+    // Frontal PM4 : listes de rectangles (developpees ici en triangles, sens non garanti) jamais eliminees.
+    desc.cullMode = (call.honor_vte && call.primitive == 8) ? RenderCullMode::NONE : front ? RenderCullMode::FRONT : RenderCullMode::BACK;
   }
-  desc.renderTargetFormat[0] = color.format;
-  desc.renderTargetCount = 1;
+  desc.renderTargetCount = colorTargets;
   desc.depthTargetFormat = depth.format;
+  // RB_BLENDCONTROL0..3 (0x2201, 0x2209, 0x220A, 0x220B) ; RB_COLOR_MASK : 4 bits par cible.
+  static constexpr uint32_t kBlendControl[4] = {xenos::reg::RB_BLENDCONTROL0, 0x2209, 0x220A, 0x220B};
+  for (uint32_t t = 0; t < colorTargets; ++t) {
+    const uint32_t control = t ? state.Reg(kBlendControl[t]) : blendControl;
+    desc.renderTargetFormat[t] = colors[t]->format;
+    RenderBlendDesc& b = desc.renderTargetBlend[t];
+    b.srcBlend = BlendFactor(control & 0x1F);
+    b.blendOp = BlendOp((control >> 5) & 7);
+    b.dstBlend = BlendFactor((control >> 8) & 0x1F);
+    b.srcBlendAlpha = BlendFactor((control >> 16) & 0x1F);
+    b.blendOpAlpha = BlendOp((control >> 21) & 7);
+    b.dstBlendAlpha = BlendFactor((control >> 24) & 0x1F);
+    b.blendEnabled = !(b.srcBlend == RenderBlend::ONE && b.dstBlend == RenderBlend::ZERO && b.blendOp == RenderBlendOperation::ADD &&
+                       b.srcBlendAlpha == RenderBlend::ONE && b.dstBlendAlpha == RenderBlend::ZERO && b.blendOpAlpha == RenderBlendOperation::ADD);
+    b.renderTargetWriteMask = uint8_t((state.Reg(xenos::reg::RB_COLOR_MASK) >> (4 * t)) & 0xF);
+  }
   RenderBlendDesc& blend = desc.renderTargetBlend[0];
-  blend.srcBlend = BlendFactor(blendControl & 0x1F);
-  blend.blendOp = BlendOp((blendControl >> 5) & 7);
-  blend.dstBlend = BlendFactor((blendControl >> 8) & 0x1F);
-  blend.srcBlendAlpha = BlendFactor((blendControl >> 16) & 0x1F);
-  blend.blendOpAlpha = BlendOp((blendControl >> 21) & 7);
-  blend.dstBlendAlpha = BlendFactor((blendControl >> 24) & 0x1F);
-  blend.blendEnabled = !(blend.srcBlend == RenderBlend::ONE && blend.dstBlend == RenderBlend::ZERO &&
-                         blend.blendOp == RenderBlendOperation::ADD &&
-                         blend.srcBlendAlpha == RenderBlend::ONE && blend.dstBlendAlpha == RenderBlend::ZERO &&
-                         blend.blendOpAlpha == RenderBlendOperation::ADD);
-  blend.renderTargetWriteMask = uint8_t(state.Reg(xenos::reg::RB_COLOR_MASK) & 0xF);
   uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
   if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
   if ((colorControl >> 3) & 1) specConstants |= 2;  // SPEC_CONSTANT_ALPHA_TEST
@@ -1835,15 +2096,47 @@ void Renderer::Draw(const DrawCall& call) {
                     ((state.U32(xenos::device::kPixelBoolConstants) & 0xFF) << 16);
   for (uint32_t i = 0; i < 16; ++i) shared.pixelLoops[i] = state.U32(xenos::device::kPixelLoopConstants + 4 * i);
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
+  // Sommets en coordonnees de fenetre (PA_CL_VTE_CNTL sans echelle ni decalage x/y) : pixels -> NDC dans le VS, centre de pixel
+  // D3D9 compris ; le viewport couvre alors la surface (plus bas).
+  const uint32_t vteControl = call.honor_vte ? state.Reg(0x2206) : 0x3Fu;
+  const bool windowCoords = (vteControl & 0xF) == 0;
+  if (windowCoords) {
+    const float w = float(color.width) / color.scale_x, h = float(color.height) / color.scale;
+    const float centre = (state.Reg(xenos::reg::PA_SU_VTX_CNTL) & 1) ? 0.0f : 0.5f;
+    shared.screenMul[0] = 2.0f / w;
+    shared.screenMul[1] = -2.0f / h;
+    shared.screenAdd[0] = -1.0f + 2.0f * centre / w;
+    shared.screenAdd[1] = 1.0f - 2.0f * centre / h;
+    ++stats_["draws in window coordinates"];
+  }
+  // Export memoire : les fenetres ouvertes (ExportWindow) que nomment COHER_DEST_BASE_0..7.
+  if (export_count_) {
+    uint32_t regions = 0;
+    for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
+      const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
+      for (uint32_t i = 0; b && i < export_count_ && regions < kExportWindows; ++i) {
+        if (export_bases_[i] != b) continue;
+        shared.exportRegions[regions++] = {b, b + kExportWindowSize, i * kExportWindowSize, 0};
+      }
+    }
+    if (regions) {
+      shared.exportMemory = export_address_;
+      exports_pending_ = true;
+      ++stats_["draws with memory export windows"];
+    }
+  }
   const uint64_t sharedConstants = Allocate(&shared, sizeof(shared));
   const uint64_t pushConstants[] = {upload_address_ + vsConstants, upload_address_ + psConstants,
                                     upload_address_ + sharedConstants};
 
   // Z_WRITE_ENABLE counts only with Z_ENABLE: the Dashboard's off-screen passes leave the write bit set with the test off and a
   // depth base of 0, which is not a write to EDRAM (taking it for one cleared the first tiles of the main surface: black band).
+  // Stencil ecrit seulement si une operation n'est pas KEEP (RB_DEPTHCONTROL bits 11-19 avant, 23-31 arriere si actif) : les dessins
+  // de dashnui en mode 5 (stencil ALWAYS/KEEP, z coupe) ne prennent pas les tuiles de la couleur qu'ils relisent ensuite en stencil.
+  const bool stencilOps = (depthControl & 0x000FF800u) || ((depthControl & 0x80u) && (depthControl & 0xFF800000u));
   TrackEdram(state, color, depth, blend.renderTargetWriteMask != 0,
-             (desc.depthEnabled && desc.depthWriteEnabled) || (desc.stencilEnabled && desc.stencilWriteMask), ViewportBottom(state),
-             true);
+             (desc.depthEnabled && desc.depthWriteEnabled) || (desc.stencilEnabled && desc.stencilWriteMask && stencilOps),
+             ViewportBottom(state), true);
 
   // Viewport from the D3D viewport transform (the shaders invert Y).
   // The interface keeps its 16:9 shape, in the middle of a wider picture.
@@ -1882,17 +2175,19 @@ void Renderer::Draw(const DrawCall& call) {
     xOffset = !world ? spare * 0.5f : minimap || screenX > 880.0f ? spare : screenX < 400.0f ? 0.0f : spare * 0.5f;
   }
   world_draws_ += worldDraw;
-  const float sx = state.RegF(xenos::reg::PA_CL_VPORT_XSCALE) * xScale;
+  const auto vport = [&](uint32_t bit, uint32_t reg, float otherwise) { return (vteControl & bit) ? state.RegF(reg) : otherwise; };
+  const float sx = vport(1, xenos::reg::PA_CL_VPORT_XSCALE, 1.0f) * xScale;
   // Direct3D 9 pixel centers (pix_center 0): half a pixel, or every full-screen
   // pass samples between texels and blurs the frame.
   const float half = (state.Reg(xenos::reg::PA_SU_VTX_CNTL) & 1) ? 0.0f : 0.5f;
   const float scaleXy = color.scale;
-  const float ox = state.RegF(xenos::reg::PA_CL_VPORT_XOFFSET) * xScale + xOffset + half;
-  const float sy = state.RegF(xenos::reg::PA_CL_VPORT_YSCALE) * scaleXy;
-  const float oy = state.RegF(xenos::reg::PA_CL_VPORT_YOFFSET) * scaleXy + half;
-  const float sz = state.RegF(xenos::reg::PA_CL_VPORT_ZSCALE);
-  const float oz = state.RegF(xenos::reg::PA_CL_VPORT_ZOFFSET);
-  RenderViewport viewport(ox - sx, oy + sy, 2.0f * sx, -2.0f * sy, oz, oz + sz);
+  const float ox = vport(2, xenos::reg::PA_CL_VPORT_XOFFSET, 0.0f) * xScale + xOffset + half;
+  const float sy = vport(4, xenos::reg::PA_CL_VPORT_YSCALE, 1.0f) * scaleXy;
+  const float oy = vport(8, xenos::reg::PA_CL_VPORT_YOFFSET, 0.0f) * scaleXy + half;
+  const float sz = vport(16, xenos::reg::PA_CL_VPORT_ZSCALE, 1.0f);
+  const float oz = vport(32, xenos::reg::PA_CL_VPORT_ZOFFSET, 0.0f);
+  RenderViewport viewport = windowCoords ? RenderViewport(0.0f, 0.0f, float(color.width), float(color.height), oz, oz + sz)
+                                          : RenderViewport(ox - sx, oy + sy, 2.0f * sx, -2.0f * sy, oz, oz + sz);
   RenderRect scissor(0, 0, int32_t(color.width), int32_t(color.height));
   if (call.has_scissor) {
     scissor.left = std::clamp(int32_t(std::lround(call.scissor[0] * xScale)), 0, int32_t(color.width));
@@ -1934,6 +2229,19 @@ void Renderer::Draw(const DrawCall& call) {
     has_bound_bias_ = true;
   }
   commands_->setGraphicsPushConstants(0, pushConstants);
+  // Facteur de melange constant (Xenos 12-15) : couleur RB_BLEND_RED..ALPHA (0x2105-0x2108), etat dynamique du pipeline (plume).
+  // Passe de classification de dashnui : moyenne ponderee de 3 images (RB_BLENDCONTROL 0x0D0C0D0C).
+  bool blendConstant = false;
+  for (uint32_t t = 0; t < desc.renderTargetCount; ++t) {
+    const RenderBlendDesc& b = desc.renderTargetBlend[t];
+    for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
+      blendConstant |= b.blendEnabled && (f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR);
+  }
+  if (blendConstant) {
+    const float constants[4] = {state.RegF(0x2105), state.RegF(0x2106), state.RegF(0x2107), state.RegF(0x2108)};
+    vkCmdSetBlendConstants(static_cast<VulkanCommandList*>(commands_)->vk, constants);
+    ++stats_["draws with a constant blend factor"];
+  }
   commands_->setVertexBuffers(0, vertexViews.data(), uint32_t(vertexViews.size()), inputSlots.data());
   if (call.indices_size) {
     const auto fill = [&](uint8_t* data) { xenos::SwapEndian(data, call.indices_size, call.indices_32bit ? 2 : 1); };
@@ -2013,7 +2321,6 @@ bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uin
   }
   bytes_per_pixel = bpp;
   auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(width) * height * bpp));
-  Frame& frame = frames_[frame_];
   Transition(texture.texture.get(), RenderTextureLayout::COPY_SOURCE);
   VkBufferImageCopy region{};
   region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -2022,21 +2329,66 @@ bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uin
   vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(texture.texture.get())->vk,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(readback.get())->vk, 1, &region);
   Transition(texture.texture.get(), RenderTextureLayout::SHADER_READ);
+  SubmitAndWait();
+  const uint8_t* mapped = static_cast<const uint8_t*>(readback->map());
+  data.assign(mapped, mapped + size_t(width) * height * bpp);
+  readback->unmap();
+  ++stats_["resolve readbacks"];
+  return true;
+}
+
+void Renderer::SubmitAndWait() {
+  Frame& frame = frames_[frame_];
   commands_->end();
   const RenderCommandList* lists[] = {commands_};
   queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, frame.fence.get());
   queue_->waitForCommandFence(frame.fence.get());
-  const uint8_t* mapped = static_cast<const uint8_t*>(readback->map());
-  data.assign(mapped, mapped + size_t(width) * height * bpp);
-  readback->unmap();
   // The frame goes on in the same command list: what a render pass had bound has to be bound again.
   commands_->begin();
   current_targets_ = {};
+  mrt_bound_ = false;
   main_layout_bound_ = false;
   bound_pipeline_ = nullptr;
   has_bound_viewport_ = has_bound_bias_ = false;
-  ++stats_["resolve readbacks"];
-  return true;
+}
+
+uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
+  fresh = false;
+  guest_base &= 0x1FFFFFFF;
+  if (!export_buffer_) {
+    export_buffer_ = device_->createBuffer(
+        RenderBufferDesc::UploadBuffer(uint64_t(kExportWindowSize) * kExportWindows, RenderBufferFlag::CONSTANT));
+    export_memory_ = static_cast<uint8_t*>(export_buffer_->map());  // garde mappe (compteur de VMA sur 8 bits)
+    export_address_ = export_buffer_->getDeviceAddress();
+  }
+  for (uint32_t i = 0; i < export_count_; ++i)
+    if (export_bases_[i] == guest_base) return export_memory_ + size_t(i) * kExportWindowSize;
+  if (export_count_ == kExportWindows) return nullptr;
+  export_bases_[export_count_] = guest_base;
+  fresh = true;
+  return export_memory_ + size_t(export_count_++) * kExportWindowSize;
+}
+
+const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) const {
+  guest_address &= 0x1FFFFFFF;
+  for (uint32_t i = 0; i < export_count_; ++i) {
+    if (guest_address >= export_bases_[i] && uint64_t(guest_address) + size <= uint64_t(export_bases_[i]) + kExportWindowSize)
+      return export_memory_ + size_t(i) * kExportWindowSize + (guest_address - export_bases_[i]);
+  }
+  return nullptr;
+}
+
+void Renderer::FinishExports() {
+  // Ecritures des shaders -> lecture par l'hote apres la barriere de fin.
+  VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+  SubmitAndWait();
+  exports_pending_ = false;
+  ++texture_generation_;  // la memoire exportee est relue comme texture ensuite
+  ++stats_["memory export flushes"];
 }
 
 bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
