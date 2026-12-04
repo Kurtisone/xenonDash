@@ -1136,7 +1136,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::SetpInv:
-            if (trialsExt)
+            // Xenos (runtime : interpreter.cpp kSetpInv) : p0 = (src == 1) et alors 0 -- la branche « sinon » devient active a la
+            // profondeur 0 ; sans cela les conditions imbriquees dans un « sinon » ne passaient jamais (dashnui : drapeaux des centroides).
+            if (trialsExt || ngpuExt)
                 print("p0 ? 0.0 : ({0} == 0.0 ? 1.0 : {0})", op(SCALAR_0));
             else
                 print("{0} == 0.0 ? 1.0 : {0}", op(SCALAR_0));
