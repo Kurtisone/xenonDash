@@ -1062,6 +1062,7 @@ static uint32_t DestPixel(uint32_t format, const float in[4], uint8_t out[16], u
 // Diagnostic (DASH_NGPU_NUICMDLOG=2) : octets non nuls et plus grande composante de la derniere surface relue.
 static uint64_t g_nui_host_nonzero = 0;
 static float g_nui_host_max = 0.0f;
+static char g_nui_host_box[96] = "";  // diagnostic : rectangle des pixels hote non nuls et taille de la relecture
 static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
   static std::atomic<uint64_t> total_us{0}, worst_us{0}, refused{0}, done{0};
   if (!info.dest || !info.pitch || !info.height) return false;
@@ -1081,6 +1082,17 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
   g_nui_host_nonzero = 0;
   g_nui_host_max = 0.0f;
   if (host_stats) for (uint8_t b : data) g_nui_host_nonzero += b != 0;
+  if (host_stats && bpp) {
+    uint32_t x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (uint32_t y = 0; y < h; ++y)
+      for (uint32_t x = 0; x < w; ++x) {
+        const uint8_t* q = data.data() + (size_t(y) * w + x) * bpp;
+        bool nz = false;
+        for (uint32_t k = 0; k < bpp; ++k) nz |= q[k] != 0;
+        if (nz) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+      }
+    std::snprintf(g_nui_host_box, sizeof g_nui_host_box, "hote %ux%u, non nuls x %u-%u y %u-%u", w, h, x0, x1, y0, y1);
+  }
   for (size_t k = 0; host_stats && k + bpp <= data.size(); k += bpp) {
     float v[4];
     if (!HostPixel(fmt, data.data() + k, v)) break;
@@ -1368,6 +1380,7 @@ void Pm4Copy(Pm4Exec& x) {
     std::fprintf(stderr, "[nui-copy] #%u dest %08X %ux%u source %u controle %08X info %08X surface %08X couleur %08X %08X %08X %08X masque %08X : %s, %u mots non nuls (hote : %llu octets non nuls, max %g)\n", x.copies,
                  info.dest, info.pitch, info.height, source, control, dest_info, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2003), st.Reg(0x2004),
                  st.Reg(0x2005), st.Reg(xenos::reg::RB_COLOR_MASK), ok ? "relue" : "REFUSEE", nz, (unsigned long long)g_nui_host_nonzero, g_nui_host_max);
+    std::fprintf(stderr, "[nui-copy] #%u %s\n", x.copies, g_nui_host_box);
   }
 }
 

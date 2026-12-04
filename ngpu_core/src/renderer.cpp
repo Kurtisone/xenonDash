@@ -1077,6 +1077,22 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         const uint64_t count = levelSize * 8 / scaled.bits;
         at = Allocate(nullptr, count * 4, 512);
         ConvertScaled(t, scaled, convert_buffer_.data(), count, reinterpret_cast<float*>(upload_memory_ + at));
+        // Diagnostic (DASH_NGPU_TEXSTAT=adresse hex) : valeurs envoyees au GPU, texels pairs du niveau 0, modulo 4.
+        static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
+        static int statLines = 0;
+        if (statAddress && level == 0 && ((t.address & 0x1FFFFFFF) == statAddress || (statAddress == 1 && t.width == 320 && t.height == 240 && t.format == 24)) && scaled.components == 1 && statLines < 20000) {
+          const float* f = reinterpret_cast<const float*>(upload_memory_ + at);
+          uint32_t mod[4] = {}, nonzero = 0;
+          for (uint32_t y = 0; y < m.height; y += 2)
+            for (uint32_t x = 0; x < m.width; x += 2) {
+              const float v = f[size_t(y) * blocksX + x];
+              if (v != 0.0f) ++nonzero;
+              ++mod[uint32_t(v) & 3];
+            }
+          ++statLines;
+          fprintf(stderr, "[texstat] %08X %ux%u f%u e%u entier %d : texels pairs non nuls %u, mod 4 : %u %u %u %u (premiers %g %g %g %g)\n",
+                  t.address, m.width, m.height, t.format, t.endian, int(t.is_integer), nonzero, mod[0], mod[1], mod[2], mod[3], f[0], f[1], f[2], f[3]);
+        }
       } else {
         at = Allocate(nullptr, levelSize, 512);
         std::memcpy(upload_memory_ + at, convert_buffer_.data(), levelSize);
@@ -1391,8 +1407,12 @@ void Renderer::Resolve(const ResolveCall& call) {
   const bool depth = call.flags & 4;
   Texture& source = depth ? GetDepthSurface(call.state) : GetColorSurface(call.state, call.color_target);
   uint32_t address = call.state.Reg(0x2319) & 0xFFFFF000;  // RB_COPY_DEST_BASE
-  const uint32_t destPitch = call.state.Reg(0x231A) & 0x3FFF;      // RB_COPY_DEST_PITCH
-  const uint32_t destHeight = (call.state.Reg(0x231A) >> 16) & 0x3FFF;
+  // RB_COPY_DEST_PITCH ; destination en blocs 4x4 (k_DXT3A_AS_1_1_1_1, 61 : masques de dashnui) : pas et hauteur en blocs,
+  // la source en pixels (160x120 pour 64x30 blocs dont 40 utiles) -> x4.
+  const uint32_t destFormat = (call.state.Reg(0x231B) >> 7) & 0x3F;
+  const uint32_t destBlock = call.unscaled && !(call.flags & 4) && destFormat == 61 ? 4u : 1u;
+  const uint32_t destPitch = (call.state.Reg(0x231A) & 0x3FFF) * destBlock;
+  const uint32_t destHeight = ((call.state.Reg(0x231A) >> 16) & 0x3FFF) * destBlock;
   int32_t rect[4] = {0, 0, int32_t(destPitch), int32_t(destHeight)};
   if (call.has_rect) std::copy(call.rect, call.rect + 4, rect);
   // The source rect is in surface coordinates; the destination point (or
@@ -2048,7 +2068,11 @@ void Renderer::Draw(const DrawCall& call) {
   RenderBlendDesc& blend = desc.renderTargetBlend[0];
   uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
   if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
-  if ((colorControl >> 3) & 1) specConstants |= 2;  // SPEC_CONSTANT_ALPHA_TEST
+  // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais ... 6 >=, 7 toujours). Le shader ne sait que clip(a - ref),
+  // soit >= ; toujours : aucun test (dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7).
+  const uint32_t alphaFunc = colorControl & 7;
+  if (((colorControl >> 3) & 1) && alphaFunc != 7) specConstants |= 2;  // SPEC_CONSTANT_ALPHA_TEST
+  if (call.honor_vte && ((colorControl >> 3) & 1)) ++stats_["PM4 alpha test function " + std::to_string(alphaFunc)];
   RenderSpecConstant spec(0, specConstants);
   desc.specConstants = &spec;
   desc.specConstantsCount = 1;
