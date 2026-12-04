@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -119,6 +120,15 @@ struct Front {
 Front g_fronts[3];  // [2] : front neutre (device 0, jamais attribue) pour les appels d'un peripherique pas encore reconnu
 constexpr int kFronts = 2;
 thread_local Front* t_front = &g_fronts[2];
+// Adresse physique du microcode (celle d'IM_LOAD) -> objet shader D3D, tous fronts confondus (les objets sont souvent vus d'abord par le
+// front neutre, a la creation) : sert au frontal PM4 des tampons de commande de dashnui.
+std::mutex g_microcode_mutex;
+std::map<uint32_t, uint32_t> g_microcode;
+void NoteMicrocode(uint32_t physical, uint32_t microcode_offset, uint32_t object) {
+  const uint32_t a = (rex::system::kernel_memory()->GetPhysicalAddress(physical) & 0x1FFFFFFF) + microcode_offset;
+  std::lock_guard<std::mutex> lock(g_microcode_mutex);
+  g_microcode[a] = object;
+}
 #define g (*t_front)
 
 const xenos::DeviceLayout& Layout() {
@@ -330,6 +340,7 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
             }
           }
         }
+        if (const uint32_t phys = Be32(base + object + (pixel ? kPsPhysicalPtr : kVsPhysicalPtr))) NoteMicrocode(phys, info.microcode_offset, object);
         return &(g.objects[object] = std::move(info));
       }
     }
@@ -348,6 +359,7 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
   const uint32_t size = Be32(shader + 4);
   if (!size || size > 0x40000 || info.virtual_size > 0x10000 || info.physical_size > 0x80000) return nullptr;
   info.key = XXH3_64bits(base + physical + info.microcode_offset, size);
+  NoteMicrocode(physical, info.microcode_offset, object);
   // Le front neutre (appels de creation, ou le peripherique n'est pas connu) memorise l'objet tel qu'il etait a la creation, avant que
   // la bibliotheque D3D ne patche le microcode (vfetch) : un front reel le reprend a son premier dessin (la cle doit rester celle de la
   // creation, comme quand il n'y avait qu'un seul peripherique).
@@ -369,6 +381,9 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
     char name[48];
     std::snprintf(name, sizeof name, "/%016llX.spv", (unsigned long long)info.key);
     const std::string path = ShaderDir() + name;
+    // DASH_NGPU_MISSING_ALL=1 : tous les conteneurs vus, pas seulement les manquants (retraduction complete, ex. XENOS_RECOMP_NGPU).
+    static const bool all = [] { const char* e = std::getenv("DASH_NGPU_MISSING_ALL"); return e && e[0] == '1'; }();
+    if (all) WriteMissingContainer(info.key, pixel, container);
     if (!is_neutral && EnsureCore()) {
       if (FileExists(path)) {
         g.core->shaders().AddFile(info.key, path);
@@ -482,6 +497,8 @@ struct DrawSource {
   const uint8_t* indices = nullptr;    // indices en ligne, grand-boutistes
   bool indices32 = false;
   uint32_t start = 0, base_vertex = 0, indices_address = 0, indices_size = 0;  // dessins par flux
+  uint32_t color_targets = 1;  // MRT (frontal PM4 de dashnui)
+  bool pm4 = false;  // dessin du frontal PM4 : PA_CL_VTE_CNTL respecte
 };
 
 // Appelee avec g.mutex tenu. `state` : ombre figee ; `vs_physical` : microcode patche pour ce dessin.
@@ -561,6 +578,8 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   }
   call.vs_key = vs->key;
   call.ps_key = ps ? ps->key : 0;  // 0 : passe de profondeur / stencil seule
+  call.color_targets = src.color_targets;
+  call.honor_vte = src.pm4;
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
   uint32_t prim = src.primitive;
@@ -883,6 +902,8 @@ NGPU_HOOK(NGP_ClearF) {
 }
 // Appel venant de dashnui.xex (base 0x9E490000, taille de l'image < 0x3A0000) : le thunk d'import conserve LR.
 static bool InNui(uint32_t lr) { return lr >= 0x9E490000u && lr < 0x9E830000u; }
+// Front qui execute les Resolve de dashnui (son peripherique d'enregistrement) : celui des tampons de commande rejoues.
+static Front* g_nui_front = nullptr;
 
 // ---- Resolve de dashnui : relecture CPU ----
 // Le suivi du squelette de dashnui.xex lit sur le processeur le resultat de ses Resolve (pyramide de cibles reduites). Sur la console, le GPU
@@ -891,6 +912,11 @@ static bool InNui(uint32_t lr) { return lr >= 0x9E490000u && lr < 0x9E830000u; }
 // la texture de destination. Hypothese : echelle de rendu 1 (sinon la relecture est refusee et comptee).
 struct NuiResolveInfo {
   uint32_t flags = 0, dest = 0, pitch = 0, height = 0, x = 0, y = 0, rw = 0, rh = 0, endian = 2, format = 0xFF;
+  // Frontal PM4 : RB_COPY_DEST_INFO bits 13-15 (0 UNORM, 1 SNORM, 2 USCALED, 3 SSCALED, 4 UINT, 5 SINT) et echelle
+  // 2^(biais de la copie, bits 16-21 + biais de la cible, RB_COLOR_INFO bits 20-25) ; la cible hote garde la valeur du shader.
+  uint32_t number_type = 0;
+  float scale = 1.0f;
+  bool swap_red_blue = false;  // RB_COPY_DEST_INFO bit 24 (dashnui : 01034302, profondeur/joueur relue en .x par swizzle 0x60A)
 };
 static NuiResolveInfo NuiInfoFrom(const uint8_t* base, const uint8_t* shadow, uint32_t tex, uint32_t flags, const ng::ResolveCall& call) {
   const xenos::DeviceState state{const_cast<uint8_t*>(shadow)};
@@ -932,17 +958,113 @@ static void NuiDump(const NuiResolveInfo& i, int seq, const char* tag) {
     std::fclose(f);
   }
 }
-static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t flags, const ng::ResolveCall& resolve) {
-  static const bool trace = std::getenv("DASH_NGPU_NUITRACE") != nullptr;
-  static const bool readback = [] { const char* e = std::getenv("DASH_NGPU_NUIREADBACK"); return !e || std::strcmp(e, "0") != 0; }();
-  static std::atomic<int> seq{0};
-  static std::atomic<uint64_t> total_us{0}, worst_us{0}, refused{0};
-  const int n = seq++;
-  const NuiResolveInfo info = NuiInfoFrom(base, g.shadow, tex, flags, resolve);
-  if (trace && n < 24)
-    std::fprintf(stderr, "[nui-resolve] #%d flags=%X lr=%08X dest=%08X pitch=%u height=%u point=%u,%u rect=%ux%u endian=%u format=%u\n", n, flags, lr, info.dest, info.pitch,
-                 info.height, info.x, info.y, info.rw, info.rh, info.endian, info.format);
-  if (!readback || !info.dest || !info.pitch || !info.height) return;
+// ---- conversion d'un pixel de surface hote vers le format de destination d'une copie EDRAM (RB_COPY_DEST_INFO bits 7-12) ----
+// Le materiel de resolve convertit le format de la surface vers celui de la destination : ecrire le pixel hote tel quel deborde
+// quand la surface est plus large (16_16_16_16 -> 8_8_8_8 de dashnui : 8 octets ecrits pour 4, tampon de commande voisin ecrase).
+static float HalfToFloat(uint16_t h) {
+  const uint32_t s = uint32_t(h & 0x8000) << 16, e = (h >> 10) & 0x1F, m = h & 0x3FF;
+  uint32_t bits;
+  if (e == 0) {
+    if (!m) bits = s;
+    else {  // denormal
+      int ex = -1;
+      uint32_t mm = m;
+      do { ++ex; mm <<= 1; } while (!(mm & 0x400));
+      bits = s | uint32_t(127 - 15 - ex) << 23 | (mm & 0x3FF) << 13;
+    }
+  } else if (e == 31) bits = s | 0x7F800000u | m << 13;
+  else bits = s | (e + 112) << 23 | m << 13;
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return f;
+}
+static uint16_t FloatToHalf(float f) {
+  uint32_t x;
+  std::memcpy(&x, &f, 4);
+  const uint32_t s = (x >> 16) & 0x8000;
+  const int32_t e = int32_t((x >> 23) & 0xFF) - 127 + 15;
+  uint32_t m = x & 0x7FFFFF;
+  if (((x >> 23) & 0xFF) == 0xFF) return uint16_t(s | 0x7C00 | (m ? 0x200 : 0));
+  if (e >= 31) return uint16_t(s | 0x7C00);
+  if (e <= 0) {
+    if (e < -10) return uint16_t(s);
+    m |= 0x800000;
+    const uint32_t shift = uint32_t(14 - e);
+    return uint16_t(s | ((m + (1u << (shift - 1))) >> shift));
+  }
+  return uint16_t(s | uint32_t(e) << 10 | ((m + 0x1000) >> 13));
+}
+// Pixel hote -> 4 composantes (faux : format hote non pris en charge).
+static bool HostPixel(plume::RenderFormat f, const uint8_t* p, float v[4]) {
+  v[0] = v[1] = v[2] = 0.0f;
+  v[3] = 1.0f;
+  auto u16 = [&](int i) { uint16_t x; std::memcpy(&x, p + 2 * i, 2); return x; };
+  auto f32 = [&](int i) { float x; std::memcpy(&x, p + 4 * i, 4); return x; };
+  using F = plume::RenderFormat;
+  switch (f) {
+    case F::R8_UNORM: v[0] = p[0] / 255.0f; return true;
+    case F::R8G8_UNORM: for (int i = 0; i < 2; ++i) v[i] = p[i] / 255.0f; return true;
+    case F::R8G8B8A8_UNORM: for (int i = 0; i < 4; ++i) v[i] = p[i] / 255.0f; return true;
+    case F::B8G8R8A8_UNORM: v[0] = p[2] / 255.0f; v[1] = p[1] / 255.0f; v[2] = p[0] / 255.0f; v[3] = p[3] / 255.0f; return true;
+    case F::R16_FLOAT: v[0] = HalfToFloat(u16(0)); return true;
+    case F::R16_UNORM: v[0] = u16(0) / 65535.0f; return true;
+    case F::R16G16_FLOAT: for (int i = 0; i < 2; ++i) v[i] = HalfToFloat(u16(i)); return true;
+    case F::R16G16_UNORM: for (int i = 0; i < 2; ++i) v[i] = u16(i) / 65535.0f; return true;
+    case F::R16G16B16A16_FLOAT: for (int i = 0; i < 4; ++i) v[i] = HalfToFloat(u16(i)); return true;
+    case F::R16G16B16A16_UNORM: for (int i = 0; i < 4; ++i) v[i] = u16(i) / 65535.0f; return true;
+    case F::R32_FLOAT: v[0] = f32(0); return true;
+    case F::R32G32_FLOAT: for (int i = 0; i < 2; ++i) v[i] = f32(i); return true;
+    case F::R32G32B32A32_FLOAT: for (int i = 0; i < 4; ++i) v[i] = f32(i); return true;
+    default: return false;
+  }
+}
+// 4 composantes -> pixel au format de texture Xenos `format`, mots de 32 bits dans l'ordre de l'hote (composante 0 en bits de
+// poids faible), avant l'echange d'octets de la destination. Renvoie la taille (0 : format non pris en charge).
+static uint32_t DestPixel(uint32_t format, const float in[4], uint8_t out[16], uint32_t number_type = 0, float scale = 1.0f) {
+  float v[4];
+  for (int i = 0; i < 4; ++i) v[i] = in[i] * scale;
+  if (number_type & 0x100) std::swap(v[0], v[2]);  // echange rouge/bleu (bit 8 du type passe par NuiWriteBack)
+  number_type &= 7;
+  // Composante entiere sur `max` (2^n - 1) : normalisee (UNORM/SNORM) ou valeur entiere (SCALED/INT), signee en complement a deux.
+  auto un = [number_type](float x, float max) -> uint32_t {
+    if (std::isnan(x)) x = 0.0f;
+    const bool is_signed = number_type == 1 || number_type == 3 || number_type == 5;
+    const bool integer = number_type >= 2;
+    const float half = std::floor(max / 2.0f);
+    if (is_signed) {
+      const float r = integer ? std::min(std::max(std::nearbyint(x), -half - 1.0f), half) : std::nearbyint(std::min(std::max(x, -1.0f), 1.0f) * half);
+      return uint32_t(int32_t(r)) & uint32_t(max);
+    }
+    return integer ? uint32_t(std::min(std::max(std::nearbyint(x), 0.0f), max)) : uint32_t(std::min(std::max(x, 0.0f), 1.0f) * max + 0.5f);
+  };
+  auto put32 = [&](int i, uint32_t x) { std::memcpy(out + 4 * i, &x, 4); };
+  auto put16 = [&](int i, uint16_t x) { std::memcpy(out + 2 * i, &x, 2); };
+  switch (format) {
+    case 2: out[0] = uint8_t(un(v[0], 255)); return 1;                                                        // k_8
+    case 10: out[0] = uint8_t(un(v[0], 255)); out[1] = uint8_t(un(v[1], 255)); return 2;                      // k_8_8
+    case 6: put32(0, un(v[0], 255) | un(v[1], 255) << 8 | un(v[2], 255) << 16 | un(v[3], 255) << 24); return 4;  // k_8_8_8_8
+    case 24: put16(0, uint16_t(un(v[0], 65535))); return 2;                                                   // k_16
+    case 25: put32(0, un(v[0], 65535) | un(v[1], 65535) << 16); return 4;                                    // k_16_16
+    case 26: put32(0, un(v[0], 65535) | un(v[1], 65535) << 16); put32(1, un(v[2], 65535) | un(v[3], 65535) << 16); return 8;
+    case 30: put16(0, FloatToHalf(v[0])); return 2;                                                           // k_16_FLOAT
+    case 31: put32(0, FloatToHalf(v[0]) | uint32_t(FloatToHalf(v[1])) << 16); return 4;                       // k_16_16_FLOAT
+    case 32: put32(0, FloatToHalf(v[0]) | uint32_t(FloatToHalf(v[1])) << 16);                                 // k_16_16_16_16_FLOAT
+             put32(1, FloatToHalf(v[2]) | uint32_t(FloatToHalf(v[3])) << 16); return 8;
+    case 36: std::memcpy(out, v, 4); return 4;                                                                // k_32_FLOAT
+    case 37: std::memcpy(out, v, 8); return 8;                                                                // k_32_32_FLOAT
+    case 38: std::memcpy(out, v, 16); return 16;                                                              // k_32_32_32_32_FLOAT
+    default: return 0;
+  }
+}
+
+// Relit la destination d'un Resolve (texture hote du noyau, echelle 1) et l'ecrit dans la memoire invitee, en pavage materiel, avec
+// l'endianness de la destination. Appelee avec g.mutex tenu. Renvoie false si la relecture est refusee.
+// Diagnostic (DASH_NGPU_NUICMDLOG=2) : octets non nuls et plus grande composante de la derniere surface relue.
+static uint64_t g_nui_host_nonzero = 0;
+static float g_nui_host_max = 0.0f;
+static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
+  static std::atomic<uint64_t> total_us{0}, worst_us{0}, refused{0}, done{0};
+  if (!info.dest || !info.pitch || !info.height) return false;
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<uint8_t> data;
   uint32_t w = 0, h = 0;
@@ -952,31 +1074,90 @@ static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t
   if (!g.core->renderer().ReadResolvedNow(info.dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
     ++refused;
     if (trace && refused <= 8) std::fprintf(stderr, "[nui-resolve] #%d relecture refusee (format hote %d, echelle %g)\n", n, int(fmt), sx);
-    return;
+    return false;
   }
   if (trace && n < 24) std::fprintf(stderr, "[nui-resolve] #%d hote : format %d, %u octets/pixel, %ux%u\n", n, int(fmt), bpp, w, h);
-  // Region ecrite : le rectangle resolu, a partir du point de destination, dans la surface (pavage 32x32, 4 octets par pixel).
+  static const bool host_stats = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '2'; }();
+  g_nui_host_nonzero = 0;
+  g_nui_host_max = 0.0f;
+  if (host_stats) for (uint8_t b : data) g_nui_host_nonzero += b != 0;
+  for (size_t k = 0; host_stats && k + bpp <= data.size(); k += bpp) {
+    float v[4];
+    if (!HostPixel(fmt, data.data() + k, v)) break;
+    for (float c : v) if (c == c) g_nui_host_max = std::max(g_nui_host_max, std::fabs(c));
+  }
   uint8_t* mem = rex::system::kernel_memory()->TranslatePhysical(info.dest);
-  const uint32_t log2bpp = bpp == 1 ? 0 : bpp == 2 ? 1 : bpp == 4 ? 2 : bpp == 8 ? 3 : 4;
+  // k_DXT3A_AS_1_1_1_1 (61) : masque d'un bit par composante en blocs 4x4 de 8 octets (decodage : xenos::ExpandDXT3AAs1111) ;
+  // pas et hauteur de la copie en blocs. Composante source >= 0,5 -> 1 (copies RB_COPY_CONTROL 0x00200000 de dashnui : masque
+  // de la surface 160x120 qu'echantillonnent les passes suivantes).
+  if (info.format == 61) {
+    float v[4];
+    if (!HostPixel(fmt, data.data(), v)) return false;
+    for (uint32_t by = 0; by < info.rh; ++by) {
+      for (uint32_t bx = 0; bx < info.rw; ++bx) {
+        uint64_t bits = 0;
+        for (uint32_t i = 0; i < 16; ++i) {
+          const uint32_t px = (info.x + bx) * 4 + i % 4, py = (info.y + by) * 4 + i / 4;
+          if (px >= w || py >= h) continue;
+          HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
+          const uint64_t nibble = (v[0] >= 0.5f ? 8u : 0u) | (v[1] >= 0.5f ? 4u : 0u) | (v[2] >= 0.5f ? 2u : 0u) | (v[3] >= 0.5f ? 1u : 0u);
+          bits |= nibble << (4 * i);
+        }
+        uint8_t block[8];
+        for (int k = 0; k < 8; ++k) block[k] = uint8_t(bits >> (8 * k));
+        xenos::SwapEndian(block, 8, info.endian);
+        std::memcpy(mem + xenos::TiledOffset2D(int32_t(info.x + bx), int32_t(info.y + by), info.pitch, 3), block, 8);
+      }
+    }
+    return true;
+  }
+  // Taille du pixel de destination : celle du format de la copie (le pixel hote est converti) ; format inconnu : rien d'ecrit.
+  float probe[4] = {0, 0, 0, 1};
+  uint8_t scratch[16];
+  const uint32_t dbpp = DestPixel(info.format, probe, scratch, info.number_type | (info.swap_red_blue ? 0x100u : 0u), info.scale);
+  if (!dbpp || !HostPixel(fmt, data.data(), probe)) {
+    ++refused;
+    static std::atomic<int> unknown{0};
+    if (trace && unknown++ < 8)
+      std::fprintf(stderr, "[nui-resolve] #%d destination %08X : format %u (hote %d) non converti, rien d'ecrit\n", n, info.dest, info.format, int(fmt));
+    return false;
+  }
+  // Region ecrite : le rectangle resolu, a partir du point de destination, dans la surface (pavage 32x32 au pas de la destination).
+  const uint32_t log2bpp = dbpp == 1 ? 0 : dbpp == 2 ? 1 : dbpp == 4 ? 2 : dbpp == 8 ? 3 : 4;
   for (uint32_t row = 0; row < info.rh && info.y + row < h; ++row) {
     for (uint32_t col = 0; col < info.rw && info.x + col < w; ++col) {
       const uint32_t px = info.x + col, py = info.y + row;
+      float v[4];
+      HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
       uint8_t pixel[16];
-      std::memcpy(pixel, data.data() + (size_t(py) * w + px) * bpp, bpp);
+      DestPixel(info.format, v, pixel, info.number_type | (info.swap_red_blue ? 0x100u : 0u), info.scale);
       // Endianness : par mot de 32 bits des 4, 8 et 16 octets ; un pixel de 16 bits n'a que le cas 8in16 ; 8 bits : rien.
-      if (bpp >= 4) xenos::SwapEndian(pixel, bpp, info.endian);
-      else if (bpp == 2 && info.endian == 1) std::swap(pixel[0], pixel[1]);
-      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), pixel, bpp);
+      if (dbpp >= 4) xenos::SwapEndian(pixel, dbpp, info.endian);
+      else if (dbpp == 2 && info.endian == 1) std::swap(pixel[0], pixel[1]);
+      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), pixel, dbpp);
     }
   }
   const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
   total_us += us;
   uint64_t prev = worst_us.load();
   while (us > prev && !worst_us.compare_exchange_weak(prev, us)) {}
-  if (trace && (n + 1) % 50 == 0)
-    std::fprintf(stderr, "[nui-cost] %d resolves relus : moyenne %.2f ms, pire %.2f ms, refus %llu\n", n + 1, total_us.load() / 1000.0 / (n + 1 - refused.load()),
+  const uint64_t k = ++done;
+  if (trace && k % 500 == 0)
+    std::fprintf(stderr, "[nui-cost] %llu resolves relus : moyenne %.2f ms, pire %.2f ms, refus %llu\n", (unsigned long long)k, total_us.load() / 1000.0 / k,
                  worst_us.load() / 1000.0, (unsigned long long)refused.load());
-  if (n < 64) NuiDump(info, n, "nat");
+  return true;
+}
+static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t flags, const ng::ResolveCall& resolve) {
+  static const bool trace = std::getenv("DASH_NGPU_NUITRACE") != nullptr;
+  static const bool readback = [] { const char* e = std::getenv("DASH_NGPU_NUIREADBACK"); return !e || std::strcmp(e, "0") != 0; }();
+  static std::atomic<int> seq{0};
+  const int n = seq++;
+  const NuiResolveInfo info = NuiInfoFrom(base, g.shadow, tex, flags, resolve);
+  if (trace && n < 24)
+    std::fprintf(stderr, "[nui-resolve] #%d flags=%X lr=%08X dest=%08X pitch=%u height=%u point=%u,%u rect=%ux%u endian=%u format=%u\n", n, flags, lr, info.dest, info.pitch,
+                 info.height, info.x, info.y, info.rw, info.rh, info.endian, info.format);
+  if (!readback) return;
+  if (NuiWriteBack(info, n, trace) && n < 64) NuiDump(info, n, "nat");
 }
 // Mode « oracle » (--gpu_plugin=xenos, DASH_NGPU_DISABLE=1, DASH_NGPU_NUIDUMP=<dir>) : le GPU emule ecrit le resultat de facon asynchrone ;
 // 250 ms apres chaque Resolve de dashnui, la memoire invitee de la destination est ecrite dans les memes fichiers (orc_NNNN.bin).
@@ -1031,14 +1212,498 @@ NGPU_HOOK(NGP_Resolve) {
     std::fprintf(stderr, "[ev] resolve flags=%X rect=%d,%d,%d,%d point=%d,%d dest=%08X pitch=%08X\n", flags, resolve.rect[0], resolve.rect[1], resolve.rect[2],
                  resolve.rect[3], resolve.dest_x, resolve.dest_y, dest, xenos::DeviceState{g.shadow}.Reg(0x231A));
   g.core->renderer().Resolve(resolve);
-  if (InNui(lr)) NuiResolved(base, tex, lr, flags, resolve);
+  if (InNui(lr)) {
+    g_nui_front = t_front;
+    NuiResolved(base, tex, lr, flags, resolve);
+  }
   return true;
 }
+
+// ----------------------------------------------------------------------------------------------------------
+// Tampons de commande enregistres de dashnui : execution native (frontal PM4)
+// ----------------------------------------------------------------------------------------------------------
+// dashnui enregistre a l'init sa passe de classification GPU (pyramide 640x240 -> 32x8, 4 cibles par dessin) dans 3 tampons de
+// commande (D3D 11081/11083/10775 ; docs/kinect.md « Vue noire / squelette ») et les rejoue a chaque image par appel asynchrone :
+// 11562 (921A7850) reserve un creneau dans l'anneau, 11561 (921A7F08)(dev, jeton, tampon, selecteur) y ecrit SET_BIN_SELECT_HI =
+// selecteur puis un INDIRECT_BUFFER par segment du tampon. Sans GPU qui lise l'anneau, rien n'etait execute : les propositions de
+// parties du corps restaient nulles (0 squelette). Ici, a l'appel 11561, les segments du tampon sont decodes (PM4 types 0/1/3) et
+// rendus par le noyau natif du front qui a execute l'enregistrement : registres et constantes dans une ombre canonique, shaders
+// (IM_LOAD -> objet D3D deja enregistre par la facade), dessins (DRAW_INDX / DRAW_INDX_2 sous predication SET_BIN_MASK/SELECT,
+// jusqu'a 4 cibles couleur), copies EDRAM (RB_MODECONTROL = 6 -> Resolve de la cible RB_COPY_CONTROL bits 0-2) relues dans la
+// memoire invitee comme les Resolve de dashnui. Aucun emulateur : chaque paquet devient un appel du noyau Vulkan.
+// DASH_NGPU_NUICMD=0 : desactive ; DASH_NGPU_NUICMDLOG=1 : bilan des premieres executions puis toutes les 300.
+namespace {
+
+struct Pm4Exec {
+  uint8_t* base = nullptr;
+  uint8_t* state = nullptr;   // ombre canonique (kCanonicalStateSize octets)
+  uint64_t mask = ~0ull;      // SET_BIN_MASK_HI:LO
+  uint64_t select = ~0ull;    // SET_BIN_SELECT_HI:LO
+  uint32_t vs = 0, ps = 0;    // adresses physiques du microcode charge par IM_LOAD
+  bool vs_known = false, ps_known = false;  // faux apres IM_LOAD_IMMEDIATE (shader interne du D3D, sans objet)
+  uint32_t draws = 0, copies = 0, predicated = 0, unknown_shader = 0, immediate = 0, readback = 0, other_mode = 0;
+  bool trace_copies = false;
+  uint32_t coher_size = 0, exports = 0, export_bytes = 0;
+  std::map<uint32_t, uint32_t> unknown_ops;
+  std::map<uint32_t, uint32_t> unknown_microcode;
+};
+
+void Pm4WriteReg(uint8_t* st, uint32_t reg, uint32_t v) {
+  uint32_t off = 0;
+  if (reg >= 0x4000 && reg < 0x4400) off = xenos::device::kVertexConstants + 4 * (reg - 0x4000);
+  else if (reg >= 0x4400 && reg < 0x4800) off = xenos::device::kPixelConstants + 4 * (reg - 0x4400);
+  else if (reg >= 0x4800 && reg < 0x48C0) off = xenos::device::kFetchConstants + 4 * (reg - 0x4800);
+  else if (reg >= 0x4900 && reg < 0x4908) off = xenos::device::kVertexBoolConstants + 4 * (reg - 0x4900);  // VS 4 mots puis PS 4 mots
+  else if (reg >= 0x4908 && reg < 0x4928) off = xenos::device::kVertexLoopConstants + 4 * (reg - 0x4908);  // VS 16 puis PS 16
+  else off = xenos::RegisterOffset(reg);
+  if (off) ngpu::PutBe32(st + off, v);
+}
+// Registre de base d'un type de constante (SET_CONSTANT, LOAD_ALU_CONSTANT) : 0 ALU, 1 fetch, 2 booleens, 3 boucles, 4 registres.
+uint32_t Pm4ConstBase(uint32_t type) {
+  static constexpr uint32_t kBase[5] = {0x4000, 0x4800, 0x4900, 0x4908, 0x2000};
+  return type < 5 ? kBase[type] : 0;
+}
+
+// Export memoire : CP_COHER_SIZE (0x0A2F) puis CP_COHER_BASE (0x0A30) suivent chaque passe qui exporte (COHER_DEST_BASE_n,
+// 0x2006-0x200D) : le GPU est alors attendu et la plage [base, base + taille) recopiee des fenetres d'export dans la memoire invitee
+// (seulement elle : le reste des fenetres peut avoir ete modifie par le CPU depuis leur ouverture).
+void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
+  Pm4WriteReg(x.state, reg, v);
+  if (reg == 0x0A2F) x.coher_size = v;
+  if (reg != 0x0A30) return;
+  ng::Renderer& renderer = g.core->renderer();
+  if (!renderer.ExportsPending()) return;
+  renderer.FinishExports();
+  ++x.exports;
+  if (x.trace_copies) std::fprintf(stderr, "[nui-export] apres dessin #%u : %08X + %X\n", x.draws, v & 0x1FFFFFFF, x.coher_size);
+  const uint32_t base = v & 0x1FFFFFFF, size = std::min(x.coher_size, 16u << 20);
+  for (uint32_t off = 0; off < size; off += 4096) {
+    const uint32_t n = std::min(4096u, size - off);
+    const uint8_t* src = renderer.ExportedBytes(base + off, n);
+    uint8_t* dst = rex::system::kernel_memory()->TranslatePhysical(base + off);
+    if (src && dst) {
+      std::memcpy(dst, src, n);
+      x.export_bytes += n;
+      if (g.watcher) g.watcher->Written(base + off, n);
+      renderer.GuestMemoryWritten();
+    }
+  }
+  if (x.trace_copies) {
+    // Mots de 16 bits gros-boutistes de la plage : non nuls et repartition modulo 4 (indice de joueur de la profondeur).
+    const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(base);
+    uint32_t nonzero = 0, mod[4] = {}, half[2] = {};
+    for (uint32_t k = 0; k + 2 <= size; k += 2) {
+      const uint32_t w = uint32_t(m[k]) << 8 | m[k + 1];
+      if (w) { ++nonzero; ++mod[w & 3]; }
+      if ((w & 3) == 1) ++half[(k >> 1) & 1];
+    }
+    if (size >= 0x28000) {
+      // Simulation du masque (PS 166C73E7, 160x120) : texel (2x, 2y) de la texture 320x240 k_16_16 en tuiles, mot haut, valeur mod 4.
+      uint32_t sim[4] = {};
+      for (uint32_t y = 0; y < 240; y += 2)
+        for (uint32_t xx = 0; xx < 320; xx += 2) {
+          const uint32_t o = uint32_t(xenos::TiledOffset2D(int32_t(xx), int32_t(y), 320, 2));
+          if (o + 2 > 0x4B000) continue;
+          ++sim[(uint32_t(m[o]) << 8 | m[o + 1]) & 3];
+        }
+      std::fprintf(stderr, "[nui-export] simulation du masque (tuiles, mot haut) mod 4 : %u %u %u %u\n", sim[0], sim[1], sim[2], sim[3]);
+    }
+    std::fprintf(stderr, "[nui-export] %08X : %u mots 16 bits non nuls, mod 4 : %u %u %u %u ; mod 1 en mot haut/bas %u/%u\n", base, nonzero, mod[0], mod[1], mod[2], mod[3], half[0], half[1]);
+  }
+}
+
+// Fenetres d'export des COHER_DEST_BASE_n du dessin : ouvertes une fois, remplies depuis la memoire invitee.
+void Pm4ExportWindows(Pm4Exec& x) {
+  const xenos::DeviceState st{x.state};
+  for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
+    const uint32_t b = st.Reg(r) & 0x1FFFFFFF;
+    if (!b) continue;
+    bool fresh = false;
+    uint8_t* window = g.core->renderer().ExportWindow(b, fresh);
+    if (window && fresh) {
+      const uint32_t n = std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b);
+      std::memcpy(window, rex::system::kernel_memory()->TranslatePhysical(b), n);
+    }
+  }
+}
+
+// Copie EDRAM -> memoire (RB_MODECONTROL = 6) : Resolve natif de la cible choisie, puis relecture dans la memoire invitee.
+void Pm4Copy(Pm4Exec& x) {
+  const xenos::DeviceState st{x.state};
+  const uint32_t control = st.Reg(0x2318), dest_info = st.Reg(0x231B);  // RB_COPY_CONTROL, RB_COPY_DEST_INFO
+  const uint32_t source = control & 7;                                    // 0..3 cible couleur, 4 profondeur
+  ng::ResolveCall resolve;
+  resolve.state.data = x.state;
+  resolve.flags = (source == 4 ? 4u : 0u) | (control & 0x300);  // 0x100 / 0x200 : effacement couleur / profondeur apres la copie
+  resolve.color_target = source < 4 ? source : 0;
+  resolve.unscaled = true;
+  ++x.copies;
+  ++g.resolves;
+  g.core->renderer().Resolve(resolve);
+  NuiResolveInfo info;
+  info.flags = resolve.flags;
+  info.dest = st.Reg(0x2319) & 0xFFFFF000;
+  info.pitch = st.Reg(0x231A) & 0x3FFF;
+  info.height = (st.Reg(0x231A) >> 16) & 0x3FFF;
+  info.rw = info.pitch;
+  info.rh = info.height;
+  info.endian = dest_info & 7;
+  info.format = (dest_info >> 7) & 0x3F;
+  info.number_type = (dest_info >> 13) & 7;
+  info.swap_red_blue = (dest_info >> 24) & 1;
+  {
+    static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
+    const int32_t copy_bias = int32_t(dest_info << 10) >> 26;  // bits 16-21, signe
+    const int32_t target_bias = source < 4 ? int32_t(st.Reg(kColorInfo[source]) << 6) >> 26 : 0;  // bits 20-25, signe
+    info.scale = std::ldexp(1.0f, copy_bias + target_bias);
+  }
+  const bool ok = NuiWriteBack(info, -1, false);
+  if (ok) ++x.readback;
+  if (ok && g.watcher) g.watcher->Written(info.dest, info.pitch * info.height * 16);  // borne haute (16 octets par pixel)
+  if (ok) g.core->renderer().GuestMemoryWritten();
+  if (x.trace_copies) {
+    uint32_t nz = 0;
+    const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(info.dest);
+    for (uint32_t k = 0; m && k < info.pitch * info.height; ++k) nz += ngpu::Be32(m + 4 * size_t(k)) != 0;
+    std::fprintf(stderr, "[nui-copy] #%u dest %08X %ux%u source %u controle %08X info %08X surface %08X couleur %08X %08X %08X %08X masque %08X : %s, %u mots non nuls (hote : %llu octets non nuls, max %g)\n", x.copies,
+                 info.dest, info.pitch, info.height, source, control, dest_info, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2003), st.Reg(0x2004),
+                 st.Reg(0x2005), st.Reg(xenos::reg::RB_COLOR_MASK), ok ? "relue" : "REFUSEE", nz, (unsigned long long)g_nui_host_nonzero, g_nui_host_max);
+  }
+}
+
+uint32_t MicrocodeObject(uint32_t address) {
+  std::lock_guard<std::mutex> lock(g_microcode_mutex);
+  const auto it = g_microcode.find(address);
+  return it == g_microcode.end() ? 0 : it->second;
+}
+// Diagnostic : l'adresse connue la plus proche d'un microcode inconnu (decalage d'adresse ou objet jamais vu).
+std::string MicrocodeNearest(uint32_t address) {
+  std::lock_guard<std::mutex> lock(g_microcode_mutex);
+  char b[64];
+  auto it = g_microcode.lower_bound(address);
+  uint32_t best = 0;
+  if (it != g_microcode.end()) best = it->first;
+  if (it != g_microcode.begin() && (!best || address - std::prev(it)->first < best - address)) best = std::prev(it)->first;
+  std::snprintf(b, sizeof b, "(proche %08X, %zu connus)", best, g_microcode.size());
+  return b;
+}
+
+void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
+  if (!(x.mask & x.select)) {
+    ++x.predicated;
+    return;
+  }
+  const xenos::DeviceState st{x.state};
+  const uint32_t mode = st.Reg(0x2208) & 7;  // RB_MODECONTROL : 4 couleur+profondeur, 5 profondeur, 6 copie
+  if (mode == 6) return Pm4Copy(x);
+  if (mode != 4 && mode != 5) {
+    ++x.other_mode;
+    return;
+  }
+  const uint32_t prim = initiator & 0x3F, source = (initiator >> 6) & 3, count = initiator >> 16;
+  const bool idx32 = (initiator >> 11) & 1;
+  if (!x.vs_known || !x.vs || (mode == 4 && x.ps && !x.ps_known)) {
+    ++x.immediate;  // shader interne (IM_LOAD_IMMEDIATE)
+    return;
+  }
+  const uint32_t vs_obj = MicrocodeObject(x.vs);
+  if (!vs_obj) {
+    ++x.unknown_shader;
+    ++x.unknown_microcode[x.vs];
+    return;
+  }
+  uint32_t ps_obj = 0;
+  if (mode == 4 && x.ps) {
+    ps_obj = MicrocodeObject(x.ps);
+    if (!ps_obj) {
+      ++x.unknown_shader;
+      ++x.unknown_microcode[x.ps];
+      return;
+    }
+  }
+  if (!CopyVsPhysical(x.base, vs_obj, g.vs_copy)) {
+    ++x.unknown_shader;
+    return;
+  }
+  DrawSource src;
+  src.primitive = prim;
+  src.count = count;
+  if (source == 2) {
+    src.start = st.Reg(0x2102);  // indices automatiques + VGT_INDX_OFFSET
+  } else if (source == 0 && dma) {
+    src.base_vertex = st.Reg(0x2102);
+    src.indices32 = idx32;
+    src.indices_address = index_base & 0x1FFFFFFF;
+    src.indices_size = count * (idx32 ? 4 : 2);
+  } else {
+    ++x.other_mode;  // indices en ligne : absents des tampons de dashnui
+    return;
+  }
+  const uint32_t mask = st.Reg(xenos::reg::RB_COLOR_MASK);
+  src.color_targets = 1;
+  src.pm4 = true;
+  for (uint32_t t = 1; t < 4; ++t)
+    if ((mask >> (4 * t)) & 0xF) src.color_targets = t + 1;
+  ++x.draws;
+  Pm4ExportWindows(x);
+  if (x.trace_copies) {
+    const uint8_t* f = x.state + xenos::device::kFetchConstants;
+    const auto key = [&](uint32_t obj) -> unsigned long long { auto it = g.objects.find(obj); return it == g.objects.end() ? 0ull : it->second.key; };
+    std::fprintf(stderr, "[nui-draw] #%u cles vs %016llX ps %016llX ; fetch0 d3 %08X d4 %08X fetch1 d3 %08X\n", x.draws, key(vs_obj), key(ps_obj),
+                 ngpu::Be32(f + 12), ngpu::Be32(f + 16), ngpu::Be32(f + 36));
+    {
+      std::string cs;
+      for (uint32_t c : {0u, 1u, 4u, 5u, 6u, 7u, 40u}) {
+        char t[96];
+        float v[4];
+        for (uint32_t i = 0; i < 4; ++i) {
+          const uint32_t w = ngpu::Be32(x.state + xenos::device::kPixelConstants + 16 * c + 4 * i);
+          std::memcpy(&v[i], &w, 4);
+        }
+        std::snprintf(t, sizeof t, " c%u(%g %g %g %g)", c, v[0], v[1], v[2], v[3]);
+        cs += t;
+      }
+      std::fprintf(stderr, "[nui-draw] #%u constantes PS%s\n", x.draws, cs.c_str());
+      std::string vcs;
+      for (uint32_t c = 0; c < 6; ++c) {
+        char t[96];
+        float v[4];
+        for (uint32_t i = 0; i < 4; ++i) {
+          const uint32_t w = ngpu::Be32(x.state + xenos::device::kVertexConstants + 16 * c + 4 * i);
+          std::memcpy(&v[i], &w, 4);
+        }
+        std::snprintf(t, sizeof t, " c%u(%g %g %g %g)", c, v[0], v[1], v[2], v[3]);
+        vcs += t;
+      }
+      std::fprintf(stderr, "[nui-draw] #%u constantes VS%s ; fetch16 d0-d5 %08X %08X %08X %08X %08X %08X\n", x.draws, vcs.c_str(),
+                   ngpu::Be32(f + 24 * 16), ngpu::Be32(f + 24 * 16 + 4), ngpu::Be32(f + 24 * 16 + 8), ngpu::Be32(f + 24 * 16 + 12),
+                   ngpu::Be32(f + 24 * 16 + 16), ngpu::Be32(f + 24 * 16 + 20));
+      std::string ts;
+      for (uint32_t slot = 0; slot < 32; ++slot) {
+        const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, slot);
+        if (!t.valid) continue;
+        char tb[80];
+        std::snprintf(tb, sizeof tb, " t%u:%08X %ux%u f%u sw%03X", slot, t.address, t.width, t.height, t.format, t.swizzle);
+        ts += tb;
+      }
+      std::fprintf(stderr, "[nui-draw] #%u textures%s\n", x.draws, ts.c_str());
+    }
+    for (uint32_t slot : {94u, 95u}) {
+      const uint32_t d0 = ngpu::Be32(f + 8 * slot), d1 = ngpu::Be32(f + 8 * slot + 4);
+      std::fprintf(stderr, "[nui-draw] #%u vfetch %u : %08X %08X", x.draws, slot, d0, d1);
+      const uint8_t* m = (d0 & 3) == 3 ? rex::system::kernel_memory()->TranslatePhysical(d0 & 0x1FFFFFFC) : nullptr;
+      for (uint32_t k = 0; m && k < (slot == 94 ? 16u : 12u); ++k) {
+        uint32_t w = ngpu::Be32(m + 4 * size_t((slot == 95 ? src.start * 3 : 0) + k));
+        if ((d1 & 3) == 0) w = __builtin_bswap32(w);  // boutisme 0 : octets dans l'ordre hote
+        float fv;
+        std::memcpy(&fv, &w, 4);
+        std::fprintf(stderr, " %g", fv);
+      }
+      std::fprintf(stderr, "\n");
+    }
+    std::fprintf(stderr, "[nui-draw] #%u vs %08X ps %08X prim %u n %u source %u debut %u cibles %u surface %08X couleur %08X mode %u fetch0 %08X %08X %08X fetch1 %08X %08X vport %08X %08X depth %08X masque %08X melange %08X mode_su %08X vte %08X vport_y %08X %08X z %08X %08X stencil %08X profondeur %08X\n",
+                 x.draws, x.vs, x.ps, prim, count, source, src.start, src.color_targets, st.Reg(0x2000), st.Reg(0x2001), mode, ngpu::Be32(f), ngpu::Be32(f + 4),
+                 ngpu::Be32(f + 8), ngpu::Be32(f + 24), ngpu::Be32(f + 28), st.Reg(0x210F), st.Reg(0x2110), st.Reg(0x2200), st.Reg(0x2104),
+                 st.Reg(0x2201), st.Reg(0x2205), st.Reg(0x2206), st.Reg(0x2111), st.Reg(0x2112), st.Reg(0x2113), st.Reg(0x2114), st.Reg(0x210D), st.Reg(0x2002));
+  }
+  ExecuteDraw(x.base, vs_obj, ps_obj, x.state, g.vs_copy.data(), uint32_t(g.vs_copy.size()), src, nullptr);
+}
+
+void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth);
+
+void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
+  auto A = [&](uint32_t k) { return k < n ? ngpu::Be32(a + 4 * size_t(k)) : 0u; };
+  switch (op) {
+    case 0x2D: {  // SET_CONSTANT (decalage | type << 16, valeurs)
+      const uint32_t ot = A(0), first = Pm4ConstBase((ot >> 16) & 0xFF);
+      if (first)
+        for (uint32_t k = 1; k < n; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k - 1, A(k));
+      break;
+    }
+    case 0x2F: {  // LOAD_ALU_CONSTANT (adresse, decalage | type << 16, taille en mots)
+      const uint32_t ot = A(1), first = Pm4ConstBase((ot >> 16) & 0xFF), size = A(2) & 0xFFF;
+      const uint8_t* src = rex::system::kernel_memory()->TranslatePhysical(A(0) & 0x1FFFFFFF);
+      if (first && src)
+        for (uint32_t k = 0; k < size; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k, ngpu::Be32(src + 4 * size_t(k)));
+      break;
+    }
+    case 0x27: {  // IM_LOAD (adresse | type, debut << 16 | taille)
+      const uint32_t at = A(0), type = at & 3, address = at & 0x1FFFFFFC;
+      if (type == 0) x.vs = address, x.vs_known = true;
+      else if (type == 1) x.ps = address, x.ps_known = true;
+      break;
+    }
+    case 0x2B: {  // IM_LOAD_IMMEDIATE : shader interne du D3D (dessins de synchronisation), sans objet
+      const uint32_t type = A(0) & 3;
+      if (type == 0) x.vs_known = false;
+      else if (type == 1) x.ps_known = false;
+      break;
+    }
+    case 0x22: Pm4Draw(x, A(1), A(2), n >= 4); break;  // DRAW_INDX (requete de visibilite, initiateur, [base, taille d'indices])
+    case 0x36: Pm4Draw(x, A(0), 0, false); break;       // DRAW_INDX_2 (initiateur, [indices en ligne])
+    case 0x60: x.mask = (x.mask & ~0xFFFFFFFFull) | A(0); break;                      // SET_BIN_MASK_LO
+    case 0x61: x.mask = (x.mask & 0xFFFFFFFFull) | uint64_t(A(0)) << 32; break;       // SET_BIN_MASK_HI
+    case 0x62: x.select = (x.select & ~0xFFFFFFFFull) | A(0); break;                  // SET_BIN_SELECT_LO
+    case 0x63: x.select = (x.select & 0xFFFFFFFFull) | uint64_t(A(0)) << 32; break;   // SET_BIN_SELECT_HI
+    case 0x3F: case 0x37:  // INDIRECT_BUFFER(_PFD)
+      if (depth < 4) Pm4Run(x, A(0), A(1) & 0xFFFFF, depth + 1);
+      break;
+    case 0x3C:  // WAIT_REG_MEM (fonction/espace, adresse|registre, reference, masque, intervalle)
+      if (x.trace_copies) {
+        const uint32_t addr = A(1);
+        const bool mem = (A(0) >> 4) & 1;
+        const uint32_t cur = mem ? ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : x.state ? 0u : 0u;
+        std::fprintf(stderr, "[nui-wait] dessins %u : WAIT_REG_MEM %08X %08X ref %08X masque %08X ; valeur actuelle %08X%s\n", x.draws,
+                     A(0), addr, A(2), A(3), cur, mem ? "" : " (registre)");
+      }
+      break;
+    case 0x3B: case 0x3D: case 0x3E: case 0x46: case 0x58: case 0x59: case 0x5B:  // traces : MEM_WRITE, REG_TO_MEM, EVENT_WRITE*...
+      if (x.trace_copies)
+        std::fprintf(stderr, "[nui-sync] dessins %u : op %02X %08X %08X %08X %08X\n", x.draws, op, A(0), A(1), A(2), A(3));
+      break;
+    // Synchronisation, evenements, caches : sans objet pour un rendu synchrone.
+    case 0x10: case 0x21: case 0x26: case 0x54:
+    case 0x5D: case 0x5E:
+      break;
+    default:
+      ++x.unknown_ops[op];
+      break;
+  }
+}
+
+void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
+  const uint8_t* p = rex::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF);
+  if (!p) return;
+  auto W = [&](uint32_t k) { return ngpu::Be32(p + 4 * size_t(k)); };
+  uint32_t i = 0;
+  while (i < words) {
+    const uint32_t h = W(i);
+    switch (h >> 30) {
+      case 0: {  // ecriture de registres consecutifs (ou d'un seul, bit 15)
+        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, reg = h & 0x7FFF;
+        const bool one = h & 0x8000;
+        for (uint32_t k = 0; k < n && i + 1 + k < words; ++k) Pm4Reg(x, reg + (one ? 0 : k), W(i + 1 + k));
+        i += 1 + n;
+        break;
+      }
+      case 1:  // deux registres
+        if (i + 2 < words) {
+          Pm4Reg(x, h & 0x7FF, W(i + 1));
+          Pm4Reg(x, (h >> 11) & 0x7FF, W(i + 2));
+        }
+        i += 3;
+        break;
+      case 2:
+        ++i;
+        break;
+      default: {
+        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, op = (h >> 8) & 0x7F;
+        if (i + n < words + 1) Pm4Op(x, op, p + 4 * size_t(i + 1), std::min(n, words - i - 1), depth);
+        i += 1 + n;
+        break;
+      }
+    }
+  }
+}
+
+void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi) {
+  t_front = g_nui_front;
+  std::lock_guard<std::mutex> lock(g.mutex);
+  if (!g.device || !EnsureCore()) return;
+  CloseInline(base);
+  BeginFrameIfNeeded();
+  alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
+  Snapshot(base, state);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
+  Pm4Exec x;
+  x.base = base;
+  x.state = state;
+  x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
+  static const bool copies_log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '2'; }();
+  static std::map<uint32_t, uint64_t> traced;
+  static const uint64_t trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::strtoull(e, nullptr, 0) : 40ull; }();
+  // Trace d'une image : a partir de la trace_at-ieme execution, le premier tampon a selecteur (passe de tete) dont le parametre de
+  // joueur (1DB9E000 + 0x20) n'est pas nul, puis le tampon suivant de chaque adresse (meme image).
+  static int trace_phase = 0;  // 0 attente, 1 image en cours, 2 fait
+  static std::set<uint32_t> traced_frame;
+  bool trace_now = false;
+  if (copies_log && ++traced[cmdbuf] >= trace_at && trace_phase < 2) {
+    const uint32_t player = ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(0x1DB9E020));
+    if (trace_phase == 0 && select_hi && player) { trace_phase = 1; traced_frame.clear(); }
+    if (trace_phase == 1) {
+      if (traced_frame.count(cmdbuf)) trace_phase = 2;
+      else { traced_frame.insert(cmdbuf); trace_now = true; }
+    }
+    if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
+  }
+  x.trace_copies = trace_now;
+  if (x.trace_copies)
+    for (const auto& [what, n] : g.core->renderer().stats()) std::fprintf(stderr, "[nui-cmd] noyau avant %08X : %s : %u\n", cmdbuf, what.c_str(), n);
+  uint32_t segments = 0;
+  for (uint32_t p = ngpu::Be32(base + cmdbuf + 0x74); p && segments < 256; p = ngpu::Be32(base + p)) {
+    const uint32_t n = ngpu::Be32(base + p + 4);
+    for (uint32_t k = 0; k < n && segments < 256; ++k, ++segments)
+      Pm4Run(x, ngpu::Be32(base + p + 12 + 8 * k), ngpu::Be32(base + p + 8 + 8 * k) & 0xFFFFFF, 0);
+  }
+  static const bool log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '1' || e[0] == '2'); }();
+  static std::map<uint32_t, uint64_t> runs;
+  const uint64_t r = ++runs[cmdbuf];
+  if (log && (r <= 3 || r % 300 == 0)) {
+    std::string ops, micro;
+    for (const auto& [op, c] : x.unknown_ops) ops += " " + std::to_string(op) + ":" + std::to_string(c);
+    for (const auto& [m, c] : x.unknown_microcode) {
+      char b[32];
+      std::snprintf(b, sizeof b, " %08X:%u", m, c);
+      micro += b + MicrocodeNearest(m);
+    }
+    std::fprintf(stderr, "[nui-cmd] tampon %08X (selecteur %08X, execution %llu) : %u segments, %u dessins, %u copies (%u relues), %u predication, %u shader inconnu, %u shader interne, %u autre, %u exports (%u octets) ; opcodes inconnus%s ; microcode inconnu%s\n",
+                 cmdbuf, select_hi, (unsigned long long)r, segments, x.draws, x.copies, x.readback, x.predicated, x.unknown_shader, x.immediate, x.other_mode, x.exports, x.export_bytes,
+                 ops.empty() ? " -" : ops.c_str(), micro.empty() ? " -" : micro.c_str());
+  }
+  // Le front de dashnui ne presente jamais (pas de Swap) : sans fin d'image, tampons d'envoi de debordement, tampons et textures
+  // retires ne sont jamais rendus (fuite mesuree : 22,5 Go de memoire partagee lavapipe, OOM le 2026-12-04 13:09). Une image par tampon.
+  g.core->renderer().EndFrame(0);
+  g.in_frame = false;
+}
+}  // namespace
+
+// Diagnostic (DASH_NGPU_NUIPARAMS=N) : 1DB9E000 (sommets/parametres de l'emplacement 94) aux N premiers appels 11561 / InsertCallback.
+static void NuiParamsTrace(const char* where, uint32_t a, uint32_t b) {
+  static const long limit = [] { const char* e = std::getenv("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
+  static std::atomic<long> n{0};
+  if (!limit || where[0] != '1' || !a) return;  // appels 11561 avec un tampon seulement
+  const long k = ++n;
+  if (k > limit && k % 30) return;
+  const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(0x1DB9E000);
+  std::fprintf(stderr, "[nui-params] %ld %s %08X %08X :", k, where, a, b);
+  for (int i = 0; i < 16; ++i) std::fprintf(stderr, " %08X", ngpu::Be32(m + 4 * i));
+  std::fprintf(stderr, "\n");
+}
+
+// 11561 (dev, jeton, tampon, selecteur) : appel asynchrone d'un tampon de commande (voir plus haut). L'original remplit le creneau ;
+// le tampon est ensuite execute nativement.
+NGPU_HOOK(921A7F08) {
+  const uint32_t cmdbuf = ctx.r5.u32, select_hi = ctx.r6.u32;
+  NuiParamsTrace("11561", cmdbuf, select_hi);
+  {
+    static const long limit = [] { const char* e = std::getenv("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
+    static std::atomic<long> calls{0};
+    const long k = ++calls;
+    if (limit && (k <= limit || k % 50 == 0))
+      std::fprintf(stderr, "[nui-11561] %ld r3 %08X r4 %08X r5 %08X r6 %08X r7 %08X lr %08X\n", k, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,
+                   ctx.r6.u32, ctx.r7.u32, uint32_t(ctx.lr));
+  }
+  NGPU_ORIG(921A7F08);
+  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUICMD"); return !e || std::strcmp(e, "0") != 0; }();
+  if (on && cmdbuf && g_nui_front) ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
+  return true;
+}
+
 // InsertCallback(dev, type, fonction, contexte) : voir null_gpu.cpp. Seulement pour les appels de dashnui.xex (la chaine de suivi du
 // squelette en depend) ; ceux de la bibliotheque D3D elle-meme (sub_921966E0...) gardent leur comportement, sans GPU pour les executer.
 #ifdef NGP_InsertCallback
 NGPU_HOOK(NGP_InsertCallback) {
   const uint32_t type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32, lr = uint32_t(ctx.lr);
+  if (InNui(lr)) NuiParamsTrace("InsertCallback", fn, context);
   NGPU_ORIG(NGP_InsertCallback);
   static const bool relay = [] { const char* e = std::getenv("DASH_NGPU_GPUCALLBACKS"); return !e || std::strcmp(e, "0") != 0; }();  // =0 : diagnostic (ancien comportement)
   if (relay && InNui(lr)) ngpu::NullGpuInsertCallback(type, fn, context);

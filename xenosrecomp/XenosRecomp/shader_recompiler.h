@@ -30,11 +30,15 @@ struct ShaderRecompiler : StringBuffer
     bool invalid = false;   // conteneur incohérent (table de définitions hors bornes) : le shader est écarté par l'appelant
     bool usesMemoryExport = false;
     bool trialsExt = false;
+    bool memExportExt = false;  // export memoire (eA/eM) : Trials, ou rendu natif des Dashboards (XENOS_RECOMP_NGPU)
+    bool ngpuExt = false;       // XENOS_RECOMP_NGPU : constantes partagees de ngpu_core (export memoire, transformation VTE)
     const uint8_t* constantTableData = nullptr;
     std::unordered_map<uint32_t, VertexElement> vertexElements;
     // vfetch indexés par un registre autre que l'indice du sommet (r0) : adresse -> rang de l'élément
     // dans le header (entrée de la table des fetchs indexés des constantes partagées).
     std::unordered_map<uint32_t, uint32_t> indexedElements;
+    // vfetch non declare (rendu natif ngpu) : emplacement et pas du dernier vfetch complet, repris par les mini-fetch.
+    uint32_t rawFetchSlot = 0, rawFetchStride = 0;
     std::unordered_map<uint32_t, std::string> interpolators;
     std::unordered_map<uint32_t, const ConstantInfo*> float4Constants;
     // Registers given literal values by the definition table (local cN).

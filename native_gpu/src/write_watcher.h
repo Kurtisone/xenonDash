@@ -26,6 +26,8 @@ class PhysicalWriteWatcher : public native_gpu::WriteWatcher {
     memory_->EnablePhysicalMemoryAccessCallbacks(address, size, true, false);
     return stamp;
   }
+  // Ecriture faite par l'hote (relecture de copie EDRAM, export memoire) : invisible aux rappels d'acces, signalee ici.
+  void Written(uint32_t address, uint32_t size) { OnWrite(this, address, size, false); }
   bool Dirty(uint32_t address, uint32_t size, uint32_t stamp) override {
     if (!size) return false;
     const uint32_t first = (address & 0x1FFFFFFF) >> 12;
