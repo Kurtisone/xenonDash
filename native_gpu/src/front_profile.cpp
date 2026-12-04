@@ -667,13 +667,84 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       std::fprintf(stderr, " | v0:");
       for (int c = 0; c < 4 && src.vertices; ++c) std::fprintf(stderr, " %g", BeF32(src.vertices + 4 * c));
       std::fputc('\n', stderr);
+      if (prim == 1) {  // listes de points : sprites (taille, param_gen) et texture 0
+        const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, 0);
+        std::fprintf(stderr, "     points: SQ_PROGRAM_CNTL=%08X SQ_CONTEXT_MISC=%08X SQ_INTERPOLATOR_CNTL=%08X PA_SU_POINT_SIZE=%08X MINMAX=%08X"
+                     " PA_SU_SC_MODE_CNTL=%08X | tex0 valid=%d fmt=%u %ux%u addr=%08X\n", st.Reg(0x2180), st.Reg(0x2181), st.Reg(0x2182), st.Reg(0x2280),
+                     st.Reg(0x2281), st.Reg(0x2205), t.valid, t.format, t.width, t.height, t.address);
+        std::fprintf(stderr, "     points: vsc0 hex %08X %08X %08X %08X | COHER_DEST_BASE_0..7", Be32(state + xenos::device::kVertexConstants),
+                     Be32(state + xenos::device::kVertexConstants + 4), Be32(state + xenos::device::kVertexConstants + 8),
+                     Be32(state + xenos::device::kVertexConstants + 12));
+        for (uint32_t r = 0x2006; r <= 0x200D; ++r) std::fprintf(stderr, " %08X", st.Reg(r));
+        std::fputc('\n', stderr);
+      }
+      for (uint32_t slot = 0; slot < 32; ++slot) {  // textures liees (consommateurs des exports, VTF)
+        const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, slot);
+        if (t.valid && (slot == 0 || prim == 1))
+          std::fprintf(stderr, "     tex%u fmt=%u %ux%u pitch=%u tiled=%d addr=%08X entier=%d signe=%d exp=%d\n", slot, t.format, t.width, t.height, t.pitch, t.tiled,
+                       t.address, t.is_integer, t.is_signed, t.exp_adjust);
+      }
     }
   }
   if (Evlog() && g.draws <= 40) {
     std::fprintf(stderr, "[ev] draw %llu prim=%u count=%u stride=%u vs=%016llX ps=%016llX inline=%d indexed=%d\n", (unsigned long long)g.draws, prim, src.count,
                  src.stride, (unsigned long long)vs->key, (unsigned long long)(ps ? ps->key : 0), src.vertices != nullptr, src.indices != nullptr || src.indices_address != 0);
   }
+  // Export memoire (memexport) d'un dessin D3D : fenetres des COHER_DEST_BASE_n ouvertes avant le dessin, puis GPU attendu et
+  // plage ecrite recopiee dans la memoire invitee (comme Pm4Reg pour les tampons de commandes de dashnui). Plage = descripteur de flux
+  // en constante VS c0 (XenosRecomp : MemExportStreamConstant). Cas mesure : cadre Kinect du menu, 3 passes de 12288 points
+  // (vs CE950F3EB8C7788D, k_16 128x96 vers 1DBB6000 / 1DBB0000) lues ensuite comme texture par le quad du cadre ; sans export, cadre noir.
+  // DASH_NGPU_D3DEXPORT=0 : desactive (diagnostic).
+  uint32_t export_base = 0, export_size = 0;
+  {
+    static const bool on = [] { const char* e = std::getenv("DASH_NGPU_D3DEXPORT"); return !e || e[0] != '0'; }();
+    const xenos::DeviceState st{state};
+    bool any = false;
+    for (uint32_t r = 0x2006; on && r <= 0x200D; ++r) {
+      const uint32_t b = st.Reg(r) & 0x1FFFFFFF;
+      if (!b) continue;
+      bool fresh = false;
+      uint8_t* window = g.core->renderer().ExportWindow(b, fresh);
+      if (!window) continue;
+      any = true;
+      if (fresh) std::memcpy(window, rex::system::kernel_memory()->TranslatePhysical(b), std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b));
+    }
+    const uint8_t* c0 = state + xenos::device::kVertexConstants;
+    const uint32_t sx = Be32(c0), sy = Be32(c0 + 4), sz = Be32(c0 + 8), sw = Be32(c0 + 12);
+    if (any && sx >> 30 == 1 && sy >> 23 == 0x96 && sz >> 23 == 0x96 && sw >> 23 == 0x96) {
+      int log2 = -1;  // shader_common.h, exportPack
+      switch ((sz >> 8) & 63) {
+        case 2: case 8: case 9: log2 = 0; break;
+        case 3: case 4: case 5: case 10: case 15: case 24: case 30: log2 = 1; break;
+        case 6: case 14: case 50: case 7: case 54: case 16: case 55: case 17: case 56: case 25: case 31: case 36: log2 = 2; break;
+        case 26: case 32: case 37: log2 = 3; break;
+        case 38: log2 = 4; break;
+      }
+      const uint32_t count = sw & 0x7FFFFF, index = sy & 0x7FFFFF;
+      if (log2 >= 0 && count > index) {
+        export_base = ((sx & 0x3FFFFFFF) << 2) + (index << log2);
+        export_size = std::min((count - index) << log2, 16u << 20);
+      }
+    }
+  }
   g.core->renderer().Draw(call);
+  if (export_size) {
+    ng::Renderer& renderer = g.core->renderer();
+    if (renderer.ExportsPending()) {
+      renderer.FinishExports();
+      static uint64_t flushes = 0;
+      if (++flushes == 1) std::fprintf(stderr, "[ngpu] export memoire D3D : %08X + %X (premier, vs %016llX)\n", export_base, export_size, (unsigned long long)vs->key);
+      for (uint32_t off = 0; off < export_size; off += 4096) {
+        const uint32_t n = std::min(4096u, export_size - off);
+        const uint8_t* from = renderer.ExportedBytes(export_base + off, n);
+        uint8_t* to = rex::system::kernel_memory()->TranslatePhysical(export_base + off);
+        if (!from || !to) continue;
+        std::memcpy(to, from, n);
+        if (g.watcher) g.watcher->Written(export_base + off, n);
+      }
+      renderer.GuestMemoryWritten();
+    }
+  }
 }
 
 // Cloture le dessin ouvert par BeginVertices (appelee avec g.mutex tenu).
