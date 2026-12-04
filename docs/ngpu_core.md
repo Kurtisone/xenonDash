@@ -79,7 +79,7 @@ Adresses, tables, rampe d'affichage : `historique/ngpu_core.md`.
 - 13604 : 258 conteneurs. ✗ VS à tfetch (sampler 19 ; XenosRecomp 0-15, noyau 16 fetch) ex `2F1495350021EBE2` (créé à l'exécution). Échecs : `<root>/shaders/<partie>-echecs.txt`.
 - 6770 : 221 (UI 70 ✓ ; WMV 151 : 64 VS memexport ✗). 
 - Recherche : `DASH_NGPU_SHADERS` / `DASH_HUD_SHADERS` sinon `<game_data_root>/shaders/{dash,hud}` (`dash_app_base.cpp`). Dossier absent : 1 ligne `[ngpu] ERREUR` ; incomplet : 1/shader. `DASH_NGPU_MISSING=d` écrit les conteneurs manquants → `dash_shaders.py missing`.
-- Import AppImage (`xenondash_import.py --native-shaders`) : dash ← `dash.xex`, hud ← `$flash_xam.xex` (→`<root>/xam.xex`, rekey, `python3-cryptography`) ; partie en échec `ÉCHEC` sans interrompre. `<partie>.stamp` = SHA XEX + binaire XenosRecomp + `SHADER_VERSION` ; `--regen-shaders`. ~20 s. `usr/share/xenondash/gpu`=`native`. Outils : `XD_XENOSRECOMP`, `XD_XXHSUM`.
+- Import AppImage (`xenondash_import.py --native-shaders`) : dash ← `dash.xex`, hud ← `$flash_xam.xex` (→`<root>/xam.xex`, rekey, `python3-cryptography`) ; partie en échec `ÉCHEC` sans interrompre. conteneurs de `dashnui.xex` (41) traduits avec `XENOS_RECOMP_NGPU=1` (sans : 0 squelette), les autres sans. `<partie>.stamp` = SHA XEX + binaire XenosRecomp + `SHADER_VERSION` (3) ; `--regen-shaders`. ~20 s. `usr/share/xenondash/gpu`=`native`. Outils : `XD_XENOSRECOMP`, `XD_XXHSUM`.
 
 ## Parité (lavapipe, `framecmp.py` vs oracle)
 

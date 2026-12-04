@@ -37,7 +37,7 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "2"
+SHADER_VERSION = "3"
 
 
 def say(msg):
@@ -84,12 +84,17 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
         pe = os.path.join(tmp, "dash.pe")
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "dash_xexinfo.txt"))
         ds.extract(pe, bins)
+        done, fails = ds.translate(bins, new, xenos_root, log=say)
         for i, extra in enumerate(extra_xex or []):  # dashnui.xex : shaders du suivi du squelette (GPU), même dossier de sortie
             epe = os.path.join(tmp, f"extra{i}.pe")
             pd.run([pd.XEXINFO, extra, epe], log_path=os.path.join(tmp, f"extra{i}_xexinfo.txt"))
             say(f"{part} : conteneurs de {os.path.basename(extra)}")
-            ds.extract(epe, bins)
-        done, fails = ds.translate(bins, new, xenos_root, log=say)
+            ebins = os.path.join(tmp, f"{part}-extra{i}")
+            if not ds.extract(epe, ebins):  # dash.nuihub.xex : aucun conteneur
+                continue
+            # XENOS_RECOMP_NGPU (export mémoire, sommets en coordonnées de fenêtre) : sans lui, aucun squelette suivi.
+            n, extra_fails = ds.translate(ebins, new, xenos_root, log=say, ngpu=True)
+            done, fails = done + n, fails + extra_fails
     else:
         src = os.path.join(tmp, "xam_rekey.xex")
         pd.run([sys.executable, os.path.join(HERE, "xex_rekey.py"), xex, src])
