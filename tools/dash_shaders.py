@@ -100,14 +100,17 @@ def extract(image, out):
     return n
 
 
-def batch(src, out, root, text_fix=None, log=None):
+def batch(src, out, root, text_fix=None, log=None, ngpu=False):
     """XenosRecomp puis dxc sur chaque <src>/ui/*.bin -> <out>/ui_<nom>.spv (comme tools/xenos_batch.py, avec progression).
-    `text_fix(hlsl) -> hlsl` : retouche facultative du HLSL produit. Renvoie la liste des échecs (nom, étape, cause)."""
+    `text_fix(hlsl) -> hlsl` : retouche facultative du HLSL produit ; `ngpu` : XENOS_RECOMP_NGPU.
+    Renvoie la liste des échecs (nom, étape, cause)."""
     X = f"{root}/build/XenosRecomp/XenosRecomp"
     DXC = f"{root}/thirdparty/dxc-bin/bin/x64/dxc-linux"
     INC = f"{root}/XenosRecomp/shader_common.h"
     libs = [p for p in (f"{root}/build/XenosRecomp", f"{root}/thirdparty/dxc-bin/lib/x64") if os.path.isdir(p)]
     env = dict(os.environ, LD_LIBRARY_PATH=":".join(libs + [os.environ.get("LD_LIBRARY_PATH", "")]).rstrip(":"))
+    if ngpu:
+        env["XENOS_RECOMP_NGPU"] = "1"
     os.makedirs(out, exist_ok=True)
     files = sorted(f for f in os.listdir(os.path.join(src, "ui")) if f.endswith(".bin"))
     fails = []
@@ -159,7 +162,7 @@ def keys(bindir, spvdir, out):
     return done, untranslated
 
 
-def translate(bindir, out, root, text_fix=None, log=print):
+def translate(bindir, out, root, text_fix=None, log=print, ngpu=False):
     """Traduit tous les .bin de `bindir` vers <out>/<cle>.spv. Renvoie (nombre, échecs)."""
     tmp = tempfile.mkdtemp(prefix="dashsh-")
     try:
@@ -167,7 +170,7 @@ def translate(bindir, out, root, text_fix=None, log=print):
         for name in os.listdir(bindir):
             if name.endswith(".bin"):
                 shutil.copyfile(os.path.join(bindir, name), os.path.join(tmp, "ui", name))
-        fails = batch(tmp, tmp + "-out", root, text_fix, log)
+        fails = batch(tmp, tmp + "-out", root, text_fix, log, ngpu)
         done, untranslated = keys(os.path.join(tmp, "ui"), tmp + "-out", out)
         print(f"{done} shaders nommes par cle -> {out} ({len(untranslated)} non traduit(s))", flush=True)
         deja = {n for n, _, _ in fails}

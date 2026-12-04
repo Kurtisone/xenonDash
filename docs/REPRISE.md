@@ -42,7 +42,7 @@ Fait 4/12 soir, 3 causes en chaîne (chacune mesurée, capture regardée ; `kine
 - masques `DXT3A_AS_1_1_1_1` écrits par copie : rouge = bit 0 du quartet (VS `DF517706E3D0D1F2` les relit en 16_16_16_16 entiers) → un triangle sur deux éliminé (`MarkLowRedMask`) ;
 - alias EDRAM couleur → stencil : moitiés de 40 échantillons de chaque tuile de 80 échangées (`AliasColorToDepth`) → forêt écrite sur des colonnes fausses.
 Résultat : `rec5` suivi < 1 s (2/2), tenu jusqu'au rebouclage (~56 s, reprise 0,5 s) ; `rec4` suivi à 19 s ; banc visuel 10/10.
-⚠ Données utilisateur : shaders à retraduire (`--regen-shaders` ; AppImage neuve : tampon d'empreinte → automatique). Banc : `DASH_NGPU_SHADERS=<dossier retraduit>` tant que l'instantané `refs` est ancien.
+✓ Chemin utilisateur corrigé (4/12 soir) : la génération ne posait pas `XENOS_RECOMP_NGPU` → 0 suivi hors jeu retraduit à la main ; `dashnui.xex` traduit en mode NGPU, `SHADER_VERSION` 3 → régénération automatique (vérifiée sur copie des données). Banc : `DASH_NGPU_SHADERS=<dossier retraduit>` tant que l'instantané `refs` est ancien.
 Reste : capture FIRSTUSE noire malgré le suivi ; au menu (NUI léger `40000332`) 0 suivi, cadre noir ; 4ᵉ sommet des rectangles calculé avant le VS (NaN sur v0 : 1 triangle éliminé au lieu du rectangle) ; coût CPU/GPU du suivi sur Deck non mesuré.
 Diagnostics (env) : `DASH_NGPU_NUICMDLOG=2` + `DASH_NGPU_NUICMDAT=150` + `DASH_NGPU_NUIDRAWREAD=1` (trace seulement si un joueur est détecté), `DASH_NGPU_NUIDUMP=dossier`, `DASH_NGPU_TEXSTAT=adresse`, `DASH_NGPU_ALIASLOG` ; mémoire physique : `/proc/<pid>/mem` à `100000000+A0000000+phys` (⚠ fenêtre `E0000000` décalée de 0x1000).
 
