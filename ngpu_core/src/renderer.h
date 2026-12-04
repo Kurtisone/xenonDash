@@ -179,6 +179,8 @@ class Renderer {
   // Copie PM4 reecrite en memoire invitee (format de destination converti sur le CPU) : la texture resolue hote, au format de la
   // cible source, n'est plus celle que les passes suivantes echantillonnent (masque DXT3A_AS_1_1_1_1 de dashnui) ; la memoire fait foi.
   void ForgetResolved(uint32_t address);
+  // Diagnostic (trace PM4) : cible couleur `target` de l'etat courant relue apres un dessin : pixels non nuls et leur rectangle.
+  std::string DebugColorStats(const xenos::DeviceState& state, uint32_t target);
   void FinishExports();
   bool ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
                        uint32_t& bytes_per_pixel, float& scale_x, float& scale_y);
