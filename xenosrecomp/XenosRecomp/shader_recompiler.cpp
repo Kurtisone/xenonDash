@@ -494,6 +494,11 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case TextureDimension::TextureCube:
         out += ", cubeMapData";
         break;
+    case TextureDimension::Texture3D:
+        // Décalage en texels, couche comprise (dashnui : les 4 couches d'une 2D empilée lues à la même coordonnée).
+        if (instr.opcode == FetchOpcode::TextureFetch && (instr.offsetX || instr.offsetY || instr.offsetZ))
+            print(", float3({}, {}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f, instr.offsetZ * 0.5f);
+        break;
     }
 
     out += (trialsExt && instr.opcode == FetchOpcode::TextureFetch) ? "))." : ").";

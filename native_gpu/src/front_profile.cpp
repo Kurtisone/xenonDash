@@ -1115,7 +1115,7 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
           // Cible 8888 copiee dans l'ordre memoire (Renderer::Resolve mode 3 : x = bleu) : composantes logiques retablies
           // (masque de dashnui : joueur 1 rouge, 2 vert, 3 les deux ; la foret relit x + 2y + 4z + 8w).
           if (fmt == plume::RenderFormat::R8G8B8A8_UNORM) std::swap(v[0], v[2]);
-          const uint64_t nibble = (v[0] >= 0.5f ? 8u : 0u) | (v[1] >= 0.5f ? 4u : 0u) | (v[2] >= 0.5f ? 2u : 0u) | (v[3] >= 0.5f ? 1u : 0u);
+          const uint64_t nibble = (v[0] >= 0.5f ? 1u : 0u) | (v[1] >= 0.5f ? 2u : 0u) | (v[2] >= 0.5f ? 4u : 0u) | (v[3] >= 0.5f ? 8u : 0u);
           bits |= nibble << (4 * i);
         }
         uint8_t block[8];
@@ -1124,6 +1124,7 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
         std::memcpy(mem + xenos::TiledOffset2D(int32_t(info.x + bx), int32_t(info.y + by), info.pitch, 3), block, 8);
       }
     }
+    g.core->renderer().MarkLowRedMask(info.dest);
     return true;
   }
   // Taille du pixel de destination : celle du format de la copie (le pixel hote est converti) ; format inconnu : rien d'ecrit.

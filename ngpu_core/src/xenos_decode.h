@@ -434,7 +434,9 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
 // bit 3 rouge, bit 2 vert, bit 1 bleu, bit 0 alpha (ordre du runtime, XeDXT3AAs1111TwoBlocksRowToBGRA4).
 // Décompresse `blocks_x` x `blocks_y` blocs en texels R8G8B8A8 (0 ou 255), rangées de
 // `blocks_x * 4` texels.
-inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
+// `red_low` : ordre inverse (bit 0 rouge ... bit 3 alpha), celui des masques que dashnui ecrit par copie : son vertex shader de
+// classification les relit en 16_16_16_16 entiers et teste le bit 0 de chaque quartet, sa foret les relit en x + 2y + 4z + 8w.
+inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out, bool red_low = false) {
   const size_t row_texels = size_t(blocks_x) * 4;
   for (uint32_t by = 0; by < blocks_y; ++by) {
     for (uint32_t bx = 0; bx < blocks_x; ++bx) {
@@ -444,10 +446,7 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
       for (uint32_t i = 0; i < 16; ++i) {
         const uint32_t nibble = uint32_t(bits >> (4 * i)) & 0xF;
         uint8_t* texel = out + ((size_t(by) * 4 + i / 4) * row_texels + size_t(bx) * 4 + i % 4) * 4;
-        texel[0] = (nibble & 8) ? 255 : 0;
-        texel[1] = (nibble & 4) ? 255 : 0;
-        texel[2] = (nibble & 2) ? 255 : 0;
-        texel[3] = (nibble & 1) ? 255 : 0;
+        for (uint32_t c = 0; c < 4; ++c) texel[c] = (nibble & (red_low ? 1u << c : 8u >> c)) ? 255 : 0;
       }
     }
   }
