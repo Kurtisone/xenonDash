@@ -132,7 +132,7 @@ XMP → XAM : `MediaSourceSelection.xur` (`dashcommon.xzp`) envoie `0007002B` (H
 | `DASH_HUD_{RESOLVES,EVLOG,DUMP,STATS,DRAWRANGE,TEXDUMP,CALLERS,D3D_TRACE,D3D_SEQ,D3D_SEQT,D3D_DEVDUMP,D3D_PROBE}` | traces `hud_front.cpp`, `hud_d3d_trace.cpp` |
 | `DASH_TRACE_VD{,_SCAN,_DUMP}` | tampon système |
 | `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_WATCH_APPS` (`817E4B64`) | |
-| `DASH_TEST_{MSGBOX,KEYBOARD,SIGNIN,CREATEPROFILE,GUIDE}=s`, `DASH_TEST_BUILDBOX=start\|fail\|progress` (`_WAIT`), `DASH_TEST_UI=s`+`DASH_TEST_UI_CALL="Import:a,b,w:txt;…"`, `DASH_TEST_PEEK=addr` | fenêtres sans manette |
+| `DASH_TEST_{MSGBOX,KEYBOARD,SIGNIN,CREATEPROFILE,GUIDE}=s`, `DASH_TEST_BUILDBOX=start\|fail\|progress` (`_WAIT`), `DASH_TEST_UI=s`+`DASH_TEST_UI_CALL="Import:a,b,w:txt;…"`, `DASH_TEST_PEEK=addr`, `DASH_TEST_NAV=s`+`DASH_TEST_NAV_PARAM=hex` (données de lancement XAM {+4 = param} + `0x80040016`) | fenêtres sans manette |
 | `DASH_RETURN_CHANNEL=0`, `DASH_AUDIO=nop`, `DASH_RETURNED_FROM`, `DASH_XENIA`, `DASH_AVATAR_EXE` | |
 | `REX_LOG_THREADS`, `REX_LOG_DLLMAIN`, `REX_ALIAS_XEX_HEAPS` | runtime |
 

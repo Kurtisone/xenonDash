@@ -10,6 +10,7 @@
 // ne la voyait jamais, le Guide se fermait et rien ne s'ouvrait. On la rediffuse vers le HLE avant l'original.
 #include <cstdint>
 
+#include "../../../common/src/xam_navigate.h"
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
@@ -23,6 +24,7 @@ extern "C" void sub_8187E240(PPCContext& __restrict ctx, uint8_t* base) {
   const uint32_t id = ctx.r3.u32, param = ctx.r4.u32;
   if (id == kDashNavigate) {
     REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} rediffusée vers le HLE du Dashboard", id, param);
+    dash::XamNavigatePending().store(true);  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
     REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
   }
   __imp__sub_8187E240(ctx, base);
