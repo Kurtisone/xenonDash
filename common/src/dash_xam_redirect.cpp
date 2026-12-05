@@ -424,6 +424,22 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     states += fmt::format("{}{}/{:X}", i ? " " : "", st, rd(frame + 0x34 + 448 * i));
   }
   std::lock_guard<std::mutex> lock(mu);
+  // Joueur engagé vu par XAM ([[81BFB4B0]+280], ce que rend XamNuiHudGetEngagedTrackingID ; mesuré au banc 6/12) : chaque changement,
+  // avec les identifiants des squelettes suivis (Sign in Kinect vide si 0 ou si l'identifiant ne correspond à aucun squelette).
+  {
+    static uint32_t last_engaged = 0xFFFFFFFFu;
+    static int engaged_lines = 0;
+    const uint32_t obj = rd(0x81BFB4B0u);
+    const uint32_t engaged = obj ? rd(obj + 280) : 0;
+    if (engaged != last_engaged && engaged_lines < 200) {
+      ++engaged_lines;
+      std::string ids;
+      for (uint32_t i = 0; i < 6; ++i)
+        if (rd(frame + 0x30 + 448 * i) == 2) ids += fmt::format("{}{:X}", ids.empty() ? "" : " ", rd(frame + 0x34 + 448 * i));
+      REXLOG_INFO("[nui] joueur engagé (XAM) : {:X} -> {:X} ; squelettes suivis [{}]", last_engaged, engaged, ids);
+      last_engaged = engaged;
+    }
+  }
   // Articulations du 1er squelette suivi toutes les 2 s (300 lignes au plus) : squelette de 448 o à +0x30 ; position +0x10,
   // SkeletonPositions[20] (x, y, z, w flottants) à +0x20, états [20] à +0x160 (0 absent, 1 déduite, 2 suivie). Indices NUI :
   // 1 colonne, 2 centre des épaules, 4/8 épaules, 5/9 coudes, 6/10 poignets, 7/11 mains (gauche/droite). Sert aux défauts de
@@ -509,6 +525,16 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
                 static_cast<uint32_t>(ctx.lr));
   }
   if (std::string_view(s.name) == "XamNuiSkeletonScoreUpdate") LogSkeletonFrame(ctx.r3.u32, base);
+  // Joueur engagé (Sign in Kinect : signin.xex lit XamNuiHudGetEngagedTrackingID, vide si 0) : chaque changement demandé par dash.
+  if (std::string_view(s.name) == "XamNuiHudSetEngagedTrackingID") {
+    static uint32_t last = 0xFFFFFFFFu;
+    static int lines = 0;
+    if (ctx.r3.u32 != last && lines < 200) {
+      ++lines;
+      REXLOG_INFO("[nui] joueur engagé demandé par dash : {:X} (avant {:X}) lr={:08X}", ctx.r3.u32, last, static_cast<uint32_t>(ctx.lr));
+    }
+    last = ctx.r3.u32;
+  }
   if (fn && std::string_view(s.name) == "XNotifyQueueUI") {  // message système posté à la file de tâches de XAM (SetTitleCall)
     dash::xamrt::SetTitleCall(true);
     fn(ctx, base);
