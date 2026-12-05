@@ -910,8 +910,12 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   Texture& guest = it->second;
   const uint32_t byteSize = xenos::TextureByteSize(t);
   static const bool verifyTextures = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
-  // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies) : contenu compare a chaque dessin, sans report.
-  const bool exact = unscaled_;
+  // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies). Ces ecritures sont signalees au surveillant
+  // (NotifyHostWrite de front_profile.cpp, tous les fronts) : le surveillant suffit, sans report. Ancien chemin
+  // (DASH_NGPU_PM4HASH=1) : empreinte du contenu entier a chaque dessin (640x240 RGBA16F = 1,2 Mo par texture et par dessin).
+  static const bool pm4_hash = [] { const char* e = getenv("DASH_NGPU_PM4HASH"); return e && e[0] == '1'; }();
+  const bool exact = unscaled_ && pm4_hash;
+  const bool no_defer = unscaled_;
   if (!inserted && !verifyTextures && !exact && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
@@ -953,7 +957,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     constexpr double kUpdateBudgetMs = 5.0;
     constexpr uint64_t kRewrittenWithinFrames = 8;  // a 30 fps video, two sets of planes, at 60 frames/s: 4
     const bool rewritten_often = guest.upload_frame + kRewrittenWithinFrames >= frame_number_;
-    if (guest.texture && !exact && !rewritten_often && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
+    if (guest.texture && !no_defer && !rewritten_often && texture_frame_ms_ + upload_timer.elapsed() > kUpdateBudgetMs) {
       ++timings_.textures_deferred;
       if (static const bool textureLog = getenv("DASH_NGPU_TEXLOG") != nullptr; textureLog)  // debugging
         fprintf(stderr, "[tex deferred f%llu] %08X %ux%u last upload f%llu\n", (unsigned long long)frame_number_, t.address, t.width,
