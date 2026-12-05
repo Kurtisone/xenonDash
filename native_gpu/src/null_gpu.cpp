@@ -126,10 +126,30 @@ void CallbackLoop() {
       g_cb_queue.pop_front();
     }
     uint64_t args[] = {cb.context};
+    const auto t0 = std::chrono::steady_clock::now();
     if (cb.type == 0)
       ks->function_dispatcher()->ExecuteInterrupt(t->thread_state(), cb.fn, args, 1);
     else
       ks->function_dispatcher()->Execute(t->thread_state(), cb.fn, args, 1);
+    static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
+    if (diag) {  // relais des rappels GPU : rappels/s, temps moyen/max, occupation, toutes les 10 s (kinect.md CAUSE 11)
+      static auto since = t0;
+      static double sum = 0, mx = 0;
+      static uint32_t n = 0;
+      const auto t1 = std::chrono::steady_clock::now();
+      const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+      sum += ms;
+      mx = std::max(mx, ms);
+      ++n;
+      const double secs = std::chrono::duration<double>(t1 - since).count();
+      if (secs >= 10) {
+        std::fprintf(stderr, "[ngpu-diag] rappels GPU : %.1f/s, %.2f ms moyen, %.2f ms max, occupation %.0f %%\n", n / secs, sum / n, mx,
+                     100.0 * sum / (secs * 1000));
+        since = t1;
+        sum = mx = 0;
+        n = 0;
+      }
+    }
     const uint64_t n = ++g_cb_run;
     if (n <= 3 || n % 1000 == 0) NGPU_LOG("rappel GPU #%llu : type %u fonction %08X contexte %08X", (unsigned long long)n, cb.type, cb.fn, cb.context);
   }

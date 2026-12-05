@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <pthread.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1868,7 +1869,29 @@ NGPU_HOOK(921A7F08) {
   static std::mutex exec_mutex;
   if (on && cmdbuf && g_nui_front) {
     std::lock_guard<std::mutex> lock(exec_mutex);
+    const auto t0 = std::chrono::steady_clock::now();
     ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
+    static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
+    if (diag) {  // cadence NUI (kinect.md CAUSE 11) : tampons de dashnui executes, temps moyen/max, toutes les 10 s
+      static auto since = t0;
+      static double sum = 0, mx = 0;
+      static uint32_t n = 0;
+      const auto t1 = std::chrono::steady_clock::now();
+      const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+      sum += ms;
+      mx = std::max(mx, ms);
+      ++n;
+      const double secs = std::chrono::duration<double>(t1 - since).count();
+      if (secs >= 10) {
+        char nom[32] = "?";
+        pthread_getname_np(pthread_self(), nom, sizeof nom);
+        std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s)\n", n / secs, sum / n, mx,
+                     100.0 * sum / (secs * 1000), nom);
+        since = t1;
+        sum = mx = 0;
+        n = 0;
+      }
+    }
   }
   return true;
 }
