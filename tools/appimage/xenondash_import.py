@@ -37,7 +37,8 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "3"
+SHADER_VERSION = "4"
+DASH_NGPU_KEYS = {0xCE950F3EB8C7788D}  # VS de dash.xex traduits en mode NGPU (export mémoire)
 
 
 def say(msg):
@@ -85,6 +86,16 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "dash_xexinfo.txt"))
         ds.extract(pe, bins)
         done, fails = ds.translate(bins, new, xenos_root, log=say)
+        # VS de dash à export mémoire lus ensuite par dash : retraduits en mode NGPU (sinon export absent). CE950F3EB8C7788D : 3 passes
+        # du cadre Kinect du menu (profondeur 128x96 de la scène). Les 64 VS à export du décodeur WMV (décodé en logiciel) restent hors liste.
+        ngpu_bins = os.path.join(tmp, f"{part}-ngpu")
+        os.makedirs(ngpu_bins, exist_ok=True)
+        for name in os.listdir(bins):
+            if name.endswith(".bin") and ds.microcode_key(open(os.path.join(bins, name), "rb").read()) in DASH_NGPU_KEYS:
+                shutil.copyfile(os.path.join(bins, name), os.path.join(ngpu_bins, name))
+        if os.listdir(ngpu_bins):
+            n, ngpu_fails = ds.translate(ngpu_bins, new, xenos_root, log=say, ngpu=True)
+            fails = fails + ngpu_fails
         for i, extra in enumerate(extra_xex or []):  # dashnui.xex : shaders du suivi du squelette (GPU), même dossier de sortie
             epe = os.path.join(tmp, f"extra{i}.pe")
             pd.run([pd.XEXINFO, extra, epe], log_path=os.path.join(tmp, f"extra{i}_xexinfo.txt"))

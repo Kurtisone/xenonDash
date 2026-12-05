@@ -276,6 +276,15 @@ void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4
         uint64_t target = exportAddress(address, 1u << log2Size);
         if (target == 0)
             continue;
+#ifdef __HLSL_ENABLE_16_BIT
+        // 16-bit element: stored alone. A read-modify-write of its dword races with the neighbouring element written by another
+        // invocation (Kinect view of the Dashboard menu: k_16 per vertex, every other texel lost).
+        if (log2Size == 1)
+        {
+            vk::RawBufferStore<uint16_t>(target, uint16_t(value.x & 0xFFFFu), 2);
+        }
+        else
+#endif
         if (log2Size < 2)
         {
             // Part of a dword: the rest is kept.

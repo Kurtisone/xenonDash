@@ -3827,6 +3827,12 @@ namespace plume {
         layoutFeatures.pNext = featuresChain;
         featuresChain = &layoutFeatures;
 
+        // XenonDash : export memoire d'elements 16 bits (shader_common.h de XenosRecomp, -enable-16bit-types).
+        VkPhysicalDevice16BitStorageFeatures storage16Features = {};
+        storage16Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;
+        storage16Features.pNext = featuresChain;
+        featuresChain = &storage16Features;
+
         VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures = {};
         VkPhysicalDevicePresentWaitFeaturesKHR presentWaitFeatures = {};
         const bool presentWaitSupported = supportedOptionalExtensions.find(VK_KHR_PRESENT_ID_EXTENSION_NAME) != supportedOptionalExtensions.end() && supportedOptionalExtensions.find(VK_KHR_PRESENT_WAIT_EXTENSION_NAME) != supportedOptionalExtensions.end();
@@ -3902,6 +3908,13 @@ namespace plume {
         if (scalarBlockLayout) {
             layoutFeatures.pNext = createDeviceChain;
             createDeviceChain = &layoutFeatures;
+        }
+
+        if (storage16Features.storageBuffer16BitAccess) {
+            storage16Features.pNext = createDeviceChain;
+            createDeviceChain = &storage16Features;
+        } else {
+            fprintf(stderr, "storageBuffer16BitAccess absent : export memoire 16 bits des shaders NGPU indisponible.\n");
         }
 
         const bool presentWait = presentIdFeatures.presentId && presentWaitFeatures.presentWait;
