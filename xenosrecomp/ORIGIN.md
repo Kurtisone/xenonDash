@@ -18,3 +18,4 @@ Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux co
 | 0011 | XenonDash | 64 registres, exports mémoire sans nom omis (dashnui) |
 | 0012 | XenonDash | shader invalide/refusé DXC écarté, VS kill, interpolants Normal+, booléens sans nom |
 | 0013 | XenonDash | décalage en texels des fetchs 3D (`tfetch3D(…, offset)`) : couches des 2D empilées (dashnui) |
+| 0014 | XenonDash | `memExport` : élément 16 bits écrit seul si `__HLSL_ENABLE_16_BIT` (lecture-modification-écriture du mot = course entre invocations voisines) |

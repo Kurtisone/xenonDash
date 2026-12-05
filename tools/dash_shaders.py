@@ -127,10 +127,13 @@ def batch(src, out, root, text_fix=None, log=None, ngpu=False):
                         text = text_fix(fh.read())
                     with open(h, "w") as fh:
                         fh.write(text)
-                t = "ps_6_0" if name.endswith("PS") else "vs_6_0"
+                sm = "6_2" if ngpu else "6_0"  # 16 bits : modele >= 6.2
+                t = ("ps_" if name.endswith("PS") else "vs_") + sm
                 args = [DXC, "-T", t, "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout", "-Qstrip_debug"]
-                if t == "vs_6_0":
+                if t.startswith("vs_"):
                     args.append("-fvk-invert-y")
+                if ngpu:  # export memoire d'elements 16 bits sans lecture-modification-ecriture (shader_common.h, __HLSL_ENABLE_16_BIT)
+                    args.append("-enable-16bit-types")
                 r = subprocess.run(args + [h, "-Fo", o], capture_output=True, text=True, env=env, timeout=300)
                 if r.returncode != 0 or not os.path.exists(o):
                     errs = [l for l in r.stderr.splitlines() if "error" in l]

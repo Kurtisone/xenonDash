@@ -123,6 +123,15 @@ struct Front {
 constexpr int kFronts = 4;
 Front g_fronts[kFronts + 1];  // [kFronts] : front neutre (device 0, jamais attribue) pour les appels d'un peripherique pas encore reconnu
 thread_local Front* t_front = &g_fronts[kFronts];
+
+// Ecriture de la memoire invitee par l'hote (recopie d'export, relecture de copie EDRAM) : signalee aux surveillants de TOUS les
+// fronts. Chaque front a le sien ; la trame que dashnui exporte (1D1E0000 + n x 0x30000) est lue comme texture par dash (cadre
+// Kinect du menu, autre front) : signalee au seul front de dashnui, elle restait a sa premiere conversion chez dash (cadre noir).
+// Les watcher sont crees une fois a l'initialisation de leur front et jamais detruits ; Written n'utilise que des atomiques.
+void NotifyHostWrite(uint32_t address, uint32_t size) {
+  for (Front& f : g_fronts)
+    if (PhysicalWriteWatcher* w = f.watcher.get()) w->Written(address, size);
+}
 // Adresse physique du microcode (celle d'IM_LOAD) -> objet shader D3D, tous fronts confondus (les objets sont souvent vus d'abord par le
 // front neutre, a la creation) : sert au frontal PM4 des tampons de commande de dashnui.
 std::mutex g_microcode_mutex;
@@ -740,9 +749,21 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
         uint8_t* to = rex::system::kernel_memory()->TranslatePhysical(export_base + off);
         if (!from || !to) continue;
         std::memcpy(to, from, n);
-        if (g.watcher) g.watcher->Written(export_base + off, n);
+        NotifyHostWrite(export_base + off, n);
       }
       renderer.GuestMemoryWritten();
+      // DASH_NGPU_D3DEXPORTLOG=N : N premiers exports D3D (plage, octets non nuls recopies, adresse du fetch 16 lu par le VS).
+      static const long log_n = [] { const char* e = std::getenv("DASH_NGPU_D3DEXPORTLOG"); return e ? std::atol(e) : 0L; }();
+      static long logged = 0;
+      if (logged < log_n) {
+        ++logged;
+        uint32_t nonzero = 0;
+        const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(export_base);
+        for (uint32_t i = 0; m && i < export_size; ++i) nonzero += m[i] != 0;
+        const uint8_t* f16 = state + xenos::device::kFetchConstants + 16 * 24;
+        std::fprintf(stderr, "[ngpu-d3dexport] vs %016llX : %08X + %X, %u octets non nuls ; fetch16 %08X %08X %08X\n", (unsigned long long)vs->key,
+                     export_base, export_size, nonzero, Be32(f16), Be32(f16 + 4), Be32(f16 + 8));
+      }
     }
   }
 }
@@ -1391,7 +1412,7 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
     if (src && dst) {
       std::memcpy(dst, src, n);
       x.export_bytes += n;
-      if (g.watcher) g.watcher->Written(base + off, n);
+      NotifyHostWrite(base + off, n);
       renderer.GuestMemoryWritten();
     }
   }
@@ -1486,7 +1507,7 @@ void Pm4Copy(Pm4Exec& x) {
   }
   const bool ok = NuiWriteBack(info, -1, false);
   if (ok) ++x.readback;
-  if (ok && g.watcher) g.watcher->Written(info.dest, info.pitch * info.height * 16);  // borne haute (16 octets par pixel)
+  if (ok) NotifyHostWrite(info.dest, info.pitch * info.height * 16);  // borne haute (16 octets par pixel)
   if (ok) g.core->renderer().ForgetResolved(info.dest);
   if (ok) g.core->renderer().GuestMemoryWritten();
   if (x.trace_copies) {
