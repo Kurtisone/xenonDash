@@ -551,6 +551,8 @@ uint64_t VkPresent() {
     if (colon && *colon == ':' && want == g.presented) { DumpBackbuffer(colon + 1); BeginCb(); }
   }
   if (!EnsureSwapchain()) { Submit(); return g.presented; }
+  using pclk = std::chrono::steady_clock;
+  const auto p0 = pclk::now();
   uint32_t idx = 0;
   // Attente bornée : le compositeur peut ne plus rendre d'image (fenêtre masquée ou réduite, protocole Wayland fifo-v1/commit-timing
   // de Mesa qui attend un « latch » jamais venu : mesuré sous weston, vkAcquireNextImageKHR bloqué 22 s). Le thread invité du Dashboard
@@ -575,6 +577,7 @@ uint64_t VkPresent() {
   }
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { Submit(); DestroySwapchain(); return g.presented; }
   if (r != VK_SUCCESS) { Submit(); return g.presented; }
+  const auto p1 = pclk::now();
   VkImage si = g.scimgs[idx];
   Barrier(g.cb, si, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   VkImageBlit bl{};
@@ -590,6 +593,7 @@ uint64_t VkPresent() {
   sub.commandBufferCount = 1; sub.pCommandBuffers = &g.cb; sub.signalSemaphoreCount = 1; sub.pSignalSemaphores = &g.sem_done;
   vkResetFences(g.dev, 1, &g.fence);
   if (vkQueueSubmit(g.queue, 1, &sub, g.fence) != VK_SUCCESS) return g.presented;
+  const auto p2 = pclk::now();
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &g.sem_done; pi.swapchainCount = 1; pi.pSwapchains = &g.sc; pi.pImageIndices = &idx;
   const VkResult pr = vkQueuePresentKHR(g.queue, &pi);
@@ -606,8 +610,26 @@ uint64_t VkPresent() {
     const auto now = clk::now();
     if (next > now) std::this_thread::sleep_until(next); else next = now;
   }
+  const auto p3 = pclk::now();
   vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX);
-  vkQueueWaitIdle(g.queue);
+  const auto p4 = pclk::now();
+  // DASH_NGPU_PRESENT_NOIDLE=1 (essai Deck 5/12) : sans vkQueueWaitIdle ; la barrière ci-dessus suffit à réutiliser g.cb.
+  static const bool no_idle = std::getenv("DASH_NGPU_PRESENT_NOIDLE") != nullptr;
+  if (!no_idle) vkQueueWaitIdle(g.queue);
+  const auto p5 = pclk::now();
+  static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
+  if (diag) {  // détail de present_ms ([ngpu-diag] de front_profile.cpp), moyennes sur 600 images
+    using ms = std::chrono::duration<double, std::milli>;
+    static double a[5] = {};
+    static int n = 0;
+    a[0] += ms(p1 - p0).count(); a[1] += ms(p2 - p1).count(); a[2] += ms(p3 - p2).count(); a[3] += ms(p4 - p3).count(); a[4] += ms(p5 - p4).count();
+    if (++n == 600) {
+      std::fprintf(stderr, "[ngpu-diag] present : acquire_ms=%.3f soumission_ms=%.3f queuepresent_ms=%.3f barriere_ms=%.3f waitidle_ms=%.3f%s\n",
+                   a[0] / n, a[1] / n, a[2] / n, a[3] / n, a[4] / n, no_idle ? " (NOIDLE)" : "");
+      for (double& v : a) v = 0;
+      n = 0;
+    }
+  }
   if (n_log()) { static const auto t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[ngpu] image %llu t=%.2f : %llu dessins\n", (unsigned long long)g.presented + 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)g.draws_frame); }
   g.ringoff = 0; g.stgoff = 0; g.draws_frame = 0;
   if (g.dpool) vkResetDescriptorPool(g.dev, g.dpool, 0);
@@ -628,6 +650,7 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     const VkDeviceSize bytes = VkDeviceSize(cw) * ch * 4;
     if (g.stgoff + bytes > g.stgsize) g.stgoff = 0;
     uint8_t* dst = g.stgptr + g.stgoff;
+    const auto c0 = std::chrono::steady_clock::now();
     for (uint32_t y = 0; y < ch; ++y) {
       const uint32_t* src = pixels + size_t(y) * w;
       uint8_t* row = dst + size_t(y) * cw * 4;
@@ -637,6 +660,17 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
         row[4 * x + 1] = uint8_t(((p >> 10) & 1023) >> 2);
         row[4 * x + 2] = uint8_t(((p >> 20) & 1023) >> 2);
         row[4 * x + 3] = 255;
+      }
+    }
+    static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
+    if (diag) {  // conversion CPU A2B10G10R10 -> RGBA8 (partie de present_ms)
+      static double s = 0;
+      static int n = 0;
+      s += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+      if (++n == 600) {
+        std::fprintf(stderr, "[ngpu-diag] present : conversion_ms=%.3f\n", s / n);
+        s = 0;
+        n = 0;
       }
     }
     // Diagnostic permanent et bon marché (quelques images seulement) : part de pixels non noirs de l'image du noyau de rendu.
