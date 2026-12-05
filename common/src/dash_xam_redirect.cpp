@@ -424,6 +424,30 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     states += fmt::format("{}{}/{:X}", i ? " " : "", st, rd(frame + 0x34 + 448 * i));
   }
   std::lock_guard<std::mutex> lock(mu);
+  // Articulations du 1er squelette suivi toutes les 2 s (300 lignes au plus) : squelette de 448 o à +0x30 ; position +0x10,
+  // SkeletonPositions[20] (x, y, z, w flottants) à +0x20, états [20] à +0x160 (0 absent, 1 déduite, 2 suivie). Indices NUI :
+  // 1 colonne, 2 centre des épaules, 4/8 épaules, 5/9 coudes, 6/10 poignets, 7/11 mains (gauche/droite). Sert aux défauts de
+  // classification signalés sur le Deck (« troisième main » sur le torse : une main posée sur la colonne ?).
+  static int64_t joints_ms = 0;
+  static int joint_lines = 0;
+  if (tracked && now - joints_ms >= 2000 && joint_lines < 300) {
+    joints_ms = now;
+    ++joint_lines;
+    for (uint32_t i = 0; i < 6; ++i) {
+      const uint32_t sk = frame + 0x30 + 448 * i;
+      if (rd(sk) != 2) continue;
+      auto f = [&](uint32_t a) { const uint32_t b = rd(a); float v; std::memcpy(&v, &b, 4); return v; };
+      static constexpr int kJoints[] = {1, 2, 4, 5, 6, 7, 8, 9, 10, 11};
+      static constexpr const char* kNames[] = {"colonne", "épaules", "épauleG", "coudeG", "poignetG", "mainG", "épauleD", "coudeD", "poignetD", "mainD"};
+      std::string js;
+      for (int k = 0; k < 10; ++k) {
+        const uint32_t j = sk + 0x20 + 16 * kJoints[k];
+        js += fmt::format("{}{} {:.2f},{:.2f},{:.2f}/{}", k ? " ; " : "", kNames[k], f(j), f(j + 4), f(j + 8), rd(sk + 0x160 + 4 * kJoints[k]));
+      }
+      REXLOG_INFO("[nui] articulations (x,y,z m/état) id {:X} : {}", rd(sk + 4), js);
+      break;
+    }
+  }
   // Cadence (toutes les 10 s) : appels, trames au contenu changé (somme des 448 octets du 1er squelette suivi ou de l'en-tête de
   // pose), part des appels avec un joueur suivi. Le reconnaisseur de coucou (dashnui 9E6E96F8) compte 3 changements de sens de la
   // vitesse horizontale de la main : une cadence de squelettes faible le rend aveugle (rejeu lavapipe ~2,6/s : 1 coucou sur 4).

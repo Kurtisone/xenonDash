@@ -1591,8 +1591,16 @@ static bool NuiKeepable(const NuiResolveInfo& info, plume::RenderFormat fmt) {
   return keep && fmt == plume::RenderFormat::R16G16B16A16_FLOAT && info.format == 32 && info.scale == 1.0f && !info.swap_red_blue &&
          info.x == 0 && info.y == 0 && info.rw >= info.pitch && info.rh >= info.height;
 }
+// Mesure DASH_NGPU_DIAG : temps total des vidages de copies (attente GPU comprise) et des resolutions (Pm4Copy).
+double g_pm4_flush_total_ms = 0, g_pm4_resolve_ms = 0;
+struct DiagTimer {
+  double& acc;
+  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+  ~DiagTimer() { acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+};
 void Pm4FlushCopies(Pm4Exec& x) {
   if (x.pending.empty()) return;
+  DiagTimer flush_timer{g_pm4_flush_total_ms};
   ng::Renderer& renderer = g.core->renderer();
   renderer.WaitQueuedReads();
   ++x.flushes;
@@ -1839,6 +1847,7 @@ void Pm4ExportWindows(Pm4Exec& x) {
 
 // Copie EDRAM -> memoire (RB_MODECONTROL = 6) : Resolve natif de la cible choisie, puis relecture dans la memoire invitee.
 void Pm4Copy(Pm4Exec& x) {
+  DiagTimer resolve_timer{g_pm4_resolve_ms};
   const xenos::DeviceState st{x.state};
   const uint32_t control = st.Reg(0x2318), dest_info = st.Reg(0x231B);  // RB_COPY_CONTROL, RB_COPY_DEST_INFO
   const uint32_t source = control & 7;                                    // 0..3 cible couleur, 4 profondeur
@@ -2323,13 +2332,13 @@ NGPU_HOOK(921A7F08) {
         pthread_getname_np(pthread_self(), nom, sizeof nom);
         std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s) ; par tampon : "
                      "FinishExports %.2f ms, recopies %.2f ms (%.0f Kio), copies %.1f, attentes de copies %.1f ; attentes GPU %.1f (%.2f ms), "
-                     "verrou %.2f ms, debut %.2f ms, EndFrame %.2f ms, dessins %.2f ms (textures %.2f ms : %.1f envois %.0f Kio, empreintes %.2f, envois %.2f ; alias profondeur %.1f / %.2f ms), conversion des copies %.2f ms\n", n / secs, sum / n, mx,
+                     "verrou %.2f ms, debut %.2f ms, EndFrame %.2f ms, dessins %.2f ms (textures %.2f ms : %.1f envois %.0f Kio, empreintes %.2f, envois %.2f ; alias profondeur %.1f / %.2f ms), conversion des copies %.2f ms, vidages %.2f ms, resolutions %.2f ms\n", n / secs, sum / n, mx,
                      100.0 * sum / (secs * 1000), nom, g_pm4_finish_ms / n, g_pm4_copy_ms / n, g_pm4_copy_bytes / 1024.0 / n,
                      double(g_pm4_copies) / n, double(g_pm4_flushes) / n, double(g.core->renderer().submit_waits() - waits0) / n,
                      (g.core->renderer().submit_wait_ms() - wait_ms0) / n, g_nui_lock_ms / n, g_nui_begin_ms / n, g_nui_end_ms / n, g_pm4_draw_ms / n, (g.core->renderer().guest_texture_ms - tex_ms0) / n,
                      double(g.core->renderer().tex_uploads - up0) / n, (g.core->renderer().tex_upload_bytes - upb0) / 1024.0 / n,
                      (g.core->renderer().tex_hash_ms - hash_ms0) / n, (g.core->renderer().tex_untile_ms - untile_ms0) / n,
-                     double(g.core->renderer().alias_count - alias0) / n, (g.core->renderer().alias_ms - alias_ms0) / n, g_pm4_wb_ms / n);
+                     double(g.core->renderer().alias_count - alias0) / n, (g.core->renderer().alias_ms - alias_ms0) / n, g_pm4_wb_ms / n, g_pm4_flush_total_ms / n, g_pm4_resolve_ms / n);
         tex_ms0 = g.core->renderer().guest_texture_ms;
         up0 = g.core->renderer().tex_uploads;
         upb0 = g.core->renderer().tex_upload_bytes;
@@ -2342,6 +2351,7 @@ NGPU_HOOK(921A7F08) {
         waits0 = g.core->renderer().submit_waits();
         g_pm4_draw_ms = g_pm4_wb_ms = 0;
         g_nui_lock_ms = g_nui_begin_ms = g_nui_end_ms = 0;
+        g_pm4_flush_total_ms = g_pm4_resolve_ms = 0;
         g_pm4_finish_ms = g_pm4_copy_ms = 0;
         g_pm4_copy_bytes = g_pm4_flushes = g_pm4_copies = 0;
         since = t1;
