@@ -174,6 +174,7 @@ struct Sensor {
   // Mémorisation des commandes simulées.
   std::mutex state_mu;
   uint32_t depth_cal[12] = {0x3F800000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // calibration de profondeur (code 40), mots BE
+  uint32_t cam_settings[23] = {};  // réglages caméra de dashnui (codes 35/36) : structure de 92 o, mots BE tels qu'écrits
   uint32_t mca_counter = 1;                                                 // compteur de chargements audio (code Mca 23)
   uint32_t led_mode = 0xFFFFFFFFu;
   int last_tilt = 1000;
@@ -1179,6 +1180,25 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
       std::lock_guard<std::mutex> l(s.state_mu);
       W32(base, b + 4, s.depth_cal[0]);
       W32(base, b + 8, s.depth_cal[1]);
+      return 0;
+    }
+    case 33: return 0;  // mode = +28 (1), sans sortie ; retour ignoré (sub_9E6AFEF8, écrasé par le code 13 suivant)
+    case 35: {  // réglages caméra (SET, sub_9E6A7E40) : +20 rappel (sub_9E6A7D78), +28..+119 structure de 92 o (exemplaire de flux
+                // obj+1752+i·188). dashnui pose obj+2124 = 1 avant l'envoi et n'accepte plus d'écriture tant que le rappel ne l'a pas remis
+                // à 0 : rappel cb(bloc, 0) obligatoire. +24 = valeur « effective » rangée en obj+1688 (sens ?, 0).
+      {
+        std::lock_guard<std::mutex> l(s.state_mu);
+        for (int i = 0; i < 23; ++i) s.cam_settings[i] = R32(base, b + 28 + 4 * i);
+      }
+      W32(base, b + 24, 0);
+      static std::atomic<int> n35{0};
+      if (n35.fetch_add(1) < 4) REXLOG_INFO("[kinect] PsCam code 35 : réglages caméra mémorisés (mode {}), rappel 0x{:08X}", R32(base, b + 28) & 0xF, R32(base, b + 20));
+      CallGuest(REX_KERNEL_STATE(), R32(base, b + 20), b, 0, "réglages caméra");  // le verrou de dashnui est relâché avant l'envoi
+      return 0;
+    }
+    case 36: {  // relecture des réglages (GET, sub_9E6A8518 / sub_9E6A8088, Kinect Tuner) : la structure du code 35 en +28..+119
+      std::lock_guard<std::mutex> l(s.state_mu);
+      for (int i = 0; i < 23; ++i) W32(base, b + 28 + 4 * i, s.cam_settings[i]);
       return 0;
     }
     case 46: return 0;
