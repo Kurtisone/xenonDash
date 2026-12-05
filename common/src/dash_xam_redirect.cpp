@@ -1529,6 +1529,9 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     // Kinect Tuner des réglages du Dashboard (sub_92305A70 : mode 0x840000, sub_92267068 : 0x40000) : XAM charge
                     // Guide.NuiTroubleshooter.xex (recompilé) ; le HLE du runtime rendait 0 sans rien afficher (Deck, 1er/12).
                     "XamShowNuiTroubleshooterUI,"
+                    // Guide Kinect (geste du bras gauche à 45°) : XAM diffuse 0x6001A (relayée vers le HLE, xam_notify_patch.cpp), dash
+                    // (sub_92172D30) appelle XamShowNuiGuideUI ; le runtime n'en a qu'un bouchon (rien d'affiché, Deck 5/12).
+                    "XamShowNuiGuideUI,"
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
                     "XGetLanguage,";  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
     redirect_list += kAvatarImports;
@@ -1614,6 +1617,22 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     REXLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
     dash::XamNavigatePending().store(true);
     k->BroadcastNotification(rex::system::XNotificationID(0x80040016u), param);
+  });
+  // DASH_TEST_XNOTIFY=<secondes> + DASH_TEST_XNOTIFY_ID=<hex> [+ _PARAM] (DIAGNOSTIC) : XNotifyBroadcast de XAM recompilé, comme
+  // une diffusion de XAM (Guide Kinect : 6001A, fin du geste du bras ; relais vers dash : xam_notify_patch.cpp).
+  StartTestThread(ks, "DASH_TEST_XNOTIFY", "XAM test xnotify", [](rex::system::KernelState* k) {
+    const char* i = std::getenv("DASH_TEST_XNOTIFY_ID");
+    const char* p = std::getenv("DASH_TEST_XNOTIFY_PARAM");
+    const uint32_t id = i ? static_cast<uint32_t>(std::strtoul(i, nullptr, 16)) : 0x6001Au;
+    const uint32_t param = p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0;
+    if (auto* ts = rex::runtime::ThreadState::Get()) {
+      PPCContext ctx = *ts->context();
+      ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+      ctx.r3.u64 = id;
+      ctx.r4.u64 = param;
+      const bool ok = CallXamExport("XNotifyBroadcast", ctx, k->memory()->virtual_membase());
+      REXLOG_INFO("[notify] test : XNotifyBroadcast {:08X} paramètre {:08X} de XAM recompilé {}", id, param, ok ? "appelé" : "absent");
+    }
   });
   ArmNuiHubTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
