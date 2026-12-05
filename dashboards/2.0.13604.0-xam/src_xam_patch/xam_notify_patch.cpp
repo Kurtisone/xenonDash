@@ -22,6 +22,14 @@ extern "C" void __imp__sub_8187E240(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_8187E240(PPCContext& __restrict ctx, uint8_t* base) {
   constexpr uint32_t kDashNavigate = 0x80040016u;
   const uint32_t id = ctx.r3.u32, param = ctx.r4.u32;
+  // Moteur d'engagement du HUD (sub_81882DB8, geste du bras gauche à 45° tenu ~[81C2C2FC] ms) : 0x6001B au dépassement du seuil,
+  // puis 0x6001A à la fin du maintien (Guide Kinect : dash sub_92172D30 -> XamShowNuiGuideUI). dash ne lit que la file du HLE.
+  constexpr uint32_t kNuiGuideGesture = 0x6001Au, kNuiGuideGestureStart = 0x6001Bu;
+  if (id == kNuiGuideGesture || id == kNuiGuideGestureStart) {
+    REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (geste du Guide Kinect){}", id, param,
+                id == kNuiGuideGesture ? " rediffusée vers le HLE du Dashboard" : "");
+    if (id == kNuiGuideGesture) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
+  }
   if (id == kDashNavigate) {
     REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} rediffusée vers le HLE du Dashboard", id, param);
     dash::XamNavigatePending().store(true);  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
