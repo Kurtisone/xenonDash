@@ -27,6 +27,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
 #include <map>
 #include <tuple>
 #include <set>
@@ -2145,14 +2149,65 @@ void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
   }
 }
 
+// Diagnostic (DASH_NGPU_DIAG) : fils du processus les plus occupes depuis l'appel precedent (/proc/self/task/*/stat, utime + stime),
+// en % d'un coeur, et total : dit si la cadence NUI est limitee par le processeur (Deck : 4 coeurs / 8 fils).
+std::string TopThreads(int count) {
+  static std::map<int, std::pair<std::string, uint64_t>> prev;
+  static auto prev_t = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  const double secs = std::chrono::duration<double>(now - prev_t).count();
+  const long hz = sysconf(_SC_CLK_TCK);
+  std::map<int, std::pair<std::string, uint64_t>> cur;
+  std::vector<std::pair<double, std::string>> busy;
+  double total = 0;
+  for (const auto& e : std::filesystem::directory_iterator("/proc/self/task")) {
+    std::ifstream f(e.path() / "stat");
+    std::string line;
+    if (!std::getline(f, line)) continue;
+    const size_t l = line.find('('), r = line.rfind(')');
+    if (l == std::string::npos || r == std::string::npos) continue;
+    const std::string name = line.substr(l + 1, r - l - 1);
+    std::istringstream rest(line.substr(r + 2));
+    std::string field;
+    uint64_t ut = 0, st = 0;
+    for (int i = 3; i <= 15 && rest >> field; ++i) {
+      if (i == 14) ut = std::strtoull(field.c_str(), nullptr, 10);
+      if (i == 15) st = std::strtoull(field.c_str(), nullptr, 10);
+    }
+    const int tid = std::atoi(e.path().filename().c_str());
+    cur[tid] = {name, ut + st};
+    auto it = prev.find(tid);
+    if (it != prev.end() && secs > 0) {
+      const double pct = 100.0 * double(ut + st - it->second.second) / hz / secs;
+      total += pct;
+      if (name.rfind("llvmpipe", 0) != 0) busy.emplace_back(pct, name);  // GPU logiciel du banc : compte dans le total seulement
+    }
+  }
+  prev = std::move(cur);
+  prev_t = now;
+  std::sort(busy.rbegin(), busy.rend());
+  std::string out = "processus " + std::to_string(int(total + 0.5)) + " %";
+  for (int i = 0; i < count && i < int(busy.size()); ++i) out += ", " + busy[i].second + " " + std::to_string(int(busy[i].first + 0.5)) + " %";
+  return out;
+}
+
+// Mesure (DASH_NGPU_DIAG, par tampon de dashnui) : attente du verrou du rendu (g.mutex, tenu aussi par les rappels GPU et le rendu
+// de dash), debut d'image + instantane d'etat, EndFrame (soumission, attente d'une image ancienne).
+double g_nui_lock_ms = 0, g_nui_begin_ms = 0, g_nui_end_ms = 0;
 void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi) {
   t_front = g_nui_front;
+  using clk = std::chrono::steady_clock;
+  auto ms_since = [](clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); };
+  const auto l0 = clk::now();
   std::lock_guard<std::mutex> lock(g.mutex);
+  g_nui_lock_ms += ms_since(l0);
   if (!g.device || !EnsureCore()) return;
+  const auto b0 = clk::now();
   CloseInline(base);
   BeginFrameIfNeeded();
   alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
-  Snapshot(base, state);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
+  Snapshot(base, state);
+  g_nui_begin_ms += ms_since(b0);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
   Pm4Exec x;
   x.cmdbuf = cmdbuf;
   x.base = base;
@@ -2206,7 +2261,9 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   }
   // Le front de dashnui ne presente jamais (pas de Swap) : sans fin d'image, tampons d'envoi de debordement, tampons et textures
   // retires ne sont jamais rendus (fuite mesuree : 22,5 Go de memoire partagee lavapipe, OOM le 2026-12-04 13:09). Une image par tampon.
+  const auto e0 = clk::now();
   g.core->renderer().EndFrame(0);
+  g_nui_end_ms += ms_since(e0);
   g.in_frame = false;
 }
 }  // namespace
@@ -2266,10 +2323,10 @@ NGPU_HOOK(921A7F08) {
         pthread_getname_np(pthread_self(), nom, sizeof nom);
         std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s) ; par tampon : "
                      "FinishExports %.2f ms, recopies %.2f ms (%.0f Kio), copies %.1f, attentes de copies %.1f ; attentes GPU %.1f (%.2f ms), "
-                     "dessins %.2f ms (textures %.2f ms : %.1f envois %.0f Kio, empreintes %.2f, envois %.2f ; alias profondeur %.1f / %.2f ms), conversion des copies %.2f ms\n", n / secs, sum / n, mx,
+                     "verrou %.2f ms, debut %.2f ms, EndFrame %.2f ms, dessins %.2f ms (textures %.2f ms : %.1f envois %.0f Kio, empreintes %.2f, envois %.2f ; alias profondeur %.1f / %.2f ms), conversion des copies %.2f ms\n", n / secs, sum / n, mx,
                      100.0 * sum / (secs * 1000), nom, g_pm4_finish_ms / n, g_pm4_copy_ms / n, g_pm4_copy_bytes / 1024.0 / n,
                      double(g_pm4_copies) / n, double(g_pm4_flushes) / n, double(g.core->renderer().submit_waits() - waits0) / n,
-                     (g.core->renderer().submit_wait_ms() - wait_ms0) / n, g_pm4_draw_ms / n, (g.core->renderer().guest_texture_ms - tex_ms0) / n,
+                     (g.core->renderer().submit_wait_ms() - wait_ms0) / n, g_nui_lock_ms / n, g_nui_begin_ms / n, g_nui_end_ms / n, g_pm4_draw_ms / n, (g.core->renderer().guest_texture_ms - tex_ms0) / n,
                      double(g.core->renderer().tex_uploads - up0) / n, (g.core->renderer().tex_upload_bytes - upb0) / 1024.0 / n,
                      (g.core->renderer().tex_hash_ms - hash_ms0) / n, (g.core->renderer().tex_untile_ms - untile_ms0) / n,
                      double(g.core->renderer().alias_count - alias0) / n, (g.core->renderer().alias_ms - alias_ms0) / n, g_pm4_wb_ms / n);
@@ -2280,9 +2337,11 @@ NGPU_HOOK(921A7F08) {
         untile_ms0 = g.core->renderer().tex_untile_ms;
         alias0 = g.core->renderer().alias_count;
         alias_ms0 = g.core->renderer().alias_ms;
+        std::fprintf(stderr, "[ngpu-diag] fils (%% d'un coeur) : %s\n", TopThreads(10).c_str());
         wait_ms0 = g.core->renderer().submit_wait_ms();
         waits0 = g.core->renderer().submit_waits();
         g_pm4_draw_ms = g_pm4_wb_ms = 0;
+        g_nui_lock_ms = g_nui_begin_ms = g_nui_end_ms = 0;
         g_pm4_finish_ms = g_pm4_copy_ms = 0;
         g_pm4_copy_bytes = g_pm4_flushes = g_pm4_copies = 0;
         since = t1;
