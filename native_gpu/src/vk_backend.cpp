@@ -651,17 +651,19 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     if (g.stgoff + bytes > g.stgsize) g.stgoff = 0;
     uint8_t* dst = g.stgptr + g.stgoff;
     const auto c0 = std::chrono::steady_clock::now();
+    // Conversion dans de la mémoire en cache puis une seule copie : le tampon d'envoi (HOST_VISIBLE|HOST_COHERENT) est non caché /
+    // à écriture combinée sur l'APU du Deck ; 4 écritures d'un octet par pixel y coûtaient 18,3 ms par image (mesuré 5/12, 30 i/s).
+    thread_local std::vector<uint32_t> conv;
+    conv.resize(size_t(cw) * ch);
     for (uint32_t y = 0; y < ch; ++y) {
       const uint32_t* src = pixels + size_t(y) * w;
-      uint8_t* row = dst + size_t(y) * cw * 4;
+      uint32_t* row = conv.data() + size_t(y) * cw;
       for (uint32_t x = 0; x < cw; ++x) {
         const uint32_t p = src[x];
-        row[4 * x] = uint8_t((p & 1023) >> 2);
-        row[4 * x + 1] = uint8_t(((p >> 10) & 1023) >> 2);
-        row[4 * x + 2] = uint8_t(((p >> 20) & 1023) >> 2);
-        row[4 * x + 3] = 255;
+        row[x] = ((p & 1023) >> 2) | ((((p >> 10) & 1023) >> 2) << 8) | ((((p >> 20) & 1023) >> 2) << 16) | 0xFF000000u;
       }
     }
+    std::memcpy(dst, conv.data(), size_t(bytes));
     static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
     if (diag) {  // conversion CPU A2B10G10R10 -> RGBA8 (partie de present_ms)
       static double s = 0;
