@@ -3,6 +3,7 @@
 #include "dash_launch.h"
 #include "dash_session.h"
 #include "dash_xam_redirect.h"
+#include "xam_navigate.h"
 #include "dash_xam_runtime.h"
 
 #include <algorithm>
@@ -1592,6 +1593,28 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
   StartTestThread(ks, "DASH_TEST_SIGNIN", "XAM test signin",
                   [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
   StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](rex::system::KernelState* k) { RunUiCallEnv(k); });
+  // DASH_TEST_NAV=<secondes> + DASH_TEST_NAV_PARAM=<hex> (DIAGNOSTIC) : diffuse au Dashboard 0x80040016 (navigation demandée par XAM :
+  // Guide > bibliothèques 0x2F, Kinect Tuner du Guide 0x3F) comme xam_notify_patch.cpp.
+  StartTestThread(ks, "DASH_TEST_NAV", "XAM test nav", [](rex::system::KernelState* k) {
+    const char* p = std::getenv("DASH_TEST_NAV_PARAM");
+    const uint32_t param = p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0x3F;
+    // Données de lancement {+4 = paramètre} déposées dans XAM recompilé, comme le Kinect Tuner du Guide (sub_9010F3F0).
+    if (auto* ts = rex::runtime::ThreadState::Get()) {
+      uint8_t* base = k->memory()->virtual_membase();
+      const uint32_t data = REX_KERNEL_MEMORY()->SystemHeapAlloc(1020);
+      std::memset(base + data, 0, 1020);
+      *reinterpret_cast<uint32_t*>(base + data + 4) = __builtin_bswap32(param & 0xFFFF);
+      PPCContext ctx = *ts->context();
+      ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+      ctx.r3.u64 = data;
+      ctx.r4.u64 = 1020;
+      const bool ok = CallXamExport("XamLoaderSetLaunchData", ctx, base);
+      REXLOG_INFO("[nav] test : XamLoaderSetLaunchData de XAM recompilé {} -> {:08X}", ok ? "appelé" : "absent", ctx.r3.u32);
+    }
+    REXLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
+    dash::XamNavigatePending().store(true);
+    k->BroadcastNotification(rex::system::XNotificationID(0x80040016u), param);
+  });
   ArmNuiHubTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
                   [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
@@ -1713,6 +1736,27 @@ static dash::xamredir::Slot g_slot_XamLoaderGetLaunchData{"XamLoaderGetLaunchDat
 REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
   const uint32_t buf = ctx.r3.u32, size = ctx.r4.u32, lr = static_cast<uint32_t>(ctx.lr);
   dash::xamredir::Dispatch(g_slot_XamLoaderGetLaunchData, ctx, base);
+  // Données absentes du HLE (0x490) : celles déposées par une application système de XAM recompilé (Kinect Tuner du Guide :
+  // XamLoaderSetLaunchData {+4 = 0x3F} puis XNotifyBroadcast 0x80040016, sub_9010F3F0 ; dash.xex relit à la notification, lr 9216F058).
+  // Mesuré Deck 5/12 : Tuner du Guide fermé, rien ouvert (HLE -> 0x490). Repli sur l'export de XAM recompilé.
+  // XAM recompilé n'exporte pas XamLoaderGetLaunchData : lecture de l'état du chargeur (XamLoaderSetLaunchData 81878D78 ->
+  // sub_81877E78 : état *(0x81BFAA24), tampon *(état+4), +632 = 1 posé). Seulement juste après une navigation de
+  // XAM (drapeau xam_navigate.h) : sinon d'anciennes données rouvriraient la même page à la navigation suivante.
+  if (ctx.r3.u32 == 0x490 && buf && size && dash::XamNavigatePending().exchange(false)) {
+    auto r32 = [base](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + a)); };
+    const uint32_t st = r32(0x81BFAA24);
+    const uint32_t obj = st ? r32(st + 4) : 0;  // tampon (sub_81874998) : +0 capacité, +4 taille, +8 données, +12 section critique
+    const uint32_t len = obj ? r32(obj + 4) : 0, data = obj ? r32(obj + 8) : 0;
+    if (data && len && r32(st + 632) == 1) {
+      std::memset(base + buf, 0, size);
+      std::memcpy(base + buf, base + data, std::min(size, len));
+      ctx.r3.u64 = 0;
+    }
+  }
+  static std::atomic<int> nlog{0};
+  if (nlog.fetch_add(1) < 20)
+    REXLOG_INFO("[launch] XamLoaderGetLaunchData(taille {}) -> {:08X}, commande +4 = {:08X} (lr {:08X})", size, ctx.r3.u32,
+                buf && size >= 8 && ctx.r3.u32 == 0 ? __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + buf + 4)) : 0u, lr);
   static std::atomic<bool> done{false};
   static const bool boot = [] {
     const char* e = std::getenv("DASH_TEST_NUIHUB");
