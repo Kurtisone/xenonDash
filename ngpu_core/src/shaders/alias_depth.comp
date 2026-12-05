@@ -1,0 +1,30 @@
+// Alias EDRAM couleur 8_8_8_8 -> profondeur D32_FLOAT_S8 sur le GPU (Renderer::AliasColorToDepth, meme calcul que le chemin
+// processeur) : profondeur = 24 bits hauts / (2^24 - 1), stencil = octet bas (R), moities de 40 colonnes des tuiles de 80 echangees.
+// Regenerer : tools/compile_alias_shader.sh
+#version 450
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Color { uint color[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Depth { float depth[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer Stencil { uint stencil[]; };  // 4 octets par mot
+layout(push_constant) uniform Params {
+  uint width;        // largeur commune
+  uint height;       // rangees converties
+  uint owner_width;  // largeur de la couleur (pas du tampon relu)
+} p;
+
+void main() {
+  const uint n = p.width * p.height;
+  const uint base = gl_GlobalInvocationID.x * 4u;
+  if (base >= n) return;
+  uint packed = 0u;
+  for (uint k = 0u; k < 4u; ++k) {
+    const uint i = base + k;
+    if (i >= n) break;
+    const uint y = i / p.width, x = i % p.width;
+    const uint swapped = x % 80u < 40u ? x + 40u : x - 40u;
+    const uint v = color[y * p.owner_width + (swapped < p.owner_width ? swapped : x)];
+    depth[i] = float(v >> 8) / 16777215.0;
+    packed |= (v & 0xFFu) << (8u * k);
+  }
+  stencil[base >> 2] = packed;
+}

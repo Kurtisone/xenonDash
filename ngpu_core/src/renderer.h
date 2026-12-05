@@ -180,6 +180,10 @@ class Renderer {
   // Copie PM4 reecrite en memoire invitee (format de destination converti sur le CPU) : la texture resolue hote, au format de la
   // cible source, n'est plus celle que les passes suivantes echantillonnent (masque DXT3A_AS_1_1_1_1 de dashnui) ; la memoire fait foi.
   void ForgetResolved(uint32_t address);
+  // Copie PM4 reecrite en memoire dans un format equivalent a la cible hote (RGBA16F -> k_16_16_16_16_FLOAT, sans echelle ni
+  // echange) : la texture resolue hote est gardee pour les fetchs 2D de ce format et de cette taille (sans depavage ni conversion
+  // a chaque re-ecriture) ; les autres lecteurs (vfetch, 1D, CPU) lisent la memoire. DASH_NGPU_PM4KEEP=0 : ForgetResolved.
+  void KeepResolved(uint32_t address, uint32_t guest_format);
   // Masque DXT3A_AS_1_1_1_1 ecrit en memoire par une copie de dashnui, rouge au bit 0 (voir ExpandDXT3AAs1111).
   void MarkLowRedMask(uint32_t address) { low_red_masks_.insert(address & 0x1FFFF000); }
   // Diagnostic (trace PM4) : cible couleur `target` de l'etat courant relue apres un dessin : pixels non nuls et leur rectangle.
@@ -201,6 +205,11 @@ class Renderer {
   // Mesure (DASH_NGPU_DIAG) : temps cumule et nombre de SubmitAndWait (soumission + attente du GPU).
   double submit_wait_ms() const { return submit_wait_ms_; }
   uint64_t submit_waits() const { return submit_waits_; }
+  // Mesure : alias couleur -> profondeur (nombre, ms, attente comprise) et textures invitees chargees (GetGuestTexture, ms).
+  uint64_t alias_count = 0, guest_texture_loads = 0;
+  double alias_ms = 0, guest_texture_ms = 0;
+  double tex_hash_ms = 0, tex_untile_ms = 0;  // part de guest_texture_ms : empreintes, depavage + conversion + envoi
+  uint64_t tex_uploads = 0, tex_upload_bytes = 0;
   bool ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32_t& width,
                     uint32_t& height);
 
@@ -261,9 +270,11 @@ class Renderer {
     std::unordered_map<uint32_t, std::pair<std::unique_ptr<plume::RenderTextureView>, uint32_t>>
         swizzled_views;
     uint32_t resolved_size = 0;  // the guest memory a resolve writes
+    uint32_t pm4_guest_format = 0;  // resolved textures kept by KeepResolved: the guest texture format they stand for (0: any fetch)
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
     uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
+    uint32_t levels = 0, depth = 0;  // guest textures: mip levels and depth of the host image (re-upload in place)
   };
   uint32_t ResolvedIndex(Texture& texture, uint32_t swizzle);
   bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
@@ -273,6 +284,7 @@ class Renderer {
 
   Shader* GetShader(uint64_t key);
   Texture* GetGuestTexture(const xenos::TextureFetch& fetch);
+  void RetireGuest(Texture& guest);
   // A guest vertex or index buffer converted to host order by `convert`.
   const plume::RenderBuffer* GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
                                             const std::function<void(uint8_t*)>& convert);
@@ -312,6 +324,10 @@ class Renderer {
   Profile profile_;
   std::unordered_map<uint64_t, GuestBuffer> guest_buffers_;
   std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers_;
+  // Alias couleur -> profondeur sur le GPU (shaders/alias_depth.comp) : pipeline de calcul Vulkan et tampons persistants.
+  struct AliasGpu;  // renderer.cpp
+  std::shared_ptr<AliasGpu> alias_gpu_;
+  bool AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32_t width, uint32_t height);
   const uint8_t* physical_ = nullptr;
   std::function<const uint8_t*(uint64_t)> container_;
 

@@ -160,20 +160,39 @@ enum VertexFormat : uint32_t {
 // Swaps a buffer of guest data in place to host order for the given endian
 // mode; afterwards each 32-bit word holds its components LSB first.
 inline void SwapEndian(uint8_t* data, size_t size, uint32_t endian) {
+  // Par mots de 64 bits (le detour octet par octet coutait ~1/3 du depavage des textures de dashnui), reste octet par octet.
+  size_t i = 0;
   switch (endian) {
     case 1:  // 8in16
-      for (size_t i = 0; i + 1 < size; i += 2) {
-        std::swap(data[i], data[i + 1]);
+      for (; i + 8 <= size; i += 8) {
+        uint64_t v;
+        std::memcpy(&v, data + i, 8);
+        v = ((v & 0x00FF00FF00FF00FFull) << 8) | ((v >> 8) & 0x00FF00FF00FF00FFull);
+        std::memcpy(data + i, &v, 8);
       }
+      for (; i + 1 < size; i += 2) std::swap(data[i], data[i + 1]);
       break;
     case 2:  // 8in32
-      for (size_t i = 0; i + 3 < size; i += 4) {
+      for (; i + 8 <= size; i += 8) {
+        uint64_t v;
+        std::memcpy(&v, data + i, 8);
+        v = __builtin_bswap64(v);
+        v = (v << 32) | (v >> 32);
+        std::memcpy(data + i, &v, 8);
+      }
+      for (; i + 3 < size; i += 4) {
         std::swap(data[i], data[i + 3]);
         std::swap(data[i + 1], data[i + 2]);
       }
       break;
     case 3:  // 16in32
-      for (size_t i = 0; i + 3 < size; i += 4) {
+      for (; i + 8 <= size; i += 8) {
+        uint64_t v;
+        std::memcpy(&v, data + i, 8);
+        v = ((v & 0x0000FFFF0000FFFFull) << 16) | ((v >> 16) & 0x0000FFFF0000FFFFull);
+        std::memcpy(data + i, &v, 8);
+      }
+      for (; i + 3 < size; i += 4) {
         std::swap(data[i], data[i + 2]);
         std::swap(data[i + 1], data[i + 3]);
       }
@@ -299,6 +318,10 @@ inline int32_t TiledOffset2D(int32_t x, int32_t y, uint32_t pitch, uint32_t byte
          (((((y & 8) >> 2) + (x >> 3)) & 3) << 6) + (offset & 0x3F);
 }
 
+// Blocs contigus en memoire pavee a partir d'un x multiple de cette valeur (meme y) : 16 octets (2 blocs de 8, 4 de 4, 8 de 2),
+// 8 blocs d'un octet, 1 bloc de 16. Verifie contre TiledOffset2D (tools/tests : test_untile).
+inline uint32_t TiledRun(uint32_t bytes_per_block_log2) { return bytes_per_block_log2 >= 4 ? 1u : bytes_per_block_log2 == 0 ? 8u : 16u >> bytes_per_block_log2; }
+
 // Bytes of guest memory a texture's base level spans (tiled slices padded to
 // 32x32-block tiles and 4 KB), for write watching.
 inline uint32_t TextureByteSize(const TextureFetch& t) {
@@ -416,14 +439,20 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
   const uint32_t blocks_y = (m.height + block.size - 1) / block.size;
   const uint32_t row_bytes = blocks_x * block.bytes;
   const uint8_t* src = physical + (m.address & 0x1FFFFFFF) + size_t(slice) * m.slice_bytes;
+  // Plages contigues (TiledRun) quand le decalage de la queue de mips les garde alignees ; rangees lineaires d'un seul tenant.
+  const uint32_t run = t.tiled && m.x_blocks % TiledRun(log2) == 0 ? TiledRun(log2) : 1u;
   for (uint32_t y = 0; y < blocks_y; ++y) {
     uint8_t* row = out + size_t(y) * row_bytes;
-    for (uint32_t x = 0; x < blocks_x; ++x) {
-      const uint32_t sx = x + m.x_blocks, sy = y + m.y_blocks;
-      const size_t offset = t.tiled ? size_t(TiledOffset2D(int32_t(sx), int32_t(sy), m.pitch_blocks, log2))
-                                    : size_t(sy) * m.pitch_blocks * block.bytes + size_t(sx) * block.bytes;
-      std::memcpy(row + x * block.bytes, src + offset, block.bytes);
+    const uint32_t sy = y + m.y_blocks;
+    if (!t.tiled) {
+      std::memcpy(row, src + size_t(sy) * m.pitch_blocks * block.bytes + size_t(m.x_blocks) * block.bytes, row_bytes);
+      continue;
     }
+    uint32_t x = 0;
+    for (; x + run <= blocks_x; x += run)
+      std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x + m.x_blocks), int32_t(sy), m.pitch_blocks, log2), size_t(run) << log2);
+    for (; x < blocks_x; ++x)
+      std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x + m.x_blocks), int32_t(sy), m.pitch_blocks, log2), block.bytes);
   }
   SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
   return row_bytes;
@@ -521,10 +550,14 @@ inline uint32_t UntileTexture(const uint8_t* physical, const TextureFetch& t, ui
   for (uint32_t y = 0; y < blocks_y; ++y) {
     uint8_t* row = out + size_t(y) * row_bytes;
     if (t.tiled) {
-      for (uint32_t x = 0; x < blocks_x; ++x) {
-        std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x), int32_t(y), pitch_blocks, log2),
-                    block.bytes);
-      }
+      // Le pavage garde contigues des plages alignees de TiledRun blocs (16 octets, 8 blocs d'un octet) : un calcul d'adresse et
+      // une copie par plage au lieu d'un par bloc.
+      const uint32_t run = TiledRun(log2);
+      uint32_t x = 0;
+      for (; x + run <= blocks_x; x += run)
+        std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x), int32_t(y), pitch_blocks, log2), size_t(run) << log2);
+      for (; x < blocks_x; ++x)
+        std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x), int32_t(y), pitch_blocks, log2), block.bytes);
     } else {
       // Linear rows are 256-byte aligned.
       std::memcpy(row, src + size_t(y) * ((pitch_blocks * block.bytes + 255) & ~255u), row_bytes);

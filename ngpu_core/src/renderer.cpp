@@ -7,6 +7,7 @@
 // des tables compilees, listes de shaders d'interface et plage de pitch de la scene dans un Profile, taille du
 // tampon d'indices/sommets en ligne (UP) ; aucune dependance au jeu ni au runtime.
 
+#include <optional>
 #include "renderer.h"
 
 #include <string_view>
@@ -27,6 +28,7 @@
 #include <plume_vulkan.h>
 
 #include "shaders/native_shaders.h"
+#include "shaders/alias_depth_cs.h"
 
 using namespace plume;
 
@@ -883,12 +885,29 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
 }
 
 uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const {
+  const auto t0 = std::chrono::steady_clock::now();
   uint64_t hash = XXH3_64bits(physical_ + (t.address & 0x1FFFFFFF), byte_size);
   if (t.mip_address) hash ^= XXH3_64bits(physical_ + (t.mip_address & 0x1FFFFFFF), byte_size);
+  const_cast<Renderer*>(this)->tex_hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return hash;
 }
 
+// Retire l'image d'une texture invitee (gardee jusqu'a la fin de la trame qui l'enregistre) et libere son emplacement.
+void Renderer::RetireGuest(Texture& guest) {
+  if (!guest.texture) return;
+  layouts_.erase(guest.texture.get());
+  retired_textures_.push_back(std::move(guest.texture));
+  retired_views_.push_back(std::move(guest.view));
+  if (guest.index) retired_slots_.emplace_back(guest.dimension, guest.index);
+  guest.index = 0;
+}
+
 Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
+  struct Timer {
+    Renderer& r;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Timer() { r.guest_texture_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  } timer{*this};
   // 1D plus large qu'une image hote (16384) : repliee en k rangees contigues de W/k texels (W/k multiple de 32 = pas lineaire
   // exact), lue par tfetch1D de XenosRecomp (indice de texel = u * largeur * hauteur). Trame de profondeur brute de dashnui :
   // 19200 texels 16_16_16_16 -> 9600 x 2.
@@ -933,6 +952,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       renderer->texture_frame_ms_ += ms;
     }
   } upload_timer{this};
+  std::optional<uint64_t> known_hash;  // empreinte du contenu deja calculee ci-dessous
+  bool in_place = false;               // frontal PM4 : nouveau contenu envoye dans l'image existante
   if (!inserted) {
     if (verifyTextures && guest.texture) {
       const uint64_t hash = TextureContentHash(t, byteSize);
@@ -967,6 +988,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     // A write nearby or of the same data (pages are watched as a whole): keep it.
     if (guest.texture) {
       const uint64_t hash = TextureContentHash(t, byteSize);
+      known_hash = hash;
       if (hash == guest.content_hash) {
         guest.watch_stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
         if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
@@ -975,6 +997,13 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         return &guest;
       }
     }
+    // Frontal PM4 (dashnui, DASH_NGPU_PM4INPLACE=0 : nouvelle image) : textures reecrites par ses copies a chaque tampon ; le
+    // contenu est envoye dans l'image existante si sa forme ne change pas (sans creation d'image, de vue ni de descripteur). La
+    // barriere SHADER_READ -> COPY_DEST ordonne la copie apres les dessins deja enregistres ou soumis qui la lisent.
+    static const bool pm4_in_place = [] { const char* e = getenv("DASH_NGPU_PM4INPLACE"); return !(e && e[0] == '0'); }();
+    in_place = unscaled_ && pm4_in_place && guest.texture;
+  }
+  if (!inserted && !in_place) {
     // Written to by the game: upload again into a new texture, same slot.
     layouts_.erase(guest.texture.get());
     retired_textures_.push_back(std::move(guest.texture));
@@ -986,6 +1015,13 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   }
   ++timings_.textures;
   ++texture_generation_;
+  ++tex_uploads;
+  tex_upload_bytes += byteSize;
+  struct UntileTimer {
+    Renderer& r;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~UntileTimer() { r.tex_untile_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  } untile_timer{*this};
   // The mip chain lives elsewhere and fits in the size of level 0.
   if (watcher_) {
     const auto watch_start = std::chrono::steady_clock::now();
@@ -994,10 +1030,17 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     timings_.texture_watch_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - watch_start).count();
   }
-  guest.content_hash = TextureContentHash(t, byteSize);
+  guest.content_hash = known_hash ? *known_hash : TextureContentHash(t, byteSize);
   guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
   // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
+  const uint32_t previous_dimension = guest.dimension;
   guest.dimension = t.stacked ? 2 : t.dimension == 0 ? 1 : t.dimension;
+  if (in_place && previous_dimension != guest.dimension) {  // autre type d'image : une nouvelle (ancienne retiree)
+    guest.dimension = previous_dimension;
+    RetireGuest(guest);
+    guest.dimension = t.stacked ? 2 : t.dimension == 0 ? 1 : t.dimension;
+    in_place = false;
+  }
   const ScaledTexture scaled = TextureScaling(t);
   const RenderFormat format = scaled.components ? ScaledFormat(scaled) : TextureFormat(t);
   if (scaled.components && inserted) ++stats_["textures read as integers or scaled (num_format, exp_adjust)"];
@@ -1025,15 +1068,24 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       ConvertScaled(t, scaled, convert_buffer_.data(), size / 4, reinterpret_cast<float*>(upload_memory_ + at));
     else
       std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
+    const bool reuse3d = in_place && guest.dimension == 2 && guest.format == format && guest.width == t.width &&
+                         guest.height == t.height && guest.depth == t.depth && guest.levels == 1;
+    if (in_place && !reuse3d) RetireGuest(guest);
     guest.format = format;
     guest.width = t.width;
     guest.height = t.height;
-    guest.texture = device_->createTexture(RenderTextureDesc::Texture3D(t.width, t.height, t.depth, 1, format));
+    guest.depth = t.depth;
+    guest.levels = 1;
+    if (!reuse3d) guest.texture = device_->createTexture(RenderTextureDesc::Texture3D(t.width, t.height, t.depth, 1, format));
     Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
     commands_->copyTextureRegion(
         RenderTextureCopyLocation::Subresource(guest.texture.get()),
         RenderTextureCopyLocation::PlacedFootprint(upload_, format, t.width, t.height, t.depth, t.width, at));
     Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
+    if (reuse3d) {
+      ++stats_["PM4 textures re-uploaded in place (3D)"];
+      return &guest;
+    }
     RenderTextureViewDesc view;
     view.format = format;
     view.dimension = RenderTextureViewDimension::TEXTURE_3D;
@@ -1077,13 +1129,19 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       }
     }
   }
+  const bool reuse2d = in_place && guest.dimension == (cube ? 3u : 1u) && guest.format == format && guest.width == t.width &&
+                       guest.height == t.height && guest.levels == levels.size() && guest.depth == 1;
+  if (in_place && !reuse2d) RetireGuest(guest);
   guest.format = format;
   guest.width = t.width;
   guest.height = t.height;
+  guest.depth = 1;
+  guest.levels = uint32_t(levels.size());
   const auto create_start = std::chrono::steady_clock::now();
-  guest.texture = device_->createTexture(RenderTextureDesc::Texture(
-      RenderTextureDimension::TEXTURE_2D, t.width, t.height, 1, uint32_t(levels.size()), cube ? 6 : 1, format,
-      cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE));
+  if (!reuse2d)
+    guest.texture = device_->createTexture(RenderTextureDesc::Texture(
+        RenderTextureDimension::TEXTURE_2D, t.width, t.height, 1, uint32_t(levels.size()), cube ? 6 : 1, format,
+        cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE));
   timings_.texture_create_ms +=
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - create_start).count();
   Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
@@ -1158,6 +1216,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     }
   }
   Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
+  if (reuse2d) {
+    ++stats_["PM4 textures re-uploaded in place (2D)"];
+    return &guest;
+  }
   if (inserted) ++stats_["texture levels " + std::to_string(levels.size())];
   RenderTextureViewDesc view;
   view.format = format;
@@ -1344,7 +1406,126 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
 // relit ces bits (D24S8 : profondeur = 24 bits hauts, stencil = octet bas = R ; moities de tuile de 40 echantillons echangees). Passe de classification de dashnui : couleur ecrite
 // a la base 0x168 (pas 160) puis test de stencil NOTEQUAL 0 a la meme base. Relecture de la couleur, conversion, envoi dans la
 // profondeur ; les tuiles passent ensuite a la profondeur.
+// Couleur -> tampon (copie), shader de calcul -> tampons profondeur et stencil, copies dans l'image de profondeur : sans attente.
+struct Renderer::AliasGpu {
+  bool tried = false, ok = false;
+  uint64_t capacity = 0;  // pixels
+  VkShaderModule module = VK_NULL_HANDLE;
+  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  VkDescriptorPool pool = VK_NULL_HANDLE;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  std::unique_ptr<RenderBuffer> color, depth, stencil;
+};
+
+bool Renderer::AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32_t width, uint32_t height) {
+  if (!alias_gpu_) alias_gpu_ = std::make_shared<AliasGpu>();
+  AliasGpu& a = *alias_gpu_;
+  VkDevice dev = static_cast<VulkanDevice*>(device_)->vk;
+  if (!a.tried) {
+    a.tried = true;
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = sizeof(k_alias_depth_cs);
+    mi.pCode = reinterpret_cast<const uint32_t*>(k_alias_depth_cs);
+    VkDescriptorSetLayoutBinding b[3]{};
+    for (uint32_t i = 0; i < 3; ++i) b[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 3;
+    li.pBindings = b;
+    VkPushConstantRange pc{VK_SHADER_STAGE_COMPUTE_BIT, 0, 12};
+    if (vkCreateShaderModule(dev, &mi, nullptr, &a.module) != VK_SUCCESS || vkCreateDescriptorSetLayout(dev, &li, nullptr, &a.set_layout) != VK_SUCCESS)
+      return false;
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &a.set_layout;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &pc;
+    if (vkCreatePipelineLayout(dev, &pli, nullptr, &a.layout) != VK_SUCCESS) return false;
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, a.module, "main", nullptr};
+    ci.layout = a.layout;
+    if (vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &a.pipeline) != VK_SUCCESS) return false;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 1;
+    pi.poolSizeCount = 1;
+    pi.pPoolSizes = &ps;
+    if (vkCreateDescriptorPool(dev, &pi, nullptr, &a.pool) != VK_SUCCESS) return false;
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = a.pool;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &a.set_layout;
+    if (vkAllocateDescriptorSets(dev, &ai, &a.set) != VK_SUCCESS) return false;
+    // Taille fixe (le jeu de descripteurs n'est ecrit qu'une fois) : la plus grande surface EDRAM.
+    a.capacity = uint64_t(1280) * 1024;
+    a.color = device_->createBuffer(RenderBufferDesc::DefaultBuffer(a.capacity * 4, RenderBufferFlag::STORAGE));
+    a.depth = device_->createBuffer(RenderBufferDesc::DefaultBuffer(a.capacity * 4, RenderBufferFlag::STORAGE));
+    a.stencil = device_->createBuffer(RenderBufferDesc::DefaultBuffer(a.capacity, RenderBufferFlag::STORAGE));
+    VkDescriptorBufferInfo bi[3] = {{static_cast<VulkanBuffer*>(a.color.get())->vk, 0, VK_WHOLE_SIZE},
+                                    {static_cast<VulkanBuffer*>(a.depth.get())->vk, 0, VK_WHOLE_SIZE},
+                                    {static_cast<VulkanBuffer*>(a.stencil.get())->vk, 0, VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet w[3]{};
+    for (uint32_t i = 0; i < 3; ++i) {
+      w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      w[i].dstSet = a.set;
+      w[i].dstBinding = i;
+      w[i].descriptorCount = 1;
+      w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+      w[i].pBufferInfo = &bi[i];
+    }
+    vkUpdateDescriptorSets(dev, 3, w, 0, nullptr);
+    a.ok = true;
+    fprintf(stderr, "[ngpu] alias couleur -> profondeur sur le GPU (shader de calcul)\n");
+  }
+  if (!a.ok || uint64_t(owner.width) * owner.height > a.capacity) return false;
+  auto* list = static_cast<VulkanCommandList*>(commands_);
+  VkCommandBuffer cb = list->vk;
+  // Tout acces precedent aux tampons (alias precedent : copies, calcul) avant les ecritures de celui-ci, et inversement.
+  auto barrier = [cb] {
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    const VkPipelineStageFlags st = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    vkCmdPipelineBarrier(cb, st, st, 0, 1, &mb, 0, nullptr, 0, nullptr);
+  };
+  Transition(owner.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  list->endActiveRenderPass();
+  barrier();
+  VkBufferImageCopy region{};
+  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  region.imageSubresource.layerCount = 1;
+  region.imageExtent = {owner.width, owner.height, 1};
+  vkCmdCopyImageToBuffer(cb, static_cast<VulkanTexture*>(owner.texture.get())->vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         static_cast<VulkanBuffer*>(a.color.get())->vk, 1, &region);
+  barrier();
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, a.pipeline);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, a.layout, 0, 1, &a.set, 0, nullptr);
+  const uint32_t params[3] = {width, height, owner.width};
+  vkCmdPushConstants(cb, a.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof params, params);
+  const uint32_t groups = uint32_t((uint64_t(width) * height + 255) / 256);  // 64 invocations de 4 pixels
+  vkCmdDispatch(cb, groups, 1, 1);
+  barrier();
+  Transition(owner.texture.get(), RenderTextureLayout::SHADER_READ);
+  Transition(depth.texture.get(), RenderTextureLayout::COPY_DEST);
+  VkBufferImageCopy d{}, st{};
+  d.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+  d.imageExtent = {width, height, 1};
+  st.imageSubresource = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 0, 1};
+  st.imageExtent = {width, height, 1};
+  VkImage image = static_cast<VulkanTexture*>(depth.texture.get())->vk;
+  vkCmdCopyBufferToImage(cb, static_cast<VulkanBuffer*>(a.depth.get())->vk, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &d);
+  vkCmdCopyBufferToImage(cb, static_cast<VulkanBuffer*>(a.stencil.get())->vk, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &st);
+  Transition(depth.texture.get(), RenderTextureLayout::DEPTH_WRITE);
+  return true;
+}
+
 void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth) {
+  struct Timer {
+    Renderer& r;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Timer() { r.alias_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  } timer{*this};
   const uint32_t tile = state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF;
   const Texture* owner = edram_owners_[tile];
   if (!owner || owner == &depth || !owner->texture || !depth.texture) {
@@ -1367,7 +1548,17 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
     ++stats_["EDRAM alias color -> depth: width differs"];
     return;
   }
+  ++alias_count;
   const uint32_t width = owner->width, height = std::min(owner->height, depth.height);
+  // Sur le GPU (DASH_NGPU_ALIASGPU=0 : relecture par le processeur, attente du GPU et conversion pixel par pixel).
+  static const bool alias_gpu = [] { const char* e = getenv("DASH_NGPU_ALIASGPU"); return !(e && e[0] == '0'); }();
+  if (alias_gpu && AliasColorToDepthGpu(*owner, depth, width, height)) {
+    for (size_t t = 0; t < edram_owners_.size(); ++t)
+      if (edram_owners_[t] == owner) edram_owners_[t] = &depth;
+    last_edram_use_ = {};
+    ++stats_["EDRAM alias color -> depth (stencil, GPU)"];
+    return;
+  }
   auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(owner->width) * owner->height * 4));
   Transition(owner->texture.get(), RenderTextureLayout::COPY_SOURCE);
   VkBufferImageCopy region{};
@@ -1470,6 +1661,15 @@ void Renderer::RetireResolved(Texture& dest) {
   for (auto& [swizzle, entry] : dest.swizzled_views) retired_views_.push_back(std::move(entry.first));
 }
 
+void Renderer::KeepResolved(uint32_t address, uint32_t guest_format) {
+  auto it = resolved_.find(address & 0xFFFFF000);
+  if (it == resolved_.end()) return;
+  it->second.pm4_guest_format = guest_format;
+  // La re-ecriture vient d'etre signalee au surveillant : nouvelle reference, sinon la texture serait jugee ecrasee par le jeu.
+  if (watcher_) it->second.watch_stamp = watcher_->Watch(address & 0x1FFFFFFF, it->second.resolved_size);
+  ++stats_["PM4 resolved textures kept (equivalent guest copy)"];
+}
+
 void Renderer::ForgetResolved(uint32_t address) {
   auto it = resolved_.find(address & 0xFFFFF000);
   if (it == resolved_.end()) return;
@@ -1552,6 +1752,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     fprintf(stderr, "[resolveregs] COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
   Texture& dest = resolved_[address];
+  dest.pm4_guest_format = 0;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
     ++texture_generation_;
     if (dest.texture) RetireResolved(dest);
@@ -2047,7 +2248,21 @@ void Renderer::Draw(const DrawCall& call) {
       ++texture_generation_;
       ++stats_["resolved textures overwritten by the game"];
     }
-    if (resolved != resolved_.end()) {
+    // Gardee par KeepResolved : seulement pour un fetch 2D du format equivalent et de la taille de la cible, sinon la memoire.
+    const bool resolved_usable =
+        resolved != resolved_.end() &&
+        (!resolved->second.pm4_guest_format ||
+         (t.dimension == 1 && !t.stacked && t.format == (resolved->second.pm4_guest_format & 0xFF) &&
+          t.endian == (resolved->second.pm4_guest_format >> 8 & 3) && t.tiled && !t.mip_address && !t.mip_max_level && !t.mip_min_level && t.width == resolved->second.width &&
+          t.height == resolved->second.height && !t.exp_adjust));
+    if (resolved_usable) {
+      if (static const bool keep_log = getenv("DASH_NGPU_PM4KEEP_LOG") != nullptr; keep_log && resolved->second.pm4_guest_format) {
+        static std::set<uint64_t> seen;
+        if (seen.insert(uint64_t(t.address) << 16 ^ t.swizzle ^ uint64_t(slot) << 12).second)
+          fprintf(stderr, "[pm4keep] slot %u %08X %ux%u fmt %u endian %u pitch %u swz %03X signed %u int %u clamp %u/%u filtre %u/%u hote %ux%u fmt %d\n",
+                  slot, t.address, t.width, t.height, t.format, t.endian, t.pitch, t.swizzle, t.is_signed, t.is_integer, t.clamp[0], t.clamp[1],
+                  t.mag_filter, t.min_filter, resolved->second.width, resolved->second.height, int(resolved->second.format));
+      }
       t2d[slot] = ResolvedIndex(resolved->second, t.swizzle);
     } else if (Texture* texture = GetGuestTexture(t)) {
       (texture->dimension == 3   ? tcube
