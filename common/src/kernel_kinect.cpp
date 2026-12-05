@@ -1298,8 +1298,8 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
           std::this_thread::sleep_for(std::chrono::milliseconds(2500));
           dash::kinect::MotorState m;
           if (S().host && S().host->GetMotorState(&m))
-            REXLOG_INFO("[kinect] moteur : 2,5 s après la demande de {} degrés : angle mesuré {:.1f}, statut {}, accéléromètre ({}, {}, {})", deg,
-                        m.angle_deg, m.status, m.accel_x, m.accel_y, m.accel_z);
+            REXLOG_INFO("[kinect] moteur : 2,5 s après la demande de {} degrés : angle mesuré {:.1f}{}, statut {}, accéléromètre ({}, {}, {})", deg,
+                        m.angle_deg, m.angle_known ? "" : " (accéléromètre ; moteur en mouvement)", m.status, m.accel_x, m.accel_y, m.accel_z);
           else
             REXLOG_INFO("[kinect] moteur : état illisible 2,5 s après la demande ({})", S().host ? S().host->LastError() : "pas d'hôte");
         }).detach();
