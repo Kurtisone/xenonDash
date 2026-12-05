@@ -58,7 +58,8 @@ using HotplugCallback = std::function<void(Device, bool present)>;
 struct MotorState {
   bool valid = false;
   int16_t accel_x = 0, accel_y = 0, accel_z = 0;  // brut, ~819 = 1 g
-  double angle_deg = 0;      // angle courant
+  double angle_deg = 0;      // angle courant (octet signé en demi-degrés ; 0x80 = inconnu → angle de l'accéléromètre)
+  bool angle_known = true;   // false : le moteur a rendu 0x80 (en mouvement ou non calibré)
   uint8_t status = 0;        // 0 arrêté, 1 butée, 4 en mouvement (brut)
 };
 

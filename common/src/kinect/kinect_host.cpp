@@ -848,7 +848,10 @@ bool Host::GetMotorState(MotorState* s) {
   m.accel_x = be16(2);
   m.accel_y = be16(4);
   m.accel_z = be16(6);
-  m.angle_deg = static_cast<int8_t>(b[8]) / 2.0;
+  // Octet d'angle : demi-degrés signés, ±27° au plus (±54) ; 0x80 (= -64°) = inconnu, rendu pendant le mouvement (Deck 5/12 : -64.0
+  // statut 4, 2,5 s après une demande de -25°). Remplacé par l'angle de l'accéléromètre, convention de XAM (atan2(z, y), degrés).
+  m.angle_known = b[8] != 0x80;
+  m.angle_deg = m.angle_known ? static_cast<int8_t>(b[8]) / 2.0 : std::atan2(double(m.accel_z), double(m.accel_y)) * 180.0 / M_PI;
   m.status = b[9];
   if (s) *s = m;
   return true;

@@ -1587,6 +1587,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     // Guide Kinect (geste du bras gauche à 45°) : XAM diffuse 0x6001A (relayée vers le HLE, xam_notify_patch.cpp), dash
                     // (sub_92172D30) appelle XamShowNuiGuideUI ; le runtime n'en a qu'un bouchon (rien d'affiché, Deck 5/12).
                     "XamShowNuiGuideUI,"
+                    // « Sign in » du Kinect Hub (dash.nuihub) : XamShowNuiSigninUI partait au bouchon du runtime (rien, Deck 5/12).
+                    "XamShowNuiSigninUI,"
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
                     "XGetLanguage,";  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
     redirect_list += kAvatarImports;
