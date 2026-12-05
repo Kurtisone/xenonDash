@@ -2472,6 +2472,39 @@ bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uin
   return true;
 }
 
+bool Renderer::QueueResolvedRead(uint32_t address, QueuedRead& out) {
+  auto it = resolved_.find(address & 0xFFFFF000);
+  if (it == resolved_.end() || !it->second.texture) return false;
+  Texture& texture = it->second;
+  uint32_t bpp = 0;
+  switch (texture.format) {
+    case RenderFormat::R8_UNORM: bpp = 1; break;
+    case RenderFormat::R16_FLOAT: case RenderFormat::R16_UNORM: case RenderFormat::R8G8_UNORM: bpp = 2; break;
+    case RenderFormat::R8G8B8A8_UNORM: case RenderFormat::B8G8R8A8_UNORM: case RenderFormat::R16G16_UNORM: case RenderFormat::R16G16_FLOAT:
+    case RenderFormat::R32_FLOAT: case RenderFormat::R32_UINT: bpp = 4; break;
+    case RenderFormat::R16G16B16A16_FLOAT: case RenderFormat::R16G16B16A16_UNORM: case RenderFormat::R32G32_FLOAT: bpp = 8; break;
+    case RenderFormat::R32G32B32A32_FLOAT: bpp = 16; break;
+    default: return false;
+  }
+  out.width = texture.width;
+  out.height = texture.height;
+  out.format = texture.format;
+  out.bytes_per_pixel = bpp;
+  out.scale_x = texture.scale_x;
+  out.scale_y = texture.scale;
+  out.buffer = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(out.width) * out.height * bpp));
+  Transition(texture.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  VkBufferImageCopy region{};
+  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  region.imageSubresource.layerCount = 1;
+  region.imageExtent = {out.width, out.height, 1};
+  vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(texture.texture.get())->vk,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(out.buffer.get())->vk, 1, &region);
+  Transition(texture.texture.get(), RenderTextureLayout::SHADER_READ);
+  ++stats_["resolve readbacks (differees)"];
+  return true;
+}
+
 std::string Renderer::DebugColorStats(const xenos::DeviceState& state, uint32_t target) {
   Texture& texture = GetColorSurface(state, target);
   if (!texture.texture) return "sans texture";
@@ -2574,8 +2607,10 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
   fresh = false;
   guest_base &= 0x1FFFFFFF;
   if (!export_buffer_) {
+    // Tas READBACK (memoire cachee) : l'hote relit les fenetres a chaque recopie. En UPLOAD (ecriture combinee, non cachee), la
+    // lecture coutait ~70 ms par tampon de dashnui sur l'APU du Deck (mesure 5/12, kinect.md CAUSE 11).
     export_buffer_ = device_->createBuffer(
-        RenderBufferDesc::UploadBuffer(uint64_t(kExportWindowSize) * kExportWindows, RenderBufferFlag::CONSTANT));
+        RenderBufferDesc::ReadbackBuffer(uint64_t(kExportWindowSize) * kExportWindows, RenderBufferFlag::CONSTANT));
     export_memory_ = static_cast<uint8_t*>(export_buffer_->map());  // garde mappe (compteur de VMA sur 8 bits)
     export_address_ = export_buffer_->getDeviceAddress();
   }

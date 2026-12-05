@@ -187,6 +187,17 @@ class Renderer {
   void FinishExports();
   bool ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
                        uint32_t& bytes_per_pixel, float& scale_x, float& scale_y);
+  // Lecture differee d'un Resolve : la copie vers un tampon de relecture est enregistree sans attente ; WaitQueuedReads() (une seule
+  // soumission + attente pour toutes) rend les donnees lisibles par QueuedData(). Evite une attente du GPU par copie (dashnui : jusqu'a
+  // 57 copies par tampon, ~70 ms par tampon sur le Deck, kinect.md CAUSE 11).
+  struct QueuedRead {
+    std::unique_ptr<plume::RenderBuffer> buffer;
+    uint32_t width = 0, height = 0, bytes_per_pixel = 0;
+    plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+    float scale_x = 1, scale_y = 1;
+  };
+  bool QueueResolvedRead(uint32_t address, QueuedRead& out);
+  void WaitQueuedReads() { SubmitAndWait(); }
   bool ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32_t& width,
                     uint32_t& height);
 
