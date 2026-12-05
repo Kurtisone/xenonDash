@@ -393,6 +393,25 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     states += fmt::format("{}{}/{:X}", i ? " " : "", st, rd(frame + 0x34 + 448 * i));
   }
   std::lock_guard<std::mutex> lock(mu);
+  // Cadence (toutes les 10 s) : appels, trames au contenu changé (somme des 448 octets du 1er squelette suivi ou de l'en-tête de
+  // pose), part des appels avec un joueur suivi. Le reconnaisseur de coucou (dashnui 9E6E96F8) compte 3 changements de sens de la
+  // vitesse horizontale de la main : une cadence de squelettes faible le rend aveugle (rejeu lavapipe ~2,6/s : 1 coucou sur 4).
+  static int64_t rate_ms = 0;
+  static uint32_t n_calls = 0, n_new = 0, n_tracked = 0, last_sum = 0;
+  uint32_t sum = 0;
+  for (uint32_t o = 0; o < 6 * 448; o += 4) sum = sum * 31u + rd(frame + 0x30 + o);
+  ++n_calls;
+  n_new += sum != last_sum;
+  n_tracked += tracked > 0;
+  last_sum = sum;
+  if (!rate_ms) rate_ms = now;
+  if (now - rate_ms >= 10000) {
+    const double secs = (now - rate_ms) / 1000.0;
+    REXLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %",
+                n_calls / secs, n_new / secs, 100.0 * n_tracked / n_calls);
+    rate_ms = now;
+    n_calls = n_new = n_tracked = 0;
+  }
   if ((tracked != last_tracked && lines < 64) || now - last_ms >= 60000) {
     ++lines;
     last_tracked = tracked;
