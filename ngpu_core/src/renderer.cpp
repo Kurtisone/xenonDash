@@ -2589,11 +2589,14 @@ std::string Renderer::DebugColorStats(const xenos::DeviceState& state, uint32_t 
 }
 
 void Renderer::SubmitAndWait() {
+  const auto t0 = std::chrono::steady_clock::now();
   Frame& frame = frames_[frame_];
   commands_->end();
   const RenderCommandList* lists[] = {commands_};
   queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, frame.fence.get());
   queue_->waitForCommandFence(frame.fence.get());
+  submit_wait_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  ++submit_waits_;
   // The frame goes on in the same command list: what a render pass had bound has to be bound again.
   commands_->begin();
   current_targets_ = {};

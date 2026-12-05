@@ -198,6 +198,9 @@ class Renderer {
   };
   bool QueueResolvedRead(uint32_t address, QueuedRead& out);
   void WaitQueuedReads() { SubmitAndWait(); }
+  // Mesure (DASH_NGPU_DIAG) : temps cumule et nombre de SubmitAndWait (soumission + attente du GPU).
+  double submit_wait_ms() const { return submit_wait_ms_; }
+  uint64_t submit_waits() const { return submit_waits_; }
   bool ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32_t& width,
                     uint32_t& height);
 
@@ -284,6 +287,8 @@ class Renderer {
   void Transition(plume::RenderTexture* texture, plume::RenderTextureLayout layout);
   void SetTargets(plume::RenderTexture* color, plume::RenderTexture* depth);
   void SubmitAndWait();  // soumet la liste en cours, attend, puis la reprend (etat lie a refaire)
+  double submit_wait_ms_ = 0;
+  uint64_t submit_waits_ = 0;
   void SetTargetsMrt(plume::RenderTexture* const* colors, uint32_t count, plume::RenderTexture* depth);
   void SetMainLayout();
   // Records which EDRAM tiles the pass's targets write (`height` rows from the
