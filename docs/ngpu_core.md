@@ -89,7 +89,7 @@ Oracle double les appuis : apparier par contenu. Bruit oracle/oracle 0,01 (13604
 
 - 2 devices Vulkan (plume + `vk_backend` SDL), copie CPU (`VkPresentPacked`) ; idem `ReadResolved` → swapchain plume sur fenêtre SDL.
 - ⚠ volk masque les symboles du loader (crash `vkEnumerateInstanceExtensionProperties`) → en-tête de renommage force-inclus ; lien `libX11`, headers Vulkan 1.4.
-- VTF : VS lisent fetch 16-19 (PM4 et D3D, 4/12) ; memexport D3D ✓ (fenêtres `COHER_DEST_BASE_n`, plage = c0 du VS, recopie après le dessin). ✗ clip obliques, WMV (memexport → décodage logiciel), MSAA, textures 565/1555/16, vertex 10_11_11/2_10_10_10, `SetStreamSource+SetIndices` 6770, cibles offscreen non exercées, 17559, `LoadPipelineCache` Dashboard, comparaison hors hub.
+- VTF : VS lisent fetch 16-19 (PM4 et D3D, 4/12) ; memexport D3D ✓ (fenêtres `COHER_DEST_BASE_n`, plage = c0 du VS, recopie après le dessin). PM4 (`Pm4Reg`) : chaque `CP_COHER_BASE` après un dessin exportant recopié (plusieurs flux → plusieurs plages, dessins internes entre), plage étendue à la fin du flux eA de même base (VS/PS). ✗ clip obliques, WMV (memexport → décodage logiciel), MSAA, textures 565/1555/16, vertex 10_11_11/2_10_10_10, `SetStreamSource+SetIndices` 6770, cibles offscreen non exercées, 17559, `LoadPipelineCache` Dashboard, comparaison hors hub.
 - Skate : `games/45410813/native/{front,null_gpu}.cpp`, `StaticShaderProvider` 348 ; unifier tables d'adresses ; gamma non mesuré ; rejeu `.sk1c` ✗.
 
 ## Build / test / diag

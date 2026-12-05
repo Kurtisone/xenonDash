@@ -1338,6 +1338,8 @@ struct Pm4Exec {
   uint32_t draws = 0, copies = 0, predicated = 0, unknown_shader = 0, immediate = 0, readback = 0, other_mode = 0;
   bool trace_copies = false;
   uint32_t coher_size = 0, exports = 0, export_bytes = 0;
+  bool exported = false;  // exports du dernier dessin (hors shaders internes) termines : ses plages de coherence suivantes sont a recopier
+  std::map<uint32_t, uint32_t> stream_end;  // flux d'export du dernier dessin : base -> fin (octets, base + compte x taille d'element)
   std::map<uint32_t, uint32_t> unknown_ops;
   std::map<uint32_t, uint32_t> unknown_microcode;
 };
@@ -1361,16 +1363,27 @@ uint32_t Pm4ConstBase(uint32_t type) {
 // Export memoire : CP_COHER_SIZE (0x0A2F) puis CP_COHER_BASE (0x0A30) suivent chaque passe qui exporte (COHER_DEST_BASE_n,
 // 0x2006-0x200D) : le GPU est alors attendu et la plage [base, base + taille) recopiee des fenetres d'export dans la memoire invitee
 // (seulement elle : le reste des fenetres peut avoir ete modifie par le CPU depuis leur ouverture).
+// Un dessin a plusieurs flux d'export est suivi d'une plage par flux, separees par des dessins de synchronisation internes
+// (PS 5DA98975 de dashnui : 1E7B0000 + 28000 puis 1D780000 + 30000, la trame profondeur + joueur) : toutes sont recopiees.
 void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   Pm4WriteReg(x.state, reg, v);
   if (reg == 0x0A2F) x.coher_size = v;
   if (reg != 0x0A30) return;
   ng::Renderer& renderer = g.core->renderer();
-  if (!renderer.ExportsPending()) return;
-  renderer.FinishExports();
+  if (renderer.ExportsPending()) {
+    renderer.FinishExports();
+    x.exported = true;
+  } else if (!x.exported) {
+    return;
+  }
   ++x.exports;
   if (x.trace_copies) std::fprintf(stderr, "[nui-export] apres dessin #%u : %08X + %X\n", x.draws, v & 0x1FFFFFFF, x.coher_size);
-  const uint32_t base = v & 0x1FFFFFFF, size = std::min(x.coher_size, 16u << 20);
+  // La plage de coherence statique peut ne couvrir que le premier emplacement d'un flux tournant (trame profondeur + joueur
+  // de dashnui : 0x30000 sur 4 x 0x30000, l'emplacement venant de l'index du vertex shader) : etendue au compte du flux.
+  const uint32_t base = v & 0x1FFFFFFF;
+  uint32_t size = x.coher_size;
+  if (auto it = x.stream_end.find(base); it != x.stream_end.end()) size = std::max(size, it->second - base);
+  size = std::min(size, 16u << 20);
   for (uint32_t off = 0; off < size; off += 4096) {
     const uint32_t n = std::min(4096u, size - off);
     const uint8_t* src = renderer.ExportedBytes(base + off, n);
@@ -1409,6 +1422,26 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
 // Fenetres d'export des COHER_DEST_BASE_n du dessin : ouvertes une fois, remplies depuis la memoire invitee.
 void Pm4ExportWindows(Pm4Exec& x) {
   const xenos::DeviceState st{x.state};
+  // Constantes de flux (eA) : x = 0x40000000 | adresse >> 2, y/z/w = 2^23 + index / format / compte (memExport de shader_common.h).
+  x.stream_end.clear();
+  for (uint32_t bank : {xenos::device::kVertexConstants, xenos::device::kPixelConstants})
+    for (uint32_t c = 0; c < 256; ++c) {
+      const uint8_t* k = x.state + bank + 16 * c;
+      const uint32_t sx = ngpu::Be32(k), sy = ngpu::Be32(k + 4), sz = ngpu::Be32(k + 8), sw = ngpu::Be32(k + 12);
+      if ((sx >> 30) != 1 || (sy >> 23) != 0x96 || (sz >> 23) != 0x96 || (sw >> 23) != 0x96) continue;
+      uint32_t log2 = 2;
+      switch ((sz >> 8) & 63) {
+        case 2: case 8: case 9: log2 = 0; break;
+        case 3: case 4: case 5: case 10: case 15: case 24: case 30: log2 = 1; break;
+        case 26: case 32: case 37: log2 = 3; break;
+        case 38: log2 = 4; break;
+        default: break;
+      }
+      const uint32_t b = (sx << 2) & 0x1FFFFFFF;
+      const uint64_t end = std::min<uint64_t>(uint64_t(b) + (uint64_t(sw & 0x7FFFFF) << log2), 0x20000000u);
+      uint32_t& e = x.stream_end[b];
+      e = std::max(e, uint32_t(end));
+    }
   for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
     const uint32_t b = st.Reg(r) & 0x1FFFFFFF;
     if (!b) continue;
@@ -1541,6 +1574,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
   for (uint32_t t = 1; t < 4; ++t)
     if ((mask >> (4 * t)) & 0xF) src.color_targets = t + 1;
   ++x.draws;
+  x.exported = false;
   Pm4ExportWindows(x);
   if (x.trace_copies) {
     const uint8_t* f = x.state + xenos::device::kFetchConstants;
