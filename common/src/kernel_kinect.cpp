@@ -766,7 +766,16 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
   } else {
     status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
   }
-  if (r.seq && status == 0) W32(base, r.seq, index);
+  if (r.seq && status == 0) {
+    // Mot « numéro d'image » = {+0 numéro, +8 horodatage 64 bits} : dashnui (sub_9E6AED80) recopie +8 dans liTimeStamp de la trame
+    // image puis du squelette ; dash en tire le pas de temps de NuiGestureUpdate (max(dt, 1)). Horodatage 0 = pas nul -> geste jamais
+    // reconnu. Millisecondes (convention NUI), dérivées du numéro à 30 i/s : continues au rejeu ralenti.
+    W32(base, r.seq, index);
+    W32(base, r.seq + 4, 0);
+    const uint64_t ms = static_cast<uint64_t>(index) * 100u / 3u;
+    W32(base, r.seq + 8, static_cast<uint32_t>(ms >> 32));
+    W32(base, r.seq + 12, static_cast<uint32_t>(ms));
+  }
   if (status != 0) st.dropped[kind]++;
   std::lock_guard<std::mutex> l(st.mu);
   st.done.push_back({r.block, r.cb, status, nbytes, kind});
