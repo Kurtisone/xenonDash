@@ -1159,8 +1159,10 @@ static uint32_t DestPixel(uint32_t format, const float in[4], uint8_t out[16], u
 static uint64_t g_nui_host_nonzero = 0;
 static float g_nui_host_max = 0.0f;
 static char g_nui_host_box[96] = "";  // diagnostic : rectangle des pixels hote non nuls et taille de la relecture
+static std::atomic<uint64_t> g_wb_total_us{0}, g_wb_worst_us{0}, g_wb_refused{0}, g_wb_done{0};
+static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
+                             uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0);
 static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
-  static std::atomic<uint64_t> total_us{0}, worst_us{0}, refused{0}, done{0};
   if (!info.dest || !info.pitch || !info.height) return false;
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<uint8_t> data;
@@ -1169,10 +1171,19 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
   uint32_t bpp = 0;
   float sx = 1, sy = 1;
   if (!g.core->renderer().ReadResolvedNow(info.dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
-    ++refused;
-    if (trace && refused <= 8) std::fprintf(stderr, "[nui-resolve] #%d relecture refusee (format hote %d, echelle %g)\n", n, int(fmt), sx);
+    ++g_wb_refused;
+    if (trace && g_wb_refused <= 8) std::fprintf(stderr, "[nui-resolve] #%d relecture refusee (format hote %d, echelle %g)\n", n, int(fmt), sx);
     return false;
   }
+  return NuiWriteBackFrom(info, data, w, h, fmt, bpp, n, trace, t0);
+}
+// Conversion au format de la destination et ecriture en memoire invitee de pixels hote deja relus (immediat ou differe).
+static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
+                             uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0) {
+  auto& total_us = g_wb_total_us;
+  auto& worst_us = g_wb_worst_us;
+  auto& refused = g_wb_refused;
+  auto& done = g_wb_done;
   if (trace && n < 24) std::fprintf(stderr, "[nui-resolve] #%d hote : format %d, %u octets/pixel, %ux%u\n", n, int(fmt), bpp, w, h);
   static const bool host_stats = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '2'; }();
   g_nui_host_nonzero = 0;
@@ -1364,7 +1375,66 @@ struct Pm4Exec {
   std::map<uint32_t, uint32_t> stream_end;  // flux d'export du dernier dessin : base -> fin (octets, base + compte x taille d'element)
   std::map<uint32_t, uint32_t> unknown_ops;
   std::map<uint32_t, uint32_t> unknown_microcode;
+  // Copies (Resolve) dont la relecture est differee : ecrites en memoire invitee, dans l'ordre, au premier besoin (Pm4FlushCopies).
+  struct PendingCopy {
+    NuiResolveInfo info;
+    ng::Renderer::QueuedRead read;
+  };
+  std::vector<PendingCopy> pending;
+  uint32_t flushes = 0;
 };
+
+// Ecrit en memoire invitee, dans l'ordre, les copies differees : une seule soumission + attente du GPU pour toutes.
+void Pm4FlushCopies(Pm4Exec& x) {
+  if (x.pending.empty()) return;
+  ng::Renderer& renderer = g.core->renderer();
+  renderer.WaitQueuedReads();
+  ++x.flushes;
+  std::vector<uint8_t> data;
+  for (Pm4Exec::PendingCopy& p : x.pending) {
+    const ng::Renderer::QueuedRead& r = p.read;
+    bool ok = false;
+    if (r.scale_x == 1.0f && r.scale_y == 1.0f) {
+      const uint8_t* m = static_cast<const uint8_t*>(r.buffer->map());
+      data.assign(m, m + size_t(r.width) * r.height * r.bytes_per_pixel);
+      r.buffer->unmap();
+      ok = NuiWriteBackFrom(p.info, data, r.width, r.height, r.format, r.bytes_per_pixel, -1, false, std::chrono::steady_clock::now());
+    }
+    if (!ok) continue;
+    ++x.readback;
+    NotifyHostWrite(p.info.dest, p.info.pitch * p.info.height * 16);
+    renderer.ForgetResolved(p.info.dest);
+    renderer.GuestMemoryWritten();
+  }
+  x.pending.clear();
+}
+// Vrai si une constante de fetch (texture : base et mips ; sommets) recouvre la destination d'une copie differee (borne haute :
+// 16 octets par texel / pixel de copie). Une constante perimee ne fait que forcer une ecriture plus tot.
+bool DrawReadsPending(const Pm4Exec& x) {
+  if (x.pending.empty()) return false;
+  const uint8_t* f = x.state + xenos::device::kFetchConstants;
+  auto hits = [&x](uint32_t a, uint32_t n) {
+    for (const Pm4Exec::PendingCopy& p : x.pending) {
+      const uint32_t d = p.info.dest & 0x1FFFFFFF, e = d + p.info.pitch * p.info.height * 16;
+      if (a < e && d < a + n) return true;
+    }
+    return false;
+  };
+  for (uint32_t slot = 0; slot < 32; ++slot) {
+    uint32_t w[6];
+    for (int k = 0; k < 6; ++k) w[k] = ngpu::Be32(f + 24 * slot + 4 * k);
+    if ((w[0] & 3) == 2) {  // texture
+      const uint32_t width = (w[2] & 0x1FFF) + 1, height = ((w[2] >> 13) & 0x1FFF) + 1;
+      const uint32_t n = std::max(4096u, std::min(width * height * 16, 64u << 20));
+      if (hits(w[1] & 0x1FFFF000, n)) return true;
+      if ((w[5] & 0x1FFFF000) && hits(w[5] & 0x1FFFF000, n)) return true;
+    } else {
+      for (int k = 0; k < 6; k += 2)  // trois constantes de sommets de 2 mots
+        if ((w[k] & 3) == 3 && hits(w[k] & 0x1FFFFFFC, std::max(4u, ((w[k + 1] >> 2) & 0xFFFFFF) * 4))) return true;
+    }
+  }
+  return false;
+}
 
 void Pm4WriteReg(uint8_t* st, uint32_t reg, uint32_t v) {
   uint32_t off = 0;
@@ -1387,17 +1457,25 @@ uint32_t Pm4ConstBase(uint32_t type) {
 // (seulement elle : le reste des fenetres peut avoir ete modifie par le CPU depuis leur ouverture).
 // Un dessin a plusieurs flux d'export est suivi d'une plage par flux, separees par des dessins de synchronisation internes
 // (PS 5DA98975 de dashnui : 1E7B0000 + 28000 puis 1D780000 + 30000, la trame profondeur + joueur) : toutes sont recopiees.
+// Mesure DASH_NGPU_DIAG (ligne [ngpu-diag] nui) : temps cumule de FinishExports (soumission + attente GPU) et des recopies.
+double g_pm4_finish_ms = 0, g_pm4_copy_ms = 0;
+uint64_t g_pm4_copy_bytes = 0, g_pm4_flushes = 0, g_pm4_copies = 0;
 void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   Pm4WriteReg(x.state, reg, v);
   if (reg == 0x0A2F) x.coher_size = v;
   if (reg != 0x0A30) return;
+  Pm4FlushCopies(x);
   ng::Renderer& renderer = g.core->renderer();
+  using dms = std::chrono::duration<double, std::milli>;
   if (renderer.ExportsPending()) {
+    const auto f0 = std::chrono::steady_clock::now();
     renderer.FinishExports();
+    g_pm4_finish_ms += dms(std::chrono::steady_clock::now() - f0).count();
     x.exported = true;
   } else if (!x.exported) {
     return;
   }
+  const auto c0 = std::chrono::steady_clock::now();
   ++x.exports;
   if (x.trace_copies) std::fprintf(stderr, "[nui-export] apres dessin #%u : %08X + %X\n", x.draws, v & 0x1FFFFFFF, x.coher_size);
   // La plage de coherence statique peut ne couvrir que le premier emplacement d'un flux tournant (trame profondeur + joueur
@@ -1413,10 +1491,12 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
     if (src && dst) {
       std::memcpy(dst, src, n);
       x.export_bytes += n;
+      g_pm4_copy_bytes += n;
       NotifyHostWrite(base + off, n);
       renderer.GuestMemoryWritten();
     }
   }
+  g_pm4_copy_ms += dms(std::chrono::steady_clock::now() - c0).count();
   if (x.trace_copies) {
     // Mots de 16 bits gros-boutistes de la plage : non nuls et repartition modulo 4 (indice de joueur de la profondeur).
     const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(base);
@@ -1489,6 +1569,7 @@ void Pm4Copy(Pm4Exec& x) {
   ++x.copies;
   ++g.resolves;
   g.core->renderer().Resolve(resolve);
+  static const bool defer = [] { const char* e = std::getenv("DASH_NGPU_NUIDEFER"); return !e || std::strcmp(e, "0") != 0; }();
   NuiResolveInfo info;
   info.flags = resolve.flags;
   info.dest = st.Reg(0x2319) & 0xFFFFF000;
@@ -1505,6 +1586,14 @@ void Pm4Copy(Pm4Exec& x) {
     const int32_t copy_bias = int32_t(dest_info << 10) >> 26;  // bits 16-21, signe
     const int32_t target_bias = source < 4 ? int32_t(st.Reg(kColorInfo[source]) << 6) >> 26 : 0;  // bits 20-25, signe
     info.scale = std::ldexp(1.0f, copy_bias + target_bias);
+  }
+  if (defer && !x.trace_copies && info.dest && info.pitch && info.height) {
+    Pm4Exec::PendingCopy p;
+    p.info = info;
+    if (g.core->renderer().QueueResolvedRead(info.dest, p.read)) {
+      x.pending.push_back(std::move(p));
+      return;
+    }
   }
   const bool ok = NuiWriteBack(info, -1, false);
   if (ok) ++x.readback;
@@ -1547,6 +1636,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
   const xenos::DeviceState st{x.state};
   const uint32_t mode = st.Reg(0x2208) & 7;  // RB_MODECONTROL : 4 couleur+profondeur, 5 profondeur, 6 copie
   if (mode == 6) return Pm4Copy(x);
+  if (DrawReadsPending(x)) Pm4FlushCopies(x);
   if (mode != 4 && mode != 5) {
     ++x.other_mode;
     return;
@@ -1807,6 +1897,10 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
     if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
   }
   x.trace_copies = trace_now;
+  struct FlushCount {
+    Pm4Exec& x;
+    ~FlushCount() { g_pm4_flushes += x.flushes; g_pm4_copies += x.copies; }
+  } flush_count{x};
   if (x.trace_copies)
     for (const auto& [what, n] : g.core->renderer().stats()) std::fprintf(stderr, "[nui-cmd] noyau avant %08X : %s : %u\n", cmdbuf, what.c_str(), n);
   uint32_t segments = 0;
@@ -1815,6 +1909,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
     for (uint32_t k = 0; k < n && segments < 256; ++k, ++segments)
       Pm4Run(x, ngpu::Be32(base + p + 12 + 8 * k), ngpu::Be32(base + p + 8 + 8 * k) & 0xFFFFFF, 0);
   }
+  Pm4FlushCopies(x);  // dashnui lit ses resultats apres le tampon (rappels)
   static const bool log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '1' || e[0] == '2'); }();
   static std::map<uint32_t, uint64_t> runs;
   const uint64_t r = ++runs[cmdbuf];
@@ -1885,8 +1980,12 @@ NGPU_HOOK(921A7F08) {
       if (secs >= 10) {
         char nom[32] = "?";
         pthread_getname_np(pthread_self(), nom, sizeof nom);
-        std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s)\n", n / secs, sum / n, mx,
-                     100.0 * sum / (secs * 1000), nom);
+        std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s) ; par tampon : "
+                     "FinishExports %.2f ms, recopies %.2f ms (%.0f Kio), copies %.1f, attentes de copies %.1f\n", n / secs, sum / n, mx,
+                     100.0 * sum / (secs * 1000), nom, g_pm4_finish_ms / n, g_pm4_copy_ms / n, g_pm4_copy_bytes / 1024.0 / n,
+                     double(g_pm4_copies) / n, double(g_pm4_flushes) / n);
+        g_pm4_finish_ms = g_pm4_copy_ms = 0;
+        g_pm4_copy_bytes = g_pm4_flushes = g_pm4_copies = 0;
         since = t1;
         sum = mx = 0;
         n = 0;
