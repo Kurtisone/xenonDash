@@ -2597,7 +2597,8 @@ const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) co
 }
 
 void Renderer::FinishExports() {
-  // Ecritures des shaders -> lecture par l'hote apres la barriere de fin.
+  // Ecritures des shaders -> lecture par l'hote apres la barriere de fin (hors passe de rendu : barriere vers l'hote interdite dedans).
+  static_cast<VulkanCommandList*>(commands_)->endActiveRenderPass();
   VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
