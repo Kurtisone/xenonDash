@@ -9,6 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/exit_hooks.h>
 #include <rex/rex_app.h>
 
 #include <cstdlib>
@@ -1134,6 +1135,8 @@ void ReXApp::OnClosing(ui::UIEvent& e) {
     main_thread_->Terminate(0);
   }
 #endif
+  // Peripheriques hote (Kinect) arretes avant TerminateTitle, qui peut rester bloque (chien de garde, sans crochets).
+  rex::RunExitHooks();
   if (runtime_ && runtime_->kernel_state()) {
     runtime_->kernel_state()->TerminateTitle();
   }

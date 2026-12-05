@@ -9,6 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <rex/exit_hooks.h>
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -470,6 +471,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
 
 int main(int argc, char* argv[]) {
   int result = RunWindowedApp(argc, argv);
+  rex::RunExitHooks();  // une seule fois (deja faites si la fenetre a ete fermee)
   // Guest threads that could not be stopped may still be running; global
   // static destruction under them can turn a clean quit into an abort or a
   // nonzero exit status. Flush the logs and end the process here.
