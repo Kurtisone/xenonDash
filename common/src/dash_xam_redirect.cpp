@@ -377,6 +377,36 @@ void RefuseTitleImport(const char* name, PPCContext& ctx);
 // sont journalisés bruts (numéro et drapeaux supposés, non vérifiés). Journal toujours actif et borné : la première trame, puis à chaque changement
 // du nombre de squelettes suivis (64 lignes au plus), et toutes les 60 s. La vue Kinect du menu (cadre en bas à droite) et le panneau
 // caméra du Kinect Tuner ne montrent que les joueurs suivis : ce journal dit si le capteur réel en suit un (Steam Deck, 1er/12).
+// Seuil d'un trait du coucou (dashnui sub_9E6E96F8) : un trait (sub_9E6E9240) est compté quand la main va dans le même sens
+// horizontal pendant [9E7F9D78] = 3.0 trames de squelette de suite (compteur +440, remis à 1 au changement de sens) ; réglé pour
+// 30 trames/s (~100 ms de mouvement). dashnui soumet une étape GPU par image de dash et en compte 4 par trame (mesuré, banc 5/12) :
+// 15 trames/s au plus à 60 i/s (Deck : 9-13/s) → un trait de coucou (2-3 trames) n'atteint plus 3. Seuil ramené à la même durée :
+// ceil(3 × cadence / 30), au moins 2. DASH_NUI_WAVE_FRAMES=n : seuil fixe ; =0 : valeur d'origine.
+void AdaptWaveStroke(double frames_per_s, uint8_t* base) {
+  constexpr uint32_t kStrokeFrames = 0x9E7F9D78;  // flottant de dashnui, lu par fctiwz
+  static const int forced = [] { const char* e = std::getenv("DASH_NUI_WAVE_FRAMES"); return e ? std::atoi(e) : -1; }();
+  if (forced == 0 || frames_per_s <= 0.5) return;
+  auto* cell = reinterpret_cast<uint32_t*>(base + kStrokeFrames);
+  uint32_t bits = __builtin_bswap32(*cell);
+  float current;
+  std::memcpy(&current, &bits, 4);
+  static float original = 0.0f;
+  if (original == 0.0f) {
+    if (current != 3.0f) {  // dashnui absent ou autre version : rien
+      static bool warned = false;
+      if (!warned) REXLOG_WARN("[nui] seuil du trait de coucou [{:08X}] = {} (3 attendu) : non adapté", kStrokeFrames, current);
+      warned = true;
+      return;
+    }
+    original = current;
+  }
+  const float wanted = forced > 0 ? float(forced) : std::max(2.0f, std::min(original, std::ceil(float(original * frames_per_s / 30.0))));
+  if (wanted == current) return;
+  std::memcpy(&bits, &wanted, 4);
+  *cell = __builtin_bswap32(bits);
+  REXLOG_INFO("[nui] seuil du trait de coucou : {} -> {} trames ({:.1f} trames/s ; 3 à 30/s)", current, wanted, frames_per_s);
+}
+
 void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
   if (!frame) return;
   static std::mutex mu;
@@ -410,6 +440,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     const double secs = (now - rate_ms) / 1000.0;
     REXLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %",
                 n_calls / secs, n_new / secs, 100.0 * n_tracked / n_calls);
+    AdaptWaveStroke(n_new / secs, base);
     rate_ms = now;
     n_calls = n_new = n_tracked = 0;
   }
