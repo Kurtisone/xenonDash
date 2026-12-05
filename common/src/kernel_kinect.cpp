@@ -18,6 +18,7 @@
 // du matériel (capteur « présent » simulé : mêmes réponses PsCam/Detroit/Mca, sans libusb ; moteur et accéléromètre à zéro).
 // Sans libusb à la compilation (DASH_HAVE_LIBUSB non défini) ou sans accès au matériel : « capteur absent ».
 
+#include <rex/exit_hooks.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -942,9 +943,16 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
   }
   if (need_thread) {
 #ifdef DASH_HAVE_LIBUSB
-    // Sortie normale du processus : les flux du capteur sont arrêtés (sinon il continue d'émettre ; mesuré après un SIGKILL : registre 0x06 = 2).
-    std::atexit([] {
-      if (S().host) S().host->StopStreams();
+    // Sortie du processus : le runtime sort par std::_Exit (atexit jamais appelé) ; sans arrêt, le capteur continue d'émettre
+    // (projecteur IR allumé, LED inchangée après la fin du processus : mesuré Deck 5/12 ; après un SIGKILL : registre 0x06 = 2).
+    // Arrêt borné : registres de flux à 0 (commandes synchrones, délai 2 s) et LED éteinte, sans attendre les transferts isochrones.
+    rex::AddExitHook([] {
+      if (!S().host) return;
+      S().host->WriteRegister(0x06, 0);  // profondeur (projecteur IR)
+      S().host->WriteRegister(0x05, 0);  // couleur
+      S().host->SetLed(0);
+      REXLOG_INFO("[kinect] sortie : flux du capteur arrêtés, LED éteinte");
+      rex::FlushLogging();
     });
 #endif
     auto* ks = REX_KERNEL_STATE();
@@ -1285,6 +1293,16 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       if (s.host) {
         const bool ok = s.host->SetTilt(deg);
         REXLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) -> matériel {}", deg, code, ok ? "ok" : "échec");
+        // Vérification (Deck 5/12 : commande acceptée, aucun mouvement vu) : état relu 2,5 s plus tard (angle mesuré, statut).
+        std::thread([deg] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+          dash::kinect::MotorState m;
+          if (S().host && S().host->GetMotorState(&m))
+            REXLOG_INFO("[kinect] moteur : 2,5 s après la demande de {} degrés : angle mesuré {:.1f}, statut {}, accéléromètre ({}, {}, {})", deg,
+                        m.angle_deg, m.status, m.accel_x, m.accel_y, m.accel_z);
+          else
+            REXLOG_INFO("[kinect] moteur : état illisible 2,5 s après la demande ({})", S().host ? S().host->LastError() : "pas d'hôte");
+        }).detach();
         {
           std::lock_guard<std::mutex> l(s.state_mu);
           s.motor_cache.valid = false;
@@ -1301,12 +1319,17 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
     }
     case 0x0F0618: {  // LED : +24 = mode
       const uint32_t mode = R16(base, b + 24);
+      // XAM (sub_819DCB60, seul émetteur) demande toujours le mode 3 une fois le capteur prêt ; sur la console la LED est alors
+      // verte. Avec le micrologiciel d'origine du moteur (non rechargé ici), la valeur 3 de la requête 0x06 = jaune/orange (1 = vert,
+      // convention libfreenect ; mesuré Deck 5/12 : LED orange). Correspondance [hypothèse] : 3 -> 1 ; DASH_KINECT_LED_RAW=1 : brut.
+      static const bool raw = std::getenv("DASH_KINECT_LED_RAW") != nullptr;
+      const int hw = raw ? static_cast<int>(mode) : mode == 3 ? 1 : static_cast<int>(mode);
       bool ok = true;
 #ifdef DASH_HAVE_LIBUSB
-      if (s.host) ok = s.host->SetLed(static_cast<int>(mode));
+      if (s.host) ok = s.host->SetLed(hw);
 #endif
       std::lock_guard<std::mutex> l(s.state_mu);
-      if (s.led_mode != mode) REXLOG_INFO("[kinect] LED : mode {} demandé par XAM -> matériel {}", mode, ok ? "ok" : "échec");
+      if (s.led_mode != mode) REXLOG_INFO("[kinect] LED : mode {} demandé par XAM -> valeur matérielle {} -> {}", mode, hw, ok ? "ok" : "échec");
       s.led_mode = mode;
       return 0;
     }
