@@ -30,7 +30,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 ./run_headless.sh 40 essai                   # → runs/essai.png ; DASH_AUDIO=nop (common/src/null_audio.h)
 ```
 
-- **Assets** (hors dépôt) : `assets/{dash.xex,flash/,sep/}` ; `sep/` : `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex` (copies de `20352400/` de la MAJ). Codegen refuse un symlink sortant d'`assets/`.
+- **Assets** (hors dépôt) : `assets/{dash.xex,flash/,sep/}` ; `sep/` : `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex` (copies de `20352400/` de la MAJ ; sans le `.lex` le codegen échoue « DLL XEX not found »). Codegen refuse un symlink sortant d'`assets/`.
 - **Runtime** : rien à lancer. `runtime.py ensure` appelé par configure Dashboard, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. Empreinte sha256 (`src include resources cmake CMakeLists`, thirdparty internes, commits sous-modules, compilateur, options) vs `out/runtime/stage/fingerprint.json` → Ninja incrémental `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/rexglue`, `lib/librexruntime.so`, paquet CMake, headers). Cibles `rex::runtime`/`rex::rexglue` ; inclure le .cmake avant `generated/rexglue.cmake`. CLI : `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
 - ⚠ changement de commit d'un sous-module : vu par l'empreinte, pas par les deps du configure → `runtime.py ensure`.
 - `xd_runtime_beside(cible)` : `librexruntime.so` copiée près de l'exe (RUNPATH `$ORIGIN`, ✗ `LD_LIBRARY_PATH`). 1 runtime par copie : Dashboard, `libdash_*.so`, jeux mode titre.
