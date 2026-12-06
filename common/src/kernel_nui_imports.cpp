@@ -247,9 +247,10 @@ REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
 }
 REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) { (void)base; ctx.r3.u64 = 0; }
 REX_HOOK_RAW(__imp__XAudioCaptureRenderDriverFrame) { (void)base; ctx.r3.u64 = 0; }
+namespace dash::kinect_hle {
+uint32_t RenderDriverTic();  // kernel_kinect.cpp : même origine que l'horodatage des trames de micro (Mca 30)
+}
 REX_HOOK_RAW(__imp__XAudioGetRenderDriverTic) {
   (void)base;
-  static const auto t0 = std::chrono::steady_clock::now();
-  const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
-  ctx.r3.u64 = static_cast<uint32_t>(us * 3 / 16000);  // 1 par 5,333 ms
+  ctx.r3.u64 = dash::kinect_hle::RenderDriverTic();  // 1 par 5,333 ms
 }
