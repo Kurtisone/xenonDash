@@ -273,6 +273,15 @@ def c_log(a):
             print(f"  {k}")
 
 
+def c_kinect(a):
+    # tools/kinect/kinect_probe (pilote hôte seul, sans Dashboard) : construit dans out/kinect_probe, puis lancé.
+    b = os.path.join(RACINE, "out", "kinect_probe")
+    sh(["cmake", "-S", os.path.join(RACINE, "tools", "kinect"), "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], capture=True)
+    sh(["cmake", "--build", b], capture=True)
+    args = a.args or ["check"]
+    sys.exit(subprocess.run([os.path.join(b, "kinect_probe")] + args).returncode)
+
+
 def c_clean(a):
     base = racine_principale()
     print("== processus (par nom exact, jamais pgrep -f)")
@@ -421,6 +430,8 @@ def main():
     p.add_argument("sortie")
     p = cmd("log", c_log, "résumé d'un journal dash.log")
     p.add_argument("fichier")
+    p = cmd("kinect-check", c_kinect, "essai du capteur sans Dashboard (kinect_probe ; défaut : check ; audio [s] [f.wav], info...)")
+    p.add_argument("args", nargs="*")
     cmd("clean", c_clean, "arrête les processus de test et supprime les temporaires", dry=True)
     cmd("sync", c_sync, "fast-forward, poussée et nettoyage vers l'unique branche main", dry=True)
     p = cmd("worktree", c_worktree, "worktree jetable avec assets et sous-modules", dry=True)

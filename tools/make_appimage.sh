@@ -91,6 +91,12 @@ for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done
 for m in "$BDIR/$BUILD"/libdash_*.so; do
   [ -f "$m" ] && cp "$m" "$A/usr/bin/" && echo "module recompilé embarqué : $(basename "$m")"
 done
+# Essai du capteur sans le Dashboard (AppRun --kinect-test) : tools/kinect/kinect_probe, construit ici (2 fichiers, quelques secondes).
+if cmake -S "$R/tools/kinect" -B "$R/out/kinect_probe" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build "$R/out/kinect_probe" >/dev/null; then
+  cp "$R/out/kinect_probe/kinect_probe" "$A/usr/bin/" && echo "kinect_probe embarqué (--kinect-test)"
+else
+  echo "avertissement : kinect_probe non construit (--kinect-test indisponible)" >&2
+fi
 # Capteur Kinect (common/src/kinect) : libusb-1.0 (LGPL) embarquée, dash y est lié et une distribution peut ne pas l'avoir.
 # Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
@@ -105,7 +111,7 @@ for l in libstdc++.so.6 libgcc_s.so.1; do
 done
 strings "$A/usr/lib/compat/libstdc++.so.6" | grep -E '^GLIBCXX_[0-9.]+$' | sort -V | tail -1 > "$A/usr/lib/compat/needs"
 echo "libstdc++ de compatibilité : $(cat "$A/usr/lib/compat/needs")"
-if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
+if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/kinect_probe" ] && strip --strip-unneeded "$A/usr/bin/kinect_probe"; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
 # Dépendances dynamiques non système : SDL3, spdlog, ffmpeg... sont liés statiquement. Reste : libc/libstdc++/X11/
 # wayland/xcb/Vulkan (loader et pilote) du système, volontairement non embarqués.
 echo "dépendances système restantes :"
