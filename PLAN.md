@@ -26,8 +26,9 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 - ✗ **Succès** débloqués par un titre, notifications `XN_`.
 - ✗ **Résolutions** : mode annoncé, rendu reste 1280x720 (32:9 reporté).
 - ✗ **Médias** : lecture ; sources Computer/Portable Device/Current Disc ; lecteur réel `\Device\CdRom0`.
-- ~ **Jeux** : Kinect Adventures! intro+copyright (menu attend joueur suivi) ; Trials Fusion image noire ; Crackdown (recette dédiée) ; ISO/GOD réels.
-- ✗ **Audio Kinect** (micros, voix « Xbox ») : sans firmware `audios.bin` servi (`kinect.md`).
+- ~ **Jeux** : Kinect Adventures! intro+copyright (menu attend joueur suivi) ; Deck 6/12 : recompilation relancée à chaque lancement (raison journalisée « reconstruction : … » par `Build.ok()`, ? shaders manqués) ; générique à améliorer : notifications, rendu final ; Trials Fusion image noire ; Crackdown (recette dédiée) ; ISO/GOD réels.
+- ~ **Audio Kinect** : micros + voix « Xbox » ✓ Deck ; calibration audio ✓ banc (étape 1), Deck 6/12 : retour au menu (journal attendu).
+- ✗ **Kinect Hub, profil connecté** (Deck 6/12) : tuiles Avatar Editor et Achievements sans effet, « Sign In » toujours affiché.
 
 ## Entretien
 

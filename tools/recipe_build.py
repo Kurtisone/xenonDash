@@ -924,22 +924,29 @@ class Build:
         prog.update(error=msg, message="echec", failure=path)
 
     def ok(self):
+        """Construction a jour ? Sinon la raison est journalisee (« reconstruction : ... ») : relance a chaque lancement = lire cette ligne."""
         p = os.path.join(self.cache, "build.ok")
         if not os.path.isfile(p):
+            log("reconstruction : pas de build.ok")
             return False
         try:
             ok = json.load(open(p))
             if ok.get("recipe_rev") != recipe_rev(self.rdir):
+                log(f"reconstruction : recette/noyau de rendu changes ({ok.get('recipe_rev')} -> {recipe_rev(self.rdir)})")
                 return False
             if ok.get("keyparts", {}).get("runtime") != runtime_id()[1]:   # runtime reconstruit : recompiler le jeu (pas de codegen)
+                log(f"reconstruction : runtime change ({ok.get('keyparts', {}).get('runtime')} -> {runtime_id()[1]})")
                 return False
             if self.mode == "generic":    # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
                 missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
                 now = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-                if now != json.load(open(os.path.join(self.cache, "shaders", "info.json"))).get("missing_added", 0):
+                was = json.load(open(os.path.join(self.cache, "shaders", "info.json"))).get("missing_added", 0)
+                if now != was:
+                    log(f"reconstruction : shaders manques {was} -> {now} ({missing})")
                     return False
             return True
-        except Exception:
+        except Exception as e:
+            log(f"reconstruction : build.ok illisible ou cache incomplet ({e})")
             return False
 
     # -- etape prepare
