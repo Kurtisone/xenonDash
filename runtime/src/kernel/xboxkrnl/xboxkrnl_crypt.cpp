@@ -28,6 +28,7 @@
 #include <bcrypt.h>
 #endif
 
+#include "bignum.h"
 #include "crypto/TinySHA1.hpp"
 #include "crypto/des/des.cpp"
 #include "crypto/des/des.h"
@@ -221,105 +222,77 @@ typedef struct {
 } XECRYPT_RSA;
 static_assert_size(XECRYPT_RSA, 0x10);
 
-u32 XeCryptBnQwNeRsaPubCrypt_entry(ppc_ptr_t<uint64_t> qw_a, ppc_ptr_t<uint64_t> qw_b,
-                                   ppc_ptr_t<XECRYPT_RSA> rsa) {
-  // 0 indicates failure (but not a BOOL return value)
-#if !REX_PLATFORM_WIN32
-  REXKRNL_ERROR(
-      "XeCryptBnQwNeRsaPubCrypt called but no implementation available for "
-      "this platform!");
-  assert_always();
-  return 1;
-#else
-  uint32_t modulus_size = rsa->size * 8;
-
-  // Convert XECRYPT blob into BCrypt format
-  ULONG key_size = sizeof(BCRYPT_RSAKEY_BLOB) + sizeof(uint32_t) + modulus_size;
-  auto key_buf = std::make_unique<uint8_t[]>(key_size);
-  auto* key_header = reinterpret_cast<BCRYPT_RSAKEY_BLOB*>(key_buf.get());
-
-  key_header->Magic = BCRYPT_RSAPUBLIC_MAGIC;
-  key_header->BitLength = modulus_size * 8;
-  key_header->cbPublicExp = sizeof(uint32_t);
-  key_header->cbModulus = modulus_size;
-  key_header->cbPrime1 = key_header->cbPrime2 = 0;
-
-  // Copy in exponent/modulus, luckily these are BE inside BCrypt blob
-  uint32_t* key_exponent = reinterpret_cast<uint32_t*>(&key_header[1]);
-  *key_exponent = rsa->public_exponent.value;
-
-  // ...except modulus needs to be reversed in 64-bit chunks for BCrypt to make
-  // use of it properly for some reason
-  uint64_t* key_modulus = reinterpret_cast<uint64_t*>(&key_exponent[1]);
-  uint64_t* xecrypt_modulus = reinterpret_cast<uint64_t*>(&rsa[1]);
-  std::reverse_copy(xecrypt_modulus, xecrypt_modulus + rsa->size, key_modulus);
-
-  BCRYPT_ALG_HANDLE hAlgorithm = NULL;
-  NTSTATUS status =
-      BCryptOpenAlgorithmProvider(&hAlgorithm, BCRYPT_RSA_ALGORITHM, MS_PRIMITIVE_PROVIDER, 0);
-
-  if (!BCRYPT_SUCCESS(status)) {
-    REXKRNL_ERROR(
-        "XeCryptBnQwNeRsaPubCrypt: BCryptOpenAlgorithmProvider failed with "
-        "status {:#X}!",
-        status);
-    return 0;
+// Nombres « Ne » : tableau de qwords, poids faible d'abord, chaque qword stocké en gros-boutiste dans la mémoire invitée.
+static bn::Num BnLoad(const uint8_t* p, uint32_t qwords) {
+  bn::Num r(qwords);
+  for (uint32_t i = 0; i < qwords; ++i) {
+    uint64_t v = 0;
+    for (int k = 0; k < 8; ++k) v = (v << 8) | p[i * 8 + k];
+    r[i] = v;
   }
-
-  BCRYPT_KEY_HANDLE hKey = NULL;
-  status = BCryptImportKeyPair(hAlgorithm, NULL, BCRYPT_RSAPUBLIC_BLOB, &hKey, key_buf.get(),
-                               key_size, 0);
-
-  if (!BCRYPT_SUCCESS(status)) {
-    REXKRNL_ERROR(
-        "XeCryptBnQwNeRsaPubCrypt: BCryptImportKeyPair failed with status "
-        "{:#X}!",
-        status);
-
-    if (hAlgorithm) {
-      BCryptCloseAlgorithmProvider(hAlgorithm, 0);
-    }
-
-    return 0;
-  }
-
-  // Byteswap & reverse the input into output, as BCrypt wants MSB first
-  uint64_t* output = qw_b;
-  uint8_t* output_bytes = reinterpret_cast<uint8_t*>(output);
-  memory::copy_and_swap<uint64_t>(output, qw_a, rsa->size);
-  std::reverse(output_bytes, output_bytes + modulus_size);
-
-  // BCryptDecrypt only works with private keys, fortunately BCryptEncrypt
-  // performs the right actions needed for us to decrypt the input
-  ULONG result_size = 0;
-  status = BCryptEncrypt(hKey, output_bytes, modulus_size, nullptr, nullptr, 0, output_bytes,
-                         modulus_size, &result_size, BCRYPT_PAD_NONE);
-
-  assert(result_size == modulus_size);
-
-  if (!BCRYPT_SUCCESS(status)) {
-    REXKRNL_ERROR("XeCryptBnQwNeRsaPubCrypt: BCryptEncrypt failed with status {:#X}!", status);
-  } else {
-    // Reverse data & byteswap again so data is as game expects
-    std::reverse(output_bytes, output_bytes + modulus_size);
-    memory::copy_and_swap(output, output, rsa->size);
-  }
-
-  if (hKey) {
-    BCryptDestroyKey(hKey);
-  }
-  if (hAlgorithm) {
-    BCryptCloseAlgorithmProvider(hAlgorithm, 0);
-  }
-
-  return BCRYPT_SUCCESS(status) ? 1 : 0;
-#endif
+  return r;
 }
-#if REX_PLATFORM_WIN32
 
-#else
+static void BnStore(uint8_t* p, const bn::Num& n) {
+  for (size_t i = 0; i < n.size(); ++i) {
+    for (int k = 0; k < 8; ++k) p[i * 8 + k] = uint8_t(n[i] >> (56 - 8 * k));
+  }
+}
 
-#endif
+static uint32_t BnBe32(const uint8_t* p) {
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+// Blob XECRYPT_RSA : u32 taille (en qwords), u32 exposant public, u64 réservé, module, puis (clé privée) p, q, dp, dq, cr
+// de taille/2 qwords chacun. Garde-fous : taille 1..64 qwords (4096 bits), module impair.
+static bool BnRsaModulus(const uint8_t* rsa, uint32_t& n, bn::Num& mod) {
+  n = BnBe32(rsa);
+  if (n == 0 || n > 64) return false;
+  mod = BnLoad(rsa + 0x10, n);
+  return (mod[0] & 1) != 0;
+}
+
+// 0 = échec (pas un BOOL). b = a^e mod n.
+u32 XeCryptBnQwNeRsaPubCrypt_entry(mapped_void qw_a, mapped_void qw_b, mapped_void rsa_ptr) {
+  const uint8_t* rsa = reinterpret_cast<const uint8_t*>(rsa_ptr.host_address());
+  uint32_t n;
+  bn::Num mod;
+  if (!BnRsaModulus(rsa, n, mod)) return 0;
+  const bn::Num e = {BnBe32(rsa + 4)};
+  BnStore(reinterpret_cast<uint8_t*>(qw_b.host_address()),
+          bn::ModExp(BnLoad(reinterpret_cast<const uint8_t*>(qw_a.host_address()), n), e, mod));
+  return 1;
+}
+
+// b = a^d mod n par restes chinois (p, q, dp, dq, cr à la suite du module).
+u32 XeCryptBnQwNeRsaPrvCrypt_entry(mapped_void qw_a, mapped_void qw_b, mapped_void rsa_ptr) {
+  const uint8_t* rsa = reinterpret_cast<const uint8_t*>(rsa_ptr.host_address());
+  uint32_t n;
+  bn::Num mod;
+  if (!BnRsaModulus(rsa, n, mod) || n % 2) return 0;
+  const uint32_t h = n / 2;
+  const uint8_t* k = rsa + 0x10 + n * 8;
+  const bn::Num p = BnLoad(k, h), q = BnLoad(k + h * 8, h), dp = BnLoad(k + h * 16, h),
+                dq = BnLoad(k + h * 24, h), cr = BnLoad(k + h * 32, h);
+  if (!(p[0] & 1) || !(q[0] & 1)) return 0;
+  BnStore(reinterpret_cast<uint8_t*>(qw_b.host_address()),
+          bn::RsaCrt(BnLoad(reinterpret_cast<const uint8_t*>(qw_a.host_address()), n), p, q, dp, dq, cr));
+  return 1;
+}
+
+// (src, dst, nombre de qwords/dwords)
+void XeCryptBnQw_Copy_entry(mapped_void src, mapped_void dst, u32 count) {
+  std::memmove(dst, src, size_t(count) * 8);
+}
+void XeCryptBnQw_Zero_entry(mapped_void dst, u32 count) {
+  std::memset(dst, 0, size_t(count) * 8);
+}
+void XeCryptBnDw_Copy_entry(mapped_void src, mapped_void dst, u32 count) {
+  std::memmove(dst, src, size_t(count) * 4);
+}
+void XeCryptBnDw_Zero_entry(mapped_void dst, u32 count) {
+  std::memset(dst, 0, size_t(count) * 4);
+}
 
 u32 XeCryptBnDwLePkcs1Verify_entry(mapped_void hash, mapped_void sig, u32 size) {
   // BOOL return value
@@ -742,9 +715,7 @@ REX_EXPORT_STUB(__imp__XeKeysGetConsoleCertificate);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhEqualBase);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhInvalBase);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhModExp);
-REX_EXPORT_STUB(__imp__XeCryptBnDw_Copy);
 REX_EXPORT_STUB(__imp__XeCryptBnDw_SwapLeBe);
-REX_EXPORT_STUB(__imp__XeCryptBnDw_Zero);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLePkcs1Format);
 REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigCreate);
 REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigFormat);
@@ -753,11 +724,8 @@ REX_EXPORT_STUB(__imp__XeCryptBnQwNeModExpRoot);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeModInv);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeModMul);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeRsaKeyGen);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeRsaPrvCrypt);
-REX_EXPORT_STUB(__imp__XeCryptBnQw_Copy);
 REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapDwQw);
 REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapLeBe);
-REX_EXPORT_STUB(__imp__XeCryptBnQw_Zero);
 REX_EXPORT_STUB(__imp__XeCryptChainAndSumMac);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Init);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Update);
@@ -871,6 +839,11 @@ REX_EXPORT(__imp__XeCryptSha256Init, rex::kernel::xboxkrnl::XeCryptSha256Init_en
 REX_EXPORT(__imp__XeCryptSha256Update, rex::kernel::xboxkrnl::XeCryptSha256Update_entry)
 REX_EXPORT(__imp__XeCryptSha256Final, rex::kernel::xboxkrnl::XeCryptSha256Final_entry)
 REX_EXPORT(__imp__XeCryptBnQw_SwapDwQwLeBe, rex::kernel::xboxkrnl::XeCryptBnQw_SwapDwQwLeBe_entry)
+REX_EXPORT(__imp__XeCryptBnQwNeRsaPrvCrypt, rex::kernel::xboxkrnl::XeCryptBnQwNeRsaPrvCrypt_entry)
+REX_EXPORT(__imp__XeCryptBnQw_Copy, rex::kernel::xboxkrnl::XeCryptBnQw_Copy_entry)
+REX_EXPORT(__imp__XeCryptBnQw_Zero, rex::kernel::xboxkrnl::XeCryptBnQw_Zero_entry)
+REX_EXPORT(__imp__XeCryptBnDw_Copy, rex::kernel::xboxkrnl::XeCryptBnDw_Copy_entry)
+REX_EXPORT(__imp__XeCryptBnDw_Zero, rex::kernel::xboxkrnl::XeCryptBnDw_Zero_entry)
 REX_EXPORT(__imp__XeCryptBnQwNeRsaPubCrypt, rex::kernel::xboxkrnl::XeCryptBnQwNeRsaPubCrypt_entry)
 REX_EXPORT(__imp__XeCryptBnDwLePkcs1Verify, rex::kernel::xboxkrnl::XeCryptBnDwLePkcs1Verify_entry)
 REX_EXPORT(__imp__XeCryptRandom, rex::kernel::xboxkrnl::XeCryptRandom_entry)

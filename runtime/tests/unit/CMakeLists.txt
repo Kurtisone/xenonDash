@@ -5,6 +5,7 @@ add_executable(unit_tests
     memory/heap_allocation_test.cpp
     memory/query_protect_test.cpp
     kernel/object_table_test.cpp
+    kernel/bignum_test.cpp
     core/cvar_test.cpp
     core/fiber_test.cpp
     core/filesystem_test.cpp
