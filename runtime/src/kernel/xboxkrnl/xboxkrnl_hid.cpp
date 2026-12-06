@@ -99,14 +99,14 @@ REX_EXPORT_STUB(__imp__XInputdSetFailedConnectionOrBindCallback);
 REX_EXPORT_STUB(__imp__XInputdSetMinMaxAuthDelay);
 
 // Drv stubs
-REX_EXPORT_STUB(__imp__DrvSetSysReqCallback);
-REX_EXPORT_STUB(__imp__DrvSetUserBindingCallback);
-REX_EXPORT_STUB(__imp__DrvSetContentStorageCallback);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetSysReqCallback, 0);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetUserBindingCallback, 0);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetContentStorageCallback, 0);
 REX_EXPORT_STUB(__imp__DrvSetAutobind);
 REX_EXPORT_STUB(__imp__DrvGetContentStorageNotification);
 REX_EXPORT_STUB(__imp__DrvXenonButtonPressed);
 REX_EXPORT_STUB(__imp__DrvBindToUser);
-REX_EXPORT_STUB(__imp__DrvSetDeviceConfigChangeCallback);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetDeviceConfigChangeCallback, 0);
 REX_EXPORT_STUB(__imp__DrvDeviceConfigChange);
-REX_EXPORT_STUB(__imp__DrvSetMicArrayStartCallback);
-REX_EXPORT_STUB(__imp__DrvSetAudioLatencyCallback);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetMicArrayStartCallback, 0);
+REX_EXPORT_STUB_RETURN(__imp__DrvSetAudioLatencyCallback, 0);

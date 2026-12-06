@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <rex/chrono/clock.h>
 #include <rex/filesystem/device.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -189,6 +190,32 @@ u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
                             0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
                             open_options);
+}
+
+// NtDeleteFile(POBJECT_ATTRIBUTES) : supprime l'entrée du système de fichiers virtuel. Les périphériques en lecture seule
+// (disque, XEX) refusent ; absent -> STATUS_OBJECT_NAME_NOT_FOUND.
+u32 NtDeleteFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs) {
+  if (!object_attrs) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+  auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
+  if (!IsValidPath(target_path, false)) {
+    return X_STATUS_OBJECT_NAME_INVALID;
+  }
+  if (!REX_KERNEL_FS()->ResolvePath(target_path)) {
+    return 0xC0000034;  // STATUS_OBJECT_NAME_NOT_FOUND
+  }
+  return REX_KERNEL_FS()->DeletePath(target_path) ? X_STATUS_SUCCESS : 0xC0000022;  // ACCESS_DENIED
+}
+
+// NtSetSystemTime(nouvelle, ancienne) : l'horloge de l'hôte n'est jamais modifiée. L'ancienne valeur est rendue,
+// le changement refusé comme sans le privilège SeSystemtimePrivilege (STATUS_PRIVILEGE_NOT_HELD).
+u32 NtSetSystemTime_entry(mapped_u64 new_time, mapped_u64 old_time) {
+  if (old_time) {
+    *old_time = rex::chrono::Clock::QueryGuestSystemTime();
+  }
+  return 0xC0000061;
 }
 
 // Statut d'erreur NT (bits de sévérité 11) : pas de bloc d'état ni de signalement (rexglue a795c933).
@@ -704,6 +731,8 @@ u32 StfsControlDevice_entry(mapped_void device_object, u32 ioctl, mapped_void in
 
 }  // namespace rex::kernel::xboxkrnl
 
+REX_EXPORT(__imp__NtDeleteFile, rex::kernel::xboxkrnl::NtDeleteFile_entry)
+REX_EXPORT(__imp__NtSetSystemTime, rex::kernel::xboxkrnl::NtSetSystemTime_entry)
 REX_EXPORT(__imp__NtCreateFile, rex::kernel::xboxkrnl::NtCreateFile_entry)
 REX_EXPORT(__imp__NtOpenFile, rex::kernel::xboxkrnl::NtOpenFile_entry)
 REX_EXPORT(__imp__NtReadFile, rex::kernel::xboxkrnl::NtReadFile_entry)
@@ -752,8 +781,6 @@ REX_EXPORT_STUB(__imp__IoStartNextPacket);
 REX_EXPORT_STUB(__imp__IoStartNextPacketByKey);
 REX_EXPORT_STUB(__imp__IoStartPacket);
 REX_EXPORT_STUB(__imp__IoSynchronousFsdRequest);
-REX_EXPORT_STUB(__imp__NtDeleteFile);
-REX_EXPORT_STUB(__imp__NtSetSystemTime);
 REX_EXPORT_STUB(__imp__NtWriteFileGather);
 REX_EXPORT_STUB(__imp__IoAcquireCancelSpinLock);
 REX_EXPORT_STUB(__imp__IoReleaseCancelSpinLock);

@@ -343,6 +343,35 @@ struct XECRYPT_DES3_STATE {
   XECRYPT_DES_STATE des_state[3];
 };
 
+// DES simple : même état (16 sous-clés de 64 bits) que 3DES, une seule clé.
+void XeCryptDesKey_entry(ppc_ptr_t<XECRYPT_DES_STATE> state_ptr, mapped_u64 key) {
+  DES des(key[0]);
+  std::memcpy(state_ptr->keytab, des.get_sub_key(), 128);
+}
+
+void XeCryptDesEcb_entry(ppc_ptr_t<XECRYPT_DES_STATE> state_ptr, mapped_u64 inp, mapped_u64 out,
+                         u32 encrypt) {
+  DES des((ui64*)state_ptr->keytab);
+  *out = encrypt ? des.encrypt(*inp) : des.decrypt(*inp);
+}
+
+void XeCryptDesCbc_entry(ppc_ptr_t<XECRYPT_DES_STATE> state_ptr, mapped_u64 inp, u32 inp_size,
+                         mapped_u64 out, mapped_u64 feed, u32 encrypt) {
+  DES des((ui64*)state_ptr->keytab);
+  uint64_t last_block = *feed;
+  for (uint32_t i = 0; i < inp_size / 8; i++) {
+    uint64_t block = inp[i];
+    if (encrypt) {
+      last_block = des.encrypt(block ^ last_block);
+      out[i] = last_block;
+    } else {
+      out[i] = des.decrypt(block) ^ last_block;
+      last_block = block;
+    }
+  }
+  *feed = last_block;
+}
+
 void XeCryptDes3Key_entry(ppc_ptr_t<XECRYPT_DES3_STATE> state_ptr, mapped_u64 key) {
   DES3 des3(key[0], key[1], key[2]);
   DES* des = des3.getDES();
@@ -608,6 +637,23 @@ void XeCryptHmacShaFinal_entry(ppc_ptr_t<XECRYPT_SHA_STATE> state, ppc_ptr_t<uin
 static const uint8_t key19[] = {0xE1, 0xBC, 0x15, 0x9C, 0x73, 0xB1, 0xEA, 0xE9,
                                 0xAB, 0x31, 0x70, 0xF3, 0xAD, 0x47, 0xEB, 0xF3};
 
+// XeCryptHmacShaVerify(clé, tailleClé, e1, t1, e2, t2, e3, t3, attendu, tailleAttendue) : TRUE si le HMAC-SHA1 recalculé
+// (tronqué à tailleAttendue, 20 octets max) égale `attendu`.
+u32 XeCryptHmacShaVerify_entry(mapped_void key, u32 key_size, mapped_void inp_1, u32 inp_1_size,
+                               mapped_void inp_2, u32 inp_2_size, mapped_void inp_3,
+                               u32 inp_3_size, mapped_void expected, u32 expected_size) {
+  uint8_t digest[0x14];
+  XeCryptHmacSha_entry(key, key_size, inp_1, inp_1_size, inp_2, inp_2_size, inp_3, inp_3_size,
+                       mapped_void::from_host(digest), 0x14);
+  const uint32_t n = std::min<uint32_t>(expected_size, 0x14u);
+  return n && std::memcmp(digest, expected, n) == 0 ? 1 : 0;
+}
+
+// Signature RSA : acceptée, comme XeCryptBnDwLePkcs1Verify (HLE, pas de clé Microsoft embarquée).
+u32 XeCryptBnQwBeSigVerify_entry(mapped_void sig, mapped_void hash, u32 size, mapped_void key) {
+  return 1;
+}
+
 u32 XeKeysHmacSha_entry(u32 key_num, mapped_void inp_1, u32 inp_1_size, mapped_void inp_2,
                         u32 inp_2_size, mapped_void inp_3, u32 inp_3_size, mapped_void out,
                         u32 out_size) {
@@ -702,7 +748,6 @@ REX_EXPORT_STUB(__imp__XeCryptBnDw_Zero);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLePkcs1Format);
 REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigCreate);
 REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigFormat);
-REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigVerify);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeModExp);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeModExpRoot);
 REX_EXPORT_STUB(__imp__XeCryptBnQwNeModInv);
@@ -714,14 +759,10 @@ REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapDwQw);
 REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapLeBe);
 REX_EXPORT_STUB(__imp__XeCryptBnQw_Zero);
 REX_EXPORT_STUB(__imp__XeCryptChainAndSumMac);
-REX_EXPORT_STUB(__imp__XeCryptDesKey);
-REX_EXPORT_STUB(__imp__XeCryptDesEcb);
-REX_EXPORT_STUB(__imp__XeCryptDesCbc);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Init);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Update);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5Final);
 REX_EXPORT_STUB(__imp__XeCryptHmacMd5);
-REX_EXPORT_STUB(__imp__XeCryptHmacShaVerify);
 REX_EXPORT_STUB(__imp__XeCryptMd5Init);
 REX_EXPORT_STUB(__imp__XeCryptMd5Update);
 REX_EXPORT_STUB(__imp__XeCryptMd5Final);
@@ -833,6 +874,11 @@ REX_EXPORT(__imp__XeCryptBnQw_SwapDwQwLeBe, rex::kernel::xboxkrnl::XeCryptBnQw_S
 REX_EXPORT(__imp__XeCryptBnQwNeRsaPubCrypt, rex::kernel::xboxkrnl::XeCryptBnQwNeRsaPubCrypt_entry)
 REX_EXPORT(__imp__XeCryptBnDwLePkcs1Verify, rex::kernel::xboxkrnl::XeCryptBnDwLePkcs1Verify_entry)
 REX_EXPORT(__imp__XeCryptRandom, rex::kernel::xboxkrnl::XeCryptRandom_entry)
+REX_EXPORT(__imp__XeCryptDesKey, rex::kernel::xboxkrnl::XeCryptDesKey_entry)
+REX_EXPORT(__imp__XeCryptDesEcb, rex::kernel::xboxkrnl::XeCryptDesEcb_entry)
+REX_EXPORT(__imp__XeCryptDesCbc, rex::kernel::xboxkrnl::XeCryptDesCbc_entry)
+REX_EXPORT(__imp__XeCryptHmacShaVerify, rex::kernel::xboxkrnl::XeCryptHmacShaVerify_entry)
+REX_EXPORT(__imp__XeCryptBnQwBeSigVerify, rex::kernel::xboxkrnl::XeCryptBnQwBeSigVerify_entry)
 REX_EXPORT(__imp__XeCryptDesParity, rex::kernel::xboxkrnl::XeCryptDesParity_entry)
 REX_EXPORT(__imp__XeCryptDes3Key, rex::kernel::xboxkrnl::XeCryptDes3Key_entry)
 REX_EXPORT(__imp__XeCryptDes3Ecb, rex::kernel::xboxkrnl::XeCryptDes3Ecb_entry)

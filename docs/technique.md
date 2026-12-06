@@ -67,6 +67,11 @@ EOF
 
 Archivés : `historique/technique.md`.
 
+- Couverture noyau (`work/dash_coverage.tsv`, ⚠ ignore les surcharges de `common/src/kernel_*.cpp` : interposition ELF sur `librexruntime.so`, `REX_HOOK_RAW(__imp__N)`) : manques réels de `dash.xex` = diff coverage − surcharges ; variables (`XboxKrnlVersion`, `VdGlobalDevice`…) et `sprintf` ✓ déjà dans `xboxkrnl_module.cpp`/`_strings.cpp`.
+- ✓ 6/12 runtime : `XeCryptDesKey/Ecb/Cbc` (DES simple, état = 16 sous-clés), `XeCryptHmacShaVerify` (recalcul + comparaison), `XeCryptBnQwBeSigVerify` = TRUE (comme `BnDwLePkcs1Verify`, ✗ clé MS), `NtDeleteFile` (VFS `DeletePath` ; absent 0xC0000034, refus 0xC0000022), `NtSetSystemTime` (0xC0000061, horloge hôte intacte), `KeSetPriorityThread` = `KeSetBasePriorityThread`.
+- ✓ `REX_EXPORT_STUB_RETURN(…, 0)` au lieu de `REX_EXPORT_STUB` (r3 inchangé = retour aléatoire) : Hal{OpenCloseODDTray,RegisterPowerDownCallback,SendSMCMessage,RegisterSMCNotification,…}, XAudio{Begin/EndDigitalBypassMode,SetSpeakerConfig,SubmitDigitalPacket}, Vd{EnableClosedCaption,EnableHDCP,RegisterHDCPNotification,SendClosedCaptionData,SetCGMS/Macrovision/WSSOption,GetClosedCaptionReadyStatus}, Drv*Callback, Ani*, Etx*, `KeEnterUserMode` ; `VdEnumerateVideoModes`/`VdGetDisplayDiscoveryData` = 0xC0000001.
+- ✗ restent stubs : `XeCryptRotSumSha`, `XeCryptHmacMd5*`, bignum `XeCryptBnQwNe*`, `XeKeys*` (✗ clé fabriquée : échec), `LDI*` (LZX), `XexLoadImageFromMemory`/`XexVerifyImageHeaders`/`XexTransformImageKey`, ~500 autres de `xboxkrnl` jamais atteints au banc (liste : `[gel]`/`STUB` du journal).
+
 ## Profil joueur, succès et contenu
 
 6770 (HLE) : `historique/technique.md`. 13604 : XAM recompilé, `xam_recompile.md` « Profil / stockage ».

@@ -199,7 +199,7 @@ REX_EXPORT_STUB(__imp__DbgUnLoadImageSymbols);
 REX_EXPORT_STUB(__imp__DmPrintData);
 
 REX_EXPORT_STUB(__imp__DumpGetRawDumpInfo);
-REX_EXPORT_STUB(__imp__DumpRegisterDedicatedDataBlock);
+REX_EXPORT_STUB_RETURN(__imp__DumpRegisterDedicatedDataBlock, 0);
 REX_EXPORT_STUB(__imp__DumpSetCollectionFacility);
 REX_EXPORT_STUB(__imp__DumpUpdateDumpSettings);
 REX_EXPORT_STUB(__imp__DumpWriteDump);
