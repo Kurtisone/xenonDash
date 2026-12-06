@@ -14,7 +14,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 - Natif, zéro émulation : Xenia et `--gpu_plugin=xenos` = oracle seulement. Lecteur optique vide et muet.
 - 1 branche `main`, 0 tag, 0 worktree permanent (isolé : `tools/xd worktree`, fin : `tools/xd sync`). Confirmer avant force-push/suppression/publication.
 - Hypothèse mesurée avant annonce ; résultat visuel = capture regardée (journal seul insuffisant).
-- Agents : Haiku mécanique, Sonnet RE, Opus si bloqué ; rapports courts, attentes bornées ; 1 build lourd max ; ✗ `pgrep -f`/`pkill -f`.
+- Agents (`.claude/agents/`) : `xd-mecanique` (Haiku : build, test, banc, extraction, doc dictée), `xd-re` (Sonnet high : causes, RE) ; Opus si bloqué ; recherche large en lecture = `Explore` ; briefs courts (règles dans la définition) ; parent = plan, captures jugées, commits ; 1 build lourd max ; ✗ `pgrep -f`/`pkill -f`.
 - Tokens : doc > 15 Ko (`kinect.md`, `xam_recompile.md`, `technique.md`) lue par section (`grep -n '^## '` puis lecture bornée) ou `grep` ciblé ; journaux/sorties de build filtrés (`tail`, `grep`, `tools/xd log`), jamais entiers ; captures : seulement celle à juger ; ✗ `generated/` `runtime/thirdparty/` en recherche large ; nouveau fait = 1 seul fichier (mémoire = préférences/décisions, pas état ni journal).
 - ✗ toucher `work/ firmware/ ~/XenonDash` (données utilisateur) hors demande.
 
@@ -35,7 +35,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `sync` | exige arbre propre ; `push origin HEAD:main`, ff main local, purge branches/worktrees fusionnés |
 | `worktree n` | worktree jetable + assets (hardlinks) + sous-modules |
 
-`--dry-run` : `build appimage run clean sync worktree`. À froid : runtime 3-10 min, codegen 2-6, Dashboard ~10. Requis : `dashboards/2.0.13604.0-xam/assets/` (hors dépôt).
+`-q` (ou `XD_QUIET=1`) : sorties des outils dans `out/xd/*.log`, écran = 1 ligne + erreurs/fin si échec (défaut des agents). `--dry-run` : `build appimage run clean sync worktree`. À froid : runtime 3-10 min, codegen 2-6, Dashboard ~10. Requis : `dashboards/2.0.13604.0-xam/assets/` (hors dépôt).
 `test` : 27 tests, dont `test_docs.py` (cohérence docs ↔ code) ; worktree : décodeur XEX emprunté à la copie principale.
 
 ## Carte
