@@ -36,3 +36,4 @@ runs/
 docs/inventaire/*.tsv
 docs/inventaire/*.json
 dashboards/*/generated/inputs.sha256
+dashboards/*/generated/*/codegen.d
