@@ -2,7 +2,7 @@
 
 Dashboards X360 → natif Linux : `dash.xex`+`xam.xex`+modules XUI recompilés C++ (runtime ReXGlue dérivé `runtime/`), D3D natif Vulkan (`ngpu_core`), shaders traduits par `xenosrecomp/`, AppImage (Steam Deck).
 Front : Kinect 2.0.13604 (`dashboards/2.0.13604.0-xam`), capteur Kinect natif, jeux recompilés. Blades/Metro reportés.
-Reprise : ce fichier + `docs/REPRISE.md` + `PLAN.md`. Reste à la demande.
+Reprise : ce fichier + `docs/REPRISE.md` ; `PLAN.md` et le reste à la demande.
 
 Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; ✓ fait ; ✗ absent/non fait ; `a/b{x,y}` = expansion ; adresses = invitées hex.
 Écrire les docs dans ce style : faits, adresses, variables, causes ; pas de récit, pas d'intro/sommaire, pas de redite entre fichiers. Seul `README.md` = prose utilisateur.
@@ -15,6 +15,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 - 1 branche `main`, 0 tag, 0 worktree permanent (isolé : `tools/xd worktree`, fin : `tools/xd sync`). Confirmer avant force-push/suppression/publication.
 - Hypothèse mesurée avant annonce ; résultat visuel = capture regardée (journal seul insuffisant).
 - Agents : Haiku mécanique, Sonnet RE, Opus si bloqué ; rapports courts, attentes bornées ; 1 build lourd max ; ✗ `pgrep -f`/`pkill -f`.
+- Tokens : doc > 15 Ko (`kinect.md`, `xam_recompile.md`, `technique.md`) lue par section (`grep -n '^## '` puis lecture bornée) ou `grep` ciblé ; journaux/sorties de build filtrés (`tail`, `grep`, `tools/xd log`), jamais entiers ; captures : seulement celle à juger ; ✗ `generated/` `runtime/thirdparty/` en recherche large ; nouveau fait = 1 seul fichier (mémoire = préférences/décisions, pas état ni journal).
 - ✗ toucher `work/ firmware/ ~/XenonDash` (données utilisateur) hors demande.
 
 ## `tools/xd <cmd>` (`help`, `<cmd> -h`)
@@ -51,10 +52,3 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `docs/banc.md` | test, diagnostic, tous les pièges |
 | `docs/ghidra.md` | décompilation, symboles |
 | `docs/historique/` | ARCHIVE (récits datés) : ✗ lire sauf besoin |
-
-## État (2026-12-04)
-
-- AppImage Kinect validée Deck 27/11 ; correctifs 1/12 (gel post-connexion, Kinect Tuner, présentation Wayland, USB par ACL) à revérifier sur Deck.
-- 13 modules recompilés (XAM, HUD, XUI, NUI) + éditeur d'avatar (exe `avatar`) ; Guide, profils, bibliothèques ✓ ; Kinect Adventures! : intro en mode titre.
-- ✓ Squelette suivi au rejeu (`rec4`/`rec5`, FIRSTUSE, `wt-squelette`) ; capteur réel à vérifier. → prochaine session (`REPRISE.md`).
-- Décision utilisateur en attente : `dashboards/2.0.13604.0-avatar/generated/` versionné (code MS traduit) ; archivage dépôt `xenondash-sdk`.
