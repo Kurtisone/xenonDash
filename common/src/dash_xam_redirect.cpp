@@ -1708,6 +1708,13 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       const uint32_t data = REX_KERNEL_MEMORY()->SystemHeapAlloc(1020);
       std::memset(base + data, 0, 1020);
       *reinterpret_cast<uint32_t*>(base + data + 4) = __builtin_bswap32(param & 0xFFFF);
+      // DASH_TEST_NAV_LEX=<module> : champs du Tuner pour la commande 0x3F (Guide.NuiTroubleshooter.xex) : +12 nom du module (64 o),
+      // +76 taille = 16, +80 "XDASHLAUNCHDATA" ; sans eux sub_9216B740 échoue (0x80070057) et dash montre l'accueil.
+      if (const char* lex = std::getenv("DASH_TEST_NAV_LEX"); lex && *lex) {
+        std::strncpy(reinterpret_cast<char*>(base + data + 12), lex, 63);
+        *reinterpret_cast<uint32_t*>(base + data + 76) = __builtin_bswap32(16);
+        std::memcpy(base + data + 80, "XDASHLAUNCHDATA", 16);
+      }
       PPCContext ctx = *ts->context();
       ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
       ctx.r3.u64 = data;

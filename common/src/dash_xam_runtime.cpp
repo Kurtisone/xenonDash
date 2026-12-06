@@ -403,6 +403,8 @@ struct CacheModule {
 CacheModule g_cache_modules[] = {
     {"dashnui.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex", 0},
     {"dash.nuihub.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex", 0},
+    // Calibration audio du Kinect Tuner (commande de lancement 0x3F, nom écrit par Guide.NuiTroubleshooter.xex).
+    {"dash.NuiTroubleshooter.lex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.NuiTroubleshooter.lex", 0},
 };
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {

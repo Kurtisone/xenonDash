@@ -1770,8 +1770,9 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
     case 26: W32(base, b + 20, 1); return 0;    // périphérique audio prêt
     case 30: return MicSubmit(b);               // trame du réseau de micros (asynchrone)
     case 33: MI().mute = R32(base, b + 4) != 0; return 0;  // coupure : trames nulles
-    case 32:
-      W32(base, b + 4, 0);
+    case 32:  // statut du réseau de micros (XamVoiceGetMicArrayStatus = (+4≠0) | (+8≠0)<<1) : +4 = flux actif. Sans lui, la
+              // calibration audio (Dash.NuiTroubleshooter.lex) affiche « Microphone not detected » (banc 6/12). +8 ? (0).
+      W32(base, b + 4, MI().on.load() ? 1 : 0);
       W32(base, b + 8, 0);
       W32(base, b + 12, 0);
       return 0;
