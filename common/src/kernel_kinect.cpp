@@ -1072,6 +1072,21 @@ void StreamLoop(rex::system::KernelState* ks) {
       CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
       if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
     }
+    // Routine de capture audio déclarée à XAM 13604 (sub_818CBA98 : [81C06A70] = r3, horodatage, emplacements XVoiced) quand le flux des
+    // micros démarre/s'arrête, comme le pilote audio de la console. Sans elle XamVoiceGetMicArrayStatus (ordinal 792, sub_818CBA60) rend 2
+    // et la calibration audio (Dash.NuiTroubleshooter.lex) affiche « Microphone not detected » (banc 6/12). XAM ne s'en sert que comme
+    // drapeau (jamais appelée) : valeur 1. ⚠ L'ordinal 793 de XAM 13604 n'est PAS cette fonction (0x818CBBD8 -> 0x819D8F98) : appel par
+    // adresse, seulement si XAM 13604 est reconnu (rappel du concentrateur 0x819DBBE8).
+    {
+      static bool capture_set = false;
+      const bool want = MI().on.load();
+      if (want != capture_set && S().cb[kHub].addr.load() == 0x819DBBE8u) {
+        CallGuest(ks, 0x818CBA98u, want ? 1 : 0, 0, "XamVoiceSetAudioCaptureRoutine");
+        REXLOG_INFO("[kinect] micro : routine de capture déclarée à XAM (sub_818CBA98({})) ; [81C06A70] = {}", want ? 1 : 0,
+                    R32(ks->memory()->virtual_membase(), 0x81C06A70u));
+        capture_set = want;
+      }
+    }
     for (;;) {  // trames de micro : bloc Mca 30 rempli puis rappel d'achèvement de XAM (rappel(bloc, 0))
       uint32_t b;
       MicFrame m;
