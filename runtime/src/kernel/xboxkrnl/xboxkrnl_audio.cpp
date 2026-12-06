@@ -123,12 +123,12 @@ REX_EXPORT(__imp__XAudioSubmitRenderDriverFrame,
 REX_EXPORT_STUB(__imp__XAudioRenderDriverInitialize);
 REX_EXPORT_STUB(__imp__XAudioRenderDriverLock);
 REX_EXPORT_STUB(__imp__XAudioSetVoiceCategoryVolume);
-REX_EXPORT_STUB(__imp__XAudioBeginDigitalBypassMode);
-REX_EXPORT_STUB(__imp__XAudioEndDigitalBypassMode);
-REX_EXPORT_STUB(__imp__XAudioSubmitDigitalPacket);
+REX_EXPORT_STUB_RETURN(__imp__XAudioBeginDigitalBypassMode, 0);
+REX_EXPORT_STUB_RETURN(__imp__XAudioEndDigitalBypassMode, 0);
+REX_EXPORT_STUB_RETURN(__imp__XAudioSubmitDigitalPacket, 0);
 REX_EXPORT_STUB(__imp__XAudioQueryDriverPerformance);
 REX_EXPORT_STUB(__imp__XAudioGetRenderDriverThread);
-REX_EXPORT_STUB(__imp__XAudioSetSpeakerConfig);
+REX_EXPORT_STUB_RETURN(__imp__XAudioSetSpeakerConfig, 0);
 REX_EXPORT_STUB(__imp__XAudioOverrideSpeakerConfig);
 REX_EXPORT_STUB(__imp__XAudioSuspendRenderDriverClients);
 REX_EXPORT_STUB(__imp__XAudioRegisterRenderDriverMECClient);
