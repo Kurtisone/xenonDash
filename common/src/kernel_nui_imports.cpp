@@ -238,14 +238,28 @@ REX_HOOK_RAW(__imp__XeKeysGetConsoleID) {
 // Annulation d'écho multicanal du pilote audio (clients MEC) : aucun pilote ici. Le client est « enregistré » (poignée écrite par r4),
 // la capture ne rend aucune trame (le tampon de l'appelant est laissé tel quel), le compteur d'horloge avance de 1 par 256 échantillons
 // de 48 kHz (5,33 ms).
+namespace dash::kinect_hle {
+uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx);  // kernel_kinect.cpp : rappel appelé à chaque trame de rendu
+void UnregisterMecClient(uint32_t h);
+}
 REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
+  auto r32 = [base](uint32_t a) {
+    uint32_t v;
+    std::memcpy(&v, base + a, 4);
+    return __builtin_bswap32(v);
+  };
+  const uint32_t h = ctx.r3.u32 ? dash::kinect_hle::RegisterMecClient(r32(ctx.r3.u32), r32(ctx.r3.u32 + 4)) : 1;
   if (ctx.r4.u32) {
-    uint32_t v = __builtin_bswap32(1);
+    uint32_t v = __builtin_bswap32(h ? h : 1);
     std::memcpy(base + ctx.r4.u32, &v, 4);
   }
   ctx.r3.u64 = 0;
 }
-REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) { (void)base; ctx.r3.u64 = 0; }
+REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) {
+  (void)base;
+  dash::kinect_hle::UnregisterMecClient(ctx.r3.u32);
+  ctx.r3.u64 = 0;
+}
 REX_HOOK_RAW(__imp__XAudioCaptureRenderDriverFrame) { (void)base; ctx.r3.u64 = 0; }
 namespace dash::kinect_hle {
 uint32_t RenderDriverTic();  // kernel_kinect.cpp : même origine que l'horodatage des trames de micro (Mca 30)

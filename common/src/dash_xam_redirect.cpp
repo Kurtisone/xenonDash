@@ -1478,6 +1478,15 @@ bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
+struct LaunchCopy {
+  std::mutex mu;
+  std::vector<uint8_t> data;
+};
+LaunchCopy& ModuleLaunchData() {
+  static LaunchCopy* c = new LaunchCopy;
+  return *c;
+}
+
 void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = imp.fn.load();
   if (!fn) {
@@ -1537,6 +1546,15 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (LivePromptAnsweredNo(imp, ctx, base)) return;  // question « sign in to Xbox LIVE? » de signin.xex : Non (voir plus haut)
   if (std::string_view(imp.name) == "XamAppUnloadSelf")
     REXLOG_INFO("[xamredir] XamAppUnloadSelf lr={:08X}", (uint32_t)ctx.lr);  // 0x913EC1A4 : sub_913EC0C8 (+92 = 0) ; sinon sub_913EA4C0
+  // Données de lancement d'une application système (Kinect Tuner, sub_9010F3F0 : {+4 = 0x3F} puis XNotifyBroadcast 0x80040016 et
+  // XamAppUnloadStack) : copie gardée pour la relecture de dash (XamLoaderGetLaunchData). Mesuré Deck 6/12 : l'état du chargeur de XAM
+  // ne les a plus à la relecture (décharge de la pile entre-temps ?) -> 0x490 et retour au menu principal au lieu de la calibration audio.
+  if (std::string_view(imp.name) == "XamLoaderSetLaunchData" && ctx.r3.u32 && ctx.r4.u32 && ctx.r4.u32 <= 0x1000) {
+    std::lock_guard<std::mutex> l(ModuleLaunchData().mu);
+    ModuleLaunchData().data.assign(base + ctx.r3.u32, base + ctx.r3.u32 + ctx.r4.u32);
+    REXLOG_INFO("[launch] XamLoaderSetLaunchData par un module ({} o, commande +4 = {:08X}, lr {:08X}) : copie gardée", ctx.r4.u32,
+                ctx.r4.u32 >= 8 ? __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + ctx.r3.u32 + 4)) : 0u, (uint32_t)ctx.lr);
+  }
   // Frappes données au HUD (XamInputGetKeystrokeHud(utilisateur, X_INPUT_KEYSTROKE*)) : journal de chaque réponse non vide.
   if (std::string_view(imp.name) == "XamInputGetKeystrokeHud") {
     const uint32_t user = ctx.r3.u32, out = ctx.r4.u32;
@@ -1853,6 +1871,16 @@ REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
       std::memset(base + buf, 0, size);
       std::memcpy(base + buf, base + data, std::min(size, len));
       ctx.r3.u64 = 0;
+    } else {  // état du chargeur vidé : copie prise à l'appel du module (CallModuleImport)
+      auto& c = dash::xamredir::ModuleLaunchData();
+      std::lock_guard<std::mutex> l(c.mu);
+      if (!c.data.empty()) {
+        std::memset(base + buf, 0, size);
+        std::memcpy(base + buf, c.data.data(), std::min<size_t>(size, c.data.size()));
+        c.data.clear();
+        ctx.r3.u64 = 0;
+        REXLOG_INFO("[launch] données du module servies à dash (état du chargeur de XAM vide : +632={}, taille {})", st ? r32(st + 632) : 0, len);
+      }
     }
   }
   static std::atomic<int> nlog{0};

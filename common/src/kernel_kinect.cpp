@@ -1732,6 +1732,53 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
 namespace dash::kinect_hle {
 bool SensorPresent() { return Present(); }
 
+// Clients MEC du pilote de rendu audio (XAudioRegisterRenderDriverMECClient({rappel, contexte}, &poignée)) : la console appelle chaque
+// rappel à chaque trame de rendu (256 éch. à 48 kHz = 5,333 ms). dashnui (init sub_9E575B08) y inscrit sub_9E574E78, qui relève UNE
+// tranche de micro (Mca 30) par appel et relance la requête : sans ces appels, 2 trames seulement (mesuré Deck 6/12). Fil invité
+// « XAudio MEC » ; DASH_NUI_MEC=0 : aucun appel (comportement précédent).
+namespace {
+struct MecClient {
+  std::atomic<uint32_t> cb{0}, ctx{0};
+};
+MecClient g_mec[4];
+}  // namespace
+
+uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx) {
+  if (const char* e = std::getenv("DASH_NUI_MEC"); e && *e == '0') return 1;
+  int slot = -1;
+  for (int i = 0; i < 4 && slot < 0; ++i) {
+    uint32_t z = 0;
+    if (g_mec[i].cb.compare_exchange_strong(z, cb)) slot = i;
+  }
+  if (slot < 0) return 0;
+  g_mec[slot].ctx = ctx;
+  REXLOG_INFO("[kinect] XAudio : client MEC {} enregistré (rappel 0x{:08X}, contexte 0x{:08X}) : appelé toutes les 5,333 ms", slot + 1, cb, ctx);
+  static std::once_flag once;
+  std::call_once(once, [] {
+    auto* ks = REX_KERNEL_STATE();
+    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
+    host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+      auto next = std::chrono::steady_clock::now();
+      for (;;) {
+        next += std::chrono::microseconds(5333);
+        const auto now = std::chrono::steady_clock::now();
+        if (next < now - std::chrono::milliseconds(50)) next = now;  // retard (machine chargée) : pas de rattrapage en rafale
+        std::this_thread::sleep_until(next);
+        for (auto& c : g_mec)
+          if (const uint32_t cb = c.cb.load()) CallGuest(ks, cb, c.ctx.load(), 0, "client MEC");
+      }
+      return 0;
+    }));
+    host->set_name("XAudio MEC");
+    host->Create();
+  });
+  return static_cast<uint32_t>(slot + 1);
+}
+
+void UnregisterMecClient(uint32_t h) {
+  if (h >= 1 && h <= 4) g_mec[h - 1].cb = 0;
+}
+
 uint32_t RenderDriverTic() {
   static const auto t0 = std::chrono::steady_clock::now();
   const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
