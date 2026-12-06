@@ -83,7 +83,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Guide_NuiTroubleshooter)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter Guide_NuiTroubleshooter)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -116,6 +116,13 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.NuiTroubleshooter.xex
 endif()
 if(TARGET dash_dash_nuihub)
     target_sources(dash_dash_nuihub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dash_nuihub_dash_imports.cpp)
+endif()
+# Dash.NuiTroubleshooter.lex (calibration audio du Kinect Tuner, chargé par dash.xex via XdfLoadXexFromCache) : assets/sep/, non versionné.
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Dash.NuiTroubleshooter.lex)
+    message(WARNING "assets/sep/Dash.NuiTroubleshooter.lex absent : calibration audio du Kinect Tuner indisponible (retour à l'accueil).")
+endif()
+if(TARGET dash_Dash_NuiTroubleshooter)
+    target_sources(dash_Dash_NuiTroubleshooter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/Dash_NuiTroubleshooter_dash_imports.cpp)
 endif()
 
 # Crochets D3D de XAM (palier N2) : définitions fortes des sub_<adresse> de la bibliothèque D3D liée dans xam.xex ;

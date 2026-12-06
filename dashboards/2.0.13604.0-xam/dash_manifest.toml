@@ -125,6 +125,17 @@ out_directory_path = "generated/dash/dash_nuihub"
 function_table_base = 0x85400000
 includes = ["dash_nuihub_overrides.toml", "dash_nuihub_auto_overrides.toml"]
 
+# Dash.NuiTroubleshooter.lex (extension du Dashboard : calibration audio du Kinect Tuner ; commande de lancement 0x3F {+12 nom du module,
+# +76 taille, +80 "XDASHLAUNCHDATA"} -> sub_9216B740 -> XdfLoadXexFromCache("dash.NuiTroubleshooter.lex")). Base fixe 0x9CB50000 (0x296000),
+# sans recouvrement (dash.nuihub 0x9CE80000, dashnui 0x9E490000) : même groupe que dashnui. Table 0x85700000 (après celle du Tuner du Guide,
+# 0x85600000 + 0x87EF8 ; la sienne fait 2 × 0x59AF8). Imports de dash.xex (128) : src_xui/Dash_NuiTroubleshooter_dash_imports.cpp.
+[[modules]]
+file_path = "assets/sep/Dash.NuiTroubleshooter.lex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.NuiTroubleshooter.lex"
+out_directory_path = "generated/dash/Dash_NuiTroubleshooter"
+function_table_base = 0x85700000
+includes = ["Dash_NuiTroubleshooter_overrides.toml", "Dash_NuiTroubleshooter_auto_overrides.toml"]
+
 # Guide.NuiTroubleshooter.xex (Kinect Tuner : XUI de XAM ; XamShowNuiTroubleshooterUI, sub_8189A9E0, charge
 # XexLoadImage("\sep\20352400\Guide.NuiTroubleshooter.xex") : ce chemin est le guest_path). Fichier de la partition système étendue (copie
 # dans assets/sep/, non versionné). Base fixe 0x90100000 (0xA3000), la même que nuihud, signin, createprofile, gamerprofile et

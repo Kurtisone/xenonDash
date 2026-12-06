@@ -20,8 +20,8 @@ P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import runtime as xd_runtime  # noqa: E402
 RG = xd_runtime.rexglue()
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "nuihud", "Guide_NuiTroubleshooter"]
-GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub"], ["createprofile"], ["gamerprofile"],
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "nuihud", "Guide_NuiTroubleshooter"]
+GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter"], ["createprofile"], ["gamerprofile"],
           ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
@@ -72,8 +72,9 @@ for m in ["hud"] + XUI:
     subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_module_xam_imports.py"), os.path.join(GEN, m), out], check=True)
 # Imports `dash.xex` de dashnui (100 ordinaux D3D du Dashboard) et de dash.nuihub (132 de dash.xex, 5 de dashnui) : thunks définis à partir
 # de la table d'imports de l'XEX.
-for xex_name, out_name in (("dashnui", "dashnui_dash_imports"), ("dash.nuihub", "dash_nuihub_dash_imports")):
-    nui_xex = os.path.join(P, f"assets/sep/{xex_name}.xex")
+for xex_name, out_name in (("dashnui.xex", "dashnui_dash_imports"), ("dash.nuihub.xex", "dash_nuihub_dash_imports"),
+                            ("Dash.NuiTroubleshooter.lex", "Dash_NuiTroubleshooter_dash_imports")):
+    nui_xex = os.path.join(P, f"assets/sep/{xex_name}")
     if os.path.exists(nui_xex):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, f"src_xui/{out_name}.cpp")], check=True)
 # Cohérence generated/ <-> entrées : CMakeLists.txt compare cette empreinte à celle du configure (FATAL_ERROR si l'écart est réel).
