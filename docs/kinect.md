@@ -112,18 +112,27 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 
 ## Variables
 
-`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel ; `DASH_KINECT_REPLAY_MS=N` : une image / N ms), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_FULL=1` (suivi complet au menu), `DASH_KINECT_FULLCAL=0|1`, `DASH_KINECT_DEPTH=raw`, `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`, `DASH_NGPU_NUICMDLOG=1|2|3` (3 : copies tracées sans joueur), `DASH_NGPU_NUICMDAT=N` (exécution tracée, 40), `DASH_NGPU_D3DEXPORT=0`.
+`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel ; `DASH_KINECT_REPLAY_MS=N` : une image / N ms), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_FULL=1` (suivi complet au menu), `DASH_KINECT_FULLCAL=0|1`, `DASH_KINECT_DEPTH=raw`, `DASH_KINECT_MIC=0` (audios.bin vide), `DASH_KINECT_MIC_LE=1` (trames micro petit-boutistes), `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`, `DASH_NGPU_NUICMDLOG=1|2|3` (3 : copies tracées sans joueur), `DASH_NGPU_NUICMDAT=N` (exécution tracée, 40), `DASH_NGPU_D3DEXPORT=0`.
 `tools/kinect/` → `kinect_probe info|depth|color|tilt|led|accel|calib`.
 ⚠ tilt bas = depth 100 % invalide (`accel`, `tilt 0` avant enregistrement). SIGKILL laisse le flux actif (reg 06=2), sans danger.
 
-## Voix « Xbox » : ✗ hors portée (jamais simulée)
+## Micros (02ad) et voix
 
-| maillon | console | ici |
+| maillon | où | état |
 |---|---|---|
-| matériel `02ad` (4 micros, FW rechargé à chaque mise sous tension) | | énuméré/ouvert seulement |
-| FW `audios.bin` via Mca 8, fin 9 | XAM | vrai fichier DÉJÀ dans l'import : `SystemExtPartition/Content/0000000000000000/FFFE07DF/00008000/FFFE07DF00000001` (STFS : `audios.bin` 473 088 o, `fwversions.txt` 01.02.0708.00, `detroit.bin`, `NuiCam*.bin`, `pmc.bin`, `2bl.bin`) ; HLE monte le synthétique (anti-flash) → Mca 8 sans données |
-| flux Mca 30 (AEC/beam, `XamVoiceGetMicArrayAudioEx`, `…SetMicArrayBeamAngle`) | | « succès sans données » ; dashnui appelle, reçoit rien |
-| reconnaissance (dashnui + paquets langue) | | jamais alimentée ; emplacement des ressources ? |
+| FW `audios.bin` (473 088 o, en-tête LE `CA77F00D`, v1.2.708, base `0x80000`, taille `0x73800`, entrée `0x80030` ; RAM, rechargé à chaque mise sous tension) | lu à l'exécution dans `SystemExtPartition/Content/0000000000000000/FFFE07DF/00008000/FFFE07DF00000001` (STFS) → copie `~/.local/share/xenondash/xam/natal/audios.bin` ; `fwversions.txt` reste synthétique à 0 (anti-flash cam/moteur) ; `DASH_KINECT_MIC=0` → audios.bin vide | ✓ banc : XAM envoie 29 pages / 473 088 o |
+| Mca 8 `{+20 ptr, +24 n≤0x4000, +28 adr}` → cmd 3 ; Mca 9 `{+20 entrée}` → cmd 4 | `kinect_host` : chargeur iface 0, bulk `01`/`81`, cmd 24 o LE `{06022009, tag, n, cmd, adr, 0}`, rép 12 o `{0A6FE000, tag, statut}` ; cmd 0 (`adr 0x15`, 0x60 o) = version ROM ; FW actif = ≥2 interfaces (même PID) ; déjà actif → pages ignorées | ? Deck |
+| ré-énumération après cmd 4 | `AudioBringUp` (fil hôte) : `WaitAudioFirmware(10 s)`, `StartAudio`, PUIS `mca_counter++` (XAM sonde Mca 23 ≤15 s) ; retrait masqué (`audio_loading`, +2,5 s) ; échec → compteur avancé quand même (capteur sans micro) | ? Deck |
+| flux | iso IN `82` 16×16×524 o : `{u32 80000080, u16 canal, u16 len, u16 fenêtre, u16 ?, 512 o}` ; canal 1 = traité 256×int16, 2..9 = micro (c−2)/2 ×int32, moitié basse/haute selon parité ; 60 o ignorés ; trame livrée au changement de fenêtre (16 ms) ; iso OUT `02` 16×16×76 o `{u16 fenêtre, u8 seq, u8 horodatage, 72 o nuls}` (cycle 128, sous-fenêtres 43/43/42) | ? Deck |
+| Mca 30 | `MicSubmit` : flux inactif → 0 (rien) ; actif → 0x103, file ; fil invité « Kinect stream » remplit A[0] (512 o) / A[1..4] (1024 o), `+60..+76` octets, `+92` tic, puis rappel `+16` (`81B2EAD0` : recopie, `KeSetEvent([+96])`, libère) | ✓ compile ; ? ordre d'octets (BE invité ; `DASH_KINECT_MIC_LE=1`) |
+| tic `+92` | `dash::kinect_hle::RenderDriverTic` (= `XAudioGetRenderDriverTic`, 5,333 ms) : t0 à la 1re trame (multiple de 3) + fenêtres (×3 si la puce compte 1/trame), recalé si écart >48 | ? |
+| Mca 12 | `"Audios"` (sinon Mca 14 → 0x80004005) | ✓ |
+| Mca 33 | coupure : trames nulles | ✓ |
+| Mca 14 « CEMD » (angle 5, reset 6) ; Mca 1 (référence de rendu, AEC) ; Mca 32 | succès sans effet (protocole USB inconnu) | ✗ |
+| reconnaissance | dashnui + NUIPACK `speech\{en-us,en-gb,es-mx,ja-jp}` ; fr-fr absent de l'import | ? Deck |
+
+Protocole : faits de libfreenect (`loader.c`, `audio.c` ; Apache 2.0 / GPL v2), aucun code repris. Carte XAM/dashnui : Mca n°, blocs, `sub_819DAAE8` états 7→9, `MicArrayCalibrate` (paquet absent → 2 essais puis ignoré).
+Identité (6/12, gdb) : dashnui lit `NUIPACK:\NuiIdentity{DbVersion.txt,PCA.bin.be,NN.bin.be}` (paquet `…08`) ✓ ; `NuiIdentity.bin.be` jamais ouvert ; `XamCacheOpenFile` → 2 = aucun visage enrôlé ? ⇒ liste Sign in vide ≠ base absente.
 
 Étapes : `historique/kinect.md`.
 
@@ -136,5 +145,5 @@ Non vérifié matériel : vraie ACL, pkexec Deck, Mode Jeu (✗ agent polkit), c
 
 ## Reste
 
-Capteur réel avec joueur suivi : Guide Kinect par geste (relais 6001A, Deck ?), silhouette, capture FIRSTUSE noire ; émetteur msg `41` (Hub) ; navigation main ; audio ; Deck sans udev ; Kinect Adventures.
+Capteur réel avec joueur suivi : Guide Kinect par geste (relais 6001A, Deck ?), silhouette, capture FIRSTUSE noire ; émetteur msg `41` (Hub) ; navigation main ; micros Deck (chargement, flux, ordre d'octets) ; Deck sans udev ; Kinect Adventures.
 Mesures NUI/Hub 29/11 : `historique/kinect.md`.

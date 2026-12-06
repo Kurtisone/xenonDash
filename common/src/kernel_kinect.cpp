@@ -32,6 +32,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,6 +45,9 @@
 #include <fmt/format.h>
 
 #include <rex/filesystem/devices/host_path_device.h>
+#include <rex/filesystem/devices/stfs_container_device.h>
+#include <rex/filesystem/entry.h>
+#include <rex/filesystem/file.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -61,10 +65,14 @@
 #endif
 
 namespace fs = std::filesystem;
+namespace dash::kinect_hle {
+uint32_t RenderDriverTic();
+}
 
 namespace {
 
 constexpr uint32_t kStatusNotConnected = 0xC000009Du;  // STATUS_DEVICE_NOT_CONNECTED : retrait / absent
+void MicDeviceGone();  // retrait du 02ad hors chargement : flux de micro arrêté, requêtes annulées
 constexpr uint32_t kStatusNotFound = 0xC0000225u;      // STATUS_NOT_FOUND
 constexpr int kMaxTiltDegrees = 27;                    // borne d'inclinaison relayée au moteur (le matériel va à +-27)
 constexpr int kRemovalDebounceMs = 2000;               // un moteur qui bouge fait ré-énumérer le capteur : retrait différé
@@ -176,6 +184,9 @@ struct Sensor {
   uint32_t depth_cal[12] = {0x3F800000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // calibration de profondeur (code 40), mots BE
   uint32_t cam_settings[23] = {};  // réglages caméra de dashnui (codes 35/36) : structure de 92 o, mots BE tels qu'écrits
   uint32_t mca_counter = 1;                                                 // compteur de chargements audio (code Mca 23)
+  std::atomic<bool> audio_loading{false};  // firmware audio lancé (Mca 9), ré-énumération en cours : retrait masqué à XAM
+  int fw_state = 0;                        // chargement en cours (sous state_mu) : 0 rien, 1 chargeur, 2 firmware déjà actif, 3 échec, 4 sans matériel
+  uint32_t fw_pages = 0, fw_bytes = 0;
   uint32_t led_mode = 0xFFFFFFFFu;
   int last_tilt = 1000;
   std::atomic<bool> cam_running{false};  // dashnui a démarré la caméra (PsCam code 27) et ne l'a pas arrêtée (code 2) : état 2
@@ -203,6 +214,38 @@ fs::path PackageDir() {
   return fs::path(home ? home : ".") / ".local" / "share" / "xenondash" / "xam" / "natal";
 }
 
+// Firmware du réseau de micros de l'utilisateur : membre audios.bin du paquet STFS FFFE07DF00000001 (NATALDEVICEPACKAGE de la
+// console), lu à l'exécution dans ses données (jamais dans le dépôt). En-tête 48 o LE : magic 0xCA77F00D, versions, base (+0x0C),
+// taille (+0x10, = taille du fichier), entrée (+0x14). DASH_KINECT_MIC=0 : paquet synthétique (aucun octet envoyé à la puce).
+bool ReadUserAudioFirmware(std::vector<uint8_t>* out, fs::path* from) {
+  if (const char* e = std::getenv("DASH_KINECT_MIC"); e && std::string(e) == "0") return false;
+  const fs::path root = dash::xamrt::DataRoot();
+  const fs::path rel = fs::path("Content") / "0000000000000000" / "FFFE07DF" / "00008000" / "FFFE07DF00000001";
+  for (const fs::path& pkg : {root / "SystemExtPartition" / rel, root / rel}) {
+    std::error_code ec;
+    if (!fs::is_regular_file(pkg, ec)) continue;
+    rex::filesystem::StfsContainerDevice dev("", pkg);
+    if (!dev.Initialize()) continue;
+    rex::filesystem::Entry* e = dev.ResolvePath("audios.bin");
+    if (!e || e->size() < 48 || e->size() > (4u << 20)) continue;
+    rex::filesystem::File* f = nullptr;
+    if (e->Open(rex::filesystem::FileAccess::kFileReadData, &f) != 0 || !f) continue;
+    out->assign(e->size(), 0);
+    size_t got = 0;
+    f->ReadSync(std::span<uint8_t>(out->data(), out->size()), 0, &got);
+    f->Destroy();
+    auto le = [&](size_t o) { return uint32_t((*out)[o]) | uint32_t((*out)[o + 1]) << 8 | uint32_t((*out)[o + 2]) << 16 | uint32_t((*out)[o + 3]) << 24; };
+    if (got != out->size() || le(0) != 0xCA77F00Du || le(0x10) != out->size()) {
+      REXLOG_WARN("[kinect] {} : audios.bin illisible ou incohérent (lu {}, taille annoncée {})", pkg.string(), got,
+                  got >= 48 ? le(0x10) : 0);
+      continue;
+    }
+    *from = pkg;
+    return true;
+  }
+  return false;
+}
+
 void MountPackage() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -212,11 +255,15 @@ void MountPackage() {
     const std::string versions =
         "cambridge=00.00.0000.00\r\naltair=00.00.0000.00\r\ndetroit=00.00.0000.00\r\npmc=00.00.0000.00\r\n";
     uint8_t audios[48] = {0x0D, 0xF0, 0x77, 0xCA};  // magic en petit-boutiste ; décalage, taille et suite = 0
+    std::vector<uint8_t> fw;
+    fs::path fw_from;
+    const bool real_fw = ReadUserAudioFirmware(&fw, &fw_from);
     {
       std::ofstream f(dir / "fwversions.txt", std::ios::binary | std::ios::trunc);
       f.write(versions.data(), static_cast<std::streamsize>(versions.size()));
       std::ofstream a(dir / "audios.bin", std::ios::binary | std::ios::trunc);
-      a.write(reinterpret_cast<const char*>(audios), sizeof(audios));
+      if (real_fw) a.write(reinterpret_cast<const char*>(fw.data()), static_cast<std::streamsize>(fw.size()));
+      else a.write(reinterpret_cast<const char*>(audios), sizeof(audios));
       if (!f || !a) {
         REXLOG_WARN("[kinect] paquet synthétique : écriture impossible dans {}", dir.string());
         return;
@@ -230,7 +277,12 @@ void MountPackage() {
       return;
     }
     vfs->RegisterSymbolicLink("NATALDEVICEPACKAGE:", device);
-    REXLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: synthétique (versions 0, audios.bin vide) monté depuis {}", dir.string());
+    if (real_fw)
+      REXLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: monté depuis {} (versions 0 ; audios.bin de {} : {} o, version {}.{}.{}.{})",
+                  dir.string(), fw_from.string(), fw.size(), fw[6] | fw[7] << 8, fw[4] | fw[5] << 8, fw[8] | fw[9] << 8,
+                  fw[10] | fw[11] << 8);
+    else
+      REXLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: synthétique (versions 0, audios.bin vide) monté depuis {}", dir.string());
   });
 }
 
@@ -245,7 +297,7 @@ bool DesiredPresent(Dev d) {
   switch (d) {
     case kHub:
     case kDetroit: return s.host->Info(Device::Motor).open;
-    case kMca: return s.host->Info(Device::Audio).present;
+    case kMca: return s.audio_loading.load() || s.host->Info(Device::Audio).present;
     case kPsCam: return s.host->Info(Device::Camera).present;
     default: return false;
   }
@@ -463,6 +515,7 @@ void InitSensor() {
     s.host->SetHotplugCallback([](Device d, bool present) {
       const char* n = d == Device::Camera ? "caméra" : d == Device::Motor ? "moteur" : "audio";
       REXLOG_INFO("[kinect] USB : {} {}", n, present ? "branché" : "débranché");
+      if (d == Device::Audio && !present) MicDeviceGone();
       S().hot_dirty = true;
       S().cv.notify_all();
     });
@@ -641,6 +694,7 @@ struct Streams {
   std::deque<StreamReq> pend[2];  // 0 = profondeur, 1 = couleur
   std::deque<StreamDone> done;
   bool thread_started = false;
+  bool guest_started = false;     // fil invité « Kinect stream » créé
   bool callbacks_set = false;
   bool want[2] = {false, false};
   bool stop_req = false;
@@ -834,6 +888,122 @@ void ReplayLoop() {
   }
 }
 
+// ---- réseau de micros (Mca 30), servi à dashnui -----------------------------------------------------------------------------
+// XAM (sub_81B2EBC8) : bloc Mca 30 de 120 o {+16 rappel d'achèvement 0x81B2EAD0, +20..+36 A[0..4] tampons, +40..+56 B[0..4]
+// capacités, +60..+76 octets produits, +88 taille en ligne, +92 u16 horodatage (tics de rendu de 5,333 ms), +96 KEVENT}. Retour 0x103
+// puis rappel(bloc, statut) : il recopie les sorties, pose l'événement et libère le bloc. A[0] = canal 1 de la puce (traité, 256 int16),
+// A[1..4] = micros 1..4 (256 int32). Ordre d'octets : grand-boutiste invité (? non mesuré ; DASH_KINECT_MIC_LE=1 : petit-boutiste).
+struct MicFrame {
+  uint16_t tic = 0;
+  int16_t proc[256] = {};
+  int32_t mic[4][256] = {};
+};
+struct Mic {
+  std::deque<uint32_t> pend;     // blocs en attente (sous ST().mu)
+  std::deque<MicFrame> ring;     // trames du capteur (sous ST().mu)
+  std::atomic<bool> on{false};   // flux du capteur actif
+  std::atomic<bool> mute{false}; // Mca 33
+  std::atomic<uint32_t> delivered{0}, dropped{0};
+  // horodatage (fil d'événements libusb)
+  bool have_t0 = false;
+  uint32_t t0 = 0, acc = 0, last_w = 0, scale = 0;
+};
+Mic& MI() {
+  static Mic* m = new Mic;
+  return *m;
+}
+
+bool MicWork() {  // sous ST().mu
+  return !MI().pend.empty() && !MI().ring.empty();
+}
+
+void MicFill(uint8_t* base, uint32_t b, const MicFrame& m) {
+  static const bool le = [] {
+    const char* e = std::getenv("DASH_KINECT_MIC_LE");
+    return e && *e == '1';
+  }();
+  for (int i = 0; i < 5; ++i) {
+    const uint32_t a = R32(base, b + 20 + 4 * i), cap = R32(base, b + 40 + 4 * i);
+    uint32_t n = 0;
+    if (a) {
+      if (i == 0) {
+        n = std::min<uint32_t>(cap, 512) & ~1u;
+        for (uint32_t k = 0; k < n / 2; ++k) {
+          const uint16_t v = static_cast<uint16_t>(m.proc[k]);
+          base[a + 2 * k] = static_cast<uint8_t>(le ? v : v >> 8);
+          base[a + 2 * k + 1] = static_cast<uint8_t>(le ? v >> 8 : v);
+        }
+      } else {
+        n = std::min<uint32_t>(cap, 1024) & ~3u;
+        for (uint32_t k = 0; k < n / 4; ++k) {
+          const uint32_t v = static_cast<uint32_t>(m.mic[i - 1][k]);
+          for (int j = 0; j < 4; ++j) base[a + 4 * k + j] = static_cast<uint8_t>(v >> (le ? 8 * j : 24 - 8 * j));
+        }
+      }
+    }
+    W32(base, b + 60 + 4 * i, n);
+  }
+  W32(base, b + 88, 0);
+  W16(base, b + 92, m.tic);
+}
+
+// Annule les requêtes en attente (flux arrêté, capteur retiré) : achèvement avec `status` par le fil invité.
+void MicCancel(uint32_t status) {
+  Streams& st = ST();
+  const uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  std::lock_guard<std::mutex> l(st.mu);
+  for (uint32_t b : MI().pend) st.done.push_back({b, R32(base, b + 16), status, 0, -1});
+  MI().pend.clear();
+  MI().ring.clear();
+  st.cv.notify_all();
+}
+
+void MicDeviceGone() {
+  if (S().audio_loading.load() || !MI().on.exchange(false)) return;
+  MicCancel(kStatusNotConnected);
+}
+
+#ifdef DASH_HAVE_LIBUSB
+// Fil d'événements libusb : une trame de 16 ms. Horodatage = tic de rendu à la première trame (multiple de 3), puis avancé par les
+// fenêtres de la puce (pas de 3 par trame ; si la puce compte 1 par trame, ×3) ; recalé si l'écart au tic de rendu dépasse 48 tics.
+void OnMicFrame(const dash::kinect::AudioFrame& f) {
+  Mic& mi = MI();
+  if (!mi.on) return;
+  const uint32_t now = dash::kinect_hle::RenderDriverTic();
+  if (!mi.have_t0) {
+    mi.have_t0 = true;
+    mi.t0 = now - now % 3;
+    mi.acc = 0;
+    mi.scale = 0;
+  } else {
+    const uint16_t d = static_cast<uint16_t>(f.window - mi.last_w);
+    if (!mi.scale) mi.scale = d == 1 ? 3 : 1;
+    mi.acc += d * mi.scale;
+  }
+  mi.last_w = f.window;
+  uint32_t tic = mi.t0 + mi.acc;
+  if (static_cast<int32_t>(tic - now) > 48 || static_cast<int32_t>(now - tic) > 48) {
+    mi.t0 = now - now % 3;
+    mi.acc = 0;
+    tic = mi.t0;
+  }
+  MicFrame m;
+  m.tic = static_cast<uint16_t>(tic);
+  if (!mi.mute) {
+    std::memcpy(m.proc, f.cancelled, sizeof(m.proc));
+    std::memcpy(m.mic, f.mic, sizeof(m.mic));
+  }
+  Streams& st = ST();
+  std::lock_guard<std::mutex> l(st.mu);
+  mi.ring.push_back(m);
+  if (mi.ring.size() > 8) {
+    mi.ring.pop_front();
+    mi.dropped++;
+  }
+  st.cv.notify_all();
+}
+#endif
+
 void StreamLoop(rex::system::KernelState* ks) {
   Streams& st = ST();
   auto last_log = std::chrono::steady_clock::now();
@@ -843,7 +1013,7 @@ void StreamLoop(rex::system::KernelState* ks) {
     std::deque<StreamDone> run;
     {
       std::unique_lock<std::mutex> l(st.mu);
-      if (st.done.empty() && !st.stop_req) st.cv.wait_for(l, std::chrono::milliseconds(250));
+      if (st.done.empty() && !st.stop_req && !MicWork()) st.cv.wait_for(l, std::chrono::milliseconds(250));
       for (int k = 0; k < 2; ++k) start[k] = st.want[k];
       stop = st.stop_req;
       st.stop_req = false;
@@ -878,6 +1048,22 @@ void StreamLoop(rex::system::KernelState* ks) {
       CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
       if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
     }
+    for (;;) {  // trames de micro : bloc Mca 30 rempli puis rappel d'achèvement de XAM (rappel(bloc, 0))
+      uint32_t b;
+      MicFrame m;
+      {
+        std::lock_guard<std::mutex> l(st.mu);
+        if (!MicWork()) break;
+        b = MI().pend.front();
+        MI().pend.pop_front();
+        m = MI().ring.front();
+        MI().ring.pop_front();
+      }
+      uint8_t* mem = ks->memory()->virtual_membase();
+      MicFill(mem, b, m);
+      CallGuest3(ks, R32(mem, b + 16), b, 0, 0);
+      MI().delivered++;
+    }
     const auto now = std::chrono::steady_clock::now();
     if (const char* peek = std::getenv("DASH_KINECT_PEEK"); peek && *peek) {  // diagnostic : mots invités lus toutes les 2 s (liste d'adresses hex)
       static auto last_peek = now;
@@ -899,6 +1085,17 @@ void StreamLoop(rex::system::KernelState* ks) {
     }
     if (now - last_log >= std::chrono::seconds(1)) {
       const double secs = std::chrono::duration<double>(now - last_log).count();
+      static uint32_t last_mic = 0;
+      if (const uint32_t nm = MI().delivered.load(); nm != last_mic) {
+        size_t pend;
+        {
+          std::lock_guard<std::mutex> l(st.mu);
+          pend = MI().pend.size();
+        }
+        REXLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {})",
+                    (nm - last_mic) / secs, nm, MI().dropped.load(), pend);
+        last_mic = nm;
+      }
       const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();
       if (n0 != last_n[0] || n1 != last_n[1])
         REXLOG_INFO("[kinect] images remises aux rappels de dashnui : profondeur {:.1f}/s, couleur {:.1f}/s (totaux {} et {}, perdues {} et {})",
@@ -908,6 +1105,136 @@ void StreamLoop(rex::system::KernelState* ks) {
       last_log = now;
     }
   }
+}
+
+// Fil invité « Kinect stream » : achèvements des requêtes d'images (PsCam 5) et de trames de micro (Mca 30).
+void EnsureStreamThread() {
+  Streams& st = ST();
+  {
+    std::lock_guard<std::mutex> l(st.mu);
+    if (st.guest_started) return;
+    st.guest_started = true;
+  }
+  auto* ks = REX_KERNEL_STATE();
+  static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
+  host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+    StreamLoop(ks);
+    return 0;
+  }));
+  host->set_name("Kinect stream");
+  host->Create();
+}
+
+// Mca 30 : sans flux du capteur, succès sans données (événement jamais posé : dashnui ne lit rien). Flux actif : en attente (0x103).
+uint32_t MicSubmit(uint32_t b) {
+  if (!MI().on) return 0;
+  EnsureStreamThread();
+  Streams& st = ST();
+  std::lock_guard<std::mutex> l(st.mu);
+  MI().pend.push_back(b);
+  st.cv.notify_all();
+  return 0x103;
+}
+
+#ifdef DASH_HAVE_LIBUSB
+// Après Mca 9 (ou firmware déjà actif) : attend la ré-énumération du 02ad, démarre le flux, puis avance le compteur de chargements
+// que XAM sonde (Mca 23, 15 s au plus). Le compteur avance aussi en cas d'échec (le capteur reste utilisable, sans micro).
+void AudioBringUp(int state, uint32_t entry) {
+  Sensor& s = S();
+  bool ok = true;
+  s.audio_loading = true;
+  if (state == 1) {
+    ok = s.host->AudioExecute(entry);
+    REXLOG_INFO("[kinect] audio : firmware lancé en 0x{:08X} ({}) ; attente de la ré-énumération", entry,
+                ok ? std::string("ok") : s.host->LastError());
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  if (ok) ok = s.host->WaitAudioFirmware(10000);
+  if (!ok) REXLOG_WARN("[kinect] audio : firmware non actif après 10 s ({})", s.host->LastError());
+  if (ok) {
+    s.host->SetAudioCallback([](const dash::kinect::AudioFrame& f) { OnMicFrame(f); });
+    MI().have_t0 = false;
+    MI().on = true;
+    ok = s.host->StartAudio();
+    if (!ok) MI().on = false;
+    REXLOG_INFO("[kinect] audio : flux des micros (iso 0x82/0x02) {}", ok ? std::string("démarré") : "en échec : " + s.host->LastError());
+    if (ok)
+      std::thread([] {  // bilan à 3 s : paquets reçus, trames
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        const auto a = S().host->GetAudioStats();
+        REXLOG_INFO("[kinect] audio : {} paquets IN, {} en erreur, {} rejetés, {} trames, {} fenêtres perdues, {} paquets OUT",
+                    a.iso_packets, a.iso_errors, a.bad_packets, a.frames, a.lost_windows, a.out_packets);
+      }).detach();
+  }
+  {
+    std::lock_guard<std::mutex> l(s.state_mu);
+    s.mca_counter++;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(2500));  // au-delà du délai de retrait (2 s)
+  s.audio_loading = false;
+}
+#endif
+
+// Mca 8 : page de firmware {+20 tampon, +24 octets ≤ 0x4000, +28 adresse RAM de la puce} -> commande 3 du chargeur.
+void FirmwarePage(uint8_t* base, uint32_t b) {
+  Sensor& s = S();
+  const uint32_t ptr = R32(base, b + 20), n = R32(base, b + 24), addr = R32(base, b + 28);
+  std::lock_guard<std::mutex> l(s.state_mu);
+#ifdef DASH_HAVE_LIBUSB
+  if (s.fw_state == 0) {
+    s.fw_pages = s.fw_bytes = 0;
+    if (!s.host || s.replay || !s.host->IsOpen(Device::Audio)) {
+      s.fw_state = 4;
+    } else if (s.host->AudioFirmwareRunning()) {
+      s.fw_state = 2;
+      REXLOG_INFO("[kinect] audio : firmware déjà actif (au moins 2 interfaces) : pages ignorées");
+    } else {
+      std::string v;
+      const bool ok = s.host->AudioBootVersion(&v);
+      REXLOG_INFO("[kinect] audio : chargeur en ROM : version « {} »{}", v, ok ? "" : " (lecture en échec : " + s.host->LastError() + ")");
+      s.fw_state = 1;
+    }
+  }
+  if (s.fw_state == 1) {
+    if (!ptr || n == 0 || n > 0x4000 || !s.host->AudioWritePage(addr, base + ptr, n)) {
+      REXLOG_WARN("[kinect] audio : page 0x{:08X} ({} o) refusée : {}", addr, n, s.host->LastError());
+      s.fw_state = 3;
+    } else {
+      s.fw_pages++;
+      s.fw_bytes += n;
+    }
+  }
+#else
+  (void)ptr, (void)addr;
+  s.fw_state = 4;
+#endif
+  if (s.fw_state == 2 || s.fw_state == 4) {  // pages reçues de XAM, non transmises
+    s.fw_pages++;
+    s.fw_bytes += n;
+  }
+}
+
+// Mca 9 : lancement {+20 entrée}. Sans matériel ou après un échec : compteur avancé tout de suite (comportement précédent).
+void FirmwareRun(uint8_t* base, uint32_t b) {
+  Sensor& s = S();
+  const uint32_t entry = R32(base, b + 20);
+  int state;
+  {
+    std::lock_guard<std::mutex> l(s.state_mu);
+    state = s.fw_state;
+    s.fw_state = 0;
+#ifdef DASH_HAVE_LIBUSB
+    if (state == 0 && s.host && !s.replay && s.host->AudioFirmwareRunning()) state = 2;  // aucune page reçue (paquet synthétique)
+#endif
+    REXLOG_INFO("[kinect] audio : Mca 9 (entrée 0x{:08X}) après {} pages / {} o ; état {}", entry, s.fw_pages, s.fw_bytes, state);
+    if (state != 1 && state != 2) {
+      s.mca_counter++;
+      return;
+    }
+  }
+#ifdef DASH_HAVE_LIBUSB
+  std::thread([state, entry] { AudioBringUp(state, entry); }).detach();
+#endif
 }
 
 // PsCam code 5 : requête d'image. Renvoie 0x103 (en cours) ; l'achèvement passe par le rappel de la requête.
@@ -956,15 +1283,8 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
       rex::FlushLogging();
     });
 #endif
-    auto* ks = REX_KERNEL_STATE();
-    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
-    host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
-      StreamLoop(ks);
-      return 0;
-    }));
-    host->set_name("Kinect stream");
-    host->Create();
   }
+  EnsureStreamThread();
   st.cv.notify_all();
   return 0x103;
 }
@@ -1377,10 +1697,11 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
   switch (code) {
     case 0: W32(base, b + 4, 4); return 0;      // état du pilote audio : 4 = micrologiciel chargé et démarré
     case 2: std::memset(base + b + 20, 0, 96); return 0;  // versions du micrologiciel audio : zéros
-    case 8: return 0;                           // morceau de firmware audio : jamais envoyé (audios.bin vide)
-    case 9: {                                   // fin du chargement : le compteur de chargements augmente
-      std::lock_guard<std::mutex> l(s.state_mu);
-      s.mca_counter++;
+    case 8: FirmwarePage(base, b); return 0;    // page de firmware -> chargeur du 02ad
+    case 9: FirmwareRun(base, b); return 0;     // lancement ; le compteur avance après la ré-énumération
+    case 12: {                                  // rôle de la puce : XAM compare à « Audios » (0x81813340) avant chaque Mca 14
+      std::memset(base + b + 20, 0, 80);
+      std::memcpy(base + b + 20, "Audios", 6);
       return 0;
     }
     case 23: {
@@ -1389,8 +1710,8 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
       return 0;
     }
     case 26: W32(base, b + 20, 1); return 0;    // périphérique audio prêt
-    case 30:                                    // lecture audio du réseau de micros : pas de données
-      return 0;
+    case 30: return MicSubmit(b);               // trame du réseau de micros (asynchrone)
+    case 33: MI().mute = R32(base, b + 4) != 0; return 0;  // coupure : trames nulles
     case 32:
       W32(base, b + 4, 0);
       W32(base, b + 8, 0);
@@ -1410,6 +1731,12 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
 
 namespace dash::kinect_hle {
 bool SensorPresent() { return Present(); }
+
+uint32_t RenderDriverTic() {
+  static const auto t0 = std::chrono::steady_clock::now();
+  const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+  return static_cast<uint32_t>(us * 3 / 16000);  // 1 par 5,333 ms
+}
 
 // Attend (au plus `timeout_ms`) que la machine d'état du capteur de XAM 13604 (0x81C2B2A4) atteigne l'état 12 (prêt). Sur la console
 // le capteur est prêt bien avant le démarrage du Dashboard ; ici XAM met environ 5 s à y arriver (état 1 : attente du démarrage

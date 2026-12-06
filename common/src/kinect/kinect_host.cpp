@@ -160,6 +160,29 @@ struct Host::Impl {
   std::string last_error;
   Stream depth, video;
 
+  // ---- audio (02ad) ----
+  struct Audio {
+    std::mutex cmd_mu;                 // chargeur : une commande à la fois
+    bool boot_claimed = false;         // interface 0 du chargeur réclamée
+    uint32_t tag = 1;
+    std::vector<int> ifaces;           // interfaces réclamées pour le flux
+    bool running = false;
+    std::atomic<bool> stopping{false};
+    std::atomic<int> active{0};
+    std::vector<libusb_transfer*> xfers;
+    std::vector<std::vector<uint8_t>> bufs;
+    // entrée (fil d'événements)
+    bool have = false;
+    uint16_t win = 0;
+    AudioFrame cur;
+    // sortie (fil d'événements) : état continu de libfreenect (audio.c)
+    uint16_t out_win = 0, weird = 0;
+    uint8_t out_seq = 0, counter = 0, parity = 0;
+    std::atomic<uint32_t> n_pkts{0}, n_err{0}, n_bad{0}, lost{0}, out_pkts{0};
+    uint32_t frames = 0;               // sous mu
+    AudioCallback cb;                  // sous mu
+  } au;
+
   Slot& SlotOf(Device d) { return d == Device::Camera ? cam : (d == Device::Motor ? motor : audio); }
   const Slot& SlotOf(Device d) const {
     return d == Device::Camera ? cam : (d == Device::Motor ? motor : audio);
@@ -203,6 +226,16 @@ struct Host::Impl {
   void ReleaseInterfaceIfIdle();
 
   bool MotorCtrl(uint8_t type, uint8_t req, uint16_t val, uint8_t* data, uint16_t len);
+
+  // ---- audio ----
+  bool AudioBoot(uint32_t cmd, uint32_t addr, const uint8_t* out, uint32_t out_len, uint8_t* in, uint32_t in_len,
+                 bool need_reply);
+  bool AudioFwRunning(libusb_device_handle* h) const;
+  void StopAudioLocked();
+  void ProcessAudio(const uint8_t* d, size_t n);
+  void FillOut(uint8_t* p);
+  static void LIBUSB_CALL AudioInCb(libusb_transfer* t);
+  static void LIBUSB_CALL AudioOutCb(libusb_transfer* t);
 };
 
 // ---- énumération / hotplug -----------------------------------------------------------
@@ -217,6 +250,14 @@ void Host::Impl::CloseSlot(Device d) {
   if (d == Device::Camera) {
     StopStream(depth);
     StopStream(video);
+  }
+  if (d == Device::Audio) {
+    {
+      std::lock_guard<std::mutex> sl(stream_mu);
+      StopAudioLocked();
+    }
+    std::lock_guard<std::mutex> al(au.cmd_mu);
+    au.boot_claimed = false;  // la poignée part : l'interface réclamée avec elle
   }
   std::lock_guard<std::mutex> cl(cmd_mu);
   libusb_device_handle* h;
@@ -300,7 +341,7 @@ void Host::Impl::DoRescan() {
       SlotOf(d).info.error = OpenHint(r, seen[i].bus, seen[i].addr);
       continue;
     }
-    if (d == Device::Camera) libusb_set_auto_detach_kernel_driver(h, 1);
+    if (d == Device::Camera || d == Device::Audio) libusb_set_auto_detach_kernel_driver(h, 1);
     char buf[128] = {};
     std::string serial, product;
     if (seen[i].iserial &&
@@ -665,6 +706,226 @@ bool Host::Impl::MotorCtrl(uint8_t type, uint8_t req, uint16_t val, uint8_t* dat
   return true;
 }
 
+// ---- audio (045e:02ad) ---------------------------------------------------------------------
+// Protocole d'après libfreenect (loader.c, audio.c ; Apache 2.0 / GPL v2, faits seulement) : chargeur en ROM sur l'interface 0,
+// bulk 0x01 (commandes et données) / 0x81 (réponses) ; firmware actif = au moins 2 interfaces, flux isochrones IN 0x82 (524 o)
+// et OUT 0x02 (76 o).
+
+namespace {
+constexpr uint32_t kAudioCmdMagic = 0x06022009u, kAudioRepMagic = 0x0A6FE000u, kAudioInMagic = 0x80000080u;
+constexpr uint8_t kAudioEpCmd = 0x01, kAudioEpRep = 0x81, kAudioEpIn = 0x82, kAudioEpOut = 0x02;
+constexpr int kAudioInPkt = 524, kAudioOutPkt = 76, kAudioXfers = 16, kAudioPkts = 16;
+
+void PutLe32(uint8_t* p, uint32_t v) {
+  for (int i = 0; i < 4; ++i) p[i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+// Interface et réglage portant le point d'accès `ep` dans la configuration active.
+bool FindEndpoint(libusb_device* dev, uint8_t ep, int* iface, int* alt) {
+  libusb_config_descriptor* c = nullptr;
+  if (libusb_get_active_config_descriptor(dev, &c) != 0 || !c) return false;
+  bool found = false;
+  for (int i = 0; i < c->bNumInterfaces && !found; ++i)
+    for (int a = 0; a < c->interface[i].num_altsetting && !found; ++a) {
+      const libusb_interface_descriptor& d = c->interface[i].altsetting[a];
+      for (int e = 0; e < d.bNumEndpoints; ++e)
+        if (d.endpoint[e].bEndpointAddress == ep) {
+          *iface = d.bInterfaceNumber;
+          *alt = d.bAlternateSetting;
+          found = true;
+          break;
+        }
+    }
+  libusb_free_config_descriptor(c);
+  return found;
+}
+}  // namespace
+
+bool Host::Impl::AudioFwRunning(libusb_device_handle* h) const {
+  if (!h) return false;
+  libusb_config_descriptor* c = nullptr;
+  if (libusb_get_active_config_descriptor(libusb_get_device(h), &c) != 0 || !c) return false;
+  const bool r = c->bNumInterfaces >= 2;
+  libusb_free_config_descriptor(c);
+  return r;
+}
+
+// Une commande du chargeur : en-tête 24 o, données éventuelles (out), lecture éventuelle (in), puis réponse 12 o.
+bool Host::Impl::AudioBoot(uint32_t cmd, uint32_t addr, const uint8_t* out, uint32_t out_len, uint8_t* in, uint32_t in_len,
+                           bool need_reply) {
+  std::lock_guard<std::mutex> al(au.cmd_mu);
+  libusb_device_handle* h = Handle(Device::Audio);
+  if (!h) {
+    SetError("audio non ouvert");
+    return false;
+  }
+  if (!au.boot_claimed) {
+    const int r = libusb_claim_interface(h, 0);
+    if (r != 0) {
+      SetError("audio : claim_interface(0) : " + OpenHint(r));
+      return false;
+    }
+    au.boot_claimed = true;
+  }
+  const uint32_t tag = au.tag++;
+  uint8_t hdr[24];
+  PutLe32(hdr, kAudioCmdMagic);
+  PutLe32(hdr + 4, tag);
+  PutLe32(hdr + 8, out ? out_len : in_len);
+  PutLe32(hdr + 12, cmd);
+  PutLe32(hdr + 16, addr);
+  PutLe32(hdr + 20, 0);
+  int tx = 0;
+  int r = libusb_bulk_transfer(h, kAudioEpCmd, hdr, sizeof(hdr), &tx, 2000);
+  if (r != 0 || tx != 24) {
+    SetError("audio : commande " + std::to_string(cmd) + " : " + (r ? UsbErr(r) : std::string("courte")));
+    return false;
+  }
+  if (out && out_len) {
+    r = libusb_bulk_transfer(h, kAudioEpCmd, const_cast<uint8_t*>(out), static_cast<int>(out_len), &tx, 4000);
+    if (r != 0 || tx != static_cast<int>(out_len)) {
+      SetError("audio : données de la commande " + std::to_string(cmd) + " : " + (r ? UsbErr(r) : std::string("courtes")));
+      return false;
+    }
+  }
+  if (in && in_len) {
+    r = libusb_bulk_transfer(h, kAudioEpRep, in, static_cast<int>(in_len), &tx, 2000);
+    if (r != 0) {
+      SetError("audio : lecture de la commande " + std::to_string(cmd) + " : " + UsbErr(r));
+      return false;
+    }
+  }
+  uint8_t rep[512];
+  r = libusb_bulk_transfer(h, kAudioEpRep, rep, sizeof(rep), &tx, need_reply ? 2000 : 300);
+  if (r != 0 || tx < 12) {
+    if (!need_reply) return true;  // exécution : le périphérique peut partir avant de répondre
+    SetError("audio : réponse à la commande " + std::to_string(cmd) + " : " + (r ? UsbErr(r) : std::string("courte")));
+    return false;
+  }
+  if (Le32(rep) != kAudioRepMagic || Le32(rep + 4) != tag) {
+    SetError("audio : réponse inattendue à la commande " + std::to_string(cmd));
+    return false;
+  }
+  return true;  // statut (rep+8) non nul : avertissement seulement (libfreenect)
+}
+
+// Paquet de sortie (référence du haut-parleur, nulle) : {u16 fenêtre, u8 séquence, u8 horodatage, 72 o d'échantillons}.
+// Cycle de 128 paquets, sous-fenêtres de 43/43/42 (parité 0/1/2), fenêtre +1 à chaque sous-fenêtre (libfreenect, audio.c).
+void Host::Impl::FillOut(uint8_t* p) {
+  std::memset(p, 0, kAudioOutPkt);
+  PutLe16(p, au.out_win);
+  p[2] = au.out_seq;
+  auto nib = [](uint16_t v, int k) { return static_cast<uint8_t>((v >> (4 * k)) & 0xF); };
+  uint8_t b3 = 0x01;
+  if (au.counter < 4)
+    b3 = static_cast<uint8_t>((nib(au.weird, au.counter) << 4) | 0x05);
+  else if (au.parity == 0 && au.counter < 8)
+    b3 = static_cast<uint8_t>((nib(static_cast<uint16_t>(au.weird + 23), au.counter - 4) << 4) | 0x05);
+  p[3] = b3;
+  au.out_seq++;
+  au.counter++;
+  au.weird = static_cast<uint16_t>(au.weird + (au.parity == 1 ? 6 : 5));
+  if (au.out_seq == 0x80) au.out_seq = 0;
+  if (au.out_seq == 0x00 || au.out_seq == 0x2b || au.out_seq == 0x56) {
+    au.counter = 0;
+    au.out_win++;
+    if (++au.parity == 3) au.parity = 0;
+  }
+  au.out_pkts++;
+}
+
+void Host::Impl::ProcessAudio(const uint8_t* d, size_t n) {
+  if (n == 60) return;  // signalisation
+  au.n_pkts++;
+  if (n != static_cast<size_t>(kAudioInPkt) || Le32(d) != kAudioInMagic) {
+    au.n_bad++;
+    return;
+  }
+  const uint16_t ch = Le16(d + 4), win = Le16(d + 8);
+  if (!au.have) {
+    au.have = true;
+    au.win = win;
+    au.cur = AudioFrame{};
+  } else if (win != au.win) {
+    const uint16_t diff = static_cast<uint16_t>(win - au.win);
+    if (diff > 3) au.lost += (diff - 3) / 3;
+    au.cur.window = au.win;
+    AudioCallback cb;
+    {
+      std::lock_guard<std::mutex> l(mu);
+      au.cur.index = ++au.frames;
+      cb = au.cb;
+    }
+    if (cb) cb(au.cur);
+    au.win = win;
+    au.cur.channels = 0;
+  }
+  const uint8_t* smp = d + 12;
+  if (ch == 1) {
+    for (int i = 0; i < 256; ++i) au.cur.cancelled[i] = static_cast<int16_t>(Le16(smp + 2 * i));
+  } else if (ch >= 2 && ch <= 9) {
+    int32_t* dst = au.cur.mic[(ch - 2) / 2] + ((ch & 1) ? 128 : 0);
+    for (int i = 0; i < 128; ++i) dst[i] = static_cast<int32_t>(Le32(smp + 4 * i));
+  } else {
+    au.n_bad++;
+    return;
+  }
+  au.cur.channels = static_cast<uint16_t>(au.cur.channels | (1u << ch));
+}
+
+void LIBUSB_CALL Host::Impl::AudioInCb(libusb_transfer* t) {
+  Impl* o = static_cast<Impl*>(t->user_data);
+  if (t->status == LIBUSB_TRANSFER_CANCELLED || t->status == LIBUSB_TRANSFER_NO_DEVICE) {
+    o->au.active--;
+    return;
+  }
+  const uint8_t* p = t->buffer;
+  for (int i = 0; i < t->num_iso_packets; ++i) {
+    auto& pd = t->iso_packet_desc[i];
+    if (pd.status == LIBUSB_TRANSFER_COMPLETED) {
+      if (pd.actual_length > 0) o->ProcessAudio(p, pd.actual_length);
+    } else {
+      o->au.n_err++;
+    }
+    p += pd.length;
+  }
+  if (o->au.stopping || libusb_submit_transfer(t) != 0) o->au.active--;
+}
+
+void LIBUSB_CALL Host::Impl::AudioOutCb(libusb_transfer* t) {
+  Impl* o = static_cast<Impl*>(t->user_data);
+  if (t->status == LIBUSB_TRANSFER_CANCELLED || t->status == LIBUSB_TRANSFER_NO_DEVICE || o->au.stopping) {
+    o->au.active--;
+    return;
+  }
+  for (int i = 0; i < t->num_iso_packets; ++i) o->FillOut(t->buffer + i * kAudioOutPkt);
+  if (libusb_submit_transfer(t) != 0) o->au.active--;
+}
+
+void Host::Impl::StopAudioLocked() {
+  if (!au.running) return;
+  au.stopping = true;
+  for (auto* t : au.xfers) libusb_cancel_transfer(t);
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (au.active > 0 && std::chrono::steady_clock::now() < deadline) {
+    if (std::this_thread::get_id() == ev_id) {
+      timeval tv{0, 10000};
+      libusb_handle_events_timeout_completed(ctx, &tv, nullptr);
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  if (au.active == 0) {
+    for (auto*& t : au.xfers) libusb_free_transfer(t);
+    au.xfers.clear();
+    au.bufs.clear();
+  }  // sinon : fuite volontaire plutôt que libération d'un transfert encore vivant
+  if (libusb_device_handle* h = Handle(Device::Audio))
+    for (int i : au.ifaces) libusb_release_interface(h, i);
+  au.ifaces.clear();
+  au.running = false;
+}
+
 // ---- API publique --------------------------------------------------------------------------
 
 Host::Host() : impl_(std::make_unique<Impl>()) {}
@@ -860,6 +1121,138 @@ bool Host::GetMotorState(MotorState* s) {
 bool Host::SetLed(int mode) {
   if (mode < 0 || mode > 6) return false;
   return impl_->MotorCtrl(0x40, 0x06, static_cast<uint16_t>(mode), nullptr, 0);
+}
+
+bool Host::AudioFirmwareRunning() const { return impl_->AudioFwRunning(impl_->Handle(Device::Audio)); }
+
+bool Host::AudioBootVersion(std::string* out) {
+  uint8_t buf[0x60] = {};
+  if (!impl_->AudioBoot(0, 0x15, nullptr, 0, buf, sizeof(buf), true)) return false;
+  if (out) out->assign(reinterpret_cast<const char*>(buf), strnlen(reinterpret_cast<const char*>(buf), sizeof(buf)));
+  return true;
+}
+
+bool Host::AudioWritePage(uint32_t addr, const uint8_t* data, size_t n) {
+  if (!data || n == 0 || n > 0x4000) return false;
+  return impl_->AudioBoot(3, addr, data, static_cast<uint32_t>(n), nullptr, 0, true);
+}
+
+bool Host::AudioExecute(uint32_t entry) {
+  const bool ok = impl_->AudioBoot(4, entry, nullptr, 0, nullptr, 0, false);
+  std::lock_guard<std::mutex> al(impl_->au.cmd_mu);
+  impl_->au.boot_claimed = false;  // ré-énumération : nouvelle poignée
+  return ok;
+}
+
+bool Host::WaitAudioFirmware(int timeout_ms) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  for (;;) {
+    Rescan();
+    if (impl_->AudioFwRunning(impl_->Handle(Device::Audio))) return true;
+    if (std::chrono::steady_clock::now() > end) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  }
+}
+
+bool Host::StartAudio() {
+  Impl& o = *impl_;
+  std::lock_guard<std::mutex> sl(o.stream_mu);
+  if (o.au.running) return true;
+  libusb_device_handle* h = o.Handle(Device::Audio);
+  if (!h || !o.AudioFwRunning(h)) {
+    o.SetError("audio : firmware non actif");
+    return false;
+  }
+  auto release = [&] {
+    for (int i : o.au.ifaces) libusb_release_interface(h, i);
+    o.au.ifaces.clear();
+  };
+  libusb_device* dev = libusb_get_device(h);
+  for (uint8_t ep : {kAudioEpIn, kAudioEpOut}) {
+    int iface = -1, alt = 0;
+    if (!FindEndpoint(dev, ep, &iface, &alt)) {
+      o.SetError("audio : point d'accès " + std::to_string(ep) + " absent du descripteur");
+      release();
+      return false;
+    }
+    if (std::find(o.au.ifaces.begin(), o.au.ifaces.end(), iface) == o.au.ifaces.end()) {
+      const int r = libusb_claim_interface(h, iface);
+      if (r != 0) {
+        o.SetError("audio : claim_interface(" + std::to_string(iface) + ") : " + OpenHint(r));
+        release();
+        return false;
+      }
+      o.au.ifaces.push_back(iface);
+      if (alt != 0) libusb_set_interface_alt_setting(h, iface, alt);
+    }
+  }
+  o.au.have = false;
+  o.au.out_win = o.au.weird = 0;
+  o.au.out_seq = o.au.counter = o.au.parity = 0;
+  o.au.n_pkts = o.au.n_err = o.au.n_bad = o.au.lost = o.au.out_pkts = 0;
+  {
+    std::lock_guard<std::mutex> l(o.mu);
+    o.au.frames = 0;
+  }
+  o.au.stopping = false;
+  o.au.active = 0;
+  o.au.bufs.clear();
+  o.au.xfers.clear();
+  o.au.bufs.reserve(2 * kAudioXfers);
+  for (int k = 0; k < 2 * kAudioXfers; ++k) {
+    const bool in = k < kAudioXfers;
+    const int pkt = in ? kAudioInPkt : kAudioOutPkt;
+    o.au.bufs.emplace_back(static_cast<size_t>(pkt) * kAudioPkts);
+    libusb_transfer* t = libusb_alloc_transfer(kAudioPkts);
+    libusb_fill_iso_transfer(t, h, in ? kAudioEpIn : kAudioEpOut, o.au.bufs.back().data(), pkt * kAudioPkts, kAudioPkts,
+                             in ? &Impl::AudioInCb : &Impl::AudioOutCb, &o, 1000);
+    libusb_set_iso_packet_lengths(t, static_cast<unsigned>(pkt));
+    if (!in)
+      for (int i = 0; i < kAudioPkts; ++i) o.FillOut(o.au.bufs.back().data() + i * pkt);
+    o.au.xfers.push_back(t);
+  }
+  o.au.running = true;
+  for (auto* t : o.au.xfers) {
+    o.au.active++;
+    const int r = libusb_submit_transfer(t);
+    if (r != 0) {
+      o.au.active--;
+      o.SetError("audio : submit_transfer : " + UsbErr(r));
+      o.StopAudioLocked();
+      return false;
+    }
+  }
+  return true;
+}
+
+void Host::StopAudio() {
+  std::lock_guard<std::mutex> sl(impl_->stream_mu);
+  impl_->StopAudioLocked();
+}
+
+bool Host::AudioRunning() const {
+  std::lock_guard<std::mutex> sl(impl_->stream_mu);
+  return impl_->au.running;
+}
+
+void Host::SetAudioCallback(AudioCallback cb) {
+  std::lock_guard<std::mutex> l(impl_->mu);
+  impl_->au.cb = std::move(cb);
+}
+
+AudioStats Host::GetAudioStats() const {
+  const Impl& o = *impl_;
+  AudioStats st;
+  {
+    std::lock_guard<std::mutex> l(o.mu);
+    st.frames = o.au.frames;
+  }
+  st.iso_packets = o.au.n_pkts;
+  st.iso_errors = o.au.n_err;
+  st.bad_packets = o.au.n_bad;
+  st.lost_windows = o.au.lost;
+  st.out_packets = o.au.out_pkts;
+  return st;
 }
 
 std::string Host::LastError() const {

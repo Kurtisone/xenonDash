@@ -3,7 +3,7 @@
 // Trois périphériques USB distincts :
 //   045e:02ae  caméra (profondeur + couleur, points d'accès isochrones 0x82 / 0x81)
 //   045e:02b0  moteur (inclinaison, LED, accéléromètre)
-//   045e:02ad  audio (réseau de micros, demande un firmware : seulement détecté ici)
+//   045e:02ad  audio (réseau de micros : chargeur en ROM, puis firmware en RAM fourni par l'appelant ; flux isochrones 0x82/0x02)
 //
 // Le protocole de la caméra est celui du PrimeSense PS1080 (commandes « GM » / « RB »
 // par transferts de contrôle, registres, paquets isochrones à en-tête « RB »).
@@ -61,6 +61,26 @@ struct MotorState {
   double angle_deg = 0;      // angle courant (octet signé en demi-degrés ; 0x80 = inconnu → angle de l'accéléromètre)
   bool angle_known = true;   // false : le moteur a rendu 0x80 (en mouvement ou non calibré)
   uint8_t status = 0;        // 0 arrêté, 1 butée, 4 en mouvement (brut)
+};
+
+// Trame du réseau de micros : 256 échantillons à 16 kHz (16 ms). `cancelled` = canal 1 de la puce (mono traité, int16) ;
+// mic[k] = micro k (int32), canaux 2k+2 (échantillons 0..127) et 2k+3 (128..255). Valeurs dans l'ordre de l'hôte.
+struct AudioFrame {
+  uint32_t window = 0;       // numéro de fenêtre de la puce (16 bits)
+  uint32_t index = 0;        // compteur de trames livrées
+  uint16_t channels = 0;     // canaux vus pendant la fenêtre (bit c)
+  int16_t cancelled[256] = {};
+  int32_t mic[4][256] = {};
+};
+using AudioCallback = std::function<void(const AudioFrame&)>;
+
+struct AudioStats {
+  uint32_t frames = 0;
+  uint32_t iso_packets = 0;     // paquets IN de 524 octets
+  uint32_t iso_errors = 0;
+  uint32_t bad_packets = 0;     // magic ou longueur inattendue
+  uint32_t lost_windows = 0;
+  uint32_t out_packets = 0;
 };
 
 struct StreamStats {
@@ -132,6 +152,21 @@ class Host {
   bool StopMotor();                 // fige l'inclinaison courante
   bool GetMotorState(MotorState* s);
   bool SetLed(int mode);            // 0 éteint, 1 vert, 2 rouge, 3 jaune, 4 jaune clignotant, 5 vert clignotant, 6 rouge/jaune clignotant
+
+  // ---- Audio (045e:02ad) ----
+  // Firmware actif = configuration à au moins 2 interfaces (le chargeur en ROM n'en a qu'une).
+  bool AudioFirmwareRunning() const;
+  // Chargeur (interface 0, bulk 0x01/0x81, commande 24 o LE {0x06022009, tag, octets, cmd, adresse, 0}, réponse 12 o
+  // {0x0A6FE000, tag, statut}) : version (cmd 0), écriture en RAM (cmd 3, ≤ 0x4000 o), exécution (cmd 4 ; ré-énumération).
+  bool AudioBootVersion(std::string* out);
+  bool AudioWritePage(uint32_t addr, const uint8_t* data, size_t n);
+  bool AudioExecute(uint32_t entry);
+  bool WaitAudioFirmware(int timeout_ms);   // ré-énumère jusqu'à voir le firmware actif, ouvert
+  bool StartAudio();                        // isochrone IN 0x82 (524 o) + OUT 0x02 (76 o, référence nulle)
+  void StopAudio();
+  bool AudioRunning() const;
+  void SetAudioCallback(AudioCallback cb);  // fil d'événements ; court
+  AudioStats GetAudioStats() const;
 
   std::string LastError() const;
 
