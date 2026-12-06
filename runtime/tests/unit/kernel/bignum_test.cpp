@@ -1,0 +1,56 @@
+// Moteur de grands nombres du noyau (XeCryptBnQwNe*) : vecteurs calculés avec le pow() de Python (entiers exacts).
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <vector>
+
+#include "kernel/xboxkrnl/bignum.h"
+
+using rex::kernel::xboxkrnl::bn::Num;
+namespace bn = rex::kernel::xboxkrnl::bn;
+
+namespace {
+
+static const uint64_t kMulA[8]={0x3dfe0e007181561aULL,0x33f8c70abcfbe270ULL,0x10d201faaa767b6cULL,0xafa73cb024dbdb18ULL,0xb5ecca81079a90dbULL,0x9331f4b36aed27e5ULL,0x4d9edeb91a0c3817ULL,0x014de73dd0c2f851ULL};
+static const uint64_t kMulB[8]={0x8a389e72dc7c2bbeULL,0x03db21d05d1bd2c5ULL,0x2c269b10903c9105ULL,0x18b5cb95856786eeULL,0x46ba89fc2110fb46ULL,0x775a5de4807024e2ULL,0x9e0c804af051e0c7ULL,0x4956faad207e66ebULL};
+static const uint64_t kMulM[8]={0x0643690504a11087ULL,0xa90a97d452910f34ULL,0x20c7fce433712f44ULL,0xaa9fadf7e8b7fda5ULL,0x6cfb5e8294a91117ULL,0xfe2fef1ce241a137ULL,0xd5f85e637c4422c1ULL,0xbb655a98d11aa6ebULL};
+static const uint64_t kMulR[8]={0xc408b991e4a78bd7ULL,0x43f2704727d7ca4fULL,0xf8b6af16ced8123fULL,0x3c3a60e306319f0cULL,0x944dbf934ccf2261ULL,0xb7211a3e4acdc6f3ULL,0x9c5c0d5fb17fee2aULL,0x778d9a7b4f341a6eULL};
+static const uint64_t kP[8]={0xb4e1989f456ecb8dULL,0x82659887bb285fc1ULL,0xfcddd96be91c531eULL,0xdb4a2141abf11a86ULL,0x41a071cef6896f3eULL,0xc4a7d56e93952911ULL,0x8ad8dadcb789d87fULL,0xf920c8ae467ded7bULL};
+static const uint64_t kQ[8]={0xafea0167502f54dfULL,0x5fff8a30280cf622ULL,0x9b4b8e0a416ec4d0ULL,0x1af3ecc87c6ab31bULL,0x875e26909283fd6dULL,0x3809e1d080c94cbbULL,0xc1d7b8317438b9d4ULL,0xeac5e85687b324c6ULL};
+static const uint64_t kN[16]={0x31ca0734453093d3ULL,0x6b2b4779b20370b3ULL,0xbeb0c3dac9ef5a1aULL,0x63ab24f770d6ea2eULL,0xa3bdab187c312c0dULL,0xeaca404e46325accULL,0xa2ee18b91b10f18dULL,0x73208cc8b0e6470eULL,0xebd04a4964b25016ULL,0x788e5be6a105c471ULL,0x9d61c15d11b783e2ULL,0x8ec07e889236ffa0ULL,0x9467cc7b882570d2ULL,0xf4345a406f2ff6b0ULL,0xbbc0de5463542656ULL,0xe4788fc3a57b53f2ULL};
+static const uint64_t kDp[8]={0x42e39cba15b0ff01ULL,0x75207f6a5363cb62ULL,0x4ea48fed34b8c0ebULL,0xeafb442ea2ec6b98ULL,0x2a30b90e761b3a55ULL,0x138b7c536b7febadULL,0xcf468e32e7f45ce0ULL,0xc7bcc128f8db7dcbULL};
+static const uint64_t kDq[8]={0xdd966d0d21b974d3ULL,0x7213dac926ca16baULL,0xabc0c2681c4a755aULL,0x446fd32c9b179472ULL,0x4fcf31b99d9ac4b0ULL,0x8b37f600f39099b4ULL,0x014c1fefce0ae59fULL,0xa5aba8cbbf10bca8ULL};
+static const uint64_t kCr[8]={0xc30da89fb726d0bdULL,0x08d49162a21df466ULL,0x655661b276a8ce76ULL,0x14500fa86b610281ULL,0xa7a425e8d427af9fULL,0x85a47577b1ae01b0ULL,0x3bc596e9372ed274ULL,0xf552b6b897b6cff9ULL};
+static const uint64_t kMsg[16]={0x8ca514ad5184a8afULL,0x55c32dc6a02160efULL,0x532d12f1293a80a9ULL,0x507bb28d97a9c24eULL,0x7e75ff0832500901ULL,0x5192a067a46b0114ULL,0x1e4d8794473302f2ULL,0x48139d80dc4c7768ULL,0x56f6ac845bee6213ULL,0x7f53160e318a748cULL,0x571ad8f70dc00e61ULL,0xe1c9017fdf794fd7ULL,0x380b14bc48ca6497ULL,0xdef8004851d307aeULL,0x6f7a925e7ceb7b41ULL,0x0000001759c56693ULL};
+static const uint64_t kCt[16]={0xa5a271aa8f18413aULL,0x0904b8cd2a899f22ULL,0xc8a6dc9ff1409c7bULL,0xc2c615bf939365b4ULL,0xae338d2ef2cb741eULL,0x369cd48948892031ULL,0x3f3f617b4d6b698cULL,0x702cad84e0c75fa4ULL,0xea682b2ad73ea368ULL,0xaab9d28bcfbb55f5ULL,0xe5be6d960543ef14ULL,0x48a30a0ffb822f67ULL,0x235d67e84d89b47aULL,0x086c34b3ee36c848ULL,0x8bb512ab4d36c200ULL,0xc1dc2012358a7127ULL};
+
+struct ExpCase {
+  const char* name;
+  Num base, exp, mod, expected;
+};
+
+const std::vector<ExpCase> kExpCases = {
+  { "ModExp1024", {0x464549f27b4b3855ULL,0xa6d782a1ff2277ffULL,0x46afa6bc26bdca0cULL,0x4b6969675d6b1f9bULL,0x51d4a60032f770a6ULL,0x72efc476e11ac11dULL,0x13ee7829c12ec991ULL,0xce88f312a6a039ecULL,0xb545cfebef95c8bdULL,0xf6a6cf683384877fULL,0x6a4f600a6e47325eULL,0x1e60afc74d4adf8bULL,0x883a46859f79d5e7ULL,0x9b21516c27d5007eULL,0x00f1d26a8b38107bULL,0xe4b195295733d721ULL}, {0x4f97f9ca5493d37fULL,0xf0c8ebd828eac6a7ULL,0x77e1dcefa5e35b29ULL,0x04019ade1b84c1ffULL,0x92224ae66c46957bULL,0x142f01ec1df270dfULL,0xcb6457af2d59e54aULL,0x10521e555fc758dfULL,0x574b4f92cdcb1aedULL,0x1e3acd213188577eULL,0x645f0a24a96bc5a0ULL,0x2c2b3029dde6c8fcULL,0x735890c6386a4605ULL,0xa626c7f017d05ab7ULL,0x1cb56f157d303bf0ULL,0x4598125bc757cebdULL}, {0x3b08efbeeb795c23ULL,0x3e2255734e78b8c8ULL,0xa9520742eaaa5a31ULL,0xf6d3042815d151e9ULL,0xada807b83508b5b8ULL,0x8c29b9062518c1c5ULL,0x2f97906ce79c32a3ULL,0xf9a72a3914221a02ULL,0x3f53178bd2939bd1ULL,0xb6941a4810cc965dULL,0xc758d78f1e747586ULL,0x536f7568c5f915a2ULL,0x2302ec7d74b2a2e6ULL,0x9ea8ea978a84e68aULL,0x9ef6fae8d37bd2c1ULL,0xea96b92c62296646ULL}, {0x882259d96ab5d256ULL,0x95f1b38619a591a9ULL,0xca6e040c16aa0486ULL,0xa66b00fd407823e5ULL,0x77819bd183df437bULL,0xaa314744828f750bULL,0x1e4a75ae38ef7212ULL,0x30eb1c259a8883c9ULL,0x883d02620000b056ULL,0x8294bdac724cad01ULL,0x73c7adfc904da6faULL,0xaaf16b8d15e4f42bULL,0xb1faca72db04c64fULL,0xd89499b70fef8854ULL,0x8fe21d445fcb3249ULL,0x38ee2459f48b7b66ULL} },
+  { "ModExpPetit", {0xec38620f7eeb4d27ULL,0xf838bbbdc178b92dULL,0x46d45e95c22f648dULL}, {0x0000000000010001ULL}, {0x024c2c3b974ef6bdULL,0x92438019bc45a7c5ULL,0x2232c41cca2f4067ULL}, {0xb3b64a050293b260ULL,0xb7a859a429f6d31eULL,0x10775a141e238b1dULL} },
+};
+
+Num V(const uint64_t* p, size_t n) { return Num(p, p + n); }
+}  // namespace
+
+TEST_CASE("bignum ModExp : vecteurs Python", "[kernel][bignum]") {
+  for (const auto& c : kExpCases) {
+    INFO(c.name);
+    CHECK(bn::ModExp(c.base, c.exp, c.mod) == c.expected);
+  }
+}
+
+TEST_CASE("bignum ModMul : vecteur Python", "[kernel][bignum]") {
+  CHECK(bn::ModMul(V(kMulA, 8), V(kMulB, 8), V(kMulM, 8)) == V(kMulR, 8));
+}
+
+TEST_CASE("bignum RSA : public puis privé CRT", "[kernel][bignum]") {
+  const Num n = V(kN, 16);
+  const Num e = {65537};
+  CHECK(bn::ModExp(V(kMsg, 16), e, n) == V(kCt, 16));
+  CHECK(bn::RsaCrt(V(kCt, 16), V(kP, 8), V(kQ, 8), V(kDp, 8), V(kDq, 8), V(kCr, 8)) == V(kMsg, 16));
+}
