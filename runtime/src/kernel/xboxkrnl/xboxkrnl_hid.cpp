@@ -99,14 +99,17 @@ REX_EXPORT_STUB(__imp__XInputdSetFailedConnectionOrBindCallback);
 REX_EXPORT_STUB(__imp__XInputdSetMinMaxAuthDelay);
 
 // Drv stubs
-REX_EXPORT_STUB_RETURN(__imp__DrvSetSysReqCallback, 0);
-REX_EXPORT_STUB_RETURN(__imp__DrvSetUserBindingCallback, 0);
-REX_EXPORT_STUB_RETURN(__imp__DrvSetContentStorageCallback, 0);
+// ⚠ Drv*Callback : NE PAS convertir en STUB_RETURN(…, 0). Ces stubs laissent r3 = 1er argument (pointeur de rappel, non nul) que
+// XAM lit comme « échec » et saute l'enregistrement ; un retour 0 le fait s'engager : au banc, `signin`/`signed_in` ne s'ouvrent
+// plus et le fil principal tourne à 91 % (mesuré 6/12 par dichotomie sur les stubs convertis ; Hal/XAudio/Vd/Ani/Etx sans effet).
+REX_EXPORT_STUB(__imp__DrvSetSysReqCallback);
+REX_EXPORT_STUB(__imp__DrvSetUserBindingCallback);
+REX_EXPORT_STUB(__imp__DrvSetContentStorageCallback);
 REX_EXPORT_STUB(__imp__DrvSetAutobind);
 REX_EXPORT_STUB(__imp__DrvGetContentStorageNotification);
 REX_EXPORT_STUB(__imp__DrvXenonButtonPressed);
 REX_EXPORT_STUB(__imp__DrvBindToUser);
-REX_EXPORT_STUB_RETURN(__imp__DrvSetDeviceConfigChangeCallback, 0);
+REX_EXPORT_STUB(__imp__DrvSetDeviceConfigChangeCallback);
 REX_EXPORT_STUB(__imp__DrvDeviceConfigChange);
-REX_EXPORT_STUB_RETURN(__imp__DrvSetMicArrayStartCallback, 0);
-REX_EXPORT_STUB_RETURN(__imp__DrvSetAudioLatencyCallback, 0);
+REX_EXPORT_STUB(__imp__DrvSetMicArrayStartCallback);
+REX_EXPORT_STUB(__imp__DrvSetAudioLatencyCallback);
