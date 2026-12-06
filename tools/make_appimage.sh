@@ -188,13 +188,24 @@ cp "$R/tools/appimage/xenondash_import.py" "$S/tools/"
 mkdir -p "$S/tools/xexinfo/build"; cp "$R/tools/xexinfo/build/xexinfo" "$S/tools/xexinfo/build/"
 # Versions de symboles glibc : abaissées pour SteamOS (fonctions mathématiques réversionnées par glibc 2.43/2.44) ; ce qui ne peut
 # pas l'être est signalé (l'AppImage exigerait alors une glibc récente). Le sysroot (bibliothèques de liaison) n'est pas touché.
+# Deux seuils : le Dashboard et le runtime doivent tourner dès SteamOS 3.8 (glibc 2.41) ; la toolchain (clang, cmake et leurs
+# bibliothèques, ex. libcurl exigeant GLIBC_2.43 : __memset_explicit_chk, sans équivalent plus ancien) ne sert qu'à recompiler un
+# jeu, ce qui exige déjà SteamOS >= 3.9 (glibc 2.43, docs/technique.md).
 GLOG=$R/work/appimage/glibc_compat-$V.log
-if find "$A" -path "$S/toolchain/sysroot" -prune -o -type f \( -perm -u+x -o -name '*.so*' \) -print0 | \
-     xargs -0 python3 "$R/tools/appimage/glibc_compat.py" --max "${GLIBC_MAX:-2.41}" > "$GLOG" 2>&1; then
-  echo "glibc : $(grep -c abaissé "$GLOG") entrées de version abaissées (glibc > ${GLIBC_MAX:-2.41} non requise ; détail : $GLOG)"
+GMAX=${GLIBC_MAX:-2.41}
+GMAX_TC=${GLIBC_MAX_TOOLCHAIN:-2.43}
+GOK=1
+find "$A" -path "$S/toolchain" -prune -o -type f \( -perm -u+x -o -name '*.so*' \) -print0 | \
+  xargs -0 python3 "$R/tools/appimage/glibc_compat.py" --max "$GMAX" > "$GLOG" 2>&1 || GOK=0
+if [ -d "$S/toolchain" ]; then
+  find "$S/toolchain" -path "$S/toolchain/sysroot" -prune -o -type f \( -perm -u+x -o -name '*.so*' \) -print0 | \
+    xargs -0 python3 "$R/tools/appimage/glibc_compat.py" --max "$GMAX_TC" >> "$GLOG" 2>&1 || GOK=0
+fi
+if [ $GOK = 1 ]; then
+  echo "glibc : $(grep -c abaissé "$GLOG") entrées de version abaissées (glibc > $GMAX non requise, toolchain > $GMAX_TC ; détail : $GLOG)"
 else
   grep EXIGE "$GLOG" >&2
-  echo "AVERTISSEMENT : des binaires exigent une glibc plus récente que ${GLIBC_MAX:-2.41} (détail : $GLOG)" >&2
+  echo "AVERTISSEMENT : des binaires exigent une glibc plus récente que $GMAX (toolchain : $GMAX_TC) (détail : $GLOG)" >&2
 fi
 cp "$R/tools/appimage/AppRun" "$A/AppRun"; chmod +x "$A/AppRun"
 sed "s/@VERSION@/$V/g" "$R/tools/appimage/xenondash.desktop" > "$A/xenondash.desktop"
