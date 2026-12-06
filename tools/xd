@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """xd : commandes courantes du chantier XenonDash (enveloppes des outils existants).
 
-usage: tools/xd <commande> [options]      (tools/xd help : liste ; tools/xd <commande> -h : options)
+usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <commande> -h : options)
+  -q, XD_QUIET=1 : sorties des outils dans out/xd/*.log ; écran = 1 ligne, + erreurs et fin si échec
 
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
   build     compile le Dashboard 13604 xam (cmake preset linux-amd64-relwithdebinfo)
@@ -47,6 +48,8 @@ def sh(cmd, cwd=None, check=True, capture=False, dry=False, env=None):
     if dry:
         print(f"[simulation] {aff}")
         return ""
+    if not capture and os.environ.get("XD_QUIET") == "1":
+        return sh_silencieux(cmd, aff, cwd, check, env)
     if not capture:
         print(f"$ {aff}", flush=True)
     r = subprocess.run(cmd, cwd=cwd or RACINE, text=True, env=env,
@@ -54,6 +57,30 @@ def sh(cmd, cwd=None, check=True, capture=False, dry=False, env=None):
     if check and r.returncode != 0:
         erreur(f"échec ({r.returncode}) : {aff}\n{r.stdout or ''}".rstrip(), r.returncode or 1)
     return (r.stdout or "").strip() if capture else r.returncode
+
+
+ERREURS = re.compile(r"(error|erreur|FAILED|fatal|Traceback|undefined reference|AssertionError|FAIL:)", re.I)
+
+
+def sh_silencieux(cmd, aff, cwd, check, env):
+    """XD_QUIET=1 : sortie complète dans out/xd/<outil>-<heure>.log ; écran = 1 ligne, + erreurs et fin si échec."""
+    dossier = os.path.join(RACINE, "out", "xd")
+    os.makedirs(dossier, exist_ok=True)
+    journal = os.path.join(dossier, f"{os.path.basename(cmd[0])}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+    debut = time.time()
+    with open(journal, "w", encoding="utf-8", errors="replace") as f:
+        f.write(f"$ {aff}\n")
+        f.flush()
+        r = subprocess.run(cmd, cwd=cwd or RACINE, text=True, env=env, stdout=f, stderr=subprocess.STDOUT)
+    print(f"$ {aff} → {r.returncode} en {time.time() - debut:.0f} s, journal {os.path.relpath(journal, RACINE)}", flush=True)
+    if r.returncode != 0:
+        with open(journal, encoding="utf-8", errors="replace") as f:
+            lignes = f.read().splitlines()
+        err = [l for l in lignes if ERREURS.search(l)]
+        print("\n".join((["-- erreurs (30 premières) --"] + err[:30] if err else []) + ["-- fin (30 lignes) --"] + lignes[-30:]), flush=True)
+        if check:
+            erreur(f"échec ({r.returncode}) : {aff}", r.returncode or 1)
+    return r.returncode
 
 
 def git(*a, check=True, cwd=None):
@@ -412,6 +439,7 @@ def c_worktree(a):
 # --------------------------------------------------------------------------- analyse des arguments
 def main():
     ap = argparse.ArgumentParser(prog="xd", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-q", "--quiet", action="store_true", help="XD_QUIET=1 : sorties des outils dans out/xd/*.log, erreurs et fin à l'écran si échec")
     sp = ap.add_subparsers(dest="cmd", metavar="commande")
 
     def cmd(nom, fn, aide, dry=False):
@@ -455,6 +483,8 @@ def main():
     p.add_argument("nom")
     p.add_argument("--no-submodules", action="store_true")
     a = ap.parse_args()
+    if a.quiet:
+        os.environ["XD_QUIET"] = "1"
     if not a.cmd:
         ap.print_help()
         return
