@@ -29,6 +29,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, copie des données, PNG |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
 | `log f` | résumé journal Deck : erreurs, gels, squelettes, présentations, Kinect/micros/lancements/modules |
+| `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` construit dans `out/kinect_probe` (défaut `check` ; `audio [s] [f.wav]`, `info`…), sans Dashboard |
 | `clean` | processus de test, temporaires, `out/` de worktree |
 | `sync` | exige arbre propre ; `push origin HEAD:main`, ff main local, purge branches/worktrees fusionnés |
 | `worktree n` | worktree jetable + assets (hardlinks) + sous-modules |

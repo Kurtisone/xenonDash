@@ -31,6 +31,8 @@ Données : $DATA
   --data-dir                   affiche le dossier de données et quitte
   --build-game <ISO|dossier>   recompile un jeu (comme « Play Game », journal dans le terminal) puis quitte
   --kinect-check               état du capteur Kinect (nœuds USB, droits, mode d'accès) et quitte
+  --kinect-test                essai du capteur Kinect sans le Dashboard (caméra, profondeur, moteur, micros 3 s ; firmware
+                               des micros chargé si besoin) et quitte ; code 0 si tout va bien
   --install-udev               installe la règle udev permanente du capteur Kinect (mot de passe administrateur) et quitte
   --uninstall-udev             retire cette règle et quitte
   --diag                       lance le Dashboard ~60 s (XENONDASH_DIAG_SECONDS) puis écrit UN fichier à envoyer :
@@ -45,13 +47,14 @@ Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash
 USG
 }
 
-UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0
+UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 KINECT_TEST=0
 KINECT="$SHARE/tools/kinect_access.sh"
 while [ $# -gt 0 ]; do
   case $1 in
     --help|-h) usage; exit 0;;
     --data-dir) echo "$DATA"; exit 0;;
     --kinect-check) exec sh "$KINECT" check;;
+    --kinect-test) KINECT_TEST=1; shift;;
     --install-udev) exec sh "$KINECT" install-udev "$SHARE/kinect/60-xenondash-kinect.rules";;
     --uninstall-udev) exec sh "$KINECT" uninstall-udev;;
     --build-game) BUILD_GAME=$2; shift 2;;
@@ -227,6 +230,14 @@ if [ -f "$COMPAT/libstdc++.so.6" ]; then
   fi
 fi
 [ -f "$SHARE/tools/glibc_compat.py" ] && export XD_GLIBC_COMPAT=$SHARE/tools/glibc_compat.py
+# --kinect-test : kinect_probe check (tools/kinect) après la demande d'accès USB habituelle ; firmware des micros = copie faite par le
+# Dashboard (xam/natal/audios.bin sous les données d'état). Pas d'exec : l'AppRun vivant garde le veilleur d'ACL actif.
+if [ $KINECT_TEST = 1 ]; then
+  [ -f "$KINECT" ] && sh "$KINECT" ensure
+  sleep 1
+  LD_LIBRARY_PATH=$HERE/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$HERE/usr/bin/kinect_probe" check
+  exit $?
+fi
 # Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, docs/jeux.md) : modules recompilés de l'AppImage et données
 # du Dashboard (flash, partition système étendue, profil) pour tools/recipe_build.py.
 if [ -f "$HERE/usr/bin/libdash_xam.so" ]; then

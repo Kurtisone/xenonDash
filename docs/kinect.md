@@ -112,8 +112,8 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 
 ## Variables
 
-`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel ; `DASH_KINECT_REPLAY_MS=N` : une image / N ms), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_FULL=1` (suivi complet au menu), `DASH_KINECT_FULLCAL=0|1`, `DASH_KINECT_DEPTH=raw`, `DASH_KINECT_MIC=0` (audios.bin vide), `DASH_KINECT_MIC_LE=1` (trames micro petit-boutistes), `DASH_NUI_MEC=0`, `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`, `DASH_NGPU_NUICMDLOG=1|2|3` (3 : copies tracées sans joueur), `DASH_NGPU_NUICMDAT=N` (exécution tracée, 40), `DASH_NGPU_D3DEXPORT=0`.
-`tools/kinect/` → `kinect_probe info|depth|color|tilt|led|accel|calib`.
+`DASH_KINECT=0` (absent ; posé par suite banc), `DASH_KINECT_TRACE=1` (⚠ log gros), `DASH_KINECT_TILT=0|sim`, `DASH_KINECT_RECORD=d` (`_N`=90), `DASH_KINECT_REPLAY=d` (30 i/s sans matériel ; `DASH_KINECT_REPLAY_MS=N` : une image / N ms), `DASH_KINECT_FIRSTUSE=1`, `DASH_KINECT_FULL=1` (suivi complet au menu), `DASH_KINECT_FULLCAL=0|1`, `DASH_KINECT_DEPTH=raw`, `DASH_KINECT_MIC=0` (audios.bin vide), `DASH_KINECT_MIC_LE=1` (trames micro petit-boutistes), `DASH_NUI_MEC=0`, `DASH_KINECT_RECORD_MIC_S=s` (micro enregistré avec `DASH_KINECT_RECORD` : `mic.bin`, trames 4612 o `{u32 fenêtre, 256×i16, 4×256×i32}` LE ; défaut = durée des images), `DASH_NGPU_NUIDUMP`, `DASH_NGPU_NUIREADBACK=0`, `DASH_NGPU_NUICMDLOG=1|2|3` (3 : copies tracées sans joueur), `DASH_NGPU_NUICMDAT=N` (exécution tracée, 40), `DASH_NGPU_D3DEXPORT=0`.
+`tools/kinect/` → `kinect_probe info|depth|color|tilt|led|accel|calib|audio [s] [f.wav]|check` (`tools/xd kinect-check`, AppImage `--kinect-test`) ; `audio` : firmware si besoin, trames/s, RMS/crête dBFS par voie, WAV 16 kHz 5 voies int16 (traité, micros) ; sorties `$KINECT_PROBE_OUT`, firmware `$KINECT_AUDIOS_BIN`.
 ⚠ tilt bas = depth 100 % invalide (`accel`, `tilt 0` avant enregistrement). SIGKILL laisse le flux actif (reg 06=2), sans danger.
 
 ## Micros (02ad) et voix
@@ -128,6 +128,7 @@ SÉCURITÉ : aucune écriture flash/FW/persistant vers le capteur (PsCam 19 ops 
 | tic `+92` | `dash::kinect_hle::RenderDriverTic` (= `XAudioGetRenderDriverTic`, 5,333 ms) : t0 à la 1re trame (multiple de 3) + fenêtres (×3 si la puce compte 1/trame), recalé si écart >48 | ? |
 | pompe | ⚠ dashnui relève 1 tranche par appel de son client MEC `sub_9E574E78` (`XAudioRegisterRenderDriverMECClient({cb, ctx}, &h)`, init `sub_9E575B08`) ; sans appels : 2 trames puis plus rien (Deck 6/12 : 60 trames/s du capteur, 2 remises) → fil invité « XAudio MEC » appelle chaque client toutes les 5,333 ms (XAM `819D9530` + dashnui) ; `DASH_NUI_MEC=0` coupe | ✓ banc (icône micro au Hub) ; ? Deck |
 | Deck 6/12 | chargeur ROM (version vide), 29 pages, ré-énumération 1 s, flux : 0 erreur, 11 paquets rejetés/3 s, 0 fenêtre perdue | ✓ |
+| rejeu | `DASH_KINECT_REPLAY=d` + `d/mic.bin` → boucle 16 ms par `OnMicFrame` (Mca 9 sans matériel) | ✓ banc : 62 trames/s remises (son de test) |
 | Mca 12 | `"Audios"` (sinon Mca 14 → 0x80004005) | ✓ |
 | Mca 33 | coupure : trames nulles | ✓ |
 | Mca 14 « CEMD » (angle 5, reset 6) ; Mca 1 (référence de rendu, AEC) ; Mca 32 | succès sans effet (protocole USB inconnu) | ✗ |

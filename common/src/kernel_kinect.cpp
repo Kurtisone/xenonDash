@@ -321,6 +321,8 @@ struct Replay {
   double angle = 0;                             // angle du moteur (degrés) lu à l'enregistrement
   std::string record_dir;                       // enregistrement en cours (vide : aucun)
   uint32_t record_n = 90;
+  uint32_t record_mic_frames = 0;               // trames de micro à enregistrer (DASH_KINECT_RECORD_MIC_S, défaut : durée des images)
+  uint32_t mic_recorded = 0;                    // sous mu
   std::atomic<uint32_t> recorded[2]{0, 0};
   std::mutex mu;
   bool meta_written = false;
@@ -502,6 +504,11 @@ void InitSensor() {
     if (const char* r = std::getenv("DASH_KINECT_RECORD"); r && *r) {
       RP().record_dir = r;
       if (const char* n = std::getenv("DASH_KINECT_RECORD_N"); n && *n) RP().record_n = static_cast<uint32_t>(std::max(1, std::atoi(n)));
+      {
+        const char* m = std::getenv("DASH_KINECT_RECORD_MIC_S");
+        const double secs = m && *m ? std::max(0.0, std::atof(m)) : RP().record_n / 30.0;
+        RP().record_mic_frames = static_cast<uint32_t>(secs * 62.5);
+      }
       std::error_code ec;
       fs::create_directories(RP().record_dir, ec);
       REXLOG_INFO("[kinect] ENREGISTREMENT des {} premières images dans {}", RP().record_n, RP().record_dir);
@@ -966,8 +973,25 @@ void MicDeviceGone() {
 #ifdef DASH_HAVE_LIBUSB
 // Fil d'événements libusb : une trame de 16 ms. Horodatage = tic de rendu à la première trame (multiple de 3), puis avancé par les
 // fenêtres de la puce (pas de 3 par trame ; si la puce compte 1 par trame, ×3) ; recalé si l'écart au tic de rendu dépasse 48 tics.
+// mic.bin (DASH_KINECT_RECORD) : trames de 4612 o {u32 fenêtre, 256 × int16 traité, 4 × 256 × int32 micros}, petit-boutiste.
+constexpr size_t kMicRecBytes = 4 + 512 + 4096;
+void RecordMic(const dash::kinect::AudioFrame& f) {
+  Replay& rp = RP();
+  if (rp.record_dir.empty() || S().replay) return;
+  std::lock_guard<std::mutex> l(rp.mu);
+  if (rp.mic_recorded >= rp.record_mic_frames) return;
+  std::ofstream o(fs::path(rp.record_dir) / "mic.bin", std::ios::binary | std::ios::app);
+  const uint32_t w = f.window;
+  o.write(reinterpret_cast<const char*>(&w), 4);
+  o.write(reinterpret_cast<const char*>(f.cancelled), 512);
+  o.write(reinterpret_cast<const char*>(f.mic), 4096);
+  if (++rp.mic_recorded == rp.record_mic_frames)
+    REXLOG_INFO("[kinect] ENREGISTREMENT micro : {} trames ({:.1f} s) dans {}/mic.bin", rp.mic_recorded, rp.mic_recorded / 62.5, rp.record_dir);
+}
+
 void OnMicFrame(const dash::kinect::AudioFrame& f) {
   Mic& mi = MI();
+  RecordMic(f);
   if (!mi.on) return;
   const uint32_t now = dash::kinect_hle::RenderDriverTic();
   if (!mi.have_t0) {
@@ -1215,6 +1239,8 @@ void FirmwarePage(uint8_t* base, uint32_t b) {
 }
 
 // Mca 9 : lancement {+20 entrée}. Sans matériel ou après un échec : compteur avancé tout de suite (comportement précédent).
+void StartMicReplay();  // plus bas (rejeu de mic.bin)
+
 void FirmwareRun(uint8_t* base, uint32_t b) {
   Sensor& s = S();
   const uint32_t entry = R32(base, b + 20);
@@ -1229,6 +1255,9 @@ void FirmwareRun(uint8_t* base, uint32_t b) {
     REXLOG_INFO("[kinect] audio : Mca 9 (entrée 0x{:08X}) après {} pages / {} o ; état {}", entry, s.fw_pages, s.fw_bytes, state);
     if (state != 1 && state != 2) {
       s.mca_counter++;
+#ifdef DASH_HAVE_LIBUSB
+      if (s.replay) StartMicReplay();
+#endif
       return;
     }
   }
@@ -1236,6 +1265,35 @@ void FirmwareRun(uint8_t* base, uint32_t b) {
   std::thread([state, entry] { AudioBringUp(state, entry); }).detach();
 #endif
 }
+
+#ifdef DASH_HAVE_LIBUSB
+// Rejeu (DASH_KINECT_REPLAY) : mic.bin du dossier rejoué en boucle, une trame / 16 ms, par le même chemin que le capteur (OnMicFrame).
+void StartMicReplay() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    std::vector<uint8_t> v;
+    if (!ReadWholeFile(fs::path(RP().dir) / "mic.bin", &v) || v.size() < kMicRecBytes) return;
+    const size_t n = v.size() / kMicRecBytes;
+    REXLOG_INFO("[kinect] rejeu micro : {} trames ({:.1f} s) de {}/mic.bin, en boucle", n, n / 62.5, RP().dir);
+    MI().have_t0 = false;
+    MI().on = true;
+    std::thread([v = std::move(v), n] {
+      auto f = std::make_unique<dash::kinect::AudioFrame>();
+      auto next = std::chrono::steady_clock::now();
+      for (uint32_t k = 0;; ++k) {
+        next += std::chrono::microseconds(16000);
+        std::this_thread::sleep_until(next);
+        const uint8_t* p = v.data() + (k % n) * kMicRecBytes;
+        f->window = 3 * k;  // fenêtres continues à travers la boucle
+        f->channels = 0x3FE;
+        std::memcpy(f->cancelled, p + 4, 512);
+        std::memcpy(f->mic, p + 516, 4096);
+        OnMicFrame(*f);
+      }
+    }).detach();
+  });
+}
+#endif
 
 // PsCam code 5 : requête d'image. Renvoie 0x103 (en cours) ; l'achèvement passe par le rappel de la requête.
 uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
