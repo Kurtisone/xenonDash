@@ -81,7 +81,9 @@ if [ -x "$AV" ]; then
   cp "$AV" "$A/usr/bin/avatar"
   echo "éditeur d'avatar embarqué : $AV"
 else
-  echo "avertissement : éditeur d'avatar absent ($AV) : Customize Avatar retombera sur le MiniCreator" >&2
+  # bloquant (AppImage du 6/12 sans éditeur : Customize Avatar -> MiniCreator) ; NO_AVATAR=1 pour passer outre
+  echo "erreur : éditeur d'avatar absent ($AV) : tools/xd build le construit ; NO_AVATAR=1 pour livrer sans" >&2
+  [ "${NO_AVATAR:-0}" = 1 ] || exit 1
 fi
 LIBS="librexruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librexgpu-xenos.so"
 for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done

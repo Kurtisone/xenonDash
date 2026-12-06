@@ -16,6 +16,8 @@
 #define NGP_BeginTiling 92196370            // (dev, drapeaux, nombre, rects, couleur*, ...)
 #define NGP_Resolve 921A57B8                // (dev, drapeaux, rect source, texture, point destination, ...)
 #define NGP_InsertCallback 921989F0         // (dev, type 0 immediat / 1 differe, fonction, contexte) : D3DDevice::InsertCallback
+#define NGP_RunCommandBufferAsync 921A7F08  // 11561 (dev, jeton, tampon, selecteur) : tampon de commande de dashnui execute nativement
+#define NGP_Kick 92198738                   // 10780 (dev) : soumission du segment courant ; libere les rappels de dashnui
 #define NGP_Swap 9218EAB0                   // appelle VdSwap
 #define NGP_CreateVertexShader 9219D0F0     // (conteneur) -> objet
 #define NGP_CreatePixelShader 9219CF08
