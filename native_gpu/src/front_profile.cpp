@@ -2292,7 +2292,8 @@ static void NuiParamsTrace(const char* where, uint32_t a, uint32_t b) {
 
 // 11561 (dev, jeton, tampon, selecteur) : appel asynchrone d'un tampon de commande (voir plus haut). L'original remplit le creneau ;
 // le tampon est ensuite execute nativement.
-NGPU_HOOK(921A7F08) {
+#ifdef NGP_RunCommandBufferAsync
+NGPU_HOOK(NGP_RunCommandBufferAsync) {
   const uint32_t cmdbuf = ctx.r5.u32, select_hi = ctx.r6.u32;
   NuiParamsTrace("11561", cmdbuf, select_hi);
   {
@@ -2303,7 +2304,7 @@ NGPU_HOOK(921A7F08) {
       std::fprintf(stderr, "[nui-11561] %ld r3 %08X r4 %08X r5 %08X r6 %08X r7 %08X lr %08X\n", k, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,
                    ctx.r6.u32, ctx.r7.u32, uint32_t(ctx.lr));
   }
-  NGPU_ORIG(921A7F08);
+  NGPU_ORIG(NGP_RunCommandBufferAsync);
   static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUICMD"); return !e || std::strcmp(e, "0") != 0; }();
   // Un seul fil a la fois sur le front de dashnui (normalement le relais des rappels ; voir NullGpuKick).
   static std::mutex exec_mutex;
@@ -2362,6 +2363,7 @@ NGPU_HOOK(921A7F08) {
   }
   return true;
 }
+#endif
 
 // InsertCallback(dev, type, fonction, contexte) : voir null_gpu.cpp. Seulement pour les appels de dashnui.xex (la chaine de suivi du
 // squelette en depend) ; ceux de la bibliotheque D3D elle-meme (sub_921966E0...) gardent leur comportement, sans GPU pour les executer.
@@ -2377,12 +2379,14 @@ NGPU_HOOK(NGP_InsertCallback) {
 #endif
 
 // 10780 (92198738, dev) : kick (soumission du segment courant de l'anneau). Libere les rappels inseres par dashnui sur ce peripherique.
-NGPU_HOOK(92198738) {
+#ifdef NGP_Kick
+NGPU_HOOK(NGP_Kick) {
   const uint32_t dev = ctx.r3.u32, lr = uint32_t(ctx.lr);
-  NGPU_ORIG(92198738);
+  NGPU_ORIG(NGP_Kick);
   if (InNui(lr)) ngpu::NullGpuKick(dev);
   return true;
 }
+#endif
 // BeginTiling : non suivi (rendu sans tuiles) ; l'effacement qu'il emet passe par ClearF.
 NGPU_HOOK(NGP_BeginTiling) {
   TraceSeq("BeginTiling");

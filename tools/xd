@@ -29,6 +29,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 VERSION = "2.0.13604.0-xam"
 DASH = os.path.join(RACINE, "dashboards", VERSION)
+AVATAR = os.path.join(RACINE, "dashboards", VERSION.replace("-xam", "-avatar"))
 PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
 DECK = os.path.expanduser("~/XenonDash/XenonDash-Kinect-deck.AppImage")
@@ -135,6 +136,22 @@ def c_build(a):
         sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--preset", PRESET], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
+    # éditeur d'avatar (exe `avatar`, embarqué par l'AppImage) : sans lui « Customize Avatar » retombe sur le MiniCreator (Deck 6/12)
+    xex = os.path.join(AVATAR, "assets", "AvatarEditor.xex")
+    src = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", VERSION,
+                       "SystemExtPartition", "20352400", "AvatarEditor.xex")   # données Dashboard de l'utilisateur (hors dépôt)
+    if os.path.isdir(AVATAR) and not os.path.exists(xex) and os.path.exists(src) and not a.dry_run:
+        os.makedirs(os.path.dirname(xex), exist_ok=True)
+        try:
+            os.link(src, xex)
+        except OSError:
+            shutil.copy2(src, xex)
+        print(f"assets de l'éditeur d'avatar : {xex} <- {src}")
+    if os.path.isdir(AVATAR) and not os.path.exists(xex) and not a.dry_run:
+        print(f"avertissement : {xex} absent : éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)", file=sys.stderr)
+    elif os.path.isdir(AVATAR):
+        sh(["cmake", "--preset", PRESET], cwd=AVATAR, dry=a.dry_run)
+        sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=AVATAR, dry=a.dry_run)
 
 
 def c_appimage(a):
