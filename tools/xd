@@ -206,7 +206,10 @@ def c_log(a):
     if not os.path.isfile(a.fichier):
         erreur(f"journal introuvable : {a.fichier}")
     n = lignes = erreurs = critiques = swaps = lancements = 0
-    err, gel, nui, ngpu = {}, [], [], []
+    err, gel, nui, ngpu, kin = {}, [], [], [], []
+    # Kinect / micros / lancements / modules : lignes clés seulement (le reste se cherche avec grep)
+    kin_re = re.compile(r"\[kinect\] (énumération|USB :|audio :|micro :|XAudio|paquet NATAL|XAM : machine|XAM état 12|capteur)"
+                        r"|\[launch\]|Loading recompiled module|Unloading recompiled module|XamShowNuiSigninUI|\[nui\] cadence")
     premier = dernier = ""
     stops = []
     with open(a.fichier, errors="replace") as f:
@@ -229,6 +232,8 @@ def c_log(a):
                 gel.append(l.strip()[:170])
             if "[nui] trame de squelettes" in l:
                 nui.append(l.strip())
+            if kin_re.search(l):
+                kin.append(re.sub(r"^\[\d{4}-\d\d-\d\d (\S+)\] \[\w+\] \[\w+\] \[t\d+\] ", r"\1 ", l.strip())[:190])
             if "VdSwap" in l or "[present]" in l:
                 swaps += 1
             if "[ngpu]" in l and re.search(r"swapchain|surface|non noirs|diag", l):
@@ -252,6 +257,20 @@ def c_log(a):
         print(f"lignes [ngpu] utiles : {len(ngpu)}")
         for g in ngpu[:2] + ngpu[-1:]:
             print(f"  {g}")
+    if kin:
+        # lignes répétitives (cadence, micro/s) : première et dernière seulement
+        vues, garde = {}, []
+        for k in kin:
+            cle = re.sub(r"[\d.]+", "#", k.split(" ", 1)[-1])[:60]
+            vues.setdefault(cle, []).append(k)
+        for k in kin:
+            cle = re.sub(r"[\d.]+", "#", k.split(" ", 1)[-1])[:60]
+            v = vues[cle]
+            if k is v[0] or k is v[-1]:
+                garde.append(k + (f"  (x{len(v)})" if k is v[-1] and len(v) > 2 else ""))
+        print(f"Kinect / micros / lancements / modules : {len(kin)} lignes, {len(garde)} gardées")
+        for k in garde[:60]:
+            print(f"  {k}")
 
 
 def c_clean(a):

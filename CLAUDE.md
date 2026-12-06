@@ -28,7 +28,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `test` | Python rapides ; `--suite` banc visuel ~4 min ; `--runtime` catch2 |
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, copie des données, PNG |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
-| `log f` | résumé journal Deck : erreurs, gels, squelettes, présentations |
+| `log f` | résumé journal Deck : erreurs, gels, squelettes, présentations, Kinect/micros/lancements/modules |
 | `clean` | processus de test, temporaires, `out/` de worktree |
 | `sync` | exige arbre propre ; `push origin HEAD:main`, ff main local, purge branches/worktrees fusionnés |
 | `worktree n` | worktree jetable + assets (hardlinks) + sous-modules |
