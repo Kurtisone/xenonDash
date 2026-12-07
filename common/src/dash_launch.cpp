@@ -1098,6 +1098,23 @@ REX_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
   ctx.r3.u64 = 0;
 }
 
+// XamLoaderGetPriorTitleId() : TitleID du titre qui a rendu la main au Dashboard (0 au premier démarrage). Le runtime le laissait
+// en REX_EXPORT_STUB (r3 inchangé = valeur arbitraire). Le superviseur de lancement relance le Dashboard avec
+// DASH_RETURNED_FROM=<TitleID hex> (retour d'un jeu) ; toute autre valeur (raison de relance non numérique) → 0.
+REX_HOOK_RAW(__imp__XamLoaderGetPriorTitleId) {
+  DASH_XAM_TITLE(XamLoaderGetPriorTitleId);
+  static const uint32_t prior = [] {
+    const char* r = std::getenv("DASH_RETURNED_FROM");
+    if (!r || !*r) return 0u;
+    char* end = nullptr;
+    const unsigned long v = std::strtoul(r, &end, 16);
+    return (*end == '\0' && std::strlen(r) <= 8) ? static_cast<uint32_t>(v) : 0u;
+  }();
+  static std::atomic<bool> logged{false};
+  if (!logged.exchange(true)) REXLOG_INFO("[dash] XamLoaderGetPriorTitleId -> {:08X}", prior);
+  ctx.r3.u64 = prior;
+}
+
 // Kinect (13604) : XamLoaderGetMediaInfoEx(&a, &b, &c) — le hub l'interroge avant toute action sur le disque (tuile « Play »,
 // A, Eject) : la 3e sortie est comparée à 0 et -2 (« pas de média »). Simulation de disque supprimée : a = b = 0
 // (« aucun média », c = 0 ; 0xFFFFFFFE faisait traiter la Games Library comme vide). Un vrai lecteur optique
