@@ -20,8 +20,8 @@ P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import runtime as xd_runtime  # noqa: E402
 RG = xd_runtime.rexglue()
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "nuihud", "Guide_NuiTroubleshooter"]
-GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter"], ["createprofile"], ["gamerprofile"],
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "nuihud", "Guide_NuiTroubleshooter"]
+GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame"], ["createprofile"], ["gamerprofile"],
           ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
@@ -73,7 +73,8 @@ for m in ["hud"] + XUI:
 # Imports `dash.xex` de dashnui (100 ordinaux D3D du Dashboard) et de dash.nuihub (132 de dash.xex, 5 de dashnui) : thunks définis à partir
 # de la table d'imports de l'XEX.
 for xex_name, out_name in (("dashnui.xex", "dashnui_dash_imports"), ("dash.nuihub.xex", "dash_nuihub_dash_imports"),
-                            ("Dash.NuiTroubleshooter.lex", "Dash_NuiTroubleshooter_dash_imports")):
+                            ("Dash.NuiTroubleshooter.lex", "Dash_NuiTroubleshooter_dash_imports"),
+                            ("dash.NuiFirstUse.xex", "dash_NuiFirstUse_dash_imports"), ("dash.natalpregame.xex", "dash_natalpregame_dash_imports")):
     nui_xex = os.path.join(P, f"assets/sep/{xex_name}")
     if os.path.exists(nui_xex):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, f"src_xui/{out_name}.cpp")], check=True)

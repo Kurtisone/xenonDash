@@ -83,7 +83,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter Guide_NuiTroubleshooter)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter dash_NuiFirstUse dash_natalpregame Guide_NuiTroubleshooter)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -124,6 +124,18 @@ endif()
 if(TARGET dash_Dash_NuiTroubleshooter)
     target_sources(dash_Dash_NuiTroubleshooter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/Dash_NuiTroubleshooter_dash_imports.cpp)
 endif()
+# dash.NuiFirstUse.xex et dash.natalpregame.xex (OOBE Kinect, applications du Dashboard) : assets/sep/, non versionnés ; imports de dash.xex
+# (et de dashnui.xex) par ordinal : src_xui/<module>_dash_imports.cpp (tools/gen_nui_dash_imports.py).
+foreach(fu_xex dash.NuiFirstUse dash.natalpregame)
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/${fu_xex}.xex)
+        message(WARNING "assets/sep/${fu_xex}.xex absent : module ${fu_xex} non construit (OOBE Kinect indisponible).")
+    endif()
+endforeach()
+foreach(fu_mod dash_NuiFirstUse dash_natalpregame)
+    if(TARGET dash_${fu_mod})
+        target_sources(dash_${fu_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${fu_mod}_dash_imports.cpp)
+    endif()
+endforeach()
 
 # Crochets D3D de XAM (palier N2) : définitions fortes des sub_<adresse> de la bibliothèque D3D liée dans xam.xex ;
 # elles appellent hudd3d_call (exécutable : src/hud_d3d_trace.cpp, puis native_gpu/src/hud_front.cpp).

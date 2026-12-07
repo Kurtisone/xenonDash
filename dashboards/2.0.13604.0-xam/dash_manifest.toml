@@ -147,3 +147,22 @@ guest_path = "\\sep\\20352400\\Guide.NuiTroubleshooter.xex"
 out_directory_path = "generated/dash/Guide_NuiTroubleshooter"
 function_table_base = 0x85600000
 includes = ["Guide_NuiTroubleshooter_overrides.toml", "Guide_NuiTroubleshooter_auto_overrides.toml"]
+
+# dash.NuiFirstUse.xex (étape Kinect de l'OOBE : calibration et reconnaissance du joueur) et dash.natalpregame.xex (avant-jeu Kinect) :
+# applications du Dashboard (partition système étendue 20352400, copies dans assets/sep/, non versionné), recompilées comme modules.
+# Bases fixes sans recouvrement : NuiFirstUse 0x9D950000 (0x1A6000), natalpregame 0x9C7D0000 (0x89000) ; autres : dash.xex 0x92000000-0x92EA8000,
+# Dash.NuiTroubleshooter 0x9CB50000 (0x296000), dash.nuihub 0x9CE80000 (0x68000), dashnui 0x9E490000. Tables de fonctions (2 x le code + réserve)
+# après celle de Dash.NuiTroubleshooter (0x85700000) : 0x85800000 et 0x85C00000 (physique, hors des autres).
+[[modules]]
+file_path = "assets/sep/dash.NuiFirstUse.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.NuiFirstUse.xex"
+out_directory_path = "generated/dash/dash_NuiFirstUse"
+function_table_base = 0x85800000
+includes = ["dash_NuiFirstUse_overrides.toml", "dash_NuiFirstUse_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/dash.natalpregame.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalpregame.xex"
+out_directory_path = "generated/dash/dash_natalpregame"
+function_table_base = 0x85C00000
+includes = ["dash_natalpregame_overrides.toml", "dash_natalpregame_auto_overrides.toml"]

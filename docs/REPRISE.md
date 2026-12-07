@@ -29,7 +29,7 @@ Ouverts (ordre) :
 1. Coucou → Hub ✓ rejeu, ✗ Deck 5/12 (icône « wave » sans validation) : cadence NUI Deck 9,4-11,3 squelettes/s (25-31 ms/tampon, `5a9a08fd`), objectif ≤ 11 ms/tampon ; gains banc (dessins 9,65 → 5,0 ms, conversion 4,1 → 1,6 ms) à mesurer Deck (`DASH_NGPU_DIAG=1`, ligne `[nui] cadence`).
 2. Tuner : angle ✓, image/silhouette/suivi ✗ (texture k_16 linéaire) → `kinect.md`.
 3. Sign in Kinect vide (émetteur du message XUI de la scène ✗) → `kinect.md`.
-4. OOBE FIRSTUSE insensible aux touches ; `dash.NuiFirstUse.xex`/`dash.natalpregame.xex` ✗ recompilés.
+4. OOBE FIRSTUSE insensible aux touches ; `dash.NuiFirstUse.xex`/`dash.natalpregame.xex` ✓ recompilés et construits 7/12 (libdash_dash_{NuiFirstUse,natalpregame}.so, bases 9D950000/9C7D0000, tables 85800000/85C00000), ✗ jamais chargés : déclencheur inconnu (rejeu `rec5` FIRSTUSE : seul `dashnui.xex` demandé à `XdfLoadXexFromCache`, aucun « nom non servi »).
 5. Retours Deck 6/12 (KA recompilé à chaque lancement, tuiles Hub, calibration audio) → `PLAN.md` ; lire le journal Deck avant toute hypothèse.
 
 Capteur : `kinect_probe calib` ; dash `DASH_KINECT_FIRSTUSE=1`, joueur 2-3 m corps entier, bras écartés → `[nui] trame de squelettes` ; Deck : AppImage reconstruite.

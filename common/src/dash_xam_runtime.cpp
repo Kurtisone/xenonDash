@@ -405,6 +405,9 @@ CacheModule g_cache_modules[] = {
     {"dash.nuihub.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex", 0},
     // Calibration audio du Kinect Tuner (commande de lancement 0x3F, nom écrit par Guide.NuiTroubleshooter.xex).
     {"dash.NuiTroubleshooter.lex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.NuiTroubleshooter.lex", 0},
+    // OOBE Kinect (applications du Dashboard) : ? chargées par ce chemin, à confirmer par le journal « [nui] XdfLoadXexFromCache : nom non servi ».
+    {"dash.NuiFirstUse.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.NuiFirstUse.xex", 0},
+    {"dash.natalpregame.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalpregame.xex", 0},
 };
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
@@ -433,6 +436,10 @@ REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
                   flags, lr, ctx.r3.u32, __builtin_bswap32(h));
       return;
     }
+    // Nom demandé par dash.xex et non recompilé : journalisé (borné) avant de laisser le stub du runtime répondre.
+    static std::atomic<int> unserved{0};
+    if (unserved.fetch_add(1) < 32)
+      REXLOG_INFO("[nui] XdfLoadXexFromCache : nom non servi \"{}\" (flags 0x{:X}, lr=0x{:08X})", req, ctx.r4.u32, lr);
   }
   fn(ctx, base);
 }
