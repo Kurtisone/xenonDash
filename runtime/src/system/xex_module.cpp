@@ -523,7 +523,10 @@ int XexModule::ReadImage(const void* xex_addr, size_t xex_length, bool use_dev_k
     return 0;
   }
 
-  memory()->LookupHeap(base_address_)->Reset();
+  // Pas de BaseHeap::Reset() ici (Xenia l'y faisait pour un seul titre) : il vidait la table de pages du tas 0x8/0x9 à chaque XEX,
+  // donc les images, les tables de fonctions et leurs alias des modules déjà chargés (XAM, hud, dashnui...) redevenaient « libres »
+  // et un recouvrement n'était plus détecté par AllocFixed. Le tas est déjà vide au démarrage (Memory::Initialize) ; Unload() libère
+  // l'image, DestroyFunctionTable() la table et son alias.
 
   aes_decrypt_buffer(use_dev_key ? xe_xex2_devkit_key : xe_xex2_retail_key,
                      reinterpret_cast<const uint8_t*>(xex_security_info()->aes_key), 16,

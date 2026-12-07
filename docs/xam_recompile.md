@@ -157,7 +157,7 @@ Repro : build puis `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh
 - Texte de boîte figé (`XuiTextElementSetText` ✗ essayé) ; toast recouvre « Masquer ».
 - Bouton Achievements hub non relié (`kActionAchievements`, `dash_guide_actions.cpp`) ; déblocage par titre non testé.
 - `\Device\CdRom0` réel, médias.
-- Alias de réservations ni sauvés ni libérés au déchargement ; `BaseHeap::Reset` vide la table de pages à chaque XEX.
+- ✓ 7/12 `XexModule::ReadImage` ne fait plus `BaseHeap::Reset` (vidait images, tables de fonctions et alias des modules déjà chargés ; recouvrements non détectés) ; alias déjà libérés par `DestroyFunctionTable`, image par `Unload`. Banc `--suite` OK, `[sys] clamping alignment base=92EA8000` ×2 inchangé. ? rechargement du même module sans `Unload` non mesuré (AllocFixed refuserait).
 - signin/createprofile/gamerprofile simultanés impossible.
 
 Docs anciennes : `git show edeedcf:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.
