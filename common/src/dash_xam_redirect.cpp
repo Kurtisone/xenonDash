@@ -2192,6 +2192,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   static dash::xamredir::ModuleImport imp{"XamPackageManagerFindPackageContainingIndexedXEX", 1600};
   if (!dash::kinect_hle::SensorPresent()) {
     if (hle) hle(ctx, base);
+    ctx.r3.u64 = 0x80070490u;  // ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND), non mesuré : le HLE du runtime laissait r3 (pointeur du nom) ; paquet absent, déterministe
     return;
   }
   const std::string name = ctx.r3.u32 ? reinterpret_cast<const char*>(base + ctx.r3.u32) : "";

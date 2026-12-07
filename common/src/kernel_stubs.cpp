@@ -216,3 +216,43 @@ REX_EXPORT_STUB_RETURN(__imp__XUsbcamSetCaptureMode, dash::stubs::kErrorDeviceNo
 REX_EXPORT_STUB_RETURN(__imp__XUsbcamReadFrame, dash::stubs::kErrorDeviceNotConnected)
 REX_EXPORT(__imp__KeGetImagePageTableEntry, dash::stubs::KeGetImagePageTableEntry_entry)
 REX_EXPORT(__imp__KeQueryInterruptTime, dash::stubs::KeQueryInterruptTime_entry)
+
+// ---- Audio et contenu : imports que le runtime laissait en REX_EXPORT_STUB (r3 inchangé = valeur arbitraire) --------------------
+// Relevés au banc du 2026-12-07 (dash.log, un appel chacun au démarrage). Aucun mélangeur par catégorie n'existe côté hôte : les
+// réglages sont retenus et relus, sans effet sur la sortie.
+namespace dash::stubs {
+std::atomic<u32> g_speaker_config{0x00010001};  // même valeur par défaut que XAudioGetSpeakerConfig du runtime (stéréo)
+}  // namespace dash::stubs
+
+// XAudioSetSpeakerConfig(config) : retient la configuration, relue par XAudioGetSpeakerConfig.
+REX_HOOK_RAW(__imp__XAudioSetSpeakerConfig) {
+  DASH_XAM_TITLE(XAudioSetSpeakerConfig);
+  (void)base;
+  dash::stubs::g_speaker_config = ctx.r3.u32;
+  ctx.r3.u64 = 0;  // X_ERROR_SUCCESS
+}
+REX_HOOK_RAW(__imp__XAudioGetSpeakerConfig) {
+  DASH_XAM_TITLE(XAudioGetSpeakerConfig);
+  if (ctx.r3.u32) *reinterpret_cast<uint32_t*>(base + ctx.r3.u32) = __builtin_bswap32(dash::stubs::g_speaker_config.load());
+  ctx.r3.u64 = 0;
+}
+// XAudioSetVoiceCategoryVolume(catégorie, volume flottant en f1) : succès, sans effet (XAudioGetVoiceCategoryVolume du runtime rend 1,0).
+REX_HOOK_RAW(__imp__XAudioSetVoiceCategoryVolume) {
+  DASH_XAM_TITLE(XAudioSetVoiceCategoryVolume);
+  (void)base;
+  ctx.r3.u64 = 0;
+}
+// XGetAudioFlags() : indicateurs audio de la console (XC_AUDIO_FLAGS : 0 = sortie analogique stéréo, sans AC3/DTS encodé). ? valeur
+// non confrontée à une console : le Deck n'a qu'une sortie stéréo.
+REX_HOOK_RAW(__imp__XGetAudioFlags) {
+  DASH_XAM_TITLE(XGetAudioFlags);
+  (void)base;
+  ctx.r3.u64 = 0;
+}
+// XamContentRegisterChangeCallback(...) : abonnement aux changements de contenu (montage/retrait de périphériques de stockage). Les
+// montages ne changent que par le Dashboard lui-même : l'abonnement réussit, le rappel n'est jamais appelé.
+REX_HOOK_RAW(__imp__XamContentRegisterChangeCallback) {
+  DASH_XAM_TITLE(XamContentRegisterChangeCallback);
+  (void)base;
+  ctx.r3.u64 = 0;
+}
