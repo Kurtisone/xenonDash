@@ -16,3 +16,4 @@ python3 tools/re/function_inventory.py xam --find XamFiber
 - `XdApplySymbols.java` (✗ auto-analyse) : aides registres inline (sinon arg r3 perdu) ; thunks ordinaires (sinon `XGetAVPack`→`HalGetCurrentAVPack`) 232 XAM/257 dash ; `b f` = CALL_RETURN 8470/18127.
 - Repères : `819BE610` `XamFiberQueue_Pump` (bouclait avant fix fibres) ; `XamFiber_SwitchTo` (`819BF160`) via `MmDoubleMapMemory/MmUnmapMemory` (stubs) ; `Dash_BuildVideoModeList` tables `9201D2D4/9201D330`.
 - Limites : `PowerPC:BE:64:A2ALT-32addr` : Altivec ✓, VMX128 ✗ (`halt_baddata`) (XEXLoaderWV l'a) ; ✗ chaînes/xrefs/types ; thunks sans prototype ; `lis` étendu en signe.
+- dashnui : 5600 fn (`.pdata`), 36 aides de registres, 264 thunks, 52 exports ; imports nommés `dash_ord<N>` ; import ~20 s ; `.text` 0x1DC81C.
