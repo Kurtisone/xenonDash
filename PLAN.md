@@ -26,7 +26,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ✗ **Achievements** unlocked by a title, `XN_` notifications.
 - ✗ **Resolutions**: mode announced, render stays 1280x720 (32:9 postponed).
 - ✗ **Media**: playback; sources Computer/Portable Device/Current Disc; real drive `\Device\CdRom0`.
-- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck 6/12: recompilation rerun every launch (reason logged « reconstruction : … » by `Build.ok()`; dev PC 10/12: `missing_shaders/` stable at 3252 since 30/11, game-side dump skips existing files ⇒ ✗ missed-shader loop locally, Deck log needed); generic to improve: notifications, final render; Trials Fusion black image; Crackdown (dedicated recipe); real ISO/GOD.
+- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck 6/12 recompilation every launch: cache `683169d9` built 14:09 (5008 s), play adds missed shaders → `Build.ok()` rebuild (normal) → XenosRecomp -7 (SIGBUS) ~59 % (1st DXC error; same input OK on PC) → failed, retried each launch; ? AppImage mount gone (Dashboard relaunched/closed during build), fix AppRun `wait_builds` 10/12 (`technique.md`), verify Deck; generic to improve: notifications, final render; Trials Fusion black image; Crackdown (dedicated recipe); real ISO/GOD.
 - ~ **Kinect audio**: mics + « Xbox » voice ✓ Deck; audio calibration ✓ bench (step 1), Deck 6/12: back to menu (log expected).
 - ✗ **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements tiles do nothing, « Sign In » always shown.
 
