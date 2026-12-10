@@ -2,7 +2,7 @@
 
 ## State (2026-12-07)
 
-- AppImage `out/appimage/XenonDash-Kinect.AppImage` (Deck copy `~/XenonDash/XenonDash-Kinect-deck.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
+- AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/XenonDash-Kinect.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
 - Fixed 1/12 evening, RECHECK on Deck: post-sign-in freeze (`XamIsUIActive` = HLE ∨ XAM export `0x81BFCB8C`+164; `DASH_UIACTIVE_SCENES=1` = old criterion); Kinect Tuner in settings → XAM; Vulkan present w/ bounded wait (Wayland).
 - Always-on logs: `[gel]` (`dash.xex` wait loop); `[nui] trame de squelettes` (6 states, on change + every 60 s). Deck: `~/.local/share/xenondash/logs/`, report `AppImage --diag`; summary `tools/xd log f`.
 - Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.

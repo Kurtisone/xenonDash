@@ -93,7 +93,7 @@ SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspac
 
 ## AppImage
 
-`tools/make_appimage.sh 2.0.13604.0 [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (single; `tools/xd appimage` copies it to `~/XenonDash/XenonDash-Kinect-deck.AppImage` = file to transfer to Deck, free renaming; without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`).
+`tools/make_appimage.sh 2.0.13604.0 [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (single; `tools/xd appimage` copies it to `~/XenonDash/XenonDash-Kinect.AppImage` = file to transfer to Deck, free renaming; without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`).
 - Embedded build: `out/build/linux-amd64-relwithdebinfo` (`out/build/native` only if CMakeLists has `option(DASH_NATIVE_GPU … ON)`: not the case for 13604, native via compile definition); `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refused if Dashboard older than runtime.
 - Content: `usr/bin/{dash,avatar}`, `libdash_*.so`, `librexruntime.so`, AppRun, `.desktop`, icon, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), recompilation chain. 0 MS files. `appimagetool` requires `file`, `rsvg-convert`. Log lists « module recompilé embarqué ».
 - Host: Python 3, Vulkan GPU, FUSE 2, official 13604 update.

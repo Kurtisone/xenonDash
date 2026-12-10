@@ -25,7 +25,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
 | `build` | runtime (+ codegen of all modules if `generated/inputs.sha256` missing) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`) |
 | `runtime [--force]` | `tools/runtime.py ensure` |
-| `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect-deck.AppImage`, size, sha256 |
+| `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
 | `test` | fast Python; `--suite` visual bench ~4 min; `--runtime` catch2 |
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, data copy, PNG |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
