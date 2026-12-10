@@ -84,6 +84,7 @@ Archived: `historique/technique.md`.
 - Registry `<game_data_root>/games.toml` (reread on each open): `[game.<TitleID>]` `name`, + `native="cmd"`(+`cwd`) | `xenia="p"` (`--dash_xenia`, `DASH_XENIA`, `[xenia] command`) | `recipe="dir|default.xex|ISO"`; `type` (default `arcade`), `icon`/`spa`, `keep_ld_library_path`, root `library = true` (« My Games »). Key `disc` removed (21/11: `XamLoaderGetMediaInfo` = no media, `DvdTrayState` 2, notif `0x8000000D` never).
 - Triggers: F5 (Back+Y), `XamLoaderLaunchTitle(Ex)` (TitleID in path), `--dash_launch=<ID> [--dash_launch_delay=5]`.
 - Mechanism: detached supervisor (`/bin/sh -c`, new session), Dashboard `_Exit` (2 Vulkan windows/2 audio drivers block) → `(unset LD_LIBRARY_PATH; cd cwd; cmd)` → relaunch same exe+args (except `--dash_launch*`) + `DASH_RETURNED_FROM=<ID>`; exit code ignored; returns to Games. Logs « LANCEMENT de », « superviseur : sh -c ». Hooks replace runtime `LaunchTitle(Ex)`.
+- ⚠ Detached build (`recipe_build.py`, setsid, survives Dashboard exit/relaunch) runs tools served by the AppImage FUSE mount (`runtime-<v>` link → `/tmp/.mount_*`: toolchain, XenosRecomp, `usr/lib/compat` libstdc++); mount dies w/ its AppRun → SIGBUS (-7) on 1st non-resident page. AppRun `wait_builds`: stays (no window) while any `games/*/build.lock` held (flock -n poll 2 s; TERM/HUP exit).
 - 6770 (imports, disc, « My Games », ArcadeInfo.xml, HLE profile/GPD): `historique/technique.md`.
 
 ## Controls (`common/src/dash_input.h`, replaces runtime mapping)

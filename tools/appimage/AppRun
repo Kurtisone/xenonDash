@@ -252,6 +252,23 @@ fi
 [ -x "$SHARE/tools/xxhsum" ] && export XD_XXHSUM=$SHARE/tools/xxhsum
 
 # ---- Lancement de l'exécutable (Dashboard ou éditeur d'avatar) ----
+# Construction détachée encore en cours (« Play Game », tools/recipe_build.py, verrou games/<TitleID>/build.lock tenu jusqu'à sa
+# fin) : ses outils (toolchain, XenosRecomp, libstdc++ de usr/lib/compat) sont servis par CE montage. Sortir le démonterait :
+# SIGBUS (code -7) au premier accès à une page encore non lue (Deck 6/12 : XenosRecomp à 59 %, à la première erreur DXC, après
+# une relance du Dashboard ; reconstruction relancée à chaque lancement). L'AppRun reste donc, sans fenêtre, jusqu'à la fin.
+wait_builds() {
+  command -v flock >/dev/null 2>&1 || return 0
+  said=0
+  trap 'exit 143' TERM HUP   # arrêt demandé (Steam) : ne pas retenir
+  for lock in "${XDG_DATA_HOME:-$HOME/.local/share}"/xenondash/games/*/build.lock; do
+    [ -f "$lock" ] || continue
+    while ! flock -n "$lock" true 2>/dev/null; do
+      [ $said = 0 ] && echo "XenonDash : construction de jeu en cours ($lock) : montage de l'AppImage gardé jusqu'à sa fin" && said=1
+      sleep 2
+    done
+  done
+}
+
 # Avec un journal de session : l'exécutable est un processus fils (l'AppRun reste pour noter son code de sortie, un éventuel
 # signal, et ajouter le journal du runtime au journal de session) ; sans journal : exec comme avant, journal du runtime dans $2.
 run_main() {
@@ -290,6 +307,7 @@ run_main() {
     echo "XenonDash : journal complet : $SESSION_LOG"
   fi
   [ "$DIAG" = 1 ] && write_diag
+  wait_builds
   case $rc in
     0|130|143) ;;
     *) command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash s'est arrêté (code $rc)" "Journal : $SESSION_LOG" 2>/dev/null;;
