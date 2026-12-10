@@ -16,7 +16,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 ## To-Do Kinect 13604 (priority; ~ = in progress/verify on Deck)
 
 - ~ **Skeleton**: « 0 suivi(s) », black view, Hand Tracking → `REPRISE.md`.
-- ✓ **SIGSEGV `DASH_KINECT_FIRSTUSE=1`**: no longer reproduced (3/3, 3/12); black OOBE capture under lavapipe to check.
+- ✓ **SIGSEGV `DASH_KINECT_FIRSTUSE=1`**: no longer reproduced (3/3, 3/12; 10/12 lavapipe 75 s, replay `rec5`: OOBE Welcome rendered, 0 crash; w/o sensor/replay → Welcome hub).
 - ~ **Full calibration** (code 14, registration op 16): verify on sensor (`REPRISE.md`).
 - ~ **Deck, AppImage 1/12**: post-sign-in freeze, Kinect Tuner settings, USB ACL access → validate Desktop + Game Mode.
 - ~ **Avatar**: `AvatarEditor.xex` recompiled, ✓ bench, verify Deck. Left: Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profile of lone pad 2, grid icons (`xam_recompile.md`).
@@ -26,7 +26,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ✗ **Achievements** unlocked by a title, `XN_` notifications.
 - ✗ **Resolutions**: mode announced, render stays 1280x720 (32:9 postponed).
 - ✗ **Media**: playback; sources Computer/Portable Device/Current Disc; real drive `\Device\CdRom0`.
-- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck 6/12: recompilation rerun every launch (reason logged « reconstruction : … » by `Build.ok()`, ? missed shaders); generic to improve: notifications, final render; Trials Fusion black image; Crackdown (dedicated recipe); real ISO/GOD.
+- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck 6/12: recompilation rerun every launch (reason logged « reconstruction : … » by `Build.ok()`; dev PC 10/12: `missing_shaders/` stable at 3252 since 30/11, game-side dump skips existing files ⇒ ✗ missed-shader loop locally, Deck log needed); generic to improve: notifications, final render; Trials Fusion black image; Crackdown (dedicated recipe); real ISO/GOD.
 - ~ **Kinect audio**: mics + « Xbox » voice ✓ Deck; audio calibration ✓ bench (step 1), Deck 6/12: back to menu (log expected).
 - ✗ **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements tiles do nothing, « Sign In » always shown.
 
