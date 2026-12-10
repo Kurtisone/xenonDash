@@ -22,6 +22,7 @@ gdb: `handle SIGSEGV nostop noprint pass` mandatory (else false `[rec2]` crashes
 ## ⚠ Pitfalls
 
 - Runtime codegen modified (`runtime/src/codegen/`): `xd build` doesn't regenerate → `rm dashboards/2.0.13604.0/generated/inputs.sha256`. Runtime reinstalled: PCH `out/build/*/CMakeFiles/dash_recomp.dir/cmake_pch.hxx.pch` stale ("has been modified since the precompiled header") → delete it.
+- Codegen (`rexglue`, e.g. `dash.firstuse.xex`): N× `BaseHeap::Release failed because address is not a region start` at exit = harmless (`XexModule::Unload` `xex_module.cpp`, after generation; summary « 0 written, N unchanged » OK). ? teardown order (heap page table cleared before module unload), unmeasured.
 - "Enter pass code": signin expects `RtlCompareMemoryUlong`=4; runtime without `d787e8fe` returns 1. `RUNPATH=$ORIGIN`, but `LD_LIBRARY_PATH` wins.
 - `REX_EXPORT_STUB`: r3 (often output ptr) = "success", outputs unwritten → screen varies between builds; search `STUB`. No arg: r3=`this`<80000000 = HRESULT OK (`XamIsIptvEnabled`). Wrong prototype worse (`XamLoaderGetDvdTrayState`). Case: resolution list (`kernel_video_output.cpp`).
 - Keys (`common/src/dash_input.h`): Enter=A, P=Start, Tab=Back.
