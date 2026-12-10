@@ -33,7 +33,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 ## Maintenance
 
 - ✗ **User decision**: `dashboards/2.0.13604.0/avatar/generated/` (95 translated MS files versioned); history purge = force-push.
-- ✓ Upstream ReXGlue v0.12 (`880528c8`): targeted merge done 3/12 (batches 1-3; rejected: v0.12 object/thread model, `b5c771f9` fabricated cert, signature already served by `kernel_localkey.cpp`); runtime tests 1707/1707; detail → `historique/plan-2026-12.md` « Entretien ». Track: `git fetch https://github.com/rexglue/rexglue-sdk main:refs/amont/main`.
+- ✓ Upstream ReXGlue v0.12 (`880528c8`): targeted merge done 3/12 (batches 1-3; rejected: v0.12 object/thread model, `b5c771f9` fabricated cert, signature already served by `kernel_localkey.cpp`); runtime tests 1707/1707; detail → `historique/plan-2026-12.md` « Entretien ». Track: `git fetch --no-tags https://github.com/rexglue/rexglue-sdk main:refs/amont/main` (⚠ without `--no-tags`: 40 upstream tags imported).
 - ~ Upstream v0.14.0 (`54dc932a`, 183 commits) reviewed 10/12: ported a114a9b6 (zero delay = yield, POSIX priority compare), 0eec4fa7 (`NtOpenFile` 6 args), 1266bae5 (`NtRemoveIoCompletion` 64-bit timeout), 43c2983d (FP mode reset after mid-asm hook); runtime 1722/1722, suite OK. Later: CS/auto-reset handoff 85857452, suspended POSIX thread d48a36c4, event/mutant/semaphore return values f6681467/e2d2bee9, physical heap lock 971e765a, disc image/overlay mounts 9b562519/f24653ae/b9b8aaca, PR #704.
 - ✓ `work/notes/` distilled into `docs/` 10/12 (XAM ↔ kernel protocol, dashnui, HUD, Game Library…); notes deletable.
 - ✓ XenonRecomp (`xexinfo`): pinned clone in `third_party/` kept (decision 10/12; `tools/build_xexinfo.sh`).
