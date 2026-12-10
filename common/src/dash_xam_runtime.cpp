@@ -408,6 +408,7 @@ CacheModule g_cache_modules[] = {
     // OOBE Kinect (applications du Dashboard) : ? chargées par ce chemin, à confirmer par le journal « [nui] XdfLoadXexFromCache : nom non servi ».
     {"dash.NuiFirstUse.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.NuiFirstUse.xex", 0},
     {"dash.natalpregame.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalpregame.xex", 0},
+    {"dash.firstuse.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.firstuse.xex", 0},
 };
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {

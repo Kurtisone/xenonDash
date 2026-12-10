@@ -166,3 +166,13 @@ guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalprega
 out_directory_path = "generated/dash/dash_natalpregame"
 function_table_base = 0x85C00000
 includes = ["dash_natalpregame_overrides.toml", "dash_natalpregame_auto_overrides.toml"]
+
+# dash.firstuse.xex (OOBE : scènes DashFirstUse.*, Welcome, ContinueBtn ; chargé par CDashModule::DashDllsInitWorkerProc, sub_92170DC0) : base
+# fixe 0x9B760000 (0x1F0000), sans recouvrement (natalpregame 0x9C7D0000, dash.xex 0x92000000-0x92EA8000). Table de fonctions 0x85E00000
+# (physique, après celle de natalpregame, 0x85C00000 + 2 x 0x89000).
+[[modules]]
+file_path = "assets/sep/dash.firstuse.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.firstuse.xex"
+out_directory_path = "generated/dash/dash_firstuse"
+function_table_base = 0x85E00000
+includes = ["dash_firstuse_overrides.toml", "dash_firstuse_auto_overrides.toml"]
