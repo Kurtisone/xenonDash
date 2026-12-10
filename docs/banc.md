@@ -32,3 +32,4 @@ gdb : `handle SIGSEGV nostop noprint pass` obligatoire (sinon faux plantages `[r
 - `dash_shaders.py` : `xxhsum`≤0.8.1.
 - `generated/**` : sondes temporaires seulement.
 - Runtime : `runtime.py status` / `ensure --force`.
+- gdb : `break *__imp__sub_X` ; `ctx.r3` = `*(unsigned*)$rdi` ; en batch, `commands…continue` arrête gdb sans message → `gdb.Breakpoint.stop()` qui rend False ; `gdb -p` exige `LD_PRELOAD=libptracer.so`.

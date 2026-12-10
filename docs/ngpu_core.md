@@ -91,6 +91,9 @@ Oracle double les appuis : apparier par contenu. Bruit oracle/oracle 0,01 (13604
 - ⚠ volk masque les symboles du loader (crash `vkEnumerateInstanceExtensionProperties`) → en-tête de renommage force-inclus ; lien `libX11`, headers Vulkan 1.4.
 - VTF : VS lisent fetch 16-19 (PM4 et D3D, 4/12) ; memexport D3D ✓ (fenêtres `COHER_DEST_BASE_n`, plage = c0 du VS, recopie après le dessin). PM4 (`Pm4Reg`) : chaque `CP_COHER_BASE` après un dessin exportant recopié (plusieurs flux → plusieurs plages, dessins internes entre), plage étendue à la fin du flux eA de même base (VS/PS). ✗ clip obliques, WMV (memexport → décodage logiciel), MSAA, textures 565/1555/16, vertex 10_11_11/2_10_10_10, `SetStreamSource+SetIndices` 6770, cibles offscreen non exercées, 17559, `LoadPipelineCache` Dashboard, comparaison hors hub.
 - Skate : `games/45410813/native/{front,null_gpu}.cpp`, `StaticShaderProvider` 348 ; unifier tables d'adresses ; gamma non mesuré ; rejeu `.sk1c` ✗.
+- `TrackEdram` : passes 800x320 (base 0x5A0, `RB_DEPTHCONTROL …734`) effaçaient 200 tuiles de la surface principale (1280x720 MSAA 2x, tuile 80x8, 16 colonnes) (Tuner).
+- Front inconnu → front neutre (front périmé = écran noir). Relecture : `COPY_SOURCE` + `vkCmdCopyImageToBuffer` + fence ; 0,63 ms moyen, 34,8 ms la 1re ; échelle ≠ 1 refusée.
+- Ombre PS par XDK : 5632/6132 = 12684, 20158 = 12868, 17559/21256 = 13068 ; fence 17559/21256 = 11024/11036.
 
 ## Build / test / diag
 

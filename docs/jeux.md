@@ -24,6 +24,7 @@ Registre : `games.toml` (manuel, prioritaire) puis `games.auto.toml` (`--dash_li
 - Hub reste noir après LaunchTitle → relance Dashboard immédiate, état `~/.local/share/xenondash/current_build.json` (pid, cache | refus 1×) ; `ResumeBuild`. F5 : même processus.
 - Natif : ✗ ImGui → boîte Xbox. `dash_auto_disc` supprimé.
 - Méthode : gdb batch, breakpoint non bloquant sur 353 `__imp__X*` (`dash_init.cpp`), log r3..r6.
+- Game Library = code natif (pas Lua) : `Arcade::CTitleSelectorScene` (`arcade.xzp`), code `92296000-922AF000` ; singleton `9297A4F0` (1264 o) ; `CLoaderTask` vtable `92024D3C`, créée seulement par `sub_922A4210`, états `sub_922A9F40` ; sources disque (`922A47D8`, source 4) et cache de contenu (`929705D8`) ; liste vide = tampon de pile non initialisé (`sub_92242C00`, sp+96) ; filtre `922ADBF8` : `E0000` seulement si TitleID `584E07D1`, type 2 seulement `584E07D1`/`D2` ; titres joués = décorent un enregistrement existant (+304), n'en créent pas.
 
 ## Formats (détection par contenu)
 
@@ -107,6 +108,7 @@ Skate générique : 115 154 fn (10 476 par ptr), 177 shaders (recette 348), devi
 **Kinect Adventures!** : générique ✓ intro, « espace de jeu », copyright en mode titre (XAM dans le processus ; `XD_XAM`). Menu attend joueur suivi (réel|rejeu `rec4`). Ouvert : textes superposés, 2 shaders NUI refusés DXC. ⚠ `Resolve` interne, audio cadencé, runtime à jour.
 
 **Trials Fusion XBLA** : refus (mesures ci-après avec la famille 21256, retirée) (13 rôles <.85, ombre ≠ : vs 13072, ib 12812, `vertex_constants_slot` -304). `XD_ALLOW_UNSUPPORTED=1` : 58 674 fn, compile, device `40852680`, 1024x608 NOIRE (`draw without a bound shader in the device shadow`) ; piste `GpuLoadShaders` ?. Manque : refs 20158/21256, ombre paramétrable, fibres XAPI, 61/253 fn par ptr, `UplayBrowser.xex`, Bink, DLC ; Dashboard n'affiche pas `reason`.
+- `.pdata` : paires (début, `>>8 & 0x3FFFFF` = nb d'instructions), déjà exploitée en entier par rexglue ; `.reloc` absent de l'image décodée ; Skate pur : 44 entrées absentes (32 bases de `switch`, 8 `{end, parent}`). ⚠ Adresses Trials non reprises (licence).
 
 ## AppImage / e2e
 

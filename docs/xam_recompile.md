@@ -86,6 +86,7 @@ D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVert
 - Indicateur du geste Kinect Guide (bras gauche à 45°) : même plan, surface 360x361 fenêtre (0,304)-(360,665), plan activé ~2 s. ⚠ Même adresse physique que le HUD 852x480 (`1F488000`) ; plan désactivé + surface de la taille de la fenêtre → ni composition plein écran ni `HudActive()` (`OverlayPlaneHidden`, `hud_front.cpp`) ; avant 4/12 : anneau étiré ×3,6/×2 sur tout l'écran.
 - Shaders `tools/hud_shaders.py extract|translate` : 34 conteneurs `102A0E0x` (29 PS 5 VS), 34/34 traduits (mesuré 2/12) ; nom = XXH3-64 microcode vfetch à 0 ; `DASH_HUD_SHADERS`.
 - HUD tourne dès image 2 (chrome de chargement sans demande ; `DASH_HUD_CHROME=1`).
+- XAM embarque D3D9 2.0.2099.16 et XUIRNDR 13604 ; `hud.xex` sans D3D. Image `818A1368` : boucle libre ~2400/s sans vsync ; `XuiRender` `8186F398` ; descripteur de `VdSetSystemCommandBuffer` = adresse PHYSIQUE ; périphérique HUD `40870700`. Tuner : 9 conteneurs `102A0E0x` ajoutés à la partie hud de l'import.
 
 ## Entrées (palier H, `common/src/kernel_xinputd.cpp`)
 
@@ -94,6 +95,7 @@ D3D9 2.0.2099.16 propre à XAM. `native_gpu/profiles/hud_xam13604.h` : BeginVert
 - Bouton Guide : `dash_input.h` active `guide_button` SDL (`DASH_GUIDE_BUTTON=0`) ; `dash_guide_front.cpp` lit users 0-3 → `XamShowGuideUI(user)`.
 - Dashboard lit via HLE (`ANY_USER` 0-3) ; frappes HLE vidées quand HUD focus. Test `tools/xkeys.py` `XKEYS_HOLD=0.12`.
 - Manettes virtuelles : `DASH_TEST_PAD_FIFO=<fifo>` + `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` (`dash_test_pads.cpp`) : `attach 0`, `detach 1`, `1 down 1|0` (a b x y back guide start ls rs lb rb up down left right), `1 axis lx 20000`. Ordinal = ordre de branchement.
+- Arrivée de manette : mot `81BE1E10`. `XGetVideoMode` = ordinal 977.
 
 ## Profil / stockage (palier N4)
 
