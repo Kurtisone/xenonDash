@@ -1,8 +1,8 @@
 # Reprise
 
-## État (2026-12-04)
+## État (2026-12-07)
 
-- AppImage `XenonDash-Kinect.AppImage` (natif, XAM + éditeur d'avatar recompilés) validée Deck 27/11 : hub, Guide, profils, clavier virtuel, manettes, bibliothèques, Clock, résolution.
+- AppImage `out/appimage/XenonDash-Kinect.AppImage` (copie Deck : `~/XenonDash/XenonDash-Kinect-deck.AppImage`, `tools/xd appimage` ; natif, XAM + éditeur d'avatar recompilés) validée Deck 27/11 : hub, Guide, profils, clavier virtuel, manettes, bibliothèques, Clock, résolution.
 - Corrigés 1/12 soir, À REVÉRIFIER Deck : gel post-connexion (`XamIsUIActive` = HLE ∨ export XAM `0x81BFCB8C`+164 ; `DASH_UIACTIVE_SCENES=1` = ancien critère) ; Kinect Tuner des réglages → XAM ; présentation Vulkan à attente bornée (Wayland).
 - Journaux toujours actifs : `[gel]` (boucle d'attente `dash.xex`) ; `[nui] trame de squelettes` (états des 6, à chaque changement + /60 s). Deck : `~/.local/share/xenondash/logs/`, rapport `AppImage --diag` ; résumé `tools/xd log f`.
 - Kinect natif servi (pilote hôte, HLE noyau, `dashnui` 30 i/s, Guide Kinect, Hub, Tuner recompilés) → `kinect.md`. Kinect Adventures! : intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
@@ -29,7 +29,7 @@ Ouverts (ordre) :
 1. Coucou → Hub ✓ rejeu, ✗ Deck 5/12 (icône « wave » sans validation) : cadence NUI Deck 9,4-11,3 squelettes/s (25-31 ms/tampon, `5a9a08fd`), objectif ≤ 11 ms/tampon ; gains banc (dessins 9,65 → 5,0 ms, conversion 4,1 → 1,6 ms) à mesurer Deck (`DASH_NGPU_DIAG=1`, ligne `[nui] cadence`).
 2. Tuner : angle ✓, image/silhouette/suivi ✗ (texture k_16 linéaire) → `kinect.md`.
 3. Sign in Kinect vide (émetteur du message XUI de la scène ✗) → `kinect.md`.
-4. OOBE FIRSTUSE insensible aux touches ; `dash.NuiFirstUse.xex`/`dash.natalpregame.xex` ✓ recompilés et construits 7/12 (libdash_dash_{NuiFirstUse,natalpregame}.so, bases 9D950000/9C7D0000, tables 85800000/85C00000), ✗ jamais chargés : déclencheur inconnu (rejeu `rec5` FIRSTUSE : seul `dashnui.xex` demandé à `XdfLoadXexFromCache`, aucun « nom non servi »).
+4. OOBE FIRSTUSE insensible aux touches : `dash.{NuiFirstUse,natalpregame,firstuse}.xex` ✓ construits 7/12, ✗ jamais chargés (déclencheur `sub_92170DC0` non atteint) ; touche bien livrée au bouton Continue `10159`, mais focus hors de la scène à 3 boutons `40063150` ⇒ ✗ qui pose son focus initial. Mesures gdb, adresses → `kinect.md` « OOBE ».
 5. Retours Deck 6/12 (KA recompilé à chaque lancement, tuiles Hub, calibration audio) → `PLAN.md` ; lire le journal Deck avant toute hypothèse.
 
 Capteur : `kinect_probe calib` ; dash `DASH_KINECT_FIRSTUSE=1`, joueur 2-3 m corps entier, bras écartés → `[nui] trame de squelettes` ; Deck : AppImage reconstruite.
