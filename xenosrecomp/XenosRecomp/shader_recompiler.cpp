@@ -327,27 +327,6 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
 
 void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicubic)
 {
-    if (trialsExt && instr.opcode == FetchOpcode::SetTextureLod)
-    {
-        indent();
-        println("texLod = r{}.{};", instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3]);
-        return;
-    }
-
-    if (trialsExt && instr.opcode == FetchOpcode::GetTextureComputedLod)
-    {
-        // The level the hardware would pick, in the destination components that select x: Fusion hands it to setTexLOD.
-        for (size_t i = 0; i < 4; i++)
-        {
-            if (getDestSwizzle(instr.dstSwizzle, i) != FetchDestinationSwizzle::X)
-                continue;
-            indent();
-            println("r{}.{} = compTexLod2D(s{}_Texture2DDescriptorIndex, s{}_SamplerDescriptorIndex, r{}.{}{});", instr.dstRegister, SWIZZLES[i],
-                instr.constIndex, instr.constIndex, instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3], SWIZZLES[(instr.srcSwizzle >> 2) & 0x3]);
-        }
-        return;
-    }
-
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
         return;
 
@@ -377,8 +356,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 
     // Le champ const d'une fetch fait 5 bits (0-31) mais le matériel n'expose que 16 échantillonneurs
     // par étape (l'API D3D de la console ne permet SetTexture que sur 0-15) ; les VS du Dashboard 13604
-    // encodent 16-31 dans ce champ (indicateurs ou second banc). L'indice matériel est constIndex & 15,
-    // comme les lectures g_TexBiasBits/g_TexExpScale plus bas ; sans masque, les fetches concernées
+    // encodent 16-31 dans ce champ (indicateurs ou second banc). L'indice matériel est constIndex & 15 ;
+    // sans masque, les fetches concernées
     // émettaient s19_* sans déclaration (2 VS du boot 13604, mesuré le 2026-11-21).
     const uint32_t samplerIndex = instr.constIndex & 15;
     auto findResult = samplers.find(samplerIndex);
@@ -420,11 +399,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
             out += "1.0 - ";
     #endif
 
-        // Components the fetch constant marks as unsigned biased (2 * v - 1) are converted first.
-        if (trialsExt)
-            print("texBias(g_TexBiasBits({}), tfetch", instr.constIndex & 15);
-        else
-            out += "tfetch";
+        out += "tfetch";
         break;
     }
     case FetchOpcode::GetTextureWeights:
@@ -446,7 +421,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         // qu'une image hôte, repliée par le rendu natif en plusieurs rangées (dashnui).
         dimension = "2D";
         componentCount = 2;
-        if (instr.opcode == FetchOpcode::TextureFetch && !trialsExt)
+        if (instr.opcode == FetchOpcode::TextureFetch)
             out += "1D";
         break;
     case TextureDimension::Texture2D:
@@ -463,16 +438,13 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         break;
     }
 
-    if (instr.dimension != TextureDimension::Texture1D || instr.opcode != FetchOpcode::TextureFetch || trialsExt)
+    if (instr.dimension != TextureDimension::Texture1D || instr.opcode != FetchOpcode::TextureFetch)
         out += dimension;
 
-    const bool explicitLod = trialsExt && instr.opcode == FetchOpcode::TextureFetch && instr.dimension == TextureDimension::Texture2D && instr.useRegLod;
-    // Coordonnees en texels (UnnormalizedTextureCoords) : Trials en 2D ; rendu natif ngpu en 1D/2D/3D (dashnui : indices de texel).
+    // Coordonnees en texels (UnnormalizedTextureCoords) : rendu natif ngpu en 1D/2D/3D (dashnui : indices de texel).
     const bool denormalized = instr.opcode == FetchOpcode::TextureFetch && instr.texCoordDenorm &&
-        ((trialsExt && instr.dimension == TextureDimension::Texture2D) || (ngpuExt && instr.dimension != TextureDimension::TextureCube));
-    if (explicitLod)
-        out += "Lod";
-    else if (denormalized)
+        ngpuExt && instr.dimension != TextureDimension::TextureCube;
+    if (denormalized)
         out += "Denorm";
 
 #ifdef UNLEASHED_RECOMP
@@ -488,8 +460,6 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case TextureDimension::Texture1D:  // échantillonnée comme une 2D (voir plus haut) : offset inclus
     case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
-        if (explicitLod)
-            print(", texLod, {}", denormalized ? "true" : "false");
         break;
     case TextureDimension::TextureCube:
         out += ", cubeMapData";
@@ -501,13 +471,9 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         break;
     }
 
-    out += (trialsExt && instr.opcode == FetchOpcode::TextureFetch) ? "))." : ").";
+    out += ").";
 
     printDstSwizzle(instr.dstSwizzle, true);
-
-    // The fetch constant's exponent adjust (and the scale of integer formats), set per draw.
-    if (trialsExt && instr.opcode == FetchOpcode::TextureFetch)
-        print(" * g_TexExpScale({})", instr.constIndex & 15);
 
     out += ";\n";
 
@@ -952,11 +918,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluVectorOpcode::Cube:
-            if (trialsExt)
-                // The hardware takes the direction v as v.zzxy and v.yxzz: v is the second operand's yxz.
-                print("cube(({}).yxzz, cubeMapData)", op(VECTOR_1));
-            else
-                print("cube(r{}, cubeMapData)", instr.src1Register);
+            print("cube(r{}, cubeMapData)", instr.src1Register);
             break;
 
         case AluVectorOpcode::Max4:
@@ -1143,7 +1105,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluScalarOpcode::SetpInv:
             // Xenos (runtime : interpreter.cpp kSetpInv) : p0 = (src == 1) et alors 0 -- la branche « sinon » devient active a la
             // profondeur 0 ; sans cela les conditions imbriquees dans un « sinon » ne passaient jamais (dashnui : drapeaux des centroides).
-            if (trialsExt || ngpuExt)
+            if (ngpuExt)
                 print("p0 ? 0.0 : ({0} == 0.0 ? 1.0 : {0})", op(SCALAR_0));
             else
                 print("{0} == 0.0 ? 1.0 : {0}", op(SCALAR_0));
@@ -1253,7 +1215,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += " = ps;\n";
     }
 
-    // Un registre d'export non gere (export memoire sans XENOS_RECOMP_TRIALS) n'a pas de nom : rien a ecrire (dashnui : 980AE518_PS).
+    // Un registre d'export non gere (export memoire sans XENOS_RECOMP_NGPU) n'a pas de nom : rien a ecrire (dashnui : 980AE518_PS).
     if (instr.exportData && !exportRegister.empty())
     {
         uint32_t zeroMask = instr.scalarDestRelative ? (0b1111 & ~(instr.vectorWriteMask | instr.scalarWriteMask)) : 0;
@@ -1344,15 +1306,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     assert((shaderContainer->flags & 0xFFFFFF00) == 0x102A1100);
 
-    // Extensions de Trials ReVolution (export mémoire, LOD, pixels invités, ...) : seulement avec
-    // XENOS_RECOMP_TRIALS=1, car elles lisent des constantes partagées que les autres projets ne fournissent pas.
-    trialsExt = getenv("XENOS_RECOMP_TRIALS") != nullptr;
-    if (trialsExt)
-        out += "#define XENOS_TRIALS_EXT\n";
     // Rendu natif ngpu_core (Dashboards ; passe de classification de dashnui.xex) : export memoire et sommets en coordonnees
     // de fenetre (PA_CL_VTE_CNTL), constantes partagees apres sa table de boucles PS (shader_common.h).
-    ngpuExt = !trialsExt && getenv("XENOS_RECOMP_NGPU") != nullptr;
-    memExportExt = trialsExt || ngpuExt;
+    ngpuExt = getenv("XENOS_RECOMP_NGPU") != nullptr;
+    memExportExt = ngpuExt;
     if (ngpuExt)
         out += "#define XENOS_NGPU_EXT\n";
 
@@ -1652,7 +1609,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);
         }
 
-        if (trialsExt || ngpuExt)
+        if (ngpuExt)
             out += "\tin uint iVertexId : SV_VertexID,\n";
     #ifdef UNLEASHED_RECOMP
         if (hasIndexCount)
@@ -1792,17 +1749,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     bool printedRegisters[64]{};  // 64 GPR : les pixel shaders de dashnui (conteneur 0x102A1110) en emploient jusqu'a r40
 
-    // Loop counts of the pixel shader constants the raw path keeps per draw.
-    if (trialsExt && isPixelShader)
-    {
-        out += "#ifdef __spirv__\n";
-        out += "\tint4 i16 = int4(vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 276) & 0xFF, 0, 0, 0);\n";
-        out += "\tint4 i17 = int4(vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 280) & 0xFF, 0, 0, 0);\n";
-        out += "#else\n\tint4 i16 = int4(1, 0, 0, 0);\n\tint4 i17 = int4(1, 0, 0, 0);\n#endif\n";
-    }
-
     // Pixel shader loop constants i16..i31 (the loop count is the low byte), kept per draw after the SharedConstants table.
-    if (!trialsExt && isPixelShader)
+    if (isPixelShader)
     {
         out += "#ifdef __spirv__\n";
         for (int n = 16; n < 32; n++)
@@ -1867,16 +1815,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             print("\tfloat4 r{} = ", i);
             if (isPixelShader && i == ((shader->fieldC >> 8) & 0xFF))
             {
-                if (trialsExt)
-                    // Guest pixels: draws to scaled surfaces are made at several host pixels to the pixel.
-                    out += "float4(floor(iPos.xy * g_PosScale) * float2(iFace ? 1.0 : -1.0, 1.0), 0.0, 0.0);\n";
-                else
-                    out += "float4((iPos.xy - 0.5) * float2(iFace ? 1.0 : -1.0, 1.0), 0.0, 0.0);\n";
-            }
-            else if (trialsExt && !isPixelShader && i == 0)
-            {
-                // The vertex index, which shaders use directly.
-                out += "float4(iVertexId, 0.0, 0.0, 0.0);\n";
+                out += "float4((iPos.xy - 0.5) * float2(iFace ? 1.0 : -1.0, 1.0), 0.0, 0.0);\n";
             }
             else if (ngpuExt && !isPixelShader && i == 0)
             {
@@ -1892,8 +1831,6 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     out += "\tint a0 = 0;\n";
     out += "\tint aL = 0;\n";
-    if (trialsExt)
-        out += "\tfloat texLod = 0.0;\n";
     if (memExportExt)
         out += "//@MEMORY_EXPORT_DECLARATIONS\n";
     out += "\tbool p0 = false;\n";
@@ -2274,7 +2211,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 #endif
                     {
                         // Vertices in window coordinates (PA_CL_VTE_CNTL) are put back through the viewport transform.
-                        if (trialsExt || ngpuExt)
+                        if (ngpuExt)
                             out += "\toPos.xyz = oPos.xyz * g_ScreenMul + g_ScreenAdd * oPos.w;\n";
                         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
                     }
