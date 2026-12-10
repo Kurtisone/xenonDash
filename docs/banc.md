@@ -35,3 +35,4 @@ gdb: `handle SIGSEGV nostop noprint pass` mandatory (else false `[rec2]` crashes
 - `generated/**`: temp probes only.
 - Runtime: `runtime.py status` / `ensure --force`.
 - gdb: `break *__imp__sub_X`; `ctx.r3` = `*(unsigned*)$rdi`; in batch, `commands…continue` stops gdb silently → `gdb.Breakpoint.stop()` returning False; `gdb -p` requires `LD_PRELOAD=libptracer.so`.
+- gdb on XUI modules (signin…): `*__imp__sub_X` in `--gdb-pre` file fails before `.so` loads → create breakpoints from `gdb.events.new_objfile`; breakpoint on XAM send `8197F6E8` enabled only inside studied function (`FinishBreakpoint`), else far too slow.
