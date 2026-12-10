@@ -1031,7 +1031,9 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
     }
   } else {
     if (timeout_ms == 0) {
-      if (priority_ <= rex::thread::ThreadPriority::kBelowNormal) {
+      // priority_ est à l'échelle invitée (0 = normale) : la comparer à ThreadPriority (valeurs hôte, POSIX kBelowNormal = 8)
+      // faisait dormir 100 µs presque tous les fils sous Linux au lieu de céder la main (rexglue a114a9b6).
+      if (priority_ < 0) {
         rex::thread::Sleep(std::chrono::microseconds(100));
       } else {
         rex::thread::MaybeYield();

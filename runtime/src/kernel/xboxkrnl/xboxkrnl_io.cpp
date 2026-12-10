@@ -186,9 +186,11 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
 u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
                      ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attributes,
-                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 open_options) {
+                     ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 share_access,
+                     u32 open_options) {
+  // 6 arguments (share_access en r7, open_options en r8) : open_options était lu dans r7 (rexglue 0eec4fa7).
   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
-                            0, 0, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                            0, share_access, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
                             open_options);
 }
 
@@ -462,7 +464,8 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
     return X_STATUS_INVALID_HANDLE;
   }
 
-  uint64_t timeout_ticks = timeout ? static_cast<uint32_t>(*timeout)
+  // délai relatif = négatif : les 64 bits sont nécessaires (tronqué à 32 bits auparavant, rexglue 1266bae5)
+  uint64_t timeout_ticks = timeout ? static_cast<uint64_t>(*timeout)
                                    : static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
   XIOCompletion::IONotification notification;
   if (port->WaitForNotification(timeout_ticks, &notification)) {

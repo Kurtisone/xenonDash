@@ -472,6 +472,9 @@ void BuilderContext::emit_mid_asm_hook() {
     else if (midAsmHook->second.jumpAddress != 0)
       println("\tgoto loc_{:X};", midAsmHook->second.jumpAddress);
   }
+
+  // Le crochet (code hôte) peut changer le mode flottant : le mode mémorisé n'est plus sûr (rexglue 43c2983d).
+  csrState = CSRState::Unknown;
 }
 
 //=============================================================================
