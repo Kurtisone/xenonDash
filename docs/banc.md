@@ -2,7 +2,7 @@
 
 ## Méthode
 
-- Cause prouvée avant code (gdb batch, watchpoints sur alias mémoire, `--log_flush_interval=1`, `REX_HOOK_RAW`) ; hypothèse réfutée retirée. PPC `tools/ppc_dis.py`, D3D `tools/d3d_match.py`.
+- Cause prouvée avant code (gdb batch, watchpoints sur alias mémoire, `--log_flush_interval=1`, `REX_HOOK_RAW`) ; hypothèse réfutée retirée. PPC `tools/re/ppc_dis.py`, D3D `tools/d3d_match.py`.
 - **`tools/banc.py`** `start keys shot wait cpu grep stop` : comme l'AppImage, copie bibliothèque (`XENONDASH_LIBRARY_DIR`, sinon scan réécrit `~/.local/share/xenondash/library`), Xvfb sans pointeur, arrêt par PID. Autre version : `--build … --unset DASH_XAM_MODULE --unset DASH_PROFILE_MODE`. `--appimage`. ⚠ `--data D` MODIFIE D. `cpu` : écarter `llvmpipe-*`. Plantage : `--gdb` (pile, instruction, registres → `out.log`), `--gdb-pre F`, `--gdb-x F`.
 - **`tools/banc_suite.py run`** (~4 min, rc 0/1) : Welcome, My Xbox, Game/Video Library, Console Settings, Screen Resolution, Guide, Sign In, Guide connecté ; captures vs réfs ; log sans `*** STOP`/`[fibre]`, découverte affichage présente, 0 `[error]` hors `ERROR_ALLOWED` (vide) ; CPU/fil après Guide. Régressions témoins `--env DASH_VIDEO_DISCOVERY=0`, `DASH_XAM_FIBER_FIX=0`. Réfs `<copie principale>/work/banc/refs/2.0.13604.0` ; changement voulu : 2 `run`, regarder, `refs <exec> --calib <autre>` ; `init` refait l'instantané.
 - **Watchpoint in-process** (qui écrit ?) : `perf_event_open` `PERF_TYPE_BREAKPOINT`, `HW_BREAKPOINT_W`, `bp_addr`=hôte, `sigtrap=1 remove_on_exec=1 inherit=1 inherit_thread=1`, sur chaque `/proc/self/task` ; SIGTRAP `si_code==TRAP_PERF` → `backtrace_symbols_fd`, chaîner. OK avec `ptrace_scope=1 perf_event_paranoid=2`. Code temporaire `dashboards/<v>/src/` (GLOB), à retirer.

@@ -1,5 +1,5 @@
 # Symboles de XAM (xam.xex) 2.0.13604 (Dashboard Kinect) : noms et commentaires issus de notre analyse, aucun symbole Microsoft.
-# Lu par tools/ghidra/xd_ghidra.py (projet Ghidra : noms et commentaires d'en-tête) et tools/function_inventory.py (colonne « nom »).
+# Lu par tools/ghidra/xd_ghidra.py (projet Ghidra : noms et commentaires d'en-tête) et tools/re/function_inventory.py (colonne « nom »).
 # Colonnes séparées par des tabulations : adresse, nom (vide = garder le nom automatique : export, import ou sub_XXXXXXXX),
 # commentaire. Une adresse hors code devient une étiquette de donnée. Ne nommer que ce qui est établi (mesure, code lu) ;
 # une hypothèse se signale dans le commentaire.
