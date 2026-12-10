@@ -7,7 +7,7 @@ python3 tools/ghidra/xd_ghidra.py import xam|dash|signin|gamerprofile|createprof
 python3 tools/ghidra/xd_ghidra.py decompile xam sub_819BE610 XamFiber_Switch    # 1 .c/fn
 python3 tools/ghidra/xd_ghidra.py apply xam        # après édition symbols/2.0.13604.0/xam.tsv
 python3 tools/ghidra/xd_ghidra.py entries <m>      # liste sans Ghidra
-python3 tools/function_inventory.py xam --find XamFiber
+python3 tools/re/function_inventory.py xam --find XamFiber
 ```
 - Projet `xd13604.gpr` dans `work/ghidra/2.0.13604.0/` de la copie PRINCIPALE (`XD_GHIDRA_WORK` ; refuse un chemin avec `.claude`) ; jamais au dépôt. GUI `ghidraRun` : fermer avant CLI (verrou).
 - XUI (base `90100000`, 1 programme chacun ; XEX `<données>/flash/`) : `lr=0x901…` → `grep -l "lr = 0x<lr>;" dashboards/2.0.13604.0/generated/dash/*/dash_recomp.*.cpp`. Chaînes `XUIS` (1/langue, UTF-8 NUL après en-tête 12 o, anglais en 1er) ; index `XuiLookupStringTableByIndex` = texte de boîte.

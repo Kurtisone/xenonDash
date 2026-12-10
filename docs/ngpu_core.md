@@ -74,7 +74,7 @@ Adresses, tables, rampe d'affichage : `historique/ngpu_core.md`.
 ## Shaders
 
 - Conteneur BE : `flags` (`102A1100` PS, `102A1101` VS), virtualSize, physicalSize, constantTableOffset (CTAB), definitionTableOffset, shaderOffset ; microcode `c+virtualSize+physicalOffset` ; ✗ loop/call. Jamais versionnés.
-- Outils : `build_xenosrecomp.sh` (compile `xenosrecomp/`+dxc ; `CC=clang CXX=clang++`, sans `NDEBUG` : asserts = seule détection), `xenos_batch.py` (1 proc/shader → `dxc-linux -spirv`), `dash_shaders.py extract|translate|keys|missing` (⚠ `xxhsum`≤0.8.1), `hud_shaders.py`, `analyse_d3d.py shaders|familles|cf|api|who|extract`.
+- Outils : `build_xenosrecomp.sh` (compile `xenosrecomp/`+dxc ; `CC=clang CXX=clang++`, sans `NDEBUG` : asserts = seule détection), `xenos_batch.py` (1 proc/shader → `dxc-linux -spirv`), `dash_shaders.py extract|translate|keys|missing` (⚠ `xxhsum`≤0.8.1), `hud_shaders.py`, `re/analyse_d3d.py shaders|familles|cf|api|who|extract`.
 - Modifications vs amont (numéros = `xenosrecomp/ORIGIN.md`) : 0001 clé microcode (sans zstd) ; 0002 sans table constantes + cN/sN non nommés ; 0003-4 Trials (memexport, lod cube) `XENOS_RECOMP_TRIALS` ; 0005 tfetch masqué 16 ; 0006 samplelevel VS + dédoublonnage ; 0007 texcoord8 ; 0008 en-têtes VS 13604 ; 0009 vfetch indexé ; 0010 boucles PS ; 0011 dashnui 64 registres, export non nommé sauté ; 0012 génériques : shader sauté non fatal, VS kill/interpolateurs ; 0013 décalage des fetchs 3D.
 - 13604 : 258 conteneurs. ✗ VS à tfetch (sampler 19 ; XenosRecomp 0-15, noyau 16 fetch) ex `2F1495350021EBE2` (créé à l'exécution). Échecs : `<root>/shaders/<partie>-echecs.txt`.
 - 6770 : 221 (UI 70 ✓ ; WMV 151 : 64 VS memexport ✗). 

@@ -1,5 +1,5 @@
 // native_gpu : D3D9 2.0.2099.16 lie dans xam.xex 13604 (rendu du HUD : boites de message, clavier, connexion...), adresses et decalages
-// du peripherique. Retrouves a la main (desassemblage tools/ppc_dis.py du code genere de XAM, traces des appels, comparaison des groupes
+// du peripherique. Retrouves a la main (desassemblage tools/re/ppc_dis.py du code genere de XAM, traces des appels, comparaison des groupes
 // de registres du peripherique avec les tampons de commandes), voir docs/xam_recompile.md palier N2. Des adresses et des nombres seulement.
 #pragma once
 

@@ -12,6 +12,7 @@ Recompilation statique : `runtime/` (dérivé ReXGlue ← Xenia : codegen `rexgl
 | `native_gpu/` | lib OBJECT `xenondash_native_gpu` (dépend de `rex::runtime`, lie `ngpu_core`) : façades du D3D invité par version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), crochets `d3d_trace.cpp`, GPU nul + relais de rappels `null_gpu.cpp`, HUD XAM `hud_front.cpp`, fenêtre SDL + Vulkan `vk_backend.cpp` ; aussi compilée par `tools/templates/game/` ; `NGPU_CORE=OFF` (6770) = ancien rendu `hooks_draw.cpp`, oracle |
 | `games/<TitleID>/` | recettes ; `games.example.toml` |
 | `runtime/` | ex-`xenondash-sdk` (fusionné avec historique 1/12) : `src/`, `include/rex/`, `resources/templates/`, `thirdparty/` (sous-modules FFmpeg, SDL, fmt…) |
+| `tools/` | chaîne à plat : `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), banc (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), jeux (`recipe_build.py`, `game_library.py`), formats embarqués (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`) ; `tools/re/` = analyses ponctuelles (désassemblage, graphe d'appels, couverture, inventaire, NAND, XZP, SPA) ; `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/d3d_signatures/` |
 | `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | build auto runtime → `out/runtime/` |
 | `xenosrecomp/` | traducteur de shaders (sources intégrées, `ORIGIN.md`) |
 | `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | non versionnés |
@@ -130,7 +131,7 @@ Blades : polices/flash via XeBuilds (`--flash-dir`).
 
 ## Inventaire / adresses
 
-`tools/function_inventory.py <module> --summary|--find|--role|--top|--top-calls|--tsv|--json` (`dash xam dash/{hud,signin,createprofile,gamerprofile,deviceselector,ximecore,vk}`).
+`tools/re/function_inventory.py <module> --summary|--find|--role|--top|--top-calls|--tsv|--json` (`dash xam dash/{hud,signin,createprofile,gamerprofile,deviceselector,ximecore,vk}`).
 13604 : `9218EAB0` présentation (VdSwap), `921AE620` boucle rendu/événements (`ExCreateThread`, ctx `40004F18`), `92172B48` pilote d'image, `92173B80` entrée pompe, `9217F108` trampoline fil.
 
 ## Licences

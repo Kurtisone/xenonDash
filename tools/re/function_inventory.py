@@ -34,7 +34,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Rôles : mots-clés d'imports -> rôle. Le premier qui correspond gagne ; l'ordre compte donc du plus
 # spécifique au plus général.
