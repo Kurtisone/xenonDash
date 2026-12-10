@@ -1,9 +1,10 @@
 # Resume
 
-## State (2026-12-07)
+## State (2026-12-10)
 
 - AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/XenonDash-Kinect.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
 - Fixed 1/12 evening, RECHECK on Deck: post-sign-in freeze (`XamIsUIActive` = HLE ∨ XAM export `0x81BFCB8C`+164; `DASH_UIACTIVE_SCENES=1` = old criterion); Kinect Tuner in settings → XAM; Vulkan present w/ bounded wait (Wayland).
+- Fixed 10/12, ✓ Deck: Kinect box black (stale XenosRecomp shipped by make_appimage → `banc.md`); KA rebuilt every launch: AppRun `wait_builds` (verify Deck, `PLAN.md`).
 - Always-on logs: `[gel]` (`dash.xex` wait loop); `[nui] trame de squelettes` (6 states, on change + every 60 s). Deck: `~/.local/share/xenondash/logs/`, report `AppImage --diag`; summary `tools/xd log f`.
 - Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Single repo, runtime in `runtime/` (✗ SDK submodule, `sdk/`, `XD_SDK`). UIs: Blades 1888-6770, NXE 7357-9199 (✗ ported), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` = only Kinect version (avatar editor in `avatar/`) (`main.cpp`: `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
@@ -26,7 +27,7 @@
 
 Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`): CAUSES 1-11, fixes, variables → `kinect.md` "Black view", "Variables". ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`.
 Open (order):
-1. Wave → Hub ✓ replay, ✗ Deck 5/12 ("wave" icon w/o validation): Deck NUI rate 9.4-11.3 skeletons/s (25-31 ms/buffer, `5a9a08fd`), target ≤ 11 ms/buffer; bench gains (draws 9.65 → 5.0 ms, conversion 4.1 → 1.6 ms) to measure on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
+1. Wave → Hub ✓ replay; Deck 10/12 (`6bcedc09`, log `221820`): 9.0 skeleton frames/s, tracking 100 %, wave stroke adapted 3 → 2 frames, player engaged (`XamNuiHudSetEngagedTrackingID` called by recompiled XAM, engaged 0 → 2: first time on Deck; 5/12 never). Hub opening by wave: ask user. Target ≤ 11 ms/buffer still unmeasured on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
 2. Tuner: angle ✓, image/silhouette/tracking ✗ (k_16 linear texture) → `kinect.md`.
 3. Kinect Sign in empty (sender of scene's XUI msg ✗) → `kinect.md`.
 4. OOBE FIRSTUSE ignores keys: `dash.{NuiFirstUse,natalpregame,firstuse}.xex` ✓ built 7/12, ✗ never loaded (trigger `sub_92170DC0` not reached); key reaches Continue button `10159`, but focus outside 3-button scene `40063150` ⇒ ✗ who sets initial focus. gdb measurements, addresses → `kinect.md` "OOBE".
