@@ -153,6 +153,10 @@ if [ $BUILD_TOOLS = 1 ] && [ $TOOLCHAIN = 1 ]; then
   fi
 fi
 if [ $BUILD_TOOLS = 1 ]; then
+  # XenosRecomp recompilé (incrémental) avant d'être copié : un binaire périmé de la copie de travail partait tel quel, avec le
+  # shader_common.h des sources ; le Deck régénérait alors ses shaders avec lui (10/12 : 80 SPIR-V de dash/dashnui sur 288
+  # différents, dont CE950F3EB8C7788D, passes du cadre Kinect du menu → cadre noir).
+  bash "$R/tools/build_xenosrecomp.sh" >&2 || { echo "construction de XenosRecomp impossible (tools/build_xenosrecomp.sh)" >&2; exit 1; }
   for need in xenosrecomp/build/XenosRecomp/XenosRecomp; do
     [ -e "$R/$need" ] || { echo "manquant : $need (voir tools/build_xenosrecomp.sh) ; --no-build-tools pour s'en passer" >&2; exit 1; }
   done
