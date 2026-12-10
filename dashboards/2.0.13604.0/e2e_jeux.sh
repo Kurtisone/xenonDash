@@ -4,13 +4,13 @@
 #
 # usage : E2E_GAME=<dossier ou ISO du jeu> [E2E_OUT=<captures>] [E2E_HOME=<HOME de test>] [E2E_DISPLAY=94] \
 #         [E2E_CACHE_FROM=<cache xenondash/games à copier : test rapide sans recompilation>] [E2E_CORES=0-5] \
-#         dashboards/2.0.13604.0-xam/e2e_jeux.sh [xebuild-6770]
+#         dashboards/2.0.13604.0/e2e_jeux.sh [xebuild-6770]
 # Le HOME de test doit être sur un disque (la construction de Skate demande 40 Go libres annoncés, ~0,6 Go réels : XD_MIN_DISK_GB
 # peut être abaissé). Ne touche ni ~/XenonDash ni ~/.local/share/xenondash.
 set -u
 XB=${1:-xebuild-6770}
 R=$(cd "$(dirname "$0")/../.." && pwd)
-V=2.0.13604.0-xam; FW=2.0.13604.0  # variante (AppImage, dossier de données) ; dossier du firmware importé
+V=2.0.13604.0; FW=2.0.13604.0  # variante (AppImage, dossier de données) ; dossier du firmware importé
 AI=$R/out/appimage/XenonDash-Kinect.AppImage  # nom unique produit par tools/make_appimage.sh
 GAME=${E2E_GAME:?E2E_GAME=<dossier du jeu>}
 OUT=${E2E_OUT:-$R/work/e2e-$V}; mkdir -p "$OUT"

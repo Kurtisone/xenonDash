@@ -848,7 +848,7 @@ std::string AvatarEditorExe() {
   std::error_code ec;
   const fs::path beside = fs::path(self).parent_path() / "avatar";
   if (fs::is_regular_file(beside, ec) && beside != self) return beside.string();
-  const std::string from = "/2.0.13604.0-xam/", to = "/2.0.13604.0-avatar/";
+  const std::string from = "/2.0.13604.0/", to = "/2.0.13604.0/avatar/";
   if (const size_t p = self.find(from); p != std::string::npos) {
     std::string dev = self;
     dev.replace(p, from.size(), to);

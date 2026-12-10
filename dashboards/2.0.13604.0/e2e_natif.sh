@@ -1,15 +1,15 @@
 #!/bin/sh
 # Test de bout en bout de l'AppImage native 2.0.13604.0 (docs/ngpu_core.md, « Shaders » et « Build, test, diagnostic ») :
-#   1. reconstruction de l'AppImage (tools/make_appimage.sh 2.0.13604.0-xam) ;
+#   1. reconstruction de l'AppImage (tools/make_appimage.sh 2.0.13604.0) ;
 #   2. HOME et TMPDIR de test sous E2E_DIR (défaut : $TMPDIR/xenondash-e2e-natif) ; aucune variable DASH_NGPU_SHADERS / DASH_HUD_SHADERS ;
 #   3. premier lancement : import de firmware/2.0.13604.0 (+ modules XeBuilds, xam 17559 pour shrdres) puis Dashboard sous Xvfb + lavapipe ;
 #   4. contrôles : aucune ligne « ERREUR SPIR-V » / « introuvable », aucun --gpu_plugin=xenos ; capture PNG ; durées ; tailles ; nombre de shaders.
 #   5. régénération seule (--regen-shaders), chronométrée.
-# usage: dashboards/2.0.13604.0-xam/e2e_natif.sh [secondes_de_jeu] [numéro_d_affichage]   (défaut : 90 s, :92)
+# usage: dashboards/2.0.13604.0/e2e_natif.sh [secondes_de_jeu] [numéro_d_affichage]   (défaut : 90 s, :92)
 # Ne tue que les processus lancés par ce script (par PID). Le dossier E2E_DIR n'est jamais le vrai ~/.local/share/xenondash.
 set -u
 ulimit -c 0
-V=2.0.13604.0-xam; FW=2.0.13604.0; XB=xebuild-6770; T=${1:-90}; DN=${2:-92}
+V=2.0.13604.0; FW=2.0.13604.0; XB=xebuild-6770; T=${1:-90}; DN=${2:-92}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 W=${E2E_DIR:-${TMPDIR:-/tmp}/xenondash-e2e-natif}
 AI=$R/out/appimage/XenonDash-Kinect.AppImage  # nom unique produit par tools/make_appimage.sh

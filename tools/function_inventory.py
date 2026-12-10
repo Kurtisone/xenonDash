@@ -181,7 +181,7 @@ def load_names(version, module):
 def main():
     ap = argparse.ArgumentParser(description="Inventaire des fonctions d'un module recompilé.")
     ap.add_argument("module", help="dossier sous dashboards/<version>/generated/ (dash, xam, dash/hud...)")
-    ap.add_argument("--version", default="2.0.13604.0-xam", help="version du dashboard (défaut 2.0.13604.0-xam)")
+    ap.add_argument("--version", default="2.0.13604.0", help="version du dashboard (défaut 2.0.13604.0)")
     ap.add_argument("--tsv", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--role", default=None)

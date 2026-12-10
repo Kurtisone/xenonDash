@@ -18,7 +18,7 @@ Sous-commandes :
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
 Modules : xam, dash, et les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator). Les XEX sont lus dans --data (dossier de données de l'AppImage, par défaut
-~/.local/share/xenondash/2.0.13604.0-xam). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
+~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
 projet (xd13604.gpr) et les images restent hors du dépôt : ils contiennent du code Microsoft. Ghidra : GHIDRA_INSTALL_DIR,
 sinon /opt/ghidra. Le projet ne doit pas être ouvert dans l'interface de Ghidra pendant une commande (verrou).
 """
@@ -274,7 +274,7 @@ def build_entries(module, data):
     pd = module in PDATA_MODULES
     if pd:
         gen = None
-    elif module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0-avatar)
+    elif module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0/avatar)
         gen = os.path.join(ROOT, "dashboards", VERSION + "-avatar", "generated", "avatar")
     else:
         gen = os.path.join(ROOT, "dashboards", VARIANT, "generated", *(("dash", module) if module in XUI_MODULES else (module,)))

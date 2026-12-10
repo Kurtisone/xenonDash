@@ -97,11 +97,11 @@ Oracle double les appuis : apparier par contenu. Bruit oracle/oracle 0,01 (13604
 ```
 tools/build_xenosrecomp.sh
 python3 -I tools/dash_shaders.py extract <dash.pe> work/bins13604 && python3 -I tools/dash_shaders.py translate work/bins13604 work/shaders13604_keys
-DASH_NGPU_SHADERS=work/shaders13604_keys dashboards/2.0.13604.0-xam/out/build/linux-amd64-relwithdebinfo/dash --game_data_root=<assets>
-python3 -I tools/d3d_match.py analyze dashboards/2.0.13604.0-xam/assets/dash.xex | head    # supported: true
+DASH_NGPU_SHADERS=work/shaders13604_keys dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo/dash --game_data_root=<assets>
+python3 -I tools/d3d_match.py analyze dashboards/2.0.13604.0/assets/dash.xex | head    # supported: true
 cmake -S ngpu_core -B <tmp> -G Ninja && ninja -C <tmp>                                     # noyau seul, CXX=clang++
 python3 tools/framecmp.py --noise o1.png o2.png natif.png
-dashboards/2.0.13604.0-xam/e2e_natif.sh [s] [display]
+dashboards/2.0.13604.0/e2e_natif.sh [s] [display]
 native_gpu/tools/run_headless_native.sh <display> <s> <nom>                                # DASH_BIN=oracle
 ```
 - ⚠ runtime ≠ `librexgpu-xenos.so` copié → oracle plante au boot.

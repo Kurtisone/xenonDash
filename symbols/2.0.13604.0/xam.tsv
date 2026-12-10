@@ -15,7 +15,7 @@ adresse	nom	commentaire
 0x818B58E8		Lit le bit 0x8 de XeKeysGetStatus (non modifiée : seul l'envoi du message de sub_818C1188 est court-circuité).
 0x818C1188		Au démarrage, envoie le message 0x00020023 (boîte « Game Error ») à l'application 254 par sub_8187BA98 si le bit 0x8 de XeKeysGetStatus est absent.
 0x818C4240	XamInput_GetStateCore	Cœur de XamInputGetState (port, drapeaux, &état) ; drapeau système 0x80000000 : celui de signin.xex (voir src_xam_patch/xam_input_patch.cpp).
-0x818CAD20		XGetAVPack : saut direct vers HalGetCurrentAVPack (stub du SDK, remplacé par dashboards/2.0.13604.0-xam/src/kernel_video_output.cpp).
+0x818CAD20		XGetAVPack : saut direct vers HalGetCurrentAVPack (stub du SDK, remplacé par dashboards/2.0.13604.0/src/kernel_video_output.cpp).
 0x818CAD28		Réglage XConfig (catégorie 3, n° 11, 4 octets ; 0x10001 s'il est nul), ou 2 si HalGetCurrentAVPack vaut 2.
 0x818CD070		Ouvre \Device\DeviceAuth (authentification des périphériques de stockage) ; neutralisée (xam_overrides.toml, src/xam_neutralize.cpp).
 0x819BE580	XamFiberQueue_Resume	Reprend la fibre d'une requête (r4, fibre en +0xC) par XamFiber_SwitchTo(fibre, obj+0x60, obj+0x64) ; si la requête est terminée (type 0xF en +0x24), la libère (sub_819BE0E8) et décrémente le compte obj+0x3C sous la section critique obj+0x18 (obj+0x40 = 1 à zéro). Décompilé par Ghidra (2026-11-25).

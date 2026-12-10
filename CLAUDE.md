@@ -1,7 +1,7 @@
 # XenonDash (docs agent, format dense)
 
 Dashboards X360 → natif Linux : `dash.xex`+`xam.xex`+modules XUI recompilés C++ (runtime ReXGlue dérivé `runtime/`), D3D natif Vulkan (`ngpu_core`), shaders traduits par `xenosrecomp/`, AppImage (Steam Deck).
-Front : Kinect 2.0.13604 (`dashboards/2.0.13604.0-xam`), capteur Kinect natif, jeux recompilés. Blades/Metro reportés.
+Front : Kinect 2.0.13604 (`dashboards/2.0.13604.0`), capteur Kinect natif, jeux recompilés. Blades/Metro reportés.
 Reprise : ce fichier + `docs/REPRISE.md` ; `PLAN.md` et le reste à la demande.
 
 Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; ✓ fait ; ✗ absent/non fait ; `a/b{x,y}` = expansion ; adresses = invitées hex.
@@ -23,7 +23,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | cmd | effet |
 |---|---|
 | `status` | git, branches, worktrees, empreinte runtime, disque, processus de test |
-| `build` | runtime (+ codegen de tous les modules si `generated/inputs.sha256` absent) + Dashboard 13604-xam + éditeur d'avatar (`-avatar`, `AvatarEditor.xex` lié depuis les données) (preset `linux-amd64-relwithdebinfo`) |
+| `build` | runtime (+ codegen de tous les modules si `generated/inputs.sha256` absent) + Dashboard 13604 + éditeur d'avatar (`avatar/`, `AvatarEditor.xex` lié depuis les données) (preset `linux-amd64-relwithdebinfo`) |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect-deck.AppImage`, taille, sha256 |
 | `test` | Python rapides ; `--suite` banc visuel ~4 min ; `--runtime` catch2 |
@@ -35,7 +35,7 @@ Notation docs : `→` donne/puis ; ⚠ piège ; `?` hypothèse non mesurée ; �
 | `sync` | exige arbre propre ; `push origin HEAD:main`, ff main local, purge branches/worktrees fusionnés |
 | `worktree n` | worktree jetable + assets (hardlinks) + sous-modules |
 
-`-q` (ou `XD_QUIET=1`) : sorties des outils dans `out/xd/*.log`, écran = 1 ligne + erreurs/fin si échec (défaut des agents). `--dry-run` : `build appimage run clean sync worktree`. À froid : runtime 3-10 min, codegen 2-6, Dashboard ~10. Requis : `dashboards/2.0.13604.0-xam/assets/` (hors dépôt).
+`-q` (ou `XD_QUIET=1`) : sorties des outils dans `out/xd/*.log`, écran = 1 ligne + erreurs/fin si échec (défaut des agents). `--dry-run` : `build appimage run clean sync worktree`. À froid : runtime 3-10 min, codegen 2-6, Dashboard ~10. Requis : `dashboards/2.0.13604.0/assets/` (hors dépôt).
 `test` : 27 tests, dont `test_docs.py` (cohérence docs ↔ code) ; worktree : décodeur XEX emprunté à la copie principale.
 
 ## Carte

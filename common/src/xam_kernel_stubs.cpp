@@ -11,7 +11,7 @@
 //  - XeKeysGetStatus     : état du magasin de clés. Succès : les clés « locales » du palier N4
 //                          (XeKeysObfuscate/UnObfuscate de kernel_obfuscate.cpp) sont prêtes.
 //
-// Signatures relevées dans le code recompilé (dashboards/2.0.13604.0-xam/generated/xam/) :
+// Signatures relevées dans le code recompilé (dashboards/2.0.13604.0/generated/xam/) :
 //   HalSendSMCMessage(r3 = buffer d'entree, r4 = buffer de sortie) ; retour teste `< 0`, donc
 //   0 = succes. EtxProducerRegister et XeKeysGetStatus ne sont pas inspectés au-delà de r3.
 #include <algorithm>

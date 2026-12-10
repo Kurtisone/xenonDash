@@ -1,4 +1,4 @@
-# XAM, HUD, XUI 13604 recompilés (`dashboards/2.0.13604.0-xam`)
+# XAM, HUD, XUI 13604 recompilés (`dashboards/2.0.13604.0`)
 
 Chargés dans le processus du Dashboard, rendu natif. Mesures nov. 2026 au banc. Paliers A-N5 et correctifs datés : `historique/xam_recompile.md`.
 
@@ -24,7 +24,7 @@ palier A XAM décodé + codegen · palier B hub noir = tables de fonctions super
 | nuihud | `\sep\20352400\nuihud.xex` | | `85500000` | HUD NUI |
 | Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | | `85600000` | |
 
-`huduiskin.xex` = ressources (`XamStrings.xus`), pas de code. `AvatarEditor.xex` = exe séparé (`dashboards/2.0.13604.0-avatar`).
+`huduiskin.xex` = ressources (`XamStrings.xus`), pas de code. `AvatarEditor.xex` = exe séparé (`dashboards/2.0.13604.0/avatar`).
 
 ## Bases et tables
 

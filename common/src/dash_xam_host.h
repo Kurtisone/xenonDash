@@ -1,7 +1,7 @@
 // xenondash common - hôte de XAM recompilé, partagé par le Dashboard et par les jeux (mode titre).
 //
 // Sur la console XAM vit dans le processus système et sert tous les titres. Ici XAM 13604 recompilé (libdash_xam.so et ses modules
-// XUI libdash_*.so, construits par dashboards/2.0.13604.0-xam) est chargé dans le processus de l'exécutable natif :
+// XUI libdash_*.so, construits par dashboards/2.0.13604.0) est chargé dans le processus de l'exécutable natif :
 //   - Dashboard (dash, avatar) : game_data_root est le dossier de données du Dashboard (flash, disque dur, partition système étendue) ;
 //   - jeu (mode titre, games/_generic avec XD_XAM) : le jeu est dans le lecteur (\Device\CdRom0, game:, d:), le disque dur, la flash et
 //     la partition système étendue sont ceux du Dashboard (data_root), et TOUS les imports xam.xex du jeu vont à XAM recompilé.

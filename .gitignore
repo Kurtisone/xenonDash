@@ -19,6 +19,8 @@ dashboards/*/generated/xam/
 
 # Produits de compilation, exécutions, sorties d'analyse
 dashboards/*/out/
+dashboards/*/avatar/out/
+dashboards/*/avatar/assets/
 dashboards/*/runs/
 dashboards/*/*.log
 tools/xexinfo/build/
@@ -37,3 +39,5 @@ docs/inventaire/*.tsv
 docs/inventaire/*.json
 dashboards/*/generated/inputs.sha256
 dashboards/*/generated/*/codegen.d
+dashboards/*/avatar/generated/inputs.sha256
+dashboards/*/avatar/generated/*/codegen.d

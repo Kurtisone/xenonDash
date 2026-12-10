@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test d'un AppImage : HOME temporaire (work/apphome-<v>), import depuis firmware/, Dashboard sous Xvfb + lavapipe,
 # capture dans dashboards/<v>/runs/preuves/p6_<v>.png.  usage: tools/test_appimage.sh <version> <xebuild-dir> [secondes]
-# <version> : celle passée à tools/make_appimage.sh (ex. 2.0.13604.0-xam) ; le firmware importé est firmware/<version sans -xam>.
+# <version> : celle passée à tools/make_appimage.sh (ex. 2.0.13604.0) ; le firmware importé est firmware/<version>.
 set -u
 V=$1; XB=$2; T=${3:-60}
 FW=${V%-xam}

@@ -9,3 +9,10 @@ out_directory_path = "generated/dash"
 # dash_overrides.toml : corrections manuelles (versionnées à la main) ;
 # overrides.toml : corrections automatiques, écrites par tools/port_dashboard.sh.
 includes = ["dash_overrides.toml", "overrides.toml"]
+
+# XAM 17559 recompilé comme module (DLL ReXGlue), chargé par le Dashboard à la place du XAM HLE (P4 ; ex-variante 2.0.17559.0-xam).
+[[modules]]
+file_path = "assets/flash/xam.xex"
+guest_path = "game:\\xam.xex"
+out_directory_path = "generated/xam"
+includes = ["overrides/xam_overrides.toml", "overrides/xam_auto_overrides.toml"]

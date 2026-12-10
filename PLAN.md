@@ -1,6 +1,6 @@
 # Plan
 
-But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17559), natif (D3D + XAM recompilés), AppImage, lance des jeux recompilés. Front : Kinect ; Blades/Metro reportés (demande utilisateur). Récit : `docs/historique/plan-2026-12.md`.
+But : 1 version/interface (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zéro variante, natif (D3D + XAM recompilés), AppImage, lance des jeux recompilés. Front : Kinect ; Blades/Metro reportés (demande utilisateur). Récit : `docs/historique/plan-2026-12.md`.
 
 ## Décisions
 
@@ -11,7 +11,7 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 
 ## Phases
 
-✓ P0 multi-versions, P1 STFS, P2 chaîne de portage, P5 lancement jeux, P6 AppImage, P7 natif Kinect. ~✓ P4 XAM recompilé, P8 recompilation à la demande. P3 Blades : partiel, reporté.
+✓ P0 multi-versions, P1 STFS, P2 chaîne de portage, P5 lancement jeux, P6 AppImage, P7 natif Kinect. ~✓ P4 XAM recompilé, P8 recompilation à la demande. P3 Blades : partiel, reporté. ✗ 6770 en XAM recompilé (XAM = base 1888 chiffrée + delta : `xam.xex` complet à trouver) ; ✗ 17559 démarré par défaut sur XAM recompilé (`DASH_XAM_MODULE` dans `main.cpp`, mesurer) ; ✗ portage 9199 NXE.
 
 ## To-Do Kinect 13604 (priorité ; ~ = en cours/à vérifier Deck)
 
@@ -32,7 +32,7 @@ But : 1 version/interface, la plus récente (Blades 6770, Kinect 13604, Metro 17
 
 ## Entretien
 
-- ✗ **Décision utilisateur** : `dashboards/2.0.13604.0-avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
+- ✗ **Décision utilisateur** : `dashboards/2.0.13604.0/avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
 - ✓ Tests runtime 1707/1707 (3/12) : `to_sys`/`from_sys` en 100 ns (ns int64 de libstdc++ débordait avant 1677 : FILETIME nul → 2185), test Depfile (échappement), `vrsqrtefp128` = estimation Xenon (table), pas Xenia exact.
 - ~ **Amont ReXGlue v0.12** (`880528c8`, 461 commits après `c94f5eb`, réorganisé) : reprise ciblée décidée 3/12, `git fetch https://github.com/rexglue/rexglue-sdk main:refs/amont/main`.
   - ✓ repris : `a04d6fcf` lock_count BE, `6937495b` fibre d'un autre fil, `56bebb0e` borne NT→steady, `5b8e119e` vue physique brute RW, `8e53fff3` `%n`, `15e5db88` `REX_STUB_RETURN`, `d6315951` journal `RtlRaiseException`, `c901aa7f` `vmaxuw`, `77bbb7d3` `vsl`, `d8a93be7` csr masqué, `b25227b5`/chrono (tests).

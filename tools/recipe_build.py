@@ -52,12 +52,12 @@ ENGINE_REV = 2   # a incrementer quand la disposition des produits du cache (bin
 # modules (0x84800000-0x856xxxxx) recouvriraient la table du jeu placee par defaut a la fin de son image (Kinect Adventures! : 0x83DE0000,
 # ~37 Mo) : la table du jeu est deplacee au-dessus (le runtime refuse tout recouvrement au chargement).
 XAM_TITLE_TABLE_BASE = 0x86000000
-# Bibliotheques des modules de XAM 13604 recompiles (dashboards/2.0.13604.0-xam) ; dashnui et dash.nuihub sont des modules du Dashboard.
+# Bibliotheques des modules de XAM 13604 recompiles (dashboards/2.0.13604.0) ; dashnui et dash.nuihub sont des modules du Dashboard.
 XAM_LIBS_SKIP = ("libdash_dashnui.so", "libdash_dash_nuihub.so")
 
 
 def xam_libs_dir():
-    d = os.environ.get("XD_XAM_LIBS") or os.path.join(ROOT, "dashboards", "2.0.13604.0-xam", "out", "build", "linux-amd64-relwithdebinfo")
+    d = os.environ.get("XD_XAM_LIBS") or os.path.join(ROOT, "dashboards", "2.0.13604.0", "out", "build", "linux-amd64-relwithdebinfo")
     return d if os.path.isfile(os.path.join(d, "libdash_xam.so")) else None
 
 
@@ -1011,7 +1011,7 @@ class Build:
             self.xam, why = xam_title_wanted(self.xex, self.image_path)
             if self.xam and not xam_libs_dir():
                 log(f"AVERTISSEMENT : XAM recompile voulu ({why}) mais libdash_xam.so introuvable (XD_XAM_LIBS) : le jeu demarrera "
-                    "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0-xam)")
+                    "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0)")
             log(f"XAM 13604 recompile dans le processus du jeu : {'oui' if self.xam else 'non'} ({why})")
         xam_dir = os.path.join(proj, "xam")
         if self.xam:
