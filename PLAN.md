@@ -35,8 +35,7 @@ But : 1 version/interface (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), z�
 - ✗ **Décision utilisateur** : `dashboards/2.0.13604.0/avatar/generated/` (95 fichiers MS traduits versionnés) ; purge d'historique = force-push.
 - ✓ Amont ReXGlue v0.12 (`880528c8`) : reprise ciblée faite 3/12 (lots 1-3 ; écartés : modèle objets/fils v0.12, `b5c771f9` certificat fabriqué, signature déjà servie par `kernel_localkey.cpp`) ; tests runtime 1707/1707 ; détail → `historique/plan-2026-12.md` « Entretien ». Suivre : `git fetch https://github.com/rexglue/rexglue-sdk main:refs/amont/main`.
 - ✗ `work/notes/` (hors dépôt, cité par `kinect.md`) : exemplaire unique ; sauvegarder ou distiller.
-- ✗ `XENOS_RECOMP_TRIALS` activé nulle part (Trials refusé) : garder ou retirer les extensions Trials de `xenosrecomp/` (0003-4, code à nous).
-- ✗ XenonRecomp (`xexinfo`) encore cloné dans `third_party/` : intégrer ?
+- ✓ XenonRecomp (`xexinfo`) : clone à révision fixée dans `third_party/` gardé (décision 10/12 ; `tools/build_xexinfo.sh`).
 
 ## Risques
 

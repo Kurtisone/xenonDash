@@ -41,17 +41,7 @@ struct PushConstants
 #define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
 #define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
 #define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
-#ifdef XENOS_TRIALS_EXT
-#define g_PosScale                 vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 288)
-#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 360)
-#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 372)
-#define g_TexExpScale(i)           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 296 + (i) * 4)
-#define g_TexBiasBits(i)           ((vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 392 + ((i) >> 3) * 4) >> (((i) & 7) * 4)) & 15)
-// Memory export: the buffer that holds the exported guest memory, and its regions (guest start and end in bytes, offset).
-#define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 384)
-#define g_ExportRegions            (g_PushConstants.SharedConstants + 400)
-#define EXPORT_REGION_COUNT        8
-#elif defined(XENOS_NGPU_EXT)
+#ifdef XENOS_NGPU_EXT
 // Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
 // position (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du viewport).
 #define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 1376)
@@ -74,10 +64,6 @@ struct PushConstants
     float2 g_HalfPixelOffset : packoffset(c16.z); \
     float g_AlphaThreshold : packoffset(c17.x);
 
-#ifdef XENOS_TRIALS_EXT
-#define g_ScreenMul float3(1.0, 1.0, 1.0)
-#define g_ScreenAdd float3(0.0, 0.0, 0.0)
-#endif
 
 uint g_SpecConstants();
 
@@ -147,7 +133,7 @@ float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex,
 }
 #endif
 
-#if defined(XENOS_TRIALS_EXT) || defined(XENOS_NGPU_EXT)
+#ifdef XENOS_NGPU_EXT
 #ifdef __spirv__
 
 // Memory export, as the SDK's translator does it: eA holds the stream (base address, index, format, count) in the
@@ -304,35 +290,6 @@ void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4
 #endif
 #endif
 
-#ifdef XENOS_TRIALS_EXT
-// A level the shader picked (setTexLOD), and texel rather than normalized coordinates.
-float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
-{
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    uint width, height, levels;
-    texture.GetDimensions(0, width, height, levels);
-    // A level past the last one reads zero (the page table's seed frames fetch level 8 of 8 to start a level over).
-    if (uint(max(lod, 0.0)) >= levels)
-        return 0.0;
-    texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
-    float2 dimensions = float2(width, height);
-    float2 uv = denormalized ? (texCoord + offset) / dimensions : texCoord + offset / dimensions;
-    return texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod);
-}
-
-float compTexLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord)
-{
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return texture.CalculateLevelOfDetail(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
-}
-
-float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
-{
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset) / getTexture2DDimensions(texture));
-}
-
-#endif
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
@@ -434,13 +391,6 @@ float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, flo
     return XENOS_SAMPLE(g_TextureCubeDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
 }
 
-#ifdef XENOS_TRIALS_EXT
-float4 texBias(uint bits, float4 value)
-{
-    return select(bool4(bits & 1, bits & 2, bits & 4, bits & 8), value * 2.0 - 1.0, value);
-}
-
-#endif
 float4 tfetchR11G11B10(uint4 value)
 {
     if (g_SpecConstants() & SPEC_CONSTANT_R11G11B10_NORMAL)

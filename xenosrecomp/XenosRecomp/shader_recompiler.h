@@ -29,8 +29,7 @@ struct ShaderRecompiler : StringBuffer
     bool isPixelShader = false;
     bool invalid = false;   // conteneur incohérent (table de définitions hors bornes) : le shader est écarté par l'appelant
     bool usesMemoryExport = false;
-    bool trialsExt = false;
-    bool memExportExt = false;  // export memoire (eA/eM) : Trials, ou rendu natif des Dashboards (XENOS_RECOMP_NGPU)
+    bool memExportExt = false;  // export memoire (eA/eM) : rendu natif des Dashboards (XENOS_RECOMP_NGPU)
     bool ngpuExt = false;       // XENOS_RECOMP_NGPU : constantes partagees de ngpu_core (export memoire, transformation VTE)
     const uint8_t* constantTableData = nullptr;
     std::unordered_map<uint32_t, VertexElement> vertexElements;

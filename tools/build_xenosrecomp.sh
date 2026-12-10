@@ -5,7 +5,7 @@
 # Comportements facultatifs du binaire (variables d'environnement à l'exécution) :
 #   XENOS_RECOMP_MICROCODE_KEY=1  clés de cache = hachage du microcode (Skate)
 #   XENOS_RECOMP_NO_ZSTD=1        cache SPIR-V non compressé (Skate)
-#   XENOS_RECOMP_TRIALS=1         extensions de Trials (export mémoire, LOD, pixels invités...)
+#   XENOS_RECOMP_NGPU=1           rendu natif des Dashboards (export mémoire, Denorm, sommets en coordonnées de fenêtre)
 # Sans variable : sortie adaptée au Dashboard 360 (tables de constantes absentes, échantillonneurs non nommés).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

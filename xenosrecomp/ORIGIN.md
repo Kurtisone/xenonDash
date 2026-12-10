@@ -8,13 +8,13 @@ Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux co
 | 0001 | Skate1Native (GPL-3.0) | clé = hachage microcode, SPIR-V sans zstd, normales demi-flottantes, registres non nommés |
 | 0002 | XenonDash | shaders sans table de constantes, échantillonneurs non nommés |
 | 0003 | XenonDash, écrit pour le fork Trials ReVolution (`tools/native/xenosrecomp.patch`, 473/473 lignes `git blame` Kurtisone) | memexport, LOD texture, branche else, cube, pixels invités |
-| 0004 | XenonDash | 0003 derrière `XENOS_RECOMP_TRIALS` |
+| 0004 | XenonDash | 0003 derrière `XENOS_RECOMP_TRIALS` ; partie propre à Trials (LOD, `texBias`, échelle d'exposant, cube `yxzz`, pixels invités, i16/i17) retirée le 2026-12-10 (Trials refusé ; SPIR-V identique sur 221 shaders × 2 modes) ; memexport/Denorm/SetpInv/oPos conservés sous `XENOS_RECOMP_NGPU` |
 | 0005 | XenonDash | indice tfetch masqué à 16 échantillonneurs |
 | 0006 | XenonDash | `SampleLevel` en VS, entrées dédoublonnées |
 | 0007 | XenonDash | locations TexCoord 8+ |
 | 0008 | XenonDash | en-têtes VS 13604 : listes compactées, fetch non déclarées, textures 1D |
 | 0009 | XenonDash | vfetch indexé (palettes d'os) |
-| 0010 | XenonDash | constantes de boucle PS i16..31 hors Trials |
+| 0010 | XenonDash | constantes de boucle PS i16..31 |
 | 0011 | XenonDash | 64 registres, exports mémoire sans nom omis (dashnui) |
 | 0012 | XenonDash | shader invalide/refusé DXC écarté, VS kill, interpolants Normal+, booléens sans nom |
 | 0013 | XenonDash | décalage en texels des fetchs 3D (`tfetch3D(…, offset)`) : couches des 2D empilées (dashnui) |
