@@ -78,6 +78,10 @@ struct Hud {
   uint32_t idle_phase = 0;
   float frame_dim = 1.0f;  // facteur du fond atténué demandé par cette image (voir ExecuteDraw), 1 = aucun
   bool need_clear = true;  // l'overlay est redessine entierement a chaque image : la cible est remise a zero (transparent) avant le premier dessin
+  // Bases EDRAM (RB_COLOR_INFO & 0xFFF) resolues depuis leur dernier effacement : effacees avant leur prochain dessin. Par surface et non
+  // globalement : un Resolve en cours d'image d'une surface intermediaire (XuiTextureSurface des poignees laterales de la Kinect, Sign in)
+  // effacait sinon la cible principale et tout ce qui y etait deja dessine (profils absents, seul le titre dessine apres restait).
+  std::set<uint32_t> resolved_edram;
   std::unordered_map<uint32_t, HudObject> objects;
   std::unordered_map<uint64_t, std::vector<uint8_t>> containers;  // cle -> conteneur converti (partie virtuelle puis physique)
   std::map<std::string, int> missing;
@@ -346,7 +350,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   if (!vs || !ps) return skip("objet shader illisible");
   if (!g.containers.count(vs->key) || !g.containers.count(ps->key)) return skip("shader non traduit");
   BeginFrameIfNeeded();
-  if (g.need_clear) {
+  if (g.need_clear || g.resolved_edram.erase(xenos::DeviceState{state}.Reg(0x2001) & 0xFFF)) {
     // Ni D3D (aucun Clear dans la boucle d'image du HUD) ni le Resolve (drapeaux 0) ne vident la cible : la scene XUI est redessinee entierement a
     // chaque image sur une surface transparente. Sans cet effacement, les images successives s'empilent (traces de l'animation de la boite).
     g.need_clear = false;
@@ -658,7 +662,7 @@ void Handle(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCConte
                      resolve.rect[2], resolve.rect[3], resolve.dest_x, resolve.dest_y, dest, xenos::DeviceState{g.shadow}.Reg(0x231A),
                      xenos::DeviceState{g.shadow}.Reg(0x2000), xenos::DeviceState{g.shadow}.Reg(0x2001));
       g.core->renderer().Resolve(resolve);
-      g.need_clear = true;
+      g.resolved_edram.insert(xenos::DeviceState{g.shadow}.Reg(0x2001) & 0xFFF);
       return;
     }
     case kSubmit: {
