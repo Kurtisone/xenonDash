@@ -40,7 +40,7 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 | Capteur Kinect (modèle 1414) | images reçues, mais aucun joueur n'est encore suivi |
 | Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
 | Jeux : Skate | fonctionne ; autres titres à tester (Trials Fusion : image noire, refusé) |
-| Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770, 6717) et Metro (17559) | indisponibles ; non prioritaires |
+| Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770) et Metro (17559) | indisponibles ; non prioritaires |
 
 ## Contrôles
 
