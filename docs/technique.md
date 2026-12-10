@@ -7,7 +7,7 @@ Recompilation statique : `runtime/` (dérivé ReXGlue ← Xenia : codegen `rexgl
 | chemin | contenu |
 |---|---|
 | `common/` | lib OBJECT `xenondash_common` (requis : `REX_HOOK(__imp__…)` liés) : `DashAppBase` (flash, `OnPre/PostSetup`), profil, GPD/succès, contenu, entrées, audio muet, lanceur, redirection XAM, stubs noyau |
-| `dashboards/<v>/` | projet ReXGlue : manifeste, `overrides.toml` (généré, ✗ éditer), `dash_overrides.toml` (manuel), `src/` (tout `*.cpp` compilé), scripts |
+| `dashboards/<v>/` | projet ReXGlue : manifeste, `overrides.toml` (généré, ✗ éditer), `dash_overrides.toml` (manuel), 13604-xam : `overrides/<module>_{,auto_}overrides.toml` par module XAM/XUI, `src/` (tout `*.cpp` compilé), scripts |
 | `ngpu_core/` | noyau de rendu Vulkan générique (reprise Skate1Native sur plume `third_party/plume`) : textures, détuilage, formats, EDRAM, resolves, pipelines, shaders par clé de microcode ; ✗ dépendance runtime/jeu ; `ngpu_core/profiles/skate1` = front de référence, `ngpu_core/tools/replay` = rejeu hors ligne → `ngpu_core.md` |
 | `native_gpu/` | lib OBJECT `xenondash_native_gpu` (dépend de `rex::runtime`, lie `ngpu_core`) : façades du D3D invité par version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), crochets `d3d_trace.cpp`, GPU nul + relais de rappels `null_gpu.cpp`, HUD XAM `hud_front.cpp`, fenêtre SDL + Vulkan `vk_backend.cpp` ; aussi compilée par `tools/templates/game/` ; `NGPU_CORE=OFF` (6770) = ancien rendu `hooks_draw.cpp`, oracle |
 | `games/<TitleID>/` | recettes ; `games.example.toml` |

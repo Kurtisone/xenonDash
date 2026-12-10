@@ -37,7 +37,7 @@ palier A XAM décodé + codegen · palier B hub noir = tables de fonctions super
 
 - `python3 tools/regen_xam_modules.py` après tout changement manifeste/overrides, puis build. Groupes `--target` (codegen charge tous les XEX) : {xam hud vk deviceselector ximecore signin dashnui dash_nuihub}, createprofile, gamerprofile, AvatarMiniCreator, nuihud, NuiTroubleshooter. Chemin ABSOLU du manifeste (sinon empreinte ≠ → CMake régénère tout). Puis `xam_unimpl_patch.py` (crmove `81936D14`, crnot `81936D28`, vavguw `81B19A48`), `gen_module_xam_imports.py` (→ `src_hud/ src_xui/`), NUI : `gen_nui_dash_imports.py`.
 - ⚠ `rexglue codegen --target` isolé écrase `dll_targets.cmake` et `module_registry.cpp` : passer par le script.
-- Overrides `<m>_overrides.toml`/`_auto_` via `tools/codegen_module.py` ; XAM 16 914 fn, 9 non résolues, 83 par pointeur.
+- Overrides `overrides/<m>_overrides.toml` (manuel) / `<m>_auto_overrides.toml` (écrit) via `tools/codegen_module.py` ; XAM 16 914 fn, 9 non résolues, 83 par pointeur.
 - CMake ajoute `generated/<d>/dash_register.cpp` ; `ENABLE_EXPORTS ON` sur `dash` (`xam_skip_device_auth`, `hudd3d_call`, `CallModuleImport`).
 - `xam.xex` (clé XEX1) : `tools/xex_rekey.py` (AES `cryptography`|libcrypto|python ; `XEX_REKEY_AES=`) → retail ; `assets/flash/xam.xex` ET racine (`assets/xam.xex`) ; code chargement 2 = hash de bloc (mauvaise clé). Source `xeBuild-Data-13604.zip`. Version : `xexinfo` (`xboxkrnl v2.0.13604`).
 
