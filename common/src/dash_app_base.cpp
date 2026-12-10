@@ -110,7 +110,7 @@ void DashAppBase::OnPostSetup() {
   dash::hudui::Init(runtime()->kernel_state());
   // La flash (\SystemRoot, \Device\Flash) est montée avant XAM : son point d'entrée lit ces chemins.
   dash::xamrt::MountFlash(runtime()->file_system(), game_data_root() / "flash");
-  // XAM recompilé comme module ReXGlue (voir docs/technique.md, « XAM recompilé ») : hôte partagé avec les jeux (dash_xam_host.h).
+  // XAM recompilé comme module ReXGlue (voir docs/technique.md, « Recompiled XAM ») : hôte partagé avec les jeux (dash_xam_host.h).
   // Actif seulement si le projet déclare le module (`[[modules]]` dans dash_manifest.toml) ET si DASH_XAM_MODULE est défini.
   dash::xamhost::Start(runtime(), {.data_root = game_data_root(), .game_root = {}, .title = false});
   // Session léguée par le processus précédent (Dashboard -> éditeur d'avatar -> Dashboard) : après le lancement du chargement de XAM
