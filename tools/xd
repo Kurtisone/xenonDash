@@ -7,7 +7,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
   build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
-  appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect-deck.AppImage, taille, sha256
+  appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect.AppImage, taille, sha256
   test      tests Python rapides (tools/tests) ; --suite : banc visuel (~4 min) ; --runtime : tests catch2
   run       lance le Dashboard (Xvfb + lavapipe, copie des données) via tools/banc.py, capture PNG, arrêt
   png       convertit une capture PPM ou XWD en PNG (tools/ppm2png.py)
@@ -33,7 +33,7 @@ DASH = os.path.join(RACINE, "dashboards", VERSION)
 AVATAR = os.path.join(DASH, "avatar")
 PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
-DECK = os.path.expanduser("~/XenonDash/XenonDash-Kinect-deck.AppImage")
+COPIE = os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")
 PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "weston")
 
 
@@ -143,7 +143,7 @@ def c_status(a):
     actifs = {n: p for n, p in tout.items() if p}
     print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
     print("== AppImage")
-    for f in (APPIMAGE, DECK):
+    for f in (APPIMAGE, COPIE):
         if os.path.exists(f):
             print(f"{f} : {taille_humaine(os.path.getsize(f))}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(f)))}")
         else:
@@ -188,14 +188,14 @@ def c_appimage(a):
     cmd = [os.path.join(ICI, "make_appimage.sh"), VERSION] + a.extra
     if a.dry_run:
         sh(cmd, dry=True)
-        print(f"[simulation] copie {APPIMAGE} -> {DECK}")
+        print(f"[simulation] copie {APPIMAGE} -> {COPIE}")
         return
     sh(cmd, env=env)
     if not os.path.exists(APPIMAGE):
         erreur(f"AppImage non produite : {APPIMAGE}")
-    os.makedirs(os.path.dirname(DECK), exist_ok=True)
-    shutil.copy2(APPIMAGE, DECK)
-    print(f"AppImage : {DECK}\ntaille : {taille_humaine(os.path.getsize(DECK))}\nsha256 : {sha256(DECK)}")
+    os.makedirs(os.path.dirname(COPIE), exist_ok=True)
+    shutil.copy2(APPIMAGE, COPIE)
+    print(f"AppImage : {COPIE}\ntaille : {taille_humaine(os.path.getsize(COPIE))}\nsha256 : {sha256(COPIE)}")
 
 
 def c_test(a):
