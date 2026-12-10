@@ -23,7 +23,7 @@ if(NOT XD_SKIP_GENERATED_CHECK)
             string(REGEX REPLACE "^\n?file_path = \"([^\"]+)\"" "\\1" _r "${_m}")
             list(APPEND _xd_rels "${_r}")
         endforeach()
-        file(GLOB _xd_ov RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/*overrides.toml)
+        file(GLOB _xd_ov RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/*overrides.toml ${CMAKE_CURRENT_SOURCE_DIR}/overrides/*.toml)
         list(APPEND _xd_rels ${_xd_ov})
         list(REMOVE_DUPLICATES _xd_rels)
         list(SORT _xd_rels)
@@ -177,7 +177,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../native_gpu xenondash_native_g
 target_link_libraries(dash PRIVATE xenondash_native_gpu)
 target_compile_definitions(dash PRIVATE DASH_NATIVE_GPU=1)
 # Le module XAM (DLL chargée par dlopen) appelle des fonctions de l'exécutable (accroches [[midasm_hook]] de
-# xam_overrides.toml, src/xam_neutralize.cpp) : leurs symboles doivent figurer dans la table dynamique de l'exécutable.
+# overrides/xam_overrides.toml, src/xam_neutralize.cpp) : leurs symboles doivent figurer dans la table dynamique de l'exécutable.
 set_target_properties(dash PROPERTIES ENABLE_EXPORTS ON)
 rexglue_setup_target(dash)
 # librexruntime.so à côté de dash (et des libdash_*.so) : lancement sans LD_LIBRARY_PATH.

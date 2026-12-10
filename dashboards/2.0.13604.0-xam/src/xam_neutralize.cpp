@@ -1,6 +1,6 @@
 // Accroches des fonctions de XAM recompilé dont le démarrage est neutralisé (palier G).
 //
-// Chaque fonction est déclarée dans xam_overrides.toml par une entrée [[midasm_hook]] placée à sa première
+// Chaque fonction est déclarée dans overrides/xam_overrides.toml par une entrée [[midasm_hook]] placée à sa première
 // instruction avec `return = true` : le code généré appelle la fonction ci-dessous puis revient sans exécuter le
 // corps d'origine. Les cibles sont des services inutiles au Dashboard ; aucune clé ni protection n'est contournée.
 

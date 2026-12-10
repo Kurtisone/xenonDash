@@ -4,7 +4,7 @@ autre module du manifeste, comme nuihud.xex en 0x90100000 : un codegen sans --ta
 sections et image lues par tools/xexinfo (aucun argument d'adresse), candidats par pointeur écrits dans un fichier temporaire.
 
 usage : codegen_target.py <nom du module (dash_manifest.toml : out_directory_path)> <fichier.xex>
-        (runtime construit au besoin par tools/runtime.py ; écrit dashboards/2.0.13604.0-xam/<nom>_auto_overrides.toml)"""
+        (runtime construit au besoin par tools/runtime.py ; écrit dashboards/2.0.13604.0-xam/overrides/<nom>_auto_overrides.toml)"""
 import os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
 name, xex = sys.argv[1:3]
 manifest = os.path.join(P, "dash_manifest.toml")
-ov = os.path.join(P, f"{name}_auto_overrides.toml")
+ov = os.path.join(P, "overrides", f"{name}_auto_overrides.toml")
 gen = os.path.join(P, "generated/dash", name)
 tmp = tempfile.mkdtemp()
 pe = os.path.join(tmp, "img.pe")

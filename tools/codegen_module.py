@@ -2,7 +2,7 @@
 """Boucle de codegen pour un module seul (xam.xex...) : équivalent de l'étape « codegen » de port_dashboard.py,
 sans le gabarit Dashboard (P4).
 usage: codegen_module.py <projet> <manifeste.toml> <nom> <image.pe> <base_hex> <.text début_hex> <.text taille_hex> <plages data début:fin ...>
-Écrit <projet>/<nom>_auto_overrides.toml (cibles non résolues + fonctions par pointeur)."""
+Écrit <projet>/overrides/<nom>_auto_overrides.toml (cibles non résolues + fonctions par pointeur)."""
 import os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -11,7 +11,7 @@ xd_runtime.ensure()
 proj, manifest, name, pe, base = sys.argv[1:6]
 ts, tsz = int(sys.argv[6], 16), int(sys.argv[7], 16)
 ranges = sys.argv[8:]
-ov = os.path.join(proj, f"{name}_auto_overrides.toml")
+ov = os.path.join(proj, "overrides", f"{name}_auto_overrides.toml")
 gen = os.path.join(proj, "generated", name)
 A = r"0x([0-9A-Fa-f]{8})"
 unres, ptr = {}, {}
