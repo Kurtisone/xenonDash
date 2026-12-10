@@ -12,7 +12,7 @@ export CC=clang CXX=clang++ CFLAGS="$FL" CXXFLAGS="$FL" LDFLAGS="$FL"
 COMMON=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
   -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
   -DCMAKE_CXX_FLAGS="$FL" -DCMAKE_C_FLAGS="$FL" -DCMAKE_EXE_LINKER_FLAGS="$FL" -DCMAKE_SHARED_LINKER_FLAGS="$FL")
-DASHB=dashboards/2.0.13604.0-xam/out/build/native
+DASHB=dashboards/2.0.13604.0/out/build/native
 
 # Runtime (runtime/) : construit ou reconstruit si l'empreinte de ses sources a changé (out/runtime, CFLAGS/CXXFLAGS ci-dessus, ccache).
 # Le configure du Dashboard le ferait aussi (cmake/xenondash_runtime.cmake) ; étape séparée pour un journal lisible.
@@ -20,9 +20,9 @@ echo "== runtime"
 python3 tools/runtime.py ensure
 
 echo "== dash configure + build"
-cmake -S dashboards/2.0.13604.0-xam -B "$DASHB" -G Ninja "${COMMON[@]}"
+cmake -S dashboards/2.0.13604.0 -B "$DASHB" -G Ninja "${COMMON[@]}"
 cmake --build "$DASHB" -j"$J"
 ccache -s || true
 echo "== AppImage"
-APPIMAGE_EXTRACT_AND_RUN=1 BUILD_DIR=native ./tools/make_appimage.sh 2.0.13604.0-xam
+APPIMAGE_EXTRACT_AND_RUN=1 BUILD_DIR=native ./tools/make_appimage.sh 2.0.13604.0
 echo "== DONE"

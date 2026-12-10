@@ -76,7 +76,7 @@ cp "$BIN" "$A/usr/bin/dash"
 # Éditeur d'avatar (2e exécutable, dashboards/<version sans -xam>-avatar) : même dossier de build, mêmes libdash_*.so (octet pour octet
 # ceux du Dashboard : le chargeur les cherche à côté de l'exécutable). Le superviseur le relance par l'AppImage (XENONDASH_EXE=avatar).
 # AVATAR_BIN=<chemin> : exécutable de l'éditeur d'avatar pris ailleurs (build hors de l'arbre).
-AV=${AVATAR_BIN:-$R/dashboards/$(echo "$V" | sed 's/-xam$//')-avatar/out/build/$BUILD/avatar}
+AV=${AVATAR_BIN:-$R/dashboards/$V/avatar/out/build/$BUILD/avatar}
 if [ -x "$AV" ]; then
   cp "$AV" "$A/usr/bin/avatar"
   echo "éditeur d'avatar embarqué : $AV"
@@ -167,8 +167,8 @@ if [ $BUILD_TOOLS = 1 ]; then
   # Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, gabarit tools/templates/game, XD_XAM) : sources de l'hôte du
   # Dashboard 13604 liées au jeu, en-têtes libmspack (common/), tables d'exports du noyau (tools/recipe_build.py,
   # gen_title_xam_imports.py), aux mêmes chemins que dans le dépôt (runtime/...). Code XenonDash/libre uniquement (aucun fichier Microsoft).
-  mkdir -p "$S/dashboards/2.0.13604.0-xam"
-  cp -a "$R/dashboards/2.0.13604.0-xam/src" "$S/dashboards/2.0.13604.0-xam/"
+  mkdir -p "$S/dashboards/2.0.13604.0"
+  cp -a "$R/dashboards/2.0.13604.0/src" "$S/dashboards/2.0.13604.0/"
   mkdir -p "$S/runtime/thirdparty/libmspack/libmspack" "$S/runtime/src/kernel"
   cp -a "$R/runtime/thirdparty/libmspack/libmspack/mspack" "$S/runtime/thirdparty/libmspack/libmspack/"
   (cd "$R/runtime/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/runtime/src/kernel/" \;)

@@ -34,7 +34,7 @@ Sous-commandes :
                                 avant !) ; avec --calib, tolérances par point d'après l'écart entre deux exécutions
                                 correctes (3 fois l'écart mesuré, avec un plancher)
 
-Références et instantané : <copie principale>/work/banc/refs/2.0.13604.0-xam (ou XD_BANC_REFS), hors du dépôt : ils
+Références et instantané : <copie principale>/work/banc/refs/2.0.13604.0 (ou XD_BANC_REFS), hors du dépôt : ils
 contiennent des images et des données du Dashboard. Exécutions : dossier de tools/banc.py (XD_BANC_RUNS).
 """
 import argparse
@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import banc  # noqa: E402
 import framecmp  # noqa: E402
 
-VARIANT = "2.0.13604.0-xam"
+VARIANT = "2.0.13604.0"
 DEFAULT_DATA = os.path.expanduser(f"~/.local/share/xenondash/{VARIANT}")
 
 # Parcours : (touches envoyées ensemble, pause après, point de contrôle ou None). Les flèches du ruban de tuiles

@@ -2,7 +2,7 @@
 // XenonDash - démarrage de XAM 13604 recompilé dans le processus d'un jeu (mode titre, XD_XAM ; voir common/src/dash_xam_host.h).
 //
 // Le jeu est dans le lecteur de disque, la flash, le disque dur (profils, contenu) et la partition système étendue sont ceux du dossier de
-// données du Dashboard Kinect (xam_data_root, défaut ${XDG_DATA_HOME:-~/.local/share}/xenondash/2.0.13604.0-xam). Tous les imports
+// données du Dashboard Kinect (xam_data_root, défaut ${XDG_DATA_HOME:-~/.local/share}/xenondash/2.0.13604.0). Tous les imports
 // xam.xex du jeu vont à XAM recompilé ; si XAM est indisponible, ils sont refusés (journal), jamais simulés par le HLE du runtime.
 #include <cstdlib>
 #include <filesystem>
@@ -31,9 +31,9 @@ namespace {
 namespace fs = std::filesystem;
 
 fs::path DefaultDataRoot() {
-  if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) return fs::path(x) / "xenondash" / "2.0.13604.0-xam";
+  if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) return fs::path(x) / "xenondash" / "2.0.13604.0";
   const char* home = std::getenv("HOME");
-  return fs::path(home ? home : ".") / ".local" / "share" / "xenondash" / "2.0.13604.0-xam";
+  return fs::path(home ? home : ".") / ".local" / "share" / "xenondash" / "2.0.13604.0";
 }
 }  // namespace
 

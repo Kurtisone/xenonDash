@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // XenonDash - modules recompilés de XAM 13604 chargés dans le processus d'un jeu (mode titre, XD_XAM) : xam.xex, son HUD et les modules XUI
 // qu'il charge (connexion, clavier, sélecteur de périphérique, Guide Kinect, Kinect Tuner...). Leurs bibliothèques libdash_<nom>.so sont
-// construites par dashboards/2.0.13604.0-xam (même runtime que le jeu) et copiées à côté de l'exécutable par tools/recipe_build.py. Chemins
-// invités normalisés identiques à ceux du Dashboard (dashboards/2.0.13604.0-xam/generated/dash/module_registry.cpp) : en mode titre XAM
+// construites par dashboards/2.0.13604.0 (même runtime que le jeu) et copiées à côté de l'exécutable par tools/recipe_build.py. Chemins
+// invités normalisés identiques à ceux du Dashboard (dashboards/2.0.13604.0/generated/dash/module_registry.cpp) : en mode titre XAM
 // est chargé par xamdata:\xam.xex et ses modules par xamdata:\flash\<nom> (dash::xamrt::ModulePrefix), qui se normalisent pareil.
 // dashnui.xex et dash.nuihub.xex ne sont pas enregistrés : ce sont des modules du Dashboard (le jeu a sa propre bibliothèque NUI).
 #include <rex/system/kernel_state.h>

@@ -18,7 +18,7 @@ avec une bibliothèque de jeux qui se remplit toute seule et des jeux recompilé
 1. Récupérez `XenonDash-Kinect.AppImage` et rendez-la exécutable (`chmod +x`).
 2. Lancez-la. Au premier lancement, elle demande où se trouve la mise à jour système (fenêtre `zenity`/`kdialog`, sinon le terminal), l'importe, génère les shaders (une vingtaine de secondes)
    et crée le dossier de jeux `~/XenonDash/Games`. Ensuite, elle démarre directement.
-3. Données (profil, import, journal `dash.log`) : `~/.local/share/xenondash/2.0.13604.0-xam/`.
+3. Données (profil, import, journal `dash.log`) : `~/.local/share/xenondash/2.0.13604.0/`.
 
 En ligne de commande : `--import '/chemin/vers/$SystemUpdate'`, `--help`, `--reimport` (profils conservés), `--data-dir`, `--games-dir`, `--regen-shaders`.
 

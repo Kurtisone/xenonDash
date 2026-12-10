@@ -5,6 +5,8 @@
 HERE=$(dirname "$(readlink -f "$0")")
 VERSION=$(cat "$HERE/usr/share/xenondash/version")
 DATA=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}/$VERSION
+# Ancien nom (variante « -xam », 2.0.13604.0-xam jusqu'au 10/12/2026) : renommé une fois, profils et import conservés.
+if [ ! -e "$DATA" ] && [ -d "$DATA-xam" ]; then mv "$DATA-xam" "$DATA" && echo "XenonDash : données déplacées de $DATA-xam vers $DATA" >&2; fi
 SHARE=$HERE/usr/share/xenondash
 # Dossier de l'AppImage elle-même (variable APPIMAGE posée par le runtime) : c'est LÀ que
 # l'utilisateur pose ses fichiers ($SystemUpdate, xam.xex, polices). $HERE est le point de

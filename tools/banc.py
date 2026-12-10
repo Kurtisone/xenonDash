@@ -40,7 +40,7 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_BUILD = os.path.join(ROOT, "dashboards/2.0.13604.0-xam/out/build/linux-amd64-relwithdebinfo")
+DEFAULT_BUILD = os.path.join(ROOT, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
 DEFAULT_RUNS = os.environ.get("XD_BANC_RUNS", os.path.join(ROOT, "work/banc"))
 LVP = "/usr/share/vulkan/icd.d/lvp_icd.json"
 
@@ -142,7 +142,7 @@ def cmd_start(a):
     os.makedirs(os.path.join(d, "fb"))
     data = os.path.abspath(a.data)
     build = os.path.abspath(a.build)
-    dash = os.path.join(build, getattr(a, "exe", None) or "dash")  # --exe avatar : éditeur d'avatar (dashboards/2.0.13604.0-avatar)
+    dash = os.path.join(build, getattr(a, "exe", None) or "dash")  # --exe avatar : éditeur d'avatar (dashboards/2.0.13604.0/avatar)
     appimage = getattr(a, "appimage", None)
     if appimage:  # --appimage : l'AppImage elle-même (AppRun : import, options et journal $DATA/dash.log) ; --data = son dossier de données
         dash = os.path.abspath(appimage)

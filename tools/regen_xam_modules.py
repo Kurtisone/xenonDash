@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Régénère le code de tous les modules de dashboards/2.0.13604.0-xam (XAM, hud, modules XUI du HUD), palier N3
+"""Régénère le code de tous les modules de dashboards/2.0.13604.0 (XAM, hud, modules XUI du HUD), palier N3
 (docs/xam_recompile.md).
 
 Pourquoi pas un seul `rexglue codegen --ignore-stamp` : le codegen charge TOUS les XEX du manifeste en mémoire avant
@@ -16,7 +16,7 @@ usage : tools/regen_xam_modules.py [--imports-only]     (~2 à 6 min ; construit
 import hashlib, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-P = os.path.join(ROOT, "dashboards/2.0.13604.0-xam")
+P = os.path.join(ROOT, "dashboards/2.0.13604.0")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import runtime as xd_runtime  # noqa: E402
 RG = xd_runtime.rexglue()
@@ -30,7 +30,7 @@ MANIFEST = os.path.join(P, "dash_manifest.toml")
 
 def inputs_digest():
     """Empreinte des entrées du codegen (manifeste, overrides, XEX listés). Même calcul que le contrôle de cohérence de
-    dashboards/2.0.13604.0-xam/CMakeLists.txt : lignes « chemin:sha256 » triées, puis sha256 du texte."""
+    dashboards/2.0.13604.0/CMakeLists.txt : lignes « chemin:sha256 » triées, puis sha256 du texte."""
     man = open(MANIFEST, encoding="utf-8").read()
     rels = {"dash_manifest.toml"}
     rels.update(f for f in os.listdir(P) if f.endswith("overrides.toml"))  # dash_overrides.toml et overrides.toml

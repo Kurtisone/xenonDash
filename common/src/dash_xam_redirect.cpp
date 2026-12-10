@@ -2028,7 +2028,7 @@ DASH_XAM_REDIRECT_HOOK(XamShowGuideUI)
 DASH_XAM_REDIRECT_HOOK(XamAppUnloadStack)
 DASH_XAM_REDIRECT_HOOK(XamFormatDateString)
 DASH_XAM_REDIRECT_HOOK(XamFormatTimeString)
-// Imports de l'éditeur d'avatar (AvatarEditor.xex, dashboards/2.0.13604.0-avatar) : hooks sans redirection par défaut (le Dashboard ne les
+// Imports de l'éditeur d'avatar (AvatarEditor.xex, dashboards/2.0.13604.0/avatar) : hooks sans redirection par défaut (le Dashboard ne les
 // importe pas), activés par DASH_XAM_REDIRECT dans le main de l'éditeur. Sans eux le HLE du runtime les laisse en stubs : XamAvatarEnumAssets
 // rendait sans rien écrire et l'éditeur le rappelait en boucle (12 millions de lignes de journal en 50 s, un cœur à 100 %).
 DASH_XAM_REDIRECT_HOOK(XamAvatarBeginEnumAssets)

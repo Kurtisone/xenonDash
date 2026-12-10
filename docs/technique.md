@@ -7,7 +7,7 @@ Recompilation statique : `runtime/` (dérivé ReXGlue ← Xenia : codegen `rexgl
 | chemin | contenu |
 |---|---|
 | `common/` | lib OBJECT `xenondash_common` (requis : `REX_HOOK(__imp__…)` liés) : `DashAppBase` (flash, `OnPre/PostSetup`), profil, GPD/succès, contenu, entrées, audio muet, lanceur, redirection XAM, stubs noyau |
-| `dashboards/<v>/` | projet ReXGlue : manifeste, `overrides.toml` (généré, ✗ éditer), `dash_overrides.toml` (manuel), 13604-xam : `overrides/<module>_{,auto_}overrides.toml` par module XAM/XUI, `src/` (tout `*.cpp` compilé), scripts |
+| `dashboards/<v>/` | projet ReXGlue : manifeste, `overrides.toml` (généré, ✗ éditer), `dash_overrides.toml` (manuel), 13604/17559 : `overrides/<module>_{,auto_}overrides.toml` par module XAM/XUI, `src/` (tout `*.cpp` compilé), scripts |
 | `ngpu_core/` | noyau de rendu Vulkan générique (reprise Skate1Native sur plume `third_party/plume`) : textures, détuilage, formats, EDRAM, resolves, pipelines, shaders par clé de microcode ; ✗ dépendance runtime/jeu ; `ngpu_core/profiles/skate1` = front de référence, `ngpu_core/tools/replay` = rejeu hors ligne → `ngpu_core.md` |
 | `native_gpu/` | lib OBJECT `xenondash_native_gpu` (dépend de `rex::runtime`, lie `ngpu_core`) : façades du D3D invité par version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), crochets `d3d_trace.cpp`, GPU nul + relais de rappels `null_gpu.cpp`, HUD XAM `hud_front.cpp`, fenêtre SDL + Vulkan `vk_backend.cpp` ; aussi compilée par `tools/templates/game/` ; `NGPU_CORE=OFF` (6770) = ancien rendu `hooks_draw.cpp`, oracle |
 | `games/<TitleID>/` | recettes ; `games.example.toml` |
@@ -25,7 +25,7 @@ Arch : `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcomm
 
 ```sh
 git submodule update --init --recursive      # 1× (--depth 1 OK)
-cd dashboards/2.0.13604.0-xam                # assets/ requis
+cd dashboards/2.0.13604.0                # assets/ requis
 python3 ../../tools/regen_xam_modules.py     # codegen dash+XAM+XUI, 2-6 min
 cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-relwithdebinfo -j12   # ~10 min
 ./run_headless.sh 40 essai                   # → runs/essai.png ; DASH_AUDIO=nop (common/src/null_audio.h)
@@ -62,7 +62,7 @@ EOF
 
 ## XAM recompilé
 
-13604 : `xam_recompile.md`. Prototype 17559 (`2.0.17559.0-xam`, reporté) : `tools/codegen_module.py`, 19 972 fn, 906 imports noyau fournis ; `DASH_XAM_MODULE=1` charge, `=2` + entrée `0x81696AF0` (7 fils) ; bloqué : 1er fil lit `0x274` (singleton non init : `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Imports Dashboard liés au HLE à la compilation → servir par XAM = `REX_HOOK_RAW` + `XexModule::GetProcAddress`.
+13604 : `xam_recompile.md`. Prototype 17559 (module XAM du manifeste de `2.0.17559.0`, reporté) : `tools/codegen_module.py`, 19 972 fn, 906 imports noyau fournis ; `DASH_XAM_MODULE=1` charge, `=2` + entrée `0x81696AF0` (7 fils) ; bloqué : 1er fil lit `0x274` (singleton non init : `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Imports Dashboard liés au HLE à la compilation → servir par XAM = `REX_HOOK_RAW` + `XexModule::GetProcAddress`.
 
 ## Noyau et HLE : correctifs et causes
 
@@ -91,12 +91,12 @@ Manette SDL. Clavier QWERTY physique : flèches=croix, Entrée/Espace=A, Échap/
 
 ## AppImage
 
-`tools/make_appimage.sh 2.0.13604.0-xam [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (unique ; `tools/xd appimage` la copie en `~/XenonDash/XenonDash-Kinect-deck.AppImage` = fichier à transférer au Deck, renommage libre ; sans FUSE : `APPIMAGE_EXTRACT_AND_RUN=1`).
-- Build embarqué : `out/build/linux-amd64-relwithdebinfo` (`out/build/native` seulement si CMakeLists a `option(DASH_NATIVE_GPU … ON)` : pas le cas du 13604-xam, natif par définition de compilation) ; `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refus si Dashboard plus vieux que le runtime.
+`tools/make_appimage.sh 2.0.13604.0 [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (unique ; `tools/xd appimage` la copie en `~/XenonDash/XenonDash-Kinect-deck.AppImage` = fichier à transférer au Deck, renommage libre ; sans FUSE : `APPIMAGE_EXTRACT_AND_RUN=1`).
+- Build embarqué : `out/build/linux-amd64-relwithdebinfo` (`out/build/native` seulement si CMakeLists a `option(DASH_NATIVE_GPU … ON)` : pas le cas de 13604, natif par définition de compilation) ; `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refus si Dashboard plus vieux que le runtime.
 - Contenu : `usr/bin/{dash,avatar}`, `libdash_*.so`, `librexruntime.so`, AppRun, `.desktop`, icône, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), chaîne de recompilation. 0 fichier MS. `appimagetool` exige `file`, `rsvg-convert`. Log liste « module recompilé embarqué ».
 - Hôte : Python 3, GPU Vulkan, FUSE 2, MAJ 13604 officielle.
-- 1er lancement : sans `~/.local/share/xenondash/2.0.13604.0-xam/{dash.xex,.ready}` → chemin demandé (zenity/kdialog/console) → `xenondash_import.py` → shaders SPIR-V (~20 s) → `profiles/`, `games.toml` → lance `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --system-ext-only --help` ; `XENONDASH_DATA`.
-- Tests : `tools/test_appimage.sh <v> xebuild-6770` (HOME temp), `dashboards/2.0.13604.0-xam/e2e_natif.sh`.
+- 1er lancement : sans `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → chemin demandé (zenity/kdialog/console) → `xenondash_import.py` → shaders SPIR-V (~20 s) → `profiles/`, `games.toml` → lance `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --system-ext-only --help` ; `XENONDASH_DATA`.
+- Tests : `tools/test_appimage.sh <v> xebuild-6770` (HOME temp), `dashboards/2.0.13604.0/e2e_natif.sh`.
 - ⚠ usage perso : jamais versionner/publier (code MS traduit).
 
 ### Journaux / diagnostic
@@ -112,7 +112,7 @@ Manette SDL. Clavier QWERTY physique : flèches=croix, Entrée/Espace=A, Échap/
 
 - Portabilité : glibc ELF abaissée à `GLIBC_2.2.5` (`tools/appimage/glibc_compat.py`, `GLIBC_MAX`), libstdc++ compat `usr/lib/compat`, toolchain `toolchain/real/bin` ; recompiler un jeu ⇒ SteamOS ≥ 3.9 : seuil d'avertissement glibc 2.41 (`GLIBC_MAX`) pour le Dashboard/runtime, 2.43 (`GLIBC_MAX_TOOLCHAIN`) pour `toolchain/` (`libcurl.so.4` de cmake exige `GLIBC_2.43` `__memset_explicit_chk`, sans version plus ancienne).
 - Jeux depuis AppImage (`Play Game`, `--build-game <ISO|dir>`) : `toolchain/bin` (wrappers `LD_LIBRARY_PATH`, clang/lld/cmake/ninja/pkg-config) + `toolchain/sysroot` (headers glibc/Linux/libstdc++/X11/Vulkan/libusb/xxhash, crt, libs) ; AppRun : `CFLAGS/CXXFLAGS=--sysroot`, `LDFLAGS=-fuse-ld=lld`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_{LIBDIR,SYSROOT_DIR}`. Post-link `recipe_build.py:portable_bin` : copie libstdc++ compat (`XD_COMPAT_LIBS`, en tête de `LD_LIBRARY_PATH`), abaisse glibc (`XD_GLIBC_COMPAT`).
-- Mode titre : `XD_XAM_LIBS=<AppImage>/usr/bin`, `XD_XAM_DATA=<données>` ; embarque `common/`, `13604-xam/src`, headers libmspack, `runtime/src/kernel/*/export_table*.inc`, `out/runtime/stage` aux chemins du dépôt (✗ rebuild runtime). Cache `~/.local/share/xenondash/games/<ID>/<clé>/` (40 Go libres, `XD_MIN_DISK_GB`).
+- Mode titre : `XD_XAM_LIBS=<AppImage>/usr/bin`, `XD_XAM_DATA=<données>` ; embarque `common/`, `13604/src`, headers libmspack, `runtime/src/kernel/*/export_table*.inc`, `out/runtime/stage` aux chemins du dépôt (✗ rebuild runtime). Cache `~/.local/share/xenondash/games/<ID>/<clé>/` (40 Go libres, `XD_MIN_DISK_GB`).
 - Utilisation : Mode Bureau, AppImage + MAJ 13604 dans `~/XenonDash/`, `chmod +x` ; jeux dans `~/XenonDash/Games` (F6) ; Kinect branché AVANT (ACL temporaire, `passwd` requis pour `deck` ; Mode Jeu : `--install-udev`, → `kinect.md`) ; Steam : jeu non-Steam ; sans FUSE : `APPIMAGE_EXTRACT_AND_RUN=1 %command%`.
 - Build 1/12 : 203 598 328 o (733 Mo décompressé, toolchain ~450), sha256 `d8b383fe…6108c9b`. Mesuré hors Deck : Kinect Adventures! construit depuis l'AppImage, `/usr/include` masqué : 66 077 fn, 793 shaders ✓. Mesures : `historique/{technique,reprise-2026-12}.md`.
 
@@ -120,12 +120,12 @@ Manette SDL. Clavier QWERTY physique : flèches=croix, Entrée/Espace=A, Échap/
 
 | v | état | notes |
 |---|---|---|
-| **13604** Kinect | prioritaire (`-xam`) : XAM, natif, HUD, profil, Guide, avatar, jeux | 32 640 fn (10 non résolues, 407 par pointeur) ; `su20076000_00000000` avec `$flash_{dash,xam}.xex` ; ✗ `DASHUSER:\ThematicSkin`/`VisionEffect` |
+| **13604** Kinect | prioritaire : XAM, natif, HUD, profil, Guide, avatar, jeux | 32 640 fn (10 non résolues, 407 par pointeur) ; `su20076000_00000000` avec `$flash_{dash,xam}.xex` ; ✗ `DASHUSER:\ThematicSkin`/`VisionEffect` |
 | 6770 Blades | OK HLE, natif possible (`-DDASH_NATIVE_GPU=ON`), reporté | 24 669 fn ; XAM = base 1888 chiffrée+delta → HLE ; `shrdres.xzp` de 17559 converti ; 1 profil, ✗ écran connexion |
-| 17559 Metro | palier 1 (HLE, UI, profil, Skate) ; `-xam` proto ; reporté | 38 105 fn, 516 imports XAM, 284 noyau ; noms de fuseau vides (plantage Clock, cause ?) ; « Play Skate » → scène vide ; onglets ? |
-| 7258 (préversion NXE ?) | partiel, reporté | `XamVoiceSubmitPacket` sans thunk ; écran « Sign In » ✗ |
+| 17559 Metro | palier 1 en HLE (UI, profil, Skate) ; XAM recompilé = module du manifeste, prototype ; reporté | 38 105 fn, 516 imports XAM, 284 noyau ; noms de fuseau vides (plantage Clock, cause ?) ; « Play Skate » → scène vide ; onglets ? |
+| 9199 NXE | ✗ porté | dernière NXE (7357-9199) |
 
-Règle : 1 version par interface, la plus récente (6770 Blades, 7258 NXE ?, 13604 Kinect, 17559 Metro ; variantes `-xam`/`-avatar` = même version). 4532, 5759, 6717 retirés 10/12 (historique git avant leur retrait ; 2255 : `.xexp` sur base 1888 chiffrée sans clé, jamais porté). Gelées (6770, 7258, 17559) : non reconstruites depuis 1/12, construction ✗ vérifiée avec `common/`/runtime actuels.
+Règle : 1 version par interface (6770 Blades, 9199 NXE, 13604 Kinect, 17559 Metro), 1 dossier `dashboards/2.0.<v>.0/`, XAM recompilé partout, zéro variante (HLE de XAM = étape transitoire). Retirés 10/12 : 4532, 5759, 6717, 7258, variantes `13604-xam` (→ `2.0.13604.0`), `13604-avatar` (→ `2.0.13604.0/avatar/`), `17559-xam` (→ module XAM de `2.0.17559.0`) ; 2255 jamais porté (`.xexp` sur base 1888 chiffrée sans clé). Gelées (6770, 17559) : non reconstruites depuis 1/12. Données : `~/.local/share/xenondash/2.0.13604.0/` (AppRun renomme une fois l'ancien `2.0.13604.0-xam/`).
 Blades : polices/flash via XeBuilds (`--flash-dir`).
 
 ## Inventaire / adresses

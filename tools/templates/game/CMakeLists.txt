@@ -80,7 +80,7 @@ if(XD_XAM)
     endif()
     add_subdirectory(${XD_ROOT}/common xenondash_common)
     file(GLOB XAM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/xam/*.cpp)
-    set(XD_DASH_SRC ${XD_ROOT}/dashboards/2.0.13604.0-xam/src)
+    set(XD_DASH_SRC ${XD_ROOT}/dashboards/2.0.13604.0/src)
     target_sources(@NAME@ PRIVATE ${XAM_SOURCES}
         ${XD_ROOT}/native_gpu/src/hud_front.cpp
         ${XD_DASH_SRC}/hud_d3d_trace.cpp ${XD_DASH_SRC}/xam_neutralize.cpp ${XD_DASH_SRC}/kernel_video_output.cpp)

@@ -5,7 +5,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   -q, XD_QUIET=1 : sorties des outils dans out/xd/*.log ; écran = 1 ligne, + erreurs et fin si échec
 
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
-  build     compile le Dashboard 13604 xam (cmake preset linux-amd64-relwithdebinfo)
+  build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
   appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect-deck.AppImage, taille, sha256
   test      tests Python rapides (tools/tests) ; --suite : banc visuel (~4 min) ; --runtime : tests catch2
@@ -28,9 +28,9 @@ import time
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
-VERSION = "2.0.13604.0-xam"
+VERSION = "2.0.13604.0"
 DASH = os.path.join(RACINE, "dashboards", VERSION)
-AVATAR = os.path.join(RACINE, "dashboards", VERSION.replace("-xam", "-avatar"))
+AVATAR = os.path.join(DASH, "avatar")
 PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
 DECK = os.path.expanduser("~/XenonDash/XenonDash-Kinect-deck.AppImage")
@@ -453,7 +453,7 @@ def main():
     cmd("status", c_status, "état du dépôt, du runtime, du disque, des processus")
     p = cmd("runtime", c_runtime, "runtime.py ensure")
     p.add_argument("--force", action="store_true")
-    p = cmd("build", c_build, "compile le Dashboard 13604 xam", dry=True)
+    p = cmd("build", c_build, "compile le Dashboard 13604 et son éditeur d avatar (avatar/)", dry=True)
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     p = cmd("appimage", c_appimage, "AppImage : build, make_appimage.sh, copie, sha256", dry=True)
     p.add_argument("--no-build", action="store_true", help="sans recompiler le Dashboard")
