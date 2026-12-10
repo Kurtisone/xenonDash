@@ -123,12 +123,10 @@ Manette SDL. Clavier QWERTY physique : flèches=croix, Entrée/Espace=A, Échap/
 | **13604** Kinect | prioritaire (`-xam`) : XAM, natif, HUD, profil, Guide, avatar, jeux | 32 640 fn (10 non résolues, 407 par pointeur) ; `su20076000_00000000` avec `$flash_{dash,xam}.xex` ; ✗ `DASHUSER:\ThematicSkin`/`VisionEffect` |
 | 6770 Blades | OK HLE, natif possible (`-DDASH_NATIVE_GPU=ON`), reporté | 24 669 fn ; XAM = base 1888 chiffrée+delta → HLE ; `shrdres.xzp` de 17559 converti ; 1 profil, ✗ écran connexion |
 | 17559 Metro | palier 1 (HLE, UI, profil, Skate) ; `-xam` proto ; reporté | 38 105 fn, 516 imports XAM, 284 noyau ; noms de fuseau vides (plantage Clock, cause ?) ; « Play Skate » → scène vide ; onglets ? |
-| 6717 | OK (Games, Achievements, Played) | funclet `finally` `0x9222D1B0` déclaré sinon `FATAL Unresolved call` |
-| 7258 | partiel | `XamVoiceSubmitPacket` sans thunk ; écran « Sign In » ✗ |
-| 5759, 4532 | écran noir | nul `0x8` après 2e `XamProfileCreateEnumerator` (`sub_9226CE00`) ; ✗ `media:\gamercrd.xzp` |
-| 2255 | impossible | `.xexp` sur base 1888 chiffrée sans clé |
+| 7258 (préversion NXE ?) | partiel, reporté | `XamVoiceSubmitPacket` sans thunk ; écran « Sign In » ✗ |
 
-Blades : polices/flash via XeBuilds (`--flash-dir`) ; 5759/4532 empruntent 6717.
+Règle : 1 version par interface, la plus récente (6770 Blades, 7258 NXE ?, 13604 Kinect, 17559 Metro ; variantes `-xam`/`-avatar` = même version). 4532, 5759, 6717 retirés 10/12 (historique git avant leur retrait ; 2255 : `.xexp` sur base 1888 chiffrée sans clé, jamais porté). Gelées (6770, 7258, 17559) : non reconstruites depuis 1/12, construction ✗ vérifiée avec `common/`/runtime actuels.
+Blades : polices/flash via XeBuilds (`--flash-dir`).
 
 ## Inventaire / adresses
 
