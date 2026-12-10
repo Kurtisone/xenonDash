@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // native_gpu : facade D3D du Dashboard 13604 (XDK 2.0.20158) sur le noyau de rendu commun ngpu_core. Aucun plugin GPU, aucune lecture
 // de tampon de commandes : les fonctions D3D de la XDK liees dans dash.xex sont crochetees, le noyau rend l'etat Xenos que le D3D
-// invite a deja ecrit dans son peripherique (docs/ngpu_core.md, « Dashboard Kinect 13604 »).
+// invite a deja ecrit dans son peripherique (docs/ngpu_core.md, « Kinect Dashboard 13604 »).
 //
 // Origine : meme principe que front6770.cpp (Dashboard 6770) et que la facade generique games/_generic/native/front.cpp (reprise de la
 // couche D3D native de Skate1Native, Kurtisone/Skate1Recompiled, GPL-3.0, commit 81805f51), avec les differences de la XDK 20158 :
@@ -1547,7 +1547,7 @@ NGPU_HOOK(NGP_Resolve) {
 // Tampons de commande enregistres de dashnui : execution native (frontal PM4)
 // ----------------------------------------------------------------------------------------------------------
 // dashnui enregistre a l'init sa passe de classification GPU (pyramide 640x240 -> 32x8, 4 cibles par dessin) dans 3 tampons de
-// commande (D3D 11081/11083/10775 ; docs/kinect.md « Vue noire / squelette ») et les rejoue a chaque image par appel asynchrone :
+// commande (D3D 11081/11083/10775 ; docs/kinect.md « Black view / skeleton ») et les rejoue a chaque image par appel asynchrone :
 // 11562 (921A7850) reserve un creneau dans l'anneau, 11561 (921A7F08)(dev, jeton, tampon, selecteur) y ecrit SET_BIN_SELECT_HI =
 // selecteur puis un INDIRECT_BUFFER par segment du tampon. Sans GPU qui lise l'anneau, rien n'etait execute : les propositions de
 // parties du corps restaient nulles (0 squelette). Ici, a l'appel 11561, les segments du tampon sont decodes (PM4 types 0/1/3) et

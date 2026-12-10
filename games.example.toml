@@ -1,7 +1,7 @@
 # Registre des jeux lançables depuis le Dashboard (phase P5).
 # À copier en <game_data_root>/games.toml (ex. dashboards/2.0.6770.0/assets/games.toml).
 # Lancer : F5 (manette : Back + Y) dans le Dashboard ouvre la liste ; ou --dash_launch=<TitleID> pour un test.
-# Le Dashboard quitte, le jeu s'exécute, puis le Dashboard est relancé (voir docs/technique.md, « Lancer des jeux »).
+# Le Dashboard quitte, le jeu s'exécute, puis le Dashboard est relancé (voir docs/technique.md, « Launching games »).
 # La simulation de disque a été supprimée (2026-11-21) : le lecteur ne réagira qu'à un véritable lecteur optique,
 # aucune clé `disc` n'est plus lue (une clé présente dans un games.toml existant est simplement ignorée).
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Accès au capteur Kinect (045e:02ad audio, 02ae caméra, 02b0 moteur) SANS règle udev installée : outil de l'AppImage XenonDash
-# (appelé par AppRun ; docs/kinect.md « Accès au capteur sans udev », docs/technique.md « AppImage »).
+# (appelé par AppRun ; docs/kinect.md « Sensor access without udev », docs/technique.md « AppImage »).
 #
 # Principe : les nœuds /dev/bus/usb/BBB/DDD du capteur appartiennent à root (0664) ; libusb ne peut pas les ouvrir en écriture. Si le
 # capteur est branché et inaccessible, on propose UNE élévation par session (pkexec, sinon sudo) qui lance un petit veilleur root :

@@ -1,36 +1,36 @@
-# Reprise
+# Resume
 
-## État (2026-12-07)
+## State (2026-12-07)
 
-- AppImage `out/appimage/XenonDash-Kinect.AppImage` (copie Deck : `~/XenonDash/XenonDash-Kinect-deck.AppImage`, `tools/xd appimage` ; natif, XAM + éditeur d'avatar recompilés) validée Deck 27/11 : hub, Guide, profils, clavier virtuel, manettes, bibliothèques, Clock, résolution.
-- Corrigés 1/12 soir, À REVÉRIFIER Deck : gel post-connexion (`XamIsUIActive` = HLE ∨ export XAM `0x81BFCB8C`+164 ; `DASH_UIACTIVE_SCENES=1` = ancien critère) ; Kinect Tuner des réglages → XAM ; présentation Vulkan à attente bornée (Wayland).
-- Journaux toujours actifs : `[gel]` (boucle d'attente `dash.xex`) ; `[nui] trame de squelettes` (états des 6, à chaque changement + /60 s). Deck : `~/.local/share/xenondash/logs/`, rapport `AppImage --diag` ; résumé `tools/xd log f`.
-- Kinect natif servi (pilote hôte, HLE noyau, `dashnui` 30 i/s, Guide Kinect, Hub, Tuner recompilés) → `kinect.md`. Kinect Adventures! : intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
-- Dépôt unique, runtime dans `runtime/` (✗ sous-module SDK, `sdk/`, `XD_SDK`). Interfaces : Blades 1888-6770, NXE 7357-9199 (✗ portée), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` seule version Kinect (éditeur d'avatar dans `avatar/`) (`main.cpp` : `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
-- ✓ 4/12 : squelette suivi (état 2) au rejeu `rec4`/`rec5` en FIRSTUSE (`wt-squelette`) ; capteur réel à vérifier.
-- Ouverts en tête : geste → Hub ✓ au rejeu 5/12 (`kinect.md` CAUSE 10), Deck à vérifier ; profil de la seule manette 2 absent du hub ; toast « signed out » absent. Reste → `PLAN.md`. 17559 : plantage de Clock avec noms de fuseau (`technique.md` Versions).
+- AppImage `out/appimage/XenonDash-Kinect.AppImage` (Deck copy `~/XenonDash/XenonDash-Kinect-deck.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
+- Fixed 1/12 evening, RECHECK on Deck: post-sign-in freeze (`XamIsUIActive` = HLE ∨ XAM export `0x81BFCB8C`+164; `DASH_UIACTIVE_SCENES=1` = old criterion); Kinect Tuner in settings → XAM; Vulkan present w/ bounded wait (Wayland).
+- Always-on logs: `[gel]` (`dash.xex` wait loop); `[nui] trame de squelettes` (6 states, on change + every 60 s). Deck: `~/.local/share/xenondash/logs/`, report `AppImage --diag`; summary `tools/xd log f`.
+- Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
+- Single repo, runtime in `runtime/` (✗ SDK submodule, `sdk/`, `XD_SDK`). UIs: Blades 1888-6770, NXE 7357-9199 (✗ ported), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` = only Kinect version (avatar editor in `avatar/`) (`main.cpp`: `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
+- ✓ 4/12: skeleton tracked (state 2) on replay `rec4`/`rec5` in FIRSTUSE (`wt-squelette`); real sensor to verify.
+- Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 
-## ⚠ Pièges majeurs (complet : `banc.md`)
+## ⚠ Major traps (full list: `banc.md`)
 
-- `REX_EXPORT_STUB` n'écrit pas les sorties, r3 = « succès » → résidus de pile : chercher `STUB` au journal. Prototype faux pire (`XamLoaderGetDvdTrayState`).
-- Touches = mappage Dashboard (Entrée=A, P=Start, Tab=Back) : tester une autre touche avant de conclure au gel.
-- `dash.log` ≠ stdout (`[ngpu]` = stderr), cumulatif (garder depuis dernier `dash starting`) ; demander le FICHIER.
-- ✗ `pgrep -f`/`pkill -f` → `pkill -9 -x dash`/PID. 1 seul dash (~2 Go d'arène, touches vers mauvaise fenêtre).
-- `banc.py start --data D` MODIFIE D : passer une copie de `work/banc/refs/2.0.13604.0/donnees`.
-- Worktree neuf : sous-modules + `assets/` (copies/hardlinks, symlink externe refusé) = `tools/xd worktree`.
-- `dashboards/*/generated/**` régénéré : correctif durable dans `common/src`, `native_gpu`, `runtime/`.
-- « DLL XEX not found: …Guide.AvatarMiniCreator.xex » = assets non importés.
-- Lavapipe se fige sur certaines transitions ; RADV+Xvfb perd la surface → banc = lavapipe, reste = Deck.
+- `REX_EXPORT_STUB` doesn't write outputs, r3 = success → stack leftovers: grep `STUB` in log. Wrong prototype worse (`XamLoaderGetDvdTrayState`).
+- Keys = Dashboard mapping (Enter=A, P=Start, Tab=Back): try another key before concluding freeze.
+- `dash.log` ≠ stdout (`[ngpu]` = stderr), cumulative (keep from last `dash starting`); ask for the FILE.
+- ✗ `pgrep -f`/`pkill -f` → `pkill -9 -x dash`/PID. 1 dash only (~2 GB arena, keys to wrong window).
+- `banc.py start --data D` MODIFIES D: pass a copy of `work/banc/refs/2.0.13604.0/donnees`.
+- Fresh worktree: submodules + `assets/` (copies/hardlinks, external symlink refused) = `tools/xd worktree`.
+- `dashboards/*/generated/**` regenerated: durable fix in `common/src`, `native_gpu`, `runtime/`.
+- « DLL XEX not found: …Guide.AvatarMiniCreator.xex » = assets not imported.
+- Lavapipe freezes on some transitions; RADV+Xvfb loses surface → bench = lavapipe, rest = Deck.
 
-## Prochaine session : Kinect au capteur réel / Deck
+## Next session: Kinect on real sensor / Deck
 
-Chaîne squelette ✓ au rejeu (`rec4`/`rec5`/`rec6`) : CAUSES 1-11, corrigés, variables → `kinect.md` « Vue noire », « Variables ». ⚠ Menu = NUI léger `40000332` ; suivi complet = FIRSTUSE `4000011B`.
-Ouverts (ordre) :
-1. Coucou → Hub ✓ rejeu, ✗ Deck 5/12 (icône « wave » sans validation) : cadence NUI Deck 9,4-11,3 squelettes/s (25-31 ms/tampon, `5a9a08fd`), objectif ≤ 11 ms/tampon ; gains banc (dessins 9,65 → 5,0 ms, conversion 4,1 → 1,6 ms) à mesurer Deck (`DASH_NGPU_DIAG=1`, ligne `[nui] cadence`).
-2. Tuner : angle ✓, image/silhouette/suivi ✗ (texture k_16 linéaire) → `kinect.md`.
-3. Sign in Kinect vide (émetteur du message XUI de la scène ✗) → `kinect.md`.
-4. OOBE FIRSTUSE insensible aux touches : `dash.{NuiFirstUse,natalpregame,firstuse}.xex` ✓ construits 7/12, ✗ jamais chargés (déclencheur `sub_92170DC0` non atteint) ; touche bien livrée au bouton Continue `10159`, mais focus hors de la scène à 3 boutons `40063150` ⇒ ✗ qui pose son focus initial. Mesures gdb, adresses → `kinect.md` « OOBE ».
-5. Retours Deck 6/12 (KA recompilé à chaque lancement, tuiles Hub, calibration audio) → `PLAN.md` ; lire le journal Deck avant toute hypothèse.
+Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`): CAUSES 1-11, fixes, variables → `kinect.md` "Black view", "Variables". ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`.
+Open (order):
+1. Wave → Hub ✓ replay, ✗ Deck 5/12 ("wave" icon w/o validation): Deck NUI rate 9.4-11.3 skeletons/s (25-31 ms/buffer, `5a9a08fd`), target ≤ 11 ms/buffer; bench gains (draws 9.65 → 5.0 ms, conversion 4.1 → 1.6 ms) to measure on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
+2. Tuner: angle ✓, image/silhouette/tracking ✗ (k_16 linear texture) → `kinect.md`.
+3. Kinect Sign in empty (sender of scene's XUI msg ✗) → `kinect.md`.
+4. OOBE FIRSTUSE ignores keys: `dash.{NuiFirstUse,natalpregame,firstuse}.xex` ✓ built 7/12, ✗ never loaded (trigger `sub_92170DC0` not reached); key reaches Continue button `10159`, but focus outside 3-button scene `40063150` ⇒ ✗ who sets initial focus. gdb measurements, addresses → `kinect.md` "OOBE".
+5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
 
-Capteur : `kinect_probe calib` ; dash `DASH_KINECT_FIRSTUSE=1`, joueur 2-3 m corps entier, bras écartés → `[nui] trame de squelettes` ; Deck : AppImage reconstruite.
-Décisions utilisateur : `dashboards/2.0.13604.0/avatar/generated/` (95 fichiers MS traduits versionnés depuis `6561058`) ; archivage forge `xenondash-sdk`.
+Sensor: `kinect_probe calib`; dash `DASH_KINECT_FIRSTUSE=1`, player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
+User decisions: `dashboards/2.0.13604.0/avatar/generated/` (95 translated MS files versioned since `6561058`); forge archive `xenondash-sdk`.

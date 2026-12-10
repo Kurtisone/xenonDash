@@ -13,7 +13,7 @@ produit un projet ReXGlue compilé et testé dans dashboards/<version>/ :
   smoke     test de fumée sous Xvfb + lavapipe : capture PNG, aucune ligne FATAL
   compare   (option --compare-with) comparaison avec un projet de référence
 
-Code de retour non nul si une étape échoue. Voir docs/technique.md, « Porter une nouvelle version ».
+Code de retour non nul si une étape échoue. Voir docs/technique.md, « Porting a new version ».
 """
 import argparse
 import glob

@@ -1,51 +1,51 @@
-# Technique : arbo, build, noyau, AppImage, Deck, versions
+# Technical: tree, build, kernel, AppImage, Deck, versions
 
-Recompilation statique : `runtime/` (dérivé ReXGlue ← Xenia : codegen `rexglue`, `librexruntime`) + XenonRecomp. Rien de MS au dépôt : fourni/régénéré localement.
+Static recompilation: `runtime/` (derived ReXGlue ← Xenia: codegen `rexglue`, `librexruntime`) + XenonRecomp. Nothing MS in repo: supplied/regenerated locally.
 
-## Arbo
+## Tree
 
-| chemin | contenu |
+| path | content |
 |---|---|
-| `common/` | lib OBJECT `xenondash_common` (requis : `REX_HOOK(__imp__…)` liés) : `DashAppBase` (flash, `OnPre/PostSetup`), profil, GPD/succès, contenu, entrées, audio muet, lanceur, redirection XAM, stubs noyau |
-| `dashboards/<v>/` | projet ReXGlue : manifeste, `overrides.toml` (généré, ✗ éditer), `dash_overrides.toml` (manuel), 13604/17559 : `overrides/<module>_{,auto_}overrides.toml` par module XAM/XUI, `src/` (tout `*.cpp` compilé), scripts |
-| `ngpu_core/` | noyau de rendu Vulkan générique (reprise Skate1Native sur plume `third_party/plume`) : textures, détuilage, formats, EDRAM, resolves, pipelines, shaders par clé de microcode ; ✗ dépendance runtime/jeu ; `ngpu_core/profiles/skate1` = front de référence, `ngpu_core/tools/replay` = rejeu hors ligne → `ngpu_core.md` |
-| `native_gpu/` | lib OBJECT `xenondash_native_gpu` (dépend de `rex::runtime`, lie `ngpu_core`) : façades du D3D invité par version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), crochets `d3d_trace.cpp`, GPU nul + relais de rappels `null_gpu.cpp`, HUD XAM `hud_front.cpp`, fenêtre SDL + Vulkan `vk_backend.cpp` ; aussi compilée par `tools/templates/game/` ; `NGPU_CORE=OFF` (6770) = ancien rendu `hooks_draw.cpp`, oracle |
-| `games/<TitleID>/` | recettes ; `games.example.toml` |
-| `runtime/` | ex-`xenondash-sdk` (fusionné avec historique 1/12) : `src/`, `include/rex/`, `resources/templates/`, `thirdparty/` (sous-modules FFmpeg, SDL, fmt…) |
-| `tools/` | chaîne à plat : `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), banc (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), jeux (`recipe_build.py`, `game_library.py`), formats embarqués (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`) ; `tools/re/` = analyses ponctuelles (désassemblage, graphe d'appels, couverture, inventaire, NAND, XZP, SPA) ; `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/d3d_signatures/` |
-| `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | build auto runtime → `out/runtime/` |
-| `xenosrecomp/` | traducteur de shaders (sources intégrées, `ORIGIN.md`) |
-| `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | non versionnés |
-| `symbols/2.0.13604.0/` | noms RE |
+| `common/` | OBJECT lib `xenondash_common` (required: `REX_HOOK(__imp__…)` linked): `DashAppBase` (flash, `OnPre/PostSetup`), profile, GPD/achievements, content, input, mute audio, launcher, XAM redirection, kernel stubs |
+| `dashboards/<v>/` | ReXGlue project: manifest, `overrides.toml` (generated, ✗ edit), `dash_overrides.toml` (manual), 13604/17559: `overrides/<module>_{,auto_}overrides.toml` per XAM/XUI module, `src/` (all `*.cpp` compiled), scripts |
+| `ngpu_core/` | generic Vulkan render core (Skate1Native takeover on plume `third_party/plume`): textures, untiling, formats, EDRAM, resolves, pipelines, shaders by microcode key; ✗ runtime/game dependency; `ngpu_core/profiles/skate1` = reference front, `ngpu_core/tools/replay` = offline replay → `ngpu_core.md` |
+| `native_gpu/` | OBJECT lib `xenondash_native_gpu` (depends on `rex::runtime`, links `ngpu_core`): guest D3D facades per version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), hooks `d3d_trace.cpp`, null GPU + callback relay `null_gpu.cpp`, XAM HUD `hud_front.cpp`, SDL window + Vulkan `vk_backend.cpp`; also compiled by `tools/templates/game/`; `NGPU_CORE=OFF` (6770) = old render `hooks_draw.cpp`, oracle |
+| `games/<TitleID>/` | recipes; `games.example.toml` |
+| `runtime/` | ex-`xenondash-sdk` (merged with history 1/12): `src/`, `include/rex/`, `resources/templates/`, `thirdparty/` (submodules FFmpeg, SDL, fmt…) |
+| `tools/` | flat chain: `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), bench (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), games (`recipe_build.py`, `game_library.py`), embedded formats (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`); `tools/re/` = one-off analyses (disassembly, call graph, coverage, inventory, NAND, XZP, SPA); `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/d3d_signatures/` |
+| `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | auto runtime build → `out/runtime/` |
+| `xenosrecomp/` | shader translator (integrated sources, `ORIGIN.md`) |
+| `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | unversioned |
+| `symbols/2.0.13604.0/` | RE names |
 
-Partagé : `common/`, rendu, `tools/templates/dashboard/`. Par version : manifeste, bornes, `version_stubs.cpp`, `diag_hooks.cpp`, profils D3D. Dashboard ↔ XAM : redirection sélective d'imports.
+Shared: `common/`, render, `tools/templates/dashboard/`. Per version: manifest, bounds, `version_stubs.cpp`, `diag_hooks.cpp`, D3D profiles. Dashboard ↔ XAM: selective import redirection.
 
 ## Build
 
-Arch : `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcommon xorg-server-xvfb`.
+Arch: `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcommon xorg-server-xvfb`.
 
 ```sh
 git submodule update --init --recursive      # 1× (--depth 1 OK)
-cd dashboards/2.0.13604.0                # assets/ requis
+cd dashboards/2.0.13604.0                # assets/ required
 python3 ../../tools/regen_xam_modules.py     # codegen dash+XAM+XUI, 2-6 min
 cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-relwithdebinfo -j12   # ~10 min
 ./run_headless.sh 40 essai                   # → runs/essai.png ; DASH_AUDIO=nop (common/src/null_audio.h)
 ```
 
-- **Assets** (hors dépôt) : `assets/{dash.xex,flash/,sep/}` ; `sep/` : `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex` (copies de `20352400/` de la MAJ ; sans le `.lex` le codegen échoue « DLL XEX not found »). Codegen refuse un symlink sortant d'`assets/`.
-- **Runtime** : rien à lancer. `runtime.py ensure` appelé par configure Dashboard, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. Empreinte sha256 (`src include resources cmake CMakeLists`, thirdparty internes, commits sous-modules, compilateur, options) vs `out/runtime/stage/fingerprint.json` → Ninja incrémental `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/rexglue`, `lib/librexruntime.so`, paquet CMake, headers). Cibles `rex::runtime`/`rex::rexglue` ; inclure le .cmake avant `generated/rexglue.cmake`. CLI : `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
-- ⚠ changement de commit d'un sous-module : vu par l'empreinte, pas par les deps du configure → `runtime.py ensure`.
-- `xd_runtime_beside(cible)` : `librexruntime.so` copiée près de l'exe (RUNPATH `$ORIGIN`, ✗ `LD_LIBRARY_PATH`). 1 runtime par copie : Dashboard, `libdash_*.so`, jeux mode titre.
-- Empreinte `--codegen` (sans HLE noyau, audio, GPU, UI, entrées) = clé de cache des jeux ; retouche noyau → recompile sans codegen (~20 min épargnées ; `build.ok` porte l'empreinte complète).
-- Codegen 1 module : `python3 tools/runtime.py rexglue codegen dash_manifest.toml` (⚠ `--target` isolé : voir `xam_recompile.md`).
-- Outils à la demande : `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compile `xenosrecomp/`, sous-modules requis).
-- Historique runtime : `git log -- runtime/<p>` après fusion ; `git log <merge>^2 -- <p sans runtime/>` avant (anciens hash valides : `d787e8fe`, `6ae5586d`).
-- Tests : `python3 -m unittest discover -s tools/tests` ; `runtime.py test` (`out/runtime/tests` ; 1/12 : 1700/1707, 7 échecs antérieurs : `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
-- Logs build : `out/build/<preset>/logs/` ; `--log_level=trace`.
+- **Assets** (outside repo): `assets/{dash.xex,flash/,sep/}`; `sep/`: `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex` (copies of `20352400/` from update; without `.lex` codegen fails « DLL XEX not found »). Codegen refuses symlink leaving `assets/`.
+- **Runtime**: nothing to run. `runtime.py ensure` called by Dashboard configure, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. sha256 fingerprint (`src include resources cmake CMakeLists`, internal thirdparty, submodule commits, compiler, options) vs `out/runtime/stage/fingerprint.json` → incremental Ninja `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/rexglue`, `lib/librexruntime.so`, CMake package, headers). Targets `rex::runtime`/`rex::rexglue`; include .cmake before `generated/rexglue.cmake`. CLI: `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
+- ⚠ submodule commit change: seen by fingerprint, not by configure deps → `runtime.py ensure`.
+- `xd_runtime_beside(cible)`: `librexruntime.so` copied next to exe (RUNPATH `$ORIGIN`, ✗ `LD_LIBRARY_PATH`). 1 runtime per copy: Dashboard, `libdash_*.so`, title-mode games.
+- `--codegen` fingerprint (without kernel HLE, audio, GPU, UI, input) = game cache key; kernel tweak → recompile without codegen (~20 min saved; `build.ok` carries full fingerprint).
+- Codegen 1 module: `python3 tools/runtime.py rexglue codegen dash_manifest.toml` (⚠ isolated `--target`: see `xam_recompile.md`).
+- On-demand tools: `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compiles `xenosrecomp/`, submodules required).
+- Runtime history: `git log -- runtime/<p>` after merge; `git log <merge>^2 -- <p sans runtime/>` before (old hashes valid: `d787e8fe`, `6ae5586d`).
+- Tests: `python3 -m unittest discover -s tools/tests`; `runtime.py test` (`out/runtime/tests`; 1/12: 1700/1707, 7 pre-existing failures: `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
+- Build logs: `out/build/<preset>/logs/`; `--log_level=trace`.
 
-### Sans toolchain hôte (SteamOS) : podman
+### Without host toolchain (SteamOS): podman
 
-Image de base `localhost/xenondash-sdk-builder` (nom historique) :
+Base image `localhost/xenondash-sdk-builder` (historical name):
 ```sh
 podman build -t xd-builder:latest -f - . <<'EOF'
 FROM localhost/xenondash-sdk-builder:latest
@@ -55,97 +55,97 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       librsvg2-bin fuse file gdb strace && rm -rf /var/lib/apt/lists/*
 EOF
 ```
-`tools/container/in_container.sh` : runtime+Dashboard+AppImage (dépôt monté au même chemin).
+`tools/container/in_container.sh`: runtime+Dashboard+AppImage (repo mounted at same path).
 
-## Porter une nouvelle version
+## Porting a new version
 
-`tools/port_dashboard.sh firmware/<v> <v>` (`port_dashboard.py --help`). Procédure : `historique/technique.md`. 13604 : paquet `su20076000_00000000` sha256 `a2e9b70c…`, 3 itérations, ~4 min.
+`tools/port_dashboard.sh firmware/<v> <v>` (`port_dashboard.py --help`). Procedure: `historique/technique.md`. 13604: package `su20076000_00000000` sha256 `a2e9b70c…`, 3 iterations, ~4 min.
 
-## XAM recompilé
+## Recompiled XAM
 
-13604 : `xam_recompile.md`. Prototype 17559 (module XAM du manifeste de `2.0.17559.0`, reporté) : `tools/codegen_module.py`, 19 972 fn, 906 imports noyau fournis ; `DASH_XAM_MODULE=1` charge, `=2` + entrée `0x81696AF0` (7 fils) ; bloqué : 1er fil lit `0x274` (singleton non init : `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Imports Dashboard liés au HLE à la compilation → servir par XAM = `REX_HOOK_RAW` + `XexModule::GetProcAddress`.
+13604: `xam_recompile.md`. 17559 prototype (XAM module of `2.0.17559.0` manifest, postponed): `tools/codegen_module.py`, 19972 fn, 906 kernel imports supplied; `DASH_XAM_MODULE=1` loads, `=2` + entry `0x81696AF0` (7 threads); blocked: 1st thread reads `0x274` (uninit singleton: `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Dashboard imports bound to HLE at compile time → serving via XAM = `REX_HOOK_RAW` + `XexModule::GetProcAddress`.
 
-## Noyau et HLE : correctifs et causes
+## Kernel and HLE: fixes and causes
 
-Archivés : `historique/technique.md`.
+Archived: `historique/technique.md`.
 
-- Couverture noyau (`work/dash_coverage.tsv`, ⚠ ignore les surcharges de `common/src/kernel_*.cpp` : interposition ELF sur `librexruntime.so`, `REX_HOOK_RAW(__imp__N)`) : manques réels de `dash.xex` = diff coverage − surcharges ; variables (`XboxKrnlVersion`, `VdGlobalDevice`…) et `sprintf` ✓ déjà dans `xboxkrnl_module.cpp`/`_strings.cpp`.
-- ✓ 6/12 runtime : `XeCryptDesKey/Ecb/Cbc` (DES simple, état = 16 sous-clés), `XeCryptHmacShaVerify` (recalcul + comparaison), `XeCryptBnQwBeSigVerify` = TRUE (comme `BnDwLePkcs1Verify`, ✗ clé MS), `NtDeleteFile` (VFS `DeletePath` ; absent 0xC0000034, refus 0xC0000022), `NtSetSystemTime` (0xC0000061, horloge hôte intacte), `KeSetPriorityThread` = `KeSetBasePriorityThread`.
-- ✓ `REX_EXPORT_STUB_RETURN(…, 0)` au lieu de `REX_EXPORT_STUB` (r3 inchangé = retour aléatoire) : Hal{OpenCloseODDTray,RegisterPowerDownCallback,SendSMCMessage,RegisterSMCNotification,…}, XAudio{Begin/EndDigitalBypassMode,SetSpeakerConfig,SubmitDigitalPacket}, Vd{EnableClosedCaption,EnableHDCP,RegisterHDCPNotification,SendClosedCaptionData,SetCGMS/Macrovision/WSSOption,GetClosedCaptionReadyStatus}, Ani*, Etx*, Dump*, `KeEnterUserMode` ; ⚠ `Drv*Callback` laissés en stub (r3 résiduel = pointeur non nul lu comme échec par XAM ; retour 0 → `signin`/`signed_in` KO + fil principal 91 %, banc 6/12) ; `VdEnumerateVideoModes`/`VdGetDisplayDiscoveryData` = 0xC0000001.
-- ✓ `LDI*` (LZX, lzxd persistant par handle) déjà dans `common/src/xam_kernel_stubs.cpp` (tableau de couverture faux). ✗ restent stubs : `XeCryptRotSumSha`, `XeCryptHmacMd5*`, `XeCryptBnQwNe{ModExp,ModExpRoot,ModInv,ModMul,RsaKeyGen}` + `XeCryptBnDwLeDh*` (✗ signature vérifiée, appelants : `DhModExp` 11) + `XeCryptBnQw_Swap{LeBe,DwQw}` (✗ sémantique vérifiée), `XeKeys*` (✗ clé fabriquée : échec), `XexLoadImageFromMemory`/`XexVerifyImageHeaders`/`XexTransformImageKey`, ~500 autres de `xboxkrnl` jamais atteints au banc (liste : `[gel]`/`STUB` du journal).
-- ✓ Banc 60 s 7/12 : 48 `STUB` distincts → 43. Hooks `common/src/kernel_stubs.cpp` : `XAudioSetSpeakerConfig`/`GetSpeakerConfig` (valeur retenue, défaut `0x00010001`), `XAudioSetVoiceCategoryVolume` (0, sans effet), `XGetAudioFlags` (0 ? non mesuré), `XamContentRegisterChangeCallback` (0, rappel jamais appelé) ; `dash_launch.cpp` : `XamLoaderGetPriorTitleId` = `DASH_RETURNED_FROM` (hex 8 chiffres, sinon 0). `XamPackageManagerFindPackageContainingIndexedXEX` sans capteur → `0x80070490` ? (le journal garde « STUB », émis par le HLE avant le hook). ⚠ `Drv*Callback` restent stubs (retour 0 casse signin, `66cdf3c6`).
+- Kernel coverage (`work/dash_coverage.tsv`, ⚠ ignores overrides in `common/src/kernel_*.cpp`: ELF interposition on `librexruntime.so`, `REX_HOOK_RAW(__imp__N)`): real gaps of `dash.xex` = coverage diff − overrides; variables (`XboxKrnlVersion`, `VdGlobalDevice`…) and `sprintf` ✓ already in `xboxkrnl_module.cpp`/`_strings.cpp`.
+- ✓ 6/12 runtime: `XeCryptDesKey/Ecb/Cbc` (single DES, state = 16 subkeys), `XeCryptHmacShaVerify` (recompute + compare), `XeCryptBnQwBeSigVerify` = TRUE (like `BnDwLePkcs1Verify`, ✗ MS key), `NtDeleteFile` (VFS `DeletePath`; missing 0xC0000034, denied 0xC0000022), `NtSetSystemTime` (0xC0000061, host clock untouched), `KeSetPriorityThread` = `KeSetBasePriorityThread`.
+- ✓ `REX_EXPORT_STUB_RETURN(…, 0)` instead of `REX_EXPORT_STUB` (r3 unchanged = random return): Hal{OpenCloseODDTray,RegisterPowerDownCallback,SendSMCMessage,RegisterSMCNotification,…}, XAudio{Begin/EndDigitalBypassMode,SetSpeakerConfig,SubmitDigitalPacket}, Vd{EnableClosedCaption,EnableHDCP,RegisterHDCPNotification,SendClosedCaptionData,SetCGMS/Macrovision/WSSOption,GetClosedCaptionReadyStatus}, Ani*, Etx*, Dump*, `KeEnterUserMode`; ⚠ `Drv*Callback` left as stub (residual r3 = non-null pointer read as failure by XAM; return 0 → `signin`/`signed_in` KO + main thread 91 %, bench 6/12); `VdEnumerateVideoModes`/`VdGetDisplayDiscoveryData` = 0xC0000001.
+- ✓ `LDI*` (LZX, persistent lzxd per handle) already in `common/src/xam_kernel_stubs.cpp` (coverage table wrong). ✗ still stubs: `XeCryptRotSumSha`, `XeCryptHmacMd5*`, `XeCryptBnQwNe{ModExp,ModExpRoot,ModInv,ModMul,RsaKeyGen}` + `XeCryptBnDwLeDh*` (✗ signature verified, callers: `DhModExp` 11) + `XeCryptBnQw_Swap{LeBe,DwQw}` (✗ semantics verified), `XeKeys*` (✗ fabricated key: failure), `XexLoadImageFromMemory`/`XexVerifyImageHeaders`/`XexTransformImageKey`, ~500 other `xboxkrnl` never reached on bench (list: `[gel]`/`STUB` in log).
+- ✓ Bench 60 s 7/12: 48 distinct `STUB` → 43. Hooks `common/src/kernel_stubs.cpp`: `XAudioSetSpeakerConfig`/`GetSpeakerConfig` (value kept, default `0x00010001`), `XAudioSetVoiceCategoryVolume` (0, no effect), `XGetAudioFlags` (0 ? unmeasured), `XamContentRegisterChangeCallback` (0, callback never called); `dash_launch.cpp`: `XamLoaderGetPriorTitleId` = `DASH_RETURNED_FROM` (hex 8 digits, else 0). `XamPackageManagerFindPackageContainingIndexedXEX` without sensor → `0x80070490` ? (log keeps « STUB », emitted by HLE before hook). ⚠ `Drv*Callback` remain stubs (return 0 breaks signin, `66cdf3c6`).
 
-## Profil joueur, succès et contenu
+## Player profile, achievements and content
 
-6770 (HLE) : `historique/technique.md`. 13604 : XAM recompilé, `xam_recompile.md` « Profil / stockage ».
+6770 (HLE): `historique/technique.md`. 13604: recompiled XAM, `xam_recompile.md` « Profile / storage ».
 
-## Lancer des jeux (`common/src/dash_launch.cpp` ; suite : `jeux.md`)
+## Launching games (`common/src/dash_launch.cpp`; continued: `jeux.md`)
 
-- Registre `<game_data_root>/games.toml` (relu à chaque ouverture) : `[game.<TitleID>]` `name`, + `native="cmd"`(+`cwd`) | `xenia="p"` (`--dash_xenia`, `DASH_XENIA`, `[xenia] command`) | `recipe="dir|default.xex|ISO"` ; `type` (défaut `arcade`), `icon`/`spa`, `keep_ld_library_path`, racine `library = true` (« My Games »). Clé `disc` supprimée (21/11 : `XamLoaderGetMediaInfo` = aucun média, `DvdTrayState` 2, notif `0x8000000D` jamais).
-- Déclencheurs : F5 (Back+Y), `XamLoaderLaunchTitle(Ex)` (TitleID dans le chemin), `--dash_launch=<ID> [--dash_launch_delay=5]`.
-- Mécanisme : superviseur détaché (`/bin/sh -c`, nouvelle session), Dashboard `_Exit` (2 fenêtres Vulkan/2 pilotes audio bloquent) → `(unset LD_LIBRARY_PATH; cd cwd; cmd)` → relance même exe+args (sauf `--dash_launch*`) + `DASH_RETURNED_FROM=<ID>` ; code retour ignoré ; retour sur Games. Logs « LANCEMENT de », « superviseur : sh -c ». Hooks remplacent `LaunchTitle(Ex)` du runtime.
-- 6770 (imports, disque, « My Games », ArcadeInfo.xml, profil/GPD HLE) : `historique/technique.md`.
+- Registry `<game_data_root>/games.toml` (reread on each open): `[game.<TitleID>]` `name`, + `native="cmd"`(+`cwd`) | `xenia="p"` (`--dash_xenia`, `DASH_XENIA`, `[xenia] command`) | `recipe="dir|default.xex|ISO"`; `type` (default `arcade`), `icon`/`spa`, `keep_ld_library_path`, root `library = true` (« My Games »). Key `disc` removed (21/11: `XamLoaderGetMediaInfo` = no media, `DvdTrayState` 2, notif `0x8000000D` never).
+- Triggers: F5 (Back+Y), `XamLoaderLaunchTitle(Ex)` (TitleID in path), `--dash_launch=<ID> [--dash_launch_delay=5]`.
+- Mechanism: detached supervisor (`/bin/sh -c`, new session), Dashboard `_Exit` (2 Vulkan windows/2 audio drivers block) → `(unset LD_LIBRARY_PATH; cd cwd; cmd)` → relaunch same exe+args (except `--dash_launch*`) + `DASH_RETURNED_FROM=<ID>`; exit code ignored; returns to Games. Logs « LANCEMENT de », « superviseur : sh -c ». Hooks replace runtime `LaunchTitle(Ex)`.
+- 6770 (imports, disc, « My Games », ArcadeInfo.xml, HLE profile/GPD): `historique/technique.md`.
 
-## Contrôles (`common/src/dash_input.h`, remplace mappage runtime)
+## Controls (`common/src/dash_input.h`, replaces runtime mapping)
 
-Manette SDL. Clavier QWERTY physique : flèches=croix, Entrée/Espace=A, Échap/Retour=B, X/Y, Q/E=LB/RB, 1/3=LT/RT, Tab=Back, P=Start (« Done »), WASD=stick G, Maj+flèches=stick D, G=Guide, F5 liste/F6 scan. `--keybind_a=Return,Space`.
+SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspace=B, X/Y, Q/E=LB/RB, 1/3=LT/RT, Tab=Back, P=Start (« Done »), WASD=left stick, Shift+arrows=right stick, G=Guide, F5 list/F6 scan. `--keybind_a=Return,Space`.
 
 ## AppImage
 
-`tools/make_appimage.sh 2.0.13604.0 [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (unique ; `tools/xd appimage` la copie en `~/XenonDash/XenonDash-Kinect-deck.AppImage` = fichier à transférer au Deck, renommage libre ; sans FUSE : `APPIMAGE_EXTRACT_AND_RUN=1`).
-- Build embarqué : `out/build/linux-amd64-relwithdebinfo` (`out/build/native` seulement si CMakeLists a `option(DASH_NATIVE_GPU … ON)` : pas le cas de 13604, natif par définition de compilation) ; `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refus si Dashboard plus vieux que le runtime.
-- Contenu : `usr/bin/{dash,avatar}`, `libdash_*.so`, `librexruntime.so`, AppRun, `.desktop`, icône, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), chaîne de recompilation. 0 fichier MS. `appimagetool` exige `file`, `rsvg-convert`. Log liste « module recompilé embarqué ».
-- Hôte : Python 3, GPU Vulkan, FUSE 2, MAJ 13604 officielle.
-- 1er lancement : sans `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → chemin demandé (zenity/kdialog/console) → `xenondash_import.py` → shaders SPIR-V (~20 s) → `profiles/`, `games.toml` → lance `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --system-ext-only --help` ; `XENONDASH_DATA`.
-- Tests : `tools/test_appimage.sh <v> xebuild-6770` (HOME temp), `dashboards/2.0.13604.0/e2e_natif.sh`.
-- ⚠ usage perso : jamais versionner/publier (code MS traduit).
+`tools/make_appimage.sh 2.0.13604.0 [--no-strip|--no-build-tools|--no-toolchain]` → `out/appimage/XenonDash-Kinect.AppImage` (single; `tools/xd appimage` copies it to `~/XenonDash/XenonDash-Kinect-deck.AppImage` = file to transfer to Deck, free renaming; without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`).
+- Embedded build: `out/build/linux-amd64-relwithdebinfo` (`out/build/native` only if CMakeLists has `option(DASH_NATIVE_GPU … ON)`: not the case for 13604, native via compile definition); `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refused if Dashboard older than runtime.
+- Content: `usr/bin/{dash,avatar}`, `libdash_*.so`, `librexruntime.so`, AppRun, `.desktop`, icon, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), recompilation chain. 0 MS files. `appimagetool` requires `file`, `rsvg-convert`. Log lists « module recompilé embarqué ».
+- Host: Python 3, Vulkan GPU, FUSE 2, official 13604 update.
+- 1st launch: without `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → path asked (zenity/kdialog/console) → `xenondash_import.py` → SPIR-V shaders (~20 s) → `profiles/`, `games.toml` → launches `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --system-ext-only --help`; `XENONDASH_DATA`.
+- Tests: `tools/test_appimage.sh <v> xebuild-6770` (temp HOME), `dashboards/2.0.13604.0/e2e_natif.sh`.
+- ⚠ personal use: never version/publish (translated MS code).
 
-### Journaux / diagnostic
+### Logs / diagnostics
 
-- Par lancement : `~/.local/share/xenondash/logs/xenondash-<date>-<pid>.log` (`latest.log`, 10 gardés) : en-tête (commit+empreinte `usr/share/xenondash/build`, système, glibc, Wayland/X11, `VK_ICD_FILENAMES`), stdout/stderr AppRun+import+Dashboard (`tee` sur fifo), code/signal (AppRun attend, ✗ `exec`), log runtime (`logs/.runtime-*`, `--log_flush_interval=1`).
-- Signal fatal : `*** XenonDash : plantage, signal` + pile hôte (`common/src/crash_trace.cpp`, `DASH_CRASH_TRACE=0`) ; notification. `XENONDASH_NO_LOG=1` : ancien mode (`dash.log`).
-- `--kinect-test` : `kinect_probe check` embarqué (après `kinect_access.sh ensure`) : caméra, profondeur 2 s, moteur, micros 3 s (firmware chargé depuis `xam/natal/audios.bin`, copie du Dashboard) ; code 0 = capteur complet.
-- `--diag` : lance `XENONDASH_DIAG_SECONDS`=60, SIGTERM (SIGKILL +10 s) → `logs/diag-<date>.txt` (CPU, RAM, DRM, `vulkaninfo`, libstdc++, `--kinect-check`, données, shaders, lignes clés + log complet) = FICHIER À ENVOYER ; `-image.ppm` (image 600).
-- Rendu toujours journalisé : surface, swapchain, 1re image, erreurs acquire/present, % pixels non noirs (images 1,10,60,300,900,/3600) ; fermeture attribuée (« Window close requested by the window system » vs « SDL quit request »).
-- RADV+Wayland sans session (dev, Renoir) : weston 15 extrait dans dossier privé (paquets `weston libinput libevdev mtdev libwacom seatd libunwind lua libgudev`), `WESTON_MODULE_MAP`, `weston --backend=headless --renderer=gl --shell=kiosk-shell.so --debug` ; client `WAYLAND_DISPLAY SDL_VIDEODRIVER=wayland VK_ICD_FILENAMES=…/radeon_icd.json` ; capture `weston-screenshooter`. Xvfb+RADV impossible (✗ DRI3).
+- Per launch: `~/.local/share/xenondash/logs/xenondash-<date>-<pid>.log` (`latest.log`, 10 kept): header (commit+fingerprint `usr/share/xenondash/build`, system, glibc, Wayland/X11, `VK_ICD_FILENAMES`), stdout/stderr AppRun+import+Dashboard (`tee` on fifo), code/signal (AppRun waits, ✗ `exec`), runtime log (`logs/.runtime-*`, `--log_flush_interval=1`).
+- Fatal signal: `*** XenonDash : plantage, signal` + host stack (`common/src/crash_trace.cpp`, `DASH_CRASH_TRACE=0`); notification. `XENONDASH_NO_LOG=1`: old mode (`dash.log`).
+- `--kinect-test`: embedded `kinect_probe check` (after `kinect_access.sh ensure`): camera, depth 2 s, motor, mics 3 s (firmware loaded from `xam/natal/audios.bin`, Dashboard copy); code 0 = full sensor.
+- `--diag`: launches `XENONDASH_DIAG_SECONDS`=60, SIGTERM (SIGKILL +10 s) → `logs/diag-<date>.txt` (CPU, RAM, DRM, `vulkaninfo`, libstdc++, `--kinect-check`, data, shaders, key lines + full log) = FILE TO SEND; `-image.ppm` (frame 600).
+- Render always logged: surface, swapchain, 1st frame, acquire/present errors, % non-black pixels (frames 1,10,60,300,900,/3600); close attributed (« Window close requested by the window system » vs « SDL quit request »).
+- RADV+Wayland without session (dev, Renoir): weston 15 extracted to private dir (packages `weston libinput libevdev mtdev libwacom seatd libunwind lua libgudev`), `WESTON_MODULE_MAP`, `weston --backend=headless --renderer=gl --shell=kiosk-shell.so --debug`; client `WAYLAND_DISPLAY SDL_VIDEODRIVER=wayland VK_ICD_FILENAMES=…/radeon_icd.json`; capture `weston-screenshooter`. Xvfb+RADV impossible (✗ DRI3).
 
 ### Steam Deck
 
-- Portabilité : glibc ELF abaissée à `GLIBC_2.2.5` (`tools/appimage/glibc_compat.py`, `GLIBC_MAX`), libstdc++ compat `usr/lib/compat`, toolchain `toolchain/real/bin` ; recompiler un jeu ⇒ SteamOS ≥ 3.9 : seuil d'avertissement glibc 2.41 (`GLIBC_MAX`) pour le Dashboard/runtime, 2.43 (`GLIBC_MAX_TOOLCHAIN`) pour `toolchain/` (`libcurl.so.4` de cmake exige `GLIBC_2.43` `__memset_explicit_chk`, sans version plus ancienne).
-- Jeux depuis AppImage (`Play Game`, `--build-game <ISO|dir>`) : `toolchain/bin` (wrappers `LD_LIBRARY_PATH`, clang/lld/cmake/ninja/pkg-config) + `toolchain/sysroot` (headers glibc/Linux/libstdc++/X11/Vulkan/libusb/xxhash, crt, libs) ; AppRun : `CFLAGS/CXXFLAGS=--sysroot`, `LDFLAGS=-fuse-ld=lld`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_{LIBDIR,SYSROOT_DIR}`. Post-link `recipe_build.py:portable_bin` : copie libstdc++ compat (`XD_COMPAT_LIBS`, en tête de `LD_LIBRARY_PATH`), abaisse glibc (`XD_GLIBC_COMPAT`).
-- Mode titre : `XD_XAM_LIBS=<AppImage>/usr/bin`, `XD_XAM_DATA=<données>` ; embarque `common/`, `13604/src`, headers libmspack, `runtime/src/kernel/*/export_table*.inc`, `out/runtime/stage` aux chemins du dépôt (✗ rebuild runtime). Cache `~/.local/share/xenondash/games/<ID>/<clé>/` (40 Go libres, `XD_MIN_DISK_GB`).
-- Utilisation : Mode Bureau, AppImage + MAJ 13604 dans `~/XenonDash/`, `chmod +x` ; jeux dans `~/XenonDash/Games` (F6) ; Kinect branché AVANT (ACL temporaire, `passwd` requis pour `deck` ; Mode Jeu : `--install-udev`, → `kinect.md`) ; Steam : jeu non-Steam ; sans FUSE : `APPIMAGE_EXTRACT_AND_RUN=1 %command%`.
-- Build 1/12 : 203 598 328 o (733 Mo décompressé, toolchain ~450), sha256 `d8b383fe…6108c9b`. Mesuré hors Deck : Kinect Adventures! construit depuis l'AppImage, `/usr/include` masqué : 66 077 fn, 793 shaders ✓. Mesures : `historique/{technique,reprise-2026-12}.md`.
+- Portability: ELF glibc lowered to `GLIBC_2.2.5` (`tools/appimage/glibc_compat.py`, `GLIBC_MAX`), compat libstdc++ `usr/lib/compat`, toolchain `toolchain/real/bin`; recompiling a game ⇒ SteamOS ≥ 3.9: glibc warning threshold 2.41 (`GLIBC_MAX`) for Dashboard/runtime, 2.43 (`GLIBC_MAX_TOOLCHAIN`) for `toolchain/` (cmake's `libcurl.so.4` requires `GLIBC_2.43` `__memset_explicit_chk`, no older version).
+- Games from AppImage (`Play Game`, `--build-game <ISO|dir>`): `toolchain/bin` (`LD_LIBRARY_PATH` wrappers, clang/lld/cmake/ninja/pkg-config) + `toolchain/sysroot` (glibc/Linux/libstdc++/X11/Vulkan/libusb/xxhash headers, crt, libs); AppRun: `CFLAGS/CXXFLAGS=--sysroot`, `LDFLAGS=-fuse-ld=lld`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_{LIBDIR,SYSROOT_DIR}`. Post-link `recipe_build.py:portable_bin`: copies compat libstdc++ (`XD_COMPAT_LIBS`, prepended to `LD_LIBRARY_PATH`), lowers glibc (`XD_GLIBC_COMPAT`).
+- Title mode: `XD_XAM_LIBS=<AppImage>/usr/bin`, `XD_XAM_DATA=<données>`; embeds `common/`, `13604/src`, libmspack headers, `runtime/src/kernel/*/export_table*.inc`, `out/runtime/stage` at repo paths (✗ runtime rebuild). Cache `~/.local/share/xenondash/games/<ID>/<clé>/` (40 GB free, `XD_MIN_DISK_GB`).
+- Usage: Desktop Mode, AppImage + 13604 update in `~/XenonDash/`, `chmod +x`; games in `~/XenonDash/Games` (F6); Kinect plugged in BEFORE (temporary ACL, `passwd` required for `deck`; Game Mode: `--install-udev`, → `kinect.md`); Steam: non-Steam game; without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 %command%`.
+- Build 1/12: 203598328 B (733 MB uncompressed, toolchain ~450), sha256 `d8b383fe…6108c9b`. Measured off-Deck: Kinect Adventures! built from AppImage, `/usr/include` hidden: 66077 fn, 793 shaders ✓. Measurements: `historique/{technique,reprise-2026-12}.md`.
 
 ## Versions
 
-| v | état | notes |
+| v | state | notes |
 |---|---|---|
-| **13604** Kinect | prioritaire : XAM, natif, HUD, profil, Guide, avatar, jeux | 32 640 fn (10 non résolues, 407 par pointeur) ; `su20076000_00000000` avec `$flash_{dash,xam}.xex` ; ✗ `DASHUSER:\ThematicSkin`/`VisionEffect` |
-| 6770 Blades | OK HLE, natif possible (`-DDASH_NATIVE_GPU=ON`), reporté | 24 669 fn ; XAM = base 1888 chiffrée+delta → HLE ; `shrdres.xzp` de 17559 converti ; 1 profil, ✗ écran connexion |
-| 17559 Metro | palier 1 en HLE (UI, profil, Skate) ; XAM recompilé = module du manifeste, prototype ; reporté | 38 105 fn, 516 imports XAM, 284 noyau ; noms de fuseau vides (plantage Clock, cause ?) ; « Play Skate » → scène vide ; onglets ? |
-| 9199 NXE | ✗ porté | dernière NXE (7357-9199) |
+| **13604** Kinect | priority: XAM, native, HUD, profile, Guide, avatar, games | 32640 fn (10 unresolved, 407 via pointer); `su20076000_00000000` with `$flash_{dash,xam}.xex`; ✗ `DASHUSER:\ThematicSkin`/`VisionEffect` |
+| 6770 Blades | OK HLE, native possible (`-DDASH_NATIVE_GPU=ON`), postponed | 24669 fn; XAM = encrypted base 1888+delta → HLE; `shrdres.xzp` from 17559 converted; 1 profile, ✗ sign-in screen |
+| 17559 Metro | palier 1 in HLE (UI, profile, Skate); recompiled XAM = manifest module, prototype; postponed | 38105 fn, 516 XAM imports, 284 kernel; empty timezone names (Clock crash, cause ?); « Play Skate » → empty scene; tabs ? |
+| 9199 NXE | ✗ ported | last NXE (7357-9199) |
 
-Règle : 1 version par interface (6770 Blades, 9199 NXE, 13604 Kinect, 17559 Metro), 1 dossier `dashboards/2.0.<v>.0/`, XAM recompilé partout, zéro variante (HLE de XAM = étape transitoire). Retirés 10/12 : 4532, 5759, 6717, 7258, variantes `13604-xam` (→ `2.0.13604.0`), `13604-avatar` (→ `2.0.13604.0/avatar/`), `17559-xam` (→ module XAM de `2.0.17559.0`) ; 2255 jamais porté (`.xexp` sur base 1888 chiffrée sans clé). Gelées (6770, 17559) : non reconstruites depuis 1/12. Données : `~/.local/share/xenondash/2.0.13604.0/` (AppRun renomme une fois l'ancien `2.0.13604.0-xam/`).
-Blades : polices/flash via XeBuilds (`--flash-dir`).
+Rule: 1 version per UI (6770 Blades, 9199 NXE, 13604 Kinect, 17559 Metro), 1 folder `dashboards/2.0.<v>.0/`, recompiled XAM everywhere, zero variants (XAM HLE = transitional step). Removed 10/12: 4532, 5759, 6717, 7258, variants `13604-xam` (→ `2.0.13604.0`), `13604-avatar` (→ `2.0.13604.0/avatar/`), `17559-xam` (→ XAM module of `2.0.17559.0`); 2255 never ported (`.xexp` on encrypted base 1888 without key). Frozen (6770, 17559): not rebuilt since 1/12. Data: `~/.local/share/xenondash/2.0.13604.0/` (AppRun renames old `2.0.13604.0-xam/` once).
+Blades: fonts/flash via XeBuilds (`--flash-dir`).
 
-## Inventaire / adresses
+## Inventory / addresses
 
 `tools/re/function_inventory.py <module> --summary|--find|--role|--top|--top-calls|--tsv|--json` (`dash xam dash/{hud,signin,createprofile,gamerprofile,deviceselector,ximecore,vk}`).
-13604 : `9218EAB0` présentation (VdSwap), `921AE620` boucle rendu/événements (`ExCreateThread`, ctx `40004F18`), `92172B48` pilote d'image, `92173B80` entrée pompe, `9217F108` trampoline fil.
+13604: `9218EAB0` present (VdSwap), `921AE620` render/event loop (`ExCreateThread`, ctx `40004F18`), `92172B48` frame driver, `92173B80` pump entry, `9217F108` thread trampoline.
 
-## Licences
+## Licenses
 
-GPL-3.0 (code Skate1Native ← UnleashedRecomp) ; MIT/BSD/zlib/Apache/LGPL compatibles, `ngpu_core/THIRD_PARTY.md`.
-⚠ `TekRantGaming/Trials-ReVolution-Collection` : AUCUNE licence (vérifié 2/12), aucun accord → ✗ reprendre son code. Ses `sdk-patches/0001-0021` (entrés dans `runtime/` par les imports `3e7537e`/`9ffe3e4`) et notre portage Vulkan de ses correctifs (`72b3def`) retirés le 2/12. Reste : nos fichiers du fork (portage Linux, `xenosrecomp/` 0003). Historique de `main` (ici et `xenondash-sdk`) réécrit le 3/12 pour l’en retirer ; ⚠ tout clone antérieur : re-cloner, ✗ fusionner.
- Skate1Native/Trials = ReXGlue 0.10.0 `c94f5eb`, correctifs dans `runtime/` ; amont v0.12.0 non repris (`PLAN.md` Entretien).
+GPL-3.0 (Skate1Native code ← UnleashedRecomp); MIT/BSD/zlib/Apache/LGPL compatible, `ngpu_core/THIRD_PARTY.md`.
+⚠ `TekRantGaming/Trials-ReVolution-Collection`: NO license (checked 2/12), no agreement → ✗ reuse its code. Its `sdk-patches/0001-0021` (entered `runtime/` via imports `3e7537e`/`9ffe3e4`) and our Vulkan port of its fixes (`72b3def`) removed 2/12. Remaining: our fork files (Linux port, `xenosrecomp/` 0003). `main` history (here and `xenondash-sdk`) rewritten 3/12 to remove it; ⚠ any earlier clone: re-clone, ✗ merge.
+ Skate1Native/Trials = ReXGlue 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12.0 not taken (`PLAN.md` Entretien).
 
-## Problèmes connus
+## Known issues
 
-- 6770 `9222D378→9222D328` retour funclet `catch` ✗ ; exception C++ Dashboard fatale (✗ `RtlUnwind`).
-- Lavapipe + GPU émulé : blocage fence après quelques onglets.
-- ✗ `XboxKrnlBaseVersion` ; stubs `XGetAudioFlags`, `HalGetCurrentAVPack` (13604 : `kernel_video_output.cpp`), XMP HLE.
-- 6770 : icônes partagées = XAM 17559.
-- 13604 natif : ✗ ImGui (lanceur F5, succès) ; progression via boîte XAM.
+- 6770 `9222D378→9222D328` `catch` funclet return ✗; Dashboard C++ exception fatal (✗ `RtlUnwind`).
+- Lavapipe + emulated GPU: fence hang after a few tabs.
+- ✗ `XboxKrnlBaseVersion`; stubs `XGetAudioFlags`, `HalGetCurrentAVPack` (13604: `kernel_video_output.cpp`), XMP HLE.
+- 6770: shared icons = XAM 17559.
+- 13604 native: ✗ ImGui (F5 launcher, achievements); progress via XAM box.
 
-Docs avant condensation : `git show edeedcf:docs/{technique,fusion_ports,inventaire_dashboard}.md` ; version prose : `git show acbf124:docs/<f>.md`.
+Docs before condensation: `git show edeedcf:docs/{technique,fusion_ports,inventaire_dashboard}.md`; prose version: `git show acbf124:docs/<f>.md`.
