@@ -758,6 +758,7 @@ void CloseInlineDraw(uint8_t* base) {
 
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base) {
   using namespace xd_profile;
+  if (XdFrontPm4Mode()) return;   // le dessin vient du flux de commandes (pm4_reader.cpp)
   const uint32_t device = before.r3.u32;   // seules des methodes du peripherique retrouvees a haute confiance sont crochetees
   if (!g_renderer) return;
   std::lock_guard<std::mutex> lock(g_rec_mutex);
@@ -888,6 +889,10 @@ bool XdFrontResolveNested() { return t_resolve_nest > 0; }
 
 void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   if (!g_renderer) return;
+  if (XdFrontPm4Mode()) {   // l'image vient du paquet de swap du flux ; ici seulement le GPU nul (vblank, fences)
+    ngpu::NullGpuAttach(device, base);
+    return;
+  }
   Frame frame;
   size_t recorded_calls = 0, recorded_bytes = 0;
   {
@@ -1071,9 +1076,122 @@ uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex,
   return key;
 }
 
+void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container) {
+  bool known;
+  {
+    std::lock_guard<std::mutex> lock(g_shader_mutex);
+    if (!g_containers.emplace(key, container).second) return;   // deja vu
+    known = g_known.count(key) != 0;
+  }
+  if (!known) {
+    REXLOG_WARN("native_gpu: inline {} shader {:016X} not in the shader cache : synthetic container written to {}", vertex ? "vertex" : "pixel", key,
+                xd_profile::kMissingShaderDir);
+    DumpMissingShader(key, !vertex, container.data(), container.size());
+  }
+}
+
 bool XdFrontWantsCommandSink() {
   const char* e = std::getenv("XD_GPU_SINK");
   return e && e[0] == '1';
+}
+
+// ---- source « flux de commandes » : dessins, copies et swaps lus dans l'anneau (pm4_reader.cpp) ----
+bool XdFrontPm4Mode() {
+  static const bool on = [] { const char* e = std::getenv("XD_PM4"); return e && e[0] == '1'; }();
+  return on;
+}
+
+namespace {
+Frame g_pm4_frame;   // fil du lecteur PM4 seul
+
+// Fichier de registres du GPU -> ombre canonique (octets invites) : groupes de registres, constantes (sommets 0x4000, pixels 0x4400),
+// constantes de fetch (0x4800), booleens (0x4900) et boucles (0x4908). Meme correspondance que Pm4WriteReg (native_gpu/src/front_profile.cpp).
+size_t Pm4Snapshot(const uint32_t* regs) {
+  std::vector<uint8_t>& arena = g_pm4_frame.arena;
+  const size_t offset = arena.size();
+  arena.resize(offset + xenos::kCanonicalStateSize);
+  uint8_t* st = arena.data() + offset;
+  std::memset(st, 0, xenos::kCanonicalStateSize);
+  const auto put = [&](uint32_t at, uint32_t first_reg, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k) ngpu::PutBe32(st + at + 4 * k, regs[first_reg + k]);
+  };
+  for (const xenos::RegisterGroup& g : xenos::kRegisterGroups) put(g.offset, g.first, g.count);
+  put(xenos::device::kVertexConstants, 0x4000, 1024);
+  put(xenos::device::kPixelConstants, 0x4400, 1024);
+  put(xenos::device::kFetchConstants, 0x4800, 192);
+  put(xenos::device::kVertexBoolConstants, 0x4900, 4);
+  put(xenos::device::kPixelBoolConstants, 0x4904, 4);
+  put(xenos::device::kVertexLoopConstants, 0x4908, 16);
+  put(xenos::device::kPixelLoopConstants, 0x4918, 16);
+  return offset;
+}
+}  // namespace
+
+void XdFrontPm4Draw(const Pm4Draw& d) {
+  if (!g_renderer) return;
+  static std::atomic<uint64_t> skipped{0}, drawn{0};
+  const uint32_t mode = d.regs[0x2208] & 7;   // RB_MODECONTROL : 4 couleur + profondeur, 5 profondeur seule
+  if ((mode != 4 && mode != 5) || !d.vs_key || !g_known.count(d.vs_key) || (mode == 4 && d.ps_key && !g_known.count(d.ps_key))) {
+    if (++skipped % 20000 == 1) REXLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
+    return;
+  }
+  ng::DrawCall call;
+  call.primitive = d.initiator & 0x3F;
+  call.count = d.initiator >> 16;
+  call.vs_key = d.vs_key;
+  call.ps_key = mode == 4 ? d.ps_key : 0;
+  call.honor_vte = true;   // frontal PM4 : surfaces sans echelle de scene, PA_CL_VTE_CNTL respecte
+  call.color_targets = 1;
+  const uint32_t color_mask = d.regs[0x2104];
+  for (uint32_t t = 1; t < 4; ++t)
+    if ((color_mask >> (4 * t)) & 0xF) call.color_targets = t + 1;
+  if (d.dma) {
+    call.base_vertex = d.regs[0x2102];   // VGT_INDX_OFFSET
+    call.indices_32bit = (d.initiator >> 11) & 1;
+    call.indices_address = d.dma_base & 0x1FFFFFFF;
+    call.indices_size = (d.dma_size & 0xFFFFFF) * (call.indices_32bit ? 4 : 2);
+  } else {
+    call.start = d.regs[0x2102];
+  }
+  // Partie physique du VS telle que le renderer la lit : `microcode_offset` octets (constantes litterales) puis le microcode charge.
+  uint32_t microcode_offset = 0;
+  if (const uint8_t* container = FindShaderContainer(d.vs_key)) microcode_offset = xenos::LoadBE32(container + xenos::LoadBE32(container + 0x18));
+  std::vector<uint8_t>& arena = g_pm4_frame.arena;
+  DeferredCall deferred{DeferredCall::Kind::kDraw, Pm4Snapshot(d.regs), call, {}, {}};
+  deferred.vs_physical = arena.size();
+  arena.resize(arena.size() + microcode_offset, 0);
+  arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
+  deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
+  g_pm4_frame.calls.push_back(deferred);
+  ++drawn;
+}
+
+void XdFrontPm4Copy(const uint32_t* regs) {
+  if (!g_renderer) return;
+  const uint32_t control = regs[0x2318];   // RB_COPY_CONTROL
+  const uint32_t source = control & 7;     // 0..3 cible couleur, 4 profondeur
+  ng::ResolveCall call;
+  call.flags = (source == 4 ? 4u : 0u) | (control & 0x300);   // 0x100 / 0x200 : effacement couleur / profondeur apres la copie
+  call.color_target = source < 4 ? source : 0;
+  call.unscaled = true;
+  g_pm4_frame.calls.push_back({DeferredCall::Kind::kResolve, Pm4Snapshot(regs), {}, {}, call});
+}
+
+void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height) {
+  (void)regs;
+  if (!g_renderer) return;
+  static uint64_t swaps = 0;
+  if (++swaps <= 3 || swaps % 600 == 0)
+    REXLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
+                g_pm4_frame.arena.size() >> 10);
+  Frame frame = std::move(g_pm4_frame);
+  g_pm4_frame = Frame{};
+  frame.front_buffer = front_buffer & 0x1FFFFFFF;
+  std::unique_lock<std::mutex> lock(g_queue_mutex);
+  g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
+  g_queued = std::move(frame);
+  lock.unlock();
+  g_queue_cv.notify_all();
 }
 
 void XdFrontStart(rex::Runtime* runtime) {
