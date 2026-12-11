@@ -609,10 +609,23 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 }
                 else
                 {
-                    assert(!instr.const0Relative && !instr.const1Relative);
+                    // Which of const_0_rel_abs / const_1_rel_abs an operand takes depends on the constants before it.
+                    bool relative = false;
+                    if (!select && !float4Definitions.count(reg))
+                    {
+                        switch (operand)
+                        {
+                        case VECTOR_0: relative = instr.const0Relative; break;
+                        case VECTOR_1: relative = instr.src1Select ? instr.const0Relative : instr.const1Relative; break;
+                        default: relative = (instr.src1Select && instr.src2Select) ? instr.const0Relative : instr.const1Relative; break;
+                        }
+                    }
                     // Literal definitions are locals; other registers no
-                    // constant table entry names are read from the buffer.
-                    regFormatted = fmt::format(float4Definitions.count(reg) ? "c{}" : "xr_c{}", reg);
+                    // constant table entry names are read from the buffer, +a0 / +aL included (skinning bones).
+                    if (relative)
+                        regFormatted = fmt::format("xr_crel({} + {})", reg, instr.constAddressRegisterRelative ? "a0" : "aL");
+                    else
+                        regFormatted = fmt::format(float4Definitions.count(reg) ? "c{}" : "xr_c{}", reg);
                 }
             }
 
@@ -1418,6 +1431,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 i, isPixelShader ? "Pixel" : "Vertex", i * 16);
     }
 
+    // A register no constant table entry covers, addressed by a0 / aL.
+    println("#define xr_crel(i) vk::RawBufferLoad<float4>(g_PushConstants.{}ShaderConstants + uint(clamp(i, 0, 255)) * 16, 0x10)",
+        isPixelShader ? "Pixel" : "Vertex");
+
     // Dash 360 : échantillonneurs sans entrée dans la table de constantes -> indices lus dans les constantes partagées
     {
         for (uint32_t r = 0; r < 16; r++)
@@ -1431,6 +1448,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     }
 
     out += "\n#else\n\n";
+
+    out += "#define xr_crel(i) float4(0.0, 0.0, 0.0, 0.0)\n";
 
     println("cbuffer {}ShaderConstants : register(b{}, space4)", isPixelShader ? "Pixel" : "Vertex", isPixelShader ? 1 : 0);
     out += "{\n";
