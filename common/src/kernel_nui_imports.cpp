@@ -226,9 +226,37 @@ REX_HOOK_RAW(__imp__RtlDowncaseUnicodeChar) { (void)base; ctx.r3.u64 = Downcase(
 
 // XeKeysGetConsoleID(PBYTE consoleId, PCHAR hexString) : identifiant de console (5 octets) et sa forme hexadécimale (12 caractères + 0).
 // Pas d'identifiant de console : zéros (valeur neutre, rien de fabriqué) ; seules les sorties demandées sont écrites.
+// Exception, tâche des ressources d'avatar de XAM 13604 (sub_81B15D78, message 0x600006 de l'application F2, appel de retour
+// 0x81B15DB0, manifeste en r29) : un manifeste dont l'identifiant de console (+904, 5 octets) égale celui de la console est
+// « local » et doit porter un XUID (+896) ; XUID nul -> 0x8000FFFF (XamAvatarGetAssets en échec). Les avatars aléatoires
+// (XamAvatarGetMetadataRandom : avatars de l'OOBE Kinect, docs/kinect.md « OOBE ») ont identifiant et XUID nuls : identiques aux
+// zéros d'ici, jamais à l'identifiant (non nul) d'une vraie console. Pour un tel manifeste (XUID nul), l'identifiant rendu diffère
+// de celui du manifeste (octets inversés) : chemin « autre console », comme sur console. Manifeste à XUID non nul : zéros.
+namespace {
+bool AvatarAssetsForeignConsoleId(PPCContext& ctx, uint8_t* base, uint8_t id[5]) {
+  constexpr uint32_t kRet = 0x81B15DB0u;      // retour du bl XeKeysGetConsoleID de sub_81B15D78
+  constexpr uint32_t kMrR29R3 = 0x7C7D1B78u;  // 0x81B15D88 : mr r29,r3 (manifeste), garde de version de XAM
+  if (static_cast<uint32_t>(ctx.lr) != kRet) return false;
+  uint32_t insn;
+  std::memcpy(&insn, base + 0x81B15D88u, 4);
+  const uint32_t m = ctx.r29.u32;
+  if (__builtin_bswap32(insn) != kMrR29R3 || m == 0) return false;
+  uint64_t xuid;
+  std::memcpy(&xuid, base + m + 896, 8);
+  if (xuid != 0) return false;
+  for (int i = 0; i < 5; ++i) id[i] = static_cast<uint8_t>(base[m + 904 + i] ^ 0xFF);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 4)
+    REXLOG_INFO("[avatar] XeKeysGetConsoleID (ressources d'avatar, manifeste {:08X} sans XUID) : identifiant différent du manifeste",
+                m);
+  return true;
+}
+}  // namespace
 REX_HOOK_RAW(__imp__XeKeysGetConsoleID) {
-  if (ctx.r3.u32) std::memset(base + ctx.r3.u32, 0, 5);
-  if (ctx.r4.u32) {
+  uint8_t id[5] = {};
+  AvatarAssetsForeignConsoleId(ctx, base, id);
+  if (ctx.r3.u32) std::memcpy(base + ctx.r3.u32, id, 5);
+  if (ctx.r4.u32) {  // forme texte : inchangée (aucun appelant mesuré ne la demande avec l'exception ci-dessus)
     std::memset(base + ctx.r4.u32, '0', 12);
     base[ctx.r4.u32 + 12] = 0;
   }

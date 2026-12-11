@@ -108,7 +108,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
             done, fails = done + n, fails + extra_fails
     else:
         src = os.path.join(tmp, "xam_rekey.xex")
-        pd.run([sys.executable, os.path.join(HERE, "xex_rekey.py"), xex, src])
+        pd.run([sys.executable, os.path.join(pd.TOOLS, "xex_rekey.py"), xex, src])
         pe = os.path.join(tmp, "xam.pe")
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "xam_xexinfo.txt"))
         hs.extract(pe, bins)
