@@ -22,6 +22,7 @@
 #include <rex/system/xthread.h>
 #include <rex/types.h>
 
+#include "dash_i18n.h"
 #include "dash_launch.h"
 #include "dash_xam_redirect.h"
 
@@ -149,54 +150,44 @@ void GuestLoop() {
 // BuildMonitor de dash_launch.cpp).
 // Ligne d'avancement (déjà dans g_build) : pourcentage, étape courante (index/total, nom, message).
 std::string ProgressLine(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
   char buf[64];
   std::snprintf(buf, sizeof buf, "%.0f %%", st.percent);
-  std::string line = "Avancement : " + std::string(buf);
-  if (st.total > 0) line += "  (étape " + std::to_string(st.index) + "/" + std::to_string(st.total) + ")";
-  if (!st.stage.empty()) line += "  " + st.stage;
-  if (!st.message.empty()) line += " : " + st.message;
+  std::string line = Format(Msg::kProgress, buf);
+  if (st.total > 0) line += "  (" + Format(Msg::kStep, std::to_string(st.index), std::to_string(st.total)) + ")";
+  if (!st.stage.empty()) line += "  " + StageName(st.stage);
   return line;
 }
 
 void ShowStartBox(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
   BoxRequest req;
   req.title = Wide(st.name);
   char mins[16];
   std::snprintf(mins, sizeof mins, "%.0f", st.estimate / 60.0);
-  std::string text = "Première exécution : recompilation du jeu en natif. ";
-  if (st.estimate > 0) {
-    text += "Durée estimée : environ " + std::string(mins) + " min. ";
-  } else {
-    text += "Cela peut prendre plusieurs dizaines de minutes. ";
-  }
-  text += "Le jeu se lancera tout seul à la fin. L'avancement s'affiche en notifications.";
+  std::string text = std::string(Text(Msg::kStartFirst)) + " ";
+  text += st.estimate > 0 ? Format(Msg::kStartEta, mins) : std::string(Text(Msg::kStartLong));
+  text += " " + std::string(Text(Msg::kStartAuto));
   text += "\n" + ProgressLine(st);
-  if (!st.log_path.empty()) text += "\nJournal : " + st.log_path;
   req.text = Wide(text);
-  req.buttons = {u"Masquer"};
+  req.buttons = {Wide(Text(Msg::kHide))};
   Push(std::move(req));
 }
 
+// Échec : une phrase traduite selon la cause (st.kind) ; la cause technique (st.error, en français) reste au journal et
+// dans failure.json. Chemin du journal de construction seulement s'il existe (échec pendant la construction).
 void ShowFailBox(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
   BoxRequest req;
   req.title = Wide(st.name);
-  // Le message complet (liste des fonctions à faible confiance...) est trop long pour la boîte Xbox : motif seul à
-  // l'écran (jusqu'au premier « : »), détail dans le journal et failure.json.
-  std::string why = st.error.empty() ? "erreur de construction" : st.error;
-  bool cut = false;
-  if (size_t p = why.find(" : "); p != std::string::npos && p >= 20) why.resize(p), cut = true;
-  if (why.size() > 200) {
-    size_t n = 200;
-    while (n > 0 && (static_cast<unsigned char>(why[n]) & 0xC0) == 0x80) n--;
-    why.resize(n);
-    cut = true;
+  std::string text = std::string(Text(Msg::kFailHead)) + "\n" + FailReason(st.kind, st.error);
+  if (!st.log_path.empty()) {
+    text += "\n" + std::string(Text(Msg::kFailDetails));
+    text += "\n" + Format(Msg::kLog, st.log_path);
   }
-  std::string text = "Impossible de lancer le jeu : " + why;
-  if (cut) text += " (détail dans le journal)";
-  if (!st.stage.empty()) text += "\n" + ProgressLine(st);
-  if (!st.log_path.empty()) text += "\nJournal : " + st.log_path;
+  REXLOG_INFO("[hudui] boîte d'échec ({}) : {}", st.kind, st.error);
   req.text = Wide(text);
-  req.buttons = {u"OK"};
+  req.buttons = {Wide(Text(Msg::kOk))};
   Push(std::move(req));
 }
 
@@ -247,8 +238,9 @@ std::string ToastText(const dash::launch::BuildStatus& st) {
   char pc[16];
   std::snprintf(pc, sizeof pc, "%.0f %%", st.percent);
   std::string t = st.name + " : " + pc;
-  if (st.total > 0) t += " (étape " + std::to_string(st.index) + "/" + std::to_string(st.total) + ")";
-  if (!st.stage.empty()) t += " " + st.stage;
+  if (st.total > 0)
+    t += " (" + dash::i18n::Format(dash::i18n::Msg::kStep, std::to_string(st.index), std::to_string(st.total)) + ")";
+  if (!st.stage.empty()) t += " " + dash::i18n::StageName(st.stage);
   return t;
 }
 
@@ -258,20 +250,32 @@ std::string ToastText(const dash::launch::BuildStatus& st) {
 // ouverte ne se met pas à jour (la boîte de XAM est figée à sa création) : l'avancement passe donc par les
 // notifications. Côté hôte, 500 ms ; le statut failed reste jusqu'au lancement suivant (g_build réinitialisé), d'où
 // une boîte par transition.
+// Boîte de départ différée jusqu'au verdict : un jeu refusé par l'analyse (étape scaffold, ~15 s sur le Deck) n'affiche que la boîte
+// d'échec, pas « premier lancement… » puis l'échec (Deck 11/12, deux boîtes ; la 2e refusée par XAM, r3=5, à la fermeture
+// de la 1re). Ouverte à la 1re étape après l'analyse, ou après kStartBoxDelay (extraction longue d'une image disque).
+bool PastVerdict(const dash::launch::BuildStatus& st) {
+  for (const char* s : {"codegen", "shaders", "compile", "bootstrap"})
+    if (st.stage == s) return true;
+  return false;
+}
+constexpr auto kStartBoxDelay = std::chrono::seconds(30);
+
 void BuildWatcher() {
-  bool was_active = false, was_failed = false;
+  bool was_active = false, was_failed = false, start_shown = false;
+  std::chrono::steady_clock::time_point started{};
   std::string last_key;
   for (;;) {
     const dash::launch::BuildStatus st = CurrentStatus();
     if (st.active && !was_active) {
-      // Laisse le moniteur lire progress.json (étape et pourcentage réels) avant d'ouvrir la boîte, 3 s au plus.
-      dash::launch::BuildStatus cur = st;
-      for (int i = 0; i < 6 && cur.stage.empty() && cur.active; i++) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        cur = CurrentStatus();
+      started = std::chrono::steady_clock::now();
+      start_shown = false;
+    }
+    if (st.active && !start_shown) {
+      if (PastVerdict(st) || std::chrono::steady_clock::now() - started >= kStartBoxDelay) {
+        ShowStartBox(st);
+        start_shown = true;
+        last_key = StageKey(st);
       }
-      ShowStartBox(cur);
-      last_key = StageKey(cur);
     } else if (st.active && !st.stage.empty()) {
       const std::string key = StageKey(st);
       if (key != last_key) {

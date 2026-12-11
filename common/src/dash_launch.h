@@ -30,6 +30,7 @@ struct BuildStatus {
   bool failed = false;   // la dernière construction a échoué (error)
   uint32_t title_id = 0;
   std::string name, stage, message, error;
+  std::string kind;  // cause d'échec : unsupported, unusable, toolchain, timeout, build (texte traduit, dash_i18n)
   int index = 0, total = 0;  // étape courante / nombre d'étapes
   double percent = 0.0;  // 0..100
   double elapsed = 0.0;  // secondes

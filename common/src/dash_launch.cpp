@@ -544,13 +544,13 @@ std::string JsonEsc(const std::string& s) {
 }
 
 void SaveBuildState(const std::string& state, const Game& g, long pid, const std::string& cache, const std::string& text,
-                    const std::string& log_path) {
+                    const std::string& log_path, const std::string& kind = "") {
   std::error_code ec;
   fs::create_directories(BuildStatePath().parent_path(), ec);
   std::ofstream f(BuildStatePath(), std::ios::trunc);
   f << "{\"state\": \"" << state << "\", \"title_id\": \"" << fmt::format("{:08X}", g.title_id) << "\", \"name\": \""
     << JsonEsc(g.name) << "\", \"recipe\": \"" << JsonEsc(g.recipe) << "\", \"cache\": \"" << JsonEsc(cache)
-    << "\", \"pid\": " << pid << ", \"error\": \"" << JsonEsc(text) << "\", \"log\": \"" << JsonEsc(log_path) << "\"}\n";
+    << "\", \"pid\": " << pid << ", \"error\": \"" << JsonEsc(text) << "\", \"log\": \"" << JsonEsc(log_path) << "\", \"kind\": \"" << JsonEsc(kind) << "\"}\n";
 }
 
 // Relance le Dashboard à l'identique (superviseur détaché puis sortie), sans jeu.
@@ -579,8 +579,15 @@ thread_local bool tl_hub_call = false;  // vrai pendant un appel de lancement ve
 
 // Refus ou échec : message à l'écran (fenêtre de progression, Échap la ferme), le Dashboard reste utilisable (les fonctions de
 // lancement renvoient une erreur au Dashboard).
-void FailBuild(const Game& g, const std::string& msg, const std::string& log_path, bool restart = true) {
-  REXLOG_WARN("[dash] {} : {}", g.name, msg);
+// kind (unsupported, unusable, toolchain, timeout, build) choisit la phrase traduite de la boîte (dash_i18n) ; msg (cause technique,
+// en français) va au journal ; pour toolchain, la liste des outils absents.
+void FailBuild(const Game& g, const std::string& kind, const std::string& msg, const std::string& log_path,
+               bool restart = true) {
+  REXLOG_WARN("[dash] {} : échec ({}) : {}", g.name, kind, msg);
+  if (restart) {  // le hub est resté noir : seule la nouvelle instance affiche le message (sinon deux boîtes)
+    SaveBuildState("failed", g, 0, "", msg, log_path, kind);
+    RestartDashboard("build_failed");
+  }
   {
     std::lock_guard<std::mutex> lock(g_build_mutex);
     g_build = BuildStatus{};
@@ -588,15 +595,11 @@ void FailBuild(const Game& g, const std::string& msg, const std::string& log_pat
     g_build.title_id = g.title_id;
     g_build.name = g.name;
     g_build.error = msg;
+    g_build.kind = kind;
     g_build.log_path = log_path;
   }
-  if (restart) {  // le hub est resté noir : nouvelle instance, qui affiche ce message
-    SaveBuildState("failed", g, 0, "", msg, log_path);
-    RestartDashboard("build_failed");
-  } else {
-    std::error_code ec;
-    fs::remove(BuildStatePath(), ec);
-  }
+  std::error_code ec;
+  fs::remove(BuildStatePath(), ec);
 }
 
 // Outils de compilation de l'hôte absents (clang, cmake, ninja) : noms des paquets à installer.
@@ -618,9 +621,9 @@ std::string MissingToolchain() {
   for (const char* t : {"clang", "cmake", "ninja"})
     if (!have(t)) missing += std::string(missing.empty() ? "" : ", ") + t;
   if (missing.empty()) return {};
-  return "Outils de compilation manquants : " + missing +
-         ". Installer : Arch : pacman -S clang cmake ninja | Debian/Ubuntu : apt install clang cmake ninja-build | "
-         "Fedora : dnf install clang cmake ninja-build.";
+  REXLOG_WARN("[dash] outils de compilation manquants : {}. Installer : Arch : pacman -S clang cmake ninja | Debian/Ubuntu : "
+              "apt install clang cmake ninja-build | Fedora : dnf install clang cmake ninja-build.", missing);
+  return missing;
 }
 
 // Suit la construction (processus enfant de ce Dashboard, ou orphelin repris après une relance) jusqu'à sa fin.
@@ -687,8 +690,10 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
   const bool ok = !timed_out && JsonField(j, "done") == "true" && err.empty();
   if (!ok) {
     if (err.empty()) err = "la construction s'est arrêtée avant la fin ; voir le journal";
-    Notify("Construction de " + g.name + " échouée", err);
-    FailBuild(g, err, cache + "/build.log", restart_on_fail);
+    // refus du mode générique (étape scaffold, tools/recipe_build.py) : jeu non pris en charge, pas une panne
+    const std::string kind = timed_out ? "timeout"
+                             : err.find("non rendable nativement") != std::string::npos ? "unsupported" : "build";
+    FailBuild(g, kind, err, cache + "/build.log", restart_on_fail);
     return;
   }
   {
@@ -719,10 +724,9 @@ bool PrepareRecipeGame(Game& g) {
   const std::string supported = JsonField(info, "supported");
   if (rc != 0 || info.empty() || supported == "false") {
     std::string reason = JsonField(info, "reason");
+    const std::string kind = supported == "false" ? "unsupported" : "unusable";
     if (reason.empty()) reason = "source ou recette inutilisable (" + g.recipe + ")";
-    else if (supported == "false") reason = "Ce jeu n'est pas pris en charge : " + reason;
-    Notify("Impossible de lancer " + g.name, reason);
-    FailBuild(g, reason, "", tl_hub_call);
+    FailBuild(g, kind, reason, "", tl_hub_call);
     return false;
   }
   const std::string cache = JsonField(info, "cache");
@@ -734,8 +738,7 @@ bool PrepareRecipeGame(Game& g) {
     return true;
   }
   if (std::string miss = MissingToolchain(); !miss.empty()) {
-    Notify("Impossible de recompiler " + g.name, miss);
-    FailBuild(g, miss, "", tl_hub_call);
+    FailBuild(g, "toolchain", miss, "", tl_hub_call);
     return false;
   }
   REXLOG_INFO("[dash] {} : pas de binaire en cache, construction (recette) : {}", g.name, cache);
@@ -753,6 +756,9 @@ bool PrepareRecipeGame(Game& g) {
     std::strftime(ts, sizeof ts, "%F %T", std::localtime(&t));
     sep << "\n===== nouvelle session de construction " << g.name << " : " << ts << " =====\n";
   }
+  // progress.json de l'essai précédent : sinon le moniteur le lit avant que la construction le réécrive (Deck 11/12 :
+  // « [scaffold] echec (13 s) » 15 ms après le départ)
+  fs::remove(fs::path(cache) / "progress.json", ec);
   pid_t pid = fork();
   if (pid < 0) return false;
   if (pid == 0) {
@@ -777,7 +783,7 @@ bool PrepareRecipeGame(Game& g) {
     g_build.message = "démarrage";
     g_build.stage = "identify";
   }
-  Notify("Construction de " + g.name, "première exécution : recompilation du jeu en natif (plusieurs dizaines de minutes)");
+  REXLOG_INFO("[dash] construction de {} lancée (pid {})", g.name, pid);
   SaveBuildState("running", g, pid, cache, "", log_path);
   if (tl_hub_call) {
     // Le hub est noir : nouvelle instance du Dashboard, qui reprend le suivi de la construction (ResumeBuild).
@@ -948,7 +954,7 @@ void ResumeBuild() {
   const long pid = std::atol(JsonField(j, "pid").c_str());
   std::error_code ec;
   if (state == "failed") {
-    FailBuild(g, JsonField(j, "error"), JsonField(j, "log"), false);  // supprime le fichier : message affiché une fois
+    FailBuild(g, JsonField(j, "kind"), JsonField(j, "error"), JsonField(j, "log"), false);  // supprime le fichier : message affiché une fois
   } else if (state == "running" && pid > 0 && kill(pid_t(pid), 0) == 0) {
     {
       std::lock_guard<std::mutex> lock(g_build_mutex);
