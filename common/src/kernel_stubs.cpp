@@ -256,3 +256,14 @@ REX_HOOK_RAW(__imp__XamContentRegisterChangeCallback) {
   (void)base;
   ctx.r3.u64 = 0;
 }
+
+// ExExpansionCall(id, fonction, tampon, 0, 0) : appel d'une extension de l'hyperviseur (ExExpansionInstall). Seul id appelé :
+// 0x50563033, fonctions 1 (sans tampon : dash sub_922A6348, hud sub_913F94A0 ; r3 < 0 -> message du HUD), 2 (&statut u32 du contrôle
+// d'une empreinte de 20 octets au montage d'un paquet, XAM sub_8185D860 : 0 ou 0x80070005), 3 (copie d'une entrée de licence de 16
+// octets, XAM sub_8185D5F0) et 4 (&bits de licence d'un paquet d'arcade 0xD0000, sub_8185DBF0, sub_8185D860). XAM relit le tampon,
+// jamais r3. Pas d'extension sur l'hôte : tampon inchangé (le verdict de XAM fait foi), STATUS_SUCCESS. Le stub du runtime laissait
+// r3 = id (positif) : même issue, sans les ~2 avertissements « STUB » par montage de paquet.
+REX_HOOK_RAW(__imp__ExExpansionCall) {
+  (void)base;
+  ctx.r3.u64 = 0;
+}
