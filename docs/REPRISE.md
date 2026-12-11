@@ -29,7 +29,7 @@ Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`): CAUSES 1-11, fixes, variabl
 Open (order):
 1. Wave → Hub ✓ replay; Deck 10/12 (`6bcedc09`, log `221820`): 9.0 skeleton frames/s, tracking 100 %, wave stroke adapted 3 → 2 frames, player engaged (`XamNuiHudSetEngagedTrackingID` called by recompiled XAM, engaged 0 → 2: first time on Deck; 5/12 never). Hub opening by wave: ask user. Target ≤ 11 ms/buffer still unmeasured on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
 2. Tuner: angle ✓, image/silhouette/tracking ✗ (k_16 linear texture) → `kinect.md`.
-3. Kinect Sign in empty (sender of scene's XUI msg ✗) → `kinect.md`.
+3. Kinect Sign in: profile list ✓ bench 11/12 (`bbfb4b20`, HUD clear per resolved EDRAM surface); Deck ✗ tested; profile pick + `EnrollForSignIn` ✗ tested → `kinect.md`.
 4. OOBE FIRSTUSE ignores keys: `dash.{NuiFirstUse,natalpregame,firstuse}.xex` ✓ built 7/12, ✗ never loaded (trigger `sub_92170DC0` not reached); key reaches Continue button `10159`, but focus outside 3-button scene `40063150` ⇒ ✗ who sets initial focus. gdb measurements, addresses → `kinect.md` "OOBE".
 5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
 
