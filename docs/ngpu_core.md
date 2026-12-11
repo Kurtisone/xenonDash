@@ -65,7 +65,7 @@ Family `dash-13604` (`d3d_signatures/references.toml`); `d3d_match analyze` (mea
 
 ## XAM HUD (`NGPU_HUD`, 2nd core)
 
-Detail → `xam_recompile.md`. Layout `hud_xam13604.h`: canonical registers+1088; current shaders `+12944` PS, `+12948` VS. Objects: old container `102A0E0x` (VS `+592`, PS `+52`), microcode `+28/+0C`; XXH3 key vfetch=0; `hud_shaders.py` → `<clé>.spv/.cont`. Output `ReadResolved` (WaitIdle+new buffer, OK ~30 fps) → `ngpu::HudComposite` (bilinear).
+Detail → `xam_recompile.md`. Layout `hud_xam13604.h`: canonical registers+1088; current shaders `+12944` PS, `+12948` VS. Objects: old container `102A0E0x` (VS `+592`, PS `+52`), microcode `+28/+0C`; XXH3 key vfetch=0; `hud_shaders.py` → `<clé>.spv/.cont`. `window_coords_vte`: HUD reads `PA_CL_VTE_CNTL` (bits 0-3 = 0 → window coords via `g_ScreenMul`/`g_ScreenAdd`: Kinect Tuner depth image). Output `ReadResolved` (WaitIdle+new buffer, OK ~30 fps) → `ngpu::HudComposite` (bilinear).
 
 ## 6770 facade (deferred)
 
@@ -79,7 +79,7 @@ Addresses, tables, display ramp: `historique/ngpu_core.md`.
 - 13604: 258 containers. ✗ VS with tfetch (sampler 19; XenosRecomp 0-15, core 16 fetch) e.g. `2F1495350021EBE2` (created at runtime). Failures: `<root>/shaders/<partie>-echecs.txt`.
 - 6770: 221 (UI 70 ✓; WMV 151: 64 VS memexport ✗). 
 - Lookup: `DASH_NGPU_SHADERS` / `DASH_HUD_SHADERS` else `<game_data_root>/shaders/{dash,hud}` (`dash_app_base.cpp`). Folder missing: 1 line `[ngpu] ERREUR`; incomplete: 1/shader. `DASH_NGPU_MISSING=d` writes missing containers → `dash_shaders.py missing`.
-- AppImage import (`xenondash_import.py --native-shaders`): dash ← `dash.xex`, hud ← `$flash_xam.xex` (→`<root>/xam.xex`, rekey, `python3-cryptography`); failed part `ÉCHEC` without aborting. `dashnui.xex` containers (41) translated with `XENOS_RECOMP_NGPU=1` (without: 0 skeleton), others without. `<partie>.stamp` = XEX SHA + XenosRecomp binary + `SHADER_VERSION` (3); `--regen-shaders`. ~20 s. `usr/share/xenondash/gpu`=`native`. Tools: `XD_XENOSRECOMP`, `XD_XXHSUM`.
+- AppImage import (`xenondash_import.py --native-shaders`): dash ← `dash.xex`, hud ← `$flash_xam.xex` (→`<root>/xam.xex`, rekey, `python3-cryptography`); failed part `ÉCHEC` without aborting. `dashnui.xex` containers (41) and `Guide.NuiTroubleshooter.xex` ones (9, Tuner) translated with `XENOS_RECOMP_NGPU=1` (without: 0 skeleton / Tuner image off-screen), others without. `<partie>.stamp` = XEX SHA + XenosRecomp binary + `SHADER_VERSION` (5); `--regen-shaders`. ~20 s. `usr/share/xenondash/gpu`=`native`. Tools: `XD_XENOSRECOMP`, `XD_XXHSUM`.
 
 ## Parity (lavapipe, `framecmp.py` vs oracle)
 

@@ -2432,7 +2432,7 @@ void Renderer::Draw(const DrawCall& call) {
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
   // Sommets en coordonnees de fenetre (PA_CL_VTE_CNTL sans echelle ni decalage x/y) : pixels -> NDC dans le VS, centre de pixel
   // D3D9 compris ; le viewport couvre alors la surface (plus bas).
-  const uint32_t vteControl = call.honor_vte ? state.Reg(0x2206) : 0x3Fu;
+  const uint32_t vteControl = (call.honor_vte || call.window_coords_vte) ? state.Reg(0x2206) : 0x3Fu;
   const bool windowCoords = (vteControl & 0xF) == 0;
   if (windowCoords) {
     const float w = float(color.width) / color.scale_x, h = float(color.height) / color.scale;

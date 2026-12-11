@@ -113,15 +113,16 @@ def fix_bools(text):
                   lambda m: f"#define {m.group(1)} (1 << {int(m.group(2)) - 128 if int(m.group(2)) >= 144 else int(m.group(2))})", text)
 
 
-def translate(bindir, out, root):
-    """Conteneurs convertis (<bindir>/*.bin) -> <out>/<cle>.spv et <cle>.cont (lus par hud_front.cpp)."""
+def translate(bindir, out, root, ngpu=False):
+    """Conteneurs convertis (<bindir>/*.bin) -> <out>/<cle>.spv et <cle>.cont (lus par hud_front.cpp). `ngpu` : XENOS_RECOMP_NGPU
+    (sommets en coordonnees de fenetre ramenes en NDC par g_ScreenMul / g_ScreenAdd : Kinect Tuner)."""
     tmp = tempfile.mkdtemp(prefix="hudsh-")
     try:
         os.makedirs(os.path.join(tmp, "ui"))
         for name in os.listdir(bindir):
             if name.endswith(".bin"):
                 shutil.copyfile(os.path.join(bindir, name), os.path.join(tmp, "ui", name))
-        fails = ds.batch(tmp, tmp + "-out", root, text_fix=fix_bools)
+        fails = ds.batch(tmp, tmp + "-out", root, text_fix=fix_bools, ngpu=ngpu)
         os.makedirs(out, exist_ok=True)
         done = 0
         for name in sorted(os.listdir(bindir)):
