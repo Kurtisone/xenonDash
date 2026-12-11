@@ -65,6 +65,7 @@
 #include "vk_backend.h"
 #include "xd_front.h"
 #include "pm4_reader.h"
+#include <rex/kernel/xboxkrnl/threading.h>
 
 namespace ng = native_gpu;
 
@@ -1195,6 +1196,7 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
 }
 
 void XdFrontStart(rex::Runtime* runtime) {
+  rex::kernel::xboxkrnl::EnableHostFiberSwitch(true);   // fibres du SDK du jeu (Trials Fusion : systeme de taches) sur piles hotes
   g_memory = runtime->memory();
   // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du runtime la correspondance est sensible a la casse et
   // les jeux ouvrent « D:\... » : memes liens en majuscules, vers le meme volume.
