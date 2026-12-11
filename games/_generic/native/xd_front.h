@@ -12,6 +12,9 @@ class Runtime;
 
 // Cree le noyau ngpu_core, le fil de rendu et le GPU nul ; appele une fois apres le demarrage du runtime.
 void XdFrontStart(rex::Runtime* runtime);
+// Vrai quand le dessin vient du flux de commandes (processeur de commandes du plugin xenos + NativeCommandSink) et non des crochets
+// D3D : jeux dont le peripherique ne porte pas les shaders (Trials Fusion : docs/jeux.md). Decide avant le demarrage du runtime.
+bool XdFrontWantsCommandSink();
 // Un appel D3D crochete s'est execute : `before` = ses arguments, `result` = r3 (d3d_hooks.generated.inc).
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base);
 // Appele depuis le crochet de Swap (`device` = r3), avant le Swap d'origine.

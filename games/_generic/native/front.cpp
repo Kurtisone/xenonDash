@@ -40,6 +40,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <dlfcn.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -47,6 +48,7 @@
 #include <xxhash.h>
 
 #include <rex/cvar.h>
+#include <rex/graphics/native_guest_renderer.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -296,6 +298,50 @@ void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t si
   }
 }
 
+
+// ---- microcode : cle sans les lectures de sommets ----
+// D3D reecrit les instructions vfetch d'un vertex shader quand il le charge (registres, swizzles, constante de fetch) : le microcode que voit le
+// GPU n'a plus la cle XXH3 du conteneur du jeu. Les autres mots sont identiques : la cle « masquee » (instructions de fetch des blocs exec mises
+// a zero) rattache le microcode charge au conteneur d'origine.
+std::vector<uint8_t> UcodeBytes(const uint32_t* ucode, uint32_t dwords) {   // mots hote -> octets invites (grand boutisme)
+  std::vector<uint8_t> bytes(size_t(dwords) * 4);
+  for (uint32_t i = 0; i < dwords; ++i) {
+    const uint32_t w = ucode[i];
+    bytes[4 * i] = uint8_t(w >> 24);
+    bytes[4 * i + 1] = uint8_t(w >> 16);
+    bytes[4 * i + 2] = uint8_t(w >> 8);
+    bytes[4 * i + 3] = uint8_t(w);
+  }
+  return bytes;
+}
+uint64_t MaskedUcodeKey(std::vector<uint8_t> bytes) {   // `bytes` : microcode en grand boutisme
+  const uint32_t dwords = uint32_t(bytes.size() / 4);
+  const auto word = [&](uint32_t i) { return xenos::LoadBE32(bytes.data() + 4 * i); };
+  uint32_t first_exec = 0xFFFFFFFF;   // adresse (en triplets de mots) du premier bloc exec : fin du flux de controle
+  for (uint32_t k = 0; k / 2 < first_exec && (k / 2) * 3 + 2 < dwords; ++k) {
+    const uint32_t base = (k / 2) * 3;
+    uint32_t w0, w1;   // mot 0 (32 bits) et mot 1 (16 bits) de l'instruction de controle (48 bits)
+    if (k % 2 == 0) {
+      w0 = word(base);
+      w1 = word(base + 1) & 0xFFFF;
+    } else {
+      w0 = (word(base + 1) >> 16) | (word(base + 2) << 16);
+      w1 = word(base + 2) >> 16;
+    }
+    const uint32_t opcode = (w1 >> 12) & 0xF;
+    if (!((opcode >= 1 && opcode <= 6) || opcode == 13 || opcode == 14)) continue;   // exec, cexec, ... (pas boucle, saut, alloc)
+    const uint32_t address = w0 & 0xFFF, count = (w0 >> 12) & 7, sequence = (w0 >> 16) & 0xFFF;
+    first_exec = std::min(first_exec, address);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!((sequence >> (2 * i)) & 1)) continue;   // instruction ALU
+      const uint32_t at = (address + i) * 3;
+      if (at + 3 <= dwords) std::memset(bytes.data() + 4 * at, 0, 12);
+    }
+  }
+  return XXH3_64bits(bytes.data(), bytes.size());
+}
+std::unordered_map<uint64_t, uint64_t> g_vs_masked;   // cle masquee -> cle d'origine (shaders de sommets crees par le jeu et connus), sous g_shader_mutex
+
 // `physical` : adresse de la partie physique quand le jeu la tient a part du conteneur (objet construit en place : conteneur copie
 // dans l'objet, microcode alloue ailleurs) ; 0 : elle suit la partie virtuelle du conteneur.
 void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t physical = 0) {
@@ -317,6 +363,10 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   };
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   g_objects[object] = {known ? hash : 0, physical_size};
+  if (known && (REX_LOAD_U32(container) & 1)) {
+    const uint8_t* bytes = base + microcode;
+    g_vs_masked.emplace(MaskedUcodeKey(std::vector<uint8_t>(bytes, bytes + size)), hash);
+  }
   if (known) {
     if (!g_containers.count(hash)) g_containers.emplace(hash, whole());
     return;
@@ -944,6 +994,75 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
     REXLOG_INFO("native_gpu: InsertCallback on device {:08X} : work submitted before it rendered, resolves read back", device);
 }
 
+
+// ---- flux de commandes : NativeCommandSink du processeur de commandes (plugin xenos) ----
+namespace {
+struct SinkStats {
+  std::atomic<uint64_t> draws{0}, copies{0}, swaps{0}, known_both{0}, unknown_vs{0}, unknown_ps{0}, hash_differs{0}, via_mask{0};
+};
+SinkStats g_sink;
+std::mutex g_sink_mutex;
+std::set<std::pair<uint64_t, uint64_t>> g_sink_pairs;
+
+// Cle d'un microcode charge par le processeur de commandes : la sienne si elle est au cache (pixel shaders, shaders internes de D3D), sinon,
+// pour un vertex shader, celle du conteneur du jeu dont seules les lectures de sommets different.
+uint64_t SinkKey(const uint32_t* ucode, uint32_t dwords, bool vertex, bool* via_mask) {
+  const std::vector<uint8_t> bytes = UcodeBytes(ucode, dwords);
+  const uint64_t direct = XXH3_64bits(bytes.data(), bytes.size());
+  if (g_known.count(direct) || !vertex) return direct;
+  std::lock_guard<std::mutex> lock(g_shader_mutex);
+  const auto it = g_vs_masked.find(MaskedUcodeKey(bytes));
+  if (it == g_vs_masked.end()) return direct;
+  *via_mask = true;
+  return it->second;
+}
+
+bool OnNativeCommand(const rex::graphics::NativeCommandEvent& event, void*) {
+  using Kind = rex::graphics::NativeCommandEvent::Kind;
+  if (event.kind == Kind::kSwap) {
+    if (++g_sink.swaps % 40 == 1)
+      REXLOG_INFO("native_gpu sink: swap #{} front {:08X} {}x{} ; draws {} copies {} ; shaders vs/ps inconnus {}/{} ; rattaches par masque {} ; hachage hote different {}",
+                  g_sink.swaps.load(), event.front_buffer, event.width, event.height, g_sink.draws.load(), g_sink.copies.load(),
+                  g_sink.unknown_vs.load(), g_sink.unknown_ps.load(), g_sink.via_mask.load(), g_sink.hash_differs.load());
+    return false;
+  }
+  (event.kind == Kind::kCopy ? g_sink.copies : g_sink.draws)++;
+  if (event.kind != Kind::kDraw) return false;
+  bool via_mask = false;
+  const uint64_t vs = event.vs_ucode ? SinkKey(event.vs_ucode, event.vs_dwords, true, &via_mask) : 0;
+  const uint64_t ps = event.ps_ucode ? SinkKey(event.ps_ucode, event.ps_dwords, false, &via_mask) : 0;
+  if (via_mask) ++g_sink.via_mask;
+  const bool vs_known = vs && g_known.count(vs), ps_known = ps && g_known.count(ps);
+  if (!vs_known) ++g_sink.unknown_vs;
+  if (event.ps_ucode && !ps_known) ++g_sink.unknown_ps;
+  if (vs_known && (!event.ps_ucode || ps_known)) ++g_sink.known_both;
+    std::lock_guard<std::mutex> lock(g_sink_mutex);
+  if (g_sink_pairs.size() < 400 && g_sink_pairs.emplace(vs, ps).second)
+    REXLOG_INFO("native_gpu sink: draw vs {:016X}{} (hote {:016X}, {} mots) ps {:016X}{} (hote {:016X}, {} mots) prim {} count {}", vs,
+                vs_known ? " connu" : " INCONNU", event.vs_hash, event.vs_dwords, ps, ps_known ? " connu" : (event.ps_ucode ? " INCONNU" : " (aucun)"),
+                event.ps_hash, event.ps_dwords, event.primitive, event.count);
+  return false;
+}
+
+void InstallCommandSink() {
+  void* plugin = dlopen("librexgpu-xenos.so", RTLD_NOW | RTLD_NOLOAD);
+  if (!plugin) plugin = dlopen("rexgpu-xenos", RTLD_NOW | RTLD_NOLOAD);
+  using SetSink = void (*)(rex::graphics::NativeCommandSink, void*);
+  auto set = plugin ? reinterpret_cast<SetSink>(dlsym(plugin, "rex_gpu_set_native_command_sink")) : nullptr;
+  if (!set) {
+    REXLOG_ERROR("native_gpu sink: plugin xenos non charge ou sans rex_gpu_set_native_command_sink ({})", dlerror());
+    return;
+  }
+  set(OnNativeCommand, nullptr);
+  REXLOG_INFO("native_gpu sink: NativeCommandSink installe");
+}
+}  // namespace
+
+bool XdFrontWantsCommandSink() {
+  const char* e = std::getenv("XD_GPU_SINK");
+  return e && e[0] == '1';
+}
+
 void XdFrontStart(rex::Runtime* runtime) {
   g_memory = runtime->memory();
   // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du runtime la correspondance est sensible a la casse et
@@ -997,5 +1116,6 @@ void XdFrontStart(rex::Runtime* runtime) {
     g_renderer->SetGammaRamp(ramp);
   }
   std::thread(RendererThread).detach();
+  if (XdFrontWantsCommandSink()) InstallCommandSink();
   REXLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }

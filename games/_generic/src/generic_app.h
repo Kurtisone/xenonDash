@@ -27,7 +27,9 @@ class GenericApp : public rex::ReXApp {
 
   // Rendu natif : aucun plugin GPU (zero emulation) ; le D3D invite est remplace par les crochets de la facade.
   void OnPreSetup(rex::RuntimeConfig& config) override {
-    config.gpu_plugin.clear();
+    // Flux de commandes (XD_GPU_SINK=1) : le plugin xenos execute le processeur de commandes, le dessin passe par le NativeCommandSink.
+    if (XdFrontWantsCommandSink()) config.gpu_plugin = "xenos";
+    else config.gpu_plugin.clear();
 #ifdef XD_XAM
     XdXamPreSetup();
 #endif
