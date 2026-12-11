@@ -372,7 +372,14 @@ def c_sync(a):
     cur = git("rev-parse", "--abbrev-ref", "HEAD")
     rc = subprocess.run(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"], cwd=RACINE).returncode
     if rc != 0:
-        erreur(f"{cur} n'est pas un fast-forward de origin/main : rebase (`git rebase origin/main`) puis relance")
+        # HEAD simplement en retard (lancé depuis la copie principale après une poussée faite d'un worktree) : on avance ;
+        # seule une vraie divergence demande un rebase
+        if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], cwd=RACINE).returncode != 0:
+            erreur(f"{cur} a divergé de origin/main : rebase (`git rebase origin/main`) puis relance")
+        retard = git("rev-list", "--count", "HEAD..origin/main")
+        print(f"{cur} : {retard} commit(s) derrière origin/main, rien à pousser")
+        if not dry and cur == "main" and not git("status", "--porcelain"):
+            sh(["git", "merge", "--ff-only", "origin/main"])
     ahead = git("rev-list", "--count", "origin/main..HEAD")
     print(f"{cur} : {ahead} commit(s) devant origin/main")
     if int(ahead):
