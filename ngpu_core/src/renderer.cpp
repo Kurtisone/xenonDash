@@ -205,6 +205,7 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
     case kTex_16_16_FLOAT: return RenderFormat::R16G16_FLOAT;
     case kTex_16_16_16_16_FLOAT: return RenderFormat::R16G16B16A16_FLOAT;
     case kTex_32_FLOAT: return RenderFormat::R32_FLOAT;
+    case kTex_DXT5A: return RenderFormat::R8_UNORM;  // décompressé au chargement (ExpandDXT5A)
     case kTex_DXT3A_AS_1_1_1_1: return RenderFormat::R8G8B8A8_UNORM;  // décompressé au chargement (ExpandDXT3AAs1111)
     default: return RenderFormat::UNKNOWN;
   }
@@ -1160,7 +1161,12 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       convert_buffer_.resize(levelSize);
       xenos::UntileLevel(physical_, t, m, slice, convert_buffer_.data());
       uint64_t at;
-      if (expand1111) {
+      if (t.format == xenos::kTex_DXT5A) {
+        std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4);
+        xenos::ExpandDXT5A(convert_buffer_.data(), blocksX, blocksY, texels.data());
+        at = Allocate(nullptr, texels.size(), 512);
+        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+      } else if (expand1111) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
         xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data(), low_red_masks_.count(t.address & 0x1FFFF000) != 0);
         if (static const uint32_t statMask = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
