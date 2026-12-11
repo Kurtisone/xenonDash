@@ -16,13 +16,21 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
+
+#include <pthread.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 #include <rex/chrono/clock.h>
 #include <rex/dbg.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/kernel/xboxkrnl/threading.h>
 #include <rex/logging.h>
+#include <rex/ppc/func.h>
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
@@ -278,6 +286,84 @@ void UpdateGuestStackPointers(X_KTHREAD* kthread, X_KPCR* pcr, PPCContext* ctx, 
 
 }  // namespace
 
+namespace {
+
+// ---- bascule de fibre invitee sur pile hote (opt-in : EnableHostFiberSwitch) ----
+// Sur la console, le changement de fibre du SDK (SwitchToFiber de la XDK : sauvegarde du contexte a KTHREAD+356, rechargement de
+// la cible, puis saut a KeSetCurrentStackPointers dont le blr part sur le LR de la cible) change de pile. Recompile, ce saut est
+// un appel C++ suivi de `return` : le controle revient sur la pile HOTE de l'appelant avec r1/r14..r31 deja ceux de la cible
+// (fibre neuve : zeros -> boucle sur l'adresse 0, fibre suspendue : retour dans le mauvais appelant).
+// Correction : chaque fibre invitee a une pile hote (ucontext). La cle d'une fibre suspendue est son r1 invite au moment ou elle
+// quitte (la cible recharge exactement cette valeur en r3 lors de la reprise). Reprise : swapcontext ; fibre neuve (cle inconnue) :
+// nouvelle pile hote qui appelle le LR invite deja charge (routine de depart du SDK, qui ne revient jamais).
+// Meme principe que dashboards/2.0.13604.0/src_xam_patch/xam_fiber_switch.cpp (XAM), sans adresse propre a un jeu.
+struct HostFiber {
+  ucontext_t context{};
+  uint8_t* mapping = nullptr;
+  size_t mapping_size = 0;
+  pthread_t owner{};
+  std::atomic<bool> active{false};
+  PPCContext* ctx = nullptr;  // fibre neuve : contexte invite du fil et base memoire
+  uint8_t* base = nullptr;
+};
+
+std::atomic<bool> g_host_fiber_switch{false};
+std::mutex g_fiber_mutex;
+std::unordered_map<uint32_t, HostFiber*> g_suspended;  // r1 invite de la fibre suspendue -> fibre hote
+thread_local HostFiber* t_fiber_current = nullptr;     // fibre hote en cours sur ce fil (nul : contexte natif du fil)
+thread_local HostFiber* t_fiber_release = nullptr;     // fibre sortante, marquee inactive une fois reprise ailleurs
+constexpr size_t kFiberHostStack = 16u * 1024 * 1024;
+
+void FiberReleasePrevious() {
+  if (HostFiber* prev = t_fiber_release) {
+    t_fiber_release = nullptr;
+    prev->active.store(false, std::memory_order_release);
+  }
+}
+
+void FiberEntry() {
+  FiberReleasePrevious();
+  HostFiber* f = t_fiber_current;
+  // Contexte invite de la cible deja charge par le code invite avant KeSetCurrentStackPointers : on part sur son LR.
+  PPCFunc* start = rex::runtime::ResolveIndirectFunction(uint32_t(f->ctx->lr));
+  if (start) start(*f->ctx, f->base);
+  REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "la routine de depart d'une fibre est revenue (LR {:08X})", uint32_t(f->ctx->lr));
+  std::abort();
+}
+
+HostFiber* NewHostFiber(PPCContext* ctx, uint8_t* base) {
+  const size_t page = size_t(sysconf(_SC_PAGESIZE));
+  const size_t size = kFiberHostStack + page;
+  void* m = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+  if (m == MAP_FAILED) return nullptr;
+  if (mprotect(m, page, PROT_NONE) != 0) {  // page de garde en bas
+    munmap(m, size);
+    return nullptr;
+  }
+  auto* f = new HostFiber();
+  f->mapping = static_cast<uint8_t*>(m);
+  f->mapping_size = size;
+  f->owner = pthread_self();
+  f->ctx = ctx;
+  f->base = base;
+  if (getcontext(&f->context) == -1) {
+    munmap(m, size);
+    delete f;
+    return nullptr;
+  }
+  f->context.uc_stack.ss_sp = f->mapping + page;
+  f->context.uc_stack.ss_size = kFiberHostStack;
+  f->context.uc_link = nullptr;
+  makecontext(&f->context, &FiberEntry, 0);
+  return f;
+}
+
+}  // namespace
+
+void EnableHostFiberSwitch(bool enable) {
+  g_host_fiber_switch = enable;
+}
+
 void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD> thread,
                                      mapped_void stack_alloc_base, mapped_void stack_base,
                                      mapped_void stack_limit) {
@@ -285,9 +371,56 @@ void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD>
   auto context = current_thread->thread_state()->context();
   auto pcr =
       REX_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
+  const uint32_t outgoing_sp = uint32_t(context->r1.u64);  // r1 invite de la fibre qui part (avant la mise a jour)
 
   UpdateGuestStackPointers(thread, pcr, context, stack_ptr.guest_address(),
                            stack_alloc_base.value(), stack_base.value(), stack_limit.value());
+
+  if (!g_host_fiber_switch.load(std::memory_order_relaxed)) return;
+  uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  const pthread_t me = pthread_self();
+  HostFiber* self = t_fiber_current;
+  if (!self) {  // contexte natif du fil : une fibre hote par fil, jamais liberee
+    self = new HostFiber();
+    self->owner = me;
+    self->active.store(true, std::memory_order_relaxed);
+    t_fiber_current = self;
+  }
+  self->owner = me;
+
+  HostFiber* next = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_fiber_mutex);
+    auto it = g_suspended.find(stack_ptr.guest_address());
+    if (it != g_suspended.end()) {  // fibre suspendue : on la reprend
+      next = it->second;
+      if (next != self && !pthread_equal(next->owner, me)) {
+        REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} suspendue sur un autre fil : bascule invitee seule", stack_ptr.guest_address());
+        return;
+      }
+      g_suspended.erase(it);
+    } else {  // fibre neuve
+      next = NewHostFiber(context, base);
+      if (!next) {
+        REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "creation d'une pile hote impossible : bascule invitee seule");
+        return;
+      }
+    }
+    if (next == self) return;
+    bool expected = false;
+    if (!next->active.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+      REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} deja active : bascule invitee seule", stack_ptr.guest_address());
+      return;
+    }
+    g_suspended[outgoing_sp] = self;
+  }
+  next->owner = me;
+  t_fiber_current = next;
+  t_fiber_release = self;
+  swapcontext(&self->context, &next->context);
+  // Repris : une autre fibre vient de recharger notre contexte invite et de nous rendre la main.
+  FiberReleasePrevious();
+  t_fiber_current = self;
 }
 
 u32 KeSetAffinityThread_entry(mapped_void thread_ptr, u32 affinity,

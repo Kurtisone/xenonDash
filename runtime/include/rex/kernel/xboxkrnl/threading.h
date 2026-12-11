@@ -42,4 +42,7 @@ void xeKeInitializeApc(rex::system::XAPC* apc, uint32_t thread_ptr, uint32_t ker
 uint32_t xeKeInsertQueueApc(rex::system::XAPC* apc, uint32_t arg1, uint32_t arg2,
                             uint32_t priority_increment, PPCContext* ctx);
 
+// Opt-in : le changement de fibre du SDK (saut a KeSetCurrentStackPointers) bascule aussi la pile hote (voir xboxkrnl_threading.cpp).
+void EnableHostFiberSwitch(bool enable);
+
 }  // namespace rex::kernel::xboxkrnl
