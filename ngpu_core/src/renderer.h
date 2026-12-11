@@ -67,6 +67,9 @@ struct DrawCall {
   // par le VS (g_ScreenMul / g_ScreenAdd, shaders XENOS_RECOMP_NGPU) sur un viewport couvrant la surface. Frontal PM4 de dashnui
   // (VTE 0x400) ; les facades D3D gardent la transformation de viewport sans condition.
   bool honor_vte = false;
+  // Frontal PM4 generique (jeux recompiles) : les tuiles EDRAM d'une autre surface ne vident pas la couleur (voir TrackEdram). Trials Fusion
+  // efface la couleur puis une profondeur MSAA 4x de meme base (0x214) avant la scene : la moitie haute de l'image restait noire.
+  bool keep_edram_color = false;
   // Facades D3D : PA_CL_VTE_CNTL lu (sans les autres effets de honor_vte) ; bits 0-3 nuls = sommets en coordonnees de fenetre, ramenes
   // en NDC par g_ScreenMul / g_ScreenAdd (shaders XENOS_RECOMP_NGPU). HUD de XAM : image de profondeur du Kinect Tuner (VTE 0).
   bool window_coords_vte = false;
@@ -297,6 +300,7 @@ class Renderer {
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
+  bool keep_edram_color_ = false;  // DrawCall::keep_edram_color du dessin en cours
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
   Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);
   Texture& GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width = 0);
