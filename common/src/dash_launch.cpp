@@ -711,9 +711,13 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
 // été lancée (ou refusée/échouée : message à l'écran, le Dashboard continue).
 bool PrepareRecipeGame(Game& g) {
   {
-    std::lock_guard<std::mutex> lock(g_build_mutex);
+    std::unique_lock<std::mutex> lock(g_build_mutex);
     if (g_build.active) {
-      REXLOG_INFO("[dash] une construction est déjà en cours ({})", g_build.name);
+      // Jeu resélectionné pendant une construction (celui-ci ou un autre) : boîte d'état à jour, comme le suivi d'un téléchargement.
+      REXLOG_INFO("[dash] une construction est déjà en cours ({}) : boîte d'état", g_build.name);
+      g_build.status_seq++;
+      lock.unlock();
+      if (tl_hub_call) RestartDashboard("build_status");  // la nouvelle instance reprend le suivi et ouvre la boîte d'état
       return false;
     }
   }
@@ -927,13 +931,17 @@ bool OnLaunchRequest(const char* who, const std::string& path, uint32_t flags) {
     REXLOG_WARN("[dash] {} : aucun jeu correspondant dans la bibliothèque, lancement ignoré", who);
     return false;
   }
-  tl_hub_call = true;
-  LaunchGame(*g);  // ne revient pas si le jeu est lancé ; sinon (construction, refus) le Dashboard reçoit une erreur
-  tl_hub_call = false;
+  LaunchFromDashboard(*g);
   return false;
 }
 
 }  // namespace
+
+void LaunchFromDashboard(const Game& g) {
+  tl_hub_call = true;
+  LaunchGame(g);  // ne revient pas si le jeu est lancé, ni si la construction/le refus/le suivi relance le Dashboard
+  tl_hub_call = false;
+}
 
 // Reprise après la relance du Dashboard (hub noir pendant une construction, ou refus à afficher) : relit current_build.json.
 void ResumeBuild() {
@@ -964,6 +972,10 @@ void ResumeBuild() {
       g_build.name = g.name;
       g_build.log_path = cache + "/build.log";
       g_build.message = "reprise du suivi";
+      // Relance au départ de la construction (lancement par le Dashboard) : boîte de départ ; toute autre reprise (jeu resélectionné,
+      // Dashboard relancé) : boîte d'état à jour.
+      const char* from = std::getenv("DASH_RETURNED_FROM");
+      g_build.status_seq = from && std::string(from) == "build_started" ? 0 : 1;
     }
     REXLOG_INFO("[dash] reprise du suivi de la construction de {} (pid {})", g.name, pid);
     std::thread(BuildMonitor, g, pid, cache, false).detach();

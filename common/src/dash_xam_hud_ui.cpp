@@ -145,17 +145,16 @@ void GuestLoop() {
 }
 
 // Palier N5 : la fenêtre ImGui de progression (ImGui, retirée) devient la boîte de message
-// Xbox du HUD. Une boîte au démarrage de la construction (nom du jeu, durée estimée, journal ; « Masquer » la ferme
-// sans toucher à la construction), une à l'échec (erreur + journal) ; rien au succès (le jeu se lance tout seul,
-// BuildMonitor de dash_launch.cpp).
-// Ligne d'avancement (déjà dans g_build) : pourcentage, étape courante (index/total, nom, message).
-std::string ProgressLine(const dash::launch::BuildStatus& st) {
+// Xbox du HUD. Une boîte au démarrage de la construction (nom du jeu, durée estimée ; « Masquer » la ferme sans toucher à la
+// construction), une boîte d'état sur demande (jeu resélectionné), une à l'échec (erreur + journal) ; rien au succès (le jeu se
+// lance tout seul, BuildMonitor de dash_launch.cpp). Le texte d'une boîte XAM est figé à sa création : la boîte de départ ne
+// porte pas d'avancement (il serait faux aussitôt), elle annonce les notifications d'étape et la boîte d'état.
+// Étape courante : « étape i/n : nom ».
+std::string StepLine(const dash::launch::BuildStatus& st) {
   using namespace dash::i18n;
-  char buf[64];
-  std::snprintf(buf, sizeof buf, "%.0f %%", st.percent);
-  std::string line = Format(Msg::kProgress, buf);
-  if (st.total > 0) line += "  (" + Format(Msg::kStep, std::to_string(st.index), std::to_string(st.total)) + ")";
-  if (!st.stage.empty()) line += "  " + StageName(st.stage);
+  std::string line;
+  if (st.total > 0) line = Format(Msg::kStep, std::to_string(st.index), std::to_string(st.total));
+  if (!st.stage.empty()) line += (line.empty() ? "" : " : ") + StageName(st.stage);
   return line;
 }
 
@@ -168,7 +167,30 @@ void ShowStartBox(const dash::launch::BuildStatus& st) {
   std::string text = std::string(Text(Msg::kStartFirst)) + " ";
   text += st.estimate > 0 ? Format(Msg::kStartEta, mins) : std::string(Text(Msg::kStartLong));
   text += " " + std::string(Text(Msg::kStartAuto));
-  text += "\n" + ProgressLine(st);
+  text += "\n" + std::string(Text(Msg::kStartNotify));
+  req.text = Wide(text);
+  req.buttons = {Wide(Text(Msg::kHide))};
+  Push(std::move(req));
+}
+
+// Boîte d'état (suivi « comme un téléchargement ») : instantané ouvert à la demande, donc avancement exact à l'ouverture.
+void ShowStatusBox(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
+  BoxRequest req;
+  req.title = Wide(st.name);
+  std::string text = Text(Msg::kStatusHead);
+  if (const std::string step = StepLine(st); !step.empty()) text += "\n" + step;
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.0f %%", st.percent);
+  text += "\n" + Format(Msg::kProgress, buf);
+  std::snprintf(buf, sizeof buf, "%.0f", st.elapsed / 60.0);
+  text += "\n" + Format(Msg::kElapsed, buf);
+  if (st.estimate > 0) {
+    std::snprintf(buf, sizeof buf, "%.0f", st.estimate / 60.0);
+    text += "  (" + Format(Msg::kStartEta, buf) + ")";
+  }
+  text += "\n" + std::string(Text(Msg::kStartAuto));
+  REXLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
   req.text = Wide(text);
   req.buttons = {Wide(Text(Msg::kHide))};
   Push(std::move(req));
@@ -228,28 +250,17 @@ dash::launch::BuildStatus CurrentStatus() {
   return dash::launch::GetBuildStatus();
 }
 
-// Clé d'une étape : une notification par changement d'étape ou par tranche de 10 % (évite d'en empiler à chaque
-// lecture de progress.json).
-std::string StageKey(const dash::launch::BuildStatus& st) {
-  return std::to_string(st.index) + "/" + st.stage + "/" + std::to_string(static_cast<int>(st.percent / 10.0));
-}
+// Clé d'une étape : une notification par changement d'étape (pas par tranche d'avancement : la boîte de départ annonce une
+// notification par étape ; l'avancement chiffré est dans la boîte d'état).
+std::string StageKey(const dash::launch::BuildStatus& st) { return std::to_string(st.index) + "/" + st.stage; }
 
-std::string ToastText(const dash::launch::BuildStatus& st) {
-  char pc[16];
-  std::snprintf(pc, sizeof pc, "%.0f %%", st.percent);
-  std::string t = st.name + " : " + pc;
-  if (st.total > 0)
-    t += " (" + dash::i18n::Format(dash::i18n::Msg::kStep, std::to_string(st.index), std::to_string(st.total)) + ")";
-  if (!st.stage.empty()) t += " " + dash::i18n::StageName(st.stage);
-  return t;
-}
+std::string ToastText(const dash::launch::BuildStatus& st) { return st.name + " : " + StepLine(st); }
 
 // Surveille l'état de la construction (CurrentStatus = GetBuildStatus, mis à jour par BuildMonitor/ResumeBuild de
 // dash_launch.cpp, y compris dans l'instance relancée après un lancement par le hub) et affiche aux transitions : la
-// boîte de démarrage, une notification Xbox à chaque étape ou tranche de 10 %, la boîte d'échec. Le texte d'une boîte
-// ouverte ne se met pas à jour (la boîte de XAM est figée à sa création) : l'avancement passe donc par les
-// notifications. Côté hôte, 500 ms ; le statut failed reste jusqu'au lancement suivant (g_build réinitialisé), d'où
-// une boîte par transition.
+// boîte de démarrage, une notification Xbox à chaque étape, la boîte d'état à chaque demande (status_seq), la boîte
+// d'échec. Côté hôte, 500 ms ; le statut failed reste jusqu'au lancement suivant (g_build réinitialisé), d'où une boîte
+// par transition.
 // Boîte de départ différée jusqu'au verdict : un jeu refusé par l'analyse (étape scaffold, ~15 s sur le Deck) n'affiche que la boîte
 // d'échec, pas « premier lancement… » puis l'échec (Deck 11/12, deux boîtes ; la 2e refusée par XAM, r3=5, à la fermeture
 // de la 1re). Ouverte à la 1re étape après l'analyse, ou après kStartBoxDelay (extraction longue d'une image disque).
@@ -260,17 +271,31 @@ bool PastVerdict(const dash::launch::BuildStatus& st) {
 }
 constexpr auto kStartBoxDelay = std::chrono::seconds(30);
 
+// Boîte d'état d'une reprise : attend la 1re lecture de progress.json par BuildMonitor (étape connue), au plus kStatusWait.
+constexpr auto kStatusWait = std::chrono::seconds(3);
+
 void BuildWatcher() {
   bool was_active = false, was_failed = false, start_shown = false;
   std::chrono::steady_clock::time_point started{};
   std::string last_key;
+  int last_seq = 0;
   for (;;) {
     const dash::launch::BuildStatus st = CurrentStatus();
     if (st.active && !was_active) {
       started = std::chrono::steady_clock::now();
       start_shown = false;
+      last_seq = 0;
     }
-    if (st.active && !start_shown) {
+    if (st.active && st.status_seq != last_seq &&
+        (!st.stage.empty() || std::chrono::steady_clock::now() - started >= kStatusWait)) {
+      // Suivi demandé : remplace la boîte de départ (déjà vue au lancement d'origine)
+      last_seq = st.status_seq;
+      start_shown = true;
+      last_key = StageKey(st);
+      ShowStatusBox(st);
+    } else if (st.active && st.status_seq != last_seq) {
+      // étape pas encore lue : ni boîte de départ ni notification avant la boîte d'état
+    } else if (st.active && !start_shown) {
       if (PastVerdict(st) || std::chrono::steady_clock::now() - started >= kStartBoxDelay) {
         ShowStartBox(st);
         start_shown = true;
@@ -290,12 +315,15 @@ void BuildWatcher() {
   }
 }
 
-// DASH_TEST_BUILDBOX=start|fail|progress : transition simulée 10 s après le démarrage (sans vraie recompilation).
+// DASH_TEST_BUILDBOX=start|fail|progress|status : transition simulée 10 s après le démarrage (sans vraie recompilation) ;
+// status = progress avec une demande de suivi à la 5e étape (boîte d'état).
 void TestThread(const char* scenario) {
   std::this_thread::sleep_for(std::chrono::seconds(10));
-  if (std::string_view(scenario) == "progress") {
+  if (std::string_view(scenario) == "progress" || std::string_view(scenario) == "status") {
+    const bool status = std::string_view(scenario) == "status";
     // Construction fictive : 6 étapes, 4 s chacune ; le BuildWatcher réel affiche la boîte puis les notifications.
-    static const char* const kStages[] = {"analyse", "décodage", "recompilation", "assemblage", "liens", "vérification"};
+    // clés réelles de tools/recipe_build.py (noms traduits par StageName ; boîte de départ à codegen, après le verdict)
+    static const char* const kStages[] = {"extract", "scaffold", "codegen", "shaders", "compile", "bootstrap"};
     for (int i = 0; i <= 6; i++) {
       {
         std::lock_guard<std::mutex> lock(g_sim_mu);
@@ -309,6 +337,8 @@ void TestThread(const char* scenario) {
         g_sim_status.index = i < 6 ? i + 1 : 6;
         g_sim_status.stage = kStages[i < 6 ? i : 5];
         g_sim_status.percent = i * 100.0 / 6.0;
+        g_sim_status.elapsed = i * 4.0 * 60.0;
+        g_sim_status.status_seq = status && i >= 4 ? 1 : 0;  // jeu resélectionné à l'étape 5
       }
       std::this_thread::sleep_for(std::chrono::seconds(4));
     }

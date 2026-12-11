@@ -14,6 +14,9 @@ enum class Msg {
   kStartEta,       // « {minutes} »
   kStartLong,
   kStartAuto,
+  kStartNotify,
+  kStatusHead,
+  kElapsed,        // « {minutes} »
   kLog,            // « {chemin} »
   kHide,
   kOk,

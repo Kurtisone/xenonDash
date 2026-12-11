@@ -36,6 +36,9 @@ struct BuildStatus {
   double elapsed = 0.0;  // secondes
   double estimate = 0.0; // secondes (estimation de la recette)
   std::string log_path;
+  // Demandes de suivi (jeu resélectionné pendant sa construction, ou reprise après une relance qui n'est pas le départ) : chaque
+  // incrément ouvre une boîte d'état à jour (dash_xam_hud_ui.cpp) ; 0 = aucune.
+  int status_seq = 0;
 };
 BuildStatus GetBuildStatus();
 
@@ -55,6 +58,10 @@ std::optional<Game> Find(uint32_t title_id);
 // 2026-11-21) — le lecteur ne réagira qu'à un véritable lecteur optique. Les lancements passent par LaunchGame.
 bool LibraryEnabled();
 bool LaunchGame(const Game& g);  // ne revient pas si le lancement réussit
+// Lancement demandé par l'interface du Dashboard (hub, « Jouer » de la bibliothèque). Le Dashboard attend un lancement réel : jeu
+// lancé, construction, refus ou suivi d'une construction en cours le relancent (sinon hub noir, ou boîte d'erreur de lancement du
+// Dashboard en plus de la nôtre). Revient seulement si la relance est impossible (l'appelant renvoie alors une erreur).
+void LaunchFromDashboard(const Game& g);
 
 // Éditeur d'avatar (AvatarEditor.xex recompilé, 2e exécutable `avatar`, dashboards/2.0.13604.0/avatar). Chemin de l'exécutable, vide s'il
 // est absent : DASH_AVATAR_EXE (diagnostic), sinon `avatar` à côté du Dashboard, sinon le dossier de build voisin

@@ -48,6 +48,19 @@ constexpr const char* kText[static_cast<int>(Msg::kCount)][kCols] = {
     {"The game will start by itself when it is ready.", "Le jeu se lancera tout seul quand il sera prêt.",
      "Das Spiel startet von selbst, sobald es bereit ist.", "El juego se iniciará solo cuando esté listo.",
      "Il gioco si avvierà da solo quando sarà pronto.", "O jogo será iniciado sozinho quando estiver pronto."},
+    // kStartNotify
+    {"A notification will appear at each step. To check the progress, select the game again.",
+     "Une notification signalera chaque étape. Pour voir l'avancement, sélectionnez à nouveau le jeu.",
+     "Jeder Schritt wird per Benachrichtigung gemeldet. Für den Fortschritt das Spiel erneut auswählen.",
+     "Se mostrará una notificación en cada paso. Para ver el progreso, vuelve a seleccionar el juego.",
+     "Una notifica segnalerà ogni fase. Per vedere l'avanzamento, seleziona di nuovo il gioco.",
+     "Uma notificação indicará cada etapa. Para ver o progresso, selecione o jogo novamente."},
+    // kStatusHead
+    {"Recompilation in progress.", "Recompilation en cours.", "Neukompilierung läuft.", "Recompilación en curso.",
+     "Ricompilazione in corso.", "Recompilação em andamento."},
+    // kElapsed
+    {"Elapsed: {} min", "Temps écoulé : {} min", "Vergangene Zeit: {} Min.", "Tiempo transcurrido: {} min",
+     "Tempo trascorso: {} min", "Tempo decorrido: {} min"},
     // kLog
     {"Log: {}", "Journal : {}", "Protokoll: {}", "Registro: {}", "Registro: {}", "Registro: {}"},
     // kHide
