@@ -285,6 +285,7 @@ enum TextureFormat : uint32_t {
   kTex_16_16_FLOAT = 31,
   kTex_16_16_16_16_FLOAT = 32,
   kTex_32_FLOAT = 36,
+  kTex_DXT5A = 59,             // un canal, bloc 4x4 de 8 octets (alpha de DXT4_5) : polices de Trials Fusion
   kTex_DXT3A_AS_1_1_1_1 = 61,  // blocs DXT3A (4 bits par texel), chaque bit une composante de 1 bit
 };
 
@@ -301,7 +302,7 @@ inline TextureBlock GetTextureBlock(uint32_t format) {
     case kTex_8_8: case kTex_16: case kTex_16_FLOAT: return {1, 2};
     case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
     case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: return {1, 8};
-    case kTex_DXT1: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
+    case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
     case kTex_DXT2_3: case kTex_DXT4_5: return {4, 16};
     default: return {1, 0};
   }
@@ -477,6 +478,30 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
         uint8_t* texel = out + ((size_t(by) * 4 + i / 4) * row_texels + size_t(bx) * 4 + i % 4) * 4;
         for (uint32_t c = 0; c < 4; ++c) texel[c] = (nibble & (red_low ? 1u << c : 8u >> c)) ? 255 : 0;
       }
+    }
+  }
+}
+
+// DXT5A : blocs de 8 octets (deux references a0 a1, 16 indices de 3 bits) -> un octet par texel (la composante rouge ; l'echange est dans
+// la constante de fetch). Les blocs sont deja en ordre hote (octets echanges a l'untile, comme DXT3A ci-dessus).
+inline void ExpandDXT5A(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
+  const size_t row_texels = size_t(blocks_x) * 4;
+  for (uint32_t by = 0; by < blocks_y; ++by) {
+    for (uint32_t bx = 0; bx < blocks_x; ++bx) {
+      const uint8_t* b = blocks + (size_t(by) * blocks_x + bx) * 8;
+      const uint32_t a0 = b[0], a1 = b[1];
+      uint8_t palette[8] = {uint8_t(a0), uint8_t(a1)};
+      if (a0 > a1) {
+        for (uint32_t k = 1; k <= 6; ++k) palette[1 + k] = uint8_t(((7 - k) * a0 + k * a1) / 7);
+      } else {
+        for (uint32_t k = 1; k <= 4; ++k) palette[1 + k] = uint8_t(((5 - k) * a0 + k * a1) / 5);
+        palette[6] = 0;
+        palette[7] = 255;
+      }
+      uint64_t bits = 0;
+      for (int i = 7; i >= 2; --i) bits = bits << 8 | b[i];
+      for (uint32_t i = 0; i < 16; ++i)
+        out[(size_t(by) * 4 + i / 4) * row_texels + size_t(bx) * 4 + i % 4] = palette[(bits >> (3 * i)) & 7];
     }
   }
 }

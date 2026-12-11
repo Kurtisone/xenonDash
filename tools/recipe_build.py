@@ -1079,7 +1079,9 @@ class Build:
         json.dump(rep, open(os.path.join(self.cache, "analysis.json"), "w"), indent=1)
         found = len(rep["roles"])
         log(f"analyse D3D : XDK {rep['xdk']}, {found} fonctions retrouvees, manquantes : {rep['missing'] or 'aucune'}")
-        if not rep["supported"]:
+        if not rep["supported"] and rep.get("pm4_supported"):
+            log("mode flux de commandes (PM4) : famille experimentale, rendu natif lu dans l'anneau du GPU (" + rep["reason"] + ")")
+        elif not rep["supported"]:
             # XD_ALLOW_UNSUPPORTED=1 : essai de diagnostic (codegen, compilation, demarrage) sans garantie de rendu correct ; ne contourne
             # que le verdict, jamais le besoin des fonctions et des decalages (et ne bascule jamais sur l'emulation)
             if not os.environ.get("XD_ALLOW_UNSUPPORTED") or rep["missing"] or any(
@@ -1091,6 +1093,9 @@ class Build:
         shutil.rmtree(genstage, ignore_errors=True)
         os.makedirs(genstage)
         hooked_roles = gen_generic_profile(rep, genstage, missing_dir)
+        pm4 = not rep["supported"] and bool(rep.get("pm4_supported"))
+        open(os.path.join(genstage, "xd_mode.generated.h"), "w").write(
+            "#pragma once\n// genere par tools/recipe_build.py : source de dessin du frontal generique\nconstexpr bool kXdPm4Default = %s;\n" % ("true" if pm4 else "false"))
         json.dump({k: f"0x{a:08X}" for k, a in hooked_roles.items()}, open(os.path.join(self.cache, "hooked.json"), "w"), indent=1)
         open(os.path.join(genstage, "xd_project.h"), "w").write(f'#pragma once\n#include "generated/default/{name}_init.h"\n')
         for f in os.listdir(genstage):
@@ -1244,7 +1249,11 @@ class Build:
         """Recolte generique (balayage des fichiers du jeu et de l'image) + shaders manques d'une partie precedente."""
         missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-        ngpu_ext = bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
+        try:
+            pm4 = (lambda r: not r["supported"] and bool(r.get("pm4_supported")))(json.load(open(os.path.join(self.cache, "analysis.json"))))
+        except (OSError, ValueError, KeyError):
+            pm4 = False
+        ngpu_ext = pm4 or bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
         rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}" + ("n" if ngpu_ext else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
@@ -1620,7 +1629,7 @@ def launch_info(b):
             rep = json.load(open(ap)) if os.path.isfile(ap) else None
         except (OSError, ValueError):
             rep = None
-        if rep is not None and not rep.get("supported"):
+        if rep is not None and not rep.get("supported") and not rep.get("pm4_supported"):
             out.update(supported=False, reason=rep.get("reason", ""))
     return out
 
@@ -1651,8 +1660,10 @@ def identify_report(source, force_generic=False):
         info["generic_supported"] = rep["supported"]
         info["generic_reason"] = rep["reason"]
     else:
-        info["supported"] = rep["supported"]
-        info["reason"] = rep["reason"]
+        info["supported"] = rep["supported"] or bool(rep.get("pm4_supported"))
+        info["reason"] = "" if info["supported"] else rep["reason"]
+        if rep.get("pm4_supported") and not rep["supported"]:
+            info["mode_note"] = "mode flux de commandes (PM4), experimental : " + rep["reason"]
     info["extra_modules"] = extra_modules(game_dir, xex)
     if info["extra_modules"]:
         info["note"] = "XEX secondaires/DLL presents : non recompiles par le mode generique"

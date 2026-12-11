@@ -65,6 +65,7 @@
 #include "vk_backend.h"
 #include "xd_front.h"
 #include "pm4_reader.h"
+#include "xd_mode.generated.h"
 #include <rex/kernel/xboxkrnl/threading.h>
 
 namespace ng = native_gpu;
@@ -1098,7 +1099,10 @@ bool XdFrontWantsCommandSink() {
 
 // ---- source « flux de commandes » : dessins, copies et swaps lus dans l'anneau (pm4_reader.cpp) ----
 bool XdFrontPm4Mode() {
-  static const bool on = [] { const char* e = std::getenv("XD_PM4"); return e && e[0] == '1'; }();
+  static const bool on = [] {   // famille experimentale (verdict d3d_match pm4_supported) ou XD_PM4=1 ; XD_PM4=0 force les crochets D3D
+    const char* e = std::getenv("XD_PM4");
+    return e && e[0] ? e[0] == '1' : kXdPm4Default;
+  }();
   return on;
 }
 
@@ -1267,6 +1271,6 @@ void XdFrontStart(rex::Runtime* runtime) {
   }
   std::thread(RendererThread).detach();
   if (XdFrontWantsCommandSink()) InstallCommandSink();
-  if (const char* e = std::getenv("XD_PM4"); e && e[0] == '1') ngpu::Pm4ReaderStart();
+  if (XdFrontPm4Mode()) ngpu::Pm4ReaderStart();
   REXLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }
