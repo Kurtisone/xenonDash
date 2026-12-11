@@ -1104,6 +1104,7 @@ bool XdFrontPm4Mode() {
 
 namespace {
 Frame g_pm4_frame;   // fil du lecteur PM4 seul
+uint64_t g_pm4_swaps = 0;
 
 // Fichier de registres du GPU -> ombre canonique (octets invites) : groupes de registres, constantes (sommets 0x4000, pixels 0x4400),
 // constantes de fetch (0x4800), booleens (0x4900) et boucles (0x4908). Meme correspondance que Pm4WriteReg (native_gpu/src/front_profile.cpp).
@@ -1136,11 +1137,23 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
     if (++skipped % 20000 == 1) REXLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;
   }
+  static const uint64_t log_swap = [] { const char* e = std::getenv("XD_PM4_LOGSWAP"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
+  if (log_swap && g_pm4_swaps == log_swap) {   // diagnostic : etat de chaque dessin de l'image demandee
+    const uint32_t* r = d.regs;
+    REXLOG_INFO("pm4draw prim {} n {} dma {} vs {:08X} ps {:08X} surf {:08X} col {:08X} mask {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} vte {:08X} vp {:08X} {:08X} {:08X} {:08X} clip {:08X} mode {} depth {:08X} zctl {:08X}",
+                d.initiator & 0x3F, d.initiator >> 16, d.dma, uint32_t(d.vs_key), uint32_t(d.ps_key), r[0x2000], r[0x2001], r[0x2104], r[0x2080], r[0x2081], r[0x2082], r[0x200E], r[0x200F], r[0x2206],
+                r[0x210F], r[0x2110], r[0x2111], r[0x2112], r[0x2201], mode, r[0x2002], r[0x2200]);
+    for (uint32_t k = 0; k < 4; ++k) {
+      const uint32_t* f = r + 0x4800 + 6 * k;
+      if (f[0] || f[1]) REXLOG_INFO("  fetch {} : {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", k, f[0], f[1], f[2], f[3], f[4], f[5]);
+    }
+  }
   ng::DrawCall call;
   call.primitive = d.initiator & 0x3F;
   call.count = d.initiator >> 16;
   call.vs_key = d.vs_key;
   call.ps_key = mode == 4 ? d.ps_key : 0;
+  call.keep_edram_color = true;
   call.honor_vte = true;   // frontal PM4 : surfaces sans echelle de scene, PA_CL_VTE_CNTL respecte
   call.color_targets = 1;
   const uint32_t color_mask = d.regs[0x2104];
@@ -1170,6 +1183,10 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
 void XdFrontPm4Copy(const uint32_t* regs) {
   if (!g_renderer) return;
   const uint32_t control = regs[0x2318];   // RB_COPY_CONTROL
+  if (const char* e = std::getenv("XD_PM4_LOGSWAP"); e && g_pm4_swaps == std::strtoull(e, nullptr, 10))
+    REXLOG_INFO("pm4copy ctl {:08X} base {:08X} pitch {:08X} info {:08X} 231C {:08X} 231D {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} surf {:08X} col {:08X} depth {:08X} vp {:08X} {:08X} {:08X} {:08X}",
+                control, regs[0x2319], regs[0x231A], regs[0x231B], regs[0x231C], regs[0x231D], regs[0x2080], regs[0x2081], regs[0x2082], regs[0x200E], regs[0x200F], regs[0x2000], regs[0x2001], regs[0x2002],
+                regs[0x210F], regs[0x2110], regs[0x2111], regs[0x2112]);
   const uint32_t source = control & 7;     // 0..3 cible couleur, 4 profondeur
   ng::ResolveCall call;
   call.flags = (source == 4 ? 4u : 0u) | (control & 0x300);   // 0x100 / 0x200 : effacement couleur / profondeur apres la copie
@@ -1181,7 +1198,7 @@ void XdFrontPm4Copy(const uint32_t* regs) {
 void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height) {
   (void)regs;
   if (!g_renderer) return;
-  static uint64_t swaps = 0;
+  uint64_t& swaps = g_pm4_swaps;
   if (++swaps <= 3 || swaps % 600 == 0)
     REXLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
                 g_pm4_frame.arena.size() >> 10);

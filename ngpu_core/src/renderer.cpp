@@ -1390,7 +1390,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
           stale.emplace_back(x, y, right, bottom);
         }
       });
-      if (!stale.empty()) {
+      if (!stale.empty() && !keep_edram_color_) {
         commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), stale.data(), uint32_t(stale.size()));
         ++stats_["EDRAM: color target overwritten by another surface"];
       }
@@ -1826,6 +1826,7 @@ void Renderer::Resolve(const ResolveCall& call) {
 
 void Renderer::Draw(const DrawCall& call) {
   if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
+  keep_edram_color_ = call.keep_edram_color;
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   const xenos::DeviceState& state = call.state;
   RenderPrimitiveTopology topology;
