@@ -105,6 +105,8 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
     // Position 2/3 : VS de Kinect Adventures! (1B3EFBE49C412B37 : POSITION1..3), meme raison.
     { DeclUsage::Position, 2, 20 },
     { DeclUsage::Position, 3, 21 },
+    // Position 4 : 11 VS de Trials Fusion (data_shaders.pak ; 227B6B2BE638DB44 et 10 autres), meme raison.
+    { DeclUsage::Position, 4, 22 },
 };
 
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
@@ -1615,14 +1617,19 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             out += '\t';
 
+            bool hasLocation = false;
             for (auto& usageLocation : USAGE_LOCATIONS)
             {
                 if (usageLocation.usage == vertexElement.usage && usageLocation.usageIndex == vertexElement.usageIndex)
                 {
                     print("[[vk::location({})]] ", usageLocation.location);
+                    hasLocation = true;
                     break;
                 }
             }
+            if (!hasLocation)  // dxc refuse la signature : ajouter la paire à USAGE_LOCATIONS et à ngpu_core/src/renderer.cpp
+                fprintf(stderr, "avertissement : entree de sommet sans location : usage %u index %u\n",
+                    uint32_t(vertexElement.usage), uint32_t(vertexElement.usageIndex));
 
             println("in {0} i{1}{2} : {3}{2},", usageType, USAGE_VARIABLES[uint32_t(vertexElement.usage)],
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);

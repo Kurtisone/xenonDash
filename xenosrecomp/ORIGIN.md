@@ -20,3 +20,4 @@ Dépendances : sous-modules `thirdparty/{dxc-bin,fmt,smol-v,xxHash,zstd}` aux co
 | 0013 | XenonDash | décalage en texels des fetchs 3D (`tfetch3D(…, offset)`) : couches des 2D empilées (dashnui) |
 | 0014 | XenonDash | `memExport` : élément 16 bits écrit seul si `__HLSL_ENABLE_16_BIT` (lecture-modification-écriture du mot = course entre invocations voisines) |
 | 0015 | XenonDash, from Trials fork `a071b7c` (`tools/native/xenosrecomp.patch`, Kurtisone only) | constant w/o table entry addressed by a0/aL → `xr_crel(reg + a0)` (SDK const_0/const_1 slot rule) instead of fixed `xr_cN`; SPIR-V changed: Fusion 4/118 (skinning `8BDC89F9` `4818015D` `58D48073`, `3743B184`), KA 0/793, Skate 0/142, Dash 13604 0/247 (default and NGPU) |
+| 0016 | XenonDash | location 22 = Position 4 (11 VS de Trials Fusion refusés par dxc : signature partiellement localisée) ; avertissement `sans location` à l'écriture d'une entrée absente de la table |
