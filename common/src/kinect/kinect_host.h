@@ -123,6 +123,20 @@ class Host {
   bool Command(uint16_t opcode, const void* in, size_t in_len, void* out, size_t* out_len);
   bool ReadRegister(uint16_t reg, uint16_t* value);
   bool WriteRegister(uint16_t reg, uint16_t value);
+  // Registres du capteur d'image couleur, adresse page<<8|registre (opcode 0x95 ; libfreenect src/flags.c :
+  // écriture {1, reg|0x8000, valeur}, lecture {1, reg, 0}, valeur = 3e mot de la réponse).
+  bool ReadCmosRegister(uint16_t reg, uint16_t* value);
+  bool WriteCmosRegister(uint16_t reg, uint16_t value);
+  // Exposition de la caméra couleur. manual = false : automatique du capteur (état d'origine rétabli).
+  // manual = true : automatiques d'exposition et d'anti-scintillement coupées, temps et gain écrits (bornés au matériel).
+  // `applied` (facultatif) : valeurs relues après écriture. ReadColorControl : valeurs courantes du capteur.
+  struct ColorControl {
+    bool manual = false;
+    double gain = 1.0;          // linéaire
+    double exposure_ms = 0.0;   // temps d'intégration
+  };
+  bool ApplyColorControl(const ColorControl& want, ColorControl* applied);
+  bool ReadColorControl(ColorControl* out);
   // Données de calibration, brutes, en lecture seule : registration (opcode 0x16, id 0x40 : 2 octets d'en-tête + 29 int32
   // LE) et paramètres fixes (opcode 0x04, plan zéro à +94). FetchAlgorithmParam : opcode 0x16 {id, 0, résolution, i/s, 0}.
   bool FetchRegInfoRaw(std::vector<uint8_t>* out);

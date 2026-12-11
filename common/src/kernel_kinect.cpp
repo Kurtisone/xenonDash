@@ -867,6 +867,134 @@ void OnFrame(int kind, const dash::kinect::FramePtr& f) {
 }
 #endif
 
+// ---- réglages de la caméra couleur (PsCam 35 SET / 36 GET) ----------------------------------------------------------------
+// Structure de 92 o en +28 du bloc (mots BE ; dashnui : setter sub_9E6A8BA8, getter sub_9E6A8988, GET sub_9E6A8518) :
+// +0 drapeaux (bit 0 temps +60 posé, bits 1/2/3 gains +48/+52/+56 posés ; le GET recopie les 4 bits bas), +4 énuméré {1,2,3},
+// +20 compensation [-1,75 ; 1,75] 16.16, +24 mode (1 : temps et gains refusés par le setter), +28 énuméré, +48/+52/+56 gains
+// linéaires 16.16 (2^v, v ∈ [-6, 6] ; +52 = gain de l'AE de dashnui sub_9E6BC368, +48/+56 = +52 décalé), +60 temps d'intégration
+// en ms 16.16 (AE : secondes × 1000), +64 lu par le GET seulement, +68 ? (60,0), +72 énuméré.
+// Console : la caméra applique ces réglages ; ici : capteur réel (Host::ApplyColorControl, fil dédié) ou, en rejeu, gain × temps
+// appliqué à la luminosité des images couleur enregistrées (approximation de banc : enregistrement supposé pris au point nominal
+// que rend le GET avant tout réglage manuel, 1× et 33,3 ms). DASH_KINECT_CAMCTL=0 : réglages seulement mémorisés (ancien comportement).
+constexpr double kNominalExposureMs = 1000.0 / 30.0;
+struct ColorCam {
+  std::mutex mu;
+  std::condition_variable cv;
+  bool manual = false;  // demandé par dashnui
+  double gain = 1.0, exposure_ms = kNominalExposureMs;
+  uint64_t gen = 0, applied_gen = 0;  // matériel : génération demandée / appliquée
+  bool hw_known = false;              // matériel : valeurs relues
+  double hw_gain = 1.0, hw_exposure_ms = kNominalExposureMs;
+  bool worker = false;
+};
+ColorCam& CC() {
+  static ColorCam* c = new ColorCam;
+  return *c;
+}
+bool CamCtlEnabled() {
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_KINECT_CAMCTL");
+    return !(e && *e == '0');
+  }();
+  return on;
+}
+double Fix16(uint32_t v) { return static_cast<int32_t>(v) / 65536.0; }
+uint32_t ToFix16(double v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(std::clamp(v, -32767.0, 32767.0) * 65536.0))); }
+
+#ifdef DASH_HAVE_LIBUSB
+// Fil d'application sur le capteur : dernière demande seulement (dashnui envoie ~34 SET/s pendant un contrôle d'identité ; une
+// commande USB prend quelques ms et peut attendre 2 s si la caméra ne répond pas : jamais sur le fil invité).
+void ColorCamWorker() {
+  ColorCam& c = CC();
+  for (;;) {
+    dash::kinect::Host::ColorControl want;
+    uint64_t gen;
+    {
+      std::unique_lock<std::mutex> l(c.mu);
+      c.cv.wait(l, [&] { return c.gen != c.applied_gen; });
+      gen = c.gen;
+      want.manual = c.manual;
+      want.gain = c.gain;
+      want.exposure_ms = c.exposure_ms;
+    }
+    dash::kinect::Host::ColorControl got;
+    const bool ok = S().host && S().host->IsOpen(Device::Camera) && S().host->ApplyColorControl(want, &got);
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1) < 12 || !ok)
+      REXLOG_INFO("[kinect] caméra couleur : {} demandé (gain {:.2f}×, {:.1f} ms) -> {} (gain {:.2f}×, {:.1f} ms{})", want.manual ? "manuel" : "automatique",
+                  want.gain, want.exposure_ms, ok ? "appliqué" : "échec", got.gain, got.exposure_ms, got.manual ? "" : ", auto");
+    std::lock_guard<std::mutex> l(c.mu);
+    c.applied_gen = gen;
+    if (ok) {
+      c.hw_known = true;
+      c.hw_gain = got.gain;
+      c.hw_exposure_ms = got.exposure_ms;
+    }
+  }
+}
+#endif
+
+// PsCam 35 : réglage demandé par dashnui (structure déjà mémorisée dans cam_settings).
+void ColorCamSet(const uint32_t* w) {
+  if (!CamCtlEnabled()) return;
+  ColorCam& c = CC();
+  const bool manual = (w[0] & 1) && w[6] != 1 && w[15] != 0;
+  const double gain = (w[0] & 4) && w[13] ? Fix16(w[13]) : 1.0;
+  const double exp_ms = manual ? Fix16(w[15]) : kNominalExposureMs;
+  bool changed;
+  {
+    std::lock_guard<std::mutex> l(c.mu);
+    changed = manual != c.manual || std::fabs(gain - c.gain) > 1e-4 || std::fabs(exp_ms - c.exposure_ms) > 1e-4;
+    if (!changed) return;
+    c.manual = manual;
+    c.gain = gain;
+    c.exposure_ms = exp_ms;
+    ++c.gen;
+  }
+  static std::atomic<int> n{0};
+  if (n.fetch_add(1) < 40)
+    REXLOG_INFO("[kinect] PsCam code 35 : caméra {} gain {:.3f}× (R/B {:.3f}/{:.3f}), temps {:.2f} ms, compensation {:.2f} (drapeaux 0x{:X}, +24 {})",
+                manual ? "manuelle" : "automatique", gain, Fix16(w[12]), Fix16(w[14]), exp_ms, Fix16(w[5]), w[0], w[6]);
+#ifdef DASH_HAVE_LIBUSB
+  if (!S().replay && S().host) {
+    std::lock_guard<std::mutex> l(c.mu);
+    if (!c.worker) {
+      c.worker = true;
+      std::thread(ColorCamWorker).detach();
+    }
+    c.cv.notify_all();
+  }
+#endif
+}
+
+// PsCam 36 : la structure mémorisée, gains et temps remplacés par ceux en vigueur (capteur relu ; rejeu : demandés ; avant tout
+// réglage manuel : point nominal 1× / 33,3 ms en rejeu, valeurs du capteur sinon).
+void ColorCamGet(uint32_t* w) {
+  if (!CamCtlEnabled()) return;
+  ColorCam& c = CC();
+  std::lock_guard<std::mutex> l(c.mu);
+  double gain = c.manual ? c.gain : 1.0, exp_ms = c.manual ? c.exposure_ms : kNominalExposureMs;
+  if (!S().replay && c.hw_known) {
+    gain = c.hw_gain;
+    exp_ms = c.hw_exposure_ms;
+  }
+  const double want = c.manual && c.gain > 0 ? c.gain : 1.0;
+  const double r = (w[0] & 2) && w[12] ? Fix16(w[12]) / want : 1.0, b = (w[0] & 8) && w[14] ? Fix16(w[14]) / want : 1.0;
+  w[12] = ToFix16(gain * r);
+  w[13] = ToFix16(gain);
+  w[14] = ToFix16(gain * b);
+  w[15] = ToFix16(exp_ms);
+}
+
+// Rejeu : facteur de luminosité de l'image couleur = (gain × temps) / (1× × 33,3 ms), borné à [1/64, 64].
+double ReplayColorScale() {
+  if (!CamCtlEnabled()) return 1.0;
+  ColorCam& c = CC();
+  std::lock_guard<std::mutex> l(c.mu);
+  if (!c.manual) return 1.0;
+  return std::clamp(c.gain * c.exposure_ms / kNominalExposureMs, 1.0 / 64, 64.0);
+}
+
 // Rejeu : une image de chaque flux toutes les 33,3 ms quand une requête est en attente ; ordre des images déterministe (le numéro
 // d'image avance seulement quand une image est remise).
 void ReplayLoop() {
@@ -889,6 +1017,13 @@ void ReplayLoop() {
       static const char* names[2] = {"depth", "color"};
       thread_local std::vector<uint8_t> v;
       if (!ReadWholeFile(fs::path(rp.dir) / fmt::format("{}_{:04}.bin", names[k], n[k] % rp.count[k]), &v)) v.assign(k == 0 ? 0x96000 : 0x4B000, 0);
+      if (k == 1) {  // réglages de la caméra (PsCam 35) : luminosité ∝ gain × temps
+        const double f = ReplayColorScale();
+        if (f != 1.0) {
+          const int q = static_cast<int>(std::lround(f * 256.0));
+          for (auto& px : v) px = static_cast<uint8_t>(std::min(255, (px * q + 128) >> 8));
+        }
+      }
       CompleteRequest(k, r, v.data(), static_cast<uint32_t>(v.size()), rp.first_index[k] + n[k]);
       ++n[k];
     }
@@ -1349,6 +1484,11 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
     // Arrêt borné : registres de flux à 0 (commandes synchrones, délai 2 s) et LED éteinte, sans attendre les transferts isochrones.
     rex::AddExitHook([] {
       if (!S().host) return;
+      const bool cam_set = [] {
+        std::lock_guard<std::mutex> l(CC().mu);
+        return CC().gen != 0;
+      }();
+      if (cam_set && !S().replay) S().host->ApplyColorControl({}, nullptr);  // exposition automatique du capteur rétablie
       S().host->WriteRegister(0x06, 0);  // profondeur (projecteur IR)
       S().host->WriteRegister(0x05, 0);  // couleur
       S().host->SetLed(0);
@@ -1579,19 +1719,24 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
     case 35: {  // réglages caméra (SET, sub_9E6A7E40) : +20 rappel (sub_9E6A7D78), +28..+119 structure de 92 o (exemplaire de flux
                 // obj+1752+i·188). dashnui pose obj+2124 = 1 avant l'envoi et n'accepte plus d'écriture tant que le rappel ne l'a pas remis
                 // à 0 : rappel cb(bloc, 0) obligatoire. +24 = valeur « effective » rangée en obj+1688 (sens ?, 0).
+      uint32_t w[23];
       {
         std::lock_guard<std::mutex> l(s.state_mu);
-        for (int i = 0; i < 23; ++i) s.cam_settings[i] = R32(base, b + 28 + 4 * i);
+        for (int i = 0; i < 23; ++i) w[i] = s.cam_settings[i] = R32(base, b + 28 + 4 * i);
       }
       W32(base, b + 24, 0);
-      static std::atomic<int> n35{0};
-      if (n35.fetch_add(1) < 4) REXLOG_INFO("[kinect] PsCam code 35 : réglages caméra mémorisés (mode {}), rappel 0x{:08X}", R32(base, b + 28) & 0xF, R32(base, b + 20));
+      ColorCamSet(w);  // capteur réel ou luminosité du rejeu
       CallGuest(REX_KERNEL_STATE(), R32(base, b + 20), b, 0, "réglages caméra");  // le verrou de dashnui est relâché avant l'envoi
       return 0;
     }
     case 36: {  // relecture des réglages (GET, sub_9E6A8518 / sub_9E6A8088, Kinect Tuner) : la structure du code 35 en +28..+119
-      std::lock_guard<std::mutex> l(s.state_mu);
-      for (int i = 0; i < 23; ++i) W32(base, b + 28 + 4 * i, s.cam_settings[i]);
+      uint32_t w[23];
+      {
+        std::lock_guard<std::mutex> l(s.state_mu);
+        std::memcpy(w, s.cam_settings, sizeof(w));
+      }
+      ColorCamGet(w);  // valeurs en vigueur
+      for (int i = 0; i < 23; ++i) W32(base, b + 28 + 4 * i, w[i]);
       return 0;
     }
     case 46: return 0;
