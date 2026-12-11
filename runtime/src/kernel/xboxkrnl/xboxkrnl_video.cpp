@@ -88,6 +88,15 @@ float GetConfiguredVideoModeRefreshRate() {
   return float(refresh_rate_hz);
 }
 
+// Registres GPU (0x7FC80000, 64 Ko) sans plugin GPU : le jeu y ecrit CP_RB_WPTR (0x1C5) pour publier la fin de ses commandes. Les ecritures
+// sont gardees ici (le lecteur natif de flux de commandes les consulte), les lectures rendent la derniere valeur ecrite.
+std::atomic<uint32_t> g_native_gpu_regs[0x4000] = {};
+std::atomic<bool> g_native_gpu_regs_mapped{false};
+uint32_t NativeGpuRegRead(void*, void*, uint32_t addr) { return g_native_gpu_regs[((addr & 0xFFFF) / 4) & 0x3FFF]; }
+void NativeGpuRegWrite(void*, void*, uint32_t addr, uint32_t value) { g_native_gpu_regs[((addr & 0xFFFF) / 4) & 0x3FFF] = value; }
+
+std::atomic<uint32_t> g_native_ring_base{0}, g_native_ring_size_log2{0}, g_native_rptr_writeback{0}, g_native_writeback_block_log2{0};
+
 void WarnNoGpuEmulation(const char* export_name, std::atomic<bool>& warned) {
   if (!warned.exchange(true)) {
     REXKRNL_WARN("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
@@ -97,6 +106,12 @@ void WarnNoGpuEmulation(const char* export_name, std::atomic<bool>& warned) {
 
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
+
+uint32_t GetNativeGpuRegister(uint32_t index) { return g_native_gpu_regs[index & 0x3FFF]; }
+
+NativeRingInfo GetNativeRingInfo() {
+  return {g_native_ring_base, g_native_ring_size_log2, g_native_rptr_writeback, g_native_writeback_block_log2};
+}
 
 REX_EXPORT_STUB(__imp__VdBlockUntilGUIIdle);
 REX_EXPORT_STUB(__imp__VdDisplayFatalError);
@@ -343,6 +358,10 @@ void VdInitializeRingBuffer_entry(mapped_void ptr, i32 size_log2) {
   if (!graphics_system) {
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdInitializeRingBuffer", warned);
+    g_native_ring_base = ptr.guest_address();
+    g_native_ring_size_log2 = uint32_t(size_log2);
+    if (!g_native_gpu_regs_mapped.exchange(true))
+      REX_KERNEL_MEMORY()->AddVirtualMappedRange(0x7FC80000, 0xFFFF0000, 0x0000FFFF, nullptr, NativeGpuRegRead, NativeGpuRegWrite);
     return;
   }
   graphics_system->InitializeRingBuffer(ptr.guest_address(), size_log2);
@@ -354,6 +373,8 @@ void VdEnableRingBufferRPtrWriteBack_entry(mapped_void ptr, i32 block_size_log2)
   if (!graphics_system) {
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdEnableRingBufferRPtrWriteBack", warned);
+    g_native_rptr_writeback = ptr.guest_address();
+    g_native_writeback_block_log2 = uint32_t(block_size_log2);
     return;
   }
   graphics_system->EnableReadPointerWriteBack(ptr.guest_address(), block_size_log2);

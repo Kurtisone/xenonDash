@@ -29,3 +29,7 @@ void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physi
 // GpuBeginShaderConstantF4 vient de reserver, sur `device`, `count` vecteurs a partir du registre `start` (sommets ou pixels) :
 // `address` est l'adresse invitee ou le jeu va les ecrire.
 void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address);
+
+// Cle de cache d'un microcode (octets invites, grand boutisme) charge par le flux de commandes : la sienne, ou pour un vertex shader
+// reecrit par D3D celle du conteneur du jeu qui ne differe que par ses lectures de sommets. `known` : la cle a un shader dans le cache.
+uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known);

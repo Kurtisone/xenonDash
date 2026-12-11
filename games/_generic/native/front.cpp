@@ -64,6 +64,7 @@
 #include "static_shader_provider.h"
 #include "vk_backend.h"
 #include "xd_front.h"
+#include "pm4_reader.h"
 
 namespace ng = native_gpu;
 
@@ -1058,6 +1059,18 @@ void InstallCommandSink() {
 }
 }  // namespace
 
+uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known) {
+  const uint64_t direct = XXH3_64bits(ucode_be, size_t(dwords) * 4);
+  uint64_t key = direct;
+  if (!g_known.count(direct) && vertex) {
+    std::lock_guard<std::mutex> lock(g_shader_mutex);
+    const auto it = g_vs_masked.find(MaskedUcodeKey(std::vector<uint8_t>(ucode_be, ucode_be + size_t(dwords) * 4)));
+    if (it != g_vs_masked.end()) key = it->second;
+  }
+  *known = g_known.count(key) != 0;
+  return key;
+}
+
 bool XdFrontWantsCommandSink() {
   const char* e = std::getenv("XD_GPU_SINK");
   return e && e[0] == '1';
@@ -1117,5 +1130,6 @@ void XdFrontStart(rex::Runtime* runtime) {
   }
   std::thread(RendererThread).detach();
   if (XdFrontWantsCommandSink()) InstallCommandSink();
+  if (const char* e = std::getenv("XD_PM4"); e && e[0] == '1') ngpu::Pm4ReaderStart();
   REXLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }
