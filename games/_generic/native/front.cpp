@@ -581,6 +581,7 @@ namespace {
 // Diagnostic (Trials Fusion 11/12 : « draw without a bound shader », vs/ps lus nuls a la disposition du profil) : aux premiers
 // dessins sans shader lie, cherche dans le peripherique les mots egaux a un objet shader cree par le jeu (OnShaderCreate) et journalise
 // leur decalage ; donne ou le jeu range reellement les shaders courants.
+uint32_t g_diag_device = 0;   // peripherique du dernier appel D3D crochete (les dessins en ligne sont fermes plus tard)
 void DiagnoseUnbound(uint8_t* base, uint32_t device) {
   static int shown = 0;
   if (shown++ >= 4) return;
@@ -588,13 +589,20 @@ void DiagnoseUnbound(uint8_t* base, uint32_t device) {
               Layout().pixel_shader, Layout().index_buffer);
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   int found = 0;
-  for (uint32_t off = 0; off < 0x6000; off += 4) {
+  for (uint32_t off = 0; off < 0x10000; off += 4) {
     const uint32_t w = REX_LOAD_U32(device + off);
-    if (w && g_objects.count(w)) {
-      REXLOG_INFO("native_gpu: diag device+{} = objet shader {:08X} (hachage connu : {})", off, w, g_objects[w].hash != 0);
-      if (++found >= 32) break;
+    if (!w) continue;
+    for (const auto& [obj, so] : g_objects) {
+      if (w >= obj && w < obj + 0x200) {   // l'objet lui-meme ou un champ interne
+        REXLOG_INFO("native_gpu: diag device+{} = {:08X} = objet shader {:08X} +{} (hachage connu : {})", off, w, obj, w - obj,
+                    so.key != 0);
+        ++found;
+        break;
+      }
     }
+    if (found >= 32) break;
   }
+  { int n = 0; for (const auto& [obj, so] : g_objects) { if (n++ < 6) REXLOG_INFO("native_gpu: diag objet {:08X} taille {}", obj, so.physical_size); } }
   REXLOG_INFO("native_gpu: diag : {} objet(s) shader dans l'ombre ({} objets crees)", found, g_objects.size());
 }
 }  // namespace
@@ -607,6 +615,7 @@ namespace {
 void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t vs, uint32_t ps) {
   static uint64_t unbound = 0;
   if (!vs || !ps) {   // aucun shader lie dans l'ombre : le jeu les charge par une autre voie que Set{Vertex,Pixel}Shader
+    DiagnoseUnbound(base, g_diag_device);
     if (++unbound == 1 || unbound % 5000 == 0) {
       REXLOG_WARN("native_gpu: draw without a bound shader in the device shadow (vs {:08X}, ps {:08X}) : skipped ({}x)", vs, ps,
                   unbound);
@@ -720,6 +729,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
   if (function != k_EndVertices) CloseInlineDraw(base);
   const uint32_t vs = REX_LOAD_U32(device + Layout().vertex_shader);
   const uint32_t ps = REX_LOAD_U32(device + Layout().pixel_shader);
+  g_diag_device = device;
   if (Trace()) {
     static uint32_t traced = 0;
     if (traced++ < 400) {
@@ -753,7 +763,6 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r5.u32;
         call.count = before.r6.u32;
       }
-      if (!vs || !ps) DiagnoseUnbound(base, device);
       RecordDraw(base, call, SnapshotState(base), vs, ps);
       break;
     }

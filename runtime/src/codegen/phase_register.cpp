@@ -706,7 +706,13 @@ namespace phases {
 
 VoidResult Register(CodegenContext& ctx, ProgressReporter* reporter) {
   (void)reporter;
-  return registerEntryPoints(ctx);
+  // Aucune fonction n'est en attente pendant Register (rien n'est encore analysé) : notifier chaque ajout parcourait pourtant tout le
+  // graphe (~55 000 x 55 000 itérations, ~95 s sur Trials Fusion). Les notifications sont regroupées en une passe à la fin
+  // (même mécanisme que GapFill).
+  ctx.graph.beginDeferredAddNotifications();
+  auto result = registerEntryPoints(ctx);
+  ctx.graph.flushDeferredAddNotifications();
+  return result;
 }
 
 }  // namespace phases
