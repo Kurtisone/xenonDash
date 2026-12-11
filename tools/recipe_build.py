@@ -17,6 +17,7 @@ La progression est ecrite dans `<cache>/progress.json` (et en lignes `[recipe] .
 Format de la recette et flux : docs/jeux.md et docs/technique.md.
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -298,21 +299,27 @@ KEEP_CACHES = 2   # cles de cache conservees par jeu (la plus recente est toujou
 
 
 def purge_old_caches(title_id, current, keep=None):
-    """Supprime les anciennes cles de cache d'un jeu au-dela de `keep` (defaut 2), la plus recente et `current` gardees.
-    Ne touche que les dossiers de cle (16 hexa) portant build.ok : une construction en cours ou inachevee est laissee."""
+    """Supprime les anciennes cles de cache d'un jeu : au-dela de `keep` (defaut 2) cles construites (build.ok), et toutes les
+    cles inachevees (echec, construction interrompue) sauf la plus recente ; `current` toujours gardee. A appeler sous
+    build.lock du jeu : aucune autre construction de ce jeu n'est alors en cours, une cle sans build.ok est donc finie."""
     keep = max(1, int(os.environ.get("XD_KEEP_CACHES", keep or KEEP_CACHES)))
     gdir = os.path.join(data_home(), "games", title_id)
-    done = []
+    done, failed = [], []
     for n in os.listdir(gdir) if os.path.isdir(gdir) else []:
-        ok = os.path.join(gdir, n, "build.ok")
-        if re.fullmatch(r"[0-9a-f]{16}", n) and os.path.isfile(ok):
+        d = os.path.join(gdir, n)
+        if not re.fullmatch(r"[0-9a-f]{16}", n) or not os.path.isdir(d) or n == current:
+            continue
+        ok = os.path.join(d, "build.ok")
+        if os.path.isfile(ok):
             done.append((os.path.getmtime(ok), n))
+        else:
+            failed.append((os.path.getmtime(d), n))
     done.sort(reverse=True)
-    keepers = {n for _, n in done[:keep]} | {current}
-    for _, n in done:
-        if n not in keepers:
-            shutil.rmtree(os.path.join(gdir, n), ignore_errors=True)
-            log(f"ancienne cle de cache supprimee : {n} (on garde {keep} cles)")
+    failed.sort(reverse=True)
+    drop = [(n, "construite") for _, n in done[max(0, keep - 1):]] + [(n, "inachevee") for _, n in failed[1:]]
+    for n, kind in drop:
+        shutil.rmtree(os.path.join(gdir, n), ignore_errors=True)
+        log(f"ancienne cle de cache {kind} supprimee : {n}")
 
 
 def ngpu_prebuilt(b, env_flags, logp):
@@ -754,6 +761,14 @@ def gen_generic_profile(report, dest, missing_dir):
     return hooked
 
 
+def analysis_cache_path(digest):
+    """Rapport d3d_match mis en cache : hachage de l'image decodee + revision du matcher et de ses signatures."""
+    sig_rev = hashlib.sha256(b"".join(open(os.path.join(d3d_match.SIGDIR, f), "rb").read()
+                                      for f in sorted(os.listdir(d3d_match.SIGDIR)) if f.endswith(".json"))
+                             + open(d3d_match.__file__, "rb").read()).hexdigest()[:12]
+    return os.path.join(data_home(), "analysis", f"{digest[:16]}-{sig_rev}.json")
+
+
 def analyze_xex(xex, image_path=None):
     """Analyse D3D d'un XEX (mise en cache par hachage de l'image decodee). Renvoie le rapport de d3d_match.analyze."""
     tmp = os.path.join(data_home(), "tmp-analyze")
@@ -761,10 +776,7 @@ def analyze_xex(xex, image_path=None):
     if image_path is None:
         image_path = decode_image(xex, tmp)[0]
     digest = sha256_file(image_path)
-    sig_rev = hashlib.sha256(b"".join(open(os.path.join(d3d_match.SIGDIR, f), "rb").read()
-                                      for f in sorted(os.listdir(d3d_match.SIGDIR)) if f.endswith(".json"))
-                             + open(d3d_match.__file__, "rb").read()).hexdigest()[:12]
-    cache = os.path.join(data_home(), "analysis", f"{digest[:16]}-{sig_rev}.json")
+    cache = analysis_cache_path(digest)
     if os.path.isfile(cache):
         return json.load(open(cache))
     img = d3d_match.Image(image_path, xex=xex)
@@ -1485,6 +1497,10 @@ class Build:
             fcntl.flock(self._lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise RecipeError(f"{self.name} : une autre construction de ce jeu est deja en cours (verrou {gdir}/build.lock)")
+        try:
+            purge_old_caches(info["title_id"], self.key)    # sous le verrou : les cles inachevees d'avant sont finies
+        except OSError as e:
+            log(f"purge des anciens caches ignoree : {e}")
         est = sum(self.recipe.get("build", {}).get("estimate_minutes", {"x": 30}).values()) * 60
         em = self.recipe.get("build", {}).get("estimate_minutes", {})
         weights = {"identify": 3, "prepare": 3, "extract": 10, "scaffold": 5, "bootstrap": self.recipe.get("bootstrap", {}).get("seconds", 40)}
@@ -1546,10 +1562,58 @@ class Build:
         return self.cache
 
 
+GAME_LOG_RUNS = 3              # executions dont les journaux du jeu (bin/logs/<exe>_NNN.log) sont gardes
+GAME_LOG_BUDGET = 256 << 20    # octets au plus pour bin/logs ; XD_GAME_LOG_MB pour changer
+
+
+def prune_game_logs(logs_dir, runs=GAME_LOG_RUNS, budget=None):
+    """Journaux du jeu (le runtime en ouvre un par execution, sans plafond) : garde les `runs` dernieres executions dans `budget`
+    octets ; la plus recente est toujours gardee, tronquee a `budget` (debut garde : demarrage) si elle le depasse seule.
+    Appele au lancement (launch-info), jeu arrete."""
+    budget = budget or int(os.environ.get("XD_GAME_LOG_MB", 0)) << 20 or GAME_LOG_BUDGET
+    by_run = collections.defaultdict(list)
+    for f in os.listdir(logs_dir) if os.path.isdir(logs_dir) else []:
+        m = re.fullmatch(r"(.+)_(\d+)(\.[^/]*)?\.log", f)
+        if m and os.path.isfile(os.path.join(logs_dir, f)):
+            by_run[(m.group(1), int(m.group(2)))].append(os.path.join(logs_dir, f))
+    order = sorted(by_run, key=lambda k: max(os.path.getmtime(p) for p in by_run[k]), reverse=True)
+    total = 0
+    for i, k in enumerate(order):
+        size = sum(os.path.getsize(p) for p in by_run[k])
+        if i == 0:
+            for p in by_run[k]:
+                if os.path.getsize(p) > budget:
+                    with open(p, "r+b") as f:
+                        f.truncate(budget)
+                        f.seek(0, 2)
+                        f.write(f"\n[xenondash] journal tronque a {budget >> 20} Mo (taille d'origine plus grande)\n".encode())
+            total = min(size, budget)
+        elif i < runs and total + size <= budget:
+            total += size
+        else:
+            for p in by_run[k]:
+                os.remove(p)
+
+
 def launch_info(b):
     exe = b.recipe["codegen"]["project"]
-    return {"title_id": b.info["title_id"], "name": b.name, "native": f"./{exe}",
-            "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok(), "mode": b.mode}
+    try:
+        prune_game_logs(os.path.join(b.cache, "bin", "logs"))
+    except OSError as e:    # stdout = JSON lu par le Dashboard
+        print(f"[recipe] purge des journaux du jeu ignoree : {e}", file=sys.stderr)
+    out = {"title_id": b.info["title_id"], "name": b.name, "native": f"./{exe}",
+           "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok(), "mode": b.mode}
+    if b.mode == "generic" and not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
+        # refus deja mesure pour cette image et ces signatures (analyse en cache) : pas de construction relancee a chaque
+        # lancement (sinon boite de depart puis boite d'echec ~15 s apres) ; le Dashboard affiche le refus directement
+        ap = analysis_cache_path(b.info["sha256_image"])
+        try:
+            rep = json.load(open(ap)) if os.path.isfile(ap) else None
+        except (OSError, ValueError):
+            rep = None
+        if rep is not None and not rep.get("supported"):
+            out.update(supported=False, reason=rep.get("reason", ""))
+    return out
 
 
 def identify_report(source, force_generic=False):
