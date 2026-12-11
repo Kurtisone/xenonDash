@@ -398,7 +398,10 @@ def cache_key(info, recipe, rdir):
     rt_codegen, rt_full = runtime_id()
     # empreinte « codegen » du runtime seulement : une retouche du noyau HLE (implementations, audio, GPU...) garde la cle et le
     # code genere ; elle ne relance que la compilation (build.ok porte l'empreinte complete, Build.ok)
-    parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, xenosrecomp_id(), recipe_codegen_rev(rdir, recipe)]
+    # XenosRecomp n'entre PAS dans la cle : le code genere n'en depend pas (le stamp « codegen » ne le contient pas non plus) ; un
+    # correctif du traducteur (11/12 : location Position 4) ne doit relancer que les shaders et la compilation (~2 min), pas le codegen
+    # (~50 min sur le Deck). Il reste verifie dans build.ok (Build.ok) et dans le stamp « shaders ».
+    parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, recipe_codegen_rev(rdir, recipe)]
     if recipe.get("generic"):
         # recipe_rev (moteur + gabarit + ngpu_core) n'entre PAS dans la cle : une retouche du moteur ne doit pas refaire le codegen
         # (~13 min). Elle reste verifiee dans build.ok (Build.ok) : elle ne relance que la compilation.
@@ -945,6 +948,9 @@ class Build:
             ok = json.load(open(p))
             if ok.get("recipe_rev") != recipe_rev(self.rdir):
                 log(f"reconstruction : recette/noyau de rendu changes ({ok.get('recipe_rev')} -> {recipe_rev(self.rdir)})")
+                return False
+            if ok.get("keyparts", {}).get("xenosrecomp") != xenosrecomp_id():   # traducteur change : shaders + compilation (pas de codegen)
+                log("reconstruction : XenosRecomp change (shaders retraduits, codegen conserve)")
                 return False
             if ok.get("keyparts", {}).get("runtime") != runtime_id()[1]:   # runtime reconstruit : recompiler le jeu (pas de codegen)
                 log(f"reconstruction : runtime change ({ok.get('keyparts', {}).get('runtime')} -> {runtime_id()[1]})")

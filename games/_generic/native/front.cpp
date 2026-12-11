@@ -578,6 +578,28 @@ void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint3
 }
 
 namespace {
+// Diagnostic (Trials Fusion 11/12 : « draw without a bound shader », vs/ps lus nuls a la disposition du profil) : aux premiers
+// dessins sans shader lie, cherche dans le peripherique les mots egaux a un objet shader cree par le jeu (OnShaderCreate) et journalise
+// leur decalage ; donne ou le jeu range reellement les shaders courants.
+void DiagnoseUnbound(uint8_t* base, uint32_t device) {
+  static int shown = 0;
+  if (shown++ >= 4) return;
+  REXLOG_INFO("native_gpu: diag device {:08X} : disposition du profil vs +{} ps +{} ib +{}", device, Layout().vertex_shader,
+              Layout().pixel_shader, Layout().index_buffer);
+  std::lock_guard<std::mutex> lock(g_shader_mutex);
+  int found = 0;
+  for (uint32_t off = 0; off < 0x6000; off += 4) {
+    const uint32_t w = REX_LOAD_U32(device + off);
+    if (w && g_objects.count(w)) {
+      REXLOG_INFO("native_gpu: diag device+{} = objet shader {:08X} (hachage connu : {})", off, w, g_objects[w].hash != 0);
+      if (++found >= 32) break;
+    }
+  }
+  REXLOG_INFO("native_gpu: diag : {} objet(s) shader dans l'ombre ({} objets crees)", found, g_objects.size());
+}
+}  // namespace
+
+namespace {
 // Dessin a sommets en ligne ouvert par BeginVertices : D3D emet le paquet et l'etat des BeginVertices, le jeu ecrit les sommets
 // ensuite. Sans crochet EndVertices (fonction de trois instructions, fondue dans le code des XDK tardives), le dessin est clos au
 // prochain appel D3D suivi du meme peripherique.
@@ -731,6 +753,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r5.u32;
         call.count = before.r6.u32;
       }
+      if (!vs || !ps) DiagnoseUnbound(base, device);
       RecordDraw(base, call, SnapshotState(base), vs, ps);
       break;
     }
