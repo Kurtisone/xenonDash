@@ -37,7 +37,7 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "4"
+SHADER_VERSION = "5"
 DASH_NGPU_KEYS = {0xCE950F3EB8C7788D}  # VS de dash.xex traduits en mode NGPU (export mémoire)
 
 
@@ -112,15 +112,17 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
         pe = os.path.join(tmp, "xam.pe")
         pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "xam_xexinfo.txt"))
         hs.extract(pe, bins)
+        done, fails = hs.translate(bins, new, xenos_root)
         for i, extra in enumerate(extra_xex or []):  # Guide.NuiTroubleshooter.xex (Kinect Tuner) : ses propres conteneurs 0x102A0E0x
             epe = os.path.join(tmp, f"hextra{i}.pe")
             pd.run([pd.XEXINFO, extra, epe], log_path=os.path.join(tmp, f"hextra{i}_xexinfo.txt"))
             say(f"{part} : conteneurs de {os.path.basename(extra)}")
             ebins = os.path.join(tmp, f"{part}-extra{i}")
             hs.extract(epe, ebins)
-            for name in os.listdir(ebins):  # noms préfixés : les adresses de deux images peuvent coïncider
-                shutil.copyfile(os.path.join(ebins, name), os.path.join(bins, f"x{i}_{name}"))
-        done, fails = hs.translate(bins, new, xenos_root)
+            # XENOS_RECOMP_NGPU : l'image de profondeur du Tuner est dessinee en coordonnees de fenetre (PA_CL_VTE_CNTL = 0) ; sans
+            # g_ScreenMul / g_ScreenAdd, ses sommets en pixels tombaient hors de l'ecran (rien dessine).
+            n, extra_fails = hs.translate(ebins, new, xenos_root, ngpu=True)
+            done, fails = done + n, fails + extra_fails
     if done == 0:
         raise pd.StageError("aucun shader traduit (voir ci-dessus)")
     with open(os.path.join(root, "shaders", f"{part}-echecs.txt"), "w") as f:

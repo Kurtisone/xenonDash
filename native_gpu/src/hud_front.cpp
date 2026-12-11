@@ -391,6 +391,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   call.ps_key = ps->key;
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
+  call.window_coords_vte = true;  // Kinect Tuner : image de profondeur en coordonnees de fenetre (PA_CL_VTE_CNTL = 0, shaders NGPU)
   if (prim == 5 || prim == 8 || prim == 13) {
     uint32_t out_count = 0;
     ExpandPrimitive(prim, count, vertices, stride, Elements(*vs, vs_physical, vs_physical_size), g.scratch, out_count);

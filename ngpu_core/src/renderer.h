@@ -67,6 +67,9 @@ struct DrawCall {
   // par le VS (g_ScreenMul / g_ScreenAdd, shaders XENOS_RECOMP_NGPU) sur un viewport couvrant la surface. Frontal PM4 de dashnui
   // (VTE 0x400) ; les facades D3D gardent la transformation de viewport sans condition.
   bool honor_vte = false;
+  // Facades D3D : PA_CL_VTE_CNTL lu (sans les autres effets de honor_vte) ; bits 0-3 nuls = sommets en coordonnees de fenetre, ramenes
+  // en NDC par g_ScreenMul / g_ScreenAdd (shaders XENOS_RECOMP_NGPU). HUD de XAM : image de profondeur du Kinect Tuner (VTE 0).
+  bool window_coords_vte = false;
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.
