@@ -192,8 +192,9 @@ REX_HOOK_RAW(__imp__XamContentClose) {
 }
 
 // XamContentLaunchImageInternal(XCONTENT_AGGREGATE_DATA*, indicateurs) : « Play Game » d'un jeu de « My Games »
-// (sub_921A6128). Les jeux du registre sont lancés par le chemin habituel (superviseur + retour au Dashboard) ;
-// ne revient pas si le lancement réussit. Sinon : erreur (« Game Not Found »).
+// (sub_921A6128). Les jeux du registre sont lancés par le chemin du hub (LaunchFromDashboard : superviseur + retour au Dashboard ;
+// construction, refus ou suivi relancent le Dashboard) ; ne revient pas si le jeu est connu. E_FAIL renvoyé = boîte d'erreur de
+// lancement du Dashboard (XamShowMessageBoxUI, Deck 11/12 : avant la boîte de départ d'une construction) : jeu absent seulement.
 REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
   DASH_XAM_TITLE(XamContentLaunchImageInternal);
   uint32_t content = ctx.r3.u32;
@@ -201,7 +202,7 @@ REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
   if (content) {
     uint32_t title = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + content + 0x140));
     if (auto g = dash::launch::Find(title)) {
-      dash::launch::LaunchGame(*g);
+      dash::launch::LaunchFromDashboard(*g);
     }
   }
   ctx.r3.u64 = 0x80004005u;  // E_FAIL
@@ -216,7 +217,7 @@ REX_HOOK_RAW(__imp__XamContentLaunchImageInternalEx) {
   if (content) {
     uint32_t title = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + content + 0x140));
     if (auto g = dash::launch::Find(title)) {
-      dash::launch::LaunchGame(*g);
+      dash::launch::LaunchFromDashboard(*g);
     }
   }
   ctx.r3.u64 = 0x80004005u;  // E_FAIL
