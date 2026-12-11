@@ -228,3 +228,23 @@ fence_ptr = ["WaitFence", 10896, "disp"]
 fence_value = ["WaitFence", 10908, "disp"]
 drain_ptr_word = ["WaitDrain", 60, "disp"]
 second_word = ["WaitSecond", 4, "disp"]
+
+[fusion-21256]
+description = "Trials Fusion XBLA (58411401 default.xex v0.0.0.3), D3D9 2.0.21256 ; adresses du travail de Kurtisone sur Fusion (table « D3D entry points » de son fork, git blame : Kurtisone seul), Swap et VblankHandler derives au desassemblage"
+experimental = true   # rendu natif non valide (image noire mesuree avec XD_ALLOW_UNSUPPORTED=1)
+[fusion-21256.roles]
+DrawVertices = 0x8222FDF8
+DrawIndexedVertices = 0x82228DB0
+Clear = 0x8220DD40
+ResolveInner = 0x82226160
+SetVertexShader = 0x82221AB0
+SetPixelShader = 0x826C91A0
+# Swap public 826CB7B8 -> 826CB050, seule fonction qui appelle VdSwap
+Swap = 0x826CB050
+# rappel d'interruption 826C3270 (VdSetGraphicsInterruptCallback) -> 826CA188 pour le type 0 (vblank)
+VblankHandler = 0x826CA188
+[fusion-21256.fields]
+vertex_shader = ["SetVertexShader", 13072, "disp"]
+pixel_shader = ["SetPixelShader", 13068, "disp"]
+index_buffer = ["DrawIndexedVertices", 12812, "disp"]
+reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
