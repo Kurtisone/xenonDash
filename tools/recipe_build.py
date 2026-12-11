@@ -1244,7 +1244,8 @@ class Build:
         """Recolte generique (balayage des fichiers du jeu et de l'image) + shaders manques d'une partie precedente."""
         missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}"
+        ngpu_ext = bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}" + ("n" if ngpu_ext else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
@@ -1261,6 +1262,8 @@ class Build:
         prog.update(message="XenosRecomp (SPIR-V)")
         env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
                "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
+        if ngpu_ext:
+            env["XENOS_RECOMP_NGPU"] = "1"
         run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <thread>
@@ -36,12 +37,25 @@ struct Reader {
   std::map<uint32_t, uint64_t> ops, unknown_ops;
   std::map<uint32_t, uint64_t> vs_loaded, ps_loaded;   // adresse physique -> nombre de chargements
   uint32_t vs = 0, ps = 0;
+  std::map<uint32_t, uint32_t> shd_targets;
+  uint64_t counter = 0;   // compteur ecrit par EVENT_WRITE_SHD a bit 31
   // Microcode courant par type (0 sommets, 1 pixels) : octets invites copies, cle, connu du cache, charge en ligne (IM_LOAD_IMMEDIATE)
   struct Shader { std::vector<uint8_t> ucode; uint64_t key = 0; bool known = false, immediate = false; uint32_t dwords = 0; } shader[2];
   uint64_t draws_ok = 0, draws_unknown_vs = 0, draws_unknown_ps = 0, draws_imm_vs = 0, draws_imm_ps = 0;
   std::map<uint64_t, std::string> unknown_keys;   // cle -> description (dessins ne trouvant pas leur shader)
 };
 Reader g_r;
+std::atomic<uint32_t> g_read_index{0};
+std::atomic<uint32_t> g_size_words{0};
+
+uint32_t GpuSwap(uint32_t value, uint32_t endian) {   // ecriture de fence : boutisme demande (adresse & 3), sinon grand boutisme
+  switch (endian & 3) {
+    case 1: return ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);   // 8in16
+    case 2: return __builtin_bswap32(value);                                      // 8in32
+    case 3: return (value << 16) | (value >> 16);                                 // 16in32
+    default: return value;
+  }
+}
 
 const uint8_t* Phys(uint32_t address) { return rex::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF); }
 
@@ -84,13 +98,35 @@ uint32_t ConstBase(uint32_t type) {
   return type < 5 ? kBase[type] : 0;
 }
 
+// Conteneur de shader (format D3D, grand boutisme) d'un microcode charge en ligne : partie virtuelle = en-tete (0x24), structure Shader,
+// champs du type, 16 interpolateurs TexCoord k <-> registre k (meme nommage cote sommets et pixels : le lien se fait par nom) ;
+// partie physique = le microcode. Sans table de constantes ni element de sommet : XenosRecomp lit les vfetch dans le microcode
+// (XENOS_RECOMP_NGPU, xeRawVertexFetch). Sorties pixel : COLOR0 seule.
+std::vector<uint8_t> BuildContainer(bool vertex, const uint8_t* ucode_be, uint32_t dwords) {
+  std::vector<uint32_t> w;   // mots du conteneur, ecrits ensuite en grand boutisme
+  const uint32_t fields = vertex ? 3 : 2;   // VS : field18, nombre d'elements, field20 ; PS : field18, sorties
+  const uint32_t shader_bytes = 6 * 4 + fields * 4 + 16 * 4;
+  const uint32_t virtual_size = 0x24 + shader_bytes, physical_size = dwords * 4;
+  w = {0x102A1100u | (vertex ? 1u : 0u), virtual_size, physical_size, 0x24, 0, 0, 0x24, 0, 0};
+  w.insert(w.end(), {0u, physical_size, 0u, 0xFF00u, 0u, 16u << 5});   // Shader : decalage physique, taille, ..., registre de position (aucun), ..., interpolateurs
+  if (vertex) w.insert(w.end(), {0u, 0u, 0u});
+  else w.insert(w.end(), {0u, 0x1u});   // field18, sorties : COLOR0
+  for (uint32_t k = 0; k < 16; ++k) w.push_back(k | (5u << 4) | (k << 8));   // usageIndex k, usage TexCoord (5), registre k
+  std::vector<uint8_t> out;
+  for (uint32_t v : w) for (int b = 24; b >= 0; b -= 8) out.push_back(uint8_t(v >> b));
+  out.insert(out.end(), ucode_be, ucode_be + size_t(dwords) * 4);
+  return out;
+}
+
 void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords, bool immediate) {
   Reader::Shader& sh = r.shader[type];
   sh.immediate = immediate;
   sh.dwords = dwords;
-  if (!ucode || !dwords) { sh.ucode.clear(); sh.key = 0; sh.known = false; return; }
+  if (!ucode || !dwords || dwords > 8192) { sh.ucode.clear(); sh.key = 0; sh.known = false; return; }
   sh.ucode.assign(ucode, ucode + size_t(dwords) * 4);
   sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
+  // Les shaders en ligne n'ont pas de conteneur du jeu : celui du microcode, a son nom. (Un shader du jeu rechargé en ligne garde le sien.)
+  if (immediate && !sh.known) XdFrontRegisterSyntheticShader(sh.key, type == 0, BuildContainer(type == 0, sh.ucode.data(), dwords));
 }
 
 void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
@@ -103,6 +139,7 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
         for (uint32_t k = 1; k < n; ++k) r.regs[(first + (ot & 0x7FF) + k - 1) & 0xFFFF] = A(k);
       break;
     }
+    case 0x55:   // SET_CONSTANT2 : meme forme que SET_SHADER_CONSTANTS
     case 0x56: {   // SET_SHADER_CONSTANTS (premier registre, valeurs) : ce que le moteur de Fusion emet lui-meme
       const uint32_t first = A(0) & 0xFFFF;
       for (uint32_t k = 1; k < n; ++k) r.regs[(first + k - 1) & 0xFFFF] = A(k);
@@ -127,9 +164,26 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       ++r.im_immediate;
       if ((A(0) & 3) < 2) LoadShader(r, A(0) & 3, a + 8, A(1) & 0xFFFF, true);
       break;
-    case 0x22: case 0x36: {   // DRAW_INDX / DRAW_INDX_2
+    case 0x22: case 0x36: {   // DRAW_INDX (viz, initiateur, [base, taille]) / DRAW_INDX_2 (initiateur)
       const uint32_t mode = r.regs[0x2208] & 7;   // RB_MODECONTROL
-      if (mode == 6) { ++r.copies; break; }
+      const uint32_t initiator = op == 0x22 ? A(1) : A(0);
+      if (mode == 6) {
+        ++r.copies;
+        XdFrontPm4Copy(r.regs);
+        break;
+      }
+      {
+        Pm4Draw d;
+        d.regs = r.regs;
+        d.initiator = initiator;
+        d.dma = ((initiator >> 6) & 3) == 0 && op == 0x22 && n >= 4;
+        if (d.dma) d.dma_base = A(2), d.dma_size = A(3);
+        d.vs_key = r.shader[0].key;
+        d.ps_key = r.shader[1].key;
+        d.vs_ucode = r.shader[0].ucode.data();
+        d.vs_dwords = uint32_t(r.shader[0].ucode.size() / 4);
+        XdFrontPm4Draw(d);
+      }
       ++r.draws;
       const Reader::Shader& vs = r.shader[0];
       const Reader::Shader& ps = r.shader[1];
@@ -147,14 +201,38 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       }
       break;
     }
-    case 0x64:   // XE_SWAP
+    case 0x58: {   // EVENT_WRITE_SHD (initiateur, adresse | boutisme, valeur) : ecrit la valeur ; sert de fence a D3D
+      const uint32_t init = A(0), address = A(1) & ~3u;
+      const uint32_t value = ((init >> 31) & 1) ? uint32_t(r.counter) : A(2);
+      if (r.shd_targets.size() < 12 && r.shd_targets.emplace(address, value).second)
+        REXLOG_INFO("pm4: EVENT_WRITE_SHD initiateur {:08X} adresse {:08X} (boutisme {}) valeur {:08X}", init, address, A(1) & 3, value);
+      if (uint8_t* dst = const_cast<uint8_t*>(Phys(address))) { const uint32_t v = GpuSwap(value, A(1) & 3); std::memcpy(dst, &v, 4); }   // comme le processeur de commandes : mot echange, stocke en ordre hote
+      break;
+    }
+    case 0x3D: {   // MEM_WRITE (adresse | boutisme, valeurs...)
+      const uint32_t address = A(0) & ~3u;
+      if (uint8_t* dst = const_cast<uint8_t*>(Phys(address)))
+        for (uint32_t k = 1; k < n; ++k) { const uint32_t v = GpuSwap(A(k), A(0) & 3); std::memcpy(dst + 4 * (k - 1), &v, 4); }
+      break;
+    }
+    case 0x64:   // XE_SWAP (signature 'SWAP', tampon d'affichage, largeur, hauteur)
       ++r.swaps;
+      ++r.counter;   // compteur du GPU : un par image presentee
+      XdFrontPm4Swap(r.regs, A(1), A(2), A(3));
       break;
     case 0x3F: case 0x37:   // INDIRECT_BUFFER(_PFD)
       if (depth < 4)
         if (const uint8_t* ib = Phys(A(0))) Run(r, ib, A(1) & 0xFFFFF, depth + 1);
       break;
-    case 0x10: case 0x21: case 0x26: case 0x3C: case 0x3B: case 0x3D: case 0x3E: case 0x46: case 0x54: case 0x58: case 0x59: case 0x5B:
+    case 0x21: {   // REG_RMW (registre | masques par registre, masque ET, masque OU)
+      const uint32_t info = A(0), reg = info & 0x1FFF;
+      uint32_t and_mask = A(1), or_mask = A(2);
+      if ((info >> 31) & 1) and_mask &= r.regs[and_mask & 0xFFFF];
+      if ((info >> 30) & 1) or_mask |= r.regs[or_mask & 0xFFFF];
+      r.regs[reg] = (r.regs[reg] & and_mask) | or_mask;
+      break;
+    }
+    case 0x10: case 0x26: case 0x3C: case 0x3B: case 0x3E: case 0x46: case 0x54: case 0x59: case 0x5B:
     case 0x5D: case 0x5E: case 0x60: case 0x61: case 0x62: case 0x63:
       break;
     default:
@@ -171,13 +249,17 @@ void Loop() {
     if (!ring.base) continue;
     const uint8_t* base = Phys(ring.base);
     const uint32_t size_words = (1u << (ring.size_log2 + 3)) / 4;
+    g_size_words = size_words;
     const uint32_t wptr = rex::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size_words;
     while (g_r.read_index != wptr) {
       const uint32_t end = wptr > g_r.read_index ? wptr : size_words;   // jusqu'a la fin de l'anneau s'il se replie
       Run(g_r, base + 4 * size_t(g_r.read_index), end - g_r.read_index, 0);
       g_r.read_index = end % size_words;
+      g_read_index = g_r.read_index;
       if (end == size_words) ++g_r.wraps;
     }
+    // Pointeur de lecture rendu a D3D (indice en mots) : l'anneau est libere derriere lui.
+    if (ring.rptr_writeback) PutBe32(rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(ring.rptr_writeback), g_r.read_index);
     const auto now = std::chrono::steady_clock::now();
     if (now - last_log > std::chrono::seconds(5)) {
       last_log = now;
@@ -197,6 +279,11 @@ void Loop() {
   }
 }
 }  // namespace
+
+bool Pm4ReaderIdle() {
+  const uint32_t size = g_size_words;
+  return !size || g_read_index == rex::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size;
+}
 
 void Pm4ReaderStart() {
   static std::atomic<bool> started{false};

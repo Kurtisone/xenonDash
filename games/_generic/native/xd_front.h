@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include <rex/ppc/context.h>
 
@@ -33,3 +34,23 @@ void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint3
 // Cle de cache d'un microcode (octets invites, grand boutisme) charge par le flux de commandes : la sienne, ou pour un vertex shader
 // reecrit par D3D celle du conteneur du jeu qui ne differe que par ses lectures de sommets. `known` : la cle a un shader dans le cache.
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known);
+// Shader charge en ligne dans le flux de commandes (IM_LOAD_IMMEDIATE), sans conteneur du jeu : `container` est le conteneur synthetique
+// (pm4_reader.cpp). Enregistre pour le rendu (declaration des sommets) et, si la cle n'est pas au cache, ecrit dans missing_shaders/
+// pour la prochaine reconstruction.
+void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container);
+
+// ---- source « flux de commandes » (pm4_reader.cpp) : etat registres GPU, pas de peripherique D3D ----
+// Vrai quand le dessin vient du lecteur PM4 : les crochets D3D (dessin, effacement, resolution, swap) n'enregistrent plus rien.
+bool XdFrontPm4Mode();
+struct Pm4Draw {
+  const uint32_t* regs;        // fichier de registres du GPU (indice = registre), mots hote
+  uint32_t initiator;          // VGT_DRAW_INITIATOR : type 0-5, source 6-7, 32 bits d'indices bit 11, nombre d'indices 16-31
+  bool dma = false;            // indices en memoire (base, taille) ; sinon automatiques
+  uint32_t dma_base = 0, dma_size = 0;   // VGT_DMA_BASE, VGT_DMA_SIZE (mots, boutisme bits 30-31)
+  uint64_t vs_key = 0, ps_key = 0;
+  const uint8_t* vs_ucode = nullptr;      // microcode du VS tel que le GPU le charge (octets invites)
+  uint32_t vs_dwords = 0;
+};
+void XdFrontPm4Draw(const Pm4Draw& draw);
+void XdFrontPm4Copy(const uint32_t* regs);   // resolution (RB_MODECONTROL copie)
+void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height);

@@ -25,6 +25,8 @@
 #include "d3d_profile.generated.h"
 #include "xd_project.h"
 #include "ngpu.h"
+#include "pm4_reader.h"
+#include "xd_front.h"
 
 namespace ngpu {
 namespace {
@@ -95,6 +97,8 @@ void NullGpuAttach(uint32_t dev, uint8_t* base) {
 
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev) {
   NullGpuAttach(dev, base);
+  if (XdFrontPm4Mode())   // le jeu attend que le GPU ait fini : le lecteur doit avoir consomme ses commandes
+    for (int i = 0; i < 2000 && !ngpu::Pm4ReaderIdle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   const uint32_t idp = Be32(base + dev + xd_profile::kNull_fence_ptr);
   if (idp) PutBe32(base + idp, Be32(base + dev + xd_profile::kNull_fence_value));
 }
