@@ -82,6 +82,9 @@ struct ClearCall {
   float depth = 1.0f;    // the Z argument (f1)
   uint32_t stencil = 0;  // the stencil argument
   uint32_t color_target = 0;  // cible couleur effacee (0..3, RB_COLORn_INFO)
+  // Predicated tiling: width of the tiled image (right of the union of the tiles) for the clear BeginTiling issues, the
+  // viewport then being its own; 0 = from the viewport (SurfaceWidth). The draws use that image's host surface.
+  uint32_t surface_width = 0;
 };
 
 // Resolve(flags, source rect, texture, dest point, ...): flags & 4 = depth,
@@ -295,8 +298,8 @@ class Renderer {
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
-  Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0);
-  Texture& GetDepthSurface(const xenos::DeviceState& state);
+  Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);
+  Texture& GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width = 0);
   Texture& CreateSurface(uint64_t key, uint32_t width, uint32_t height, plume::RenderFormat format,
                          bool depth);
   void Transition(plume::RenderTexture* texture, plume::RenderTextureLayout layout);

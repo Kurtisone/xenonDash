@@ -1282,8 +1282,9 @@ static uint32_t ViewportBottom(const xenos::DeviceState& state) {
 // one tile wide, while the draws and the resolves use the coordinates of the
 // whole image (the viewport spans it): the host surface, which is drawn once,
 // is as wide as that image, or everything past the first tile is cut off.
-static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch) {
+static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch, uint32_t tiled_width) {
   if (!((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3)) return pitch;
+  if (tiled_width) return tiled_width > pitch && tiled_width < 4096 ? tiled_width : pitch;  // ClearCall::surface_width
   const float right = state.RegF(xenos::reg::PA_CL_VPORT_XOFFSET) + std::fabs(state.RegF(xenos::reg::PA_CL_VPORT_XSCALE));
   return right > float(pitch) && right < 4096.0f ? uint32_t(std::ceil(right)) : pitch;
 }
@@ -1298,14 +1299,14 @@ float Renderer::SurfaceWide(uint32_t pitch) const {
   return pitch >= profile_.scene_pitch_min && pitch <= profile_.scene_pitch_max ? render_wide_ : 1.0f;
 }
 
-Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, uint32_t target) {
+Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, uint32_t target, uint32_t tiled_width) {
   const uint32_t surface = state.Reg(xenos::reg::RB_SURFACE_INFO);
   static constexpr uint32_t kColorInfo[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};  // RB_COLOR{,1,2,3}_INFO
   const uint32_t color = state.Reg(kColorInfo[target & 3]);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const uint32_t format = (color >> 16) & 0xF;
   const float scale = SurfaceScale(pitch);
-  const uint32_t width = SurfaceWidth(state, pitch);
+  const uint32_t width = SurfaceWidth(state, pitch, tiled_width);
   const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format) << 12 | uint64_t(width) << 16 |
                        uint64_t(scale * 4.0f) << 40 | uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (target & 3) {  // MRT : sans le cache de la cible 0
@@ -1324,12 +1325,12 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
   return *last_color_;
 }
 
-Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state) {
+Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width) {
   const uint32_t surface = state.Reg(xenos::reg::RB_SURFACE_INFO);
   const uint32_t depth = state.Reg(xenos::reg::RB_DEPTH_INFO);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const float scale = SurfaceScale(pitch);
-  const uint32_t width = SurfaceWidth(state, pitch);
+  const uint32_t width = SurfaceWidth(state, pitch, tiled_width);
   const uint64_t key = uint64_t(depth & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(scale * 4.0f) << 40 |
                        uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (key != last_depth_key_ || !last_depth_) {
@@ -1617,8 +1618,8 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
 void Renderer::Clear(const ClearCall& call) {
   if (unscaled_) last_color_ = last_depth_ = nullptr;
   unscaled_ = false;  // facades D3D : echelle de scene
-  Texture& color = GetColorSurface(call.state, call.color_target);
-  Texture& depth = GetDepthSurface(call.state);
+  Texture& color = GetColorSurface(call.state, call.color_target, call.surface_width);
+  Texture& depth = GetDepthSurface(call.state, call.surface_width);
   SetTargets(color.texture.get(), depth.texture.get());
   RenderRect rect(0, 0, int32_t(color.width), int32_t(color.height));
   if (call.has_rect) {

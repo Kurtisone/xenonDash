@@ -971,6 +971,11 @@ NGPU_HOOK(NGP_DrawIndexedVertices) {
 // ----------------------------------------------------------------------------------------------------------
 // Clear, Resolve, Swap
 // ----------------------------------------------------------------------------------------------------------
+// Effacement emis par BeginTiling en cours (fil courant) : union des tuiles (voir NGP_BeginTiling).
+static thread_local struct {
+  bool active = false;
+  int32_t rect[4] = {};
+} t_tiling_clear;
 // ClearF(dev, drapeaux, rect*, couleur* (4 float grand-boutistes), f1 = z, r8 = stencil)
 NGPU_HOOK(NGP_ClearF) {
   SelectFront(base, ctx.r3.u32);
@@ -991,6 +996,11 @@ NGPU_HOOK(NGP_ClearF) {
   if (rect) {
     clear.has_rect = true;
     for (int i = 0; i < 4; ++i) clear.rect[i] = int32_t(ngpu::Be32(base + rect + 4 * i));
+  }
+  if (t_tiling_clear.active) {  // effacement de BeginTiling : toutes les tuiles (avatars de l'OOBE : sinon image precedente a x >= 600)
+    clear.has_rect = true;
+    std::copy(t_tiling_clear.rect, t_tiling_clear.rect + 4, clear.rect);
+    clear.surface_width = uint32_t(std::max(t_tiling_clear.rect[2], 0));
   }
   for (int c = 0; c < 4 && color; ++c) clear.color[c] = ngpu::BeF32(base + color + 4 * c);
   clear.depth = float(z);
@@ -2387,12 +2397,27 @@ NGPU_HOOK(NGP_Kick) {
   return true;
 }
 #endif
-// BeginTiling : non suivi (rendu sans tuiles) ; l'effacement qu'il emet passe par ClearF.
+// BeginTiling(dev, drapeaux, nombre, rects {x1,y1,x2,y2}, couleur*, f1 = z, r9 = stencil) : rendu sans tuiles (surface hote = image
+// entiere). L'effacement qu'il emet (ClearF(63) rect {0,0,largeur et hauteur max des tuiles}, drapeaux bit 0 nul) est rejoue par le GPU
+// pour chaque tuile : ici, union des tuiles, sur la surface de l'image (sa largeur, la fenetre etant alors celle de l'effacement).
 NGPU_HOOK(NGP_BeginTiling) {
   TraceSeq("BeginTiling");
+  const uint32_t count = ctx.r5.u32, rects = ctx.r6.u32;
   ++g.tiling;
-  if (Evlog() && g.tiling <= 5) std::fprintf(stderr, "[ev] BeginTiling flags=%X count=%u\n", ctx.r4.u32, ctx.r5.u32);
-  return false;
+  if (Evlog() && g.tiling <= 5) std::fprintf(stderr, "[ev] BeginTiling flags=%X count=%u\n", ctx.r4.u32, count);
+  if (!count || count > 64 || !rects) return false;
+  auto& t = t_tiling_clear;
+  t.rect[0] = t.rect[1] = INT32_MAX;
+  t.rect[2] = t.rect[3] = INT32_MIN;
+  for (uint32_t i = 0; i < count; ++i)
+    for (int c = 0; c < 4; ++c) {
+      const int32_t v = int32_t(ngpu::Be32(base + rects + 16 * i + 4 * c));
+      t.rect[c] = c < 2 ? std::min(t.rect[c], v) : std::max(t.rect[c], v);
+    }
+  t.active = true;
+  NGPU_ORIG(NGP_BeginTiling);
+  t.active = false;
+  return true;
 }
 
 // Swap : soumet l'image, recupere celle terminee (le noyau a une image de retard) et la presente.

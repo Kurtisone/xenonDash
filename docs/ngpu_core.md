@@ -48,7 +48,7 @@ Family `dash-13604` (`d3d_signatures/references.toml`); `d3d_match analyze` (mea
 | DrawIndexedVerticesUP | `927E14A0` | (dev,prim,min,n,nIdx,idx,fmt,verts, stride `r1+84`) |
 | DrawVertices/Indexed | `927E1540`/`927E1958` | index buffer `+12612` |
 | ClearF | `92195E98` | (dev,flags,rect*,color4f*,f1=z,r8=stencil); ← `92195FC0`, BeginTiling |
-| BeginTiling | `92196370` | ClearF(63); not tracked |
+| BeginTiling | `92196370` | (dev,flags,count,rects{x1,y1,x2,y2},color*,f1,r9) → if !(flags&1): ClearF(63) {0,0,max tile w,h}, own viewport; hooked: clear = union of tiles on the image's host surface (`ClearCall::surface_width`; before: 600-wide surface → OOBE avatars `1B7BC000/1B35C000/1AEFC000` kept previous frame at x ≥ 600 = nested copies) |
 | Resolve | `921A6908` / internal `921A57B8` (+2 args) | `RB_COPY_DEST_BASE +10780`; public Swap `9218F138` |
 | Swap | `9218EAB0` | VdSwap |
 | CreateVS/PS | `9219D0F0`/`9219CF08` | VS: header 40 + 832 vfetch, virtual `+872`, patched physical microcode `+32`; PS: virt `+40`, phys `+24` |
