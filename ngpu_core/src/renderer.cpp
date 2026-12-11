@@ -127,6 +127,8 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
       {5, 8, 16}, {5, 9, 17}, {5, 10, 18}, {5, 11, 19},
       // Position 2/3 : VS de Kinect Adventures! (xenosrecomp/ORIGIN.md 0012).
       {0, 2, 20}, {0, 3, 21},
+      // Position 4 : VS de Trials Fusion (xenosrecomp/ORIGIN.md 0016).
+      {0, 4, 22},
   };
   for (const auto& entry : kLocations) {
     if (entry.usage == usage && entry.index == index) return int32_t(entry.location);
