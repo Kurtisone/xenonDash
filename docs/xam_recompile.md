@@ -58,6 +58,9 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - Stay HLE: `XamUserReadProfileSettings(Ex)/Write` (redirection crashes, `7008004F` read as pointer) except gamertag sync.
 - App `0xFA` (XMP: `XMsgInProcessCall XMsgSystemProcessCall XMsgStartIORequest(Ex)`) → XAM (`DASH_XMP_HLE=1`).
 - Modules: generated `__imp__N` → `CallModuleImport` → XAM export, else `dlsym(RTLD_DEFAULT)`+warn; `xboxkrnl` = runtime.
+- `dash.xex` imports w/o `common/` hook (12/12): weak `__imp__N` (`dash_xam_imports.cpp`, `gen_title_xam_imports.py --dashboard`) → `CallDashImport` → XAM export in profile mode (waits XAM ≤ 15 s), except `dashboards/2.0.13604.0/xam_hle.txt` (network, notification listeners, enumerators, content, `WriteProfileSettings`, `ProfileDelete`; reason per block). 361 xam imports. A/B: `DASH_XAM_IMPORTS=hle`, one name `DASH_XAM_NOREDIRECT`; log `[xamdash]` = 1st call, args → r3.
+- ⚠ Real `XamGetSystemVersion` `20352400` (HLE: 0) ⇒ title takes `NetDll_XNetStartupEx` (runtime, = `XNetStartup`; stubbed → black screen at boot).
+- ✓ bench 12/12: `--suite` + 28-capture walk (settings, storage, network, family, Guide sign-in, Live) = HLE. ✗ exercised: `XamUser*`, `XamProfile*` weak imports; Kinect, Deck.
 - Other `XamShow*UI`: hook w/o redirection = `REX_EXPORT_STUB` (residual r3, no window; runtime has real UI only for box, keyboard, selector). If redirected (`DASH_TEST_UI_CALL`): Marketplace, Games, Live signup/upsell, Nui hardware/troubleshooter → 0; friends, messages, invites, Nui friends/games/guide/signin/box → 5; parties, Gold, pass code → `0x57`. Never called offline.
 - Signatures: `XamShowMessageBoxUI` 9 args (9th `r1+0x54`); `XamShowGuideUI(user)`.
 - `XN_SYS_SIGNINCHANGED` rebroadcast HLE-side (Dashboard listens on runtime queues).
@@ -137,6 +140,7 @@ XMP → XAM: `MediaSourceSelection.xur` (`dashcommon.xzp`) sends `0007002B` (HLE
 | `DASH_XAM_MODULE` | 2 module+entry, 1 module |
 | `DASH_PROFILE_MODE` | `xam`; ⚠ useless without MODULE ("OK" capture = HLE) |
 | `DASH_XAM_STATE`, `DASH_XAM_REDIRECT`, `DASH_XAM_NOREDIRECT` | |
+| `DASH_XAM_IMPORTS=hle` | unhooked `dash.xex` imports → HLE (comparison) |
 | `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | diagnostic (old behavior) |
 | `DASH_XAM_EXPERIENCE_REDIRECT=1`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
 | `DASH_XEKEYS_STATUS=hex` | default 4 |
@@ -166,6 +170,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 
 ## Open
 
+- `dash.xex` imports with a `common/` hook and not redirected (`XamShow*UI`, launch, profile, achievements, `XamContentRegisterChangeCallback`, `XamLoaderGetPriorTitleId`…): still HLE, review one by one.
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
 - `ReadProfileSettings` via XAM: gamertag+avatar OK, gamer picture disappears (setting `402C0011` missing from GPD ?).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.

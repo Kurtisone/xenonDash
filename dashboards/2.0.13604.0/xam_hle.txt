@@ -20,7 +20,3 @@ XamContent*
 # profil est refusée par choix (écran Stockage).
 XamUserWriteProfileSettings
 XamProfileDelete
-
-# --- À basculer, lot 3b (utilisateur, profil).
-XamUser*
-XamProfile*
