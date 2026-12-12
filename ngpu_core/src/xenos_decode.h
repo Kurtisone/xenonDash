@@ -273,6 +273,7 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
 
 enum TextureFormat : uint32_t {
   kTex_8 = 2,
+  kTex_1_5_5_5 = 3,            // A1 R5 G5 B5 (bit 15 = alpha) sur 16 bits, etendu en RGBA8 au chargement (Expand1555)
   kTex_8_8_8_8 = 6,
   kTex_8_8 = 10,
   kTex_DXT1 = 18,
@@ -299,7 +300,7 @@ struct TextureBlock {
 inline TextureBlock GetTextureBlock(uint32_t format) {
   switch (format) {
     case kTex_8: return {1, 1};
-    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: return {1, 2};
+    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: return {1, 2};
     case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
     case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: return {1, 8};
     case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
@@ -479,6 +480,18 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
         for (uint32_t c = 0; c < 4; ++c) texel[c] = (nibble & (red_low ? 1u << c : 8u >> c)) ? 255 : 0;
       }
     }
+  }
+}
+
+// k_1_5_5_5 : mots de 16 bits en ordre hote (octets deja echanges a l'untile) -> RGBA8 (bits etendus par replication des bits hauts).
+inline void Expand1555(const uint8_t* in, size_t texels, uint8_t* out) {
+  for (size_t i = 0; i < texels; ++i) {
+    const uint32_t v = uint32_t(in[2 * i]) | uint32_t(in[2 * i + 1]) << 8;
+    const uint32_t r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31;
+    out[4 * i + 0] = uint8_t(r << 3 | r >> 2);
+    out[4 * i + 1] = uint8_t(g << 3 | g >> 2);
+    out[4 * i + 2] = uint8_t(b << 3 | b >> 2);
+    out[4 * i + 3] = (v & 0x8000) ? 255 : 0;
   }
 }
 

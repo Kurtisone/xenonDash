@@ -55,6 +55,7 @@ struct State {
   std::vector<VkImage> scimgs;
   VkSemaphore sem_acq = VK_NULL_HANDLE, sem_done = VK_NULL_HANDLE;
   uint64_t presented = 0;
+  uint32_t blit_w = 0, blit_h = 0;  // zone du tampon d'image effectivement rendue (images du noyau de rendu, VkPresentPacked) ; 0 : tout le tampon
   bool fifo_stalled = false;   // FIFO bloqué par le compositeur : repli sans FIFO (VkPresent)
   uint32_t acquire_timeouts = 0;
   bool recording = false;
@@ -582,7 +583,9 @@ uint64_t VkPresent() {
   Barrier(g.cb, si, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   VkImageBlit bl{};
   bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bl.dstSubresource = bl.srcSubresource;
-  bl.srcOffsets[1] = {(int32_t)kBackbufferWidth, (int32_t)kBackbufferHeight, 1};
+  // Image du noyau de rendu plus petite que le tampon (Trials Fusion 1024x608) : seule sa zone est etiree sur la fenetre, pas le coin
+  // haut-gauche d'un tampon 1280x720 (image reduite vers le haut gauche).
+  bl.srcOffsets[1] = {(int32_t)(g.blit_w ? g.blit_w : kBackbufferWidth), (int32_t)(g.blit_h ? g.blit_h : kBackbufferHeight), 1};
   bl.dstOffsets[1] = {(int32_t)g.scext.width, (int32_t)g.scext.height, 1};
   vkCmdBlitImage(g.cb, g.bb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
   Barrier(g.cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -702,8 +705,13 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     vkCmdCopyBufferToImage(g.cb, g.stg, g.bb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
     g.bblayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     g.stgoff = 0;  // la copie est soumise par VkPresent avant tout autre usage du tampon d'envoi
+    g.blit_w = cw;
+    g.blit_h = ch;
   }
-  return VkPresent();
+  const uint64_t presented = VkPresent();
+  std::lock_guard<std::mutex> l(g.mu);
+  g.blit_w = g.blit_h = 0;   // les presentations directes suivantes (crochets D3D) reprennent tout le tampon
+  return presented;
 }
 
 HostTexture* VkCreateTexture(uint32_t w, uint32_t h, const uint8_t* rgba) {
