@@ -364,6 +364,12 @@ void EnableHostFiberSwitch(bool enable) {
   g_host_fiber_switch = enable;
 }
 
+static thread_local bool t_fiber_switch_suppressed = false;
+
+void SuppressHostFiberSwitch(bool suppress) {
+  t_fiber_switch_suppressed = suppress;
+}
+
 void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD> thread,
                                      mapped_void stack_alloc_base, mapped_void stack_base,
                                      mapped_void stack_limit) {
@@ -376,7 +382,7 @@ void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD>
   UpdateGuestStackPointers(thread, pcr, context, stack_ptr.guest_address(),
                            stack_alloc_base.value(), stack_base.value(), stack_limit.value());
 
-  if (!g_host_fiber_switch.load(std::memory_order_relaxed)) return;
+  if (t_fiber_switch_suppressed || !g_host_fiber_switch.load(std::memory_order_relaxed)) return;
   uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
   const pthread_t me = pthread_self();
   HostFiber* self = t_fiber_current;

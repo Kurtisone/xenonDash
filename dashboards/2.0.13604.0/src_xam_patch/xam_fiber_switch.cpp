@@ -45,6 +45,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include <rex/kernel/xboxkrnl/threading.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
 #include <rex/system/kernel_state.h>
@@ -228,8 +229,11 @@ void FiberSwitch(PPCContext& ctx, uint8_t* base) {
     }
   }
 
-  // Échange des registres invités (sauvegarde de la courante, chargement de la cible, KeSetCurrentStackPointers).
+  // Échange des registres invités (sauvegarde de la courante, chargement de la cible, KeSetCurrentStackPointers). La bascule
+  // générique du runtime (activée par les jeux) doit se taire : la pile hôte change ici.
+  rex::kernel::xboxkrnl::SuppressHostFiberSwitch(true);
   __imp__sub_819BF2E0(ctx, base);
+  rex::kernel::xboxkrnl::SuppressHostFiberSwitch(false);
   if (!next || next == self) return;
   next->owner = me;
   t_current = next;
