@@ -387,6 +387,8 @@ def recipe_rev(rdir):
     files = [(rdir, r) for _, r in tree_files(rdir)]
     files += [(os.path.join(ROOT, "ngpu_core"), r) for _, r in tree_files(os.path.join(ROOT, "ngpu_core"))
               if not r.startswith("tools/")]
+    # native_gpu/src (vk_backend.cpp : presentation, hud_front.cpp) est compile dans chaque jeu par le gabarit
+    files += [(os.path.join(ROOT, "native_gpu"), r) for _, r in tree_files(os.path.join(ROOT, "native_gpu")) if r.startswith("src/")]
     files += [(TEMPLATE, r) for _, r in tree_files(TEMPLATE)]
     if os.path.basename(rdir) == "_generic":    # le mode generique depend aussi du matcher, de ses signatures et de la boucle de codegen
         files += [(TOOLS, "d3d_match.py"), (TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")] + [(TOOLS, os.path.join("d3d_signatures", f))
