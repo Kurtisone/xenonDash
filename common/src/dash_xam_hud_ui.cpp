@@ -278,7 +278,7 @@ void BuildWatcher() {
   bool was_active = false, was_failed = false, start_shown = false;
   std::chrono::steady_clock::time_point started{};
   std::string last_key;
-  int last_seq = 0;
+  int last_seq = 0, last_fail_seq = 0;
   for (;;) {
     const dash::launch::BuildStatus st = CurrentStatus();
     if (st.active && !was_active) {
@@ -308,7 +308,8 @@ void BuildWatcher() {
         PushToast(ToastText(st));
       }
     }
-    if (st.failed && !was_failed) ShowFailBox(st);
+    if (st.failed && (!was_failed || st.fail_seq != last_fail_seq)) ShowFailBox(st);
+    last_fail_seq = st.fail_seq;
     was_active = st.active;
     was_failed = st.failed;
     std::this_thread::sleep_for(std::chrono::milliseconds(500));

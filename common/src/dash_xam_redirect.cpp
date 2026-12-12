@@ -2019,7 +2019,24 @@ DASH_XAM_REDIRECT_HOOK(XNotifyGetNext)
 DASH_XAM_REDIRECT_HOOK(XamShowSigninUI)
 DASH_XAM_REDIRECT_HOOK(XamShowSigninUIp)
 DASH_XAM_REDIRECT_HOOK(XamShowKeyboardUI)
-DASH_XAM_REDIRECT_HOOK(XamShowMessageBoxUI)
+static thread_local int64_t tl_dismiss_box_until = 0;  // NowMs() limite, 0 = rien à refermer
+void dash::xamredir::DismissNextMessageBox() { tl_dismiss_box_until = dash::xamredir::NowMs() + 5000; }
+static dash::xamredir::Slot g_slot_XamShowMessageBoxUI{"XamShowMessageBoxUI"};
+REX_HOOK_RAW(__imp__XamShowMessageBoxUI) {
+  if (dash::xamredir::NowMs() >= tl_dismiss_box_until) {
+    dash::xamredir::Dispatch(g_slot_XamShowMessageBoxUI, ctx, base);
+    return;
+  }
+  tl_dismiss_box_until = 0;
+  // Réponse immédiate « bouton 0 » : pResult = r10, XOVERLAPPED = 9e argument, sur la pile de l'appelant (r1 + 0x54).
+  const uint32_t result = ctx.r10.u32;
+  const uint32_t overlapped = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + ctx.r1.u32 + 0x54));
+  if (result) *reinterpret_cast<uint32_t*>(base + result) = 0;
+  if (overlapped) rex::system::kernel_state()->CompleteOverlappedImmediate(overlapped, 0);
+  ctx.r3.u64 = overlapped ? 0x3E5 : 0;  // ERROR_IO_PENDING
+  REXLOG_INFO("[dash] boîte d'erreur de lancement du Dashboard refermée sans affichage (lr={:08X})",
+              static_cast<uint32_t>(ctx.lr));
+}
 DASH_XAM_REDIRECT_HOOK(XamShowDeviceSelectorUI)
 DASH_XAM_REDIRECT_HOOK(XamShowCreateProfileUI)
 DASH_XAM_REDIRECT_HOOK(XamShowGamerCardUIForXUID)
