@@ -4,7 +4,7 @@
 
 ## Flow
 
-AppImage → `~/XenonDash/Games` (`XENONDASH_GAMES_DIR`, `--games-dir`) → `game_library.py init`+`scan` at boot (>4 s in background; auto under AppImage `XENONDASH_AUTOSCAN=1` or `--dash_library_scan`); F6 rescan, F5 list → My Xbox / Game Library tiles → Play: no cache → detached build (`progress.json`, step n/8), auto-launch, return relaunches `$APPIMAGE`. Refusal (`supported=false`+`reason`) / failure (disk, toolchain): message, imports → `E_FAIL`.
+AppImage → `~/XenonDash/Games` (`XENONDASH_GAMES_DIR`, `--games-dir`) → `game_library.py init`+`scan` at boot (>4 s in background; auto under AppImage `XENONDASH_AUTOSCAN=1` or `--dash_library_scan`); F6 rescan, F5 list → My Xbox / Game Library tiles → Play: no cache → detached build (`progress.json`, step n/8), ✗ auto-launch: toast « prêt » (`ready_seq`; build ended while Dashboard closed → toast/box at `ResumeBuild`), game return relaunches `$APPIMAGE`. Refusal (`supported=false`+`reason`) / failure (disk, toolchain): message, imports → `E_FAIL`.
 
 | file | role |
 |---|---|
