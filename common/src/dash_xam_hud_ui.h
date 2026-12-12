@@ -3,8 +3,8 @@
 // Le rendu est natif : le présentateur runtime est détaché, aucune superposition ImGui (les fenêtres ImGui de
 // dash_xam_ui.cpp ont été retirées). Ce fichier fournit les vraies fenêtres Xbox du HUD de XAM (boîte de message, palier N2 : rendue nativement par-dessus le
 // hub, entrées du Dashboard suspendues pendant l'affichage) :
-// - progression de construction d'un jeu (dash_launch.cpp) : boîte au démarrage, boîte à l'échec ; au succès le jeu se
-//   lance tout seul (BuildMonitor), rien à afficher.
+// - progression de construction d'un jeu (dash_launch.cpp) : boîte au démarrage, boîte à l'échec, notification
+//   « prêt » au succès (le jeu n'est pas lancé).
 // Sans XAM recompilé (DASH_XAM_MODULE absent), Init ne fait rien.
 
 #pragma once

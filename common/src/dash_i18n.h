@@ -27,6 +27,7 @@ enum class Msg {
   kFailTimeout,
   kFailBuild,
   kFailDetails,
+  kReady,          // « {jeu} »
   kCount
 };
 

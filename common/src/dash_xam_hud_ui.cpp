@@ -146,8 +146,8 @@ void GuestLoop() {
 
 // Palier N5 : la fenêtre ImGui de progression (ImGui, retirée) devient la boîte de message
 // Xbox du HUD. Une boîte au démarrage de la construction (nom du jeu, durée estimée ; « Masquer » la ferme sans toucher à la
-// construction), une boîte d'état sur demande (jeu resélectionné), une à l'échec (erreur + journal) ; rien au succès (le jeu se
-// lance tout seul, BuildMonitor de dash_launch.cpp). Le texte d'une boîte XAM est figé à sa création : la boîte de départ ne
+// construction), une boîte d'état sur demande (jeu resélectionné), une à l'échec (erreur + journal) ; au succès une simple
+// notification « prêt » (le jeu n'est pas lancé : ready_seq, BuildMonitor de dash_launch.cpp). Le texte d'une boîte XAM est figé à sa création : la boîte de départ ne
 // porte pas d'avancement (il serait faux aussitôt), elle annonce les notifications d'étape et la boîte d'état.
 // Étape courante : « étape i/n : nom ».
 std::string StepLine(const dash::launch::BuildStatus& st) {
@@ -273,12 +273,14 @@ constexpr auto kStartBoxDelay = std::chrono::seconds(30);
 
 // Boîte d'état d'une reprise : attend la 1re lecture de progress.json par BuildMonitor (étape connue), au plus kStatusWait.
 constexpr auto kStatusWait = std::chrono::seconds(3);
+constexpr auto kReadyDelay = std::chrono::seconds(10);
 
 void BuildWatcher() {
   bool was_active = false, was_failed = false, start_shown = false;
   std::chrono::steady_clock::time_point started{};
   std::string last_key;
-  int last_seq = 0, last_fail_seq = 0;
+  const auto boot = std::chrono::steady_clock::now();
+  int last_seq = 0, last_fail_seq = 0, last_ready_seq = 0;
   for (;;) {
     const dash::launch::BuildStatus st = CurrentStatus();
     if (st.active && !was_active) {
@@ -310,6 +312,11 @@ void BuildWatcher() {
     }
     if (st.failed && (!was_failed || st.fail_seq != last_fail_seq)) ShowFailBox(st);
     last_fail_seq = st.fail_seq;
+    // Construction finie Dashboard fermé : connue dès le démarrage, avant XAM (notification perdue, mesuré au banc) -> attente.
+    if (st.ready_seq > last_ready_seq && std::chrono::steady_clock::now() - boot >= kReadyDelay) {
+      last_ready_seq = st.ready_seq;
+      PushToast(dash::i18n::Format(dash::i18n::Msg::kReady, st.name));
+    }
     was_active = st.active;
     was_failed = st.failed;
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -331,6 +338,7 @@ void TestThread(const char* scenario) {
         g_sim = true;
         g_sim_status = dash::launch::BuildStatus();
         g_sim_status.active = i < 6;
+        g_sim_status.ready_seq = i < 6 ? 0 : 1;
         g_sim_status.name = "Jeu de test (HUD)";
         g_sim_status.estimate = 900;
         g_sim_status.log_path = "/tmp/xenondash-test/build.log";

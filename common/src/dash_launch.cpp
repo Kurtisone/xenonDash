@@ -578,6 +578,7 @@ void RestartDashboard(const char* why) {
 thread_local bool tl_hub_call = false;  // vrai pendant un appel de lancement venu du hub (écran noir ensuite)
 
 int g_fail_seq = 0;  // sous g_build_mutex : deux refus de suite donnent deux boîtes
+int g_ready_seq = 0;  // sous g_build_mutex
 
 // Refus ou échec : message à l'écran (fenêtre de progression, Échap la ferme), le Dashboard reste utilisable (les fonctions de
 // lancement renvoient une erreur au Dashboard).
@@ -703,11 +704,12 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
     std::lock_guard<std::mutex> lock(g_build_mutex);
     g_build.active = false;
     g_build.percent = 100.0;
+    g_build.ready_seq = ++g_ready_seq;
   }
   std::error_code ec;
   fs::remove(BuildStatePath(), ec);
-  Notify(g.name + " est prêt", "lancement du jeu");
-  LaunchGame(g);  // le cache est construit : lancement normal (le Dashboard cède la place, puis revient)
+  // Pas de lancement automatique (il coupait l'utilisateur) : notification Xbox (dash_xam_hud_ui.cpp) et du bureau.
+  Notify(g.name + " est prêt", "sélectionnez le jeu pour le lancer");
 }
 
 // Prépare un jeu à recette : renvoie vrai si son binaire est prêt (g.command/g.cwd remplis), faux si une construction a
@@ -969,7 +971,10 @@ void ResumeBuild() {
   std::error_code ec;
   if (state == "failed") {
     FailBuild(g, JsonField(j, "kind"), JsonField(j, "error"), JsonField(j, "log"), false);  // supprime le fichier : message affiché une fois
-  } else if (state == "running" && pid > 0 && kill(pid_t(pid), 0) == 0) {
+  } else if (state == "running" && pid > 0) {
+    // Processus fini pendant que le Dashboard était fermé (jeu lancé entre-temps) : le moniteur lit progress.json tout de suite et
+    // annonce « prêt » ou l'échec.
+    const bool alive = kill(pid_t(pid), 0) == 0;
     {
       std::lock_guard<std::mutex> lock(g_build_mutex);
       g_build = BuildStatus{};
@@ -981,12 +986,12 @@ void ResumeBuild() {
       // Relance au départ de la construction (lancement par le Dashboard) : boîte de départ ; toute autre reprise (jeu resélectionné,
       // Dashboard relancé) : boîte d'état à jour.
       const char* from = std::getenv("DASH_RETURNED_FROM");
-      g_build.status_seq = from && std::string(from) == "build_started" ? 0 : 1;
+      g_build.status_seq = !alive || (from && std::string(from) == "build_started") ? 0 : 1;
     }
     REXLOG_INFO("[dash] reprise du suivi de la construction de {} (pid {})", g.name, pid);
     std::thread(BuildMonitor, g, pid, cache, false).detach();
   } else {
-    fs::remove(BuildStatePath(), ec);  // construction terminée ou disparue : le lancement normal se charge du reste
+    fs::remove(BuildStatePath(), ec);  // état illisible
   }
 }
 

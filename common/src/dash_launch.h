@@ -40,6 +40,7 @@ struct BuildStatus {
   // incrément ouvre une boîte d'état à jour (dash_xam_hud_ui.cpp) ; 0 = aucune.
   int status_seq = 0;
   int fail_seq = 0;  // +1 à chaque échec ou refus : une boîte d'échec par incrément
+  int ready_seq = 0;  // +1 à chaque construction réussie : notification « prêt »
 };
 BuildStatus GetBuildStatus();
 

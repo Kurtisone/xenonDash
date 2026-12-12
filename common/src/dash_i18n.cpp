@@ -45,9 +45,9 @@ constexpr const char* kText[static_cast<int>(Msg::kCount)][kCols] = {
     {"This can take a long time.", "Cela peut prendre longtemps.", "Das kann lange dauern.",
      "Puede tardar bastante.", "Può richiedere molto tempo.", "Isso pode demorar bastante."},
     // kStartAuto
-    {"The game will start by itself when it is ready.", "Le jeu se lancera tout seul quand il sera prêt.",
-     "Das Spiel startet von selbst, sobald es bereit ist.", "El juego se iniciará solo cuando esté listo.",
-     "Il gioco si avvierà da solo quando sarà pronto.", "O jogo será iniciado sozinho quando estiver pronto."},
+    {"You will be notified when it is ready.", "Une notification vous préviendra quand il sera prêt.",
+     "Du wirst benachrichtigt, sobald es bereit ist.", "Recibirás una notificación cuando esté listo.",
+     "Riceverai una notifica quando sarà pronto.", "Você receberá uma notificação quando estiver pronto."},
     // kStartNotify
     {"A notification will appear at each step. To check the progress, select the game again.",
      "Une notification signalera chaque étape. Pour voir l'avancement, sélectionnez à nouveau le jeu.",
@@ -94,6 +94,10 @@ constexpr const char* kText[static_cast<int>(Msg::kCount)][kCols] = {
     // kFailDetails
     {"Details are in the log.", "Le détail est dans le journal.", "Details stehen im Protokoll.",
      "Los detalles están en el registro.", "I dettagli sono nel registro.", "Os detalhes estão no registro."},
+    // kReady
+    {"{} is ready. Select it to play.", "{} est prêt. Sélectionnez-le pour jouer.",
+     "{} ist bereit. Zum Spielen auswählen.", "{} está listo. Selecciónalo para jugar.",
+     "{} è pronto. Selezionalo per giocare.", "{} está pronto. Selecione-o para jogar."},
 };
 
 struct StageText {
