@@ -45,6 +45,8 @@ struct ModuleImport {
 };
 
 void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base);
+// Import de dash.xex sans accroche (dash_xam_imports.cpp produit) : XAM recompilé en mode profil XAM, sinon HLE.
+void CallDashImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base);
 
 // Palier N4 : DASH_PROFILE_MODE=xam (avec DASH_XAM_MODULE). Les profils sont alors ceux de XAM recompilé (création par la fenêtre
 // « Create Profile » de createprofile.xex, connexion par signin.xex) et non le profil local du HLE (dash_profile.cpp, dash_user.cpp) :
