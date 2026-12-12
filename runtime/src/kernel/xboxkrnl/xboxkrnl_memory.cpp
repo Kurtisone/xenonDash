@@ -196,6 +196,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   // Maybe set X_STATUS_ALREADY_COMMITTED if MEM_COMMIT?
   *base_addr_ptr = address;
   *region_size_ptr = adjusted_size;
+  if (!input_base) REX_KERNEL_STATE()->NoteTitleAllocation(address);
   REXKRNL_IMPORT_RESULT("NtAllocateVirtualMemory", "0x0 addr={:#x} size={:#x}", address,
                         adjusted_size);
   return X_STATUS_SUCCESS;
@@ -281,6 +282,7 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
     result = heap->Decommit(base_addr_value, region_size_value);
   } else {
     result = heap->Release(base_addr_value, &region_size_value);
+    if (result) REX_KERNEL_STATE()->ForgetTitleAllocation(base_addr_value);
   }
   if (!result) {
     return X_STATUS_UNSUCCESSFUL;
@@ -404,6 +406,7 @@ u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bit
     return 0;
   }
   REXKRNL_IMPORT_RESULT("MmAllocatePhysicalMemoryEx", "addr={:#x}", base_address);
+  REX_KERNEL_STATE()->NoteTitleAllocation(base_address);
 
   return base_address;
 }
@@ -420,6 +423,7 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
 
   auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
   heap->Release(base_address);
+  REX_KERNEL_STATE()->ForgetTitleAllocation(base_address);
 }
 
 // MmDoubleMapMemory(vue, source, pages, indicateurs) : seconde projection des pages de la source à l'adresse de la vue

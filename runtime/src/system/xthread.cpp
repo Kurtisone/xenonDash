@@ -135,10 +135,20 @@ XThread* XThread::GetCurrentThread() {
   return thread;
 }
 
+namespace {
+std::atomic<bool> g_sliced_waits{false};
+}
+
+void XThread::EnableSlicedWaits() { g_sliced_waits.store(true); }
+
+std::chrono::milliseconds XThread::WaitSlice(std::chrono::milliseconds left) {
+  return g_sliced_waits.load(std::memory_order_relaxed) ? std::min(left, std::chrono::milliseconds(50)) : left;
+}
+
 void XThread::CheckTitleTermination() {
   XThread* self = GetBoundCurrentXThread();
   if (self && self->is_guest_thread() && self->is_running() &&
-      self->kernel_state()->is_terminating_title()) {
+      (self->kernel_state()->is_terminating_title() || self->exit_requested_.load())) {
     // Unwind cleanly at this safe point. Does not return.
     self->Exit(0);
   }
@@ -1020,8 +1030,14 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
   timeout_ms = chrono::Clock::ScaleGuestDurationMillis(timeout_ms);
   CheckTitleTermination();
   if (alertable) {
-    auto result = rex::thread::AlertableSleep(std::chrono::milliseconds(timeout_ms));
-    CheckTitleTermination();
+    auto left = std::chrono::milliseconds(timeout_ms);
+    rex::thread::SleepResult result;
+    do {
+      const auto step = WaitSlice(left);
+      result = rex::thread::AlertableSleep(step);
+      CheckTitleTermination();
+      left -= step;
+    } while (result == rex::thread::SleepResult::kSuccess && left.count() > 0);
     switch (result) {
       default:
       case rex::thread::SleepResult::kSuccess:
@@ -1039,7 +1055,12 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
         rex::thread::MaybeYield();
       }
     } else {
-      rex::thread::Sleep(std::chrono::milliseconds(timeout_ms));
+      for (auto left = std::chrono::milliseconds(timeout_ms); left.count() > 0;) {
+        const auto step = WaitSlice(left);
+        rex::thread::Sleep(step);
+        CheckTitleTermination();
+        left -= step;
+      }
     }
     CheckTitleTermination();
   }

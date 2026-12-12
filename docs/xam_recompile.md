@@ -75,18 +75,17 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - Return to My Xbox: command 35 (`dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` → Welcome); grey silhouette: `historique/xam_recompile.md`.
 - Remaining: grid icons empty/garbled despite `XamPngDecode` OK (XUI textures side ?; cropped resolve: `ngpu_core.md`).
 
-## Title swap, XAM resident (target; spike 12/12, code not kept)
+## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert)
 
 Target = console: one process, kernel+XAM stay, title unloaded/loaded (512 MB console: Dashboard ended to launch editor/game). Today 1 XAM per exe → with Dashboard kept alive, avatar stale after editor (✗ `XamUserLogon` logoff/logon refresh).
 
-Spike (bench, `dash.xex` reloaded in place):
-- ✓ Threads separate by `X_KTHREAD.process_type`: title 1 (16, entry `92…`), XAM system 2 (11, entry `81…`).
-- ✓ Title threads alone stopped 16/16: per-thread exit flag + waits sliced (50 ms). ⚠ `TerminateTitle` = all guest threads + signals every object (XAM too).
-- ⚠ `ReXApp` quits when title main thread ends.
-- ✓ `UnloadUserModule(exe)` → `Runtime::LoadXexImage` → `PrepareModuleLaunch`: hub back, navigates, profile still signed in; RSS 1.8 → 2.6 GB (old title host resources not freed).
-- Title terminate notifications: registered (9: 5 XAM, 4 dash), never called by runtime. ✗ called → `XamAvatarInitialize` `8000FFFF`, grey avatar; ✓ called (system thread) → `0`, avatar assets load.
-- ✗ Then SIGSEGV ~1 s after reload: XAM thread, content enumeration (`818C1260`…`818EE808` → `RtlEnterCriticalSection`); ? per-title XAM state left.
-- ✗ Not tried: other title (editor/games as libraries, D3D facade per version = compile-time).
+State 12/12 (bench): flag on → « Customize Avatar » reloads `dash.xex` in place (`common/src/dash_title_swap.cpp`). ✓ 3 reloads: XAM + signed-in profile kept, avatar renders, RSS 634/644/658 MB, threads 127→129.
+Sequence: stop title threads → terminate notifications (guest system thread) → `XamAvatarShutdown` → `ngpu::ResetTitle` → free title guest memory → `malloc_trim` → unload/load exe → launch.
+- Threads by `X_KTHREAD.process_type`: title 1 (entry `92…`), XAM system 2 (`81…`). Per-thread exit flag + waits sliced 50 ms (`XThread::EnableSlicedWaits`). ⚠ `TerminateTitle` = all guest threads + signals every object (XAM too). ⚠ `ReXApp` quits on title main-thread end unless `keep_alive_after_title`.
+- ⚠ Notification `81872078` = XAM FULL shutdown (destroys its heaps, recreated only by entry point `81872460`→`818BAE80`): called → SIGSEGV `818EE808` (NULL critical section). Skipped; it was also the only avatar shutdown (else `XamAvatarInitialize` `8000FFFF` every other reload).
+- Guest memory: freed = allocations whose kernel-import `lr` is inside the title image (`NoteTitleAllocation`); XAM's own stay.
+- Host: without `malloc_trim` after `ResetTitle`, +250…700 MB RSS per reload (glibc retention).
+- ✗ Not done: other title in process (editor/games as libraries; D3D facade per version = compile-time); title handles/objects not closed; `dashnui` child modules; Kinect/audio/input during swap; Deck.
 
 ## HUD rendering (palier N2)
 

@@ -21,6 +21,8 @@
 #include <rex/system/user_module.h>
 
 #include "dash_input.h"
+#include "dash_title_swap.h"
+#include <rex/system/xthread.h>
 #include "dash_session.h"
 #include "dash_launch.h"
 #include "dash_xam_host.h"
@@ -107,6 +109,7 @@ void DashAppBase::OnPostSetup() {
   dash::testpads::Init();
   // Palier N5 : progression de construction par les boîtes de message Xbox du HUD de XAM (rendu natif, sans
   // superposition ImGui). Les fenêtres ImGui ont été retirées : seul le HUD de XAM affiche la progression.
+  if (dash::titleswap::Enabled()) rex::system::XThread::EnableSlicedWaits();
   dash::hudui::Init(runtime()->kernel_state());
   // La flash (\SystemRoot, \Device\Flash) est montée avant XAM : son point d'entrée lit ces chemins.
   dash::xamrt::MountFlash(runtime()->file_system(), game_data_root() / "flash");

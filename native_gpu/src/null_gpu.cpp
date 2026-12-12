@@ -63,15 +63,17 @@ bool AddDevice(uint32_t dev) {
 // GPU à 60 Hz via le rappel enregistré par VdSetGraphicsInterruptCallback. Sans GPU on appelle ce gestionnaire nous-mêmes.
 static rex::system::object_ref<rex::system::XHostThread> g_vblank[4];  // un fil par peripherique (le Dashboard, puis dashnui)
 static int g_vblank_count = 0;
+static std::atomic<uint32_t> g_title{0};  // change de titre : les fils de balayage de l'ancien se terminent
 static void StartVblank(uint32_t dev) {
   if (g_vblank_count >= 4) return;
   auto& slot = g_vblank[g_vblank_count++];
   slot = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev]() {
+      new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev, title = g_title.load()]() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
           next += std::chrono::microseconds(16667);
           std::this_thread::sleep_until(next);
+          if (title != g_title.load()) break;
           auto* t = rex::system::XThread::GetCurrentThread();
           t->SetActiveCpu(2);
           uint64_t args[] = {dev};
@@ -155,6 +157,20 @@ void CallbackLoop() {
   }
 }
 }  // namespace
+
+// Fin de titre : ses périphériques, ses fils de balayage et ses rappels GPU en attente disparaissent avec lui.
+void NullGpuReset() {
+  ++g_title;
+  for (auto& slot : g_devs) slot.store(0);
+  for (int i = 0; i < g_vblank_count; ++i) {
+    if (g_vblank[i]) g_vblank[i]->Wait(0, 0, 0, nullptr);
+    g_vblank[i] = nullptr;
+  }
+  g_vblank_count = 0;
+  std::lock_guard<std::mutex> lock(g_cb_mu);
+  g_cb_queue.clear();
+  g_cb_pending.clear();
+}
 
 // Met en file le rappel (type, fonction, contexte) inseré par D3DDevice::InsertCallback.
 void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context, uint32_t dev) {
