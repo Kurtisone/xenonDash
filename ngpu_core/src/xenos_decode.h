@@ -548,15 +548,22 @@ inline int32_t TiledOffset3D(int32_t x, int32_t y, int32_t z, uint32_t pitch, ui
 // 0 if unsupported (block-compressed or linear volumes).
 inline uint32_t UntileTexture3D(const uint8_t* physical, const TextureFetch& t, uint8_t* out) {
   const TextureBlock block = GetTextureBlock(t.format);
-  if (!block.bytes || block.size != 1 || !t.tiled) return 0;
+  if (!block.bytes || block.size != 1) return 0;
   uint32_t log2 = 0;
   while ((1u << log2) < block.bytes) ++log2;
   const uint32_t pitch = std::max(t.pitch, t.width);
   const uint32_t row_bytes = t.width * block.bytes;
   const uint8_t* src = physical + (t.address & 0x1FFFFFFF);
+  // Lineaire (LUT 16x16x16 de Trials Fusion) : rangees alignees sur 256 octets, tranches sur 32 rangees.
+  const size_t linear_row = (size_t(pitch) * block.bytes + 255) & ~size_t(255);
+  const size_t linear_slice = linear_row * ((t.height + 31) & ~31u);
   for (uint32_t z = 0; z < t.depth; ++z) {
     for (uint32_t y = 0; y < t.height; ++y) {
       uint8_t* row = out + (size_t(z) * t.height + y) * row_bytes;
+      if (!t.tiled) {
+        std::memcpy(row, src + z * linear_slice + y * linear_row, row_bytes);
+        continue;
+      }
       for (uint32_t x = 0; x < t.width; ++x) {
         std::memcpy(row + x * block.bytes,
                     src + TiledOffset3D(int32_t(x), int32_t(y), int32_t(z), pitch, t.height, log2),

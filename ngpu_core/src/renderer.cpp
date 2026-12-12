@@ -1065,7 +1065,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         xenos::UntileTexture(physical_, t, z, convert_buffer_.data() + size_t(z) * t.width * t.height * block.bytes);
       if (inserted) ++stats_["textures (stacked 2D as 3D)"];
     } else if (!xenos::UntileTexture3D(physical_, t, convert_buffer_.data())) {
-      ++stats_["texture skipped: linear or compressed 3D"];
+      ++stats_["texture skipped: compressed 3D"];
       return nullptr;
     }
     if (scaled.components)
@@ -2309,13 +2309,19 @@ void Renderer::Draw(const DrawCall& call) {
   Texture& color = GetColorSurface(state);
   Texture& depth = GetDepthSurface(state);
   if (call.honor_vte && (state.Reg(0x2200) & 3)) AliasColorToDepth(state, depth);  // RB_DEPTHCONTROL : stencil ou z actif
-  const uint32_t colorTargets = std::clamp(call.color_targets, 1u, 4u);
+  uint32_t colorTargets = std::clamp(call.color_targets, 1u, 4u);
   Texture* colors[4] = {&color, nullptr, nullptr, nullptr};
   if (colorTargets > 1) {  // MRT (frontal PM4) : cibles 1..3 = RB_COLOR1/2/3_INFO
     RenderTexture* attachments[4] = {color.texture.get()};
     for (uint32_t t = 1; t < colorTargets; ++t) {
       colors[t] = &GetColorSurface(state, t);
       attachments[t] = colors[t]->texture.get();
+      // Cibles inutilisees du jeu (RB_COLORn_INFO a 0) : deux fois la meme surface, interdit par Vulkan (G-buffer de Trials
+      // Fusion entierement noir) ; la liste s'arrete au premier doublon.
+      if (std::find(attachments, attachments + t, attachments[t]) != attachments + t) {
+        colorTargets = t;
+        break;
+      }
     }
     SetTargetsMrt(attachments, colorTargets, depth.texture.get());
     ++stats_["draws (MRT)"];
