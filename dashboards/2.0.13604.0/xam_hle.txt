@@ -8,15 +8,10 @@ XNetLogon*
 # --- Notifications : les écouteurs de dash.xex sont ceux du runtime (dash_disc.cpp) ; une diffusion dans XAM ne les atteindrait pas.
 XNotifyBroadcast
 
-# --- À basculer, lot 2 (allocations, énumérateurs, tâches, asynchrone : état partagé, à basculer ensemble).
-XamAlloc
-XamFree
+# --- Énumérateurs : XamEnumerate reste au HLE (ceux du contenu, des profils et des succès sont fournis par common/) ; un
+# énumérateur créé dans XAM ne pourrait pas y être lu.
 XamCreateEnumeratorHandle
 XamGetPrivateEnumStructureFromHandle
-XamGetOverlappedResult
-XamTask*
-XamCache*
-XMsg*
 
 # --- À basculer, lot 3 (contenu, profil, utilisateur, groupe, paquets, XDF, voix).
 XamContent*

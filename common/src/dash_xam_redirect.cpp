@@ -1678,7 +1678,9 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     // « Sign in » du Kinect Hub (dash.nuihub) : XamShowNuiSigninUI partait au bouchon du runtime (rien, Deck 5/12).
                     "XamShowNuiSigninUI,"
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
-                    "XGetLanguage,";  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
+                    "XGetLanguage,"  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
+                    // Famille des tâches : XamTask{GetAttributes,GetCurrentTask,Modify} vont à XAM (dash_xam_imports.cpp).
+                    "XamTaskCloseHandle,";
     redirect_list += kAvatarImports;
     redirect_list += std::string(",") + kNuiImports;
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
