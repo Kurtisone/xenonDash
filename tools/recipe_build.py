@@ -87,21 +87,13 @@ def portable_bin(bin_dir):
             log(f"AVERTISSEMENT : le jeu exige une glibc plus recente que celle de l'hote ({host}) : il risque de ne pas demarrer")
 
 
-def xam_title_wanted(xex, image_path):
-    """XD_XAM=1/0 impose ; sinon automatique : un titre Kinect (imports XamNui* de xam.xex) heberge XAM recompile (capteur, Guide Kinect,
-    identite NUI : services de XAM sans equivalent HLE fidele). Renvoie (bool, raison)."""
+def xam_title_wanted():
+    """XD_XAM=1/0 impose ; sinon oui pour tout titre : sur console XAM sert tous les jeux (connexion d'un profil, Guide, boites de
+    message, sauvegardes), le HLE du runtime n'affiche aucune de ces interfaces. Renvoie (bool, raison)."""
     e = os.environ.get("XD_XAM")
     if e in ("0", "1"):
         return e == "1", f"XD_XAM={e}"
-    xam = {}
-    path = xd_runtime.export_table("xam")
-    for m in re.finditer(r"XE_EXPORT\(\s*(\w+),\s*(0x[0-9A-Fa-f]+),\s*(\w+),\s*(\w+)\)", open(path).read()):
-        xam[int(m.group(2), 16)] = m.group(3)
-    img = d3d_match.Image(image_path, xex=xex)
-    # bibliotheques autres que le noyau (d3d_match relit mal le nom de xam.xex de certains XEX : on ne s'y fie pas)
-    nui = sorted({xam.get(o, "") for lib, o in img.thunks.values() if not lib.startswith("xboxkrnl")} - {""})
-    nui = [n for n in nui if n.startswith("XamNui")]
-    return bool(nui), (f"titre Kinect ({len(nui)} imports XamNui*)" if nui else "aucun import XamNui*")
+    return True, "XAM sert tous les titres"
 
 
 class RecipeError(Exception):
@@ -1028,7 +1020,7 @@ class Build:
         # mode titre (XAM recompile dans le processus du jeu) : sources de l'hote, table de dispatch deplacee
         self.xam = False
         if self.mode == "generic":
-            self.xam, why = xam_title_wanted(self.xex, self.image_path)
+            self.xam, why = xam_title_wanted()
             if self.xam and not xam_libs_dir():
                 log(f"AVERTISSEMENT : XAM recompile voulu ({why}) mais libdash_xam.so introuvable (XD_XAM_LIBS) : le jeu demarrera "
                     "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0)")

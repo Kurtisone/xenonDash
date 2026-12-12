@@ -128,19 +128,48 @@ std::u16string AccountGamertag(uint64_t xuid) {
   return WStr(tag, sizeof(tag));
 }
 
-// Profils créés sur la console : paquet Content/<XUID>/FFFE07D1/00010000/<XUID> à la racine du disque dur.
-void ScanProfiles(std::vector<Item>& out) {
-  const std::filesystem::path root = dash::xamrt::DataRoot() / "Content";
-  for (uint64_t xuid : Owners(root)) {
+// Volume d'un paquet écrit par XAM (kernel_stfs.cpp) : .stfs/<chemin du paquet sous Content>. Vide hors de Content.
+std::filesystem::path VolumeOf(const std::filesystem::path& package) {
+  const auto root = dash::xamrt::DataRoot();
+  const auto rel = package.lexically_relative(root / "Content");
+  if (rel.empty() || *rel.begin() == ".." || *rel.begin() == ".") return {};
+  return root / ".stfs" / rel;
+}
+
+// Disque dur de la console, écrit par XAM recompilé : Content/<XUID>/<TitleID>/<type>/<paquet> (profils, sauvegardes des
+// jeux). XUID 0 = contenu partagé.
+void ScanConsole(std::vector<Item>& out) {
+  namespace fs = std::filesystem;
+  const fs::path root = dash::xamrt::DataRoot() / "Content";
+  std::vector<uint64_t> owners = Owners(root);
+  owners.push_back(0);
+  std::error_code ec;
+  for (uint64_t xuid : owners) {
     const std::string id = fmt::format("{:016X}", xuid);
-    Item it;
-    if (!ReadHeader(root / id / "FFFE07D1" / "00010000" / id, it)) continue;
-    it.xuid = xuid;
-    it.title_id = kTitleDash;
-    it.type = kTypeGamerProfile;
-    it.file_name = id;
-    if (auto tag = AccountGamertag(xuid); !tag.empty()) it.name = tag;  // l'en-tête du paquet porte le XUID
-    out.push_back(std::move(it));
+    for (auto& t : fs::directory_iterator(root / id, ec)) {
+      if (!t.is_directory(ec)) continue;
+      const uint32_t tid = uint32_t(std::strtoul(t.path().filename().string().c_str(), nullptr, 16));
+      for (auto& ty : fs::directory_iterator(t.path(), ec)) {
+        if (!ty.is_directory(ec)) continue;
+        const uint32_t type = uint32_t(std::strtoul(ty.path().filename().string().c_str(), nullptr, 16));
+        for (auto& p : fs::directory_iterator(ty.path(), ec)) {
+          Item it;
+          if (!p.is_regular_file(ec) || !ReadHeader(p.path(), it)) continue;  // caches du système : pas des paquets
+          it.xuid = xuid;
+          it.title_id = tid;
+          it.type = type;
+          it.file_name = p.path().filename().string();
+          if (type == kTypeGamerProfile && tid == kTitleDash) {
+            if (auto tag = AccountGamertag(xuid); !tag.empty()) it.name = tag;  // l'en-tête du paquet porte le XUID
+          } else {  // données dans le volume, le paquet n'a que son en-tête
+            for (auto& f : fs::recursive_directory_iterator(VolumeOf(p.path()), ec))
+              if (f.is_regular_file(ec)) it.file_size += f.file_size(ec);
+          }
+          if (it.name.empty()) it.name = std::u16string(it.file_name.begin(), it.file_name.end());
+          out.push_back(std::move(it));
+        }
+      }
+    }
   }
 }
 
@@ -186,7 +215,14 @@ std::vector<Item> List(uint32_t title_id, uint32_t type, bool every_owner) {
     for (uint64_t xuid : Owners(dash::xamrt::DataRoot() / "profiles"))
       if (xuid != local) ScanDir(xuid, all);
   }
-  ScanProfiles(all);
+  // Disque de la console : les profils sont toujours listés ; le reste suit la règle des propriétaires.
+  const size_t before = all.size();
+  ScanConsole(all);
+  if (!every_owner) {
+    all.erase(std::remove_if(all.begin() + before, all.end(),
+                             [&](const Item& i) { return i.type != kTypeGamerProfile && i.xuid && i.xuid != local; }),
+              all.end());
+  }
   // Profil virtuel : seulement hors XAM recompilé (profil unique du HLE), et s'il n'a pas de paquet réel. En mode
   // profil XAM les paquets font foi : une console sans profil n'en montre aucun.
   const bool real = std::any_of(all.begin(), all.end(), [&](const Item& i) {
@@ -406,8 +442,10 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
       // Profil : ni virtuel ni réel (retirer le seul paquet laisserait son volume profiles/<XUID>).
       if (it.path.empty() || it.type == kTypeGamerProfile) { result = X_ERROR_ACCESS_DENIED; break; }
       std::error_code ec;
+      const auto volume = VolumeOf(it.path);
       std::filesystem::remove(it.path, ec);
       result = ec ? X_ERROR_ACCESS_DENIED : X_ERROR_SUCCESS;
+      if (!ec && !volume.empty()) std::filesystem::remove_all(volume, ec);  // données du paquet
       REXLOG_INFO("[dash] XamContentDeleteInternal : {} -> {:#x}", it.path.string(), uint32_t(result));
       break;
     }
@@ -440,7 +478,8 @@ u32 CopyOrMove(mapped_void owner_ptr, mapped_void device_ptr, mapped_void item_p
     const uint64_t owner = uint64_t(d->xuid);
     for (auto& it : List(title, type, true)) {
       if (it.file_name != file || (owner && it.xuid && it.xuid != owner) || it.path.empty()) continue;
-      if (it.type == kTypeGamerProfile) { result = X_ERROR_ACCESS_DENIED; break; }  // un profil ne change pas de propriétaire
+      // Un profil ne change pas de propriétaire ; un paquet de XAM a un en-tête et un volume liés à son propriétaire.
+      if (it.type == kTypeGamerProfile || !VolumeOf(it.path).empty()) { result = X_ERROR_ACCESS_DENIED; break; }
       if (device_ptr && dest_device != kDeviceHdd) {
         result = X_ERROR_ACCESS_DENIED;  // appareil en lecture seule
       } else if (!has_owner || new_owner == it.xuid) {
