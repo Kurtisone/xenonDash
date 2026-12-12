@@ -577,6 +577,8 @@ void RestartDashboard(const char* why) {
 
 thread_local bool tl_hub_call = false;  // vrai pendant un appel de lancement venu du hub (écran noir ensuite)
 
+int g_fail_seq = 0;  // sous g_build_mutex : deux refus de suite donnent deux boîtes
+
 // Refus ou échec : message à l'écran (fenêtre de progression, Échap la ferme), le Dashboard reste utilisable (les fonctions de
 // lancement renvoient une erreur au Dashboard).
 // kind (unsupported, unusable, toolchain, timeout, build) choisit la phrase traduite de la boîte (dash_i18n) ; msg (cause technique,
@@ -597,6 +599,7 @@ void FailBuild(const Game& g, const std::string& kind, const std::string& msg, c
     g_build.error = msg;
     g_build.kind = kind;
     g_build.log_path = log_path;
+    g_build.fail_seq = ++g_fail_seq;
   }
   std::error_code ec;
   fs::remove(BuildStatePath(), ec);
@@ -764,7 +767,10 @@ bool PrepareRecipeGame(Game& g) {
   // « [scaffold] echec (13 s) » 15 ms après le départ)
   fs::remove(fs::path(cache) / "progress.json", ec);
   pid_t pid = fork();
-  if (pid < 0) return false;
+  if (pid < 0) {
+    FailBuild(g, "build", std::string("fork : ") + std::strerror(errno), log_path, tl_hub_call);
+    return false;
+  }
   if (pid == 0) {
     setsid();
     int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);

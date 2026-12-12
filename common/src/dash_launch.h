@@ -39,6 +39,7 @@ struct BuildStatus {
   // Demandes de suivi (jeu resélectionné pendant sa construction, ou reprise après une relance qui n'est pas le départ) : chaque
   // incrément ouvre une boîte d'état à jour (dash_xam_hud_ui.cpp) ; 0 = aucune.
   int status_seq = 0;
+  int fail_seq = 0;  // +1 à chaque échec ou refus : une boîte d'échec par incrément
 };
 BuildStatus GetBuildStatus();
 
