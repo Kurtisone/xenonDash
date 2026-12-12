@@ -102,6 +102,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - XAM writes CON `Content\<XUID>\FFFE07D1\00010000\<XUID>`; minimal STFS driver `kernel_stfs.cpp`, volume = `<game_data_root>/profiles/<XUID>/` (others `.stfs/`). `StfsControlDevice`: 0 begin write, 1 end, 2 verify, 3 digest (36 B SHA-256), 4 commit, 5 state. Packages readable by this kernel only.
 - `Account` 24 B (`XDASHOBF`, len, CRC-32) + plaintext (`kernel_obfuscate.cpp`); HMAC-SHA-256 random local key `<état>/local_console.key` (`kernel_localkey.cpp`); offline XUID `0xE…` (`818AFAD0`). ✗ fabricated console key. Reset: delete `profiles/<XUID>` + `Content/<XUID>`.
 - `dash_auto_profile`=false: without profile empty gamertag, success.
+- Storage: HDD capacity/free = host filesystem of `\Device\Harddisk0\Partition1` (`HostPathDevice`, 16 KiB clusters; name `Hard Drive`; ODD not enumerated). Storage lists (`dash_content.cpp`): every `Content/<XUID>/FFFE07D1/00010000/<XUID>` (name = gamertag from `profiles/<XUID>/Account`) + content of every `profiles/<XUID>/Content`; virtual profile only outside XAM mode. Profile delete/move/copy refused. ✗ games' saves under `Content/<XUID>/<title>` not listed.
 - Bench ✓: "No Profiles Found" → createprofile + vk → `XamProfileCreate` → Logon → My Xbox; restart "1 Profile Found". XMB gamertag: HLE sync (`760dc82`). `DASH_TEST_SIGNIN`.
 
 ## Extended system partition
