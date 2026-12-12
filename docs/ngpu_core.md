@@ -36,6 +36,7 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 - `Resolve`: dest `RB_COPY_DEST_BASE/PITCH` (2319/231A). Cropped resolve (avatar grids): rect multiple of 32 overflowing pitch without dest point → 32x32 tiles from `(y/32)*pitch/32+x/32` (base+n*1000), standalone image of rect size.
 - PS loop constants `i16..31`: `SharedConstants.pixelLoops` (+1312), patch 0010; `SHADER_VERSION` 2.
 - `ShaderProvider`: `Map` (files) | `Static` (Skate). `PhysicalWriteWatcher` (protected pages). `Profile`: `interface_/corner_vertex_shaders`, `scene_pitch_min/max` (empty for Dashboard).
+- ⚠ Draw pipeline cache key = XXH3 of raw `RenderGraphicsPipelineDesc` bytes → desc storage zeroed before construction (padding = stack garbage → new pipeline per draw, +18 MB/s with avatar on screen; fixed 12/12: My Xbox stable 623 MB, was > 3 GB after 3 min).
 
 ## Kinect Dashboard 13604 (`front_profile.cpp`), D3D 2.0.20158
 

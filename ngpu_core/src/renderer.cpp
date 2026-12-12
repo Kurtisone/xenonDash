@@ -2334,7 +2334,11 @@ void Renderer::Draw(const DrawCall& call) {
   const uint32_t depthControl = state.Reg(xenos::reg::RB_DEPTHCONTROL);
   const uint32_t blendControl = state.Reg(xenos::reg::RB_BLENDCONTROL0);
   const uint32_t colorControl = state.Reg(xenos::reg::RB_COLORCONTROL);
-  RenderGraphicsPipelineDesc desc;
+  // La clé du cache hache les OCTETS de la description : le remplissage entre les champs doit être nul. Non initialisé
+  // (restes de pile), il donnait une clé différente pour le même état, donc un pipeline recréé sans fin (18 Mo/s avec
+  // l'avatar à l'écran, mesuré le 12/12).
+  alignas(RenderGraphicsPipelineDesc) unsigned char descStorage[sizeof(RenderGraphicsPipelineDesc)] = {};
+  RenderGraphicsPipelineDesc& desc = *new (descStorage) RenderGraphicsPipelineDesc;
   desc.pipelineLayout = layout_.get();
   desc.vertexShader = vs->shader.get();
   desc.pixelShader = ps ? ps->shader.get() : nullptr;
