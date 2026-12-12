@@ -9,6 +9,9 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <rex/filesystem/device.h>
+#include <rex/filesystem/entry.h>
+#include <rex/filesystem/vfs.h>
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -25,22 +28,15 @@ namespace xam {
 using namespace rex::system;
 using namespace rex::system::xam;
 
-// TODO(gibbed): real information.
-//
-// Until we expose real information about a HDD device, we
-// claim there is 3GB free on a 4GB dummy HDD.
-//
-// There is a possibility that certain games are bugged in that
-// they incorrectly only look at the lower 32-bits of free_bytes,
-// when it is a 64-bit value. Which means any size above ~4GB
-// will not be recognized properly.
+// The HDD reports the size of the host filesystem holding the console's Partition1 (QuerySpace);
+// the figures below are only the fallback when that volume cannot be queried.
 #define ONE_GB (1024ull * 1024ull * 1024ull)
 
 static const DummyDeviceInfo dummy_hdd_device_info_ = {
     DummyDeviceId::HDD, DeviceType::HDD,
     20ull * ONE_GB,  // 20GB
     3ull * ONE_GB,   // 3GB, so it looks a little used.
-    u"Dummy HDD",
+    u"Hard Drive",
 };
 static const DummyDeviceInfo dummy_odd_device_info_ = {
     DummyDeviceId::ODD, DeviceType::ODD,
@@ -53,6 +49,21 @@ static const DummyDeviceInfo* dummy_device_infos_[] = {
     &dummy_odd_device_info_,
 };
 #undef ONE_GB
+
+// Total and free bytes of a device, as of now.
+static void QuerySpace(const DummyDeviceInfo& info, uint64_t* total, uint64_t* free) {
+  *total = info.total_bytes;
+  *free = info.free_bytes;
+  if (info.device_id != DummyDeviceId::HDD) return;
+  auto* entry = REX_KERNEL_STATE()->file_system()->ResolvePath("\\Device\\Harddisk0\\Partition1");
+  if (!entry) return;
+  auto* device = entry->device();
+  const uint64_t cluster = uint64_t(device->sectors_per_allocation_unit()) * device->bytes_per_sector();
+  const uint64_t host_total = device->total_allocation_units() * cluster;
+  if (!host_total) return;
+  *total = host_total;
+  *free = device->available_allocation_units() * cluster;
+}
 
 const DummyDeviceInfo* GetDummyDeviceInfo(uint32_t device_id) {
   const auto& begin = std::begin(dummy_device_infos_);
@@ -116,8 +127,10 @@ u32 XamContentGetDeviceData_entry(u32 device_id, ppc_ptr_t<X_CONTENT_DEVICE_DATA
   device_data.Zero();
   device_data->device_id = static_cast<uint32_t>(device_info->device_id);
   device_data->device_type = static_cast<uint32_t>(device_info->device_type);
-  device_data->total_bytes = device_info->total_bytes;
-  device_data->free_bytes = device_info->free_bytes;
+  uint64_t total = 0, free = 0;
+  QuerySpace(*device_info, &total, &free);
+  device_data->total_bytes = total;
+  device_data->free_bytes = free;
   rex::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
                                         rex::countof(device_data->name_chars));
   return X_ERROR_SUCCESS;
@@ -138,14 +151,18 @@ u32 XamContentCreateDeviceEnumerator_entry(u32 content_type, u32 content_flags, 
   }
 
   for (const auto& device_info : dummy_device_infos_) {
+    // No disc is ever inserted: a console lists no storage device for an empty drive.
+    if (device_info->device_id == DummyDeviceId::ODD) continue;
     // Copy our dummy device into the enumerator
     auto device_data = e->AppendItem();
     assert_not_null(device_data);
     if (device_data) {
       device_data->device_id = static_cast<uint32_t>(device_info->device_id);
       device_data->device_type = static_cast<uint32_t>(device_info->device_type);
-      device_data->total_bytes = device_info->total_bytes;
-      device_data->free_bytes = device_info->free_bytes;
+      uint64_t total = 0, free = 0;
+      QuerySpace(*device_info, &total, &free);
+      device_data->total_bytes = total;
+      device_data->free_bytes = free;
       rex::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
                                             rex::countof(device_data->name_chars));
     }

@@ -35,6 +35,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/types.h>
 #include "dash_xam_redirect.h"
+#include "dash_xam_runtime.h"
 
 namespace dash::achievements {
 std::u16string Utf8ToUtf16(const std::string& s);
@@ -104,6 +105,45 @@ bool ReadHeader(const std::filesystem::path& path, Item& out) {
   return true;
 }
 
+// Propriétaires : dossiers dont le nom est un XUID (16 chiffres hexadécimaux, non nul) sous `root`.
+std::vector<uint64_t> Owners(const std::filesystem::path& root) {
+  std::vector<uint64_t> out;
+  std::error_code ec;
+  for (auto& e : std::filesystem::directory_iterator(root, ec)) {
+    const std::string n = e.path().filename().string();
+    if (!e.is_directory(ec) || n.size() != 16 || n.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
+    if (const uint64_t x = std::strtoull(n.c_str(), nullptr, 16)) out.push_back(x);
+  }
+  return out;
+}
+
+// Gamertag du compte d'un profil : profiles/<XUID>/Account = 24 octets d'en-tête local (kernel_obfuscate.cpp) puis
+// X_XAMACCOUNTINFO, gamertag UTF-16BE à +8. Vide si illisible.
+std::u16string AccountGamertag(uint64_t xuid) {
+  std::ifstream f(profile::ProfileDir(xuid) / "Account", std::ios::binary);
+  char head[8] = {};
+  uint8_t tag[32] = {};
+  if (!f.read(head, sizeof(head)) || std::memcmp(head, "XDASHOBF", 8) != 0) return {};
+  if (!f.seekg(24 + 8) || !f.read(reinterpret_cast<char*>(tag), sizeof(tag))) return {};
+  return WStr(tag, sizeof(tag));
+}
+
+// Profils créés sur la console : paquet Content/<XUID>/FFFE07D1/00010000/<XUID> à la racine du disque dur.
+void ScanProfiles(std::vector<Item>& out) {
+  const std::filesystem::path root = dash::xamrt::DataRoot() / "Content";
+  for (uint64_t xuid : Owners(root)) {
+    const std::string id = fmt::format("{:016X}", xuid);
+    Item it;
+    if (!ReadHeader(root / id / "FFFE07D1" / "00010000" / id, it)) continue;
+    it.xuid = xuid;
+    it.title_id = kTitleDash;
+    it.type = kTypeGamerProfile;
+    it.file_name = id;
+    if (auto tag = AccountGamertag(xuid); !tag.empty()) it.name = tag;  // l'en-tête du paquet porte le XUID
+    out.push_back(std::move(it));
+  }
+}
+
 void ScanDir(uint64_t xuid, std::vector<Item>& out) {
   namespace fs = std::filesystem;
   std::error_code ec;
@@ -135,13 +175,24 @@ void ScanDir(uint64_t xuid, std::vector<Item>& out) {
 
 }  // namespace
 
-// Contenu filtré : titre 0 = tous, type kAnyType = tous. Profil local puis contenu partagé.
-std::vector<Item> List(uint32_t title_id, uint32_t type) {
+// Contenu filtré : titre 0 = tous, type kAnyType = tous. `every_owner` : celui de tous les profils (explorateur de
+// stockage) ; sinon profil local et contenu partagé. Les profils eux-mêmes sont toujours tous listés.
+std::vector<Item> List(uint32_t title_id, uint32_t type, bool every_owner) {
   std::vector<Item> all, out;
   uint64_t local = profile::LocalXuid();
   ScanDir(local, all);
   if (local != 0) ScanDir(0, all);
-  if (local != 0) {
+  if (every_owner) {
+    for (uint64_t xuid : Owners(dash::xamrt::DataRoot() / "profiles"))
+      if (xuid != local) ScanDir(xuid, all);
+  }
+  ScanProfiles(all);
+  // Profil virtuel : seulement hors XAM recompilé (profil unique du HLE), et s'il n'a pas de paquet réel. En mode
+  // profil XAM les paquets font foi : une console sans profil n'en montre aucun.
+  const bool real = std::any_of(all.begin(), all.end(), [&](const Item& i) {
+    return i.type == kTypeGamerProfile && i.title_id == kTitleDash && i.xuid == local;
+  });
+  if (local != 0 && !real && !dash::xamredir::ProfileModeXam()) {
     // Paquet du profil (Content/<XUID>/FFFE07D1/00010000/<XUID> sur la console). Le Dashboard bâtit sa
     // liste de profils (nom du propriétaire d'un contenu) à partir de ces éléments, via
     // XamProfileLoadAccountInfo : sans lui, tout contenu a pour propriétaire « Unknown Profile ».
@@ -216,7 +267,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
 
   size_t n = 0;
   if (device_id == 0 || device_id == kDeviceHdd) {
-    for (auto& it : List(title_id, content_type)) {
+    for (auto& it : List(title_id, content_type, true)) {
       if (xuid && it.xuid && it.xuid != xuid) continue;
       auto* raw = e->AppendItem();
       auto* d = reinterpret_cast<system::xam::XCONTENT_AGGREGATE_DATA*>(raw);
@@ -246,7 +297,7 @@ u32 CreateSimple(u32 device_id, u32 content_type, u32 title_id, u32 items_per_en
   if (XFAILED(result)) return result;
   size_t n = 0;
   if (device_id == 0 || device_id == kDeviceHdd) {
-    for (auto& it : List(title_id, content_type)) {
+    for (auto& it : List(title_id, content_type, false)) {
       FillData(e->AppendItem(), it);
       n++;
     }
@@ -290,8 +341,9 @@ u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u
   std::string file = d->file_name();
   uint32_t type = uint32_t(system::XContentType(d->content_type));
   uint32_t title = uint32_t(d->title_id);
-  for (auto& it : List(title, type)) {
-    if (it.file_name != file) continue;
+  const uint64_t owner = uint64_t(d->xuid);  // deux profils peuvent avoir un paquet de même nom
+  for (auto& it : List(title, type, true)) {
+    if (it.file_name != file || (owner && it.xuid && it.xuid != owner)) continue;
     auto* m = static_cast<uint8_t*>(static_cast<void*>(out));
     std::memset(m, 0, kMetaSize);
     if (it.path.empty()) {  // paquet de profil virtuel : en-tête minimal
@@ -307,6 +359,14 @@ u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u
     std::ifstream f(it.path, std::ios::binary);
     f.seekg(kMetaStart);
     f.read(reinterpret_cast<char*>(m), kMetaSize);
+    if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) {  // nom affiché : le gamertag, pas le XUID de l'en-tête
+      uint8_t* name = m + 0x411 - kMetaStart;
+      std::memset(name, 0, 0x80);
+      for (size_t i = 0; i < it.name.size() && i < 0x3F; i++) {
+        name[i * 2] = uint8_t(it.name[i] >> 8);
+        name[i * 2 + 1] = uint8_t(it.name[i]);
+      }
+    }
     return X_ERROR_SUCCESS;
   }
   REXLOG_WARN("[dash] XamContentGetMetaDataInternal : '{}' (titre {:08X}, type {:#x}) introuvable", file, title, type);
@@ -340,9 +400,11 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
     std::string file = d->file_name();
     uint32_t type = uint32_t(system::XContentType(d->content_type));
     uint32_t title = uint32_t(d->title_id);
-    for (auto& it : List(title, type)) {
-      if (it.file_name != file) continue;
-      if (it.path.empty()) { result = X_ERROR_ACCESS_DENIED; break; }  // profil virtuel
+    const uint64_t owner = uint64_t(d->xuid);
+    for (auto& it : List(title, type, true)) {
+      if (it.file_name != file || (owner && it.xuid && it.xuid != owner)) continue;
+      // Profil : ni virtuel ni réel (retirer le seul paquet laisserait son volume profiles/<XUID>).
+      if (it.path.empty() || it.type == kTypeGamerProfile) { result = X_ERROR_ACCESS_DENIED; break; }
       std::error_code ec;
       std::filesystem::remove(it.path, ec);
       result = ec ? X_ERROR_ACCESS_DENIED : X_ERROR_SUCCESS;
@@ -375,8 +437,10 @@ u32 CopyOrMove(mapped_void owner_ptr, mapped_void device_ptr, mapped_void item_p
     uint32_t dest_device = device_ptr ? uint32_t(*static_cast<be<uint32_t>*>(static_cast<void*>(device_ptr))) : 0;
     bool has_owner = bool(owner_ptr);
     uint64_t new_owner = has_owner ? uint64_t(*static_cast<be<uint64_t>*>(static_cast<void*>(owner_ptr))) : 0;
-    for (auto& it : List(title, type)) {
-      if (it.file_name != file || it.path.empty()) continue;
+    const uint64_t owner = uint64_t(d->xuid);
+    for (auto& it : List(title, type, true)) {
+      if (it.file_name != file || (owner && it.xuid && it.xuid != owner) || it.path.empty()) continue;
+      if (it.type == kTypeGamerProfile) { result = X_ERROR_ACCESS_DENIED; break; }  // un profil ne change pas de propriétaire
       if (device_ptr && dest_device != kDeviceHdd) {
         result = X_ERROR_ACCESS_DENIED;  // appareil en lecture seule
       } else if (!has_owner || new_owner == it.xuid) {

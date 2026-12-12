@@ -21,6 +21,27 @@
 
 namespace rex::filesystem {
 
+namespace {
+
+// 0 when the host filesystem cannot be queried.
+uint32_t HostClusters(const std::filesystem::path& path, uint32_t cluster_bytes, bool free_only) {
+  std::error_code ec;
+  const auto space = std::filesystem::space(path, ec);
+  if (ec) return 0;
+  const uint64_t bytes = free_only ? space.available : space.capacity;
+  return static_cast<uint32_t>(std::min<uint64_t>(bytes / cluster_bytes, UINT32_MAX));
+}
+
+}  // namespace
+
+uint32_t HostPathDevice::total_allocation_units() const {
+  return HostClusters(host_path_, sectors_per_allocation_unit() * bytes_per_sector(), false);
+}
+
+uint32_t HostPathDevice::available_allocation_units() const {
+  return HostClusters(host_path_, sectors_per_allocation_unit() * bytes_per_sector(), true);
+}
+
 HostPathDevice::HostPathDevice(const std::string_view mount_path,
                                const std::filesystem::path& host_path, bool read_only,
                                bool allow_share_delete)
