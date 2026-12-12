@@ -207,6 +207,20 @@ uint32_t XObject::TimeoutTicksToMs(int64_t timeout_ticks) {
   }
 }
 
+namespace {
+// Attente découpée (XThread::WaitSlice) : l'arrêt d'un fil est vu même pendant une attente sans délai.
+template <class Wait, class TimedOut>
+auto SlicedWait(std::chrono::milliseconds left, Wait wait, TimedOut timed_out) {
+  for (;;) {
+    const auto step = XThread::WaitSlice(left);
+    auto result = wait(step);
+    if (!timed_out(result) || step == left) return result;
+    XThread::CheckTitleTermination();
+    if (left != std::chrono::milliseconds::max()) left -= step;
+  }
+}
+}  // namespace
+
 X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,
                        uint64_t* opt_timeout) {
   auto wait_handle = GetWaitHandle();
@@ -226,7 +240,9 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
   // signale. Inactif par defaut, aucun effet sur le comportement.
   static const bool log_wait = std::getenv("REX_LOG_WAITS") != nullptr;
   uint64_t wait_ms = 0;
-  auto result = rex::thread::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  auto result = SlicedWait(
+      timeout_ms, [&](auto step) { return rex::thread::Wait(wait_handle, alertable ? true : false, step); },
+      [](auto r) { return r == rex::thread::WaitResult::kTimeout; });
   if (log_wait) {
     static std::mutex mu;
     static std::set<std::pair<uint64_t, uint32_t>> seen;
@@ -345,8 +361,9 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
 
   XThread::CheckTitleTermination();
   if (wait_type) {
-    auto result =
-        rex::thread::WaitAny(std::move(wait_handles), alertable ? true : false, timeout_ms);
+    auto result = SlicedWait(
+        timeout_ms, [&](auto step) { return rex::thread::WaitAny(wait_handles, alertable ? true : false, step); },
+        [](auto r) { return r.first == rex::thread::WaitResult::kTimeout; });
     XThread::CheckTitleTermination();
     switch (result.first) {
       case rex::thread::WaitResult::kSuccess:
@@ -368,8 +385,9 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
         return X_STATUS_UNSUCCESSFUL;
     }
   } else {
-    auto result =
-        rex::thread::WaitAll(std::move(wait_handles), alertable ? true : false, timeout_ms);
+    auto result = SlicedWait(
+        timeout_ms, [&](auto step) { return rex::thread::WaitAll(wait_handles, alertable ? true : false, step); },
+        [](auto r) { return r == rex::thread::WaitResult::kTimeout; });
     XThread::CheckTitleTermination();
     switch (result) {
       case rex::thread::WaitResult::kSuccess:

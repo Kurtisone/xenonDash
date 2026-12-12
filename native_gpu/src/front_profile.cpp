@@ -75,6 +75,8 @@ bool GuideComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((wea
 void NullGpuAttach(uint32_t dev);
 void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context, uint32_t dev);
 void NullGpuKick(uint32_t dev);
+void NullGpuReset();
+void ResetTitle();
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev);
 void NextFrame();
 }  // namespace ngpu
@@ -253,6 +255,10 @@ bool PlausibleDevice(const uint8_t* base, uint32_t device) {
   const uint32_t fence = Be32(base + device + ngpu_profile::kFencePtr);
   return fence == 0 || (fence >= 0x10000 && !(fence & 3));
 }
+std::mutex g_cands_mutex;
+uint32_t g_cands[4] = {};
+int g_cands_next = 0;
+
 // Choisit le front du peripherique `device` (en tete de chaque crochet, avant de prendre le verrou). Un peripherique inconnu est
 // reconnu apres deux sightings de suite (comme avant) et prend le premier front libre : le Dashboard d'abord, dashnui ensuite.
 void SelectFront(const uint8_t* base, uint32_t device) {
@@ -264,13 +270,10 @@ void SelectFront(const uint8_t* base, uint32_t device) {
       return;
     }
   }
-  static std::mutex m;
-  static uint32_t cands[4] = {};
-  static int next = 0;
-  std::lock_guard<std::mutex> lock(m);
+  std::lock_guard<std::mutex> lock(g_cands_mutex);
   if (trace_cand) std::fprintf(stderr, "[ngpu] candidat device %08X (plausible=%d)\n", device, PlausibleDevice(base, device) ? 1 : 0);
   if (!PlausibleDevice(base, device)) return;
-  for (uint32_t c : cands) {
+  for (uint32_t c : g_cands) {
     if (c != device) continue;
     for (Front& f : g_fronts) {
       if (&f == &g_fronts[kFronts] || f.device) continue;
@@ -281,7 +284,7 @@ void SelectFront(const uint8_t* base, uint32_t device) {
     }
     return;  // plus de front libre : peripherique ignore
   }
-  cands[next++ & 3] = device;
+  g_cands[g_cands_next++ & 3] = device;
 }
 bool IsDevice(const uint8_t*, uint32_t device) { return g.device == device; }
 
@@ -2522,6 +2525,25 @@ NGPU_HOOK(NGP_Swap) {
   ngpu::NextFrame();
   return true;
 }
+
+namespace ngpu {
+// Fin de titre (fils du titre arrêtés, XAM et son HUD restent) : noyaux de rendu, surveillants, objets et périphériques reconnus
+// sont détruits ; le titre suivant repart comme au premier lancement.
+void ResetTitle() {
+  NullGpuReset();
+  for (Front& f : g_fronts) {
+    f.~Front();
+    new (&f) Front;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_cands_mutex);
+    std::memset(g_cands, 0, sizeof g_cands);
+    g_cands_next = 0;
+  }
+  std::lock_guard<std::mutex> lock(g_microcode_mutex);
+  g_microcode.clear();
+}
+}  // namespace ngpu
 
 namespace ngpu {
 static std::atomic<uint64_t> g_frame{0};

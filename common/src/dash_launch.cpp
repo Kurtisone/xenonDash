@@ -47,6 +47,7 @@
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
+#include "dash_title_swap.h"
 #include <rex/kernel/xam/module.h>
 #include <rex/types.h>
 
@@ -900,6 +901,7 @@ bool LaunchAvatarEditor() {
     g.command += " " + Q(args[i].rfind("--log_file=", 0) == 0 ? args[i] + ".avatar" : args[i]);
   }
   REXLOG_INFO("[dash] éditeur d'avatar : {}", exe);
+  if (dash::titleswap::Enabled()) dash::titleswap::Reload();
   return LaunchGame(g);
 }
 

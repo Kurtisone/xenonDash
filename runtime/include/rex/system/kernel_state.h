@@ -16,6 +16,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -278,6 +279,18 @@ class KernelState {
   // Terminates a title: Unloads all modules, and kills all guest threads.
   // This DOES NOT RETURN if called from a guest thread!
   void TerminateTitle();
+  // Titres remplaçables : XAM (processus système) reste, le titre (processus utilisateur) est remplacé.
+  bool keep_alive_after_title() const { return keep_alive_after_title_.load(); }
+  void set_keep_alive_after_title() { keep_alive_after_title_.store(true); }
+  // Arrête les fils du titre ; rend le nombre de fils qui ne se sont pas arrêtés.
+  int TerminateTitleThreads();
+  // Mémoire allouée par le CODE DU TITRE (adresse de retour dans son image) : rendue à sa fin, comme la console. Ce que XAM
+  // alloue pour lui-même n'est pas noté.
+  void NoteTitleAllocation(uint32_t address);
+  void ForgetTitleAllocation(uint32_t address);
+  uint64_t ReleaseTitleAllocations();  // après l'arrêt des fils du titre ; rend le nombre d'octets libérés
+  // Rappels de fin de titre (ExRegisterTitleTerminateNotification) : à appeler depuis un fil invité.
+  void RunTitleTerminateNotifications(const std::vector<uint32_t>& skip = {});
   bool is_terminating_title() const { return terminating_title_.load(std::memory_order_acquire); }
 
   void RegisterThread(XThread* thread);
@@ -388,6 +401,9 @@ class KernelState {
   // Paths in-flight in LoadUserModule. Guarded by the global critical region.
   std::unordered_set<std::string> loading_paths_;
   std::vector<TerminateNotification> terminate_notifications_;
+  std::atomic<bool> keep_alive_after_title_{false};
+  std::mutex title_allocations_mutex_;
+  std::set<uint32_t> title_allocations_;
   std::vector<RecompiledModuleInfo> recompiled_modules_;
   std::unordered_map<std::string, rex::platform::DynamicLibrary> module_libraries_;
   // Chemin absolu (UserModule::path()) d'un module recompilé chargé -> clé de sa table (guest_path normalisé). UserModule::path()

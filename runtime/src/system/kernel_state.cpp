@@ -1046,6 +1046,75 @@ void KernelState::WaitForThreadsToExit(const std::vector<object_ref<XThread>>& t
   }
 }
 
+int KernelState::TerminateTitleThreads() {
+  std::vector<object_ref<XThread>> title;
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    for (auto& [id, thread] : threads_by_id_) {
+      if (thread->is_guest_thread() && thread->is_running() && !XThread::IsInThread(thread) &&
+          thread->guest_object<X_KTHREAD>()->process_type == X_PROCTYPE_USER) {
+        title.push_back(retain_object(thread));
+      }
+    }
+  }
+  for (auto& t : title) t->RequestExit();
+  for (auto& t : title) t->thread()->QueueUserCallback([] {});
+  WaitForThreadsToExit(title, 3000);
+  int alive = 0;
+  for (auto& t : title) {
+    if (!t->is_running()) continue;
+    ++alive;
+    REXSYS_WARN("Titre : le fil {} (entrée {:08X}) ne s'arrête pas", t->thread_id(), t->creation_params()->start_address);
+  }
+  REXSYS_INFO("Titre : {} fil(s) arrêté(s) sur {}", int(title.size()) - alive, title.size());
+  return alive;
+}
+
+void KernelState::NoteTitleAllocation(uint32_t address) {
+  auto* thread = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
+  auto executable = GetExecutableModule();
+  if (!address || !thread || !executable || !executable->xex_module()) return;
+  const uint32_t lr = static_cast<uint32_t>(thread->thread_state()->context()->lr);
+  if (lr - executable->xex_module()->base_address() >= executable->xex_module()->image_size()) return;
+  std::lock_guard<std::mutex> lock(title_allocations_mutex_);
+  title_allocations_.insert(address);
+}
+
+void KernelState::ForgetTitleAllocation(uint32_t address) {
+  std::lock_guard<std::mutex> lock(title_allocations_mutex_);
+  title_allocations_.erase(address);
+}
+
+uint64_t KernelState::ReleaseTitleAllocations() {
+  std::set<uint32_t> allocations;
+  {
+    std::lock_guard<std::mutex> lock(title_allocations_mutex_);
+    allocations.swap(title_allocations_);
+  }
+  uint64_t bytes = 0;
+  for (uint32_t address : allocations) {
+    auto* heap = memory_->LookupHeap(address);
+    memory::HeapAllocationInfo info;
+    if (!heap || !heap->QueryRegionInfo(address, &info) || !info.state || info.allocation_base != address) continue;
+    uint32_t size = 0;
+    if (heap->Release(address, &size)) bytes += size;
+  }
+  return bytes;
+}
+
+void KernelState::RunTitleTerminateNotifications(const std::vector<uint32_t>& skip) {
+  auto* thread = XThread::GetCurrentThread();
+  const auto notifications = terminate_notifications_;  // un rappel peut se retirer
+  REXSYS_INFO("Titre : {} rappel(s) de fin de titre", notifications.size());
+  for (const auto& n : notifications) {
+    if (std::find(skip.begin(), skip.end(), n.guest_routine) != skip.end()) continue;
+    uint64_t args[] = {0};
+    function_dispatcher_->Execute(thread->thread_state(), n.guest_routine, args, 1);
+  }
+  // Ceux du titre (image au-dessus de 0x90000000) partent avec lui : le titre suivant enregistre les siens.
+  std::erase_if(terminate_notifications_, [](const TerminateNotification& n) { return n.guest_routine >= 0x90000000; });
+}
+
 void KernelState::TerminateTitle() {
   REXSYS_DEBUG("KernelState::TerminateTitle");
 

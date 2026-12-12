@@ -1102,7 +1102,8 @@ void ReXApp::LaunchModule() {
       main_thread->Wait(0, 0, 0, nullptr);
       OnGuestThreadExit(main_thread.get());
       REXLOG_INFO("Execution complete");
-      if (!shutting_down_.load(std::memory_order_acquire)) {
+      // Titres remplaçables : la fin du fil principal ne ferme pas le processus, XAM reste.
+      if (!shutting_down_.load(std::memory_order_acquire) && !(runtime_ && runtime_->kernel_state()->keep_alive_after_title())) {
         app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
       }
     });
