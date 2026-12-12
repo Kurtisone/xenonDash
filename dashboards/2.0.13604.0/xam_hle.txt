@@ -13,15 +13,14 @@ XNotifyBroadcast
 XamCreateEnumeratorHandle
 XamGetPrivateEnumStructureFromHandle
 
-# --- À basculer, lot 3 (contenu, profil, utilisateur, groupe, paquets, XDF, voix).
+# --- Contenu : périphériques, capacités, identifiants et énumérateurs sont ceux de notre bibliothèque (dash_content.cpp).
 XamContent*
-XamProfile*
+
+# --- Profil et utilisateur : XamUserReadProfileSettings reste au HLE (sa redirection plante), l'écriture va avec ; la suppression d'un
+# profil est refusée par choix (écran Stockage).
+XamUserWriteProfileSettings
+XamProfileDelete
+
+# --- À basculer, lot 3b (utilisateur, profil).
 XamUser*
-XamParty*
-XamPackageManager*
-XamBackgroundDownload*
-Xdf*
-XamReadImage
-XamPrepareGamerTiles
-XamVoice*
-XamXlfsNotifyContentDeletion
+XamProfile*
