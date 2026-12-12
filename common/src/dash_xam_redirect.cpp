@@ -1601,6 +1601,50 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   fn(ctx, base);
 }
 
+// Imports de dash.xex sans accroche de common/ (dash_xam_imports.cpp, produit par tools/gen_title_xam_imports.py --dashboard) : en mode
+// profil XAM ils vont à XAM recompilé, comme sur la console ; sinon (Dashboard sans XAM) et pour les noms de DASH_XAM_NOREDIRECT (ou tous
+// avec DASH_XAM_IMPORTS=hle, comparaison) au HLE du runtime. Un appel du Dashboard qui précède la liaison de XAM (chargement
+// asynchrone) l'attend, 15 s au plus : une poignée créée par le HLE ne doit pas arriver ensuite à XAM.
+void CallDashImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
+  static const bool all_hle = [] {
+    const char* e = std::getenv("DASH_XAM_IMPORTS");
+    return !ProfileModeXam() || (e && std::string_view(e) == "hle");
+  }();
+  static const std::vector<std::string> off = [] {
+    const char* e = std::getenv("DASH_XAM_NOREDIRECT");
+    return e ? SplitList(e) : std::vector<std::string>{};
+  }();
+  if (all_hle || (!off.empty() && std::find(off.begin(), off.end(), imp.name) != off.end())) {
+    PPCFunc* hle = imp.fn.load();
+    if (!hle) {
+      hle = FindHle(std::string("__imp__") + imp.name);
+      if (!hle) {
+        ctx.r3.u64 = 0;
+        return;
+      }
+      imp.fn.store(hle);
+    }
+    hle(ctx, base);
+    return;
+  }
+  if (!g_configured.load() && !dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr))) {
+    static std::atomic<bool> gave_up{false};
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!gave_up.load() && !g_configured.load()) {
+      if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(15)) {
+        gave_up.store(true);
+        REXLOG_ERROR("[xamredir] XAM recompilé toujours pas lié après 15 s : imports du Dashboard au HLE ({})", imp.name);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  const bool first = imp.calls.load() == 0;
+  const uint32_t a3 = ctx.r3.u32, a4 = ctx.r4.u32, a5 = ctx.r5.u32;
+  CallModuleImport(imp, ctx, base);
+  // Premier appel de chaque import : arguments et retour, pour comparer avec le HLE.
+  if (first) REXLOG_INFO("[xamdash] {}({:08X}, {:08X}, {:08X}) -> {:08X}", imp.name, a3, a4, a5, ctx.r3.u32);
+}
+
 void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver,
                rex::system::UserModule* xam) {
   g_ks.store(ks);

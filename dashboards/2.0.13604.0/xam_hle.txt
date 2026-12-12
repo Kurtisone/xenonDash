@@ -1,0 +1,32 @@
+# Imports `xam.xex` de dash.xex SANS accroche de common/ qui restent au HLE du runtime (les autres vont à XAM recompilé).
+# Un motif fnmatch par ligne ; toute ligne doit dire pourquoi. Utilisé par tools/gen_title_xam_imports.py --dashboard.
+
+# --- Réseau : la pile de XAM passe par les imports Nic* de xboxkrnl, vides ; le HLE ouvre les sockets de l'hôte.
+NetDll_*
+XNetLogon*
+
+# --- Notifications : les écouteurs de dash.xex sont ceux du runtime (dash_disc.cpp) ; une diffusion dans XAM ne les atteindrait pas.
+XNotifyBroadcast
+
+# --- À basculer, lot 2 (allocations, énumérateurs, tâches, asynchrone : état partagé, à basculer ensemble).
+XamAlloc
+XamFree
+XamCreateEnumeratorHandle
+XamGetPrivateEnumStructureFromHandle
+XamGetOverlappedResult
+XamTask*
+XamCache*
+XMsg*
+
+# --- À basculer, lot 3 (contenu, profil, utilisateur, groupe, paquets, XDF, voix).
+XamContent*
+XamProfile*
+XamUser*
+XamParty*
+XamPackageManager*
+XamBackgroundDownload*
+Xdf*
+XamReadImage
+XamPrepareGamerTiles
+XamVoice*
+XamXlfsNotifyContentDeletion

@@ -206,6 +206,12 @@ u32 NetDll_XNetStartup_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params) {
   return 0;
 }
 
+// XNetStartupEx : XNetStartup avec la version de XDK de l'appelant ; dash.xex la prend dès que XamGetSystemVersion dépasse 2.0.10930
+// (vide : NetDll_XNetGetTitleXnAddr jamais prêt, écran noir).
+u32 NetDll_XNetStartupEx_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params, u32 version) {
+  return NetDll_XNetStartup_entry(caller, params);
+}
+
 u32 NetDll_XNetCleanup_entry(u32 caller, mapped_void params) {
   auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   // auto xnet = xam->xnet();
@@ -954,6 +960,7 @@ void NetDll_WSASetLastError_entry(u32 error_code) {
 }  // namespace rex
 
 REX_EXPORT(__imp__NetDll_XNetStartup, rex::kernel::xam::NetDll_XNetStartup_entry)
+REX_EXPORT(__imp__NetDll_XNetStartupEx, rex::kernel::xam::NetDll_XNetStartupEx_entry)
 REX_EXPORT(__imp__NetDll_XNetCleanup, rex::kernel::xam::NetDll_XNetCleanup_entry)
 REX_EXPORT(__imp__NetDll_XNetGetOpt, rex::kernel::xam::NetDll_XNetGetOpt_entry)
 REX_EXPORT(__imp__NetDll_XNetRandom, rex::kernel::xam::NetDll_XNetRandom_entry)
@@ -1061,7 +1068,6 @@ REX_EXPORT_STUB(__imp__NetDll_XNetRegisterKey);
 REX_EXPORT_STUB(__imp__NetDll_XNetReplaceKey);
 REX_EXPORT_STUB(__imp__NetDll_XNetServerToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetSetOpt);
-REX_EXPORT_STUB(__imp__NetDll_XNetStartupEx);
 REX_EXPORT_STUB(__imp__NetDll_XNetTsAddrToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterKey);

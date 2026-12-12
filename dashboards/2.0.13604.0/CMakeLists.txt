@@ -161,6 +161,20 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../common xenondash_common)
 # Sources propres à la version : main.cpp, plus tout autre src/*.cpp (stubs d'imports, hooks de diagnostic...)
 file(GLOB DASH_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 
+# Imports de dash.xex sans accroche de common/ : routage vers XAM recompilé, sauf la liste xam_hle.txt (docs/xam_recompile.md).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(XD_DASH_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/dash_xam_imports.cpp)
+file(GLOB XD_DASH_GENERATED CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.h)
+add_custom_command(
+    OUTPUT ${XD_DASH_IMPORTS}
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_title_xam_imports.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash ${XD_DASH_IMPORTS} --dashboard ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_title_xam_imports.py ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
+            ${XD_DASH_GENERATED}
+    VERBATIM)
+list(APPEND DASH_SOURCES ${XD_DASH_IMPORTS})
+
 if(WIN32)
     add_executable(dash WIN32 ${DASH_SOURCES})
 else()
@@ -168,6 +182,7 @@ else()
 endif()
 
 target_link_libraries(dash PRIVATE xenondash_common)
+target_include_directories(dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
 
 # Rendu natif D3D : Dashboard par native_gpu/front_profile.cpp, HUD de XAM par native_gpu/src/hud_front.cpp (palier N2).
 # Le rendu natif est le seul chemin (le repli présentateur du runtime / ImGui a été retiré).
