@@ -1862,8 +1862,11 @@ void Renderer::Draw(const DrawCall& call) {
       ++stats_["draw skipped: primitive " + std::to_string(call.primitive)];
       return;
   }
-  if ((quads || rects) && call.indices_size) {
-    ++stats_["draw skipped: indexed quad or rectangle list"];
+  if (rects && call.indices_size) {
+    ++stats_["draw skipped: indexed rectangle list"];
+    if (getenv("NATIVE_GPU_TRACE_SKIPS"))
+      fprintf(stderr, "SKIP indexed rectangle list vs %016llX ps %016llX count %u\n", (unsigned long long)call.vs_key,
+              (unsigned long long)call.ps_key, call.count);
     return;
   }
   Shader* vs = GetShader(call.vs_key);
@@ -2623,8 +2626,33 @@ void Renderer::Draw(const DrawCall& call) {
     ++stats_["draws with a constant blend factor"];
   }
   commands_->setVertexBuffers(0, vertexViews.data(), uint32_t(vertexViews.size()), inputSlots.data());
-  if (call.indices_size) {
-    const auto fill = [&](uint8_t* data) { xenos::SwapEndian(data, call.indices_size, call.indices_32bit ? 2 : 1); };
+  if (quads && call.indices_size) {
+    // Liste de quads indexee : indices invites (gros-boutistes) developpes ici en deux triangles par quad.
+    const uint32_t width = call.indices_32bit ? 4 : 2;
+    const uint8_t* source = call.inline_indices ? call.inline_indices : physical_ + (call.indices_address & 0x1FFFFFFF);
+    const uint64_t first = uint64_t(call.start) * width;
+    const uint32_t available = call.indices_size > first ? uint32_t((call.indices_size - first) / width) : 0;
+    const uint32_t quadCount = std::min(call.count, available) / 4;
+    std::vector<uint32_t> indices;
+    indices.reserve(size_t(quadCount) * 6);
+    for (uint32_t q = 0; q < quadCount; ++q) {
+      uint32_t v[4];
+      for (uint32_t i = 0; i < 4; ++i) {
+        const uint8_t* p = source + first + uint64_t(q * 4 + i) * width;
+        v[i] = width == 4 ? uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]
+                          : uint32_t(p[0]) << 8 | p[1];
+      }
+      for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(v[i]);
+    }
+    if (!indices.empty()) {
+      const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
+      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
+      commands_->setIndexBuffer(&view);
+      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, int32_t(call.base_vertex), 0);
+      ++stats_["draws (indexed quad list)"];
+    }
+  } else if (call.indices_size) {
+    const auto fill =[&](uint8_t* data) { xenos::SwapEndian(data, call.indices_size, call.indices_32bit ? 2 : 1); };
     const RenderFormat indexFormat = call.indices_32bit ? RenderFormat::R32_UINT : RenderFormat::R16_UINT;
     RenderIndexBufferView view;
     if (call.inline_indices) {
