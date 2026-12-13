@@ -252,7 +252,7 @@ REX_HOOK_RAW(__imp__XGetAudioFlags) {
 // XamContentRegisterChangeCallback(...) : abonnement aux changements de contenu (montage/retrait de périphériques de stockage). Les
 // montages ne changent que par le Dashboard lui-même : l'abonnement réussit, le rappel n'est jamais appelé.
 REX_HOOK_RAW(__imp__XamContentRegisterChangeCallback) {
-  DASH_XAM_TITLE(XamContentRegisterChangeCallback);
+  DASH_XAM_FAMILY(ContentViaXam, XamContentRegisterChangeCallback);
   (void)base;
   ctx.r3.u64 = 0;
 }
