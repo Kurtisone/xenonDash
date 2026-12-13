@@ -5,9 +5,6 @@
 NetDll_*
 XNetLogon*
 
-# --- Notifications : les écouteurs de dash.xex sont ceux du runtime (dash_disc.cpp) ; une diffusion dans XAM ne les atteindrait pas.
-XNotifyBroadcast
-
 # --- Énumérateurs : XamEnumerate reste au HLE (ceux du contenu, des profils et des succès sont fournis par common/) ; un
 # énumérateur créé dans XAM ne pourrait pas y être lu.
 XamCreateEnumeratorHandle

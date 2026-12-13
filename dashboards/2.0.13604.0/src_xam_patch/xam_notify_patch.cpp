@@ -1,4 +1,5 @@
-// Notifications de XAM recompilé destinées au Dashboard.
+// Notifications de XAM recompilé destinées au Dashboard. Les écouteurs du Dashboard sont ceux de XAM (XamNotifications) : les
+// rediffusions ci-dessous ne servent qu'avec DASH_XAM_NOTIFY=hle ; l'armement de la relecture des données de lancement sert toujours.
 //
 // Le Dashboard écoute les notifications du HLE du runtime (XNotifyGetNext HLE), pas celles de XAM recompilé (deux files distinctes) ;
 // seules XN_SYS_SIGNINCHANGED et PROFILESETTINGCHANGED sont déjà rediffusées (common/src/dash_xam_redirect.cpp).
@@ -10,6 +11,7 @@
 // ne la voyait jamais, le Guide se fermait et rien ne s'ouvrait. On la rediffuse vers le HLE avant l'original.
 #include <cstdint>
 
+#include "../../../common/src/dash_xam_redirect.h"
 #include "../../../common/src/xam_navigate.h"
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
@@ -27,13 +29,13 @@ extern "C" void sub_8187E240(PPCContext& __restrict ctx, uint8_t* base) {
   constexpr uint32_t kNuiGuideGesture = 0x6001Au, kNuiGuideGestureStart = 0x6001Bu;
   if (id == kNuiGuideGesture || id == kNuiGuideGestureStart) {
     REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (geste du Guide Kinect){}", id, param,
-                id == kNuiGuideGesture ? " rediffusée vers le HLE du Dashboard" : "");
-    if (id == kNuiGuideGesture) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
+                id == kNuiGuideGesture && !dash::xamredir::XamNotifications() ? " rediffusée vers le HLE du Dashboard" : "");
+    if (id == kNuiGuideGesture && !dash::xamredir::XamNotifications()) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
   }
   if (id == kDashNavigate) {
-    REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} rediffusée vers le HLE du Dashboard", id, param);
+    REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (navigation demandée par XAM)", id, param);
     dash::XamNavigatePending().store(true);  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
-    REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
+    if (!dash::xamredir::XamNotifications()) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
   }
   __imp__sub_8187E240(ctx, base);
 }
