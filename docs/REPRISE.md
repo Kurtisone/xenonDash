@@ -1,6 +1,6 @@
 # Resume
 
-## State (2026-12-10)
+## State (2026-12-13)
 
 - AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/XenonDash-Kinect.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
 - Fixed 1/12 evening, RECHECK on Deck: post-sign-in freeze (`XamIsUIActive` = HLE ∨ XAM export `0x81BFCB8C`+164; `DASH_UIACTIVE_SCENES=1` = old criterion); Kinect Tuner in settings → XAM; Vulkan present w/ bounded wait (Wayland).
@@ -9,7 +9,9 @@
 - Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Single repo, runtime in `runtime/` (✗ SDK submodule, `sdk/`, `XD_SDK`). UIs: Blades 1888-6770, NXE 7357-9199 (✗ ported), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` = only Kinect version (avatar editor in `avatar/`) (`main.cpp`: `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
 - ✓ 4/12: skeleton tracked (state 2) on replay `rec4`/`rec5` in FIRSTUSE (`wt-squelette`); real sensor to verify.
-- 13/12: unhooked `dash.xex` XAM imports → recompiled XAM, `XamGetSystemVersion` = 13604 (was 0) → `xam_recompile.md`; ✓ bench, Deck to verify (Kinect first, profile/sign-in; A/B `DASH_XAM_IMPORTS=hle`).
+- 13/12: unhooked `dash.xex` XAM imports → recompiled XAM, `XamGetSystemVersion` = 13604 (was 0) → `xam_recompile.md`; ✓ bench, ✓ Deck 13/12 (Kinect, profile creation). A/B `DASH_XAM_IMPORTS=hle`.
+- ⚠ Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
+- Open (Deck 13/12): new profile listed in Storage only after restart (list enumerated at boot only; XAM → dash notification ?, unmeasured). Trials Fusion (extracted folder): « unlock full game » = HLE `XamContentGetLicenseMask` always 0 (cvar `license_mask`); licence to be read from the package header (STFS import), ✗ forced unlock.
 - Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 
 ## ⚠ Major traps (full list: `banc.md`)
