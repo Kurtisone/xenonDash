@@ -458,31 +458,52 @@ u32 XamContentGetLocalizedString_entry(mapped_void meta_ptr, mapped_void name, u
   return X_ERROR_SUCCESS;
 }
 
-// Suppression d'un profil (« Delete Profile Only » : XamContentDeleteInternal sur son paquet). Les sauvegardes restent
-// (« and Items » les supprime une à une avant). profiles/<XUID> est le volume du paquet : tout part sauf son dossier Content.
-static X_RESULT DeleteProfile(const Item& it) {
+// --- Suppression d'un profil --------------------------------------------------------
+// XamProfileDelete(périphérique, XUID) de XAM recompilé : il déconnecte et oublie le compte ; les fichiers restent à
+// l'hôte (mesuré au banc : 0 et rien d'effacé). Sans XAM (mode HLE) : rien à appeler, succès.
+static uint32_t XamForgetProfile(uint32_t device, uint64_t xuid) {
+  auto* ts = rex::runtime::ThreadState::Get();
+  if (!ts || !dash::xamredir::ProfileModeXam()) return X_ERROR_SUCCESS;
+  PPCContext ctx = *ts->context();
+  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x400;
+  ctx.r3.u64 = device;
+  ctx.r4.u64 = xuid;
+  const bool called = dash::xamredir::CallXamExport("XamProfileDelete", ctx, system::kernel_state()->memory()->virtual_membase());
+  REXLOG_INFO("[dash] XamProfileDelete({}, {:016X}) de XAM recompilé {} -> {:#x}", device, xuid, called ? "appelé" : "absent",
+              ctx.r3.u32);
+  return called ? ctx.r3.u32 : uint32_t(X_ERROR_SUCCESS);
+}
+
+// « Delete Profile Only » : paquet et volume (profiles/<XUID> sauf son dossier Content), les sauvegardes restent.
+// « Delete Profile and Items » (with_items) : tout ce qui appartient à ce compte ; le contenu partagé (XUID 0) reste.
+static bool RemoveProfileFiles(uint64_t xuid, bool with_items) {
   namespace fs = std::filesystem;
-  auto* ks = system::kernel_state();
-  if (auto* ts = rex::runtime::ThreadState::Get(); ts && dash::xamredir::ProfileModeXam()) {
-    PPCContext ctx = *ts->context();
-    ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x400;
-    ctx.r3.u64 = it.xuid;
-    const bool called = dash::xamredir::CallXamExport("XamProfileDelete", ctx, ks->memory()->virtual_membase());
-    REXLOG_INFO("[dash] XamProfileDelete({:016X}) de XAM recompilé {} -> {:#x}", it.xuid, called ? "appelé" : "absent", ctx.r3.u32);
-  }
-  std::error_code ec;
-  fs::remove(it.path, ec);
-  if (ec) return X_ERROR_ACCESS_DENIED;
-  const fs::path volume = profile::ProfileDir(it.xuid);
-  for (auto& e : fs::directory_iterator(volume, ec))
-    if (e.path().filename() != "Content") {
-      std::error_code rm;
-      fs::remove_all(e.path(), rm);
+  if (!xuid) return false;  // XUID 0 = contenu partagé
+  const std::string id = fmt::format("{:016X}", xuid);
+  const fs::path root = dash::xamrt::DataRoot();
+  const fs::path volume = profile::ProfileDir(xuid);
+  std::error_code ec, failed;
+  if (with_items) {
+    for (const fs::path& dir : {root / "Content" / id, root / ".stfs" / id, volume}) {
+      fs::remove_all(dir, ec);
+      if (ec) failed = ec;
     }
-  fs::remove(volume, ec);  // seulement s'il est vide
-  REXLOG_INFO("[dash] profil {:016X} supprimé", it.xuid);
-  ks->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);  // liste du stockage
-  return X_ERROR_SUCCESS;
+  } else {
+    fs::remove(root / "Content" / id / fmt::format("{:08X}", kTitleDash) / fmt::format("{:08X}", kTypeGamerProfile) / id, failed);
+    for (auto& e : fs::directory_iterator(volume, ec))
+      if (e.path().filename() != "Content") {
+        std::error_code rm;
+        fs::remove_all(e.path(), rm);
+      }
+    fs::remove(volume, ec);  // seulement s'il est vide
+  }
+  if (failed) {
+    REXLOG_WARN("[dash] profil {} : suppression incomplète ({})", id, failed.message());
+    return false;
+  }
+  REXLOG_INFO("[dash] profil {} supprimé{}", id, with_items ? " avec ses éléments" : "");
+  system::kernel_state()->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);  // liste du stockage
+  return true;
 }
 
 // --- Suppression ------------------------------------------------------------------
@@ -498,8 +519,14 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
     for (auto& it : List(title, type, true)) {
       if (it.file_name != file || (owner && it.xuid && it.xuid != owner)) continue;
       if (it.path.empty()) { result = X_ERROR_ACCESS_DENIED; break; }  // élément virtuel
-      // Profil : XAM recompilé d'abord (il déconnecte et oublie le compte), puis le paquet et son volume.
-      if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) { result = DeleteProfile(it); break; }
+      // Profil (« Delete Profile Only ») : XAM recompilé d'abord, puis le paquet et son volume.
+      if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) {
+        XamForgetProfile(kDeviceHdd, it.xuid);
+        std::error_code rm;
+        std::filesystem::remove(it.path, rm);  // paquet hors de Content/ (profiles/<XUID>/Content)
+        result = !rm && RemoveProfileFiles(it.xuid, false) ? X_ERROR_SUCCESS : X_ERROR_ACCESS_DENIED;
+        break;
+      }
       std::error_code ec;
       const auto volume = VolumeOf(it.path);
       std::filesystem::remove(it.path, ec);
@@ -616,6 +643,17 @@ DASH_XAM_TITLE_HOOK(XamContentCopyInternal, dash::content::XamContentCopyInterna
 DASH_XAM_TITLE_HOOK(XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
 DASH_XAM_TITLE_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
 DASH_XAM_TITLE_HOOK(XamContentCreateEnumerator, dash::content::XamContentCreateEnumerator_entry)
+
+// « Delete Profile and Items » : le Dashboard appelle XamProfileDelete (les sauvegardes avec).
+REX_HOOK_RAW(__imp__XamProfileDelete) {
+  DASH_XAM_TITLE(XamProfileDelete);
+  (void)base;
+  const uint32_t device = ctx.r3.u32;
+  const uint64_t xuid = ctx.r4.u64;
+  uint32_t result = dash::content::XamForgetProfile(device, xuid);
+  if (!result && !dash::content::RemoveProfileFiles(xuid, true)) result = 0x80070005;  // E_ACCESSDENIED
+  ctx.r3.u64 = result;
+}
 
 // Fonctions encore en stub : journalisées (r3 conservé, comme REX_EXPORT_STUB).
 #define DASH_LOG_STUB(name)                                                                              \
