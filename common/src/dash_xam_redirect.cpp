@@ -310,7 +310,14 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
   }
   REXLOG_INFO("[xamredir] profil HLE aligné sur le compte XAM connecté (emplacement {}) : XUID {:016X} -> {:016X}, gamertag '{}'",
               user, profile->xuid(), xuid, gamertag);
+  // Changement de compte sur le même emplacement (Switch Profile) : l'état de connexion reste « connecté », la rediffusion de
+  // XamUserGetSigninState ne part pas. Les XUID des profils de XAM commencent par 0xE (celui du HLE au démarrage, non).
+  const bool switched = (profile->xuid() >> 60) == 0xE;
   profile->SetIdentity(xuid, gamertag);
+  if (switched) {
+    REXLOG_INFO("[xamredir] compte changé sur l'emplacement {} : XN_SYS_SIGNINCHANGED rediffusé", user);
+    ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), 1u << user);
+  }
   // Le Dashboard n'énumère le stockage qu'au démarrage et ne relit la liste que sur XN_SYS_STORAGEDEVICESCHANGED (0xB, mesuré
   // au banc ; 0xA, 0xE et 0x02000007 sans effet) ; la diffusion de XAM recompilé n'atteint pas ses écouteurs.
   if (g_profile_created.exchange(false)) {
@@ -1451,12 +1458,28 @@ bool LaunchAvatarEditorProcess(uint32_t user, PPCContext& ctx, uint8_t* base) {
   return dash::launch::LaunchAvatarEditor();
 }
 
+// Variante de XdfLaunchNewImageFromCache : dash.xex fournit déjà les données de lancement 'EPIX' (0x10C octets).
+bool LaunchAvatarEditorWithData(const uint8_t* data, uint32_t size, PPCContext& ctx, uint8_t* base) {
+  if (dash::launch::AvatarEditorExe().empty()) return false;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, base);
+  s.launch.assign(data, data + size);
+  dash::session::Write(s);
+  REXLOG_INFO("[avatar] XdfLaunchNewImageFromCache(AvatarEditor.xex) : lancement de l'éditeur d'avatar (exécutable séparé)");
+  return dash::launch::LaunchAvatarEditor();
+}
+
 // Vrai si l'import a été servi ici (XamLaunchAvatarEditor).
 bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (std::string_view(imp.name) != "XamLaunchAvatarEditor") return false;
   const uint32_t user = ctx.r3.u32;
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   if (CallerInModule(lr, kAvatarMiniCreator)) {
+    // « Customize » (Y) : l'éditeur réel ; sans lui, le choix d'avatar est rouvert.
+    if (LaunchAvatarEditorProcess(user, ctx, base)) {
+      ctx.r3.u64 = 0;
+      return true;
+    }
     REXLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) depuis le MiniCreator lr={:08X} : choix rouvert après "
                 "son déchargement (option 2)", user, lr);
     ReopenAvatarChooserLater(user);
@@ -2168,6 +2191,20 @@ REX_HOOK_RAW(__imp__XamIsUIActive) {
 REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
   DASH_XAM_TITLE(XamLaunchAvatarEditor);
   static dash::xamredir::ModuleImport imp{"XamLaunchAvatarEditor", 2011};
+  dash::xamredir::CallModuleImport(imp, ctx, base);
+}
+// « Customize Avatar » de dash.xex depuis que la version 13604 est annoncée : XdfLaunchNewImageFromCache(chemin, données de
+// lancement 'EPIX', taille) au lieu de XamLaunchAvatarEditor. XAM recompilé demanderait à charger AvatarEditor.xex (refusé,
+// non recompilé) : l'éditeur est l'exécutable séparé. Autres images : XAM recompilé.
+REX_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
+  DASH_XAM_TITLE(XdfLaunchNewImageFromCache);
+  if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C &&
+      std::strstr(reinterpret_cast<const char*>(base + ctx.r3.u32), "AvatarEditor") &&
+      dash::xamredir::LaunchAvatarEditorWithData(base + ctx.r4.u32, ctx.r5.u32, ctx, base)) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  static dash::xamredir::ModuleImport imp{"XdfLaunchNewImageFromCache", 1625};
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
 // XamIsIptvEnabled (ordinal 1301) : export réel de XAM recompilé (0x818B86E0, bit 0x1000 de RETAIL_FLAGS 3/0x000C lu par
