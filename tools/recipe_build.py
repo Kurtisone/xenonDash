@@ -106,6 +106,11 @@ class MissingFunction(RecipeError):
     """Test d'amorcage arrete sur une fonction non declaree au codegen (mode generique) : la boucle de construction la reprend."""
 
 
+# memoire reservee par tache de compilation : pic mesure 0,74 Go par clang (Trials Fusion, 13/12), marge x2. 2,2 Go limitaient le
+# Deck a 3 taches pour 8 fils.
+JOB_GB = 1.5
+
+
 def data_home():
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash")
 
@@ -340,7 +345,7 @@ def ngpu_prebuilt(b, env_flags, logp):
             run_logged(["cmake", "-S", src, "-B", tmp, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
                         "-DCMAKE_CXX_COMPILER=clang++", f"-DCMAKE_C_FLAGS={env_flags}", f"-DCMAKE_CXX_FLAGS={env_flags}",
                         ] + ccache_args(), logp)
-            run_logged(["cmake", "--build", tmp, "-j", str(max(2, min(os.cpu_count() or 4, int(mem_available_gb() / 2.2))))], logp)
+            run_logged(["cmake", "--build", tmp, "-j", str(max(2, min(os.cpu_count() or 4, int(mem_available_gb() / JOB_GB))))], logp)
             out = d + ".tmp"
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(out)
@@ -1304,7 +1309,7 @@ class Build:
                         os.path.join(proj, self.recipe["codegen"]["out_directory"]), os.path.join(proj, "xam", "title_xam_imports.cpp")], lp)
         prog.sub(0.0, "configuration (cmake)")
         run_logged(cm, lp)
-        jobs = self.jobs or int(b.get("jobs", 0)) or max(2, min(os.cpu_count() or 4, int(mem_available_gb() / 2.2)))
+        jobs = self.jobs or int(b.get("jobs", 0)) or max(2, min(os.cpu_count() or 4, int(mem_available_gb() / JOB_GB)))
         log(f"compilation avec {jobs} taches")
         total = {"n": 0}
         rx = re.compile(r"^\[(\d+)/(\d+)\]")
