@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -46,6 +47,10 @@ std::filesystem::path ProfileDir(uint64_t xuid);
 uint64_t LocalXuid();
 std::string Gamertag();
 }  // namespace dash::profile
+
+namespace dash::disc {
+std::vector<uint8_t> IconFor(const launch::Game& g);
+}
 
 namespace dash::content {
 
@@ -206,6 +211,35 @@ void ScanDir(uint64_t xuid, std::vector<Item>& out) {
 
 }  // namespace
 
+namespace {
+
+// Taille d'un jeu de la bibliothèque : sa source (`recipe` : dossier, ISO, ou dossier du .xex), sinon `cwd`.
+// Calculée une fois par source (un dossier extrait compte des milliers de fichiers).
+uint64_t InstalledSize(const launch::Game& g) {
+  namespace fs = std::filesystem;
+  static std::mutex mutex;
+  static std::map<std::string, uint64_t> cache;
+  fs::path source = g.recipe.empty() ? g.cwd : g.recipe;
+  if (source.empty()) return 0;
+  std::lock_guard lock(mutex);
+  if (auto it = cache.find(source.string()); it != cache.end()) return it->second;
+  std::error_code ec;
+  if (fs::is_regular_file(source, ec) && source.extension() == ".xex") source = source.parent_path();
+  uint64_t size = 0;
+  if (fs::is_regular_file(source, ec)) {
+    size = fs::file_size(source, ec);
+  } else {
+    for (fs::recursive_directory_iterator f(source, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && f != end; f.increment(ec)) {
+      std::error_code entry;
+      if (f->is_regular_file(entry)) size += f->file_size(entry);
+    }
+  }
+  return cache[(g.recipe.empty() ? g.cwd : g.recipe)] = size;
+}
+
+}  // namespace
+
 // Contenu filtré : titre 0 = tous, type kAnyType = tous. `every_owner` : celui de tous les profils (explorateur de
 // stockage) ; sinon profil local et contenu partagé. Les profils eux-mêmes sont toujours tous listés.
 std::vector<Item> List(uint32_t title_id, uint32_t type, bool every_owner) {
@@ -248,7 +282,10 @@ std::vector<Item> List(uint32_t title_id, uint32_t type, bool every_owner) {
   if (launch::LibraryEnabled()) {
     for (auto& g : launch::Games()) {
       Item v;
-      v.xuid = local;
+      // Jeu installé : contenu partagé (XUID 0), comme sur la console. Avec le XUID local, un changement de compte
+      // rendait la liste déjà bâtie introuvable (« ! » dans le Stockage).
+      v.xuid = 0;
+      v.file_size = InstalledSize(g);
       v.title_id = g.title_id;
       v.type = g.content_type;
       v.file_name = fmt::format("{:08X}", g.title_id);
@@ -420,6 +457,16 @@ u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u
         m[0x411 - kMetaStart + i * 2 + 1] = uint8_t(it.name[i]);
       }
       FillTitleName(m, it.title_id);
+      // Vignette du jeu de la bibliothèque (en-tête : tailles à +0x1712 / +0x1716, images à +0x171A / +0x571A).
+      if (auto g = launch::Find(it.title_id)) {
+        const auto icon = dash::disc::IconFor(*g);
+        if (!icon.empty() && icon.size() <= 0x4000) {
+          put32(0x1712 - kMetaStart, uint32_t(icon.size()));
+          put32(0x1716 - kMetaStart, uint32_t(icon.size()));
+          std::memcpy(m + 0x171A - kMetaStart, icon.data(), icon.size());
+          std::memcpy(m + 0x571A - kMetaStart, icon.data(), icon.size());
+        }
+      }
       return X_ERROR_SUCCESS;
     }
     std::ifstream f(it.path, std::ios::binary);

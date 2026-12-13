@@ -229,7 +229,7 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     return X_ERROR_INSUFFICIENT_BUFFER;
   }
 
-  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+  rex::system::xam::UserProfile* user_profile = REX_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     if (overlapped) {
       REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
@@ -240,6 +240,11 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     return X_ERROR_FUNCTION_FAILED;
   }
 
+  if (xuids && static_cast<uint64_t>(xuids[0]) != user_profile->xuid()) {
+    if (auto* other = rex::system::xam::UserProfile::Other(static_cast<uint64_t>(xuids[0]))) {
+      user_profile = other;
+    }
+  }
   if (xuids && static_cast<uint64_t>(xuids[0]) != user_profile->xuid()) {
     if (overlapped) {
       REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
@@ -334,11 +339,12 @@ u32 XamUserReadProfileSettings_entry(u32 title_id, u32 user_index, u32 xuid_coun
 
 u32 XamUserReadProfileSettingsEx_entry(u32 title_id, u32 user_index, u32 xuid_count,
                                        mapped_u64 xuids, u32 setting_count, mapped_u32 setting_ids,
-                                       mapped_u32 buffer_size_ptr, u32 unk_2,
+                                       u32 flags, mapped_u32 buffer_size_ptr,
                                        mapped_void buffer_ptr,
                                        ppc_ptr_t<XAM_OVERLAPPED> overlapped) {
+  // Guest ABI (measured, Dashboard 13604): r9 = flags (0), r10 = result size pointer.
   return XamUserReadProfileSettingsEx(title_id, user_index, xuid_count, xuids, setting_count,
-                                      setting_ids, unk_2, buffer_size_ptr, buffer_ptr, overlapped);
+                                      setting_ids, flags, buffer_size_ptr, buffer_ptr, overlapped);
 }
 
 u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_count,

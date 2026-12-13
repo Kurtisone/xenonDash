@@ -299,8 +299,11 @@ std::vector<uint8_t> FindTile(uint32_t type, uint32_t title_id, uint64_t tile_id
   // observe dans toutes les sessions). On ne sert l'image que si l'id correspond au profil local :
   // tout autre id garde le chemin normal (GPD du titre), pour ne pas masquer une tuile de jeu.
   // Sans ce cas la tuile reste blanche (X_ERROR_FILE_NOT_FOUND, 18 fois par session).
-  if (type == 10 && tile_id == profile::LocalXuid()) {
-    if (auto pic = profile::LoadGamerPic(profile::LocalXuid(), false); !pic.empty()) return pic;
+  // Écran « Sign In » : la même tuile pour chaque profil du disque, connecté ou non (reconnu à son fichier Account).
+  std::error_code exists;
+  if (type == 10 && (tile_id == profile::LocalXuid() ||
+                     std::filesystem::exists(profile::ProfileDir(tile_id) / "Account", exists))) {
+    if (auto pic = profile::LoadGamerPic(tile_id, false); !pic.empty()) return pic;
   }
   std::lock_guard lock(g_mutex);
   if (auto* f = TitleGpd(title_id)) {
