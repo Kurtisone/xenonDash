@@ -100,7 +100,7 @@ void LoadTable(StringTable& t) {
 }  // namespace
 
 REX_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
-  DASH_XAM_TITLE(XamLookupCommonStringByIndex);
+  DASH_XAM_FWD(XamLookupCommonStringByIndex);
   (void)base;
   StringTable& t = Table();
   const uint32_t index = ctx.r3.u32;

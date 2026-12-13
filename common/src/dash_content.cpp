@@ -688,7 +688,7 @@ DASH_XAM_TITLE_HOOK(XamContentDeleteInternal, dash::content::XamContentDeleteInt
 DASH_XAM_TITLE_HOOK(XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
 DASH_XAM_TITLE_HOOK(XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
 DASH_XAM_TITLE_HOOK(XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
-DASH_XAM_TITLE_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
+DASH_XAM_FWD_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
 DASH_XAM_TITLE_HOOK(XamContentCreateEnumerator, dash::content::XamContentCreateEnumerator_entry)
 
 // « Delete Profile and Items » : le Dashboard appelle XamProfileDelete (les sauvegardes avec).

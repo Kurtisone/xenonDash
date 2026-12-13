@@ -15,6 +15,3 @@ XamGetPrivateEnumStructureFromHandle
 
 # --- Contenu : périphériques, capacités, identifiants et énumérateurs sont ceux de notre bibliothèque (dash_content.cpp).
 XamContent*
-
-# --- Profil et utilisateur : XamUserReadProfileSettings reste au HLE (sa redirection plante), l'écriture va avec.
-XamUserWriteProfileSettings

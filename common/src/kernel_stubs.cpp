@@ -60,13 +60,13 @@ namespace dash::xconfig {
 uint32_t Language();
 }
 REX_HOOK_RAW(__imp__XamGetLanguage) {
-  DASH_XAM_TITLE(XamGetLanguage); (void)base; ctx.r3.u64 = dash::xconfig::Language(); }
+  DASH_XAM_FWD(XamGetLanguage); (void)base; ctx.r3.u64 = dash::xconfig::Language(); }
 // XamSetDashContext(ctx) / XamGetDashContext() : contexte courant du Dashboard. Sur la console l'état est tenu par XAM (export 460/461 :
 // mot 0x81BFE098, diffusé par XNotifyBroadcast, jamais persisté, 0 au démarrage) et XAM le relit lui-même (sub_818C3628, sub_81ABED80,
 // sub_8187EBB8...) : avec un capteur Kinect (réel ou rejeu) les deux imports exécutent donc les exports de XAM recompilé. Sans capteur
 // (dont DASH_KINECT=0) ou avant la liaison de XAM : l'ancienne copie locale, comportement inchangé.
 namespace dash::xamredir {
-bool DashContextViaXam();  // common/src/dash_xam_redirect.cpp : capteur présent et XAM recompilé lié
+bool DashContextViaXam();  // common/src/dash_xam_redirect.cpp : mode profil XAM et XAM recompilé lié
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
 }  // namespace dash::xamredir
 // Valeur posée avant la liaison de XAM (le Dashboard écrit 0 au démarrage, avant que XAM soit prêt) : reportée une fois dans XAM.
@@ -107,7 +107,7 @@ REX_HOOK_RAW(__imp__XamGetDashContext) {
 }
 // XamGetLanguageLocaleFallbackString(langue) : pointeur vers une chaîne large (UTF-16 big-endian) « en-US ».
 REX_HOOK_RAW(__imp__XamGetLanguageLocaleFallbackString) {
-  DASH_XAM_TITLE(XamGetLanguageLocaleFallbackString);
+  DASH_XAM_FWD(XamGetLanguageLocaleFallbackString);
   static std::atomic<u32> addr{0};
   u32 a = addr.load();
   if (!a) {
@@ -130,14 +130,14 @@ inline void PutWide(uint8_t* base, u32 addr, const char16_t* s, size_t n) {
 }
 }  // namespace dash::stubs
 REX_HOOK_RAW(__imp__XamGetLanguageTypeface) {
-  DASH_XAM_TITLE(XamGetLanguageTypeface);
+  DASH_XAM_FWD(XamGetLanguageTypeface);
   const u32 size = ctx.r4.u32, out = ctx.r5.u32;
   constexpr size_t n = sizeof(dash::stubs::kTypefaceLocator) / 2;  // avec le zéro final
   if (out && size >= n) dash::stubs::PutWide(base, out, dash::stubs::kTypefaceLocator, n);
   ctx.r3.u64 = 0;
 }
 REX_HOOK_RAW(__imp__XamGetLanguageTypefacePatch) {
-  DASH_XAM_TITLE(XamGetLanguageTypefacePatch);
+  DASH_XAM_FWD(XamGetLanguageTypefacePatch);
   static std::atomic<u32> addr{0};
   u32 a = addr.load();
   if (!a) {
@@ -151,7 +151,7 @@ REX_HOOK_RAW(__imp__XamGetLanguageTypefacePatch) {
 // Pas de mode de préproduction. XamNuiIsDeviceReady et XamIsNuiAutomationEnabled : dash_xam_redirect.cpp (XAM recompilé,
 // 0 sans XAM), le capteur lui-même : kernel_kinect.cpp.
 REX_HOOK_RAW(__imp__XamGetStagingMode) {
-  DASH_XAM_TITLE(XamGetStagingMode); (void)base; ctx.r3.u64 = 0; }
+  DASH_XAM_FWD(XamGetStagingMode); (void)base; ctx.r3.u64 = 0; }
 // IoDismountVolumeByName(nom) : démontage d'un volume. Le stub du runtime renvoie une valeur non nulle ; la machine d'état
 // du stockage de XAM (thread système) le rappelle alors sans fin. Il n'y a pas de volume à démonter : STATUS_SUCCESS.
 REX_HOOK_RAW(__imp__IoDismountVolumeByName) { (void)base; ctx.r3.u64 = 0; }
@@ -245,7 +245,7 @@ REX_HOOK_RAW(__imp__XAudioSetVoiceCategoryVolume) {
 // XGetAudioFlags() : indicateurs audio de la console (XC_AUDIO_FLAGS : 0 = sortie analogique stéréo, sans AC3/DTS encodé). ? valeur
 // non confrontée à une console : le Deck n'a qu'une sortie stéréo.
 REX_HOOK_RAW(__imp__XGetAudioFlags) {
-  DASH_XAM_TITLE(XGetAudioFlags);
+  DASH_XAM_FWD(XGetAudioFlags);
   (void)base;
   ctx.r3.u64 = 0;
 }
