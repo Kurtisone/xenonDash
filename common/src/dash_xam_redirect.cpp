@@ -579,6 +579,45 @@ std::atomic<rex::system::UserModule*> g_xam{nullptr};
 std::atomic<bool> g_configured{false};  // Configure a lié les imports redirigés (XAM recompilé chargé de façon asynchrone)
 std::atomic<rex::runtime::ExportResolver*> g_resolver{nullptr};
 
+// Sur console XAM lance lui-même le titre et diffuse le message système 0x80000002 (« titre chargé ») à ses applications
+// (sub_81878C10 -> sub_81894848, XAM 13604). En mode titre l'hôte lance l'exécutable : sans ce message XGI ignore l'identifiant
+// du titre et XamUserWriteProfileSettings échoue (0x8007065B), aucun réglage du jeu n'est écrit dans le profil.
+void NotifyTitleLoaded(rex::system::KernelState* ks) {
+  constexpr uint32_t kBroadcastToApps = 0x81894848, kMsgTitleLoaded = 0x80000002, kXgiApp = 0x81BFBB10;
+  constexpr uint32_t kCreateTitleHeap = 0x818BAFE8;
+  auto* ts = rex::runtime::ThreadState::Get();
+  PPCFunc* fn = ks->function_dispatcher()->GetFunction(kBroadcastToApps);
+  PPCFunc* heap = ks->function_dispatcher()->GetFunction(kCreateTitleHeap);
+  if (!ts || !fn || !heap) {
+    REXLOG_ERROR("[xamredir] mode titre : XAM non prévenu du titre chargé (diffusion 0x{:08X} absente)", kBroadcastToApps);
+    return;
+  }
+  // XAM enregistre ses applications sur un autre fil, quelques millisecondes après DllMain : diffusé trop tôt, le message ne
+  // touche personne. Entrée de XGI (application 0xFB) dans la table : fonction en +8, drapeau actif en +16.
+  uint8_t* base = ks->memory()->virtual_membase();
+  auto word = [base](uint32_t a) { return *reinterpret_cast<volatile uint32_t*>(base + a); };
+  for (int i = 0; i < 500 && !(word(kXgiApp + 8) && word(kXgiApp + 16)); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (!(word(kXgiApp + 8) && word(kXgiApp + 16))) {
+    REXLOG_ERROR("[xamredir] mode titre : XGI non enregistré après 5 s : réglages du titre non enregistrables dans le profil");
+    return;
+  }
+  PPCContext ctx = *ts->context();
+  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+  ctx.r3.u64 = kMsgTitleLoaded;
+  ctx.r4.u64 = 0;
+  ctx.r5.u64 = 0;
+  // Le tas « titre » de XAM (le premier de sa table) n'est créé qu'au lancement d'un titre, avant cette annonce : XGI y alloue
+  // ses données de titre et plante sans lui.
+  PPCContext heap_ctx = ctx;
+  heap(heap_ctx, base);
+  if (heap_ctx.r3.u32) {
+    REXLOG_ERROR("[xamredir] mode titre : tas « titre » de XAM non créé (0x{:08X}) : titre non annoncé", heap_ctx.r3.u32);
+    return;
+  }
+  fn(ctx, base);
+  REXLOG_INFO("[xamredir] mode titre : titre chargé annoncé aux applications de XAM");
+}
+
 // Mode titre (jeu hébergeant XAM) : un appel du TITRE (adresse de retour hors de l'image de XAM et de ses modules XUI) attend que XAM
 // recompilé soit lié (chargement asynchrone, dash_xam_host.cpp) ; sur la console XAM est prêt avant le premier appel d'un titre.
 // Borné : DASH_XAM_TITLE_WAIT_MS (60 s par défaut). Les appels de XAM lui-même (pendant son DllMain) ne sont jamais retenus.
@@ -1762,6 +1801,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       REXLOG_INFO("[xamredir] {} (ordinal {}) -> XAM recompilé 0x{:08X}", name, ordinal, addr);
     }
   }
+  // Avant de libérer les appels du titre : XAM doit savoir qu'un titre est chargé.
+  if (dash::xamrt::TitleMode() && xam) NotifyTitleLoaded(ks);
   g_configured.store(true);
 
   // DASH_XAM_EXPORTS=<ordinal,...> : journalise l'adresse invitée de ces exports de XAM recompilé (diagnostic, désassemblage).

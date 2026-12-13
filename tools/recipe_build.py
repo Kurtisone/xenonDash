@@ -12,7 +12,7 @@ cache `$XDG_DATA_HOME/xenondash/games/<TitleID>/<cle>/` (defaut ~/.local/share).
   recipe_build.py launch-info <TitleID> --source ...    JSON : commande + cwd du jeu construit (pour games.toml)
   recipe_build.py clean    <TitleID> [--all]            supprime le cache du jeu
 
-Etapes : identify, prepare, extract, scaffold, codegen, shaders, compile, bootstrap.
+Etapes : identify, prepare, extract, scaffold, codegen, shaders, compile.
 La progression est ecrite dans `<cache>/progress.json` (et en lignes `[recipe] ...` sur la sortie) pour le Dashboard.
 Format de la recette et flux : docs/jeux.md et docs/technique.md.
 """
@@ -23,7 +23,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import struct
 import subprocess
 import sys
@@ -46,7 +45,7 @@ REXGLUE = xd_runtime.rexglue()
 XENOSRECOMP = os.environ.get(
     "XD_XENOSRECOMP", os.path.join(ROOT, "xenosrecomp", "build", "XenosRecomp", "XenosRecomp"))
 XENOSRECOMP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(XENOSRECOMP)))
-STAGES = ["identify", "prepare", "extract", "scaffold", "codegen", "shaders", "compile", "bootstrap"]
+STAGES = ["identify", "prepare", "extract", "scaffold", "codegen", "shaders", "compile"]
 RECIPE_SCHEMA = 1
 ENGINE_REV = 2   # a incrementer quand la disposition des produits du cache (bin/, build.ok...) change
 # Mode titre (XD_XAM, docs/jeux.md) : XAM 13604 recompile charge dans le processus du jeu. Sa table de dispatch (0x84000000) et celles de ses
@@ -100,10 +99,6 @@ class RecipeError(Exception):
     def __init__(self, *a, details=None):
         super().__init__(*a)
         self.details = details or {}    # contexte d'echec : ecrit dans failure.json
-
-
-class MissingFunction(RecipeError):
-    """Test d'amorcage arrete sur une fonction non declaree au codegen (mode generique) : la boucle de construction la reprend."""
 
 
 # memoire reservee par tache de compilation : pic mesure 0,74 Go par clang (Trials Fusion, 13/12), marge x2. 2,2 Go limitaient le
@@ -415,48 +410,6 @@ def cache_key(info, recipe, rdir):
 # --------------------------------------------------------------------------------------------------
 # Progression
 # --------------------------------------------------------------------------------------------------
-def start_xvfb(fbdir, display=None):
-    """Demarre Xvfb et verifie qu'il tourne. Sans `display`, Xvfb choisit un ecran libre (-displayfd) : plus de :97 fixe qui
-    entre en collision avec une autre construction ou une session. Renvoie (processus, ":N") ; RecipeError s'il ne demarre pas."""
-    cmd = ["Xvfb", "-screen", "0", "1280x720x24", "-fbdir", fbdir]
-    if display:
-        xv = subprocess.Popen(cmd[:1] + [display] + cmd[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sock = f"/tmp/.X11-unix/X{display.lstrip(':').split('.')[0]}"
-        for _ in range(50):
-            if xv.poll() is not None:
-                raise RecipeError(f"Xvfb {display} s'est arrete au demarrage (code {xv.returncode}) : ecran deja pris ?")
-            if os.path.exists(sock):
-                time.sleep(0.5)   # le socle d'un autre serveur peut exister : verifier que NOTRE Xvfb est toujours vivant
-                if xv.poll() is None:
-                    return xv, display
-                continue
-            time.sleep(0.2)
-        xv.terminate()
-        raise RecipeError(f"Xvfb {display} n'a pas demarre en 10 s")
-    r, w = os.pipe()
-    xv = subprocess.Popen(cmd + ["-displayfd", str(w)], pass_fds=(w,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    os.close(w)
-    try:
-        import select
-        buf = b""
-        t0 = time.time()
-        while b"\n" not in buf and time.time() - t0 < 10:
-            if xv.poll() is not None:
-                raise RecipeError(f"Xvfb s'est arrete au demarrage (code {xv.returncode})")
-            if select.select([r], [], [], 0.2)[0]:
-                chunk = os.read(r, 64)
-                if not chunk:
-                    break
-                buf += chunk
-        num = buf.strip().decode(errors="replace")
-        if not num.isdigit():
-            xv.terminate()
-            raise RecipeError("Xvfb n'a pas annonce son ecran en 10 s")
-        return xv, ":" + num
-    finally:
-        os.close(r)
-
-
 class Progress:
     """progress.json : lu par le Dashboard (superposition de construction) ; ecrit de facon atomique."""
 
@@ -1400,111 +1353,6 @@ class Build:
             log(f"{n} modules de XAM recompiles copies depuis {libs}")
         portable_bin(bin_dir)
 
-    # -- etape bootstrap (test d'amorcage)
-    def do_bootstrap(self, prog):
-        bt = self.recipe.get("bootstrap", {})
-        if not bt:
-            return
-        exe = self.recipe["codegen"]["project"]
-        seconds = bt.get("seconds", 30)
-        display = os.environ.get("XD_DISPLAY")   # impose : :N ; sinon Xvfb choisit lui-meme un ecran libre (-displayfd)
-        lp = os.path.join(self.cache, "bootstrap.log")
-        env = dict(os.environ)
-        env.pop("LD_LIBRARY_PATH", None)   # comme le lanceur du Dashboard : le binaire doit trouver seul ses bibliotheques
-        # Test sans affichage : Xvfb n'a pas DRI3, on presente par lavapipe (rendu logiciel) s'il existe
-        lvp = "/usr/share/vulkan/icd.d/lvp_icd.json"
-        if bt.get("headless", True) and os.path.isfile(lvp) and "VK_ICD_FILENAMES" not in env:
-            env["VK_ICD_FILENAMES"] = lvp
-            env["MESA_VK_WSI_PRESENT_MODE"] = "immediate"
-        if os.environ.get("XD_BOOT_ENV"):
-            for kv in os.environ["XD_BOOT_ENV"].split():
-                k, _, v = kv.partition("=")
-                env[k] = v
-        xv = None
-        fb = os.path.join(self.cache, "bootstrap.fb")
-        if bt.get("headless", True) and shutil.which("Xvfb"):
-            fb = os.path.join(self.cache, "bootstrap.fb")
-            shutil.rmtree(fb, ignore_errors=True)
-            os.makedirs(fb)
-            xv, display = start_xvfb(fb, display)
-            env["DISPLAY"] = display
-        elif display:
-            env["DISPLAY"] = display
-        try:
-            with open(lp, "w") as lf:
-                p = subprocess.Popen([os.path.join(self.cache, "bin", exe)], cwd=os.path.join(self.cache, "bin"), env=env,
-                                     stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
-                for i in range(int(seconds * 2)):
-                    time.sleep(0.5)
-                    prog.sub(i / (seconds * 2), None)
-                    if p.poll() is not None:
-                        break
-                alive = p.poll() is None
-                if alive and os.path.isfile(os.path.join(fb, "Xvfb_screen0")):
-                    # capture de l'ecran (reste dans le cache, jamais versionnee)
-                    subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "xwd2png.py"), os.path.join(fb, "Xvfb_screen0"),
-                                    os.path.join(self.cache, "bootstrap.png")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if alive:
-                    os.killpg(p.pid, signal.SIGTERM)
-                    try:
-                        p.wait(10)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(p.pid, signal.SIGKILL)
-        finally:
-            if xv:
-                xv.terminate()
-        text = open(lp, errors="replace").read()
-        logs = os.path.join(self.cache, "bin", "logs")
-        if os.path.isdir(logs):   # le journal du jeu (REXLOG) est dans bin/logs/, pas sur la sortie standard
-            newest = sorted(os.listdir(logs), key=lambda f: os.path.getmtime(os.path.join(logs, f)))[-1:]
-            for f in newest:
-                text += open(os.path.join(logs, f), errors="replace").read()
-        if "FATAL" in text or "Segmentation" in text:
-            pat_ = r"Call to invalid or unregistered function at guest address 0x([0-9A-Fa-f]{8})"
-            m = re.search(pat_, text)
-            if m and self.mode == "generic":
-                # fonction invoquee par pointeur que l'analyse statique n'a pas vue : declaree dans le cache utilisateur, a la prochaine
-                # construction le codegen l'inclut (boucle « jouer -> reconstruire », docs/jeux.md)
-                # XD_BOOT_COLLECT=1 : regroupe toutes les adresses distinctes du journal (un seul codegen pour plusieurs). Defaut : la 1re seule.
-                addrs = sorted({int(x, 16) for x in re.findall(pat_, text)}) if os.environ.get("XD_BOOT_COLLECT") else [int(m.group(1), 16)]
-                up = user_functions_path(self.info["title_id"])
-                os.makedirs(os.path.dirname(up), exist_ok=True)
-                with open(up, "a") as f:
-                    for a in addrs:
-                        f.write(f"0x{a:08X} = {{}}  # appelee a l'execution sans etre declaree (bootstrap)\n")
-                a = addrs[0]
-                more = f" (+{len(addrs) - 1} autre(s))" if len(addrs) > 1 else ""
-                raise MissingFunction(f"test d'amorcage : fonction 0x{a:08X}{more} non declaree au codegen, ajoutee a {up} ; relancer la "
-                                      f"construction (boucle jouer -> reconstruire), voir {lp}",
-                                      details={"address": f"0x{a:08X}", "addresses": [f"0x{x:08X}" for x in addrs], "log": lp})
-            raise RecipeError("test d'amorcage : erreur fatale, voir " + lp)
-        absent = [pat for pat in bt.get("expect", []) if pat not in text]
-        if absent:
-            raise RecipeError(f"test d'amorcage : '{absent[0]}' absent du journal ({lp})",
-                              details={"expect_absent": absent, "log": lp})
-        if not alive:
-            raise RecipeError("test d'amorcage : le jeu s'est arrete avant " + str(seconds) + " s, voir " + lp)
-
-    def do_bootstrap_loop(self, prog):
-        """Mode generique : amorcage -> fonction manquante -> codegen (une passe, reprise) -> compilation incrementale -> amorcage.
-        Dernier filet apres la decouverte statique ; XD_BOOT_LOOPS borne le nombre de tours (defaut 12, 0 = aucun)."""
-        turns = int(os.environ.get("XD_BOOT_LOOPS", "12")) if self.mode == "generic" else 0
-        self.boot_turns = 0
-        while True:
-            try:
-                return self.do_bootstrap(prog)
-            except MissingFunction as e:
-                if self.boot_turns >= turns:
-                    raise
-                self.boot_turns += 1
-                log(f"{e}")
-                log(f"tour {self.boot_turns}/{turns} de la boucle d'amorcage : codegen et compilation incrementale")
-                t = time.time()
-                prog.update(message=f"fonction manquante a l'execution : reconstruction ({self.boot_turns})")
-                self.do_codegen(prog)
-                self.do_compile(prog)
-                self.t.setdefault("boot_loop", []).append(round(time.time() - t, 1))
-
     # -- orchestration
     def run(self):
         self.do_identify()
@@ -1525,7 +1373,7 @@ class Build:
             log(f"purge des anciens caches ignoree : {e}")
         est = sum(self.recipe.get("build", {}).get("estimate_minutes", {"x": 30}).values()) * 60
         em = self.recipe.get("build", {}).get("estimate_minutes", {})
-        weights = {"identify": 3, "prepare": 3, "extract": 10, "scaffold": 5, "bootstrap": self.recipe.get("bootstrap", {}).get("seconds", 40)}
+        weights = {"identify": 3, "prepare": 3, "extract": 10, "scaffold": 5}
         weights.update({k: v * 60 for k, v in em.items() if k in STAGES})
         prog = Progress(self.cache, est, weights)
         prog.update(title_id=info["title_id"], name=self.name, cache=self.cache, source=self.game_dir, failure="")
@@ -1541,14 +1389,13 @@ class Build:
         t0 = time.time()
         steps = [("identify", None), ("prepare", self.do_prepare), ("extract", self.do_extract),
                  ("scaffold", self.do_scaffold), ("codegen", self.do_codegen), ("shaders", self.do_shaders),
-                 ("compile", self.do_compile), ("bootstrap", self.do_bootstrap_loop)]
+                 ("compile", self.do_compile)]
         msgs = {"identify": f"XEX {info['title_id']} v{info['version']} " + ("reconnu" if self.mode == "recipe" else
                                                                        "sans recette : mode generique (" + self.generic_reason + ")"),
                 "prepare": "controles", "extract": "source du jeu",
                 "scaffold": "projet de la recette" if self.mode == "recipe" else "analyse D3D (motifs de code) et projet generique",
                 "codegen": "recompilation du XEX en C++ (rexglue codegen)",
-                "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native",
-                "bootstrap": "test d'amorcage"}
+                "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native"}
         try:
             for name, fn in steps:
                 if name not in self.stages:
