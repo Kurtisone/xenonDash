@@ -65,6 +65,16 @@ std::array<uint8_t, 32> Mac(const uint8_t* hash) {
 
 }  // namespace
 
+namespace dash::localkey {
+// Signature locale d'un hachage SHA-1, telle que XeKeysConsolePrivateKeySign l'écrit (paquets installés par l'hôte, dash_library.cpp).
+void Sign(const uint8_t* hash, uint8_t* sig) {
+  const auto mac = Mac(hash);
+  std::memset(sig, 0, kSignatureSize);
+  std::memcpy(sig, mac.data(), mac.size());
+  std::memcpy(sig + 32, kTag, sizeof kTag);
+}
+}  // namespace dash::localkey
+
 // XeKeysConsolePrivateKeySign(hachage SHA-1 (20 octets), signature (256 octets)) : 1 (BOOL) si signé.
 REX_HOOK_RAW(__imp__XeKeysConsolePrivateKeySign) {
   const uint32_t hash = ctx.r3.u32, sig = ctx.r4.u32;
@@ -72,10 +82,7 @@ REX_HOOK_RAW(__imp__XeKeysConsolePrivateKeySign) {
     ctx.r3.u64 = 0;
     return;
   }
-  const auto mac = Mac(base + hash);
-  std::memset(base + sig, 0, kSignatureSize);
-  std::memcpy(base + sig, mac.data(), mac.size());
-  std::memcpy(base + sig + 32, kTag, sizeof kTag);
+  dash::localkey::Sign(base + hash, base + sig);
   ctx.r3.u64 = 1;
 }
 

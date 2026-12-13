@@ -37,6 +37,7 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/user_module.h>
+#include <rex/system/xenumerator.h>
 #include <rex/system/xam/user_profile.h>
 #include <rex/system/xex_module.h>
 #include <rex/system/xobject.h>
@@ -1308,6 +1309,26 @@ bool XamNotifications() {
   return on;
 }
 
+namespace {
+bool FamilyViaXam(const char* var) {
+  const auto hle = [](const char* v) {
+    const char* e = std::getenv(v);
+    return e && std::string_view(e) == "hle";
+  };
+  return dash::xamrt::TitleMode() || (ProfileModeXam() && !hle(var) && !hle("DASH_XAM_IMPORTS"));
+}
+}  // namespace
+
+bool ContentViaXam() {
+  static const bool on = FamilyViaXam("DASH_XAM_CONTENT");
+  return on;
+}
+
+bool GamesViaXam() {
+  static const bool on = FamilyViaXam("DASH_XAM_GAMES");
+  return on;
+}
+
 bool WaitXam() {
   const auto t0 = std::chrono::steady_clock::now();
   while (!g_configured.load()) {
@@ -1832,6 +1853,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     redirect_list += kAvatarImports;
     redirect_list += std::string(",") + kNuiImports;
     if (XamNotifications()) redirect_list += ",XNotifyGetNext";
+    if (ContentViaXam())
+      redirect_list += ",XamContentCreate,XamContentCreateDeviceEnumerator,XamContentDelete,XamContentGetDeviceState";
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
     REXLOG_INFO("[xamredir] DASH_PROFILE_MODE=xam : redirections {}", redirect_list);
   } else {
@@ -2219,7 +2242,19 @@ DASH_XAM_REDIRECT_HOOK(XamUserReadProfileSettingsEx)
 DASH_XAM_REDIRECT_HOOK(XamUserCheckPrivilege)
 DASH_XAM_REDIRECT_HOOK(XamUserIsOnlineEnabled)
 DASH_XAM_REDIRECT_HOOK(XamUserAreUsersFriends)
-DASH_XAM_REDIRECT_HOOK(XamEnumerate)
+// XamEnumerate(poignée, ...) : commun à tous les énumérateurs. La poignée dit qui l'a créée : un XEnumerator du runtime (accroches de
+// common/) est lu par le HLE, tout autre objet est un énumérateur de XAM recompilé. LookupObject<T> rend vide si le type diffère.
+static dash::xamredir::Slot g_slot_XamEnumerate{"XamEnumerate"};
+REX_HOOK_RAW(__imp__XamEnumerate) {
+  if (!dash::xamrt::TitleMode() && dash::xamredir::ProfileModeXam()) {
+    if (REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEnumerator>(ctx.r3.u32)) {
+      static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamEnumerate");
+      if (hle) return hle(ctx, base);
+    }
+    if (dash::xamredir::WaitXam() && dash::xamredir::CallXamExport("XamEnumerate", ctx, base)) return;
+  }
+  dash::xamredir::Dispatch(g_slot_XamEnumerate, ctx, base);
+}
 DASH_XAM_REDIRECT_HOOK(XamContentCreate)
 DASH_XAM_REDIRECT_HOOK(XamContentDelete)
 DASH_XAM_REDIRECT_HOOK(XamContentCreateDeviceEnumerator)

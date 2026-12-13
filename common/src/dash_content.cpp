@@ -48,6 +48,10 @@ uint64_t LocalXuid();
 std::string Gamertag();
 }  // namespace dash::profile
 
+namespace dash::library {
+void SyncPackages();  // dash_library.cpp
+}
+
 namespace dash::disc {
 std::vector<uint8_t> IconFor(const launch::Game& g);
 }
@@ -211,8 +215,6 @@ void ScanDir(uint64_t xuid, std::vector<Item>& out) {
 
 }  // namespace
 
-namespace {
-
 // Taille d'un jeu de la bibliothèque : sa source (`recipe` : dossier, ISO, ou dossier du .xex), sinon `cwd`.
 // Calculée une fois par source (un dossier extrait compte des milliers de fichiers).
 uint64_t InstalledSize(const launch::Game& g) {
@@ -237,8 +239,6 @@ uint64_t InstalledSize(const launch::Game& g) {
   }
   return cache[(g.recipe.empty() ? g.cwd : g.recipe)] = size;
 }
-
-}  // namespace
 
 // Contenu filtré : titre 0 = tous, type kAnyType = tous. `every_owner` : celui de tous les profils (explorateur de
 // stockage) ; sinon profil local et contenu partagé. Les profils eux-mêmes sont toujours tous listés.
@@ -681,15 +681,26 @@ int32_t XamUniSortCmpString_entry(mapped_void a, mapped_void b, u32 max_chars, u
 }  // namespace
 }  // namespace dash::content
 
-DASH_XAM_TITLE_HOOK(XamContentAggregateCreateEnumerator, dash::content::XamContentAggregateCreateEnumerator_entry)
-DASH_XAM_TITLE_HOOK(XamContentCreateEnumeratorInternal, dash::content::XamContentCreateEnumeratorInternal_entry)
-DASH_XAM_TITLE_HOOK(XamContentGetMetaDataInternal, dash::content::XamContentGetMetaDataInternal_entry)
-DASH_XAM_TITLE_HOOK(XamContentDeleteInternal, dash::content::XamContentDeleteInternal_entry)
-DASH_XAM_TITLE_HOOK(XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
-DASH_XAM_TITLE_HOOK(XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
-DASH_XAM_TITLE_HOOK(XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
+// Énumérateurs de contenu : avec XAM recompilé, les jeux de la bibliothèque sont d'abord mis à jour comme paquets de la console
+// (dash_library.cpp), puis XAM énumère son disque.
+#define DASH_CONTENT_ENUMERATOR(name)                                                                  \
+  REX_HOOK_RAW(__imp__##name) {                                                                        \
+    DASH_XAM_TITLE(name);                                                                              \
+    if (dash::xamredir::ContentViaXam() && dash::xamredir::WaitXam()) {                                \
+      dash::library::SyncPackages();                                                          \
+      if (dash::xamredir::CallXamExport(#name, ctx, base)) return;                                     \
+    }                                                                                                  \
+    rex::ppc::HostToGuestFunction<dash::content::name##_entry>(ctx, base);                             \
+  }
+DASH_CONTENT_ENUMERATOR(XamContentAggregateCreateEnumerator)
+DASH_CONTENT_ENUMERATOR(XamContentCreateEnumeratorInternal)
+DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentGetMetaDataInternal, dash::content::XamContentGetMetaDataInternal_entry)
+DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentDeleteInternal, dash::content::XamContentDeleteInternal_entry)
+DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
+DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
+DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
 DASH_XAM_FWD_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
-DASH_XAM_TITLE_HOOK(XamContentCreateEnumerator, dash::content::XamContentCreateEnumerator_entry)
+DASH_CONTENT_ENUMERATOR(XamContentCreateEnumerator)
 
 // « Delete Profile and Items » : le Dashboard appelle XamProfileDelete (les sauvegardes avec).
 REX_HOOK_RAW(__imp__XamProfileDelete) {
@@ -713,6 +724,7 @@ REX_HOOK_RAW(__imp__XamProfileDelete) {
 // (sub_922293F0 : memset(+38364, 0, 36) dans l'enregistrement d'une tâche de chargement CLoaderTask) ; sans
 // réussite de l'appel (sub_9222B550), la tâche échoue et « My Games » reste grisé. Contenu : zéros (voir docs/technique.md).
 REX_HOOK_RAW(__imp__XamContentGetAttributesInternal) {
+  DASH_XAM_FAMILY(ContentViaXam, XamContentGetAttributesInternal);
   DASH_XAM_TITLE(XamContentGetAttributesInternal);
   uint32_t out = ctx.r4.u32;
   if (out) std::memset(base + out, 0, 36);

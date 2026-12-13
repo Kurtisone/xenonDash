@@ -111,7 +111,25 @@ bool ShowXamToast(const char16_t* text);
 // contexte de l'appelant (sa pile sert de tampon).
 uint64_t UserXuid(const PPCContext& ctx, uint8_t* base, uint32_t user);
 
+// Familles dont les données sont tenues par XAM recompilé en mode profil XAM (et toujours en mode titre) : le contenu et le
+// stockage (DASH_XAM_CONTENT=hle : accroches de common/, comparaison), les succès, jeux joués et images (DASH_XAM_GAMES=hle).
+bool ContentViaXam();
+bool GamesViaXam();
+
 }  // namespace dash::xamredir
+
+// Accroche d'une de ces familles : exécute l'export de XAM recompilé quand `family` est vraie, après la liaison de XAM (une poignée
+// créée par le runtime avant elle ne serait pas lisible par XAM). À placer en tête du corps d'une accroche brute.
+#define DASH_XAM_FAMILY(family, name)                                                                   \
+  DASH_XAM_TITLE(name);                                                                                 \
+  if (dash::xamredir::family() && dash::xamredir::WaitXam() && dash::xamredir::CallXamExport(#name, ctx, base)) return
+
+// Idem pour une accroche typée.
+#define DASH_XAM_FAMILY_HOOK(family, name, function)                                                    \
+  extern "C" REX_FUNC(__imp__##name) {                                                                  \
+    DASH_XAM_FAMILY(family, name);                                                                      \
+    rex::ppc::HostToGuestFunction<function>(ctx, base);                                                 \
+  }
 
 // Accroche typée (comme REX_HOOK) qui, en mode profil XAM, exécute l'export de XAM recompilé de même nom.
 #define DASH_XAM_FWD_HOOK(name, function)                                                               \
