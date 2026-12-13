@@ -14,6 +14,7 @@
 // démonte. Les autres contenus passent au runtime.
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -171,6 +172,24 @@ REX_HOOK_RAW(__imp__XamContentCreateInternal) {
     }
   }
   rex::ppc::HostToGuestFunction<rex::kernel::xam::XamContentCreateInternal_entry>(ctx, base);
+}
+
+// Licence du titre : toutes les copies sont traitées comme des jeux complets (bit 0), y compris les dossiers extraits,
+// qui n'ont plus l'en-tête de paquet portant la licence. REX_LICENSE_MASK=0 rend la version d'essai. Sans
+// DASH_XAM_TITLE : XAM recompilé hébergé par le jeu répondrait « aucune licence ».
+// XamContentGetLicenseMask(&masque, overlapped)
+REX_HOOK_RAW(__imp__XamContentGetLicenseMask) {
+  const uint32_t mask_ptr = ctx.r3.u32, ov = ctx.r4.u32;
+  const char* env = std::getenv("REX_LICENSE_MASK");
+  const uint32_t mask = env && *env ? static_cast<uint32_t>(std::strtoul(env, nullptr, 0)) : 1u;
+  if (mask_ptr) *reinterpret_cast<uint32_t*>(base + mask_ptr) = __builtin_bswap32(mask);
+  REXLOG_INFO("[dash] XamContentGetLicenseMask -> {:08X}", mask);
+  if (ov) {
+    rex::system::kernel_state()->CompleteOverlappedImmediate(ov, 0);
+    ctx.r3.u64 = 0x3E5;  // ERROR_IO_PENDING
+    return;
+  }
+  ctx.r3.u64 = 0;
 }
 
 REX_HOOK_RAW(__imp__XamContentClose) {

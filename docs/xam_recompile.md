@@ -118,6 +118,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - `Account` 24 B (`XDASHOBF`, len, CRC-32) + plaintext (`kernel_obfuscate.cpp`); HMAC-SHA-256 random local key `<état>/local_console.key` (`kernel_localkey.cpp`); offline XUID `0xE…` (`818AFAD0`). ✗ fabricated console key. Reset: delete `profiles/<XUID>` + `Content/<XUID>`.
 - `dash_auto_profile`=false: without profile empty gamertag, success.
 - Storage: HDD capacity/free = host filesystem of `\Device\Harddisk0\Partition1` (`HostPathDevice`, 16 KiB clusters; name `Hard Drive`; ODD not enumerated). Storage lists (`dash_content.cpp`): every `Content/<XUID>/FFFE07D1/00010000/<XUID>` (name = gamertag from `profiles/<XUID>/Account`) + content of every `profiles/<XUID>/Content` + XAM's packages `Content/<XUID>/<title>/<type>/` (saves; size = header + volume `.stfs/<rel>`, removed with it); virtual profile only outside XAM mode. Profile delete/move/copy refused; XAM package move/copy refused.
+- Storage list: `dash.xex` enumerates once at boot; re-reads only on `XN_SYS_STORAGEDEVICESCHANGED` 0xB (measured 13/12: 0xA, 0xE, 0x11, 0x02000007, 0x02000009 ✗). Recompiled XAM broadcasts do not reach it → host 0xB after `XamProfileCreate`, at HLE sync (✓ bench 4 → 5 items; Deck ?). Diag: `DASH_TEST_XNOTIFY_HOST=1` (broadcast to `dash.xex`; `_ID` = list `a,b,c`, 6 s apart).
 - Bench ✓: "No Profiles Found" → createprofile + vk → `XamProfileCreate` → Logon → My Xbox; restart "1 Profile Found". XMB gamertag: HLE sync (`760dc82`). `DASH_TEST_SIGNIN`.
 
 ## Extended system partition
