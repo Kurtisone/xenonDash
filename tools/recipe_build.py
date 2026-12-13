@@ -1295,6 +1295,9 @@ class Build:
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
               f"-DXD_SHADER_CACHE={os.path.join(self.cache, 'shaders', 'shader_cache.cpp')}",
               f"-DXD_NGPU_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
+        # pkg-config vient de la toolchain de l'AppImage, montee sous un chemin different a chaque lancement : le chemin garde
+        # dans le cache CMake du jeu n'existe plus a la recompilation suivante (« PkgConfig::LIBUSB ... not found », 13/12)
+        cm += ["-UPKG_CONFIG_EXECUTABLE", "-U__pkg_config*", "-ULIBUSB*", "-Upkgcfg_lib_*"]
         if getattr(self, "xam", False):
             # routage des imports xam.xex du jeu vers XAM recompile (definitions faibles ; common/ l'emporte quand il les accroche)
             run_logged([sys.executable, os.path.join(TOOLS, "gen_title_xam_imports.py"),

@@ -11,7 +11,8 @@
 - ✓ 4/12: skeleton tracked (state 2) on replay `rec4`/`rec5` in FIRSTUSE (`wt-squelette`); real sensor to verify.
 - 13/12: unhooked `dash.xex` XAM imports → recompiled XAM, `XamGetSystemVersion` = 13604 (was 0) → `xam_recompile.md`; ✓ bench, ✓ Deck 13/12 (Kinect, profile creation). A/B `DASH_XAM_IMPORTS=hle`.
 - ⚠ Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
-- 13/12, to verify on Deck: new profile in Storage without restart (`xam_recompile.md`); Trials Fusion full game (licence → `jeux.md`, games relink once).
+- ✓ Deck 13/12: new profile in Storage without restart. Trials Fusion relink failed (stale `pkg-config` path, fixed → `jeux.md`), retry; full-game licence not yet seen.
+- Open (Deck 13/12, no session log yet): profile delete (refused by design, `dash_content.cpp`, `xam_hle.txt` `XamProfileDelete` → user wants it); « Customize » in avatar choice does nothing (createprofile → MiniCreator option 2, `xam_recompile.md`?); saves listed as unknown game (title name ?); Switch profile does not return to the menu.
 - Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 
 ## ⚠ Major traps (full list: `banc.md`)
