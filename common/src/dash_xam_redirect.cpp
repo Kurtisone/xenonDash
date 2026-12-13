@@ -104,6 +104,8 @@ PPCFunc* FindHle(const std::string& sym) {
 
 void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base);
 void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted);
+// Posé par XamProfileCreate (createprofile.xex), consommé à l'alignement sur le nouveau compte.
+std::atomic<bool> g_profile_created{false};
 void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base);
 void NoteAvatarManifestChanged(uint32_t hr);
 std::atomic<int> g_manifest_refresh{0};  // lectures du manifeste restant à tenter après XamAvatarSetManifest
@@ -309,6 +311,12 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
   REXLOG_INFO("[xamredir] profil HLE aligné sur le compte XAM connecté (emplacement {}) : XUID {:016X} -> {:016X}, gamertag '{}'",
               user, profile->xuid(), xuid, gamertag);
   profile->SetIdentity(xuid, gamertag);
+  // Le Dashboard n'énumère le stockage qu'au démarrage et ne relit la liste que sur XN_SYS_STORAGEDEVICESCHANGED (0xB, mesuré
+  // au banc ; 0xA, 0xE et 0x02000007 sans effet) ; la diffusion de XAM recompilé n'atteint pas ses écouteurs.
+  if (g_profile_created.exchange(false)) {
+    REXLOG_INFO("[xamredir] profil créé : XN_SYS_STORAGEDEVICESCHANGED diffusé (liste du stockage)");
+    ks->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);
+  }
 }
 
 // Manifeste d'avatar (réglage 0x63E80044, 1000 octets) du compte connecté dans XAM recompilé, lu par XamAvatarGetManifestLocalUser
@@ -1524,6 +1532,7 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       imp.fn.store(fn);
     }
   }
+  if (std::string_view(imp.name) == "XamProfileCreate") g_profile_created.store(true);
   const uint64_t n = imp.calls.fetch_add(1) + 1;
   if (n == 1) {
     REXLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
@@ -1779,6 +1788,18 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     const char* p = std::getenv("DASH_TEST_XNOTIFY_PARAM");
     const uint32_t id = i ? static_cast<uint32_t>(std::strtoul(i, nullptr, 16)) : 0x6001Au;
     const uint32_t param = p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0;
+    // DASH_TEST_XNOTIFY_HOST=1 : diffusion par le runtime (écouteurs de dash.xex) au lieu de XAM recompilé.
+    if (std::getenv("DASH_TEST_XNOTIFY_HOST")) {   // ID = liste « a,b,c » : une diffusion toutes les 6 s
+      for (const char* q = i; q && *q;) {
+        char* end = nullptr;
+        const uint32_t one = static_cast<uint32_t>(std::strtoul(q, &end, 16));
+        REXLOG_INFO("[notify] test : {:08X} paramètre {:08X} diffusée au Dashboard", one, param);
+        k->BroadcastNotification(rex::system::XNotificationID(one), param);
+        q = *end == ',' ? end + 1 : nullptr;
+        std::this_thread::sleep_for(std::chrono::seconds(6));
+      }
+      return;
+    }
     if (auto* ts = rex::runtime::ThreadState::Get()) {
       PPCContext ctx = *ts->context();
       ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
