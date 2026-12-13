@@ -61,6 +61,7 @@ struct Item {
   std::string file_name;  // nom du paquet sur le disque
   std::u16string name;    // nom affiché
   std::u16string desc;
+  std::u16string title_name;  // nom du jeu porté par l'en-tête (+0x1691)
   std::vector<uint8_t> thumb;  // PNG
   uint64_t file_size = 0;
   std::filesystem::path path;  // vide pour le paquet de profil virtuel
@@ -97,6 +98,7 @@ bool ReadHeader(const std::filesystem::path& path, Item& out) {
   // 18 langues de 0x80 octets : première non vide (l'anglais est en tête).
   for (int i = 0; i < 18 && out.name.empty(); i++) out.name = WStr(&h[0x411 + i * 0x80], 0x80);
   for (int i = 0; i < 18 && out.desc.empty(); i++) out.desc = WStr(&h[0xD11 + i * 0x80], 0x80);
+  out.title_name = WStr(&h[0x1691], 0x80);
   uint32_t tsize = BE32(&h[0x1712]);
   if (tsize && tsize <= 0x4000 && 0x171A + tsize <= got) out.thumb.assign(h.begin() + 0x171A, h.begin() + 0x171A + tsize);
   std::error_code ec;
@@ -286,6 +288,13 @@ void FillData(T* d, const Item& it) {
 // l'élément fait donc 512 octets, à zéro au-delà de la taille (un élément plus court laissait lire la pile de l'appelant).
 constexpr size_t kAggregateItemSize = 0x200;
 
+// Nom du jeu : la bibliothèque, sinon celui que porte l'en-tête du paquet.
+std::u16string TitleName(const Item& it) {
+  for (auto& g : launch::Games())
+    if (g.title_id == it.title_id) return achievements::Utf8ToUtf16(g.name);
+  return it.title_name;
+}
+
 class AggregateEnumerator : public system::XStaticUntypedEnumerator {
  public:
   AggregateEnumerator(system::KernelState* ks) : XStaticUntypedEnumerator(ks, 1, kAggregateItemSize) {}
@@ -312,6 +321,10 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
       d->xuid = it.xuid;
       d->title_id = it.title_id;
       *reinterpret_cast<be<uint64_t>*>(raw + 0x148) = it.file_size;
+      // +0x158 : nom du jeu, titre du groupe dans l'explorateur de stockage (« Unknown Game » sinon ; sub_922D3268). +506 reste nul.
+      const std::u16string game = TitleName(it);
+      for (size_t i = 0; i < game.size() && i < 80; i++)
+        *reinterpret_cast<be<uint16_t>*>(raw + 0x158 + 2 * i) = static_cast<uint16_t>(game[i]);
       n++;
     }
   }
@@ -370,6 +383,22 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
 constexpr uint32_t kMetaStart = 0x344, kMetaEnd = 0x971A, kMetaSize = kMetaEnd - kMetaStart;
 static_assert(kMetaSize == 0x93D6);
 
+// Nom du jeu (+0x1691) : l'explorateur de stockage le lit dans les métadonnées d'un élément par jeu (« Unknown Game » s'il
+// manque : élément virtuel de la bibliothèque, paquet écrit par un jeu recompilé) ; il est repris de la bibliothèque.
+static void FillTitleName(uint8_t* meta, uint32_t title_id) {
+  uint8_t* out = meta + 0x1691 - kMetaStart;
+  if (out[0] || out[1]) return;
+  for (auto& g : launch::Games()) {
+    if (g.title_id != title_id) continue;
+    const auto name = achievements::Utf8ToUtf16(g.name);
+    for (size_t i = 0; i < name.size() && i < 0x3F; i++) {
+      out[i * 2] = uint8_t(name[i] >> 8);
+      out[i * 2 + 1] = uint8_t(name[i]);
+    }
+    return;
+  }
+}
+
 u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u32 flags) {
   (void)flags;
   if (!item_ptr || !out) return X_E_INVALIDARG;
@@ -390,11 +419,13 @@ u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u
         m[0x411 - kMetaStart + i * 2] = uint8_t(it.name[i] >> 8);
         m[0x411 - kMetaStart + i * 2 + 1] = uint8_t(it.name[i]);
       }
+      FillTitleName(m, it.title_id);
       return X_ERROR_SUCCESS;
     }
     std::ifstream f(it.path, std::ios::binary);
     f.seekg(kMetaStart);
     f.read(reinterpret_cast<char*>(m), kMetaSize);
+    FillTitleName(m, it.title_id);
     if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) {  // nom affiché : le gamertag, pas le XUID de l'en-tête
       uint8_t* name = m + 0x411 - kMetaStart;
       std::memset(name, 0, 0x80);
@@ -427,6 +458,33 @@ u32 XamContentGetLocalizedString_entry(mapped_void meta_ptr, mapped_void name, u
   return X_ERROR_SUCCESS;
 }
 
+// Suppression d'un profil (« Delete Profile Only » : XamContentDeleteInternal sur son paquet). Les sauvegardes restent
+// (« and Items » les supprime une à une avant). profiles/<XUID> est le volume du paquet : tout part sauf son dossier Content.
+static X_RESULT DeleteProfile(const Item& it) {
+  namespace fs = std::filesystem;
+  auto* ks = system::kernel_state();
+  if (auto* ts = rex::runtime::ThreadState::Get(); ts && dash::xamredir::ProfileModeXam()) {
+    PPCContext ctx = *ts->context();
+    ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x400;
+    ctx.r3.u64 = it.xuid;
+    const bool called = dash::xamredir::CallXamExport("XamProfileDelete", ctx, ks->memory()->virtual_membase());
+    REXLOG_INFO("[dash] XamProfileDelete({:016X}) de XAM recompilé {} -> {:#x}", it.xuid, called ? "appelé" : "absent", ctx.r3.u32);
+  }
+  std::error_code ec;
+  fs::remove(it.path, ec);
+  if (ec) return X_ERROR_ACCESS_DENIED;
+  const fs::path volume = profile::ProfileDir(it.xuid);
+  for (auto& e : fs::directory_iterator(volume, ec))
+    if (e.path().filename() != "Content") {
+      std::error_code rm;
+      fs::remove_all(e.path(), rm);
+    }
+  fs::remove(volume, ec);  // seulement s'il est vide
+  REXLOG_INFO("[dash] profil {:016X} supprimé", it.xuid);
+  ks->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);  // liste du stockage
+  return X_ERROR_SUCCESS;
+}
+
 // --- Suppression ------------------------------------------------------------------
 // XamContentDeleteInternal(élément, overlapped) : supprime le paquet (ou renvoie une erreur).
 u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
@@ -439,8 +497,9 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
     const uint64_t owner = uint64_t(d->xuid);
     for (auto& it : List(title, type, true)) {
       if (it.file_name != file || (owner && it.xuid && it.xuid != owner)) continue;
-      // Profil : ni virtuel ni réel (retirer le seul paquet laisserait son volume profiles/<XUID>).
-      if (it.path.empty() || it.type == kTypeGamerProfile) { result = X_ERROR_ACCESS_DENIED; break; }
+      if (it.path.empty()) { result = X_ERROR_ACCESS_DENIED; break; }  // élément virtuel
+      // Profil : XAM recompilé d'abord (il déconnecte et oublie le compte), puis le paquet et son volume.
+      if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) { result = DeleteProfile(it); break; }
       std::error_code ec;
       const auto volume = VolumeOf(it.path);
       std::filesystem::remove(it.path, ec);
