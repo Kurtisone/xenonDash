@@ -133,6 +133,18 @@ UserProfile::UserProfile() {
   AddSetting(std::make_unique<BinarySetting>(0x63E83FFD));
 }
 
+namespace {
+UserProfile::OtherResolver g_other_resolver = nullptr;
+}
+
+void UserProfile::SetOtherResolver(OtherResolver resolver) {
+  g_other_resolver = resolver;
+}
+
+UserProfile* UserProfile::Other(uint64_t xuid) {
+  return g_other_resolver ? g_other_resolver(xuid) : nullptr;
+}
+
 void UserProfile::SetIdentity(uint64_t xuid, std::string name) {
   if (xuid != 0) {
     xuid_ = xuid;

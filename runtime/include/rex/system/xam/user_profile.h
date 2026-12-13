@@ -229,6 +229,12 @@ class UserProfile {
   void AddSetting(std::unique_ptr<Setting> setting);
   Setting* GetSetting(uint32_t setting_id);
 
+  // Another local account whose settings a title reads by XUID (Dashboard "Sign In" tiles): the host app returns a profile
+  // carrying them, or nullptr. Without a resolver only the signed-in user exists.
+  using OtherResolver = UserProfile* (*)(uint64_t xuid);
+  static void SetOtherResolver(OtherResolver resolver);
+  static UserProfile* Other(uint64_t xuid);
+
  private:
   uint64_t xuid_;
   std::string name_;

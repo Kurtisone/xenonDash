@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <cstdio>
@@ -26,6 +28,7 @@
 #include <fmt/format.h>
 
 #include "dash_gamerpic.h"
+#include "dash_gpd.h"
 #include "dash_xam_redirect.h"
 
 #include <rex/cvar.h>
@@ -332,6 +335,9 @@ std::vector<uint8_t> ReadFromXzp(const std::vector<uint8_t>& xzp, const std::str
 std::vector<uint8_t> LoadGamerPic(uint64_t xuid, bool small) {
   auto custom = ReadFile(ProfileDir(xuid) / (small ? "gamerpic_small.png" : "gamerpic.png"));
   if (!custom.empty()) return custom;
+  // Image choisie dans le Dashboard : XAM recompilé l'écrit dans le volume du profil.
+  custom = ReadFile(ProfileDir(xuid) / (small ? "tile_32.png" : "tile_64.png"));
+  if (!custom.empty()) return custom;
 
   uint32_t n = uint32_t(std::clamp(REXCVAR_GET(dash_gamerpic), 0, 12));
   auto name = fmt::format("{}_fffe07d10002{:04x}0001{:04x}.png", small ? 32 : 64, n, n);
@@ -382,10 +388,8 @@ u32 XamReadTileEx_entry(u32 tile_type, u32 title_id, u64 tile_id, u32 user_index
 // Le Dashboard lit la carte en une requête (type de joueur, image, Gamerscore, zone, réputation,
 // devise, région, 0x1004003A). Le runtime fait échouer TOUTE la requête si un seul réglage lui est
 // inconnu : on déclare les manquants et on applique les valeurs de la ligne de commande.
-void ApplyProfileSettings() {
+static void ApplyCardSettings(system::xam::UserProfile* profile, int32_t gamerscore, std::vector<uint8_t> manifest) {
   using Profile = system::xam::UserProfile;
-  auto* profile = system::kernel_state()->user_profile();
-  if (!profile) return;
   constexpr uint32_t kGamerType = 0x10040001;       // XPROFILE_GAMER_TYPE
   constexpr uint32_t kGamercardCred = 0x10040006;   // XPROFILE_GAMERCARD_CRED (Gamerscore)
   constexpr uint32_t kGamercardZone = 0x10040004;   // XPROFILE_GAMERCARD_ZONE
@@ -397,17 +401,50 @@ void ApplyProfileSettings() {
   // Réglages lus toutes les 5 s par le hub Kinect/Metro pour décider si le profil est connecté (sans eux le runtime fait
   // échouer toute la requête : « Sign In / 1 Profile Found ») : 0x63E80044 (binaire, 0x3E8 octets), 0x7008004F (date),
   // 0x61180050 (binaire, 0x118 octets). Valeurs « vides » (profil sans données Live).
-  profile->AddSetting(std::make_unique<Profile::BinarySetting>(0x63E80044, std::vector<uint8_t>(0x3E8, 0)));
+  manifest.resize(0x3E8, 0);
+  profile->AddSetting(std::make_unique<Profile::BinarySetting>(0x63E80044, std::move(manifest)));
   profile->AddSetting(std::make_unique<Profile::DateTimeSetting>(0x7008004F, 0));
   profile->AddSetting(std::make_unique<Profile::BinarySetting>(0x61180050, std::vector<uint8_t>(0x118, 0)));
-  int32_t gamerscore = REXCVAR_GET(dash_gamerscore);
-  if (gamerscore < 0) gamerscore = achievements::GpdGamerscore();
   profile->AddSetting(std::make_unique<Profile::Int32Setting>(kGamercardCred, gamerscore));
   profile->AddSetting(std::make_unique<Profile::Int32Setting>(
       kGamercardZone, std::clamp(REXCVAR_GET(dash_gamerzone), 0, 4)));
   double stars = std::clamp(REXCVAR_GET(dash_reputation), 0.0, 5.0);
   profile->AddSetting(std::make_unique<Profile::FloatSetting>(kGamercardRep, float(stars * 20.0)));
-  REXLOG_INFO("[dash] profil : Gamerscore {}, zone {}, réputation {} étoiles", gamerscore, REXCVAR_GET(dash_gamerzone), stars);
+}
+
+// Tuiles de l'écran « Sign In » : les réglages d'un autre compte du disque, lus dans son FFFE07D1.gpd (avatar ; Gamerscore
+// s'il y est, sinon 0). Sans eux le runtime répond « utilisateur inconnu » : tuile sans Gamerscore ni avatar.
+static system::xam::UserProfile* OtherProfile(uint64_t xuid) {
+  static std::mutex mutex;
+  static std::map<uint64_t, std::unique_ptr<system::xam::UserProfile>> profiles;
+  std::error_code ec;
+  if (!xuid || !std::filesystem::exists(ProfileDir(xuid) / "Account", ec)) return nullptr;
+  gpd::File file;
+  std::vector<uint8_t> manifest;
+  int32_t gamerscore = 0;
+  if (file.Load(ProfileDir(xuid) / "FFFE07D1.gpd")) {
+    // Entrée de réglage XDBF : identifiant (+0), type (+8), valeur à +16 (entier) ou taille à +16 et données à +24.
+    if (auto e = file.Get(gpd::kSetting, 0x63E80044); e && e->size() > 24) manifest.assign(e->begin() + 24, e->end());
+    if (auto e = file.Get(gpd::kSetting, 0x10040006); e && e->size() >= 20)
+      gamerscore = int32_t(uint32_t((*e)[16]) << 24 | uint32_t((*e)[17]) << 16 | uint32_t((*e)[18]) << 8 | (*e)[19]);
+  }
+  std::lock_guard lock(mutex);
+  auto& profile = profiles[xuid];
+  if (!profile) profile = std::make_unique<system::xam::UserProfile>();
+  profile->SetIdentity(xuid, "");
+  ApplyCardSettings(profile.get(), gamerscore, std::move(manifest));
+  return profile.get();
+}
+
+void ApplyProfileSettings() {
+  auto* profile = system::kernel_state()->user_profile();
+  if (!profile) return;
+  int32_t gamerscore = REXCVAR_GET(dash_gamerscore);
+  if (gamerscore < 0) gamerscore = achievements::GpdGamerscore();
+  ApplyCardSettings(profile, gamerscore, {});
+  system::xam::UserProfile::SetOtherResolver(&OtherProfile);
+  REXLOG_INFO("[dash] profil : Gamerscore {}, zone {}, réputation {} étoiles", gamerscore, REXCVAR_GET(dash_gamerzone),
+              std::clamp(REXCVAR_GET(dash_reputation), 0.0, 5.0));
 }
 
 }  // namespace dash::profile
