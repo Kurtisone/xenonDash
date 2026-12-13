@@ -47,6 +47,8 @@
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/thread_state.h>
+#include <rex/system/xthread.h>
 #include "dash_title_swap.h"
 #include <rex/kernel/xam/module.h>
 #include <rex/types.h>
@@ -814,11 +816,29 @@ BuildStatus GetBuildStatus() {
   return g_build;
 }
 
+namespace {
+// Le titre lancé est un autre processus, au XAM vierge : les comptes connectés lui passent par le fichier de session
+// (dash_session.h). Un fichier déjà présent vient d'être écrit par l'appelant (éditeur d'avatar, avec ses données de
+// lancement) : conservé.
+void HandOverSignIn() {
+  std::error_code ec;
+  if (fs::exists(dash::session::Path(), ec)) return;
+  auto* ts = rex::runtime::ThreadState::Get();
+  if (!ts) return;  // lancement hors thread invité (--dash_launch) : personne à transmettre
+  PPCContext ctx = *ts->context();
+  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, REX_KERNEL_STATE()->memory()->virtual_membase());
+  if (s.Any()) dash::session::Write(s);
+}
+}  // namespace
+
 bool LaunchGame(const Game& g0) {
   Game g = g0;
   if (!g.recipe.empty() && g.command.empty() && !PrepareRecipeGame(g)) return true;  // construction en cours : le Dashboard continue
   if (g_launching.exchange(true)) return true;  // déjà en cours
   TouchLastPlayed(g.title_id);
+  HandOverSignIn();
   std::string exe = SelfExe();
   auto args = SelfArgs();
   if (exe.empty() || args.empty()) {
