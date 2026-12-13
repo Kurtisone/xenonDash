@@ -1752,10 +1752,12 @@ void Renderer::Resolve(const ResolveCall& call) {
     push.mode = 1;
   } else if (format == RenderFormat::R8G8B8A8_UNORM) {
     push.mode = 3;
-  } else if (format == RenderFormat::R16G16_FLOAT) {
+  } else if (format == RenderFormat::R16G16_FLOAT && destFormat != 30 && destFormat != 31) {
     // A resolve converts: the EDRAM value (fixed point, -32..32) is written
     // in the destination format, here the unsigned normalized 16_16 the
-    // game fetches it as (shadow depth and mask in 0..1).
+    // game fetches it as (shadow depth and mask in 0..1). A float destination
+    // (16_FLOAT, 16_16_FLOAT) keeps the float values: Trials Fusion's log
+    // luminance is negative, and clamping it to 0 blew up the exposure.
     format = RenderFormat::R16G16_UNORM;
   }
 
