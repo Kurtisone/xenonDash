@@ -59,6 +59,17 @@ bool ProfileModeXam();
 // scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
 bool XamSceneAboveRest(const uint8_t* base);
 
+// Vrai quand les notifications du titre sont celles de XAM recompilé (écouteurs, XNotifyGetNext, diffusions) : mode titre, ou mode
+// profil XAM sauf DASH_XAM_NOTIFY=hle ou DASH_XAM_IMPORTS=hle (comparaison : files du HLE du runtime).
+bool XamNotifications();
+
+// Diffusion d'une notification par l'hôte, vers les écouteurs en service : XNotifyBroadcast de XAM recompilé (depuis un fil invité
+// dédié, après la liaison de XAM ; l'appelant n'attend pas) ou le runtime.
+void Notify(uint32_t id, uint32_t param);
+
+// Attend la liaison de XAM recompilé (15 s au plus). Faux s'il n'est toujours pas lié.
+bool WaitXam();
+
 // Exécute l'export `name` de XAM recompilé avec le contexte `ctx`. Faux (rien d'exécuté) si XAM n'est pas chargé ou n'a pas cet export.
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
 

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include <condition_variable>
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
@@ -215,9 +217,10 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
       if (before != -1 && before != state) {
         uint32_t mask = 0;
         for (uint32_t i = 0; i < 4; ++i) mask |= (last[i].load() > 0 ? 1u : 0u) << i;
-        REXLOG_INFO("[xamredir] état de connexion de l'utilisateur {} : {} -> {} : XN_SYS_SIGNINCHANGED (masque {:X}) rediffusé", user,
-                    before, state, mask);
-        if (auto* ks = g_ks.load()) ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), mask);
+        REXLOG_INFO("[xamredir] état de connexion de l'utilisateur {} : {} -> {} : masque {:X}{}", user,
+                    before, state, mask, XamNotifications() ? " (diffusé par XAM)" : " : XN_SYS_SIGNINCHANGED rediffusé");
+        if (auto* ks = g_ks.load(); ks && !XamNotifications())
+          ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), mask);
       }
     }
     return;
@@ -314,7 +317,7 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
   // XamUserGetSigninState ne part pas. Les XUID des profils de XAM commencent par 0xE (celui du HLE au démarrage, non).
   const bool switched = (profile->xuid() >> 60) == 0xE;
   profile->SetIdentity(xuid, gamertag);
-  if (switched) {
+  if (switched && !XamNotifications()) {
     REXLOG_INFO("[xamredir] compte changé sur l'emplacement {} : XN_SYS_SIGNINCHANGED rediffusé", user);
     ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), 1u << user);
   }
@@ -322,7 +325,7 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
   // au banc ; 0xA, 0xE et 0x02000007 sans effet) ; la diffusion de XAM recompilé n'atteint pas ses écouteurs.
   if (g_profile_created.exchange(false)) {
     REXLOG_INFO("[xamredir] profil créé : XN_SYS_STORAGEDEVICESCHANGED diffusé (liste du stockage)");
-    ks->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);
+    Notify(0x0000000B, 0);
   }
 }
 
@@ -378,7 +381,7 @@ void NoteAvatarManifestChanged(uint32_t hr) {
   g_manifest_refresh.store(20);
   // Les notifications de XAM recompilé n'atteignent pas l'écouteur du Dashboard (même cause que XN_SYS_SIGNINCHANGED plus haut) :
   // XN_SYS_PROFILESETTINGCHANGED (0xE), utilisateur 0, pour que le hub relise le manifeste.
-  if (auto* ks = g_ks.load()) {
+  if (auto* ks = g_ks.load(); ks && !XamNotifications()) {
     ks->BroadcastNotification(rex::system::XNotificationID(0x0000000E), 1);
   }
 }
@@ -1294,6 +1297,66 @@ bool ProfileModeXam() {
   return on;
 }
 
+bool XamNotifications() {
+  static const bool on = [] {
+    const auto hle = [](const char* var) {
+      const char* e = std::getenv(var);
+      return e && std::string_view(e) == "hle";
+    };
+    return dash::xamrt::TitleMode() || (ProfileModeXam() && !hle("DASH_XAM_NOTIFY") && !hle("DASH_XAM_IMPORTS"));
+  }();
+  return on;
+}
+
+bool WaitXam() {
+  const auto t0 = std::chrono::steady_clock::now();
+  while (!g_configured.load()) {
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(15)) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return true;
+}
+
+void Notify(uint32_t id, uint32_t param) {
+  rex::system::KernelState* ks = REX_KERNEL_STATE();
+  if (!ks) return;
+  if (!XamNotifications()) {
+    ks->BroadcastNotification(rex::system::XNotificationID(id), param);
+    return;
+  }
+  static std::mutex mu;
+  static std::condition_variable cv;
+  static std::deque<std::pair<uint32_t, uint32_t>> queue;
+  static rex::system::object_ref<rex::system::XHostThread> thread;  // vit jusqu'à la fin du processus
+  std::lock_guard<std::mutex> lock(mu);
+  queue.emplace_back(id, param);
+  cv.notify_one();
+  if (thread) return;
+  thread = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [] {
+    if (!WaitXam()) REXLOG_ERROR("[notify] XAM recompilé non lié : diffusions de l'hôte perdues");
+    for (;;) {
+      std::pair<uint32_t, uint32_t> n;
+      {
+        std::unique_lock<std::mutex> l(mu);
+        cv.wait(l, [] { return !queue.empty(); });
+        n = queue.front();
+        queue.pop_front();
+      }
+      auto* ts = rex::runtime::ThreadState::Get();
+      if (!ts) continue;
+      PPCContext ctx = *ts->context();
+      ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+      ctx.r3.u64 = n.first;
+      ctx.r4.u64 = n.second;
+      const bool ok = CallXamExport("XNotifyBroadcast", ctx, REX_KERNEL_STATE()->memory()->virtual_membase());
+      REXLOG_INFO("[notify] hôte : {:08X} paramètre {:08X} diffusée par XAM recompilé{}", n.first, n.second, ok ? "" : " (absent)");
+    }
+    return 0;
+  }));
+  thread->set_name("notifications hote");
+  thread->Create();
+}
+
 bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base) {
   WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
   if (!CallXamExport(name, ctx, base)) RefuseTitleImport(name, ctx);
@@ -1328,6 +1391,8 @@ bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
   // Mode titre : un appel du titre attend la liaison de XAM (sinon le cache ci-dessous retiendrait « absent » pour toujours).
   WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
   if (!g_configured.load() && dash::xamrt::TitleMode()) return false;
+  // XAM se charge en parallèle du titre : avant cela, ne rien mémoriser (« absent » resterait toute la session).
+  if (!g_ks.load() || !g_xam.load() || !g_resolver.load()) return false;
   static std::mutex mu;
   static std::unordered_map<std::string, PPCFunc*> cache;
   PPCFunc* fn = nullptr;
@@ -1766,6 +1831,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     "XamShowPrivateChatInviteUI,XamShowVideoChatInviteUI,";
     redirect_list += kAvatarImports;
     redirect_list += std::string(",") + kNuiImports;
+    if (XamNotifications()) redirect_list += ",XNotifyGetNext";
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
     REXLOG_INFO("[xamredir] DASH_PROFILE_MODE=xam : redirections {}", redirect_list);
   } else {
@@ -1855,7 +1921,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     }
     REXLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
     dash::XamNavigatePending().store(true);
-    k->BroadcastNotification(rex::system::XNotificationID(0x80040016u), param);
+    Notify(0x80040016u, param);
   });
   // DASH_TEST_XNOTIFY=<secondes> + DASH_TEST_XNOTIFY_ID=<hex> [+ _PARAM] (DIAGNOSTIC) : XNotifyBroadcast de XAM recompilé, comme
   // une diffusion de XAM (Guide Kinect : 6001A, fin du geste du bras ; relais vers dash : xam_notify_patch.cpp).

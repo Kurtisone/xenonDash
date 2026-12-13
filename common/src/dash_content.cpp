@@ -549,7 +549,7 @@ static bool RemoveProfileFiles(uint64_t xuid, bool with_items) {
     return false;
   }
   REXLOG_INFO("[dash] profil {} supprimé{}", id, with_items ? " avec ses éléments" : "");
-  system::kernel_state()->BroadcastNotification(rex::system::XNotificationID(0x0000000B), 0);  // liste du stockage
+  dash::xamredir::Notify(0x0000000B, 0);  // liste du stockage
   return true;
 }
 

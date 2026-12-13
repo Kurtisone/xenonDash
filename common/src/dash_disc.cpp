@@ -87,7 +87,7 @@ void ScheduleMediaNotification() {
     uint32_t id = kXnMediaChanged, param = 0;  // 0 = aucun média : le lecteur est vide (pas de disque simulé)
     if (const char* e = std::getenv("DASH_MEDIA_NOTIFY")) std::sscanf(e, "%x:%u", &id, &param);  // essais : id:param
     REXLOG_INFO("[dash] notification de média (0x{:08X}, paramètre {})", id, param);
-    rex::system::kernel_state()->BroadcastNotification(rex::system::XNotificationID(id), param);
+    dash::xamredir::Notify(id, param);
   }).detach();
 }
 
@@ -110,8 +110,12 @@ REX_HOOK_RAW(__imp__XexTransformImageKey) {
 // Un écouteur système vient d'être créé : il n'a pas vu la notification de média -> la rediffuser.
 REX_HOOK_RAW(__imp__XamNotifyCreateListenerInternal) {
   DASH_XAM_TITLE(XamNotifyCreateListenerInternal);
-  (void)base;
   uint64_t mask = ctx.r3.u64;
+  if (dash::xamredir::XamNotifications() && dash::xamredir::WaitXam() &&
+      dash::xamredir::CallXamExport("XamNotifyCreateListenerInternal", ctx, base)) {
+    if ((mask & 0x23) == 0x23) dash::disc::ScheduleMediaNotification();
+    return;
+  }
   { static int _a=0; if (++_a<=4) REXLOG_WARN("[gate] XamNotifyCreateListenerInternal(mask=0x{:016X}, is_system={}, max_version={})", mask, ctx.r4.u32, ctx.r5.u32); }
   ctx.r3.u64 = rex::kernel::xam::xeXamNotifyCreateListener(mask, ctx.r4.u32, ctx.r5.u32);
   if ((mask & 0x23) == 0x23) dash::disc::ScheduleMediaNotification();
@@ -119,8 +123,12 @@ REX_HOOK_RAW(__imp__XamNotifyCreateListenerInternal) {
 
 REX_HOOK_RAW(__imp__XamNotifyCreateListener) {
   DASH_XAM_TITLE(XamNotifyCreateListener);
-  (void)base;
   uint64_t mask = ctx.r3.u64;
+  if (dash::xamredir::XamNotifications() && dash::xamredir::WaitXam() &&
+      dash::xamredir::CallXamExport("XamNotifyCreateListener", ctx, base)) {
+    if ((mask & 0x23) == 0x23) dash::disc::ScheduleMediaNotification();
+    return;
+  }
   ctx.r3.u64 = rex::kernel::xam::xeXamNotifyCreateListener(mask, 0, ctx.r4.u32);
   if ((mask & 0x23) == 0x23) dash::disc::ScheduleMediaNotification();
 }
