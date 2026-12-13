@@ -1351,11 +1351,11 @@ bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// Contexte du Dashboard (XamSetDashContext / XamGetDashContext, kernel_stubs.cpp) : tenu par XAM recompilé dès qu'un capteur Kinect est
-// présent (réel ou rejeu) et que XAM est lié ; sinon l'ancienne copie locale (DASH_KINECT=0 : comportement inchangé).
+// Contexte du Dashboard (XamSetDashContext / XamGetDashContext, kernel_stubs.cpp) : tenu par XAM recompilé en mode profil XAM, dès
+// qu'il est lié ; sinon la copie locale.
 bool DashContextViaXam() {
   static const bool off = [] { const char* e = std::getenv("DASH_DASHCTX_XAM"); return e && e[0] == '0'; }();  // diagnostic : ancienne copie locale
-  return !off && g_configured.load() && dash::kinect_hle::SensorPresent();
+  return !off && g_configured.load() && ProfileModeXam();
 }
 
 // Vrai si l'adresse invitée (lr d'un appelant) appartient au module chargé de ce nom (ex. "hud.xex").
@@ -1751,7 +1751,19 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                     "XamAppUnloadStack,XamFormatDateString,XamFormatTimeString,"
                     "XGetLanguage,"  // runtime : toujours l'anglais ; XAM lit XConfig 3/0x0009 (réglage Language, persisté)
                     // Famille des tâches : XamTask{GetAttributes,GetCurrentTask,Modify} vont à XAM (dash_xam_imports.cpp).
-                    "XamTaskCloseHandle,";
+                    "XamTaskCloseHandle,"
+                    // Manettes : XAM lit et fait vibrer par XInputd* (kernel_xinputd.cpp).
+                    "XamInputGetState,XamInputGetKeystrokeEx,XamInputGetCapabilities,XamInputSetState,"
+                    "XGetAVPack,XGetVideoStandard,"
+                    "XamLoaderGetDvdTrayState,XamLoaderSetLaunchData,XamLoaderTerminateTitle,"
+                    "XamUserAreUsersFriends,XamUserReadProfileSettings,XamUserReadProfileSettingsEx,XamWriteGamerTile,"
+                    "XamVoiceCreate,XamVoiceClose,XamVoiceHeadsetPresent,XamVoiceSubmitPacket,"
+                    // Interfaces Live / amis / invitations : hors ligne, XAM rend un code de refus sans ouvrir de fenêtre.
+                    "XamResumeUpdaterUI,XamShowFriendRequestUI,XamShowGamesUI,XamShowGoldUpgradeUI,XamShowJoinPartyUI,"
+                    "XamShowJoinSessionInProgressUI,XamShowLiveSignupUI,XamShowLiveUpsellUI,XamShowMarketplaceUI,"
+                    "XamShowMarketplaceUIEx,XamShowMessageComposeUI,XamShowMessagesUI,XamShowNuiFriendsUI,XamShowNuiGamesUI,"
+                    "XamShowNuiHardwareRequiredUI,XamShowNuiMessageBoxUI,XamShowPasscodeVerifyUI,XamShowPasscodeVerifyUIEx,"
+                    "XamShowPrivateChatInviteUI,XamShowVideoChatInviteUI,";
     redirect_list += kAvatarImports;
     redirect_list += std::string(",") + kNuiImports;
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;

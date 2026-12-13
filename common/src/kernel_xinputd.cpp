@@ -163,6 +163,24 @@ REX_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
   }
 }
 
+// XInputdWriteState(identifiant, port, XINPUT_VIBRATION*) : vibration demandée par XamInputSetState de XAM (sub_818C4458). Le stub
+// du runtime ne faisait rien : aucune vibration pour les titres servis par XAM recompilé.
+REX_HOOK_RAW(__imp__XInputdWriteState) {
+  const uint32_t id = ctx.r3.u32, vib = ctx.r5.u32;
+  auto* is = Input();
+  const int slot = SlotOfId(id);
+  if (slot < 0 || !vib || !is || !SlotConnected(slot)) {
+    ctx.r3.u64 = kStatusNotConnected;
+    return;
+  }
+  auto* v = reinterpret_cast<rex::input::X_INPUT_VIBRATION*>(base + vib);
+  static std::atomic<int> n{0};
+  if (n.fetch_add(1) < 3) REXLOG_INFO("[xinputd] XInputdWriteState(0x{:08X}) : moteurs {} / {}", id,
+                                      uint16_t(v->left_motor_speed), uint16_t(v->right_motor_speed));
+  is->SetState(uint32_t(slot), v);
+  ctx.r3.u64 = 0;
+}
+
 // XInputdGetCapabilities(identifiant, XINPUT_CAPABILITIES*) : manette standard (valeurs de XInputGetCapabilities).
 REX_HOOK_RAW(__imp__XInputdGetCapabilities) {
   const uint32_t id = ctx.r3.u32, out = ctx.r4.u32;

@@ -13,6 +13,7 @@
 - ⚠ Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
 - ✓ Deck 13/12: new profile in Storage without restart. Trials Fusion relink failed (stale `pkg-config` path, fixed → `jeux.md`); full-game licence not yet seen.
 - 13/12 Trials: sign-in now handed to launched games (Deck check pending); float resolve fixed but race still white; title profile settings now saved (title-loaded broadcast, all title-mode games; Deck check pending) → `jeux.md`.
+- 13/12 « XAM natif » batch 1 ✓ bench, Deck ✗ (branch `wt-xam-natif`): 48 more `dash.xex` imports → recompiled XAM (~226/361), pad rumble wired → `xam_recompile.md`.
 - 13/12 fixed ✓ bench, Deck to verify: profile delete, « Customize » (avatar choice), game names in Storage, Switch profile → menu (`xam_recompile.md`).
 - Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 

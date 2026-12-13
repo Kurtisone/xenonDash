@@ -54,14 +54,16 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 ## Dashboard import redirection (`common/src/dash_xam_redirect.{h,cpp}`)
 
 - `REX_HOOK_RAW(__imp__N)` (`DASH_XAM_REDIRECT_HOOK`); `Dispatch` → XAM export same ordinal (`GetProcAddressByOrdinal`→`FunctionDispatcher::GetFunction`) same ctx, else HLE via `dlsym(RTLD_NEXT)` (⚠ `librexruntime.so` also exports `__imp__N`: recursion).
-- Default: `XGetVideoMode XamUser{GetXUID,GetSigninState,Logon(Ex),CheckPrivilege,IsOnlineEnabled} XamShow{MessageBoxUI(Ex),KeyboardUI,SigninUI(p),CreateProfileUI,DeviceSelectorUI,GamerCardUIForXUID,GamerCardUI,GuideUI,AchievementsUIEx} XNotifyQueueUI` + `kAvatarImports`. `DASH_XAM_REDIRECT` / `DASH_XAM_NOREDIRECT`. `XamUserGetName/GetGamerTag`, `XamProfile*`, `XamReadTileEx` (`dash_profile.cpp`, `dash_user.cpp`) → `DASH_XAM_FWD`.
-- Stay HLE: `XamUserReadProfileSettings(Ex)/Write` (redirection crashes, `7008004F` read as pointer) except gamertag sync.
+- Default: `XGetVideoMode XamUser{GetXUID,GetSigninState,Logon(Ex),CheckPrivilege,IsOnlineEnabled} XamShow{MessageBoxUI(Ex),KeyboardUI,SigninUI(p),CreateProfileUI,DeviceSelectorUI,GamerCardUIForXUID,GamerCardUI,GuideUI,AchievementsUIEx} XNotifyQueueUI` + `kAvatarImports` + `kNuiImports`; 13/12: `XamInput*`, `XGetAVPack XGetVideoStandard`, `XamLoader{GetDvdTrayState,SetLaunchData,TerminateTitle}`, `XamUserReadProfileSettings(Ex)`, `XamVoice*`, Live/friends `XamShow*UI` (full list: `Configure`). `DASH_XAM_REDIRECT` / `DASH_XAM_NOREDIRECT`. `XamUserGetName/GetGamerTag`, `XamProfile*`, `XamReadTileEx` (`dash_profile.cpp`, `dash_user.cpp`) → `DASH_XAM_FWD`.
+- `XamUserReadProfileSettings(Ex)` + `Write` → XAM together (13/12, ✓ bench signed in: gamertag, gamer picture; old crash `7008004F` not reproduced). Stateless hooks → `DASH_XAM_FWD` (language, typeface, staging, audio flags, hive, common strings, title-id tests, sort); dash context → XAM in profile mode (was sensor only). ⚠ `FWD` ignores `DASH_XAM_NOREDIRECT`.
+- Coupled groups, ✗ redirect one member: `XNotifyGetNext` + listeners (alone: 461 000 calls, black hub); `XamContent*` + `XamEnumerate`.
+- Rumble: XAM `XamInputSetState` → `XInputdWriteState(id, ?, XINPUT_VIBRATION*)`, was a runtime stub (games too); now `kernel_xinputd.cpp` (✓ bench `DASH_TEST_UI_CALL`, ✗ real pad).
 - App `0xFA` (XMP: `XMsgInProcessCall XMsgSystemProcessCall XMsgStartIORequest(Ex)`) → XAM (`DASH_XMP_HLE=1`).
 - Modules: generated `__imp__N` → `CallModuleImport` → XAM export, else `dlsym(RTLD_DEFAULT)`+warn; `xboxkrnl` = runtime.
-- `dash.xex` imports w/o `common/` hook (12/12): weak `__imp__N` (`dash_xam_imports.cpp`, `gen_title_xam_imports.py --dashboard`) → `CallDashImport` → XAM export in profile mode (waits XAM ≤ 15 s), except `dashboards/2.0.13604.0/xam_hle.txt` (network, notification listeners, enumerators, content, `WriteProfileSettings`, `ProfileDelete`; reason per block). 361 xam imports. A/B: `DASH_XAM_IMPORTS=hle`, one name `DASH_XAM_NOREDIRECT`; log `[xamdash]` = 1st call, args → r3.
+- `dash.xex` imports w/o `common/` hook (12/12): weak `__imp__N` (`dash_xam_imports.cpp`, `gen_title_xam_imports.py --dashboard`) → `CallDashImport` → XAM export in profile mode (waits XAM ≤ 15 s), except `dashboards/2.0.13604.0/xam_hle.txt` (network, notification listeners, enumerators, content, `WriteProfileSettings`, `ProfileDelete`; reason per block). 361 xam imports, ~226 → XAM, ~135 HLE (13/12). A/B: `DASH_XAM_IMPORTS=hle`, one name `DASH_XAM_NOREDIRECT`; log `[xamdash]` = 1st call, args → r3.
 - ⚠ Real `XamGetSystemVersion` `20352400` (HLE: 0) ⇒ title takes `NetDll_XNetStartupEx` (runtime, = `XNetStartup`; stubbed → black screen at boot).
-- ✓ bench 12/12: `--suite` + 28-capture walk (settings, storage, network, family, Guide sign-in, Live) = HLE. ✗ exercised: `XamUser*`, `XamProfile*` weak imports; Kinect, Deck.
-- Other `XamShow*UI`: hook w/o redirection = `REX_EXPORT_STUB` (residual r3, no window; runtime has real UI only for box, keyboard, selector). If redirected (`DASH_TEST_UI_CALL`): Marketplace, Games, Live signup/upsell, Nui hardware/troubleshooter → 0; friends, messages, invites, Nui friends/games/guide/signin/box → 5; parties, Gold, pass code → `0x57`. Never called offline.
+- ✓ bench 12/12: `--suite` + 28-capture walk (settings, storage, network, family, Guide sign-in, Live) = HLE. ✗ exercised: `XamUser*`, `XamProfile*` weak imports; Kinect, Deck. 13/12 batch ✓ `--suite` + 2 virtual pads; Deck ✗.
+- Other `XamShow*UI` (→ XAM 13/12; runtime stubs before: residual r3). Offline results (`DASH_TEST_UI_CALL`): Marketplace, Games, Live signup/upsell, Nui hardware/troubleshooter → 0; friends, messages, invites, Nui friends/games/guide/signin/box → 5; parties, Gold, pass code → `0x57`. Never called offline.
 - Signatures: `XamShowMessageBoxUI` 9 args (9th `r1+0x54`); `XamShowGuideUI(user)`.
 - `XN_SYS_SIGNINCHANGED` rebroadcast HLE-side (Dashboard listens on runtime queues).
 - `XamIsUIActive` = HLE ∨ `81BFCB8C`+164 (`DASH_UIACTIVE_SCENES=1` old).
@@ -176,7 +178,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 
 ## Open
 
-- `dash.xex` imports with a `common/` hook and not redirected (`XamShow*UI`, launch, profile, achievements, `XamContentRegisterChangeCallback`, `XamLoaderGetPriorTitleId`…): still HLE, review one by one.
+- Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); notifications (all host broadcasters → XAM `XNotifyBroadcast`, then listeners + `GetNext` together; drops rebroadcasts); content/enumerators (game library, Storage = `dash_content.cpp`); launch `XamLoader*` (host processes); achievements/tiles (`dash_achievements.cpp`); package manager.
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
 - `ReadProfileSettings` via XAM: gamertag+avatar OK, gamer picture disappears (setting `402C0011` missing from GPD ?).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.

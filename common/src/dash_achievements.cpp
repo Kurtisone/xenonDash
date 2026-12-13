@@ -432,5 +432,5 @@ int32_t GpdGamerscore() {
 DASH_XAM_TITLE_HOOK(XamUserCreateTitlesPlayedEnumerator, dash::achievements::XamUserCreateTitlesPlayedEnumerator_entry)
 DASH_XAM_TITLE_HOOK(XamUserCreateAchievementEnumerator, dash::achievements::XamUserCreateAchievementEnumerator_entry)
 DASH_XAM_TITLE_HOOK(XamReadTile, dash::achievements::XamReadTile_entry)
-DASH_XAM_TITLE_HOOK(XamIsSystemTitleId, dash::achievements::XamIsSystemTitleId_entry)
-DASH_XAM_TITLE_HOOK(XamIsXbox1TitleId, dash::achievements::XamIsXbox1TitleId_entry)
+DASH_XAM_FWD_HOOK(XamIsSystemTitleId, dash::achievements::XamIsSystemTitleId_entry)
+DASH_XAM_FWD_HOOK(XamIsXbox1TitleId, dash::achievements::XamIsXbox1TitleId_entry)
