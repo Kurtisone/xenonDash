@@ -115,8 +115,6 @@ constexpr StageText kStages[] = {
     {"shaders", {"shaders", "shaders", "Shader", "shaders", "shader", "shaders"}},
     {"compile", {"native build", "compilation native", "native Kompilierung", "compilación nativa",
                  "compilazione nativa", "compilação nativa"}},
-    {"bootstrap", {"test run", "essai de démarrage", "Teststart", "prueba de inicio", "avvio di prova",
-                   "teste de inicialização"}},
 };
 
 }  // namespace

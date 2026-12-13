@@ -12,7 +12,7 @@
 - 13/12: unhooked `dash.xex` XAM imports → recompiled XAM, `XamGetSystemVersion` = 13604 (was 0) → `xam_recompile.md`; ✓ bench, ✓ Deck 13/12 (Kinect, profile creation). A/B `DASH_XAM_IMPORTS=hle`.
 - ⚠ Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
 - ✓ Deck 13/12: new profile in Storage without restart. Trials Fusion relink failed (stale `pkg-config` path, fixed → `jeux.md`); full-game licence not yet seen.
-- 13/12 Trials: sign-in now handed to launched games (Deck check pending); float resolve fixed but race still white; title profile settings write fails (`0x65B`) → `jeux.md`.
+- 13/12 Trials: sign-in now handed to launched games (Deck check pending); float resolve fixed but race still white; title profile settings now saved (title-loaded broadcast, all title-mode games; Deck check pending) → `jeux.md`.
 - 13/12 fixed ✓ bench, Deck to verify: profile delete, « Customize » (avatar choice), game names in Storage, Switch profile → menu (`xam_recompile.md`).
 - Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 

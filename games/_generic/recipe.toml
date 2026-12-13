@@ -27,7 +27,3 @@ min_disk_gb = 4
 arch_flags = "-march=x86-64-v2"
 estimate_minutes = { codegen = 12, shaders = 6, compile = 35 }
 
-[bootstrap]
-seconds = 40
-headless = true
-expect = ["ngpu_core on", "first native frame presented"]

@@ -265,7 +265,7 @@ std::string ToastText(const dash::launch::BuildStatus& st) { return st.name + " 
 // d'échec, pas « premier lancement… » puis l'échec (Deck 11/12, deux boîtes ; la 2e refusée par XAM, r3=5, à la fermeture
 // de la 1re). Ouverte à la 1re étape après l'analyse, ou après kStartBoxDelay (extraction longue d'une image disque).
 bool PastVerdict(const dash::launch::BuildStatus& st) {
-  for (const char* s : {"codegen", "shaders", "compile", "bootstrap"})
+  for (const char* s : {"codegen", "shaders", "compile"})
     if (st.stage == s) return true;
   return false;
 }
@@ -329,23 +329,23 @@ void TestThread(const char* scenario) {
   std::this_thread::sleep_for(std::chrono::seconds(10));
   if (std::string_view(scenario) == "progress" || std::string_view(scenario) == "status") {
     const bool status = std::string_view(scenario) == "status";
-    // Construction fictive : 6 étapes, 4 s chacune ; le BuildWatcher réel affiche la boîte puis les notifications.
+    // Construction fictive : 5 étapes, 4 s chacune ; le BuildWatcher réel affiche la boîte puis les notifications.
     // clés réelles de tools/recipe_build.py (noms traduits par StageName ; boîte de départ à codegen, après le verdict)
-    static const char* const kStages[] = {"extract", "scaffold", "codegen", "shaders", "compile", "bootstrap"};
-    for (int i = 0; i <= 6; i++) {
+    static const char* const kStages[] = {"extract", "scaffold", "codegen", "shaders", "compile"};
+    for (int i = 0; i <= 5; i++) {
       {
         std::lock_guard<std::mutex> lock(g_sim_mu);
         g_sim = true;
         g_sim_status = dash::launch::BuildStatus();
-        g_sim_status.active = i < 6;
-        g_sim_status.ready_seq = i < 6 ? 0 : 1;
+        g_sim_status.active = i < 5;
+        g_sim_status.ready_seq = i < 5 ? 0 : 1;
         g_sim_status.name = "Jeu de test (HUD)";
         g_sim_status.estimate = 900;
         g_sim_status.log_path = "/tmp/xenondash-test/build.log";
-        g_sim_status.total = 6;
-        g_sim_status.index = i < 6 ? i + 1 : 6;
-        g_sim_status.stage = kStages[i < 6 ? i : 5];
-        g_sim_status.percent = i * 100.0 / 6.0;
+        g_sim_status.total = 5;
+        g_sim_status.index = i < 5 ? i + 1 : 5;
+        g_sim_status.stage = kStages[i < 5 ? i : 4];
+        g_sim_status.percent = i * 100.0 / 5.0;
         g_sim_status.elapsed = i * 4.0 * 60.0;
         g_sim_status.status_seq = status && i >= 4 ? 1 : 0;  // jeu resélectionné à l'étape 5
       }
