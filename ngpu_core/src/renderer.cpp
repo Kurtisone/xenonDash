@@ -15,6 +15,8 @@
 #include <tuple>
 #include <cfloat>
 #include <thread>
+#include <type_traits>
+#include "parallel.h"
 #include <chrono>
 #include <algorithm>
 #include <cmath>
@@ -234,23 +236,34 @@ static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
 static RenderFormat ScaledFormat(const ScaledTexture& s) {
   return s.components == 1 ? RenderFormat::R32_FLOAT : s.components == 2 ? RenderFormat::R32G32_FLOAT : RenderFormat::R32G32B32A32_FLOAT;
 }
-// count composantes (ordre hote, apres permutation d'octets) -> flottants.
-static void ConvertScaled(const xenos::TextureFetch& t, const ScaledTexture& s, const uint8_t* in, size_t count, float* out) {
-  const float scale = std::ldexp(1.0f, t.exp_adjust);
-  for (size_t i = 0; i < count; ++i) {
-    float v;
-    if (s.bits == 8) {
-      const uint8_t b = in[i];
-      v = t.is_signed ? float(int8_t(b)) : float(b);
-      if (!t.is_integer) v = t.is_signed ? std::max(v / 127.0f, -1.0f) : v / 255.0f;
-    } else {
-      uint16_t h;
-      std::memcpy(&h, in + 2 * i, 2);
-      v = t.is_signed ? float(int16_t(h)) : float(h);
-      if (!t.is_integer) v = t.is_signed ? std::max(v / 32767.0f, -1.0f) : v / 65535.0f;
+// count composantes (ordre hote, apres permutation d'octets) -> flottants. Le type est choisi hors de la boucle (le compilateur
+// la vectorise) et les tranches sont reparties entre les fils : c'etait le premier poste des textures de dashnui.
+template <typename T, bool Integer>
+static void ConvertRange(const uint8_t* in, size_t begin, size_t end, float scale, float* out) {
+  constexpr float kMax = std::is_signed_v<T> ? (sizeof(T) == 1 ? 127.0f : 32767.0f) : (sizeof(T) == 1 ? 255.0f : 65535.0f);
+  for (size_t i = begin; i < end; ++i) {
+    T raw;
+    std::memcpy(&raw, in + sizeof(T) * i, sizeof(T));
+    float v = float(raw);
+    if constexpr (!Integer) {
+      v /= kMax;
+      if constexpr (std::is_signed_v<T>) v = v < -1.0f ? -1.0f : v;
     }
     out[i] = v * scale;
   }
+}
+static void ConvertScaled(const xenos::TextureFetch& t, const ScaledTexture& s, const uint8_t* in, size_t count, float* out) {
+  const float scale = std::ldexp(1.0f, t.exp_adjust);
+  using Fn = void (*)(const uint8_t*, size_t, size_t, float, float*);
+  const Fn fn = s.bits == 8
+                    ? (t.is_signed ? (t.is_integer ? ConvertRange<int8_t, true> : ConvertRange<int8_t, false>)
+                                   : (t.is_integer ? ConvertRange<uint8_t, true> : ConvertRange<uint8_t, false>))
+                    : (t.is_signed ? (t.is_integer ? ConvertRange<int16_t, true> : ConvertRange<int16_t, false>)
+                                   : (t.is_integer ? ConvertRange<uint16_t, true> : ConvertRange<uint16_t, false>));
+  constexpr size_t kBlock = 4096;
+  ngpu_core::ParallelRows(uint32_t((count + kBlock - 1) / kBlock), 4, [&](uint32_t b0, uint32_t b1) {
+    fn(in, size_t(b0) * kBlock, std::min(size_t(b1) * kBlock, count), scale, out);
+  });
 }
 
 // EDRAM color formats (RB_COLOR_INFO) as host render target formats. 16_16
@@ -890,8 +903,18 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
 
 uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const {
   const auto t0 = std::chrono::steady_clock::now();
-  uint64_t hash = XXH3_64bits(physical_ + (t.address & 0x1FFFFFFF), byte_size);
-  if (t.mip_address) hash ^= XXH3_64bits(physical_ + (t.mip_address & 0x1FFFFFFF), byte_size);
+  // Grandes textures : empreinte par quarts en parallèle puis empreinte des quatre (comparée seulement à elle-même).
+  const auto content = [&](const uint8_t* p) -> uint64_t {
+    if (byte_size < 131072) return XXH3_64bits(p, byte_size);
+    uint64_t parts[4];
+    const uint32_t quarter = byte_size / 4;
+    ngpu_core::ParallelRows(4, 1, [&](uint32_t i0, uint32_t i1) {
+      for (uint32_t i = i0; i < i1; ++i) parts[i] = XXH3_64bits(p + size_t(i) * quarter, i == 3 ? byte_size - 3 * quarter : quarter);
+    });
+    return XXH3_64bits(parts, sizeof(parts));
+  };
+  uint64_t hash = content(physical_ + (t.address & 0x1FFFFFFF));
+  if (t.mip_address) hash ^= content(physical_ + (t.mip_address & 0x1FFFFFFF));
   const_cast<Renderer*>(this)->tex_hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return hash;
 }

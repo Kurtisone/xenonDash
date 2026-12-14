@@ -48,6 +48,7 @@
 
 #include "device.h"
 #include "device_layout.h"
+#include "parallel.h"
 #include "ngpu.h"
 #include "vk_backend.h"
 #include "write_watcher.h"
@@ -1255,10 +1256,12 @@ static bool WriteBackInteger(const NuiResolveInfo& info, const uint8_t* data, ui
   const uint32_t x_end = std::min(info.x + info.rw, w);
   if (x_end <= info.x) return true;
   const uint32_t count = x_end - info.x;
+  const uint32_t run = xenos::TiledRun(log2bpp);
+  const uint32_t rows = info.y < h ? std::min(info.rh, h - info.y) : 0;
+  ngpu_core::ParallelRows(rows, 16384u / std::max(count * dbpp, 1u) + 1, [&](uint32_t row0, uint32_t row1) {
   thread_local std::vector<uint8_t> line_out;
   line_out.resize(size_t(count) * dbpp + 16);
-  const uint32_t run = xenos::TiledRun(log2bpp);
-  for (uint32_t row = 0; row < info.rh && info.y + row < h; ++row) {
+  for (uint32_t row = row0; row < row1; ++row) {
     const uint32_t py = info.y + row;
     const uint8_t* line = data + size_t(py) * w * bpp;
     uint8_t* o = line_out.data();
@@ -1291,6 +1294,7 @@ static bool WriteBackInteger(const NuiResolveInfo& info, const uint8_t* data, ui
     for (; px < x_end; ++px, b += dbpp)
       std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), b, dbpp);
   }
+  });
   return true;
 }
 
@@ -1431,7 +1435,9 @@ static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8
   // demi -> flottant -> demi est l'identite). L'essentiel des copies de dashnui (640x240, 4 x 320x120... : ~7 ms par tampon au banc).
   static const bool wb_fast = [] { const char* e = std::getenv("DASH_NGPU_WBFAST"); return !(e && e[0] == '0'); }();
   if (fmt == plume::RenderFormat::R16G16B16A16_FLOAT && info.format == 32 && info.scale == 1.0f && !swap && bpp == 8) {
-    for (uint32_t row = 0; row < info.rh && info.y + row < h; ++row) {
+    const uint32_t rows16 = info.y < h ? std::min(info.rh, h - info.y) : 0;
+    ngpu_core::ParallelRows(rows16, 16384u / std::max(info.rw * 8, 1u) + 1, [&](uint32_t row0, uint32_t row1) {
+    for (uint32_t row = row0; row < row1; ++row) {
       const uint32_t py = info.y + row;
       const uint8_t* src = data.data() + size_t(py) * w * 8;
       const uint32_t end = std::min(info.x + info.rw, w);
@@ -1459,6 +1465,7 @@ static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8
         std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, 3), pixel, 8);
       }
     }
+    });
   } else if (wb_fast && !g_wb_slow && WriteBackInteger(info, data.data(), w, h, fmt, bpp, swap, mem)) {
   } else
   for (uint32_t row = 0; row < info.rh && info.y + row < h; ++row) {

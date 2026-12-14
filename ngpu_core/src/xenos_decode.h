@@ -8,6 +8,7 @@
 // in-game renderer and tools/native_replay.
 
 #pragma once
+#include "parallel.h"
 
 #include <cstdint>
 #include <algorithm>
@@ -443,7 +444,11 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
   const uint8_t* src = physical + (m.address & 0x1FFFFFFF) + size_t(slice) * m.slice_bytes;
   // Plages contigues (TiledRun) quand le decalage de la queue de mips les garde alignees ; rangees lineaires d'un seul tenant.
   const uint32_t run = t.tiled && m.x_blocks % TiledRun(log2) == 0 ? TiledRun(log2) : 1u;
-  for (uint32_t y = 0; y < blocks_y; ++y) {
+  // Rangées réparties entre les fils (tranches d'au moins 32 Kio) ; l'ordre des octets est rétabli par tranche si une rangée
+  // est un nombre entier de mots de 32 bits, sinon sur le tout à la fin (même résultat).
+  const bool swap_rows = row_bytes % 4 == 0;
+  ngpu_core::ParallelRows(blocks_y, 32768u / std::max(row_bytes, 1u) + 1, [&](uint32_t y0, uint32_t y1) {
+  for (uint32_t y = y0; y < y1; ++y) {
     uint8_t* row = out + size_t(y) * row_bytes;
     const uint32_t sy = y + m.y_blocks;
     if (!t.tiled) {
@@ -456,7 +461,9 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
     for (; x < blocks_x; ++x)
       std::memcpy(row + x * block.bytes, src + TiledOffset2D(int32_t(x + m.x_blocks), int32_t(sy), m.pitch_blocks, log2), block.bytes);
   }
-  SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
+  if (swap_rows) SwapEndian(out + size_t(y0) * row_bytes, size_t(row_bytes) * (y1 - y0), t.endian);
+  });
+  if (!swap_rows) SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
   return row_bytes;
 }
 
@@ -592,7 +599,9 @@ inline uint32_t UntileTexture(const uint8_t* physical, const TextureFetch& t, ui
   const uint32_t slice_bytes =
       (((pitch_blocks + 31) & ~31u) * ((blocks_y + 31) & ~31u) * block.bytes + 4095) & ~4095u;
   const uint8_t* src = physical + (t.address & 0x1FFFFFFF) + size_t(slice) * slice_bytes;
-  for (uint32_t y = 0; y < blocks_y; ++y) {
+  const bool swap_rows = row_bytes % 4 == 0;  // voir UntileLevel
+  ngpu_core::ParallelRows(blocks_y, 32768u / std::max(row_bytes, 1u) + 1, [&](uint32_t y0, uint32_t y1) {
+  for (uint32_t y = y0; y < y1; ++y) {
     uint8_t* row = out + size_t(y) * row_bytes;
     if (t.tiled) {
       // Le pavage garde contigues des plages alignees de TiledRun blocs (16 octets, 8 blocs d'un octet) : un calcul d'adresse et
@@ -608,7 +617,9 @@ inline uint32_t UntileTexture(const uint8_t* physical, const TextureFetch& t, ui
       std::memcpy(row, src + size_t(y) * ((pitch_blocks * block.bytes + 255) & ~255u), row_bytes);
     }
   }
-  SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
+  if (swap_rows) SwapEndian(out + size_t(y0) * row_bytes, size_t(row_bytes) * (y1 - y0), t.endian);
+  });
+  if (!swap_rows) SwapEndian(out, size_t(row_bytes) * blocks_y, t.endian);
   return row_bytes;
 }
 
