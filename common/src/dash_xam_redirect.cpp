@@ -2341,7 +2341,7 @@ REX_HOOK_RAW(__imp__XamIsUIActive) {
 }
 // « Customize Avatar » de dash.xex (sub_9231DC28) : même point que les modules (AvatarEditorOption2, via CallModuleImport).
 // dash.xex ne l'appelle que si XamPackageManagerGetExperienceMode a le bit 0x2 et si XamPackageManagerGetFileSize trouve
-// l'éditeur : les deux sont servis par XAM recompilé pour cet appel (voir plus bas).
+// l’éditeur : les deux sont servis par XAM recompilé (voir plus bas).
 REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
   DASH_XAM_TITLE(XamLaunchAvatarEditor);
   static dash::xamredir::ModuleImport imp{"XamLaunchAvatarEditor", 2011};
@@ -2370,27 +2370,23 @@ REX_HOOK_RAW(__imp__XamIsIptvEnabled) {
   static dash::xamredir::ModuleImport imp{"XamIsIptvEnabled", 1301};
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
-// XamPackageManagerGetExperienceMode (ordinal 1606) de dash.xex : export réel de XAM recompilé (sub_818BC250) au lieu du HLE du runtime
-// (renvoie 0 sans écrire *pMode). Même schéma que hud_xam_imports.cpp / gamerprofile_xam_imports.cpp. Aucune valeur forcée.
-REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
-  DASH_XAM_TITLE(XamPackageManagerGetExperienceMode);
-  // Redirection globale désactivée par défaut : elle fait basculer le démarrage vers AvatarEditor.xex (le hub n'apparaît
-  // plus ; DASH_XAM_EXPERIENCE_REDIRECT=1 la réactive, diagnostic). Même résultat que le HLE du runtime (r3 = 0, *pMode non
-  // écrit) partout sauf « Customize Avatar » : sub_9231DC28 lit *pMode (appel d'adresse de retour 0x9231DC44, bit 0x2
-  // requis) puis, avec XamPackageManagerGetFileSize("AvatarEditor.xex") non nul, appelle XamLaunchAvatarEditor (option 2 :
-  // MiniCreator). Avec le HLE (*pMode = 0), dash prend la branche « requires update ». Pour cet appel : valeur de XAM
-  // recompilé (mode 0x2 mesuré, bit présent sans rien forcer).
-  static const bool all = [] {
-    const char* e = std::getenv("DASH_XAM_EXPERIENCE_REDIRECT");
-    const bool on = e && std::string_view(e) == "1";
-    if (on) REXLOG_INFO("[xamredir] XamPackageManagerGetExperienceMode : redirection active (DASH_XAM_EXPERIENCE_REDIRECT=1)");
+// Gestionnaire de paquets (XamPackageManagerGetExperienceMode, GetFileSize) : XAM recompilé sur tous les sites de dash.xex.
+// DASH_XAM_PACKAGES=hle : ancien filtrage par adresse de retour (XAM pour « Customize Avatar », le NUI et le premier usage seuls).
+static bool PackagesHle() {
+  static const bool hle = [] {
+    const char* e = std::getenv("DASH_XAM_PACKAGES");
+    const bool on = e && std::string_view(e) == "hle";
+    if (on) REXLOG_INFO("[xamredir] DASH_XAM_PACKAGES=hle : gestionnaire de paquets au HLE hors sites filtrés");
     return on;
   }();
+  return hle;
+}
+// XamPackageManagerGetExperienceMode (ordinal 1606) : XAM rend le « mode d'expérience » du paquet courant (sub_818BC250, mode 2 =
+// Kinect) ; le HLE du runtime rend 0 sans écrire *pMode, et dash lit alors un reste de pile. Aucune valeur forcée. Les deux sites
+// liés au capteur (NUI, premier usage) gardent leur garde ci-dessous.
+REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
+  DASH_XAM_TITLE(XamPackageManagerGetExperienceMode);
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetExperienceMode", 1606};
-  if (all) {
-    dash::xamredir::CallModuleImport(imp, ctx, base);
-    return;
-  }
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   // Chargement du runtime NUI (sub_92172590, retour 0x921725B0 : `mode & 2` = expérience Kinect, puis XexLoadImage("dashnui.xex")) :
   // il doit suivre la présence du capteur. Capteur présent : valeur de XAM recompilé (bit 0x2 vérifié par le journal) ; absent
@@ -2438,24 +2434,36 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
       return;
     }
   }
-  if (lr != 0x9231DC44u) {  // retour du bl de sub_9231DC28
+  // Sans capteur, NUI et premier usage : r3 = 0 et *pMode non écrit (le runtime NUI ne doit pas être chargé).
+  // Premier usage non demandé (DASH_KINECT_FIRSTUSE absent) : de même.
+  // Condition des emplacements de canal (sub_922F90E8) : avec le mode Kinect, Welcome gagne « Xbox 360 Tutorials », qui lance
+  // dash.firstuse.xex, lequel échoue encore (boîte 80004005). Mode 0 écrit (le HLE laissait un reste de pile) : emplacement masqué.
+  if (lr == 0x922F9128u) {
+    std::memset(base + ctx.r3.u32, 0, 4);
     ctx.r3.u64 = 0;
     return;
   }
-  dash::xamredir::CallModuleImport(imp, ctx, base);  // mesuré le 2026-11-26 : mode 0x2, r3 = 0
+  const bool sensor_site = lr == 0x921725B0u || lr == 0x923216B0u;
+  if (sensor_site || (PackagesHle() && lr != 0x9231DC44u)) {  // 0x9231DC44 : « Customize Avatar » (sub_9231DC28)
+    ctx.r3.u64 = 0;
+    return;
+  }
+  dash::xamredir::CallModuleImport(imp, ctx, base);
 }
-// XamPackageManagerGetFileSize (ordinal 1608) : HLE du runtime (0) partout ; pour « Customize Avatar » (retour 0x9231DC64),
-// XAM recompilé : il trouve AvatarEditor.xex dans l'index des paquets (15 556 608 octets mesurés), l'éditeur lui-même
-// n'étant pas recompilé (XamLaunchAvatarEditor est servi par le MiniCreator, option 2).
+// XamPackageManagerGetFileSize (ordinal 1608) : taille d'un fichier de l'index des paquets (system.manifest), 0 si absent.
+// Le HLE du runtime n'écrit pas r3 (resté = pointeur du nom) : sub_9223B910 l'allouait comme une taille.
 REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
   DASH_XAM_TITLE(XamPackageManagerGetFileSize);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerGetFileSize");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetFileSize", 1608};
-  if (static_cast<uint32_t>(ctx.lr) != 0x9231DC64u) {
+  if (PackagesHle() && static_cast<uint32_t>(ctx.lr) != 0x9231DC64u) {
     if (hle) hle(ctx, base); else ctx.r3.u64 = 0;
     return;
   }
+  const std::string name = ctx.r3.u32 ? reinterpret_cast<const char*>(base + ctx.r3.u32) : "";
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   dash::xamredir::CallModuleImport(imp, ctx, base);
+  REXLOG_INFO("[xamredir] XamPackageManagerGetFileSize(\"{}\") lr=0x{:08X} -> {}", name, lr, ctx.r3.u32);
 }
 // XamPackageManagerFindPackageContainingIndexedXEX (ordinal 1600) : sub_92177218 (init du NUI, par dash.xex) cherche « database.gmsodf »
 // du paquet NUIPACK (FFFE07DF00000008) par cet appel puis l'ouvre (XamContentOpenFile) ; le stub du runtime laissait r3 = pointeur du nom, lu
