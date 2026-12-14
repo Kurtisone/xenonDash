@@ -23,6 +23,7 @@ Usage
   func_discover.py <image.bin|default.xex> [--truth functions.toml ...] [--init <projet>_init.cpp] [--list]
     --truth : listes de reference (functions.toml d'un port) -> rappel ; --init : fonctions d'un codegen complet -> precision.
 """
+import bisect
 import argparse
 import os
 import re
@@ -61,10 +62,36 @@ def _exec_sections(img):
     return out
 
 
+def code_range(img):
+    """(debut, fin) du code : .text et les sections executables qui la suivent. Kinect Adventures! en a trois (PSFD00, _TEXT,
+    .embsec_) : limitee a .text, la decouverte y manquait toutes les fonctions atteintes par pointeur."""
+    lo, hi = img.base + img.text_lo, img.base + img.text_hi
+    ex = _exec_sections(img)
+    for va, vs in sorted(v for n, v in img.sections.items() if n in ex):
+        if hi <= img.base + va <= hi + 0x10000:
+            hi = img.base + va + (vs & ~3)
+    return lo, hi
+
+
+def _pdata_functions(img, lo, hi):
+    """(debuts tries, {debut: longueur}) de toutes les entrees .pdata du code (Image ne garde que celles de .text)."""
+    va, vs = img.sections.get(".pdata", (0, 0))
+    lens = {}
+    for i in range(va, va + vs - 7, 8):
+        a, w = struct.unpack(">II", img.data[i:i + 8])
+        if lo <= a < hi:
+            lens[a] = (w >> 8 & 0x3FFFFF) * 4
+    return sorted(lens), lens
+
+
+def _code_words(img, lo, hi):
+    return struct.unpack(f">{(hi - lo) // 4}I", img.data[lo - img.base:lo - img.base + (hi - lo) // 4 * 4])
+
+
 def references(img):
-    """({cible: adresse de la donnee}, {cible: adresse de l'instruction}) : adresses de .text prises par des donnees / par le code."""
+    """({cible: adresse de la donnee}, {cible: adresse de l'instruction}) : adresses de code prises par des donnees / par le code."""
     d, base = img.data, img.base
-    lo, hi = base + img.text_lo, base + img.text_hi
+    lo, hi = code_range(img)
     skip = set(NON_DATA) | _exec_sections(img)
     data = {}
     for name, (va, vs) in img.sections.items():
@@ -76,8 +103,8 @@ def references(img):
                 data.setdefault(v, base + va + 4 * k)
     code = {}
     reg = {}
-    starts = set(img.fstarts)
-    for k, i in enumerate(img.text_words):
+    starts = set(_pdata_functions(img, lo, hi)[0])
+    for k, i in enumerate(_code_words(img, lo, hi)):
         op = i >> 26
         a = lo + 4 * k
         if a in starts:
@@ -105,9 +132,10 @@ def references(img):
 
 def discover(img):
     """{adresse: (nature, reference)} : debuts de fonction plausibles absents de .pdata. Nature : data, code, data-in."""
-    lo, hi = img.base + img.text_lo, img.base + img.text_hi
-    w = img.text_words
-    starts = set(img.fstarts)
+    lo, hi = code_range(img)
+    w = _code_words(img, lo, hi)
+    fstarts, flen = _pdata_functions(img, lo, hi)
+    starts = set(fstarts)
     data, code = references(img)
     out = {}
     for kind, refs in (("data", data), ("code", code)):
@@ -120,8 +148,8 @@ def discover(img):
             if first == 0 or (lo <= first < hi and not first & 3):
                 continue
             pred = _class(w[(a - 4 - lo) // 4])
-            f = img.func_of(a)
-            if f is None:
+            i = bisect.bisect_right(fstarts, a) - 1
+            if i < 0 or a >= fstarts[i] + flen[fstarts[i]]:     # hors de toute fonction .pdata
                 if pred != "other":
                     out[a] = (kind, ref)
             elif kind == "data" and pred in ("b", "bl"):

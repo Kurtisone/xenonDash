@@ -7,7 +7,9 @@ d'overrides genere jusqu'a un codegen propre :
   1. cibles de branchements non resolues (« 0x... from 0x...: b ») -> fonctions ;
   2. fonctions atteintes seulement par pointeur (vtables, callbacks, adresses construites par lis/addi) : tools/find_ptr_funcs.py,
      puis tools/filter_inside.py ecarte celles situees dans une fonction deja generee (continuations de catch, tables SEH) ;
-  3. continuations de funclets (« Unresolved b target T from S » avec T dans une fonction generee) -> fonction jusqu'au 1er blr/b ;
+  3. continuations de funclets (« Unresolved b target T from S » ou « Unresolved conditional branch to T from S » avec T dans une
+     fonction generee) -> fonction jusqu'au 1er blr/b ; les blocs que ces fonctions atteignent a leur tour sont declares dans la meme
+     passe (close_continuations : balayage des branchements), sans quoi chaque niveau de la cascade coutait une passe entiere ;
   4. setjmp/longjmp du CRT : adresses donnees par le matcher de signatures (d3d_match.py), ecrites en tete du fichier.
 Avant la 1re passe, tools/func_discover.py declare les fonctions feuilles atteintes seulement par pointeur (donnees, lis/addi) dont le
 debut est plausible ; si le codegen echoue sans cible exploitable, ces candidats sont retires par paliers (data-in, code, puis tous) et
@@ -119,8 +121,7 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         write_overrides(overrides, unresolved, ptr, cont, setjmp, longjmp, extra, rexcrt)
     write()
     secs = image.sections
-    ts, tsz = secs[".text"]
-    ts += image.base
+    ts, te = func_discover.code_range(image)     # .text et les sections executables qui la suivent
     ranges = []
     for nm in (".rdata", ".data"):
         if nm in secs:
@@ -183,7 +184,7 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         final_warn = "\n".join(l for l in out.splitlines() if l.startswith("Unresolved"))
         init = os.path.join(gen_dir, init_name)
         cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), image.path, f"{image.base:X}", init,
-                               f"{ts:X}", f"{ts + tsz:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+                               f"{ts:X}", f"{te:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
         cpath = os.path.join(log_dir, "ptr_candidates.toml")
         open(cpath, "w").write(cand)
         kept = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "filter_inside.py"), gen_dir, cpath],
@@ -197,18 +198,20 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         # candidats dont la reference est un POINTEUR DE DONNEES (vtable, table de rappels) : fonctions meme situes dans une fonction
         # generee (blocs partages, queues communes) ; mesure sur Skate : 26 vrais pour 2 faux. Les refs lis/addi du code restent filtrees
         # (1045 faux pour 70 vrais).
-        text_lo, text_hi = ts, ts + tsz
+        text_lo, text_hi = ts, te
         for line in cand.splitlines():
             m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
             if m:
                 a_, r_ = int(m.group(1), 16), int(m.group(2), 16)
                 if not (text_lo <= r_ < text_hi) and a_ not in unresolved and a_ not in ptr and a_ not in cont and a_ not in extra:
                     new.setdefault(a_, r_)
-        newc = {}
-        for m in re.finditer(rf"^Unresolved b target {ADDR} from {ADDR}", final_warn, re.M):
-            t, s = int(m.group(1), 16), int(m.group(2), 16)
-            if t not in unresolved and t not in ptr and t not in cont:
-                newc[t] = (block_end(image.data, image.base, t), s)
+        # les branchements conditionnels non resolus ne sont signales qu'avec un prefixe de journal : non ramasses, ils restaient
+        # des REX_FATAL dans le jeu construit (Kinect Adventures! : 4 sites)
+        targets = {int(m.group(1), 16): int(m.group(2), 16)
+                   for m in re.finditer(rf"Unresolved (?:b target|conditional branch to) {ADDR} from {ADDR}", out)}
+        known = {int(a, 16) for a in re.findall(r"\{ 0x([0-9A-F]{8}), ", open(init).read())}
+        known |= set(unresolved) | set(ptr) | set(cont) | set(new) | set(extra) | set(rexcrt.values())
+        newc = close_continuations(image.data, image.base, targets, known, text_lo, text_hi)
         log(f"  fonctions par pointeur : {len(new)} nouvelles ; continuations : {len(newc)}")
         if not new and not newc:
             n_fn = len(re.findall(r"\{ 0x[0-9A-F]{8}, sub_", open(init).read()))
@@ -220,6 +223,36 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         cont.update(newc)
         write()
     raise CodegenError(f"codegen : pas de convergence en {max_iter} iterations", fail_details(max_iter, out))
+
+
+def branch_target(word, addr):
+    """Cible d'un b/bc sans lien (LK=0) place en `addr`, ou None."""
+    op = word >> 26
+    if op not in (16, 18) or word & 1:
+        return None
+    mask, sign = (0x3FFFFFC, 1 << 25) if op == 18 else (0xFFFC, 1 << 15)
+    d = word & mask
+    if d & sign:
+        d -= sign << 1
+    return (d if word & 2 else addr + d) & 0xFFFFFFFF
+
+
+def close_continuations(data, base, targets, known, text_lo, text_hi):
+    """targets : {cible: origine} non resolues ; known : debuts de fonction deja declares. Renvoie {cible: (fin, origine)} pour ces
+    cibles et pour toutes celles que leurs blocs atteignent hors d'eux-memes : le codegen les signalerait une passe plus tard."""
+    out, todo = {}, sorted(targets.items(), reverse=True)
+    while todo:
+        t, src = todo.pop()
+        if t in out or t in known or not text_lo <= t < text_hi or t & 3:
+            continue
+        end = block_end(data, base, t)
+        out[t] = (end, src)
+        for a in range(t, end, 4):
+            off = a - base
+            dest = branch_target(struct.unpack(">I", data[off:off + 4])[0], a)
+            if dest is not None and not t <= dest < end:
+                todo.append((dest, a))
+    return out
 
 
 def write_auto_stubs(path, symbols):
