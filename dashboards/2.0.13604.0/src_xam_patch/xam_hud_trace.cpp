@@ -3,12 +3,20 @@
 // DASH_HUD_LOOP_TRACE=1 ; ne modifie ni les arguments ni les résultats (chaque fonction appelle son original).
 // Même mécanisme que xam_input_patch.cpp : définition forte de sub_<adresse> qui appelle __imp__sub_<adresse>.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <string_view>
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
 #include <rex/system/kernel_state.h>
+
+// Exécutable (common/src/dash_xam_redirect.cpp).
+namespace dash::xamredir {
+void NoteBootErrorBox();
+}
 
 namespace {
 bool LoopTraceOn() {
@@ -84,6 +92,33 @@ extern "C" void sub_818C1188(PPCContext& __restrict ctx, uint8_t* base) {
     return;
   }
   __imp__sub_818C1188(ctx, base);
+}
+
+// Boîte de démarrage « Disque non reconnu » / « Unrecognized Disc » (parfois « Game Error »), sans rapport avec le lecteur.
+// DumpGetRawDumpInfo (stub du runtime : r3 = adresse du tampon, donc non nul) annonce à XAM un vidage de plantage ; au
+// démarrage son chargeur veut ProcessDump.Xex (sub_81877898, demande en r5 : chemin +1108, statut +44), sous \SystemRoot
+// ou sous \Device\CdRom0\ProcessDump selon les démarrages. Il n'est nulle part, et sub_818765F8 le signale par cette
+// boîte, que l'hôte masque et referme (NoteBootErrorBox). La supprimer à la source ne convient pas (mesures du 14/12) :
+// répondre « aucun vidage » fait charger systemupdate.xex et dash.firstuse n'est plus lancé ; sans boîte, le premier Guide
+// peut rester invisible (pile de scènes restée à 1).
+namespace {
+std::atomic<bool> g_dump_tool_missing{false};
+}  // namespace
+
+extern "C" void __imp__sub_81877898(PPCContext& __restrict, uint8_t*);
+extern "C" void sub_81877898(PPCContext& __restrict ctx, uint8_t* base) {
+  const uint32_t req = ctx.r5.u32;
+  const char* path = reinterpret_cast<const char*>(base + req + 1108);
+  const bool dump_tool = std::string_view(path, strnlen(path, 256)).ends_with("\\ProcessDump.Xex");
+  __imp__sub_81877898(ctx, base);
+  if (dump_tool && static_cast<int32_t>(__builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + req + 44))) < 0)
+    g_dump_tool_missing.store(true);
+}
+
+extern "C" void __imp__sub_818765F8(PPCContext& __restrict, uint8_t*);
+extern "C" void sub_818765F8(PPCContext& __restrict ctx, uint8_t* base) {
+  if (g_dump_tool_missing.exchange(false)) dash::xamredir::NoteBootErrorBox();
+  __imp__sub_818765F8(ctx, base);
 }
 
 // Corps de la boucle d'image du HUD (sub_818A2500) : une entree sans retour dans le journal pointe l'appel qui bloque.

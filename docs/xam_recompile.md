@@ -188,6 +188,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - `.xexp` = delta, unusable. `common/` hooks linked into all Dashboards; XAM ones active only if caller in XAM.
 - `XeKeysVerifyRSASignature`=TRUE (content SHA-1 verified; `8185A4C4`, `818BF0C0`). `XexLoadExecutable` (lr `818783AC`) reads empty name: ✗ make it fail before fix; `XexStartExecutable` (lr `8187A028`) on system thread.
 - XAM single instance: ✗ per-title/process state.
+- ✓ 14/12 bench: boot box `Unrecognized Disc` / `Game Error` (localised, ∉ drive): `DumpGetRawDumpInfo` bare `REX_EXPORT_STUB` → r3 = buffer ≠ 0 = "crash dump" → boot type 9 (`sub_81872230`) → `ProcessDump.Xex` (`\\SystemRoot` or `\\Device\\CdRom0\\ProcessDump`, per boot) absent `0xC000000F` → report `sub_818765F8`. Box kept, identified by cause (`src_xam_patch/xam_hud_trace.cpp` → `NoteBootErrorBox`), never composited, A repeated until scene depth ≤1. ⚠ Stub → 0: boot type 0 → `systemupdate.xex`, no `dash.firstuse`. ⚠ Report skipped: first Guide may stay invisible (depth stays 1).
 
 ## Open
 
