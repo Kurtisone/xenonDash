@@ -172,9 +172,15 @@ KernelState::~KernelState() {
   app_manager_.reset();
 
   // Stop the dispatch thread before touching the object table
+  // The flag changes under the lock the worker waits with: set outside it, the
+  // notification could land between the worker's test and its wait, and be lost
+  // (shutdown then hung forever).
   if (dispatch_thread_running_) {
-    dispatch_thread_running_ = false;
-    dispatch_cond_.notify_all();
+    {
+      auto global_lock = global_critical_region_.Acquire();
+      dispatch_thread_running_ = false;
+      dispatch_cond_.notify_all();
+    }
     dispatch_thread_->Wait(0, 0, 0, nullptr);
   }
 
@@ -659,12 +665,13 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
       auto global_lock = global_critical_region_.AcquireDeferred();
       while (dispatch_thread_running_) {
         global_lock.lock();
-        if (dispatch_queue_.empty()) {
-          dispatch_cond_.wait(global_lock);
-          if (!dispatch_thread_running_) {
-            global_lock.unlock();
-            break;
-          }
+        // Predicate: a spurious wake-up must not read an empty queue.
+        dispatch_cond_.wait(global_lock, [this]() {
+          return !dispatch_thread_running_ || !dispatch_queue_.empty();
+        });
+        if (!dispatch_thread_running_) {
+          global_lock.unlock();
+          break;
         }
         auto fn = std::move(dispatch_queue_.front());
         dispatch_queue_.pop_front();

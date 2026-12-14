@@ -156,6 +156,17 @@ def c_runtime(a):
     sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"] + (["--force"] if a.force else []))
 
 
+def options_ccache():
+    """Options CMake du cache de compilation, si ccache est installé (XD_NO_CCACHE=1 pour s'en passer) : les objets sont
+    alors repris d'un worktree à l'autre (chemins rendus relatifs à la racine du dépôt, en-tête précompilé sans date)."""
+    if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
+        return []
+    lanceur = (f"env;CCACHE_BASEDIR={RACINE};CCACHE_NOHASHDIR=1;"
+               "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime;ccache")
+    return [f"-DCMAKE_C_COMPILER_LAUNCHER={lanceur}", f"-DCMAKE_CXX_COMPILER_LAUNCHER={lanceur}",
+            "-DCMAKE_C_FLAGS=-Xclang -fno-pch-timestamp", "-DCMAKE_CXX_FLAGS=-Xclang -fno-pch-timestamp"]
+
+
 def c_build(a):
     if not a.dry_run:
         verifie_assets()
@@ -168,7 +179,8 @@ def c_build(a):
     if pourquoi:
         print(f"code généré à refaire : {pourquoi}")
         sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
-    sh(["cmake", "--preset", PRESET], cwd=DASH, dry=a.dry_run)
+    cache = options_ccache()
+    sh(["cmake", "--preset", PRESET] + cache, cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
     # éditeur d'avatar (exe `avatar`, embarqué par l'AppImage) : sans lui « Customize Avatar » retombe sur le MiniCreator (Deck 6/12)
     xex = os.path.join(AVATAR, "assets", "AvatarEditor.xex")
@@ -184,7 +196,7 @@ def c_build(a):
     if os.path.isdir(AVATAR) and not os.path.exists(xex) and not a.dry_run:
         print(f"avertissement : {xex} absent : éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)", file=sys.stderr)
     elif os.path.isdir(AVATAR):
-        sh(["cmake", "--preset", PRESET], cwd=AVATAR, dry=a.dry_run)
+        sh(["cmake", "--preset", PRESET] + cache, cwd=AVATAR, dry=a.dry_run)
         sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=AVATAR, dry=a.dry_run)
 
 
