@@ -169,12 +169,14 @@ if [ $BUILD_TOOLS = 1 ]; then
   find "$S" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
   rm -rf "$S/games/"*/tests            # tests des recettes : inutiles à l'exécution
   # Mode titre (XAM 13604 recompilé dans le processus d'un jeu Kinect, gabarit tools/templates/game, XD_XAM) : sources de l'hôte du
-  # Dashboard 13604 liées au jeu, en-têtes libmspack (common/), tables d'exports du noyau (tools/recipe_build.py,
+  # Dashboard 13604 liées au jeu, en-têtes libmspack et TinySHA1 (common/), tables d'exports du noyau (tools/recipe_build.py,
   # gen_title_xam_imports.py), aux mêmes chemins que dans le dépôt (runtime/...). Code XenonDash/libre uniquement (aucun fichier Microsoft).
+  # Tout ajout d'un #include de runtime/ dans common/ se copie ici (tools/tests/test_appimage_sources.py).
   mkdir -p "$S/dashboards/2.0.13604.0"
   cp -a "$R/dashboards/2.0.13604.0/src" "$S/dashboards/2.0.13604.0/"
   mkdir -p "$S/runtime/thirdparty/libmspack/libmspack" "$S/runtime/src/kernel"
   cp -a "$R/runtime/thirdparty/libmspack/libmspack/mspack" "$S/runtime/thirdparty/libmspack/libmspack/"
+  mkdir -p "$S/runtime/thirdparty/crypto"; cp "$R/runtime/thirdparty/crypto/TinySHA1.hpp" "$S/runtime/thirdparty/crypto/"
   (cd "$R/runtime/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/runtime/src/kernel/" \;)
   # Runtime précompilé (rexglue, librexruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
   # jeu l'importe par cmake/xenondash_runtime.cmake ; tools/runtime.py y lit l'empreinte (fingerprint.json), sans reconstruction.
