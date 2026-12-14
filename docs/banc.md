@@ -31,6 +31,7 @@ gdb: `handle SIGSEGV nostop noprint pass` mandatory (else false `[rec2]` crashes
 - `dash.log` ≠ stdout (`[ngpu]` stderr; `> run.out 2>&1`), truncated without flush, cumulative (since last `dash starting`). Ask for file `~/.local/share/xenondash/2.0.13604.0/dash.log` (AppImage: `logs/`). Traces `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_HUD_RESOLVES`.
 - Heaps `8…`/`9…` = 2 views (`REX_ALIAS_XEX_HEAPS=1`); `function_table_base` without physical overlap.
 - `--data`: copy of `work/banc/refs/2.0.13604.0/donnees` mandatory (snapshot damaged 26/11).
+- `banc.py` sets `DASH_FIRSTUSE=0` (snapshots have no first-use settings); test it w/ `--env DASH_FIRSTUSE=1`. After a relaunch the new dash is untracked: stop it by PID.
 - ✗ `pgrep -f`/`pkill -f`; `pkill -9 -x dash`/PID; `pgrep -c -x dash` before interacting; bounded waits.
 - `dash_shaders.py`: `xxhsum`≤0.8.1.
 - `generated/**`: temp probes only.

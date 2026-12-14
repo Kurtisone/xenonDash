@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -39,6 +40,16 @@ void SetDataRoot(const std::filesystem::path& root);
 // Mode titre : XAM recompilé est chargé dans le processus d'un JEU (et non du Dashboard). Les imports xam.xex du titre vont tous à
 // XAM recompilé ; le HLE du runtime n'est plus qu'un repli qui refuse (dash_xam_redirect.cpp).
 bool TitleMode();
+
+// DASH_FIRSTUSE=0 : console déclarée déjà configurée (ni visite du Dashboard ni premier usage du Kinect). Par défaut : console neuve,
+// les Dashboards enregistrent eux-mêmes chaque configuration faite (XConfig, xconfig.toml).
+inline bool FirstUseSkipped() {
+  static const bool skip = [] {
+    const char* e = std::getenv("DASH_FIRSTUSE");
+    return e && e[0] == '0';
+  }();
+  return skip;
+}
 void SetTitleMode(bool on);
 
 // Préfixe des chemins de modules de XAM : « game: » pour le Dashboard (game: = son dossier de données), « xamdata: » en mode titre

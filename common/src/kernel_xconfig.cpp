@@ -38,10 +38,6 @@
 #include "timezone_table.h"
 #include "dash_xam_runtime.h"
 
-namespace dash::kinect_hle {
-bool SensorPresent();  // common/src/kernel_kinect.cpp
-}
-
 REXCVAR_DECLARE(std::string, game_data_root);
 REXCVAR_DECLARE(uint32_t, user_language);
 REXCVAR_DECLARE(uint32_t, user_country);
@@ -306,21 +302,12 @@ bool ReadRuntimeUlong(PPCContext& ctx, uint8_t* base, uint32_t category, uint32_
   return true;
 }
 
-// Console (7) / 0x000C, lu par dash.xex (sub_92170720, XAM servant le mode d'expérience Kinect) : bits 1 = configuration Kinect faite,
-// 2 = voix, 4 = « legacy » ; un bit absent lance dash.firstuse.xex avec « nui », « vui » ou « legacy » (hors ligne : boîte Xbox LIVE
-// 80004005). Sans valeur rangée : console déjà configurée, sauf console neuve demandée (DASH_KINECT_FIRSTUSE=1 et capteur).
-uint32_t KinectSetupDone() {
-  static const bool first_use = [] {
-    const char* e = std::getenv("DASH_KINECT_FIRSTUSE");
-    return e && e[0] == '1';
-  }();
-  return first_use && dash::kinect_hle::SensorPresent() ? 0u : 7u;
-}
-
-// Zéros de la taille demandée (console neuve), sauf le réglage ci-dessus.
+// Console (7) / 0x000C, lu par dash.xex (sub_92170720) : bits 1 = capteur configuré, 2 = voix, 4 = visite du Dashboard ; un bit absent
+// lance dash.firstuse.xex, qui le pose lui-même. Sans valeur rangée : console neuve (0), ou déjà configurée (7) avec DASH_FIRSTUSE=0.
+// Zéros de la taille demandée (console neuve), sauf DASH_FIRSTUSE=0 pour le réglage ci-dessus.
 std::vector<uint8_t> AbsentValue(uint32_t category, uint32_t setting, uint32_t size) {
   std::vector<uint8_t> v(size, 0);
-  if (category == 7 && setting == 0x000C && size == 4) v[3] = uint8_t(KinectSetupDone());
+  if (category == 7 && setting == 0x000C && size == 4 && dash::xamrt::FirstUseSkipped()) v[3] = 7;
   return v;
 }
 

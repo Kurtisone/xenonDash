@@ -1093,6 +1093,21 @@ bool dash::launch::TitleModeLoadAfterTermination(PPCContext& ctx, uint8_t* base,
   ReturnToDashboard(ctx, base);
 }
 
+// Hors mode titre : XAM charge « \SystemRoot\dash.xex » une fois au démarrage ; tout chargement suivant est une relance du Dashboard
+// demandée à XAM (XamLoaderLaunchTitleForReason, raison 10 : fin de dash.firstuse). La console redémarre le titre : le processus est
+// relancé, comptes connectés gardés par le fichier de session.
+void dash::launch::DashboardReload(PPCContext& ctx, uint8_t* base, const std::string& name) {
+  if (dash::xamrt::TitleMode() || dash::launch::ChildMode()) return;
+  std::string lower(name);
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  static std::atomic<int> loads{0};
+  if (lower != "\\systemroot\\dash.xex" || loads.fetch_add(1) == 0) return;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, base);
+  if (s.Any()) dash::session::Write(s);
+  RestartDashboard("FFFE07D1");  // XamLoaderGetPriorTitleId : le Dashboard lui-même
+}
+
 // Les trois fonctions de lancement du Dashboard. Le Dashboard attend que XAM ne revienne pas : le processus
 // quitte dans LaunchGame ; si aucun jeu ne correspond, on revient (le Dashboard continue).
 REX_HOOK_RAW(__imp__XamLoaderLaunchTitle) {

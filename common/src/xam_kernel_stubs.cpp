@@ -269,6 +269,7 @@ REX_HOOK_RAW(__imp__XexLoadExecutable) {
   }
   // Mode titre, titre termine par XAM (« Exit To Dashboard ») : le processus du titre se termine ici, ne revient pas.
   dash::launch::TitleModeLoadAfterTermination(ctx, base, name);
+  dash::launch::DashboardReload(ctx, base, name);
   // Echec honnete pour un executif de la partition systeme etendue sans code recompile (ex.
   // \sep\20352400\AvatarEditor.xex, lance par XamLaunchAvatarEditor apres ExTerminateTitleProcess) :
   // un succes sans chargement laissait XAM croire le titre demarre. Le module de demarrage
