@@ -36,7 +36,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `worktree n` | throwaway worktree + assets (hardlinks) + submodules |
 
 `-q` (or `XD_QUIET=1`): tool output to `out/xd/*.log`, screen = 1 line + errors/end on failure (agents' default). `--dry-run`: `build appimage run clean sync worktree`. Cold: runtime 3-10 min, codegen 2-6, Dashboard ~10. Required: `dashboards/2.0.13604.0/assets/` (outside repo).
-`test`: 30 tests, incl. `test_docs.py` (docs ↔ code consistency); worktree: XEX decoder borrowed from main checkout.
+`test`: 30 tests, incl. `test_docs.py` (docs ↔ code consistency); worktree: XEX decoder and `firmware/` borrowed from main checkout.
 
 ## Map
 

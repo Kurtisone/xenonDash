@@ -22,18 +22,24 @@ HOME = os.path.expanduser("~")
 SKATE_DIR = os.path.join(HOME, "Projects/Skate1Recompiled/game")
 TRIALS_PKG_DIR = os.path.join(HOME, "Projects/TrialsReVolution/Trials Fusion XBLA/58411401/000D0000")
 TRIALS_XEX = os.path.join(HOME, "Projects/TrialsReVolution/games/trials_fusion/assets/default.xex")
-FIRMWARE_PIRS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware/2.0.13604.0/su20076000_00000000")
 SKATE_XEX = os.path.join(SKATE_DIR, "default.xex")
+
+
+def _copie_principale():
+    """Racine de la copie principale (celle du dépôt courant hors worktree)."""
+    r = subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    return os.path.dirname(os.path.dirname(HERE)) if r.returncode else os.path.dirname(r.stdout.strip())
+
+
+# firmware/ (hors dépôt) n'existe que dans la copie principale : lu là-bas depuis un worktree aussi (lecture seule)
+FIRMWARE_PIRS = os.path.join(_copie_principale(), "firmware/2.0.13604.0/su20076000_00000000")
 
 
 def _decodeur_copie_principale():
     """Dans un worktree, rexglue et xexinfo ne sont pas construits : emprunter ceux de la copie principale (lecture seule)."""
     if xc.find_decoder():
         return
-    r = subprocess.run(["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
-    if r.returncode:
-        return
-    racine = os.path.dirname(r.stdout.strip())
+    racine = _copie_principale()
     for var, rel in (("XD_REXGLUE", "out/runtime/stage/bin/rexglue"), ("XD_XEXINFO", "tools/xexinfo/build/xexinfo")):
         if os.path.isfile(os.path.join(racine, rel)):
             os.environ.setdefault(var, os.path.join(racine, rel))
