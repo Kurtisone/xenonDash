@@ -39,6 +39,10 @@ Open (order):
 3. Kinect Sign in: profile list ✓ bench 11/12 (`bbfb4b20`, HUD clear per resolved EDRAM surface). Side handles/hand cursor empty on bench = XUI opacity 0, rendering correct (`11043b95`); ? appear only with tracked hand (bench: 0 % tracked during Sign in). Deck to test: open Sign in standing in front of sensor, hand raised → handles/cursor, profile pick, `EnrollForSignIn` → `kinect.md`.
 4. OOBE FIRSTUSE: keys ✓ bench 11/12 (Continue disabled until 3 random avatars load: `XeKeysGetConsoleID` zeros = local avatar w/o XUID → fix lr-guarded); A → Network → Internet Connection. Avatars ✓ (BeginTiling clear). Kinect steps ✓ bench (NuiTroubleshooter.lex → NuiFirstUse "First, stand up" → Tuner → "Wave"); open: wave on real sensor (Deck), `dash.firstuse.xex` ∉ OOBE (Welcome slot, Hub Full) → `kinect.md` "OOBE".
 5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
+6. 14/12 (`wt-kinect30`): audio calibration fixed (navigation flag was duplicated in `libdash_xam`); 10 more modules; buffers 14.2 → 11.4 ms. ✗ 30 skeletons/s (bench 22.5/s at 45 Hz) → GPU-side resolve reads (`kinect.md` CAUSE 11). ✗ Deck 60 fps under Kinect load (41 seen in log `212757`), unmeasured here.
+7. Hand cursor: bench shows only the resting icon (Guide, home); raised-hand cursor not reproduced, no recording has that gesture → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
+8. Mic: frames reach XAM normally in Deck logs 14/12; voice was off part of the evening (XConfig 7/0x000C=4) → retest, log line `crêtes`.
+
 
 Sensor: `kinect_probe calib`; factory console (default), player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
 User decisions: `dashboards/2.0.13604.0/avatar/generated/` (95 translated MS files versioned since `6561058`); forge archive `xenondash-sdk`.
