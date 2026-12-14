@@ -193,7 +193,6 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 
 - Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes).
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
-- `ReadProfileSettings` via XAM: gamertag+avatar OK, gamer picture disappears (setting `402C0011` missing from GPD ?).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.
 - Box text frozen (`XuiTextElementSetText` ✗ tried); toast covers "Hide".
 - Hub Achievements button not wired (`kActionAchievements`, `dash_guide_actions.cpp`); per-title unlock untested.
