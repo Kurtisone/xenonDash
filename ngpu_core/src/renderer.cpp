@@ -1676,6 +1676,18 @@ void Renderer::RetireResolved(Texture& dest) {
   for (auto& [swizzle, entry] : dest.swizzled_views) retired_views_.push_back(std::move(entry.first));
 }
 
+// Bits per texel of a resolve destination (GPUTEXTUREFORMAT). Unlisted formats: 32, the common case.
+static uint32_t ResolveDestBits(uint32_t format) {
+  switch (format) {
+    case 61: return 4;                                          // DXT3A_AS_1_1_1_1: 8 bytes per 4x4 block (dashnui masks)
+    case 2: case 8: return 8;                                   // k_8, k_8_A
+    case 3: case 4: case 5: case 10: case 15: case 24: case 30: return 16;  // 1555, 565, 655, 8_8, 4444, 16, 16_FLOAT
+    case 26: case 32: case 34: case 37: return 64;              // 16_16_16_16(_FLOAT), 32_32(_FLOAT)
+    case 35: case 38: return 128;                               // 32_32_32_32(_FLOAT)
+    default: return 32;
+  }
+}
+
 void Renderer::KeepResolved(uint32_t address, uint32_t guest_format) {
   auto it = resolved_.find(address & 0xFFFFF000);
   if (it == resolved_.end()) return;
@@ -1820,6 +1832,11 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->drawInstanced(3, 1, 0, 0);
   Transition(dest.texture.get(), RenderTextureLayout::SHADER_READ);
   ++stats_[depth ? "resolves (depth)" : "resolves (color)"];
+
+  // The guest memory this resolve stands for, watched from now on: once the game writes it again (the avatar editor reuses the memory of
+  // a thumbnail for a glyph atlas), the fetches read the guest copy. Tiled destinations cover whole 32x32 tiles.
+  dest.resolved_size = ((width + 31) & ~31u) * ((height + 31) & ~31u) * ResolveDestBits(destFormat) / 8;
+  if (watcher_) dest.watch_stamp = watcher_->Watch(address & 0x1FFFFFFF, dest.resolved_size);
 
   // Clears that ride on the resolve, limited to the resolved rect (with
   // predicated tiling that is the tile; the other bands are still to resolve).

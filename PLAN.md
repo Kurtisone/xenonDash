@@ -19,7 +19,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ✓ **SIGSEGV `DASH_FIRSTUSE=1`**: no longer reproduced (3/3, 3/12; 10/12 lavapipe 75 s, replay `rec5`: OOBE Welcome rendered, 0 crash; w/o sensor/replay → Welcome hub).
 - ~ **Full calibration** (code 14, registration op 16): verify on sensor (`REPRISE.md`).
 - ~ **Deck, AppImage 1/12**: post-sign-in freeze, Kinect Tuner settings, USB ACL access → validate Desktop + Game Mode.
-- ~ **Avatar**: `AvatarEditor.xex` recompiled, ✓ bench, verify Deck. Left: Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profile of lone pad 2, grid icons (`xam_recompile.md`).
+- ~ **Avatar**: `AvatarEditor.xex` recompiled, ✓ bench, verify Deck. Left: Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profile of lone pad 2 (`xam_recompile.md`).
 - ✗ **« signed out » toast**: sign-out bypasses XAM step that queues toast; find other path (not in `XN_`).
 - ✗ **Xbox UI**: hub Achievements button; frozen box text (`XuiTextElementSetText`); `XamIsUIActive` still HLE for resolution box relaunches.
 - ✗ **Profile**: `XamUserReadProfileSettings(Ex)`/`Write` → XAM (gamer picture vanishes).

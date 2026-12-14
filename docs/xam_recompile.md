@@ -86,7 +86,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - Exe: `DASH_AVATAR_EXE` | neighbor `avatar` | build `-avatar`. Absent → logged fallback option 2 `XamShowAvatarMiniCreatorUI(user,2)` (ord 1700, deferred: sync after `XamAppUnloadStack` → 5). signin (no avatar), createprofile, MiniCreator: signin/createprofile keep option 2; MiniCreator Y (« Customize ») → editor (✓ bench AppImage). Since version 13604 is announced, `dash.xex` may launch it by `XdfLaunchNewImageFromCache(AvatarEditor.xex, EPIX 0x10C)` (Deck log 13/12: refused) → same editor launch (✗ exercised on bench). MiniCreator w/o B (A/Y). Dev build `avatar` has no XAM modules beside it → test the AppImage.
 - AppImage: `usr/bin/avatar` (⚠ absent → `make_appimage.sh` fails, `NO_AVATAR=1` to override; 6/12 AppImage built without → Customize Avatar = MiniCreator; `tools/xd build` builds it, `assets/AvatarEditor.xex` linked from `~/.local/share/xenondash/<version>/SystemExtPartition/20352400/`), relaunch `XENONDASH_EXE=avatar`, log `avatar.log`; shaders `shaders/avatar` (89/91 measured, 91/91 with patch 0010).
 - Return to My Xbox: command 35 (`dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` → Welcome); grey silhouette: `historique/xam_recompile.md`.
-- Remaining: grid icons empty/garbled despite `XamPngDecode` OK (XUI textures side ?; cropped resolve: `ngpu_core.md`).
+- ✓ 14/12 bench: garbled tile labels after an icon grid = stale resolve (`ngpu_core.md`). Hairstyle/Tops grid icons render; other grids ✗ checked, Deck ✗.
 
 ## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert)
 
