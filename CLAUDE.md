@@ -23,7 +23,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | cmd | effect |
 |---|---|
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
-| `build` | runtime (+ codegen of all modules if `generated/inputs.sha256` missing) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`) |
+| `build` | runtime (+ codegen of all modules if missing or inputs/codegen changed, `tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`) |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
 | `test` | fast Python; `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |
@@ -34,10 +34,10 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
 | `clean` | test processes, temp files, worktree `out/` |
 | `sync` | needs clean tree (else main not advanced); runs `test` before pushing (failure = no push); `push origin HEAD:main`, ff local main, purge merged branches/worktrees |
-| `worktree n` | throwaway worktree + assets (hardlinks) + submodules |
+| `worktree n` | throwaway worktree + assets (hardlinks) + submodules + main checkout's built runtime and generated code (copies) |
 
 `-q` (or `XD_QUIET=1`): tool output to `out/xd/*.log`, screen = 1 line + errors/end on failure (agents' default). `--dry-run`: `build appimage run clean sync worktree`. Cold: runtime 3-10 min, codegen 2-6, Dashboard ~10. Required: `dashboards/2.0.13604.0/assets/` (outside repo).
-`test`: 34 tests, incl. `test_docs.py` (docs ↔ code consistency); worktree: XEX decoder and `firmware/` borrowed from main checkout.
+`test`: 37 tests, incl. `test_docs.py` (docs ↔ code consistency); worktree: XEX decoder and `firmware/` borrowed from main checkout.
 
 ## Map
 

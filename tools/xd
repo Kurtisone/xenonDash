@@ -160,8 +160,13 @@ def c_build(a):
     if not a.dry_run:
         verifie_assets()
     sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"], dry=a.dry_run)
-    # arbre neuf : le build seul ne génère que dash.xex (édition de liens en échec) ; tous les modules d'abord
-    if not os.path.exists(os.path.join(DASH, "generated", "inputs.sha256")):
+    # arbre neuf : le build seul ne génère que dash.xex (édition de liens en échec) ; tous les modules d'abord. Refaits aussi
+    # quand les entrées ou le générateur ont changé (tools/codegen_reuse.py).
+    sys.path.insert(0, ICI)
+    import codegen_reuse
+    pourquoi = codegen_reuse.perime(RACINE)
+    if pourquoi:
+        print(f"code généré à refaire : {pourquoi}")
         sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--preset", PRESET], cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
@@ -478,6 +483,12 @@ def c_worktree(a):
             sh(["cp", "-al", src, dst], dry=a.dry_run)
     if not a.no_submodules:
         sh(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], cwd=chem if not a.dry_run else base, dry=a.dry_run)
+    if a.dry_run:
+        print(f"[simulation] reprise du runtime construit et du code généré de {base}")
+    elif not a.no_submodules:  # l'empreinte du générateur comprend les sous-modules
+        sys.path.insert(0, ICI)
+        import codegen_reuse
+        codegen_reuse.reprend(base, chem)
     print(f"worktree prêt : {chem} (branche wt-{a.nom}) ; fin : `tools/xd sync`")
 
 
