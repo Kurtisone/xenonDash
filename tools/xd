@@ -157,16 +157,15 @@ def c_runtime(a):
 
 
 def options_ccache():
-    """Options CMake du cache de compilation, si ccache est installé (XD_NO_CCACHE=1 pour s'en passer) : les objets sont
-    alors repris d'un worktree à l'autre (chemins rendus relatifs à la racine du dépôt, en-tête précompilé sans date)."""
+    """Options CMake du cache de compilation, si ccache est installé (XD_NO_CCACHE=1 pour s'en passer) : les objets du
+    Dashboard sont alors repris d'un worktree à l'autre (chemins rendus relatifs à la racine du dépôt). Sans en-tête
+    précompilé : il garde des chemins absolus et ne se partage pas (voir runtime.env_ccache)."""
     if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
-        return []
-    sys.path.insert(0, ICI)
-    import runtime
+        return ["-UCMAKE_C_COMPILER_LAUNCHER", "-UCMAKE_CXX_COMPILER_LAUNCHER", "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=OFF"]
     # « env » dans le lanceur : le réglage vaut aussi pour un `cmake --build` lancé à la main
-    lanceur = ";".join(["env", *(f"{k}={v}" for k, v in runtime.env_ccache().items()), "ccache"])
+    lanceur = f"env;CCACHE_BASEDIR={RACINE};CCACHE_NOHASHDIR=1;ccache"
     return [f"-DCMAKE_C_COMPILER_LAUNCHER={lanceur}", f"-DCMAKE_CXX_COMPILER_LAUNCHER={lanceur}",
-            "-DCMAKE_C_FLAGS=-Xclang -fno-pch-timestamp", "-DCMAKE_CXX_FLAGS=-Xclang -fno-pch-timestamp"]
+            "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"]
 
 
 def c_build(a):
