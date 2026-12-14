@@ -38,6 +38,10 @@
 #include "timezone_table.h"
 #include "dash_xam_runtime.h"
 
+namespace dash::kinect_hle {
+bool SensorPresent();  // common/src/kernel_kinect.cpp
+}
+
 REXCVAR_DECLARE(std::string, game_data_root);
 REXCVAR_DECLARE(uint32_t, user_language);
 REXCVAR_DECLARE(uint32_t, user_country);
@@ -302,12 +306,30 @@ bool ReadRuntimeUlong(PPCContext& ctx, uint8_t* base, uint32_t category, uint32_
   return true;
 }
 
+// Console (7) / 0x000C, lu par dash.xex (sub_92170720, XAM servant le mode d'expérience Kinect) : bits 1 = configuration Kinect faite,
+// 2 = voix, 4 = « legacy » ; un bit absent lance dash.firstuse.xex avec « nui », « vui » ou « legacy » (hors ligne : boîte Xbox LIVE
+// 80004005). Sans valeur rangée : console déjà configurée, sauf console neuve demandée (DASH_KINECT_FIRSTUSE=1 et capteur).
+uint32_t KinectSetupDone() {
+  static const bool first_use = [] {
+    const char* e = std::getenv("DASH_KINECT_FIRSTUSE");
+    return e && e[0] == '1';
+  }();
+  return first_use && dash::kinect_hle::SensorPresent() ? 0u : 7u;
+}
+
+// Zéros de la taille demandée (console neuve), sauf le réglage ci-dessus.
+std::vector<uint8_t> AbsentValue(uint32_t category, uint32_t setting, uint32_t size) {
+  std::vector<uint8_t> v(size, 0);
+  if (category == 7 && setting == 0x000C && size == 4) v[3] = uint8_t(KinectSetupDone());
+  return v;
+}
+
 // Valeur que lirait ExGetXConfigSetting pour un réglage absent du magasin : fuseau de l'hôte, runtime, zéros de la taille demandée pour les
 // réglages que le runtime ignore (catégories 3 et 7), sinon rien. Sert à ne pas garder une écriture qui ne change rien.
 std::optional<std::vector<uint8_t>> DefaultValue(PPCContext& ctx, uint8_t* base, uint32_t category, uint32_t setting, uint32_t size) {
   if (uint8_t tz[4]; category == 3 && size == 4 && TimeZoneSetting(base, setting, tz)) return std::vector<uint8_t>(tz, tz + 4);
   if (std::vector<uint8_t> v; ReadRuntimeBytes(ctx, base, category, setting, size, v)) return v;
-  if ((category == 3 || category == 7) && size <= 512) return std::vector<uint8_t>(size, 0);  // « réglage absent, zéros » de ExGetXConfigSetting
+  if ((category == 3 || category == 7) && size <= 512) return AbsentValue(category, setting, size);  // comme ExGetXConfigSetting
   return std::nullopt;
 }
 
@@ -409,11 +431,12 @@ REX_HOOK_RAW(__imp__ExGetXConfigSetting) {
   // PC_FLAGS, chaque seconde) et toute la catégorie console (7). Même réponse qu'après l'échec du runtime (zéros : aucun contrôle
   // parental, console neuve), mais sans son avertissement à chaque lecture (« Unimplemented XConfig ... »).
   if (((category == 3 && setting == 0x000F) || category == 7) && buf && size) {
-    std::memset(base + buf, 0, size);
+    const auto v = AbsentValue(category, setting, size);
+    std::memcpy(base + buf, v.data(), v.size());
     if (required) *reinterpret_cast<uint16_t*>(base + required) = __builtin_bswap16(static_cast<uint16_t>(size));
     static std::atomic<int> quiet_logged{0};
     if (quiet_logged.fetch_add(1) < 8)
-      REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, zéros", category, setting, size);
+      REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, {}", category, setting, size, ToHex(v));
     ctx.r3.u64 = 0;
     return;
   }

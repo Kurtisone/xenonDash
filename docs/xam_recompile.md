@@ -58,7 +58,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - `XamUserReadProfileSettings(Ex)` + `Write` → XAM together (13/12, ✓ bench signed in: gamertag, gamer picture; old crash `7008004F` not reproduced). Stateless hooks → `DASH_XAM_FWD` (language, typeface, staging, audio flags, hive, common strings, title-id tests, sort); dash context → XAM in profile mode (was sensor only). ⚠ `FWD` ignores `DASH_XAM_NOREDIRECT`.
 - Coupled groups, ✗ redirect one member: `XNotifyGetNext` + listeners (`GetNext` alone: 461 000 calls, black hub); content creators + `XamEnumerate`.
 - Families (13/12, profile mode; `DASH_XAM_FAMILY`): content/storage/enumerators (`DASH_XAM_CONTENT=hle`), titles played + achievements + `XamReadTile` (`DASH_XAM_GAMES=hle`; old source `assets/profiles/<XUID>/*.gpd`, games write into XAM's profile). `XamEnumerate` routed by handle (runtime `XEnumerator` → HLE, else XAM). ✓ bench content; games family ✗ exercised beyond `XamReadTile`.
-- Stays host: `XamContentLaunchImage*` (process launch), `XamContentCreateInternal`/`Close` for `xdlib_` packages only (XAM → 5 on another title's content), `XamLoaderGetLaunchData`, package-manager exceptions below. ⚠ `XamLoaderSetLaunchData` → XAM: host `LogLaunchData` sees nothing (log only).
+- Stays host: `XamContentLaunchImage*` (process launch), `XamContentCreateInternal`/`Close` for `xdlib_` packages only (XAM → 5 on another title's content), `XamLoaderGetLaunchData`, package-manager sites below. ⚠ `XamLoaderSetLaunchData` → XAM: host `LogLaunchData` sees nothing (log only).
 - Notifications (13/12, `XamNotifications()`): listeners, `XNotifyGetNext`, `XNotifyBroadcast` = XAM; host events → `dash::xamredir::Notify` (dedicated guest thread → XAM `XNotifyBroadcast`); sign-in/setting/gesture/navigation rebroadcasts off. `DASH_XAM_NOTIFY=hle` = runtime queues. ✓ bench: sign in/out, `80040016` (= hle), suite. ✗ Guide gesture, storage `0xB` after profile create, Deck.
 - ⚠ `CallXamExport` before XAM load must not cache "absent" (fixed 13/12).
 - Rumble: XAM `XamInputSetState` → `XInputdWriteState(id, ?, XINPUT_VIBRATION*)`, was a runtime stub (games too); now `kernel_xinputd.cpp` (✓ bench `DASH_TEST_UI_CALL`, ✗ real pad).
@@ -71,7 +71,9 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - Signatures: `XamShowMessageBoxUI` 9 args (9th `r1+0x54`); `XamShowGuideUI(user)`.
 - `XN_SYS_SIGNINCHANGED` rebroadcast HLE-side only with `DASH_XAM_NOTIFY=hle` (else XAM's own reaches the Dashboard).
 - `XamIsUIActive` = HLE ∨ `81BFCB8C`+164 (`DASH_UIACTIVE_SCENES=1` old).
-- "Customize Avatar" (`9231DC28`): `XamPackageManagerGetExperienceMode` (ret `9231DC44`) / `GetFileSize` (`9231DC64`) → XAM for this call only (mode 2, 15556608 B); elsewhere HLE (global ⇒ opens AvatarEditor at boot).
+- Package manager (14/12): `XamPackageManagerGetExperienceMode` (mode 2) / `GetFileSize` → XAM at every `dash.xex` site (HLE: `*pMode` unwritten, size r3 = name pointer → `BaseHeap::Alloc page count too big` in `sub_9223B910`). A/B `DASH_XAM_PACKAGES=hle`. "Customize Avatar" (`9231DC28`): 15556608 B.
+- Kept out: `921725B0` w/o sensor, `923216B0` w/o `DASH_KINECT_FIRSTUSE` + sensor; `922F9128` (slot condition `sub_922F90E8`) → mode 0: with XAM, Welcome gains `Xbox 360 Tutorials` → `dash.firstuse.xex` → `80004005`.
+- `921707D4` (`sub_92170720`): XConfig 7/`0x000C` bits 1 `nui`, 2 `vui`, 4 `legacy` absent → `dash.firstuse.xex` at boot. Unstored value = 7 (`kernel_xconfig.cpp`), 0 for factory console (`DASH_KINECT_FIRSTUSE=1` + sensor).
 - After `XamAvatarSetManifest`: manifest reread (`0x63E80044`) + `XN_SYS_PROFILESETTINGCHANGED`(E). Account looked up by XUID in slots 0-3 (not slot 0; else `80070525` on pad 2); same for `SyncHleProfileWithXam`.
 - signin Live question (`90109110`, ret `9010917C`, string 1D): online XUID (account+28, `90109DB8`) and bit 4 of XCONFIG_USER_RETAIL_FLAGS (3/000C) zero (`90104F78`). Yes → bits 4|10000000 (`90109078`) + Live attempt. `LivePromptAnsweredNo` answers No (r9) w/o box; `DASH_LIVE_PROMPT=1` shows it. Bench: test online XUID, recompute CRC-32 `XDASHOBF`.
 
@@ -159,7 +161,7 @@ XMP → XAM: `MediaSourceSelection.xur` (`dashcommon.xzp`) sends `0007002B` (HLE
 | `DASH_XAM_IMPORTS=hle` | unhooked `dash.xex` imports → HLE (comparison) |
 | `DASH_XAM_CONTENT=hle`, `DASH_XAM_GAMES=hle` | content / achievements family → HLE (comparison) |
 | `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | diagnostic (old behavior) |
-| `DASH_XAM_EXPERIENCE_REDIRECT=1`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
+| `DASH_XAM_PACKAGES=hle`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
 | `DASH_XEKEYS_STATUS=hex` | default 4 |
 | `DASH_XAM_TRACE_MODULE=n`, `DASH_XAM_EXPORTS=ords`, `DASH_XAM_ALT=nom` | `[xamtrace]`; addresses; other module |
 | `DASH_HUD_SHADERS`, `DASH_NGPU_SHADERS` | |
@@ -187,7 +189,8 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 
 ## Open
 
-- Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes); package manager `GetExperienceMode`/`GetFileSize` outside the Customize call (global redirect re-measured 13/12: still opens AvatarEditor at boot, bench 0/10).
+- Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes); slot site `922F9128` (above).
+- `dash.firstuse.xex` outside OOBE: loads, `CreateDashAppInstance` path ends in box `80004005` (tile `Xbox 360 Tutorials`; `sub_9B766BE8` → dash exports 11231/10019); cause ? unmeasured.
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
 - `ReadProfileSettings` via XAM: gamertag+avatar OK, gamer picture disappears (setting `402C0011` missing from GPD ?).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.
