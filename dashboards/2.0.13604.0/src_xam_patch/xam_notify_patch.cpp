@@ -12,7 +12,6 @@
 #include <cstdint>
 
 #include "../../../common/src/dash_xam_redirect.h"
-#include "../../../common/src/xam_navigate.h"
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
@@ -34,7 +33,7 @@ extern "C" void sub_8187E240(PPCContext& __restrict ctx, uint8_t* base) {
   }
   if (id == kDashNavigate) {
     REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (navigation demandée par XAM)", id, param);
-    dash::XamNavigatePending().store(true);  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
+    dash::xamredir::MarkXamNavigate();  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
     if (!dash::xamredir::XamNotifications()) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
   }
   __imp__sub_8187E240(ctx, base);

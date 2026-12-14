@@ -3,7 +3,6 @@
 #include "dash_launch.h"
 #include "dash_session.h"
 #include "dash_xam_redirect.h"
-#include "xam_navigate.h"
 #include "dash_xam_runtime.h"
 
 #include <algorithm>
@@ -1298,6 +1297,9 @@ bool ProfileModeXam() {
   return on;
 }
 
+std::atomic<bool> g_xam_navigate_pending{false};
+void MarkXamNavigate() { g_xam_navigate_pending.store(true); }
+
 bool XamNotifications() {
   static const bool on = [] {
     const auto hle = [](const char* var) {
@@ -1950,7 +1952,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       REXLOG_INFO("[nav] test : XamLoaderSetLaunchData de XAM recompilé {} -> {:08X}", ok ? "appelé" : "absent", ctx.r3.u32);
     }
     REXLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
-    dash::XamNavigatePending().store(true);
+    // XAM natif : le drapeau est posé par la diffusion elle-même (xam_notify_patch.cpp), comme pour le vrai Tuner.
+    if (!XamNotifications()) MarkXamNavigate();
     Notify(0x80040016u, param);
   });
   // DASH_TEST_XNOTIFY=<secondes> + DASH_TEST_XNOTIFY_ID=<hex> [+ _PARAM] (DIAGNOSTIC) : XNotifyBroadcast de XAM recompilé, comme
@@ -2107,8 +2110,8 @@ REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
   // Mesuré Deck 5/12 : Tuner du Guide fermé, rien ouvert (HLE -> 0x490). Repli sur l'export de XAM recompilé.
   // XAM recompilé n'exporte pas XamLoaderGetLaunchData : lecture de l'état du chargeur (XamLoaderSetLaunchData 81878D78 ->
   // sub_81877E78 : état *(0x81BFAA24), tampon *(état+4), +632 = 1 posé). Seulement juste après une navigation de
-  // XAM (drapeau xam_navigate.h) : sinon d'anciennes données rouvriraient la même page à la navigation suivante.
-  if (ctx.r3.u32 == 0x490 && buf && size && dash::XamNavigatePending().exchange(false)) {
+  // XAM (MarkXamNavigate) : sinon d'anciennes données rouvriraient la même page à la navigation suivante.
+  if (ctx.r3.u32 == 0x490 && buf && size && dash::xamredir::g_xam_navigate_pending.exchange(false)) {
     auto r32 = [base](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + a)); };
     const uint32_t st = r32(0x81BFAA24);
     const uint32_t obj = st ? r32(st + 4) : 0;  // tampon (sub_81874998) : +0 capacité, +4 taille, +8 données, +12 section critique

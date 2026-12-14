@@ -1,0 +1,4 @@
+# Corrections AUTOMATIQUES (Dash_Kiosk), écrites par tools/codegen_target.py.
+[functions]
+0x9B66EB40 = {}  # ref 0x9B666D3C
+0x9B680A88 = {}  # ref 0x9B669854

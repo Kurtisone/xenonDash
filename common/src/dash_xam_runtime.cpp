@@ -409,6 +409,13 @@ CacheModule g_cache_modules[] = {
     {"dash.NuiFirstUse.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.NuiFirstUse.xex", 0},
     {"dash.natalpregame.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalpregame.xex", 0},
     {"dash.firstuse.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.firstuse.xex", 0},
+    // Autres extensions et applications du Dashboard.
+    {"Dash.FieldCalibration.lex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.FieldCalibration.lex", 0},
+    {"Dash.Kiosk.lex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.Kiosk.lex", 0},
+    {"Dash.AttractionScreen.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.AttractionScreen.xex", 0},
+    {"dash.ExtraAVCodecs.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.ExtraAVCodecs.xex", 0},
+    {"Dash.MP.Offline.lex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.MP.Offline.lex", 0},
+    {"livepack.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\livepack.xex", 0},
 };
 }  // namespace
 REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {

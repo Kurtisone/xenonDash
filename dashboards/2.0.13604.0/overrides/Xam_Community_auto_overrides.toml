@@ -1,0 +1,20 @@
+# Corrections AUTOMATIQUES (Xam_Community), écrites par tools/codegen_target.py.
+[functions]
+0x91248B38 = {}  # ref 0x9124B400
+0x91248B58 = {}  # ref 0x9124D344
+0x91248B68 = {}  # ref 0x9124D388
+0x91251B40 = {}  # ref 0x91240A7C
+0x912524F0 = {}  # ref 0x91240A28
+0x9127DE20 = {}  # ref 0x9127DF34
+0x9127FFB0 = {}  # ref 0x9127FF88
+0x91244E84 = { end = 0x91244ED4 }  # continuation depuis 0x91261A78
+0x91261878 = { end = 0x912618B0 }  # continuation depuis 0x912616A8
+0x912618A4 = { end = 0x912618B0 }  # continuation depuis 0x91261700
+0x912618B0 = { end = 0x912619A8 }  # continuation depuis 0x912618A0
+0x912618D4 = { end = 0x912619A8 }  # continuation depuis 0x91261884
+0x912619A0 = { end = 0x912619A8 }  # continuation depuis 0x912614FC
+0x912619A8 = { end = 0x912619E0 }  # continuation depuis 0x9126192C
+0x912619B0 = { end = 0x912619E0 }  # continuation depuis 0x912618AC
+0x912619E0 = { end = 0x91261A7C }  # continuation depuis 0x912619B8
+0x91261A14 = { end = 0x91261A7C }  # continuation depuis 0x912619DC
+0x91261A70 = { end = 0x91261A7C }  # continuation depuis 0x912619A4

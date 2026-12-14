@@ -21,9 +21,9 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import codegen_reuse  # noqa: E402
 import runtime as xd_runtime  # noqa: E402
 RG = xd_runtime.rexglue()
-XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse", "nuihud", "Guide_NuiTroubleshooter"]
-GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse"], ["createprofile"], ["gamerprofile"],
-          ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"]]
+XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse", "nuihud", "Guide_NuiTroubleshooter", "Dash_FieldCalibration", "Dash_Kiosk", "Dash_AttractionScreen", "dash_ExtraAVCodecs", "Dash_MP_Offline", "livepack", "Xam_Community", "Xam_LiveMessenger", "Xam_WordRegister", "natalsu"]
+GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse", "Dash_FieldCalibration", "Dash_Kiosk", "Dash_AttractionScreen", "dash_ExtraAVCodecs", "Dash_MP_Offline", "livepack", "Xam_Community", "Xam_LiveMessenger", "natalsu"], ["createprofile"], ["gamerprofile"],
+          ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"], ["Xam_WordRegister"]]
 GEN = os.path.join(P, "generated/dash")
 # Chemin ABSOLU du manifeste, comme la construction CMake : l'empreinte des modules en dépend (sinon la construction les juge périmés).
 MANIFEST = os.path.join(P, "dash_manifest.toml")
@@ -62,7 +62,8 @@ for m in ["hud"] + XUI:
 for xex_name, out_name in (("dashnui.xex", "dashnui_dash_imports"), ("dash.nuihub.xex", "dash_nuihub_dash_imports"),
                             ("Dash.NuiTroubleshooter.lex", "Dash_NuiTroubleshooter_dash_imports"),
                             ("dash.NuiFirstUse.xex", "dash_NuiFirstUse_dash_imports"), ("dash.natalpregame.xex", "dash_natalpregame_dash_imports"),
-                            ("dash.firstuse.xex", "dash_firstuse_dash_imports")):
+                            ("dash.firstuse.xex", "dash_firstuse_dash_imports"),
+                            ("Dash.FieldCalibration.lex", "Dash_FieldCalibration_dash_imports"), ("Dash.Kiosk.lex", "Dash_Kiosk_dash_imports"), ("Dash.AttractionScreen.xex", "Dash_AttractionScreen_dash_imports"), ("dash.ExtraAVCodecs.xex", "dash_ExtraAVCodecs_dash_imports"), ("Dash.MP.Offline.lex", "Dash_MP_Offline_dash_imports"), ("livepack.xex", "livepack_dash_imports")):
     nui_xex = os.path.join(P, f"assets/sep/{xex_name}")
     if os.path.exists(nui_xex):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools/gen_nui_dash_imports.py"), nui_xex, os.path.join(P, f"src_xui/{out_name}.cpp")], check=True)

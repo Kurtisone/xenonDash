@@ -1,3 +1,4 @@
-# Écrit par tools/codegen_module.py (corrections automatiques de dash_NuiFirstUse).
+# Corrections AUTOMATIQUES (dash_NuiFirstUse), écrites par tools/codegen_target.py.
 [functions]
 0x9D95CDF8 = {}  # branche depuis 0x9D95D348
+0x9D95ECE0 = {}  # ref 0x9D9520A8

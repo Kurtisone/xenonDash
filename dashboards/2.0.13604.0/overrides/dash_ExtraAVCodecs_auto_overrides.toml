@@ -1,0 +1,6 @@
+# Corrections AUTOMATIQUES (dash_ExtraAVCodecs), écrites par tools/codegen_target.py.
+[functions]
+0x9C0EE950 = {}  # ref 0x9C0610FC
+0x9C0EE958 = {}  # ref 0x9C061104
+0x9C0EF660 = {}  # ref 0x9C061998
+0x9C0EF668 = {}  # ref 0x9C0619A0
