@@ -115,6 +115,9 @@ class KinectAccess(unittest.TestCase):
         self.assertIn("Aucune fenêtre ni terminal", r.stderr)
 
     def test_acl_watcher_and_replug(self):
+        # le veilleur ne s'arrête que sans processus XenonDash de l'utilisateur : un vrai Dashboard ouvert fausserait la fin du test
+        if subprocess.run(["pgrep", "-U", str(os.getuid()), "-x", "dash|avatar|xdgame|AppRun"], capture_output=True).returncode == 0:
+            self.skipTest("un processus XenonDash tourne (Dashboard ou jeu)")
         game = self.fake_game()
         nodes = [self.plug("1-1", "02b0", 1, 4), self.plug("1-1.1", "02ad", 1, 5), self.plug("1-1.2", "02ae", 1, 6)]
         r = self.sh("ensure", XENONDASH_KINECT_ANSWER="yes")
