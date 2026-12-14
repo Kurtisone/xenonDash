@@ -8,7 +8,9 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
   appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect.AppImage, taille, sha256
-  test      tests Python rapides (tools/tests) ; --suite : banc visuel (~4 min) ; --runtime : tests catch2
+  test      tests Python rapides (tools/tests) ; --suite [parcours...] : banc visuel (défaut menus, ~4 min) ;
+            --tout : Python + tous les parcours ; --runtime : tests catch2
+  banc      parcours, états et essais à la main (tools/banc_suite.py : liste, donnees, joue, refs, shaders, init)
   run       lance le Dashboard (Xvfb + lavapipe, copie des données) via tools/banc.py, capture PNG, arrêt
   png       convertit une capture PPM ou XWD en PNG (tools/ppm2png.py)
   log       résume un journal dash.log (erreurs, gels, squelettes, présentations) en ~30 lignes
@@ -198,13 +200,47 @@ def c_appimage(a):
     print(f"AppImage : {COPIE}\ntaille : {taille_humaine(os.path.getsize(COPIE))}\nsha256 : {sha256(COPIE)}")
 
 
+RESUME = re.compile(r"^(  KO|  planche|VERDICT|[\w-]+ : \d+/\d+ points|état « )")
+
+
+def suite(nom):
+    """Un parcours du banc : sortie complète dans out/xd/, écran = résumé seul. Rend le code de sortie (2 = absent)."""
+    dossier = os.path.join(RACINE, "out", "xd")
+    os.makedirs(dossier, exist_ok=True)
+    journal = os.path.join(dossier, f"banc-{nom}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+    with open(journal, "w") as f:
+        rc = subprocess.run([sys.executable, os.path.join(ICI, "banc_suite.py"), "run", nom], cwd=RACINE, stdout=f,
+                            stderr=subprocess.STDOUT).returncode
+    with open(journal, errors="replace") as f:
+        lignes = f.read().splitlines()
+    resume = [l[:220] for l in lignes if RESUME.match(l)]
+    print("\n".join(resume or lignes[-15:]))
+    if rc:
+        print(f"  journal : {os.path.relpath(journal, RACINE)}")
+    return rc
+
+
 def c_test(a):
     if a.runtime:
         sh([sys.executable, os.path.join(ICI, "runtime.py"), "test"])
-    elif a.suite:
-        sh([sys.executable, os.path.join(ICI, "banc_suite.py"), "run"] + a.extra)
-    else:
-        sh([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"] + a.extra)
+        return
+    if not a.suite:
+        sh([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"] + (a.extra if not a.tout else []))
+        if not a.tout:
+            return
+    sys.path.insert(0, ICI)
+    import banc_suite
+    noms = a.extra or (list(banc_suite.PARCOURS) if a.tout else ["menus"])   # ordre de PARCOURS : producteurs d'états d'abord
+    inconnus = [n for n in noms if n not in banc_suite.PARCOURS]
+    if inconnus:
+        erreur(f"parcours inconnu : {' '.join(inconnus)} (connus : {' '.join(banc_suite.PARCOURS)})")
+    codes = {n: suite(n) for n in noms}
+    print("== " + "  ".join(f"{n}={ {0: 'OK', 2: 'ABSENT'}.get(c, 'KO') }" for n, c in codes.items()))
+    sys.exit(1 if any(c not in (0, 2) for c in codes.values()) else 0)
+
+
+def c_banc(a):
+    sys.exit(subprocess.run([sys.executable, os.path.join(ICI, "banc_suite.py")] + a.args, cwd=RACINE).returncode)
 
 
 def c_run(a):
@@ -470,8 +506,11 @@ def main():
     p.add_argument("extra", nargs="*", help="options de make_appimage.sh (--no-build-tools, ...)")
     p = cmd("test", c_test, "tests Python rapides ; --suite banc visuel ; --runtime tests du runtime")
     p.add_argument("--suite", action="store_true")
+    p.add_argument("--tout", action="store_true", help="tests Python puis tous les parcours du banc")
     p.add_argument("--runtime", action="store_true")
     p.add_argument("extra", nargs="*")
+    p = cmd("banc", c_banc, "banc_suite.py : liste, donnees, joue, refs, shaders, init")
+    p.add_argument("args", nargs=argparse.REMAINDER)
     p = cmd("run", c_run, "lance le Dashboard sous Xvfb + lavapipe (banc.py) et capture", dry=True)
     p.add_argument("nom", nargs="?", default="xdrun")
     p.add_argument("--secs", type=int, default=60, help="attente avant capture (défaut 60)")

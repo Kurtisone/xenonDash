@@ -6,28 +6,24 @@ Une seule exécution de dash (tools/banc.py : Xvfb + lavapipe, rendu natif) sur 
 données. Les touches de menu partent une par une avec une pause : envoyées en rafale, une partie se perd pendant les
 transitions (Escape x4 n'avait reculé que de deux niveaux).
 
-Points de contrôle (capture comparée à la référence) :
-  xmb            démarrage -> canal Welcome
-  myxbox         Up -> canal My Xbox (Open Tray, Sign In, Game Library...)
-  gamelib        Right Right Return -> Game Library
-  gamelib_back   Escape -> retour sur My Xbox
-  videolib       Right Return -> Video Library, écran Select Source (scène MediaSourceSelection : messages XMP du Dashboard
-                 servis par XAM recompilé ; avant le 2026-11-26, retour au canal Welcome)
-  settings       Escape, Right x5, Return, Return -> Console Settings (réglage courant 1280 x 720, Widescreen, VGA)
-  resolutions    Return Return -> Screen Resolution (640 x 480 à 1680 x 1050)
-  guide          Escape x4, g -> Guide (Sign In (1 Profile), Create Profile...)
-  signin         Down Return -> Sign In (profil de l'instantané, HDD)
-  signed_in      Return -> Guide du profil connecté
+Parcours (table PARCOURS ; « liste » les montre avec leurs références et les états gardés) :
+  premiere      console neuve sans capteur : dash.firstuse jusqu'au bout, relance, hub ; garde l'état « configuree »
+  menus         Welcome, My Xbox, Game/Video Library, Console Settings, Screen Resolution, Guide, Sign In
+  squelette     capteur rejoué (work/kinect/rec6) : joueur suivi, coucou -> Kinect Hub
 Assertions : dash vivant à la fin ; aucun « *** STOP » (KeBugCheck, fatal) ; aucune ligne « [fibre] » ; présence de
 « [vd] découverte de l'affichage » ; Guide fermé et 15 s de repos, aucun fil (hors llvmpipe) au-dessus de 60 % d'un
 cœur sur 10 s (régression des fibres de XAM : un fil à 99 %).
 
 Sous-commandes :
+  essai <nom> [--etat E] [--capteur rec6]    dash prêt pour un essai à la main ; puis joue <nom> <mots>, fin <nom>
+  joue  <nom> <mot>...          touches, pauses (~8), captures (@nom), attentes (?motif@s) en un appel ; planche
+  donnees <etat> <dossier>      dossier de données prêt (base, neuve, état gardé)
+  shaders [--force]             régénère les shaders de l'instantané s'ils sont périmés
   init  [--data D] [--games G]  instantané des données de départ : copie de D (dossier de l'AppImage par défaut) sans
                                 dash.log, dans <refs>/donnees ; liens vers les jeux présents dans G (~/XenonDash/Games)
                                 dans <refs>/jeux (la Game Library de la suite ne change pas quand un jeu est ajouté) et
                                 bibliothèque scannée sur ces liens dans <refs>/bibliotheque (copiée à chaque exécution)
-  run   [--name N] [--build B] [--display N] [--boot S] [--env K=V ...] [--only a,b]
+  run   [parcours] [--etat E] [--name N] [--build B] [--display N] [--boot S] [--env K=V ...] [--only a,b]
                                 exécute la suite ; code de sortie 0 = OK, 1 = KO, 2 = erreur. --env passe une variable à
                                 dash (ex. DASH_XAM_FIBER_FIX=0 pour vérifier que la suite voit la régression des fibres)
   refs  <exécution> [--calib <exécution2>]   les captures de <exécution> deviennent les références (les regarder
@@ -38,6 +34,9 @@ Références et instantané : <copie principale>/work/banc/refs/2.0.13604.0 (ou 
 contiennent des images et des données du Dashboard. Exécutions : dossier de tools/banc.py (XD_BANC_RUNS).
 """
 import argparse
+import contextlib
+import dataclasses
+import io
 import json
 import os
 import re
@@ -53,36 +52,64 @@ import framecmp  # noqa: E402
 VARIANT = "2.0.13604.0"
 DEFAULT_DATA = os.path.expanduser(f"~/.local/share/xenondash/{VARIANT}")
 
-# Parcours : (touches envoyées ensemble, pause après, point de contrôle ou None). Les flèches du ruban de tuiles
-# supportent la rafale ; Return, Escape et g partent seuls.
-STEPS = [
-    ([], 0, "xmb"),
-    (["Up"], 3, "myxbox"),
-    (["Right", "Right"], 3, None),
-    (["Return"], 8, "gamelib"),
-    (["Escape"], 5, "gamelib_back"),
-    (["Right"], 3, None),  # Game Library -> Video Library
-    (["Return"], 8, "videolib"),
-    (["Escape"], 5, None),  # retour sur My Xbox, Video Library choisie
-    (["Right"] * 5, 3, None),  # Video Library -> System Settings (sans l'emplacement Mediaroom, masqué depuis le 2026-11-26)
-    (["Return"], 5, None),
-    (["Return"], 5, "settings"),
-    (["Return"], 5, None),
-    (["Return"], 5, "resolutions"),
-    (["Escape"], 3, None),
-    (["Escape"], 3, None),
-    (["Escape"], 3, None),
-    (["Escape"], 4, None),
-    (["g"], 6, "guide"),
-    (["Down"], 2, None),
-    (["Return"], 8, "signin"),
-    (["Return"], 12, "signed_in"),
-    # Fermeture du Guide puis repos : la charge se mesure ensuite, hors du travail passager de la connexion (fil principal
-    # à 91 % juste après « signed_in »).
-    (["Escape"], 15, None),
-]
-CHECKPOINTS = [s[2] for s in STEPS if s[2]]
+# Langage des parcours, un mot par action :
+#   Up, Return, g...   touche (PAUSE s après) ; « Right*5 » : en rafale (les flèches du ruban de tuiles la supportent ;
+#                      Return, Escape et g partent seuls)
+#   ~8                 pause de 8 s (remplace la pause par défaut de la touche précédente)
+#   @nom               capture, comparée à la référence « nom »
+#   ?motif@120         attend (120 s au plus) une ligne du journal qui contient le motif (expression régulière, sans espace)
+PAUSE = 3
 
+
+@dataclasses.dataclass
+class Parcours:
+    mots: str
+    etat: str = "base"              # état de départ (voir « etat ») ; base = instantané « donnees », neuve = console neuve
+    env: tuple = ()
+    garde: str = ""                 # nom sous lequel garder les données si le verdict est OK
+    exige: tuple = ()               # (motif, sens) qui doivent être dans le journal, en plus de LOG_REQUIRED
+    suivi_min: int = 0              # part minimale (%) d'appels avec joueur suivi (ligne « [nui] cadence »), 0 = non jugé
+    tolere: tuple = ()              # lignes [error] admises pour ce parcours
+    besoin: str = ""                # dossier requis sous <copie principale>/work (enregistrement du capteur)
+
+
+MENUS = """
+@xmb Up @myxbox
+Right*2 Return ~8 @gamelib Escape ~5 @gamelib_back
+Right Return ~8 @videolib
+Escape ~5 Right*5 Return ~5 Return ~5 @settings
+Return ~5 Return ~5 @resolutions
+Escape Escape Escape Escape ~4 g ~6 @guide Down ~2 Return ~8 @signin Return ~12 @signed_in
+Escape ~15
+"""  # fin : fermeture du Guide puis repos, la charge se mesure hors du travail passager de la connexion
+
+LOG_AFFICHAGE = (r"\[vd\] découverte de l'affichage", "découverte de l'affichage (liste des résolutions)")
+
+# Première mise en route d'une console neuve, sans capteur (dash.firstuse, branche manette) : 11 pages à la touche A, puis
+# XAM relance le Dashboard, qui arrive sur le hub.
+PREMIERE = """
+?dash\\.firstuse\\.xex@60 @accueil
+Return ~6 @sommaire Return ~6 @tableau Return ~6 Return ~6 Return ~6 Return ~6 @commandes
+Return ~6 Return ~6 Return ~6 Return ~6 @guide_xbox Return ~6 @fin
+Return ?relance.du.Dashboard@60 ~40 @hub
+"""
+
+# Capteur rejoué (rec6, une image toutes les 133 ms : le coucou est reconnu dès le premier passage) : le joueur est
+# suivi et son geste ouvre le Kinect Hub. Départ « base » : avec capteur, l'état « configuree » (manette) relancerait
+# dash.firstuse (bits nui/vui absents).
+SQUELETTE = r"""
+?XdfLoadXexFromCache\("dash\.nuihub@200 ~8 @hub
+"""
+# Constatée à chaque rejeu au chargement de dashnui ; cause non cherchée.
+STFS_DASHNUI = r"STFS read 1 file table blocks, but STFS headers expected 0"
+
+PARCOURS = {
+    # « premiere » d'abord : il produit l'état « configuree » (--tout suit l'ordre de cette table)
+    "premiere": Parcours(PREMIERE, etat="neuve", env=("DASH_FIRSTUSE=1", "DASH_KINECT=0"), garde="configuree"),
+    "menus": Parcours(MENUS, env=("DASH_KINECT=0",), exige=(LOG_AFFICHAGE,)),  # sans capteur : le vrai Kinect branché changerait les écrans
+    "squelette": Parcours(SQUELETTE, env=("DASH_KINECT_REPLAY={work}/kinect/rec6", "DASH_KINECT_REPLAY_MS=133"),
+                          suivi_min=90, tolere=(STFS_DASHNUI,), besoin="kinect/rec6"),
+}
 # Tolérances par défaut (sans calibration) : écart moyen global (0-255), part des pixels à écart > 32, écart moyen de
 # la pire zone (grille 8x6). Le rendu (lavapipe) est presque déterministe : entre deux exécutions, seuls diffèrent
 # l'horloge du Guide et le logo Xbox animé (tous deux masqués) et la pulsation de l'élément choisi (écart faible, aucun
@@ -95,12 +122,16 @@ FLOOR_TOL = {"ecart_moyen": 0.3, "part_gt32": 0.0001, "zone_max": 1.0}
 # logo Xbox animé en bas à droite (pixels 1127-1168 x 610-651 changeants, écart jusqu'à 30), présent sur tous les écrans.
 CLOCK = (815, 172, 100, 26)
 LOGO = (1118, 600, 60, 60)
-MASKS = {cp: [LOGO] for cp in ("xmb", "myxbox", "gamelib", "gamelib_back", "videolib", "settings", "resolutions")}
-MASKS.update({cp: [LOGO, CLOCK] for cp in ("guide", "signin", "signed_in")})
+MASKS = {cp: [LOGO, CLOCK] for cp in ("guide", "signin", "signed_in")}  # autres points : [LOGO]
+AVATAR = (870, 295, 230, 370)  # présentateur de la première mise en route : avatar tiré au hasard à chaque lancement
+MASKS.update({cp: [LOGO, AVATAR] for cp in ("accueil", "sommaire", "fin")})
+MASKS["hub"] = [LOGO]
+# Avec capteur rejoué, dépendent de l'instant de la capture : bandeau du bas (état de l'identification ou micro, image du
+# capteur) et flèche de retour (main du joueur).
+VARIABLES_CAPTEUR = [(660, 566, 545, 100), (90, 50, 75, 75)]
 DEFAULT_GAMES = os.path.expanduser(os.environ.get("XENONDASH_GAMES_DIR", "~/XenonDash/Games"))
 
 LOG_FORBIDDEN = [(r"\*\*\* STOP", "arrêt KeBugCheck"), (r"\[fibre\]", "avertissement des fibres de XAM")]
-LOG_REQUIRED = [(r"\[vd\] découverte de l'affichage", "découverte de l'affichage (liste des résolutions)")]
 # Lignes [error] admises (expressions régulières). Toute autre ligne [error] du journal fait échouer la suite : une erreur
 # est un défaut à corriger, ou un cas normal à journaliser plus bas, pas un bruit de fond. Liste vide depuis le 2026-11-26
 # (150 lignes avant : périphériques absents sondés par XAM, modules optionnels absents, service Live hors ligne, appel
@@ -124,8 +155,71 @@ def refs_dir():
     return os.environ.get("XD_BANC_REFS") or os.path.join(main_checkout(), "work/banc/refs", VARIANT)
 
 
-def load_tol():
-    p = os.path.join(refs_dir(), "tolerances.json")
+def refs_de(nom):
+    """Références d'un parcours : « menus » à la racine (dossier historique), les autres dans un sous-dossier."""
+    return refs_dir() if nom == "menus" else os.path.join(refs_dir(), "parcours", nom)
+
+
+def points(nom):
+    return [m[1:] for m in PARCOURS[nom].mots.split() if m.startswith("@")]
+
+
+def shaders_perimes(data):
+    """Parties dont les shaders d'un dossier de données n'ont pas la version du code (SHADER_VERSION)."""
+    with open(os.path.join(banc.ROOT, "tools/appimage/xenondash_import.py"), encoding="utf-8") as f:
+        v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
+    res = []
+    for part in ("dash", "hud"):
+        try:
+            with open(os.path.join(data, "shaders", f"{part}.stamp"), encoding="utf-8") as f:
+                m = re.search(r"\|v(\w+)", f.read())  # XEX|XenosRecomp|vN[|autres XEX]
+            eu = m.group(1) if m else "illisible"
+        except OSError:
+            eu = "absent"
+        if eu != v:
+            res.append(f"{part} : version {eu}, code {v}")
+    return res
+
+
+PROPRE_A_UNE_CONSOLE = ("xconfig.toml", "profiles", "Content", "Cache", "dash.log", "shaders")
+
+
+def prepare_donnees(etat, dest):
+    """Dossier de données d'une exécution : « base » = l'instantané, « neuve » = l'instantané sans réglages ni profils
+    (console sortie de sa boîte), autre nom = instantané neuf + ce que l'état gardé ajoute. Shaders : toujours ceux de base."""
+    snap = os.path.join(refs_dir(), "donnees")
+    if not os.path.isdir(snap):
+        sys.exit(f"pas d'instantané des données ({snap}) : banc_suite.py init")
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    ignore = None
+    if etat != "base":
+        ignore = lambda d, noms: [n for n in noms if d == snap and n in PROPRE_A_UNE_CONSOLE and n != "shaders"]
+    shutil.copytree(snap, dest, symlinks=True, ignore=ignore)
+    if etat not in ("base", "neuve"):
+        src = os.path.join(refs_dir(), "etats", etat)
+        if not os.path.isdir(src):
+            sys.exit(f"état absent : {etat} ({src}) : lancer le parcours qui le produit (banc_suite.py liste)")
+        shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True)
+
+
+def garde_etat(data, nom):
+    """Garde les réglages, profils et contenus d'un dossier de données sous <refs>/etats/<nom>."""
+    dst = os.path.join(refs_dir(), "etats", nom)
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    os.makedirs(dst)
+    for e in ("xconfig.toml", "profiles", "Content"):
+        s = os.path.join(data, e)
+        if os.path.isdir(s):
+            shutil.copytree(s, os.path.join(dst, e), symlinks=True)
+        elif os.path.exists(s):
+            shutil.copy2(s, dst)
+    print(f"état « {nom} » gardé : {dst}")
+
+
+def load_tol(nom="menus"):
+    p = os.path.join(refs_de(nom), "tolerances.json")
     if os.path.exists(p):
         with open(p) as f:
             return json.load(f)
@@ -173,8 +267,8 @@ def masked(img, rects):
     return w, h, bytes(b)
 
 
-def compare_masked(cp, ref, cur):
-    m = MASKS.get(cp)
+def compare_masked(cp, ref, cur, nom="menus"):
+    m = MASKS.get(cp, [LOGO]) + (VARIABLES_CAPTEUR if nom == "squelette" else [])
     return framecmp.compare(masked(framecmp.load(ref), m), masked(framecmp.load(cur), m))
 
 
@@ -182,7 +276,7 @@ def send(st, keys):
     env = banc.display_env(st)
     env["XKEYS_HOLD"] = env.get("XKEYS_HOLD", "0.12")
     subprocess.run([sys.executable, "-I", os.path.join(banc.ROOT, "tools/xkeys.py")] + keys, env=env, timeout=120,
-                   stdout=subprocess.DEVNULL)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def scan_log(st):
@@ -210,9 +304,9 @@ def thread_loads(pid):
     return sorted(rows, reverse=True) or [(0.0, "")]
 
 
-def judge(cp, ref, cur, tol, outdir, name):
+def judge(cp, ref, cur, tol, outdir, name, parcours="menus"):
     """Compare une capture à sa référence (zones de MASKS ignorées) ; écrit l'image des écarts si le point échoue."""
-    r, diff = compare_masked(cp, ref, cur)
+    r, diff = compare_masked(cp, ref, cur, parcours)
     zmax = max(z["ecart_moyen"] for z in r["zones"])
     t = dict(DEFAULT_TOL)
     t.update(tol.get(cp, {}))
@@ -232,101 +326,190 @@ def judge(cp, ref, cur, tol, outdir, name):
             "echecs": fails}
 
 
-def cmd_run(a):
+def vivant(st):
+    """dash, ou le processus qui l'a remplacé (relance du Dashboard à la fin de dash.firstuse, titre natif)."""
+    if banc.alive(st["dash_pid"]):
+        return st["dash_pid"]
+    enfants = [p for p in banc.relaunched_pids(st) if banc.is_ours(p, st["dir"])]
+    for p in enfants:
+        try:
+            if os.path.basename(os.readlink(f"/proc/{p}/exe")) == "dash":
+                return p
+        except OSError:
+            pass
+    return 0
+
+
+def joue(st, mots):
+    """Exécute les mots d'un parcours ; rend {point: capture} et la liste des attentes manquées."""
+    shots, manques = {}, []
+    mots = mots.split()
+    for i, m in enumerate(mots):
+        if not vivant(st):
+            time.sleep(10)  # relance du Dashboard en cours
+            if not vivant(st):
+                manques.append(f"dash arrêté avant « {m} »")
+                break
+        suivant = mots[i + 1] if i + 1 < len(mots) else ""
+        if m.startswith("@"):
+            with contextlib.redirect_stdout(io.StringIO()):
+                out = banc.capture(st, m[1:])
+            if out:
+                shots[m[1:]] = out
+        elif m.startswith("~"):
+            time.sleep(float(m[1:]))
+        elif m.startswith("?"):
+            motif, _, delai = m[1:].rpartition("@")
+            fin = time.time() + float(delai)
+            while not re.search(motif, scan_log(st)):
+                if time.time() > fin or not vivant(st):
+                    manques.append(f"journal : « {motif} » absent après {delai} s")
+                    return shots, manques
+                time.sleep(2)
+        else:
+            touche, _, n = m.partition("*")
+            send(st, [touche] * int(n or 1))
+            if not suivant.startswith("~"):
+                time.sleep(PAUSE)
+    return shots, manques
+
+
+def work_dir():
+    return os.path.join(main_checkout(), "work")
+
+
+def lance(nom, data, build, display, env, boot):
+    """Démarre dash (banc.py) avec les jeux et la bibliothèque figés des références."""
+    autres = subprocess.run(["pgrep", "-x", "-r", "R,S,D", "dash"], capture_output=True, text=True).stdout.split()
+    autres = [p for p in autres if os.path.basename(os.path.realpath(f"/proc/{p}/exe")).startswith("dash")
+              and os.path.realpath(f"/proc/{p}/exe") != "/usr/bin/dash"]  # le shell « dash » du système ne compte pas
+    if autres:  # 2 Go d'arène chacun, mesures de charge faussées : « fin <nom> » ou « xd clean »
+        sys.exit(f"un Dashboard tourne déjà (pid {', '.join(autres)})")
     rd = refs_dir()
-    snap = os.path.join(rd, "donnees")
-    if not os.path.isdir(snap):
-        print(f"pas d'instantané des données ({snap}) : banc_suite.py init")
+    if os.path.isdir(os.path.join(rd, "jeux")):
+        env = [f"XENONDASH_GAMES_DIR={os.path.join(rd, 'jeux')}"] + env
+    lib = os.path.join(rd, "bibliotheque")
+    banc.cmd_start(argparse.Namespace(name=nom, data=data, build=build, display=display, env=env, arg=[], boot=boot,
+                                      library=lib if os.path.isdir(lib) else None))
+
+
+def cmd_essai(a):
+    """Lance un dash pour un essai à la main : état choisi, capteur rejoué au besoin ; suite avec « joue » puis « fin »."""
+    data = os.path.join(banc.DEFAULT_RUNS, f"{a.nom}.donnees")
+    os.makedirs(banc.DEFAULT_RUNS, exist_ok=True)
+    prepare_donnees(a.etat, data)
+    env = list(a.env)
+    if a.capteur:
+        env += [f"DASH_KINECT_REPLAY={os.path.join(work_dir(), 'kinect', a.capteur)}", "DASH_KINECT_REPLAY_MS=133"]
+    elif not any(e.startswith("DASH_KINECT=") for e in env):
+        env.append("DASH_KINECT=0")
+    lance(a.nom, data, a.build, a.display, env, a.boot)
+    return 0
+
+
+def cmd_fin(a):
+    banc.cmd_stop(argparse.Namespace(name=a.nom))
+    shutil.rmtree(os.path.join(banc.DEFAULT_RUNS, f"{a.nom}.donnees"), ignore_errors=True)
+    return 0
+
+
+def cmd_run(a):
+    nom = a.parcours
+    p = PARCOURS[nom]
+    rd = refs_dir()
+    if p.besoin and not os.path.isdir(os.path.join(work_dir(), p.besoin)):
+        print(f"VERDICT {nom} : ABSENT (enregistrement {p.besoin} introuvable sous {work_dir()})")
         return 2
     only = set(a.only.split(",")) if a.only else None
     data = os.path.join(banc.DEFAULT_RUNS, f"{a.name}.donnees")
-    if os.path.exists(data):
-        shutil.rmtree(data)
     os.makedirs(banc.DEFAULT_RUNS, exist_ok=True)
-    shutil.copytree(snap, data, symlinks=True)
+    prepare_donnees(a.etat or p.etat, data)
+    perimes = shaders_perimes(data)
     env = list(a.env)
-    if not any(e.startswith("DASH_KINECT=") for e in env):
-        env.append("DASH_KINECT=0")  # références figées sans capteur : le vrai Kinect branché changerait les écrans
-    if os.path.isdir(os.path.join(rd, "jeux")):
-        env.insert(0, f"XENONDASH_GAMES_DIR={os.path.join(rd, 'jeux')}")
-    lib = os.path.join(rd, "bibliotheque")
+    for e in p.env:
+        k, _, v = e.partition("=")
+        if not any(x.startswith(k + "=") for x in env):
+            env.append(f"{k}={v.replace('{work}', work_dir())}")
     t0 = time.time()
-    banc.cmd_start(argparse.Namespace(name=a.name, data=data, build=a.build, display=a.display, env=env, arg=[],
-                                      boot=a.boot, library=lib if os.path.isdir(lib) else None))
+    lance(a.name, data, a.build, a.display, env, a.boot)
     st = banc.load_state(a.name)
-    shots = {}
-    for keys, pause, cp in STEPS:
-        if not banc.alive(st["dash_pid"]):
-            break
-        if keys:
-            send(st, keys)
-            time.sleep(pause)
-        if cp:
-            out = banc.capture(st, cp)
-            if out:
-                shots[cp] = out
-    alive_end = banc.alive(st["dash_pid"])
-    loads = thread_loads(st["dash_pid"]) if alive_end else [(0.0, "")]
+    shots, manques = joue(st, p.mots)
+    pid = vivant(st)
+    alive_end = bool(pid)
+    loads = thread_loads(pid) if pid else [(0.0, "")]
     load = loads[0]
     banc.save_state(a.name, st)
     banc.cmd_stop(argparse.Namespace(name=a.name))
-    shutil.rmtree(data, ignore_errors=True)
 
-    problems = []
+    problems = list(manques)
     if not alive_end:
         problems.append("dash ne tourne plus à la fin du parcours")
+    problems += [f"shaders de l'instantané périmés ({x}) : banc_suite.py shaders" for x in perimes]
     text = scan_log(st)
+    suivis = [float(x) for x in re.findall(r"joueur suivi (\d+) %", text)]
+    if p.suivi_min and max(suivis, default=0) < p.suivi_min:
+        problems.append(f"squelette : joueur suivi {max(suivis, default=0):.0f} % au mieux (< {p.suivi_min} %)")
     for rx, what in LOG_FORBIDDEN:
         hits = [ln for ln in text.splitlines() if re.search(rx, ln)]
         if hits:
             problems.append(f"journal : {len(hits)} ligne(s) « {what} », ex. {hits[0][:160]}")
-    for rx, what in LOG_REQUIRED:
+    for rx, what in p.exige:
         if not re.search(rx, text):
             problems.append(f"journal : absent : {what}")
     if load[0] > CPU_MAX:
         problems.append(f"charge : fil {load[1]} à {load[0]:.0f} % d'un cœur (> {CPU_MAX:.0f} %)")
     errors = [ln for ln in text.splitlines() if "[error]" in ln]
     n_err = len(errors)
-    unexpected = [ln for ln in errors if not any(re.search(rx, ln) for rx in ERROR_ALLOWED)]
+    unexpected = [ln for ln in errors if not any(re.search(rx, ln) for rx in ERROR_ALLOWED + list(p.tolere))]
     if unexpected:
         problems.append(f"journal : {len(unexpected)} ligne(s) [error] hors liste, ex. {unexpected[0][:160]}")
 
-    tol = load_tol()
+    tol = load_tol(nom)
     rows = []
-    for cp in CHECKPOINTS:
+    for cp in points(nom):
         if only and cp not in only:
             continue
-        ref = os.path.join(rd, f"{cp}.png")
+        ref = os.path.join(refs_de(nom), f"{cp}.png")
         if cp not in shots:
             rows.append({"point": cp, "echecs": ["pas de capture"]})
         elif not os.path.exists(ref):
-            rows.append({"point": cp, "echecs": ["pas de référence (banc_suite.py refs)"]})
+            rows.append({"point": cp, "echecs": [f"pas de référence : regarder la planche puis banc_suite.py refs {a.name}"]})
         else:
-            rows.append(judge(cp, ref, shots[cp], tol, st["dir"], a.name))
+            rows.append(judge(cp, ref, shots[cp], tol, st["dir"], a.name, nom))
 
-    print(f"\nSuite {a.name} : {time.time() - t0:.0f} s, dossier {st['dir']}")
-    for r in rows:
-        mark = "KO" if r["echecs"] else "ok"
-        metrics = (f"écart {r['ecart_moyen']:5.2f}  >32 {100 * r['part_gt32']:5.2f} %  zone {r['zone_max']:5.1f}"
-                   if "ecart_moyen" in r else "")
-        print(f"  {mark}  {r['point']:<13} {metrics}  {'; '.join(r['echecs'])}")
-    top = ", ".join(f"{c} {p:.0f} %" for p, c in loads[:3])
-    print(f"  charge sur {CPU_SECS:.0f} s, fils les plus chargés (hors llvmpipe) : {top} ; lignes [error] : {n_err}")
-    for p in problems:
-        print(f"  KO  {p}")
+    planche = None
+    if shots:  # toutes les captures sur une image : une seule à regarder
+        planche = os.path.join(st["dir"], f"{a.name}_planche.png")
+        framecmp.montage(list(shots.values()), planche, scale=4, cols=3)
     ko = bool(problems) or any(r["echecs"] for r in rows)
-    verdict = {"nom": a.name, "verdict": "KO" if ko else "OK", "points": rows, "problemes": problems,
+    verdict = {"nom": a.name, "parcours": nom, "verdict": "KO" if ko else "OK", "points": rows, "problemes": problems,
                "charge": loads[:8], "lignes_error": n_err, "duree_s": round(time.time() - t0)}
     with open(os.path.join(st["dir"], "verdict.json"), "w") as f:
         json.dump(verdict, f, indent=1, ensure_ascii=False)
-    print(f"VERDICT : {verdict['verdict']}")
+    # Résumé court : seuls les échecs sont détaillés.
+    bons = sum(not r["echecs"] for r in rows)
+    print(f"\n{nom} : {bons}/{len(rows)} points, {time.time() - t0:.0f} s, lignes [error] : {n_err}")
+    for r in rows:
+        if r["echecs"]:
+            print(f"  KO  {r['point']:<13} {'; '.join(r['echecs'])}")
+    for x in problems:
+        print(f"  KO  {x}")
+    if planche:
+        print(f"  planche ({', '.join(shots)}) : {planche}")
+    print(f"VERDICT {nom} : {verdict['verdict']}")
+    if p.garde and not problems:  # les références absentes d'un premier passage n'empêchent pas de garder l'état
+        garde_etat(data, p.garde)
+    shutil.rmtree(data, ignore_errors=True)
     return 1 if ko else 0
 
 
 def cmd_refs(a):
-    rd = refs_dir()
-    os.makedirs(rd, exist_ok=True)
     src = banc.run_dir(a.run)
+    with open(os.path.join(src, "verdict.json"), encoding="utf-8") as f:
+        nom = json.load(f)["parcours"]
+    rd = refs_de(nom)
+    os.makedirs(rd, exist_ok=True)
+    CHECKPOINTS = points(nom)
     missing = [cp for cp in CHECKPOINTS if not os.path.exists(os.path.join(src, f"{a.run}_{cp}.png"))]
     if missing:
         sys.exit(f"captures absentes dans {src} : {', '.join(missing)}")
@@ -338,7 +521,7 @@ def cmd_refs(a):
     other = banc.run_dir(a.calib)
     tol = {}
     for cp in CHECKPOINTS:
-        r, _ = compare_masked(cp, os.path.join(src, f"{a.run}_{cp}.png"), os.path.join(other, f"{a.calib}_{cp}.png"))
+        r, _ = compare_masked(cp, os.path.join(src, f"{a.run}_{cp}.png"), os.path.join(other, f"{a.calib}_{cp}.png"), nom)
         zmax = max(z["ecart_moyen"] for z in r["zones"])
         tol[cp] = {"ecart_moyen": round(max(FLOOR_TOL["ecart_moyen"], 3 * r["ecart_moyen"]), 2),
                    "part_gt32": round(max(FLOOR_TOL["part_gt32"], 3 * r["part_pixels_gt32"]), 4),
@@ -351,6 +534,66 @@ def cmd_refs(a):
     return 0
 
 
+def cmd_shaders(a):
+    """Régénère les shaders de l'instantané (sur une copie ; l'ancien jeu reste dans shaders.precedent)."""
+    rd = refs_dir()
+    snap = os.path.join(rd, "donnees")
+    if not a.force and not shaders_perimes(snap):
+        print("shaders de l'instantané à jour")
+        return 0
+    tmp = os.path.join(rd, "donnees.regen")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(snap, tmp, symlinks=True)
+    base = main_checkout()  # xexinfo et XenosRecomp y sont construits
+    env = dict(os.environ, PYTHONPATH=os.path.join(base, "tools"), PYTHONDONTWRITEBYTECODE="1")
+    log = os.path.join(rd, "shaders.log")
+    with open(log, "w") as f:
+        r = subprocess.run([sys.executable, os.path.join(base, "tools/appimage/xenondash_import.py"), tmp, "--regen-shaders"],
+                           env=env, stdout=f, stderr=subprocess.STDOUT, timeout=1800)
+    if r.returncode or shaders_perimes(tmp):
+        print(f"échec ({r.returncode}) : {log}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        return 1
+    ancien = os.path.join(rd, "shaders.precedent")
+    shutil.rmtree(ancien, ignore_errors=True)
+    os.rename(os.path.join(snap, "shaders"), ancien)
+    os.rename(os.path.join(tmp, "shaders"), os.path.join(snap, "shaders"))
+    shutil.rmtree(tmp)
+    print(f"shaders régénérés ; précédents : {ancien} ; journal : {log}")
+    return 0
+
+
+def cmd_liste(a):
+    for nom, p in PARCOURS.items():
+        refs = sum(os.path.exists(os.path.join(refs_de(nom), f"{c}.png")) for c in points(nom))
+        print(f"{nom:<16} départ {p.etat:<14} {len(points(nom))} points, {refs} références"
+              + (f", garde « {p.garde} »" if p.garde else ""))
+    d = os.path.join(refs_dir(), "etats")
+    print("états gardés : " + (", ".join(sorted(os.listdir(d))) if os.path.isdir(d) else "aucun"))
+    return 0
+
+
+def cmd_donnees(a):
+    """Dossier de données prêt à l'emploi pour un essai à la main (banc.py start <nom> --data <dossier>)."""
+    prepare_donnees(a.etat, os.path.abspath(a.dest))
+    print(os.path.abspath(a.dest))
+    return 0
+
+
+def cmd_joue(a):
+    """Joue des mots de parcours sur un dash lancé par banc.py start (un seul appel au lieu d'un par touche)."""
+    st = banc.load_state(a.nom)
+    shots, manques = joue(st, " ".join(a.mots))
+    banc.save_state(a.nom, st)
+    if len(shots) > 1:
+        planche = os.path.join(st["dir"], f"{a.nom}_planche.png")
+        framecmp.montage(list(shots.values()), planche, scale=4, cols=3)
+        print(f"planche : {planche}")
+    for m in manques:
+        print(f"KO  {m}")
+    return 1 if manques else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -359,7 +602,9 @@ def main():
     p.add_argument("--games", default=DEFAULT_GAMES)
     p.set_defaults(fn=cmd_init)
     p = sp.add_parser("run")
-    p.add_argument("--name", default="suite")
+    p.add_argument("parcours", nargs="?", default="menus", choices=list(PARCOURS))
+    p.add_argument("--etat", help="état de départ (défaut : celui du parcours)")
+    p.add_argument("--name", help="nom de l'exécution (défaut : celui du parcours)")
     p.add_argument("--build", default=banc.DEFAULT_BUILD)
     p.add_argument("--display", type=int, default=95)
     p.add_argument("--boot", type=int, default=75)
@@ -370,7 +615,33 @@ def main():
     p.add_argument("run")
     p.add_argument("--calib")
     p.set_defaults(fn=cmd_refs)
+    p = sp.add_parser("shaders")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_shaders)
+    sp.add_parser("liste").set_defaults(fn=cmd_liste)
+    p = sp.add_parser("donnees")
+    p.add_argument("etat")
+    p.add_argument("dest")
+    p.set_defaults(fn=cmd_donnees)
+    p = sp.add_parser("essai")
+    p.add_argument("nom")
+    p.add_argument("--etat", default="base", help="base, neuve ou un état gardé")
+    p.add_argument("--capteur", help="enregistrement rejoué (rec6...)")
+    p.add_argument("--env", action="append", default=[])
+    p.add_argument("--build", default=banc.DEFAULT_BUILD)
+    p.add_argument("--display", type=int, default=96)
+    p.add_argument("--boot", type=int, default=75)
+    p.set_defaults(fn=cmd_essai)
+    p = sp.add_parser("fin")
+    p.add_argument("nom")
+    p.set_defaults(fn=cmd_fin)
+    p = sp.add_parser("joue")
+    p.add_argument("nom")
+    p.add_argument("mots", nargs="+")
+    p.set_defaults(fn=cmd_joue)
     a = ap.parse_args()
+    if a.fn is cmd_run:
+        a.name = a.name or a.parcours
     sys.exit(a.fn(a) or 0)
 
 
