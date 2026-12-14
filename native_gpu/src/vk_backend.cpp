@@ -229,7 +229,16 @@ void DestroySwapchain() {
   if (g.sc) { vkDeviceWaitIdle(g.dev); vkDestroySwapchainKHR(g.dev, g.sc, nullptr); g.sc = VK_NULL_HANDLE; g.scimgs.clear(); }
 }
 
+// DASH_NGPU_NOWSI=1 (mesure) : aucune surface ni swapchain, le travail GPU est soumis et l'image comptée. Sert sous Xvfb, qui n'a
+// pas DRI3 : les pilotes matériels ne peuvent pas y présenter. Valeur >= 2 : images limitées à ce nombre par seconde (cadence
+// d'un écran : 45 sur le Deck).
+static bool NoWsi() {
+  static const bool v = std::getenv("DASH_NGPU_NOWSI") != nullptr;
+  return v;
+}
+
 bool EnsureSurface() {
+  if (NoWsi()) return false;
   if (g.surf) return true;
   if (!g.win) {
     int n = 0;
@@ -551,7 +560,17 @@ uint64_t VkPresent() {
     char* colon = nullptr; unsigned long want = std::strtoul(dm, &colon, 10);
     if (colon && *colon == ':' && want == g.presented) { DumpBackbuffer(colon + 1); BeginCb(); }
   }
-  if (!EnsureSwapchain()) { Submit(); return g.presented; }
+  if (!EnsureSwapchain()) {
+    Submit();
+    if (!NoWsi()) return g.presented;
+    static const int hz = std::atoi(std::getenv("DASH_NGPU_NOWSI"));
+    if (hz >= 2) {
+      static auto next = std::chrono::steady_clock::now();
+      next = std::max(next + std::chrono::microseconds(1000000 / hz), std::chrono::steady_clock::now());
+      std::this_thread::sleep_until(next);
+    }
+    return ++g.presented;
+  }
   using pclk = std::chrono::steady_clock;
   const auto p0 = pclk::now();
   uint32_t idx = 0;
