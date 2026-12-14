@@ -18,7 +18,7 @@ xam.xex D3D 2099 → src_xam_d3d/ + hud_front.cpp → 2e instance ngpu_core → 
 
 ```
 ngpu_core/ CMakeLists (ngpu_core STATIC + plume ; NGPU_BUILD_REPLAY ; volk renommé ngpu_vk*) ; THIRD_PARTY.md
-  src/ renderer (EDRAM, resolves, détuilage, buffers, pipelines, bindless) ; xenos_decode.h ; shader_provider.h ; profile.h ; device (Core) ; device_layout.h ; shaders/ (tools/compile_native_shaders.sh)
+  src/ renderer (EDRAM, resolves, détuilage, buffers, pipelines, bindless) ; xenos_decode.h ; shader_provider.h ; profile.h ; device (Core) ; device_layout.h ; shaders/ (tools/d3d/compile_native_shaders.sh)
   profiles/skate1/ (référence, non compilé sauf profile.h + cache) ; third_party/plume ; tools/{replay (.sk1c, jamais exécuté), d3d/capture.py}
 native_gpu/src/ front_profile.cpp (13604) front6770.cpp (NGPU_CORE=ON) hud_front.cpp null_gpu.cpp hooks_frame.cpp guest_tex vk_backend (SDL) dash_guide_front.cpp ; hooks_draw.cpp+vk_backend = ancien 6770 (NGPU_CORE=OFF)
 ```

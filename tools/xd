@@ -13,7 +13,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   png       convertit une capture PPM ou XWD en PNG (tools/ppm2png.py)
   log       résume un journal dash.log (erreurs, gels, squelettes, présentations) en ~30 lignes
   clean     arrête les processus de test, supprime les temporaires (--dry-run pour simuler)
-  sync      fast-forward sur main, poussée, nettoyage des branches/worktrees fusionnés (--dry-run)
+  sync      tests rapides, fast-forward sur main, poussée, nettoyage des branches/worktrees fusionnés (--dry-run)
   worktree  crée un worktree jetable (assets et sous-modules compris) : tools/xd worktree <nom>
 """
 import argparse
@@ -383,6 +383,8 @@ def c_sync(a):
     ahead = git("rev-list", "--count", "origin/main..HEAD")
     print(f"{cur} : {ahead} commit(s) devant origin/main")
     if int(ahead):
+        # ce qui part sur main passe d'abord les tests rapides (échec : rien n'est poussé)
+        sh([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"], dry=dry)
         sh(["git", "push", "origin", "HEAD:main"], dry=dry)
     if not dry:
         git("fetch", "origin")

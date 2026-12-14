@@ -22,7 +22,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ~ **Avatar**: `AvatarEditor.xex` recompiled, ✓ bench, verify Deck. Left: Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profile of lone pad 2 (`xam_recompile.md`).
 - ✗ **« signed out » toast**: sign-out bypasses XAM step that queues toast; find other path (not in `XN_`).
 - ✗ **Xbox UI**: hub Achievements button; frozen box text (`XuiTextElementSetText`); `XamIsUIActive` still HLE for resolution box relaunches.
-- ✗ **Profile**: `XamUserReadProfileSettings(Ex)`/`Write` → XAM (gamer picture vanishes).
+- ✓ **Profile**: `XamUserReadProfileSettings(Ex)`/`Write` → XAM (13/12, ✓ bench; `xam_recompile.md`).
 - ✗ **Achievements** unlocked by a title, `XN_` notifications.
 - ✗ **Resolutions**: mode announced, render stays 1280x720 (32:9 postponed).
 - ✗ **Media**: playback; sources Computer/Portable Device/Current Disc; real drive `\Device\CdRom0`.
