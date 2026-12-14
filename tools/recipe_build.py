@@ -33,6 +33,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import codegen_loop
 import d3d_match
+import func_discover
 import runtime as xd_runtime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -775,6 +776,51 @@ def add_user_functions(title_id, addrs, why):
     return new
 
 
+# ligne de InvalidFunctionTrap (runtime/src/system/function_dispatcher.cpp) : appel indirect vers une adresse sans fonction
+RUNTIME_CALL = re.compile(rb"Unregistered call to 0x([0-9A-Fa-f]{8})")
+
+
+def runtime_calls(logs_dir):
+    """Cibles d'appels indirects sans fonction relevees dans les journaux d'un jeu (lus par blocs : des centaines de Mo possibles)."""
+    out = set()
+    for f in os.listdir(logs_dir) if os.path.isdir(logs_dir) else []:
+        if not f.endswith(".log"):
+            continue
+        tail = b""
+        with open(os.path.join(logs_dir, f), "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                buf = tail + chunk
+                out.update(int(a, 16) for a in RUNTIME_CALL.findall(buf))
+                tail = buf[-40:]     # une ligne a cheval sur deux blocs
+    return out
+
+
+def plausible_entry(data, base, text_lo, text_hi, a):
+    """`a` peut-il commencer une fonction ? Dans le code, aligne, apres un blr, un bctr, un branchement sans retour ou du bourrage :
+    un pointeur corrompu (milieu de fonction, donnees) declare au codegen pourrait empecher de reconstruire le jeu."""
+    if a & 3 or not text_lo <= a < text_hi:
+        return False
+    if a == text_lo:
+        return True
+    prev, word = struct.unpack(">II", data[a - base - 4:a - base + 4])
+    return word != 0 and (prev in (0, 0x4E800020, 0x4E800420) or (prev >> 26 == 18 and not prev & 1))
+
+
+def harvest_runtime_calls(b):
+    """Boucle jouer -> reconstruire : les fonctions atteintes par pointeur que l'analyse a manquees sont declarees au codegen.
+    Renvoie les adresses ajoutees."""
+    title = b.info["title_id"]
+    found = runtime_calls(os.path.join(b.cache, "bin", "logs")) - set(read_user_functions(title))
+    imgdir = os.path.join(b.cache, "image")
+    binf = next((f for f in os.listdir(imgdir) if f.endswith(".bin")), None) if os.path.isdir(imgdir) else None
+    if not found or not binf:
+        return []
+    img = d3d_match.Image(os.path.join(imgdir, binf), xex=b.xex)     # jamais un thunk d'import (docs/jeux.md : Skate plantait)
+    lo, hi = func_discover.code_range(img)
+    good = [a for a in found if a not in img.thunks and plausible_entry(img.data, img.base, lo, hi, a)]
+    return add_user_functions(title, good, "appel sans fonction releve en jeu")
+
+
 def extra_modules(game_dir, xex):
     """XEX secondaires et DLL du jeu (non recompiles par le mode generique)."""
     out = []
@@ -915,6 +961,10 @@ class Build:
                 was = json.load(open(os.path.join(self.cache, "shaders", "info.json"))).get("missing_added", 0)
                 if now != was:
                     log(f"reconstruction : shaders manques {was} -> {now} ({missing})")
+                    return False
+                new_fn = set(read_user_functions(self.info["title_id"])) - set(ok.get("user_functions", []))
+                if new_fn:
+                    log(f"reconstruction : {len(new_fn)} fonction(s) a declarer au codegen (missing_functions.toml)")
                     return False
             return True
         except Exception as e:
@@ -1409,7 +1459,8 @@ class Build:
                 json.dump({"title_id": info["title_id"], "name": self.name, "xex": info["sha256_image"],
                            "version": info["version"], "key": self.key, "keyparts": self.keyparts,
                            "recipe_rev": recipe_rev(self.rdir), "mode": self.mode, "seconds": self.t, "built": time.strftime("%F %T"),
-                           "game_dir": self.game_dir}, open(os.path.join(self.cache, "build.ok"), "w"), indent=1)
+                           "game_dir": self.game_dir, "user_functions": sorted(read_user_functions(info["title_id"]))},
+                          open(os.path.join(self.cache, "build.ok"), "w"), indent=1)
             if self.stages == STAGES:
                 try:
                     purge_old_caches(info["title_id"], self.key)
@@ -1466,6 +1517,14 @@ def prune_game_logs(logs_dir, runs=GAME_LOG_RUNS, budget=None):
 
 def launch_info(b):
     exe = b.recipe["codegen"]["project"]
+    if b.mode == "generic":     # avant la purge des journaux et avant b.ok()
+        try:
+            new = harvest_runtime_calls(b)
+            if new:
+                print(f"[recipe] fonctions manquees relevees en jeu : {', '.join(f'0x{a:08X}' for a in new[:8])} ({len(new)})",
+                      file=sys.stderr)
+        except (OSError, ValueError, KeyError) as e:    # stdout = JSON lu par le Dashboard
+            print(f"[recipe] releve des appels sans fonction ignore : {e}", file=sys.stderr)
     try:
         prune_game_logs(os.path.join(b.cache, "bin", "logs"))
     except OSError as e:    # stdout = JSON lu par le Dashboard
