@@ -42,6 +42,8 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 - Runtime history: `git log -- runtime/<p>` after merge; `git log <merge>^2 -- <p sans runtime/>` before (old hashes valid: `d787e8fe`, `6ae5586d`).
 - Tests: `python3 -m unittest discover -s tools/tests`; `runtime.py test` (`out/runtime/tests`; 1/12: 1700/1707, 7 pre-existing failures: `chrono_test`, `OpenExisting`, `Depfile`, `vrsqrtefp128`).
 - Build logs: `out/build/<preset>/logs/`; `--log_level=trace`.
+- `ccache` (if installed; `XD_NO_CCACHE=1` to skip): `xd build` disables PCH (`CMAKE_DISABLE_PRECOMPILE_HEADERS=ON`), `CCACHE_BASEDIR` = repo root → Dashboard + avatar objects shared across worktrees. Measured 12/14: fresh worktree 29 s (470/472 hits) vs 431 s; cold cache +60 % (664 s). Runtime keeps PCH: cached only when rebuilt in the same directory.
+- ⚠ Never share PCH objects across directories: clang PCH stores absolute paths → `redefinition of ...`.
 
 ### Without host toolchain (SteamOS): podman
 
