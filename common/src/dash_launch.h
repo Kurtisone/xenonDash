@@ -80,6 +80,8 @@ bool ChildMode();
 // charge l'exécutable suivant (XexLoadExecutable). Appelé par le crochet de XexLoadExecutable : renvoie false si le titre n'a pas été
 // terminé (chargement normal) ; sinon le processus du titre se termine (retour au Dashboard par le superviseur) et ne revient pas.
 bool TitleModeLoadAfterTermination(PPCContext& ctx, uint8_t* base, const std::string& name);
+// Second chargement de dash.xex par XAM (XexLoadExecutable) hors mode titre : relance le processus du Dashboard.
+void DashboardReload(PPCContext& ctx, uint8_t* base, const std::string& name);
 void Init();                     // --dash_launch
 
 }  // namespace dash::launch

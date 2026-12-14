@@ -170,6 +170,8 @@ def cmd_start(a):
         "XENONDASH_AUTOSCAN": "1",
         "XENONDASH_GAMES_DIR": os.path.expanduser(os.environ.get("XENONDASH_GAMES_DIR", "~/XenonDash/Games")),
         "XKEYS_HOLD": "0.12",
+        # Console déjà configurée : sans cela, les instantanés de données ouvrent la première mise en route (--env DASH_FIRSTUSE=1).
+        "DASH_FIRSTUSE": "0",
     })
     # Bibliothèque de jeux : le scan du démarrage (XENONDASH_AUTOSCAN) écrit games.auto.toml, library.json et icons/
     # dans XENONDASH_LIBRARY_DIR, sinon dans celle de l'utilisateur (~/.local/share/xenondash/library), qu'une exécution

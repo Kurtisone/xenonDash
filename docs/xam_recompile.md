@@ -72,8 +72,10 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - `XN_SYS_SIGNINCHANGED` rebroadcast HLE-side only with `DASH_XAM_NOTIFY=hle` (else XAM's own reaches the Dashboard).
 - `XamIsUIActive` = HLE ∨ `81BFCB8C`+164 (`DASH_UIACTIVE_SCENES=1` old).
 - Package manager (14/12): `XamPackageManagerGetExperienceMode` (mode 2) / `GetFileSize` → XAM at every `dash.xex` site (HLE: `*pMode` unwritten, size r3 = name pointer → `BaseHeap::Alloc page count too big` in `sub_9223B910`). A/B `DASH_XAM_PACKAGES=hle`. "Customize Avatar" (`9231DC28`): 15556608 B.
-- Kept out: `921725B0` w/o sensor, `923216B0` w/o `DASH_KINECT_FIRSTUSE` + sensor; `922F9128` (slot condition `sub_922F90E8`) → mode 0: with XAM, Welcome gains `Xbox 360 Tutorials` → `dash.firstuse.xex` → `80004005`.
-- `921707D4` (`sub_92170720`): XConfig 7/`0x000C` bits 1 `nui`, 2 `vui`, 4 `legacy` absent → `dash.firstuse.xex` at boot. Unstored value = 7 (`kernel_xconfig.cpp`), 0 for factory console (`DASH_KINECT_FIRSTUSE=1` + sensor).
+- Kept out (r3 = 0): `921725B0` w/o sensor, `923216B0` w/o sensor or `DASH_FIRSTUSE=0`.
+- First use (14/12, default = factory console): XConfig 7/`0x000C` bits 1 `nui`, 2 `vui`, 4 `legacy` absent → `sub_92170720` → `dash.firstuse.xex` (writes them itself; w/o sensor: `legacy` only); 3/`0x000C` `0x20000000` absent + sensor → Kinect OOBE (bit set by `dash.NuiFirstUse.xex`). Kept in `xconfig.toml`. `DASH_FIRSTUSE=0`: unstored 7/`0x000C` = 7, no OOBE (bench `banc.py` default).
+- Finish of `dash.firstuse` = `XamLoaderLaunchTitleForReason(10)` → XAM reloads `dash.xex`; 2nd `XexLoadExecutable` of it → host relaunches process (`DashboardReload`, signed-in profiles via session).
+- `XexGetModuleHandle(-1)` (= calling module) for every on-demand module (`kernel_nui_imports.cpp`); absent for `dash.firstuse` → `section://<module>,dashfirs#…` `80004005` (box).
 - After `XamAvatarSetManifest`: manifest reread (`0x63E80044`) + `XN_SYS_PROFILESETTINGCHANGED`(E). Account looked up by XUID in slots 0-3 (not slot 0; else `80070525` on pad 2); same for `SyncHleProfileWithXam`.
 - signin Live question (`90109110`, ret `9010917C`, string 1D): online XUID (account+28, `90109DB8`) and bit 4 of XCONFIG_USER_RETAIL_FLAGS (3/000C) zero (`90104F78`). Yes → bits 4|10000000 (`90109078`) + Live attempt. `LivePromptAnsweredNo` answers No (r9) w/o box; `DASH_LIVE_PROMPT=1` shows it. Bench: test online XUID, recompute CRC-32 `XDASHOBF`.
 
@@ -189,8 +191,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 
 ## Open
 
-- Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes); slot site `922F9128` (above).
-- `dash.firstuse.xex` outside OOBE: loads, `CreateDashAppInstance` path ends in box `80004005` (tile `Xbox 360 Tutorials`; `sub_9B766BE8` → dash exports 11231/10019); cause ? unmeasured.
+- Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes).
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
 - `ReadProfileSettings` via XAM: gamertag+avatar OK, gamer picture disappears (setting `402C0011` missing from GPD ?).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.

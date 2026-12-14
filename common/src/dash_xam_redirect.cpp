@@ -2407,42 +2407,22 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
     return;
   }
   // « Premier usage du Kinect à faire » (sub_92321690, retour 0x923216B0) : `mode & 2` = expérience Kinect, puis RETAIL_FLAGS 3/0x000C bit
-  // 0x20000000 et état du capteur (XamNuiGetDeviceStatus : 0 = prêt rend 1). Sert [obj+344] (0x92969498) de sub_92171EE8 : non nul, le
-  // Dashboard lance l'OOBE Kinect (« Welcome », « Kinect Sensor ») et initialise le NUI avec le squelette (0x4000011B, mesuré le 2026-11-28).
-  // Avec le HLE (*pMode non écrit, resté à 1) ce contrôle ne passait jamais : NUI léger (0x40000332) au menu. Console d'usine avec un
-  // Kinect : valeur de XAM recompilé (mode 2 mesuré). Les modules du premier usage (dash.NuiFirstUse.xex, natalsu) ne sont pas
-  // recompilés : le parcours ne peut pas s'achever et reviendrait à chaque lancement ; par défaut le HLE est donc gardé (Kinect
-  // « déjà configuré » : menu principal, NUI léger) et DASH_KINECT_FIRSTUSE=1 choisit la console d'usine (OOBE Kinect, squelette).
-  // Poser RETAIL_FLAGS 0x20000000 fait rendre le mode 1 par XAM : dashnui n'est plus chargé (sub_92172590) et le Dashboard plante.
-  if (lr == 0x923216B0u && dash::kinect_hle::SensorPresent()) {
-    static const bool first_use = [] {
-      const char* e = std::getenv("DASH_KINECT_FIRSTUSE");
-      const bool on = e && e[0] == '1';
-      if (on) REXLOG_INFO("[nui] DASH_KINECT_FIRSTUSE=1 : console d'usine, premier usage du Kinect à faire (mode Kinect de XAM)");
-      return on;
-    }();
-    if (first_use) {
-      // Appeler le gestionnaire de paquets de XAM pendant son démarrage fait parfois rester la machine d'état du capteur à l'état 1
-      // (étape système == 1, mesuré 7 essais sur 12) : même attente que pour le travailleur NUI ci-dessus.
-      const auto t0 = std::chrono::steady_clock::now();
-      const bool ready = dash::kinect_hle::WaitXamReady(20000);
-      static std::atomic<int> logged{0};
-      if (logged.fetch_add(1) == 0)
-        REXLOG_INFO("[nui] premier usage Kinect : attente de XAM prêt : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
-                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-      dash::xamredir::CallModuleImport(imp, ctx, base);
-      return;
-    }
-  }
-  // Sans capteur, NUI et premier usage : r3 = 0 et *pMode non écrit (le runtime NUI ne doit pas être chargé).
-  // Premier usage non demandé (DASH_KINECT_FIRSTUSE absent) : de même.
-  // Condition des emplacements de canal (sub_922F90E8) : avec le mode Kinect, Welcome gagne « Xbox 360 Tutorials », qui lance
-  // dash.firstuse.xex, lequel échoue encore (boîte 80004005). Mode 0 écrit (le HLE laissait un reste de pile) : emplacement masqué.
-  if (lr == 0x922F9128u) {
-    std::memset(base + ctx.r3.u32, 0, 4);
-    ctx.r3.u64 = 0;
+  // 0x20000000 (posé par dash.NuiFirstUse.xex à la fin du parcours) et état du capteur. Non posé : OOBE Kinect (« Welcome », « Kinect
+  // Sensor »), comme sur une console dont le capteur n'a jamais été configuré.
+  if (lr == 0x923216B0u && dash::kinect_hle::SensorPresent() && !dash::xamrt::FirstUseSkipped()) {
+    // Appeler le gestionnaire de paquets de XAM pendant son démarrage fait parfois rester la machine d'état du capteur à l'état 1
+    // (étape système == 1, mesuré 7 essais sur 12) : même attente que pour le travailleur NUI ci-dessus.
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ready = dash::kinect_hle::WaitXamReady(20000);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) == 0)
+      REXLOG_INFO("[nui] premier usage Kinect : attente de XAM prêt : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
+                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    dash::xamredir::CallModuleImport(imp, ctx, base);
     return;
   }
+  // Sans capteur (et premier usage écarté par DASH_FIRSTUSE=0), NUI et premier usage : r3 = 0 et *pMode non écrit (le runtime NUI ne
+  // doit pas être chargé).
   const bool sensor_site = lr == 0x921725B0u || lr == 0x923216B0u;
   if (sensor_site || (PackagesHle() && lr != 0x9231DC44u)) {  // 0x9231DC44 : « Customize Avatar » (sub_9231DC28)
     ctx.r3.u64 = 0;

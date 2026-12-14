@@ -152,7 +152,11 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
   if (ctx.r3.u32 == 0xFFFFFFFFu && ctx.r4.u32) {
     auto* ks = REX_KERNEL_STATE();
     const uint32_t lr = static_cast<uint32_t>(ctx.lr);
-    static const char* const kCandidates[] = {"dash.nuihub.xex", "dashnui.xex", "nuihud.xex"};
+    // Tout module chargé à la demande par le Dashboard (g_cache_modules, dash_xam_runtime.cpp) et nuihud. Sans dash.firstuse.xex,
+    // sa scène « section://<module>,dashfirs#Welcome.xur » visait un module invalide : E_FAIL, boîte Xbox LIVE 80004005.
+    static const char* const kCandidates[] = {"dash.nuihub.xex",       "dashnui.xex",        "nuihud.xex",
+                                              "dash.firstuse.xex",     "dash.NuiFirstUse.xex", "dash.natalpregame.xex",
+                                              "Dash.NuiTroubleshooter.lex"};
     for (const char* n : kCandidates) {
       auto mod = ks ? ks->GetModule(std::string("\\Device\\Harddisk0\\SystemExtPartition\\20352400\\") + n) : nullptr;
       auto* um = mod ? dynamic_cast<rex::system::UserModule*>(mod.get()) : nullptr;

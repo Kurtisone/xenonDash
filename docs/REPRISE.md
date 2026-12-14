@@ -15,7 +15,7 @@
 - 13/12 Trials: sign-in now handed to launched games (Deck check pending); float resolve fixed but race still white; title profile settings now saved (title-loaded broadcast, all title-mode games; Deck check pending) → `jeux.md`.
 - 13/12 « XAM natif » ✓ bench 10/10, Deck ✗: `dash.xex` imports → recompiled XAM (notifications, pads, content/storage/library, achievements; HLE left: network, launch), pad rumble wired → `xam_recompile.md`. Deck to check: Storage, Game Library, Play Game, profile delete, achievements.
 - 13/12 fixed ✓ bench, Deck to verify: profile delete, « Customize » (avatar choice), game names in Storage, Switch profile → menu (`xam_recompile.md`).
-- 14/12 ✓ bench (suite 10/10, OOBE = before), Deck ✗: package manager → XAM (XConfig 7/`0x000C` = 7 by default) → `xam_recompile.md`. Left: `dash.firstuse` `80004005`.
+- 14/12 ✓ bench, Deck ✗: package manager → XAM; first use as on console by default (dashboard tour ✓ end to end, Kinect OOBE shown w/ sensor, « Wave » step ✗ verified) → `xam_recompile.md`. Stuck on Deck: `DASH_FIRSTUSE=0`.
 - Top open: gesture → Hub ✓ replay 5/12 (`kinect.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast missing. Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 
 ## ⚠ Major traps (full list: `banc.md`)
@@ -40,5 +40,5 @@ Open (order):
 4. OOBE FIRSTUSE: keys ✓ bench 11/12 (Continue disabled until 3 random avatars load: `XeKeysGetConsoleID` zeros = local avatar w/o XUID → fix lr-guarded); A → Network → Internet Connection. Avatars ✓ (BeginTiling clear). Kinect steps ✓ bench (NuiTroubleshooter.lex → NuiFirstUse "First, stand up" → Tuner → "Wave"); open: wave on real sensor (Deck), `dash.firstuse.xex` ∉ OOBE (Welcome slot, Hub Full) → `kinect.md` "OOBE".
 5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
 
-Sensor: `kinect_probe calib`; dash `DASH_KINECT_FIRSTUSE=1`, player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
+Sensor: `kinect_probe calib`; factory console (default), player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
 User decisions: `dashboards/2.0.13604.0/avatar/generated/` (95 translated MS files versioned since `6561058`); forge archive `xenondash-sdk`.
