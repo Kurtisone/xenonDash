@@ -15,7 +15,7 @@ xex_path, out = sys.argv[1:3]
 xex = open(xex_path, "rb").read()
 with tempfile.TemporaryDirectory() as td:
     pe_path = os.path.join(td, "img.pe")
-    info = subprocess.run([os.path.join(ROOT, "tools/xexinfo/build/xexinfo"), xex_path, pe_path], capture_output=True, text=True, check=True).stdout
+    info = subprocess.run([os.path.join(ROOT, "tools/xexinfo/build/xexinfo"), xex_path, pe_path], capture_output=True, text=True, errors="replace", check=True).stdout
     base = int([l for l in info.splitlines() if l.startswith("BASE")][0].split()[1], 16)
     pe = open(pe_path, "rb").read()
 nhdr = struct.unpack(">I", xex[0x14:0x18])[0]

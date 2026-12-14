@@ -83,7 +83,8 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter dash_NuiFirstUse dash_natalpregame dash_firstuse Guide_NuiTroubleshooter)
+foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter dash_NuiFirstUse dash_natalpregame dash_firstuse Guide_NuiTroubleshooter
+        Dash_FieldCalibration Dash_Kiosk Dash_AttractionScreen dash_ExtraAVCodecs Dash_MP_Offline livepack Xam_Community Xam_LiveMessenger Xam_WordRegister natalsu)
     if(TARGET dash_${xui_mod})
         target_sources(dash_${xui_mod} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
@@ -134,6 +135,13 @@ endforeach()
 foreach(fu_mod dash_NuiFirstUse dash_natalpregame dash_firstuse)
     if(TARGET dash_${fu_mod})
         target_sources(dash_${fu_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${fu_mod}_dash_imports.cpp)
+    endif()
+endforeach()
+
+# Autres extensions et applications du Dashboard (partition système étendue) : imports de dash.xex par ordinal.
+foreach(sep_mod Dash_FieldCalibration Dash_Kiosk Dash_AttractionScreen dash_ExtraAVCodecs Dash_MP_Offline livepack)
+    if(TARGET dash_${sep_mod})
+        target_sources(dash_${sep_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${sep_mod}_dash_imports.cpp)
     endif()
 endforeach()
 

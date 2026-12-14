@@ -176,3 +176,76 @@ guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.firstuse.x
 out_directory_path = "generated/dash/dash_firstuse"
 function_table_base = 0x85E00000
 includes = ["overrides/dash_firstuse_overrides.toml", "overrides/dash_firstuse_auto_overrides.toml"]
+
+# Reste de la partition système étendue (14/12 : tout module à code est recompilé ; docs/xam_recompile.md). Tables de fonctions à la suite
+# de celle de dash.firstuse (0x86200000-0x87920000). BiometricSetup.xex (base 0x92000000 = dash.xex) n'est pas un module.
+
+[[modules]]
+file_path = "assets/sep/Dash.FieldCalibration.lex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.FieldCalibration.lex"
+out_directory_path = "generated/dash/Dash_FieldCalibration"
+function_table_base = 0x86200000
+includes = ["overrides/Dash_FieldCalibration_overrides.toml", "overrides/Dash_FieldCalibration_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Dash.Kiosk.lex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.Kiosk.lex"
+out_directory_path = "generated/dash/Dash_Kiosk"
+function_table_base = 0x86400000
+includes = ["overrides/Dash_Kiosk_overrides.toml", "overrides/Dash_Kiosk_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Dash.AttractionScreen.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.AttractionScreen.xex"
+out_directory_path = "generated/dash/Dash_AttractionScreen"
+function_table_base = 0x86500000
+includes = ["overrides/Dash_AttractionScreen_overrides.toml", "overrides/Dash_AttractionScreen_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/dash.ExtraAVCodecs.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.ExtraAVCodecs.xex"
+out_directory_path = "generated/dash/dash_ExtraAVCodecs"
+function_table_base = 0x86600000
+includes = ["overrides/dash_ExtraAVCodecs_overrides.toml", "overrides/dash_ExtraAVCodecs_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Dash.MP.Offline.lex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.MP.Offline.lex"
+out_directory_path = "generated/dash/Dash_MP_Offline"
+function_table_base = 0x86A00000
+includes = ["overrides/Dash_MP_Offline_overrides.toml", "overrides/Dash_MP_Offline_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/livepack.xex"
+guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\livepack.xex"
+out_directory_path = "generated/dash/livepack"
+function_table_base = 0x86C00000
+includes = ["overrides/livepack_overrides.toml", "overrides/livepack_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Xam.Community.xex"
+guest_path = "\\sep\\20352400\\Xam.Community.xex"
+out_directory_path = "generated/dash/Xam_Community"
+function_table_base = 0x87600000
+includes = ["overrides/Xam_Community_overrides.toml", "overrides/Xam_Community_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Xam.LiveMessenger.xex"
+guest_path = "\\sep\\20352400\\Xam.LiveMessenger.xex"
+out_directory_path = "generated/dash/Xam_LiveMessenger"
+function_table_base = 0x87700000
+includes = ["overrides/Xam_LiveMessenger_overrides.toml", "overrides/Xam_LiveMessenger_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/Xam.WordRegister.xex"
+guest_path = "\\sep\\20352400\\Xam.WordRegister.xex"
+out_directory_path = "generated/dash/Xam_WordRegister"
+function_table_base = 0x87800000
+includes = ["overrides/Xam_WordRegister_overrides.toml", "overrides/Xam_WordRegister_auto_overrides.toml"]
+
+[[modules]]
+file_path = "assets/sep/natalsu.xex"
+guest_path = "\\sep\\20352400\\natalsu.xex"
+out_directory_path = "generated/dash/natalsu"
+function_table_base = 0x87900000
+includes = ["overrides/natalsu_overrides.toml", "overrides/natalsu_auto_overrides.toml"]

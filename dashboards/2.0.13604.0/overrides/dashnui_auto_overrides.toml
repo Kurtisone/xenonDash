@@ -1,4 +1,4 @@
-# Corrections AUTOMATIQUES (dashnui), écrites par tools/codegen_module.py.
+# Corrections AUTOMATIQUES (dashnui), écrites par tools/codegen_target.py.
 [functions]
 0x9E5939E8 = {}  # branche depuis 0x9E5A29CC
 0x9E6D57E8 = {}  # branche depuis 0x9E6CB44C

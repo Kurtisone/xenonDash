@@ -1046,6 +1046,8 @@ struct Mic {
   std::atomic<bool> on{false};   // flux du capteur actif
   std::atomic<bool> mute{false}; // Mca 33
   std::atomic<uint32_t> delivered{0}, dropped{0};
+  // Niveau reçu du capteur depuis la dernière ligne de journal (crête absolue ; micros : 32 bits).
+  std::atomic<uint32_t> peak_proc{0}, peak_mic{0};
   // horodatage (fil d'événements libusb)
   bool have_t0 = false;
   uint32_t t0 = 0, acc = 0, last_w = 0, scale = 0;
@@ -1146,6 +1148,12 @@ void OnMicFrame(const dash::kinect::AudioFrame& f) {
     mi.acc = 0;
     tic = mi.t0;
   }
+  uint32_t pp = 0, pm = 0;
+  for (int k = 0; k < 256; ++k) pp = std::max<uint32_t>(pp, std::abs(static_cast<int>(f.cancelled[k])));
+  for (int c = 0; c < 4; ++c)
+    for (int k = 0; k < 256; ++k) pm = std::max<uint32_t>(pm, static_cast<uint32_t>(std::llabs(static_cast<long long>(f.mic[c][k]))));
+  if (pp > mi.peak_proc) mi.peak_proc = pp;
+  if (pm > mi.peak_mic) mi.peak_mic = pm;
   MicFrame m;
   m.tic = static_cast<uint16_t>(tic);
   if (!mi.mute) {
@@ -1266,8 +1274,9 @@ void StreamLoop(rex::system::KernelState* ks) {
           std::lock_guard<std::mutex> l(st.mu);
           pend = MI().pend.size();
         }
-        REXLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {})",
-                    (nm - last_mic) / secs, nm, MI().dropped.load(), pend);
+        REXLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {}) ; crêtes : traité {}/32767, micros {}/2^31{}",
+                    (nm - last_mic) / secs, nm, MI().dropped.load(), pend, MI().peak_proc.exchange(0), MI().peak_mic.exchange(0),
+                    MI().mute ? " ; coupé (Mca 33)" : "");
         last_mic = nm;
       }
       const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();

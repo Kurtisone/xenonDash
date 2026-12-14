@@ -69,6 +69,12 @@ bool BootErrorBoxPending(const uint8_t* base);
 // profil XAM sauf DASH_XAM_NOTIFY=hle ou DASH_XAM_IMPORTS=hle (comparaison : files du HLE du runtime).
 bool XamNotifications();
 
+// Navigation demandée au Dashboard par XAM (XNotifyBroadcast 0x80040016) : vrai jusqu'à la relecture suivante des données de
+// lancement (XamLoaderGetLaunchData), que XAM a dans l'état de son chargeur. Un seul exemplaire, dans dash : un drapeau défini
+// dans un en-tête était dupliqué entre dash et libdash_xam.so (calibration audio du Tuner : retour au menu).
+extern std::atomic<bool> g_xam_navigate_pending;
+void MarkXamNavigate();
+
 // Diffusion d'une notification par l'hôte, vers les écouteurs en service : XNotifyBroadcast de XAM recompilé (depuis un fil invité
 // dédié, après la liaison de XAM ; l'appelant n'attend pas) ou le runtime.
 void Notify(uint32_t id, uint32_t param);

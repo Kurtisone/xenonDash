@@ -1,0 +1,3 @@
+# Corrections AUTOMATIQUES (Xam_WordRegister), écrites par tools/codegen_target.py.
+[functions]
+0x90106284 = {}  # branche depuis 0x901062D4

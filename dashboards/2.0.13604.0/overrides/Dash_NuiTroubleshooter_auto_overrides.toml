@@ -1,2 +1,16 @@
-# Écrit par tools/codegen_module.py (corrections automatiques de Dash_NuiTroubleshooter).
+# Corrections AUTOMATIQUES (Dash_NuiTroubleshooter), écrites par tools/codegen_target.py.
 [functions]
+0x9CBDB558 = {}  # ref 0x9CBA764C
+0x9CBDEA00 = {}  # ref 0x9CBA7680
+0x9CBDEA48 = {}  # ref 0x9CBA7674
+0x9CBE4110 = {}  # ref 0x9CBA781C
+0x9CBE8C98 = {}  # ref 0x9CBA88F0
+0x9CBE9070 = {}  # ref 0x9CBA8900
+0x9CBEAAD8 = {}  # ref 0x9CBA8970
+0x9CBEAE88 = {}  # ref 0x9CBA8A18
+0x9CBEAE98 = {}  # ref 0x9CBA8A20
+0x9CBEAEB0 = {}  # ref 0x9CBA88FC
+0x9CBEAEB8 = {}  # ref 0x9CBA8958
+0x9CBEAEC0 = {}  # ref 0x9CBA8A28
+0x9CBEAED8 = {}  # ref 0x9CBA895C
+0x9CBEAEE0 = {}  # ref 0x9CBA89E8

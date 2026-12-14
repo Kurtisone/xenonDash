@@ -1,0 +1,4 @@
+# Corrections AUTOMATIQUES (Dash_MP_Offline), écrites par tools/codegen_target.py.
+[functions]
+0x9C66CCE8 = {}  # ref 0x9C66CD1C
+0x9C66EA50 = {}  # ref 0x9C662478

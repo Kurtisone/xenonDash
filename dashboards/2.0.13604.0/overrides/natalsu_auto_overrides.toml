@@ -1,0 +1,3 @@
+# Corrections AUTOMATIQUES (natalsu), écrites par tools/codegen_target.py.
+[functions]
+0x98004B14 = {}  # branche depuis 0x98004B64
