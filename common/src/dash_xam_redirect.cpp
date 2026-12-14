@@ -1488,18 +1488,33 @@ bool LivePromptAnsweredNo(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   return true;
 }
 
-// Fermeture automatique de la boîte d'erreur de démarrage du HUD : instant d'ouverture (0 = rien en attente) et état du A.
-std::atomic<int64_t> g_boot_box_ms{0};
-std::atomic<bool> g_boot_box_down{false};
+// Boîte d'erreur de démarrage du HUD en attente de fermeture (voir NoteBootErrorBox) : instant du signalement (0 = aucune),
+// A déjà reçu par le HUD, prochain appui à donner.
+std::atomic<int64_t> g_boot_box_ms{0}, g_boot_box_next_a{0};
+std::atomic<bool> g_boot_box_pressed{false}, g_boot_box_down{false};
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// Boîtes d'erreur de démarrage du HUD (lecteur vide, statut 0xC000000F du chargeur de titres) : titre et début du texte.
-bool IsBootErrorBox(uint8_t* base, uint32_t title, uint32_t text) {
-  const std::string t = ReadWide(base, title, 40), x = ReadWide(base, text, 60);
-  return (t == "Unrecognized Disc" && x.rfind("This disc is unreadable", 0) == 0) ||
-         (t == "Game Error" && x.rfind("The game couldn't start", 0) == 0);
+void NoteBootErrorBox() {
+  g_boot_box_pressed.store(false);
+  g_boot_box_down.store(false);
+  g_boot_box_next_a.store(NowMs() + 300);
+  g_boot_box_ms.store(NowMs());
+  REXLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD (ProcessDump.Xex absent) : masquée, fermeture par A au HUD");
+}
+
+bool BootErrorBoxPending(const uint8_t* base) {
+  const int64_t at = g_boot_box_ms.load();
+  if (!at) return false;
+  // Fermée : le HUD a reçu un A (appui relâché depuis 300 ms au moins) et la pile de scènes de XAM (+36) est revenue à
+  // la seule scène de boot. La profondeur seule ne suffit pas : elle vaut 2 puis 1 au démarrage, avant la boîte.
+  const uint32_t depth = __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + 36));
+  const bool closed = depth <= 1 && g_boot_box_pressed.load() && NowMs() >= g_boot_box_next_a.load() - 200;
+  if (!closed && NowMs() - at < 15000) return true;
+  g_boot_box_ms.store(0);
+  REXLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD : {}", closed ? "fermée" : "toujours là après 15 s, abandon");
+  return false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1686,19 +1701,6 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
                 imp.guest.load() ? "XAM recompilé" : "HLE", static_cast<uint32_t>(ctx.lr));
   }
-  // Boîte d'erreur (« Unrecognized Disc / This disc is unreadable » ou « Game Error / The game couldn't start » selon les
-  // démarrages) que XAM fait afficher au HUD au démarrage : le chargeur de titres de XAM (sub_818765F8) signale un échec de
-  // chargement (statut 0xC000000F, lecteur vide) et poste le message 0x2100D (sub_818B5A28). Elle reste cachée sous la scène
-  // de repos, mais le premier toast (XNotifyQueueUI par XAM, scène empilée) la révélait. La supprimer à la source ou la
-  // refuser à l'affichage ne marche pas (mesuré le 26/11) : sans la demande, hud.xex n'est pas chargé au démarrage et le
-  // Guide s'ouvre trop tard (suite KO) ; refusée, la scène reste, vide, et le toast la montre quand même. On laisse donc la
-  // boîte s'ouvrir et on la ferme comme le ferait l'utilisateur : un A au HUD (voir XamInputGetKeystrokeHud ci-dessous).
-  // DASH_HUD_MSGBOX_KEEP=1 la laisse ouverte (diagnostic).
-  if (std::string_view(imp.name) == "XamShowMessageBox" && !std::getenv("DASH_HUD_MSGBOX_KEEP") &&
-      CallerInModule(static_cast<uint32_t>(ctx.lr), "hud.xex") && IsBootErrorBox(base, ctx.r4.u32, ctx.r5.u32)) {
-    REXLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD (lecteur vide) : fermeture automatique par un A au HUD");
-    g_boot_box_ms.store(NowMs());
-  }
   if (AvatarEditorOption2(imp, ctx, base)) return;  // personnalisation de l'avatar : option 2 (voir plus haut)
   if (LivePromptAnsweredNo(imp, ctx, base)) return;  // question « sign in to Xbox LIVE? » de signin.xex : Non (voir plus haut)
   if (std::string_view(imp.name) == "XamAppUnloadSelf")
@@ -1715,10 +1717,15 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   // Frappes données au HUD (XamInputGetKeystrokeHud(utilisateur, X_INPUT_KEYSTROKE*)) : journal de chaque réponse non vide.
   if (std::string_view(imp.name) == "XamInputGetKeystrokeHud") {
     const uint32_t user = ctx.r3.u32, out = ctx.r4.u32;
-    // Fermeture de la boîte de démarrage (voir plus haut) : A enfoncé puis relâché, 1,5 s après son ouverture.
-    if (const int64_t at = g_boot_box_ms.load(); at != 0 && out && NowMs() - at >= 1500) {
-      const bool down = !g_boot_box_down.exchange(true);
-      if (!down) g_boot_box_ms.store(0);
+    // Boîte d'erreur de démarrage en attente (masquée par le compositeur) : A enfoncé puis relâché, redonné tant qu'elle
+    // reste empilée (un appui donné avant que la scène soit prête est perdu). DASH_HUD_MSGBOX_KEEP=1 la laisse ouverte.
+    if (out && BootErrorBoxPending(base) && NowMs() >= g_boot_box_next_a.load() && !std::getenv("DASH_HUD_MSGBOX_KEEP")) {
+      const bool down = !g_boot_box_down.load();
+      g_boot_box_down.store(down);
+      if (!down) {
+        g_boot_box_next_a.store(NowMs() + 500);
+        g_boot_box_pressed.store(true);
+      }
       uint8_t* k = base + out;
       k[0] = 0x58; k[1] = 0x00; k[2] = 0; k[3] = 0;  // VK_PAD_A
       k[4] = 0; k[5] = down ? 0x01 : 0x02;           // XINPUT_KEYSTROKE_KEYDOWN / KEYUP

@@ -507,6 +507,10 @@ void PublishOverlay() {
     }
     static const bool keep_chrome = std::getenv("DASH_HUD_CHROME") != nullptr;
     if (!keep_chrome && ui_mask == 0 && !above_rest) visible = false;
+    // Boîte d'erreur de démarrage (ProcessDump.Xex absent) : jamais montrée.
+    if (auto* ks = rex::system::kernel_state(); ks && dash::xamredir::BootErrorBoxPending(ks->memory()->virtual_membase()) &&
+        !std::getenv("DASH_HUD_MSGBOX_KEEP"))
+      visible = has_pixels = false;
     if (std::getenv("DASH_HUD_STATS") && (g.frames % 60 == 1 || Evlog()))
       std::fprintf(stderr, "[hud] overlay image %llu : surface %08X %ux%u, %zu pixels non transparents, alpha max %u, boite %u,%u - %u,%u, masque UI %08X pile %u -> %s\n",
                    (unsigned long long)g.frames, g.dest, w, h, pixels, amax, x0, y0, x1, y1, ui_mask, depth, visible ? "visible" : "masque");

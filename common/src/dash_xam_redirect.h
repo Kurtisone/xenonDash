@@ -59,6 +59,12 @@ bool ProfileModeXam();
 // scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
 bool XamSceneAboveRest(const uint8_t* base);
 
+// Boîte d'erreur de démarrage que XAM fait afficher faute de ProcessDump.Xex (« Disque non reconnu » / « Unrecognized
+// Disc » / « Game Error » selon langue et démarrage) : signalée par xam_hud_trace.cpp à sa cause, donc sans dépendre du
+// texte. Tant qu'elle est ouverte le compositeur du HUD n'affiche rien et le HUD reçoit un A.
+void NoteBootErrorBox();
+bool BootErrorBoxPending(const uint8_t* base);
+
 // Vrai quand les notifications du titre sont celles de XAM recompilé (écouteurs, XNotifyGetNext, diffusions) : mode titre, ou mode
 // profil XAM sauf DASH_XAM_NOTIFY=hle ou DASH_XAM_IMPORTS=hle (comparaison : files du HLE du runtime).
 bool XamNotifications();
