@@ -161,8 +161,10 @@ def options_ccache():
     alors repris d'un worktree à l'autre (chemins rendus relatifs à la racine du dépôt, en-tête précompilé sans date)."""
     if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
         return []
-    lanceur = (f"env;CCACHE_BASEDIR={RACINE};CCACHE_NOHASHDIR=1;"
-               "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime;ccache")
+    sys.path.insert(0, ICI)
+    import runtime
+    # « env » dans le lanceur : le réglage vaut aussi pour un `cmake --build` lancé à la main
+    lanceur = ";".join(["env", *(f"{k}={v}" for k, v in runtime.env_ccache().items()), "ccache"])
     return [f"-DCMAKE_C_COMPILER_LAUNCHER={lanceur}", f"-DCMAKE_CXX_COMPILER_LAUNCHER={lanceur}",
             "-DCMAKE_C_FLAGS=-Xclang -fno-pch-timestamp", "-DCMAKE_CXX_FLAGS=-Xclang -fno-pch-timestamp"]
 

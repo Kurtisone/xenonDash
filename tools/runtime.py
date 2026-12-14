@@ -77,6 +77,13 @@ def c_compiler():
     return os.environ.get("XD_RUNTIME_CC") or shutil.which("clang") or "clang"
 
 
+def env_ccache():
+    """Réglages de ccache pour ce dépôt, passés par l'environnement (dans les options CMake, la racine changerait
+    l'empreinte d'un worktree à l'autre) : chemins relatifs à la racine, en-têtes précompilés acceptés."""
+    return {"CCACHE_BASEDIR": ROOT, "CCACHE_NOHASHDIR": "1",
+            "CCACHE_SLOPPINESS": "pch_defines,time_macros,include_file_mtime,include_file_ctime"}
+
+
 def cmake_args():
     """Options de configuration du runtime (Release, -march=x86-64-v2 comme les Dashboards). CFLAGS/CXXFLAGS de l'environnement
     (conteneur : --gcc-install-dir) sont ajoutés ; ccache sert de lanceur s'il est installé (XD_NO_CCACHE=1 pour s'en passer).
@@ -84,10 +91,15 @@ def cmake_args():
     flags = os.environ.get("XD_RUNTIME_FLAGS", "-march=x86-64-v2")
     cflags = (os.environ.get("CFLAGS", "") + " " + flags).strip()
     cxxflags = (os.environ.get("CXXFLAGS", "") + " " + flags).strip()
+    ccache = bool(shutil.which("ccache")) and not os.environ.get("XD_NO_CCACHE")
+    if ccache:
+        os.environ.update(env_ccache())   # hérité par la construction
+        cflags += " -Xclang -fno-pch-timestamp"      # sans quoi ccache refuse les en-têtes précompilés
+        cxxflags += " -Xclang -fno-pch-timestamp"
     args = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
             f"-DCMAKE_C_COMPILER={c_compiler()}", f"-DCMAKE_CXX_COMPILER={compiler()}",
             f"-DCMAKE_C_FLAGS={cflags}", f"-DCMAKE_CXX_FLAGS={cxxflags}"]
-    if shutil.which("ccache") and not os.environ.get("XD_NO_CCACHE"):
+    if ccache:
         args += ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
     return args + [f"-DCMAKE_INSTALL_PREFIX={STAGE}"]
 
