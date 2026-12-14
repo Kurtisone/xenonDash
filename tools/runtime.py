@@ -79,9 +79,10 @@ def c_compiler():
 
 def env_ccache():
     """Réglages de ccache pour ce dépôt, passés par l'environnement (dans les options CMake, la racine changerait
-    l'empreinte d'un worktree à l'autre) : chemins relatifs à la racine, en-têtes précompilés acceptés."""
-    return {"CCACHE_BASEDIR": ROOT, "CCACHE_NOHASHDIR": "1",
-            "CCACHE_SLOPPINESS": "pch_defines,time_macros,include_file_mtime,include_file_ctime"}
+    l'empreinte d'un worktree à l'autre) : en-têtes précompilés acceptés.
+    ⚠ Ne pas partager d'un dossier à l'autre ce qui utilise un en-tête précompilé : clang y garde des chemins absolus,
+    l'objet repris ailleurs voit deux fois les mêmes en-têtes (« redefinition of ... »)."""
+    return {"CCACHE_SLOPPINESS": "pch_defines,time_macros,include_file_mtime,include_file_ctime"}
 
 
 def cmake_args():
