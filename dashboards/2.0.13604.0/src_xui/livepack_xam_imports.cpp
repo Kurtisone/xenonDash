@@ -1,0 +1,100 @@
+// Imports `xam.xex` de livepack.xex recompilé : routés vers XAM recompilé (palier G).
+// FICHIER PRODUIT par tools/gen_module_xam_imports.py à partir du code généré (81 imports) : ne pas éditer.
+//
+// Chaque `__imp__<Nom>` est masqué : dans la DLL du module, l'appel se lie à cette définition (pas à celle de
+// l'exécutable ni du runtime) et passe par dash::xamredir::CallModuleImport, qui exécute l'export de XAM recompilé de même
+// ordinal.
+
+#include <cstdint>
+
+#include <rex/ppc/context.h>
+
+#include "dash_xam_redirect.h"
+
+#define MODULE_XAM_IMPORT(name, ordinal)                                                       \
+  extern "C" __attribute__((visibility("hidden"))) void __imp__##name(PPCContext& ctx, uint8_t* base) { \
+    static dash::xamredir::ModuleImport imp{#name, ordinal};                                    \
+    dash::xamredir::CallModuleImport(imp, ctx, base);                                          \
+  }
+
+MODULE_XAM_IMPORT(NetDll_WSACleanup, 2)
+MODULE_XAM_IMPORT(NetDll_WSAStartup, 1)
+MODULE_XAM_IMPORT(NetDll_XHttpCloseHandle, 204)
+MODULE_XAM_IMPORT(NetDll_XHttpConnect, 205)
+MODULE_XAM_IMPORT(NetDll_XHttpCrackUrlW, 219)
+MODULE_XAM_IMPORT(NetDll_XHttpDoWork, 216)
+MODULE_XAM_IMPORT(NetDll_XHttpOpen, 203)
+MODULE_XAM_IMPORT(NetDll_XHttpOpenRequest, 207)
+MODULE_XAM_IMPORT(NetDll_XHttpQueryHeaders, 211)
+MODULE_XAM_IMPORT(NetDll_XHttpReadData, 212)
+MODULE_XAM_IMPORT(NetDll_XHttpReceiveResponse, 210)
+MODULE_XAM_IMPORT(NetDll_XHttpSendRequest, 209)
+MODULE_XAM_IMPORT(NetDll_XHttpSetStatusCallback, 206)
+MODULE_XAM_IMPORT(NetDll_XHttpShutdown, 202)
+MODULE_XAM_IMPORT(NetDll_XHttpStartup, 201)
+MODULE_XAM_IMPORT(XGetVideoMode, 977)
+MODULE_XAM_IMPORT(XMsgCancelIORequest, 504)
+MODULE_XAM_IMPORT(XMsgInProcessCall, 500)
+MODULE_XAM_IMPORT(XMsgStartIORequest, 503)
+MODULE_XAM_IMPORT(XMsgStartIORequestEx, 508)
+MODULE_XAM_IMPORT(XNotifyGetNext, 651)
+MODULE_XAM_IMPORT(XamAlloc, 490)
+MODULE_XAM_IMPORT(XamBackgroundDownloadSetMode, 2500)
+MODULE_XAM_IMPORT(XamContentClose, 602)
+MODULE_XAM_IMPORT(XamContentCreateDeviceEnumerator, 605)
+MODULE_XAM_IMPORT(XamContentCreateInternal, 625)
+MODULE_XAM_IMPORT(XamContentOpenFile, 617)
+MODULE_XAM_IMPORT(XamContentOpenFileInternal, 632)
+MODULE_XAM_IMPORT(XamContentResolveInternal, 630)
+MODULE_XAM_IMPORT(XamContentSetThumbnailInternal, 626)
+MODULE_XAM_IMPORT(XamEnableInactivityProcessing, 416)
+MODULE_XAM_IMPORT(XamEnumerate, 592)
+MODULE_XAM_IMPORT(XamFormatTimeString, 487)
+MODULE_XAM_IMPORT(XamFree, 492)
+MODULE_XAM_IMPORT(XamGetCachedTitleName, 694)
+MODULE_XAM_IMPORT(XamGetCurrentTitleId, 463)
+MODULE_XAM_IMPORT(XamGetDashContext, 461)
+MODULE_XAM_IMPORT(XamGetDefaultImage, 457)
+MODULE_XAM_IMPORT(XamGetLiveHiveValueA, 1800)
+MODULE_XAM_IMPORT(XamGetLiveHiveValueW, 1801)
+MODULE_XAM_IMPORT(XamGetOnlineSchema, 459)
+MODULE_XAM_IMPORT(XamGetSystemVersion, 642)
+MODULE_XAM_IMPORT(XamGetUserShowMessengerFriends, 550)
+MODULE_XAM_IMPORT(XamInputGetCapabilities, 400)
+MODULE_XAM_IMPORT(XamInputGetKeystrokeEx, 408)
+MODULE_XAM_IMPORT(XamInputGetState, 401)
+MODULE_XAM_IMPORT(XamInputSendStayAliveRequest, 441)
+MODULE_XAM_IMPORT(XamInputSetState, 402)
+MODULE_XAM_IMPORT(XamIsChildAccountSignedIn, 557)
+MODULE_XAM_IMPORT(XamNotifyCreateListener, 650)
+MODULE_XAM_IMPORT(XamNotifyCreateListenerInternal, 657)
+MODULE_XAM_IMPORT(XamPackageManagerFindPackageContainingIndexedXEX, 1600)
+MODULE_XAM_IMPORT(XamPartyGetAccessLevel, 2840)
+MODULE_XAM_IMPORT(XamPartyGetFormation, 2836)
+MODULE_XAM_IMPORT(XamPartyGetInfo, 2826)
+MODULE_XAM_IMPORT(XamPartyGetState, 2831)
+MODULE_XAM_IMPORT(XamPartyGetUserListInternal, 2823)
+MODULE_XAM_IMPORT(XamPartyLeave, 2813)
+MODULE_XAM_IMPORT(XamProfileFindAccount, 565)
+MODULE_XAM_IMPORT(XamResetInactivity, 417)
+MODULE_XAM_IMPORT(XamSetDashContext, 460)
+MODULE_XAM_IMPORT(XamSetDashContextEx, 466)
+MODULE_XAM_IMPORT(XamShowGamerCardUIForXUID, 725)
+MODULE_XAM_IMPORT(XamShowJoinSessionInProgressUI, 769)
+MODULE_XAM_IMPORT(XamShowMessageBoxUI, 714)
+MODULE_XAM_IMPORT(XamShowPartyUI, 773)
+MODULE_XAM_IMPORT(XamShowVideoChatInviteUI, 740)
+MODULE_XAM_IMPORT(XamShowVoiceSettingsUI, 739)
+MODULE_XAM_IMPORT(XamUniSortCmpString, 486)
+MODULE_XAM_IMPORT(XamUserAreUsersFriends, 531)
+MODULE_XAM_IMPORT(XamUserCheckPrivilege, 530)
+MODULE_XAM_IMPORT(XamUserGetIndexFromXUID, 529)
+MODULE_XAM_IMPORT(XamUserGetMembershipTierFromXUID, 535)
+MODULE_XAM_IMPORT(XamUserGetName, 526)
+MODULE_XAM_IMPORT(XamUserGetOnlineCountryFromXUID, 536)
+MODULE_XAM_IMPORT(XamUserGetOnlineLanguageFromXUID, 553)
+MODULE_XAM_IMPORT(XamUserGetSigninState, 528)
+MODULE_XAM_IMPORT(XamUserGetXUID, 522)
+MODULE_XAM_IMPORT(XamUserIsOnlineEnabled, 545)
+MODULE_XAM_IMPORT(XamUserPrefetchProfileSettings, 558)
+MODULE_XAM_IMPORT(XamUserReadProfileSettingsEx, 554)
