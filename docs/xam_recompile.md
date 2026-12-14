@@ -25,6 +25,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | | `85600000` | |
 
 `huduiskin.xex` = resources (`XamStrings.xus`), no code. `AvatarEditor.xex` = separate exe (`dashboards/2.0.13604.0/avatar`).
+- +10 (14/12, table bases): `Dash.FieldCalibration.lex` 86200000, `Dash.Kiosk.lex` 86400000, `Dash.AttractionScreen.xex` 86500000, `dash.ExtraAVCodecs.xex` 86600000, `Dash.MP.Offline.lex` 86A00000, `livepack.xex` 86C00000, `Xam.Community.xex` 87600000, `Xam.LiveMessenger.xex` 87700000, `Xam.WordRegister.xex` 87800000, `natalsu.xex` 87900000; XEX copied into `assets/sep/` from the update. FieldCalibration loads, then needs `XeKeysGetKey` (console key, stub → box `80004005`). ✗ `BiometricSetup.xex` (base 92000000 = separate executable).
 
 ## Bases and tables
 
