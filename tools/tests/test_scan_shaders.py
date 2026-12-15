@@ -57,5 +57,26 @@ class TestPak(unittest.TestCase):
         self.assertEqual(list(ss.pak_entries(pak([(4, b"pas LZX", 7)]))), [])
 
 
+class MicrocodeBrut(unittest.TestCase):
+    # PS de 3 instructions mesuré sur Trials Fusion (A4A965C189287B99) : ALLOC, exec_end, ALU exportant color 0
+    PS = bytes.fromhex("00000000" "1001c400" "22000000" "c80f8000" "00000000" "e2000000" "00000000" "00000000" "00000000")
+
+    def test_detecte_et_classe(self):
+        buf = bytes(range(1, 41)) * 3 + self.PS + b"\xff" * 64
+        trouves = ss.raw_microcode(buf)
+        self.assertEqual(trouves, [(120, "ps", 9)])
+        self.assertEqual(buf[120:120 + 36], self.PS)
+
+    def test_rien_dans_du_bruit_ou_des_zeros(self):
+        self.assertEqual(ss.raw_microcode(bytes(4096)), [])
+        self.assertEqual(ss.raw_microcode(bytes(range(256)) * 16), [])
+
+    def test_conteneur_synthetique(self):
+        c = ss.synthetic_container(False, self.PS)
+        self.assertEqual(struct.unpack_from(">III", c, 0), (0x102A1100, 0x24 + 24 + 8 + 64, 36))
+        self.assertEqual(c[-36:], self.PS)
+        self.assertEqual(ss.synthetic_container(True, self.PS)[3] & 1, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
