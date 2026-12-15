@@ -25,6 +25,7 @@ Shared: `common/`, render, `tools/templates/dashboard/`. Per version: manifest, 
 Arch: `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcommon xorg-server-xvfb`.
 
 ```sh
+tools/xd doctor                              # what is missing (tools, submodules, assets) + fix; exit 1 if blocking
 git submodule update --init --recursive      # 1× (--depth 1 OK)
 cd dashboards/2.0.13604.0                # assets/ required
 python3 ../../tools/regen_xam_modules.py     # codegen dash+XAM+XUI, 2-6 min
@@ -32,6 +33,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 ./run_headless.sh 40 essai                   # → runs/essai.png ; DASH_AUDIO=nop (common/src/null_audio.h)
 ```
 
+- Avatar editor code (`avatar/generated/`, not versioned since 15/12): `tools/xd build` runs `rexglue codegen avatar_manifest.toml` (~3 s) once `avatar/assets/AvatarEditor.xex` exists (linked from user data); byte-identical to the old versioned copy.
 - **Assets** (outside repo): `assets/{dash.xex,flash/,sep/}`; `sep/`: `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex` (copies of `20352400/` from update; without `.lex` codegen fails « DLL XEX not found »). Codegen refuses symlink leaving `assets/`.
 - **Runtime**: nothing to run. `runtime.py ensure` called by Dashboard configure, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. sha256 fingerprint (`src include resources cmake CMakeLists`, internal thirdparty, submodule commits, compiler, options) vs `out/runtime/stage/fingerprint.json` → incremental Ninja `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/rexglue`, `lib/librexruntime.so`, CMake package, headers). Targets `rex::runtime`/`rex::rexglue`; include .cmake before `generated/rexglue.cmake`. CLI: `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
 - ⚠ submodule commit change: seen by fingerprint, not by configure deps → `runtime.py ensure`.

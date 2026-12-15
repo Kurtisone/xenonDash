@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`tools/xd doctor` : ce qui manque pour construire et lancer depuis ce clone, avec la commande qui y remédie.
+
+Niveaux : ok ; MANQUE = bloque `tools/xd build` (code de sortie 1) ; à construire = produit par `tools/xd build` ;
+avert = facultatif (banc, ccache, éditeur d'avatar). Rien n'est modifié.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+DASH = "dashboards/2.0.13604.0"
+VERSION = "2.0.13604.0"
+OUTILS = ("git", "cmake", "ninja", "clang", "clang++", "python3")
+OUTILS_FACULTATIFS = (("ccache", "recompilations plus rapides, partagées entre worktrees"),
+                      ("Xvfb", "banc (`tools/xd test --suite`, `tools/xd run`)"),
+                      ("vulkaninfo", "diagnostic Vulkan"))
+SEP = ("Guide.AvatarMiniCreator.xex", "dashnui.xex", "nuihud.xex", "dash.nuihub.xex", "Guide.NuiTroubleshooter.xex",
+       "Dash.NuiTroubleshooter.lex")
+DISQUE_MIN_GO = 20
+
+
+def sous_modules(root):
+    """(non initialisés, à un autre commit) d'après `git submodule status`."""
+    sortie = subprocess.run(["git", "submodule", "status"], cwd=root, capture_output=True, text=True).stdout
+    absents = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("-")]
+    decales = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("+")]
+    return absents, decales
+
+
+def donnees_avatar():
+    """Où `tools/xd build` prend AvatarEditor.xex (données Dashboard de l'utilisateur, hors dépôt)."""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "xenondash", VERSION, "SystemExtPartition", "20352400", "AvatarEditor.xex")
+
+
+def verifie(root, disque_libre=None):
+    """Liste de (niveau, sujet, détail, remède)."""
+    r = []
+    ajoute = lambda niv, sujet, detail="", remede="": r.append((niv, sujet, detail, remede))
+    for o in OUTILS:
+        if shutil.which(o):
+            ajoute("ok", o)
+        else:
+            ajoute("MANQUE", o, "absent du PATH", "installer le paquet de la distribution (voir docs/technique.md « Build »)")
+    for o, pourquoi in OUTILS_FACULTATIFS:
+        if not shutil.which(o):
+            ajoute("avert", o, f"absent : {pourquoi}")
+    absents, decales = sous_modules(root)
+    if absents:
+        ajoute("MANQUE", "sous-modules", f"{len(absents)} non initialisés ({absents[0]}…)", "git submodule update --init --recursive --depth 1")
+    else:
+        ajoute("ok", "sous-modules", f"{len(decales)} à un autre commit que celui du dépôt" if decales else "")
+    assets = os.path.join(root, DASH, "assets")
+    manque = [f for f in ("dash.xex", "flash", *(os.path.join("sep", s) for s in SEP)) if not os.path.exists(os.path.join(assets, f))]
+    if manque:
+        ajoute("MANQUE", "assets du Dashboard", f"{DASH}/assets : absents {', '.join(manque[:4])}{'…' if len(manque) > 4 else ''}",
+               "importer depuis une mise à jour 13604 (docs/technique.md « Assets ») ; worktree : `tools/xd worktree`")
+    else:
+        ajoute("ok", "assets du Dashboard")
+    xex = os.path.join(root, DASH, "avatar", "assets", "AvatarEditor.xex")
+    if os.path.exists(xex):
+        ajoute("ok", "AvatarEditor.xex")
+    elif os.path.exists(donnees_avatar()):
+        ajoute("ok", "AvatarEditor.xex", "dans les données utilisateur, lié par `tools/xd build`")
+    else:
+        ajoute("avert", "AvatarEditor.xex", "absent : éditeur d'avatar non construit, Customize Avatar = MiniCreator")
+    if not os.path.isdir(os.path.join(root, "firmware")):
+        ajoute("avert", "firmware/", "absent (données utilisateur : seulement pour les essais qui en lisent)")
+    pas_a_pas = (("runtime", "out/runtime/stage/bin/rexglue", "tools/xd runtime"),
+                 ("tools/xexinfo", "tools/xexinfo/build/xexinfo", "tools/xd build"),
+                 ("XenosRecomp", "xenosrecomp/build/XenosRecomp/XenosRecomp", "tools/build_xenosrecomp.sh"))
+    for nom, chemin, remede in pas_a_pas:
+        if os.path.exists(os.path.join(root, chemin)):
+            ajoute("ok", nom)
+        else:
+            ajoute("à construire", nom, chemin, remede)
+    if not os.path.exists(os.path.join(root, DASH, "generated", "inputs.sha256")):
+        ajoute("à construire", "code généré (dash, XAM, XUI)", f"{DASH}/generated/", "tools/xd build (2-6 min)")
+    else:
+        ajoute("ok", "code généré (dash, XAM, XUI)")
+    if not os.path.exists(os.path.join(root, DASH, "avatar", "generated", "avatar", "avatar_init.h")):
+        ajoute("à construire", "code généré (avatar)", "traduit depuis AvatarEditor.xex à chaque clone", "tools/xd build (~3 s)")
+    libre = disque_libre if disque_libre is not None else shutil.disk_usage(root).free / 1e9
+    if libre < DISQUE_MIN_GO:
+        ajoute("avert", "disque", f"{libre:.0f} Go libres (< {DISQUE_MIN_GO} Go : runtime, code généré et builds)")
+    else:
+        ajoute("ok", "disque", f"{libre:.0f} Go libres")
+    return r
+
+
+def main(root):
+    res = verifie(root)
+    for niv, sujet, detail, remede in res:
+        print(f"{niv:<13} {sujet}" + (f" : {detail}" if detail else "") + (f"\n{'':<13} -> {remede}" if remede and niv != "ok" else ""))
+    bloquants = [s for n, s, _, _ in res if n == "MANQUE"]
+    print(f"== {len(bloquants)} bloquant(s)" + (f" : {', '.join(bloquants)}" if bloquants else " : `tools/xd build` peut partir"))
+    return 1 if bloquants else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
