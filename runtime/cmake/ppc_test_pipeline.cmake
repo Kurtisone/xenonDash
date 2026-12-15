@@ -3,25 +3,40 @@
 # Provides ppc_add_test_binary() for assembling, linking, and generating
 # symbol maps from PPC assembly test files.
 
-# Locate PPC toolchain in tools/ directory
+# Locate PPC toolchain: system binutils first (any powerpc*-elf/linux-gnu prefix),
+# else the vendored copy in tools/binutils (only as, ld, nm are kept).
 set(PPC_TOOLS_DIR "${PROJECT_SOURCE_DIR}/tools/binutils")
 
+foreach(_tool AS LD NM)
+    string(TOLOWER "${_tool}" _t)
+    find_program(PPC_${_tool}_SYSTEM
+        NAMES powerpc-none-elf-${_t} powerpc-linux-gnu-${_t} powerpc64-linux-gnu-${_t}
+              powerpc64le-linux-gnu-${_t} powerpc64-unknown-linux-gnu-${_t}
+        NO_DEFAULT_PATH PATHS ENV PATH)
+endforeach()
+
 if(WIN32)
-    set(PPC_ASSEMBLER "${PPC_TOOLS_DIR}/powerpc-none-elf-as.exe")
-    set(PPC_LINKER "${PPC_TOOLS_DIR}/powerpc-none-elf-ld.exe")
-    set(PPC_NM "${PPC_TOOLS_DIR}/powerpc-none-elf-nm.exe")
+    set(_ppc_ext ".exe")
 else()
-    set(PPC_ASSEMBLER "${PPC_TOOLS_DIR}/powerpc-none-elf-as")
-    set(PPC_LINKER "${PPC_TOOLS_DIR}/powerpc-none-elf-ld")
-    set(PPC_NM "${PPC_TOOLS_DIR}/powerpc-none-elf-nm")
+    set(_ppc_ext "")
 endif()
+foreach(_pair "ASSEMBLER;AS;as" "LINKER;LD;ld" "NM;NM;nm")
+    list(GET _pair 0 _var)
+    list(GET _pair 1 _key)
+    list(GET _pair 2 _t)
+    if(PPC_${_key}_SYSTEM)
+        set(PPC_${_var} "${PPC_${_key}_SYSTEM}")
+    else()
+        set(PPC_${_var} "${PPC_TOOLS_DIR}/powerpc-none-elf-${_t}${_ppc_ext}")
+    endif()
+endforeach()
 
 # Verify toolchain exists
 if(NOT EXISTS "${PPC_ASSEMBLER}")
-    message(FATAL_ERROR "PPC assembler not found at ${PPC_ASSEMBLER}")
+    message(FATAL_ERROR "PPC assembler not found (${PPC_ASSEMBLER}); install a powerpc binutils or use tools/binutils")
 endif()
 if(NOT EXISTS "${PPC_LINKER}")
-    message(FATAL_ERROR "PPC linker not found at ${PPC_LINKER}")
+    message(FATAL_ERROR "PPC linker not found (${PPC_LINKER}); install a powerpc binutils or use tools/binutils")
 endif()
 
 message(STATUS "PowerPC assembler: ${PPC_ASSEMBLER}")
