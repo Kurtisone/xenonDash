@@ -1089,11 +1089,7 @@ bool Renderer::DirectUsable(const Texture& r, const xenos::TextureFetch& t) {
 }
 
 Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFormat& format, uint32_t& mode) {
-  static const bool enabled = [] {
-    const char* e = getenv("DASH_NGPU_GPURES");
-    const char* m = getenv("DASH_NGPU_GPURES_MASK");
-    return !(e && e[0] == '0') && !(m && m[0] == '0');
-  }();
+  static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
   if (!enabled || t.stacked || t.dimension != 1 || (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2) || !t.tiled || t.mip_address ||
       GpuResOff(t.format == 2 ? "k8" : "masque") ||
       t.mip_max_level || t.mip_min_level || t.exp_adjust || (t.address & 0xFFF) || !t.width || !t.height)
@@ -1101,9 +1097,8 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
   auto it = resolved_.find(t.address & 0xFFFFF000);
   if (it == resolved_.end()) return nullptr;
   Texture& r = it->second;
-  if (!r.texture || r.format != RenderFormat::R8G8B8A8_UNORM || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8) || r.cover_w < t.width ||
-      r.cover_h < t.height)
-    return nullptr;
+  if (!r.texture || r.format != RenderFormat::R8G8B8A8_UNORM || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8)) return nullptr;
+  if (t.format == 2 && (r.cover_w < t.width || r.cover_h < t.height)) return nullptr;
   if (t.format == 2) {
     if (TextureFormat(t) != RenderFormat::R8_UNORM || TextureScaling(t).components) return nullptr;
     format = RenderFormat::R8_UNORM;
@@ -1159,7 +1154,7 @@ Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t,
     desc.renderTargetCount = 1;
     pipeline = device_->createGraphicsPipeline(desc);
   }
-  ResolvePushConstants push{source.index, mode, 1.0f, 0, 0, 0};
+  ResolvePushConstants push{source.index, mode, 1.0f, mode == 4 ? int32_t(source.cover_w) : 0, mode == 4 ? int32_t(source.cover_h) : 0, 0};
   commands_->setGraphicsPipelineLayout(resolve_layout_.get());
   commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
   main_layout_bound_ = false;
