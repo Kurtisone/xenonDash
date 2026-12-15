@@ -54,7 +54,10 @@ USG
 
 UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 CHECKLIST=0 KINECT_TEST=0
 KINECT="$SHARE/tools/kinect_access.sh"
-while [ $# -gt 0 ]; do
+# Les arguments inconnus (cvars du runtime : --no-fullscreen…) sont conservés dans l'ordre pour le Dashboard sans arrêter la lecture
+# des options de l'AppRun qui les suivent : un sentinelle marque la fin, chaque inconnu est rotaté en queue de liste.
+set -- "$@" --xd-fin-options
+while [ $# -gt 0 ] && [ "$1" != --xd-fin-options ]; do
   case $1 in
     --help|-h) usage; exit 0;;
     --data-dir) echo "$DATA"; exit 0;;
@@ -77,9 +80,10 @@ while [ $# -gt 0 ]; do
     --diag) DIAG=1; shift;;
     --checklist) CHECKLIST=1; shift;;
     --games-dir) GAMES_ONLY=1; shift;;
-    *) break;;
+    *) set -- "$@" "$1"; shift;;
   esac
 done
+[ $# -gt 0 ] && shift  # sentinelle
 
 # ---- Journal de session (un fichier par lancement) ----
 # Tout ce que l'AppRun, l'import, les outils et le Dashboard écrivent sur stdout/stderr (messages [ngpu]/[hud] du rendu compris,
