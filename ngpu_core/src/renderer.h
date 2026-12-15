@@ -311,8 +311,8 @@ class Renderer {
   Texture* GuestFromResolved(const xenos::TextureFetch& t, Texture& guest, const std::vector<Texture*>& layers);
   // dashnui mask (k_DXT3A_AS_1_1_1_1) or k_8 fetch whose memory is a fully rewritten resolved 8_8_8_8 image: that image, and the
   // host format and resolve shader mode that make the texture the memory copy would give.
-  Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode);
-  Texture* GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, plume::RenderFormat format, uint32_t mode);
+  Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode, float& scale);
+  Texture* GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, plume::RenderFormat format, uint32_t mode, float scale);
   // 2D fetch of the same size and format as a kept resolved image (sampled directly).
   static bool DirectUsable(const Texture& resolved, const xenos::TextureFetch& t);
   uint64_t resolve_serial_ = 0;
