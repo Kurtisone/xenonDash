@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Banc RADV : le Dashboard sous un weston headless (GPU réel, aucun affichage) ; audio réel capturé par un PulseAudio privé.
+
+Rien n'est installé sur le système ni lancé en service : weston et pulseaudio sont extraits (Arch, paquets officiels vérifiés par
+gpgv) dans ~/.cache/xenondash/radv, démarrés pour la durée de la commande, puis arrêtés. Aucun son ne sort de la machine : la
+sortie audio de dash va dans un puits nul dont on enregistre le moniteur (WAV, analysé : niveau par seconde).
+Mesures : RSS, fils les plus actifs (CPU), capture PNG. Pas de pilotage clavier (voir banc.py pour Xvfb + lavapipe).
+"""
+import array
+import glob
+import math
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import wave
+
+PAQUETS = ["weston", "libinput", "libevdev", "mtdev", "libwacom", "seatd", "libunwind", "lua", "libgudev", "pulseaudio"]
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "xenondash", "radv")
+RACINE_PKG = os.path.join(CACHE, "root")
+ICD_RADV = "/usr/share/vulkan/icd.d/radeon_icd.json"
+KEYRING = "/usr/share/pacman/keyrings/archlinux.gpg"
+
+
+def erreur(msg):
+    sys.exit(f"radv : {msg}")
+
+
+def prêt():
+    return os.path.exists(os.path.join(RACINE_PKG, "usr/bin/weston")) and os.path.exists(os.path.join(RACINE_PKG, "usr/bin/pulseaudio"))
+
+
+def _urls(db):
+    """URL des paquets à télécharger (dépendances non installées comprises) : pacman -Sp, sans root, sur une copie de la base."""
+    r = subprocess.run(["pacman", "--dbpath", db, "-Sp", "--noconfirm"] + PAQUETS, capture_output=True, text=True)
+    urls = [l.strip() for l in r.stdout.splitlines() if l.startswith(("http://", "https://", "file://"))]
+    if r.returncode or not urls:
+        erreur("pacman -Sp a échoué (base de paquets absente ? ce banc suppose Arch) : " + r.stderr.strip()[:300])
+    return urls
+
+
+def installe():
+    """Télécharge, vérifie (signature) et extrait weston + pulseaudio dans CACHE (idempotent)."""
+    if not shutil.which("pacman") or not shutil.which("bsdtar"):
+        erreur("pacman et bsdtar requis (Arch) ; sinon installer weston et pulseaudio à la main et lancer sans ce banc")
+    pk = os.path.join(CACHE, "pkgs")
+    db = os.path.join(CACHE, "db")
+    os.makedirs(pk, exist_ok=True)
+    shutil.rmtree(db, ignore_errors=True)
+    os.makedirs(db)
+    for sous in ("sync", "local"):  # copie : pacman -Sp écrit un verrou, jamais dans /var/lib/pacman
+        shutil.copytree(os.path.join("/var/lib/pacman", sous), os.path.join(db, sous), symlinks=True)
+    gpgv = shutil.which("gpgv") if os.path.exists(KEYRING) and shutil.which("gpg") else None
+    keyring = os.path.join(CACHE, "archlinux.kbx")
+    if gpgv:  # le trousseau de pacman est en ASCII-armor : gpgv veut du binaire (homedir gpg temporaire, pas de ~/.gnupg)
+        with tempfile.TemporaryDirectory() as h:
+            r = subprocess.run(["gpg", "--homedir", h, "--dearmor"], input=open(KEYRING, "rb").read(), capture_output=True)
+        if r.returncode or not r.stdout:
+            erreur("conversion du trousseau pacman impossible : " + r.stderr.decode()[:200])
+        open(keyring, "wb").write(r.stdout)
+    if not gpgv:
+        print("radv : gpgv ou trousseau pacman absent, signatures NON vérifiées")
+    for u in _urls(db):
+        nom = u.rsplit("/", 1)[1]
+        dest = os.path.join(pk, nom)
+        if not os.path.exists(dest):
+            if u.startswith("file://"):
+                shutil.copy2(u[7:], dest)
+            else:
+                u = u.replace("http://", "https://", 1)
+                print(f"radv : téléchargement {nom}")
+                urllib.request.urlretrieve(u, dest + ".part")
+                if gpgv:
+                    urllib.request.urlretrieve(u + ".sig", dest + ".sig")
+                    ok = subprocess.run([gpgv, "--keyring", keyring, dest + ".sig", dest + ".part"], capture_output=True)
+                    if ok.returncode:
+                        os.remove(dest + ".part")
+                        erreur(f"signature invalide : {nom} : " + ok.stderr.decode()[-200:])
+                os.replace(dest + ".part", dest)
+    shutil.rmtree(RACINE_PKG, ignore_errors=True)
+    os.makedirs(RACINE_PKG)
+    for f in sorted(glob.glob(os.path.join(pk, "*.pkg.tar.zst"))):
+        subprocess.run(["bsdtar", "-xf", f, "-C", RACINE_PKG, "--exclude=.PKGINFO", "--exclude=.MTREE", "--exclude=.BUILDINFO", "--exclude=.INSTALL"],
+                       check=False, capture_output=True)
+    if not prêt():
+        erreur("extraction incomplète")
+    print(f"radv : prêt dans {CACHE}")
+
+
+def _env_weston():
+    w = RACINE_PKG
+    mods = [f for d in ("usr/lib/libweston-15", "usr/lib/weston") for f in glob.glob(os.path.join(w, d, "*.so"))]
+    return {
+        "LD_LIBRARY_PATH": ":".join(os.path.join(w, "usr/lib") + s for s in ("", "/weston", "/libweston-15")),
+        "WESTON_MODULE_MAP": "".join(f"{os.path.basename(m)}={m};" for m in mods),
+    }
+
+
+def _env_pulse():
+    p = os.path.join(RACINE_PKG, "usr/lib")
+    return {"LD_LIBRARY_PATH": ":".join([p + "/pulseaudio/modules", p + "/pulseaudio", p])}
+
+
+def _attend(cond, secs, quoi):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if cond():
+            return
+        time.sleep(0.2)
+    erreur(f"{quoi} : délai dépassé")
+
+
+def cpu_fils(pid, duree=6.0, n=6):
+    """Fils les plus actifs de pid sur `duree` s (% d'un cœur) : [(nom, %)]."""
+    hz = os.sysconf("SC_CLK_TCK")
+
+    def lit():
+        r = {}
+        for t in os.listdir(f"/proc/{pid}/task"):
+            try:
+                st = open(f"/proc/{pid}/task/{t}/stat").read()
+            except OSError:
+                continue
+            nom = st[st.index("(") + 1:st.rindex(")")]
+            c = st[st.rindex(")") + 2:].split()
+            r[t] = (nom, int(c[11]) + int(c[12]))
+        return r
+
+    a = lit()
+    time.sleep(duree)
+    b = lit()
+    out = [(b[t][0], 100.0 * (b[t][1] - a[t][1]) / hz / duree) for t in b if t in a]
+    return sorted(out, key=lambda x: -x[1])[:n]
+
+
+def analyse_wav(chemin):
+    w = wave.open(chemin)
+    sr, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+    a = array.array("h")
+    a.frombytes(w.readframes(n))
+    sec = sr * ch
+    lignes, actifs = [], 0
+    for s in range(len(a) // sec):
+        seg = a[s * sec:(s + 1) * sec]
+        pic = max(abs(x) for x in seg)
+        if pic:
+            actifs += 1
+            if len(lignes) < 10:
+                lignes.append(f"  t={s:3d} s : rms {math.sqrt(sum(x * x for x in seg) / len(seg)):7.1f}, crête {pic}")
+    print(f"audio : {n / sr:.1f} s, {ch} canaux, {sr} Hz ; {actifs} s non silencieuses sur {len(a) // sec}")
+    print("\n".join(lignes))
+
+
+def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
+    """Lance weston (+ pulse), dash ; mesure ; capture ; arrête ce qui a été lancé. Renvoie le dossier de sortie."""
+    if not prêt():
+        installe()
+    os.makedirs(dossier, exist_ok=True)
+    rt = tempfile.mkdtemp(prefix="xdradv-", dir="/run/user/%d" % os.getuid() if os.path.isdir("/run/user/%d" % os.getuid()) else None)
+    os.chmod(rt, 0o700)
+    lancés = []
+
+    def démarre(argv, env, log, **kw):
+        f = open(os.path.join(dossier, log), "wb")
+        p = subprocess.Popen(argv, env=env, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, **kw)
+        lancés.append(p)
+        return p
+
+    base = dict(os.environ, XDG_RUNTIME_DIR=rt)
+    try:
+        socket = "wl-xdradv"
+        w = RACINE_PKG
+        démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280", "--height=720",
+                 "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
+        _attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
+        env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV,
+                   DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam", XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12",
+                   XENONDASH_LIBRARY_DIR=os.path.join(dossier, "bibliotheque"), DASH_AUDIO="nop",
+                   LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"))
+        os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
+        parec = None
+        wav = os.path.join(dossier, "audio.wav")
+        if audio:
+            conf = os.path.join(rt, "pa.pa")
+            open(conf, "w").write("load-module module-native-protocol-unix\nload-module module-null-sink sink_name=xdcap rate=48000 channels=2\nset-default-sink xdcap\n")
+            pa = RACINE_PKG
+            démarre([os.path.join(pa, "usr/bin/pulseaudio"), "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no",
+                     f"--dl-search-path={pa}/usr/lib/pulseaudio/modules", f"--file={conf}"], dict(base, **_env_pulse()), "pulseaudio.log")
+            _attend(lambda: os.path.exists(os.path.join(rt, "pulse/native")), 20, "pulseaudio")
+            if not shutil.which("parec"):
+                erreur("parec absent (paquet libpulse)")
+            parec = démarre(["parec", "-d", "xdcap.monitor", "--rate=48000", "--channels=2", "--format=s16le", "--file-format=wav", wav], base, "parec.log")
+            env.update(DASH_AUDIO="real", SDL_AUDIODRIVER="pulseaudio")
+        env.update(env_sup)
+        log = os.path.join(dossier, "dash.log")
+        dash = démarre([os.path.join(dash_dir, "dash"), f"--game_data_root={donnees}", f"--log_file={log}", "--log_flush_interval=1"], env, "out.log", cwd=donnees)
+        print(f"radv : dash pid {dash.pid}, attente {secs} s")
+        time.sleep(secs)
+        if dash.poll() is not None:
+            erreur(f"dash s'est arrêté (code {dash.returncode}) : voir {dossier}/out.log")
+        rss = next((int(l.split()[1]) // 1024 for l in open(f"/proc/{dash.pid}/status") if l.startswith("VmRSS")), 0)
+        fils = len(os.listdir(f"/proc/{dash.pid}/task"))
+        print(f"mémoire : RSS {rss} Mo, {fils} fils")
+        print("CPU (fils les plus actifs, % d'un cœur) : " + ", ".join(f"{n.strip()} {c:.0f} %" for n, c in cpu_fils(dash.pid)))
+        shot = subprocess.run([os.path.join(w, "usr/bin/weston-screenshooter")], cwd=dossier, capture_output=True, text=True,
+                              env=dict(base, WAYLAND_DISPLAY=socket, **_env_weston()), timeout=30)
+        png = (sorted(glob.glob(os.path.join(dossier, "wayland-screenshot-*.png"))) or [None])[-1]
+        if png:
+            dest = sortie_png or os.path.join(dossier, "capture.png")
+            shutil.move(png, dest)
+            print(f"capture : {dest}")
+        else:
+            print("capture : échec " + (shot.stdout + shot.stderr).strip()[:200])
+        if parec:
+            parec.send_signal(signal.SIGINT)  # finalise l'en-tête WAV
+            parec.wait(timeout=10)
+            analyse_wav(wav)
+            print(f"audio enregistré : {wav}")
+    finally:
+        for p in reversed(lancés):
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        for p in lancés:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+        shutil.rmtree(rt, ignore_errors=True)
+    return dossier
+
+
+if __name__ == "__main__":
+    installe()

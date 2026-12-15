@@ -306,6 +306,31 @@ def c_run(a):
         print(f"lancé : touches `tools/banc.py keys {a.nom} <touche>`, arrêt `tools/banc.py stop {a.nom}`")
 
 
+def c_radv(a):
+    sys.path.insert(0, ICI)
+    import radv
+    if a.installe:
+        radv.installe()
+        return
+    base = racine_principale()
+    ref = a.data_ref or os.path.join(base, "work/banc/refs", VERSION, "donnees")
+    if not os.path.isdir(ref):
+        erreur(f"instantané de données absent : {ref} (voir docs/banc.md)")
+    dash_dir = os.path.join(DASH, "out/build", PRESET)
+    if not os.path.exists(os.path.join(dash_dir, "dash")):
+        erreur(f"{dash_dir}/dash absent : `tools/xd build`")
+    if pids("dash"):
+        erreur("un dash tourne déjà : `tools/xd clean`")
+    runs = os.environ.get("XD_BANC_RUNS", os.path.join(RACINE, "work/banc"))
+    dossier = os.path.join(runs, a.nom)
+    donnees = os.path.join(runs, f"{a.nom}-donnees")
+    shutil.rmtree(dossier, ignore_errors=True)
+    shutil.rmtree(donnees, ignore_errors=True)
+    shutil.copytree(ref, donnees, symlinks=True)
+    env = dict(e.partition("=")[::2] for e in a.env)
+    radv.lance(RACINE, dash_dir, donnees, a.secs, a.audio, env, a.out, dossier)
+
+
 def c_png(a):
     sh([sys.executable, os.path.join(ICI, "ppm2png.py"), a.entree, a.sortie])
 
@@ -587,6 +612,14 @@ def main():
     p.add_argument("--out", help="copie de la capture PNG")
     p.add_argument("--keep", action="store_true", help="ne pas arrêter dash (piloter avec banc.py keys)")
     p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
+    p = cmd("radv", c_radv, "lance le Dashboard sous weston headless + RADV (GPU réel) ; --audio : son réel capturé dans un puits nul (WAV analysé, rien ne sort)")
+    p.add_argument("nom", nargs="?", default="xdradv")
+    p.add_argument("--secs", type=int, default=60, help="attente avant mesures et capture (défaut 60)")
+    p.add_argument("--audio", action="store_true", help="audio réel (PulseAudio privé, puits nul) : WAV dans work/banc/<nom>/audio.wav")
+    p.add_argument("--env", action="append", default=[], help="K=V ajouté à l'environnement de dash")
+    p.add_argument("--out", help="copie de la capture PNG")
+    p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
+    p.add_argument("--installe", action="store_true", help="télécharge weston + pulseaudio dans ~/.cache/xenondash/radv (automatique au premier lancement) puis quitte")
     p = cmd("png", c_png, "PPM (ou XWD) vers PNG")
     p.add_argument("entree")
     p.add_argument("sortie")
