@@ -22,6 +22,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 
 | cmd | effect |
 |---|---|
+| `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
 | `build` | runtime (+ codegen of all modules if missing or inputs/codegen changed, `tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`; `ccache` used if installed, shared across worktrees) |
 | `runtime [--force]` | `tools/runtime.py ensure` |

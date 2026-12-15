@@ -12,7 +12,7 @@ AppImage → `~/XenonDash/Games` (`XENONDASH_GAMES_DIR`, `--games-dir`) → `gam
 | `dash_content.cpp` | aggregate enumerator (512 B) |
 | `dash_achievements.cpp` | `AllTitles()` + library games |
 | `dash_xam_hud_ui.cpp` | build dialogs (N5) |
-| `tools/{xcontainer,game_library,recipe_build,gen_title_xam_imports}.py` | formats, inventory, build, title-mode XAM routing |
+| `tools/{xcontainer,game_library,recipe_build,gen_title_xam_imports}.py` (`recipe_build` imports `recipe_util` = files/hashes/progress/log, `recipe_profiles` = D3D profile → headers) | formats, inventory, build, title-mode XAM routing |
 
 Registry: `games.toml` (manual, priority) then `games.auto.toml` (`--dash_library_toml`, `XENONDASH_LIBRARY_TOML`, default `${XDG_DATA_HOME:-~/.local/share}/xenondash/library/`), cache date+size. Never launched: added in memory to `FFFE07D1.gpd` (0 achievements, icon `XamReadTile(Ex)` 1); dates `<profil>/library_played.txt`; ✗ GPD write.
 

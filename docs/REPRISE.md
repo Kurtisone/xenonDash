@@ -36,4 +36,4 @@ Open (order):
 8. Mic: frames reach XAM normally in Deck logs 14/12; voice was off part of the evening (XConfig 7/0x000C=4) → retest, log line `crêtes`.
 
 Sensor: `kinect_probe calib`; factory console (default), player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
-User decisions: `dashboards/2.0.13604.0/avatar/generated/` (95 translated MS files versioned since `6561058`); forge archive `xenondash-sdk`.
+User decisions: history keeps `dashboards/2.0.13604.0/avatar/generated/` (versioned `6561058`, untracked 15/12; purge = force-push); forge archive `xenondash-sdk`.

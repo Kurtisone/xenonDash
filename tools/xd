@@ -4,6 +4,7 @@
 usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <commande> -h : options)
   -q, XD_QUIET=1 : sorties des outils dans out/xd/*.log ; écran = 1 ligne, + erreurs et fin si échec
 
+  doctor    ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
   build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
@@ -152,6 +153,12 @@ def c_status(a):
             print(f"{f} : absente")
 
 
+def c_doctor(a):
+    sys.path.insert(0, ICI)
+    import doctor
+    sys.exit(doctor.main(RACINE))
+
+
 def c_runtime(a):
     sh([sys.executable, os.path.join(ICI, "runtime.py"), "ensure"] + (["--force"] if a.force else []))
 
@@ -197,6 +204,9 @@ def c_build(a):
     if os.path.isdir(AVATAR) and not os.path.exists(xex) and not a.dry_run:
         print(f"avertissement : {xex} absent : éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)", file=sys.stderr)
     elif os.path.isdir(AVATAR):
+        # code de l'éditeur : traduit ici depuis AvatarEditor.xex comme celui du Dashboard (non versionné) ; ~3 s, ignoré si à jour
+        import runtime as xd_runtime
+        sh([xd_runtime.rexglue(), "codegen", "avatar_manifest.toml"], cwd=AVATAR, dry=a.dry_run)
         sh(["cmake", "--preset", PRESET] + cache, cwd=AVATAR, dry=a.dry_run)
         sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=AVATAR, dry=a.dry_run)
 
@@ -520,6 +530,7 @@ def main():
 
     cmd("help", lambda a: ap.print_help(), "affiche cette aide")
     cmd("status", c_status, "état du dépôt, du runtime, du disque, des processus")
+    cmd("doctor", c_doctor, "ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède")
     p = cmd("runtime", c_runtime, "runtime.py ensure")
     p.add_argument("--force", action="store_true")
     p = cmd("build", c_build, "compile le Dashboard 13604 et son éditeur d avatar (avatar/)", dry=True)
