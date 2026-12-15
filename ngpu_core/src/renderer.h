@@ -290,9 +290,12 @@ class Renderer {
     // PM4 resolves (Resolve, call.unscaled): serial of the last resolve into this image, the destination region it fully rewrote
     // (host pixels from (0,0); 0 = not usable) and the guest format+endian its memory copy stands for (format | endian << 8).
     uint64_t serial = 0;
+    bool pm4 = false;  // resolved by the PM4 front (dashnui): fetched through GetGuestTexture, directly only once kept (KeepResolved)
     uint32_t cover_w = 0, cover_h = 0, gpu_guest_format = 0;
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
+    bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
+    std::vector<uint32_t> gpu_stamps;  // stacked: watch stamp of the layers read from guest memory
   };
   uint32_t ResolvedIndex(Texture& texture, uint32_t swizzle);
   bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
@@ -306,7 +309,14 @@ class Renderer {
   // Stacked 2D fetch whose layers are all fully rewritten resolved images of the equivalent format: those images (layers in order).
   bool ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers);
   Texture* GuestFromResolved(const xenos::TextureFetch& t, Texture& guest, const std::vector<Texture*>& layers);
+  // dashnui mask (k_DXT3A_AS_1_1_1_1) or k_8 fetch whose memory is a fully rewritten resolved 8_8_8_8 image: that image, and the
+  // host format and resolve shader mode that make the texture the memory copy would give.
+  Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode);
+  Texture* GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, plume::RenderFormat format, uint32_t mode);
+  // 2D fetch of the same size and format as a kept resolved image (sampled directly).
+  static bool DirectUsable(const Texture& resolved, const xenos::TextureFetch& t);
   uint64_t resolve_serial_ = 0;
+  bool serve_query_ = false;  // ServesFromResolved en cours (diagnostic)
   // A guest vertex or index buffer converted to host order by `convert`.
   const plume::RenderBuffer* GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
                                             const std::function<void(uint8_t*)>& convert);

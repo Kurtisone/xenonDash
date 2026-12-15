@@ -922,6 +922,17 @@ uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byt
 // Retire l'image d'une texture invitee (gardee jusqu'a la fin de la trame qui l'enregistre) et libere son emplacement.
 void Renderer::RetireGuest(Texture& guest) {
   if (!guest.texture) return;
+  // A guest texture drawn into (GuestMaskFromResolved) may have framebuffers.
+  for (auto it = framebuffers_.begin(); it != framebuffers_.end();) {
+    if (it->first.first == guest.texture.get()) {
+      retired_framebuffers_.push_back(std::move(it->second));
+      it = framebuffers_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (current_targets_.first == guest.texture.get()) current_targets_ = {};
+  guest.render_target = false;
   layouts_.erase(guest.texture.get());
   retired_textures_.push_back(std::move(guest.texture));
   retired_views_.push_back(std::move(guest.view));
@@ -929,43 +940,97 @@ void Renderer::RetireGuest(Texture& guest) {
   guest.index = 0;
 }
 
+// Diagnostic : DASH_NGPU_GPURES_OFF=pile,k8,masque,direct desactive des classes du chemin GPU (bissection d'une difference).
+static bool GpuResOff(const char* name) {
+  static const std::string off = [] { const char* e = getenv("DASH_NGPU_GPURES_OFF"); return std::string(e ? e : ""); }();
+  return off.find(name) != std::string::npos;
+}
+
 bool Renderer::ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers) {
   static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
-  if (!enabled || !t.stacked || t.dimension != 1 || t.format != 32 || !t.tiled || t.mip_address || t.mip_max_level || t.mip_min_level ||
-      t.exp_adjust || (t.address & 0xFFF) || !t.depth || !t.width || !t.height || TextureFormat(t) != RenderFormat::R16G16B16A16_FLOAT ||
-      TextureScaling(t).components)
+  static const bool log = getenv("DASH_NGPU_GPURES_LOG") != nullptr;  // diagnostic : motifs de refus d'un lecteur d'une copie en attente
+  auto refuse = [&](const char* why, uint32_t detail = 0) {
+    if (log && serve_query_) {
+      static std::map<std::string, uint64_t> counts;
+      static uint64_t total = 0;
+      ++counts[std::string(why) + " " + std::to_string(detail)];
+      if (++total % 4000 == 0)
+        for (const auto& [k, n] : counts) fprintf(stderr, "[gpures] refus %s : %llu\n", k.c_str(), (unsigned long long)n);
+    }
     return false;
+  };
+  if (!enabled || !t.stacked || GpuResOff("pile")) return false;
+  if (t.dimension != 1 || t.format != 32 || !t.tiled) return refuse("forme", t.format);
+  if (t.mip_address || t.mip_max_level || t.mip_min_level || t.exp_adjust) return refuse("mips ou exp_adjust");
+  if ((t.address & 0xFFF) || !t.depth || !t.width || !t.height) return refuse("adresse ou taille");
+  if (TextureFormat(t) != RenderFormat::R16G16B16A16_FLOAT) return refuse("format hote", uint32_t(TextureFormat(t)));
+  if (TextureScaling(t).components) return refuse("conversion", TextureScaling(t).components);
   // Same layer stride as xenos::UntileTexture (32x32 tiles, 4 KB).
   const uint32_t pitch = std::max(t.pitch, t.width);
   const uint32_t slice = (((pitch + 31) & ~31u) * ((t.height + 31) & ~31u) * 8 + 4095) & ~4095u;
+  // A layer without resolved image (written by a memory export, or by a copy already written back) comes from guest memory: nullptr.
   layers.clear();
+  uint32_t resolved = 0;
   for (uint32_t z = 0; z < t.depth; ++z) {
     auto it = resolved_.find((t.address + z * slice) & 0xFFFFF000);
-    if (it == resolved_.end()) return false;
+    if (it == resolved_.end()) {
+      layers.push_back(nullptr);
+      continue;
+    }
     const Texture& r = it->second;
-    if (!r.texture || r.format != RenderFormat::R16G16B16A16_FLOAT || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8) ||
-        r.cover_w < t.width || r.cover_h < t.height)
-      return false;
+    if (!r.texture || r.format != RenderFormat::R16G16B16A16_FLOAT) return refuse("couche format", uint32_t(r.format));
+    if (r.gpu_guest_format != (t.format | (t.endian & 3u) << 8)) return refuse("couche format invite", r.gpu_guest_format);
+    if (r.cover_w < t.width || r.cover_h < t.height) return refuse("couche couverture", r.cover_w * 10000 + r.cover_h);
     layers.push_back(&it->second);
+    ++resolved;
   }
+  if (!resolved) return refuse("aucune couche resolue");
   return true;
 }
 
 bool Renderer::ServesFromResolved(const xenos::TextureFetch& t) {
   std::vector<Texture*> layers;
-  return ResolvedLayers(t, layers);
+  serve_query_ = true;
+  RenderFormat pass_format;
+  uint32_t pass_mode;
+  auto direct = resolved_.find(t.address & 0xFFFFF000);
+  const bool served = ResolvedLayers(t, layers) || ResolvedPass(t, pass_format, pass_mode) ||
+                      (direct != resolved_.end() && direct->second.texture && direct->second.pm4_guest_format && DirectUsable(direct->second, t));
+  serve_query_ = false;
+  if (!served && getenv("DASH_NGPU_GPURES_LOG") && !t.stacked) {
+    static std::map<std::string, uint64_t> counts;
+    static uint64_t total = 0;
+    ++counts["fmt " + std::to_string(t.format) + " " + std::to_string(t.width) + "x" + std::to_string(t.height) + (t.tiled ? " tiled" : " lineaire") +
+             " mip " + std::to_string(t.mip_max_level)];
+    if (++total % 4000 == 0)
+      for (const auto& [k, n] : counts) fprintf(stderr, "[gpures] refus non empile %s : %llu\n", k.c_str(), (unsigned long long)n);
+  }
+  return served;
 }
 
-// The stacked texture a PM4 draw fetches, made on the GPU: each layer is the resolved image of its copy (the guest memory a
-// resolve writes is that image converted to the destination format, here the identity), cropped to the fetch size. The copy to
-// guest memory (Pm4FlushCopies) can wait for a reader that needs the memory.
+// The stacked texture a PM4 draw fetches, made on the GPU: a layer written by a PM4 copy is its resolved image (the memory a resolve
+// writes is that image converted to the destination format, here the identity) cropped to the fetch size; the other layers (memory
+// exports) come from guest memory. The write-back of the copies (Pm4FlushCopies) waits for a reader that needs the memory.
 Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Texture& guest, const std::vector<Texture*>& layers) {
   std::vector<uint64_t> serials;
-  for (const Texture* layer : layers) serials.push_back(layer->serial);
+  for (const Texture* layer : layers) serials.push_back(layer ? layer->serial : 0);
   const RenderFormat format = RenderFormat::R16G16B16A16_FLOAT;
+  const uint32_t pitch = std::max(t.pitch, t.width);
+  const uint32_t slice = (((pitch + 31) & ~31u) * ((t.height + 31) & ~31u) * 8 + 4095) & ~4095u;
   const bool same = guest.texture && guest.dimension == 2 && guest.format == format && guest.width == t.width && guest.height == t.height &&
-                    guest.depth == t.depth && guest.levels == 1;
-  if (same && guest.gpu_serials == serials) {
+                    guest.depth == t.depth && guest.levels == 1 && guest.gpu_serials.size() == t.depth && guest.gpu_stamps.size() == t.depth;
+  // Layers from guest memory are sent again when the memory was written since (page watch) or they were resolved images before.
+  std::vector<bool> upload(t.depth, false), copy(t.depth, false);
+  bool any = !same;
+  for (uint32_t z = 0; z < t.depth; ++z) {
+    if (layers[z]) {
+      copy[z] = !same || guest.gpu_serials[z] != serials[z];
+    } else {
+      upload[z] = !same || guest.gpu_serials[z] != 0 || !watcher_ || watcher_->Dirty((t.address + z * slice) & 0x1FFFFFFF, slice, guest.gpu_stamps[z]);
+    }
+    any |= copy[z] || upload[z];
+  }
+  if (!any) {
     ++stats_["PM4 stacked textures resident on the GPU (unchanged)"];
     return &guest;
   }
@@ -986,20 +1051,128 @@ Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Tex
     guest.view = guest.texture->createTextureView(view);
     if (!guest.index) guest.index = AllocateSlot(2);
     texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    guest.gpu_stamps.assign(t.depth, 0);
     ++texture_generation_;
   }
   Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
   const RenderBox box(0, 0, int32_t(t.width), int32_t(t.height), 0, 1);
+  const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
   for (uint32_t z = 0; z < t.depth; ++z) {
-    Texture& layer = *layers[z];
-    Transition(layer.texture.get(), RenderTextureLayout::COPY_SOURCE);
-    commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()),
-                                 RenderTextureCopyLocation::Subresource(layer.texture.get()), 0, 0, z, &box);
-    Transition(layer.texture.get(), RenderTextureLayout::SHADER_READ);
+    if (copy[z]) {
+      Texture& layer = *layers[z];
+      Transition(layer.texture.get(), RenderTextureLayout::COPY_SOURCE);
+      commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()),
+                                   RenderTextureCopyLocation::Subresource(layer.texture.get()), 0, 0, z, &box);
+      Transition(layer.texture.get(), RenderTextureLayout::SHADER_READ);
+      ++stats_["PM4 stacked layers copied on the GPU"];
+    } else if (upload[z]) {
+      const uint64_t size = uint64_t(t.width) * t.height * block.bytes;
+      convert_buffer_.resize(size);
+      xenos::UntileTexture(physical_, t, z, convert_buffer_.data());
+      const uint64_t at = Allocate(nullptr, size, 512);
+      std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
+      commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()),
+                                   RenderTextureCopyLocation::PlacedFootprint(upload_, format, t.width, t.height, 1, t.width, at), 0, 0, z);
+      if (watcher_) guest.gpu_stamps[z] = watcher_->Watch((t.address + z * slice) & 0x1FFFFFFF, slice);
+      ++stats_["PM4 stacked layers uploaded from memory"];
+    }
   }
   Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
   guest.gpu_serials = serials;
   ++stats_["PM4 stacked textures built on the GPU from resolves"];
+  return &guest;
+}
+
+bool Renderer::DirectUsable(const Texture& r, const xenos::TextureFetch& t) {
+  return t.dimension == 1 && !t.stacked && t.format == (r.pm4_guest_format & 0xFF) && t.endian == (r.pm4_guest_format >> 8 & 3) && t.tiled &&
+         !t.mip_address && !t.mip_max_level && !t.mip_min_level && t.width == r.width && t.height == r.height && !t.exp_adjust;
+}
+
+Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFormat& format, uint32_t& mode) {
+  static const bool enabled = [] {
+    const char* e = getenv("DASH_NGPU_GPURES");
+    const char* m = getenv("DASH_NGPU_GPURES_MASK");
+    return !(e && e[0] == '0') && !(m && m[0] == '0');
+  }();
+  if (!enabled || t.stacked || t.dimension != 1 || (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2) || !t.tiled || t.mip_address ||
+      GpuResOff(t.format == 2 ? "k8" : "masque") ||
+      t.mip_max_level || t.mip_min_level || t.exp_adjust || (t.address & 0xFFF) || !t.width || !t.height)
+    return nullptr;
+  auto it = resolved_.find(t.address & 0xFFFFF000);
+  if (it == resolved_.end()) return nullptr;
+  Texture& r = it->second;
+  if (!r.texture || r.format != RenderFormat::R8G8B8A8_UNORM || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8) || r.cover_w < t.width ||
+      r.cover_h < t.height)
+    return nullptr;
+  if (t.format == 2) {
+    if (TextureFormat(t) != RenderFormat::R8_UNORM || TextureScaling(t).components) return nullptr;
+    format = RenderFormat::R8_UNORM;
+    mode = 0;
+  } else {
+    format = RenderFormat::R8G8B8A8_UNORM;
+    mode = 4;
+  }
+  return &r;
+}
+
+// The texture a PM4 draw fetches, made on the GPU from the resolved image it reads: converted as the memory copy
+// (Pm4FlushCopies) would be decoded (mode 4: dashnui mask, thresholded and swizzled as xenos::ExpandDXT3AAs1111 with the low-red
+// order; mode 0: k_8, the first component), cropped to the fetch size.
+Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, RenderFormat format, uint32_t mode) {
+  const bool same = guest.texture && guest.render_target && guest.dimension == 1 && guest.format == format && guest.width == t.width &&
+                    guest.height == t.height && guest.depth == 1 && guest.levels == 1;
+  if (same && guest.gpu_serials.size() == 1 && guest.gpu_serials[0] == source.serial) {
+    ++stats_["PM4 converted textures resident on the GPU (unchanged)"];
+    return &guest;
+  }
+  if (!same) {
+    guest.dimension = 1;
+    RetireGuest(guest);
+    guest.format = format;
+    guest.width = t.width;
+    guest.height = t.height;
+    guest.depth = 1;
+    guest.levels = 1;
+    guest.texture = device_->createTexture(RenderTextureDesc::ColorTarget(t.width, t.height, format));
+    guest.render_target = true;
+    RenderTextureViewDesc view;
+    view.format = format;
+    view.dimension = RenderTextureViewDimension::TEXTURE_2D;
+    view.mipLevels = 1;
+    view.componentMapping = SwizzleMapping(t.swizzle);
+    guest.view = guest.texture->createTextureView(view);
+    if (!guest.index) guest.index = AllocateSlot(1);
+    texture_2d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    ++texture_generation_;
+  }
+  Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
+  SetTargets(guest.texture.get(), nullptr);
+  const uint64_t key = uint64_t(format) | 1ull << 62;
+  auto& pipeline = pipelines_[key];
+  if (!pipeline) {
+    RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = resolve_layout_.get();
+    desc.vertexShader = resolve_vs_.get();
+    desc.pixelShader = resolve_ps_.get();
+    desc.renderTargetFormat[0] = format;
+    desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+    desc.renderTargetCount = 1;
+    pipeline = device_->createGraphicsPipeline(desc);
+  }
+  ResolvePushConstants push{source.index, mode, 1.0f, 0, 0, 0};
+  commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+  commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+  main_layout_bound_ = false;
+  commands_->setPipeline(pipeline.get());
+  commands_->setGraphicsPushConstants(0, &push);
+  RenderViewport viewport(0.0f, 0.0f, float(t.width), float(t.height));
+  RenderRect scissor(0, 0, int32_t(t.width), int32_t(t.height));
+  commands_->setViewports(&viewport, 1);
+  commands_->setScissors(&scissor, 1);
+  commands_->drawInstanced(3, 1, 0, 0);
+  Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
+  guest.gpu_serials.assign(1, source.serial);
+  ++stats_["PM4 converted textures built on the GPU from resolves"];
   return &guest;
 }
 
@@ -1031,6 +1204,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   if (t.stacked) {
     std::vector<Texture*> layers;
     if (ResolvedLayers(t, layers)) return GuestFromResolved(t, guest, layers);
+  } else {
+    RenderFormat pass_format;
+    uint32_t pass_mode;
+    if (Texture* source = ResolvedPass(t, pass_format, pass_mode)) return GuestPassFromResolved(t, guest, *source, pass_format, pass_mode);
   }
   // Built on the GPU from resolved images until now: the memory (written back since) decides again, whatever the page watch says.
   const bool gpu_built = !guest.gpu_serials.empty();
@@ -1925,20 +2102,31 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->setGraphicsPushConstants(0, &push);
   dest.scale = scale;
   dest.scale_x = scaleX;
-  // PM4 copy rewriting the whole image, 16F -> k_16_16_16_16_FLOAT without scale or channel swap: the memory it writes is this
-  // image as is (GuestFromResolved).
   dest.serial = ++resolve_serial_;
+  dest.pm4 = call.unscaled;
   dest.cover_w = dest.cover_h = dest.gpu_guest_format = 0;
-  if (call.unscaled && !depth && !crop && format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32 && x == 0 && y == 0 &&
-      scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width && uint32_t(rect[3] - rect[1]) == height &&
-      !((call.state.Reg(0x231B) >> 24) & 1)) {
+  // PM4 copy rewriting the whole image (no scale, channel swap or conversion beyond the destination format): what the memory copy it
+  // stands for holds is derived from this image alone (GuestFromResolved, GuestPassFromResolved, or sampled as is: pm4_guest_format).
+  if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width &&
+      uint32_t(rect[3] - rect[1]) == height && !((call.state.Reg(0x231B) >> 24) & 1)) {
     static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
     const int32_t copy_bias = int32_t(call.state.Reg(0x231B) << 10) >> 26;
     const int32_t target_bias = call.color_target < 4 ? int32_t(call.state.Reg(kColorInfo[call.color_target]) << 6) >> 26 : 0;
+    const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
+    bool covers = false, direct = false;
     if (copy_bias + target_bias == 0) {
+      if (format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32) covers = direct = true;  // k_16_16_16_16_FLOAT as is
+      else if (format == RenderFormat::R16G16_UNORM && destFormat == 25 && number_type == 0) covers = direct = true;  // k_16_16 as is
+      else if (format == RenderFormat::R8G8B8A8_UNORM && (destFormat == 61 || (destFormat == 2 && number_type == 0))) covers = true;
+    }
+    if (covers) {
       dest.cover_w = hostWidth;
       dest.cover_h = hostHeight;
       dest.gpu_guest_format = destFormat | (call.state.Reg(0x231B) & 3u) << 8;
+      if (direct && !GpuResOff("direct")) dest.pm4_guest_format = dest.gpu_guest_format;
+      // The textures built from this image (GetGuestTexture) change: the bindings memorized by fetch constant are to be redone, as
+      // after the write-back of the copy (GuestMemoryWritten) that used to precede every reader.
+      ++texture_generation_;
     }
   }
   RenderViewport viewport(float(x) * scaleX, float(y) * scale, float(rect[2] - rect[0]) * scaleX,
@@ -2408,11 +2596,8 @@ void Renderer::Draw(const DrawCall& call) {
     }
     // Gardee par KeepResolved : seulement pour un fetch 2D du format equivalent et de la taille de la cible, sinon la memoire.
     const bool resolved_usable =
-        resolved != resolved_.end() &&
-        (!resolved->second.pm4_guest_format ||
-         (t.dimension == 1 && !t.stacked && t.format == (resolved->second.pm4_guest_format & 0xFF) &&
-          t.endian == (resolved->second.pm4_guest_format >> 8 & 3) && t.tiled && !t.mip_address && !t.mip_max_level && !t.mip_min_level && t.width == resolved->second.width &&
-          t.height == resolved->second.height && !t.exp_adjust));
+        resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
+        (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
     if (resolved_usable) {
       if (static const bool keep_log = getenv("DASH_NGPU_PM4KEEP_LOG") != nullptr; keep_log && resolved->second.pm4_guest_format) {
         static std::set<uint64_t> seen;
