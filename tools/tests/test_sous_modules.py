@@ -37,6 +37,17 @@ class TestSousModules(unittest.TestCase):
         self.assertNotIn("!/bin/x64/dxc-linux", m)
         self.assertNotIn("!/lib/x64/libdxcompiler.so", m)
 
+    def test_sources_copiees(self):
+        """libmspack, o1heap, utfcpp : plus des sous-modules, licence d'origine présente et décrite dans VENDORED.md."""
+        tp = RACINE / "runtime" / "thirdparty"
+        gm = gitmodules()
+        vend = (tp / "VENDORED.md").read_text(encoding="utf-8")
+        for nom, licence in (("libmspack", "libmspack/COPYING.LIB"), ("o1heap", "LICENSE"), ("utfcpp", "LICENSE")):
+            self.assertNotIn(f"runtime/thirdparty/{nom}", gm)
+            self.assertTrue((tp / nom / licence).is_file(), nom)
+            self.assertIn(f"`{nom}/`", vend)
+        self.assertTrue((tp / "libmspack/libmspack/mspack/lzxd.c").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
