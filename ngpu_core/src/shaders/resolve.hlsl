@@ -36,6 +36,13 @@ float4 VSMain(uint id : SV_VertexID) : SV_Position
 float4 PSMain(float4 position : SV_Position) : SV_Target
 {
     int2 p = int2(position.xy) + int2(g_Push.OffsetX, g_Push.OffsetY);
+    if (g_Push.Mode == 4)
+    {
+        // OffsetX/Y = size of the resolved image: the texels past it were never written by the copy (zero in memory).
+        p = int2(position.xy);
+        if (p.x >= g_Push.OffsetX || p.y >= g_Push.OffsetY)
+            return float4(0, 0, 0, 0);
+    }
     float4 value = g_Textures[g_Push.SourceIndex].Load(int3(p, 0));
     if (g_Push.Mode == 1)
     {
