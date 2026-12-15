@@ -33,6 +33,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, data copy, PNG |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
 | `log f` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules |
+| `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
 | `clean` | test processes, temp files, worktree `out/` |
 | `sync` | needs clean tree (else main not advanced); runs `test` before pushing (failure = no push); `push origin HEAD:main`, ff local main, purge merged branches/worktrees |
