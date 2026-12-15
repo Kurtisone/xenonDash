@@ -20,6 +20,8 @@
 `Xvfb :N -screen 0 1280x720x24 -fbdir d` (`d` and `/tmp/.X11-unix` 1777); capture `tools/xwd2png.py d/Xvfb_screen0 o.png`; `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`, `MESA_VK_WSI_PRESENT_MODE=immediate` (`DASH_ENV`) else black. ✗ real GPU on Xvfb (DRI3); `:0` capture black. Focus: `xdotool windowfocus $(xdotool search --onlyvisible . | tail -1)`.
 `DISPLAY=:N DASH_AUDIO=nop VK_ICD_FILENAMES=… dash --game_data_root=~/.local/share/xenondash/2.0.13604.0`; wait 60 s; expected: XMB.
 Real games: mount (`XENONDASH_GAMES_DIR`); synthetic entry without files → memset crash at 1st present.
+Memory/CPU profile (15/12; `perf` ✗ `perf_event_paranoid=2`, `ptrace` ✗ scope 1, no root): heap = `LD_PRELOAD=/usr/lib/libtcmalloc_and_profiler.so.4 HEAPPROFILE=d/h HEAP_PROFILE_INUSE_INTERVAL=10000000`, `.heap` text (stack addresses + `MAPPED_LIBRARIES`) → `addr2line` (no `pprof`); CPU = `LD_PRELOAD` shim with `setitimer(ITIMER_PROF)` + `backtrace()` in a `SIGPROF` handler. Lavapipe numbers ✗ (llvmpipe threads, libLLVM 91 MB, Vulkan 78 MB): measure under RADV+weston. `DASH_NGPU_DIAG=1`: `present_ms`/`conversion_ms` per 600 frames.
+RADV 15/12 (Dashboard 13604 at rest): RSS 494 → 350 MB (✓ `XmaContext::Setup` allocated 320 × ~450 KB FFmpeg contexts, freed at 1st `PrepareDecoder`: now lazy + freed in `Release`; live heap 216 → 33 MB). 1 guest thread ≈ 25 % core; present = `conversion_ms` 1.5 (dominated by memcpy into uncached staging, SSE2 loop ✗ no gain, measured) + `queuepresent_ms` 12.5 (FIFO wait, not CPU). ? XMA real decode after lazy context not run (bench `DASH_AUDIO=nop`).
 gdb: `handle SIGSEGV nostop noprint pass` mandatory (else false `[rec2]` crashes). RADV+Wayland headless: `technique.md`.
 
 ## ⚠ Pitfalls
