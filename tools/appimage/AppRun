@@ -39,6 +39,9 @@ Données : $DATA
   --uninstall-udev             retire cette règle et quitte
   --diag                       lance le Dashboard ~60 s (XENONDASH_DIAG_SECONDS) puis écrit UN fichier à envoyer :
                                logs/diag-<date>.txt (système, GPU/Vulkan, Wayland/X11, capteur, images rendues, journal complet)
+  --checklist                  lance le Dashboard jusqu'à sa fermeture, enregistre le capteur (DASH_KINECT_RECORD, 60 s, logs/records/),
+                               puis lit le journal, interroge sur les points sans signal et écrit logs/xenondash-<date>-...-checklist.json
+                               (à reporter dans docs/REPRISE.md : tools/xd deck-report <fichier> --apply)
   --help                       cette aide
 Les autres options sont transmises au Dashboard (ex. --log_level=trace). Python 3 système requis pour l'import.
 Journal : chaque lancement écrit logs/xenondash-<date>.log (sortie de l'AppImage, messages du rendu et journal du runtime,
@@ -49,7 +52,7 @@ Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash
 USG
 }
 
-UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 KINECT_TEST=0
+UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 CHECKLIST=0 KINECT_TEST=0
 KINECT="$SHARE/tools/kinect_access.sh"
 while [ $# -gt 0 ]; do
   case $1 in
@@ -72,6 +75,7 @@ while [ $# -gt 0 ]; do
     --reimport) REIMPORT=1; shift;;
     --regen-shaders) REGEN_SHADERS=1; shift;;
     --diag) DIAG=1; shift;;
+    --checklist) CHECKLIST=1; shift;;
     --games-dir) GAMES_ONLY=1; shift;;
     *) break;;
   esac
@@ -307,6 +311,10 @@ run_main() {
     echo "XenonDash : journal complet : $SESSION_LOG"
   fi
   [ "$DIAG" = 1 ] && write_diag
+  if [ "$CHECKLIST" = 1 ] && [ -n "$SESSION_LOG" ] && command -v python3 >/dev/null 2>&1 && [ -f "$SHARE/tools/deck_checklist.py" ]; then
+    sleep 1
+    python3 -I "$SHARE/tools/deck_checklist.py" analyse "$SESSION_LOG" --ask || echo "XenonDash --checklist : analyse du journal impossible"
+  fi
   wait_builds
   case $rc in
     0|130|143) ;;
@@ -360,6 +368,11 @@ if [ "${XENONDASH_EXE:-dash}" = avatar ]; then
     DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
   fi
   cd "$DATA" || exit 1
+# --checklist : enregistrement du capteur (rejouable au banc : DASH_KINECT_REPLAY=<dossier>) ; XENONDASH_CHECKLIST_RECORD_N = nombre d'images (30/s)
+if [ "$CHECKLIST" = 1 ] && [ -n "$SESSION_LOG" ] && [ -z "${DASH_KINECT_RECORD:-}" ]; then
+  mkdir -p "$LOGDIR/records/$STAMP" && DASH_KINECT_RECORD="$LOGDIR/records/$STAMP" DASH_KINECT_RECORD_N="${XENONDASH_CHECKLIST_RECORD_N:-1800}" && export DASH_KINECT_RECORD DASH_KINECT_RECORD_N
+  echo "XenonDash --checklist : ouvrir Tuner, Sign in, éditeur d'avatar, Hub par la vague, calibration audio ; fermer le Dashboard ensuite (enregistrement : $DASH_KINECT_RECORD)"
+fi
   run_main "$HERE/usr/bin/avatar" "$DATA/avatar.log" --game_data_root="$DATA" "$@"
 fi
 
