@@ -592,7 +592,7 @@ REQUIRED_ROLES = ["DrawVertices", "DrawIndexedVertices", "Clear", "Resolve", "Sw
 # predicatees ; Begin/EndVertices fondus dans le code du jeu par l'editeur de liens ; GpuBeginShaderConstantF4 : jeux qui
 # ecrivent leurs constantes directement dans le tampon de commandes ; SubmitSegment : XDK 2.0.4802, compteur de segments en vol que
 # le GPU decrementerait). Leur absence est signalee (`optional_missing`).
-OPTIONAL_ROLES = ["BeginVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback", "SubmitSegment"]
+OPTIONAL_ROLES = ["BeginVertices", "BeginIndexedVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback", "SubmitSegment"]
 MIN_CONFIDENCE = 0.85
 FIELD_MIN_CONFIDENCE = 0.75    # lecture d'un decalage : un jumeau proche (Set{Vertex,Pixel}ShaderConstantF) baisse la confiance sans fausser le champ
 # Fonctions XAPI du jeu que le runtime remplace par les siennes (section [rexcrt] du codegen) : les fibres. Sans cela SwitchToFiber

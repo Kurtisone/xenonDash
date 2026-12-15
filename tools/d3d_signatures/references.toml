@@ -197,6 +197,8 @@ description = "Kinect Adventures! (4D5308ED v0.0.0.3), D3D9 2.0.11775.3 (XGRAPHC
 BeginVertices = 0x82C36420
 DrawVertices = 0x82C36E68
 DrawIndexedVertices = 0x82C37280
+# DrawIndexedVerticesUP en deux temps (type, indices, format, sommets) : emet le DRAW_INDX et rend les pointeurs ou le jeu ecrit sommets et indices (arguments : prim r4, base r5, nb sommets r6, nb indices r7, drapeaux r8 bit 4 = indices 32 bits, pas r9 en octets, r10 = &pointeur d indices, pile+84 = &pointeur de sommets). Le fond de l ecran « CLEAR YOUR PLAY AREA » de Kinect Adventures! passe par la.
+BeginIndexedVertices = 0x82C36928
 Clear = 0x82C3B2C8
 BeginTiling = 0x82C3D1B8
 Resolve = 0x82C3CED8

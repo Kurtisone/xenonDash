@@ -150,6 +150,7 @@ struct DeferredCall {
   ng::ClearCall clear;
   ng::ResolveCall resolve;
   size_t inline_vertices = SIZE_MAX;
+  size_t inline_indices = SIZE_MAX;
   size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
   uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
   uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
@@ -168,6 +169,9 @@ struct InlineDraw {
   bool open = false;
   size_t state = 0;
   uint32_t vertices = 0, primitive = 0, count = 0, stride = 0, vs = 0, ps = 0;
+  // BeginIndexedVertices (DrawIndexedVerticesUP en deux temps) : indices ecrits par le jeu apres le DRAW_INDX, `count` = nombre de sommets.
+  uint32_t indices = 0, index_count = 0, base_vertex = 0;
+  bool indices_32bit = false;
 };
 struct DeviceRec {
   uint32_t device = 0;
@@ -509,6 +513,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
       case DeferredCall::Kind::kDraw:
         call.draw.state = state;
         if (call.inline_vertices != SIZE_MAX) call.draw.inline_vertices = frame.arena.data() + call.inline_vertices;
+        if (call.inline_indices != SIZE_MAX) call.draw.inline_indices = frame.arena.data() + call.inline_indices;
         if (call.vs_physical != SIZE_MAX) call.draw.vs_physical = frame.arena.data() + call.vs_physical;
         g_renderer->Draw(call.draw);
         break;
@@ -775,6 +780,10 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
     deferred.inline_vertices = arena.size();
     arena.insert(arena.end(), call.inline_vertices, call.inline_vertices + call.inline_size);
   }
+  if (call.inline_indices) {
+    deferred.inline_indices = arena.size();
+    arena.insert(arena.end(), call.inline_indices, call.inline_indices + call.indices_size);
+  }
   if (call.vs_physical && call.vs_physical_size) {
     deferred.vs_physical = arena.size();
     arena.insert(arena.end(), call.vs_physical, call.vs_physical + call.vs_physical_size);
@@ -792,6 +801,13 @@ void CloseInlineDraw(uint8_t* base) {
   call.count = inl.count;
   call.inline_vertices = base + inl.vertices;
   call.inline_size = inl.count * inl.stride;
+  if (inl.indices) {   // dessin indexe : `count` = sommets, `index_count` = indices
+    call.count = inl.index_count;
+    call.base_vertex = inl.base_vertex;
+    call.indices_32bit = inl.indices_32bit;
+    call.indices_size = inl.index_count * (inl.indices_32bit ? 4 : 2);
+    call.inline_indices = base + inl.indices;
+  }
   RecordDraw(base, call, inl.state, inl.vs, inl.ps);
 }
 }  // namespace
@@ -833,6 +849,14 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
     case k_BeginVertices:  // (device, prim, count, stride) -> pointeur de sommets
       g_cur->inl = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};
       break;
+    case k_BeginIndexedVertices: {  // (device, prim, base vertex, nb sommets, nb indices, drapeaux, pas en octets, &indices ; pile+84 = &sommets)
+      // Comme BeginVertices : le DRAW_INDX est deja emis, le jeu ecrit sommets et indices ensuite (pointeurs rendus par memoire).
+      const uint32_t index_slot = before.r10.u32, vertex_slot = REX_LOAD_U32(before.r1.u32 + 84);
+      if (result != 0 || !index_slot || !vertex_slot) break;
+      g_cur->inl = {true, SnapshotState(base), REX_LOAD_U32(vertex_slot), before.r4.u32, before.r6.u32, before.r9.u32, vs, ps,
+                    REX_LOAD_U32(index_slot), before.r7.u32, before.r5.u32, (before.r8.u32 & 4) != 0};
+      break;
+    }
     case k_EndVertices:  // (device)
       CloseInlineDraw(base);
       break;
