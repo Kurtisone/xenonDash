@@ -157,7 +157,7 @@ pixel_constants = ["BeginVertices", 6016, "imm"]
 reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
 
 [kinect-4802]
-description = "Kinect Adventures! (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage (ppc_dis) contre la structure de Skate"
+description = "Crackdown (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage (ppc_dis) contre la structure de Skate"
 [kinect-4802.roles]
 BeginVertices = 0x826B91E0
 EndVertices = 0x826B9678
@@ -175,6 +175,7 @@ VblankHandler = 0x826BC2D0
 WaitFence = 0x826BB4F0
 WaitDrain = 0x826BAC90
 WaitSecond = 0x826BA678
+SubmitSegment = 0x826BB348   # (peripherique, fin, debut physique, ...) : soumet un segment du tampon de commandes au GPU, compte `pending_segments`
 [kinect-4802.relations]
 EndVertices = ["after_end", "BeginVertices"]
 SetVertexShader = ["after", "SetPixelShader"]
@@ -188,6 +189,7 @@ fence_value = ["WaitFence", 10780, "disp"]
 drain_ptr_word = ["WaitDrain", 60, "disp"]
 second_word = ["WaitSecond", 4, "disp"]
 reg_copy_dest_base = ["Resolve", 10652, "disp"]
+pending_segments = ["SubmitSegment", 10872, "disp"]
 
 [kinect-11775]
 description = "Kinect Adventures! (4D5308ED v0.0.0.3), D3D9 2.0.11775.3 (XGRAPHC) ; disposition du Dashboard 13604 ; Wait* validees au desassemblage"

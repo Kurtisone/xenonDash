@@ -77,6 +77,8 @@ def gen_generic_profile(report, dest, missing_dir):
     h.append(f"constexpr const char* kMissingShaderDir = \"{missing_dir}\";")
     for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word"):
         h.append(f"constexpr uint32_t kNull_{k} = 0x{off[k]:X}u;")
+    if "pending_segments" in off:   # lu dans SubmitSegment (XDK 2.0.4802) ; sans le role crochete, le decalage ne sert pas
+        h.append(f"constexpr uint32_t kNull_pending_segments = 0x{off['pending_segments']:X}u;")
     h.append(f"constexpr uint32_t kNull_vblank_handler = 0x{roles['VblankHandler']:08X}u;")
     # disposition de l'ombre du peripherique lue dans le code du jeu (ngpu_core/src/device_layout.h)
     for k in ("fetch_constants", "vertex_constants", "pixel_constants", "vertex_bool_constants", "pixel_bool_constants",
@@ -150,6 +152,14 @@ def gen_generic_profile(report, dest, missing_dir):
     ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
               f" const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);"
               f" if (idp) ngpu::PutBe32(base + idp + xd_profile::kNull_second_word, ctx.r5.u32); __imp__sub_{a}(ctx, base); }}  // WaitSecond")
+    if ok("SubmitSegment") and "pending_segments" in off:
+        # D3D compte les segments du tampon de commandes soumis au GPU (`dev + pending_segments`, 826BB348 de Crackdown) et c'est le GPU
+        # qui le ramene a zero ; BlockUntilIdle (826BB7D8) scrute ce compteur apres WaitFence. Sans lecteur de flux le GPU nul est
+        # toujours a jour : le compteur est remis a zero au retour de la soumission (mesure 15/12 : sans cela le fil principal tourne a vide).
+        a = f"{roles['SubmitSegment']:08X}"
+        hooked["SubmitSegment"] = roles["SubmitSegment"]
+        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
+                  f" if (!XdFrontPm4Mode()) ngpu::PutBe32(base + dev + xd_profile::kNull_pending_segments, 0); }}  // SubmitSegment")
     if ok("InsertCallback"):   # (peripherique, type, fonction, contexte) : le GPU appellerait la fonction a ce point du flux (null_gpu.cpp)
         a = f"{roles['InsertCallback']:08X}"
         hooked["InsertCallback"] = roles["InsertCallback"]
