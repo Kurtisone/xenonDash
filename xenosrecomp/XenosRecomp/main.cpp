@@ -73,15 +73,26 @@ int main(int argc, char** argv)
         std::vector<std::unique_ptr<uint8_t[]>> files;
         std::map<XXH64_hash_t, RecompiledShader> shaders;
 
+        // Ordre deterministe : plusieurs conteneurs peuvent avoir le meme microcode mais des traductions differentes (en-tete,
+        // table de constantes) et seul le premier lu est garde. Les conteneurs synthetiques (`raw_*`, microcode trouve sans
+        // en-tete ni table de constantes) passent apres les conteneurs reels ; sinon l'ordre du repertoire decidait.
+        std::vector<std::filesystem::path> inputFiles;
         for (auto& file : std::filesystem::recursive_directory_iterator(input))
         {
-            if (std::filesystem::is_directory(file))
+            if (!std::filesystem::is_directory(file))
+                inputFiles.push_back(file.path());
+        }
+        std::sort(inputFiles.begin(), inputFiles.end(), [](const auto& l, const auto& r)
             {
-                continue;
-            }
-            
+                bool lraw = l.filename().string().rfind("raw_", 0) == 0;
+                bool rraw = r.filename().string().rfind("raw_", 0) == 0;
+                return lraw != rraw ? rraw : l < r;
+            });
+
+        for (auto& filePath : inputFiles)
+        {
             size_t fileSize = 0;
-            auto fileData = readAllBytes(file.path().string().c_str(), fileSize);
+            auto fileData = readAllBytes(filePath.string().c_str(), fileSize);
             bool foundAny = false;
 
             for (size_t i = 0; fileSize > sizeof(ShaderContainer) && i < fileSize - sizeof(ShaderContainer) - 1;)
