@@ -1,4 +1,5 @@
 # Dépendances externes du runtime (runtime/thirdparty) : mêmes URL et commits que dans l'ancien dépôt xenondash-sdk.
+# update = none (moltenvk, vulkan-loader : macOS ; catch2 : tests du runtime) : `python3 tools/sous_modules.py --avec <nom>`.
 # Clone : git clone --recursive (ou git submodule update --init --recursive) ; voir docs/technique.md.
 [submodule "runtime/thirdparty/libmspack"]
 	path = runtime/thirdparty/libmspack
@@ -37,6 +38,7 @@
 	path = runtime/thirdparty/catch2
 	url = https://github.com/catchorg/Catch2.git
 	shallow = true
+	update = none
 [submodule "runtime/thirdparty/utfcpp"]
 	path = runtime/thirdparty/utfcpp
 	url = https://github.com/nemtrif/utfcpp.git
@@ -49,10 +51,12 @@
 	path = runtime/thirdparty/vulkan-loader
 	url = https://github.com/KhronosGroup/Vulkan-Loader.git
 	shallow = true
+	update = none
 [submodule "runtime/thirdparty/moltenvk"]
 	path = runtime/thirdparty/moltenvk
 	url = https://github.com/KhronosGroup/MoltenVK.git
 	shallow = true
+	update = none
 [submodule "runtime/thirdparty/vulkan-memory-allocator"]
 	path = runtime/thirdparty/vulkan-memory-allocator
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
