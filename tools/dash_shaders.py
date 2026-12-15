@@ -15,6 +15,8 @@ xenosrecomp/, comme tools/recipe_build.py) avec son dxc-linux.
   dash_shaders.py missing <dossier_manques> <sortie> [racine XenosRecomp]  traduit les conteneurs ecrits par la facade
                                                        (DASH_NGPU_MISSING=<dossier>, fichiers <cle>_<VS|PS>.bin) et les ajoute a <sortie>
 """
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -114,9 +116,26 @@ def batch(src, out, root, text_fix=None, log=None, ngpu=False):
     os.makedirs(out, exist_ok=True)
     files = sorted(f for f in os.listdir(os.path.join(src, "ui")) if f.endswith(".bin"))
     fails = []
+    # reprise : .spv déjà produit pour la même entrée et le même XenosRecomp = sauté ; échec connu pour la même
+    # entrée et le même XenosRecomp = non retenté (empreinte = sha1 du .bin + date de l'exécutable + options)
+    memo_f = f"{out}/echecs.json"
+    try:
+        memo = json.load(open(memo_f))
+    except (OSError, ValueError):
+        memo = {}
+    outil = f"{os.path.getmtime(X) if os.path.exists(X) else 0}|{int(ngpu)}"
+    memo_neuf = {}
     for i, f in enumerate(files, 1):
         name = f[:-4]
         h, o = f"{out}/ui_{name}.hlsl", f"{out}/ui_{name}.spv"
+        empreinte = hashlib.sha1(open(os.path.join(src, "ui", f), "rb").read()).hexdigest() + "|" + outil
+        if os.path.exists(o) and os.path.getmtime(o) >= os.path.getmtime(os.path.join(src, "ui", f)) and name not in memo:
+            continue
+        if name in memo and memo[name][0] == empreinte:
+            fails.append((name, memo[name][1], memo[name][2]))
+            memo_neuf[name] = memo[name]
+            continue
+        n_avant = len(fails)
         try:
             r = subprocess.run([X, os.path.join(src, "ui", f), h, INC], capture_output=True, text=True, env=env, timeout=60)
             if r.returncode != 0 or not os.path.exists(h):
@@ -140,8 +159,12 @@ def batch(src, out, root, text_fix=None, log=None, ngpu=False):
                     fails.append((name, "dxc", (errs[0] if errs else r.stderr.strip())[:160]))
         except subprocess.TimeoutExpired:
             fails.append((name, "timeout", ""))
+        if len(fails) > n_avant:
+            memo_neuf[name] = [empreinte, fails[-1][1], fails[-1][2]]
         if i % 10 == 0 or i == len(files):
             (log or (lambda m: print(f"[shaders] {m}", flush=True)))(f"traduction {i}/{len(files)} ({len(fails)} échec(s))")
+    with open(memo_f, "w") as fh:
+        json.dump(memo_neuf, fh)
     return fails
 
 
@@ -167,20 +190,24 @@ def keys(bindir, spvdir, out):
 
 def translate(bindir, out, root, text_fix=None, log=print, ngpu=False):
     """Traduit tous les .bin de `bindir` vers <out>/<cle>.spv. Renvoie (nombre, échecs)."""
-    tmp = tempfile.mkdtemp(prefix="dashsh-")
-    try:
-        os.makedirs(os.path.join(tmp, "ui"))
-        for name in os.listdir(bindir):
-            if name.endswith(".bin"):
-                shutil.copyfile(os.path.join(bindir, name), os.path.join(tmp, "ui", name))
-        fails = batch(tmp, tmp + "-out", root, text_fix, log, ngpu)
-        done, untranslated = keys(os.path.join(tmp, "ui"), tmp + "-out", out)
-        print(f"{done} shaders nommes par cle -> {out} ({len(untranslated)} non traduit(s))", flush=True)
-        deja = {n for n, _, _ in fails}
-        return done, fails + [(n, "absent", "") for n in untranslated if n not in deja]
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        shutil.rmtree(tmp + "-out", ignore_errors=True)
+    # répertoire de travail stable (à côté de `out`) : un relancement reprend où il s'était arrêté (voir batch)
+    tmp = os.path.abspath(out).rstrip("/") + ".travail"
+    os.makedirs(os.path.join(tmp, "ui"), exist_ok=True)
+    voulus = set()
+    for name in os.listdir(bindir):
+        if name.endswith(".bin"):
+            voulus.add(name)
+            dst = os.path.join(tmp, "ui", name)
+            if not (os.path.exists(dst) and open(dst, "rb").read() == open(os.path.join(bindir, name), "rb").read()):
+                shutil.copyfile(os.path.join(bindir, name), dst)
+    for name in os.listdir(os.path.join(tmp, "ui")):
+        if name.endswith(".bin") and name not in voulus:
+            os.remove(os.path.join(tmp, "ui", name))
+    fails = batch(tmp, tmp + "-out", root, text_fix, log, ngpu)
+    done, untranslated = keys(os.path.join(tmp, "ui"), tmp + "-out", out)
+    print(f"{done} shaders nommes par cle -> {out} ({len(untranslated)} non traduit(s))", flush=True)
+    deja = {n for n, _, _ in fails}
+    return done, fails + [(n, "absent", "") for n in untranslated if n not in deja]
 
 
 def missing(mdir, out, root):

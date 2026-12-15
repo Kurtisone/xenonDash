@@ -15,7 +15,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 - 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`, end: `tools/xd sync`). Confirm before force-push/deletion/publishing.
 - Hypothesis measured before claimed; visual result = capture looked at (log alone insufficient).
 - Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus if stuck; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
-- Tokens: doc > 15 KB (`xam_recompile.md`, `technique.md`, `kinect_ui.md`, `kinect_skeleton.md`, `jeux.md`) read by section (`grep -n '^## '` then bounded read) or targeted `grep`; logs/build output filtered (`tail`, `grep`, `tools/xd log`), never whole; captures: only the one to judge; ✗ `generated/` `runtime/thirdparty/` in broad search; new fact = 1 file only (memory = preferences/decisions, not state or log).
+- Tokens: doc > 15 KB (`xam_recompile.md`, `technique.md`, `kinect_ui.md`, `kinect_skeleton.md`, `jeux_generique.md`) read by section (`grep -n '^## '` then bounded read) or targeted `grep`; logs/build output filtered (`tail`, `grep`, `tools/xd log`), never whole; captures: only the one to judge; ✗ `generated/` `runtime/thirdparty/` in broad search; new fact = 1 file only (memory = preferences/decisions, not state or log).
 - ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked.
 
 ## `tools/xd <cmd>` (`help`, `<cmd> -h`)
@@ -23,6 +23,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | cmd | effect |
 |---|---|
 | `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
+| `amont` | upstream ReXGlue: fetch `refs/amont/main` (no tags), commits not yet merged (`--tout`), tracked in `PLAN.md` « Maintenance » |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
 | `build` | runtime (+ codegen of all modules if missing or inputs/codegen changed, `tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`; `ccache` used if installed, shared across worktrees) |
 | `runtime [--force]` | `tools/runtime.py ensure` |
@@ -47,9 +48,9 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `docs/REPRISE.md` | state, major traps, next session |
 | `PLAN.md` | decisions, phases, To-Do, risks |
 | `docs/technique.md` | tree, build, runtime, container, porting, game launch, controls, AppImage, Deck, versions |
-| `docs/xam_recompile.md` | XAM/HUD/XUI modules, redirection, input, profile, avatar, `DASH_*`, open |
+| `docs/xam_recompile.md` | XAM/XUI modules, redirection, avatar, title swap, `DASH_*`, open; split: `xam_services.md` (HUD, input, profile/storage, partition, Guide, Media) |
 | `docs/ngpu_core.md` | native rendering, D3D facades, addresses, shaders, parity, `DASH_NGPU_*` |
-| `docs/jeux.md` | library, formats, recipes, generic recompiler |
+| `docs/jeux.md` | library, formats, recipes, licence, e2e; split: `jeux_generique.md` (generic recompiler, d3d_match, Fusion PM4, KA) |
 | `docs/kinect.md` | sensor index, facts, variables, open; split: `kinect_hle.md` (kernel, dashnui), `kinect_skeleton.md` (black view, CAUSES, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access) |
 | `docs/banc.md` | bench, diagnostics, all traps |
 | `docs/ghidra.md` | decompilation, symbols |

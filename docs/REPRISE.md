@@ -35,5 +35,18 @@ Open (order):
 7. Hand cursor: bench shows only the resting icon (Guide, home); raised-hand cursor not reproduced, no recording has that gesture → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
 8. Mic: frames reach XAM normally in Deck logs 14/12; voice was off part of the evening (XConfig 7/0x000C=4) → retest, log line `crêtes`.
 
+## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
+
+| item | state |
+|---|---|
+| Audio: mics + « Xbox » voice | ✓ 14/12 (voice off part of the evening, retest) |
+| Audio calibration | ✗ fixed 14/12 (bench ✓), Deck retest |
+| Skeleton cadence | ✓ 10/12 9 fps; 14/12 buffers 11.4 ms; target 30/s ✗ |
+| Wave → Hub | ✓ replay; Deck 10/12 engaged, opening ask user |
+| Tuner / Sign in / OOBE wave | ✗ |
+| AppImage post-sign-in, Kinect Tuner settings, USB ACL | ✗ (Desktop + Game Mode) |
+| Avatar editor | ✗ |
+| Games: KA no recompile every launch (AppRun `wait_builds`) | ✗ |
+
 Sensor: `kinect_probe calib`; factory console (default), player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
 User decisions: history keeps `dashboards/2.0.13604.0/avatar/generated/` (versioned `6561058`, untracked 15/12; purge = force-push); forge archive `xenondash-sdk`.
