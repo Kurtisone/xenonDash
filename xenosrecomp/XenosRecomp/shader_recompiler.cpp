@@ -1900,12 +1900,14 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         for (auto& cfInstr : controlFlow)
         {
             uint32_t address = 0;
+            uint32_t count = 0;
 
             switch (cfInstr.opcode)
             {
             case ControlFlowOpcode::Exec:
             case ControlFlowOpcode::ExecEnd:
                 address = cfInstr.exec.address;
+                count = cfInstr.exec.count;
                 break;
 
             case ControlFlowOpcode::CondExec:
@@ -1913,11 +1915,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             case ControlFlowOpcode::CondExecPredClean:
             case ControlFlowOpcode::CondExecPredCleanEnd:
                 address = cfInstr.condExec.address;
+                count = cfInstr.condExec.count;
                 break;
 
             case ControlFlowOpcode::CondExecPred:
             case ControlFlowOpcode::CondExecPredEnd:
                 address = cfInstr.condExecPred.address;
+                count = cfInstr.condExecPred.count;
                 break;
 
             case ControlFlowOpcode::CondJmp:
@@ -1933,6 +1937,16 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             if (address != 0)
                 instrSize = std::min<uint32_t>(instrSize, address * 12);
+
+            // Bloc exec qui sort du microcode du conteneur (Trials Fusion PS 33753D4E : exec jusqu'a l'instruction 138, microcode de 59) :
+            // les instructions lues au-dela du tampon sont arbitraires (HLSL different a chaque execution, « ps = ; », code hors de main,
+            // `unknown type name 'r1'` cote dxc). Le shader est ecarte, avec la cause.
+            if (uint64_t(address + count) * 12 > shader->size)
+            {
+                invalid = true;
+                invalidReason = fmt::format("microcode tronque : bloc exec {}+{} au-dela de {} instructions", address, count, shader->size / 12);
+                return;
+            }
         }
 
         controlFlowCode += 3;

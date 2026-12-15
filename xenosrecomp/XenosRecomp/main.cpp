@@ -144,7 +144,8 @@ int main(int argc, char** argv)
                 recompiler.recompile(shader.data, include);
                 if (recompiler.invalid)
                 {
-                    fmt::println("XenosRecomp : shader 0x{:X} ignoré (conteneur incohérent)", hashShaderPair.first);
+                    fmt::println("XenosRecomp : shader 0x{:X} ignoré (conteneur incohérent{}{})", hashShaderPair.first,
+                    recompiler.invalidReason.empty() ? "" : " : ", recompiler.invalidReason);
                     return;
                 }
 
@@ -260,6 +261,11 @@ int main(int argc, char** argv)
         ShaderRecompiler recompiler;
         size_t fileSize;
         recompiler.recompile(readAllBytes(input, fileSize).get(), include);
+        if (recompiler.invalid)
+        {
+            fmt::println(stderr, "XenosRecomp : shader ignoré (conteneur incohérent{}{})", recompiler.invalidReason.empty() ? "" : " : ", recompiler.invalidReason);
+            return 2;
+        }
         writeAllBytes(output, recompiler.out.data(), recompiler.out.size());
     }
 
