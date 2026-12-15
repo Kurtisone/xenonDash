@@ -69,8 +69,8 @@ else()
     rexglue_setup_target(@NAME@ GPU_PLUGINS xenos)
 endif()
 
-# Code recompile (partitions generees) : -O2 sans vectorisation ni deroulage de boucles. Mesure 15/12 sur 3 fichiers generes : -10 a
-# -26 % de CPU de compilation, objet plus petit ; code PPC lineaire (sauts, pas de boucles), semantique et virgule flottante inchangees.
+# Code recompile (partitions generees) : -O2 sans vectorisation ni deroulage de boucles. Mesure 15/12 : -12,6 % de CPU de compilation sur
+# Kinect Adventures! (2974 -> 2600 s), -10 a -26 % sur 3 fichiers isoles ; code PPC lineaire (sauts, pas de boucles), semantique et virgule flottante inchangees.
 # Le dernier -O l'emporte sur le -O3 de CMAKE_CXX_FLAGS_RELEASE. XD_RECOMP_O3=ON : ancien reglage.
 option(XD_RECOMP_O3 "Code recompile en -O3 avec vectorisation (plus lent a compiler)" OFF)
 if(NOT XD_RECOMP_O3 AND TARGET @NAME@_recomp)
