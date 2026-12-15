@@ -3,83 +3,110 @@
 [submodule "runtime/thirdparty/libmspack"]
 	path = runtime/thirdparty/libmspack
 	url = https://github.com/kyz/libmspack.git
+	shallow = true
 [submodule "runtime/thirdparty/glslang"]
 	path = runtime/thirdparty/glslang
 	url = https://github.com/KhronosGroup/glslang.git
+	shallow = true
 [submodule "runtime/thirdparty/FFmpeg"]
 	path = runtime/thirdparty/FFmpeg
 	url = https://github.com/wmarti/FFmpeg.git
+	shallow = true
 	branch = xenia-ffmpeg-canary-full
 [submodule "runtime/thirdparty/tomlplusplus"]
 	path = runtime/thirdparty/tomlplusplus
 	url = https://github.com/marzer/tomlplusplus.git
+	shallow = true
 [submodule "runtime/thirdparty/simde"]
 	path = runtime/thirdparty/simde
 	url = https://github.com/simd-everywhere/simde.git
+	shallow = true
 [submodule "runtime/thirdparty/xxHash"]
 	path = runtime/thirdparty/xxHash
 	url = https://github.com/Cyan4973/xxHash.git
+	shallow = true
 [submodule "runtime/thirdparty/spdlog"]
 	path = runtime/thirdparty/spdlog
 	url = https://github.com/gabime/spdlog.git
+	shallow = true
 [submodule "runtime/thirdparty/fmt"]
 	path = runtime/thirdparty/fmt
 	url = https://github.com/fmtlib/fmt.git
+	shallow = true
 [submodule "runtime/thirdparty/catch2"]
 	path = runtime/thirdparty/catch2
 	url = https://github.com/catchorg/Catch2.git
+	shallow = true
 [submodule "runtime/thirdparty/utfcpp"]
 	path = runtime/thirdparty/utfcpp
 	url = https://github.com/nemtrif/utfcpp.git
+	shallow = true
 [submodule "runtime/thirdparty/vulkan-headers"]
 	path = runtime/thirdparty/vulkan-headers
 	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+	shallow = true
 [submodule "runtime/thirdparty/vulkan-loader"]
 	path = runtime/thirdparty/vulkan-loader
 	url = https://github.com/KhronosGroup/Vulkan-Loader.git
+	shallow = true
 [submodule "runtime/thirdparty/moltenvk"]
 	path = runtime/thirdparty/moltenvk
 	url = https://github.com/KhronosGroup/MoltenVK.git
+	shallow = true
 [submodule "runtime/thirdparty/vulkan-memory-allocator"]
 	path = runtime/thirdparty/vulkan-memory-allocator
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+	shallow = true
 [submodule "runtime/thirdparty/imgui"]
 	path = runtime/thirdparty/imgui
 	url = https://github.com/ocornut/imgui.git
+	shallow = true
 [submodule "runtime/thirdparty/spirv-tools"]
 	path = runtime/thirdparty/spirv-tools
 	url = https://github.com/KhronosGroup/SPIRV-Tools.git
+	shallow = true
 [submodule "runtime/thirdparty/spirv-headers"]
 	path = runtime/thirdparty/spirv-headers
 	url = https://github.com/KhronosGroup/SPIRV-Headers.git
+	shallow = true
 [submodule "runtime/thirdparty/cli11"]
 	path = runtime/thirdparty/cli11
 	url = https://github.com/CLIUtils/CLI11
+	shallow = true
 [submodule "runtime/thirdparty/o1heap"]
 	path = runtime/thirdparty/o1heap
 	url = https://github.com/pavel-kirienko/o1heap.git
+	shallow = true
 [submodule "runtime/thirdparty/sdl3"]
 	path = runtime/thirdparty/sdl3
 	url = https://github.com/libsdl-org/SDL
+	shallow = true
 	branch = release-3.4.x
 [submodule "runtime/thirdparty/inja"]
 	path = runtime/thirdparty/inja
 	url = https://github.com/pantor/inja.git
+	shallow = true
 [submodule "runtime/thirdparty/tracy"]
 	path = runtime/thirdparty/tracy
 	url = https://github.com/wolfpld/tracy.git
+	shallow = true
 [submodule "xenosrecomp/thirdparty/dxc-bin"]
 	path = xenosrecomp/thirdparty/dxc-bin
 	url = https://github.com/renderbag/dxc-bin.git
+	shallow = true
 [submodule "xenosrecomp/thirdparty/fmt"]
 	path = xenosrecomp/thirdparty/fmt
 	url = https://github.com/fmtlib/fmt.git
+	shallow = true
 [submodule "xenosrecomp/thirdparty/smol-v"]
 	path = xenosrecomp/thirdparty/smol-v
 	url = https://github.com/aras-p/smol-v
+	shallow = true
 [submodule "xenosrecomp/thirdparty/xxHash"]
 	path = xenosrecomp/thirdparty/xxHash
 	url = https://github.com/Cyan4973/xxHash.git
+	shallow = true
 [submodule "xenosrecomp/thirdparty/zstd"]
 	path = xenosrecomp/thirdparty/zstd
 	url = https://github.com/facebook/zstd.git
+	shallow = true

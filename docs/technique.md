@@ -27,6 +27,7 @@ Arch: `clang cmake ninja libxi gtk3 libxss libxtst libpulse alsa-lib libxkbcommo
 ```sh
 tools/xd doctor                              # what is missing (tools, submodules, assets) + fix; exit 1 if blocking
 git submodule update --init --recursive      # 1× (--depth 1 OK)
+python3 tools/sous_modules.py               # optional: sparse-checkout of thirdparty tests/docs/examples (-150 MB; `--reset` = full tree); `.gitmodules` `shallow = true` → depth 1 by default; `tools/xd worktree` applies it
 cd dashboards/2.0.13604.0                # assets/ required
 python3 ../../tools/regen_xam_modules.py     # codegen dash+XAM+XUI, 2-6 min
 cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-relwithdebinfo -j12   # ~10 min
