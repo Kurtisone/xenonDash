@@ -233,7 +233,7 @@ REX_HOOK_RAW(__imp__RtlDowncaseUnicodeChar) { (void)base; ctx.r3.u64 = Downcase(
 // Exception, tâche des ressources d'avatar de XAM 13604 (sub_81B15D78, message 0x600006 de l'application F2, appel de retour
 // 0x81B15DB0, manifeste en r29) : un manifeste dont l'identifiant de console (+904, 5 octets) égale celui de la console est
 // « local » et doit porter un XUID (+896) ; XUID nul -> 0x8000FFFF (XamAvatarGetAssets en échec). Les avatars aléatoires
-// (XamAvatarGetMetadataRandom : avatars de l'OOBE Kinect, docs/kinect.md « OOBE ») ont identifiant et XUID nuls : identiques aux
+// (XamAvatarGetMetadataRandom : avatars de l'OOBE Kinect, docs/kinect_ui.md « OOBE ») ont identifiant et XUID nuls : identiques aux
 // zéros d'ici, jamais à l'identifiant (non nul) d'une vraie console. Pour un tel manifeste (XUID nul), l'identifiant rendu diffère
 // de celui du manifeste (octets inversés) : chemin « autre console », comme sur console. Manifeste à XUID non nul : zéros.
 namespace {

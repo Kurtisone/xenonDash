@@ -100,7 +100,7 @@ else
   echo "avertissement : kinect_probe non construit (--kinect-test indisponible)" >&2
 fi
 # Capteur Kinect (common/src/kinect) : libusb-1.0 (LGPL) embarquée, dash y est lié et une distribution peut ne pas l'avoir.
-# Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect.md).
+# Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect_voice.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
 [ -n "$USB" ] && cp -L "$USB" "$A/usr/bin/" && echo "libusb embarquée : $(basename "$USB")"
 # Portabilité SteamOS (glibc et libstdc++ plus anciennes que sur la machine de build Arch) : libstdc++/libgcc_s de la machine de

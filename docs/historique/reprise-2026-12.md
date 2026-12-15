@@ -119,3 +119,17 @@ Une seule branche `main` (= `origin/main`), aucune étiquette, aucun worktree pe
 `main`, poussée, puis suppression de la branche et du worktree. `.claude/` n'est pas versionné. Les données de l'utilisateur (`work/`, `firmware/`, jeux dans
 `~/XenonDash`) ne sont jamais dans le dépôt. Un build neuf du Dashboard exige les assets importés (`dashboards/2.0.13604.0-xam/assets/…`, par l'import au premier
 lancement) : sans eux la génération de code échoue (« DLL XEX not found: …Guide.AvatarMiniCreator.xex »).
+
+
+## États datés du 27/11 au 14/12 (retirés de `docs/REPRISE.md` le 15/12)
+
+- AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/XenonDash-Kinect.AppImage`, `tools/xd appimage`; native, XAM + avatar editor recompiled) validated Deck 27/11: hub, Guide, profiles, virtual keyboard, pads, libraries, Clock, resolution.
+- Fixed 1/12 evening, RECHECK on Deck: post-sign-in freeze (`XamIsUIActive` = HLE ∨ XAM export `0x81BFCB8C`+164; `DASH_UIACTIVE_SCENES=1` = old criterion); Kinect Tuner in settings → XAM; Vulkan present w/ bounded wait (Wayland).
+- Fixed 10/12, ✓ Deck: Kinect box black (stale XenosRecomp shipped by make_appimage → `banc.md`); KA rebuilt every launch: AppRun `wait_builds` (verify Deck, `PLAN.md`).
+- ✓ 4/12: skeleton tracked (state 2) on replay `rec4`/`rec5` in FIRSTUSE (`wt-squelette`); real sensor to verify.
+- 13/12: unhooked `dash.xex` XAM imports → recompiled XAM, `XamGetSystemVersion` = 13604 (was 0) → `xam_recompile.md`; ✓ bench, ✓ Deck 13/12 (Kinect, profile creation). A/B `DASH_XAM_IMPORTS=hle`.
+- ✓ Deck 13/12: new profile in Storage without restart. Trials Fusion relink failed (stale `pkg-config` path, fixed → `jeux.md`); full-game licence not yet seen.
+- 13/12 Trials: sign-in now handed to launched games (Deck check pending); float resolve fixed but race still white; title profile settings now saved (title-loaded broadcast, all title-mode games; Deck check pending) → `jeux.md`.
+- 13/12 « XAM natif » ✓ bench 10/10, Deck ✗: `dash.xex` imports → recompiled XAM (notifications, pads, content/storage/library, achievements; HLE left: network, launch), pad rumble wired → `xam_recompile.md`. Deck to check: Storage, Game Library, Play Game, profile delete, achievements.
+- 13/12 fixed ✓ bench, Deck to verify: profile delete, « Customize » (avatar choice), game names in Storage, Switch profile → menu (`xam_recompile.md`).
+- 14/12 ✓ bench, Deck ✗: package manager → XAM; first use as on console by default (dashboard tour ✓ end to end, Kinect OOBE shown w/ sensor, « Wave » step ✗ verified) → `xam_recompile.md`. Stuck on Deck: `DASH_FIRSTUSE=0`.

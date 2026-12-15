@@ -19,7 +19,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | deviceselector | `…\flash\` | `916D0000` | `84D00000` | untried |
 | ximecore | `…\flash\` | `91680000` | `84E00000` | IME, untried |
 | Guide_AvatarMiniCreator | `\sep\20352400\Guide.AvatarMiniCreator.xex` | `90100000` | `84F00000` | avatar choice |
-| dashnui | `\Device\Harddisk0\SystemExtPartition\20352400\dashnui.xex` | `9E490000` | `85000000` | NUI (`kinect.md`) |
+| dashnui | `\Device\Harddisk0\SystemExtPartition\20352400\dashnui.xex` | `9E490000` | `85000000` | NUI (`kinect_hle.md`) |
 | dash_nuihub | `…\20352400\dash.nuihub.xex` | `9CE80000` | `85400000` | Kinect Hub |
 | nuihud | `\sep\20352400\nuihud.xex` | | `85500000` | NUI HUD |
 | Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | | `85600000` | |

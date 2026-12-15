@@ -3217,7 +3217,7 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
   guest_base &= 0x1FFFFFFF;
   if (!export_buffer_) {
     // Tas READBACK (memoire cachee) : l'hote relit les fenetres a chaque recopie. En UPLOAD (ecriture combinee, non cachee), la
-    // lecture coutait ~70 ms par tampon de dashnui sur l'APU du Deck (mesure 5/12, kinect.md CAUSE 11).
+    // lecture coutait ~70 ms par tampon de dashnui sur l'APU du Deck (mesure 5/12, kinect_skeleton.md CAUSE 11).
     export_buffer_ = device_->createBuffer(
         RenderBufferDesc::ReadbackBuffer(uint64_t(kExportWindowSize) * kExportWindows, RenderBufferFlag::CONSTANT));
     export_memory_ = static_cast<uint8_t*>(export_buffer_->map());  // garde mappe (compteur de VMA sur 8 bits)
