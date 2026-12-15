@@ -27,7 +27,7 @@
 Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`): CAUSES 1-11, fixes, variables → `kinect_skeleton.md` "Black view", `kinect.md` "Variables". ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`.
 Open (order):
 1. Wave → Hub ✓ replay; Deck 10/12 (`6bcedc09`, log `221820`): 9.0 skeleton frames/s, tracking 100 %, wave stroke adapted 3 → 2 frames, player engaged (`XamNuiHudSetEngagedTrackingID` called by recompiled XAM, engaged 0 → 2: first time on Deck; 5/12 never). Hub opening by wave: ask user. Target ≤ 11 ms/buffer still unmeasured on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
-2. Tuner: angle ✓, ⚠ Deck 15/12 (user, AppImage 18:16, log ✗ yet): tracking calibration « Head not detected », Picture pane fully white; home thumbnail black with 2 white dots (hands tracked); Guide hand cursor absent; `--no-fullscreen --checklist` = checklist ignored (AppRun parsing stops at unknown option); `--checklist` alone recorded nothing: record block sat in the avatar branch of AppRun (fixed, rebuild AppImage); `[ngpu] ERREUR plan de coupe utilisateur non aligne sur les axes : ignore` ×3 in both Deck logs (`front_profile.cpp:581`, non-axis clip plane dropped) ? link to white Picture unmeasured; image ✓ bench 11/12 (HUD window coords, Tuner shaders NGPU, `SHADER_VERSION` 5), Deck ?; tracking test: player detected when rec6 tracks (out of range 16 s / 30 s), then « Not enough light »: PsCam 35 now applied (sensor ✗ tested → Deck; replay model) but invalid AE frames remain (`sub_9E6CA378` ?), "Picture" pane white → `kinect_ui.md`.
+2. Tuner: angle ✓, ⚠ Deck 15/12 (user, AppImage 18:16, log ✗ yet): tracking calibration « Head not detected », Picture pane fully white; home thumbnail black with 2 white dots (hands tracked); Guide hand cursor absent; `--no-fullscreen --checklist` = checklist ignored (AppRun stopped at first unknown arg) and `--checklist` alone recorded nothing (record block sat in the avatar branch): both fixed in `tools/appimage/AppRun` 15/12, ✗ verified (AppImage `18:36` predates the fix, log `183706` has no record line; rebuild or copy the new `AppRun`); `[ngpu] ERREUR plan de coupe utilisateur non aligne sur les axes : ignore` ×3 in both Deck logs (`front_profile.cpp:581`, non-axis clip plane dropped) ? link to white Picture unmeasured; image ✓ bench 11/12 (HUD window coords, Tuner shaders NGPU, `SHADER_VERSION` 5), Deck ?; tracking test: player detected when rec6 tracks (out of range 16 s / 30 s), then « Not enough light »: PsCam 35 now applied (sensor ✗ tested → Deck; replay model) but invalid AE frames remain (`sub_9E6CA378` ?), "Picture" pane white → `kinect_ui.md`.
 3. Kinect Sign in: profile list ✓ bench 11/12 (`bbfb4b20`, HUD clear per resolved EDRAM surface). Side handles/hand cursor empty on bench = XUI opacity 0, rendering correct (`11043b95`); ? appear only with tracked hand (bench: 0 % tracked during Sign in). Deck to test: open Sign in standing in front of sensor, hand raised → handles/cursor, profile pick, `EnrollForSignIn` → `kinect_ui.md`.
 4. OOBE FIRSTUSE: keys ✓ bench 11/12 (Continue disabled until 3 random avatars load: `XeKeysGetConsoleID` zeros = local avatar w/o XUID → fix lr-guarded); A → Network → Internet Connection. Avatars ✓ (BeginTiling clear). Kinect steps ✓ bench (NuiTroubleshooter.lex → NuiFirstUse "First, stand up" → Tuner → "Wave"); open: wave on real sensor (Deck), `dash.firstuse.xex` ∉ OOBE (Welcome slot, Hub Full) → `kinect_ui.md` "OOBE".
 5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
@@ -39,11 +39,11 @@ Open (order):
 
 | item | state |
 |---|---|
-| Audio: mics + « Xbox » voice | ✓ 15/12 (xenondash-20261215-182732-317047.log) |
+| Audio: mics + « Xbox » voice | ✓ 15/12 (xenondash-20261215-183706-318609.log) |
 | Audio calibration | ✗ 15/12 failed (user), cause ? |
-| Skeleton cadence | ✗ 15/12 max 21.8/s, tracking 100 % (target 30; bench 30.0); session 181805: 0 frames/s, 0 % tracked 9 min (Tuner « Head not detected », Picture white) |
-| Wave → Hub | ✓ 15/12 (xenondash-20261215-182732-317047.log) |
-| Tuner / Sign in / OOBE wave | ✗ |
+| Skeleton cadence | ✗ 15/12 Deck max 21.8/s (`182732`), 14.3/s (`183706`), tracking 100 %; bench 30.0 only w/o vsync (`NOWSI=120`; 22.5/s at 45 Hz): NUI frame = 1 per present(s) → Deck rate tied to fps (?); session `181805`: 0 frames/s, 0 % tracked 9 min (Tuner « Head not detected », Picture white) |
+| Wave → Hub | ✓ 15/12 (xenondash-20261215-183706-318609.log) |
+| Tuner / Sign in / OOBE wave | Tuner ✗ 15/12 (reachable, not working right; `183706`), Sign in ✓ 15/12 (user), OOBE ✗ not tested |
 | AppImage post-sign-in, Kinect Tuner settings, USB ACL | ✗ (Desktop + Game Mode) |
 | Avatar editor | ✗ |
 | Games: KA no recompile every launch (AppRun `wait_builds`) | ✗ |
