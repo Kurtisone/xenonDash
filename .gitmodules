@@ -1,10 +1,6 @@
 # Dépendances externes du runtime (runtime/thirdparty) : mêmes URL et commits que dans l'ancien dépôt xenondash-sdk.
 # update = none (moltenvk, vulkan-loader : macOS ; catch2 : tests du runtime) : `python3 tools/sous_modules.py --avec <nom>`.
 # Clone : git clone --recursive (ou git submodule update --init --recursive) ; voir docs/technique.md.
-[submodule "runtime/thirdparty/libmspack"]
-	path = runtime/thirdparty/libmspack
-	url = https://github.com/kyz/libmspack.git
-	shallow = true
 [submodule "runtime/thirdparty/glslang"]
 	path = runtime/thirdparty/glslang
 	url = https://github.com/KhronosGroup/glslang.git
@@ -39,10 +35,6 @@
 	url = https://github.com/catchorg/Catch2.git
 	shallow = true
 	update = none
-[submodule "runtime/thirdparty/utfcpp"]
-	path = runtime/thirdparty/utfcpp
-	url = https://github.com/nemtrif/utfcpp.git
-	shallow = true
 [submodule "runtime/thirdparty/vulkan-headers"]
 	path = runtime/thirdparty/vulkan-headers
 	url = https://github.com/KhronosGroup/Vulkan-Headers.git
@@ -76,10 +68,6 @@
 [submodule "runtime/thirdparty/cli11"]
 	path = runtime/thirdparty/cli11
 	url = https://github.com/CLIUtils/CLI11
-	shallow = true
-[submodule "runtime/thirdparty/o1heap"]
-	path = runtime/thirdparty/o1heap
-	url = https://github.com/pavel-kirienko/o1heap.git
 	shallow = true
 [submodule "runtime/thirdparty/sdl3"]
 	path = runtime/thirdparty/sdl3
