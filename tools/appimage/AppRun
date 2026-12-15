@@ -356,6 +356,12 @@ write_diag() {
   command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : diagnostic terminé" "Fichier à envoyer : $REPORT" 2>/dev/null
 }
 
+# --checklist : enregistrement du capteur (rejouable au banc : DASH_KINECT_REPLAY=<dossier>) ; XENONDASH_CHECKLIST_RECORD_N = nombre d'images (30/s)
+if [ "$CHECKLIST" = 1 ] && [ -n "$SESSION_LOG" ] && [ -z "${DASH_KINECT_RECORD:-}" ]; then
+  mkdir -p "$LOGDIR/records/$STAMP" && DASH_KINECT_RECORD="$LOGDIR/records/$STAMP" DASH_KINECT_RECORD_N="${XENONDASH_CHECKLIST_RECORD_N:-1800}" && export DASH_KINECT_RECORD DASH_KINECT_RECORD_N
+  echo "XenonDash --checklist : ouvrir Tuner, Sign in, éditeur d'avatar, Hub par la vague, calibration audio ; fermer le Dashboard ensuite (enregistrement : $DASH_KINECT_RECORD)"
+fi
+
 # Éditeur d'avatar (2e exécutable, AvatarEditor.xex recompilé) : le Dashboard cède la place au superviseur, qui relance l'AppImage avec
 # XENONDASH_EXE=avatar (le montage de l'AppImage d'où tournait le Dashboard disparaît avec lui). Chemin court : pas d'import ni de contrôle
 # de shaders, mêmes données, journal à part. Même XAM recompilé et mêmes modules (libdash_*.so) que le Dashboard.
@@ -368,11 +374,6 @@ if [ "${XENONDASH_EXE:-dash}" = avatar ]; then
     DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
   fi
   cd "$DATA" || exit 1
-# --checklist : enregistrement du capteur (rejouable au banc : DASH_KINECT_REPLAY=<dossier>) ; XENONDASH_CHECKLIST_RECORD_N = nombre d'images (30/s)
-if [ "$CHECKLIST" = 1 ] && [ -n "$SESSION_LOG" ] && [ -z "${DASH_KINECT_RECORD:-}" ]; then
-  mkdir -p "$LOGDIR/records/$STAMP" && DASH_KINECT_RECORD="$LOGDIR/records/$STAMP" DASH_KINECT_RECORD_N="${XENONDASH_CHECKLIST_RECORD_N:-1800}" && export DASH_KINECT_RECORD DASH_KINECT_RECORD_N
-  echo "XenonDash --checklist : ouvrir Tuner, Sign in, éditeur d'avatar, Hub par la vague, calibration audio ; fermer le Dashboard ensuite (enregistrement : $DASH_KINECT_RECORD)"
-fi
   run_main "$HERE/usr/bin/avatar" "$DATA/avatar.log" --game_data_root="$DATA" "$@"
 fi
 
