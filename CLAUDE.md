@@ -31,6 +31,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `test` | fast Python; `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |
 | `banc …` | manual try: `essai n [--etat E] [--capteur rec6]` → `joue n mots…` → `fin n`; `liste donnees refs shaders` |
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, data copy, PNG |
+| `radv [nom] --secs N --audio --env K=V --out f.png` | weston headless + RADV (real GPU), RSS/CPU per thread, PNG; `--audio`: real audio into private PulseAudio null sink → `audio.wav` analysed (nothing leaves the machine); `--installe`: weston+pulseaudio → `~/.cache/xenondash/radv` (Arch, gpgv-checked, auto at 1st run; no system install, no service) |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
 | `log f` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules |
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |

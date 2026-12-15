@@ -119,7 +119,7 @@ SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspac
 - AppRun options are read anywhere in the arguments; unknown ones (runtime cvars, `--no-fullscreen`) are passed to the Dashboard in order.
 - `--checklist`: Dashboard until closed, sensor recorded (`DASH_KINECT_RECORD`, `logs/records/<stamp>`, `XENONDASH_CHECKLIST_RECORD_N`=1800), then `tools/deck_checklist.py` reads the session log (mics, cadence, avatar editor, freezes), asks o/n for the rest → `*-checklist.json`; Linux side `tools/xd deck-report <json> --apply` fills the table in `REPRISE.md`.
 - Render always logged: surface, swapchain, 1st frame, acquire/present errors, % non-black pixels (frames 1,10,60,300,900,/3600); close attributed (« Window close requested by the window system » vs « SDL quit request »).
-- RADV+Wayland without session (dev, Renoir): weston 15 extracted to private dir (packages `weston libinput libevdev mtdev libwacom seatd libunwind lua libgudev`), `WESTON_MODULE_MAP`, `weston --backend=headless --renderer=gl --shell=kiosk-shell.so --debug`; client `WAYLAND_DISPLAY SDL_VIDEODRIVER=wayland VK_ICD_FILENAMES=…/radeon_icd.json`; capture `weston-screenshooter`. Xvfb+RADV impossible (✗ DRI3).
+- RADV+Wayland without session (dev, Renoir): `tools/xd radv` (`tools/radv.py`) = weston 15 + pulseaudio extracted privately (`~/.cache/xenondash/radv`, `pacman -Sp` URLs, gpgv), `weston --backend=headless --renderer=gl --shell=kiosk-shell.so --debug` (`--debug` required by `weston-screenshooter`), client `WAYLAND_DISPLAY SDL_VIDEODRIVER=wayland VK_ICD_FILENAMES=…/radeon_icd.json`. Xvfb+RADV impossible (✗ DRI3). Run-time dirs in `/run/user/$UID/xdradv-*`, removed at the end.
 
 ### Steam Deck
 
