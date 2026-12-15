@@ -385,6 +385,9 @@ class Renderer {
     bool present_ready = false;
   };
   static constexpr uint32_t kFramesInFlight = 2;
+  // Tampon de relecture de ReadHostTexture, reutilise tant que la taille ne change pas (WaitIdle avant chaque relecture : jamais en vol).
+  std::unique_ptr<plume::RenderBuffer> host_readback_;
+  uint64_t host_readback_size_ = 0;
   void WaitFrame(Frame& frame);
   void UseUploadBuffer(plume::RenderBuffer* buffer, uint8_t* memory, uint64_t size);
 

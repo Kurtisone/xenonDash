@@ -3263,8 +3263,13 @@ bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint3
 bool Renderer::ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
   width = texture.width;
   height = texture.height;
-  auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(width) * height * 4));
+  const uint64_t readback_size = uint64_t(width) * height * 4;
   WaitIdle();
+  if (!host_readback_ || host_readback_size_ != readback_size) {
+    host_readback_ = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(readback_size));
+    host_readback_size_ = readback_size;
+  }
+  auto& readback = host_readback_;
   Frame& frame = frames_[frame_];
   commands_ = frame.commands.get();
   commands_->begin();
