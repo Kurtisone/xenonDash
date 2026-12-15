@@ -69,6 +69,14 @@ else()
     rexglue_setup_target(@NAME@ GPU_PLUGINS xenos)
 endif()
 
+# Code recompile (partitions generees) : -O2 sans vectorisation ni deroulage de boucles. Mesure 15/12 sur 3 fichiers generes : -10 a
+# -26 % de CPU de compilation, objet plus petit ; code PPC lineaire (sauts, pas de boucles), semantique et virgule flottante inchangees.
+# Le dernier -O l'emporte sur le -O3 de CMAKE_CXX_FLAGS_RELEASE. XD_RECOMP_O3=ON : ancien reglage.
+option(XD_RECOMP_O3 "Code recompile en -O3 avec vectorisation (plus lent a compiler)" OFF)
+if(NOT XD_RECOMP_O3 AND TARGET @NAME@_recomp)
+    target_compile_options(@NAME@_recomp PRIVATE -O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops)
+endif()
+
 # XD_XAM : XAM 13604 recompile charge dans le processus du jeu (mode titre, common/src/dash_xam_host.h). Le runtime partage des Dashboards
 # (common/ : accroches du noyau, capteur Kinect, redirection des imports xam.xex), le HUD de XAM en rendu natif (hud_front.cpp), les
 # fonctions de l'executable appelees par les modules recompiles (libdash_*.so, poses a cote de l'executable) et le routage des imports

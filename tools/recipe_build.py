@@ -989,6 +989,9 @@ class Build:
                 total["n"] = n
                 prog.sub(a / n, f"compilation {a}/{n}")
         build_cmd = ["cmake", "--build", bdir, "-j", str(jobs), "--target", self.recipe["codegen"]["project"]]
+        # priorite basse : le Deck (Dashboard ouvert pendant la compilation) reste reactif ; sans effet quand la machine est libre
+        if shutil.which("nice"):
+            build_cmd = ["nice", "-n", "15"] + build_cmd
         if self.mode == "generic":
             build_cmd += ["--", "-k", "0"]     # toutes les erreurs d'un coup (ninja s'arrete sinon au premier fichier en echec)
         rc = run_logged(build_cmd, lp, on_line=on_line, check=self.mode != "generic")
