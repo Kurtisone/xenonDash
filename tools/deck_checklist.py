@@ -34,7 +34,7 @@ CADENCE_CIBLE = 25.0  # trames nouvelles/s ; cible du projet 30
 
 def detecte(chemin):
     """Résultats automatiques {clé: (état, preuve)} depuis un journal de session."""
-    micro, cadence, suivi, gels, stops, avatar, lancements = [], [], [], 0, 0, 0, 0
+    micro, cadence, suivi, pres, gels, stops, avatar, lancements = [], [], [], [], 0, 0, 0, 0
     with open(chemin, errors="replace") as f:
         for l in f:
             if "dash starting" in l:
@@ -44,10 +44,11 @@ def detecte(chemin):
                 if m:
                     micro.append(float(m.group(1)))
             if "[nui] cadence" in l:
-                m = re.search(r"([\d.]+) trames nouvelles/s, joueur suivi ([\d.]+) %", l)
+                m = re.search(r"([\d.]+) trames nouvelles/s, joueur suivi ([\d.]+) %(?:, ([\d.]+) presentations/s)?", l)
                 if m:
                     cadence.append(float(m.group(1)))
                     suivi.append(float(m.group(2)))
+                    pres.append(float(m.group(3)) if m.group(3) else None)
             if "[gel]" in l and "n'appelle plus" in l:
                 gels += 1
             if "[critical]" in l or "[FATAL]" in l or "*** STOP" in l:
@@ -59,7 +60,8 @@ def detecte(chemin):
         r["audio_micros"] = ("ok" if max(micro) > 0 else "ko", f"max {max(micro):.1f} trames/s ({len(micro)} mesures)")
     if cadence:
         mx = max(cadence)
-        r["cadence"] = ("ok" if mx >= CADENCE_CIBLE else "ko", f"max {mx:.1f} trames/s (cible 30), suivi max {max(suivi):.0f} %")
+        p = pres[cadence.index(mx)]
+        r["cadence"] = ("ok" if mx >= CADENCE_CIBLE else "ko", f"max {mx:.1f} trames/s (cible 30)" + (f" pour {p:.1f} présentations/s" if p is not None else "") + f", suivi max {max(suivi):.0f} %")
     if avatar:
         r["avatar"] = ("ok", f"{avatar} ligne(s) de lancement de l'éditeur (à confirmer à l'écran)")
     r["sans_gel"] = ("ko" if gels or stops else "ok", f"{gels} gel(s) [gel], {stops} critique(s)/STOP")

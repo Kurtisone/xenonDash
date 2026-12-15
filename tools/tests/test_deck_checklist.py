@@ -33,6 +33,11 @@ class Checklist(unittest.TestCase):
         self.assertEqual(r["avatar"][0], "ok")
         self.assertEqual(r["sans_gel"][0], "ok")
 
+    def test_cadence_avec_presentations(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = dc.detecte(self.ecrit(d, "j.log", "[nui] cadence des squelettes vus par dash : 30.0 appels/s, 14.3 trames nouvelles/s, joueur suivi 100 %, 28.6 presentations/s\n"))
+        self.assertIn("pour 28.6 présentations/s", r["cadence"][1])
+
     def test_cadence_faible_et_gel(self):
         with tempfile.TemporaryDirectory() as d:
             r = dc.detecte(self.ecrit(d, "j.log", "[nui] cadence des squelettes : 9.0 appels/s, 9.0 trames nouvelles/s, joueur suivi 100 %\n"

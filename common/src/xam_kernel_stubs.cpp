@@ -341,6 +341,11 @@ REX_HOOK_RAW(__imp__VdDisplayFatalError) {
   ctx.r3.u64 = 0;
 }
 
+namespace dash {
+// Nombre de VdSwap vus depuis le lancement (cadence des squelettes rapportee aux presentations : dash_xam_redirect.cpp).
+long VdSwapCount() { return g_vdswap_calls.load(); }
+}  // namespace dash
+
 // VdSwap : appel par lequel le code invite presente une image. Sans lui, le presentateur natif ne
 // recoit jamais d'image — d'ou un ecran noir meme quand le HUD dessine. Observation seule : on note
 // l'appel, puis on rend la main au runtime (qui fait le travail de presentation).
