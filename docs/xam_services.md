@@ -44,6 +44,25 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - signin calls MiniCreator if `XamPackageManagerGetFileSize` ≠0; index `system.manifest` (signed). `MountSystemExtPartition`: `<données>/SystemExtPartition` on `\Device\HostSystemExtPartition` + link (NullDevice would mask); `XboxKrnlVersion` = Dashboard.
 - `xenondash_import.py:build_system_ext` from `$SystemUpdate` (root manifest; `FFFE07DF0000000{1,2,6,8}` → `Content/0000000000000000/FFFE07DF/00008000/`; `Xna_TitleLauncher.xex` → `32000100/`; rest → `20352400/`), atomic via `.new`. Repair: `AppRun --system-ext-only`.
 
+### 13604 update zip: file usage (inventory 16/12)
+
+Measured: Dashboard boot 90 s, `--log_level=trace`, no sensor → Welcome ✓ (capture). VFS traces mounts only; ⚠ reads inside a package / `media:` not traced. Static: strings (ASCII/UTF-16BE) in decoded images of `flash/*.xex` + `sep/*.xex|lex`.
+
+| file | mounted at boot | referenced by | status |
+|---|---|---|---|
+| `…02` `AvatarAssetPack*.toc` | ✓ (`AvatarAssetPack:` link) | xam | ✓ |
+| `…06` themes/`ThemesIndex`/`parameters.ini`, `Wallpaper*` | ✗ (never opened) | dash (`ThemesIndex`, `Wallpaper`), livepack (`*Layer`) | ? to measure (Theme UI path) |
+| `…06` `*.AvatarAnimation`, `OobeIndex`, `ambient.xma`, `Nielsen.xma`, `sensorplace_TV.png` | ✗ | dash, NuiFirstUse, firstuse | ? first use / OOBE |
+| `…08` `*.gmsodf`, `NuiIdentity{NN,PCA}`, `NuiIdentityDbVersion` | ✗ (needs Kinect) | dash/dashnui (`gmsodf`), dashnui | ✓ gmsodf (`kinect.md`); Identity ✗ never opened |
+| `…08` `speech/*` | ✗ | dashnui, nuihub, Troubleshooters, firstuse | ? Deck |
+| `…01` `audios.bin` | ✗ (Kinect only) | xam, natalsu | ✓ (`kernel_kinect.cpp:217`) |
+| `…01` `2bl.bin`, `pmc.bin`, `detroit.bin`, `NuiCam*.bin`, `fwversions.txt` | ✗ | natalsu (`2bl`,`pmc`,`detroit`), xam (`fwversions`) | ? |
+| `…01` `crown*.png`, `milestone*.png` | ✗ | dash, xam | ? |
+| `su…` `$flash_xenon{c,jk}latin.xttp` | n/a | dash/xam/systemupdate: `file://media:/Xenon*Latin.xttp1\|2` (UTF-16) | ✗ not provided to `media:`; base `.xtt` = 6770 copies (`port_dashboard.py`) |
+| `su…` `xboxupd.bin`, `crl.bin`, `dae.bin` | n/a | systemupdate, systemupdate2pre only | ✗ useless (no online update) ? |
+| `su…` `$flash_*.xex`, `$install_extender` | n/a | boot | ✓ (`oddupd*`, `extender` images not decodable by `rexglue dump-xex`) |
+| `mediasite.xzp` | n/a | dash | ✓ in `20352400/` |
+
 ## Guide
 
 G → `ShowXamGuide` → `XamShowGuideUI` (772, `81898630`) → gatekeeper `8189F0D0` → msg `20004117` app 254 (`8187B960`) → `8000000B/80000007` (req `402E9B80`, scene +4) → `8189BE20` (scene 21015) → `818A21B0("hud.xex")`. Gatekeeper refuses (5) if `81BFCAE8`≠0 → `ShowXamGuide` sets it to 0 for call duration. Opener requires `81BFCAE8`+172≠0, +176≠0, +216=0; set by HUD thread (`818A2F90`→`818A2C98`) with `XeKeysGetStatus=4`. Boxes closed on B. `DASH_HUD_DISABLE=1`: Guide accepted invisible.
