@@ -914,7 +914,7 @@ class Build:
         except (OSError, ValueError, KeyError):
             pm4 = False
         ngpu_ext = pm4 or bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}" + ("n" if ngpu_ext else "")
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}r1" + ("n" if ngpu_ext else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return

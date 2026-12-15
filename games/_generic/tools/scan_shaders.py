@@ -10,9 +10,11 @@ decompressees : leurs shaders arrivent par la boucle « jouer -> reconstruire »
 Exception : les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
 decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage.
 """
+import array
 import hashlib
 import mmap
 import os
+import re
 import struct
 import sys
 
@@ -228,13 +230,99 @@ def containers(buf):
         else:
             i += 1
 
+# --- microcode brut (tableaux litteraux du code du jeu, sans en-tete de conteneur) ---------------------------------------------
+# Flux de controle (CF) de 48 bits, deux par groupe de 3 mots : execs (1-6, 13, 14) adressent des instructions de 3 mots a la suite
+# de la section CF ; ALLOC 12 ; NOP 0 (tout a zero). Taille = fin du dernier exec + 1 (mesure : 6 shaders inline de Trials Fusion).
+EXEC_OPS = frozenset((1, 2, 3, 4, 5, 6, 13, 14))
+END_OPS = frozenset((2, 4, 6, 14))
+CF_OPS = EXEC_OPS | {0, 12}
+RAW_MAX_DWORDS = 8192
+
+
+def raw_microcode_at(words, i):
+    """(type 'vs'|'ps', nombre de mots) si words[i:] commence par un microcode Xenos coherent, sinon None."""
+    n = len(words)
+    limit, end, nxt, ends, cfs, g = 0xFFF, 0, None, False, [], 0
+    while g < limit:   # section CF : jusqu'a l'adresse du premier exec
+        if g > 64 or i + 3 * g + 3 > n:
+            return None
+        lo, mid, hi = words[i + 3 * g:i + 3 * g + 3]
+        for cf in (lo | ((mid & 0xFFFF) << 32), (mid >> 16) | (hi << 16)):
+            op = (cf >> 44) & 0xF
+            if op not in CF_OPS or (op == 0 and cf):
+                return None
+            if op in EXEC_OPS:
+                a, c = cf & 0xFFF, (cf >> 12) & 7
+                if nxt is None:
+                    limit = min(limit, a)
+                elif a != nxt:
+                    return None
+                nxt = a + c
+                end = max(end, nxt)
+                ends = ends or op in END_OPS
+                cfs.append(cf)
+        g += 1
+    size = (end + 1) * 3   # mesure : le jeu charge une instruction apres la fin du dernier exec
+    if not cfs or not ends or g != limit or size > RAW_MAX_DWORDS or i + size > n:
+        return None
+    exports = set()
+    for cf in cfs:
+        a, c, seq = cf & 0xFFF, (cf >> 12) & 7, (cf >> 16) & 0xFFF
+        for k in range(c):
+            w0 = words[i + 3 * (a + k)]
+            if not (seq >> (2 * k)) & 1 and w0 & (1 << 15):   # ALU avec export
+                exports.add(w0 & 0x3F)
+    if not exports:
+        return None
+    return ("vs" if 62 in exports else "ps"), size
+
+
+_NIB_LO = bytes(1 if (b & 0xF) in (EXEC_OPS | {12}) else 0 for b in range(256))   # premier CF : jamais un NOP
+_NIB_HI = bytes(1 if (b >> 4) in CF_OPS else 0 for b in range(256))
+
+
+def raw_microcode(buf):
+    """Microcodes bruts alignes sur 4 octets : (decalage, type, mots)."""
+    buf = bytes(buf[:len(buf) & ~3])
+    words = array.array("I")
+    words.frombytes(buf)
+    if sys.byteorder == "little":
+        words.byteswap()
+    # prefiltre : mot i+1 bits 12-15 (octet 2) et mot i+2 bits 28-31 (octet 0) sont des operations de flux de controle
+    a = buf[2::4].translate(_NIB_LO)[1:]
+    b = buf[0::4].translate(_NIB_HI)[2:]
+    m = min(len(a), len(b))
+    both = (int.from_bytes(a[:m], "big") & int.from_bytes(b[:m], "big")).to_bytes(m, "big")
+    found, skip = [], -1
+    for hit in re.finditer(b"\x01", both):
+        i = hit.start()
+        if i < skip:
+            continue
+        r = raw_microcode_at(words, i)
+        if r:
+            found.append((i * 4, r[0], r[1]))
+            skip = i + r[1]
+    return found
+
+
+def synthetic_container(vertex, ucode_be):
+    """Meme conteneur que BuildContainer (pm4_reader.cpp) : en-tete D3D minimal + microcode."""
+    fields = 3 if vertex else 2
+    shader_bytes = 6 * 4 + fields * 4 + 16 * 4
+    virtual_size, physical_size = 0x24 + shader_bytes, len(ucode_be)
+    w = [0x102A1100 | (1 if vertex else 0), virtual_size, physical_size, 0x24, 0, 0, 0x24, 0, 0,
+         0, physical_size, 0, 0xFF00, 0, 16 << 5]
+    w += [0, 0, 0] if vertex else [0, 1]
+    w += [k | (5 << 4) | (k << 8) for k in range(16)]
+    return struct.pack(">%dI" % len(w), *w) + bytes(ucode_be)
+
 
 def main():
     game, image, out = sys.argv[1:4]
     missing = sys.argv[4] if len(sys.argv) > 4 else None
     os.makedirs(out, exist_ok=True)
     seen = set()
-    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0}
+    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0}
 
     def emit(data, tag):
         d = hashlib.sha1(data).hexdigest()
@@ -248,8 +336,17 @@ def main():
 
     # image decodee du XEX
     with open(image, "rb") as f:
-        for _, data in containers(f.read()):
-            emit(data, "image")
+        img = f.read()
+    ucodes = set()
+    for _, data in containers(img):
+        emit(data, "image")
+        ucodes.add(data[struct.unpack_from(">I", data, 4)[0]:])
+    # microcode brut dans l'image (shaders inline du jeu, sans conteneur : evite de les attendre d'une partie)
+    for off, kind, dwords in raw_microcode(img):
+        ucode = img[off:off + dwords * 4]
+        if ucode not in ucodes:
+            ucodes.add(ucode)
+            emit(synthetic_container(kind == "vs", ucode), "raw")
     # fichiers du jeu
     if game and game != "-":
         for dp, _, files in os.walk(game):
@@ -277,7 +374,7 @@ def main():
             if name.endswith(".bin"):
                 emit(open(os.path.join(missing, name), "rb").read(), "missing")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
-          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['missing']} manques ajoutes")
+          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['missing']} manques ajoutes")
 
 
 if __name__ == "__main__":
