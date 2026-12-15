@@ -1,0 +1,22 @@
+# Tests rapides (Python, sans assets ni GPU) à chaque poussée ; tests catch2 du runtime chaque nuit.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+jobs:
+  rapides:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/tests
+  runtime:
+    if: github.event_name == 'schedule'
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: python3 tools/xd test --runtime
