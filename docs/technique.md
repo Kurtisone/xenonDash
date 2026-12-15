@@ -60,6 +60,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 EOF
 ```
 `tools/container/in_container.sh`: runtime+Dashboard+AppImage (repo mounted at same path).
+Tracked binaries: only `runtime/tools/binutils/powerpc-none-elf-{as,ld,nm}` (PPC tests, fallback: `ppc_test_pipeline.cmake` prefers system `powerpc*-linux-gnu-*`/`powerpc-none-elf-*`); `tools/tests/test_depot.py` fails on any other.
 
 ## Porting a new version
 
