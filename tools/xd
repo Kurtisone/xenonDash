@@ -526,6 +526,7 @@ def c_worktree(a):
             sh(["cp", "-al", src, dst], dry=a.dry_run)
     if not a.no_submodules:
         sh(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], cwd=chem if not a.dry_run else base, dry=a.dry_run)
+        sh([sys.executable, os.path.join(ICI, "sous_modules.py")], cwd=chem if not a.dry_run else base, dry=a.dry_run)
     if a.dry_run:
         print(f"[simulation] reprise du runtime construit et du code généré de {base}")
     elif not a.no_submodules:  # l'empreinte du générateur comprend les sous-modules
