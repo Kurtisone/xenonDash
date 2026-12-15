@@ -20,7 +20,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ~ **Full calibration** (code 14, registration op 16): verify on sensor (`REPRISE.md`).
 - ~ **Deck, AppImage 1/12**: post-sign-in freeze, Kinect Tuner settings, USB ACL access → validate Desktop + Game Mode.
 - ~ **Avatar**: `AvatarEditor.xex` recompiled, ✓ bench, verify Deck. Left: Marketplace, branches `0x920E7EC0`/`0x92231D1C`, Family Settings, profile of lone pad 2 (`xam_recompile.md`).
-- ✗ **« signed out » toast**: sign-out bypasses XAM step that queues toast; find other path (not in `XN_`).
+- ? **« signed out » toast** (bench 15/12, `DASH_LOGON_TRACE=1`: Guide X → Yes = `XamUserLogon` flags `0x29` from `hud.xex` lr `913F9D80`): `sub_818B0200` queues `XNotifyQueueUI` 6-9 only if flag `0x20` clear (`r23 = ~flags>>5 & 1`, `818B0308`); `hud` and `signin` (`0x425`) both pass `0x20` → no toast, same recompiled code as console. `dash.xex` queues only type 34, `hud.xex` none. Probably by design (toast = XAM-initiated sign-out, e.g. pad loss); ✗ measured on console. Not a runtime bug: no fabricated toast.
 - ✗ **Xbox UI**: hub Achievements button; frozen box text (`XuiTextElementSetText`); `XamIsUIActive` still HLE for resolution box relaunches.
 - ✓ **Profile**: `XamUserReadProfileSettings(Ex)`/`Write` → XAM (13/12, ✓ bench; `xam_recompile.md`).
 - ✗ **Achievements** unlocked by a title, `XN_` notifications.
