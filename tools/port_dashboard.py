@@ -20,6 +20,7 @@ import glob
 import os
 import re
 import shutil
+import zipfile
 import signal
 import struct
 import subprocess
@@ -91,6 +92,12 @@ def stage_extract(a, ctx):
     if not os.path.exists(src):
         raise StageError(f"source introuvable : {src}")
     files = []  # fichiers « plats » (déjà extraits ou issus d'un paquet STFS)
+    if os.path.isfile(src) and zipfile.is_zipfile(src):
+        # archive zip d'une mise à jour : dézippée puis traitée comme un dossier (jamais copiée comme dash.xex)
+        zdir = os.path.join(ex, "zip")
+        with zipfile.ZipFile(src) as z:
+            z.extractall(zdir)
+        src = zdir
     if os.path.isfile(src) and not is_stfs(src):
         # dash.xex seul
         shutil.copy(src, os.path.join(ex, "$flash_dash.xex"))

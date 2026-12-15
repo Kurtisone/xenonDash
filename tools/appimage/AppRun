@@ -165,7 +165,11 @@ detect_side_files() {
       upd_dir() { find "$1" -maxdepth 1 -mindepth 1 -type d -iname '$systemupdate' 2>/dev/null | head -1; }
       if [ -z "$(upd_dir "$CACHE")" ] && [ ! -f "$CACHE/dash.xex" ]; then
         echo "XenonDash : dezippage de $(basename "$z") (une seule fois)" >&2
-        mkdir -p "$CACHE" && unzip -qo "$z" -d "$CACHE" 2>/dev/null
+        mkdir -p "$CACHE"
+        # unzip absent sur NixOS (et d'autres) : repli sur le module zipfile de Python (extractall refuse les chemins hors du dossier).
+        if command -v unzip >/dev/null 2>&1; then unzip -qo "$z" -d "$CACHE" 2>/dev/null
+        else python3 -I -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$z" "$CACHE" \
+          || echo "XenonDash : dezippage de $(basename "$z") impossible (ni unzip ni python3 zipfile)" >&2; fi
       fi
       D=$(upd_dir "$CACHE")
       if [ -n "$D" ]; then UPDATE=$D
