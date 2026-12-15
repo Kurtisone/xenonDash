@@ -12,6 +12,10 @@
 #include <execution>
 #include <filesystem>
 #include <map>
+#include <thread>
+#include <atomic>
+#include <vector>
+#include <algorithm>
 #include <smolv.h>
 #include <fmt/core.h>
 #include <string>
