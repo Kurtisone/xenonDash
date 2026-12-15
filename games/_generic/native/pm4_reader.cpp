@@ -156,7 +156,10 @@ void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords,
     }
   }
   // Les shaders en ligne n'ont pas de conteneur du jeu : celui du microcode, a son nom. (Un shader du jeu rechargé en ligne garde le sien.)
-  if (immediate && !sh.known) XdFrontRegisterSyntheticShader(sh.key, type == 0, BuildContainer(type == 0, sh.ucode.data(), dwords));
+  // Idem par adresse quand OnShaderCreate ne l'a jamais vu (PS BCFF66D9, VS 6E11F29E de Fusion) : microcode coherent seulement
+  // (flux de controle dans la taille chargee), un microcode pas encore ecrit ne produit ni cle ni dump.
+  const bool coherent = XdMicrocodeCfEnd(sh.ucode.data(), dwords) * 3 <= dwords;
+  if ((immediate || coherent) && !sh.known) XdFrontRegisterSyntheticShader(sh.key, type == 0, BuildContainer(type == 0, sh.ucode.data(), dwords));
 }
 
 void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
