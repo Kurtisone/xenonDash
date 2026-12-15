@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -60,6 +61,23 @@ uint32_t GpuSwap(uint32_t value, uint32_t endian) {   // ecriture de fence : bou
 const uint8_t* Phys(uint32_t address) { return rex::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF); }
 
 void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth);
+
+// Mesure (XD_PM4_TRACE=dossier) : chaque forme distincte de IM_LOAD / IM_LOAD_IMMEDIATE (type, debut, taille, mots du paquet) journalisee,
+// charge utile complete du paquet ecrite en dossier/<op>_<type>_<debut>_<taille>_<n>_<hash>.bin (grand boutisme).
+void TracePacket(Reader& r, uint32_t op, const uint8_t* a, uint32_t n) {
+  static const char* dir = std::getenv("XD_PM4_TRACE");
+  if (!dir || !*dir || n < 2) return;
+  const uint32_t start = Be32(a + 4) >> 16, size = Be32(a + 4) & 0xFFFF;
+  uint64_t h = 1469598103934665603ull;
+  for (uint32_t k = 0; k < n * 4; ++k) h = (h ^ a[k]) * 1099511628211ull;
+  static std::set<uint64_t> seen;
+  if (!seen.insert(h).second || seen.size() > 4000) return;
+  char name[320];
+  std::snprintf(name, sizeof name, "%s/%02X_t%u_s%u_z%u_n%u_%016llX.bin", dir, op, Be32(a) & 3, start, size, n - 2, (unsigned long long)h);
+  if (FILE* f = std::fopen(name, "wb")) { std::fwrite(a, 1, size_t(n) * 4, f); std::fclose(f); }
+  static int shown = 0;
+  if (shown++ < 300) REXLOG_INFO("pm4: trace {:02X} type {} debut {} taille {} mots du paquet {} (payload apres 2 mots : {})", op, Be32(a) & 3, start, size, n, n - 2);
+}
 
 void Run(Reader& r, const uint8_t* p, uint32_t words, int depth) {
   auto W = [&](uint32_t k) { return Be32(p + 4 * size_t(k)); };
@@ -118,13 +136,25 @@ std::vector<uint8_t> BuildContainer(bool vertex, const uint8_t* ucode_be, uint32
   return out;
 }
 
-void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords, bool immediate) {
+void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords, bool immediate, uint32_t start = 0, uint32_t address = 0) {
   Reader::Shader& sh = r.shader[type];
   sh.immediate = immediate;
   sh.dwords = dwords;
   if (!ucode || !dwords || dwords > 8192) { sh.ucode.clear(); sh.key = 0; sh.known = false; return; }
   sh.ucode.assign(ucode, ucode + size_t(dwords) * 4);
   sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
+  if (const uint32_t cf_end = XdMicrocodeCfEnd(sh.ucode.data(), dwords); cf_end * 3 > dwords) {   // le flux de controle sort du microcode charge
+    static std::set<uint64_t> shown;
+    if (shown.insert(sh.key ^ (uint64_t(immediate) << 63)).second && shown.size() <= 60) {
+      REXLOG_INFO("pm4: microcode tronque {} {} debut {} adresse {:08X} : {} mots ({} instr) pour un flux de controle jusqu'a l'instruction {} ; cle {:016X} connue {}",
+                  type ? "ps" : "vs", immediate ? "en ligne" : "par adresse", start, address, dwords, dwords / 3, cf_end, sh.key, sh.known);
+      if (const char* dir = std::getenv("XD_PM4_TRACE"); dir && *dir && !immediate && address) {   // memoire invitee au-dela de la taille chargee
+        char name[320];
+        std::snprintf(name, sizeof name, "%s/overflow_t%u_%016llX_%08X.bin", dir, type, (unsigned long long)sh.key, address);
+        if (FILE* f = std::fopen(name, "wb")) { std::fwrite(ucode, 1, size_t(cf_end) * 12 + 1200, f); std::fclose(f); }
+      }
+    }
+  }
   // Les shaders en ligne n'ont pas de conteneur du jeu : celui du microcode, a son nom. (Un shader du jeu rechargé en ligne garde le sien.)
   if (immediate && !sh.known) XdFrontRegisterSyntheticShader(sh.key, type == 0, BuildContainer(type == 0, sh.ucode.data(), dwords));
 }
@@ -155,14 +185,16 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
     case 0x27: {   // IM_LOAD (adresse | type, debut << 16 | taille en mots)
       const uint32_t at = A(0), type = at & 3, address = at & 0x1FFFFFFC, dwords = A(1) & 0xFFFF;
       ++r.im_loads;
+      TracePacket(r, 0x27, a, n);
       if (type == 0) r.vs = address, ++r.vs_loaded[address];
       else if (type == 1) r.ps = address, ++r.ps_loaded[address];
-      if (type < 2) LoadShader(r, type, Phys(address), dwords, false);
+      if (type < 2) LoadShader(r, type, Phys(address), dwords, false, A(1) >> 16, address);
       break;
     }
     case 0x2B:   // IM_LOAD_IMMEDIATE : microcode dans le paquet (type, debut << 16 | taille, mots)
       ++r.im_immediate;
-      if ((A(0) & 3) < 2) LoadShader(r, A(0) & 3, a + 8, A(1) & 0xFFFF, true);
+      TracePacket(r, 0x2B, a, n);
+      if ((A(0) & 3) < 2) LoadShader(r, A(0) & 3, a + 8, A(1) & 0xFFFF, true, A(1) >> 16, 0);
       break;
     case 0x22: case 0x36: {   // DRAW_INDX (viz, initiateur, [base, taille]) / DRAW_INDX_2 (initiateur)
       const uint32_t mode = r.regs[0x2208] & 7;   // RB_MODECONTROL
