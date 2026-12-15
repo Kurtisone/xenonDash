@@ -53,6 +53,21 @@ def sha(path):
     return h.hexdigest()
 
 
+def check_xex(src, pd, pe, log_path):
+    """xexinfo rend 0 même quand il ne décode rien : vérifier la marque XEX2 puis l'image PE produite, avec un message exploitable."""
+    with open(src, "rb") as f:
+        head = f.read(16)
+    size = os.path.getsize(src)
+    if head[:4] != b"XEX2":
+        raise SystemExit(f"{os.path.basename(src)} n'est pas un XEX2 (taille {size}, début {head.hex()}) : mauvais fichier extrait de la mise à jour")
+    pd.run([pd.XEXINFO, src, pe], log_path=log_path)
+    with open(pe, "rb") as f:
+        ok = f.read(2) == b"MZ"
+    if not ok:
+        tail = "\n".join(open(log_path, errors="replace").read().splitlines()[-5:])
+        raise SystemExit(f"{os.path.basename(src)} : XEX2 (taille {size}) mais xexinfo n'a pas produit d'image PE (chiffrement/compression/delta non gérés ?)\n{tail}")
+
+
 def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex) ; `extra_xex` : autres images dont les conteneurs
     s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes ; Guide.NuiTroubleshooter.xex pour hud). Lève pd.StageError."""
@@ -83,7 +98,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     if part in ("dash", "avatar"):  # mêmes conteneurs de shaders (D3D 2.0.20158 identique)
         src = xex
         pe = os.path.join(tmp, "dash.pe")
-        pd.run([pd.XEXINFO, src, pe], log_path=os.path.join(tmp, "dash_xexinfo.txt"))
+        check_xex(src, pd, pe, os.path.join(tmp, "dash_xexinfo.txt"))
         ds.extract(pe, bins)
         done, fails = ds.translate(bins, new, xenos_root, log=say)
         # VS de dash à export mémoire lus ensuite par dash : retraduits en mode NGPU (sinon export absent). CE950F3EB8C7788D : 3 passes
