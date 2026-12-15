@@ -142,9 +142,63 @@ int main(int argc, char** argv)
         for (auto& entry : shaders)
             work.push_back(&entry);
 
+        // XENOS_RECOMP_CACHE_DIR : cache disque par shader (<hash>.s = masque de specialisation u32 + SPIR-V smol-v ;
+        // <hash>.x = shader ecarte). L'appelant nomme le repertoire d'apres le binaire, shader_common.h et les modes
+        // (MICROCODE_KEY, NGPU) : un shader deja traduit n'est pas retraduit entre deux constructions.
+        const char* cacheDirEnv = getenv("XENOS_RECOMP_CACHE_DIR");
+        std::filesystem::path cacheDir = cacheDirEnv != nullptr ? cacheDirEnv : "";
+        if (cacheDirEnv != nullptr)
+            std::filesystem::create_directories(cacheDir);
+        std::atomic<uint32_t> cacheHits = 0;
+
         auto processShader = [&](auto& hashShaderPair)
             {
                 auto& shader = hashShaderPair.second;
+                std::filesystem::path cacheFile, cacheNeg;
+                if (cacheDirEnv != nullptr)
+                {
+                    cacheFile = cacheDir / fmt::format("{:016X}.s", hashShaderPair.first);
+                    cacheNeg = cacheDir / fmt::format("{:016X}.x", hashShaderPair.first);
+                    if (std::filesystem::exists(cacheNeg))
+                    {
+                        ++cacheHits;
+                        return;
+                    }
+                    if (FILE* cf = fopen(cacheFile.string().c_str(), "rb"))
+                    {
+                        uint32_t mask = 0;
+                        std::vector<uint8_t> blob;
+                        uint8_t buf[65536];
+                        size_t n = fread(&mask, 1, sizeof(mask), cf) == sizeof(mask) ? 1 : 0;
+                        while (n != 0 && (n = fread(buf, 1, sizeof(buf), cf)) > 0)
+                            blob.insert(blob.end(), buf, buf + n);
+                        fclose(cf);
+                        if (!blob.empty())
+                        {
+                            shader.specConstantsMask = mask;
+                            shader.spirv = std::move(blob);
+                            ++cacheHits;
+                            return;
+                        }
+                    }
+                }
+                auto writeCache = [&](bool ok)
+                    {
+                        if (cacheDirEnv == nullptr)
+                            return;
+                        auto tmp = (ok ? cacheFile : cacheNeg).string() + fmt::format(".{}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
+                        if (FILE* cf = fopen(tmp.c_str(), "wb"))
+                        {
+                            if (ok)
+                            {
+                                fwrite(&shader.specConstantsMask, 1, sizeof(uint32_t), cf);
+                                fwrite(shader.spirv.data(), 1, shader.spirv.size(), cf);
+                            }
+                            fclose(cf);
+                            std::error_code ec;
+                            std::filesystem::rename(tmp, ok ? cacheFile : cacheNeg, ec);
+                        }
+                    };
 
                 thread_local ShaderRecompiler recompiler;
                 recompiler = {};
@@ -153,6 +207,7 @@ int main(int argc, char** argv)
                 {
                     fmt::println("XenosRecomp : shader 0x{:X} ignoré (conteneur incohérent{}{})", hashShaderPair.first,
                     recompiler.invalidReason.empty() ? "" : " : ", recompiler.invalidReason);
+                    writeCache(false);
                     return;
                 }
 
@@ -172,6 +227,7 @@ int main(int argc, char** argv)
                     // Un shader que DXC refuse ne doit pas faire tomber tout le cache : il est écarté (le jeu journalise
                     // « not in the shader cache » et saute le dessin), les autres restent servis.
                     fmt::println("XenosRecomp : shader 0x{:X} ignoré (compilation DXC en échec)", hashShaderPair.first);
+                    writeCache(false);
                     return;
                 }
 
@@ -179,6 +235,7 @@ int main(int argc, char** argv)
                 assert(result);
 
                 spirv->Release();
+                writeCache(true);
 
                 size_t currentProgress = ++progress;
                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
@@ -204,6 +261,9 @@ int main(int argc, char** argv)
             for (auto& th : pool)
                 th.join();
         }
+
+        if (cacheDirEnv != nullptr)
+            fmt::println("Cache disque : {} shaders reutilises sur {}", cacheHits.load(), shaders.size());
 
         fmt::println("Creating shader cache...");
 

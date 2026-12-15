@@ -933,6 +933,15 @@ class Build:
                "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
         if ngpu_ext:
             env["XENOS_RECOMP_NGPU"] = "1"
+        # cache disque par shader (partage entre les cles de cache du jeu) : un shader deja traduit n'est pas retraduit quand seuls
+        # missing_shaders ou le codegen changent ; nom = binaire + shader_common.h + modes, les autres repertoires sont purges
+        objs_root = os.path.join(data_home(), "games", self.info["title_id"], "shader_objs")
+        objs_name = self.keyparts["xenosrecomp"] + ("n" if ngpu_ext else "")
+        env["XENOS_RECOMP_CACHE_DIR"] = os.path.join(objs_root, objs_name)
+        if os.path.isdir(objs_root):
+            for old in os.listdir(objs_root):
+                if old != objs_name:
+                    shutil.rmtree(os.path.join(objs_root, old), ignore_errors=True)
         run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))

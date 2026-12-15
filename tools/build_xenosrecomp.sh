@@ -6,6 +6,7 @@
 #   XENOS_RECOMP_MICROCODE_KEY=1  clés de cache = hachage du microcode (Skate)
 #   XENOS_RECOMP_NO_ZSTD=1        cache SPIR-V non compressé (Skate)
 #   XENOS_RECOMP_THREADS=N        nombre de threads de traduction (défaut : coeurs ; std::execution::par_unseq était séquentiel sans TBB)
+#   XENOS_RECOMP_CACHE_DIR=d      cache disque par shader (<hash>.s SPIR-V, <hash>.x écarté) ; le nom du répertoire doit encoder binaire, shader_common.h et modes
 #   XENOS_RECOMP_NGPU=1           rendu natif des Dashboards (export mémoire, Denorm, sommets en coordonnées de fenêtre)
 # Sans variable : sortie adaptée au Dashboard 360 (tables de constantes absentes, échantillonneurs non nommés).
 set -euo pipefail
