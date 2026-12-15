@@ -17,9 +17,9 @@ class RecipeError(Exception):
         self.details = details or {}    # contexte d'echec : ecrit dans failure.json
 
 
-# memoire reservee par tache de compilation : pic mesure 0,74 Go par clang (Trials Fusion, 13/12), marge x2. 2,2 Go limitaient le
-# Deck a 3 taches pour 8 fils.
-JOB_GB = 1.5
+# memoire reservee par tache de compilation : pic mesure 0,74 Go par clang (Trials Fusion, 13/12 ; 0,48 Go sur un fichier du Dashboard,
+# 15/12), marge x1,35. 1,5 Go (x2) limitait le Deck a 5-6 taches pour 8 fils.
+JOB_GB = 1.0
 
 
 def data_home():
