@@ -2185,6 +2185,7 @@ void Renderer::Draw(const DrawCall& call) {
     case 2: topology = RenderPrimitiveTopology::LINE_LIST; break;
     case 3: topology = RenderPrimitiveTopology::LINE_STRIP; break;
     case 4: topology = RenderPrimitiveTopology::TRIANGLE_LIST; break;
+    case 5: topology = RenderPrimitiveTopology::TRIANGLE_FAN; break;
     case 6: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;
     case 8:  // rectangle list: 3 vertices per rectangle, the 4th (v1 + v2 - v0) is built below
       topology = RenderPrimitiveTopology::TRIANGLE_LIST;
