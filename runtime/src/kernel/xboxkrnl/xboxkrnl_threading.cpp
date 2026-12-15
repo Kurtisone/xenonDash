@@ -817,7 +817,8 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, mapped_u32 previ
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
-  if (previous_count_ptr) {
+  // Une libération au-delà de la limite laisse le compteur et le compteur précédent de l'appelant intacts (amont f6681467).
+  if (previous_count_ptr && XSUCCEEDED(result)) {
     *previous_count_ptr = (uint32_t)previous_count;
   }
 
@@ -856,14 +857,11 @@ u32 NtCreateMutant_entry(mapped_u32 handle_out, ppc_ptr_t<X_OBJECT_ATTRIBUTES> o
   return X_STATUS_SUCCESS;
 }
 
-u32 NtReleaseMutant_entry(u32 mutant_handle, u32 unknown) {
-  // This doesn't seem to be supported.
-  // int32_t previous_count_ptr = SHIM_GET_ARG_32(2);
-
-  // Whatever arg 1 is all games seem to set it to 0, so whether it's
-  // abandon or wait we just say false. Which is good, cause they are
-  // both ignored.
-  assert_zero(unknown);
+u32 NtReleaseMutant_entry(u32 mutant_handle, mapped_u32 previous_count_ptr) {
+  // Le second argument est le pointeur du compte précédent (amont f6681467), pas un drapeau : un titre qui le renseigne ne doit
+  // plus déclencher d'assertion. XMutant ne compte pas les prises récursives (modèle d'objets amont non repris) : non écrit.
+  (void)previous_count_ptr;
+  // Abandon et attente sont ignorés par XMutant : faux.
   uint32_t priority_increment = 0;
   bool abandon = false;
   bool wait = false;
@@ -951,7 +949,7 @@ u32 NtSetTimerEx_entry(u32 timer_handle, mapped_u64 due_time_ptr,
   return result;
 }
 
-u32 NtCancelTimer_entry(u32 timer_handle, mapped_u32 current_state_ptr) {
+u32 NtCancelTimer_entry(u32 timer_handle, mapped_u8 current_state_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
   auto timer = REX_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);

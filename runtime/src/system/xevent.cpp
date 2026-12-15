@@ -74,18 +74,15 @@ void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {
 }
 
 int32_t XEvent::Set(uint32_t priority_increment, bool wait) {
-  event_->Set();
-  return 1;
+  return event_->Set() ? 1 : 0;
 }
 
 int32_t XEvent::Pulse(uint32_t priority_increment, bool wait) {
-  event_->Pulse();
-  return 1;
+  return event_->Pulse() ? 1 : 0;
 }
 
 int32_t XEvent::Reset() {
-  event_->Reset();
-  return 1;
+  return event_->Reset() ? 1 : 0;
 }
 
 void XEvent::Clear() {

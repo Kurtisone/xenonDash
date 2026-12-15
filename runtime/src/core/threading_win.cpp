@@ -208,9 +208,10 @@ class Win32Event : public Win32Handle<Event> {
  public:
   explicit Win32Event(HANDLE handle) : Win32Handle(handle) {}
   ~Win32Event() override = default;
-  void Set() override { SetEvent(handle_); }
-  void Reset() override { ResetEvent(handle_); }
-  void Pulse() override { PulseEvent(handle_); }
+  // Windows ne rend pas l'état précédent : 1 comme avant (seul Linux est ciblé).
+  bool Set() override { SetEvent(handle_); return true; }
+  bool Reset() override { ResetEvent(handle_); return true; }
+  bool Pulse() override { PulseEvent(handle_); return true; }
 };
 
 std::unique_ptr<Event> Event::CreateManualResetEvent(bool initial_state) {

@@ -273,16 +273,18 @@ class Event : public WaitHandle {
   // Sets the specified event object to the signaled state.
   // If this is a manual reset event the event stays signaled until Reset() is
   // called. If this is an auto reset event until exactly one wait is satisfied.
-  virtual void Set() = 0;
+  // Returns true when the event was signaled before the call (amont e2d2bee9).
+  virtual bool Set() = 0;
 
   // Sets the specified event object to the nonsignaled state.
   // Resetting an event that is already reset has no effect.
-  virtual void Reset() = 0;
+  // Returns true when the event was signaled before the call.
+  virtual bool Reset() = 0;
 
   // Sets the specified event object to the signaled state and then resets it to
   // the nonsignaled state after releasing the appropriate number of waiting
-  // threads.
-  virtual void Pulse() = 0;
+  // threads. Returns true when the event was signaled before the call.
+  virtual bool Pulse() = 0;
 };
 
 // Models a Win32-like semaphore object.
