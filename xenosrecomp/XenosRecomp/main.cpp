@@ -135,7 +135,14 @@ int main(int argc, char** argv)
 
         std::atomic<uint32_t> progress = 0;
 
-        std::for_each(std::execution::par_unseq, shaders.begin(), shaders.end(), [&](auto& hashShaderPair)
+        // std::execution::par_unseq est sequentiel sans TBB (libstdc++) : pool de threads explicite, un shader a la fois par
+        // thread (XENOS_RECOMP_THREADS pour borner, defaut = coeurs). Les objets thread_local vivent le temps du thread.
+        std::vector<std::pair<const XXH64_hash_t, RecompiledShader>*> work;
+        work.reserve(shaders.size());
+        for (auto& entry : shaders)
+            work.push_back(&entry);
+
+        auto processShader = [&](auto& hashShaderPair)
             {
                 auto& shader = hashShaderPair.second;
 
@@ -176,7 +183,27 @@ int main(int argc, char** argv)
                 size_t currentProgress = ++progress;
                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
                     fmt::println("Recompiling shaders... {}%", currentProgress / float(shaders.size()) * 100.0f);
-            });
+            };
+
+        {
+            unsigned threadCount = std::max(1u, std::thread::hardware_concurrency());
+            if (const char* env = getenv("XENOS_RECOMP_THREADS"))
+                threadCount = std::max(1, atoi(env));
+            threadCount = std::min<size_t>(threadCount, std::max<size_t>(1, work.size()));
+
+            std::atomic<size_t> next = 0;
+            std::vector<std::thread> pool;
+            for (unsigned t = 0; t < threadCount; ++t)
+            {
+                pool.emplace_back([&]()
+                    {
+                        for (size_t i; (i = next++) < work.size();)
+                            processShader(*work[i]);
+                    });
+            }
+            for (auto& th : pool)
+                th.join();
+        }
 
         fmt::println("Creating shader cache...");
 
