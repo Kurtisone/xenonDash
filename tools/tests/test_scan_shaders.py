@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""games/_generic/tools/scan_shaders.py : paquets `.pak` à entrées `LZX!` (flux construits à la main, sans donnée de jeu)."""
+"""games/_generic/tools/scan_shaders.py : paquets `.pak` à entrées `LZX!` et paquets UE3 `.xxx` (flux construits à la main, sans donnée de jeu)."""
 import importlib.util
 import os
 import struct
@@ -55,6 +55,69 @@ class TestPak(unittest.TestCase):
         buf[-3] ^= 0xFF
         list(ss.pak_entries(bytes(buf)))    # pas d'exception : entrée ignorée ou décodée
         self.assertEqual(list(ss.pak_entries(pak([(4, b"pas LZX", 7)]))), [])
+
+
+def conteneur_factice(n):
+    """Conteneur minimal (0x24 au décalage 20, comme ceux des paquets UE3 de Kinect Adventures!) + 4 n octets de microcode."""
+    uc = bytes(range(n)) * 4
+    return struct.pack(">9I", 0x102A1100, 0x30, len(uc), 0, 0, 0x24, 0x4C, 0, 0) + bytes(12) + uc
+
+
+def trame(donnees, ff=False):
+    """Trame XMemCompress (<= 32 Ko) : `<u16 BE stockée>` ou `FF <u16 BE réelle> <u16 BE stockée>` + flux LZX brut, puis fin."""
+    flux = flux_brut(donnees)
+    tete = b"\xff" + struct.pack(">HH", len(donnees), len(flux)) if ff else struct.pack(">H", len(flux))
+    return tete + flux + b"\0\0"
+
+
+def fragment(corps, ff=False):
+    """Fragment UE3 d'un seul bloc : tag, bloc 131072, total comprimé, total décompressé, {comprimé, décompressé}, bloc."""
+    bloc = trame(corps, ff)
+    return struct.pack(">6I", ss.UE3_TAG, ss.UE3_BLOCK, len(bloc), len(corps), len(bloc), len(corps)) + bloc
+
+
+def entete_ue3(no, eo, drapeaux, fragments):
+    """Résumé de paquet UE3 (v648) : 2 exports, `fragments` = [(décalage décompressé, taille, décalage comprimé, taille comprimée)]."""
+    e = struct.pack(">IHHI", ss.UE3_TAG, 17, 648, 0) + struct.pack(">i", 5) + b"None\0"
+    e += struct.pack(">8I", 9, 4, no, 2, eo, 0, 0, 0) + bytes(16) + bytes(16)
+    e += struct.pack(">I", 1) + bytes(12) + struct.pack(">II", 0x16E4, 0x110060) + struct.pack(">II", drapeaux, len(fragments))
+    return e + b"".join(struct.pack(">4I", *f) for f in fragments)
+
+
+def paquet_ue3(mode, conteneurs):
+    """mode : 'frag' (CompressionFlags 4, un fragment), 'entier' (paquet entier en un fragment), 'clair' (CompressionFlags 0)."""
+    noms = [b"None", b"Core", b"SeekFreeShaderCache", b"Texture2D"]
+    table = b"".join(struct.pack(">i", len(n) + 1) + n + b"\0" + bytes(8) for n in noms)
+    blob = b"".join(conteneurs)
+    h = len(entete_ue3(0, 0, 4 if mode == "frag" else 0, [(0, 0, 0, 0)] if mode == "frag" else []))
+    eo = h + len(table)
+    expo = struct.pack(">6iIIiiII", -1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0) + bytes(20)                       # Texture2D, vide
+    expo += struct.pack(">6iIIiiII", -1, 0, 0, 2, 0, 0, 0, 0, len(blob), eo + 136, 0, 0) + bytes(20)       # SeekFreeShaderCache
+    corps = table + expo + blob + bytes(50)
+    if mode == "frag":
+        frag = fragment(corps)
+        return entete_ue3(h, eo, 4, [(h, len(corps), h, len(frag))]) + frag
+    paquet = entete_ue3(h, eo, 0, []) + corps
+    return fragment(paquet, True) if mode == "entier" else paquet
+
+
+class PaquetUE3(unittest.TestCase):
+    def test_trames(self):
+        a, b = b"\x01\x02\x03", b"\x04\x05"
+        self.assertEqual(ss.xcompress_unframe(struct.pack(">H", 3) + a + b"\xff" + struct.pack(">HH", 9, 2) + b + b"\0\0" + b"zz"), a + b)
+        self.assertEqual(ss.xcompress_unframe(b"\0"), b"")
+
+    def test_conteneurs_des_trois_formes(self):
+        cs = [conteneur_factice(5), conteneur_factice(9)]
+        for mode in ("frag", "entier", "clair"):
+            blobs = list(ss.ue3_shader_caches(paquet_ue3(mode, cs)))
+            self.assertEqual(len(blobs), 1, mode)
+            self.assertEqual([c for _, c in ss.containers(blobs[0])], cs, mode)
+
+    def test_pas_un_paquet_ou_tronque(self):
+        self.assertEqual(list(ss.ue3_shader_caches(b"autre chose" * 20)), [])
+        paquet = paquet_ue3("frag", [conteneur_factice(4)])
+        self.assertEqual(list(ss.ue3_shader_caches(paquet[:len(paquet) - 60])), [])    # fragment tronqué : pas d'exception
 
 
 class MicrocodeBrut(unittest.TestCase):

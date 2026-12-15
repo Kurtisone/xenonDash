@@ -8,11 +8,13 @@ Un conteneur est accepte quand sa taille (virtuelle + physique) tient dans le fi
 l'en-tete vaut 0x24 (taille de l'en-tete), comme les conteneurs de la XDK. Les archives compressees (RefPack, zlib...) ne sont pas
 decompressees : leurs shaders arrivent par la boucle « jouer -> reconstruire » (la facade ecrit le microcode manquant).
 Exception : les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
-decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage.
+decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage. Les paquets UE3 `.xxx` (Kinect Adventures!, 709 fichiers, 1,7 Go) sont lus
+par leur table d'exports : seul l'export `SeekFreeShaderCache` est decode (blocs LZX de 128 Ko a la demande), en parallele.
 """
 import array
 import hashlib
 import mmap
+import multiprocessing
 import os
 import re
 import struct
@@ -36,8 +38,8 @@ class LzxError(Exception):
 
 
 def lzx_decode(src, out_size, window_bits=PAK_WINDOW_BITS):
-    """Decodeur LZX (format de libmspack/XMemCompress, sans filtre E8) d'un flux unique de `out_size` octets."""
-    npos = {20: 42, 21: 50}.get(window_bits, 2 * window_bits)    # nombre de « position slots » (libmspack)
+    """Decodeur LZX (format de libmspack/XMemCompress, sans filtre E8) d'un flux unique de `out_size` octets ; Huffman par tables."""
+    npos = {20: 42, 21: 50}.get(window_bits, 2 * window_bits)
     extra, base, total = [], [], 0
     for i in range(npos):
         e = 0 if i < 4 else min(17, (i - 2) // 2)
@@ -46,46 +48,71 @@ def lzx_decode(src, out_size, window_bits=PAK_WINDOW_BITS):
         total += 1 << e
     nmain = 256 + 8 * npos
     n = len(src)
-    st = {"pos": 0, "buf": 0, "nbits": 0}    # flux de mots little-endian de 16 bits lus du bit de poids fort
-
-    def bits(k):
-        while st["nbits"] < k:
-            p = st["pos"]
-            if p + 2 > n:
-                raise LzxError("flux tronque")
-            st["buf"] = (st["buf"] << 16) | src[p] | (src[p + 1] << 8)
-            st["pos"] = p + 2
-            st["nbits"] += 16
-        st["nbits"] -= k
-        v = st["buf"] >> st["nbits"]
-        st["buf"] &= (1 << st["nbits"]) - 1
-        return v
-
-    def align():
-        """Jette les bits restants du mot courant."""
-        drop = st["nbits"] % 16
-        st["nbits"] -= drop
-        st["buf"] &= (1 << st["nbits"]) - 1
+    # mots de 16 bits little-endian lus du bit de poids fort ; flux prolonge de zeros (un code peut deborder la fin)
+    words = [src[i] | (src[i + 1] << 8) for i in range(0, n - 1, 2)]
+    nw = len(words)
+    buf = nbits = wpos = 0
+    PAD = 4
 
     def build(lengths):
-        table, code = {}, 0
-        for ln in range(1, max(lengths) + 1 if lengths else 1):
+        m = max(lengths) if lengths else 0
+        if m == 0:
+            return (0, [])
+        size = 1 << m
+        table = [None] * size
+        code = 0
+        for ln in range(1, m + 1):
+            sh = m - ln
             for sym, l in enumerate(lengths):
                 if l == ln:
-                    table[(ln, code)] = sym
+                    start = code << sh
+                    if start >= size:
+                        raise LzxError("code de Huffman invalide")
+                    table[start:start + (1 << sh)] = [(sym, ln)] * (1 << sh)
                     code += 1
             code <<= 1
-        return table, (max(lengths) if lengths else 0)
+        return (m, table)
+
+    out = bytearray()
+    main_lens = [0] * nmain
+    len_lens = [0] * 249
+    r0 = r1 = r2 = 1
+    remaining = blen = btype = 0
+    main = length = aligned = None
+
+    def need(k):
+        nonlocal buf, nbits, wpos
+        while nbits < k:
+            if wpos < nw:
+                w = words[wpos]
+            elif wpos < nw + PAD:
+                w = 0
+            else:
+                raise LzxError("flux tronque")
+            buf = (buf << 16) | w
+            wpos += 1
+            nbits += 16
+
+    def bits(k):
+        nonlocal buf, nbits
+        need(k)
+        nbits -= k
+        v = buf >> nbits
+        buf &= (1 << nbits) - 1
+        return v
 
     def sym_of(tree):
-        table, maxlen = tree
-        code = 0
-        for ln in range(1, maxlen + 1):
-            code = (code << 1) | bits(1)
-            r = table.get((ln, code))
-            if r is not None:
-                return r
-        raise LzxError("code de Huffman invalide")
+        nonlocal buf, nbits
+        m, table = tree
+        if m == 0:
+            raise LzxError("code de Huffman invalide")
+        need(m)
+        e = table[(buf >> (nbits - m)) & ((1 << m) - 1)]
+        if e is None:
+            raise LzxError("code de Huffman invalide")
+        nbits -= e[1]
+        buf &= (1 << nbits) - 1
+        return e[0]
 
     def read_lengths(lens, first, last):
         pre = build([bits(4) for _ in range(20)])
@@ -106,12 +133,6 @@ def lzx_decode(src, out_size, window_bits=PAK_WINDOW_BITS):
             lens[i:i + run] = [val] * run
             i += run
 
-    out = bytearray()
-    main_lens = [0] * nmain
-    len_lens = [0] * 249
-    r0 = r1 = r2 = 1
-    remaining = blen = btype = 0
-    main = length = aligned = None
     if bits(1):
         raise LzxError("filtre E8 non pris en charge")
     while len(out) < out_size:
@@ -127,27 +148,37 @@ def lzx_decode(src, out_size, window_bits=PAK_WINDOW_BITS):
                 main = build(main_lens)
                 length = build(len_lens)
             elif btype == 3:
-                if st["nbits"] == 0:        # deja aligne : un mot de bourrage complet
-                    st["pos"] += 2
-                st["buf"] = st["nbits"] = 0
-                p = st["pos"]
+                if nbits == 0:
+                    wpos += 1
+                buf = nbits = 0
+                p = wpos * 2
                 if p + 12 > n:
                     raise LzxError("flux tronque")
                 r0, r1, r2 = (int.from_bytes(src[p + 4 * k:p + 4 * k + 4], "little") for k in range(3))
-                st["pos"] = p + 12
+                wpos = (p + 12) // 2
             else:
                 raise LzxError("type de bloc inconnu")
         start = len(out)
         run = min(remaining, (start // 32768 + 1) * 32768 - start, out_size - start)
         if btype == 3:
-            p = st["pos"]
+            p = wpos * 2
             out += src[p:p + run]
-            st["pos"] = p + run
+            p += run
             if run == remaining and blen & 1:
-                st["pos"] += 1
+                p += 1
+            wpos = p // 2
         else:
-            while len(out) < start + run:
-                m = sym_of(main)
+            mm, mt = main
+            end = start + run
+            while len(out) < end:
+                if nbits < mm:
+                    need(mm)
+                e = mt[(buf >> (nbits - mm)) & ((1 << mm) - 1)]
+                if e is None:
+                    raise LzxError("code de Huffman invalide")
+                nbits -= e[1]
+                buf &= (1 << nbits) - 1
+                m = e[0]
                 if m < 256:
                     out.append(m)
                     continue
@@ -164,23 +195,162 @@ def lzx_decode(src, out_size, window_bits=PAK_WINDOW_BITS):
                 elif slot == 2:
                     off, r2, r0 = r2, r0, r2
                 else:
-                    e = extra[slot]
-                    if btype == 2 and e >= 3:
-                        v = ((bits(e - 3) << 3) if e > 3 else 0) + sym_of(aligned)
+                    ex = extra[slot]
+                    if btype == 2 and ex >= 3:
+                        v = ((bits(ex - 3) << 3) if ex > 3 else 0) + sym_of(aligned)
                     else:
-                        v = bits(e) if e else 0
+                        v = bits(ex) if ex else 0
                     off = base[slot] - 2 + v
                     r2, r1, r0 = r1, r0, off
                 if off <= 0 or off > len(out):
                     raise LzxError("correspondance invalide")
-                for _ in range(mlen):
-                    out.append(out[-off])
+                if off >= mlen:
+                    out += out[-off:len(out) - off + mlen]
+                else:
+                    for _ in range(mlen):
+                        out.append(out[-off])
         if len(out) != start + run:
             raise LzxError("correspondance a cheval sur une trame")
         remaining -= run
         if len(out) % 32768 == 0:
-            align()
+            drop = nbits % 16
+            nbits -= drop
+            buf &= (1 << nbits) - 1
     return bytes(out)
+
+
+# ---- Paquets UE3 `.xxx` (Kinect Adventures! : 709 fichiers CookedXenon, 3 244 shaders dans les `SeekFreeShaderCache`) ----------
+# En-tete en clair (tout en grand-boutiste) : tag 0x9E2A83C1, version u16 (0x11 licence, 0x288 = 648), taille d'en-tete, FString
+# (dossier), indicateurs, (nombre, decalage) des noms / exports / imports, dependances, 4 u32, GUID 16, generations (u32 n, 12 o chacune),
+# moteur u32, cuiseur u32, CompressionFlags u32 (4 = LZX), puis tableau de fragments {decalage decompresse, taille, decalage comprime,
+# taille comprimee}. Les decalages des exports sont en coordonnees decompressees : [0, decalage du fragment 0) = en-tete en clair, puis
+# les fragments. Fragment comprime : tag, taille de bloc 131072, total comprime, total decompresse, {comprime, decompresse} par bloc,
+# puis les blocs : chacun est un flux LZX independant (fenetre 128 Ko) decoupe en trames XMemCompress, `<u16 BE taille>` (trame de 32 Ko)
+# ou `FF <u16 BE reelle> <u16 BE stockee>`, sans l'en-tete `LZX!` des `.pak` ; 0 = fin. Certains petits paquets (Core, Engine...) sont
+# un seul fragment sans en-tete de paquet (octets 4-8 = 0x20000) dont le contenu decode est le paquet complet (CompressionFlags 0).
+# Les shaders sont tous dans l'export `SeekFreeShaderCache` : seuls les blocs qui le couvrent (et ceux des tables d'en-tete) sont decodes.
+UE3_TAG = 0x9E2A83C1
+UE3_BLOCK = 131072
+SHADER_CACHE_SUFFIX = "ShaderCache"
+
+
+def xcompress_unframe(blk):
+    """Concatene les charges des trames XMemCompress d'un bloc (`<u16 BE>` ou `FF <u16 BE> <u16 BE>` + flux LZX)."""
+    p, parts = 0, []
+    while p + 2 <= len(blk):
+        if blk[p] == 0xFF:
+            c, h = int.from_bytes(blk[p + 3:p + 5], "big"), 5
+        else:
+            c, h = int.from_bytes(blk[p:p + 2], "big"), 2
+        if c == 0 or p + h + c > len(blk):
+            break
+        parts.append(blk[p + h:p + h + c])
+        p += h + c
+    return b"".join(parts)
+
+
+class Ue3Package:
+    """Lecture a la demande d'un paquet UE3 : `read(off, size)` en coordonnees decompressees, blocs decodes une seule fois."""
+
+    def __init__(self, buf):
+        if len(buf) < 0x30 or int.from_bytes(buf[0:4], "big") != UE3_TAG:
+            raise ValueError("pas un paquet UE3")
+        self.buf, self.cache, self.chunks = buf, {}, []
+        if int.from_bytes(buf[4:8], "big") == UE3_BLOCK:       # paquet entier comprime : un fragment dont le contenu est le paquet
+            self.head = b""
+            self.chunks.append((0, struct.unpack_from(">I", buf, 12)[0], 0))
+            self.summary = self.read(0, 0x200)
+            return
+        self.summary = buf
+        p = 12 + 4 + struct.unpack_from(">i", buf, 12)[0] + 4 + 7 * 4 + 16 + 16
+        gen = struct.unpack_from(">I", buf, p)[0]
+        p += 4 + 12 * gen + 8
+        flags, count = struct.unpack_from(">II", buf, p)
+        if flags not in (0, 4) or count > 4096:
+            raise ValueError("indicateurs de compression inconnus")
+        self.head = b""
+        if flags == 4:
+            for i in range(count):
+                uo, us, co, cs = struct.unpack_from(">4I", buf, p + 8 + 16 * i)
+                self.chunks.append((uo, us, co))
+            self.head = bytes(buf[:self.chunks[0][0]]) if self.chunks else b""
+
+    def _block(self, ci, bi):
+        key = (ci, bi)
+        if key not in self.cache:
+            uo, us, co = self.chunks[ci]
+            tag, bs, _, ut = struct.unpack_from(">4I", self.buf, co)
+            if tag != UE3_TAG or bs != UE3_BLOCK:
+                raise LzxError("fragment UE3 inconnu")
+            nb = (ut + bs - 1) // bs
+            p = co + 16 + 8 * nb
+            for k in range(bi):
+                p += struct.unpack_from(">I", self.buf, co + 16 + 8 * k)[0]
+            c, u = struct.unpack_from(">II", self.buf, co + 16 + 8 * bi)
+            self.cache[key] = lzx_decode(xcompress_unframe(self.buf[p:p + c]), u, PAK_WINDOW_BITS)
+        return self.cache[key]
+
+    def read(self, off, size):
+        if not self.chunks:
+            return bytes(self.buf[off:off + size])
+        out = bytearray()
+        end = off + size
+        if off < self.chunks[0][0]:
+            out += self.head[off:min(end, len(self.head))]
+            off = len(out) + off
+        for ci, (uo, us, _) in enumerate(self.chunks):
+            if off >= end:
+                break
+            if off >= uo + us or end <= uo:
+                continue
+            for bi in range((off - uo) // UE3_BLOCK, (min(end, uo + us) - uo - 1) // UE3_BLOCK + 1):
+                blk = self._block(ci, bi)
+                lo = max(off, uo + bi * UE3_BLOCK)
+                hi = min(end, uo + bi * UE3_BLOCK + len(blk))
+                out += blk[lo - uo - bi * UE3_BLOCK:hi - uo - bi * UE3_BLOCK]
+                off = hi
+        return bytes(out)
+
+
+def ue3_shader_caches(buf):
+    """Generateur du contenu (octets decodes) des exports `*ShaderCache` d'un paquet UE3 ; vide si ce n'en est pas un."""
+    try:
+        pkg = Ue3Package(buf)
+        if pkg.chunks and pkg.chunks[0][0] == 0:               # paquet entier : l'en-tete est le contenu decode
+            s = pkg.read(0, 0x100)
+        else:
+            s = pkg.summary
+        p = 12 + 4 + struct.unpack_from(">i", s, 12)[0]
+        _, name_n, name_o, exp_n, exp_o, imp_n, imp_o = struct.unpack_from(">7I", s, p)
+        if name_n > 100000 or exp_n > 100000:
+            return
+        # table des noms : FString + 8 octets ; on lit d'abord par morceaux jusqu'a la fin de la table
+        ends = [o for o in (exp_o, imp_o) if o > name_o]    # la table des noms precede imports et exports
+        names, data = [], pkg.read(name_o, min(ends) - name_o if ends else 0)
+        r = 0
+        for _ in range(name_n):
+            ln = struct.unpack_from(">i", data, r)[0]
+            r += 4
+            if ln > 0:
+                names.append(data[r:r + ln - 1].decode("latin1"))
+                r += ln
+            else:
+                names.append(data[r:r - 2 * ln - 2].decode("utf-16-be"))
+                r += -2 * ln
+            r += 8
+        wanted = {i for i, n in enumerate(names) if n.endswith(SHADER_CACHE_SUFFIX)}
+        if not wanted:
+            return
+        q = exp_o
+        for _ in range(exp_n):
+            head = pkg.read(q, 48)
+            nm = struct.unpack_from(">i", head, 12)[0]
+            size, off, _, nn = struct.unpack_from(">iiII", head, 32)
+            q += 68 + 4 * nn
+            if nm in wanted and 0 < size < (64 << 20):
+                yield pkg.read(off, size)
+    except (LzxError, struct.error, ValueError, IndexError, OverflowError):
+        return
 
 
 def pak_entries(buf):
@@ -224,7 +394,7 @@ def containers(buf):
         flags, vsize, psize = struct.unpack_from(">III", buf, i)
         size = vsize + psize
         if ((flags & 0xFFFFFF00) == 0x102A1100 and flags & 0xFE == 0 and 0 < size <= n - i and size < 0x400000
-                and 0x24 in struct.unpack_from(">II", buf, i + 12)):
+                and 0x24 in struct.unpack_from(">III", buf, i + 12)):
             yield i, bytes(buf[i:i + size])
             i += size
         else:
@@ -317,12 +487,23 @@ def synthetic_container(vertex, ucode_be):
     return struct.pack(">%dI" % len(w), *w) + bytes(ucode_be)
 
 
+def ue3_containers(path):
+    """Conteneurs des `SeekFreeShaderCache` d'un paquet UE3 (fichier decode a la demande) ; liste vide si ce n'en est pas un."""
+    try:
+        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            if m[0:4] != b"\x9e\x2a\x83\xc1":
+                return []
+            return [data for blob in ue3_shader_caches(m) for _, data in containers(blob)]
+    except (OSError, ValueError):
+        return []
+
+
 def main():
     game, image, out = sys.argv[1:4]
     missing = sys.argv[4] if len(sys.argv) > 4 else None
     os.makedirs(out, exist_ok=True)
     seen = set()
-    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0}
+    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0, "ue3": 0}
 
     def emit(data, tag):
         d = hashlib.sha1(data).hexdigest()
@@ -348,6 +529,7 @@ def main():
             ucodes.add(ucode)
             emit(synthetic_container(kind == "vs", ucode), "raw")
     # fichiers du jeu
+    ue3 = []
     if game and game != "-":
         for dp, _, files in os.walk(game):
             for name in sorted(files):
@@ -356,6 +538,8 @@ def main():
                     size = os.path.getsize(p)
                     if size < 0x30:
                         continue
+                    if name.lower().endswith(".xxx"):
+                        ue3.append(p)
                     with open(p, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
                         stats["files"] += 1
                         stats["bytes"] += size
@@ -368,13 +552,25 @@ def main():
                                     emit(data, "game")
                 except (OSError, ValueError):
                     continue
+    # paquets UE3 comprimes (LZX) : decodes en parallele, seuls les `SeekFreeShaderCache` (blocs de 128 Ko) le sont
+    if ue3:
+        try:
+            with multiprocessing.Pool(min(len(ue3), os.cpu_count() or 1)) as pool:
+                results = pool.imap(ue3_containers, ue3, 4)
+                for found in results:
+                    for data in found:
+                        emit(data, "ue3")
+        except OSError:
+            for p in ue3:
+                for data in ue3_containers(p):
+                    emit(data, "ue3")
     # shaders manques (microcode ecrit par la facade pendant une partie)
     if missing and os.path.isdir(missing):
         for name in sorted(os.listdir(missing)):
             if name.endswith(".bin"):
                 emit(open(os.path.join(missing, name), "rb").read(), "missing")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
-          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['missing']} manques ajoutes")
+          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {len(ue3)} paquets UE3, {stats['missing']} manques ajoutes")
 
 
 if __name__ == "__main__":
