@@ -522,7 +522,14 @@ class PosixCondition<Event> : public PosixConditionBase {
   virtual ~PosixCondition() = default;
 
   bool Signal() override {
+    Set();
+    return true;
+  }
+
+  // Signale l'événement ; rend vrai s'il l'était avant l'appel (amont e2d2bee9 : KeSetEvent rend l'état précédent).
+  bool Set() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
+    const bool was_signaled = signal_;
     if (manual_reset_) {
       // On Windows and the 360 kernel, SetEvent satisfies every wait that is
       // in progress at that moment; a ResetEvent right after (the Set/Reset
@@ -532,7 +539,7 @@ class PosixCondition<Event> : public PosixConditionBase {
       signal_ = true;
       release_boundary_ = next_ticket_;
       cond_.notify_all();
-      return true;
+      return was_signaled;
     }
     // Auto-reset: on Windows, SetEvent with a waiting thread hands the signal
     // to that thread inside the kernel, so a thread that starts waiting
@@ -549,12 +556,14 @@ class PosixCondition<Event> : public PosixConditionBase {
       signal_ = true;
     }
     cond_.notify_all();
-    return true;
+    return was_signaled;
   }
 
-  void Reset() {
+  bool Reset() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
+    const bool was_signaled = signal_;
     signal_ = false;
+    return was_signaled;
   }
 
  private:
@@ -1101,17 +1110,23 @@ class PosixCondition<Thread> : public PosixConditionBase {
     }
     WaitStarted();
     bool is_current_thread = pthread_self() == thread_;
+    bool already_suspended;
     {
       std::unique_lock<std::mutex> lock(state_mutex_);
       if (out_previous_suspend_count) {
         *out_previous_suspend_count = suspend_count_;
       }
       state_ = State::kSuspended;
-      ++suspend_count_;
+      already_suspended = suspend_count_++ > 0;
     }
 
     if (is_current_thread) {
       WaitSuspended();
+      return true;
+    }
+    // Déjà suspendu (par exemple créé suspendu) : un second signal laisserait un gestionnaire attendre un jeton que Resume
+    // ne postera pas (un seul à 1 -> 0), le fil resterait parqué après le dernier Resume (amont d48a36c4).
+    if (already_suspended) {
       return true;
     }
 
@@ -1452,14 +1467,15 @@ class PosixEvent : public PosixConditionHandle<Event> {
   PosixEvent(bool manual_reset, bool initial_state)
       : PosixConditionHandle(manual_reset, initial_state) {}
   ~PosixEvent() override = default;
-  void Set() override { handle_.Signal(); }
-  void Reset() override { handle_.Reset(); }
-  void Pulse() override {
+  bool Set() override { return handle_.Set(); }
+  bool Reset() override { return handle_.Reset(); }
+  bool Pulse() override {
     using namespace std::chrono_literals;
-    handle_.Signal();
+    const bool was_signaled = handle_.Set();
     MaybeYield();
     Sleep(10us);
     handle_.Reset();
+    return was_signaled;
   }
 };
 

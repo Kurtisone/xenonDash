@@ -63,3 +63,21 @@ TEST_CASE("An unsatisfied multiple wait times out and leaves the event usable", 
   REQUIRE(r.second == 0);
   REQUIRE(rex::thread::WaitAny(handles, 2, false, 10ms).first == WaitResult::kTimeout);  // auto-reset consommé
 }
+
+// Set, Reset et Pulse rendent l'état d'avant l'appel (KeSetEvent/KeResetEvent, amont e2d2bee9).
+TEST_CASE("Event Set Reset and Pulse report the previous signal state", "[thread][event]") {
+  auto manual = Event::CreateManualResetEvent(false);
+  REQUIRE_FALSE(manual->Set());
+  REQUIRE(manual->Set());
+  REQUIRE(manual->Reset());
+  REQUIRE_FALSE(manual->Reset());
+  REQUIRE_FALSE(manual->Pulse());
+  REQUIRE_FALSE(manual->Reset());  // le Pulse laisse l'événement non signalé
+  manual->Set();
+  REQUIRE(manual->Pulse());
+
+  auto automatic = Event::CreateAutoResetEvent(true);
+  REQUIRE(automatic->Set());  // déjà signalé, aucun fil en attente
+  REQUIRE(automatic->Reset());
+  REQUIRE_FALSE(automatic->Reset());
+}

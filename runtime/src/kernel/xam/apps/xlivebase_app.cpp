@@ -55,6 +55,33 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       REXKRNL_DEBUG("CXLiveLogon::GetServiceInfo({:08X}, {:08X})", buffer_ptr, buffer_length);
       return 0x80151802;  // ERROR_CONNECTION_INVALID
     }
+    case 0x0005800E: {
+      // XUserMuteListQuery(dwUserIndex, XuidRemoteTalker, pfOnMuteList) (amont #760) :
+      //   buffer_ptr    = { be_u32 user_index, u32 pad, be_u64 xuid, be_u32 out_result }
+      //   buffer_length = pointeur invité vers le BOOL pfOnMuteList.
+      // Console hors ligne : personne n'est en sourdine. Les écritures ne partent que vers des adresses invitées inscriptibles.
+      REXKRNL_DEBUG("XUserMuteListQuery({:08X}, {:08X})", buffer_ptr, buffer_length);
+      auto u32_writable = [this](uint32_t addr) -> bool {
+        if (!addr || addr > 0xFFFFFFFCu) {
+          return false;
+        }
+        for (uint32_t a : {addr, addr + 3}) {
+          auto* heap = memory_->LookupHeap(a);
+          uint32_t protect = 0;
+          if (!heap || !heap->QueryProtect(a, &protect) || !(protect & memory::kMemoryProtectWrite)) {
+            return false;
+          }
+        }
+        return true;
+      };
+      if (u32_writable(buffer_length)) {
+        memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(buffer_length), 0);
+      }
+      if (buffer_ptr && buffer_ptr <= 0xFFFFFFECu && u32_writable(buffer_ptr + 16)) {
+        memory::store_and_swap<uint32_t>(buffer + 16, 0);
+      }
+      return X_E_SUCCESS;
+    }
     case 0x00058020: {
       // 0x00058004 is called right before this.
       // We should create a XamEnumerate-able empty list here, but I'm not
