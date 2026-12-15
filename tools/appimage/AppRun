@@ -306,6 +306,13 @@ run_main() {
   rc=0
   while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD"; rc=$?; done
   wait "$CHILD" 2>/dev/null; r2=$?; [ "$r2" != 127 ] && rc=$r2
+  if [ "$rc" = 127 ]; then  # bibliothèque absente : les nommer (NixOS n'a ni /usr/lib ni ldconfig)
+    miss=$(ldd "$exe" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+    [ -n "$miss" ] && echo "XenonDash : bibliothèques de l'hôte introuvables : $miss"
+    if [ -e /etc/NIXOS ]; then
+      echo "XenonDash : NixOS : l'AppImage n'embarque pas Vulkan/X11/Wayland ; lancer via « appimage-run » (nixpkgs) ou activer programs.nix-ld avec vulkan-loader, libX11, libxcb, wayland, libxkbcommon"
+    fi
+  fi
   if [ "$rc" -gt 128 ]; then
     sig=$((rc - 128)); name=$(kill -l "$sig" 2>/dev/null)
     echo "XenonDash : $(basename "$exe") terminé par le signal $sig (${name:-?}) (code $rc)"
