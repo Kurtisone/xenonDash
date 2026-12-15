@@ -27,6 +27,7 @@ struct ShaderRecompiler : StringBuffer
 {
     uint32_t indentation = 0;
     bool isPixelShader = false;
+    std::string invalidReason;   // cause lisible de `invalid`
     bool invalid = false;   // conteneur incohérent (table de définitions hors bornes) : le shader est écarté par l'appelant
     bool usesMemoryExport = false;
     bool memExportExt = false;  // export memoire (eA/eM) : rendu natif des Dashboards (XENOS_RECOMP_NGPU)
