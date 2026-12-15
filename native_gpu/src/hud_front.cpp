@@ -468,22 +468,32 @@ bool CopyVsPhysical(const uint8_t* base, uint32_t vs_obj, std::vector<uint8_t>& 
 
 // ---- fin d'image : le noyau soumet, l'image resolue est relue et publiee ----
 void PublishOverlay() {
-  std::vector<uint8_t> rgba;
+  // Vecteur reutilise d'une image a l'autre (echange avec g_overlay.rgba plus bas) : pas de reallocation de w*h*4 octets par image.
+  static std::vector<uint8_t> rgba;
   uint32_t w = 0, h = 0;
   if (!g.dest || !g.core->renderer().ReadResolved(g.dest, rgba, w, h)) return;
-  // La cible resolue est en ordre memoire BGRA : on la remet en RGBA une fois ici.
-  for (size_t i = 0; i < size_t(w) * h; ++i) std::swap(rgba[4 * i], rgba[4 * i + 2]);
   bool visible = false, has_pixels = false;
   {
     size_t pixels = 0;
     uint32_t amax = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
-    for (size_t i = 0; i < size_t(w) * h; ++i) {
-      const uint32_t a = rgba[4 * i + 3];
-      if (!a) continue;
-      ++pixels;
-      amax = std::max(amax, a);
-      const uint32_t x = uint32_t(i % w), y = uint32_t(i / w);
-      x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+    // La cible resolue est en ordre memoire BGRA : on la remet en RGBA ici, dans la meme passe que le balayage de l'alpha.
+    for (uint32_t y = 0; y < h; ++y) {
+      uint32_t* row = reinterpret_cast<uint32_t*>(rgba.data()) + size_t(y) * w;
+      uint32_t rmin = w, rmax = 0, rcount = 0, ramax = 0;
+      for (uint32_t x = 0; x < w; ++x) {
+        const uint32_t v = row[x];
+        row[x] = (v & 0xFF00FF00u) | ((v & 0xFFu) << 16) | ((v >> 16) & 0xFFu);
+        const uint32_t a = v >> 24;
+        if (!a) continue;
+        ++rcount;
+        ramax = std::max(ramax, a);
+        rmin = std::min(rmin, x);
+        rmax = x;
+      }
+      if (!rcount) continue;
+      pixels += rcount;
+      amax = std::max(amax, ramax);
+      x0 = std::min(x0, rmin); x1 = std::max(x1, rmax); y0 = std::min(y0, y); y1 = y;
     }
     // Visible : au moins quelques pixels notablement opaques (une image au repos peut garder des pixels d'alpha tres faible).
     visible = pixels >= 16 && amax >= 8;
@@ -541,7 +551,7 @@ void PublishOverlay() {
   {
     std::lock_guard<std::mutex> lock(g_overlay.mutex);
     changed = g_overlay.visible != visible;
-    g_overlay.rgba = std::move(rgba);
+    std::swap(g_overlay.rgba, rgba);  // l'ancien tampon de l'overlay sert a la relecture suivante
     g_overlay.w = w;
     g_overlay.h = h;
     g_overlay.visible = visible;
