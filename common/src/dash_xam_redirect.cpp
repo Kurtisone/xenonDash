@@ -48,6 +48,10 @@ bool SensorPresent();               // common/src/kernel_kinect.cpp : capteur Ki
 bool WaitXamReady(int timeout_ms);  // idem : attend l'état « prêt » (12) de la machine d'état du capteur de XAM
 }
 
+namespace dash {
+long VdSwapCount() __attribute__((weak));  // common/src/xam_kernel_stubs.cpp : presentations (VdSwap) depuis le lancement
+}
+
 namespace ngpu {
 // Vrai tant que le HUD de XAM (boite de message, clavier...) a quelque chose a montrer (native_gpu/src/hud_front.cpp, palier N2) ;
 // symbole faible : absent des executables sans rendu natif du HUD.
@@ -487,6 +491,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
   // vitesse horizontale de la main : une cadence de squelettes faible le rend aveugle (rejeu lavapipe ~2,6/s : 1 coucou sur 4).
   static int64_t rate_ms = 0;
   static uint32_t n_calls = 0, n_new = 0, n_tracked = 0, last_sum = 0;
+  static long swaps0 = 0;
   uint32_t sum = 0;
   for (uint32_t o = 0; o < 6 * 448; o += 4) sum = sum * 31u + rd(frame + 0x30 + o);
   ++n_calls;
@@ -496,8 +501,10 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
   if (!rate_ms) rate_ms = now;
   if (now - rate_ms >= 10000) {
     const double secs = (now - rate_ms) / 1000.0;
-    REXLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %",
-                n_calls / secs, n_new / secs, 100.0 * n_tracked / n_calls);
+    const long swaps = dash::VdSwapCount ? dash::VdSwapCount() : 0;
+    REXLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %, {:.1f} presentations/s",
+                n_calls / secs, n_new / secs, 100.0 * n_tracked / n_calls, (swaps - swaps0) / secs);
+    swaps0 = swaps;
     AdaptWaveStroke(n_new / secs, base);
     rate_ms = now;
     n_calls = n_new = n_tracked = 0;
