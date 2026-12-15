@@ -39,10 +39,10 @@ Open (order):
 
 | item | state |
 |---|---|
-| Audio: mics + « Xbox » voice | ✓ 14/12 (voice off part of the evening, retest) |
-| Audio calibration | ✗ fixed 14/12 (bench ✓), Deck retest |
-| Skeleton cadence | ✓ 10/12 9 fps; 14/12 buffers 11.4 ms; target 30/s ✗ |
-| Wave → Hub | ✓ replay; Deck 10/12 engaged, opening ask user |
+| Audio: mics + « Xbox » voice | ✓ 15/12 (xenondash-20261215-182732-317047.log) |
+| Audio calibration | ✗ 15/12 failed (user), cause ? |
+| Skeleton cadence | ✗ 15/12 max 21.8/s, tracking 100 % (target 30; bench 30.0); session 181805: 0 frames/s, 0 % tracked 9 min (Tuner « Head not detected », Picture white) |
+| Wave → Hub | ✓ 15/12 (xenondash-20261215-182732-317047.log) |
 | Tuner / Sign in / OOBE wave | ✗ |
 | AppImage post-sign-in, Kinect Tuner settings, USB ACL | ✗ (Desktop + Game Mode) |
 | Avatar editor | ✗ |
