@@ -69,7 +69,8 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
   // Allocate ffmpeg stuff:
   av_packet_ = av_packet_alloc();
   assert_not_null(av_packet_);
-  av_packet_->buf = av_buffer_alloc(128 * 1024);
+  // Le tampon n'est qu'un porteur de référence (zéro copie dans av_packet_ref) : av_packet_->data pointe vers xma_frame_.
+  av_packet_->buf = av_buffer_alloc(1024);
 
   // find the XMA2 audio decoder
   av_codec_ = avcodec_find_decoder(AV_CODEC_ID_XMAFRAMES);
@@ -78,15 +79,8 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
     return 1;
   }
 
-  av_context_ = avcodec_alloc_context3(av_codec_);
-  if (!av_context_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id);
-    return 1;
-  }
-
-  // Initialize these to 0. They'll actually be set later.
-  av_context_->channels = 0;
-  av_context_->sample_rate = 0;
+  // Le contexte FFmpeg (~450 Ko chacun, 320 contextes) n'est alloué qu'au premier PrepareDecoder (contexte réellement utilisé) :
+  // celui de Setup était de toute façon libéré par ce premier appel (sample_rate 0).
 
   av_frame_ = av_frame_alloc();
   if (!av_frame_) {
@@ -266,6 +260,8 @@ void XmaContext::Release() {
 
   set_is_allocated(false);
   ResetDecoderState();
+  // Contexte rendu par le jeu : sa mémoire FFmpeg (~450 Ko) est rendue ; PrepareDecoder le recrée à la prochaine utilisation.
+  if (av_context_) avcodec_free_context(&av_context_);
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));
 }
@@ -602,12 +598,17 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
   sample_rate = GetSampleRate(sample_rate);
 
   uint32_t channels = is_two_channel ? 2 : 1;
-  if (av_context_->sample_rate != sample_rate ||
+  if (!av_context_ || av_context_->sample_rate != sample_rate ||
       av_context_->channels != static_cast<int>(channels)) {
     REXAPU_NOISY_DEBUG("XmaContext {}: Codec reinit: rate {} -> {}, channels {} -> {}", id(),
-                       av_context_->sample_rate, sample_rate, av_context_->channels, channels);
-    avcodec_free_context(&av_context_);
+                       av_context_ ? av_context_->sample_rate : 0, sample_rate,
+                       av_context_ ? av_context_->channels : 0, channels);
+    if (av_context_) avcodec_free_context(&av_context_);
     av_context_ = avcodec_alloc_context3(av_codec_);
+    if (!av_context_) {
+      REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
+      return -1;
+    }
 
     av_context_->sample_rate = sample_rate;
     av_context_->channels = channels;
@@ -1294,6 +1295,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
     old_split_frame_len_partial_ = 0;
     old_split_frame_padding_start_ = 0;
 
+    if (!av_context_) return;
     int ret = avcodec_send_packet(av_context_, av_packet_);
     if (ret < 0) {
       return;
