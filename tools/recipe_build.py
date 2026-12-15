@@ -936,7 +936,7 @@ class Build:
         # cache disque par shader (partage entre les cles de cache du jeu) : un shader deja traduit n'est pas retraduit quand seuls
         # missing_shaders ou le codegen changent ; nom = binaire + shader_common.h + modes, les autres repertoires sont purges
         objs_root = os.path.join(data_home(), "games", self.info["title_id"], "shader_objs")
-        objs_name = self.keyparts["xenosrecomp"] + ("n" if ngpu_ext else "")
+        objs_name = self.keyparts["xenosrecomp"] + ("n" if ngpu_ext else "") + "v2"
         env["XENOS_RECOMP_CACHE_DIR"] = os.path.join(objs_root, objs_name)
         if os.path.isdir(objs_root):
             for old in os.listdir(objs_root):

@@ -24,6 +24,7 @@ static void writeAllBytes(const char* filePath, const void* data, size_t dataSiz
 struct RecompiledShader
 {
     uint8_t* data = nullptr;
+    size_t dataSize = 0;   // conteneur entier (cle du cache disque : le microcode seul ne determine pas la traduction)
     IDxcBlob* dxil = nullptr;
     std::vector<uint8_t> spirv;
     uint32_t specConstantsMask = 0;
@@ -118,6 +119,7 @@ int main(int argc, char** argv)
                     if (shader.second)
                     {
                         shader.first->second.data = fileData.get() + i;
+                        shader.first->second.dataSize = dataSize;
                         foundAny = true;
                     }
 
@@ -142,8 +144,8 @@ int main(int argc, char** argv)
         for (auto& entry : shaders)
             work.push_back(&entry);
 
-        // XENOS_RECOMP_CACHE_DIR : cache disque par shader (<hash>.s = masque de specialisation u32 + SPIR-V smol-v ;
-        // <hash>.x = shader ecarte). L'appelant nomme le repertoire d'apres le binaire, shader_common.h et les modes
+        // XENOS_RECOMP_CACHE_DIR : cache disque par shader (<microcode>_<conteneur>.s = masque de specialisation u32 + SPIR-V smol-v ;
+        // <microcode>_<conteneur>.x = shader ecarte). L'appelant nomme le repertoire d'apres le binaire, shader_common.h et les modes
         // (MICROCODE_KEY, NGPU) : un shader deja traduit n'est pas retraduit entre deux constructions.
         const char* cacheDirEnv = getenv("XENOS_RECOMP_CACHE_DIR");
         std::filesystem::path cacheDir = cacheDirEnv != nullptr ? cacheDirEnv : "";
@@ -157,8 +159,8 @@ int main(int argc, char** argv)
                 std::filesystem::path cacheFile, cacheNeg;
                 if (cacheDirEnv != nullptr)
                 {
-                    cacheFile = cacheDir / fmt::format("{:016X}.s", hashShaderPair.first);
-                    cacheNeg = cacheDir / fmt::format("{:016X}.x", hashShaderPair.first);
+                    cacheFile = cacheDir / fmt::format("{:016X}_{:016X}.s", hashShaderPair.first, XXH3_64bits(shader.data, shader.dataSize));
+                    cacheNeg = cacheDir / fmt::format("{:016X}_{:016X}.x", hashShaderPair.first, XXH3_64bits(shader.data, shader.dataSize));
                     if (std::filesystem::exists(cacheNeg))
                     {
                         ++cacheHits;
