@@ -158,6 +158,7 @@ struct Frame {
   std::vector<DeferredCall> calls;
   std::vector<uint8_t> arena;
   uint32_t front_buffer = 0;
+  uint32_t watch_stamp = 0;   // cachet du surveillant d'ecritures quand le lecteur PM4 a termine l'image (mesure du risque Swap a 1 image)
   bool dump = false;
   // Travail des peripheriques qui ne presentent pas (NUI) enregistre depuis le Swap precedent : rendu avant l'image, dans l'ordre.
   std::vector<Frame> before;
@@ -209,6 +210,11 @@ std::unique_ptr<ng::Core> g_core;
 ng::Renderer* g_renderer = nullptr;
 
 // ---- surveillance des ecritures dans la memoire physique (une page de 4 Ko = un bit) ----
+// Mesure (mode PM4, le fil de rendu lit la memoire invitee apres le lecteur) : textures / tampons dont une page a ete ecrite APRES la fin de
+// l'image en cours de rendu (cachet de l'image < cachet de la page) au moment ou le fil de rendu les teste.
+std::atomic<uint32_t> g_render_stamp{0};
+std::atomic<uint64_t> g_dirty_checks{0}, g_dirty_true{0}, g_dirty_late{0}, g_dirty_late_render{0};
+std::atomic<std::thread::id> g_render_tid{};   // fil de rendu : ses propres ecritures dans la memoire invitee (copies) ne comptent pas
 class PhysicalWriteWatcher : public ng::WriteWatcher {
  public:
   explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
@@ -224,8 +230,11 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
     return stamp;
   }
 
+  uint32_t Stamp() const { return sequence_.load(std::memory_order_acquire); }
+
   bool Dirty(uint32_t address, uint32_t size, uint32_t stamp) override {
     if (!size) return false;
+    ++g_dirty_checks;
     const uint32_t first = (address & 0x1FFFFFFF) >> 12;
     const uint32_t last = std::min(kPages - 1, ((address & 0x1FFFFFFF) + size - 1) >> 12);
     for (uint32_t page = first; page <= last;) {
@@ -233,7 +242,17 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
         page = (page | 63) + 1;
         continue;
       }
-      if (pages_[page].load(std::memory_order_relaxed) > stamp) return true;
+      const uint32_t written = pages_[page].load(std::memory_order_relaxed);
+      if (written > stamp) {
+        const uint32_t frame_stamp = g_render_stamp.load(std::memory_order_relaxed);
+        ++g_dirty_true;
+        if (frame_stamp && written > frame_stamp && writer_[page].load(std::memory_order_relaxed)) {
+          ++g_dirty_late_render;   // page ecrite apres l'image par le fil de rendu lui-meme (copie vers la memoire invitee) : pas un risque
+        } else if (frame_stamp && written > frame_stamp) {
+          if (++g_dirty_late <= 20) REXLOG_INFO("native_gpu pm4: page {:08X} ecrite apres l'image rendue (page {} > image {}, plage {:08X}+{:X})", page << 12, written, frame_stamp, address, size);
+        }
+        return true;
+      }
       ++page;
     }
     return false;
@@ -251,6 +270,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
     const uint32_t last = std::min(kPages - 1, ((start & 0x1FFFFFFF) + length - 1) >> 12);
     for (uint32_t page = first; page <= last; ++page) {
       self->pages_[page].store(sequence, std::memory_order_relaxed);
+      self->writer_[page].store(std::this_thread::get_id() == g_render_tid.load(), std::memory_order_relaxed);
       self->blocks_[page >> 6].store(sequence, std::memory_order_relaxed);
     }
     return {start, length};
@@ -260,6 +280,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   std::array<std::atomic<uint32_t>, kPages> pages_{};
+  std::array<std::atomic<bool>, kPages> writer_{};   // derniere ecriture faite par le fil de rendu
   std::array<std::atomic<uint32_t>, kPages / 64> blocks_{};
 };
 std::unique_ptr<PhysicalWriteWatcher> g_watcher;
@@ -355,6 +376,16 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   const uint32_t shader = container + REX_LOAD_U32(container + 0x18);
   const uint32_t size = REX_LOAD_U32(shader + 4);
   const uint32_t microcode = (physical ? physical : container + virtual_size) + REX_LOAD_U32(shader);
+  // Trials Fusion : des objets `vtpage*` (PS 8C5C8428 / 33753D4E, VS BA49E7AE / FB545783 / 4CE17754) sont crees avant que le jeu ecrive leur
+  // microcode : la memoire garde celui d'un ancien occupant (cle differente a chaque lancement, flux de controle qui sort de `size`, mesure
+  // en memoire invitee). Pas un shader utilisable : ni cle, ni conteneur, ni dump (? le microcode est ecrit plus tard, non mesure).
+  if (XdMicrocodeCfEnd(base + microcode, size / 4) * 12 > size) {
+    static std::atomic<int> logged{0};
+    if (logged++ < 10) REXLOG_INFO("native_gpu: objet shader {:08X} : microcode pas encore ecrit (flux de controle au-dela de {} instructions), ignore", object, size / 12);
+    std::lock_guard<std::mutex> lock(g_shader_mutex);
+    g_objects[object] = {0, physical_size};
+    return;
+  }
   const uint64_t hash = XXH3_64bits(base + microcode, size);
   const bool known = g_known.count(hash) != 0;
   // conteneur complet (partie virtuelle puis partie physique) : copie contigue, quelle que soit la disposition en memoire du jeu
@@ -580,6 +611,7 @@ void LogRendererIssues() {
 }
 
 void RendererThread() {
+  g_render_tid = std::this_thread::get_id();
   for (;;) {
     Frame frame;
     NuiJob* job = nullptr;
@@ -599,9 +631,15 @@ void RendererThread() {
     if (job) {
       RenderNuiJob(job->frame);
     } else {
+      g_render_stamp = frame.watch_stamp;
       RenderFrame(frame);
+      g_render_stamp = 0;
       static uint32_t rendered = 0;
-      if (++rendered % 300 == 0) LogRendererIssues();
+      if (++rendered % 300 == 0) {
+        LogRendererIssues();
+        if (frame.watch_stamp)
+          REXLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
+      }
     }
     {
       std::lock_guard<std::mutex> lock(g_queue_mutex);
@@ -1066,6 +1104,21 @@ void InstallCommandSink() {
 }
 }  // namespace
 
+uint32_t XdMicrocodeCfEnd(const uint8_t* ucode_be, uint32_t dwords) {
+  uint32_t limit = dwords / 3, max_end = 0;
+  for (uint32_t slot = 0; slot < 2 * limit; ++slot) {
+    const uint8_t* d = ucode_be + 12 * size_t(slot / 2);
+    const uint64_t lo = xenos::LoadBE32(d), mid = xenos::LoadBE32(d + 4), hi = xenos::LoadBE32(d + 8);
+    const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
+    const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7;
+    if (op >= 1 && op <= 8) {
+      limit = std::min(limit, address);
+      max_end = std::max(max_end, address + count);
+    }
+  }
+  return max_end;
+}
+
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known) {
   const uint64_t direct = XXH3_64bits(ucode_be, size_t(dwords) * 4);
   uint64_t key = direct;
@@ -1138,6 +1191,13 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   static std::atomic<uint64_t> skipped{0}, drawn{0};
   const uint32_t mode = d.regs[0x2208] & 7;   // RB_MODECONTROL : 4 couleur + profondeur, 5 profondeur seule
   if ((mode != 4 && mode != 5) || !d.vs_key || !g_known.count(d.vs_key) || (mode == 4 && d.ps_key && !g_known.count(d.ps_key))) {
+    static std::mutex pair_mu; static std::set<std::tuple<uint64_t, uint64_t, uint32_t>> pairs;
+    {
+      std::lock_guard<std::mutex> lk(pair_mu);
+      if (pairs.size() < 60 && pairs.emplace(d.vs_key, d.ps_key, mode).second)
+        REXLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && g_known.count(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
+                    d.ps_key && g_known.count(d.ps_key) ? "connu" : "absent du cache");
+    }
     if (++skipped % 20000 == 1) REXLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;
   }
@@ -1209,6 +1269,7 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
   Frame frame = std::move(g_pm4_frame);
   g_pm4_frame = Frame{};
   frame.front_buffer = front_buffer & 0x1FFFFFFF;
+  if (g_watcher) frame.watch_stamp = g_watcher->Stamp();
   std::unique_lock<std::mutex> lock(g_queue_mutex);
   g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
   g_queued = std::move(frame);

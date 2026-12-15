@@ -38,7 +38,15 @@ std::atomic<bool> g_started{false};
 
 void Loop() {
   auto* mem = rex::system::kernel_memory();
+  // Mode flux de commandes : le bloc de retour est ecrit par le lecteur (EVENT_WRITE_SHD / MEM_WRITE de l'anneau), a la place du GPU ;
+  // le publier d'office laisserait D3D reutiliser anneau, tampons indirects et memoire dynamique avant leur lecture. XD_PM4_FAKE_FENCE=1
+  // rend l'ancienne publication permanente (mesure A/B).
+  static const bool stream_fence = XdFrontPm4Mode() && !(std::getenv("XD_PM4_FAKE_FENCE") && std::getenv("XD_PM4_FAKE_FENCE")[0] == '1');
   for (;;) {
+    if (stream_fence) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));   // plus rien a publier : seul NullGpuCompleteNow le fait, lecteur au repos
+      continue;
+    }
     for (const auto& slot : g_devs) {
       const uint32_t dev = slot.load();
       if (!dev) break;
