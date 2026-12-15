@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+import sous_modules as sm
+
 DASH = "dashboards/2.0.13604.0"
 VERSION = "2.0.13604.0"
 OUTILS = ("git", "cmake", "ninja", "clang", "clang++", "python3")
@@ -24,7 +26,7 @@ DISQUE_MIN_GO = 20
 def sous_modules(root):
     """(non initialisés, à un autre commit) d'après `git submodule status`."""
     sortie = subprocess.run(["git", "submodule", "status"], cwd=root, capture_output=True, text=True).stdout
-    absents = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("-")]
+    absents = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("-") and l[1:].split()[1] not in sm.OPTIONNELS]
     decales = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("+")]
     return absents, decales
 

@@ -36,6 +36,8 @@ import subprocess
 import sys
 import time
 
+import sous_modules
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "runtime")
 OUT = os.path.join(ROOT, "out", "runtime")
@@ -105,8 +107,9 @@ def cmake_args():
     return args + [f"-DCMAKE_INSTALL_PREFIX={STAGE}"]
 
 
-def _submodules():
-    """{chemin relatif à runtime/ : commit} des sous-modules de runtime/thirdparty (d'après .gitmodules du dépôt)."""
+def _submodules(tous=False):
+    """{chemin relatif à runtime/ : commit} des sous-modules de runtime/thirdparty (d'après .gitmodules du dépôt) ;
+    sans `tous`, sans les optionnels (sous_modules.OPTIONNELS)."""
     gm = os.path.join(ROOT, ".gitmodules")
     paths = []
     if os.path.isfile(gm):
@@ -116,6 +119,8 @@ def _submodules():
                 paths.append(line[len("path = runtime/"):])
     out = {}
     for rel in paths:
+        if not tous and "runtime/" + rel in sous_modules.OPTIONNELS:
+            continue    # absents ou non : sans effet sur le build Linux (macOS / tests catch2), hors empreinte
         d = os.path.join(SRC, rel)
         out[rel] = _head(d)
     return out
@@ -151,7 +156,7 @@ def _head(d):
 
 def _files(codegen):
     """(chemin relatif, chemin absolu) des fichiers de runtime/ qui entrent dans l'empreinte, triés."""
-    subs = set(_submodules())
+    subs = set(_submodules(tous=True))
     out = []
     for rel in FILES:
         p = os.path.join(SRC, rel)
@@ -350,6 +355,9 @@ def test(quiet=False):
     """Tests catch2 du runtime (REXGLUE_BUILD_TESTS) dans un arbre séparé : out/runtime/tests."""
     if packaged():
         raise RuntimeError("tests impossibles dans une copie empaquetée")
+    if not os.path.exists(os.path.join(SRC, "thirdparty", "catch2", ".git")):
+        if sous_modules.initialise("runtime/thirdparty/catch2"):
+            raise RuntimeError("initialisation de catch2 impossible : python3 tools/sous_modules.py --avec catch2")
     _check_submodules()
     tdir = os.path.join(OUT, "tests")
     logf = os.path.join(OUT, "tests.log")
