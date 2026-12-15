@@ -10,6 +10,8 @@ BeginVertices = 0x82CB29D8
 EndVertices = 0x82CB2E78
 DrawVertices = 0x82CB3500
 DrawIndexedVertices = 0x82CB38E8
+# DrawIndexedVerticesUP en deux temps (meme fonction que kinect-11775 82C36928 ; candidat 0,687 a l'analyse, arguments a verifier)
+BeginIndexedVertices = 0x82CB2EF8
 Clear = 0x82CC7510
 BeginTiling = 0x82CC4FF0
 Resolve = 0x82CC7FF0
@@ -163,6 +165,8 @@ BeginVertices = 0x826B91E0
 EndVertices = 0x826B9678
 DrawVertices = 0x826B9C08
 DrawIndexedVertices = 0x826B9FF8
+# DrawIndexedVerticesUP en deux temps (meme fonction que kinect-11775 82C36928 ; candidat 0,68 a l'analyse, arguments a verifier)
+BeginIndexedVertices = 0x826B96D0
 Clear = 0x826C04A0
 BeginTiling = 0x826BD488
 Resolve = 0x826BE578
