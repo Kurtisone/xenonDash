@@ -42,3 +42,7 @@ dashboards/*/generated/codegen.runtime
 dashboards/*/generated/*/codegen.d
 dashboards/*/avatar/generated/inputs.sha256
 dashboards/*/avatar/generated/*/codegen.d
+
+# Binutils PPC Windows (cygwin) : inutiles sous Linux, seuls les exécutables Linux servent aux tests PPC
+runtime/tools/binutils/*.exe
+runtime/tools/binutils/*.dll

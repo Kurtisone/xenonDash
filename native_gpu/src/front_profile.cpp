@@ -1567,7 +1567,7 @@ NGPU_HOOK(NGP_Resolve) {
 // Tampons de commande enregistres de dashnui : execution native (frontal PM4)
 // ----------------------------------------------------------------------------------------------------------
 // dashnui enregistre a l'init sa passe de classification GPU (pyramide 640x240 -> 32x8, 4 cibles par dessin) dans 3 tampons de
-// commande (D3D 11081/11083/10775 ; docs/kinect.md « Black view / skeleton ») et les rejoue a chaque image par appel asynchrone :
+// commande (D3D 11081/11083/10775 ; docs/kinect_skeleton.md « Black view / skeleton ») et les rejoue a chaque image par appel asynchrone :
 // 11562 (921A7850) reserve un creneau dans l'anneau, 11561 (921A7F08)(dev, jeton, tampon, selecteur) y ecrit SET_BIN_SELECT_HI =
 // selecteur puis un INDIRECT_BUFFER par segment du tampon. Sans GPU qui lise l'anneau, rien n'etait execute : les propositions de
 // parties du corps restaient nulles (0 squelette). Ici, a l'appel 11561, les segments du tampon sont decodes (PM4 types 0/1/3) et
@@ -2349,7 +2349,7 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
     const auto t0 = std::chrono::steady_clock::now();
     ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
     static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
-    if (diag) {  // cadence NUI (kinect.md CAUSE 11) : tampons de dashnui executes, temps moyen/max, toutes les 10 s
+    if (diag) {  // cadence NUI (kinect_skeleton.md CAUSE 11) : tampons de dashnui executes, temps moyen/max, toutes les 10 s
       static auto since = t0;
       static double sum = 0, mx = 0;
       static uint32_t n = 0;

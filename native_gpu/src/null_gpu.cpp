@@ -134,7 +134,7 @@ void CallbackLoop() {
     else
       ks->function_dispatcher()->Execute(t->thread_state(), cb.fn, args, 1);
     static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
-    if (diag) {  // relais des rappels GPU : rappels/s, temps moyen/max, occupation, toutes les 10 s (kinect.md CAUSE 11)
+    if (diag) {  // relais des rappels GPU : rappels/s, temps moyen/max, occupation, toutes les 10 s (kinect_skeleton.md CAUSE 11)
       static auto since = t0;
       static double sum = 0, mx = 0;
       static uint32_t n = 0;

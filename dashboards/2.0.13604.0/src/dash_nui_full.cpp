@@ -2,7 +2,7 @@
 //
 // sub_92171EE8 initialise le NUI par sub_92177218(objet, 1, 1, léger, ...) : léger = 1 (moteur léger de dashnui, drapeaux 40000332)
 // sur toute console du commerce ; 0 (suivi complet, 4000011B) seulement en premier usage (OOBE) ou sur borne de démonstration
-// (XboxHardwareInfo.Flags 0x1000 + lecture I2C SMC, qui charge aussi Dash.Kiosk.lex : docs/kinect.md). Ce crochet force 0 sans
+// (XboxHardwareInfo.Flags 0x1000 + lecture I2C SMC, qui charge aussi Dash.Kiosk.lex : docs/kinect_skeleton.md). Ce crochet force 0 sans
 // le bit de borne. sub_92177218 n'a qu'un appelant (sub_92171EE8).
 
 #include <cstdint>

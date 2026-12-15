@@ -15,7 +15,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 - 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`, end: `tools/xd sync`). Confirm before force-push/deletion/publishing.
 - Hypothesis measured before claimed; visual result = capture looked at (log alone insufficient).
 - Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus if stuck; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
-- Tokens: doc > 15 KB (`kinect.md`, `xam_recompile.md`, `technique.md`) read by section (`grep -n '^## '` then bounded read) or targeted `grep`; logs/build output filtered (`tail`, `grep`, `tools/xd log`), never whole; captures: only the one to judge; ✗ `generated/` `runtime/thirdparty/` in broad search; new fact = 1 file only (memory = preferences/decisions, not state or log).
+- Tokens: doc > 15 KB (`xam_recompile.md`, `technique.md`, `kinect_ui.md`, `kinect_skeleton.md`, `jeux.md`) read by section (`grep -n '^## '` then bounded read) or targeted `grep`; logs/build output filtered (`tail`, `grep`, `tools/xd log`), never whole; captures: only the one to judge; ✗ `generated/` `runtime/thirdparty/` in broad search; new fact = 1 file only (memory = preferences/decisions, not state or log).
 - ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked.
 
 ## `tools/xd <cmd>` (`help`, `<cmd> -h`)
@@ -49,7 +49,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `docs/xam_recompile.md` | XAM/HUD/XUI modules, redirection, input, profile, avatar, `DASH_*`, open |
 | `docs/ngpu_core.md` | native rendering, D3D facades, addresses, shaders, parity, `DASH_NGPU_*` |
 | `docs/jeux.md` | library, formats, recipes, generic recompiler |
-| `docs/kinect.md` | sensor, HLE, dashnui, skeleton, voice, USB access |
+| `docs/kinect.md` | sensor index, facts, variables, open; split: `kinect_hle.md` (kernel, dashnui), `kinect_skeleton.md` (black view, CAUSES, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access) |
 | `docs/banc.md` | bench, diagnostics, all traps |
 | `docs/ghidra.md` | decompilation, symbols |
 | `docs/historique/` | ARCHIVE (dated narratives, French): ✗ read unless needed |
