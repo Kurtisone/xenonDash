@@ -929,6 +929,80 @@ void Renderer::RetireGuest(Texture& guest) {
   guest.index = 0;
 }
 
+bool Renderer::ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers) {
+  static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
+  if (!enabled || !t.stacked || t.dimension != 1 || t.format != 32 || !t.tiled || t.mip_address || t.mip_max_level || t.mip_min_level ||
+      t.exp_adjust || (t.address & 0xFFF) || !t.depth || !t.width || !t.height || TextureFormat(t) != RenderFormat::R16G16B16A16_FLOAT ||
+      TextureScaling(t).components)
+    return false;
+  // Same layer stride as xenos::UntileTexture (32x32 tiles, 4 KB).
+  const uint32_t pitch = std::max(t.pitch, t.width);
+  const uint32_t slice = (((pitch + 31) & ~31u) * ((t.height + 31) & ~31u) * 8 + 4095) & ~4095u;
+  layers.clear();
+  for (uint32_t z = 0; z < t.depth; ++z) {
+    auto it = resolved_.find((t.address + z * slice) & 0xFFFFF000);
+    if (it == resolved_.end()) return false;
+    const Texture& r = it->second;
+    if (!r.texture || r.format != RenderFormat::R16G16B16A16_FLOAT || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8) ||
+        r.cover_w < t.width || r.cover_h < t.height)
+      return false;
+    layers.push_back(&it->second);
+  }
+  return true;
+}
+
+bool Renderer::ServesFromResolved(const xenos::TextureFetch& t) {
+  std::vector<Texture*> layers;
+  return ResolvedLayers(t, layers);
+}
+
+// The stacked texture a PM4 draw fetches, made on the GPU: each layer is the resolved image of its copy (the guest memory a
+// resolve writes is that image converted to the destination format, here the identity), cropped to the fetch size. The copy to
+// guest memory (Pm4FlushCopies) can wait for a reader that needs the memory.
+Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Texture& guest, const std::vector<Texture*>& layers) {
+  std::vector<uint64_t> serials;
+  for (const Texture* layer : layers) serials.push_back(layer->serial);
+  const RenderFormat format = RenderFormat::R16G16B16A16_FLOAT;
+  const bool same = guest.texture && guest.dimension == 2 && guest.format == format && guest.width == t.width && guest.height == t.height &&
+                    guest.depth == t.depth && guest.levels == 1;
+  if (same && guest.gpu_serials == serials) {
+    ++stats_["PM4 stacked textures resident on the GPU (unchanged)"];
+    return &guest;
+  }
+  if (!same) {
+    guest.dimension = 2;
+    RetireGuest(guest);
+    guest.format = format;
+    guest.width = t.width;
+    guest.height = t.height;
+    guest.depth = t.depth;
+    guest.levels = 1;
+    guest.texture = device_->createTexture(RenderTextureDesc::Texture3D(t.width, t.height, t.depth, 1, format));
+    RenderTextureViewDesc view;
+    view.format = format;
+    view.dimension = RenderTextureViewDimension::TEXTURE_3D;
+    view.mipLevels = 1;
+    view.componentMapping = SwizzleMapping(t.swizzle);
+    guest.view = guest.texture->createTextureView(view);
+    if (!guest.index) guest.index = AllocateSlot(2);
+    texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    ++texture_generation_;
+  }
+  Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
+  const RenderBox box(0, 0, int32_t(t.width), int32_t(t.height), 0, 1);
+  for (uint32_t z = 0; z < t.depth; ++z) {
+    Texture& layer = *layers[z];
+    Transition(layer.texture.get(), RenderTextureLayout::COPY_SOURCE);
+    commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()),
+                                 RenderTextureCopyLocation::Subresource(layer.texture.get()), 0, 0, z, &box);
+    Transition(layer.texture.get(), RenderTextureLayout::SHADER_READ);
+  }
+  Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
+  guest.gpu_serials = serials;
+  ++stats_["PM4 stacked textures built on the GPU from resolves"];
+  return &guest;
+}
+
 Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   struct Timer {
     Renderer& r;
@@ -954,6 +1028,13 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
                              t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust)};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
+  if (t.stacked) {
+    std::vector<Texture*> layers;
+    if (ResolvedLayers(t, layers)) return GuestFromResolved(t, guest, layers);
+  }
+  // Built on the GPU from resolved images until now: the memory (written back since) decides again, whatever the page watch says.
+  const bool gpu_built = !guest.gpu_serials.empty();
+  guest.gpu_serials.clear();
   const uint32_t byteSize = xenos::TextureByteSize(t);
   static const bool verifyTextures = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
   // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies). Ces ecritures sont signalees au surveillant
@@ -962,7 +1043,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   static const bool pm4_hash = [] { const char* e = getenv("DASH_NGPU_PM4HASH"); return e && e[0] == '1'; }();
   const bool exact = unscaled_ && pm4_hash;
   const bool no_defer = unscaled_;
-  if (!inserted && !verifyTextures && !exact && guest.texture &&
+  if (!inserted && !verifyTextures && !exact && !gpu_built && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
     return &guest;
@@ -992,7 +1073,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       }
     }
     if (!guest.texture ||
-        !(exact || watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
+        !(exact || gpu_built || watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                        (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
       return guest.texture ? &guest : nullptr;
     }
@@ -1016,7 +1097,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     if (guest.texture) {
       const uint64_t hash = TextureContentHash(t, byteSize);
       known_hash = hash;
-      if (hash == guest.content_hash) {
+      if (hash == guest.content_hash && !gpu_built) {
         guest.watch_stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
         if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
         ++timings_.textures_unchanged;
@@ -1844,6 +1925,22 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->setGraphicsPushConstants(0, &push);
   dest.scale = scale;
   dest.scale_x = scaleX;
+  // PM4 copy rewriting the whole image, 16F -> k_16_16_16_16_FLOAT without scale or channel swap: the memory it writes is this
+  // image as is (GuestFromResolved).
+  dest.serial = ++resolve_serial_;
+  dest.cover_w = dest.cover_h = dest.gpu_guest_format = 0;
+  if (call.unscaled && !depth && !crop && format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32 && x == 0 && y == 0 &&
+      scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width && uint32_t(rect[3] - rect[1]) == height &&
+      !((call.state.Reg(0x231B) >> 24) & 1)) {
+    static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
+    const int32_t copy_bias = int32_t(call.state.Reg(0x231B) << 10) >> 26;
+    const int32_t target_bias = call.color_target < 4 ? int32_t(call.state.Reg(kColorInfo[call.color_target]) << 6) >> 26 : 0;
+    if (copy_bias + target_bias == 0) {
+      dest.cover_w = hostWidth;
+      dest.cover_h = hostHeight;
+      dest.gpu_guest_format = destFormat | (call.state.Reg(0x231B) & 3u) << 8;
+    }
+  }
   RenderViewport viewport(float(x) * scaleX, float(y) * scale, float(rect[2] - rect[0]) * scaleX,
                           float(rect[3] - rect[1]) * scale);
   RenderRect scissor(int32_t(x * scaleX), int32_t(y * scale), int32_t((x + rect[2] - rect[0]) * scaleX),

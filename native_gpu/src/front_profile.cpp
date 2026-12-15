@@ -1718,6 +1718,15 @@ bool DrawReadsPending(const Pm4Exec& x) {
                   w[1] & 0x3F, (w[5] >> 9) & 3, (w[1] >> 10) & 1);
     std::lock_guard<std::mutex> l(mu);
     if (++seen[k] == 30) std::fprintf(stderr, "[flushwhy] %s\n", k);
+    static std::map<std::string, uint64_t> by_class;  // totaux par classe (format, empile, nombre de copies en attente)
+    static uint64_t total = 0;
+    char c[100];
+    std::snprintf(c, sizeof c, "%s fmt %u empile %u dim %u", kind, w[1] & 0x3F, (w[1] >> 10) & 1, (w[5] >> 9) & 3);
+    ++by_class[c];
+    if (++total % 3000 == 0) {
+      for (const auto& [name, n] : by_class) std::fprintf(stderr, "[flushwhy-classe] %s : %llu\n", name.c_str(), (unsigned long long)n);
+      std::fprintf(stderr, "[flushwhy-classe] total %llu\n", (unsigned long long)total);
+    }
   };
   for (uint32_t slot = 0; slot < 32; ++slot) {
     uint32_t w[6];
@@ -1730,6 +1739,8 @@ bool DrawReadsPending(const Pm4Exec& x) {
         if (xenos::GetTextureBlock(t.format).bytes) n = std::max(4096u, std::min(xenos::TextureByteSize(t), 64u << 20));
       }
       if (hits(w[1] & 0x1FFFF000, n) || ((w[5] & 0x1FFFF000) && hits(w[5] & 0x1FFFF000, n))) {
+        // Lecteur que le renderer construit sur le GPU a partir des images resolues : aucune ecriture en memoire a attendre.
+        if (g.core->renderer().ServesFromResolved(xenos::DecodeTextureFetch(xenos::DeviceState{x.state}, slot))) continue;
         report("texture", slot, w);
         return true;
       }
