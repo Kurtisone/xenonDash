@@ -1,9 +1,10 @@
 # Resume
 
-## State (2026-12-15)
+## State (2026-12-16)
 
 - AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/`, `tools/xd appimage`; native, XAM + avatar editor recompiled); validated Deck 27/11, later fixes dated → `historique/reprise-2026-12.md`.
-- Deck to verify (bench ✓, Deck ✗): recompiled-XAM paths (Storage, Game Library, Play Game, profile delete/Customize/Switch, achievements, game names), package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`, `DASH_UIACTIVE_SCENES=1` = old criterion), Vulkan present bounded wait (Wayland), AppRun `wait_builds` (KA rebuilt every launch), Trials: sign-in handed to titles + title profile settings saved (`jeux.md`; float resolve race still white, full-game licence unseen). A/B `DASH_XAM_IMPORTS=hle`.
+- Deck to verify (bench ✓, Deck ✗): recompiled-XAM paths (Storage, Game Library, Play Game, profile delete/Customize/Switch, achievements, game names), package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`, `DASH_UIACTIVE_SCENES=1` = old criterion), Vulkan present bounded wait (Wayland), AppRun `wait_builds` (KA rebuilt every launch), Trials: sign-in handed to titles + title profile settings saved (`jeux.md`); race ✓ rendered 16/12 on lavapipe + RADV (5 causes in `renderer.cpp`, `jeux_generique.md`), Deck ✗, full-game licence unseen. A/B `DASH_XAM_IMPORTS=hle`.
+- 16/12: XAM `.xttp` fonts fix of update 13604 applied (`DASH_BLDR_FLAGS`, `xam_services.md`); theme picker lists only Xbox 360 (DashPack not mounted); import: zip as source unzipped (Python `zipfile` fallback), XEX2/PE check before shaders; `tools/xd radv` bench (`banc.md`).
 - Always-on logs: `[gel]` (`dash.xex` wait loop); `[nui] trame de squelettes` (6 states, on change + every 60 s). Deck: `~/.local/share/xenondash/logs/`, report `AppImage --diag`; summary `tools/xd log f`; checklist `AppImage --checklist` → `tools/xd deck-report`.
 - Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md` (index) and `kinect_*.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Single repo, runtime in `runtime/` (✗ SDK submodule, `sdk/`, `XD_SDK`). UIs: Blades 1888-6770, NXE 7357-9199 (✗ ported), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` = only Kinect version (avatar editor in `avatar/`) (`main.cpp`: `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).

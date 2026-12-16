@@ -106,6 +106,7 @@ SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspac
 - Embedded build: `out/build/linux-amd64-relwithdebinfo` (`out/build/native` only if CMakeLists has `option(DASH_NATIVE_GPU … ON)`: not the case for 13604, native via compile definition); `BUILD_DIR=<nom|abs>`, `AVATAR_BIN=<p>`. Refused if Dashboard older than runtime.
 - Content: `usr/bin/{dash,avatar}`, `libdash_*.so`, `librexruntime.so`, AppRun, `.desktop`, icon, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), recompilation chain. 0 MS files. `appimagetool` requires `file`, `rsvg-convert`. Log lists « module recompilé embarqué ».
 - Host: Python 3, Vulkan GPU, FUSE 2, official 13604 update.
+- Import: update given as `.zip` is unzipped (`unzip`, else Python `zipfile`: NixOS); `xenondash_import.py` checks XEX2 mark + PE image from `xexinfo` before shader extraction (clear message).
 - 1st launch: without `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → path asked (zenity/kdialog/console) → `xenondash_import.py` → SPIR-V shaders (~20 s) → `profiles/`, `games.toml` → launches `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --system-ext-only --help`; `XENONDASH_DATA`.
 - Tests: `tools/test_appimage.sh <v> xebuild-6770` (temp HOME), `dashboards/2.0.13604.0/e2e_natif.sh`.
 - ⚠ personal use: never version/publish (translated MS code).

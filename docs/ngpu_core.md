@@ -97,6 +97,8 @@ Oracle doubles presses: pair by content. Noise oracle/oracle 0.01 (13604), 1.84 
 - Unknown front → neutral front (stale front = black screen). Readback: `COPY_SOURCE` + `vkCmdCopyImageToBuffer` + fence; 0.63 ms mean, 34.8 ms first; scale ≠ 1 refused.
 - PS shadow per XDK: 5632/6132 = 12684, 20158 = 12868, 17559/21256 = 13068; fence 17559/21256 = 11024/11036.
 
+- PM4 resolve/targets (Trials Fusion, 16/12, details + diag env → `jeux_generique.md`): host surface key = format class (`format_class`: 2_10_10_10_FLOAT and `_AS_16_16_16_16` share one image per EDRAM base); depth resolve also writes R32_FLOAT copy (key `address|0x80000000`) for `k_24_8`/`k_24_8_FLOAT` fetch; resolve with `RB_COPY_DEST_INFO` R/B swap (bit 24 of reg `0x231B`) direct for 8_8_8_8; 16_FLOAT / 16_16_FLOAT dest 30/31 kept float; descriptor slots of re-resolved textures retired at end of frame (`retired_slots_`); stacked 32×32×N 8_8_8_8 texture cut from a resolved strip (`ResolvedStrip`, off: `DASH_NGPU_GPURES=0`).
+
 ## Build / test / diag
 
 ```
