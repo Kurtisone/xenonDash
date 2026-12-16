@@ -29,6 +29,7 @@ add_library(xenondash_common OBJECT
     src/dash_guide_actions.cpp
     src/kernel_audio_guard.cpp
     src/kernel_ob.cpp
+    src/kernel_usbmass.cpp
     src/kernel_event_guard.cpp
     src/kernel_random.cpp
     src/kernel_rtl.cpp

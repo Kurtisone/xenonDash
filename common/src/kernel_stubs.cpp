@@ -19,6 +19,7 @@
 #include <rex/system/util/string_utils.h>
 #include <rex/system/xobject.h>
 #include "dash_xam_redirect.h"
+#include "kernel_usbmass.h"
 
 namespace dash::stubs {
 
@@ -156,11 +157,8 @@ REX_HOOK_RAW(__imp__XamGetStagingMode) {
 // du stockage de XAM (thread système) le rappelle alors sans fin. Il n'y a pas de volume à démonter : STATUS_SUCCESS.
 REX_HOOK_RAW(__imp__IoDismountVolumeByName) { (void)base; ctx.r3.u64 = 0; }
 
-// DrvGetContentStorageNotification(tampon) : le runtime en fait un stub qui laisse r3 inchangé. Le thread de stockage de XAM
-// (sub_8185C5E0) l'appelle en boucle tant que r3 >= 0 : il tournait à 100 % d'un cœur sans jamais signaler la fin de
-// l'énumération initiale, et le fil d'initialisation de XAM (sub_81859780, attente de l'événement 0x81BE0DF8) restait bloqué.
-// Aucun périphérique de stockage USB : échec (STATUS_UNSUCCESSFUL), la boucle se termine et signale l'événement.
-REX_HOOK_RAW(__imp__DrvGetContentStorageNotification) { (void)base; ctx.r3.u64 = 0xC0000001u; }
+// DrvGetContentStorageNotification et DrvSetContentStorageCallback : kernel_usbmass.cpp (supports USB de l'hôte ; sans support, la
+// file est vide : échec, la boucle du thread de stockage de XAM se termine et signale l'événement 0x81BE0DF8).
 
 // ObReferenceObjectByName(PANSI_STRING nom, attributs, type, contexte, *objet) : le runtime prend `nom` pour une chaîne C
 // (l'adresse de l'ANSI_STRING est lue comme du texte : nom vide, recherche toujours en échec). XAM (threads système)
@@ -172,6 +170,11 @@ REX_HOOK_RAW(__imp__ObReferenceObjectByName) {
   const u32 name_addr = ctx.r3.u32, out = ctx.r7.u32;
   const std::string_view name = rex::system::util::TranslateAnsiStringAddress(REX_KERNEL_MEMORY(), name_addr);
   constexpr uint32_t kStatusNameNotFound = 0xC0000034u;  // X_STATUS_OBJECT_NAME_NOT_FOUND
+  if (const uint32_t body = dash::usbmass::DeviceBody(base, name)) {  // \Device\MassN monté depuis un support de l'hôte
+    if (out) *reinterpret_cast<uint32_t*>(base + out) = __builtin_bswap32(body);
+    ctx.r3.u64 = 0;
+    return;
+  }
   uint32_t handle = 0xFFFFFFFFu;                         // X_INVALID_HANDLE_VALUE
   if (REX_KERNEL_OBJECTS()->GetObjectByName(name, &handle) == 0) {  // X_STATUS_SUCCESS
     auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
