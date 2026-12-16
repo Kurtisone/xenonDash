@@ -58,6 +58,18 @@ void AdjustPointerCount(uint8_t* base, uint32_t body, int delta) {
 
 }  // namespace
 
+// Corps d'objet invité sans type (compte de pointeurs 1), reconnu par ObDereferenceObject : \Device\MassN (kernel_usbmass.cpp).
+uint32_t DashObNewBody(uint8_t* base, uint32_t size) {
+  const uint32_t raw = REX_KERNEL_MEMORY()->SystemHeapAlloc(size + kHeader);
+  if (!raw) return 0;
+  std::memset(base + raw, 0, size + kHeader);
+  *Word(base, raw) = __builtin_bswap32(1);
+  const uint32_t body = raw + kHeader;
+  std::lock_guard lock(g_mutex);
+  g_bodies.insert(body);
+  return body;
+}
+
 // ObCreateObject(type, attributs, tailleCorps, &objet)
 REX_HOOK_RAW(__imp__ObCreateObject) {
   const uint32_t type = ctx.r3.u32, size = ctx.r5.u32, out = ctx.r6.u32;

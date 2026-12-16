@@ -336,13 +336,23 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   auto base_path = rex::string::utf8_find_base_guest_path(path);
   if (!base_path.empty()) {
     parent_entry = !root_entry ? ResolvePath(base_path) : root_entry->ResolvePath(base_path);
-    if (!parent_entry) {
+    if (!parent_entry && !root_entry) {
+      // Racine d'un périphérique (« \Device\Mass0\ », ouverte comme répertoire par XAM pour énumérer un support USB) : son parent
+      // (« \Device ») n'est pas une entrée du VFS ; la racine elle-même se résout directement.
+      entry = ResolvePath(path);
+      if (entry && (entry->attributes() & kFileAttributeDirectory)) {
+        parent_entry = nullptr;
+      } else {
+        entry = nullptr;
+      }
+    }
+    if (!parent_entry && !entry) {
       *out_action = FileAction::kDoesNotExist;
       return X_STATUS_NO_SUCH_FILE;
     }
 
     auto file_name = rex::string::utf8_find_name_from_guest_path(path);
-    entry = parent_entry->GetChild(file_name);
+    if (parent_entry) entry = parent_entry->GetChild(file_name);
     if (!entry && !root_entry) {
       // Some virtual overlays are registered for a full path that doesn't exist
       // under the real parent device. Resolve the full path too so those
