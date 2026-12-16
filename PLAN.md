@@ -26,7 +26,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ✗ **Achievements** unlocked by a title, `XN_` notifications.
 - ✗ **Resolutions**: mode announced, render stays 1280x720 (32:9 postponed).
 - ✗ **Media**: playback; sources Computer/Portable Device/Current Disc; real drive `\Device\CdRom0`.
-- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck recompilation every launch (XenosRecomp SIGBUS ~59 %, failures now memoized: `jeux.md` « Open: Deck recompilation »); Trials Fusion black race; Crackdown; real ISO/GOD → `jeux.md`.
+- ~ **Games**: Kinect Adventures! intro+copyright (menu waits for tracked player); Deck recompilation every launch (XenosRecomp SIGBUS ~59 %, failures now memoized: `jeux.md` « Open: Deck recompilation »); Trials Fusion race rendered 16/12 (lavapipe+RADV, Deck ✗, `jeux_generique.md`); Crackdown; real ISO/GOD → `jeux.md`.
 - ~ **Kinect audio**: mics + « Xbox » voice ✓ Deck; audio calibration ✓ bench (step 1), Deck 6/12: back to menu (log expected).
 - ✗ **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements tiles do nothing, « Sign In » always shown.
 

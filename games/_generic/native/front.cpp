@@ -597,6 +597,8 @@ void RenderNuiJob(Frame& frame) {
   RenderDeferredCalls(frame, true);
   g_renderer->EndFrame(0);
   PresentFinished();
+  if (static const int delay_ms = [] { const char* e = std::getenv("XD_PM4_RENDER_DELAY_MS"); return e ? std::atoi(e) : 0; }(); delay_ms > 0)  // diagnostic
+    std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
   g_thread_time += std::chrono::steady_clock::now() - start;
 }
 
@@ -1186,6 +1188,13 @@ bool XdFrontPm4Mode() {
 namespace {
 Frame g_pm4_frame;   // fil du lecteur PM4 seul
 uint64_t g_pm4_swaps = 0;
+// Image a journaliser (XD_PM4_LOGSWAP=<n>) ; XD_PM4_LOGSWAP_FILE=<fichier> : des que le fichier existe il est supprime et l'image
+// suivante est journalisee (course atteinte a la main, numero d'image inconnu).
+uint64_t g_pm4_log_next = ~0ull;
+bool Pm4LogThisSwap() {
+  static const uint64_t fixed = [] { const char* e = std::getenv("XD_PM4_LOGSWAP"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+  return g_pm4_swaps == fixed || g_pm4_swaps == g_pm4_log_next;
+}
 
 // Fichier de registres du GPU -> ombre canonique (octets invites) : groupes de registres, constantes (sommets 0x4000, pixels 0x4400),
 // constantes de fetch (0x4800), booleens (0x4900) et boucles (0x4908). Meme correspondance que Pm4WriteReg (native_gpu/src/front_profile.cpp).
@@ -1225,8 +1234,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
     if (++skipped % 20000 == 1) REXLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;
   }
-  static const uint64_t log_swap = [] { const char* e = std::getenv("XD_PM4_LOGSWAP"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
-  if (log_swap && g_pm4_swaps == log_swap) {   // diagnostic : etat de chaque dessin de l'image demandee
+  if (Pm4LogThisSwap()) {   // diagnostic : etat de chaque dessin de l'image demandee
     const uint32_t* r = d.regs;
     REXLOG_INFO("pm4draw prim {} n {} dma {} vs {:08X} ps {:08X} surf {:08X} col {:08X} mask {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} vte {:08X} vp {:08X} {:08X} {:08X} {:08X} clip {:08X} mode {} depth {:08X} zctl {:08X}",
                 d.initiator & 0x3F, d.initiator >> 16, d.dma, uint32_t(d.vs_key), uint32_t(d.ps_key), r[0x2000], r[0x2001], r[0x2104], r[0x2080], r[0x2081], r[0x2082], r[0x200E], r[0x200F], r[0x2206],
@@ -1271,7 +1279,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
 void XdFrontPm4Copy(const uint32_t* regs) {
   if (!g_renderer) return;
   const uint32_t control = regs[0x2318];   // RB_COPY_CONTROL
-  if (const char* e = std::getenv("XD_PM4_LOGSWAP"); e && g_pm4_swaps == std::strtoull(e, nullptr, 10))
+  if (Pm4LogThisSwap())
     REXLOG_INFO("pm4copy ctl {:08X} base {:08X} pitch {:08X} info {:08X} 231C {:08X} 231D {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} surf {:08X} col {:08X} depth {:08X} vp {:08X} {:08X} {:08X} {:08X}",
                 control, regs[0x2319], regs[0x231A], regs[0x231B], regs[0x231C], regs[0x231D], regs[0x2080], regs[0x2081], regs[0x2082], regs[0x200E], regs[0x200F], regs[0x2000], regs[0x2001], regs[0x2002],
                 regs[0x210F], regs[0x2110], regs[0x2111], regs[0x2112]);
@@ -1287,6 +1295,7 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
   (void)regs;
   if (!g_renderer) return;
   uint64_t& swaps = g_pm4_swaps;
+  if (const char* trigger = std::getenv("XD_PM4_LOGSWAP_FILE"); trigger && ::unlink(trigger) == 0) g_pm4_log_next = swaps + 1;
   if (++swaps <= 3 || swaps % 600 == 0)
     REXLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
                 g_pm4_frame.arena.size() >> 10);

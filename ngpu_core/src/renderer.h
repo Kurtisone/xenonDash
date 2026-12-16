@@ -309,6 +309,10 @@ class Renderer {
   // Stacked 2D fetch whose layers are all fully rewritten resolved images of the equivalent format: those images (layers in order).
   bool ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers);
   Texture* GuestFromResolved(const xenos::TextureFetch& t, Texture& guest, const std::vector<Texture*>& layers);
+  // Tableau 2D empile 8_8_8_8 (LUT de colorimetrie de Trials Fusion : 16 couches 32x32) dont les couches sont les tuiles d'UNE resolution
+  // en bande (512x32) : couche z = colonnes 32 z.. de l'image resolue.
+  Texture* ResolvedStrip(const xenos::TextureFetch& t);
+  Texture* GuestFromResolvedStrip(const xenos::TextureFetch& t, Texture& guest, Texture& strip);
   // dashnui mask (k_DXT3A_AS_1_1_1_1) or k_8 fetch whose memory is a fully rewritten resolved 8_8_8_8 image: that image, and the
   // host format and resolve shader mode that make the texture the memory copy would give.
   Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode, float& scale);
@@ -395,6 +399,8 @@ class Renderer {
   Frame frames_[kFramesInFlight];
   uint32_t frame_ = 0;
   uint64_t frame_number_ = 0;
+  uint64_t dump_frame_ = ~0ull;  // DASH_NGPU_RESOLVEDUMP_FILE : image dont les resolutions sont videes en PPM
+  uint32_t dump_serial_ = 0;
   const Frame* presented_ = nullptr;
   plume::RenderCommandList* commands_ = nullptr;  // the recording frame's
   std::unique_ptr<plume::RenderDescriptorSet> texture_2d_set_, texture_3d_set_, texture_cube_set_;

@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 
 #define XXH_INLINE_ALL
 #include <xxhash.h>
@@ -540,6 +541,10 @@ void Renderer::SetMainLayout() {
 
 void Renderer::BeginFrame() {
   ++frame_number_;
+  if (const char* trigger = std::getenv("DASH_NGPU_RESOLVEDUMP_FILE"); trigger && ::unlink(trigger) == 0) {  // diagnostic
+    dump_frame_ = frame_number_;
+    dump_serial_ = 0;
+  }
   ++texture_generation_;  // what the game wrote is looked at once a frame
   world_draws_last_frame_ = std::exchange(world_draws_, 0);
   interface_cover_ = false;
@@ -1084,6 +1089,59 @@ Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Tex
   return &guest;
 }
 
+Renderer::Texture* Renderer::ResolvedStrip(const xenos::TextureFetch& t) {
+  static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
+  if (!enabled || !t.stacked || t.dimension != 1 || t.format != xenos::kTex_8_8_8_8 || !t.tiled || (t.address & 0xFFF) || !t.depth || t.width != 32 ||
+      t.height != 32 || t.mip_address || t.mip_max_level || t.mip_min_level || t.exp_adjust || t.is_signed || t.is_integer)
+    return nullptr;
+  auto it = resolved_.find(t.address & 0xFFFFF000);
+  if (it == resolved_.end() || !it->second.texture) return nullptr;
+  Texture& r = it->second;
+  if (!r.pm4 || r.format != RenderFormat::R8G8B8A8_UNORM || r.pm4_guest_format != (xenos::kTex_8_8_8_8 | (t.endian & 3u) << 8) || r.height < t.height ||
+      r.width < 32 * t.depth)
+    return nullptr;
+  return &r;
+}
+
+Renderer::Texture* Renderer::GuestFromResolvedStrip(const xenos::TextureFetch& t, Texture& guest, Texture& strip) {
+  const RenderFormat format = RenderFormat::R8G8B8A8_UNORM;
+  const bool same = guest.texture && guest.dimension == 2 && guest.format == format && guest.width == t.width && guest.height == t.height &&
+                    guest.depth == t.depth && guest.levels == 1 && guest.gpu_serials.size() == 1;
+  if (same && guest.gpu_serials[0] == strip.serial) return &guest;
+  if (!same) {
+    guest.dimension = 2;
+    RetireGuest(guest);
+    guest.format = format;
+    guest.width = t.width;
+    guest.height = t.height;
+    guest.depth = t.depth;
+    guest.levels = 1;
+    guest.texture = device_->createTexture(RenderTextureDesc::Texture3D(t.width, t.height, t.depth, 1, format));
+    RenderTextureViewDesc view;
+    view.format = format;
+    view.dimension = RenderTextureViewDimension::TEXTURE_3D;
+    view.mipLevels = 1;
+    view.componentMapping = SwizzleMapping(t.swizzle);
+    guest.view = guest.texture->createTextureView(view);
+    if (!guest.index) guest.index = AllocateSlot(2);
+    texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    guest.gpu_stamps.clear();
+    ++texture_generation_;
+  }
+  Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
+  Transition(strip.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  for (uint32_t z = 0; z < t.depth; ++z) {
+    const RenderBox box(int32_t(32 * z), 0, int32_t(32 * z + t.width), int32_t(t.height), 0, 1);
+    commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()), RenderTextureCopyLocation::Subresource(strip.texture.get()), 0, 0, z,
+                                 &box);
+  }
+  Transition(strip.texture.get(), RenderTextureLayout::SHADER_READ);
+  Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
+  guest.gpu_serials.assign(1, strip.serial);
+  ++stats_["PM4 stacked textures cut from a resolved strip"];
+  return &guest;
+}
+
 bool Renderer::DirectUsable(const Texture& r, const xenos::TextureFetch& t) {
   return t.dimension == 1 && !t.stacked && t.format == (r.pm4_guest_format & 0xFF) && t.endian == (r.pm4_guest_format >> 8 & 3) && t.tiled &&
          !t.mip_address && !t.mip_max_level && !t.mip_min_level && t.width == r.width && t.height == r.height && !t.exp_adjust;
@@ -1211,6 +1269,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   if (t.stacked) {
     std::vector<Texture*> layers;
     if (ResolvedLayers(t, layers)) return GuestFromResolved(t, guest, layers);
+    if (Texture* strip = ResolvedStrip(t)) return GuestFromResolvedStrip(t, guest, *strip);
   } else {
     RenderFormat pass_format;
     uint32_t pass_mode;
@@ -1609,9 +1668,13 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
   const uint32_t color = state.Reg(kColorInfo[target & 3]);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const uint32_t format = (color >> 16) & 0xF;
+  // Formats de meme disposition EDRAM et de meme format hote = une seule image : le jeu change le format d'une cible a la meme base
+  // en cours de passe (Trials Fusion : 2_10_10_10_FLOAT puis sa variante AS_16_16_16_16, bandes de post-traitement puis ciel) ; une
+  // image par format guest laissait la seconde passe sur une image vide.
+  const uint32_t format_class = format == 1 ? 0 : (format == 3 || format == 10 || format == 12) ? 2 : format == 6 ? 4 : format == 7 ? 5 : format;
   const float scale = SurfaceScale(pitch);
   const uint32_t width = SurfaceWidth(state, pitch, tiled_width);
-  const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format) << 12 | uint64_t(width) << 16 |
+  const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format_class) << 12 | uint64_t(width) << 16 |
                        uint64_t(scale * 4.0f) << 40 | uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (target & 3) {  // MRT : sans le cache de la cible 0
     Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
@@ -1964,6 +2027,14 @@ void Renderer::RetireResolved(Texture& dest) {
   retired_textures_.push_back(std::move(dest.texture));
   retired_views_.push_back(std::move(dest.view));
   for (auto& [swizzle, entry] : dest.swizzled_views) retired_views_.push_back(std::move(entry.first));
+  // Les emplacements du tas de descripteurs sont lus par le GPU a l'execution, pas a l'enregistrement : reutiliser l'emplacement pour une
+  // autre texture dans la meme image faisait voir la derniere aux dessins deja enregistres (une adresse resolue plusieurs fois a des
+  // tailles differentes, Trials Fusion : scene HDR 1024x608 puis 512x304, 256x152...). Rendus apres la fin de l'image.
+  if (dest.index) retired_slots_.emplace_back(1, dest.index);
+  for (const auto& [swizzle, entry] : dest.swizzled_views)
+    if (entry.second) retired_slots_.emplace_back(1, entry.second);
+  dest.index = 0;
+  dest.swizzled_views.clear();
 }
 
 // Bits per texel of a resolve destination (GPUTEXTUREFORMAT). Unlisted formats: 32, the common case.
@@ -2070,6 +2141,16 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (static const bool resolveRegs = getenv("DASH_NGPU_RESOLVELOG") != nullptr && getenv("DASH_NGPU_RESOLVEREGS"); resolveRegs)
     fprintf(stderr, "[resolveregs] COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
+  if (!depth) {
+    if (auto stale = resolved_.find(address | 0x80000000u); stale != resolved_.end()) {  // copie flottante d'une ancienne profondeur
+      RetireResolved(stale->second);
+      if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
+      for (const auto& [swizzle, entry] : stale->second.swizzled_views)
+        if (entry.second) retired_slots_.emplace_back(1, entry.second);
+      resolved_.erase(stale);
+      ++texture_generation_;
+    }
+  }
   Texture& dest = resolved_[address];
   dest.pm4_guest_format = 0;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
@@ -2117,15 +2198,20 @@ void Renderer::Resolve(const ResolveCall& call) {
   // PM4 copy rewriting the whole image (no scale, channel swap or conversion beyond the destination format): what the memory copy it
   // stands for holds is derived from this image alone (GuestFromResolved, GuestPassFromResolved, or sampled as is: pm4_guest_format).
   if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width &&
-      uint32_t(rect[3] - rect[1]) == height && !((call.state.Reg(0x231B) >> 24) & 1)) {
+      uint32_t(rect[3] - rect[1]) == height) {
+    const bool swap_rb = (call.state.Reg(0x231B) >> 24) & 1;  // RB_COPY_DEST_INFO : composantes R et B echangees (copie A8R8G8B8 de D3D)
     static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
     const int32_t copy_bias = int32_t(call.state.Reg(0x231B) << 10) >> 26;
     const int32_t target_bias = call.color_target < 4 ? int32_t(call.state.Reg(kColorInfo[call.color_target]) << 6) >> 26 : 0;
     const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
     bool covers = false, direct = false;
     if (copy_bias + target_bias == 0) {
-      if (format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32) covers = direct = true;  // k_16_16_16_16_FLOAT as is
+      if (swap_rb) {
+        // Le mode 3 du shader de resolution range la couleur dans l'ordre memoire d'une copie echangee : x = bleu.
+        if (format == RenderFormat::R8G8B8A8_UNORM && destFormat == 6 && number_type == 0) covers = direct = true;  // k_8_8_8_8 (composite LDR, bloom de Trials Fusion)
+      } else if (format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32) covers = direct = true;  // k_16_16_16_16_FLOAT as is
       else if (format == RenderFormat::R16G16_UNORM && destFormat == 25 && number_type == 0) covers = direct = true;  // k_16_16 as is
+      else if (format == RenderFormat::R16G16_FLOAT && (destFormat == 30 || destFormat == 31)) covers = direct = true;  // k_16_FLOAT / k_16_16_FLOAT as is (luminance de Trials Fusion)
       else if (format == RenderFormat::R8G8B8A8_UNORM && (destFormat == 61 || (destFormat == 2 && number_type == 0))) covers = true;
     }
     if (covers) {
@@ -2149,6 +2235,98 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->drawInstanced(3, 1, 0, 0);
   Transition(dest.texture.get(), RenderTextureLayout::SHADER_READ);
   ++stats_[depth ? "resolves (depth)" : "resolves (color)"];
+  if (depth && call.unscaled && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f) {
+    // Texture de profondeur lue par un fetch k_24_8 / k_24_8_FLOAT (22 / 23) : sur Xenos la profondeur en flottant dans .x. Copie R32_FLOAT
+    // a part (le paquet D24S8 en RGBA8 ci-dessus sert les fetchs 8_8_8_8), cle adresse | 0x80000000, servie par DepthFetch.
+    Texture& aux = resolved_[address | 0x80000000u];
+    aux.pm4_guest_format = 0;
+    if (!aux.texture || aux.width != hostWidth || aux.height < hostHeight) {
+      ++texture_generation_;
+      if (aux.texture) RetireResolved(aux);
+      aux.texture = device_->createTexture(RenderTextureDesc::ColorTarget(hostWidth, hostHeight, RenderFormat::R32_FLOAT));
+      aux.format = RenderFormat::R32_FLOAT;
+      aux.width = hostWidth;
+      aux.height = hostHeight;
+      RenderTextureViewDesc view;
+      view.format = RenderFormat::R32_FLOAT;
+      view.dimension = RenderTextureViewDimension::TEXTURE_2D;
+      view.mipLevels = 1;
+      aux.view = aux.texture->createTextureView(view);
+      if (!aux.index) aux.index = AllocateSlot(1);
+      texture_2d_set_->setTexture(aux.index, aux.texture.get(), RenderTextureLayout::SHADER_READ, aux.view.get());
+    }
+    Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
+    SetTargets(aux.texture.get(), nullptr);
+    const uint64_t auxKey = uint64_t(RenderFormat::R32_FLOAT) | 1ull << 62;
+    auto& auxPipeline = pipelines_[auxKey];
+    if (!auxPipeline) {
+      RenderGraphicsPipelineDesc desc;
+      desc.pipelineLayout = resolve_layout_.get();
+      desc.vertexShader = resolve_vs_.get();
+      desc.pixelShader = resolve_ps_.get();
+      desc.renderTargetFormat[0] = RenderFormat::R32_FLOAT;
+      desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+      desc.renderTargetCount = 1;
+      auxPipeline = device_->createGraphicsPipeline(desc);
+    }
+    ResolvePushConstants auxPush{source.index, 0, 1.0f, int32_t(rect[0]), int32_t(rect[1]), 0};
+    commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+    commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+    main_layout_bound_ = false;
+    commands_->setPipeline(auxPipeline.get());
+    commands_->setGraphicsPushConstants(0, &auxPush);
+    aux.scale = scale;
+    aux.scale_x = scaleX;
+    aux.serial = ++resolve_serial_;
+    aux.pm4 = true;
+    aux.cover_w = aux.cover_h = aux.gpu_guest_format = 0;
+    RenderViewport auxViewport(0.0f, 0.0f, float(aux.width), float(aux.height));
+    RenderRect auxScissor(0, 0, int32_t(rect[2] - rect[0]), int32_t(rect[3] - rect[1]));
+    commands_->setViewports(&auxViewport, 1);
+    commands_->setScissors(&auxScissor, 1);
+    commands_->drawInstanced(3, 1, 0, 0);
+    Transition(aux.texture.get(), RenderTextureLayout::SHADER_READ);
+    ++stats_["resolves (depth, float copy)"];
+  }
+  if (static const bool sync_resolves = getenv("DASH_NGPU_RESOLVE_SYNC") != nullptr; sync_resolves) SubmitAndWait();  // diagnostic : attente GPU apres chaque resolution
+  if (dump_frame_ == frame_number_) {  // DASH_NGPU_RESOLVEDUMP_DIR : chaque resolution de l'image, en PPM 8 bits (flottants satures a 0..1)
+    std::vector<uint8_t> data;
+    uint32_t w = 0, h = 0, bpp = 0;
+    RenderFormat fmt = RenderFormat::UNKNOWN;
+    float sx = 1, sy = 1;
+    if (ReadResolvedNow(address, data, w, h, fmt, bpp, sx, sy)) {
+      auto half = [](uint16_t v) {
+        const uint32_t e = (v >> 10) & 31, m = v & 1023;
+        float f = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
+        return (v & 0x8000) ? -f : f;
+      };
+      auto to8 = [](float f) { return uint8_t(std::lround(std::min(1.0f, std::max(0.0f, f)) * 255.0f)); };
+      char name[512];
+      std::snprintf(name, sizeof name, "%s/r%02u_%08X_%ux%u_fmt%u.ppm", std::getenv("DASH_NGPU_RESOLVEDUMP_DIR") ? std::getenv("DASH_NGPU_RESOLVEDUMP_DIR") : ".",
+                    dump_serial_++, address, w, h, unsigned(fmt));
+      if (FILE* f = std::fopen(name, "wb")) {
+        std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+        double sum = 0;
+        std::vector<uint8_t> row(size_t(w) * 3);
+        for (uint32_t yy = 0; yy < h; ++yy) {
+          for (uint32_t xx = 0; xx < w; ++xx) {
+            const uint8_t* px = data.data() + (size_t(yy) * w + xx) * bpp;
+            float c[3] = {0, 0, 0};
+            if (fmt == RenderFormat::R16G16B16A16_FLOAT) for (int k = 0; k < 3; ++k) c[k] = half(uint16_t(px[2 * k] | px[2 * k + 1] << 8));
+            else if (fmt == RenderFormat::R16G16_FLOAT) for (int k = 0; k < 2; ++k) c[k] = half(uint16_t(px[2 * k] | px[2 * k + 1] << 8));
+            else if (fmt == RenderFormat::R16_FLOAT) c[0] = c[1] = c[2] = half(uint16_t(px[0] | px[1] << 8));
+            else if (fmt == RenderFormat::R16G16_UNORM) for (int k = 0; k < 2; ++k) c[k] = float(px[2 * k] | px[2 * k + 1] << 8) / 65535.0f;
+            else if (fmt == RenderFormat::R8G8B8A8_UNORM || fmt == RenderFormat::B8G8R8A8_UNORM) for (int k = 0; k < 3; ++k) c[k] = px[k] / 255.0f;
+            else if (bpp >= 1) c[0] = c[1] = c[2] = px[0] / 255.0f;
+            for (int k = 0; k < 3; ++k) { row[xx * 3 + k] = to8(c[k]); sum += c[k]; }
+          }
+          std::fwrite(row.data(), 1, row.size(), f);
+        }
+        std::fclose(f);
+        std::fprintf(stderr, "[resolvedump] %s moyenne %.4f\n", name, sum / (3.0 * w * h));
+      }
+    }
+  }
 
   // The guest memory this resolve stands for, watched from now on: once the game writes it again (the avatar editor reuses the memory of
   // a thumbnail for a glyph atlas), the fetches read the guest copy. Tiled destinations cover whole 32x32 tiles.
@@ -2546,7 +2724,7 @@ void Renderer::Draw(const DrawCall& call) {
     drawTexFrame = frame_number_ + 1;  // next frame, in full
     drawTexNext += atof(drawTex);
   }
-  if (drawTex && drawTexFrame == frame_number_) {
+  if (drawTex && (drawTexFrame == frame_number_ || dump_frame_ == frame_number_)) {
     static uint64_t drawIndex = 0;
     fprintf(stderr, "[drawtex f%llu %llu] vs %016llX ps %016llX", (unsigned long long)frame_number_, (unsigned long long)drawIndex++,
             (unsigned long long)call.vs_key, (unsigned long long)call.ps_key);
@@ -2565,7 +2743,7 @@ void Renderer::Draw(const DrawCall& call) {
     for (uint32_t slot = 0; slot < 16; ++slot) {
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
       if (t.valid)
-        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle);
+        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "");
     }
     fputc('\n', stderr);
   }
@@ -2601,6 +2779,13 @@ void Renderer::Draw(const DrawCall& call) {
       }
       resolved_.erase(resolved);
       resolved = resolved_.end();
+      if (auto stale = resolved_.find(t.address | 0x80000000u); stale != resolved_.end()) {
+        RetireResolved(stale->second);
+        if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
+        for (const auto& [swizzle, entry] : stale->second.swizzled_views)
+          if (entry.second) retired_slots_.emplace_back(1, entry.second);
+        resolved_.erase(stale);
+      }
       ++texture_generation_;
       ++stats_["resolved textures overwritten by the game"];
     }
@@ -2608,7 +2793,11 @@ void Renderer::Draw(const DrawCall& call) {
     const bool resolved_usable =
         resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
-    if (resolved_usable) {
+    // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
+    auto depth_copy = (t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23)) ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
+    if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
+      t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);
+    } else if (resolved_usable) {
       if (static const bool keep_log = getenv("DASH_NGPU_PM4KEEP_LOG") != nullptr; keep_log && resolved->second.pm4_guest_format) {
         static std::set<uint64_t> seen;
         if (seen.insert(uint64_t(t.address) << 16 ^ t.swizzle ^ uint64_t(slot) << 12).second)
