@@ -113,7 +113,7 @@ def stage_extract(a, ctx):
                     for f in fs:
                         files.append(os.path.join(dp, f))
                 n += 1
-            elif p.lower().endswith((".xex", ".xtt")):
+            elif p.lower().endswith((".xex", ".xtt", ".xttp")):
                 files.append(p)
         if not files:
             raise StageError("aucun paquet STFS ni module trouvé dans la source")
@@ -183,6 +183,14 @@ def stage_assets(a, ctx):
                 n += 1
     for f in sorted(ctx["files"]):  # modules complets de la mise à jour (prioritaires)
         b = os.path.basename(f)
+        if b.startswith("$flash_") and b.lower().endswith(".xttp"):
+            # Correctif de police de la variante matérielle 1 (XAM : XenonCLatin.xttp1 si XboxHardwareInfo.BldrFlags & 0x1000,
+            # .xttp2 si & 0x2000 ; sub_8189C980). La mise à jour le livre sans numéro. Mesuré : métriques du Guide.
+            base = FONT_NAMES.get(flash_name(b).lower()[:-1], None)
+            if base:
+                shutil.copy(f, os.path.join(flash, base + "p1"))
+                n += 1
+            continue
         if b.startswith(("$flash_", "$install_")) and b.lower().endswith((".xex", ".xtt")):
             nm = flash_name(b)
             if nm.lower() == "xam.xex":

@@ -239,6 +239,24 @@ void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolv
     auto* flags = reinterpret_cast<uint32_t*>(ks->memory()->virtual_membase() + hw->variable_ptr);
     *flags = __builtin_bswap32(__builtin_bswap32(*flags) | 0x200u);
     REXLOG_INFO("[dash] XboxHardwareInfo.Flags = 0x{:08X}", __builtin_bswap32(*flags));
+    // XboxHardwareInfo.BldrFlags (u16 à +14, le runtime laisse 0) : bit 0x1000 = variante matérielle 1, 0x2000 = variante 2. XAM
+    // (sub_8189C980) y choisit « file://media:/Xenon{C,JK,SC}Latin.xttp1|2 », correctif de police livré par la mise à jour 13604
+    // (importé sous le nom .xttp1) ; sans bit, la police de base seule. Mesuré (Guide, 16/12) : avec le correctif, texte plus
+    // large (« Xbox Guide » 121 -> 133 px). Posé seulement si XenonCLatin.xttp1 est dans media: ; DASH_BLDR_FLAGS=<hexa> impose
+    // la valeur (0 = désactivé). Les mêmes bits sélectionnent aussi des variantes « p1/p2 » de chemins de modules (sub_81869E60,
+    // sub_818DDBF8).
+    uint16_t bldr = 0;
+    if (const char* e = std::getenv("DASH_BLDR_FLAGS"); e && *e) {
+      bldr = static_cast<uint16_t>(std::strtoul(e, nullptr, 16));
+    } else {
+      std::error_code ec;
+      if (fs::is_regular_file(DataRoot() / "flash" / "XenonCLatin.xttp1", ec)) bldr = 0x1000;
+    }
+    if (bldr) {
+      const uint16_t be = __builtin_bswap16(bldr);
+      std::memcpy(reinterpret_cast<uint8_t*>(flags) + 14, &be, sizeof(be));
+      REXLOG_INFO("[dash] XboxHardwareInfo.BldrFlags = 0x{:04X}", bldr);
+    }
   }
   // XboxKrnlVersion (xboxkrnl 0x158) : le runtime annonce 2.15.65535.0. Sur la console le noyau et le Dashboard sont de la même
   // version système ; XAM compare la version de system.manifest (partition système étendue) à celle du noyau

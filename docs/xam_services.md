@@ -46,22 +46,28 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 
 ### 13604 update zip: file usage (inventory 16/12)
 
-Measured: Dashboard boot 90 s, `--log_level=trace`, no sensor → Welcome ✓ (capture). VFS traces mounts only; ⚠ reads inside a package / `media:` not traced. Static: strings (ASCII/UTF-16BE) in decoded images of `flash/*.xex` + `sep/*.xex|lex`.
+Measured: Dashboard boot 90 s `--log_level=trace` no sensor → Welcome ✓; Hub (replayed `rec6`) mounts `…01 …02 …08` only. VFS traces mounts only; ⚠ reads inside a package / `media:` not traced. Static: strings (ASCII/UTF-16BE) in decoded images of `flash/*.xex` + `sep/*.xex|lex` (`oddupd1-3`, `extender` not decodable by `rexglue dump-xex`).
 
-| file | mounted at boot | referenced by | status |
-|---|---|---|---|
-| `…02` `AvatarAssetPack*.toc` | ✓ (`AvatarAssetPack:` link) | xam | ✓ |
-| `…06` themes/`ThemesIndex`/`parameters.ini`, `Wallpaper*` | ✗ (never opened) | dash (`ThemesIndex`, `Wallpaper`), livepack (`*Layer`) | ? to measure (Theme UI path) |
-| `…06` `*.AvatarAnimation`, `OobeIndex`, `ambient.xma`, `Nielsen.xma`, `sensorplace_TV.png` | ✗ | dash, NuiFirstUse, firstuse | ? first use / OOBE |
-| `…08` `*.gmsodf`, `NuiIdentity{NN,PCA}`, `NuiIdentityDbVersion` | ✗ (needs Kinect) | dash/dashnui (`gmsodf`), dashnui | ✓ gmsodf (`kinect.md`); Identity ✗ never opened |
-| `…08` `speech/*` | ✗ | dashnui, nuihub, Troubleshooters, firstuse | ? Deck |
-| `…01` `audios.bin` | ✗ (Kinect only) | xam, natalsu | ✓ (`kernel_kinect.cpp:217`) |
-| `…01` `2bl.bin`, `pmc.bin`, `detroit.bin`, `NuiCam*.bin`, `fwversions.txt` | ✗ | natalsu (`2bl`,`pmc`,`detroit`), xam (`fwversions`) | ? |
-| `…01` `crown*.png`, `milestone*.png` | ✗ | dash, xam | ? |
-| `su…` `$flash_xenon{c,jk}latin.xttp` | n/a | dash/xam/systemupdate: `file://media:/Xenon*Latin.xttp1\|2` (UTF-16) | ✗ not provided to `media:`; base `.xtt` = 6770 copies (`port_dashboard.py`) |
-| `su…` `xboxupd.bin`, `crl.bin`, `dae.bin` | n/a | systemupdate, systemupdate2pre only | ✗ useless (no online update) ? |
-| `su…` `$flash_*.xex`, `$install_extender` | n/a | boot | ✓ (`oddupd*`, `extender` images not decodable by `rexglue dump-xex`) |
-| `mediasite.xzp` | n/a | dash | ✓ in `20352400/` |
+| file | status |
+|---|---|
+| `…02` `AvatarAssetPack*.toc` | ✓ mounted at boot (`AvatarAssetPack:`), xam |
+| `…01` ParityPack = `NATALDEVICEPACKAGE` | ✓ mounted with sensor (XAM natal device manager). `audios.bin` ✓ (`kernel_kinect.cpp:217`); `fwversions.txt` read by XAM; `2bl.bin pmc.bin detroit.bin NuiCam*.bin` = sensor firmware images for `natalsu.xex` (update): deliberately NOT sent to the user's sensor |
+| `…01` `crown*.png milestone*.png` | dash/xam `crown%d.png` (`TENURE`: Live membership years) → needs Live profile, ✗ offline |
+| `…08` NuiPack | ✓ `gmsodf`, `NuiIdentity{DbVersion,PCA,NN}` (`kinect_voice.md`); `speech/{en-us,en-gb,es-mx,ja-jp}` referenced dashnui/nuihub/Troubleshooters/firstuse, ? Deck; ✗ fr-fr |
+| `…06` DashPack: `ThemesIndex` (0 B), `OobeIndex` (9 B), `Theme0-2/` (JPEG `Wallpaper1-4`; Theme1/2 PNG layers + `parameters.ini` `SphereColor`), `*.AvatarAnimation`, `ambient.xma`, `Nielsen.xma`, `sensorplace_TV.png` | ✗ never mounted in boot, Welcome, Hub. Manifest declares `ThemesIndex`/`OobeIndex`. dash `sub_92175C28` (called at each scene load: `DashLoading.xur` `92173648`, `92171E9C`) applies a theme only if the profile theme path (obj +264) is set: `dashpack://Theme%d` → `XamPackageManagerGetFilePath("ThemesIndex")` → mount name `theme`; else built-in skin. Theme picker (`ThemePicker.xur`, `ThemesRoot.xur`, "Change Theme") ✗ not found in Guide Settings/Preferences, Console Settings, Profile/Edit Profile (offline and signed in) ? Live-only. Avatar animations: NuiFirstUse/firstuse/Kiosk (OOBE) |
+| `su…` `$flash_xenon{c,jk}latin.xttp` | ✓ imported as `media:/XenonCLatin.xttp1`, `XenonJKLatin.xttp1` (`port_dashboard.py`); see Fonts |
+| `su…` `xboxupd.bin crl.bin dae.bin` | ✗ useless: only `systemupdate*.xex` (flash updater) references them |
+| `su…` `$flash_aac.xexp nomni*.xexp ximedic.xexp` | ✗ patches of modules resident in console flash (base absent) |
+| `su…` `$flash_*.xex`, `$install_extender.xex` | ✓ (`xenondash_import.py`) |
+| `mediasite.xzp` | ✓ in `20352400/` |
+
+### Fonts: `.xttp1` (measured 16/12)
+
+- XAM `sub_8189C980` (`8189CBC0` picks base `sub_8189C918`): patch path from `u16 [XboxHardwareInfo+14]` = `BldrFlags` (import slot `817E0460`): bit `0x1000` → `file://media:/Xenon{C,JK,SC}Latin.xttp1`, `0x2000` → `.xttp2`, none → base `.xtt` only. Loader `sub_8196CEF0` (`xttf` magic, 280 B header). Same bits pick `p1/p2` module-path suffixes (`81869E60`, `818DDBF8`, partition `20352400`).
+- Runtime left BldrFlags = 0 → patch never applied. `FixKernelVariables` now sets `0x1000` if `flash/XenonCLatin.xttp1` exists; `DASH_BLDR_FLAGS=<hex>` forces (0 = off). Real value of a console ?
+- Effect (Guide, capture): text wider (`Xbox Guide` 121 → 133 px), 1-2 px lower. Dashboard UI itself unchanged (own typefaces `media:/Xenon*Latin.xtt`, `dash_font_patch.cpp`; dash `dvdmedia:` DVD scenes also read `.xttp1/2`). Corrupted `.xttp` w/o flag: no effect.
+- Bench `menus` with patched data: 7/10, KO exactly `guide signin signed_in` (Guide) → refs must be regenerated after importing `.xttp1`; w/o `.xttp1` 10/10.
+- Base `.xtt` = 6770 copies (`port_dashboard.py`); whether the patch assumes that base ?
 
 ## Guide
 
