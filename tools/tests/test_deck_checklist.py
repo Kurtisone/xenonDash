@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/deck_checklist.py : détection depuis un journal, rapport, mise à jour du tableau de REPRISE.md."""
+import datetime
 import json
 import os
 import re
@@ -75,8 +76,9 @@ class Checklist(unittest.TestCase):
             dc.main()
             with open(reprise, encoding="utf-8") as f:
                 t = f.read()
-        self.assertIn("| Skeleton cadence | ✓ 15/12", t)
-        self.assertIn("| Avatar editor | ✓ 15/12", t)
+        jour = datetime.date.today().strftime("%d/%m")  # la date écrite est celle du jour
+        self.assertIn(f"| Skeleton cadence | ✓ {jour}", t)
+        self.assertIn(f"| Avatar editor | ✓ {jour}", t)
         self.assertIn("| Audio: mics | x |", t)  # hors section : intact
         self.assertEqual(json.loads(json.dumps({"ok": 1}))["ok"], 1)
 
