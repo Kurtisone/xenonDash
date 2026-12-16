@@ -4,13 +4,13 @@
 // DrvGetContentStorageNotification en boucle (tampon : +0xC nom ANSI invité, +0x10 1 = arrivée / 2 = retrait, +0x14 type, 0x10 =
 // stockage de masse USB) ; DrvSetContentStorageCallback(sub_81859768 = KeSetEvent 0x81BE0DE8) prévient XAM qu'il y a une nouvelle
 // notification. Pour chaque arrivée XAM (sub_8185C0E0) référence l'objet \Device\MassN (ObReferenceObjectByName), crée
-// \Device\MassN\test.tmp (en écriture : sinon périphérique de type 7, inutilisable), cherche \Device\MassN\Xbox360\Data0000
+// \Device\MassN\test.tmp (refusé ici : périphérique de type 7 = protégé en écriture, encore analysé), cherche \Device\MassN\Xbox360\Data0000
 // (absent : clé ordinaire), puis diffuse 0x8000000F au lecteur multimédia (XMP), qui analyse le volume (vidéos .wmv .avi .mp4...).
 //
 // Ici : les points de montage de supports amovibles de l'hôte (/run/media/<utilisateur>/*, /media/<utilisateur>/*, ou les dossiers
-// de DASH_MASS_DIR séparés par « : ») deviennent \Device\Mass0..2 (HostPathDevice, écriture permise), la file de notifications
-// est servie au thread de stockage, l'événement de XAM est signalé au branchement. DASH_USB=0 : désactivé.
-// ⚠ XAM crée test.tmp à la racine du support (écriture réelle sur la clé de l'utilisateur) : retiré par le thread de surveillance.
+// de DASH_MASS_DIR séparés par « : ») deviennent \Device\Mass0..2 (HostPathDevice en lecture seule : rien n'est jamais écrit sur le support ; XAM voit un support protégé en écriture), la file de notifications
+// est servie au thread de stockage, l'événement de XAM est signalé au branchement (détecté par poll sur /proc/self/mountinfo). DASH_USB=0 : désactivé.
+// XAM tente de créer test.tmp à la racine : refusé (montage en lecture seule), le support est classé protégé en écriture mais reste listé.
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +27,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
+#include <cerrno>
 
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/vfs.h>
@@ -139,7 +145,7 @@ bool Refresh(uint8_t* base) {
       Slot& s = g_slot[i];
       if (!s.host.empty()) continue;
       s.device = "\\Device\\Mass" + std::to_string(i);
-      auto dev = std::make_unique<rex::filesystem::HostPathDevice>(s.device, h, /*read_only=*/false);
+      auto dev = std::make_unique<rex::filesystem::HostPathDevice>(s.device, h, /*read_only=*/true);
       if (!dev->Initialize() || !REX_KERNEL_FS()->RegisterDevice(std::move(dev))) {
         REXLOG_WARN("[usb] {} : montage de {} impossible", s.device, h);
         break;
@@ -166,19 +172,17 @@ void Notify(uint8_t* base) {
 void Start(uint8_t* base) {
   if (g_started.exchange(true) || !Enabled()) return;
   Refresh(base);  // supports déjà branchés : servis à la première lecture
-  std::thread([base] {
+  if (std::getenv("DASH_MASS_DIR")) return;  // dossiers fixes : rien à surveiller
+  // Branchement / retrait : le noyau signale tout changement de la table des montages par POLLERR|POLLPRI sur /proc/self/mountinfo
+  // (pas de sondage périodique). Un support monté par udisks n'apparaît qu'après le montage, donc l'événement suffit.
+  const int fd = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  std::thread([base, fd] {
     for (;;) {
-      std::this_thread::sleep_for(std::chrono::seconds(2));
+      pollfd p{fd, POLLERR | POLLPRI, 0};
+      if (poll(&p, 1, -1) < 0 && errno != EINTR) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));  // laisse finir la rafale d'événements d'un montage
       if (Refresh(base)) Notify(base);
-      // test.tmp : fichier d'essai d'écriture de XAM (sub_81869BB0), jamais supprimé par lui ; vide, il est retiré pour ne rien laisser sur
-      // la clé de l'utilisateur (XAM l'a déjà fermé : créé et fermé dans le même appel).
-      std::lock_guard lock(g_mutex);
-      for (const Slot& s : g_slot) {
-        if (s.host.empty()) continue;
-        std::error_code ec;
-        const fs::path t = fs::path(s.host) / "test.tmp";
-        if (fs::is_regular_file(t, ec) && fs::file_size(t, ec) == 0) fs::remove(t, ec);
-      }
     }
   }).detach();
 }
