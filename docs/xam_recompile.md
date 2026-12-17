@@ -177,7 +177,7 @@ Source: `dash.log` of banc `premiere menus squelette` + `tools/xd run` 120 s; `R
   - `XeCryptRotSumSha(in1, n1, 0, 0, out20, 20)`: algorithm not derived (✗ firmware), only feeds the always-accepted RSA verify (key 57); output buffer untouched.
   - `DumpGetRawDumpInfo`: r3 must stay ≠ 0 = boot « crash dump » path (see « HUD, input… » 14/12 `Unrecognized Disc`); 0 → boot type 0 `systemupdate.xex`, no `dash.firstuse`; XAM `818722A4` then reads `*(buf+5)`.
   - Never reached on bench: remaining `Drv*` (`SetAutobind`, `GetContentStorageNotification`, `XenonButtonPressed`, `BindToUser`, `DeviceConfigChange`), ~480 other `xboxkrnl`/`NetDll_XHttp*`/`WSA*` stubs; `NicGetOpt` was already `REX_EXPORT` (virtual NIC), no stub.
-- ⚠ bench 17/12 main checkout: `premiere` KO (pixels > 32: 0.17 %, worst zone 3.9), `squelette` timeout 590 s; cause unmeasured (? pre-existing). Worktree palier B: `premiere` 7/7.
+- ⚠ bench 17/12 main checkout: `premiere` KO (pixels > 32: 0.17 %, worst zone 3.9), `squelette` timeout 590 s; cause unmeasured (? pre-existing). Worktree palier B (`xd test --tout`, catch2 `--runtime` OK): `premiere` 7/7, `menus` 10/10, `squelette` OK 99 s (1 `[error]` `STFS read 1 file table blocks`, allowed).
 
 ## Open
 
