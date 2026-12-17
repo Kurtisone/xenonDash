@@ -771,7 +771,7 @@ REX_EXPORT_STUB(__imp__IoCheckShareAccess);
 REX_EXPORT_STUB(__imp__IoCompleteRequest);
 REX_EXPORT_STUB(__imp__IoCreateFile);
 REX_EXPORT_STUB(__imp__IoDeleteDevice);
-REX_EXPORT_STUB(__imp__IoDismountVolume);
+REX_EXPORT_NOEFFECT(__imp__IoDismountVolume, 0);
 REX_EXPORT_STUB(__imp__IoFreeIrp);
 REX_EXPORT_STUB(__imp__IoInitializeIrp);
 REX_EXPORT_STUB(__imp__IoInvalidDeviceRequest);

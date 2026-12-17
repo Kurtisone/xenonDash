@@ -50,7 +50,7 @@ REX_EXPORT_STUB(__imp__EtxProducerLog);
 REX_EXPORT_STUB(__imp__EtxProducerLogV);
 REX_EXPORT_STUB_RETURN(__imp__EtxProducerRegister, 0);
 REX_EXPORT_STUB_RETURN(__imp__EtxProducerUnregister, 0);
-REX_EXPORT_STUB(__imp__EtxConsumerFlushBuffers);
+REX_EXPORT_NOEFFECT(__imp__EtxConsumerFlushBuffers, 0);
 REX_EXPORT_STUB(__imp__EtxProducerLogXwpp);
 REX_EXPORT_STUB(__imp__EtxProducerLogXwppV);
 REX_EXPORT_STUB(__imp__EtxBufferRegister);

@@ -212,6 +212,14 @@ u32 NetDll_XNetStartupEx_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params, 
   return NetDll_XNetStartup_entry(caller, params);
 }
 
+// UPnP : aucun appareil (décodé 17/12 : count entrant = capacité ; r3 == 0 → this+16 = *count)
+u32 NetDll_UpnpSearchGetDevices_entry(u32 caller, u32 handle, mapped_void buffer, mapped_u32 count) {
+  if (count) {
+    *count = 0;
+  }
+  return 0;
+}
+
 u32 NetDll_XNetCleanup_entry(u32 caller, mapped_void params) {
   auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   // auto xnet = xam->xnet();
@@ -1012,17 +1020,17 @@ REX_EXPORT(__imp__NetDll_WSASetLastError, rex::kernel::xam::NetDll_WSASetLastErr
 REX_EXPORT_STUB(__imp__NetDll_UpnpActionCalculateWorkBufferSize);
 REX_EXPORT_STUB(__imp__NetDll_UpnpActionCreate);
 REX_EXPORT_STUB(__imp__NetDll_UpnpActionGetResults);
-REX_EXPORT_STUB(__imp__NetDll_UpnpCleanup);
+REX_EXPORT_NOEFFECT(__imp__NetDll_UpnpCleanup, 0);
 REX_EXPORT_STUB(__imp__NetDll_UpnpCloseHandle);
 REX_EXPORT_STUB(__imp__NetDll_UpnpDescribeCreate);
 REX_EXPORT_STUB(__imp__NetDll_UpnpDescribeGetResults);
-REX_EXPORT_STUB(__imp__NetDll_UpnpDoWork);
+REX_EXPORT_NOEFFECT(__imp__NetDll_UpnpDoWork, 0);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventCreate);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventGetCurrentState);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventUnsubscribe);
 REX_EXPORT_STUB(__imp__NetDll_UpnpSearchCreate);
-REX_EXPORT_STUB(__imp__NetDll_UpnpSearchGetDevices);
-REX_EXPORT_STUB(__imp__NetDll_UpnpStartup);
+REX_EXPORT(__imp__NetDll_UpnpSearchGetDevices, rex::kernel::xam::NetDll_UpnpSearchGetDevices_entry)
+REX_EXPORT_NOEFFECT(__imp__NetDll_UpnpStartup, 0);
 REX_EXPORT_STUB(__imp__NetDll_WSACancelOverlappedIO);
 REX_EXPORT_STUB(__imp__NetDll_WSAEventSelect);
 REX_EXPORT_STUB(__imp__NetDll_WSAGetOverlappedResult);
