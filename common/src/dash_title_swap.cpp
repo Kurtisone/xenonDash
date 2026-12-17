@@ -84,7 +84,10 @@ void Swap(rex::system::KernelState* ks) {
 }  // namespace
 
 bool Enabled() {
-  static const bool on = std::getenv("DASH_TITLE_SWAP") != nullptr;
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_TITLE_SWAP");
+    return e && *e && *e != '0';  // DASH_TITLE_SWAP=0 = coupé (il l'activait : variable seulement testée présente)
+  }();
   return on;
 }
 
