@@ -12,6 +12,11 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <atomic>
+#include <cstring>
+#include <map>
+#include <mutex>
+
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
@@ -26,6 +31,103 @@ namespace rex::kernel::xboxkrnl {
 u32 PsCamDeviceRequest_entry(u32 a, u32 b, u32 c, u32 d) {
   return 0xC000009D;  // STATUS_DEVICE_NOT_CONNECTED
 }
+
+// NIC virtuelle : adaptateur Ethernet présent, câble débranché ; rien n'est émis ni reçu. Valeurs décodées aux sites
+// `__imp__Nic*` de la pile réseau de XAM (docs/xam_recompile.md, « Network (virtual NIC) »).
+constexpr u32 kNicHandle = 0x4E494301;
+constexpr u32 kNicLinkAdapterPresent = 0x00010000;  // sans lui, la machine à états XNet ne fait rien (8192CF40)
+constexpr u32 kStatusNotImplemented = 0xC0000002;
+
+// Options en écriture/lecture (4 octets) : 10033 et 10035 seulement (sites 81923F00, 81924270) ; le reste = NOT_IMPLEMENTED
+// (XNetGetOpt/SetOpt le traduit en WSAEINVAL 10022).
+std::mutex g_nic_mutex;
+std::map<u32, u32> g_nic_options;
+std::atomic<uint32_t> g_nic_xmit_drops{0};
+
+// NicAttach(params, &handle) : params = {[0] défaut, [4]=26, [8]=contexte, [12]=réception (819240A0), [16]=fin d'émission
+// (81924158(contexte, paquet)), [20]=changement de lien (819241C0)}. Réception et changement de lien ne sont jamais appelés
+// (aucun paquet, lien constant).
+u32 g_nic_context = 0;
+u32 g_nic_xmit_done = 0;
+
+u32 NicAttach_entry(mapped_u32 params, mapped_u32 out_handle) {
+  if (params) {
+    g_nic_context = params.host_address()[2];
+    g_nic_xmit_done = params.host_address()[4];
+  }
+  if (out_handle) {
+    *out_handle = kNicHandle;
+  }
+  return 0;
+}
+
+u32 NicDetach_entry(u32 handle) {
+  return 0;
+}
+
+// Aucune émission en attente (lien absent) : la boucle `while (*(ctx+164) > 0) NicFlushXmitQueue` de XAM ne tourne pas.
+void NicFlushXmitQueue_entry(u32 handle) {}
+
+// Bits (décodés) : 0x1 lien actif, 0x2/0x4 100/10 Mbps, 0x8 duplex, 0x20 débit/média lisibles par NicGetOpt, 0x10000 adaptateur présent.
+u32 NicGetLinkState_entry() {
+  return kNicLinkAdapterPresent;
+}
+
+u32 NicGetOpt_entry(u32 handle, u32 option, mapped_void buffer, mapped_u32 size) {
+  std::lock_guard<std::mutex> lock(g_nic_mutex);
+  auto it = g_nic_options.find(option);
+  if (it == g_nic_options.end() || !buffer || !size || size.value() < 4) {
+    return kStatusNotImplemented;
+  }
+  *reinterpret_cast<be_u32*>(buffer.host_address()) = it->second;
+  *size = 4;
+  return 0;
+}
+
+u32 NicSetOpt_entry(u32 handle, u32 option, mapped_void buffer, u32 size) {
+  if ((option != 10033 && option != 10035) || !buffer || size != 4) {
+    return kStatusNotImplemented;
+  }
+  std::lock_guard<std::mutex> lock(g_nic_mutex);
+  g_nic_options[option] = *reinterpret_cast<be_u32*>(buffer.host_address());
+  return 0;
+}
+
+// NicGetStats(-1, tampon 72 octets = 6 u64 puis 6 u32) : compteurs à zéro (sites sub_8190ED78, sub_81AE8270, sub_81AE8718).
+// ⚠ common/src/xam_kernel_stubs.cpp accroche déjà NicGetLinkState (0x10000) et NicGetStats (72 octets) : elle l'emporte au lien.
+u32 NicGetStats_entry(u32 handle, mapped_void stats) {
+  if (stats) {
+    std::memset(stats.host_address(), 0, 72);
+  }
+  return 0;
+}
+
+void NicSetUnicastAddress_entry(u32 handle, mapped_void mac, u32 flag) {}
+
+void NicUpdateMcastMembership_entry(u32 handle, mapped_void list, u32 count) {}
+
+// NicXmit(handle, flag, trame, longueur, paquet) : le paquet (SSDP de NetDll_UpnpSearchCreate, mesuré 17/12) est abandonné, rien ne sort.
+// XAM a incrémenté ctx+164 avant l'appel et attend la fin d'émission (81924158) pour le décrémenter : rappel en DPC, comme le
+// matériel. Paquet : [0] données, [4] u16 taille, [8] drapeaux, [16] argument et [20] routine de complétion de l'émetteur.
+u32 NicXmit_entry(u32 handle, u32 flag, u32 frame, u32 length, u32 packet) {
+  if (g_nic_xmit_drops.fetch_add(1) == 0) {
+    REXKRNL_WARN("NicXmit : paquet abandonné (lien absent), len={} paquet={:08X}", length, packet);
+  }
+  auto* ks = REX_KERNEL_STATE();
+  const u32 done = g_nic_xmit_done;
+  const u32 context = g_nic_context;
+  if (done) {
+    ks->QueueDeferred([ks, done, context, packet]() {
+      auto* thread = rex::system::XThread::GetCurrentThread();
+      uint64_t args[] = {context, packet};
+      auto scope = ks->BeginDPCImpersonation();
+      ks->function_dispatcher()->ExecuteInterrupt(thread->thread_state(), done, args, 2);
+      ks->EndDPCImpersonation(scope);
+    });
+  }
+  return 0;
+}
+
 
 void KeEnableFpuExceptions_entry(u32 enabled) {
   // TODO(benvanik): can we do anything about exceptions?
@@ -106,19 +208,19 @@ REX_EXPORT_STUB(__imp__MtpdReadEvent);
 REX_EXPORT_STUB(__imp__MtpdResetDevice);
 REX_EXPORT_STUB(__imp__MtpdSendData);
 REX_EXPORT_STUB(__imp__MtpdVerifyProximity);
-REX_EXPORT_STUB(__imp__NicAttach);
-REX_EXPORT_STUB(__imp__NicDetach);
-REX_EXPORT_STUB(__imp__NicFlushXmitQueue);
-REX_EXPORT_STUB(__imp__NicGetLinkState);
-REX_EXPORT_STUB(__imp__NicGetOpt);
-REX_EXPORT_STUB(__imp__NicGetStats);
+REX_EXPORT(__imp__NicAttach, rex::kernel::xboxkrnl::NicAttach_entry)
+REX_EXPORT(__imp__NicDetach, rex::kernel::xboxkrnl::NicDetach_entry)
+REX_EXPORT(__imp__NicFlushXmitQueue, rex::kernel::xboxkrnl::NicFlushXmitQueue_entry)
+REX_EXPORT(__imp__NicGetLinkState, rex::kernel::xboxkrnl::NicGetLinkState_entry)
+REX_EXPORT(__imp__NicGetOpt, rex::kernel::xboxkrnl::NicGetOpt_entry)
+REX_EXPORT(__imp__NicGetStats, rex::kernel::xboxkrnl::NicGetStats_entry)
 REX_EXPORT_STUB(__imp__NicRegisterDevice);
-REX_EXPORT_STUB(__imp__NicSetOpt);
-REX_EXPORT_STUB(__imp__NicSetUnicastAddress);
+REX_EXPORT(__imp__NicSetOpt, rex::kernel::xboxkrnl::NicSetOpt_entry)
+REX_EXPORT(__imp__NicSetUnicastAddress, rex::kernel::xboxkrnl::NicSetUnicastAddress_entry)
 REX_EXPORT_STUB(__imp__NicShutdown);
 REX_EXPORT_STUB(__imp__NicUnregisterDevice);
-REX_EXPORT_STUB(__imp__NicUpdateMcastMembership);
-REX_EXPORT_STUB(__imp__NicXmit);
+REX_EXPORT(__imp__NicUpdateMcastMembership, rex::kernel::xboxkrnl::NicUpdateMcastMembership_entry)
+REX_EXPORT(__imp__NicXmit, rex::kernel::xboxkrnl::NicXmit_entry)
 REX_EXPORT_STUB(__imp__NomnilGetExtension);
 REX_EXPORT_STUB(__imp__NomnilSetLed);
 REX_EXPORT_STUB(__imp__NomnilStartCloseDevice);

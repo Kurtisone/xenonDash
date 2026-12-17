@@ -1,6 +1,7 @@
 # Imports `xam.xex` de dash.xex SANS accroche de common/ qui restent au HLE du runtime (les autres vont à XAM recompilé).
 # Un motif fnmatch par ligne ; toute ligne doit dire pourquoi. Utilisé par tools/gen_title_xam_imports.py --dashboard.
 
-# --- Réseau : la pile de XAM passe par les imports Nic* de xboxkrnl, vides ; le HLE ouvre les sockets de l'hôte.
-NetDll_*
-XNetLogon*
+# --- Réseau : la pile de XAM parle à la NIC virtuelle du noyau (xboxkrnl_misc.cpp : lien présent, câble débranché, aucune émission) ;
+# le HLE du runtime ouvre les sockets de l'hôte.
+NetDll_WSA*
+NetDll_[a-z]*
