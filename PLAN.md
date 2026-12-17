@@ -30,6 +30,14 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ~ **Kinect audio**: mics + « Xbox » voice ✓ Deck; audio calibration ✓ bench (step 1), Deck 6/12: back to menu (log expected).
 - ✗ **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements tiles do nothing, « Sign In » always shown.
 
+## Plan: full recompiled XAM + full HLE kernel
+
+Goal: every XAM export served by recompiled `xam.xex`; every `xboxkrnl` export implemented (✗ invented return value); XAM resident for games. Out of scope: 6770 (✗ full `xam.xex`).
+- ✗ P-A measure: per-export counters (`REX_STUB*` in `runtime/include/rex/hook.h`, HLE XAM dispatch, `XD_EXPORT_STATS=1`), `tools/export_stats.py`; scenarios `--suite`, KA, Trials Fusion, Crackdown; table « Coverage » → `xam_recompile.md`.
+- ✗ P-B kernel HLE: implement touched stubs by frequency; strict stub = log `[krnl] export non implémenté` + counter; `kNoEffect` explicit; virtual NIC (`Nic*`), `\Device\CdRom0` empty, host processes for launch. Exit: 0 stub touched, catch2 + `--suite` OK.
+- ✗ P-C XAM full: per family (User/Profile, UIActive, packages, content/games, notifications, network, launch) `DASH_XAM_*=hle` off by default → XAM; delete dead HLE XAM files + `=hle` variables. Exit: 0 HLE XAM call on Dashboard/games, key screens captured.
+- ✗ P-D XAM resident: `DASH_TITLE_SWAP` default; XAM shutdown `81872078` (SIGSEGV `818EE808`); games as title in same process. Exit: Dashboard → game → Dashboard ×3, RSS stable, captures.
+
 ## Maintenance
 
 - ✓ 15/12: `dashboards/2.0.13604.0/avatar/generated/` no longer versioned (`tools/xd build` runs `rexglue codegen avatar_manifest.toml`, ~3 s, byte-identical); still in git history (purge = force-push, user decision).
