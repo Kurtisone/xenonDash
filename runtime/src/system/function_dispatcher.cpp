@@ -171,9 +171,27 @@ uint64_t FunctionDispatcher::ExecuteInterrupt(ThreadState* thread_state, uint32_
   SCOPE_profile_cpu_f("cpu");
   PROFILE_INTERRUPT_DISPATCHED();
 
-  // Hold the global lock during interrupt dispatch.
+  // ISR (GPU interrupt): the guest sees "interrupts off" (mtmsrd) as the global critical region,
+  // so an interrupt body runs under it and never overlaps a guest section with interrupts off.
   auto global_lock = global_critical_region_.Acquire();
+  return ExecuteInterruptBody(thread_state, address, args, arg_count);
+}
 
+uint64_t FunctionDispatcher::ExecuteDpc(ThreadState* thread_state, uint32_t address,
+                                        uint64_t args[], size_t arg_count) {
+  SCOPE_profile_cpu_f("cpu");
+  PROFILE_INTERRUPT_DISPATCHED();
+
+  // DPC (DISPATCH_LEVEL): NOT under the global critical region. On the console a DPC runs on a CPU
+  // of its own and interrupts-off only masks the local CPU; the spin locks it takes (XNet timer DPC
+  // 8192F3D0 on 81C21710) are held by guest threads that may be waiting for this region at an
+  // mtmsrd section (closesocket sub_819117B8): holding it here deadlocked (xam_recompile.md
+  // « Network »). A DPC body entering an mtmsrd section still takes the region itself, as a thread.
+  return ExecuteInterruptBody(thread_state, address, args, arg_count);
+}
+
+uint64_t FunctionDispatcher::ExecuteInterruptBody(ThreadState* thread_state, uint32_t address,
+                                                  uint64_t args[], size_t arg_count) {
   auto* ctx = thread_state->context();
   assert_true(arg_count <= 5);
 
