@@ -637,7 +637,9 @@ REX_EXPORT_STUB(__imp__XamOfflineTimerSetData);
 REX_EXPORT_STUB(__imp__XamOfflineTimerShutdown);
 REX_EXPORT_STUB(__imp__XamOfflineTimerSuspend);
 REX_EXPORT_STUB(__imp__XamPackageManagerDeleteExtendedPartition);
-REX_EXPORT_STUB(__imp__XamPackageManagerFindPackageContainingIndexedXEX);
+// Sans capteur le NUI n'est pas initialisé : paquet NUIPACK absent, 0x80070490 (HRESULT ERROR_NOT_FOUND, ? non mesuré ; sub_92177218 lit r3 non nul
+// comme erreur). Avec capteur common/src/dash_xam_redirect.cpp passe par le XAM recompilé.
+REX_EXPORT_NOEFFECT(__imp__XamPackageManagerFindPackageContainingIndexedXEX, 0x80070490);
 REX_EXPORT_STUB(__imp__XamPackageManagerGetAuthoritativeManifestVersion);
 // XamPackageManagerGetExperienceMode : le Dashboard pilote son demarrage avec le « mode
 // d'experience » du paquet courant (0 = experience complete). Le stub generique laissait r3

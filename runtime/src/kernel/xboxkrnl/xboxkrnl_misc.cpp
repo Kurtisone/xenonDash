@@ -139,12 +139,14 @@ REX_EXPORT(__imp__KeEnableFpuExceptions, rex::kernel::xboxkrnl::KeEnableFpuExcep
 
 REX_EXPORT_STUB(__imp__ExSetBetaFeaturesEnabled);
 REX_EXPORT_STUB(__imp__ExIsBetaFeatureEnabled);
-REX_EXPORT_STUB_RETURN(__imp__AniBlockOnAnimation, 0);
+// Aucune animation de démarrage : retour ignoré par les 2 sites de XAM.
+REX_EXPORT_NOEFFECT(__imp__AniBlockOnAnimation, 0);
 REX_EXPORT_STUB_RETURN(__imp__AniTerminateAnimation, 0);
 REX_EXPORT_STUB_RETURN(__imp__AniSetLogo, 0);
 REX_EXPORT_STUB_RETURN(__imp__AniStartBootAnimation, 0);
 REX_EXPORT_STUB_RETURN(__imp__EtxConsumerDisableEventType, 0);
-REX_EXPORT_STUB_RETURN(__imp__EtxConsumerEnableEventType, 0);
+// Aucun consommateur de journal d'événements ; sites 81B3B898/81B3B680 : `blt` = échec, 0 = succès.
+REX_EXPORT_NOEFFECT(__imp__EtxConsumerEnableEventType, 0);
 REX_EXPORT_STUB(__imp__EtxConsumerProcessLogs);
 REX_EXPORT_STUB(__imp__EtxConsumerRegister);
 REX_EXPORT_STUB(__imp__EtxConsumerUnregister);

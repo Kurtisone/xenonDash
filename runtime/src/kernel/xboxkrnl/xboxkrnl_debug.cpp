@@ -199,7 +199,8 @@ REX_EXPORT_STUB(__imp__DbgUnLoadImageSymbols);
 REX_EXPORT_STUB(__imp__DmPrintData);
 
 REX_EXPORT_STUB(__imp__DumpGetRawDumpInfo);
-REX_EXPORT_STUB_RETURN(__imp__DumpRegisterDedicatedDataBlock, 0);
+// (id, pointeur, taille) : XAM enregistre ses blocs de crash (id 3/4, 4 sites) sans lire le retour ; aucun vidage n'est jamais produit.
+REX_EXPORT_NOEFFECT(__imp__DumpRegisterDedicatedDataBlock, 0);
 REX_EXPORT_STUB(__imp__DumpSetCollectionFacility);
 REX_EXPORT_STUB(__imp__DumpUpdateDumpSettings);
 REX_EXPORT_STUB(__imp__DumpWriteDump);

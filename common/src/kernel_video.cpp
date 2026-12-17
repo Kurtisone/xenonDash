@@ -256,8 +256,8 @@ void CallXamGfxCallback(uint32_t cb, uint32_t message, const uint8_t* data, size
 REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdRegisterXamGraphicsNotification");
   static PPCFunc* info_fn = dash::RuntimeFunction("__imp__VdGetCurrentDisplayInformation");
-  if (rt) rt(ctx, base);
   const uint32_t cb = ctx.r3.u32;
+  if (rt) rt(ctx, base);  // NOEFFECT : r3 = 0 (le retour est ignoré par XAM)
   REXLOG_INFO("[vd] VdRegisterXamGraphicsNotification(0x{:08X}, 0x{:08X}) lr={:08X}", cb, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
   if (!cb || !info_fn || !GfxNotifyEnabled()) return;
   {

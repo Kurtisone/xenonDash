@@ -125,7 +125,9 @@ REX_EXPORT_STUB(__imp__VdQuerySystemCommandBuffer);
 REX_EXPORT_STUB(__imp__VdReadDVERegisterUlong);
 REX_EXPORT_STUB(__imp__VdReadWriteHSIOCalibrationFlag);
 REX_EXPORT_STUB(__imp__VdRegisterGraphicsNotification);
-REX_EXPORT_STUB(__imp__VdRegisterXamGraphicsNotification);
+// (rappel, contexte) : XAM (818A2D40) ignore r3. Le rappel n'est jamais appelé par le runtime ; common/src/kernel_video.cpp l'accroche et
+// remet lui-même les messages 1/2 à XAM.
+REX_EXPORT_NOEFFECT(__imp__VdRegisterXamGraphicsNotification, 0);
 REX_EXPORT_STUB_RETURN(__imp__VdSendClosedCaptionData, 0);
 REX_EXPORT_STUB_RETURN(__imp__VdSetCGMSOption, 0);
 REX_EXPORT_STUB(__imp__VdSetColorProfileAdjustment);
@@ -140,7 +142,8 @@ REX_EXPORT_STUB(__imp__VdTurnDisplayOn);
 REX_EXPORT_STUB(__imp__VdWriteDVERegisterUlong);
 REX_EXPORT_STUB(__imp__VdInitializeEDRAM);
 REX_EXPORT_STUB(__imp__VdReadEEDIDBlock);
-REX_EXPORT_STUB_RETURN(__imp__VdEnumerateVideoModes, 0xC0000001);
+// Aucun mode énumérable (STATUS_UNSUCCESSFUL) : les 3 sites de dash.xex (9225E1A4, 923207F4, 9225E46C) ignorent r3, la liste vient de kernel_video_output.cpp.
+REX_EXPORT_NOEFFECT(__imp__VdEnumerateVideoModes, 0xC0000001);
 REX_EXPORT_STUB_RETURN(__imp__VdEnableHDCP, 0);
 REX_EXPORT_STUB_RETURN(__imp__VdRegisterHDCPNotification, 0);
 REX_EXPORT_STUB_RETURN(__imp__VdGetDisplayDiscoveryData, 0xC0000001);

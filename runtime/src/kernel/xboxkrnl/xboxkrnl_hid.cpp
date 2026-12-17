@@ -72,7 +72,8 @@ REX_EXPORT_STUB(__imp__XInputdNotify);
 REX_EXPORT_STUB(__imp__XInputdRawState);
 REX_EXPORT_STUB(__imp__XInputdGetDeviceStats);
 REX_EXPORT_STUB(__imp__XInputdResetDevice);
-REX_EXPORT_STUB(__imp__XInputdSetRingOfLight);
+// Anneau lumineux : aucune manette physique ; retour ignoré par les 3 appelants de sub_818AD358 (XAM).
+REX_EXPORT_NOEFFECT(__imp__XInputdSetRingOfLight, 0);
 REX_EXPORT_STUB(__imp__XInputdSetRFPowerMode);
 REX_EXPORT_STUB(__imp__XInputdSetRadioFrequency);
 REX_EXPORT_STUB(__imp__XInputdPassThroughRFCommand);
@@ -102,14 +103,16 @@ REX_EXPORT_STUB(__imp__XInputdSetMinMaxAuthDelay);
 // ⚠ Drv*Callback : NE PAS convertir en STUB_RETURN(…, 0). Ces stubs laissent r3 = 1er argument (pointeur de rappel, non nul) que
 // XAM lit comme « échec » et saute l'enregistrement ; un retour 0 le fait s'engager : au banc, `signin`/`signed_in` ne s'ouvrent
 // plus et le fil principal tourne à 91 % (mesuré 6/12 par dichotomie sur les stubs convertis ; Hal/XAudio/Vd/Ani/Etx sans effet).
-REX_EXPORT_STUB(__imp__DrvSetSysReqCallback);
-REX_EXPORT_STUB(__imp__DrvSetUserBindingCallback);
-REX_EXPORT_STUB(__imp__DrvSetContentStorageCallback);
+// Convertis au palier B en conservant EXACTEMENT l'effet du stub : r3 = 1er argument (le rappel), jamais 0 (valeur du noyau réel non décodée ;
+// sub_818C3058 rend r3 de DrvSetSysReqCallback(0) à ses appelants). Le rappel n'est jamais appelé (aucun pilote de manette).
+REX_EXPORT_NOEFFECT(__imp__DrvSetSysReqCallback, ctx.r3.u64);
+REX_EXPORT_NOEFFECT(__imp__DrvSetUserBindingCallback, ctx.r3.u64);
+REX_EXPORT_NOEFFECT(__imp__DrvSetContentStorageCallback, ctx.r3.u64);
 REX_EXPORT_STUB(__imp__DrvSetAutobind);
 REX_EXPORT_STUB(__imp__DrvGetContentStorageNotification);
 REX_EXPORT_STUB(__imp__DrvXenonButtonPressed);
 REX_EXPORT_STUB(__imp__DrvBindToUser);
-REX_EXPORT_STUB(__imp__DrvSetDeviceConfigChangeCallback);
+REX_EXPORT_NOEFFECT(__imp__DrvSetDeviceConfigChangeCallback, ctx.r3.u64);
 REX_EXPORT_STUB(__imp__DrvDeviceConfigChange);
-REX_EXPORT_STUB(__imp__DrvSetMicArrayStartCallback);
-REX_EXPORT_STUB(__imp__DrvSetAudioLatencyCallback);
+REX_EXPORT_NOEFFECT(__imp__DrvSetMicArrayStartCallback, ctx.r3.u64);
+REX_EXPORT_NOEFFECT(__imp__DrvSetAudioLatencyCallback, ctx.r3.u64);
