@@ -1,7 +1,11 @@
 // dash - voir dash_title_swap.h.
 #include "dash_title_swap.h"
 
+#include <dlfcn.h>
 #include <malloc.h>
+#include <unistd.h>
+
+#include <filesystem>
 
 #include <atomic>
 #include <chrono>
@@ -16,6 +20,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
 
+#include "dash_launch.h"
 #include "dash_xam_redirect.h"
 
 namespace ngpu {
@@ -38,7 +43,51 @@ void LogGuestHeaps(const char* when) {
   REXLOG_INFO("[titre] tas invités réservés (Mo) {} :{}", when, line);
 }
 
-void Swap(rex::system::KernelState* ks) {
+std::atomic<Title> g_current{Title::Dashboard};
+bool g_editor_registered = false;
+
+constexpr const char* kEditorPath = "game:\\SystemExtPartition\\20352400\\AvatarEditor.xex";
+constexpr const char* kDashPath = "game:\\dash.xex";
+constexpr const char* kEditorLib = "libdash_avatar.so";
+
+std::filesystem::path SelfDir() {
+  std::error_code ec;
+  return std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+}
+
+// Façade de rendu du titre qui s'en va. Dashboard : celle de l'exécutable. Éditeur : celle de sa bibliothèque (liée à part : mêmes
+// noms de symboles, autres adresses), retrouvée sans la recharger.
+void ResetRender(Title from) {
+  if (from == Title::Dashboard) {
+    if (ngpu::ResetTitle) ngpu::ResetTitle();
+    return;
+  }
+  void* lib = dlopen(kEditorLib, RTLD_NOLOAD | RTLD_LAZY);
+  if (!lib) lib = dlopen((SelfDir() / kEditorLib).c_str(), RTLD_NOLOAD | RTLD_LAZY);
+  if (auto fn = lib ? reinterpret_cast<void (*)()>(dlsym(lib, "XdAvatar_ResetTitle")) : nullptr) {
+    fn();
+  } else {
+    REXLOG_ERROR("[titre] XdAvatar_ResetTitle introuvable : façade de l'éditeur non remise à zéro");
+  }
+  if (lib) dlclose(lib);
+}
+
+// Cache de shaders du titre : <données>/shaders/dash pour le Dashboard, .../avatar pour l'éditeur (dash_app_base.cpp / avatar).
+void SetShaderDir(Title t) {
+  const char* cur = std::getenv("DASH_NGPU_SHADERS");
+  std::string dir = cur && *cur ? cur : "shaders/dash";
+  for (const char* name : {"dash", "avatar"}) {
+    const std::string tail = name;
+    if (dir.size() >= tail.size() && dir.compare(dir.size() - tail.size(), tail.size(), tail) == 0) {
+      dir.erase(dir.size() - tail.size());
+      break;
+    }
+  }
+  setenv("DASH_NGPU_SHADERS", (dir + (t == Title::AvatarEditor ? "avatar" : "dash")).c_str(), 1);
+}
+
+void Swap(rex::system::KernelState* ks, Title next) {
+  const Title prev = g_current.load();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));  // le fil appelant s'est terminé
   LogGuestHeaps("avant l'arrêt");
   ks->TerminateTitleThreads();
@@ -61,7 +110,7 @@ void Swap(rex::system::KernelState* ks) {
   notify->Create();
   for (int i = 0; i < 100 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-  if (ngpu::ResetTitle) ngpu::ResetTitle();
+  ResetRender(prev);
   REXLOG_INFO("[titre] mémoire console rendue : {} Mo", ks->ReleaseTitleAllocations() >> 20);
   const auto used = mallinfo2();
   malloc_trim(0);  // rend au système ce que le titre a libéré
@@ -71,12 +120,34 @@ void Swap(rex::system::KernelState* ks) {
   {
     auto old = ks->GetExecutableModule();
     path = old->path();
-    ks->UnloadUserModule(old, false);
+    if (prev == Title::AvatarEditor) ks->UnloadUserModule(old, false);  // module recompilé : table, bibliothèque ; dash.xex n'est pas dans user_modules_
+    // Dernière référence au module sortant (celle du noyau) : l'image XEX n'est libérée qu'à sa destruction ; sans cela l'image de
+    // l'éditeur (54 Mo) occupe encore [0x92000000, 0x9541C000) quand le Dashboard se recharge.
+    ks->SetExecutableModule(nullptr);
   }
+  // Le Dashboard (code dans l'exécutable, enregistré par Runtime::Setup) cède sa table de fonctions : l'éditeur occupe la même base.
+  if (prev == Title::Dashboard && !runtime->DetachEntryImage()) REXLOG_ERROR("[titre] table de fonctions du Dashboard non démontée");
   LogGuestHeaps("image déchargée");
-  const auto status = runtime->LoadXexImage("game:\\dash.xex");
+
+  rex::X_STATUS status;
+  if (next == Title::AvatarEditor) {
+    if (!g_editor_registered) {
+      ks->RegisterRecompiledModule("AvatarEditor.xex", kEditorPath, "dash_avatar");
+      g_editor_registered = true;
+    }
+    SetShaderDir(Title::AvatarEditor);
+    dash::launch::SetChildMode(true);  // XamLoaderLaunchTitleEx(NULL) = retour au Dashboard (dash_launch.cpp)
+    status = runtime->LoadRecompiledTitle(kEditorPath);
+  } else {
+    if (!runtime->AttachEntryImage()) REXLOG_ERROR("[titre] table de fonctions du Dashboard non rétablie");
+    SetShaderDir(Title::Dashboard);
+    dash::launch::SetChildMode(false);
+    status = runtime->LoadXexImage(kDashPath);
+  }
   auto main = XSUCCEEDED(status) ? runtime->PrepareModuleLaunch() : nullptr;
-  REXLOG_INFO("[titre] {} rechargé : 0x{:08X}, fil principal {}", path, uint32_t(status), main ? "créé" : "REFUSÉ");
+  if (main) g_current = next;
+  REXLOG_INFO("[titre] {} -> {} rechargé : 0x{:08X}, fil principal {}", path, next == Title::AvatarEditor ? "éditeur d'avatar" : "Dashboard",
+              uint32_t(status), main ? "créé" : "REFUSÉ");
   if (main) main->Resume();
   rex::FlushLogging();
 }
@@ -91,10 +162,25 @@ bool Enabled() {
   return on;
 }
 
-void Reload() {
+Title Current() { return g_current.load(); }
+
+bool EditorAvailable() {
+  std::error_code ec;
+  auto* runtime = rex::Runtime::instance();
+  const auto lib = SelfDir() / kEditorLib;
+  const bool lib_ok = std::filesystem::exists(lib, ec);
+  const auto xex = runtime ? runtime->game_data_root() / "SystemExtPartition" / "20352400" / "AvatarEditor.xex" : std::filesystem::path();
+  const bool xex_ok = runtime && std::filesystem::exists(xex, ec);
+  if (!lib_ok || !xex_ok)
+    REXLOG_WARN("[titre] éditeur en processus indisponible : {} {}, {} {}", lib.string(), lib_ok ? "présente" : "ABSENTE", xex.string(),
+                xex_ok ? "présent" : "ABSENT");
+  return lib_ok && xex_ok;
+}
+
+void SwitchTo(Title next) {
   auto* ks = REX_KERNEL_STATE();
   ks->set_keep_alive_after_title();
-  std::thread(Swap, ks).detach();
+  std::thread(Swap, ks, next).detach();
   rex::system::XThread::GetCurrentThread()->Exit(0);
   std::abort();  // Exit ne revient pas
 }

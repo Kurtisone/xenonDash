@@ -119,6 +119,11 @@ class FunctionDispatcher : public IModuleRegistrar {
    */
   std::optional<std::pair<uint32_t, uint32_t>> UnregisterModule(const std::string& module_id);
 
+  // Démonte la table de l'image d'entrée (titre principal enregistré par Runtime::Setup) : toutes ses fonctions, son pool de thunks et
+  // sa table mémoire, pour qu'un autre titre de même base prenne sa place (swap de titre, common/src/dash_title_swap.cpp). Rend la plage
+  // de thunks vidée (à invalider dans les caches des modules noyau), ou rien si aucune image d'entrée n'est enregistrée.
+  std::optional<std::pair<uint32_t, uint32_t>> UnregisterEntrypoint();
+
  private:
   uint64_t ExecuteInterruptBody(ThreadState* thread_state, uint32_t address, uint64_t args[],
                                 size_t arg_count);

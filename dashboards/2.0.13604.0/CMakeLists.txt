@@ -196,6 +196,13 @@ target_include_directories(dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common
 # Le rendu natif est le seul chemin (le repli présentateur du runtime / ImGui a été retiré).
 set(NGPU_PROFILE 13604 CACHE STRING "Version du D3D invité (native_gpu/CMakeLists.txt)" FORCE)
 set(NGPU_HUD ON CACHE BOOL "Facade du HUD de XAM" FORCE)
+# Éditeur d'avatar en processus (swap de titre) : façade avatar13604 compilée pour libdash_avatar.so si son code est généré (avatar/).
+set(XD_AVATAR_GEN ${CMAKE_CURRENT_SOURCE_DIR}/avatar/generated/avatar)
+if(EXISTS ${XD_AVATAR_GEN}/sources.cmake)
+    set(NGPU_AVATAR_MODULE ON CACHE BOOL "Façade avatar13604 pour libdash_avatar.so" FORCE)
+else()
+    set(NGPU_AVATAR_MODULE OFF CACHE BOOL "Façade avatar13604 pour libdash_avatar.so" FORCE)
+endif()
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../native_gpu xenondash_native_gpu)
 target_link_libraries(dash PRIVATE xenondash_native_gpu)
 target_compile_definitions(dash PRIVATE DASH_NATIVE_GPU=1)
@@ -205,3 +212,23 @@ set_target_properties(dash PROPERTIES ENABLE_EXPORTS ON)
 rexglue_setup_target(dash)
 # librexruntime.so à côté de dash (et des libdash_*.so) : lancement sans LD_LIBRARY_PATH.
 xd_runtime_beside(dash)
+
+# Éditeur d'avatar recompilé comme module (cible dash_avatar) : chargé à la place de dash.xex par le swap de titre
+# (common/src/dash_title_swap.cpp, DASH_TITLE_SWAP=1). Code = celui du projet avatar/ (`rexglue codegen avatar_manifest.toml`, fait par
+# tools/xd build avant ce configure) ; façade D3D = native_gpu profil avatar13604 liée dans la bibliothèque. -Bsymbolic : les symboles
+# sub_92xxxxxx de l'éditeur et ceux de dash.xex (même base 0x92000000) portent les mêmes noms ; chacun doit se lier à son propre code.
+if(TARGET xenondash_native_gpu_avatar)
+    set(_xd_av_saved ${GENERATED_SOURCES})
+    include(${XD_AVATAR_GEN}/sources.cmake)
+    set(XD_AVATAR_SOURCES ${GENERATED_SOURCES})
+    set(GENERATED_SOURCES ${_xd_av_saved})
+    set_source_files_properties(${XD_AVATAR_SOURCES} PROPERTIES COMPILE_OPTIONS "${REXGLUE_RECOMP_OPTIONS}")
+    add_library(dash_avatar SHARED ${XD_AVATAR_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src_avatar/avatar_module.cpp
+        ${XD_AVATAR_GEN}/avatar_register.cpp)  # ReXModule_Register : absent de sources.cmake (comme dash_xam)
+    target_include_directories(dash_avatar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${XD_AVATAR_GEN})
+    target_link_libraries(dash_avatar PRIVATE rex::runtime xenondash_native_gpu_avatar)
+    rexglue_apply_recomp_settings(dash_avatar "${XD_AVATAR_GEN}/avatar_pch.h")
+    set_target_properties(dash_avatar PROPERTIES CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+    target_link_options(dash_avatar PRIVATE -Wl,-Bsymbolic -Wl,--exclude-libs,ALL)
+    rexglue_configure_module_target(dash_avatar HOST dash)
+endif()

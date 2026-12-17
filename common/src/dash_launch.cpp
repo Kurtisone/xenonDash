@@ -897,7 +897,22 @@ std::string AvatarEditorExe() {
   return {};
 }
 
+bool EditorInProcess() { return dash::titleswap::Enabled() && dash::titleswap::EditorAvailable(); }
+
+void SetXamLaunchData(const std::vector<uint8_t>& data) {
+  if (auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex")) {
+    auto& ld = xam->loader_data();
+    ld.launch_data = data;
+    ld.launch_data_present = !data.empty();
+  }
+}
+
 bool LaunchAvatarEditor() {
+  // Un seul processus (DASH_TITLE_SWAP=1) : l'éditeur est chargé à la place du Dashboard, XAM et ses sessions restent résidents.
+  if (EditorInProcess()) {
+    REXLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
+    dash::titleswap::SwitchTo(dash::titleswap::Title::AvatarEditor);
+  }
   const std::string exe = AvatarEditorExe();
   if (exe.empty()) return false;
   Game g;
@@ -921,7 +936,6 @@ bool LaunchAvatarEditor() {
     g.command += " " + Q(args[i].rfind("--log_file=", 0) == 0 ? args[i] + ".avatar" : args[i]);
   }
   REXLOG_INFO("[dash] éditeur d'avatar : {}", exe);
-  if (dash::titleswap::Enabled()) dash::titleswap::Reload();
   return LaunchGame(g);
 }
 
@@ -1123,7 +1137,12 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
   // Titre natif lancé par le Dashboard (éditeur d'avatar) : chemin NULL = requête 10 de XAM, retour au Dashboard. Les comptes connectés
   // et les données de lancement que le titre vient de poser (XamLoaderSetLaunchData) passent au Dashboard par le fichier de session ; le
   // processus quitte et le superviseur relance le Dashboard.
-  if (dash::launch::ChildMode() && ctx.r3.u32 == 0) ReturnToDashboard(ctx, base);
+  if (dash::launch::ChildMode() && ctx.r3.u32 == 0) {
+    // Éditeur chargé en processus : le Dashboard est rechargé à sa place, sans relancer le processus.
+    if (dash::titleswap::Enabled() && dash::titleswap::Current() == dash::titleswap::Title::AvatarEditor)
+      dash::titleswap::SwitchTo(dash::titleswap::Title::Dashboard);
+    ReturnToDashboard(ctx, base);
+  }
   if (TitleModeLaunch("XamLoaderLaunchTitleEx", ctx, base, ctx.r3.u32)) return;
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitleEx", dash::launch::GuestStr(base, ctx.r3.u32), ctx.r6.u32);
   ctx.r3.u64 = 0x80004005u;  // E_FAIL : le jeu n'a pas été lancé (construction en cours, refus ou jeu inconnu)

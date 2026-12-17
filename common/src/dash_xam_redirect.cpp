@@ -1600,7 +1600,7 @@ void ReopenAvatarChooserLater(uint32_t user) {
 // l'utilisateur (r3), +8 r4, +12 chaîne large optionnelle (r5, 127 caractères au plus). Elles passent à l'éditeur, qui les lit par
 // XamLoaderGetLaunchData (0x920C9A88), avec les comptes connectés (session). Vrai si l'éditeur est lancé (ne revient pas).
 bool LaunchAvatarEditorProcess(uint32_t user, PPCContext& ctx, uint8_t* base) {
-  if (dash::launch::AvatarEditorExe().empty()) return false;
+  if (!dash::launch::EditorInProcess() && dash::launch::AvatarEditorExe().empty()) return false;
   dash::session::Session s;
   s.xuid = dash::session::SignedInXuids(ctx, base);
   s.launch.assign(0x10C, 0);
@@ -1614,6 +1614,10 @@ bool LaunchAvatarEditorProcess(uint32_t user, PPCContext& ctx, uint8_t* base) {
     const auto* src = reinterpret_cast<const uint16_t*>(base + ctx.r5.u32);  // déjà gros-boutiste en mémoire invitée
     for (size_t i = 0; i < 127 && src[i]; ++i) std::memcpy(&s.launch[12 + 2 * i], &src[i], 2);
   }
+  if (dash::launch::EditorInProcess()) {  // même processus : XAM résident garde les comptes, les données passent par son chargeur
+    dash::launch::SetXamLaunchData(s.launch);
+    return dash::launch::LaunchAvatarEditor();
+  }
   dash::session::Write(s);
   REXLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) : lancement de l'éditeur d'avatar (exécutable séparé)", user);
   return dash::launch::LaunchAvatarEditor();
@@ -1621,10 +1625,14 @@ bool LaunchAvatarEditorProcess(uint32_t user, PPCContext& ctx, uint8_t* base) {
 
 // Variante de XdfLaunchNewImageFromCache : dash.xex fournit déjà les données de lancement 'EPIX' (0x10C octets).
 bool LaunchAvatarEditorWithData(const uint8_t* data, uint32_t size, PPCContext& ctx, uint8_t* base) {
-  if (dash::launch::AvatarEditorExe().empty()) return false;
+  if (!dash::launch::EditorInProcess() && dash::launch::AvatarEditorExe().empty()) return false;
   dash::session::Session s;
   s.xuid = dash::session::SignedInXuids(ctx, base);
   s.launch.assign(data, data + size);
+  if (dash::launch::EditorInProcess()) {
+    dash::launch::SetXamLaunchData(s.launch);
+    return dash::launch::LaunchAvatarEditor();
+  }
   dash::session::Write(s);
   REXLOG_INFO("[avatar] XdfLaunchNewImageFromCache(AvatarEditor.xex) : lancement de l'éditeur d'avatar (exécutable séparé)");
   return dash::launch::LaunchAvatarEditor();

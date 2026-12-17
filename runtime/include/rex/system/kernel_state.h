@@ -251,6 +251,8 @@ class KernelState {
   void SetExecutableModule(object_ref<UserModule> module);
   object_ref<UserModule> LoadUserModule(const std::string_view name, bool call_entry = true);
   void UnloadUserModule(const object_ref<UserModule>& module, bool call_entry = true);
+  // Vide les caches de thunks des modules noyau pour [lo, hi) (table de fonctions démontée).
+  void InvalidateThunkCaches(uint32_t lo, uint32_t hi);
 
   // Recompiled module registry (populated by generated RegisterRecompiledModules)
   struct RecompiledModuleInfo {
