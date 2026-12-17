@@ -2198,12 +2198,13 @@ bool TakeXmpRequest(uint32_t overlapped) {
   return true;
 }
 
-// Journal : les 16 premiers messages XMP, puis chaque message en échec une fois.
+// Journal : les 16 premiers messages XMP (tous avec DASH_XMP_LOG=1), puis chaque message en échec une fois.
 void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
   static std::atomic<int> n{0};
   static std::mutex m;
   static std::vector<uint32_t> failed;
-  bool log = n.fetch_add(1) < 16;
+  static const bool all = std::getenv("DASH_XMP_LOG") != nullptr;  // DASH_XMP_LOG=1 : tous les messages XMP
+  bool log = n.fetch_add(1) < 16 || all;
   if (!log && int32_t(result) < 0) {
     std::lock_guard lock(m);
     if (std::find(failed.begin(), failed.end(), message) == failed.end()) {
