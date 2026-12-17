@@ -168,6 +168,14 @@ class Runtime {
   // Load XEX image into guest memory
   X_STATUS LoadXexImage(const std::string_view module_path);
 
+  // Swap de titre : démonte la table de fonctions de l'image d'entrée (le Dashboard) / la rétablit. Le titre déchargé ne doit plus
+  // s'exécuter ; un titre de même base peut alors être chargé (LoadRecompiledTitle).
+  bool DetachEntryImage();
+  bool AttachEntryImage();
+
+  // Charge, comme titre principal, un XEX dont le code recompilé est une bibliothèque (KernelState::RegisterRecompiledModule).
+  X_STATUS LoadRecompiledTitle(const std::string_view module_path);
+
   // Launch XEX module and return main thread
   // Call after LoadXexImage to start execution
   system::object_ref<system::XThread> LaunchModule();
@@ -194,6 +202,8 @@ class Runtime {
   ui::ImGuiDrawer* imgui_drawer_ = nullptr;
   bool tool_mode_ = false;
   PPCCodegenFlags codegen_flags_{};
+  const rex::PPCImageInfo* entry_image_info_ = nullptr;  // image d'entrée de Setup (vit tout le processus)
+  bool RegisterEntryImage(const rex::PPCImageInfo& image_info);
   bool setup_complete_ = false;
 
   std::unique_ptr<memory::Memory> memory_;

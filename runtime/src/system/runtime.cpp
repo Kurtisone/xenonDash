@@ -203,20 +203,12 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
   return X_STATUS_SUCCESS;
 }
 
-X_STATUS Runtime::Setup(const rex::PPCImageInfo& image_info, RuntimeConfig config) {
-  X_STATUS status = Setup(std::move(config));
-  if (status != X_STATUS_SUCCESS) {
-    return status;
-  }
-
-  codegen_flags_ = image_info.codegen_flags;
-
+bool Runtime::RegisterEntryImage(const rex::PPCImageInfo& image_info) {
   if (!function_dispatcher_->InitializeFunctionTable(
           image_info.code_base, image_info.code_size, image_info.image_base, image_info.image_size,
           image_info.table_base, /*is_entrypoint=*/true)) {
     REXSYS_ERROR("Failed to initialize function table");
-    Shutdown();
-    return X_STATUS_UNSUCCESSFUL;
+    return false;
   }
 
   if (image_info.func_mappings) {
@@ -243,10 +235,26 @@ X_STATUS Runtime::Setup(const rex::PPCImageInfo& image_info, RuntimeConfig confi
                  duplicates, rejected);
     if (rejected > 0) {
       REXSYS_ERROR("PPCImageInfo registration: {} func_mappings entries rejected", rejected);
-      Shutdown();
-      return X_STATUS_UNSUCCESSFUL;
+      return false;
     }
   }
+
+  return true;
+}
+
+X_STATUS Runtime::Setup(const rex::PPCImageInfo& image_info, RuntimeConfig config) {
+  X_STATUS status = Setup(std::move(config));
+  if (status != X_STATUS_SUCCESS) {
+    return status;
+  }
+
+  codegen_flags_ = image_info.codegen_flags;
+
+  if (!RegisterEntryImage(image_info)) {
+    Shutdown();
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  entry_image_info_ = &image_info;
 
   REXSYS_DEBUG("Runtime setup complete (code: {:08X}-{:08X}, image: {:08X}-{:08X})",
                image_info.code_base, image_info.code_base + image_info.code_size,
@@ -373,6 +381,32 @@ bool Runtime::SetupVfs() {
   // errors (like NAME_COLLISION) well. Let cache: fail cleanly.
 
   return true;
+}
+
+bool Runtime::DetachEntryImage() {
+  auto cleared = function_dispatcher_->UnregisterEntrypoint();
+  if (!cleared) {
+    return false;
+  }
+  kernel_state_->InvalidateThunkCaches(cleared->first, cleared->second);
+  return true;
+}
+
+bool Runtime::AttachEntryImage() {
+  if (!entry_image_info_) {
+    return false;
+  }
+  return RegisterEntryImage(*entry_image_info_);
+}
+
+X_STATUS Runtime::LoadRecompiledTitle(const std::string_view module_path) {
+  auto module = kernel_state_->LoadUserModule(module_path, /*call_entry=*/false);
+  if (!module) {
+    REXSYS_ERROR("Runtime::LoadRecompiledTitle: failed to load '{}'", std::string(module_path));
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  kernel_state_->SetExecutableModule(module);
+  return X_STATUS_SUCCESS;
 }
 
 X_STATUS Runtime::LoadXexImage(const std::string_view module_path) {

@@ -966,6 +966,13 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
   }
 }
 
+void KernelState::InvalidateThunkCaches(uint32_t lo, uint32_t hi) {
+  auto global_lock = global_critical_region_.Acquire();
+  for (auto& km : kernel_modules_) {
+    km->InvalidateThunkCacheInRange(lo, hi);
+  }
+}
+
 void KernelState::RegisterRecompiledModule(const char* pe_name, const char* guest_path,
                                            const char* shared_lib_name) {
   auto global_lock = global_critical_region_.Acquire();

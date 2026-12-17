@@ -59,3 +59,22 @@ if(NGPU_CORE)
   target_compile_definitions(xenondash_native_gpu PUBLIC NGPU_CORE_FRONT=1)
 endif()
 rexglue_apply_target_settings(xenondash_native_gpu)
+
+# NGPU_AVATAR_MODULE : façade D3D de l'éditeur d'avatar (profil avatar13604) pour la bibliothèque libdash_avatar.so, chargée EN PROCESSUS à la
+# place de dash.xex (swap de titre, common/src/dash_title_swap.cpp). Seuls les fichiers qui dépendent des adresses du titre sont recompilés
+# (crochets sub_<adresse>, entrées de trace, GPU nul) ; le reste (vk_backend, HUD, Guide) reste dans l'exécutable, résolu à l'exécution.
+# Chaque façade détruit son noyau de rendu à ResetTitle : une seule est active à la fois.
+option(NGPU_AVATAR_MODULE "Façade avatar13604 compilée pour libdash_avatar.so" OFF)
+if(NGPU_AVATAR_MODULE AND NGPU_PROFILE STREQUAL "13604")
+  add_library(xenondash_native_gpu_avatar OBJECT src/d3d_trace.cpp src/null_gpu.cpp src/front_profile.cpp)
+  target_include_directories(xenondash_native_gpu_avatar PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/profiles)
+  target_compile_definitions(xenondash_native_gpu_avatar PRIVATE NGPU_PROFILE_HEADER="avatar13604.h" NGPU_ENTRIES_FILE="avatar13604_entries.inc")
+  target_include_directories(xenondash_native_gpu_avatar PRIVATE ${Vulkan_INCLUDE_DIRS})
+  target_include_directories(xenondash_native_gpu_avatar PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_include_directories(xenondash_native_gpu_avatar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common/src)
+  target_compile_features(xenondash_native_gpu_avatar PUBLIC cxx_std_23)
+  target_link_libraries(xenondash_native_gpu_avatar PUBLIC Vulkan::Vulkan rex::runtime ngpu_core)
+  target_compile_definitions(xenondash_native_gpu_avatar PUBLIC NGPU_CORE_FRONT=1)
+  set_target_properties(xenondash_native_gpu_avatar PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  rexglue_apply_target_settings(xenondash_native_gpu_avatar)
+endif()

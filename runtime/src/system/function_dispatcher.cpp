@@ -472,4 +472,39 @@ std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterModul
   return cleared_range;
 }
 
+std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterEntrypoint() {
+  std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
+  if (entrypoint_code_base_ == 0) {
+    return std::nullopt;
+  }
+  auto table_it = std::find_if(module_tables_.begin(), module_tables_.end(),
+                               [this](const ModuleTableInfo& mti) {
+                                 return mti.code_base == entrypoint_code_base_;
+                               });
+  if (table_it == module_tables_.end()) {
+    entrypoint_code_base_ = 0;
+    return std::nullopt;
+  }
+  // Tout ce qui est enregistré dans [code_base, thunk_limit) : les fonctions de l'image et les thunks alloués après coup.
+  const uint32_t lo = table_it->code_base;
+  const uint32_t hi = table_it->thunk_limit;
+  size_t count = 0;
+  for (auto it = function_table_.begin(); it != function_table_.end();) {
+    if (it->first >= lo && it->first < hi) {
+      memory_->SetFunction(it->first, nullptr);
+      it = function_table_.erase(it);
+      ++count;
+    } else {
+      ++it;
+    }
+  }
+  REXLOG_INFO("Unregistering entrypoint image {:08X} ({} functions)", lo, count);
+  const auto cleared_range =
+      std::make_pair(table_it->code_base + table_it->code_size, table_it->next_thunk_address);
+  memory_->DestroyFunctionTable(table_it->code_base);
+  module_tables_.erase(table_it);
+  entrypoint_code_base_ = 0;
+  return cleared_range;
+}
+
 }  // namespace rex::runtime
