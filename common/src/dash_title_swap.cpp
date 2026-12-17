@@ -22,6 +22,7 @@
 
 #include "dash_launch.h"
 #include "dash_xam_redirect.h"
+#include "kernel_audio_guard.h"
 
 namespace ngpu {
 // Façade de rendu du titre (native_gpu) ; faible : les variantes sans rendu natif lient common sans elle.
@@ -91,6 +92,7 @@ void Swap(rex::system::KernelState* ks, Title next) {
   std::this_thread::sleep_for(std::chrono::milliseconds(500));  // le fil appelant s'est terminé
   LogGuestHeaps("avant l'arrêt");
   ks->TerminateTitleThreads();
+  REXLOG_INFO("[titre] clients audio du titre désinscrits : {}", dash::audioguard::UnregisterTitleClients());
 
   static rex::system::object_ref<rex::system::XHostThread> notify;
   std::atomic<bool> done{false};
@@ -149,6 +151,14 @@ void Swap(rex::system::KernelState* ks, Title next) {
   REXLOG_INFO("[titre] {} -> {} rechargé : 0x{:08X}, fil principal {}", path, next == Title::AvatarEditor ? "éditeur d'avatar" : "Dashboard",
               uint32_t(status), main ? "créé" : "REFUSÉ");
   if (main) main->Resume();
+  // Le titre qui démarre alloue puis libère beaucoup (décodage, pipelines) : sans second malloc_trim, ces pages libres des
+  // arènes de l'allocateur restent résidentes (RSS anonyme +50…100 Mo par aller-retour, mesuré le 17/12).
+  std::thread([] {
+    for (int s : {20, 25}) {
+      std::this_thread::sleep_for(std::chrono::seconds(s));
+      malloc_trim(0);
+    }
+  }).detach();
   rex::FlushLogging();
 }
 
