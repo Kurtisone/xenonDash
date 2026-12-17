@@ -12,10 +12,16 @@
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
+#include <rex/audio/audio_system.h>
 #include <rex/hook.h>
+#include <rex/logging.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/function.h>
+#include <rex/runtime.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xthread.h>
 
+#include "kernel_audio_guard.h"
 #include "kernel_runtime_fn.h"
 
 namespace {
@@ -24,8 +30,27 @@ constexpr uint32_t kMaxClients = 64;  // le runtime en gère 8 (kMaximumClientCo
 
 std::shared_mutex g_mutex;
 std::atomic<bool> g_registered[kMaxClients];
+// Clients inscrits par un fil du titre (process_type utilisateur) : le swap de titre les désinscrit (le titre ne le fait pas à sa mort).
+std::atomic<bool> g_title_client[kMaxClients];
 
 }  // namespace
+
+namespace dash::audioguard {
+
+int UnregisterTitleClients() {
+  auto* audio = static_cast<rex::audio::AudioSystem*>(rex::Runtime::instance()->audio_system());
+  int n = 0;
+  std::unique_lock lock(g_mutex);
+  for (uint32_t i = 0; i < kMaxClients; ++i) {
+    if (!g_title_client[i].exchange(false)) continue;
+    g_registered[i] = false;
+    if (audio) audio->UnregisterClient(i);
+    ++n;
+  }
+  return n;
+}
+
+}  // namespace dash::audioguard
 
 // XAudioRegisterRenderDriverClient(PXAUDIO_CALLBACK* callback, DWORD* driver) : *driver = 0x4155 0000 | indice.
 REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
@@ -34,7 +59,12 @@ REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
   fn(ctx, base);
   if (ctx.r3.u32 == 0 && driver_ptr) {
     const uint32_t v = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + driver_ptr));
-    if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) g_registered[v & 0xFFFFu] = true;
+    if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) {
+      g_registered[v & 0xFFFFu] = true;
+      auto* thread = rex::system::XThread::IsInThread() ? rex::system::XThread::GetCurrentThread() : nullptr;
+      g_title_client[v & 0xFFFFu] =
+          thread && thread->guest_object<rex::system::X_KTHREAD>()->process_type == rex::system::X_PROCTYPE_USER;
+    }
   }
 }
 
@@ -43,7 +73,10 @@ REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioUnregisterRenderDriverClient");
   const uint32_t v = ctx.r3.u32;
   std::unique_lock lock(g_mutex);
-  if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) g_registered[v & 0xFFFFu] = false;
+  if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) {
+    g_registered[v & 0xFFFFu] = false;
+    g_title_client[v & 0xFFFFu] = false;
+  }
   fn(ctx, base);
 }
 
