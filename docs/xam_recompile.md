@@ -90,11 +90,12 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - Return to My Xbox: command 35 (`dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` → Welcome); grey silhouette: `historique/xam_recompile.md`.
 - ✓ 14/12 bench: garbled tile labels after an icon grid = stale resolve (`ngpu_core.md`). Hairstyle/Tops grid icons render; other grids ✗ checked, Deck ✗.
 
-## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert)
+## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert; not default, see ⚠)
 
 Target = console: one process, kernel+XAM stay, title unloaded/loaded (512 MB console: Dashboard ended to launch editor/game). Today 1 XAM per exe → with Dashboard kept alive, avatar stale after editor (✗ `XamUserLogon` logoff/logon refresh).
 
-State 12/12 (bench): flag on → « Customize Avatar » reloads `dash.xex` in place (`common/src/dash_title_swap.cpp`). ✓ 3 reloads: XAM + signed-in profile kept, avatar renders, RSS 634/644/658 MB, threads 127→129.
+State 12/12 (bench): flag on → « Customize Avatar » reloads `dash.xex` in place (`common/src/dash_title_swap.cpp`). ✓ 3 reloads: XAM + signed-in profile kept, avatar renders, RSS 634/644/658 MB, threads 127→129. ✓ re-measured 17/12 (lavapipe, signed-in hub → profile → Customize Avatar ×3): 0 SIGSEGV, RSS 598/615/607 MB, threads 133, hub + avatar tile back each time. `DASH_TITLE_SWAP=0` = off (was: any value, even `0`, enabled it).
+⚠ Not default (17/12, decision needed): the swap REPLACES the editor launch — `Reload()` runs instead of `LaunchGame(AvatarEditor)` (`dash_launch.cpp` `LaunchAvatarEditor`), the reloaded title is `dash.xex` again → « Customize Avatar » shows no editor (capture: hub after reload). `AvatarEditor.xex` is a 2nd title with the same base `92000000` as `dash.xex` (not coexisting; D3D facade per version compile-time) → default needs editor/games loaded as in-process titles (✗ done). Until then default = separate process (editor launch + relaunch of the Dashboard).
 Sequence: stop title threads → terminate notifications (guest system thread) → `XamAvatarShutdown` → `ngpu::ResetTitle` → free title guest memory → `malloc_trim` → unload/load exe → launch.
 - Threads by `X_KTHREAD.process_type`: title 1 (entry `92…`), XAM system 2 (`81…`). Per-thread exit flag + waits sliced 50 ms (`XThread::EnableSlicedWaits`). ⚠ `TerminateTitle` = all guest threads + signals every object (XAM too). ⚠ `ReXApp` quits on title main-thread end unless `keep_alive_after_title`.
 - ⚠ Notification `81872078` = XAM FULL shutdown (destroys its heaps, recreated only by entry point `81872460`→`818BAE80`): called → SIGSEGV `818EE808` (NULL critical section). Skipped; it was also the only avatar shutdown (else `XamAvatarInitialize` `8000FFFF` every other reload).
