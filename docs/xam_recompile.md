@@ -143,6 +143,15 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - XAM single instance: ✗ per-title/process state.
 - ✓ 14/12 bench: boot box `Unrecognized Disc` / `Game Error` (localised, ∉ drive): `DumpGetRawDumpInfo` bare `REX_EXPORT_STUB` → r3 = buffer ≠ 0 = "crash dump" → boot type 9 (`sub_81872230`) → `ProcessDump.Xex` (`\\SystemRoot` or `\\Device\\CdRom0\\ProcessDump`, per boot) absent `0xC000000F` → report `sub_818765F8`. Box kept, identified by cause (`src_xam_patch/xam_hud_trace.cpp` → `NoteBootErrorBox`), never composited, A repeated until scene depth ≤1. ⚠ Stub → 0: boot type 0 → `systemupdate.xex`, no `dash.firstuse`. ⚠ Report skipped: first Guide may stay invisible (depth stays 1).
 
+## Coverage (stubs called, measured 17/12)
+
+Source: `dash.log` of banc `premiere menus squelette` + `tools/xd run` 120 s; `REX_STUB*` warnings `<name> STUB`; 46 names, 656 calls. XAM 366, kernel 130, other 160. ✗ per-export counters yet (palier A code); ✗ games (KA, Trials, Crackdown) measured.
+- Top: `NetDll_UpnpSearchGetDevices`/`NetDll_UpnpDoWork` 178 each (poll loop), `EtxConsumerFlushBuffers` 27, `XInputdFFDeviceControl` 23, `DrvSetSysReqCallback` 17, `IoDismountVolume` 16, `XeKeysGetKey`/`XeKeysExSetKey`/`XeCryptRotSumSha`/`DumpRegisterDedicatedDataBlock` 15, `AniBlockOnAnimation` 12, `NicGetOpt` 10.
+- Boot-only (5 each): `Hal*` callbacks (`HalRegisterXamPowerDownCallback`, `SMCNotification`, `HdDvdRomNotification`, `BackgroundModeTransitionCallback`, `HalFinalizePowerLossRecovery`), `Drv*Callback`, `XeKeys*` (`SetProtectedFlag`, `GetMediaID`, `GetKeyProperties`, `ExSaveKeyVault`, `ExGetKey`), `Nic{Attach,SetUnicastAddress}`, `XexShimLock`, `XexSendDeferredNotifications`, `VdRegisterXamGraphicsNotification`, `SataCdRomRecordReset`, `NetDll_XHttpStartup`, `DumpGetRawDumpInfo`, `EtxConsumerEnableEventType`.
+- Once: `XexVerifyImageHeaders`, `XeKeysSecurity{GetDetected,GetActivated}`, `VdEnumerateVideoModes`, `NetDll_Upnp{Startup,Cleanup}`, `NetDll_UpnpSearchCreate` 2, `XamPackageManagerFindPackageContainingIndexedXEX`, `DevAuthGetStatistics`.
+- Non-STUB unimplemented: `Unimplemented XConfig ...`, `Unimplemented XLIVEBASE message ...` (X_E_FAIL), `NetDll_XNetGetOpt: option 11004`.
+- ⚠ bench 17/12 main checkout: `premiere` KO (pixels > 32: 0.17 %, worst zone 3.9), `squelette` timeout 590 s; cause unmeasured (? pre-existing).
+
 ## Open
 
 - Still HLE, by blocker: `NetDll_*`/`XNetLogon*` (XAM stack needs `Nic*`, empty → virtual NIC to write); launch (host processes).
