@@ -83,7 +83,7 @@ REX_EXPORT_STUB(__imp__XInputdFFGetDeviceInfo);
 REX_EXPORT_STUB(__imp__XInputdFFSetEffect);
 REX_EXPORT_STUB(__imp__XInputdFFUpdateEffect);
 REX_EXPORT_STUB(__imp__XInputdFFEffectOperation);
-REX_EXPORT_STUB(__imp__XInputdFFDeviceControl);
+REX_EXPORT_NOEFFECT(__imp__XInputdFFDeviceControl, 0);
 REX_EXPORT_STUB(__imp__XInputdFFSetDeviceGain);
 REX_EXPORT_STUB(__imp__XInputdFFCancelIo);
 REX_EXPORT_STUB(__imp__XInputdFFSetRumble);

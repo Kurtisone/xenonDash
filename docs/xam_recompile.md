@@ -150,6 +150,7 @@ Source: `dash.log` of banc `premiere menus squelette` + `tools/xd run` 120 s; `R
 - Boot-only (5 each): `Hal*` callbacks (`HalRegisterXamPowerDownCallback`, `SMCNotification`, `HdDvdRomNotification`, `BackgroundModeTransitionCallback`, `HalFinalizePowerLossRecovery`), `Drv*Callback`, `XeKeys*` (`SetProtectedFlag`, `GetMediaID`, `GetKeyProperties`, `ExSaveKeyVault`, `ExGetKey`), `Nic{Attach,SetUnicastAddress}`, `XexShimLock`, `XexSendDeferredNotifications`, `VdRegisterXamGraphicsNotification`, `SataCdRomRecordReset`, `NetDll_XHttpStartup`, `DumpGetRawDumpInfo`, `EtxConsumerEnableEventType`.
 - Once: `XexVerifyImageHeaders`, `XeKeysSecurity{GetDetected,GetActivated}`, `VdEnumerateVideoModes`, `NetDll_Upnp{Startup,Cleanup}`, `NetDll_UpnpSearchCreate` 2, `XamPackageManagerFindPackageContainingIndexedXEX`, `DevAuthGetStatistics`.
 - Non-STUB unimplemented: `Unimplemented XConfig ...`, `Unimplemented XLIVEBASE message ...` (X_E_FAIL), `NetDll_XNetGetOpt: option 11004`.
+- ✓ 17/12 converted to `REX_EXPORT_NOEFFECT` (r3 decoded at call sites, bench `menus` 10/10 + `premiere` 7/7 in worktree): `NetDll_Upnp{Startup,Cleanup,DoWork}` 0, `NetDll_UpnpSearchGetDevices` 0 + `*count=0`, `EtxConsumerFlushBuffers`, `XInputdFFDeviceControl`, `IoDismountVolume` 0. ✗ left: `NetDll_UpnpSearchCreate` (handle out r10 arg 7), `XeKeysGetKey` (key 57 failure = signature invalid), `XeCryptRotSumSha`, `NicGetOpt` (unmeasured).
 - ⚠ bench 17/12 main checkout: `premiere` KO (pixels > 32: 0.17 %, worst zone 3.9), `squelette` timeout 590 s; cause unmeasured (? pre-existing).
 
 ## Open

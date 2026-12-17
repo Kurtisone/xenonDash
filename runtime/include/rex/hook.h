@@ -70,6 +70,14 @@
     ctx.r3.u64 = rex_stub_value_;                                                         \
   }
 
+// Sans effet : export implémenté comme no-op, valeur de retour décodée (ni stub ni warning). Palier B du plan.
+#define REX_EXPORT_NOEFFECT(name, value)                                   \
+  extern "C" REX_FUNC(name) {                                              \
+    (void)base;                                                            \
+    ctx.r3.u64 = (value);                                                  \
+  }                                                                        \
+  static rex::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
+
 // Export: hook + register in global registry for kernel ordinal lookup.
 #define REX_EXPORT(name, function) \
   REX_HOOK(name, function)         \

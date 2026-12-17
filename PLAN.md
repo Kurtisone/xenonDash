@@ -33,8 +33,8 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 ## Plan: full recompiled XAM + full HLE kernel
 
 Goal: every XAM export served by recompiled `xam.xex`; every `xboxkrnl` export implemented (✗ invented return value); XAM resident for games. Out of scope: 6770 (✗ full `xam.xex`).
-- ✗ P-A measure: per-export counters (`REX_STUB*` in `runtime/include/rex/hook.h`, HLE XAM dispatch, `XD_EXPORT_STATS=1`), `tools/export_stats.py`; scenarios `--suite`, KA, Trials Fusion, Crackdown; table « Coverage » → `xam_recompile.md`.
-- ✗ P-B kernel HLE: implement touched stubs by frequency; strict stub = log `[krnl] export non implémenté` + counter; `kNoEffect` explicit; virtual NIC (`Nic*`), `\Device\CdRom0` empty, host processes for launch. Exit: 0 stub touched, catch2 + `--suite` OK.
+- ✓ P-A measure (stub warnings from logs; ✗ per-export counters, ✗ games): per-export counters (`REX_STUB*` in `runtime/include/rex/hook.h`, HLE XAM dispatch); scenarios `--suite`, KA, Trials Fusion, Crackdown; table « Coverage » → `xam_recompile.md`.
+- ~ P-B kernel HLE (17/12: `REX_EXPORT_NOEFFECT` = decoded no-op; done: `NetDll_Upnp{Startup,Cleanup,DoWork,SearchGetDevices}`, `EtxConsumerFlushBuffers`, `XInputdFFDeviceControl`, `IoDismountVolume`; ⚠ `XeKeysGetKey` 57 never fail, `Drv*Callback` keep r3): implement touched stubs by frequency; strict stub = log `[krnl] export non implémenté` + counter; `REX_EXPORT_NOEFFECT` explicit; virtual NIC (`Nic*`), `\Device\CdRom0` empty, host processes for launch. Exit: 0 stub touched, catch2 + `--suite` OK.
 - ✗ P-C XAM full: per family (User/Profile, UIActive, packages, content/games, notifications, network, launch) `DASH_XAM_*=hle` off by default → XAM; delete dead HLE XAM files + `=hle` variables. Exit: 0 HLE XAM call on Dashboard/games, key screens captured.
 - ✗ P-D XAM resident: `DASH_TITLE_SWAP` default; XAM shutdown `81872078` (SIGSEGV `818EE808`); games as title in same process. Exit: Dashboard → game → Dashboard ×3, RSS stable, captures.
 
