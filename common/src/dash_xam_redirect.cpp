@@ -1222,7 +1222,19 @@ void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
     const char* e = std::getenv("DASH_UIACTIVE_SCENES");
     return e && *e && *e != '0';
   }();
+  static const bool hle_or_word = [] {
+    const char* e = std::getenv("DASH_UIACTIVE_HLE");
+    return e && *e && *e != '0';
+  }();
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  // Défaut (palier C) : l'export de XAM seul. Mesuré (17/12, DASH_UIACTIVE_TRACE=1, suite « menus » + hub Sign In > profil, lr 9216F4C8,
+  // 923165D8, 923165F4) : réponse de l'export = mot 81BFCB8C+164 à chaque changement, le HLE vaut 0 partout (en mode profil XAM toutes
+  // les interfaces XamShow* vont à XAM, le compteur de boîtes du HLE ne bouge pas).
+  if (!scenes && !hle_or_word && g_xam.load() && g_configured.load() && CallXamExport("XamIsUIActive", ctx, base)) {
+    WatchModalWait(lr, ctx.r3.u32, base);
+    return;
+  }
+  // Repli : XAM pas encore lié, export absent, ou DASH_UIACTIVE_HLE=1 / DASH_UIACTIVE_SCENES=1 (anciens critères).
   Dispatch(s, ctx, base);
   if (ctx.r3.u32 == 0 && g_xam.load() && g_configured.load()) {
     const bool xam_ui = scenes ? XamSceneAboveRest(base)
