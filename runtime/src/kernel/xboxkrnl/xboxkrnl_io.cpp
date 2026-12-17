@@ -12,6 +12,8 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <cstring>
+
 #include <rex/chrono/clock.h>
 #include <rex/filesystem/device.h>
 #include <rex/kernel/xboxkrnl/private.h>
@@ -791,4 +793,13 @@ REX_EXPORT_STUB(__imp__NtCancelIoFile);
 REX_EXPORT_STUB(__imp__NtCancelIoFileEx);
 REX_EXPORT_STUB(__imp__SvodCreateDevice);
 
-REX_EXPORT_STUB(__imp__SataCdRomRecordReset);
+// SataCdRomRecordReset(enregistrement) : compteurs de réinitialisations du lecteur optique. XAM (8188EC1C, 8188EA94, 8188AC54) additionne les 4 mots
+// de +44..+59 dans des compteurs u16 saturés ; 3e site : `cmpwi r3,259` (STATUS_PENDING) = relire. Lecteur vide et muet : 0 réinitialisation,
+// succès. (Taille réelle de l'enregistrement non décodée : les 60 premiers octets suffisent aux lecteurs connus.)
+static u32 SataCdRomRecordReset_entry(mapped_void record) {
+  if (record) {
+    std::memset(record.host_address(), 0, 60);
+  }
+  return 0;
+}
+REX_EXPORT(__imp__SataCdRomRecordReset, SataCdRomRecordReset_entry)

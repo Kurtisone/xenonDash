@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <cstring>
 
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -711,6 +712,57 @@ u32 XeKeysConsoleSignatureVerification_entry(mapped_void hash, mapped_void signa
   return 0;  // Success (signature valid)
 }
 
+
+// ---- Palier B : coffre de clés (« keyvault ») absent, rien n'est fabriqué ----
+// Clés 20 et 21 : numéro de série de la console, 12 octets (dash.xex 9225F210 et 928A614C, XAM 818B3818 et 81891FD8 ; l'appelant fixe *taille = 12).
+// Sans coffre : 12 octets à zéro (chaîne vide), succès. ⚠ Les autres clés (57 = clé publique RSA 272 octets de XeCryptBnDwLePkcs1Verify, 65, 66, 56)
+// ne sont PAS servies : r3 = identifiant (> 0, jamais un échec : un échec de la clé 57 = signature invalide, XAM 8196CE84/81AB7728/81A628CC) et
+// aucune écriture, comportement identique au stub d'origine ; l'avertissement « STUB » reste le témoin (clé publique Microsoft absente).
+u32 XeKeysGetKey_entry(u32 key_id, mapped_void buffer, mapped_u32 length) {
+  if ((key_id == 20 || key_id == 21) && buffer && length) {
+    if (length.value() < 12) {
+      *length = 12;
+      return 0xC0000023;  // STATUS_BUFFER_TOO_SMALL
+    }
+    std::memset(buffer.host_address(), 0, 12);
+    *length = 12;
+    return 0;
+  }
+  REXKRNL_WARN("XeKeysGetKey STUB - clé {} absente (non fabriquée) : succès sans écriture", key_id);
+  return key_id;
+}
+
+// XeKeysGetKeyProperties(clé) : mots de poids faible = taille de la clé (XAM 81891FB4, 81B52D68 : `clrlwi r3,16`).
+u32 XeKeysGetKeyProperties_entry(u32 key_id) {
+  if (key_id == 20 || key_id == 21) {
+    return 12;
+  }
+  REXKRNL_WARN("XeKeysGetKeyProperties STUB - clé {} (taille inconnue)", key_id);
+  return key_id;
+}
+
+// XeKeysGetMediaID(&identifiant, 1) : ni disque ni authentification de disque (lecteur vide) → échec ; les sites 9229BD98, 922A63B4, 8186EFA0,
+// 81879218 (`blt` = ignorent le disque) et 8188ACB0 (retour ignoré, global à zéro) sont tous cohérents avec « aucun média ».
+u32 XeKeysGetMediaID_entry(mapped_void media_id, u32 flag) {
+  return 0xC0000013;  // STATUS_NO_MEDIA_IN_DEVICE
+}
+
+// XeKeysExGetKey(256|257|258, tampon, &taille) : zone étendue du coffre (hachage 40 octets, 20 octets, bloc) écrite par XeKeysExSetKey au
+// moment de la mise à jour système (XAM 81A63640-81A63694). Non persistée : jamais présente → introuvable (`blt` aux 3 sites 81A646B8/
+// 81A64718/81A647A0 = chemin « rien d'enregistré », identique au tampon à zéro que laissait le stub).
+u32 XeKeysExGetKey_entry(u32 key_id, mapped_void buffer, mapped_u32 length) {
+  return 0xC0000225;  // STATUS_NOT_FOUND
+}
+
+// DevAuthGetStatistics(type, tampon, taille, &nombre) : statistiques d'authentification de disque (enregistrements de 56 octets), aucun disque
+// → 0 enregistrement, succès (XAM 8188C2D4 type 1 lit *nombre ; type 2, 819DAC50/819DB114, ignore le retour).
+u32 DevAuthGetStatistics_entry(u32 type, mapped_void buffer, u32 size, mapped_u32 count) {
+  if (count) {
+    *count = 0;
+  }
+  return 0;
+}
+
 REX_EXPORT_STUB(__imp__XeKeysGetConsoleCertificate);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhEqualBase);
 REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhInvalBase);
@@ -755,10 +807,8 @@ REX_EXPORT_STUB(__imp__XeKeysSaveBootLoader);
 REX_EXPORT_STUB(__imp__XeKeysSaveKeyVault);
 REX_EXPORT_STUB(__imp__XeKeysGetStatus);
 REX_EXPORT_STUB(__imp__XeKeysGeneratePrivateKey);
-REX_EXPORT_STUB(__imp__XeKeysGetKeyProperties);
 REX_EXPORT_STUB(__imp__XeKeysSetKey);
 REX_EXPORT_STUB(__imp__XeKeysGenerateRandomKey);
-REX_EXPORT_STUB(__imp__XeKeysGetKey);
 REX_EXPORT_STUB(__imp__XeKeysGetDigest);
 REX_EXPORT_STUB(__imp__XeKeysGetConsoleID);
 REX_EXPORT_STUB(__imp__XeKeysGetConsoleType);
@@ -777,24 +827,17 @@ REX_EXPORT_STUB(__imp__XeKeysLockSystemUpdate);
 REX_EXPORT_STUB(__imp__XeKeysExecute);
 REX_EXPORT_STUB(__imp__XeKeysGetVersions);
 REX_EXPORT_STUB(__imp__XeKeysSetRevocationList);
-REX_EXPORT_STUB(__imp__XeKeysExSaveKeyVault);
-REX_EXPORT_STUB(__imp__XeKeysExSetKey);
-REX_EXPORT_STUB(__imp__XeKeysExGetKey);
 REX_EXPORT_STUB(__imp__XeKeysSecurityInitialize);
 REX_EXPORT_STUB(__imp__XeKeysSecurityLoadSettings);
 REX_EXPORT_STUB(__imp__XeKeysSecuritySaveSettings);
 REX_EXPORT_STUB(__imp__XeKeysSecuritySetDetected);
-REX_EXPORT_STUB(__imp__XeKeysSecurityGetDetected);
 REX_EXPORT_STUB(__imp__XeKeysSecuritySetActivated);
-REX_EXPORT_STUB(__imp__XeKeysSecurityGetActivated);
 REX_EXPORT_STUB(__imp__XeKeysDvdAuthAP25InstallTable);
 REX_EXPORT_STUB(__imp__XeKeysDvdAuthAP25GetTableVersion);
 REX_EXPORT_STUB(__imp__XeKeysGetProtectedFlag);
-REX_EXPORT_STUB(__imp__XeKeysSetProtectedFlag);
 REX_EXPORT_STUB(__imp__XeKeysGetUpdateSequence);
 REX_EXPORT_STUB(__imp__XeKeysDvdAuthExActivate);
 REX_EXPORT_STUB(__imp__XeKeysRevokeSaveSettings);
-REX_EXPORT_STUB(__imp__XeKeysGetMediaID);
 REX_EXPORT_STUB(__imp__XeKeysLoadKeyVault);
 REX_EXPORT_STUB(__imp__XeKeysRevokeUpdateDynamic);
 REX_EXPORT_STUB(__imp__XeKeysSecuritySetStat);
@@ -827,6 +870,22 @@ REX_EXPORT_STUB(__imp__XeCryptEccEcdsaGenerateSignature);
 REX_EXPORT_STUB(__imp__XeCryptEccEcdsaVerifySignature);
 
 }  // namespace rex::kernel::xboxkrnl
+
+REX_EXPORT(__imp__XeKeysGetKey, rex::kernel::xboxkrnl::XeKeysGetKey_entry)
+REX_EXPORT(__imp__XeKeysGetKeyProperties, rex::kernel::xboxkrnl::XeKeysGetKeyProperties_entry)
+REX_EXPORT(__imp__XeKeysGetMediaID, rex::kernel::xboxkrnl::XeKeysGetMediaID_entry)
+REX_EXPORT(__imp__XeKeysExGetKey, rex::kernel::xboxkrnl::XeKeysExGetKey_entry)
+REX_EXPORT(__imp__DevAuthGetStatistics, rex::kernel::xboxkrnl::DevAuthGetStatistics_entry)
+// Zone étendue du coffre : XeKeysExSetKey (3 appels par démarrage, XAM 81A6363x) puis XeKeysExSaveKeyVault ; les 3 sites testent `blt` : 0 = écrit.
+// Rien n'est conservé (coffre absent ; XeKeysExGetKey ne retrouve rien).
+REX_EXPORT_NOEFFECT(__imp__XeKeysExSetKey, 0);
+REX_EXPORT_NOEFFECT(__imp__XeKeysExSaveKeyVault, 0);
+// XeKeysSetProtectedFlag(0, drapeau) : retour ignoré aux 5 sites de XAM (sub_81944890, 8185F56C, 81878804, 81876950, 818763B4).
+REX_EXPORT_NOEFFECT(__imp__XeKeysSetProtectedFlag, 0);
+// Masques 64 bits de violations de sécurité détectées / activées : 0 = aucune (XAM 81892300, 81892368, 8189245C, 818924B4, 81A14AF8 ; le test
+// `& 0x1000` de 81A14AF8 ne s'arme pas).
+REX_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetDetected, 0);
+REX_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetActivated, 0);
 
 REX_EXPORT(__imp__XeCryptRc4Key, rex::kernel::xboxkrnl::XeCryptRc4Key_entry)
 REX_EXPORT(__imp__XeCryptRc4Ecb, rex::kernel::xboxkrnl::XeCryptRc4Ecb_entry)
@@ -872,5 +931,4 @@ REX_EXPORT(__imp__XeKeysConsolePrivateKeySign,
 REX_EXPORT(__imp__XeKeysConsoleSignatureVerification,
            rex::kernel::xboxkrnl::XeKeysConsoleSignatureVerification_entry)
 
-REX_EXPORT_STUB(__imp__DevAuthGetStatistics);
 REX_EXPORT_STUB(__imp__DevAuthShouldAlwaysEnforce);

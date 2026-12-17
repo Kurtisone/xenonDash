@@ -231,11 +231,14 @@ REX_EXPORT_STUB(__imp__XexLoadExecutable);
 REX_EXPORT_STUB(__imp__XexLoadImageFromMemory);
 REX_EXPORT_STUB(__imp__XexPcToFileHeader);
 REX_EXPORT_STUB(__imp__XexRegisterPatchDescriptor);
-REX_EXPORT_STUB(__imp__XexSendDeferredNotifications);
+// Aucune notification différée (aucun module chargé à la volée) ; XAM (81879B04) n'utilise pas r3.
+REX_EXPORT_NOEFFECT(__imp__XexSendDeferredNotifications, 0);
 REX_EXPORT_STUB(__imp__XexStartExecutable);
 REX_EXPORT_STUB(__imp__XexUnloadImageAndExitThread);
 REX_EXPORT_STUB(__imp__XexUnloadTitleModules);
-REX_EXPORT_STUB(__imp__XexVerifyImageHeaders);
+// Vérification de l'en-tête XEX (signature RSA + hachages) : NON faite (clés publiques Microsoft absentes), succès comme
+// XeKeysVerifyRSASignature (common/src/xam_kernel_stubs.cpp). Sites (`blt` = échec) : XAM 8187761C/818A6580, dash.xex 92332AA0 (`cmpwi r3,0`).
+REX_EXPORT_NOEFFECT(__imp__XexVerifyImageHeaders, 0);
 REX_EXPORT_STUB(__imp__XexGetModuleImportVersions);
 REX_EXPORT_STUB(__imp__XexActivationGetNonce);
 REX_EXPORT_STUB(__imp__XexActivationSetLicense);
@@ -250,7 +253,8 @@ REX_EXPORT_STUB(__imp__XexShimEnable);
 REX_EXPORT_STUB(__imp__XexShimEntryDisable);
 REX_EXPORT_STUB(__imp__XexShimEntryEnable);
 REX_EXPORT_STUB(__imp__XexShimEntryRegister);
-REX_EXPORT_STUB(__imp__XexShimLock);
+// Verrou des « shims » XEX : aucun shim enregistré (XexShim* restent des stubs, non appelés) ; XAM (81872568) ignore r3.
+REX_EXPORT_NOEFFECT(__imp__XexShimLock, 0);
 REX_EXPORT_STUB(__imp__XexTitleHash);
 REX_EXPORT_STUB(__imp__XexTitleHashClose);
 REX_EXPORT_STUB(__imp__XexTitleHashContinue);

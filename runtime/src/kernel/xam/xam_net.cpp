@@ -212,6 +212,15 @@ u32 NetDll_XNetStartupEx_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params, 
   return NetDll_XNetStartup_entry(caller, params);
 }
 
+// NetDll_UpnpSearchCreate(caller, type, a2..a6, &handle) : le handle (r10) reçoit 0 ; hors ligne le XAM recompilé répond 0x80074301 (mesuré 17/12,
+// « Network (virtual NIC) ») : même valeur ici (dash.xex ne passe plus par cette entrée, XAM sert NetDll_Upnp*).
+u32 NetDll_UpnpSearchCreate_entry(u32 caller, u32 type, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6, mapped_u32 handle) {
+  if (handle) {
+    *handle = 0;
+  }
+  return 0x80074301;
+}
+
 // UPnP : aucun appareil (décodé 17/12 : count entrant = capacité ; r3 == 0 → this+16 = *count)
 u32 NetDll_UpnpSearchGetDevices_entry(u32 caller, u32 handle, mapped_void buffer, mapped_u32 count) {
   if (count) {
@@ -1028,7 +1037,7 @@ REX_EXPORT_NOEFFECT(__imp__NetDll_UpnpDoWork, 0);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventCreate);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventGetCurrentState);
 REX_EXPORT_STUB(__imp__NetDll_UpnpEventUnsubscribe);
-REX_EXPORT_STUB(__imp__NetDll_UpnpSearchCreate);
+REX_EXPORT(__imp__NetDll_UpnpSearchCreate, rex::kernel::xam::NetDll_UpnpSearchCreate_entry)
 REX_EXPORT(__imp__NetDll_UpnpSearchGetDevices, rex::kernel::xam::NetDll_UpnpSearchGetDevices_entry)
 REX_EXPORT_NOEFFECT(__imp__NetDll_UpnpStartup, 0);
 REX_EXPORT_STUB(__imp__NetDll_WSACancelOverlappedIO);

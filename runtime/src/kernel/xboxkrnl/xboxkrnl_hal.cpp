@@ -43,23 +43,26 @@ REX_EXPORT_STUB(__imp__HalGpioControl);
 REX_EXPORT_STUB_RETURN(__imp__HalOpenCloseODDTray, 0);
 REX_EXPORT_STUB(__imp__HalReadWritePCISpace);
 REX_EXPORT_STUB(__imp__HalRegisterPowerDownNotification);
-REX_EXPORT_STUB_RETURN(__imp__HalRegisterSMCNotification, 0);
+// Palier B : enregistrements sans effet (aucun SMC, aucune extinction, aucun lecteur HD DVD). Retours décodés aux sites de XAM : ignorés
+// (HalRegisterXamPowerDownCallback, HalRegisterHdDvdRomNotification, HalRegisterSMCNotification, HalRegisterBackgroundModeTransitionCallback),
+// HalFinalizePowerLossRecovery lu par `cmplwi r3,0` (sub_81872438) : 0 = pas de reprise après coupure.
+REX_EXPORT_NOEFFECT(__imp__HalRegisterSMCNotification, 0);
 REX_EXPORT_STUB_RETURN(__imp__HalSendSMCMessage, 0);
 REX_EXPORT_STUB(__imp__HalSetAudioEnable);
 REX_EXPORT_STUB(__imp__HalIsExecutingPowerDownDpc);
 REX_EXPORT_STUB(__imp__HalGetPowerUpCause);
 REX_EXPORT_STUB_RETURN(__imp__HalRegisterPowerDownCallback, 0);
-REX_EXPORT_STUB_RETURN(__imp__HalRegisterBackgroundModeTransitionCallback, 0);
+REX_EXPORT_NOEFFECT(__imp__HalRegisterBackgroundModeTransitionCallback, 0);
 REX_EXPORT_STUB(__imp__HalClampUnclampOutputDACs);
 REX_EXPORT_STUB(__imp__HalPowerDownToBackgroundMode);
 REX_EXPORT_STUB(__imp__HalNotifyAddRemoveBackgroundTask);
 REX_EXPORT_STUB(__imp__HalCallBackgroundModeNotificationRoutines);
 REX_EXPORT_STUB(__imp__HalGetMemoryInformation);
 REX_EXPORT_STUB(__imp__HalNotifyBackgroundModeTransitionComplete);
-REX_EXPORT_STUB_RETURN(__imp__HalFinalizePowerLossRecovery, 0);
+REX_EXPORT_NOEFFECT(__imp__HalFinalizePowerLossRecovery, 0);
 REX_EXPORT_STUB(__imp__HalSetPowerLossRecovery);
-REX_EXPORT_STUB(__imp__HalRegisterXamPowerDownCallback);
-REX_EXPORT_STUB(__imp__HalRegisterHdDvdRomNotification);
+REX_EXPORT_NOEFFECT(__imp__HalRegisterXamPowerDownCallback, 0);
+REX_EXPORT_NOEFFECT(__imp__HalRegisterHdDvdRomNotification, 0);
 REX_EXPORT_STUB(__imp__HalGetNotedArgonErrors);
 REX_EXPORT_STUB(__imp__HalReadArgonEeprom);
 REX_EXPORT_STUB(__imp__HalWriteArgonEeprom);
