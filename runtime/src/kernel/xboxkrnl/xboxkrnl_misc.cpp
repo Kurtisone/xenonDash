@@ -121,7 +121,7 @@ u32 NicXmit_entry(u32 handle, u32 flag, u32 frame, u32 length, u32 packet) {
       auto* thread = rex::system::XThread::GetCurrentThread();
       uint64_t args[] = {context, packet};
       auto scope = ks->BeginDPCImpersonation();
-      ks->function_dispatcher()->ExecuteInterrupt(thread->thread_state(), done, args, 2);
+      ks->function_dispatcher()->ExecuteDpc(thread->thread_state(), done, args, 2);
       ks->EndDPCImpersonation(scope);
     });
   }

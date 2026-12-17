@@ -11,6 +11,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
+
 #include <rex/logging.h>
 #include <rex/math.h>
 #include <rex/ppc/context.h>
@@ -18,6 +23,7 @@
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
+#include <rex/thread/mutex.h>
 
 #include "test_memory.h"
 
@@ -410,4 +416,77 @@ TEST_CASE("PPCContext: restoring a zeroed fpscr leaves host FP exception masks i
   constexpr uint32_t kGuestMask = PPCFPSCRRegister::GuestMask;
   CHECK((ctx.fpscr.getcsr() & ~kGuestMask) == (host_before & ~kGuestMask));
   CHECK(ctx.fpscr.csr == ctx.fpscr.getcsr());
+}
+
+namespace {
+
+void DpcMarkFn(PPCContext& ctx, uint8_t*) {
+  ctx.r3.u64 = ctx.r3.u64 + ctx.r4.u64;
+}
+
+}  // namespace
+
+// DPC body outside the global critical region (xam_recompile.md « Network »): a thread holding the
+// region (guest mtmsrd section, blocked on a spin lock the DPC wants) must not stop a DPC.
+TEST_CASE("FunctionDispatcher: ExecuteDpc runs while another thread holds the global region",
+          "[runtime][dispatcher]") {
+  auto& memory = GetTestMemory();
+  rex::runtime::ExportResolver resolver;
+  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+
+  constexpr uint32_t kModBase = 0x8A000000u;
+  constexpr uint32_t kCodeSize = 0x10000u;
+  constexpr uint32_t kImageSize = 0x100000u;
+  REQUIRE(dispatcher.InitializeFunctionTable(kModBase, kCodeSize, kModBase, kImageSize));
+  constexpr uint32_t kAddr = kModBase + 0x40;
+  REQUIRE(dispatcher.SetFunction(kAddr, &DpcMarkFn));
+
+  constexpr uint32_t kPcr = 0x60000000u;
+  memory.LookupHeap(kPcr)->AllocFixed(kPcr, 0x1000, 0x1000,
+                                      rex::memory::kMemoryAllocationReserve |
+                                          rex::memory::kMemoryAllocationCommit,
+                                      rex::memory::kMemoryProtectRead |
+                                          rex::memory::kMemoryProtectWrite);
+  rex::memory::store_and_swap<uint32_t>(memory.TranslateVirtual(kPcr), 0xABCD1234u);
+
+  auto run = [&](bool dpc, uint32_t* tls_after, uint64_t* result) {
+    rex::runtime::ThreadState thread_state(2, 0x70000000u, kPcr, &memory);
+    uint64_t args[] = {40, 2};
+    *result = dpc ? dispatcher.ExecuteDpc(&thread_state, kAddr, args, rex::countof(args))
+                  : dispatcher.ExecuteInterrupt(&thread_state, kAddr, args, rex::countof(args));
+    *tls_after = rex::memory::load_and_swap<uint32_t>(memory.TranslateVirtual(kPcr));
+  };
+
+  std::unique_lock<std::recursive_mutex> held(rex::thread::global_critical_region::mutex());
+
+  uint32_t tls = 0, isr_tls = 0;
+  uint64_t result = 0, isr_result = 0;
+  std::atomic<bool> dpc_done{false}, isr_done{false};
+  std::thread dpc_thread([&] {
+    run(true, &tls, &result);
+    dpc_done = true;
+  });
+  std::thread isr_thread([&] {
+    run(false, &isr_tls, &isr_result);
+    isr_done = true;
+  });
+
+  // The DPC completes while the region is held elsewhere; the ISR stays blocked on it.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!dpc_done && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const bool dpc_finished = dpc_done.load();
+  const bool isr_blocked = !isr_done.load();
+  held.unlock();
+  dpc_thread.join();
+  isr_thread.join();
+
+  CHECK(dpc_finished);
+  CHECK(isr_blocked);
+  CHECK(result == 42);
+  CHECK(tls == 0xABCD1234u);  // TLS pointer restored after the DPC
+  CHECK(isr_result == 42);
+  CHECK(isr_tls == 0xABCD1234u);
 }

@@ -1363,7 +1363,7 @@ u32 KeInsertQueueDpc_entry(ppc_ptr_t<XDPC> dpc, u32 arg1, u32 arg2) {
     auto* thread = rex::system::XThread::GetCurrentThread();
     uint64_t args[] = {dpc_ptr, context, a1, a2};
     auto scope = ks->BeginDPCImpersonation();
-    ks->function_dispatcher()->ExecuteInterrupt(thread->thread_state(), routine, args,
+    ks->function_dispatcher()->ExecuteDpc(thread->thread_state(), routine, args,
                                                 rex::countof(args));
     ks->EndDPCImpersonation(scope);
   });

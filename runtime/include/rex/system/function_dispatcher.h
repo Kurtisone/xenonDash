@@ -64,8 +64,12 @@ class FunctionDispatcher : public IModuleRegistrar {
   ExportResolver* export_resolver() const { return export_resolver_; }
 
   uint64_t Execute(ThreadState* thread_state, uint32_t address, uint64_t args[], size_t arg_count);
+  // ISR (GPU interrupt): body under the global critical region (guest "interrupts off" = that region).
   uint64_t ExecuteInterrupt(ThreadState* thread_state, uint32_t address, uint64_t args[],
                             size_t arg_count);
+  // DPC (KeInsertQueueDpc, NicXmit done): same register/TLS setup, body OUTSIDE the global region.
+  uint64_t ExecuteDpc(ThreadState* thread_state, uint32_t address, uint64_t args[],
+                      size_t arg_count);
 
   /**
    * Executes guest code on a thread already running guest code, then restores
@@ -116,6 +120,8 @@ class FunctionDispatcher : public IModuleRegistrar {
   std::optional<std::pair<uint32_t, uint32_t>> UnregisterModule(const std::string& module_id);
 
  private:
+  uint64_t ExecuteInterruptBody(ThreadState* thread_state, uint32_t address, uint64_t args[],
+                                size_t arg_count);
   bool Execute(ThreadState* thread_state, uint32_t address);
 
   struct ModuleTableInfo {
