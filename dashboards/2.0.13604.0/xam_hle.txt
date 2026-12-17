@@ -4,14 +4,6 @@
 # (runtime/src/kernel/xboxkrnl/xboxkrnl_misc.cpp : adaptateur présent, câble débranché, aucune émission).
 
 # --- Sockets BSD restants (groupes passés à XAM un à un, docs/xam_recompile.md « Network (virtual NIC) »).
-# Données et fermeture (restent : un groupe à la fois).
-NetDll_accept
-NetDll_connect
-NetDll_listen
-NetDll_recv
-NetDll_recvfrom
-NetDll_select
-NetDll_send
-NetDll_sendto
+# Fermeture : restent au HLE (groupe suivant).
 NetDll_shutdown
 NetDll_closesocket
