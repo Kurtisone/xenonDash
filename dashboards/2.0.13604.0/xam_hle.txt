@@ -3,7 +3,3 @@
 # Le reste du réseau (WSA*, Upnp, Xnp, XHttp, Xml, XNetLogon, XNet*) passe par la pile de XAM et la NIC virtuelle du noyau
 # (runtime/src/kernel/xboxkrnl/xboxkrnl_misc.cpp : adaptateur présent, câble débranché, aucune émission).
 
-# --- Sockets BSD restants (groupes passés à XAM un à un, docs/xam_recompile.md « Network (virtual NIC) »).
-# Fermeture : restent au HLE (groupe suivant).
-NetDll_shutdown
-NetDll_closesocket
