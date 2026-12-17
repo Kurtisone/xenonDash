@@ -1,7 +1,11 @@
 # Imports `xam.xex` de dash.xex SANS accroche de common/ qui restent au HLE du runtime (les autres vont à XAM recompilé).
 # Un motif fnmatch par ligne ; toute ligne doit dire pourquoi. Utilisé par tools/gen_title_xam_imports.py --dashboard.
+# Le reste du réseau (Upnp, Xnp, XHttp, Xml, XNetLogon, XNet*) passe par la pile de XAM et la NIC virtuelle du noyau
+# (runtime/src/kernel/xboxkrnl/xboxkrnl_misc.cpp : adaptateur présent, câble débranché, aucune émission).
 
-# --- Réseau : la pile de XAM parle à la NIC virtuelle du noyau (xboxkrnl_misc.cpp : lien présent, câble débranché, aucune émission) ;
-# le HLE du runtime ouvre les sockets de l'hôte.
+# --- Sockets et WSA : la pile de XAM les sert, mais FunctionDispatcher::ExecuteInterrupt tient la région critique globale pendant tout
+# DPC ; le DPC de la minuterie XNet (200 ms, 8192F3D0) prend d'abord le verrou tournant 81C20000+5904 que tient closesocket/shutdown,
+# lequel attend la région globale (sub_819117B8) : blocage mesuré 17/12 (gdb : propriétaire du mutex global = « Kernel Dispatch »),
+# environ 1 démarrage sur 2 (docs/xam_recompile.md, « Network (virtual NIC) »).
 NetDll_WSA*
 NetDll_[a-z]*
