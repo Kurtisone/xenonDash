@@ -93,6 +93,19 @@ class Docs(unittest.TestCase):
                     casses.append(f"{f} : {doc} sans « {section.group(1)} »")
         self.assertEqual(sorted(set(casses)), [])
 
+    def test_ancien_nom_du_runtime(self):
+        """Le runtime s'appelle `runtime` (fork indépendant) : ni `rexglue`, ni `rex::`, ni macros `REX*` hors NOTICE, mention d'origine (CLAUDE.md, PLAN.md, technique.md) et historique."""
+        motif = re.compile(r"rexglue|\brex::|\bREX(CVAR|LOG)|\bREX_[A-Z]")
+        motif_nom = re.compile(r"rexglue", re.I)
+        trouves = []
+        for f in PRESENTS:
+            if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "docs/technique.md") or f.startswith(("docs/historique/", "runtime/thirdparty/", "xenosrecomp/thirdparty/", "tools/tests/test_docs.py")):
+                continue
+            t = lire(f)
+            if motif_nom.search(t) or motif.search(t):
+                trouves.append(f)
+        self.assertEqual(trouves, [])
+
 
 if __name__ == "__main__":
     unittest.main()
