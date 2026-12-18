@@ -2,8 +2,8 @@
 
 # Runtime XenonDash (runtime/ du dépôt) : le projet l'importe AVANT ce fichier par
 # <dépôt>/cmake/xenondash_runtime.cmake, qui le construit ou le reconstruit quand ses sources changent
-# (tools/runtime.py) et fournit les cibles runtime::runtime et runtime::runtime.
-if(NOT TARGET runtime::runtime)
+# (tools/runtime.py) et fournit les cibles runtime::cli (outil de codegen) et runtime::runtime (bibliothèque).
+if(NOT TARGET runtime::cli)
     message(FATAL_ERROR
         "Runtime XenonDash non importé : inclure <dépôt XenonDash>/cmake/xenondash_runtime.cmake "
         "avant generated/runtime.cmake (docs/technique.md).")
@@ -101,7 +101,7 @@ endmacro()
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/codegen.build.stamp"
            ${RUNTIME_ENTRYPOINT_GENERATED_SOURCES}
-    COMMAND $<TARGET_FILE:runtime::runtime> codegen ${CMAKE_CURRENT_SOURCE_DIR}/dash_manifest.toml
+    COMMAND $<TARGET_FILE:runtime::cli> codegen ${CMAKE_CURRENT_SOURCE_DIR}/dash_manifest.toml
     DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/codegen.d"
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "Generating recompiled code for dash"

@@ -1,6 +1,6 @@
 # Technical: tree, build, kernel, AppImage, Deck, versions
 
-Static recompilation: `runtime/` (derived Runtime ← Xenia: codegen `runtime`, `libruntime`) + XenonRecomp. Nothing MS in repo: supplied/regenerated locally.
+Static recompilation: `runtime/` (independent fork of ReXGlue ← Xenia: codegen `runtime`, `libruntime`) + XenonRecomp. Nothing MS in repo: supplied/regenerated locally.
 
 ## Tree
 

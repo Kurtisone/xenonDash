@@ -8,7 +8,7 @@
 #   xd_runtime_beside(<exécutable>)   # libruntime.so à côté de l'exécutable (RUNPATH $ORIGIN)
 #
 # 1. Au configure : tools/runtime.py ensure construit le runtime (out/runtime) s'il est absent ou si l'empreinte de ses
-#    sources a changé, puis ses cibles (runtime::runtime, runtime::runtime...) sont importées depuis out/runtime/stage.
+#    sources a changé, puis ses cibles (runtime::cli, runtime::runtime...) sont importées depuis out/runtime/stage.
 # 2. À chaque construction : les sources du runtime sont des dépendances du configure (CMAKE_CONFIGURE_DEPENDS). Modifier
 #    runtime/ relance donc le configure du projet (donc la reconstruction incrémentale du runtime) avant toute compilation,
 #    et le projet se recompile ou se relie contre le runtime à jour. Rien n'est à installer à la main.

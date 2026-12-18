@@ -11,7 +11,7 @@ install(TARGETS ${RUNTIME_INSTALL_TARGETS}
 )
 
 # A Debug codegen tool runs an order of magnitude slower, so only Release ships.
-install(TARGETS runtime
+install(TARGETS runtime_cli
     EXPORT runtimeTargets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     CONFIGURATIONS Release
