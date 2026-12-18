@@ -22,7 +22,7 @@ project(Runtime
 option(RUNTIME_BUILD_TESTS       "Build PPC instruction and unit tests" OFF)
 option(RUNTIME_ENABLE_SANITIZERS "Enable UndefinedBehaviorSanitizer" OFF)
 option(RUNTIME_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (experimental)" OFF)
-option(RUNTIME_ENABLE_TRACY                "Enable Tracy profiler integration" ON)
+option(RUNTIME_ENABLE_TRACY                "Enable Tracy profiler integration" OFF)
 option(RUNTIME_ENABLE_PERF_COUNTERS        "Enable lightweight perf counter registry and overlay" ON)
 # Propagate profiling defines globally (compiled out in Release)
 if(RUNTIME_ENABLE_TRACY)
