@@ -118,7 +118,7 @@ bool build_bl(BuilderContext& ctx) {
     case TargetKind::Unknown:
       RTCODEGEN_ERROR("Unresolved bl target 0x{:08X} from 0x{:08X}", target, ctx.base);
       ctx.println("\t// ERROR: unresolved bl target 0x{:08X}", target);
-      ctx.println("\tREX_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", ctx.base, target);
+      ctx.println("\tRT_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", ctx.base, target);
       break;
   }
   return true;
@@ -134,7 +134,7 @@ bool build_blrl(BuilderContext& ctx) {
   ctx.println("\t{{ auto old_lr = ctx.lr;");
   if (!ctx.config().skipLr)
     ctx.println("\tctx.lr = 0x{:X};", ctx.base + 4);
-  ctx.println("\tREX_CALL_INDIRECT_FUNC(uint32_t(old_lr)); }}");
+  ctx.println("\tRT_CALL_INDIRECT_FUNC(uint32_t(old_lr)); }}");
   ctx.csrState = CSRState::Unknown;
   return true;
 }
@@ -186,7 +186,7 @@ bool build_bctr(BuilderContext& ctx) {
                 "Jump target 0x{:08X} classified as function but not in graph at bctr 0x{:08X}",
                 label, ctx.base);
             ctx.println(
-                "\t\tREX_FATAL(\"Jump target 0x{:08X} classified as function but not "
+                "\t\tRT_FATAL(\"Jump target 0x{:08X} classified as function but not "
                 "in graph at bctr 0x{:08X}\");",
                 label, ctx.base);
           }
@@ -194,7 +194,7 @@ bool build_bctr(BuilderContext& ctx) {
           break;
         default:
           RTCODEGEN_ERROR("Jump target 0x{:08X} unresolved at bctr 0x{:08X}", label, ctx.base);
-          ctx.println("\t\tREX_FATAL(\"Jump target 0x{:08X} unresolved at bctr 0x{:08X}\");", label,
+          ctx.println("\t\tRT_FATAL(\"Jump target 0x{:08X} unresolved at bctr 0x{:08X}\");", label,
                       ctx.base);
           break;
       }
@@ -210,7 +210,7 @@ bool build_bctr(BuilderContext& ctx) {
     // NOTE(tomc): If this is actually an unresolved switch table, the code after
     // will be unreachable. This is caught during analysis by discover_blocks.
     // The validation phase will report missing switch tables.
-    ctx.println("\tREX_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
+    ctx.println("\tRT_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
     ctx.println("\treturn;");
   }
   return true;
@@ -219,14 +219,14 @@ bool build_bctr(BuilderContext& ctx) {
 bool build_bctrl(BuilderContext& ctx) {
   if (!ctx.config().skipLr)
     ctx.println("\tctx.lr = 0x{:X};", ctx.base + 4);
-  ctx.println("\tREX_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
+  ctx.println("\tRT_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
   ctx.csrState = CSRState::Unknown;  // the call could change it
   return true;
 }
 
 bool build_bnectr(BuilderContext& ctx) {
   ctx.println("\tif (!{}.eq) {{", ctx.cr(ctx.insn.operands[0]));
-  ctx.println("\t\tREX_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
+  ctx.println("\t\tRT_CALL_INDIRECT_FUNC({}.u32);", ctx.ctr());
   ctx.println("\t\treturn;");
   ctx.println("\t}}");
   return true;
