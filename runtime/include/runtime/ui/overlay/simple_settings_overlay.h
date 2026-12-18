@@ -108,7 +108,7 @@ class SimpleSettingsDialog final : public ImGuiDialog {
   int audio_buffer_index_ = 0;
   int language_index_ = 0;
   float field_of_view_ = 60.0f;
-  bool fullscreen_ = true;
+  int window_mode_index_ = 1;
   bool vsync_ = false;
   bool tearing_ = true;
   bool mnk_mode_ = false;
