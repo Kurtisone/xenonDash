@@ -489,8 +489,17 @@ size_t discoverPendingFunctions(CodegenContext& ctx,
       pending.push_back(addr);
     }
   }
+  // Notifier chaque ajout parcourait les ~65 000 nœuds du graphe (addFunction = 58 % d'une passe de codegen sur Trials Fusion, ~24 s) :
+  // regroupé en une passe à la fin du lot (même mécanisme que Register et GapFill). Sans effet si un lot englobant est déjà ouvert.
+  const bool outerBatch = ctx.graph.deferringAddNotifications();
+  if (!outerBatch) {
+    ctx.graph.beginDeferredAddNotifications();
+  }
   for (uint32_t funcAddr : pending) {
     discoverFunction(ctx, funcAddr, knownFunctions);
+  }
+  if (!outerBatch) {
+    ctx.graph.flushDeferredAddNotifications();
   }
   return pending.size();
 }
