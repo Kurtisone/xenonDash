@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -254,28 +256,68 @@ bool CodegenWriter::write(bool force) {
 
   REXCODEGEN_TRACE("Recompiling {} functions...", functions.size());
 
-  std::vector<std::string> bodies;
-  std::vector<FunctionSize> sizes;
-  std::vector<std::unordered_set<std::string>> references;
-  bodies.reserve(functions.size());
-  sizes.reserve(functions.size());
-  references.reserve(functions.size());
-
   const size_t maxFileBytes = REXCVAR_GET(max_file_size_bytes);
-  std::unordered_set<std::string> referenced;
-  emitCtx.referenced = &referenced;
-  for (const auto* fn : functions) {
-    referenced.clear();
-    std::string code = fn->emitCpp(emitCtx);
-    if (code.size() > maxFileBytes) {
-      REXCODEGEN_WARN("Function 0x{:08X} is {} bytes, exceeds max_file_size_bytes ({})", fn->base(),
-                      code.size(), maxFileBytes);
+  const size_t count = functions.size();
+  std::vector<std::string> bodies(count);
+  std::vector<FunctionSize> sizes(count);
+  std::vector<std::unordered_set<std::string>> references(count);
+
+  // Emission only reads shared state (graph, binary, config, resolver): each function writes its
+  // own slot of bodies/sizes/references, and its log messages are held (LogCapture) to be
+  // replayed in function order. Output and log stay identical whatever the thread count.
+  auto emitOne = [&](size_t i) {
+    EmitContext fnCtx = emitCtx;
+    fnCtx.referenced = &references[i];
+    bodies[i] = functions[i]->emitCpp(fnCtx);
+    sizes[i] = {static_cast<uint32_t>(functions[i]->base()), bodies[i].size()};
+  };
+  auto finishOne = [&](size_t i) {
+    if (bodies[i].size() > maxFileBytes) {
+      REXCODEGEN_WARN("Function 0x{:08X} is {} bytes, exceeds max_file_size_bytes ({})",
+                      functions[i]->base(), bodies[i].size(), maxFileBytes);
     }
-    sizes.push_back({static_cast<uint32_t>(fn->base()), code.size()});
-    bodies.push_back(std::move(code));
-    references.push_back(referenced);
+  };
+
+  size_t threads = REXCVAR_GET(codegen_threads);
+  if (threads == 0) {
+    threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), 8);
   }
-  emitCtx.referenced = nullptr;
+  threads = std::min(threads, std::max<size_t>(1, count / 64));
+
+  if (threads <= 1) {
+    for (size_t i = 0; i < count; ++i) {
+      emitOne(i);
+      finishOne(i);
+    }
+  } else {
+    std::vector<LogCapture> logs(count);
+    std::atomic<size_t> next{0};
+    constexpr size_t kChunk = 16;
+    auto worker = [&]() {
+      for (;;) {
+        const size_t begin = next.fetch_add(kChunk, std::memory_order_relaxed);
+        if (begin >= count)
+          break;
+        const size_t end = std::min(begin + kChunk, count);
+        for (size_t i = begin; i < end; ++i) {
+          LogCapture::Current() = &logs[i];
+          emitOne(i);
+        }
+        LogCapture::Current() = nullptr;
+      }
+    };
+    std::vector<std::thread> pool;
+    pool.reserve(threads - 1);
+    for (size_t t = 1; t < threads; ++t)
+      pool.emplace_back(worker);
+    worker();
+    for (auto& th : pool)
+      th.join();
+    for (size_t i = 0; i < count; ++i) {
+      logs[i].Replay();
+      finishOne(i);
+    }
+  }
 
   auto partition = OutputPartition::Load(outputPath / kPartitionFileName);
   auto buckets = partition.Assign(sizes, maxFileBytes);

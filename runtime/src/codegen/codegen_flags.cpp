@@ -28,6 +28,12 @@ REXCVAR_DEFINE_UINT32(progress_log_frequency, 100, "Codegen",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly)
     .range(1, 100000);
 
+REXCVAR_DEFINE_UINT32(codegen_threads, 0, "Codegen",
+                      "C++ emission threads (0 = min(cores, 8), 1 = serial); REX_CODEGEN_THREADS; "
+                      "output identical whatever the value")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly)
+    .range(0, 64);
+
 //=============================================================================
 // Codegen/Analysis
 //=============================================================================
