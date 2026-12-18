@@ -110,8 +110,6 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
 #endif
 }
 
-void PunchHole(void*, size_t) {}
-
 bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocation_type) {
   DWORD free_type = 0;
   switch (deallocation_type) {
