@@ -8,26 +8,26 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  *
- * @remarks     Derived from Xenia's runtime::Processor (Ben Vanik, 2020).
+ * @remarks     Derived from Xenia's exec::Processor (Ben Vanik, 2020).
  *              Stripped of emulation-era dead code and renamed to reflect its
  *              role as a function dispatch table rather than a CPU emulator.
  */
 
 #include <atomic>
 
-#include <rex/assert.h>
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/perf/counter.h>
-#include <rex/memory.h>
-#include <rex/memory/utils.h>
-#include <rex/ppc/context.h>
-#include <rex/runtime.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/xmemory.h>
+#include <runtime/assert.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/perf/counter.h>
+#include <runtime/memory.h>
+#include <runtime/memory/utils.h>
+#include <runtime/ppc/context.h>
+#include <runtime/runtime.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/xmemory.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 namespace {
 
@@ -41,14 +41,14 @@ FunctionDispatcher* GetBoundFunctionDispatcher() {
 static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
   // Skate2Port: walk the guest back chain (saved LR sits 8 bytes below each
   // caller frame) so crashes can be traced to their call sites.
-  REXSYS_ERROR("Unregistered call to 0x{:08X} (lr=0x{:08X}), guest backtrace:",
+  RTSYS_ERROR("Unregistered call to 0x{:08X} (lr=0x{:08X}), guest backtrace:",
                ctx.last_indirect_target, static_cast<uint32_t>(ctx.lr));
   uint32_t sp = ctx.r1.u32;
   for (int depth = 0; depth < 16 && sp; ++depth) {
-    uint32_t caller_sp = rex::memory::load_and_swap<uint32_t>(base + sp);
+    uint32_t caller_sp = runtime::memory::load_and_swap<uint32_t>(base + sp);
     if (!caller_sp || caller_sp <= sp) break;
-    uint32_t saved_lr = rex::memory::load_and_swap<uint32_t>(base + caller_sp - 8);
-    REXSYS_ERROR("  guest frame {}: sp=0x{:08X} lr=0x{:08X}", depth, caller_sp, saved_lr);
+    uint32_t saved_lr = runtime::memory::load_and_swap<uint32_t>(base + caller_sp - 8);
+    RTSYS_ERROR("  guest frame {}: sp=0x{:08X} lr=0x{:08X}", depth, caller_sp, saved_lr);
     if (!saved_lr) break;  // thread entry: the next frame is unmapped
     sp = caller_sp;
   }
@@ -60,7 +60,7 @@ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* base) {
   static std::atomic<int> trap_count{0};
   const int n = ++trap_count;
   if (n <= 20 || (n % 500) == 0) {
-    REXSYS_WARN("[trap] appel indirect non enregistre 0x{:08X} (lr=0x{:08X}) ignore (n={})",
+    RTSYS_WARN("[trap] appel indirect non enregistre 0x{:08X} (lr=0x{:08X}) ignore (n={})",
                 ctx.last_indirect_target, static_cast<uint32_t>(ctx.lr), n);
   }
   ctx.r3.u64 = 0;
@@ -79,7 +79,7 @@ PPCFunc* ResolveIndirectFunction(uint32_t guest_address) {
   return &InvalidFunctionTrap;
 }
 
-FunctionDispatcher::FunctionDispatcher(rex::memory::Memory* memory, ExportResolver* export_resolver)
+FunctionDispatcher::FunctionDispatcher(runtime::memory::Memory* memory, ExportResolver* export_resolver)
     : memory_(memory), export_resolver_(export_resolver) {}
 
 FunctionDispatcher::~FunctionDispatcher() = default;
@@ -90,7 +90,7 @@ bool FunctionDispatcher::Execute(ThreadState* thread_state, uint32_t address) {
 
   PPCFunc* fn = GetFunction(address);
   if (!fn) {
-    REXCPU_ERROR("Execute({:08X}): function not in function table", address);
+    RTCPU_ERROR("Execute({:08X}): function not in function table", address);
     return false;
   }
 
@@ -222,7 +222,7 @@ uint64_t FunctionDispatcher::ExecuteInterruptBody(ThreadState* thread_state, uin
   return ctx->r3.u64;
 }
 
-// rexglue function table management
+// runtime function table management
 
 bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t code_size,
                                                  uint32_t image_base, uint32_t image_size,
@@ -230,7 +230,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
   std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
 
   if (is_entrypoint && entrypoint_code_base_ != 0) {
-    REXLOG_ERROR("InitializeFunctionTable: entrypoint already registered at {:08X}",
+    RTLOG_ERROR("InitializeFunctionTable: entrypoint already registered at {:08X}",
                  entrypoint_code_base_);
     return false;
   }
@@ -243,8 +243,8 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
 
   // Le code est inclus dans l'image : seules les paires image/table, table/code et code/code
   // sont comparées. Le recouvrement est vérifié en adresses physiques (tas 0x8/0x9 aliasés).
-  if (rex::memory::GuestRangesOverlap(table_base, table_size, image_base, image_size)) {
-    REXLOG_ERROR("InitializeFunctionTable: table [{:08X}, {:08X}) overlaps the image [{:08X}, {:08X}) "
+  if (runtime::memory::GuestRangesOverlap(table_base, table_size, image_base, image_size)) {
+    RTLOG_ERROR("InitializeFunctionTable: table [{:08X}, {:08X}) overlaps the image [{:08X}, {:08X}) "
                  "of module {:08X}",
                  table_base, table_base + table_size, image_base, image_base + image_size,
                  code_base);
@@ -254,22 +254,22 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     const uint32_t existing_table_size = (existing.code_size + kThunkReserveSize) * 2;
     const uint32_t existing_code_span = existing.code_size + kThunkReserveSize;
     const bool clash =
-        rex::memory::GuestRangesOverlap(image_base, image_size, existing.image_base,
+        runtime::memory::GuestRangesOverlap(image_base, image_size, existing.image_base,
                                         existing.image_size) ||
-        rex::memory::GuestRangesOverlap(image_base, image_size, existing.table_base,
+        runtime::memory::GuestRangesOverlap(image_base, image_size, existing.table_base,
                                         existing_table_size) ||
-        rex::memory::GuestRangesOverlap(table_base, table_size, existing.image_base,
+        runtime::memory::GuestRangesOverlap(table_base, table_size, existing.image_base,
                                         existing.image_size) ||
-        rex::memory::GuestRangesOverlap(table_base, table_size, existing.table_base,
+        runtime::memory::GuestRangesOverlap(table_base, table_size, existing.table_base,
                                         existing_table_size) ||
-        rex::memory::GuestRangesOverlap(table_base, table_size, existing.code_base,
+        runtime::memory::GuestRangesOverlap(table_base, table_size, existing.code_base,
                                         existing_code_span) ||
-        rex::memory::GuestRangesOverlap(code_base, code_span, existing.table_base,
+        runtime::memory::GuestRangesOverlap(code_base, code_span, existing.table_base,
                                         existing_table_size) ||
-        rex::memory::GuestRangesOverlap(code_base, code_span, existing.code_base,
+        runtime::memory::GuestRangesOverlap(code_base, code_span, existing.code_base,
                                         existing_code_span);
     if (clash) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "InitializeFunctionTable: module {:08X} (image [{:08X}, {:08X}), table [{:08X}, {:08X})) "
           "overlaps module {:08X} (image [{:08X}, {:08X}), table [{:08X}, {:08X}))",
           code_base, image_base, image_base + image_size, table_base, table_base + table_size,
@@ -281,7 +281,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
 
   if (!memory_->InitializeFunctionTable(code_base, code_size, image_base, image_size,
                                         table_base)) {
-    REXLOG_ERROR("Failed to initialize guest memory function table at {:08X}", table_base);
+    RTLOG_ERROR("Failed to initialize guest memory function table at {:08X}", table_base);
     return false;
   }
 
@@ -299,7 +299,7 @@ bool FunctionDispatcher::InitializeFunctionTable(uint32_t code_base, uint32_t co
     entrypoint_code_base_ = code_base;
   }
 
-  REXLOG_INFO(
+  RTLOG_INFO(
       "Function table initialized for module: code={:08X}-{:08X}, image={:08X}-{:08X}, "
       "table={:08X}",
       code_base, code_base + code_size, image_base, image_base + image_size, table_base);
@@ -329,14 +329,14 @@ bool FunctionDispatcher::SetFunction(uint32_t guest_address, ::PPCFunc* func) {
   assert_true(!module_tables_.empty());
 
   if (!FindModuleByAddress(guest_address)) {
-    REXLOG_ERROR("SetFunction: address {:08X} outside all registered module ranges", guest_address);
+    RTLOG_ERROR("SetFunction: address {:08X} outside all registered module ranges", guest_address);
     return false;
   }
 
   function_table_[guest_address] = func;
 
   if (!memory_->SetFunction(guest_address, func)) {
-    REXLOG_ERROR("SetFunction: dispatcher / Memory module-table state out of sync at {:08X}",
+    RTLOG_ERROR("SetFunction: dispatcher / Memory module-table state out of sync at {:08X}",
                  guest_address);
     function_table_.erase(guest_address);
     return false;
@@ -362,24 +362,24 @@ uint32_t FunctionDispatcher::AllocateThunk(::PPCFunc* func, uint32_t caller_addr
   auto* mod = FindModuleByAddress(caller_address);
   if (!mod) {
     if (caller_address != 0) {
-      REXLOG_ERROR("AllocateThunk: caller_address {:08X} not in any registered module",
+      RTLOG_ERROR("AllocateThunk: caller_address {:08X} not in any registered module",
                    caller_address);
       return 0;
     }
     if (entrypoint_code_base_ == 0) {
-      REXLOG_ERROR("AllocateThunk: caller_address=0 but no entrypoint registered");
+      RTLOG_ERROR("AllocateThunk: caller_address=0 but no entrypoint registered");
       return 0;
     }
     mod = FindModuleByAddress(entrypoint_code_base_);
     if (!mod) {
-      REXLOG_ERROR("AllocateThunk: entrypoint code_base {:08X} not in module_tables_",
+      RTLOG_ERROR("AllocateThunk: entrypoint code_base {:08X} not in module_tables_",
                    entrypoint_code_base_);
       return 0;
     }
   }
 
   if (mod->next_thunk_address >= mod->thunk_limit) {
-    REXLOG_ERROR("Thunk address space exhausted for module at {:08X}", mod->code_base);
+    RTLOG_ERROR("Thunk address space exhausted for module at {:08X}", mod->code_base);
     return 0;
   }
   uint32_t addr = mod->next_thunk_address;
@@ -395,16 +395,16 @@ void FunctionDispatcher::RegisterModule(const std::string& module_id, uint32_t c
                                         RegisterFn register_func) {
   std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
   if (recording_) {
-    REX_FATAL("RegisterModule called while already recording (re-entrancy)");
+    RT_FATAL("RegisterModule called while already recording (re-entrancy)");
     return;
   }
 
   if (module_addresses_.find(module_id) != module_addresses_.end()) {
-    REXLOG_WARN("RegisterModule: '{}' is already registered; cleaning up prior batch", module_id);
+    RTLOG_WARN("RegisterModule: '{}' is already registered; cleaning up prior batch", module_id);
     UnregisterModule(module_id);
   }
 
-  REXLOG_INFO("Registering module: {} (code_base={:08X})", module_id, code_base);
+  RTLOG_INFO("Registering module: {} (code_base={:08X})", module_id, code_base);
 
   recording_addresses_.clear();
   recording_ = true;
@@ -426,7 +426,7 @@ void FunctionDispatcher::RegisterModule(const std::string& module_id, uint32_t c
   size_t count = reg.addresses.size();
   module_addresses_[module_id] = std::move(reg);
 
-  REXLOG_INFO("Module '{}' registered {} functions", module_id, count);
+  RTLOG_INFO("Module '{}' registered {} functions", module_id, count);
 }
 
 std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterModule(
@@ -434,11 +434,11 @@ std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterModul
   std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
   auto it = module_addresses_.find(module_id);
   if (it == module_addresses_.end()) {
-    REXLOG_WARN("UnregisterModule: module '{}' not found", module_id);
+    RTLOG_WARN("UnregisterModule: module '{}' not found", module_id);
     return std::nullopt;
   }
 
-  REXLOG_INFO("Unregistering module: {} ({} functions)", module_id, it->second.addresses.size());
+  RTLOG_INFO("Unregistering module: {} ({} functions)", module_id, it->second.addresses.size());
 
   auto table_it = std::find_if(module_tables_.begin(), module_tables_.end(),
                                [code_base = it->second.code_base](const ModuleTableInfo& mti) {
@@ -498,7 +498,7 @@ std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterEntry
       ++it;
     }
   }
-  REXLOG_INFO("Unregistering entrypoint image {:08X} ({} functions)", lo, count);
+  RTLOG_INFO("Unregistering entrypoint image {:08X} ({} functions)", lo, count);
   const auto cleared_range =
       std::make_pair(table_it->code_base + table_it->code_size, table_it->next_thunk_address);
   memory_->DestroyFunctionTable(table_it->code_base);
@@ -507,4 +507,4 @@ std::optional<std::pair<uint32_t, uint32_t>> FunctionDispatcher::UnregisterEntry
   return cleared_range;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

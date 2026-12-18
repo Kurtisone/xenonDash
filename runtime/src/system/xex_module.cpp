@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "crypto/TinySHA1.hpp"
@@ -22,22 +22,22 @@
 
 #include <fmt/format.h>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/runtime.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/flags.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/lzx.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xmodule.h>
-#include <rex/types.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/runtime.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/flags.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/lzx.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xmodule.h>
+#include <runtime/types.h>
 
-REXCVAR_DEFINE_BOOL(writable_code_segments, false, "Memory",
+RTCVAR_DEFINE_BOOL(writable_code_segments, false, "Memory",
                     "Enables a program to write to its own code segments in memory")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
 static const uint8_t xe_xex2_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x28, 0xFD, 0xC3,
                                                0x40, 0x58, 0x3F, 0xBB, 0x08, 0x96, 0xBF, 0x91};
@@ -63,7 +63,7 @@ void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
   }
 }
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 namespace {
 
@@ -79,7 +79,7 @@ std::string DumpSafeModuleName(std::string_view name) {
 }
 
 void MaybeDumpLoadedXexImage(const XexModule& module) {
-  const char* dump_dir_value = std::getenv("REXGLUE_DUMP_XEX_IMAGE_DIR");
+  const char* dump_dir_value = std::getenv("RUNTIME_DUMP_XEX_IMAGE_DIR");
   if (!dump_dir_value || !*dump_dir_value) {
     return;
   }
@@ -88,7 +88,7 @@ void MaybeDumpLoadedXexImage(const XexModule& module) {
   const std::filesystem::path dump_dir = std::filesystem::path(dump_dir_value);
   std::filesystem::create_directories(dump_dir, ec);
   if (ec) {
-    REXLOG_WARN("Failed to create XEX dump directory {}: {}", dump_dir.string(), ec.message());
+    RTLOG_WARN("Failed to create XEX dump directory {}: {}", dump_dir.string(), ec.message());
     return;
   }
 
@@ -98,7 +98,7 @@ void MaybeDumpLoadedXexImage(const XexModule& module) {
                              module.image_size());
   std::ofstream image_file(image_path, std::ios::binary);
   if (!image_file) {
-    REXLOG_WARN("Failed to open XEX image dump {}", image_path.string());
+    RTLOG_WARN("Failed to open XEX image dump {}", image_path.string());
     return;
   }
 
@@ -116,12 +116,12 @@ void MaybeDumpLoadedXexImage(const XexModule& module) {
     meta_file << fmt::format("size=0x{:08X}\n", module.image_size());
     meta_file << fmt::format("entry=0x{:08X}\n", module.entry_point());
   }
-  REXLOG_INFO("Dumped loaded XEX image {} to {}", module.name(), image_path.string());
+  RTLOG_INFO("Dumped loaded XEX image {} to {}", module.name(), image_path.string());
 }
 
 }  // namespace
 
-using rex::system::KernelState;
+using runtime::system::KernelState;
 
 XexModule::XexModule(FunctionDispatcher* function_dispatcher, KernelState* kernel_state)
     : Module(function_dispatcher), kernel_state_(kernel_state) {}
@@ -184,7 +184,7 @@ uint32_t XexModule::GetProcAddress(uint16_t ordinal) const {
 
     ordinal -= export_table->base;
     if (ordinal >= export_table->count) {
-      REXLOG_ERROR("GetProcAddress({:03X}): ordinal out of bounds", ordinal);
+      RTLOG_ERROR("GetProcAddress({:03X}): ordinal out of bounds", ordinal);
       return 0;
     }
 
@@ -267,25 +267,25 @@ int XexModule::ApplyPatch(XexModule* module) {
   s.finalize(digest);
 
   if (memcmp(digest, patch_header->digest_source, 0x14) != 0) {
-    REXLOG_WARN(
+    RTLOG_WARN(
         "XEX patch signature hash doesn't match base XEX signature hash, patch "
         "will likely fail!");
   }
 
   uint32_t size = module->xex_header()->header_size;
   if (patch_header->delta_headers_source_offset > size) {
-    REXLOG_ERROR("XEX header patch source is outside base XEX header area");
+    RTLOG_ERROR("XEX header patch source is outside base XEX header area");
     return 2;
   }
 
   uint32_t header_size_available = size - patch_header->delta_headers_source_offset;
   if (patch_header->delta_headers_source_size > header_size_available) {
-    REXLOG_ERROR("XEX header patch source is too large");
+    RTLOG_ERROR("XEX header patch source is too large");
     return 3;
   }
 
   if (patch_header->delta_headers_target_offset > patch_header->size_of_target_headers) {
-    REXLOG_ERROR("XEX header patch target is outside base XEX header area");
+    RTLOG_ERROR("XEX header patch target is outside base XEX header area");
     return 4;
   }
 
@@ -337,7 +337,7 @@ int XexModule::ApplyPatch(XexModule* module) {
       lzxdelta_apply_patch(&patch_header->info, headerpatch_size,
                            file_format_header->compression_info.normal.window_size, header_ptr);
   if (result_code) {
-    REXLOG_ERROR("XEX header patch application failed, error code {}", result_code);
+    RTLOG_ERROR("XEX header patch application failed, error code {}", result_code);
     return result_code;
   }
 
@@ -361,11 +361,11 @@ int XexModule::ApplyPatch(XexModule* module) {
             ->LookupHeap(addr_new_mem)
             ->AllocFixed(
                 addr_new_mem, size_delta, 4096,
-                rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+                runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
 
     if (!alloc_result) {
-      REXLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", addr_new_mem, size_delta);
+      RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", addr_new_mem, size_delta);
       assert_always();
       return 6;
     }
@@ -392,7 +392,7 @@ int XexModule::ApplyPatch(XexModule* module) {
                      0x10);
 
   if (memcmp(test_delta_key, orig_session_key, 0x10) != 0) {
-    REXLOG_ERROR("XEX patch image key doesn't match original XEX!");
+    RTLOG_ERROR("XEX patch image key doesn't match original XEX!");
     return 7;
   }
 
@@ -453,7 +453,7 @@ int XexModule::ApplyPatch(XexModule* module) {
 
     if (memcmp(digest, cur_block->block_hash, 0x14) != 0) {
       result_code = 9;
-      REXLOG_ERROR("XEX patch block hash doesn't match hash inside block info!");
+      RTLOG_ERROR("XEX patch block hash doesn't match hash inside block info!");
       break;
     }
 
@@ -484,7 +484,7 @@ int XexModule::ApplyPatch(XexModule* module) {
       bool free_result = memory()->LookupHeap(addr_free_mem)->Decommit(addr_free_mem, size_delta);
 
       if (!free_result) {
-        REXLOG_ERROR("Unable to decommit XEX memory at {:08X}-{:08X}.", addr_free_mem, size_delta);
+        RTLOG_ERROR("Unable to decommit XEX memory at {:08X}-{:08X}.", addr_free_mem, size_delta);
         assert_always();
       }
     }
@@ -492,14 +492,14 @@ int XexModule::ApplyPatch(XexModule* module) {
     xex2_version source_ver, target_ver;
     source_ver = patch_header->source_version();
     target_ver = patch_header->target_version();
-    REXLOG_INFO(
+    RTLOG_INFO(
         "XEX patch applied successfully: base version: {}.{}.{}.{}, new "
         "version: {}.{}.{}.{}",
         (uint32_t)source_ver.major, (uint32_t)source_ver.minor, (uint32_t)source_ver.build,
         (uint32_t)source_ver.qfe, (uint32_t)target_ver.major, (uint32_t)target_ver.minor,
         (uint32_t)target_ver.build, (uint32_t)target_ver.qfe);
   } else {
-    REXLOG_ERROR("XEX patch application failed, error code {}", result_code);
+    RTLOG_ERROR("XEX patch application failed, error code {}", result_code);
   }
 
   if (free_input) {
@@ -569,10 +569,10 @@ int XexModule::ReadImageUncompressed(const void* xex_addr, size_t xex_length) {
       memory()
           ->LookupHeap(base_address_)
           ->AllocFixed(base_address_, uncompressed_size, 4096,
-                       rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                       rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+                       runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                       runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
   if (!alloc_result) {
-    REXLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
+    RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
                  uncompressed_size);
     return 2;
   }
@@ -624,7 +624,7 @@ int XexModule::ReadImageBasicCompressed(const void* xex_addr, size_t xex_length)
   for (uint32_t i = 0; i < xex_security_info()->page_descriptor_count; i++) {
     // Byteswap the bitfield manually.
     xex2_page_descriptor desc;
-    desc.value = rex::byte_swap(xex_security_info()->page_descriptors[i].value);
+    desc.value = runtime::byte_swap(xex_security_info()->page_descriptors[i].value);
 
     total_size += desc.page_count * heap->page_size();
   }
@@ -632,10 +632,10 @@ int XexModule::ReadImageBasicCompressed(const void* xex_addr, size_t xex_length)
   // Allocate in-place the XEX memory.
   bool alloc_result =
       heap->AllocFixed(base_address_, total_size, 4096,
-                       rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                       rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+                       runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                       runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
   if (!alloc_result) {
-    REXLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
+    RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
                  uncompressed_size);
     return 1;
   }
@@ -777,8 +777,8 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
             ->LookupHeap(base_address_)
             ->AllocFixed(
                 base_address_, uncompressed_size, 4096,
-                rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+                runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
 
     if (alloc_result) {
       uint8_t* buffer = memory()->TranslateVirtual(base_address_);
@@ -788,7 +788,7 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
       result_code = lzx_decompress(compress_buffer, d - compress_buffer, buffer, uncompressed_size,
                                    compression_info->normal.window_size, nullptr, 0);
     } else {
-      REXLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
+      RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
                    uncompressed_size);
       result_code = 3;
     }
@@ -809,7 +809,7 @@ int XexModule::ReadPEHeaders() {
   // Verify DOS signature (MZ).
   auto doshdr = reinterpret_cast<const IMAGE_DOS_HEADER*>(p);
   if (doshdr->e_magic != IMAGE_DOS_SIGNATURE) {
-    REXLOG_ERROR("PE signature mismatch; likely bad decryption/decompression");
+    RTLOG_ERROR("PE signature mismatch; likely bad decryption/decompression");
     return 1;
   }
 
@@ -956,7 +956,7 @@ bool XexModule::Load(const std::string_view name, const std::string_view path, c
   // Try setting our base_address based on XEX_HEADER_IMAGE_BASE_ADDRESS, fall
   // back to xex_security_info otherwise
   base_address_ = xex_security_info()->load_address;
-  rex::be<uint32_t>* base_addr_opt = nullptr;
+  runtime::be<uint32_t>* base_addr_opt = nullptr;
   if (GetOptHeader(XEX_HEADER_IMAGE_BASE_ADDRESS, &base_addr_opt))
     base_address_ = *base_addr_opt;
 
@@ -970,11 +970,11 @@ bool XexModule::Load(const std::string_view name, const std::string_view path, c
   // We'll try using both XEX2 keys to see if any give a valid PE
   int result_code = ReadImage(xex_addr, xex_length, false);
   if (result_code) {
-    REXLOG_WARN("XEX load failed with code {}, trying with devkit encryption key...", result_code);
+    RTLOG_WARN("XEX load failed with code {}, trying with devkit encryption key...", result_code);
 
     result_code = ReadImage(xex_addr, xex_length, true);
     if (result_code) {
-      REXLOG_ERROR("XEX load failed with code {}, tried both encryption keys", result_code);
+      RTLOG_ERROR("XEX load failed with code {}, tried both encryption keys", result_code);
       return false;
     }
   }
@@ -996,17 +996,17 @@ bool XexModule::LoadContinue() {
 
   if (!is_valid_executable() && is_resource_module()) {
     // Module de ressources (pas de PE, pas d'imports) : l'image est mappée telle quelle.
-    REXLOG_INFO("XEX resource module loaded at {:08X}-{:08X} (size {:08X})", base_address_,
+    RTLOG_INFO("XEX resource module loaded at {:08X}-{:08X} (size {:08X})", base_address_,
                 base_address_ + image_size(), image_size());
     PopulateBinaryData();
     return true;
   }
 
   if (ReadPEHeaders()) {
-    REXLOG_ERROR("Failed to load XEX PE headers!");
+    RTLOG_ERROR("Failed to load XEX PE headers!");
     return false;
   }
-  REXLOG_INFO("XEX image loaded at {:08X}-{:08X} (size {:08X})", base_address_,
+  RTLOG_INFO("XEX image loaded at {:08X}-{:08X} (size {:08X})", base_address_,
               base_address_ + image_size(), image_size());
   MaybeDumpLoadedXexImage(*this);
 
@@ -1031,7 +1031,7 @@ bool XexModule::LoadContinue() {
   for (uint32_t i = 0, page = 0; i < sec_header->page_descriptor_count; i++) {
     // Byteswap the bitfield manually.
     xex2_page_descriptor desc;
-    desc.value = rex::byte_swap(sec_header->page_descriptors[i].value);
+    desc.value = runtime::byte_swap(sec_header->page_descriptors[i].value);
 
     const auto start_address = base_address_ + (page * page_size);
     const auto end_address = start_address + (desc.page_count * page_size);
@@ -1043,7 +1043,7 @@ bool XexModule::LoadContinue() {
     page += desc.page_count;
   }
 
-  // NOTE(tomc): Backend notification not needed - no JIT in rexglue
+  // NOTE(tomc): Backend notification not needed - no JIT in runtime
   // processor_->backend()->CommitExecutableRange(low_address_, high_address_);
 
   // Add all imports (variables/functions).
@@ -1060,7 +1060,7 @@ bool XexModule::LoadContinue() {
     for (size_t i = 0, o = 0; i < opt_import_libraries->string_table.size &&
                               o < opt_import_libraries->string_table.count;
          ++o) {
-      assert_true(o < rex::countof(string_table));
+      assert_true(o < runtime::countof(string_table));
       const char* str = &opt_import_libraries->string_table.data[i];
 
       string_table[o] = str;
@@ -1095,7 +1095,7 @@ bool XexModule::LoadContinue() {
   for (uint32_t i = 0, page = 0; i < sec_header->page_descriptor_count; i++) {
     // Byteswap the bitfield manually.
     xex2_page_descriptor desc;
-    desc.value = rex::byte_swap(sec_header->page_descriptors[i].value);
+    desc.value = runtime::byte_swap(sec_header->page_descriptors[i].value);
 
     auto address = base_address_ + (page * page_size);
     auto size = desc.page_count * page_size;
@@ -1103,7 +1103,7 @@ bool XexModule::LoadContinue() {
       case XEX_SECTION_CODE:
       case XEX_SECTION_READONLY_DATA:
         heap->Protect(address, size,
-                      REXCVAR_GET(writable_code_segments)
+                      RTCVAR_GET(writable_code_segments)
                           ? memory::kMemoryProtectRead | memory::kMemoryProtectWrite
                           : memory::kMemoryProtectRead);
         break;
@@ -1145,7 +1145,7 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
   // however, we still need to patch variable imports in guest memory
   // since they are accessed via memory loads, not function calls.
 
-  auto base_name = rex::string::utf8_find_base_name_from_guest_path(name);
+  auto base_name = runtime::string::utf8_find_base_name_from_guest_path(name);
 
   // Get export resolver for variable import patching
   auto* export_resolver = kernel_state_->emulator()->export_resolver();
@@ -1166,7 +1166,7 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
     if (!record_addr)
       continue;
 
-    auto record_slot = memory()->TranslateVirtual<rex::be<uint32_t>*>(record_addr);
+    auto record_slot = memory()->TranslateVirtual<runtime::be<uint32_t>*>(record_addr);
     uint32_t record_value = *record_slot;
 
     uint16_t record_type = (record_value & 0xFF000000) >> 24;
@@ -1182,16 +1182,16 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
       // Patch variable imports in guest memory with the actual address
       if (export_resolver) {
         auto kernel_export = export_resolver->GetExportByOrdinal(base_name, ordinal);
-        if (kernel_export && kernel_export->type == runtime::Export::Type::kVariable) {
+        if (kernel_export && kernel_export->type == exec::Export::Type::kVariable) {
           if (kernel_export->is_implemented() && kernel_export->variable_ptr) {
             // Write the variable address to guest memory
             *record_slot = kernel_export->variable_ptr;
-            REXLOG_DEBUG("Patched variable import {}:{:#x} ({}) -> {:#x}", base_name, ordinal,
+            RTLOG_DEBUG("Patched variable import {}:{:#x} ({}) -> {:#x}", base_name, ordinal,
                          kernel_export->name, kernel_export->variable_ptr);
           } else {
             // write garbage value if we don't have it implemented
             *record_slot = 0xD000BEEF | (kernel_export->ordinal & 0xFFF) << 16;
-            REXLOG_WARN("Variable import {}:{:#x} ({}) not implemented", base_name, ordinal,
+            RTLOG_WARN("Variable import {}:{:#x} ({}) not implemented", base_name, ordinal,
                         kernel_export->name);
           }
         }
@@ -1216,7 +1216,7 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
   }
 
   import_libs_.push_back(library_info);
-  REXLOG_DEBUG("created symbols for import library {} with {} imports", base_name,
+  RTLOG_DEBUG("created symbols for import library {} with {} imports", base_name,
                library_info.imports.size());
 
   return true;
@@ -1272,4 +1272,4 @@ std::span<const BinarySymbol> XexModule::binary_symbols() const {
   return binary_symbols_;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

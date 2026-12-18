@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/output_partition.h>
+#include <runtime/codegen/output_partition.h>
 
 #include <algorithm>
 #include <charconv>
@@ -22,7 +22,7 @@
 
 #include "codegen_logging.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -50,14 +50,14 @@ OutputPartition OutputPartition::Load(const std::filesystem::path& path) {
 
   nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
   if (doc.is_discarded() || !doc.is_object()) {
-    REXCODEGEN_WARN("Ignoring malformed partition sidecar: {}", path.string());
+    RTCODEGEN_WARN("Ignoring malformed partition sidecar: {}", path.string());
     return partition;
   }
 
   auto version = doc.find("version");
   if (version == doc.end() || !version->is_number_integer() ||
       version->get<int>() != kPartitionVersion) {
-    REXCODEGEN_DEBUG("Ignoring partition sidecar from another version: {}", path.string());
+    RTCODEGEN_DEBUG("Ignoring partition sidecar from another version: {}", path.string());
     return partition;
   }
 
@@ -103,12 +103,12 @@ std::vector<std::vector<size_t>> OutputPartition::Assign(std::span<const Functio
                                                          size_t maxFileBytes) {
   if (fileCount_ == 0 || maxFileBytes != maxFileBytes_) {
     if (fileCount_ != 0) {
-      REXCODEGEN_DEBUG("Byte budget changed ({} -> {}), repartitioning from scratch", maxFileBytes_,
+      RTCODEGEN_DEBUG("Byte budget changed ({} -> {}), repartitioning from scratch", maxFileBytes_,
                        maxFileBytes);
       addressToFile_.clear();
     }
     fileCount_ = ChooseFileCount(entries, maxFileBytes);
-    REXCODEGEN_DEBUG("Partitioning {} functions across {} output file(s)", entries.size(),
+    RTCODEGEN_DEBUG("Partitioning {} functions across {} output file(s)", entries.size(),
                      fileCount_);
   }
   maxFileBytes_ = maxFileBytes;
@@ -150,4 +150,4 @@ std::vector<std::vector<size_t>> OutputPartition::Assign(std::span<const Functio
   return buckets;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

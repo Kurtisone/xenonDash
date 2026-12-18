@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cinttypes>
@@ -15,14 +15,14 @@
 
 #include <fmt/format.h>
 
-#include <rex/filesystem.h>
-#include <rex/graphics/format/ucode.h>
-#include <rex/graphics/pipeline/shader/shader.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/string.h>
+#include <runtime/filesystem.h>
+#include <runtime/graphics/format/ucode.h>
+#include <runtime/graphics/pipeline/shader/shader.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/string.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 using namespace ucode;
 
 Shader::Shader(xenos::ShaderType shader_type, uint64_t ucode_data_hash,
@@ -158,4 +158,4 @@ Shader::Translation* Shader::CreateTranslationInstance(uint64_t modification) {
   return new Translation(*this, modification);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

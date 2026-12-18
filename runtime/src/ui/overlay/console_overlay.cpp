@@ -9,21 +9,21 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/console_overlay.h>
-#include <rex/cvar.h>
+#include <runtime/ui/overlay/console_overlay.h>
+#include <runtime/cvar.h>
 #include <imgui.h>
 #include <algorithm>
 #include <iterator>
 #include <string>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 static ImVec4 LevelColor(spdlog::level::level_enum level, const ConsoleStyle& style) {
   const auto index = static_cast<size_t>(level);
   return index < std::size(style.level) ? style.level[index] : style.level[spdlog::level::info];
 }
 
-ConsoleDialog::ConsoleDialog(ImGuiDrawer* imgui_drawer, std::shared_ptr<rex::LogCaptureSink> sink)
+ConsoleDialog::ConsoleDialog(ImGuiDrawer* imgui_drawer, std::shared_ptr<runtime::LogCaptureSink> sink)
     : ImGuiDialog(imgui_drawer), sink_(std::move(sink)) {}
 
 ConsoleDialog::~ConsoleDialog() {}
@@ -68,7 +68,7 @@ void ConsoleDialog::UpdateCompletionCandidates(const char* buf, int len) {
     return;
   }
   std::vector<std::string> matches;
-  for (auto& name : rex::cvar::ListFlags()) {
+  for (auto& name : runtime::cvar::ListFlags()) {
     if (name.size() >= text.size() && std::string_view(name).substr(0, text.size()) == text) {
       matches.push_back(name);
     }
@@ -150,7 +150,7 @@ void ConsoleDialog::AddLocal(spdlog::level::level_enum level, std::string text) 
   // Tag with the current sink generation so the draw pass can interleave this
   // console-local line chronologically with the captured log entries.
   const uint64_t seq = sink_ ? sink_->generation() : 0;
-  local_entries_.push_back({rex::LogEntry{level, "console", std::move(text)}, seq});
+  local_entries_.push_back({runtime::LogEntry{level, "console", std::move(text)}, seq});
 }
 
 void ConsoleDialog::ExecuteCommand(std::string_view cmd) {
@@ -171,10 +171,10 @@ void ConsoleDialog::ExecuteCommand(std::string_view cmd) {
   history_pos_ = -1;
 
   if (cmd == "help" || cmd == "?") {
-    auto names = rex::cvar::ListFlags();
+    auto names = runtime::cvar::ListFlags();
     std::sort(names.begin(), names.end());
     for (auto& n : names) {
-      const auto* info = rex::cvar::GetFlagInfo(n);
+      const auto* info = runtime::cvar::GetFlagInfo(n);
       std::string line = "  " + n;
       if (info)
         line += " = " + info->getter() + "  (" + info->description + ")";
@@ -194,21 +194,21 @@ void ConsoleDialog::ExecuteCommand(std::string_view cmd) {
     args = std::string(rest);
   }
 
-  const auto* info = rex::cvar::GetFlagInfo(name);
+  const auto* info = runtime::cvar::GetFlagInfo(name);
 
   // Command dispatch takes priority over get/set. Echo before invoking so the
   // "> cmd" line is tagged with an earlier generation than any log lines the
   // command emits, keeping it just above its own output.
-  if (info && info->type == rex::cvar::FlagType::Command) {
+  if (info && info->type == runtime::cvar::FlagType::Command) {
     AddLocal(spdlog::level::info, "[console] > " + name + (args.empty() ? "" : " " + args));
-    rex::cvar::InvokeCommand(name, args);
+    runtime::cvar::InvokeCommand(name, args);
     scroll_to_bottom_ = true;
     return;
   }
 
   if (sep == std::string_view::npos) {
     // No args: treat as "get" - show current value.
-    std::string val = rex::cvar::GetFlagByName(name);
+    std::string val = runtime::cvar::GetFlagByName(name);
     if (val.empty() && !info) {
       AddLocal(spdlog::level::warn, "[console] unknown cvar: " + name);
     } else {
@@ -218,7 +218,7 @@ void ConsoleDialog::ExecuteCommand(std::string_view cmd) {
   }
 
   // Has args, non-command: set.
-  if (rex::cvar::SetFlagByName(name, args)) {
+  if (runtime::cvar::SetFlagByName(name, args)) {
     AddLocal(spdlog::level::info, "[console] " + name + " = " + args);
   } else {
     AddLocal(spdlog::level::warn, "[console] unknown cvar: " + name);
@@ -256,7 +256,7 @@ void ConsoleDialog::OnDraw(ImGuiIO& io) {
   ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
                            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
 
-  if (!ImGui::Begin("Console##rex", nullptr, flags)) {
+  if (!ImGui::Begin("Console##runtime", nullptr, flags)) {
     ImGui::End();
     return;
   }
@@ -290,7 +290,7 @@ void ConsoleDialog::OnDraw(ImGuiIO& io) {
 
   bool at_bottom = (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f);
 
-  auto draw_entry = [&](const rex::LogEntry& entry) {
+  auto draw_entry = [&](const runtime::LogEntry& entry) {
     // Level filter.
     if (static_cast<int>(entry.level) < min_level_)
       return;
@@ -377,7 +377,7 @@ void ConsoleDialog::OnDraw(ImGuiIO& io) {
     // Anchor the bottom edge to the input's top edge and grow upward.
     ImGui::SetCursorScreenPos(ImVec2(input_min.x, input_min.y - height));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, style.completion_bg);
-    if (ImGui::BeginChild("##rex_completions", ImVec2(width, height), true,
+    if (ImGui::BeginChild("##rt_completions", ImVec2(width, height), true,
                           ImGuiWindowFlags_NoNavInputs)) {
       ImDrawList* dl = ImGui::GetWindowDrawList();
       for (int i = 0; i < count; ++i) {
@@ -398,4 +398,4 @@ void ConsoleDialog::OnDraw(ImGuiIO& io) {
   ImGui::End();
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

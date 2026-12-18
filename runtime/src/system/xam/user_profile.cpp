@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <charconv>
@@ -16,24 +16,24 @@
 
 #include <fmt/format.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/user_profile.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/user_profile.h>
 
-namespace rex {
+namespace runtime {
 namespace system {
 namespace xam {
 
-REXCVAR_DEFINE_BOOL(user_profile_signed_in, true, "Kernel",
+RTCVAR_DEFINE_BOOL(user_profile_signed_in, true, "Kernel",
                     "Whether user slot 0 starts with a local profile");
-REXCVAR_DEFINE_BOOL(user_live_signed_in, false, "Kernel",
+RTCVAR_DEFINE_BOOL(user_live_signed_in, false, "Kernel",
                     "Whether user slot 0 starts signed in to Xbox Live");
-REXCVAR_DEFINE_STRING(selected_user_profile, "player", "Kernel/Profile",
+RTCVAR_DEFINE_STRING(selected_user_profile, "player", "Kernel/Profile",
                       "Selected local Xbox profile id");
-REXCVAR_DEFINE_STRING(user_profile_name, "Player", "Kernel/Profile",
+RTCVAR_DEFINE_STRING(user_profile_name, "Player", "Kernel/Profile",
                       "Selected local Xbox profile gamertag");
-REXCVAR_DEFINE_STRING(user_profile_xuid, "B13E07DFF9AB6772", "Kernel/Profile",
+RTCVAR_DEFINE_STRING(user_profile_xuid, "B13E07DFF9AB6772", "Kernel/Profile",
                       "Selected local Xbox profile XUID");
 
 namespace {
@@ -59,11 +59,11 @@ UserProfile::UserProfile() {
   // 58410A1F checks the user XUID against a mask of 0x00C0000000000000 (3<<54),
   // if non-zero, it prevents the user from playing the game.
   // "You do not have permissions to perform this operation."
-  xuid_ = ParseXuid(REXCVAR_GET(user_profile_xuid));
+  xuid_ = ParseXuid(RTCVAR_GET(user_profile_xuid));
   if (xuid_ == 0) {
     xuid_ = 0xB13EBABEBABEBABE;
   }
-  name_ = REXCVAR_GET(user_profile_name);
+  name_ = RTCVAR_GET(user_profile_name);
   if (name_.empty()) {
     name_ = "User";
   }
@@ -155,11 +155,11 @@ void UserProfile::SetIdentity(uint64_t xuid, std::string name) {
 }
 
 bool UserProfile::is_signed_in() const {
-  return REXCVAR_GET(user_profile_signed_in);
+  return RTCVAR_GET(user_profile_signed_in);
 }
 
 bool UserProfile::is_live_signed_in() const {
-  return is_signed_in() && REXCVAR_GET(user_live_signed_in);
+  return is_signed_in() && RTCVAR_GET(user_live_signed_in);
 }
 
 uint32_t UserProfile::signin_state() const {
@@ -223,7 +223,7 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
     auto content_dir = kernel_state_->content_manager()->ResolveGameUserContentPath();
     auto setting_id = fmt::format("{:08X}", setting->setting_id);
     auto file_path = content_dir / setting_id;
-    auto file = rex::filesystem::OpenFile(file_path, "rb");
+    auto file = runtime::filesystem::OpenFile(file_path, "rb");
     if (file) {
       fseek(file, 0, SEEK_END);
       uint32_t input_file_size = static_cast<uint32_t>(ftell(file));
@@ -238,7 +238,7 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
   } else {
     // Unsupported for now.  Other settings aren't per-game and need to be
     // stored some other way.
-    REXSYS_WARN("Attempting to load unsupported profile setting from disk");
+    RTSYS_WARN("Attempting to load unsupported profile setting from disk");
   }
 }
 
@@ -249,16 +249,16 @@ void UserProfile::SaveSetting(UserProfile::Setting* setting) {
     std::filesystem::create_directories(content_dir);
     auto setting_id = fmt::format("{:08X}", setting->setting_id);
     auto file_path = content_dir / setting_id;
-    auto file = rex::filesystem::OpenFile(file_path, "wb");
+    auto file = runtime::filesystem::OpenFile(file_path, "wb");
     fwrite(serialized_setting.data(), 1, serialized_setting.size(), file);
     fclose(file);
   } else {
     // Unsupported for now.  Other settings aren't per-game and need to be
     // stored some other way.
-    REXSYS_WARN("Attempting to save unsupported profile setting to disk");
+    RTSYS_WARN("Attempting to save unsupported profile setting to disk");
   }
 }
 
 }  // namespace xam
 }  // namespace system
-}  // namespace rex
+}  // namespace runtime

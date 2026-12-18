@@ -14,7 +14,7 @@
 #include <mutex>
 #include <thread>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 #include "ngpu.h"
 #include NGPU_PROFILE_HEADER
 
@@ -84,7 +84,7 @@ void TraceHit(int slot, uint32_t a, PPCContext& ctx) {
                  ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32, ctx.f1.f64, ctx.f2.f64, (uint32_t)ctx.lr);
   }
   if (std::getenv("DASH_D3D_FINDSHADER")) {
-    auto* m = rex::system::kernel_memory();
+    auto* m = runtime::system::kernel_memory();
     uint32_t regs[4] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32};
     for (int i = 0; i < 4; i++) {
       uint32_t p = regs[i];
@@ -95,7 +95,7 @@ void TraceHit(int slot, uint32_t a, PPCContext& ctx) {
     }
   }
   if (std::getenv("DASH_D3D_FINDDECL")) {
-    auto* m = rex::system::kernel_memory();
+    auto* m = runtime::system::kernel_memory();
     uint32_t regs[4] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32};
     for (int i = 0; i < 4; i++) {
       uint32_t p = regs[i];

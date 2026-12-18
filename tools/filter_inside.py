@@ -5,7 +5,7 @@ ext = {}
 for f in glob.glob(sys.argv[1] + '/*_recomp.*.cpp'):
     cur = None
     for line in open(f):
-        m = re.match(r'(?:DEFINE_REX_FUNC|PPC_FUNC_IMPL|REX_FUNC)\((?:__imp__)?sub_([0-9A-F]{8})\)', line)
+        m = re.match(r'(?:DEFINE_RT_FUNC|PPC_FUNC_IMPL|RT_FUNC)\((?:__imp__)?sub_([0-9A-F]{8})\)', line)
         if m:
             cur = int(m.group(1), 16); ext.setdefault(cur, cur); continue
         if cur is not None:

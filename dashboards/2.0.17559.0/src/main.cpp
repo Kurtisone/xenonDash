@@ -1,7 +1,7 @@
-// dash - ReXGlue Recompiled Project
+// dash - Runtime Recompiled Project
 
 #include "generated/dash/dash_init.h"
 
 #include "app.h"
 
-REX_DEFINE_APP(dash, DashApp::Create)
+RT_DEFINE_APP(dash, DashApp::Create)

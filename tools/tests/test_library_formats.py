@@ -36,11 +36,11 @@ FIRMWARE_PIRS = os.path.join(_copie_principale(), "firmware/2.0.13604.0/su200760
 
 
 def _decodeur_copie_principale():
-    """Dans un worktree, rexglue et xexinfo ne sont pas construits : emprunter ceux de la copie principale (lecture seule)."""
+    """Dans un worktree, runtime et xexinfo ne sont pas construits : emprunter ceux de la copie principale (lecture seule)."""
     if xc.find_decoder():
         return
     racine = _copie_principale()
-    for var, rel in (("XD_REXGLUE", "out/runtime/stage/bin/rexglue"), ("XD_XEXINFO", "tools/xexinfo/build/xexinfo")):
+    for var, rel in (("XD_RUNTIME", "out/runtime/stage/bin/runtime"), ("XD_XEXINFO", "tools/xexinfo/build/xexinfo")):
         if os.path.isfile(os.path.join(racine, rel)):
             os.environ.setdefault(var, os.path.join(racine, rel))
 

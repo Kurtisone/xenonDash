@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/graphics_system.h>
-#include <rex/system/kernel_state.h>
-#include <rex/ui/vulkan/provider.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/graphics_system.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/ui/vulkan/provider.h>
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 VulkanGraphicsSystem::VulkanGraphicsSystem() {}
 
@@ -25,11 +25,11 @@ std::string VulkanGraphicsSystem::name() const {
 }
 
 void VulkanGraphicsSystem::CreateProvider(bool with_presentation) {
-  provider_ = rex::ui::vulkan::VulkanProvider::Create(true, with_presentation);
+  provider_ = runtime::ui::vulkan::VulkanProvider::Create(true, with_presentation);
 }
 
 std::unique_ptr<CommandProcessor> VulkanGraphicsSystem::CreateCommandProcessor() {
   return std::make_unique<VulkanCommandProcessor>(this, kernel_state_);
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

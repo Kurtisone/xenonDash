@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remplace les REX_UNIMPLEMENTED du code généré de XAM par leur équivalent C++.
+"""Remplace les RT_UNIMPLEMENTED du code généré de XAM par leur équivalent C++.
 
 Le recompilateur du runtime (runtime/, version de la révision courante) n'émet pas trois
 instructions présentes dans XAM 13604 : `crmove` et `crnot` (manipulations de bits du registre de condition,
@@ -8,7 +8,7 @@ dash_recomp.2.cpp) et `vavguw` (moyenne non signée de mots, dash_recomp.54.cpp)
 (le mnémonique et les opérandes émis par le runtime). Il ne touche à aucune autre ligne et peut être relancé.
 
 Usage : tools/xam_unimpl_patch.py <dossier generated/xam>
-Sortie : nombre de remplacements, puis les REX_UNIMPLEMENTED laissés tels quels (inconnus).
+Sortie : nombre de remplacements, puis les RT_UNIMPLEMENTED laissés tels quels (inconnus).
 """
 
 import re
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 BIT_NAMES = ["lt", "gt", "eq", "so"]  # bits 0..3 d'un champ CR
-UNIMPL = re.compile(r'^(\s*)REX_UNIMPLEMENTED\((0x[0-9A-Fa-f]+), "([a-z0-9_]+)"\);\s*$')
+UNIMPL = re.compile(r'^(\s*)RT_UNIMPLEMENTED\((0x[0-9A-Fa-f]+), "([a-z0-9_]+)"\);\s*$')
 CR_BIT = re.compile(r"^4\*cr(\d)\+(lt|gt|eq|so)$")
 NAMED_BIT = re.compile(r"^(lt|gt|eq|so)$")
 VEC = re.compile(r"^v(\d+)$")
@@ -69,7 +69,7 @@ def patch_file(path):
         if code is None:
             left.append((path.name, name, operands))
             continue
-        lines[i] = f"{indent}{code}  // {name} {operands} (remplace REX_UNIMPLEMENTED)"
+        lines[i] = f"{indent}{code}  // {name} {operands} (remplace RT_UNIMPLEMENTED)"
         done += 1
     if done:
         path.write_text("\n".join(lines), encoding="utf-8")
@@ -83,7 +83,7 @@ def main():
     root = Path(sys.argv[1])
     total, leftover = 0, []
     for path in sorted(root.glob("*.cpp")):
-        if "REX_UNIMPLEMENTED" not in path.read_text(encoding="utf-8", errors="replace"):
+        if "RT_UNIMPLEMENTED" not in path.read_text(encoding="utf-8", errors="replace"):
             continue
         done, left = patch_file(path)
         total += done

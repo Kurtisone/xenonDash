@@ -9,16 +9,16 @@
  */
 #include <cstring>
 
-#include <rex/platform.h>
+#include <runtime/platform.h>
 
-#if !REX_PLATFORM_WIN32
+#if !RT_PLATFORM_WIN32
 #include <strings.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/string.h>
+#include <runtime/hook.h>
+#include <runtime/string.h>
 
-namespace rex::kernel::crt {
+namespace runtime::kernel::crt {
 
 // ---------------------------------------------------------------------------
 // C string operations
@@ -29,7 +29,7 @@ static int native_strncmp(const char* s1, const char* s2, size_t n) {
 }
 
 static char* native_strncpy(char* dst, const char* src, size_t n) {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
   return std::strncpy(dst, src, n);
@@ -50,7 +50,7 @@ static char* native_strrchr(const char* s, int c) {
 static char* native_strtok(char* s, const char* delim) {
   // Non-reentrant per guest libc contract; concurrent guest threads will trample.
   static char* context = nullptr;
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return strtok_s(s, delim, &context);
 #else
   return strtok_r(s, delim, &context);
@@ -58,7 +58,7 @@ static char* native_strtok(char* s, const char* delim) {
 }
 
 static int native_stricmp(const char* s1, const char* s2) {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return _stricmp(s1, s2);
 #else
   return strcasecmp(s1, s2);
@@ -66,7 +66,7 @@ static int native_stricmp(const char* s1, const char* s2) {
 }
 
 static int native_strcpy_s(char* dst, size_t dstsz, const char* src) {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return strcpy_s(dst, dstsz, src);
 #else
   if (!dst || !src || dstsz == 0)
@@ -91,7 +91,7 @@ static int native_lstrlenA(const char* s) {
 
 static char* native_lstrcpyA(char* dst, const char* src) {
   // Unbounded by guest contract.
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
   return std::strcpy(dst, src);
@@ -100,7 +100,7 @@ static char* native_lstrcpyA(char* dst, const char* src) {
 static char* native_lstrcpynA(char* dst, const char* src, int maxlen) {
   if (maxlen <= 0)
     return dst;
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
   std::strncpy(dst, src, static_cast<size_t>(maxlen) - 1);
@@ -110,14 +110,14 @@ static char* native_lstrcpynA(char* dst, const char* src, int maxlen) {
 
 static char* native_lstrcatA(char* dst, const char* src) {
   // Unbounded by guest contract.
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
   return std::strcat(dst, src);
 }
 
 static int native_lstrcmpiA(const char* s1, const char* s2) {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return _stricmp(s1, s2);
 #else
   return strcasecmp(s1, s2);
@@ -236,28 +236,28 @@ static int16_t* native_wcsstr(const int16_t* dest, const int16_t* src) {
   return 0;
 }
 
-}  // namespace rex::kernel::crt
+}  // namespace runtime::kernel::crt
 
-REX_HOOK(rexcrt_strncmp, rex::kernel::crt::native_strncmp)
-REX_HOOK(rexcrt_strncpy, rex::kernel::crt::native_strncpy)
-REX_HOOK(rexcrt_strchr, rex::kernel::crt::native_strchr)
-REX_HOOK(rexcrt_strstr, rex::kernel::crt::native_strstr)
-REX_HOOK(rexcrt_strrchr, rex::kernel::crt::native_strrchr)
-REX_HOOK(rexcrt_strtok, rex::kernel::crt::native_strtok)
-REX_HOOK(rexcrt__stricmp, rex::kernel::crt::native_stricmp)
-REX_HOOK(rexcrt_strcpy_s, rex::kernel::crt::native_strcpy_s)
-REX_HOOK(rexcrt_lstrlenA, rex::kernel::crt::native_lstrlenA)
-REX_HOOK(rexcrt_lstrcpyA, rex::kernel::crt::native_lstrcpyA)
-REX_HOOK(rexcrt_lstrcpynA, rex::kernel::crt::native_lstrcpynA)
-REX_HOOK(rexcrt_lstrcatA, rex::kernel::crt::native_lstrcatA)
-REX_HOOK(rexcrt_lstrcmpiA, rex::kernel::crt::native_lstrcmpiA)
-REX_HOOK(rexcrt_wcslen, rex::kernel::crt::native_wcslen)
-REX_HOOK(rexcrt_wcscmp, rex::kernel::crt::native_wcscmp)
-REX_HOOK(rexcrt_wcsncmp, rex::kernel::crt::native_wcsncmp)
-REX_HOOK(rexcrt_wcscoll, rex::kernel::crt::native_wcscoll)
-REX_HOOK(rexcrt_wcschr, rex::kernel::crt::native_wcschr)
-REX_HOOK(rexcrt_wcsrchr, rex::kernel::crt::native_wcsrchr)
-REX_HOOK(rexcrt_wcscpy, rex::kernel::crt::native_wcscpy)
-REX_HOOK(rexcrt_wcsncpy, rex::kernel::crt::native_wcsncpy)
-REX_HOOK(rexcrt_wcsncpy_s, rex::kernel::crt::native_wcsncpy_s)
-REX_HOOK(rexcrt_wcsstr, rex::kernel::crt::native_wcsstr)
+RT_HOOK(rtcrt_strncmp, runtime::kernel::crt::native_strncmp)
+RT_HOOK(rtcrt_strncpy, runtime::kernel::crt::native_strncpy)
+RT_HOOK(rtcrt_strchr, runtime::kernel::crt::native_strchr)
+RT_HOOK(rtcrt_strstr, runtime::kernel::crt::native_strstr)
+RT_HOOK(rtcrt_strrchr, runtime::kernel::crt::native_strrchr)
+RT_HOOK(rtcrt_strtok, runtime::kernel::crt::native_strtok)
+RT_HOOK(rtcrt__stricmp, runtime::kernel::crt::native_stricmp)
+RT_HOOK(rtcrt_strcpy_s, runtime::kernel::crt::native_strcpy_s)
+RT_HOOK(rtcrt_lstrlenA, runtime::kernel::crt::native_lstrlenA)
+RT_HOOK(rtcrt_lstrcpyA, runtime::kernel::crt::native_lstrcpyA)
+RT_HOOK(rtcrt_lstrcpynA, runtime::kernel::crt::native_lstrcpynA)
+RT_HOOK(rtcrt_lstrcatA, runtime::kernel::crt::native_lstrcatA)
+RT_HOOK(rtcrt_lstrcmpiA, runtime::kernel::crt::native_lstrcmpiA)
+RT_HOOK(rtcrt_wcslen, runtime::kernel::crt::native_wcslen)
+RT_HOOK(rtcrt_wcscmp, runtime::kernel::crt::native_wcscmp)
+RT_HOOK(rtcrt_wcsncmp, runtime::kernel::crt::native_wcsncmp)
+RT_HOOK(rtcrt_wcscoll, runtime::kernel::crt::native_wcscoll)
+RT_HOOK(rtcrt_wcschr, runtime::kernel::crt::native_wcschr)
+RT_HOOK(rtcrt_wcsrchr, runtime::kernel::crt::native_wcsrchr)
+RT_HOOK(rtcrt_wcscpy, runtime::kernel::crt::native_wcscpy)
+RT_HOOK(rtcrt_wcsncpy, runtime::kernel::crt::native_wcsncpy)
+RT_HOOK(rtcrt_wcsncpy_s, runtime::kernel::crt::native_wcsncpy_s)
+RT_HOOK(rtcrt_wcsstr, runtime::kernel::crt::native_wcsstr)

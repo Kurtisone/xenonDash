@@ -1,6 +1,6 @@
 /**
  * @file        tests/unit/core/chrono_test.cpp
- * @brief       Unit tests for rex::chrono types (NtSystemClock, WinSystemClock)
+ * @brief       Unit tests for runtime::chrono types (NtSystemClock, WinSystemClock)
  *              and the date:: calendar API surface used in xboxkrnl_rtl.cpp.
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -15,10 +15,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/chrono/chrono.h>
-#include <rex/chrono/chrono_steady_cast.h>
+#include <runtime/chrono/chrono.h>
+#include <runtime/chrono/chrono_steady_cast.h>
 
-using rex::chrono::WinSystemClock;
+using runtime::chrono::WinSystemClock;
 
 // =============================================================================
 // Known FILETIME constants
@@ -229,7 +229,7 @@ static uint64_t recompose(int y, unsigned m, unsigned d, int hour, int min, int 
   if (!ymd.ok())
     return 0;
   auto dp = static_cast<std::chrono::sys_days>(ymd);
-  std::chrono::sys_time<rex::chrono::hundrednanoseconds> time = dp;  // comme RtlTimeFieldsToTime_entry
+  std::chrono::sys_time<runtime::chrono::hundrednanoseconds> time = dp;  // comme RtlTimeFieldsToTime_entry
   time += std::chrono::hours{hour};
   time += std::chrono::minutes{min};
   time += std::chrono::seconds{sec};

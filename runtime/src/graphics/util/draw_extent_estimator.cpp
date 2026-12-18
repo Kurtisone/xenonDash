@@ -6,28 +6,28 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cfloat>
 #include <cstdint>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/format/ucode.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw_extent_estimator.h>
-#include <rex/graphics/xenos.h>
-#include <rex/memory.h>
-#include <rex/ui/graphics_util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/format/ucode.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw_extent_estimator.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/memory.h>
+#include <runtime/ui/graphics_util.h>
 
-REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu, true, "GPU",
+RTCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu, true, "GPU",
                     "Execute unclipped draw vertex shader on CPU");
 
-REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_with_scissor, false, "GPU",
+RTCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_with_scissor, false, "GPU",
                     "Execute unclipped draw VS on CPU with scissor");
 
 // DEFINE_bool(
@@ -57,7 +57,7 @@ REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_with_scissor, false, "GPU",
 //     "but with a proper scissor rectangle.",
 //     "GPU");
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void DrawExtentEstimator::PositionYExportSink::Export(ucode::ExportRegister export_register,
                                                       const float* value, uint32_t value_mask) {
@@ -73,7 +73,7 @@ void DrawExtentEstimator::PositionYExportSink::Export(ucode::ExportRegister expo
       point_size_ = value[0];
     }
     if (value_mask & 0b0100) {
-      vertex_kill_ = rex::memory::Reinterpret<uint32_t>(value[2]);
+      vertex_kill_ = runtime::memory::Reinterpret<uint32_t>(value[2]);
     }
   }
 }
@@ -148,9 +148,9 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   if (vgt_draw_initiator.prim_type == xenos::PrimitiveType::kPointList) {
     auto pa_su_point_minmax = regs.Get<reg::PA_SU_POINT_MINMAX>();
     point_vertex_min_diameter_float =
-        rex::memory::Reinterpret<int32_t>(float(pa_su_point_minmax.min_size) * (2.0f / 16.0f));
+        runtime::memory::Reinterpret<int32_t>(float(pa_su_point_minmax.min_size) * (2.0f / 16.0f));
     point_vertex_max_diameter_float =
-        rex::memory::Reinterpret<int32_t>(float(pa_su_point_minmax.max_size) * (2.0f / 16.0f));
+        runtime::memory::Reinterpret<int32_t>(float(pa_su_point_minmax.max_size) * (2.0f / 16.0f));
     point_constant_radius_y = float(regs.Get<reg::PA_SU_POINT_SIZE>().height) * (1.0f / 16.0f);
   }
 
@@ -212,10 +212,10 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
         // Vertex-specified diameter. Clamped effectively as a signed integer in
         // the hardware, -NaN, -Infinity ... -0 to the minimum, +Infinity, +NaN
         // to the maximum.
-        point_radius_y = 0.5f * rex::memory::Reinterpret<float>(std::min(
+        point_radius_y = 0.5f * runtime::memory::Reinterpret<float>(std::min(
                                     point_vertex_max_diameter_float,
                                     std::max(point_vertex_min_diameter_float,
-                                             rex::memory::Reinterpret<int32_t>(
+                                             runtime::memory::Reinterpret<int32_t>(
                                                  position_y_export_sink.point_size().value()))));
       } else {
         // Constant radius.
@@ -272,9 +272,9 @@ uint32_t DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
 
   if (regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable) {
     // Actual extent from the vertices.
-    if (try_to_estimate_vertex_max_y && REXCVAR_GET(execute_unclipped_draw_vs_on_cpu)) {
+    if (try_to_estimate_vertex_max_y && RTCVAR_GET(execute_unclipped_draw_vs_on_cpu)) {
       bool estimate_vertex_max_y;
-      if (REXCVAR_GET(execute_unclipped_draw_vs_on_cpu_with_scissor)) {
+      if (RTCVAR_GET(execute_unclipped_draw_vs_on_cpu_with_scissor)) {
         estimate_vertex_max_y = true;
       } else {
         estimate_vertex_max_y = false;
@@ -331,4 +331,4 @@ uint32_t DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
   return max_y;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

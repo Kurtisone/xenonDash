@@ -5,9 +5,9 @@
 // invités normalisés identiques à ceux du Dashboard (dashboards/2.0.13604.0/generated/dash/module_registry.cpp) : en mode titre XAM
 // est chargé par xamdata:\xam.xex et ses modules par xamdata:\flash\<nom> (dash::xamrt::ModulePrefix), qui se normalisent pareil.
 // dashnui.xex et dash.nuihub.xex ne sont pas enregistrés : ce sont des modules du Dashboard (le jeu a sa propre bibliothèque NUI).
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
-void XdRegisterXamModules(rex::system::KernelState* kernel_state) {
+void XdRegisterXamModules(runtime::system::KernelState* kernel_state) {
   kernel_state->RegisterRecompiledModule("xam.xex", "xam.xex", "dash_xam");
   kernel_state->RegisterRecompiledModule("hud.xex", "flash/hud.xex", "dash_hud");
   kernel_state->RegisterRecompiledModule("vk.xex", "flash/vk.xex", "dash_vk");

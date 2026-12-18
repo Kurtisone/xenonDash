@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <array>
 #include <cstdint>
 #include <functional>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 using namespace ucode;
 
 void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
@@ -61,7 +61,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     PopSystemTemp();
 
     eM_remaining = export_eM;
-    while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
       eM_remaining &= ~(uint8_t(1) << eM_index);
       a_.OpMov(dxbc::Dest::R(system_temps_memexport_data_[eM_index], 0b0101),
                dxbc::Src::R(system_temps_memexport_data_[eM_index], 0b11000110));
@@ -93,7 +93,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
       uint8_t eM_remaining = export_eM;
       uint32_t eM_index;
       uint32_t is_nan_temp = PushSystemTemp();
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpNE(dxbc::Dest::R(is_nan_temp, components), dxbc::Src::R(eM), dxbc::Src::R(eM));
@@ -146,7 +146,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
           dxbc::Src min_value_src(dxbc::Src::LP(min_value));
           dxbc::Src max_value_src(dxbc::Src::LP(max_value));
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM, components), min_value_src, dxbc::Src::R(eM));
@@ -166,7 +166,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
           }
           dxbc::Src scale_src(dxbc::Src::LP(scale));
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM, components), dxbc::Src::LF(-1.0f), dxbc::Src::R(eM));
@@ -182,7 +182,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         // conversion rules, and convert to signed integers.
         uint32_t round_bias_temp = PushSystemTemp();
         eM_remaining = export_eM;
-        while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+        while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
           eM_remaining &= ~(uint8_t(1) << eM_index);
           uint32_t eM = system_temps_memexport_data_[eM_index];
           a_.OpBFI(dxbc::Dest::R(eM, components), dxbc::Src::LU(31), dxbc::Src::LU(0),
@@ -205,7 +205,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
           }
           dxbc::Src max_value_src(dxbc::Src::LP(max_value));
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM, components), dxbc::Src::LF(0.0f), dxbc::Src::R(eM));
@@ -225,7 +225,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
           }
           dxbc::Src scale_src(dxbc::Src::LP(scale));
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             // Saturate.
@@ -240,7 +240,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         // Add 0.5 before truncating according to the Direct3D format conversion
         // rules, and convert to unsigned integers.
         eM_remaining = export_eM;
-        while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+        while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
           eM_remaining &= ~(uint8_t(1) << eM_index);
           uint32_t eM = system_temps_memexport_data_[eM_index];
           a_.OpAdd(dxbc::Dest::R(eM, components), dxbc::Src::R(eM), dxbc::Src::LF(0.5f));
@@ -257,7 +257,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         dxbc::Src width_src(dxbc::Src::LU(widths[i]));
         dxbc::Src offset_src(dxbc::Src::LU(offsets[i]));
         eM_remaining = export_eM;
-        while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+        while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
           eM_remaining &= ~(uint8_t(1) << eM_index);
           uint32_t eM = system_temps_memexport_data_[eM_index];
           a_.OpBFI(dxbc::Dest::R(eM, 0b0001), width_src, offset_src, dxbc::Src::R(eM).Select(i),
@@ -370,7 +370,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         {
           // Signed integer.
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM), dxbc::Src::LF(float(INT16_MIN)), dxbc::Src::R(eM));
@@ -381,7 +381,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         {
           // Signed normalized.
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM), dxbc::Src::LF(-1.0f), dxbc::Src::R(eM));
@@ -395,7 +395,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         // conversion rules, and convert to signed integers.
         uint32_t round_bias_temp = PushSystemTemp();
         eM_remaining = export_eM;
-        while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+        while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
           eM_remaining &= ~(uint8_t(1) << eM_index);
           uint32_t eM = system_temps_memexport_data_[eM_index];
           a_.OpBFI(dxbc::Dest::R(eM), dxbc::Src::LU(31), dxbc::Src::LU(0), dxbc::Src::LF(0.5f),
@@ -413,7 +413,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         {
           // Unsigned integer.
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             a_.OpMax(dxbc::Dest::R(eM), dxbc::Src::LF(0.0f), dxbc::Src::R(eM));
@@ -424,7 +424,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         {
           // Unsigned normalized.
           eM_remaining = export_eM;
-          while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+          while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
             eM_remaining &= ~(uint8_t(1) << eM_index);
             uint32_t eM = system_temps_memexport_data_[eM_index];
             // Saturate.
@@ -437,7 +437,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
         // Add 0.5 before truncating according to the Direct3D format conversion
         // rules, and convert to unsigned integers.
         eM_remaining = export_eM;
-        while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+        while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
           eM_remaining &= ~(uint8_t(1) << eM_index);
           uint32_t eM = system_temps_memexport_data_[eM_index];
           a_.OpAdd(dxbc::Dest::R(eM), dxbc::Src::R(eM), dxbc::Src::LF(0.5f));
@@ -448,7 +448,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
 
       // Pack.
       eM_remaining = export_eM;
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpBFI(dxbc::Dest::R(eM, 0b0011), dxbc::Src::LU(16), dxbc::Src::LU(16),
@@ -463,7 +463,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     {
       // TODO(Triang3l): Use extended range conversion.
       eM_remaining = export_eM;
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpF32ToF16(dxbc::Dest::R(eM, 0b0001), dxbc::Src::R(eM, dxbc::Src::kXXXX));
@@ -476,7 +476,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     {
       // TODO(Triang3l): Use extended range conversion.
       eM_remaining = export_eM;
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpF32ToF16(dxbc::Dest::R(eM, 0b0011), dxbc::Src::R(eM));
@@ -491,7 +491,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     {
       // TODO(Triang3l): Use extended range conversion.
       eM_remaining = export_eM;
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpF32ToF16(dxbc::Dest::R(eM), dxbc::Src::R(eM));
@@ -548,7 +548,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
       a_.OpIEq(dxbc::Dest::R(temp, 0b0100), endian_src,
                dxbc::Src::LU(uint32_t(i ? xenos::Endian128::k8in128 : xenos::Endian128::k8in64)));
       eM_remaining = export_eM;
-      while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+      while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
         eM_remaining &= ~(uint8_t(1) << eM_index);
         uint32_t eM = system_temps_memexport_data_[eM_index];
         a_.OpMovC(dxbc::Dest::R(eM), dxbc::Src::R(temp, dxbc::Src::kZZZZ),
@@ -567,7 +567,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     a_.OpCase(dxbc::Src::LU(uint32_t(xenos::Endian128::k8in16)));
     a_.OpCase(dxbc::Src::LU(uint32_t(xenos::Endian128::k8in32)));
     eM_remaining = export_eM;
-    while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
       eM_remaining &= ~(uint8_t(1) << eM_index);
       uint32_t eM = system_temps_memexport_data_[eM_index];
       dxbc::Dest eM_dest(dxbc::Dest::R(eM));
@@ -589,7 +589,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
     a_.OpCase(dxbc::Src::LU(uint32_t(xenos::Endian128::k8in32)));
     a_.OpCase(dxbc::Src::LU(uint32_t(xenos::Endian128::k16in32)));
     eM_remaining = export_eM;
-    while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
       eM_remaining &= ~(uint8_t(1) << eM_index);
       uint32_t eM = system_temps_memexport_data_[eM_index];
       dxbc::Dest eM_dest(dxbc::Dest::R(eM));
@@ -711,7 +711,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
                dxbc::Src::LU(~uint32_t(3)));
       uint32_t sub_dword_data_temp = PushSystemTemp();
       eM14_remaining = export_eM14;
-      while (rex::bit_scan_forward(eM14_remaining, &eM14_index)) {
+      while (runtime::bit_scan_forward(eM14_remaining, &eM14_index)) {
         eM14_remaining &= ~(uint8_t(1) << eM14_index);
         a_.OpIf(true, dxbc::Src::R(store_eM14_temp).Select(eM14_index));
         // Erase the bits that will be replaced with eM# via
@@ -751,7 +751,7 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
       a_.OpEndIf();
     }
     eM14_remaining = export_eM14;
-    while (rex::bit_scan_forward(eM14_remaining, &eM14_index)) {
+    while (runtime::bit_scan_forward(eM14_remaining, &eM14_index)) {
       eM14_remaining &= ~(uint8_t(1) << eM14_index);
       a_.OpIf(true, dxbc::Src::R(store_eM14_temp).Select(eM14_index));
       a_.OpStoreRaw(store_dest, dxbc::Src::R(eM14_address_temp).Select(eM14_index),
@@ -782,4 +782,4 @@ void DxbcShaderTranslator::ExportToMemory(uint8_t export_eM) {
   a_.OpEndIf();
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/ui/imgui_dialog.h>
-#include <rex/ui/imgui_drawer.h>
+#include <runtime/assert.h>
+#include <runtime/ui/imgui_dialog.h>
+#include <runtime/ui/imgui_drawer.h>
 
 #include <imgui.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 ImGuiDialog::ImGuiDialog(ImGuiDrawer* imgui_drawer) : imgui_drawer_(imgui_drawer) {
@@ -29,7 +29,7 @@ ImGuiDialog::~ImGuiDialog() {
   }
 }
 
-void ImGuiDialog::Then(rex::thread::Fence* fence) {
+void ImGuiDialog::Then(runtime::thread::Fence* fence) {
   waiting_fences_.push_back(fence);
 }
 
@@ -100,4 +100,4 @@ ImGuiDialog* ImGuiDialog::ShowMessageBox(ImGuiDrawer* imgui_drawer, std::string 
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

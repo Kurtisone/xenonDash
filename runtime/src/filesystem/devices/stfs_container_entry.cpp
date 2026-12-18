@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/stfs_container_entry.h>
-#include <rex/filesystem/devices/stfs_container_file.h>
+#include <runtime/filesystem/devices/stfs_container_entry.h>
+#include <runtime/filesystem/devices/stfs_container_file.h>
 
 #include <map>
 
-#include <rex/math.h>
+#include <runtime/math.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 StfsContainerEntry::StfsContainerEntry(Device* device, Entry* parent, const std::string_view path,
                                        MultiFileHandles* files)
@@ -27,7 +27,7 @@ StfsContainerEntry::~StfsContainerEntry() = default;
 std::unique_ptr<StfsContainerEntry> StfsContainerEntry::Create(Device* device, Entry* parent,
                                                                const std::string_view name,
                                                                MultiFileHandles* files) {
-  auto path = rex::string::utf8_join_guest_paths(parent->path(), name);
+  auto path = runtime::string::utf8_join_guest_paths(parent->path(), name);
   auto entry = std::make_unique<StfsContainerEntry>(device, parent, path, files);
 
   return std::move(entry);
@@ -38,4 +38,4 @@ X_STATUS StfsContainerEntry::Open(uint32_t desired_access, File** out_file) {
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

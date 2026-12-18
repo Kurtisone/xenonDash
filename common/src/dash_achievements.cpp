@@ -22,17 +22,17 @@
 
 #include <fmt/format.h>
 
-#include <rex/cvar.h>
+#include <runtime/cvar.h>
 #include "dash_launch.h"
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xtypes.h>
-#include <rex/types.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/types.h>
 
 #include "dash_gpd.h"
 #include "dash_xam_redirect.h"
@@ -49,7 +49,7 @@ std::vector<uint8_t> IconFor(const launch::Game& g);
 
 namespace dash::achievements {
 
-using namespace rex;
+using namespace runtime;
 
 constexpr uint32_t kDashTitleId = 0xFFFE07D1;
 
@@ -73,7 +73,7 @@ ProfileData& Data() {
         auto f = std::make_unique<gpd::File>();
         if (f->Load(dir / fmt::format("{:08X}.gpd", t.title_id))) g_data.titles[t.title_id] = std::move(f);
       }
-      REXLOG_INFO("[dash] GPD : {} jeux joués, {} fichiers de jeu", g_data.dash.Titles().size(),
+      RTLOG_INFO("[dash] GPD : {} jeux joués, {} fichiers de jeu", g_data.dash.Titles().size(),
                   g_data.titles.size());
     }
   }
@@ -195,7 +195,7 @@ u32 XamUserCreateTitlesPlayedEnumerator_entry(u32 title_id, u32 user_index, u64 
   }
   *buffer_size = uint32_t(count * sizeof(TitlePlayedItem));
   *handle = e->handle();
-  REXLOG_INFO("[dash] XamUserCreateTitlesPlayedEnumerator -> {} jeux", titles.size());
+  RTLOG_INFO("[dash] XamUserCreateTitlesPlayedEnumerator -> {} jeux", titles.size());
   return X_ERROR_SUCCESS;
 }
 
@@ -334,7 +334,7 @@ u32 XamReadTile_entry(u32 tile_type, u32 title_id, u64 tile_id, u32 user_index,
     }
     *buffer_size = length;
   }
-  REXLOG_INFO("[dash] XamReadTile(type={}, titre={:08X}, id={:#x}, tampon={}) -> {:#x}, {} octets",
+  RTLOG_INFO("[dash] XamReadTile(type={}, titre={:08X}, id={:#x}, tampon={}) -> {:#x}, {} octets",
               uint32_t(tile_type), uint32_t(title_id), uint64_t(tile_id), buffer ? "oui" : "non",
               result, length);
   if (overlapped) {

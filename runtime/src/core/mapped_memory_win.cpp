@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "platform_win.h"
@@ -17,17 +17,17 @@
 
 #include <fmt/format.h>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory/mapped_memory.h>
-#include <rex/memory/utils.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory/mapped_memory.h>
+#include <runtime/memory/utils.h>
 
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | WINAPI_PARTITION_SYSTEM | \
                             WINAPI_PARTITION_GAMES)
-#define REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#define RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
 #endif
 
-namespace rex::memory {
+namespace runtime::memory {
 
 class Win32MappedMemory : public MappedMemory {
  public:
@@ -75,7 +75,7 @@ class Win32MappedMemory : public MappedMemory {
     size_t aligned_length = length + (offset - aligned_offset);
 
     UnmapViewOfFile(data_);
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
     data_ = MapViewOfFile(mapping_handle, view_access_, aligned_offset >> 32,
                           aligned_offset & 0xFFFFFFFF, aligned_length);
 #else
@@ -143,7 +143,7 @@ std::unique_ptr<MappedMemory> MappedMemory::Open(const std::filesystem::path& pa
     return nullptr;
   }
 
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   mm->mapping_handle =
       CreateFileMapping(mm->file_handle, nullptr, mapping_protect, DWORD(aligned_length >> 32),
                         DWORD(aligned_length), nullptr);
@@ -155,7 +155,7 @@ std::unique_ptr<MappedMemory> MappedMemory::Open(const std::filesystem::path& pa
     return nullptr;
   }
 
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   mm->data_ = reinterpret_cast<uint8_t*>(MapViewOfFile(mm->mapping_handle, view_access,
                                                        DWORD(aligned_offset >> 32),
                                                        DWORD(aligned_offset), aligned_length));
@@ -258,7 +258,7 @@ class Win32ChunkedMappedMemoryWriter : public ChunkedMappedMemoryWriter {
         return false;
       }
 
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
       mapping_handle_ = CreateFileMapping(file_handle_, nullptr, mapping_protect,
                                           DWORD(capacity_ >> 32), DWORD(capacity_), nullptr);
 #else
@@ -274,11 +274,11 @@ class Win32ChunkedMappedMemoryWriter : public ChunkedMappedMemoryWriter {
       if (low_address_space) {
         bool successful = false;
         data_ = reinterpret_cast<uint8_t*>(0x10000000);
-#ifndef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifndef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
         HANDLE process = GetCurrentProcess();
 #endif
         for (int i = 0; i < 1000; ++i) {
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
           if (MapViewOfFileEx(mapping_handle_, view_access, 0, 0, capacity_, data_)) {
             successful = true;
           }
@@ -302,13 +302,13 @@ class Win32ChunkedMappedMemoryWriter : public ChunkedMappedMemoryWriter {
           }
           data_ += capacity_;
           if (!successful) {
-            REXLOG_ERROR("Unable to find space for mapping");
+            RTLOG_ERROR("Unable to find space for mapping");
             data_ = nullptr;
             return false;
           }
         }
       } else {
-#ifdef REX_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MAPPED_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
         data_ = reinterpret_cast<uint8_t*>(
             MapViewOfFile(mapping_handle_, view_access, 0, 0, capacity_));
 #else
@@ -357,9 +357,9 @@ std::unique_ptr<ChunkedMappedMemoryWriter> ChunkedMappedMemoryWriter::Open(
   SYSTEM_INFO system_info;
   GetSystemInfo(&system_info);
   size_t aligned_chunk_size =
-      rex::round_up(chunk_size, size_t(system_info.dwAllocationGranularity));
+      runtime::round_up(chunk_size, size_t(system_info.dwAllocationGranularity));
   return std::make_unique<Win32ChunkedMappedMemoryWriter>(path, aligned_chunk_size,
                                                           low_address_space);
 }
 
-}  // namespace rex::memory
+}  // namespace runtime::memory

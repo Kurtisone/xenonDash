@@ -2,13 +2,13 @@
 """Chaîne de portage automatisée d'un Dashboard Xbox 360 (phase P2 du PLAN).
 
 À partir d'une mise à jour système (dossier $SystemUpdate, paquet STFS) ou directement d'un dash.xex,
-produit un projet ReXGlue compilé et testé dans dashboards/<version>/ :
+produit un projet Runtime compilé et testé dans dashboards/<version>/ :
 
   extract   extraction STFS (tools/stfs.py), repérage de dash.xex, modules et polices flash
   assets    assets/dash.xex, assets/flash/ (modules, polices, shrdres.xzp converti)
   pe        déchiffrement/décompression de dash.xex (tools/xexinfo) -> image PE + sections
   scaffold  projet depuis le gabarit tools/templates/dashboard (n'écrase jamais l'existant)
-  codegen   `rexglue codegen` + boucle de corrections -> overrides.toml (généré)
+  codegen   `runtime codegen` + boucle de corrections -> overrides.toml (généré)
   build     cmake (preset linux-amd64-relwithdebinfo) + compilation (+ stubs d'imports manquants)
   smoke     test de fumée sous Xvfb + lavapipe : capture PNG, aucune ligne FATAL
   compare   (option --compare-with) comparaison avec un projet de référence
@@ -32,8 +32,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
 TEMPLATE = os.path.join(TOOLS, "templates", "dashboard")
 sys.path.insert(0, TOOLS)
-import runtime as xd_runtime  # noqa: E402  (runtime/ du dépôt : rexglue et librexruntime, construits au besoin)
-REXGLUE = xd_runtime.rexglue()
+import runtime as xd_runtime  # noqa: E402  (runtime/ du dépôt : runtime et libruntime, construits au besoin)
+RUNTIME = xd_runtime.runtime()
 BUILD_DIR_NAME = PRESET = "linux-amd64-relwithdebinfo"
 XEXINFO = os.path.join(TOOLS, "xexinfo", "build", "xexinfo")
 STAGES = ["extract", "assets", "pe", "scaffold", "codegen", "build", "smoke", "compare"]
@@ -450,7 +450,7 @@ def stage_codegen(a, ctx):
     for it in range(1, a.max_iter + 1):
         lp = os.path.join(ctx["work"], f"codegen{it}.log")
         t0 = time.time()
-        rc, out = run([REXGLUE, "codegen", "dash_manifest.toml"], cwd=dest, log_path=lp, check=False)
+        rc, out = run([RUNTIME, "codegen", "dash_manifest.toml"], cwd=dest, log_path=lp, check=False)
         log(f"codegen #{it} : code {rc} ({time.time() - t0:.0f} s) -> {os.path.relpath(lp, ROOT)}")
         if rc != 0:
             new = {}
@@ -520,9 +520,9 @@ def stage_build(a, ctx):
                 f.write("// Généré par tools/port_dashboard.sh : imports du XEX sans implémentation dans le runtime\n"
                         "// (thunks « sub_XXXXXXXX » = ordinaux inconnus, voir « Cannot resolve ordinal » dans le journal\n"
                         "// de codegen). Stubs retournant 0 ; à remplacer par une vraie implémentation si utilisés.\n"
-                        "#include <rex/hook.h>\n#include <rex/types.h>\n\n")
+                        "#include <runtime/hook.h>\n#include <runtime/types.h>\n\n")
                 for s in undef:
-                    f.write(f"REX_STUB_RETURN({s}, 0)\n")
+                    f.write(f"RT_STUB_RETURN({s}, 0)\n")
             log(f"  {len(undef)} symbole(s) non défini(s) -> {os.path.relpath(sp, ROOT)}")
             continue
         raise StageError("compilation en échec :\n" + "\n".join(out.splitlines()[-30:]))

@@ -10,12 +10,12 @@ class DashApp : public xenondash::DashAppBase {
  public:
   using xenondash::DashAppBase::DashAppBase;
 
-  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+  static std::unique_ptr<runtime::ui::WindowedApp> Create(runtime::ui::WindowedAppContext& ctx) {
     return std::unique_ptr<DashApp>(new DashApp(ctx, "dash", PPCImageConfig, "dash.xex"));
   }
 
   // Rendu natif (native_gpu/) : pas de plugin GPU Xenos ; fenetre et presentation gerees par native_gpu (Dashboard et HUD de XAM).
-  void OnPreSetup(rex::RuntimeConfig& config) override {
+  void OnPreSetup(runtime::RuntimeConfig& config) override {
     xenondash::DashAppBase::OnPreSetup(config);
     if (!std::getenv("DASH_NGPU_DISABLE")) config.gpu_plugin.clear();
   }

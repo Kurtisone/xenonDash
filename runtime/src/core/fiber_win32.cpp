@@ -1,6 +1,6 @@
 /**
- * @file        rex/core/fiber_win32.cpp
- * @brief       Win32 backend for rex::thread::Fiber
+ * @file        runtime/core/fiber_win32.cpp
+ * @brief       Win32 backend for runtime::thread::Fiber
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -9,14 +9,14 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/platform.h>
-#if REX_PLATFORM_WIN32
+#include <runtime/platform.h>
+#if RT_PLATFORM_WIN32
 #include <Windows.h>
-#include <rex/thread/fiber.h>
+#include <runtime/thread/fiber.h>
 
 #include <cassert>
 
-namespace rex::thread {
+namespace runtime::thread {
 
 thread_local Fiber* Fiber::tls_current_ = nullptr;
 
@@ -61,6 +61,6 @@ void Fiber::Destroy() {
   delete this;
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread
 
-#endif  // REX_PLATFORM_WIN32
+#endif  // RT_PLATFORM_WIN32

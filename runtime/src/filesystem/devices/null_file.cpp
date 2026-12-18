@@ -6,13 +6,13 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/null_entry.h>
-#include <rex/filesystem/devices/null_file.h>
+#include <runtime/filesystem/devices/null_entry.h>
+#include <runtime/filesystem/devices/null_file.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 NullFile::NullFile(uint32_t file_access, Entry* entry) : File(file_access, entry) {}
 
@@ -54,4 +54,4 @@ X_STATUS NullFile::SetLength(size_t length) {
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

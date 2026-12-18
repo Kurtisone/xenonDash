@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/config.cpp
+ * @file        rtcodegen/config.cpp
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -18,14 +18,14 @@
 
 #include <fmt/format.h>
 
-#include <rex/codegen/config.h>
-#include <rex/logging.h>
+#include <runtime/codegen/config.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
 
 #include <toml++/toml.hpp>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -54,11 +54,11 @@ void MergeScalar(T& dst, const T& src, const char* name) {
   if (src != T{} && src != dst) {
     if (dst != T{}) {
       if constexpr (std::is_same_v<T, bool>) {
-        REXCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst, src);
+        RTCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst, src);
       } else if constexpr (std::is_same_v<T, std::string>) {
-        REXCODEGEN_DEBUG("[config]   {}: \"{}\" -> \"{}\" (overridden)", name, dst, src);
+        RTCODEGEN_DEBUG("[config]   {}: \"{}\" -> \"{}\" (overridden)", name, dst, src);
       } else {
-        REXCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst, src);
+        RTCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst, src);
       }
     }
     dst = src;
@@ -71,7 +71,7 @@ void MergeBool(bool& dst, bool src, bool present, const char* name) {
   if (!present)
     return;
   if (src != dst) {
-    REXCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst ? "true" : "false",
+    RTCODEGEN_DEBUG("[config]   {}: {} -> {} (overridden)", name, dst ? "true" : "false",
                      src ? "true" : "false");
   }
   dst = src;
@@ -160,23 +160,23 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
 
   // --- Keyed tables: additive, same key = last wins ---
 
-  // [rexcrt]
-  if (auto* rexcrt = toml["rexcrt"].as_table()) {
+  // [rtcrt]
+  if (auto* rtcrt = toml["rtcrt"].as_table()) {
     size_t added = 0;
-    for (const auto& [name, val] : *rexcrt) {
+    for (const auto& [name, val] : *rtcrt) {
       if (auto addr = val.value<int64_t>()) {
         auto key = std::string(name);
-        auto it = cfg.rexcrtFunctions.find(key);
-        if (it != cfg.rexcrtFunctions.end()) {
-          REXCODEGEN_DEBUG("[config]   [rexcrt] {} overridden: 0x{:08X} -> 0x{:08X}", key,
+        auto it = cfg.rtcrtFunctions.find(key);
+        if (it != cfg.rtcrtFunctions.end()) {
+          RTCODEGEN_DEBUG("[config]   [rtcrt] {} overridden: 0x{:08X} -> 0x{:08X}", key,
                            it->second, static_cast<uint32_t>(*addr));
         }
-        cfg.rexcrtFunctions[key] = static_cast<uint32_t>(*addr);
+        cfg.rtcrtFunctions[key] = static_cast<uint32_t>(*addr);
         ++added;
       }
     }
     if (added > 0) {
-      REXCODEGEN_DEBUG("[config]   [rexcrt] added/updated {} entries from {}", added, filePath);
+      RTCODEGEN_DEBUG("[config]   [rtcrt] added/updated {} entries from {}", added, filePath);
     }
   }
 
@@ -187,14 +187,14 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       std::string keyStr(key.str());
       auto addrOpt = ParseHexAddress(keyStr);
       if (!addrOpt) {
-        REXCODEGEN_ERROR("Invalid function address key: {}", keyStr);
+        RTCODEGEN_ERROR("Invalid function address key: {}", keyStr);
         continue;
       }
       uint32_t address = *addrOpt;
 
       auto* table = value.as_table();
       if (!table) {
-        REXCODEGEN_ERROR("Invalid [functions] entry at 0x{:08X}: expected table", address);
+        RTCODEGEN_ERROR("Invalid [functions] entry at 0x{:08X}: expected table", address);
         continue;
       }
 
@@ -206,24 +206,24 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       fcfg.shareRegisters = (*table)["share_registers"].value_or(false);
 
       if (fcfg.size && fcfg.end) {
-        REXCODEGEN_ERROR("Function 0x{:08X}: cannot specify both 'size' and 'end'", address);
+        RTCODEGEN_ERROR("Function 0x{:08X}: cannot specify both 'size' and 'end'", address);
         continue;
       }
       if (fcfg.end && fcfg.end <= address) {
-        REXCODEGEN_ERROR("Function 0x{:08X}: 'end' (0x{:08X}) must be greater than address",
+        RTCODEGEN_ERROR("Function 0x{:08X}: 'end' (0x{:08X}) must be greater than address",
                          address, fcfg.end);
         continue;
       }
 
       auto it = cfg.functions.find(address);
       if (it != cfg.functions.end()) {
-        REXCODEGEN_DEBUG("[config]   [functions] 0x{:08X} overridden from {}", address, filePath);
+        RTCODEGEN_DEBUG("[config]   [functions] 0x{:08X} overridden from {}", address, filePath);
       }
       cfg.functions.insert_or_assign(address, std::move(fcfg));
       ++added;
     }
     if (added > 0) {
-      REXCODEGEN_DEBUG("[config]   [functions] added/updated {} entries from {}", added, filePath);
+      RTCODEGEN_DEBUG("[config]   [functions] added/updated {} entries from {}", added, filePath);
     }
   }
 
@@ -234,7 +234,7 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
     for (auto& entry : *invalidArray) {
       auto* table = entry.as_table();
       if (!table) {
-        REXCODEGEN_ERROR("Invalid [[invalid_instructions]] entry: expected table");
+        RTCODEGEN_ERROR("Invalid [[invalid_instructions]] entry: expected table");
         continue;
       }
 
@@ -242,17 +242,17 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       auto size_opt = (*table)["size"].value<uint32_t>();
 
       if (!data_opt) {
-        REXCODEGEN_ERROR("Missing 'data' in [[invalid_instructions]] entry");
+        RTCODEGEN_ERROR("Missing 'data' in [[invalid_instructions]] entry");
         continue;
       }
       if (!size_opt) {
-        REXCODEGEN_ERROR("Missing 'size' in [[invalid_instructions]] entry");
+        RTCODEGEN_ERROR("Missing 'size' in [[invalid_instructions]] entry");
         continue;
       }
 
       auto it = cfg.invalidInstructionHints.find(*data_opt);
       if (it != cfg.invalidInstructionHints.end()) {
-        REXCODEGEN_DEBUG("[config]   [[invalid_instructions]] 0x{:08X} overridden from {}",
+        RTCODEGEN_DEBUG("[config]   [[invalid_instructions]] 0x{:08X} overridden from {}",
                          *data_opt, filePath);
       }
       cfg.invalidInstructionHints.insert_or_assign(*data_opt, *size_opt);
@@ -264,7 +264,7 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
     for (auto& entry : *switchTableArray) {
       auto* table = entry.as_table();
       if (!table) {
-        REXCODEGEN_ERROR("Invalid [[switch_tables]] entry: expected table");
+        RTCODEGEN_ERROR("Invalid [[switch_tables]] entry: expected table");
         continue;
       }
 
@@ -273,15 +273,15 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       auto labels_array = (*table)["labels"].as_array();
 
       if (!address_opt) {
-        REXCODEGEN_ERROR("Missing 'address' in [[switch_tables]] entry");
+        RTCODEGEN_ERROR("Missing 'address' in [[switch_tables]] entry");
         continue;
       }
       if (!register_opt) {
-        REXCODEGEN_ERROR("Missing 'register' in [[switch_tables]] entry");
+        RTCODEGEN_ERROR("Missing 'register' in [[switch_tables]] entry");
         continue;
       }
       if (!labels_array) {
-        REXCODEGEN_ERROR("Missing 'labels' in [[switch_tables]] entry");
+        RTCODEGEN_ERROR("Missing 'labels' in [[switch_tables]] entry");
         continue;
       }
 
@@ -297,18 +297,18 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       }
 
       if (jt.targets.empty()) {
-        REXCODEGEN_ERROR("Empty 'labels' array in [[switch_tables]] at 0x{:08X}", *address_opt);
+        RTCODEGEN_ERROR("Empty 'labels' array in [[switch_tables]] at 0x{:08X}", *address_opt);
         continue;
       }
 
       auto it = cfg.switchTables.find(*address_opt);
       if (it != cfg.switchTables.end()) {
-        REXCODEGEN_DEBUG("[config]   [[switch_tables]] 0x{:08X} overridden from {}", *address_opt,
+        RTCODEGEN_DEBUG("[config]   [[switch_tables]] 0x{:08X} overridden from {}", *address_opt,
                          filePath);
       }
       size_t label_count = jt.targets.size();
       cfg.switchTables.insert_or_assign(*address_opt, std::move(jt));
-      REXCODEGEN_DEBUG("Loaded manual switch table at 0x{:08X} with {} labels", *address_opt,
+      RTCODEGEN_DEBUG("Loaded manual switch table at 0x{:08X} with {} labels", *address_opt,
                        label_count);
     }
   }
@@ -318,7 +318,7 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
     for (auto& entry : *midAsmHookArray) {
       auto* table = entry.as_table();
       if (!table) {
-        REXCODEGEN_ERROR("Invalid [[midasm_hook]] entry: expected table");
+        RTCODEGEN_ERROR("Invalid [[midasm_hook]] entry: expected table");
         continue;
       }
 
@@ -326,11 +326,11 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       auto name_opt = (*table)["name"].value<std::string>();
 
       if (!address_opt) {
-        REXCODEGEN_ERROR("Missing 'address' in [[midasm_hook]] entry");
+        RTCODEGEN_ERROR("Missing 'address' in [[midasm_hook]] entry");
         continue;
       }
       if (!name_opt) {
-        REXCODEGEN_ERROR("Missing 'name' in [[midasm_hook]] entry");
+        RTCODEGEN_ERROR("Missing 'name' in [[midasm_hook]] entry");
         continue;
       }
 
@@ -356,20 +356,20 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
       if ((midAsmHook.ret && midAsmHook.jumpAddress != 0) ||
           (midAsmHook.returnOnTrue && midAsmHook.jumpAddressOnTrue != 0) ||
           (midAsmHook.returnOnFalse && midAsmHook.jumpAddressOnFalse != 0)) {
-        REXCODEGEN_ERROR("{}: can't return and jump at the same time", midAsmHook.name);
+        RTCODEGEN_ERROR("{}: can't return and jump at the same time", midAsmHook.name);
       }
 
       if ((midAsmHook.ret || midAsmHook.jumpAddress != 0) &&
           (midAsmHook.returnOnFalse || midAsmHook.returnOnTrue ||
            midAsmHook.jumpAddressOnFalse != 0 || midAsmHook.jumpAddressOnTrue != 0)) {
-        REXCODEGEN_ERROR("{}: can't mix direct and conditional return/jump", midAsmHook.name);
+        RTCODEGEN_ERROR("{}: can't mix direct and conditional return/jump", midAsmHook.name);
       }
 
       midAsmHook.afterInstruction = (*table)["after_instruction"].value_or(false);
 
       auto it = cfg.midAsmHooks.find(*address_opt);
       if (it != cfg.midAsmHooks.end()) {
-        REXCODEGEN_DEBUG("[config]   [[midasm_hook]] 0x{:08X} overridden from {}", *address_opt,
+        RTCODEGEN_DEBUG("[config]   [[midasm_hook]] 0x{:08X} overridden from {}", *address_opt,
                          filePath);
       }
       cfg.midAsmHooks.insert_or_assign(*address_opt, std::move(midAsmHook));
@@ -383,7 +383,7 @@ void ApplyToml(const toml::table& toml, RecompilerConfig& cfg, const std::string
     for (auto& entry : *indirectCallArray) {
       if (auto addr = entry.value<int64_t>()) {
         cfg.knownIndirectCallHints.insert(static_cast<uint32_t>(*addr));
-        REXCODEGEN_DEBUG("Loaded known indirect call hint at 0x{:08X}", *addr);
+        RTCODEGEN_DEBUG("Loaded known indirect call hint at 0x{:08X}", *addr);
       }
     }
   }
@@ -396,7 +396,7 @@ bool ApplyTableWithIncludes(const toml::table& tbl, const std::filesystem::path&
 bool LoadRecursive(const std::filesystem::path& filePath, RecompilerConfig& cfg,
                    std::set<std::string>& visited, uint32_t depth) {
   if (depth > kMaxIncludeDepth) {
-    REXCODEGEN_ERROR("[config] include depth exceeds maximum ({}) at: {}", kMaxIncludeDepth,
+    RTCODEGEN_ERROR("[config] include depth exceeds maximum ({}) at: {}", kMaxIncludeDepth,
                      filePath.string());
     return false;
   }
@@ -404,12 +404,12 @@ bool LoadRecursive(const std::filesystem::path& filePath, RecompilerConfig& cfg,
   std::error_code ec;
   auto canonical = std::filesystem::canonical(filePath, ec);
   if (ec) {
-    REXCODEGEN_ERROR("[config] cannot resolve path '{}': {}", filePath.string(), ec.message());
+    RTCODEGEN_ERROR("[config] cannot resolve path '{}': {}", filePath.string(), ec.message());
     return false;
   }
   std::string canonicalStr = canonical.string();
   if (visited.contains(canonicalStr)) {
-    REXCODEGEN_ERROR("[config] circular include detected: {}", canonicalStr);
+    RTCODEGEN_ERROR("[config] circular include detected: {}", canonicalStr);
     return false;
   }
   visited.insert(canonicalStr);
@@ -419,10 +419,10 @@ bool LoadRecursive(const std::filesystem::path& filePath, RecompilerConfig& cfg,
   try {
     toml = toml::parse_file(canonicalStr);
   } catch (const toml::parse_error& e) {
-    REXCODEGEN_ERROR("Failed to parse config file '{}': {}", canonicalStr, e.what());
+    RTCODEGEN_ERROR("Failed to parse config file '{}': {}", canonicalStr, e.what());
     return false;
   }
-  REXCODEGEN_DEBUG("[config] loaded: {}", filePath.filename().string());
+  RTCODEGEN_DEBUG("[config] loaded: {}", filePath.filename().string());
   return ApplyTableWithIncludes(toml, canonical.parent_path(), cfg, visited, depth,
                                 filePath.filename().string());
 }
@@ -436,7 +436,7 @@ bool ApplyTableWithIncludes(const toml::table& tbl, const std::filesystem::path&
       if (auto includePath = elem.value<std::string>()) {
         auto resolved = base_dir / *includePath;
         if (!std::filesystem::exists(resolved)) {
-          REXCODEGEN_ERROR("[config] included file not found: {} (resolved from {})", *includePath,
+          RTCODEGEN_ERROR("[config] included file not found: {} (resolved from {})", *includePath,
                            description);
           return false;
         }
@@ -465,7 +465,7 @@ bool FinalizeConfig(RecompilerConfig& cfg) {
       if (fc.isChunk())
         chunks_count++;
     }
-    REXCODEGEN_TRACE("Loaded {} function configs ({} standalone, {} chunks)", cfg.functions.size(),
+    RTCODEGEN_TRACE("Loaded {} function configs ({} standalone, {} chunks)", cfg.functions.size(),
                      cfg.functions.size() - chunks_count, chunks_count);
   }
   if (!cfg.exceptionHandlerFuncHints.empty()) {
@@ -477,16 +477,16 @@ bool FinalizeConfig(RecompilerConfig& cfg) {
 
   bool ok = true;
   if (cfg.filePath.empty()) {
-    REXCODEGEN_ERROR("Missing required field: file_path");
+    RTCODEGEN_ERROR("Missing required field: file_path");
     ok = false;
   }
 
   auto result = cfg.Validate();
   for (const auto& warning : result.warnings) {
-    REXCODEGEN_WARN("[config] {}", warning);
+    RTCODEGEN_WARN("[config] {}", warning);
   }
   for (const auto& error : result.errors) {
-    REXCODEGEN_ERROR("[config] {}", error);
+    RTCODEGEN_ERROR("[config] {}", error);
   }
   return ok;
 }
@@ -526,10 +526,10 @@ RecompilerConfig::ValidationResult RecompilerConfig::Validate() const {
   checkAlignment(longJmpAddress, "longjmp");
   checkAlignment(setJmpAddress, "setjmp");
 
-  for (const auto& [name, addr] : rexcrtFunctions) {
+  for (const auto& [name, addr] : rtcrtFunctions) {
     if (addr & 0x3) {
       result.errors.push_back(
-          fmt::format("rexcrt function '{}' address 0x{:08X} is not 4-byte aligned", name, addr));
+          fmt::format("rtcrt function '{}' address 0x{:08X} is not 4-byte aligned", name, addr));
       result.valid = false;
     }
   }
@@ -582,26 +582,26 @@ RecompilerConfig::ValidationResult RecompilerConfig::Validate() const {
     }
   }
 
-  // Validate rexcrt all-or-nothing groups -- originals are stripped so partial
+  // Validate rtcrt all-or-nothing groups -- originals are stripped so partial
   // sets would leave the game with missing CRT functions at runtime.
-  if (!rexcrtFunctions.empty()) {
+  if (!rtcrtFunctions.empty()) {
     auto checkGroup = [&](const char* groupName, std::initializer_list<const char*> required) {
       size_t found = 0;
       for (const char* name : required) {
-        if (rexcrtFunctions.contains(name))
+        if (rtcrtFunctions.contains(name))
           ++found;
       }
       if (found > 0 && found < required.size()) {
         std::string missing;
         for (const char* name : required) {
-          if (!rexcrtFunctions.contains(name)) {
+          if (!rtcrtFunctions.contains(name)) {
             if (!missing.empty())
               missing += ", ";
             missing += name;
           }
         }
         result.errors.push_back(
-            fmt::format("[rexcrt] {} group is incomplete ({}/{} specified), missing: {}", groupName,
+            fmt::format("[rtcrt] {} group is incomplete ({}/{} specified), missing: {}", groupName,
                         found, required.size(), missing));
         result.valid = false;
       }
@@ -621,4 +621,4 @@ RecompilerConfig::ValidationResult RecompilerConfig::Validate() const {
   return result;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

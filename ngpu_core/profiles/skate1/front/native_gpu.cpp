@@ -13,15 +13,15 @@
 #include <volk.h>
 #endif
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
 
 #include "frame_capture.h"
 #include "live_renderer.h"
 #include "shader_registry.h"
 
-REXCVAR_DEFINE_BOOL(native_gpu, false, "Skate1",
+RTCVAR_DEFINE_BOOL(native_gpu, false, "Skate1",
                     "Render with the native D3D layer instead of the emulated Xenos GPU "
                     "(work in progress)");
 
@@ -30,7 +30,7 @@ std::unique_ptr<RenderInterface> CreateVulkanInterface();
 }
 
 #ifdef __ANDROID__
-namespace rex::ui::vulkan {
+namespace runtime::ui::vulkan {
 void* GetLoaderLibraryOverride();
 }
 #endif
@@ -40,15 +40,15 @@ std::unique_ptr<plume::RenderInterface> g_interface;
 std::unique_ptr<plume::RenderDevice> g_device;
 }  // namespace
 
-void StartNativeGpu(rex::Runtime* runtime) {
-  if (!REXCVAR_GET(native_gpu)) {
+void StartNativeGpu(runtime::Runtime* runtime) {
+  if (!RTCVAR_GET(native_gpu)) {
     return;
   }
   StartShaderRegistry(runtime->memory());
   StartFrameCapture(runtime->memory());
 #ifdef __ANDROID__
   // A custom driver (adrenotools) is only reachable through the runtime's handle.
-  if (void* driver = rex::ui::vulkan::GetLoaderLibraryOverride()) {
+  if (void* driver = runtime::ui::vulkan::GetLoaderLibraryOverride()) {
     if (auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(driver, "vkGetInstanceProcAddr"))) {
       volkInitializeCustom(proc);
     }
@@ -56,17 +56,17 @@ void StartNativeGpu(rex::Runtime* runtime) {
 #endif
   g_interface = plume::CreateVulkanInterface();
   if (!g_interface) {
-    REXLOG_ERROR("native_gpu: no Vulkan interface");
+    RTLOG_ERROR("native_gpu: no Vulkan interface");
     return;
   }
   g_device = g_interface->createDevice();
   if (!g_device) {
-    REXLOG_ERROR("native_gpu: no Vulkan device");
+    RTLOG_ERROR("native_gpu: no Vulkan device");
     return;
   }
   const plume::RenderDeviceDescription& description = g_device->getDescription();
   const plume::RenderDeviceCapabilities& capabilities = g_device->getCapabilities();
-  REXLOG_INFO(
+  RTLOG_INFO(
       "native_gpu: plume device '{}', descriptor indexing {}, buffer device address {}, "
       "scalar block layout {}, unified memory {}",
       description.name, capabilities.descriptorIndexing, capabilities.bufferDeviceAddress,

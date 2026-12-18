@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/apps/xmp_app.h>
-#include <rex/logging.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
+#include <runtime/kernel/xam/apps/xmp_app.h>
+#include <runtime/logging.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 namespace apps {
-using namespace rex::system;
+using namespace runtime::system;
 
 XmpApp::XmpApp(KernelState* kernel_state)
     : App(kernel_state, 0xFA),
@@ -39,10 +39,10 @@ X_HRESULT XmpApp::XMPGetStatus(uint32_t state_ptr) {
   if (!XThread::GetCurrentThread()->main_thread()) {
     // Some stupid games will hammer this on a thread - induce a delay
     // here to keep from starving real threads.
-    rex::thread::Sleep(std::chrono::milliseconds(1));
+    runtime::thread::Sleep(std::chrono::milliseconds(1));
   }
 
-  REXKRNL_TRACE("XMPGetStatus({:08X})", state_ptr);
+  RTKRNL_TRACE("XMPGetStatus({:08X})", state_ptr);
   memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(state_ptr),
                                    static_cast<uint32_t>(state_));
   return X_E_SUCCESS;
@@ -52,10 +52,10 @@ X_HRESULT XmpApp::XMPCreateTitlePlaylist(uint32_t songs_ptr, uint32_t song_count
                                          uint32_t playlist_name_ptr,
                                          const std::u16string& playlist_name, uint32_t flags,
                                          uint32_t out_song_handles, uint32_t out_playlist_handle) {
-  REXKRNL_DEBUG(
+  RTKRNL_DEBUG(
       "XMPCreateTitlePlaylist({:08X}, {:08X}, {:08X}({}), {:08X}, {:08X}, "
       "{:08X})",
-      songs_ptr, song_count, playlist_name_ptr, rex::string::to_utf8(playlist_name), flags,
+      songs_ptr, song_count, playlist_name_ptr, runtime::string::to_utf8(playlist_name), flags,
       out_song_handles, out_playlist_handle);
   auto playlist = std::make_unique<Playlist>();
   playlist->handle = ++next_playlist_handle_;
@@ -100,11 +100,11 @@ X_HRESULT XmpApp::XMPCreateTitlePlaylist(uint32_t songs_ptr, uint32_t song_count
 }
 
 X_HRESULT XmpApp::XMPDeleteTitlePlaylist(uint32_t playlist_handle) {
-  REXKRNL_DEBUG("XMPDeleteTitlePlaylist({:08X})", playlist_handle);
+  RTKRNL_DEBUG("XMPDeleteTitlePlaylist({:08X})", playlist_handle);
   auto global_lock = global_critical_region_.Acquire();
   auto it = playlists_.find(playlist_handle);
   if (it == playlists_.end()) {
-    REXKRNL_ERROR("Playlist {:08X} not found", playlist_handle);
+    RTKRNL_ERROR("Playlist {:08X} not found", playlist_handle);
     return X_E_NOTFOUND;
   }
   auto playlist = it->second;
@@ -117,25 +117,25 @@ X_HRESULT XmpApp::XMPDeleteTitlePlaylist(uint32_t playlist_handle) {
 }
 
 X_HRESULT XmpApp::XMPPlayTitlePlaylist(uint32_t playlist_handle, uint32_t song_handle) {
-  REXKRNL_DEBUG("XMPPlayTitlePlaylist({:08X}, {:08X})", playlist_handle, song_handle);
+  RTKRNL_DEBUG("XMPPlayTitlePlaylist({:08X}, {:08X})", playlist_handle, song_handle);
   Playlist* playlist = nullptr;
   {
     auto global_lock = global_critical_region_.Acquire();
     auto it = playlists_.find(playlist_handle);
     if (it == playlists_.end()) {
-      REXKRNL_ERROR("Playlist {:08X} not found", playlist_handle);
+      RTKRNL_ERROR("Playlist {:08X} not found", playlist_handle);
       return X_E_NOTFOUND;
     }
     playlist = it->second;
   }
 
   if (playback_client_ == PlaybackClient::kSystem) {
-    REXKRNL_WARN("XMPPlayTitlePlaylist: System playback is enabled!");
+    RTKRNL_WARN("XMPPlayTitlePlaylist: System playback is enabled!");
     return X_E_SUCCESS;
   }
 
   // Start playlist?
-  REXKRNL_WARN("Playlist playback not supported");
+  RTKRNL_WARN("Playlist playback not supported");
   active_playlist_ = playlist;
   active_song_index_ = 0;
   state_ = State::kPlaying;
@@ -145,7 +145,7 @@ X_HRESULT XmpApp::XMPPlayTitlePlaylist(uint32_t playlist_handle, uint32_t song_h
 }
 
 X_HRESULT XmpApp::XMPContinue() {
-  REXKRNL_DEBUG("XMPContinue()");
+  RTKRNL_DEBUG("XMPContinue()");
   if (state_ == State::kPaused) {
     state_ = State::kPlaying;
   }
@@ -155,7 +155,7 @@ X_HRESULT XmpApp::XMPContinue() {
 
 X_HRESULT XmpApp::XMPStop(uint32_t unk) {
   assert_zero(unk);
-  REXKRNL_DEBUG("XMPStop({:08X})", unk);
+  RTKRNL_DEBUG("XMPStop({:08X})", unk);
   active_playlist_ = nullptr;  // ?
   active_song_index_ = 0;
   state_ = State::kIdle;
@@ -164,7 +164,7 @@ X_HRESULT XmpApp::XMPStop(uint32_t unk) {
 }
 
 X_HRESULT XmpApp::XMPPause() {
-  REXKRNL_DEBUG("XMPPause()");
+  RTKRNL_DEBUG("XMPPause()");
   if (state_ == State::kPlaying) {
     state_ = State::kPaused;
   }
@@ -173,7 +173,7 @@ X_HRESULT XmpApp::XMPPause() {
 }
 
 X_HRESULT XmpApp::XMPNext() {
-  REXKRNL_DEBUG("XMPNext()");
+  RTKRNL_DEBUG("XMPNext()");
   if (!active_playlist_) {
     return X_E_NOTFOUND;
   }
@@ -184,7 +184,7 @@ X_HRESULT XmpApp::XMPNext() {
 }
 
 X_HRESULT XmpApp::XMPPrevious() {
-  REXKRNL_DEBUG("XMPPrevious()");
+  RTKRNL_DEBUG("XMPPrevious()");
   if (!active_playlist_) {
     return X_E_NOTFOUND;
   }
@@ -251,15 +251,15 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x00070008: {
       assert_true(!buffer_length || buffer_length == 16);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> playback_mode;
-        rex::be<uint32_t> repeat_mode;
-        rex::be<uint32_t> flags;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> playback_mode;
+        runtime::be<uint32_t> repeat_mode;
+        runtime::be<uint32_t> flags;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 16);
 
       assert_true(args->xmp_client == 0x00000002 || args->xmp_client == 0x00000000);
-      REXKRNL_DEBUG("XMPSetPlaybackBehavior({:08X}, {:08X}, {:08X})", uint32_t(args->playback_mode),
+      RTKRNL_DEBUG("XMPSetPlaybackBehavior({:08X}, {:08X}, {:08X})", uint32_t(args->playback_mode),
                     uint32_t(args->repeat_mode), uint32_t(args->flags));
       playback_mode_ = static_cast<PlaybackMode>(uint32_t(args->playback_mode));
       repeat_mode_ = static_cast<RepeatMode>(uint32_t(args->repeat_mode));
@@ -277,41 +277,41 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x0007000B: {
       assert_true(!buffer_length || buffer_length == 8);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> volume_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> volume_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 8);
 
       assert_true(args->xmp_client == 0x00000002);
-      REXKRNL_DEBUG("XMPGetVolume({:08X})", uint32_t(args->volume_ptr));
+      RTKRNL_DEBUG("XMPGetVolume({:08X})", uint32_t(args->volume_ptr));
       memory::store_and_swap<float>(memory_->TranslateVirtual(args->volume_ptr), volume_);
       return X_E_SUCCESS;
     }
     case 0x0007000C: {
       assert_true(!buffer_length || buffer_length == 8);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<float> value;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<float> value;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 8);
 
       assert_true(args->xmp_client == 0x00000002);
-      REXKRNL_DEBUG("XMPSetVolume({:g})", float(args->value));
+      RTKRNL_DEBUG("XMPSetVolume({:g})", float(args->value));
       volume_ = args->value;
       return X_E_SUCCESS;
     }
     case 0x0007000D: {
       assert_true(!buffer_length || buffer_length == 36);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> storage_ptr;
-        rex::be<uint32_t> storage_size;
-        rex::be<uint32_t> songs_ptr;
-        rex::be<uint32_t> song_count;
-        rex::be<uint32_t> playlist_name_ptr;
-        rex::be<uint32_t> flags;
-        rex::be<uint32_t> song_handles_ptr;
-        rex::be<uint32_t> playlist_handle_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> storage_ptr;
+        runtime::be<uint32_t> storage_size;
+        runtime::be<uint32_t> songs_ptr;
+        runtime::be<uint32_t> song_count;
+        runtime::be<uint32_t> playlist_name_ptr;
+        runtime::be<uint32_t> flags;
+        runtime::be<uint32_t> song_handles_ptr;
+        runtime::be<uint32_t> playlist_handle_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 36);
 
@@ -334,16 +334,16 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x0007000E: {
       assert_true(!buffer_length || buffer_length == 12);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> unk_ptr;  // 0
-        rex::be<uint32_t> info_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> unk_ptr;  // 0
+        runtime::be<uint32_t> info_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 12);
 
       auto info = memory_->TranslateVirtual(args->info_ptr);
       assert_true(args->xmp_client == 0x00000002);
       assert_zero(args->unk_ptr);
-      REXKRNL_ERROR("XMPGetInfo?({:08X}, {:08X})", uint32_t(args->unk_ptr),
+      RTKRNL_ERROR("XMPGetInfo?({:08X}, {:08X})", uint32_t(args->unk_ptr),
                     uint32_t(args->info_ptr));
       if (!active_playlist_) {
         return X_E_FAIL;
@@ -363,8 +363,8 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x00070013: {
       assert_true(!buffer_length || buffer_length == 8);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> storage_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> storage_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 8);
 
@@ -377,15 +377,15 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // XMPSetPlaybackController
       assert_true(!buffer_length || buffer_length == 12);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> controller;
-        rex::be<uint32_t> playback_client;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> controller;
+        runtime::be<uint32_t> playback_client;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 12);
 
       assert_true((args->xmp_client == 0x00000002 && args->controller == 0x00000000) ||
                   (args->xmp_client == 0x00000000 && args->controller == 0x00000001));
-      REXKRNL_DEBUG("XMPSetPlaybackController({:08X}, {:08X})", uint32_t(args->controller),
+      RTKRNL_DEBUG("XMPSetPlaybackController({:08X}, {:08X})", uint32_t(args->controller),
                     uint32_t(args->playback_client));
 
       playback_client_ = PlaybackClient(uint32_t(args->playback_client));
@@ -396,14 +396,14 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // XMPGetPlaybackController
       assert_true(!buffer_length || buffer_length == 12);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> controller_ptr;
-        rex::be<uint32_t> locked_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> controller_ptr;
+        runtime::be<uint32_t> locked_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 12);
 
       assert_true(args->xmp_client == 0x00000002);
-      REXKRNL_DEBUG("XMPGetPlaybackController({:08X}, {:08X}, {:08X})", uint32_t(args->xmp_client),
+      RTKRNL_DEBUG("XMPGetPlaybackController({:08X}, {:08X}, {:08X})", uint32_t(args->xmp_client),
                     uint32_t(args->controller_ptr), uint32_t(args->locked_ptr));
       memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(args->controller_ptr), 0);
       memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(args->locked_ptr), 0);
@@ -414,15 +414,15 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // XMPGetPlaybackBehavior
       assert_true(!buffer_length || buffer_length == 16);
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> playback_mode_ptr;
-        rex::be<uint32_t> repeat_mode_ptr;
-        rex::be<uint32_t> unk3_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> playback_mode_ptr;
+        runtime::be<uint32_t> repeat_mode_ptr;
+        runtime::be<uint32_t> unk3_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 16);
 
       assert_true(args->xmp_client == 0x00000002 || args->xmp_client == 0x00000000);
-      REXKRNL_DEBUG("XMPGetPlaybackBehavior({:08X}, {:08X}, {:08X})",
+      RTKRNL_DEBUG("XMPGetPlaybackBehavior({:08X}, {:08X}, {:08X})",
                     uint32_t(args->playback_mode_ptr), uint32_t(args->repeat_mode_ptr),
                     uint32_t(args->unk3_ptr));
       if (args->playback_mode_ptr) {
@@ -443,9 +443,9 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // Query of size for XamAlloc - the result of the alloc is passed to
       // 0x0007000D.
       struct {
-        rex::be<uint32_t> xmp_client;
-        rex::be<uint32_t> song_count;
-        rex::be<uint32_t> size_ptr;
+        runtime::be<uint32_t> xmp_client;
+        runtime::be<uint32_t> song_count;
+        runtime::be<uint32_t> size_ptr;
       }* args = memory_->TranslateVirtual<decltype(args)>(buffer_ptr);
       static_assert_size(decltype(*args), 12);
 
@@ -457,12 +457,12 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     }
     case 0x0007003D: {
       // XMPCaptureOutput - not sure how this works :/
-      REXKRNL_DEBUG("XMPCaptureOutput(...)");
+      RTKRNL_DEBUG("XMPCaptureOutput(...)");
       assert_always("XMP output not unimplemented");
       return X_E_FAIL;
     }
   }
-  REXKRNL_ERROR(
+  RTKRNL_ERROR(
       "Unimplemented XMP message app={:08X}, msg={:08X}, arg1={:08X}, "
       "arg2={:08X}",
       app_id(), message, buffer_ptr, buffer_length);
@@ -472,4 +472,4 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 }  // namespace apps
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime

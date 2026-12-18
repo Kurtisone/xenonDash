@@ -6,38 +6,38 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_entry.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/content_device.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xtypes.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/host_path_entry.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/content_device.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xtypes.h>
 
-REXCVAR_DEFINE_UINT32(license_mask, 0, "Kernel", "Set license mask for activated content");
+RTCVAR_DEFINE_UINT32(license_mask, 0, "Kernel", "Set license mask for activated content");
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 u32 XamContentGetLicenseMask_entry(mapped_u32 mask_ptr, mapped_void overlapped_ptr) {
   // Each bit in the mask represents a granted license. Available licenses
   // seems to vary from game to game, but most appear to use bit 0 to indicate
   // if the game is purchased or not.
-  *mask_ptr = REXCVAR_GET(license_mask);
+  *mask_ptr = RTCVAR_GET(license_mask);
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(),
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(),
                                                     X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   } else {
@@ -53,7 +53,7 @@ u32 XamContentResolve_entry(u32 user_index, mapped_void content_data_ptr, mapped
   // buffer_size is usually 260 (max path).
   // Games expect zero if resolve was successful.
   assert_always();
-  REXKRNL_WARN("XamContentResolve unimplemented!");
+  RTKRNL_WARN("XamContentResolve unimplemented!");
   return X_ERROR_NOT_FOUND;
 }
 
@@ -76,9 +76,9 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
     *buffer_size_ptr = sizeof(XCONTENT_DATA) * items_per_enumerate;
   }
 
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
 
-  auto e = make_object<XStaticEnumerator<XCONTENT_DATA>>(REX_KERNEL_STATE(), items_per_enumerate);
+  auto e = make_object<XStaticEnumerator<XCONTENT_DATA>>(RT_KERNEL_STATE(), items_per_enumerate);
   auto result = e->Initialize(0xFF, 0xFE, 0x20005, 0x20007, 0);
   if (XFAILED(result)) {
     return result;
@@ -86,7 +86,7 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
 
   if (!device_info || device_info->device_id == DummyDeviceId::HDD) {
     // Enumerate user-specific content
-    auto content_datas = REX_KERNEL_STATE()->content_manager()->ListContent(
+    auto content_datas = RT_KERNEL_STATE()->content_manager()->ListContent(
         static_cast<uint32_t>(DummyDeviceId::HDD), xuid, XContentType(uint32_t(content_type)));
     for (const auto& content_data : content_datas) {
       auto item = e->AppendItem();
@@ -95,7 +95,7 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
 
     // Also enumerate common content (xuid=0)
     if (xuid != 0) {
-      auto common_datas = REX_KERNEL_STATE()->content_manager()->ListContent(
+      auto common_datas = RT_KERNEL_STATE()->content_manager()->ListContent(
           static_cast<uint32_t>(DummyDeviceId::HDD), 0, XContentType(uint32_t(content_type)));
       for (const auto& content_data : common_datas) {
         auto item = e->AppendItem();
@@ -108,7 +108,7 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
     // TODO(gibbed): disc drive content
   }
 
-  REXKRNL_DEBUG("XamContentCreateEnumerator: added {} items to enumerator", e->item_count());
+  RTKRNL_DEBUG("XamContentCreateEnumerator: added {} items to enumerator", e->item_count());
 
   *handle_out = e->handle();
   return X_ERROR_SUCCESS;
@@ -120,7 +120,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
                        u32 content_data_size, u32 flags, mapped_u32 disposition_ptr,
                        mapped_u32 license_mask_ptr, u32 cache_size, u64 content_size,
                        mapped_void overlapped_ptr) {
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
 
   XCONTENT_AGGREGATE_DATA content_data;
   if (content_data_size == sizeof(XCONTENT_DATA)) {
@@ -136,7 +136,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
     xuid = 0;
   }
 
-  auto content_manager = REX_KERNEL_STATE()->content_manager();
+  auto content_manager = RT_KERNEL_STATE()->content_manager();
 
   if (overlapped_ptr && disposition_ptr) {
     *disposition_ptr = 0;
@@ -229,7 +229,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
     uint32_t extended_error, length;
     return run(extended_error, length);
   } else {
-    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
+    RT_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
     return X_ERROR_IO_PENDING;
   }
 }
@@ -266,11 +266,11 @@ u32 XamContentOpenFile_entry(u32 user_index, mapped_string root_name, mapped_str
   const std::string guest_path(path.value());
   auto run = [root, guest_path](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
     X_RESULT result = X_ERROR_FILE_NOT_FOUND;
-    auto* entry = REX_KERNEL_STATE()->file_system()->ResolvePath(guest_path);
-    if (auto* host_entry = dynamic_cast<rex::filesystem::HostPathEntry*>(entry)) {
-      result = REX_KERNEL_STATE()->content_manager()->OpenContentFile(root, host_entry->host_path());
+    auto* entry = RT_KERNEL_STATE()->file_system()->ResolvePath(guest_path);
+    if (auto* host_entry = dynamic_cast<runtime::filesystem::HostPathEntry*>(entry)) {
+      result = RT_KERNEL_STATE()->content_manager()->OpenContentFile(root, host_entry->host_path());
     }
-    REXKRNL_DEBUG("XamContentOpenFile({}, {}) -> {:08X}", root, guest_path, static_cast<uint32_t>(result));
+    RTKRNL_DEBUG("XamContentOpenFile({}, {}) -> {:08X}", root, guest_path, static_cast<uint32_t>(result));
     extended_error = X_HRESULT_FROM_WIN32(result);
     length = 0;
     return result;
@@ -285,14 +285,14 @@ u32 XamContentOpenFile_entry(u32 user_index, mapped_string root_name, mapped_str
     uint32_t extended_error, length;
     return run(extended_error, length);
   }
-  REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
+  RT_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
   return X_ERROR_IO_PENDING;
 }
 
 u32 XamContentFlush_entry(mapped_string root_name, mapped_void overlapped_ptr) {
   X_RESULT result = X_ERROR_SUCCESS;
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -301,10 +301,10 @@ u32 XamContentFlush_entry(mapped_string root_name, mapped_void overlapped_ptr) {
 
 u32 XamContentClose_entry(mapped_string root_name, mapped_void overlapped_ptr) {
   // Closes a previously opened root from XamContentCreate*.
-  auto result = REX_KERNEL_STATE()->content_manager()->CloseContent(root_name.value());
+  auto result = RT_KERNEL_STATE()->content_manager()->CloseContent(root_name.value());
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -316,10 +316,10 @@ u32 XamContentGetCreator_entry(u32 user_index, mapped_void content_data_ptr,
                                mapped_void overlapped_ptr) {
   auto result = X_ERROR_SUCCESS;
 
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
 
-  bool content_exists = REX_KERNEL_STATE()->content_manager()->ContentExists(xuid, content_data);
+  bool content_exists = RT_KERNEL_STATE()->content_manager()->ContentExists(xuid, content_data);
 
   if (content_exists) {
     if (content_data.content_type == XContentType::kSavedGame) {
@@ -339,7 +339,7 @@ u32 XamContentGetCreator_entry(u32 user_index, mapped_void content_data_ptr,
   }
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -351,13 +351,13 @@ u32 XamContentGetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
                                  mapped_void overlapped_ptr) {
   assert_not_null(buffer_size_ptr);
   uint32_t buffer_size = *buffer_size_ptr;
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
 
   // Get thumbnail (if it exists).
   std::vector<uint8_t> buffer;
   auto result =
-      REX_KERNEL_STATE()->content_manager()->GetContentThumbnail(xuid, content_data, &buffer);
+      RT_KERNEL_STATE()->content_manager()->GetContentThumbnail(xuid, content_data, &buffer);
 
   *buffer_size_ptr = uint32_t(buffer.size());
 
@@ -376,7 +376,7 @@ u32 XamContentGetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
   }
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -386,16 +386,16 @@ u32 XamContentGetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
 u32 XamContentSetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
                                  mapped_void buffer_ptr, u32 buffer_size,
                                  mapped_void overlapped_ptr) {
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
 
   // Buffer is PNG data.
   auto buffer = std::vector<uint8_t>((uint8_t*)buffer_ptr, (uint8_t*)buffer_ptr + buffer_size);
-  auto result = REX_KERNEL_STATE()->content_manager()->SetContentThumbnail(xuid, content_data,
+  auto result = RT_KERNEL_STATE()->content_manager()->SetContentThumbnail(xuid, content_data,
                                                                            std::move(buffer));
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -404,13 +404,13 @@ u32 XamContentSetThumbnail_entry(u32 user_index, mapped_void content_data_ptr,
 
 u32 XamContentDelete_entry(u32 user_index, mapped_void content_data_ptr,
                            mapped_void overlapped_ptr) {
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
 
-  auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
+  auto result = RT_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -420,13 +420,13 @@ u32 XamContentDelete_entry(u32 user_index, mapped_void content_data_ptr,
 u32 XamContentDeleteInternal_entry(mapped_void content_data_ptr, mapped_void overlapped_ptr) {
   // INFO: Analysis of xam.xex shows that "internal" functions are wrappers with
   // 0xFE as user_index
-  uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t xuid = RT_KERNEL_STATE()->user_profile()->xuid();
   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_AGGREGATE_DATA*>();
 
-  auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
+  auto result = RT_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
     return X_ERROR_IO_PENDING;
   } else {
     return result;
@@ -435,55 +435,55 @@ u32 XamContentDeleteInternal_entry(mapped_void content_data_ptr, mapped_void ove
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamContentGetLicenseMask, rex::kernel::xam::XamContentGetLicenseMask_entry)
-REX_EXPORT(__imp__XamContentResolve, rex::kernel::xam::XamContentResolve_entry)
-REX_EXPORT(__imp__XamContentCreateEnumerator, rex::kernel::xam::XamContentCreateEnumerator_entry)
-REX_EXPORT(__imp__XamContentCreateEx, rex::kernel::xam::XamContentCreateEx_entry)
-REX_EXPORT(__imp__XamContentCreate, rex::kernel::xam::XamContentCreate_entry)
-REX_EXPORT(__imp__XamContentCreateInternal, rex::kernel::xam::XamContentCreateInternal_entry)
-REX_EXPORT(__imp__XamContentOpenFile, rex::kernel::xam::XamContentOpenFile_entry)
-REX_EXPORT(__imp__XamContentFlush, rex::kernel::xam::XamContentFlush_entry)
-REX_EXPORT(__imp__XamContentClose, rex::kernel::xam::XamContentClose_entry)
-REX_EXPORT(__imp__XamContentGetCreator, rex::kernel::xam::XamContentGetCreator_entry)
-REX_EXPORT(__imp__XamContentGetThumbnail, rex::kernel::xam::XamContentGetThumbnail_entry)
-REX_EXPORT(__imp__XamContentSetThumbnail, rex::kernel::xam::XamContentSetThumbnail_entry)
-REX_EXPORT(__imp__XamContentDelete, rex::kernel::xam::XamContentDelete_entry)
-REX_EXPORT(__imp__XamContentDeleteInternal, rex::kernel::xam::XamContentDeleteInternal_entry)
+RT_EXPORT(__imp__XamContentGetLicenseMask, runtime::kernel::xam::XamContentGetLicenseMask_entry)
+RT_EXPORT(__imp__XamContentResolve, runtime::kernel::xam::XamContentResolve_entry)
+RT_EXPORT(__imp__XamContentCreateEnumerator, runtime::kernel::xam::XamContentCreateEnumerator_entry)
+RT_EXPORT(__imp__XamContentCreateEx, runtime::kernel::xam::XamContentCreateEx_entry)
+RT_EXPORT(__imp__XamContentCreate, runtime::kernel::xam::XamContentCreate_entry)
+RT_EXPORT(__imp__XamContentCreateInternal, runtime::kernel::xam::XamContentCreateInternal_entry)
+RT_EXPORT(__imp__XamContentOpenFile, runtime::kernel::xam::XamContentOpenFile_entry)
+RT_EXPORT(__imp__XamContentFlush, runtime::kernel::xam::XamContentFlush_entry)
+RT_EXPORT(__imp__XamContentClose, runtime::kernel::xam::XamContentClose_entry)
+RT_EXPORT(__imp__XamContentGetCreator, runtime::kernel::xam::XamContentGetCreator_entry)
+RT_EXPORT(__imp__XamContentGetThumbnail, runtime::kernel::xam::XamContentGetThumbnail_entry)
+RT_EXPORT(__imp__XamContentSetThumbnail, runtime::kernel::xam::XamContentSetThumbnail_entry)
+RT_EXPORT(__imp__XamContentDelete, runtime::kernel::xam::XamContentDelete_entry)
+RT_EXPORT(__imp__XamContentDeleteInternal, runtime::kernel::xam::XamContentDeleteInternal_entry)
 
-REX_EXPORT_STUB(__imp__XamContentClosePackageFile);
-REX_EXPORT_STUB(__imp__XamContentCopyInternal);
-REX_EXPORT_STUB(__imp__XamContentCreateAndMountPackage);
-REX_EXPORT_STUB(__imp__XamContentCreateEnumeratorInternal);
-REX_EXPORT_STUB(__imp__XamContentDismountAndClosePackage);
-REX_EXPORT_STUB(__imp__XamContentDuplicateFileHandle);
-REX_EXPORT_STUB(__imp__XamContentExistsOnDeviceInternal);
-REX_EXPORT_STUB(__imp__XamContentFlushPackage);
-REX_EXPORT_STUB(__imp__XamContentGetAttributes);
-REX_EXPORT_STUB(__imp__XamContentGetAttributesInternal);
-REX_EXPORT_STUB(__imp__XamContentGetHeaderInternal);
-REX_EXPORT_STUB(__imp__XamContentGetLocalizedString);
-REX_EXPORT_STUB(__imp__XamContentGetMetaDataInternal);
-REX_EXPORT_STUB(__imp__XamContentGetMountedPackageByRootName);
-REX_EXPORT_STUB(__imp__XamContentGetOnlineCreator);
-REX_EXPORT_STUB(__imp__XamContentInstall);
-REX_EXPORT_STUB(__imp__XamContentInstallInternal);
-REX_EXPORT_STUB(__imp__XamContentIsGameInstalledToHDD);
-REX_EXPORT_STUB(__imp__XamContentLaunchImage);
-REX_EXPORT_STUB(__imp__XamContentLaunchImageFromFileInternal);
-REX_EXPORT_STUB(__imp__XamContentLaunchImageInternal);
-REX_EXPORT_STUB(__imp__XamContentLaunchImageInternalEx);
-REX_EXPORT_STUB(__imp__XamContentLockUnlockPackageHeaders);
-REX_EXPORT_STUB(__imp__XamContentMountInstalledGame);
-REX_EXPORT_STUB(__imp__XamContentMountPackage);
-REX_EXPORT_STUB(__imp__XamContentMoveInternal);
-REX_EXPORT_STUB(__imp__XamContentOpenFileInternal);
-REX_EXPORT_STUB(__imp__XamContentOpenPackageFile);
-REX_EXPORT_STUB(__imp__XamContentQueryLicenseInternal);
-REX_EXPORT_STUB(__imp__XamContentRegisterChangeCallback);
-REX_EXPORT_STUB(__imp__XamContentResolveInternal);
-REX_EXPORT_STUB(__imp__XamContentSetAttributes);
-REX_EXPORT_STUB(__imp__XamContentSetMediaMetaDataInternal);
-REX_EXPORT_STUB(__imp__XamContentSetThumbnailInternal);
-REX_EXPORT_STUB(__imp__XamContentWritePackageHeader);
+RT_EXPORT_STUB(__imp__XamContentClosePackageFile);
+RT_EXPORT_STUB(__imp__XamContentCopyInternal);
+RT_EXPORT_STUB(__imp__XamContentCreateAndMountPackage);
+RT_EXPORT_STUB(__imp__XamContentCreateEnumeratorInternal);
+RT_EXPORT_STUB(__imp__XamContentDismountAndClosePackage);
+RT_EXPORT_STUB(__imp__XamContentDuplicateFileHandle);
+RT_EXPORT_STUB(__imp__XamContentExistsOnDeviceInternal);
+RT_EXPORT_STUB(__imp__XamContentFlushPackage);
+RT_EXPORT_STUB(__imp__XamContentGetAttributes);
+RT_EXPORT_STUB(__imp__XamContentGetAttributesInternal);
+RT_EXPORT_STUB(__imp__XamContentGetHeaderInternal);
+RT_EXPORT_STUB(__imp__XamContentGetLocalizedString);
+RT_EXPORT_STUB(__imp__XamContentGetMetaDataInternal);
+RT_EXPORT_STUB(__imp__XamContentGetMountedPackageByRootName);
+RT_EXPORT_STUB(__imp__XamContentGetOnlineCreator);
+RT_EXPORT_STUB(__imp__XamContentInstall);
+RT_EXPORT_STUB(__imp__XamContentInstallInternal);
+RT_EXPORT_STUB(__imp__XamContentIsGameInstalledToHDD);
+RT_EXPORT_STUB(__imp__XamContentLaunchImage);
+RT_EXPORT_STUB(__imp__XamContentLaunchImageFromFileInternal);
+RT_EXPORT_STUB(__imp__XamContentLaunchImageInternal);
+RT_EXPORT_STUB(__imp__XamContentLaunchImageInternalEx);
+RT_EXPORT_STUB(__imp__XamContentLockUnlockPackageHeaders);
+RT_EXPORT_STUB(__imp__XamContentMountInstalledGame);
+RT_EXPORT_STUB(__imp__XamContentMountPackage);
+RT_EXPORT_STUB(__imp__XamContentMoveInternal);
+RT_EXPORT_STUB(__imp__XamContentOpenFileInternal);
+RT_EXPORT_STUB(__imp__XamContentOpenPackageFile);
+RT_EXPORT_STUB(__imp__XamContentQueryLicenseInternal);
+RT_EXPORT_STUB(__imp__XamContentRegisterChangeCallback);
+RT_EXPORT_STUB(__imp__XamContentResolveInternal);
+RT_EXPORT_STUB(__imp__XamContentSetAttributes);
+RT_EXPORT_STUB(__imp__XamContentSetMediaMetaDataInternal);
+RT_EXPORT_STUB(__imp__XamContentSetThumbnailInternal);
+RT_EXPORT_STUB(__imp__XamContentWritePackageHeader);

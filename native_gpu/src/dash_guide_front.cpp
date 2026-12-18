@@ -17,9 +17,9 @@
 #include <string>
 #include <vector>
 
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <runtime/input/input_system.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
 
 #include "dash_guide.h"
 #include "dash_xam_hud_ui.h"
@@ -62,14 +62,14 @@ struct Buttons {
 // GetStateForUI : lecture cote hote, sans toucher au suivi des fronts du code invite.
 Buttons ReadButtons() {
   Buttons b;
-  auto* rt = rex::Runtime::instance();
+  auto* rt = runtime::Runtime::instance();
   if (!rt) return b;
-  auto* is = static_cast<rex::input::InputSystem*>(rt->input_system());
+  auto* is = static_cast<runtime::input::InputSystem*>(rt->input_system());
   if (!is) return b;
   // Comme sur la console, le bouton Guide de N'IMPORTE QUELLE manette compte (utilisateurs 0 a 3 : SlotAssignment, ordinal N =
   // utilisateur N ; le clavier est l'utilisateur 0). Le premier utilisateur dont le bouton est enfonce ouvre le Guide.
   for (uint32_t user = 0; user < 4; ++user) {
-    rex::input::X_INPUT_STATE st{};
+    runtime::input::X_INPUT_STATE st{};
     if (is->GetStateForUI(user, &st) != 0) continue;
     const uint32_t btn = uint32_t(uint16_t(st.gamepad.buttons));
     if (!b.guide && (btn & 0x0400u)) {  // X_INPUT_GAMEPAD_GUIDE
@@ -119,13 +119,13 @@ bool GuideFrame(uint32_t* pixels, uint32_t w, uint32_t h) {
   static bool test_fired = false;
   if (!test_fired && test_after >= 0.0 && now >= test_after) {
     test_fired = true;
-    REXLOG_INFO("[guide] DASH_TEST_GUIDE : déclenchement après {:.1f} s", test_after);
+    RTLOG_INFO("[guide] DASH_TEST_GUIDE : déclenchement après {:.1f} s", test_after);
     if (!legacy) dash::hudui::RequestGuide(0);
   }
   if (e_guide.Rising(b.guide)) {
     if (legacy) {
       Toggle(g_state);
-      REXLOG_INFO("[guide] lame (mode diagnostic) {}", g_state.open ? "ouverte" : "fermee");
+      RTLOG_INFO("[guide] lame (mode diagnostic) {}", g_state.open ? "ouverte" : "fermee");
     } else {
       dash::hudui::RequestGuide(b.guide_user);
     }

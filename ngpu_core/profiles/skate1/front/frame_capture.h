@@ -4,13 +4,13 @@
 
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
-namespace rex::memory {
+namespace runtime::memory {
 class Memory;
 }
 
-void StartFrameCapture(rex::memory::Memory* memory);
+void StartFrameCapture(runtime::memory::Memory* memory);
 
 // Called from the Swap hook (src/frame_cap.cpp) before D3D's Swap runs.
 void FrameCaptureOnSwap(const PPCContext& ctx, uint8_t* base);

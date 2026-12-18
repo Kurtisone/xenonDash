@@ -6,7 +6,7 @@
 * Released under the BSD license - see LICENSE in the root for more details. *
 ******************************************************************************
 *
-* @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+* @modified    Tom Clay, 2026 - Adapted for Runtime runtime
 */
 
 // Disable warnings about unused parameters for kernel functions
@@ -15,15 +15,15 @@
 #include <algorithm>
 #include <cstring>
 
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #include <windows.h>
 
 #include <bcrypt.h>
@@ -42,7 +42,7 @@ extern "C" {
 #include "aes_128/aes.h"
 }
 
-namespace rex::kernel::xboxkrnl {
+namespace runtime::kernel::xboxkrnl {
 
 typedef struct {
   uint8_t S[256];  // 0x0
@@ -89,8 +89,8 @@ void XeCryptRc4_entry(mapped_void key, u32 key_size, mapped_void data, u32 size)
 }
 
 typedef struct {
-  rex::be<uint32_t> count;     // 0x0
-  rex::be<uint32_t> state[5];  // 0x4
+  runtime::be<uint32_t> count;     // 0x0
+  runtime::be<uint32_t> state[5];  // 0x4
   uint8_t buffer[64];          // 0x18
 } XECRYPT_SHA_STATE;
 static_assert_size(XECRYPT_SHA_STATE, 0x58);
@@ -103,7 +103,7 @@ void InitSha1(sha1::SHA1* sha, const XECRYPT_SHA_STATE* state) {
 }
 
 void StoreSha1(const sha1::SHA1* sha, XECRYPT_SHA_STATE* state) {
-  std::copy_n(sha->getDigest(), rex::countof(state->state), state->state);
+  std::copy_n(sha->getDigest(), runtime::countof(state->state), state->state);
 
   state->count = static_cast<uint32_t>(sha->getByteCount());
   std::copy_n(sha->getBlock(), sha->getBlockByteIndex(), state->buffer);
@@ -137,8 +137,8 @@ void XeCryptShaFinal_entry(ppc_ptr_t<XECRYPT_SHA_STATE> sha_state, ppc_ptr_t<uin
   uint8_t digest[0x14];
   sha.finalize(digest);
 
-  std::copy_n(digest, std::min<size_t>(rex::countof(digest), out_size), static_cast<uint8_t*>(out));
-  std::copy_n(sha.getDigest(), rex::countof(sha_state->state), sha_state->state);
+  std::copy_n(digest, std::min<size_t>(runtime::countof(digest), out_size), static_cast<uint8_t*>(out));
+  std::copy_n(sha.getDigest(), runtime::countof(sha_state->state), sha_state->state);
 }
 
 void XeCryptSha_entry(mapped_void input_1, u32 input_1_size, mapped_void input_2, u32 input_2_size,
@@ -157,13 +157,13 @@ void XeCryptSha_entry(mapped_void input_1, u32 input_1_size, mapped_void input_2
 
   uint8_t digest[0x14];
   sha.finalize(digest);
-  std::copy_n(digest, std::min<size_t>(rex::countof(digest), output_size), output.as<uint8_t*>());
+  std::copy_n(digest, std::min<size_t>(runtime::countof(digest), output_size), output.as<uint8_t*>());
 }
 
 // TODO: Size of this struct hasn't been confirmed yet.
 typedef struct {
-  rex::be<uint32_t> count;     // 0x0
-  rex::be<uint32_t> state[8];  // 0x4
+  runtime::be<uint32_t> count;     // 0x0
+  runtime::be<uint32_t> state[8];  // 0x4
   uint8_t buffer[64];          // 0x24
 } XECRYPT_SHA256_STATE;
 
@@ -189,8 +189,8 @@ void XeCryptSha256Update_entry(ppc_ptr_t<XECRYPT_SHA256_STATE> sha_state, mapped
 
   sha.add(input, input_size);
 
-  std::copy_n(sha.getHashValues(), rex::countof(sha_state->state), sha_state->state);
-  std::copy_n(sha.getBuffer(), rex::countof(sha_state->buffer), sha_state->buffer);
+  std::copy_n(sha.getHashValues(), runtime::countof(sha_state->state), sha_state->state);
+  std::copy_n(sha.getBuffer(), runtime::countof(sha_state->buffer), sha_state->buffer);
   sha_state->count = static_cast<uint32_t>(sha.getTotalSize());
 }
 
@@ -204,7 +204,7 @@ void XeCryptSha256Final_entry(ppc_ptr_t<XECRYPT_SHA256_STATE> sha_state, ppc_ptr
   uint8_t hash[32];
   sha.getHash(hash);
 
-  std::copy_n(hash, std::min<size_t>(rex::countof(hash), out_size), static_cast<uint8_t*>(out));
+  std::copy_n(hash, std::min<size_t>(runtime::countof(hash), out_size), static_cast<uint8_t*>(out));
   std::copy(std::begin(hash), std::end(hash), sha_state->buffer);
 }
 
@@ -215,9 +215,9 @@ void XeCryptBnQw_SwapDwQwLeBe_entry(ppc_ptr_t<uint64_t> qw_inp, ppc_ptr_t<uint64
 }
 
 typedef struct {
-  rex::be<uint32_t> size;  // size of modulus in 8 byte units
-  rex::be<uint32_t> public_exponent;
-  rex::be<uint64_t> pad_8;
+  runtime::be<uint32_t> size;  // size of modulus in 8 byte units
+  runtime::be<uint32_t> public_exponent;
+  runtime::be<uint64_t> pad_8;
 
   // followed by modulus, followed by any private-key data
 } XECRYPT_RSA;
@@ -702,13 +702,13 @@ u32 XeKeysHmacShaUsingKey_entry(mapped_void obscured_key, mapped_void inp_1, u32
 }
 
 u32 XeKeysConsolePrivateKeySign_entry(mapped_void hash, mapped_void signature) {
-  REXKRNL_DEBUG("XeKeysConsolePrivateKeySign - stub");
+  RTKRNL_DEBUG("XeKeysConsolePrivateKeySign - stub");
   return 0;  // Success
 }
 
 u32 XeKeysConsoleSignatureVerification_entry(mapped_void hash, mapped_void signature,
                                              mapped_void pubkey) {
-  REXKRNL_DEBUG("XeKeysConsoleSignatureVerification - stub");
+  RTKRNL_DEBUG("XeKeysConsoleSignatureVerification - stub");
   return 0;  // Success (signature valid)
 }
 
@@ -728,7 +728,7 @@ u32 XeKeysGetKey_entry(u32 key_id, mapped_void buffer, mapped_u32 length) {
     *length = 12;
     return 0;
   }
-  REXKRNL_WARN("XeKeysGetKey STUB - clé {} absente (non fabriquée) : succès sans écriture", key_id);
+  RTKRNL_WARN("XeKeysGetKey STUB - clé {} absente (non fabriquée) : succès sans écriture", key_id);
   return key_id;
 }
 
@@ -737,7 +737,7 @@ u32 XeKeysGetKeyProperties_entry(u32 key_id) {
   if (key_id == 20 || key_id == 21) {
     return 12;
   }
-  REXKRNL_WARN("XeKeysGetKeyProperties STUB - clé {} (taille inconnue)", key_id);
+  RTKRNL_WARN("XeKeysGetKeyProperties STUB - clé {} (taille inconnue)", key_id);
   return key_id;
 }
 
@@ -763,172 +763,172 @@ u32 DevAuthGetStatistics_entry(u32 type, mapped_void buffer, u32 size, mapped_u3
   return 0;
 }
 
-REX_EXPORT_STUB(__imp__XeKeysGetConsoleCertificate);
-REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhEqualBase);
-REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhInvalBase);
-REX_EXPORT_STUB(__imp__XeCryptBnDwLeDhModExp);
-REX_EXPORT_STUB(__imp__XeCryptBnDw_SwapLeBe);
-REX_EXPORT_STUB(__imp__XeCryptBnDwLePkcs1Format);
-REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigCreate);
-REX_EXPORT_STUB(__imp__XeCryptBnQwBeSigFormat);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeModExp);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeModExpRoot);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeModInv);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeModMul);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeRsaKeyGen);
-REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapDwQw);
-REX_EXPORT_STUB(__imp__XeCryptBnQw_SwapLeBe);
-REX_EXPORT_STUB(__imp__XeCryptChainAndSumMac);
-REX_EXPORT_STUB(__imp__XeCryptHmacMd5Init);
-REX_EXPORT_STUB(__imp__XeCryptHmacMd5Update);
-REX_EXPORT_STUB(__imp__XeCryptHmacMd5Final);
-REX_EXPORT_STUB(__imp__XeCryptHmacMd5);
-REX_EXPORT_STUB(__imp__XeCryptMd5Init);
-REX_EXPORT_STUB(__imp__XeCryptMd5Update);
-REX_EXPORT_STUB(__imp__XeCryptMd5Final);
-REX_EXPORT_STUB(__imp__XeCryptMd5);
-REX_EXPORT_STUB(__imp__XeCryptParveEcb);
-REX_EXPORT_STUB(__imp__XeCryptParveCbcMac);
-REX_EXPORT_STUB(__imp__XeCryptRotSumSha);
-REX_EXPORT_STUB(__imp__XeCryptSha256);
-REX_EXPORT_STUB(__imp__XeCryptSha384Init);
-REX_EXPORT_STUB(__imp__XeCryptSha384Update);
-REX_EXPORT_STUB(__imp__XeCryptSha384Final);
-REX_EXPORT_STUB(__imp__XeCryptSha384);
-REX_EXPORT_STUB(__imp__XeCryptSha512Init);
-REX_EXPORT_STUB(__imp__XeCryptSha512Update);
-REX_EXPORT_STUB(__imp__XeCryptSha512Final);
-REX_EXPORT_STUB(__imp__XeCryptSha512);
-REX_EXPORT_STUB(__imp__XeCryptBnQwNeCompare);
-REX_EXPORT_STUB(__imp__XeKeysGetFactoryChallenge);
-REX_EXPORT_STUB(__imp__XeKeysSetFactoryResponse);
-REX_EXPORT_STUB(__imp__XeKeysInitializeFuses);
-REX_EXPORT_STUB(__imp__XeKeysSaveBootLoader);
-REX_EXPORT_STUB(__imp__XeKeysSaveKeyVault);
-REX_EXPORT_STUB(__imp__XeKeysGetStatus);
-REX_EXPORT_STUB(__imp__XeKeysGeneratePrivateKey);
-REX_EXPORT_STUB(__imp__XeKeysSetKey);
-REX_EXPORT_STUB(__imp__XeKeysGenerateRandomKey);
-REX_EXPORT_STUB(__imp__XeKeysGetDigest);
-REX_EXPORT_STUB(__imp__XeKeysGetConsoleID);
-REX_EXPORT_STUB(__imp__XeKeysGetConsoleType);
-REX_EXPORT_STUB(__imp__XeKeysQwNeRsaPrvCrypt);
-REX_EXPORT_STUB(__imp__XeKeysAesCbc);
-REX_EXPORT_STUB(__imp__XeKeysDes2Cbc);
-REX_EXPORT_STUB(__imp__XeKeysDesCbc);
-REX_EXPORT_STUB(__imp__XeKeysSaveBootLoaderEx);
-REX_EXPORT_STUB(__imp__XeKeysDes2CbcUsingKey);
-REX_EXPORT_STUB(__imp__XeKeysDesCbcUsingKey);
-REX_EXPORT_STUB(__imp__XeKeysObfuscate);
-REX_EXPORT_STUB(__imp__XeKeysUnObfuscate);
-REX_EXPORT_STUB(__imp__XeKeysVerifyRSASignature);
-REX_EXPORT_STUB(__imp__XeKeysSaveSystemUpdate);
-REX_EXPORT_STUB(__imp__XeKeysLockSystemUpdate);
-REX_EXPORT_STUB(__imp__XeKeysExecute);
-REX_EXPORT_STUB(__imp__XeKeysGetVersions);
-REX_EXPORT_STUB(__imp__XeKeysSetRevocationList);
-REX_EXPORT_STUB(__imp__XeKeysSecurityInitialize);
-REX_EXPORT_STUB(__imp__XeKeysSecurityLoadSettings);
-REX_EXPORT_STUB(__imp__XeKeysSecuritySaveSettings);
-REX_EXPORT_STUB(__imp__XeKeysSecuritySetDetected);
-REX_EXPORT_STUB(__imp__XeKeysSecuritySetActivated);
-REX_EXPORT_STUB(__imp__XeKeysDvdAuthAP25InstallTable);
-REX_EXPORT_STUB(__imp__XeKeysDvdAuthAP25GetTableVersion);
-REX_EXPORT_STUB(__imp__XeKeysGetProtectedFlag);
-REX_EXPORT_STUB(__imp__XeKeysGetUpdateSequence);
-REX_EXPORT_STUB(__imp__XeKeysDvdAuthExActivate);
-REX_EXPORT_STUB(__imp__XeKeysRevokeSaveSettings);
-REX_EXPORT_STUB(__imp__XeKeysLoadKeyVault);
-REX_EXPORT_STUB(__imp__XeKeysRevokeUpdateDynamic);
-REX_EXPORT_STUB(__imp__XeKeysSecuritySetStat);
-REX_EXPORT_STUB(__imp__XeKeysFcrtLoad);
-REX_EXPORT_STUB(__imp__XeKeysFcrtSave);
-REX_EXPORT_STUB(__imp__XeKeysFcrtSet);
-REX_EXPORT_STUB(__imp__XeKeysRevokeIsDeviceRevoked);
-REX_EXPORT_STUB(__imp__XeKeysDvdAuthExSave);
-REX_EXPORT_STUB(__imp__XeKeysDvdAuthExInstall);
-REX_EXPORT_STUB(__imp__XeKeysObfuscateEx);
-REX_EXPORT_STUB(__imp__XeKeysUnObfuscateEx);
-REX_EXPORT_STUB(__imp__XeKeysVerifyPIRSSignature);
-REX_EXPORT_STUB(__imp__XeCryptAesCtr);
-REX_EXPORT_STUB(__imp__XeCryptAesCbcMac);
-REX_EXPORT_STUB(__imp__XeCryptAesDmMac);
-REX_EXPORT_STUB(__imp__XeKeysGetTruncatedSecondaryConsoleId);
-REX_EXPORT_STUB(__imp__XeCryptSha224Init);
-REX_EXPORT_STUB(__imp__XeCryptAesCreateKeySchedule);
-REX_EXPORT_STUB(__imp__XeCryptAesEncryptOne);
-REX_EXPORT_STUB(__imp__XeCryptAesDecryptOne);
-REX_EXPORT_STUB(__imp__XeCryptAesCbcEncrypt);
-REX_EXPORT_STUB(__imp__XeCryptAesCbcDecrypt);
-REX_EXPORT_STUB(__imp__XeCryptAesGcmInitialize);
-REX_EXPORT_STUB(__imp__XeCryptAesGcmUpdate);
-REX_EXPORT_STUB(__imp__XeCryptAesGcmFinalize);
-REX_EXPORT_STUB(__imp__XeCryptEccGetCurveParameters);
-REX_EXPORT_STUB(__imp__XeCryptEccEcdhGenerateKeypair);
-REX_EXPORT_STUB(__imp__XeCryptEccEcdhExponentiate);
-REX_EXPORT_STUB(__imp__XeCryptEccEcdsaGenerateSignature);
-REX_EXPORT_STUB(__imp__XeCryptEccEcdsaVerifySignature);
+RT_EXPORT_STUB(__imp__XeKeysGetConsoleCertificate);
+RT_EXPORT_STUB(__imp__XeCryptBnDwLeDhEqualBase);
+RT_EXPORT_STUB(__imp__XeCryptBnDwLeDhInvalBase);
+RT_EXPORT_STUB(__imp__XeCryptBnDwLeDhModExp);
+RT_EXPORT_STUB(__imp__XeCryptBnDw_SwapLeBe);
+RT_EXPORT_STUB(__imp__XeCryptBnDwLePkcs1Format);
+RT_EXPORT_STUB(__imp__XeCryptBnQwBeSigCreate);
+RT_EXPORT_STUB(__imp__XeCryptBnQwBeSigFormat);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeModExp);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeModExpRoot);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeModInv);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeModMul);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeRsaKeyGen);
+RT_EXPORT_STUB(__imp__XeCryptBnQw_SwapDwQw);
+RT_EXPORT_STUB(__imp__XeCryptBnQw_SwapLeBe);
+RT_EXPORT_STUB(__imp__XeCryptChainAndSumMac);
+RT_EXPORT_STUB(__imp__XeCryptHmacMd5Init);
+RT_EXPORT_STUB(__imp__XeCryptHmacMd5Update);
+RT_EXPORT_STUB(__imp__XeCryptHmacMd5Final);
+RT_EXPORT_STUB(__imp__XeCryptHmacMd5);
+RT_EXPORT_STUB(__imp__XeCryptMd5Init);
+RT_EXPORT_STUB(__imp__XeCryptMd5Update);
+RT_EXPORT_STUB(__imp__XeCryptMd5Final);
+RT_EXPORT_STUB(__imp__XeCryptMd5);
+RT_EXPORT_STUB(__imp__XeCryptParveEcb);
+RT_EXPORT_STUB(__imp__XeCryptParveCbcMac);
+RT_EXPORT_STUB(__imp__XeCryptRotSumSha);
+RT_EXPORT_STUB(__imp__XeCryptSha256);
+RT_EXPORT_STUB(__imp__XeCryptSha384Init);
+RT_EXPORT_STUB(__imp__XeCryptSha384Update);
+RT_EXPORT_STUB(__imp__XeCryptSha384Final);
+RT_EXPORT_STUB(__imp__XeCryptSha384);
+RT_EXPORT_STUB(__imp__XeCryptSha512Init);
+RT_EXPORT_STUB(__imp__XeCryptSha512Update);
+RT_EXPORT_STUB(__imp__XeCryptSha512Final);
+RT_EXPORT_STUB(__imp__XeCryptSha512);
+RT_EXPORT_STUB(__imp__XeCryptBnQwNeCompare);
+RT_EXPORT_STUB(__imp__XeKeysGetFactoryChallenge);
+RT_EXPORT_STUB(__imp__XeKeysSetFactoryResponse);
+RT_EXPORT_STUB(__imp__XeKeysInitializeFuses);
+RT_EXPORT_STUB(__imp__XeKeysSaveBootLoader);
+RT_EXPORT_STUB(__imp__XeKeysSaveKeyVault);
+RT_EXPORT_STUB(__imp__XeKeysGetStatus);
+RT_EXPORT_STUB(__imp__XeKeysGeneratePrivateKey);
+RT_EXPORT_STUB(__imp__XeKeysSetKey);
+RT_EXPORT_STUB(__imp__XeKeysGenerateRandomKey);
+RT_EXPORT_STUB(__imp__XeKeysGetDigest);
+RT_EXPORT_STUB(__imp__XeKeysGetConsoleID);
+RT_EXPORT_STUB(__imp__XeKeysGetConsoleType);
+RT_EXPORT_STUB(__imp__XeKeysQwNeRsaPrvCrypt);
+RT_EXPORT_STUB(__imp__XeKeysAesCbc);
+RT_EXPORT_STUB(__imp__XeKeysDes2Cbc);
+RT_EXPORT_STUB(__imp__XeKeysDesCbc);
+RT_EXPORT_STUB(__imp__XeKeysSaveBootLoaderEx);
+RT_EXPORT_STUB(__imp__XeKeysDes2CbcUsingKey);
+RT_EXPORT_STUB(__imp__XeKeysDesCbcUsingKey);
+RT_EXPORT_STUB(__imp__XeKeysObfuscate);
+RT_EXPORT_STUB(__imp__XeKeysUnObfuscate);
+RT_EXPORT_STUB(__imp__XeKeysVerifyRSASignature);
+RT_EXPORT_STUB(__imp__XeKeysSaveSystemUpdate);
+RT_EXPORT_STUB(__imp__XeKeysLockSystemUpdate);
+RT_EXPORT_STUB(__imp__XeKeysExecute);
+RT_EXPORT_STUB(__imp__XeKeysGetVersions);
+RT_EXPORT_STUB(__imp__XeKeysSetRevocationList);
+RT_EXPORT_STUB(__imp__XeKeysSecurityInitialize);
+RT_EXPORT_STUB(__imp__XeKeysSecurityLoadSettings);
+RT_EXPORT_STUB(__imp__XeKeysSecuritySaveSettings);
+RT_EXPORT_STUB(__imp__XeKeysSecuritySetDetected);
+RT_EXPORT_STUB(__imp__XeKeysSecuritySetActivated);
+RT_EXPORT_STUB(__imp__XeKeysDvdAuthAP25InstallTable);
+RT_EXPORT_STUB(__imp__XeKeysDvdAuthAP25GetTableVersion);
+RT_EXPORT_STUB(__imp__XeKeysGetProtectedFlag);
+RT_EXPORT_STUB(__imp__XeKeysGetUpdateSequence);
+RT_EXPORT_STUB(__imp__XeKeysDvdAuthExActivate);
+RT_EXPORT_STUB(__imp__XeKeysRevokeSaveSettings);
+RT_EXPORT_STUB(__imp__XeKeysLoadKeyVault);
+RT_EXPORT_STUB(__imp__XeKeysRevokeUpdateDynamic);
+RT_EXPORT_STUB(__imp__XeKeysSecuritySetStat);
+RT_EXPORT_STUB(__imp__XeKeysFcrtLoad);
+RT_EXPORT_STUB(__imp__XeKeysFcrtSave);
+RT_EXPORT_STUB(__imp__XeKeysFcrtSet);
+RT_EXPORT_STUB(__imp__XeKeysRevokeIsDeviceRevoked);
+RT_EXPORT_STUB(__imp__XeKeysDvdAuthExSave);
+RT_EXPORT_STUB(__imp__XeKeysDvdAuthExInstall);
+RT_EXPORT_STUB(__imp__XeKeysObfuscateEx);
+RT_EXPORT_STUB(__imp__XeKeysUnObfuscateEx);
+RT_EXPORT_STUB(__imp__XeKeysVerifyPIRSSignature);
+RT_EXPORT_STUB(__imp__XeCryptAesCtr);
+RT_EXPORT_STUB(__imp__XeCryptAesCbcMac);
+RT_EXPORT_STUB(__imp__XeCryptAesDmMac);
+RT_EXPORT_STUB(__imp__XeKeysGetTruncatedSecondaryConsoleId);
+RT_EXPORT_STUB(__imp__XeCryptSha224Init);
+RT_EXPORT_STUB(__imp__XeCryptAesCreateKeySchedule);
+RT_EXPORT_STUB(__imp__XeCryptAesEncryptOne);
+RT_EXPORT_STUB(__imp__XeCryptAesDecryptOne);
+RT_EXPORT_STUB(__imp__XeCryptAesCbcEncrypt);
+RT_EXPORT_STUB(__imp__XeCryptAesCbcDecrypt);
+RT_EXPORT_STUB(__imp__XeCryptAesGcmInitialize);
+RT_EXPORT_STUB(__imp__XeCryptAesGcmUpdate);
+RT_EXPORT_STUB(__imp__XeCryptAesGcmFinalize);
+RT_EXPORT_STUB(__imp__XeCryptEccGetCurveParameters);
+RT_EXPORT_STUB(__imp__XeCryptEccEcdhGenerateKeypair);
+RT_EXPORT_STUB(__imp__XeCryptEccEcdhExponentiate);
+RT_EXPORT_STUB(__imp__XeCryptEccEcdsaGenerateSignature);
+RT_EXPORT_STUB(__imp__XeCryptEccEcdsaVerifySignature);
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__XeKeysGetKey, rex::kernel::xboxkrnl::XeKeysGetKey_entry)
-REX_EXPORT(__imp__XeKeysGetKeyProperties, rex::kernel::xboxkrnl::XeKeysGetKeyProperties_entry)
-REX_EXPORT(__imp__XeKeysGetMediaID, rex::kernel::xboxkrnl::XeKeysGetMediaID_entry)
-REX_EXPORT(__imp__XeKeysExGetKey, rex::kernel::xboxkrnl::XeKeysExGetKey_entry)
-REX_EXPORT(__imp__DevAuthGetStatistics, rex::kernel::xboxkrnl::DevAuthGetStatistics_entry)
+RT_EXPORT(__imp__XeKeysGetKey, runtime::kernel::xboxkrnl::XeKeysGetKey_entry)
+RT_EXPORT(__imp__XeKeysGetKeyProperties, runtime::kernel::xboxkrnl::XeKeysGetKeyProperties_entry)
+RT_EXPORT(__imp__XeKeysGetMediaID, runtime::kernel::xboxkrnl::XeKeysGetMediaID_entry)
+RT_EXPORT(__imp__XeKeysExGetKey, runtime::kernel::xboxkrnl::XeKeysExGetKey_entry)
+RT_EXPORT(__imp__DevAuthGetStatistics, runtime::kernel::xboxkrnl::DevAuthGetStatistics_entry)
 // Zone étendue du coffre : XeKeysExSetKey (3 appels par démarrage, XAM 81A6363x) puis XeKeysExSaveKeyVault ; les 3 sites testent `blt` : 0 = écrit.
 // Rien n'est conservé (coffre absent ; XeKeysExGetKey ne retrouve rien).
-REX_EXPORT_NOEFFECT(__imp__XeKeysExSetKey, 0);
-REX_EXPORT_NOEFFECT(__imp__XeKeysExSaveKeyVault, 0);
+RT_EXPORT_NOEFFECT(__imp__XeKeysExSetKey, 0);
+RT_EXPORT_NOEFFECT(__imp__XeKeysExSaveKeyVault, 0);
 // XeKeysSetProtectedFlag(0, drapeau) : retour ignoré aux 5 sites de XAM (sub_81944890, 8185F56C, 81878804, 81876950, 818763B4).
-REX_EXPORT_NOEFFECT(__imp__XeKeysSetProtectedFlag, 0);
+RT_EXPORT_NOEFFECT(__imp__XeKeysSetProtectedFlag, 0);
 // Masques 64 bits de violations de sécurité détectées / activées : 0 = aucune (XAM 81892300, 81892368, 8189245C, 818924B4, 81A14AF8 ; le test
 // `& 0x1000` de 81A14AF8 ne s'arme pas).
-REX_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetDetected, 0);
-REX_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetActivated, 0);
+RT_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetDetected, 0);
+RT_EXPORT_NOEFFECT(__imp__XeKeysSecurityGetActivated, 0);
 
-REX_EXPORT(__imp__XeCryptRc4Key, rex::kernel::xboxkrnl::XeCryptRc4Key_entry)
-REX_EXPORT(__imp__XeCryptRc4Ecb, rex::kernel::xboxkrnl::XeCryptRc4Ecb_entry)
-REX_EXPORT(__imp__XeCryptRc4, rex::kernel::xboxkrnl::XeCryptRc4_entry)
-REX_EXPORT(__imp__XeCryptShaInit, rex::kernel::xboxkrnl::XeCryptShaInit_entry)
-REX_EXPORT(__imp__XeCryptShaUpdate, rex::kernel::xboxkrnl::XeCryptShaUpdate_entry)
-REX_EXPORT(__imp__XeCryptShaFinal, rex::kernel::xboxkrnl::XeCryptShaFinal_entry)
-REX_EXPORT(__imp__XeCryptSha, rex::kernel::xboxkrnl::XeCryptSha_entry)
-REX_EXPORT(__imp__XeCryptSha256Init, rex::kernel::xboxkrnl::XeCryptSha256Init_entry)
-REX_EXPORT(__imp__XeCryptSha256Update, rex::kernel::xboxkrnl::XeCryptSha256Update_entry)
-REX_EXPORT(__imp__XeCryptSha256Final, rex::kernel::xboxkrnl::XeCryptSha256Final_entry)
-REX_EXPORT(__imp__XeCryptBnQw_SwapDwQwLeBe, rex::kernel::xboxkrnl::XeCryptBnQw_SwapDwQwLeBe_entry)
-REX_EXPORT(__imp__XeCryptBnQwNeRsaPrvCrypt, rex::kernel::xboxkrnl::XeCryptBnQwNeRsaPrvCrypt_entry)
-REX_EXPORT(__imp__XeCryptBnQw_Copy, rex::kernel::xboxkrnl::XeCryptBnQw_Copy_entry)
-REX_EXPORT(__imp__XeCryptBnQw_Zero, rex::kernel::xboxkrnl::XeCryptBnQw_Zero_entry)
-REX_EXPORT(__imp__XeCryptBnDw_Copy, rex::kernel::xboxkrnl::XeCryptBnDw_Copy_entry)
-REX_EXPORT(__imp__XeCryptBnDw_Zero, rex::kernel::xboxkrnl::XeCryptBnDw_Zero_entry)
-REX_EXPORT(__imp__XeCryptBnQwNeRsaPubCrypt, rex::kernel::xboxkrnl::XeCryptBnQwNeRsaPubCrypt_entry)
-REX_EXPORT(__imp__XeCryptBnDwLePkcs1Verify, rex::kernel::xboxkrnl::XeCryptBnDwLePkcs1Verify_entry)
-REX_EXPORT(__imp__XeCryptRandom, rex::kernel::xboxkrnl::XeCryptRandom_entry)
-REX_EXPORT(__imp__XeCryptDesKey, rex::kernel::xboxkrnl::XeCryptDesKey_entry)
-REX_EXPORT(__imp__XeCryptDesEcb, rex::kernel::xboxkrnl::XeCryptDesEcb_entry)
-REX_EXPORT(__imp__XeCryptDesCbc, rex::kernel::xboxkrnl::XeCryptDesCbc_entry)
-REX_EXPORT(__imp__XeCryptHmacShaVerify, rex::kernel::xboxkrnl::XeCryptHmacShaVerify_entry)
-REX_EXPORT(__imp__XeCryptBnQwBeSigVerify, rex::kernel::xboxkrnl::XeCryptBnQwBeSigVerify_entry)
-REX_EXPORT(__imp__XeCryptDesParity, rex::kernel::xboxkrnl::XeCryptDesParity_entry)
-REX_EXPORT(__imp__XeCryptDes3Key, rex::kernel::xboxkrnl::XeCryptDes3Key_entry)
-REX_EXPORT(__imp__XeCryptDes3Ecb, rex::kernel::xboxkrnl::XeCryptDes3Ecb_entry)
-REX_EXPORT(__imp__XeCryptDes3Cbc, rex::kernel::xboxkrnl::XeCryptDes3Cbc_entry)
-REX_EXPORT(__imp__XeCryptAesKey, rex::kernel::xboxkrnl::XeCryptAesKey_entry)
-REX_EXPORT(__imp__XeCryptAesEcb, rex::kernel::xboxkrnl::XeCryptAesEcb_entry)
-REX_EXPORT(__imp__XeCryptAesCbc, rex::kernel::xboxkrnl::XeCryptAesCbc_entry)
-REX_EXPORT(__imp__XeCryptHmacSha, rex::kernel::xboxkrnl::XeCryptHmacSha_entry)
-REX_EXPORT(__imp__XeCryptHmacShaInit, rex::kernel::xboxkrnl::XeCryptHmacShaInit_entry)
-REX_EXPORT(__imp__XeCryptHmacShaUpdate, rex::kernel::xboxkrnl::XeCryptHmacShaUpdate_entry)
-REX_EXPORT(__imp__XeCryptHmacShaFinal, rex::kernel::xboxkrnl::XeCryptHmacShaFinal_entry)
-REX_EXPORT(__imp__XeKeysHmacSha, rex::kernel::xboxkrnl::XeKeysHmacSha_entry)
-REX_EXPORT(__imp__XeKeysAesCbcUsingKey, rex::kernel::xboxkrnl::XeKeysAesCbcUsingKey_entry)
-REX_EXPORT(__imp__XeKeysObscureKey, rex::kernel::xboxkrnl::XeKeysObscureKey_entry)
-REX_EXPORT(__imp__XeKeysHmacShaUsingKey, rex::kernel::xboxkrnl::XeKeysHmacShaUsingKey_entry)
-REX_EXPORT(__imp__XeKeysConsolePrivateKeySign,
-           rex::kernel::xboxkrnl::XeKeysConsolePrivateKeySign_entry)
-REX_EXPORT(__imp__XeKeysConsoleSignatureVerification,
-           rex::kernel::xboxkrnl::XeKeysConsoleSignatureVerification_entry)
+RT_EXPORT(__imp__XeCryptRc4Key, runtime::kernel::xboxkrnl::XeCryptRc4Key_entry)
+RT_EXPORT(__imp__XeCryptRc4Ecb, runtime::kernel::xboxkrnl::XeCryptRc4Ecb_entry)
+RT_EXPORT(__imp__XeCryptRc4, runtime::kernel::xboxkrnl::XeCryptRc4_entry)
+RT_EXPORT(__imp__XeCryptShaInit, runtime::kernel::xboxkrnl::XeCryptShaInit_entry)
+RT_EXPORT(__imp__XeCryptShaUpdate, runtime::kernel::xboxkrnl::XeCryptShaUpdate_entry)
+RT_EXPORT(__imp__XeCryptShaFinal, runtime::kernel::xboxkrnl::XeCryptShaFinal_entry)
+RT_EXPORT(__imp__XeCryptSha, runtime::kernel::xboxkrnl::XeCryptSha_entry)
+RT_EXPORT(__imp__XeCryptSha256Init, runtime::kernel::xboxkrnl::XeCryptSha256Init_entry)
+RT_EXPORT(__imp__XeCryptSha256Update, runtime::kernel::xboxkrnl::XeCryptSha256Update_entry)
+RT_EXPORT(__imp__XeCryptSha256Final, runtime::kernel::xboxkrnl::XeCryptSha256Final_entry)
+RT_EXPORT(__imp__XeCryptBnQw_SwapDwQwLeBe, runtime::kernel::xboxkrnl::XeCryptBnQw_SwapDwQwLeBe_entry)
+RT_EXPORT(__imp__XeCryptBnQwNeRsaPrvCrypt, runtime::kernel::xboxkrnl::XeCryptBnQwNeRsaPrvCrypt_entry)
+RT_EXPORT(__imp__XeCryptBnQw_Copy, runtime::kernel::xboxkrnl::XeCryptBnQw_Copy_entry)
+RT_EXPORT(__imp__XeCryptBnQw_Zero, runtime::kernel::xboxkrnl::XeCryptBnQw_Zero_entry)
+RT_EXPORT(__imp__XeCryptBnDw_Copy, runtime::kernel::xboxkrnl::XeCryptBnDw_Copy_entry)
+RT_EXPORT(__imp__XeCryptBnDw_Zero, runtime::kernel::xboxkrnl::XeCryptBnDw_Zero_entry)
+RT_EXPORT(__imp__XeCryptBnQwNeRsaPubCrypt, runtime::kernel::xboxkrnl::XeCryptBnQwNeRsaPubCrypt_entry)
+RT_EXPORT(__imp__XeCryptBnDwLePkcs1Verify, runtime::kernel::xboxkrnl::XeCryptBnDwLePkcs1Verify_entry)
+RT_EXPORT(__imp__XeCryptRandom, runtime::kernel::xboxkrnl::XeCryptRandom_entry)
+RT_EXPORT(__imp__XeCryptDesKey, runtime::kernel::xboxkrnl::XeCryptDesKey_entry)
+RT_EXPORT(__imp__XeCryptDesEcb, runtime::kernel::xboxkrnl::XeCryptDesEcb_entry)
+RT_EXPORT(__imp__XeCryptDesCbc, runtime::kernel::xboxkrnl::XeCryptDesCbc_entry)
+RT_EXPORT(__imp__XeCryptHmacShaVerify, runtime::kernel::xboxkrnl::XeCryptHmacShaVerify_entry)
+RT_EXPORT(__imp__XeCryptBnQwBeSigVerify, runtime::kernel::xboxkrnl::XeCryptBnQwBeSigVerify_entry)
+RT_EXPORT(__imp__XeCryptDesParity, runtime::kernel::xboxkrnl::XeCryptDesParity_entry)
+RT_EXPORT(__imp__XeCryptDes3Key, runtime::kernel::xboxkrnl::XeCryptDes3Key_entry)
+RT_EXPORT(__imp__XeCryptDes3Ecb, runtime::kernel::xboxkrnl::XeCryptDes3Ecb_entry)
+RT_EXPORT(__imp__XeCryptDes3Cbc, runtime::kernel::xboxkrnl::XeCryptDes3Cbc_entry)
+RT_EXPORT(__imp__XeCryptAesKey, runtime::kernel::xboxkrnl::XeCryptAesKey_entry)
+RT_EXPORT(__imp__XeCryptAesEcb, runtime::kernel::xboxkrnl::XeCryptAesEcb_entry)
+RT_EXPORT(__imp__XeCryptAesCbc, runtime::kernel::xboxkrnl::XeCryptAesCbc_entry)
+RT_EXPORT(__imp__XeCryptHmacSha, runtime::kernel::xboxkrnl::XeCryptHmacSha_entry)
+RT_EXPORT(__imp__XeCryptHmacShaInit, runtime::kernel::xboxkrnl::XeCryptHmacShaInit_entry)
+RT_EXPORT(__imp__XeCryptHmacShaUpdate, runtime::kernel::xboxkrnl::XeCryptHmacShaUpdate_entry)
+RT_EXPORT(__imp__XeCryptHmacShaFinal, runtime::kernel::xboxkrnl::XeCryptHmacShaFinal_entry)
+RT_EXPORT(__imp__XeKeysHmacSha, runtime::kernel::xboxkrnl::XeKeysHmacSha_entry)
+RT_EXPORT(__imp__XeKeysAesCbcUsingKey, runtime::kernel::xboxkrnl::XeKeysAesCbcUsingKey_entry)
+RT_EXPORT(__imp__XeKeysObscureKey, runtime::kernel::xboxkrnl::XeKeysObscureKey_entry)
+RT_EXPORT(__imp__XeKeysHmacShaUsingKey, runtime::kernel::xboxkrnl::XeKeysHmacShaUsingKey_entry)
+RT_EXPORT(__imp__XeKeysConsolePrivateKeySign,
+           runtime::kernel::xboxkrnl::XeKeysConsolePrivateKeySign_entry)
+RT_EXPORT(__imp__XeKeysConsoleSignatureVerification,
+           runtime::kernel::xboxkrnl::XeKeysConsoleSignatureVerification_entry)
 
-REX_EXPORT_STUB(__imp__DevAuthShouldAlwaysEnforce);
+RT_EXPORT_STUB(__imp__DevAuthShouldAlwaysEnforce);

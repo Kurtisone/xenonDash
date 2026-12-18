@@ -46,7 +46,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 
 ### 13604 update zip: file usage (inventory 16/12)
 
-Measured: Dashboard boot 90 s `--log_level=trace` no sensor → Welcome ✓; Hub (replayed `rec6`) mounts `…01 …02 …08` only. VFS traces mounts only; ⚠ reads inside a package / `media:` not traced. Static: strings (ASCII/UTF-16BE) in decoded images of `flash/*.xex` + `sep/*.xex|lex` (`oddupd1-3`, `extender` not decodable by `rexglue dump-xex`).
+Measured: Dashboard boot 90 s `--log_level=trace` no sensor → Welcome ✓; Hub (replayed `rec6`) mounts `…01 …02 …08` only. VFS traces mounts only; ⚠ reads inside a package / `media:` not traced. Static: strings (ASCII/UTF-16BE) in decoded images of `flash/*.xex` + `sep/*.xex|lex` (`oddupd1-3`, `extender` not decodable by `runtime dump-xex`).
 
 | file | status |
 |---|---|

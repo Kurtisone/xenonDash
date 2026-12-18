@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/null_entry.h>
-#include <rex/filesystem/devices/null_file.h>
+#include <runtime/filesystem/devices/null_entry.h>
+#include <runtime/filesystem/devices/null_file.h>
 
-#include <rex/filesystem.h>
-#include <rex/filesystem/device.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory/mapped_memory.h>
-#include <rex/string.h>
+#include <runtime/filesystem.h>
+#include <runtime/filesystem/device.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory/mapped_memory.h>
+#include <runtime/string.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 NullEntry::NullEntry(Device* device, Entry* parent, std::string path)
     : Entry(device, parent, path) {}
@@ -43,7 +43,7 @@ NullEntry* NullEntry::Create(Device* device, Entry* parent, const std::string& p
 X_STATUS NullEntry::Open(uint32_t desired_access, File** out_file) {
   if (is_read_only() &&
       (desired_access & (FileAccess::kFileWriteData | FileAccess::kFileAppendData))) {
-    REXFS_ERROR("Attempting to open file for write access on read-only device");
+    RTFS_ERROR("Attempting to open file for write access on read-only device");
     return X_STATUS_ACCESS_DENIED;
   }
 
@@ -51,4 +51,4 @@ X_STATUS NullEntry::Open(uint32_t desired_access, File** out_file) {
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

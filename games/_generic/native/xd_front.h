@@ -5,14 +5,14 @@
 #include <cstdint>
 #include <vector>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
-namespace rex {
+namespace runtime {
 class Runtime;
 }
 
 // Cree le noyau ngpu_core, le fil de rendu et le GPU nul ; appele une fois apres le demarrage du runtime.
-void XdFrontStart(rex::Runtime* runtime);
+void XdFrontStart(runtime::Runtime* runtime);
 // Vrai quand le dessin vient du flux de commandes (processeur de commandes du plugin xenos + NativeCommandSink) et non des crochets
 // D3D : jeux dont le peripherique ne porte pas les shaders (Trials Fusion : docs/jeux.md). Decide avant le demarrage du runtime.
 bool XdFrontWantsCommandSink();

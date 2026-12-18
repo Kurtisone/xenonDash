@@ -12,14 +12,14 @@
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
-#include <rex/audio/audio_system.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/audio/audio_system.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "kernel_audio_guard.h"
 #include "kernel_runtime_fn.h"
@@ -38,7 +38,7 @@ std::atomic<bool> g_title_client[kMaxClients];
 namespace dash::audioguard {
 
 int UnregisterTitleClients() {
-  auto* audio = static_cast<rex::audio::AudioSystem*>(rex::Runtime::instance()->audio_system());
+  auto* audio = static_cast<runtime::audio::AudioSystem*>(runtime::Runtime::instance()->audio_system());
   int n = 0;
   std::unique_lock lock(g_mutex);
   for (uint32_t i = 0; i < kMaxClients; ++i) {
@@ -53,7 +53,7 @@ int UnregisterTitleClients() {
 }  // namespace dash::audioguard
 
 // XAudioRegisterRenderDriverClient(PXAUDIO_CALLBACK* callback, DWORD* driver) : *driver = 0x4155 0000 | indice.
-REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
+RT_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioRegisterRenderDriverClient");
   const uint32_t driver_ptr = ctx.r4.u32;
   fn(ctx, base);
@@ -61,15 +61,15 @@ REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverClient) {
     const uint32_t v = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + driver_ptr));
     if ((v & 0xFFFF0000u) == 0x41550000u && (v & 0xFFFFu) < kMaxClients) {
       g_registered[v & 0xFFFFu] = true;
-      auto* thread = rex::system::XThread::IsInThread() ? rex::system::XThread::GetCurrentThread() : nullptr;
+      auto* thread = runtime::system::XThread::IsInThread() ? runtime::system::XThread::GetCurrentThread() : nullptr;
       g_title_client[v & 0xFFFFu] =
-          thread && thread->guest_object<rex::system::X_KTHREAD>()->process_type == rex::system::X_PROCTYPE_USER;
+          thread && thread->guest_object<runtime::system::X_KTHREAD>()->process_type == runtime::system::X_PROCTYPE_USER;
     }
   }
 }
 
 // XAudioUnregisterRenderDriverClient(driver)
-REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
+RT_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioUnregisterRenderDriverClient");
   const uint32_t v = ctx.r3.u32;
   std::unique_lock lock(g_mutex);
@@ -81,7 +81,7 @@ REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverClient) {
 }
 
 // XAudioSubmitRenderDriverFrame(driver, samples)
-REX_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
+RT_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XAudioSubmitRenderDriverFrame");
   const uint32_t v = ctx.r3.u32;
   std::shared_lock lock(g_mutex);
@@ -97,9 +97,9 @@ REX_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
 // f1 nul ou ancien, la division par zéro lève SIGFPE (exceptions flottantes hôtes démasquées par le code invité).
 // Valeur renvoyée : 1.0 pour chaque lecture (niveau, seuil, durées), pas de ducker actif.
 #define DASH_DUCKER_GET(name) \
-  REX_HOOK_RAW(__imp__##name) { (void)base; ctx.f1.f64 = 1.0; ctx.r3.u64 = 0; }
+  RT_HOOK_RAW(__imp__##name) { (void)base; ctx.f1.f64 = 1.0; ctx.r3.u64 = 0; }
 #define DASH_DUCKER_SET(name) \
-  REX_HOOK_RAW(__imp__##name) { (void)base; ctx.r3.u64 = 0; }
+  RT_HOOK_RAW(__imp__##name) { (void)base; ctx.r3.u64 = 0; }
 DASH_DUCKER_GET(XAudioGetDuckerLevel)
 DASH_DUCKER_GET(XAudioGetDuckerThreshold)
 DASH_DUCKER_GET(XAudioGetDuckerAttackTime)

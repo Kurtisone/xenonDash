@@ -6,58 +6,58 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/file.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/string/numeric.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xam/content_device.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xtypes.h>
+#include <runtime/filesystem/file.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/string/numeric.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xam/content_device.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 void AddODDContentTest(object_ref<XStaticEnumerator<XCONTENT_AGGREGATE_DATA>> e,
                        XContentType content_type) {
-  auto root_entry = REX_KERNEL_FS()->ResolvePath("game:\\Content\\0000000000000000");
+  auto root_entry = RT_KERNEL_FS()->ResolvePath("game:\\Content\\0000000000000000");
   if (!root_entry) {
     return;
   }
 
   auto content_type_path = fmt::format("{:08X}", uint32_t(content_type));
 
-  rex::filesystem::WildcardEngine title_find_engine;
+  runtime::filesystem::WildcardEngine title_find_engine;
   title_find_engine.SetRule("????????");
 
-  rex::filesystem::WildcardEngine content_find_engine;
+  runtime::filesystem::WildcardEngine content_find_engine;
   content_find_engine.SetRule("????????????????");
 
   size_t title_find_index = 0;
-  rex::filesystem::Entry* title_entry;
+  runtime::filesystem::Entry* title_entry;
   for (;;) {
     title_entry = root_entry->IterateChildren(title_find_engine, &title_find_index);
     if (!title_entry) {
       break;
     }
 
-    auto title_id = rex::string::from_string<uint32_t>(title_entry->name(), true);
+    auto title_id = runtime::string::from_string<uint32_t>(title_entry->name(), true);
 
     auto content_root_entry = title_entry->ResolvePath(content_type_path);
     if (content_root_entry) {
       size_t content_find_index = 0;
-      rex::filesystem::Entry* content_entry;
+      runtime::filesystem::Entry* content_entry;
       for (;;) {
         content_entry =
             content_root_entry->IterateChildren(content_find_engine, &content_find_index);
@@ -88,7 +88,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
     return X_E_INVALIDARG;
   }
 
-  auto e = make_object<XStaticEnumerator<XCONTENT_AGGREGATE_DATA>>(REX_KERNEL_STATE(), 1);
+  auto e = make_object<XStaticEnumerator<XCONTENT_AGGREGATE_DATA>>(RT_KERNEL_STATE(), 1);
   X_KENUMERATOR_CONTENT_AGGREGATE* extra;
   auto result = e->Initialize(0xFF, 0xFE, 0x2000E, 0x20010, 0, &extra);
   if (XFAILED(result)) {
@@ -100,13 +100,13 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
 
   auto content_type_enum = XContentType(uint32_t(content_type));
 
-  uint64_t userxuid = REX_KERNEL_STATE()->user_profile()->xuid();
+  uint64_t userxuid = RT_KERNEL_STATE()->user_profile()->xuid();
 
   if (!device_info || device_info->device_type == DeviceType::HDD) {
     // Fetch any alternate title IDs defined in the XEX header
     // (used by games to load saves from other titles, etc)
     std::vector<uint32_t> title_ids{kCurrentlyRunningTitleId};
-    auto exe_module = REX_KERNEL_STATE()->GetExecutableModule();
+    auto exe_module = RT_KERNEL_STATE()->GetExecutableModule();
     if (exe_module && exe_module->xex_module()) {
       const auto& alt_ids = exe_module->xex_module()->opt_alternate_title_ids();
       std::copy(alt_ids.cbegin(), alt_ids.cend(), std::back_inserter(title_ids));
@@ -114,7 +114,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
 
     for (auto& title_id : title_ids) {
       // Get user-specific content
-      auto content_datas = REX_KERNEL_STATE()->content_manager()->ListContent(
+      auto content_datas = RT_KERNEL_STATE()->content_manager()->ListContent(
           static_cast<uint32_t>(DummyDeviceId::HDD), xuid, content_type_enum, title_id);
       for (const auto& content_data : content_datas) {
         auto item = e->AppendItem();
@@ -126,7 +126,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
 
       // Also get common content (xuid=0)
       if (userxuid != 0) {
-        auto common_datas = REX_KERNEL_STATE()->content_manager()->ListContent(
+        auto common_datas = RT_KERNEL_STATE()->content_manager()->ListContent(
             static_cast<uint32_t>(DummyDeviceId::HDD), 0, content_type_enum, title_id);
         for (const auto& content_data : common_datas) {
           auto item = e->AppendItem();
@@ -143,7 +143,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
     AddODDContentTest(e, content_type_enum);
   }
 
-  REXKRNL_DEBUG("XamContentAggregateCreateEnumerator: added {} items to enumerator",
+  RTKRNL_DEBUG("XamContentAggregateCreateEnumerator: added {} items to enumerator",
                 e->item_count());
 
   *handle_out = e->handle();
@@ -152,7 +152,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamContentAggregateCreateEnumerator,
-           rex::kernel::xam::XamContentAggregateCreateEnumerator_entry)
+RT_EXPORT(__imp__XamContentAggregateCreateEnumerator,
+           runtime::kernel::xam::XamContentAggregateCreateEnumerator_entry)

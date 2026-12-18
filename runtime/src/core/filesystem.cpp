@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 
-namespace rex {
+namespace runtime {
 namespace filesystem {
 
 bool CreateParentFolder(const std::filesystem::path& path) {
@@ -27,4 +27,4 @@ bool CreateParentFolder(const std::filesystem::path& path) {
 }
 
 }  // namespace filesystem
-}  // namespace rex
+}  // namespace runtime

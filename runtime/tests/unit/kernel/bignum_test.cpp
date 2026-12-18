@@ -6,8 +6,8 @@
 
 #include "kernel/xboxkrnl/bignum.h"
 
-using rex::kernel::xboxkrnl::bn::Num;
-namespace bn = rex::kernel::xboxkrnl::bn;
+using runtime::kernel::xboxkrnl::bn::Num;
+namespace bn = runtime::kernel::xboxkrnl::bn;
 
 namespace {
 

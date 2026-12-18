@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include <rex/hook.h>
+#include <runtime/hook.h>
 
 #include "generated/default/skate1_init.h"
 
@@ -37,7 +37,7 @@ constexpr uint32_t kTextBuffer = 0x831BA8E8;     // where the game formats its e
 constexpr uint32_t kTextBufferSize = 128;
 constexpr uint32_t kScreenManager = 0x831AB1C8;  // the first argument to reload a page
 
-std::function<rex::ReXApp::VideoSettings()> g_source;
+std::function<runtime::RuntimeApp::VideoSettings()> g_source;
 bool g_video_page = false;
 
 struct Row {
@@ -52,7 +52,7 @@ std::string Format(const char* format, Args... args) {
   return text;
 }
 
-void AddChoice(std::vector<Row>& rows, rex::ui::QuitDialog::FrameRate choice) {
+void AddChoice(std::vector<Row>& rows, runtime::ui::QuitDialog::FrameRate choice) {
   if (choice.rates.empty()) return;
   rows.push_back({Format(choice.format, choice.current), [choice](int direction) {
                     const int count = int(choice.rates.size());
@@ -73,8 +73,8 @@ std::vector<Row> Rows() {
   AddChoice(rows, std::move(settings.aspect));
   if (settings.vsync.set) {
     const auto vsync = std::move(settings.vsync);
-    rows.push_back({vsync.enabled ? rex::ui::QuitDialog::Text("VSync: On", "VSync : Oui")
-                                  : rex::ui::QuitDialog::Text("VSync: Off", "VSync : Non"),
+    rows.push_back({vsync.enabled ? runtime::ui::QuitDialog::Text("VSync: On", "VSync : Oui")
+                                  : runtime::ui::QuitDialog::Text("VSync: Off", "VSync : Non"),
                     [vsync](int) { vsync.set(!vsync.enabled); }});
   }
   return rows;
@@ -95,13 +95,13 @@ std::string MenuText(const std::string& text) {
 }
 
 const char* VideoTitle() {
-  return rex::ui::QuitDialog::Text("VIDEO SETTINGS", "PARAMETRES VIDEO");
+  return runtime::ui::QuitDialog::Text("VIDEO SETTINGS", "PARAMETRES VIDEO");
 }
 
 // The script stays on the list: its other pages have a life of their own.
 void ReloadPage(PPCContext& ctx, uint8_t* base, uint32_t object) {
-  ctx.r3.u64 = REX_LOAD_U32(kScreenManager);
-  ctx.r4.u64 = REX_LOAD_U32(object + kScreen);
+  ctx.r3.u64 = RT_LOAD_U32(kScreenManager);
+  ctx.r4.u64 = RT_LOAD_U32(object + kScreen);
   ctx.r5.u64 = kOptionsPage;
   __imp__sub_82464F40(ctx, base);
 }
@@ -109,33 +109,33 @@ void ReloadPage(PPCContext& ctx, uint8_t* base, uint32_t object) {
 void OpenVideoPage(PPCContext& ctx, uint8_t* base) {
   const uint32_t object = ctx.r3.u32;
   g_video_page = true;
-  REX_STORE_U32(object + kSelected, 0);
-  REX_STORE_U32(object + kPage, kVideoPage);
+  RT_STORE_U32(object + kSelected, 0);
+  RT_STORE_U32(object + kPage, kVideoPage);
   ReloadPage(ctx, base, object);
 }
 
 bool IsOptions(const PPCContext& ctx, uint8_t* base) {
-  if (REX_LOAD_U32(ctx.r3.u32 + kPage) != kOptionsPage) return false;
+  if (RT_LOAD_U32(ctx.r3.u32 + kPage) != kOptionsPage) return false;
   PPCContext manager = ctx;
   __imp__sub_82386D28(manager, base);
-  return REX_LOAD_U32(manager.r3.u32 + kPauseMenu) == ctx.r3.u32 ||
-         REX_LOAD_U32(manager.r3.u32 + kMainOptions) == ctx.r3.u32;
+  return RT_LOAD_U32(manager.r3.u32 + kPauseMenu) == ctx.r3.u32 ||
+         RT_LOAD_U32(manager.r3.u32 + kMainOptions) == ctx.r3.u32;
 }
 
 }  // namespace
 
-void SetPauseSettingsSource(std::function<rex::ReXApp::VideoSettings()> source) {
+void SetPauseSettingsSource(std::function<runtime::RuntimeApp::VideoSettings()> source) {
   g_source = std::move(source);
 }
 
 void UpdateSettingsLanguage(uint8_t* base) {
-  const uint32_t language = REX_LOAD_U32(kLanguage);
-  rex::ui::QuitDialog::SetFrench(language == REX_LOAD_U32(kLanguages + 48 * kFrench + 4));
+  const uint32_t language = RT_LOAD_U32(kLanguage);
+  runtime::ui::QuitDialog::SetFrench(language == RT_LOAD_U32(kLanguages + 48 * kFrench + 4));
 }
 
 // Number of entries
-REX_HOOK_RAW(sub_82363B58) {
-  const uint32_t page = REX_LOAD_U32(ctx.r3.u32 + kPage);
+RT_HOOK_RAW(sub_82363B58) {
+  const uint32_t page = RT_LOAD_U32(ctx.r3.u32 + kPage);
   if (page != kVideoPage) g_video_page = false;
   if (g_video_page) {
     ctx.r3.u64 = Rows().size();
@@ -147,7 +147,7 @@ REX_HOOK_RAW(sub_82363B58) {
 }
 
 // Text of an entry
-REX_HOOK_RAW(sub_823635D0) {
+RT_HOOK_RAW(sub_823635D0) {
   std::string text;
   if (g_video_page) {
     const auto rows = Rows();
@@ -166,7 +166,7 @@ REX_HOOK_RAW(sub_823635D0) {
 }
 
 // Does the entry show a game setting
-REX_HOOK_RAW(sub_82363D00) {
+RT_HOOK_RAW(sub_82363D00) {
   const bool options = IsOptions(ctx, base);
   if (g_video_page || (options && ctx.r4.u32 == 0)) {
     ctx.r3.u64 = 0;
@@ -184,8 +184,8 @@ void OnButton(PPCContext& ctx, uint8_t* base, void (*game)(PPCContext&, uint8_t*
   const uint32_t object = ctx.r3.u32;
   if (g_video_page && button == kBack) {
     g_video_page = false;
-    REX_STORE_U32(object + kSelected, 0);
-    REX_STORE_U32(object + kPage, kOptionsPage);
+    RT_STORE_U32(object + kSelected, 0);
+    RT_STORE_U32(object + kPage, kOptionsPage);
     ctx.r3.u64 = kBackSound;
     __imp__sub_82467740(ctx, base);
     ReloadPage(ctx, base, object);
@@ -193,7 +193,7 @@ void OnButton(PPCContext& ctx, uint8_t* base, void (*game)(PPCContext&, uint8_t*
     return;
   }
   if (button == kLeft || button == kRight) {
-    const uint32_t selected = REX_LOAD_U32(object + kSelected);
+    const uint32_t selected = RT_LOAD_U32(object + kSelected);
     if (g_video_page) {
       const auto rows = Rows();
       if (selected < rows.size()) rows[selected].change(button == kLeft ? -1 : 1);
@@ -203,9 +203,9 @@ void OnButton(PPCContext& ctx, uint8_t* base, void (*game)(PPCContext&, uint8_t*
     }
     if (IsOptions(ctx, base)) {
       if (selected) {
-        REX_STORE_U32(object + kSelected, selected - 1);
+        RT_STORE_U32(object + kSelected, selected - 1);
         game(ctx, base);
-        REX_STORE_U32(object + kSelected, selected);
+        RT_STORE_U32(object + kSelected, selected);
       } else {
         ctx.r3.u64 = 0;
       }
@@ -230,18 +230,18 @@ void OnChoice(PPCContext& ctx, uint8_t* base, void (*game)(PPCContext&, uint8_t*
 }  // namespace
 
 // A button on the pause menu
-REX_HOOK_RAW(sub_82364710) { OnButton(ctx, base, __imp__sub_82364710); }
+RT_HOOK_RAW(sub_82364710) { OnButton(ctx, base, __imp__sub_82364710); }
 
 // On the main menu's options
-REX_HOOK_RAW(sub_82362048) { OnButton(ctx, base, __imp__sub_82362048); }
+RT_HOOK_RAW(sub_82362048) { OnButton(ctx, base, __imp__sub_82362048); }
 
 // An entry chosen on the pause menu's options page
-REX_HOOK_RAW(sub_82365108) { OnChoice(ctx, base, __imp__sub_82365108); }
+RT_HOOK_RAW(sub_82365108) { OnChoice(ctx, base, __imp__sub_82365108); }
 
 // In the main menu's options
-REX_HOOK_RAW(sub_82362278) { OnChoice(ctx, base, __imp__sub_82362278); }
+RT_HOOK_RAW(sub_82362278) { OnChoice(ctx, base, __imp__sub_82362278); }
 
 // An entry chosen in the pause menu, on any other page
-REX_HOOK_RAW(sub_82364D48) {
+RT_HOOK_RAW(sub_82364D48) {
   if (!g_video_page) __imp__sub_82364D48(ctx, base);
 }

@@ -6,31 +6,31 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/vfs.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xfile.h>
-#include <rex/thread/mutex.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xfile.h>
+#include <runtime/thread/mutex.h>
 
 #include <span>
 
-namespace rex::system {
+namespace runtime::system {
 
-XFile::XFile(KernelState* kernel_state, rex::filesystem::File* file, bool synchronous)
+XFile::XFile(KernelState* kernel_state, runtime::filesystem::File* file, bool synchronous)
     : XObject(kernel_state, kObjectType), file_(file), is_synchronous_(synchronous) {
-  async_event_ = rex::thread::Event::CreateAutoResetEvent(false);
+  async_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(async_event_);
 }
 
 XFile::XFile() : XObject(kObjectType) {
-  async_event_ = rex::thread::Event::CreateAutoResetEvent(false);
+  async_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(async_event_);
 }
 
@@ -55,11 +55,11 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
   std::lock_guard<std::mutex> lock(file_lock_);
   assert_not_null(out_info);
 
-  rex::filesystem::Entry* entry = nullptr;
+  runtime::filesystem::Entry* entry = nullptr;
 
   if (!file_name.empty()) {
     // Only queries in the current directory are supported for now.
-    assert_true(rex::string::utf8_find_any_of(file_name, "\\") == std::string_view::npos);
+    assert_true(runtime::string::utf8_find_any_of(file_name, "\\") == std::string_view::npos);
 
     find_engine_.SetRule(file_name);
 
@@ -140,8 +140,8 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
       // that is located in the same host pages as the buffer's start and end,
       // on the GPU - and that must not trigger a race condition).
       uint32_t buffer_guest_high_address = buffer_guest_address + buffer_length - 1;
-      rex::memory::BaseHeap* buffer_start_heap = memory()->LookupHeap(buffer_guest_address);
-      const rex::memory::BaseHeap* buffer_end_heap =
+      runtime::memory::BaseHeap* buffer_start_heap = memory()->LookupHeap(buffer_guest_address);
+      const runtime::memory::BaseHeap* buffer_end_heap =
           memory()->LookupHeap(buffer_guest_high_address);
       if (!buffer_start_heap || !buffer_end_heap ||
           (buffer_start_heap->heap_type() == memory::HeapType::kGuestPhysical) !=
@@ -150,9 +150,9 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
            buffer_start_heap != buffer_end_heap)) {
         result = X_STATUS_ACCESS_VIOLATION;
       } else {
-        rex::memory::PhysicalHeap* buffer_physical_heap =
+        runtime::memory::PhysicalHeap* buffer_physical_heap =
             buffer_start_heap->heap_type() == memory::HeapType::kGuestPhysical
-                ? static_cast<rex::memory::PhysicalHeap*>(buffer_start_heap)
+                ? static_cast<runtime::memory::PhysicalHeap*>(buffer_start_heap)
                 : nullptr;
         if (buffer_physical_heap && buffer_physical_heap->QueryRangeAccess(
                                         buffer_guest_address, buffer_guest_high_address) !=
@@ -170,7 +170,7 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
           if (XSUCCEEDED(result)) {
             if (buffer_physical_heap) {
               buffer_physical_heap->TriggerCallbacks(
-                  rex::thread::global_critical_region::AcquireDirect(), buffer_guest_address,
+                  runtime::thread::global_critical_region::AcquireDirect(), buffer_guest_address,
                   buffer_length, true, true);
             }
 
@@ -209,8 +209,8 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
 
   // segments points to an array of buffer pointers of type
   // "FILE_SEGMENT_ELEMENT", but they can just be treated as normal pointers
-  rex::be<uint32_t>* segments =
-      reinterpret_cast<rex::be<uint32_t>*>(memory()->TranslateVirtual(segments_guest_address));
+  runtime::be<uint32_t>* segments =
+      reinterpret_cast<runtime::be<uint32_t>*>(memory()->TranslateVirtual(segments_guest_address));
 
   // TODO: not sure if this is meant to change depending on buffer address?
   // (only game seen using this always seems to use 4096-byte buffers)
@@ -328,7 +328,7 @@ void XFile::RemoveIOCompletionPort(uint32_t key) {
 }
 
 bool XFile::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("XFile {:08X} ({})", handle(), file_->entry()->absolute_path().c_str());
+  RTSYS_DEBUG("XFile {:08X} ({})", handle(), file_->entry()->absolute_path().c_str());
 
   if (!SaveObject(stream)) {
     return false;
@@ -337,7 +337,7 @@ bool XFile::Save(stream::ByteStream* stream) {
   stream->Write(file_->entry()->absolute_path());
   stream->Write<uint64_t>(position_);
   stream->Write(file_access());
-  stream->Write<bool>((file_->entry()->attributes() & rex::filesystem::kFileAttributeDirectory) !=
+  stream->Write<bool>((file_->entry()->attributes() & runtime::filesystem::kFileAttributeDirectory) !=
                       0);
   stream->Write<bool>(is_synchronous_);
 
@@ -358,15 +358,15 @@ object_ref<XFile> XFile::Restore(KernelState* kernel_state, stream::ByteStream* 
   auto is_directory = stream->Read<bool>();
   auto is_synchronous = stream->Read<bool>();
 
-  REXSYS_DEBUG("XFile {:08X} ({})", file->handle(), abs_path);
+  RTSYS_DEBUG("XFile {:08X} ({})", file->handle(), abs_path);
 
-  rex::filesystem::File* vfs_file = nullptr;
-  rex::filesystem::FileAction action;
+  runtime::filesystem::File* vfs_file = nullptr;
+  runtime::filesystem::FileAction action;
   auto res = kernel_state->file_system()->OpenFile(nullptr, abs_path,
-                                                   rex::filesystem::FileDisposition::kOpen, access,
+                                                   runtime::filesystem::FileDisposition::kOpen, access,
                                                    is_directory, false, &vfs_file, &action);
   if (XFAILED(res)) {
-    REXSYS_ERROR("Failed to open XFile: error {:08X}", res);
+    RTSYS_ERROR("Failed to open XFile: error {:08X}", res);
     return object_ref<XFile>(file);
   }
 
@@ -386,4 +386,4 @@ void XFile::NotifyIOCompletionPorts(XIOCompletion::IONotification& notification)
   }
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

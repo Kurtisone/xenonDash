@@ -8,9 +8,9 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/code_emitter.h>
+#include <runtime/codegen/code_emitter.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 void CodeEmitter::ensureCsrState(CsrState required) {
   if (csrState_ == required)
@@ -18,12 +18,12 @@ void CodeEmitter::ensureCsrState(CsrState required) {
 
   // Emit CSR mode change if needed
   if (required == CsrState::Vmx) {
-    line("REX_SET_FLUSH_MODE(true);");
+    line("RT_SET_FLUSH_MODE(true);");
   } else if (required == CsrState::Fpu) {
-    line("REX_SET_FLUSH_MODE(false);");
+    line("RT_SET_FLUSH_MODE(false);");
   }
 
   csrState_ = required;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

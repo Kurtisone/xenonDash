@@ -48,10 +48,10 @@ def gen_d3d_profile(rdir, recipe, dest):
         a = f"{addr(hk['address']):08X}"
         kind = hk.get("kind", "after")
         if kind == "after":    # appelle la fonction, puis transmet (arguments avant, r3 apres) au facade
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
                        f" XdFrontOnCall(0x{a}u, before, ctx.r3.u32, base); }}")
         elif kind == "before":
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ XdFrontOnCall(0x{a}u, ctx, 0, base); __imp__sub_{a}(ctx, base); }}")
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontOnCall(0x{a}u, ctx, 0, base); __imp__sub_{a}(ctx, base); }}")
     with open(os.path.join(dest, "d3d_hooks.generated.inc"), "w") as f:
         f.write("\n".join(inc) + "\n")
     return prof
@@ -105,51 +105,51 @@ def gen_generic_profile(report, dest, missing_dir):
             # les deux sont crochetees, l'appel interne imbrique dans l'enveloppe n'est pas compte deux fois.
             b = f"{inner:08X}"
             hooked["ResolveInner"] = inner
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; XdFrontResolveNest(1); __imp__sub_{a}(ctx, base);"
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; XdFrontResolveNest(1); __imp__sub_{a}(ctx, base);"
                        f" XdFrontResolveNest(-1); XdFrontOnCall(xd_profile::k_Resolve, before, ctx.r3.u32, base); }}  // Resolve")
-            inc.append(f"REX_HOOK_RAW(sub_{b}) {{ const PPCContext before = ctx; __imp__sub_{b}(ctx, base);"
+            inc.append(f"RT_HOOK_RAW(sub_{b}) {{ const PPCContext before = ctx; __imp__sub_{b}(ctx, base);"
                        f" if (!XdFrontResolveNested()) XdFrontOnCall(xd_profile::k_ResolveInner, before, ctx.r3.u32, base); }}  // ResolveInner")
             continue
-        inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
+        inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
                    f" XdFrontOnCall(xd_profile::k_{r}, before, ctx.r3.u32, base); }}  // {r}")
     a = f"{roles['Swap']:08X}"
     hooked["Swap"] = roles["Swap"]
     # Le peripherique (r3) est passe : un jeu peut en piloter plusieurs depuis plusieurs fils (front.cpp, DeviceRec).
-    inc.append(f"REX_HOOK_RAW(sub_{a}) {{ XdFrontOnSwap(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // Swap")
+    inc.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontOnSwap(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // Swap")
     if ok("GpuBeginShaderConstantF4"):   # (peripherique, pixel, premier registre, nombre) -> adresse des constantes a ecrire
         a = f"{roles['GpuBeginShaderConstantF4']:08X}"
         hooked["GpuBeginShaderConstantF4"] = roles["GpuBeginShaderConstantF4"]
-        inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32, pixel = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;"
+        inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32, pixel = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;"
                    f" __imp__sub_{a}(ctx, base); XdFrontOnGpuConstants(base, device, pixel, start, count, ctx.r3.u32); }}  // GpuBeginShaderConstantF4")
     for kind in ("Vertex", "Pixel"):
         inner, wrap = roles.get(f"Create{kind}ShaderInner"), roles[f"Create{kind}Shader"]
         if inner and ok(f"Create{kind}ShaderInner"):   # constructeur sur place (objet = r3, &info = r5, info[0] = conteneur)
             a = f"{inner:08X}"
             hooked[f"Create{kind}ShaderInner"] = inner
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t object = ctx.r3.u32; const uint32_t container = REX_LOAD_U32(ctx.r5.u32);"
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t object = ctx.r3.u32; const uint32_t container = RT_LOAD_U32(ctx.r5.u32);"
                        f" __imp__sub_{a}(ctx, base); XdFrontOnShaderCreate(base, object, container); }}  // Create{kind}ShaderInner")
         else:                                            # enveloppe publique (pFunction = r3) -> objet en r3
             a = f"{wrap:08X}"
             hooked[f"Create{kind}Shader"] = wrap
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t container = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t container = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
                        f" XdFrontOnShaderCreate(base, ctx.r3.u32, container); }}  // Create{kind}Shader")
     for kind in ("Vertex", "Pixel"):   # constructeur d'objet appele par le jeu sur un objet qu'il a alloue (objet = r3, partie physique = r4)
         ip = roles.get(f"Create{kind}ShaderInPlace")
         if ip and ok(f"Create{kind}ShaderInPlace"):
             a = f"{ip:08X}"
             hooked[f"Create{kind}ShaderInPlace"] = ip
-            inc.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t object = ctx.r3.u32, physical = ctx.r4.u32;"
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t object = ctx.r3.u32, physical = ctx.r4.u32;"
                        f" __imp__sub_{a}(ctx, base); XdFrontOnShaderCreateInPlace(base, object, physical); }}  // Create{kind}ShaderInPlace")
     open(os.path.join(dest, "d3d_hooks.generated.inc"), "w").write("\n".join(inc) + "\n")
     ng = ["// genere par tools/recipe_build.py (mode generique) : attentes de la XDK D3D, voir null_gpu.cpp"]
     a = f"{roles['WaitFence']:08X}"
-    ng.append(f"REX_HOOK_RAW(sub_{a}) {{ ngpu::NullGpuCompleteNow(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // WaitFence")
+    ng.append(f"RT_HOOK_RAW(sub_{a}) {{ ngpu::NullGpuCompleteNow(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // WaitFence")
     a = f"{roles['WaitDrain']:08X}"
-    ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
+    ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
               f" const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);"
               f" if (idp) ngpu::PutBe32(base + idp + xd_profile::kNull_drain_ptr_word, ctx.r4.u32); __imp__sub_{a}(ctx, base); }}  // WaitDrain")
     a = f"{roles['WaitSecond']:08X}"
-    ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
+    ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; ngpu::NullGpuCompleteNow(base, dev);"
               f" const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);"
               f" if (idp) ngpu::PutBe32(base + idp + xd_profile::kNull_second_word, ctx.r5.u32); __imp__sub_{a}(ctx, base); }}  // WaitSecond")
     if ok("SubmitSegment") and "pending_segments" in off:
@@ -158,7 +158,7 @@ def gen_generic_profile(report, dest, missing_dir):
         # toujours a jour : le compteur est remis a zero au retour de la soumission (mesure 15/12 : sans cela le fil principal tourne a vide).
         a = f"{roles['SubmitSegment']:08X}"
         hooked["SubmitSegment"] = roles["SubmitSegment"]
-        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
                   f" if (!XdFrontPm4Mode()) ngpu::PutBe32(base + dev + xd_profile::kNull_pending_segments, 0); }}  // SubmitSegment")
     if ok("InsertCallback"):   # (peripherique, type, fonction, contexte) : le GPU appellerait la fonction a ce point du flux (null_gpu.cpp)
         a = f"{roles['InsertCallback']:08X}"
@@ -166,7 +166,7 @@ def gen_generic_profile(report, dest, missing_dir):
         # Peripherique sans Swap (NUI) : son travail est rendu et ses Resolve relus en memoire invitee avant le rappel (front.cpp).
         ng.append("namespace ngpu { void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context); }")
         ng.append("void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);")
-        ng.append(f"REX_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
                   f" __imp__sub_{a}(ctx, base); XdFrontOnInsertCallback(base, dev); ngpu::NullGpuInsertCallback(type, fn, context); }}  // InsertCallback")
     open(os.path.join(dest, "d3d_nullgpu_hooks.generated.inc"), "w").write("\n".join(ng) + "\n")
     for r in ("WaitFence", "WaitDrain", "WaitSecond"):

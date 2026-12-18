@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/ui/menu_item.h>
+#include <runtime/ui/menu_item.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 std::unique_ptr<MenuItem> MenuItem::Create(Type type) {
@@ -82,4 +82,4 @@ void MenuItem::OnSelected() {
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

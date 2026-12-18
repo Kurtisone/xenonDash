@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/graphics/registers.h>
+#include <runtime/graphics/registers.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 namespace reg {
 
 const Register RB_COLOR_INFO::rt_register_indices[4] = {
@@ -29,4 +29,4 @@ const Register RB_BLENDCONTROL::rt_register_indices[4] = {
 };
 
 }  // namespace reg
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

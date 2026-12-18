@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmutant.h>
-#include <rex/system/xthread.h>
+#include <runtime/logging.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xmutant.h>
+#include <runtime/system/xthread.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XMutant::XMutant(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
 
@@ -26,7 +26,7 @@ XMutant::~XMutant() = default;
 void XMutant::Initialize(bool initial_owner) {
   assert_false(mutant_);
 
-  mutant_ = rex::thread::Mutant::Create(initial_owner);
+  mutant_ = runtime::thread::Mutant::Create(initial_owner);
   assert_not_null(mutant_);
 }
 
@@ -59,7 +59,7 @@ bool XMutant::Save(stream::ByteStream* stream) {
 
   uint32_t owning_thread_handle = owning_thread_ ? owning_thread_->handle() : 0;
   stream->Write<uint32_t>(owning_thread_handle);
-  REXSYS_DEBUG("XMutant {:08X} (owner: {:08X})", handle(), owning_thread_handle);
+  RTSYS_DEBUG("XMutant {:08X} (owner: {:08X})", handle(), owning_thread_handle);
 
   return true;
 }
@@ -89,4 +89,4 @@ void XMutant::WaitCallback() {
   owning_thread_ = XThread::GetCurrentThread();
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

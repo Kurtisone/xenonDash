@@ -1,4 +1,4 @@
-add_library(rexfilesystem OBJECT
+add_library(rtfilesystem OBJECT
     device.cpp
     entry.cpp
     virtual_file_system.cpp
@@ -15,22 +15,22 @@ add_library(rexfilesystem OBJECT
     devices/stfs_container_entry.cpp
     devices/stfs_container_file.cpp
 )
-add_library(rex::filesystem ALIAS rexfilesystem)
+add_library(runtime::filesystem ALIAS rtfilesystem)
 
-rex_target_pch(rexfilesystem
+rt_target_pch(rtfilesystem
     <mutex>
-    <rex/math.h>
-    <rex/string.h>
-    <rex/memory.h>
-    <rex/filesystem.h>
-    <rex/thread/mutex.h>
-    <rex/system/xtypes.h>
-    <rex/system/xmemory.h>
+    <runtime/math.h>
+    <runtime/string.h>
+    <runtime/memory.h>
+    <runtime/filesystem.h>
+    <runtime/thread/mutex.h>
+    <runtime/system/xtypes.h>
+    <runtime/system/xmemory.h>
 )
 
-target_link_libraries(rexfilesystem PUBLIC rexcore)
-target_include_directories(rexfilesystem PUBLIC
+target_link_libraries(rtfilesystem PUBLIC rtcore)
+target_include_directories(rtfilesystem PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_include_directories(rexfilesystem PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices)
+target_include_directories(rtfilesystem PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices)

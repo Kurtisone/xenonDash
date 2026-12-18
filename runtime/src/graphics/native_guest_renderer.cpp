@@ -1,4 +1,4 @@
-#include <rex/graphics/native_guest_renderer.h>
+#include <runtime/graphics/native_guest_renderer.h>
 
 #include <algorithm>
 #include <algorithm>
@@ -6,19 +6,19 @@
 #include <mutex>
 #include <string>
 
-#include <rex/cvar.h>
+#include <runtime/cvar.h>
 
 // Defined here (shared TU) rather than in a backend's command_processor.cpp
 // so both D3D12 and Vulkan see the same definition.
-REXCVAR_DEFINE_BOOL(native_render_suppress_emulated_draws, true, "GPU",
+RTCVAR_DEFINE_BOOL(native_render_suppress_emulated_draws, true, "GPU",
                     "While the registered native guest-output renderer is actively "
                     "replacing frames, skip emulated draw and resolve execution in the "
                     "command processor (PM4 parsing, fences, queries and memexport draws "
                     "still run). Menus/pause yield to the emulated path and execute "
                     "normally.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(native_render_suppress_mode, 2, "GPU",
+RTCVAR_DEFINE_INT32(native_render_suppress_mode, 2, "GPU",
                      "Which emulated passes to suppress while the native guest-output "
                      "renderer is active. 0 = framebuffer-sized passes only (surface "
                      "pitch >= 1280); the game's whole postfx chain then still executes "
@@ -37,9 +37,9 @@ REXCVAR_DEFINE_INT32(native_render_suppress_mode, 2, "GPU",
                      "whole-pipeline cost at scaled resolutions and portraits never "
                      "need it.")
     .range(0, 3)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(native_render_suppress_exempt_depth_only, true, "GPU",
+RTCVAR_DEFINE_BOOL(native_render_suppress_exempt_depth_only, true, "GPU",
                     "Within the suppression-EXEMPT passes (see "
                     "native_render_suppress_mode), also skip draws with no pixel shader "
                     "(depth/stencil-only: shadow-map casters, z-prepasses). Their output "
@@ -49,9 +49,9 @@ REXCVAR_DEFINE_BOOL(native_render_suppress_exempt_depth_only, true, "GPU",
                     "slow state). Disable if lightmap-page or CAS composition content "
                     "regresses (a composition pass depth/stencil-testing against its own "
                     "no-PS lay-down would need this off).")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics {
+namespace runtime::graphics {
 namespace {
 
 std::atomic<NativeCommandSink> g_command_sink{nullptr};
@@ -186,16 +186,16 @@ bool ApplyNativeGuestOutputWideAspect(uint32_t& guest_output_width, uint32_t gue
 }
 
 bool ShouldSuppressEmulatedDraws() {
-  return REXCVAR_GET(native_render_suppress_emulated_draws) &&
+  return RTCVAR_GET(native_render_suppress_emulated_draws) &&
          g_native_output_active.load(std::memory_order_relaxed);
 }
 
 bool ShouldSuppressExemptDepthOnlyDraws() {
-  return REXCVAR_GET(native_render_suppress_exempt_depth_only);
+  return RTCVAR_GET(native_render_suppress_exempt_depth_only);
 }
 
 bool ShouldSuppressPassAtPitch(uint32_t surface_pitch) {
-  switch (REXCVAR_GET(native_render_suppress_mode)) {
+  switch (RTCVAR_GET(native_render_suppress_mode)) {
     case 0:
       return surface_pitch >= 1280;
     case 1:
@@ -221,7 +221,7 @@ void SetNativeCommandSink(NativeCommandSink sink, void* user_data) {
   g_command_sink_user_data.store(user_data);
   g_command_sink.store(sink);
   // Memory exports must reach guest memory: the renderer reads textures from there.
-  if (sink) rex::cvar::SetFlagByName("readback_memexport", "true");
+  if (sink) runtime::cvar::SetFlagByName("readback_memexport", "true");
 }
 
 bool HasNativeCommandSink() { return g_command_sink.load() != nullptr; }
@@ -231,9 +231,9 @@ bool SendNativeCommand(const NativeCommandEvent& event) {
   return sink && sink(event, g_command_sink_user_data.load());
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics
 
-namespace rex::graphics::nrhi {
+namespace runtime::graphics::nrhi {
 namespace {
 
 // Set once during app startup before any CreateShader (see native_rhi.h);
@@ -250,4 +250,4 @@ const char* GetShaderBytecodeCacheDirectory() {
   return g_shader_bytecode_cache_dir.c_str();
 }
 
-}  // namespace rex::graphics::nrhi
+}  // namespace runtime::graphics::nrhi

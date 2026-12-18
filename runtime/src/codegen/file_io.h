@@ -17,12 +17,12 @@
 #include <string>
 #include <string_view>
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 inline std::optional<std::string> ReadFileBytes(const std::filesystem::path& path) {
-  FILE* f = rex::filesystem::OpenFile(path, "rb");
+  FILE* f = runtime::filesystem::OpenFile(path, "rb");
   if (!f)
     return std::nullopt;
   std::string buf;
@@ -36,7 +36,7 @@ inline std::optional<std::string> ReadFileBytes(const std::filesystem::path& pat
 }
 
 inline bool WriteFileBytes(const std::filesystem::path& path, std::string_view content) {
-  FILE* f = rex::filesystem::OpenFile(path, "wb");
+  FILE* f = runtime::filesystem::OpenFile(path, "wb");
   if (!f)
     return false;
   size_t wrote = fwrite(content.data(), 1, content.size(), f);
@@ -53,4 +53,4 @@ inline WriteOutcome WriteIfChanged(const std::filesystem::path& path, std::strin
   return WriteFileBytes(path, content) ? WriteOutcome::Written : WriteOutcome::Failed;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

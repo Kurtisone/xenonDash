@@ -6,27 +6,27 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/d3d12/d3d12_submission_tracker.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/d3d12/d3d12_submission_tracker.h>
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 bool D3D12SubmissionTracker::Initialize(ID3D12Device* device, ID3D12CommandQueue* queue) {
   Shutdown();
   fence_completion_event_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
   if (!fence_completion_event_) {
-    REXLOG_ERROR("D3D12SubmissionTracker: Failed to create the fence completion event");
+    RTLOG_ERROR("D3D12SubmissionTracker: Failed to create the fence completion event");
     Shutdown();
     return false;
   }
   // Continue where the tracker was left at the last shutdown.
   if (FAILED(device->CreateFence(submission_current_ - 1, D3D12_FENCE_FLAG_NONE,
                                  IID_PPV_ARGS(&fence_)))) {
-    REXLOG_ERROR("D3D12SubmissionTracker: Failed to create the fence");
+    RTLOG_ERROR("D3D12SubmissionTracker: Failed to create the fence");
     Shutdown();
     return false;
   }
@@ -115,4 +115,4 @@ bool D3D12SubmissionTracker::TrySignalEnqueueing() {
   return true;
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

@@ -13,9 +13,9 @@
 
 #include <unordered_set>
 
-#include <rex/codegen/codegen_context.h>
+#include <runtime/codegen/codegen_context.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /// Build set of non-helper function entry points for boundary detection.
 /// @param graph The function graph to scan
@@ -38,4 +38,4 @@ inline std::unordered_set<uint32_t> buildKnownFunctions(const FunctionGraph& gra
 size_t discoverPendingFunctions(CodegenContext& ctx,
                                 const std::unordered_set<uint32_t>& knownFunctions);
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

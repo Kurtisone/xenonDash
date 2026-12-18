@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/internal/ppc/disasm.h
+ * @file        rtcodegen/internal/ppc/disasm.h
  * @brief       PPC disassembler interface
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -14,7 +14,7 @@
 #include <dis-asm.h>
 #include <ppc.h>
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 //=============================================================================
 // Low-level Disassembler Engine (binutils wrapper)
@@ -48,4 +48,4 @@ inline int Disassemble(const void* code, uint64_t base, ppc_insn& out) {
 
 int Disassemble(const void* code, uint64_t base, ppc_insn* out, size_t nOut);
 
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

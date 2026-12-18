@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/internal/ppc/opcodes.cpp
+ * @file        rtcodegen/internal/ppc/opcodes.cpp
  * @brief       PPC opcode table implementation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -15,11 +15,11 @@
 #include <mutex>
 #include <unordered_map>
 
-#include <rex/types.h>
+#include <runtime/types.h>
 
-using namespace rex;
+using namespace runtime;
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 // Helper to extract bit fields from instruction
 constexpr u32 extract_bits(u32 value, u32 start, u32 count) {
@@ -1306,4 +1306,4 @@ const OpcodeInfo& get_opcode_info(Opcode opcode) {
   return unknown;
 }
 
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

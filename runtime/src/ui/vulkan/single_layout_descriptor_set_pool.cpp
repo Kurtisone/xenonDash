@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/single_layout_descriptor_set_pool.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/single_layout_descriptor_set_pool.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -73,7 +73,7 @@ size_t SingleLayoutDescriptorSetPool::Allocate() {
       pool_create_info.pPoolSizes = pool_descriptor_counts_.data();
       if (dfn.vkCreateDescriptorPool(device, &pool_create_info, nullptr, &current_pool_) !=
           VK_SUCCESS) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "SingleLayoutDescriptorSetPool: Failed to create a descriptor "
             "pool");
         return SIZE_MAX;
@@ -90,7 +90,7 @@ size_t SingleLayoutDescriptorSetPool::Allocate() {
     VkDescriptorSet descriptor_set;
     if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info, &descriptor_set) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("SingleLayoutDescriptorSetPool: Failed to allocate a descriptor set");
+      RTLOG_ERROR("SingleLayoutDescriptorSetPool: Failed to allocate a descriptor set");
       if (current_pool_sets_remaining_ >= pool_set_count_) {
         // Failed to allocate in a new pool - something completely wrong, don't
         // store empty pools as full.
@@ -112,4 +112,4 @@ size_t SingleLayoutDescriptorSetPool::Allocate() {
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

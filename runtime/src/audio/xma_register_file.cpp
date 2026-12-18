@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/audio/xma/register_file.h>
-#include <rex/math.h>
+#include <runtime/audio/xma/register_file.h>
+#include <runtime/math.h>
 
-namespace rex::audio {
+namespace runtime::audio {
 
 XmaRegisterFile::XmaRegisterFile() {
   std::memset(values, 0, sizeof(values));
@@ -29,11 +29,11 @@ const XmaRegisterInfo* XmaRegisterFile::GetRegisterInfo(uint32_t index) {
     };                                        \
     return &reg_info;                         \
   }
-#include <rex/audio/xma/register_table.inc>
+#include <runtime/audio/xma/register_table.inc>
 #undef XE_XMA_REGISTER
     default:
       return nullptr;
   }
 }
 
-}  //  namespace rex::audio
+}  //  namespace runtime::audio

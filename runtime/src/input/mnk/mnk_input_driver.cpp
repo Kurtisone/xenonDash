@@ -8,14 +8,14 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/input/mnk/mnk_input_driver.h>
+#include <runtime/input/mnk/mnk_input_driver.h>
 
-#include <rex/cvar.h>
-#include <rex/input/input.h>
-#include <rex/logging.h>
-#include <rex/ui/keybinds.h>
-#include <rex/ui/virtual_key.h>
-#include <rex/ui/window.h>
+#include <runtime/cvar.h>
+#include <runtime/input/input.h>
+#include <runtime/logging.h>
+#include <runtime/ui/keybinds.h>
+#include <runtime/ui/virtual_key.h>
+#include <runtime/ui/window.h>
 
 #include <algorithm>
 #include <cmath>
@@ -23,56 +23,56 @@
 #include <cstring>
 #include <string_view>
 
-REXCVAR_DEFINE_BOOL(mnk_mode, false, "Input", "Enable keyboard/mouse controller emulation");
-REXCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
+RTCVAR_DEFINE_BOOL(mnk_mode, false, "Input", "Enable keyboard/mouse controller emulation");
+RTCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
                     "Use the mouse for the right stick. Off means the right stick comes "
                     "from the keybind_rstick_* keys only");
-REXCVAR_DEFINE_DOUBLE(mnk_sensitivity, 1.0, "Input", "Mouse sensitivity for right stick")
+RTCVAR_DEFINE_DOUBLE(mnk_sensitivity, 1.0, "Input", "Mouse sensitivity for right stick")
     .range(0.01, 10.0);
 
-REXCVAR_DEFINE_STRING(keybind_a, "Semicolon,Space", "Input/Keybinds/Controller", "A button");
-REXCVAR_DEFINE_STRING(keybind_b, "Quote,Backspace", "Input/Keybinds/Controller", "B button");
-REXCVAR_DEFINE_STRING(keybind_x, "L", "Input/Keybinds/Controller", "X button");
-REXCVAR_DEFINE_STRING(keybind_y, "P", "Input/Keybinds/Controller", "Y button");
-REXCVAR_DEFINE_STRING(keybind_left_trigger, "Q,I", "Input/Keybinds/Controller", "Left trigger");
-REXCVAR_DEFINE_STRING(keybind_right_trigger, "E,O", "Input/Keybinds/Controller", "Right trigger");
-REXCVAR_DEFINE_STRING(keybind_left_shoulder, "1", "Input/Keybinds/Controller", "Left shoulder");
-REXCVAR_DEFINE_STRING(keybind_right_shoulder, "3", "Input/Keybinds/Controller", "Right shoulder");
-REXCVAR_DEFINE_STRING(keybind_lstick_up, "W", "Input/Keybinds/Controller", "Left stick up");
-REXCVAR_DEFINE_STRING(keybind_lstick_down, "S", "Input/Keybinds/Controller", "Left stick down");
-REXCVAR_DEFINE_STRING(keybind_lstick_left, "A", "Input/Keybinds/Controller", "Left stick left");
-REXCVAR_DEFINE_STRING(keybind_lstick_right, "D", "Input/Keybinds/Controller", "Left stick right");
-REXCVAR_DEFINE_STRING(keybind_lstick_press, "F", "Input/Keybinds/Controller", "Left stick press");
-REXCVAR_DEFINE_STRING(keybind_rstick_up, "Up", "Input/Keybinds/Controller", "Right stick up");
-REXCVAR_DEFINE_STRING(keybind_rstick_down, "Down", "Input/Keybinds/Controller", "Right stick down");
-REXCVAR_DEFINE_STRING(keybind_rstick_left, "Left", "Input/Keybinds/Controller", "Right stick left");
-REXCVAR_DEFINE_STRING(keybind_rstick_right, "Right", "Input/Keybinds/Controller",
+RTCVAR_DEFINE_STRING(keybind_a, "Semicolon,Space", "Input/Keybinds/Controller", "A button");
+RTCVAR_DEFINE_STRING(keybind_b, "Quote,Backspace", "Input/Keybinds/Controller", "B button");
+RTCVAR_DEFINE_STRING(keybind_x, "L", "Input/Keybinds/Controller", "X button");
+RTCVAR_DEFINE_STRING(keybind_y, "P", "Input/Keybinds/Controller", "Y button");
+RTCVAR_DEFINE_STRING(keybind_left_trigger, "Q,I", "Input/Keybinds/Controller", "Left trigger");
+RTCVAR_DEFINE_STRING(keybind_right_trigger, "E,O", "Input/Keybinds/Controller", "Right trigger");
+RTCVAR_DEFINE_STRING(keybind_left_shoulder, "1", "Input/Keybinds/Controller", "Left shoulder");
+RTCVAR_DEFINE_STRING(keybind_right_shoulder, "3", "Input/Keybinds/Controller", "Right shoulder");
+RTCVAR_DEFINE_STRING(keybind_lstick_up, "W", "Input/Keybinds/Controller", "Left stick up");
+RTCVAR_DEFINE_STRING(keybind_lstick_down, "S", "Input/Keybinds/Controller", "Left stick down");
+RTCVAR_DEFINE_STRING(keybind_lstick_left, "A", "Input/Keybinds/Controller", "Left stick left");
+RTCVAR_DEFINE_STRING(keybind_lstick_right, "D", "Input/Keybinds/Controller", "Left stick right");
+RTCVAR_DEFINE_STRING(keybind_lstick_press, "F", "Input/Keybinds/Controller", "Left stick press");
+RTCVAR_DEFINE_STRING(keybind_rstick_up, "Up", "Input/Keybinds/Controller", "Right stick up");
+RTCVAR_DEFINE_STRING(keybind_rstick_down, "Down", "Input/Keybinds/Controller", "Right stick down");
+RTCVAR_DEFINE_STRING(keybind_rstick_left, "Left", "Input/Keybinds/Controller", "Right stick left");
+RTCVAR_DEFINE_STRING(keybind_rstick_right, "Right", "Input/Keybinds/Controller",
                       "Right stick right");
-REXCVAR_DEFINE_STRING(keybind_rstick_press, "K", "Input/Keybinds/Controller", "Right stick press");
-REXCVAR_DEFINE_STRING(keybind_dpad_up, "Shift+Up", "Input/Keybinds/Controller", "D-pad up");
-REXCVAR_DEFINE_STRING(keybind_dpad_down, "Shift+Down", "Input/Keybinds/Controller", "D-pad down");
-REXCVAR_DEFINE_STRING(keybind_dpad_left, "Shift+Left", "Input/Keybinds/Controller", "D-pad left");
-REXCVAR_DEFINE_STRING(keybind_dpad_right, "Shift+Right", "Input/Keybinds/Controller",
+RTCVAR_DEFINE_STRING(keybind_rstick_press, "K", "Input/Keybinds/Controller", "Right stick press");
+RTCVAR_DEFINE_STRING(keybind_dpad_up, "Shift+Up", "Input/Keybinds/Controller", "D-pad up");
+RTCVAR_DEFINE_STRING(keybind_dpad_down, "Shift+Down", "Input/Keybinds/Controller", "D-pad down");
+RTCVAR_DEFINE_STRING(keybind_dpad_left, "Shift+Left", "Input/Keybinds/Controller", "D-pad left");
+RTCVAR_DEFINE_STRING(keybind_dpad_right, "Shift+Right", "Input/Keybinds/Controller",
                       "D-pad right");
-REXCVAR_DEFINE_STRING(keybind_back, "Z,Tab", "Input/Keybinds/Controller", "Back button");
-REXCVAR_DEFINE_STRING(keybind_start, "X,Return", "Input/Keybinds/Controller", "Start button");
+RTCVAR_DEFINE_STRING(keybind_back, "Z,Tab", "Input/Keybinds/Controller", "Back button");
+RTCVAR_DEFINE_STRING(keybind_start, "X,Return", "Input/Keybinds/Controller", "Start button");
 // "G" par defaut : sans cette touche, le bouton Guide est inatteignable au clavier et il n'y a
 // aucun moyen d'ouvrir le Guide de la console sur une machine sans manette. Le bouton Guide de la
 // manette reste prioritaire quand elle est branchee.
-REXCVAR_DEFINE_STRING(keybind_guide, "G", "Input/Keybinds/Controller", "Guide button");
+RTCVAR_DEFINE_STRING(keybind_guide, "G", "Input/Keybinds/Controller", "Guide button");
 
-REXCVAR_DEFINE_BOOL(mnk_passthrough, false, "Input",
+RTCVAR_DEFINE_BOOL(mnk_passthrough, false, "Input",
                     "Surface raw keystrokes to the title instead of emulating a pad, for "
                     "titles that read a USB keyboard. Enables the device on its own");
 
-namespace rex::input::mnk {
+namespace runtime::input::mnk {
 
-using rex::ui::VirtualKey;
+using runtime::ui::VirtualKey;
 
 namespace {
 
 // A single device, so its handle is a constant.
-constexpr rex::input::DeviceId kMnkDevice = static_cast<rex::input::DeviceId>(0x4D4E4B00);
+constexpr runtime::input::DeviceId kMnkDevice = static_cast<runtime::input::DeviceId>(0x4D4E4B00);
 
 // Bounds the queue for titles that never call XamInputGetKeystroke.
 constexpr size_t kMaxQueuedKeystrokes = 256;
@@ -89,11 +89,11 @@ constexpr uint8_t kModAlt = 1u << 2;
 
 uint8_t LiveModifiers(const bool (&key_down)[256]) {
   uint8_t mods = 0;
-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kShift)])
+  if (key_down[static_cast<uint16_t>(runtime::ui::VirtualKey::kShift)])
     mods |= kModShift;
-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kControl)])
+  if (key_down[static_cast<uint16_t>(runtime::ui::VirtualKey::kControl)])
     mods |= kModCtrl;
-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kMenu)])
+  if (key_down[static_cast<uint16_t>(runtime::ui::VirtualKey::kMenu)])
     mods |= kModAlt;
   return mods;
 }
@@ -139,8 +139,8 @@ bool TokenPressed(const bool (&key_down)[256], std::string_view token, uint8_t l
   if (want != live_mods) {
     return false;
   }
-  rex::ui::VirtualKey vk = rex::ui::ParseVirtualKey(token);
-  if (vk == rex::ui::VirtualKey::kNone) {
+  runtime::ui::VirtualKey vk = runtime::ui::ParseVirtualKey(token);
+  if (vk == runtime::ui::VirtualKey::kNone) {
     return false;
   }
   uint16_t idx = static_cast<uint16_t>(vk);
@@ -151,7 +151,7 @@ std::atomic<bool> mouse_look_active{true};
 
 // ui::VirtualKey follows Windows VK_ numbering; the guest wants USB HID usage
 // page 0x07.
-uint8_t VirtualKeyToHIDUsage(rex::ui::VirtualKey vk_enum) {
+uint8_t VirtualKeyToHIDUsage(runtime::ui::VirtualKey vk_enum) {
   const uint32_t vk = static_cast<uint32_t>(vk_enum);
 
   // The runs below are contiguous in both numbering schemes.
@@ -273,30 +273,30 @@ struct PadBind {
 // Rebuilt per call because the cvars are live-editable.
 std::array<PadBind, 24> PadBinds() {
   return {{
-      {REXCVAR_GET(keybind_a), VirtualKey::kXInputPadA},
-      {REXCVAR_GET(keybind_b), VirtualKey::kXInputPadB},
-      {REXCVAR_GET(keybind_x), VirtualKey::kXInputPadX},
-      {REXCVAR_GET(keybind_y), VirtualKey::kXInputPadY},
-      {REXCVAR_GET(keybind_left_shoulder), VirtualKey::kXInputPadLShoulder},
-      {REXCVAR_GET(keybind_right_shoulder), VirtualKey::kXInputPadRShoulder},
-      {REXCVAR_GET(keybind_left_trigger), VirtualKey::kXInputPadLTrigger},
-      {REXCVAR_GET(keybind_right_trigger), VirtualKey::kXInputPadRTrigger},
-      {REXCVAR_GET(keybind_lstick_press), VirtualKey::kXInputPadLThumbPress},
-      {REXCVAR_GET(keybind_rstick_press), VirtualKey::kXInputPadRThumbPress},
-      {REXCVAR_GET(keybind_back), VirtualKey::kXInputPadBack},
-      {REXCVAR_GET(keybind_start), VirtualKey::kXInputPadStart},
-      {REXCVAR_GET(keybind_dpad_up), VirtualKey::kXInputPadDpadUp},
-      {REXCVAR_GET(keybind_dpad_down), VirtualKey::kXInputPadDpadDown},
-      {REXCVAR_GET(keybind_dpad_left), VirtualKey::kXInputPadDpadLeft},
-      {REXCVAR_GET(keybind_dpad_right), VirtualKey::kXInputPadDpadRight},
-      {REXCVAR_GET(keybind_lstick_up), VirtualKey::kXInputPadLThumbUp},
-      {REXCVAR_GET(keybind_lstick_down), VirtualKey::kXInputPadLThumbDown},
-      {REXCVAR_GET(keybind_lstick_left), VirtualKey::kXInputPadLThumbLeft},
-      {REXCVAR_GET(keybind_lstick_right), VirtualKey::kXInputPadLThumbRight},
-      {REXCVAR_GET(keybind_rstick_up), VirtualKey::kXInputPadRThumbUp},
-      {REXCVAR_GET(keybind_rstick_down), VirtualKey::kXInputPadRThumbDown},
-      {REXCVAR_GET(keybind_rstick_left), VirtualKey::kXInputPadRThumbLeft},
-      {REXCVAR_GET(keybind_rstick_right), VirtualKey::kXInputPadRThumbRight},
+      {RTCVAR_GET(keybind_a), VirtualKey::kXInputPadA},
+      {RTCVAR_GET(keybind_b), VirtualKey::kXInputPadB},
+      {RTCVAR_GET(keybind_x), VirtualKey::kXInputPadX},
+      {RTCVAR_GET(keybind_y), VirtualKey::kXInputPadY},
+      {RTCVAR_GET(keybind_left_shoulder), VirtualKey::kXInputPadLShoulder},
+      {RTCVAR_GET(keybind_right_shoulder), VirtualKey::kXInputPadRShoulder},
+      {RTCVAR_GET(keybind_left_trigger), VirtualKey::kXInputPadLTrigger},
+      {RTCVAR_GET(keybind_right_trigger), VirtualKey::kXInputPadRTrigger},
+      {RTCVAR_GET(keybind_lstick_press), VirtualKey::kXInputPadLThumbPress},
+      {RTCVAR_GET(keybind_rstick_press), VirtualKey::kXInputPadRThumbPress},
+      {RTCVAR_GET(keybind_back), VirtualKey::kXInputPadBack},
+      {RTCVAR_GET(keybind_start), VirtualKey::kXInputPadStart},
+      {RTCVAR_GET(keybind_dpad_up), VirtualKey::kXInputPadDpadUp},
+      {RTCVAR_GET(keybind_dpad_down), VirtualKey::kXInputPadDpadDown},
+      {RTCVAR_GET(keybind_dpad_left), VirtualKey::kXInputPadDpadLeft},
+      {RTCVAR_GET(keybind_dpad_right), VirtualKey::kXInputPadDpadRight},
+      {RTCVAR_GET(keybind_lstick_up), VirtualKey::kXInputPadLThumbUp},
+      {RTCVAR_GET(keybind_lstick_down), VirtualKey::kXInputPadLThumbDown},
+      {RTCVAR_GET(keybind_lstick_left), VirtualKey::kXInputPadLThumbLeft},
+      {RTCVAR_GET(keybind_lstick_right), VirtualKey::kXInputPadLThumbRight},
+      {RTCVAR_GET(keybind_rstick_up), VirtualKey::kXInputPadRThumbUp},
+      {RTCVAR_GET(keybind_rstick_down), VirtualKey::kXInputPadRThumbDown},
+      {RTCVAR_GET(keybind_rstick_left), VirtualKey::kXInputPadRThumbLeft},
+      {RTCVAR_GET(keybind_rstick_right), VirtualKey::kXInputPadRThumbRight},
   }};
 }
 
@@ -310,7 +310,7 @@ bool IsMouseLookActive() {
   return mouse_look_active.load(std::memory_order_relaxed);
 }
 
-MnkInputDriver::MnkInputDriver(rex::ui::Window* window, size_t window_z_order)
+MnkInputDriver::MnkInputDriver(runtime::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order) {}
 
 MnkInputDriver::~MnkInputDriver() {
@@ -322,7 +322,7 @@ X_STATUS MnkInputDriver::Setup() {
   return X_STATUS_SUCCESS;
 }
 
-void MnkInputDriver::OnWindowAvailable(rex::ui::Window* window) {
+void MnkInputDriver::OnWindowAvailable(runtime::ui::Window* window) {
   if (window) {
     {
       std::lock_guard lock(state_mutex_);
@@ -333,12 +333,12 @@ void MnkInputDriver::OnWindowAvailable(rex::ui::Window* window) {
   }
 }
 
-void MnkInputDriver::OnClosing(rex::ui::UIEvent&) {
+void MnkInputDriver::OnClosing(runtime::ui::UIEvent&) {
   DetachFromWindow();
 }
 
 void MnkInputDriver::DetachFromWindow() {
-  rex::ui::Window* window = attached_window_;
+  runtime::ui::Window* window = attached_window_;
   if (!window) {
     return;
   }
@@ -359,11 +359,11 @@ void MnkInputDriver::DetachFromWindow() {
 
 bool MnkInputDriver::IsEnabled() const {
   // Passthrough enables the device on its own.
-  return REXCVAR_GET(mnk_mode) || REXCVAR_GET(mnk_passthrough);
+  return RTCVAR_GET(mnk_mode) || RTCVAR_GET(mnk_passthrough);
 }
 
 static bool IsPassthroughEnabled() {
-  return REXCVAR_GET(mnk_passthrough);
+  return RTCVAR_GET(mnk_passthrough);
 }
 
 static bool IsBindPressed(const bool (&key_down)[256], const std::string& cvar_val) {
@@ -440,7 +440,7 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
 
   // Mouse look is opt in. Without this gate, keyboard input alone would hide
   // and lock the cursor, breaking the ImGui overlays.
-  QueueMouseCaptureUpdate(IsEnabled() && REXCVAR_GET(mnk_mouse) && IsMouseLookActive() &&
+  QueueMouseCaptureUpdate(IsEnabled() && RTCVAR_GET(mnk_mouse) && IsMouseLookActive() &&
                           has_focus_ && is_active());
 
   if (!is_active() || !has_focus_) {
@@ -467,64 +467,64 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   } restore_keys{key_down_, saved_down};
 
   uint16_t buttons = 0;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_a)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_a)))
     buttons |= X_INPUT_GAMEPAD_A;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_b)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_b)))
     buttons |= X_INPUT_GAMEPAD_B;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_x)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_x)))
     buttons |= X_INPUT_GAMEPAD_X;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_y)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_y)))
     buttons |= X_INPUT_GAMEPAD_Y;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_left_shoulder)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_left_shoulder)))
     buttons |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_right_shoulder)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_right_shoulder)))
     buttons |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_press)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_lstick_press)))
     buttons |= X_INPUT_GAMEPAD_LEFT_THUMB;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_press)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_rstick_press)))
     buttons |= X_INPUT_GAMEPAD_RIGHT_THUMB;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_back)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_back)))
     buttons |= X_INPUT_GAMEPAD_BACK;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_start)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_start)))
     buttons |= X_INPUT_GAMEPAD_START;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_guide)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_guide)))
     buttons |= X_INPUT_GAMEPAD_GUIDE;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_dpad_up)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_dpad_up)))
     buttons |= X_INPUT_GAMEPAD_DPAD_UP;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_dpad_down)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_dpad_down)))
     buttons |= X_INPUT_GAMEPAD_DPAD_DOWN;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_dpad_left)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_dpad_left)))
     buttons |= X_INPUT_GAMEPAD_DPAD_LEFT;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_dpad_right)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_dpad_right)))
     buttons |= X_INPUT_GAMEPAD_DPAD_RIGHT;
 
-  uint8_t lt = IsBindPressed(key_down_, REXCVAR_GET(keybind_left_trigger)) ? 0xFF : 0;
-  uint8_t rt = IsBindPressed(key_down_, REXCVAR_GET(keybind_right_trigger)) ? 0xFF : 0;
+  uint8_t lt = IsBindPressed(key_down_, RTCVAR_GET(keybind_left_trigger)) ? 0xFF : 0;
+  uint8_t rt = IsBindPressed(key_down_, RTCVAR_GET(keybind_right_trigger)) ? 0xFF : 0;
 
   int32_t lx = 0;
   int32_t ly = 0;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_left)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_lstick_left)))
     lx -= INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_right)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_lstick_right)))
     lx += INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_up)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_lstick_up)))
     ly += INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_down)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_lstick_down)))
     ly -= INT16_MAX;
 
   int32_t rx = 0;
   int32_t ry = 0;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_left)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_rstick_left)))
     rx -= INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_right)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_rstick_right)))
     rx += INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_up)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_rstick_up)))
     ry += INT16_MAX;
-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_down)))
+  if (IsBindPressed(key_down_, RTCVAR_GET(keybind_rstick_down)))
     ry -= INT16_MAX;
 
-  if (REXCVAR_GET(mnk_mouse) && IsMouseLookActive()) {
-    double sensitivity = REXCVAR_GET(mnk_sensitivity);
+  if (RTCVAR_GET(mnk_mouse) && IsMouseLookActive()) {
+    double sensitivity = RTCVAR_GET(mnk_sensitivity);
     constexpr double kBaseScale = 200.0;
     rx += static_cast<int32_t>(double(mouse_dx_) * sensitivity * kBaseScale);
     ry += static_cast<int32_t>(double(-mouse_dy_) * sensitivity * kBaseScale);
@@ -681,7 +681,7 @@ void MnkInputDriver::PushKeystroke(const X_INPUT_KEYSTROKE& ks) {
   keystroke_queue_.push(ks);
 }
 
-void MnkInputDriver::EnqueueRawKeystroke(const rex::ui::KeyEvent& e, bool down) {
+void MnkInputDriver::EnqueueRawKeystroke(const runtime::ui::KeyEvent& e, bool down) {
   X_INPUT_KEYSTROKE ks = {};
   ks.virtual_key = static_cast<uint16_t>(e.virtual_key());
   ks.unicode = 0;
@@ -749,7 +749,7 @@ void MnkInputDriver::QueueMouseCaptureUpdate(bool should_capture) {
 }
 
 void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
-  rex::ui::Window* window = attached_window_;
+  runtime::ui::Window* window = attached_window_;
   if (!window) {
     return;
   }
@@ -763,11 +763,11 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   }
   mouse_captured_ = true;
   precapture_cursor_visibility_ = window->GetCursorVisibility();
-  window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
+  window->SetCursorVisibility(runtime::ui::Window::CursorVisibility::kHidden);
   window->CaptureMouse();
   relative_mouse_mode_ = window->SetRelativeMouseMode(true);
   if (!relative_mouse_mode_) {
-    REXLOG_WARN("Pointer lock unavailable, mouse look falls back to recentering the cursor");
+    RTLOG_WARN("Pointer lock unavailable, mouse look falls back to recentering the cursor");
   }
   // Reset deltas to avoid a spike on capture start
   std::lock_guard lock(state_mutex_);
@@ -775,7 +775,7 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   mouse_dy_ = 0.0f;
 }
 
-void MnkInputDriver::ReleaseMouseCaptureFromUIThread(rex::ui::Window* window) {
+void MnkInputDriver::ReleaseMouseCaptureFromUIThread(runtime::ui::Window* window) {
   if (!mouse_captured_) {
     return;
   }
@@ -787,7 +787,7 @@ void MnkInputDriver::ReleaseMouseCaptureFromUIThread(rex::ui::Window* window) {
 }
 
 void MnkInputDriver::RecenterCursorFromUIThread(int32_t x, int32_t y) {
-  rex::ui::Window* window = attached_window_;
+  runtime::ui::Window* window = attached_window_;
   if (!window) {
     return;
   }
@@ -819,7 +819,7 @@ void MnkInputDriver::SetKeyState(uint16_t vk, bool down) {
   }
 }
 
-void MnkInputDriver::OnKeyDown(rex::ui::KeyEvent& e) {
+void MnkInputDriver::OnKeyDown(runtime::ui::KeyEvent& e) {
   if (!IsEnabled() || !has_focus_)
     return;
   std::lock_guard lock(state_mutex_);
@@ -832,7 +832,7 @@ void MnkInputDriver::OnKeyDown(rex::ui::KeyEvent& e) {
   RefreshBoundKeystrokesLocked();
 }
 
-void MnkInputDriver::OnKeyUp(rex::ui::KeyEvent& e) {
+void MnkInputDriver::OnKeyUp(runtime::ui::KeyEvent& e) {
   if (!IsEnabled())
     return;
   std::lock_guard lock(state_mutex_);
@@ -845,7 +845,7 @@ void MnkInputDriver::OnKeyUp(rex::ui::KeyEvent& e) {
   RefreshBoundKeystrokesLocked();
 }
 
-void MnkInputDriver::OnKeyChar(rex::ui::KeyEvent& e) {
+void MnkInputDriver::OnKeyChar(runtime::ui::KeyEvent& e) {
   if (!IsEnabled() || !IsPassthroughEnabled())
     return;
   // WM_CHAR convention: the codepoint arrives after its key-down, so it is
@@ -863,18 +863,18 @@ void MnkInputDriver::OnKeyChar(rex::ui::KeyEvent& e) {
   last.flags = static_cast<uint16_t>(flags | X_INPUT_KEYSTROKE_VALIDUNICODE);
 }
 
-void MnkInputDriver::OnMouseDown(rex::ui::MouseEvent& e) {
+void MnkInputDriver::OnMouseDown(runtime::ui::MouseEvent& e) {
   if (!IsEnabled() || !has_focus_)
     return;
   std::lock_guard lock(state_mutex_);
   switch (e.button()) {
-    case rex::ui::MouseEvent::Button::kLeft:
+    case runtime::ui::MouseEvent::Button::kLeft:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kLButton), true);
       break;
-    case rex::ui::MouseEvent::Button::kRight:
+    case runtime::ui::MouseEvent::Button::kRight:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kRButton), true);
       break;
-    case rex::ui::MouseEvent::Button::kMiddle:
+    case runtime::ui::MouseEvent::Button::kMiddle:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kMButton), true);
       break;
     default:
@@ -883,18 +883,18 @@ void MnkInputDriver::OnMouseDown(rex::ui::MouseEvent& e) {
   RefreshBoundKeystrokesLocked();
 }
 
-void MnkInputDriver::OnMouseUp(rex::ui::MouseEvent& e) {
+void MnkInputDriver::OnMouseUp(runtime::ui::MouseEvent& e) {
   if (!IsEnabled())
     return;
   std::lock_guard lock(state_mutex_);
   switch (e.button()) {
-    case rex::ui::MouseEvent::Button::kLeft:
+    case runtime::ui::MouseEvent::Button::kLeft:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kLButton), false);
       break;
-    case rex::ui::MouseEvent::Button::kRight:
+    case runtime::ui::MouseEvent::Button::kRight:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kRButton), false);
       break;
-    case rex::ui::MouseEvent::Button::kMiddle:
+    case runtime::ui::MouseEvent::Button::kMiddle:
       SetKeyState(static_cast<uint16_t>(VirtualKey::kMButton), false);
       break;
     default:
@@ -903,7 +903,7 @@ void MnkInputDriver::OnMouseUp(rex::ui::MouseEvent& e) {
   RefreshBoundKeystrokesLocked();
 }
 
-void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
+void MnkInputDriver::OnMouseMove(runtime::ui::MouseEvent& e) {
   if (!IsEnabled() || !has_focus_)
     return;
   int32_t x = e.x();
@@ -927,7 +927,7 @@ void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
   }
 }
 
-void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
+void MnkInputDriver::OnLostFocus(runtime::ui::UISetupEvent&) {
   has_focus_ = false;
   // Withdraw the request too, or an update queued before the focus loss grabs
   // the cursor straight back.
@@ -946,8 +946,8 @@ void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
   }
 }
 
-void MnkInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {
+void MnkInputDriver::OnGotFocus(runtime::ui::UISetupEvent&) {
   has_focus_ = true;
 }
 
-}  // namespace rex::input::mnk
+}  // namespace runtime::input::mnk

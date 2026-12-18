@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdint>
 
-#include <rex/assert.h>
-#include <rex/math.h>
-#include <rex/ui/vulkan/device.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
+#include <runtime/ui/vulkan/device.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 namespace util {
@@ -40,7 +40,7 @@ void FlushMappedMemoryRange(const VulkanDevice* const vulkan_device, const VkDev
   range.offset = offset / non_coherent_atom_size * non_coherent_atom_size;
   if (size != VK_WHOLE_SIZE) {
     range.size =
-        std::min(rex::round_up(offset + size, non_coherent_atom_size), memory_size) - range.offset;
+        std::min(runtime::round_up(offset + size, non_coherent_atom_size), memory_size) - range.offset;
   }
   vulkan_device->functions().vkFlushMappedMemoryRanges(vulkan_device->device(), 1, &range);
 }
@@ -217,4 +217,4 @@ VkPipeline CreateComputePipeline(const VulkanDevice* const vulkan_device, VkPipe
 }  // namespace util
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

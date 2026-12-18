@@ -10,9 +10,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/stream.h>
+#include <runtime/stream.h>
 
-using namespace rex::stream;
+using namespace runtime::stream;
 
 // =============================================================================
 // ByteStream Basic Tests

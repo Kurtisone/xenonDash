@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdlib>
 
 #include <SDL3/SDL.h>
 
-#include <rex/ui/surface_gnulinux.h>
+#include <runtime/ui/surface_gnulinux.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 bool XcbWindowSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const {
@@ -41,4 +41,4 @@ bool WaylandSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) cons
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

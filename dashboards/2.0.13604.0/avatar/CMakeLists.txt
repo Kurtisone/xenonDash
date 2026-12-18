@@ -2,7 +2,7 @@
 # rendu natif (native_gpu/ profil avatar13604, même D3D que dash.xex) et mêmes modules XAM/HUD recompilés que dashboards/2.0.13604.0
 # (bibliothèques libdash_*.so posées à côté de l'exécutable, voir src/module_registry.cpp). Prototype de phase 1.
 #
-# Le boilerplate du runtime est dans generated/rexglue.cmake (écrit par `rexglue codegen avatar_manifest.toml`).
+# Le boilerplate du runtime est dans generated/runtime.cmake (écrit par `runtime codegen avatar_manifest.toml`).
 cmake_minimum_required(VERSION 3.25)
 project(avatar LANGUAGES CXX)
 
@@ -11,10 +11,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Runtime du dépôt (runtime/), comme dashboards/2.0.13604.0/CMakeLists.txt.
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../../cmake/xenondash_runtime.cmake)
-include(generated/rexglue.cmake)
+include(generated/runtime.cmake)
 
 # Le registre des modules est celui du Dashboard (src/module_registry.cpp), pas celui du codegen (vide : aucun [[modules]]).
-list(FILTER REXGLUE_ENTRYPOINT_GENERATED_SOURCES EXCLUDE REGEX "module_registry\\.cpp$")
+list(FILTER RUNTIME_ENTRYPOINT_GENERATED_SOURCES EXCLUDE REGEX "module_registry\\.cpp$")
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../common xenondash_common)
 
@@ -33,5 +33,5 @@ target_link_libraries(avatar PRIVATE xenondash_native_gpu)
 target_compile_definitions(avatar PRIVATE DASH_NATIVE_GPU=1)
 # Les modules (dlopen) appellent des fonctions de l'exécutable (hudd3d_call, xam_skip_device_auth...).
 set_target_properties(avatar PROPERTIES ENABLE_EXPORTS ON)
-rexglue_setup_target(avatar)
+runtime_setup_target(avatar)
 xd_runtime_beside(avatar)

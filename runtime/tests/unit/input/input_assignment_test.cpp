@@ -5,27 +5,27 @@
 #include <memory>
 #include <vector>
 
-#include <rex/input/device_assignment.h>
-#include <rex/input/input_system.h>
+#include <runtime/input/device_assignment.h>
+#include <runtime/input/input_system.h>
 
 // The X_STATUS_* / X_ERROR_* macros cast through these unqualified, so
 // FakeDriver cannot match the base class signatures without them.
-using rex::X_RESULT;
-using rex::X_STATUS;
+using runtime::X_RESULT;
+using runtime::X_STATUS;
 
-using rex::input::DeviceAssignment;
-using rex::input::DeviceId;
-using rex::input::DeviceInfo;
-using rex::input::InputDriver;
-using rex::input::InputSystem;
-using rex::input::SharedAssignment;
-using rex::input::SlotAssignment;
-using rex::input::X_INPUT_CAPABILITIES;
-using rex::input::X_INPUT_GAMEPAD_A;
-using rex::input::X_INPUT_GAMEPAD_B;
-using rex::input::X_INPUT_KEYSTROKE;
-using rex::input::X_INPUT_STATE;
-using rex::input::X_INPUT_VIBRATION;
+using runtime::input::DeviceAssignment;
+using runtime::input::DeviceId;
+using runtime::input::DeviceInfo;
+using runtime::input::InputDriver;
+using runtime::input::InputSystem;
+using runtime::input::SharedAssignment;
+using runtime::input::SlotAssignment;
+using runtime::input::X_INPUT_CAPABILITIES;
+using runtime::input::X_INPUT_GAMEPAD_A;
+using runtime::input::X_INPUT_GAMEPAD_B;
+using runtime::input::X_INPUT_KEYSTROKE;
+using runtime::input::X_INPUT_STATE;
+using runtime::input::X_INPUT_VIBRATION;
 
 namespace {
 

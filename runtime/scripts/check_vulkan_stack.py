@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-STACK_FILE = Path("cmake/rexglue_vulkan_stack.cmake")
+STACK_FILE = Path("cmake/runtime_vulkan_stack.cmake")
 SUBMODULE_ROOT = "thirdparty"
 
 _SET_BLOCK = re.compile(r"set\(\s*([A-Z0-9_]+)\s+(.*?)\)", re.DOTALL)
@@ -51,11 +51,11 @@ def parse_stack_config(text: str) -> StackConfig:
     config = StackConfig()
     for name, body in _SET_BLOCK.findall(_strip_comments(text)):
         values = _quoted_values(body)
-        if name == "REXGLUE_VULKAN_SDK_VERSION" and values:
+        if name == "RUNTIME_VULKAN_SDK_VERSION" and values:
             config.sdk_version = values[0]
-        elif name == "REXGLUE_VULKAN_SDK_PINS":
+        elif name == "RUNTIME_VULKAN_SDK_PINS":
             config.pins = _split_pairs(values)
-        elif name == "REXGLUE_VULKAN_SDK_EXEMPT":
+        elif name == "RUNTIME_VULKAN_SDK_EXEMPT":
             config.exemptions = [value.strip() for value in values]
     return config
 

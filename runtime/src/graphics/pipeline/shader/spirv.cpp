@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/graphics/pipeline/shader/spirv.h>
+#include <runtime/graphics/pipeline/shader/spirv.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 SpirvShader::SpirvShader(xenos::ShaderType shader_type, uint64_t ucode_data_hash,
                          const uint32_t* ucode_dwords, size_t ucode_dword_count,
@@ -24,4 +24,4 @@ Shader::Translation* SpirvShader::CreateTranslationInstance(uint64_t modificatio
   return new SpirvTranslation(*this, modification);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

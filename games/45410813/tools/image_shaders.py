@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Repris de Skate1Native (Kurtisone/Skate1Recompiled, GPL-3.0, commit 81805f51), recette XenonDash 45410813.
 """Copy the shader containers compiled into the executable (the post-processing
-shaders) out of its decoded image (rexglue dump-xex):
+shaders) out of its decoded image (runtime dump-xex):
 image_shaders.py <image dir or file> <out dir>"""
 import glob, os, struct, sys
 

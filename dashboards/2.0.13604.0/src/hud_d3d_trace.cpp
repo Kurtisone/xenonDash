@@ -11,9 +11,9 @@
 #include <string>
 #include <thread>
 
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/system/kernel_state.h>
 
 namespace {
 struct Slot { std::atomic<uint64_t> n{0}; std::atomic<int> logged{0}; };
@@ -58,15 +58,15 @@ extern "C" bool hudd3d_probe(uint32_t addr, PPCContext& ctx, uint8_t* base, void
     uint32_t ps = rd(dev + 12944), vs = rd(dev + 12948);
     if (n <= 3) {
       auto hexw = [&](const uint8_t* p, int cnt) { std::string r; char b[12]; for (int i = 0; i < cnt; ++i) { std::snprintf(b, sizeof b, " %08X", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(p + 4 * i))); r += b; } return r; };
-      const uint8_t* phys = rex::system::kernel_memory()->TranslatePhysical(0);
+      const uint8_t* phys = runtime::system::kernel_memory()->TranslatePhysical(0);
       uint32_t vm = rd(vs + 0x28), pm = rd(ps + 0x0C);
-      REXLOG_INFO("[probe] vs ucode ptr {:08X} virt:{}", vm, hexw(base + vm, 21));
-      REXLOG_INFO("[probe] vs ucode ptr {:08X} phys:{}", vm, hexw(phys + ((vm & 0x1FFFFFFF) + ((((vm >> 20) + 0x200) & 0x1000))), 21));
-      REXLOG_INFO("[probe] ps ucode ptr {:08X} virt:{}", pm, hexw(base + pm, 21));
-      REXLOG_INFO("[probe] ps ucode ptr {:08X} phys:{}", pm, hexw(phys + ((pm & 0x1FFFFFFF) + ((((pm >> 20) + 0x200) & 0x1000))), 21));
-      REXLOG_INFO("[probe] vs container microcode (obj+0x300):{}", hexw(base + vs + 0x300, 21));
+      RTLOG_INFO("[probe] vs ucode ptr {:08X} virt:{}", vm, hexw(base + vm, 21));
+      RTLOG_INFO("[probe] vs ucode ptr {:08X} phys:{}", vm, hexw(phys + ((vm & 0x1FFFFFFF) + ((((vm >> 20) + 0x200) & 0x1000))), 21));
+      RTLOG_INFO("[probe] ps ucode ptr {:08X} virt:{}", pm, hexw(base + pm, 21));
+      RTLOG_INFO("[probe] ps ucode ptr {:08X} phys:{}", pm, hexw(phys + ((pm & 0x1FFFFFFF) + ((((pm >> 20) + 0x200) & 0x1000))), 21));
+      RTLOG_INFO("[probe] vs container microcode (obj+0x300):{}", hexw(base + vs + 0x300, 21));
     }
-    if (n <= 60) REXLOG_INFO("[probe] Begin #{} prim={} count={} stride={} -> {:08X} vs={:08X} ps={:08X}", n, prim, cnt, stride, ctx.r3.u32, vs, ps);
+    if (n <= 60) RTLOG_INFO("[probe] Begin #{} prim={} count={} stride={} -> {:08X} vs={:08X} ps={:08X}", n, prim, cnt, stride, ctx.r3.u32, vs, ps);
     std::lock_guard<std::mutex> l(mu);
     for (uint32_t o : {vs, ps}) {
       if (o && !seen.count(o)) {
@@ -83,7 +83,7 @@ extern "C" bool hudd3d_probe(uint32_t addr, PPCContext& ctx, uint8_t* base, void
     uint64_t k = ++s->n;
     if (trace && s->logged.load() < 3) {
       s->logged++;
-      REXLOG_INFO("[hudd3d] {:08X} #{} r3={:08X} r4={:08X} r5={:08X} r6={:08X} r7={:08X} r8={:08X} lr={:08X}", addr, k, ctx.r3.u32, ctx.r4.u32,
+      RTLOG_INFO("[hudd3d] {:08X} #{} r3={:08X} r4={:08X} r5={:08X} r6={:08X} r7={:08X} r8={:08X} lr={:08X}", addr, k, ctx.r3.u32, ctx.r4.u32,
                   ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, (uint32_t)ctx.lr);
     }
     if (addr == 0x818A1368) {
@@ -94,11 +94,11 @@ extern "C" bool hudd3d_probe(uint32_t addr, PPCContext& ctx, uint8_t* base, void
       const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if ((long)f == seq || (long)f == seq2 || (seqt >= 0 && now >= seqt && last_seqt_done < 0)) { t_rec = true; if (seqt >= 0 && now >= seqt) last_seqt_done = now; }
       orig(ctx, base);
-      if (t_rec) { t_rec = false; REXLOG_INFO("[hudd3d-seq] fin de la fonction d'image {}", f); }
+      if (t_rec) { t_rec = false; RTLOG_INFO("[hudd3d-seq] fin de la fonction d'image {}", f); }
       return true;
     }
     if (t_rec)
-      REXLOG_INFO("[hudd3d-seq] {:08X} r3={:08X} r4={:08X} r5={:08X} r6={:08X} r7={:08X} r8={:08X} f1={} lr={:08X}", addr, ctx.r3.u32, ctx.r4.u32,
+      RTLOG_INFO("[hudd3d-seq] {:08X} r3={:08X} r4={:08X} r5={:08X} r6={:08X} r7={:08X} r8={:08X} f1={} lr={:08X}", addr, ctx.r3.u32, ctx.r4.u32,
                   ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.f1.f64, (uint32_t)ctx.lr);
     static std::once_flag once;
     std::call_once(once, [] {
@@ -115,7 +115,7 @@ extern "C" bool hudd3d_probe(uint32_t addr, PPCContext& ctx, uint8_t* base, void
               if (n != prev[a]) { char b[40]; std::snprintf(b, sizeof b, " %08X:%llu", a, (unsigned long long)(n - prev[a])); line += b; prev[a] = n; }
             }
           }
-          if (!line.empty()) REXLOG_INFO("[hudd3d-rate/5s]{}", line);
+          if (!line.empty()) RTLOG_INFO("[hudd3d-rate/5s]{}", line);
         }
       }).detach();
     });

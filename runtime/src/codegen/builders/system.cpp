@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/system.cpp
+ * @file        rtcodegen/builders/system.cpp
  * @brief       PPC system instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -12,7 +12,7 @@
 #include "builder_context.h"
 #include "helpers.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // No-ops and Sync Operations
@@ -165,7 +165,7 @@ bool build_dcbzl(BuilderContext& ctx) {
   if (ctx.insn.operands[0] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[0]));
   ctx.println("{}.u32) & ~127;", ctx.r(ctx.insn.operands[1]));
-  ctx.println("\tmemset((void*)REX_RAW_ADDR({}), 0, 128);", ctx.ea());
+  ctx.println("\tmemset((void*)RT_RAW_ADDR({}), 0, 128);", ctx.ea());
   return true;
 }
 
@@ -257,7 +257,7 @@ bool build_mfmsr(BuilderContext& ctx) {
   if (!ctx.config().skipMsr) {
     // Check global lock and return appropriate value
     // Returns 0x8000 if unlocked (interrupts enabled), 0 if locked
-    ctx.println("\t{}.u64 = REX_CHECK_GLOBAL_LOCK();", ctx.r(ctx.insn.operands[0]));
+    ctx.println("\t{}.u64 = RT_CHECK_GLOBAL_LOCK();", ctx.r(ctx.insn.operands[0]));
   }
   return true;
 }
@@ -269,14 +269,14 @@ bool build_mffs(BuilderContext& ctx) {
 
 bool build_mftb(BuilderContext& ctx) {
   // Xbox 360 timebase runs at 50 MHz (guest tick frequency)
-  // Using REX_QUERY_TIMEBASE() macro provides properly scaled timing from the runtime
-  ctx.println("\t{}.u64 = REX_QUERY_TIMEBASE();", ctx.r(ctx.insn.operands[0]));
+  // Using RT_QUERY_TIMEBASE() macro provides properly scaled timing from the runtime
+  ctx.println("\t{}.u64 = RT_QUERY_TIMEBASE();", ctx.r(ctx.insn.operands[0]));
   return true;
 }
 
 bool build_mftbu(BuilderContext& ctx) {
   // Upper 32 bits of timebase
-  ctx.println("\t{}.u64 = REX_QUERY_TIMEBASE() >> 32;", ctx.r(ctx.insn.operands[0]));
+  ctx.println("\t{}.u64 = RT_QUERY_TIMEBASE() >> 32;", ctx.r(ctx.insn.operands[0]));
   return true;
 }
 
@@ -372,4 +372,4 @@ bool build_clrldi(BuilderContext& ctx) {
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

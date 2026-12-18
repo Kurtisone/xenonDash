@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,46 +15,46 @@
 #include <cstring>
 #include <string>
 
-#include <rex/assert.h>
-#include <rex/audio/conversion.h>
-#include <rex/audio/downmix.h>
-#include <rex/audio/flags.h>
-#include <rex/audio/sdl/sdl_audio_driver.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/perf/counter.h>
+#include <runtime/assert.h>
+#include <runtime/audio/conversion.h>
+#include <runtime/audio/downmix.h>
+#include <runtime/audio/flags.h>
+#include <runtime/audio/sdl/sdl_audio_driver.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/perf/counter.h>
 #include <SDL3/SDL.h>
 
-REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+RTCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
 
-REXCVAR_DEFINE_BOOL(audio_realtime_credit_pacing, true, "Audio",
+RTCVAR_DEFINE_BOOL(audio_realtime_credit_pacing, true, "Audio",
                     "Limit the rate at which consumed audio frames release guest submission "
                     "credits to slightly above real time. Prevents a misbehaving audio device "
                     "(e.g. a Bluetooth headset in a broken state) from running the guest audio "
                     "clock - and anything synchronized to it, like video playback - several "
                     "times too fast.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(audio_stats, false, "Audio",
+RTCVAR_DEFINE_BOOL(audio_stats, false, "Audio",
                     "Log a 5-second audio pipeline stats line: device callback rate/gaps, "
                     "frames consumed vs real time, silence insertions (underruns), queue "
                     "depth and pacing state. Turn on when diagnosing robotic/slowed/"
                     "crackling audio reports.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(audio_device_sample_frames, 0, "Audio",
+RTCVAR_DEFINE_INT32(audio_device_sample_frames, 0, "Audio",
                      "Requested audio device buffer size in sample frames (0 = backend default). "
                      "Larger values (e.g. 1024 or 2048) add latency but tolerate scheduling "
                      "hiccups better - try this against crackling, especially on Linux.")
     .range(0, 8192);
 
-REXCVAR_DEFINE_BOOL(audio_force_stereo, false, "Audio",
+RTCVAR_DEFINE_BOOL(audio_force_stereo, false, "Audio",
                     "Open the audio device in stereo and fold the guest's 5.1 mix ourselves, even "
                     "when the device reports more channels. For stereo speakers exposed as a "
                     "surround sink (the Steam Deck's), whose system downmix can clip.");
 
-REXCVAR_DEFINE_BOOL(audio_smooth_credits, true, "Audio",
+RTCVAR_DEFINE_BOOL(audio_smooth_credits, true, "Audio",
                     "Hand the guest the frames the device consumed one per frame period (5.3 ms) "
                     "instead of all at once. A device with a large period (PipeWire's 1024 "
                     "samples on the Steam Deck) frees 4 at a time; the guest then mixes 4 frames "
@@ -71,9 +71,9 @@ uint64_t AudioNowNs() {
 
 }  // namespace
 
-namespace rex::audio::sdl {
+namespace runtime::audio::sdl {
 
-SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* semaphore)
+SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, runtime::thread::Semaphore* semaphore)
     : AudioDriver(memory), semaphore_(semaphore) {}
 
 SDLAudioDriver::~SDLAudioDriver() {
@@ -86,16 +86,16 @@ bool SDLAudioDriver::Initialize() {
   SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
 
   // Set app name for audio device identification
-  SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
+  SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "runtime");
 
-  int32_t requested_sample_frames = REXCVAR_GET(audio_device_sample_frames);
+  int32_t requested_sample_frames = RTCVAR_GET(audio_device_sample_frames);
   if (requested_sample_frames > 0) {
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
                 std::to_string(requested_sample_frames).c_str());
   }
 
   if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-    REXAPU_ERROR("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError());
+    RTAPU_ERROR("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError());
     return false;
   }
   sdl_initialized_ = true;
@@ -109,24 +109,24 @@ bool SDLAudioDriver::Initialize() {
   sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired_spec,
                                           SDLCallback, this);
   if (!sdl_stream_) {
-    REXAPU_ERROR("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
+    RTAPU_ERROR("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
     return false;
   }
 
   SDL_AudioDeviceID sdl_device = SDL_GetAudioStreamDevice(sdl_stream_);
   if (!sdl_device) {
-    REXAPU_ERROR("SDL_GetAudioStreamDevice() failed: {}", SDL_GetError());
+    RTAPU_ERROR("SDL_GetAudioStreamDevice() failed: {}", SDL_GetError());
     return false;
   }
 
   if (!SDL_GetAudioDeviceFormat(sdl_device, &obtained_spec, NULL)) {
-    REXAPU_WARN("SDL_GetAudioDeviceFormat() failed: {}", SDL_GetError());
+    RTAPU_WARN("SDL_GetAudioDeviceFormat() failed: {}", SDL_GetError());
     obtained_spec = desired_spec;
   }
 
   // A 1-channel device gets the stereo fold too, then SDL collapses to mono.
   // Handing it a 6ch stream instead would use SDL's own downmix.
-  if (obtained_spec.channels <= 2 || REXCVAR_GET(audio_force_stereo)) {
+  if (obtained_spec.channels <= 2 || RTCVAR_GET(audio_force_stereo)) {
     SDL_DestroyAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;
     desired_spec.channels = 2;
@@ -134,12 +134,12 @@ bool SDLAudioDriver::Initialize() {
     sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired_spec,
                                             SDLCallback, this);
     if (!sdl_stream_) {
-      REXAPU_ERROR("SDL_OpenAudioDeviceStream() stereo fallback failed: {}", SDL_GetError());
+      RTAPU_ERROR("SDL_OpenAudioDeviceStream() stereo fallback failed: {}", SDL_GetError());
       return false;
     }
     sdl_device = SDL_GetAudioStreamDevice(sdl_stream_);
     if (!sdl_device) {
-      REXAPU_ERROR("SDL_GetAudioStreamDevice() failed after stereo fallback: {}", SDL_GetError());
+      RTAPU_ERROR("SDL_GetAudioStreamDevice() failed after stereo fallback: {}", SDL_GetError());
       return false;
     }
   }
@@ -148,16 +148,16 @@ bool SDLAudioDriver::Initialize() {
   // first thing worth knowing when a report says the balance is wrong on one
   // speaker setup and right on another.
   const char* device_name = SDL_GetAudioDeviceName(sdl_device);
-  REXAPU_INFO("audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}; submitting {} ch",
+  RTAPU_INFO("audio endpoint '{}': {} ch, {} Hz, format 0x{:04X}; submitting {} ch",
               device_name ? device_name : "?", obtained_spec.channels, obtained_spec.freq,
               static_cast<uint32_t>(obtained_spec.format), static_cast<int>(sdl_device_channels_));
 
-  if (REXCVAR_GET(audio_smooth_credits)) {
+  if (RTCVAR_GET(audio_smooth_credits)) {
     smoother_thread_ = std::thread([this] { SmootherMain(); });
   }
 
   if (!SDL_ResumeAudioDevice(sdl_device)) {
-    REXAPU_ERROR("SDL_ResumeAudioDevice() failed: {}", SDL_GetError());
+    RTAPU_ERROR("SDL_ResumeAudioDevice() failed: {}", SDL_GetError());
     return false;
   }
 
@@ -195,7 +195,7 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
   static uint32_t sdl_submit_count = 0;
   if (sdl_submit_count < 10) {
     std::unique_lock<std::mutex> guard(frames_mutex_);
-    REXAPU_DEBUG("SDLAudioDriver::SubmitFrame: frame_ptr={:08X} queued_count={}", frame_ptr,
+    RTAPU_DEBUG("SDLAudioDriver::SubmitFrame: frame_ptr={:08X} queued_count={}", frame_ptr,
                  frames_queued_.size() + 1);
     sdl_submit_count++;
   }
@@ -240,7 +240,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
                                  [[maybe_unused]] int total_amount) {
   SCOPE_profile_cpu_f("apu");
   if (!userdata || !stream) {
-    REXAPU_ERROR("SDLAudioDriver::SDLCallback called with nullptr.");
+    RTAPU_ERROR("SDLAudioDriver::SDLCallback called with nullptr.");
     return;
   }
   const auto driver = static_cast<SDLAudioDriver*>(userdata);
@@ -249,10 +249,10 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
   const int len = static_cast<int>(sizeof(float) * sample_count);
   float* data = SDL_stack_alloc(float, sample_count);
   if (!data) {
-    REXAPU_ERROR("SDLAudioDriver::SDLCallback failed to allocate {} samples", sample_count);
+    RTAPU_ERROR("SDLAudioDriver::SDLCallback failed to allocate {} samples", sample_count);
     return;
   }
-  const bool stats_enabled = REXCVAR_GET(audio_stats);
+  const bool stats_enabled = RTCVAR_GET(audio_stats);
   if (stats_enabled) {
     const uint64_t now_ns = AudioNowNs();
     if (!driver->stats_window_start_ns_) {
@@ -311,7 +311,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
 
     if (!buffer) {
       if (sdl_callback_count < 10) {
-        REXAPU_DEBUG("SDLCallback: no frames queued (silence)");
+        RTAPU_DEBUG("SDLCallback: no frames queued (silence)");
         sdl_callback_count++;
       }
       if (stats_enabled) {
@@ -319,12 +319,12 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
       }
       std::memset(data, 0, len);
       if (!SDL_PutAudioStreamData(stream, data, len)) {
-        REXAPU_ERROR("SDL_PutAudioStreamData() failed while filling silence: {}", SDL_GetError());
+        RTAPU_ERROR("SDL_PutAudioStreamData() failed while filling silence: {}", SDL_GetError());
         break;
       }
       additional_amount -= len;
     } else {
-      if (REXCVAR_GET(audio_mute)) {
+      if (RTCVAR_GET(audio_mute)) {
         std::memset(data, 0, len);
       } else {
         switch (driver->sdl_device_channels_) {
@@ -347,7 +347,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
         driver->frames_unused_.push(buffer);
       }
       if (!submitted) {
-        REXAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());
+        RTAPU_ERROR("SDL_PutAudioStreamData() failed: {}", SDL_GetError());
         break;
       }
 
@@ -364,7 +364,7 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
     const uint64_t window_ns = now_ns - driver->stats_window_start_ns_;
     if (window_ns >= 5000000000ull) {
       const double window_s = double(window_ns) * 1e-9;
-      REXAPU_INFO(
+      RTAPU_INFO(
           "Audio stats ({:.1f}s): callbacks={} frames={} ({:.1f}/s, real-time={:.1f}/s) "
           "silence_chunks={} queue_depth={}..{} deferred_credits={} allowance={:.1f} "
           "max_callback_gap={}ms",
@@ -393,7 +393,7 @@ uint64_t SDLAudioDriver::ReleasePacedCredits(uint32_t new_credits) {
     return 0;
   }
   uint64_t releasable = pace_deferred_credits_;
-  if (REXCVAR_GET(audio_realtime_credit_pacing)) {
+  if (RTCVAR_GET(audio_realtime_credit_pacing)) {
     const uint64_t now_ns = AudioNowNs();
     if (pace_last_ns_) {
       // 1% above real time so a device clock running slightly faster than the
@@ -468,4 +468,4 @@ void SDLAudioDriver::SmootherMain() {
   }
 }
 
-}  // namespace rex::audio::sdl
+}  // namespace runtime::audio::sdl

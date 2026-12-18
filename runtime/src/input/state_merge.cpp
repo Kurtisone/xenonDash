@@ -9,12 +9,12 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/input/state_merge.h>
+#include <runtime/input/state_merge.h>
 
 #include <algorithm>
 #include <cstdlib>
 
-namespace rex::input {
+namespace runtime::input {
 
 namespace {
 
@@ -77,4 +77,4 @@ void ActiveDeviceTracker::Forget(DeviceId id) {
   }
 }
 
-}  // namespace rex::input
+}  // namespace runtime::input

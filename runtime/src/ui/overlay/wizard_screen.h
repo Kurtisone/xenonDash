@@ -12,7 +12,7 @@
 
 #include <imgui.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 class ImGuiDrawer;
 
@@ -52,4 +52,4 @@ struct WizardScreenSpec {
 int DrawWizardScreen(ImGuiDrawer* drawer, ImGuiIO& io, const WizardScreenSpec& spec,
                      int& focus_index, float& highlight_anim_y);
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

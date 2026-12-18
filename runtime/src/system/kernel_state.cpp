@@ -6,52 +6,52 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
 
-#include <rex/platform.h>
-#if REX_PLATFORM_WIN32
+#include <runtime/platform.h>
+#if RT_PLATFORM_WIN32
 #include <windows.h>
 #endif
 
 #include <fmt/format.h>
-#include <rex/assert.h>
-#include <rex/image_info.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/platform.h>
-#include <rex/ppc/function.h>
-#include <rex/runtime.h>
-#include <rex/stream.h>
-#include <rex/thread/atomic.h>
-#include <rex/string.h>
-#include <rex/kernel/xboxkrnl/threading.h>
-#include <rex/system/kernel_module.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/function_dispatcher.h>
+#include <runtime/assert.h>
+#include <runtime/image_info.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
+#include <runtime/ppc/function.h>
+#include <runtime/runtime.h>
+#include <runtime/stream.h>
+#include <runtime/thread/atomic.h>
+#include <runtime/string.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
+#include <runtime/system/kernel_module.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/function_dispatcher.h>
 #include <chrono>
 #include <thread>
 
-#include <rex/system/flags.h>
-#include <rex/system/guest_path.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xmodule.h>
-#include <rex/system/xmutant.h>
-#include <rex/system/xnotifylistener.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xsemaphore.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtimer.h>
+#include <runtime/system/flags.h>
+#include <runtime/system/guest_path.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xmodule.h>
+#include <runtime/system/xmutant.h>
+#include <runtime/system/xnotifylistener.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xsemaphore.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtimer.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 constexpr uint32_t kDeferredOverlappedDelayMillis = 100;
 
@@ -83,8 +83,8 @@ KernelState::KernelState(Runtime* emulator)
   content_manager_ = std::make_unique<xam::ContentManager>(this, user_data_root);
 
   if (shared_kernel_state_ != nullptr) {
-    REXSYS_ERROR("KernelState constructed but shared_kernel_state_ already set");
-    rex::FatalError("Double initialization of KernelState");
+    RTSYS_ERROR("KernelState constructed but shared_kernel_state_ already set");
+    runtime::FatalError("Double initialization of KernelState");
   }
   shared_kernel_state_ = this;
 
@@ -193,7 +193,7 @@ KernelState::~KernelState() {
   executable_module_.reset();
   kernel_modules_.clear();
   if (!module_libraries_.empty()) {
-    REXSYS_ERROR("~KernelState: {} recompiled libraries still loaded after module sweep",
+    RTSYS_ERROR("~KernelState: {} recompiled libraries still loaded after module sweep",
                  module_libraries_.size());
     module_libraries_.clear();
   }
@@ -227,7 +227,7 @@ KernelState::~KernelState() {
   if (shared_kernel_state_ == this) {
     shared_kernel_state_ = nullptr;
   } else {
-    REXSYS_ERROR("~KernelState: shared_kernel_state_ does not match this instance");
+    RTSYS_ERROR("~KernelState: shared_kernel_state_ does not match this instance");
   }
 
   // Drain last: FreeLibrary runs the DLL's host static dtors.
@@ -300,7 +300,7 @@ void KernelState::LoadAchievementsData() {
   const util::XdbfGameData db = title_xdbf();
   if (db.is_valid()) {
     const XLanguage language =
-        db.GetExistingLanguage(static_cast<XLanguage>(REXCVAR_GET(user_language)));
+        db.GetExistingLanguage(static_cast<XLanguage>(RTCVAR_GET(user_language)));
     for (const auto& entry : db.GetAchievements()) {
       AchievementInfo info;
       info.id = entry.id;
@@ -340,7 +340,7 @@ void KernelState::set_process_type(uint32_t value) {
 
 uint32_t KernelState::AllocateTLS(PPCContext* context) {
   if (!context) {
-    REXSYS_ERROR("AllocateTLS: null PPCContext");
+    RTSYS_ERROR("AllocateTLS: null PPCContext");
     return X_TLS_OUT_OF_INDEXES;
   }
 
@@ -352,7 +352,7 @@ uint32_t KernelState::AllocateTLS(PPCContext* context) {
 
   auto current_thread = XThread::GetCurrentThread();
   if (!current_thread) {
-    REXSYS_ERROR("AllocateTLS: no current thread");
+    RTSYS_ERROR("AllocateTLS: no current thread");
     kernel::xboxkrnl::xeKeKfReleaseSpinLock(context, tls_lock, old_irql);
     return X_TLS_OUT_OF_INDEXES;
   }
@@ -360,14 +360,14 @@ uint32_t KernelState::AllocateTLS(PPCContext* context) {
   auto process_ptr = memory()->TranslateVirtual<X_KPROCESS*>(
       static_cast<uint32_t>(current_thread->guest_object<X_KTHREAD>()->process));
   if (!process_ptr) {
-    REXSYS_ERROR("AllocateTLS: failed to resolve current process");
+    RTSYS_ERROR("AllocateTLS: failed to resolve current process");
     kernel::xboxkrnl::xeKeKfReleaseSpinLock(context, tls_lock, old_irql);
     return X_TLS_OUT_OF_INDEXES;
   }
 
   for (uint32_t bitmap_index = 0; bitmap_index < 8; ++bitmap_index) {
     uint32_t bitmap_value = static_cast<uint32_t>(process_ptr->tls_slot_bitmap[bitmap_index]);
-    uint32_t leading_zeros = rex::lzcnt(bitmap_value);
+    uint32_t leading_zeros = runtime::lzcnt(bitmap_value);
     if (leading_zeros == 32) {
       continue;
     }
@@ -389,30 +389,30 @@ uint32_t KernelState::AllocateTLS(PPCContext* context) {
 
 void KernelState::FreeTLS(PPCContext* context, uint32_t slot) {
   if (!context) {
-    REXSYS_ERROR("FreeTLS: null PPCContext");
+    RTSYS_ERROR("FreeTLS: null PPCContext");
     return;
   }
   if (slot >= 256) {
-    REXSYS_WARN("FreeTLS: invalid TLS slot {}", slot);
+    RTSYS_WARN("FreeTLS: invalid TLS slot {}", slot);
     return;
   }
 
   auto current_thread = XThread::GetCurrentThread();
   if (!current_thread) {
-    REXSYS_ERROR("FreeTLS: no current thread");
+    RTSYS_ERROR("FreeTLS: no current thread");
     return;
   }
 
   auto current_kthread = current_thread->guest_object<X_KTHREAD>();
   if (!current_kthread) {
-    REXSYS_ERROR("FreeTLS: failed to resolve current KTHREAD");
+    RTSYS_ERROR("FreeTLS: failed to resolve current KTHREAD");
     return;
   }
 
   auto process_ptr =
       memory()->TranslateVirtual<X_KPROCESS*>(static_cast<uint32_t>(current_kthread->process));
   if (!process_ptr) {
-    REXSYS_ERROR("FreeTLS: failed to resolve current process");
+    RTSYS_ERROR("FreeTLS: failed to resolve current process");
     return;
   }
 
@@ -425,7 +425,7 @@ void KernelState::FreeTLS(PPCContext* context, uint32_t slot) {
   uint32_t bitmap_value = static_cast<uint32_t>(process_ptr->tls_slot_bitmap[bitmap_index]);
 
   if (bitmap_value & bit_mask) {
-    REXSYS_WARN("FreeTLS: slot {} already free", slot);
+    RTSYS_WARN("FreeTLS: slot {} already free", slot);
     kernel::xboxkrnl::xeKeKfReleaseSpinLock(context, tls_lock, old_irql);
     return;
   }
@@ -525,7 +525,7 @@ object_ref<XModule> KernelState::GetModule(const std::string_view name, bool use
     // NULL name = self.
     // TODO(benvanik): lookup module from caller address.
     return GetExecutableModule();
-  } else if (rex::string::utf8_equal_case(name, "kernel32.dll")) {
+  } else if (runtime::string::utf8_equal_case(name, "kernel32.dll")) {
     // Some games request this, for some reason. wtf.
     return nullptr;
   }
@@ -565,7 +565,7 @@ object_ref<XThread> KernelState::PrepareModuleLaunch(object_ref<UserModule> modu
   }
 
   SetExecutableModule(module);
-  REXSYS_DEBUG("KernelState: Preparing module launch...");
+  RTSYS_DEBUG("KernelState: Preparing module launch...");
 
   // Create a thread to run in.
   // We start suspended so the caller can inspect/attach before resume.
@@ -577,7 +577,7 @@ object_ref<XThread> KernelState::PrepareModuleLaunch(object_ref<UserModule> modu
 
   X_STATUS result = thread->Create();
   if (XFAILED(result)) {
-    REXSYS_ERROR("Could not create launch thread: {:08X}", result);
+    RTSYS_ERROR("Could not create launch thread: {:08X}", result);
     return nullptr;
   }
 
@@ -622,7 +622,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
   uint32_t default_stack_size = 0;
   executable_module_->GetOptHeader(XEX_HEADER_DEFAULT_STACK_SIZE, &default_stack_size);
   if (default_stack_size) {
-    default_stack_size = rex::round_up(default_stack_size, 4096u);
+    default_stack_size = runtime::round_up(default_stack_size, 4096u);
     if (default_stack_size < 16 * 1024) {
       default_stack_size = 16 * 1024;
     }
@@ -653,7 +653,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
       "xboxkrnl.exe", 0x01AF /* ExLoadedImageName */);
   if (export_entry) {
     char* variable_ptr = memory_->TranslateVirtual<char*>(export_entry->variable_ptr);
-    rex::string::copy_truncating(variable_ptr, executable_module_->path(), kExLoadedImageNameSize);
+    runtime::string::copy_truncating(variable_ptr, executable_module_->path(), kExLoadedImageNameSize);
   }
 
   // Spin up deferred dispatch worker.
@@ -675,7 +675,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
         }
         auto fn = std::move(dispatch_queue_.front());
         dispatch_queue_.pop_front();
-        REXSYS_NOISY_DEBUG("Dispatch thread processing queued item ({} remaining)",
+        RTSYS_NOISY_DEBUG("Dispatch thread processing queued item ({} remaining)",
                            dispatch_queue_.size());
         global_lock.unlock();
 
@@ -684,11 +684,11 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
         try {
           fn();
         } catch (const std::exception& e) {
-          REX_FATAL("Dispatch thread: deferred completion threw '{}'", e.what());
+          RT_FATAL("Dispatch thread: deferred completion threw '{}'", e.what());
         } catch (...) {
-          REX_FATAL("Dispatch thread: deferred completion threw non-std exception");
+          RT_FATAL("Dispatch thread: deferred completion threw non-std exception");
         }
-        REXSYS_NOISY_DEBUG("Dispatch thread completed item");
+        RTSYS_NOISY_DEBUG("Dispatch thread completed item");
       }
       return 0;
     }));
@@ -697,7 +697,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
     if (XFAILED(create_status)) {
       dispatch_thread_running_ = false;
       dispatch_thread_.reset();
-      REX_FATAL("Failed to create kernel dispatch thread (status {:#x})", create_status);
+      RT_FATAL("Failed to create kernel dispatch thread (status {:#x})", create_status);
     }
   }
 
@@ -729,7 +729,7 @@ bool ReserveImageAlias(memory::Memory* memory, uint32_t base, uint32_t size) {
   const bool ok =
       heap->AllocFixed(start, end - start, page, memory::kMemoryAllocationReserve,
                        memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
-  REXSYS_INFO("Module image alias {:08X}-{:08X} (image {:08X}): {}", start, end, base,
+  RTSYS_INFO("Module image alias {:08X}-{:08X} (image {:08X}): {}", start, end, base,
               ok ? "reserved" : "already in use");
   return ok;
 }
@@ -739,12 +739,12 @@ bool ReserveImageAlias(memory::Memory* memory, uint32_t base, uint32_t size) {
 object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_name,
                                                    bool call_entry) {
   // Some games try to load relative to launch module, others specify full path.
-  auto name = rex::string::utf8_find_name_from_guest_path(raw_name);
+  auto name = runtime::string::utf8_find_name_from_guest_path(raw_name);
   std::string path(raw_name);
   if (name == raw_name) {
     assert_not_null(executable_module_);
-    path = rex::string::utf8_join_guest_paths(
-        rex::string::utf8_find_base_guest_path(executable_module_->path()), name);
+    path = runtime::string::utf8_join_guest_paths(
+        runtime::string::utf8_find_base_guest_path(executable_module_->path()), name);
   }
 
   // loading_paths_ serializes concurrent loaders of the same path; we
@@ -759,7 +759,7 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
     auto [it, inserted] = loading_paths_.emplace(path);
     (void)it;
     if (!inserted) {
-      REXSYS_WARN("LoadUserModule: '{}' already being loaded by another thread", path);
+      RTSYS_WARN("LoadUserModule: '{}' already being loaded by another thread", path);
       return nullptr;
     }
   }
@@ -792,58 +792,58 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
 
     {
       auto global_lock = global_critical_region_.Acquire();
-      auto [lib_it, inserted] = module_libraries_.emplace(lib_key, rex::platform::DynamicLibrary{});
+      auto [lib_it, inserted] = module_libraries_.emplace(lib_key, runtime::platform::DynamicLibrary{});
       if (!inserted) {
-        REXSYS_ERROR("Recompiled module '{}' already loaded; refusing duplicate load", lib_key);
+        RTSYS_ERROR("Recompiled module '{}' already loaded; refusing duplicate load", lib_key);
         object_table()->ReleaseHandle(module->handle());
         return nullptr;
       }
     }
 
-    rex::platform::DynamicLibrary library_local;
+    runtime::platform::DynamicLibrary library_local;
     // Nom de cible CMake (« dash_xam ») : sous Linux le fichier est libdash_xam.so, à côté de l'exécutable
     // (dlopen ne complète ni le préfixe « lib » ni le suffixe).
     std::filesystem::path lib_path(recomp->shared_lib_name);
 #if !defined(_WIN32)
     if (!lib_path.has_extension() && !lib_path.has_parent_path()) {
       std::filesystem::path soname = "lib" + recomp->shared_lib_name + ".so";
-      auto beside_exe = rex::filesystem::GetExecutableFolder() / soname;
+      auto beside_exe = runtime::filesystem::GetExecutableFolder() / soname;
       std::error_code ec;
       lib_path = std::filesystem::exists(beside_exe, ec) ? beside_exe : soname;
     }
 #endif
-    if (!library_local.Load(lib_path, rex::platform::SymbolResolution::kImmediate)) {
-      REXSYS_ERROR("Failed to load shared library for module '{}'", recomp->pe_name);
+    if (!library_local.Load(lib_path, runtime::platform::SymbolResolution::kImmediate)) {
+      RTSYS_ERROR("Failed to load shared library for module '{}'", recomp->pe_name);
     } else {
-      auto register_func = reinterpret_cast<runtime::FunctionDispatcher::RegisterFn>(
-          library_local.GetRawSymbol("ReXModule_Register"));
-      using GetImageInfoFn = const rex::PPCImageInfo* (*)();
+      auto register_func = reinterpret_cast<exec::FunctionDispatcher::RegisterFn>(
+          library_local.GetRawSymbol("RuntimeModule_Register"));
+      using GetImageInfoFn = const runtime::PPCImageInfo* (*)();
       auto get_image_info =
-          reinterpret_cast<GetImageInfoFn>(library_local.GetRawSymbol("ReXModule_GetImageInfo"));
+          reinterpret_cast<GetImageInfoFn>(library_local.GetRawSymbol("RuntimeModule_GetImageInfo"));
       if (!register_func) {
-        REXSYS_ERROR("ReXModule_Register not found in '{}'", recomp->shared_lib_name);
+        RTSYS_ERROR("RuntimeModule_Register not found in '{}'", recomp->shared_lib_name);
       } else if (!get_image_info) {
-        REXSYS_ERROR("ReXModule_GetImageInfo not found in '{}'", recomp->shared_lib_name);
+        RTSYS_ERROR("RuntimeModule_GetImageInfo not found in '{}'", recomp->shared_lib_name);
       } else {
         auto* xex = module->xex_module();
         const auto* image_info = get_image_info();
         if (!image_info) {
-          REXSYS_ERROR("ReXModule_GetImageInfo returned null for '{}'", recomp->shared_lib_name);
+          RTSYS_ERROR("RuntimeModule_GetImageInfo returned null for '{}'", recomp->shared_lib_name);
         } else if (image_info->image_base != xex->base_address() ||
                    image_info->image_size != xex->image_size()) {
-          REXSYS_ERROR(
+          RTSYS_ERROR(
               "Recompiled module '{}' layout does not match loaded XEX "
               "(DLL image={:08X}-{:08X}, XEX image={:08X}-{:08X})",
               recomp->pe_name, image_info->image_base,
               image_info->image_base + image_info->image_size, xex->base_address(),
               xex->base_address() + xex->image_size());
         } else if (!ReserveImageAlias(memory_, image_info->image_base, image_info->image_size)) {
-          REXSYS_ERROR("Image alias of module '{}' already in use in the other XEX heap",
+          RTSYS_ERROR("Image alias of module '{}' already in use in the other XEX heap",
                        recomp->pe_name);
         } else if (!function_dispatcher_->InitializeFunctionTable(
                        image_info->code_base, image_info->code_size, image_info->image_base,
                        image_info->image_size, image_info->table_base)) {
-          REXSYS_ERROR("InitializeFunctionTable failed for module '{}'", recomp->pe_name);
+          RTSYS_ERROR("InitializeFunctionTable failed for module '{}'", recomp->pe_name);
         } else {
           function_dispatcher_->RegisterModule(lib_key, image_info->code_base, register_func);
           auto global_lock = global_critical_region_.Acquire();
@@ -871,22 +871,22 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
 
   if (module->is_dll_module() && module->entry_point() && call_entry) {
     if (!XThread::IsInThread()) {
-      REXSYS_WARN("DllMain(DLL_PROCESS_ATTACH) skipped for '{}': not on a guest thread",
+      RTSYS_WARN("DllMain(DLL_PROCESS_ATTACH) skipped for '{}': not on a guest thread",
                   module->name());
     } else {
       auto* thread = XThread::GetCurrentThread();
-      // REX_LOG_DLLMAIN=1 : trace chaque DllMain appele. Sert a savoir si l'entree d'un module
+      // RT_LOG_DLLMAIN=1 : trace chaque DllMain appele. Sert a savoir si l'entree d'un module
       // comme hud.xex est seulement executee : sans cette trace, un module muet ne distingue pas
       // « entree jamais appelee » de « entree appelee mais sans effet ».
-      static const bool log_dllmain = std::getenv("REX_LOG_DLLMAIN") != nullptr;
+      static const bool log_dllmain = std::getenv("RT_LOG_DLLMAIN") != nullptr;
       if (log_dllmain)
-        REXSYS_INFO("[dllmain] '{}' entry={:08X} -> DLL_PROCESS_ATTACH", module->name(),
+        RTSYS_INFO("[dllmain] '{}' entry={:08X} -> DLL_PROCESS_ATTACH", module->name(),
                     module->entry_point());
       uint64_t args[] = {module->hmodule_ptr(), 1 /* DLL_PROCESS_ATTACH */, 0};
       uint64_t dllmain_ret =
           function_dispatcher_->Execute(thread->thread_state(), module->entry_point(), args, 3);
       if (static_cast<uint32_t>(dllmain_ret) == 0) {
-        REXSYS_ERROR("DllMain(DLL_PROCESS_ATTACH) returned FALSE for '{}'; rolling back load",
+        RTSYS_ERROR("DllMain(DLL_PROCESS_ATTACH) returned FALSE for '{}'; rolling back load",
                      module->name());
         // call_entry=false: the guest already declined ATTACH, so don't run DETACH.
         UnloadUserModule(module, /*call_entry=*/false);
@@ -908,7 +908,7 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
   // subsystem mutexes acquired from inside the guest callback.
   if (module->is_dll_module() && module->entry_point() && call_entry) {
     if (!XThread::IsInThread()) {
-      REXSYS_WARN("DllMain(DLL_PROCESS_DETACH) skipped for '{}': not on a guest thread",
+      RTSYS_WARN("DllMain(DLL_PROCESS_DETACH) skipped for '{}': not on a guest thread",
                   module->name());
     } else {
       auto* thread = XThread::GetCurrentThread();
@@ -936,7 +936,7 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
       recomp = FindRecompiledModule(module->path());
     }
     if (recomp) {
-      REXSYS_INFO("Unloading recompiled module '{}'", recomp->guest_path);
+      RTSYS_INFO("Unloading recompiled module '{}'", recomp->guest_path);
       const std::string& key = recomp->guest_path;
       auto cleared_range = function_dispatcher_->UnregisterModule(key);
       if (cleared_range) {
@@ -967,7 +967,7 @@ void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool ca
   }
 
   if (!found_module) {
-    REXSYS_ERROR("UnloadUserModule: module '{}' not found in user_modules_", module->path());
+    RTSYS_ERROR("UnloadUserModule: module '{}' not found in user_modules_", module->path());
   }
 }
 
@@ -988,14 +988,14 @@ void KernelState::RegisterRecompiledModule(const char* pe_name, const char* gues
 
   for (const auto& existing : recompiled_modules_) {
     if (existing.guest_path == info.guest_path) {
-      REXSYS_ERROR(
+      RTSYS_ERROR(
           "RegisterRecompiledModule: duplicate guest_path '{}' (existing pe='{}', new pe='{}')",
           info.guest_path, existing.pe_name, info.pe_name);
       return;
     }
   }
 
-  REXSYS_DEBUG("Registered recompiled module: pe='{}' guest='{}' lib='{}'", info.pe_name,
+  RTSYS_DEBUG("Registered recompiled module: pe='{}' guest='{}' lib='{}'", info.pe_name,
                info.guest_path, info.shared_lib_name);
   recompiled_modules_.push_back(std::move(info));
 }
@@ -1083,9 +1083,9 @@ int KernelState::TerminateTitleThreads() {
   for (auto& t : title) {
     if (!t->is_running()) continue;
     ++alive;
-    REXSYS_WARN("Titre : le fil {} (entrée {:08X}) ne s'arrête pas", t->thread_id(), t->creation_params()->start_address);
+    RTSYS_WARN("Titre : le fil {} (entrée {:08X}) ne s'arrête pas", t->thread_id(), t->creation_params()->start_address);
   }
-  REXSYS_INFO("Titre : {} fil(s) arrêté(s) sur {}", int(title.size()) - alive, title.size());
+  RTSYS_INFO("Titre : {} fil(s) arrêté(s) sur {}", int(title.size()) - alive, title.size());
   return alive;
 }
 
@@ -1124,7 +1124,7 @@ uint64_t KernelState::ReleaseTitleAllocations() {
 void KernelState::RunTitleTerminateNotifications(const std::vector<uint32_t>& skip) {
   auto* thread = XThread::GetCurrentThread();
   const auto notifications = terminate_notifications_;  // un rappel peut se retirer
-  REXSYS_INFO("Titre : {} rappel(s) de fin de titre", notifications.size());
+  RTSYS_INFO("Titre : {} rappel(s) de fin de titre", notifications.size());
   for (const auto& n : notifications) {
     if (std::find(skip.begin(), skip.end(), n.guest_routine) != skip.end()) continue;
     uint64_t args[] = {0};
@@ -1135,7 +1135,7 @@ void KernelState::RunTitleTerminateNotifications(const std::vector<uint32_t>& sk
 }
 
 void KernelState::TerminateTitle() {
-  REXSYS_DEBUG("KernelState::TerminateTitle");
+  RTSYS_DEBUG("KernelState::TerminateTitle");
 
   constexpr uint32_t kCooperativeExitTimeoutMs = 200;
 
@@ -1280,7 +1280,7 @@ void KernelState::BroadcastNotification(XNotificationID id, uint32_t data) {
   std::vector<object_ref<XNotifyListener>> snapshot;
   {
     auto global_lock = global_critical_region_.Acquire();
-    REXSYS_DEBUG("BroadcastNotification(id={:#x}, data={}) to {} listeners",
+    RTSYS_DEBUG("BroadcastNotification(id={:#x}, data={}) to {} listeners",
                  static_cast<uint32_t>(id), data, notify_listeners_.size());
     snapshot = notify_listeners_;
   }
@@ -1393,7 +1393,7 @@ void KernelState::CompleteOverlappedDeferredEx(
     std::move_only_function<X_RESULT(uint32_t&, uint32_t&)> completion_callback,
     uint32_t overlapped_ptr, std::move_only_function<void()> pre_callback,
     std::move_only_function<void()> post_callback) {
-  REXSYS_DEBUG("CompleteOverlappedDeferredEx: queuing for overlapped {:08X}", overlapped_ptr);
+  RTSYS_DEBUG("CompleteOverlappedDeferredEx: queuing for overlapped {:08X}", overlapped_ptr);
   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
   XOverlappedSetResult(ptr, X_ERROR_IO_PENDING);
   XOverlappedSetContext(ptr, XThread::GetCurrentThreadHandle());
@@ -1401,21 +1401,21 @@ void KernelState::CompleteOverlappedDeferredEx(
   dispatch_queue_.push_back(
       [this, overlapped_ptr, completion_callback = std::move(completion_callback),
        pre_callback = std::move(pre_callback), post_callback = std::move(post_callback)]() mutable {
-        REXSYS_DEBUG("Deferred overlapped {:08X}: running pre_callback", overlapped_ptr);
+        RTSYS_DEBUG("Deferred overlapped {:08X}: running pre_callback", overlapped_ptr);
         if (pre_callback) {
           pre_callback();
         }
-        REXSYS_DEBUG("Deferred overlapped {:08X}: sleeping {}ms", overlapped_ptr,
+        RTSYS_DEBUG("Deferred overlapped {:08X}: sleeping {}ms", overlapped_ptr,
                      kDeferredOverlappedDelayMillis);
-        rex::thread::Sleep(std::chrono::milliseconds(kDeferredOverlappedDelayMillis));
+        runtime::thread::Sleep(std::chrono::milliseconds(kDeferredOverlappedDelayMillis));
         uint32_t extended_error, length;
-        REXSYS_DEBUG("Deferred overlapped {:08X}: running completion", overlapped_ptr);
+        RTSYS_DEBUG("Deferred overlapped {:08X}: running completion", overlapped_ptr);
         auto result = completion_callback(extended_error, length);
-        REXSYS_DEBUG("Deferred overlapped {:08X}: completing with result {:08X}", overlapped_ptr,
+        RTSYS_DEBUG("Deferred overlapped {:08X}: completing with result {:08X}", overlapped_ptr,
                      result);
         CompleteOverlappedEx(overlapped_ptr, result, extended_error, length);
         if (post_callback) {
-          REXSYS_DEBUG("Deferred overlapped {:08X}: running post_callback", overlapped_ptr);
+          RTSYS_DEBUG("Deferred overlapped {:08X}: running post_callback", overlapped_ptr);
           post_callback();
         }
       });
@@ -1448,7 +1448,7 @@ void KernelState::EndDPCImpersonation(const DPCImpersonationScope& scope) {
 }
 
 bool KernelState::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("Serializing the kernel...");
+  RTSYS_DEBUG("Serializing the kernel...");
   stream->Write(kKernelSaveSignature);
 
   // Save the object table
@@ -1464,7 +1464,7 @@ bool KernelState::Save(stream::ByteStream* stream) {
   stream->Write(static_cast<uint32_t>(threads.size()));
 
   size_t num_threads = threads.size();
-  REXSYS_DEBUG("Serializing {} threads...", threads.size());
+  RTSYS_DEBUG("Serializing {} threads...", threads.size());
   for (auto thread : threads) {
     if (!thread->is_guest_thread()) {
       // Don't save host threads. They can be reconstructed on startup.
@@ -1473,7 +1473,7 @@ bool KernelState::Save(stream::ByteStream* stream) {
     }
 
     if (!thread->Save(stream)) {
-      REXSYS_DEBUG("Failed to save thread \"{}\"", thread->name());
+      RTSYS_DEBUG("Failed to save thread \"{}\"", thread->name());
       num_threads--;
     }
   }
@@ -1486,7 +1486,7 @@ bool KernelState::Save(stream::ByteStream* stream) {
   stream->Write(static_cast<uint32_t>(objects.size()));
 
   size_t num_objects = objects.size();
-  REXSYS_DEBUG("Serializing {} objects...", num_objects);
+  RTSYS_DEBUG("Serializing {} objects...", num_objects);
   for (auto object : objects) {
     auto prev_offset = stream->offset();
 
@@ -1498,7 +1498,7 @@ bool KernelState::Save(stream::ByteStream* stream) {
 
     stream->Write<uint32_t>(static_cast<uint32_t>(object->type()));
     if (!object->Save(stream)) {
-      REXSYS_DEBUG("Did not save object of type {}", object->type());
+      RTSYS_DEBUG("Did not save object of type {}", object->type());
       assert_always();
 
       // Revert backwards and overwrite if a save failed.
@@ -1527,7 +1527,7 @@ bool KernelState::Restore(stream::ByteStream* stream) {
   }
 
   uint32_t num_threads = stream->Read<uint32_t>();
-  REXSYS_DEBUG("Loading {} threads...", num_threads);
+  RTSYS_DEBUG("Loading {} threads...", num_threads);
   for (uint32_t i = 0; i < num_threads; i++) {
     auto thread = XObject::Restore(this, XObject::Type::Thread, stream);
     if (!thread) {
@@ -1538,7 +1538,7 @@ bool KernelState::Restore(stream::ByteStream* stream) {
   }
 
   uint32_t num_objects = stream->Read<uint32_t>();
-  REXSYS_DEBUG("Loading {} objects...", num_objects);
+  RTSYS_DEBUG("Loading {} objects...", num_objects);
   for (uint32_t i = 0; i < num_objects; i++) {
     uint32_t type = stream->Read<uint32_t>();
 
@@ -1583,4 +1583,4 @@ const char* KernelState::GetOrCreateFiberName(uint32_t guest_addr, const char* t
   return ptr;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

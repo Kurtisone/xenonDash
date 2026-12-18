@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/math.h>
-#include <rex/string.h>
-#include <rex/system/export_resolver.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
+#include <runtime/string.h>
+#include <runtime/system/export_resolver.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 ExportResolver::Table::Table(const std::string_view module_name,
                              const std::vector<Export*>* exports_by_ordinal)
     : exports_by_ordinal_(exports_by_ordinal) {
-  module_name_ = rex::string::utf8_find_base_name_from_guest_path(module_name);
+  module_name_ = runtime::string::utf8_find_base_name_from_guest_path(module_name);
 
   exports_by_name_.reserve(exports_by_ordinal_->size());
   for (size_t i = 0; i < exports_by_ordinal_->size(); ++i) {
@@ -37,7 +37,7 @@ ExportResolver::ExportResolver() = default;
 ExportResolver::~ExportResolver() = default;
 
 void ExportResolver::RegisterTable(const std::string_view module_name,
-                                   const std::vector<rex::runtime::Export*>* exports) {
+                                   const std::vector<runtime::exec::Export*>* exports) {
   tables_.emplace_back(module_name, exports);
 
   all_exports_by_name_.reserve(all_exports_by_name_.size() + exports->size());
@@ -53,7 +53,7 @@ void ExportResolver::RegisterTable(const std::string_view module_name,
 
 Export* ExportResolver::GetExportByOrdinal(const std::string_view module_name, uint16_t ordinal) {
   for (const auto& table : tables_) {
-    if (rex::string::utf8_starts_with_case(module_name, table.module_name())) {
+    if (runtime::string::utf8_starts_with_case(module_name, table.module_name())) {
       if (ordinal >= table.exports_by_ordinal().size()) {
         return nullptr;
       }
@@ -71,4 +71,4 @@ void ExportResolver::SetVariableMapping(const std::string_view module_name, uint
   export_entry->variable_ptr = value;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

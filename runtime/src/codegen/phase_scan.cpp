@@ -11,17 +11,17 @@
 
 #include <unordered_set>
 
-#include <rex/codegen/phases.h>
+#include <runtime/codegen/phases.h>
 
-#include <rex/codegen/config.h>
-#include <rex/logging.h>
+#include <runtime/codegen/config.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
+#include <runtime/memory/utils.h>
 
-using rex::memory::load_and_swap;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -82,7 +82,7 @@ std::vector<CodeRegion> segmentSection(const SectionView& section,
 }
 
 void scanBinary(CodegenContext& ctx) {
-  REXCODEGEN_TRACE("Analyze: scanning binary...");
+  RTCODEGEN_TRACE("Analyze: scanning binary...");
 
   auto& binary = ctx.binary();
   auto& config = ctx.Config();
@@ -116,7 +116,7 @@ void scanBinary(CodegenContext& ctx) {
     scan.codeRegions.insert(scan.codeRegions.end(), regions.begin(), regions.end());
   }
 
-  REXCODEGEN_TRACE("Analyze: segmented into {} code regions", scan.codeRegions.size());
+  RTCODEGEN_TRACE("Analyze: segmented into {} code regions", scan.codeRegions.size());
 
   // Detect data regions
   for (const auto& section : binary.sections()) {
@@ -159,7 +159,7 @@ void scanBinary(CodegenContext& ctx) {
     }
   }
 
-  REXCODEGEN_TRACE("Analyze: {} code regions, {} data regions", scan.codeRegions.size(),
+  RTCODEGEN_TRACE("Analyze: {} code regions, {} data regions", scan.codeRegions.size(),
                    scan.dataRegions.size());
 }
 
@@ -175,4 +175,4 @@ VoidResult Scan(CodegenContext& ctx, ProgressReporter* reporter) {
 
 }  // namespace phases
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,45 +15,45 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/texture/cache.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/pipeline/texture/util.h>
-#include <rex/graphics/register_file.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/perf/counter.h>
-#include <rex/system/xmemory.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/texture/cache.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/pipeline/texture/util.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/perf/counter.h>
+#include <runtime/system/xmemory.h>
 
-REXCVAR_DEFINE_INT32(texture_cache_memory_limit_render_to_texture, 128, "GPU",
+RTCVAR_DEFINE_INT32(texture_cache_memory_limit_render_to_texture, 128, "GPU",
                      "Texture cache memory limit for render-to-texture (MB)")
     .range(1, 256)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(texture_cache_memory_limit_soft, 2048, "GPU",
+RTCVAR_DEFINE_INT32(texture_cache_memory_limit_soft, 2048, "GPU",
                      "Soft texture cache memory limit (MB)")
     .range(64, 4096)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(texture_cache_memory_limit_hard, 4096, "GPU",
+RTCVAR_DEFINE_INT32(texture_cache_memory_limit_hard, 4096, "GPU",
                      "Hard texture cache memory limit (MB)")
     .range(128, 8192)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(texture_cache_memory_limit_soft_lifetime, 300, "GPU",
+RTCVAR_DEFINE_INT32(texture_cache_memory_limit_soft_lifetime, 300, "GPU",
                      "Soft texture cache memory limit lifetime (seconds)")
     .range(1, 3600);
 
-REXCVAR_DEFINE_BOOL(gpu_3d_to_2d_texture, true, "GPU",
+RTCVAR_DEFINE_BOOL(gpu_3d_to_2d_texture, true, "GPU",
                     "Sample problematic 3D textures through 2D-compatible wrappers")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(anisotropic_override, -1, "GPU",
+RTCVAR_DEFINE_INT32(anisotropic_override, -1, "GPU",
                      "Forces anisotropic filtering for eligible textures.\n"
                      "Higher values keep textures sharper at oblique angles, but increase texture "
                      "sampling cost.\n"
@@ -65,49 +65,49 @@ REXCVAR_DEFINE_INT32(anisotropic_override, -1, "GPU",
                      "  4 = Force 8x anisotropic filtering\n"
                      "  5 = Force 16x anisotropic filtering")
     .range(-1, 5)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(draw_resolution_scale_x, 2, "GPU", "Draw resolution scale X (1 = no scaling)")
+RTCVAR_DEFINE_INT32(draw_resolution_scale_x, 2, "GPU", "Draw resolution scale X (1 = no scaling)")
     .range(1, 8)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(draw_resolution_scale_y, 2, "GPU", "Draw resolution scale Y (1 = no scaling)")
+RTCVAR_DEFINE_INT32(draw_resolution_scale_y, 2, "GPU", "Draw resolution scale Y (1 = no scaling)")
     .range(1, 8)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(resolution_scale, 2, "GPU",
+RTCVAR_DEFINE_INT32(resolution_scale, 2, "GPU",
                      "Draw resolution scale for both X and Y axes (same as setting "
                      "draw_resolution_scale_x and draw_resolution_scale_y)")
     .range(1, 8)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_frame_summaries_remaining, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_debug_log_frame_summaries_remaining, 0, "GPU/Vulkan",
                      "Track Vulkan per-frame draw summaries for this many frames")
     .range(0, 36000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_INT32(vulkan_debug_frame_summary_interval_frames, 30, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_debug_frame_summary_interval_frames, 30, "GPU/Vulkan",
                      "Frame interval for Vulkan debug frame summary logging")
     .range(1, 600)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_candidates_remaining, 0,
+RTCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_candidates_remaining, 0,
                      "GPU/Vulkan",
                      "Log texture lifecycle events matching team_profile_background_0.rx2")
     .range(0, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_bindings_remaining, 0,
+RTCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_bindings_remaining, 0,
                      "GPU/Vulkan",
                      "Log texture binding events matching team_profile_background_0.rx2")
     .range(0, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
+RTCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
                     "Pre-mask scaled resolve L2 blocks to the write range before iterating");
 
 // DEFINE_int32(
@@ -155,7 +155,7 @@ REXCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
 //     "96 MB, and with 3x3, it will be 360 + 216 MB.",
 //     "GPU");
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 constexpr uint64_t kDebugTeamProfileBackgroundHash = UINT64_C(0x2C31D77D35F4EC6F);
 
@@ -266,14 +266,14 @@ TextureCache::~TextureCache() {
 }
 
 bool TextureCache::GetConfigDrawResolutionScale(uint32_t& x_out, uint32_t& y_out) {
-  uint32_t shared_scale = uint32_t(std::max(INT32_C(1), REXCVAR_GET(resolution_scale)));
-  bool use_shared_scale = rex::cvar::HasNonDefaultValue("resolution_scale");
-  uint32_t config_x = use_shared_scale && !rex::cvar::HasNonDefaultValue("draw_resolution_scale_x")
+  uint32_t shared_scale = uint32_t(std::max(INT32_C(1), RTCVAR_GET(resolution_scale)));
+  bool use_shared_scale = runtime::cvar::HasNonDefaultValue("resolution_scale");
+  uint32_t config_x = use_shared_scale && !runtime::cvar::HasNonDefaultValue("draw_resolution_scale_x")
                           ? shared_scale
-                          : uint32_t(std::max(INT32_C(1), REXCVAR_GET(draw_resolution_scale_x)));
-  uint32_t config_y = use_shared_scale && !rex::cvar::HasNonDefaultValue("draw_resolution_scale_y")
+                          : uint32_t(std::max(INT32_C(1), RTCVAR_GET(draw_resolution_scale_x)));
+  uint32_t config_y = use_shared_scale && !runtime::cvar::HasNonDefaultValue("draw_resolution_scale_y")
                           ? shared_scale
-                          : uint32_t(std::max(INT32_C(1), REXCVAR_GET(draw_resolution_scale_y)));
+                          : uint32_t(std::max(INT32_C(1), RTCVAR_GET(draw_resolution_scale_y)));
   uint32_t clamped_x = std::min(kMaxDrawResolutionScaleAlongAxis, config_x);
   uint32_t clamped_y = std::min(kMaxDrawResolutionScaleAlongAxis, config_y);
   x_out = clamped_x;
@@ -287,18 +287,18 @@ void TextureCache::ClearCache() {
 
 void TextureCache::CompletedSubmissionUpdated(uint64_t completed_submission_index) {
   // If memory usage is too high, destroy unused textures.
-  uint64_t current_time = rex::chrono::Clock::QueryHostUptimeMillis();
+  uint64_t current_time = runtime::chrono::Clock::QueryHostUptimeMillis();
   // texture_cache_memory_limit_render_to_texture is assumed to be included in
   // texture_cache_memory_limit_soft and texture_cache_memory_limit_hard, at 1x,
   // so subtracting 1 from the scale.
   uint32_t limit_scaled_resolve_add_mb =
-      REXCVAR_GET(texture_cache_memory_limit_render_to_texture) *
+      RTCVAR_GET(texture_cache_memory_limit_render_to_texture) *
       (draw_resolution_scale_x() * draw_resolution_scale_y() - 1);
   uint32_t limit_soft_mb =
-      REXCVAR_GET(texture_cache_memory_limit_soft) + limit_scaled_resolve_add_mb;
+      RTCVAR_GET(texture_cache_memory_limit_soft) + limit_scaled_resolve_add_mb;
   uint32_t limit_hard_mb =
-      REXCVAR_GET(texture_cache_memory_limit_hard) + limit_scaled_resolve_add_mb;
-  uint32_t limit_soft_lifetime = REXCVAR_GET(texture_cache_memory_limit_soft_lifetime) * 1000;
+      RTCVAR_GET(texture_cache_memory_limit_hard) + limit_scaled_resolve_add_mb;
+  uint32_t limit_soft_lifetime = RTCVAR_GET(texture_cache_memory_limit_soft_lifetime) * 1000;
   bool destroyed_any = false;
   while (texture_used_first_ != nullptr) {
     uint64_t total_host_memory_usage_mb =
@@ -341,7 +341,7 @@ void TextureCache::CompletedSubmissionUpdated(uint64_t completed_submission_inde
 void TextureCache::BeginSubmission(uint64_t new_submission_index) {
   assert_true(new_submission_index > current_submission_index_);
   current_submission_index_ = new_submission_index;
-  current_submission_time_ = rex::chrono::Clock::QueryHostUptimeMillis();
+  current_submission_time_ = runtime::chrono::Clock::QueryHostUptimeMillis();
 }
 
 void TextureCache::BeginFrame() {
@@ -432,14 +432,14 @@ bool TextureCache::PrepareTextureLoad(Texture& texture, PendingTextureLoad& pend
     PendingSharedMemoryRange pending_range;
     pending_range.start = texture_key.base_page << 12;
     pending_range.length =
-        static_cast<uint32_t>(rex::align(texture.GetGuestBaseSize(), UINT32_C(16)));
+        static_cast<uint32_t>(runtime::align(texture.GetGuestBaseSize(), UINT32_C(16)));
     pending_ranges_out[pending_range_count_out++] = pending_range;
   }
   if (mips_outdated) {
     PendingSharedMemoryRange pending_range;
     pending_range.start = texture_key.mip_page << 12;
     pending_range.length =
-        static_cast<uint32_t>(rex::align(texture.GetGuestMipsSize(), UINT32_C(16)));
+        static_cast<uint32_t>(runtime::align(texture.GetGuestMipsSize(), UINT32_C(16)));
     pending_ranges_out[pending_range_count_out++] = pending_range;
   }
 
@@ -454,7 +454,7 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
 
   Texture& texture = *pending_load.texture;
   TextureKey texture_key = texture.key();
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
   uint64_t load_bytes = 0;
   if (pending_load.load_base) {
     load_bytes += texture.GetGuestBaseSize();
@@ -507,7 +507,7 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
 void TextureCache::RequestTextures(uint32_t used_texture_mask) {
   PROFILE_SCOPE_COUNTER(kTextureRequestUs);
   PERF_counter_inc(kTextureRequestCalls);
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
   uint32_t requested_fetch_count = 0;
   for (uint32_t texture_mask = used_texture_mask; texture_mask; texture_mask &= texture_mask - 1) {
     ++requested_fetch_count;
@@ -563,7 +563,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
     }
   };
   uint32_t index = 0;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &index)) {
     uint32_t index_bit = UINT32_C(1) << index;
     textures_remaining &= ~index_bit;
     TextureBinding& binding = texture_bindings_[index];
@@ -644,7 +644,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
                     uint32_t(pending_shared_memory_range_count));
   PERF_counter_add(kTexturePendingLoads, static_cast<int64_t>(pending_texture_load_count));
   PERF_counter_add(kTexturePendingRanges, static_cast<int64_t>(pending_shared_memory_range_count));
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
   uint64_t pending_shared_memory_bytes = 0;
   for (size_t i = 0; i < pending_shared_memory_range_count; ++i) {
     pending_shared_memory_bytes += pending_shared_memory_ranges[i].length;
@@ -685,7 +685,7 @@ void TextureCache::RequestTextures(uint32_t used_texture_mask) {
     }
   }
   if (bindings_changed) {
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
     uint32_t changed_binding_count = 0;
     for (uint32_t changed_mask = bindings_changed; changed_mask; changed_mask &= changed_mask - 1) {
       ++changed_binding_count;
@@ -745,11 +745,11 @@ void TextureCache::DebugRecordResolveReadback(uint32_t start, uint32_t length, b
       std::min<uint32_t>(debug_recent_resolve_readback_count_ + 1,
                          uint32_t(debug_recent_resolve_readbacks_.size()));
 
-  int32_t remaining = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
-  int32_t interval = std::max(1, REXCVAR_GET(vulkan_debug_frame_summary_interval_frames));
+  int32_t remaining = RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
+  int32_t interval = std::max(1, RTCVAR_GET(vulkan_debug_frame_summary_interval_frames));
   bool log_this_sample = remaining == 36000 || remaining == 3600 || (remaining % interval) == 0;
   if (remaining > 0 && log_this_sample) {
-    REXGPU_WARN("Vulkan debug resolve readback full copy: serial={}, scaled={}, range={:08X}+{:X}",
+    RTGPU_WARN("Vulkan debug resolve readback full copy: serial={}, scaled={}, range={:08X}+{:X}",
                 range.serial, scaled, start, length);
   }
 }
@@ -788,7 +788,7 @@ void TextureCache::DebugRecordTeamProfileBackgroundResolveRange(uint32_t start, 
     debug_team_profile_resolve_texture_logs_remaining_ = 32;
   }
 
-  REXGPU_WARN(
+  RTGPU_WARN(
       "Team profile BG resolve range recorded: serial={}, scaled={}, range={:08X}+{:X}, "
       "scaled_range={:X}+{:X}",
       range.serial, scaled, start, length, scaled_start, scaled_length);
@@ -809,10 +809,10 @@ bool TextureCache::DebugIsTeamProfileBackgroundTexture(const Texture& texture) c
   // candidate keys (128x256 DXT4_5) can be bound across many draws per frame.
   // Never pay that cost unless one of the team-profile-background debug logs
   // is armed. The draws cvar is defined in the Vulkan command processor, so it
-  // is read through the registry rather than REXCVAR_GET.
-  if (REXCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) <= 0 &&
-      REXCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) <= 0 &&
-      rex::cvar::Query<int32_t>("vulkan_debug_log_team_profile_background_draws_remaining") <= 0) {
+  // is read through the registry rather than RTCVAR_GET.
+  if (RTCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) <= 0 &&
+      RTCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) <= 0 &&
+      runtime::cvar::Query<int32_t>("vulkan_debug_log_team_profile_background_draws_remaining") <= 0) {
     return false;
   }
   const uint8_t* data = shared_memory().DebugTranslatePhysical(key.base_page << 12);
@@ -835,7 +835,7 @@ bool TextureCache::DebugFindTeamProfileBackgroundBinding(uint32_t used_texture_m
                                                          uint32_t* texture_length_out) const {
   uint32_t textures_remaining = used_texture_mask;
   uint32_t index = 0;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &index)) {
     textures_remaining &= ~(UINT32_C(1) << index);
     const TextureBinding* binding = GetValidTextureBinding(index);
     if (binding == nullptr) {
@@ -873,8 +873,8 @@ void TextureCache::DebugLogTeamProfileBackgroundTextureCandidate(const char* act
                                                                  const Texture& texture) {
   // Called for every texture bind and lookup: bail out on the (default) zero
   // budgets before examining the key.
-  if (REXCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) <= 0 &&
-      REXCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) <= 0) {
+  if (RTCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) <= 0 &&
+      RTCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) <= 0) {
     return;
   }
   const TextureKey& key = texture.key();
@@ -883,17 +883,17 @@ void TextureCache::DebugLogTeamProfileBackgroundTextureCandidate(const char* act
   }
   const bool is_bind_action = std::string_view(action).starts_with("bind");
   const int32_t remaining = is_bind_action
-                                ? REXCVAR_GET(
+                                ? RTCVAR_GET(
                                       vulkan_debug_log_team_profile_background_bindings_remaining)
-                                : REXCVAR_GET(
+                                : RTCVAR_GET(
                                       vulkan_debug_log_team_profile_background_candidates_remaining);
   if (remaining <= 0) {
     return;
   }
   if (is_bind_action) {
-    REXCVAR_SET(vulkan_debug_log_team_profile_background_bindings_remaining, remaining - 1);
+    RTCVAR_SET(vulkan_debug_log_team_profile_background_bindings_remaining, remaining - 1);
   } else {
-    REXCVAR_SET(vulkan_debug_log_team_profile_background_candidates_remaining, remaining - 1);
+    RTCVAR_SET(vulkan_debug_log_team_profile_background_candidates_remaining, remaining - 1);
   }
 
   uint32_t sample_length = 0;
@@ -914,7 +914,7 @@ void TextureCache::DebugLogTeamProfileBackgroundTextureCandidate(const char* act
     }
   }
 
-  REXGPU_WARN(
+  RTGPU_WARN(
       "Team profile BG texture candidate: action={}, fetch={}, scaled={}, {} {}x{}x{} {}, "
       "base={:08X}+{:X}, mips={:08X}+{:X}, pitch={}, mip_max={}, packed_mips={}, "
       "sample_len={:X}, nonzero={}, hash={:016X}, head={:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
@@ -1006,11 +1006,11 @@ void TextureCache::DebugLogScaledTextureBindings(uint32_t used_texture_mask) {
     return;
   }
 
-  if (REXCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) > 0 ||
-      REXCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) > 0) {
+  if (RTCVAR_GET(vulkan_debug_log_team_profile_background_candidates_remaining) > 0 ||
+      RTCVAR_GET(vulkan_debug_log_team_profile_background_bindings_remaining) > 0) {
     uint32_t textures_remaining = used_texture_mask;
     uint32_t index = 0;
-    while (rex::bit_scan_forward(textures_remaining, &index)) {
+    while (runtime::bit_scan_forward(textures_remaining, &index)) {
       textures_remaining &= ~(UINT32_C(1) << index);
       const TextureBinding* binding = GetValidTextureBinding(index);
       if (binding == nullptr) {
@@ -1026,13 +1026,13 @@ void TextureCache::DebugLogScaledTextureBindings(uint32_t used_texture_mask) {
     }
   }
 
-  int32_t remaining = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
+  int32_t remaining = RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
   bool log_team_profile_overlaps = debug_team_profile_resolve_texture_logs_remaining_ != 0;
   if (remaining <= 0 && !log_team_profile_overlaps) {
     return;
   }
 
-  int32_t interval = std::max(1, REXCVAR_GET(vulkan_debug_frame_summary_interval_frames));
+  int32_t interval = std::max(1, RTCVAR_GET(vulkan_debug_frame_summary_interval_frames));
   bool log_this_sample = remaining == 36000 || remaining == 3600 || (remaining % interval) == 0;
   if (remaining <= 0) {
     log_this_sample = false;
@@ -1090,7 +1090,7 @@ void TextureCache::DebugLogScaledTextureBindings(uint32_t used_texture_mask) {
     if (overlaps_base_team_profile || overlaps_mips_team_profile) {
       --debug_team_profile_resolve_texture_logs_remaining_;
     }
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Vulkan debug texture binding: remaining={}, fetch={}, view={}, scaled={}, {} {}x{}x{} "
         "{}, base={:08X}+{:X}, mips={:08X}+{:X}, pitch={}, host={}x{}, readback_base=#{} {}, "
         "readback_mips=#{} {}, team_profile_base=#{} {} {:X}+{:X}, "
@@ -1116,7 +1116,7 @@ void TextureCache::DebugLogScaledTextureBindings(uint32_t used_texture_mask) {
 
   uint32_t textures_remaining = used_texture_mask;
   uint32_t index = 0;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &index)) {
     textures_remaining &= ~(UINT32_C(1) << index);
     const TextureBinding* binding = GetValidTextureBinding(index);
     if (binding == nullptr) {
@@ -1144,7 +1144,7 @@ const char* TextureCache::TextureKey::GetLogDimensionName(xenos::DataDimension d
 }
 
 void TextureCache::TextureKey::LogAction(const char* action) const {
-  REXGPU_TRACE(
+  RTGPU_TRACE(
       "{} {} {}{}x{}x{} {} {} texture with {} {}packed mip level{}, "
       "base at 0x{:08X} (pitch {}), mips at 0x{:08X}",
       action, tiled ? "tiled" : "linear", scaled_resolve ? "scaled " : "", GetWidth(), GetHeight(),
@@ -1154,7 +1154,7 @@ void TextureCache::TextureKey::LogAction(const char* action) const {
 }
 
 void TextureCache::Texture::LogAction(const char* action) const {
-  REXGPU_TRACE(
+  RTGPU_TRACE(
       "{} {} {}{}x{}x{} {} {} texture with {} {}packed mip level{}, "
       "base at 0x{:08X} (pitch {}, size 0x{:08X}), mips at 0x{:08X} (size "
       "0x{:08X})",
@@ -1381,14 +1381,14 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
       return false;
     }
     const FormatInfo* format_info = FormatInfo::Get(key.format);
-    uint32_t rebased_pitch_texels = std::max(rex::next_pow2(old_width) >> 1, UINT32_C(1));
-    rebased_pitch_texels = rex::align(rebased_pitch_texels, format_info->block_width);
-    rebased_pitch_texels = rex::align(rebased_pitch_texels, xenos::kTextureTileWidthHeight);
+    uint32_t rebased_pitch_texels = std::max(runtime::next_pow2(old_width) >> 1, UINT32_C(1));
+    rebased_pitch_texels = runtime::align(rebased_pitch_texels, format_info->block_width);
+    rebased_pitch_texels = runtime::align(rebased_pitch_texels, xenos::kTextureTileWidthHeight);
     if (!key.tiled) {
       uint32_t rebased_pitch_blocks = rebased_pitch_texels / format_info->block_width;
       uint32_t rebased_row_pitch_bytes = rebased_pitch_blocks * format_info->bytes_per_block();
       rebased_row_pitch_bytes =
-          rex::align(rebased_row_pitch_bytes, xenos::kTextureLinearRowAlignmentBytes);
+          runtime::align(rebased_row_pitch_bytes, xenos::kTextureLinearRowAlignmentBytes);
       rebased_pitch_blocks = rebased_row_pitch_bytes / format_info->bytes_per_block();
       rebased_pitch_texels = rebased_pitch_blocks * format_info->block_width;
     }
@@ -1494,10 +1494,10 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
     case xenos::FetchConstantType::kTexture:
       break;
     case xenos::FetchConstantType::kInvalidTexture:
-      if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {
+      if (RTCVAR_GET(gpu_allow_invalid_fetch_constants)) {
         break;
       }
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
           "has \"invalid\" type! This is incorrect behavior, but you can try "
           "bypassing this by launching Xenia with "
@@ -1505,7 +1505,7 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
           fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
       return;
     default:
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
           "is completely invalid!",
           fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
@@ -1525,7 +1525,7 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
     bool is_invalid_1d = false;
     // TODO(Triang3l): Support long 1D textures.
     if (width_minus_1 >= xenos::kTexture2DCubeMaxWidthHeight) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "1D texture is too wide ({}) - ignoring! Report the game to Xenia "
           "developers",
           width_minus_1 + 1);
@@ -1533,7 +1533,7 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
     }
     assert_false(fetch.tiled);
     if (fetch.tiled) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "1D texture has tiling enabled in the fetch constant, but this "
           "appears to be completely wrong - ignoring! Report the game to Xenia "
           "developers");
@@ -1541,7 +1541,7 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
     }
     assert_false(fetch.packed_mips);
     if (fetch.packed_mips) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "1D texture has packed mips enabled in the fetch constant, but this "
           "appears to be completely wrong - ignoring! Report the game to Xenia "
           "developers");
@@ -1631,7 +1631,7 @@ bool TextureCache::IsRangeScaledResolved(uint32_t start_unscaled, uint32_t lengt
       l2_block &= (UINT64_C(1) << ((block_last & 63) + 1)) - 1;
     }
     uint32_t block_relative_index;
-    while (rex::bit_scan_forward(l2_block, &block_relative_index)) {
+    while (runtime::bit_scan_forward(l2_block, &block_relative_index)) {
       l2_block &= ~(UINT64_C(1) << block_relative_index);
       uint32_t block_index = (i << 6) + block_relative_index;
       uint32_t check_bits = UINT32_MAX;
@@ -1706,7 +1706,7 @@ void TextureCache::ScaledResolveGlobalWatchCallback(
   uint32_t resolve_l2_block_last = resolve_block_last >> 6;
   for (uint32_t i = resolve_l2_block_first; i <= resolve_l2_block_last; ++i) {
     uint64_t resolve_l2_block = scaled_resolve_pages_l2_[i];
-    if (REXCVAR_GET(pre_mask_resolve_l2_block)) {
+    if (RTCVAR_GET(pre_mask_resolve_l2_block)) {
       // Pre-mask to only process blocks within the write range.
       if (i == resolve_l2_block_first) {
         resolve_l2_block &= ~((UINT64_C(1) << (resolve_block_first & 63)) - 1);
@@ -1716,7 +1716,7 @@ void TextureCache::ScaledResolveGlobalWatchCallback(
       }
     }
     uint32_t resolve_block_relative_index;
-    while (rex::bit_scan_forward(resolve_l2_block, &resolve_block_relative_index)) {
+    while (runtime::bit_scan_forward(resolve_l2_block, &resolve_block_relative_index)) {
       resolve_l2_block &= ~(UINT64_C(1) << resolve_block_relative_index);
       uint32_t resolve_block_index = (i << 6) + resolve_block_relative_index;
       uint32_t resolve_keep_bits = 0;
@@ -1734,4 +1734,4 @@ void TextureCache::ScaledResolveGlobalWatchCallback(
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

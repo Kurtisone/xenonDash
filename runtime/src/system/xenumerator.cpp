@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/system/xenumerator.h>
+#include <runtime/system/xenumerator.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XEnumerator::XEnumerator(KernelState* kernel_state, size_t items_per_enumerate, size_t item_size)
     : XObject(kernel_state, kObjectType),
@@ -72,4 +72,4 @@ uint32_t XStaticUntypedEnumerator::WriteItems(uint32_t buffer_ptr, uint8_t* buff
   return X_ERROR_SUCCESS;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

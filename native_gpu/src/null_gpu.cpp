@@ -11,9 +11,9 @@
 #include <mutex>
 #include <thread>
 
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "ngpu.h"
 #include NGPU_PROFILE_HEADER
@@ -26,7 +26,7 @@ std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
 void Loop() {
-  auto* mem = rex::system::kernel_memory();
+  auto* mem = runtime::system::kernel_memory();
   for (;;) {
     for (auto& slot : g_devs) {
       const uint32_t dev = slot.load();
@@ -61,23 +61,23 @@ bool AddDevice(uint32_t dev) {
 // Interruption de retour de balayage (vblank) : le D3D invité compte les images affichées et libère les échanges en
 // attente (dev+16532, file des Swap à +16684/+16688) dans son gestionnaire 92121210(dev), appelé en temps normal par le
 // GPU à 60 Hz via le rappel enregistré par VdSetGraphicsInterruptCallback. Sans GPU on appelle ce gestionnaire nous-mêmes.
-static rex::system::object_ref<rex::system::XHostThread> g_vblank[4];  // un fil par peripherique (le Dashboard, puis dashnui)
+static runtime::system::object_ref<runtime::system::XHostThread> g_vblank[4];  // un fil par peripherique (le Dashboard, puis dashnui)
 static int g_vblank_count = 0;
 static std::atomic<uint32_t> g_title{0};  // change de titre : les fils de balayage de l'ancien se terminent
 static void StartVblank(uint32_t dev) {
   if (g_vblank_count >= 4) return;
   auto& slot = g_vblank[g_vblank_count++];
-  slot = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev, title = g_title.load()]() {
+  slot = runtime::system::object_ref<runtime::system::XHostThread>(
+      new runtime::system::XHostThread(runtime::system::kernel_state(), 128 * 1024, 0, [dev, title = g_title.load()]() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
           next += std::chrono::microseconds(16667);
           std::this_thread::sleep_until(next);
           if (title != g_title.load()) break;
-          auto* t = rex::system::XThread::GetCurrentThread();
+          auto* t = runtime::system::XThread::GetCurrentThread();
           t->SetActiveCpu(2);
           uint64_t args[] = {dev};
-          rex::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), ngpu_profile::kVblankHandler, args, 1);
+          runtime::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), ngpu_profile::kVblankHandler, args, 1);
         }
         return 0;
       }));
@@ -89,7 +89,7 @@ static void StartVblank(uint32_t dev) {
 void NullGpuAttach(uint32_t dev) {
   if (!dev) return;
   // D3D n'a pas fini de s'initialiser tant que le pointeur de retour du GPU est nul : ne rien declencher avant.
-  if (!Be32(rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(dev) + ngpu_profile::kFencePtr)) return;
+  if (!Be32(runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(dev) + ngpu_profile::kFencePtr)) return;
   if (!AddDevice(dev)) return;  // deja connu
   if (!g_started.exchange(true)) std::thread(Loop).detach();
   if (!std::getenv("DASH_NGPU_NOVBLANK")) StartVblank(dev);
@@ -112,12 +112,12 @@ std::condition_variable g_cb_cv;
 std::deque<GpuCallback> g_cb_queue;
 std::deque<GpuCallback> g_cb_pending;  // inseres, kick de leur peripherique pas encore vu
 bool g_cb_started = false;
-rex::system::object_ref<rex::system::XHostThread> g_cb_thread;
+runtime::system::object_ref<runtime::system::XHostThread> g_cb_thread;
 std::atomic<uint64_t> g_cb_run{0};
 
 void CallbackLoop() {
-  auto* ks = rex::system::kernel_state();
-  auto* t = rex::system::XThread::GetCurrentThread();
+  auto* ks = runtime::system::kernel_state();
+  auto* t = runtime::system::XThread::GetCurrentThread();
   t->SetActiveCpu(2);
   for (;;) {
     GpuCallback cb;
@@ -180,8 +180,8 @@ void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context, uint32_
     g_cb_pending.push_back({type, fn, context, dev});
     if (!g_cb_started) {
       g_cb_started = true;
-      g_cb_thread = rex::system::object_ref<rex::system::XHostThread>(
-          new rex::system::XHostThread(rex::system::kernel_state(), 256 * 1024, 0, [] {
+      g_cb_thread = runtime::system::object_ref<runtime::system::XHostThread>(
+          new runtime::system::XHostThread(runtime::system::kernel_state(), 256 * 1024, 0, [] {
             CallbackLoop();
             return 0;
           }));

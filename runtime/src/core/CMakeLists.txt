@@ -1,7 +1,7 @@
-# rexcore - Core utilities library
+# rtcore - Core utilities library
 # Foundation types, data structures, and threading primitives
 
-add_library(rexcore OBJECT
+add_library(rtcore OBJECT
     arena.cpp
     bit_map.cpp
     bit_stream.cpp
@@ -23,7 +23,7 @@ add_library(rexcore OBJECT
     utf8.cpp
     vec128.cpp
 )
-add_library(rex::core ALIAS rexcore)
+add_library(runtime::core ALIAS rtcore)
 
 if(APPLE)
     # Apple's libc++ still gates std::jthread/std::stop_token behind the
@@ -35,7 +35,7 @@ endif()
 
 # Platform-specific sources
 if(WIN32)
-    target_sources(rexcore PRIVATE
+    target_sources(rtcore PRIVATE
         atomic_win.cpp
         clock_win.cpp
         dbg_win.cpp
@@ -53,11 +53,11 @@ if(WIN32)
         system_win.cpp
         threading_win.cpp
     )
-    target_compile_definitions(rexcore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(rtcore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 elseif(UNIX)
     # Linux and macOS/Darwin share the POSIX sources; Darwin-specific behavior
     # is selected inside them with #if defined(__APPLE__).
-    target_sources(rexcore PRIVATE
+    target_sources(rtcore PRIVATE
         atomic_posix.cpp
         clock_posix.cpp
         dbg_posix.cpp
@@ -78,9 +78,9 @@ elseif(UNIX)
     )
 endif()
 
-# Xenos data-format layer (stateless; headers under include/rex/graphics/).
-# The GPU emulation consuming it lives in the rexgpu-xenos plugin.
-target_sources(rexcore PRIVATE
+# Xenos data-format layer (stateless; headers under include/runtime/graphics/).
+# The GPU emulation consuming it lives in the rtgpu-xenos plugin.
+target_sources(rtcore PRIVATE
     ${PROJECT_SOURCE_DIR}/src/graphics/xenos.cpp
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/info.cpp
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/info_formats.cpp
@@ -89,30 +89,30 @@ target_sources(rexcore PRIVATE
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/conversion.cpp
 )
 
-target_include_directories(rexcore PUBLIC
+target_include_directories(rtcore PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-target_include_directories(rexcore PRIVATE
+target_include_directories(rtcore PRIVATE
     ${PROJECT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/thirdparty/cli11/include
 )
 
 if(ANDROID)
     # Bionic's libc has the pthread and rt functions.
-    target_link_libraries(rexcore PRIVATE dl android log)
+    target_link_libraries(rtcore PRIVATE dl android log)
 elseif(UNIX)
-    target_link_libraries(rexcore PRIVATE pthread dl)
+    target_link_libraries(rtcore PRIVATE pthread dl)
     if(NOT APPLE)
-        target_link_libraries(rexcore PRIVATE rt)
+        target_link_libraries(rtcore PRIVATE rt)
     endif()
 elseif(WIN32)
-    target_link_libraries(rexcore PUBLIC ws2_32)
+    target_link_libraries(rtcore PUBLIC ws2_32)
 endif()
 
-target_link_libraries(rexcore
+target_link_libraries(rtcore
     PUBLIC
         fmt::fmt
         simde
@@ -124,21 +124,21 @@ target_link_libraries(rexcore
         xxHash::xxhash
 )
 
-if(REXGLUE_USE_D3D12)
-    target_compile_definitions(rexcore PUBLIC REX_HAS_D3D12=1)
+if(RUNTIME_USE_D3D12)
+    target_compile_definitions(rtcore PUBLIC RT_HAS_D3D12=1)
 endif()
-if(REXGLUE_USE_VULKAN)
-    target_compile_definitions(rexcore PUBLIC REX_HAS_VULKAN=1)
+if(RUNTIME_USE_VULKAN)
+    target_compile_definitions(rtcore PUBLIC RT_HAS_VULKAN=1)
 endif()
 
-if(REXGLUE_ENABLE_TRACY)
-    target_link_libraries(rexcore PUBLIC
+if(RUNTIME_ENABLE_TRACY)
+    target_link_libraries(rtcore PUBLIC
         $<$<NOT:$<CONFIG:Release>>:$<TARGET_NAME:TracyClient>>)
-    target_compile_definitions(rexcore PUBLIC
-        $<$<NOT:$<CONFIG:Release>>:REXGLUE_ENABLE_PROFILING>)
+    target_compile_definitions(rtcore PUBLIC
+        $<$<NOT:$<CONFIG:Release>>:RUNTIME_ENABLE_PROFILING>)
 endif()
 
-if(REXGLUE_ENABLE_PERF_COUNTERS)
-    target_sources(rexcore PRIVATE perf/counter.cpp)
-    target_compile_definitions(rexcore PUBLIC REXGLUE_ENABLE_PERF_COUNTERS)
+if(RUNTIME_ENABLE_PERF_COUNTERS)
+    target_sources(rtcore PRIVATE perf/counter.cpp)
+    target_compile_definitions(rtcore PUBLIC RUNTIME_ENABLE_PERF_COUNTERS)
 endif()

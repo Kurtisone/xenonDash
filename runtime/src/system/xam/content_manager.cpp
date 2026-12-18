@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <array>
@@ -16,17 +16,17 @@
 
 #include <fmt/format.h>
 
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/devices/stfs_container_device.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/content_device.h>
-#include <rex/system/xam/content_manager.h>
-#include <rex/system/xfile.h>
-#include <rex/system/xobject.h>
+#include <runtime/filesystem.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/devices/stfs_container_device.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/content_device.h>
+#include <runtime/system/xam/content_manager.h>
+#include <runtime/system/xfile.h>
+#include <runtime/system/xobject.h>
 
-namespace rex {
+namespace runtime {
 namespace system {
 namespace xam {
 
@@ -46,13 +46,13 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
   content_data_ = data;
 
   auto fs = kernel_state_->file_system();
-  std::unique_ptr<rex::filesystem::Device> device;
+  std::unique_ptr<runtime::filesystem::Device> device;
   std::error_code ec;
   if (std::filesystem::is_regular_file(package_path, ec)) {
     // Package file (XamContentOpenFile): its files are served by the STFS container.
-    device = std::make_unique<rex::filesystem::StfsContainerDevice>(device_path_, package_path);
+    device = std::make_unique<runtime::filesystem::StfsContainerDevice>(device_path_, package_path);
   } else {
-    device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
+    device = std::make_unique<runtime::filesystem::HostPathDevice>(device_path_, package_path, false,
                                                                /*allow_share_delete=*/true);
   }
   device->Initialize();
@@ -71,7 +71,7 @@ void ContentPackage::LoadPackageLicenseMask(const std::filesystem::path header_p
     return;
   }
 
-  auto file = rex::filesystem::OpenFile(header_path, "rb");
+  auto file = runtime::filesystem::OpenFile(header_path, "rb");
   if (!file) {
     return;
   }
@@ -129,7 +129,7 @@ std::filesystem::path ContentManager::ResolvePackagePath(uint64_t xuid,
   // Content path:
   // content_root/xuid/title_id/content_type/data_file_name/
   auto package_root = ResolvePackageRoot(used_xuid, data.content_type, data.title_id);
-  return package_root / rex::to_path(data.file_name());
+  return package_root / runtime::to_path(data.file_name());
 }
 
 std::filesystem::path ContentManager::ResolvePackageHeaderPath(const std::string_view file_name,
@@ -173,22 +173,22 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
   // Search path:
   // content_root/xuid/title_id/type_name/*
   auto package_root = ResolvePackageRoot(xuid, content_type, title_id);
-  auto file_infos = rex::filesystem::ListFiles(package_root);
+  auto file_infos = runtime::filesystem::ListFiles(package_root);
   for (const auto& file_info : file_infos) {
-    if (file_info.type != rex::filesystem::FileInfo::Type::kDirectory) {
+    if (file_info.type != runtime::filesystem::FileInfo::Type::kDirectory) {
       // Directories only.
       continue;
     }
 
     XCONTENT_AGGREGATE_DATA content_data{};
-    if (ReadContentHeaderFile(rex::path_to_utf8(file_info.name), xuid, title_id, content_type,
+    if (ReadContentHeaderFile(runtime::path_to_utf8(file_info.name), xuid, title_id, content_type,
                               content_data) == X_ERROR_SUCCESS) {
       result.emplace_back(std::move(content_data));
     } else {
       content_data.device_id = device_id;
       content_data.content_type = content_type;
-      content_data.set_display_name(rex::path_to_utf16(file_info.name));
-      content_data.set_file_name(rex::path_to_utf8(file_info.name));
+      content_data.set_display_name(runtime::path_to_utf16(file_info.name));
+      content_data.set_file_name(runtime::path_to_utf8(file_info.name));
       content_data.title_id = title_id;
       content_data.xuid = xuid;
       result.emplace_back(std::move(content_data));
@@ -233,9 +233,9 @@ X_RESULT ContentManager::WriteContentHeaderFile(uint64_t xuid, XCONTENT_AGGREGAT
     }
   }
 
-  rex::filesystem::CreateEmptyFile(header_path);
+  runtime::filesystem::CreateEmptyFile(header_path);
 
-  auto file = rex::filesystem::OpenFile(header_path, "wb");
+  auto file = runtime::filesystem::OpenFile(header_path, "wb");
   if (!file) {
     return X_ERROR_FILE_NOT_FOUND;
   }
@@ -257,7 +257,7 @@ X_RESULT ContentManager::ReadContentHeaderFile(const std::string_view file_name,
     return X_ERROR_FILE_NOT_FOUND;
   }
 
-  auto file = rex::filesystem::OpenFile(header_file_path, "rb");
+  auto file = runtime::filesystem::OpenFile(header_file_path, "rb");
   if (!file) {
     return X_ERROR_FILE_NOT_FOUND;
   }
@@ -358,7 +358,7 @@ X_RESULT ContentManager::OpenContentFile(const std::string_view root_name,
                                          const std::filesystem::path& host_path) {
   std::error_code ec;
   if (!std::filesystem::is_regular_file(host_path, ec) ||
-      !rex::filesystem::StfsContainerDevice::ReadPackageHeader(host_path)) {
+      !runtime::filesystem::StfsContainerDevice::ReadPackageHeader(host_path)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
   auto package = std::make_unique<ContentPackage>(kernel_state_, root_name,
@@ -377,7 +377,7 @@ X_RESULT ContentManager::GetContentThumbnail(uint64_t xuid, const XCONTENT_AGGRE
   auto package_path = ResolvePackagePath(xuid, data);
   auto thumb_path = package_path / kThumbnailFileName;
   if (std::filesystem::exists(thumb_path)) {
-    auto file = rex::filesystem::OpenFile(thumb_path, "rb");
+    auto file = runtime::filesystem::OpenFile(thumb_path, "rb");
     fseek(file, 0, SEEK_END);
     size_t file_len = ftell(file);
     fseek(file, 0, SEEK_SET);
@@ -397,7 +397,7 @@ X_RESULT ContentManager::SetContentThumbnail(uint64_t xuid, const XCONTENT_AGGRE
   std::filesystem::create_directories(package_path);
   if (std::filesystem::exists(package_path)) {
     auto thumb_path = package_path / kThumbnailFileName;
-    auto file = rex::filesystem::OpenFile(thumb_path, "wb");
+    auto file = runtime::filesystem::OpenFile(thumb_path, "wb");
     fwrite(buffer.data(), 1, buffer.size(), file);
     fclose(file);
     return X_ERROR_SUCCESS;
@@ -560,7 +560,7 @@ void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_nam
   const std::string_view root = resolved_path;
   for (const object_ref<XFile>& file : all_files_handles) {
     std::string file_path = file->entry()->absolute_path();
-    if (!rex::string::utf8_starts_with(file_path, resolved_path)) {
+    if (!runtime::string::utf8_starts_with(file_path, resolved_path)) {
       continue;
     }
     // Comparer par composants complets : "root" ne doit pas capturer "root2/...".
@@ -571,11 +571,11 @@ void ContentManager::CloseOpenedFilesFromContent(const std::string_view root_nam
   }
 }
 
-static X_RESULT ExtractEntry(rex::filesystem::Entry* entry,
+static X_RESULT ExtractEntry(runtime::filesystem::Entry* entry,
                              const std::filesystem::path& base_path) {
-  auto dest_path = base_path / rex::to_path(rex::string::utf8_fix_path_separators(entry->path()));
+  auto dest_path = base_path / runtime::to_path(runtime::string::utf8_fix_path_separators(entry->path()));
 
-  if (entry->attributes() & rex::filesystem::kFileAttributeDirectory) {
+  if (entry->attributes() & runtime::filesystem::kFileAttributeDirectory) {
     std::error_code ec;
     std::filesystem::create_directories(dest_path, ec);
     if (ec) {
@@ -588,13 +588,13 @@ static X_RESULT ExtractEntry(rex::filesystem::Entry* entry,
   std::error_code ec;
   std::filesystem::create_directories(dest_path.parent_path(), ec);
 
-  rex::filesystem::File* in_file = nullptr;
-  X_STATUS status = entry->Open(rex::filesystem::FileAccess::kFileReadData, &in_file);
+  runtime::filesystem::File* in_file = nullptr;
+  X_STATUS status = entry->Open(runtime::filesystem::FileAccess::kFileReadData, &in_file);
   if (status != X_STATUS_SUCCESS) {
     return X_ERROR_ACCESS_DENIED;
   }
 
-  auto out_file = rex::filesystem::OpenFile(dest_path, "wb");
+  auto out_file = runtime::filesystem::OpenFile(dest_path, "wb");
   if (!out_file) {
     in_file->Destroy();
     return X_ERROR_ACCESS_DENIED;
@@ -628,14 +628,14 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
   }
 
   // Mount the STFS package as a virtual filesystem device
-  auto device = std::make_unique<rex::filesystem::StfsContainerDevice>("", package_path);
+  auto device = std::make_unique<runtime::filesystem::StfsContainerDevice>("", package_path);
   if (!device->Initialize()) {
     return X_ERROR_ACCESS_DENIED;
   }
 
   // Derive install destination:
   // root_path_/0000000000000000/{title_id}/00000002/{filename}/
-  auto file_name = rex::path_to_utf8(package_path.filename());
+  auto file_name = runtime::path_to_utf8(package_path.filename());
 
   XCONTENT_AGGREGATE_DATA content_data;
   content_data.device_id = static_cast<uint32_t>(DummyDeviceId::HDD);
@@ -645,11 +645,11 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
   content_data.set_file_name(file_name);
 
   // Read display name from STFS metadata
-  auto display_name = device->header().metadata.display_name(rex::system::XLanguage::kEnglish);
+  auto display_name = device->header().metadata.display_name(runtime::system::XLanguage::kEnglish);
   if (!display_name.empty()) {
     content_data.set_display_name(display_name);
   } else {
-    content_data.set_display_name(rex::path_to_utf16(package_path.filename()));
+    content_data.set_display_name(runtime::path_to_utf16(package_path.filename()));
   }
 
   auto install_path = ResolvePackagePath(0, content_data);
@@ -667,7 +667,7 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
     return X_ERROR_ACCESS_DENIED;
   }
 
-  std::queue<rex::filesystem::Entry*> queue;
+  std::queue<runtime::filesystem::Entry*> queue;
   queue.push(root);
 
   while (!queue.empty()) {
@@ -698,4 +698,4 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
 
 }  // namespace xam
 }  // namespace system
-}  // namespace rex
+}  // namespace runtime

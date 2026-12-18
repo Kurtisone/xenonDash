@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/exception_handler.h>
+#include <runtime/exception_handler.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 
 #include "platform_win.h"
 
-#include <rex/assert.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
 
-namespace rex::arch {
+namespace runtime::arch {
 
 // Handle of the added VectoredExceptionHandler.
 void* veh_handle_ = nullptr;
@@ -77,20 +77,20 @@ LONG CALLBACK ExceptionHandlerCallback(PEXCEPTION_POINTERS ex_info) {
       return EXCEPTION_CONTINUE_SEARCH;
   }
 
-  for (size_t i = 0; i < rex::countof(handlers_) && handlers_[i].first; ++i) {
+  for (size_t i = 0; i < runtime::countof(handlers_) && handlers_[i].first; ++i) {
     if (handlers_[i].first(&ex, handlers_[i].second)) {
       // Exception handled.
       ex_info->ContextRecord->Rip = thread_context.rip;
       ex_info->ContextRecord->EFlags = thread_context.eflags;
       uint32_t modified_register_index;
       uint16_t modified_int_registers_remaining = ex.modified_int_registers();
-      while (rex::bit_scan_forward(modified_int_registers_remaining, &modified_register_index)) {
+      while (runtime::bit_scan_forward(modified_int_registers_remaining, &modified_register_index)) {
         modified_int_registers_remaining &= ~(UINT16_C(1) << modified_register_index);
         (&ex_info->ContextRecord->Rax)[modified_register_index] =
             thread_context.int_registers[modified_register_index];
       }
       uint16_t modified_xmm_registers_remaining = ex.modified_xmm_registers();
-      while (rex::bit_scan_forward(modified_xmm_registers_remaining, &modified_register_index)) {
+      while (runtime::bit_scan_forward(modified_xmm_registers_remaining, &modified_register_index)) {
         modified_xmm_registers_remaining &= ~(UINT16_C(1) << modified_register_index);
         std::memcpy(&ex_info->ContextRecord->Xmm0 + modified_register_index,
                     &thread_context.xmm_registers[modified_register_index], sizeof(vec128_t));
@@ -112,7 +112,7 @@ void ExceptionHandler::Install(Handler fn, void* data) {
     }
   }
 
-  for (size_t i = 0; i < rex::countof(handlers_); ++i) {
+  for (size_t i = 0; i < runtime::countof(handlers_); ++i) {
     if (!handlers_[i].first) {
       handlers_[i].first = fn;
       handlers_[i].second = data;
@@ -123,9 +123,9 @@ void ExceptionHandler::Install(Handler fn, void* data) {
 }
 
 void ExceptionHandler::Uninstall(Handler fn, void* data) {
-  for (size_t i = 0; i < rex::countof(handlers_); ++i) {
+  for (size_t i = 0; i < runtime::countof(handlers_); ++i) {
     if (handlers_[i].first == fn && handlers_[i].second == data) {
-      for (; i < rex::countof(handlers_) - 1; ++i) {
+      for (; i < runtime::countof(handlers_) - 1; ++i) {
         handlers_[i] = handlers_[i + 1];
       }
       handlers_[i].first = nullptr;
@@ -135,7 +135,7 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
   }
 
   bool has_any = false;
-  for (size_t i = 0; i < rex::countof(handlers_); ++i) {
+  for (size_t i = 0; i < runtime::countof(handlers_); ++i) {
     if (handlers_[i].first) {
       has_any = true;
       break;
@@ -153,6 +153,6 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
   }
 }
 
-}  // namespace rex::arch
+}  // namespace runtime::arch
 
-#endif  // REX_PLATFORM_WIN32
+#endif  // RT_PLATFORM_WIN32

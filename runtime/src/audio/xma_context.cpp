@@ -6,31 +6,31 @@
 * Released under the BSD license - see LICENSE in the root for more details. *
 ******************************************************************************
 *
-* @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+* @modified    Tom Clay, 2026 - Adapted for Runtime runtime
 */
 
 #include <algorithm>
 #include <cstring>
 #include <tuple>
 
-#include <rex/audio/xma/context.h>
-#include <rex/audio/xma/decoder.h>
-#include <rex/audio/xma/helpers.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/memory/ring_buffer.h>
-#include <rex/platform.h>
-#include <rex/stream.h>
+#include <runtime/audio/xma/context.h>
+#include <runtime/audio/xma/decoder.h>
+#include <runtime/audio/xma/helpers.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/memory/ring_buffer.h>
+#include <runtime/platform.h>
+#include <runtime/stream.h>
 
 extern "C" {
-#if REX_COMPILER_MSVC
+#if RT_COMPILER_MSVC
 #pragma warning(push)
 #pragma warning(disable : 4101 4244 5033)
 #endif
 #include "libavcodec/avcodec.h"
 #include "libavutil/error.h"
-#if REX_COMPILER_MSVC
+#if RT_COMPILER_MSVC
 #pragma warning(pop)
 #endif
 }  // extern "C"
@@ -38,11 +38,11 @@ extern "C" {
 // Credits for most of this code goes to:
 // https://github.com/koolkdev/libertyv/blob/master/libav_wrapper/xma2dec.c
 
-REXCVAR_DEFINE_BOOL(xma_use_old_decoder, true, "Audio",
+RTCVAR_DEFINE_BOOL(xma_use_old_decoder, true, "Audio",
                     "Use the xenia-edge old XMA decoder path. This avoids Skate 3 one-shot SFX "
                     "crackle caused by the current subframe/frame assembly path.");
 
-namespace rex::audio {
+namespace runtime::audio {
 
 using stream::BitStream;
 
@@ -50,7 +50,7 @@ const uint32_t XmaContext::kBitsPerPacketHeader;
 const uint32_t XmaContext::kOutputMaxSizeBytes;
 
 XmaContext::XmaContext()
-    : work_completion_event_(rex::thread::Event::CreateAutoResetEvent(false)) {}
+    : work_completion_event_(runtime::thread::Event::CreateAutoResetEvent(false)) {}
 
 XmaContext::~XmaContext() {
   if (av_context_) {
@@ -75,7 +75,7 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
   // find the XMA2 audio decoder
   av_codec_ = avcodec_find_decoder(AV_CODEC_ID_XMAFRAMES);
   if (!av_codec_) {
-    REXAPU_ERROR("XmaContext {}: Codec not found", id);
+    RTAPU_ERROR("XmaContext {}: Codec not found", id);
     return 1;
   }
 
@@ -84,7 +84,7 @@ int XmaContext::Setup(uint32_t id, memory::Memory* memory, uint32_t guest_ptr) {
 
   av_frame_ = av_frame_alloc();
   if (!av_frame_) {
-    REXAPU_ERROR("XmaContext {}: Couldn't allocate frame", id);
+    RTAPU_ERROR("XmaContext {}: Couldn't allocate frame", id);
     return 1;
   }
 
@@ -103,7 +103,7 @@ bool XmaContext::Work() {
   }
 
   std::lock_guard<std::mutex> lock(lock_);
-  if (REXCVAR_GET(xma_use_old_decoder)) {
+  if (RTCVAR_GET(xma_use_old_decoder)) {
     return WorkOldFrameDecoder();
   }
 
@@ -185,7 +185,7 @@ bool XmaContext::Block(bool poll) {
 
 void XmaContext::Clear() {
   std::lock_guard<std::mutex> lock(lock_);
-  REXAPU_NOISY_DEBUG("XmaContext: reset context {}", id());
+  RTAPU_NOISY_DEBUG("XmaContext: reset context {}", id());
 
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   XMA_CONTEXT_DATA data(context_ptr);
@@ -210,7 +210,7 @@ void XmaContext::ClearLocked(XMA_CONTEXT_DATA* data) {
   data->output_buffer_valid = 0;
 
   data->input_buffer_read_offset =
-      REXCVAR_GET(xma_use_old_decoder) ? 0 : kBitsPerPacketHeader;
+      RTCVAR_GET(xma_use_old_decoder) ? 0 : kBitsPerPacketHeader;
   data->output_buffer_read_offset = 0;
   data->output_buffer_write_offset = 0;
   // NOTE: do NOT zero the output ring contents here. The game clears
@@ -342,14 +342,14 @@ kPacketHandle XmaContext::GetPacketHandle(XMA_CONTEXT_DATA* data, uint32_t buffe
 
   const uint32_t buffer_address = data->GetInputBufferAddress(static_cast<uint8_t>(buffer_index));
   if (!buffer_address) {
-    REXAPU_ERROR("XmaContext {}: Buffer marked valid but has null pointer!", id());
+    RTAPU_ERROR("XmaContext {}: Buffer marked valid but has null pointer!", id());
     return result;
   }
 
   const uint32_t packet_count =
       data->GetInputBufferPacketCount(static_cast<uint8_t>(buffer_index));
   if (packet_index >= packet_count) {
-    REXAPU_ERROR("XmaContext {}: Packet {} is outside buffer {} packet count {}", id(),
+    RTAPU_ERROR("XmaContext {}: Packet {} is outside buffer {} packet count {}", id(),
                  packet_index, buffer_index, packet_count);
     return result;
   }
@@ -409,7 +409,7 @@ memory::RingBuffer XmaContext::PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data) {
   const uint32_t output_write_offset = data->output_buffer_write_offset * kOutputBytesPerBlock;
 
   if (output_capacity > kOutputMaxSizeBytes) {
-    REXAPU_WARN(
+    RTAPU_WARN(
         "XmaContext {}: Output buffer exceeds expected size! "
         "(Actual: {} Max: {})",
         id(), output_capacity, kOutputMaxSizeBytes);
@@ -510,9 +510,9 @@ void XmaContext::StoreContextMerged(const XMA_CONTEXT_DATA& data,
     std::atomic_ref<uint32_t> ref(*p);
     uint32_t old_be = ref.load(std::memory_order_relaxed);
     while (true) {
-      const uint32_t old_host = rex::byte_swap(old_be);
+      const uint32_t old_host = runtime::byte_swap(old_be);
       const uint32_t new_host = (old_host & ~mask) | (value & mask);
-      const uint32_t new_be = rex::byte_swap(new_host);
+      const uint32_t new_be = runtime::byte_swap(new_host);
       if (new_be == old_be) {
         return;
       }
@@ -600,13 +600,13 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
   uint32_t channels = is_two_channel ? 2 : 1;
   if (!av_context_ || av_context_->sample_rate != sample_rate ||
       av_context_->channels != static_cast<int>(channels)) {
-    REXAPU_NOISY_DEBUG("XmaContext {}: Codec reinit: rate {} -> {}, channels {} -> {}", id(),
+    RTAPU_NOISY_DEBUG("XmaContext {}: Codec reinit: rate {} -> {}, channels {} -> {}", id(),
                        av_context_ ? av_context_->sample_rate : 0, sample_rate,
                        av_context_ ? av_context_->channels : 0, channels);
     if (av_context_) avcodec_free_context(&av_context_);
     av_context_ = avcodec_alloc_context3(av_codec_);
     if (!av_context_) {
-      REXAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
+      RTAPU_ERROR("XmaContext {}: Couldn't allocate context", id());
       return -1;
     }
 
@@ -615,7 +615,7 @@ int XmaContext::PrepareDecoder(int sample_rate, bool is_two_channel) {
     av_context_->flags2 |= AV_CODEC_FLAG2_SKIP_MANUAL;
 
     if (avcodec_open2(av_context_, av_codec_, NULL) < 0) {
-      REXAPU_ERROR("XmaContext: Failed to reopen FFmpeg context");
+      RTAPU_ERROR("XmaContext: Failed to reopen FFmpeg context");
       return -1;
     }
     return 1;
@@ -639,7 +639,7 @@ bool XmaContext::DecodePacket(AVCodecContext* av_context, const AVPacket* av_pac
   if (ret < 0) {
     char errbuf[AV_ERROR_MAX_STRING_SIZE];
     av_strerror(ret, errbuf, sizeof(errbuf));
-    REXAPU_ERROR("XmaContext {}: Error sending packet for decoding: {} ({})", id(), errbuf, ret);
+    RTAPU_ERROR("XmaContext {}: Error sending packet for decoding: {} ({})", id(), errbuf, ret);
     return false;
   }
   ret = avcodec_receive_frame(av_context, av_frame);
@@ -650,7 +650,7 @@ bool XmaContext::DecodePacket(AVCodecContext* av_context, const AVPacket* av_pac
   if (ret < 0) {
     char errbuf[AV_ERROR_MAX_STRING_SIZE];
     av_strerror(ret, errbuf, sizeof(errbuf));
-    REXAPU_ERROR("XmaContext {}: Error during decoding: {} ({})", id(), errbuf, ret);
+    RTAPU_ERROR("XmaContext {}: Error during decoding: {} ({})", id(), errbuf, ret);
     return false;
   }
   return true;
@@ -687,7 +687,7 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   }
 
   if (!data->output_buffer_block_count) {
-    REXAPU_ERROR("XmaContext {}: Error - Received 0 for output_buffer_block_count!", id());
+    RTAPU_ERROR("XmaContext {}: Error - Received 0 for output_buffer_block_count!", id());
     return;
   }
 
@@ -701,7 +701,7 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   const int16_t packet_index = GetPacketNumber(current_input_size, data->input_buffer_read_offset);
 
   if (packet_index == -1) {
-    REXAPU_ERROR("XmaContext {}: Invalid packet index. Input read offset: {}", id(),
+    RTAPU_ERROR("XmaContext {}: Invalid packet index. Input read offset: {}", id(),
                  static_cast<uint32_t>(data->input_buffer_read_offset));
     return;
   }
@@ -769,7 +769,7 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
                                                       packet_info.current_frame_size_);
 
   if (bits_to_copy == 0) {
-    REXAPU_ERROR("XmaContext {}: There are no bits to copy!", id());
+    RTAPU_ERROR("XmaContext {}: There are no bits to copy!", id());
     SwapInputBuffer(data);
     return;
   }
@@ -1076,12 +1076,12 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
                      : nullptr;
   uint8_t* current_input_buffer = data->current_buffer ? in1 : in0;
   if (!current_input_buffer) {
-    REXAPU_ERROR("XmaContext {} old: input buffer pointer is invalid", id());
+    RTAPU_ERROR("XmaContext {} old: input buffer pointer is invalid", id());
     return;
   }
 
   if (!data->output_buffer_block_count) {
-    REXAPU_ERROR("XmaContext {} old: output_buffer_block_count is 0", id());
+    RTAPU_ERROR("XmaContext {} old: output_buffer_block_count is 0", id());
     return;
   }
 
@@ -1138,7 +1138,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
         data->input_buffer_read_offset = GetPacketFirstFrameOffsetOld(data);
         return;
       }
-      REXAPU_ERROR("XmaContext {} old: input offset {} exceeds buffer size {}", id(),
+      RTAPU_ERROR("XmaContext {} old: input offset {} exceeds buffer size {}", id(),
                    uint32_t(data->input_buffer_read_offset), current_input_size * 8);
       SwapInputBuffer(data);
       return;
@@ -1220,7 +1220,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
 
       if (!ValidFrameOffsetOld(current_input_buffer, current_input_size,
                                data->input_buffer_read_offset)) {
-        REXAPU_NOISY_DEBUG("XmaContext {} old: invalid read offset {}", id(),
+        RTAPU_NOISY_DEBUG("XmaContext {} old: invalid read offset {}", id(),
                            uint32_t(data->input_buffer_read_offset));
         SwapInputBuffer(data);
         return;
@@ -1307,7 +1307,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
     if (ret < 0) {
       char errbuf[AV_ERROR_MAX_STRING_SIZE];
       av_strerror(ret, errbuf, sizeof(errbuf));
-      REXAPU_ERROR("XmaContext {} old: decoding failed: {} ({})", id(), errbuf, ret);
+      RTAPU_ERROR("XmaContext {} old: decoding failed: {} ({})", id(), errbuf, ret);
       data->parser_error_status = 4;
       SwapInputBuffer(data);
       return;
@@ -1369,7 +1369,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
     }
 
     if (offset <= data->input_buffer_read_offset) {
-      REXAPU_NOISY_DEBUG("XmaContext {} old: non-advancing offset {} <= {}", id(), offset,
+      RTAPU_NOISY_DEBUG("XmaContext {} old: non-advancing offset {} <= {}", id(), offset,
                          uint32_t(data->input_buffer_read_offset));
       return;
     }
@@ -1393,7 +1393,7 @@ void XmaContext::ConvertFrame(const uint8_t** samples, bool is_two_channel,
   // For testing of vectorized versions, stereo audio is common in 4D5307E6,
   // since the first menu frame; the intro cutscene also has more than 2
   // channels.
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
   static_assert(kSamplesPerFrame % 8 == 0);
   const auto in_channel_0 = reinterpret_cast<const float*>(samples[0]);
   const __m128 scale_mm = _mm_set1_ps(scale);
@@ -1446,14 +1446,14 @@ void XmaContext::ConvertFrame(const uint8_t** samples, bool is_two_channel,
       auto in = reinterpret_cast<const float*>(samples[j]);
 
       // Raw samples sometimes aren't within [-1, 1]
-      float scaled_sample = rex::clamp_float(in[i], -1.0f, 1.0f) * scale;
+      float scaled_sample = runtime::clamp_float(in[i], -1.0f, 1.0f) * scale;
 
       // Convert the sample and output it in big endian.
       auto sample = static_cast<int16_t>(scaled_sample);
-      out[o++] = rex::byte_swap(sample);
+      out[o++] = runtime::byte_swap(sample);
     }
   }
 #endif
 }
 
-}  // namespace rex::audio
+}  // namespace runtime::audio

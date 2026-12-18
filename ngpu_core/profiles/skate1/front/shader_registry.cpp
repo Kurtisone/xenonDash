@@ -24,23 +24,23 @@
 #include <xxhash.h>
 
 #include <fmt/format.h>
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
 
 #include "generated/default/skate1_init.h"
 #include "shader_cache.h"
 
-REXCVAR_DEFINE_BOOL(native_gpu_shader_log, false, "Skate1",
+RTCVAR_DEFINE_BOOL(native_gpu_shader_log, false, "Skate1",
                     "Log each shader object the game sets and whether the shader cache has it");
-REXCVAR_DEFINE_STRING(native_gpu_shader_miss_dir, "", "Skate1",
+RTCVAR_DEFINE_STRING(native_gpu_shader_miss_dir, "", "Skate1",
                       "Write the shader containers the shader cache misses here "
                       "(tools/d3d/build_shader_cache.sh takes them)");
 
 namespace {
 
-rex::memory::Memory* g_memory = nullptr;
+runtime::memory::Memory* g_memory = nullptr;
 
 std::mutex g_mutex;
 std::unordered_map<uint32_t, ShaderObject> g_objects;
@@ -60,39 +60,39 @@ const ShaderCacheEntry* FindEntry(uint64_t hash) {
 
 void OnCreate(uint8_t* base, uint32_t object, uint32_t container) {
   if (!g_memory || !object || !container ||
-      (REX_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) {
+      (RT_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) {
     return;
   }
-  const bool pixel = !(REX_LOAD_U32(container) & 1);
-  const uint32_t virtual_size = REX_LOAD_U32(container + 4);
-  const uint32_t shader = container + REX_LOAD_U32(container + 0x18);
-  const uint32_t size = REX_LOAD_U32(shader + 4);
-  const uint64_t hash = XXH3_64bits(base + container + virtual_size + REX_LOAD_U32(shader), size);
+  const bool pixel = !(RT_LOAD_U32(container) & 1);
+  const uint32_t virtual_size = RT_LOAD_U32(container + 4);
+  const uint32_t shader = container + RT_LOAD_U32(container + 0x18);
+  const uint32_t size = RT_LOAD_U32(shader + 4);
+  const uint64_t hash = XXH3_64bits(base + container + virtual_size + RT_LOAD_U32(shader), size);
   const ShaderCacheEntry* entry = FindEntry(hash);
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_objects[object] = {entry, REX_LOAD_U32(container + 8)};
+  g_objects[object] = {entry, RT_LOAD_U32(container + 8)};
   if (entry && !g_containers.count(hash)) {
     // Virtual and physical parts (the renderer reads the original vertex
     // fetches' destination registers from the microcode).
     g_containers.emplace(hash, std::vector<uint8_t>(base + container, base + container + virtual_size +
-                                                                          REX_LOAD_U32(container + 8)));
+                                                                          RT_LOAD_U32(container + 8)));
   }
   if (entry) {
-    if (REXCVAR_GET(native_gpu_shader_log)) {
-      REXLOG_INFO("native_gpu: {} shader {:016X} object {:08X}", pixel ? "pixel" : "vertex",
+    if (RTCVAR_GET(native_gpu_shader_log)) {
+      RTLOG_INFO("native_gpu: {} shader {:016X} object {:08X}", pixel ? "pixel" : "vertex",
                   hash, object);
     }
     return;
   }
   if (g_misses++ < 64) {
-    REXLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X})",
+    RTLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X})",
                 pixel ? "pixel" : "vertex", hash, object);
   }
-  const std::string dir = REXCVAR_GET(native_gpu_shader_miss_dir);
+  const std::string dir = RTCVAR_GET(native_gpu_shader_miss_dir);
   if (!dir.empty()) {
     const std::string path = fmt::format("{}/{:016X}_{}.bin", dir, hash, pixel ? "ps" : "vs");
     if (FILE* f = std::fopen(path.c_str(), "wb")) {
-      std::fwrite(base + container, 1, virtual_size + REX_LOAD_U32(container + 8), f);
+      std::fwrite(base + container, 1, virtual_size + RT_LOAD_U32(container + 8), f);
       std::fclose(f);
     }
   }
@@ -105,7 +105,7 @@ ShaderObject OnSet(uint32_t object, bool pixel) {
   std::lock_guard<std::mutex> lock(g_mutex);
   auto [it, inserted] = g_objects.try_emplace(object);
   if (inserted) {
-    REXLOG_WARN("native_gpu: {} shader object {:08X} was not created through the hooked "
+    RTLOG_WARN("native_gpu: {} shader object {:08X} was not created through the hooked "
                 "helpers", pixel ? "pixel" : "vertex", object);
   }
   return it->second;
@@ -113,9 +113,9 @@ ShaderObject OnSet(uint32_t object, bool pixel) {
 
 }  // namespace
 
-void StartShaderRegistry(rex::memory::Memory* memory) {
+void StartShaderRegistry(runtime::memory::Memory* memory) {
   g_memory = memory;
-  REXLOG_INFO("native_gpu: shader cache has {} shaders", g_shaderCacheEntryCount);
+  RTLOG_INFO("native_gpu: shader cache has {} shaders", g_shaderCacheEntryCount);
 }
 
 ShaderObject FindShaderObject(uint32_t object, bool pixel) { return OnSet(object, pixel); }
@@ -127,28 +127,28 @@ const uint8_t* FindShaderContainer(uint64_t key) {
 }
 
 // Shader object helpers (object, size, &info), info[0] = container.
-REX_HOOK_RAW(sub_82CC1038) {
+RT_HOOK_RAW(sub_82CC1038) {
   const uint32_t object = ctx.r3.u32;
-  const uint32_t container = REX_LOAD_U32(ctx.r5.u32);
+  const uint32_t container = RT_LOAD_U32(ctx.r5.u32);
   __imp__sub_82CC1038(ctx, base);
   OnCreate(base, object, container);
 }
 
-REX_HOOK_RAW(sub_82CC0EB0) {
+RT_HOOK_RAW(sub_82CC0EB0) {
   const uint32_t object = ctx.r3.u32;
-  const uint32_t container = REX_LOAD_U32(ctx.r5.u32);
+  const uint32_t container = RT_LOAD_U32(ctx.r5.u32);
   __imp__sub_82CC0EB0(ctx, base);
   OnCreate(base, object, container);
 }
 
 // D3DDevice_SetPixelShader(device, object)
-REX_HOOK_RAW(sub_82CBDFE8) {
+RT_HOOK_RAW(sub_82CBDFE8) {
   OnSet(ctx.r4.u32, true);
   __imp__sub_82CBDFE8(ctx, base);
 }
 
 // D3DDevice_SetVertexShader(device, object, ...)
-REX_HOOK_RAW(sub_82CBE2E8) {
+RT_HOOK_RAW(sub_82CBE2E8) {
   OnSet(ctx.r4.u32, false);
   __imp__sub_82CBE2E8(ctx, base);
 }

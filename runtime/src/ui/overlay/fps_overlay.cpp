@@ -10,13 +10,13 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/fps_overlay.h>
+#include <runtime/ui/overlay/fps_overlay.h>
 
 #include <algorithm>
 
 #include <imgui.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 void FpsOverlayDialog::OnDraw(ImGuiIO& io) {
   Presenter::GuestFrameStats stats;
@@ -63,4 +63,4 @@ void FpsOverlayDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopFont();
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

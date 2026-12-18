@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/sig_scanner.cpp
+ * @file        rtcodegen/sig_scanner.cpp
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -8,18 +8,18 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/sig_scanner.h>
-#include <rex/logging.h>
+#include <runtime/codegen/sig_scanner.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
-#include <rex/types.h>
+#include <runtime/memory/utils.h>
+#include <runtime/types.h>
 
-using rex::memory::load_and_swap;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
-SigScanner::SigScanner(const runtime::Module& module) : module_(module) {}
+SigScanner::SigScanner(const exec::Module& module) : module_(module) {}
 
 std::vector<uint32_t> SigScanner::scan(const Signature& sig) {
   std::vector<uint32_t> matches;
@@ -98,7 +98,7 @@ std::vector<uint32_t> SigScanner::scanRange(uint32_t start, uint32_t end,
     if (matched) {
       uint32_t entryPoint = addr + static_cast<uint32_t>(entryOffset * 4);
       matches.push_back(entryPoint);
-      REXCODEGEN_TRACE("SigScanner: pattern match at 0x{:08X}, entry=0x{:08X}", addr, entryPoint);
+      RTCODEGEN_TRACE("SigScanner: pattern match at 0x{:08X}, entry=0x{:08X}", addr, entryPoint);
     }
   }
 
@@ -164,4 +164,4 @@ std::vector<Signature> SigScanner::hleSignatures() {
   return {};
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

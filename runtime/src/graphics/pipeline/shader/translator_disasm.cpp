@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdarg>
 #include <set>
 #include <string>
 
-#include <rex/graphics/pipeline/shader/translator.h>
-#include <rex/math.h>
+#include <runtime/graphics/pipeline/shader/translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 using namespace ucode;
 
@@ -504,4 +504,4 @@ void ParsedAluInstruction::Disassemble(string::StringBuffer* out) const {
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

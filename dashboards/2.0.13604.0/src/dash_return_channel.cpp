@@ -10,9 +10,9 @@
 #include <cstdint>
 #include <cstdlib>
 
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
 
 #include "dash_session.h"
 
@@ -29,7 +29,7 @@ extern "C" void sub_92300258(PPCContext& __restrict ctx, uint8_t* base) {
     auto* requested = reinterpret_cast<uint32_t*>(base + ctx.r3.u32 + kRequested);
     if (*requested == 0) {
       *requested = __builtin_bswap32(kXbox360Wide);
-      REXLOG_INFO("[session] retour de l'éditeur : canal My Xbox demandé à la page d'accueil");
+      RTLOG_INFO("[session] retour de l'éditeur : canal My Xbox demandé à la page d'accueil");
     }
   }
   __imp__sub_92300258(ctx, base);

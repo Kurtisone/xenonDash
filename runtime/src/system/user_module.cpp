@@ -6,24 +6,24 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/stream.h>
-#include <rex/system/elf_module.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xfile.h>
-#include <rex/system/xthread.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/stream.h>
+#include <runtime/system/elf_module.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xfile.h>
+#include <runtime/system/xthread.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 UserModule::UserModule(KernelState* kernel_state)
     : XModule(kernel_state, ModuleType::kUserModule) {}
@@ -57,12 +57,12 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
   if (!fs_entry) {
     // Module absent : résultat normal pour un module optionnel (XAM 13604 : secexp.xex, cert.xex, xstudio.xex) ; un échec
     // de l'image principale est signalé en erreur par Runtime::LoadXexImage.
-    REXSYS_WARN("Module introuvable : {} (X_STATUS_NO_SUCH_FILE)", path);
+    RTSYS_WARN("Module introuvable : {} (X_STATUS_NO_SUCH_FILE)", path);
     return X_STATUS_NO_SUCH_FILE;
   }
 
   path_ = fs_entry->absolute_path();
-  name_ = rex::string::utf8_find_base_name_from_guest_path(path_);
+  name_ = runtime::string::utf8_find_base_name_from_guest_path(path_);
 
   // If the FS supports mapping, map the file in and load from that.
   if (fs_entry->can_map()) {
@@ -78,8 +78,8 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
     std::vector<uint8_t> buffer(fs_entry->size());
 
     // Open file for reading.
-    rex::filesystem::File* file = nullptr;
-    result = fs_entry->Open(rex::filesystem::FileAccess::kGenericRead, &file);
+    runtime::filesystem::File* file = nullptr;
+    result = fs_entry->Open(runtime::filesystem::FileAccess::kGenericRead, &file);
     if (XFAILED(result)) {
       return result;
     }
@@ -109,17 +109,17 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
   if (patch_entry) {
     auto patch_path = patch_entry->absolute_path();
 
-    REXSYS_DEBUG("Loading XEX patch from {}", patch_path);
+    RTSYS_DEBUG("Loading XEX patch from {}", patch_path);
 
     auto patch_module = object_ref<UserModule>(new UserModule(kernel_state_));
     result = patch_module->LoadFromFile(patch_path);
     if (!result) {
       result = patch_module->xex_module()->ApplyPatch(xex_module());
       if (result) {
-        REXSYS_ERROR("Failed to apply XEX patch, code: {}", result);
+        RTSYS_ERROR("Failed to apply XEX patch, code: {}", result);
       }
     } else {
-      REXSYS_ERROR("Failed to load XEX patch, code: {}", result);
+      RTSYS_ERROR("Failed to load XEX patch, code: {}", result);
     }
 
     if (result) {
@@ -137,18 +137,18 @@ X_STATUS UserModule::LoadFromMemory(const void* addr, const size_t length) {
   be<memory::fourcc_t> magic;
   magic.value = memory::load<memory::fourcc_t>(addr);
 
-  if (magic == runtime::kXEX2Signature || magic == runtime::kXEX1Signature) {
+  if (magic == exec::kXEX2Signature || magic == exec::kXEX1Signature) {
     module_format_ = kModuleFormatXex;
-  } else if (magic == runtime::kElfSignature) {
+  } else if (magic == exec::kElfSignature) {
     module_format_ = kModuleFormatElf;
   } else {
-    REXSYS_ERROR("Unknown module magic: {:08X}", uint32_t(magic));
+    RTSYS_ERROR("Unknown module magic: {:08X}", uint32_t(magic));
     return X_STATUS_NOT_IMPLEMENTED;
   }
 
   if (module_format_ == kModuleFormatXex) {
     // Create XexModule to parse and load the XEX image into guest memory
-    auto xex_module = new runtime::XexModule(dispatcher, kernel_state_);
+    auto xex_module = new exec::XexModule(dispatcher, kernel_state_);
     if (!xex_module->Load(name_, path_, addr, length)) {
       delete xex_module;
       return X_STATUS_UNSUCCESSFUL;
@@ -161,7 +161,7 @@ X_STATUS UserModule::LoadFromMemory(const void* addr, const size_t length) {
 
   } else if (module_format_ == kModuleFormatElf) {
     // Create ElfModule to parse and load the ELF image into guest memory
-    auto elf_module = new runtime::ElfModule(dispatcher, kernel_state_);
+    auto elf_module = new exec::ElfModule(dispatcher, kernel_state_);
     if (!elf_module->Load(name_, path_, addr, length)) {
       delete elf_module;
       return X_STATUS_UNSUCCESSFUL;
@@ -260,14 +260,14 @@ uint32_t UserModule::GetProcAddressByName(std::string_view name) {
 X_STATUS UserModule::GetSection(const std::string_view name, uint32_t* out_section_data,
                                 uint32_t* out_section_size) {
   xex2_opt_resource_info* resource_header = nullptr;
-  if (!runtime::XexModule::GetOptHeader(xex_header(), XEX_HEADER_RESOURCE_INFO, &resource_header)) {
+  if (!exec::XexModule::GetOptHeader(xex_header(), XEX_HEADER_RESOURCE_INFO, &resource_header)) {
     // No resources.
     return X_STATUS_NOT_FOUND;
   }
   uint32_t count = (resource_header->size - 4) / sizeof(xex2_resource);
   for (uint32_t i = 0; i < count; i++) {
     auto& res = resource_header->resources[i];
-    if (rex::string::utf8_equal_z(name, std::string_view(res.name, 8))) {
+    if (runtime::string::utf8_equal_z(name, std::string_view(res.name, 8))) {
       // Found!
       *out_section_data = res.address;
       *out_section_size = res.size;
@@ -364,7 +364,7 @@ object_ref<UserModule> UserModule::Restore(KernelState* kernel_state, stream::By
 
   auto result = module->LoadFromFile(path);
   if (XFAILED(result)) {
-    REXSYS_DEBUG("UserModule::Restore LoadFromFile({}) FAILED - code {:08X}", path, result);
+    RTSYS_DEBUG("UserModule::Restore LoadFromFile({}) FAILED - code {:08X}", path, result);
     return nullptr;
   }
 
@@ -380,4 +380,4 @@ void UserModule::Dump() {
   // TODO(tomc): do we need this?
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

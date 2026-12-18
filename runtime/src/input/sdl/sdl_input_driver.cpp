@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,25 +15,25 @@
 #include <filesystem>
 #include <string_view>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/input/flags.h>
-#include <rex/input/sdl/sdl_input_driver.h>
-#include <rex/logging.h>
-#include <rex/ui/virtual_key.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/input/flags.h>
+#include <runtime/input/sdl/sdl_input_driver.h>
+#include <runtime/logging.h>
+#include <runtime/ui/virtual_key.h>
 
-REXCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
+RTCVAR_DEFINE_STRING(hid_mappings_file, "gamecontrollerdb.txt", "Input",
                       "Path to SDL gamecontroller mappings file");
-REXCVAR_DEFINE_BOOL(hid_hide_steam_input_duplicates, true, "Input",
+RTCVAR_DEFINE_BOOL(hid_hide_steam_input_duplicates, true, "Input",
                     "When Steam Input exposes its virtual gamepad, hide the physical Valve "
                     "controllers it already stands for (Steam Deck, Steam Controller), so one "
                     "pad does not show up as two players");
-REXCVAR_DEFINE_UINT32(hid_sdl_rumble_duration_ms, 100, "Input",
+RTCVAR_DEFINE_UINT32(hid_sdl_rumble_duration_ms, 100, "Input",
                       "SDL rumble pulse duration for nonzero XInput vibration");
 
-namespace rex::input::sdl {
+namespace runtime::input::sdl {
 
 namespace {
 
@@ -162,7 +162,7 @@ uint8_t GamepadSubType(SDL_Gamepad* gamepad) {
 
 }  // namespace
 
-SDLInputDriver::SDLInputDriver(rex::ui::Window* window, size_t window_z_order)
+SDLInputDriver::SDLInputDriver(runtime::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order),
       sdl_events_initialized_(false),
       SDL_Gamepad_initialized_(false),
@@ -181,7 +181,7 @@ X_STATUS SDLInputDriver::Setup() {
   return X_STATUS_SUCCESS;
 }
 
-void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
+void SDLInputDriver::OnWindowAvailable(runtime::ui::Window* window) {
   if (window && !attached_window_) {
     attached_window_ = window;
     window->AddListener(this);
@@ -192,7 +192,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
 
       // Initialize SDL events subsystem
       if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
-        REXLOG_ERROR("SDL: Failed to init events subsystem: {}", SDL_GetError());
+        RTLOG_ERROR("SDL: Failed to init events subsystem: {}", SDL_GetError());
         return;
       }
       sdl_events_initialized_ = true;
@@ -212,7 +212,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
               return false;
             }
 
-            // If another part of rex uses another SDL subsystem that generates
+            // If another part of runtime uses another SDL subsystem that generates
             // events, this may seem like a bad idea. They will however not
             // subscribe to controller events so we get away with that.
             const auto driver = static_cast<SDLInputDriver*>(userdata);
@@ -224,7 +224,7 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
 
       // Initialize game controller subsystem
       if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
-        REXLOG_ERROR("SDL: Failed to init gamecontroller subsystem: {}", SDL_GetError());
+        RTLOG_ERROR("SDL: Failed to init gamecontroller subsystem: {}", SDL_GetError());
         return;
       }
       SDL_Gamepad_initialized_ = true;
@@ -232,37 +232,37 @@ void SDLInputDriver::OnWindowAvailable(rex::ui::Window* window) {
       // Load custom controller mappings if available. A relative path is
       // resolved against the application root rather than the working
       // directory, which is undefined when launched from a bundle/Finder.
-      if (!REXCVAR_GET(hid_mappings_file).empty()) {
-        std::filesystem::path mappings_path(REXCVAR_GET(hid_mappings_file));
+      if (!RTCVAR_GET(hid_mappings_file).empty()) {
+        std::filesystem::path mappings_path(RTCVAR_GET(hid_mappings_file));
         if (mappings_path.is_relative()) {
-          mappings_path = rex::filesystem::GetAppRootFolder() / mappings_path;
+          mappings_path = runtime::filesystem::GetAppRootFolder() / mappings_path;
         }
         if (!std::filesystem::exists(mappings_path)) {
           // The default file is optional: SDL3 ships its own mapping database (the Steam Deck
           // controller and common pads are in it). Only a path the user asked for is worth a warning.
-          if (rex::cvar::HasNonDefaultValue("hid_mappings_file")) {
-            REXLOG_WARN("SDL GameControllerDB: file '{}' does not exist.", mappings_path.string());
+          if (runtime::cvar::HasNonDefaultValue("hid_mappings_file")) {
+            RTLOG_WARN("SDL GameControllerDB: file '{}' does not exist.", mappings_path.string());
           } else {
-            REXLOG_DEBUG("SDL GameControllerDB: no '{}', using SDL's built-in mappings.",
+            RTLOG_DEBUG("SDL GameControllerDB: no '{}', using SDL's built-in mappings.",
                          mappings_path.string());
           }
         } else {
           auto mappings_result =
               SDL_AddGamepadMappingsFromFile(mappings_path.string().c_str());
           if (mappings_result < 0) {
-            REXLOG_ERROR("SDL GameControllerDB: error loading file '{}': {}.",
+            RTLOG_ERROR("SDL GameControllerDB: error loading file '{}': {}.",
                          mappings_path.string(), mappings_result);
           } else {
-            REXLOG_INFO("SDL GameControllerDB: loaded {} mappings.", mappings_result);
+            RTLOG_INFO("SDL GameControllerDB: loaded {} mappings.", mappings_result);
           }
         }
       }
-      REXLOG_INFO("SDL input driver initialized successfully");
+      RTLOG_INFO("SDL input driver initialized successfully");
     });
   }
 }
 
-void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
+void SDLInputDriver::OnClosing(runtime::ui::UIEvent&) {
   if (attached_window_) {
     attached_window_->RemoveListener(this);
     if (sdl_pumpevents_queued_) {
@@ -286,9 +286,9 @@ void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
   }
 }
 
-void SDLInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {}
+void SDLInputDriver::OnLostFocus(runtime::ui::UISetupEvent&) {}
 
-void SDLInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {}
+void SDLInputDriver::OnGotFocus(runtime::ui::UISetupEvent&) {}
 
 void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
   // Polling can start before the window exists and the subsystems are up.
@@ -305,7 +305,7 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
   constexpr uint16_t kValveVendorId = 0x28DE;
   constexpr uint16_t kSteamVirtualGamepadProductId = 0x11FF;
   bool steam_virtual_present = false;
-  if (REXCVAR_GET(hid_hide_steam_input_duplicates)) {
+  if (RTCVAR_GET(hid_hide_steam_input_duplicates)) {
     for (const auto& controller : controllers_) {
       if (SDL_GetGamepadVendor(controller.sdl) == kValveVendorId &&
           SDL_GetGamepadProduct(controller.sdl) == kSteamVirtualGamepadProductId) {
@@ -425,7 +425,7 @@ X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibr
   // hid_sdl_rumble_duration_ms, and a zero request stops immediately.
   const bool has_rumble = vibration->left_motor_speed || vibration->right_motor_speed;
   const uint32_t duration_ms =
-      has_rumble ? std::clamp(REXCVAR_GET(hid_sdl_rumble_duration_ms), uint32_t(1),
+      has_rumble ? std::clamp(RTCVAR_GET(hid_sdl_rumble_duration_ms), uint32_t(1),
                               uint32_t(1000))
                  : 0;
   if (!SDL_RumbleGamepad(controller->sdl, vibration->left_motor_speed,
@@ -447,45 +447,45 @@ X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   // The order of this list is also the order in which events are send if
   // multiple buttons change at once.
   static_assert(sizeof(X_INPUT_GAMEPAD::buttons) == 2);
-  static constexpr std::array<rex::ui::VirtualKey, 34> kVkLookup = {
+  static constexpr std::array<runtime::ui::VirtualKey, 34> kVkLookup = {
       // 00 - True buttons from xinput button field
-      rex::ui::VirtualKey::kXInputPadDpadUp,
-      rex::ui::VirtualKey::kXInputPadDpadDown,
-      rex::ui::VirtualKey::kXInputPadDpadLeft,
-      rex::ui::VirtualKey::kXInputPadDpadRight,
-      rex::ui::VirtualKey::kXInputPadStart,
-      rex::ui::VirtualKey::kXInputPadBack,
-      rex::ui::VirtualKey::kXInputPadLThumbPress,
-      rex::ui::VirtualKey::kXInputPadRThumbPress,
-      rex::ui::VirtualKey::kXInputPadLShoulder,
-      rex::ui::VirtualKey::kXInputPadRShoulder,
-      rex::ui::VirtualKey::kNone, /* Guide has no VK */
-      rex::ui::VirtualKey::kNone, /* Unknown */
-      rex::ui::VirtualKey::kXInputPadA,
-      rex::ui::VirtualKey::kXInputPadB,
-      rex::ui::VirtualKey::kXInputPadX,
-      rex::ui::VirtualKey::kXInputPadY,
+      runtime::ui::VirtualKey::kXInputPadDpadUp,
+      runtime::ui::VirtualKey::kXInputPadDpadDown,
+      runtime::ui::VirtualKey::kXInputPadDpadLeft,
+      runtime::ui::VirtualKey::kXInputPadDpadRight,
+      runtime::ui::VirtualKey::kXInputPadStart,
+      runtime::ui::VirtualKey::kXInputPadBack,
+      runtime::ui::VirtualKey::kXInputPadLThumbPress,
+      runtime::ui::VirtualKey::kXInputPadRThumbPress,
+      runtime::ui::VirtualKey::kXInputPadLShoulder,
+      runtime::ui::VirtualKey::kXInputPadRShoulder,
+      runtime::ui::VirtualKey::kNone, /* Guide has no VK */
+      runtime::ui::VirtualKey::kNone, /* Unknown */
+      runtime::ui::VirtualKey::kXInputPadA,
+      runtime::ui::VirtualKey::kXInputPadB,
+      runtime::ui::VirtualKey::kXInputPadX,
+      runtime::ui::VirtualKey::kXInputPadY,
       // 16 - Fake buttons generated from analog inputs
-      rex::ui::VirtualKey::kXInputPadLTrigger,
-      rex::ui::VirtualKey::kXInputPadRTrigger,
+      runtime::ui::VirtualKey::kXInputPadLTrigger,
+      runtime::ui::VirtualKey::kXInputPadRTrigger,
       // 18
-      rex::ui::VirtualKey::kXInputPadLThumbUp,
-      rex::ui::VirtualKey::kXInputPadLThumbDown,
-      rex::ui::VirtualKey::kXInputPadLThumbRight,
-      rex::ui::VirtualKey::kXInputPadLThumbLeft,
-      rex::ui::VirtualKey::kXInputPadLThumbUpLeft,
-      rex::ui::VirtualKey::kXInputPadLThumbUpRight,
-      rex::ui::VirtualKey::kXInputPadLThumbDownRight,
-      rex::ui::VirtualKey::kXInputPadLThumbDownLeft,
+      runtime::ui::VirtualKey::kXInputPadLThumbUp,
+      runtime::ui::VirtualKey::kXInputPadLThumbDown,
+      runtime::ui::VirtualKey::kXInputPadLThumbRight,
+      runtime::ui::VirtualKey::kXInputPadLThumbLeft,
+      runtime::ui::VirtualKey::kXInputPadLThumbUpLeft,
+      runtime::ui::VirtualKey::kXInputPadLThumbUpRight,
+      runtime::ui::VirtualKey::kXInputPadLThumbDownRight,
+      runtime::ui::VirtualKey::kXInputPadLThumbDownLeft,
       // 26
-      rex::ui::VirtualKey::kXInputPadRThumbUp,
-      rex::ui::VirtualKey::kXInputPadRThumbDown,
-      rex::ui::VirtualKey::kXInputPadRThumbRight,
-      rex::ui::VirtualKey::kXInputPadRThumbLeft,
-      rex::ui::VirtualKey::kXInputPadRThumbUpLeft,
-      rex::ui::VirtualKey::kXInputPadRThumbUpRight,
-      rex::ui::VirtualKey::kXInputPadRThumbDownRight,
-      rex::ui::VirtualKey::kXInputPadRThumbDownLeft,
+      runtime::ui::VirtualKey::kXInputPadRThumbUp,
+      runtime::ui::VirtualKey::kXInputPadRThumbDown,
+      runtime::ui::VirtualKey::kXInputPadRThumbRight,
+      runtime::ui::VirtualKey::kXInputPadRThumbLeft,
+      runtime::ui::VirtualKey::kXInputPadRThumbUpLeft,
+      runtime::ui::VirtualKey::kXInputPadRThumbUpRight,
+      runtime::ui::VirtualKey::kXInputPadRThumbDownRight,
+      runtime::ui::VirtualKey::kXInputPadRThumbDownLeft,
   };
 
   auto is_active = this->is_active();
@@ -511,7 +511,7 @@ X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   KeystrokeState& last = controller->keystroke;
 
   // Handle repeating
-  auto guest_now = rex::chrono::Clock::QueryGuestUptimeMillis();
+  auto guest_now = runtime::chrono::Clock::QueryGuestUptimeMillis();
   static_assert(HID_SDL_REPEAT_DELAY >= HID_SDL_REPEAT_RATE);
   if (last.repeat_state == RepeatState::Waiting &&
       (last.repeat_time + HID_SDL_REPEAT_DELAY < guest_now)) {
@@ -520,8 +520,8 @@ X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   if (last.repeat_state == RepeatState::Repeating &&
       (last.repeat_time + HID_SDL_REPEAT_RATE < guest_now)) {
     last.repeat_time = guest_now;
-    rex::ui::VirtualKey vk = kVkLookup.at(last.repeat_butt_idx);
-    assert_true(vk != rex::ui::VirtualKey::kNone);
+    runtime::ui::VirtualKey vk = kVkLookup.at(last.repeat_butt_idx);
+    assert_true(vk != runtime::ui::VirtualKey::kNone);
     out_keystroke->virtual_key = uint16_t(vk);
     out_keystroke->unicode = 0;
     // InputSystem stamps the guest user this device is assigned to.
@@ -545,8 +545,8 @@ X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
       if (!(butts_changed & fbutton)) {
         continue;
       }
-      rex::ui::VirtualKey vk = kVkLookup.at(i);
-      if (vk == rex::ui::VirtualKey::kNone) {
+      runtime::ui::VirtualKey vk = kVkLookup.at(i);
+      if (vk == runtime::ui::VirtualKey::kNone) {
         continue;
       }
 
@@ -647,13 +647,13 @@ void SDLInputDriver::OnJoystickDeviceAddedLocked(const SDL_Event& event) {
   char guid_text[33] = {};
   SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid_text, static_cast<int>(sizeof(guid_text)));
   const bool is_gamepad = SDL_IsGamepad(id);
-  REXLOG_INFO(
+  RTLOG_INFO(
       "SDL JoystickAdded: \"{}\", VendorID(0x{:04X}), ProductID(0x{:04X}), GUID({}), "
       "HasGamepadMapping({})",
       name ? name : "?", SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id), guid_text,
       is_gamepad);
   if (!is_gamepad) {
-    REXLOG_WARN(
+    RTLOG_WARN(
         "SDL JoystickAdded: \"{}\" has no gamepad mapping, so it will not be usable. Add one to "
         "the file named by --hid_mappings_file.",
         name ? name : "?");
@@ -671,7 +671,7 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
                    static_cast<int>(sizeof(guid_text)));
   const SDL_JoystickType joy_type = SDL_GetJoystickType(SDL_GetGamepadJoystick(controller));
   const uint8_t subtype = GamepadSubType(controller);
-  REXLOG_INFO(
+  RTLOG_INFO(
       "SDL OnControllerDeviceAdded: \"{}\", "
       "JoystickType({}), "
       "GameControllerType({}), "
@@ -696,17 +696,17 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
   const int ordinal = static_cast<int>(controllers_.size()) - 1;
   SDL_SetGamepadPlayerIndex(controller, ordinal);
 
-  REXLOG_INFO("SDL OnControllerDeviceAdded: connection order {}, device {}.", ordinal,
+  RTLOG_INFO("SDL OnControllerDeviceAdded: connection order {}, device {}.", ordinal,
               static_cast<uint64_t>(state.id));
   const char* mapping = SDL_GetGamepadMapping(controller);
-  REXLOG_INFO("SDL Controller {}: {}", ordinal, mapping ? mapping : "<none>");
+  RTLOG_INFO("SDL Controller {}: {}", ordinal, mapping ? mapping : "<none>");
 }
 
 void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
   auto idx = GetControllerIndexFromInstanceID(event.gdevice.which);
   if (!idx) {
     // Expected when the pad was never opened, e.g. it had no gamepad mapping.
-    REXLOG_WARN("SDL OnControllerDeviceRemoved: Ignored, instance_id({}) not in use.",
+    RTLOG_WARN("SDL OnControllerDeviceRemoved: Ignored, instance_id({}) not in use.",
                 event.gdevice.which);
     return;
   }
@@ -716,7 +716,7 @@ void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
   char removed_guid[33] = {};
   SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(removed)), removed_guid,
                    static_cast<int>(sizeof(removed_guid)));
-  REXLOG_INFO("SDL OnControllerDeviceRemoved: \"{}\", GUID({}).", removed_name ? removed_name : "?",
+  RTLOG_INFO("SDL OnControllerDeviceRemoved: \"{}\", GUID({}).", removed_name ? removed_name : "?",
               removed_guid);
   SDL_CloseGamepad(removed);
   controllers_.erase(controllers_.begin() + static_cast<ptrdiff_t>(*idx));
@@ -726,7 +726,7 @@ void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
   for (size_t i = 0; i < controllers_.size(); i++) {
     SDL_SetGamepadPlayerIndex(controllers_[i].sdl, static_cast<int>(i));
   }
-  REXLOG_INFO("SDL OnControllerDeviceRemoved: {} device(s) remain.", controllers_.size());
+  RTLOG_INFO("SDL OnControllerDeviceRemoved: {} device(s) remain.", controllers_.size());
 }
 
 void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) {
@@ -809,13 +809,13 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
   // Lookup the XInput button code.
   if (event.gbutton.button >= xbutton_lookup.size()) {
     // A newer SDL Version may have added new buttons.
-    REXLOG_INFO("SDL HID: Unknown button was pressed: {}.", event.gbutton.button);
+    RTLOG_INFO("SDL HID: Unknown button was pressed: {}.", event.gbutton.button);
     return;
   }
   auto xbutton = xbutton_lookup.at(event.gbutton.button);
   // Pressed or released?
   if (event.gbutton.down) {
-    if (xbutton == X_INPUT_GAMEPAD_GUIDE && !REXCVAR_GET(guide_button)) {
+    if (xbutton == X_INPUT_GAMEPAD_GUIDE && !RTCVAR_GET(guide_button)) {
       return;
     }
     xbuttons |= xbutton;
@@ -858,7 +858,7 @@ DeviceId SDLInputDriver::AllocateDeviceId() {
 }
 
 bool SDLInputDriver::TestSDLVersion() const {
-  REXLOG_DEBUG("SDL: Using version {}.{}.{}", SDL_MAJOR_VERSION, SDL_MINOR_VERSION,
+  RTLOG_DEBUG("SDL: Using version {}.{}.{}", SDL_MAJOR_VERSION, SDL_MINOR_VERSION,
                SDL_MICRO_VERSION);
   return true;
 }
@@ -902,7 +902,7 @@ void SDLInputDriver::UpdateXCapabilities(ControllerState& state) {
   c.type = XINPUT_DEVTYPE_GAMEPAD;
   c.sub_type = GamepadSubType(state.sdl);
   c.flags = cap_flags;
-  c.gamepad.buttons = 0xF3FF | (REXCVAR_GET(guide_button) ? X_INPUT_GAMEPAD_GUIDE : 0x0);
+  c.gamepad.buttons = 0xF3FF | (RTCVAR_GET(guide_button) ? X_INPUT_GAMEPAD_GUIDE : 0x0);
   c.gamepad.left_trigger = 0xFF;
   c.gamepad.right_trigger = 0xFF;
   c.gamepad.thumb_lx = static_cast<int16_t>(0xFFFFu);
@@ -967,4 +967,4 @@ inline uint64_t SDLInputDriver::AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad)
   return f;
 }
 
-}  // namespace rex::input::sdl
+}  // namespace runtime::input::sdl

@@ -9,9 +9,9 @@
  */
 #include <cstring>
 
-#include <rex/hook.h>
+#include <runtime/hook.h>
 
-namespace rex::kernel::crt {
+namespace runtime::kernel::crt {
 
 // ---------------------------------------------------------------------------
 // Standard memory operations
@@ -71,15 +71,15 @@ static int native_memmove_s(void* dst, size_t dstsz, const void* src, size_t cou
   return 0;
 }
 
-}  // namespace rex::kernel::crt
+}  // namespace runtime::kernel::crt
 
-REX_HOOK(rexcrt_memcpy, rex::kernel::crt::native_memcpy)
-REX_HOOK(rexcrt_memmove, rex::kernel::crt::native_memmove)
-REX_HOOK(rexcrt_memset, rex::kernel::crt::native_memset)
-REX_HOOK(rexcrt_memchr, rex::kernel::crt::native_memchr)
-REX_HOOK(rexcrt_XMemCpy, rex::kernel::crt::native_XMemCpy)
-REX_HOOK(rexcrt_XMemSet, rex::kernel::crt::native_XMemSet)
-REX_HOOK(rexcrt_XMemSet128, rex::kernel::crt::native_XMemSet128)
-REX_HOOK(rexcrt_memset_vmx, rex::kernel::crt::native_memset_vmx)
-REX_HOOK(rexcrt_memcpy_s, rex::kernel::crt::native_memcpy_s)
-REX_HOOK(rexcrt_memmove_s, rex::kernel::crt::native_memmove_s)
+RT_HOOK(rtcrt_memcpy, runtime::kernel::crt::native_memcpy)
+RT_HOOK(rtcrt_memmove, runtime::kernel::crt::native_memmove)
+RT_HOOK(rtcrt_memset, runtime::kernel::crt::native_memset)
+RT_HOOK(rtcrt_memchr, runtime::kernel::crt::native_memchr)
+RT_HOOK(rtcrt_XMemCpy, runtime::kernel::crt::native_XMemCpy)
+RT_HOOK(rtcrt_XMemSet, runtime::kernel::crt::native_XMemSet)
+RT_HOOK(rtcrt_XMemSet128, runtime::kernel::crt::native_XMemSet128)
+RT_HOOK(rtcrt_memset_vmx, runtime::kernel::crt::native_memset_vmx)
+RT_HOOK(rtcrt_memcpy_s, runtime::kernel::crt::native_memcpy_s)
+RT_HOOK(rtcrt_memmove_s, runtime::kernel::crt::native_memmove_s)

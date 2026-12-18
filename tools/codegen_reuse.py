@@ -4,7 +4,7 @@
 
 generated/inputs.sha256 : entrées (manifeste, overrides, XEX). generated/codegen.runtime : ce qui l'a produit (empreinte
 « codegen » du runtime et correctif de XAM). Les deux égaux à ceux d'un dépôt : son generated/ peut y être copié tel quel
-(les tampons de rexglue portent sur le contenu ; seuls les codegen.d ont des chemins absolus, réécrits).
+(les tampons de runtime portent sur le contenu ; seuls les codegen.d ont des chemins absolus, réécrits).
 """
 import glob
 import hashlib

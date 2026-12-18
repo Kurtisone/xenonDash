@@ -4,13 +4,13 @@
 
 #include <cstdint>
 
-namespace rex::memory {
+namespace runtime::memory {
 class Memory;
 }
 
 struct ShaderCacheEntry;
 
-void StartShaderRegistry(rex::memory::Memory* memory);
+void StartShaderRegistry(runtime::memory::Memory* memory);
 
 struct ShaderObject {
   // The recompiled shader, or nullptr if the cache does not have it.

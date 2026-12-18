@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <memory>
 #include <utility>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/shader/spirv_builder.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/shader/spirv_builder.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 spv::Id SpirvBuilder::createQuadOp(spv::Op op_code, spv::Id type_id, spv::Id operand1,
                                    spv::Id operand2, spv::Id operand3, spv::Id operand4) {
@@ -279,4 +279,4 @@ void SpirvBuilder::SwitchBuilder::endSegment() {
   current_branch_ = Branch::kSelection;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

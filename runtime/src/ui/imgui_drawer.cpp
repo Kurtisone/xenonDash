@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -18,20 +18,20 @@
 #include <string>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/logging.h>
-#include <rex/ui/fonts_inter.h>
-#include <rex/ui/imgui_dialog.h>
-#include <rex/ui/imgui_drawer.h>
-#include <rex/ui/ui_event.h>
-#include <rex/ui/window.h>
-#include <rex/ui/windowed_app_context.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/logging.h>
+#include <runtime/ui/fonts_inter.h>
+#include <runtime/ui/imgui_dialog.h>
+#include <runtime/ui/imgui_drawer.h>
+#include <runtime/ui/ui_event.h>
+#include <runtime/ui/window.h>
+#include <runtime/ui/windowed_app_context.h>
 
 #include <imgui.h>
 #include <misc/freetype/imgui_freetype.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 // File: 'ProggyTiny.ttf' (35656 bytes)
@@ -95,7 +95,7 @@ void ApplyDefaultStyle(ImGuiStyle& style) {
 
 }  // namespace
 
-ImGuiDrawer::ImGuiDrawer(rex::ui::Window* window, size_t z_order, FontSetupCallback font_setup,
+ImGuiDrawer::ImGuiDrawer(runtime::ui::Window* window, size_t z_order, FontSetupCallback font_setup,
                          StyleSetupCallback style_setup)
     : window_(window),
       z_order_(z_order),
@@ -215,8 +215,8 @@ void ImGuiDrawer::Initialize() {
     style_setup_(style, style_);
   }
 
-  frame_time_tick_frequency_ = double(rex::chrono::Clock::QueryHostTickFrequency());
-  last_frame_time_ticks_ = rex::chrono::Clock::QueryHostTickCount();
+  frame_time_tick_frequency_ = double(runtime::chrono::Clock::QueryHostTickFrequency());
+  last_frame_time_ticks_ = runtime::chrono::Clock::QueryHostTickCount();
 
   touch_pointer_id_ = TouchEvent::kPointerIDNone;
   reset_mouse_position_after_next_frame_ = false;
@@ -361,7 +361,7 @@ void ImGuiDrawer::SetupFonts() {
   io.Fonts->AddFontFromMemoryCompressedBase85TTF(kProggyTinyCompressedDataBase85, 10.0f,
                                                  &font_config, font_glyph_ranges);
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   // TODO(benvanik): jp font on other platforms?
   // https://github.com/Koruri/kibitaki looks really good, but is 1.5MiB.
   const char* jp_font_path = "C:\\Windows\\Fonts\\msgothic.ttc";
@@ -374,7 +374,7 @@ void ImGuiDrawer::SetupFonts() {
     io.Fonts->AddFontFromFileTTF(jp_font_path, 12.0f, &jp_font_config,
                                  io.Fonts->GetGlyphRangesJapanese());
   } else {
-    REXLOG_WARN("Unable to load Japanese font; JP characters will be boxes");
+    RTLOG_WARN("Unable to load Japanese font; JP characters will be boxes");
   }
 #endif
 
@@ -401,7 +401,7 @@ void ImGuiDrawer::SetupFonts() {
     config.OversampleV = 1;
     config.PixelSnapH = false;
     config.RasterizerMultiply = 1.0f;
-    // Light-on-dark coverage gamma (rexglue imgui patch): browsers blend text
+    // Light-on-dark coverage gamma (runtime imgui patch): browsers blend text
     // gamma-aware, which renders light glyphs on dark backgrounds fatter and
     // brighter than plain sRGB alpha blending: alpha^0.62 matches
     // DirectWrite white-on-black edge
@@ -449,7 +449,7 @@ void ImGuiDrawer::SetupFonts() {
     }
     return nullptr;
   };
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   // Helvetica family first (per-user font dir too - user-installed fonts land
   // in %LOCALAPPDATA%, not C:\Windows\Fonts); Arial is a metric-compatible
   // Helvetica clone every Windows ships, Segoe UI is the last resort.
@@ -506,7 +506,7 @@ void ImGuiDrawer::SetupFonts() {
   }
 #endif
   if (!ui_font_) {
-    REXLOG_WARN("No system UI font found; styled overlays use the default font");
+    RTLOG_WARN("No system UI font found; styled overlays use the default font");
   }
   if (!ui_font_semibold_) {
     ui_font_semibold_ = ui_font_;
@@ -520,7 +520,7 @@ void ImGuiDrawer::SetupFonts() {
   if (!ui_font_semibold_on_light_) {
     ui_font_semibold_on_light_ = ui_font_semibold_;
   }
-  REXLOG_INFO("imgui fonts: drawer={} atlas={} count={} ui={} uisb={}", (void*)this,
+  RTLOG_INFO("imgui fonts: drawer={} atlas={} count={} ui={} uisb={}", (void*)this,
               (void*)io.Fonts, io.Fonts->Fonts.Size, (void*)ui_font_, (void*)ui_font_semibold_);
 }
 
@@ -627,7 +627,7 @@ void ImGuiDrawer::Draw(UIDrawContext& ui_draw_context) {
   // scales.
   ImGui::GetStyle().FontScaleDpi = float(window_->GetDpi()) / float(window_->GetMediumDpi());
 
-  uint64_t current_frame_time_ticks = rex::chrono::Clock::QueryHostTickCount();
+  uint64_t current_frame_time_ticks = runtime::chrono::Clock::QueryHostTickCount();
   io.DeltaTime =
       float(double(current_frame_time_ticks - last_frame_time_ticks_) / frame_time_tick_frequency_);
   if (!(io.DeltaTime > 0.0f) || current_frame_time_ticks < last_frame_time_ticks_) {
@@ -792,9 +792,9 @@ void ImGuiDrawer::OnKeyChar(KeyEvent& e) {
 
 int ImGuiDrawer::MouseEventButtonToImGui(const MouseEvent& e) {
   switch (e.button()) {
-    case rex::ui::MouseEvent::Button::kLeft:
+    case runtime::ui::MouseEvent::Button::kLeft:
       return 0;
-    case rex::ui::MouseEvent::Button::kRight:
+    case runtime::ui::MouseEvent::Button::kRight:
       return 1;
     default:
       // Ignored.
@@ -1012,4 +1012,4 @@ void ImGuiDrawer::DetachIfLastDialogRemoved() {
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

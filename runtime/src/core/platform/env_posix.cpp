@@ -1,6 +1,6 @@
 /**
  * @file        core/platform/env_posix.cpp
- * @brief       POSIX implementation of rex::platform::env.
+ * @brief       POSIX implementation of runtime::platform::env.
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -9,15 +9,15 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/platform.h>
-#include <rex/platform/env.h>
+#include <runtime/platform.h>
+#include <runtime/platform/env.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <cstdlib>
 #include <string>
 
-namespace rex::platform::env {
+namespace runtime::platform::env {
 
 std::optional<std::string> get(std::string_view name) {
   std::string c_name(name);
@@ -39,4 +39,4 @@ bool unset(std::string_view name) {
   return ::unsetenv(c_name.c_str()) == 0;
 }
 
-}  // namespace rex::platform::env
+}  // namespace runtime::platform::env

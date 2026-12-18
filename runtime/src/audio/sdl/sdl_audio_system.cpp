@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/audio/flags.h>
-#include <rex/audio/sdl/sdl_audio_driver.h>
-#include <rex/audio/sdl/sdl_audio_system.h>
+#include <runtime/audio/flags.h>
+#include <runtime/audio/sdl/sdl_audio_driver.h>
+#include <runtime/audio/sdl/sdl_audio_system.h>
 
-namespace rex::audio::sdl {
+namespace runtime::audio::sdl {
 
 std::unique_ptr<AudioSystem> SDLAudioSystem::Create(
-    runtime::FunctionDispatcher* function_dispatcher) {
+    exec::FunctionDispatcher* function_dispatcher) {
   return std::make_unique<SDLAudioSystem>(function_dispatcher);
 }
 
-SDLAudioSystem::SDLAudioSystem(runtime::FunctionDispatcher* function_dispatcher)
+SDLAudioSystem::SDLAudioSystem(exec::FunctionDispatcher* function_dispatcher)
     : AudioSystem(function_dispatcher) {}
 
 SDLAudioSystem::~SDLAudioSystem() {}
@@ -30,7 +30,7 @@ void SDLAudioSystem::Initialize() {
 }
 
 X_STATUS SDLAudioSystem::CreateDriver([[maybe_unused]] size_t index,
-                                      rex::thread::Semaphore* semaphore, AudioDriver** out_driver) {
+                                      runtime::thread::Semaphore* semaphore, AudioDriver** out_driver) {
   assert_not_null(out_driver);
   auto driver = new SDLAudioDriver(memory_, semaphore);
   if (!driver->Initialize()) {
@@ -51,4 +51,4 @@ void SDLAudioSystem::DestroyDriver(AudioDriver* driver) {
   delete sdldriver;
 }
 
-}  // namespace rex::audio::sdl
+}  // namespace runtime::audio::sdl

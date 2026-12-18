@@ -9,11 +9,11 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/settings_overlay.h>
-#include <rex/cvar.h>
-#include <rex/string.h>
-#include <rex/string/numeric.h>
-#include <rex/ui/keybinds.h>
+#include <runtime/ui/overlay/settings_overlay.h>
+#include <runtime/cvar.h>
+#include <runtime/string.h>
+#include <runtime/string/numeric.h>
+#include <runtime/ui/keybinds.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -22,39 +22,39 @@
 #include <string>
 #include <vector>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 SettingsDialog::SettingsDialog(ImGuiDrawer* imgui_drawer, std::filesystem::path config_path)
     : ImGuiDialog(imgui_drawer), config_path_(std::move(config_path)) {}
 
 SettingsDialog::~SettingsDialog() {}
 
-static const char* LifecycleBadge(rex::cvar::Lifecycle lc) {
+static const char* LifecycleBadge(runtime::cvar::Lifecycle lc) {
   switch (lc) {
-    case rex::cvar::Lifecycle::kHotReload:
+    case runtime::cvar::Lifecycle::kHotReload:
       return " [live]";
-    case rex::cvar::Lifecycle::kRequiresRestart:
+    case runtime::cvar::Lifecycle::kRequiresRestart:
       return " [restart]";
-    case rex::cvar::Lifecycle::kInitOnly:
+    case runtime::cvar::Lifecycle::kInitOnly:
       return " [init-only]";
   }
   return "";
 }
 
-static ImVec4 LifecycleColor(rex::cvar::Lifecycle lc, const SettingsStyle& style) {
+static ImVec4 LifecycleColor(runtime::cvar::Lifecycle lc, const SettingsStyle& style) {
   switch (lc) {
-    case rex::cvar::Lifecycle::kHotReload:
+    case runtime::cvar::Lifecycle::kHotReload:
       return style.lifecycle_live;
-    case rex::cvar::Lifecycle::kRequiresRestart:
+    case runtime::cvar::Lifecycle::kRequiresRestart:
       return style.lifecycle_restart;
-    case rex::cvar::Lifecycle::kInitOnly:
+    case runtime::cvar::Lifecycle::kInitOnly:
       return style.lifecycle_init_only;
   }
   return style.lifecycle_unknown;
 }
 
-static rex::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
-  using VK = rex::ui::VirtualKey;
+static runtime::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
+  using VK = runtime::ui::VirtualKey;
   if (key >= ImGuiKey_A && key <= ImGuiKey_Z) {
     return static_cast<VK>(static_cast<uint16_t>(VK::kA) + (key - ImGuiKey_A));
   }
@@ -157,7 +157,7 @@ static rex::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
 }
 
 void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
-  auto& registry = rex::cvar::GetRegistry();
+  auto& registry = runtime::cvar::GetRegistry();
 
   // Collect sorted unique category paths.
   std::set<std::string> category_set;
@@ -206,7 +206,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
   const float ui_s = ImGui::GetFontSize() / 13.0f;
   ImGui::SetNextWindowSize(ImVec2(620.0f * ui_s, 480.0f * ui_s), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowBgAlpha(0.85f);
-  if (!ImGui::Begin("Settings##rex", nullptr, ImGuiWindowFlags_NoCollapse)) {
+  if (!ImGui::Begin("Settings##runtime", nullptr, ImGuiWindowFlags_NoCollapse)) {
     ImGui::End();
     return;
   }
@@ -322,7 +322,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
       }
     }
 
-    bool read_only = (entry.lifecycle == rex::cvar::Lifecycle::kInitOnly);
+    bool read_only = (entry.lifecycle == runtime::cvar::Lifecycle::kInitOnly);
 
     ImGui::PushID(entry.name.c_str());
 
@@ -338,7 +338,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
     if (is_keybind_category(entry.category)) {
       // Grey out controller keybinds when MnK mode is disabled
       bool mnk_disabled =
-          (entry.category == "Input/Keybinds/Controller" && !REXCVAR_QUERY(bool, mnk_mode));
+          (entry.category == "Input/Keybinds/Controller" && !RTCVAR_QUERY(bool, mnk_mode));
       if (mnk_disabled)
         ImGui::BeginDisabled();
 
@@ -360,9 +360,9 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
               continue;
             if (ImGui::IsKeyPressed(imgui_key)) {
               auto vk = ImGuiKeyToVirtualKey(imgui_key);
-              std::string name = rex::ui::VirtualKeyToString(vk);
+              std::string name = runtime::ui::VirtualKeyToString(vk);
               if (!name.empty()) {
-                rex::cvar::SetFlagByName(entry.name, name);
+                runtime::cvar::SetFlagByName(entry.name, name);
               }
               capturing_bind_name_.clear();
               break;
@@ -371,7 +371,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
           for (int mb = 0; mb < 3; ++mb) {
             if (ImGui::IsMouseClicked(mb)) {
               const char* names[] = {"LMB", "RMB", "MMB"};
-              rex::cvar::SetFlagByName(entry.name, names[mb]);
+              runtime::cvar::SetFlagByName(entry.name, names[mb]);
               capturing_bind_name_.clear();
               break;
             }
@@ -386,7 +386,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Reset##v")) {
-          rex::cvar::SetFlagByName(entry.name, entry.default_value);
+          runtime::cvar::SetFlagByName(entry.name, entry.default_value);
         }
       }
 
@@ -423,13 +423,13 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
       if (ImGui::IsItemHovered()) {
         const char* lifecycle_label = "";
         switch (entry.lifecycle) {
-          case rex::cvar::Lifecycle::kHotReload:
+          case runtime::cvar::Lifecycle::kHotReload:
             lifecycle_label = "Live - changes apply immediately";
             break;
-          case rex::cvar::Lifecycle::kRequiresRestart:
+          case runtime::cvar::Lifecycle::kRequiresRestart:
             lifecycle_label = "Requires restart to take effect";
             break;
-          case rex::cvar::Lifecycle::kInitOnly:
+          case runtime::cvar::Lifecycle::kInitOnly:
             lifecycle_label = "Read-only - set at initialization only";
             break;
         }
@@ -443,12 +443,12 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
 
       // Fill the remaining row width (checkboxes keep their natural size).
       ImGui::SetNextItemWidth(-12.0f * ui_s);
-      if (entry.type == rex::cvar::FlagType::Boolean) {
-        bool v = rex::string::from_string<bool>(current_val, false);
+      if (entry.type == runtime::cvar::FlagType::Boolean) {
+        bool v = runtime::string::from_string<bool>(current_val, false);
         if (ImGui::Checkbox("##v", &v)) {
-          rex::cvar::SetFlagByName(entry.name, v ? "true" : "false");
+          runtime::cvar::SetFlagByName(entry.name, v ? "true" : "false");
         }
-      } else if (entry.type == rex::cvar::FlagType::String &&
+      } else if (entry.type == runtime::cvar::FlagType::String &&
                  !entry.constraints.allowed_values.empty()) {
         const auto& opts = entry.constraints.allowed_values;
         int cur_idx = 0;
@@ -462,17 +462,17 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
           for (int i = 0; i < static_cast<int>(opts.size()); ++i) {
             bool sel = (i == cur_idx);
             if (ImGui::Selectable(opts[i].c_str(), sel)) {
-              rex::cvar::SetFlagByName(entry.name, opts[i]);
+              runtime::cvar::SetFlagByName(entry.name, opts[i]);
             }
             if (sel)
               ImGui::SetItemDefaultFocus();
           }
           ImGui::EndCombo();
         }
-      } else if (entry.type == rex::cvar::FlagType::Int32 ||
-                 entry.type == rex::cvar::FlagType::Int64 ||
-                 entry.type == rex::cvar::FlagType::Uint32 ||
-                 entry.type == rex::cvar::FlagType::Uint64) {
+      } else if (entry.type == runtime::cvar::FlagType::Int32 ||
+                 entry.type == runtime::cvar::FlagType::Int64 ||
+                 entry.type == runtime::cvar::FlagType::Uint32 ||
+                 entry.type == runtime::cvar::FlagType::Uint64) {
         int v = std::atoi(current_val.c_str());
         int vmin =
             entry.constraints.min.has_value() ? static_cast<int>(*entry.constraints.min) : INT_MIN;
@@ -480,26 +480,26 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
             entry.constraints.max.has_value() ? static_cast<int>(*entry.constraints.max) : INT_MAX;
         if (ImGui::InputInt("##v", &v)) {
           v = std::clamp(v, vmin, vmax);
-          rex::cvar::SetFlagByName(entry.name, std::to_string(v));
+          runtime::cvar::SetFlagByName(entry.name, std::to_string(v));
         }
-      } else if (entry.type == rex::cvar::FlagType::Double) {
+      } else if (entry.type == runtime::cvar::FlagType::Double) {
         double v = std::atof(current_val.c_str());
         if (ImGui::InputDouble("##v", &v, 0.0, 0.0, "%.4f")) {
           if (entry.constraints.min)
             v = std::max(v, *entry.constraints.min);
           if (entry.constraints.max)
             v = std::min(v, *entry.constraints.max);
-          rex::cvar::SetFlagByName(entry.name, std::to_string(v));
+          runtime::cvar::SetFlagByName(entry.name, std::to_string(v));
         }
-      } else if (entry.type == rex::cvar::FlagType::Command) {
+      } else if (entry.type == runtime::cvar::FlagType::Command) {
         if (ImGui::Button(std::string(entry.name + "##v").c_str())) {
           entry.command_callback("");
         }
       } else {
         char buf[256];
-        rex::string::copy_truncating(buf, current_val, sizeof(buf));
+        runtime::string::copy_truncating(buf, current_val, sizeof(buf));
         if (ImGui::InputText("##v", buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-          rex::cvar::SetFlagByName(entry.name, buf);
+          runtime::cvar::SetFlagByName(entry.name, buf);
         }
       }
     }
@@ -514,7 +514,7 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
   // Bottom bar: Save button.
   ImGui::Separator();
   if (ImGui::Button("Save to config")) {
-    rex::cvar::SaveConfig(config_path_);
+    runtime::cvar::SaveConfig(config_path_);
   }
   ImGui::SameLine();
   ImGui::TextDisabled("(%s)", config_path_.filename().string().c_str());
@@ -522,4 +522,4 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
   ImGui::End();
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

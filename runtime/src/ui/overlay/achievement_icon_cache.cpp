@@ -8,25 +8,25 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/achievement_icon_cache.h>
+#include <runtime/ui/overlay/achievement_icon_cache.h>
 
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <vector>
 
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/xdbf_utils.h>
-#include <rex/ui/image_decode.h>
-#include <rex/ui/immediate_drawer.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/xdbf_utils.h>
+#include <runtime/ui/image_decode.h>
+#include <runtime/ui/immediate_drawer.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
-AchievementIconCache::AchievementIconCache(ImmediateDrawer* immediate_drawer, rex::Runtime* runtime)
+AchievementIconCache::AchievementIconCache(ImmediateDrawer* immediate_drawer, runtime::Runtime* runtime)
     : immediate_drawer_(immediate_drawer), runtime_(runtime) {}
 
-ImmediateTexture* AchievementIconCache::GetIcon(const rex::system::AchievementInfo& achievement) {
+ImmediateTexture* AchievementIconCache::GetIcon(const runtime::system::AchievementInfo& achievement) {
   const std::string cache_key =
       "path:" + achievement.icon_path + "|image:" + std::to_string(achievement.image_id);
   auto it = cache_.find(cache_key);
@@ -109,11 +109,11 @@ std::unique_ptr<ImmediateTexture> AchievementIconCache::LoadXdbfTexture(uint32_t
   }
 
   const auto block =
-      db.GetEntry(rex::system::util::XdbfSection::kImage, static_cast<uint64_t>(image_id));
+      db.GetEntry(runtime::system::util::XdbfSection::kImage, static_cast<uint64_t>(image_id));
   if (!block) {
     return nullptr;
   }
   return CreateTextureFromBytes(block.buffer, block.size);
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

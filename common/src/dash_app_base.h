@@ -10,20 +10,20 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/rex_app.h>
+#include <runtime/rt_app.h>
 
 namespace xenondash {
 
-class DashAppBase : public rex::ReXApp {
+class DashAppBase : public runtime::RuntimeApp {
  public:
-  // app_name : nom du projet ReXGlue ; xex_name : exécutable du Dashboard sous game:\ (ex. "dash.xex").
-  DashAppBase(rex::ui::WindowedAppContext& ctx, std::string_view app_name,
-              rex::PPCImageInfo ppc_info, std::string xex_name)
-      : rex::ReXApp(ctx, app_name, ppc_info), xex_name_(std::move(xex_name)) {}
+  // app_name : nom du projet Runtime ; xex_name : exécutable du Dashboard sous game:\ (ex. "dash.xex").
+  DashAppBase(runtime::ui::WindowedAppContext& ctx, std::string_view app_name,
+              runtime::PPCImageInfo ppc_info, std::string xex_name)
+      : runtime::RuntimeApp(ctx, app_name, ppc_info), xex_name_(std::move(xex_name)) {}
 
 
  protected:
-  void OnPreSetup(rex::RuntimeConfig& config) override;
+  void OnPreSetup(runtime::RuntimeConfig& config) override;
   void OnLoadXexImage(std::string& xex_image) override;
   void OnPostSetup() override;
 

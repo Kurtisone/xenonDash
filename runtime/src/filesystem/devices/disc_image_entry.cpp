@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/disc_image_entry.h>
-#include <rex/filesystem/devices/disc_image_file.h>
+#include <runtime/filesystem/devices/disc_image_entry.h>
+#include <runtime/filesystem/devices/disc_image_file.h>
 
 #include <algorithm>
 
-#include <rex/math.h>
+#include <runtime/math.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 DiscImageEntry::DiscImageEntry(Device* device, Entry* parent, const std::string_view path,
                                memory::MappedMemory* mmap)
@@ -27,7 +27,7 @@ DiscImageEntry::~DiscImageEntry() = default;
 std::unique_ptr<DiscImageEntry> DiscImageEntry::Create(Device* device, Entry* parent,
                                                        const std::string_view name,
                                                        memory::MappedMemory* mmap) {
-  auto path = rex::string::utf8_join_guest_paths(parent->path(), name);
+  auto path = runtime::string::utf8_join_guest_paths(parent->path(), name);
   auto entry = std::make_unique<DiscImageEntry>(device, parent, path, mmap);
   return std::move(entry);
 }
@@ -49,4 +49,4 @@ std::unique_ptr<memory::MappedMemory> DiscImageEntry::OpenMapped(memory::MappedM
   return mmap_->Slice(real_offset, real_length);
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

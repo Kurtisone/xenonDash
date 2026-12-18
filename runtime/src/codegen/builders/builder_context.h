@@ -1,5 +1,5 @@
 /**
- * @file        rex/codegen/builder_context.h
+ * @file        runtime/codegen/builder_context.h
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -16,12 +16,12 @@
 
 #include <fmt/core.h>
 
-#include <rex/codegen/config.h>
-#include <rex/codegen/function_graph.h>
+#include <runtime/codegen/config.h>
+#include <runtime/codegen/function_graph.h>
 
 struct ppc_insn;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 class FunctionNode;
 
@@ -303,12 +303,12 @@ struct BuilderContext {
   void emit_vec_int_binary_swapped(const char* simd_op, const char* element_type);
 
   /**
-   * @brief Emit variable shift: vD = rex::ppc::simde_mm_{shift_dir}_{element_type}(vA, vB & mask)
+   * @brief Emit variable shift: vD = runtime::ppc::simde_mm_{shift_dir}_{element_type}(vA, vB & mask)
    * @param shift_dir The shift direction ("sllv", "srlv", or "srav")
    * @param element_type The SIMDE element type suffix ("epi16")
    * @param mask_value Shift amount mask (e.g., 0xF for 16-bit)
    *
-   * Uses the custom rex:: variable shift helpers (simde_mm_{sllv,srlv,srav}_epi16).
+   * Uses the custom runtime:: variable shift helpers (simde_mm_{sllv,srlv,srav}_epi16).
    * Uses operands[0]=vD, operands[1]=vA, operands[2]=vB from current instruction.
    */
   void emit_vec_var_shift(const char* shift_dir, const char* element_type, uint32_t mask_value);
@@ -319,7 +319,7 @@ struct BuilderContext {
 
   /**
    * @brief Emit load with D-form addressing: rD = LOAD(rA + offset)
-   * @param load_macro The load macro name (e.g., "REX_LOAD_U8", "REX_LOAD_U32")
+   * @param load_macro The load macro name (e.g., "RT_LOAD_U8", "RT_LOAD_U32")
    * @param dest_type The destination type suffix (e.g., "u64", "s64")
    * @param check_mmio If true, uses mmio_load() to detect memory-mapped I/O
    *
@@ -341,7 +341,7 @@ struct BuilderContext {
 
   /**
    * @brief Emit store with D-form addressing: STORE(rA + offset, rS)
-   * @param store_macro The store macro name (e.g., "REX_STORE_U8")
+   * @param store_macro The store macro name (e.g., "RT_STORE_U8")
    * @param src_type The source type suffix (e.g., "u8", "u32")
    * @param check_mmio If true, uses mmio_store() to detect memory-mapped I/O
    *
@@ -359,4 +359,4 @@ struct BuilderContext {
    */
   void emit_store_x_form(const char* store_macro, const char* src_type, bool check_mmio = true);
 };
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

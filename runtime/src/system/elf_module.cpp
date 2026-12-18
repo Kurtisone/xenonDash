@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
-#include <rex/logging.h>
-#include <rex/system/elf_module.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/types.h>
+#include <runtime/logging.h>
+#include <runtime/system/elf_module.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/types.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 ElfModule::ElfModule(FunctionDispatcher* function_dispatcher, system::KernelState* /*kernel_state*/)
     : Module(function_dispatcher) {}
@@ -25,30 +25,30 @@ ElfModule::~ElfModule() = default;
 // ELF structures
 struct elf32_ehdr {
   uint8_t e_ident[16];
-  rex::be<uint16_t> e_type;
-  rex::be<uint16_t> e_machine;
-  rex::be<uint32_t> e_version;
-  rex::be<uint32_t> e_entry;
-  rex::be<uint32_t> e_phoff;
-  rex::be<uint32_t> e_shoff;
-  rex::be<uint32_t> e_flags;
-  rex::be<uint16_t> e_ehsize;
-  rex::be<uint16_t> e_phentsize;
-  rex::be<uint16_t> e_phnum;
-  rex::be<uint16_t> e_shentsize;
-  rex::be<uint16_t> e_shnum;
-  rex::be<uint16_t> e_shtrndx;
+  runtime::be<uint16_t> e_type;
+  runtime::be<uint16_t> e_machine;
+  runtime::be<uint32_t> e_version;
+  runtime::be<uint32_t> e_entry;
+  runtime::be<uint32_t> e_phoff;
+  runtime::be<uint32_t> e_shoff;
+  runtime::be<uint32_t> e_flags;
+  runtime::be<uint16_t> e_ehsize;
+  runtime::be<uint16_t> e_phentsize;
+  runtime::be<uint16_t> e_phnum;
+  runtime::be<uint16_t> e_shentsize;
+  runtime::be<uint16_t> e_shnum;
+  runtime::be<uint16_t> e_shtrndx;
 };
 
 struct elf32_phdr {
-  rex::be<uint32_t> p_type;
-  rex::be<uint32_t> p_offset;
-  rex::be<uint32_t> p_vaddr;
-  rex::be<uint32_t> p_paddr;
-  rex::be<uint32_t> p_filesz;
-  rex::be<uint32_t> p_memsz;
-  rex::be<uint32_t> p_flags;
-  rex::be<uint32_t> p_align;
+  runtime::be<uint32_t> p_type;
+  runtime::be<uint32_t> p_offset;
+  runtime::be<uint32_t> p_vaddr;
+  runtime::be<uint32_t> p_paddr;
+  runtime::be<uint32_t> p_filesz;
+  runtime::be<uint32_t> p_memsz;
+  runtime::be<uint32_t> p_flags;
+  runtime::be<uint32_t> p_align;
 };
 
 bool ElfModule::is_executable() const {
@@ -74,13 +74,13 @@ bool ElfModule::Load(const std::string_view name, const std::string_view path, c
 
   if (hdr->e_type != 2 /* ET_EXEC */) {
     // Not executable (shared objects not supported yet)
-    REXLOG_ERROR("ELF: Could not load ELF because it isn't executable!");
+    RTLOG_ERROR("ELF: Could not load ELF because it isn't executable!");
     return false;
   }
 
   if (hdr->e_machine != 20 /* EM_PPC */) {
     // Not a PPC ELF!
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "ELF: Could not load ELF because target machine is not PPC! (target: "
         "{})",
         uint32_t(hdr->e_machine));
@@ -89,12 +89,12 @@ bool ElfModule::Load(const std::string_view name, const std::string_view path, c
 
   // Parse LOAD program headers and load into memory.
   if (!hdr->e_phoff) {
-    REXLOG_ERROR("ELF: File doesn't have a program header!");
+    RTLOG_ERROR("ELF: File doesn't have a program header!");
     return false;
   }
 
   if (!hdr->e_entry) {
-    REXLOG_ERROR("ELF: Executable has no entry point!");
+    RTLOG_ERROR("ELF: Executable has no entry point!");
     return false;
   }
 
@@ -123,22 +123,22 @@ bool ElfModule::Load(const std::string_view name, const std::string_view path, c
       // Allocate and copy into memory.
       // Base address @ 0x80000000
       if (phdr[i].p_vaddr < 0x80000000 || phdr[i].p_vaddr > 0x9FFFFFFF) {
-        REXLOG_ERROR("ELF: Could not allocate memory for section @ address 0x{:08X}",
+        RTLOG_ERROR("ELF: Could not allocate memory for section @ address 0x{:08X}",
                      uint32_t(phdr[i].p_vaddr));
         return false;
       }
 
       uint32_t virtual_addr = phdr[i].p_vaddr & ~(phdr[i].p_align - 1);
       uint32_t virtual_size =
-          rex::round_up(phdr[i].p_vaddr + phdr[i].p_memsz, uint32_t(phdr[i].p_align)) -
+          runtime::round_up(phdr[i].p_vaddr + phdr[i].p_memsz, uint32_t(phdr[i].p_align)) -
           virtual_addr;
       if (!memory()
                ->LookupHeap(virtual_addr)
                ->AllocFixed(
                    virtual_addr, virtual_size, phdr[i].p_align,
-                   rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                   rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite)) {
-        REXLOG_ERROR("ELF: Could not allocate memory!");
+                   runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                   runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite)) {
+        RTLOG_ERROR("ELF: Could not allocate memory!");
       }
 
       auto p = memory()->TranslateVirtual(phdr[i].p_vaddr);
@@ -169,4 +169,4 @@ bool ElfModule::Unload() {
   return true;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

@@ -1,4 +1,4 @@
-# Releasing ReXGlue SDK
+# Releasing Runtime SDK
 
 ## Branches
 

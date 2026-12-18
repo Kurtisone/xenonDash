@@ -27,21 +27,21 @@
 
 #include <fmt/format.h>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/runtime.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xam/user_profile.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xthread.h>
-#include <rex/types.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/runtime.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xam/user_profile.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xthread.h>
+#include <runtime/types.h>
 
 namespace dash::kinect_hle {
 bool SensorPresent();               // common/src/kernel_kinect.cpp : capteur Kinect réel présent et utilisable
@@ -63,8 +63,8 @@ namespace dash::xamredir {
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).
 uint32_t PutWide(const char16_t* s) {
   const size_t n = std::char_traits<char16_t>::length(s) + 1;  // avec le zéro final
-  const uint32_t a = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(n * 2));
-  auto* dst = reinterpret_cast<uint16_t*>(REX_KERNEL_MEMORY()->virtual_membase() + a);
+  const uint32_t a = RT_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(n * 2));
+  auto* dst = reinterpret_cast<uint16_t*>(RT_KERNEL_MEMORY()->virtual_membase() + a);
   for (size_t i = 0; i < n; ++i) dst[i] = __builtin_bswap16(static_cast<uint16_t>(s[i]));
   return a;
 }
@@ -97,12 +97,12 @@ Slot* FindSlot(std::string_view name) {
 }
 
 // HLE du runtime pour `sym` (ex. __imp__XGetLanguage). Sous Linux, la bibliothèque du runtime référence ses propres exports
-// par la GOT : sa table de registre (rex::ppc::FindPPCFuncByName) pointe alors sur le hook de l'exécutable (interposition
+// par la GOT : sa table de registre (runtime::ppc::FindPPCFuncByName) pointe alors sur le hook de l'exécutable (interposition
 // ELF), et le repli s'appellerait lui-même. dlsym(RTLD_NEXT) depuis l'exécutable renvoie la définition suivante, celle
 // du runtime. Sous Windows, les DLL ne s'interposent pas : la table de registre suffit.
 PPCFunc* FindHle(const std::string& sym) {
 #if defined(_WIN32)
-  return rex::ppc::FindPPCFuncByName(sym.c_str());
+  return runtime::ppc::FindPPCFuncByName(sym.c_str());
 #else
   return reinterpret_cast<PPCFunc*>(dlsym(RTLD_NEXT, sym.c_str()));
 #endif
@@ -115,7 +115,7 @@ std::atomic<bool> g_profile_created{false};
 void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base);
 void NoteAvatarManifestChanged(uint32_t hr);
 std::atomic<int> g_manifest_refresh{0};  // lectures du manifeste restant à tenter après XamAvatarSetManifest
-std::atomic<rex::system::KernelState*> g_ks{nullptr};
+std::atomic<runtime::system::KernelState*> g_ks{nullptr};
 
 // Exécute l'import : XAM recompilé si redirigé, sinon le HLE du runtime (même fonction que sans ce fichier).
 // Trace : première exécution de chaque import (voie et compteur), puis tous les 1000 appels.
@@ -197,7 +197,7 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     static std::atomic<int> _n{0};
     const int n = ++_n;
     if (n <= 8 || n % 5000 == 0)
-      REXLOG_INFO("[xuid] GetXUID(index={} mask={}) -> 0x{:08X} (appel {})",
+      RTLOG_INFO("[xuid] GetXUID(index={} mask={}) -> 0x{:08X} (appel {})",
                   index_avant, static_cast<uint32_t>(ctx.r4.u32),
                   static_cast<uint32_t>(ctx.r3.u64), n);
     return;
@@ -208,7 +208,7 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     const uint32_t user = ctx.r3.u32;
     const uint64_t xuid = ctx.r4.u64;
     DispatchImpl(s, ctx, base);
-    REXLOG_INFO("[xamredir] XamShowGamerCardUIForXUID(utilisateur {}, xuid {:016X}) -> 0x{:08X}", user, xuid, ctx.r3.u32);
+    RTLOG_INFO("[xamredir] XamShowGamerCardUIForXUID(utilisateur {}, xuid {:016X}) -> 0x{:08X}", user, xuid, ctx.r3.u32);
     return;
   }
   if (std::string_view(s.name) == "XamUserGetSigninState" && s.guest.load()) {
@@ -221,10 +221,10 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
       if (before != -1 && before != state) {
         uint32_t mask = 0;
         for (uint32_t i = 0; i < 4; ++i) mask |= (last[i].load() > 0 ? 1u : 0u) << i;
-        REXLOG_INFO("[xamredir] état de connexion de l'utilisateur {} : {} -> {} : masque {:X}{}", user,
+        RTLOG_INFO("[xamredir] état de connexion de l'utilisateur {} : {} -> {} : masque {:X}{}", user,
                     before, state, mask, XamNotifications() ? " (diffusé par XAM)" : " : XN_SYS_SIGNINCHANGED rediffusé");
         if (auto* ks = g_ks.load(); ks && !XamNotifications())
-          ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), mask);
+          ks->BroadcastNotification(runtime::system::XNotificationID(0x0000000A), mask);
       }
     }
     return;
@@ -248,13 +248,13 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     DispatchImpl(s, ctx, base);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 4)
-      REXLOG_INFO("[xamredir] {}(xuid {:016X}) par HLE -> 0x{:08X}", s.name, wanted, ctx.r3.u32);
+      RTLOG_INFO("[xamredir] {}(xuid {:016X}) par HLE -> 0x{:08X}", s.name, wanted, ctx.r3.u32);
     // DASH_TRACE_SETTINGS=1 : identifiants des réglages demandés (ex. 0x63E80044, manifeste d'avatar du profil).
     if (std::getenv("DASH_TRACE_SETTINGS") && ids && count && count < 64) {
       std::string list;
       for (uint32_t i = 0; i < count; ++i)
         list += fmt::format(" {:08X}", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + ids + 4 * i)));
-      REXLOG_INFO("[xamredir] {} : réglages{}", s.name, list);
+      RTLOG_INFO("[xamredir] {} : réglages{}", s.name, list);
     }
     return;
   }
@@ -293,7 +293,7 @@ int XamUserIndex(const PPCContext& ctx, uint8_t* base, uint64_t xuid, uint64_t* 
 // Lit dans XAM recompilé le XUID et le gamertag du compte connecté (`wanted`, sinon le premier emplacement occupé ; appels invités,
 // tampons pris sous la pile de l'appelant) et les donne au profil HLE. Un XUID étranger aux comptes connectés n'est pas adopté.
 void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted) {
-  rex::system::KernelState* ks = g_ks.load();
+  runtime::system::KernelState* ks = g_ks.load();
   auto* profile = ks ? ks->user_profile() : nullptr;
   if (!profile) return;
   const uint32_t sp = ctx.r1.u32;
@@ -315,20 +315,20 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
       gamertag += c < 0x80 ? static_cast<char>(c) : '?';
     }
   }
-  REXLOG_INFO("[xamredir] profil HLE aligné sur le compte XAM connecté (emplacement {}) : XUID {:016X} -> {:016X}, gamertag '{}'",
+  RTLOG_INFO("[xamredir] profil HLE aligné sur le compte XAM connecté (emplacement {}) : XUID {:016X} -> {:016X}, gamertag '{}'",
               user, profile->xuid(), xuid, gamertag);
   // Changement de compte sur le même emplacement (Switch Profile) : l'état de connexion reste « connecté », la rediffusion de
   // XamUserGetSigninState ne part pas. Les XUID des profils de XAM commencent par 0xE (celui du HLE au démarrage, non).
   const bool switched = (profile->xuid() >> 60) == 0xE;
   profile->SetIdentity(xuid, gamertag);
   if (switched && !XamNotifications()) {
-    REXLOG_INFO("[xamredir] compte changé sur l'emplacement {} : XN_SYS_SIGNINCHANGED rediffusé", user);
-    ks->BroadcastNotification(rex::system::XNotificationID(0x0000000A), 1u << user);
+    RTLOG_INFO("[xamredir] compte changé sur l'emplacement {} : XN_SYS_SIGNINCHANGED rediffusé", user);
+    ks->BroadcastNotification(runtime::system::XNotificationID(0x0000000A), 1u << user);
   }
   // Le Dashboard n'énumère le stockage qu'au démarrage et ne relit la liste que sur XN_SYS_STORAGEDEVICESCHANGED (0xB, mesuré
   // au banc ; 0xA, 0xE et 0x02000007 sans effet) ; la diffusion de XAM recompilé n'atteint pas ses écouteurs.
   if (g_profile_created.exchange(false)) {
-    REXLOG_INFO("[xamredir] profil créé : XN_SYS_STORAGEDEVICESCHANGED diffusé (liste du stockage)");
+    RTLOG_INFO("[xamredir] profil créé : XN_SYS_STORAGEDEVICESCHANGED diffusé (liste du stockage)");
     Notify(0x0000000B, 0);
   }
 }
@@ -339,7 +339,7 @@ void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted
 // est vide (profil sans avatar : le Dashboard ouvre alors le choix d'avatar).
 void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base) {
   constexpr uint32_t kSetting = 0x63E80044u, kSize = 1000;
-  rex::system::KernelState* ks = g_ks.load();
+  runtime::system::KernelState* ks = g_ks.load();
   auto* profile = ks ? ks->user_profile() : nullptr;
   if (!profile || !profile->xuid()) return;
   static std::mutex mu;
@@ -352,7 +352,7 @@ void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base) {
     if (refresh) g_manifest_refresh.fetch_sub(1);
     return;
   }
-  const uint32_t buf = REX_KERNEL_MEMORY()->SystemHeapAlloc(kSize);
+  const uint32_t buf = RT_KERNEL_MEMORY()->SystemHeapAlloc(kSize);
   if (!buf) return;
   std::memset(base + buf, 0, kSize);
   PPCContext tmp = ctx;
@@ -363,11 +363,11 @@ void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base) {
   const bool called = CallXamExport("XamAvatarGetManifestLocalUser", tmp, base);
   const uint32_t hr = tmp.r3.u32;
   std::vector<uint8_t> manifest(base + buf, base + buf + kSize);
-  REX_KERNEL_MEMORY()->SystemHeapFree(buf);
+  RT_KERNEL_MEMORY()->SystemHeapFree(buf);
   const bool empty = std::all_of(manifest.begin(), manifest.end(), [](uint8_t b) { return b == 0; });
   std::string head;
   for (int i = 0; i < 16; ++i) head += fmt::format("{:02X}", manifest[i]);
-  REXLOG_INFO("[avatar] manifeste du profil {:016X} (emplacement {}) : XamAvatarGetManifestLocalUser -> 0x{:08X}{} ; {} ; début {}",
+  RTLOG_INFO("[avatar] manifeste du profil {:016X} (emplacement {}) : XamAvatarGetManifestLocalUser -> 0x{:08X}{} ; {} ; début {}",
               profile->xuid(), user, hr, called ? "" : " (export absent)", empty ? "vide" : "donné au HLE (réglage 0x63E80044)", head);
   synced = profile->xuid();
   static std::vector<uint8_t> given;  // dernier manifeste donné au HLE
@@ -375,7 +375,7 @@ void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base) {
     if (refresh) g_manifest_refresh.fetch_sub(1);  // pas encore écrit : nouvelle tentative à la prochaine lecture (bornée)
     return;
   }
-  profile->AddSetting(std::make_unique<rex::system::xam::UserProfile::BinarySetting>(kSetting, manifest));
+  profile->AddSetting(std::make_unique<runtime::system::xam::UserProfile::BinarySetting>(kSetting, manifest));
   given = manifest;
   if (refresh) g_manifest_refresh.store(0);
 }
@@ -386,7 +386,7 @@ void NoteAvatarManifestChanged(uint32_t hr) {
   // Les notifications de XAM recompilé n'atteignent pas l'écouteur du Dashboard (même cause que XN_SYS_SIGNINCHANGED plus haut) :
   // XN_SYS_PROFILESETTINGCHANGED (0xE), utilisateur 0, pour que le hub relise le manifeste.
   if (auto* ks = g_ks.load(); ks && !XamNotifications()) {
-    ks->BroadcastNotification(rex::system::XNotificationID(0x0000000E), 1);
+    ks->BroadcastNotification(runtime::system::XNotificationID(0x0000000E), 1);
   }
 }
 
@@ -416,7 +416,7 @@ void AdaptWaveStroke(double frames_per_s, uint8_t* base) {
   if (original == 0.0f) {
     if (current != 3.0f) {  // dashnui absent ou autre version : rien
       static bool warned = false;
-      if (!warned) REXLOG_WARN("[nui] seuil du trait de coucou [{:08X}] = {} (3 attendu) : non adapté", kStrokeFrames, current);
+      if (!warned) RTLOG_WARN("[nui] seuil du trait de coucou [{:08X}] = {} (3 attendu) : non adapté", kStrokeFrames, current);
       warned = true;
       return;
     }
@@ -426,7 +426,7 @@ void AdaptWaveStroke(double frames_per_s, uint8_t* base) {
   if (wanted == current) return;
   std::memcpy(&bits, &wanted, 4);
   *cell = __builtin_bswap32(bits);
-  REXLOG_INFO("[nui] seuil du trait de coucou : {} -> {} trames ({:.1f} trames/s ; 3 à 30/s)", current, wanted, frames_per_s);
+  RTLOG_INFO("[nui] seuil du trait de coucou : {} -> {} trames ({:.1f} trames/s ; 3 à 30/s)", current, wanted, frames_per_s);
 }
 
 void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
@@ -458,7 +458,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
       std::string ids;
       for (uint32_t i = 0; i < 6; ++i)
         if (rd(frame + 0x30 + 448 * i) == 2) ids += fmt::format("{}{:X}", ids.empty() ? "" : " ", rd(frame + 0x34 + 448 * i));
-      REXLOG_INFO("[nui] joueur engagé (XAM) : {:X} -> {:X} ; squelettes suivis [{}]", last_engaged, engaged, ids);
+      RTLOG_INFO("[nui] joueur engagé (XAM) : {:X} -> {:X} ; squelettes suivis [{}]", last_engaged, engaged, ids);
       last_engaged = engaged;
     }
   }
@@ -482,7 +482,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
         const uint32_t j = sk + 0x20 + 16 * kJoints[k];
         js += fmt::format("{}{} {:.2f},{:.2f},{:.2f}/{}", k ? " ; " : "", kNames[k], f(j), f(j + 4), f(j + 8), rd(sk + 0x160 + 4 * kJoints[k]));
       }
-      REXLOG_INFO("[nui] articulations (x,y,z m/état) id {:X} : {}", rd(sk + 4), js);
+      RTLOG_INFO("[nui] articulations (x,y,z m/état) id {:X} : {}", rd(sk + 4), js);
       break;
     }
   }
@@ -502,7 +502,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
   if (now - rate_ms >= 10000) {
     const double secs = (now - rate_ms) / 1000.0;
     const long swaps = dash::VdSwapCount ? dash::VdSwapCount() : 0;
-    REXLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %, {:.1f} presentations/s",
+    RTLOG_INFO("[nui] cadence des squelettes vus par dash : {:.1f} appels/s, {:.1f} trames nouvelles/s, joueur suivi {:.0f} %, {:.1f} presentations/s",
                 n_calls / secs, n_new / secs, 100.0 * n_tracked / n_calls, (swaps - swaps0) / secs);
     swaps0 = swaps;
     AdaptWaveStroke(n_new / secs, base);
@@ -515,7 +515,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     last_ms = now;
     std::string head;
     for (uint32_t o = 0; o < 0x30; o += 4) head += fmt::format("{}{:08X}", o ? " " : "", rd(frame + o));
-    REXLOG_INFO("[nui] trame de squelettes 0x{:08X} (en-tête +0..+2F : {}) : {} suivi(s), {} en position seule, état/identifiant [{}]",
+    RTLOG_INFO("[nui] trame de squelettes 0x{:08X} (en-tête +0..+2F : {}) : {} suivi(s), {} en position seule, état/identifiant [{}]",
                 frame, head, tracked, positioned, states);
   }
 }
@@ -533,7 +533,7 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
   }
   const uint64_t n = s.calls.fetch_add(1) + 1;
   if (n == 1 || n % 1000 == 0) {
-    REXLOG_INFO("[xamredir] {} : appel {} par {}", s.name, n, fn ? "XAM recompilé" : "HLE");
+    RTLOG_INFO("[xamredir] {} : appel {} par {}", s.name, n, fn ? "XAM recompilé" : "HLE");
   }
   // Connexion/déconnexion demandée par le Dashboard (XamUserLogon(XUID[4], drapeaux, overlapped)) : chaque appel, avec l'appelant et
   // les XUID (tous nuls = déconnexion de tous). Rare ; sert à remonter au chemin du hub qui déconnecte un profil.
@@ -546,7 +546,7 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
                     (unsigned long long)__builtin_bswap64(*reinterpret_cast<const uint64_t*>(base + xuids + 8 * i)));
       list += b;
     }
-    REXLOG_INFO("[xamredir] {}([{}], drapeaux {:08X}, overlapped {:08X}) lr={:08X}", s.name, list, ctx.r4.u32, ctx.r5.u32,
+    RTLOG_INFO("[xamredir] {}([{}], drapeaux {:08X}, overlapped {:08X}) lr={:08X}", s.name, list, ctx.r4.u32, ctx.r5.u32,
                 static_cast<uint32_t>(ctx.lr));
   }
   if (std::string_view(s.name) == "XamNuiSkeletonScoreUpdate") LogSkeletonFrame(ctx.r3.u32, base);
@@ -556,7 +556,7 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
     static int lines = 0;
     if (ctx.r3.u32 != last && lines < 200) {
       ++lines;
-      REXLOG_INFO("[nui] joueur engagé demandé par dash : {:X} (avant {:X}) lr={:08X}", ctx.r3.u32, last, static_cast<uint32_t>(ctx.lr));
+      RTLOG_INFO("[nui] joueur engagé demandé par dash : {:X} (avant {:X}) lr={:08X}", ctx.r3.u32, last, static_cast<uint32_t>(ctx.lr));
     }
     last = ctx.r3.u32;
   }
@@ -575,7 +575,7 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
     const std::string sym = std::string("__imp__") + s.name;
     hle = FindHle(sym);
     if (!hle) {
-      REXLOG_WARN("[xamredir] {} : ni HLE ni XAM recompilé, retour 0", s.name);
+      RTLOG_WARN("[xamredir] {} : ni HLE ni XAM recompilé, retour 0", s.name);
       ctx.r3.u64 = 0;
       return;
     }
@@ -585,21 +585,21 @@ void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base) {
 }
 
 // XAM recompilé (Configure) : sert aux imports des modules recompilés (CallModuleImport).
-std::atomic<rex::system::UserModule*> g_xam{nullptr};
+std::atomic<runtime::system::UserModule*> g_xam{nullptr};
 std::atomic<bool> g_configured{false};  // Configure a lié les imports redirigés (XAM recompilé chargé de façon asynchrone)
-std::atomic<rex::runtime::ExportResolver*> g_resolver{nullptr};
+std::atomic<runtime::exec::ExportResolver*> g_resolver{nullptr};
 
 // Sur console XAM lance lui-même le titre et diffuse le message système 0x80000002 (« titre chargé ») à ses applications
 // (sub_81878C10 -> sub_81894848, XAM 13604). En mode titre l'hôte lance l'exécutable : sans ce message XGI ignore l'identifiant
 // du titre et XamUserWriteProfileSettings échoue (0x8007065B), aucun réglage du jeu n'est écrit dans le profil.
-void NotifyTitleLoaded(rex::system::KernelState* ks) {
+void NotifyTitleLoaded(runtime::system::KernelState* ks) {
   constexpr uint32_t kBroadcastToApps = 0x81894848, kMsgTitleLoaded = 0x80000002, kXgiApp = 0x81BFBB10;
   constexpr uint32_t kCreateTitleHeap = 0x818BAFE8;
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   PPCFunc* fn = ks->function_dispatcher()->GetFunction(kBroadcastToApps);
   PPCFunc* heap = ks->function_dispatcher()->GetFunction(kCreateTitleHeap);
   if (!ts || !fn || !heap) {
-    REXLOG_ERROR("[xamredir] mode titre : XAM non prévenu du titre chargé (diffusion 0x{:08X} absente)", kBroadcastToApps);
+    RTLOG_ERROR("[xamredir] mode titre : XAM non prévenu du titre chargé (diffusion 0x{:08X} absente)", kBroadcastToApps);
     return;
   }
   // XAM enregistre ses applications sur un autre fil, quelques millisecondes après DllMain : diffusé trop tôt, le message ne
@@ -608,7 +608,7 @@ void NotifyTitleLoaded(rex::system::KernelState* ks) {
   auto word = [base](uint32_t a) { return *reinterpret_cast<volatile uint32_t*>(base + a); };
   for (int i = 0; i < 500 && !(word(kXgiApp + 8) && word(kXgiApp + 16)); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   if (!(word(kXgiApp + 8) && word(kXgiApp + 16))) {
-    REXLOG_ERROR("[xamredir] mode titre : XGI non enregistré après 5 s : réglages du titre non enregistrables dans le profil");
+    RTLOG_ERROR("[xamredir] mode titre : XGI non enregistré après 5 s : réglages du titre non enregistrables dans le profil");
     return;
   }
   PPCContext ctx = *ts->context();
@@ -621,11 +621,11 @@ void NotifyTitleLoaded(rex::system::KernelState* ks) {
   PPCContext heap_ctx = ctx;
   heap(heap_ctx, base);
   if (heap_ctx.r3.u32) {
-    REXLOG_ERROR("[xamredir] mode titre : tas « titre » de XAM non créé (0x{:08X}) : titre non annoncé", heap_ctx.r3.u32);
+    RTLOG_ERROR("[xamredir] mode titre : tas « titre » de XAM non créé (0x{:08X}) : titre non annoncé", heap_ctx.r3.u32);
     return;
   }
   fn(ctx, base);
-  REXLOG_INFO("[xamredir] mode titre : titre chargé annoncé aux applications de XAM");
+  RTLOG_INFO("[xamredir] mode titre : titre chargé annoncé aux applications de XAM");
 }
 
 // Mode titre (jeu hébergeant XAM) : un appel du TITRE (adresse de retour hors de l'image de XAM et de ses modules XUI) attend que XAM
@@ -644,14 +644,14 @@ bool WaitConfiguredForTitle(uint32_t lr) {
   while (!g_configured.load()) {
     if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(limit_ms)) {
       gave_up.store(true);
-      REXLOG_ERROR("[xamredir] mode titre : XAM recompilé toujours pas lié après {} ms : les imports du titre sont REFUSÉS", limit_ms);
+      RTLOG_ERROR("[xamredir] mode titre : XAM recompilé toujours pas lié après {} ms : les imports du titre sont REFUSÉS", limit_ms);
       return false;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   static std::atomic<bool> logged{false};
   if (!logged.exchange(true))
-    REXLOG_INFO("[xamredir] mode titre : premier appel du titre (lr=0x{:08X}) retenu {} ms, le temps que XAM recompilé soit lié", lr,
+    RTLOG_INFO("[xamredir] mode titre : premier appel du titre (lr=0x{:08X}) retenu {} ms, le temps que XAM recompilé soit lié", lr,
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
   return true;
 }
@@ -666,7 +666,7 @@ void RefuseTitleImport(const char* name, PPCContext& ctx) {
     std::lock_guard lock(mu);
     if (std::find(seen.begin(), seen.end(), name) == seen.end()) {
       seen.emplace_back(name);
-      REXLOG_ERROR("[xamredir] mode titre : {} refusé (lr=0x{:08X}) : XAM recompilé {} ; aucun repli HLE (E_FAIL)", name,
+      RTLOG_ERROR("[xamredir] mode titre : {} refusé (lr=0x{:08X}) : XAM recompilé {} ; aucun repli HLE (E_FAIL)", name,
                    static_cast<uint32_t>(ctx.lr), g_xam.load() ? "n'a pas cet export" : "n'est pas chargé");
     }
   }
@@ -674,12 +674,12 @@ void RefuseTitleImport(const char* name, PPCContext& ctx) {
 }
 
 // Ordinal d'un export de XAM (table « xam.xex » du runtime, mêmes ordinaux que la console). 0 si absent.
-uint16_t FindOrdinal(rex::runtime::ExportResolver* resolver, std::string_view name) {
+uint16_t FindOrdinal(runtime::exec::ExportResolver* resolver, std::string_view name) {
   if (!resolver) return 0;
   for (const auto& table : resolver->tables()) {
     if (table.module_name() != "xam.xex" && table.module_name() != "xam") continue;
-    for (const rex::runtime::Export* e : table.exports_by_name()) {
-      if (e->type == rex::runtime::Export::Type::kFunction && name == e->name) return e->ordinal;
+    for (const runtime::exec::Export* e : table.exports_by_name()) {
+      if (e->type == runtime::exec::Export::Type::kFunction && name == e->name) return e->ordinal;
     }
   }
   return 0;
@@ -710,7 +710,7 @@ void PeekGuest(uint8_t* base) {
       char b[16];
       std::snprintf(b, sizeof b, " %08X", __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + ea + k * 4)));
       line += b;
-      if (k % 8 == 7) { REXLOG_INFO("[xamredir] peek {:08X}:{}", ea + (k - 7) * 4, line); line.clear(); }
+      if (k % 8 == 7) { RTLOG_INFO("[xamredir] peek {:08X}:{}", ea + (k - 7) * 4, line); line.clear(); }
     }
   }
 }
@@ -718,15 +718,15 @@ void PeekGuest(uint8_t* base) {
 // Test : XamShowMessageBoxUI appelé comme le ferait le Dashboard (hook -> Dispatch), depuis un thread titre.
 // Appel asynchrone (XOVERLAPPED fourni) : le retour est immédiat, XAM complète l'overlapped plus tard.
 // DASH_TEST_MSGBOX_WAIT = durée d'attente de la fermeture en secondes (60).
-void RunMessageBoxTest(rex::system::KernelState* ks) {
+void RunMessageBoxTest(runtime::system::KernelState* ks) {
   const char* w = std::getenv("DASH_TEST_MSGBOX_WAIT");
   const int wait_ms = (w && *w ? std::atoi(w) : 60) * 1000;
   const char16_t* buttons[] = {u"OK", u"Annuler"};
   uint32_t choice = 0xFFFFFFFF;
-  REXLOG_INFO("[xamredir] test XamShowMessageBoxUI : appel");
+  RTLOG_INFO("[xamredir] test XamShowMessageBoxUI : appel");
   if (ShowXamMessageBox(u"Xenondash", u"XamShowMessageBoxUI : test de redirection vers XAM recompilé", buttons, 2, 0, 0,
                         &choice, wait_ms)) {
-    REXLOG_INFO("[xamredir] test XamShowMessageBoxUI : TERMINÉ, bouton choisi={} (0xFFFFFFFF = aucun)", choice);
+    RTLOG_INFO("[xamredir] test XamShowMessageBoxUI : TERMINÉ, bouton choisi={} (0xFFFFFFFF = aucun)", choice);
   }
 }
 
@@ -736,13 +736,13 @@ bool WaitOverlapped(uint8_t* base, uint32_t overlapped, int wait_ms, const char*
   auto word = [&](uint32_t ea) { return __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + ea)); };
   for (int t = 0; t < wait_ms; t += 50) {
     if (word(overlapped) != 0x3E5) {
-      REXLOG_INFO("[xamredir] {} : TERMINÉ après {} ms, overlapped.InternalLow=0x{:08X}, erreur étendue=0x{:08X}", label,
+      RTLOG_INFO("[xamredir] {} : TERMINÉ après {} ms, overlapped.InternalLow=0x{:08X}, erreur étendue=0x{:08X}", label,
                   t, word(overlapped), word(overlapped + 0x18));
       return true;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
-  REXLOG_WARN("[xamredir] {} : NON terminé après {} ms (overlapped.InternalLow=0x{:08X})", label, wait_ms,
+  RTLOG_WARN("[xamredir] {} : NON terminé après {} ms (overlapped.InternalLow=0x{:08X})", label, wait_ms,
               word(overlapped));
   return false;
 }
@@ -763,10 +763,10 @@ std::string ReadWide(uint8_t* base, uint32_t ea, uint32_t max_chars) {
 // Huit arguments, tous en registres : utilisateur, drapeaux, texte par défaut, titre, description, tampon résultat, taille
 // du tampon (en caractères), XOVERLAPPED. DASH_TEST_KEYBOARD_WAIT = durée d'attente en secondes (60). Le texte saisi est
 // journalisé à la fin.
-void RunKeyboardTest(rex::system::KernelState* ks) {
-  auto* ts = rex::runtime::ThreadState::Get();
+void RunKeyboardTest(runtime::system::KernelState* ks) {
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) {
-    REXLOG_WARN("[xamredir] test XamShowKeyboardUI : pas de thread invité");
+    RTLOG_WARN("[xamredir] test XamShowKeyboardUI : pas de thread invité");
     return;
   }
   Slot* slot = FindSlot("XamShowKeyboardUI");
@@ -778,9 +778,9 @@ void RunKeyboardTest(rex::system::KernelState* ks) {
   const uint32_t title = PutWide(u"Clavier virtuel");
   const uint32_t desc = PutWide(u"Saisissez un texte de test");
   constexpr uint32_t kChars = 64;
-  const uint32_t result = REX_KERNEL_MEMORY()->SystemHeapAlloc(kChars * 2);
+  const uint32_t result = RT_KERNEL_MEMORY()->SystemHeapAlloc(kChars * 2);
   std::memset(base + result, 0, kChars * 2);
-  const uint32_t overlapped = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
+  const uint32_t overlapped = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
   std::memset(base + overlapped, 0, 0x20);
 
   PPCContext ctx = tc;
@@ -793,24 +793,24 @@ void RunKeyboardTest(rex::system::KernelState* ks) {
   ctx.r8.u64 = result;
   ctx.r9.u64 = kChars;
   ctx.r10.u64 = overlapped;
-  REXLOG_INFO("[xamredir] test XamShowKeyboardUI : appel");
+  RTLOG_INFO("[xamredir] test XamShowKeyboardUI : appel");
   Dispatch(*slot, ctx, base);
-  REXLOG_INFO("[xamredir] test XamShowKeyboardUI : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
+  RTLOG_INFO("[xamredir] test XamShowKeyboardUI : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
   if (static_cast<uint32_t>(ctx.r3.u64) != 0x3E5) return;
   const char* w = std::getenv("DASH_TEST_KEYBOARD_WAIT");
   const int wait_ms = (w && *w ? std::atoi(w) : 60) * 1000;
   if (WaitOverlapped(base, overlapped, wait_ms)) {
-    REXLOG_INFO("[xamredir] test XamShowKeyboardUI : texte renvoyé = \"{}\"", ReadWide(base, result, kChars));
+    RTLOG_INFO("[xamredir] test XamShowKeyboardUI : texte renvoyé = \"{}\"", ReadWide(base, result, kChars));
   }
 }
 
 // Test : appel direct (arguments en registres, sans XOVERLAPPED) d'une interface du HUD par un thread titre, comme le ferait le
 // Dashboard : XamShowSigninUI(nombre de volets, drapeaux), XamShowCreateProfileUI(utilisateur, drapeaux). La requête est
 // envoyée à l'application XAM 254 (HUD) qui charge le module XUI correspondant ; le retour n'attend pas la fin de l'interface.
-void RunUiCallTest(rex::system::KernelState* ks, const char* name, uint32_t a3, uint32_t a4) {
-  auto* ts = rex::runtime::ThreadState::Get();
+void RunUiCallTest(runtime::system::KernelState* ks, const char* name, uint32_t a3, uint32_t a4) {
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) {
-    REXLOG_WARN("[xamredir] test {} : pas de thread invité", name);
+    RTLOG_WARN("[xamredir] test {} : pas de thread invité", name);
     return;
   }
   Slot* slot = FindSlot(name);
@@ -821,17 +821,17 @@ void RunUiCallTest(rex::system::KernelState* ks, const char* name, uint32_t a3, 
   ctx.r3.u64 = a3;
   ctx.r4.u64 = a4;
   PeekGuest(base);
-  REXLOG_INFO("[xamredir] test {}({}, {}) : appel", name, a3, a4);
+  RTLOG_INFO("[xamredir] test {}({}, {}) : appel", name, a3, a4);
   Dispatch(*slot, ctx, base);
-  REXLOG_INFO("[xamredir] test {} : retour r3=0x{:08X}", name, static_cast<uint32_t>(ctx.r3.u64));
+  RTLOG_INFO("[xamredir] test {} : retour r3=0x{:08X}", name, static_cast<uint32_t>(ctx.r3.u64));
 }
 
 // DASH_TEST_UI=<secondes> + DASH_TEST_UI_CALL="<Import>:<arg>,<arg>,..." : appelle un import d'interface du Dashboard (hook de ce fichier)
 // depuis un thread titre, comme le ferait dash.xex ; chaque argument (r3, r4...) est un entier (0x… accepté) ou « w:texte » (chaîne UTF-16
 // invitée). Plusieurs appels : séparés par « ; » (pause d'une seconde entre deux).
-void RunUiCallEnv(rex::system::KernelState* ks) {
+void RunUiCallEnv(runtime::system::KernelState* ks) {
   const char* spec = std::getenv("DASH_TEST_UI_CALL");
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!spec || !ts) return;
   uint8_t* base = ks->memory()->virtual_membase();
   std::string all = spec;
@@ -846,7 +846,7 @@ void RunUiCallEnv(rex::system::KernelState* ks) {
     const std::string name = call.substr(0, colon);
     Slot* slot = FindSlot(name);
     if (!slot) {
-      REXLOG_WARN("[xamredir] test {} : pas de hook", name);
+      RTLOG_WARN("[xamredir] test {} : pas de hook", name);
       continue;
     }
     PPCContext ctx = *ts->context();
@@ -870,9 +870,9 @@ void RunUiCallEnv(rex::system::KernelState* ks) {
         }
       }
     }
-    REXLOG_INFO("[xamredir] test {} : appel ({} arguments)", name, n);
+    RTLOG_INFO("[xamredir] test {} : appel ({} arguments)", name, n);
     Dispatch(*slot, ctx, base);
-    REXLOG_INFO("[xamredir] test {} : retour r3=0x{:08X}", name, static_cast<uint32_t>(ctx.r3.u64));
+    RTLOG_INFO("[xamredir] test {} : retour r3=0x{:08X}", name, static_cast<uint32_t>(ctx.r3.u64));
     std::this_thread::sleep_for(std::chrono::seconds(1));
   }
 }
@@ -901,10 +901,10 @@ void MaybeRunNuiHubTest(PPCContext& caller, uint8_t* base) {
   auto* ks = g_ks.load();
   auto* fn = ks ? ks->function_dispatcher()->GetFunction(0x9216B190) : nullptr;
   if (!fn) {
-    REXLOG_WARN("[nuihub] test : sub_9216B190 absente de dash.xex recompilé");
+    RTLOG_WARN("[nuihub] test : sub_9216B190 absente de dash.xex recompilé");
     return;
   }
-  const uint32_t data = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x100);
+  const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x100);
   std::memset(base + data, 0, 0x100);
   *reinterpret_cast<uint32_t*>(base + data + 4) = __builtin_bswap32(0x41);
   PPCContext ctx = caller;
@@ -912,21 +912,21 @@ void MaybeRunNuiHubTest(PPCContext& caller, uint8_t* base) {
   ctx.r3.u64 = data;
   ctx.r4.u64 = 0;
   ctx.r5.u64 = 0;
-  REXLOG_INFO("[nuihub] test : sub_9216B190(commande 0x41) appelée sur le fil principal (DASH_TEST_NUIHUB, lr=0x{:08X})",
+  RTLOG_INFO("[nuihub] test : sub_9216B190(commande 0x41) appelée sur le fil principal (DASH_TEST_NUIHUB, lr=0x{:08X})",
               static_cast<uint32_t>(caller.lr));
   (*fn)(ctx, base);
-  REXLOG_INFO("[nuihub] test : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
+  RTLOG_INFO("[nuihub] test : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
 }
 
-void StartTestThread(rex::system::KernelState* ks, const char* env, const char* thread_name,
-                     std::function<void(rex::system::KernelState*)> body) {
+void StartTestThread(runtime::system::KernelState* ks, const char* env, const char* thread_name,
+                     std::function<void(runtime::system::KernelState*)> body) {
   const char* test = std::getenv(env);
   if (!test || !*test) return;
   const int seconds = std::atoi(test);
   std::thread([ks, seconds, thread_name, body] {
     std::this_thread::sleep_for(std::chrono::seconds(seconds));
-    static std::vector<rex::system::object_ref<rex::system::XHostThread>> hosts;  // tests : vivent jusqu'à la fin du processus
-    hosts.emplace_back(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks, body] {
+    static std::vector<runtime::system::object_ref<runtime::system::XHostThread>> hosts;  // tests : vivent jusqu'à la fin du processus
+    hosts.emplace_back(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, body] {
       body(ks);
       return 0;
     }));
@@ -947,12 +947,12 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
                        uint32_t active_button, uint32_t flags, uint32_t* choice, int wait_ms) {
   Slot* slot = FindSlot("XamShowMessageBoxUI");
   if (!slot || !slot->guest.load()) {
-    REXLOG_WARN("[xamredir] boîte de message : XAM recompilé non chargé ou non redirigé");
+    RTLOG_WARN("[xamredir] boîte de message : XAM recompilé non chargé ou non redirigé");
     return false;
   }
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) {
-    REXLOG_WARN("[xamredir] boîte de message : pas de thread invité");
+    RTLOG_WARN("[xamredir] boîte de message : pas de thread invité");
     return false;
   }
   auto* ks = g_ks.load();
@@ -960,14 +960,14 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
   uint8_t* base = ks->memory()->virtual_membase();
 
   const uint32_t t = PutWide(title), x = PutWide(text);
-  const uint32_t button_array = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(button_count * 4));
+  const uint32_t button_array = RT_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(button_count * 4));
   for (size_t i = 0; i < button_count; ++i) {
     *reinterpret_cast<uint32_t*>(base + button_array + i * 4) = __builtin_bswap32(PutWide(buttons[i]));
   }
-  const uint32_t result = REX_KERNEL_MEMORY()->SystemHeapAlloc(4);
+  const uint32_t result = RT_KERNEL_MEMORY()->SystemHeapAlloc(4);
   *reinterpret_cast<uint32_t*>(base + result) = __builtin_bswap32(0xFFFFFFFFu);
   // XOVERLAPPED (0x20 octets, à zéro) : XAM refuse overlapped nul avec pResult non nul (chemin d'erreur 87).
-  const uint32_t overlapped = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
+  const uint32_t overlapped = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
   std::memset(base + overlapped, 0, 0x20);
 
   // Neuf arguments : le 9e (overlapped) est sur la pile, à r1 + 0x54 de l'appelant. XAM le lit à 1412(r1) après un
@@ -987,7 +987,7 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
 
   Dispatch(*slot, ctx, base);
   if (static_cast<uint32_t>(ctx.r3.u64) != 0x3E5) {
-    REXLOG_WARN("[xamredir] boîte de message : requête refusée, r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
+    RTLOG_WARN("[xamredir] boîte de message : requête refusée, r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
     return false;
   }
   if (wait_ms > 0 && WaitOverlapped(base, overlapped, wait_ms, "boîte de message")) {
@@ -1002,10 +1002,10 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
 bool ShowXamToast(const char16_t* text) {
   Slot* slot = FindSlot("XNotifyQueueUI");
   if (!slot || !slot->guest.load()) {
-    REXLOG_WARN("[xamredir] notification : XAM recompilé non chargé ou XNotifyQueueUI non redirigé");
+    RTLOG_WARN("[xamredir] notification : XAM recompilé non chargé ou XNotifyQueueUI non redirigé");
     return false;
   }
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   auto* ks = g_ks.load();
   if (!ts || !ks) return false;
   uint8_t* base = ks->memory()->virtual_membase();
@@ -1026,13 +1026,13 @@ bool ShowXamToast(const char16_t* text) {
 bool ShowXamGuide(uint32_t user_index, int wait_ms) {
   Slot* slot = FindSlot("XamShowGuideUI");
   if (!slot || !slot->guest.load()) {
-    REXLOG_WARN("[guide] XamShowGuideUI : XAM recompilé non chargé ou non redirigé (redirections : "
+    RTLOG_WARN("[guide] XamShowGuideUI : XAM recompilé non chargé ou non redirigé (redirections : "
                 "mode profil XAM, ou DASH_XAM_REDIRECT=XamShowGuideUI)");
     return false;
   }
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) {
-    REXLOG_WARN("[guide] XamShowGuideUI : pas de thread invité");
+    RTLOG_WARN("[guide] XamShowGuideUI : pas de thread invité");
     return false;
   }
   auto* ks = g_ks.load();
@@ -1040,7 +1040,7 @@ bool ShowXamGuide(uint32_t user_index, int wait_ms) {
   uint8_t* base = ks->memory()->virtual_membase();
 
   // XOVERLAPPED à zéro (0x20 octets) : XAM refuse un overlapped nul quand il doit rendre un résultat.
-  const uint32_t overlapped = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
+  const uint32_t overlapped = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x20);
   std::memset(base + overlapped, 0, 0x20);
 
   // XamShowGuideUI(DWORD dwUserIndex) : un SEUL argument. Etabli en desassemblant la fonction de
@@ -1076,11 +1076,11 @@ bool ShowXamGuide(uint32_t user_index, int wait_ms) {
   // remis à 0, XamShowGuideUI renvoie 0 et le Guide s'affiche sur le XMB ; laissé à 4, le portier refuse (r3=5) et le
   // XMB reste seul à l'écran.
   *counter = 0;
-  REXLOG_INFO("[guide] compteur « interfaces systeme actives » (0x{:08X}) : {} -> 0 le temps de l'appel",
+  RTLOG_INFO("[guide] compteur « interfaces systeme actives » (0x{:08X}) : {} -> 0 le temps de l'appel",
               counter_addr, counter_before);
   // Plus de message 0x80000012 envoyé à la main ni de +172 forcé : avec XeKeysGetStatus=0x4, le fil du HUD de XAM
   // (sub_818A2F90 -> sub_818A2C98) pose lui-même +172/+176 (mesure du 2026-11-22).
-  REXLOG_INFO("[guide] XamShowGuideUI appelle (utilisateur {})", user_index);
+  RTLOG_INFO("[guide] XamShowGuideUI appelle (utilisateur {})", user_index);
   Dispatch(*slot, ctx, base);
   if (counter_before != 0) *counter = __builtin_bswap32(counter_before);
   // NOTE (banc 2026-11-21, nuit) : après le chargement réussi de la scène du Guide, la scène ne
@@ -1091,12 +1091,12 @@ bool ShowXamGuide(uint32_t user_index, int wait_ms) {
   // sélecteur de rendu. Le prochain chantier : qui fait présenter la scène chargée par XAM (boucle
   // de rendu des apps UI, +8=3002B000) et sur quoi le compositeur base la bascule.
   const uint32_t r = static_cast<uint32_t>(ctx.r3.u64);
-  REXLOG_INFO("[guide] XamShowGuideUI : r3=0x{:08X} (compteur restaure a {})", r, counter_before);
+  RTLOG_INFO("[guide] XamShowGuideUI : r3=0x{:08X} (compteur restaure a {})", r, counter_before);
   if (r != 0 && r != 0x3E5) {
-    REXLOG_WARN("[guide] XamShowGuideUI : refusé, r3=0x{:08X}", r);
+    RTLOG_WARN("[guide] XamShowGuideUI : refusé, r3=0x{:08X}", r);
     return false;
   }
-  REXLOG_INFO("[guide] XamShowGuideUI : accepté (r3=0x{:08X})", r);
+  RTLOG_INFO("[guide] XamShowGuideUI : accepté (r3=0x{:08X})", r);
   // DASH_GUIDE_TRACE=1 : diagnostic table des apps système (sub_81893EE0 : ctx(app) = 0x81C06F78 - app*184 ; validé par
   // sub_818941B0 qui enregistre l'app 254 avec la magie 0xAAAABBBB à +8 et son id à +4). Le message
   // du Guide part vers l'app 254 ; le répartiteur du système UI ne délivre qu'à l'app ACTIVE
@@ -1111,14 +1111,14 @@ bool ShowXamGuide(uint32_t user_index, int wait_ms) {
       const uint32_t ctxa = 0x81C06F78u - static_cast<uint32_t>(app) * 184u;
       auto* c = reinterpret_cast<const uint32_t*>(base + ctxa);
       const uint32_t w4 = __builtin_bswap32(c[1]), w8 = __builtin_bswap32(c[2]), w16 = __builtin_bswap32(c[4]);
-      REXLOG_INFO("[guide] app {:3d} ctx={:08X} +4(id)={:08X} +8={:08X} +16={:08X}{}",
+      RTLOG_INFO("[guide] app {:3d} ctx={:08X} +4(id)={:08X} +8={:08X} +16={:08X}{}",
                   app, ctxa, w4, w8, w16, app == static_cast<int>(aa) ? "  <- app active" : "");
     }
-    REXLOG_INFO("[guide] cellule app active (0x817E4B64) = {}", aa);
+    RTLOG_INFO("[guide] cellule app active (0x817E4B64) = {}", aa);
     // Champs de la structure d'etat UI testes par le chargeur de scenes (sub_818A21B0) :
     // gardes sur +164/+172/+176 (+164 = le mot que lit aussi le portier) et +216.
     auto* st = reinterpret_cast<const uint32_t*>(base + 0x81BFCAE8u);
-    REXLOG_INFO("[guide] etat UI 0x81BFCAE8 : +0={:08X} +56={:08X} +164={:08X} +172={:08X} +176={:08X} +216={:08X}",
+    RTLOG_INFO("[guide] etat UI 0x81BFCAE8 : +0={:08X} +56={:08X} +164={:08X} +172={:08X} +176={:08X} +216={:08X}",
                 __builtin_bswap32(st[0]), __builtin_bswap32(st[14]), __builtin_bswap32(st[41]),
                 __builtin_bswap32(st[43]), __builtin_bswap32(st[44]), __builtin_bswap32(st[54]));
   }
@@ -1172,12 +1172,12 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
     const uint64_t key = (uint64_t(answer) << 48) ^ (uint64_t(m0) << 16) ^ ((d & 0xFF) << 8) ^ (e & 0xFF);
     if (key != prev) {
       prev = key;
-      REXLOG_INFO("[uiactive] lr {:08X} -> {} ; masque +0 {:08X}, pile +36 {}, export +164 {}", lr, answer, m0, d, e);
+      RTLOG_INFO("[uiactive] lr {:08X} -> {} ; masque +0 {:08X}, pile +36 {}, export +164 {}", lr, answer, m0, d, e);
     }
   }
   LrStat& st = stats[lr];
   if (st.reported) {
-    REXLOG_INFO("[gel] reprise : dash.xex rappelle XamIsUIActive depuis lr {:08X} après {} s", lr, (now - st.last) / 1000);
+    RTLOG_INFO("[gel] reprise : dash.xex rappelle XamIsUIActive depuis lr {:08X} après {} s", lr, (now - st.last) / 1000);
     st.reported = false;
   }
   if (!st.calls || now - st.last > 2000) {  // série interrompue : on recommence la mesure de régularité
@@ -1192,7 +1192,7 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
     if (where == lr || !o.regular || o.reported || now - o.last < 8000) continue;
     o.reported = true;
     ++reports;
-    REXLOG_WARN("[gel] dash.xex n'appelle plus XamIsUIActive depuis lr {:08X} (appel régulier) depuis {} s, mais encore depuis lr {:08X} "
+    RTLOG_WARN("[gel] dash.xex n'appelle plus XamIsUIActive depuis lr {:08X} (appel régulier) depuis {} s, mais encore depuis lr {:08X} "
                 "(réponse {}) : boucle d'attente d'une interface de XAM ? XAM : masque +0 = {:08X}, pile de scènes +36 = {}, "
                 "export XamIsUIActive (+164) = {}",
                 where, (now - o.last) / 1000, lr, answer, ui(0), ui(36), ui(164));
@@ -1274,7 +1274,7 @@ void AvatarCall(Slot& s, PPCContext& ctx, uint8_t* base) {
     while (!g_configured.load() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(15))
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (!g_configured.load()) gave_up.store(true);
-    REXLOG_INFO("[avatar] {} : attente du chargement de XAM recompilé ({} ms)", s.name,
+    RTLOG_INFO("[avatar] {} : attente du chargement de XAM recompilé ({} ms)", s.name,
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
   }
   const PPCContext in = ctx;
@@ -1291,7 +1291,7 @@ void AvatarCall(Slot& s, PPCContext& ctx, uint8_t* base) {
       Dispatch(s, ctx, base);
       ++tries;
     }
-    REXLOG_INFO("[avatar] XamAvatarInitialize : E_INVALIDARG (application d'avatar de XAM pas prête), {} essais en {} ms -> 0x{:08X}",
+    RTLOG_INFO("[avatar] XamAvatarInitialize : E_INVALIDARG (application d'avatar de XAM pas prête), {} essais en {} ms -> 0x{:08X}",
                 tries,
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), ctx.r3.u32);
   }
@@ -1302,7 +1302,7 @@ void AvatarCall(Slot& s, PPCContext& ctx, uint8_t* base) {
     std::string manifest;
     if (std::string_view(s.name) == "XamAvatarGetManifestLocalUser" && a4)
       for (int i = 0; i < 16; ++i) manifest += fmt::format("{:02X}", base[a4 + i]);
-    REXLOG_INFO("[avatar] {}({:08X}, {:08X}, {:08X}) -> 0x{:08X} par {} ; avatar prêt (0x929BBAE4) = {}{}{}", s.name, a3, a4, a5,
+    RTLOG_INFO("[avatar] {}({:08X}, {:08X}, {:08X}) -> 0x{:08X} par {} ; avatar prêt (0x929BBAE4) = {}{}{}", s.name, a3, a4, a5,
                 ctx.r3.u32, s.guest.load() ? "XAM recompilé" : "HLE", base[0x929BBAE4u], manifest.empty() ? "" : " ; manifeste ",
                 manifest);
   }
@@ -1360,22 +1360,22 @@ bool WaitXam() {
 }
 
 void Notify(uint32_t id, uint32_t param) {
-  rex::system::KernelState* ks = REX_KERNEL_STATE();
+  runtime::system::KernelState* ks = RT_KERNEL_STATE();
   if (!ks) return;
   if (!XamNotifications()) {
-    ks->BroadcastNotification(rex::system::XNotificationID(id), param);
+    ks->BroadcastNotification(runtime::system::XNotificationID(id), param);
     return;
   }
   static std::mutex mu;
   static std::condition_variable cv;
   static std::deque<std::pair<uint32_t, uint32_t>> queue;
-  static rex::system::object_ref<rex::system::XHostThread> thread;  // vit jusqu'à la fin du processus
+  static runtime::system::object_ref<runtime::system::XHostThread> thread;  // vit jusqu'à la fin du processus
   std::lock_guard<std::mutex> lock(mu);
   queue.emplace_back(id, param);
   cv.notify_one();
   if (thread) return;
-  thread = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [] {
-    if (!WaitXam()) REXLOG_ERROR("[notify] XAM recompilé non lié : diffusions de l'hôte perdues");
+  thread = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [] {
+    if (!WaitXam()) RTLOG_ERROR("[notify] XAM recompilé non lié : diffusions de l'hôte perdues");
     for (;;) {
       std::pair<uint32_t, uint32_t> n;
       {
@@ -1384,14 +1384,14 @@ void Notify(uint32_t id, uint32_t param) {
         n = queue.front();
         queue.pop_front();
       }
-      auto* ts = rex::runtime::ThreadState::Get();
+      auto* ts = runtime::exec::ThreadState::Get();
       if (!ts) continue;
       PPCContext ctx = *ts->context();
       ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
       ctx.r3.u64 = n.first;
       ctx.r4.u64 = n.second;
-      const bool ok = CallXamExport("XNotifyBroadcast", ctx, REX_KERNEL_STATE()->memory()->virtual_membase());
-      REXLOG_INFO("[notify] hôte : {:08X} paramètre {:08X} diffusée par XAM recompilé{}", n.first, n.second, ok ? "" : " (absent)");
+      const bool ok = CallXamExport("XNotifyBroadcast", ctx, RT_KERNEL_STATE()->memory()->virtual_membase());
+      RTLOG_INFO("[notify] hôte : {:08X} paramètre {:08X} diffusée par XAM recompilé{}", n.first, n.second, ok ? "" : " (absent)");
     }
     return 0;
   }));
@@ -1408,18 +1408,18 @@ bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base) {
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base) {
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   if (!dash::xamrt::TitleMode() || dash::xamrt::InXamImage(lr) || !ctx.r3.u32 || !ctx.r4.u32 || !ctx.r5.u32) return false;
-  rex::system::KernelState* ks = REX_KERNEL_STATE();
-  auto module = ks ? rex::system::XModule::GetFromHModule(ks, base + ctx.r3.u32) : nullptr;
-  if (!module || module->module_type() != rex::system::XModule::ModuleType::kKernelModule || !module->Matches("xam.xex")) return false;
+  runtime::system::KernelState* ks = RT_KERNEL_STATE();
+  auto module = ks ? runtime::system::XModule::GetFromHModule(ks, base + ctx.r3.u32) : nullptr;
+  if (!module || module->module_type() != runtime::system::XModule::ModuleType::kKernelModule || !module->Matches("xam.xex")) return false;
   WaitConfiguredForTitle(lr);
-  rex::system::UserModule* xam = g_xam.load();
+  runtime::system::UserModule* xam = g_xam.load();
   const uint32_t what = ctx.r4.u32;
   const bool by_name = (what & 0xFFFF0000u) != 0;
   const std::string name = by_name ? std::string(reinterpret_cast<const char*>(base + what)) : std::string();
   const uint32_t addr = !xam ? 0 : by_name ? xam->GetProcAddressByName(name) : xam->GetProcAddressByOrdinal(static_cast<uint16_t>(what));
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 32) {
-    REXLOG_INFO("[xamredir] mode titre : XexGetProcedureAddress(xam.xex, {}) par le titre (lr=0x{:08X}) -> XAM recompilé 0x{:08X}",
+    RTLOG_INFO("[xamredir] mode titre : XexGetProcedureAddress(xam.xex, {}) par le titre (lr=0x{:08X}) -> XAM recompilé 0x{:08X}",
                 by_name ? name : std::to_string(what), lr, addr);
   }
   if (!addr) return false;   // export absent de XAM recompilé : comportement du noyau du runtime
@@ -1442,13 +1442,13 @@ bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base) {
     std::lock_guard<std::mutex> lock(mu);
     auto it = cache.find(name);
     if (it == cache.end()) {
-      rex::system::KernelState* ks = g_ks.load();
-      rex::system::UserModule* xam = g_xam.load();
+      runtime::system::KernelState* ks = g_ks.load();
+      runtime::system::UserModule* xam = g_xam.load();
       const uint16_t ordinal = FindOrdinal(g_resolver.load(), name);
       const uint32_t addr = (ks && xam && ordinal) ? xam->GetProcAddressByOrdinal(ordinal) : 0;
       fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
-      if (fn) REXLOG_INFO("[xamredir] {} (ordinal {}) -> XAM recompilé 0x{:08X} (mode profil XAM)", name, ordinal, addr);
-      else REXLOG_WARN("[xamredir] {} : export absent de XAM recompilé, HLE", name);
+      if (fn) RTLOG_INFO("[xamredir] {} (ordinal {}) -> XAM recompilé 0x{:08X} (mode profil XAM)", name, ordinal, addr);
+      else RTLOG_WARN("[xamredir] {} : export absent de XAM recompilé, HLE", name);
       it = cache.emplace(name, fn).first;
     }
     fn = it->second;
@@ -1467,11 +1467,11 @@ bool DashContextViaXam() {
 
 // Vrai si l'adresse invitée (lr d'un appelant) appartient au module chargé de ce nom (ex. "hud.xex").
 bool CallerInModule(uint32_t address, std::string_view module_name) {
-  rex::system::KernelState* ks = g_ks.load();
+  runtime::system::KernelState* ks = g_ks.load();
   if (!ks) return false;
   auto module = ks->GetModule(module_name, true);
   if (!module) return false;
-  auto* user = static_cast<rex::system::UserModule*>(module.get());
+  auto* user = static_cast<runtime::system::UserModule*>(module.get());
   return user->xex_module() && user->xex_module()->ContainsAddress(address);
 }
 
@@ -1492,14 +1492,14 @@ bool LivePromptAnsweredNo(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (keep || lr != kSigninLivePromptLr || std::string_view(imp.name) != "XamShowMessageBox" ||
       !CallerInModule(lr, "signin.xex"))
     return false;
-  rex::system::KernelState* ks = g_ks.load();
+  runtime::system::KernelState* ks = g_ks.load();
   const uint32_t callback = ctx.r9.u32;
   PPCFunc* fn = (ks && callback) ? ks->function_dispatcher()->GetFunction(callback) : nullptr;
   if (!fn) {
-    REXLOG_WARN("[xamredir] question Xbox LIVE de signin : rappel {:08X} introuvable, boîte affichée", callback);
+    RTLOG_WARN("[xamredir] question Xbox LIVE de signin : rappel {:08X} introuvable, boîte affichée", callback);
     return false;
   }
-  REXLOG_INFO("[xamredir] question Xbox LIVE de signin (lr {:08X}) : réponse Non donnée sans boîte (DASH_LIVE_PROMPT=1 la montre)", lr);
+  RTLOG_INFO("[xamredir] question Xbox LIVE de signin (lr {:08X}) : réponse Non donnée sans boîte (DASH_LIVE_PROMPT=1 la montre)", lr);
   PPCContext tmp = ctx;
   tmp.r1.u64 = ctx.r1.u32 - 0x100;
   tmp.r3.u64 = 1;  // bouton 1 = No
@@ -1522,7 +1522,7 @@ void NoteBootErrorBox() {
   g_boot_box_down.store(false);
   g_boot_box_next_a.store(NowMs() + 300);
   g_boot_box_ms.store(NowMs());
-  REXLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD (ProcessDump.Xex absent) : masquée, fermeture par A au HUD");
+  RTLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD (ProcessDump.Xex absent) : masquée, fermeture par A au HUD");
 }
 
 bool BootErrorBoxPending(const uint8_t* base) {
@@ -1534,7 +1534,7 @@ bool BootErrorBoxPending(const uint8_t* base) {
   const bool closed = depth <= 1 && g_boot_box_pressed.load() && NowMs() >= g_boot_box_next_a.load() - 200;
   if (!closed && NowMs() - at < 15000) return true;
   g_boot_box_ms.store(0);
-  REXLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD : {}", closed ? "fermée" : "toujours là après 15 s, abandon");
+  RTLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD : {}", closed ? "fermée" : "toujours là après 15 s, abandon");
   return false;
 }
 
@@ -1566,20 +1566,20 @@ uint32_t ShowAvatarChooser(uint32_t user, PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = user;
   ctx.r4.u64 = 2;
   CallModuleImport(show, ctx, base);
-  REXLOG_INFO("[avatar] option 2 : XamShowAvatarMiniCreatorUI(utilisateur {}, 2) -> {}", user, ctx.r3.u32);
+  RTLOG_INFO("[avatar] option 2 : XamShowAvatarMiniCreatorUI(utilisateur {}, 2) -> {}", user, ctx.r3.u32);
   return ctx.r3.u32;
 }
 
 // Ouverture différée, depuis un fil invité de l'hôte : attend que le MiniCreator soit déchargé, puis réessaie tant que XAM
 // répond ERROR_ACCESS_DENIED (borne : 5 s).
 void ReopenAvatarChooserLater(uint32_t user) {
-  rex::system::KernelState* ks = g_ks.load();
+  runtime::system::KernelState* ks = g_ks.load();
   if (!ks) return;
   static std::mutex mu;
-  static std::vector<rex::system::object_ref<rex::system::XHostThread>> hosts;  // un fil par demande (rare), gardé
+  static std::vector<runtime::system::object_ref<runtime::system::XHostThread>> hosts;  // un fil par demande (rare), gardé
   std::lock_guard<std::mutex> lock(mu);
-  hosts.emplace_back(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks, user] {
-    auto* ts = rex::runtime::ThreadState::Get();
+  hosts.emplace_back(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, user] {
+    auto* ts = runtime::exec::ThreadState::Get();
     if (!ts) return 0;
     uint8_t* base = ks->memory()->virtual_membase();
     for (int i = 0; i < 50; ++i) {
@@ -1589,7 +1589,7 @@ void ReopenAvatarChooserLater(uint32_t user) {
       ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
       if (ShowAvatarChooser(user, ctx, base) != kErrorAccessDenied) return 0;
     }
-    REXLOG_WARN("[avatar] option 2 : choix d'avatar non rouvert (XAM occupé après 5 s)");
+    RTLOG_WARN("[avatar] option 2 : choix d'avatar non rouvert (XAM occupé après 5 s)");
     return 0;
   }));
   hosts.back()->set_name("XAM choix d'avatar");
@@ -1619,7 +1619,7 @@ bool LaunchAvatarEditorProcess(uint32_t user, PPCContext& ctx, uint8_t* base) {
     return dash::launch::LaunchAvatarEditor();
   }
   dash::session::Write(s);
-  REXLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) : lancement de l'éditeur d'avatar (exécutable séparé)", user);
+  RTLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) : lancement de l'éditeur d'avatar (exécutable séparé)", user);
   return dash::launch::LaunchAvatarEditor();
 }
 
@@ -1634,7 +1634,7 @@ bool LaunchAvatarEditorWithData(const uint8_t* data, uint32_t size, PPCContext& 
     return dash::launch::LaunchAvatarEditor();
   }
   dash::session::Write(s);
-  REXLOG_INFO("[avatar] XdfLaunchNewImageFromCache(AvatarEditor.xex) : lancement de l'éditeur d'avatar (exécutable séparé)");
+  RTLOG_INFO("[avatar] XdfLaunchNewImageFromCache(AvatarEditor.xex) : lancement de l'éditeur d'avatar (exécutable séparé)");
   return dash::launch::LaunchAvatarEditor();
 }
 
@@ -1649,7 +1649,7 @@ bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       ctx.r3.u64 = 0;
       return true;
     }
-    REXLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) depuis le MiniCreator lr={:08X} : choix rouvert après "
+    RTLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) depuis le MiniCreator lr={:08X} : choix rouvert après "
                 "son déchargement (option 2)", user, lr);
     ReopenAvatarChooserLater(user);
     ctx.r3.u64 = 0;
@@ -1663,9 +1663,9 @@ bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
     return true;
   }
   if (old_flow)
-    REXLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) lr={:08X} : flux signin/createprofile -> choix d'avatar du MiniCreator (option 2)", user, lr);
+    RTLOG_INFO("[avatar] XamLaunchAvatarEditor(utilisateur {}) lr={:08X} : flux signin/createprofile -> choix d'avatar du MiniCreator (option 2)", user, lr);
   else
-    REXLOG_WARN("[avatar] XamLaunchAvatarEditor(utilisateur {}) lr={:08X} : exécutable `avatar` absent ou lancement refusé, REPLI sur le "
+    RTLOG_WARN("[avatar] XamLaunchAvatarEditor(utilisateur {}) lr={:08X} : exécutable `avatar` absent ou lancement refusé, REPLI sur le "
                 "choix d'avatar du MiniCreator (option 2)", user, lr);
   const uint32_t err = ShowAvatarChooser(user, ctx, base);
   if (err == kErrorAccessDenied) {
@@ -1691,8 +1691,8 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = imp.fn.load();
   if (!fn) {
     WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));  // mode titre : appel du titre retenu jusqu'à la liaison de XAM
-    rex::system::KernelState* ks = g_ks.load();
-    rex::system::UserModule* xam = g_xam.load();
+    runtime::system::KernelState* ks = g_ks.load();
+    runtime::system::UserModule* xam = g_xam.load();
     uint32_t addr = 0;
     if (ks && xam) {
       addr = xam->GetProcAddressByOrdinal(imp.ordinal);
@@ -1712,7 +1712,7 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       cacheable = ks && xam;
       fn = FindHle(std::string("__imp__") + imp.name);
       if (cacheable) {
-        REXLOG_WARN("[xamredir] module : {} (ordinal {}) absent de XAM recompilé, repli {}", imp.name, imp.ordinal,
+        RTLOG_WARN("[xamredir] module : {} (ordinal {}) absent de XAM recompilé, repli {}", imp.name, imp.ordinal,
                     fn ? "HLE" : "aucun (retour 0)");
       }
       if (!fn) {
@@ -1727,20 +1727,20 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (std::string_view(imp.name) == "XamProfileCreate") g_profile_created.store(true);
   const uint64_t n = imp.calls.fetch_add(1) + 1;
   if (n == 1) {
-    REXLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
+    RTLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
                 imp.guest.load() ? "XAM recompilé" : "HLE", static_cast<uint32_t>(ctx.lr));
   }
   if (AvatarEditorOption2(imp, ctx, base)) return;  // personnalisation de l'avatar : option 2 (voir plus haut)
   if (LivePromptAnsweredNo(imp, ctx, base)) return;  // question « sign in to Xbox LIVE? » de signin.xex : Non (voir plus haut)
   if (std::string_view(imp.name) == "XamAppUnloadSelf")
-    REXLOG_INFO("[xamredir] XamAppUnloadSelf lr={:08X}", (uint32_t)ctx.lr);  // 0x913EC1A4 : sub_913EC0C8 (+92 = 0) ; sinon sub_913EA4C0
+    RTLOG_INFO("[xamredir] XamAppUnloadSelf lr={:08X}", (uint32_t)ctx.lr);  // 0x913EC1A4 : sub_913EC0C8 (+92 = 0) ; sinon sub_913EA4C0
   // Données de lancement d'une application système (Kinect Tuner, sub_9010F3F0 : {+4 = 0x3F} puis XNotifyBroadcast 0x80040016 et
   // XamAppUnloadStack) : copie gardée pour la relecture de dash (XamLoaderGetLaunchData). Mesuré Deck 6/12 : l'état du chargeur de XAM
   // ne les a plus à la relecture (décharge de la pile entre-temps ?) -> 0x490 et retour au menu principal au lieu de la calibration audio.
   if (std::string_view(imp.name) == "XamLoaderSetLaunchData" && ctx.r3.u32 && ctx.r4.u32 && ctx.r4.u32 <= 0x1000) {
     std::lock_guard<std::mutex> l(ModuleLaunchData().mu);
     ModuleLaunchData().data.assign(base + ctx.r3.u32, base + ctx.r3.u32 + ctx.r4.u32);
-    REXLOG_INFO("[launch] XamLoaderSetLaunchData par un module ({} o, commande +4 = {:08X}, lr {:08X}) : copie gardée", ctx.r4.u32,
+    RTLOG_INFO("[launch] XamLoaderSetLaunchData par un module ({} o, commande +4 = {:08X}, lr {:08X}) : copie gardée", ctx.r4.u32,
                 ctx.r4.u32 >= 8 ? __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + ctx.r3.u32 + 4)) : 0u, (uint32_t)ctx.lr);
   }
   // Frappes données au HUD (XamInputGetKeystrokeHud(utilisateur, X_INPUT_KEYSTROKE*)) : journal de chaque réponse non vide.
@@ -1760,13 +1760,13 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       k[4] = 0; k[5] = down ? 0x01 : 0x02;           // XINPUT_KEYSTROKE_KEYDOWN / KEYUP
       k[6] = static_cast<uint8_t>(user); k[7] = 0;
       ctx.r3.u64 = 0;
-      REXLOG_INFO("[xamredir] boîte de démarrage du HUD : A {}", down ? "enfoncé" : "relâché");
+      RTLOG_INFO("[xamredir] boîte de démarrage du HUD : A {}", down ? "enfoncé" : "relâché");
       return;
     }
     fn(ctx, base);
     if (ctx.r3.u32 != 0x10D2 && out) {
       const uint8_t* k = base + out;
-      REXLOG_INFO("[xamredir] XamInputGetKeystrokeHud(utilisateur {}) = 0x{:X} : VirtualKey=0x{:04X} unicode=0x{:04X} "
+      RTLOG_INFO("[xamredir] XamInputGetKeystrokeHud(utilisateur {}) = 0x{:X} : VirtualKey=0x{:04X} unicode=0x{:04X} "
                   "flags=0x{:04X} utilisateur={} hid=0x{:02X}",
                   user, ctx.r3.u32, (k[0] << 8) | k[1], (k[2] << 8) | k[3], (k[4] << 8) | k[5], k[6], k[7]);
     }
@@ -1788,7 +1788,7 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (trace_max > 0 && trace_n.fetch_add(1) < trace_max) {
     const uint32_t a3 = ctx.r3.u32, a4 = ctx.r4.u32, a5 = ctx.r5.u32, a6 = ctx.r6.u32;
     fn(ctx, base);
-    REXLOG_INFO("[xamtrace] {}({:08X}, {:08X}, {:08X}, {:08X}) -> {:08X}", imp.name, a3, a4, a5, a6, ctx.r3.u32);
+    RTLOG_INFO("[xamtrace] {}({:08X}, {:08X}, {:08X}, {:08X}) -> {:08X}", imp.name, a3, a4, a5, a6, ctx.r3.u32);
     return;
   }
   fn(ctx, base);
@@ -1826,7 +1826,7 @@ void CallDashImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
     while (!gave_up.load() && !g_configured.load()) {
       if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(15)) {
         gave_up.store(true);
-        REXLOG_ERROR("[xamredir] XAM recompilé toujours pas lié après 15 s : imports du Dashboard au HLE ({})", imp.name);
+        RTLOG_ERROR("[xamredir] XAM recompilé toujours pas lié après 15 s : imports du Dashboard au HLE ({})", imp.name);
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -1835,11 +1835,11 @@ void CallDashImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   const uint32_t a3 = ctx.r3.u32, a4 = ctx.r4.u32, a5 = ctx.r5.u32;
   CallModuleImport(imp, ctx, base);
   // Premier appel de chaque import : arguments et retour, pour comparer avec le HLE.
-  if (first) REXLOG_INFO("[xamdash] {}({:08X}, {:08X}, {:08X}) -> {:08X}", imp.name, a3, a4, a5, ctx.r3.u32);
+  if (first) RTLOG_INFO("[xamdash] {}({:08X}, {:08X}, {:08X}) -> {:08X}", imp.name, a3, a4, a5, ctx.r3.u32);
 }
 
-void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver,
-               rex::system::UserModule* xam) {
+void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* resolver,
+               runtime::system::UserModule* xam) {
   g_ks.store(ks);
   g_xam.store(xam);
   g_resolver.store(resolver);
@@ -1855,7 +1855,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       if (!redirect_list.empty()) redirect_list += ",";
       redirect_list += slot->name;
     }
-    REXLOG_INFO("[xamredir] mode titre : {} imports à accroche de common/ redirigés vers XAM recompilé", Slots().size());
+    RTLOG_INFO("[xamredir] mode titre : {} imports à accroche de common/ redirigés vers XAM recompilé", Slots().size());
   } else if (ProfileModeXam()) {
     redirect_list = "XGetVideoMode,XamUserGetXUID,XamUserGetSigninState,XamUserLogon,XamUserLogonEx,XamUserCheckPrivilege,XamUserIsOnlineEnabled,"
                     "XamShowMessageBoxUI,XamShowMessageBoxUIEx,"
@@ -1892,11 +1892,11 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     if (ContentViaXam())
       redirect_list += ",XamContentCreate,XamContentCreateDeviceEnumerator,XamContentDelete,XamContentGetDeviceState";
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
-    REXLOG_INFO("[xamredir] DASH_PROFILE_MODE=xam : redirections {}", redirect_list);
+    RTLOG_INFO("[xamredir] DASH_PROFILE_MODE=xam : redirections {}", redirect_list);
   } else {
     redirect_list = "XamShowMessageBoxUI,XamShowMessageBoxUIEx";
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
-    REXLOG_INFO("[xamredir] redirections de base (boîte de message du HUD) + DASH_XAM_REDIRECT : {}", redirect_list);
+    RTLOG_INFO("[xamredir] redirections de base (boîte de message du HUD) + DASH_XAM_REDIRECT : {}", redirect_list);
   }
   // DASH_XAM_NOREDIRECT=<nom>[,<nom>...] : retire des redirections, pour mesurer l'effet d'une
   // seule d'entre elles. Sert au diagnostic (ex. XamShowMessageBoxUI, bloquante : si XAM ne
@@ -1908,7 +1908,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       for (const std::string& skip : SplitList(nr))
         if (skip == name) drop = true;
       if (drop) {
-        REXLOG_INFO("[xamredir] {} : redirection RETIREE (DASH_XAM_NOREDIRECT)", name);
+        RTLOG_INFO("[xamredir] {} : redirection RETIREE (DASH_XAM_NOREDIRECT)", name);
         continue;
       }
       if (!kept.empty()) kept += ",";
@@ -1918,24 +1918,24 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
   }
   const char* env = redirect_list.c_str();
   if (!xam) {
-    REXLOG_WARN("[xamredir] module XAM absent : aucune redirection");
+    RTLOG_WARN("[xamredir] module XAM absent : aucune redirection");
   } else {
     for (const std::string& name : SplitList(env)) {
       Slot* s = FindSlot(name);
       if (!s) {
-        REXLOG_WARN("[xamredir] {} : pas de hook dans common/src/dash_xam_redirect.cpp", name);
+        RTLOG_WARN("[xamredir] {} : pas de hook dans common/src/dash_xam_redirect.cpp", name);
         continue;
       }
       const uint16_t ordinal = FindOrdinal(resolver, name);
       const uint32_t addr = ordinal ? xam->GetProcAddressByOrdinal(ordinal) : 0;
       PPCFunc* fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
       if (!fn) {
-        REXLOG_WARN("[xamredir] {} (ordinal {}) : export absent de XAM recompilé", name, ordinal);
+        RTLOG_WARN("[xamredir] {} (ordinal {}) : export absent de XAM recompilé", name, ordinal);
         continue;
       }
       s->guest_addr.store(addr);
       s->guest.store(fn);
-      REXLOG_INFO("[xamredir] {} (ordinal {}) -> XAM recompilé 0x{:08X}", name, ordinal, addr);
+      RTLOG_INFO("[xamredir] {} (ordinal {}) -> XAM recompilé 0x{:08X}", name, ordinal, addr);
     }
   }
   // Avant de libérer les appels du titre : XAM doit savoir qu'un titre est chargé.
@@ -1946,22 +1946,22 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
   if (const char* e = std::getenv("DASH_XAM_EXPORTS"); e && *e && xam) {
     for (const std::string& o : SplitList(e)) {
       const uint16_t ordinal = static_cast<uint16_t>(std::atoi(o.c_str()));
-      REXLOG_INFO("[xamredir] export XAM ordinal {} = 0x{:08X}", ordinal, xam->GetProcAddressByOrdinal(ordinal));
+      RTLOG_INFO("[xamredir] export XAM ordinal {} = 0x{:08X}", ordinal, xam->GetProcAddressByOrdinal(ordinal));
     }
   }
 
   StartTestThread(ks, "DASH_TEST_SIGNIN", "XAM test signin",
-                  [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
-  StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](rex::system::KernelState* k) { RunUiCallEnv(k); });
+                  [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
+  StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](runtime::system::KernelState* k) { RunUiCallEnv(k); });
   // DASH_TEST_NAV=<secondes> + DASH_TEST_NAV_PARAM=<hex> (DIAGNOSTIC) : diffuse au Dashboard 0x80040016 (navigation demandée par XAM :
   // Guide > bibliothèques 0x2F, Kinect Tuner du Guide 0x3F) comme xam_notify_patch.cpp.
-  StartTestThread(ks, "DASH_TEST_NAV", "XAM test nav", [](rex::system::KernelState* k) {
+  StartTestThread(ks, "DASH_TEST_NAV", "XAM test nav", [](runtime::system::KernelState* k) {
     const char* p = std::getenv("DASH_TEST_NAV_PARAM");
     const uint32_t param = p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0x3F;
     // Données de lancement {+4 = paramètre} déposées dans XAM recompilé, comme le Kinect Tuner du Guide (sub_9010F3F0).
-    if (auto* ts = rex::runtime::ThreadState::Get()) {
+    if (auto* ts = runtime::exec::ThreadState::Get()) {
       uint8_t* base = k->memory()->virtual_membase();
-      const uint32_t data = REX_KERNEL_MEMORY()->SystemHeapAlloc(1020);
+      const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(1020);
       std::memset(base + data, 0, 1020);
       *reinterpret_cast<uint32_t*>(base + data + 4) = __builtin_bswap32(param & 0xFFFF);
       // DASH_TEST_NAV_LEX=<module> : champs du Tuner pour la commande 0x3F (Guide.NuiTroubleshooter.xex) : +12 nom du module (64 o),
@@ -1976,16 +1976,16 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       ctx.r3.u64 = data;
       ctx.r4.u64 = 1020;
       const bool ok = CallXamExport("XamLoaderSetLaunchData", ctx, base);
-      REXLOG_INFO("[nav] test : XamLoaderSetLaunchData de XAM recompilé {} -> {:08X}", ok ? "appelé" : "absent", ctx.r3.u32);
+      RTLOG_INFO("[nav] test : XamLoaderSetLaunchData de XAM recompilé {} -> {:08X}", ok ? "appelé" : "absent", ctx.r3.u32);
     }
-    REXLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
+    RTLOG_INFO("[nav] test : XNotifyBroadcast 80040016 paramètre {:08X}", param);
     // XAM natif : le drapeau est posé par la diffusion elle-même (xam_notify_patch.cpp), comme pour le vrai Tuner.
     if (!XamNotifications()) MarkXamNavigate();
     Notify(0x80040016u, param);
   });
   // DASH_TEST_XNOTIFY=<secondes> + DASH_TEST_XNOTIFY_ID=<hex> [+ _PARAM] (DIAGNOSTIC) : XNotifyBroadcast de XAM recompilé, comme
   // une diffusion de XAM (Guide Kinect : 6001A, fin du geste du bras ; relais vers dash : xam_notify_patch.cpp).
-  StartTestThread(ks, "DASH_TEST_XNOTIFY", "XAM test xnotify", [](rex::system::KernelState* k) {
+  StartTestThread(ks, "DASH_TEST_XNOTIFY", "XAM test xnotify", [](runtime::system::KernelState* k) {
     const char* i = std::getenv("DASH_TEST_XNOTIFY_ID");
     const char* p = std::getenv("DASH_TEST_XNOTIFY_PARAM");
     const uint32_t id = i ? static_cast<uint32_t>(std::strtoul(i, nullptr, 16)) : 0x6001Au;
@@ -1995,25 +1995,25 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
       for (const char* q = i; q && *q;) {
         char* end = nullptr;
         const uint32_t one = static_cast<uint32_t>(std::strtoul(q, &end, 16));
-        REXLOG_INFO("[notify] test : {:08X} paramètre {:08X} diffusée au Dashboard", one, param);
-        k->BroadcastNotification(rex::system::XNotificationID(one), param);
+        RTLOG_INFO("[notify] test : {:08X} paramètre {:08X} diffusée au Dashboard", one, param);
+        k->BroadcastNotification(runtime::system::XNotificationID(one), param);
         q = *end == ',' ? end + 1 : nullptr;
         std::this_thread::sleep_for(std::chrono::seconds(6));
       }
       return;
     }
-    if (auto* ts = rex::runtime::ThreadState::Get()) {
+    if (auto* ts = runtime::exec::ThreadState::Get()) {
       PPCContext ctx = *ts->context();
       ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
       ctx.r3.u64 = id;
       ctx.r4.u64 = param;
       const bool ok = CallXamExport("XNotifyBroadcast", ctx, k->memory()->virtual_membase());
-      REXLOG_INFO("[notify] test : XNotifyBroadcast {:08X} paramètre {:08X} de XAM recompilé {}", id, param, ok ? "appelé" : "absent");
+      RTLOG_INFO("[notify] test : XNotifyBroadcast {:08X} paramètre {:08X} de XAM recompilé {}", id, param, ok ? "appelé" : "absent");
     }
   });
   ArmNuiHubTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
-                  [](rex::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
+                  [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
 
   // DASH_WATCH_APPS=1 : surveille la cellule « app active » (0x817E4B64) et le contexte de l'app
   // 254 (le systeme UI, destinataire du Guide). Journalise sur changement : si l'app active ne
@@ -2029,18 +2029,18 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         const uint32_t app = rd(0x817E4B64);
         const uint32_t c8 = rd(0x81BFB8E8 + 8), c16 = rd(0x81BFB8E8 + 16), c12 = rd(0x81BFB8E8 + 12);
-        const bool game = REX_KERNEL_FS()->ResolvePath("game:\\flash\\hud.xex") != nullptr;
-        const bool root = REX_KERNEL_FS()->ResolvePath("\\SystemRoot\\hud.xex") != nullptr;
+        const bool game = RT_KERNEL_FS()->ResolvePath("game:\\flash\\hud.xex") != nullptr;
+        const bool root = RT_KERNEL_FS()->ResolvePath("\\SystemRoot\\hud.xex") != nullptr;
         if (app != prev_app || c8 != prev_8 || c16 != prev_16 || c12 != prev_12) {
-          REXLOG_INFO("[watch] t={:4.1f}s app_active={:08X} | app254: +8={:08X} +12={:08X} +16={:08X}",
+          RTLOG_INFO("[watch] t={:4.1f}s app_active={:08X} | app254: +8={:08X} +12={:08X} +16={:08X}",
                       i * 0.1, app, c8, c12, c16);
           prev_app = app; prev_8 = c8; prev_16 = c16; prev_12 = c12;
         }
         if (game != prev_game || root != prev_root) {
-          REXLOG_INFO("[watch] t={:4.1f}s VFS : game:\\flash\\hud.xex = {}, \\SystemRoot\\hud.xex = {}",
+          RTLOG_INFO("[watch] t={:4.1f}s VFS : game:\\flash\\hud.xex = {}, \\SystemRoot\\hud.xex = {}",
                       i * 0.1, game ? "OK" : "ECHEC", root ? "OK" : "ECHEC");
           if (!game) {
-            REX_KERNEL_FS()->DumpState();
+            RT_KERNEL_FS()->DumpState();
           }
           prev_game = game; prev_root = root;
         }
@@ -2049,7 +2049,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
           const uint32_t prov = rd(0x81BFDA4C);
           static uint32_t prev_prov = 0xFFFFFFFF;
           if (prov != prev_prov) {
-            REXLOG_INFO("[watch] t={:4.1f}s provider de chaines (0x81BFDA4C) = {:08X}", i * 0.1, prov);
+            RTLOG_INFO("[watch] t={:4.1f}s provider de chaines (0x81BFDA4C) = {:08X}", i * 0.1, prov);
             if (prov) {
               // Entete du provider et du bloc de langue source (0x301BC000) : le parse a-t-il
               // produit une table non vide ?
@@ -2058,8 +2058,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
                 hp += fmt::format(" {:08X}", rd(prov + 4 * k));
                 hb += fmt::format(" {:08X}", rd(0x301BC000u + 4 * k));
               }
-              REXLOG_INFO("[watch]   provider @{:08X} :{}", prov, hp);
-              REXLOG_INFO("[watch]   bloc langue 0x301BC000 :{}", hb);
+              RTLOG_INFO("[watch]   provider @{:08X} :{}", prov, hp);
+              RTLOG_INFO("[watch]   bloc langue 0x301BC000 :{}", hb);
             }
             prev_prov = prov;
           }
@@ -2069,7 +2069,7 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
           const uint32_t depth = rd(0x81BFCAE8);
           static uint32_t prev_depth = 0xFFFFFFFF;
           if (depth != prev_depth) {
-            REXLOG_INFO("[watch] t={:4.1f}s profondeur interfaces (0x81BFCAE8) = {}", i * 0.1, depth);
+            RTLOG_INFO("[watch] t={:4.1f}s profondeur interfaces (0x81BFCAE8) = {}", i * 0.1, depth);
             prev_depth = depth;
           }
         }
@@ -2081,8 +2081,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     const int seconds = std::atoi(test);
     std::thread([ks, seconds] {
       std::this_thread::sleep_for(std::chrono::seconds(seconds));
-      static rex::system::object_ref<rex::system::XHostThread> host;  // test : vit jusqu'à la fin du processus
-      host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(
+      static runtime::system::object_ref<runtime::system::XHostThread> host;  // test : vit jusqu'à la fin du processus
+      host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(
           ks, 256 * 1024, 0, [ks] {
             RunKeyboardTest(ks);
             return 0;
@@ -2096,8 +2096,8 @@ void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resol
     const int seconds = std::atoi(test);
     std::thread([ks, seconds] {
       std::this_thread::sleep_for(std::chrono::seconds(seconds));
-      static rex::system::object_ref<rex::system::XHostThread> host;  // test : vit jusqu'à la fin du processus
-      host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(
+      static runtime::system::object_ref<runtime::system::XHostThread> host;  // test : vit jusqu'à la fin du processus
+      host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(
           ks, 256 * 1024, 0, [ks] {
             RunMessageBoxTest(ks);
             return 0;
@@ -2118,7 +2118,7 @@ uint64_t UserXuid(const PPCContext& ctx, uint8_t* base, uint32_t user) { return 
 // XamContentCreateEnumerator (dash_content.cpp), XamUserGetName (dash_profile.cpp).
 #define DASH_XAM_REDIRECT_HOOK(fn)                       \
   static dash::xamredir::Slot g_slot_##fn{#fn};          \
-  REX_HOOK_RAW(__imp__##fn) { dash::xamredir::Dispatch(g_slot_##fn, ctx, base); }
+  RT_HOOK_RAW(__imp__##fn) { dash::xamredir::Dispatch(g_slot_##fn, ctx, base); }
 
 DASH_XAM_REDIRECT_HOOK(XamInputGetCapabilities)
 DASH_XAM_REDIRECT_HOOK(XamInputGetState)
@@ -2129,7 +2129,7 @@ DASH_XAM_REDIRECT_HOOK(XamLoaderSetLaunchData)
 // des données de lancement dont la commande (+4) est 0x41 : dash.xex charge alors dash.nuihub.xex par sa propre chaîne d'initialisation
 // (sub_92174AA8 -> sub_9216B740 -> sub_9216B190), comme s'il était lancé pour le Kinect Hub. Rien d'autre n'est forcé.
 static dash::xamredir::Slot g_slot_XamLoaderGetLaunchData{"XamLoaderGetLaunchData"};
-REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
+RT_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
   const uint32_t buf = ctx.r3.u32, size = ctx.r4.u32, lr = static_cast<uint32_t>(ctx.lr);
   dash::xamredir::Dispatch(g_slot_XamLoaderGetLaunchData, ctx, base);
   // Données absentes du HLE (0x490) : celles déposées par une application système de XAM recompilé (Kinect Tuner du Guide :
@@ -2155,13 +2155,13 @@ REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
         std::memcpy(base + buf, c.data.data(), std::min<size_t>(size, c.data.size()));
         c.data.clear();
         ctx.r3.u64 = 0;
-        REXLOG_INFO("[launch] données du module servies à dash (état du chargeur de XAM vide : +632={}, taille {})", st ? r32(st + 632) : 0, len);
+        RTLOG_INFO("[launch] données du module servies à dash (état du chargeur de XAM vide : +632={}, taille {})", st ? r32(st + 632) : 0, len);
       }
     }
   }
   static std::atomic<int> nlog{0};
   if (nlog.fetch_add(1) < 20)
-    REXLOG_INFO("[launch] XamLoaderGetLaunchData(taille {}) -> {:08X}, commande +4 = {:08X} (lr {:08X})", size, ctx.r3.u32,
+    RTLOG_INFO("[launch] XamLoaderGetLaunchData(taille {}) -> {:08X}, commande +4 = {:08X} (lr {:08X})", size, ctx.r3.u32,
                 buf && size >= 8 && ctx.r3.u32 == 0 ? __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + buf + 4)) : 0u, lr);
   static std::atomic<bool> done{false};
   static const bool boot = [] {
@@ -2172,7 +2172,7 @@ REX_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
     std::memset(base + buf, 0, size);
     *reinterpret_cast<uint32_t*>(base + buf + 4) = __builtin_bswap32(0x41);
     ctx.r3.u64 = 0;
-    REXLOG_INFO("[nuihub] test : données de lancement {{commande 0x41}} données à dash.xex (DASH_TEST_NUIHUB=boot, lr=0x{:08X})", lr);
+    RTLOG_INFO("[nuihub] test : données de lancement {{commande 0x41}} données à dash.xex (DASH_TEST_NUIHUB=boot, lr=0x{:08X})", lr);
   }
 }
 DASH_XAM_REDIRECT_HOOK(XamLoaderTerminateTitle)
@@ -2233,13 +2233,13 @@ void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
     }
   }
   if (log)
-    REXLOG_INFO("[xmp] {}(0xFA, 0x{:08X}) -> 0x{:08X} par {}", fn, message, result,
+    RTLOG_INFO("[xmp] {}(0xFA, 0x{:08X}) -> 0x{:08X} par {}", fn, message, result,
                 xam ? "XAM recompilé" : "HLE (XAM absent)");
 }
 }  // namespace
 
 #define DASH_XMP_XMSG_HOOK(fn, ordinal, overlapped_expr)                \
-  REX_HOOK_RAW(__imp__##fn) {                                           \
+  RT_HOOK_RAW(__imp__##fn) {                                           \
     const uint32_t overlapped = (overlapped_expr), message = ctx.r4.u32; \
     if (XmpToXam(ctx.r3.u32)) {                                         \
       static dash::xamredir::ModuleImport imp{#fn, ordinal};            \
@@ -2263,7 +2263,7 @@ DASH_XMP_XMSG_HOOK(XMsgStartIORequestEx, 508, ctx.r5.u32)
 #undef DASH_XMP_XMSG_HOOK
 
 static dash::xamredir::Slot g_slot_XMsgCancelIORequest{"XMsgCancelIORequest"};
-REX_HOOK_RAW(__imp__XMsgCancelIORequest) {
+RT_HOOK_RAW(__imp__XMsgCancelIORequest) {
   if (TakeXmpRequest(ctx.r3.u32)) {  // requête confiée à XAM (XMP) : annulée chez XAM
     static dash::xamredir::ModuleImport imp{"XMsgCancelIORequest", 504};
     dash::xamredir::CallModuleImport(imp, ctx, base);
@@ -2283,9 +2283,9 @@ DASH_XAM_REDIRECT_HOOK(XamUserAreUsersFriends)
 // XamEnumerate(poignée, ...) : commun à tous les énumérateurs. La poignée dit qui l'a créée : un XEnumerator du runtime (accroches de
 // common/) est lu par le HLE, tout autre objet est un énumérateur de XAM recompilé. LookupObject<T> rend vide si le type diffère.
 static dash::xamredir::Slot g_slot_XamEnumerate{"XamEnumerate"};
-REX_HOOK_RAW(__imp__XamEnumerate) {
+RT_HOOK_RAW(__imp__XamEnumerate) {
   if (!dash::xamrt::TitleMode() && dash::xamredir::ProfileModeXam()) {
-    if (REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEnumerator>(ctx.r3.u32)) {
+    if (RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XEnumerator>(ctx.r3.u32)) {
       static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamEnumerate");
       if (hle) return hle(ctx, base);
     }
@@ -2304,7 +2304,7 @@ DASH_XAM_REDIRECT_HOOK(XamShowKeyboardUI)
 static thread_local int64_t tl_dismiss_box_until = 0;  // NowMs() limite, 0 = rien à refermer
 void dash::xamredir::DismissNextMessageBox() { tl_dismiss_box_until = dash::xamredir::NowMs() + 5000; }
 static dash::xamredir::Slot g_slot_XamShowMessageBoxUI{"XamShowMessageBoxUI"};
-REX_HOOK_RAW(__imp__XamShowMessageBoxUI) {
+RT_HOOK_RAW(__imp__XamShowMessageBoxUI) {
   if (dash::xamredir::NowMs() >= tl_dismiss_box_until) {
     dash::xamredir::Dispatch(g_slot_XamShowMessageBoxUI, ctx, base);
     return;
@@ -2314,9 +2314,9 @@ REX_HOOK_RAW(__imp__XamShowMessageBoxUI) {
   const uint32_t result = ctx.r10.u32;
   const uint32_t overlapped = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + ctx.r1.u32 + 0x54));
   if (result) *reinterpret_cast<uint32_t*>(base + result) = 0;
-  if (overlapped) rex::system::kernel_state()->CompleteOverlappedImmediate(overlapped, 0);
+  if (overlapped) runtime::system::kernel_state()->CompleteOverlappedImmediate(overlapped, 0);
   ctx.r3.u64 = overlapped ? 0x3E5 : 0;  // ERROR_IO_PENDING
-  REXLOG_INFO("[dash] boîte d'erreur de lancement du Dashboard refermée sans affichage (lr={:08X})",
+  RTLOG_INFO("[dash] boîte d'erreur de lancement du Dashboard refermée sans affichage (lr={:08X})",
               static_cast<uint32_t>(ctx.lr));
 }
 DASH_XAM_REDIRECT_HOOK(XamShowDeviceSelectorUI)
@@ -2374,13 +2374,13 @@ DASH_XAM_REDIRECT_HOOK(XamShowPasscodeVerifyUIEx)
 DASH_XAM_REDIRECT_HOOK(XamResumeUpdaterUI)
 DASH_XAM_REDIRECT_HOOK(XNotifyQueueUI)
 static dash::xamredir::Slot g_slot_XamIsUIActive{"XamIsUIActive"};
-REX_HOOK_RAW(__imp__XamIsUIActive) {
+RT_HOOK_RAW(__imp__XamIsUIActive) {
   dash::xamredir::IsUIActive(g_slot_XamIsUIActive, ctx, base);
 }
 // « Customize Avatar » de dash.xex (sub_9231DC28) : même point que les modules (AvatarEditorOption2, via CallModuleImport).
 // dash.xex ne l'appelle que si XamPackageManagerGetExperienceMode a le bit 0x2 et si XamPackageManagerGetFileSize trouve
 // l’éditeur : les deux sont servis par XAM recompilé (voir plus bas).
-REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
+RT_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
   DASH_XAM_TITLE(XamLaunchAvatarEditor);
   static dash::xamredir::ModuleImport imp{"XamLaunchAvatarEditor", 2011};
   dash::xamredir::CallModuleImport(imp, ctx, base);
@@ -2388,7 +2388,7 @@ REX_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
 // « Customize Avatar » de dash.xex depuis que la version 13604 est annoncée : XdfLaunchNewImageFromCache(chemin, données de
 // lancement 'EPIX', taille) au lieu de XamLaunchAvatarEditor. XAM recompilé demanderait à charger AvatarEditor.xex (refusé,
 // non recompilé) : l'éditeur est l'exécutable séparé. Autres images : XAM recompilé.
-REX_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
+RT_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
   DASH_XAM_TITLE(XdfLaunchNewImageFromCache);
   if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C &&
       std::strstr(reinterpret_cast<const char*>(base + ctx.r3.u32), "AvatarEditor") &&
@@ -2403,7 +2403,7 @@ REX_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
 // ExGetXConfigSetting), repli sur le HLE du runtime (même règle) sans XAM recompilé. Condition EcoMediaroomEnabled de dash.xex
 // (sub_922FA490, cas 7) : le stub du runtime n'écrivait pas r3 (resté = adresse de l'objet condition, lue comme un succès) et My Xbox
 // montrait un emplacement Mediaroom vide (mesure du 2026-11-26).
-REX_HOOK_RAW(__imp__XamIsIptvEnabled) {
+RT_HOOK_RAW(__imp__XamIsIptvEnabled) {
   DASH_XAM_TITLE(XamIsIptvEnabled);
   static dash::xamredir::ModuleImport imp{"XamIsIptvEnabled", 1301};
   dash::xamredir::CallModuleImport(imp, ctx, base);
@@ -2414,7 +2414,7 @@ static bool PackagesHle() {
   static const bool hle = [] {
     const char* e = std::getenv("DASH_XAM_PACKAGES");
     const bool on = e && std::string_view(e) == "hle";
-    if (on) REXLOG_INFO("[xamredir] DASH_XAM_PACKAGES=hle : gestionnaire de paquets au HLE hors sites filtrés");
+    if (on) RTLOG_INFO("[xamredir] DASH_XAM_PACKAGES=hle : gestionnaire de paquets au HLE hors sites filtrés");
     return on;
   }();
   return hle;
@@ -2422,7 +2422,7 @@ static bool PackagesHle() {
 // XamPackageManagerGetExperienceMode (ordinal 1606) : XAM rend le « mode d'expérience » du paquet courant (sub_818BC250, mode 2 =
 // Kinect) ; le HLE du runtime rend 0 sans écrire *pMode, et dash lit alors un reste de pile. Aucune valeur forcée. Les deux sites
 // liés au capteur (NUI, premier usage) gardent leur garde ci-dessous.
-REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
+RT_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
   DASH_XAM_TITLE(XamPackageManagerGetExperienceMode);
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetExperienceMode", 1606};
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
@@ -2434,14 +2434,14 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
     // prêt (sinon sub_92172590 lit XamNuiGetDeviceStatus « pas prêt » une seule fois et crée un hôte NUI vide).
     const auto t0 = std::chrono::steady_clock::now();
     const bool ready = dash::kinect_hle::WaitXamReady(20000);
-    REXLOG_INFO("[nui] attente du capteur prêt de XAM : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
+    RTLOG_INFO("[nui] attente du capteur prêt de XAM : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
     const uint32_t out = ctx.r3.u32;
     dash::xamredir::CallModuleImport(imp, ctx, base);
     uint32_t mode = 0;
     std::memcpy(&mode, base + out, 4);
     mode = __builtin_bswap32(mode);
-    REXLOG_INFO("[nui] XamPackageManagerGetExperienceMode (sub_92172590) : capteur présent, XAM rend r3=0x{:08X}, mode=0x{:X}", ctx.r3.u32, mode);
+    RTLOG_INFO("[nui] XamPackageManagerGetExperienceMode (sub_92172590) : capteur présent, XAM rend r3=0x{:08X}, mode=0x{:X}", ctx.r3.u32, mode);
     return;
   }
   // « Premier usage du Kinect à faire » (sub_92321690, retour 0x923216B0) : `mode & 2` = expérience Kinect, puis RETAIL_FLAGS 3/0x000C bit
@@ -2454,7 +2454,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
     const bool ready = dash::kinect_hle::WaitXamReady(20000);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) == 0)
-      REXLOG_INFO("[nui] premier usage Kinect : attente de XAM prêt : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
+      RTLOG_INFO("[nui] premier usage Kinect : attente de XAM prêt : {} après {} ms", ready ? "prêt" : "NON prêt (délai)",
                   std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
     dash::xamredir::CallModuleImport(imp, ctx, base);
     return;
@@ -2470,7 +2470,7 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
 }
 // XamPackageManagerGetFileSize (ordinal 1608) : taille d'un fichier de l'index des paquets (system.manifest), 0 si absent.
 // Le HLE du runtime n'écrit pas r3 (resté = pointeur du nom) : sub_9223B910 l'allouait comme une taille.
-REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
+RT_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
   DASH_XAM_TITLE(XamPackageManagerGetFileSize);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerGetFileSize");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetFileSize", 1608};
@@ -2481,13 +2481,13 @@ REX_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
   const std::string name = ctx.r3.u32 ? reinterpret_cast<const char*>(base + ctx.r3.u32) : "";
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   dash::xamredir::CallModuleImport(imp, ctx, base);
-  REXLOG_INFO("[xamredir] XamPackageManagerGetFileSize(\"{}\") lr=0x{:08X} -> {}", name, lr, ctx.r3.u32);
+  RTLOG_INFO("[xamredir] XamPackageManagerGetFileSize(\"{}\") lr=0x{:08X} -> {}", name, lr, ctx.r3.u32);
 }
 // XamPackageManagerFindPackageContainingIndexedXEX (ordinal 1600) : sub_92177218 (init du NUI, par dash.xex) cherche « database.gmsodf »
 // du paquet NUIPACK (FFFE07DF00000008) par cet appel puis l'ouvre (XamContentOpenFile) ; le stub du runtime laissait r3 = pointeur du nom, lu
 // comme erreur (mesuré le 2026-11-28 : sub_92177218 rend 0x92003AB4). Avec le capteur : export de XAM recompilé (index de system.manifest) ;
 // sans capteur : HLE du runtime comme avant (le NUI n'est pas initialisé).
-REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
+RT_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   DASH_XAM_TITLE(XamPackageManagerFindPackageContainingIndexedXEX);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerFindPackageContainingIndexedXEX");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerFindPackageContainingIndexedXEX", 1600};
@@ -2500,13 +2500,13 @@ REX_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   const uint32_t out = ctx.r4.u32;
   dash::xamredir::CallModuleImport(imp, ctx, base);
-  REXLOG_INFO("[nui] XamPackageManagerFindPackageContainingIndexedXEX(\"{}\") lr=0x{:08X} -> 0x{:08X}, chemin \"{}\"", name, lr, ctx.r3.u32,
+  RTLOG_INFO("[nui] XamPackageManagerFindPackageContainingIndexedXEX(\"{}\") lr=0x{:08X} -> 0x{:08X}, chemin \"{}\"", name, lr, ctx.r3.u32,
               out ? std::string(reinterpret_cast<const char*>(base + out), strnlen(reinterpret_cast<const char*>(base + out), 260)) : "");
 }
 // XamContentOpenFile (ordinal 617) : le runtime rend ERROR_FILE_NOT_FOUND (« arguments assumed »). sub_92177218 monte le paquet NUIPACK
 // sous la racine « NUIPACK » avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX : XAM recompilé
 // (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au runtime.
-REX_HOOK_RAW(__imp__XamContentOpenFile) {
+RT_HOOK_RAW(__imp__XamContentOpenFile) {
   DASH_XAM_TITLE(XamContentOpenFile);
   static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
   static dash::xamredir::ModuleImport imp{"XamContentOpenFile", 617};
@@ -2514,14 +2514,14 @@ REX_HOOK_RAW(__imp__XamContentOpenFile) {
       dash::kinect_hle::SensorPresent()) {
     const std::string path = ctx.r5.u32 ? reinterpret_cast<const char*>(base + ctx.r5.u32) : "";
     dash::xamredir::CallModuleImport(imp, ctx, base);
-    REXLOG_INFO("[nui] XamContentOpenFile(NUIPACK, \"{}\") -> 0x{:08X}", path, ctx.r3.u32);
+    RTLOG_INFO("[nui] XamContentOpenFile(NUIPACK, \"{}\") -> 0x{:08X}", path, ctx.r3.u32);
     return;
   }
   if (hle) hle(ctx, base);
 }
 #define DASH_XAM_AVATAR_HOOK(fn)                         \
   static dash::xamredir::Slot g_slot_##fn{#fn};          \
-  REX_HOOK_RAW(__imp__##fn) { dash::xamredir::AvatarCall(g_slot_##fn, ctx, base); }
+  RT_HOOK_RAW(__imp__##fn) { dash::xamredir::AvatarCall(g_slot_##fn, ctx, base); }
 DASH_XAM_AVATAR_HOOK(XamAvatarInitialize)
 DASH_XAM_AVATAR_HOOK(XamAvatarShutdown)
 DASH_XAM_AVATAR_HOOK(XamAvatarGetManifestLocalUser)
@@ -2551,11 +2551,11 @@ DASH_XAM_REDIRECT_HOOK(XamNuiSetForceDeviceOff)
 DASH_XAM_REDIRECT_HOOK(XamNuiGetSupportString)
 DASH_XAM_REDIRECT_HOOK(XamNuiEnableChatMic)
 DASH_XAM_REDIRECT_HOOK(XamNuiIsChatMicEnabled)
-// Le runtime n'a pour ces deux-là qu'un REX_EXPORT_STUB (r3 inchangé, lu comme « vrai ») : sans XAM recompilé, 0 (pas de Kinect,
+// Le runtime n'a pour ces deux-là qu'un RT_EXPORT_STUB (r3 inchangé, lu comme « vrai ») : sans XAM recompilé, 0 (pas de Kinect,
 // pas d'automatisation). Avec XAM : l'état réel de sa machine d'état du capteur (kernel_kinect.cpp).
 #define DASH_XAM_REDIRECT_HOOK_OR_ZERO(fn)                                    \
   static dash::xamredir::Slot g_slot_##fn{#fn};                               \
-  REX_HOOK_RAW(__imp__##fn) {                                                 \
+  RT_HOOK_RAW(__imp__##fn) {                                                 \
     if (g_slot_##fn.guest.load() || dash::xamrt::TitleMode()) {               \
       dash::xamredir::Dispatch(g_slot_##fn, ctx, base);                       \
     } else {                                                                  \

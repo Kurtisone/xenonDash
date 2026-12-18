@@ -1,6 +1,6 @@
 /**
  * @file        kernel/crt/threading.cpp
- * @brief       rexcrt hooks for XAPI fiber functions
+ * @brief       rtcrt hooks for XAPI fiber functions
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -15,19 +15,19 @@
 #include <cstring>
 #include <memory>
 
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
-#include <rex/thread/fiber.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xmemory.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/thread/fiber.h>
 
-namespace rex::kernel::crt {
-using namespace rex::system;
+namespace runtime::kernel::crt {
+using namespace runtime::system;
 
 namespace {
 
@@ -88,9 +88,9 @@ static void FiberEntryPoint(void* raw_arg) {
   // Fiber returned (shouldn't per XDK) -- safe fallback
   if (thread->main_fiber()) {
     PROFILE_FIBER_LEAVE;
-    rex::thread::Fiber::SwitchTo(thread->main_fiber());
+    runtime::thread::Fiber::SwitchTo(thread->main_fiber());
   }
-  REXKRNL_WARN("FiberEntryPoint: fiber function returned with no main fiber - terminating");
+  RTKRNL_WARN("FiberEntryPoint: fiber function returned with no main fiber - terminating");
   std::terminate();
 }
 
@@ -178,13 +178,13 @@ u32 ConvertThreadToFiber_entry(mapped_void lpParameter) {
   // otherwise create one (should not happen in normal flow).
   auto* host_fiber = thread->main_fiber();
   if (!host_fiber) {
-    host_fiber = rex::thread::Fiber::ConvertCurrentThread();
+    host_fiber = runtime::thread::Fiber::ConvertCurrentThread();
     thread->set_main_fiber(host_fiber);
   }
 
   ks->RegisterFiber(buf_addr, FiberInfo{host_fiber, unique_fiber_count++, buf_addr, 0, 0, true});
 
-  REXKRNL_DEBUG("ConvertThreadToFiber: fiber={:#010x} param={:#010x}", buf_addr,
+  RTKRNL_DEBUG("ConvertThreadToFiber: fiber={:#010x} param={:#010x}", buf_addr,
                 lpParameter.guest_address());
   return buf_addr;
 }
@@ -193,7 +193,7 @@ u32 ConvertFiberToThread_entry() {
   auto* thread = XThread::GetCurrentThread();
   auto result = ConvertFiberToThread_impl(thread);
   if (result) {
-    REXKRNL_DEBUG("ConvertFiberToThread: success");
+    RTKRNL_DEBUG("ConvertFiberToThread: success");
   }
   return result;
 }
@@ -259,7 +259,7 @@ u32 CreateFiber_entry(u32 dwStackSize, u32 lpStartAddress, mapped_void lpParamet
       buf_addr,
       ks,
   });
-  auto* host_fiber = rex::thread::Fiber::Create(host_stack, FiberEntryPoint, args_owner.get());
+  auto* host_fiber = runtime::thread::Fiber::Create(host_stack, FiberEntryPoint, args_owner.get());
   if (host_fiber) {
     args_owner.release();  // FiberEntryPoint takes ownership
   }
@@ -267,7 +267,7 @@ u32 CreateFiber_entry(u32 dwStackSize, u32 lpStartAddress, mapped_void lpParamet
   ks->RegisterFiber(buf_addr, FiberInfo{host_fiber, unique_fiber_count++, buf_addr, stack_top,
                                         stack_bottom, false});
 
-  REXKRNL_DEBUG("CreateFiber: fiber={:#010x} start={:#010x} stack={:#x} param={:#010x}", buf_addr,
+  RTKRNL_DEBUG("CreateFiber: fiber={:#010x} start={:#010x} stack={:#x} param={:#010x}", buf_addr,
                 lpStartAddress, guest_stack_size, lpParameter.guest_address());
   return buf_addr;
 }
@@ -281,13 +281,13 @@ void DeleteFiber_entry(mapped_void lpFiber) {
 
   // Self-delete: ConvertFiberToThread + ExitThread
   if (static_cast<uint32_t>(kthread->fiber_ptr) == fiber_addr) {
-    REXKRNL_DEBUG("DeleteFiber: self-delete fiber={:#010x}", fiber_addr);
+    RTKRNL_DEBUG("DeleteFiber: self-delete fiber={:#010x}", fiber_addr);
     PROFILE_FIBER_LEAVE;
     auto* self = ks->LookupFiber(fiber_addr);
     if (self && self->host_fiber && thread->main_fiber() && self->host_fiber != thread->main_fiber()) {
       // Fibre créée : la fibre du fil reprend dans SwitchToFiber_entry, libère celle-ci puis termine le fil.
       t_deleted_fiber = fiber_addr;
-      rex::thread::Fiber::SwitchTo(thread->main_fiber());
+      runtime::thread::Fiber::SwitchTo(thread->main_fiber());
       return;  // jamais atteint
     }
     ConvertFiberToThread_impl(thread);
@@ -295,7 +295,7 @@ void DeleteFiber_entry(mapped_void lpFiber) {
     return;
   }
 
-  REXKRNL_DEBUG("DeleteFiber: fiber={:#010x}", fiber_addr);
+  RTKRNL_DEBUG("DeleteFiber: fiber={:#010x}", fiber_addr);
 
   ReleaseFiber(ks, mem, fiber_addr);
 }
@@ -310,7 +310,7 @@ void SwitchToFiber_entry(mapped_void lpFiber) {
   // Validate target
   auto* target_info = ks->LookupFiber(target_addr);
   if (!target_info || !target_info->host_fiber) {
-    REXKRNL_WARN("SwitchToFiber: no valid fiber for {:#010x}, skipping", target_addr);
+    RTKRNL_WARN("SwitchToFiber: no valid fiber for {:#010x}, skipping", target_addr);
     return;
   }
 
@@ -341,7 +341,7 @@ void SwitchToFiber_entry(mapped_void lpFiber) {
   }
 
   // Host fiber switch -- suspends here, resumes when switched back
-  rex::thread::Fiber::SwitchTo(target_info->host_fiber);
+  runtime::thread::Fiber::SwitchTo(target_info->host_fiber);
   // Resumed: non-volatile regs and stack state already restored by the fiber that switched back.
   if (t_deleted_fiber) {
     // Reprise par une fibre créée qui s'est supprimée : DeleteFiber de la fibre courante = ExitThread.
@@ -352,14 +352,14 @@ void SwitchToFiber_entry(mapped_void lpFiber) {
   }
 }
 
-}  // namespace rex::kernel::crt
+}  // namespace runtime::kernel::crt
 
 //=============================================================================
-// REXCRT_EXPORT wiring
+// RTCRT_EXPORT wiring
 //=============================================================================
 
-REX_HOOK(rexcrt_ConvertThreadToFiber, rex::kernel::crt::ConvertThreadToFiber_entry)
-REX_HOOK(rexcrt_ConvertFiberToThread, rex::kernel::crt::ConvertFiberToThread_entry)
-REX_HOOK(rexcrt_CreateFiber, rex::kernel::crt::CreateFiber_entry)
-REX_HOOK(rexcrt_DeleteFiber, rex::kernel::crt::DeleteFiber_entry)
-REX_HOOK(rexcrt_SwitchToFiber, rex::kernel::crt::SwitchToFiber_entry)
+RT_HOOK(rtcrt_ConvertThreadToFiber, runtime::kernel::crt::ConvertThreadToFiber_entry)
+RT_HOOK(rtcrt_ConvertFiberToThread, runtime::kernel::crt::ConvertFiberToThread_entry)
+RT_HOOK(rtcrt_CreateFiber, runtime::kernel::crt::CreateFiber_entry)
+RT_HOOK(rtcrt_DeleteFiber, runtime::kernel::crt::DeleteFiber_entry)
+RT_HOOK(rtcrt_SwitchToFiber, runtime::kernel::crt::SwitchToFiber_entry)

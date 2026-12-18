@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Projet Ghidra des modules du Dashboard Kinect 2.0.13604 (xam.xex, dash.xex), sans auto-analyse.
 
-Les modules sont chargés tels qu'en mémoire (image produite par tools/xexinfo, la même que celle que ReXGlue recompile)
+Les modules sont chargés tels qu'en mémoire (image produite par tools/xexinfo, la même que celle que Runtime recompile)
 à leur adresse de base, en PowerPC:BE:64:A2ALT-32addr (Altivec, adresses 32 bits ; les instructions VMX128 du Xenon ne
 sont pas décodées : une fonction qui en contient s'arrête à la première). L'auto-analyse de Ghidra n'est pas lancée
-(lente, et ReXGlue connaît déjà les fonctions) ; les entrées appliquées viennent, par priorité croissante, de :
-  1. ReXGlue : débuts de fonctions (generated/<module>/codegen.partition.json), nommés sub_XXXXXXXX ;
+(lente, et Runtime connaît déjà les fonctions) ; les entrées appliquées viennent, par priorité croissante, de :
+  1. Runtime : débuts de fonctions (generated/<module>/codegen.partition.json), nommés sub_XXXXXXXX ;
   2. aides de sauvegarde/restauration des registres (__savegprlr_NN, __restfpr_NN...), lues dans le code généré et
      marquées « inline » (sinon le décompilateur prend r3 pour leur valeur de retour et perd le premier argument) ;
   3. imports (thunks et variables, sortie de xexinfo), nommés sans le préfixe __imp__ ;
@@ -327,7 +327,7 @@ def build_entries(module, data):
         if cur is None:
             in_code = any(lo <= a < hi for lo, hi in code)
             if in_code:
-                print(f"attention : 0x{a:08X} ({name or 'sans nom'}) n'est pas un début de fonction connu de ReXGlue")
+                print(f"attention : 0x{a:08X} ({name or 'sans nom'}) n'est pas un début de fonction connu de Runtime")
             cur = E[a] = {"kind": "fn" if in_code else "lbl", "name": name or (f"sub_{a:08X}" if in_code else f"d_{a:08X}"),
                           "size": 0, "comment": "", "prio": P_SYMBOLS}
         if name:

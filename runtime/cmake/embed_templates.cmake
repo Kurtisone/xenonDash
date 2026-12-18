@@ -31,9 +31,9 @@ foreach(TEMPLATE_FILE ${INJA_TEMPLATE_FILES})
         "// Auto-generated from resources/templates/${REL_PATH} -- DO NOT EDIT\n"
         "#pragma once\n"
         "#include <string_view>\n\n"
-        "namespace rex::codegen::embedded {\n"
+        "namespace runtime::codegen::embedded {\n"
         "inline constexpr std::string_view ${VAR_NAME} = R\"__TMPL__(${TEMPLATE_CONTENT})__TMPL__\";\n"
-        "}  // namespace rex::codegen::embedded\n"
+        "}  // namespace runtime::codegen::embedded\n"
     )
 
     string(APPEND EMBEDDED_INCLUDES "#include \"${VAR_NAME}.inja.h\"\n")
@@ -47,12 +47,12 @@ file(WRITE "${TEMPLATE_OUTPUT_DIR}/embedded_templates.h"
     "#include <unordered_map>\n"
     "#include <string>\n\n"
     "${EMBEDDED_INCLUDES}\n"
-    "namespace rex::codegen {\n\n"
+    "namespace runtime::codegen {\n\n"
     "inline const std::unordered_map<std::string, std::string_view>& embeddedTemplates() {\n"
     "  static const std::unordered_map<std::string, std::string_view> map = {\n"
     "${EMBEDDED_MAP_ENTRIES}"
     "  };\n"
     "  return map;\n"
     "}\n\n"
-    "}  // namespace rex::codegen\n"
+    "}  // namespace runtime::codegen\n"
 )

@@ -9,33 +9,33 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/devices/null_device.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/logging.h>
-#include <rex/perf/counter.h>
-#include <rex/platform.h>
-#include <rex/ppc/context.h>          // PPCFuncMapping
-#include <rex/platform/exceptions.h>  // SEH exception support
-#include <rex/kernel/crt/heap.h>
-#include <rex/runtime.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/devices/null_device.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/logging.h>
+#include <runtime/perf/counter.h>
+#include <runtime/platform.h>
+#include <runtime/ppc/context.h>          // PPCFuncMapping
+#include <runtime/platform/exceptions.h>  // SEH exception support
+#include <runtime/kernel/crt/heap.h>
+#include <runtime/runtime.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xmemory.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
 
-REXCVAR_DEFINE_STRING(game_data_root, "", "Runtime", "Override game data path");
-REXCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
-REXCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
-REXCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
-REXCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
+RTCVAR_DEFINE_STRING(game_data_root, "", "Runtime", "Override game data path");
+RTCVAR_DEFINE_STRING(user_data_root, "", "Runtime", "Override user data path");
+RTCVAR_DEFINE_STRING(update_data_root, "", "Runtime", "Override update data path");
+RTCVAR_DEFINE_STRING(cache_root, "", "Runtime", "Override shader cache path");
+RTCVAR_DEFINE_STRING(metadata_root, "", "Runtime", "Override metadata path");
 
-namespace rex {
+namespace runtime {
 
 // Static instance for global access
 Runtime* Runtime::instance_ = nullptr;
@@ -91,24 +91,24 @@ std::optional<EmbeddedMetadataAsset> Runtime::FindEmbeddedMetadata(
 
 X_STATUS Runtime::Setup(RuntimeConfig config) {
   if (instance_ != nullptr) {
-    REXSYS_ERROR("Runtime::Setup() called but global instance already exists");
+    RTSYS_ERROR("Runtime::Setup() called but global instance already exists");
     return X_STATUS_UNSUCCESSFUL;
   }
   instance_ = this;
 
   if (!config.config_path.empty() && std::filesystem::exists(config.config_path)) {
-    REXSYS_INFO("Runtime applying config: {}", config.config_path.string());
-    rex::cvar::LoadConfig(config.config_path);
+    RTSYS_INFO("Runtime applying config: {}", config.config_path.string());
+    runtime::cvar::LoadConfig(config.config_path);
   }
 
   auto fail = [this](X_STATUS status, std::string_view reason) {
-    REXSYS_ERROR("Runtime::Setup failed: {}", reason);
+    RTSYS_ERROR("Runtime::Setup failed: {}", reason);
     Shutdown();
     return status;
   };
 
   // Initialize SEH exception support for hardware exception handling
-  rex::initialize_seh();
+  runtime::initialize_seh();
 
   // Initialize clock
   chrono::Clock::set_guest_tick_frequency(50000000);
@@ -126,13 +126,13 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     return fail(X_STATUS_UNSUCCESSFUL, "memory init failed");
   }
 
-  export_resolver_ = std::make_unique<runtime::ExportResolver>();
+  export_resolver_ = std::make_unique<exec::ExportResolver>();
 
   function_dispatcher_ =
-      std::make_unique<runtime::FunctionDispatcher>(memory_.get(), export_resolver_.get());
+      std::make_unique<exec::FunctionDispatcher>(memory_.get(), export_resolver_.get());
 
   // Create virtual file system
-  file_system_ = std::make_unique<rex::filesystem::VirtualFileSystem>();
+  file_system_ = std::make_unique<runtime::filesystem::VirtualFileSystem>();
 
   // Create kernel state - this sets the global singleton
   kernel_state_ = std::make_unique<system::KernelState>(this);
@@ -143,11 +143,11 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     if (input_system_) {
       X_STATUS input_status = input_system_->Setup();
       if (XFAILED(input_status)) {
-        REXSYS_WARN("Failed to initialize input system (status {:08X}) - input disabled",
+        RTSYS_WARN("Failed to initialize input system (status {:08X}) - input disabled",
                     input_status);
         input_system_.reset();
       } else {
-        REXSYS_DEBUG("Input system initialized");
+        RTSYS_DEBUG("Input system initialized");
       }
     }
   }
@@ -163,11 +163,11 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     if (audio_system_) {
       X_STATUS audio_status = audio_system_->Setup(kernel_state_.get());
       if (XFAILED(audio_status)) {
-        REXSYS_WARN("Failed to initialize audio system (status {:08X}) - audio disabled",
+        RTSYS_WARN("Failed to initialize audio system (status {:08X}) - audio disabled",
                     audio_status);
         audio_system_.reset();
       } else {
-        REXSYS_DEBUG("Audio system initialized");
+        RTSYS_DEBUG("Audio system initialized");
       }
     }
   }
@@ -179,7 +179,7 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
 
   // Skip GPU initialization in tool mode (for analysis tools like codegen)
   if (tool_mode_) {
-    REXSYS_DEBUG("Runtime initialized in tool mode (no GPU)");
+    RTSYS_DEBUG("Runtime initialized in tool mode (no GPU)");
     setup_complete_ = true;
     return X_STATUS_SUCCESS;
   }
@@ -193,21 +193,21 @@ X_STATUS Runtime::Setup(RuntimeConfig config) {
     if (XFAILED(gpu_status)) {
       return fail(gpu_status, "GPU setup failed");
     }
-    REXSYS_DEBUG("GPU system initialized (presentation={})", with_presentation);
+    RTSYS_DEBUG("GPU system initialized (presentation={})", with_presentation);
   } else {
-    REXSYS_DEBUG("Runtime initialized without graphics system (native rendering mode)");
+    RTSYS_DEBUG("Runtime initialized without graphics system (native rendering mode)");
   }
 
-  REXSYS_DEBUG("Runtime initialized successfully");
+  RTSYS_DEBUG("Runtime initialized successfully");
   setup_complete_ = true;
   return X_STATUS_SUCCESS;
 }
 
-bool Runtime::RegisterEntryImage(const rex::PPCImageInfo& image_info) {
+bool Runtime::RegisterEntryImage(const runtime::PPCImageInfo& image_info) {
   if (!function_dispatcher_->InitializeFunctionTable(
           image_info.code_base, image_info.code_size, image_info.image_base, image_info.image_size,
           image_info.table_base, /*is_entrypoint=*/true)) {
-    REXSYS_ERROR("Failed to initialize function table");
+    RTSYS_ERROR("Failed to initialize function table");
     return false;
   }
 
@@ -222,7 +222,7 @@ bool Runtime::RegisterEntryImage(const rex::PPCImageInfo& image_info) {
         continue;
       }
       if (function_dispatcher_->GetFunction(guest)) {
-        REXSYS_WARN("func_mappings: duplicate guest address {:08X}", guest);
+        RTSYS_WARN("func_mappings: duplicate guest address {:08X}", guest);
         ++duplicates;
       }
       if (!function_dispatcher_->SetFunction(guest, host)) {
@@ -231,10 +231,10 @@ bool Runtime::RegisterEntryImage(const rex::PPCImageInfo& image_info) {
         ++count;
       }
     }
-    REXSYS_DEBUG("Registered {} recompiled functions ({} duplicates, {} rejected)", count,
+    RTSYS_DEBUG("Registered {} recompiled functions ({} duplicates, {} rejected)", count,
                  duplicates, rejected);
     if (rejected > 0) {
-      REXSYS_ERROR("PPCImageInfo registration: {} func_mappings entries rejected", rejected);
+      RTSYS_ERROR("PPCImageInfo registration: {} func_mappings entries rejected", rejected);
       return false;
     }
   }
@@ -242,7 +242,7 @@ bool Runtime::RegisterEntryImage(const rex::PPCImageInfo& image_info) {
   return true;
 }
 
-X_STATUS Runtime::Setup(const rex::PPCImageInfo& image_info, RuntimeConfig config) {
+X_STATUS Runtime::Setup(const runtime::PPCImageInfo& image_info, RuntimeConfig config) {
   X_STATUS status = Setup(std::move(config));
   if (status != X_STATUS_SUCCESS) {
     return status;
@@ -256,12 +256,12 @@ X_STATUS Runtime::Setup(const rex::PPCImageInfo& image_info, RuntimeConfig confi
   }
   entry_image_info_ = &image_info;
 
-  REXSYS_DEBUG("Runtime setup complete (code: {:08X}-{:08X}, image: {:08X}-{:08X})",
+  RTSYS_DEBUG("Runtime setup complete (code: {:08X}-{:08X}, image: {:08X}-{:08X})",
                image_info.code_base, image_info.code_base + image_info.code_size,
                image_info.image_base, image_info.image_base + image_info.image_size);
 
   const auto& flags = image_info.codegen_flags;
-  REXSYS_DEBUG(
+  RTSYS_DEBUG(
       "Codegen config: skip_lr={} skip_msr={} ctr={} xer={} cr={} reserved={} "
       "non_argument={} non_volatile={}",
       flags.skip_lr, flags.skip_msr, flags.ctr_as_local, flags.xer_as_local, flags.cr_as_local,
@@ -292,7 +292,7 @@ void Runtime::Shutdown() {
     input_system_.reset();
   }
   kernel_state_.reset();
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // macOS tears down guest threads asynchronously. During process exit, a late
   // guest callback can still hold references into the dispatcher or mapped
   // guest memory after the owning systems have stopped. Keep those mappings
@@ -303,13 +303,13 @@ void Runtime::Shutdown() {
 #endif
   export_resolver_.reset();
   file_system_.reset();
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   memory_.release();
 #else
   memory_.reset();
 #endif
 
-  rex::perf::Profiler::Shutdown();
+  runtime::perf::Profiler::Shutdown();
   setup_complete_ = false;
 }
 
@@ -319,34 +319,34 @@ uint8_t* Runtime::virtual_membase() const {
 
 bool Runtime::SetupVfs() {
   if (game_data_root_.empty()) {
-    REXSYS_WARN("Runtime::SetupVfs: No game_data_root specified, skipping VFS setup");
+    RTSYS_WARN("Runtime::SetupVfs: No game_data_root specified, skipping VFS setup");
     return true;
   }
 
   auto abs_game_root = std::filesystem::absolute(game_data_root_);
   if (!std::filesystem::exists(abs_game_root)) {
-    REXSYS_ERROR("Runtime::SetupVfs: game_data_root does not exist: {}", abs_game_root.string());
+    RTSYS_ERROR("Runtime::SetupVfs: game_data_root does not exist: {}", abs_game_root.string());
     return false;
   }
 
   // Mount game_data_root as \Device\Harddisk0\Partition1
   auto mount_path = "\\Device\\Harddisk0\\Partition1";
-  auto device = std::make_unique<rex::filesystem::HostPathDevice>(
-      mount_path, abs_game_root, !REXCVAR_GET(allow_game_relative_writes));
+  auto device = std::make_unique<runtime::filesystem::HostPathDevice>(
+      mount_path, abs_game_root, !RTCVAR_GET(allow_game_relative_writes));
   if (!device->Initialize()) {
-    REXSYS_ERROR("Runtime::SetupVfs: Failed to initialize host path device");
+    RTSYS_ERROR("Runtime::SetupVfs: Failed to initialize host path device");
     return false;
   }
   if (!file_system_->RegisterDevice(std::move(device))) {
-    REXSYS_ERROR("Runtime::SetupVfs: Failed to register host path device");
+    RTSYS_ERROR("Runtime::SetupVfs: Failed to register host path device");
     return false;
   }
-  REXSYS_DEBUG("  Mounted {} at {}", abs_game_root.string(), mount_path);
+  RTSYS_DEBUG("  Mounted {} at {}", abs_game_root.string(), mount_path);
 
   // Register symbolic links for game: and D:
   file_system_->RegisterSymbolicLink("game:", mount_path);
   file_system_->RegisterSymbolicLink("d:", mount_path);
-  REXSYS_DEBUG("  Registered symbolic links: game:, d:");
+  RTSYS_DEBUG("  Registered symbolic links: game:, d:");
 
   // Mount update_data_root as update:\ if provided
   if (!update_data_root_.empty()) {
@@ -354,10 +354,10 @@ bool Runtime::SetupVfs() {
     if (std::filesystem::exists(abs_update_root)) {
       auto update_mount = "\\Device\\Harddisk0\\PartitionUpdate";
       auto update_device =
-          std::make_unique<rex::filesystem::HostPathDevice>(update_mount, abs_update_root, true);
+          std::make_unique<runtime::filesystem::HostPathDevice>(update_mount, abs_update_root, true);
       if (update_device->Initialize() && file_system_->RegisterDevice(std::move(update_device))) {
         file_system_->RegisterSymbolicLink("update:", update_mount);
-        REXSYS_DEBUG("  Mounted {} at update:", abs_update_root.string());
+        RTSYS_DEBUG("  Mounted {} at update:", abs_update_root.string());
       }
     }
   }
@@ -370,10 +370,10 @@ bool Runtime::SetupVfs() {
   // go to NullDevice (VFS resolves devices in registration order)
   auto null_paths = {std::string("\\Partition0"), std::string("\\Cache0"), std::string("\\Cache1")};
   auto null_device =
-      std::make_unique<rex::filesystem::NullDevice>("\\Device\\Harddisk0", null_paths);
+      std::make_unique<runtime::filesystem::NullDevice>("\\Device\\Harddisk0", null_paths);
   if (null_device->Initialize()) {
     file_system_->RegisterDevice(std::move(null_device));
-    REXSYS_DEBUG("  Registered NullDevice for \\Device\\Harddisk0\\{{Partition0,Cache0,Cache1}}");
+    RTSYS_DEBUG("  Registered NullDevice for \\Device\\Harddisk0\\{{Partition0,Cache0,Cache1}}");
   }
 
   // NOTE: Do NOT register a device for cache: paths
@@ -402,7 +402,7 @@ bool Runtime::AttachEntryImage() {
 X_STATUS Runtime::LoadRecompiledTitle(const std::string_view module_path) {
   auto module = kernel_state_->LoadUserModule(module_path, /*call_entry=*/false);
   if (!module) {
-    REXSYS_ERROR("Runtime::LoadRecompiledTitle: failed to load '{}'", std::string(module_path));
+    RTSYS_ERROR("Runtime::LoadRecompiledTitle: failed to load '{}'", std::string(module_path));
     return X_STATUS_UNSUCCESSFUL;
   }
   kernel_state_->SetExecutableModule(module);
@@ -410,34 +410,34 @@ X_STATUS Runtime::LoadRecompiledTitle(const std::string_view module_path) {
 }
 
 X_STATUS Runtime::LoadXexImage(const std::string_view module_path) {
-  REXSYS_DEBUG("Loading XEX image: {}", std::string(module_path));
+  RTSYS_DEBUG("Loading XEX image: {}", std::string(module_path));
 
   auto module = system::object_ref<system::UserModule>(new system::UserModule(kernel_state_.get()));
   X_STATUS status = module->LoadFromFile(module_path);
   if (XFAILED(status)) {
-    REXSYS_ERROR("Runtime::LoadXexImage: Failed to load module, status {:08X}", status);
+    RTSYS_ERROR("Runtime::LoadXexImage: Failed to load module, status {:08X}", status);
     return status;
   }
 
   kernel_state_->SetExecutableModule(module);
-  REXSYS_DEBUG("  XEX image loaded successfully");
+  RTSYS_DEBUG("  XEX image loaded successfully");
   return X_STATUS_SUCCESS;
 }
 
 system::object_ref<system::XThread> Runtime::PrepareModuleLaunch() {
   auto executable = kernel_state_->GetExecutableModule();
   if (!executable) {
-    REXSYS_ERROR("Runtime::PrepareModuleLaunch: No executable module loaded");
+    RTSYS_ERROR("Runtime::PrepareModuleLaunch: No executable module loaded");
     return nullptr;
   }
 
   auto thread = kernel_state_->PrepareModuleLaunch(executable);
   if (!thread) {
-    REXSYS_ERROR("Runtime::PrepareModuleLaunch: Failed to prepare module");
+    RTSYS_ERROR("Runtime::PrepareModuleLaunch: Failed to prepare module");
     return nullptr;
   }
 
-  REXSYS_DEBUG("  Module prepared on thread '{}'", thread->name());
+  RTSYS_DEBUG("  Module prepared on thread '{}'", thread->name());
   return thread;
 }
 
@@ -445,9 +445,9 @@ system::object_ref<system::XThread> Runtime::LaunchModule() {
   auto thread = PrepareModuleLaunch();
   if (thread) {
     thread->Resume();
-    REXSYS_DEBUG("  Module launched on thread '{}'", thread->name());
+    RTSYS_DEBUG("  Module launched on thread '{}'", thread->name());
   }
   return thread;
 }
 
-}  // namespace rex
+}  // namespace runtime

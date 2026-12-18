@@ -12,13 +12,13 @@
 #include <filesystem>
 #include <functional>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 class VirtualFileSystem;
 }
-namespace rex::runtime {
+namespace runtime::exec {
 class ExportResolver;
 }
-namespace rex::system {
+namespace runtime::system {
 class KernelState;
 }
 
@@ -26,7 +26,7 @@ namespace dash::xamrt {
 
 // Monte \SystemRoot et \Device\Flash sur le répertoire flash du projet (lecture seule). Appelée avant le chargement de
 // XAM, pour tous les Dashboards.
-void MountFlash(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& flash_dir);
+void MountFlash(runtime::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& flash_dir);
 
 // Répertoire d'état de XAM recompilé : DASH_XAM_STATE, sinon ${XDG_DATA_HOME:-~/.local/share}/xenondash/xam.
 std::filesystem::path StateDir();
@@ -60,29 +60,29 @@ const char* ModulePrefix();
 // Mode titre : remplace les montages du runtime (game_data_root = \Device\Harddisk0\Partition1, game:, d:) par ceux de la console qui exécute
 // un jeu sur disque : le jeu dans le lecteur (\Device\CdRom0, liens game:, d:, GAME:, D:), le disque dur sur la racine de XAM
 // (\Device\Harddisk0\Partition1 et xamdata: -> \Device\XamHdd, lecture/écriture), flash et partition système étendue de XAM.
-void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& data_root,
+void MountTitleDevices(runtime::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& data_root,
                        const std::filesystem::path& game_root);
 
 // Monte \Device\Harddisk0\Partition1 et \Device\MU0 sur des répertoires d'état (lecture/écriture). Répertoire racine :
 // DASH_XAM_STATE, sinon ${XDG_DATA_HOME:-~/.local/share}/xenondash/xam. Appelée seulement quand XAM est un module.
-void MountXamDevices(rex::filesystem::VirtualFileSystem* vfs);
+void MountXamDevices(runtime::filesystem::VirtualFileSystem* vfs);
 
 // Monte \Device\Harddisk0\SystemExtPartition (lecture seule) sur `dir` s'il contient system.manifest : partition système
 // étendue du disque dur (contenu de la mise à jour système : AvatarEditor.xex, Guide.AvatarMiniCreator.xex...). Le
 // gestionnaire de paquets de XAM (objet 0x81C06280, sub_818BE8B8) y lit system.manifest, manifeste signé qui devient son
 // index (+164) : XamPackageManagerGetFileSize/GetFilePathW y cherchent les fichiers. Sans elle l'index reste vide.
-void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& dir);
+void MountSystemExtPartition(runtime::filesystem::VirtualFileSystem* vfs, const std::filesystem::path& dir);
 
 // Vrai si `name` (chemin invité, résolu par le VFS) désigne un fichier de la partition système étendue sans module recompilé
 // enregistré (sous ce chemin ou un autre alias de la partition). Faux hors de cette partition ou si le fichier est absent.
-bool IsUnrecompiledSystemExtModule(rex::system::KernelState* ks, const char* name);
+bool IsUnrecompiledSystemExtModule(runtime::system::KernelState* ks, const char* name);
 
 // Exécute `fn` sur un thread hôte du processus SYSTÈME (X_PROCTYPE_SYSTEM) et attend sa fin. XAM choisit son état
-// d'après KeGetCurrentProcessType() (== 2) : rex::system::XHostThread le place dans le processus titre (type 1), où
+// d'après KeGetCurrentProcessType() (== 2) : runtime::system::XHostThread le place dans le processus titre (type 1), où
 // les objets de XAM ne sont jamais créés. Les threads créés par XAM (ExCreateThread, drapeau 2) sont déjà système.
-void RunInSystemProcess(rex::system::KernelState* ks, std::function<int()> fn);
+void RunInSystemProcess(runtime::system::KernelState* ks, std::function<int()> fn);
 // Idem mais rend la main immediatement (chargement de XAM sans bloquer le premier dessin).
-void RunInSystemProcessAsync(rex::system::KernelState* ks, std::function<int()> fn);
+void RunInSystemProcessAsync(runtime::system::KernelState* ks, std::function<int()> fn);
 
 // Plage de l'image de XAM recompilé (adresses invitées). Le code de XAM voit KeGetCurrentProcessType() == 2 (processus
 // système) quel que soit le fil appelant : XAM n'existe qu'en une instance, initialisée dans le processus système, alors
@@ -102,6 +102,6 @@ bool InXamImage(uint32_t addr);
 // Corrige des variables du noyau initialisées par le runtime de façon incompatible avec XAM recompilé. Appelée avant le
 // chargement de XAM. Voir dash_xam_runtime.cpp.
 // `kernel_version` : version système annoncée (XboxKrnlVersion, format de l'en-tête d'exécution) ; 0 = celle de l'exécutable (le Dashboard).
-void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version = 0);
+void FixKernelVariables(runtime::system::KernelState* ks, runtime::exec::ExportResolver* resolver, uint32_t kernel_version = 0);
 
 }  // namespace dash::xamrt

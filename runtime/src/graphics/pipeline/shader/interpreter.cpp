@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cfloat>
 #include <cmath>
 #include <cstring>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/shader/interpreter.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/xenos.h>
-#include <rex/math.h>
-#include <rex/types.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/shader/interpreter.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/math.h>
+#include <runtime/types.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void ShaderInterpreter::Execute() {
   // For more consistency between invocations in case of a malformed shader.
@@ -548,7 +548,7 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
       } break;
       case ucode::AluVectorOpcode::kMaxA: {
         state_.address_register =
-            int32_t(std::floor(rex::clamp_float(vector_operands[0][3], -256.0f, 255.0f) + 0.5f));
+            int32_t(std::floor(runtime::clamp_float(vector_operands[0][3], -256.0f, 255.0f) + 0.5f));
         for (uint32_t i = 0; i < 4; ++i) {
           vector_result[i] = std::isgreaterequal(vector_operands[0][i], vector_operands[1][i])
                                  ? vector_operands[0][i]
@@ -741,14 +741,14 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
     } break;
     case ucode::AluScalarOpcode::kMaxAs: {
       state_.address_register =
-          int32_t(std::floor(rex::clamp_float(scalar_operands[0], -256.0f, 255.0f) + 0.5f));
+          int32_t(std::floor(runtime::clamp_float(scalar_operands[0], -256.0f, 255.0f) + 0.5f));
       state_.previous_scalar = std::isgreaterequal(scalar_operands[0], scalar_operands[1])
                                    ? scalar_operands[0]
                                    : scalar_operands[1];
     } break;
     case ucode::AluScalarOpcode::kMaxAsf: {
       state_.address_register =
-          int32_t(std::floor(rex::clamp_float(scalar_operands[0], -256.0f, 255.0f)));
+          int32_t(std::floor(runtime::clamp_float(scalar_operands[0], -256.0f, 255.0f)));
       state_.previous_scalar = std::isgreaterequal(scalar_operands[0], scalar_operands[1])
                                    ? scalar_operands[0]
                                    : scalar_operands[1];
@@ -830,11 +830,11 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
 
   if (instr.vector_clamp()) {
     for (uint32_t i = 0; i < 4; ++i) {
-      vector_result[i] = rex::saturate(vector_result[i]);
+      vector_result[i] = runtime::saturate(vector_result[i]);
     }
   }
   float scalar_result =
-      instr.scalar_clamp() ? rex::saturate(state_.previous_scalar) : state_.previous_scalar;
+      instr.scalar_clamp() ? runtime::saturate(state_.previous_scalar) : state_.previous_scalar;
 
   uint32_t scalar_result_write_mask = instr.GetScalarOpResultWriteMask();
   if (instr.is_export()) {
@@ -1012,19 +1012,19 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(ucode::VertexFetchInstruct
       } break;
       case xenos::VertexFormat::k_16_16_16_16_FLOAT: {
         if (used_result_components & 0b1000) {
-          result[3] = rex::xenos_half_to_float(uint16_t(data[1] >> 16));
+          result[3] = runtime::xenos_half_to_float(uint16_t(data[1] >> 16));
         }
         if (used_result_components & 0b0100) {
-          result[2] = rex::xenos_half_to_float(uint16_t(data[1]));
+          result[2] = runtime::xenos_half_to_float(uint16_t(data[1]));
         }
       }
         [[fallthrough]];
       case xenos::VertexFormat::k_16_16_FLOAT: {
         if (used_result_components & 0b0010) {
-          result[1] = rex::xenos_half_to_float(uint16_t(data[0] >> 16));
+          result[1] = runtime::xenos_half_to_float(uint16_t(data[0] >> 16));
         }
         if (used_result_components & 0b0001) {
-          result[0] = rex::xenos_half_to_float(uint16_t(data[0]));
+          result[0] = runtime::xenos_half_to_float(uint16_t(data[0]));
         }
       } break;
       case xenos::VertexFormat::k_32:
@@ -1132,4 +1132,4 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(ucode::VertexFetchInstruct
   StoreFetchResult(instr.dest(), instr.is_dest_relative(), instr.dest_swizzle(), result);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

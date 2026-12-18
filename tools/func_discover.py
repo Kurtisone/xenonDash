@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Decouverte statique des fonctions qu'aucun appel direct n'atteint (recompilateur generique, lot B2).
 
-`rexglue codegen` connait deja toutes les fonctions de `.pdata` (verifie : toutes les entrees de .pdata de Skate et de Trials Fusion
+`runtime codegen` connait deja toutes les fonctions de `.pdata` (verifie : toutes les entrees de .pdata de Skate et de Trials Fusion
 sont dans le code genere) et celles qu'un `bl` atteint. Lui echappent les fonctions feuilles sans donnees de deroulement qui ne sont
 appelees que par pointeur (vtables, tables de rappels, adresses construites par lis/addi). La table `.reloc` n'est pas exploitable
 (section liberee : son contenu n'est pas dans l'image decodee).

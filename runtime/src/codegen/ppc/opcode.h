@@ -13,7 +13,7 @@
 
 #include <cstdint>
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 /**
  * PowerPC instruction formats
@@ -597,4 +597,4 @@ Opcode lookup_opcode(uint32_t code);
  */
 const OpcodeInfo& get_opcode_info(Opcode opcode);
 
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

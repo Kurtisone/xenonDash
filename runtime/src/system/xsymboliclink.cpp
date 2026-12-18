@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xsymboliclink.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xsymboliclink.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XSymbolicLink::XSymbolicLink(KernelState* kernel_state)
     : XObject(kernel_state, kObjectType), path_(), target_() {}
@@ -53,4 +53,4 @@ object_ref<XSymbolicLink> XSymbolicLink::Restore(KernelState* kernel_state,
   return object_ref<XSymbolicLink>(symlink);
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

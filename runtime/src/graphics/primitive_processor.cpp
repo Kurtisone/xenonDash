@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,29 +14,29 @@
 #include <functional>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/shader/shader.h>
-#include <rex/graphics/primitive_processor.h>
-#include <rex/graphics/register_file.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/types.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/shader/shader.h>
+#include <runtime/graphics/primitive_processor.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/types.h>
 
-REXCVAR_DEFINE_BOOL(force_convert_line_loops_to_strips, false, "GPU",
+RTCVAR_DEFINE_BOOL(force_convert_line_loops_to_strips, false, "GPU",
                     "Force convert line loops to strips");
 
-REXCVAR_DEFINE_BOOL(force_convert_quad_lists_to_triangle_lists, false, "GPU",
+RTCVAR_DEFINE_BOOL(force_convert_quad_lists_to_triangle_lists, false, "GPU",
                     "Force convert quad lists to triangle lists");
 
-REXCVAR_DEFINE_BOOL(force_convert_triangle_fans_to_lists, false, "GPU",
+RTCVAR_DEFINE_BOOL(force_convert_triangle_fans_to_lists, false, "GPU",
                     "Force convert triangle fans to lists");
 
-REXCVAR_DEFINE_INT32(primitive_processor_cache_min_indices, 0, "GPU",
+RTCVAR_DEFINE_INT32(primitive_processor_cache_min_indices, 0, "GPU",
                      "Minimum indices for primitive processor cache")
     .range(0, 1000000);
 
@@ -83,7 +83,7 @@ REXCVAR_DEFINE_INT32(primitive_processor_cache_min_indices, 0, "GPU",
 //     "Negative values disable caching.",
 //     "GPU");
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 // SIMD processing here assumes that alignment is not required (neither AVX nor
 // Neon requires it) and there's no punishment for using an unaligned access
@@ -127,11 +127,11 @@ bool PrimitiveProcessor::InitializeCommon(bool full_32bit_vertex_indices_support
                                           bool rectangle_lists_supported_without_vs_expansion) {
   full_32bit_vertex_indices_used_ = full_32bit_vertex_indices_supported;
   convert_triangle_fans_to_lists_ =
-      !triangle_fans_supported || REXCVAR_GET(force_convert_triangle_fans_to_lists);
+      !triangle_fans_supported || RTCVAR_GET(force_convert_triangle_fans_to_lists);
   convert_line_loops_to_strips_ =
-      !line_loops_supported || REXCVAR_GET(force_convert_line_loops_to_strips);
+      !line_loops_supported || RTCVAR_GET(force_convert_line_loops_to_strips);
   convert_quad_lists_to_triangle_lists_ =
-      !quad_lists_supported || REXCVAR_GET(force_convert_quad_lists_to_triangle_lists);
+      !quad_lists_supported || RTCVAR_GET(force_convert_quad_lists_to_triangle_lists);
   // No override cvars as hosts are not required to support the fallback paths
   // since they require different vertex shader structure (for the fallback
   // HostVertexShaderTypes).
@@ -356,7 +356,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
         break;
     }
     if (host_vertex_shader_type == Shader::HostVertexShaderType(-1)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Primitive processor: Unsupported tessellation mode {} for primitive "
           "type {}. Report the game to Xenia developers!",
           uint32_t(tessellation_mode), uint32_t(guest_primitive_type));
@@ -400,7 +400,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
         }
         break;
       default:
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Primitive processor: Unsupported primitive type {}. Report the "
             "game to Xenia developers!",
             uint32_t(guest_primitive_type));
@@ -414,7 +414,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
   auto vgt_dma_size = regs.Get<reg::VGT_DMA_SIZE>();
   if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA &&
       guest_draw_vertex_count > vgt_dma_size.num_words) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Primitive processor: {} vertices attempted to be drawn with an index "
         "buffer only containing {}. Should be fetching zero indices instead of "
         "overflowing ones, but this is a rare situation, so not handled yet. "
@@ -449,7 +449,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
       assert_true(vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA);
       if (vgt_draw_initiator.source_select != xenos::SourceSelect::kDMA) {
         // TODO(Triang3l): Support immediate-indexed vertices.
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Primitive processor: Unsupported vertex index source {}. Report "
             "the game to Xenia developers!",
             uint32_t(vgt_draw_initiator.source_select));
@@ -462,7 +462,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
       if (guest_index_format == xenos::IndexFormat::kInt16 &&
           (guest_index_endian != xenos::Endian::kNone &&
            guest_index_endian != xenos::Endian::k8in16)) {
-        REXGPU_WARN(
+        RTGPU_WARN(
             "Primitive processor: 32-bit endian swap mode {} is used for "
             "16-bit indices. This shouldn't normally be happening, but report "
             "the game to Xenia developers for investigation of the intended "
@@ -481,7 +481,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
       guest_index_buffer_needed_bytes = guest_draw_vertex_count << index_size_log2;
       if (guest_index_base > SharedMemory::kBufferSize ||
           SharedMemory::kBufferSize - guest_index_base < guest_index_buffer_needed_bytes) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Primitive processor: Index buffer at 0x{:08X}, 0x{:X} bytes "
             "required, is out of the physical memory bounds",
             guest_index_base, guest_index_buffer_needed_bytes);
@@ -493,7 +493,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
     // Auto-indexed - use a remapping index buffer if needed to change the
     // primitive type.
     if (tessellation_enabled && tessellation_mode == xenos::TessellationMode::kAdaptive) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Primitive processor: Adaptive tessellation requires 32-bit "
           "floating-point edge tessellation factors in the index buffer, but "
           "no index buffer is provided by the guest.");
@@ -543,7 +543,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
     assert_true(vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA);
     if (vgt_draw_initiator.source_select != xenos::SourceSelect::kDMA) {
       // TODO(Triang3l): Support immediate-indexed vertices.
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Primitive processor: Unsupported vertex index source {}. Report the "
           "game to Xenia developers!",
           uint32_t(vgt_draw_initiator.source_select));
@@ -556,7 +556,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
     if (guest_index_format == xenos::IndexFormat::kInt16 &&
         (guest_index_endian != xenos::Endian::kNone &&
          guest_index_endian != xenos::Endian::k8in16)) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Primitive processor: 32-bit endian swap mode {} is used for 16-bit "
           "indices. This shouldn't normally be happening, but report the game "
           "to Xenia developers for investigation of the intended behavior "
@@ -573,7 +573,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
       // Adaptive tessellation uses the index buffer not for indices, but for
       // 32-bit floating-point edge factors - no primitive reset.
       if (guest_index_format != xenos::IndexFormat::kInt32) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Primitive processor: Adaptive tessellation requires 32-bit "
             "floating-point edge tessellation factors in the index buffer, but "
             "16-bit index buffer is provided by the guest.");
@@ -619,7 +619,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
     guest_index_buffer_needed_bytes = guest_draw_vertex_count << index_size_log2;
     if (guest_index_base > SharedMemory::kBufferSize ||
         SharedMemory::kBufferSize - guest_index_base < guest_index_buffer_needed_bytes) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Primitive processor: Index buffer at 0x{:08X}, 0x{:X} bytes "
           "required, is out of the physical memory bounds",
           guest_index_base, guest_index_buffer_needed_bytes);
@@ -912,7 +912,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
     // Request the index buffer memory.
     // TODO(Triang3l): Shared memory request cache.
     if (!shared_memory_.RequestRange(guest_index_base, guest_index_buffer_needed_bytes)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "PrimitiveProcessor: Failed to request index buffer 0x{:08X}, 0x{:X} "
           "bytes needed, in the shared memory",
           guest_index_base, guest_index_buffer_needed_bytes);
@@ -952,11 +952,11 @@ bool PrimitiveProcessor::IsResetUsed(const uint16_t* source, uint32_t count,
       count -= kSimdVectorU16Elements;
       SimdVectorU16 source_simd = LoadAlignedVectorU16(source);
       source += kSimdVectorU16Elements;
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       if (_mm_movemask_epi8(_mm_cmpeq_epi16(source_simd, reset_index_guest_endian_simd))) {
         return true;
       }
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       uint64x1_t is_any = vreinterpret_u64_u32(
           vqmovn_u64(vreinterpretq_u64_u16(vceqq_u16(source_simd, reset_index_guest_endian_simd))));
       if (*reinterpret_cast<const uint64_t*>(&is_any)) {
@@ -1012,11 +1012,11 @@ void PrimitiveProcessor::Get16BitResetIndexUsage(const uint16_t* source, uint32_
       count -= kSimdVectorU16Elements;
       SimdVectorU16 source_simd = LoadAlignedVectorU16(source);
       source += kSimdVectorU16Elements;
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       is_reset_simd =
           _mm_or_si128(is_reset_simd, _mm_cmpeq_epi16(source_simd, reset_index_guest_endian_simd));
       is_ffff_simd = _mm_or_si128(is_ffff_simd, _mm_cmpeq_epi16(source_simd, ffff_simd));
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       is_reset_simd =
           vorrq_u16(is_reset_simd, vceqq_u16(source_simd, reset_index_guest_endian_simd));
       is_ffff_simd = vmaxq_u16(is_ffff_simd, source_simd);
@@ -1024,14 +1024,14 @@ void PrimitiveProcessor::Get16BitResetIndexUsage(const uint16_t* source, uint32_
 #error SIMD Get16BitResetIndexUsage not implemented.
 #endif  // XE_ARCH
     }
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
     if (_mm_movemask_epi8(is_reset_simd)) {
       is_reset_index_used_out = true;
     }
     if (_mm_movemask_epi8(is_ffff_simd)) {
       is_ffff_used_as_vertex_index_out = true;
     }
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
     uint64x1_t is_reset_any =
         vreinterpret_u64_u32(vqmovn_u64(vreinterpretq_u64_u16(is_reset_simd)));
     if (*reinterpret_cast<const uint64_t*>(&is_reset_any)) {
@@ -1078,12 +1078,12 @@ bool PrimitiveProcessor::IsResetUsed(const uint32_t* source, uint32_t count,
       SimdVectorU32 source_simd = LoadAlignedVectorU32(source);
       source += kSimdVectorU32Elements;
       SimdVectorU32 low_bits_mask_guest_endian_simd = ReplicateU32(low_bits_mask_guest_endian);
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       source_simd = _mm_and_si128(source_simd, low_bits_mask_guest_endian_simd);
       if (_mm_movemask_epi8(_mm_cmpeq_epi32(source_simd, reset_index_guest_endian_simd))) {
         return true;
       }
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       source_simd = vandq_u32(source_simd, low_bits_mask_guest_endian_simd);
       uint64x1_t is_any = vreinterpret_u64_u32(
           vqmovn_u64(vreinterpretq_u64_u32(vceqq_u32(source_simd, reset_index_guest_endian_simd))));
@@ -1124,10 +1124,10 @@ void PrimitiveProcessor::ReplaceResetIndex16To16(uint16_t* dest, const uint16_t*
       SimdVectorU16 source_simd = LoadAlignedVectorU16(source);
       source += kSimdVectorU16Elements;
       SimdVectorU16 result_simd;
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       result_simd =
           _mm_or_si128(source_simd, _mm_cmpeq_epi16(source_simd, reset_index_guest_endian_simd));
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       result_simd = vorrq_u16(source_simd, vceqq_u16(source_simd, reset_index_guest_endian_simd));
 #else
 #error SIMD ReplaceResetIndex16To16 not implemented.
@@ -1168,7 +1168,7 @@ void PrimitiveProcessor::ReplaceResetIndex16To24(uint32_t* dest, const uint16_t*
       //    0x0000FFFF if the original index buffer had 0xFFFF, but the
       //    primitive reset index is different).
       // 4) Store.
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       __m128i are_reset = _mm_cmpeq_epi16(source_simd, reset_index_guest_endian_simd);
       __m128i result = _mm_or_si128(source_simd, are_reset);
       StoreUnalignedVectorU32(dest, _mm_unpacklo_epi16(result, are_reset));
@@ -1176,7 +1176,7 @@ void PrimitiveProcessor::ReplaceResetIndex16To24(uint32_t* dest, const uint16_t*
       // part of the address.
       StoreUnalignedVectorU32(dest + kSimdVectorU16Elements / 2,
                               _mm_unpackhi_epi16(result, are_reset));
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       // Interleaving the indices and 0 / 0xFFFF via st2.
       uint16x8x2_t result;
       result.val[1] = vceqq_u16(source_simd, reset_index_guest_endian_simd);
@@ -1327,8 +1327,8 @@ uint32_t PrimitiveProcessor::GetMultiPrimitiveHostIndexCountAndRanges(
 PrimitiveProcessor::CacheTransaction::CacheTransaction(PrimitiveProcessor& processor, CacheKey key)
     : processor_(processor), key_(key) {
   assert_zero(processor_.cache_currently_processing_size_bytes_);
-  if (REXCVAR_GET(primitive_processor_cache_min_indices) < 0 ||
-      key_.count < uint32_t(REXCVAR_GET(primitive_processor_cache_min_indices))) {
+  if (RTCVAR_GET(primitive_processor_cache_min_indices) < 0 ||
+      key_.count < uint32_t(RTCVAR_GET(primitive_processor_cache_min_indices))) {
     // Don't cache if the vertex count is too small.
     key_.key = 0;
   }
@@ -1434,7 +1434,7 @@ std::pair<uint32_t, uint32_t> PrimitiveProcessor::MemoryInvalidationCallback(
     // something like a file read to disable access violation handling for a
     // bigger range for higher performance.
     physical_address_start &= ~(kCacheBucketSizeBytes - 1);
-    physical_address_end = rex::align(physical_address_end, kCacheBucketSizeBytes);
+    physical_address_end = runtime::align(physical_address_end, kCacheBucketSizeBytes);
   }
   bool any_invalidated = false;
   uint32_t bucket_index_first = physical_address_start >> kCacheBucketSizeBytesLog2;
@@ -1458,7 +1458,7 @@ std::pair<uint32_t, uint32_t> PrimitiveProcessor::MemoryInvalidationCallback(
     // Loop until any bits in the 64-bit portion of the L2 bit set are left.
     while (bucket_l2_bits_mask) {
       uint32_t bucket_l2_bit_shift;
-      if (!rex::bit_scan_forward(
+      if (!runtime::bit_scan_forward(
               cache_buckets_non_empty_l2_[bucket_l2_bits_index] & bucket_l2_bits_mask,
               &bucket_l2_bit_shift)) {
         break;
@@ -1477,7 +1477,7 @@ std::pair<uint32_t, uint32_t> PrimitiveProcessor::MemoryInvalidationCallback(
       // set are left.
       while (bucket_l1_bits_mask) {
         uint32_t bucket_l1_bit_shift;
-        if (!rex::bit_scan_forward(
+        if (!runtime::bit_scan_forward(
                 cache_buckets_non_empty_l1_[bucket_l1_bits_index] & bucket_l1_bits_mask,
                 &bucket_l1_bit_shift)) {
           break;
@@ -1564,4 +1564,4 @@ std::pair<uint32_t, uint32_t> PrimitiveProcessor::MemoryInvalidationCallbackThun
       ->MemoryInvalidationCallback(physical_address_start, length, exact_range);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

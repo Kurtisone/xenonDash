@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/instruction_dispatch.cpp
+ * @file        rtcodegen/instruction_dispatch.cpp
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -13,7 +13,7 @@
 
 #include <unordered_map>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
 
@@ -21,7 +21,7 @@
 #include <ppc-inst.h>
 #include <ppc.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 using Builder = bool (*)(BuilderContext&);
 
@@ -671,10 +671,10 @@ bool DispatchInstruction(int id, BuilderContext& ctx) {
 
   // Emit trap code for unimplemented instruction - allows tests to be generated
   // and fail at runtime rather than skipping the entire function
-  REXCODEGEN_WARN("Unimplemented: {} at 0x{:08X}", ctx.insn.opcode->name, ctx.base);
+  RTCODEGEN_WARN("Unimplemented: {} at 0x{:08X}", ctx.insn.opcode->name, ctx.base);
   ctx.println("\t// UNIMPLEMENTED: {}", ctx.insn.opcode->name);
   ctx.println("\tREX_UNIMPLEMENTED(0x{:X}, \"{}\");", ctx.base, ctx.insn.opcode->name);
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

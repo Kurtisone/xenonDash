@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Sanjay Govind, 2026 - Adapted for ReXGlue runtime
+ * @modified    Sanjay Govind, 2026 - Adapted for Runtime runtime
  */
 
 #include <array>
 #include <filesystem>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/input/flags.h>
-#include <rex/input/xinput/xinput_input_driver.h>
-#include <rex/logging.h>
-#include <rex/ui/virtual_key.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/input/flags.h>
+#include <runtime/input/xinput/xinput_input_driver.h>
+#include <runtime/logging.h>
+#include <runtime/ui/virtual_key.h>
 #include <xinput.h>  // NOLINT(build/include_order)
 
 namespace {
@@ -27,11 +27,11 @@ constexpr uint32_t kXinputSlotCount = 4;
 
 // XInput has four fixed native slots, so the slot index rides inside the handle
 // and the per-slot bookkeeping below stays keyed by it.
-constexpr rex::input::DeviceId DeviceForSlot(uint32_t slot) {
-  return static_cast<rex::input::DeviceId>(0x58490000ull | slot);
+constexpr runtime::input::DeviceId DeviceForSlot(uint32_t slot) {
+  return static_cast<runtime::input::DeviceId>(0x58490000ull | slot);
 }
 
-bool SlotForDevice(rex::input::DeviceId id, uint32_t* out_slot) {
+bool SlotForDevice(runtime::input::DeviceId id, uint32_t* out_slot) {
   const uint64_t raw = static_cast<uint64_t>(id);
   if ((raw & ~0xFFull) != 0x58490000ull || (raw & 0xFF) >= kXinputSlotCount) {
     return false;
@@ -47,7 +47,7 @@ uint64_t last_invalid_time[kXinputSlotCount];
 DWORD should_skip(uint32_t user_index) {
   uint64_t time = last_invalid_time[user_index];
   if (time) {
-    uint64_t deltatime = rex::chrono::Clock::QueryHostUptimeMillis() - time;
+    uint64_t deltatime = runtime::chrono::Clock::QueryHostUptimeMillis() - time;
 
     if (deltatime < SKIP_INVALID_CONTROLLER_TIME) {
       return ERROR_DEVICE_NOT_CONNECTED;
@@ -58,14 +58,14 @@ DWORD should_skip(uint32_t user_index) {
 }
 
 void set_skip(uint32_t user_index) {
-  last_invalid_time[user_index] = rex::chrono::Clock::QueryHostUptimeMillis();
+  last_invalid_time[user_index] = runtime::chrono::Clock::QueryHostUptimeMillis();
 }
 
 }  // namespace
 
-namespace rex::input::xinput {
+namespace runtime::input::xinput {
 
-XinputInputDriver::XinputInputDriver(rex::ui::Window* window, size_t window_z_order)
+XinputInputDriver::XinputInputDriver(runtime::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order),
       module_(nullptr),
       XInputGetCapabilities_(nullptr),
@@ -205,7 +205,7 @@ X_RESULT XinputInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state
 
   // If the guide button is enabled use XInputGetStateEx, otherwise use the
   // default XInputGetState.
-  auto xigs = REXCVAR_GET(guide_button) ? (decltype(&XInputGetState))XInputGetStateEx_
+  auto xigs = RTCVAR_GET(guide_button) ? (decltype(&XInputGetState))XInputGetStateEx_
                                         : (decltype(&XInputGetState))XInputGetState_;
 
   DWORD result = xigs(user_index, &native_state.state);
@@ -287,4 +287,4 @@ X_RESULT XinputInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   // X_ERROR_SUCCESS if key
   return result;
 }
-}  // namespace rex::input::xinput
+}  // namespace runtime::input::xinput

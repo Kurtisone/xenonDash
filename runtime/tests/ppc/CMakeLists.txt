@@ -35,12 +35,12 @@ add_custom_command(
     OUTPUT ${PPC_GEN_DIR}/ppc_test_functions.cpp
            ${PPC_GEN_DIR}/ppc_test_cases.cpp
            ${PPC_GEN_DIR}/ppc_test_decls.h
-    COMMAND $<TARGET_FILE:rexglue> recompile-tests
+    COMMAND $<TARGET_FILE:runtime> recompile-tests
             --output=${PPC_GEN_DIR}
             --bin-dir=${PPC_BIN_DIR}
             --asm-dir=${CMAKE_CURRENT_SOURCE_DIR}/asm
-    DEPENDS ${TEST_BINS} ${TEST_MAPS} ${ASM_FILES} rexglue
-    COMMENT "Generating Catch2 test code with rexglue"
+    DEPENDS ${TEST_BINS} ${TEST_MAPS} ${ASM_FILES} runtime
+    COMMENT "Generating Catch2 test code with runtime"
     VERBATIM
 )
 
@@ -63,7 +63,7 @@ target_include_directories(ppc_tests PRIVATE
 
 target_link_libraries(ppc_tests PRIVATE
     simde
-    rexruntime
+    runtime
     fmt::fmt
     Catch2::Catch2WithMain
 )
@@ -84,7 +84,7 @@ if(WIN32)
 endif()
 
 set_target_properties(ppc_tests PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:rexruntime>
+    RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:runtime>
 )
 if(UNIX AND NOT APPLE)
     set_target_properties(ppc_tests PROPERTIES
@@ -94,8 +94,8 @@ if(UNIX AND NOT APPLE)
 endif()
 
 target_compile_options(ppc_tests PRIVATE
-    -UTRACY_ENABLE -UREXGLUE_ENABLE_PROFILING
-    -UREXGLUE_ENABLE_PERF_COUNTERS -UREXGLUE_PROFILE_GUEST_FUNCTIONS
+    -UTRACY_ENABLE -URUNTIME_ENABLE_PROFILING
+    -URUNTIME_ENABLE_PERF_COUNTERS -URUNTIME_PROFILE_GUEST_FUNCTIONS
     -msse4.1 -mssse3
 )
 

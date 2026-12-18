@@ -1,8 +1,8 @@
-#include <rex/kernel/guest_presence.h>
+#include <runtime/kernel/guest_presence.h>
 
 #include <atomic>
 
-namespace rex::kernel::guest_presence {
+namespace runtime::kernel::guest_presence {
 namespace {
 
 std::atomic<uint32_t> g_gameplay_context_value{0};
@@ -21,4 +21,4 @@ uint32_t GameplayContextValue() {
   return g_gameplay_context_value.load(std::memory_order_relaxed);
 }
 
-}  // namespace rex::kernel::guest_presence
+}  // namespace runtime::kernel::guest_presence

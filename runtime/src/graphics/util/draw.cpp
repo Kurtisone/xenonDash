@@ -6,36 +6,36 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cmath>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/texture/cache.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/pipeline/texture/util.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/ui/graphics_util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/texture/cache.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/pipeline/texture/util.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/ui/graphics_util.h>
 
-REXCVAR_DEFINE_BOOL(half_pixel_offset, true, "GPU", "Enable half pixel offset");
+RTCVAR_DEFINE_BOOL(half_pixel_offset, true, "GPU", "Enable half pixel offset");
 
-REXCVAR_DEFINE_BOOL(draw_resolution_scaled_half_pixel_offset, true, "GPU",
+RTCVAR_DEFINE_BOOL(draw_resolution_scaled_half_pixel_offset, true, "GPU",
                     "With resolution scaling, apply the Direct3D 9 half-pixel offset as half a "
                     "host pixel instead of half a guest pixel. Keeps the first host row and "
                     "column of every render target region covered, so scaled resolves need no "
                     "edge fill and resolve boundaries inside the frame (predicated tiling "
                     "splits) show no seam.");
 
-REXCVAR_DEFINE_BOOL(resolve_resolution_scale_fill_half_pixel_offset, true, "GPU",
+RTCVAR_DEFINE_BOOL(resolve_resolution_scale_fill_half_pixel_offset, true, "GPU",
                     "Fill half pixel offset during resolution scale resolve");
 
 // Very prominent in 545407F2.
@@ -47,7 +47,7 @@ REXCVAR_DEFINE_BOOL(resolve_resolution_scale_fill_half_pixel_offset, true, "GPU"
 //     "is necessary for certain games to display the scene graphics).",
 //     "GPU");
 
-namespace rex::graphics::draw_util {
+namespace runtime::graphics::draw_util {
 
 bool IsRasterizationPotentiallyDone(const RegisterFile& regs, bool primitive_polygonal) {
   // TODO(Triang3l): Investigate EdramMode::kNoOperation better, with respect to
@@ -154,7 +154,7 @@ bool IsPixelShaderNeededWithRasterization(const Shader& shader, const RegisterFi
   uint32_t rb_color_mask = regs[XE_GPU_REG_RB_COLOR_MASK];
   uint32_t rts_remaining = shader.writes_color_targets();
   uint32_t rt_index;
-  while (rex::bit_scan_forward(rts_remaining, &rt_index)) {
+  while (runtime::bit_scan_forward(rts_remaining, &rt_index)) {
     rts_remaining &= ~(uint32_t(1) << rt_index);
     uint32_t format_component_count = GetColorRenderTargetFormatComponentCount(
         regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[rt_index])
@@ -329,8 +329,8 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
     offset_add_xy[0] += float(pa_sc_window_offset.window_x_offset);
     offset_add_xy[1] += float(pa_sc_window_offset.window_y_offset);
   }
-  if (REXCVAR_GET(half_pixel_offset) && pa_su_vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero) {
-    if (REXCVAR_GET(draw_resolution_scaled_half_pixel_offset) &&
+  if (RTCVAR_GET(half_pixel_offset) && pa_su_vtx_cntl.pix_center == xenos::PixelCenter::kD3DZero) {
+    if (RTCVAR_GET(draw_resolution_scaled_half_pixel_offset) &&
         (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1)) {
       // Half a HOST pixel, expressed in guest units. A half-guest-pixel offset
       // becomes one or more whole host pixels under resolution scaling,
@@ -401,9 +401,9 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
       float scale_axis_abs = std::abs(scale_xy[i]);
       float axis_max_unscaled_float = float(xy_max_unscaled[i]);
       uint32_t axis_0_int =
-          uint32_t(rex::clamp_float(offset_axis - scale_axis_abs, 0.0f, axis_max_unscaled_float));
+          uint32_t(runtime::clamp_float(offset_axis - scale_axis_abs, 0.0f, axis_max_unscaled_float));
       uint32_t axis_1_int =
-          uint32_t(rex::clamp_float(offset_axis + scale_axis_abs, 0.0f, axis_max_unscaled_float));
+          uint32_t(runtime::clamp_float(offset_axis + scale_axis_abs, 0.0f, axis_max_unscaled_float));
       uint32_t axis_extent_int = axis_1_int - axis_0_int;
       viewport_info_out.xy_offset[i] = axis_0_int * axis_resolution_scale;
       viewport_info_out.xy_extent[i] = axis_extent_int * axis_resolution_scale;
@@ -505,8 +505,8 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
       // extension. But cases when this really matters are yet to be found -
       // trying to fix this will result in more correct depth values, but
       // incorrect clipping.
-      z_min = rex::saturate(host_clip_offset_z);
-      z_max = rex::saturate(host_clip_offset_z + host_clip_scale_z);
+      z_min = runtime::saturate(host_clip_offset_z);
+      z_max = runtime::saturate(host_clip_offset_z + host_clip_scale_z);
       // Direct3D 12 doesn't allow reverse depth range - on some drivers it
       // works, on some drivers it doesn't, actually, but it was never
       // explicitly allowed by the specification.
@@ -666,7 +666,7 @@ void AddMemExportRanges(const RegisterFile& regs, const Shader& shader,
     }
     const FormatInfo& format_info = *FormatInfo::Get(xenos::TextureFormat(stream.format));
     if (format_info.type != FormatType::kResolvable) {
-      REXGPU_ERROR("Unsupported memexport format {}", format_info.name);
+      RTGPU_ERROR("Unsupported memexport format {}", format_info.name);
       // Translated shaders shouldn't be performing exports with an unknown
       // format, the draw can still be performed.
       continue;
@@ -678,7 +678,7 @@ void AddMemExportRanges(const RegisterFile& regs, const Shader& shader,
       case xenos::ColorFormat::k_8_A:
       case xenos::ColorFormat::k_8_B:
       case xenos::ColorFormat::k_8_8_8_8_A:
-        REXGPU_WARN(
+        RTGPU_WARN(
             "Memexport done to an unresearched format {}, report the game to "
             "Xenia developers!",
             format_info.name);
@@ -798,7 +798,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
 
   if (rb_copy_control.copy_command != xenos::CopyCommand::kRaw &&
       rb_copy_control.copy_command != xenos::CopyCommand::kConvert) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Unsupported resolve copy command {}. Report the game to Xenia "
         "developers",
         uint32_t(rb_copy_control.copy_command));
@@ -811,7 +811,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   // D3D9 HACK: Vertices to use are always in vf0, and are written by the CPU.
   xenos::xe_gpu_vertex_fetch_t fetch = regs.GetVertexFetch(0);
   if (fetch.type != xenos::FetchConstantType::kVertex || fetch.size != 3 * 2) {
-    REXGPU_ERROR("Unsupported resolve vertex buffer format");
+    RTGPU_ERROR("Unsupported resolve vertex buffer format");
     assert_always();
     return false;
   }
@@ -821,7 +821,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   float half_pixel_offset =
       regs.Get<reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero ? 0.5f : 0.0f;
   int32_t vertices_fixed[6];
-  for (size_t i = 0; i < rex::countof(vertices_fixed); ++i) {
+  for (size_t i = 0; i < runtime::countof(vertices_fixed); ++i) {
     vertices_fixed[i] = ui::FloatToD3D11Fixed16p8(xenos::GpuSwap(vertices_guest[i], fetch.endian) +
                                                   half_pixel_offset);
   }
@@ -871,14 +871,14 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   // would make sense to expand to the left/top too).
   x0 &= ~int32_t(xenos::kResolveAlignmentPixels - 1);
   y0 &= ~int32_t(xenos::kResolveAlignmentPixels - 1);
-  x1 = rex::align(x1, int32_t(xenos::kResolveAlignmentPixels));
-  y1 = rex::align(y1, int32_t(xenos::kResolveAlignmentPixels));
+  x1 = runtime::align(x1, int32_t(xenos::kResolveAlignmentPixels));
+  y1 = runtime::align(y1, int32_t(xenos::kResolveAlignmentPixels));
 
   auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
   if (rb_surface_info.msaa_samples > xenos::MsaaSamples::k4X) {
     // Safety check because a lot of code assumes up to 4x.
     assert_always();
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "{}x MSAA requested by the guest in a resolve, Xenos only supports up "
         "to 4x",
         uint32_t(1) << uint32_t(rb_surface_info.msaa_samples));
@@ -890,7 +890,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   int32_t surface_pitch_aligned =
       int32_t(rb_surface_info.surface_pitch & ~uint32_t(xenos::kResolveAlignmentPixels - 1));
   if (x1 > surface_pitch_aligned) {
-    REXGPU_ERROR("Resolve region {} <= x < {} is outside the surface pitch {}", x0, x1,
+    RTGPU_ERROR("Resolve region {} <= x < {} is outside the surface pitch {}", x0, x1,
                  surface_pitch_aligned);
     x0 = std::min(x0, surface_pitch_aligned);
     x1 = std::min(x1, surface_pitch_aligned);
@@ -900,13 +900,13 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   // Clamp the height to a sane value (to make sure it can fit in the packed
   // shader constant).
   if (y1 - y0 > int32_t(xenos::kMaxResolveSize)) {
-    REXGPU_ERROR("Resolve region {} <= y < {} is taller than {}", y0, y1, xenos::kMaxResolveSize);
+    RTGPU_ERROR("Resolve region {} <= y < {} is taller than {}", y0, y1, xenos::kMaxResolveSize);
     y1 = y0 + int32_t(xenos::kMaxResolveSize);
   }
 
   assert_true(x0 < x1 && y0 < y1);
   if (x0 >= x1 || y0 >= y1) {
-    REXGPU_ERROR("Resolve region is empty");
+    RTGPU_ERROR("Resolve region is empty");
     return false;
   }
 
@@ -928,7 +928,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   static bool sample_select_warned = false;
   if (rb_copy_control.copy_sample_select != sample_select && !sample_select_warned) {
     sample_select_warned = true;
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Incorrect resolve sample selected for {}-sample {}: {}, treating like "
         "{}",
         1 << uint32_t(rb_surface_info.msaa_samples), is_depth ? "depth" : "color",
@@ -961,7 +961,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
         dest_closest_format = dest_format;
     }
     if (dest_format != dest_closest_format) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Resolving to format {}, which is untested - treating like {}. "
           "Report the game to Xenia developers!",
           FormatInfo::Get(dest_format)->name, FormatInfo::Get(dest_closest_format)->name);
@@ -982,7 +982,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
       xenos::kTextureTileWidthHeightLog2;
   const FormatInfo& dest_format_info = *FormatInfo::Get(dest_format);
   if (is_depth || dest_format_info.type == FormatType::kResolvable) {
-    uint32_t bpp_log2 = rex::log2_floor(dest_format_info.bits_per_pixel >> 3);
+    uint32_t bpp_log2 = runtime::log2_floor(dest_format_info.bits_per_pixel >> 3);
     uint32_t dest_base_relative_x_mask = (UINT32_C(1) << xenos::GetTextureTiledXBaseGranularityLog2(
                                               bool(rb_copy_dest_info.copy_dest_array), bpp_log2)) -
                                          1;
@@ -1023,7 +1023,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
                                                      rb_copy_dest_pitch.copy_dest_pitch, bpp_log2);
     }
   } else {
-    REXGPU_ERROR("Tried to resolve to format {}, which is not a ColorFormat",
+    RTGPU_ERROR("Tried to resolve to format {}, which is not a ColorFormat",
                  dest_format_info.name);
     copy_dest_extent_start = copy_dest_base_adjusted;
     copy_dest_extent_end = copy_dest_base_adjusted;
@@ -1056,9 +1056,9 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   // overwrite valid pixels with their neighbors.
   bool fill_half_pixel_offset =
       (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) &&
-      REXCVAR_GET(resolve_resolution_scale_fill_half_pixel_offset) &&
-      REXCVAR_GET(half_pixel_offset) &&
-      !REXCVAR_GET(draw_resolution_scaled_half_pixel_offset) &&
+      RTCVAR_GET(resolve_resolution_scale_fill_half_pixel_offset) &&
+      RTCVAR_GET(half_pixel_offset) &&
+      !RTCVAR_GET(draw_resolution_scaled_half_pixel_offset) &&
       regs.Get<reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero;
   int32_t exp_bias = is_depth ? 0 : rb_copy_dest_info.copy_dest_exp_bias;
   ResolveEdramInfo depth_edram_info;
@@ -1126,7 +1126,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   info_out.rb_color_clear = regs[XE_GPU_REG_RB_COLOR_CLEAR];
   info_out.rb_color_clear_lo = regs[XE_GPU_REG_RB_COLOR_CLEAR_LO];
 
-  REXGPU_TRACE(
+  RTGPU_TRACE(
       "Resolve: {},{} <= x,y < {},{}, {} -> {} at 0x{:08X} (potentially "
       "modified memory range 0x{:08X} to 0x{:08X})",
       x0, y0, x1, y1,
@@ -1202,7 +1202,7 @@ ResolveCopyShaderIndex ResolveInfo::GetCopyShader(uint32_t draw_resolution_scale
     group_count_y_out =
         (height + ((1 << shader_info.group_size_y_log2) - 1)) >> shader_info.group_size_y_log2;
   } else {
-    REXGPU_ERROR("No resolve copy compute shader for the provided configuration");
+    RTGPU_ERROR("No resolve copy compute shader for the provided configuration");
     assert_always();
     group_count_x_out = 0;
     group_count_y_out = 0;
@@ -1211,4 +1211,4 @@ ResolveCopyShaderIndex ResolveInfo::GetCopyShader(uint32_t draw_resolution_scale
   return shader;
 }
 
-}  // namespace rex::graphics::draw_util
+}  // namespace runtime::graphics::draw_util

@@ -1,6 +1,6 @@
 # XenonDash
 
-X360 dashboards → native Linux: `dash.xex`+`xam.xex`+XUI modules recompiled to C++ (derived ReXGlue runtime `runtime/`), native D3D on Vulkan (`ngpu_core`), shaders translated by `xenosrecomp/`, AppImage (Steam Deck).
+X360 dashboards → native Linux: `dash.xex`+`xam.xex`+XUI modules recompiled to C++ (derived Runtime runtime `runtime/`), native D3D on Vulkan (`ngpu_core`), shaders translated by `xenosrecomp/`, AppImage (Steam Deck).
 Front: Kinect 2.0.13604 (`dashboards/2.0.13604.0`), native Kinect sensor, recompiled games. Blades/Metro postponed.
 Resume: this file + `docs/REPRISE.md`; `PLAN.md` and rest on demand.
 
@@ -23,7 +23,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | cmd | effect |
 |---|---|
 | `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
-| `amont` | upstream ReXGlue: fetch `refs/amont/main` (no tags), commits not yet merged (`--tout`), tracked in `PLAN.md` « Maintenance » |
+| `amont` | upstream Runtime: fetch `refs/amont/main` (no tags), commits not yet merged (`--tout`), tracked in `PLAN.md` « Maintenance » |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
 | `build` | runtime (+ codegen of all modules if missing or inputs/codegen changed, `tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`; `ccache` used if installed, shared across worktrees) |
 | `runtime [--force]` | `tools/runtime.py ensure` |

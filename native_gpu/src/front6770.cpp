@@ -37,7 +37,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
 #include "device.h"
 #include "ngpu.h"
@@ -57,12 +57,12 @@ constexpr uint32_t kRegsFirst = 10368, kRegsEnd = 10960;  // groupes de registre
 constexpr uint32_t kCopyDestBase = 0x2319 - 0x2300, kCopyDestPitch = 0x231A - 0x2300;
 constexpr uint32_t kFrontBufferAddress = 0x1F000000;  // adresse fictive du tampon d'image (cle des resolves)
 
-uint8_t* GBase() { return rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(0); }
+uint8_t* GBase() { return runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(0); }
 
 // ---- surveillance des ecritures de la memoire physique (reprise de live_renderer.cpp de Skate1Native) ----
 class PhysicalWriteWatcher : public ng::WriteWatcher {
  public:
-  explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
+  explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
@@ -100,7 +100,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
     }
     return {start, length};
   }
-  rex::memory::Memory* memory_;
+  runtime::memory::Memory* memory_;
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   std::array<std::atomic<uint32_t>, kPages> pages_{};
@@ -162,7 +162,7 @@ bool EnsureCore() {
   if (g.core) return true;
   if (g.init_tried) return false;
   g.init_tried = true;
-  auto* memory = rex::system::kernel_memory();
+  auto* memory = runtime::system::kernel_memory();
   g.watcher = std::make_unique<PhysicalWriteWatcher>(memory);
   auto core = std::make_unique<ng::Core>();
   ng::Profile profile;  // Dashboard : aucune echelle de scene ni liste d'interface (pas d'image elargie)

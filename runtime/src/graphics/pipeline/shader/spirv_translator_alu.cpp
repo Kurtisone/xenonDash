@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cfloat>
@@ -16,11 +16,11 @@
 
 #include <SPIRV/GLSL.std.450.h>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 spv::Id SpirvShaderTranslator::ZeroIfAnyOperandIsZero(spv::Id value, spv::Id operand_0_abs,
                                                       spv::Id operand_1_abs) {
@@ -115,7 +115,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
       !ucode::GetAluVectorOpcodeInfo(instr.vector_opcode).changed_state) {
     return spv::NoResult;
   }
-  uint32_t used_result_component_count = rex::bit_count(used_result_components);
+  uint32_t used_result_component_count = runtime::bit_count(used_result_components);
 
   // Load operand storage without swizzle and sign modifiers.
   // A small shortcut, operands of cube are the same, but swizzled.
@@ -196,7 +196,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
         // Shader Model 3: +0 or denormal * anything = +-0.
         spv::Id different_operands[2] = {multiplicands[0], multiplicands[1]};
         spv::Id different_result = result;
-        uint32_t different_count = rex::bit_count(multiplicands_different);
+        uint32_t different_count = runtime::bit_count(multiplicands_different);
         spv::Id different_type = type_float_vectors_[different_count - 1];
         // Extract the different components, if not all are different.
         if (multiplicands_different != used_result_components) {
@@ -204,7 +204,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
           uint32_t components_remaining = used_result_components;
           for (uint32_t i = 0; i < used_result_component_count; ++i) {
             uint32_t component;
-            rex::bit_scan_forward(components_remaining, &component);
+            runtime::bit_scan_forward(components_remaining, &component);
             components_remaining &= ~(uint32_t(1) << component);
             if (multiplicands_different & (1 << component)) {
               uint_vector_temp_.push_back(i);
@@ -253,7 +253,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
             unsigned int different_shuffle_index = used_result_component_count;
             for (uint32_t i = 0; i < used_result_component_count; ++i) {
               uint32_t component;
-              rex::bit_scan_forward(components_remaining, &component);
+              runtime::bit_scan_forward(components_remaining, &component);
               components_remaining &= ~(uint32_t(1) << component);
               shuffle_op->addImmediateOperand(
                   (multiplicands_different & (1 << component)) ? different_shuffle_index++ : i);
@@ -263,7 +263,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
           } else {
             result = builder_->createCompositeInsert(
                 different_result, result, result_type,
-                rex::bit_count(used_result_components & (multiplicands_different - 1)));
+                runtime::bit_count(used_result_components & (multiplicands_different - 1)));
           }
         } else {
           result = different_result;
@@ -382,7 +382,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
                 ? maxa_operand_0_w
                 : builder_->createCompositeExtract(operand_0, type_float_, i);
         uint32_t component_index;
-        rex::bit_scan_forward(components_remaining, &component_index);
+        runtime::bit_scan_forward(components_remaining, &component_index);
         components_remaining &= ~(uint32_t(1) << component_index);
         if (!(identical & (1 << component_index))) {
           spv::Id operand_1_component = builder_->createCompositeExtract(operand_1, type_float_, i);
@@ -626,7 +626,7 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
       assert_true(id_vector_temp_.size() == used_result_component_count);
       if (used_result_components & 0b0100) {
         // Multiply the major axis by 2.
-        spv::Id& ma2 = id_vector_temp_[rex::bit_count(used_result_components & ((1 << 2) - 1))];
+        spv::Id& ma2 = id_vector_temp_[runtime::bit_count(used_result_components & ((1 << 2) - 1))];
         ma2 = builder_->createNoContractionBinOp(spv::OpFMul, type_float_,
                                                  builder_->makeFloatConstant(2.0f), ma2);
       }
@@ -653,11 +653,11 @@ spv::Id SpirvShaderTranslator::ProcessVectorAluOperation(
       assert_not_zero(components_remaining);
       spv::Id operand = ApplyOperandModifiers(operand_storage[0], instr.vector_operands[0]);
       uint32_t component;
-      rex::bit_scan_forward(components_remaining, &component);
+      runtime::bit_scan_forward(components_remaining, &component);
       components_remaining &= ~(uint32_t(1) << component);
       spv::Id result = builder_->createCompositeExtract(operand, type_float_,
                                                         static_cast<unsigned int>(component));
-      while (rex::bit_scan_forward(components_remaining, &component)) {
+      while (runtime::bit_scan_forward(components_remaining, &component)) {
         components_remaining &= ~(uint32_t(1) << component);
         result = builder_->createBinBuiltinCall(
             type_float_, ext_inst_glsl_std_450_, GLSLstd450NMax, result,
@@ -1198,4 +1198,4 @@ spv::Id SpirvShaderTranslator::ProcessScalarAluOperation(
   return spv::NoResult;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

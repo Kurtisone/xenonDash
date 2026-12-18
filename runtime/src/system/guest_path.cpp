@@ -9,27 +9,27 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/system/guest_path.h>
+#include <runtime/system/guest_path.h>
 
 #include <algorithm>
 #include <cctype>
 
-#include <rex/string/utf8.h>
+#include <runtime/string/utf8.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 std::string NormalizeGuestPath(std::string_view path) {
   // Manifest / config consumers expect POSIX-style guest paths: forward
   // slashes, no device prefix, lowercase. The runtime VFS tolerates either
   // separator, so converting backslashes here keeps writers (TOML) happy.
-  std::string result = rex::string::utf8_fix_path_separators(path, U'/');
+  std::string result = runtime::string::utf8_fix_path_separators(path, U'/');
 
   auto colon = result.find(':');
   if (colon != std::string::npos && colon + 1 < result.size() && result[colon + 1] == '/') {
     result.erase(0, colon + 2);
   }
 
-  result = rex::string::utf8_canonicalize_path(result, U'/');
+  result = runtime::string::utf8_canonicalize_path(result, U'/');
 
   while (!result.empty() && result.front() == '/') {
     result.erase(result.begin());
@@ -41,4 +41,4 @@ std::string NormalizeGuestPath(std::string_view path) {
   return result;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

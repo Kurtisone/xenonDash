@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <climits>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/system/lzx.h>
-#include <rex/system/util/xex2_info.h>
-#include <rex/types.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/system/lzx.h>
+#include <runtime/system/util/xex2_info.h>
+#include <runtime/types.h>
 
 #include <lzx.h>
 #include <mspack.h>
@@ -102,7 +102,7 @@ int lzx_decompress(const void* lzx_data, size_t lzx_len, void* dest, size_t dest
   int result_code = 1;
 
   uint32_t window_bits;
-  if (!rex::bit_scan_forward(window_size, &window_bits)) {
+  if (!runtime::bit_scan_forward(window_size, &window_bits)) {
     return result_code;
   }
 
@@ -147,7 +147,7 @@ int lzx_decompress(const void* lzx_data, size_t lzx_len, void* dest, size_t dest
   return result_code;
 }
 
-int lzxdelta_apply_patch(rex::xex2_delta_patch* patch, size_t patch_len, uint32_t window_size,
+int lzxdelta_apply_patch(runtime::xex2_delta_patch* patch, size_t patch_len, uint32_t window_size,
                          void* dest) {
   void* patch_end = (char*)patch + patch_len;
   auto* cur_patch = patch;
@@ -181,7 +181,7 @@ int lzxdelta_apply_patch(rex::xex2_delta_patch* patch, size_t patch_len, uint32_
     }
 
     cur_patch++;
-    cur_patch = (rex::xex2_delta_patch*)((char*)cur_patch + patch_sz);  // TODO: make this less ugly
+    cur_patch = (runtime::xex2_delta_patch*)((char*)cur_patch + patch_sz);  // TODO: make this less ugly
   }
 
   return 0;

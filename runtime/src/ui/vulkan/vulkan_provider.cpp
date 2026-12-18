@@ -6,42 +6,42 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ui/graphics_device_list.h>
-#include <rex/ui/vulkan/immediate_drawer.h>
-#include <rex/ui/vulkan/presenter.h>
-#include <rex/ui/vulkan/provider.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/ui/graphics_device_list.h>
+#include <runtime/ui/vulkan/immediate_drawer.h>
+#include <runtime/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/provider.h>
 
-REXCVAR_DEFINE_BOOL(vulkan_validation_enabled, false, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_validation_enabled, false, "UI/Vulkan",
                     "Enable Vulkan validation layers")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_INT32(vulkan_device, -1, "UI/Vulkan", "Vulkan device index (-1 for auto selection)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_INT32(vulkan_device, -1, "UI/Vulkan", "Vulkan device index (-1 for auto selection)")
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(vulkan_prefer_geometry_shader, true, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_prefer_geometry_shader, true, "UI/Vulkan",
                     "Prefer physical devices supporting geometryShader when auto-selecting")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(
     vulkan_prefer_fragment_stores_and_atomics, true, "UI/Vulkan",
     "Prefer physical devices supporting fragmentStoresAndAtomics when auto-selecting")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_prefer_vertex_pipeline_stores_and_atomics, true, "UI/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_prefer_vertex_pipeline_stores_and_atomics, true, "UI/Vulkan",
                     "Prefer physical devices supporting vertexPipelineStoresAndAtomics when "
                     "auto-selecting")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_prefer_fill_mode_non_solid, true, "UI/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_prefer_fill_mode_non_solid, true, "UI/Vulkan",
                     "Prefer physical devices supporting fillModeNonSolid when auto-selecting")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -50,7 +50,7 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
   std::unique_ptr<VulkanProvider> provider(new VulkanProvider());
 
   provider->vulkan_instance_ =
-      VulkanInstance::Create(with_presentation, REXCVAR_GET(vulkan_validation_enabled));
+      VulkanInstance::Create(with_presentation, RTCVAR_GET(vulkan_validation_enabled));
   if (!provider->vulkan_instance_) {
     return nullptr;
   }
@@ -59,13 +59,13 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
   provider->vulkan_instance_->EnumeratePhysicalDevices(physical_devices);
 
   if (physical_devices.empty()) {
-    REXLOG_WARN("No Vulkan physical devices available");
+    RTLOG_WARN("No Vulkan physical devices available");
     return nullptr;
   }
 
   const VulkanInstance::Functions& ifn = provider->vulkan_instance_->functions();
 
-  REXLOG_WARN(
+  RTLOG_WARN(
       "Available Vulkan physical devices (use the 'vulkan_device' "
       "configuration variable to force a specific device):");
   {
@@ -76,25 +76,25 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
       VkPhysicalDeviceProperties physical_device_properties;
       ifn.vkGetPhysicalDeviceProperties(physical_devices[physical_device_index],
                                         &physical_device_properties);
-      REXLOG_WARN("* {}: {}", physical_device_index, physical_device_properties.deviceName);
+      RTLOG_WARN("* {}: {}", physical_device_index, physical_device_properties.deviceName);
       device_list.device_names.push_back(physical_device_properties.deviceName);
     }
     SetGraphicsDeviceList(std::move(device_list));
   }
 
-  if (REXCVAR_GET(vulkan_device) >= 0 &&
-      uint32_t(REXCVAR_GET(vulkan_device)) < physical_devices.size()) {
+  if (RTCVAR_GET(vulkan_device) >= 0 &&
+      uint32_t(RTCVAR_GET(vulkan_device)) < physical_devices.size()) {
     provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
-        provider->vulkan_instance_.get(), physical_devices[REXCVAR_GET(vulkan_device)],
+        provider->vulkan_instance_.get(), physical_devices[RTCVAR_GET(vulkan_device)],
         with_gpu_emulation, with_presentation);
   }
 
   if (!provider->vulkan_device_) {
     std::vector<VkPhysicalDevice> physical_devices_ordered = physical_devices;
-    bool prefer_geometry_shader = REXCVAR_GET(vulkan_prefer_geometry_shader);
-    bool prefer_fragment_stores = REXCVAR_GET(vulkan_prefer_fragment_stores_and_atomics);
-    bool prefer_vertex_stores = REXCVAR_GET(vulkan_prefer_vertex_pipeline_stores_and_atomics);
-    bool prefer_fill_mode_non_solid = REXCVAR_GET(vulkan_prefer_fill_mode_non_solid);
+    bool prefer_geometry_shader = RTCVAR_GET(vulkan_prefer_geometry_shader);
+    bool prefer_fragment_stores = RTCVAR_GET(vulkan_prefer_fragment_stores_and_atomics);
+    bool prefer_vertex_stores = RTCVAR_GET(vulkan_prefer_vertex_pipeline_stores_and_atomics);
+    bool prefer_fill_mode_non_solid = RTCVAR_GET(vulkan_prefer_fill_mode_non_solid);
     if (physical_devices.size() > 1) {
       struct PhysicalDeviceScore {
         VkPhysicalDevice physical_device;
@@ -158,7 +158,7 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
     }
 
     if (!provider->vulkan_device_) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Couldn't choose a compatible Vulkan physical device or initialize a "
           "Vulkan logical device");
       return nullptr;
@@ -202,4 +202,4 @@ std::unique_ptr<ImmediateDrawer> VulkanProvider::CreateImmediateDrawer() {
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

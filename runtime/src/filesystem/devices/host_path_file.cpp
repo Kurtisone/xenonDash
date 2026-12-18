@@ -6,22 +6,22 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/host_path_entry.h>
-#include <rex/filesystem/devices/host_path_file.h>
+#include <runtime/filesystem/devices/host_path_entry.h>
+#include <runtime/filesystem/devices/host_path_file.h>
 
 #include <algorithm>
 #include <string>
 #include <string_view>
 
-#include <rex/cvar.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/flags.h>
-#include <rex/logging.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/flags.h>
+#include <runtime/logging.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 namespace {
 
@@ -50,27 +50,27 @@ bool LooksLikeTeamProfileBackgroundPath(std::string_view path) {
 }
 
 bool ConsumeFeAssetLogBudget() {
-  const int32_t remaining = REXCVAR_GET(filesystem_debug_log_fe_asset_ops_remaining);
+  const int32_t remaining = RTCVAR_GET(filesystem_debug_log_fe_asset_ops_remaining);
   if (remaining <= 0) {
     return false;
   }
-  REXCVAR_SET(filesystem_debug_log_fe_asset_ops_remaining, remaining - 1);
+  RTCVAR_SET(filesystem_debug_log_fe_asset_ops_remaining, remaining - 1);
   return true;
 }
 
 bool ConsumeTeamProfileBackgroundLogBudget() {
-  const int32_t remaining = REXCVAR_GET(filesystem_debug_log_team_profile_background_remaining);
+  const int32_t remaining = RTCVAR_GET(filesystem_debug_log_team_profile_background_remaining);
   if (remaining <= 0) {
     return false;
   }
-  REXCVAR_SET(filesystem_debug_log_team_profile_background_remaining, remaining - 1);
+  RTCVAR_SET(filesystem_debug_log_team_profile_background_remaining, remaining - 1);
   return true;
 }
 
 }  // namespace
 
 HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
-                           std::unique_ptr<rex::filesystem::FileHandle> file_handle)
+                           std::unique_ptr<runtime::filesystem::FileHandle> file_handle)
     : File(file_access, entry), file_handle_(std::move(file_handle)) {}
 
 HostPathFile::~HostPathFile() = default;
@@ -88,14 +88,14 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   if (file_handle_->Read(byte_offset, buffer.data(), buffer.size(), out_bytes_read)) {
     if (entry_ && LooksLikeTeamProfileBackgroundPath(entry_->absolute_path()) &&
         ConsumeTeamProfileBackgroundLogBudget()) {
-      REXFS_WARN(
+      RTFS_WARN(
           "Team profile BG diagnostic: op=read, path='{}', offset={:X}, requested={:X}, read={:X}",
           entry_->absolute_path(), byte_offset, buffer.size(),
           out_bytes_read ? *out_bytes_read : 0);
     }
     if (entry_ && LooksLikeSkaterPreviewAssetPath(entry_->absolute_path()) &&
         ConsumeFeAssetLogBudget()) {
-      REXFS_WARN(
+      RTFS_WARN(
           "FE asset diagnostic: op=read, path='{}', offset={:X}, requested={:X}, read={:X}",
           entry_->absolute_path(), byte_offset, buffer.size(),
           out_bytes_read ? *out_bytes_read : 0);
@@ -136,4 +136,4 @@ X_STATUS HostPathFile::SetLength(size_t length) {
   }
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

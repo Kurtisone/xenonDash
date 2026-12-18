@@ -9,11 +9,11 @@
 #include <string_view>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
 
 #include "dash_xam_redirect.h"
 #include "dash_xam_runtime.h"
@@ -40,12 +40,12 @@ uint32_t XexVersion(const fs::path& xex) {
   return 0;
 }
 
-bool Start(rex::Runtime* runtime, const Options& o) {
+bool Start(runtime::Runtime* runtime, const Options& o) {
   const char* module_env = std::getenv("DASH_XAM_MODULE");
   if (!module_env) return false;
   auto* ks = runtime->kernel_state();
   if (!ks->FindRecompiledModule("xam.xex")) {
-    REXLOG_WARN("[xamhost] DASH_XAM_MODULE défini mais aucun module xam.xex enregistré : XAM recompilé non chargé");
+    RTLOG_WARN("[xamhost] DASH_XAM_MODULE défini mais aucun module xam.xex enregistré : XAM recompilé non chargé");
     return false;
   }
   auto* vfs = runtime->file_system();
@@ -55,7 +55,7 @@ bool Start(rex::Runtime* runtime, const Options& o) {
     dash::xamrt::SetDataRoot(o.data_root);
     dash::xamrt::MountTitleDevices(vfs, o.data_root, o.game_root);
     kernel_version = XexVersion(o.data_root / "flash" / "dash.xex");
-    if (!kernel_version) REXLOG_WARN("[xamhost] version du Dashboard illisible ({}) : XboxKrnlVersion du jeu", (o.data_root / "flash" / "dash.xex").string());
+    if (!kernel_version) RTLOG_WARN("[xamhost] version du Dashboard illisible ({}) : XboxKrnlVersion du jeu", (o.data_root / "flash" / "dash.xex").string());
   } else {
     dash::xamrt::MountXamDevices(vfs);
     dash::xamrt::MountSystemExtPartition(vfs, o.data_root / "SystemExtPartition");
@@ -70,7 +70,7 @@ bool Start(rex::Runtime* runtime, const Options& o) {
     std::string module_path = std::string(dash::xamrt::ModulePrefix()) + "\\xam.xex";
     if (const char* alt = std::getenv("DASH_XAM_ALT"); alt && *alt) module_path = std::string(dash::xamrt::ModulePrefix()) + "\\" + alt;
     auto xam = ks->LoadUserModule(module_path, run_entry);
-    REXLOG_INFO("[dash] module xam.xex recompilé ({}) : {}", module_path, xam ? "chargé" : "ÉCHEC");
+    RTLOG_INFO("[dash] module xam.xex recompilé ({}) : {}", module_path, xam ? "chargé" : "ÉCHEC");
     if (xam) dash::xamrt::SetXamImageRange(xam->xex_module()->base_address(), xam->xex_module()->image_size());
     // Palier E : redirection des imports XAM (DASH_XAM_REDIRECT ; en mode titre, tous), voir dash_xam_redirect.h.
     dash::xamredir::Configure(ks, resolver, xam.get());

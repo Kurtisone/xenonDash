@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/floating_point.cpp
+ * @file        rtcodegen/builders/floating_point.cpp
  * @brief       PPC floating point instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -12,7 +12,7 @@
 #include "builder_context.h"
 #include "helpers.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // Sign Manipulation
@@ -304,4 +304,4 @@ bool build_fsel(BuilderContext& ctx) {
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -18,7 +18,7 @@
 // du matériel (capteur « présent » simulé : mêmes réponses PsCam/Detroit/Mca, sans libusb ; moteur et accéléromètre à zéro).
 // Sans libusb à la compilation (DASH_HAVE_LIBUSB non défini) ou sans accès au matériel : « capteur absent ».
 
-#include <rex/exit_hooks.h>
+#include <runtime/exit_hooks.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -44,19 +44,19 @@
 
 #include <fmt/format.h>
 
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/devices/stfs_container_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/file.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/runtime.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/devices/stfs_container_device.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/file.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/runtime.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "kernel_runtime_fn.h"
 #include "dash_xam_runtime.h"
@@ -224,19 +224,19 @@ bool ReadUserAudioFirmware(std::vector<uint8_t>* out, fs::path* from) {
   for (const fs::path& pkg : {root / "SystemExtPartition" / rel, root / rel}) {
     std::error_code ec;
     if (!fs::is_regular_file(pkg, ec)) continue;
-    rex::filesystem::StfsContainerDevice dev("", pkg);
+    runtime::filesystem::StfsContainerDevice dev("", pkg);
     if (!dev.Initialize()) continue;
-    rex::filesystem::Entry* e = dev.ResolvePath("audios.bin");
+    runtime::filesystem::Entry* e = dev.ResolvePath("audios.bin");
     if (!e || e->size() < 48 || e->size() > (4u << 20)) continue;
-    rex::filesystem::File* f = nullptr;
-    if (e->Open(rex::filesystem::FileAccess::kFileReadData, &f) != 0 || !f) continue;
+    runtime::filesystem::File* f = nullptr;
+    if (e->Open(runtime::filesystem::FileAccess::kFileReadData, &f) != 0 || !f) continue;
     out->assign(e->size(), 0);
     size_t got = 0;
     f->ReadSync(std::span<uint8_t>(out->data(), out->size()), 0, &got);
     f->Destroy();
     auto le = [&](size_t o) { return uint32_t((*out)[o]) | uint32_t((*out)[o + 1]) << 8 | uint32_t((*out)[o + 2]) << 16 | uint32_t((*out)[o + 3]) << 24; };
     if (got != out->size() || le(0) != 0xCA77F00Du || le(0x10) != out->size()) {
-      REXLOG_WARN("[kinect] {} : audios.bin illisible ou incohérent (lu {}, taille annoncée {})", pkg.string(), got,
+      RTLOG_WARN("[kinect] {} : audios.bin illisible ou incohérent (lu {}, taille annoncée {})", pkg.string(), got,
                   got >= 48 ? le(0x10) : 0);
       continue;
     }
@@ -265,24 +265,24 @@ void MountPackage() {
       if (real_fw) a.write(reinterpret_cast<const char*>(fw.data()), static_cast<std::streamsize>(fw.size()));
       else a.write(reinterpret_cast<const char*>(audios), sizeof(audios));
       if (!f || !a) {
-        REXLOG_WARN("[kinect] paquet synthétique : écriture impossible dans {}", dir.string());
+        RTLOG_WARN("[kinect] paquet synthétique : écriture impossible dans {}", dir.string());
         return;
       }
     }
-    auto* vfs = REX_KERNEL_FS();
+    auto* vfs = RT_KERNEL_FS();
     const std::string device = "\\Device\\NatalDevicePackage";
-    auto dev = std::make_unique<rex::filesystem::HostPathDevice>(device, dir, true);
+    auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(device, dir, true);
     if (!dev->Initialize() || !vfs->RegisterDevice(std::move(dev))) {
-      REXLOG_WARN("[kinect] paquet synthétique : montage de {} impossible", dir.string());
+      RTLOG_WARN("[kinect] paquet synthétique : montage de {} impossible", dir.string());
       return;
     }
     vfs->RegisterSymbolicLink("NATALDEVICEPACKAGE:", device);
     if (real_fw)
-      REXLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: monté depuis {} (versions 0 ; audios.bin de {} : {} o, version {}.{}.{}.{})",
+      RTLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: monté depuis {} (versions 0 ; audios.bin de {} : {} o, version {}.{}.{}.{})",
                   dir.string(), fw_from.string(), fw.size(), fw[6] | fw[7] << 8, fw[4] | fw[5] << 8, fw[8] | fw[9] << 8,
                   fw[10] | fw[11] << 8);
     else
-      REXLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: synthétique (versions 0, audios.bin vide) monté depuis {}", dir.string());
+      RTLOG_INFO("[kinect] paquet NATALDEVICEPACKAGE: synthétique (versions 0, audios.bin vide) monté depuis {}", dir.string());
   });
 }
 
@@ -355,7 +355,7 @@ bool LoadReplay(const std::string& dir) {
       const auto sz = fs::file_size(fs::path(dir) / fmt::format("{}_{:04}.bin", names[k], i), ec);
       if (ec) break;
       if (sz != sizes[k]) {
-        REXLOG_WARN("[kinect] rejeu : {}_{:04}.bin a {} octets (attendu {}) : ignoré", names[k], i, sz, sizes[k]);
+        RTLOG_WARN("[kinect] rejeu : {}_{:04}.bin a {} octets (attendu {}) : ignoré", names[k], i, sz, sizes[k]);
         break;
       }
       rp.count[k]++;
@@ -374,10 +374,10 @@ bool LoadReplay(const std::string& dir) {
     else if (std::sscanf(line.c_str(), "first_color_index=%u", &v) == 1) rp.first_index[1] = v;
   }
   if (rp.count[0] == 0 || rp.count[1] == 0) {
-    REXLOG_WARN("[kinect] rejeu : {} ne contient pas d'images (depth_NNNN.bin / color_NNNN.bin)", dir);
+    RTLOG_WARN("[kinect] rejeu : {} ne contient pas d'images (depth_NNNN.bin / color_NNNN.bin)", dir);
     return false;
   }
-  REXLOG_INFO("[kinect] REJEU de {} : {} images de profondeur et {} de couleur en boucle (caméra bcd 0x{:04X}), sans matériel", dir,
+  RTLOG_INFO("[kinect] REJEU de {} : {} images de profondeur et {} de couleur en boucle (caméra bcd 0x{:04X}), sans matériel", dir,
               rp.count[0], rp.count[1], rp.bcd);
   return true;
 }
@@ -447,14 +447,14 @@ const DepthCal& Cal() {
     }
 #ifdef DASH_HAVE_LIBUSB
     else if (S().host && S().host->Info(Device::Camera).open && !S().host->FetchRegInfoRaw(&c->reg)) {
-      REXLOG_WARN("[kinect] registration (opcode 0x16 id 0x40) illisible : {}", S().host->LastError());
+      RTLOG_WARN("[kinect] registration (opcode 0x16 id 0x40) illisible : {}", S().host->LastError());
       c->reg.clear();
     }
 #endif
     if (c->reg.size() < 118) c->reg.clear();
     c->full = !c->reg.empty();
     if (const char* e = std::getenv("DASH_KINECT_FULLCAL"); e && *e) c->full = std::string_view(e) != "0";
-    REXLOG_INFO("[kinect] calibration servie à dashnui : {} (registration {})", c->full ? "complète (code 14)" : "simple (code 11)",
+    RTLOG_INFO("[kinect] calibration servie à dashnui : {} (registration {})", c->full ? "complète (code 14)" : "simple (code 11)",
                 c->reg.empty() ? "absente" : "du capteur");
     for (int i = 0; i < 2048; ++i) {
       const double m = (i / 4.0 - c->k - 0.375) * c->zpps;
@@ -463,7 +463,7 @@ const DepthCal& Cal() {
       if (d > 0.0) z = 10.0 * (m * c->zpd / d + c->zpd);
       c->t[i] = (i >= 2047 || z < 100.0 || z >= 8192.0) ? 0 : static_cast<uint16_t>(std::lround(z));
     }
-    REXLOG_INFO("[kinect] calibration de profondeur ({}) : émetteur-CMOS {:.3f}, référence {:.1f}, pixel {:.4f}, K {} ; t[600]={} t[800]={} t[1000]={} mm",
+    RTLOG_INFO("[kinect] calibration de profondeur ({}) : émetteur-CMOS {:.3f}, référence {:.1f}, pixel {:.4f}, K {} ; t[600]={} t[800]={} t[1000]={} mm",
                 c->from_device ? "paramètres fixes du capteur" : "valeurs par défaut", c->dcl, c->zpd, c->zpps, c->k, c->t[600], c->t[800], c->t[1000]);
     return c;
   }();
@@ -489,7 +489,7 @@ void InitSensor() {
     Sensor& s = S();
     s.started = true;
     if (EnvOff("DASH_KINECT")) {
-      REXLOG_INFO("[kinect] DASH_KINECT=0 : capteur absent (concentrateur nul)");
+      RTLOG_INFO("[kinect] DASH_KINECT=0 : capteur absent (concentrateur nul)");
       return;
     }
     if (const char* r = std::getenv("DASH_KINECT_REPLAY"); r && *r) {
@@ -498,7 +498,7 @@ void InitSensor() {
         s.usable = true;
         return;
       }
-      REXLOG_WARN("[kinect] DASH_KINECT_REPLAY inutilisable : capteur absent");
+      RTLOG_WARN("[kinect] DASH_KINECT_REPLAY inutilisable : capteur absent");
       return;
     }
     if (const char* r = std::getenv("DASH_KINECT_RECORD"); r && *r) {
@@ -511,17 +511,17 @@ void InitSensor() {
       }
       std::error_code ec;
       fs::create_directories(RP().record_dir, ec);
-      REXLOG_INFO("[kinect] ENREGISTREMENT des {} premières images dans {}", RP().record_n, RP().record_dir);
+      RTLOG_INFO("[kinect] ENREGISTREMENT des {} premières images dans {}", RP().record_n, RP().record_dir);
     }
 #ifdef DASH_HAVE_LIBUSB
     s.host = new dash::kinect::Host;
     if (!s.host->Start()) {
-      REXLOG_INFO("[kinect] libusb inutilisable ({}) : capteur absent", s.host->LastError());
+      RTLOG_INFO("[kinect] libusb inutilisable ({}) : capteur absent", s.host->LastError());
       return;
     }
     s.host->SetHotplugCallback([](Device d, bool present) {
       const char* n = d == Device::Camera ? "caméra" : d == Device::Motor ? "moteur" : "audio";
-      REXLOG_INFO("[kinect] USB : {} {}", n, present ? "branché" : "débranché");
+      RTLOG_INFO("[kinect] USB : {} {}", n, present ? "branché" : "débranché");
       if (d == Device::Audio && !present) MicDeviceGone();
       S().hot_dirty = true;
       S().cv.notify_all();
@@ -529,20 +529,20 @@ void InitSensor() {
     const auto motor = s.host->Info(Device::Motor);
     const auto cam = s.host->Info(Device::Camera);
     const auto aud = s.host->Info(Device::Audio);
-    REXLOG_INFO("[kinect] énumération USB : moteur {}{}, caméra {}{} (bcd 0x{:04X}), audio {}{}",
+    RTLOG_INFO("[kinect] énumération USB : moteur {}{}, caméra {}{} (bcd 0x{:04X}), audio {}{}",
                 motor.present ? "présent" : "absent", motor.open ? " (ouvert)" : "", cam.present ? "présente" : "absente",
                 cam.open ? " (ouverte)" : "", cam.bcd_device, aud.present ? "présent" : "absent", aud.open ? " (ouvert)" : "");
     if (motor.present && !motor.open) {
-      REXLOG_WARN("[kinect] capteur détecté mais inutilisable : {}", motor.error.empty() ? "ouverture impossible" : motor.error);
+      RTLOG_WARN("[kinect] capteur détecté mais inutilisable : {}", motor.error.empty() ? "ouverture impossible" : motor.error);
     }
     if (motor.open) {
       s.usable = true;
-      REXLOG_INFO("[kinect] capteur Kinect 1414 présent et utilisable (HLE noyau)");
+      RTLOG_INFO("[kinect] capteur Kinect 1414 présent et utilisable (HLE noyau)");
     } else if (!motor.present) {
-      REXLOG_INFO("[kinect] aucun capteur Kinect sur le bus USB : capteur absent");
+      RTLOG_INFO("[kinect] aucun capteur Kinect sur le bus USB : capteur absent");
     }
 #else
-    REXLOG_INFO("[kinect] compilé sans libusb : capteur absent");
+    RTLOG_INFO("[kinect] compilé sans libusb : capteur absent");
 #endif
   });
 }
@@ -553,13 +553,13 @@ bool Present() {
 }
 
 // ---- appel des rappels d'état de XAM depuis un fil invité ---------------------------------------------------------------
-void CallGuest(rex::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, const char* what) {
-  auto* ts = rex::runtime::ThreadState::Get();
+void CallGuest(runtime::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, const char* what) {
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts || !cb) return;
   uint8_t* base = ks->memory()->virtual_membase();
   PPCFunc* fn = ks->function_dispatcher()->GetFunction(cb);
   if (!fn) {
-    REXLOG_WARN("[kinect] rappel {} 0x{:08X} : fonction absente", what, cb);
+    RTLOG_WARN("[kinect] rappel {} 0x{:08X} : fonction absente", what, cb);
     return;
   }
   PPCContext ctx = *ts->context();
@@ -571,7 +571,7 @@ void CallGuest(rex::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t 
 
 // Suivi de la machine d'état du capteur de XAM 13604 (sub_819DAAE8) : état global 0x81C2B2A4, drapeaux 0x81C2B2AC (bit 1 = prêt,
 // ce que rend XamNuiIsDeviceReady). Seulement si le rappel du concentrateur est celui de XAM 13604 (0x819DBBE8).
-void WatchXamState(rex::system::KernelState* ks) {
+void WatchXamState(runtime::system::KernelState* ks) {
   constexpr uint32_t kHubCallback13604 = 0x819DBBE8u, kStateAddr = 0x81C2B2A4u, kFlagsAddr = 0x81C2B2ACu;
   static uint32_t last_state = 0xFFFFFFFFu, last_flags = 0xFFFFFFFFu;
   if (S().cb[kHub].addr.load() != kHubCallback13604) return;
@@ -588,7 +588,7 @@ void WatchXamState(rex::system::KernelState* ks) {
     const uint32_t p = R32(base, 0x81BFAA24u);
     if (p && R32(base, p + 748) != 0 && ++ticks >= 10) {  // 1 s d'attente effective
       W32(base, kUpdateChainDoneFlag, 1);
-      REXLOG_INFO("[kinect] XAM état 1 : démarrage système terminé sans chaîne de mise à jour (étape {}) : drapeau 0x{:08X} posé",
+      RTLOG_INFO("[kinect] XAM état 1 : démarrage système terminé sans chaîne de mise à jour (étape {}) : drapeau 0x{:08X} posé",
                   R32(base, p), kUpdateChainDoneFlag);
     }
   }
@@ -599,23 +599,23 @@ void WatchXamState(rex::system::KernelState* ks) {
       last = now;
       const uint32_t p = R32(base, 0x81BFAA24u), g = R32(base, 0x81BFD1A0u);
       if (p)
-        REXLOG_INFO("[kinect-trace] état {} : objet système 0x{:08X} étape={} +636={} +748={} ; global 0x81BFD1A0={} ; chargeur +632={} +640={} +728={} +892={} +900={}",
+        RTLOG_INFO("[kinect-trace] état {} : objet système 0x{:08X} étape={} +636={} +748={} ; global 0x81BFD1A0={} ; chargeur +632={} +640={} +728={} +892={} +900={}",
                     st, p, R32(base, p), R32(base, p + 636), R32(base, p + 748), g, R32(base, p + 632), R32(base, p + 640), R32(base, p + 728),
                     R32(base, p + 892), R32(base, p + 900));
     }
   }
   if (st != last_state || ((fl ^ last_flags) & 0x2u)) {
-    REXLOG_INFO("[kinect] XAM : machine d'état du capteur {} -> {} ; XamNuiIsDeviceReady = {} (drapeaux 0x{:08X})",
+    RTLOG_INFO("[kinect] XAM : machine d'état du capteur {} -> {} ; XamNuiIsDeviceReady = {} (drapeaux 0x{:08X})",
                 last_state == 0xFFFFFFFFu ? std::string("?") : fmt::format("{}", last_state), st, (fl >> 1) & 1, fl);
     if (st == 12)  // état final : mots d'état lus par XamNuiGetDeviceStatus (0x81C2B2C8 = résultat de sub_819DB630, 0x81C07544 = dernier statut)
-      REXLOG_INFO("[kinect] XAM état 12 atteint : statut capteur 0x81C2B2C8 = 0x{:08X} (signé {}), 0x81C07544 = 0x{:08X}", R32(base, 0x81C2B2C8u),
+      RTLOG_INFO("[kinect] XAM état 12 atteint : statut capteur 0x81C2B2C8 = 0x{:08X} (signé {}), 0x81C07544 = 0x{:08X}", R32(base, 0x81C2B2C8u),
                   static_cast<int32_t>(R32(base, 0x81C2B2C8u)), R32(base, 0x81C07544u));
     last_state = st;
     last_flags = fl;
   }
 }
 
-void ArrivalLoop(rex::system::KernelState* ks) {
+void ArrivalLoop(runtime::system::KernelState* ks) {
   Sensor& s = S();
   for (;;) {
     {
@@ -632,7 +632,7 @@ void ArrivalLoop(rex::system::KernelState* ks) {
       if (want) c.absent_timer = false;
       if (want && !c.reported && NowMs() - c.registered_ms.load() >= ArrivalDelayMs()) {
         c.reported = true;
-        REXLOG_INFO("[kinect] {} : arrivée annoncée à XAM (rappel 0x{:08X}, statut 0)", kDevName[d], cb);
+        RTLOG_INFO("[kinect] {} : arrivée annoncée à XAM (rappel 0x{:08X}, statut 0)", kDevName[d], cb);
         CallGuest(ks, cb, 0, 0, kDevName[d]);
       } else if (!want && c.reported) {
         if (!c.absent_timer) {
@@ -641,7 +641,7 @@ void ArrivalLoop(rex::system::KernelState* ks) {
         } else if (now - c.absent_since >= std::chrono::milliseconds(kRemovalDebounceMs)) {
           c.reported = false;
           c.absent_timer = false;
-          REXLOG_INFO("[kinect] {} : retrait annoncé à XAM (rappel 0x{:08X}, statut 0xC000009D)", kDevName[d], cb);
+          RTLOG_INFO("[kinect] {} : retrait annoncé à XAM (rappel 0x{:08X}, statut 0xC000009D)", kDevName[d], cb);
           CallGuest(ks, cb, kStatusNotConnected, 0, kDevName[d]);
         }
       }
@@ -654,9 +654,9 @@ void StartArrivalThread() {
   std::lock_guard<std::mutex> l(s.mu);
   if (s.thread_started) return;
   s.thread_started = true;
-  auto* ks = REX_KERNEL_STATE();
-  static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
-  host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+  auto* ks = RT_KERNEL_STATE();
+  static runtime::system::object_ref<runtime::system::XHostThread> host;  // vit jusqu'à la fin du processus
+  host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks] {
     ArrivalLoop(ks);
     return 0;
   }));
@@ -668,7 +668,7 @@ void StartArrivalThread() {
 void RegisterCallback(Dev d, uint32_t cb) {
   Sensor& s = S();
   const bool present = Present();
-  REXLOG_INFO("[kinect] {} : rappel d'état 0x{:08X} enregistré (capteur {})", kDevName[d], cb, present ? "présent" : "absent");
+  RTLOG_INFO("[kinect] {} : rappel d'état 0x{:08X} enregistré (capteur {})", kDevName[d], cb, present ? "présent" : "absent");
   Cb& c = s.cb[d];
   c.registered_ms.store(NowMs());
   c.addr.store(cb);
@@ -713,13 +713,13 @@ Streams& ST() {
 }
 constexpr uint32_t kDepthBytes = 0x96000u, kVideoBytes = 0x4B000u, kStatusCancelled = 0xC0000120u;
 
-void CallGuest3(rex::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, uint32_t r5) {
-  auto* ts = rex::runtime::ThreadState::Get();
+void CallGuest3(runtime::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, uint32_t r5) {
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts || !cb) return;
   uint8_t* base = ks->memory()->virtual_membase();
   PPCFunc* fn = ks->function_dispatcher()->GetFunction(cb);
   if (!fn) {
-    REXLOG_WARN("[kinect] rappel de flux 0x{:08X} : fonction absente", cb);
+    RTLOG_WARN("[kinect] rappel de flux 0x{:08X} : fonction absente", cb);
     return;
   }
   PPCContext ctx = *ts->context();
@@ -778,20 +778,20 @@ void RecordFrame(int kind, const uint8_t* data, uint32_t nbytes, uint32_t index)
     m << fmt::format("first_{}_index={}\n", name, index);
   }
   const uint32_t done = rp.recorded[kind].fetch_add(1) + 1;
-  if (done == rp.record_n) REXLOG_INFO("[kinect] enregistrement : {} images {} écrites dans {}", done, name, rp.record_dir);
+  if (done == rp.record_n) RTLOG_INFO("[kinect] enregistrement : {} images {} écrites dans {}", done, name, rp.record_dir);
 }
 
 // Vrai si [a, a+n) est entièrement validé (committé et inscriptible) dans la table de tas invitée. On interroge la table invitée, PAS la
 // protection hôte : les pages surveillées en écriture par le GPU sont en lecture seule côté hôte et la faute est traitée par le runtime
 // (invalidation du cache de textures), comme pour une écriture du processeur.
 bool GuestRangeWritable(uint32_t a, uint32_t n) {
-  auto* mem = REX_KERNEL_STATE()->memory();
+  auto* mem = RT_KERNEL_STATE()->memory();
   const uint64_t end = static_cast<uint64_t>(a) + n;
   while (a < end) {
     auto* heap = mem->LookupHeap(a);
-    rex::memory::HeapAllocationInfo hi{};
-    if (!heap || !heap->QueryRegionInfo(a, &hi) || !(hi.state & rex::memory::kMemoryAllocationCommit) ||
-        !(hi.protect & rex::memory::kMemoryProtectWrite) || hi.region_size == 0)
+    runtime::memory::HeapAllocationInfo hi{};
+    if (!heap || !heap->QueryRegionInfo(a, &hi) || !(hi.state & runtime::memory::kMemoryAllocationCommit) ||
+        !(hi.protect & runtime::memory::kMemoryProtectWrite) || hi.region_size == 0)
       return false;
     a = hi.base_address + hi.region_size;
   }
@@ -802,13 +802,13 @@ bool GuestRangeWritable(uint32_t a, uint32_t n) {
 void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t src_bytes, uint32_t index) {
   Streams& st = ST();
   const uint32_t need = kind == 0 ? kDepthBytes : kVideoBytes;
-  uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
+  uint8_t* base = RT_KERNEL_STATE()->memory()->virtual_membase();
   uint32_t status = 0, nbytes = 0;
   if (src_bytes >= need && r.len >= need && !GuestRangeWritable(r.buf, need)) {
     // Tampon libéré / non committé pendant que la requête était en attente (dashnui se réinitialise) : sur la console le DMA écrit dans
     // la RAM sans effet ; ici on annule la requête au lieu d'écrire hors d'un tampon valide.
     static std::atomic<uint32_t> n_bad{0};
-    if (n_bad.fetch_add(1) < 5) REXLOG_WARN("[kinect] flux {} : tampon invité 0x{:08X} (+0x{:X}) non committé, requête 0x{:08X} annulée", kind, r.buf, need, r.block);
+    if (n_bad.fetch_add(1) < 5) RTLOG_WARN("[kinect] flux {} : tampon invité 0x{:08X} (+0x{:X}) non committé, requête 0x{:08X} annulée", kind, r.buf, need, r.block);
     status = kStatusCancelled;
   } else if (src_bytes >= need && r.len >= need) {
     if (kind == 0 && DepthInMm()) {  // valeurs brutes de 11 bits -> profondeur en mm (même table que le code 11) ; l'enregistrement garde le brut
@@ -921,7 +921,7 @@ void ColorCamWorker() {
     const bool ok = S().host && S().host->IsOpen(Device::Camera) && S().host->ApplyColorControl(want, &got);
     static std::atomic<int> n{0};
     if (n.fetch_add(1) < 12 || !ok)
-      REXLOG_INFO("[kinect] caméra couleur : {} demandé (gain {:.2f}×, {:.1f} ms) -> {} (gain {:.2f}×, {:.1f} ms{})", want.manual ? "manuel" : "automatique",
+      RTLOG_INFO("[kinect] caméra couleur : {} demandé (gain {:.2f}×, {:.1f} ms) -> {} (gain {:.2f}×, {:.1f} ms{})", want.manual ? "manuel" : "automatique",
                   want.gain, want.exposure_ms, ok ? "appliqué" : "échec", got.gain, got.exposure_ms, got.manual ? "" : ", auto");
     std::lock_guard<std::mutex> l(c.mu);
     c.applied_gen = gen;
@@ -953,7 +953,7 @@ void ColorCamSet(const uint32_t* w) {
   }
   static std::atomic<int> n{0};
   if (n.fetch_add(1) < 40)
-    REXLOG_INFO("[kinect] PsCam code 35 : caméra {} gain {:.3f}× (R/B {:.3f}/{:.3f}), temps {:.2f} ms, compensation {:.2f} (drapeaux 0x{:X}, +24 {})",
+    RTLOG_INFO("[kinect] PsCam code 35 : caméra {} gain {:.3f}× (R/B {:.3f}/{:.3f}), temps {:.2f} ms, compensation {:.2f} (drapeaux 0x{:X}, +24 {})",
                 manual ? "manuelle" : "automatique", gain, Fix16(w[12]), Fix16(w[14]), exp_ms, Fix16(w[5]), w[0], w[6]);
 #ifdef DASH_HAVE_LIBUSB
   if (!S().replay && S().host) {
@@ -1094,7 +1094,7 @@ void MicFill(uint8_t* base, uint32_t b, const MicFrame& m) {
 // Annule les requêtes en attente (flux arrêté, capteur retiré) : achèvement avec `status` par le fil invité.
 void MicCancel(uint32_t status) {
   Streams& st = ST();
-  const uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  const uint8_t* base = RT_KERNEL_MEMORY()->virtual_membase();
   std::lock_guard<std::mutex> l(st.mu);
   for (uint32_t b : MI().pend) st.done.push_back({b, R32(base, b + 16), status, 0, -1});
   MI().pend.clear();
@@ -1123,7 +1123,7 @@ void RecordMic(const dash::kinect::AudioFrame& f) {
   o.write(reinterpret_cast<const char*>(f.cancelled), 512);
   o.write(reinterpret_cast<const char*>(f.mic), 4096);
   if (++rp.mic_recorded == rp.record_mic_frames)
-    REXLOG_INFO("[kinect] ENREGISTREMENT micro : {} trames ({:.1f} s) dans {}/mic.bin", rp.mic_recorded, rp.mic_recorded / 62.5, rp.record_dir);
+    RTLOG_INFO("[kinect] ENREGISTREMENT micro : {} trames ({:.1f} s) dans {}/mic.bin", rp.mic_recorded, rp.mic_recorded / 62.5, rp.record_dir);
 }
 
 void OnMicFrame(const dash::kinect::AudioFrame& f) {
@@ -1171,7 +1171,7 @@ void OnMicFrame(const dash::kinect::AudioFrame& f) {
 }
 #endif
 
-void StreamLoop(rex::system::KernelState* ks) {
+void StreamLoop(runtime::system::KernelState* ks) {
   Streams& st = ST();
   auto last_log = std::chrono::steady_clock::now();
   uint32_t last_n[2] = {0, 0};
@@ -1191,11 +1191,11 @@ void StreamLoop(rex::system::KernelState* ks) {
     if (s.host) {
       if (stop) {
         s.host->StopStreams();
-        REXLOG_INFO("[kinect] flux caméra arrêtés (demande de dashnui, code 2)");
+        RTLOG_INFO("[kinect] flux caméra arrêtés (demande de dashnui, code 2)");
       }
       if (start[0] && !s.host->DepthRunning()) {
         const bool ok = s.host->StartDepth();
-        REXLOG_INFO("[kinect] flux de profondeur 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
+        RTLOG_INFO("[kinect] flux de profondeur 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
         if (!ok) {
           std::lock_guard<std::mutex> l(st.mu);
           st.want[0] = false;
@@ -1203,7 +1203,7 @@ void StreamLoop(rex::system::KernelState* ks) {
       }
       if (start[1] && !s.host->VideoRunning()) {
         const bool ok = s.host->StartVideo();
-        REXLOG_INFO("[kinect] flux couleur (Bayer) 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
+        RTLOG_INFO("[kinect] flux couleur (Bayer) 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
         if (!ok) {
           std::lock_guard<std::mutex> l(st.mu);
           st.want[1] = false;
@@ -1225,7 +1225,7 @@ void StreamLoop(rex::system::KernelState* ks) {
       const bool want = MI().on.load();
       if (want != capture_set && S().cb[kHub].addr.load() == 0x819DBBE8u) {
         CallGuest(ks, 0x818CBA98u, want ? 1 : 0, 0, "XamVoiceSetAudioCaptureRoutine");
-        REXLOG_INFO("[kinect] micro : routine de capture déclarée à XAM (sub_818CBA98({})) ; [81C06A70] = {}", want ? 1 : 0,
+        RTLOG_INFO("[kinect] micro : routine de capture déclarée à XAM (sub_818CBA98({})) ; [81C06A70] = {}", want ? 1 : 0,
                     R32(ks->memory()->virtual_membase(), 0x81C06A70u));
         capture_set = want;
       }
@@ -1262,7 +1262,7 @@ void StreamLoop(rex::system::KernelState* ks) {
           line += SafeR32(mem, a, &v) ? fmt::format(" {:08X}={:08X}", a, v) : fmt::format(" {:08X}=?", a);
           pos = comma + 1;
         }
-        REXLOG_INFO("[kinect-peek]{}", line);
+        RTLOG_INFO("[kinect-peek]{}", line);
       }
     }
     if (now - last_log >= std::chrono::seconds(1)) {
@@ -1274,14 +1274,14 @@ void StreamLoop(rex::system::KernelState* ks) {
           std::lock_guard<std::mutex> l(st.mu);
           pend = MI().pend.size();
         }
-        REXLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {}) ; crêtes : traité {}/32767, micros {}/2^31{}",
+        RTLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {}) ; crêtes : traité {}/32767, micros {}/2^31{}",
                     (nm - last_mic) / secs, nm, MI().dropped.load(), pend, MI().peak_proc.exchange(0), MI().peak_mic.exchange(0),
                     MI().mute ? " ; coupé (Mca 33)" : "");
         last_mic = nm;
       }
       const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();
       if (n0 != last_n[0] || n1 != last_n[1])
-        REXLOG_INFO("[kinect] images remises aux rappels de dashnui : profondeur {:.1f}/s, couleur {:.1f}/s (totaux {} et {}, perdues {} et {})",
+        RTLOG_INFO("[kinect] images remises aux rappels de dashnui : profondeur {:.1f}/s, couleur {:.1f}/s (totaux {} et {}, perdues {} et {})",
                     (n0 - last_n[0]) / secs, (n1 - last_n[1]) / secs, n0, n1, st.dropped[0].load(), st.dropped[1].load());
       last_n[0] = n0;
       last_n[1] = n1;
@@ -1298,9 +1298,9 @@ void EnsureStreamThread() {
     if (st.guest_started) return;
     st.guest_started = true;
   }
-  auto* ks = REX_KERNEL_STATE();
-  static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
-  host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+  auto* ks = RT_KERNEL_STATE();
+  static runtime::system::object_ref<runtime::system::XHostThread> host;  // vit jusqu'à la fin du processus
+  host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks] {
     StreamLoop(ks);
     return 0;
   }));
@@ -1328,24 +1328,24 @@ void AudioBringUp(int state, uint32_t entry) {
   s.audio_loading = true;
   if (state == 1) {
     ok = s.host->AudioExecute(entry);
-    REXLOG_INFO("[kinect] audio : firmware lancé en 0x{:08X} ({}) ; attente de la ré-énumération", entry,
+    RTLOG_INFO("[kinect] audio : firmware lancé en 0x{:08X} ({}) ; attente de la ré-énumération", entry,
                 ok ? std::string("ok") : s.host->LastError());
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }
   if (ok) ok = s.host->WaitAudioFirmware(10000);
-  if (!ok) REXLOG_WARN("[kinect] audio : firmware non actif après 10 s ({})", s.host->LastError());
+  if (!ok) RTLOG_WARN("[kinect] audio : firmware non actif après 10 s ({})", s.host->LastError());
   if (ok) {
     s.host->SetAudioCallback([](const dash::kinect::AudioFrame& f) { OnMicFrame(f); });
     MI().have_t0 = false;
     MI().on = true;
     ok = s.host->StartAudio();
     if (!ok) MI().on = false;
-    REXLOG_INFO("[kinect] audio : flux des micros (iso 0x82/0x02) {}", ok ? std::string("démarré") : "en échec : " + s.host->LastError());
+    RTLOG_INFO("[kinect] audio : flux des micros (iso 0x82/0x02) {}", ok ? std::string("démarré") : "en échec : " + s.host->LastError());
     if (ok)
       std::thread([] {  // bilan à 3 s : paquets reçus, trames
         std::this_thread::sleep_for(std::chrono::seconds(3));
         const auto a = S().host->GetAudioStats();
-        REXLOG_INFO("[kinect] audio : {} paquets IN, {} en erreur, {} rejetés, {} trames, {} fenêtres perdues, {} paquets OUT",
+        RTLOG_INFO("[kinect] audio : {} paquets IN, {} en erreur, {} rejetés, {} trames, {} fenêtres perdues, {} paquets OUT",
                     a.iso_packets, a.iso_errors, a.bad_packets, a.frames, a.lost_windows, a.out_packets);
       }).detach();
   }
@@ -1370,17 +1370,17 @@ void FirmwarePage(uint8_t* base, uint32_t b) {
       s.fw_state = 4;
     } else if (s.host->AudioFirmwareRunning()) {
       s.fw_state = 2;
-      REXLOG_INFO("[kinect] audio : firmware déjà actif (au moins 2 interfaces) : pages ignorées");
+      RTLOG_INFO("[kinect] audio : firmware déjà actif (au moins 2 interfaces) : pages ignorées");
     } else {
       std::string v;
       const bool ok = s.host->AudioBootVersion(&v);
-      REXLOG_INFO("[kinect] audio : chargeur en ROM : version « {} »{}", v, ok ? "" : " (lecture en échec : " + s.host->LastError() + ")");
+      RTLOG_INFO("[kinect] audio : chargeur en ROM : version « {} »{}", v, ok ? "" : " (lecture en échec : " + s.host->LastError() + ")");
       s.fw_state = 1;
     }
   }
   if (s.fw_state == 1) {
     if (!ptr || n == 0 || n > 0x4000 || !s.host->AudioWritePage(addr, base + ptr, n)) {
-      REXLOG_WARN("[kinect] audio : page 0x{:08X} ({} o) refusée : {}", addr, n, s.host->LastError());
+      RTLOG_WARN("[kinect] audio : page 0x{:08X} ({} o) refusée : {}", addr, n, s.host->LastError());
       s.fw_state = 3;
     } else {
       s.fw_pages++;
@@ -1411,7 +1411,7 @@ void FirmwareRun(uint8_t* base, uint32_t b) {
 #ifdef DASH_HAVE_LIBUSB
     if (state == 0 && s.host && !s.replay && s.host->AudioFirmwareRunning()) state = 2;  // aucune page reçue (paquet synthétique)
 #endif
-    REXLOG_INFO("[kinect] audio : Mca 9 (entrée 0x{:08X}) après {} pages / {} o ; état {}", entry, s.fw_pages, s.fw_bytes, state);
+    RTLOG_INFO("[kinect] audio : Mca 9 (entrée 0x{:08X}) après {} pages / {} o ; état {}", entry, s.fw_pages, s.fw_bytes, state);
     if (state != 1 && state != 2) {
       s.mca_counter++;
 #ifdef DASH_HAVE_LIBUSB
@@ -1433,7 +1433,7 @@ void StartMicReplay() {
     std::vector<uint8_t> v;
     if (!ReadWholeFile(fs::path(RP().dir) / "mic.bin", &v) || v.size() < kMicRecBytes) return;
     const size_t n = v.size() / kMicRecBytes;
-    REXLOG_INFO("[kinect] rejeu micro : {} trames ({:.1f} s) de {}/mic.bin, en boucle", n, n / 62.5, RP().dir);
+    RTLOG_INFO("[kinect] rejeu micro : {} trames ({:.1f} s) de {}/mic.bin, en boucle", n, n / 62.5, RP().dir);
     MI().have_t0 = false;
     MI().on = true;
     std::thread([v = std::move(v), n] {
@@ -1460,7 +1460,7 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
   const uint32_t id = R32(base, b + 24);
   const int kind = id == 4 ? 0 : id == 2 ? 1 : -1;
   if (kind < 0) {
-    REXLOG_WARN("[kinect] PsCam code 5 : flux {} inconnu", id);
+    RTLOG_WARN("[kinect] PsCam code 5 : flux {} inconnu", id);
     return 0xC000000Du;  // STATUS_INVALID_PARAMETER
   }
   Cal();  // première lecture des paramètres fixes ICI (fil invité), jamais dans le rappel libusb
@@ -1491,7 +1491,7 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
     // Sortie du processus : le runtime sort par std::_Exit (atexit jamais appelé) ; sans arrêt, le capteur continue d'émettre
     // (projecteur IR allumé, LED inchangée après la fin du processus : mesuré Deck 5/12 ; après un SIGKILL : registre 0x06 = 2).
     // Arrêt borné : registres de flux à 0 (commandes synchrones, délai 2 s) et LED éteinte, sans attendre les transferts isochrones.
-    rex::AddExitHook([] {
+    runtime::AddExitHook([] {
       if (!S().host) return;
       const bool cam_set = [] {
         std::lock_guard<std::mutex> l(CC().mu);
@@ -1501,8 +1501,8 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
       S().host->WriteRegister(0x06, 0);  // profondeur (projecteur IR)
       S().host->WriteRegister(0x05, 0);  // couleur
       S().host->SetLed(0);
-      REXLOG_INFO("[kinect] sortie : flux du capteur arrêtés, LED éteinte");
-      rex::FlushLogging();
+      RTLOG_INFO("[kinect] sortie : flux du capteur arrêtés, LED éteinte");
+      runtime::FlushLogging();
     });
 #endif
   }
@@ -1599,10 +1599,10 @@ uint32_t PsCamFirmwareCmd(uint8_t* base, uint32_t b) {
     case 14:
     case 15:
     case 17:  // ÉCRITURE / suppression en flash : JAMAIS relayée au matériel ; succès simulé
-      REXLOG_INFO("[kinect] PsCam firmware opcode {} (écriture/suppression de flash) : simulé, rien envoyé au capteur", op);
+      RTLOG_INFO("[kinect] PsCam firmware opcode {} (écriture/suppression de flash) : simulé, rien envoyé au capteur", op);
       break;
     default:
-      REXLOG_INFO("[kinect] PsCam firmware opcode {} inconnu : succès sans données", op);
+      RTLOG_INFO("[kinect] PsCam firmware opcode {} inconnu : succès sans données", op);
       break;
   }
   W32(base, b + 48, out_words);
@@ -1689,7 +1689,7 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
       wd(0x10A8, c.rcmos);
       static std::atomic<uint32_t> n{0};
       if (n.fetch_add(1) < 2)
-        REXLOG_INFO("[kinect] PsCam code 14 : calibration complète (registration {}, ZPD {:.1f}, ZPPS {:.4f}, RGB {:.2f})",
+        RTLOG_INFO("[kinect] PsCam code 14 : calibration complète (registration {}, ZPD {:.1f}, ZPPS {:.4f}, RGB {:.2f})",
                     c.reg.empty() ? "nulle" : "du capteur", c.zpd, c.zpps, c.rcmos);
       return 0;
     }
@@ -1735,7 +1735,7 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
       }
       W32(base, b + 24, 0);
       ColorCamSet(w);  // capteur réel ou luminosité du rejeu
-      CallGuest(REX_KERNEL_STATE(), R32(base, b + 20), b, 0, "réglages caméra");  // le verrou de dashnui est relâché avant l'envoi
+      CallGuest(RT_KERNEL_STATE(), R32(base, b + 20), b, 0, "réglages caméra");  // le verrou de dashnui est relâché avant l'envoi
       return 0;
     }
     case 36: {  // relecture des réglages (GET, sub_9E6A8518 / sub_9E6A8088, Kinect Tuner) : la structure du code 35 en +28..+119
@@ -1752,7 +1752,7 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
     case 47: return 0;  // barrière après une commande de moteur : déjà terminée
     default: {
       static std::atomic<int> n{0};
-      if (n.fetch_add(1) < 8) REXLOG_INFO("[kinect] PsCam code {} inconnu : succès sans données", code);
+      if (n.fetch_add(1) < 8) RTLOG_INFO("[kinect] PsCam code {} inconnu : succès sans données", code);
       return 0;
     }
   }
@@ -1840,7 +1840,7 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       base[ptr + 38] = status <= 9 ? status : 0;
       static std::atomic<int> n{0};
       if (Trace() && n.fetch_add(1) < 3) {
-        REXLOG_INFO("[kinect-trace] Detroit 0xF0410 : accel ({}, {}, {}) angle matériel {:.1f} statut {} ; table 0x81BE7A08 : {} ; vecteur 0x81C06860 : {}",
+        RTLOG_INFO("[kinect-trace] Detroit 0xF0410 : accel ({}, {}, {}) angle matériel {:.1f} statut {} ; table 0x81BE7A08 : {} ; vecteur 0x81C06860 : {}",
                     ax, ay, az, angle, status, Hex(base, 0x81BE7A08, 40), Hex(base, 0x81C06860, 32));
       }
       return 0;
@@ -1852,23 +1852,23 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       if (!TiltRelay()) {
         if (TiltSim()) s.sim_tilt = deg;
         if (nt.fetch_add(1) < 20)
-          REXLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) : journalisée, NON relayée (DASH_KINECT_TILT={})", deg, code,
+          RTLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) : journalisée, NON relayée (DASH_KINECT_TILT={})", deg, code,
                       TiltSim() ? "sim, angle simulé" : "0");
         return 0;
       }
 #ifdef DASH_HAVE_LIBUSB
       if (s.host) {
         const bool ok = s.host->SetTilt(deg);
-        REXLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) -> matériel {}", deg, code, ok ? "ok" : "échec");
+        RTLOG_INFO("[kinect] moteur : inclinaison demandée {} degrés (code 0x{:X}) -> matériel {}", deg, code, ok ? "ok" : "échec");
         // Vérification (Deck 5/12 : commande acceptée, aucun mouvement vu) : état relu 2,5 s plus tard (angle mesuré, statut).
         std::thread([deg] {
           std::this_thread::sleep_for(std::chrono::milliseconds(2500));
           dash::kinect::MotorState m;
           if (S().host && S().host->GetMotorState(&m))
-            REXLOG_INFO("[kinect] moteur : 2,5 s après la demande de {} degrés : angle mesuré {:.1f}{}, statut {}, accéléromètre ({}, {}, {})", deg,
+            RTLOG_INFO("[kinect] moteur : 2,5 s après la demande de {} degrés : angle mesuré {:.1f}{}, statut {}, accéléromètre ({}, {}, {})", deg,
                         m.angle_deg, m.angle_known ? "" : " (accéléromètre ; moteur en mouvement)", m.status, m.accel_x, m.accel_y, m.accel_z);
           else
-            REXLOG_INFO("[kinect] moteur : état illisible 2,5 s après la demande ({})", S().host ? S().host->LastError() : "pas d'hôte");
+            RTLOG_INFO("[kinect] moteur : état illisible 2,5 s après la demande ({})", S().host ? S().host->LastError() : "pas d'hôte");
         }).detach();
         {
           std::lock_guard<std::mutex> l(s.state_mu);
@@ -1896,17 +1896,17 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       if (s.host) ok = s.host->SetLed(hw);
 #endif
       std::lock_guard<std::mutex> l(s.state_mu);
-      if (s.led_mode != mode) REXLOG_INFO("[kinect] LED : mode {} demandé par XAM -> valeur matérielle {} -> {}", mode, hw, ok ? "ok" : "échec");
+      if (s.led_mode != mode) RTLOG_INFO("[kinect] LED : mode {} demandé par XAM -> valeur matérielle {} -> {}", mode, hw, ok ? "ok" : "échec");
       s.led_mode = mode;
       return 0;
     }
     case 0x0F0510: return 0;  // drapeaux de la caméra (XamNuiCameraSetFlags) : sans effet
     case 0x011148:            // réinitialisation du moteur (+24 = 8 ou 11) : jamais relayée
-      REXLOG_INFO("[kinect] Detroit 0x011148 (réinitialisation, argument {}) : simulée", R16(base, b + 24));
+      RTLOG_INFO("[kinect] Detroit 0x011148 (réinitialisation, argument {}) : simulée", R16(base, b + 24));
       return 0;
     default: {
       static std::atomic<int> n{0};
-      if (n.fetch_add(1) < 12) REXLOG_INFO("[kinect] Detroit code 0x{:06X} inconnu : succès sans données", code);
+      if (n.fetch_add(1) < 12) RTLOG_INFO("[kinect] Detroit code 0x{:06X} inconnu : succès sans données", code);
       return 0;
     }
   }
@@ -1947,7 +1947,7 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
       return 0;
     default: {
       static std::atomic<int> n{0};
-      if (n.fetch_add(1) < 12) REXLOG_INFO("[kinect] Mca code {} : succès sans données", code);
+      if (n.fetch_add(1) < 12) RTLOG_INFO("[kinect] Mca code {} : succès sans données", code);
       return 0;
     }
   }
@@ -1980,12 +1980,12 @@ uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx) {
   }
   if (slot < 0) return 0;
   g_mec[slot].ctx = ctx;
-  REXLOG_INFO("[kinect] XAudio : client MEC {} enregistré (rappel 0x{:08X}, contexte 0x{:08X}) : appelé toutes les 5,333 ms", slot + 1, cb, ctx);
+  RTLOG_INFO("[kinect] XAudio : client MEC {} enregistré (rappel 0x{:08X}, contexte 0x{:08X}) : appelé toutes les 5,333 ms", slot + 1, cb, ctx);
   static std::once_flag once;
   std::call_once(once, [] {
-    auto* ks = REX_KERNEL_STATE();
-    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
-    host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks] {
+    auto* ks = RT_KERNEL_STATE();
+    static runtime::system::object_ref<runtime::system::XHostThread> host;  // vit jusqu'à la fin du processus
+    host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks] {
       auto next = std::chrono::steady_clock::now();
       for (;;) {
         next += std::chrono::microseconds(5333);
@@ -2019,7 +2019,7 @@ uint32_t RenderDriverTic() {
 bool WaitXamReady(int timeout_ms) {
   if (!Present()) return false;
   const auto t0 = std::chrono::steady_clock::now();
-  const uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  const uint8_t* base = RT_KERNEL_MEMORY()->virtual_membase();
   for (;;) {
     if (R32(base, 0x81C2B2A4u) == 12) return true;
     if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(timeout_ms)) return false;
@@ -2029,7 +2029,7 @@ bool WaitXamReady(int timeout_ms) {
 }  // namespace dash::kinect_hle
 
 // UsbdGetNatalHub() : poignée opaque non nulle quand le capteur est présent, 0 sinon.
-REX_HOOK_RAW(__imp__UsbdGetNatalHub) {
+RT_HOOK_RAW(__imp__UsbdGetNatalHub) {
   (void)base;
   if (!Present()) {
     ctx.r3.u64 = 0;
@@ -2038,41 +2038,41 @@ REX_HOOK_RAW(__imp__UsbdGetNatalHub) {
   Sensor& s = S();
   if (!s.hub_handle) {
     MountPackage();
-    s.hub_handle = REX_KERNEL_MEMORY()->SystemHeapAlloc(16);
+    s.hub_handle = RT_KERNEL_MEMORY()->SystemHeapAlloc(16);
   }
   ctx.r3.u64 = s.hub_handle;
 }
 
 // UsbdGetNatalHardwareVersion() : 1 (famille Detroit : Kinect 1414), 0 sans capteur.
-REX_HOOK_RAW(__imp__UsbdGetNatalHardwareVersion) {
+RT_HOOK_RAW(__imp__UsbdGetNatalHardwareVersion) {
   (void)base;
   ctx.r3.u64 = Present() ? 1 : 0;
 }
 
 // UsbdGetRequiredDrivers() : masque des pilotes « Nomnil » à charger (autre accessoire) : aucun.
-REX_HOOK_RAW(__imp__UsbdGetRequiredDrivers) {
+RT_HOOK_RAW(__imp__UsbdGetRequiredDrivers) {
   (void)base;
   ctx.r3.u64 = 0;
 }
 
 // UsbdResetDevice(hub) : jamais relayé au matériel.
-REX_HOOK_RAW(__imp__UsbdResetDevice) {
+RT_HOOK_RAW(__imp__UsbdResetDevice) {
   (void)base;
-  REXLOG_INFO("[kinect] UsbdResetDevice(0x{:08X}) : ignoré", ctx.r3.u32);
+  RTLOG_INFO("[kinect] UsbdResetDevice(0x{:08X}) : ignoré", ctx.r3.u32);
   ctx.r3.u64 = 0;
 }
 
 // UsbdNatalHubRegisterNotificationCallback(cb) : cb(statut, arg2) ; 0 = arrivée, 0xC000009D = retrait.
-REX_HOOK_RAW(__imp__UsbdNatalHubRegisterNotificationCallback) {
+RT_HOOK_RAW(__imp__UsbdNatalHubRegisterNotificationCallback) {
   (void)base;
   RegisterCallback(kHub, ctx.r3.u32);
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__PsCamDeviceRequest) {
+RT_HOOK_RAW(__imp__PsCamDeviceRequest) {
   const uint32_t b = ctx.r3.u32;
   const uint32_t r = PsCam(base, b, static_cast<uint32_t>(ctx.lr));
-  if (Trace()) REXLOG_INFO("[kinect-trace] PsCam code={} -> 0x{:08X} bloc: {}", R32(base, b), r, Hex(base, b, 56));
+  if (Trace()) RTLOG_INFO("[kinect-trace] PsCam code={} -> 0x{:08X} bloc: {}", R32(base, b), r, Hex(base, b, 56));
   ctx.r3.u64 = r;
 }
 
@@ -2088,21 +2088,21 @@ std::string GuestBacktrace(const uint8_t* base, uint32_t sp, int n) {
   return out;
 }
 
-REX_HOOK_RAW(__imp__DetroitDeviceRequest) {
+RT_HOOK_RAW(__imp__DetroitDeviceRequest) {
   const uint32_t b = ctx.r3.u32;
   if (const uint32_t c = R32(base, b + 8); (c == 0x03314C || c == 0x033148) && !TiltRelay())
-    REXLOG_INFO("[kinect] inclinaison : appelant lr 0x{:08X}, pile :{}", static_cast<uint32_t>(ctx.lr), GuestBacktrace(base, ctx.r1.u32, 10));
+    RTLOG_INFO("[kinect] inclinaison : appelant lr 0x{:08X}, pile :{}", static_cast<uint32_t>(ctx.lr), GuestBacktrace(base, ctx.r1.u32, 10));
   const uint32_t r = Detroit(base, b);
   W32(base, b + 12, r);  // statut de la requête (XAM le relit ici quand r3 n'est pas utilisé)
   if (Trace())
-    REXLOG_INFO("[kinect-trace] Detroit code=0x{:06X} -> 0x{:08X} bloc: {} tampon: {}", R32(base, b + 8), r, Hex(base, b, 40),
+    RTLOG_INFO("[kinect-trace] Detroit code=0x{:06X} -> 0x{:08X} bloc: {} tampon: {}", R32(base, b + 8), r, Hex(base, b, 40),
                 R32(base, b + 32) ? Hex(base, R32(base, b + 32), 24) : std::string("-"));
   ctx.r3.u64 = r;
 }
 
-REX_HOOK_RAW(__imp__McaDeviceRequest) {
+RT_HOOK_RAW(__imp__McaDeviceRequest) {
   const uint32_t b = ctx.r3.u32;
   const uint32_t r = Mca(base, b);
-  if (Trace()) REXLOG_INFO("[kinect-trace] Mca code={} -> 0x{:08X} bloc: {}", R32(base, b), r, Hex(base, b, 48));
+  if (Trace()) RTLOG_INFO("[kinect-trace] Mca code={} -> 0x{:08X} bloc: {}", R32(base, b), r, Hex(base, b, 48));
   ctx.r3.u64 = r;
 }

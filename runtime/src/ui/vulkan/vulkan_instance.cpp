@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdlib>
@@ -16,24 +16,24 @@
 #include <utility>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/vulkan/instance.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/vulkan/instance.h>
 
-#if !REX_PLATFORM_WIN32
+#if !RT_PLATFORM_WIN32
 #include <dlfcn.h>
 #endif
-#include <rex/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/presenter.h>
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 #include "vulkan_moltenvk.h"
 #endif
 
-REXCVAR_DEFINE_BOOL(vulkan_log_debug_messages, false, "UI/Vulkan", "Log Vulkan debug messages");
+RTCVAR_DEFINE_BOOL(vulkan_log_debug_messages, false, "UI/Vulkan", "Log Vulkan debug messages");
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -58,7 +58,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   bool functions_loaded = true;
   bool loader_loaded = false;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   const MacOSVulkanRuntimePaths macos_runtime_paths = DetectMacOSVulkanRuntimePaths();
   ConfigureMacOSVulkanEnvironment(macos_runtime_paths);
 
@@ -76,14 +76,14 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     attempted_loader_paths.push_back(candidate.string());
     if (vulkan_instance->loader_.Load(candidate)) {
       loader_loaded = true;
-      REXLOG_INFO("Loaded Vulkan runtime from {}", candidate.string());
+      RTLOG_INFO("Loaded Vulkan runtime from {}", candidate.string());
       break;
     }
   }
   if (!loader_loaded) {
-    REXLOG_ERROR("Failed to load a Vulkan runtime on macOS");
+    RTLOG_ERROR("Failed to load a Vulkan runtime on macOS");
     for (const std::string& attempted_loader_path : attempted_loader_paths) {
-      REXLOG_ERROR("* tried {}", attempted_loader_path);
+      RTLOG_ERROR("* tried {}", attempted_loader_path);
     }
     return nullptr;
   }
@@ -91,15 +91,15 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   if (!g_loader_library_override) {
     loader_loaded = vulkan_instance->loader_.Load(platform::lib_names::kVulkanLoader);
     if (!loader_loaded) {
-      REXLOG_ERROR("Failed to load {}", platform::lib_names::kVulkanLoader);
+      RTLOG_ERROR("Failed to load {}", platform::lib_names::kVulkanLoader);
       return nullptr;
     }
   } else {
-    REXLOG_INFO("Using the app-provided Vulkan driver library");
+    RTLOG_INFO("Using the app-provided Vulkan driver library");
   }
 #endif
 
-#if REX_PLATFORM_MAC || REX_PLATFORM_WIN32
+#if RT_PLATFORM_MAC || RT_PLATFORM_WIN32
 #define XE_VULKAN_LOAD_LOADER_FUNCTION(name) \
   functions_loaded &= (ifn.name = vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
 #else
@@ -113,7 +113,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   XE_VULKAN_LOAD_LOADER_FUNCTION(vkDestroyInstance);
 #undef XE_VULKAN_LOAD_LOADER_FUNCTION
   if (!functions_loaded) {
-    REXLOG_ERROR("Failed to get Vulkan loader function pointers");
+    RTLOG_ERROR("Failed to get Vulkan loader function pointers");
     return nullptr;
   }
 
@@ -128,7 +128,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
       (ifn.vkEnumerateInstanceLayerProperties = PFN_vkEnumerateInstanceLayerProperties(
            ifn.vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceLayerProperties"))) != nullptr;
   if (!functions_loaded) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "Failed to get Vulkan global function pointers via "
         "vkGetInstanceProcAddr");
     return nullptr;
@@ -202,7 +202,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
             nullptr, &supported_implementation_extension_count, nullptr);
     if (get_supported_implementation_extension_count_result != VK_SUCCESS &&
         get_supported_implementation_extension_count_result != VK_INCOMPLETE) {
-      REXLOG_WARN("Failed to get the Vulkan instance extension count");
+      RTLOG_WARN("Failed to get the Vulkan instance extension count");
       return nullptr;
     }
     if (supported_implementation_extension_count) {
@@ -215,7 +215,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
         continue;
       }
       if (get_supported_implementation_extensions_result != VK_SUCCESS) {
-        REXLOG_WARN("Failed to get the Vulkan instance extensions");
+        RTLOG_WARN("Failed to get the Vulkan instance extensions");
         return nullptr;
       }
     }
@@ -404,7 +404,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   }
 
   if (instance_create_result != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to create a Vulkan instance: {}",
+    RTLOG_ERROR("Failed to create a Vulkan instance: {}",
                  vk::to_string(vk::Result(instance_create_result)));
     return nullptr;
   }
@@ -417,14 +417,14 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
       nullptr;
 
   // Vulkan 1.0.
-#include <rex/ui/vulkan/functions/instance_1_0.inc>
+#include <runtime/ui/vulkan/functions/instance_1_0.inc>
 
   // Extensions promoted to a Vulkan version supported by the instance.
 #define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name)                 \
   functions_loaded &= (ifn.core_name = PFN_##core_name(ifn.vkGetInstanceProcAddr( \
                            vulkan_instance->instance_, #core_name))) != nullptr;
   if (vulkan_instance->api_version_ >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
-#include <rex/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
+#include <runtime/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
   }
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 
@@ -435,46 +435,46 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
                            vulkan_instance->instance_, #extension_name))) != nullptr;
   if (vulkan_instance->api_version_ < VK_MAKE_API_VERSION(0, 1, 1, 0)) {
     if (vulkan_instance->extensions_.ext_1_1_KHR_get_physical_device_properties2) {
-#include <rex/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
+#include <runtime/ui/vulkan/functions/instance_1_1_khr_get_physical_device_properties2.inc>
     }
   }
 #ifdef VK_USE_PLATFORM_XCB_KHR
   if (vulkan_instance->extensions_.ext_KHR_xcb_surface) {
-#include <rex/ui/vulkan/functions/instance_khr_xcb_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_khr_xcb_surface.inc>
   }
 #endif
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
   if (vulkan_instance->extensions_.ext_KHR_wayland_surface) {
-#include <rex/ui/vulkan/functions/instance_khr_wayland_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_khr_wayland_surface.inc>
   }
 #endif
 #ifdef VK_USE_PLATFORM_ANDROID_KHR
   if (vulkan_instance->extensions_.ext_KHR_android_surface) {
-#include <rex/ui/vulkan/functions/instance_khr_android_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_khr_android_surface.inc>
   }
 #endif
 #ifdef VK_USE_PLATFORM_WIN32_KHR
   if (vulkan_instance->extensions_.ext_KHR_win32_surface) {
-#include <rex/ui/vulkan/functions/instance_khr_win32_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_khr_win32_surface.inc>
   }
 #endif
 #ifdef VK_USE_PLATFORM_METAL_EXT
   if (vulkan_instance->extensions_.ext_EXT_metal_surface) {
-#include <rex/ui/vulkan/functions/instance_ext_metal_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_ext_metal_surface.inc>
   }
 #endif
   if (vulkan_instance->extensions_.ext_KHR_surface) {
-#include <rex/ui/vulkan/functions/instance_khr_surface.inc>
+#include <runtime/ui/vulkan/functions/instance_khr_surface.inc>
   }
   if (vulkan_instance->extensions_.ext_EXT_debug_utils) {
-#include <rex/ui/vulkan/functions/instance_ext_debug_utils.inc>
+#include <runtime/ui/vulkan/functions/instance_ext_debug_utils.inc>
   }
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 
 #undef XE_UI_VULKAN_FUNCTION
 
   if (!functions_loaded) {
-    REXLOG_ERROR("Failed to get all Vulkan instance function pointers");
+    RTLOG_ERROR("Failed to get all Vulkan instance function pointers");
     return nullptr;
   }
 
@@ -482,32 +482,32 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   if (with_surface &&
       !VulkanPresenter::GetSurfaceTypesSupportedByInstance(vulkan_instance->extensions_)) {
-    REXLOG_ERROR("The Vulkan instance doesn't support surface types used by Xenia");
+    RTLOG_ERROR("The Vulkan instance doesn't support surface types used by Xenia");
     return nullptr;
   }
 
   // Log instance properties.
 
-  REXLOG_INFO("Vulkan instance API version {}.{}.{}. Enabled layers and extensions:",
+  RTLOG_INFO("Vulkan instance API version {}.{}.{}. Enabled layers and extensions:",
               VK_VERSION_MAJOR(vulkan_instance->api_version_),
               VK_VERSION_MINOR(vulkan_instance->api_version_),
               VK_VERSION_PATCH(vulkan_instance->api_version_));
   for (uint32_t enabled_layer_index = 0;
        enabled_layer_index < instance_create_info.enabledLayerCount; ++enabled_layer_index) {
-    REXLOG_INFO("* {}", instance_create_info.ppEnabledLayerNames[enabled_layer_index]);
+    RTLOG_INFO("* {}", instance_create_info.ppEnabledLayerNames[enabled_layer_index]);
   }
   for (uint32_t enabled_extension_index = 0;
        enabled_extension_index < instance_create_info.enabledExtensionCount;
        ++enabled_extension_index) {
-    REXLOG_INFO("* {}", instance_create_info.ppEnabledExtensionNames[enabled_extension_index]);
+    RTLOG_INFO("* {}", instance_create_info.ppEnabledExtensionNames[enabled_extension_index]);
   }
 
   // Create the debug messenger if requested and available.
 
-  if (vulkan_instance->extensions_.ext_EXT_debug_utils && REXCVAR_GET(vulkan_log_debug_messages)) {
+  if (vulkan_instance->extensions_.ext_EXT_debug_utils && RTCVAR_GET(vulkan_log_debug_messages)) {
     VkDebugUtilsMessengerCreateInfoEXT debug_utils_messenger_create_info = {
         VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-    auto gpu_logger = rex::GetLogger(rex::log::gpu());
+    auto gpu_logger = runtime::GetLogger(runtime::log::gpu());
     if (gpu_logger) {
       if (gpu_logger->should_log(spdlog::level::debug)) {
         debug_utils_messenger_create_info.messageSeverity |=
@@ -539,7 +539,7 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
           vulkan_instance->instance_, &debug_utils_messenger_create_info, nullptr,
           &vulkan_instance->debug_utils_messenger_);
       if (debug_utils_messenger_create_result != VK_SUCCESS) {
-        REXLOG_WARN("Failed to create the Vulkan debug utils messenger: {}",
+        RTLOG_WARN("Failed to create the Vulkan debug utils messenger: {}",
                     vk::to_string(vk::Result(debug_utils_messenger_create_result)));
       }
     }
@@ -641,13 +641,13 @@ VkBool32 VulkanInstance::DebugUtilsMessengerCallback(
 
   auto msg = log_str.str();
   if (message_severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-    REXGPU_ERROR("{}", msg);
+    RTGPU_ERROR("{}", msg);
   } else if (message_severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-    REXGPU_WARN("{}", msg);
+    RTGPU_WARN("{}", msg);
   } else if (message_severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT) {
-    REXGPU_INFO("{}", msg);
+    RTGPU_INFO("{}", msg);
   } else {
-    REXGPU_DEBUG("{}", msg);
+    RTGPU_DEBUG("{}", msg);
   }
 
   return VK_FALSE;
@@ -655,4 +655,4 @@ VkBool32 VulkanInstance::DebugUtilsMessengerCallback(
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

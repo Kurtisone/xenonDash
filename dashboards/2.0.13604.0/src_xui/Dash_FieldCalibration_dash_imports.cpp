@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
 namespace dash::nui {
 void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base);

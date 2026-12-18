@@ -11,7 +11,7 @@ python3 tools/re/function_inventory.py xam --find XamFiber
 ```
 - Project `xd13604.gpr` in `work/ghidra/2.0.13604.0/` of MAIN checkout (`XD_GHIDRA_WORK`; rejects path containing `.claude`); never in repo. GUI `ghidraRun`: close before CLI (lock).
 - XUI (base `90100000`, 1 program each; XEX `<données>/flash/`): `lr=0x901…` → `grep -l "lr = 0x<lr>;" dashboards/2.0.13604.0/generated/dash/*/dash_recomp.*.cpp`. `XUIS` strings (1/language, UTF-8 NUL after 12 B header, English 1st); `XuiLookupStringTableByIndex` index = dialog text.
-- Names (increasing priority): ReXGlue (`codegen.partition.json`); `__savegprlr_/__restfpr_`; imports (16 B thunks `nop nop nop blr`, via xexinfo); 1345 XAM exports (security header table × `export_table.inc`; e.g. 772 `XamShowGuideUI`=`81898630`); `symbols/2.0.13604.0/<m>.tsv`.
+- Names (increasing priority): Runtime (`codegen.partition.json`); `__savegprlr_/__restfpr_`; imports (16 B thunks `nop nop nop blr`, via xexinfo); 1345 XAM exports (security header table × `export_table.inc`; e.g. 772 `XamShowGuideUI`=`81898630`); `symbols/2.0.13604.0/<m>.tsv`.
 - `symbols/`: our names only (✗ MS symbols), established; hypothesis → comment; empty name = comment only. Record every established name there.
 - `XdApplySymbols.java` (✗ auto-analysis): inline register helpers (else arg r3 lost); ordinary thunks (else `XGetAVPack`→`HalGetCurrentAVPack`) 232 XAM/257 dash; `b f` = CALL_RETURN 8470/18127.
 - Landmarks: `819BE610` `XamFiberQueue_Pump` (looped before fiber fix); `XamFiber_SwitchTo` (`819BF160`) via `MmDoubleMapMemory/MmUnmapMemory` (stubs); `Dash_BuildVideoModeList` tables `9201D2D4/9201D330`.

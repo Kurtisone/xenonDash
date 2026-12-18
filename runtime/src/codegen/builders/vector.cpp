@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/vector.cpp
+ * @file        rtcodegen/builders/vector.cpp
  * @brief       PPC vector instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -16,13 +16,13 @@
 
 #include <simde/x86/sse.h>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
 #include "../codegen_logging.h"
 
 #include <ppc.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // SIMD Constants Documentation
@@ -140,7 +140,7 @@ bool build_vrsqrtefp(BuilderContext& ctx) {
   // Match the Xenon reciprocal square-root estimate semantics instead of the
   // host's exact sqrt/divide behavior.
   ctx.emit_set_flush_mode(true);
-  ctx.emit_vec_fp_unary_expr("rex::ppc::simde_mm_vrsqrtefp_ps(simde_mm_load_ps({vA}.f32))");
+  ctx.emit_vec_fp_unary_expr("runtime::ppc::simde_mm_vrsqrtefp_ps(simde_mm_load_ps({vA}.f32))");
   return true;
 }
 
@@ -171,7 +171,7 @@ bool build_vlogefp(BuilderContext& ctx) {
 bool build_vmsum3fp128(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, rex::ppc::simde_mm_vmsum3fp128_ps("
+      "\tsimde_mm_store_ps({}.f32, runtime::ppc::simde_mm_vmsum3fp128_ps("
       "simde_mm_load_ps({}.f32), simde_mm_load_ps({}.f32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -180,7 +180,7 @@ bool build_vmsum3fp128(BuilderContext& ctx) {
 bool build_vmsum4fp128(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, rex::ppc::simde_mm_vmsum4fp128_ps("
+      "\tsimde_mm_store_ps({}.f32, runtime::ppc::simde_mm_vmsum4fp128_ps("
       "simde_mm_load_ps({}.f32), simde_mm_load_ps({}.f32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -301,7 +301,7 @@ bool build_vadduwm(BuilderContext& ctx) {
 bool build_vadduws(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u32, "
-      "rex::ppc::simde_mm_adds_epu32(simde_mm_load_si128((simde__m128i*){}.u32), "
+      "runtime::ppc::simde_mm_adds_epu32(simde_mm_load_si128((simde__m128i*){}.u32), "
       "simde_mm_load_si128((simde__m128i*){}.u32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -610,7 +610,7 @@ bool build_vsubshs(BuilderContext& ctx) {
 bool build_vavgsb(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_avg_epi8(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_avg_epi8(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -619,7 +619,7 @@ bool build_vavgsb(BuilderContext& ctx) {
 bool build_vavgsh(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u16, "
-      "rex::ppc::simde_mm_avg_epi16(simde_mm_load_si128((simde__m128i*){}.u16), "
+      "runtime::ppc::simde_mm_avg_epi16(simde_mm_load_si128((simde__m128i*){}.u16), "
       "simde_mm_load_si128((simde__m128i*){}.u16)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -628,7 +628,7 @@ bool build_vavgsh(BuilderContext& ctx) {
 bool build_vavgsw(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.s32, "
-      "rex::ppc::simde_mm_avg_epi32("
+      "runtime::ppc::simde_mm_avg_epi32("
       "simde_mm_load_si128((simde__m128i*){}.s32), "
       "simde_mm_load_si128((simde__m128i*){}.s32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
@@ -837,7 +837,7 @@ bool build_vcmpgtfp(BuilderContext& ctx) {
 bool build_vcmpgtub(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_cmpgt_epu8(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_cmpgt_epu8(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   if (isRecordForm(ctx.insn))
@@ -849,7 +849,7 @@ bool build_vcmpgtub(BuilderContext& ctx) {
 bool build_vcmpgtuh(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_cmpgt_epu16(simde_mm_load_si128((simde__m128i*){}.u16), "
+      "runtime::ppc::simde_mm_cmpgt_epu16(simde_mm_load_si128((simde__m128i*){}.u16), "
       "simde_mm_load_si128((simde__m128i*){}.u16)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   if (isRecordForm(ctx.insn))
@@ -925,7 +925,7 @@ bool build_mfvscr(BuilderContext& ctx) {
 
 bool build_vctsxs(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
-  ctx.print("\tsimde_mm_store_si128((simde__m128i*){}.s32, rex::ppc::simde_mm_vctsxs(",
+  ctx.print("\tsimde_mm_store_si128((simde__m128i*){}.s32, runtime::ppc::simde_mm_vctsxs(",
             ctx.v(ctx.insn.operands[0]));
   if (ctx.insn.operands[2] != 0)
     ctx.println("simde_mm_mul_ps(simde_mm_load_ps({}.f32), simde_mm_set1_ps({}))));",
@@ -957,12 +957,12 @@ bool build_vcfux(BuilderContext& ctx) {
   if (ctx.insn.operands[2] != 0) {
     const float value = std::ldexp(1.0f, -static_cast<int32_t>(ctx.insn.operands[2]));
     ctx.println(
-        "simde_mm_mul_ps(rex::ppc::simde_mm_cvtepu32_ps_(simde_mm_load_si128((simde__m128i*){}.u32)"
+        "simde_mm_mul_ps(runtime::ppc::simde_mm_cvtepu32_ps_(simde_mm_load_si128((simde__m128i*){}.u32)"
         "), "
         "simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x{:X})))));",
         ctx.v(ctx.insn.operands[1]), *reinterpret_cast<const uint32_t*>(&value));
   } else {
-    ctx.println("rex::ppc::simde_mm_cvtepu32_ps_(simde_mm_load_si128((simde__m128i*){}.u32)));",
+    ctx.println("runtime::ppc::simde_mm_cvtepu32_ps_(simde_mm_load_si128((simde__m128i*){}.u32)));",
                 ctx.v(ctx.insn.operands[1]));
   }
   return true;
@@ -971,7 +971,7 @@ bool build_vcfux(BuilderContext& ctx) {
 bool build_vctuxs(BuilderContext& ctx) {
   // Vector Convert To Unsigned Fixed-Point Word Saturate
   ctx.emit_set_flush_mode(true);
-  ctx.print("\tsimde_mm_store_si128((simde__m128i*){}.u32, rex::ppc::simde_mm_vctuxs(",
+  ctx.print("\tsimde_mm_store_si128((simde__m128i*){}.u32, runtime::ppc::simde_mm_vctuxs(",
             ctx.v(ctx.insn.operands[0]));
   if (ctx.insn.operands[2] != 0)
     ctx.println("simde_mm_mul_ps(simde_mm_load_ps({}.f32), simde_mm_set1_ps({}))));",
@@ -1022,7 +1022,7 @@ bool build_vmrglw(BuilderContext& ctx) {
 bool build_vperm(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_perm_epi8_(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_perm_epi8_(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]),
       ctx.v(ctx.insn.operands[3]));
@@ -1136,7 +1136,7 @@ bool build_vsl(BuilderContext& ctx) {
   // Vector Shift Left (128-bit) - shift entire vector left by bits specified in low 3 bits of vB
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_vsl(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_vsl(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -1146,7 +1146,7 @@ bool build_vslo(BuilderContext& ctx) {
   // Vector Shift Left by Octet - shift entire vector left by bytes specified in bits 121:124 of vB
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_vslo(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_vslo(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -1157,7 +1157,7 @@ bool build_vsro(BuilderContext& ctx) {
   // vB
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_vsro(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_vsro(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -1182,7 +1182,7 @@ bool build_vslw(BuilderContext& ctx) {
 bool build_vsr(BuilderContext& ctx) {
   ctx.println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_vsr(simde_mm_load_si128((simde__m128i*){}.u8), "
+      "runtime::ppc::simde_mm_vsr(simde_mm_load_si128((simde__m128i*){}.u8), "
       "simde_mm_load_si128((simde__m128i*){}.u8)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -1482,7 +1482,7 @@ bool build_vpkd3d128(BuilderContext& ctx) {
         size_t srcIdx = 3 - i;  // Guest element i is at host array index 3-i
         size_t dstIdx =
             (1 - i) + (2 * ctx.insn.operands[4]);  // Output reversed: elem 0 to high, elem 1 to low
-        ctx.println("\t{}.u16[{}] = rex::float_to_xenos_half({}.f32[{}]);",
+        ctx.println("\t{}.u16[{}] = runtime::float_to_xenos_half({}.f32[{}]);",
                     ctx.v(ctx.insn.operands[0]), dstIdx, ctx.v(ctx.insn.operands[1]), srcIdx);
       }
       break;
@@ -1519,7 +1519,7 @@ bool build_vpkd3d128(BuilderContext& ctx) {
       // placements are currently understood. Furthermore, we explicitly warn on unexpected mask
       // values (e.g., 0, 1) to avoid silent fallthroughs and silently generating miscompiled code.
       if ((shift != 0 && shift != 2) || (mask != 2 && mask != 3)) {
-        REXCODEGEN_WARN("Unexpected float16_4 pack instruction at {:X} (mask={}, shift={})",
+        RTCODEGEN_WARN("Unexpected float16_4 pack instruction at {:X} (mask={}, shift={})",
                         ctx.base, mask, shift);
         // Emits a debug trap in the generated code to catch this at runtime.
         ctx.println("\t__builtin_debugtrap();");
@@ -1533,7 +1533,7 @@ bool build_vpkd3d128(BuilderContext& ctx) {
         size_t srcIdx = 3 - i;
         size_t dstIdx = (3 - i) + (2 * shift);
 
-        ctx.println("\t{}.u16[{}] = rex::float_to_xenos_half({}.f32[{}], false, true);",
+        ctx.println("\t{}.u16[{}] = runtime::float_to_xenos_half({}.f32[{}], false, true);",
                     ctx.v(ctx.insn.operands[0]), dstIdx, ctx.v(ctx.insn.operands[1]), srcIdx);
       }
       break;
@@ -1634,7 +1634,7 @@ bool build_vupkd3d128(BuilderContext& ctx) {
       for (size_t i = 0; i < 2; i++) {
         size_t srcIdx = 1 - i;  // Read from u16[1], u16[0]
         size_t dstIdx = 3 - i;  // Write to u32[3], u32[2]
-        ctx.println("\t{}.f32[{}] = rex::xenos_half_to_float({}.u16[{}]);", vDst, dstIdx, vSrc,
+        ctx.println("\t{}.f32[{}] = runtime::xenos_half_to_float({}.u16[{}]);", vDst, dstIdx, vSrc,
                     srcIdx);
       }
       ctx.println("\t{}.f32[1] = 0.0f;", vDst);
@@ -1665,7 +1665,7 @@ bool build_vupkd3d128(BuilderContext& ctx) {
       for (size_t i = 0; i < 4; i++) {
         size_t srcIdx = 3 - i;
         size_t dstIdx = 3 - i;  // Write to u32 indices 3, 2, 1, 0 (Guest elements 0, 1, 2, 3)
-        ctx.println("\t{}.f32[{}] = rex::xenos_half_to_float({}.u16[{}]);", vDst, dstIdx, vSrc,
+        ctx.println("\t{}.f32[{}] = runtime::xenos_half_to_float({}.u16[{}]);", vDst, dstIdx, vSrc,
                     srcIdx);
       }
       break;
@@ -1733,4 +1733,4 @@ bool build_vupklsh(BuilderContext& ctx) {
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

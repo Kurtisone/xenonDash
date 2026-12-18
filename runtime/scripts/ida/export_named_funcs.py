@@ -1,5 +1,5 @@
 """
-Export functions from IDA into an existing ReXGlue TOML config.
+Export functions from IDA into an existing Runtime TOML config.
 
 Reads the existing TOML file, updates entries that already exist,
 and appends new entries for functions not yet in the config. Preserves all
@@ -38,7 +38,7 @@ def load_config():
     """Load saved export config from the IDB sidecar, or return defaults."""
     defaults = {
         "toml_path": "",
-        "prefix": "rex_",
+        "prefix": "rt_",
         "name_filter": "",
         "name_exclude": "",
         "export_group": 0x3,
@@ -101,7 +101,7 @@ def sanitize_name(name):
 # Regex to match a [functions] entry line like:
 #   0x82C061F0 = { parent = 0x82C03A58, size = 8 }
 #   0x82452ec0 = {}
-#   0x82170000 = { name = "rex_RtlOutputDebugString", size = 0xC }
+#   0x82170000 = { name = "rt_RtlOutputDebugString", size = 0xC }
 _ENTRY_RE = re.compile(
     r'^(0[xX][0-9a-fA-F]+)\s*=\s*\{(.*)\}\s*$'
 )
@@ -232,7 +232,7 @@ class ExportOptionsForm(ida_kernwin.Form):
     def __init__(self):
         super().__init__(
             r"""STARTITEM 0
-Export Functions to ReXGlue TOML
+Export Functions to Runtime TOML
 
 <Output name prefix\::{iPrefix}>
 <Function name filter (glob)\::{iNameFilter}>
@@ -269,7 +269,7 @@ Output
                     "cIgnoreNullsub",
                     "cIgnoreThunks",
                 )),
-                "iPrefix": ida_kernwin.Form.StringInput(value="rex_"),
+                "iPrefix": ida_kernwin.Form.StringInput(value="rt_"),
                 "iNameFilter": ida_kernwin.Form.StringInput(value=""),
                 "iNameExclude": ida_kernwin.Form.StringInput(value=""),
             },
@@ -383,7 +383,7 @@ def show_options():
 def collect_func_ptr_args():
     """Find functions whose addresses are only loaded in code as values
     (lis/addi pattern) and never called directly. These are function
-    pointers passed as arguments that rexglue codegen misses."""
+    pointers passed as arguments that runtime codegen misses."""
     import_eas = collect_import_eas()
     func_ptrs = {}  # addr -> size or None
 
@@ -510,8 +510,8 @@ def run_export(settings):
             if update_names and ida_name is not None:
                 sanitized = sanitize_name(ida_name)
                 full_name = f"{name_prefix}{sanitized}"
-                rex_name = f'"{full_name}"'
-                if "name" not in props or props["name"] != rex_name:
+                rt_name = f'"{full_name}"'
+                if "name" not in props or props["name"] != rt_name:
                     # Check for name collision with another address
                     if full_name in used_names and used_names[full_name] != addr_int:
                         duplicate_names.append((full_name, addr_int, used_names[full_name]))
@@ -523,7 +523,7 @@ def run_export(settings):
                             old_name = props["name"].strip('"')
                             if old_name in used_names and used_names[old_name] == addr_int:
                                 del used_names[old_name]
-                        props["name"] = rex_name
+                        props["name"] = rt_name
                         used_names[full_name] = addr_int
                         changed = True
 

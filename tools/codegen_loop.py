@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Boucle automatique de codegen d'un XEX quelconque (reprise de la logique de tools/port_dashboard.py, P2).
 
-`rexglue codegen` echoue (ou avertit) quand l'analyse rate des fonctions. Cette boucle les declare une a une dans un fichier
+`runtime codegen` echoue (ou avertit) quand l'analyse rate des fonctions. Cette boucle les declare une a une dans un fichier
 d'overrides genere jusqu'a un codegen propre :
   1. cibles de branchements non resolues (« 0x... from 0x...: b ») -> fonctions ;
   2. fonctions atteintes seulement par pointeur (vtables, callbacks, adresses construites par lis/addi) : tools/find_ptr_funcs.py,
@@ -14,7 +14,7 @@ d'overrides genere jusqu'a un codegen propre :
 Avant la 1re passe, tools/func_discover.py declare les fonctions feuilles atteintes seulement par pointeur (donnees, lis/addi) dont le
 debut est plausible ; si le codegen echoue sans cible exploitable, ces candidats sont retires par paliers (data-in, code, puis tous) et
 la passe est refaite : un faux positif ne peut pas bloquer la boucle. L'etat de la boucle est memorise (state_path) : une relance
-apres l'ajout d'une fonction decouverte a l'execution ne coute qu'une passe (rexglue ne reecrit que les fichiers qui changent).
+apres l'ajout d'une fonction decouverte a l'execution ne coute qu'une passe (runtime ne reecrit que les fichiers qui changent).
 Les imports sans thunk et les ordinaux inconnus sont traites par le runtime (runtime/) et par les stubs generes a la compilation
 (`write_auto_stubs`). Aucune dependance a port_dashboard.py (ses fonctions sont couplees a son contexte) : ce module est le
 pendant generique, a factoriser dans l'autre sens plus tard.
@@ -37,14 +37,14 @@ class CodegenError(Exception):
         self.details = details or {}    # passe, adresse, derniers rejets : ecrits dans failure.json par recipe_build
 
 
-def write_overrides(path, unresolved, ptr, cont, setjmp=None, longjmp=None, extra=None, rexcrt=None):
+def write_overrides(path, unresolved, ptr, cont, setjmp=None, longjmp=None, extra=None, rtcrt=None):
     lines = ["# Corrections AUTOMATIQUES de l'analyse (tools/codegen_loop.py), regenerees a chaque construction.", ""]
     if setjmp:
         lines.append(f"setjmp_address = 0x{setjmp:08X}")
     if longjmp:
         lines.append(f"longjmp_address = 0x{longjmp:08X}")
-    if rexcrt:   # fonctions du jeu remplacees par celles du runtime (fibres XAPI... : detectees par d3d_match.py)
-        lines += ["", "[rexcrt]"] + [f"{k} = 0x{a:08X}" for k, a in sorted(rexcrt.items(), key=lambda kv: kv[1])]
+    if rtcrt:   # fonctions du jeu remplacees par celles du runtime (fibres XAPI... : detectees par d3d_match.py)
+        lines += ["", "[rtcrt]"] + [f"{k} = 0x{a:08X}" for k, a in sorted(rtcrt.items(), key=lambda kv: kv[1])]
     # une adresse ne figure qu'une fois (TOML) : continuation > cible non resolue > pointeur
     extra = extra or {}
     cont = {a: v for a, v in cont.items() if a not in extra}
@@ -78,16 +78,16 @@ def block_end(data, base, start):
     return a
 
 
-def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, overrides, log_dir, setjmp=None, longjmp=None,
-             max_iter=14, log=print, tick=None, extra=None, seeds=None, rexcrt=None, state_path=None, discover=True):
+def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, overrides, log_dir, setjmp=None, longjmp=None,
+             max_iter=14, log=print, tick=None, extra=None, seeds=None, rtcrt=None, state_path=None, discover=True):
     """image : tools/d3d_match.Image. Renvoie un dict de statistiques ; leve CodegenError si pas de convergence."""
     import func_discover
     # libstdc++ embarquee (AppImage sur SteamOS : XD_COMPAT_LIBS) en tete, puis l'environnement herite
     env = dict(os.environ, LD_LIBRARY_PATH=":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), runtime_lib,
                                                                 os.environ.get("LD_LIBRARY_PATH")) if p))
     extra = dict(extra or {})
-    rexcrt = dict(rexcrt or {})
-    extra = {a: v for a, v in extra.items() if a not in rexcrt.values()}
+    rtcrt = dict(rtcrt or {})
+    extra = {a: v for a, v in extra.items() if a not in rtcrt.values()}
     unresolved, ptr, cont = {}, dict(seeds or {}), {}     # seeds : fonctions imposees (crochets) declarees des la 1re passe
     static, dropped = {}, []
     resumed = False
@@ -104,7 +104,7 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         except (ValueError, KeyError):
             pass
     if discover and not resumed:
-        taken = set(extra) | set(rexcrt.values()) | {a for a in (setjmp, longjmp) if a}
+        taken = set(extra) | set(rtcrt.values()) | {a for a in (setjmp, longjmp) if a}
         kinds = set((os.environ.get("XD_DISCOVER_KINDS") or "data,code,data-in").split(","))     # essais : restreindre les natures
         found = {a: v for a, v in func_discover.discover(image).items() if a not in ptr and a not in taken and v[0] in kinds}
         static = {a: k for a, (k, _) in found.items()}
@@ -118,7 +118,7 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
                       open(state_path, "w"))
 
     def write():
-        write_overrides(overrides, unresolved, ptr, cont, setjmp, longjmp, extra, rexcrt)
+        write_overrides(overrides, unresolved, ptr, cont, setjmp, longjmp, extra, rtcrt)
     write()
     secs = image.sections
     ts, te = func_discover.code_range(image)     # .text et les sections executables qui la suivent
@@ -138,7 +138,7 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
     for it in range(1, max_iter + 1):
         lp = os.path.join(log_dir, f"codegen{it}.log")
         t0 = time.time()
-        p = subprocess.run([rexglue, "--force", "codegen", manifest], cwd=proj, env=env, stdout=subprocess.PIPE,
+        p = subprocess.run([runtime, "--force", "codegen", manifest], cwd=proj, env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, errors="replace")
         out = p.stdout
         open(lp, "w").write(out)
@@ -185,11 +185,11 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         init = os.path.join(gen_dir, init_name)
         text_lo, text_hi = ts, te
         # les branchements conditionnels non resolus ne sont signales qu'avec un prefixe de journal : non ramasses, ils restaient
-        # des REX_FATAL dans le jeu construit (Kinect Adventures! : 4 sites)
+        # des RT_FATAL dans le jeu construit (Kinect Adventures! : 4 sites)
         targets = {int(m.group(1), 16): int(m.group(2), 16)
                    for m in re.finditer(rf"Unresolved (?:b target|conditional branch to) {ADDR} from {ADDR}", out)}
         known = {int(a, 16) for a in re.findall(r"\{ 0x([0-9A-F]{8}), ", open(init).read())}
-        known |= set(unresolved) | set(ptr) | set(cont) | set(extra) | set(rexcrt.values())
+        known |= set(unresolved) | set(ptr) | set(cont) | set(extra) | set(rtcrt.values())
         newc = close_continuations(image.data, image.base, targets, known, text_lo, text_hi)
         new = {}
         # Defaut : outils pointeurs a chaque passe (sortie identique a l'octet a l'ancien ordre, Crackdown + KA 15/12).
@@ -265,6 +265,6 @@ def write_auto_stubs(path, symbols):
     with open(path, "w") as f:
         f.write("// Genere par tools/codegen_loop.py : imports du XEX sans implementation dans le runtime (ordinaux inconnus).\n"
                 "// Stubs retournant 0 ; a remplacer par une vraie implementation si le jeu les utilise.\n"
-                "#include <rex/hook.h>\n#include <rex/types.h>\n\n")
+                "#include <runtime/hook.h>\n#include <runtime/types.h>\n\n")
         for s in symbols:
-            f.write(f"REX_STUB_RETURN({s}, 0)\n")
+            f.write(f"RT_STUB_RETURN({s}, 0)\n")

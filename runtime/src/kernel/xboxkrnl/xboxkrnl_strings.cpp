@@ -7,7 +7,7 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -16,20 +16,20 @@
 #include <cctype>
 #include <cstring>
 
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
-#include <rex/hook.h>
-#include <rex/system/flags.h>
-#include <rex/system/format.h>
+#include <runtime/logging.h>
+#include <runtime/memory/utils.h>
+#include <runtime/hook.h>
+#include <runtime/system/flags.h>
+#include <runtime/system/format.h>
 
-using namespace rex::system::format;
-using rex::memory::GuestPtr;
+using namespace runtime::system::format;
+using runtime::memory::GuestPtr;
 
 //=============================================================================
 // DbgPrint / XamDbgPrint
 //=============================================================================
 
-REX_HOOK_RAW(__imp__DbgPrint) {
+RT_HOOK_RAW(__imp__DbgPrint) {
   uint32_t format_ptr = ctx.r3.u32;
   if (!format_ptr) {
     ctx.r3.u64 = 0;
@@ -47,13 +47,13 @@ REX_HOOK_RAW(__imp__DbgPrint) {
     while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) {
       str.pop_back();
     }
-    REXKRNL_INFO("DbgPrint: {}", str);
+    RTKRNL_INFO("DbgPrint: {}", str);
   }
 
   ctx.r3.u64 = 0;  // NTSTATUS success
 }
 
-REX_HOOK_RAW(__imp__XamDbgPrint) {
+RT_HOOK_RAW(__imp__XamDbgPrint) {
   uint32_t format_ptr = ctx.r3.u32;
   if (!format_ptr) {
     ctx.r3.u64 = 0;
@@ -70,7 +70,7 @@ REX_HOOK_RAW(__imp__XamDbgPrint) {
     while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) {
       str.pop_back();
     }
-    REXKRNL_INFO("XamDbgPrint: {}", str);
+    RTKRNL_INFO("XamDbgPrint: {}", str);
   }
 
   ctx.r3.u64 = 0;
@@ -80,7 +80,7 @@ REX_HOOK_RAW(__imp__XamDbgPrint) {
 // sprintf / _snprintf (narrow, stack varargs)
 //=============================================================================
 
-REX_HOOK_RAW(__imp__sprintf) {
+RT_HOOK_RAW(__imp__sprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   uint32_t format_ptr = ctx.r4.u32;
 
@@ -105,7 +105,7 @@ REX_HOOK_RAW(__imp__sprintf) {
   ctx.r3.u64 = count;
 }
 
-REX_HOOK_RAW(__imp___snprintf) {
+RT_HOOK_RAW(__imp___snprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   int32_t buffer_count = static_cast<int32_t>(ctx.r4.u32);
   uint32_t format_ptr = ctx.r5.u32;
@@ -142,7 +142,7 @@ REX_HOOK_RAW(__imp___snprintf) {
 // swprintf / _snwprintf (wide, stack varargs)
 //=============================================================================
 
-REX_HOOK_RAW(__imp__swprintf) {
+RT_HOOK_RAW(__imp__swprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   uint32_t format_ptr = ctx.r4.u32;
 
@@ -161,14 +161,14 @@ REX_HOOK_RAW(__imp__swprintf) {
   if (count <= 0) {
     buffer[0] = '\0';
   } else {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                count);
     buffer[count] = '\0';
   }
   ctx.r3.u64 = count;
 }
 
-REX_HOOK_RAW(__imp___snwprintf) {
+RT_HOOK_RAW(__imp___snwprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   int32_t buffer_count = static_cast<int32_t>(ctx.r4.u32);
   uint32_t format_ptr = ctx.r5.u32;
@@ -190,13 +190,13 @@ REX_HOOK_RAW(__imp___snwprintf) {
       buffer[0] = '\0';
     }
   } else if (count <= buffer_count) {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                count);
     if (count < buffer_count) {
       buffer[count] = '\0';
     }
   } else {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                buffer_count);
     count = -1;
   }
@@ -207,7 +207,7 @@ REX_HOOK_RAW(__imp___snwprintf) {
 // vsprintf / _vsnprintf (narrow, va_list from memory)
 //=============================================================================
 
-REX_HOOK_RAW(__imp__vsprintf) {
+RT_HOOK_RAW(__imp__vsprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   uint32_t format_ptr = ctx.r4.u32;
   uint32_t arg_ptr = ctx.r5.u32;
@@ -233,7 +233,7 @@ REX_HOOK_RAW(__imp__vsprintf) {
   ctx.r3.u64 = count;
 }
 
-REX_HOOK_RAW(__imp___vsnprintf) {
+RT_HOOK_RAW(__imp___vsnprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   int32_t buffer_count = static_cast<int32_t>(ctx.r4.u32);
   uint32_t format_ptr = ctx.r5.u32;
@@ -270,7 +270,7 @@ REX_HOOK_RAW(__imp___vsnprintf) {
 // vswprintf / _vsnwprintf / _vscwprintf (wide, va_list from memory)
 //=============================================================================
 
-REX_HOOK_RAW(__imp__vswprintf) {
+RT_HOOK_RAW(__imp__vswprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   uint32_t format_ptr = ctx.r4.u32;
   uint32_t arg_ptr = ctx.r5.u32;
@@ -290,14 +290,14 @@ REX_HOOK_RAW(__imp__vswprintf) {
   if (count <= 0) {
     buffer[0] = '\0';
   } else {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                count);
     buffer[count] = '\0';
   }
   ctx.r3.u64 = count;
 }
 
-REX_HOOK_RAW(__imp___vsnwprintf) {
+RT_HOOK_RAW(__imp___vsnwprintf) {
   uint32_t buffer_ptr = ctx.r3.u32;
   int32_t buffer_count = static_cast<int32_t>(ctx.r4.u32);
   uint32_t format_ptr = ctx.r5.u32;
@@ -320,19 +320,19 @@ REX_HOOK_RAW(__imp___vsnwprintf) {
       buffer[0] = '\0';
     }
   } else if (count <= buffer_count) {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                count);
     if (count < buffer_count) {
       buffer[count] = '\0';
     }
   } else {
-    rex::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
+    runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                buffer_count);
   }
   ctx.r3.u64 = count;
 }
 
-REX_HOOK_RAW(__imp___vscwprintf) {
+RT_HOOK_RAW(__imp___vscwprintf) {
   uint32_t format_ptr = ctx.r3.u32;
   uint32_t arg_ptr = ctx.r4.u32;
 
@@ -355,6 +355,6 @@ REX_HOOK_RAW(__imp___vscwprintf) {
 // Export stubs
 //=============================================================================
 
-REX_EXPORT_STUB(__imp___scprintf);
-REX_EXPORT_STUB(__imp___scwprintf);
-REX_EXPORT_STUB(__imp___vscprintf);
+RT_EXPORT_STUB(__imp___scprintf);
+RT_EXPORT_STUB(__imp___scwprintf);
+RT_EXPORT_STUB(__imp___vscprintf);

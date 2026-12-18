@@ -6,10 +6,10 @@
  * @license     BSD 3-Clause License
  */
 
-#include <rex/platform.h>
-#include <rex/thread.h>
+#include <runtime/platform.h>
+#include <runtime/thread.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <signal.h>
 
@@ -35,23 +35,23 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <rex/assert.h>
-#include <rex/chrono/chrono_steady_cast.h>
-#include <rex/logging.h>
-#include <rex/thread/timer_queue.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/chrono_steady_cast.h>
+#include <runtime/logging.h>
+#include <runtime/thread/timer_queue.h>
 
 #include <sched.h>
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 #include <dlfcn.h>
 
-#include <rex/main_android.h>
-#include <rex/string.h>
+#include <runtime/main_android.h>
+#include <runtime/string.h>
 #endif
 
-#if REX_PLATFORM_LINUX
+#if RT_PLATFORM_LINUX
 // SIGEV_THREAD_ID in timer_create(...) is a Linux extension
-#define REX_HAS_SIGEV_THREAD_ID 1
+#define RT_HAS_SIGEV_THREAD_ID 1
 #ifdef __GLIBC__
 #define sigev_notify_thread_id _sigev_un._tid
 #endif
@@ -59,19 +59,19 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #define gettid() syscall(SYS_gettid)
 #endif
 #else
-#define REX_HAS_SIGEV_THREAD_ID 0
+#define RT_HAS_SIGEV_THREAD_ID 0
 #endif
 
-namespace rex::thread {
+namespace runtime::thread {
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 // May be null if no dynamically loaded functions are required.
 static void* android_libc_;
 // API 26+.
 static int (*android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n);
 
 void AndroidInitialize() {
-  if (rex::GetAndroidApiLevel() >= 26) {
+  if (runtime::GetAndroidApiLevel() >= 26) {
     android_libc_ = dlopen("libc.so", RTLD_NOW);
     assert_not_null(android_libc_);
     if (android_libc_) {
@@ -105,7 +105,7 @@ inline timespec DurationToTimeSpec(std::chrono::duration<_Rep, _Period> duration
 enum class SignalType {
   kThreadSuspend,
   kThreadUserCallback,
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // pthread_cancel is not available on Android, using a signal handler for
   // simplified PTHREAD_CANCEL_ASYNCHRONOUS-like behavior - not disabling
   // cancellation currently, so should be enough.
@@ -254,10 +254,10 @@ bool SetTlsValue(TlsHandle handle, uintptr_t value) {
 // after creation: the name is released but the descriptor stays valid until
 // sem_close, and sem_wait/sem_post remain async-signal-safe (needed because
 // WaitSuspended() runs from a signal handler).
-static sem_t* RexCreateAnonymousSemaphore() {
+static sem_t* RtCreateAnonymousSemaphore() {
   static std::atomic<uint64_t> counter{0};
   char name[64];
-  std::snprintf(name, sizeof(name), "/rexsusp_%d_%llu", static_cast<int>(getpid()),
+  std::snprintf(name, sizeof(name), "/rtsusp_%d_%llu", static_cast<int>(getpid()),
                 static_cast<unsigned long long>(counter.fetch_add(1, std::memory_order_relaxed)));
   sem_t* sem = sem_open(name, O_CREAT | O_EXCL, 0600, 0);
   if (sem != SEM_FAILED) {
@@ -272,7 +272,7 @@ constexpr auto kAlertablePollSlice = std::chrono::milliseconds(1);
 class PosixConditionBase {
  public:
   PosixConditionBase() {
-#if REX_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
+#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
     // Use robust mutexes so waits can recover if owner thread terminates.
     pthread_mutexattr_t attr;
     if (pthread_mutexattr_init(&attr) == 0) {
@@ -306,7 +306,7 @@ class PosixConditionBase {
   WaitResult WaitUntil(PosixConditionBase* to_signal,
                        std::chrono::steady_clock::time_point deadline,
                        const std::atomic<bool>* alert_flag) {
-#if REX_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
+#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
     int lock_result = pthread_mutex_lock(native_mutex);
     if (lock_result == EOWNERDEAD) {
@@ -408,7 +408,7 @@ class PosixConditionBase {
       locks.reserve(handles.size());
 
       for (size_t i = 0; i < handles.size(); ++i) {
-#if REX_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
+#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
         auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
         int result = pthread_mutex_trylock(native_mutex);
         if (result == 0 || result == EOWNERDEAD) {
@@ -795,11 +795,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
         state_(State::kUninitialized),
         suspend_count_(0) {
 #if defined(__APPLE__)
-    suspend_sem_ = RexCreateAnonymousSemaphore();
+    suspend_sem_ = RtCreateAnonymousSemaphore();
 #else
     sem_init(&suspend_sem_, 0, 0);
 #endif
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     android_pre_api_26_name_[0] = '\0';
 #endif
   }
@@ -841,11 +841,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
         state_(State::kRunning),
         suspend_count_(0) {
 #if defined(__APPLE__)
-    suspend_sem_ = RexCreateAnonymousSemaphore();
+    suspend_sem_ = RtCreateAnonymousSemaphore();
 #else
     sem_init(&suspend_sem_, 0, 0);
 #endif
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     android_pre_api_26_name_[0] = '\0';
 #endif
   }
@@ -863,7 +863,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     auto result = std::array<char, 17>{'\0'};
     std::unique_lock<std::mutex> lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
       // pthread_getname_np was added in API 26 - below that, store the name in
       // this object, which may be only modified through Xenia threading, but
       // should be enough in most cases.
@@ -873,7 +873,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
         }
       } else {
         std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-        rex::string::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
+        runtime::string::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
       }
 #else
       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
@@ -896,20 +896,20 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
       pthread_setname_np(thread_, std::string(name).c_str());
 #endif
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
       SetAndroidPreApi26Name(name);
 #endif
     }
   }
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   void SetAndroidPreApi26Name(const std::string_view name) {
     if (android_pthread_getname_np_) {
       return;
     }
     std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-    rex::string::copy_truncating(android_pre_api_26_name_, name,
-                                 rex::countof(android_pre_api_26_name_));
+    runtime::string::copy_truncating(android_pre_api_26_name_, name,
+                                 runtime::countof(android_pre_api_26_name_));
   }
 #endif
 
@@ -931,7 +931,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     return (uint64_t(1) << cpu_count) - 1;
 #else
     cpu_set_t cpu_set;
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     if (sched_getaffinity(kernel_tid_.load(std::memory_order_acquire), sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
@@ -964,7 +964,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
         CPU_SET(i, &cpu_set);
       }
     }
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     if (sched_setaffinity(kernel_tid_.load(std::memory_order_acquire), sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
@@ -996,13 +996,13 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (result != 0) {
       switch (result) {
         case EPERM:
-          REXSYS_WARN("set_priority: permission denied");
+          RTSYS_WARN("set_priority: permission denied");
           break;
         case EINVAL:
           assert_always();
           break;
         default:
-          REXSYS_WARN("set_priority: pthread_setschedparam failed ({})", result);
+          RTSYS_WARN("set_priority: pthread_setschedparam failed ({})", result);
           break;
       }
     }
@@ -1032,7 +1032,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
     sigval value{};
     value.sival_ptr = this;
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     // sigqueue takes a process id; target this thread of our process, and
     // skip threads that have exited (title termination signals every thread).
     pid_t tid;
@@ -1056,7 +1056,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #endif
 #endif
     if (result != 0) {
-      REXSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
+      RTSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
     }
   }
 
@@ -1162,7 +1162,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (is_current_thread) {
       pthread_exit(reinterpret_cast<void*>(exit_code));
     } else {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
       if (pthread_kill(thread_, GetSystemSignal(SignalType::kThreadTerminate)) != 0) {
         assert_always();
       }
@@ -1215,7 +1215,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
   bool signaled_;
   int exit_code_;
   State state_;             // Protected by state_mutex_
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // Kernel thread id, set when the thread starts: bionic aborts the process
   // when pthread_gettid_np gets the pthread_t of a thread that has exited.
   std::atomic<pid_t> kernel_tid_{0};
@@ -1240,7 +1240,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
   }
 
  private:
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // Name accessible via name() on Android before API 26 which added
   // pthread_getname_np.
   mutable std::mutex android_pre_api_26_name_mutex_;
@@ -1527,7 +1527,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
   explicit PosixTimer(bool manual_reset) : PosixConditionHandle(manual_reset) {}
   ~PosixTimer() override = default;
 
-  bool SetOnceAfter(rex::chrono::hundrednanoseconds rel_time,
+  bool SetOnceAfter(runtime::chrono::hundrednanoseconds rel_time,
                     std::function<void()> opt_callback = nullptr) override {
     return SetOnceAt(GClock_::now() + rel_time, std::move(opt_callback));
   }
@@ -1541,7 +1541,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
     return true;
   }
 
-  bool SetRepeatingAfter(rex::chrono::hundrednanoseconds rel_time, std::chrono::milliseconds period,
+  bool SetRepeatingAfter(runtime::chrono::hundrednanoseconds rel_time, std::chrono::milliseconds period,
                          std::function<void()> opt_callback = nullptr) override {
     return SetRepeatingAt(GClock_::now() + rel_time, period, std::move(opt_callback));
   }
@@ -1617,7 +1617,7 @@ class PosixThread : public PosixConditionHandle<Thread> {
 thread_local PosixThread* current_thread_ = nullptr;
 
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !REX_PLATFORM_ANDROID
+#if !RT_PLATFORM_ANDROID
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
@@ -1635,7 +1635,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
 
   current_thread_ = thread;
   current_thread_condition_ = &thread->handle_;
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   thread->handle_.kernel_tid_.store(gettid(), std::memory_order_release);
 #endif
   {
@@ -1681,7 +1681,7 @@ std::unique_ptr<Thread> Thread::Create(CreationParameters params,
                                        std::function<void()> start_routine) {
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   install_signal_handler(SignalType::kThreadTerminate);
 #endif
   auto thread = std::make_unique<PosixThread>();
@@ -1700,7 +1700,7 @@ Thread* Thread::GetCurrentThread() {
   // process-wide signal handlers used by suspend/APC machinery.
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   install_signal_handler(SignalType::kThreadTerminate);
 #endif
 
@@ -1735,7 +1735,7 @@ void set_current_thread_name(const std::string_view name) {
 #else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
 #endif
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   if (!android_pthread_getname_np_ && current_thread_) {
     current_thread_->condition().SetAndroidPreApi26Name(name);
   }
@@ -1754,7 +1754,7 @@ static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
       // Callbacks are drained from alertable waits in normal thread context.
       // This signal is only used as a wakeup hint.
     } break;
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     case SignalType::kThreadTerminate: {
       pthread_exit(reinterpret_cast<void*>(-1));
     } break;
@@ -1764,4 +1764,4 @@ static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
   }
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread

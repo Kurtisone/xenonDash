@@ -6,8 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
 
 namespace ngpu {
 

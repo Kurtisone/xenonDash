@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -18,30 +18,30 @@
 #include <immintrin.h>
 #endif
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
-#include <rex/graphics/vulkan/shared_memory.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/deferred_command_buffer.h>
+#include <runtime/graphics/vulkan/shared_memory.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/vulkan/util.h>
 
-REXCVAR_DEFINE_BOOL(vulkan_sparse_shared_memory, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_sparse_shared_memory, true, "GPU/Vulkan",
                     "Use sparse shared memory on Vulkan")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(vulkan_hoist_shared_memory_uploads, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_hoist_shared_memory_uploads, false, "GPU/Vulkan",
                     "Copy guest memory uploads before the current render pass instead of "
                     "ending it, when no draw of the pass used those pages (render pass breaks "
                     "are costly on tiled mobile GPUs)");
 
-REXCVAR_DEFINE_BOOL(vulkan_upload_streaming_stores, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_upload_streaming_stores, true, "GPU/Vulkan",
                     "Copy guest memory into upload buffers with streaming (non-temporal) "
                     "stores when built for AVX2")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 namespace {
 
@@ -50,7 +50,7 @@ namespace {
 // the destination lines, which plain memcpy of page-sized blocks does not do.
 void CopyPagesToUploadBuffer(void* dest, const void* source, size_t size) {
 #if defined(__AVX2__)
-  if (REXCVAR_GET(vulkan_upload_streaming_stores) &&
+  if (RTCVAR_GET(vulkan_upload_streaming_stores) &&
       !((reinterpret_cast<uintptr_t>(dest) | reinterpret_cast<uintptr_t>(source) | size) & 127)) {
     auto* dest_vector = reinterpret_cast<__m256i*>(dest);
     const auto* source_vector = reinterpret_cast<const __m256i*>(source);
@@ -105,16 +105,16 @@ bool VulkanSharedMemory::Initialize() {
   buffer_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   buffer_create_info.queueFamilyIndexCount = 0;
   buffer_create_info.pQueueFamilyIndices = nullptr;
-  if (REXCVAR_GET(vulkan_sparse_shared_memory) &&
+  if (RTCVAR_GET(vulkan_sparse_shared_memory) &&
       vulkan_device->properties().sparseResidencyBuffer) {
     if (dfn.vkCreateBuffer(device, &buffer_create_info, nullptr, &buffer_) == VK_SUCCESS) {
       VkMemoryRequirements buffer_memory_requirements;
       dfn.vkGetBufferMemoryRequirements(device, buffer_, &buffer_memory_requirements);
-      if (rex::bit_scan_forward(buffer_memory_requirements.memoryTypeBits &
+      if (runtime::bit_scan_forward(buffer_memory_requirements.memoryTypeBits &
                                     vulkan_device->memory_types().device_local,
                                 &buffer_memory_type_)) {
         uint32_t allocation_size_log2;
-        rex::bit_scan_forward(std::max(uint64_t(buffer_memory_requirements.alignment), uint64_t(1)),
+        runtime::bit_scan_forward(std::max(uint64_t(buffer_memory_requirements.alignment), uint64_t(1)),
                               &allocation_size_log2);
         if (allocation_size_log2 < kBufferSizeLog2) {
           // Maximum of 1024 allocations in the worst case for all of the
@@ -130,37 +130,37 @@ bool VulkanSharedMemory::Initialize() {
           buffer_ = VK_NULL_HANDLE;
         }
       } else {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Shared memory: Failed to get a device-local Vulkan memory type "
             "for the sparse buffer");
         dfn.vkDestroyBuffer(device, buffer_, nullptr);
         buffer_ = VK_NULL_HANDLE;
       }
     } else {
-      REXGPU_ERROR("Shared memory: Failed to create the {} MB Vulkan sparse buffer",
+      RTGPU_ERROR("Shared memory: Failed to create the {} MB Vulkan sparse buffer",
                    kBufferSize >> 20);
     }
   }
 
   // Create a non-sparse buffer if there were issues with the sparse buffer.
   if (buffer_ == VK_NULL_HANDLE) {
-    REXGPU_INFO(
+    RTGPU_INFO(
         "Vulkan sparse binding is not used for shared memory emulation - video "
         "memory usage may increase significantly because a full {} MB buffer "
         "will be created",
         kBufferSize >> 20);
     buffer_create_info.flags &= ~sparse_flags;
     if (dfn.vkCreateBuffer(device, &buffer_create_info, nullptr, &buffer_) != VK_SUCCESS) {
-      REXGPU_ERROR("Shared memory: Failed to create the {} MB Vulkan buffer", kBufferSize >> 20);
+      RTGPU_ERROR("Shared memory: Failed to create the {} MB Vulkan buffer", kBufferSize >> 20);
       Shutdown();
       return false;
     }
     VkMemoryRequirements buffer_memory_requirements;
     dfn.vkGetBufferMemoryRequirements(device, buffer_, &buffer_memory_requirements);
-    if (!rex::bit_scan_forward(
+    if (!runtime::bit_scan_forward(
             buffer_memory_requirements.memoryTypeBits & vulkan_device->memory_types().device_local,
             &buffer_memory_type_)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Shared memory: Failed to get a device-local Vulkan memory type for "
           "the buffer");
       Shutdown();
@@ -186,7 +186,7 @@ bool VulkanSharedMemory::Initialize() {
     VkDeviceMemory buffer_memory;
     if (dfn.vkAllocateMemory(device, &buffer_memory_allocate_info, nullptr, &buffer_memory) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Shared memory: Failed to allocate {} MB of memory for the Vulkan "
           "buffer",
           kBufferSize >> 20);
@@ -195,7 +195,7 @@ bool VulkanSharedMemory::Initialize() {
     }
     buffer_memory_.push_back(buffer_memory);
     if (dfn.vkBindBufferMemory(device, buffer_, buffer_memory, 0) != VK_SUCCESS) {
-      REXGPU_ERROR("Shared memory: Failed to bind memory to the Vulkan buffer");
+      RTGPU_ERROR("Shared memory: Failed to bind memory to the Vulkan buffer");
       Shutdown();
       return false;
     }
@@ -207,7 +207,7 @@ bool VulkanSharedMemory::Initialize() {
 
   upload_buffer_pool_ = std::make_unique<ui::vulkan::VulkanUploadBufferPool>(
       vulkan_device, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-      rex::align(ui::vulkan::VulkanUploadBufferPool::kDefaultPageSize, size_t(1)
+      runtime::align(ui::vulkan::VulkanUploadBufferPool::kDefaultPageSize, size_t(1)
                                                                            << page_size_log2()));
 
   return true;
@@ -289,7 +289,7 @@ bool VulkanSharedMemory::AllocateSparseHostGpuMemoryRange(uint32_t offset_alloca
   memory_allocate_info.memoryTypeIndex = buffer_memory_type_;
   VkDeviceMemory memory;
   if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory) != VK_SUCCESS) {
-    REXGPU_ERROR("Shared memory: Failed to allocate sparse buffer memory");
+    RTGPU_ERROR("Shared memory: Failed to allocate sparse buffer memory");
     return false;
   }
   buffer_memory_.push_back(memory);
@@ -348,7 +348,7 @@ bool VulkanSharedMemory::IsAnyPassRequestedPage(uint32_t page_first, uint32_t pa
 
 void VulkanSharedMemory::OnRangesRequested(const std::pair<uint32_t, uint32_t>* ranges,
                                            size_t count) {
-  if (!REXCVAR_GET(vulkan_hoist_shared_memory_uploads) || !command_processor_.InRenderPass()) {
+  if (!RTCVAR_GET(vulkan_hoist_shared_memory_uploads) || !command_processor_.InRenderPass()) {
     return;
   }
   SyncPassRequestedPages();
@@ -391,7 +391,7 @@ bool VulkanSharedMemory::UploadRangesBeforeRenderPass(
           submission_current, upload_range_length << page_size_log2(),
           size_t(1) << page_size_log2(), upload_buffer, upload_buffer_offset, upload_buffer_size);
       if (upload_buffer_mapping == nullptr) {
-        REXGPU_ERROR("Shared memory: Failed to get a Vulkan upload buffer");
+        RTGPU_ERROR("Shared memory: Failed to get a Vulkan upload buffer");
         successful = false;
         break;
       }
@@ -434,7 +434,7 @@ bool VulkanSharedMemory::UploadRanges(
   // Inside a render pass, copy before it instead of ending it when no draw of
   // the pass has requested these pages and nothing in the pass writes the
   // shared memory (the barriers around the moved copies assume reads only).
-  if (REXCVAR_GET(vulkan_hoist_shared_memory_uploads) && command_processor_.InRenderPass() &&
+  if (RTCVAR_GET(vulkan_hoist_shared_memory_uploads) && command_processor_.InRenderPass() &&
       last_usage_ == Usage::kRead && !last_written_range_.second) {
     SyncPassRequestedPages();
     bool any_requested = false;
@@ -450,7 +450,7 @@ bool VulkanSharedMemory::UploadRanges(
   }
   // Attribute the GPU time of the upload copies (and the barriers around
   // them) to the shared memory upload profiling bucket.
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kSharedMemoryUpload);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kSharedMemoryUpload);
   // upload_page_ranges are sorted, use them to determine the range for the
   // ordering barrier.
   Use(Usage::kTransferDestination,
@@ -474,7 +474,7 @@ bool VulkanSharedMemory::UploadRanges(
           submission_current, upload_range_length << page_size_log2(),
           size_t(1) << page_size_log2(), upload_buffer, upload_buffer_offset, upload_buffer_size);
       if (upload_buffer_mapping == nullptr) {
-        REXGPU_ERROR("Shared memory: Failed to get a Vulkan upload buffer");
+        RTGPU_ERROR("Shared memory: Failed to get a Vulkan upload buffer");
         successful = false;
         break;
       }
@@ -539,4 +539,4 @@ void VulkanSharedMemory::GetUsageMasks(Usage usage, VkPipelineStageFlags& stage_
   }
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

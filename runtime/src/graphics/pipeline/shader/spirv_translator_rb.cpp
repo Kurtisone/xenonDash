@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdint>
@@ -15,13 +15,13 @@
 
 #include <SPIRV/GLSL.std.450.h>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/render_target/cache.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/render_target/cache.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 spv::Id SpirvShaderTranslator::PreClampedFloat32To7e3(SpirvBuilder& builder, spv::Id f32_scalar,
                                                       spv::Id ext_inst_glsl_std_450) {
@@ -917,7 +917,7 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
     }
     uint32_t color_targets_remaining = color_targets_written;
     uint32_t color_target_index;
-    while (rex::bit_scan_forward(color_targets_remaining, &color_target_index)) {
+    while (runtime::bit_scan_forward(color_targets_remaining, &color_target_index)) {
       color_targets_remaining &= ~(UINT32_C(1) << color_target_index);
       spv::Id color_variable = output_or_var_fragment_data_[color_target_index];
       spv::Id color = builder_->createLoad(color_variable, spv::NoPrecision);
@@ -3409,4 +3409,4 @@ spv::Id SpirvShaderTranslator::FSI_BlendColorOrAlphaWithUnclampedResult(
   return builder_->createOp(spv::OpPhi, value_type, id_vector_temp_);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

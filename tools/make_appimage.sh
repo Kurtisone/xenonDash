@@ -46,11 +46,11 @@ if [ $GPU = native ] && grep -a -q 'librexgpu-xenos' "$BIN"; then
   echo "le binaire natif référence encore le plugin xenos : refusé" >&2; exit 1
 fi
 # Runtime (runtime/ du dépôt) : construit ou reconstruit si ses sources ont changé (empreinte, tools/runtime.py). Le Dashboard doit
-# avoir été construit contre CE runtime (librexruntime.so posée à côté de dash par cmake/xenondash_runtime.cmake) : les jeux
+# avoir été construit contre CE runtime (libruntime.so posée à côté de dash par cmake/xenondash_runtime.cmake) : les jeux
 # recompilés depuis l'AppImage se lient au runtime embarqué et chargent les mêmes modules libdash_*.so (mode titre).
 RT=$(python3 "$R/tools/runtime.py" ensure --print-stage) || { echo "runtime : construction impossible (out/runtime/build.log)" >&2; exit 1; }
 RTFP=$(python3 "$R/tools/runtime.py" fingerprint)
-if ! cmp -s "$RT/lib/librexruntime.so" "$BDIR/$BUILD/librexruntime.so"; then
+if ! cmp -s "$RT/lib/libruntime.so" "$BDIR/$BUILD/libruntime.so"; then
   echo "le Dashboard ($BDIR/$BUILD) n'a pas été reconstruit depuis la dernière modification du runtime : cmake --build d'abord" >&2
   exit 1
 fi
@@ -85,7 +85,7 @@ else
   echo "erreur : éditeur d'avatar absent ($AV) : tools/xd build le construit ; NO_AVATAR=1 pour livrer sans" >&2
   [ "${NO_AVATAR:-0}" = 1 ] || exit 1
 fi
-LIBS="librexruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librexgpu-xenos.so"
+LIBS="libruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librexgpu-xenos.so"
 for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done
 # Modules recompilés de la variante (libdash_xam.so, libdash_hud.so…) : le chargeur les cherche
 # à côté de l'exécutable (GetExecutableFolder). Sans eux, l'AppImage retombe en mode HLE : pas de
@@ -146,7 +146,7 @@ ROOT_DIRS="games ngpu_core native_gpu common cmake"         # dossiers du dépô
 # (libLLVM + libclang-cpp). --no-toolchain pour l'omettre.
 if [ $BUILD_TOOLS = 1 ] && [ $TOOLCHAIN = 1 ]; then
   if command -v clang >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
-    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" "$RT/lib/librexruntime.so" || \
+    python3 "$R/tools/appimage/embed_toolchain.py" /usr "$S/toolchain" "$RT/lib/libruntime.so" || \
       echo "avertissement : toolchain non embarquée (les jeux ne pourront pas être recompilés depuis l'AppImage)" >&2
   else
     echo "avertissement : clang/cmake/ninja absents de la machine de build : toolchain non embarquée" >&2
@@ -178,7 +178,7 @@ if [ $BUILD_TOOLS = 1 ]; then
   cp -a "$R/runtime/thirdparty/libmspack/libmspack/mspack" "$S/runtime/thirdparty/libmspack/libmspack/"
   mkdir -p "$S/runtime/thirdparty/crypto"; cp "$R/runtime/thirdparty/crypto/TinySHA1.hpp" "$S/runtime/thirdparty/crypto/"
   (cd "$R/runtime/src/kernel" && find . -name 'export_table*.inc' -exec cp --parents {} "$S/runtime/src/kernel/" \;)
-  # Runtime précompilé (rexglue, librexruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
+  # Runtime précompilé (runtime, libruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
   # jeu l'importe par cmake/xenondash_runtime.cmake ; tools/runtime.py y lit l'empreinte (fingerprint.json), sans reconstruction.
   mkdir -p "$S/out/runtime/stage"; cp -a "$RT/." "$S/out/runtime/stage/"
   XR=xenosrecomp
@@ -187,7 +187,7 @@ if [ $BUILD_TOOLS = 1 ]; then
   cp "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxcompiler.so" "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxil.so" "$S/$XR/build/XenosRecomp/"
   mkdir -p "$S/$XR/XenosRecomp"; cp "$R/$XR/XenosRecomp/shader_common.h" "$S/$XR/XenosRecomp/"   # lu par XenosRecomp à l'exécution (3e argument)
   mkdir -p "$S/$XR/thirdparty/dxc-bin/bin/x64"; cp "$R/$XR/thirdparty/dxc-bin/bin/x64/dxc-linux" "$S/$XR/thirdparty/dxc-bin/bin/x64/"
-  if [ $STRIP = 1 ]; then strip --strip-unneeded "$S/$XR/build/XenosRecomp/XenosRecomp" "$S/out/runtime/stage/bin/rexglue" 2>/dev/null || true; fi
+  if [ $STRIP = 1 ]; then strip --strip-unneeded "$S/$XR/build/XenosRecomp/XenosRecomp" "$S/out/runtime/stage/bin/runtime" 2>/dev/null || true; fi
   echo "outils de recompilation embarqués : $(du -sh "$S" | cut -f1) (non compressé)"
 fi
 cp "$R/tools/appimage/xenondash_import.py" "$S/tools/"

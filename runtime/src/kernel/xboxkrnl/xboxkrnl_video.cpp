@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -16,22 +16,22 @@
 #include <atomic>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/register_file.h>
-#include <rex/graphics/video_mode_util.h>
-#include <rex/graphics/xenos.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/kernel/xboxkrnl/rtl.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/runtime.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
-#include <rex/ui/flags.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/graphics/video_mode_util.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/kernel/xboxkrnl/rtl.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/runtime.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/ui/flags.h>
 
 namespace {
 // Display gamma type: 0 - linear, 1 - sRGB (CRT), 2 - BT.709 (HDTV), 3 - power
@@ -44,20 +44,20 @@ constexpr double kSkate3BaseAspect = 16.0 / 9.0;
 // done natively (wide guest output + Hor+ projection), never by handing the
 // game a wide mode.
 bool Skate3UltrawideConfigured() {
-  return rex::cvar::Query<bool>("skate3_ultrawide") &&
-         rex::cvar::Query<double>("skate3_ultrawide_target_aspect") >
+  return runtime::cvar::Query<bool>("skate3_ultrawide") &&
+         runtime::cvar::Query<double>("skate3_ultrawide_target_aspect") >
              kSkate3BaseAspect + 0.01;
 }
 
 uint32_t GetConfiguredVideoModeWidth() {
-  int32_t configured_width = REXCVAR_GET(video_mode_width);
-  if (!rex::cvar::HasNonDefaultValue("video_mode_width") && !Skate3UltrawideConfigured()) {
-    if (rex::cvar::HasNonDefaultValue("window_width") && REXCVAR_GET(window_width) > 0) {
-      configured_width = REXCVAR_GET(window_width);
+  int32_t configured_width = RTCVAR_GET(video_mode_width);
+  if (!runtime::cvar::HasNonDefaultValue("video_mode_width") && !Skate3UltrawideConfigured()) {
+    if (runtime::cvar::HasNonDefaultValue("window_width") && RTCVAR_GET(window_width) > 0) {
+      configured_width = RTCVAR_GET(window_width);
     } else {
       int32_t preset_width = 0;
       int32_t preset_height = 0;
-      if (rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
+      if (runtime::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
                                                                          preset_height)) {
         configured_width = preset_width;
       }
@@ -67,14 +67,14 @@ uint32_t GetConfiguredVideoModeWidth() {
 }
 
 uint32_t GetConfiguredVideoModeHeight() {
-  int32_t configured_height = REXCVAR_GET(video_mode_height);
-  if (!rex::cvar::HasNonDefaultValue("video_mode_height") && !Skate3UltrawideConfigured()) {
-    if (rex::cvar::HasNonDefaultValue("window_height") && REXCVAR_GET(window_height) > 0) {
-      configured_height = REXCVAR_GET(window_height);
+  int32_t configured_height = RTCVAR_GET(video_mode_height);
+  if (!runtime::cvar::HasNonDefaultValue("video_mode_height") && !Skate3UltrawideConfigured()) {
+    if (runtime::cvar::HasNonDefaultValue("window_height") && RTCVAR_GET(window_height) > 0) {
+      configured_height = RTCVAR_GET(window_height);
     } else {
       int32_t preset_width = 0;
       int32_t preset_height = 0;
-      if (rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
+      if (runtime::graphics::video_mode_util::TryGetResolutionPresetFromCVar(preset_width,
                                                                          preset_height)) {
         configured_height = preset_height;
       }
@@ -84,7 +84,7 @@ uint32_t GetConfiguredVideoModeHeight() {
 }
 
 float GetConfiguredVideoModeRefreshRate() {
-  double refresh_rate_hz = std::clamp(REXCVAR_GET(video_mode_refresh_rate), 24.0, 240.0);
+  double refresh_rate_hz = std::clamp(RTCVAR_GET(video_mode_refresh_rate), 24.0, 240.0);
   return float(refresh_rate_hz);
 }
 
@@ -99,13 +99,13 @@ std::atomic<uint32_t> g_native_ring_base{0}, g_native_ring_size_log2{0}, g_nativ
 
 void WarnNoGpuEmulation(const char* export_name, std::atomic<bool>& warned) {
   if (!warned.exchange(true)) {
-    REXKRNL_WARN("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
+    RTKRNL_WARN("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
   }
 }
 }  // namespace
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 uint32_t GetNativeGpuRegister(uint32_t index) { return g_native_gpu_regs[index & 0x3FFF]; }
 
@@ -113,54 +113,54 @@ NativeRingInfo GetNativeRingInfo() {
   return {g_native_ring_base, g_native_ring_size_log2, g_native_rptr_writeback, g_native_writeback_block_log2};
 }
 
-REX_EXPORT_STUB(__imp__VdBlockUntilGUIIdle);
-REX_EXPORT_STUB(__imp__VdDisplayFatalError);
-REX_EXPORT_STUB_RETURN(__imp__VdEnableClosedCaption, 0);
-REX_EXPORT_STUB(__imp__VdEnableDisablePowerSavingMode);
-REX_EXPORT_STUB(__imp__VdGenerateGPUCSCCoefficients);
-REX_EXPORT_STUB_RETURN(__imp__VdGetClosedCaptionReadyStatus, 0);
-REX_EXPORT_STUB(__imp__VdGetDisplayModeOverride);
-REX_EXPORT_STUB(__imp__VdInitializeScaler);
-REX_EXPORT_STUB(__imp__VdQuerySystemCommandBuffer);
-REX_EXPORT_STUB(__imp__VdReadDVERegisterUlong);
-REX_EXPORT_STUB(__imp__VdReadWriteHSIOCalibrationFlag);
-REX_EXPORT_STUB(__imp__VdRegisterGraphicsNotification);
+RT_EXPORT_STUB(__imp__VdBlockUntilGUIIdle);
+RT_EXPORT_STUB(__imp__VdDisplayFatalError);
+RT_EXPORT_STUB_RETURN(__imp__VdEnableClosedCaption, 0);
+RT_EXPORT_STUB(__imp__VdEnableDisablePowerSavingMode);
+RT_EXPORT_STUB(__imp__VdGenerateGPUCSCCoefficients);
+RT_EXPORT_STUB_RETURN(__imp__VdGetClosedCaptionReadyStatus, 0);
+RT_EXPORT_STUB(__imp__VdGetDisplayModeOverride);
+RT_EXPORT_STUB(__imp__VdInitializeScaler);
+RT_EXPORT_STUB(__imp__VdQuerySystemCommandBuffer);
+RT_EXPORT_STUB(__imp__VdReadDVERegisterUlong);
+RT_EXPORT_STUB(__imp__VdReadWriteHSIOCalibrationFlag);
+RT_EXPORT_STUB(__imp__VdRegisterGraphicsNotification);
 // (rappel, contexte) : XAM (818A2D40) ignore r3. Le rappel n'est jamais appelé par le runtime ; common/src/kernel_video.cpp l'accroche et
 // remet lui-même les messages 1/2 à XAM.
-REX_EXPORT_NOEFFECT(__imp__VdRegisterXamGraphicsNotification, 0);
-REX_EXPORT_STUB_RETURN(__imp__VdSendClosedCaptionData, 0);
-REX_EXPORT_STUB_RETURN(__imp__VdSetCGMSOption, 0);
-REX_EXPORT_STUB(__imp__VdSetColorProfileAdjustment);
-REX_EXPORT_STUB(__imp__VdSetCscMatricesOverride);
-REX_EXPORT_STUB(__imp__VdSetHDCPOption);
-REX_EXPORT_STUB_RETURN(__imp__VdSetMacrovisionOption, 0);
-REX_EXPORT_STUB(__imp__VdSetSystemCommandBuffer);
-REX_EXPORT_STUB(__imp__VdSetWSSData);
-REX_EXPORT_STUB_RETURN(__imp__VdSetWSSOption, 0);
-REX_EXPORT_STUB(__imp__VdTurnDisplayOff);
-REX_EXPORT_STUB(__imp__VdTurnDisplayOn);
-REX_EXPORT_STUB(__imp__VdWriteDVERegisterUlong);
-REX_EXPORT_STUB(__imp__VdInitializeEDRAM);
-REX_EXPORT_STUB(__imp__VdReadEEDIDBlock);
+RT_EXPORT_NOEFFECT(__imp__VdRegisterXamGraphicsNotification, 0);
+RT_EXPORT_STUB_RETURN(__imp__VdSendClosedCaptionData, 0);
+RT_EXPORT_STUB_RETURN(__imp__VdSetCGMSOption, 0);
+RT_EXPORT_STUB(__imp__VdSetColorProfileAdjustment);
+RT_EXPORT_STUB(__imp__VdSetCscMatricesOverride);
+RT_EXPORT_STUB(__imp__VdSetHDCPOption);
+RT_EXPORT_STUB_RETURN(__imp__VdSetMacrovisionOption, 0);
+RT_EXPORT_STUB(__imp__VdSetSystemCommandBuffer);
+RT_EXPORT_STUB(__imp__VdSetWSSData);
+RT_EXPORT_STUB_RETURN(__imp__VdSetWSSOption, 0);
+RT_EXPORT_STUB(__imp__VdTurnDisplayOff);
+RT_EXPORT_STUB(__imp__VdTurnDisplayOn);
+RT_EXPORT_STUB(__imp__VdWriteDVERegisterUlong);
+RT_EXPORT_STUB(__imp__VdInitializeEDRAM);
+RT_EXPORT_STUB(__imp__VdReadEEDIDBlock);
 // Aucun mode énumérable (STATUS_UNSUCCESSFUL) : les 3 sites de dash.xex (9225E1A4, 923207F4, 9225E46C) ignorent r3, la liste vient de kernel_video_output.cpp.
-REX_EXPORT_NOEFFECT(__imp__VdEnumerateVideoModes, 0xC0000001);
-REX_EXPORT_STUB_RETURN(__imp__VdEnableHDCP, 0);
-REX_EXPORT_STUB_RETURN(__imp__VdRegisterHDCPNotification, 0);
-REX_EXPORT_STUB_RETURN(__imp__VdGetDisplayDiscoveryData, 0xC0000001);
-REX_EXPORT_STUB(__imp__VdStartDisplayDiscovery);
-REX_EXPORT_STUB(__imp__VdSetHDCPRevocationList);
-REX_EXPORT_STUB(__imp__VdEnableWMAProOverHDMI);
-REX_EXPORT_STUB(__imp__VdQueryRealVideoMode);
-REX_EXPORT_STUB(__imp__VdSetCGMSState);
-REX_EXPORT_STUB(__imp__VdSetSCMSState);
-REX_EXPORT_STUB(__imp__VdGetOption);
-REX_EXPORT_STUB(__imp__VdSetOption);
-REX_EXPORT_STUB(__imp__VdQueryVideoCapabilities);
-REX_EXPORT_STUB(__imp__VdGet3dVideoFormat);
-REX_EXPORT_STUB(__imp__VdGetWSS2Data);
-REX_EXPORT_STUB(__imp__VdSet3dVideoFormat);
-REX_EXPORT_STUB(__imp__VdSetWSS2Data);
-REX_EXPORT_STUB(__imp__VdSetStudioRGBMode);
+RT_EXPORT_NOEFFECT(__imp__VdEnumerateVideoModes, 0xC0000001);
+RT_EXPORT_STUB_RETURN(__imp__VdEnableHDCP, 0);
+RT_EXPORT_STUB_RETURN(__imp__VdRegisterHDCPNotification, 0);
+RT_EXPORT_STUB_RETURN(__imp__VdGetDisplayDiscoveryData, 0xC0000001);
+RT_EXPORT_STUB(__imp__VdStartDisplayDiscovery);
+RT_EXPORT_STUB(__imp__VdSetHDCPRevocationList);
+RT_EXPORT_STUB(__imp__VdEnableWMAProOverHDMI);
+RT_EXPORT_STUB(__imp__VdQueryRealVideoMode);
+RT_EXPORT_STUB(__imp__VdSetCGMSState);
+RT_EXPORT_STUB(__imp__VdSetSCMSState);
+RT_EXPORT_STUB(__imp__VdGetOption);
+RT_EXPORT_STUB(__imp__VdSetOption);
+RT_EXPORT_STUB(__imp__VdQueryVideoCapabilities);
+RT_EXPORT_STUB(__imp__VdGet3dVideoFormat);
+RT_EXPORT_STUB(__imp__VdGetWSS2Data);
+RT_EXPORT_STUB(__imp__VdSet3dVideoFormat);
+RT_EXPORT_STUB(__imp__VdSetWSS2Data);
+RT_EXPORT_STUB(__imp__VdSetStudioRGBMode);
 
 // https://web.archive.org/web/20150805074003/https://www.tweakoz.com/orkid/
 // http://www.tweakoz.com/orkid/dox/d3/d52/xb360init_8cpp_source.html
@@ -186,47 +186,47 @@ void VdGetCurrentDisplayGamma_entry(mapped_u32 type_ptr, mapped_f32 power_ptr) {
 }
 
 struct X_D3DPRIVATE_RECT {
-  rex::be<uint32_t> x1;  // 0x0
-  rex::be<uint32_t> y1;  // 0x4
-  rex::be<uint32_t> x2;  // 0x8
-  rex::be<uint32_t> y2;  // 0xC
+  runtime::be<uint32_t> x1;  // 0x0
+  runtime::be<uint32_t> y1;  // 0x4
+  runtime::be<uint32_t> x2;  // 0x8
+  runtime::be<uint32_t> y2;  // 0xC
 };
 static_assert_size(X_D3DPRIVATE_RECT, 0x10);
 
 struct X_D3DFILTER_PARAMETERS {
-  rex::be<float> nyquist;         // 0x0
-  rex::be<float> flicker_filter;  // 0x4
-  rex::be<float> beta;            // 0x8
+  runtime::be<float> nyquist;         // 0x0
+  runtime::be<float> flicker_filter;  // 0x4
+  runtime::be<float> beta;            // 0x8
 };
 static_assert_size(X_D3DFILTER_PARAMETERS, 0xC);
 
 struct X_D3DPRIVATE_SCALER_PARAMETERS {
   X_D3DPRIVATE_RECT scaler_source_rect;                 // 0x0
-  rex::be<uint32_t> scaled_output_width;                // 0x10
-  rex::be<uint32_t> scaled_output_height;               // 0x14
-  rex::be<uint32_t> vertical_filter_type;               // 0x18
+  runtime::be<uint32_t> scaled_output_width;                // 0x10
+  runtime::be<uint32_t> scaled_output_height;               // 0x14
+  runtime::be<uint32_t> vertical_filter_type;               // 0x18
   X_D3DFILTER_PARAMETERS vertical_filter_parameters;    // 0x1C
-  rex::be<uint32_t> horizontal_filter_type;             // 0x28
+  runtime::be<uint32_t> horizontal_filter_type;             // 0x28
   X_D3DFILTER_PARAMETERS horizontal_filter_parameters;  // 0x2C
 };
 static_assert_size(X_D3DPRIVATE_SCALER_PARAMETERS, 0x38);
 
 struct X_DISPLAY_INFO {
-  rex::be<uint16_t> front_buffer_width;              // 0x0
-  rex::be<uint16_t> front_buffer_height;             // 0x2
+  runtime::be<uint16_t> front_buffer_width;              // 0x0
+  runtime::be<uint16_t> front_buffer_height;             // 0x2
   uint8_t front_buffer_color_format;                 // 0x4
   uint8_t front_buffer_pixel_format;                 // 0x5
   X_D3DPRIVATE_SCALER_PARAMETERS scaler_parameters;  // 0x8
-  rex::be<uint16_t> display_window_overscan_left;    // 0x40
-  rex::be<uint16_t> display_window_overscan_top;     // 0x42
-  rex::be<uint16_t> display_window_overscan_right;   // 0x44
-  rex::be<uint16_t> display_window_overscan_bottom;  // 0x46
-  rex::be<uint16_t> display_width;                   // 0x48
-  rex::be<uint16_t> display_height;                  // 0x4A
-  rex::be<float> display_refresh_rate;               // 0x4C
-  rex::be<uint32_t> display_interlaced;              // 0x50
+  runtime::be<uint16_t> display_window_overscan_left;    // 0x40
+  runtime::be<uint16_t> display_window_overscan_top;     // 0x42
+  runtime::be<uint16_t> display_window_overscan_right;   // 0x44
+  runtime::be<uint16_t> display_window_overscan_bottom;  // 0x46
+  runtime::be<uint16_t> display_width;                   // 0x48
+  runtime::be<uint16_t> display_height;                  // 0x4A
+  runtime::be<float> display_refresh_rate;               // 0x4C
+  runtime::be<uint32_t> display_interlaced;              // 0x50
   uint8_t display_color_format;                      // 0x54
-  rex::be<uint16_t> actual_display_width;            // 0x56
+  runtime::be<uint16_t> actual_display_width;            // 0x56
 };
 static_assert_size(X_DISPLAY_INFO, 0x58);
 
@@ -344,7 +344,7 @@ void VdSetGraphicsInterruptCallback_entry(u32 callback, mapped_void user_data) {
   // callback takes 2 params
   // r3 = bool 0/1 - 0 is normal interrupt, 1 is some acquire/lock mumble
   // r4 = user_data (r4 of VdSetGraphicsInterruptCallback)
-  auto* graphics_system = REX_KERNEL_STATE()->emulator()->graphics_system();
+  auto* graphics_system = RT_KERNEL_STATE()->emulator()->graphics_system();
   if (!graphics_system) {
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdSetGraphicsInterruptCallback", warned);
@@ -357,14 +357,14 @@ void VdInitializeRingBuffer_entry(mapped_void ptr, i32 size_log2) {
   // r3 = result of MmGetPhysicalAddress
   // r4 = log2(size)
   // Buffer pointers are from MmAllocatePhysicalMemory with WRITE_COMBINE.
-  auto* graphics_system = REX_KERNEL_STATE()->emulator()->graphics_system();
+  auto* graphics_system = RT_KERNEL_STATE()->emulator()->graphics_system();
   if (!graphics_system) {
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdInitializeRingBuffer", warned);
     g_native_ring_base = ptr.guest_address();
     g_native_ring_size_log2 = uint32_t(size_log2);
     if (!g_native_gpu_regs_mapped.exchange(true))
-      REX_KERNEL_MEMORY()->AddVirtualMappedRange(0x7FC80000, 0xFFFF0000, 0x0000FFFF, nullptr, NativeGpuRegRead, NativeGpuRegWrite);
+      RT_KERNEL_MEMORY()->AddVirtualMappedRange(0x7FC80000, 0xFFFF0000, 0x0000FFFF, nullptr, NativeGpuRegRead, NativeGpuRegWrite);
     return;
   }
   graphics_system->InitializeRingBuffer(ptr.guest_address(), size_log2);
@@ -372,7 +372,7 @@ void VdInitializeRingBuffer_entry(mapped_void ptr, i32 size_log2) {
 
 void VdEnableRingBufferRPtrWriteBack_entry(mapped_void ptr, i32 block_size_log2) {
   // r4 = log2(block size), 6, usually --- <=19
-  auto* graphics_system = REX_KERNEL_STATE()->emulator()->graphics_system();
+  auto* graphics_system = RT_KERNEL_STATE()->emulator()->graphics_system();
   if (!graphics_system) {
     static std::atomic<bool> warned{false};
     WarnNoGpuEmulation("VdEnableRingBufferRPtrWriteBack", warned);
@@ -424,10 +424,10 @@ u32 VdInitializeScalerCommandBuffer_entry(
 }
 
 struct BufferScaling {
-  rex::be<uint16_t> fb_width;
-  rex::be<uint16_t> fb_height;
-  rex::be<uint16_t> bb_width;
-  rex::be<uint16_t> bb_height;
+  runtime::be<uint16_t> fb_width;
+  runtime::be<uint16_t> fb_height;
+  runtime::be<uint16_t> bb_width;
+  runtime::be<uint16_t> bb_height;
 };
 void AppendParam(string::StringBuffer* string_buffer, ppc_ptr_t<BufferScaling> param) {
   string_buffer->AppendFormat("{:08X}(scale {}x{} -> {}x{}))", param.guest_address(),
@@ -453,7 +453,7 @@ u32 VdPersistDisplay_entry(u32 unk0, mapped_u32 unk1_ptr) {
   // unk1_ptr needs to be populated with a pointer passed to
   // MmFreePhysicalMemory(1, *unk1_ptr).
   if (unk1_ptr) {
-    auto heap = REX_KERNEL_MEMORY()->LookupHeapByType(true, 16 * 1024);
+    auto heap = RT_KERNEL_MEMORY()->LookupHeapByType(true, 16 * 1024);
     uint32_t unk1_value;
     heap->Alloc(64, 32, memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
                 memory::kMemoryProtectNoAccess, false, &unk1_value);
@@ -487,7 +487,7 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
   assert(width);
   assert(height);
 
-  namespace xenos = rex::graphics::xenos;
+  namespace xenos = runtime::graphics::xenos;
 
   xenos::xe_gpu_texture_fetch_t gpu_fetch;
   memory::copy_and_swap_32_unaligned(&gpu_fetch,
@@ -503,20 +503,20 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
   uint32_t frontbuffer_virtual_address = gpu_fetch.base_address << 12;
   assert_true(*frontbuffer_ptr == frontbuffer_virtual_address);
   uint32_t frontbuffer_physical_address =
-      REX_KERNEL_MEMORY()->GetPhysicalAddress(frontbuffer_virtual_address);
+      RT_KERNEL_MEMORY()->GetPhysicalAddress(frontbuffer_virtual_address);
   assert_true(frontbuffer_physical_address != UINT32_MAX);
   if (frontbuffer_physical_address == UINT32_MAX) {
     // Xenia-specific safety check.
-    REXKRNL_ERROR("VdSwap: Invalid front buffer virtual address 0x{:08X}",
+    RTKRNL_ERROR("VdSwap: Invalid front buffer virtual address 0x{:08X}",
                   frontbuffer_virtual_address);
     return;
   }
   gpu_fetch.base_address = frontbuffer_physical_address >> 12;
 
-  auto texture_format = rex::graphics::xenos::TextureFormat(texture_format_ptr.value());
+  auto texture_format = runtime::graphics::xenos::TextureFormat(texture_format_ptr.value());
   auto color_space = *color_space_ptr;
-  assert_true(texture_format == rex::graphics::xenos::TextureFormat::k_8_8_8_8 ||
-              texture_format == rex::graphics::xenos::TextureFormat::k_2_10_10_10_AS_16_16_16_16);
+  assert_true(texture_format == runtime::graphics::xenos::TextureFormat::k_8_8_8_8 ||
+              texture_format == runtime::graphics::xenos::TextureFormat::k_2_10_10_10_AS_16_16_16_16);
   assert_true(color_space == 0);  // RGB(0)
   assert_true(*width == 1 + gpu_fetch.size_2d.width);
   assert_true(*height == 1 + gpu_fetch.size_2d.height);
@@ -533,7 +533,7 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
 
   // Write in the GPU texture fetch.
   dwords[offset++] =
-      xenos::MakePacketType0(rex::graphics::XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0, 6);
+      xenos::MakePacketType0(runtime::graphics::XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0, 6);
   dwords[offset++] = gpu_fetch.dword_0;
   dwords[offset++] = gpu_fetch.dword_1;
   dwords[offset++] = gpu_fetch.dword_2;
@@ -542,7 +542,7 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
   dwords[offset++] = gpu_fetch.dword_5;
 
   dwords[offset++] = xenos::MakePacketType3(xenos::PM4_XE_SWAP, 4);
-  dwords[offset++] = rex::graphics::xenos::kSwapSignature;
+  dwords[offset++] = runtime::graphics::xenos::kSwapSignature;
   dwords[offset++] = frontbuffer_physical_address;
 
   dwords[offset++] = *width;
@@ -554,7 +554,7 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
   }
 }
 
-void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,
+void RegisterVideoExports(runtime::exec::ExportResolver* export_resolver,
                           KernelState* kernel_state) {
   auto memory = kernel_state->memory();
 
@@ -585,34 +585,34 @@ void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,
   xeRtlInitializeCriticalSectionAndSpinCount(hsio_lock, pVdHSIOCalibrationLock, 10000);
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__VdGetCurrentDisplayGamma, rex::kernel::xboxkrnl::VdGetCurrentDisplayGamma_entry)
-REX_EXPORT(__imp__VdGetCurrentDisplayInformation,
-           rex::kernel::xboxkrnl::VdGetCurrentDisplayInformation_entry)
-REX_EXPORT(__imp__VdQueryVideoMode, rex::kernel::xboxkrnl::VdQueryVideoMode_entry)
-REX_EXPORT(__imp__VdQueryVideoFlags, rex::kernel::xboxkrnl::VdQueryVideoFlags_entry)
-REX_EXPORT(__imp__VdSetDisplayMode, rex::kernel::xboxkrnl::VdSetDisplayMode_entry)
-REX_EXPORT(__imp__VdSetDisplayModeOverride, rex::kernel::xboxkrnl::VdSetDisplayModeOverride_entry)
-REX_EXPORT(__imp__VdInitializeEngines, rex::kernel::xboxkrnl::VdInitializeEngines_entry)
-REX_EXPORT(__imp__VdShutdownEngines, rex::kernel::xboxkrnl::VdShutdownEngines_entry)
-REX_EXPORT(__imp__VdGetGraphicsAsicID, rex::kernel::xboxkrnl::VdGetGraphicsAsicID_entry)
-REX_EXPORT(__imp__VdEnableDisableClockGating,
-           rex::kernel::xboxkrnl::VdEnableDisableClockGating_entry)
-REX_EXPORT(__imp__VdSetGraphicsInterruptCallback,
-           rex::kernel::xboxkrnl::VdSetGraphicsInterruptCallback_entry)
-REX_EXPORT(__imp__VdInitializeRingBuffer, rex::kernel::xboxkrnl::VdInitializeRingBuffer_entry)
-REX_EXPORT(__imp__VdEnableRingBufferRPtrWriteBack,
-           rex::kernel::xboxkrnl::VdEnableRingBufferRPtrWriteBack_entry)
-REX_EXPORT(__imp__VdGetSystemCommandBuffer, rex::kernel::xboxkrnl::VdGetSystemCommandBuffer_entry)
-REX_EXPORT(__imp__VdSetSystemCommandBufferGpuIdentifierAddress,
-           rex::kernel::xboxkrnl::VdSetSystemCommandBufferGpuIdentifierAddress_entry)
-REX_EXPORT(__imp__VdInitializeScalerCommandBuffer,
-           rex::kernel::xboxkrnl::VdInitializeScalerCommandBuffer_entry)
-REX_EXPORT(__imp__VdCallGraphicsNotificationRoutines,
-           rex::kernel::xboxkrnl::VdCallGraphicsNotificationRoutines_entry)
-REX_EXPORT(__imp__VdIsHSIOTrainingSucceeded, rex::kernel::xboxkrnl::VdIsHSIOTrainingSucceeded_entry)
-REX_EXPORT(__imp__VdPersistDisplay, rex::kernel::xboxkrnl::VdPersistDisplay_entry)
-REX_EXPORT(__imp__VdRetrainEDRAMWorker, rex::kernel::xboxkrnl::VdRetrainEDRAMWorker_entry)
-REX_EXPORT(__imp__VdRetrainEDRAM, rex::kernel::xboxkrnl::VdRetrainEDRAM_entry)
-REX_EXPORT(__imp__VdSwap, rex::kernel::xboxkrnl::VdSwap_entry)
+RT_EXPORT(__imp__VdGetCurrentDisplayGamma, runtime::kernel::xboxkrnl::VdGetCurrentDisplayGamma_entry)
+RT_EXPORT(__imp__VdGetCurrentDisplayInformation,
+           runtime::kernel::xboxkrnl::VdGetCurrentDisplayInformation_entry)
+RT_EXPORT(__imp__VdQueryVideoMode, runtime::kernel::xboxkrnl::VdQueryVideoMode_entry)
+RT_EXPORT(__imp__VdQueryVideoFlags, runtime::kernel::xboxkrnl::VdQueryVideoFlags_entry)
+RT_EXPORT(__imp__VdSetDisplayMode, runtime::kernel::xboxkrnl::VdSetDisplayMode_entry)
+RT_EXPORT(__imp__VdSetDisplayModeOverride, runtime::kernel::xboxkrnl::VdSetDisplayModeOverride_entry)
+RT_EXPORT(__imp__VdInitializeEngines, runtime::kernel::xboxkrnl::VdInitializeEngines_entry)
+RT_EXPORT(__imp__VdShutdownEngines, runtime::kernel::xboxkrnl::VdShutdownEngines_entry)
+RT_EXPORT(__imp__VdGetGraphicsAsicID, runtime::kernel::xboxkrnl::VdGetGraphicsAsicID_entry)
+RT_EXPORT(__imp__VdEnableDisableClockGating,
+           runtime::kernel::xboxkrnl::VdEnableDisableClockGating_entry)
+RT_EXPORT(__imp__VdSetGraphicsInterruptCallback,
+           runtime::kernel::xboxkrnl::VdSetGraphicsInterruptCallback_entry)
+RT_EXPORT(__imp__VdInitializeRingBuffer, runtime::kernel::xboxkrnl::VdInitializeRingBuffer_entry)
+RT_EXPORT(__imp__VdEnableRingBufferRPtrWriteBack,
+           runtime::kernel::xboxkrnl::VdEnableRingBufferRPtrWriteBack_entry)
+RT_EXPORT(__imp__VdGetSystemCommandBuffer, runtime::kernel::xboxkrnl::VdGetSystemCommandBuffer_entry)
+RT_EXPORT(__imp__VdSetSystemCommandBufferGpuIdentifierAddress,
+           runtime::kernel::xboxkrnl::VdSetSystemCommandBufferGpuIdentifierAddress_entry)
+RT_EXPORT(__imp__VdInitializeScalerCommandBuffer,
+           runtime::kernel::xboxkrnl::VdInitializeScalerCommandBuffer_entry)
+RT_EXPORT(__imp__VdCallGraphicsNotificationRoutines,
+           runtime::kernel::xboxkrnl::VdCallGraphicsNotificationRoutines_entry)
+RT_EXPORT(__imp__VdIsHSIOTrainingSucceeded, runtime::kernel::xboxkrnl::VdIsHSIOTrainingSucceeded_entry)
+RT_EXPORT(__imp__VdPersistDisplay, runtime::kernel::xboxkrnl::VdPersistDisplay_entry)
+RT_EXPORT(__imp__VdRetrainEDRAMWorker, runtime::kernel::xboxkrnl::VdRetrainEDRAMWorker_entry)
+RT_EXPORT(__imp__VdRetrainEDRAM, runtime::kernel::xboxkrnl::VdRetrainEDRAM_entry)
+RT_EXPORT(__imp__VdSwap, runtime::kernel::xboxkrnl::VdSwap_entry)

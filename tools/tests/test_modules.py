@@ -1,5 +1,5 @@
 """Chaque module du manifeste 13604 figure dans les listes qui le construisent : sans elles, la bibliothèque se construit
-mais ne s'enregistre pas (« ReXModule_Register not found », chargement refusé en jeu)."""
+mais ne s'enregistre pas (« RuntimeModule_Register not found », chargement refusé en jeu)."""
 import os
 import re
 import unittest

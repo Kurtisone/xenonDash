@@ -14,20 +14,20 @@
 #include <algorithm>
 #include <map>
 
-#include <rex/codegen/analysis_errors.h>
-#include <rex/codegen/analyze.h>
-#include <rex/codegen/phases.h>
-#include <rex/logging.h>
+#include <runtime/codegen/analysis_errors.h>
+#include <runtime/codegen/analyze.h>
+#include <runtime/codegen/phases.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 Result<void> Analyze(CodegenContext& ctx, ProgressReporter* reporter) {
-  REXCODEGEN_TRACE("Analyze: starting analysis...");
+  RTCODEGEN_TRACE("Analyze: starting analysis...");
 
   ctx.initDecoded();
-  REXCODEGEN_TRACE("Analyze: decoded {} instructions across {} code regions",
+  RTCODEGEN_TRACE("Analyze: decoded {} instructions across {} code regions",
                    ctx.decoded().instructionCount(), ctx.decoded().codeRegions().size());
 
   // 1. Register entry points (imports, helpers, config, pdata)
@@ -82,7 +82,7 @@ Result<void> Analyze(CodegenContext& ctx, ProgressReporter* reporter) {
     return validateResult;
   }
 
-  REXCODEGEN_TRACE("Analyze: complete - {} functions ready for code generation",
+  RTCODEGEN_TRACE("Analyze: complete - {} functions ready for code generation",
                    ctx.graph.functionCount());
 
   return Ok();
@@ -127,7 +127,7 @@ void AnalysisErrors::PrintReport() const {
     return;
   }
 
-  REXCODEGEN_ERROR("=== ANALYSIS ERRORS ===");
+  RTCODEGEN_ERROR("=== ANALYSIS ERRORS ===");
 
   // Group by category
   std::map<Category, std::vector<const Entry*>> byCategory;
@@ -136,19 +136,19 @@ void AnalysisErrors::PrintReport() const {
   }
 
   for (const auto& [cat, entries] : byCategory) {
-    REXCODEGEN_ERROR("{} ({}):", CategoryName(cat), entries.size());
+    RTCODEGEN_ERROR("{} ({}):", CategoryName(cat), entries.size());
 
     for (const auto* entry : entries) {
       if (entry->secondaryAddress != 0) {
-        REXCODEGEN_ERROR("  0x{:08X} from 0x{:08X}: {}", entry->address, entry->secondaryAddress,
+        RTCODEGEN_ERROR("  0x{:08X} from 0x{:08X}: {}", entry->address, entry->secondaryAddress,
                          entry->message);
       } else {
-        REXCODEGEN_ERROR("  0x{:08X}: {}", entry->address, entry->message);
+        RTCODEGEN_ERROR("  0x{:08X}: {}", entry->address, entry->message);
       }
     }
   }
 
-  REXCODEGEN_ERROR("Total: {} errors", entries_.size());
+  RTCODEGEN_ERROR("Total: {} errors", entries_.size());
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

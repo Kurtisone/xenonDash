@@ -7,10 +7,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
 
-using namespace rex::ppc;
+using namespace runtime::ppc;
 
 // Fake 64KB guest memory block for tests
 alignas(64) static uint8_t g_test_mem[0x10000] = {};

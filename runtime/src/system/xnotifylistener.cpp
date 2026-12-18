@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xnotifylistener.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xnotifylistener.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XNotifyListener::XNotifyListener(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
 
@@ -24,7 +24,7 @@ XNotifyListener::~XNotifyListener() {}
 void XNotifyListener::Initialize(uint64_t mask, uint32_t max_version) {
   assert_false(wait_handle_);
 
-  wait_handle_ = rex::thread::Event::CreateManualResetEvent(false);
+  wait_handle_ = runtime::thread::Event::CreateManualResetEvent(false);
   assert_not_null(wait_handle_);
   mask_ = mask;
   max_version_ = max_version;
@@ -120,4 +120,4 @@ object_ref<XNotifyListener> XNotifyListener::Restore(KernelState* kernel_state,
   return object_ref<XNotifyListener>(notify);
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

@@ -6,34 +6,34 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/cvar.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <runtime/cvar.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
 
-REXCVAR_DEFINE_UINT32(user_country, 103, "Kernel", "User's country ID");
+RTCVAR_DEFINE_UINT32(user_country, 103, "Kernel", "User's country ID");
 
 // TODO(gibbed): put these forward decls in a header somewhere.
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 uint32_t xeXGetGameRegion();
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 
@@ -45,7 +45,7 @@ uint8_t xeXamGetOnlineCountryFromLocale(uint8_t id) {
       71, 74, 76, 75, 82, 84, 91, 93, 109, 31, 90, 18, 101, 35, 103, 88, 236, 99, 4,  89, 45, 1,
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : 0;
+  return id < runtime::countof(table) ? table[id] : 0;
 }
 
 const char16_t* xeXamGetOnlineCountryString(uint8_t id) {
@@ -74,7 +74,7 @@ const char16_t* xeXamGetOnlineCountryString(uint8_t id) {
       nullptr, u"VG", u"WF",   u"EH", u"ZM", u"ZZ",
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : nullptr;
+  return id < runtime::countof(table) ? table[id] : nullptr;
 }
 
 const char16_t* xeXamGetCountryString(uint8_t id) {
@@ -90,7 +90,7 @@ const char16_t* xeXamGetCountryString(uint8_t id) {
       u"UY", u"UZ", u"VE", u"VN",   u"YE",   u"ZA", u"ZW", u"ZZ",
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : nullptr;
+  return id < runtime::countof(table) ? table[id] : nullptr;
 }
 
 const char16_t* xeXamGetLanguageString(uint8_t id) {
@@ -99,7 +99,7 @@ const char16_t* xeXamGetLanguageString(uint8_t id) {
       u"pt", nullptr, u"pl", u"ru", u"sv", u"tr", u"nb", u"nl", u"zh",
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : nullptr;
+  return id < runtime::countof(table) ? table[id] : nullptr;
 }
 
 const char16_t* xeXamGetLocaleString(uint8_t id) {
@@ -110,7 +110,7 @@ const char16_t* xeXamGetLocaleString(uint8_t id) {
       u"CH", u"TW", u"GB", u"US", u"RU", u"ZZ", u"TR", u"AR", u"SA", u"IL", u"AE",
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : nullptr;
+  return id < runtime::countof(table) ? table[id] : nullptr;
 }
 
 uint8_t xeXamGetLocaleFromOnlineCountry(uint8_t id) {
@@ -127,7 +127,7 @@ uint8_t xeXamGetLocaleFromOnlineCountry(uint8_t id) {
       0,  0,  0,  0,  0,  0,  0, 0,  0,  0, 0,  0,  0,  0,  0, 0,  0,  0,  0,  0,  38,
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : 0;
+  return id < runtime::countof(table) ? table[id] : 0;
 }
 
 uint8_t xeXamGetLanguageFromOnlineLanguage(uint8_t id) {
@@ -137,7 +137,7 @@ uint8_t xeXamGetLanguageFromOnlineLanguage(uint8_t id) {
       1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1, 1, 1,  1,  1,  1,
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : 0;
+  return id < runtime::countof(table) ? table[id] : 0;
 }
 
 const char16_t* xeXamGetOnlineLanguageString(uint8_t id) {
@@ -149,7 +149,7 @@ const char16_t* xeXamGetOnlineLanguageString(uint8_t id) {
       u"mk", u"mt", u"mn", u"ne", u"ur", u"rw", u"wo", u"si", u"tk",
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : nullptr;
+  return id < runtime::countof(table) ? table[id] : nullptr;
 }
 
 uint8_t xeXamGetCountryFromOnlineCountry(uint8_t id) {
@@ -168,7 +168,7 @@ uint8_t xeXamGetCountryFromOnlineCountry(uint8_t id) {
       0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,  0,  0,  0,  0,  111,
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : 0;
+  return id < runtime::countof(table) ? table[id] : 0;
 }
 
 uint8_t xeXamGetLocaleFromCountry(uint8_t id) {
@@ -180,14 +180,14 @@ uint8_t xeXamGetLocaleFromCountry(uint8_t id) {
       0,  29, 0,  0, 0,  0,  0,  39, 0,  34, 0,  36, 0,  0,  0,  0,  0,  30, 0,  38,
   };
 #pragma warning(suppress : 6385)
-  return id < rex::countof(table) ? table[id] : 0;
+  return id < runtime::countof(table) ? table[id] : 0;
 }
 
 // Helpers.
 
 uint8_t xeXamGetLocaleEx(uint8_t max_country_id, uint8_t max_locale_id) {
   // TODO(gibbed): rework when XConfig is cleanly implemented.
-  uint8_t country_id = static_cast<uint8_t>(REXCVAR_GET(user_country));
+  uint8_t country_id = static_cast<uint8_t>(RTCVAR_GET(user_country));
   /*if (XSUCCEEDED(xboxkrnl::xeExGetXConfigSetting(
           3, 14, &country_id, sizeof(country_id), nullptr))) {*/
   if (country_id <= max_country_id) {
@@ -392,40 +392,40 @@ u32 XamGetLocaleEx_entry(u32 max_country_id, u32 max_locale_id) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamGetLocale, rex::kernel::xam::XamGetLocale_entry)
-REX_EXPORT(__imp__XamGetOnlineCountryFromLocale,
-           rex::kernel::xam::XamGetOnlineCountryFromLocale_entry)
-REX_EXPORT(__imp__XamGetOnlineCountryString, rex::kernel::xam::XamGetOnlineCountryString_entry)
-REX_EXPORT(__imp__XamGetCountryString, rex::kernel::xam::XamGetCountryString_entry)
-REX_EXPORT(__imp__XamGetLanguageString, rex::kernel::xam::XamGetLanguageString_entry)
-REX_EXPORT(__imp__XamGetLanguageLocaleString, rex::kernel::xam::XamGetLanguageLocaleString_entry)
-REX_EXPORT(__imp__XamGetOnlineLanguageAndCountryString,
-           rex::kernel::xam::XamGetOnlineLanguageAndCountryString_entry)
-REX_EXPORT(__imp__XamGetLocaleString, rex::kernel::xam::XamGetLocaleString_entry)
-REX_EXPORT(__imp__XamGetLocaleFromOnlineCountry,
-           rex::kernel::xam::XamGetLocaleFromOnlineCountry_entry)
-REX_EXPORT(__imp__XamGetLanguageFromOnlineLanguage,
-           rex::kernel::xam::XamGetLanguageFromOnlineLanguage_entry)
-REX_EXPORT(__imp__XamGetOnlineLanguageString, rex::kernel::xam::XamGetOnlineLanguageString_entry)
-REX_EXPORT(__imp__XamGetCountryFromOnlineCountry,
-           rex::kernel::xam::XamGetCountryFromOnlineCountry_entry)
-REX_EXPORT(__imp__XamGetLocaleEx, rex::kernel::xam::XamGetLocaleEx_entry)
+RT_EXPORT(__imp__XamGetLocale, runtime::kernel::xam::XamGetLocale_entry)
+RT_EXPORT(__imp__XamGetOnlineCountryFromLocale,
+           runtime::kernel::xam::XamGetOnlineCountryFromLocale_entry)
+RT_EXPORT(__imp__XamGetOnlineCountryString, runtime::kernel::xam::XamGetOnlineCountryString_entry)
+RT_EXPORT(__imp__XamGetCountryString, runtime::kernel::xam::XamGetCountryString_entry)
+RT_EXPORT(__imp__XamGetLanguageString, runtime::kernel::xam::XamGetLanguageString_entry)
+RT_EXPORT(__imp__XamGetLanguageLocaleString, runtime::kernel::xam::XamGetLanguageLocaleString_entry)
+RT_EXPORT(__imp__XamGetOnlineLanguageAndCountryString,
+           runtime::kernel::xam::XamGetOnlineLanguageAndCountryString_entry)
+RT_EXPORT(__imp__XamGetLocaleString, runtime::kernel::xam::XamGetLocaleString_entry)
+RT_EXPORT(__imp__XamGetLocaleFromOnlineCountry,
+           runtime::kernel::xam::XamGetLocaleFromOnlineCountry_entry)
+RT_EXPORT(__imp__XamGetLanguageFromOnlineLanguage,
+           runtime::kernel::xam::XamGetLanguageFromOnlineLanguage_entry)
+RT_EXPORT(__imp__XamGetOnlineLanguageString, runtime::kernel::xam::XamGetOnlineLanguageString_entry)
+RT_EXPORT(__imp__XamGetCountryFromOnlineCountry,
+           runtime::kernel::xam::XamGetCountryFromOnlineCountry_entry)
+RT_EXPORT(__imp__XamGetLocaleEx, runtime::kernel::xam::XamGetLocaleEx_entry)
 
-REX_EXPORT_STUB(__imp__XamFormatCurrency);
-REX_EXPORT_STUB(__imp__XamFormatMessage);
-REX_EXPORT_STUB(__imp__XamFormatSystemDateString);
-REX_EXPORT_STUB(__imp__XamGetCountry);
-REX_EXPORT_STUB(__imp__XamGetCurrencyFormat);
-REX_EXPORT_STUB(__imp__XamGetLanguage);
-REX_EXPORT_STUB(__imp__XamGetLanguageLocaleFallbackString);
-REX_EXPORT_STUB(__imp__XamGetLanguageTypeface);
-REX_EXPORT_STUB(__imp__XamGetLanguageTypefacePatch);
-REX_EXPORT_STUB(__imp__XamGetLocaleDateFormat);
-REX_EXPORT_STUB(__imp__XamGetLocaleTimeFormat);
-REX_EXPORT_STUB(__imp__XamGetOnlineCountryFeatures);
-REX_EXPORT_STUB(__imp__XamGetOnlineLanguageAndCountry);
-REX_EXPORT_STUB(__imp__XamGetStoreFront);
-REX_EXPORT_STUB(__imp__XamUniSortCmpString);
-REX_EXPORT_STUB(__imp__XamValidateCountry);
+RT_EXPORT_STUB(__imp__XamFormatCurrency);
+RT_EXPORT_STUB(__imp__XamFormatMessage);
+RT_EXPORT_STUB(__imp__XamFormatSystemDateString);
+RT_EXPORT_STUB(__imp__XamGetCountry);
+RT_EXPORT_STUB(__imp__XamGetCurrencyFormat);
+RT_EXPORT_STUB(__imp__XamGetLanguage);
+RT_EXPORT_STUB(__imp__XamGetLanguageLocaleFallbackString);
+RT_EXPORT_STUB(__imp__XamGetLanguageTypeface);
+RT_EXPORT_STUB(__imp__XamGetLanguageTypefacePatch);
+RT_EXPORT_STUB(__imp__XamGetLocaleDateFormat);
+RT_EXPORT_STUB(__imp__XamGetLocaleTimeFormat);
+RT_EXPORT_STUB(__imp__XamGetOnlineCountryFeatures);
+RT_EXPORT_STUB(__imp__XamGetOnlineLanguageAndCountry);
+RT_EXPORT_STUB(__imp__XamGetStoreFront);
+RT_EXPORT_STUB(__imp__XamUniSortCmpString);
+RT_EXPORT_STUB(__imp__XamValidateCountry);

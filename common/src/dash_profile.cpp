@@ -1,6 +1,6 @@
 // dash - profils joueur locaux pour le Dashboard.
 //
-// Le runtime ReXGlue n'a qu'un utilisateur fixe ("User", toujours connecté) et laisse les
+// Le runtime Runtime n'a qu'un utilisateur fixe ("User", toujours connecté) et laisse les
 // fonctions de profil de XAM en stub. Le Dashboard, lui, gère les profils comme la console :
 //   XamProfileCreateEnumerator / XamProfileEnumerate : liste des profils présents
 //   XamProfileOpen(xuid, "DASHUSER") / XamProfileClose("DASHUSER") : montage du contenu du
@@ -12,7 +12,7 @@
 //   <game_data_root>/profiles/<XUID en hexadécimal>/
 //
 // Ces fonctions remplacent celles du runtime à l'édition de liens (le code généré les appelle
-// directement) ; REX_HOOK et non REX_EXPORT pour ne pas doubler l'enregistrement par nom.
+// directement) ; RT_HOOK et non RT_EXPORT pour ne pas doubler l'enregistrement par nom.
 
 #include <algorithm>
 #include <cstring>
@@ -31,39 +31,39 @@
 #include "dash_gpd.h"
 #include "dash_xam_redirect.h"
 
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/user_profile.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xtypes.h>
-#include <rex/types.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/user_profile.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/types.h>
 #include "dash_xam_runtime.h"
 
-REXCVAR_DEFINE_STRING(dash_gamertag, "Joueur", "Dash",
+RTCVAR_DEFINE_STRING(dash_gamertag, "Joueur", "Dash",
                       "Gamertag du profil local (15 caractères au plus)");
-REXCVAR_DEFINE_INT32(dash_gamerscore, -1, "Dash",
+RTCVAR_DEFINE_INT32(dash_gamerscore, -1, "Dash",
                      "Gamerscore de la carte ; -1 = somme des jeux du profil (GPD), 0 sans données");
-REXCVAR_DEFINE_INT32(dash_gamerpic, 1, "Dash",
+RTCVAR_DEFINE_INT32(dash_gamerpic, 1, "Dash",
                      "Image de joueur par défaut de la console (0 à 12), si profiles/<XUID>/gamerpic.png est absent");
-REXCVAR_DEFINE_DOUBLE(dash_reputation, 0.0, "Dash", "Réputation en étoiles (0 à 5)");
+RTCVAR_DEFINE_DOUBLE(dash_reputation, 0.0, "Dash", "Réputation en étoiles (0 à 5)");
 // Comportement d'une console neuve : aucun profil tant que l'utilisateur n'en a pas créé.
 // Avant, le HLE présentait toujours un profil « Joueur », si bien qu'un premier lancement
 // ressemblait à une console déjà configurée.
-REXCVAR_DEFINE_BOOL(dash_auto_profile, false, "Dash",
+RTCVAR_DEFINE_BOOL(dash_auto_profile, false, "Dash",
                     "Présenter un profil local automatiquement (comportement d'une console déjà "
                     "configurée) ; false = console neuve, aucun profil");
-REXCVAR_DEFINE_INT32(dash_gamerzone, 1, "Dash",
+RTCVAR_DEFINE_INT32(dash_gamerzone, 1, "Dash",
                      "Zone : 0 aucune, 1 Recreation, 2 Pro, 3 Family, 4 Underground");
 
 // Défini dans le runtime (xam_enum.cpp) sans en-tête public.
-namespace rex::kernel::xam {
-uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, rex::MappedPtr<void> buffer,
+namespace runtime::kernel::xam {
+uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, runtime::MappedPtr<void> buffer,
                         uint32_t buffer_length, uint32_t* items_returned, uint32_t overlapped);
 }
 
@@ -74,7 +74,7 @@ std::vector<uint8_t> FindTile(uint32_t type, uint32_t title_id, uint64_t tile_id
 
 namespace dash::profile {
 
-using namespace rex;
+using namespace runtime;
 
 // Structures console : alignement sur 4 octets.
 #pragma pack(push, 4)
@@ -109,7 +109,7 @@ static_assert(sizeof(ProfileEnumResult) == 0x188);
 constexpr uint32_t kHddDeviceId = 1;
 
 std::string Gamertag() {
-  std::string g = REXCVAR_GET(dash_gamertag);
+  std::string g = RTCVAR_GET(dash_gamertag);
   if (g.empty()) g = "Joueur";
   if (g.size() > 15) g.resize(15);
   return g;
@@ -166,7 +166,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
   // Console neuve (aucun profil cree) : SUCCES avec une chaine vide, jamais une erreur. Renvoyer
   // une erreur laissait le Dashboard lire un tampon qu'il n'avait pas initialise et afficher des
   // caracteres poubelle ; le tampon vide, lui, est le cas normal d'un nom absent.
-  const bool have_profile = REXCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
+  const bool have_profile = RTCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
   std::memset(buffer, 0, n);
   if (!have_profile) return X_E_SUCCESS;
   auto name = Gamertag();
@@ -178,7 +178,7 @@ u32 XamUserGetGamerTag_entry(u32 user_index, mapped_wstring buffer, u32 buffer_l
   if (user_index >= 4) return X_E_INVALIDARG;
   if (user_index) return X_E_NO_SUCH_USER;
   // Meme regle que XamUserGetName : chaine vide (et succes) sur une console neuve.
-  const bool have_profile = REXCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
+  const bool have_profile = RTCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
   auto name = have_profile ? Gamertag() : std::string();
   uint32_t n = std::min<uint32_t>(buffer_len, 16);
   auto* out = reinterpret_cast<be<uint16_t>*>(static_cast<char16_t*>(buffer));
@@ -200,7 +200,7 @@ u32 XamProfileCreateEnumerator_entry(u32 device_id, mapped_u32 handle_out) {
 
   // Console neuve : aucun profil presentable. On en presente un si l'utilisateur l'a demande
   // (dash_auto_profile) ou si un profil a deja ete cree sur le disque (profiles/<XUID>/).
-  const bool present = REXCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
+  const bool present = RTCVAR_GET(dash_auto_profile) || ProfileExistsOnDisk();
   if (present && (device_id == 0 || device_id == kHddDeviceId)) {
     auto* item = reinterpret_cast<ProfileEnumResult*>(e->AppendItem());
     std::memset(item, 0, sizeof(*item));
@@ -210,7 +210,7 @@ u32 XamProfileCreateEnumerator_entry(u32 device_id, mapped_u32 handle_out) {
     for (size_t i = 0; i < name.size(); i++) item->account.gamertag[i] = uint8_t(name[i]);
   }
   *handle_out = e->handle();
-  REXLOG_INFO("[dash] XamProfileCreateEnumerator(device={}) -> {}", device_id,
+  RTLOG_INFO("[dash] XamProfileCreateEnumerator(device={}) -> {}", device_id,
               present ? fmt::format("1 profil '{}'", Gamertag()) : "aucun profil (console neuve)");
   return X_ERROR_SUCCESS;
 }
@@ -228,7 +228,7 @@ u32 XamProfileEnumerate_entry(u32 handle, u32 flags, mapped_void buffer, u32 ove
 // négative = échec. Seul le profil local existe ; le stub du runtime renvoyait r3 sans rien écrire.
 u32 XamProfileLoadAccountInfo_entry(u32 device_id, u64 xuid, mapped_void account) {
   bool found = xuid != 0 && xuid == LocalXuid();
-  REXLOG_INFO("[dash] XamProfileLoadAccountInfo(appareil={}, {:016X}) -> {}", device_id, uint64_t(xuid),
+  RTLOG_INFO("[dash] XamProfileLoadAccountInfo(appareil={}, {:016X}) -> {}", device_id, uint64_t(xuid),
               found ? "trouvé" : "absent");
   if (!found || !account) return X_ERROR_NOT_FOUND;
   auto* a = static_cast<XamAccountInfo*>(static_cast<void*>(account));
@@ -245,7 +245,7 @@ u32 XamProfileOpen_entry(u64 xuid, mapped_string mount_name, u32 flags, u32 cont
   (void)content_data;
   if (!mount_name) return X_ERROR_INVALID_PARAMETER;
   if (xuid != LocalXuid()) {
-    REXLOG_WARN("[dash] XamProfileOpen({:016X}, {}) : profil inconnu (local = {:016X})",
+    RTLOG_WARN("[dash] XamProfileOpen({:016X}, {}) : profil inconnu (local = {:016X})",
                 uint64_t(xuid), static_cast<const char*>(mount_name), LocalXuid());
     return X_ERROR_INVALID_PARAMETER;
   }
@@ -260,13 +260,13 @@ u32 XamProfileOpen_entry(u64 xuid, mapped_string mount_name, u32 flags, u32 cont
     std::filesystem::create_directories(dir, ec);
     auto dev = std::make_unique<filesystem::HostPathDevice>(device_path, dir, /*read_only=*/false);
     if (!dev->Initialize() || !vfs->RegisterDevice(std::move(dev))) {
-      REXLOG_ERROR("[dash] XamProfileOpen: impossible de monter {}", dir.string());
+      RTLOG_ERROR("[dash] XamProfileOpen: impossible de monter {}", dir.string());
       return X_ERROR_FUNCTION_FAILED;
     }
     g_mounted.insert(name);
   }
   vfs->RegisterSymbolicLink(name + ":", device_path);
-  REXLOG_INFO("[dash] XamProfileOpen({:016X}, {}) -> {}", uint64_t(xuid), name,
+  RTLOG_INFO("[dash] XamProfileOpen({:016X}, {}) -> {}", uint64_t(xuid), name,
               ProfileDir(xuid).string());
   return X_ERROR_SUCCESS;
 }
@@ -339,14 +339,14 @@ std::vector<uint8_t> LoadGamerPic(uint64_t xuid, bool small) {
   custom = ReadFile(ProfileDir(xuid) / (small ? "tile_32.png" : "tile_64.png"));
   if (!custom.empty()) return custom;
 
-  uint32_t n = uint32_t(std::clamp(REXCVAR_GET(dash_gamerpic), 0, 12));
+  uint32_t n = uint32_t(std::clamp(RTCVAR_GET(dash_gamerpic), 0, 12));
   auto name = fmt::format("{}_fffe07d10002{:04x}0001{:04x}.png", small ? 32 : 64, n, n);
   static std::vector<uint8_t> shrdres =
       ReadFile(dash::xamrt::DataRoot() / "flash" / "shrdres.xzp");
   auto builtin = ReadFromXzp(shrdres, name);
   if (!builtin.empty()) return builtin;
 
-  REXLOG_WARN("[dash] image par défaut {} introuvable dans shrdres.xzp : image générée", name);
+  RTLOG_WARN("[dash] image par défaut {} introuvable dans shrdres.xzp : image générée", name);
   return gamerpic::MakeDefault(Gamertag(), small ? 32 : 64);
 }
 
@@ -374,7 +374,7 @@ u32 XamReadTileEx_entry(u32 tile_type, u32 title_id, u64 tile_id, u32 user_index
     }
     *buffer_size = length;
   }
-  REXLOG_INFO("[dash] XamReadTileEx(type={}, titre={:08X}, id={:#x}) -> {:#x}, {} octets",
+  RTLOG_INFO("[dash] XamReadTileEx(type={}, titre={:08X}, id={:#x}) -> {:#x}, {} octets",
               uint32_t(tile_type), uint32_t(title_id), uint64_t(tile_id), result, length);
   if (overlapped) {
     system::kernel_state()->CompleteOverlappedImmediateEx(overlapped, result, result, length);
@@ -407,8 +407,8 @@ static void ApplyCardSettings(system::xam::UserProfile* profile, int32_t gamersc
   profile->AddSetting(std::make_unique<Profile::BinarySetting>(0x61180050, std::vector<uint8_t>(0x118, 0)));
   profile->AddSetting(std::make_unique<Profile::Int32Setting>(kGamercardCred, gamerscore));
   profile->AddSetting(std::make_unique<Profile::Int32Setting>(
-      kGamercardZone, std::clamp(REXCVAR_GET(dash_gamerzone), 0, 4)));
-  double stars = std::clamp(REXCVAR_GET(dash_reputation), 0.0, 5.0);
+      kGamercardZone, std::clamp(RTCVAR_GET(dash_gamerzone), 0, 4)));
+  double stars = std::clamp(RTCVAR_GET(dash_reputation), 0.0, 5.0);
   profile->AddSetting(std::make_unique<Profile::FloatSetting>(kGamercardRep, float(stars * 20.0)));
 }
 
@@ -439,12 +439,12 @@ static system::xam::UserProfile* OtherProfile(uint64_t xuid) {
 void ApplyProfileSettings() {
   auto* profile = system::kernel_state()->user_profile();
   if (!profile) return;
-  int32_t gamerscore = REXCVAR_GET(dash_gamerscore);
+  int32_t gamerscore = RTCVAR_GET(dash_gamerscore);
   if (gamerscore < 0) gamerscore = achievements::GpdGamerscore();
   ApplyCardSettings(profile, gamerscore, {});
   system::xam::UserProfile::SetOtherResolver(&OtherProfile);
-  REXLOG_INFO("[dash] profil : Gamerscore {}, zone {}, réputation {} étoiles", gamerscore, REXCVAR_GET(dash_gamerzone),
-              std::clamp(REXCVAR_GET(dash_reputation), 0.0, 5.0));
+  RTLOG_INFO("[dash] profil : Gamerscore {}, zone {}, réputation {} étoiles", gamerscore, RTCVAR_GET(dash_gamerzone),
+              std::clamp(RTCVAR_GET(dash_reputation), 0.0, 5.0));
 }
 
 }  // namespace dash::profile
@@ -461,10 +461,10 @@ DASH_XAM_FWD_HOOK(XamReadTileEx, dash::profile::XamReadTileEx_entry)
 // --- Ressources partagées (sharedres://) ---------------------------------------
 //
 // Le XUI du Dashboard 6770 coupe le chemin à la barre oblique de "file://media:/shrdres.xzp#x"
-// (format Xenia/ReXGlue) et n'ouvre que "media:\". On renvoie la forme avec antislash.
+// (format Xenia/Runtime) et n'ouvre que "media:\". On renvoie la forme avec antislash.
 namespace dash::resources {
 
-using namespace rex;
+using namespace runtime;
 
 u32 XamBuildLegacySystemResourceLocator_entry(mapped_wstring filename, mapped_void buffer,
                                               u32 buffer_count) {
@@ -487,20 +487,20 @@ DASH_XAM_TITLE_HOOK(XamBuildLegacySystemResourceLocator, dash::resources::XamBui
 // XamPackageManagerGetFilePathW(nom, tampon, taille_en_caractères) : le Dashboard Metro (17559) résout ses
 // « langpack://<nom> » (dashcomm.xzp, consoles.xzp, network.xzp...) par le gestionnaire de paquets de XAM. Les ressources
 // du Dashboard sont fournies comme fichiers de la flash (media:\<nom>.xzp) ; on renvoie ce chemin.
-REX_HOOK_RAW(__imp__XamPackageManagerGetFilePathW) {
+RT_HOOK_RAW(__imp__XamPackageManagerGetFilePathW) {
   DASH_XAM_TITLE(XamPackageManagerGetFilePathW);
   const uint32_t name_ptr = ctx.r3.u32, out_ptr = ctx.r4.u32, count = ctx.r5.u32;
   std::u16string name;
   if (name_ptr) {
-    auto* in = reinterpret_cast<const rex::be<uint16_t>*>(base + name_ptr);
+    auto* in = reinterpret_cast<const runtime::be<uint16_t>*>(base + name_ptr);
     for (size_t i = 0; in[i] && i < 260; i++) name += char16_t(uint16_t(in[i]));
   }
   std::string utf8;
   for (char16_t c : name) utf8 += c < 128 ? char(c) : '?';
   std::u16string path = u"media:\\" + (name.size() > 3 && name.compare(1, 2, u"..") == 0 ? name.substr(3) : name);  // « L..<nom> » -> « <nom> »
-  REXLOG_INFO("[dash] XamPackageManagerGetFilePathW('{}') -> media:\\{}", utf8, utf8);
+  RTLOG_INFO("[dash] XamPackageManagerGetFilePathW('{}') -> media:\\{}", utf8, utf8);
   if (!out_ptr || !count) { ctx.r3.u64 = 0x80070057; return; }
-  auto* out = reinterpret_cast<rex::be<uint16_t>*>(base + out_ptr);
+  auto* out = reinterpret_cast<runtime::be<uint16_t>*>(base + out_ptr);
   uint32_t n = std::min<uint32_t>(uint32_t(path.size()), count - 1);
   for (uint32_t i = 0; i < n; i++) out[i] = uint16_t(path[i]);
   out[n] = 0;

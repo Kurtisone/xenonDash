@@ -15,23 +15,23 @@
 #include <fstream>
 #include <string>
 
-#include <rex/hash.h>
+#include <runtime/hash.h>
 
 namespace fs = std::filesystem;
 
 TEST_CASE("hash_bytes is stable and 128 bits wide", "[hash]") {
-  auto digest = rex::hash_bytes("hello world");
+  auto digest = runtime::hash_bytes("hello world");
   CHECK(digest.size() == 32);
-  CHECK(digest == rex::hash_bytes("hello world"));
-  CHECK(digest != rex::hash_bytes("hello worlds"));
+  CHECK(digest == runtime::hash_bytes("hello world"));
+  CHECK(digest != runtime::hash_bytes("hello worlds"));
 }
 
 TEST_CASE("hash_bytes handles empty input", "[hash]") {
-  CHECK(rex::hash_bytes("").size() == 32);
+  CHECK(runtime::hash_bytes("").size() == 32);
 }
 
 TEST_CASE("hash_file matches hash_bytes over the same content", "[hash]") {
-  auto root = fs::temp_directory_path() / "rexglue_hash_test";
+  auto root = fs::temp_directory_path() / "runtime_hash_test";
   fs::remove_all(root);
   fs::create_directories(root);
 
@@ -44,13 +44,13 @@ TEST_CASE("hash_file matches hash_bytes over the same content", "[hash]") {
     return path;
   };
 
-  CHECK(rex::hash_file(write("small.bin", small)) == rex::hash_bytes(small));
-  CHECK(rex::hash_file(write("large.bin", large)) == rex::hash_bytes(large));
+  CHECK(runtime::hash_file(write("small.bin", small)) == runtime::hash_bytes(small));
+  CHECK(runtime::hash_file(write("large.bin", large)) == runtime::hash_bytes(large));
 
   std::error_code ec;
   fs::remove_all(root, ec);
 }
 
 TEST_CASE("hash_file returns empty for a missing file", "[hash]") {
-  CHECK(rex::hash_file(fs::temp_directory_path() / "rexglue_hash_test_absent.bin").empty());
+  CHECK(runtime::hash_file(fs::temp_directory_path() / "runtime_hash_test_absent.bin").empty());
 }

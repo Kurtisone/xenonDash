@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,15 +14,15 @@
 #include <memory>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/deferred_command_list.h>
-#include <rex/graphics/d3d12/primitive_processor.h>
-#include <rex/logging.h>
-#include <rex/ui/d3d12/d3d12_provider.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/deferred_command_list.h>
+#include <runtime/graphics/d3d12/primitive_processor.h>
+#include <runtime/logging.h>
+#include <runtime/ui/d3d12/d3d12_provider.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 D3D12PrimitiveProcessor::~D3D12PrimitiveProcessor() {
   Shutdown(true);
@@ -97,7 +97,7 @@ bool D3D12PrimitiveProcessor::InitializeBuiltinIndexBuffer(
   if (FAILED(device->CreateCommittedResource(
           &ui::d3d12::util::kHeapPropertiesDefault, provider.GetHeapFlagCreateNotZeroed(),
           &resource_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&draw_resource)))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12 primitive processor: Failed to create the built-in index "
         "buffer GPU resource with {} bytes",
         size_bytes);
@@ -108,7 +108,7 @@ bool D3D12PrimitiveProcessor::InitializeBuiltinIndexBuffer(
                                              provider.GetHeapFlagCreateNotZeroed(), &resource_desc,
                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
                                              IID_PPV_ARGS(&upload_resource)))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12 primitive processor: Failed to create the built-in index "
         "buffer upload resource with {} bytes",
         size_bytes);
@@ -118,7 +118,7 @@ bool D3D12PrimitiveProcessor::InitializeBuiltinIndexBuffer(
   D3D12_RANGE upload_read_range = {};
   void* mapping;
   if (FAILED(upload_resource->Map(0, &upload_read_range, &mapping))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12 primitive processor: Failed to map the built-in index buffer "
         "upload resource with {} bytes",
         size_bytes);
@@ -158,4 +158,4 @@ void* D3D12PrimitiveProcessor::RequestHostConvertedIndexBufferForCurrentFrame(
   return mapping;
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

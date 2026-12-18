@@ -61,7 +61,7 @@ elif cmd == 'vdcallers':
     for f in glob.glob(gen + '/*_recomp.*.cpp'):
         cur = None
         for l in open(f):
-            m = re.match(r'DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\)', l)
+            m = re.match(r'DEFINE_RT_FUNC\((sub_[0-9A-F]{8})\)', l)
             if m: cur = m.group(1); continue
             for c in re.findall(r'\b(__imp__(?:Vd|Mm)\w+)\(ctx, base\)', l): callers[c].add(cur)
     for k, v in sorted(callers.items()): print(k, len(v), sorted(v))

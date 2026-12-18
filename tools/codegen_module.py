@@ -22,7 +22,7 @@ def write():
         for a, s in sorted(ptr.items()): f.write(f"0x{a:08X} = {{}}  # ref 0x{s:08X}\n")
 write()
 for it in range(1, 40):
-    p = subprocess.run([xd_runtime.rexglue(), "codegen", manifest], cwd=proj,
+    p = subprocess.run([xd_runtime.runtime(), "codegen", manifest], cwd=proj,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     out = p.stdout
     print(f"codegen #{it}: rc={p.returncode}", flush=True)

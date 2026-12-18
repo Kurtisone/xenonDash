@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -14,26 +14,26 @@
 
 #include <cstring>
 
-#include <rex/chrono/clock.h>
-#include <rex/filesystem/device.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/info/file.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xfile.h>
-#include <rex/system/xiocompletion.h>
-#include <rex/system/xsymboliclink.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
-#include <rex/thread/mutex.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/filesystem/device.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/info/file.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xfile.h>
+#include <runtime/system/xiocompletion.h>
+#include <runtime/system/xsymboliclink.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/thread/mutex.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 struct CreateOptions {
   // https://processhacker.sourceforge.io/doc/ntioapi_8h.html
@@ -121,13 +121,13 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
   assert_not_null(handle_out);
 
-  auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+  auto object_name = RT_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
 
-  rex::filesystem::Entry* root_entry = nullptr;
+  runtime::filesystem::Entry* root_entry = nullptr;
 
   // Compute path, possibly attrs relative.
-  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
-  REXKRNL_IMPORT_TRACE(
+  auto target_path = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), object_name);
+  RTKRNL_IMPORT_TRACE(
       "NtCreateFile", "path={} access={:#x} attrs={:#x} share={:#x} disp={:#x} options={:#x}",
       target_path, (uint32_t)desired_access, (uint32_t)file_attributes, (uint32_t)share_access,
       (uint32_t)creation_disposition, (uint32_t)create_options);
@@ -139,7 +139,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
-    auto root_file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(object_attrs->root_directory);
+    auto root_file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(object_attrs->root_directory);
     assert_not_null(root_file);
     assert_true(root_file->type() == XObject::Type::File);
 
@@ -147,10 +147,10 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
 
   // Attempt open (or create).
-  rex::filesystem::File* vfs_file;
-  rex::filesystem::FileAction file_action;
-  X_STATUS result = REX_KERNEL_FS()->OpenFile(
-      root_entry, target_path, rex::filesystem::FileDisposition((uint32_t)creation_disposition),
+  runtime::filesystem::File* vfs_file;
+  runtime::filesystem::FileAction file_action;
+  X_STATUS result = RT_KERNEL_FS()->OpenFile(
+      root_entry, target_path, runtime::filesystem::FileDisposition((uint32_t)creation_disposition),
       desired_access, (create_options & CreateOptions::FILE_DIRECTORY_FILE) != 0,
       (create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) != 0, &vfs_file, &file_action);
   object_ref<XFile> file = nullptr;
@@ -160,7 +160,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
     // If true, desired_access SYNCHRONIZE flag must be set.
     bool synchronous = (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_ALERT) ||
                        (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_NONALERT);
-    file = object_ref<XFile>(new XFile(REX_KERNEL_STATE(), vfs_file, synchronous));
+    file = object_ref<XFile>(new XFile(RT_KERNEL_STATE(), vfs_file, synchronous));
     file->set_unbuffered((create_options & CreateOptions::FILE_NO_INTERMEDIATE_BUFFERING) != 0);
 
     // Handle ref is incremented, so return that.
@@ -176,12 +176,12 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (XFAILED(result)) {
     // Games probe loose files before their archives: not finding one is routine.
     if (result == X_STATUS_NO_SUCH_FILE) {
-      REXKRNL_DEBUG("[NtCreateFile] not found: path='{}'", target_path);
+      RTKRNL_DEBUG("[NtCreateFile] not found: path='{}'", target_path);
     } else {
-      REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
+      RTKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
     }
   } else {
-    REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
+    RTKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
   }
   return result;
 }
@@ -190,9 +190,9 @@ u32 NtOpenFile_entry(mapped_u32 handle_out, u32 desired_access,
                      ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attributes,
                      ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 share_access,
                      u32 open_options) {
-  // 6 arguments (share_access en r7, open_options en r8) : open_options était lu dans r7 (rexglue 0eec4fa7).
+  // 6 arguments (share_access en r7, open_options en r8) : open_options était lu dans r7 (runtime 0eec4fa7).
   return NtCreateFile_entry(handle_out, desired_access, object_attributes, io_status_block, nullptr,
-                            0, share_access, static_cast<uint32_t>(rex::filesystem::FileDisposition::kOpen),
+                            0, share_access, static_cast<uint32_t>(runtime::filesystem::FileDisposition::kOpen),
                             open_options);
 }
 
@@ -202,27 +202,27 @@ u32 NtDeleteFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs) {
   if (!object_attrs) {
     return X_STATUS_INVALID_PARAMETER;
   }
-  auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
-  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
+  auto object_name = RT_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+  auto target_path = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), object_name);
   if (!IsValidPath(target_path, false)) {
     return X_STATUS_OBJECT_NAME_INVALID;
   }
-  if (!REX_KERNEL_FS()->ResolvePath(target_path)) {
+  if (!RT_KERNEL_FS()->ResolvePath(target_path)) {
     return 0xC0000034;  // STATUS_OBJECT_NAME_NOT_FOUND
   }
-  return REX_KERNEL_FS()->DeletePath(target_path) ? X_STATUS_SUCCESS : 0xC0000022;  // ACCESS_DENIED
+  return RT_KERNEL_FS()->DeletePath(target_path) ? X_STATUS_SUCCESS : 0xC0000022;  // ACCESS_DENIED
 }
 
 // NtSetSystemTime(nouvelle, ancienne) : l'horloge de l'hôte n'est jamais modifiée. L'ancienne valeur est rendue,
 // le changement refusé comme sans le privilège SeSystemtimePrivilege (STATUS_PRIVILEGE_NOT_HELD).
 u32 NtSetSystemTime_entry(mapped_u64 new_time, mapped_u64 old_time) {
   if (old_time) {
-    *old_time = rex::chrono::Clock::QueryGuestSystemTime();
+    *old_time = runtime::chrono::Clock::QueryGuestSystemTime();
   }
   return 0xC0000061;
 }
 
-// Statut d'erreur NT (bits de sévérité 11) : pas de bloc d'état ni de signalement (rexglue a795c933).
+// Statut d'erreur NT (bits de sévérité 11) : pas de bloc d'état ni de signalement (runtime a795c933).
 static bool IsErrorStatus(X_STATUS status) {
   return (status & 0xC0000000) == 0xC0000000;
 }
@@ -233,7 +233,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
   uint64_t byte_offset = byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : 0;
   // Bits 0-1 de la routine APC = drapeaux (code aligné sur 4), masqués comme la console (amont 4c31c2e9).
   const bool apc_requested = (static_cast<uint32_t>(apc_routine_ptr) & ~3u) != 0;
-  REXKRNL_IMPORT_TRACE(
+  RTKRNL_IMPORT_TRACE(
       "NtReadFile",
       "handle={:#x} event={:#x} apc={:#x} apc_ctx={:#x} iosb={:#x} buf={:#x} len={:#x} offset={}",
       (uint32_t)file_handle, (uint32_t)event_handle, apc_routine_ptr.guest_address(),
@@ -243,12 +243,12 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
   bool apc_queued = false;
 
   bool signal_event = false;
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
   if (event_handle && !ev) {
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -274,13 +274,13 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
           uint32_t apc_routine = static_cast<uint32_t>(apc_routine_ptr) & ~3u;
           uint32_t apc_ctx = apc_context.guest_address();
           uint32_t apc_arg1 = io_status_block.guest_address();
-          REXKRNL_IMPORT_TRACE("NtReadFile",
+          RTKRNL_IMPORT_TRACE("NtReadFile",
                                "queue_apc thid={} normal={:#x} ctx={:#x} arg1={:#x} arg2=0",
                                thread ? thread->thread_id() : 0, apc_routine, apc_ctx, apc_arg1);
           thread->EnqueueApc(apc_routine, apc_ctx, apc_arg1, 0);
           apc_queued = true;
         } else {
-          REXKRNL_IMPORT_TRACE("NtReadFile", "skip_apc_queue (apc_ctx={:#x}, status={:#x})",
+          RTKRNL_IMPORT_TRACE("NtReadFile", "skip_apc_queue (apc_ctx={:#x}, status={:#x})",
                                apc_context.guest_address(), result);
         }
       }
@@ -297,7 +297,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
 
   // Log detailed completion info for debugging async IO issues
   if (file) {
-    REXKRNL_IMPORT_RESULT(
+    RTKRNL_IMPORT_RESULT(
         "NtReadFile",
         "{:#x} (sync={}, iosb_status={:#x}, iosb_info={}, ev_signaled={}, apc_requested={}, "
         "apc_queued={})",
@@ -306,7 +306,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
         io_status_block ? (uint32_t)io_status_block->information : 0, ev && signal_event,
         apc_requested, apc_queued);
   } else {
-    REXKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (apc_requested={}, apc_queued={})", result,
+    RTKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (apc_requested={}, apc_queued={})", result,
                           apc_requested, apc_queued);
   }
   if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
@@ -321,12 +321,12 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
   X_STATUS result = X_STATUS_SUCCESS;
 
   bool signal_event = false;
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
   if (event_handle && !ev) {
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -377,13 +377,13 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
 
   // Grab event to signal.
   bool signal_event = false;
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(event_handle);
   if (event_handle && !ev) {
     result = X_STATUS_INVALID_HANDLE;
   }
 
   // Grab file.
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -430,7 +430,7 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
                                mapped_void object_attribs, u32 num_concurrent_threads) {
-  auto completion = object_ref<XIOCompletion>(new XIOCompletion(REX_KERNEL_STATE()));
+  auto completion = object_ref<XIOCompletion>(new XIOCompletion(RT_KERNEL_STATE()));
   if (out_handle) {
     *out_handle = completion->handle();
   }
@@ -440,7 +440,7 @@ u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
 
 u32 NtSetIoCompletion_entry(u32 handle, u32 key_context, u32 apc_context, u32 completion_status,
                             u32 num_bytes) {
-  auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
+  auto port = RT_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
   if (!port) {
     return X_STATUS_INVALID_HANDLE;
   }
@@ -461,12 +461,12 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
   X_STATUS status = X_STATUS_SUCCESS;
   // uint32_t info = 0;
 
-  auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
+  auto port = RT_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
   if (!port) {
     return X_STATUS_INVALID_HANDLE;
   }
 
-  // délai relatif = négatif : les 64 bits sont nécessaires (tronqué à 32 bits auparavant, rexglue 1266bae5)
+  // délai relatif = négatif : les 64 bits sont nécessaires (tronqué à 32 bits auparavant, runtime 1266bae5)
   uint64_t timeout_ticks = timeout ? static_cast<uint64_t>(*timeout)
                                    : static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
   XIOCompletion::IONotification notification;
@@ -491,20 +491,20 @@ u32 NtRemoveIoCompletion_entry(u32 handle, mapped_u32 key_context, mapped_u32 ap
 
 u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
                                     ppc_ptr_t<X_FILE_NETWORK_OPEN_INFORMATION> file_info) {
-  auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(obj_attribs->name_ptr);
-  auto path_str = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
-  REXKRNL_IMPORT_TRACE("NtQueryFullAttributesFile", "path={}", path_str);
+  auto object_name = RT_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(obj_attribs->name_ptr);
+  auto path_str = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), object_name);
+  RTKRNL_IMPORT_TRACE("NtQueryFullAttributesFile", "path={}", path_str);
 
   object_ref<XFile> root_file;
   if (obj_attribs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       obj_attribs->root_directory != 0) {
-    root_file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(obj_attribs->root_directory);
+    root_file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(obj_attribs->root_directory);
     assert_not_null(root_file);
     assert_true(root_file->type() == XObject::Type::File);
     assert_always();
   }
 
-  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
+  auto target_path = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), object_name);
 
   // Enforce that the path is ASCII.
   if (!IsValidPath(target_path, false)) {
@@ -512,7 +512,7 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
   }
 
   // Resolve the file using the virtual file system.
-  auto entry = REX_KERNEL_FS()->ResolvePath(target_path);
+  auto entry = RT_KERNEL_FS()->ResolvePath(target_path);
   if (entry) {
     // Found.
     file_info->creation_time = entry->create_timestamp();
@@ -523,11 +523,11 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
     file_info->end_of_file = entry->size();
     file_info->attributes = entry->attributes();
 
-    REXKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "0x0 size={}", (uint64_t)entry->size());
+    RTKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "0x0 size={}", (uint64_t)entry->size());
     return X_STATUS_SUCCESS;
   }
 
-  REXKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "X_STATUS_NO_SUCH_FILE");
+  RTKRNL_IMPORT_RESULT("NtQueryFullAttributesFile", "X_STATUS_NO_SUCH_FILE");
   return X_STATUS_NO_SUCH_FILE;
 }
 
@@ -543,8 +543,8 @@ u32 NtQueryDirectoryFile_entry(u32 file_handle, u32 event_handle, u32 apc_routin
   X_STATUS result = X_STATUS_UNSUCCESSFUL;
   uint32_t info = 0;
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
-  auto name = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), file_name);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto name = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), file_name);
 
   // Enforce that the path is ASCII.
   if (!IsValidPath(name, true)) {
@@ -594,9 +594,9 @@ u32 NtOpenSymbolicLinkObject_entry(mapped_u32 handle_out,
 
   assert_true(object_attrs->attributes == 64);  // case insensitive
 
-  auto object_name = REX_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+  auto object_name = RT_KERNEL_MEMORY()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
 
-  auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), object_name);
+  auto target_path = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), object_name);
 
   // Enforce that the path is ASCII.
   if (!IsValidPath(target_path, false)) {
@@ -607,16 +607,16 @@ u32 NtOpenSymbolicLinkObject_entry(mapped_u32 handle_out,
     assert_always();
   }
 
-  if (rex::string::utf8_starts_with(target_path, "\\??\\")) {
+  if (runtime::string::utf8_starts_with(target_path, "\\??\\")) {
     target_path = target_path.substr(4);  // Strip the full qualifier
   }
 
   std::string link_path;
-  if (!REX_KERNEL_FS()->FindSymbolicLink(target_path, link_path)) {
+  if (!RT_KERNEL_FS()->FindSymbolicLink(target_path, link_path)) {
     return X_STATUS_NO_SUCH_FILE;
   }
 
-  object_ref<XSymbolicLink> symlink(new XSymbolicLink(REX_KERNEL_STATE()));
+  object_ref<XSymbolicLink> symlink(new XSymbolicLink(RT_KERNEL_STATE()));
   symlink->Initialize(target_path, link_path);
 
   *handle_out = symlink->handle();
@@ -626,13 +626,13 @@ u32 NtOpenSymbolicLinkObject_entry(mapped_u32 handle_out,
 
 // https://docs.microsoft.com/en-us/windows/win32/devnotes/ntquerysymboliclinkobject
 u32 NtQuerySymbolicLinkObject_entry(u32 handle, ppc_ptr_t<X_ANSI_STRING> target) {
-  auto symlink = REX_KERNEL_OBJECTS()->LookupObject<XSymbolicLink>(handle);
+  auto symlink = RT_KERNEL_OBJECTS()->LookupObject<XSymbolicLink>(handle);
   if (!symlink) {
     return X_STATUS_NO_SUCH_FILE;
   }
   auto length = std::min(static_cast<size_t>(target->maximum_length), symlink->target().size());
   if (length > 0) {
-    auto target_buf = REX_KERNEL_MEMORY()->TranslateVirtual(target->pointer);
+    auto target_buf = RT_KERNEL_MEMORY()->TranslateVirtual(target->pointer);
     std::memcpy(target_buf, symlink->target().c_str(), length);
   }
   target->length = static_cast<uint16_t>(length);
@@ -676,7 +676,7 @@ u32 NtDeviceIoControlFile_entry(u32 handle, u32 event_handle, u32 apc_routine, u
     memory::store_and_swap<uint64_t>(output_buffer, 0);
     memory::store_and_swap<uint64_t>(output_buffer + 8, cache_size);
   } else {
-    REXKRNL_DEBUG("NtDeviceIoControlFile(0x{:X}) - unhandled IOCTL!", uint32_t(io_control_code));
+    RTKRNL_DEBUG("NtDeviceIoControlFile(0x{:X}) - unhandled IOCTL!", uint32_t(io_control_code));
     assert_always();
     return X_STATUS_INVALID_PARAMETER;
   }
@@ -690,14 +690,14 @@ u32 IoCreateDevice_entry(u32 device_struct, u32 r4, u32 r5, u32 r6, u32 r7, mapp
   // We'll alloc some scratch space for it so it doesn't cause any exceptions
 
   // 0x24 is guessed size from accesses to out_struct - likely incorrect
-  auto out_guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x24);
+  auto out_guest = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x24);
 
-  auto out = REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(out_guest);
+  auto out = RT_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(out_guest);
   memset(out, 0, 0x24);
 
   // XMountUtilityDrive writes some kind of header here
   // 0x1000 bytes should be enough to store it
-  auto out_guest2 = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x1000);
+  auto out_guest2 = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x1000);
   memory::store_and_swap(out + 0x18, out_guest2);
 
   *out_struct = out_guest;
@@ -705,12 +705,12 @@ u32 IoCreateDevice_entry(u32 device_struct, u32 r4, u32 r5, u32 r6, u32 r7, mapp
 }
 
 u32 IoDismountVolumeByFileHandle_entry(u32 handle) {
-  REXKRNL_WARN("IoDismountVolumeByFileHandle({:#x}) - stub", (uint32_t)handle);
+  RTKRNL_WARN("IoDismountVolumeByFileHandle({:#x}) - stub", (uint32_t)handle);
   return X_STATUS_SUCCESS;
 }
 
 u32 IoDismountVolumeByName_entry(ppc_ptr_t<X_ANSI_STRING> name) {
-  REXKRNL_WARN("IoDismountVolumeByName - stub");
+  RTKRNL_WARN("IoDismountVolumeByName - stub");
   return X_STATUS_SUCCESS;
 }
 
@@ -718,80 +718,80 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, mapped_void device_obje
                                               mapped_void input_buffer, u32 input_length,
                                               mapped_void output_buffer, u32 output_length,
                                               mapped_u32 returned_length, u32 unk) {
-  REXKRNL_WARN("IoSynchronousDeviceIoControlRequest({:#x}) - stub", (uint32_t)ioctl);
+  RTKRNL_WARN("IoSynchronousDeviceIoControlRequest({:#x}) - stub", (uint32_t)ioctl);
   return X_STATUS_SUCCESS;
 }
 
 u32 StfsCreateDevice_entry(mapped_void device_object, u32 flags, mapped_u32 out_device) {
-  REXKRNL_WARN("StfsCreateDevice - stub");
+  RTKRNL_WARN("StfsCreateDevice - stub");
   // if (out_device) *out_device = 0;
   return X_STATUS_SUCCESS;
 }
 
 u32 StfsControlDevice_entry(mapped_void device_object, u32 ioctl, mapped_void input_buffer,
                             u32 input_length, mapped_void output_buffer, u32 output_length) {
-  REXKRNL_WARN("StfsControlDevice({:#x}) - stub", (uint32_t)ioctl);
+  RTKRNL_WARN("StfsControlDevice({:#x}) - stub", (uint32_t)ioctl);
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__NtDeleteFile, rex::kernel::xboxkrnl::NtDeleteFile_entry)
-REX_EXPORT(__imp__NtSetSystemTime, rex::kernel::xboxkrnl::NtSetSystemTime_entry)
-REX_EXPORT(__imp__NtCreateFile, rex::kernel::xboxkrnl::NtCreateFile_entry)
-REX_EXPORT(__imp__NtOpenFile, rex::kernel::xboxkrnl::NtOpenFile_entry)
-REX_EXPORT(__imp__NtReadFile, rex::kernel::xboxkrnl::NtReadFile_entry)
-REX_EXPORT(__imp__NtReadFileScatter, rex::kernel::xboxkrnl::NtReadFileScatter_entry)
-REX_EXPORT(__imp__NtWriteFile, rex::kernel::xboxkrnl::NtWriteFile_entry)
-REX_EXPORT(__imp__NtCreateIoCompletion, rex::kernel::xboxkrnl::NtCreateIoCompletion_entry)
-REX_EXPORT(__imp__NtSetIoCompletion, rex::kernel::xboxkrnl::NtSetIoCompletion_entry)
-REX_EXPORT(__imp__NtRemoveIoCompletion, rex::kernel::xboxkrnl::NtRemoveIoCompletion_entry)
-REX_EXPORT(__imp__NtQueryFullAttributesFile, rex::kernel::xboxkrnl::NtQueryFullAttributesFile_entry)
-REX_EXPORT(__imp__NtQueryDirectoryFile, rex::kernel::xboxkrnl::NtQueryDirectoryFile_entry)
-REX_EXPORT(__imp__NtFlushBuffersFile, rex::kernel::xboxkrnl::NtFlushBuffersFile_entry)
-REX_EXPORT(__imp__NtOpenSymbolicLinkObject, rex::kernel::xboxkrnl::NtOpenSymbolicLinkObject_entry)
-REX_EXPORT(__imp__NtQuerySymbolicLinkObject, rex::kernel::xboxkrnl::NtQuerySymbolicLinkObject_entry)
-REX_EXPORT(__imp__FscGetCacheElementCount, rex::kernel::xboxkrnl::FscGetCacheElementCount_entry)
-REX_EXPORT(__imp__FscSetCacheElementCount, rex::kernel::xboxkrnl::FscSetCacheElementCount_entry)
-REX_EXPORT(__imp__NtDeviceIoControlFile, rex::kernel::xboxkrnl::NtDeviceIoControlFile_entry)
-REX_EXPORT(__imp__IoCreateDevice, rex::kernel::xboxkrnl::IoCreateDevice_entry)
-REX_EXPORT(__imp__IoDismountVolumeByFileHandle,
-           rex::kernel::xboxkrnl::IoDismountVolumeByFileHandle_entry)
-REX_EXPORT(__imp__IoDismountVolumeByName, rex::kernel::xboxkrnl::IoDismountVolumeByName_entry)
-REX_EXPORT(__imp__IoSynchronousDeviceIoControlRequest,
-           rex::kernel::xboxkrnl::IoSynchronousDeviceIoControlRequest_entry)
-REX_EXPORT(__imp__StfsCreateDevice, rex::kernel::xboxkrnl::StfsCreateDevice_entry)
-REX_EXPORT(__imp__StfsControlDevice, rex::kernel::xboxkrnl::StfsControlDevice_entry)
+RT_EXPORT(__imp__NtDeleteFile, runtime::kernel::xboxkrnl::NtDeleteFile_entry)
+RT_EXPORT(__imp__NtSetSystemTime, runtime::kernel::xboxkrnl::NtSetSystemTime_entry)
+RT_EXPORT(__imp__NtCreateFile, runtime::kernel::xboxkrnl::NtCreateFile_entry)
+RT_EXPORT(__imp__NtOpenFile, runtime::kernel::xboxkrnl::NtOpenFile_entry)
+RT_EXPORT(__imp__NtReadFile, runtime::kernel::xboxkrnl::NtReadFile_entry)
+RT_EXPORT(__imp__NtReadFileScatter, runtime::kernel::xboxkrnl::NtReadFileScatter_entry)
+RT_EXPORT(__imp__NtWriteFile, runtime::kernel::xboxkrnl::NtWriteFile_entry)
+RT_EXPORT(__imp__NtCreateIoCompletion, runtime::kernel::xboxkrnl::NtCreateIoCompletion_entry)
+RT_EXPORT(__imp__NtSetIoCompletion, runtime::kernel::xboxkrnl::NtSetIoCompletion_entry)
+RT_EXPORT(__imp__NtRemoveIoCompletion, runtime::kernel::xboxkrnl::NtRemoveIoCompletion_entry)
+RT_EXPORT(__imp__NtQueryFullAttributesFile, runtime::kernel::xboxkrnl::NtQueryFullAttributesFile_entry)
+RT_EXPORT(__imp__NtQueryDirectoryFile, runtime::kernel::xboxkrnl::NtQueryDirectoryFile_entry)
+RT_EXPORT(__imp__NtFlushBuffersFile, runtime::kernel::xboxkrnl::NtFlushBuffersFile_entry)
+RT_EXPORT(__imp__NtOpenSymbolicLinkObject, runtime::kernel::xboxkrnl::NtOpenSymbolicLinkObject_entry)
+RT_EXPORT(__imp__NtQuerySymbolicLinkObject, runtime::kernel::xboxkrnl::NtQuerySymbolicLinkObject_entry)
+RT_EXPORT(__imp__FscGetCacheElementCount, runtime::kernel::xboxkrnl::FscGetCacheElementCount_entry)
+RT_EXPORT(__imp__FscSetCacheElementCount, runtime::kernel::xboxkrnl::FscSetCacheElementCount_entry)
+RT_EXPORT(__imp__NtDeviceIoControlFile, runtime::kernel::xboxkrnl::NtDeviceIoControlFile_entry)
+RT_EXPORT(__imp__IoCreateDevice, runtime::kernel::xboxkrnl::IoCreateDevice_entry)
+RT_EXPORT(__imp__IoDismountVolumeByFileHandle,
+           runtime::kernel::xboxkrnl::IoDismountVolumeByFileHandle_entry)
+RT_EXPORT(__imp__IoDismountVolumeByName, runtime::kernel::xboxkrnl::IoDismountVolumeByName_entry)
+RT_EXPORT(__imp__IoSynchronousDeviceIoControlRequest,
+           runtime::kernel::xboxkrnl::IoSynchronousDeviceIoControlRequest_entry)
+RT_EXPORT(__imp__StfsCreateDevice, runtime::kernel::xboxkrnl::StfsCreateDevice_entry)
+RT_EXPORT(__imp__StfsControlDevice, runtime::kernel::xboxkrnl::StfsControlDevice_entry)
 
-REX_EXPORT_STUB(__imp__IoAcquireDeviceObjectLock);
-REX_EXPORT_STUB(__imp__IoAllocateIrp);
-REX_EXPORT_STUB(__imp__IoBuildAsynchronousFsdRequest);
-REX_EXPORT_STUB(__imp__IoBuildDeviceIoControlRequest);
-REX_EXPORT_STUB(__imp__IoBuildSynchronousFsdRequest);
-REX_EXPORT_STUB(__imp__IoCallDriver);
-REX_EXPORT_STUB(__imp__IoCheckShareAccess);
-REX_EXPORT_STUB(__imp__IoCompleteRequest);
-REX_EXPORT_STUB(__imp__IoCreateFile);
-REX_EXPORT_STUB(__imp__IoDeleteDevice);
-REX_EXPORT_NOEFFECT(__imp__IoDismountVolume, 0);
-REX_EXPORT_STUB(__imp__IoFreeIrp);
-REX_EXPORT_STUB(__imp__IoInitializeIrp);
-REX_EXPORT_STUB(__imp__IoInvalidDeviceRequest);
-REX_EXPORT_STUB(__imp__IoQueueThreadIrp);
-REX_EXPORT_STUB(__imp__IoReleaseDeviceObjectLock);
-REX_EXPORT_STUB(__imp__IoRemoveShareAccess);
-REX_EXPORT_STUB(__imp__IoSetIoCompletion);
-REX_EXPORT_STUB(__imp__IoSetShareAccess);
-REX_EXPORT_STUB(__imp__IoStartNextPacket);
-REX_EXPORT_STUB(__imp__IoStartNextPacketByKey);
-REX_EXPORT_STUB(__imp__IoStartPacket);
-REX_EXPORT_STUB(__imp__IoSynchronousFsdRequest);
-REX_EXPORT_STUB(__imp__NtWriteFileGather);
-REX_EXPORT_STUB(__imp__IoAcquireCancelSpinLock);
-REX_EXPORT_STUB(__imp__IoReleaseCancelSpinLock);
-REX_EXPORT_STUB(__imp__NtCancelIoFile);
-REX_EXPORT_STUB(__imp__NtCancelIoFileEx);
-REX_EXPORT_STUB(__imp__SvodCreateDevice);
+RT_EXPORT_STUB(__imp__IoAcquireDeviceObjectLock);
+RT_EXPORT_STUB(__imp__IoAllocateIrp);
+RT_EXPORT_STUB(__imp__IoBuildAsynchronousFsdRequest);
+RT_EXPORT_STUB(__imp__IoBuildDeviceIoControlRequest);
+RT_EXPORT_STUB(__imp__IoBuildSynchronousFsdRequest);
+RT_EXPORT_STUB(__imp__IoCallDriver);
+RT_EXPORT_STUB(__imp__IoCheckShareAccess);
+RT_EXPORT_STUB(__imp__IoCompleteRequest);
+RT_EXPORT_STUB(__imp__IoCreateFile);
+RT_EXPORT_STUB(__imp__IoDeleteDevice);
+RT_EXPORT_NOEFFECT(__imp__IoDismountVolume, 0);
+RT_EXPORT_STUB(__imp__IoFreeIrp);
+RT_EXPORT_STUB(__imp__IoInitializeIrp);
+RT_EXPORT_STUB(__imp__IoInvalidDeviceRequest);
+RT_EXPORT_STUB(__imp__IoQueueThreadIrp);
+RT_EXPORT_STUB(__imp__IoReleaseDeviceObjectLock);
+RT_EXPORT_STUB(__imp__IoRemoveShareAccess);
+RT_EXPORT_STUB(__imp__IoSetIoCompletion);
+RT_EXPORT_STUB(__imp__IoSetShareAccess);
+RT_EXPORT_STUB(__imp__IoStartNextPacket);
+RT_EXPORT_STUB(__imp__IoStartNextPacketByKey);
+RT_EXPORT_STUB(__imp__IoStartPacket);
+RT_EXPORT_STUB(__imp__IoSynchronousFsdRequest);
+RT_EXPORT_STUB(__imp__NtWriteFileGather);
+RT_EXPORT_STUB(__imp__IoAcquireCancelSpinLock);
+RT_EXPORT_STUB(__imp__IoReleaseCancelSpinLock);
+RT_EXPORT_STUB(__imp__NtCancelIoFile);
+RT_EXPORT_STUB(__imp__NtCancelIoFileEx);
+RT_EXPORT_STUB(__imp__SvodCreateDevice);
 
 // SataCdRomRecordReset(enregistrement) : compteurs de réinitialisations du lecteur optique. XAM (8188EC1C, 8188EA94, 8188AC54) additionne les 4 mots
 // de +44..+59 dans des compteurs u16 saturés ; 3e site : `cmpwi r3,259` (STATUS_PENDING) = relire. Lecteur vide et muet : 0 réinitialisation,
@@ -802,4 +802,4 @@ static u32 SataCdRomRecordReset_entry(mapped_void record) {
   }
   return 0;
 }
-REX_EXPORT(__imp__SataCdRomRecordReset, SataCdRomRecordReset_entry)
+RT_EXPORT(__imp__SataCdRomRecordReset, SataCdRomRecordReset_entry)

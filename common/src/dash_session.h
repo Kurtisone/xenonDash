@@ -14,9 +14,9 @@
 #include <filesystem>
 #include <vector>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
-namespace rex::system {
+namespace runtime::system {
 class KernelState;
 }
 
@@ -36,7 +36,7 @@ std::array<uint64_t, 4> SignedInXuids(const PPCContext& ctx, uint8_t* base);
 
 // Au démarrage : lit et supprime le fichier de session, pose les données de lancement, connecte les comptes dans XAM recompilé et
 // attend la fin de la connexion (30 s au plus) : le titre démarre ensuite avec l'utilisateur déjà connecté. Sans fichier : ne fait rien.
-void Restore(rex::system::KernelState* ks);
+void Restore(runtime::system::KernelState* ks);
 
 // Retour de l'éditeur d'avatar : les données de lancement rendues portent la commande 0x35, qu'aucun gestionnaire du Dashboard ne
 // traite (le Dashboard démarre alors sur son canal par défaut, Welcome). Sur console l'utilisateur revient là d'où il est parti,

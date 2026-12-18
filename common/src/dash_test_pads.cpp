@@ -23,7 +23,7 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
 namespace dash::testpads {
 
@@ -61,12 +61,12 @@ void Attach(int n) {
   desc.name = names[n].c_str();
   const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
   if (!id) {
-    REXLOG_WARN("[testpad] attach {} : {}", n, SDL_GetError());
+    RTLOG_WARN("[testpad] attach {} : {}", n, SDL_GetError());
     return;
   }
   g_ids[n] = id;
   g_joy[n] = SDL_OpenJoystick(id);
-  REXLOG_INFO("[testpad] manette virtuelle {} branchée (id SDL {})", n, uint32_t(id));
+  RTLOG_INFO("[testpad] manette virtuelle {} branchée (id SDL {})", n, uint32_t(id));
 }
 
 void Detach(int n) {
@@ -74,7 +74,7 @@ void Detach(int n) {
   SDL_CloseJoystick(g_joy[n]);
   SDL_DetachVirtualJoystick(g_ids[n]);
   g_joy[n] = nullptr;
-  REXLOG_INFO("[testpad] manette virtuelle {} débranchée", n);
+  RTLOG_INFO("[testpad] manette virtuelle {} débranchée", n);
 }
 
 void Loop(std::string path) {
@@ -82,10 +82,10 @@ void Loop(std::string path) {
   for (int i = 0; i < 600 && !SDL_WasInit(SDL_INIT_GAMEPAD); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   ::unlink(path.c_str());
   if (::mkfifo(path.c_str(), 0600) != 0) {
-    REXLOG_WARN("[testpad] mkfifo {} a échoué", path);
+    RTLOG_WARN("[testpad] mkfifo {} a échoué", path);
     return;
   }
-  REXLOG_INFO("[testpad] commandes lues dans {}", path);
+  RTLOG_INFO("[testpad] commandes lues dans {}", path);
   for (;;) {
     std::ifstream in(path);  // l'ouverture bloque jusqu'à ce qu'un écrivain se présente
     std::string line;
@@ -103,7 +103,7 @@ void Loop(std::string path) {
         const int b = ButtonIndex(w1);
         if (n >= 0 && n < kPads && g_joy[n] && b >= 0) SDL_SetJoystickVirtualButton(g_joy[n], b, v != 0);
       } else {
-        REXLOG_WARN("[testpad] commande inconnue : {}", line);
+        RTLOG_WARN("[testpad] commande inconnue : {}", line);
       }
       (void)w3;
     }

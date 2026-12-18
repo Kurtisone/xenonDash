@@ -10,18 +10,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
-namespace rex::testing {
+namespace runtime::testing {
 
-rex::memory::Memory& GetTestMemory() {
-  static rex::memory::Memory memory;
+runtime::memory::Memory& GetTestMemory() {
+  static runtime::memory::Memory memory;
   static bool initialized = [] {
-    rex::InitLogging();
+    runtime::InitLogging();
     return memory.Initialize();
   }();
   REQUIRE(initialized);
   return memory;
 }
 
-}  // namespace rex::testing
+}  // namespace runtime::testing

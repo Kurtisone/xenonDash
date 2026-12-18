@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,31 +15,31 @@
 #include <memory>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_presenter.h>
-#include <rex/ui/d3d12/d3d12_provider.h>
-#include <rex/ui/d3d12/d3d12_util.h>
-#include <rex/ui/surface_win.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_presenter.h>
+#include <runtime/ui/d3d12/d3d12_provider.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
+#include <runtime/ui/surface_win.h>
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 #include <ffx_api/dx12/ffx_api_dx12.h>
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_upscale.h>
 #endif
 
-REXCVAR_DEFINE_BOOL(d3d12_allow_variable_refresh_rate_and_tearing, true, "UI/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_allow_variable_refresh_rate_and_tearing, true, "UI/D3D12",
                     "Allow variable refresh rate and tearing");
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_bilinear_dither_ps.h"
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_bilinear_ps.h"
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_ffx_cas_resample_dither_ps.h"
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_ffx_cas_resample_ps.h"
 #include "ui/shaders/bytecode/d3d12_5_1/guest_output_ffx_cas_sharpen_dither_ps.h"
@@ -58,12 +58,12 @@ D3D12Presenter::~D3D12Presenter() {
   paint_context_.AwaitSwapChainUsageCompletion();
   guest_output_resource_refresher_submission_tracker_.Shutdown();
   ui_submission_tracker_.Shutdown();
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
   DestroyTemporalUpscalerContext();
 #endif
 }
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 void D3D12Presenter::DestroyTemporalUpscalerContext() {
   if (!temporal_upscaler_context_) {
     return;
@@ -104,7 +104,7 @@ bool D3D12Presenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint32
 
     ffxContext* context = reinterpret_cast<ffxContext*>(&temporal_upscaler_context_);
     if (ffxCreateContext(context, &create_desc.header, nullptr) != FFX_API_RETURN_OK) {
-      REXLOG_WARN("D3D12Presenter: Failed to create FidelityFX temporal upscaler context");
+      RTLOG_WARN("D3D12Presenter: Failed to create FidelityFX temporal upscaler context");
       temporal_upscaler_context_ = nullptr;
       return false;
     }
@@ -123,7 +123,7 @@ bool D3D12Presenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint32
     ffxContext* context = reinterpret_cast<ffxContext*>(&temporal_upscaler_context_);
     if (ffxQuery(context, &provider_version.header) == FFX_API_RETURN_OK &&
         provider_version.versionName) {
-      REXLOG_INFO("D3D12Presenter: FidelityFX upscaler provider {}", provider_version.versionName);
+      RTLOG_INFO("D3D12Presenter: FidelityFX upscaler provider {}", provider_version.versionName);
     }
     temporal_upscaler_provider_logged_ = true;
   }
@@ -233,7 +233,7 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
   if (FAILED(device->CreateCommittedResource(&util::kHeapPropertiesReadback, D3D12_HEAP_FLAG_NONE,
                                              &buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                              IID_PPV_ARGS(&buffer)))) {
-    REXLOG_ERROR("D3D12Presenter: Failed to create the guest output capture buffer");
+    RTLOG_ERROR("D3D12Presenter: Failed to create the guest output capture buffer");
     return false;
   }
 
@@ -241,7 +241,7 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> command_allocator;
     if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                               IID_PPV_ARGS(&command_allocator)))) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output capturing command "
           "allocator");
       return false;
@@ -249,7 +249,7 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
     if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, command_allocator.Get(),
                                          nullptr, IID_PPV_ARGS(&command_list)))) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output capturing command "
           "list");
       return false;
@@ -277,7 +277,7 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
       command_list->ResourceBarrier(1, &barrier);
     }
     if (FAILED(command_list->Close())) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to close the guest output capturing command "
           "list");
       return false;
@@ -297,11 +297,11 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
     ID3D12CommandList* execute_command_list = command_list.Get();
     direct_queue->ExecuteCommandLists(1, &execute_command_list);
     if (!submission_tracker.NextSubmission()) {
-      REXLOG_ERROR("D3D12Presenter: Failed to signal the guest output capturing fence");
+      RTLOG_ERROR("D3D12Presenter: Failed to signal the guest output capturing fence");
       return false;
     }
     if (!submission_tracker.AwaitAllSubmissionsCompletion()) {
-      REXLOG_ERROR("D3D12Presenter: Failed to await the guest output capturing fence");
+      RTLOG_ERROR("D3D12Presenter: Failed to await the guest output capturing fence");
       return false;
     }
   }
@@ -311,7 +311,7 @@ bool D3D12Presenter::CaptureGuestOutput(RawImage& image_out) {
   read_range.End = copy_dest_size;
   void* mapping;
   if (FAILED(buffer->Map(0, &read_range, &mapping))) {
-    REXLOG_ERROR("D3D12Presenter: Failed to map the guest output capture buffer");
+    RTLOG_ERROR("D3D12Presenter: Failed to map the guest output capture buffer");
     return false;
   }
   image_out.width = uint32_t(texture_desc.Width);
@@ -378,7 +378,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
       }
     }
     if (!swap_chain_resized) {
-      REXLOG_ERROR("D3D12Presenter: Failed to resize a swap chain");
+      RTLOG_ERROR("D3D12Presenter: Failed to resize a swap chain");
       // Failed to resize, retry creating from scratch.
       paint_context_.DestroySwapChain();
     }
@@ -408,7 +408,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
     swap_chain_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     swap_chain_desc.Flags = 0;
-    if (REXCVAR_GET(d3d12_allow_variable_refresh_rate_and_tearing) && dxgi_supports_tearing_) {
+    if (RTCVAR_GET(d3d12_allow_variable_refresh_rate_and_tearing) && dxgi_supports_tearing_) {
       // Allow tearing in borderless fullscreen to support variable refresh
       // rate.
       swap_chain_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
@@ -422,7 +422,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
         HWND surface_hwnd = static_cast<const Win32HwndSurface&>(new_surface).hwnd();
         if (FAILED(dxgi_factory->CreateSwapChainForHwnd(
                 direct_queue, surface_hwnd, &swap_chain_desc, nullptr, nullptr, &swap_chain_1))) {
-          REXLOG_ERROR("D3D12Presenter: Failed to create a swap chain for the HWND");
+          RTLOG_ERROR("D3D12Presenter: Failed to create a swap chain for the HWND");
           return SurfacePaintConnectResult::kFailure;
         }
         // Disable automatic Alt+Enter handling - DXGI fullscreen doesn't
@@ -433,13 +433,13 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
 #endif
       default:
         assert_unhandled_case(surface_type);
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "D3D12Presenter: Tried to create a swap chain for an unsupported "
             "Xenia surface type");
         return SurfacePaintConnectResult::kFailureSurfaceUnusable;
     }
     if (FAILED(swap_chain_1->QueryInterface(IID_PPV_ARGS(&paint_context_.swap_chain)))) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to get version 3 of the swap chain "
           "interface");
       return SurfacePaintConnectResult::kFailure;
@@ -453,7 +453,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
     for (uint32_t i = 0; i < PaintContext::kSwapChainBufferCount; ++i) {
       if (FAILED(paint_context_.swap_chain->GetBuffer(
               i, IID_PPV_ARGS(&paint_context_.swap_chain_buffers[i])))) {
-        REXLOG_ERROR("D3D12Presenter: Failed to get buffer {} of a {}-buffer swap chain", i,
+        RTLOG_ERROR("D3D12Presenter: Failed to get buffer {} of a {}-buffer swap chain", i,
                      PaintContext::kSwapChainBufferCount);
         paint_context_.DestroySwapChain();
         return SurfacePaintConnectResult::kFailure;
@@ -523,7 +523,7 @@ bool D3D12Presenter::RefreshGuestOutputImpl(
             &util::kHeapPropertiesDefault, provider_.GetHeapFlagCreateNotZeroed(),
             &guest_output_resource_new_desc, kGuestOutputInternalState, nullptr,
             IID_PPV_ARGS(&guest_output_resource_ref.second)))) {
-      REXLOG_ERROR("D3D12Presenter: Failed to create the guest output {}x{} texture",
+      RTLOG_ERROR("D3D12Presenter: Failed to create the guest output {}x{} texture",
                    frontbuffer_width, frontbuffer_height);
       return false;
     }
@@ -730,7 +730,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
                     &util::kHeapPropertiesDefault, provider_.GetHeapFlagCreateNotZeroed(),
                     &intermediate_desc, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
                     IID_PPV_ARGS(&intermediate_texture_ptr_ref)))) {
-              REXLOG_ERROR(
+              RTLOG_ERROR(
                   "D3D12Presenter: Failed to create a guest output "
                   "presentation intermediate texture");
               // Don't display the guest output, and don't try to create more
@@ -790,13 +790,13 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
       D3D12_GPU_DESCRIPTOR_HANDLE view_heap_gpu_start =
           view_heap->GetGPUDescriptorHandleForHeapStart();
       bool temporal_effect_selected = false;
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       temporal_effect_selected =
           guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr2 ||
           guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr3;
 #endif
       auto is_temporal_easu_effect = [&]([[maybe_unused]] size_t effect_index) {
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
         return temporal_effect_selected &&
                guest_output_flow.effects[effect_index] == GuestOutputPaintEffect::kFsrEasu;
 #else
@@ -807,7 +807,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
         bool is_final_effect = i + 1 >= guest_output_flow.effect_count;
 
         GuestOutputPaintEffect effect = guest_output_flow.effects[i];
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
         bool use_temporal_upscaler = is_temporal_easu_effect(i);
 #else
         bool use_temporal_upscaler = false;
@@ -855,7 +855,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
           effect_rect_y = 0;
         }
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
         bool temporal_dispatch_done = false;
         if (use_temporal_upscaler) {
           uint32_t effect_input_width = 0, effect_input_height = 0;
@@ -948,7 +948,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
           UINT effect_constants_size = 0;
           union {
             BilinearConstants bilinear;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
             CasSharpenConstants cas_sharpen;
             CasResampleConstants cas_resample;
             FsrEasuConstants fsr_easu;
@@ -960,7 +960,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
               effect_constants_size = sizeof(effect_constants.bilinear);
               effect_constants.bilinear.Initialize(guest_output_flow, i);
             } break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
             case kGuestOutputPaintRootSignatureIndexCasSharpen: {
               effect_constants_size = sizeof(effect_constants.cas_sharpen);
               effect_constants.cas_sharpen.Initialize(guest_output_flow, i,
@@ -1028,7 +1028,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
           // Transition the newly written intermediate image to SRV for use as
           // the source in the next effect.
           {
-            assert_true(barrier_count < rex::countof(barriers));
+            assert_true(barrier_count < runtime::countof(barriers));
             D3D12_RESOURCE_BARRIER& barrier_write_to_srv = barriers[barrier_count++];
             barrier_write_to_srv.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             barrier_write_to_srv.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -1045,7 +1045,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
             D3D12_RESOURCE_STATES next_write_state = is_temporal_easu_effect(i + 1)
                                                          ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
                                                          : D3D12_RESOURCE_STATE_RENDER_TARGET;
-            assert_true(barrier_count < rex::countof(barriers));
+            assert_true(barrier_count < runtime::countof(barriers));
             D3D12_RESOURCE_BARRIER& barrier_srv_to_write = barriers[barrier_count++];
             barrier_srv_to_write.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             barrier_srv_to_write.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -1059,7 +1059,7 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
             // The next effect draws to the back buffer - merge into one
             // ResourceBarrier command.
             if (!back_buffer_acquired) {
-              assert_true(barrier_count < rex::countof(barriers));
+              assert_true(barrier_count < runtime::countof(barriers));
               D3D12_RESOURCE_BARRIER& barrier_present_to_rtv = barriers[barrier_count++];
               barrier_present_to_rtv.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
               barrier_present_to_rtv.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -1261,7 +1261,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     ID3D12RootSignature* guest_output_paint_root_signature =
         util::CreateRootSignature(provider_, guest_output_paint_root_signature_desc);
     if (!guest_output_paint_root_signature) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output bilinear "
           "filtering presentation root signature");
       return false;
@@ -1269,7 +1269,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     *(guest_output_paint_root_signatures_[kGuestOutputPaintRootSignatureIndexBilinear]
           .ReleaseAndGetAddressOf()) = guest_output_paint_root_signature;
   }
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
   // EASU (needs the sampler).
   guest_output_paint_root_parameter_effect_constants.Constants.Num32BitValues =
       sizeof(FsrEasuConstants) / sizeof(uint32_t);
@@ -1277,7 +1277,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     ID3D12RootSignature* guest_output_paint_root_signature =
         util::CreateRootSignature(provider_, guest_output_paint_root_signature_desc);
     if (!guest_output_paint_root_signature) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output AMD FidelityFX "
           "FSR EASU presentation root signature");
       return false;
@@ -1294,7 +1294,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     ID3D12RootSignature* guest_output_paint_root_signature =
         util::CreateRootSignature(provider_, guest_output_paint_root_signature_desc);
     if (!guest_output_paint_root_signature) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output AMD FidelityFX "
           "FSR RCAS presentation root signature");
       return false;
@@ -1309,7 +1309,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     ID3D12RootSignature* guest_output_paint_root_signature =
         util::CreateRootSignature(provider_, guest_output_paint_root_signature_desc);
     if (!guest_output_paint_root_signature) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output AMD FidelityFX "
           "CAS presentation root signature");
       return false;
@@ -1324,7 +1324,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     ID3D12RootSignature* guest_output_paint_root_signature =
         util::CreateRootSignature(provider_, guest_output_paint_root_signature_desc);
     if (!guest_output_paint_root_signature) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create the guest output resampling AMD "
           "FidelityFX CAS presentation root signature");
       return false;
@@ -1332,7 +1332,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
     *(guest_output_paint_root_signatures_[kGuestOutputPaintRootSignatureIndexCasResample]
           .ReleaseAndGetAddressOf()) = guest_output_paint_root_signature;
   }
-#endif  // defined(REX_HAS_FIDELITYFX_SDK)
+#endif  // defined(RT_HAS_FIDELITYFX_SDK)
 
   // Guest output painting pipelines.
   D3D12_GRAPHICS_PIPELINE_STATE_DESC guest_output_paint_pipeline_desc = {};
@@ -1363,7 +1363,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
         guest_output_paint_pipeline_desc.PS.BytecodeLength =
             sizeof(shaders::guest_output_bilinear_dither_ps);
         break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
       case GuestOutputPaintEffect::kCasSharpen:
         guest_output_paint_pipeline_desc.PS.pShaderBytecode =
             shaders::guest_output_ffx_cas_sharpen_ps;
@@ -1418,7 +1418,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
       if (FAILED(device->CreateGraphicsPipelineState(
               &guest_output_paint_pipeline_desc,
               IID_PPV_ARGS(&guest_output_paint_intermediate_pipelines_[i])))) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "D3D12Presenter: Failed to create the guest output painting "
             "pipeline for effect {} writing to an intermediate texture",
             i);
@@ -1430,7 +1430,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
       if (FAILED(device->CreateGraphicsPipelineState(
               &guest_output_paint_pipeline_desc,
               IID_PPV_ARGS(&guest_output_paint_final_pipelines_[i])))) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "D3D12Presenter: Failed to create the guest output painting "
             "pipeline for effect {} writing to a swap chain buffer",
             i);
@@ -1454,7 +1454,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
        paint_context_.command_allocators) {
     if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                               IID_PPV_ARGS(&paint_command_allocator_ref)))) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12Presenter: Failed to create a command allocator for drawing to "
           "a swap chain");
       return false;
@@ -1463,7 +1463,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
   if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
                                        paint_context_.command_allocators[0].Get(), nullptr,
                                        IID_PPV_ARGS(&paint_context_.command_list)))) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "D3D12Presenter: Failed to create the command list for drawing to a "
         "swap chain");
     return false;
@@ -1479,7 +1479,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
   rtv_heap_desc.NodeMask = 0;
   if (FAILED(
           device->CreateDescriptorHeap(&rtv_heap_desc, IID_PPV_ARGS(&paint_context_.rtv_heap)))) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "D3D12Presenter: Failed to create an RTV descriptor heap with {} "
         "descriptors",
         rtv_heap_desc.NumDescriptors);
@@ -1494,7 +1494,7 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
   view_heap_desc.NodeMask = 0;
   if (FAILED(
           device->CreateDescriptorHeap(&view_heap_desc, IID_PPV_ARGS(&paint_context_.view_heap)))) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "D3D12Presenter: Failed to create a shader-visible CBV/SRV/UAV "
         "descriptor heap with {} descriptors",
         view_heap_desc.NumDescriptors);
@@ -1512,4 +1512,4 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
   return InitializeCommonSurfaceIndependent();
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

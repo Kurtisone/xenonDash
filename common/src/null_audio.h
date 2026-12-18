@@ -15,17 +15,17 @@
 #include <memory>
 #include <thread>
 
-#include <rex/audio/audio_driver.h>
-#include <rex/audio/audio_system.h>
-#include <rex/thread.h>
+#include <runtime/audio/audio_driver.h>
+#include <runtime/audio/audio_system.h>
+#include <runtime/thread.h>
 
 namespace dash::audio {
 
-using rex::X_STATUS;  // requis par la macro X_STATUS_SUCCESS
+using runtime::X_STATUS;  // requis par la macro X_STATUS_SUCCESS
 
-class NullAudioDriver final : public rex::audio::AudioDriver {
+class NullAudioDriver final : public runtime::audio::AudioDriver {
  public:
-  NullAudioDriver(rex::memory::Memory* memory, rex::thread::Semaphore* semaphore)
+  NullAudioDriver(runtime::memory::Memory* memory, runtime::thread::Semaphore* semaphore)
       : AudioDriver(memory), semaphore_(semaphore), worker_([this] { Run(); }) {}
 
   ~NullAudioDriver() override {
@@ -51,28 +51,28 @@ class NullAudioDriver final : public rex::audio::AudioDriver {
     }
   }
 
-  rex::thread::Semaphore* semaphore_;
+  runtime::thread::Semaphore* semaphore_;
   std::atomic<uint32_t> pending_{0};
   std::atomic<bool> running_{true};
   std::thread worker_;
 };
 
-class NullAudioSystem final : public rex::audio::AudioSystem {
+class NullAudioSystem final : public runtime::audio::AudioSystem {
  public:
-  explicit NullAudioSystem(rex::runtime::FunctionDispatcher* fd) : AudioSystem(fd) {}
+  explicit NullAudioSystem(runtime::exec::FunctionDispatcher* fd) : AudioSystem(fd) {}
 
-  static std::unique_ptr<rex::audio::AudioSystem> Create(rex::runtime::FunctionDispatcher* fd) {
+  static std::unique_ptr<runtime::audio::AudioSystem> Create(runtime::exec::FunctionDispatcher* fd) {
     return std::make_unique<NullAudioSystem>(fd);
   }
 
  protected:
-  rex::X_STATUS CreateDriver(size_t /*index*/, rex::thread::Semaphore* semaphore,
-                        rex::audio::AudioDriver** out_driver) override {
+  runtime::X_STATUS CreateDriver(size_t /*index*/, runtime::thread::Semaphore* semaphore,
+                        runtime::audio::AudioDriver** out_driver) override {
     *out_driver = new NullAudioDriver(memory(), semaphore);
     return X_STATUS_SUCCESS;
   }
 
-  void DestroyDriver(rex::audio::AudioDriver* driver) override { delete driver; }
+  void DestroyDriver(runtime::audio::AudioDriver* driver) override { delete driver; }
 };
 
 }  // namespace dash::audio

@@ -44,7 +44,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
 #include "device.h"
 #include "device_layout.h"
@@ -147,7 +147,7 @@ void NotifyHostWrite(uint32_t address, uint32_t size) {
 std::mutex g_microcode_mutex;
 std::map<uint32_t, uint32_t> g_microcode;
 void NoteMicrocode(uint32_t physical, uint32_t microcode_offset, uint32_t object) {
-  const uint32_t a = (rex::system::kernel_memory()->GetPhysicalAddress(physical) & 0x1FFFFFFF) + microcode_offset;
+  const uint32_t a = (runtime::system::kernel_memory()->GetPhysicalAddress(physical) & 0x1FFFFFFF) + microcode_offset;
   std::lock_guard<std::mutex> lock(g_microcode_mutex);
   g_microcode[a] = object;
 }
@@ -206,7 +206,7 @@ bool EnsureCore() {
   if (g.core) return true;
   if (g.init_tried) return false;
   g.init_tried = true;
-  auto* memory = rex::system::kernel_memory();
+  auto* memory = runtime::system::kernel_memory();
   g.watcher = std::make_unique<PhysicalWriteWatcher>(memory);
   auto core = std::make_unique<ng::Core>();
   Front* self = &g;
@@ -727,7 +727,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       uint8_t* window = g.core->renderer().ExportWindow(b, fresh);
       if (!window) continue;
       any = true;
-      if (fresh) std::memcpy(window, rex::system::kernel_memory()->TranslatePhysical(b), std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b));
+      if (fresh) std::memcpy(window, runtime::system::kernel_memory()->TranslatePhysical(b), std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b));
     }
     const uint8_t* c0 = state + xenos::device::kVertexConstants;
     const uint32_t sx = Be32(c0), sy = Be32(c0 + 4), sz = Be32(c0 + 8), sw = Be32(c0 + 12);
@@ -757,7 +757,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       for (uint32_t off = 0; off < export_size; off += 4096) {
         const uint32_t n = std::min(4096u, export_size - off);
         const uint8_t* from = renderer.ExportedBytes(export_base + off, n);
-        uint8_t* to = rex::system::kernel_memory()->TranslatePhysical(export_base + off);
+        uint8_t* to = runtime::system::kernel_memory()->TranslatePhysical(export_base + off);
         if (!from || !to) continue;
         std::memcpy(to, from, n);
         NotifyHostWrite(export_base + off, n);
@@ -769,7 +769,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       if (logged < log_n) {
         ++logged;
         uint32_t nonzero = 0;
-        const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(export_base);
+        const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(export_base);
         for (uint32_t i = 0; m && i < export_size; ++i) nonzero += m[i] != 0;
         const uint8_t* f16 = state + xenos::device::kFetchConstants + 16 * 24;
         std::fprintf(stderr, "[ngpu-d3dexport] vs %016llX : %08X + %X, %u octets non nuls ; fetch16 %08X %08X %08X\n", (unsigned long long)vs->key,
@@ -951,7 +951,7 @@ static void StreamDraw(uint8_t* base, bool indexed, uint32_t dev, uint32_t prim,
     src.base_vertex = a;
     src.start = b;
     src.indices32 = ngpu::Be32(base + ib) >> 31;
-    src.indices_address = rex::system::kernel_memory()->GetPhysicalAddress(ngpu::Be32(base + ib + 24));
+    src.indices_address = runtime::system::kernel_memory()->GetPhysicalAddress(ngpu::Be32(base + ib + 24));
     src.indices_size = ngpu::Be32(base + ib + 28);
   } else {
     src.start = a;
@@ -1060,7 +1060,7 @@ static void NuiDump(const NuiResolveInfo& i, int seq, const char* tag) {
   const char* dir = std::getenv("DASH_NGPU_NUIDUMP");
   if (!dir) return;
   const uint32_t bytes = ((i.pitch + 31) & ~31u) * ((i.height + 31) & ~31u) * 8;  // au plus 8 octets/pixel (16_16_16_16)
-  const uint8_t* mem = rex::system::kernel_memory()->TranslatePhysical(i.dest);
+  const uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(i.dest);
   char name[512];
   std::snprintf(name, sizeof name, "%s/%s_%04d.bin", dir, tag, seq);
   if (FILE* f = std::fopen(name, "wb")) {
@@ -1350,7 +1350,7 @@ static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8
     if (!HostPixel(fmt, data.data() + k, v)) break;
     for (float c : v) if (c == c) g_nui_host_max = std::max(g_nui_host_max, std::fabs(c));
   }
-  uint8_t* mem = rex::system::kernel_memory()->TranslatePhysical(info.dest);
+  uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(info.dest);
   // k_DXT3A_AS_1_1_1_1 (61) : masque d'un bit par composante en blocs 4x4 de 8 octets (decodage : xenos::ExpandDXT3AAs1111) ;
   // pas et hauteur de la copie en blocs. Composante source >= 0,5 -> 1 (copies RB_COPY_CONTROL 0x00200000 de dashnui : masque
   // de la surface 160x120 qu'echantillonnent les passes suivantes).
@@ -1637,7 +1637,7 @@ void Pm4FlushCopies(Pm4Exec& x) {
       if (wb_check) {  // ancien chemin puis chemins rapides sur la meme destination : octets identiques attendus
         const xenos::TextureBlock blk = xenos::GetTextureBlock(p.info.format);
         const size_t n = size_t((p.info.pitch + 31) & ~31u) * ((p.info.height + 31) & ~31u) * (blk.bytes ? blk.bytes : 16u);
-        uint8_t* mem = rex::system::kernel_memory()->TranslatePhysical(p.info.dest);
+        uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(p.info.dest);
         std::vector<uint8_t> before(mem, mem + n), slow;
         g_wb_slow = true;
         NuiWriteBackFrom(p.info, data, r.width, r.height, r.format, r.bytes_per_pixel, -1, false, w0);
@@ -1807,7 +1807,7 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   for (uint32_t off = 0; off < size; off += 4096) {
     const uint32_t n = std::min(4096u, size - off);
     const uint8_t* src = renderer.ExportedBytes(base + off, n);
-    uint8_t* dst = rex::system::kernel_memory()->TranslatePhysical(base + off);
+    uint8_t* dst = runtime::system::kernel_memory()->TranslatePhysical(base + off);
     if (src && dst) {
       std::memcpy(dst, src, n);
       x.export_bytes += n;
@@ -1819,7 +1819,7 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   g_pm4_copy_ms += dms(std::chrono::steady_clock::now() - c0).count();
   if (x.trace_copies) {
     // Mots de 16 bits gros-boutistes de la plage : non nuls et repartition modulo 4 (indice de joueur de la profondeur).
-    const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(base);
+    const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(base);
     uint32_t nonzero = 0, mod[4] = {}, half[2] = {};
     for (uint32_t k = 0; k + 2 <= size; k += 2) {
       const uint32_t w = uint32_t(m[k]) << 8 | m[k + 1];
@@ -1871,7 +1871,7 @@ void Pm4ExportWindows(Pm4Exec& x) {
     uint8_t* window = g.core->renderer().ExportWindow(b, fresh);
     if (window && fresh) {
       const uint32_t n = std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b);
-      std::memcpy(window, rex::system::kernel_memory()->TranslatePhysical(b), n);
+      std::memcpy(window, runtime::system::kernel_memory()->TranslatePhysical(b), n);
     }
   }
 }
@@ -1923,7 +1923,7 @@ void Pm4Copy(Pm4Exec& x) {
   if (ok) g.core->renderer().GuestMemoryWritten();
   if (x.trace_copies) {
     uint32_t nz = 0;
-    const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(info.dest);
+    const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(info.dest);
     for (uint32_t k = 0; m && k < info.pitch * info.height; ++k) nz += ngpu::Be32(m + 4 * size_t(k)) != 0;
     std::fprintf(stderr, "[nui-copy] #%u dest %08X %ux%u source %u controle %08X info %08X surface %08X couleur %08X %08X %08X %08X masque %08X : %s, %u mots non nuls (hote : %llu octets non nuls, max %g)\n", x.copies,
                  info.dest, info.pitch, info.height, source, control, dest_info, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2003), st.Reg(0x2004),
@@ -2056,7 +2056,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
           char path[256];
           std::snprintf(path, sizeof path, "%s/%08X_d%u_t%u_%08X_%ux%u_f%u.bin", dump, x.cmdbuf, x.draws, slot, t.address, t.width, t.height, t.format);
           if (FILE* out = std::fopen(path, "wb")) {
-            std::fwrite(rex::system::kernel_memory()->TranslatePhysical(t.address & 0x1FFFFFFF), 1, xenos::TextureByteSize(t), out);
+            std::fwrite(runtime::system::kernel_memory()->TranslatePhysical(t.address & 0x1FFFFFFF), 1, xenos::TextureByteSize(t), out);
             std::fclose(out);
           }
         }
@@ -2066,7 +2066,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
     for (uint32_t slot : {94u, 95u}) {
       const uint32_t d0 = ngpu::Be32(f + 8 * slot), d1 = ngpu::Be32(f + 8 * slot + 4);
       std::fprintf(stderr, "[nui-draw] #%u vfetch %u : %08X %08X", x.draws, slot, d0, d1);
-      const uint8_t* m = (d0 & 3) == 3 ? rex::system::kernel_memory()->TranslatePhysical(d0 & 0x1FFFFFFC) : nullptr;
+      const uint8_t* m = (d0 & 3) == 3 ? runtime::system::kernel_memory()->TranslatePhysical(d0 & 0x1FFFFFFC) : nullptr;
       for (uint32_t k = 0; m && k < (slot == 94 ? 16u : 12u); ++k) {
         uint32_t w = ngpu::Be32(m + 4 * size_t((slot == 95 ? src.start * 3 : 0) + k));
         if ((d1 & 3) == 0) w = __builtin_bswap32(w);  // boutisme 0 : octets dans l'ordre hote
@@ -2105,7 +2105,7 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
     }
     case 0x2F: {  // LOAD_ALU_CONSTANT (adresse, decalage | type << 16, taille en mots)
       const uint32_t ot = A(1), first = Pm4ConstBase((ot >> 16) & 0xFF), size = A(2) & 0xFFF;
-      const uint8_t* src = rex::system::kernel_memory()->TranslatePhysical(A(0) & 0x1FFFFFFF);
+      const uint8_t* src = runtime::system::kernel_memory()->TranslatePhysical(A(0) & 0x1FFFFFFF);
       if (first && src)
         for (uint32_t k = 0; k < size; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k, ngpu::Be32(src + 4 * size_t(k)));
       break;
@@ -2135,7 +2135,7 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       if (x.trace_copies) {
         const uint32_t addr = A(1);
         const bool mem = (A(0) >> 4) & 1;
-        const uint32_t cur = mem ? ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : x.state ? 0u : 0u;
+        const uint32_t cur = mem ? ngpu::Be32(runtime::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : x.state ? 0u : 0u;
         std::fprintf(stderr, "[nui-wait] dessins %u : WAIT_REG_MEM %08X %08X ref %08X masque %08X ; valeur actuelle %08X%s\n", x.draws,
                      A(0), addr, A(2), A(3), cur, mem ? "" : " (registre)");
       }
@@ -2155,7 +2155,7 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
 }
 
 void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
-  const uint8_t* p = rex::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF);
+  const uint8_t* p = runtime::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF);
   if (!p) return;
   auto W = [&](uint32_t k) { return ngpu::Be32(p + 4 * size_t(k)); };
   uint32_t i = 0;
@@ -2265,7 +2265,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   bool trace_now = false;
   // Chaque adresse (petit, intermediaire, grand tampon) tracee une fois, a sa trace_at-ieme execution ou apres, parametre de joueur non nul.
   if (copies_log && ++traced[cmdbuf] >= trace_at && trace_phase < 2) {
-    const uint32_t player = ngpu::Be32(rex::system::kernel_memory()->TranslatePhysical(0x1DB9E020));
+    const uint32_t player = ngpu::Be32(runtime::system::kernel_memory()->TranslatePhysical(0x1DB9E020));
     if ((player || any_player) && !traced_frame.count(cmdbuf)) { traced_frame.insert(cmdbuf); trace_now = true; }
     if (traced_frame.size() >= 3) trace_phase = 2;
     if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
@@ -2315,7 +2315,7 @@ static void NuiParamsTrace(const char* where, uint32_t a, uint32_t b) {
   if (!limit || where[0] != '1' || !a) return;  // appels 11561 avec un tampon seulement
   const long k = ++n;
   if (k > limit && k % 30) return;
-  const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(0x1DB9E000);
+  const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(0x1DB9E000);
   std::fprintf(stderr, "[nui-params] %ld %s %08X %08X :", k, where, a, b);
   for (int i = 0; i < 16; ++i) std::fprintf(stderr, " %08X", ngpu::Be32(m + 4 * i));
   std::fprintf(stderr, "\n");

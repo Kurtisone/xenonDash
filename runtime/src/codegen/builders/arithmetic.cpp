@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/arithmetic.cpp
+ * @file        rtcodegen/builders/arithmetic.cpp
  * @brief       PPC arithmetic instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -11,7 +11,7 @@
 
 #include "builder_context.h"
 #include "helpers.h"
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // Addition
@@ -284,4 +284,4 @@ bool build_subfme(BuilderContext& ctx) {
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -47,12 +47,12 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
-#include <rex/cvar.h>
-#include <rex/graphics/native_guest_renderer.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/runtime.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/native_guest_renderer.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/runtime.h>
 
 #include "d3d_profile.generated.h"
 #include "device.h"
@@ -66,25 +66,25 @@
 #include "xd_front.h"
 #include "pm4_reader.h"
 #include "xd_mode.generated.h"
-#include <rex/kernel/xboxkrnl/threading.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
 
 namespace ng = native_gpu;
 
-REXCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Generic",
+RTCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Generic",
                      "Render and display the scene at this percentage of the console's resolution, 200 being 1440p")
     .range(100, 200)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Generic",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Generic",
                      "Picture width for a height of 9: 16 is the game's own, 21 and 32 show more on the sides")
     .range(16, 32)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Generic",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Generic",
                      "Log frame rate and native renderer time every this many seconds (0 = off)");
-REXCVAR_DEFINE_INT32(native_gpu_gamma, 116,
+RTCVAR_DEFINE_INT32(native_gpu_gamma, 116,
                      "Generic", "Display ramp approximated by a power, in hundredths (116 = 1.16, 100 = none)");
-REXCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Generic",
+RTCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Generic",
                       "Write the presented frame to this PPM file (see native_gpu_dump_frame)");
-REXCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Generic", "Frame number to write to native_gpu_dump_path (0 = none)");
+RTCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Generic", "Frame number to write to native_gpu_dump_path (0 = none)");
 
 namespace ngpu {
 // HUD de XAM recompile (boites de message, Guide, notifications : native_gpu/src/hud_front.cpp), lie seulement quand le jeu heberge XAM
@@ -130,7 +130,7 @@ bool Trace() {
 // l'initialisation de D3D) est nul ou lui-meme un pointeur invite.
 bool PlausibleDevice(uint8_t* base, uint32_t device) {
   if (device < 0x10000 || device >= 0xF0000000u || (device & 3)) return false;
-  const uint32_t fence = REX_LOAD_U32(device + xd_profile::kNull_fence_ptr);
+  const uint32_t fence = RT_LOAD_U32(device + xd_profile::kNull_fence_ptr);
   return fence == 0 || (fence >= 0x10000 && !(fence & 3));
 }
 
@@ -209,7 +209,7 @@ void FlushPendingConstants(uint8_t* base) {
   g_cur->pending.clear();
 }
 
-rex::memory::Memory* g_memory = nullptr;
+runtime::memory::Memory* g_memory = nullptr;
 std::unique_ptr<ng::Core> g_core;
 ng::Renderer* g_renderer = nullptr;
 
@@ -221,7 +221,7 @@ std::atomic<uint64_t> g_dirty_checks{0}, g_dirty_true{0}, g_dirty_late{0}, g_dir
 std::atomic<std::thread::id> g_render_tid{};   // fil de rendu : ses propres ecritures dans la memoire invitee (copies) ne comptent pas
 class PhysicalWriteWatcher : public ng::WriteWatcher {
  public:
-  explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
+  explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
@@ -253,7 +253,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
         if (frame_stamp && written > frame_stamp && writer_[page].load(std::memory_order_relaxed)) {
           ++g_dirty_late_render;   // page ecrite apres l'image par le fil de rendu lui-meme (copie vers la memoire invitee) : pas un risque
         } else if (frame_stamp && written > frame_stamp) {
-          if (++g_dirty_late <= 20) REXLOG_INFO("native_gpu pm4: page {:08X} ecrite apres l'image rendue (page {} > image {}, plage {:08X}+{:X})", page << 12, written, frame_stamp, address, size);
+          if (++g_dirty_late <= 20) RTLOG_INFO("native_gpu pm4: page {:08X} ecrite apres l'image rendue (page {} > image {}, plage {:08X}+{:X})", page << 12, written, frame_stamp, address, size);
         }
         return true;
       }
@@ -280,7 +280,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
     return {start, length};
   }
 
-  rex::memory::Memory* memory_;
+  runtime::memory::Memory* memory_;
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   std::array<std::atomic<uint32_t>, kPages> pages_{};
@@ -373,19 +373,19 @@ std::unordered_map<uint64_t, uint64_t> g_vs_masked;   // cle masquee -> cle d'or
 // `physical` : adresse de la partie physique quand le jeu la tient a part du conteneur (objet construit en place : conteneur copie
 // dans l'objet, microcode alloue ailleurs) ; 0 : elle suit la partie virtuelle du conteneur.
 void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t physical = 0) {
-  if (!object || !container || (REX_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
-  const bool pixel = !(REX_LOAD_U32(container) & 1);
-  const uint32_t virtual_size = REX_LOAD_U32(container + 4);
-  const uint32_t physical_size = REX_LOAD_U32(container + 8);
-  const uint32_t shader = container + REX_LOAD_U32(container + 0x18);
-  const uint32_t size = REX_LOAD_U32(shader + 4);
-  const uint32_t microcode = (physical ? physical : container + virtual_size) + REX_LOAD_U32(shader);
+  if (!object || !container || (RT_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
+  const bool pixel = !(RT_LOAD_U32(container) & 1);
+  const uint32_t virtual_size = RT_LOAD_U32(container + 4);
+  const uint32_t physical_size = RT_LOAD_U32(container + 8);
+  const uint32_t shader = container + RT_LOAD_U32(container + 0x18);
+  const uint32_t size = RT_LOAD_U32(shader + 4);
+  const uint32_t microcode = (physical ? physical : container + virtual_size) + RT_LOAD_U32(shader);
   // Trials Fusion : des objets `vtpage*` (PS 8C5C8428 / 33753D4E, VS BA49E7AE / FB545783 / 4CE17754) sont crees avant que le jeu ecrive leur
   // microcode : la memoire garde celui d'un ancien occupant (cle differente a chaque lancement, flux de controle qui sort de `size`, mesure
   // en memoire invitee). Pas un shader utilisable : ni cle, ni conteneur, ni dump (? le microcode est ecrit plus tard, non mesure).
   if (XdMicrocodeCfEnd(base + microcode, size / 4) * 12 > size) {
     static std::atomic<int> logged{0};
-    if (logged++ < 10) REXLOG_INFO("native_gpu: objet shader {:08X} : microcode pas encore ecrit (flux de controle au-dela de {} instructions), ignore", object, size / 12);
+    if (logged++ < 10) RTLOG_INFO("native_gpu: objet shader {:08X} : microcode pas encore ecrit (flux de controle au-dela de {} instructions), ignore", object, size / 12);
     std::lock_guard<std::mutex> lock(g_shader_mutex);
     g_objects[object] = {0, physical_size};
     return;
@@ -401,7 +401,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   };
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   g_objects[object] = {known ? hash : 0, physical_size};
-  if (known && (REX_LOAD_U32(container) & 1)) {
+  if (known && (RT_LOAD_U32(container) & 1)) {
     const uint8_t* bytes = base + microcode;
     g_vs_masked.emplace(MaskedUcodeKey(std::vector<uint8_t>(bytes, bytes + size)), hash);
   }
@@ -411,7 +411,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   }
   ++g_misses;
   if (g_missing_logged.insert(hash).second) {
-    REXLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X}) : draw skipped, microcode written to {}",
+    RTLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X}) : draw skipped, microcode written to {}",
                 pixel ? "pixel" : "vertex", hash, object, xd_profile::kMissingShaderDir);
     const std::vector<uint8_t> data = whole();
     DumpMissingShader(hash, pixel, data.data(), data.size());
@@ -424,7 +424,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
 void OnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) {
   if (!object || !physical) return;
   for (uint32_t off = 8; off <= 1024; off += 4) {
-    if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+    if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
       OnShaderCreate(base, object, object + off, physical);
       return;
     }
@@ -455,12 +455,12 @@ size_t SnapshotState(uint8_t* base) {
 
 bool ReadRect(uint8_t* base, uint32_t address, int32_t rect[4]) {
   if (!address) return false;
-  for (int i = 0; i < 4; ++i) rect[i] = int32_t(REX_LOAD_U32(address + 4 * i));
+  for (int i = 0; i < 4; ++i) rect[i] = int32_t(RT_LOAD_U32(address + 4 * i));
   return true;
 }
 void ReadColor(uint8_t* base, uint32_t address, float color[4]) {
   for (int c = 0; c < 4 && address; ++c) {
-    const uint32_t bits = REX_LOAD_U32(address + 4 * c);
+    const uint32_t bits = RT_LOAD_U32(address + 4 * c);
     std::memcpy(&color[c], &bits, 4);
   }
 }
@@ -486,7 +486,7 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
   float sx = 1, sy = 1;
   if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
     if (++g_readbacks_refused <= 4)
-      REXLOG_WARN("native_gpu: NUI resolve to {:08X} not read back (host format {}, scale {})", dest, int(fmt), sx);
+      RTLOG_WARN("native_gpu: NUI resolve to {:08X} not read back (host format {}, scale {})", dest, int(fmt), sx);
     return;
   }
   uint8_t* mem = g_memory->TranslatePhysical(dest);
@@ -502,7 +502,7 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
     }
   }
   if (++g_readbacks <= (Trace() ? 40u : 1u))
-    REXLOG_INFO("native_gpu: resolve read back #{} : {}x{} at {:08X} (point {},{}), {} bytes/pixel, endian {}, lr {:08X}", g_readbacks.load(), rw, rh, dest, x0,
+    RTLOG_INFO("native_gpu: resolve read back #{} : {}x{} at {:08X} (point {},{}), {} bytes/pixel, endian {}, lr {:08X}", g_readbacks.load(), rw, rh, dest, x0,
                 y0, bpp, call.resolve_endian, call.lr);
 }
 
@@ -567,20 +567,20 @@ void PresentFinished() {
       composed.assign(pixels, pixels + size_t(w) * h);
       if (ngpu::HudComposite(composed.data(), w, h)) pixels = composed.data();
     }
-    const int32_t dump = REXCVAR_GET(native_gpu_dump_frame);
-    if (dump > 0 && uint64_t(dump) == n && !REXCVAR_GET(native_gpu_dump_path).empty()) {
-      WritePpm10(REXCVAR_GET(native_gpu_dump_path), pixels, w, h);
-      REXLOG_INFO("native_gpu: frame {} written to {}", n, REXCVAR_GET(native_gpu_dump_path));
+    const int32_t dump = RTCVAR_GET(native_gpu_dump_frame);
+    if (dump > 0 && uint64_t(dump) == n && !RTCVAR_GET(native_gpu_dump_path).empty()) {
+      WritePpm10(RTCVAR_GET(native_gpu_dump_path), pixels, w, h);
+      RTLOG_INFO("native_gpu: frame {} written to {}", n, RTCVAR_GET(native_gpu_dump_path));
     }
     ngpu::VkPresentPacked(pixels, w, h);
-    if (n == 1) REXLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
+    if (n == 1) RTLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
   }
 }
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
-  g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
+  g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
   for (Frame& other : frame.before) RenderDeferredCalls(other);
   RenderDeferredCalls(frame);
@@ -612,7 +612,7 @@ void LogRendererIssues() {
     uint32_t& last = logged[what];
     if (count >= last * 10 + 1) {
       last = count;
-      REXLOG_WARN("native_gpu: {} ({}x)", what, count);
+      RTLOG_WARN("native_gpu: {} ({}x)", what, count);
     }
   }
 }
@@ -645,7 +645,7 @@ void RendererThread() {
       if (++rendered % 300 == 0) {
         LogRendererIssues();
         if (frame.watch_stamp)
-          REXLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
+          RTLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
       }
     }
     {
@@ -683,16 +683,16 @@ uint32_t g_diag_device = 0;   // peripherique du dernier appel D3D crochete (les
 void DiagnoseUnbound(uint8_t* base, uint32_t device) {
   static int shown = 0;
   if (shown++ >= 4) return;
-  REXLOG_INFO("native_gpu: diag device {:08X} : disposition du profil vs +{} ps +{} ib +{}", device, Layout().vertex_shader,
+  RTLOG_INFO("native_gpu: diag device {:08X} : disposition du profil vs +{} ps +{} ib +{}", device, Layout().vertex_shader,
               Layout().pixel_shader, Layout().index_buffer);
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   int found = 0;
   for (uint32_t off = 0; off < 0x10000; off += 4) {
-    const uint32_t w = REX_LOAD_U32(device + off);
+    const uint32_t w = RT_LOAD_U32(device + off);
     if (!w) continue;
     for (const auto& [obj, so] : g_objects) {
       if (w >= obj && w < obj + 0x200) {   // l'objet lui-meme ou un champ interne
-        REXLOG_INFO("native_gpu: diag device+{} = {:08X} = objet shader {:08X} +{} (hachage connu : {})", off, w, obj, w - obj,
+        RTLOG_INFO("native_gpu: diag device+{} = {:08X} = objet shader {:08X} +{} (hachage connu : {})", off, w, obj, w - obj,
                     so.key != 0);
         ++found;
         break;
@@ -700,8 +700,8 @@ void DiagnoseUnbound(uint8_t* base, uint32_t device) {
     }
     if (found >= 32) break;
   }
-  { int n = 0; for (const auto& [obj, so] : g_objects) { if (n++ < 6) REXLOG_INFO("native_gpu: diag objet {:08X} taille {}", obj, so.physical_size); } }
-  REXLOG_INFO("native_gpu: diag : {} objet(s) shader dans l'ombre ({} objets crees)", found, g_objects.size());
+  { int n = 0; for (const auto& [obj, so] : g_objects) { if (n++ < 6) RTLOG_INFO("native_gpu: diag objet {:08X} taille {}", obj, so.physical_size); } }
+  RTLOG_INFO("native_gpu: diag : {} objet(s) shader dans l'ombre ({} objets crees)", found, g_objects.size());
 }
 }  // namespace
 
@@ -715,7 +715,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   if (!vs || !ps) {   // aucun shader lie dans l'ombre : le jeu les charge par une autre voie que Set{Vertex,Pixel}Shader
     DiagnoseUnbound(base, g_diag_device);
     if (++unbound == 1 || unbound % 5000 == 0) {
-      REXLOG_WARN("native_gpu: draw without a bound shader in the device shadow (vs {:08X}, ps {:08X}) : skipped ({}x)", vs, ps,
+      RTLOG_WARN("native_gpu: draw without a bound shader in the device shadow (vs {:08X}, ps {:08X}) : skipped ({}x)", vs, ps,
                   unbound);
     }
     return;
@@ -729,8 +729,8 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
       if (g_objects.count(object)) continue;
     }
     for (uint32_t off = 8; off <= 1024; off += 4) {
-      if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
-        OnShaderCreate(base, object, object + off, REX_LOAD_U32(object + xd_profile::kShader_physical_ptr));
+      if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+        OnShaderCreate(base, object, object + off, RT_LOAD_U32(object + xd_profile::kShader_physical_ptr));
         break;
       }
     }
@@ -743,7 +743,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
     static std::set<std::pair<uint64_t, uint64_t>> pairs;
     static const auto t0 = std::chrono::steady_clock::now();
     if (pairs.size() < 80 && pairs.emplace(vertex.key, pixel.key).second) {
-      REXLOG_INFO("native_gpu trace: new draw vs {:016X} ps {:016X} primitive {} count {} at {:.1f}s", vertex.key, pixel.key,
+      RTLOG_INFO("native_gpu trace: new draw vs {:016X} ps {:016X} primitive {} count {} at {:.1f}s", vertex.key, pixel.key,
                   call.primitive, call.count, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
   }
@@ -753,28 +753,28 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
       if (object && reported.insert(object).second && reported.size() <= 12) {
         std::lock_guard<std::mutex> lock(g_shader_mutex);
         const bool registered = g_objects.count(object) != 0;
-        REXLOG_WARN("native_gpu: draw with {} shader object {:08X} : {} (words {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}), {} object(s) registered",
+        RTLOG_WARN("native_gpu: draw with {} shader object {:08X} : {} (words {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}), {} object(s) registered",
                     object == vs ? "vertex" : "pixel", object, registered ? "created but microcode not in the cache" : "never created through the hooked Create*Shader",
-                    REX_LOAD_U32(object), REX_LOAD_U32(object + 4), REX_LOAD_U32(object + 8), REX_LOAD_U32(object + 12),
-                    REX_LOAD_U32(object + 16), REX_LOAD_U32(object + 20), g_objects.size());
+                    RT_LOAD_U32(object), RT_LOAD_U32(object + 4), RT_LOAD_U32(object + 8), RT_LOAD_U32(object + 12),
+                    RT_LOAD_U32(object + 16), RT_LOAD_U32(object + 20), g_objects.size());
         std::string dump;
         for (uint32_t off = 0; off <= 1024; off += 4) {
-          if ((REX_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
-            REXLOG_WARN("native_gpu: object {:08X} holds a shader container at +{}, physical pointer {:08X}", object, off,
-                        uint32_t(REX_LOAD_U32(object + xd_profile::kShader_physical_ptr)));
+          if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+            RTLOG_WARN("native_gpu: object {:08X} holds a shader container at +{}, physical pointer {:08X}", object, off,
+                        uint32_t(RT_LOAD_U32(object + xd_profile::kShader_physical_ptr)));
             break;
           }
         }
         for (uint32_t i = 0; i < 48; ++i) {
           char word[16];
-          std::snprintf(word, sizeof(word), "%08X%s", uint32_t(REX_LOAD_U32(object + 4 * i)), i % 8 == 7 ? "\n  " : " ");
+          std::snprintf(word, sizeof(word), "%08X%s", uint32_t(RT_LOAD_U32(object + 4 * i)), i % 8 == 7 ? "\n  " : " ");
           dump += word;
         }
-        REXLOG_WARN("native_gpu: object {:08X} (48 words) :\n  {}", object, dump);
+        RTLOG_WARN("native_gpu: object {:08X} (48 words) :\n  {}", object, dump);
       }
     }
   }
-  call.vs_physical = base + REX_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
+  call.vs_physical = base + RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
   call.vs_physical_size = vertex.physical_size;
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
   std::vector<uint8_t>& arena = g_cur->recording.arena;
@@ -826,24 +826,24 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       t_device_candidate = device;
       return;
     }
-    REXLOG_INFO("native_gpu: D3DDevice captured at {:08X}{}, lr {:08X}", device,
+    RTLOG_INFO("native_gpu: D3DDevice captured at {:08X}{}, lr {:08X}", device,
                 g_recs.empty() ? "" : " (another device, recorded on its own)", uint32_t(before.lr));
   }
   g_cur = &Rec(device);
   // Borne memoire : un peripherique dont personne n'emporte l'enregistrement (aucun Swap de longtemps) perd le plus ancien.
   if (g_cur->recording.arena.size() > (size_t(256) << 20) && !g_cur->inl.open) {
-    if (++g_cur->dropped <= 3) REXLOG_WARN("native_gpu: device {:08X} : 256 MB recorded without a Swap, dropped", device);
+    if (++g_cur->dropped <= 3) RTLOG_WARN("native_gpu: device {:08X} : 256 MB recorded without a Swap, dropped", device);
     g_cur->recording = Frame{};
   }
   FlushPendingConstants(base);
   if (function != k_EndVertices) CloseInlineDraw(base);
-  const uint32_t vs = REX_LOAD_U32(device + Layout().vertex_shader);
-  const uint32_t ps = REX_LOAD_U32(device + Layout().pixel_shader);
+  const uint32_t vs = RT_LOAD_U32(device + Layout().vertex_shader);
+  const uint32_t ps = RT_LOAD_U32(device + Layout().pixel_shader);
   g_diag_device = device;
   if (Trace()) {
     static uint32_t traced = 0;
     if (traced++ < 400) {
-      REXLOG_INFO("native_gpu trace: call {} device {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X} result {:08X} vs {:08X} ps {:08X} constant sets {}",
+      RTLOG_INFO("native_gpu trace: call {} device {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X} result {:08X} vs {:08X} ps {:08X} constant sets {}",
                   function, device, before.r4.u32, before.r5.u32, before.r6.u32, before.r7.u32, result, vs, ps, g_cur->constant_sets);
     }
   }
@@ -853,10 +853,10 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       break;
     case k_BeginIndexedVertices: {  // (device, prim, base vertex, nb sommets, nb indices, drapeaux, pas en octets, &indices ; pile+84 = &sommets)
       // Comme BeginVertices : le DRAW_INDX est deja emis, le jeu ecrit sommets et indices ensuite (pointeurs rendus par memoire).
-      const uint32_t index_slot = before.r10.u32, vertex_slot = REX_LOAD_U32(before.r1.u32 + 84);
+      const uint32_t index_slot = before.r10.u32, vertex_slot = RT_LOAD_U32(before.r1.u32 + 84);
       if (result != 0 || !index_slot || !vertex_slot) break;
-      g_cur->inl = {true, SnapshotState(base), REX_LOAD_U32(vertex_slot), before.r4.u32, before.r6.u32, before.r9.u32, vs, ps,
-                    REX_LOAD_U32(index_slot), before.r7.u32, before.r5.u32, (before.r8.u32 & 4) != 0};
+      g_cur->inl = {true, SnapshotState(base), RT_LOAD_U32(vertex_slot), before.r4.u32, before.r6.u32, before.r9.u32, vs, ps,
+                    RT_LOAD_U32(index_slot), before.r7.u32, before.r5.u32, (before.r8.u32 & 4) != 0};
       break;
     }
     case k_EndVertices:  // (device)
@@ -871,11 +871,11 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r6.u32;
         call.count = before.r7.u32;
         // Objet tampon d'indices : +0 bit 31 = indices 32 bits, +24 donnees, +28 taille.
-        const uint32_t indices = REX_LOAD_U32(device + Layout().index_buffer);
+        const uint32_t indices = RT_LOAD_U32(device + Layout().index_buffer);
         if (!indices) break;
-        call.indices_32bit = REX_LOAD_U32(indices) >> 31;
-        call.indices_address = g_memory->GetPhysicalAddress(REX_LOAD_U32(indices + 24));
-        call.indices_size = REX_LOAD_U32(indices + 28);
+        call.indices_32bit = RT_LOAD_U32(indices) >> 31;
+        call.indices_address = g_memory->GetPhysicalAddress(RT_LOAD_U32(indices + 24));
+        call.indices_size = RT_LOAD_U32(indices + 28);
       } else {
         call.primitive = before.r4.u32;
         call.start = before.r5.u32;
@@ -925,8 +925,8 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       const uint32_t dest_point = function == k_ResolveInner ? before.r9.u32 : before.r7.u32;
       if (dest_point) {
         call.has_dest_point = true;
-        call.dest_x = int32_t(REX_LOAD_U32(dest_point));
-        call.dest_y = int32_t(REX_LOAD_U32(dest_point + 4));
+        call.dest_x = int32_t(RT_LOAD_U32(dest_point));
+        call.dest_y = int32_t(RT_LOAD_U32(dest_point + 4));
       }
       call.clear_depth = float(before.f1.f64);
       const size_t snapshot = SnapshotState(base);
@@ -935,8 +935,8 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       // des donnees ecrites en memoire invitee, utile a la relecture des Resolve de la NUI (XdFrontOnInsertCallback).
       const uint32_t tex = function == k_ResolveInner ? before.r8.u32 : before.r6.u32;
       g_cur->recording.calls.back().lr = uint32_t(before.lr);
-      if (tex > 0x10000 && tex < 0xF0000000u && (REX_LOAD_U32(tex + 28) & 3) == 2)
-        g_cur->recording.calls.back().resolve_endian = (REX_LOAD_U32(tex + 32) >> 6) & 3;
+      if (tex > 0x10000 && tex < 0xF0000000u && (RT_LOAD_U32(tex + 28) & 3) == 2)
+        g_cur->recording.calls.back().resolve_endian = (RT_LOAD_U32(tex + 32) >> 6) & 3;
       if (!(call.flags & 4)) {
         g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
       }
@@ -971,7 +971,7 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     CloseInlineDraw(base);
     if (!rec.swaps) {
       rec.swaps = true;
-      REXLOG_INFO("native_gpu: device {:08X} presents (Swap)", device);
+      RTLOG_INFO("native_gpu: device {:08X} presents (Swap)", device);
     }
     if (Trace()) {
       static uint32_t swaps = 0;
@@ -980,7 +980,7 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
         last_calls = rec.recording.calls.size();
         size_t kinds[3] = {};
         for (const DeferredCall& recorded : rec.recording.calls) ++kinds[size_t(recorded.kind)];
-        REXLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}",
+        RTLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}",
                     swaps, rec.recording.calls.size(), kinds[0], kinds[1], kinds[2], device, rec.recording.front_buffer);
       }
     }
@@ -1003,11 +1003,11 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;
   ++stats_frames;
-  const int32_t stats_seconds = REXCVAR_GET(native_gpu_stats_seconds);
+  const int32_t stats_seconds = RTCVAR_GET(native_gpu_stats_seconds);
   const auto elapsed = swap_start - stats_start;
   if (stats_seconds > 0 && elapsed >= std::chrono::seconds(stats_seconds)) {
     const double seconds = std::chrono::duration<double>(elapsed).count();
-    REXLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame on the renderer thread", stats_frames / seconds,
+    RTLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame on the renderer thread", stats_frames / seconds,
                 std::chrono::duration<double, std::milli>(g_thread_time).count() / stats_frames);
     g_renderer->SavePipelineCache();
     g_thread_time = {};
@@ -1063,7 +1063,7 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
   g_queue_cv.wait(lock, [&] { return job.done; });
   static std::atomic<uint64_t> jobs{0};
   if (++jobs == 1)
-    REXLOG_INFO("native_gpu: InsertCallback on device {:08X} : work submitted before it rendered, resolves read back", device);
+    RTLOG_INFO("native_gpu: InsertCallback on device {:08X} : work submitted before it rendered, resolves read back", device);
 }
 
 
@@ -1089,11 +1089,11 @@ uint64_t SinkKey(const uint32_t* ucode, uint32_t dwords, bool vertex, bool* via_
   return it->second;
 }
 
-bool OnNativeCommand(const rex::graphics::NativeCommandEvent& event, void*) {
-  using Kind = rex::graphics::NativeCommandEvent::Kind;
+bool OnNativeCommand(const runtime::graphics::NativeCommandEvent& event, void*) {
+  using Kind = runtime::graphics::NativeCommandEvent::Kind;
   if (event.kind == Kind::kSwap) {
     if (++g_sink.swaps % 40 == 1)
-      REXLOG_INFO("native_gpu sink: swap #{} front {:08X} {}x{} ; draws {} copies {} ; shaders vs/ps inconnus {}/{} ; rattaches par masque {} ; hachage hote different {}",
+      RTLOG_INFO("native_gpu sink: swap #{} front {:08X} {}x{} ; draws {} copies {} ; shaders vs/ps inconnus {}/{} ; rattaches par masque {} ; hachage hote different {}",
                   g_sink.swaps.load(), event.front_buffer, event.width, event.height, g_sink.draws.load(), g_sink.copies.load(),
                   g_sink.unknown_vs.load(), g_sink.unknown_ps.load(), g_sink.via_mask.load(), g_sink.hash_differs.load());
     return false;
@@ -1110,7 +1110,7 @@ bool OnNativeCommand(const rex::graphics::NativeCommandEvent& event, void*) {
   if (vs_known && (!event.ps_ucode || ps_known)) ++g_sink.known_both;
     std::lock_guard<std::mutex> lock(g_sink_mutex);
   if (g_sink_pairs.size() < 400 && g_sink_pairs.emplace(vs, ps).second)
-    REXLOG_INFO("native_gpu sink: draw vs {:016X}{} (hote {:016X}, {} mots) ps {:016X}{} (hote {:016X}, {} mots) prim {} count {}", vs,
+    RTLOG_INFO("native_gpu sink: draw vs {:016X}{} (hote {:016X}, {} mots) ps {:016X}{} (hote {:016X}, {} mots) prim {} count {}", vs,
                 vs_known ? " connu" : " INCONNU", event.vs_hash, event.vs_dwords, ps, ps_known ? " connu" : (event.ps_ucode ? " INCONNU" : " (aucun)"),
                 event.ps_hash, event.ps_dwords, event.primitive, event.count);
   return false;
@@ -1118,15 +1118,15 @@ bool OnNativeCommand(const rex::graphics::NativeCommandEvent& event, void*) {
 
 void InstallCommandSink() {
   void* plugin = dlopen("librexgpu-xenos.so", RTLD_NOW | RTLD_NOLOAD);
-  if (!plugin) plugin = dlopen("rexgpu-xenos", RTLD_NOW | RTLD_NOLOAD);
-  using SetSink = void (*)(rex::graphics::NativeCommandSink, void*);
-  auto set = plugin ? reinterpret_cast<SetSink>(dlsym(plugin, "rex_gpu_set_native_command_sink")) : nullptr;
+  if (!plugin) plugin = dlopen("rtgpu-xenos", RTLD_NOW | RTLD_NOLOAD);
+  using SetSink = void (*)(runtime::graphics::NativeCommandSink, void*);
+  auto set = plugin ? reinterpret_cast<SetSink>(dlsym(plugin, "rt_gpu_set_native_command_sink")) : nullptr;
   if (!set) {
-    REXLOG_ERROR("native_gpu sink: plugin xenos non charge ou sans rex_gpu_set_native_command_sink ({})", dlerror());
+    RTLOG_ERROR("native_gpu sink: plugin xenos non charge ou sans rt_gpu_set_native_command_sink ({})", dlerror());
     return;
   }
   set(OnNativeCommand, nullptr);
-  REXLOG_INFO("native_gpu sink: NativeCommandSink installe");
+  RTLOG_INFO("native_gpu sink: NativeCommandSink installe");
 }
 }  // namespace
 
@@ -1165,7 +1165,7 @@ void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector
     known = g_known.count(key) != 0;
   }
   if (!known) {
-    REXLOG_WARN("native_gpu: inline {} shader {:016X} not in the shader cache : synthetic container written to {}", vertex ? "vertex" : "pixel", key,
+    RTLOG_WARN("native_gpu: inline {} shader {:016X} not in the shader cache : synthetic container written to {}", vertex ? "vertex" : "pixel", key,
                 xd_profile::kMissingShaderDir);
     DumpMissingShader(key, !vertex, container.data(), container.size());
   }
@@ -1228,20 +1228,20 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
     {
       std::lock_guard<std::mutex> lk(pair_mu);
       if (pairs.size() < 60 && pairs.emplace(d.vs_key, d.ps_key, mode).second)
-        REXLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && g_known.count(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
+        RTLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && g_known.count(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
                     d.ps_key && g_known.count(d.ps_key) ? "connu" : "absent du cache");
     }
-    if (++skipped % 20000 == 1) REXLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
+    if (++skipped % 20000 == 1) RTLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;
   }
   if (Pm4LogThisSwap()) {   // diagnostic : etat de chaque dessin de l'image demandee
     const uint32_t* r = d.regs;
-    REXLOG_INFO("pm4draw prim {} n {} dma {} vs {:08X} ps {:08X} surf {:08X} col {:08X} mask {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} vte {:08X} vp {:08X} {:08X} {:08X} {:08X} clip {:08X} mode {} depth {:08X} zctl {:08X}",
+    RTLOG_INFO("pm4draw prim {} n {} dma {} vs {:08X} ps {:08X} surf {:08X} col {:08X} mask {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} vte {:08X} vp {:08X} {:08X} {:08X} {:08X} clip {:08X} mode {} depth {:08X} zctl {:08X}",
                 d.initiator & 0x3F, d.initiator >> 16, d.dma, uint32_t(d.vs_key), uint32_t(d.ps_key), r[0x2000], r[0x2001], r[0x2104], r[0x2080], r[0x2081], r[0x2082], r[0x200E], r[0x200F], r[0x2206],
                 r[0x210F], r[0x2110], r[0x2111], r[0x2112], r[0x2201], mode, r[0x2002], r[0x2200]);
     for (uint32_t k = 0; k < 4; ++k) {
       const uint32_t* f = r + 0x4800 + 6 * k;
-      if (f[0] || f[1]) REXLOG_INFO("  fetch {} : {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", k, f[0], f[1], f[2], f[3], f[4], f[5]);
+      if (f[0] || f[1]) RTLOG_INFO("  fetch {} : {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", k, f[0], f[1], f[2], f[3], f[4], f[5]);
     }
   }
   ng::DrawCall call;
@@ -1280,7 +1280,7 @@ void XdFrontPm4Copy(const uint32_t* regs) {
   if (!g_renderer) return;
   const uint32_t control = regs[0x2318];   // RB_COPY_CONTROL
   if (Pm4LogThisSwap())
-    REXLOG_INFO("pm4copy ctl {:08X} base {:08X} pitch {:08X} info {:08X} 231C {:08X} 231D {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} surf {:08X} col {:08X} depth {:08X} vp {:08X} {:08X} {:08X} {:08X}",
+    RTLOG_INFO("pm4copy ctl {:08X} base {:08X} pitch {:08X} info {:08X} 231C {:08X} 231D {:08X} woff {:08X} wscTL {:08X} BR {:08X} sscTL {:08X} BR {:08X} surf {:08X} col {:08X} depth {:08X} vp {:08X} {:08X} {:08X} {:08X}",
                 control, regs[0x2319], regs[0x231A], regs[0x231B], regs[0x231C], regs[0x231D], regs[0x2080], regs[0x2081], regs[0x2082], regs[0x200E], regs[0x200F], regs[0x2000], regs[0x2001], regs[0x2002],
                 regs[0x210F], regs[0x2110], regs[0x2111], regs[0x2112]);
   const uint32_t source = control & 7;     // 0..3 cible couleur, 4 profondeur
@@ -1297,7 +1297,7 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
   uint64_t& swaps = g_pm4_swaps;
   if (const char* trigger = std::getenv("XD_PM4_LOGSWAP_FILE"); trigger && ::unlink(trigger) == 0) g_pm4_log_next = swaps + 1;
   if (++swaps <= 3 || swaps % 600 == 0)
-    REXLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
+    RTLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
                 g_pm4_frame.arena.size() >> 10);
   Frame frame = std::move(g_pm4_frame);
   g_pm4_frame = Frame{};
@@ -1310,8 +1310,8 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
   g_queue_cv.notify_all();
 }
 
-void XdFrontStart(rex::Runtime* runtime) {
-  rex::kernel::xboxkrnl::EnableHostFiberSwitch(true);   // fibres du SDK du jeu (Trials Fusion : systeme de taches) sur piles hotes
+void XdFrontStart(runtime::Runtime* runtime) {
+  runtime::kernel::xboxkrnl::EnableHostFiberSwitch(true);   // fibres du SDK du jeu (Trials Fusion : systeme de taches) sur piles hotes
   g_memory = runtime->memory();
   // Les liens « game: » / « d: » de l'hote sont en minuscules ; selon la version du runtime la correspondance est sensible a la casse et
   // les jeux ouvrent « D:\... » : memes liens en majuscules, vers le meme volume.
@@ -1322,7 +1322,7 @@ void XdFrontStart(rex::Runtime* runtime) {
   // Cache de shaders compile avec le jeu : SPIR-V par cle de microcode
   native_gpu::StaticShaderProvider provider;
   if (!provider.Initialize()) {
-    REXLOG_ERROR("native_gpu: shader cache unreadable");
+    RTLOG_ERROR("native_gpu: shader cache unreadable");
     return;
   }
   g_watcher = std::make_unique<PhysicalWriteWatcher>(g_memory);
@@ -1334,7 +1334,7 @@ void XdFrontStart(rex::Runtime* runtime) {
   profile.scene_pitch_max = xd_profile::kScenePitchMax;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
-    REXLOG_ERROR("native_gpu: core initialization failed: {}", error);
+    RTLOG_ERROR("native_gpu: core initialization failed: {}", error);
     g_core.reset();
     return;
   }
@@ -1354,7 +1354,7 @@ void XdFrontStart(rex::Runtime* runtime) {
   }
   // Rampe d'affichage : le D3D regle l'ecran par une rampe ecrite dans le tampon de commandes (non lu ici) ; approximation par une
   // puissance (docs/ngpu_core.md, « 6770 facade », rampe d'affichage).
-  const double power = REXCVAR_GET(native_gpu_gamma) / 100.0;
+  const double power = RTCVAR_GET(native_gpu_gamma) / 100.0;
   if (power > 0.0 && power != 1.0) {
     uint32_t ramp[256];
     for (int i = 0; i < 256; ++i) {
@@ -1366,5 +1366,5 @@ void XdFrontStart(rex::Runtime* runtime) {
   std::thread(RendererThread).detach();
   if (XdFrontWantsCommandSink()) InstallCommandSink();
   if (XdFrontPm4Mode()) ngpu::Pm4ReaderStart();
-  REXLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
+  RTLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }

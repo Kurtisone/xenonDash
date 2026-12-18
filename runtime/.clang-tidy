@@ -18,7 +18,7 @@ Checks: >
 
 WarningsAsErrors: ''
 
-HeaderFilterRegex: 'include/rex/.*'
+HeaderFilterRegex: 'include/runtime/.*'
 
 CheckOptions:
   # Classes and structs

@@ -204,7 +204,7 @@ def c_build(a):
     if avatar_ok:
         # code de l'éditeur : traduit ici depuis AvatarEditor.xex comme celui du Dashboard (non versionné) ; ~3 s, ignoré si à jour
         import runtime as xd_runtime
-        sh([xd_runtime.rexglue(), "codegen", "avatar_manifest.toml"], cwd=AVATAR, dry=a.dry_run)
+        sh([xd_runtime.runtime(), "codegen", "avatar_manifest.toml"], cwd=AVATAR, dry=a.dry_run)
     sh(["cmake", "--preset", PRESET] + cache, cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
     if os.path.isdir(AVATAR) and not avatar_ok:

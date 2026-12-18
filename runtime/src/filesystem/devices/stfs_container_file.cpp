@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/stfs_container_entry.h>
-#include <rex/filesystem/devices/stfs_container_file.h>
+#include <runtime/filesystem/devices/stfs_container_entry.h>
+#include <runtime/filesystem/devices/stfs_container_file.h>
 
 #include <algorithm>
 #include <cmath>
 
-#include <rex/math.h>
+#include <runtime/math.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 StfsContainerFile::StfsContainerFile(uint32_t file_access, StfsContainerEntry* entry)
     : File(file_access, entry), entry_(entry) {}
@@ -51,7 +51,7 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
     size_t read_length = std::min(record.length - read_offset, remaining_length);
 
     auto& file = entry_->files()->at(record.file);
-    rex::filesystem::Seek(file, record.offset + read_offset, SEEK_SET);
+    runtime::filesystem::Seek(file, record.offset + read_offset, SEEK_SET);
     auto num_read = fread(p, 1, read_length, file);
 
     *out_bytes_read += num_read;
@@ -66,4 +66,4 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

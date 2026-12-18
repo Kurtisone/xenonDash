@@ -6,27 +6,27 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/apps/xgi_app.h>
+#include <runtime/kernel/xam/apps/xgi_app.h>
 
 #include <atomic>
 
-#include <rex/cvar.h>
-#include <rex/input/input.h>
-#include <rex/kernel/guest_presence.h>
-#include <rex/kernel/xam/input_injection.h>
-#include <rex/logging.h>
-#include <rex/thread.h>
+#include <runtime/cvar.h>
+#include <runtime/input/input.h>
+#include <runtime/kernel/guest_presence.h>
+#include <runtime/kernel/xam/input_injection.h>
+#include <runtime/logging.h>
+#include <runtime/thread.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 namespace apps {
-using namespace rex::system;
+using namespace runtime::system;
 
 XgiApp::XgiApp(KernelState* kernel_state) : App(kernel_state, 0xFB) {}
 
@@ -49,8 +49,8 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t context_value = memory::load_and_swap<uint32_t>(buffer + 20);
       auto old_value = kernel_state_->GetUserContext(user_index, context_id);
       kernel_state_->SetUserContext(user_index, context_id, context_value);
-      rex::kernel::guest_presence::NotifyContext(user_index, context_id, context_value);
-      if (rex::cvar::Query<bool>("skate3_demo_path") && user_index == 0 &&
+      runtime::kernel::guest_presence::NotifyContext(user_index, context_id, context_value);
+      if (runtime::cvar::Query<bool>("skate3_demo_path") && user_index == 0 &&
           context_id == 0x8001) {
         // Boot automation is strictly ONE-SHOT: the dialog A auto-tap exists
         // only to accept boot-flow dialogs (autosave prompt etc.) between the
@@ -62,23 +62,23 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
         static std::atomic<bool> boot_automation_done{false};
         if (context_value == 0) {
           if (!boot_automation_done.load(std::memory_order_relaxed)) {
-            rex::kernel::xam::SetSyntheticAutoTap(rex::input::X_INPUT_GAMEPAD_A, true);
-            REXKRNL_INFO("Skate 3 demo path: gameplay context 0; enabling dialog A auto-tap");
+            runtime::kernel::xam::SetSyntheticAutoTap(runtime::input::X_INPUT_GAMEPAD_A, true);
+            RTKRNL_INFO("Skate 3 demo path: gameplay context 0; enabling dialog A auto-tap");
           }
         } else if (context_value == 1) {
-          rex::kernel::xam::ClearSyntheticInput();
+          runtime::kernel::xam::ClearSyntheticInput();
           if (!boot_automation_done.exchange(true, std::memory_order_relaxed)) {
-            REXKRNL_INFO(
+            RTKRNL_INFO(
                 "Skate 3 demo path: gameplay reached; boot automation complete, synthetic "
                 "input disabled for the session");
           }
         }
       }
       if (!old_value || *old_value != context_value) {
-        REXKRNL_INFO("XGIUserSetContextEx(user={}, context={:#x}, value={:#x})", user_index,
+        RTKRNL_INFO("XGIUserSetContextEx(user={}, context={:#x}, value={:#x})", user_index,
                      context_id, context_value);
       } else {
-        REXKRNL_DEBUG("XGIUserSetContextEx(user={}, context={:#x}, value={:#x})", user_index,
+        RTKRNL_DEBUG("XGIUserSetContextEx(user={}, context={:#x}, value={:#x})", user_index,
                       context_id, context_value);
       }
       return X_E_SUCCESS;
@@ -88,7 +88,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t property_id = memory::load_and_swap<uint32_t>(buffer + 16);
       uint32_t value_size = memory::load_and_swap<uint32_t>(buffer + 20);
       uint32_t value_ptr = memory::load_and_swap<uint32_t>(buffer + 24);
-      REXKRNL_DEBUG("XGIUserSetPropertyEx({:08X}, {:08X}, {}, {:08X})", user_index, property_id,
+      RTKRNL_DEBUG("XGIUserSetPropertyEx({:08X}, {:08X}, {}, {:08X})", user_index, property_id,
                     value_size, value_ptr);
       return X_E_SUCCESS;
     }
@@ -96,7 +96,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // Raw dump so we can confirm the actual buffer layout the game sends.
       uint32_t raw0 = buffer_length >= 4 ? memory::load_and_swap<uint32_t>(buffer + 0) : 0;
       uint32_t raw4 = buffer_length >= 8 ? memory::load_and_swap<uint32_t>(buffer + 4) : 0;
-      REXKRNL_INFO("XGIUserWriteAchievements called: buf_len={} raw[0]={:08X} raw[4]={:08X}",
+      RTKRNL_INFO("XGIUserWriteAchievements called: buf_len={} raw[0]={:08X} raw[4]={:08X}",
                    buffer_length, raw0, raw4);
 
       assert_true(!buffer_length || buffer_length == 8);
@@ -111,23 +111,23 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 
       if (achievements_ptr && achievement_count > 0) {
         if (achievement_count > kMaxAchievements) {
-          REXKRNL_WARN("XGIUserWriteAchievements: count={} unreasonable, ignoring",
+          RTKRNL_WARN("XGIUserWriteAchievements: count={} unreasonable, ignoring",
                        achievement_count);
           return X_E_FAIL;
         }
         uint32_t span_end = achievements_ptr + achievement_count * kEntryStride - 1;
         if (!memory_->LookupHeap(achievements_ptr) || !memory_->LookupHeap(span_end)) {
-          REXKRNL_WARN("XGIUserWriteAchievements: ptr {:08X} OOB", achievements_ptr);
+          RTKRNL_WARN("XGIUserWriteAchievements: ptr {:08X} OOB", achievements_ptr);
           return X_E_FAIL;
         }
         auto* base = memory_->TranslateVirtual(achievements_ptr);
         for (uint32_t i = 0; i < achievement_count; ++i) {
           uint32_t id = memory::load_and_swap<uint32_t>(base + i * kEntryStride + kEntryIdOffset);
-          REXKRNL_INFO("XGIUserWriteAchievements: id={} ({})", id, i);
+          RTKRNL_INFO("XGIUserWriteAchievements: id={} ({})", id, i);
           kernel_state_->UnlockAchievement(id);
         }
       } else {
-        REXKRNL_INFO("XGIUserWriteAchievements: skipped (count={} ptr={:08X})", achievement_count,
+        RTKRNL_INFO("XGIUserWriteAchievements: skipped (count={} ptr={:08X})", achievement_count,
                      achievements_ptr);
       }
       return X_E_SUCCESS;
@@ -147,7 +147,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t session_info_ptr = memory::load_and_swap<uint32_t>(buffer + 20);
       uint32_t nonce_ptr = memory::load_and_swap<uint32_t>(buffer + 24);
 
-      REXKRNL_DEBUG(
+      RTKRNL_DEBUG(
           "XGISessionCreateImpl({:08X}, {:08X}, {}, {}, {:08X}, {:08X}, "
           "{:08X})",
           session_ptr, flags, num_slots_public, num_slots_private, user_xuid, session_info_ptr,
@@ -161,7 +161,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t flags = memory::load_and_swap<uint32_t>(buffer + 4);
       uint64_t session_nonce = memory::load_and_swap<uint64_t>(buffer + 8);
 
-      REXKRNL_DEBUG("XGISessionDelete({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
+      RTKRNL_DEBUG("XGISessionDelete({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
 
       return X_E_SUCCESS;
     }
@@ -174,7 +174,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t private_slots_array = memory::load_and_swap<uint32_t>(buffer + 16);
       bool is_local = xuid_array_ptr == 0;
 
-      REXKRNL_DEBUG("{}({:08X}, {}, {}, {:08X}, {:08X})",
+      RTKRNL_DEBUG("{}({:08X}, {}, {}, {:08X}, {:08X})",
                     is_local ? "XGISessionJoinLocal" : "XGISessionJoinRemote", session_ptr,
                     user_count, xuid_array_ptr, user_index_array, private_slots_array);
       return X_E_SUCCESS;
@@ -186,7 +186,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t flags = memory::load_and_swap<uint32_t>(buffer + 4);
       uint64_t session_nonce = memory::load_and_swap<uint64_t>(buffer + 8);
 
-      REXKRNL_DEBUG("XSessionStart({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
+      RTKRNL_DEBUG("XSessionStart({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
 
       return X_STATUS_SUCCESS;
     }
@@ -198,7 +198,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t flags = memory::load_and_swap<uint32_t>(buffer + 4);
       uint64_t session_nonce = memory::load_and_swap<uint64_t>(buffer + 8);
 
-      REXKRNL_DEBUG("XSessionEnd({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
+      RTKRNL_DEBUG("XSessionEnd({:08X}, {:08X}, {:016X})", obj_ptr, flags, session_nonce);
 
       return X_E_SUCCESS;
     }
@@ -215,7 +215,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t results_buffer_size = memory::load_and_swap<uint32_t>(buffer + 24);
       uint32_t search_results_ptr = memory::load_and_swap<uint32_t>(buffer + 28);
 
-      REXKRNL_DEBUG("XSessionSearch({}, {}, {}, {}, {}, {:08X}, {:08X}, {}, {:08X})", proc_index,
+      RTKRNL_DEBUG("XSessionSearch({}, {}, {}, {}, {}, {:08X}, {:08X}, {}, {:08X})", proc_index,
                     user_index, num_results, num_props, num_ctx, props_ptr, ctx_ptr,
                     results_buffer_size, search_results_ptr);
       return X_E_SUCCESS;
@@ -228,7 +228,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t maxPublicSlots = memory::load_and_swap<uint32_t>(buffer + 8);
       uint16_t maxPrivateSlots = memory::load_and_swap<uint16_t>(buffer + 12);
 
-      REXKRNL_DEBUG("XSessionModify({:08X}, {:08X}, {:08X}, {:08X})", obj_ptr, flags,
+      RTKRNL_DEBUG("XSessionModify({:08X}, {:08X}, {:08X}, {:08X})", obj_ptr, flags,
                     maxPublicSlots, maxPrivateSlots);
 
       return X_E_SUCCESS;
@@ -249,7 +249,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       //
       uint32_t num_users = memory::load_and_swap<uint32_t>(buffer + 32);
 
-      REXKRNL_DEBUG("XSessionSearchEx({}, {}, {}, {}, {}, {:08X}, {:08X}, {}, {:08X}, {})",
+      RTKRNL_DEBUG("XSessionSearchEx({}, {}, {}, {}, {}, {:08X}, {:08X}, {}, {:08X}, {})",
                     proc_index, user_index, num_results, num_props, num_ctx, props_ptr, ctx_ptr,
                     results_buffer_size, search_results_ptr, num_users);
 
@@ -265,7 +265,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t reserved2 = memory::load_and_swap<uint32_t>(buffer + 16);
       uint32_t reserved3 = memory::load_and_swap<uint32_t>(buffer + 20);
 
-      REXKRNL_DEBUG("XSessionGetDetails({:08X}, {}, {:08X}, {}, {}, {})", obj_ptr,
+      RTKRNL_DEBUG("XSessionGetDetails({:08X}, {}, {:08X}, {}, {}, {})", obj_ptr,
                     details_buffer_size, session_details_ptr, reserved1, reserved2, reserved3);
 
       return X_E_SUCCESS;
@@ -280,7 +280,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t reserved2 = memory::load_and_swap<uint32_t>(buffer + 16);
       uint32_t reserved3 = memory::load_and_swap<uint32_t>(buffer + 20);
 
-      REXKRNL_DEBUG("XSessionMigrateHost({:08X}, {:08X}, {}, {}, {}, {})", obj_ptr,
+      RTKRNL_DEBUG("XSessionMigrateHost({:08X}, {:08X}, {}, {}, {}, {})", obj_ptr,
                     session_info_ptr, user_index, reserved1, reserved2, reserved3);
 
       return X_E_SUCCESS;
@@ -291,7 +291,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t user_index = memory::load_and_swap<uint32_t>(buffer + 0);
       uint32_t session_info_ptr = memory::load_and_swap<uint32_t>(buffer + 4);
 
-      REXKRNL_DEBUG("XSessionGetInvitationData - unimplemented({}, {:08X})", user_index,
+      RTKRNL_DEBUG("XSessionGetInvitationData - unimplemented({}, {:08X})", user_index,
                     session_info_ptr);
 
       return X_E_SUCCESS;
@@ -306,7 +306,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t results_buffer_size = memory::load_and_swap<uint32_t>(buffer + 20);
       uint32_t results_ptr = memory::load_and_swap<uint32_t>(buffer + 24);
 
-      REXKRNL_DEBUG("XSessionArbitrationRegister({:08X}, {:08X}, {:016X}, {:08X}, {:08X}, {:08X})",
+      RTKRNL_DEBUG("XSessionArbitrationRegister({:08X}, {:08X}, {:016X}, {:08X}, {:08X}, {:08X})",
                     obj_ptr, flags, session_nonce, session_duration_sec, results_buffer_size,
                     results_ptr);
 
@@ -324,7 +324,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t reserved2 = memory::load_and_swap<uint32_t>(buffer + 24);
       uint32_t reserved3 = memory::load_and_swap<uint32_t>(buffer + 28);
 
-      REXKRNL_DEBUG("XSessionSearchByID({}, {:08X}, {:08X}, {:08X}, {:08X}, {}, {}, {})",
+      RTKRNL_DEBUG("XSessionSearchByID({}, {:08X}, {:08X}, {:08X}, {:08X}, {}, {}, {})",
                     user_index, num_session_ids, session_ids_ptr, results_buffer_size,
                     search_results_ptr, reserved1, reserved2, reserved3);
 
@@ -340,7 +340,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t reserved2 = memory::load_and_swap<uint32_t>(buffer + 16);
       uint32_t reserved3 = memory::load_and_swap<uint32_t>(buffer + 20);
 
-      REXKRNL_DEBUG("XSessionModifySkill({:08X}, {}, {:08X}, {}, {}, {})", obj_ptr, array_count,
+      RTKRNL_DEBUG("XSessionModifySkill({:08X}, {}, {:08X}, {}, {}, {})", obj_ptr, array_count,
                     xuid_array_ptr, reserved1, reserved2, reserved3);
 
       return X_E_SUCCESS;
@@ -351,7 +351,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t user_index = memory::load_and_swap<uint32_t>(buffer + 0);
       uint32_t view_id = memory::load_and_swap<uint32_t>(buffer + 4);
 
-      REXKRNL_DEBUG("XUserResetStatsView({:08X}, {})", user_index, view_id);
+      RTKRNL_DEBUG("XUserResetStatsView({:08X}, {})", user_index, view_id);
 
       return X_E_SUCCESS;
     }
@@ -366,7 +366,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t results_size = memory::load_and_swap<uint32_t>(buffer + 20);
       uint32_t results_ptr = memory::load_and_swap<uint32_t>(buffer + 24);
 
-      REXKRNL_DEBUG("XUserReadStats({}, {}, {:08X}, {}, {:08X}, {}, {:08X})", title_id, xuids_count,
+      RTKRNL_DEBUG("XUserReadStats({}, {}, {:08X}, {}, {:08X}, {}, {:08X})", title_id, xuids_count,
                     xuids_ptr, specs_count, specs_ptr, results_size, results_ptr);
 
       return X_E_SUCCESS;
@@ -379,7 +379,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t num_views = memory::load_and_swap<uint32_t>(buffer + 12);
       uint32_t views_ptr = memory::load_and_swap<uint32_t>(buffer + 16);
 
-      REXKRNL_DEBUG("XSessionWriteStats({:08X}, {:016X}, {:08X}, {:08X})", obj_ptr, xuid, num_views,
+      RTKRNL_DEBUG("XSessionWriteStats({:08X}, {:016X}, {:08X}, {:08X})", obj_ptr, xuid, num_views,
                     views_ptr);
 
       return X_E_SUCCESS;
@@ -392,7 +392,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t num_views = memory::load_and_swap<uint32_t>(buffer + 12);
       uint32_t views_ptr = memory::load_and_swap<uint32_t>(buffer + 16);
 
-      REXKRNL_DEBUG("XSessionFlushStats({:08X}, {:016X}, {:08X}, {:08X})", obj_ptr, xuid, num_views,
+      RTKRNL_DEBUG("XSessionFlushStats({:08X}, {:016X}, {:08X}, {:08X})", obj_ptr, xuid, num_views,
                     views_ptr);
 
       return X_E_SUCCESS;
@@ -402,7 +402,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       // to 5787 and called after clicking xbox live in the game library from
       // v6683 to v6717
       // Does not get sent a buffer
-      REXKRNL_DEBUG("XInvalidateGamerTileCache, unimplemented");
+      RTKRNL_DEBUG("XInvalidateGamerTileCache, unimplemented");
       return X_E_FAIL;
     }
     case 0x000B003D: {
@@ -413,7 +413,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t AnId_buffer_ptr = memory::load_and_swap<uint32_t>(buffer + 8);
       uint32_t block = memory::load_and_swap<uint32_t>(buffer + 12);
 
-      REXKRNL_DEBUG("XUserGetANID({:08X}, {:08X}, {:08X}, {:08X})", user_index, AnId_buffer_size,
+      RTKRNL_DEBUG("XUserGetANID({:08X}, {:08X}, {:08X}, {:08X})", user_index, AnId_buffer_size,
                     AnId_buffer_ptr, block);
 
       return X_E_SUCCESS;
@@ -427,10 +427,10 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t context_id = context ? memory::load_and_swap<uint32_t>(context + 0) : 0;
       auto stored_value = kernel_state_->GetUserContext(user_index, context_id);
       if (stored_value) {
-        REXKRNL_DEBUG("XGIUserGetContext({:08X}, {:08X}, {:08X}) -> {:#x}", user_index,
+        RTKRNL_DEBUG("XGIUserGetContext({:08X}, {:08X}, {:08X}) -> {:#x}", user_index,
                       context_ptr, context_id, *stored_value);
       } else {
-        REXKRNL_DEBUG("XGIUserGetContext({:08X}, {:08X}, {:08X}) -> unset", user_index,
+        RTKRNL_DEBUG("XGIUserGetContext({:08X}, {:08X}, {:08X}) -> unset", user_index,
                       context_ptr, context_id);
       }
       if (context) {
@@ -450,7 +450,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t reserved2 = memory::load_and_swap<uint32_t>(buffer + 24);
       uint32_t reserved3 = memory::load_and_swap<uint32_t>(buffer + 28);
 
-      REXKRNL_DEBUG("XSessionSearchByIds({:08X}, {:08X}, {:08X}, {:08X}, {:08X}, {}, {}, {})",
+      RTKRNL_DEBUG("XSessionSearchByIds({:08X}, {:08X}, {:08X}, {:08X}, {:08X}, {}, {}, {})",
                     user_index, num_session_ids, session_ids_ptr, results_buffer_size,
                     search_results_ptr, reserved1, reserved2, reserved3);
 
@@ -475,7 +475,7 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       uint32_t num_users = memory::load_and_swap<uint32_t>(buffer + 44);
       uint32_t weighted_search = memory::load_and_swap<uint32_t>(buffer + 48);
 
-      REXKRNL_DEBUG(
+      RTKRNL_DEBUG(
           "XSessionSearchWeighted({:08X}, {:08X}, {:08X}, {}, {}, {:08X}, {:08X}, {}, {}, {:08X}, "
           "{:08X}, {:08X}, {:08X}, {:08X}, {:08X})",
           proc_index, user_index, num_results, num_weighted_properties, num_weighted_contexts,
@@ -486,11 +486,11 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       return X_E_SUCCESS;
     }
     case 0x000B0071: {
-      REXKRNL_DEBUG("XGI 0x000B0071, unimplemented");
+      RTKRNL_DEBUG("XGI 0x000B0071, unimplemented");
       return X_E_SUCCESS;
     }
   }
-  REXKRNL_ERROR(
+  RTKRNL_ERROR(
       "Unimplemented XGI message app={:08X}, msg={:08X}, arg1={:08X}, "
       "arg2={:08X}",
       app_id(), message, buffer_ptr, buffer_length);
@@ -500,4 +500,4 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 }  // namespace apps
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime

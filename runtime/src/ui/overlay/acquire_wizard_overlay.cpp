@@ -3,7 +3,7 @@
  *
  * @brief       Generic pre-runtime acquisition dialog.
  */
-#include <rex/ui/overlay/acquire_wizard_overlay.h>
+#include <runtime/ui/overlay/acquire_wizard_overlay.h>
 
 #include <algorithm>
 #include <utility>
@@ -12,7 +12,7 @@
 
 #include "wizard_screen.h"
 
-namespace rex::ui {
+namespace runtime::ui {
 
 AcquireWizardDialog::AcquireWizardDialog(ImGuiDrawer* drawer, Options options, FetchCallback fetch,
                                          PickSourceCallback pick_source, InstallCallback install,
@@ -201,4 +201,4 @@ void AcquireWizardDialog::OnDraw(ImGuiIO& io) {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

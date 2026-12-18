@@ -11,21 +11,21 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 
-using rex::filesystem::FileAccess;
-using rex::filesystem::FileHandle;
+using runtime::filesystem::FileAccess;
+using runtime::filesystem::FileHandle;
 
 namespace {
 
-constexpr std::string_view kPayload = "rexglue";
+constexpr std::string_view kPayload = "runtime";
 
 class ScopedTempFile {
  public:
   ScopedTempFile() {
     path_ = std::filesystem::temp_directory_path() /
-            ("rexglue_filesystem_test_" + std::to_string(counter_++) + ".bin");
-    FILE* file = rex::filesystem::OpenFile(path_, "wb");
+            ("runtime_filesystem_test_" + std::to_string(counter_++) + ".bin");
+    FILE* file = runtime::filesystem::OpenFile(path_, "wb");
     REQUIRE(file != nullptr);
     fwrite(kPayload.data(), 1, kPayload.size(), file);
     fclose(file);

@@ -10,7 +10,7 @@
 #include <map>
 #include <mutex>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 #include "ngpu.h"
 
 namespace {
@@ -23,7 +23,7 @@ std::map<uint32_t, DevStats> g_dev;
 uint32_t Rd(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
 
 void Decode(uint32_t dev, uint32_t phys, uint32_t n, bool full, DevStats& st) {
-  const uint8_t* m = rex::system::kernel_memory()->TranslatePhysical(phys & 0x1FFFFFFF);
+  const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(phys & 0x1FFFFFFF);
   uint32_t i = 0;
   while (i < n) {
     const uint32_t h = Rd(m + 4 * i);

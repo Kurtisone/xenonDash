@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/codegen_writer.h>
+#include <runtime/codegen/codegen_writer.h>
 #include "codegen_flags.h"
 
 #include <algorithm>
@@ -24,12 +24,12 @@
 #include <fmt/format.h>
 #include <inja/inja.hpp>
 
-#include <rex/codegen/function_graph.h>
-#include <rex/codegen/output_partition.h>
-#include <rex/codegen/template_registry.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/export_resolver.h>
+#include <runtime/codegen/function_graph.h>
+#include <runtime/codegen/output_partition.h>
+#include <runtime/codegen/template_registry.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/export_resolver.h>
 
 #include "codegen_logging.h"
 #include "file_io.h"
@@ -37,9 +37,9 @@
 
 namespace {
 
-nlohmann::json buildTemplateData(const rex::codegen::CodegenContext& ctx,
-                                 const std::vector<const rex::codegen::FunctionNode*>& functions,
-                                 const std::unordered_map<uint32_t, std::string>& rexcrtByAddr) {
+nlohmann::json buildTemplateData(const runtime::codegen::CodegenContext& ctx,
+                                 const std::vector<const runtime::codegen::FunctionNode*>& functions,
+                                 const std::unordered_map<uint32_t, std::string>& rtcrtByAddr) {
   const auto& cfg = ctx.Config();
 
   // Compute code_base and code_size from binary sections
@@ -60,8 +60,8 @@ nlohmann::json buildTemplateData(const rex::codegen::CodegenContext& ctx,
     std::string funcName;
     bool isRexcrt = false;
 
-    auto crtIt = rexcrtByAddr.find(static_cast<uint32_t>(fn->base()));
-    if (crtIt != rexcrtByAddr.end()) {
+    auto crtIt = rtcrtByAddr.find(static_cast<uint32_t>(fn->base()));
+    if (crtIt != rtcrtByAddr.end()) {
       funcName = crtIt->second;
       isRexcrt = true;
     } else if (fn->base() == ctx.analysisState().entryPoint) {
@@ -75,9 +75,9 @@ nlohmann::json buildTemplateData(const rex::codegen::CodegenContext& ctx,
     functionsJson.push_back({
         {"address", fmt::format("0x{:X}", fn->base())},
         {"name", funcName},
-        {"is_rexcrt", isRexcrt},
+        {"is_rtcrt", isRexcrt},
         {"below_code_base", (fn->base() < codeMin)},
-        {"is_import", fn->authority() == rex::codegen::FunctionAuthority::IMPORT},
+        {"is_import", fn->authority() == runtime::codegen::FunctionAuthority::IMPORT},
     });
   }
 
@@ -101,7 +101,7 @@ nlohmann::json buildTemplateData(const rex::codegen::CodegenContext& ctx,
       {"table_base", fmt::format("0x{:X}", cfg.functionTableBase)},
       {"code_base", fmt::format("0x{:X}", codeMin)},
       {"code_size", fmt::format("0x{:X}", codeMax - codeMin)},
-      {"rexcrt_heap", cfg.rexcrtFunctions.contains("RtlAllocateHeap") ? 1 : 0},
+      {"rtcrt_heap", cfg.rtcrtFunctions.contains("RtlAllocateHeap") ? 1 : 0},
       {"thunk_reserve_size", fmt::format("0x{:X}", 0x10000u)},
       {"has_dll_modules", ctx.hasDllModules()},
       {"is_dll", ctx.isDllModule()},
@@ -113,7 +113,7 @@ nlohmann::json buildTemplateData(const rex::codegen::CodegenContext& ctx,
 
 }  // namespace
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 bool IsGeneratedOutputName(std::string_view filename, std::string_view projectName) {
   auto dot = filename.rfind('.');
@@ -173,18 +173,18 @@ bool CodegenWriter::write(bool force) {
 
   // --- Validation gate (from recompile.cpp) ---
   if (ctx_.errors.HasErrors() && !force) {
-    REXCODEGEN_ERROR("Code generation blocked: {} validation errors. Use --force to override.",
+    RTCODEGEN_ERROR("Code generation blocked: {} validation errors. Use --force to override.",
                      ctx_.errors.Count());
     return false;
   }
 
   // --- Output directory setup (from recompile.cpp) ---
   std::filesystem::path outputPath = ctx_.configDir() / config().outDirectoryPath;
-  REXCODEGEN_TRACE("Output path: {}", outputPath.string());
+  RTCODEGEN_TRACE("Output path: {}", outputPath.string());
   std::filesystem::create_directories(outputPath);
 
   // --- Everything below from recompiler.cpp recompile() ---
-  REXCODEGEN_TRACE("Recompile: starting");
+  RTCODEGEN_TRACE("Recompile: starting");
   out.reserve(kOutputBufferReserveSize);
 
   // Build sorted function list from graph
@@ -196,11 +196,11 @@ bool CodegenWriter::write(bool force) {
   std::sort(functions.begin(), functions.end(),
             [](const auto* a, const auto* b) { return a->base() < b->base(); });
 
-  // Build rexcrt reverse map and rename graph nodes
-  std::unordered_map<uint32_t, std::string> rexcrtByAddr;
-  for (const auto& [name, addr] : config().rexcrtFunctions) {
-    auto crtName = fmt::format("rexcrt_{}", name);
-    rexcrtByAddr[addr] = crtName;
+  // Build rtcrt reverse map and rename graph nodes
+  std::unordered_map<uint32_t, std::string> rtcrtByAddr;
+  for (const auto& [name, addr] : config().rtcrtFunctions) {
+    auto crtName = fmt::format("rtcrt_{}", name);
+    rtcrtByAddr[addr] = crtName;
     if (auto* node = graph().getFunction(addr)) {
       node->setName(std::move(crtName));
     }
@@ -212,40 +212,40 @@ bool CodegenWriter::write(bool force) {
   if (!config().templateDir.empty())
     registry.loadOverrides(config().templateDir);
 
-  auto tmplData = buildTemplateData(ctx_, functions, rexcrtByAddr);
+  auto tmplData = buildTemplateData(ctx_, functions, rtcrtByAddr);
 
   // Generate {project}_pch.h (config + macros, stable enough to precompile)
-  REXCODEGEN_TRACE("Recompile: generating {}_pch.h", projectName);
+  RTCODEGEN_TRACE("Recompile: generating {}_pch.h", projectName);
   out = renderWithJson(registry, "codegen/pch_h", tmplData);
   SaveCurrentOutData(fmt::format("{}_pch.h", projectName));
 
   // Generate {project}_funcs.h (every guest function declaration)
-  REXCODEGEN_TRACE("Recompile: generating {}_funcs.h", projectName);
+  RTCODEGEN_TRACE("Recompile: generating {}_funcs.h", projectName);
   out = renderWithJson(registry, "codegen/funcs_h", tmplData);
   SaveCurrentOutData(fmt::format("{}_funcs.h", projectName));
 
   // Generate {project}_init.h (the full surface, for init.cpp and consumers)
-  REXCODEGEN_TRACE("Recompile: generating {}_init.h", projectName);
+  RTCODEGEN_TRACE("Recompile: generating {}_init.h", projectName);
   out = renderWithJson(registry, "codegen/init_h", tmplData);
   SaveCurrentOutData(fmt::format("{}_init.h", projectName));
 
   // Generate {project}_init.cpp (PPCImageConfig + PPCFuncMappings)
-  REXCODEGEN_TRACE("Recompile: generating {}_init.cpp", projectName);
+  RTCODEGEN_TRACE("Recompile: generating {}_init.cpp", projectName);
   out = renderWithJson(registry, "codegen/init_cpp", tmplData);
   SaveCurrentOutData(fmt::format("{}_init.cpp", projectName));
 
   // Generate {project}_register.cpp (registration function for hash-based dispatch)
-  REXCODEGEN_TRACE("Recompile: generating {}_register.cpp", projectName);
+  RTCODEGEN_TRACE("Recompile: generating {}_register.cpp", projectName);
   tmplData["is_dll"] = ctx_.isDllModule();
   out = renderWithJson(registry, "codegen/register_cpp", tmplData);
   SaveCurrentOutData(fmt::format("{}_register.cpp", projectName));
 
-  // Filter out imports and rexcrt functions before recompilation
+  // Filter out imports and rtcrt functions before recompilation
   std::erase_if(functions, [](const FunctionNode* fn) {
     return fn->authority() == FunctionAuthority::IMPORT;
   });
-  std::erase_if(functions, [&rexcrtByAddr](const FunctionNode* fn) {
-    return rexcrtByAddr.contains(static_cast<uint32_t>(fn->base()));
+  std::erase_if(functions, [&rtcrtByAddr](const FunctionNode* fn) {
+    return rtcrtByAddr.contains(static_cast<uint32_t>(fn->base()));
   });
 
   // Build EmitContext -- resolver is now properly connected
@@ -254,9 +254,9 @@ bool CodegenWriter::write(bool force) {
   if (runtime_)
     emitCtx.resolver = runtime_->export_resolver();
 
-  REXCODEGEN_TRACE("Recompiling {} functions...", functions.size());
+  RTCODEGEN_TRACE("Recompiling {} functions...", functions.size());
 
-  const size_t maxFileBytes = REXCVAR_GET(max_file_size_bytes);
+  const size_t maxFileBytes = RTCVAR_GET(max_file_size_bytes);
   const size_t count = functions.size();
   std::vector<std::string> bodies(count);
   std::vector<FunctionSize> sizes(count);
@@ -273,12 +273,12 @@ bool CodegenWriter::write(bool force) {
   };
   auto finishOne = [&](size_t i) {
     if (bodies[i].size() > maxFileBytes) {
-      REXCODEGEN_WARN("Function 0x{:08X} is {} bytes, exceeds max_file_size_bytes ({})",
+      RTCODEGEN_WARN("Function 0x{:08X} is {} bytes, exceeds max_file_size_bytes ({})",
                       functions[i]->base(), bodies[i].size(), maxFileBytes);
     }
   };
 
-  size_t threads = REXCVAR_GET(codegen_threads);
+  size_t threads = RTCVAR_GET(codegen_threads);
   if (threads == 0) {
     threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), 8);
   }
@@ -334,7 +334,7 @@ bool CodegenWriter::write(bool force) {
     println("#pragma once\n");
     println("#include \"{}_pch.h\"\n", projectName);
     for (const auto& name : ordered) {
-      println("DECLARE_REX_FUNC({});", name);
+      println("DECLARE_RT_FUNC({});", name);
     }
     SaveCurrentOutData(fmt::format("{}_funcs.{}.h", projectName, index));
 
@@ -348,10 +348,10 @@ bool CodegenWriter::write(bool force) {
   out = partition.Serialize();
   SaveCurrentOutData(kPartitionFileName);
 
-  REXCODEGEN_TRACE("Recompilation complete.");
+  RTCODEGEN_TRACE("Recompilation complete.");
 
   // Generate sources.cmake
-  REXCODEGEN_TRACE("Recompile: generating sources.cmake");
+  RTCODEGEN_TRACE("Recompile: generating sources.cmake");
   {
     auto& recompFiles = tmplData["recomp_files"];
     recompFiles = nlohmann::json::array();
@@ -388,15 +388,15 @@ bool CodegenWriter::FlushPendingWrites() {
 
     switch (WriteIfChanged(filePath, content)) {
       case WriteOutcome::Failed:
-        REXCODEGEN_ERROR("Failed to write {}", filePath.string());
+        RTCODEGEN_ERROR("Failed to write {}", filePath.string());
         ok = false;
         break;
       case WriteOutcome::Unchanged:
-        REXCODEGEN_TRACE("Unchanged, skipping write: {}", filePath.string());
+        RTCODEGEN_TRACE("Unchanged, skipping write: {}", filePath.string());
         unchangedFiles_.push_back(filename);
         break;
       case WriteOutcome::Written:
-        REXCODEGEN_TRACE("Wrote {} bytes to {}", content.size(), filePath.string());
+        RTCODEGEN_TRACE("Wrote {} bytes to {}", content.size(), filePath.string());
         writtenFiles_.push_back(filename);
         break;
     }
@@ -414,10 +414,10 @@ bool CodegenWriter::FlushPendingWrites() {
     std::error_code ec;
     std::filesystem::remove(entry.path(), ec);
     if (ec) {
-      REXCODEGEN_ERROR("Failed to delete stale output {}: {}", entry.path().string(), ec.message());
+      RTCODEGEN_ERROR("Failed to delete stale output {}: {}", entry.path().string(), ec.message());
       continue;
     }
-    REXCODEGEN_TRACE("Deleted stale output: {}", entry.path().string());
+    RTCODEGEN_TRACE("Deleted stale output: {}", entry.path().string());
     deletedFiles_.push_back(filename);
   }
 
@@ -425,4 +425,4 @@ bool CodegenWriter::FlushPendingWrites() {
   return ok;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -6,27 +6,27 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/content_device.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xtypes.h>
+#include <runtime/filesystem/device.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/content_device.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 // The HDD reports the size of the host filesystem holding the console's Partition1 (QuerySpace);
 // the figures below are only the fallback when that volume cannot be queried.
@@ -55,7 +55,7 @@ static void QuerySpace(const DummyDeviceInfo& info, uint64_t* total, uint64_t* f
   *total = info.total_bytes;
   *free = info.free_bytes;
   if (info.device_id != DummyDeviceId::HDD) return;
-  auto* entry = REX_KERNEL_STATE()->file_system()->ResolvePath("\\Device\\Harddisk0\\Partition1");
+  auto* entry = RT_KERNEL_STATE()->file_system()->ResolvePath("\\Device\\Harddisk0\\Partition1");
   if (!entry) return;
   auto* device = entry->device();
   const uint64_t cluster = uint64_t(device->sectors_per_allocation_unit()) * device->bytes_per_sector();
@@ -83,7 +83,7 @@ u32 XamContentGetDeviceName_entry(u32 device_id, mapped_wstring name_buffer, u32
   if (name_capacity < name.size() + 1) {
     return X_ERROR_INSUFFICIENT_BUFFER;
   }
-  rex::string::copy_and_swap_truncating(name_buffer, name, name_capacity);
+  runtime::string::copy_and_swap_truncating(name_buffer, name, name_capacity);
   return X_ERROR_SUCCESS;
 }
 
@@ -91,7 +91,7 @@ u32 XamContentGetDeviceState_entry(u32 device_id, mapped_void overlapped_ptr) {
   auto device_info = GetDummyDeviceInfo(device_id);
   if (device_info == nullptr) {
     if (overlapped_ptr) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
+      RT_KERNEL_STATE()->CompleteOverlappedImmediateEx(
           overlapped_ptr.guest_address(), X_ERROR_FUNCTION_FAILED, X_ERROR_DEVICE_NOT_CONNECTED, 0);
       return X_ERROR_IO_PENDING;
     } else {
@@ -99,7 +99,7 @@ u32 XamContentGetDeviceState_entry(u32 device_id, mapped_void overlapped_ptr) {
     }
   }
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(),
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(),
                                                     X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   } else {
@@ -108,12 +108,12 @@ u32 XamContentGetDeviceState_entry(u32 device_id, mapped_void overlapped_ptr) {
 }
 
 typedef struct {
-  rex::be<uint32_t> device_id;
-  rex::be<uint32_t> device_type;
-  rex::be<uint64_t> total_bytes;
-  rex::be<uint64_t> free_bytes;
+  runtime::be<uint32_t> device_id;
+  runtime::be<uint32_t> device_type;
+  runtime::be<uint64_t> total_bytes;
+  runtime::be<uint64_t> free_bytes;
   union {
-    rex::be<uint16_t> name[28];
+    runtime::be<uint16_t> name[28];
     char16_t name_chars[28];
   };
 } X_CONTENT_DEVICE_DATA;
@@ -131,8 +131,8 @@ u32 XamContentGetDeviceData_entry(u32 device_id, ppc_ptr_t<X_CONTENT_DEVICE_DATA
   QuerySpace(*device_info, &total, &free);
   device_data->total_bytes = total;
   device_data->free_bytes = free;
-  rex::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
-                                        rex::countof(device_data->name_chars));
+  runtime::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
+                                        runtime::countof(device_data->name_chars));
   return X_ERROR_SUCCESS;
 }
 
@@ -144,7 +144,7 @@ u32 XamContentCreateDeviceEnumerator_entry(u32 content_type, u32 content_flags, 
     *buffer_size_ptr = sizeof(X_CONTENT_DEVICE_DATA) * max_count;
   }
 
-  auto e = make_object<XStaticEnumerator<X_CONTENT_DEVICE_DATA>>(REX_KERNEL_STATE(), max_count);
+  auto e = make_object<XStaticEnumerator<X_CONTENT_DEVICE_DATA>>(RT_KERNEL_STATE(), max_count);
   auto result = e->Initialize(0xFE, 0xFE, 0x2000A, 0x20009, 0);
   if (XFAILED(result)) {
     return result;
@@ -163,8 +163,8 @@ u32 XamContentCreateDeviceEnumerator_entry(u32 content_type, u32 content_flags, 
       QuerySpace(*device_info, &total, &free);
       device_data->total_bytes = total;
       device_data->free_bytes = free;
-      rex::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
-                                            rex::countof(device_data->name_chars));
+      runtime::string::copy_and_swap_truncating(device_data->name_chars, device_info->name,
+                                            runtime::countof(device_data->name_chars));
     }
   }
 
@@ -174,31 +174,31 @@ u32 XamContentCreateDeviceEnumerator_entry(u32 content_type, u32 content_flags, 
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
 // fix me later
-namespace rex {
+namespace runtime {
 namespace system {
 namespace xam {
 
 const DummyDeviceInfo* GetDummyDeviceInfo(uint32_t device_id) {
-  return rex::kernel::xam::GetDummyDeviceInfo(device_id);
+  return runtime::kernel::xam::GetDummyDeviceInfo(device_id);
 }
 
 }  // namespace xam
 }  // namespace system
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamContentGetDeviceName, rex::kernel::xam::XamContentGetDeviceName_entry)
-REX_EXPORT(__imp__XamContentGetDeviceState, rex::kernel::xam::XamContentGetDeviceState_entry)
-REX_EXPORT(__imp__XamContentGetDeviceData, rex::kernel::xam::XamContentGetDeviceData_entry)
-REX_EXPORT(__imp__XamContentCreateDeviceEnumerator,
-           rex::kernel::xam::XamContentCreateDeviceEnumerator_entry)
+RT_EXPORT(__imp__XamContentGetDeviceName, runtime::kernel::xam::XamContentGetDeviceName_entry)
+RT_EXPORT(__imp__XamContentGetDeviceState, runtime::kernel::xam::XamContentGetDeviceState_entry)
+RT_EXPORT(__imp__XamContentGetDeviceData, runtime::kernel::xam::XamContentGetDeviceData_entry)
+RT_EXPORT(__imp__XamContentCreateDeviceEnumerator,
+           runtime::kernel::xam::XamContentCreateDeviceEnumerator_entry)
 
-REX_EXPORT_STUB(__imp__XamContentAddCacheDevice);
-REX_EXPORT_STUB(__imp__XamContentDeviceCheckUpdates);
-REX_EXPORT_STUB(__imp__XamContentGetDefaultDevice);
-REX_EXPORT_STUB(__imp__XamContentGetDeviceSerialNumber);
-REX_EXPORT_STUB(__imp__XamContentGetDeviceVolumePath);
-REX_EXPORT_STUB(__imp__XamContentGetLocalizedDeviceData);
-REX_EXPORT_STUB(__imp__XamContentRemoveCacheDevice);
+RT_EXPORT_STUB(__imp__XamContentAddCacheDevice);
+RT_EXPORT_STUB(__imp__XamContentDeviceCheckUpdates);
+RT_EXPORT_STUB(__imp__XamContentGetDefaultDevice);
+RT_EXPORT_STUB(__imp__XamContentGetDeviceSerialNumber);
+RT_EXPORT_STUB(__imp__XamContentGetDeviceVolumePath);
+RT_EXPORT_STUB(__imp__XamContentGetLocalizedDeviceData);
+RT_EXPORT_STUB(__imp__XamContentRemoveCacheDevice);

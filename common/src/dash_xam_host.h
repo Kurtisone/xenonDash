@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 
-namespace rex {
+namespace runtime {
 class Runtime;
 }
 
@@ -27,7 +27,7 @@ struct Options {
 // Monte les périphériques de XAM, corrige les variables du noyau et lance le chargement de XAM recompilé (point d'entrée compris si
 // DASH_XAM_MODULE=2). Faux si DASH_XAM_MODULE n'est pas défini ou si aucun module xam.xex n'est enregistré (rien n'est chargé).
 // Dashboard : la flash est montée avant par l'appelant (dash::xamrt::MountFlash), comme avant l'extraction de cet hôte.
-bool Start(rex::Runtime* runtime, const Options& options);
+bool Start(runtime::Runtime* runtime, const Options& options);
 
 // Version (champ version de l'en-tête d'exécution, majeur:4 mineur:4 build:16 qfe:8) d'un XEX hôte, 0 si illisible. Sert à annoncer au
 // XAM d'un jeu la version système du Dashboard (XboxKrnlVersion) : XAM ignore un system.manifest d'une autre version que le noyau.

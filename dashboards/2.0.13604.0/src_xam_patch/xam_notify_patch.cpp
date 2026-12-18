@@ -12,10 +12,10 @@
 #include <cstdint>
 
 #include "../../../common/src/dash_xam_redirect.h"
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
+#include <runtime/system/kernel_state.h>
 
 extern "C" void __imp__sub_8187E240(PPCContext& __restrict, uint8_t*);
 
@@ -27,14 +27,14 @@ extern "C" void sub_8187E240(PPCContext& __restrict ctx, uint8_t* base) {
   // puis 0x6001A à la fin du maintien (Guide Kinect : dash sub_92172D30 -> XamShowNuiGuideUI). dash ne lit que la file du HLE.
   constexpr uint32_t kNuiGuideGesture = 0x6001Au, kNuiGuideGestureStart = 0x6001Bu;
   if (id == kNuiGuideGesture || id == kNuiGuideGestureStart) {
-    REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (geste du Guide Kinect){}", id, param,
+    RTLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (geste du Guide Kinect){}", id, param,
                 id == kNuiGuideGesture && !dash::xamredir::XamNotifications() ? " rediffusée vers le HLE du Dashboard" : "");
-    if (id == kNuiGuideGesture && !dash::xamredir::XamNotifications()) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
+    if (id == kNuiGuideGesture && !dash::xamredir::XamNotifications()) RT_KERNEL_STATE()->BroadcastNotification(runtime::system::XNotificationID(id), param);
   }
   if (id == kDashNavigate) {
-    REXLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (navigation demandée par XAM)", id, param);
+    RTLOG_INFO("[notify] XNotifyBroadcast {:08X} paramètre {:08X} (navigation demandée par XAM)", id, param);
     dash::xamredir::MarkXamNavigate();  // données de lancement de XAM à relire (dash_xam_redirect.cpp)
-    if (!dash::xamredir::XamNotifications()) REX_KERNEL_STATE()->BroadcastNotification(rex::system::XNotificationID(id), param);
+    if (!dash::xamredir::XamNotifications()) RT_KERNEL_STATE()->BroadcastNotification(runtime::system::XNotificationID(id), param);
   }
   __imp__sub_8187E240(ctx, base);
 }
@@ -45,5 +45,5 @@ extern "C" void __imp__sub_81880470(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_81880470(PPCContext& __restrict ctx, uint8_t* base) {
   const uint32_t type = ctx.r3.u32, users = ctx.r4.u32, lr = static_cast<uint32_t>(ctx.lr);
   __imp__sub_81880470(ctx, base);
-  REXLOG_INFO("[notify] XNotifyQueueUI type {} utilisateurs {:08X} (lr {:08X}) -> {:08X}", type, users, lr, ctx.r3.u32);
+  RTLOG_INFO("[notify] XNotifyQueueUI type {} utilisateurs {:08X} (lr {:08X}) -> {:08X}", type, users, lr, ctx.r3.u32);
 }

@@ -18,4 +18,4 @@
   return true;
 }();
 
-REX_DEFINE_APP(avatar, AvatarApp::Create)
+RT_DEFINE_APP(avatar, AvatarApp::Create)

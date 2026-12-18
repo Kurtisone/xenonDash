@@ -13,10 +13,10 @@
 #include <cstdlib>
 #include <thread>
 
-#include <rex/hook.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/hook.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "d3d_profile.generated.h"
 #include "generated/default/skate1_init.h"
@@ -28,7 +28,7 @@ std::atomic<uint32_t> g_dev{0};
 std::atomic<bool> g_started{false};
 
 void Loop() {
-  auto* mem = rex::system::kernel_memory();
+  auto* mem = runtime::system::kernel_memory();
   for (;;) {
     const uint32_t dev = g_dev.load();
     if (dev) {
@@ -40,18 +40,18 @@ void Loop() {
   }
 }
 
-rex::system::object_ref<rex::system::XHostThread> g_vblank;
+runtime::system::object_ref<runtime::system::XHostThread> g_vblank;
 void StartVblank(uint32_t dev) {
-  g_vblank = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev]() {
+  g_vblank = runtime::system::object_ref<runtime::system::XHostThread>(
+      new runtime::system::XHostThread(runtime::system::kernel_state(), 128 * 1024, 0, [dev]() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
           next += std::chrono::microseconds(16667);
           std::this_thread::sleep_until(next);
-          auto* t = rex::system::XThread::GetCurrentThread();
+          auto* t = runtime::system::XThread::GetCurrentThread();
           t->SetActiveCpu(2);
           uint64_t args[] = {dev};
-          rex::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), xd_profile::kNull_vblank_handler,
+          runtime::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), xd_profile::kNull_vblank_handler,
                                                                                args, 1);
         }
         return 0;
@@ -82,18 +82,18 @@ void NullGpuCompleteNow(uint8_t* base, uint32_t dev) {
 
 // Attentes de la XDK D3D : on publie la completion puis on laisse la fonction d'origine (qui ne boucle plus).
 // Les trois fonctions sont celles du D3D du Dashboard retrouvees dans Skate (meme code, memes decalages).
-REX_HOOK_RAW(sub_82CB11C0) {  // wait_fence(dev, fence, ...)
+RT_HOOK_RAW(sub_82CB11C0) {  // wait_fence(dev, fence, ...)
   ngpu::NullGpuCompleteNow(base, ctx.r3.u32);
   __imp__sub_82CB11C0(ctx, base);
 }
-REX_HOOK_RAW(sub_82CB0060) {  // wait_drain(dev, pos, size) : le pointeur de lecture du GPU sort de la zone demandee
+RT_HOOK_RAW(sub_82CB0060) {  // wait_drain(dev, pos, size) : le pointeur de lecture du GPU sort de la zone demandee
   const uint32_t dev = ctx.r3.u32;
   ngpu::NullGpuCompleteNow(base, dev);
   const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);
   if (idp) ngpu::PutBe32(base + idp + xd_profile::kNull_drain_ptr_word, ctx.r4.u32);
   __imp__sub_82CB0060(ctx, base);
 }
-REX_HOOK_RAW(sub_82CAFF88) {  // wait_second(dev, a, b) : fence secondaire
+RT_HOOK_RAW(sub_82CAFF88) {  // wait_second(dev, a, b) : fence secondaire
   const uint32_t dev = ctx.r3.u32;
   ngpu::NullGpuCompleteNow(base, dev);
   const uint32_t idp = ngpu::Be32(base + dev + xd_profile::kNull_fence_ptr);

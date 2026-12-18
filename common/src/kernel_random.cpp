@@ -13,12 +13,12 @@
 #include <sys/random.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
-#include <rex/types.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
+#include <runtime/types.h>
 
 // XeCryptRandom(PBYTE tampon, DWORD taille)
-REX_HOOK_RAW(__imp__XeCryptRandom) {
+RT_HOOK_RAW(__imp__XeCryptRandom) {
   const uint32_t buf = ctx.r3.u32, size = ctx.r4.u32;
   if (!buf || !size) return;
   uint8_t* dst = base + buf;

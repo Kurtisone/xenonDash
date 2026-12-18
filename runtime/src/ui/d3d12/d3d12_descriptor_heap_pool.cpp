@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/d3d12/d3d12_descriptor_heap_pool.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/d3d12/d3d12_descriptor_heap_pool.h>
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 D3D12DescriptorHeapPool::D3D12DescriptorHeapPool(ID3D12Device* device,
                                                  D3D12_DESCRIPTOR_HEAP_TYPE type,
@@ -125,7 +125,7 @@ uint64_t D3D12DescriptorHeapPool::Request(uint64_t submission_index, uint64_t pr
     new_heap_desc.NodeMask = 0;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> new_heap;
     if (FAILED(device_->CreateDescriptorHeap(&new_heap_desc, IID_PPV_ARGS(&new_heap)))) {
-      REXLOG_ERROR("Failed to create a heap for {} shader-visible descriptors", page_size_);
+      RTLOG_ERROR("Failed to create a heap for {} shader-visible descriptors", page_size_);
       return kHeapIndexInvalid;
     }
     writable_first_ = new Page;
@@ -142,4 +142,4 @@ uint64_t D3D12DescriptorHeapPool::Request(uint64_t submission_index, uint64_t pr
   return current_heap_index_;
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

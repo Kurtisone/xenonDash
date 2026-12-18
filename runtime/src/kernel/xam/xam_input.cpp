@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/input/input.h>
-#include <rex/input/input_system.h>
-#include <rex/kernel/xam/input_injection.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/input/input.h>
+#include <runtime/input/input_system.h>
+#include <runtime/kernel/xam/input_injection.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,15 +27,15 @@
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
+using namespace runtime::system;
 
-using rex::input::X_INPUT_CAPABILITIES;
-using rex::input::X_INPUT_KEYSTROKE;
-using rex::input::X_INPUT_STATE;
-using rex::input::X_INPUT_VIBRATION;
+using runtime::input::X_INPUT_CAPABILITIES;
+using runtime::input::X_INPUT_KEYSTROKE;
+using runtime::input::X_INPUT_STATE;
+using runtime::input::X_INPUT_VIBRATION;
 
 constexpr uint32_t XINPUT_FLAG_GAMEPAD = 0x01;
 constexpr uint32_t XINPUT_FLAG_ANY_USER = 1 << 30;
@@ -166,8 +166,8 @@ void ClearSyntheticInput() {
   g_synthetic_input_active.store(false, std::memory_order_relaxed);
 }
 
-rex::input::InputSystem* input_system() {
-  return static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
+runtime::input::InputSystem* input_system() {
+  return static_cast<runtime::input::InputSystem*>(RT_KERNEL_STATE()->emulator()->input_system());
 }
 
 void XamResetInactivity_entry() {
@@ -180,7 +180,7 @@ u32 XamEnableInactivityProcessing_entry(u32 unk, u32 enable) {
 
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputgetcapabilities(v=vs.85).aspx
 u32 XamInputGetCapabilities_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_CAPABILITIES> caps) {
-  REXKRNL_TRACE("[XAM] XamInputGetCapabilities called: user={}, flags=0x{:X}", (uint32_t)user_index,
+  RTKRNL_TRACE("[XAM] XamInputGetCapabilities called: user={}, flags=0x{:X}", (uint32_t)user_index,
                 (uint32_t)flags);
   if (!caps) {
     return X_ERROR_BAD_ARGUMENTS;
@@ -228,7 +228,7 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
   // Games call this with a NULL state ptr, probably as a query.
   static int call_count = 0;
   if (++call_count <= 5) {
-    REXKRNL_TRACE("[XAM] XamInputGetState called: user={}, flags=0x{:X}", (uint32_t)user_index,
+    RTKRNL_TRACE("[XAM] XamInputGetState called: user={}, flags=0x{:X}", (uint32_t)user_index,
                   (uint32_t)flags);
   }
 
@@ -272,7 +272,7 @@ namespace {
 
 // Prend la prochaine touche. Avec ANY_USER, interroge les utilisateurs 0 à 3 dans l'ordre et
 // renvoie le premier qui en a une (user_index reçoit alors cet utilisateur). Sinon, 0xFF vaut 0.
-// Portage partiel de rexglue 90888a9b : la sélection de périphériques par flags (clavier/manette)
+// Portage partiel de runtime 90888a9b : la sélection de périphériques par flags (clavier/manette)
 // n'est pas portée, nos pilotes ne distinguent pas les sources.
 u32 TakeKeystroke(uint32_t& user_index, uint32_t flags, X_INPUT_KEYSTROKE* keystroke) {
   *keystroke = {};
@@ -358,38 +358,38 @@ i32 XamUserGetDeviceContext_entry(u32 user_index, u32 unk, mapped_u32 out_ptr) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamResetInactivity, rex::kernel::xam::XamResetInactivity_entry)
-REX_EXPORT(__imp__XamEnableInactivityProcessing,
-           rex::kernel::xam::XamEnableInactivityProcessing_entry)
-REX_EXPORT(__imp__XamInputGetCapabilities, rex::kernel::xam::XamInputGetCapabilities_entry)
-REX_EXPORT(__imp__XamInputGetCapabilitiesEx, rex::kernel::xam::XamInputGetCapabilitiesEx_entry)
-REX_EXPORT(__imp__XamInputGetState, rex::kernel::xam::XamInputGetState_entry)
-REX_EXPORT(__imp__XamInputSetState, rex::kernel::xam::XamInputSetState_entry)
-REX_EXPORT(__imp__XamInputGetKeystroke, rex::kernel::xam::XamInputGetKeystroke_entry)
-REX_EXPORT(__imp__XamInputGetKeystrokeEx, rex::kernel::xam::XamInputGetKeystrokeEx_entry)
-REX_EXPORT(__imp__XamUserGetDeviceContext, rex::kernel::xam::XamUserGetDeviceContext_entry)
+RT_EXPORT(__imp__XamResetInactivity, runtime::kernel::xam::XamResetInactivity_entry)
+RT_EXPORT(__imp__XamEnableInactivityProcessing,
+           runtime::kernel::xam::XamEnableInactivityProcessing_entry)
+RT_EXPORT(__imp__XamInputGetCapabilities, runtime::kernel::xam::XamInputGetCapabilities_entry)
+RT_EXPORT(__imp__XamInputGetCapabilitiesEx, runtime::kernel::xam::XamInputGetCapabilitiesEx_entry)
+RT_EXPORT(__imp__XamInputGetState, runtime::kernel::xam::XamInputGetState_entry)
+RT_EXPORT(__imp__XamInputSetState, runtime::kernel::xam::XamInputSetState_entry)
+RT_EXPORT(__imp__XamInputGetKeystroke, runtime::kernel::xam::XamInputGetKeystroke_entry)
+RT_EXPORT(__imp__XamInputGetKeystrokeEx, runtime::kernel::xam::XamInputGetKeystrokeEx_entry)
+RT_EXPORT(__imp__XamUserGetDeviceContext, runtime::kernel::xam::XamUserGetDeviceContext_entry)
 
-REX_EXPORT_STUB(__imp__XamInputControl);
-REX_EXPORT_STUB(__imp__XamInputEnableAutobind);
-REX_EXPORT_STUB(__imp__XamInputGetDeviceStats);
-REX_EXPORT_STUB(__imp__XamInputGetFailedConnectionOrBind);
-REX_EXPORT_STUB(__imp__XamInputGetKeyLocks);
-REX_EXPORT_STUB(__imp__XamInputGetKeystrokeHud);
-REX_EXPORT_STUB(__imp__XamInputGetKeystrokeHudEx);
-REX_EXPORT_STUB(__imp__XamInputGetUserVibrationLevel);
-REX_EXPORT_STUB(__imp__XamInputNonControllerGetRaw);
-REX_EXPORT_STUB(__imp__XamInputNonControllerGetRawEx);
-REX_EXPORT_STUB(__imp__XamInputNonControllerSetRaw);
-REX_EXPORT_STUB(__imp__XamInputNonControllerSetRawEx);
-REX_EXPORT_STUB(__imp__XamInputRawState);
-REX_EXPORT_STUB(__imp__XamInputResetLayoutKeyboard);
-REX_EXPORT_STUB(__imp__XamInputSendStayAliveRequest);
-REX_EXPORT_STUB(__imp__XamInputSendXenonButtonPress);
-REX_EXPORT_STUB(__imp__XamInputSetKeyLocks);
-REX_EXPORT_STUB(__imp__XamInputSetKeyboardTranslationHud);
-REX_EXPORT_STUB(__imp__XamInputSetLayoutKeyboard);
-REX_EXPORT_STUB(__imp__XamInputSetMinMaxAuthDelay);
-REX_EXPORT_STUB(__imp__XamInputSetTextMessengerIndicator);
-REX_EXPORT_STUB(__imp__XamInputToggleKeyLocks);
+RT_EXPORT_STUB(__imp__XamInputControl);
+RT_EXPORT_STUB(__imp__XamInputEnableAutobind);
+RT_EXPORT_STUB(__imp__XamInputGetDeviceStats);
+RT_EXPORT_STUB(__imp__XamInputGetFailedConnectionOrBind);
+RT_EXPORT_STUB(__imp__XamInputGetKeyLocks);
+RT_EXPORT_STUB(__imp__XamInputGetKeystrokeHud);
+RT_EXPORT_STUB(__imp__XamInputGetKeystrokeHudEx);
+RT_EXPORT_STUB(__imp__XamInputGetUserVibrationLevel);
+RT_EXPORT_STUB(__imp__XamInputNonControllerGetRaw);
+RT_EXPORT_STUB(__imp__XamInputNonControllerGetRawEx);
+RT_EXPORT_STUB(__imp__XamInputNonControllerSetRaw);
+RT_EXPORT_STUB(__imp__XamInputNonControllerSetRawEx);
+RT_EXPORT_STUB(__imp__XamInputRawState);
+RT_EXPORT_STUB(__imp__XamInputResetLayoutKeyboard);
+RT_EXPORT_STUB(__imp__XamInputSendStayAliveRequest);
+RT_EXPORT_STUB(__imp__XamInputSendXenonButtonPress);
+RT_EXPORT_STUB(__imp__XamInputSetKeyLocks);
+RT_EXPORT_STUB(__imp__XamInputSetKeyboardTranslationHud);
+RT_EXPORT_STUB(__imp__XamInputSetLayoutKeyboard);
+RT_EXPORT_STUB(__imp__XamInputSetMinMaxAuthDelay);
+RT_EXPORT_STUB(__imp__XamInputSetTextMessengerIndicator);
+RT_EXPORT_STUB(__imp__XamInputToggleKeyLocks);

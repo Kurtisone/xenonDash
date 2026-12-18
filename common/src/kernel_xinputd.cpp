@@ -19,16 +19,16 @@
 #include <cstring>
 #include <thread>
 
-#include <rex/hook.h>
-#include <rex/input/input.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/runtime.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/hook.h>
+#include <runtime/input/input.h>
+#include <runtime/input/input_system.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/runtime.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "kernel_runtime_fn.h"
 
@@ -46,9 +46,9 @@ std::atomic<uint32_t> g_pad_mask{0};  // emplacements annoncés à XAM (bit N = 
 // Emplacement servi par un identifiant de manette virtuelle, -1 s'il n'en est pas un.
 int SlotOfId(uint32_t id) { return id >= kDeviceId && id < kDeviceId + kMaxPads ? int(id - kDeviceId) : -1; }
 
-rex::input::InputSystem* Input() {
-  auto* ks = REX_KERNEL_STATE();
-  return ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
+runtime::input::InputSystem* Input() {
+  auto* ks = RT_KERNEL_STATE();
+  return ks && ks->emulator() ? static_cast<runtime::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
 }
 
 uint32_t LoadBe(uint8_t* base, uint32_t ea) {
@@ -58,13 +58,13 @@ uint32_t LoadBe(uint8_t* base, uint32_t ea) {
 // Appelle le rappel de liaison de XAM depuis un fil invité : arrivée ou retrait (removal) de la manette de l'emplacement `slot`.
 // Emplacement 0 : port quelconque (appel d'origine). Autres : port imposé = emplacement, pour que XamInputGetState(N) de XAM et du
 // Dashboard (utilisateur N de l'InputSystem) désignent la même manette.
-void RunBinding(rex::system::KernelState* ks, uint32_t cb, int slot, bool removal) {
-  auto* ts = rex::runtime::ThreadState::Get();
+void RunBinding(runtime::system::KernelState* ks, uint32_t cb, int slot, bool removal) {
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) return;
   uint8_t* base = ks->memory()->virtual_membase();
   PPCFunc* fn = ks->function_dispatcher()->GetFunction(cb);
   if (!fn) {
-    REXLOG_WARN("[xinputd] rappel de liaison 0x{:08X} : fonction absente", cb);
+    RTLOG_WARN("[xinputd] rappel de liaison 0x{:08X} : fonction absente", cb);
     return;
   }
   static const uint32_t port = ks->memory()->SystemHeapAlloc(4);  // un seul fil appelle cette fonction
@@ -83,7 +83,7 @@ void RunBinding(rex::system::KernelState* ks, uint32_t cb, int slot, bool remova
   } else {
     g_pad_mask.fetch_or(1u << slot);
   }
-  REXLOG_INFO("[xinputd] manette virtuelle 0x{:08X} (emplacement {}) {} à XAM : retour r3=0x{:08X}, port={}", id, slot,
+  RTLOG_INFO("[xinputd] manette virtuelle 0x{:08X} (emplacement {}) {} à XAM : retour r3=0x{:08X}, port={}", id, slot,
               removal ? "retirée" : "annoncée", ctx.r3.u32, base[port]);
 }
 
@@ -92,13 +92,13 @@ void RunBinding(rex::system::KernelState* ks, uint32_t cb, int slot, bool remova
 bool SlotConnected(int slot) {
   if (slot == 0) return true;
   auto* is = Input();
-  rex::input::X_INPUT_CAPABILITIES caps{};
+  runtime::input::X_INPUT_CAPABILITIES caps{};
   return is && is->GetCapabilities(uint32_t(slot), 0, &caps) == 0;
 }
 
 // Corps du fil invité : annonce l'emplacement 0, puis suit la connexion des emplacements 1 à 3 (relevé toutes les 250 ms ; un
 // retrait n'est annoncé qu'après 1 s d'absence continue, pour ne pas prendre un battement de SDL pour un débranchement).
-void RunBindings(rex::system::KernelState* ks, uint32_t cb) {
+void RunBindings(runtime::system::KernelState* ks, uint32_t cb) {
   RunBinding(ks, cb, 0, false);
   bool announced[kMaxPads] = {true, false, false, false};
   int absent[kMaxPads] = {};
@@ -120,7 +120,7 @@ void RunBindings(rex::system::KernelState* ks, uint32_t cb) {
 
 void StartArrival(uint32_t cb) {
   if (g_arrival_started.exchange(true)) return;
-  auto* ks = REX_KERNEL_STATE();
+  auto* ks = RT_KERNEL_STATE();
   std::thread([ks, cb] {
     uint8_t* base = ks->memory()->virtual_membase();
     int waited_ms = 0;
@@ -130,14 +130,14 @@ void StartArrival(uint32_t cb) {
       waited_ms += 50;
     }
     if (LoadBe(base, kXamArrivalSlot) == 0) {
-      REXLOG_WARN("[xinputd] rappel d'arrivée de XAM non posé après {} ms : arrivée émise quand même", timeout_ms);
+      RTLOG_WARN("[xinputd] rappel d'arrivée de XAM non posé après {} ms : arrivée émise quand même", timeout_ms);
     } else {
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
-      REXLOG_INFO("[xinputd] rappel d'arrivée de XAM posé après {} ms", waited_ms);
+      RTLOG_INFO("[xinputd] rappel d'arrivée de XAM posé après {} ms", waited_ms);
     }
-    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'à la fin du processus
-    host = rex::system::object_ref<rex::system::XHostThread>(
-        new rex::system::XHostThread(ks, 256 * 1024, 0, [ks, cb] {
+    static runtime::system::object_ref<runtime::system::XHostThread> host;  // vit jusqu'à la fin du processus
+    host = runtime::system::object_ref<runtime::system::XHostThread>(
+        new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, cb] {
           RunBindings(ks, cb);
           return 0;
         }));
@@ -152,11 +152,11 @@ void StartArrival(uint32_t cb) {
 extern "C" uint32_t dash_xinputd_pad_mask() { return g_pad_mask.load(); }
 
 // DrvSetUserBindingCallback(callback) : mémorisé ; l'arrivée de la manette virtuelle est lancée.
-REX_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
+RT_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__DrvSetUserBindingCallback");
   if (fn) fn(ctx, base);
   const uint32_t cb = ctx.r3.u32;
-  REXLOG_INFO("[xinputd] DrvSetUserBindingCallback(0x{:08X})", cb);
+  RTLOG_INFO("[xinputd] DrvSetUserBindingCallback(0x{:08X})", cb);
   if (cb) {
     g_binding_cb.store(cb);
     StartArrival(cb);
@@ -165,7 +165,7 @@ REX_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
 
 // XInputdWriteState(identifiant, port, XINPUT_VIBRATION*) : vibration demandée par XamInputSetState de XAM (sub_818C4458). Le stub
 // du runtime ne faisait rien : aucune vibration pour les titres servis par XAM recompilé.
-REX_HOOK_RAW(__imp__XInputdWriteState) {
+RT_HOOK_RAW(__imp__XInputdWriteState) {
   const uint32_t id = ctx.r3.u32, vib = ctx.r5.u32;
   auto* is = Input();
   const int slot = SlotOfId(id);
@@ -173,26 +173,26 @@ REX_HOOK_RAW(__imp__XInputdWriteState) {
     ctx.r3.u64 = kStatusNotConnected;
     return;
   }
-  auto* v = reinterpret_cast<rex::input::X_INPUT_VIBRATION*>(base + vib);
+  auto* v = reinterpret_cast<runtime::input::X_INPUT_VIBRATION*>(base + vib);
   static std::atomic<int> n{0};
-  if (n.fetch_add(1) < 3) REXLOG_INFO("[xinputd] XInputdWriteState(0x{:08X}) : moteurs {} / {}", id,
+  if (n.fetch_add(1) < 3) RTLOG_INFO("[xinputd] XInputdWriteState(0x{:08X}) : moteurs {} / {}", id,
                                       uint16_t(v->left_motor_speed), uint16_t(v->right_motor_speed));
   is->SetState(uint32_t(slot), v);
   ctx.r3.u64 = 0;
 }
 
 // XInputdGetCapabilities(identifiant, XINPUT_CAPABILITIES*) : manette standard (valeurs de XInputGetCapabilities).
-REX_HOOK_RAW(__imp__XInputdGetCapabilities) {
+RT_HOOK_RAW(__imp__XInputdGetCapabilities) {
   const uint32_t id = ctx.r3.u32, out = ctx.r4.u32;
   const int slot = SlotOfId(id);
   if (slot < 0 || !out || !SlotConnected(slot)) {
     ctx.r3.u64 = kStatusNotConnected;
     return;
   }
-  auto* caps = reinterpret_cast<rex::input::X_INPUT_CAPABILITIES*>(base + out);
+  auto* caps = reinterpret_cast<runtime::input::X_INPUT_CAPABILITIES*>(base + out);
   std::memset(caps, 0, sizeof(*caps));
-  caps->type = rex::input::XINPUT_DEVTYPE_GAMEPAD;
-  caps->sub_type = rex::input::XINPUT_DEVSUBTYPE_GAMEPAD;
+  caps->type = runtime::input::XINPUT_DEVTYPE_GAMEPAD;
+  caps->sub_type = runtime::input::XINPUT_DEVSUBTYPE_GAMEPAD;
   caps->flags = 0;
   caps->gamepad.buttons = 0xF3FF;
   caps->gamepad.left_trigger = 0xFF;
@@ -204,12 +204,12 @@ REX_HOOK_RAW(__imp__XInputdGetCapabilities) {
   caps->vibration.left_motor_speed = 0xFF00;
   caps->vibration.right_motor_speed = 0xFF00;
   static std::atomic<int> n{0};
-  if (n.fetch_add(1) < 3) REXLOG_INFO("[xinputd] XInputdGetCapabilities(0x{:08X}) : manette standard", id);
+  if (n.fetch_add(1) < 3) RTLOG_INFO("[xinputd] XInputdGetCapabilities(0x{:08X}) : manette standard", id);
   ctx.r3.u64 = 0;
 }
 
 // XInputdReadState(identifiant, uint32_t* numéroDePaquet, XINPUT_GAMEPAD*) : état lu dans l'InputSystem (utilisateur = emplacement).
-REX_HOOK_RAW(__imp__XInputdReadState) {
+RT_HOOK_RAW(__imp__XInputdReadState) {
   const uint32_t id = ctx.r3.u32, packet = ctx.r4.u32, pad = ctx.r5.u32;
   auto* is = Input();
   const int slot = SlotOfId(id);
@@ -217,12 +217,12 @@ REX_HOOK_RAW(__imp__XInputdReadState) {
     ctx.r3.u64 = kStatusNotConnected;
     return;
   }
-  rex::input::X_INPUT_STATE st{};
+  runtime::input::X_INPUT_STATE st{};
   if (is->GetState(uint32_t(slot), &st) != 0) {
     // Diagnostic manette (2026-11-21) : XAM interroge mais l'InputSystem n'a pas d'état — distinguer
     // ce cas d'un XAM qui ne pollé pas du tout (session du 14:20 sans aucune trace de lecture).
     static std::atomic<int> n{0};
-    if (n.fetch_add(1) < 5) REXLOG_WARN("[xinputd] XInputdReadState : l'InputSystem n'a pas d'etat (emplacement {})", slot);
+    if (n.fetch_add(1) < 5) RTLOG_WARN("[xinputd] XInputdReadState : l'InputSystem n'a pas d'etat (emplacement {})", slot);
     ctx.r3.u64 = kStatusNotConnected;
     return;
   }
@@ -230,14 +230,14 @@ REX_HOOK_RAW(__imp__XInputdReadState) {
   if (pad) std::memcpy(base + pad, &st.gamepad, sizeof(st.gamepad));
   static std::atomic<uint16_t> last[kMaxPads] = {};
   const uint16_t b = static_cast<uint16_t>(st.gamepad.buttons);
-  if (b != last[slot].exchange(b)) REXLOG_INFO("[xinputd] XInputdReadState(emplacement {}) : boutons 0x{:04X}", slot, b);
+  if (b != last[slot].exchange(b)) RTLOG_INFO("[xinputd] XInputdReadState(emplacement {}) : boutons 0x{:04X}", slot, b);
   ctx.r3.u64 = 0;
 }
 
 // XInputdNotify(identifiant, port | 0x90000000) : XAM annonce l'attribution du port ; rien à faire.
-REX_HOOK_RAW(__imp__XInputdNotify) {
+RT_HOOK_RAW(__imp__XInputdNotify) {
   static std::atomic<int> n{0};
   if (n.fetch_add(1) < 5)
-    REXLOG_INFO("[xinputd] XInputdNotify(0x{:08X}, 0x{:08X})", ctx.r3.u32, ctx.r4.u32);
+    RTLOG_INFO("[xinputd] XInputdNotify(0x{:08X}, 0x{:08X})", ctx.r3.u32, ctx.r4.u32);
   ctx.r3.u64 = 0;
 }

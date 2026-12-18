@@ -27,14 +27,14 @@
 
 #include "dash_launch.h"
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/content_manager.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xtypes.h>
-#include <rex/types.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/content_manager.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/types.h>
 #include "dash_xam_redirect.h"
 #include "dash_xam_runtime.h"
 
@@ -58,7 +58,7 @@ std::vector<uint8_t> IconFor(const launch::Game& g);
 
 namespace dash::content {
 
-using namespace rex;
+using namespace runtime;
 
 constexpr uint32_t kDeviceHdd = 1;  // identifiant du disque dur factice du runtime (DummyDeviceId::HDD)
 constexpr uint32_t kAnyType = 0xFFFFFFFF;
@@ -198,7 +198,7 @@ void ScanDir(uint64_t xuid, std::vector<Item>& out) {
         if (!p.is_regular_file(ec)) continue;
         Item it;
         if (!ReadHeader(p.path(), it)) {
-          REXLOG_WARN("[dash] contenu ignoré (pas un paquet STFS) : {}", p.path().string());
+          RTLOG_WARN("[dash] contenu ignoré (pas un paquet STFS) : {}", p.path().string());
           continue;
         }
         // Le dossier fait foi (comme sur la console) ; l'en-tête sert de repli.
@@ -365,7 +365,7 @@ u32 XamContentAggregateCreateEnumerator_entry(u64 xuid, u32 device_id, u32 conte
       n++;
     }
   }
-  REXLOG_INFO("[dash] XamContentAggregateCreateEnumerator(xuid={:#x}, appareil={}, type={:#x}, titre={:08X}) -> {} éléments",
+  RTLOG_INFO("[dash] XamContentAggregateCreateEnumerator(xuid={:#x}, appareil={}, type={:#x}, titre={:08X}) -> {} éléments",
               uint64_t(xuid), uint32_t(device_id), uint32_t(content_type), uint32_t(title_id), n);
   *handle_out = e->handle();
   return X_ERROR_SUCCESS;
@@ -388,7 +388,7 @@ u32 CreateSimple(u32 device_id, u32 content_type, u32 title_id, u32 items_per_en
       n++;
     }
   }
-  REXLOG_INFO("[dash] {}(appareil={}, type={:#x}, titre={:08X}, nombre={}) -> {} éléments", who,
+  RTLOG_INFO("[dash] {}(appareil={}, type={:#x}, titre={:08X}, nombre={}) -> {} éléments", who,
               uint32_t(device_id), uint32_t(content_type), uint32_t(title_id), uint32_t(items_per_enumerate), n);
   *handle_out = e->handle();
   return X_ERROR_SUCCESS;
@@ -483,7 +483,7 @@ u32 XamContentGetMetaDataInternal_entry(mapped_void item_ptr, mapped_void out, u
     }
     return X_ERROR_SUCCESS;
   }
-  REXLOG_WARN("[dash] XamContentGetMetaDataInternal : '{}' (titre {:08X}, type {:#x}) introuvable", file, title, type);
+  RTLOG_WARN("[dash] XamContentGetMetaDataInternal : '{}' (titre {:08X}, type {:#x}) introuvable", file, title, type);
   return X_ERROR_FILE_NOT_FOUND;
 }
 
@@ -509,14 +509,14 @@ u32 XamContentGetLocalizedString_entry(mapped_void meta_ptr, mapped_void name, u
 // XamProfileDelete(périphérique, XUID) de XAM recompilé : il déconnecte et oublie le compte ; les fichiers restent à
 // l'hôte (mesuré au banc : 0 et rien d'effacé). Sans XAM (mode HLE) : rien à appeler, succès.
 static uint32_t XamForgetProfile(uint32_t device, uint64_t xuid) {
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts || !dash::xamredir::ProfileModeXam()) return X_ERROR_SUCCESS;
   PPCContext ctx = *ts->context();
   ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x400;
   ctx.r3.u64 = device;
   ctx.r4.u64 = xuid;
   const bool called = dash::xamredir::CallXamExport("XamProfileDelete", ctx, system::kernel_state()->memory()->virtual_membase());
-  REXLOG_INFO("[dash] XamProfileDelete({}, {:016X}) de XAM recompilé {} -> {:#x}", device, xuid, called ? "appelé" : "absent",
+  RTLOG_INFO("[dash] XamProfileDelete({}, {:016X}) de XAM recompilé {} -> {:#x}", device, xuid, called ? "appelé" : "absent",
               ctx.r3.u32);
   return called ? ctx.r3.u32 : uint32_t(X_ERROR_SUCCESS);
 }
@@ -545,10 +545,10 @@ static bool RemoveProfileFiles(uint64_t xuid, bool with_items) {
     fs::remove(volume, ec);  // seulement s'il est vide
   }
   if (failed) {
-    REXLOG_WARN("[dash] profil {} : suppression incomplète ({})", id, failed.message());
+    RTLOG_WARN("[dash] profil {} : suppression incomplète ({})", id, failed.message());
     return false;
   }
-  REXLOG_INFO("[dash] profil {} supprimé{}", id, with_items ? " avec ses éléments" : "");
+  RTLOG_INFO("[dash] profil {} supprimé{}", id, with_items ? " avec ses éléments" : "");
   dash::xamredir::Notify(0x0000000B, 0);  // liste du stockage
   return true;
 }
@@ -579,7 +579,7 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
       std::filesystem::remove(it.path, ec);
       result = ec ? X_ERROR_ACCESS_DENIED : X_ERROR_SUCCESS;
       if (!ec && !volume.empty()) std::filesystem::remove_all(volume, ec);  // données du paquet
-      REXLOG_INFO("[dash] XamContentDeleteInternal : {} -> {:#x}", it.path.string(), uint32_t(result));
+      RTLOG_INFO("[dash] XamContentDeleteInternal : {} -> {:#x}", it.path.string(), uint32_t(result));
       break;
     }
   }
@@ -632,7 +632,7 @@ u32 CopyOrMove(mapped_void owner_ptr, mapped_void device_ptr, mapped_void item_p
           result = ec ? X_ERROR_ACCESS_DENIED : X_ERROR_SUCCESS;
         }
       }
-      REXLOG_INFO("[dash] XamContent{}Internal : {} (propriétaire {:#x} -> {}, appareil -> {}) -> {:#x}", what,
+      RTLOG_INFO("[dash] XamContent{}Internal : {} (propriétaire {:#x} -> {}, appareil -> {}) -> {:#x}", what,
                   it.path.string(), it.xuid, has_owner ? fmt::format("{:#x}", new_owner) : "inchangé",
                   device_ptr ? std::to_string(dest_device) : "inchangé", uint32_t(result));
       break;
@@ -684,13 +684,13 @@ int32_t XamUniSortCmpString_entry(mapped_void a, mapped_void b, u32 max_chars, u
 // Énumérateurs de contenu : avec XAM recompilé, les jeux de la bibliothèque sont d'abord mis à jour comme paquets de la console
 // (dash_library.cpp), puis XAM énumère son disque.
 #define DASH_CONTENT_ENUMERATOR(name)                                                                  \
-  REX_HOOK_RAW(__imp__##name) {                                                                        \
+  RT_HOOK_RAW(__imp__##name) {                                                                        \
     DASH_XAM_TITLE(name);                                                                              \
     if (dash::xamredir::ContentViaXam() && dash::xamredir::WaitXam()) {                                \
       dash::library::SyncPackages();                                                          \
       if (dash::xamredir::CallXamExport(#name, ctx, base)) return;                                     \
     }                                                                                                  \
-    rex::ppc::HostToGuestFunction<dash::content::name##_entry>(ctx, base);                             \
+    runtime::ppc::HostToGuestFunction<dash::content::name##_entry>(ctx, base);                             \
   }
 DASH_CONTENT_ENUMERATOR(XamContentAggregateCreateEnumerator)
 DASH_CONTENT_ENUMERATOR(XamContentCreateEnumeratorInternal)
@@ -703,7 +703,7 @@ DASH_XAM_FWD_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
 DASH_CONTENT_ENUMERATOR(XamContentCreateEnumerator)
 
 // « Delete Profile and Items » : le Dashboard appelle XamProfileDelete (les sauvegardes avec).
-REX_HOOK_RAW(__imp__XamProfileDelete) {
+RT_HOOK_RAW(__imp__XamProfileDelete) {
   DASH_XAM_TITLE(XamProfileDelete);
   (void)base;
   const uint32_t device = ctx.r3.u32;
@@ -713,22 +713,22 @@ REX_HOOK_RAW(__imp__XamProfileDelete) {
   ctx.r3.u64 = result;
 }
 
-// Fonctions encore en stub : journalisées (r3 conservé, comme REX_EXPORT_STUB).
+// Fonctions encore en stub : journalisées (r3 conservé, comme RT_EXPORT_STUB).
 #define DASH_LOG_STUB(name)                                                                              \
-  REX_HOOK_RAW(__imp__##name) {                                                                          \
+  RT_HOOK_RAW(__imp__##name) {                                                                          \
     (void)base;                                                                                          \
-    REXLOG_INFO("[dash] " #name "(r3={:#x} r4={:#x} r5={:#x} r6={:#x} r7={:#x} r8={:#x}) STUB", ctx.r3.u64, \
+    RTLOG_INFO("[dash] " #name "(r3={:#x} r4={:#x} r5={:#x} r6={:#x} r7={:#x} r8={:#x}) STUB", ctx.r3.u64, \
                 ctx.r4.u64, ctx.r5.u64, ctx.r6.u64, ctx.r7.u64, ctx.r8.u64);                             \
   }
 // XamContentGetAttributesInternal(contenu XCONTENT_DATA*, attributs*, 0) : le Dashboard réserve 36 octets
 // (sub_922293F0 : memset(+38364, 0, 36) dans l'enregistrement d'une tâche de chargement CLoaderTask) ; sans
 // réussite de l'appel (sub_9222B550), la tâche échoue et « My Games » reste grisé. Contenu : zéros (voir docs/technique.md).
-REX_HOOK_RAW(__imp__XamContentGetAttributesInternal) {
+RT_HOOK_RAW(__imp__XamContentGetAttributesInternal) {
   DASH_XAM_FAMILY(ContentViaXam, XamContentGetAttributesInternal);
   DASH_XAM_TITLE(XamContentGetAttributesInternal);
   uint32_t out = ctx.r4.u32;
   if (out) std::memset(base + out, 0, 36);
-  REXLOG_INFO("[dash] XamContentGetAttributesInternal(contenu={:#x}, attributs={:#x}, {:#x}) -> 0", ctx.r3.u32, out,
+  RTLOG_INFO("[dash] XamContentGetAttributesInternal(contenu={:#x}, attributs={:#x}, {:#x}) -> 0", ctx.r3.u32, out,
               ctx.r5.u32);
   ctx.r3.u64 = 0;
 }

@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/graphics/register_file.h>
-#include <rex/math.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 RegisterFile::RegisterFile() {
   std::memset(values, 0, sizeof(values));
@@ -30,11 +30,11 @@ const RegisterInfo* RegisterFile::GetRegisterInfo(uint32_t index) {
     };                                     \
     return &reg_info;                      \
   }
-#include <rex/graphics/register_table.inc>
+#include <runtime/graphics/register_table.inc>
 #undef XE_GPU_REGISTER
     default:
       return nullptr;
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

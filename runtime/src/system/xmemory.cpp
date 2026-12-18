@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <atomic>
@@ -15,36 +15,36 @@
 #include <cstring>
 #include <utility>
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 #include <sys/mman.h>
 #endif
 
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/stream.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/mmio_handler.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/thread.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/stream.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/mmio_handler.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/xmemory.h>
+#include <runtime/thread.h>
 
 // TODO(benvanik): move xbox.h out
-#include <rex/system/xtypes.h>
+#include <runtime/system/xtypes.h>
 
-REXCVAR_DEFINE_BOOL(protect_zero, false, "Memory", "Protect the zero page from reads and writes")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+RTCVAR_DEFINE_BOOL(protect_zero, false, "Memory", "Protect the zero page from reads and writes")
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
+RTCVAR_DEFINE_BOOL(protect_on_release, false, "Memory",
                     "Protect released memory to prevent accesses");
 
-REXCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
+RTCVAR_DEFINE_BOOL(scribble_heap, false, "Memory", "Scribble 0xCD into all allocated heap memory");
 
-namespace rex::memory {
+namespace runtime::memory {
 
 // Mode des tas XEX (voir XexHeapsAliased dans xmemory.h) : fixé à Memory::Initialize, avant la création des vues.
 static std::atomic<bool> g_xex_heaps_aliased{false};
@@ -61,7 +61,7 @@ const PhysicalMemoryInvalidationDiagnostics& GetPhysicalMemoryInvalidationDiagno
 
 
 uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_shift) {
-  return rex::round_up(value, page_size) >> page_size_shift;
+  return runtime::round_up(value, page_size) >> page_size_shift;
 }
 
 /**
@@ -101,7 +101,7 @@ static memory::Memory* active_memory_ = nullptr;
 void CrashDump() {
   static std::atomic<int> in_crash_dump(0);
   if (in_crash_dump.fetch_add(1)) {
-    // rex::FatalError(
+    // runtime::FatalError(
     //     "Hard crash: the memory system crashed while dumping a crash dump.");
     return;
   }
@@ -110,8 +110,8 @@ void CrashDump() {
 }
 
 Memory::Memory() {
-  system_page_size_ = uint32_t(rex::memory::page_size());
-  system_allocation_granularity_ = uint32_t(rex::memory::allocation_granularity());
+  system_page_size_ = uint32_t(runtime::memory::page_size());
+  system_allocation_granularity_ = uint32_t(runtime::memory::allocation_granularity());
   assert_zero(active_memory_);
   active_memory_ = this;
 }
@@ -137,11 +137,11 @@ Memory::~Memory() {
   heaps_.physical.Dispose();
 
   // Unmap all views and close mapping.
-  if (mapping_ != rex::memory::kFileMappingHandleInvalid) {
+  if (mapping_ != runtime::memory::kFileMappingHandleInvalid) {
     UnmapViews();
-    rex::memory::CloseFileMappingHandle(mapping_, file_name_);
+    runtime::memory::CloseFileMappingHandle(mapping_, file_name_);
     mapping_base_ = nullptr;
-    mapping_ = rex::memory::kFileMappingHandleInvalid;
+    mapping_ = runtime::memory::kFileMappingHandleInvalid;
   }
 
   virtual_membase_ = nullptr;
@@ -150,10 +150,10 @@ Memory::~Memory() {
 
 bool Memory::Initialize() {
   {
-    const char* alias = std::getenv("REX_ALIAS_XEX_HEAPS");
+    const char* alias = std::getenv("RT_ALIAS_XEX_HEAPS");
     g_xex_heaps_aliased.store(alias && *alias && *alias != '0');
-    REXSYS_INFO("XEX heaps 0x80000000/0x90000000: {}",
-                XexHeapsAliased() ? "aliased (same file mapping, REX_ALIAS_XEX_HEAPS)" : "separate mappings");
+    RTSYS_INFO("XEX heaps 0x80000000/0x90000000: {}",
+                XexHeapsAliased() ? "aliased (same file mapping, RT_ALIAS_XEX_HEAPS)" : "separate mappings");
   }
   file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
 
@@ -161,21 +161,21 @@ bool Memory::Initialize() {
   // uncommitted (so it shouldn't expand page file).
   // Round up to allocation granularity to accommodate platforms with large pages.
   const size_t mapping_size =
-      rex::round_up(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
+      runtime::round_up(static_cast<size_t>(0x120000000ull) + system_allocation_granularity_,
                     static_cast<size_t>(system_allocation_granularity_));
-  mapping_ = rex::memory::CreateFileMappingHandle(file_name_, mapping_size,
-                                                  rex::memory::PageAccess::kReadWrite, false);
-  if (mapping_ == rex::memory::kFileMappingHandleInvalid) {
-    REXSYS_ERROR("Unable to reserve the 4gb guest address space.");
+  mapping_ = runtime::memory::CreateFileMappingHandle(file_name_, mapping_size,
+                                                  runtime::memory::PageAccess::kReadWrite, false);
+  if (mapping_ == runtime::memory::kFileMappingHandleInvalid) {
+    RTSYS_ERROR("Unable to reserve the 4gb guest address space.");
     assert_always();
     return false;
   }
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // On macOS, reserve a contiguous host range first, then carve guest views
   // into it with MAP_SHARED|MAP_FIXED so all views share the same backing fd.
   if (MapViewsMac()) {
-    REXSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
+    RTSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
     assert_always();
     return false;
   }
@@ -192,7 +192,7 @@ bool Memory::Initialize() {
     }
   }
   if (!mapping_base_) {
-    REXSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
+    RTSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
     assert_always();
     return false;
   }
@@ -200,7 +200,7 @@ bool Memory::Initialize() {
   virtual_membase_ = mapping_base_;
   physical_membase_ = mapping_base_ + 0x100000000ull;
 
-  REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
+  RTSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
               reinterpret_cast<uintptr_t>(virtual_membase_),
               reinterpret_cast<uintptr_t>(physical_membase_));
 
@@ -227,17 +227,17 @@ bool Memory::Initialize() {
   // Protect the first and last 64kb of memory.
   heaps_.v00000000.AllocFixed(0x00000000, 0x10000, 0x10000,
                               memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit,
-                              !REXCVAR_GET(protect_zero)
+                              !RTCVAR_GET(protect_zero)
                                   ? memory::kMemoryProtectRead | memory::kMemoryProtectWrite
                                   : memory::kMemoryProtectNoAccess);
   // Some titles read through a null base with a positive offset above the
   // protected zero page during startup. Keep the guest heap metadata unchanged,
   // but commit this host page so raw recompiled loads don't crash before guest
   // initialization can finish.
-  if (!rex::memory::AllocFixed(virtual_membase_ + 0x10000, 0x10000,
-                               rex::memory::AllocationType::kCommit,
-                               rex::memory::PageAccess::kReadWrite)) {
-    REXSYS_ERROR("Unable to commit low null-offset page at 0x00010000");
+  if (!runtime::memory::AllocFixed(virtual_membase_ + 0x10000, 0x10000,
+                               runtime::memory::AllocationType::kCommit,
+                               runtime::memory::PageAccess::kReadWrite)) {
+    RTSYS_ERROR("Unable to commit low null-offset page at 0x00010000");
     return false;
   }
   heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, memory::kMemoryAllocationReserve,
@@ -251,20 +251,20 @@ bool Memory::Initialize() {
 
   // Pre-commit the physical memory range so the GPU can access it
   // without page faults. Reference: xenia-canary 5f5be0668.
-  rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.heap_size(),
-                          rex::memory::AllocationType::kCommit,
-                          rex::memory::PageAccess::kReadWrite);
+  runtime::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.heap_size(),
+                          runtime::memory::AllocationType::kCommit,
+                          runtime::memory::PageAccess::kReadWrite);
 
   // Install MMIO handler for physical address translation and MMIO ranges
-  mmio_handler_ = runtime::MMIOHandler::Install(
+  mmio_handler_ = exec::MMIOHandler::Install(
       virtual_membase_, physical_membase_, physical_membase_ + 0x1FFFFFFF, HostToGuestVirtualThunk,
       this, AccessViolationCallbackThunk, this);
   if (!mmio_handler_) {
-    REXSYS_ERROR("Unable to install MMIO handlers");
+    RTSYS_ERROR("Unable to install MMIO handlers");
     assert_always();
     return false;
   }
-  REXSYS_DEBUG("Installed MMIO handler for physical address translation");
+  RTSYS_DEBUG("Installed MMIO handler for physical address translation");
 
   // ?
   uint32_t unk_phys_alloc;
@@ -279,7 +279,7 @@ bool Memory::Initialize() {
                          memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false,
                          &unknown_xex_range);
 
-  uint32_t value_to_write = rex::byte_swap(uint32_t(0x2a6e3f38));
+  uint32_t value_to_write = runtime::byte_swap(uint32_t(0x2a6e3f38));
   std::memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write, sizeof(uint32_t));
 
   return true;
@@ -354,27 +354,27 @@ static uint64_t MapTarget(size_t n) {
   return map_info[n].target_address;
 }
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 int Memory::MapViewsMac() {
-  assert_true(rex::countof(map_info) == rex::countof(views_.all_views));
+  assert_true(runtime::countof(map_info) == runtime::countof(views_.all_views));
 
   // macOS does not guarantee that a non-MAP_FIXED mmap will honor a requested
   // address. Reserve a contiguous range first, then MAP_FIXED each view within
   // it so the guest layout is stable across runs.
   const size_t total_size =
-      static_cast<size_t>(map_info[rex::countof(map_info) - 1].virtual_address_end -
+      static_cast<size_t>(map_info[runtime::countof(map_info) - 1].virtual_address_end -
                           map_info[0].virtual_address_start + 1);
 
   void* reserved_base = mmap(nullptr, total_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (reserved_base == MAP_FAILED) {
-    REXSYS_ERROR("MapViewsMac: reserve failed: {}", std::strerror(errno));
+    RTSYS_ERROR("MapViewsMac: reserve failed: {}", std::strerror(errno));
     return 1;
   }
 
   uint8_t* mapping_base = reinterpret_cast<uint8_t*>(reserved_base);
   uint64_t granularity_mask = ~uint64_t(system_allocation_granularity_ - 1);
 
-  for (size_t n = 0; n < rex::countof(map_info); n++) {
+  for (size_t n = 0; n < runtime::countof(map_info); n++) {
     size_t view_size = static_cast<size_t>(map_info[n].virtual_address_end -
                                            map_info[n].virtual_address_start + 1);
     size_t file_offset = static_cast<size_t>(MapTarget(n) & granularity_mask);
@@ -383,7 +383,7 @@ int Memory::MapViewsMac() {
                         mapping_, file_offset);
     if (result == MAP_FAILED || result != target_address) {
       int err = errno;
-      REXSYS_ERROR(
+      RTSYS_ERROR(
           "MapViewsMac: map failed view {} addr 0x{:016X} size 0x{:X} offset 0x{:X} err {} ({})", n,
           reinterpret_cast<uintptr_t>(target_address), view_size, file_offset, err,
           std::strerror(err));
@@ -398,18 +398,18 @@ int Memory::MapViewsMac() {
 
   return 0;
 }
-#endif  // REX_PLATFORM_MAC
+#endif  // RT_PLATFORM_MAC
 
 int Memory::MapViews(uint8_t* mapping_base) {
-  assert_true(rex::countof(map_info) == rex::countof(views_.all_views));
+  assert_true(runtime::countof(map_info) == runtime::countof(views_.all_views));
   // 0xE0000000 4 KB offset is emulated via host_address_offset and on the CPU
   // side if system allocation granularity is bigger than 4 KB.
   uint64_t granularity_mask = ~uint64_t(system_allocation_granularity_ - 1);
-  for (size_t n = 0; n < rex::countof(map_info); n++) {
-    views_.all_views[n] = reinterpret_cast<uint8_t*>(rex::memory::MapFileView(
+  for (size_t n = 0; n < runtime::countof(map_info); n++) {
+    views_.all_views[n] = reinterpret_cast<uint8_t*>(runtime::memory::MapFileView(
         mapping_, mapping_base + map_info[n].virtual_address_start,
         map_info[n].virtual_address_end - map_info[n].virtual_address_start + 1,
-        rex::memory::PageAccess::kReadWrite, MapTarget(n) & granularity_mask));
+        runtime::memory::PageAccess::kReadWrite, MapTarget(n) & granularity_mask));
     if (!views_.all_views[n]) {
       // Failed, so bail and try again.
       UnmapViews();
@@ -420,15 +420,15 @@ int Memory::MapViews(uint8_t* mapping_base) {
 }
 
 void Memory::UnmapViews() {
-  for (size_t n = 0; n < rex::countof(views_.all_views); n++) {
+  for (size_t n = 0; n < runtime::countof(views_.all_views); n++) {
     if (views_.all_views[n]) {
       size_t length = map_info[n].virtual_address_end - map_info[n].virtual_address_start + 1;
-      rex::memory::UnmapFileView(mapping_, views_.all_views[n], length);
+      runtime::memory::UnmapFileView(mapping_, views_.all_views[n], length);
     }
   }
 }
 
-rex::memory::PageAccess ToPageAccess(uint32_t protect);
+runtime::memory::PageAccess ToPageAccess(uint32_t protect);
 
 namespace {
 // Décalage dans le fichier de la mémoire invitée d'une plage entièrement contenue dans une vue virtuelle
@@ -454,9 +454,9 @@ static bool IsRawPhysicalView(memory::HeapType type, uint32_t base) {
 
 // Projette les pages du fichier à partir de `file_offset` sur [address, address + length), puis donne à chaque page la
 // protection que le tas attribue à la page `protect_from + i` (pages réservées non engagées : aucun accès).
-static bool ProjectPages(rex::memory::FileMappingHandle mapping, uint8_t* host, uint64_t file_offset, uint32_t length,
+static bool ProjectPages(runtime::memory::FileMappingHandle mapping, uint8_t* host, uint64_t file_offset, uint32_t length,
                          BaseHeap* heap, uint32_t protect_from) {
-  if (rex::memory::MapFileView(mapping, host, length, rex::memory::PageAccess::kNoAccess, size_t(file_offset)) != host) {
+  if (runtime::memory::MapFileView(mapping, host, length, runtime::memory::PageAccess::kNoAccess, size_t(file_offset)) != host) {
     return false;
   }
   for (uint32_t off = 0; off < length; off += 0x1000) {
@@ -464,9 +464,9 @@ static bool ProjectPages(rex::memory::FileMappingHandle mapping, uint8_t* host, 
     if (heap) {
       heap->QueryProtect(protect_from + off, &protect);
     }
-    const rex::memory::PageAccess access = ToPageAccess(protect);
-    if (access != rex::memory::PageAccess::kNoAccess) {
-      rex::memory::Protect(host + off, 0x1000, access, nullptr);
+    const runtime::memory::PageAccess access = ToPageAccess(protect);
+    if (access != runtime::memory::PageAccess::kNoAccess) {
+      runtime::memory::Protect(host + off, 0x1000, access, nullptr);
     }
   }
   return true;
@@ -605,8 +605,8 @@ uint32_t Memory::SearchAligned(uint32_t start, uint32_t end, const uint32_t* val
 }
 
 bool Memory::AddVirtualMappedRange(uint32_t virtual_address, uint32_t mask, uint32_t size,
-                                   void* context, runtime::MMIOReadCallback read_callback,
-                                   runtime::MMIOWriteCallback write_callback) {
+                                   void* context, exec::MMIOReadCallback read_callback,
+                                   exec::MMIOWriteCallback write_callback) {
   // AllocFixed rejects requests that don't cover whole host pages, so that a
   // guest heap can never widen an mprotect over a neighbouring guest page that
   // shares the host page. An MMIO window has no such neighbours - it owns its
@@ -614,15 +614,15 @@ bool Memory::AddVirtualMappedRange(uint32_t virtual_address, uint32_t mask, uint
   // required because callers describe these windows with mask-style sizes such
   // as 0xFFFF, which is one byte short of 64 KB and therefore never a multiple
   // of the 16 KB host page on Apple Silicon.
-  const size_t host_page_size = rex::memory::page_size();
+  const size_t host_page_size = runtime::memory::page_size();
   uint8_t* const range_start = TranslateVirtual(virtual_address);
   uint8_t* const aligned_start = reinterpret_cast<uint8_t*>(
       reinterpret_cast<uintptr_t>(range_start) & ~(uintptr_t(host_page_size) - 1));
   const size_t aligned_length =
-      rex::round_up(size_t(range_start - aligned_start) + size, host_page_size);
-  if (!rex::memory::AllocFixed(aligned_start, aligned_length, rex::memory::AllocationType::kCommit,
-                               rex::memory::PageAccess::kNoAccess)) {
-    REXSYS_ERROR("Unable to map range; commit/protect failed");
+      runtime::round_up(size_t(range_start - aligned_start) + size, host_page_size);
+  if (!runtime::memory::AllocFixed(aligned_start, aligned_length, runtime::memory::AllocationType::kCommit,
+                               runtime::memory::PageAccess::kNoAccess)) {
+    RTSYS_ERROR("Unable to map range; commit/protect failed");
     return false;
   }
   // The MMIO registration keeps the caller's original size - only the host
@@ -631,7 +631,7 @@ bool Memory::AddVirtualMappedRange(uint32_t virtual_address, uint32_t mask, uint
                                       write_callback);
 }
 
-runtime::MMIORange* Memory::LookupVirtualMappedRange(uint32_t virtual_address) {
+exec::MMIORange* Memory::LookupVirtualMappedRange(uint32_t virtual_address) {
   return mmio_handler_->LookupRange(virtual_address);
 }
 
@@ -645,10 +645,10 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
     return false;
   }
   uint32_t virtual_address = HostToGuestVirtual(host_address);
-  // REX_LOG_GUEST_FAULTS=1 : compte et journalise les fautes invitees. Une tempete de fautes
+  // RT_LOG_GUEST_FAULTS=1 : compte et journalise les fautes invitees. Une tempete de fautes
   // (meme page, des milliers de fois) est un symptome de protection d'hote sans cesse retiree,
   // pas une fonction manquante : ce compteur est le moyen de la voir.
-  static const bool log_faults = std::getenv("REX_LOG_GUEST_FAULTS") != nullptr;
+  static const bool log_faults = std::getenv("RT_LOG_GUEST_FAULTS") != nullptr;
   if (log_faults) {
     static std::atomic<int> _av{0};
     int _n = ++_av;
@@ -673,17 +673,17 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
           }
           std::fclose(_f);
         } }
-      REXSYS_WARN("[av] faute {} de 0x{:08X} heap=0x{:08X} protect_invite=0x{:08X} hote={}-{} perm={} (n={})",
+      RTSYS_WARN("[av] faute {} de 0x{:08X} heap=0x{:08X} protect_invite=0x{:08X} hote={}-{} perm={} (n={})",
                   is_write ? "ecriture" : "lecture", virtual_address,
                   _h ? (uint32_t)_h->heap_base() : 0u, _gp, _vs, _ve, _perm, _n);
     }
   }
   BaseHeap* heap = LookupHeap(virtual_address);
   if (!heap) {
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "Unhandled guest access violation: {} of guest 0x{:08X} (host 0x{:016X}) on thread 0x{:X}",
         is_write ? "write" : "read", virtual_address, reinterpret_cast<uintptr_t>(host_address),
-        rex::thread::current_thread_id());
+        runtime::thread::current_thread_id());
     return false;
   }
 
@@ -744,17 +744,17 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
       }
     }
     if (allow_write) {
-      size_t host_page_size = rex::memory::page_size();
+      size_t host_page_size = runtime::memory::page_size();
       uintptr_t page_base =
           reinterpret_cast<uintptr_t>(host_address) & ~(uintptr_t(host_page_size - 1));
-      if (rex::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
-                               rex::memory::PageAccess::kReadWrite, nullptr)) {
+      if (runtime::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
+                               runtime::memory::PageAccess::kReadWrite, nullptr)) {
         // Also reached when another thread has just cleared the same watch.
         if (log_faults) {
           static std::atomic<int> _rc{0};
           int _r = ++_rc;
           if (_r <= 20 || (_r % 2000) == 0)
-            REXSYS_WARN("[rec2] page restauree en ecriture : invite=0x{:08X} hote=0x{:016X} (n={})",
+            RTSYS_WARN("[rec2] page restauree en ecriture : invite=0x{:08X} hote=0x{:016X} (n={})",
                         virtual_address, static_cast<uint64_t>(page_base), _r);
         }
         return true;
@@ -768,7 +768,7 @@ bool Memory::AccessViolationCallback(std::unique_lock<std::recursive_mutex> glob
     if (physical_address != UINT32_MAX) {
       heaps_.physical.QueryProtect(physical_address, &physical_protect);
     }
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "Unhandled guest physical write fault: guest={:08X} host={:016X} phys={:08X} "
         "guest_protect={:08X} physical_protect={:08X}",
         virtual_address, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(host_address)),
@@ -874,36 +874,36 @@ void Memory::GetHeapsPageStatsSummary(const BaseHeap* const* provided_heaps, siz
 }
 
 void Memory::DumpMap() {
-  REXSYS_ERROR("==================================================================");
-  REXSYS_ERROR("Memory Dump");
-  REXSYS_ERROR("==================================================================");
-  REXSYS_ERROR("               System Page Size: {0} ({0:08X})", system_page_size_);
-  REXSYS_ERROR("  System Allocation Granularity: {0} ({0:08X})", system_allocation_granularity_);
-  REXSYS_ERROR("                Virtual Membase: {}", fmt::ptr(virtual_membase_));
-  REXSYS_ERROR("               Physical Membase: {}", fmt::ptr(physical_membase_));
-  REXSYS_ERROR("");
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("Virtual Heaps");
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("");
+  RTSYS_ERROR("==================================================================");
+  RTSYS_ERROR("Memory Dump");
+  RTSYS_ERROR("==================================================================");
+  RTSYS_ERROR("               System Page Size: {0} ({0:08X})", system_page_size_);
+  RTSYS_ERROR("  System Allocation Granularity: {0} ({0:08X})", system_allocation_granularity_);
+  RTSYS_ERROR("                Virtual Membase: {}", fmt::ptr(virtual_membase_));
+  RTSYS_ERROR("               Physical Membase: {}", fmt::ptr(physical_membase_));
+  RTSYS_ERROR("");
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("Virtual Heaps");
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("");
   heaps_.v00000000.DumpMap();
   heaps_.v40000000.DumpMap();
   heaps_.v80000000.DumpMap();
   heaps_.v90000000.DumpMap();
-  REXSYS_ERROR("");
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("Physical Heaps");
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("");
+  RTSYS_ERROR("");
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("Physical Heaps");
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("");
   heaps_.physical.DumpMap();
   heaps_.vA0000000.DumpMap();
   heaps_.vC0000000.DumpMap();
   heaps_.vE0000000.DumpMap();
-  REXSYS_ERROR("");
+  RTSYS_ERROR("");
 }
 
 bool Memory::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("Serializing memory...");
+  RTSYS_DEBUG("Serializing memory...");
   heaps_.v00000000.Save(stream);
   heaps_.v40000000.Save(stream);
   heaps_.v80000000.Save(stream);
@@ -914,7 +914,7 @@ bool Memory::Save(stream::ByteStream* stream) {
 }
 
 bool Memory::Restore(stream::ByteStream* stream) {
-  REXSYS_DEBUG("Restoring memory...");
+  RTSYS_DEBUG("Restoring memory...");
   heaps_.v00000000.Restore(stream);
   heaps_.v40000000.Restore(stream);
   heaps_.v80000000.Restore(stream);
@@ -930,13 +930,13 @@ bool Memory::Restore(stream::ByteStream* stream) {
 
 bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uint32_t image_base,
                                      uint32_t image_size, uint32_t table_base) {
-  constexpr uint32_t kThunkReserveSize = runtime::FunctionDispatcher::kThunkReserveSize;
+  constexpr uint32_t kThunkReserveSize = exec::FunctionDispatcher::kThunkReserveSize;
   if (table_base == 0) {
     table_base = image_base + image_size;
   }
   uint32_t table_size = (code_size + kThunkReserveSize) * 2;
 
-  REXSYS_DEBUG(
+  RTSYS_DEBUG(
       "Initializing function table at {:08X}, size {:08X} for code {:08X}-{:08X} "
       "(+{:08X} thunk reserve)",
       table_base, table_size, code_base, code_base + code_size, kThunkReserveSize);
@@ -947,7 +947,7 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
   auto* table_heap = LookupHeap(table_base);
   if (!table_heap || (table_heap != &heaps_.v80000000 && table_heap != &heaps_.v90000000) ||
       uint64_t(table_base) + table_size > 0xA0000000ull) {
-    REXSYS_ERROR("Function table {:08X}-{:08X} is outside the XEX heaps (0x80000000-0x9FFFFFFF)",
+    RTSYS_ERROR("Function table {:08X}-{:08X} is outside the XEX heaps (0x80000000-0x9FFFFFFF)",
                  table_base, table_base + table_size);
     return false;
   }
@@ -957,7 +957,7 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
   const uint32_t alias_page = alias_heap->page_size();
   const uint32_t alias_start = aliased ? (table_base ^ 0x10000000u) & ~(alias_page - 1) : 0;
   const uint32_t alias_end =
-      aliased ? rex::align((table_base ^ 0x10000000u) + table_size, alias_page) : 0;
+      aliased ? runtime::align((table_base ^ 0x10000000u) + table_size, alias_page) : 0;
   const uint32_t alias_size = alias_end - alias_start;
 
   {
@@ -965,7 +965,7 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
     for (const auto& entry : function_tables_) {
       uint64_t entry_size = (uint64_t(entry.code_size) + entry.thunk_reserve) * 2;
       if (memory::GuestRangesOverlap(table_base, table_size, entry.table_base, entry_size)) {
-        REXSYS_ERROR(
+        RTSYS_ERROR(
             "Function table {:08X}-{:08X} overlaps (physically) the table {:08X}-{:08X} of code "
             "{:08X}",
             table_base, table_base + table_size, entry.table_base, entry.table_base + entry_size,
@@ -980,19 +980,19 @@ bool Memory::InitializeFunctionTable(uint32_t code_base, uint32_t code_size, uin
   constexpr uint32_t kRw = memory::kMemoryProtectRead | memory::kMemoryProtectWrite;
   if (!table_heap->AllocFixed(table_base, table_size, 0x10000, memory::kMemoryAllocationReserve,
                               kRw)) {
-    REXSYS_ERROR("Function table {:08X}-{:08X} overlaps pages already in use", table_base,
+    RTSYS_ERROR("Function table {:08X}-{:08X} overlaps pages already in use", table_base,
                  table_base + table_size);
     return false;
   }
   if (!table_heap->AllocFixed(table_base, table_size, 0x10000,
                               memory::kMemoryAllocationCommit, kRw)) {
-    REXSYS_ERROR("Failed to commit function table at {:08X}", table_base);
+    RTSYS_ERROR("Failed to commit function table at {:08X}", table_base);
     table_heap->Release(table_base);
     return false;
   }
   if (aliased && !alias_heap->AllocFixed(alias_start, alias_size, alias_page,
                                           memory::kMemoryAllocationReserve, kRw)) {
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "Function table {:08X}: alias {:08X}-{:08X} already in use in the other XEX heap",
         table_base, alias_start, alias_start + alias_size);
     table_heap->Release(table_base);
@@ -1036,7 +1036,7 @@ bool Memory::DestroyFunctionTable(uint32_t code_base) {
     function_tables_.erase(it);
   }
 
-  REXSYS_DEBUG("Destroying function table at {:08X}, size {:08X} for code {:08X}-{:08X}",
+  RTSYS_DEBUG("Destroying function table at {:08X}, size {:08X} for code {:08X}-{:08X}",
                table_base, table_size, logged_code_base, logged_code_base + logged_code_size);
 
   if (auto* table_heap = LookupHeap(table_base)) {
@@ -1076,20 +1076,20 @@ bool Memory::HasAnyFunctionTable() const {
   return !function_tables_.empty();
 }
 
-rex::memory::PageAccess ToPageAccess(uint32_t protect) {
+runtime::memory::PageAccess ToPageAccess(uint32_t protect) {
   bool is_writable =
       (protect & memory::kMemoryProtectWrite) || (protect & memory::kMemoryProtectWriteCombine);
 
   if ((protect & memory::kMemoryProtectRead) && !is_writable) {
-    return rex::memory::PageAccess::kReadOnly;
+    return runtime::memory::PageAccess::kReadOnly;
   } else if ((protect & memory::kMemoryProtectRead) && is_writable) {
-    return rex::memory::PageAccess::kReadWrite;
+    return runtime::memory::PageAccess::kReadWrite;
   } else {
-    return rex::memory::PageAccess::kNoAccess;
+    return runtime::memory::PageAccess::kNoAccess;
   }
 }
 
-uint32_t FromPageAccess(rex::memory::PageAccess protect) {
+uint32_t FromPageAccess(runtime::memory::PageAccess protect) {
   switch (protect) {
     case memory::PageAccess::kNoAccess:
       return memory::kMemoryProtectNoAccess;
@@ -1118,7 +1118,7 @@ std::unique_lock<std::recursive_mutex> BaseHeap::AcquireHostPageReconcileLock() 
   if (page_size_ >= memory_->system_page_size_) {
     return {};
   }
-  return rex::thread::global_critical_region::AcquireDirect();
+  return runtime::thread::global_critical_region::AcquireDirect();
 }
 
 bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_number) {
@@ -1144,7 +1144,7 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
     const uint64_t overlap_start = std::max(host_page_start, heap_host_start);
     const uint64_t overlap_end = std::min(host_page_end, heap_host_end);
     if (overlap_start >= overlap_end) {
-      return rex::memory::PageAccess::kNoAccess;
+      return runtime::memory::PageAccess::kNoAccess;
     }
 
     const uint32_t guest_page_start = uint32_t(overlap_start - heap_host_start) >> page_size_shift_;
@@ -1159,27 +1159,27 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
         continue;
       }
       has_committed = true;
-      const rex::memory::PageAccess page_access = ToPageAccess(page_entry.current_protect);
-      if (page_access == rex::memory::PageAccess::kReadWrite) {
+      const runtime::memory::PageAccess page_access = ToPageAccess(page_entry.current_protect);
+      if (page_access == runtime::memory::PageAccess::kReadWrite) {
         has_read = true;
         has_write = true;
         break;
       }
-      if (page_access == rex::memory::PageAccess::kReadOnly) {
+      if (page_access == runtime::memory::PageAccess::kReadOnly) {
         has_read = true;
       }
     }
 
-    rex::memory::PageAccess access;
+    runtime::memory::PageAccess access;
     // Physical aliases are intentionally left accessible after release unless
     // protect_on_release is enabled because GPU users may still reference them.
     if (!has_committed && heap_type_ == memory::HeapType::kGuestPhysical &&
-        !REXCVAR_GET(protect_on_release)) {
-      access = rex::memory::PageAccess::kReadWrite;
+        !RTCVAR_GET(protect_on_release)) {
+      access = runtime::memory::PageAccess::kReadWrite;
     } else if (!has_read) {
-      access = rex::memory::PageAccess::kNoAccess;
+      access = runtime::memory::PageAccess::kNoAccess;
     } else {
-      access = has_write ? rex::memory::PageAccess::kReadWrite : rex::memory::PageAccess::kReadOnly;
+      access = has_write ? runtime::memory::PageAccess::kReadWrite : runtime::memory::PageAccess::kReadOnly;
     }
 
     // The guest page table is not the whole truth: a physical heap page may
@@ -1190,8 +1190,8 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
     // operation on a neighbour reaches this code constantly - clamp instead.
     // Leaving the page read-only can only cause a spurious invalidation, which
     // is safe; restoring write access loses invalidations, which is not.
-    if (access == rex::memory::PageAccess::kReadWrite && IsHostPageWriteWatched(host_page_number)) {
-      access = rex::memory::PageAccess::kReadOnly;
+    if (access == runtime::memory::PageAccess::kReadWrite && IsHostPageWriteWatched(host_page_number)) {
+      access = runtime::memory::PageAccess::kReadOnly;
     }
     return access;
   };
@@ -1209,12 +1209,12 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
   // would cost thousands of syscalls where one suffices.
   uint8_t* const heap_host_base = membase_ + heap_base_;
   uint32_t run_first_page = host_page_first;
-  rex::memory::PageAccess run_access = get_host_page_access(host_page_first);
+  runtime::memory::PageAccess run_access = get_host_page_access(host_page_first);
   const auto flush_run = [&](uint32_t run_last_page) {
     const size_t run_length = (size_t(run_last_page - run_first_page) + 1) * host_page_size;
     uint8_t* const run_pointer = heap_host_base + size_t(run_first_page) * host_page_size;
-    if (!rex::memory::Protect(run_pointer, run_length, run_access, nullptr)) {
-      REXSYS_ERROR("BaseHeap::SyncHostPageAccess failed for heap {:08X} host pages {}-{}",
+    if (!runtime::memory::Protect(run_pointer, run_length, run_access, nullptr)) {
+      RTSYS_ERROR("BaseHeap::SyncHostPageAccess failed for heap {:08X} host pages {}-{}",
                    heap_base_, run_first_page, run_last_page);
       return false;
     }
@@ -1222,7 +1222,7 @@ bool BaseHeap::SyncHostPageAccess(uint32_t start_page_number, uint32_t end_page_
   };
 
   for (uint32_t host_page = host_page_first + 1; host_page <= host_page_last; ++host_page) {
-    const rex::memory::PageAccess access = get_host_page_access(host_page);
+    const runtime::memory::PageAccess access = get_host_page_access(host_page);
     if (access == run_access) {
       continue;
     }
@@ -1244,8 +1244,8 @@ void BaseHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType hea
   heap_base_ = heap_base;
   heap_size_ = heap_size;
   page_size_ = page_size;
-  assert_true(rex::is_pow2(page_size_));
-  page_size_shift_ = rex::log2_floor(page_size_);
+  assert_true(runtime::is_pow2(page_size_));
+  page_size_shift_ = runtime::log2_floor(page_size_);
   host_address_offset_ = host_address_offset;
   page_table_.resize(heap_size / page_size);
   unreserved_page_count_ = uint32_t(page_table_.size());
@@ -1256,8 +1256,8 @@ void BaseHeap::Dispose() {
   for (uint32_t page_number = 0; page_number < page_table_.size(); ++page_number) {
     auto& page_entry = page_table_[page_number];
     if (page_entry.state) {
-      rex::memory::DeallocFixed(TranslateRelative(page_number << page_size_shift_), 0,
-                                rex::memory::DeallocationType::kRelease);
+      runtime::memory::DeallocFixed(TranslateRelative(page_number << page_size_shift_), 0,
+                                runtime::memory::DeallocationType::kRelease);
       page_number += page_entry.region_page_count;
     }
   }
@@ -1265,14 +1265,14 @@ void BaseHeap::Dispose() {
 
 void BaseHeap::DumpMap() {
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("Heap: {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
-  REXSYS_ERROR("------------------------------------------------------------------");
-  REXSYS_ERROR("            Heap Base: {:08X}", heap_base_);
-  REXSYS_ERROR("            Heap Size: {0} ({0:08X})", heap_size_);
-  REXSYS_ERROR("            Page Size: {0} ({0:08X})", page_size_);
-  REXSYS_ERROR("           Page Count: {}", page_table_.size());
-  REXSYS_ERROR("  Host Address Offset: {0} ({0:08X})", host_address_offset_);
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("Heap: {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
+  RTSYS_ERROR("------------------------------------------------------------------");
+  RTSYS_ERROR("            Heap Base: {:08X}", heap_base_);
+  RTSYS_ERROR("            Heap Size: {0} ({0:08X})", heap_size_);
+  RTSYS_ERROR("            Page Size: {0} ({0:08X})", page_size_);
+  RTSYS_ERROR("           Page Count: {}", page_table_.size());
+  RTSYS_ERROR("  Host Address Offset: {0} ({0:08X})", host_address_offset_);
   bool is_empty_span = false;
   uint32_t empty_span_start = 0;
   for (uint32_t i = 0; i < uint32_t(page_table_.size()); ++i) {
@@ -1285,7 +1285,7 @@ void BaseHeap::DumpMap() {
       continue;
     }
     if (is_empty_span) {
-      REXSYS_ERROR("  {:08X}-{:08X} {:6d}p {:10d}b unreserved",
+      RTSYS_ERROR("  {:08X}-{:08X} {:6d}p {:10d}b unreserved",
                    heap_base_ + (empty_span_start << page_size_shift_),
                    heap_base_ + (i << page_size_shift_), i - empty_span_start,
                    (i - empty_span_start) << page_size_shift_);
@@ -1300,13 +1300,13 @@ void BaseHeap::DumpMap() {
     char access_r = (page.current_protect & memory::kMemoryProtectRead) ? 'R' : ' ';
     char access_w = (page.current_protect & memory::kMemoryProtectWrite) ? 'W' : ' ';
     uint32_t region_pages = page.region_page_count;
-    REXSYS_ERROR("  {:08X}-{:08X} {:6d}p {:10d}b {} {}{}", heap_base_ + (i << page_size_shift_),
+    RTSYS_ERROR("  {:08X}-{:08X} {:6d}p {:10d}b {} {}{}", heap_base_ + (i << page_size_shift_),
                  heap_base_ + ((i + region_pages) << page_size_shift_), region_pages,
                  region_pages << page_size_shift_, state_name, access_r, access_w);
     i += region_pages - 1;
   }
   if (is_empty_span) {
-    REXSYS_ERROR("  {:08X}-{:08X} - {} unreserved pages)",
+    RTSYS_ERROR("  {:08X}-{:08X} - {} unreserved pages)",
                  heap_base_ + (empty_span_start << page_size_shift_), heap_base_ + (heap_size_ - 1),
                  page_table_.size() - empty_span_start);
   }
@@ -1344,7 +1344,7 @@ uint32_t BaseHeap::GetUnreservedPageCount() {
 }
 
 bool BaseHeap::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("Heap {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
+  RTSYS_DEBUG("Heap {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
 
   for (size_t i = 0; i < page_table_.size(); i++) {
     auto& page = page_table_[i];
@@ -1371,7 +1371,7 @@ bool BaseHeap::Save(stream::ByteStream* stream) {
 }
 
 bool BaseHeap::Restore(stream::ByteStream* stream) {
-  REXSYS_DEBUG("Heap {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
+  RTSYS_DEBUG("Heap {:08X}-{:08X}", heap_base_, heap_base_ + (heap_size_ - 1));
 
   const uint32_t host_page_size = memory_->system_page_size_;
   const bool reconcile_host_pages = page_size_ < host_page_size;
@@ -1405,14 +1405,14 @@ bool BaseHeap::Restore(stream::ByteStream* stream) {
     if (!reconcile_host_pages) {
       // Commit the memory if it isn't already. We do not need to reserve any
       // memory, as the mapping has already taken care of that.
-      rex::memory::AllocFixed(addr, page_size_, memory::AllocationType::kCommit,
+      runtime::memory::AllocFixed(addr, page_size_, memory::AllocationType::kCommit,
                               memory::PageAccess::kReadWrite);
       // Read into memory with R/W protection, then restore the saved
       // protection.
       // TODO(DrChat): read compressed with snappy.
-      rex::memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite, nullptr);
+      runtime::memory::Protect(addr, page_size_, memory::PageAccess::kReadWrite, nullptr);
       stream->Read(addr, page_size_);
-      rex::memory::Protect(addr, page_size_, page_access, nullptr);
+      runtime::memory::Protect(addr, page_size_, page_access, nullptr);
       continue;
     }
 
@@ -1427,10 +1427,10 @@ bool BaseHeap::Restore(stream::ByteStream* stream) {
         uint32_t(((uint64_t(i) << page_size_shift_) + host_address_offset_) / host_page_size);
     if (host_page != writable_host_page) {
       uint8_t* host_page_pointer = membase_ + heap_base_ + size_t(host_page) * host_page_size;
-      if (!rex::memory::AllocFixed(host_page_pointer, host_page_size,
+      if (!runtime::memory::AllocFixed(host_page_pointer, host_page_size,
                                    memory::AllocationType::kCommit,
                                    memory::PageAccess::kReadWrite)) {
-        REXSYS_ERROR("BaseHeap::Restore failed to make host page {} writable", host_page);
+        RTSYS_ERROR("BaseHeap::Restore failed to make host page {} writable", host_page);
         return false;
       }
       writable_host_page = host_page;
@@ -1457,8 +1457,8 @@ void BaseHeap::Reset() {
 bool BaseHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_type, uint32_t protect,
                      bool top_down, uint32_t* out_address) {
   *out_address = 0;
-  size = rex::round_up(size, page_size_);
-  alignment = rex::round_up(alignment, page_size_);
+  size = runtime::round_up(size, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
 
   // Reserve address space at the top for thread stacks.
   // 0x3XXXXXXX is for system threads, 0x7XXXXXXX is for title threads.
@@ -1479,8 +1479,8 @@ bool BaseHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_type
 bool BaseHeap::AllocSystemHeap(uint32_t size, uint32_t alignment, uint32_t allocation_type,
                                uint32_t protect, bool top_down, uint32_t* out_address) {
   *out_address = 0;
-  size = rex::round_up(size, page_size_);
-  alignment = rex::round_up(alignment, page_size_);
+  size = runtime::round_up(size, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
 
   uint32_t low_address = heap_base_;
   if (heap_type_ == memory::HeapType::kGuestVirtual) {
@@ -1493,10 +1493,10 @@ bool BaseHeap::AllocSystemHeap(uint32_t size, uint32_t alignment, uint32_t alloc
 
 bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignment,
                           uint32_t allocation_type, uint32_t protect) {
-  alignment = rex::round_up(alignment, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
   if (base_address % alignment != 0) {
     if (base_address % page_size_ != 0) {
-      REXSYS_ERROR(
+      RTSYS_ERROR(
           "BaseHeap::AllocFixed invalid base alignment: base={:08X} page_size={:08X} "
           "requested_alignment={:08X} heap={:08X}-{:08X}",
           base_address, page_size_, alignment, heap_base_, heap_base_ + (heap_size_ - 1));
@@ -1504,18 +1504,18 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
     }
     // Fixed allocations can only be guaranteed page-aligned. If callers provide
     // a stricter alignment for an already-fixed address, fall back to page size.
-    REXSYS_WARN(
+    RTSYS_WARN(
         "BaseHeap::AllocFixed clamping alignment from {:08X} to page size {:08X} for "
         "base={:08X}",
         alignment, page_size_, base_address);
     alignment = page_size_;
   }
-  size = rex::align(size, alignment);
+  size = runtime::align(size, alignment);
   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
   uint32_t start_page_number = (base_address - heap_base_) >> page_size_shift_;
   uint32_t end_page_number = start_page_number + page_count - 1;
   if (start_page_number >= page_table_.size() || end_page_number > page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::AllocFixed passed out of range address range");
+    RTSYS_ERROR("BaseHeap::AllocFixed passed out of range address range");
     return false;
   }
 
@@ -1532,7 +1532,7 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
     uint32_t state = page_table_[page_number].state;
     if ((allocation_type == memory::kMemoryAllocationReserve) && state) {
       // Already reserved.
-      REXSYS_ERROR(
+      RTSYS_ERROR(
           "BaseHeap::AllocFixed attempting to reserve an already reserved "
           "range");
       return false;
@@ -1541,7 +1541,7 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
         !(state & memory::kMemoryAllocationReserve)) {
       // Attempting a commit-only op on an unreserved page.
       // This may be OK.
-      REXSYS_WARN("BaseHeap::AllocFixed attempting commit on unreserved page");
+      RTSYS_WARN("BaseHeap::AllocFixed attempting commit on unreserved page");
       allocation_type |= memory::kMemoryAllocationReserve;
       break;
     }
@@ -1552,15 +1552,15 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
     // Reserve is not needed, as we are mapped already.
   } else if (page_size_ >= memory_->system_page_size_) {
     auto alloc_type = (allocation_type & memory::kMemoryAllocationCommit)
-                          ? rex::memory::AllocationType::kCommit
-                          : rex::memory::AllocationType::kReserve;
+                          ? runtime::memory::AllocationType::kCommit
+                          : runtime::memory::AllocationType::kReserve;
     void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+        runtime::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
                                 page_count << page_size_shift_, alloc_type,
-                                IsRawPhysicalView(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
+                                IsRawPhysicalView(heap_type_, heap_base_) ? runtime::memory::PageAccess::kReadWrite
                                                                           : ToPageAccess(protect));
     if (!result) {
-      REXSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
+      RTSYS_ERROR("BaseHeap::AllocFixed failed to alloc range from host");
       return false;
     }
   }
@@ -1585,7 +1585,7 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
     return false;
   }
 
-  if (allocation_type != memory::kMemoryAllocationReserve && REXCVAR_GET(scribble_heap) &&
+  if (allocation_type != memory::kMemoryAllocationReserve && RTCVAR_GET(scribble_heap) &&
       (protect & memory::kMemoryProtectWrite)) {
     std::memset(TranslateRelative(start_page_number << page_size_shift_), 0xCD,
                 page_count << page_size_shift_);
@@ -1599,12 +1599,12 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
                           bool top_down, uint32_t* out_address) {
   *out_address = 0;
 
-  alignment = rex::round_up(alignment, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
-  low_address = std::max(heap_base_, rex::align(low_address, alignment));
-  high_address = std::min(heap_base_ + (heap_size_ - 1), rex::align(high_address, alignment));
+  low_address = std::max(heap_base_, runtime::align(low_address, alignment));
+  high_address = std::min(heap_base_ + (heap_size_ - 1), runtime::align(high_address, alignment));
   if (high_address < low_address) {
-    REXSYS_ERROR("BaseHeap::Alloc invalid requested range");
+    RTSYS_ERROR("BaseHeap::Alloc invalid requested range");
     return false;
   }
   uint32_t low_page_number = (low_address - heap_base_) >> page_size_shift_;
@@ -1612,13 +1612,13 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
   low_page_number = std::min(uint32_t(page_table_.size()) - 1, low_page_number);
   high_page_number = std::min(uint32_t(page_table_.size()) - 1, high_page_number);
   if (high_page_number < low_page_number) {
-    REXSYS_ERROR("BaseHeap::Alloc invalid requested page range");
+    RTSYS_ERROR("BaseHeap::Alloc invalid requested page range");
     return false;
   }
 
   uint32_t available_page_count = high_page_number - low_page_number + 1;
   if (!page_count || page_count > available_page_count) {
-    REXSYS_ERROR("BaseHeap::Alloc page count too big for requested range");
+    RTSYS_ERROR("BaseHeap::Alloc page count too big for requested range");
     return false;
   }
 
@@ -1692,7 +1692,7 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
           // At least one page in the range is used, skip to next.
           // We know we'll be starting at least after this page.
           any_taken = true;
-          base_page_number = rex::round_up(page_number + 1, page_scan_stride);
+          base_page_number = runtime::round_up(page_number + 1, page_scan_stride);
           base_page_number -= page_scan_stride;  // cancel out loop logic
           break;
         }
@@ -1707,7 +1707,7 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
   }
   if (start_page_number == UINT_MAX || end_page_number == UINT_MAX) {
     // Out of memory.
-    REXSYS_ERROR("BaseHeap::Alloc failed to find contiguous range");
+    RTSYS_ERROR("BaseHeap::Alloc failed to find contiguous range");
     assert_always("Heap exhausted!");
     return false;
   }
@@ -1717,15 +1717,15 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
     // Reserve is not needed, as we are mapped already.
   } else if (page_size_ >= memory_->system_page_size_) {
     auto alloc_type = (allocation_type & memory::kMemoryAllocationCommit)
-                          ? rex::memory::AllocationType::kCommit
-                          : rex::memory::AllocationType::kReserve;
+                          ? runtime::memory::AllocationType::kCommit
+                          : runtime::memory::AllocationType::kReserve;
     void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+        runtime::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
                                 page_count << page_size_shift_, alloc_type,
-                                IsRawPhysicalView(heap_type_, heap_base_) ? rex::memory::PageAccess::kReadWrite
+                                IsRawPhysicalView(heap_type_, heap_base_) ? runtime::memory::PageAccess::kReadWrite
                                                                           : ToPageAccess(protect));
     if (!result) {
-      REXSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
+      RTSYS_ERROR("BaseHeap::Alloc failed to alloc range from host");
       return false;
     }
   }
@@ -1747,7 +1747,7 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
     return false;
   }
 
-  if (allocation_type != memory::kMemoryAllocationReserve && REXCVAR_GET(scribble_heap) &&
+  if (allocation_type != memory::kMemoryAllocationReserve && RTCVAR_GET(scribble_heap) &&
       (protect & memory::kMemoryProtectWrite)) {
     std::memset(TranslateRelative(start_page_number << page_size_shift_), 0xCD,
                 page_count << page_size_shift_);
@@ -1803,12 +1803,12 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   uint32_t base_page_number = (base_address - heap_base_) >> page_size_shift_;
   auto base_page_entry = page_table_[base_page_number];
   if (base_page_entry.base_address != base_page_number) {
-    REXSYS_ERROR("BaseHeap::Release failed because address is not a region start");
+    RTSYS_ERROR("BaseHeap::Release failed because address is not a region start");
     return false;
   }
 
   if (heap_base_ == 0x00000000 && base_page_number == 0) {
-    REXSYS_ERROR("BaseHeap::Release: Attempt to free 0!");
+    RTSYS_ERROR("BaseHeap::Release: Attempt to free 0!");
     return false;
   }
 
@@ -1825,22 +1825,22 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
     return false;
   }*/
   // Instead, we just protect it, if we can.
-  if (page_size_ == rex::memory::page_size() ||
-      ((base_page_entry.region_page_count << page_size_shift_) % rex::memory::page_size() == 0 &&
-       ((base_page_number << page_size_shift_) % rex::memory::page_size() == 0))) {
+  if (page_size_ == runtime::memory::page_size() ||
+      ((base_page_entry.region_page_count << page_size_shift_) % runtime::memory::page_size() == 0 &&
+       ((base_page_number << page_size_shift_) % runtime::memory::page_size() == 0))) {
     // TODO(benvanik): figure out why games are using memory after releasing
     // it. It's possible this is some virtual/physical stuff where the GPU
     // still can access it.
     // Pages rendues à l'OS (sinon le memfd ne décroît jamais ; vue physique brute comprise : c'est le tas parent qui libère la
     // mémoire des alias A0/C0/E0). Les pages se relisent à zéro : ⚠ tout module chargé par le titre doit être déchargé avant
     // (données statiques → arènes libérées, `dash_title_swap.cpp`).
-    rex::memory::PunchHole(TranslateRelative(base_page_number << page_size_shift_),
+    runtime::memory::PunchHole(TranslateRelative(base_page_number << page_size_shift_),
                            base_page_entry.region_page_count << page_size_shift_);
-    if (REXCVAR_GET(protect_on_release) && !IsRawPhysicalView(heap_type_, heap_base_)) {
-      if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
+    if (RTCVAR_GET(protect_on_release) && !IsRawPhysicalView(heap_type_, heap_base_)) {
+      if (!runtime::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
                                 base_page_entry.region_page_count << page_size_shift_,
-                                rex::memory::PageAccess::kNoAccess, nullptr)) {
-        REXSYS_WARN("BaseHeap::Release failed due to host VirtualProtect failure");
+                                runtime::memory::PageAccess::kNoAccess, nullptr)) {
+        RTSYS_WARN("BaseHeap::Release failed due to host VirtualProtect failure");
       }
     }
   }
@@ -1862,7 +1862,7 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
 
 bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32_t* old_protect) {
   if (!size) {
-    REXSYS_ERROR("BaseHeap::Protect failed due to zero size");
+    RTSYS_ERROR("BaseHeap::Protect failed due to zero size");
     return false;
   }
 
@@ -1880,13 +1880,13 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
 
   uint32_t start_page_number = (address - heap_base_) >> page_size_shift_;
   if (start_page_number >= page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::Protect failed due to out-of-bounds base address {:08X}", address);
+    RTSYS_ERROR("BaseHeap::Protect failed due to out-of-bounds base address {:08X}", address);
     return false;
   }
   uint32_t end_page_number =
       uint32_t((uint64_t(address) + size - 1 - heap_base_) >> page_size_shift_);
   if (end_page_number >= page_table_.size()) {
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "BaseHeap::Protect failed due to out-of-bounds range ({:08X} bytes "
         "from {:08x})",
         size, address);
@@ -1905,11 +1905,11 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
     if (first_base_address == UINT_MAX) {
       first_base_address = page_entry.base_address;
     } else if (first_base_address != page_entry.base_address) {
-      REXSYS_ERROR("BaseHeap::Protect failed due to request spanning regions");
+      RTSYS_ERROR("BaseHeap::Protect failed due to request spanning regions");
       return false;
     }
     if (!(page_entry.state & memory::kMemoryAllocationCommit)) {
-      REXSYS_ERROR("BaseHeap::Protect failed due to uncommitted page");
+      RTSYS_ERROR("BaseHeap::Protect failed due to uncommitted page");
       return false;
     }
   }
@@ -1919,10 +1919,10 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
   if (page_size_ >= memory_->system_page_size_ && !IsRawPhysicalView(heap_type_, heap_base_)) {
     const uint32_t page_count = end_page_number - start_page_number + 1;
     memory::PageAccess old_protect_access;
-    if (!rex::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
+    if (!runtime::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
                               page_count << page_size_shift_, ToPageAccess(protect),
                               old_protect ? &old_protect_access : nullptr)) {
-      REXSYS_ERROR("BaseHeap::Protect failed due to host VirtualProtect failure");
+      RTSYS_ERROR("BaseHeap::Protect failed due to host VirtualProtect failure");
       return false;
     }
 
@@ -1951,7 +1951,7 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
 bool BaseHeap::QueryRegionInfo(uint32_t base_address, HeapAllocationInfo* out_info) {
   uint32_t start_page_number = (base_address - heap_base_) >> page_size_shift_;
   if (start_page_number > page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::QueryRegionInfo base page out of range");
+    RTSYS_ERROR("BaseHeap::QueryRegionInfo base page out of range");
     return false;
   }
 
@@ -2004,7 +2004,7 @@ bool BaseHeap::QueryRegionInfo(uint32_t base_address, HeapAllocationInfo* out_in
 bool BaseHeap::QuerySize(uint32_t address, uint32_t* out_size) {
   uint32_t page_number = (address - heap_base_) >> page_size_shift_;
   if (page_number > page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::QuerySize base page out of range");
+    RTSYS_ERROR("BaseHeap::QuerySize base page out of range");
     *out_size = 0;
     return false;
   }
@@ -2017,7 +2017,7 @@ bool BaseHeap::QuerySize(uint32_t address, uint32_t* out_size) {
 bool BaseHeap::QueryBaseAndSize(uint32_t* in_out_address, uint32_t* out_size) {
   uint32_t page_number = (*in_out_address - heap_base_) >> page_size_shift_;
   if (page_number > page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::QuerySize base page out of range");
+    RTSYS_ERROR("BaseHeap::QuerySize base page out of range");
     *out_size = 0;
     return false;
   }
@@ -2031,7 +2031,7 @@ bool BaseHeap::QueryBaseAndSize(uint32_t* in_out_address, uint32_t* out_size) {
 bool BaseHeap::QueryProtect(uint32_t address, uint32_t* out_protect) {
   uint32_t page_number = (address - heap_base_) >> page_size_shift_;
   if (page_number > page_table_.size()) {
-    REXSYS_ERROR("BaseHeap::QueryProtect base page out of range");
+    RTSYS_ERROR("BaseHeap::QueryProtect base page out of range");
     *out_protect = 0;
     return false;
   }
@@ -2041,10 +2041,10 @@ bool BaseHeap::QueryProtect(uint32_t address, uint32_t* out_protect) {
   return true;
 }
 
-rex::memory::PageAccess BaseHeap::QueryRangeAccess(uint32_t low_address, uint32_t high_address) {
+runtime::memory::PageAccess BaseHeap::QueryRangeAccess(uint32_t low_address, uint32_t high_address) {
   if (low_address > high_address || low_address < heap_base_ ||
       (high_address - heap_base_) >= heap_size_) {
-    return rex::memory::PageAccess::kNoAccess;
+    return runtime::memory::PageAccess::kNoAccess;
   }
   uint32_t low_page_number = (low_address - heap_base_) >> page_size_shift_;
   uint32_t high_page_number = (high_address - heap_base_) >> page_size_shift_;
@@ -2064,11 +2064,11 @@ rex::memory::PageAccess BaseHeap::QueryRangeAccess(uint32_t low_address, uint32_
     }
   }
   if (all_readable && all_writable) {
-    return rex::memory::PageAccess::kReadWrite;
+    return runtime::memory::PageAccess::kReadWrite;
   } else if (all_readable) {
-    return rex::memory::PageAccess::kReadOnly;
+    return runtime::memory::PageAccess::kReadOnly;
   } else {
-    return rex::memory::PageAccess::kNoAccess;
+    return runtime::memory::PageAccess::kNoAccess;
   }
 }
 
@@ -2089,7 +2089,7 @@ void PhysicalHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
                               uint32_t heap_base, uint32_t heap_size, uint32_t page_size,
                               VirtualHeap* parent_heap) {
   uint32_t host_address_offset;
-  if (heap_base >= 0xE0000000 && rex::memory::allocation_granularity() > 0x1000) {
+  if (heap_base >= 0xE0000000 && runtime::memory::allocation_granularity() > 0x1000) {
     host_address_offset = 0x1000;
   } else {
     host_address_offset = 0;
@@ -2098,7 +2098,7 @@ void PhysicalHeap::Initialize(memory::Memory* memory, uint8_t* membase, HeapType
   BaseHeap::Initialize(memory, membase, heap_type, heap_base, heap_size, page_size,
                        host_address_offset);
   parent_heap_ = parent_heap;
-  system_page_size_ = uint32_t(rex::memory::page_size());
+  system_page_size_ = uint32_t(runtime::memory::page_size());
 
   system_page_count_ =
       (size_t(heap_size_) + host_address_offset + (system_page_size_ - 1)) / system_page_size_;
@@ -2114,8 +2114,8 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
   top_down = true;
 
   // Adjust alignment size our page size differs from the parent.
-  size = rex::round_up(size, page_size_);
-  alignment = rex::round_up(alignment, page_size_);
+  size = runtime::round_up(size, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
 
   // Global critical region before heap_mutex_ - see
   // AcquireHostPageReconcileLock for why the order matters.
@@ -2128,7 +2128,7 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
   uint32_t parent_address;
   if (!parent_heap_->AllocRange(parent_heap_start, parent_heap_end, size, alignment,
                                 allocation_type, protect, top_down, &parent_address)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
     return false;
   }
 
@@ -2136,7 +2136,7 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
   // Shouldn't be possible for it to be allocated already.
   uint32_t address = heap_base_ + parent_address - parent_heap_start;
   if (!BaseHeap::AllocFixed(address, size, alignment, allocation_type, protect)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
     // TODO(benvanik): don't leak parent memory.
     return false;
   }
@@ -2147,8 +2147,8 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
 bool PhysicalHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignment,
                               uint32_t allocation_type, uint32_t protect) {
   // Adjust alignment size our page size differs from the parent.
-  size = rex::round_up(size, page_size_);
-  alignment = rex::round_up(alignment, page_size_);
+  size = runtime::round_up(size, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
 
   // Global critical region before heap_mutex_ - see
   // AcquireHostPageReconcileLock for why the order matters.
@@ -2161,7 +2161,7 @@ bool PhysicalHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t ali
   // TODO(benvanik): flag for ensure-not-committed?
   uint32_t parent_base_address = GetPhysicalAddress(base_address);
   if (!parent_heap_->AllocFixed(parent_base_address, size, alignment, allocation_type, protect)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
     return false;
   }
 
@@ -2169,7 +2169,7 @@ bool PhysicalHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t ali
   // Shouldn't be possible for it to be allocated already.
   uint32_t address = heap_base_ + parent_base_address - GetPhysicalAddress(heap_base_);
   if (!BaseHeap::AllocFixed(address, size, page_size_, allocation_type, protect)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
     // TODO(benvanik): don't leak parent memory.
     return false;
   }
@@ -2183,8 +2183,8 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint3
   *out_address = 0;
 
   // Adjust alignment size our page size differs from the parent.
-  size = rex::round_up(size, page_size_);
-  alignment = rex::round_up(alignment, page_size_);
+  size = runtime::round_up(size, page_size_);
+  alignment = runtime::round_up(alignment, page_size_);
 
   // Global critical region before heap_mutex_ - see
   // AcquireHostPageReconcileLock for why the order matters.
@@ -2199,7 +2199,7 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint3
   uint32_t parent_address;
   if (!parent_heap_->AllocRange(parent_low_address, parent_high_address, size, alignment,
                                 allocation_type, protect, top_down, &parent_address)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
     return false;
   }
 
@@ -2207,7 +2207,7 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint3
   // Shouldn't be possible for it to be allocated already.
   uint32_t address = heap_base_ + parent_address - GetPhysicalAddress(heap_base_);
   if (!BaseHeap::AllocFixed(address, size, page_size_, allocation_type, protect)) {
-    REXSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
+    RTSYS_ERROR("PhysicalHeap::Alloc unable to pin physical memory in physical heap");
     // TODO(benvanik): don't leak parent memory.
     return false;
   }
@@ -2225,7 +2225,7 @@ bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
 
   uint32_t parent_address = GetPhysicalAddress(address);
   if (!parent_heap_->Decommit(parent_address, size)) {
-    REXSYS_ERROR("PhysicalHeap::Decommit failed due to parent heap failure");
+    RTSYS_ERROR("PhysicalHeap::Decommit failed due to parent heap failure");
     return false;
   }
 
@@ -2240,7 +2240,7 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
 
   uint32_t parent_base_address = GetPhysicalAddress(base_address);
   if (!parent_heap_->Release(parent_base_address, out_region_size)) {
-    REXSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
+    RTSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
     return false;
   }
 
@@ -2271,7 +2271,7 @@ bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
   }
 
   if (!parent_heap_->Protect(GetPhysicalAddress(address), size, protect, old_protect)) {
-    REXSYS_ERROR("PhysicalHeap::Protect failed due to parent heap failure");
+    RTSYS_ERROR("PhysicalHeap::Protect failed due to parent heap failure");
     return false;
   }
 
@@ -2311,9 +2311,9 @@ void PhysicalHeap::EnableAccessCallbacks(uint32_t physical_address, uint32_t len
 
   // Update callback flags for system pages and make their protection stricter
   // if needed.
-  rex::memory::PageAccess protect_access = enable_data_providers
-                                               ? rex::memory::PageAccess::kNoAccess
-                                               : rex::memory::PageAccess::kReadOnly;
+  runtime::memory::PageAccess protect_access = enable_data_providers
+                                               ? runtime::memory::PageAccess::kNoAccess
+                                               : runtime::memory::PageAccess::kReadOnly;
   uint8_t* protect_base = membase_ + heap_base_;
   uint32_t protect_system_page_first = UINT32_MAX;
   auto global_lock = global_critical_region_.Acquire();
@@ -2342,24 +2342,24 @@ void PhysicalHeap::EnableAccessCallbacks(uint32_t physical_address, uint32_t len
     SystemPageFlagsBlock& page_flags_block = system_page_flags_[i >> 6];
     uint64_t page_flags_bit = uint64_t(1) << (i & 63);
     uint32_t guest_page_number =
-        rex::sat_sub(i * system_page_size_, host_address_offset()) >> page_size_shift_;
+        runtime::sat_sub(i * system_page_size_, host_address_offset()) >> page_size_shift_;
     if (guest_page_number >= page_table_.size()) {
-      REXSYS_ERROR("Access callback page OOB: system_page={} guest_page={} offset=0x{:X}", i,
+      RTSYS_ERROR("Access callback page OOB: system_page={} guest_page={} offset=0x{:X}", i,
                    guest_page_number, host_address_offset());
       assert_always();
       continue;
     }
-    rex::memory::PageAccess current_page_access =
+    runtime::memory::PageAccess current_page_access =
         ToPageAccess(page_table_[guest_page_number].current_protect);
     bool protect_system_page = false;
     // Don't do anything with inaccessible pages - don't protect, don't enable
     // callbacks - because real access violations are needed there. And don't
     // enable invalidation notifications for read-only pages for the same
     // reason.
-    if (current_page_access != rex::memory::PageAccess::kNoAccess) {
+    if (current_page_access != runtime::memory::PageAccess::kNoAccess) {
       // TODO(Triang3l): Enable data providers.
       if (enable_invalidation_notifications) {
-        if (current_page_access != rex::memory::PageAccess::kReadOnly &&
+        if (current_page_access != runtime::memory::PageAccess::kReadOnly &&
             (page_flags_block.notify_on_invalidation & page_flags_bit) == 0) {
           // TODO(Triang3l): Check if data providers are already enabled.
           // If data providers are already enabled for the page, it has even
@@ -2375,14 +2375,14 @@ void PhysicalHeap::EnableAccessCallbacks(uint32_t physical_address, uint32_t len
       }
     } else {
       if (protect_system_page_first != UINT32_MAX) {
-        rex::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
+        runtime::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
                              (i - protect_system_page_first) * system_page_size_, protect_access);
         protect_system_page_first = UINT32_MAX;
       }
     }
   }
   if (protect_system_page_first != UINT32_MAX) {
-    rex::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
+    runtime::memory::Protect(protect_base + protect_system_page_first * system_page_size_,
                          (system_page_last + 1 - protect_system_page_first) * system_page_size_,
                          protect_access);
   }
@@ -2448,10 +2448,10 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
   }
   uint32_t physical_address_offset = GetPhysicalAddress(heap_base_);
   uint32_t physical_address_start =
-      rex::sat_sub(system_page_first * system_page_size_, host_address_offset()) +
+      runtime::sat_sub(system_page_first * system_page_size_, host_address_offset()) +
       physical_address_offset;
   uint32_t physical_length =
-      std::min(rex::sat_sub(system_page_last * system_page_size_ + system_page_size_,
+      std::min(runtime::sat_sub(system_page_last * system_page_size_ + system_page_size_,
                             host_address_offset()) +
                    physical_address_offset - physical_address_start,
                heap_size_ - (physical_address_start - physical_address_offset));
@@ -2467,7 +2467,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
   physical_memory_invalidation_diagnostics_.length = physical_length;
   physical_memory_invalidation_diagnostics_.exact_range = unwatch_exact_range;
   physical_memory_invalidation_diagnostics_.unprotect = unprotect;
-  if (rex::runtime::ThreadState* thread_state = rex::runtime::ThreadState::Get()) {
+  if (runtime::exec::ThreadState* thread_state = runtime::exec::ThreadState::Get()) {
     physical_memory_invalidation_diagnostics_.thread_id = thread_state->thread_id();
     if (PPCContext* ppc_context = thread_state->context()) {
       physical_memory_invalidation_diagnostics_.lr = static_cast<uint32_t>(ppc_context->lr);
@@ -2481,7 +2481,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
     if (!unwatch_exact_range) {
       unwatch_first = std::max(unwatch_first, callback_unwatch_range.first);
       unwatch_last = std::min(
-          unwatch_last, rex::sat_add(callback_unwatch_range.first,
+          unwatch_last, runtime::sat_add(callback_unwatch_range.first,
                                      std::max(callback_unwatch_range.second, uint32_t(1)) - 1));
     }
   }
@@ -2497,8 +2497,8 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
     unwatch_last = std::min(
         unwatch_last, (physical_address_start + physical_length - 1) | (kMaxUnwatchExcess - 1));
     // Convert to heap-relative addresses.
-    unwatch_first = rex::sat_sub(unwatch_first, physical_address_offset);
-    unwatch_last = rex::sat_sub(unwatch_last, physical_address_offset);
+    unwatch_first = runtime::sat_sub(unwatch_first, physical_address_offset);
+    unwatch_last = runtime::sat_sub(unwatch_last, physical_address_offset);
     // Clamp to the heap upper bound.
     unwatch_first = std::min(unwatch_first, heap_size_ - 1);
     unwatch_last = std::min(unwatch_last, heap_size_ - 1);
@@ -2522,9 +2522,9 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
           (system_page_flags_[i >> 6].notify_on_invalidation & (uint64_t(1) << (i & 63))) != 0;
       if (unprotect_page) {
         uint32_t guest_page_number =
-            rex::sat_sub(i * system_page_size_, host_address_offset()) >> page_size_shift_;
+            runtime::sat_sub(i * system_page_size_, host_address_offset()) >> page_size_shift_;
         if (ToPageAccess(page_table_[guest_page_number].current_protect) !=
-            rex::memory::PageAccess::kReadWrite) {
+            runtime::memory::PageAccess::kReadWrite) {
           unprotect_page = false;
         }
       }
@@ -2534,17 +2534,17 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
         }
       } else {
         if (unprotect_system_page_first != UINT32_MAX) {
-          rex::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
+          runtime::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
                                (i - unprotect_system_page_first) * system_page_size_,
-                               rex::memory::PageAccess::kReadWrite);
+                               runtime::memory::PageAccess::kReadWrite);
           unprotect_system_page_first = UINT32_MAX;
         }
       }
     }
     if (unprotect_system_page_first != UINT32_MAX) {
-      rex::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
+      runtime::memory::Protect(protect_base + unprotect_system_page_first * system_page_size_,
                            (system_page_last + 1 - unprotect_system_page_first) * system_page_size_,
-                           rex::memory::PageAccess::kReadWrite);
+                           runtime::memory::PageAccess::kReadWrite);
     }
   }
 
@@ -2566,7 +2566,7 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
 std::unique_lock<std::recursive_mutex> PhysicalHeap::AcquireHostPageReconcileLock() const {
   auto lock = BaseHeap::AcquireHostPageReconcileLock();
   if (!lock.owns_lock() && parent_heap_ && parent_heap_->page_size() < memory_->system_page_size_) {
-    lock = rex::thread::global_critical_region::AcquireDirect();
+    lock = runtime::thread::global_critical_region::AcquireDirect();
   }
   return lock;
 }
@@ -2591,4 +2591,4 @@ uint32_t PhysicalHeap::GetPhysicalAddress(uint32_t address) const {
   return address;
 }
 
-}  // namespace rex::memory
+}  // namespace runtime::memory

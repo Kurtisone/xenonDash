@@ -6,23 +6,23 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-#include <rex/cvar.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/flags.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xtypes.h>
+#include <runtime/cvar.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/flags.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
+namespace runtime::kernel::xboxkrnl {
 
 X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer,
                                uint16_t buffer_size, uint16_t* required_size) {
@@ -41,7 +41,7 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           memory::store_and_swap<uint32_t>(value, 0x00001000);  // USA/Canada
           break;
         default:
-          REXKRNL_WARN("Unimplemented XConfig SECURED setting 0x{:04X}", setting);
+          RTKRNL_WARN("Unimplemented XConfig SECURED setting 0x{:04X}", setting);
           return X_STATUS_INVALID_PARAMETER_2;
       }
       break;
@@ -61,7 +61,7 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           break;
         case 0x0009:  // XCONFIG_USER_LANGUAGE
           setting_size = 4;
-          memory::store_and_swap<uint32_t>(value, REXCVAR_GET(user_language));
+          memory::store_and_swap<uint32_t>(value, RTCVAR_GET(user_language));
           break;
         case 0x000A:  // XCONFIG_USER_VIDEO_FLAGS
           setting_size = 4;
@@ -77,7 +77,7 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           break;
         case 0x000E:  // XCONFIG_USER_COUNTRY
           setting_size = 1;
-          value[0] = static_cast<uint8_t>(REXCVAR_GET(user_country));
+          value[0] = static_cast<uint8_t>(RTCVAR_GET(user_country));
           break;
         case 0x0019:  // XCONFIG_USER_PC_FLAGS
           setting_size = 1;
@@ -85,12 +85,12 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           value[0] = 0x03;
           break;
         default:
-          REXKRNL_WARN("Unimplemented XConfig USER setting 0x{:04X}", setting);
+          RTKRNL_WARN("Unimplemented XConfig USER setting 0x{:04X}", setting);
           return X_STATUS_INVALID_PARAMETER_2;
       }
       break;
     default:
-      REXKRNL_WARN("Unimplemented XConfig category 0x{:04X}", category);
+      RTKRNL_WARN("Unimplemented XConfig category 0x{:04X}", category);
       return X_STATUS_INVALID_PARAMETER_1;
   }
 
@@ -125,7 +125,7 @@ u32 ExGetXConfigSetting_entry(u16 category, u16 setting, mapped_void buffer_ptr,
   return result;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__ExGetXConfigSetting, rex::kernel::xboxkrnl::ExGetXConfigSetting_entry)
-REX_EXPORT_STUB(__imp__ExSetXConfigSetting);
+RT_EXPORT(__imp__ExGetXConfigSetting, runtime::kernel::xboxkrnl::ExGetXConfigSetting_entry)
+RT_EXPORT_STUB(__imp__ExSetXConfigSetting);

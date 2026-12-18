@@ -1,4 +1,4 @@
-"""Compare les imports d'un XEX à ce que le runtime ReXGlue implémente."""
+"""Compare les imports d'un XEX à ce que le runtime Runtime implémente."""
 import sys, re, os, collections
 kdir, imports = sys.argv[1], sys.argv[2]
 names = {}
@@ -10,7 +10,7 @@ for root,_,files in os.walk(kdir):
     for fn in files:
         if not fn.endswith('.cpp'): continue
         t = open(os.path.join(root,fn), errors='ignore').read()
-        for m in re.finditer(r'REX_EXPORT(_STUB\w*)?\(\s*__imp__(\w+)', t):
+        for m in re.finditer(r'RT_EXPORT(_STUB\w*)?\(\s*__imp__(\w+)', t):
             (stub if m.group(1) else impl).add(m.group(2))
 stats = collections.Counter(); rows = []
 for line in open(imports):

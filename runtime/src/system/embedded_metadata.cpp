@@ -9,14 +9,14 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/embedded_metadata.h>
+#include <runtime/embedded_metadata.h>
 
 #include <algorithm>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
-namespace rex {
+namespace runtime {
 namespace {
 
 struct RegisteredEmbeddedMetadataAsset {
@@ -78,4 +78,4 @@ std::optional<EmbeddedMetadataAsset> FindEmbeddedMetadataAsset(
   };
 }
 
-}  // namespace rex
+}  // namespace runtime

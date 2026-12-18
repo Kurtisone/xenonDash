@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,39 +15,39 @@
 #include <unordered_map>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/string.h>
-#include <rex/ui/vulkan/device.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/string.h>
+#include <runtime/ui/vulkan/device.h>
 
-REXCVAR_DEFINE_BOOL(vulkan_require_fragment_stores_and_atomics, true, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_require_fragment_stores_and_atomics, true, "UI/Vulkan",
                     "Deprecated and ignored for parity; fragmentStoresAndAtomics is always "
                     "required for Vulkan GPU emulation")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_robust_buffer_access, true, "UI/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_robust_buffer_access, true, "UI/Vulkan",
                     "Enable robustBufferAccess (bounds checking on all shader buffer accesses, "
                     "including the per-vertex guest memory fetches). Disabling can improve GPU "
                     "performance but out-of-bounds accesses from invalid guest fetch constants "
                     "then return undefined data and may crash the GPU - experimental")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_require_vertex_pipeline_stores_and_atomics, true, "UI/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_require_vertex_pipeline_stores_and_atomics, true, "UI/Vulkan",
                     "Deprecated and ignored for parity; vertexPipelineStoresAndAtomics is always "
                     "required for Vulkan GPU emulation")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 // Apple Silicon / MoltenVK does not expose geometryShader or fillModeNonSolid;
 // default both to false on macOS so the device can still be selected.
-REXCVAR_DEFINE_BOOL(vulkan_require_geometry_shader, !REX_PLATFORM_MAC, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_require_geometry_shader, !RT_PLATFORM_MAC, "UI/Vulkan",
                     "Require geometryShader support for Vulkan GPU emulation (disable to allow "
                     "fallback primitive emulation paths)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_require_fill_mode_non_solid, !REX_PLATFORM_MAC, "UI/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_require_fill_mode_non_solid, !RT_PLATFORM_MAC, "UI/Vulkan",
                     "Require fillModeNonSolid support for Vulkan GPU emulation (disable to "
                     "allow fallback to solid fill for line/point polygon modes)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -109,35 +109,35 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       // Not supported only on the proprietary driver for the Qualcomm
       // Adreno 4xx, where the driver is largely experimental and doesn't expose
       // a lot of the functionality available in the hardware.
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Vulkan device '{}' doesn't support the independentBlend feature "
           "required for GPU emulation",
           properties.deviceName);
       return nullptr;
     }
     if (!supported_features.fragmentStoresAndAtomics) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Vulkan device '{}' doesn't support fragmentStoresAndAtomics, which "
           "is required for Vulkan GPU emulation parity",
           properties.deviceName);
       return nullptr;
     }
     if (!supported_features.vertexPipelineStoresAndAtomics) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
           "is required for Vulkan GPU emulation parity",
           properties.deviceName);
       return nullptr;
     }
-    if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {
-      REXLOG_WARN(
+    if (RTCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {
+      RTLOG_WARN(
           "Vulkan device '{}' doesn't support geometryShader, but "
           "vulkan_require_geometry_shader=true",
           properties.deviceName);
       return nullptr;
     }
-    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid) {
-      REXLOG_WARN(
+    if (RTCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid) {
+      RTLOG_WARN(
           "Vulkan device '{}' doesn't support fillModeNonSolid, but "
           "vulkan_require_fill_mode_non_solid=true",
           properties.deviceName);
@@ -263,7 +263,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
         physical_device, nullptr, &supported_extension_count, nullptr);
     if (get_supported_extension_count_result != VK_SUCCESS &&
         get_supported_extension_count_result != VK_INCOMPLETE) {
-      REXLOG_WARN("Failed to get the Vulkan device '{}' extension count", properties.deviceName);
+      RTLOG_WARN("Failed to get the Vulkan device '{}' extension count", properties.deviceName);
       return nullptr;
     }
     if (supported_extension_count) {
@@ -271,7 +271,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       if (ifn.vkEnumerateDeviceExtensionProperties(physical_device, nullptr,
                                                    &supported_extension_count,
                                                    supported_extensions.data()) != VK_SUCCESS) {
-        REXLOG_WARN("Failed to get the Vulkan device '{}' extensions", properties.deviceName);
+        RTLOG_WARN("Failed to get the Vulkan device '{}' extensions", properties.deviceName);
         return nullptr;
       }
       assert_true(supported_extension_count == supported_extensions.size());
@@ -291,7 +291,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (with_swapchain && !device->extensions_.ext_KHR_swapchain) {
-    REXLOG_WARN("Vulkan device '{}' doesn't support swapchains", properties.deviceName);
+    RTLOG_WARN("Vulkan device '{}' doesn't support swapchains", properties.deviceName);
     return nullptr;
   }
 
@@ -424,7 +424,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     }
 
     if (with_swapchain) {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
       queue_family.may_support_presentation =
           vulkan_instance->extensions().ext_KHR_win32_surface &&
           ifn.vkGetPhysicalDeviceWin32PresentationSupportKHR(physical_device, queue_family_index);
@@ -440,7 +440,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 
   if (first_queue_family_graphics_compute == UINT32_MAX) {
     // Not valid according to the Vulkan specification, but for safety.
-    REXLOG_WARN(
+    RTLOG_WARN(
         "Vulkan device '{}' doesn't provide a graphics and compute queue "
         "family",
         properties.deviceName);
@@ -448,7 +448,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (with_swapchain && !has_presentation_queue_family) {
-    REXLOG_WARN(
+    RTLOG_WARN(
         "Vulkan device '{}' doesn't provide a queue family that supports "
         "presentation",
         properties.deviceName);
@@ -528,70 +528,70 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   device->properties_.driverVersion = properties.driverVersion;
   device->properties_.vendorID = properties.vendorID;
   device->properties_.deviceID = properties.deviceID;
-  rex::string::copy_truncating(device->properties_.deviceName, properties.deviceName,
+  runtime::string::copy_truncating(device->properties_.deviceName, properties.deviceName,
                                sizeof(device->properties_.deviceName));
 
-  REXLOG_INFO(
+  RTLOG_INFO(
       "Vulkan device '{}': API {}.{}.{}, vendor 0x{:04X}, device 0x{:04X}, "
       "driver version 0x{:X}",
       properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion),
       VK_VERSION_MINOR(properties.apiVersion), VK_VERSION_PATCH(properties.apiVersion),
       properties.vendorID, properties.deviceID, properties.driverVersion);
   if (unclamped_api_version != properties.apiVersion) {
-    REXLOG_INFO(
+    RTLOG_INFO(
         "Device supports Vulkan API {}.{}.{}, but the used version is limited "
         "by the instance",
         VK_VERSION_MAJOR(unclamped_api_version), VK_VERSION_MINOR(unclamped_api_version),
         VK_VERSION_PATCH(unclamped_api_version));
   }
 
-  REXLOG_INFO("Enabled Vulkan device extensions:");
+  RTLOG_INFO("Enabled Vulkan device extensions:");
   for (uint32_t enabled_extension_index = 0;
        enabled_extension_index < device_create_info.enabledExtensionCount;
        ++enabled_extension_index) {
-    REXLOG_INFO("* {}", device_create_info.ppEnabledExtensionNames[enabled_extension_index]);
+    RTLOG_INFO("* {}", device_create_info.ppEnabledExtensionNames[enabled_extension_index]);
   }
 
-  REXLOG_INFO("Vulkan device properties and enabled features:");
+  RTLOG_INFO("Vulkan device properties and enabled features:");
 
   VkPhysicalDeviceFeatures enabled_features = {};
   device_create_info.pEnabledFeatures = &enabled_features;
 
 #define XE_UI_VULKAN_LIMIT(name)                     \
   device->properties_.name = properties.limits.name; \
-  REXLOG_INFO("* " #name ": {}", properties.limits.name);
+  RTLOG_INFO("* " #name ": {}", properties.limits.name);
 #define XE_UI_VULKAN_ENUM_LIMIT(name, type)          \
   device->properties_.name = properties.limits.name; \
-  REXLOG_INFO("* " #name ": {}", vk::to_string(vk::type(properties.limits.name)));
+  RTLOG_INFO("* " #name ": {}", vk::to_string(vk::type(properties.limits.name)));
 #define XE_UI_VULKAN_FEATURE(name)                    \
   enabled_features.name = supported_features.name;    \
   device->properties_.name = supported_features.name; \
   if (supported_features.name) {                      \
-    REXLOG_INFO("* " #name);                          \
+    RTLOG_INFO("* " #name);                          \
   }
 #define XE_UI_VULKAN_PROPERTY_2(structure, name) \
   device->properties_.name = structure.name;     \
-  REXLOG_INFO("* " #name ": {}", structure.name);
+  RTLOG_INFO("* " #name ": {}", structure.name);
 #define XE_UI_VULKAN_ENUM_PROPERTY_2(structure, name, type) \
   device->properties_.name = structure.name;                \
-  REXLOG_INFO("* " #name ": {}", vk::to_string(vk::type(structure.name)));
+  RTLOG_INFO("* " #name ": {}", vk::to_string(vk::type(structure.name)));
 #define XE_UI_VULKAN_FEATURE_2(structure, name)        \
   structure.enabled.name = structure.supported.name;   \
   device->properties_.name = structure.supported.name; \
   if (structure.supported.name) {                      \
-    REXLOG_INFO("* " #name);                           \
+    RTLOG_INFO("* " #name);                           \
   }
 #define XE_UI_VULKAN_FEATURE_IMPLIED(name) \
   device->properties_.name = true;         \
-  REXLOG_INFO("* " #name);
+  RTLOG_INFO("* " #name);
 
   if (ext_1_2_KHR_driver_properties) {
     XE_UI_VULKAN_ENUM_PROPERTY_2(properties_1_2_KHR_driver_properties, driverID, DriverId);
-    REXLOG_INFO("* driverName: {}", properties_1_2_KHR_driver_properties.driverName);
+    RTLOG_INFO("* driverName: {}", properties_1_2_KHR_driver_properties.driverName);
     if (properties_1_2_KHR_driver_properties.driverInfo[0]) {
-      REXLOG_INFO("* driverInfo: {}", properties_1_2_KHR_driver_properties.driverInfo);
+      RTLOG_INFO("* driverInfo: {}", properties_1_2_KHR_driver_properties.driverInfo);
     }
-    REXLOG_INFO("* conformanceVersion: {}.{}.{}.{}",
+    RTLOG_INFO("* conformanceVersion: {}.{}.{}.{}",
                 properties_1_2_KHR_driver_properties.conformanceVersion.major,
                 properties_1_2_KHR_driver_properties.conformanceVersion.minor,
                 properties_1_2_KHR_driver_properties.conformanceVersion.subminor,
@@ -640,10 +640,10 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 
   if (with_gpu_emulation) {
     XE_UI_VULKAN_FEATURE(robustBufferAccess)
-    if (!REXCVAR_GET(vulkan_robust_buffer_access)) {
+    if (!RTCVAR_GET(vulkan_robust_buffer_access)) {
       enabled_features.robustBufferAccess = VK_FALSE;
       device->properties_.robustBufferAccess = VK_FALSE;
-      REXLOG_INFO("* robustBufferAccess disabled by vulkan_robust_buffer_access=false");
+      RTLOG_INFO("* robustBufferAccess disabled by vulkan_robust_buffer_access=false");
     }
     XE_UI_VULKAN_FEATURE(fullDrawIndexUint32)
     XE_UI_VULKAN_FEATURE(independentBlend)
@@ -760,7 +760,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   const VkResult device_create_result =
       ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
   if (device_create_result != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "Failed to create a Vulkan logical device from the physical device "
         "'{}': {}",
         properties.deviceName, vk::to_string(vk::Result(device_create_result)));
@@ -778,7 +778,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       (dfn.name = PFN_##name(ifn.vkGetDeviceProcAddr(device->device_, #name))) != nullptr;
 
   // Vulkan 1.0.
-#include <rex/ui/vulkan/functions/device_1_0.inc>
+#include <runtime/ui/vulkan/functions/device_1_0.inc>
 
   // Extensions promoted to a Vulkan version supported by the device.
 #define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name)                                \
@@ -786,12 +786,12 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       (dfn.core_name = PFN_##core_name(ifn.vkGetDeviceProcAddr(device->device_, #core_name))) != \
       nullptr;
   if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
-#include <rex/ui/vulkan/functions/device_1_1_khr_bind_memory2.inc>
-#include <rex/ui/vulkan/functions/device_1_1_khr_get_memory_requirements2.inc>
+#include <runtime/ui/vulkan/functions/device_1_1_khr_bind_memory2.inc>
+#include <runtime/ui/vulkan/functions/device_1_1_khr_get_memory_requirements2.inc>
   }
   if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0)) {
-#include <rex/ui/vulkan/functions/device_1_3_khr_dynamic_rendering.inc>
-#include <rex/ui/vulkan/functions/device_1_3_khr_maintenance4.inc>
+#include <runtime/ui/vulkan/functions/device_1_3_khr_dynamic_rendering.inc>
+#include <runtime/ui/vulkan/functions/device_1_3_khr_maintenance4.inc>
   }
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 
@@ -802,32 +802,32 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
                            ifn.vkGetDeviceProcAddr(device->device_, #extension_name))) != nullptr;
   if (properties.apiVersion < VK_MAKE_API_VERSION(0, 1, 1, 0)) {
     if (device->extensions_.ext_1_1_KHR_get_memory_requirements2) {
-#include <rex/ui/vulkan/functions/device_1_1_khr_get_memory_requirements2.inc>
+#include <runtime/ui/vulkan/functions/device_1_1_khr_get_memory_requirements2.inc>
     }
     if (device->extensions_.ext_1_1_KHR_bind_memory2) {
-#include <rex/ui/vulkan/functions/device_1_1_khr_bind_memory2.inc>
+#include <runtime/ui/vulkan/functions/device_1_1_khr_bind_memory2.inc>
     }
   }
   if (properties.apiVersion < VK_MAKE_API_VERSION(0, 1, 3, 0)) {
     if (device->extensions_.ext_1_3_KHR_dynamic_rendering) {
-#include <rex/ui/vulkan/functions/device_1_3_khr_dynamic_rendering.inc>
+#include <runtime/ui/vulkan/functions/device_1_3_khr_dynamic_rendering.inc>
     }
     if (device->extensions_.ext_1_3_KHR_maintenance4) {
-#include <rex/ui/vulkan/functions/device_1_3_khr_maintenance4.inc>
+#include <runtime/ui/vulkan/functions/device_1_3_khr_maintenance4.inc>
     }
   }
   if (device->extensions_.ext_KHR_swapchain) {
-#include <rex/ui/vulkan/functions/device_khr_swapchain.inc>
+#include <runtime/ui/vulkan/functions/device_khr_swapchain.inc>
   }
   if (device->extensions_.ext_KHR_push_descriptor) {
-#include <rex/ui/vulkan/functions/device_khr_push_descriptor.inc>
+#include <runtime/ui/vulkan/functions/device_khr_push_descriptor.inc>
   }
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 
 #undef XE_UI_VULKAN_FUNCTION
 
   if (!functions_loaded) {
-    REXLOG_ERROR("Failed to get all Vulkan device function pointers for '{}'",
+    RTLOG_ERROR("Failed to get all Vulkan device function pointers for '{}'",
                  properties.deviceName);
     return nullptr;
   }
@@ -886,4 +886,4 @@ VulkanDevice::VulkanDevice(const VulkanInstance* const vulkan_instance,
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

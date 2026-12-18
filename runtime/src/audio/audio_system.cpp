@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -19,62 +19,62 @@
 #include <mutex>
 #include <thread>
 
-#include <rex/assert.h>
-#include <rex/audio/audio_driver.h>
-#include <rex/audio/audio_system.h>
-#include <rex/audio/flags.h>
-#include <rex/audio/xma/decoder.h>
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory/ring_buffer.h>
-#include <rex/stream.h>
-#include <rex/string/buffer.h>
-#include <rex/platform/fpscr.h>
-#include <rex/system/thread_state.h>
-#include <rex/thread.h>
-#include <rex/cvar.h>
+#include <runtime/assert.h>
+#include <runtime/audio/audio_driver.h>
+#include <runtime/audio/audio_system.h>
+#include <runtime/audio/flags.h>
+#include <runtime/audio/xma/decoder.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory/ring_buffer.h>
+#include <runtime/stream.h>
+#include <runtime/string/buffer.h>
+#include <runtime/platform/fpscr.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/thread.h>
+#include <runtime/cvar.h>
 
-REXCVAR_DEFINE_INT32(
+RTCVAR_DEFINE_INT32(
     audio_maxqframes, 16, "Audio",
     "Max buffered audio frames (range 2-64). Lower reduces latency and keeps the guest "
     "audio engine closer to hardware-like lockstep with playback (real hardware double "
     "buffers, ~2); may cause stuttering if too low for the machine.");
 
-REXCVAR_DEFINE_INT32(audio_worker_thread_priority, 1, "Audio",
+RTCVAR_DEFINE_INT32(audio_worker_thread_priority, 1, "Audio",
                      "Native audio worker thread priority (-2 lowest, -1 below normal, 0 normal, "
                      "1 above normal, 2 highest). The worker runs the guest's audio mixing on a "
                      "~5.3 ms deadline; above-normal keeps it scheduled ahead of the busy "
                      "emulation threads to avoid underrun crackle.")
     .range(-2, 2);
 
-REXCVAR_DEFINE_BOOL(audio_worker_stats, false, "Audio",
+RTCVAR_DEFINE_BOOL(audio_worker_stats, false, "Audio",
                     "Log every 5 seconds how the audio worker spent its time: waiting for the "
                     "driver, in the guest's audio callback, and how many callbacks ran")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(audio_silent_realtime, false, "Audio",
+RTCVAR_DEFINE_BOOL(audio_silent_realtime, false, "Audio",
                     "When no audio device opens, still consume the guest's audio frames at "
                     "real-time rate instead of as fast as they come (closer to a machine with "
                     "sound, for testing)");
 
-REXCVAR_DEFINE_INT32(audio_silent_burst, 1, "Audio",
+RTCVAR_DEFINE_INT32(audio_silent_burst, 1, "Audio",
                      "With audio_silent_realtime, consume this many frames at a time, as a "
                      "device with a larger period does (4 = PipeWire's 1024 samples)")
     .range(1, 16);
 
-REXCVAR_DEFINE_STRING(audio_dump_path, "", "Audio",
+RTCVAR_DEFINE_STRING(audio_dump_path, "", "Audio",
                       "Append every audio frame the guest submits to this file, as raw 5.1 "
                       "(256 big-endian floats per channel, channels in sequence), to inspect "
                       "the guest's own mix for clicks or clipping (empty = off)");
 
 namespace {
 
-class SilentAudioDriver final : public rex::audio::AudioDriver {
+class SilentAudioDriver final : public runtime::audio::AudioDriver {
  public:
-  SilentAudioDriver(rex::memory::Memory* memory, rex::thread::Semaphore* semaphore)
+  SilentAudioDriver(runtime::memory::Memory* memory, runtime::thread::Semaphore* semaphore)
       : AudioDriver(memory), semaphore_(semaphore) {
-    if (semaphore_ && REXCVAR_GET(audio_silent_realtime)) {
+    if (semaphore_ && RTCVAR_GET(audio_silent_realtime)) {
       pacer_ = std::thread([this] { PacerMain(); });
     }
   }
@@ -119,7 +119,7 @@ class SilentAudioDriver final : public rex::audio::AudioDriver {
       }
       // A device with a large period (PipeWire's 1024 samples on the Steam
       // Deck) consumes, and so credits, several frames at once.
-      const uint32_t burst = uint32_t(std::clamp(REXCVAR_GET(audio_silent_burst), 1, 16));
+      const uint32_t burst = uint32_t(std::clamp(RTCVAR_GET(audio_silent_burst), 1, 16));
       next = std::max(next + kFramePeriod * burst, std::chrono::steady_clock::now());
       if (cv_.wait_until(lock, next, [this] { return stopping_; })) {
         return;
@@ -130,7 +130,7 @@ class SilentAudioDriver final : public rex::audio::AudioDriver {
     }
   }
 
-  rex::thread::Semaphore* semaphore_;
+  runtime::thread::Semaphore* semaphore_;
   std::thread pacer_;
   std::mutex mutex_;
   std::condition_variable cv_;
@@ -139,18 +139,18 @@ class SilentAudioDriver final : public rex::audio::AudioDriver {
 };
 
 int32_t AudioWorkerNativePriority() {
-  switch (std::clamp(REXCVAR_GET(audio_worker_thread_priority), -2, 2)) {
+  switch (std::clamp(RTCVAR_GET(audio_worker_thread_priority), -2, 2)) {
     case -2:
-      return rex::thread::ThreadPriority::kLowest;
+      return runtime::thread::ThreadPriority::kLowest;
     case -1:
-      return rex::thread::ThreadPriority::kBelowNormal;
+      return runtime::thread::ThreadPriority::kBelowNormal;
     case 1:
-      return rex::thread::ThreadPriority::kAboveNormal;
+      return runtime::thread::ThreadPriority::kAboveNormal;
     case 2:
-      return rex::thread::ThreadPriority::kHighest;
+      return runtime::thread::ThreadPriority::kHighest;
     case 0:
     default:
-      return rex::thread::ThreadPriority::kNormal;
+      return runtime::thread::ThreadPriority::kNormal;
   }
 }
 
@@ -168,13 +168,13 @@ int32_t AudioWorkerNativePriority() {
 // and let the normal AudioSystem handling take it, to prevent duplicate
 // implementations. They can be found in xboxkrnl_audio_xma.cc
 
-namespace rex::audio {
+namespace runtime::audio {
 
 namespace {
 constexpr std::chrono::milliseconds kWorkerShutdownTimeout{500};
 }  // namespace
 
-AudioSystem::AudioSystem(runtime::FunctionDispatcher* function_dispatcher)
+AudioSystem::AudioSystem(exec::FunctionDispatcher* function_dispatcher)
     : memory_(function_dispatcher->memory()),
       function_dispatcher_(function_dispatcher),
       worker_running_(false) {
@@ -182,20 +182,20 @@ AudioSystem::AudioSystem(runtime::FunctionDispatcher* function_dispatcher)
 
   queued_frames_ = std::min(
       static_cast<uint32_t>(kMaximumQueuedFrames),
-      std::max(static_cast<uint32_t>(REXCVAR_GET(audio_maxqframes)), static_cast<uint32_t>(2)));
+      std::max(static_cast<uint32_t>(RTCVAR_GET(audio_maxqframes)), static_cast<uint32_t>(2)));
 
   for (size_t i = 0; i < kMaximumClientCount; ++i) {
-    client_semaphores_[i] = rex::thread::Semaphore::Create(0, queued_frames_);
+    client_semaphores_[i] = runtime::thread::Semaphore::Create(0, queued_frames_);
     assert_not_null(client_semaphores_[i]);
     wait_handles_[i] = client_semaphores_[i].get();
   }
-  shutdown_event_ = rex::thread::Event::CreateAutoResetEvent(false);
+  shutdown_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(shutdown_event_);
   wait_handles_[kMaximumClientCount] = shutdown_event_.get();
 
-  xma_decoder_ = std::make_unique<rex::audio::XmaDecoder>(function_dispatcher_);
+  xma_decoder_ = std::make_unique<runtime::audio::XmaDecoder>(function_dispatcher_);
 
-  resume_event_ = rex::thread::Event::CreateAutoResetEvent(false);
+  resume_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(resume_event_);
 }
 
@@ -238,11 +238,11 @@ void AudioSystem::WorkerThreadMain() {
   StatsClock::duration stats_wait{}, stats_callback{}, stats_callback_max{};
   uint32_t stats_waits = 0, stats_callbacks = 0;
   while (worker_running_) {
-    const bool stats_enabled = REXCVAR_GET(audio_worker_stats);
+    const bool stats_enabled = RTCVAR_GET(audio_worker_stats);
     if (stats_enabled && StatsClock::now() - stats_start >= std::chrono::seconds(5)) {
       using Ms = std::chrono::duration<double, std::milli>;
       const double window_ms = Ms(StatsClock::now() - stats_start).count();
-      REXAPU_INFO(
+      RTAPU_INFO(
           "Audio worker ({:.1f}s): waits={} waiting={:.0f}% callbacks={} ({:.1f}/s) "
           "in_callback={:.0f}% callback_avg={:.3f}ms max={:.3f}ms",
           window_ms / 1000.0, stats_waits, 100.0 * Ms(stats_wait).count() / window_ms,
@@ -258,20 +258,20 @@ void AudioSystem::WorkerThreadMain() {
     // These handles signify the number of submitted samples. Once we reach
     // 64 samples, we wait until our audio backend releases a semaphore
     // (signaling a sample has finished playing)
-    auto result = rex::thread::WaitAny(wait_handles_, rex::countof(wait_handles_), true,
+    auto result = runtime::thread::WaitAny(wait_handles_, runtime::countof(wait_handles_), true,
                                        std::chrono::milliseconds(500));
     if (stats_enabled) {
       stats_wait += StatsClock::now() - wait_start;
       stats_waits++;
     }
-    if (result.first == rex::thread::WaitResult::kFailed) {
-      REXAPU_WARN("AudioWorker: WaitAny failed");
+    if (result.first == runtime::thread::WaitResult::kFailed) {
+      RTAPU_WARN("AudioWorker: WaitAny failed");
       continue;
     }
 
-    if (result.first == rex::thread::WaitResult::kTimeout) {
+    if (result.first == runtime::thread::WaitResult::kTimeout) {
       if (diag_pump_count < 5) {
-        REXAPU_NOISY_DEBUG("AudioWorker: WaitAny timed out (no semaphore signals)");
+        RTAPU_NOISY_DEBUG("AudioWorker: WaitAny timed out (no semaphore signals)");
       }
     }
 
@@ -287,7 +287,7 @@ void AudioSystem::WorkerThreadMain() {
 
     // Number of clients pumped
     bool pumped = false;
-    if (result.first == rex::thread::WaitResult::kSuccess) {
+    if (result.first == runtime::thread::WaitResult::kSuccess) {
       auto index = result.second;
 
       auto global_lock = global_critical_region_.Acquire();
@@ -297,14 +297,14 @@ void AudioSystem::WorkerThreadMain() {
 
       if (client_callback) {
         if (diag_pump_count < 10) {
-          REXAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}",
+          RTAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}",
                        client_callback, client_callback_arg, index);
         }
-        SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
+        SCOPE_profile_cpu_i("apu", "runtime::audio::AudioSystem->client_callback");
         uint64_t args[] = {client_callback_arg};
         const auto callback_start = StatsClock::now();
         function_dispatcher_->Execute(worker_thread_->thread_state(), client_callback, args,
-                                      rex::countof(args));
+                                      runtime::countof(args));
         if (stats_enabled) {
           const auto callback_time = StatsClock::now() - callback_start;
           stats_callback += callback_time;
@@ -316,19 +316,19 @@ void AudioSystem::WorkerThreadMain() {
         // thread then traps (seen as STATUS_FLOAT_INEXACT_RESULT in the gap
         // logging below). Re-mask before doing any host-side work.
         {
-          const uint32_t csr = rex::platform::FPSCRPlatform::getcsr();
+          const uint32_t csr = runtime::platform::FPSCRPlatform::getcsr();
           uint32_t masked = csr;
-          rex::platform::FPSCRPlatform::InitHostExceptions(masked);
+          runtime::platform::FPSCRPlatform::InitHostExceptions(masked);
           if (csr != masked) {
-            rex::platform::FPSCRPlatform::setcsr(masked);
+            runtime::platform::FPSCRPlatform::setcsr(masked);
           }
         }
         if (diag_pump_count < 10) {
-          REXAPU_DEBUG("AudioWorker: callback returned for client {}", index);
+          RTAPU_DEBUG("AudioWorker: callback returned for client {}", index);
         }
         diag_pump_count++;
       } else {
-        REXAPU_DEBUG("AudioWorker: semaphore signaled for client {} but callback is 0", index);
+        RTAPU_DEBUG("AudioWorker: semaphore signaled for client {} but callback is 0", index);
       }
 
       pumped = true;
@@ -340,7 +340,7 @@ void AudioSystem::WorkerThreadMain() {
 
     if (!pumped) {
       SCOPE_profile_cpu_i("apu", "Sleep");
-      rex::thread::Sleep(std::chrono::milliseconds(500));
+      runtime::thread::Sleep(std::chrono::milliseconds(500));
     }
   }
   worker_running_ = false;
@@ -378,11 +378,11 @@ void AudioSystem::Shutdown() {
     // guest objects (e.g. KeWaitForMultipleObjects), so terminating is the last
     // resort. Give it a chance to unwind first: TerminateThread abandons any
     // lock the thread holds, including the CRT heap lock.
-    rex::thread::Thread* host_thread = worker_thread_->thread();
-    bool exited = host_thread && rex::thread::Wait(host_thread, false, kWorkerShutdownTimeout) ==
-                                     rex::thread::WaitResult::kSuccess;
+    runtime::thread::Thread* host_thread = worker_thread_->thread();
+    bool exited = host_thread && runtime::thread::Wait(host_thread, false, kWorkerShutdownTimeout) ==
+                                     runtime::thread::WaitResult::kSuccess;
     if (!exited) {
-      REXAPU_WARN("Audio worker did not exit within {} ms; terminating",
+      RTAPU_WARN("Audio worker did not exit within {} ms; terminating",
                   kWorkerShutdownTimeout.count());
       worker_thread_->Terminate(0);
     }
@@ -403,13 +403,13 @@ void AudioSystem::Shutdown() {
 }
 
 X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg, size_t* out_index) {
-  REXAPU_DEBUG("AudioSystem::RegisterClient: callback={:08X} callback_arg={:08X}", callback,
+  RTAPU_DEBUG("AudioSystem::RegisterClient: callback={:08X} callback_arg={:08X}", callback,
                callback_arg);
   auto global_lock = global_critical_region_.Acquire();
 
   auto index = FindFreeClient();
   assert_true(index >= 0);
-  REXAPU_DEBUG("AudioSystem::RegisterClient: using client index={} queued_frames={}", index,
+  RTAPU_DEBUG("AudioSystem::RegisterClient: using client index={} queued_frames={}", index,
                queued_frames_);
 
   auto client_semaphore = client_semaphores_[index].get();
@@ -419,7 +419,7 @@ X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg, s
   AudioDriver* driver;
   auto result = CreateDriver(index, client_semaphore, &driver);
   if (XFAILED(result)) {
-    REXAPU_WARN(
+    RTAPU_WARN(
         "AudioSystem::RegisterClient: audio driver creation failed with status {:08X}; "
         "using silent audio fallback",
         result);
@@ -444,7 +444,7 @@ void AudioSystem::SubmitFrame(size_t index, uint32_t samples_ptr) {
 
   static uint32_t submit_count = 0;
   if (submit_count < 10) {
-    REXAPU_DEBUG("AudioSystem::SubmitFrame called: index={} samples_ptr={:08X}", index,
+    RTAPU_DEBUG("AudioSystem::SubmitFrame called: index={} samples_ptr={:08X}", index,
                  samples_ptr);
     submit_count++;
   }
@@ -453,14 +453,14 @@ void AudioSystem::SubmitFrame(size_t index, uint32_t samples_ptr) {
   assert_true(index < kMaximumClientCount);
   assert_true(clients_[index].driver != NULL);
 
-  const std::string dump_path = REXCVAR_GET(audio_dump_path);
+  const std::string dump_path = RTCVAR_GET(audio_dump_path);
   if (!dump_path.empty()) {
     static FILE* dump_file = [&dump_path] {
       FILE* file = std::fopen(dump_path.c_str(), "ab");
       if (file) {
-        REXAPU_INFO("Recording the guest's audio frames to {}", dump_path);
+        RTAPU_INFO("Recording the guest's audio frames to {}", dump_path);
       } else {
-        REXAPU_ERROR("Can't open audio_dump_path {}: {}", dump_path, std::strerror(errno));
+        RTAPU_ERROR("Can't open audio_dump_path {}: {}", dump_path, std::strerror(errno));
       }
       return file;
     }();
@@ -483,11 +483,11 @@ void AudioSystem::UnregisterClient(size_t index) {
 
   // Drain the semaphore of its count.
   auto client_semaphore = client_semaphores_[index].get();
-  rex::thread::WaitResult wait_result;
+  runtime::thread::WaitResult wait_result;
   do {
-    wait_result = rex::thread::Wait(client_semaphore, false, std::chrono::milliseconds(0));
-  } while (wait_result == rex::thread::WaitResult::kSuccess);
-  assert_true(wait_result == rex::thread::WaitResult::kTimeout);
+    wait_result = runtime::thread::Wait(client_semaphore, false, std::chrono::milliseconds(0));
+  } while (wait_result == runtime::thread::WaitResult::kSuccess);
+  assert_true(wait_result == runtime::thread::WaitResult::kTimeout);
 }
 
 bool AudioSystem::Save(stream::ByteStream* stream) {
@@ -520,7 +520,7 @@ bool AudioSystem::Save(stream::ByteStream* stream) {
 
 bool AudioSystem::Restore(stream::ByteStream* stream) {
   if (stream->Read<uint32_t>() != kAudioSaveSignature) {
-    REXAPU_ERROR("AudioSystem::Restore - Invalid magic value!");
+    RTAPU_ERROR("AudioSystem::Restore - Invalid magic value!");
     return false;
   }
 
@@ -549,7 +549,7 @@ bool AudioSystem::Restore(stream::ByteStream* stream) {
     AudioDriver* driver = nullptr;
     auto status = CreateDriver(id, client_semaphore, &driver);
     if (XFAILED(status)) {
-      REXAPU_WARN(
+      RTAPU_WARN(
           "AudioSystem::Restore - Call to CreateDriver failed with status "
           "{:08X}; using silent audio fallback",
           status);
@@ -587,4 +587,4 @@ void AudioSystem::Resume() {
   xma_decoder_->Resume();
 }
 
-}  // namespace rex::audio
+}  // namespace runtime::audio

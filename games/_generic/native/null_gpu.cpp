@@ -16,11 +16,11 @@
 #include <cstdlib>
 #include <thread>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "d3d_profile.generated.h"
 #include "xd_project.h"
@@ -37,7 +37,7 @@ std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
 void Loop() {
-  auto* mem = rex::system::kernel_memory();
+  auto* mem = runtime::system::kernel_memory();
   // Mode flux de commandes : le bloc de retour est ecrit par le lecteur (EVENT_WRITE_SHD / MEM_WRITE de l'anneau), a la place du GPU ;
   // le publier d'office laisserait D3D reutiliser anneau, tampons indirects et memoire dynamique avant leur lecture. XD_PM4_FAKE_FENCE=1
   // rend l'ancienne publication permanente (mesure A/B).
@@ -69,18 +69,18 @@ void AddDevice(uint32_t dev) {
   }
 }
 
-rex::system::object_ref<rex::system::XHostThread> g_vblank;
+runtime::system::object_ref<runtime::system::XHostThread> g_vblank;
 void StartVblank(uint32_t dev) {
-  g_vblank = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(rex::system::kernel_state(), 128 * 1024, 0, [dev]() {
+  g_vblank = runtime::system::object_ref<runtime::system::XHostThread>(
+      new runtime::system::XHostThread(runtime::system::kernel_state(), 128 * 1024, 0, [dev]() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
           next += std::chrono::microseconds(16667);
           std::this_thread::sleep_until(next);
-          auto* t = rex::system::XThread::GetCurrentThread();
+          auto* t = runtime::system::XThread::GetCurrentThread();
           t->SetActiveCpu(2);
           uint64_t args[] = {dev};
-          rex::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), xd_profile::kNull_vblank_handler,
+          runtime::system::kernel_state()->function_dispatcher()->ExecuteInterrupt(t->thread_state(), xd_profile::kNull_vblank_handler,
                                                                                args, 1);
         }
         return 0;
@@ -124,11 +124,11 @@ std::mutex g_cb_mu;
 std::condition_variable g_cb_cv;
 std::deque<GpuCallback> g_cb_queue;
 bool g_cb_started = false;
-rex::system::object_ref<rex::system::XHostThread> g_cb_thread;
+runtime::system::object_ref<runtime::system::XHostThread> g_cb_thread;
 
 void CallbackLoop() {
-  auto* ks = rex::system::kernel_state();
-  auto* t = rex::system::XThread::GetCurrentThread();
+  auto* ks = runtime::system::kernel_state();
+  auto* t = runtime::system::XThread::GetCurrentThread();
   uint64_t run = 0;
   for (;;) {
     GpuCallback cb;
@@ -144,7 +144,7 @@ void CallbackLoop() {
     else
       ks->function_dispatcher()->Execute(t->thread_state(), cb.fn, args, 1);
     if (++run <= 3 || run % 1000 == 0)
-      REXLOG_INFO("native_gpu: rappel GPU #{} : type {} fonction {:08X} contexte {:08X}", run, cb.type, cb.fn, cb.context);
+      RTLOG_INFO("native_gpu: rappel GPU #{} : type {} fonction {:08X} contexte {:08X}", run, cb.type, cb.fn, cb.context);
   }
 }
 }  // namespace
@@ -156,8 +156,8 @@ void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context) {
     g_cb_queue.push_back({type, fn, context});
     if (!g_cb_started) {
       g_cb_started = true;
-      g_cb_thread = rex::system::object_ref<rex::system::XHostThread>(
-          new rex::system::XHostThread(rex::system::kernel_state(), 256 * 1024, 0, [] {
+      g_cb_thread = runtime::system::object_ref<runtime::system::XHostThread>(
+          new runtime::system::XHostThread(runtime::system::kernel_state(), 256 * 1024, 0, [] {
             CallbackLoop();
             return 0;
           }));

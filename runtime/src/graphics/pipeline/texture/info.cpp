@@ -6,22 +6,22 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/hash.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/hash.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
-using namespace rex::graphics::xenos;
+using namespace runtime::graphics::xenos;
 
 bool TextureInfo::Prepare(const xe_gpu_texture_fetch_t& fetch, TextureInfo* out_info) {
   // https://msdn.microsoft.com/en-us/library/windows/desktop/cc308051(v=vs.85).aspx
@@ -120,7 +120,7 @@ bool TextureInfo::PrepareResolve(uint32_t physical_address, xenos::TextureFormat
 }
 
 uint32_t TextureInfo::GetMaxMipLevels() const {
-  return 1 + rex::log2_floor(std::max({width + 1, height + 1, depth + 1}));
+  return 1 + runtime::log2_floor(std::max({width + 1, height + 1, depth + 1}));
 }
 
 const TextureExtent TextureInfo::GetMipExtent(uint32_t mip, bool is_guest) const {
@@ -129,8 +129,8 @@ const TextureExtent TextureInfo::GetMipExtent(uint32_t mip, bool is_guest) const
   }
   uint32_t mip_width, mip_height;
   if (is_guest) {
-    mip_width = rex::next_pow2(width + 1) >> mip;
-    mip_height = rex::next_pow2(height + 1) >> mip;
+    mip_width = runtime::next_pow2(width + 1) >> mip;
+    mip_height = runtime::next_pow2(height + 1) >> mip;
   } else {
     mip_width = std::max(1u, (width + 1) >> mip);
     mip_height = std::max(1u, (height + 1) >> mip);
@@ -147,8 +147,8 @@ void TextureInfo::GetMipSize(uint32_t mip, uint32_t* out_width, uint32_t* out_he
     *out_height = height + 1;
     return;
   }
-  uint32_t width_pow2 = rex::next_pow2(width + 1);
-  uint32_t height_pow2 = rex::next_pow2(height + 1);
+  uint32_t width_pow2 = runtime::next_pow2(width + 1);
+  uint32_t height_pow2 = runtime::next_pow2(height + 1);
   *out_width = std::max(width_pow2 >> mip, 1u);
   *out_height = std::max(height_pow2 >> mip, 1u);
 }
@@ -188,8 +188,8 @@ uint32_t TextureInfo::GetMipLocation(uint32_t mip, uint32_t* offset_x, uint32_t*
     return address_base + address_offset;
   }
 
-  uint32_t width_pow2 = rex::next_pow2(width + 1);
-  uint32_t height_pow2 = rex::next_pow2(height + 1);
+  uint32_t width_pow2 = runtime::next_pow2(width + 1);
+  uint32_t height_pow2 = runtime::next_pow2(height + 1);
 
   // Walk forward to find the address of the mip.
   uint32_t packed_mip_base = 1;
@@ -247,8 +247,8 @@ bool TextureInfo::GetPackedTileOffset(uint32_t width, uint32_t height,
   // The minimum dimension is what matters most: if either width or height
   // is <= 16 this mode kicks in.
 
-  uint32_t log2_width = rex::log2_ceil(width);
-  uint32_t log2_height = rex::log2_ceil(height);
+  uint32_t log2_width = runtime::log2_ceil(width);
+  uint32_t log2_height = runtime::log2_ceil(height);
   if (std::min(log2_width, log2_height) > 4) {
     // Too big, not packed.
     *offset_x = 0;
@@ -291,7 +291,7 @@ bool TextureInfo::GetPackedTileOffset(int packed_tile, uint32_t* offset_x,
     *offset_y = 0;
     return false;
   }
-  return GetPackedTileOffset(rex::next_pow2(width + 1), rex::next_pow2(height + 1), format_info(),
+  return GetPackedTileOffset(runtime::next_pow2(width + 1), runtime::next_pow2(height + 1), format_info(),
                              packed_tile, offset_x, offset_y);
 }
 
@@ -347,8 +347,8 @@ void TextureInfo::SetupMemoryInfo(uint32_t base_address, uint32_t mip_address) {
     return;
   }
 
-  uint32_t width_pow2 = rex::next_pow2(width + 1);
-  uint32_t height_pow2 = rex::next_pow2(height + 1);
+  uint32_t width_pow2 = runtime::next_pow2(width + 1);
+  uint32_t height_pow2 = runtime::next_pow2(height + 1);
 
   // Walk forward to find the address of the mip.
   uint32_t packed_mip_base = std::max(1u, mip_min_level);
@@ -363,4 +363,4 @@ void TextureInfo::SetupMemoryInfo(uint32_t base_address, uint32_t mip_address) {
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

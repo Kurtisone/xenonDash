@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,39 +15,39 @@
 #include <sstream>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/perf/counter.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/graphics_system.h>
-#include <rex/graphics/d3d12/shader.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/xenos.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
-#include <rex/ui/d3d12/d3d12_presenter.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/perf/counter.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/graphics_system.h>
+#include <runtime/graphics/d3d12/shader.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/memory/utils.h>
+#include <runtime/ui/d3d12/d3d12_presenter.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-REXCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+RTCVAR_DEFINE_BOOL(d3d12_bindless, true, "GPU/D3D12", "Use bindless resources where available")
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(d3d12_readback_memexport, false, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_readback_memexport, false, "GPU/D3D12",
                     "Read data written by memory export in shaders on the CPU")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(d3d12_readback_resolve, false, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_readback_resolve, false, "GPU/D3D12",
                     "Read render-to-texture results on the CPU")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
                     "Submit command list when PM4 primary buffer ends")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -152,11 +152,11 @@ void D3D12CommandProcessor::InitializeShaderStorage(const std::filesystem::path&
 
 bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader,
                                                                uint32_t packet, uint32_t count) {
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
     return CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
   }
 
-  const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEED);
+  const uint32_t kQueryFinished = runtime::byte_swap(0xFFFFFEED);
   assert_true(count == 1);
   uint32_t initiator = reader->ReadAndSwap<uint32_t>();
   WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
@@ -170,7 +170,7 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
   }
 
   auto write_fallback_result = [sample_counts, kQueryFinished]() -> bool {
-    auto fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
+    auto fake_sample_count = RTCVAR_GET(query_occlusion_fake_sample_count);
     if (fake_sample_count < 0) {
       return true;
     }
@@ -466,7 +466,7 @@ ID3D12RootSignature* D3D12CommandProcessor::GetRootSignature(const DxbcShader* v
   ID3D12RootSignature* root_signature =
       ui::d3d12::util::CreateRootSignature(GetD3D12Provider(), desc);
   if (root_signature == nullptr) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a root signature with {} pixel textures, {} pixel "
         "samplers, {} vertex textures and {} vertex samplers",
         texture_count_pixel, sampler_count_pixel, texture_count_vertex, sampler_count_vertex);
@@ -729,7 +729,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestScratchGPUBuffer(uint32_t size,
     return scratch_buffer_;
   }
 
-  size = rex::align(size, kScratchBufferSizeIncrement);
+  size = runtime::align(size, kScratchBufferSizeIncrement);
 
   const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
@@ -740,7 +740,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestScratchGPUBuffer(uint32_t size,
   if (FAILED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault,
                                              provider.GetHeapFlagCreateNotZeroed(), &buffer_desc,
                                              state, nullptr, IID_PPV_ARGS(&buffer)))) {
-    REXGPU_ERROR("Failed to create a {} MB scratch GPU buffer", size >> 20);
+    RTGPU_ERROR("Failed to create a {} MB scratch GPU buffer", size >> 20);
     return nullptr;
   }
   if (scratch_buffer_ != nullptr) {
@@ -856,7 +856,7 @@ std::string D3D12CommandProcessor::GetWindowTitleText() const {
 
 bool D3D12CommandProcessor::SetupContext() {
   if (!CommandProcessor::SetupContext()) {
-    REXGPU_ERROR("Failed to initialize base command processor context");
+    RTGPU_ERROR("Failed to initialize base command processor context");
     return false;
   }
   InvalidateAllVertexBufferResidency();
@@ -868,16 +868,16 @@ bool D3D12CommandProcessor::SetupContext() {
 
   fence_completion_event_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
   if (fence_completion_event_ == nullptr) {
-    REXGPU_ERROR("Failed to create the fence completion event");
+    RTGPU_ERROR("Failed to create the fence completion event");
     return false;
   }
   if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&submission_fence_)))) {
-    REXGPU_ERROR("Failed to create the submission fence");
+    RTGPU_ERROR("Failed to create the submission fence");
     return false;
   }
   if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
                                  IID_PPV_ARGS(&queue_operations_since_submission_fence_)))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the fence for awaiting queue operations done since "
         "the latest submission");
     return false;
@@ -888,7 +888,7 @@ bool D3D12CommandProcessor::SetupContext() {
   ID3D12CommandAllocator* command_allocator;
   if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                             IID_PPV_ARGS(&command_allocator)))) {
-    REXGPU_ERROR("Failed to create a command allocator");
+    RTGPU_ERROR("Failed to create a command allocator");
     return false;
   }
   command_allocator_writable_first_ = new CommandAllocator;
@@ -898,7 +898,7 @@ bool D3D12CommandProcessor::SetupContext() {
   command_allocator_writable_last_ = command_allocator_writable_first_;
   if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, command_allocator,
                                        nullptr, IID_PPV_ARGS(&command_list_)))) {
-    REXGPU_ERROR("Failed to create the graphics command list");
+    RTGPU_ERROR("Failed to create the graphics command list");
     return false;
   }
   // Initially in open state, wait until a deferred command list submission.
@@ -906,7 +906,7 @@ bool D3D12CommandProcessor::SetupContext() {
   // Optional - added in Creators Update (SDK 10.0.15063.0).
   command_list_->QueryInterface(IID_PPV_ARGS(&command_list_1_));
 
-  bindless_resources_used_ = REXCVAR_GET(d3d12_bindless) &&
+  bindless_resources_used_ = RTCVAR_GET(d3d12_bindless) &&
                              provider.GetResourceBindingTier() >= D3D12_RESOURCE_BINDING_TIER_2;
 
   // Get the draw resolution scale for the render target cache and the texture
@@ -919,7 +919,7 @@ bool D3D12CommandProcessor::SetupContext() {
     draw_resolution_scale_not_clamped = false;
   }
   if (!draw_resolution_scale_not_clamped) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "The requested draw resolution scale is not supported by the device or "
         "the emulator, reducing to {}x{}",
         draw_resolution_scale_x, draw_resolution_scale_y);
@@ -927,7 +927,7 @@ bool D3D12CommandProcessor::SetupContext() {
 
   shared_memory_ = std::make_unique<D3D12SharedMemory>(*this, *memory_);
   if (!shared_memory_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize shared memory");
+    RTGPU_ERROR("Failed to initialize shared memory");
     return false;
   }
 
@@ -937,7 +937,7 @@ bool D3D12CommandProcessor::SetupContext() {
       *register_file_, *memory_, draw_resolution_scale_x, draw_resolution_scale_y, *this,
       bindless_resources_used_);
   if (!render_target_cache_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize the render target cache");
+    RTGPU_ERROR("Failed to initialize the render target cache");
     return false;
   }
 
@@ -953,7 +953,7 @@ bool D3D12CommandProcessor::SetupContext() {
     view_bindless_heap_desc.NodeMask = 0;
     if (FAILED(device->CreateDescriptorHeap(&view_bindless_heap_desc,
                                             IID_PPV_ARGS(&view_bindless_heap_)))) {
-      REXGPU_ERROR("Failed to create the bindless CBV/SRV/UAV descriptor heap");
+      RTGPU_ERROR("Failed to create the bindless CBV/SRV/UAV descriptor heap");
       return false;
     }
     view_bindless_heap_cpu_start_ = view_bindless_heap_->GetCPUDescriptorHandleForHeapStart();
@@ -967,7 +967,7 @@ bool D3D12CommandProcessor::SetupContext() {
     sampler_bindless_heap_desc.NodeMask = 0;
     if (FAILED(device->CreateDescriptorHeap(&sampler_bindless_heap_desc,
                                             IID_PPV_ARGS(&sampler_bindless_heap_current_)))) {
-      REXGPU_ERROR("Failed to create the bindless sampler descriptor heap");
+      RTGPU_ERROR("Failed to create the bindless sampler descriptor heap");
       return false;
     }
     sampler_bindless_heap_cpu_start_ =
@@ -1065,7 +1065,7 @@ bool D3D12CommandProcessor::SetupContext() {
       auto& parameter = root_parameters_bindless[kRootParameter_Bindless_SharedMemory];
       parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
       parameter.DescriptorTable.NumDescriptorRanges =
-          uint32_t(rex::countof(root_shared_memory_view_ranges));
+          uint32_t(runtime::countof(root_shared_memory_view_ranges));
       parameter.DescriptorTable.pDescriptorRanges = root_shared_memory_view_ranges;
       parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
       {
@@ -1112,7 +1112,7 @@ bool D3D12CommandProcessor::SetupContext() {
       // EDRAM.
       if (render_target_cache_->GetPath() == RenderTargetCache::Path::kPixelShaderInterlock) {
         assert_true(parameter.DescriptorTable.NumDescriptorRanges <
-                    rex::countof(root_bindless_view_ranges));
+                    runtime::countof(root_bindless_view_ranges));
         auto& range = root_bindless_view_ranges[parameter.DescriptorTable.NumDescriptorRanges++];
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
         range.NumDescriptors = 1;
@@ -1126,7 +1126,7 @@ bool D3D12CommandProcessor::SetupContext() {
       // 2D array textures.
       {
         assert_true(parameter.DescriptorTable.NumDescriptorRanges <
-                    rex::countof(root_bindless_view_ranges));
+                    runtime::countof(root_bindless_view_ranges));
         auto& range = root_bindless_view_ranges[parameter.DescriptorTable.NumDescriptorRanges++];
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = UINT_MAX;
@@ -1137,7 +1137,7 @@ bool D3D12CommandProcessor::SetupContext() {
       // 3D textures.
       {
         assert_true(parameter.DescriptorTable.NumDescriptorRanges <
-                    rex::countof(root_bindless_view_ranges));
+                    runtime::countof(root_bindless_view_ranges));
         auto& range = root_bindless_view_ranges[parameter.DescriptorTable.NumDescriptorRanges++];
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = UINT_MAX;
@@ -1148,7 +1148,7 @@ bool D3D12CommandProcessor::SetupContext() {
       // Cube textures.
       {
         assert_true(parameter.DescriptorTable.NumDescriptorRanges <
-                    rex::countof(root_bindless_view_ranges));
+                    runtime::countof(root_bindless_view_ranges));
         auto& range = root_bindless_view_ranges[parameter.DescriptorTable.NumDescriptorRanges++];
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = UINT_MAX;
@@ -1160,7 +1160,7 @@ bool D3D12CommandProcessor::SetupContext() {
     root_signature_bindless_vs_ =
         ui::d3d12::util::CreateRootSignature(provider, root_signature_bindless_desc);
     if (!root_signature_bindless_vs_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create the global root signature for bindless resources, "
           "the version for use without tessellation");
       return false;
@@ -1172,7 +1172,7 @@ bool D3D12CommandProcessor::SetupContext() {
     root_signature_bindless_ds_ =
         ui::d3d12::util::CreateRootSignature(provider, root_signature_bindless_desc);
     if (!root_signature_bindless_ds_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create the global root signature for bindless resources, "
           "the version for use with tessellation");
       return false;
@@ -1182,7 +1182,7 @@ bool D3D12CommandProcessor::SetupContext() {
   primitive_processor_ =
       std::make_unique<D3D12PrimitiveProcessor>(*register_file_, *memory_, *shared_memory_, *this);
   if (!primitive_processor_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize the geometric primitive processor");
+    RTGPU_ERROR("Failed to initialize the geometric primitive processor");
     return false;
   }
 
@@ -1190,14 +1190,14 @@ bool D3D12CommandProcessor::SetupContext() {
       D3D12TextureCache::Create(*register_file_, *shared_memory_, draw_resolution_scale_x,
                                 draw_resolution_scale_y, *this, bindless_resources_used_);
   if (!texture_cache_) {
-    REXGPU_ERROR("Failed to initialize the texture cache");
+    RTGPU_ERROR("Failed to initialize the texture cache");
     return false;
   }
 
   pipeline_cache_ = std::make_unique<PipelineCache>(
       *this, *register_file_, *render_target_cache_.get(), bindless_resources_used_);
   if (!pipeline_cache_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize the graphics pipeline cache");
+    RTGPU_ERROR("Failed to initialize the graphics pipeline cache");
     return false;
   }
 
@@ -1215,7 +1215,7 @@ bool D3D12CommandProcessor::SetupContext() {
                                              heap_flag_create_not_zeroed, &gamma_ramp_buffer_desc,
                                              gamma_ramp_buffer_state_, nullptr,
                                              IID_PPV_ARGS(&gamma_ramp_buffer_)))) {
-    REXGPU_ERROR("Failed to create the gamma ramp buffer");
+    RTGPU_ERROR("Failed to create the gamma ramp buffer");
     return false;
   }
   // The upload buffer is frame-buffered.
@@ -1224,12 +1224,12 @@ bool D3D12CommandProcessor::SetupContext() {
                                              heap_flag_create_not_zeroed, &gamma_ramp_buffer_desc,
                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
                                              IID_PPV_ARGS(&gamma_ramp_upload_buffer_)))) {
-    REXGPU_ERROR("Failed to create the gamma ramp upload buffer");
+    RTGPU_ERROR("Failed to create the gamma ramp upload buffer");
     return false;
   }
   if (FAILED(gamma_ramp_upload_buffer_->Map(
           0, nullptr, reinterpret_cast<void**>(&gamma_ramp_upload_buffer_mapping_)))) {
-    REXGPU_ERROR("Failed to map the gamma ramp upload buffer");
+    RTGPU_ERROR("Failed to map the gamma ramp upload buffer");
     gamma_ramp_upload_buffer_mapping_ = nullptr;
     return false;
   }
@@ -1302,14 +1302,14 @@ bool D3D12CommandProcessor::SetupContext() {
   *(apply_gamma_root_signature_.ReleaseAndGetAddressOf()) =
       ui::d3d12::util::CreateRootSignature(provider, apply_gamma_root_signature_desc);
   if (!apply_gamma_root_signature_) {
-    REXGPU_ERROR("Failed to create the gamma ramp application root signature");
+    RTGPU_ERROR("Failed to create the gamma ramp application root signature");
     return false;
   }
   *(apply_gamma_table_pipeline_.ReleaseAndGetAddressOf()) = ui::d3d12::util::CreateComputePipeline(
       device, shaders::apply_gamma_table_cs, sizeof(shaders::apply_gamma_table_cs),
       apply_gamma_root_signature_.Get());
   if (!apply_gamma_table_pipeline_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the 256-entry table gamma ramp application compute "
         "pipeline");
     return false;
@@ -1319,7 +1319,7 @@ bool D3D12CommandProcessor::SetupContext() {
                                              sizeof(shaders::apply_gamma_table_fxaa_luma_cs),
                                              apply_gamma_root_signature_.Get());
   if (!apply_gamma_table_fxaa_luma_pipeline_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the 256-entry table gamma ramp application compute "
         "pipeline with perceptual luma output");
     return false;
@@ -1328,7 +1328,7 @@ bool D3D12CommandProcessor::SetupContext() {
       device, shaders::apply_gamma_pwl_cs, sizeof(shaders::apply_gamma_pwl_cs),
       apply_gamma_root_signature_.Get());
   if (!apply_gamma_pwl_pipeline_) {
-    REXGPU_ERROR("Failed to create the PWL gamma ramp application compute pipeline");
+    RTGPU_ERROR("Failed to create the PWL gamma ramp application compute pipeline");
     return false;
   }
   *(apply_gamma_pwl_fxaa_luma_pipeline_.ReleaseAndGetAddressOf()) =
@@ -1336,7 +1336,7 @@ bool D3D12CommandProcessor::SetupContext() {
                                              sizeof(shaders::apply_gamma_pwl_fxaa_luma_cs),
                                              apply_gamma_root_signature_.Get());
   if (!apply_gamma_pwl_fxaa_luma_pipeline_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the PWL gamma ramp application compute pipeline with "
         "perceptual luma output");
     return false;
@@ -1406,20 +1406,20 @@ bool D3D12CommandProcessor::SetupContext() {
   *(fxaa_root_signature_.ReleaseAndGetAddressOf()) =
       ui::d3d12::util::CreateRootSignature(provider, fxaa_root_signature_desc);
   if (!fxaa_root_signature_) {
-    REXGPU_ERROR("Failed to create the FXAA root signature");
+    RTGPU_ERROR("Failed to create the FXAA root signature");
     return false;
   }
   *(fxaa_pipeline_.ReleaseAndGetAddressOf()) = ui::d3d12::util::CreateComputePipeline(
       device, shaders::fxaa_cs, sizeof(shaders::fxaa_cs), fxaa_root_signature_.Get());
   if (!fxaa_pipeline_) {
-    REXGPU_ERROR("Failed to create the FXAA compute pipeline");
+    RTGPU_ERROR("Failed to create the FXAA compute pipeline");
     return false;
   }
   *(fxaa_extreme_pipeline_.ReleaseAndGetAddressOf()) = ui::d3d12::util::CreateComputePipeline(
       device, shaders::fxaa_extreme_cs, sizeof(shaders::fxaa_extreme_cs),
       fxaa_root_signature_.Get());
   if (!fxaa_pipeline_) {
-    REXGPU_ERROR("Failed to create the extreme-quality FXAA compute pipeline");
+    RTGPU_ERROR("Failed to create the extreme-quality FXAA compute pipeline");
     return false;
   }
 
@@ -1481,7 +1481,7 @@ bool D3D12CommandProcessor::SetupContext() {
   if (!resolve_downscale_root_signature_ || !resolve_downscale_pipeline_) {
     resolve_downscale_pipeline_.Reset();
     resolve_downscale_root_signature_.Reset();
-    REXGPU_WARN("Failed to initialize D3D12 resolve-downscale readback pipeline");
+    RTGPU_WARN("Failed to initialize D3D12 resolve-downscale readback pipeline");
   }
 
   if (bindless_resources_used_) {
@@ -1901,13 +1901,13 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
     return;
   ui::Presenter* presenter = graphics_system_->presenter();
   if (!presenter) {
-    REXGPU_ERROR("IssueSwap: presenter is null");
+    RTGPU_ERROR("IssueSwap: presenter is null");
     return;
   }
 
   // In case the swap command is the only one in the frame.
   if (!BeginSubmission(true)) {
-    REXGPU_ERROR("IssueSwap: BeginSubmission failed");
+    RTGPU_ERROR("IssueSwap: BeginSubmission failed");
     return;
   }
 
@@ -1923,7 +1923,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
     // Dump texture fetch constant 0 for debugging
     const auto& regs = *register_file_;
     auto fetch = regs.GetTextureFetch(0);
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "IssueSwap: RequestSwapTexture failed - fetch0: {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
         fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
     return;
@@ -1972,7 +1972,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
     static bool draw_scale_swap_unscaled_logged = false;
     if (!draw_scale_swap_unscaled_logged) {
       draw_scale_swap_unscaled_logged = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "D3D12 draw resolution scaling is enabled, but the swap source is "
           "unscaled ({}x{}). This title may be presenting from an unscaled "
           "resolve path.",
@@ -2027,7 +2027,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
                     &ui::d3d12::util::kHeapPropertiesDefault, provider.GetHeapFlagCreateNotZeroed(),
                     &fxaa_source_texture_desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                     nullptr, IID_PPV_ARGS(&fxaa_source_texture_)))) {
-              REXGPU_ERROR("Failed to create the FXAA input texture");
+              RTGPU_ERROR("Failed to create the FXAA input texture");
               swap_post_effect = SwapPostEffect::kNone;
               use_fxaa = false;
             }
@@ -2172,7 +2172,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
         if (use_fxaa) {
           // Destination and source.
           ui::d3d12::util::DescriptorCpuGpuHandlePair fxaa_descriptors[2];
-          if (!RequestOneUseSingleViewDescriptors(uint32_t(rex::countof(fxaa_descriptors)),
+          if (!RequestOneUseSingleViewDescriptors(uint32_t(runtime::countof(fxaa_descriptors)),
                                                   fxaa_descriptors)) {
             // Failed to obtain descriptors for FXAA - just copy after gamma
             // ramp application without applying FXAA.
@@ -2257,7 +2257,7 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
 }
 
 void D3D12CommandProcessor::OnPrimaryBufferEnd() {
-  if (REXCVAR_GET(d3d12_submit_on_primary_buffer_end) && submission_open_ &&
+  if (RTCVAR_GET(d3d12_submit_on_primary_buffer_end) && submission_open_ &&
       CanEndSubmissionImmediately()) {
     EndSubmission(false);
   }
@@ -2398,7 +2398,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
           bound_depth_and_color_render_target_formats, &pipeline_handle, &root_signature)) {
     return false;
   }
-  if (REXCVAR_GET(async_shader_compilation) &&
+  if (RTCVAR_GET(async_shader_compilation) &&
       pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
     return true;
   }
@@ -2477,10 +2477,10 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
 
   // Ensure vertex buffers are resident.
   const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->constant_register_map();
-  for (uint32_t i = 0; i < rex::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
+  for (uint32_t i = 0; i < runtime::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
     uint32_t vfetch_bits_remaining = constant_map_vertex.vertex_fetch_bitmap[i];
     uint32_t j;
-    while (rex::bit_scan_forward(vfetch_bits_remaining, &j)) {
+    while (runtime::bit_scan_forward(vfetch_bits_remaining, &j)) {
       vfetch_bits_remaining &= ~(uint32_t(1) << j);
       uint32_t vfetch_index = i * 32 + j;
       uint64_t vfetch_bit = uint64_t(1) << (vfetch_index & 63);
@@ -2492,17 +2492,17 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
         case xenos::FetchConstantType::kVertex:
           break;
         case xenos::FetchConstantType::kInvalidVertex:
-          if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {
+          if (RTCVAR_GET(gpu_allow_invalid_fetch_constants)) {
             break;
           }
-          REXGPU_WARN(
+          RTGPU_WARN(
               "Vertex fetch constant {} ({:08X} {:08X}) has \"invalid\" type! "
               "This is incorrect behavior, but you can try bypassing this by "
               "launching Xenia with --gpu_allow_invalid_fetch_constants=true.",
               vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1);
           return false;
         default:
-          REXGPU_WARN("Vertex fetch constant {} ({:08X} {:08X}) is completely invalid!",
+          RTGPU_WARN("Vertex fetch constant {} ({:08X} {:08X}) is completely invalid!",
                       vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1);
           return false;
       }
@@ -2512,7 +2512,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
         continue;
       }
       if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
             "shared memory",
             vfetch_constant.address << 2, vfetch_constant.size << 2);
@@ -2537,7 +2537,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
     if (!shared_memory_->RequestRange(memexport_range.base_address_dwords << 2,
                                       memexport_range.size_bytes)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to request memexport stream at 0x{:08X} (size {}) in the "
           "shared memory",
           memexport_range.base_address_dwords << 2, memexport_range.size_bytes);
@@ -2546,7 +2546,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
   }
   if (memexport_used && memexport_ranges_.empty()) {
     if (!shared_memory_->RequestRange(0, SharedMemory::kBufferSize)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to request full shared memory residency for unresolved "
           "memexport destinations");
       return false;
@@ -2577,7 +2577,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
                 : D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST;
         break;
       default:
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Host tessellated primitive type {} returned by the primitive "
             "processor is not supported by the Direct3D 12 command processor",
             uint32_t(primitive_processing_result.host_primitive_type));
@@ -2606,7 +2606,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
         primitive_topology = D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ;
         break;
       default:
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Host primitive type {} returned by the primitive processor is not "
             "supported by the Direct3D 12 command processor",
             uint32_t(primitive_processing_result.host_primitive_type));
@@ -2711,14 +2711,14 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
       // be unknown. Keep invalidation conservative in this case.
       shared_memory_->RangeWrittenByGpu(0, SharedMemory::kBufferSize);
     }
-    if (IsReadbackMemexportEnabled(REXCVAR_GET(d3d12_readback_memexport)) &&
+    if (IsReadbackMemexportEnabled(RTCVAR_GET(d3d12_readback_memexport)) &&
         !memexport_ranges_.empty()) {
       uint32_t memexport_total_size = 0;
       for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
         memexport_total_size += memexport_range.size_bytes;
       }
       if (memexport_total_size != 0) {
-        if (REXCVAR_GET(readback_memexport_fast)) {
+        if (RTCVAR_GET(readback_memexport_fast)) {
           IssueDraw_MemexportReadbackFastPath(memexport_total_size);
         } else {
           IssueDraw_MemexportReadbackFullPath(memexport_total_size);
@@ -2877,7 +2877,7 @@ bool D3D12CommandProcessor::IssueCopy() {
   if (!BeginSubmission(true)) {
     return false;
   }
-  ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(d3d12_readback_resolve));
+  ReadbackResolveMode readback_mode = GetReadbackResolveMode(RTCVAR_GET(d3d12_readback_resolve));
   if (readback_mode == ReadbackResolveMode::kDisabled) {
     uint32_t written_address, written_length;
     return render_target_cache_->Resolve(*memory_, *shared_memory_, *texture_cache_,
@@ -2918,7 +2918,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
     if (FAILED(device->CreateCommittedResource(
             &ui::d3d12::util::kHeapPropertiesReadback, provider.GetHeapFlagCreateNotZeroed(),
             &buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) {
-      REXGPU_ERROR("Failed to create a {} MB readback buffer", size >> 20);
+      RTGPU_ERROR("Failed to create a {} MB readback buffer", size >> 20);
       return true;
     }
     if (rb.buffers[write_index]) {
@@ -2932,7 +2932,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
     rb.sizes[write_index] = size;
     D3D12_RANGE read_range = {0, size};
     if (FAILED(buffer->Map(0, &read_range, &rb.mapped_data[write_index]))) {
-      REXGPU_ERROR("Failed to persistently map resolve readback buffer");
+      RTGPU_ERROR("Failed to persistently map resolve readback buffer");
       rb.mapped_data[write_index] = nullptr;
     }
   }
@@ -2955,7 +2955,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
     }
 
     uint32_t pixel_size_log2;
-    if (!rex::bit_scan_forward(bits_per_pixel >> 3, &pixel_size_log2)) {
+    if (!runtime::bit_scan_forward(bits_per_pixel >> 3, &pixel_size_log2)) {
       return true;
     }
     uint32_t tile_size_1x = 32 * 32 * (uint32_t(1) << pixel_size_log2);
@@ -2982,7 +2982,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
               &ui::d3d12::util::kHeapPropertiesDefault, provider.GetHeapFlagCreateNotZeroed(),
               &buffer_desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
               IID_PPV_ARGS(&buffer)))) {
-        REXGPU_ERROR("Failed to create a {} MB resolve downscale buffer",
+        RTGPU_ERROR("Failed to create a {} MB resolve downscale buffer",
                      downscale_buffer_size >> 20);
         return true;
       }
@@ -3017,12 +3017,12 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
     const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
     ID3D12Device* device = provider.GetDevice();
     uint32_t aligned_scaled_length =
-        rex::align(scaled_length, uint32_t(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+        runtime::align(scaled_length, uint32_t(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     ui::d3d12::util::CreateBufferRawSRV(device, downscale_descriptors[0].first,
                                         scaled_resolve_buffer, aligned_scaled_length,
                                         source_offset);
     uint32_t aligned_written_length =
-        rex::align(written_length, uint32_t(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+        runtime::align(written_length, uint32_t(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     ui::d3d12::util::CreateBufferRawUAV(device, downscale_descriptors[1].first,
                                         resolve_downscale_buffer_.Get(), aligned_written_length, 0);
 
@@ -3038,7 +3038,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
     constants.scale_y = texture_cache_->draw_resolution_scale_y();
     constants.pixel_size_log2 = pixel_size_log2;
     constants.tile_count = tile_count;
-    constants.half_pixel_offset = (REXCVAR_GET(readback_resolve_half_pixel_offset) &&
+    constants.half_pixel_offset = (RTCVAR_GET(readback_resolve_half_pixel_offset) &&
                                    (constants.scale_x > 1 || constants.scale_y > 1))
                                       ? 1u
                                       : 0u;
@@ -3069,7 +3069,7 @@ bool D3D12CommandProcessor::IssueCopy_ReadbackResolvePath() {
                                                written_address, written_length);
   }
 
-  ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(d3d12_readback_resolve));
+  ReadbackResolveMode readback_mode = GetReadbackResolveMode(RTCVAR_GET(d3d12_readback_resolve));
   bool use_delayed_sync =
       readback_mode == ReadbackResolveMode::kFast || readback_mode == ReadbackResolveMode::kSome;
   uint32_t read_index = write_index;
@@ -3121,7 +3121,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
         WaitForSingleObject(fence_completion_event_, INFINITE);
         queue_operations_done_since_submission_signal_ = false;
       } else {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Failed to await an out-of-submission queue operation completion "
             "Direct3D 12 fence");
       }
@@ -3142,7 +3142,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
     }
   }
   if (submission_completed_ < await_submission) {
-    REXGPU_ERROR("Failed to await a submission completion Direct3D 12 fence");
+    RTGPU_ERROR("Failed to await a submission completion Direct3D 12 fence");
   }
   if (submission_completed_ <= submission_completed_before) {
     // Not updated - no need to reclaim or download things.
@@ -3213,7 +3213,7 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
       reason_str = "INVALID_CALL";
       break;
   }
-  REXGPU_ERROR("D3D12 device removed: HRESULT 0x{:08X} - {}", static_cast<unsigned>(reason),
+  RTGPU_ERROR("D3D12 device removed: HRESULT 0x{:08X} - {}", static_cast<unsigned>(reason),
                reason_str);
 
   Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData> dred;
@@ -3229,13 +3229,13 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
           *node->pLastBreadcrumbValue == 0) {
         continue;
       }
-      REXGPU_ERROR("DRED breadcrumb: completed {} of {} ops", *node->pLastBreadcrumbValue,
+      RTGPU_ERROR("DRED breadcrumb: completed {} of {} ops", *node->pLastBreadcrumbValue,
                    node->BreadcrumbCount);
       uint32_t last = std::min(*node->pLastBreadcrumbValue, node->BreadcrumbCount);
       uint32_t start = last > 3 ? last - 3 : 0;
       uint32_t end = std::min(last + 1, node->BreadcrumbCount);
       for (uint32_t i = start; i < end; i++) {
-        REXGPU_ERROR("  [{}] op type {}{}", i, static_cast<int>(node->pCommandHistory[i]),
+        RTGPU_ERROR("  [{}] op type {}{}", i, static_cast<int>(node->pCommandHistory[i]),
                      i == last ? " <-- FAULT" : "");
       }
     }
@@ -3243,7 +3243,7 @@ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HR
 
   D3D12_DRED_PAGE_FAULT_OUTPUT page_fault = {};
   if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&page_fault)) && page_fault.PageFaultVA != 0) {
-    REXGPU_ERROR("DRED page fault at VA 0x{:016X}", page_fault.PageFaultVA);
+    RTGPU_ERROR("DRED page fault at VA 0x{:016X}", page_fault.PageFaultVA);
   }
 }
 
@@ -3379,7 +3379,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     ID3D12CommandAllocator* command_allocator;
     if (FAILED(provider.GetDevice()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                             IID_PPV_ARGS(&command_allocator)))) {
-      REXGPU_ERROR("Failed to create a command allocator");
+      RTGPU_ERROR("Failed to create a command allocator");
       // Try to submit later. Completely dropping the submission is not
       // permitted because resources would be left in an undefined state.
       return false;
@@ -3452,7 +3452,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
   }
 
   if (is_closing_frame) {
-    if (REXCVAR_GET(clear_memory_page_state) && shared_memory_) {
+    if (RTCVAR_GET(clear_memory_page_state) && shared_memory_) {
       shared_memory_->SetSystemPageBlocksValidWithGpuDataWritten();
     }
     frame_open_ = false;
@@ -3762,7 +3762,7 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
     float* user_clip_plane_write_ptr = system_constants_.user_clip_planes[0];
     uint32_t user_clip_planes_remaining = pa_cl_clip_cntl.ucp_ena;
     uint32_t user_clip_plane_index;
-    while (rex::bit_scan_forward(user_clip_planes_remaining, &user_clip_plane_index)) {
+    while (runtime::bit_scan_forward(user_clip_planes_remaining, &user_clip_plane_index)) {
       user_clip_planes_remaining &= ~(UINT32_C(1) << user_clip_plane_index);
       const void* user_clip_plane_regs =
           &regs[XE_GPU_REG_PA_CL_UCP_0_X + user_clip_plane_index * 4];
@@ -3821,7 +3821,7 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
   uint32_t textures_resolution_scaled = 0;
   uint32_t textures_remaining = used_texture_mask;
   uint32_t texture_index;
-  while (rex::bit_scan_forward(textures_remaining, &texture_index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &texture_index)) {
     textures_remaining &= ~(uint32_t(1) << texture_index);
     uint32_t& texture_signs_uint = system_constants_.texture_swizzled_signs[texture_index >> 2];
     uint32_t texture_signs_shift = (texture_index & 3) * 8;
@@ -3885,7 +3885,7 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
       }
     }
     auto color_exp_bias_scale =
-        rex::memory::Reinterpret<float>(int32_t(0x3F800000 + (color_exp_bias << 23)));
+        runtime::memory::Reinterpret<float>(int32_t(0x3F800000 + (color_exp_bias << 23)));
     dirty |= system_constants_.color_exp_bias[i] != color_exp_bias_scale;
     system_constants_.color_exp_bias[i] = color_exp_bias_scale;
     if (edram_rov_used) {
@@ -4116,7 +4116,7 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
     for (uint32_t i = 0; i < 4; ++i) {
       uint64_t float_constant_map_entry = float_constant_map_vertex.float_bitmap[i];
       uint32_t float_constant_index;
-      while (rex::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
+      while (runtime::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
         float_constant_map_entry &= ~(1ull << float_constant_index);
         std::memcpy(
             float_constants,
@@ -4142,7 +4142,7 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
       for (uint32_t i = 0; i < 4; ++i) {
         uint64_t float_constant_map_entry = float_constant_map_pixel.float_bitmap[i];
         uint32_t float_constant_index;
-        while (rex::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
+        while (runtime::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
           float_constant_map_entry &= ~(1ull << float_constant_index);
           std::memcpy(
               float_constants,
@@ -4309,7 +4309,7 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
             sampler_heap_new_desc.NodeMask = 0;
             if (FAILED(device->CreateDescriptorHeap(&sampler_heap_new_desc,
                                                     IID_PPV_ARGS(&sampler_heap_new)))) {
-              REXGPU_ERROR(
+              RTGPU_ERROR(
                   "Failed to create a new bindless sampler descriptor heap "
                   "after an overflow of the previous one");
               return false;
@@ -4497,7 +4497,7 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
         draw_view_bindful_heap_index_, uint32_t(view_count_partial_update),
         uint32_t(view_count_full_update), view_cpu_handle, view_gpu_handle);
     if (view_heap_index == ui::d3d12::D3D12DescriptorHeapPool::kHeapIndexInvalid) {
-      REXGPU_ERROR("Failed to allocate view descriptors");
+      RTGPU_ERROR("Failed to allocate view descriptors");
       return false;
     }
     size_t sampler_count_partial_update = 0;
@@ -4517,7 +4517,7 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
           uint32_t(sampler_count_vertex + sampler_count_pixel), sampler_cpu_handle,
           sampler_gpu_handle);
       if (sampler_heap_index == ui::d3d12::D3D12DescriptorHeapPool::kHeapIndexInvalid) {
-        REXGPU_ERROR("Failed to allocate sampler descriptors");
+        RTGPU_ERROR("Failed to allocate sampler descriptors");
         return false;
       }
     }
@@ -4780,7 +4780,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestReadbackBuffer(uint32_t size) {
   if (size == 0) {
     return nullptr;
   }
-  size = rex::align(size, kReadbackBufferSizeIncrement);
+  size = runtime::align(size, kReadbackBufferSizeIncrement);
   if (size > readback_buffer_size_) {
     const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
     ID3D12Device* device = provider.GetDevice();
@@ -4790,7 +4790,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestReadbackBuffer(uint32_t size) {
     if (FAILED(device->CreateCommittedResource(
             &ui::d3d12::util::kHeapPropertiesReadback, provider.GetHeapFlagCreateNotZeroed(),
             &buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) {
-      REXGPU_ERROR("Failed to create a {} MB readback buffer", size >> 20);
+      RTGPU_ERROR("Failed to create a {} MB readback buffer", size >> 20);
       return nullptr;
     }
     if (readback_buffer_ != nullptr) {
@@ -4820,7 +4820,7 @@ bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
   heap_desc.Count = kMaxOcclusionQueries;
   heap_desc.NodeMask = 0;
   if (FAILED(device->CreateQueryHeap(&heap_desc, IID_PPV_ARGS(&occlusion_query_heap_)))) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "D3D12CommandProcessor: Failed to create occlusion query heap, using fake sample counts");
     return false;
   }
@@ -4832,7 +4832,7 @@ bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
                                              GetD3D12Provider().GetHeapFlagCreateNotZeroed(),
                                              &buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                              IID_PPV_ARGS(&occlusion_query_readback_)))) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "D3D12CommandProcessor: Failed to allocate occlusion query readback buffer, using fake "
         "sample counts");
     occlusion_query_heap_.Reset();
@@ -4842,7 +4842,7 @@ bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
   D3D12_RANGE read_range = {0, sizeof(uint64_t) * kMaxOcclusionQueries};
   void* mapping = nullptr;
   if (FAILED(occlusion_query_readback_->Map(0, &read_range, &mapping))) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "D3D12CommandProcessor: Failed to map occlusion query readback buffer, using fake sample "
         "counts");
     occlusion_query_readback_.Reset();
@@ -4893,11 +4893,11 @@ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
 }
 
 bool D3D12CommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_address) {
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
     return false;
   }
   if (active_occlusion_query_.valid) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "D3D12CommandProcessor: Occlusion query begin issued while another query is active");
     DisableHostOcclusionQueries();
     return false;
@@ -4921,7 +4921,7 @@ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_addre
 
 bool D3D12CommandProcessor::EndGuestOcclusionQuery(
     uint32_t sample_count_address, xenos::xe_gpu_depth_sample_counts* sample_counts) {
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
       !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_) {
     return false;
   }
@@ -5008,4 +5008,4 @@ void D3D12CommandProcessor::WriteGammaRampSRV(bool is_pwl,
   device->CreateShaderResourceView(gamma_ramp_buffer_.Get(), &desc, handle);
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

@@ -10,7 +10,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 #include <atomic>
-#include <rex/ui/overlay/quit_overlay.h>
+#include <runtime/ui/overlay/quit_overlay.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -19,7 +19,7 @@
 
 #include <imgui.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 namespace {
 std::atomic<bool> g_french{false};
@@ -223,4 +223,4 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

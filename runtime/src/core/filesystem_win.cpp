@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <string>
@@ -18,14 +18,14 @@
 
 #include "platform_win.h"
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/string.h>
+#include <runtime/filesystem.h>
+#include <runtime/logging.h>
+#include <runtime/string.h>
 
-namespace rex {
+namespace runtime {
 
 std::string path_to_utf8(const std::filesystem::path& path) {
-  return rex::string::to_utf8(path.u16string());
+  return runtime::string::to_utf8(path.u16string());
 }
 
 std::u16string path_to_utf16(const std::filesystem::path& path) {
@@ -33,7 +33,7 @@ std::u16string path_to_utf16(const std::filesystem::path& path) {
 }
 
 std::filesystem::path to_path(const std::string_view source) {
-  return rex::string::to_utf16(source);
+  return runtime::string::to_utf16(source);
 }
 
 std::filesystem::path to_path(const std::u16string_view source) {
@@ -94,7 +94,7 @@ bool CreateEmptyFile(const std::filesystem::path& path) {
 
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
   // Dumb, but OK.
-  const auto wmode = rex::string::to_utf16(mode);
+  const auto wmode = runtime::string::to_utf16(mode);
   FILE* file = nullptr;
   if (_wfopen_s(&file, path.c_str(), reinterpret_cast<const wchar_t*>(wmode.c_str())) != 0) {
     return nullptr;
@@ -151,7 +151,7 @@ class Win32FileHandle : public FileHandle {
       return true;
     } else {
       if (GetLastError() == ERROR_NOACCESS) {
-        REXLOG_WARN(
+        RTLOG_WARN(
             "Win32FileHandle::Read(..., {}, 0x{:X}, ...) returned "
             "ERROR_NOACCESS. Read-only memory?",
             buffer, buffer_length);
@@ -287,4 +287,4 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
 }
 
 }  // namespace filesystem
-}  // namespace rex
+}  // namespace runtime

@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Rien Gupta, 2026 - Adapted for ReXGlue runtime
+ * @modified    Rien Gupta, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/ui/surface_mac.h>
+#include <runtime/ui/surface_mac.h>
 
 #include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_video.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 CAMetalLayerSurface::~CAMetalLayerSurface() {
@@ -36,4 +36,4 @@ bool CAMetalLayerSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out)
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

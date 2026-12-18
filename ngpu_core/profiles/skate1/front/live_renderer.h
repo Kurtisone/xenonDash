@@ -5,16 +5,16 @@
 #include <filesystem>
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
 namespace plume {
 struct RenderDevice;
 }
-namespace rex::memory {
+namespace runtime::memory {
 class Memory;
 }
 
-void StartLiveRenderer(plume::RenderDevice* device, rex::memory::Memory* memory,
+void StartLiveRenderer(plume::RenderDevice* device, runtime::memory::Memory* memory,
                        const std::filesystem::path& cache_folder);
 
 // A hooked D3D call has run: `before` holds its arguments, `result` its r3.

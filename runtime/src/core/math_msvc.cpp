@@ -1,11 +1,11 @@
-#include <rex/math.h>
-#include <rex/platform.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
 
-static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
+static_assert(RT_PLATFORM_WIN32, "This file is Windows-only");
 
 #include <intrin.h>
 
-namespace rex {
+namespace runtime {
 
 uint8_t lzcnt(uint8_t v) {
   unsigned long index;
@@ -64,4 +64,4 @@ bool bit_scan_forward(uint64_t v, uint32_t* out_first_set_index) {
   return _BitScanForward64(reinterpret_cast<unsigned long*>(out_first_set_index), v) != 0;
 }
 
-}  // namespace rex
+}  // namespace runtime

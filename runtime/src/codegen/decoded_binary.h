@@ -1,5 +1,5 @@
 /**
- * @file        rex/codegen/decoded_binary.h
+ * @file        runtime/codegen/decoded_binary.h
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -17,12 +17,12 @@
 #include <optional>
 #include <vector>
 
-#include <rex/codegen/binary_view.h>
-#include <rex/codegen/code_region.h>
+#include <runtime/codegen/binary_view.h>
+#include <runtime/codegen/code_region.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
-using DecodedInsn = rex::codegen::ppc::Instruction;
+using DecodedInsn = runtime::codegen::ppc::Instruction;
 
 //=============================================================================
 // Instruction Range Iterator
@@ -219,7 +219,7 @@ inline bool isIndirect(const DecodedInsn& insn) {
 
 /// Check if instruction is a terminator (unconditional branch, return, bctr)
 inline bool isTerminator(const DecodedInsn& insn) {
-  return rex::codegen::ppc::is_terminator_instruction(insn.opcode);
+  return runtime::codegen::ppc::is_terminator_instruction(insn.opcode);
 }
 
 /// Check if instruction is conditional branch
@@ -229,7 +229,7 @@ inline bool isConditional(const DecodedInsn& insn) {
 
 /// Check if instruction is lis (addis rD, 0, imm)
 inline bool isLis(const DecodedInsn& insn) {
-  return insn.opcode == rex::codegen::ppc::Opcode::lis;
+  return insn.opcode == runtime::codegen::ppc::Opcode::lis;
 }
 
 /// Get branch target address (for direct branches)
@@ -241,7 +241,7 @@ inline std::optional<uint32_t> getBranchTarget(const DecodedInsn& insn) {
 inline bool isInvalid(const DecodedInsn& insn) {
   uint32_t raw = static_cast<uint32_t>(insn.code);
   return raw == 0x00000000 || raw == 0xFFFFFFFF ||
-         insn.opcode == rex::codegen::ppc::Opcode::kUnknown;
+         insn.opcode == runtime::codegen::ppc::Opcode::kUnknown;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

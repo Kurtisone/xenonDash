@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/internal/helpers.h
+ * @file        rtcodegen/internal/helpers.h
  * @brief       Recompiler helper utilities
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -15,15 +15,15 @@
 
 #include <cstring>
 
-#include <rex/codegen/function_scanner.h>
-#include <rex/logging.h>
+#include <runtime/codegen/function_scanner.h>
+#include <runtime/logging.h>
 
 #include "../codegen_logging.h"
 
 #include <dis-asm.h>
 #include <ppc-inst.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /**
  * Compute a 64-bit mask for PPC rotate/mask instructions.
@@ -179,7 +179,7 @@ inline void emitCompareImmediate(BuilderContext& ctx, const char* type_name, con
  * Used by: lbzu, lwzu, ldu, etc.
  *
  * @param ctx The builder context
- * @param load_macro The REX_LOAD_* macro to use (e.g., "REX_LOAD_U8")
+ * @param load_macro The RT_LOAD_* macro to use (e.g., "RT_LOAD_U8")
  */
 inline void emitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
   // EA = displacement + rA
@@ -198,7 +198,7 @@ inline void emitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
  * Used by: lbzux, lhzux, lwzux, ldux
  *
  * @param ctx The builder context
- * @param load_macro The REX_LOAD_* macro to use (e.g., "REX_LOAD_U8")
+ * @param load_macro The RT_LOAD_* macro to use (e.g., "RT_LOAD_U8")
  */
 inline void emitLoadXFormWithUpdate(BuilderContext& ctx, const char* load_macro) {
   ctx.println("\t{} = {}.u32 + {}.u32;", ctx.ea(), ctx.r(ctx.insn.operands[1]),
@@ -214,7 +214,7 @@ inline void emitLoadXFormWithUpdate(BuilderContext& ctx, const char* load_macro)
  * Used by: stbu, stwu, stdu, etc.
  *
  * @param ctx The builder context
- * @param store_macro The REX_STORE_* macro to use (e.g., "REX_STORE_U8")
+ * @param store_macro The RT_STORE_* macro to use (e.g., "RT_STORE_U8")
  * @param field The register field to store (e.g., "u8", "u32", "u64")
  */
 inline void emitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, const char* field) {
@@ -234,8 +234,8 @@ inline void emitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, co
  * Used by: stbux, sthux, stwux, stdux
  *
  * @param ctx The builder context
- * @param store_macro The REX_STORE_* normal macro (e.g., "REX_STORE_U8")
- * @param mmio_macro The REX_MM_STORE_* MMIO macro (e.g., "REX_MM_STORE_U8")
+ * @param store_macro The RT_STORE_* normal macro (e.g., "RT_STORE_U8")
+ * @param mmio_macro The RT_MM_STORE_* MMIO macro (e.g., "RT_MM_STORE_U8")
  * @param field The register field to store (e.g., "u8", "u32", "u64")
  */
 inline void emitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macro,
@@ -251,8 +251,8 @@ inline void emitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macr
  * Get the appropriate store macro based on MMIO context.
  *
  * @param ctx The builder context
- * @param normal_macro Normal store macro (e.g., "REX_STORE_U32")
- * @param mmio_macro MMIO store macro (e.g., "REX_MM_STORE_U32")
+ * @param normal_macro Normal store macro (e.g., "RT_STORE_U32")
+ * @param mmio_macro MMIO store macro (e.g., "RT_MM_STORE_U32")
  * @return The appropriate macro string
  */
 inline const char* getStoreMacro(BuilderContext& ctx, const char* normal_macro,
@@ -267,7 +267,7 @@ inline const char* getStoreMacro(BuilderContext& ctx, const char* normal_macro,
 /**
  * Emit atomic load-and-reserve instruction (lwarx/ldarx pattern).
  *
- * Pattern: EA = rA + rB; reserve EA; reserved = *(T*)REX_RAW_ADDR(EA); rD = bswap(reserved)
+ * Pattern: EA = rA + rB; reserve EA; reserved = *(T*)RT_RAW_ADDR(EA); rD = bswap(reserved)
  *
  * @param ctx The builder context
  * @param ptr_type The pointer type (e.g., "uint32_t", "uint64_t")
@@ -281,7 +281,7 @@ inline void emitAtomicLoadReserve(BuilderContext& ctx, const char* ptr_type, con
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32;", ctx.r(ctx.insn.operands[2]));
   ctx.println("\trex::ppc::AcquireReservation(ctx, {}, sizeof({}));", ctx.ea(), ptr_type);
-  ctx.println("\t{}.{} = *(volatile {}*)REX_RAW_ADDR({});", ctx.reserved(), reserved_field,
+  ctx.println("\t{}.{} = *(volatile {}*)RT_RAW_ADDR({});", ctx.reserved(), reserved_field,
               ptr_type, ctx.ea());
   ctx.println("\t{}.u64 = {}({}.{});", ctx.r(ctx.insn.operands[0]), bswap_func, ctx.reserved(),
               reserved_field);
@@ -306,8 +306,8 @@ inline void emitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type
   ctx.println("\t{}.lt = 0;", ctx.cr(0));
   ctx.println("\t{}.gt = 0;", ctx.cr(0));
   ctx.println(
-      "\t{}.eq = rex::ppc::ReservationMatches(ctx, {}) && "
-      "__sync_bool_compare_and_swap(reinterpret_cast<{}*>(REX_RAW_ADDR({})), "
+      "\t{}.eq = runtime::ppc::ReservationMatches(ctx, {}) && "
+      "__sync_bool_compare_and_swap(reinterpret_cast<{}*>(RT_RAW_ADDR({})), "
       "{}.{}, {}({}.{}));",
       ctx.cr(0), ctx.ea(), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func,
       ctx.r(ctx.insn.operands[0]), field);
@@ -327,7 +327,7 @@ inline void emitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type
  *
  * @param ctx The builder context
  * @param cast_type The cast for sign extension (e.g., "int16_t", "int32_t")
- * @param load_macro The REX_LOAD_* macro to use
+ * @param load_macro The RT_LOAD_* macro to use
  */
 inline void emitSignExtendLoadDForm(BuilderContext& ctx, const char* cast_type,
                                     const char* load_macro) {
@@ -345,7 +345,7 @@ inline void emitSignExtendLoadDForm(BuilderContext& ctx, const char* cast_type,
  *
  * @param ctx The builder context
  * @param cast_type The cast for sign extension (e.g., "int16_t", "int32_t")
- * @param load_macro The REX_LOAD_* macro to use
+ * @param load_macro The RT_LOAD_* macro to use
  */
 inline void emitSignExtendLoadXForm(BuilderContext& ctx, const char* cast_type,
                                     const char* load_macro) {
@@ -397,7 +397,7 @@ inline void emitBranchWithBoundsCheck(BuilderContext& ctx, uint32_t target,
   }
 
   if (auto* targetFn = ctx.graph().getFunction(target)) {
-    REXCODEGEN_WARN("{} at {:X} branches outside function to {:X}", instr_name, ctx.base, target);
+    RTCODEGEN_WARN("{} at {:X} branches outside function to {:X}", instr_name, ctx.base, target);
     ctx.println("\tif ({}) {{", condition);
     ctx.println("\t\t{}(ctx, base);", targetFn->name());
     ctx.println("\t\treturn;");
@@ -405,9 +405,9 @@ inline void emitBranchWithBoundsCheck(BuilderContext& ctx, uint32_t target,
     return;
   }
 
-  REXCODEGEN_WARN("{} at {:X} branches outside function to unresolved {:X}", instr_name,
+  RTCODEGEN_WARN("{} at {:X} branches outside function to unresolved {:X}", instr_name,
                   ctx.base, target);
-  ctx.println("\tif ({}) REX_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
+  ctx.println("\tif ({}) RT_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
               condition, ctx.base, target);
 }
 
@@ -495,4 +495,4 @@ inline void emitTrap(BuilderContext& ctx, uint32_t to, const std::string& aSigne
   ctx.println("\tif ({}) ppc_trap(ctx, base, 0);", cond);
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

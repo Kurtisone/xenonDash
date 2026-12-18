@@ -8,16 +8,16 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/keybinds.h>
-#include <rex/cvar.h>
+#include <runtime/ui/keybinds.h>
+#include <runtime/cvar.h>
 #include <mutex>
 #include <string>
 #include <deque>
 #include <unordered_map>
 
-namespace rex::ui {
+namespace runtime::ui {
 
-using rex::ui::VirtualKey;
+using runtime::ui::VirtualKey;
 
 static const std::unordered_map<std::string, VirtualKey> kKeyNames = {
     // Function keys
@@ -232,9 +232,9 @@ void RegisterBind(std::string_view name, std::string_view default_key, std::stri
      alive (UnregisterBind sets the callback to null rather than erasing). */
   std::string* key_ptr = &entry.current_key;
 
-  rex::cvar::RegisterFlag({
+  runtime::cvar::RegisterFlag({
       .name = std::string(name),
-      .type = rex::cvar::FlagType::String,
+      .type = runtime::cvar::FlagType::String,
       .category = "Input/Keybinds/System",
       .description = std::string(description),
       .setter = [key_ptr](std::string_view v) -> bool {
@@ -242,7 +242,7 @@ void RegisterBind(std::string_view name, std::string_view default_key, std::stri
         return true;
       },
       .getter = [key_ptr]() -> std::string { return *key_ptr; },
-      .lifecycle = rex::cvar::Lifecycle::kHotReload,
+      .lifecycle = runtime::cvar::Lifecycle::kHotReload,
       .default_value = std::string(default_key),
   });
 }
@@ -282,4 +282,4 @@ bool ProcessKeyEvent(KeyEvent& e) {
   return false;
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

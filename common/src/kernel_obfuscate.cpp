@@ -10,9 +10,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
 
 namespace {
 
@@ -39,7 +39,7 @@ uint32_t GetBe32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]
 }  // namespace
 
 // XeKeysObfuscate(type, entrée, tailleEntrée, sortie, &tailleSortie) : renvoie 1 (BOOL).
-REX_HOOK_RAW(__imp__XeKeysObfuscate) {
+RT_HOOK_RAW(__imp__XeKeysObfuscate) {
   const uint32_t in = ctx.r4.u32, in_size = ctx.r5.u32, out = ctx.r6.u32, out_size = ctx.r7.u32;
   if (!in || !out || !out_size) {
     ctx.r3.u64 = 0;
@@ -52,12 +52,12 @@ REX_HOOK_RAW(__imp__XeKeysObfuscate) {
   PutBe32(o + 12, Crc32(base + in, in_size));
   std::memmove(o + kHeader, base + in, in_size);
   *reinterpret_cast<uint32_t*>(base + out_size) = __builtin_bswap32(in_size + kHeader);
-  REXLOG_INFO("[xekeys] XeKeysObfuscate local : {} -> {} octets (sans clé de console)", in_size, in_size + kHeader);
+  RTLOG_INFO("[xekeys] XeKeysObfuscate local : {} -> {} octets (sans clé de console)", in_size, in_size + kHeader);
   ctx.r3.u64 = 1;
 }
 
 // XeKeysUnObfuscate(type, entrée, tailleEntrée, sortie, &tailleSortie) : 0 si l'entrée ne vient pas de XeKeysObfuscate local.
-REX_HOOK_RAW(__imp__XeKeysUnObfuscate) {
+RT_HOOK_RAW(__imp__XeKeysUnObfuscate) {
   const uint32_t in = ctx.r4.u32, in_size = ctx.r5.u32, out = ctx.r6.u32, out_size = ctx.r7.u32;
   if (!in || !out || !out_size || in_size < kHeader || std::memcmp(base + in, kMagic, sizeof kMagic) != 0) {
     ctx.r3.u64 = 0;

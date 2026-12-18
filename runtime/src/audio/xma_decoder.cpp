@@ -6,30 +6,30 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <chrono>
 
-#include <rex/audio/xma/context.h>
-#include <rex/audio/xma/decoder.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/logging.h>
-#include <rex/perf/counter.h>
-#include <rex/math.h>
-#include <rex/memory/ring_buffer.h>
-#include <rex/platform/fpscr.h>
-#include <rex/string/buffer.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/audio/xma/context.h>
+#include <runtime/audio/xma/decoder.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/logging.h>
+#include <runtime/perf/counter.h>
+#include <runtime/math.h>
+#include <runtime/memory/ring_buffer.h>
+#include <runtime/platform/fpscr.h>
+#include <runtime/string/buffer.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/xthread.h>
 
 extern "C" {
 #include "libavutil/log.h"
 }  // extern "C"
 
-REXCVAR_DEFINE_BOOL(ffmpeg_verbose, false, "Audio", "Verbose FFmpeg output (debug and above)");
+RTCVAR_DEFINE_BOOL(ffmpeg_verbose, false, "Audio", "Verbose FFmpeg output (debug and above)");
 
 // As with normal Microsoft, there are like twelve different ways to access
 // the audio APIs. Early games use XMA*() methods almost exclusively to touch
@@ -55,15 +55,15 @@ REXCVAR_DEFINE_BOOL(ffmpeg_verbose, false, "Audio", "Verbose FFmpeg output (debu
 // do this, it's likely they are either passing the context to XAudio or
 // using the XMA* functions.
 
-namespace rex::audio {
+namespace runtime::audio {
 
-XmaDecoder::XmaDecoder(runtime::FunctionDispatcher* function_dispatcher)
+XmaDecoder::XmaDecoder(exec::FunctionDispatcher* function_dispatcher)
     : memory_(function_dispatcher->memory()), function_dispatcher_(function_dispatcher) {}
 
 XmaDecoder::~XmaDecoder() = default;
 
 void av_log_callback(void* avcl, int level, const char* fmt, va_list va) {
-  if (!REXCVAR_GET(ffmpeg_verbose) && level > AV_LOG_WARNING) {
+  if (!RTCVAR_GET(ffmpeg_verbose) && level > AV_LOG_WARNING) {
     return;
   }
 
@@ -73,18 +73,18 @@ void av_log_callback(void* avcl, int level, const char* fmt, va_list va) {
 
   switch (level) {
     case AV_LOG_ERROR:
-      REXAPU_ERROR("ffmpeg: {}", msg);
+      RTAPU_ERROR("ffmpeg: {}", msg);
       break;
     case AV_LOG_WARNING:
-      REXAPU_WARN("ffmpeg: {}", msg);
+      RTAPU_WARN("ffmpeg: {}", msg);
       break;
     case AV_LOG_INFO:
-      REXAPU_INFO("ffmpeg: {}", msg);
+      RTAPU_INFO("ffmpeg: {}", msg);
       break;
     case AV_LOG_VERBOSE:
     case AV_LOG_DEBUG:
     default:
-      REXAPU_DEBUG("ffmpeg: {}", msg);
+      RTAPU_DEBUG("ffmpeg: {}", msg);
       break;
   }
 }
@@ -100,9 +100,9 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
       0xFFFF0000,  // mask
       0x0000FFFF,  // size (64KB)
       this,        // context (XmaDecoder*)
-      reinterpret_cast<runtime::MMIOReadCallback>(MMIOReadRegisterThunk),
-      reinterpret_cast<runtime::MMIOWriteCallback>(MMIOWriteRegisterThunk));
-  REXAPU_DEBUG("XMA: Registered MMIO handlers at 0x7FEA0000-0x7FEAFFFF");
+      reinterpret_cast<exec::MMIOReadCallback>(MMIOReadRegisterThunk),
+      reinterpret_cast<exec::MMIOWriteCallback>(MMIOWriteRegisterThunk));
+  RTAPU_DEBUG("XMA: Registered MMIO handlers at 0x7FEA0000-0x7FEAFFFF");
 
   // Setup XMA context data.
   // The Xbox 360 kernel allocates the contexts with X_PAGE_NOCACHE |
@@ -126,7 +126,7 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   context_bitmap_.Resize(kContextCount);
 
   worker_running_ = true;
-  work_event_ = rex::thread::Event::CreateAutoResetEvent(false);
+  work_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(work_event_);
   worker_thread_ = system::object_ref<system::XHostThread>(
       new system::XHostThread(kernel_state, 128 * 1024, 0, [this]() {
@@ -140,7 +140,7 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
     // The decoder feeds the guest mixer - decode bursts arriving late surface
     // as in-content audio glitches, so keep it ahead of normal-priority
     // emulation threads (notably the spinning GPU command processor).
-    worker_thread_->thread()->set_priority(rex::thread::ThreadPriority::kAboveNormal);
+    worker_thread_->thread()->set_priority(runtime::thread::ThreadPriority::kAboveNormal);
   }
 
   return X_STATUS_SUCCESS;
@@ -172,7 +172,7 @@ void XmaDecoder::WorkerThreadMain() {
     // disables them (hardware free-running semantics, see XmaContext::Work),
     // so poll on a short cadence to refill output rings as the game consumes
     // them - real hardware resumes by itself, there is no kick to wake us.
-    rex::thread::Wait(work_event_.get(), false, std::chrono::milliseconds(2));
+    runtime::thread::Wait(work_event_.get(), false, std::chrono::milliseconds(2));
   }
 }
 
@@ -192,9 +192,9 @@ void XmaDecoder::Shutdown() {
   }
 
   // Wait up to 2 seconds for worker thread to exit gracefully.
-  auto result = rex::thread::Wait(worker_thread_->thread(), false, std::chrono::milliseconds(2000));
-  if (result == rex::thread::WaitResult::kTimeout) {
-    REXAPU_WARN("XMA: Worker thread did not exit within 2s, abandoning");
+  auto result = runtime::thread::Wait(worker_thread_->thread(), false, std::chrono::milliseconds(2000));
+  if (result == runtime::thread::WaitResult::kTimeout) {
+    RTAPU_WARN("XMA: Worker thread did not exit within 2s, abandoning");
   }
   worker_thread_.reset();
 
@@ -270,21 +270,21 @@ uint32_t XmaDecoder::ReadRegister(uint32_t addr) {
     default:
       const auto register_info = register_file_.GetRegisterInfo(r);
       if (register_info) {
-        REXAPU_DEBUG("XMA: Read from unhandled register ({:04X}, {})", r, register_info->name);
+        RTAPU_DEBUG("XMA: Read from unhandled register ({:04X}, {})", r, register_info->name);
       } else {
-        REXAPU_DEBUG("XMA: Read from unknown register ({:04X})", r);
+        RTAPU_DEBUG("XMA: Read from unknown register ({:04X})", r);
       }
       break;
   }
 
-  return rex::byte_swap(register_file_[r]);
+  return runtime::byte_swap(register_file_[r]);
 }
 
 void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
   SCOPE_profile_cpu_f("apu");
 
   uint32_t r = (addr & 0xFFFF) / 4;
-  value = rex::byte_swap(value);
+  value = runtime::byte_swap(value);
 
   assert_true(r < XmaRegisterFile::kRegisterCount);
   register_file_[r] = value;
@@ -309,13 +309,13 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     // possibly set (FPSCR emulation state); ffmpeg's float math would trap
     // or diverge from worker-thread decodes, so switch to the worker's FP
     // environment around the decode and restore the guest's after.
-    const uint32_t guest_csr = rex::platform::FPSCRPlatform::getcsr();
+    const uint32_t guest_csr = runtime::platform::FPSCRPlatform::getcsr();
     uint32_t decode_csr = guest_csr;
-    rex::platform::FPSCRPlatform::InitHostExceptions(decode_csr);
-    decode_csr &= ~uint32_t(rex::platform::FPSCRPlatform::FlushMask);
-    decode_csr &= ~uint32_t(rex::platform::FPSCRPlatform::RoundMaskVal);  // round-to-nearest
+    runtime::platform::FPSCRPlatform::InitHostExceptions(decode_csr);
+    decode_csr &= ~uint32_t(runtime::platform::FPSCRPlatform::FlushMask);
+    decode_csr &= ~uint32_t(runtime::platform::FPSCRPlatform::RoundMaskVal);  // round-to-nearest
     if (decode_csr != guest_csr) {
-      rex::platform::FPSCRPlatform::setcsr(decode_csr);
+      runtime::platform::FPSCRPlatform::setcsr(decode_csr);
     }
 
     // The context ID is a bit in the range of the entire context array.
@@ -338,7 +338,7 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     }
 
     if (decode_csr != guest_csr) {
-      rex::platform::FPSCRPlatform::setcsr(guest_csr);
+      runtime::platform::FPSCRPlatform::setcsr(guest_csr);
     }
   } else if (r >= XmaRegister::Context0Lock && r <= XmaRegister::Context9Lock) {
     // Context lock command.
@@ -377,10 +377,10 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
       default: {
         const auto register_info = register_file_.GetRegisterInfo(r);
         if (register_info) {
-          REXAPU_DEBUG("XMA: Write to unhandled register ({:04X}, {}): {:08X}", r,
+          RTAPU_DEBUG("XMA: Write to unhandled register ({:04X}, {}): {:08X}", r,
                        register_info->name, value);
         } else {
-          REXAPU_DEBUG("XMA: Write to unknown register ({:04X}): {:08X}", r, value);
+          RTAPU_DEBUG("XMA: Write to unknown register ({:04X}): {:08X}", r, value);
         }
         break;
       }
@@ -410,4 +410,4 @@ void XmaDecoder::Resume() {
   resume_fence_.Signal();
 }
 
-}  // namespace rex::audio
+}  // namespace runtime::audio

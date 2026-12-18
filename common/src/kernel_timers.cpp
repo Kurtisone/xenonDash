@@ -21,33 +21,33 @@
 #include <memory>
 #include <mutex>
 
-#include <rex/chrono/chrono.h>
-#include <rex/chrono/clock.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xtimer.h>
-#include <rex/thread.h>
-#include <rex/types.h>
+#include <runtime/chrono/chrono.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xtimer.h>
+#include <runtime/thread.h>
+#include <runtime/types.h>
 
-extern "C" REX_FUNC(__imp__KeInsertQueueDpc);
+extern "C" RT_FUNC(__imp__KeInsertQueueDpc);
 
 namespace {
 
-using rex::system::X_DISPATCH_HEADER;
-using rex::system::X_KTIMER;
-using rex::system::XTimer;
+using runtime::system::X_DISPATCH_HEADER;
+using runtime::system::X_KTIMER;
+using runtime::system::XTimer;
 
 X_KTIMER* TimerAt(uint8_t* base, uint32_t guest) { return reinterpret_cast<X_KTIMER*>(base + guest); }
 
 // Minuteries hôtes des DPC, par KTIMER invité.
 std::mutex g_dpc_mutex;
-std::map<uint32_t, std::unique_ptr<rex::thread::Timer>> g_dpc_timers;
+std::map<uint32_t, std::unique_ptr<runtime::thread::Timer>> g_dpc_timers;
 
 void QueueTimerDpc(uint8_t* base, uint32_t dpc) {
-  const uint64_t now = rex::chrono::Clock::QueryGuestSystemTime();
+  const uint64_t now = runtime::chrono::Clock::QueryGuestSystemTime();
   auto c = std::make_unique<PPCContext>();
   c->r3.u64 = dpc;
   c->r4.u64 = static_cast<uint32_t>(now);
@@ -62,26 +62,26 @@ void CancelTimerDpc(uint32_t ktimer) {
 }
 
 void ArmTimerDpc(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc) {
-  using rex::chrono::WinSystemClock;
-  using rex::chrono::XSystemClock;
+  using runtime::chrono::WinSystemClock;
+  using runtime::chrono::XSystemClock;
   std::lock_guard<std::mutex> lock(g_dpc_mutex);
   auto& timer = g_dpc_timers[ktimer];
-  if (!timer) timer = rex::thread::Timer::CreateSynchronizationTimer();
+  if (!timer) timer = runtime::thread::Timer::CreateSynchronizationTimer();
   timer->Cancel();
   WinSystemClock::time_point due_tp;
   if (due_time < 0)
-    due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::now() + rex::chrono::hundrednanoseconds(-due_time));
+    due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::now() + runtime::chrono::hundrednanoseconds(-due_time));
   else
     due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::from_file_time(due_time));
   auto fire = [base, dpc]() { QueueTimerDpc(base, dpc); };
-  period_ms = rex::chrono::Clock::ScaleGuestDurationMillis(period_ms);
+  period_ms = runtime::chrono::Clock::ScaleGuestDurationMillis(period_ms);
   if (period_ms)
     timer->SetRepeatingAt(due_tp, std::chrono::milliseconds(period_ms), fire);
   else
     timer->SetOnceAt(due_tp, fire);
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 8)
-    REXLOG_INFO("[timer] KTIMER 0x{:08X} : DPC 0x{:08X} (échéance {}, période {} ms)", ktimer, dpc, due_time, period_ms);
+    RTLOG_INFO("[timer] KTIMER 0x{:08X} : DPC 0x{:08X} (échéance {}, période {} ms)", ktimer, dpc, due_time, period_ms);
 }
 
 }  // namespace
@@ -92,7 +92,7 @@ namespace dash::timers {
 // TRUE si la minuterie était déjà armée, FALSE sinon (ou si l'objet est inconnu).
 uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc) {
   X_KTIMER* t = TimerAt(base, ktimer);
-  auto timer = rex::system::XObject::GetNativeObject<XTimer>(REX_KERNEL_STATE(), t, t->header.type);
+  auto timer = runtime::system::XObject::GetNativeObject<XTimer>(RT_KERNEL_STATE(), t, t->header.type);
   if (!timer) return 0;
   const uint8_t was_set = t->header.inserted;
   timer->Cancel();
@@ -108,7 +108,7 @@ uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t per
 }  // namespace dash::timers
 
 // KeInitializeTimerEx(timer, type, processType) : type 0 = notification, 1 = synchronisation (en-tête type 8 ou 9).
-REX_HOOK_RAW(__imp__KeInitializeTimerEx) {
+RT_HOOK_RAW(__imp__KeInitializeTimerEx) {
   X_KTIMER* t = TimerAt(base, ctx.r3.u32);
   const uint32_t type = ctx.r4.u32 & 1;
   t->header.process_type = static_cast<uint8_t>(ctx.r5.u32 & 0xFF);
@@ -117,21 +117,21 @@ REX_HOOK_RAW(__imp__KeInitializeTimerEx) {
   t->header.signal_state = 0;
   t->due_time = 0;
   t->period = 0;
-  auto timer = rex::system::object_ref<XTimer>(new XTimer(REX_KERNEL_STATE()));
+  auto timer = runtime::system::object_ref<XTimer>(new XTimer(RT_KERNEL_STATE()));
   timer->Initialize(type);
-  t->header.wait_list_flink = rex::system::kXObjSignature;
+  t->header.wait_list_flink = runtime::system::kXObjSignature;
   t->header.wait_list_blink = timer->handle();
 }
 
 // KeSetTimerEx(timer, dueTime, period, dpc) : renvoie TRUE si la minuterie était déjà armée.
-REX_HOOK_RAW(__imp__KeSetTimerEx) {
+RT_HOOK_RAW(__imp__KeSetTimerEx) {
   ctx.r3.u64 = dash::timers::SetTimer(base, ctx.r3.u32, static_cast<int64_t>(ctx.r4.s64), ctx.r5.u32, ctx.r6.u32);
 }
 
 // KeCancelTimer(timer) : renvoie TRUE si la minuterie était armée.
-REX_HOOK_RAW(__imp__KeCancelTimer) {
+RT_HOOK_RAW(__imp__KeCancelTimer) {
   X_KTIMER* t = TimerAt(base, ctx.r3.u32);
-  auto timer = rex::system::XObject::GetNativeObject<XTimer>(REX_KERNEL_STATE(), t, t->header.type);
+  auto timer = runtime::system::XObject::GetNativeObject<XTimer>(RT_KERNEL_STATE(), t, t->header.type);
   if (!timer) {
     ctx.r3.u64 = 0;
     return;

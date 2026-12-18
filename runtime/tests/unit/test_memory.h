@@ -11,12 +11,12 @@
 
 #pragma once
 
-#include <rex/system/xmemory.h>
+#include <runtime/system/xmemory.h>
 
-namespace rex::testing {
+namespace runtime::testing {
 
 /// Returns the process-wide guest Memory, initializing it on first use.
 /// Fails the calling assertion if initialization did not succeed.
-rex::memory::Memory& GetTestMemory();
+runtime::memory::Memory& GetTestMemory();
 
-}  // namespace rex::testing
+}  // namespace runtime::testing

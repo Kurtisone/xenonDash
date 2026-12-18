@@ -8,17 +8,17 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/vfs.h>
+#include <runtime/filesystem.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/vfs.h>
 
-using rex::X_STATUS;
-using rex::filesystem::FileAccess;
-using rex::filesystem::FileAction;
-using rex::filesystem::FileDisposition;
-using rex::filesystem::HostPathDevice;
-using rex::filesystem::VirtualFileSystem;
+using runtime::X_STATUS;
+using runtime::filesystem::FileAccess;
+using runtime::filesystem::FileAction;
+using runtime::filesystem::FileDisposition;
+using runtime::filesystem::HostPathDevice;
+using runtime::filesystem::VirtualFileSystem;
 
 namespace {
 
@@ -31,12 +31,12 @@ class ScopedStore {
  public:
   ScopedStore() {
     root_ = std::filesystem::temp_directory_path() /
-            ("rexglue_vfs_overwrite_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + std::to_string(counter_++));  // horodatage : ctest lance les cas en parallèle, 1 processus chacun
+            ("runtime_vfs_overwrite_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + std::to_string(counter_++));  // horodatage : ctest lance les cas en parallèle, 1 processus chacun
     std::error_code ec;
     std::filesystem::remove_all(root_, ec);
     std::filesystem::create_directories(root_, ec);
 
-    FILE* file = rex::filesystem::OpenFile(host_path(), "wb");
+    FILE* file = runtime::filesystem::OpenFile(host_path(), "wb");
     REQUIRE(file != nullptr);
     fwrite(kOriginal.data(), 1, kOriginal.size(), file);
     fclose(file);
@@ -69,7 +69,7 @@ int ScopedStore::counter_ = 0;
 TEST_CASE("VFS overwrite truncates in place instead of deleting", "[filesystem][vfs]") {
   ScopedStore store;
 
-  rex::filesystem::File* reader = nullptr;
+  runtime::filesystem::File* reader = nullptr;
   FileAction action = FileAction::kDoesNotExist;
   REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kOpen,
                                FileAccess::kGenericRead, false, true, &reader,
@@ -77,7 +77,7 @@ TEST_CASE("VFS overwrite truncates in place instead of deleting", "[filesystem][
   REQUIRE(reader != nullptr);
   CHECK(action == FileAction::kOpened);
 
-  rex::filesystem::File* writer = nullptr;
+  runtime::filesystem::File* writer = nullptr;
   REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kOverwriteIf,
                                FileAccess::kGenericWrite, false, true, &writer,
                                &action) == X_STATUS_SUCCESS);
@@ -106,13 +106,13 @@ TEST_CASE("VFS overwrite truncates in place instead of deleting", "[filesystem][
 TEST_CASE("VFS overwrite of a file held open by a reader keeps the file", "[filesystem][vfs]") {
   ScopedStore store;
 
-  rex::filesystem::File* reader = nullptr;
+  runtime::filesystem::File* reader = nullptr;
   FileAction action = FileAction::kDoesNotExist;
   REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kOpen,
                                FileAccess::kGenericRead, false, true, &reader,
                                &action) == X_STATUS_SUCCESS);
 
-  rex::filesystem::File* writer = nullptr;
+  runtime::filesystem::File* writer = nullptr;
   REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kSuperscede,
                                FileAccess::kGenericWrite, false, true, &writer,
                                &action) == X_STATUS_SUCCESS);
@@ -127,7 +127,7 @@ TEST_CASE("VFS overwrite of a file held open by a reader keeps the file", "[file
 TEST_CASE("VFS entry size follows writes and length changes of an open file", "[filesystem][vfs]") {
   // amont 3755349d : listes de dossier et attributs lisent entry->size() sans relire l'hôte
   ScopedStore store;
-  rex::filesystem::File* writer = nullptr;
+  runtime::filesystem::File* writer = nullptr;
   FileAction action = FileAction::kDoesNotExist;
   REQUIRE(store.vfs().OpenFile(nullptr, kGuestPath, FileDisposition::kOpen, FileAccess::kGenericWrite,
                                false, true, &writer, &action) == X_STATUS_SUCCESS);

@@ -9,18 +9,18 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/kernel/init.h>
-#include <rex/kernel/xam/apps/app.h>
-#include <rex/kernel/xam/apps/xgi_app.h>
-#include <rex/kernel/xam/apps/xlivebase_app.h>
-#include <rex/kernel/xam/apps/xmp_app.h>
-#include <rex/kernel/xam/module.h>
-#include <rex/kernel/xbdm/module.h>
-#include <rex/kernel/xboxkrnl/module.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/kernel/init.h>
+#include <runtime/kernel/xam/apps/app.h>
+#include <runtime/kernel/xam/apps/xgi_app.h>
+#include <runtime/kernel/xam/apps/xlivebase_app.h>
+#include <runtime/kernel/xam/apps/xmp_app.h>
+#include <runtime/kernel/xam/module.h>
+#include <runtime/kernel/xbdm/module.h>
+#include <runtime/kernel/xboxkrnl/module.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
 
-namespace rex::kernel {
+namespace runtime::kernel {
 
 void InitializeKernel(Runtime* runtime, system::KernelState* kernel_state) {
   auto* app_mgr = kernel_state->app_manager();
@@ -34,4 +34,4 @@ void InitializeKernel(Runtime* runtime, system::KernelState* kernel_state) {
   kernel_state->LoadKernelModule<xbdm::XbdmModule>();
 }
 
-}  // namespace rex::kernel
+}  // namespace runtime::kernel

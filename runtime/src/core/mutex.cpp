@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/thread/mutex.h>
+#include <runtime/thread/mutex.h>
 
-namespace rex::thread {
+namespace runtime::thread {
 
 std::recursive_mutex& global_critical_region::mutex() {
   static std::recursive_mutex global_mutex;
   return global_mutex;
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread

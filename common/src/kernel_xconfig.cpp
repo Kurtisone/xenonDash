@@ -25,22 +25,22 @@
 #include <fmt/format.h>
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
 
 #include "host_timezone.h"
 #include "kernel_runtime_fn.h"
 #include "timezone_table.h"
 #include "dash_xam_runtime.h"
 
-REXCVAR_DECLARE(std::string, game_data_root);
-REXCVAR_DECLARE(uint32_t, user_language);
-REXCVAR_DECLARE(uint32_t, user_country);
+RTCVAR_DECLARE(std::string, game_data_root);
+RTCVAR_DECLARE(uint32_t, user_language);
+RTCVAR_DECLARE(uint32_t, user_country);
 
 namespace {
 
@@ -96,7 +96,7 @@ std::map<uint32_t, std::vector<uint8_t>> ReadFile() {
         unsigned cat = 0, set = 0;
         std::vector<uint8_t> bytes;
         if (!sv || sscanf(key.c_str(), "%u_%x", &cat, &set) != 2 || !Persistable(cat) || set > 0xFFFF || !FromHex(*sv, bytes)) {
-          REXLOG_WARN("[xconfig] {} : entrée « {} » ignorée", path.string(), key);
+          RTLOG_WARN("[xconfig] {} : entrée « {} » ignorée", path.string(), key);
           continue;
         }
         out[Key(cat, set)] = bytes;
@@ -107,7 +107,7 @@ std::map<uint32_t, std::vector<uint8_t>> ReadFile() {
       out[Key(7, 0x000C)] = {uint8_t(val >> 24), uint8_t(val >> 16), uint8_t(val >> 8), uint8_t(val)};
     }
   } catch (const std::exception& e) {
-    REXLOG_WARN("[xconfig] {} illisible ou mal formé, ignoré : {}", path.string(), e.what());
+    RTLOG_WARN("[xconfig] {} illisible ou mal formé, ignoré : {}", path.string(), e.what());
     out.clear();
   }
   return out;
@@ -120,9 +120,9 @@ std::set<uint32_t> g_dirty;
 void ApplySideEffects(uint32_t key, const std::vector<uint8_t>& v) {
   if (key == Key(3, 0x0009) && v.size() == 4) {
     const uint32_t lang = uint32_t(v[0]) << 24 | uint32_t(v[1]) << 16 | uint32_t(v[2]) << 8 | v[3];
-    if (lang >= 1 && lang <= 12) REXCVAR_SET(user_language, lang);
+    if (lang >= 1 && lang <= 12) RTCVAR_SET(user_language, lang);
   } else if (key == Key(3, 0x000E) && v.size() == 1) {
-    REXCVAR_SET(user_country, uint32_t(v[0]));
+    RTCVAR_SET(user_country, uint32_t(v[0]));
   }
 }
 
@@ -135,7 +135,7 @@ void LoadPersistedLocked() {
   for (const auto& [key, bytes] : file) {
     g_values[key] = bytes;
     ApplySideEffects(key, bytes);
-    REXLOG_INFO("[xconfig] {}/0x{:04X} = {} relu depuis {}", key >> 16, key & 0xFFFF, ToHex(bytes), PersistPath().string());
+    RTLOG_INFO("[xconfig] {}/0x{:04X} = {} relu depuis {}", key >> 16, key & 0xFFFF, ToHex(bytes), PersistPath().string());
   }
 }
 
@@ -158,29 +158,29 @@ void PersistLocked() {
     for (const auto& [key, bytes] : merged) f << fmt::format("{}_{:04X} = \"{}\"\n", key >> 16, key & 0xFFFF, ToHex(bytes));
     f.flush();
     if (!f) {
-      REXLOG_WARN("[xconfig] écriture de {} impossible", tmp.string());
+      RTLOG_WARN("[xconfig] écriture de {} impossible", tmp.string());
       std::filesystem::remove(tmp, ec);
       return;
     }
   }
   std::filesystem::rename(tmp, path, ec);
   if (ec) {
-    REXLOG_WARN("[xconfig] renommage vers {} impossible : {}", path.string(), ec.message());
+    RTLOG_WARN("[xconfig] renommage vers {} impossible : {}", path.string(), ec.message());
     std::filesystem::remove(tmp, ec);
     return;
   }
-  REXLOG_INFO("[xconfig] {} réglage(s) persisté(s) dans {}", merged.size(), path.string());
+  RTLOG_INFO("[xconfig] {} réglage(s) persisté(s) dans {}", merged.size(), path.string());
 }
 
 std::string_view Name4(const char (&name)[4]) { return {name, strnlen(name, 4)}; }
 
 // Image chargée du Dashboard (module exécutable), en adresses invitées [lo, hi). Faux tant qu'elle n'est pas chargée.
 bool DashboardImage(uint32_t& lo, uint32_t& hi) {
-  rex::system::KernelState* ks = rex::system::kernel_state();
+  runtime::system::KernelState* ks = runtime::system::kernel_state();
   if (!ks) return false;
   auto module = ks->GetExecutableModule();
   if (!module || !module->xex_module()) return false;
-  const rex::runtime::XexModule* xex = module->xex_module();
+  const runtime::exec::XexModule* xex = module->xex_module();
   lo = xex->base_address();
   hi = lo + xex->image_size();
   return lo != 0 && hi > lo;
@@ -199,7 +199,7 @@ dash::tz::Zone ConsoleZone(const uint8_t* base) {
   static std::optional<dash::tz::Zone> cached;
   static const dash::tz::Zone host = [] {
     const dash::tz::Zone h = dash::tz::HostZone();
-    REXLOG_INFO("[xconfig] fuseau de l'hôte « {} » : biais {} min, heure d'été {} min, du {:02X}{:02X}{:02X}{:02X} au {:02X}{:02X}{:02X}{:02X}",
+    RTLOG_INFO("[xconfig] fuseau de l'hôte « {} » : biais {} min, heure d'été {} min, du {:02X}{:02X}{:02X}{:02X} au {:02X}{:02X}{:02X}{:02X}",
                 h.source, h.bias, h.dlt_bias, h.dlt_date.month, h.dlt_date.week, h.dlt_date.day_of_week, h.dlt_date.hour,
                 h.std_date.month, h.std_date.week, h.std_date.day_of_week, h.std_date.hour);
     return h;
@@ -212,14 +212,14 @@ dash::tz::Zone ConsoleZone(const uint8_t* base) {
   uint32_t lo = 0, hi = 0;
   if (!DashboardImage(lo, hi)) {
     static std::atomic<bool> logged{false};
-    if (!logged.exchange(true)) REXLOG_INFO("[xconfig] fuseau lu avant le chargement du Dashboard : noms vides pour l'instant");
+    if (!logged.exchange(true)) RTLOG_INFO("[xconfig] fuseau lu avant le chargement du Dashboard : noms vides pour l'instant");
     return z;
   }
   const dash::tz::Table table = dash::tz::FindTable(base, lo, hi);
   if (!table.count) {
-    REXLOG_INFO("[xconfig] aucune table des fuseaux dans l'image du Dashboard ({:08X}-{:08X}) : noms vides", lo, hi);
+    RTLOG_INFO("[xconfig] aucune table des fuseaux dans l'image du Dashboard ({:08X}-{:08X}) : noms vides", lo, hi);
   } else {
-    REXLOG_INFO("[xconfig] table des fuseaux du Dashboard : {:08X}, {} {}", table.address, table.count,
+    RTLOG_INFO("[xconfig] table des fuseaux du Dashboard : {:08X}, {} {}", table.address, table.count,
                 dash::tz::FormatName(table.format));
     dash::tz::Zone entry;
     uint32_t index = 0;
@@ -228,14 +228,14 @@ dash::tz::Zone ConsoleZone(const uint8_t* base) {
       // dès que la sélection passe sur Clock (Console Settings) : un de ses fils, lancé au démarrage (entrée 0x92392848), se
       // termine avec un X_KTHREAD entièrement à zéro et XThread::RundownAPCs lit une liste d'APC nulle (mesure du 2026-11-26 sous
       // gdb, `banc.py start --gdb` ; cause de la remise à zéro non trouvée, voir docs/REPRISE.md).
-      REXLOG_INFO("[xconfig] fuseau de la console : noms vides pour ce format (plantage de Clock en 2.0.17559)");
+      RTLOG_INFO("[xconfig] fuseau de la console : noms vides pour ce format (plantage de Clock en 2.0.17559)");
     } else if (dash::tz::MatchZone(base, lo, hi, table, host, entry, index)) {
-      REXLOG_INFO("[xconfig] fuseau de la console : entrée {} de la table du Dashboard ({}/{}), mêmes biais et dates", index,
+      RTLOG_INFO("[xconfig] fuseau de la console : entrée {} de la table du Dashboard ({}/{}), mêmes biais et dates", index,
                   Name4(entry.std_name), Name4(entry.dlt_name));
       entry.source = host.source;
       z = entry;
     } else {
-      REXLOG_INFO("[xconfig] fuseau de la console : aucune entrée de la table du Dashboard n'a ces règles, noms vides");
+      RTLOG_INFO("[xconfig] fuseau de la console : aucune entrée de la table du Dashboard n'a ces règles, noms vides");
     }
   }
   cached = z;
@@ -345,24 +345,24 @@ void StoreLocked(PPCContext& ctx, uint8_t* base, uint32_t category, uint32_t set
 // runtime connaît le réglage effaçait ses bits : mesure du 2026-11-25, Getting Started fait RMW(3, 0x000C = RETAIL_FLAGS, |0x08000000) ;
 // la valeur du runtime (0x40, « console configurée ») était perdue, le hub lisait ensuite 0x08000000 et lançait l'OOBE au lancement
 // suivant (Video Library) : déconnexion de tous les profils (sub_9231E518 -> sub_92320920) et écran « manette, appuyez sur A ».
-REX_HOOK_RAW(__imp__ExReadModifyWriteXConfigSettingUlong) {
+RT_HOOK_RAW(__imp__ExReadModifyWriteXConfigSettingUlong) {
   const uint32_t category = ctx.r3.u32 & 0xFFFF, setting = ctx.r4.u32 & 0xFFFF, andMask = ctx.r5.u32, orMask = ctx.r6.u32;
   std::lock_guard lock(g_mutex);
   LoadPersistedLocked();
   const bool stored = g_values.count(Key(category, setting)) != 0;
   uint32_t old = 0;
   if (!stored && ReadRuntimeUlong(ctx, base, category, setting, old))
-    REXLOG_INFO("[xconfig] RMW({}, 0x{:04X}) : valeur de départ du runtime 0x{:08X}", category, setting, old);
+    RTLOG_INFO("[xconfig] RMW({}, 0x{:04X}) : valeur de départ du runtime 0x{:08X}", category, setting, old);
   if (auto it = g_values.find(Key(category, setting)); it != g_values.end() && it->second.size() == 4)
     old = uint32_t(it->second[0]) << 24 | uint32_t(it->second[1]) << 16 | uint32_t(it->second[2]) << 8 | it->second[3];
   const uint32_t val = (old & andMask) | orMask;
-  REXLOG_INFO("[xconfig] RMW({}, 0x{:04X}) : 0x{:08X} -> 0x{:08X}", category, setting, old, val);
+  RTLOG_INFO("[xconfig] RMW({}, 0x{:04X}) : 0x{:08X} -> 0x{:08X}", category, setting, old, val);
   StoreLocked(ctx, base, category, setting, {uint8_t(val >> 24), uint8_t(val >> 16), uint8_t(val >> 8), uint8_t(val)});
   ctx.r3.u64 = 0;
 }
 
 // ExSetXConfigSetting(catégorie, réglage, tampon, taille)
-REX_HOOK_RAW(__imp__ExSetXConfigSetting) {
+RT_HOOK_RAW(__imp__ExSetXConfigSetting) {
   const uint32_t category = ctx.r3.u32 & 0xFFFF, setting = ctx.r4.u32 & 0xFFFF, buf = ctx.r5.u32, size = ctx.r6.u32 & 0xFFFF;
   if (!buf || !size) {
     ctx.r3.u64 = 0xC000000Du;  // STATUS_INVALID_PARAMETER
@@ -375,13 +375,13 @@ REX_HOOK_RAW(__imp__ExSetXConfigSetting) {
   }
   std::string hex;
   for (uint32_t i = 0; i < size && i < 8; ++i) hex += fmt::format("{:02X}", base[buf + i]);
-  REXLOG_INFO("[xconfig] ExSetXConfigSetting({}, 0x{:04X}, {} octets) = {}{} (lr {:08X})", category, setting, size, hex,
+  RTLOG_INFO("[xconfig] ExSetXConfigSetting({}, 0x{:04X}, {} octets) = {}{} (lr {:08X})", category, setting, size, hex,
               size > 8 ? "..." : "", static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 0;
 }
 
 // ExGetXConfigSetting(catégorie, réglage, tampon, tailleTampon, &tailleRequise)
-REX_HOOK_RAW(__imp__ExGetXConfigSetting) {
+RT_HOOK_RAW(__imp__ExGetXConfigSetting) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ExGetXConfigSetting");
   const uint32_t category = ctx.r3.u32 & 0xFFFF, setting = ctx.r4.u32 & 0xFFFF, buf = ctx.r5.u32, size = ctx.r6.u32 & 0xFFFF,
                  required = ctx.r7.u32;
@@ -398,7 +398,7 @@ REX_HOOK_RAW(__imp__ExGetXConfigSetting) {
       std::memcpy(base + buf, it->second.data(), it->second.size());
       static std::map<uint32_t, int> read_logged;  // sous g_mutex
       if (read_logged[Key(category, setting)]++ < 3)
-        REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}) = {} (lr {:08X})", category, setting, ToHex(it->second),
+        RTLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}) = {} (lr {:08X})", category, setting, ToHex(it->second),
                     static_cast<uint32_t>(ctx.lr));
       ctx.r3.u64 = 0;
       return;
@@ -423,7 +423,7 @@ REX_HOOK_RAW(__imp__ExGetXConfigSetting) {
     if (required) *reinterpret_cast<uint16_t*>(base + required) = __builtin_bswap16(static_cast<uint16_t>(size));
     static std::atomic<int> quiet_logged{0};
     if (quiet_logged.fetch_add(1) < 8)
-      REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, {}", category, setting, size, ToHex(v));
+      RTLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, {}", category, setting, size, ToHex(v));
     ctx.r3.u64 = 0;
     return;
   }
@@ -434,10 +434,10 @@ REX_HOOK_RAW(__imp__ExGetXConfigSetting) {
     std::memset(base + buf, 0, size);
     if (required) *reinterpret_cast<uint16_t*>(base + required) = __builtin_bswap16(static_cast<uint16_t>(size));
     if (logged.fetch_add(1) < 20)
-      REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, zéros", category, setting, size);
+      RTLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) : réglage absent, zéros", category, setting, size);
     ctx.r3.u64 = 0;
   } else if (status != 0 && logged.fetch_add(1) < 20) {
-    REXLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) -> 0x{:08X}", category, setting, size, status);
+    RTLOG_INFO("[xconfig] ExGetXConfigSetting({}, 0x{:04X}, {} octets) -> 0x{:08X}", category, setting, size, status);
   }
 }
 
@@ -448,7 +448,7 @@ uint32_t Language() {
     std::lock_guard lock(g_mutex);
     LoadPersistedLocked();
   }
-  const uint32_t lang = REXCVAR_GET(user_language);
+  const uint32_t lang = RTCVAR_GET(user_language);
   return lang >= 1 && lang <= 12 ? lang : 1;
 }
 }  // namespace dash::xconfig

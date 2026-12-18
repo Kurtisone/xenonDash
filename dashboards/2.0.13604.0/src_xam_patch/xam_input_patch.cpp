@@ -23,19 +23,19 @@
 #include <cstdlib>
 #include <cstring>
 
-#include <rex/input/input.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <runtime/input/input.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
 
-REX_EXTERN(__imp__XInputdReadState);
+RT_EXTERN(__imp__XInputdReadState);
 extern "C" void __imp__sub_818C4240(PPCContext& __restrict, uint8_t*);
 extern "C" uint32_t dash_xinputd_pad_mask();  // common/src/kernel_xinputd.cpp : emplacements annoncés à XAM (bit N = manette N)
 
 namespace {
 
-// Plie `src` dans `dst` (mêmes règles que rex::input::MergeInto, sur la mémoire invitée grand-boutiste).
-void MergeGamepad(rex::input::X_INPUT_GAMEPAD& dst, const rex::input::X_INPUT_GAMEPAD& src) {
-  auto axis = [](rex::be<int16_t>& a, int16_t b) {
+// Plie `src` dans `dst` (mêmes règles que runtime::input::MergeInto, sur la mémoire invitée grand-boutiste).
+void MergeGamepad(runtime::input::X_INPUT_GAMEPAD& dst, const runtime::input::X_INPUT_GAMEPAD& src) {
+  auto axis = [](runtime::be<int16_t>& a, int16_t b) {
     const int16_t va = a;
     if (std::abs(int(b)) > std::abs(int(va))) a = b;
   };
@@ -84,7 +84,7 @@ extern "C" void sub_818C4240(PPCContext& __restrict ctx, uint8_t* base) {
     c.r5.u64 = scratch + 4;
     __imp__XInputdReadState(c, base);
     if (c.r3.u32 != 0) continue;
-    MergeGamepad(*reinterpret_cast<rex::input::X_INPUT_GAMEPAD*>(base + out + 4),
-                 *reinterpret_cast<const rex::input::X_INPUT_GAMEPAD*>(base + scratch + 4));
+    MergeGamepad(*reinterpret_cast<runtime::input::X_INPUT_GAMEPAD*>(base + out + 4),
+                 *reinterpret_cast<const runtime::input::X_INPUT_GAMEPAD*>(base + scratch + 4));
   }
 }

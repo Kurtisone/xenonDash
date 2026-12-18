@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/disc_image_entry.h>
-#include <rex/filesystem/devices/disc_image_file.h>
+#include <runtime/filesystem/devices/disc_image_entry.h>
+#include <runtime/filesystem/devices/disc_image_file.h>
 
 #include <algorithm>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 DiscImageFile::DiscImageFile(uint32_t file_access, DiscImageEntry* entry)
     : File(file_access, entry), entry_(entry) {}
@@ -37,4 +37,4 @@ X_STATUS DiscImageFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

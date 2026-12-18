@@ -19,15 +19,15 @@
 #include <unordered_set>
 #include <vector>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/string/utf8.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
-#include <rex/types.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/string/utf8.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
+#include <runtime/types.h>
 
 #include "kernel_runtime_fn.h"
 
@@ -60,7 +60,7 @@ void AdjustPointerCount(uint8_t* base, uint32_t body, int delta) {
 
 // Corps d'objet invité sans type (compte de pointeurs 1), reconnu par ObDereferenceObject : \Device\MassN (kernel_usbmass.cpp).
 uint32_t DashObNewBody(uint8_t* base, uint32_t size) {
-  const uint32_t raw = REX_KERNEL_MEMORY()->SystemHeapAlloc(size + kHeader);
+  const uint32_t raw = RT_KERNEL_MEMORY()->SystemHeapAlloc(size + kHeader);
   if (!raw) return 0;
   std::memset(base + raw, 0, size + kHeader);
   *Word(base, raw) = __builtin_bswap32(1);
@@ -71,9 +71,9 @@ uint32_t DashObNewBody(uint8_t* base, uint32_t size) {
 }
 
 // ObCreateObject(type, attributs, tailleCorps, &objet)
-REX_HOOK_RAW(__imp__ObCreateObject) {
+RT_HOOK_RAW(__imp__ObCreateObject) {
   const uint32_t type = ctx.r3.u32, size = ctx.r5.u32, out = ctx.r6.u32;
-  const uint32_t raw = REX_KERNEL_MEMORY()->SystemHeapAlloc(size + kHeader);
+  const uint32_t raw = RT_KERNEL_MEMORY()->SystemHeapAlloc(size + kHeader);
   if (!raw) {
     if (out) *Word(base, out) = 0;
     ctx.r3.u64 = 0xC0000017u;  // STATUS_NO_MEMORY
@@ -93,7 +93,7 @@ REX_HOOK_RAW(__imp__ObCreateObject) {
 }
 
 // ObInsertObject(objet, attributs, biaisPointeurs, &handle)
-REX_HOOK_RAW(__imp__ObInsertObject) {
+RT_HOOK_RAW(__imp__ObInsertObject) {
   const uint32_t body = ctx.r3.u32, out = ctx.r6.u32;
   const uint32_t handle = g_next_handle.fetch_add(4);
   {
@@ -107,7 +107,7 @@ REX_HOOK_RAW(__imp__ObInsertObject) {
 // ObOpenObjectByPointer(objet, &handle) : dashnui (NuiImageStreamOpen, sub_9E6AB748) ouvre ses flux d'images ainsi, apres ObCreateObject.
 // Le runtime ne connait pas ces corps : il rendait un handle (0xF80003FC) que son ObReferenceObjectByHandle refusait (0x80070006) et
 // NuiImageStreamGetNextFrame echouait toujours. Un corps cree par ObCreateObject recoit ici un handle propre a ce fichier.
-REX_HOOK_RAW(__imp__ObOpenObjectByPointer) {
+RT_HOOK_RAW(__imp__ObOpenObjectByPointer) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ObOpenObjectByPointer");
   const uint32_t body = ctx.r3.u32, out = ctx.r4.u32;
   bool ours = false;
@@ -129,7 +129,7 @@ REX_HOOK_RAW(__imp__ObOpenObjectByPointer) {
 }
 
 // ObReferenceObjectByHandle(handle, type, &objet)
-REX_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
+RT_HOOK_RAW(__imp__ObReferenceObjectByHandle) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ObReferenceObjectByHandle");
   const uint32_t handle = ctx.r3.u32, out = ctx.r5.u32;
   if (handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u) {
@@ -179,19 +179,19 @@ uint32_t WaitableOf(uint8_t* base, uint32_t handle) {
 
 bool IsOurHandle(uint32_t handle) { return handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u; }
 
-rex::system::object_ref<rex::system::XObject> ObjectOf(uint8_t* base, uint32_t handle) {
+runtime::system::object_ref<runtime::system::XObject> ObjectOf(uint8_t* base, uint32_t handle) {
   if (IsOurHandle(handle)) {
     const uint32_t ea = WaitableOf(base, handle);
     if (!ea) return nullptr;
-    return rex::system::XObject::GetNativeObject<rex::system::XObject>(REX_KERNEL_STATE(), base + ea);
+    return runtime::system::XObject::GetNativeObject<runtime::system::XObject>(RT_KERNEL_STATE(), base + ea);
   }
-  return REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
+  return RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XObject>(handle);
 }
 
 }  // namespace
 
 // NtWaitForSingleObjectEx(handle, mode, alertable, délai*)
-REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
+RT_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__NtWaitForSingleObjectEx");
   const uint32_t handle = ctx.r3.u32;
   if (!IsOurHandle(handle)) return rt(ctx, base);
@@ -203,18 +203,18 @@ REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
   const uint32_t mode = ctx.r4.u32, alertable = ctx.r5.u32, tp = ctx.r6.u32;
   uint64_t timeout = tp ? __builtin_bswap64(*reinterpret_cast<uint64_t*>(base + tp)) : 0;
   const uint32_t r = object->Wait(3, mode, alertable, tp ? &timeout : nullptr);
-  if (alertable && r == 0xC0u /* STATUS_USER_APC */) rex::system::XThread::GetCurrentThread()->DeliverAPCs();
+  if (alertable && r == 0xC0u /* STATUS_USER_APC */) runtime::system::XThread::GetCurrentThread()->DeliverAPCs();
   ctx.r3.u64 = r;
 }
 
 // NtWaitForMultipleObjectsEx(nombre, handles*, type, mode, alertable, délai*)
-REX_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
+RT_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__NtWaitForMultipleObjectsEx");
   const uint32_t count = ctx.r3.u32, handles = ctx.r4.u32;
   bool ours = false;
   for (uint32_t i = 0; i < count && i < 64 && handles; ++i) ours |= IsOurHandle(__builtin_bswap32(*Word(base, handles + 4 * i)));
   if (!ours) return rt(ctx, base);
-  std::vector<rex::system::object_ref<rex::system::XObject>> objects;
+  std::vector<runtime::system::object_ref<runtime::system::XObject>> objects;
   for (uint32_t i = 0; i < count; ++i) {
     auto o = ObjectOf(base, __builtin_bswap32(*Word(base, handles + 4 * i)));
     if (!o) {
@@ -225,14 +225,14 @@ REX_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
   }
   const uint32_t wait_type = ctx.r5.u32, mode = ctx.r6.u32, alertable = ctx.r7.u32, tp = ctx.r8.u32;
   uint64_t timeout = tp ? __builtin_bswap64(*reinterpret_cast<uint64_t*>(base + tp)) : 0;
-  const uint32_t r = rex::system::XObject::WaitMultiple(count, reinterpret_cast<rex::system::XObject**>(objects.data()), wait_type, 6,
+  const uint32_t r = runtime::system::XObject::WaitMultiple(count, reinterpret_cast<runtime::system::XObject**>(objects.data()), wait_type, 6,
                                                         mode, alertable, tp ? &timeout : nullptr);
-  if (alertable && r == 0xC0u) rex::system::XThread::GetCurrentThread()->DeliverAPCs();
+  if (alertable && r == 0xC0u) runtime::system::XThread::GetCurrentThread()->DeliverAPCs();
   ctx.r3.u64 = r;
 }
 
 // NtClose(handle)
-REX_HOOK_RAW(__imp__NtClose) {
+RT_HOOK_RAW(__imp__NtClose) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__NtClose");
   const uint32_t handle = ctx.r3.u32;
   if (handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u) {
@@ -251,17 +251,17 @@ REX_HOOK_RAW(__imp__NtClose) {
 // lit son XThread libéré (SIGSEGV dans XThread::Create()::$_0 sur `thread_->set_name`, 1 démarrage sur 6, gdb).
 // Ici : un objet déjà associé à un objet natif (en-tête signé par le runtime) reçoit RetainHandle ; les corps de ce fichier
 // et les mémoires sans objet natif sont laissés tels quels.
-REX_HOOK_RAW(__imp__ObReferenceObject) {
+RT_HOOK_RAW(__imp__ObReferenceObject) {
   const uint32_t ea = ctx.r3.u32;
   if (!ea) return;
   if (IsOurBody(ea)) {
     AdjustPointerCount(base, ea, +1);
     return;
   }
-  auto* header = reinterpret_cast<rex::system::X_DISPATCH_HEADER*>(base + ea);
-  auto lock = rex::thread::global_critical_region::AcquireDirect();
-  if (static_cast<uint32_t>(header->wait_list_flink) != rex::system::kXObjSignature) return;
-  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(header->wait_list_blink);
+  auto* header = reinterpret_cast<runtime::system::X_DISPATCH_HEADER*>(base + ea);
+  auto lock = runtime::thread::global_critical_region::AcquireDirect();
+  if (static_cast<uint32_t>(header->wait_list_flink) != runtime::system::kXObjSignature) return;
+  auto object = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XObject>(header->wait_list_blink);
   if (object && object->guest_object() == ea) object->RetainHandle();  // en-tête périmé : voir ObDereferenceObject
 }
 
@@ -270,17 +270,17 @@ REX_HOOK_RAW(__imp__ObReferenceObject) {
 // libère alors l'auto-référence du fil (RetainHandle dans XThread::Create), l'XThread est détruit pendant que son fil hôte
 // démarre ou se termine (SIGSEGV dans XThread::Create()::$_0 sur `thread_` nul, ou dans Thread::Exit ; 1 démarrage sur 6).
 // Ici : après l'appel du runtime, une référence de handle supplémentaire est prise pour ce cas.
-REX_HOOK_RAW(__imp__ExCreateThread) {
+RT_HOOK_RAW(__imp__ExCreateThread) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ExCreateThread");
   const uint32_t handle_ptr = ctx.r3.u32, flags = ctx.r9.u32;  // 7e argument : r9
   rt(ctx, base);
   if (ctx.r3.u32 != 0 || !handle_ptr) return;
   const uint32_t out = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + handle_ptr));
-  rex::system::object_ref<rex::system::XObject> object;
+  runtime::system::object_ref<runtime::system::XObject> object;
   if (flags & 0x80) {
-    object = rex::system::XObject::GetNativeObject<rex::system::XObject>(REX_KERNEL_STATE(), base + out);
+    object = runtime::system::XObject::GetNativeObject<runtime::system::XObject>(RT_KERNEL_STATE(), base + out);
   } else {
-    object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(out);
+    object = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XObject>(out);
   }
   if (!object) return;
   if (flags & 0x80) object->RetainHandle();
@@ -295,7 +295,7 @@ REX_HOOK_RAW(__imp__ExCreateThread) {
 // juste avant ExTerminateThread) libérerait une seconde fois l'auto-référence que XThread::Exit du runtime libère déjà :
 // l'XThread est détruit pendant que son fil hôte démarre ou sort (SIGSEGV sporadique, 1 démarrage sur 6, constaté par gdb :
 // `thread_` nul dans XThread::Create()::$_0, ou Thread::Exit). Un fil qui déréférence son propre objet est ignoré.
-REX_HOOK_RAW(__imp__ObDereferenceObject) {
+RT_HOOK_RAW(__imp__ObDereferenceObject) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ObDereferenceObject");
   const uint32_t ea = ctx.r3.u32;
   // Corps créé par ObCreateObject (objets de XAM et de dashnui : pools d'images à événement intégré) : inconnu du runtime, qui
@@ -308,10 +308,10 @@ REX_HOOK_RAW(__imp__ObDereferenceObject) {
     return;
   }
   if (ea && ea != 0xDEADF00D) {
-    if (auto* self = rex::system::XThread::GetCurrentThread(); self && self->guest_object() == ea) {
+    if (auto* self = runtime::system::XThread::GetCurrentThread(); self && self->guest_object() == ea) {
       static std::atomic<int> n{0};
       if (n.fetch_add(1) < 3)
-        REXLOG_INFO("[kernel] ObDereferenceObject(0x{:08X}) par le fil lui-même (lr=0x{:08X}) : ignoré", ea,
+        RTLOG_INFO("[kernel] ObDereferenceObject(0x{:08X}) par le fil lui-même (lr=0x{:08X}) : ignoré", ea,
                     static_cast<uint32_t>(ctx.lr));
       ctx.r3.u64 = 0;
       return;
@@ -323,14 +323,14 @@ REX_HOOK_RAW(__imp__ObDereferenceObject) {
     // repris aussitôt par un événement : XexGetModuleSection(hud) -> STATUS_INVALID_HANDLE, toute ressource
     // section://@0,hud# en E_FAIL (table de chaînes, GuideMain.xur) et le Guide se refermait (2 démarrages sur 5).
     // Un objet atteint par l'en-tête doit avoir CE pointeur natif ; sinon l'en-tête est périmé et rien n'est libéré.
-    auto* hd = reinterpret_cast<rex::system::X_DISPATCH_HEADER*>(base + ea);
-    if (static_cast<uint32_t>(hd->wait_list_flink) == rex::system::kXObjSignature) {
+    auto* hd = reinterpret_cast<runtime::system::X_DISPATCH_HEADER*>(base + ea);
+    if (static_cast<uint32_t>(hd->wait_list_flink) == runtime::system::kXObjSignature) {
       const uint32_t handle = hd->wait_list_blink;
-      auto o = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
+      auto o = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XObject>(handle);
       if (o && o->guest_object() != ea) {
         static std::atomic<int> n{0};
         if (n.fetch_add(1) < 8)
-          REXLOG_WARN("[kernel] ObDereferenceObject(0x{:08X}) : en-tête périmé (handle 0x{:08X} = objet de type {} "
+          RTLOG_WARN("[kernel] ObDereferenceObject(0x{:08X}) : en-tête périmé (handle 0x{:08X} = objet de type {} "
                       "en 0x{:08X}) depuis lr=0x{:08X} : ignoré",
                       ea, handle, static_cast<uint32_t>(o->type()), o->guest_object(), static_cast<uint32_t>(ctx.lr));
         ctx.r3.u64 = 0;
@@ -350,36 +350,36 @@ REX_HOOK_RAW(__imp__ObDereferenceObject) {
 namespace {
 
 std::string SymlinkName(uint8_t* base, uint32_t ansi_ptr, bool strip_prefix) {
-  std::string s(rex::system::util::TranslateAnsiStringAddress(REX_KERNEL_MEMORY(), ansi_ptr));
-  s = rex::string::trim_string(s);
+  std::string s(runtime::system::util::TranslateAnsiStringAddress(RT_KERNEL_MEMORY(), ansi_ptr));
+  s = runtime::string::trim_string(s);
   if (strip_prefix) {
     for (const char* prefix : {"\\System??\\", "\\??\\"}) {
       const size_t n = std::strlen(prefix);
-      if (s.size() >= n && rex::string::utf8_starts_with_case(s, prefix)) {
+      if (s.size() >= n && runtime::string::utf8_starts_with_case(s, prefix)) {
         s.erase(0, n);
         break;
       }
     }
   }
   (void)base;
-  return rex::string::utf8_canonicalize_guest_path(s);
+  return runtime::string::utf8_canonicalize_guest_path(s);
 }
 
 }  // namespace
 
-REX_HOOK_RAW(__imp__ObCreateSymbolicLink) {
+RT_HOOK_RAW(__imp__ObCreateSymbolicLink) {
   const std::string path = SymlinkName(base, ctx.r3.u32, true), target = SymlinkName(base, ctx.r4.u32, false);
-  ctx.r3.u64 = REX_KERNEL_FS()->RegisterSymbolicLink(path, target) ? 0u : 0xC0000001u;  // STATUS_UNSUCCESSFUL
+  ctx.r3.u64 = RT_KERNEL_FS()->RegisterSymbolicLink(path, target) ? 0u : 0xC0000001u;  // STATUS_UNSUCCESSFUL
 }
 
-REX_HOOK_RAW(__imp__ObDeleteSymbolicLink) {
+RT_HOOK_RAW(__imp__ObDeleteSymbolicLink) {
   const std::string path = SymlinkName(base, ctx.r3.u32, true);
-  ctx.r3.u64 = REX_KERNEL_FS()->UnregisterSymbolicLink(path) ? 0u : 0xC0000001u;
+  ctx.r3.u64 = RT_KERNEL_FS()->UnregisterSymbolicLink(path) ? 0u : 0xC0000001u;
 }
 
 // ObTranslateSymbolicLink(OBJECT_ATTRIBUTES* nom, ANSI_STRING* résultat) : nom d'un lien (ou d'un chemin qui commence par un lien)
 // -> chemin réel. Le runtime en fait un stub : XAM (sub_8185DD80) obtenait un chemin vide et ouvrait '' pour créer son paquet.
-REX_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
+RT_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
   constexpr uint32_t kStatusNameNotFound = 0xC0000034u, kStatusBufferTooSmall = 0xC0000023u;
   const uint32_t attrs = ctx.r3.u32, out = ctx.r4.u32;
   if (!attrs || !out) {
@@ -392,7 +392,7 @@ REX_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
   std::string resolved, target;
   const size_t colon = path.find(':');
   if (colon != std::string::npos && path.find('\\') > colon) {
-    if (!REX_KERNEL_FS()->FindSymbolicLink(path.substr(0, colon + 1), target)) {
+    if (!RT_KERNEL_FS()->FindSymbolicLink(path.substr(0, colon + 1), target)) {
       ctx.r3.u64 = kStatusNameNotFound;
       return;
     }
@@ -419,14 +419,14 @@ REX_HOOK_RAW(__imp__ObTranslateSymbolicLink) {
 // périphérique de son conteneur et ne le fermait jamais : l'en-tête du paquet n'était ni écrit ni signé). Le nom est réécrit sans
 // préfixe (`<nom>:`, comme l'enregistre ObCreateSymbolicLink ci-dessus ; copie sous le pointeur de pile de l'appelant) avant le
 // traitement du runtime.
-REX_HOOK_RAW(__imp__NtOpenSymbolicLinkObject) {
+RT_HOOK_RAW(__imp__NtOpenSymbolicLinkObject) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__NtOpenSymbolicLinkObject");
   const uint32_t attrs = ctx.r4.u32;
   if (attrs) {
     const uint32_t name_ptr = __builtin_bswap32(*Word(base, attrs + 4));
-    const std::string name(rex::system::util::TranslateAnsiStringAddress(REX_KERNEL_MEMORY(), name_ptr));
+    const std::string name(runtime::system::util::TranslateAnsiStringAddress(RT_KERNEL_MEMORY(), name_ptr));
     constexpr char kPrefix[] = "\\System??\\";
-    if (name.size() > sizeof(kPrefix) - 1 && rex::string::utf8_starts_with_case(name, kPrefix)) {
+    if (name.size() > sizeof(kPrefix) - 1 && runtime::string::utf8_starts_with_case(name, kPrefix)) {
       const std::string fixed = name.substr(sizeof(kPrefix) - 1);
       const uint32_t tmp = (ctx.r1.u32 - 0x400u) & ~0xFu;
       uint8_t* t = base + tmp;

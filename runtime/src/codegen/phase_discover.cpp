@@ -11,7 +11,7 @@
 
 #include "codegen_flags.h"
 #include "decoded_binary.h"
-#include <rex/codegen/function_scanner.h>
+#include <runtime/codegen/function_scanner.h>
 
 #include <array>
 #include <bitset>
@@ -19,21 +19,21 @@
 #include <unordered_set>
 #include <vector>
 
-#include <rex/codegen/phases.h>
+#include <runtime/codegen/phases.h>
 #include "phase_helpers.h"
 
-#include <rex/codegen/vtable_scanner.h>
-#include <rex/logging.h>
+#include <runtime/codegen/vtable_scanner.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
+#include <runtime/memory/utils.h>
 
 #include <ppc.h>
 
-using rex::codegen::ppc::Opcode;
-using rex::memory::load_and_swap;
+using runtime::codegen::ppc::Opcode;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -53,7 +53,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
 
   // Skip if already discovered
   if (!node->canDiscover()) {
-    REXCODEGEN_TRACE("Analyze: function 0x{:08X} already discovered, skipping", funcAddr);
+    RTCODEGEN_TRACE("Analyze: function 0x{:08X} already discovered, skipping", funcAddr);
     return;
   }
 
@@ -63,7 +63,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
     return;
   }
 
-  REXCODEGEN_TRACE("Analyze: discovering function 0x{:08X} ({})", funcAddr, node->name());
+  RTCODEGEN_TRACE("Analyze: discovering function 0x{:08X} ({})", funcAddr, node->name());
 
   // Lookup pdataSize for exception handler boundary
   uint32_t pdataSize = 0;
@@ -73,13 +73,13 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
   // Don't inherit PDATA sizes for CONFIG functions - they're user hints for entry points
   if (node->authority() == FunctionAuthority::CONFIG) {
     pdataSize = node->size();  // 0 if not specified, which is correct
-    REXCODEGEN_TRACE("Analyze: 0x{:08X} is CONFIG, using declared size={}", funcAddr, pdataSize);
+    RTCODEGEN_TRACE("Analyze: 0x{:08X} is CONFIG, using declared size={}", funcAddr, pdataSize);
   } else {
     // For non-CONFIG functions, use PDATA size if available
     auto pdataIt = ctx.scan.pdataSizes.find(funcAddr);
     if (pdataIt != ctx.scan.pdataSizes.end()) {
       pdataSize = pdataIt->second;
-      REXCODEGEN_TRACE("Analyze: 0x{:08X} using PDATA size={}", funcAddr, pdataSize);
+      RTCODEGEN_TRACE("Analyze: 0x{:08X} using PDATA size={}", funcAddr, pdataSize);
     }
   }
 
@@ -92,7 +92,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
       const uint32_t parentEnd = parentNode->base() + parentNode->size();
       if (parentEnd > funcAddr && parentEnd - funcAddr > pdataSize) {
         pdataSize = parentEnd - funcAddr;
-        REXCODEGEN_TRACE(
+        RTCODEGEN_TRACE(
             "Analyze: 0x{:08X} is chunk of 0x{:08X}, using parent-derived size={}",
             funcAddr, parentAddr, pdataSize);
       }
@@ -108,7 +108,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
     }
   }
   if (!region) {
-    REXCODEGEN_WARN("Analyze: function 0x{:08X} not in any code region", funcAddr);
+    RTCODEGEN_WARN("Analyze: function 0x{:08X} not in any code region", funcAddr);
     return;
   }
 
@@ -151,7 +151,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
                                pdataSize, &ctx.Config().switchTables, &graph.noReturnTargets());
 
   if (result.blocks.empty()) {
-    REXCODEGEN_WARN("Analyze: no blocks found for function 0x{:08X}", funcAddr);
+    RTCODEGEN_WARN("Analyze: no blocks found for function 0x{:08X}", funcAddr);
     return;
   }
 
@@ -243,7 +243,7 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
 }
 
 void discoverAllFunctions(CodegenContext& ctx) {
-  REXCODEGEN_INFO("Analyze: starting iterative discovery...");
+  RTCODEGEN_INFO("Analyze: starting iterative discovery...");
 
   auto& graph = ctx.graph;
   auto& binary = ctx.binary();
@@ -251,14 +251,14 @@ void discoverAllFunctions(CodegenContext& ctx) {
   // Iterative discovery
   size_t iteration = 0;
   size_t lastFunctionCount = 0;
-  const size_t maxIterations = REXCVAR_GET(max_discovery_iterations);
+  const size_t maxIterations = RTCVAR_GET(max_discovery_iterations);
 
   while (iteration < maxIterations) {
     iteration++;
 
     size_t currentFunctionCount = graph.functionCount();
     if (currentFunctionCount == lastFunctionCount && iteration > 1) {
-      REXCODEGEN_DEBUG("Analyze: fixed point at iteration {} ({} functions)", iteration,
+      RTCODEGEN_DEBUG("Analyze: fixed point at iteration {} ({} functions)", iteration,
                        currentFunctionCount);
       break;
     }
@@ -271,7 +271,7 @@ void discoverAllFunctions(CodegenContext& ctx) {
     }
   }
 
-  REXCODEGEN_INFO("Analyze: {} functions after call graph expansion", graph.functionCount());
+  RTCODEGEN_INFO("Analyze: {} functions after call graph expansion", graph.functionCount());
 
   // VTable scanning
   {
@@ -313,18 +313,18 @@ void discoverAllFunctions(CodegenContext& ctx) {
       }
     }
     if (vtableLandings > 0) {
-      REXCODEGEN_INFO("Analyze: VTable scan promoted {} slots to chunks of "
+      RTCODEGEN_INFO("Analyze: VTable scan promoted {} slots to chunks of "
                       "their containing functions (multi-entry-point)",
                       vtableLandings);
     }
 
-    REXCODEGEN_INFO("Analyze: VTable scan found {} vtables, {} new functions", vtables.size(),
+    RTCODEGEN_INFO("Analyze: VTable scan found {} vtables, {} new functions", vtables.size(),
                     newFunctions);
 
     // Continue discovery for vtable functions
     if (newFunctions > 0) {
       size_t vtableIteration = 0;
-      const size_t maxVtableIterations = REXCVAR_GET(max_vtable_iterations);
+      const size_t maxVtableIterations = RTCVAR_GET(max_vtable_iterations);
 
       while (vtableIteration < maxVtableIterations) {
         vtableIteration++;
@@ -340,7 +340,7 @@ void discoverAllFunctions(CodegenContext& ctx) {
     }
   }
 
-  REXCODEGEN_INFO("Analyze: {} total functions after vtable scan", graph.functionCount());
+  RTCODEGEN_INFO("Analyze: {} total functions after vtable scan", graph.functionCount());
 }
 
 //=============================================================================
@@ -349,7 +349,7 @@ void discoverAllFunctions(CodegenContext& ctx) {
 //=============================================================================
 void functionPointerScan(CodegenContext& ctx) {
   if (!ctx.hasDecoded()) {
-    REXCODEGEN_WARN("functionPointerScan: DecodedBinary not initialized, skipping");
+    RTCODEGEN_WARN("functionPointerScan: DecodedBinary not initialized, skipping");
     return;
   }
 
@@ -358,7 +358,7 @@ void functionPointerScan(CodegenContext& ctx) {
   const auto& codeRegions = decoded.codeRegions();
 
   if (codeRegions.empty()) {
-    REXCODEGEN_WARN("functionPointerScan: no code regions, skipping");
+    RTCODEGEN_WARN("functionPointerScan: no code regions, skipping");
     return;
   }
 
@@ -394,7 +394,7 @@ void functionPointerScan(CodegenContext& ctx) {
       }
 
       // Check for addi rD, rA, IMM where rA was set by lis
-      if (insn->opcode == rex::codegen::ppc::Opcode::addi) {
+      if (insn->opcode == runtime::codegen::ppc::Opcode::addi) {
         uint8_t ra = static_cast<uint8_t>(insn->D.RA);
         if (ra == 0)
           continue;  // li pseudo-op, not addi
@@ -432,12 +432,12 @@ void functionPointerScan(CodegenContext& ctx) {
         existingFunctions.insert(fullAddr);
         foundCount++;
 
-        REXCODEGEN_TRACE("functionPointerScan: found 0x{:08X} via lis/addi at 0x{:08X}", fullAddr,
+        RTCODEGEN_TRACE("functionPointerScan: found 0x{:08X} via lis/addi at 0x{:08X}", fullAddr,
                          addr);
       }
 
       // Also check ori rD, rA, IMM (alternative to addi for unsigned)
-      if (insn->opcode == rex::codegen::ppc::Opcode::ori) {
+      if (insn->opcode == runtime::codegen::ppc::Opcode::ori) {
         uint8_t ra = static_cast<uint8_t>(insn->D.RA);
         if (!lisValid.test(ra))
           continue;
@@ -465,7 +465,7 @@ void functionPointerScan(CodegenContext& ctx) {
         existingFunctions.insert(fullAddr);
         foundCount++;
 
-        REXCODEGEN_TRACE("functionPointerScan: found 0x{:08X} via lis/ori at 0x{:08X}", fullAddr,
+        RTCODEGEN_TRACE("functionPointerScan: found 0x{:08X} via lis/ori at 0x{:08X}", fullAddr,
                          addr);
       }
 
@@ -475,7 +475,7 @@ void functionPointerScan(CodegenContext& ctx) {
     }
   }
 
-  REXCODEGEN_INFO("functionPointerScan: found {} new function pointer targets", foundCount);
+  RTCODEGEN_INFO("functionPointerScan: found {} new function pointer targets", foundCount);
 }
 
 }  // anonymous namespace
@@ -514,4 +514,4 @@ VoidResult Discover(CodegenContext& ctx, ProgressReporter* reporter) {
 
 }  // namespace phases
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
 #include "dash_xam_redirect.h"
 

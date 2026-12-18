@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -33,144 +33,144 @@
 
 #include <SPIRV/GlslangToSpv.h>
 #include <glslang/Public/ShaderLang.h>
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/perf/counter.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/platform.h>
-#include <rex/graphics/gpu_clock_telemetry.h>
-#include <rex/graphics/native_guest_renderer.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/vulkan/native_rhi_vulkan.h>
-#include <rex/graphics/pipeline/shader/shader.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/pipeline_cache.h>
-#include <rex/graphics/vulkan/render_target_cache.h>
-#include <rex/graphics/vulkan/shader.h>
-#include <rex/graphics/vulkan/shared_memory.h>
-#include <rex/graphics/xenos.h>
-#include <rex/hash.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/system/kernel_state.h>
-#include <rex/types.h>
-#include <rex/memory/utils.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/vulkan/presenter.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/perf/counter.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
+#include <runtime/graphics/gpu_clock_telemetry.h>
+#include <runtime/graphics/native_guest_renderer.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/vulkan/native_rhi_vulkan.h>
+#include <runtime/graphics/pipeline/shader/shader.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/pipeline_cache.h>
+#include <runtime/graphics/vulkan/render_target_cache.h>
+#include <runtime/graphics/vulkan/shader.h>
+#include <runtime/graphics/vulkan/shared_memory.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/hash.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/types.h>
+#include <runtime/memory/utils.h>
+#include <runtime/ui/flags.h>
+#include <runtime/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/util.h>
 
 // Legacy backend compatibility aliases for shared readback controls.
-REXCVAR_DEFINE_STRING(gpu_shader_dump_dir, "", "GPU/Vulkan",
+RTCVAR_DEFINE_STRING(gpu_shader_dump_dir, "", "GPU/Vulkan",
                       "Write each shader's microcode and analysis to this folder as it is first "
                       "drawn with, for the native renderer's shader build");
 
-REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
                     "Read render-to-texture results on the CPU")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_readback_memexport, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_readback_memexport, false, "GPU/Vulkan",
                     "Read data written by memory export in shaders on the CPU")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_async_skip_incomplete_frames, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_async_skip_incomplete_frames, true, "GPU/Vulkan",
                     "When async shader compilation is enabled, skip presenting frames that "
                     "used placeholder pipelines to avoid visible flashing")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_async_placeholder_max_consecutive_skips, 120, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_async_placeholder_max_consecutive_skips, 120, "GPU/Vulkan",
                      "Maximum consecutive frames to skip because they used async placeholder "
                      "pipelines before presenting incomplete output anyway (0 for unlimited)")
     .range(0, 3600)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_resolve_decisions_remaining, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_debug_log_resolve_decisions_remaining, 0, "GPU/Vulkan",
                      "Log Vulkan render-target resolve/readback decisions for this many copy "
                      "commands")
     .range(0, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining, 0,
+RTCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining, 0,
                      "GPU/Vulkan",
                      "Log draws sampling the exact team_profile_background_0.rx2 texture")
     .range(0, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_INT32(vulkan_readback_resolve_max_length, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_readback_resolve_max_length, 0, "GPU/Vulkan",
                      "Maximum resolve byte length eligible for Vulkan CPU readback "
                      "(0 disables the length filter)")
     .range(0, 0x7FFFFFFF)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_readback_resolve_min_address, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_readback_resolve_min_address, 0, "GPU/Vulkan",
                      "Minimum guest address eligible for Vulkan CPU resolve readback")
     .range(0, 0x7FFFFFFF)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_readback_resolve_max_address, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_readback_resolve_max_address, 0, "GPU/Vulkan",
                      "Maximum exclusive guest address eligible for Vulkan CPU resolve readback "
                      "(0 disables the address filter)")
     .range(0, 0x7FFFFFFF)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_submit_on_primary_buffer_end, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_submit_on_primary_buffer_end, true, "GPU/Vulkan",
                     "Submit command buffer when PM4 primary buffer ends")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_gpu_timestamp_trace_frames, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_gpu_timestamp_trace_frames, 0, "GPU/Vulkan",
                      "Log every GPU timestamp bucket interval (start/end/duration) for this many "
                      "frames, for auditing the time attribution")
     .range(0, 100)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, true, "GPU/Vulkan",
                     "Use VK_KHR_dynamic_rendering for Vulkan GPU emulation when supported by the "
                     "device (falls back to render passes otherwise)")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_BOOL(vulkan_skip_inert_no_pixel_draws, false, "GPU/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_BOOL(vulkan_skip_inert_no_pixel_draws, false, "GPU/Vulkan",
                     "Skip Vulkan no-pixel-shader draws that have no color, depth, stencil or "
                     "occlusion side effects")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_reuse_transient_texture_descriptors, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_reuse_transient_texture_descriptors, false, "GPU/Vulkan",
                     "Reuse texture/sampler descriptor sets within a frame when the bindings are "
                     "unchanged instead of allocating and writing new ones for every draw")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_push_constants_descriptors, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_push_constants_descriptors, false, "GPU/Vulkan",
                     "Use VK_KHR_push_descriptor for the guest constant buffer descriptor set "
                     "instead of allocating and writing a transient descriptor set whenever "
                     "constants change (requires driver support; applied at startup)");
 
-REXCVAR_DEFINE_BOOL(vulkan_reuse_unchanged_draw_bindings, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_reuse_unchanged_draw_bindings, false, "GPU/Vulkan",
                     "Skip the per-draw sampler cache walks and texture descriptor "
                     "gathering/hashing entirely when the previous draw in the same submission "
                     "used the same shaders with identical sampler parameters and texture "
                     "binding views")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_log_render_pass_breaks, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_log_render_pass_breaks, false, "GPU/Vulkan",
                     "Every 2 s, log which code ends render passes (caller addresses)");
-REXCVAR_DEFINE_BOOL(vulkan_gpu_timestamp_buckets, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_gpu_timestamp_buckets, false, "GPU/Vulkan",
                     "Measure per-bucket GPU times (guest draws, resolves, render target dumps) "
                     "with timestamp queries and report them in the FPS overlay")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_gpu_clock_log_interval_frames, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_gpu_clock_log_interval_frames, 0, "GPU/Vulkan",
                      "How often (in guest frames) to log the GPU clock/P-state telemetry line; "
                      "P-state changes and large clock swings log immediately; 0 (default) "
                      "disables sampling and logging")
     .range(0, 36000)
     .debug_only()
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 namespace {
 
@@ -197,7 +197,7 @@ const char* ReadbackResolveModeName(ReadbackResolveMode mode) {
 // first seconds of gameplay). Logs on P-state changes and large SM clock
 // swings immediately, and unconditionally every interval as a heartbeat.
 void LogGpuClockTelemetry() {
-  const int32_t interval = REXCVAR_GET(vulkan_gpu_clock_log_interval_frames);
+  const int32_t interval = RTCVAR_GET(vulkan_gpu_clock_log_interval_frames);
   if (interval <= 0) {
     return;
   }
@@ -215,7 +215,7 @@ void LogGpuClockTelemetry() {
   const GpuClockSample sample = SampleGpuClocks();
   if (!sample.valid) {
     // Never loaded or failed - stop paying for the attempt.
-    REXCVAR_SET(vulkan_gpu_clock_log_interval_frames, 0);
+    RTCVAR_SET(vulkan_gpu_clock_log_interval_frames, 0);
     return;
   }
   const uint32_t sm_delta =
@@ -226,7 +226,7 @@ void LogGpuClockTelemetry() {
   if (!state_changed && frames_since_log < uint32_t(interval)) {
     return;
   }
-  REXGPU_INFO("Vulkan GPU clocks: sm={}MHz mem={}MHz pstate=P{} util={}% memutil={}% "
+  RTGPU_INFO("Vulkan GPU clocks: sm={}MHz mem={}MHz pstate=P{} util={}% memutil={}% "
               "throttle={:#x}",
               sample.sm_mhz, sample.mem_mhz, sample.performance_state, sample.gpu_util_percent,
               sample.mem_util_percent, sample.throttle_reasons);
@@ -263,11 +263,11 @@ ReadbackResolveMode ResolveAutoReadbackMode(ReadbackResolveMode mode,
 }
 
 bool ConsumeResolveDecisionLogBudget() {
-  const int32_t remaining = REXCVAR_GET(vulkan_debug_log_resolve_decisions_remaining);
+  const int32_t remaining = RTCVAR_GET(vulkan_debug_log_resolve_decisions_remaining);
   if (remaining <= 0) {
     return false;
   }
-  REXCVAR_SET(vulkan_debug_log_resolve_decisions_remaining, remaining - 1);
+  RTCVAR_SET(vulkan_debug_log_resolve_decisions_remaining, remaining - 1);
   return true;
 }
 
@@ -381,7 +381,7 @@ constexpr TBuiltInResource kGlslangDefaultTBuiltInResource = {
 };
 
 void DebugDumpResolveReadback(uint32_t address, uint32_t length, bool scaled, const void* data) {
-  if (!data || !length || REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0) {
+  if (!data || !length || RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0) {
     return;
   }
 
@@ -400,7 +400,7 @@ void DebugDumpResolveReadback(uint32_t address, uint32_t length, bool scaled, co
   const std::filesystem::path dump_dir = std::filesystem::path("logs") / "texture_dumps" / "raw";
   std::filesystem::create_directories(dump_dir, ec);
   if (ec) {
-    REXGPU_WARN("Failed to create Vulkan resolve readback dump directory: {}", ec.message());
+    RTGPU_WARN("Failed to create Vulkan resolve readback dump directory: {}", ec.message());
     return;
   }
 
@@ -411,12 +411,12 @@ void DebugDumpResolveReadback(uint32_t address, uint32_t length, bool scaled, co
 
   std::ofstream dump_file(dump_path, std::ios::binary | std::ios::trunc);
   if (!dump_file) {
-    REXGPU_WARN("Failed to open Vulkan resolve readback dump '{}'", dump_path.string());
+    RTGPU_WARN("Failed to open Vulkan resolve readback dump '{}'", dump_path.string());
     return;
   }
   dump_file.write(reinterpret_cast<const char*>(data), length);
   if (!dump_file) {
-    REXGPU_WARN("Failed to write Vulkan resolve readback dump '{}'", dump_path.string());
+    RTGPU_WARN("Failed to write Vulkan resolve readback dump '{}'", dump_path.string());
     return;
   }
 
@@ -429,7 +429,7 @@ void DebugDumpResolveReadback(uint32_t address, uint32_t length, bool scaled, co
                   << "\n";
   }
 
-  REXGPU_INFO("Dumped Vulkan resolve readback texture {}: address={:08X}, length={:X}, scaled={}",
+  RTGPU_INFO("Dumped Vulkan resolve readback texture {}: address={:08X}, length={:X}, scaled={}",
               dump_path.string(), address, length, scaled);
   ++dump_count;
 }
@@ -843,7 +843,7 @@ VulkanCommandProcessor::VulkanCommandProcessor(VulkanGraphicsSystem* graphics_sy
       transient_descriptor_allocator_textures_(
           static_cast<const ui::vulkan::VulkanProvider*>(graphics_system->provider())
               ->vulkan_device(),
-          kDescriptorPoolSizeTextures, uint32_t(rex::countof(kDescriptorPoolSizeTextures)),
+          kDescriptorPoolSizeTextures, uint32_t(runtime::countof(kDescriptorPoolSizeTextures)),
           kLinkedTypeDescriptorPoolSetCount) {
   legacy_readback_memexport_cvar_name_ = "vulkan_readback_memexport";
 }
@@ -920,7 +920,7 @@ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuff
       }
     }
     // Set by D3D as BE but struct ABI is LE.
-    const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEED);
+    const uint32_t kQueryFinished = runtime::byte_swap(0xFFFFFEED);
     assert_true(count == 1);
     uint32_t initiator = reader->ReadAndSwap<uint32_t>();
     WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
@@ -930,7 +930,7 @@ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuff
     if (!sample_counts) {
       return true;
     }
-    int32_t fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
+    int32_t fake_sample_count = RTCVAR_GET(query_occlusion_fake_sample_count);
     bool is_end_via_z_pass =
         sample_counts->ZPass_A == kQueryFinished && sample_counts->ZPass_B == kQueryFinished;
     bool is_end_via_z_fail =
@@ -943,11 +943,11 @@ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuff
     return true;
   }
 
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
     return CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
   }
 
-  const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEED);
+  const uint32_t kQueryFinished = runtime::byte_swap(0xFFFFFEED);
   assert_true(count == 1);
   uint32_t initiator = reader->ReadAndSwap<uint32_t>();
   WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
@@ -961,7 +961,7 @@ bool VulkanCommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuff
   }
 
   auto write_fallback_result = [sample_counts]() -> bool {
-    auto fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
+    auto fake_sample_count = RTCVAR_GET(query_occlusion_fake_sample_count);
     if (fake_sample_count < 0) {
       return true;
     }
@@ -1066,7 +1066,7 @@ bool VulkanCommandProcessor::CompileGlslToSpirv(VkShaderStageFlagBits stage,
 
 bool VulkanCommandProcessor::SetupContext() {
   if (!CommandProcessor::SetupContext()) {
-    REXGPU_ERROR("Failed to initialize base command processor context");
+    RTGPU_ERROR("Failed to initialize base command processor context");
     return false;
   }
   InvalidateAllVertexBufferResidency();
@@ -1099,7 +1099,7 @@ bool VulkanCommandProcessor::SetupContext() {
   // minimum maxUniformBufferRange, thus the safe minimum amount.
   uniform_buffer_pool_ = std::make_unique<ui::vulkan::VulkanUploadBufferPool>(
       vulkan_device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-      rex::align(std::max(ui::GraphicsUploadBufferPool::kDefaultPageSize, size_t(16384)),
+      runtime::align(std::max(ui::GraphicsUploadBufferPool::kDefaultPageSize, size_t(16384)),
                  size_t(device_properties.minUniformBufferOffsetAlignment)));
 
   // Descriptor set layouts that don't depend on the setup of other subsystems.
@@ -1114,7 +1114,7 @@ bool VulkanCommandProcessor::SetupContext() {
   descriptor_set_layout_create_info.pBindings = nullptr;
   if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
                                       &descriptor_set_layout_empty_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create an empty Vulkan descriptor set layout");
+    RTGPU_ERROR("Failed to create an empty Vulkan descriptor set layout");
     return false;
   }
   // Guest draw constants.
@@ -1123,9 +1123,9 @@ bool VulkanCommandProcessor::SetupContext() {
   // transient descriptor set whenever any constant buffer changes (which is
   // nearly every draw due to guest float constant updates).
   constants_push_descriptors_used_ = vulkan_device->extensions().ext_KHR_push_descriptor &&
-                                     REXCVAR_GET(vulkan_push_constants_descriptors);
+                                     RTCVAR_GET(vulkan_push_constants_descriptors);
   if (constants_push_descriptors_used_) {
-    REXGPU_INFO(
+    RTGPU_INFO(
         "VulkanCommandProcessor: using push descriptors for guest constant "
         "buffers");
   }
@@ -1152,7 +1152,7 @@ bool VulkanCommandProcessor::SetupContext() {
   descriptor_set_layout_bindings_constants[SpirvShaderTranslator::kConstantBufferFetch].stageFlags =
       guest_shader_stages;
   descriptor_set_layout_create_info.bindingCount =
-      uint32_t(rex::countof(descriptor_set_layout_bindings_constants));
+      uint32_t(runtime::countof(descriptor_set_layout_bindings_constants));
   descriptor_set_layout_create_info.pBindings = descriptor_set_layout_bindings_constants;
   if (constants_push_descriptors_used_) {
     descriptor_set_layout_create_info.flags |=
@@ -1160,7 +1160,7 @@ bool VulkanCommandProcessor::SetupContext() {
   }
   if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
                                       &descriptor_set_layout_constants_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a Vulkan descriptor set layout for guest draw "
         "constant buffers");
     return false;
@@ -1180,7 +1180,7 @@ bool VulkanCommandProcessor::SetupContext() {
           device, &descriptor_set_layout_create_info, nullptr,
           &descriptor_set_layouts_single_transient_[size_t(
               SingleTransientDescriptorLayout::kStorageBufferCompute)]) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a Vulkan descriptor set layout for a storage buffer "
         "bound to the compute shader");
     return false;
@@ -1196,7 +1196,7 @@ bool VulkanCommandProcessor::SetupContext() {
           device, &descriptor_set_layout_create_info, nullptr,
           &descriptor_set_layouts_single_transient_[size_t(
               SingleTransientDescriptorLayout::kStorageBufferPairCompute)]) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a Vulkan descriptor set layout for two storage "
         "buffers bound to the compute shader");
     return false;
@@ -1205,14 +1205,14 @@ bool VulkanCommandProcessor::SetupContext() {
   shared_memory_ =
       std::make_unique<VulkanSharedMemory>(*this, *memory_, guest_shader_pipeline_stages_);
   if (!shared_memory_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize shared memory");
+    RTGPU_ERROR("Failed to initialize shared memory");
     return false;
   }
 
   primitive_processor_ =
       std::make_unique<VulkanPrimitiveProcessor>(*register_file_, *memory_, *shared_memory_, *this);
   if (!primitive_processor_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize the geometric primitive processor");
+    RTGPU_ERROR("Failed to initialize the geometric primitive processor");
     return false;
   }
 
@@ -1225,49 +1225,49 @@ bool VulkanCommandProcessor::SetupContext() {
   bool draw_resolution_scale_not_clamped =
       TextureCache::GetConfigDrawResolutionScale(draw_resolution_scale_x, draw_resolution_scale_y);
   if (!draw_resolution_scale_not_clamped) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "The requested draw resolution scale is not supported by the "
         "emulator, reducing to {}x{}",
         draw_resolution_scale_x, draw_resolution_scale_y);
   }
   if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Vulkan draw resolution scaling is experimental and may not affect all "
         "titles correctly");
   }
   if (!device_properties.fragmentStoresAndAtomics) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan fragmentStoresAndAtomics is required for GPU emulation and "
         "D3D12 parity, but unsupported by the selected device");
     return false;
   }
   if (!device_properties.vertexPipelineStoresAndAtomics) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and "
         "D3D12 parity, but unsupported by the selected device");
     return false;
   }
   if (!device_properties.geometryShader) {
-    if (REXCVAR_GET(vulkan_require_geometry_shader)) {
-      REXGPU_ERROR(
+    if (RTCVAR_GET(vulkan_require_geometry_shader)) {
+      RTGPU_ERROR(
           "Vulkan geometryShader is required for GPU emulation "
           "(vulkan_require_geometry_shader=true), but unsupported by the "
           "selected device");
       return false;
     }
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Vulkan geometryShader is not supported by the device; primitive "
         "fallback conversion/expansion paths will be used");
   }
   if (!device_properties.fillModeNonSolid) {
-    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid)) {
-      REXGPU_ERROR(
+    if (RTCVAR_GET(vulkan_require_fill_mode_non_solid)) {
+      RTGPU_ERROR(
           "Vulkan fillModeNonSolid is required for GPU emulation "
           "(vulkan_require_fill_mode_non_solid=true), but unsupported by the "
           "selected device");
       return false;
     }
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Vulkan fillModeNonSolid is not supported by the device; line/point "
         "polygon modes will fall back to solid fill");
   }
@@ -1276,7 +1276,7 @@ bool VulkanCommandProcessor::SetupContext() {
   render_target_cache_ = std::make_unique<VulkanRenderTargetCache>(
       *register_file_, *memory_, draw_resolution_scale_x, draw_resolution_scale_y, *this);
   if (!render_target_cache_->Initialize(shared_memory_binding_count)) {
-    REXGPU_ERROR("Failed to initialize the render target cache");
+    RTGPU_ERROR("Failed to initialize the render target cache");
     return false;
   }
 
@@ -1314,7 +1314,7 @@ bool VulkanCommandProcessor::SetupContext() {
   if (dfn.vkCreateDescriptorSetLayout(
           device, &shared_memory_and_edram_descriptor_set_layout_create_info, nullptr,
           &descriptor_set_layout_shared_memory_and_edram_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a Vulkan descriptor set layout for the shared memory "
         "and the EDRAM");
     return false;
@@ -1323,7 +1323,7 @@ bool VulkanCommandProcessor::SetupContext() {
   pipeline_cache_ = std::make_unique<VulkanPipelineCache>(
       *this, *register_file_, *render_target_cache_, guest_shader_vertex_stages_);
   if (!pipeline_cache_->Initialize()) {
-    REXGPU_ERROR("Failed to initialize the graphics pipeline cache");
+    RTGPU_ERROR("Failed to initialize the graphics pipeline cache");
     return false;
   }
 
@@ -1332,7 +1332,7 @@ bool VulkanCommandProcessor::SetupContext() {
       VulkanTextureCache::Create(*register_file_, *shared_memory_, draw_resolution_scale_x,
                                  draw_resolution_scale_y, *this, guest_shader_pipeline_stages_);
   if (!texture_cache_) {
-    REXGPU_ERROR("Failed to initialize the texture cache");
+    RTGPU_ERROR("Failed to initialize the texture cache");
     return false;
   }
 
@@ -1350,7 +1350,7 @@ bool VulkanCommandProcessor::SetupContext() {
   descriptor_pool_create_info.pPoolSizes = descriptor_pool_sizes;
   if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr,
                                  &shared_memory_and_edram_descriptor_pool_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the Vulkan descriptor pool for shared memory and "
         "EDRAM");
     return false;
@@ -1363,7 +1363,7 @@ bool VulkanCommandProcessor::SetupContext() {
   descriptor_set_allocate_info.pSetLayouts = &descriptor_set_layout_shared_memory_and_edram_;
   if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info,
                                    &shared_memory_and_edram_descriptor_set_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to allocate the Vulkan descriptor set for shared memory and "
         "EDRAM");
     return false;
@@ -1442,11 +1442,11 @@ bool VulkanCommandProcessor::SetupContext() {
     VkMemoryAllocateInfo gamma_ramp_host_visible_buffer_memory_allocate_info;
     // Prefer a host-uncached (because it's write-only) memory type, but try a
     // host-cached host-visible device-local one as well.
-    if (rex::bit_scan_forward(
+    if (runtime::bit_scan_forward(
             gamma_ramp_host_visible_buffer_memory_types &
                 ~vulkan_device->memory_types().host_cached,
             &(gamma_ramp_host_visible_buffer_memory_allocate_info.memoryTypeIndex)) ||
-        rex::bit_scan_forward(
+        runtime::bit_scan_forward(
             gamma_ramp_host_visible_buffer_memory_types,
             &(gamma_ramp_host_visible_buffer_memory_allocate_info.memoryTypeIndex))) {
       VkMemoryAllocateInfo* gamma_ramp_host_visible_buffer_memory_allocate_info_last =
@@ -1500,7 +1500,7 @@ bool VulkanCommandProcessor::SetupContext() {
             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
             ui::vulkan::util::MemoryPurpose::kDeviceLocal, gamma_ramp_buffer_,
             gamma_ramp_buffer_memory_)) {
-      REXGPU_ERROR("Failed to create the gamma ramp buffer");
+      RTGPU_ERROR("Failed to create the gamma ramp buffer");
       return false;
     }
     if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
@@ -1508,12 +1508,12 @@ bool VulkanCommandProcessor::SetupContext() {
             ui::vulkan::util::MemoryPurpose::kUpload, gamma_ramp_upload_buffer_,
             gamma_ramp_upload_buffer_memory_, &gamma_ramp_upload_memory_type_,
             &gamma_ramp_upload_memory_size_)) {
-      REXGPU_ERROR("Failed to create the gamma ramp upload buffer");
+      RTGPU_ERROR("Failed to create the gamma ramp upload buffer");
       return false;
     }
     if (dfn.vkMapMemory(device, gamma_ramp_upload_buffer_memory_, 0, VK_WHOLE_SIZE, 0,
                         &gamma_ramp_upload_mapping_) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to map the gamma ramp upload buffer");
+      RTGPU_ERROR("Failed to map the gamma ramp upload buffer");
       return false;
     }
   }
@@ -1533,7 +1533,7 @@ bool VulkanCommandProcessor::SetupContext() {
     gamma_ramp_buffer_view_create_info.offset = kGammaRampSize * i;
     if (dfn.vkCreateBufferView(device, &gamma_ramp_buffer_view_create_info, nullptr,
                                &gamma_ramp_buffer_views_[i * 2]) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to create a 256-entry table gamma ramp buffer view");
+      RTGPU_ERROR("Failed to create a 256-entry table gamma ramp buffer view");
       return false;
     }
   }
@@ -1544,7 +1544,7 @@ bool VulkanCommandProcessor::SetupContext() {
     gamma_ramp_buffer_view_create_info.offset = kGammaRampSize * i + kGammaRampSize256EntryTable;
     if (dfn.vkCreateBufferView(device, &gamma_ramp_buffer_view_create_info, nullptr,
                                &gamma_ramp_buffer_views_[i * 2 + 1]) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to create a PWL gamma ramp buffer view");
+      RTGPU_ERROR("Failed to create a PWL gamma ramp buffer view");
       return false;
     }
   }
@@ -1566,7 +1566,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_descriptor_set_layout_binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   if (dfn.vkCreateDescriptorSetLayout(device, &swap_descriptor_set_layout_create_info, nullptr,
                                       &swap_descriptor_set_layout_sampled_image_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the presentation sampled image descriptor set "
         "layout");
     return false;
@@ -1575,7 +1575,7 @@ bool VulkanCommandProcessor::SetupContext() {
   if (dfn.vkCreateDescriptorSetLayout(device, &swap_descriptor_set_layout_create_info, nullptr,
                                       &swap_descriptor_set_layout_uniform_texel_buffer_) !=
       VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the presentation uniform texel buffer descriptor set "
         "layout");
     return false;
@@ -1585,7 +1585,7 @@ bool VulkanCommandProcessor::SetupContext() {
   if (dfn.vkCreateDescriptorSetLayout(device, &swap_descriptor_set_layout_create_info, nullptr,
                                       &swap_descriptor_set_layout_combined_image_sampler_) !=
       VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the presentation combined image sampler descriptor "
         "set layout");
     return false;
@@ -1593,7 +1593,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_descriptor_set_layout_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   if (dfn.vkCreateDescriptorSetLayout(device, &swap_descriptor_set_layout_create_info, nullptr,
                                       &swap_descriptor_set_layout_storage_image_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create the presentation storage image descriptor set "
         "layout");
     return false;
@@ -1643,7 +1643,7 @@ bool VulkanCommandProcessor::SetupContext() {
   }
   if (dfn.vkCreateDescriptorPool(device, &swap_descriptor_pool_create_info, nullptr,
                                  &swap_descriptor_pool_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the presentation descriptor pool");
+    RTGPU_ERROR("Failed to create the presentation descriptor pool");
     return false;
   }
 
@@ -1657,7 +1657,7 @@ bool VulkanCommandProcessor::SetupContext() {
   for (uint32_t i = 0; i < gamma_ramp_buffer_view_count; ++i) {
     if (dfn.vkAllocateDescriptorSets(device, &swap_descriptor_set_allocate_info,
                                      &swap_descriptors_gamma_ramp_[i]) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to allocate the gamma ramp descriptor sets");
+      RTGPU_ERROR("Failed to allocate the gamma ramp descriptor sets");
       return false;
     }
   }
@@ -1665,7 +1665,7 @@ bool VulkanCommandProcessor::SetupContext() {
   for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     if (dfn.vkAllocateDescriptorSets(device, &swap_descriptor_set_allocate_info,
                                      &swap_descriptors_source_[i]) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to allocate the presentation source image descriptor sets");
+      RTGPU_ERROR("Failed to allocate the presentation source image descriptor sets");
       return false;
     }
   }
@@ -1674,7 +1674,7 @@ bool VulkanCommandProcessor::SetupContext() {
   for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     if (dfn.vkAllocateDescriptorSets(device, &swap_descriptor_set_allocate_info,
                                      &swap_descriptors_fxaa_source_[i]) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to allocate the presentation FXAA source image descriptor "
           "sets");
       return false;
@@ -1684,7 +1684,7 @@ bool VulkanCommandProcessor::SetupContext() {
   for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     if (dfn.vkAllocateDescriptorSets(device, &swap_descriptor_set_allocate_info,
                                      &swap_descriptors_destination_storage_[i]) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to allocate the presentation destination storage image "
           "descriptor sets");
       return false;
@@ -1694,7 +1694,7 @@ bool VulkanCommandProcessor::SetupContext() {
     if (dfn.vkAllocateDescriptorSets(device, &swap_descriptor_set_allocate_info,
                                      &swap_descriptors_fxaa_destination_storage_[i]) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to allocate the presentation FXAA destination storage image "
           "descriptor sets");
       return false;
@@ -1739,7 +1739,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_sampler_create_info.unnormalizedCoordinates = VK_FALSE;
   if (dfn.vkCreateSampler(device, &swap_sampler_create_info, nullptr,
                           &swap_sampler_linear_clamp_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the presentation FXAA sampler");
+    RTGPU_ERROR("Failed to create the presentation FXAA sampler");
     return false;
   }
 
@@ -1763,7 +1763,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_pipeline_layout_create_info.pPushConstantRanges = nullptr;
   if (dfn.vkCreatePipelineLayout(device, &swap_apply_gamma_pipeline_layout_create_info, nullptr,
                                  &swap_apply_gamma_pipeline_layout_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the gamma ramp application pipeline layout");
+    RTGPU_ERROR("Failed to create the gamma ramp application pipeline layout");
     return false;
   }
 
@@ -1789,7 +1789,7 @@ bool VulkanCommandProcessor::SetupContext() {
       &swap_apply_gamma_compute_push_constant_range;
   if (dfn.vkCreatePipelineLayout(device, &swap_apply_gamma_pipeline_layout_create_info, nullptr,
                                  &swap_apply_gamma_compute_pipeline_layout_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the gamma ramp application compute pipeline layout");
+    RTGPU_ERROR("Failed to create the gamma ramp application compute pipeline layout");
     return false;
   }
 
@@ -1811,7 +1811,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_pipeline_layout_create_info.pPushConstantRanges = &swap_fxaa_push_constant_range;
   if (dfn.vkCreatePipelineLayout(device, &swap_apply_gamma_pipeline_layout_create_info, nullptr,
                                  &swap_fxaa_pipeline_layout_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the FXAA compute pipeline layout");
+    RTGPU_ERROR("Failed to create the FXAA compute pipeline layout");
     return false;
   }
 
@@ -1859,12 +1859,12 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_render_pass_create_info.subpassCount = 1;
   swap_apply_gamma_render_pass_create_info.pSubpasses = &swap_apply_gamma_render_pass_subpass;
   swap_apply_gamma_render_pass_create_info.dependencyCount =
-      uint32_t(rex::countof(swap_apply_gamma_render_pass_dependencies));
+      uint32_t(runtime::countof(swap_apply_gamma_render_pass_dependencies));
   swap_apply_gamma_render_pass_create_info.pDependencies =
       swap_apply_gamma_render_pass_dependencies;
   if (dfn.vkCreateRenderPass(device, &swap_apply_gamma_render_pass_create_info, nullptr,
                              &swap_apply_gamma_render_pass_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the gamma ramp application render pass");
+    RTGPU_ERROR("Failed to create the gamma ramp application render pass");
     return false;
   }
 
@@ -1899,7 +1899,7 @@ bool VulkanCommandProcessor::SetupContext() {
                vulkan_device, shaders::apply_gamma_pwl_fxaa_luma_ps,
                sizeof(shaders::apply_gamma_pwl_fxaa_luma_ps))) != VK_NULL_HANDLE;
   if (!swap_apply_gamma_pixel_shaders_created) {
-    REXGPU_ERROR("Failed to create the gamma ramp application pixel shader modules");
+    RTGPU_ERROR("Failed to create the gamma ramp application pixel shader modules");
     for (VkShaderModule swap_apply_gamma_pixel_shader : swap_apply_gamma_pixel_shaders) {
       if (swap_apply_gamma_pixel_shader != VK_NULL_HANDLE) {
         dfn.vkDestroyShaderModule(device, swap_apply_gamma_pixel_shader, nullptr);
@@ -1916,7 +1916,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_pipeline_stages[0].module = ui::vulkan::util::CreateShaderModule(
       vulkan_device, shaders::fullscreen_cw_vs, sizeof(shaders::fullscreen_cw_vs));
   if (swap_apply_gamma_pipeline_stages[0].module == VK_NULL_HANDLE) {
-    REXGPU_ERROR("Failed to create the gamma ramp application vertex shader module");
+    RTGPU_ERROR("Failed to create the gamma ramp application vertex shader module");
     for (VkShaderModule swap_apply_gamma_pixel_shader : swap_apply_gamma_pixel_shaders) {
       assert_true(swap_apply_gamma_pixel_shader != VK_NULL_HANDLE);
       dfn.vkDestroyShaderModule(device, swap_apply_gamma_pixel_shader, nullptr);
@@ -1989,7 +1989,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_pipeline_dynamic_state.pNext = nullptr;
   swap_apply_gamma_pipeline_dynamic_state.flags = 0;
   swap_apply_gamma_pipeline_dynamic_state.dynamicStateCount =
-      uint32_t(rex::countof(kSwapApplyGammaPipelineDynamicStates));
+      uint32_t(runtime::countof(kSwapApplyGammaPipelineDynamicStates));
   swap_apply_gamma_pipeline_dynamic_state.pDynamicStates = kSwapApplyGammaPipelineDynamicStates;
 
   VkGraphicsPipelineCreateInfo swap_apply_gamma_pipeline_create_info;
@@ -1997,7 +1997,7 @@ bool VulkanCommandProcessor::SetupContext() {
   swap_apply_gamma_pipeline_create_info.pNext = nullptr;
   swap_apply_gamma_pipeline_create_info.flags = 0;
   swap_apply_gamma_pipeline_create_info.stageCount =
-      uint32_t(rex::countof(swap_apply_gamma_pipeline_stages));
+      uint32_t(runtime::countof(swap_apply_gamma_pipeline_stages));
   swap_apply_gamma_pipeline_create_info.pStages = swap_apply_gamma_pipeline_stages;
   swap_apply_gamma_pipeline_create_info.pVertexInputState =
       &swap_apply_gamma_pipeline_vertex_input_state;
@@ -2043,20 +2043,20 @@ bool VulkanCommandProcessor::SetupContext() {
       std::vector<uint32_t> pixel_spirv;
       std::string compile_error;
       if (!CompileGlslToSpirv(VK_SHADER_STAGE_FRAGMENT_BIT, source, pixel_spirv, compile_error)) {
-        REXGPU_WARN("Failed to compile {} shader to SPIR-V: {}", pipeline_name, compile_error);
+        RTGPU_WARN("Failed to compile {} shader to SPIR-V: {}", pipeline_name, compile_error);
         return;
       }
       VkShaderModule pixel_shader_module = ui::vulkan::util::CreateShaderModule(
           vulkan_device, pixel_spirv.data(), sizeof(uint32_t) * pixel_spirv.size());
       if (pixel_shader_module == VK_NULL_HANDLE) {
-        REXGPU_WARN("Failed to create {} shader module", pipeline_name);
+        RTGPU_WARN("Failed to create {} shader module", pipeline_name);
         return;
       }
       swap_apply_gamma_pipeline_stages[1].module = pixel_shader_module;
       if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1,
                                         &swap_apply_gamma_pipeline_create_info, nullptr,
                                         &pipeline_out) != VK_SUCCESS) {
-        REXGPU_WARN("Failed to create {} pipeline", pipeline_name);
+        RTGPU_WARN("Failed to create {} pipeline", pipeline_name);
         pipeline_out = VK_NULL_HANDLE;
       }
       dfn.vkDestroyShaderModule(device, pixel_shader_module, nullptr);
@@ -2076,7 +2076,7 @@ bool VulkanCommandProcessor::SetupContext() {
   if (std::any_of(swap_apply_gamma_pipeline_create_results.begin(),
                   swap_apply_gamma_pipeline_create_results.end(),
                   [](VkResult result) { return result != VK_SUCCESS; })) {
-    REXGPU_ERROR("Failed to create the gamma ramp application pipelines");
+    RTGPU_ERROR("Failed to create the gamma ramp application pipelines");
     return false;
   }
 
@@ -2085,7 +2085,7 @@ bool VulkanCommandProcessor::SetupContext() {
       vulkan_device, swap_apply_gamma_compute_pipeline_layout_, shaders::apply_gamma_table_cs,
       sizeof(shaders::apply_gamma_table_cs));
   if (swap_apply_gamma_compute_256_entry_table_pipeline_ == VK_NULL_HANDLE) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Failed to create the 256-entry table gamma ramp application compute "
         "pipeline, keeping graphics fallback");
   }
@@ -2094,7 +2094,7 @@ bool VulkanCommandProcessor::SetupContext() {
           vulkan_device, swap_apply_gamma_compute_pipeline_layout_,
           shaders::apply_gamma_table_fxaa_luma_cs, sizeof(shaders::apply_gamma_table_fxaa_luma_cs));
   if (swap_apply_gamma_compute_256_entry_table_fxaa_luma_pipeline_ == VK_NULL_HANDLE) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Failed to create the 256-entry table gamma ramp application compute "
         "pipeline with luma output");
   }
@@ -2102,13 +2102,13 @@ bool VulkanCommandProcessor::SetupContext() {
       vulkan_device, swap_apply_gamma_compute_pipeline_layout_, shaders::apply_gamma_pwl_cs,
       sizeof(shaders::apply_gamma_pwl_cs));
   if (swap_apply_gamma_compute_pwl_pipeline_ == VK_NULL_HANDLE) {
-    REXGPU_WARN("Failed to create the PWL gamma ramp application compute pipeline");
+    RTGPU_WARN("Failed to create the PWL gamma ramp application compute pipeline");
   }
   swap_apply_gamma_compute_pwl_fxaa_luma_pipeline_ = ui::vulkan::util::CreateComputePipeline(
       vulkan_device, swap_apply_gamma_compute_pipeline_layout_,
       shaders::apply_gamma_pwl_fxaa_luma_cs, sizeof(shaders::apply_gamma_pwl_fxaa_luma_cs));
   if (swap_apply_gamma_compute_pwl_fxaa_luma_pipeline_ == VK_NULL_HANDLE) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Failed to create the PWL gamma ramp application compute pipeline with "
         "luma output");
   }
@@ -2118,14 +2118,14 @@ bool VulkanCommandProcessor::SetupContext() {
       std::vector<uint32_t> compute_spirv;
       std::string compile_error;
       if (!CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, source, compute_spirv, compile_error)) {
-        REXGPU_WARN("Failed to compile {} shader to SPIR-V: {}", pipeline_name, compile_error);
+        RTGPU_WARN("Failed to compile {} shader to SPIR-V: {}", pipeline_name, compile_error);
         return;
       }
       pipeline_out = ui::vulkan::util::CreateComputePipeline(
           vulkan_device, swap_apply_gamma_compute_pipeline_layout_, compute_spirv.data(),
           sizeof(uint32_t) * compute_spirv.size());
       if (pipeline_out == VK_NULL_HANDLE) {
-        REXGPU_WARN("Failed to create {} pipeline", pipeline_name);
+        RTGPU_WARN("Failed to create {} pipeline", pipeline_name);
       }
     };
     create_rb_swap_compute_pipeline(GetSwapApplyGammaTableComputeRbSwapSource(),
@@ -2148,13 +2148,13 @@ bool VulkanCommandProcessor::SetupContext() {
   std::string swap_fxaa_compile_error;
   if (!CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, GetSwapFxaaComputeSource(false),
                           swap_fxaa_spirv, swap_fxaa_compile_error)) {
-    REXGPU_WARN("Failed to compile FXAA compute shader to SPIR-V: {}", swap_fxaa_compile_error);
+    RTGPU_WARN("Failed to compile FXAA compute shader to SPIR-V: {}", swap_fxaa_compile_error);
   } else {
     swap_fxaa_pipeline_ = ui::vulkan::util::CreateComputePipeline(
         vulkan_device, swap_fxaa_pipeline_layout_, swap_fxaa_spirv.data(),
         sizeof(uint32_t) * swap_fxaa_spirv.size());
     if (swap_fxaa_pipeline_ == VK_NULL_HANDLE) {
-      REXGPU_WARN("Failed to create the FXAA compute pipeline");
+      RTGPU_WARN("Failed to create the FXAA compute pipeline");
     }
   }
 
@@ -2162,14 +2162,14 @@ bool VulkanCommandProcessor::SetupContext() {
   std::string swap_fxaa_extreme_compile_error;
   if (!CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, GetSwapFxaaComputeSource(true),
                           swap_fxaa_extreme_spirv, swap_fxaa_extreme_compile_error)) {
-    REXGPU_WARN("Failed to compile extreme FXAA compute shader to SPIR-V: {}",
+    RTGPU_WARN("Failed to compile extreme FXAA compute shader to SPIR-V: {}",
                 swap_fxaa_extreme_compile_error);
   } else {
     swap_fxaa_extreme_pipeline_ = ui::vulkan::util::CreateComputePipeline(
         vulkan_device, swap_fxaa_pipeline_layout_, swap_fxaa_extreme_spirv.data(),
         sizeof(uint32_t) * swap_fxaa_extreme_spirv.size());
     if (swap_fxaa_extreme_pipeline_ == VK_NULL_HANDLE) {
-      REXGPU_WARN("Failed to create the extreme-quality FXAA compute pipeline");
+      RTGPU_WARN("Failed to create the extreme-quality FXAA compute pipeline");
     }
   }
 
@@ -2192,12 +2192,12 @@ bool VulkanCommandProcessor::SetupContext() {
         vulkan_device, resolve_downscale_pipeline_layout_, shaders::resolve_downscale_cs,
         sizeof(shaders::resolve_downscale_cs));
     if (resolve_downscale_pipeline_ == VK_NULL_HANDLE) {
-      REXGPU_WARN("Failed to create Vulkan resolve-downscale readback pipeline");
+      RTGPU_WARN("Failed to create Vulkan resolve-downscale readback pipeline");
       ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device,
                                              resolve_downscale_pipeline_layout_);
     }
   } else {
-    REXGPU_WARN("Failed to create Vulkan resolve-downscale pipeline layout");
+    RTGPU_WARN("Failed to create Vulkan resolve-downscale pipeline layout");
   }
 
   occlusion_query_resources_available_ = InitializeOcclusionQueryResources();
@@ -2598,7 +2598,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
     return;
   ui::Presenter* presenter = graphics_system_->presenter();
   if (!presenter) {
-    REXGPU_ERROR("XELOG_GPU PRESENT: NO PRESENTER");
+    RTGPU_ERROR("XELOG_GPU PRESENT: NO PRESENTER");
     return;
   }
 
@@ -2606,26 +2606,26 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
 
   // In case the swap command is the only one in the frame.
   if (!BeginSubmission(true)) {
-    REXGPU_ERROR("XELOG_GPU PRESENT: BeginSubmission FAILED");
+    RTGPU_ERROR("XELOG_GPU PRESENT: BeginSubmission FAILED");
     return;
   }
 
-  bool skip_present_due_async_placeholder = REXCVAR_GET(async_shader_compilation) &&
-                                            REXCVAR_GET(vulkan_async_skip_incomplete_frames) &&
+  bool skip_present_due_async_placeholder = RTCVAR_GET(async_shader_compilation) &&
+                                            RTCVAR_GET(vulkan_async_skip_incomplete_frames) &&
                                             frame_used_async_placeholder_pipeline_;
   auto log_debug_frame_summary = [&]() {
-    int32_t remaining = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
+    int32_t remaining = RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining);
     if (remaining <= 0) {
       return;
     }
     const int32_t interval =
-        std::max(1, REXCVAR_GET(vulkan_debug_frame_summary_interval_frames));
+        std::max(1, RTCVAR_GET(vulkan_debug_frame_summary_interval_frames));
     const bool should_log = remaining == 36000 || remaining == 3600 ||
                             (remaining % interval) == 0 ||
                             skip_present_due_async_placeholder ||
                             debug_frame_placeholder_draws_ != 0;
     if (should_log) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan debug frame summary: frame={}, remaining={}, frontbuffer={:08X} {}x{}, "
           "draws={}, copy_resolves={}, raster={}, color={}, depth_stencil={}, textured={}, "
           "memexport={}, no_effect={}, placeholder={}, resolve_ranges={}, "
@@ -2652,19 +2652,19 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
           debug_frame_resolve_addresses_[5], debug_frame_resolve_lengths_[5],
           debug_frame_resolve_scaled_[5] ? "s" : "", skip_present_due_async_placeholder);
     }
-    REXCVAR_SET(vulkan_debug_log_frame_summaries_remaining, remaining - 1);
+    RTCVAR_SET(vulkan_debug_log_frame_summaries_remaining, remaining - 1);
   };
   log_debug_frame_summary();
   if (skip_present_due_async_placeholder) {
     const uint32_t max_consecutive_skips = uint32_t(std::max(
-        0, REXCVAR_GET(vulkan_async_placeholder_max_consecutive_skips)));
+        0, RTCVAR_GET(vulkan_async_placeholder_max_consecutive_skips)));
     if (!max_consecutive_skips ||
         async_placeholder_consecutive_frame_skips_ < max_consecutive_skips) {
       ++async_placeholder_consecutive_frame_skips_;
       static bool skipped_incomplete_frame_logged = false;
       if (!skipped_incomplete_frame_logged) {
         skipped_incomplete_frame_logged = true;
-        REXGPU_WARN(
+        RTGPU_WARN(
             "Skipping Vulkan frame presentation due to async placeholder draw "
             "usage in this frame");
       }
@@ -2674,7 +2674,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
 
     if (!async_placeholder_skip_fallback_logged_) {
       async_placeholder_skip_fallback_logged_ = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Presenting Vulkan frames with async placeholder draws after {} consecutive "
           "skips to avoid a persistent black screen",
           async_placeholder_consecutive_frame_skips_);
@@ -2696,7 +2696,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
       frontbuffer_width_scaled, frontbuffer_height_scaled, frontbuffer_format,
       &frontbuffer_width_unscaled, &frontbuffer_height_unscaled, &swap_source_needs_rb_swap);
   if (swap_texture_view == VK_NULL_HANDLE) {
-    REXGPU_ERROR("XELOG_GPU PRESENT: swap_texture_view=NULL");
+    RTGPU_ERROR("XELOG_GPU PRESENT: swap_texture_view=NULL");
     return;
   }
   // The swap gamma / FXAA pass samples source texels by pixel index, but swap
@@ -2748,7 +2748,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
     if (!draw_scale_cache_mismatch_logged &&
         (texture_scale_x != rt_scale_x || texture_scale_y != rt_scale_y)) {
       draw_scale_cache_mismatch_logged = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan draw-scale mismatch: texture cache is {}x{}, render target "
           "cache is {}x{}",
           texture_scale_x, texture_scale_y, rt_scale_x, rt_scale_y);
@@ -2756,7 +2756,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
     static bool draw_scale_swap_sizes_logged = false;
     if (!draw_scale_swap_sizes_logged) {
       draw_scale_swap_sizes_logged = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan draw-scale swap sizing: packet={}x{}, src_scaled={}x{}, "
           "src_unscaled={}x{}, active={}x{}",
           frontbuffer_width, frontbuffer_height, frontbuffer_width_scaled,
@@ -2768,14 +2768,14 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
     static bool draw_scale_swap_unscaled_logged = false;
     if (!draw_scale_swap_unscaled_logged) {
       draw_scale_swap_unscaled_logged = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan draw resolution scaling is enabled, but the swap source is "
           "unscaled ({}x{}). This title may be presenting from an unscaled "
           "resolve path.",
           frontbuffer_width_scaled, frontbuffer_height_scaled);
     }
   }
-  REXGPU_DEBUG(
+  RTGPU_DEBUG(
       "XELOG_GPU PRESENT: swap_texture_view={:p} packet_size={}x{} src_size={}x{} "
       "src_unscaled={}x{} guest_output_size={}x{} format={}",
       static_cast<void*>(swap_texture_view), frontbuffer_width, frontbuffer_height,
@@ -2857,7 +2857,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
               guest_output_height, &native_context.guest_output);
           // Attribute the native pass's GPU time to its own profile bucket
           // (it otherwise smears into the last emulated draw's bucket).
-          BeginGpuTimestampedRegion(rex::perf::DrawBucket::kNativeScene);
+          BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kNativeScene);
           if (TryRenderNativeGuestOutput(native_context)) {
             NativeRhiEndFrame(native_rhi_device_);
             // Need to submit all the commands before giving the image back
@@ -2913,12 +2913,12 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
             static bool fxaa_pipelines_unavailable_logged = false;
             if (!fxaa_pipelines_unavailable_logged) {
               if (swap_source_requires_compute_rb_swap) {
-                REXGPU_WARN(
+                RTGPU_WARN(
                     "Vulkan FXAA swap effect requested but FXAA compute "
                     "pipelines (including RB-swap fallback) are unavailable, "
                     "falling back to gamma only");
               } else {
-                REXGPU_WARN(
+                RTGPU_WARN(
                     "Vulkan FXAA swap effect requested but FXAA compute "
                     "pipelines are unavailable, falling back to gamma only");
               }
@@ -2928,7 +2928,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
           } else if (!EnsureSwapFxaaSourceImage(guest_output_width, guest_output_height)) {
             static bool fxaa_source_image_failed_logged = false;
             if (!fxaa_source_image_failed_logged) {
-              REXGPU_WARN(
+              RTGPU_WARN(
                   "Failed to create the Vulkan FXAA source image, falling "
                   "back to gamma-only presentation");
               fxaa_source_image_failed_logged = true;
@@ -2945,7 +2945,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
           static bool compute_rb_swap_fallback_missing_logged = false;
           if (!compute_rb_swap_fallback_missing_logged) {
             compute_rb_swap_fallback_missing_logged = true;
-            REXGPU_WARN(
+            RTGPU_WARN(
                 "Vulkan imageViewFormatSwizzle is unavailable and the swap "
                 "source needs red/blue swizzle, but the compute fallback "
                 "pipeline is unavailable; falling back to graphics "
@@ -3256,7 +3256,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
             swap_framebuffer_create_info.layers = 1;
             if (dfn.vkCreateFramebuffer(device, &swap_framebuffer_create_info, nullptr,
                                         &new_swap_framebuffer.framebuffer) != VK_SUCCESS) {
-              REXGPU_ERROR("Failed to create the Vulkan framebuffer for presentation");
+              RTGPU_ERROR("Failed to create the Vulkan framebuffer for presentation");
               return false;
             }
             new_swap_framebuffer.version = guest_output_image_version;
@@ -3327,7 +3327,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
               static bool swap_rb_swap_fallback_missing_logged = false;
               if (!swap_rb_swap_fallback_missing_logged) {
                 swap_rb_swap_fallback_missing_logged = true;
-                REXGPU_WARN(
+                RTGPU_WARN(
                     "Vulkan imageViewFormatSwizzle is unavailable and the "
                     "swap source needs red/blue swizzle, but the graphics "
                     "fallback RB-swap shader pipeline is unavailable");
@@ -3517,7 +3517,7 @@ bool VulkanCommandProcessor::PushImageMemoryBarrier(
   return true;
 }
 
-#if !REX_PLATFORM_WIN32
+#if !RT_PLATFORM_WIN32
 #include <dlfcn.h>
 #endif
 
@@ -3545,7 +3545,7 @@ void RecordRenderPassBreak(void* caller) {
   for (size_t i = 0; i < sorted.size() && i < 12; ++i) {
     const char* lib = "?";
     uintptr_t offset = sorted[i].first;
-#if !REX_PLATFORM_WIN32
+#if !RT_PLATFORM_WIN32
     Dl_info info;
     if (dladdr(reinterpret_cast<void*>(sorted[i].first), &info) && info.dli_fname) {
       const char* slash = strrchr(info.dli_fname, '/');
@@ -3555,7 +3555,7 @@ void RecordRenderPassBreak(void* caller) {
 #endif
     line += fmt::format(" {}+{:#x}={}", lib, offset, sorted[i].second);
   }
-  REXGPU_INFO("Render pass breaks in 2 s by caller:{}", line);
+  RTGPU_INFO("Render pass breaks in 2 s by caller:{}", line);
   g_pass_break_callers.clear();
 }
 }  // namespace
@@ -3565,14 +3565,14 @@ bool VulkanCommandProcessor::SubmitBarriers(bool force_end_render_pass) {
   SplitPendingBarrier();
   if (pending_barriers_.empty()) {
     if (force_end_render_pass) {
-      if (in_render_pass_ && REXCVAR_GET(vulkan_log_render_pass_breaks)) {
+      if (in_render_pass_ && RTCVAR_GET(vulkan_log_render_pass_breaks)) {
         RecordRenderPassBreak(__builtin_return_address(0));
       }
       EndRenderPass();
     }
     return false;
   }
-  if (in_render_pass_ && REXCVAR_GET(vulkan_log_render_pass_breaks)) {
+  if (in_render_pass_ && RTCVAR_GET(vulkan_log_render_pass_breaks)) {
     RecordRenderPassBreak(__builtin_return_address(0));
   }
   EndRenderPass();
@@ -3607,7 +3607,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
     VkRenderPass render_pass, const VulkanRenderTargetCache::Framebuffer* framebuffer) {
   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
   bool use_dynamic_rendering =
-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
+      RTCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
 
   // Time genuine render pass entries (pending barriers including image layout
   // transitions, pass end/begin and deferred resolve clear replay) separately
@@ -3620,7 +3620,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
         (use_dynamic_rendering ? current_render_pass_ == VK_NULL_HANDLE
                                : current_render_pass_ == render_pass));
   if (pass_entry_work) {
-    BeginGpuTimestampedRegion(rex::perf::DrawBucket::kRenderPassEntry);
+    BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kRenderPassEntry);
   }
 
   SubmitBarriers(false);
@@ -3705,7 +3705,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
   SubmitBarriers(false);
   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
   bool use_dynamic_rendering =
-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
+      RTCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
 
   if (use_dynamic_rendering) {
     if (in_render_pass_ && current_framebuffer_ == framebuffer &&
@@ -3800,7 +3800,7 @@ void VulkanCommandProcessor::EndRenderPass() {
   if (!in_render_pass_) {
     return;
   }
-  if (REXCVAR_GET(vulkan_log_render_pass_breaks)) {
+  if (RTCVAR_GET(vulkan_log_render_pass_breaks)) {
     RecordRenderPassBreak(__builtin_return_address(0));
   }
   if (deferred_command_buffer_.HasPreRenderPass()) {
@@ -3960,7 +3960,7 @@ const VulkanPipelineCache::PipelineLayoutProvider* VulkanCommandProcessor::GetPi
   VkDescriptorSetLayout descriptor_set_layout_textures_vertex =
       GetTextureDescriptorSetLayout(true, texture_count_vertex, sampler_count_vertex);
   if (descriptor_set_layout_textures_vertex == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to obtain a Vulkan descriptor set layout for {} sampled images "
         "and {} samplers for guest vertex shaders",
         texture_count_vertex, sampler_count_vertex);
@@ -3969,7 +3969,7 @@ const VulkanPipelineCache::PipelineLayoutProvider* VulkanCommandProcessor::GetPi
   VkDescriptorSetLayout descriptor_set_layout_textures_pixel =
       GetTextureDescriptorSetLayout(false, texture_count_pixel, sampler_count_pixel);
   if (descriptor_set_layout_textures_pixel == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to obtain a Vulkan descriptor set layout for {} sampled images "
         "and {} samplers for guest pixel shaders",
         texture_count_pixel, sampler_count_pixel);
@@ -3996,14 +3996,14 @@ const VulkanPipelineCache::PipelineLayoutProvider* VulkanCommandProcessor::GetPi
   pipeline_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
   pipeline_layout_create_info.pNext = nullptr;
   pipeline_layout_create_info.flags = 0;
-  pipeline_layout_create_info.setLayoutCount = uint32_t(rex::countof(descriptor_set_layouts));
+  pipeline_layout_create_info.setLayoutCount = uint32_t(runtime::countof(descriptor_set_layouts));
   pipeline_layout_create_info.pSetLayouts = descriptor_set_layouts;
   pipeline_layout_create_info.pushConstantRangeCount = 0;
   pipeline_layout_create_info.pPushConstantRanges = nullptr;
   VkPipelineLayout pipeline_layout;
   if (dfn.vkCreatePipelineLayout(device, &pipeline_layout_create_info, nullptr, &pipeline_layout) !=
       VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to create a Vulkan pipeline layout for guest drawing with {} "
         "pixel shader and {} vertex shader textures",
         texture_count_pixel, texture_count_vertex);
@@ -4040,7 +4040,7 @@ VulkanCommandProcessor::ScratchBufferAcquisition VulkanCommandProcessor::Acquire
                                     initial_access_mask);
   }
 
-  size = rex::align(size, kScratchBufferSizeIncrement);
+  size = runtime::align(size, kScratchBufferSizeIncrement);
 
   const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
 
@@ -4053,7 +4053,7 @@ VulkanCommandProcessor::ScratchBufferAcquisition VulkanCommandProcessor::Acquire
           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
           ui::vulkan::util::MemoryPurpose::kDeviceLocal, new_scratch_buffer,
           new_scratch_buffer_memory)) {
-    REXGPU_ERROR("VulkanCommandProcessor: Failed to create a {} MB scratch GPU buffer", size >> 20);
+    RTGPU_ERROR("VulkanCommandProcessor: Failed to create a {} MB scratch GPU buffer", size >> 20);
     return ScratchBufferAcquisition();
   }
 
@@ -4153,7 +4153,7 @@ void VulkanCommandProcessor::SetScissor(const VkRect2D& scissor) {
 }
 
 void VulkanCommandProcessor::OnPrimaryBufferEnd() {
-  if (REXCVAR_GET(vulkan_submit_on_primary_buffer_end) && submission_open_ &&
+  if (RTCVAR_GET(vulkan_submit_on_primary_buffer_end) && submission_open_ &&
       CanEndSubmissionImmediately()) {
     EndSubmission(false);
   }
@@ -4170,18 +4170,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
   SCOPE_profile_cpu_f("gpu");
 #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
-  rex::perf::ScopedCounterTimer draw_stage_total_timer(
-      rex::perf::CounterId::kDrawStageTotalUs);
+  runtime::perf::ScopedCounterTimer draw_stage_total_timer(
+      runtime::perf::CounterId::kDrawStageTotalUs);
 
   const RegisterFile& regs = *register_file_;
   (void)index_buffer_info;
-  const bool debug_log_frame = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0;
+  const bool debug_log_frame = RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0;
   if (debug_log_frame) {
     ++debug_frame_draws_;
   }
   auto draw_fail = [&](const char* stage) {
     auto vgt_draw_initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan IssueDraw failed at {} "
         "(prim_type={}, index_count={}, source_select={}, major_mode={}, explicit_major={}, "
         "path_select={}, tess_mode={}, edram_mode={})",
@@ -4199,12 +4199,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     if (debug_log_frame) {
       ++debug_frame_copy_resolves_;
     }
-    rex::perf::ScopedCounterTimer resolve_timer(rex::perf::CounterId::kRtResolveUs);
+    runtime::perf::ScopedCounterTimer resolve_timer(runtime::perf::CounterId::kRtResolveUs);
     const uint32_t primitive_count = draw_util::EstimatePrimitiveCount(prim_type, index_count);
-    PROFILE_DRAW_BUCKET(rex::perf::DrawBucket::kCopyResolve, index_count, primitive_count);
-    if (rex::perf::ShouldCollectDrawFingerprints()) {
-      rex::perf::DrawFingerprint fingerprint;
-      fingerprint.bucket = rex::perf::DrawBucket::kCopyResolve;
+    PROFILE_DRAW_BUCKET(runtime::perf::DrawBucket::kCopyResolve, index_count, primitive_count);
+    if (runtime::perf::ShouldCollectDrawFingerprints()) {
+      runtime::perf::DrawFingerprint fingerprint;
+      fingerprint.bucket = runtime::perf::DrawBucket::kCopyResolve;
       fingerprint.vertex_shader_hash =
           active_vertex_shader() ? active_vertex_shader()->ucode_data_hash() : 0;
       fingerprint.pixel_shader_hash =
@@ -4224,24 +4224,24 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       // lightpage composition left never-composed pages sampling garbage -
       // the light/dark checkerboard ground. (Mirrors the D3D12 gate: draw
       // and resolve suppression must agree.)
-      if (REXCVAR_GET(native_render_force_resolve_readback_max_length) > 0) {
+      if (RTCVAR_GET(native_render_force_resolve_readback_max_length) > 0) {
         // App-armed window diagnostics (Skate 3 photo flows): while the
         // window is armed, show which resolves the suppression filter drops
         // - pins passes (e.g. the photo display-card compose) whose output
         // never reaches guest memory. Throttled.
         static uint64_t s_drop_log_ms = 0;
         static uint32_t s_drop_log_count = 0;
-        const uint64_t now_ms = rex::chrono::Clock::QueryHostUptimeMillis();
+        const uint64_t now_ms = runtime::chrono::Clock::QueryHostUptimeMillis();
         if (now_ms - s_drop_log_ms >= 1000) {
           if (s_drop_log_count > 8) {
-            REXLOG_INFO("readback-window: (+{} more dropped resolves)",
+            RTLOG_INFO("readback-window: (+{} more dropped resolves)",
                         s_drop_log_count - 8);
           }
           s_drop_log_ms = now_ms;
           s_drop_log_count = 0;
         }
         if (++s_drop_log_count <= 8) {
-          REXLOG_INFO(
+          RTLOG_INFO(
               "readback-window: resolve DROPPED with suppressed pass "
               "(surface_pitch={} copy_dest=0x{:08X})",
               regs.Get<reg::RB_SURFACE_INFO>().surface_pitch,
@@ -4251,7 +4251,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       return true;
     }
     uint32_t gpu_timestamp_start =
-        BeginGpuTimestampedDraw(rex::perf::DrawBucket::kCopyResolve);
+        BeginGpuTimestampedDraw(runtime::perf::DrawBucket::kCopyResolve);
     bool copy_result = IssueCopy();
     EndGpuTimestampedDraw(gpu_timestamp_start);
     return copy_result;
@@ -4261,7 +4261,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 
   const ui::vulkan::VulkanDevice::Properties& device_properties = GetVulkanDevice()->properties();
 
-  rex::perf::ScopedCounterTimer analyze_stage_timer(rex::perf::CounterId::kDrawStageAnalyzeUs);
+  runtime::perf::ScopedCounterTimer analyze_stage_timer(runtime::perf::CounterId::kDrawStageAnalyzeUs);
 
   memexport_ranges_.clear();
 
@@ -4275,7 +4275,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   bool memexport_used_vertex = vertex_shader->memexport_eM_written() != 0;
   if (memexport_used_vertex) {
     if (!device_properties.vertexPipelineStoresAndAtomics) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Vertex shader memexport draw encountered without "
           "vertexPipelineStoresAndAtomics support");
       return false;
@@ -4318,14 +4318,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       return true;
     }
   }
-  if (!REXCVAR_GET(gpu_shader_dump_dir).empty()) {
+  if (!RTCVAR_GET(gpu_shader_dump_dir).empty()) {
     static std::set<uint64_t> dumped;
     auto dump = [&](VulkanShader* shader, char type) {
       if (!shader || !dumped.insert(shader->ucode_data_hash()).second) {
         return;
       }
       pipeline_cache_->AnalyzeShaderUcode(*shader);
-      std::string dir = REXCVAR_GET(gpu_shader_dump_dir);
+      std::string dir = RTCVAR_GET(gpu_shader_dump_dir);
       std::string name = fmt::format("{}/{:016X}.{}", dir, shader->ucode_data_hash(), type);
       if (FILE* f = fopen(name.c_str(), "wb")) {
         fwrite(shader->ucode_dwords(), 4, shader->ucode_data().size(), f);
@@ -4371,7 +4371,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   bool memexport_used_pixel = pixel_shader && (pixel_shader->memexport_eM_written() != 0);
   if (memexport_used_pixel) {
     if (!device_properties.fragmentStoresAndAtomics) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Pixel shader memexport draw encountered without "
           "fragmentStoresAndAtomics support");
       return false;
@@ -4432,7 +4432,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     if (suppress_pitch < 8192) {
       const uint32_t bit = 1u << (suppress_pitch % 32);
       if ((logged_pitch_mask[suppress_pitch / 32].fetch_or(bit) & bit) == 0) {
-        REXGPU_INFO("suppression census: executing draws at surface_pitch={}", suppress_pitch);
+        RTGPU_INFO("suppression census: executing draws at surface_pitch={}", suppress_pitch);
       }
     }
   }
@@ -4452,7 +4452,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 
     // Process primitives.
     {
-      rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStagePrimitiveUs);
+      runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStagePrimitiveUs);
       if (!primitive_processor_->Process(primitive_processing_result)) {
         return draw_fail("primitive_processing");
       }
@@ -4466,7 +4466,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     }
     if (primitive_processing_result.host_primitive_type == xenos::PrimitiveType::kTriangleFan) {
       // Vulkan uses the same fan-to-list conversion policy as D3D12.
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "PrimitiveProcessor returned triangle fan for Vulkan draw; expected "
           "triangle list conversion for D3D12 parity");
       assert_always();
@@ -4475,15 +4475,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     // Tessellation and rectangle expansion variants for rasterization are
     // produced by the primitive processor and are handled by the Vulkan
     // pipeline cache.
-    rex::perf::ScopedCounterTimer translate_stage_timer(
-        rex::perf::CounterId::kDrawStageTranslateUs);
+    runtime::perf::ScopedCounterTimer translate_stage_timer(
+        runtime::perf::CounterId::kDrawStageTranslateUs);
     Shader::HostVertexShaderType host_vertex_shader_type =
         primitive_processing_result.host_vertex_shader_type;
     if (host_vertex_shader_type != Shader::HostVertexShaderType::kVertex &&
         host_vertex_shader_type != Shader::HostVertexShaderType::kPointListAsTriangleStrip &&
         host_vertex_shader_type != Shader::HostVertexShaderType::kRectangleListAsTriangleStrip &&
         !Shader::IsHostVertexShaderTypeDomain(host_vertex_shader_type)) {
-      REXGPU_ERROR("Unsupported Vulkan host vertex shader type {}",
+      RTGPU_ERROR("Unsupported Vulkan host vertex shader type {}",
                    uint32_t(host_vertex_shader_type));
       return false;
     }
@@ -4509,8 +4509,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       return draw_fail("shader_translation");
     }
     translate_stage_timer.Stop();
-    rex::perf::ScopedCounterTimer samplers_stage_timer(
-        rex::perf::CounterId::kDrawStageSamplersUs);
+    runtime::perf::ScopedCounterTimer samplers_stage_timer(
+        runtime::perf::CounterId::kDrawStageSamplersUs);
 
     // Obtain the samplers. Note that the bindings don't depend on the shader
     // modification, so if on the second iteration of this loop it becomes
@@ -4524,7 +4524,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     // current_samplers_* already hold valid VkSamplers whose last-usage
     // submission indices are current - skip the per-sampler cache lookups.
     draw_samplers_reused = false;
-    if (!i && REXCVAR_GET(vulkan_reuse_unchanged_draw_bindings) && draw_binding_state_valid_ &&
+    if (!i && RTCVAR_GET(vulkan_reuse_unchanged_draw_bindings) && draw_binding_state_valid_ &&
         draw_binding_submission_ == GetCurrentSubmission() &&
         draw_binding_vertex_shader_ == vertex_shader &&
         draw_binding_pixel_shader_ == pixel_shader) {
@@ -4623,7 +4623,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   uint32_t normalized_color_mask =
       pixel_shader ? draw_util::GetNormalizedColorMask(regs, pixel_shader->writes_color_targets())
                    : 0;
-  if (REXCVAR_GET(vulkan_skip_inert_no_pixel_draws) && pixel_shader == nullptr &&
+  if (RTCVAR_GET(vulkan_skip_inert_no_pixel_draws) && pixel_shader == nullptr &&
       normalized_color_mask == 0 && !normalized_depth_control.z_enable &&
       !normalized_depth_control.stencil_enable && !active_occlusion_query_.valid) {
     if (debug_log_frame) {
@@ -4660,7 +4660,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     }
   }
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageTextureUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageTextureUs);
     texture_cache_->RequestTextures(used_texture_mask);
   }
   // With the samplers reused and the texture cache's binding views unchanged,
@@ -4673,16 +4673,16 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
         draw_binding_texture_generation_ == texture_bindings_generation;
     draw_binding_texture_generation_ = texture_bindings_generation;
     if (draw_samplers_reused) {
-      rex::perf::cpu_profile::CountEvent(rex::perf::CounterId::kDrawSamplerFastPathDraws);
+      runtime::perf::cpu_profile::CountEvent(runtime::perf::CounterId::kDrawSamplerFastPathDraws);
     }
     if (texture_bindings_unchanged_this_draw_) {
-      rex::perf::cpu_profile::CountEvent(rex::perf::CounterId::kDrawTextureFastPathDraws);
+      runtime::perf::cpu_profile::CountEvent(runtime::perf::CounterId::kDrawTextureFastPathDraws);
     }
   }
   // The binding scan hashes guest texture memory to identify the texture, so
   // only perform it while draw logging is actually armed.
   const bool debug_team_profile_bg_draw =
-      REXCVAR_GET(vulkan_debug_log_team_profile_background_draws_remaining) > 0 &&
+      RTCVAR_GET(vulkan_debug_log_team_profile_background_draws_remaining) > 0 &&
       texture_cache_->DebugFindTeamProfileBackgroundBinding(
           used_texture_mask, debug_team_profile_bg_fetch_index, debug_team_profile_bg_signed_view,
           &debug_team_profile_bg_texture_base, &debug_team_profile_bg_texture_length);
@@ -4690,7 +4690,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   const VulkanPipelineCache::PipelineLayoutProvider* pipeline_layout_provider;
   // Set up the render targets - this may perform dispatches and draws.
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageRenderTargetUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageRenderTargetUs);
     if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,
                                       normalized_color_mask, *vertex_shader)) {
       return draw_fail("render_target_update");
@@ -4703,7 +4703,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   VkPipeline pipeline;
   void* pipeline_handle = nullptr;
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStagePipelineUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStagePipelineUs);
     if (!pipeline_cache_->ConfigurePipeline(vertex_shader_translation, pixel_shader_translation,
                                             primitive_processing_result, normalized_depth_control,
                                             normalized_color_mask,
@@ -4717,7 +4717,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     pipeline_cache_->GetPipelineAndLayoutByHandle(pipeline_handle, pipeline,
                                                   pipeline_layout_provider,
                                                   &pipeline_is_placeholder);
-    if (REXCVAR_GET(async_shader_compilation) && pipeline_is_placeholder) {
+    if (RTCVAR_GET(async_shader_compilation) && pipeline_is_placeholder) {
       frame_used_async_placeholder_pipeline_ = true;
       if (debug_log_frame) {
         ++debug_frame_placeholder_draws_;
@@ -4778,7 +4778,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   // Get dynamic rasterizer state.
   draw_util::ViewportInfo viewport_info;
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageFixedFunctionUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageFixedFunctionUs);
     // Just handling maxViewportDimensions is enough - viewportBoundsRange[1] must
     // be at least 2 * max(maxViewportDimensions[0...1]) - 1, and
     // maxViewportDimensions must be greater than or equal to the size of the
@@ -4807,15 +4807,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   }
 
   if (debug_team_profile_bg_draw) {
-    int32_t remaining = REXCVAR_GET(vulkan_debug_log_team_profile_background_draws_remaining);
+    int32_t remaining = RTCVAR_GET(vulkan_debug_log_team_profile_background_draws_remaining);
     if (remaining > 0) {
-      REXCVAR_SET(vulkan_debug_log_team_profile_background_draws_remaining, remaining - 1);
+      RTCVAR_SET(vulkan_debug_log_team_profile_background_draws_remaining, remaining - 1);
       render_target_cache_->DebugLogLastUpdateRenderTargetsForTeamProfileBackgroundDraw(
           frame_current_);
       const auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
       const auto pa_sc_window_scissor_tl = regs.Get<reg::PA_SC_WINDOW_SCISSOR_TL>();
       const auto pa_sc_window_scissor_br = regs.Get<reg::PA_SC_WINDOW_SCISSOR_BR>();
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Team profile BG Vulkan draw trace: frame={}, fetch={}, signed_view={}, "
           "prim={}, index_count={}, host_vertices={}, used_mask={:08X}, vs={:016X}, "
           "ps={:016X}, color_mask={:X}, depth={}, stencil={}, edram_mode={}, "
@@ -4857,7 +4857,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     // indices. Keep drawing, but report if that pre-conversion didn't happen.
     static bool non_vertex_32bit_guest_dma_no_full_uint32_logged = false;
     if (!non_vertex_32bit_guest_dma_no_full_uint32_logged) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan draw has host vertex shader type {} with guest DMA 32-bit "
           "indices on a device without fullDrawIndexUint32; expected "
           "PrimitiveProcessor to return host-converted indices",
@@ -4868,7 +4868,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 
   // Update system constants before uploading them.
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageSystemConstantsUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageSystemConstantsUs);
     UpdateSystemConstantValues(primitive_polygonal, primitive_processing_result,
                                shader_32bit_index_dma, 0, viewport_info, used_texture_mask,
                                vertex_shader->ucode_data_hash(),
@@ -4879,7 +4879,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   // Update uniform buffers and descriptor sets after binding the pipeline with
   // the new layout.
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageBindingsUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageBindingsUs);
     if (!UpdateBindings(vertex_shader, pixel_shader)) {
       return draw_fail("update_bindings");
     }
@@ -4889,12 +4889,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
 
   // Ensure vertex buffers are resident.
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageVertexBuffersUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageVertexBuffersUs);
     const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->constant_register_map();
-    for (uint32_t i = 0; i < rex::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
+    for (uint32_t i = 0; i < runtime::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
       uint32_t vfetch_bits_remaining = constant_map_vertex.vertex_fetch_bitmap[i];
       uint32_t j;
-      while (rex::bit_scan_forward(vfetch_bits_remaining, &j)) {
+      while (runtime::bit_scan_forward(vfetch_bits_remaining, &j)) {
         vfetch_bits_remaining &= ~(uint32_t(1) << j);
         uint32_t vfetch_index = i * 32 + j;
         uint64_t vfetch_bit = uint64_t(1) << (vfetch_index & 63);
@@ -4906,10 +4906,10 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
           case xenos::FetchConstantType::kVertex:
             break;
           case xenos::FetchConstantType::kInvalidVertex:
-            if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {
+            if (RTCVAR_GET(gpu_allow_invalid_fetch_constants)) {
               break;
             }
-            REXGPU_WARN(
+            RTGPU_WARN(
                 "Vertex fetch constant {} ({:08X} {:08X}) has \"invalid\" type! "
                 "This "
                 "is incorrect behavior, but you can try bypassing this by "
@@ -4917,7 +4917,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
                 vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1);
             return false;
           default:
-            REXGPU_WARN("Vertex fetch constant {} ({:08X} {:08X}) is completely invalid!",
+            RTGPU_WARN("Vertex fetch constant {} ({:08X} {:08X}) is completely invalid!",
                         vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1);
             return false;
         }
@@ -4927,7 +4927,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
           continue;
         }
         if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {
-          REXGPU_ERROR(
+          RTGPU_ERROR(
               "Failed to request vertex buffer at 0x{:08X} (size {}) in the shared "
               "memory",
               vfetch_constant.address << 2, vfetch_constant.size << 2);
@@ -4945,7 +4945,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
       uint32_t memexport_range_base_bytes = memexport_range.base_address_dwords << 2;
       if (!shared_memory_->RequestRange(memexport_range_base_bytes, memexport_range.size_bytes)) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Failed to request memexport stream at 0x{:08X} (size {}) in the "
             "shared memory",
             memexport_range_base_bytes, memexport_range.size_bytes);
@@ -4957,7 +4957,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     }
     if (memexport_writes_possible && memexport_ranges_.empty()) {
       if (!shared_memory_->RequestRange(0, SharedMemory::kBufferSize)) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "Failed to request full shared memory residency for unresolved "
             "memexport destinations");
         return false;
@@ -5024,24 +5024,24 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   // the barriers (may end the render pass), and (re)enter the render pass
   // before drawing.
   {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageBarriersUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageBarriersUs);
     SubmitBarriersAndEnterRenderTargetCacheRenderPass(
         render_target_cache_->last_update_render_pass(),
         render_target_cache_->last_update_framebuffer());
   }
 
-  rex::perf::ScopedCounterTimer pre_draw_stage_timer(rex::perf::CounterId::kDrawStagePreDrawUs);
+  runtime::perf::ScopedCounterTimer pre_draw_stage_timer(runtime::perf::CounterId::kDrawStagePreDrawUs);
   const uint32_t host_draw_vertex_count = primitive_processing_result.host_draw_vertex_count;
   const uint32_t host_draw_primitive_count = draw_util::EstimatePrimitiveCount(
       primitive_processing_result.host_primitive_type, host_draw_vertex_count);
-  const rex::perf::DrawBucket draw_bucket =
+  const runtime::perf::DrawBucket draw_bucket =
       memexport_writes_possible
-          ? rex::perf::DrawBucket::kMemexport
+          ? runtime::perf::DrawBucket::kMemexport
           : (edram_mode == xenos::EdramMode::kDepthOnly
-                 ? rex::perf::DrawBucket::kDepthOnly
-                 : (pixel_shader == nullptr ? rex::perf::DrawBucket::kNoPixelShader
-                                            : rex::perf::DrawBucket::kMainColorDepth));
-  if (draw_bucket == rex::perf::DrawBucket::kNoPixelShader) {
+                 ? runtime::perf::DrawBucket::kDepthOnly
+                 : (pixel_shader == nullptr ? runtime::perf::DrawBucket::kNoPixelShader
+                                            : runtime::perf::DrawBucket::kMainColorDepth));
+  if (draw_bucket == runtime::perf::DrawBucket::kNoPixelShader) {
     if (normalized_depth_control.z_enable || normalized_depth_control.stencil_enable) {
       PERF_counter_inc(kDrawNoPixelDepthTestCalls);
     }
@@ -5049,8 +5049,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
       PERF_counter_inc(kDrawNoPixelDepthWriteCalls);
     }
   }
-  const bool collect_draw_fingerprints = rex::perf::ShouldCollectDrawFingerprints();
-  rex::perf::DrawFingerprint draw_fingerprint;
+  const bool collect_draw_fingerprints = runtime::perf::ShouldCollectDrawFingerprints();
+  runtime::perf::DrawFingerprint draw_fingerprint;
   if (collect_draw_fingerprints) {
     draw_fingerprint.bucket = draw_bucket;
     draw_fingerprint.vertex_shader_hash = vertex_shader->ucode_data_hash();
@@ -5061,18 +5061,18 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     const Shader::ConstantRegisterMap& fingerprint_constant_map =
         vertex_shader->constant_register_map();
     size_t fingerprint_fetch_count = 0;
-    for (uint32_t i = 0; i < rex::countof(fingerprint_constant_map.vertex_fetch_bitmap); ++i) {
+    for (uint32_t i = 0; i < runtime::countof(fingerprint_constant_map.vertex_fetch_bitmap); ++i) {
       uint32_t fetch_bits = fingerprint_constant_map.vertex_fetch_bitmap[i];
       uint32_t bit;
-      while (fingerprint_fetch_count < rex::perf::DrawFingerprint::kVertexFetchCount &&
-             rex::bit_scan_forward(fetch_bits, &bit)) {
+      while (fingerprint_fetch_count < runtime::perf::DrawFingerprint::kVertexFetchCount &&
+             runtime::bit_scan_forward(fetch_bits, &bit)) {
         fetch_bits &= ~(uint32_t(1) << bit);
         xenos::xe_gpu_vertex_fetch_t fetch = regs.GetVertexFetch(i * 32 + bit);
         draw_fingerprint.vertex_fetch_address[fingerprint_fetch_count] = fetch.address << 2;
         draw_fingerprint.vertex_fetch_size[fingerprint_fetch_count] = fetch.size << 2;
         ++fingerprint_fetch_count;
       }
-      if (fingerprint_fetch_count >= rex::perf::DrawFingerprint::kVertexFetchCount) {
+      if (fingerprint_fetch_count >= runtime::perf::DrawFingerprint::kVertexFetchCount) {
         break;
       }
     }
@@ -5084,7 +5084,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   if (primitive_processing_result.index_buffer_type ==
           PrimitiveProcessor::ProcessedIndexBufferType::kNone ||
       shader_32bit_index_dma) {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageSubmitUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageSubmitUs);
     PROFILE_DRAW_CALL();
     PROFILE_VERTICES(host_draw_vertex_count);
     PROFILE_PRIMITIVES(host_draw_primitive_count);
@@ -5094,7 +5094,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     }
     deferred_command_buffer_.CmdVkDraw(host_draw_vertex_count, 1, 0, 0);
   } else {
-    rex::perf::ScopedCounterTimer stage_timer(rex::perf::CounterId::kDrawStageSubmitUs);
+    runtime::perf::ScopedCounterTimer stage_timer(runtime::perf::CounterId::kDrawStageSubmitUs);
     std::pair<VkBuffer, VkDeviceSize> index_buffer;
     switch (primitive_processing_result.index_buffer_type) {
       case PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA:
@@ -5147,14 +5147,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
     shared_memory_->RangeWrittenByGpu(0, SharedMemory::kBufferSize);
   }
 
-  if (IsReadbackMemexportEnabled(REXCVAR_GET(vulkan_readback_memexport)) &&
+  if (IsReadbackMemexportEnabled(RTCVAR_GET(vulkan_readback_memexport)) &&
       !memexport_ranges_.empty()) {
     uint32_t memexport_total_size = 0;
     for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
       memexport_total_size += memexport_range.size_bytes;
     }
     if (memexport_total_size) {
-      if (REXCVAR_GET(readback_memexport_fast)) {
+      if (RTCVAR_GET(readback_memexport_fast)) {
         IssueDraw_MemexportReadbackFastPath(memexport_total_size);
       } else {
         IssueDraw_MemexportReadbackFullPath(memexport_total_size);
@@ -5182,7 +5182,7 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFullPath(uint32_t total_
           vulkan_device, total_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
           ui::vulkan::util::MemoryPurpose::kReadback, readback_buffer, readback_memory,
           &readback_memory_type, &readback_memory_size)) {
-    REXGPU_ERROR("Failed to create a Vulkan memexport readback buffer");
+    RTGPU_ERROR("Failed to create a Vulkan memexport readback buffer");
     return true;
   }
 
@@ -5204,7 +5204,7 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFullPath(uint32_t total_
                           VK_ACCESS_HOST_READ_BIT);
 
   if (!AwaitAllQueueOperationsCompletion()) {
-    REXGPU_ERROR("Failed to await completion of Vulkan memexport readback");
+    RTGPU_ERROR("Failed to await completion of Vulkan memexport readback");
     dfn.vkDestroyBuffer(device, readback_buffer, nullptr);
     dfn.vkFreeMemory(device, readback_memory, nullptr);
     return true;
@@ -5213,7 +5213,7 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFullPath(uint32_t total_
   void* readback_mapping = nullptr;
   if (dfn.vkMapMemory(device, readback_memory, 0, VK_WHOLE_SIZE, 0, &readback_mapping) !=
       VK_SUCCESS) {
-    REXGPU_ERROR("Failed to map a Vulkan memexport readback buffer");
+    RTGPU_ERROR("Failed to map a Vulkan memexport readback buffer");
     dfn.vkDestroyBuffer(device, readback_buffer, nullptr);
     dfn.vkFreeMemory(device, readback_memory, nullptr);
     return true;
@@ -5225,7 +5225,7 @@ bool VulkanCommandProcessor::IssueDraw_MemexportReadbackFullPath(uint32_t total_
     readback_memory_range.memory = readback_memory;
     readback_memory_range.offset = 0;
     readback_memory_range.size = std::min(
-        rex::round_up(VkDeviceSize(total_size), vulkan_device->properties().nonCoherentAtomSize),
+        runtime::round_up(VkDeviceSize(total_size), vulkan_device->properties().nonCoherentAtomSize),
         readback_memory_size);
     dfn.vkInvalidateMappedMemoryRanges(device, 1, &readback_memory_range);
   }
@@ -5372,15 +5372,15 @@ bool VulkanCommandProcessor::IssueCopy() {
   }
 
   ReadbackResolveMode readback_mode =
-      ResolveAutoReadbackMode(GetReadbackResolveMode(REXCVAR_GET(vulkan_readback_resolve)),
+      ResolveAutoReadbackMode(GetReadbackResolveMode(RTCVAR_GET(vulkan_readback_resolve)),
                               kernel_state_);
   const bool gameplay_state_active = IsGameplayStateActive(kernel_state_);
   // The app layer arms this around CPU screenshot grabs (Skate 3 photo flow);
   // resolves within its length bound must take the readback path regardless
   // of gameplay/scaling state.
   const bool force_readback_window =
-      REXCVAR_GET(native_render_force_resolve_readback_max_length) > 0 ||
-      REXCVAR_GET(readback_resolve_force_length) > 0;
+      RTCVAR_GET(native_render_force_resolve_readback_max_length) > 0 ||
+      RTCVAR_GET(readback_resolve_force_length) > 0;
   if (readback_mode == ReadbackResolveMode::kDisabled && !force_readback_window &&
       (!texture_cache_->IsDrawResolutionScaled() || gameplay_state_active)) {
     uint32_t written_address = 0;
@@ -5389,7 +5389,7 @@ bool VulkanCommandProcessor::IssueCopy() {
                                                   written_address, written_length);
     const bool scaled = texture_cache_->IsDrawResolutionScaled();
     if (ConsumeResolveDecisionLogBudget()) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan resolve diagnostic: frame={}, mode={}, path=resolve-only, result={}, "
           "address={:08X}, length={:X}, scaled={}",
           frame_current_, ReadbackResolveModeName(readback_mode), resolved, written_address,
@@ -5448,7 +5448,7 @@ bool VulkanCommandProcessor::DownscaleScaledResolveToSharedMemory(uint32_t start
             vulkan_device, downscale_buffer_size,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             ui::vulkan::util::MemoryPurpose::kDeviceLocal, new_buffer, new_memory)) {
-      REXGPU_ERROR("Failed to create a {} MB Vulkan resolve downscale buffer",
+      RTGPU_ERROR("Failed to create a {} MB Vulkan resolve downscale buffer",
                    downscale_buffer_size >> 20);
       return false;
     }
@@ -5489,14 +5489,14 @@ bool VulkanCommandProcessor::DownscaleScaledResolveToSharedMemory(uint32_t start
       if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
               vulkan_device, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
               ui::vulkan::util::MemoryPurpose::kReadback, new_buffer, new_memory)) {
-        REXGPU_ERROR("Failed to create a {} MB Vulkan materialized resolve readback buffer",
+        RTGPU_ERROR("Failed to create a {} MB Vulkan materialized resolve readback buffer",
                      size >> 20);
         return false;
       }
 
       void* new_mapping = nullptr;
       if (dfn.vkMapMemory(device, new_memory, 0, VK_WHOLE_SIZE, 0, &new_mapping) != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to map a Vulkan materialized resolve readback buffer");
+        RTGPU_ERROR("Failed to map a Vulkan materialized resolve readback buffer");
         dfn.vkDestroyBuffer(device, new_buffer, nullptr);
         dfn.vkFreeMemory(device, new_memory, nullptr);
         return false;
@@ -5583,7 +5583,7 @@ bool VulkanCommandProcessor::DownscaleScaledResolveToSharedMemory(uint32_t start
   SubmitBarriers(true);
 
   uint32_t resolve_downscale_timestamp_start =
-      BeginGpuTimestampedRegion(rex::perf::DrawBucket::kResolveDownscale);
+      BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kResolveDownscale);
 
   VkBufferMemoryBarrier pre_barrier = {};
   pre_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -5608,7 +5608,7 @@ bool VulkanCommandProcessor::DownscaleScaledResolveToSharedMemory(uint32_t start
   // Relative to the descriptor's binding offset (see buffer_infos[0] above).
   constants.source_offset_bytes = source_offset_residual;
   constants.half_pixel_offset =
-      (REXCVAR_GET(readback_resolve_half_pixel_offset) &&
+      (RTCVAR_GET(readback_resolve_half_pixel_offset) &&
        (constants.scale_x > 1 || constants.scale_y > 1))
           ? 1u
           : 0u;
@@ -5690,7 +5690,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
   if (!render_target_cache_->Resolve(*memory_, *shared_memory_, *texture_cache_, written_address,
                                      written_length)) {
     if (ConsumeResolveDecisionLogBudget()) {
-      REXGPU_WARN("Vulkan resolve diagnostic: frame={}, mode=readback, path=readback, result=false",
+      RTGPU_WARN("Vulkan resolve diagnostic: frame={}, mode=readback, path=readback, result=false",
                   frame_current_);
     }
     return false;
@@ -5704,7 +5704,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     if (!ConsumeResolveDecisionLogBudget()) {
       return;
     }
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Vulkan resolve diagnostic: frame={}, mode={}, path=readback, decision={}, "
         "address={:08X}, length={:X}, scaled={}, cache_miss={}, should_copy={}, extra={:X}",
         frame_current_, ReadbackResolveModeName(mode), decision, written_address, written_length,
@@ -5722,7 +5722,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
   }
 
   ReadbackResolveMode readback_mode =
-      ResolveAutoReadbackMode(GetReadbackResolveMode(REXCVAR_GET(vulkan_readback_resolve)),
+      ResolveAutoReadbackMode(GetReadbackResolveMode(RTCVAR_GET(vulkan_readback_resolve)),
                               kernel_state_);
   bool force_scaled_resolve_sync_only = false;
   bool force_scaled_resolve_cpu_copy = false;
@@ -5744,10 +5744,10 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     // frames).
     if (force_scaled_resolve_cpu_copy) {
       const int32_t min_interval_ms =
-          REXCVAR_GET(native_render_targeted_readback_min_interval_ms);
+          RTCVAR_GET(native_render_targeted_readback_min_interval_ms);
       if (min_interval_ms > 0) {
         static uint64_t s_last_targeted_copy_ms = 0;
-        const uint64_t now_ms = rex::chrono::Clock::QueryHostUptimeMillis();
+        const uint64_t now_ms = runtime::chrono::Clock::QueryHostUptimeMillis();
         if (now_ms - s_last_targeted_copy_ms < uint64_t(min_interval_ms)) {
           force_scaled_resolve_cpu_copy = false;
         } else {
@@ -5761,11 +5761,11 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     // Import-Skater branch above never fires there. Bounded by length so
     // framebuffer-sized resolves stay excluded.
     const int32_t force_readback_max_length =
-        REXCVAR_GET(native_render_force_resolve_readback_max_length);
+        RTCVAR_GET(native_render_force_resolve_readback_max_length);
     force_window_cpu_copy = force_readback_max_length > 0 &&
                             written_length <= uint32_t(force_readback_max_length);
     // Always-on exact-length readback (Skate 1 photo target), quiet.
-    const int32_t force_length = REXCVAR_GET(readback_resolve_force_length);
+    const int32_t force_length = RTCVAR_GET(readback_resolve_force_length);
     const bool force_length_cpu_copy =
         force_length > 0 && written_length == uint32_t(force_length);
     if (!force_scaled_resolve_cpu_copy && !force_window_cpu_copy && !force_length_cpu_copy) {
@@ -5785,18 +5785,18 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
       // composes from exactly these CPU copies; visibility here is the whole
       // diagnosis when the card is wrong (mirrors the D3D12 readback-window
       // log).
-      REXLOG_INFO("readback-window: resolve dest=0x{:08X} len=0x{:X} -> CPU copy (kFull{})",
+      RTLOG_INFO("readback-window: resolve dest=0x{:08X} len=0x{:X} -> CPU copy (kFull{})",
                   written_address, written_length,
                   force_scaled_resolve_cpu_copy ? ", targeted" : ", forced window");
     }
   }
 
-  const int32_t max_readback_length = REXCVAR_GET(vulkan_readback_resolve_max_length);
+  const int32_t max_readback_length = RTCVAR_GET(vulkan_readback_resolve_max_length);
   if (max_readback_length > 0 && written_length > uint32_t(max_readback_length)) {
     log_readback_decision("length-filter", readback_mode, false, false,
                           uint32_t(max_readback_length));
-    if (REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0) {
-      REXGPU_WARN(
+    if (RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0) {
+      RTGPU_WARN(
           "Vulkan resolve readback skipped by length filter: address={:08X}, length={:X}, "
           "max={:X}",
           written_address, written_length, uint32_t(max_readback_length));
@@ -5804,17 +5804,17 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     return true;
   }
 
-  const int32_t max_readback_address = REXCVAR_GET(vulkan_readback_resolve_max_address);
+  const int32_t max_readback_address = RTCVAR_GET(vulkan_readback_resolve_max_address);
   if (max_readback_address > 0) {
     const uint32_t min_readback_address =
-        uint32_t(std::max(0, REXCVAR_GET(vulkan_readback_resolve_min_address)));
+        uint32_t(std::max(0, RTCVAR_GET(vulkan_readback_resolve_min_address)));
     const uint64_t readback_end = uint64_t(written_address) + written_length;
     if (written_address < min_readback_address ||
         readback_end > uint32_t(max_readback_address)) {
       log_readback_decision("address-filter", readback_mode, false, false,
                             uint32_t(max_readback_address));
-      if (REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0) {
-        REXGPU_WARN(
+      if (RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0) {
+        RTGPU_WARN(
             "Vulkan resolve readback skipped by address filter: address={:08X}, length={:X}, "
             "window={:08X}-{:08X}",
             written_address, written_length, min_readback_address,
@@ -5835,13 +5835,13 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
             vulkan_device, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             ui::vulkan::util::MemoryPurpose::kReadback, new_buffer, new_memory)) {
-      REXGPU_ERROR("Failed to create a {} MB Vulkan resolve readback buffer", size >> 20);
+      RTGPU_ERROR("Failed to create a {} MB Vulkan resolve readback buffer", size >> 20);
       return false;
     }
 
     void* new_mapping = nullptr;
     if (dfn.vkMapMemory(device, new_memory, 0, VK_WHOLE_SIZE, 0, &new_mapping) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to map a Vulkan resolve readback buffer");
+      RTGPU_ERROR("Failed to map a Vulkan resolve readback buffer");
       dfn.vkDestroyBuffer(device, new_buffer, nullptr);
       dfn.vkFreeMemory(device, new_memory, nullptr);
       return false;
@@ -5895,7 +5895,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     }
 
     uint32_t pixel_size_log2;
-    if (!rex::bit_scan_forward(bits_per_pixel >> 3, &pixel_size_log2)) {
+    if (!runtime::bit_scan_forward(bits_per_pixel >> 3, &pixel_size_log2)) {
       return true;
     }
     uint32_t tile_size_1x = 32 * 32 * (uint32_t(1) << pixel_size_log2);
@@ -5926,7 +5926,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
               vulkan_device, downscale_buffer_size,
               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
               ui::vulkan::util::MemoryPurpose::kDeviceLocal, new_buffer, new_memory)) {
-        REXGPU_ERROR("Failed to create a {} MB Vulkan resolve downscale buffer",
+        RTGPU_ERROR("Failed to create a {} MB Vulkan resolve downscale buffer",
                      downscale_buffer_size >> 20);
         return true;
       }
@@ -5998,7 +5998,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     SubmitBarriers(true);
 
     uint32_t resolve_downscale_timestamp_start =
-        BeginGpuTimestampedRegion(rex::perf::DrawBucket::kResolveDownscale);
+        BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kResolveDownscale);
 
     VkBufferMemoryBarrier pre_barrier = {};
     pre_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -6022,7 +6022,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
     constants.tile_count = tile_count;
     // Relative to the descriptor's binding offset (see buffer_infos[0] above).
     constants.source_offset_bytes = source_offset_residual;
-    constants.half_pixel_offset = (REXCVAR_GET(readback_resolve_half_pixel_offset) &&
+    constants.half_pixel_offset = (RTCVAR_GET(readback_resolve_half_pixel_offset) &&
                                    (constants.scale_x > 1 || constants.scale_y > 1))
                                       ? 1u
                                       : 0u;
@@ -6127,7 +6127,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
           hash = (hash ^ w) * 1099511628211ull;
           zero_words += w == 0 ? 1 : 0;
         }
-        REXLOG_INFO("readback-window: content dest=0x{:08X} len=0x{:X} hash={:016X} zero={}%",
+        RTLOG_INFO("readback-window: content dest=0x{:08X} len=0x{:X} hash={:016X} zero={}%",
                     written_address, written_length, hash,
                     samples != 0 ? zero_words * 100 / samples : 100);
       }
@@ -6194,7 +6194,7 @@ bool VulkanCommandProcessor::InitializeGpuTimestampResources() {
   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
   const ui::vulkan::VulkanDevice::Properties& properties = vulkan_device->properties();
   if (!properties.timestampComputeAndGraphics || properties.timestampPeriod <= 0.0f) {
-    REXGPU_WARN("VulkanCommandProcessor: GPU timestamps are unavailable");
+    RTGPU_WARN("VulkanCommandProcessor: GPU timestamps are unavailable");
     return false;
   }
 
@@ -6207,7 +6207,7 @@ bool VulkanCommandProcessor::InitializeGpuTimestampResources() {
   pool_info.queryCount = kMaxGpuTimestampQueriesPerFrame * kMaxFramesInFlight;
   if (dfn.vkCreateQueryPool(device, &pool_info, nullptr, &gpu_timestamp_query_pool_) !=
       VK_SUCCESS) {
-    REXGPU_WARN("VulkanCommandProcessor: Failed to create GPU timestamp query pool");
+    RTGPU_WARN("VulkanCommandProcessor: Failed to create GPU timestamp query pool");
     return false;
   }
 
@@ -6219,14 +6219,14 @@ bool VulkanCommandProcessor::InitializeGpuTimestampResources() {
           VK_BUFFER_USAGE_TRANSFER_DST_BIT, ui::vulkan::util::MemoryPurpose::kReadback,
           gpu_timestamp_readback_buffer_, gpu_timestamp_readback_memory_,
           &gpu_timestamp_readback_memory_type_, &gpu_timestamp_readback_memory_size_)) {
-    REXGPU_WARN("VulkanCommandProcessor: Failed to create GPU timestamp readback buffer");
+    RTGPU_WARN("VulkanCommandProcessor: Failed to create GPU timestamp readback buffer");
     ShutdownGpuTimestampResources();
     return false;
   }
 
   if (dfn.vkMapMemory(device, gpu_timestamp_readback_memory_, 0, VK_WHOLE_SIZE, 0,
                       reinterpret_cast<void**>(&gpu_timestamp_readback_mapping_)) != VK_SUCCESS) {
-    REXGPU_WARN("VulkanCommandProcessor: Failed to map GPU timestamp readback buffer");
+    RTGPU_WARN("VulkanCommandProcessor: Failed to map GPU timestamp readback buffer");
     ShutdownGpuTimestampResources();
     return false;
   }
@@ -6262,8 +6262,8 @@ void VulkanCommandProcessor::ShutdownGpuTimestampResources() {
 
 void VulkanCommandProcessor::BeginGpuTimestampFrame() {
   const bool timestamp_diagnostics_enabled =
-      rex::perf::IsCaptureRecording() || REXCVAR_GET(vulkan_gpu_timestamp_buckets) ||
-      REXCVAR_GET(vulkan_gpu_timestamp_trace_frames) > 0;
+      runtime::perf::IsCaptureRecording() || RTCVAR_GET(vulkan_gpu_timestamp_buckets) ||
+      RTCVAR_GET(vulkan_gpu_timestamp_trace_frames) > 0;
   gpu_timestamp_draws_enabled_ = timestamp_diagnostics_enabled;
   if (!gpu_timestamp_resources_available_ || gpu_timestamp_query_pool_ == VK_NULL_HANDLE) {
     return;
@@ -6287,7 +6287,7 @@ void VulkanCommandProcessor::BeginGpuTimestampFrame() {
   frame.frame_end_query = UINT32_MAX;
   frame.pending = false;
   frame.active_bucket_valid = false;
-  frame.active_bucket = rex::perf::DrawBucket::kMainColorDepth;
+  frame.active_bucket = runtime::perf::DrawBucket::kMainColorDepth;
   frame.active_bucket_index = UINT32_MAX;
   frame.buckets.clear();
   frame.bucket_start_queries.clear();
@@ -6394,7 +6394,7 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
     memory_range.memory = gpu_timestamp_readback_memory_;
     memory_range.offset = 0;
     memory_range.size = std::min(
-        rex::round_up(VkDeviceSize(sizeof(uint64_t) * 2 * kMaxGpuTimestampQueriesPerFrame *
+        runtime::round_up(VkDeviceSize(sizeof(uint64_t) * 2 * kMaxGpuTimestampQueriesPerFrame *
                                    kMaxFramesInFlight),
                       properties.nonCoherentAtomSize),
         gpu_timestamp_readback_memory_size_);
@@ -6429,15 +6429,15 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
       int64_t elapsed_us = timestamp_delta_us(frame.frame_start_query, frame.frame_end_query);
       if (elapsed_us > 0) {
         frame_span_us = elapsed_us;
-        rex::perf::IncrementCounter(rex::perf::CounterId::kGpuCommandProcessorFrameUs,
+        runtime::perf::IncrementCounter(runtime::perf::CounterId::kGpuCommandProcessorFrameUs,
                                     elapsed_us);
-        rex::perf::IncrementCounter(rex::perf::CounterId::kGpuTimestampedFrames);
+        runtime::perf::IncrementCounter(runtime::perf::CounterId::kGpuTimestampedFrames);
         if (ui::Presenter* presenter = graphics_system_->presenter()) {
           presenter->SetGuestFrameGpuSpanMicroseconds(uint64_t(elapsed_us));
           static bool gpu_span_logged = false;
           if (!gpu_span_logged) {
             gpu_span_logged = true;
-            REXGPU_INFO("VulkanCommandProcessor: GPU frame span reporting active ({} us)",
+            RTGPU_INFO("VulkanCommandProcessor: GPU frame span reporting active ({} us)",
                         elapsed_us);
           }
         }
@@ -6445,13 +6445,13 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
     }
 
     // Attribution audit trace - logs every bucket interval of the frame.
-    int32_t trace_remaining = REXCVAR_GET(vulkan_gpu_timestamp_trace_frames);
+    int32_t trace_remaining = RTCVAR_GET(vulkan_gpu_timestamp_trace_frames);
     bool trace_this_frame = trace_remaining > 0 && frame_span_us > 0;
     uint64_t trace_frame_start_ticks = 0;
     if (trace_this_frame) {
-      REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, trace_remaining - 1);
+      RTCVAR_SET(vulkan_gpu_timestamp_trace_frames, trace_remaining - 1);
       trace_frame_start_ticks = timestamps[size_t(frame.frame_start_query) * 2];
-      REXGPU_INFO("GPU timestamp trace: frame={} queries={}/{} span_us={} intervals={}",
+      RTGPU_INFO("GPU timestamp trace: frame={} queries={}/{} span_us={} intervals={}",
                   frame.frame, frame.query_count, kMaxGpuTimestampQueriesPerFrame, frame_span_us,
                   frame.buckets.size());
     }
@@ -6470,15 +6470,15 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
       uint32_t end_query = frame.bucket_end_queries[i];
       if (end_query == UINT32_MAX) {
         if (trace_this_frame) {
-          REXGPU_INFO("  [{}] {} START-ONLY (no end query - budget exhausted or frame end)", i,
-                      rex::perf::DrawBucketName(frame.buckets[i]));
+          RTGPU_INFO("  [{}] {} START-ONLY (no end query - budget exhausted or frame end)", i,
+                      runtime::perf::DrawBucketName(frame.buckets[i]));
         }
         continue;
       }
       int64_t elapsed_us = timestamp_delta_us(start_query, end_query);
       if (trace_this_frame && start_query < frame.query_count && end_query < frame.query_count) {
-        REXGPU_INFO("  [{}] {} start={} end={} dur={}{}", i,
-                    rex::perf::DrawBucketName(frame.buckets[i]),
+        RTGPU_INFO("  [{}] {} start={} end={} dur={}{}", i,
+                    runtime::perf::DrawBucketName(frame.buckets[i]),
                     trace_ticks_to_us(timestamps[size_t(start_query) * 2]),
                     trace_ticks_to_us(timestamps[size_t(end_query) * 2]), elapsed_us,
                     (!timestamps[size_t(start_query) * 2 + 1] ||
@@ -6489,57 +6489,57 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
       if (elapsed_us <= 0) {
         continue;
       }
-      if (size_t(frame.buckets[i]) < size_t(rex::perf::DrawBucket::kCount)) {
+      if (size_t(frame.buckets[i]) < size_t(runtime::perf::DrawBucket::kCount)) {
         gpu_profile_bucket_us_[size_t(frame.buckets[i])] += uint64_t(elapsed_us);
         ++gpu_profile_bucket_n_[size_t(frame.buckets[i])];
       }
-      rex::perf::CounterId counter_id;
+      runtime::perf::CounterId counter_id;
       switch (frame.buckets[i]) {
-        case rex::perf::DrawBucket::kMainColorDepth:
-          counter_id = rex::perf::CounterId::kGpuMainUs;
+        case runtime::perf::DrawBucket::kMainColorDepth:
+          counter_id = runtime::perf::CounterId::kGpuMainUs;
           bucket_draw_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kDepthOnly:
-          counter_id = rex::perf::CounterId::kGpuDepthUs;
+        case runtime::perf::DrawBucket::kDepthOnly:
+          counter_id = runtime::perf::CounterId::kGpuDepthUs;
           bucket_draw_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kCopyResolve:
-          counter_id = rex::perf::CounterId::kGpuCopyUs;
+        case runtime::perf::DrawBucket::kCopyResolve:
+          counter_id = runtime::perf::CounterId::kGpuCopyUs;
           bucket_resolve_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kMemexport:
-          counter_id = rex::perf::CounterId::kGpuMemexportUs;
+        case runtime::perf::DrawBucket::kMemexport:
+          counter_id = runtime::perf::CounterId::kGpuMemexportUs;
           bucket_draw_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kNoPixelShader:
-          counter_id = rex::perf::CounterId::kGpuNoPixelShaderUs;
+        case runtime::perf::DrawBucket::kNoPixelShader:
+          counter_id = runtime::perf::CounterId::kGpuNoPixelShaderUs;
           bucket_draw_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kCopyDump:
-          counter_id = rex::perf::CounterId::kGpuCopyDumpUs;
+        case runtime::perf::DrawBucket::kCopyDump:
+          counter_id = runtime::perf::CounterId::kGpuCopyDumpUs;
           bucket_dump_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kCopyResolveShader:
-          counter_id = rex::perf::CounterId::kGpuCopyResolveUs;
+        case runtime::perf::DrawBucket::kCopyResolveShader:
+          counter_id = runtime::perf::CounterId::kGpuCopyResolveUs;
           bucket_resolve_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kCopyResolveFast32:
-          counter_id = rex::perf::CounterId::kGpuCopyResolveFast32Us;
+        case runtime::perf::DrawBucket::kCopyResolveFast32:
+          counter_id = runtime::perf::CounterId::kGpuCopyResolveFast32Us;
           bucket_resolve_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kCopyResolveFull32:
-          counter_id = rex::perf::CounterId::kGpuCopyResolveFull32Us;
+        case runtime::perf::DrawBucket::kCopyResolveFull32:
+          counter_id = runtime::perf::CounterId::kGpuCopyResolveFull32Us;
           bucket_resolve_us += uint64_t(elapsed_us);
           break;
-        case rex::perf::DrawBucket::kResolveDownscale:
-          counter_id = rex::perf::CounterId::kGpuResolveDownscaleUs;
+        case runtime::perf::DrawBucket::kResolveDownscale:
+          counter_id = runtime::perf::CounterId::kGpuResolveDownscaleUs;
           bucket_resolve_us += uint64_t(elapsed_us);
           break;
         default:
           continue;
       }
-      rex::perf::IncrementCounter(counter_id, elapsed_us);
-      rex::perf::IncrementCounter(rex::perf::CounterId::kGpuTimestampedDraws);
+      runtime::perf::IncrementCounter(counter_id, elapsed_us);
+      runtime::perf::IncrementCounter(runtime::perf::CounterId::kGpuTimestampedDraws);
     }
     if (ui::Presenter* presenter = graphics_system_->presenter()) {
       // Zeros when bucket timestamps are disabled, which hides the breakdown
@@ -6550,7 +6550,7 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
 
     // Periodic full attribution log - the per-bucket sums were accumulated
     // above for every bucket including ones not shown in the FPS overlay.
-    if (frame_span_us > 0 && REXCVAR_GET(vulkan_gpu_timestamp_buckets)) {
+    if (frame_span_us > 0 && RTCVAR_GET(vulkan_gpu_timestamp_buckets)) {
       gpu_profile_span_us_ += uint64_t(frame_span_us);
       if (frame.submission >= frame.first_submission) {
         gpu_profile_submissions_ += frame.submission - frame.first_submission + 1;
@@ -6558,20 +6558,20 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
       if (++gpu_profile_frames_ >= kGpuProfileLogFrameInterval) {
         uint64_t buckets_sum_us = 0;
         std::string breakdown;
-        for (size_t bucket = 0; bucket < size_t(rex::perf::DrawBucket::kCount); ++bucket) {
+        for (size_t bucket = 0; bucket < size_t(runtime::perf::DrawBucket::kCount); ++bucket) {
           uint64_t total_us = gpu_profile_bucket_us_[bucket];
           buckets_sum_us += total_us;
           if (!total_us) {
             continue;
           }
           breakdown += fmt::format(" {}={}({})",
-                                   rex::perf::DrawBucketName(rex::perf::DrawBucket(bucket)),
+                                   runtime::perf::DrawBucketName(runtime::perf::DrawBucket(bucket)),
                                    total_us / gpu_profile_frames_,
                                    gpu_profile_bucket_n_[bucket] / gpu_profile_frames_);
         }
         uint64_t span_avg_us = gpu_profile_span_us_ / gpu_profile_frames_;
         uint64_t sum_avg_us = buckets_sum_us / gpu_profile_frames_;
-        REXGPU_INFO(
+        RTGPU_INFO(
             "Vulkan GPU profile (avg us/frame over {} frames): span={} buckets={} untimed={} "
             "submissions={} queries={}/{} |{}",
             gpu_profile_frames_, span_avg_us, sum_avg_us,
@@ -6595,7 +6595,7 @@ void VulkanCommandProcessor::ProcessGpuTimestampResults() {
   }
 }
 
-uint32_t VulkanCommandProcessor::BeginGpuTimestampedDraw(rex::perf::DrawBucket bucket) {
+uint32_t VulkanCommandProcessor::BeginGpuTimestampedDraw(runtime::perf::DrawBucket bucket) {
   if (!gpu_timestamp_resources_available_ || gpu_timestamp_query_pool_ == VK_NULL_HANDLE ||
       !gpu_timestamp_draws_enabled_ || !frame_open_) {
     return UINT32_MAX;
@@ -6659,7 +6659,7 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
   pool_info.queryType = VK_QUERY_TYPE_OCCLUSION;
   pool_info.queryCount = kMaxOcclusionQueries;
   if (dfn.vkCreateQueryPool(device, &pool_info, nullptr, &occlusion_query_pool_) != VK_SUCCESS) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanCommandProcessor: Failed to create occlusion query pool, using fake sample counts");
     return false;
   }
@@ -6669,7 +6669,7 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
           ui::vulkan::util::MemoryPurpose::kReadback, occlusion_query_readback_buffer_,
           occlusion_query_readback_memory_, &occlusion_query_readback_memory_type_,
           &occlusion_query_readback_memory_size_)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanCommandProcessor: Failed to create occlusion query readback buffer, using fake "
         "sample counts");
     ShutdownOcclusionQueryResources();
@@ -6678,7 +6678,7 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
 
   if (dfn.vkMapMemory(device, occlusion_query_readback_memory_, 0, VK_WHOLE_SIZE, 0,
                       reinterpret_cast<void**>(&occlusion_query_readback_mapping_)) != VK_SUCCESS) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanCommandProcessor: Failed to map occlusion query readback buffer, using fake sample "
         "counts");
     ShutdownOcclusionQueryResources();
@@ -6739,12 +6739,12 @@ void VulkanCommandProcessor::DisableHostOcclusionQueries() {
 }
 
 bool VulkanCommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_address) {
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
       occlusion_query_pool_ == VK_NULL_HANDLE || occlusion_query_readback_mapping_ == nullptr) {
     return false;
   }
   if (active_occlusion_query_.valid) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanCommandProcessor: Occlusion query begin issued while another query is active");
     DisableHostOcclusionQueries();
     return false;
@@ -6770,7 +6770,7 @@ bool VulkanCommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_addr
 }
 
 bool VulkanCommandProcessor::EndGuestOcclusionQuery(uint32_t sample_count_address) {
-  if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
+  if (!RTCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
       !active_occlusion_query_.valid || occlusion_query_pool_ == VK_NULL_HANDLE ||
       occlusion_query_readback_mapping_ == nullptr) {
     return false;
@@ -6809,7 +6809,7 @@ bool VulkanCommandProcessor::EndGuestOcclusionQuery(uint32_t sample_count_addres
     memory_range.memory = occlusion_query_readback_memory_;
     memory_range.offset = 0;
     memory_range.size =
-        std::min(rex::round_up(VkDeviceSize(sizeof(uint64_t) * kMaxOcclusionQueries),
+        std::min(runtime::round_up(VkDeviceSize(sizeof(uint64_t) * kMaxOcclusionQueries),
                                vulkan_device->properties().nonCoherentAtomSize),
                  occlusion_query_readback_memory_size_);
     dfn.vkInvalidateMappedMemoryRanges(device, 1, &memory_range);
@@ -6853,8 +6853,8 @@ void VulkanCommandProcessor::WriteGuestOcclusionResult(uint32_t sample_count_add
 }
 
 void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission) {
-  rex::perf::ScopedCounterTimer check_fence_timer(
-      rex::perf::CounterId::kCpuD3D12CheckFenceUs);
+  runtime::perf::ScopedCounterTimer check_fence_timer(
+      runtime::perf::CounterId::kCpuD3D12CheckFenceUs);
 
   // Only report once, no need to retry a wait that won't succeed anyway.
   if (device_lost_) {
@@ -6884,10 +6884,10 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
     // order."
     VkResult wait_result;
     {
-      rex::perf::ScopedCounterTimer fence_wait_timer(
-          rex::perf::CounterId::kCpuD3D12FenceWaitUs);
-      rex::perf::ScopedCounterTimer gpu_thread_wait_timer(
-          rex::perf::CounterId::kGpuThreadFenceWaitUs, true);
+      runtime::perf::ScopedCounterTimer fence_wait_timer(
+          runtime::perf::CounterId::kCpuD3D12FenceWaitUs);
+      runtime::perf::ScopedCounterTimer gpu_thread_wait_timer(
+          runtime::perf::CounterId::kGpuThreadFenceWaitUs, true);
       // Also reported through the presenter so the FPS overlay can show the
       // blocked time in builds without perf counters - cheap around a
       // blocking wait.
@@ -6905,7 +6905,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
     if (wait_result == VK_SUCCESS) {
       fences_awaited += await_submission - submission_completed_;
     } else {
-      REXGPU_ERROR("Failed to await submission completion Vulkan fences");
+      RTGPU_ERROR("Failed to await submission completion Vulkan fences");
       if (wait_result == VK_ERROR_DEVICE_LOST) {
         device_lost_ = true;
       }
@@ -6936,8 +6936,8 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
     return;
   }
 
-  rex::perf::ScopedCounterTimer fence_reclaim_timer(
-      rex::perf::CounterId::kCpuD3D12FenceReclaimUs);
+  runtime::perf::ScopedCounterTimer fence_reclaim_timer(
+      runtime::perf::CounterId::kCpuD3D12FenceReclaimUs);
 
   // Reclaim fences.
   fences_free_.reserve(fences_free_.size() + fences_awaited);
@@ -7027,7 +7027,7 @@ bool VulkanCommandProcessor::CanEndSubmissionImmediately() const {
 }
 
 void VulkanCommandProcessor::DebugRecordResolve(uint32_t address, uint32_t length, bool scaled) {
-  if (REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0 || !length) {
+  if (RTCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0 || !length) {
     return;
   }
   const uint32_t sample_index = debug_frame_resolve_ranges_;
@@ -7047,8 +7047,8 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
 #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
   SCOPE_profile_cpu_f("gpu");
 #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
-  rex::perf::ScopedCounterTimer begin_submission_timer(
-      rex::perf::CounterId::kCpuD3D12BeginSubmissionUs);
+  runtime::perf::ScopedCounterTimer begin_submission_timer(
+      runtime::perf::CounterId::kCpuD3D12BeginSubmissionUs);
 
   if (device_lost_) {
     return false;
@@ -7066,8 +7066,8 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
   uint64_t await_submission =
       is_opening_frame ? closed_frame_submissions_[frame_current_ % kMaxFramesInFlight] : 0;
   {
-    rex::perf::ScopedCounterTimer begin_submission_fence_timer(
-        rex::perf::CounterId::kCpuD3D12BeginSubmissionFenceUs);
+    runtime::perf::ScopedCounterTimer begin_submission_fence_timer(
+        runtime::perf::CounterId::kCpuD3D12BeginSubmissionFenceUs);
     CheckSubmissionFenceAndDeviceLoss(await_submission);
   }
   if (device_lost_ || submission_completed_ < await_submission) {
@@ -7075,8 +7075,8 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
   }
 
   if (is_opening_frame) {
-    rex::perf::ScopedCounterTimer begin_submission_frame_open_timer(
-        rex::perf::CounterId::kCpuD3D12BeginSubmissionFrameOpenUs);
+    runtime::perf::ScopedCounterTimer begin_submission_frame_open_timer(
+        runtime::perf::CounterId::kCpuD3D12BeginSubmissionFrameOpenUs);
 
     // Update the completed frame index, also obtaining the actual completed
     // frame number (since the CPU may be actually less than 3 frames behind)
@@ -7091,8 +7091,8 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
   }
 
   if (!submission_open_) {
-    rex::perf::ScopedCounterTimer begin_submission_open_timer(
-        rex::perf::CounterId::kCpuD3D12BeginSubmissionOpenUs);
+    runtime::perf::ScopedCounterTimer begin_submission_open_timer(
+        runtime::perf::CounterId::kCpuD3D12BeginSubmissionOpenUs);
 
     submission_open_ = true;
 
@@ -7216,8 +7216,8 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
 }
 
 bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
-  rex::perf::ScopedCounterTimer end_submission_timer(
-      rex::perf::CounterId::kCpuD3D12EndSubmissionUs);
+  runtime::perf::ScopedCounterTimer end_submission_timer(
+      runtime::perf::CounterId::kCpuD3D12EndSubmissionUs);
 
   const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
@@ -7232,7 +7232,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       fence_create_info.flags = 0;
       VkFence fence;
       if (dfn.vkCreateFence(device, &fence_create_info, nullptr, &fence) != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to create a Vulkan fence");
+        RTGPU_ERROR("Failed to create a Vulkan fence");
         // Try to submit later. Completely dropping the submission is not
         // permitted because resources would be left in an undefined state.
         return false;
@@ -7247,7 +7247,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       VkSemaphore semaphore;
       if (dfn.vkCreateSemaphore(device, &semaphore_create_info, nullptr, &semaphore) !=
           VK_SUCCESS) {
-        REXGPU_ERROR("Failed to create a Vulkan semaphore");
+        RTGPU_ERROR("Failed to create a Vulkan semaphore");
         return false;
       }
       semaphores_free_.push_back(semaphore);
@@ -7261,7 +7261,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       command_pool_create_info.queueFamilyIndex = vulkan_device->queue_family_graphics_compute();
       if (dfn.vkCreateCommandPool(device, &command_pool_create_info, nullptr,
                                   &command_buffer.pool) != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to create a Vulkan command pool");
+        RTGPU_ERROR("Failed to create a Vulkan command pool");
         return false;
       }
       VkCommandBufferAllocateInfo command_buffer_allocate_info;
@@ -7272,7 +7272,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       command_buffer_allocate_info.commandBufferCount = 1;
       if (dfn.vkAllocateCommandBuffers(device, &command_buffer_allocate_info,
                                        &command_buffer.buffer) != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to allocate a Vulkan command buffer");
+        RTGPU_ERROR("Failed to allocate a Vulkan command buffer");
         dfn.vkDestroyCommandPool(device, command_buffer.pool, nullptr);
         return false;
       }
@@ -7283,7 +7283,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
   bool is_closing_frame = is_swap && frame_open_;
 
   if (is_closing_frame) {
-    rex::perf::ScopedCounterTimer end_frame_timer(rex::perf::CounterId::kCpuD3D12EndFrameUs);
+    runtime::perf::ScopedCounterTimer end_frame_timer(runtime::perf::CounterId::kCpuD3D12EndFrameUs);
 
     texture_cache_->EndFrame();
 
@@ -7302,8 +7302,8 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     EndRenderPass();
 
     {
-      rex::perf::ScopedCounterTimer pipeline_end_timer(
-          rex::perf::CounterId::kCpuD3D12PipelineEndUs);
+      runtime::perf::ScopedCounterTimer pipeline_end_timer(
+          runtime::perf::CounterId::kCpuD3D12PipelineEndUs);
 
       pipeline_cache_->EndSubmission();
 
@@ -7353,7 +7353,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
             dfn.vkQueueBindSparse(queue_acquisition.queue(), 1, &bind_sparse_info, VK_NULL_HANDLE);
       }
       if (bind_sparse_result != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to submit Vulkan sparse binds");
+        RTGPU_ERROR("Failed to submit Vulkan sparse binds");
         return false;
       }
       current_submission_wait_semaphores_.push_back(bind_sparse_semaphore);
@@ -7365,8 +7365,8 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     }
 
     {
-      rex::perf::ScopedCounterTimer submit_barriers_timer(
-          rex::perf::CounterId::kCpuD3D12SubmitBarriersUs);
+      runtime::perf::ScopedCounterTimer submit_barriers_timer(
+          runtime::perf::CounterId::kCpuD3D12SubmitBarriersUs);
       SubmitBarriers(true);
     }
     if (is_closing_frame) {
@@ -7376,7 +7376,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     assert_false(command_buffers_writable_.empty());
     CommandBuffer command_buffer = command_buffers_writable_.back();
     if (dfn.vkResetCommandPool(device, command_buffer.pool, 0) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to reset a Vulkan command pool");
+      RTGPU_ERROR("Failed to reset a Vulkan command pool");
       return false;
     }
     VkCommandBufferBeginInfo command_buffer_begin_info;
@@ -7385,11 +7385,11 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     command_buffer_begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     command_buffer_begin_info.pInheritanceInfo = nullptr;
     {
-      rex::perf::ScopedCounterTimer deferred_execute_timer(
-          rex::perf::CounterId::kCpuD3D12DeferredExecuteUs);
+      runtime::perf::ScopedCounterTimer deferred_execute_timer(
+          runtime::perf::CounterId::kCpuD3D12DeferredExecuteUs);
       if (dfn.vkBeginCommandBuffer(command_buffer.buffer, &command_buffer_begin_info) !=
           VK_SUCCESS) {
-        REXGPU_ERROR("Failed to begin a Vulkan command buffer");
+        RTGPU_ERROR("Failed to begin a Vulkan command buffer");
         return false;
       }
       deferred_command_buffer_.Execute(command_buffer.buffer);
@@ -7398,10 +7398,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       }
     }
     {
-      rex::perf::ScopedCounterTimer command_list_close_timer(
-          rex::perf::CounterId::kCpuD3D12CommandListCloseUs);
+      runtime::perf::ScopedCounterTimer command_list_close_timer(
+          runtime::perf::CounterId::kCpuD3D12CommandListCloseUs);
       if (dfn.vkEndCommandBuffer(command_buffer.buffer) != VK_SUCCESS) {
-        REXGPU_ERROR("Failed to end a Vulkan command buffer");
+        RTGPU_ERROR("Failed to end a Vulkan command buffer");
         return false;
       }
     }
@@ -7425,19 +7425,19 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
     assert_false(fences_free_.empty());
     VkFence fence = fences_free_.back();
     if (dfn.vkResetFences(device, 1, &fence) != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to reset a Vulkan submission fence");
+      RTGPU_ERROR("Failed to reset a Vulkan submission fence");
       return false;
     }
     VkResult submit_result;
     {
-      rex::perf::ScopedCounterTimer execute_command_lists_timer(
-          rex::perf::CounterId::kCpuD3D12ExecuteCommandListsUs);
+      runtime::perf::ScopedCounterTimer execute_command_lists_timer(
+          runtime::perf::CounterId::kCpuD3D12ExecuteCommandListsUs);
       ui::vulkan::VulkanDevice::Queue::Acquisition queue_acquisition =
           vulkan_device->AcquireQueue(vulkan_device->queue_family_graphics_compute(), 0);
       submit_result = dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &submit_info, fence);
     }
     if (submit_result != VK_SUCCESS) {
-      REXGPU_ERROR("Failed to submit a Vulkan command buffer");
+      RTGPU_ERROR("Failed to submit a Vulkan command buffer");
       if (submit_result == VK_ERROR_DEVICE_LOST && !device_lost_) {
         device_lost_ = true;
         if (graphics_system_) {
@@ -7469,7 +7469,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
   }
 
   if (is_closing_frame) {
-    if (REXCVAR_GET(clear_memory_page_state) && shared_memory_) {
+    if (RTCVAR_GET(clear_memory_page_state) && shared_memory_) {
       shared_memory_->SetSystemPageBlocksValidWithGpuDataWritten();
     }
     frame_open_ = false;
@@ -7631,7 +7631,7 @@ bool VulkanCommandProcessor::EnsureSwapFxaaSourceImage(uint32_t width, uint32_t 
   if (!ui::vulkan::util::CreateDedicatedAllocationImage(
           vulkan_device, image_create_info, ui::vulkan::util::MemoryPurpose::kDeviceLocal,
           swap_fxaa_source_image_, swap_fxaa_source_image_memory_)) {
-    REXGPU_ERROR("Failed to create the FXAA source image");
+    RTGPU_ERROR("Failed to create the FXAA source image");
     return false;
   }
 
@@ -7649,7 +7649,7 @@ bool VulkanCommandProcessor::EnsureSwapFxaaSourceImage(uint32_t width, uint32_t 
   image_view_create_info.subresourceRange = ui::vulkan::util::InitializeSubresourceRange();
   if (dfn.vkCreateImageView(device, &image_view_create_info, nullptr,
                             &swap_fxaa_source_image_view_) != VK_SUCCESS) {
-    REXGPU_ERROR("Failed to create the FXAA source image view");
+    RTGPU_ERROR("Failed to create the FXAA source image view");
     ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyImage, device, swap_fxaa_source_image_);
     ui::vulkan::util::DestroyAndNullHandle(dfn.vkFreeMemory, device,
                                            swap_fxaa_source_image_memory_);
@@ -8131,7 +8131,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
     float* user_clip_plane_write_ptr = system_constants_.user_clip_planes[0];
     uint32_t user_clip_planes_remaining = pa_cl_clip_cntl.ucp_ena;
     uint32_t user_clip_plane_index;
-    while (rex::bit_scan_forward(user_clip_planes_remaining, &user_clip_plane_index)) {
+    while (runtime::bit_scan_forward(user_clip_planes_remaining, &user_clip_plane_index)) {
       user_clip_planes_remaining &= ~(UINT32_C(1) << user_clip_plane_index);
       const void* user_clip_plane_regs =
           &regs[XE_GPU_REG_PA_CL_UCP_0_X + user_clip_plane_index * 4];
@@ -8200,7 +8200,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
   {
     uint32_t textures_remaining = used_texture_mask;
     uint32_t texture_index;
-    while (rex::bit_scan_forward(textures_remaining, &texture_index)) {
+    while (runtime::bit_scan_forward(textures_remaining, &texture_index)) {
       textures_remaining &= ~(UINT32_C(1) << texture_index);
       uint32_t& texture_signs_uint = system_constants_.texture_swizzled_signs[texture_index >> 2];
       uint32_t texture_signs_shift = 8 * (texture_index & 3);
@@ -8220,7 +8220,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
   if (!GetVulkanDevice()->properties().imageViewFormatSwizzle) {
     uint32_t textures_remaining = used_texture_mask;
     uint32_t texture_index;
-    while (rex::bit_scan_forward(textures_remaining, &texture_index)) {
+    while (runtime::bit_scan_forward(textures_remaining, &texture_index)) {
       textures_remaining &= ~(UINT32_C(1) << texture_index);
       uint32_t& texture_swizzles_uint = system_constants_.texture_swizzles[texture_index >> 1];
       uint32_t texture_swizzle_shift = 12 * (texture_index & 1);
@@ -8491,7 +8491,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
       for (uint32_t i = 0; i < 4; ++i) {
         uint64_t float_constant_map_entry = current_float_constant_map_vertex_[i];
         uint32_t float_constant_index;
-        while (rex::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
+        while (runtime::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
           float_constant_map_entry &= ~(1ull << float_constant_index);
           std::memcpy(
               mapping,
@@ -8520,7 +8520,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
       for (uint32_t i = 0; i < 4; ++i) {
         uint64_t float_constant_map_entry = current_float_constant_map_pixel_[i];
         uint32_t float_constant_index;
-        while (rex::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
+        while (runtime::bit_scan_forward(float_constant_map_entry, &float_constant_index)) {
           float_constant_map_entry &= ~(1ull << float_constant_index);
           std::memcpy(
               mapping,
@@ -8600,7 +8600,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   // values - keep them without regathering and rehashing the image infos.
   const bool texture_descriptor_fast_path =
       texture_bindings_unchanged_this_draw_ &&
-      REXCVAR_GET(vulkan_reuse_transient_texture_descriptors) &&
+      RTCVAR_GET(vulkan_reuse_transient_texture_descriptors) &&
       (!have_vertex_textures ||
        (current_texture_descriptor_set_hash_valid_[0] &&
         (current_graphics_descriptor_set_values_up_to_date_ &
@@ -8667,7 +8667,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   // through to allocating and writing a new one. The image info structs are
   // value-initialized, so hashing only the meaningful fields is stable.
   const bool reuse_texture_descriptor_sets =
-      REXCVAR_GET(vulkan_reuse_transient_texture_descriptors);
+      RTCVAR_GET(vulkan_reuse_transient_texture_descriptors);
   auto hash_texture_bindings = [](bool is_vertex, uint32_t texture_count, uint32_t sampler_count,
                                   const VkDescriptorImageInfo* texture_image_info,
                                   const VkDescriptorImageInfo* sampler_image_info) -> uint64_t {
@@ -8918,9 +8918,9 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   uint32_t descriptor_sets_remaining =
       descriptor_sets_needed & ~current_graphics_descriptor_sets_bound_up_to_date_;
   uint32_t descriptor_set_index;
-  while (rex::bit_scan_forward(descriptor_sets_remaining, &descriptor_set_index)) {
+  while (runtime::bit_scan_forward(descriptor_sets_remaining, &descriptor_set_index)) {
     uint32_t descriptor_set_mask_tzcnt =
-        rex::tzcnt(~(descriptor_sets_remaining | ((UINT32_C(1) << descriptor_set_index) - 1)));
+        runtime::tzcnt(~(descriptor_sets_remaining | ((UINT32_C(1) << descriptor_set_index) - 1)));
     deferred_command_buffer_.CmdVkBindDescriptorSets(
         VK_PIPELINE_BIND_POINT_GRAPHICS,
         current_guest_graphics_pipeline_layout_->GetPipelineLayout(), descriptor_set_index,
@@ -9016,4 +9016,4 @@ uint32_t VulkanCommandProcessor::WriteTransientTextureBindings(
   return descriptor_set_write_count;
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

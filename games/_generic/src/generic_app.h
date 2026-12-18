@@ -6,27 +6,27 @@
 
 #include <filesystem>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/rex_app.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/rt_app.h>
 
 #include "xd_front.h"
 
 #ifdef XD_XAM
 void XdXamPreSetup();
-void XdXamStart(rex::Runtime* runtime, const std::filesystem::path& game_root);
+void XdXamStart(runtime::Runtime* runtime, const std::filesystem::path& game_root);
 #endif
 
-class GenericApp : public rex::ReXApp {
+class GenericApp : public runtime::RuntimeApp {
  public:
-  using rex::ReXApp::ReXApp;
+  using runtime::RuntimeApp::RuntimeApp;
 
-  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+  static std::unique_ptr<runtime::ui::WindowedApp> Create(runtime::ui::WindowedAppContext& ctx) {
     return std::unique_ptr<GenericApp>(new GenericApp(ctx, "xdgame", xdgame_PPCImageConfig));
   }
 
   // Rendu natif : aucun plugin GPU (zero emulation) ; le D3D invite est remplace par les crochets de la facade.
-  void OnPreSetup(rex::RuntimeConfig& config) override {
+  void OnPreSetup(runtime::RuntimeConfig& config) override {
     // Flux de commandes (XD_GPU_SINK=1) : le plugin xenos execute le processeur de commandes, le dessin passe par le NativeCommandSink.
     if (XdFrontWantsCommandSink()) config.gpu_plugin = "xenos";
     else config.gpu_plugin.clear();
@@ -41,8 +41,8 @@ class GenericApp : public rex::ReXApp {
 #endif
   }
 
-  void OnConfigurePaths(rex::PathConfig& paths) override {
-    const auto exe_dir = rex::filesystem::GetAppRootFolder();
+  void OnConfigurePaths(runtime::PathConfig& paths) override {
+    const auto exe_dir = runtime::filesystem::GetAppRootFolder();
     if (paths.game_data_root.empty()) paths.game_data_root = exe_dir / "game";
     if (paths.game_data_root.is_relative()) paths.game_data_root = exe_dir / paths.game_data_root;
     if (std::filesystem::exists(exe_dir / "portable.txt")) {

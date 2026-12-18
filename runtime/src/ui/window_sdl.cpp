@@ -11,7 +11,7 @@
  * @remarks     Derived from Xenia's window_win.cc (Ben Vanik, 2020).
  */
 
-#include <rex/ui/window_sdl.h>
+#include <runtime/ui/window_sdl.h>
 
 #include <cmath>
 #include <cstring>
@@ -20,28 +20,28 @@
 #define UTF_CPP_CPLUSPLUS 201703L  // -fno-char8_t
 #include <utf8.h>
 
-#include <rex/cvar.h>
-#include <rex/graphics/video_mode_util.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/sdl_virtual_key.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/video_mode_util.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/flags.h>
+#include <runtime/ui/sdl_virtual_key.h>
 
-#if REX_PLATFORM_WIN32
-#include <rex/ui/surface_win.h>
-#elif REX_PLATFORM_MAC
+#if RT_PLATFORM_WIN32
+#include <runtime/ui/surface_win.h>
+#elif RT_PLATFORM_MAC
 #include <CoreFoundation/CoreFoundation.h>
 #include <SDL3/SDL_metal.h>
 
-#include <rex/ui/surface_mac.h>
-#elif REX_PLATFORM_ANDROID
-#include <rex/ui/surface_android.h>
+#include <runtime/ui/surface_mac.h>
+#elif RT_PLATFORM_ANDROID
+#include <runtime/ui/surface_android.h>
 #else
 #include <X11/Xlib-xcb.h>
-#include <rex/ui/surface_gnulinux.h>
+#include <runtime/ui/surface_gnulinux.h>
 #endif
 
-namespace rex::ui {
+namespace runtime::ui {
 
 namespace {
 
@@ -101,7 +101,7 @@ bool WindowSDL::OpenImpl() {
   // SDL window coordinates are physical pixels on Windows and X11. Cocoa
   // uses logical points and applies the backing scale itself.
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   int initial_width = int(GetDesiredLogicalWidth());
   int initial_height = int(GetDesiredLogicalHeight());
 #else
@@ -110,7 +110,7 @@ bool WindowSDL::OpenImpl() {
 #endif
   sdl_window_ = SDL_CreateWindow(GetTitle().c_str(), initial_width, initial_height, flags);
   if (!sdl_window_) {
-    REXLOG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
+    RTLOG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
     return false;
   }
   sdl_window_id_ = SDL_GetWindowID(sdl_window_);
@@ -122,7 +122,7 @@ bool WindowSDL::OpenImpl() {
     ApplyFullscreenModeNow();
     SDL_SetWindowFullscreen(sdl_window_, true);
   }
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   CFPreferencesSetAppValue(CFSTR("ApplePressAndHoldEnabled"), kCFBooleanFalse,
                            kCFPreferencesCurrentApplication);
   CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
@@ -177,7 +177,7 @@ void WindowSDL::DestroySDLWindow() {
 }
 
 void* WindowSDL::GetNativeWindowHandle() const {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   if (!sdl_window_) {
     return nullptr;
   }
@@ -193,7 +193,7 @@ bool WindowSDL::SetRelativeMouseMode(bool enable) {
     return false;
   }
   if (!SDL_SetWindowRelativeMouseMode(sdl_window_, enable)) {
-    REXLOG_WARN("SDL_SetWindowRelativeMouseMode({}) failed: {}", enable, SDL_GetError());
+    RTLOG_WARN("SDL_SetWindowRelativeMouseMode({}) failed: {}", enable, SDL_GetError());
     return false;
   }
   return enable;
@@ -293,7 +293,7 @@ void WindowSDL::ApplyNewDesiredLogicalSize() {
                        (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
     return;
   }
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   SDL_SetWindowSize(sdl_window_, int(GetDesiredLogicalWidth()), int(GetDesiredLogicalHeight()));
 #else
   SDL_SetWindowSize(sdl_window_, int(SizeToPhysical(GetDesiredLogicalWidth())),
@@ -316,7 +316,7 @@ void WindowSDL::CenterOnConfiguredDisplay() {
     SDL_SetWindowPosition(sdl_window_, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
                           SDL_WINDOWPOS_CENTERED_DISPLAY(display));
   } else {
-    REXLOG_WARN("monitor cvar is {} but only {} display(s) present; using default", monitor_index,
+    RTLOG_WARN("monitor cvar is {} but only {} display(s) present; using default", monitor_index,
                 display_count);
   }
   SDL_free(displays);
@@ -326,7 +326,7 @@ void WindowSDL::ApplyFullscreenModeNow() {
   if (!sdl_window_) {
     return;
   }
-  if (!REXCVAR_GET(fullscreen_exclusive)) {
+  if (!RTCVAR_GET(fullscreen_exclusive)) {
     SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
     return;
   }
@@ -334,11 +334,11 @@ void WindowSDL::ApplyFullscreenModeNow() {
   const SDL_DisplayID display = SDL_GetDisplayForWindow(sdl_window_);
   int32_t width = 0;
   int32_t height = 0;
-  if (!rex::graphics::video_mode_util::TryGetResolutionPresetFromCVar(width, height) ||
+  if (!runtime::graphics::video_mode_util::TryGetResolutionPresetFromCVar(width, height) ||
       width <= 0 || height <= 0) {
     const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
     if (!desktop) {
-      REXLOG_WARN("No desktop mode for display {}: staying borderless", uint32_t(display));
+      RTLOG_WARN("No desktop mode for display {}: staying borderless", uint32_t(display));
       SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
       return;
     }
@@ -348,16 +348,16 @@ void WindowSDL::ApplyFullscreenModeNow() {
 
   SDL_DisplayMode mode = {};
   if (!SDL_GetClosestFullscreenDisplayMode(display, width, height, 0.0f, true, &mode)) {
-    REXLOG_WARN("Display {} has no mode near {}x{}: staying borderless", uint32_t(display), width,
+    RTLOG_WARN("Display {} has no mode near {}x{}: staying borderless", uint32_t(display), width,
                 height);
     SDL_SetWindowFullscreenMode(sdl_window_, nullptr);
     return;
   }
   if (!SDL_SetWindowFullscreenMode(sdl_window_, &mode)) {
-    REXLOG_WARN("SDL_SetWindowFullscreenMode({}x{}) failed: {}", mode.w, mode.h, SDL_GetError());
+    RTLOG_WARN("SDL_SetWindowFullscreenMode({}x{}) failed: {}", mode.w, mode.h, SDL_GetError());
     return;
   }
-  REXLOG_INFO("Exclusive fullscreen mode {}x{} @ {:.3g}Hz on display {}", mode.w, mode.h,
+  RTLOG_INFO("Exclusive fullscreen mode {}x{} @ {:.3g}Hz on display {}", mode.w, mode.h,
               mode.refresh_rate, uint32_t(display));
 }
 
@@ -439,7 +439,7 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
   if (!sdl_window_) {
     return nullptr;
   }
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);
   if (allowed_types & Surface::kTypeFlag_Win32Hwnd) {
     HWND hwnd = static_cast<HWND>(
@@ -450,7 +450,7 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
       return std::make_unique<Win32HwndSurface>(hinstance, hwnd);
     }
   }
-#elif REX_PLATFORM_MAC
+#elif RT_PLATFORM_MAC
   if (allowed_types & Surface::kTypeFlag_CAMetalLayer) {
     SDL_MetalView metal_view = SDL_Metal_CreateView(sdl_window_);
     if (metal_view) {
@@ -461,7 +461,7 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
       SDL_Metal_DestroyView(metal_view);
     }
   }
-#elif REX_PLATFORM_ANDROID
+#elif RT_PLATFORM_ANDROID
   if (allowed_types & Surface::kTypeFlag_AndroidNativeWindow) {
     auto* native_window = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
         SDL_GetWindowProperties(sdl_window_), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
@@ -508,13 +508,13 @@ void WindowSDL::RequestPaintImpl() {
 
 void WindowSDL::HandlePaintEvent() {
   paint_pending_.store(false, std::memory_order_release);
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   SyncAndroidSurface();
 #endif
   OnPaint();
 }
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 void WindowSDL::OnAndroidEnterBackground() {
   // The native window is about to go away: stop presenting to it.
   android_in_background_ = true;
@@ -557,7 +557,7 @@ void WindowSDL::SyncAndroidSurface() {
   if (!native_window || (native_window == android_native_window_ && HasSurface())) {
     return;
   }
-  REXLOG_INFO("Android: attaching the presenter to the new native window");
+  RTLOG_INFO("Android: attaching the presenter to the new native window");
   OnSurfaceChanged(true);
   if (HasSurface()) {
     android_resume_checks_.store(0, std::memory_order_relaxed);
@@ -577,7 +577,7 @@ void WindowSDL::HandleWindowEvent(SDL_Event& event) {
       // only (mirrors the Win32 WM_SIZE handling).
       SDL_WindowFlags flags = SDL_GetWindowFlags(sdl_window_);
       if (!(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
         // Cocoa reports the client size in logical points. Converting it from
         // the backing DPI a second time would halve the desired size on Retina
         // displays.
@@ -619,7 +619,7 @@ void WindowSDL::HandleWindowEvent(SDL_Event& event) {
       // Who asked: a real event comes from the window system (close button, Alt+F4, compositor);
       // SDLWindowedAppContext::ProcessQuitRequest() synthesizes one with timestamp 0 for SDL_EVENT_QUIT.
       if (event.common.timestamp) {
-        REXLOG_INFO("Window close requested by the window system (close button, Alt+F4 or compositor)");
+        RTLOG_INFO("Window close requested by the window system (close button, Alt+F4 or compositor)");
       }
       // SDL destroys nothing on its own; this is the veto point.
       if (SendCloseRequestToListeners(destruction_receiver)) {
@@ -719,4 +719,4 @@ void WindowSDL::HandleMouseEvent(SDL_Event& event) {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

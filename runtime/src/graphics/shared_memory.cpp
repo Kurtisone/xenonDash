@@ -6,24 +6,24 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstring>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/bit.h>
-#include <rex/dbg.h>
-#include <rex/graphics/shared_memory.h>
-#include <rex/math.h>
-#include <rex/memory.h>
+#include <runtime/assert.h>
+#include <runtime/bit.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/shared_memory.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 SharedMemory::SharedMemory(memory::Memory& memory) : memory_(memory) {
-  page_size_log2_ = rex::log2_ceil(uint32_t(rex::memory::page_size()));
+  page_size_log2_ = runtime::log2_ceil(uint32_t(runtime::memory::page_size()));
 }
 
 SharedMemory::~SharedMemory() {
@@ -430,7 +430,7 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
           uint32_t block_page;
           if (range_start == UINT32_MAX) {
             // Check if need to open a new range.
-            if (!rex::bit_scan_forward(~block_valid, &block_page)) {
+            if (!runtime::bit_scan_forward(~block_valid, &block_page)) {
               break;
             }
             range_start = (i << 6) + block_page;
@@ -441,7 +441,7 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
             if (i == (range_start >> 6)) {
               block_valid_from_start &= ~((uint64_t(1) << (range_start & 63)) - 1);
             }
-            if (!rex::bit_scan_forward(block_valid_from_start, &block_page)) {
+            if (!runtime::bit_scan_forward(block_valid_from_start, &block_page)) {
               break;
             }
             append_upload_range(range_start, (i << 6) + block_page - range_start);
@@ -524,7 +524,7 @@ bool SharedMemory::RequestRange(uint32_t start, uint32_t length) {
       while (true) {
         uint32_t block_page;
         if (range_start == UINT32_MAX) {
-          if (!rex::bit_scan_forward(~block_valid, &block_page)) {
+          if (!runtime::bit_scan_forward(~block_valid, &block_page)) {
             break;
           }
           range_start = (i << 6) + block_page;
@@ -533,7 +533,7 @@ bool SharedMemory::RequestRange(uint32_t start, uint32_t length) {
           if (i == (range_start >> 6)) {
             block_valid_from_start &= ~((uint64_t(1) << (range_start & 63)) - 1);
           }
-          if (!rex::bit_scan_forward(block_valid_from_start, &block_page)) {
+          if (!runtime::bit_scan_forward(block_valid_from_start, &block_page)) {
             break;
           }
           append_upload_range(range_start, (i << 6) + block_page - range_start);
@@ -591,13 +591,13 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
     if (page_first & 63) {
       uint64_t gpu_written_start = system_page_flags_valid_and_gpu_written_[block_first];
       gpu_written_start &= (uint64_t(1) << (page_first & 63)) - 1;
-      page_first = (page_first & ~uint32_t(63)) + (64 - rex::lzcnt(gpu_written_start));
+      page_first = (page_first & ~uint32_t(63)) + (64 - runtime::lzcnt(gpu_written_start));
     }
     if ((page_last & 63) != 63) {
       uint64_t gpu_written_end = system_page_flags_valid_and_gpu_written_[block_last];
       gpu_written_end &= ~((uint64_t(1) << ((page_last & 63) + 1)) - 1);
       page_last =
-          (page_last & ~uint32_t(63)) + (std::max(rex::tzcnt(gpu_written_end), uint8_t(1)) - 1);
+          (page_last & ~uint32_t(63)) + (std::max(runtime::tzcnt(gpu_written_end), uint8_t(1)) - 1);
     }
   }
 
@@ -637,7 +637,7 @@ bool SharedMemory::EnsureHostGpuMemoryAllocated(uint32_t start, uint32_t length)
       page_last << page_size_log2_ >> host_gpu_memory_sparse_granularity_log2_;
   while (true) {
     std::pair<size_t, size_t> allocation_range =
-        rex::bit::GetNextRangeUnset(host_gpu_memory_sparse_allocated_.data(), allocation_first,
+        runtime::bit::GetNextRangeUnset(host_gpu_memory_sparse_allocated_.data(), allocation_first,
                                     allocation_last - allocation_first + 1);
     if (!allocation_range.second) {
       break;
@@ -646,7 +646,7 @@ bool SharedMemory::EnsureHostGpuMemoryAllocated(uint32_t start, uint32_t length)
                                           uint32_t(allocation_range.second))) {
       return false;
     }
-    rex::bit::SetRange(host_gpu_memory_sparse_allocated_.data(), allocation_range.first,
+    runtime::bit::SetRange(host_gpu_memory_sparse_allocated_.data(), allocation_range.first,
                        allocation_range.second);
     ++host_gpu_memory_sparse_allocations_;
     COUNT_profile_set("gpu/shared_memory/host_gpu_memory_sparse_allocations",
@@ -660,4 +660,4 @@ bool SharedMemory::EnsureHostGpuMemoryAllocated(uint32_t start, uint32_t length)
   return true;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

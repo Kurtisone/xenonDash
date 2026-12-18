@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -20,16 +20,16 @@
 #include <SPIRV/GLSL.std.450.h>
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/pipeline/shader/spirv.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/math.h>
-#include <rex/string/buffer.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/pipeline/shader/spirv.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/math.h>
+#include <runtime/string/buffer.h>
 
-REXCVAR_DECLARE(bool, vulkan_shader_float_controls);
+RTCVAR_DECLARE(bool, vulkan_shader_float_controls);
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 SpirvShaderTranslator::Features::Features(bool all)
     : spirv_version(all ? spv::Spv_1_5 : spv::Spv_1_0),
@@ -57,9 +57,9 @@ SpirvShaderTranslator::Features::Features(const ui::vulkan::VulkanDevice* const 
       cull_distance(vulkan_device->properties().shaderCullDistance),
       image_view_format_swizzle(vulkan_device->properties().imageViewFormatSwizzle),
       signed_zero_inf_nan_preserve_float32(
-          REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderSignedZeroInfNanPreserveFloat32),
-      denorm_flush_to_zero_float32(REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderDenormFlushToZeroFloat32),
-      rounding_mode_rte_float32(REXCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderRoundingModeRTEFloat32),
+          RTCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderSignedZeroInfNanPreserveFloat32),
+      denorm_flush_to_zero_float32(RTCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderDenormFlushToZeroFloat32),
+      rounding_mode_rte_float32(RTCVAR_GET(vulkan_shader_float_controls) && vulkan_device->properties().shaderRoundingModeRTEFloat32),
       fragment_shader_sample_interlock(vulkan_device->properties().fragmentShaderSampleInterlock),
       demote_to_helper_invocation(vulkan_device->properties().shaderDemoteToHelperInvocation),
       sample_rate_shading(vulkan_device->properties().sampleRateShading) {
@@ -141,7 +141,7 @@ void SpirvShaderTranslator::Reset() {
   main_interface_.clear();
   var_main_registers_ = spv::NoResult;
   var_main_memexport_address_ = spv::NoResult;
-  for (size_t memexport_eM_index = 0; memexport_eM_index < rex::countof(var_main_memexport_data_);
+  for (size_t memexport_eM_index = 0; memexport_eM_index < runtime::countof(var_main_memexport_data_);
        ++memexport_eM_index) {
     var_main_memexport_data_[memexport_eM_index] = spv::NoResult;
   }
@@ -314,12 +314,12 @@ void SpirvShaderTranslator::StartTranslation() {
       {"edram_blend_constant", offsetof(SystemConstants, edram_blend_constant), type_float4_},
   };
   id_vector_temp_.clear();
-  id_vector_temp_.reserve(rex::countof(system_constants));
-  for (size_t i = 0; i < rex::countof(system_constants); ++i) {
+  id_vector_temp_.reserve(runtime::countof(system_constants));
+  for (size_t i = 0; i < runtime::countof(system_constants); ++i) {
     id_vector_temp_.push_back(system_constants[i].type);
   }
   spv::Id type_system_constants = builder_->makeStructType(id_vector_temp_, "XeSystemConstants");
-  for (size_t i = 0; i < rex::countof(system_constants); ++i) {
+  for (size_t i = 0; i < runtime::countof(system_constants); ++i) {
     const SystemConstant& system_constant = system_constants[i];
     builder_->addMemberName(type_system_constants, static_cast<unsigned int>(i),
                             system_constant.name);
@@ -549,7 +549,7 @@ void SpirvShaderTranslator::StartTranslation() {
       }
       uint32_t interpolators_remaining = GetModificationInterpolatorMask();
       uint32_t interpolator_index;
-      while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+      while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
         interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
         spv::Id type_rectangle_interpolator_array =
             builder_->makeArrayType(type_float4_, builder_->makeUintConstant(3), 0);
@@ -564,7 +564,7 @@ void SpirvShaderTranslator::StartTranslation() {
                                    "xe_var_memexport_address", const_float4_0_);
       uint8_t memexport_eM_remaining = current_shader().memexport_eM_written();
       uint32_t memexport_eM_index;
-      while (rex::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
+      while (runtime::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
         memexport_eM_remaining &= ~(uint8_t(1) << memexport_eM_index);
         var_main_memexport_data_[memexport_eM_index] = builder_->createVariable(
             spv::NoPrecision, spv::StorageClassFunction, type_float4_,
@@ -762,7 +762,7 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
       }
       uint32_t interpolators_remaining = GetModificationInterpolatorMask();
       uint32_t interpolator_index;
-      while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+      while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
         interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
         id_vector_temp_.clear();
         id_vector_temp_.push_back(rectangle_guest_vertex_index_int);
@@ -803,7 +803,7 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
                                                             var_main_registers_, id_vector_temp_));
         }
         uint32_t iteration_interpolators_remaining = GetModificationInterpolatorMask();
-        while (rex::bit_scan_forward(iteration_interpolators_remaining, &interpolator_index)) {
+        while (runtime::bit_scan_forward(iteration_interpolators_remaining, &interpolator_index)) {
           iteration_interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
           builder_->createStore(const_float4_0_, input_output_interpolators_[interpolator_index]);
         }
@@ -822,7 +822,7 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
           builder_->createStore(const_float4_0_, var_main_memexport_address_);
           uint8_t memexport_eM_remaining = current_shader().memexport_eM_written();
           uint32_t memexport_eM_index;
-          while (rex::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
+          while (runtime::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
             memexport_eM_remaining &= ~(uint8_t(1) << memexport_eM_index);
             builder_->createStore(const_float4_0_, var_main_memexport_data_[memexport_eM_index]);
           }
@@ -1028,7 +1028,7 @@ std::vector<uint8_t> SpirvShaderTranslator::CompleteTranslation() {
             };
 
         interpolators_remaining = GetModificationInterpolatorMask();
-        while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+        while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
           interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
           id_vector_temp_.clear();
           id_vector_temp_.push_back(rectangle_vertex_indices[0]);
@@ -1585,7 +1585,7 @@ void SpirvShaderTranslator::ProcessAllocInstruction(const ParsedAllocInstruction
     // Break dependencies from the previous memexport.
     uint8_t export_eM_remaining = export_eM;
     uint32_t eM_index;
-    while (rex::bit_scan_forward(export_eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(export_eM_remaining, &eM_index)) {
       export_eM_remaining &= ~(uint8_t(1) << eM_index);
       builder_->createStore(const_float4_0_, var_main_memexport_data_[eM_index]);
     }
@@ -1679,7 +1679,7 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderBeforeMain() {
   {
     uint32_t interpolators_remaining = GetModificationInterpolatorMask();
     uint32_t interpolator_index;
-    while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+    while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
       interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
       spv::Id interpolator = builder_->createVariable(
           spv::NoPrecision, spv::StorageClassOutput, type_float4_,
@@ -1809,7 +1809,7 @@ void SpirvShaderTranslator::StartVertexOrTessEvalShaderInMain() {
     // Zero the interpolators.
     uint32_t interpolators_remaining = GetModificationInterpolatorMask();
     uint32_t interpolator_index;
-    while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+    while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
       interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
       builder_->createStore(const_float4_0_, input_output_interpolators_[interpolator_index]);
     }
@@ -2861,7 +2861,7 @@ void SpirvShaderTranslator::StartFragmentShaderBeforeMain() {
     {
       uint32_t interpolators_remaining = GetModificationInterpolatorMask();
       uint32_t interpolator_index;
-      while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+      while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
         interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
         spv::Id interpolator = builder_->createVariable(
             spv::NoPrecision, spv::StorageClassInput, type_float4_,
@@ -2956,7 +2956,7 @@ void SpirvShaderTranslator::StartFragmentShaderBeforeMain() {
       };
       uint32_t color_targets_remaining = current_shader().writes_color_targets();
       uint32_t color_target_index;
-      while (rex::bit_scan_forward(color_targets_remaining, &color_target_index)) {
+      while (runtime::bit_scan_forward(color_targets_remaining, &color_target_index)) {
         color_targets_remaining &= ~(UINT32_C(1) << color_target_index);
         spv::Id output_fragment_data_rt =
             builder_->createVariable(spv::NoPrecision, spv::StorageClassOutput, type_float4_,
@@ -3032,7 +3032,7 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
       };
       uint32_t color_targets_remaining = color_targets_written;
       uint32_t color_target_index;
-      while (rex::bit_scan_forward(color_targets_remaining, &color_target_index)) {
+      while (runtime::bit_scan_forward(color_targets_remaining, &color_target_index)) {
         color_targets_remaining &= ~(UINT32_C(1) << color_target_index);
         output_or_var_fragment_data_[color_target_index] = builder_->createVariable(
             spv::NoPrecision, spv::StorageClassFunction, type_float4_,
@@ -3562,10 +3562,10 @@ spv::Id SpirvShaderTranslator::GetUnmodifiedOperandComponents(
     return operand_storage;
   }
   EnsureBuildPointAvailable();
-  uint32_t component_count = rex::bit_count(components);
+  uint32_t component_count = runtime::bit_count(components);
   if (component_count == 1) {
     uint32_t scalar_index;
-    rex::bit_scan_forward(components, &scalar_index);
+    runtime::bit_scan_forward(components, &scalar_index);
     return builder_->createCompositeExtract(
         operand_storage, type_float_,
         static_cast<unsigned int>(original_operand.GetComponent(scalar_index)) -
@@ -3574,7 +3574,7 @@ spv::Id SpirvShaderTranslator::GetUnmodifiedOperandComponents(
   uint_vector_temp_util_.clear();
   uint32_t components_remaining = components;
   uint32_t component_index;
-  while (rex::bit_scan_forward(components_remaining, &component_index)) {
+  while (runtime::bit_scan_forward(components_remaining, &component_index)) {
     components_remaining &= ~(uint32_t(1) << component_index);
     uint_vector_temp_util_.push_back(
         static_cast<unsigned int>(original_operand.GetComponent(component_index)) -
@@ -3739,7 +3739,7 @@ void SpirvShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
     unsigned int value_component = 0;
     uint32_t used_result_components_remaining = used_result_components;
     uint32_t result_component;
-    while (rex::bit_scan_forward(used_result_components_remaining, &result_component)) {
+    while (runtime::bit_scan_forward(used_result_components_remaining, &result_component)) {
       used_result_components_remaining &= ~(uint32_t(1) << result_component);
       result_unswizzled_value_components[result_component] =
           std::min(value_component++, value_num_components - 1);
@@ -4327,4 +4327,4 @@ spv::Id SpirvShaderTranslator::LinearToPWLGamma(spv::Id linear, bool linear_pre_
       offset);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

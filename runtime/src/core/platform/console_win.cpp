@@ -1,6 +1,6 @@
 /**
  * @file        core/platform/console_win.cpp
- * @brief       Windows implementation of rex::platform::console.
+ * @brief       Windows implementation of runtime::platform::console.
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -9,16 +9,16 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/platform.h>
-#include <rex/platform/console.h>
+#include <runtime/platform.h>
+#include <runtime/platform/console.h>
 
-static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
+static_assert(RT_PLATFORM_WIN32, "This file is Windows-only");
 
 #include "../platform_win.h"
 
 #include <io.h>
 
-namespace rex::platform::console {
+namespace runtime::platform::console {
 
 bool is_tty(FILE* stream) {
   if (!stream) {
@@ -49,4 +49,4 @@ void set_utf8_output_codepage() {
   SetConsoleOutputCP(CP_UTF8);
 }
 
-}  // namespace rex::platform::console
+}  // namespace runtime::platform::console

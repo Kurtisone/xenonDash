@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -16,13 +16,13 @@
 #include <string>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/shader/translator.h>
-#include <rex/logging.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/shader/translator.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 using namespace ucode;
 
@@ -194,7 +194,7 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
     constant_register_map_.float_count = 0;
     for (int i = 0; i < 4; ++i) {
       // Each bit indicates a vec4 (4 floats).
-      constant_register_map_.float_count += rex::bit_count(constant_register_map_.float_bitmap[i]);
+      constant_register_map_.float_count += runtime::bit_count(constant_register_map_.float_bitmap[i]);
     }
   }
 
@@ -314,8 +314,8 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
 
   // An empty shader can be created internally by shader translators as a dummy,
   // don't dump it.
-  if (!REXCVAR_GET(dump_shaders).empty() && !ucode_data().empty()) {
-    DumpUcode(REXCVAR_GET(dump_shaders));
+  if (!RTCVAR_GET(dump_shaders).empty() && !ucode_data().empty()) {
+    DumpUcode(RTCVAR_GET(dump_shaders));
   }
 }
 
@@ -501,7 +501,7 @@ void Shader::GatherAluInstructionInformation(const AluInstruction& op, uint32_t 
     if (memexport_stream_constant != UINT32_MAX) {
       memexport_stream_constants_.insert(memexport_stream_constant);
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "ShaderTranslator::GatherAluInstructionInformation: Couldn't extract "
           "memexport stream constant index");
     }
@@ -605,7 +605,7 @@ bool ShaderTranslator::TranslateAnalyzedShader(Shader::Translation& translation)
   const Shader& shader = translation.shader();
   assert_true(shader.is_ucode_analyzed());
   if (!shader.is_ucode_analyzed()) {
-    REXGPU_ERROR("AnalyzeUcode must be done on the shader before translation");
+    RTGPU_ERROR("AnalyzeUcode must be done on the shader before translation");
     return false;
   }
   translation_ = &translation;
@@ -677,7 +677,7 @@ void ShaderTranslator::EmitTranslationError(const char* message, bool is_fatal) 
   error.message = message;
   // TODO(benvanik): location information.
   errors_.push_back(std::move(error));
-  REXGPU_ERROR("Shader translation {}error: {}", is_fatal ? "fatal " : "", message);
+  RTGPU_ERROR("Shader translation {}error: {}", is_fatal ? "fatal " : "", message);
 }
 
 void ShaderTranslator::TranslateControlFlowInstruction(const ControlFlowInstruction& cf) {
@@ -1273,7 +1273,7 @@ void ParseAluInstruction(const AluInstruction& op, xenos::ShaderType shader_type
     }
     if (storage_target == InstructionStorageTarget::kNone) {
       assert_always();
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "ShaderTranslator::ParseAluInstruction: Unsupported write to export "
           "{}",
           uint32_t(export_register));
@@ -1424,4 +1424,4 @@ uint32_t ParsedAluInstruction::GetMemExportStreamConstant() const {
   return UINT32_MAX;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

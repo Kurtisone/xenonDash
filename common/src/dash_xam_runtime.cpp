@@ -20,23 +20,23 @@
 #include <system_error>
 #include <utility>
 
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/logging.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/guest_path.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xthread.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/logging.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/guest_path.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xthread.h>
 #include "dash_xam_redirect.h"
-#include <rex/cvar.h>
+#include <runtime/cvar.h>
 
-REXCVAR_DECLARE(std::string, game_data_root);
+RTCVAR_DECLARE(std::string, game_data_root);
 
 namespace dash::xamrt {
 
@@ -61,7 +61,7 @@ fs::path DataRoot() {
     std::lock_guard lock(g_data_root_mu);
     if (!g_data_root.empty()) return g_data_root;
   }
-  return fs::absolute(REXCVAR_GET(game_data_root));
+  return fs::absolute(RTCVAR_GET(game_data_root));
 }
 void SetDataRoot(const fs::path& root) {
   std::lock_guard lock(g_data_root_mu);
@@ -77,23 +77,23 @@ namespace {
 constexpr std::string_view kSystemExtHostDevice = "\\Device\\HostSystemExtPartition";
 
 // Monte `dir` sous `device` (ex. \Device\MU0). Un échec est journalisé sans interrompre le démarrage.
-void Mount(rex::filesystem::VirtualFileSystem* vfs, const std::string& device, const fs::path& dir, bool read_only) {
+void Mount(runtime::filesystem::VirtualFileSystem* vfs, const std::string& device, const fs::path& dir, bool read_only) {
   if (!read_only) {
     std::error_code ec;
     fs::create_directories(dir, ec);
   }
-  auto dev = std::make_unique<rex::filesystem::HostPathDevice>(device, dir, read_only);
+  auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(device, dir, read_only);
   if (!dev->Initialize() || !vfs->RegisterDevice(std::move(dev))) {
-    REXLOG_WARN("[dash] {} : montage sur {} impossible", device, dir.string());
+    RTLOG_WARN("[dash] {} : montage sur {} impossible", device, dir.string());
     return;
   }
-  REXLOG_INFO("[dash] {} monté sur {}", device, dir.string());
+  RTLOG_INFO("[dash] {} monté sur {}", device, dir.string());
 }
 
-// Thread hôte dont le processus est le processus système (même corps que rex::system::XHostThread::Execute).
-class SystemHostThread : public rex::system::XThread {
+// Thread hôte dont le processus est le processus système (même corps que runtime::system::XHostThread::Execute).
+class SystemHostThread : public runtime::system::XThread {
  public:
-  SystemHostThread(rex::system::KernelState* ks, uint32_t stack_size, std::function<int()> fn)
+  SystemHostThread(runtime::system::KernelState* ks, uint32_t stack_size, std::function<int()> fn)
       : XThread(ks, stack_size, 0, 0, 0, 0, false, false, ks->GetSystemProcess()),
         ks_(ks),
         fn_(std::move(fn)) {}
@@ -106,7 +106,7 @@ class SystemHostThread : public rex::system::XThread {
   }
 
  private:
-  rex::system::KernelState* ks_;
+  runtime::system::KernelState* ks_;
   std::function<int()> fn_;
 };
 
@@ -125,9 +125,9 @@ bool InXamImage(uint32_t addr) {
   return (addr >= g_xam_lo.load() && addr < g_xam_hi.load()) || (addr >= 0x90000000u && addr < 0x91800000u);
 }
 
-void MountFlash(rex::filesystem::VirtualFileSystem* vfs, const fs::path& flash_dir) {
+void MountFlash(runtime::filesystem::VirtualFileSystem* vfs, const fs::path& flash_dir) {
   if (!fs::is_directory(flash_dir)) {
-    REXLOG_WARN("[dash] {} absent : la flash (\\SystemRoot) ne sera pas montée", flash_dir.string());
+    RTLOG_WARN("[dash] {} absent : la flash (\\SystemRoot) ne sera pas montée", flash_dir.string());
     return;
   }
   Mount(vfs, "\\SystemRoot", flash_dir, true);
@@ -152,13 +152,13 @@ void MountFlash(rex::filesystem::VirtualFileSystem* vfs, const fs::path& flash_d
   Mount(vfs, "\\Device\\CdRom0", cdrom_dir, true);
 }
 
-void MountXamDevices(rex::filesystem::VirtualFileSystem* vfs) {
+void MountXamDevices(runtime::filesystem::VirtualFileSystem* vfs) {
   const fs::path root = StateDir();
   Mount(vfs, "\\Device\\Harddisk0\\Partition1", root / "hdd", false);
   Mount(vfs, "\\Device\\MU0", root / "mu0", false);
 }
 
-void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& data_root, const fs::path& game_root) {
+void MountTitleDevices(runtime::filesystem::VirtualFileSystem* vfs, const fs::path& data_root, const fs::path& game_root) {
   // Flash de la console (\SystemRoot) : polices, xam.xex, hud.xex, modules XUI.
   Mount(vfs, "\\SystemRoot", data_root / "flash", true);
   Mount(vfs, "\\Device\\Flash", data_root / "flash", true);
@@ -166,7 +166,7 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
   // montage est retiré. Le NullDevice \Device\Harddisk0 du runtime (accès bruts aux partitions) masquerait un nouveau montage direct (le
   // VFS prend le premier préfixe enregistré, voir MountSystemExtPartition) : périphérique hôte de nom propre, et lien de la console.
   if (!vfs->UnregisterDevice("\\Device\\Harddisk0\\Partition1"))
-    REXLOG_WARN("[xamhost] \\Device\\Harddisk0\\Partition1 du runtime introuvable (montage du jeu non retiré)");
+    RTLOG_WARN("[xamhost] \\Device\\Harddisk0\\Partition1 du runtime introuvable (montage du jeu non retiré)");
   Mount(vfs, "\\Device\\XamHdd", data_root, false);
   vfs->RegisterSymbolicLink("\\Device\\Harddisk0\\Partition1", "\\Device\\XamHdd");
   // Chemins des modules de XAM en mode titre (ModulePrefix) : xamdata:\xam.xex, xamdata:\flash\hud.xex (mêmes chemins normalisés
@@ -183,7 +183,7 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
     }
   }
   for (const char* link : {"game:", "d:", "GAME:", "D:"}) vfs->RegisterSymbolicLink(link, "\\Device\\CdRom0");
-  REXLOG_INFO("[xamhost] mode titre : jeu sur \\Device\\CdRom0 ({}), disque dur et flash de XAM sur {}", game_root.string(),
+  RTLOG_INFO("[xamhost] mode titre : jeu sur \\Device\\CdRom0 ({}), disque dur et flash de XAM sur {}", game_root.string(),
               data_root.string());
 }
 
@@ -194,28 +194,28 @@ void MountTitleDevices(rex::filesystem::VirtualFileSystem* vfs, const fs::path& 
 // (\Device\Harddisk0\SystemExtPartition\...) serait refusé à tort, ou chargé sans son code recompilé. On essaie donc aussi
 // le chemin relatif à la partition sous chacun des alias connus, en vérifiant que l'alias résout vers le même fichier ;
 // l'appelant passe alors ce chemin-là au runtime.
-std::optional<std::string> RecompiledSystemExtPath(rex::system::KernelState* ks, const char* name,
+std::optional<std::string> RecompiledSystemExtPath(runtime::system::KernelState* ks, const char* name,
                                                    const std::string& resolved) {
   if (ks->FindRecompiledModule(name)) return std::string(name);
   const std::string rel = resolved.substr(kSystemExtHostDevice.size());  // "\20352400\Guide.AvatarMiniCreator.xex"
   for (const char* alias : {"\\sep", "\\Device\\Harddisk0\\SystemExtPartition"}) {
     std::string cand = alias + rel;
     if (!ks->FindRecompiledModule(cand)) continue;
-    auto* e = REX_KERNEL_FS()->ResolvePath(cand);
-    if (!e || rex::system::NormalizeGuestPath(e->absolute_path()) == rex::system::NormalizeGuestPath(resolved)) return cand;
+    auto* e = RT_KERNEL_FS()->ResolvePath(cand);
+    if (!e || runtime::system::NormalizeGuestPath(e->absolute_path()) == runtime::system::NormalizeGuestPath(resolved)) return cand;
   }
   return std::nullopt;
 }
 
-bool IsUnrecompiledSystemExtModule(rex::system::KernelState* ks, const char* name) {
-  auto* entry = std::strpbrk(name, "\\/:") ? REX_KERNEL_FS()->ResolvePath(name) : nullptr;
+bool IsUnrecompiledSystemExtModule(runtime::system::KernelState* ks, const char* name) {
+  auto* entry = std::strpbrk(name, "\\/:") ? RT_KERNEL_FS()->ResolvePath(name) : nullptr;
   if (!entry || !entry->absolute_path().starts_with(kSystemExtHostDevice)) return false;
   return !ks->GetModule(name) && !RecompiledSystemExtPath(ks, name, entry->absolute_path());
 }
 
-void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const fs::path& dir) {
+void MountSystemExtPartition(runtime::filesystem::VirtualFileSystem* vfs, const fs::path& dir) {
   if (!fs::is_regular_file(dir / "system.manifest")) {
-    REXLOG_WARN("[dash] {} sans system.manifest : partition système étendue absente (index des paquets de XAM vide)",
+    RTLOG_WARN("[dash] {} sans system.manifest : partition système étendue absente (index des paquets de XAM vide)",
                 dir.string());
     return;
   }
@@ -232,13 +232,13 @@ void MountSystemExtPartition(rex::filesystem::VirtualFileSystem* vfs, const fs::
 // EventSynchronizationObject (réarmement automatique) : le premier KeWaitForSingleObject consomme le signal, les suivants
 // bloquent pour toujours (le fil d'initialisation de XAM, sub_81878E10, attend cet événement après un autre fil).
 // Sur la console c'est un événement de notification (type 0) signalé en permanence.
-void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, uint32_t kernel_version) {
+void FixKernelVariables(runtime::system::KernelState* ks, runtime::exec::ExportResolver* resolver, uint32_t kernel_version) {
   // XboxHardwareInfo.Flags (xboxkrnl 0x156) : le runtime renvoie 0x20 seul (disque dur présent). L'initialisation du HUD de
   // XAM (sub_81872230 : sub_818A2F90, qui charge huduiskin.xex et hud.xex) n'est lancée que si le bit 0x200 est posé.
   if (auto* hw = resolver ? resolver->GetExportByOrdinal("xboxkrnl.exe", 0x0156) : nullptr; hw && hw->variable_ptr) {
     auto* flags = reinterpret_cast<uint32_t*>(ks->memory()->virtual_membase() + hw->variable_ptr);
     *flags = __builtin_bswap32(__builtin_bswap32(*flags) | 0x200u);
-    REXLOG_INFO("[dash] XboxHardwareInfo.Flags = 0x{:08X}", __builtin_bswap32(*flags));
+    RTLOG_INFO("[dash] XboxHardwareInfo.Flags = 0x{:08X}", __builtin_bswap32(*flags));
     // XboxHardwareInfo.BldrFlags (u16 à +14, le runtime laisse 0) : bit 0x1000 = variante matérielle 1, 0x2000 = variante 2. XAM
     // (sub_8189C980) y choisit « file://media:/Xenon{C,JK,SC}Latin.xttp1|2 », correctif de police livré par la mise à jour 13604
     // (importé sous le nom .xttp1) ; sans bit, la police de base seule. Mesuré (Guide, 16/12) : avec le correctif, texte plus
@@ -255,7 +255,7 @@ void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolv
     if (bldr) {
       const uint16_t be = __builtin_bswap16(bldr);
       std::memcpy(reinterpret_cast<uint8_t*>(flags) + 14, &be, sizeof(be));
-      REXLOG_INFO("[dash] XboxHardwareInfo.BldrFlags = 0x{:04X}", bldr);
+      RTLOG_INFO("[dash] XboxHardwareInfo.BldrFlags = 0x{:04X}", bldr);
     }
   }
   // XboxKrnlVersion (xboxkrnl 0x158) : le runtime annonce 2.15.65535.0. Sur la console le noyau et le Dashboard sont de la même
@@ -275,7 +275,7 @@ void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolv
       p[2] = minor >> 8; p[3] = minor & 0xFF;
       p[4] = build >> 8; p[5] = build & 0xFF;
       p[7] = qfe;
-      REXLOG_INFO("[dash] XboxKrnlVersion = {}.{}.{}.{} (version du Dashboard)", major, minor, build, qfe);
+      RTLOG_INFO("[dash] XboxKrnlVersion = {}.{}.{}.{} (version du Dashboard)", major, minor, build, qfe);
     }
   }
   // NOTE (2026-11-20) : le compteur d'interfaces systeme de XAM (0x81BFCAE8) vaut 4 plus tard dans
@@ -286,12 +286,12 @@ void FixKernelVariables(rex::system::KernelState* ks, rex::runtime::ExportResolv
   uint8_t* hdr = ks->memory()->virtual_membase() + e->variable_ptr;
   if (hdr[0] == 1) {
     hdr[0] = 0;  // EventNotificationObject
-    REXLOG_INFO("[dash] UsbdBootEnumerationDoneEvent (0x{:08X}) : événement de notification", e->variable_ptr);
+    RTLOG_INFO("[dash] UsbdBootEnumerationDoneEvent (0x{:08X}) : événement de notification", e->variable_ptr);
   }
 }
 
-void RunInSystemProcess(rex::system::KernelState* ks, std::function<int()> fn) {
-  rex::system::object_ref<SystemHostThread> t(new SystemHostThread(ks, 256 * 1024, std::move(fn)));
+void RunInSystemProcess(runtime::system::KernelState* ks, std::function<int()> fn) {
+  runtime::system::object_ref<SystemHostThread> t(new SystemHostThread(ks, 256 * 1024, std::move(fn)));
   t->set_name("XAM load");
   t->Create();
   t->Wait(0, 0, 0, nullptr);
@@ -302,10 +302,10 @@ void RunInSystemProcess(rex::system::KernelState* ks, std::function<int()> fn) {
 // du Dashboard : aucun appel D3D n'arrivait, donc aucun device Vulkan n'etait cree et l'ecran
 // restait noir (voir docs/xam_recompile.md). Le thread doit rester reference : un
 // object_ref local le detruirait en fin de fonction.
-void RunInSystemProcessAsync(rex::system::KernelState* ks, std::function<int()> fn) {
+void RunInSystemProcessAsync(runtime::system::KernelState* ks, std::function<int()> fn) {
   static std::mutex mu;
-  static std::vector<rex::system::object_ref<SystemHostThread>> alive;  // vivants jusqu'a la fin
-  rex::system::object_ref<SystemHostThread> t(new SystemHostThread(ks, 256 * 1024, std::move(fn)));
+  static std::vector<runtime::system::object_ref<SystemHostThread>> alive;  // vivants jusqu'a la fin
+  runtime::system::object_ref<SystemHostThread> t(new SystemHostThread(ks, 256 * 1024, std::move(fn)));
   t->set_name("XAM load");
   t->Create();
   std::lock_guard lock(mu);
@@ -321,7 +321,7 @@ thread_local bool t_title_call = false;
 }
 void dash::xamrt::SetTitleCall(bool on) { t_title_call = on; }
 
-REX_HOOK_RAW(__imp__KeGetCurrentProcessType) {
+RT_HOOK_RAW(__imp__KeGetCurrentProcessType) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__KeGetCurrentProcessType");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   fn(ctx, base);
@@ -344,15 +344,15 @@ REX_HOOK_RAW(__imp__KeGetCurrentProcessType) {
 // XamShowAvatarMiniCreatorUI ; XAM chargeait alors ce module non recompilé et le Guide restait un panneau vide. Refusé,
 // XAM revient au HUD. Limité à cette partition : les modules de ressources de la flash (huduiskin.xex...) se chargent
 // sans code recompilé et doivent passer.
-REX_HOOK_RAW(__imp__XexLoadImage) {
+RT_HOOK_RAW(__imp__XexLoadImage) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XexLoadImage");
   if (dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr)) && ctx.r3.u32) {
     const char* name = reinterpret_cast<const char*>(base + ctx.r3.u32);
     // XAM passe par ses propres liens symboliques (ex. \sep\20352400\Guide.AvatarMiniCreator.xex) : le chemin est résolu
     // par le VFS et c'est le périphérique hôte de la partition qui est reconnu.
-    auto* entry = std::strpbrk(name, "\\/:") ? REX_KERNEL_FS()->ResolvePath(name) : nullptr;
+    auto* entry = std::strpbrk(name, "\\/:") ? RT_KERNEL_FS()->ResolvePath(name) : nullptr;
     if (entry && entry->absolute_path().starts_with(dash::xamrt::kSystemExtHostDevice)) {
-      auto* ks = REX_KERNEL_STATE();
+      auto* ks = RT_KERNEL_STATE();
       auto recomp = ks->GetModule(name) ? std::optional<std::string>(name)
                                         : dash::xamrt::RecompiledSystemExtPath(ks, name, entry->absolute_path());
       if (recomp && *recomp != name) {
@@ -362,15 +362,15 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         std::lock_guard<std::mutex> lock(amu);
         uint32_t& g = alias_cache[*recomp];
         if (!g) {
-          g = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(recomp->size() + 1));
+          g = RT_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(recomp->size() + 1));
           std::memcpy(base + g, recomp->c_str(), recomp->size() + 1);
         }
-        REXLOG_INFO("[xam] XexLoadImage(\"{}\") -> {} (chemin du module recompilé)", name, *recomp);
+        RTLOG_INFO("[xam] XexLoadImage(\"{}\") -> {} (chemin du module recompilé)", name, *recomp);
         ctx.r3.u64 = g;
         name = reinterpret_cast<const char*>(base + g);
       }
       if (!recomp) {
-        REXLOG_WARN("[xam] XexLoadImage(\"{}\") refusé : module non recompilé", name);
+        RTLOG_WARN("[xam] XexLoadImage(\"{}\") refusé : module non recompilé", name);
         if (ctx.r6.u32) {
           uint8_t* h = base + ctx.r6.u32;
           h[0] = h[1] = h[2] = h[3] = 0;
@@ -389,8 +389,8 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         if (it == cache.end()) {
           const std::string full = std::string(dash::xamrt::ModulePrefix()) + "\\flash\\" + name;
           uint32_t g = 0;
-          if (REX_KERNEL_FS()->ResolvePath(std::string("\\SystemRoot\\") + name)) {
-            g = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(full.size() + 1));
+          if (RT_KERNEL_FS()->ResolvePath(std::string("\\SystemRoot\\") + name)) {
+            g = RT_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(full.size() + 1));
             std::memcpy(base + g, full.c_str(), full.size() + 1);
           }
           it = cache.emplace(name, g).first;
@@ -398,7 +398,7 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
         guest = it->second;
       }
       if (guest) {
-        REXLOG_INFO("[xam] XexLoadImage(\"{}\") -> {}\\flash\\{}", name, dash::xamrt::ModulePrefix(), name);
+        RTLOG_INFO("[xam] XexLoadImage(\"{}\") -> {}\\flash\\{}", name, dash::xamrt::ModulePrefix(), name);
         ctx.r3.u64 = guest;
       }
     }
@@ -411,7 +411,7 @@ REX_HOOK_RAW(__imp__XexLoadImage) {
 // connaît pas (stub : r3 inchangé, *module jamais écrit, puis XexGetProcedureAddress sur un module nul). Pour ces modules (recompilés,
 // partition système étendue), même sémantique que XexLoadImage avec le chemin enregistré dans le manifeste ; les autres noms gardent le
 // stub du runtime (comportement inchangé).
-extern "C" REX_FUNC(__imp__XexLoadImage);
+extern "C" RT_FUNC(__imp__XexLoadImage);
 namespace {
 struct CacheModule {
   const char* name;
@@ -436,7 +436,7 @@ CacheModule g_cache_modules[] = {
     {"livepack.xex", "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\livepack.xex", 0},
 };
 }  // namespace
-REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
+RT_HOOK_RAW(__imp__XdfLoadXexFromCache) {
   DASH_XAM_TITLE(XdfLoadXexFromCache);
   static PPCFunc* fn = dash::RuntimeFunction("__imp__XdfLoadXexFromCache");
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
@@ -449,7 +449,7 @@ REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
         std::lock_guard<std::mutex> lock(mu);
         if (!m.guest) {
           const size_t n = std::strlen(m.path);
-          m.guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(n + 1));
+          m.guest = RT_KERNEL_MEMORY()->SystemHeapAlloc(static_cast<uint32_t>(n + 1));
           std::memcpy(base + m.guest, m.path, n + 1);
         }
       }
@@ -458,14 +458,14 @@ REX_HOOK_RAW(__imp__XdfLoadXexFromCache) {
       __imp__XexLoadImage(ctx, base);
       uint32_t h = 0;
       if (out) std::memcpy(&h, base + out, 4);
-      REXLOG_INFO("[nui] XdfLoadXexFromCache(\"{}\", flags 0x{:X}) par dash.xex (lr=0x{:08X}) -> XexLoadImage 0x{:08X}, module 0x{:08X}", m.name,
+      RTLOG_INFO("[nui] XdfLoadXexFromCache(\"{}\", flags 0x{:X}) par dash.xex (lr=0x{:08X}) -> XexLoadImage 0x{:08X}, module 0x{:08X}", m.name,
                   flags, lr, ctx.r3.u32, __builtin_bswap32(h));
       return;
     }
     // Nom demandé par dash.xex et non recompilé : journalisé (borné) avant de laisser le stub du runtime répondre.
     static std::atomic<int> unserved{0};
     if (unserved.fetch_add(1) < 32)
-      REXLOG_INFO("[nui] XdfLoadXexFromCache : nom non servi \"{}\" (flags 0x{:X}, lr=0x{:08X})", req, ctx.r4.u32, lr);
+      RTLOG_INFO("[nui] XdfLoadXexFromCache : nom non servi \"{}\" (flags 0x{:X}, lr=0x{:08X})", req, ctx.r4.u32, lr);
   }
   fn(ctx, base);
 }

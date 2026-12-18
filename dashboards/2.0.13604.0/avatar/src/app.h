@@ -6,14 +6,14 @@
 #include "dash_app_base.h"
 #include "dash_launch.h"
 
-void RegisterRecompiledModules(rex::system::KernelState*);  // src/module_registry.cpp
+void RegisterRecompiledModules(runtime::system::KernelState*);  // src/module_registry.cpp
 
 class AvatarApp : public xenondash::DashAppBase {
  public:
   using xenondash::DashAppBase::DashAppBase;
 
   // L'éditeur se lit dans la partition système étendue du dossier de données (aucune copie) : game:\SystemExtPartition\20352400\AvatarEditor.xex.
-  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+  static std::unique_ptr<runtime::ui::WindowedApp> Create(runtime::ui::WindowedAppContext& ctx) {
     return std::unique_ptr<AvatarApp>(
         new AvatarApp(ctx, "avatar", PPCImageConfig, "SystemExtPartition\\20352400\\AvatarEditor.xex"));
   }
@@ -30,7 +30,7 @@ class AvatarApp : public xenondash::DashAppBase {
   }
 
   // Rendu natif (native_gpu/, profil avatar13604) : pas de plugin GPU Xenos.
-  void OnPreSetup(rex::RuntimeConfig& config) override {
+  void OnPreSetup(runtime::RuntimeConfig& config) override {
     xenondash::DashAppBase::OnPreSetup(config);
     if (!std::getenv("DASH_NGPU_DISABLE")) config.gpu_plugin.clear();
   }

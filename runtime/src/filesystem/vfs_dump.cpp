@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <queue>
@@ -14,35 +14,35 @@
 #include <string>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/stfs_container_device.h>
-#include <rex/filesystem/file.h>
-#include <rex/literals.h>
-#include <rex/logging.h>
-#include <rex/math.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/stfs_container_device.h>
+#include <runtime/filesystem/file.h>
+#include <runtime/literals.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
 
-REXCVAR_DEFINE_STRING(dump_source, "", "Filesystem", "Specifies the file to dump from");
+RTCVAR_DEFINE_STRING(dump_source, "", "Filesystem", "Specifies the file to dump from");
 
-REXCVAR_DEFINE_STRING(dump_path, "", "Filesystem", "Specifies the directory to dump files to");
+RTCVAR_DEFINE_STRING(dump_path, "", "Filesystem", "Specifies the directory to dump files to");
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
-using namespace rex::literals;
+using namespace runtime::literals;
 
 int vfs_dump_main(const std::vector<std::string>& args) {
-  if (REXCVAR_GET(dump_source).empty() || REXCVAR_GET(dump_path).empty()) {
-    REXFS_ERROR("Usage: {} [source] [dump_path]", rex::path_to_utf8(args[0]));
+  if (RTCVAR_GET(dump_source).empty() || RTCVAR_GET(dump_path).empty()) {
+    RTFS_ERROR("Usage: {} [source] [dump_path]", runtime::path_to_utf8(args[0]));
     return 1;
   }
 
-  std::filesystem::path source = rex::to_path(REXCVAR_GET(dump_source));
-  std::filesystem::path base_path = rex::to_path(REXCVAR_GET(dump_path));
+  std::filesystem::path source = runtime::to_path(RTCVAR_GET(dump_source));
+  std::filesystem::path base_path = runtime::to_path(RTCVAR_GET(dump_path));
   std::unique_ptr<vfs::Device> device;
 
   // TODO: Flags specifying the type of device.
   device = std::make_unique<vfs::StfsContainerDevice>("", source);
   if (!device->Initialize()) {
-    REXFS_ERROR("Failed to initialize device");
+    RTFS_ERROR("Failed to initialize device");
     return 1;
   }
 
@@ -62,8 +62,8 @@ int vfs_dump_main(const std::vector<std::string>& args) {
       queue.push(entry.get());
     }
 
-    REXFS_INFO("{}", entry->path());
-    auto dest_name = base_path / rex::to_path(entry->path());
+    RTFS_INFO("{}", entry->path());
+    auto dest_name = base_path / runtime::to_path(entry->path());
     if (entry->attributes() & kFileAttributeDirectory) {
       std::filesystem::create_directories(dest_name);
       continue;
@@ -74,14 +74,14 @@ int vfs_dump_main(const std::vector<std::string>& args) {
       continue;
     }
 
-    auto file = rex::filesystem::OpenFile(dest_name, "wb");
+    auto file = runtime::filesystem::OpenFile(dest_name, "wb");
     if (!file) {
       in_file->Destroy();
       continue;
     }
 
     if (entry->can_map()) {
-      auto map = entry->OpenMapped(rex::memory::MappedMemory::Mode::kRead);
+      auto map = entry->OpenMapped(runtime::memory::MappedMemory::Mode::kRead);
       fwrite(map->data(), map->size(), 1, file);
       map->Close();
     } else {
@@ -93,7 +93,7 @@ int vfs_dump_main(const std::vector<std::string>& args) {
         }
 
         // Allocate a buffer rounded up to the nearest 512MB.
-        buffer_size = rex::round_up(entry->size(), 512_MiB);
+        buffer_size = runtime::round_up(entry->size(), 512_MiB);
         buffer = new uint8_t[buffer_size];
       }
 
@@ -113,7 +113,7 @@ int vfs_dump_main(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem
 
-// TODO: CONSOLE APP - XE_DEFINE_CONSOLE_APP("xenia-vfs-dump", rex::filesystem::vfs_dump_main,
+// TODO: CONSOLE APP - XE_DEFINE_CONSOLE_APP("xenia-vfs-dump", runtime::filesystem::vfs_dump_main,
 //                       "[source] [dump_path]", "source", "dump_path");

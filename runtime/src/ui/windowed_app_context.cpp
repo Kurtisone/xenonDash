@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/thread.h>
-#include <rex/ui/windowed_app_context.h>
+#include <runtime/assert.h>
+#include <runtime/thread.h>
+#include <runtime/ui/windowed_app_context.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 WindowedAppContext::~WindowedAppContext() {
@@ -96,7 +96,7 @@ bool WindowedAppContext::CallInUIThreadSynchronous(std::function<void()> functio
     function();
     return true;
   }
-  rex::thread::Fence fence;
+  runtime::thread::Fence fence;
   if (!CallInUIThreadDeferred([&function, &fence]() {
         function();
         fence.Signal();
@@ -175,4 +175,4 @@ void WindowedAppContext::ExecutePendingFunctionsFromUIThread(bool is_final) {
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/dbg.h>
-#include <rex/system/entry_table.h>
-#include <rex/thread.h>
+#include <runtime/dbg.h>
+#include <runtime/system/entry_table.h>
+#include <runtime/thread.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 EntryTable::EntryTable() = default;
 
@@ -53,7 +53,7 @@ Entry::Status EntryTable::GetOrCreate(uint32_t address, Entry** out_entry) {
       do {
         global_lock.unlock();
         // TODO(benvanik): sleep for less time?
-        rex::thread::Sleep(std::chrono::microseconds(10));
+        runtime::thread::Sleep(std::chrono::microseconds(10));
         global_lock.lock();
       } while (entry->status == Entry::STATUS_COMPILING);
     }
@@ -87,5 +87,5 @@ std::vector<Function*> EntryTable::FindWithAddress(uint32_t address) {
   return fns;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec
 // (removed orphan xe namespace)

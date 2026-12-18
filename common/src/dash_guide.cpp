@@ -11,9 +11,9 @@
 #include <cmath>
 #include <cstring>
 
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <runtime/input/input_system.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
 
 namespace dash::guide {
 
@@ -330,9 +330,9 @@ bool GuidePressed() {
   static bool was_down = false;
   bool down = false;
   // GetStateForUI : lecture cote hote, sans perturber l'edge tracking du code invite.
-  if (auto* rt = rex::Runtime::instance()) {
-    if (auto* is = static_cast<rex::input::InputSystem*>(rt->input_system())) {
-      rex::input::X_INPUT_STATE st{};
+  if (auto* rt = runtime::Runtime::instance()) {
+    if (auto* is = static_cast<runtime::input::InputSystem*>(rt->input_system())) {
+      runtime::input::X_INPUT_STATE st{};
       if (is->GetStateForUI(0, &st) == 0) {
         down = (uint32_t(uint16_t(st.gamepad.buttons)) & 0x0400u) != 0;
       }

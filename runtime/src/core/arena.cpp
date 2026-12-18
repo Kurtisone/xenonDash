@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 #include <memory>
 
-#include <rex/assert.h>
-#include <rex/math.h>
-#include <rex/memory/arena.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
+#include <runtime/memory/arena.h>
 
-namespace rex::memory {
+namespace runtime::memory {
 
 Arena::Arena(size_t chunk_size)
     : chunk_size_(chunk_size), head_chunk_(nullptr), active_chunk_(nullptr) {}
@@ -48,7 +48,7 @@ void Arena::DebugFill() {
 }
 
 void* Arena::Alloc(size_t size, size_t align) {
-  assert_true(align > 0 && rex::is_pow2(align) && align <= 16,
+  assert_true(align > 0 && runtime::is_pow2(align) && align <= 16,
               "align needs to be a power of 2 and not greater than Chunk alignment");
 
   // for alignment
@@ -138,4 +138,4 @@ Arena::Chunk::~Chunk() {
   }
 }
 
-}  // namespace rex::memory
+}  // namespace runtime::memory

@@ -16,10 +16,10 @@
 #include <span>
 #include <vector>
 
-#include <rex/codegen/output_partition.h>
+#include <runtime/codegen/output_partition.h>
 
 namespace fs = std::filesystem;
-using namespace rex::codegen;
+using namespace runtime::codegen;
 
 namespace {
 
@@ -36,7 +36,7 @@ size_t BucketOf(const std::vector<std::vector<size_t>>& buckets,
 }
 
 fs::path ScratchPath(std::string_view name) {
-  auto dir = fs::temp_directory_path() / "rexglue_partition_test";
+  auto dir = fs::temp_directory_path() / "runtime_partition_test";
   fs::create_directories(dir);
   return dir / fs::path(name);
 }

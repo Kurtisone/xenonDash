@@ -18,9 +18,9 @@
 #include <string>
 #include <vector>
 
-#include <rex/types.h>
+#include <runtime/types.h>
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 /**
  * PowerPC instruction with decoded fields
@@ -30,7 +30,7 @@ namespace rex::codegen::ppc {
  */
 struct Instruction {
   uint32_t address = 0;       // Guest address of instruction
-  rex::be<uint32_t> code{0};  // Raw instruction encoding (big-endian)
+  runtime::be<uint32_t> code{0};  // Raw instruction encoding (big-endian)
   Opcode opcode = Opcode::kUnknown;
   InstrFormat format = InstrFormat::kUnknown;
 
@@ -461,4 +461,4 @@ class InstructionString {
   static std::string format_vector(const Instruction& instr);
 };
 
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

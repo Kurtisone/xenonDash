@@ -6,22 +6,22 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_upload_buffer_pool.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 // Align to D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT not to waste any space if
 // it's smaller (the size of the heap backing the buffer will be aligned to
 // D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT anyway).
 D3D12UploadBufferPool::D3D12UploadBufferPool(const D3D12Provider& provider, size_t page_size)
     : GraphicsUploadBufferPool(
-          rex::align(page_size, size_t(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT))),
+          runtime::align(page_size, size_t(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT))),
       provider_(provider) {}
 
 uint8_t* D3D12UploadBufferPool::Request(uint64_t submission_index, size_t size, size_t alignment,
@@ -77,7 +77,7 @@ GraphicsUploadBufferPool::Page* D3D12UploadBufferPool::CreatePageImplementation(
   if (FAILED(provider_.GetDevice()->CreateCommittedResource(
           &util::kHeapPropertiesUpload, provider_.GetHeapFlagCreateNotZeroed(), &buffer_desc,
           D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)))) {
-    REXLOG_ERROR("Failed to create a D3D upload buffer with {} bytes", page_size_);
+    RTLOG_ERROR("Failed to create a D3D upload buffer with {} bytes", page_size_);
     return nullptr;
   }
   D3D12_RANGE read_range;
@@ -85,7 +85,7 @@ GraphicsUploadBufferPool::Page* D3D12UploadBufferPool::CreatePageImplementation(
   read_range.End = 0;
   void* mapping;
   if (FAILED(buffer->Map(0, &read_range, &mapping))) {
-    REXLOG_ERROR("Failed to map a D3D upload buffer with {} bytes", page_size_);
+    RTLOG_ERROR("Failed to map a D3D upload buffer with {} bytes", page_size_);
     buffer->Release();
     return nullptr;
   }
@@ -98,4 +98,4 @@ D3D12UploadBufferPool::D3D12Page::D3D12Page(ID3D12Resource* buffer, void* mappin
   gpu_address_ = buffer_->GetGPUVirtualAddress();
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
+ * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for Runtime runtime (POSIX + macOS)
  */
 
 #include <assert.h>
@@ -27,15 +27,15 @@
 #include <mach-o/dyld.h>
 #endif
 
-#include <rex/assert.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/platform/env.h>
-#include <rex/string.h>
+#include <runtime/assert.h>
+#include <runtime/filesystem.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/platform/env.h>
+#include <runtime/string.h>
 
 #include <dirent.h>
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 #include <dlfcn.h>
 #endif
 #include <ftw.h>
@@ -45,25 +45,25 @@
 // macOS off_t is 64-bit with no *64 large-file variants; Linux keeps the
 // explicit *64 forms for legacy 32-bit off_t distributions.
 #if defined(__APPLE__)
-using rex_off64_t = off_t;
-#define rex_fseeko64 fseeko
-#define rex_ftello64 ftello
-#define rex_ftruncate64 ftruncate
+using rt_off64_t = off_t;
+#define rt_fseeko64 fseeko
+#define rt_ftello64 ftello
+#define rt_ftruncate64 ftruncate
 #else
-using rex_off64_t = off64_t;
-#define rex_fseeko64 fseeko64
-#define rex_ftello64 ftello64
-#define rex_ftruncate64 ftruncate64
+using rt_off64_t = off64_t;
+#define rt_fseeko64 fseeko64
+#define rt_ftello64 ftello64
+#define rt_ftruncate64 ftruncate64
 #endif
 
-namespace rex {
+namespace runtime {
 
 std::string path_to_utf8(const std::filesystem::path& path) {
   return path.string();
 }
 
 std::u16string path_to_utf16(const std::filesystem::path& path) {
-  return rex::string::to_utf16(path.string());
+  return runtime::string::to_utf16(path.string());
 }
 
 std::filesystem::path to_path(const std::string_view source) {
@@ -71,7 +71,7 @@ std::filesystem::path to_path(const std::string_view source) {
 }
 
 std::filesystem::path to_path(const std::u16string_view source) {
-  return rex::string::to_utf8(source);
+  return runtime::string::to_utf8(source);
 }
 
 namespace filesystem {
@@ -98,7 +98,7 @@ std::filesystem::path GetExecutablePath() {
   std::error_code ec;
   std::filesystem::path canonical_path = std::filesystem::weakly_canonical(executable_path, ec);
   return ec ? std::filesystem::path(executable_path) : canonical_path;
-#elif REX_PLATFORM_ANDROID
+#elif RT_PLATFORM_ANDROID
   // /proc/self/exe is the zygote's app_process. The app's own code is this
   // shared library, extracted into the APK's native library folder next to
   // the GPU plugin.
@@ -124,16 +124,16 @@ std::filesystem::path GetExecutableFolder() {
 }
 
 std::filesystem::path GetAppRootFolder() {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // The "executable" is the zygote's app_process; the Android entry point
   // sets this to the app's external files folder, where the user copies the
   // game and the config.
-  if (auto root = rex::platform::env::get("REX_APP_ROOT")) {
+  if (auto root = runtime::platform::env::get("RT_APP_ROOT")) {
     return std::filesystem::path(*root);
   }
 #endif
   auto folder = GetExecutableFolder();
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // <root>/<name>.app/Contents/MacOS/<exe> -> <root>
   if (folder.filename() == "MacOS") {
     const auto contents = folder.parent_path();
@@ -146,7 +146,7 @@ std::filesystem::path GetAppRootFolder() {
   return folder;
 }
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 bool IsAndroidContentUri(const std::string_view source) {
   return source.substr(0, 10) == "content://";
 }
@@ -158,16 +158,16 @@ int OpenAndroidContentFileDescriptor(const std::string_view uri, const char* mod
   (void)mode;
   return -1;
 }
-#endif  // REX_PLATFORM_ANDROID
+#endif  // RT_PLATFORM_ANDROID
 
 std::filesystem::path GetUserFolder() {
   // get preferred data home
-  if (auto xdg = rex::platform::env::get("XDG_DATA_HOME")) {
+  if (auto xdg = runtime::platform::env::get("XDG_DATA_HOME")) {
     return std::filesystem::path(*xdg);
   }
 
   // if XDG_DATA_HOME not set, fallback to HOME directory
-  if (auto home = rex::platform::env::get("HOME")) {
+  if (auto home = runtime::platform::env::get("HOME")) {
     return std::filesystem::path(*home) / ".local" / "share";
   }
 
@@ -192,11 +192,11 @@ FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
 }
 
 bool Seek(FILE* file, int64_t offset, int origin) {
-  return rex_fseeko64(file, rex_off64_t(offset), origin) == 0;
+  return rt_fseeko64(file, rt_off64_t(offset), origin) == 0;
 }
 
 int64_t Tell(FILE* file) {
-  return int64_t(rex_ftello64(file));
+  return int64_t(rt_ftello64(file));
 }
 
 bool TruncateStdioFile(FILE* file, uint64_t length) {
@@ -207,7 +207,7 @@ bool TruncateStdioFile(FILE* file, uint64_t length) {
   if (position < 0) {
     return false;
   }
-  if (rex_ftruncate64(fileno(file), rex_off64_t(length))) {
+  if (rt_ftruncate64(fileno(file), rt_off64_t(length))) {
     return false;
   }
   if (uint64_t(position) > length) {
@@ -367,4 +367,4 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
 }
 
 }  // namespace filesystem
-}  // namespace rex
+}  // namespace runtime

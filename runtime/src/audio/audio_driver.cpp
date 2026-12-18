@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/audio/audio_driver.h>
+#include <runtime/audio/audio_driver.h>
 
 #include <atomic>
 
-namespace rex::audio {
+namespace runtime::audio {
 
 namespace {
 std::atomic<int32_t> g_auto_device_sample_frames{0};
@@ -31,4 +31,4 @@ AudioDriver::AudioDriver(memory::Memory* memory) : memory_(memory) {}
 
 AudioDriver::~AudioDriver() = default;
 
-}  // namespace rex::audio
+}  // namespace runtime::audio

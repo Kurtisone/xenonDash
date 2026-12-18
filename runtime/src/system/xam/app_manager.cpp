@@ -6,13 +6,13 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/app_manager.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/app_manager.h>
 
-namespace rex {
+namespace runtime {
 namespace system {
 namespace xam {
 
@@ -53,4 +53,4 @@ X_HRESULT AppManager::DispatchMessageAsync(uint32_t app_id, uint32_t message, ui
 
 }  // namespace xam
 }  // namespace system
-}  // namespace rex
+}  // namespace runtime

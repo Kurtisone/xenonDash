@@ -8,7 +8,7 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/image_decode.h>
+#include <runtime/ui/image_decode.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -16,7 +16,7 @@
 #define STBI_NO_FAILURE_STRINGS
 #include <stb_image.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& out_width,
                                      int& out_height) {
@@ -39,4 +39,4 @@ std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& out_
   return result;
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

@@ -5,7 +5,7 @@ calls = collections.defaultdict(set)
 for f in glob.glob(sys.argv[1] + '/*_recomp.*.cpp'):
     cur = None
     for line in open(f):
-        m = re.match(r'DEFINE_REX_FUNC\((sub_[0-9A-F]{8})\)', line)
+        m = re.match(r'DEFINE_RT_FUNC\((sub_[0-9A-F]{8})\)', line)
         if m: cur = m.group(1); continue
         if cur:
             for c in re.findall(r'\b((?:__imp__)?\w+)\(ctx, base\)', line):

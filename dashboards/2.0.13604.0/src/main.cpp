@@ -1,4 +1,4 @@
-// dash - ReXGlue Recompiled Project
+// dash - Runtime Recompiled Project
 
 #include <cstdlib>
 #include <string>
@@ -29,4 +29,4 @@
   return true;
 }();
 
-REX_DEFINE_APP(dash, DashApp::Create)
+RT_DEFINE_APP(dash, DashApp::Create)
