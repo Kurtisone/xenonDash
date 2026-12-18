@@ -89,6 +89,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | `DASH_XAM_CONTENT=hle`, `DASH_XAM_GAMES=hle` | content / achievements family → HLE (comparison) |
 | `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | diagnostic (old behavior) |
 | `DASH_XAM_PACKAGES=hle`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
+| `DASH_VIDEO_MODES=WxH,…`, `DASH_VIDEO_START=WxH`, `DASH_VIDEO_LINK=1\|2\|3`, `DASH_AVPACK=n` | display: host modes forced (default `/sys/class/drm/*/modes` of connected outputs), mode announced at boot (⚠ 4:3 start = grey screen if announced non-wide), link type (1 = VGA fixed PC list), AV pack (6 VGA, 8 DVI, 4 DVI+A) |
 | `DASH_XEKEYS_STATUS=hex` | default 4 |
 | `DASH_XAM_TRACE_MODULE=n`, `DASH_XAM_EXPORTS=ords`, `DASH_XAM_ALT=nom` | `[xamtrace]`; addresses; other module |
 | `DASH_HUD_SHADERS`, `DASH_NGPU_SHADERS` | |

@@ -83,6 +83,8 @@ Escape Escape Escape Escape ~4 g ~6 @guide Down ~2 Return ~8 @signin Return ~12 
 Escape ~15
 """  # fin : fermeture du Guide puis repos, la charge se mesure hors du travail passager de la connexion
 
+# Écran hôte simulé (la liste des résolutions suit l'écran réel : DASH_VIDEO_MODES la fige pour la référence `resolutions`).
+MODES_PC = "640x480,848x480,1024x768,1280x720,1280x768,1280x1024,1360x768,1440x900,1680x1050,1920x1080"
 LOG_AFFICHAGE = (r"\[vd\] découverte de l'affichage", "découverte de l'affichage (liste des résolutions)")
 
 # Première mise en route d'une console neuve, sans capteur (dash.firstuse, branche manette) : 11 pages à la touche A, puis
@@ -106,7 +108,7 @@ STFS_DASHNUI = r"STFS read 1 file table blocks, but STFS headers expected 0"
 PARCOURS = {
     # « premiere » d'abord : il produit l'état « configuree » (--tout suit l'ordre de cette table)
     "premiere": Parcours(PREMIERE, etat="neuve", env=("DASH_FIRSTUSE=1", "DASH_KINECT=0"), garde="configuree"),
-    "menus": Parcours(MENUS, env=("DASH_KINECT=0",), exige=(LOG_AFFICHAGE,)),  # sans capteur : le vrai Kinect branché changerait les écrans
+    "menus": Parcours(MENUS, env=("DASH_KINECT=0", "DASH_VIDEO_MODES=" + MODES_PC), exige=(LOG_AFFICHAGE,)),  # sans capteur : le vrai Kinect branché changerait les écrans
     "squelette": Parcours(SQUELETTE, env=("DASH_KINECT_REPLAY={work}/kinect/rec6", "DASH_KINECT_REPLAY_MS=133"),
                           suivi_min=90, tolere=(STFS_DASHNUI,), besoin="kinect/rec6"),
 }
