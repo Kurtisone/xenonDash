@@ -20,6 +20,18 @@
 // sans rien ajouter : ne pas l'appeler revient au même.
 // DASH_VIDEO_DISCOVERY=0 rétablit les stubs du runtime (comparaison).
 //
+// Détection de l'écran hôte (Deck 18/12 : liste PC fixe de 10 modes, « Screen Format » grisé). Les modes viennent maintenant de
+// l'écran réel (HostModes : /sys/class/drm/*/modes des sorties connectées, `DASH_VIDEO_MODES=1280x720,1920x1080` pour forcer) :
+//  - prise DVI (XGetAVPack 8, intitulé « DVI » dans les réglages), liaison 2 sans indicateur 0x100 → type 3 de sub_9225D778 :
+//    liste construite par VdEnumerateVideoModes, et « Screen Format » activé (mesuré banc 18/12 : grisé en VGA/liaison 1) ;
+//  - VdEnumerateVideoModes(rappel 0x9225CB30, contexte) appelle le rappel du Dashboard pour chaque mode hôte (struct invitée :
+//    +2 largeur u16, +4 hauteur u16, +8 fréquence f32 = 60 exigée ±1, +12 indicateurs : bit 2 = progressif ; sub_9225CB30 ajoute
+//    à la liste 0x92979580, compteur 0x92953B4C, 20 au plus). Le rappel n'accepte que les modes de la table 0x9201D330 (10 entrées
+//    de 8 octets : largeur u16, hauteur u16, 0x02C8, indicateurs u16, 1080 = hauteur négative) : cette table est réécrite avec les
+//    modes hôte (au plus 10 : l'écran natif, 1280x720, 1920x1080 si l'écran le permet, puis les plus grands) ;
+//  - mode « réel » (VdQueryRealVideoMode) = mode configuré, ramené à la liste si absent.
+// DASH_AVPACK / DASH_VIDEO_LINK remplacent la prise et la liaison (mesure) ; DASH_VIDEO_LINK=1 rétablit la liste PC fixe VGA.
+//
 // Changement de résolution (Paramètres > Console Settings > Display > Screen Resolution, mesure du 2026-11-27) : le Dashboard
 // (sub_9225EC80) appelle VdSetDisplayModeOverride(f1 = fréquence, r3 = largeur, r4 = hauteur) ; un retour nul signifie « mode refusé » et
 // il remet aussitôt les réglages (XConfig 3/0x15 et 3/0x0A, vus dans le journal) sans afficher la confirmation : choisir 1080 « ne faisait
@@ -30,15 +42,25 @@
 // (0, 0) revient au mode configuré du runtime. Le rendu natif ne change pas : le Dashboard dessine toujours dans son tampon de 1280x720
 // (le matériel le met à l'échelle) et la fenêtre hôte reste telle quelle.
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 #include <runtime/ppc/function.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
 
 #include "kernel_runtime_fn.h"
 
@@ -52,10 +74,38 @@ struct ModeOverride {
 };
 ModeOverride g_override;
 
+// DASH_VIDEO_START=WxH : mode annoncé dès le démarrage (mesure : « Screen Format » selon le mode courant).
+void InitOverrideFromEnv() {
+  static const bool once = [] {
+    unsigned w = 0, h = 0;
+    if (const char* e = std::getenv("DASH_VIDEO_START"); e && std::sscanf(e, "%ux%u", &w, &h) == 2 && w && h) {
+      g_override.height.store(h);
+      g_override.refresh.store(60.f);
+      g_override.width.store(w);
+    }
+    return true;
+  }();
+  (void)once;
+}
+
 constexpr uint32_t kAvPackVga = 6;          // valeur du XGetAVPack du runtime (variante sans XAM)
+constexpr uint32_t kAvPackDvi = 8;          // « DVI » dans les réglages (« Screen Format » activé avec une liaison 2/3)
+constexpr uint32_t kPcTable = 0x9201D330;   // table des modes acceptés par le rappel d'énumération (10 x 8 octets)
+constexpr uint32_t kModeCount = 0x92953B4C; // compteur de la liste construite (tête 0x92953B48 + 4)
+constexpr int kTableEntries = 10;
 constexpr uint32_t kDiscoverySize = 35;     // taille passée par tous les appelants (dash.xex et XAM)
 constexpr uint32_t kLinkOffset = 29;        // u32 grand-boutiste non aligné : type de liaison
 constexpr uint32_t kLinkVga = 1;
+constexpr uint32_t kLinkDvi = 2;
+
+uint32_t EnvU32(const char* name, uint32_t def) {
+  const char* e = std::getenv(name);
+  return (e && *e) ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : def;
+}
+uint32_t LinkType() { return EnvU32("DASH_VIDEO_LINK", kLinkDvi); }
+
+// Écran large = au moins 3:2 (16:10, 16:9, 5:3) ; 4:3 et 5:4 = normal.
+bool IsWide(uint32_t w, uint32_t h) { return w * 10 >= h * 15; }
 
 bool Enabled() {
   static const bool on = [] {
@@ -63,6 +113,101 @@ bool Enabled() {
     return !(e && *e == '0');
   }();
   return on;
+}
+struct Mode {
+  uint32_t w, h;
+};
+
+// Modes de l'écran hôte : sorties DRM connectées, ou DASH_VIDEO_MODES. Écran en portrait (Deck : 800x1280) : largeur et hauteur échangées.
+std::vector<Mode> ParseModes(const std::string& text, char sep) {
+  std::vector<Mode> out;
+  std::stringstream ss(text);
+  std::string tok;
+  while (std::getline(ss, tok, sep)) {
+    unsigned w = 0, h = 0;
+    if (std::sscanf(tok.c_str(), "%ux%u", &w, &h) == 2 && w >= 320 && h >= 200) {
+      if (w < h) std::swap(w, h);
+      out.push_back({w, h});
+    }
+  }
+  return out;
+}
+
+std::vector<Mode> DetectHostModes() {
+  std::vector<Mode> raw;
+  if (const char* e = std::getenv("DASH_VIDEO_MODES"); e && *e) {
+    raw = ParseModes(e, ',');
+  } else {
+    std::error_code ec;
+    for (const auto& d : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+      std::ifstream st(d.path() / "status");
+      std::string state;
+      if (!st || !std::getline(st, state) || state != "connected") continue;
+      std::ifstream md(d.path() / "modes");
+      std::string line;
+      while (md && std::getline(md, line)) {
+        auto m = ParseModes(line, '\n');
+        raw.insert(raw.end(), m.begin(), m.end());
+      }
+    }
+  }
+  // Sans écran identifiable (banc Xvfb, session sans DRM) : les modes classiques de la liste PC, jusqu'au 1080p.
+  if (raw.empty()) raw = {{640, 480}, {848, 480}, {1024, 768}, {1280, 720}, {1280, 768}, {1280, 1024}, {1360, 768}, {1440, 900}, {1680, 1050}, {1920, 1080}};
+  uint32_t nw = 0, nh = 0;  // écran natif = le plus grand mode listé
+  for (const auto& m : raw)
+    if (static_cast<uint64_t>(m.w) * m.h > static_cast<uint64_t>(nw) * nh) nw = m.w, nh = m.h;
+  // Modes de la table du Dashboard utilisables en plus des modes hôte (plus petits que le natif) : repli sur écran plus grand.
+  std::vector<Mode> all = raw;
+  for (const Mode& c : std::vector<Mode>{{640, 480}, {1024, 768}, {1280, 720}, {1920, 1080}})
+    if (c.w <= nw && c.h <= nh) all.push_back(c);
+  std::vector<Mode> uniq;
+  for (const auto& m : all) {
+    if (m.w > nw || m.h > nh || m.w < 640 || m.h < 480 || m.w > 7680 || m.h > 4320) continue;
+    if (std::none_of(uniq.begin(), uniq.end(), [&](const Mode& u) { return u.w == m.w && u.h == m.h; })) uniq.push_back(m);
+  }
+  if (uniq.empty()) uniq.push_back({1280, 720});
+  auto area = [](const Mode& m) { return static_cast<uint64_t>(m.w) * m.h; };
+  auto rank = [&](const Mode& m) -> uint64_t {  // plus petit = gardé en premier
+    if (m.w == nw && m.h == nh) return 0;
+    if (m.w == 1280 && m.h == 720) return 1;
+    if (m.w == 1920 && m.h == 1080) return 2;
+    if (m.w == 640 && m.h == 480) return 3;
+    return 4 + (UINT64_C(1) << 40) / std::max<uint64_t>(area(m), 1);  // les plus grands d'abord
+  };
+  std::sort(uniq.begin(), uniq.end(), [&](const Mode& a, const Mode& b) { return rank(a) < rank(b); });
+  if (uniq.size() > static_cast<size_t>(kTableEntries)) uniq.resize(kTableEntries);
+  std::sort(uniq.begin(), uniq.end(), [](const Mode& a, const Mode& b) { return a.w < b.w || (a.w == b.w && a.h < b.h); });
+  return uniq;
+}
+
+const std::vector<Mode>& HostModes() {
+  static const std::vector<Mode> modes = [] {
+    auto v = DetectHostModes();
+    std::string list;
+    for (const auto& m : v) list += (list.empty() ? "" : " ") + std::to_string(m.w) + "x" + std::to_string(m.h);
+    RTLOG_INFO("[vd] modes de l'écran hôte retenus : {}", list);
+    return v;
+  }();
+  return modes;
+}
+
+void Put16(uint8_t* base, uint32_t addr, uint16_t v) {
+  v = __builtin_bswap16(v);
+  std::memcpy(base + addr, &v, 2);
+}
+
+// Réécrit la table 0x9201D330 avec les modes hôte (entrées au-delà : copie de la dernière, jamais ajoutée : le rappel n'est appelé
+// que pour les modes hôte). Hauteur 1080 = négative (progressif), indicateur 0x8000 = grand écran (16:10 et plus large).
+void WriteModeTable(uint8_t* base) {
+  const auto& modes = HostModes();
+  for (int i = 0; i < kTableEntries; ++i) {
+    const Mode& m = modes[std::min<size_t>(i, modes.size() - 1)];
+    const uint32_t a = kPcTable + 8 * i;
+    Put16(base, a, static_cast<uint16_t>(m.w));
+    Put16(base, a + 2, static_cast<uint16_t>(m.h == 1080 ? static_cast<uint16_t>(-1080) : m.h));
+    Put16(base, a + 4, 0x02C8);
+    Put16(base, a + 6, static_cast<uint16_t>(0x2000 | (IsWide(m.w, m.h) ? 0x8000 : 0)));
+  }
 }
 }  // namespace
 
@@ -72,7 +217,7 @@ RT_HOOK_RAW(__imp__HalGetCurrentAVPack) {
     rt(ctx, base);
     return;
   }
-  ctx.r3.u64 = kAvPackVga;
+  ctx.r3.u64 = EnvU32("DASH_AVPACK", LinkType() == kLinkVga ? kAvPackVga : kAvPackDvi);
 }
 
 RT_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
@@ -95,11 +240,12 @@ RT_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
   }
   uint8_t* d = base + p;
   std::memset(d + 4, 0, kDiscoverySize - 4);  // jamais au-delà des 35 octets : le reste appartient à l'appelant
-  const uint32_t link = __builtin_bswap32(kLinkVga);
+  const uint32_t link = __builtin_bswap32(LinkType());
   std::memcpy(d + kLinkOffset, &link, 4);
+  if (LinkType() != kLinkVga) WriteModeTable(base);
   if (!logged.exchange(true))
-    RTLOG_INFO("[vd] découverte de l'affichage : liaison VGA (+29 = {}), prise AV {} (lr {:08X})", kLinkVga, kAvPackVga,
-                static_cast<uint32_t>(ctx.lr));
+    RTLOG_INFO("[vd] découverte de l'affichage : liaison {} (+29), prise AV {} (lr {:08X})", LinkType(),
+                EnvU32("DASH_AVPACK", LinkType() == kLinkVga ? kAvPackVga : kAvPackDvi), static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
 }
 
@@ -116,6 +262,7 @@ RT_HOOK_RAW(__imp__VdQueryRealVideoMode) {
 static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
   static PPCFunc* rt_mode = dash::RuntimeFunction("__imp__VdQueryVideoMode");
   const uint32_t p = ctx.r3.u32;
+  InitOverrideFromEnv();
   rt_mode(ctx, base);
   const uint32_t w = g_override.width.load(), h = g_override.height.load();
   if (!Enabled() || !p || !w) return;
@@ -126,7 +273,7 @@ static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
   put32(0, w);
   put32(4, h);
   put32(8, 0);                                  // entrelacé
-  put32(12, w * 3 >= h * 4 ? 1 : 0);            // écran large
+  put32(12, w * 3 >= h * 4 ? 1 : 0);            // écran large (4:3 compris : annoncé « normal », le Dashboard ne dessine plus : écran gris, banc 18/12)
   put32(16, (w >= 1280 || h >= 720) ? 1 : 0);   // haute définition
   float hz = g_override.refresh.load();
   if (hz <= 0.f) hz = 60.f;
@@ -139,6 +286,7 @@ RT_HOOK_RAW(__imp__VdQueryVideoMode) { QueryMode(ctx, base); }
 
 RT_HOOK_RAW(__imp__VdQueryVideoFlags) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryVideoFlags");
+  InitOverrideFromEnv();
   const uint32_t w = g_override.width.load();
   if (!Enabled() || !w) {
     rt(ctx, base);
@@ -173,4 +321,50 @@ RT_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
   g_override.width.store(w);
   RTLOG_INFO("[vd] VdSetDisplayModeOverride({}x{}, {:.1f} Hz) : mode annoncé (lr {:08X})", w, h, hz, static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
+}
+
+// VdEnumerateVideoModes(rappel, contexte) : appelé par sub_9225E1A8 juste après la découverte (liaison 2/3, indicateur 0x100 absent :
+// la liste est celle que le rappel construit). Chaque mode hôte est présenté au rappel du Dashboard (struct de 16 octets sur la pile
+// invitée, sous le cadre de l'appelant). Retour : 0 (succès).
+RT_HOOK_RAW(__imp__VdEnumerateVideoModes) {
+  static PPCFunc* rt = dash::RuntimeFunction("__imp__VdEnumerateVideoModes");
+  const uint32_t cb = ctx.r3.u32, user = ctx.r4.u32;
+  if (!Enabled() || LinkType() == kLinkVga || !cb) {
+    rt(ctx, base);
+    return;
+  }
+  auto* ks = RT_KERNEL_STATE();
+  PPCFunc* fn = ks ? ks->function_dispatcher()->GetFunction(cb) : nullptr;
+  if (!fn) {
+    RTLOG_WARN("[vd] VdEnumerateVideoModes : rappel {:08X} absent", cb);
+    ctx.r3.u64 = 0xC0000001u;
+    return;
+  }
+  int n = 0;
+  for (const Mode& m : HostModes()) {
+    PPCContext c = ctx;
+    const uint32_t sp = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+    c.r1.u64 = sp - 0x100;
+    uint8_t* s = base + sp;
+    std::memset(s, 0, 16);
+    Put16(base, sp + 2, static_cast<uint16_t>(m.w));
+    Put16(base, sp + 4, static_cast<uint16_t>(m.h));
+    const float hz = 60.f;
+    uint32_t bits;
+    std::memcpy(&bits, &hz, 4);
+    bits = __builtin_bswap32(bits);
+    std::memcpy(s + 8, &bits, 4);
+    // indicateurs : bit 0x4 (progressif) refusé par les types 1/3 (mesure banc 18/12) ; bit 0x2 = format 4:3 (entrée sans 0x8000)
+    const uint32_t flags = __builtin_bswap32(IsWide(m.w, m.h) ? 0u : 2u);
+    std::memcpy(s + 12, &flags, 4);
+    c.r3.u64 = sp;
+    c.r4.u64 = user;
+    c.lr = ctx.lr;
+    fn(c, base);
+    ++n;
+  }
+  uint32_t count;
+  std::memcpy(&count, base + kModeCount, 4);
+  RTLOG_INFO("[vd] VdEnumerateVideoModes : {} modes présentés au rappel {:08X}, liste construite : {}", n, cb, __builtin_bswap32(count));
+  ctx.r3.u64 = 0;
 }

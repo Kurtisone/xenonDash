@@ -36,6 +36,7 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 | | État |
 |---|---|
 | Dashboard Kinect : hub, My Xbox, Xbox LIVE (hors ligne), Game Library, succès, navigation | fonctionne |
+| Console Settings > Display : résolutions détectées sur votre écran (liste du Dashboard), « Screen Format » en modes 4:3 | fonctionne au banc ; à confirmer sur Steam Deck. Le rendu reste en 1280x720, mis à l'échelle par la fenêtre ; `F11` règle le plein écran |
 | Profil local, création de profil et connexion comme sur console (clavier virtuel, fenêtres XAM) | fonctionne (hors ligne) |
 | Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
