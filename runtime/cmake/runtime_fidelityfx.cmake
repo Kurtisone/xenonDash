@@ -1,7 +1,7 @@
 # runtime_fidelityfx.cmake — Optional AMD FidelityFX integration via FetchContent
 #
 # Expects RUNTIME_ENABLE_FIDELITYFX to be set before inclusion.
-# On success, creates amd_fidelityfx_vk and/or amd_fidelityfx_dx12 targets
+# On success, creates the amd_fidelityfx_vk target
 # and sets RUNTIME_FIDELITYFX_SOURCE_DIR to the fetched SDK root.
 
 if(NOT RUNTIME_ENABLE_FIDELITYFX)
@@ -62,46 +62,7 @@ set(RUNTIME_FIDELITYFX_SOURCE_DIR "${fidelityfx_SOURCE_DIR}" CACHE INTERNAL
     "Root of the fetched FidelityFX SDK source tree")
 
 # ── Backend selection ────────────────────────────────────────────────────
-set(RUNTIME_FIDELITYFX_BACKEND "auto" CACHE STRING
-    "FidelityFX backend to build (auto, vk, dx12)")
-set_property(CACHE RUNTIME_FIDELITYFX_BACKEND PROPERTY STRINGS auto vk dx12)
-set(_runtime_fidelityfx_backend "${RUNTIME_FIDELITYFX_BACKEND}")
-string(TOLOWER "${_runtime_fidelityfx_backend}" _runtime_fidelityfx_backend)
-
-if(_runtime_fidelityfx_backend STREQUAL "auto")
-    if(WIN32 AND RUNTIME_USE_D3D12)
-        set(_runtime_fidelityfx_backend "dx12")
-    elseif(RUNTIME_USE_VULKAN)
-        set(_runtime_fidelityfx_backend "vk")
-    elseif(RUNTIME_USE_D3D12)
-        set(_runtime_fidelityfx_backend "dx12")
-    endif()
-endif()
-
-if(_runtime_fidelityfx_backend STREQUAL "vk")
-    if(NOT RUNTIME_USE_VULKAN)
-        message(FATAL_ERROR
-            "RUNTIME_FIDELITYFX_BACKEND=vk requires RUNTIME_USE_VULKAN=ON")
-    endif()
-    set(FFX_API_BACKEND VK_X64 CACHE STRING "" FORCE)
-elseif(_runtime_fidelityfx_backend STREQUAL "dx12")
-    if(NOT RUNTIME_USE_D3D12)
-        message(FATAL_ERROR
-            "RUNTIME_FIDELITYFX_BACKEND=dx12 requires RUNTIME_USE_D3D12=ON")
-    endif()
-    set(FFX_API_BACKEND DX12_X64 CACHE STRING "" FORCE)
-elseif(_runtime_fidelityfx_backend STREQUAL "")
-    message(FATAL_ERROR "FidelityFX requires a supported graphics backend")
-else()
-    message(FATAL_ERROR
-        "Invalid RUNTIME_FIDELITYFX_BACKEND='${RUNTIME_FIDELITYFX_BACKEND}' "
-        "(expected auto, vk, or dx12)")
-endif()
-
-if(RUNTIME_USE_VULKAN AND RUNTIME_USE_D3D12)
-    message(STATUS
-        "FidelityFX backend selected for this build: ${_runtime_fidelityfx_backend}")
-endif()
+set(FFX_API_BACKEND VK_X64 CACHE STRING "" FORCE)
 
 # ── Build FidelityFX ─────────────────────────────────────────────────────
 set(FFX_API_ENABLE_FRAMEGEN_PROVIDER OFF CACHE BOOL "" FORCE)
@@ -118,11 +79,6 @@ add_subdirectory("${fidelityfx_SOURCE_DIR}/ffx-api" "${fidelityfx_BINARY_DIR}/ff
 # needed on the exported interface.
 if(TARGET amd_fidelityfx_vk)
     set_target_properties(amd_fidelityfx_vk PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES ""
-    )
-endif()
-if(TARGET amd_fidelityfx_dx12)
-    set_target_properties(amd_fidelityfx_dx12 PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES ""
     )
 endif()

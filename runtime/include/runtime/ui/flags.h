@@ -39,15 +39,6 @@ RTCVAR_DECLARE(int32_t, video_mode_height);
 RTCVAR_DECLARE(double, video_mode_refresh_rate);
 RTCVAR_DECLARE(std::string, resolution);
 
-#if RT_HAS_D3D12
-RTCVAR_DECLARE(bool, d3d12_debug);
-RTCVAR_DECLARE(bool, d3d12_break_on_error);
-RTCVAR_DECLARE(bool, d3d12_break_on_warning);
-RTCVAR_DECLARE(int32_t, d3d12_adapter);
-RTCVAR_DECLARE(int32_t, d3d12_queue_priority);
-RTCVAR_DECLARE(bool, d3d12_allow_variable_refresh_rate_and_tearing);
-#endif  // RT_HAS_D3D12
-
 #if RT_HAS_VULKAN
 RTCVAR_DECLARE(bool, vulkan_log_debug_messages);
 RTCVAR_DECLARE(bool, vulkan_allow_present_mode_immediate);

@@ -143,10 +143,6 @@ if(WIN32)
     target_compile_definitions(runtime PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-if(RUNTIME_USE_D3D12)
-    target_link_libraries(runtime PUBLIC dxc-headers)
-    target_compile_definitions(runtime PUBLIC RT_HAS_D3D12=1)
-endif()
 if(RUNTIME_USE_VULKAN)
     target_link_libraries(runtime PUBLIC
         Vulkan::Headers
