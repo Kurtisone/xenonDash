@@ -217,12 +217,13 @@ def xenosrecomp_id():
     return h.hexdigest()[:12]
 
 
-KEEP_CACHES = 2   # cles de cache conservees par jeu (la plus recente est toujours gardee) ; XD_KEEP_CACHES pour changer
+KEEP_CACHES = 1   # cles de cache conservees par jeu, courante comprise (une ancienne cle pese 0,4 a 0,6 Go) ; XD_KEEP_CACHES pour changer
 
 
-def purge_old_caches(title_id, current, keep=None):
+def purge_old_caches(title_id, current, keep=None, after_success=False):
     """Supprime les anciennes cles de cache d'un jeu : au-dela de `keep` (defaut 2) cles construites (build.ok), et toutes les
-    cles inachevees (echec, construction interrompue) sauf la plus recente ; `current` toujours gardee. A appeler sous
+    cles inachevees (echec, construction interrompue) sauf la plus recente (aucune apres un succes : `current` est alors
+    construite) ; `current` toujours gardee. A appeler sous
     build.lock du jeu : aucune autre construction de ce jeu n'est alors en cours, une cle sans build.ok est donc finie."""
     keep = max(1, int(os.environ.get("XD_KEEP_CACHES", keep or KEEP_CACHES)))
     gdir = os.path.join(data_home(), "games", title_id)
@@ -238,7 +239,7 @@ def purge_old_caches(title_id, current, keep=None):
             failed.append((os.path.getmtime(d), n))
     done.sort(reverse=True)
     failed.sort(reverse=True)
-    drop = [(n, "construite") for _, n in done[max(0, keep - 1):]] + [(n, "inachevee") for _, n in failed[1:]]
+    drop = [(n, "construite") for _, n in done[max(0, keep - 1):]] + [(n, "inachevee") for _, n in failed[0 if after_success else 1:]]
     for n, kind in drop:
         shutil.rmtree(os.path.join(gdir, n), ignore_errors=True)
         log(f"ancienne cle de cache {kind} supprimee : {n}")
@@ -1131,7 +1132,7 @@ class Build:
                           open(os.path.join(self.cache, "build.ok"), "w"), indent=1)
             if self.stages == STAGES:
                 try:
-                    purge_old_caches(info["title_id"], self.key)
+                    purge_old_caches(info["title_id"], self.key, after_success=True)
                 except OSError as e:
                     log(f"purge des anciens caches ignoree : {e}")
             prog.update(done=True, percent=100.0, message="termine", stage_times=self.t)
