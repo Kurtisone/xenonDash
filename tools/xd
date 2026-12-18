@@ -315,6 +315,14 @@ def c_radv(a):
     if a.installe:
         radv.installe()
         return
+    if a.appimage:
+        cmd_ai = [sys.executable, "-I", os.path.join(ICI, "radv_appimage.py"), "--secs", str(a.secs)]
+        if a.appimage != "auto":
+            cmd_ai += ["--appimage", a.appimage]
+        if a.out:
+            cmd_ai += ["--out", a.out]
+        sh(cmd_ai)
+        return
     base = racine_principale()
     ref = a.data_ref or os.path.join(base, "work/banc/refs", VERSION, "donnees")
     if not os.path.isdir(ref):
@@ -598,6 +606,7 @@ def main():
     p.add_argument("--env", action="append", default=[], help="K=V ajouté à l'environnement de dash")
     p.add_argument("--out", help="copie de la capture PNG")
     p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
+    p.add_argument("--appimage", nargs="?", const="auto", help="teste l'AppImage construite (--no-fullscreen --checklist, journal, enregistrement ; copie des données de ~/.local/share/xenondash) au lieu de dash ; f = chemin (défaut : out/appimage puis ~/XenonDash)")
     p.add_argument("--installe", action="store_true", help="télécharge weston + pulseaudio dans ~/.cache/xenondash/radv (automatique au premier lancement) puis quitte")
     p = cmd("png", c_png, "PPM (ou XWD) vers PNG")
     p.add_argument("entree")

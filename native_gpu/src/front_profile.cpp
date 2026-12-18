@@ -579,6 +579,13 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       if (unsupported) {
         static int warned = 0;
         if (warned++ < 3) NGPU_ERR("plan de coupe utilisateur non aligne sur les axes : ignore");
+        static int detailed = 0;
+        if (std::getenv("DASH_NGPU_DIAG") && detailed++ < 12) {  // mesure : quels plans, quel dessin (lien avec le Picture blanc du Tuner ?)
+          std::fprintf(stderr, "[ngpu] plan oblique : dessin %llu vs %08X ps %08X masque %02X cntl %08X", (unsigned long long)g.draws, vs_obj, ps_obj, enabled, clip);
+          for (int i = 0; i < 6; ++i)
+            if (enabled >> i & 1) std::fprintf(stderr, " | p%d (%g %g %g %g)", i, planes[4 * i], planes[4 * i + 1], planes[4 * i + 2], planes[4 * i + 3]);
+          std::fprintf(stderr, "\n");
+        }
       }
       if (lo[0] > hi[0] || lo[1] > hi[1]) empty = true;
       if (empty) { ++g.clipped; return; }
