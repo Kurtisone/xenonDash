@@ -196,3 +196,10 @@ void SwitchTo(Title next) {
 }
 
 }  // namespace dash::titleswap
+
+// Seuil mmap fixe : le seuil dynamique de glibc monte à chaque gros bloc libéré, les tampons suivants (décodage, pipelines d'un titre)
+// viennent alors des arènes et les fragmentent : anon 128→200 Mo sur 6 swaps, contre 114→151 Mo (mesuré 18/12). Une variable
+// MALLOC_MMAP_THRESHOLD_ de l'utilisateur prime.
+__attribute__((constructor)) static void FixMmapThreshold() {
+  if (!getenv("MALLOC_MMAP_THRESHOLD_")) mallopt(M_MMAP_THRESHOLD, 1 << 20);
+}
