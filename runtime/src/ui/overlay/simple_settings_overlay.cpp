@@ -54,7 +54,7 @@ constexpr std::array<std::string_view, 7> kCoreSimpleSettingsCvars = {
 // Optional cvars persisted when the host defines them (HasCvar-gated: app
 // cvars like the native-renderer knobs don't exist in every embedder, and
 // backend/platform cvars don't exist in every build).
-constexpr std::array<std::string_view, 24> kOptionalSimpleSettingsCvars = {
+constexpr std::array<std::string_view, 25> kOptionalSimpleSettingsCvars = {
     "skate3_native_render_scene",
     "skate3_native_render_scene_msaa",
     "skate3_native_render_scene_shadows",
@@ -72,6 +72,7 @@ constexpr std::array<std::string_view, 24> kOptionalSimpleSettingsCvars = {
     "skate3_draw_distance_stream_probe",
     "show_fps_counter",
     "monitor",
+    "fullscreen_exclusive",
     "mnk_sensitivity",
     "hid_rumble_enabled",
     "menu_chord",
@@ -489,6 +490,17 @@ int StreamProbeIndexFromCvar() {
 bool HasRendererChoice() {
   return HasCvar("skate3_native_render_scene") && HasCvar("skate3_native_render") &&
          runtime::cvar::Query<bool>("skate3_native_render");
+}
+
+// Window mode as on a PC game: 0 = windowed, 1 = borderless (desktop-sized
+// window without decorations), 2 = fullscreen (exclusive, display mode switch).
+constexpr std::array<const char*, 3> kWindowModeLabels = {"Windowed", "Borderless", "Fullscreen"};
+
+int WindowModeFromCvars() {
+  if (!runtime::cvar::Query<bool>("fullscreen")) {
+    return 0;
+  }
+  return runtime::cvar::Query<bool>("fullscreen_exclusive") ? 2 : 1;
 }
 
 int MonitorIndexFromCvar() {
@@ -1019,7 +1031,7 @@ void SimpleSettingsDialog::LoadSettingsFromCvars() {
   audio_buffer_index_ = AudioBufferIndexFromCvar();
   language_index_ = LanguageIndexFromCvar();
   field_of_view_ = FieldOfViewFromCvar();
-  fullscreen_ = runtime::cvar::Query<bool>("fullscreen");
+  window_mode_index_ = WindowModeFromCvars();
   vsync_ = runtime::cvar::Query<bool>("vsync");
   tearing_ = TearingFromCvar();
   mnk_mode_ = runtime::cvar::Query<bool>("mnk_mode");
@@ -1071,7 +1083,7 @@ bool SimpleSettingsDialog::HasSettingsChanges() const {
          (HasCvar("audio_device_sample_frames") &&
           audio_buffer_index_ != AudioBufferIndexFromCvar()) ||
          (HasCvar("user_language") && language_index_ != LanguageIndexFromCvar()) ||
-         fullscreen_ != runtime::cvar::Query<bool>("fullscreen") ||
+         window_mode_index_ != WindowModeFromCvars() ||
          vsync_ != runtime::cvar::Query<bool>("vsync") ||
          tearing_ != TearingFromCvar() ||
          mnk_mode_ != runtime::cvar::Query<bool>("mnk_mode") ||
@@ -1180,7 +1192,8 @@ void SimpleSettingsDialog::SaveVideo() {
           std::to_string(kFrameCapRates[frame_cap_index_ - FrameCapRateBaseIndex()]));
     }
   }
-  SetBoolCvar("fullscreen", fullscreen_);
+  SetBoolCvar("fullscreen_exclusive", window_mode_index_ == 2);
+  SetBoolCvar("fullscreen", window_mode_index_ != 0);
   if (HasCvar("skate3_ultrawide")) {
     SetBoolCvar("skate3_ultrawide", aspect_ratio_index_ != 0);
   }
@@ -1396,11 +1409,19 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
       {
         RowSpec row;
         row.kind = RowSpec::kEnum;
-        row.label = "Fullscreen";
-        row.desc = "Borderless fullscreen presentation instead of a window.";
-        row.options = {"Off", "On"};
-        row.flag = &fullscreen_;
-        row.reset = [this] { fullscreen_ = CvarDefaultBool("fullscreen", true); };
+        row.label = "Window mode";
+        row.desc =
+            "Windowed: resizable window with borders. Borderless: desktop-sized window "
+            "without borders (fast alt-tab). Fullscreen: exclusive, switches the display mode.";
+        for (const char* label : kWindowModeLabels) {
+          row.options.push_back(label);
+        }
+        row.index = &window_mode_index_;
+        row.reset = [this] {
+          window_mode_index_ = !CvarDefaultBool("fullscreen", true)
+                                   ? 0
+                                   : (CvarDefaultBool("fullscreen_exclusive", false) ? 2 : 1);
+        };
         rows.push_back(std::move(row));
       }
       if (HasCvar("monitor")) {
