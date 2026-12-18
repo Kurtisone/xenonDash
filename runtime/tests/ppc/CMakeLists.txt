@@ -35,7 +35,7 @@ add_custom_command(
     OUTPUT ${PPC_GEN_DIR}/ppc_test_functions.cpp
            ${PPC_GEN_DIR}/ppc_test_cases.cpp
            ${PPC_GEN_DIR}/ppc_test_decls.h
-    COMMAND $<TARGET_FILE:runtime> recompile-tests
+    COMMAND $<TARGET_FILE:runtime_cli> recompile-tests
             --output=${PPC_GEN_DIR}
             --bin-dir=${PPC_BIN_DIR}
             --asm-dir=${CMAKE_CURRENT_SOURCE_DIR}/asm

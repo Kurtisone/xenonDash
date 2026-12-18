@@ -1,0 +1,5 @@
+XenonDash runtime (`runtime/`)
+
+Origin: fork of ReXGlue SDK (https://github.com/rexglue/rexglue-sdk), itself derived from Xenia.
+Last upstream state merged: v0.12 (880528c8). Since 2026-12-18 independent: no upstream tracking, code renamed `runtime`.
+Original licences kept: `runtime/LICENSE`, plus per-directory licences in `runtime/thirdparty/` (see `runtime/thirdparty/VENDORED.md`).

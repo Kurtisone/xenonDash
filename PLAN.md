@@ -4,7 +4,7 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 
 ## Decisions
 
-- Runtime: derived Runtime `runtime/`; XAM recompiled if full `xam.xex`, else HLE (6770).
+- Runtime: own `runtime/` (independent fork of ReXGlue since 18/12, no upstream tracking, `NOTICE`); XAM recompiled if full `xam.xex`, else HLE (6770).
 - Native GPU (`ngpu_core`); game w/o native rendering = refused; Xenia/`xenos` = oracle.
 - Optical drive empty and silent (simulation removed); games via `~/XenonDash/Games`.
 - GPL-3.0; recompiled binaries = personal use, never published.
@@ -43,7 +43,7 @@ Goal: every XAM export served by recompiled `xam.xex`; every `xboxkrnl` export i
 ## Maintenance
 
 - ✓ 15/12: `dashboards/2.0.13604.0/avatar/generated/` no longer versioned (`tools/xd build` runs `runtime codegen avatar_manifest.toml`, ~3 s, byte-identical); still in git history (purge = force-push, user decision).
-- ✓ Upstream Runtime v0.12 (`880528c8`): targeted merge done 3/12 (batches 1-3; rejected: v0.12 object/thread model, `b5c771f9` fabricated cert, signature already served by `kernel_localkey.cpp`); runtime tests 1707/1707; detail → `historique/plan-2026-12.md` « Entretien ». Track: `git fetch --no-tags https://github.com/runtime/runtime-sdk main:refs/amont/main` (⚠ without `--no-tags`: 40 upstream tags imported).
+- ✓ Last upstream ReXGlue merge: v0.12 (`880528c8`, 3/12). 18/12: fork independent, `xd amont` + `refs/amont/*` removed, everything renamed `runtime` (namespace `runtime::`, sub-namespace `exec`, macros `RT_*`, options `RUNTIME_*`, tool `bin/runtime`).
 - ~ Upstream v0.14.0 (`54dc932a`, 183 commits) reviewed 10/12: ported a114a9b6 (zero delay = yield, POSIX priority compare), 0eec4fa7 (`NtOpenFile` 6 args), 1266bae5 (`NtRemoveIoCompletion` 64-bit timeout), 43c2983d (FP mode reset after mid-asm hook); runtime 1722/1722, suite OK. 15/12: ported e2d2bee9 (events return previous state, `Event::Set/Reset/Pulse` → bool), f6681467 partial (semaphore count written on success only, `NtCancelTimer` 1 byte, `NtReleaseMutant` 2nd arg = pointer; ✗ previous mutant count: `XMutant` has no hold count), d48a36c4 minimal (no 2nd suspend signal if already suspended), PR #760 (XLIVEBASE `0x0005800E` mute list). N/A: 85857452 (our auto-reset hand-off = tickets, CS code predates upstream permit scheme), 971e765a (physical heap already under global critical region), PR #739 (texture cache of the runtime renderer, replaced by `ngpu_core`), PR #704 (`AddFolderContent`, our library has own packages). Later: suspended POSIX thread tokens (full d48a36c4 needs upstream `SuspendIf`), disc image/overlay mounts 9b562519/f24653ae/b9b8aaca.
 - ✓ `work/notes/` distilled into `docs/` 10/12 (XAM ↔ kernel protocol, dashnui, HUD, Game Library…); notes deletable.
 - ✓ XenonRecomp (`xexinfo`): pinned clone in `third_party/` kept (decision 10/12; `tools/build_xexinfo.sh`).
