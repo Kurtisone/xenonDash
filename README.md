@@ -3,7 +3,7 @@
 Le Dashboard de la Xbox 360 (l'interface Kinect : Welcome, Xbox LIVE, My Xbox, Game Library) qui tourne **nativement sous Linux**, sans émulateur,
 avec une bibliothèque de jeux qui se remplit toute seule et des jeux recompilés pour votre machine au premier lancement.
 
-> **Projet en développement.** Le Dashboard Kinect (2.0.13604) s'affiche et se pilote ; un seul jeu est validé de bout en bout.
+> **Projet en développement.** Le Dashboard Kinect (2.0.13604) s'affiche et se pilote ; Skate est validé de bout en bout, d'autres titres sont en cours.
 > XenonDash n'est affilié ni à Microsoft ni à Xbox. Il ne contient **aucun fichier Microsoft ni aucun jeu** : vous fournissez les vôtres.
 
 ## Ce qu'il vous faut
@@ -18,16 +18,17 @@ avec une bibliothèque de jeux qui se remplit toute seule et des jeux recompilé
 1. Récupérez `XenonDash-Kinect.AppImage` et rendez-la exécutable (`chmod +x`).
 2. Lancez-la. Au premier lancement, elle demande où se trouve la mise à jour système (fenêtre `zenity`/`kdialog`, sinon le terminal), l'importe, génère les shaders (une vingtaine de secondes)
    et crée le dossier de jeux `~/XenonDash/Games`. Ensuite, elle démarre directement.
-3. Données (profil, import, journal `dash.log`) : `~/.local/share/xenondash/2.0.13604.0/`.
+3. Données (profil, import) : `~/.local/share/xenondash/2.0.13604.0/`. Journaux : `~/.local/share/xenondash/logs/xenondash-<date>-<pid>.log` (les 10 derniers, `latest.log` = le dernier).
 
-En ligne de commande : `--import '/chemin/vers/$SystemUpdate'`, `--help`, `--reimport` (profils conservés), `--data-dir`, `--games-dir`, `--regen-shaders`.
+En ligne de commande : `--import '/chemin/vers/$SystemUpdate'`, `--help`, `--reimport` (profils conservés), `--data-dir`, `--games-dir`, `--regen-shaders`,
+`--diag` (un seul fichier de diagnostic à envoyer), `--kinect-check`. Toute autre option est transmise au Dashboard (ex. `--no-fullscreen` pour démarrer en fenêtre).
 
 ## Ajouter des jeux
 
 Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extrait avec `default.xex`, `.xex`, ISO, paquet XBLA, Games on Demand. Rien n'est copié ni modifié.
 Le Dashboard les repère au démarrage (**F6** relance l'analyse) et ils apparaissent dans la **Game Library**.
 
-Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (12 à 25 minutes, environ 1 Go par jeu), puis démarre ; le Dashboard revient
+Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu), puis démarre ; le Dashboard revient
 quand vous le quittez. Un jeu non rendu nativement est refusé avec une explication : aucun repli sur un émulateur. Journal : `~/.local/share/xenondash/games/<TitleID>/<clé>/build.log`.
 
 ## Ce qui marche
@@ -36,10 +37,10 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 |---|---|
 | Dashboard Kinect : hub, My Xbox, Xbox LIVE (hors ligne), Game Library, succès, navigation | fonctionne |
 | Profil local, création de profil et connexion comme sur console (clavier virtuel, fenêtres XAM) | fonctionne (hors ligne) |
-| Bouton Guide (`G`), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; éditeur à confirmer sur Steam Deck) |
+| Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
 | Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
-| Jeux : Skate | fonctionne ; autres titres à tester (Trials Fusion : expérimental, la course ne s'affiche pas encore) |
+| Jeux : Skate | fonctionne ; Kinect Adventures! : introduction seulement ; Trials Fusion : expérimental, la course ne s'affiche pas encore |
 | Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770) et Metro (17559) | indisponibles ; non prioritaires |
 
 ## Contrôles
@@ -53,13 +54,15 @@ Manette SDL (Xbox, DualShock, DualSense...) directement. Clavier, positions QWER
 | Flèches | croix | `P` | **Start** (valide « Done ») |
 | `WASD` (AZERTY `ZQSD`) | stick gauche | `Shift` + flèches | stick droit |
 | `G` | **Guide** | `F6` | rescanner les jeux |
+| `F11` | mode de fenêtre : fenêtré, sans bordures, plein écran (retenu) | | |
 
-Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).
+Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide.
+**Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).
 
 ## En cas de problème
 
 - **Écran noir** : `--regen-shaders` ; vérifiez Vulkan (`vulkaninfo`). **L'AppImage ne démarre pas** : `APPIMAGE_EXTRACT_AND_RUN=1 ./XenonDash-Kinect.AppImage`.
-- **Un jeu n'apparaît pas** : vérifiez le dossier, **F6**, puis `dash.log`. **La construction échoue** : `build.log`, `clang`, `cmake`, `ninja`, espace disque.
+- **Un jeu n'apparaît pas** : vérifiez le dossier, **F6**, puis le journal le plus récent (`logs/latest.log`). **La construction échoue** : `build.log`, `clang`, `cmake`, `ninja`, espace disque.
 
 ## Usage et licence
 Licence **GPL-3.0** (`LICENSE`). Les fichiers importés et les programmes générés à partir d'eux (Dashboard et jeux recompilés) contiennent une traduction de code propriétaire : usage

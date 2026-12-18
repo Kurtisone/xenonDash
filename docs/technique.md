@@ -98,7 +98,7 @@ Archived: `historique/technique.md`.
 
 ## Controls (`common/src/dash_input.h`, replaces runtime mapping)
 
-SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspace=B, X/Y, Q/E=LB/RB, 1/3=LT/RT, Tab=Back, P=Start (« Done »), WASD=left stick, Shift+arrows=right stick, G=Guide, F5 list/F6 scan. `--keybind_a=Return,Space`.
+SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspace=B, X/Y, Q/E=LB/RB, 1/3=LT/RT, Tab=Back, P=Start (« Done »), WASD=left stick, Shift+arrows=right stick, G=Guide (Steam running: Back+Start = Guide, `xam_services.md`), F11=window mode, F5 list/F6 scan. `--keybind_a=Return,Space`.
 
 ## AppImage
 

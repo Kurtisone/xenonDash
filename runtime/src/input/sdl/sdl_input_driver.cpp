@@ -12,7 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <string>
 #include <string_view>
 
 #include <runtime/assert.h>
@@ -762,6 +765,32 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
   controllers_.at(*idx).state_changed = true;
 }
 
+namespace {
+
+// Steam en cours : variables d'environnement posées par Steam aux processus qu'il lance (SteamGameId, SteamAppId, SteamDeck,
+// SteamGamepadUI), sinon un processus nommé `steam` (/proc/*/comm). Évalué une fois : Steam capte le bouton Steam/Guide, donc
+// Back+Start le remplace (une partie lancée hors Steam, Steam fermé, garde le vrai bouton Guide).
+bool SteamIsRunning() {
+  static const bool running = [] {
+    for (const char* name : {"SteamGameId", "SteamAppId", "SteamDeck", "SteamGamepadUI"}) {
+      const char* v = std::getenv(name);
+      if (v && v[0]) return true;
+    }
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", ec)) {
+      const std::string dir = entry.path().filename().string();
+      if (dir.empty() || !std::isdigit(static_cast<unsigned char>(dir[0]))) continue;
+      std::ifstream comm(entry.path() / "comm");
+      std::string line;
+      if (comm && std::getline(comm, line) && line == "steam") return true;
+    }
+    return false;
+  }();
+  return running;
+}
+
+}  // namespace
+
 void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& event) {
   // Define a lookup table to map between SDL and XInput button codes.
   // These need to be in the order of the SDL_GamepadButton enum.
@@ -821,6 +850,26 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
     xbuttons |= xbutton;
   } else {
     xbuttons &= ~xbutton;
+  }
+  // Steam capte le bouton Steam/Guide : Back+Start tenus ensemble le remplacent (Back et Start masqués pendant l'accord).
+  if (RTCVAR_GET(guide_button) && RTCVAR_GET(guide_chord_steam) && SteamIsRunning() &&
+      (xbutton == X_INPUT_GAMEPAD_BACK || xbutton == X_INPUT_GAMEPAD_START)) {
+    if (event.gbutton.down) {
+      controller.chord_raw |= xbutton;
+    } else {
+      controller.chord_raw &= ~xbutton;
+    }
+    constexpr uint16_t kChord = X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_START;
+    if ((controller.chord_raw & kChord) == kChord) {
+      if (!controller.chord_guide) {
+        RTLOG_INFO("[input] Steam en cours : Back+Start = bouton Guide");
+      }
+      controller.chord_guide = true;
+      xbuttons = (xbuttons & ~kChord) | X_INPUT_GAMEPAD_GUIDE;
+    } else if (controller.chord_guide) {
+      xbuttons = (xbuttons & ~(kChord | X_INPUT_GAMEPAD_GUIDE));
+      if (controller.chord_raw == 0) controller.chord_guide = false;
+    }
   }
   controller.state.gamepad.buttons = xbuttons;
   controller.state_changed = true;

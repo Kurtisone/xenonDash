@@ -44,6 +44,9 @@ RTCVAR_DEFINE_STRING(input_backend, kDefaultInputBackend, "Input", "Input backen
     .allowed({"sdl", "xinput"});
 
 RTCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
+RTCVAR_DEFINE_BOOL(guide_chord_steam, true, "Input",
+                    "Quand Steam est en cours d'exécution (il capte le bouton Steam/Guide), Back+Start tenus ensemble "
+                    "valent bouton Guide. Sans effet si guide_button est faux.");
 // Back+Start is deliberately not the default: Steam Input uses View+Menu
 // (Back+Start) as its Guide-button chord on pads without a Guide button, so
 // opening our settings would also pop the Steam overlay.
