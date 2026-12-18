@@ -9,19 +9,19 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/output_stamp.h>
+#include <runtime/codegen/output_stamp.h>
 
 #include <fstream>
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
-#include <rex/hash.h>
+#include <runtime/hash.h>
 
 #include "codegen_logging.h"
 #include "file_io.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /// Bump when the stamp layout changes.
 constexpr int kStampVersion = 1;
@@ -33,7 +33,7 @@ std::optional<OutputStamp> OutputStamp::Load(const std::filesystem::path& path) 
 
   nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
   if (doc.is_discarded() || !doc.is_object()) {
-    REXCODEGEN_WARN("Ignoring malformed codegen stamp: {}", path.string());
+    RTCODEGEN_WARN("Ignoring malformed codegen stamp: {}", path.string());
     return std::nullopt;
   }
 
@@ -83,11 +83,11 @@ std::string ComputeInputFingerprint(std::span<const std::filesystem::path> input
     std::error_code ec;
     std::string digest = "<missing>";
     if (std::filesystem::exists(path, ec)) {
-      digest = rex::hash_file(path);
+      digest = runtime::hash_file(path);
       if (digest.empty()) {
         // Weaker than content, but a constant here would report a locked input
         // as unchanged and skip the module forever.
-        REXCODEGEN_WARN("Could not read {} for fingerprinting", path.string());
+        RTCODEGEN_WARN("Could not read {} for fingerprinting", path.string());
         digest = fmt::format("<unreadable:{}:{}>", std::filesystem::file_size(path, ec),
                              std::filesystem::last_write_time(path, ec).time_since_epoch().count());
       }
@@ -95,7 +95,7 @@ std::string ComputeInputFingerprint(std::span<const std::filesystem::path> input
     accumulator += fmt::format("file={} {}\n", path.filename().string(), digest);
   }
 
-  return rex::hash_bytes(accumulator);
+  return runtime::hash_bytes(accumulator);
 }
 
 namespace {
@@ -144,4 +144,4 @@ bool OutputsAreUpToDate(const OutputStamp& stamp, std::string_view fingerprint,
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

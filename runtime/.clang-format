@@ -49,7 +49,7 @@ IncludeCategories:
     Priority: 4
     SortPriority: 4
   # 6. Project headers
-  - Regex: '^<rex/'
+  - Regex: '^<runtime/'
     Priority: 5
     SortPriority: 5
   # 7. Everything else

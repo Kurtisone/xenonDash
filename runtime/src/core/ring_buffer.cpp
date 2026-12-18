@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstring>
 
-#include <rex/memory/ring_buffer.h>
+#include <runtime/memory/ring_buffer.h>
 
-namespace rex::memory {
+namespace runtime::memory {
 
 RingBuffer::RingBuffer(uint8_t* buffer, size_t capacity)
     : buffer_(buffer), capacity_(static_cast<ring_size_t>(capacity)) {}
@@ -123,4 +123,4 @@ size_t RingBuffer::Write(const uint8_t* buffer, size_t count) {
   return count;
 }
 
-}  // namespace rex::memory
+}  // namespace runtime::memory

@@ -15,21 +15,21 @@
 #include <unordered_set>
 #include <vector>
 
-#include <rex/codegen/phases.h>
+#include <runtime/codegen/phases.h>
 #include "phase_helpers.h"
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
+#include <runtime/memory/utils.h>
 
 #include <ppc.h>
 
-using rex::codegen::ppc::decode_instruction;
-using rex::codegen::ppc::Opcode;
-using rex::memory::load_and_swap;
+using runtime::codegen::ppc::decode_instruction;
+using runtime::codegen::ppc::Opcode;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -71,7 +71,7 @@ std::vector<CodeRegion> splitRegionOnTerminators(
       uint32_t segmentEnd = addr + 4;
       if (segmentEnd > segmentStart) {
         segments.push_back({segmentStart, segmentEnd});
-        REXCODEGEN_TRACE("GapFill: split segment 0x{:08X}-0x{:08X} ({} at 0x{:08X})", segmentStart,
+        RTCODEGEN_TRACE("GapFill: split segment 0x{:08X}-0x{:08X} ({} at 0x{:08X})", segmentStart,
                          segmentEnd, reason, addr);
       }
       segmentStart = segmentEnd;
@@ -112,7 +112,7 @@ bool looksLikeExceptionData(const BinaryView& binary, const FunctionGraph& graph
   uint32_t rdataEnd = rdataStart + rdataSection->size;
 
   if (secondDword >= rdataStart && secondDword < rdataEnd) {
-    REXCODEGEN_TRACE(
+    RTCODEGEN_TRACE(
         "GapFill: 0x{:08X} looks like exception data (handler=0x{:08X}, scope=0x{:08X}), skipping",
         addr, firstDword, secondDword);
     return true;
@@ -122,7 +122,7 @@ bool looksLikeExceptionData(const BinaryView& binary, const FunctionGraph& graph
 }
 
 void gapFillCodeRegions(CodegenContext& ctx) {
-  REXCODEGEN_TRACE("Analyze: checking for uncovered code regions...");
+  RTCODEGEN_TRACE("Analyze: checking for uncovered code regions...");
 
   auto& graph = ctx.graph;
   auto& binary = ctx.binary();
@@ -160,7 +160,7 @@ void gapFillCodeRegions(CodegenContext& ctx) {
       uint32_t segmentSize = segment.size();
       graph.addFunction(segment.start, segmentSize, FunctionAuthority::GAP_FILL, false);
 
-      REXCODEGEN_TRACE("GapFill: registered sub_{:08X} (0x{:08X}-0x{:08X}, {} bytes)",
+      RTCODEGEN_TRACE("GapFill: registered sub_{:08X} (0x{:08X}-0x{:08X}, {} bytes)",
                        segment.start, segment.start, segment.end, segmentSize);
       segmentsCreated++;
     }
@@ -171,10 +171,10 @@ void gapFillCodeRegions(CodegenContext& ctx) {
   graph.flushDeferredAddNotifications();
 
   if (segmentsCreated > 0) {
-    REXCODEGEN_TRACE("Analyze: registered {} gap functions from {} regions", segmentsCreated,
+    RTCODEGEN_TRACE("Analyze: registered {} gap functions from {} regions", segmentsCreated,
                      gapsFound);
   } else {
-    REXCODEGEN_TRACE("Analyze: no uncovered regions found");
+    RTCODEGEN_TRACE("Analyze: no uncovered regions found");
   }
 }
 
@@ -234,7 +234,7 @@ void cleanupAbsorbedGapFills(CodegenContext& ctx) {
   }
 
   if (!toRemove.empty()) {
-    REXCODEGEN_TRACE("Analyze: removed {} absorbed GAP_FILL functions", toRemove.size());
+    RTCODEGEN_TRACE("Analyze: removed {} absorbed GAP_FILL functions", toRemove.size());
   }
 }
 
@@ -249,7 +249,7 @@ VoidResult GapFill(CodegenContext& ctx, ProgressReporter* reporter) {
   // Discover blocks for gap-filled functions
   auto known = buildKnownFunctions(ctx.graph, /*excludeGapFill=*/true);
   size_t discovered = discoverPendingFunctions(ctx, known);
-  REXCODEGEN_TRACE("Analyze: discovered blocks for {} gap-filled functions", discovered);
+  RTCODEGEN_TRACE("Analyze: discovered blocks for {} gap-filled functions", discovered);
 
   cleanupAbsorbedGapFills(ctx);
 
@@ -258,4 +258,4 @@ VoidResult GapFill(CodegenContext& ctx, ProgressReporter* reporter) {
 
 }  // namespace phases
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -1,11 +1,11 @@
-#include <rex/platform.h>
-#include <rex/platform/dynlib.h>
+#include <runtime/platform.h>
+#include <runtime/platform/dynlib.h>
 
-static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
+static_assert(RT_PLATFORM_WIN32, "This file is Windows-only");
 
 #include "platform_win.h"
 
-namespace rex::platform {
+namespace runtime::platform {
 
 DynamicLibrary::~DynamicLibrary() {
   Close();
@@ -55,4 +55,4 @@ void* DynamicLibrary::GetRawSymbol(const char* name) const {
   return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(handle_), name));
 }
 
-}  // namespace rex::platform
+}  // namespace runtime::platform

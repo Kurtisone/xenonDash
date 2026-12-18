@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 #include <span>
 
-#include <rex/assert.h>
-#include <rex/stream.h>
+#include <runtime/assert.h>
+#include <runtime/stream.h>
 
-namespace rex::stream {
+namespace runtime::stream {
 
 ByteStream::ByteStream(uint8_t* data, size_t data_length, size_t offset)
     : data_(data), data_length_(data_length), offset_(offset) {}
@@ -57,4 +57,4 @@ std::u16string ByteStream::Read() {
   return str;
 }
 
-}  // namespace rex::stream
+}  // namespace runtime::stream

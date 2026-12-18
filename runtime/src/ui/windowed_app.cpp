@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <string>
 #include <unordered_map>
 
-#include <rex/ui/windowed_app.h>
+#include <runtime/ui/windowed_app.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 #if XE_UI_WINDOWED_APPS_IN_LIBRARY
@@ -24,4 +24,4 @@ std::unordered_map<std::string, WindowedApp::Creator>* WindowedApp::creators_;
 #endif  // XE_UI_WINDOWED_APPS_IN_LIBRARY
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

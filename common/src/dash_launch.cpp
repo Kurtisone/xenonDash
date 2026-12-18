@@ -42,16 +42,16 @@
 #include <fmt/format.h>
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/xthread.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/xthread.h>
 #include "dash_title_swap.h"
-#include <rex/kernel/xam/module.h>
-#include <rex/types.h>
+#include <runtime/kernel/xam/module.h>
+#include <runtime/types.h>
 
 #include "dash_gpd.h"
 #include "dash_launch.h"
@@ -59,18 +59,18 @@
 #include "dash_xam_runtime.h"
 #include "dash_xam_redirect.h"
 
-REXCVAR_DEFINE_STRING(dash_xenia, "", "Dash",
+RTCVAR_DEFINE_STRING(dash_xenia, "", "Dash",
                       "Commande Xenia pour les jeux `xenia = \"...\"` de games.toml (défaut : [xenia] command, "
                       "variable DASH_XENIA, sinon xenia_canary)");
-REXCVAR_DEFINE_STRING(dash_launch, "", "Dash",
+RTCVAR_DEFINE_STRING(dash_launch, "", "Dash",
                       "TitleID (hexadécimal) d'un jeu de games.toml à lancer tout de suite au démarrage (test)");
-REXCVAR_DEFINE_INT32(dash_launch_delay, 5, "Dash", "Délai (s) avant le lancement demandé par --dash_launch");
+RTCVAR_DEFINE_INT32(dash_launch_delay, 5, "Dash", "Délai (s) avant le lancement demandé par --dash_launch");
 
-REXCVAR_DEFINE_STRING(dash_library_toml, "", "Dash",
+RTCVAR_DEFINE_STRING(dash_library_toml, "", "Dash",
                       "games.auto.toml de la bibliothèque (défaut : $XENONDASH_LIBRARY_TOML, sinon "
                       "${XDG_DATA_HOME:-~/.local/share}/xenondash/library/games.auto.toml)");
 
-REXCVAR_DEFINE_BOOL(dash_library_scan, false, "Dash",
+RTCVAR_DEFINE_BOOL(dash_library_scan, false, "Dash",
                     "Crée le dossier de jeux et scanne la bibliothèque au démarrage (tools/game_library.py ; "
                     "toujours actif sous AppImage)");
 
@@ -79,7 +79,7 @@ REXCVAR_DEFINE_BOOL(dash_library_scan, false, "Dash",
 // Les lancements de jeux passent par LaunchGame (bibliothèque, tuiles) ; les demandes de lancement invitées
 // (XamLoaderLaunchTitle*) n'aboutissent que si le chemin nomme un jeu connu (Resolve).
 
-REXCVAR_DECLARE(std::string, game_data_root);
+RTCVAR_DECLARE(std::string, game_data_root);
 
 namespace dash::achievements {
 void MarkPlayed(uint32_t title_id, uint64_t filetime);
@@ -105,7 +105,7 @@ uint32_t TypeFromName(const std::string& s) {
 }
 
 std::string XeniaCommand(const toml::table& root) {
-  std::string c = REXCVAR_GET(dash_xenia);
+  std::string c = RTCVAR_GET(dash_xenia);
   if (c.empty()) {
     if (const char* e = std::getenv("DASH_XENIA")) c = e;
   }
@@ -138,7 +138,7 @@ fs::path LibraryDir() {
 }
 
 fs::path AutoRegistryPath() {
-  if (!REXCVAR_GET(dash_library_toml).empty()) return REXCVAR_GET(dash_library_toml);
+  if (!RTCVAR_GET(dash_library_toml).empty()) return RTCVAR_GET(dash_library_toml);
   if (const char* e = std::getenv("XENONDASH_LIBRARY_TOML"); e && *e) return e;
   return LibraryDir() / "games.auto.toml";
 }
@@ -149,7 +149,7 @@ void ParseRegistry(const fs::path& path, bool automatic, const std::string& xeni
   try {
     root = toml::parse_file(path.string());
   } catch (const toml::parse_error& e) {
-    if (fs::exists(path)) REXLOG_WARN("[dash] {} illisible : {}", path.string(), e.description());
+    if (fs::exists(path)) RTLOG_WARN("[dash] {} illisible : {}", path.string(), e.description());
     return;
   }
   std::string xenia_cmd = automatic ? xenia_default : XeniaCommand(root);
@@ -176,7 +176,7 @@ void ParseRegistry(const fs::path& path, bool automatic, const std::string& xeni
       g.command = xenia_cmd + " " + Q(*x);
       g.kind = "xenia";
     } else {
-      REXLOG_WARN("[dash] {} : {} n'a ni `native`, `recipe` ni `xenia`", path.string(), k);
+      RTLOG_WARN("[dash] {} : {} n'a ni `native`, `recipe` ni `xenia`", path.string(), k);
       continue;
     }
     g.recipe = (*t)["recipe"].value_or(std::string());
@@ -308,14 +308,14 @@ void TouchLastPlayed(uint32_t title_id) {
     if (!loc || loc->second < 0x28) {
       // Jeu jamais joué (absent du GPD du Dashboard) : date gardée à part, lue par la liste des jeux joués.
       achievements::MarkPlayed(title_id, ft);
-      REXLOG_INFO("[dash] {:08X} absent de {} : dernier lancement noté dans library_played.txt", title_id, path.string());
+      RTLOG_INFO("[dash] {:08X} absent de {} : dernier lancement noté dans library_played.txt", title_id, path.string());
       continue;
     }
     auto& b = f.Bytes();
     for (int i = 0; i < 8; i++) b[loc->first + 32 + i] = uint8_t(ft >> (56 - 8 * i));
     std::ofstream o(path, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
-    REXLOG_INFO("[dash] {:08X} : dernier lancement mis à jour dans {}", title_id, path.string());
+    RTLOG_INFO("[dash] {:08X} : dernier lancement mis à jour dans {}", title_id, path.string());
   }
 }
 
@@ -406,7 +406,7 @@ void ScanWorker(int timeout_s, bool init_first) {
   g_lib.done_at = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   g_lib.count = CountLibraryGames();
   g_lib.message = !done ? "délai dépassé" : rc != 0 ? "échec du scan (code " + std::to_string(rc) + ")" : "terminé";
-  REXLOG_INFO("[dash] bibliothèque : scan {} ({} jeux, dossier {})", g_lib.message, g_lib.count, g_lib.games_dir);
+  RTLOG_INFO("[dash] bibliothèque : scan {} ({} jeux, dossier {})", g_lib.message, g_lib.count, g_lib.games_dir);
 }
 
 }  // namespace
@@ -427,7 +427,7 @@ void RescanLibrary(bool wait, int timeout_s) {
     std::lock_guard lock(g_lib_mutex);
     g_lib.scanning = false;
     g_lib.message = "game_library.py introuvable (XENONDASH_ROOT)";
-    REXLOG_WARN("[dash] bibliothèque : {}", g_lib.message);
+    RTLOG_WARN("[dash] bibliothèque : {}", g_lib.message);
     return;
   }
   const bool first = g_lib.games_dir.empty();
@@ -518,7 +518,7 @@ std::string JsonField(const std::string& j, const std::string& key) {
 std::string JsonFieldFwd(const std::string& j, const std::string& key) { return JsonField(j, key); }
 
 void Notify(const std::string& title, const std::string& body) {
-  REXLOG_INFO("[dash] {} : {}", title, body);
+  RTLOG_INFO("[dash] {} : {}", title, body);
   // notify-send s'il existe (sans shell : arguments séparés) ; échec silencieux
   if (pid_t p = fork(); p == 0) {
     int devnull = open("/dev/null", O_WRONLY);
@@ -564,8 +564,8 @@ void RestartDashboard(const char* why) {
   std::string cwd0 = fs::current_path().string();
   std::string script = "sleep 1; cd " + Q(cwd0) + "; DASH_RETURNED_FROM=" + why + "; export DASH_RETURNED_FROM; " +
                        RelaunchCommand(exe, args);
-  REXLOG_INFO("[dash] relance du Dashboard ({})", why);
-  rex::FlushLogging();
+  RTLOG_INFO("[dash] relance du Dashboard ({})", why);
+  runtime::FlushLogging();
   if (fork() == 0) {
     setsid();
     long maxfd = sysconf(_SC_OPEN_MAX);
@@ -574,7 +574,7 @@ void RestartDashboard(const char* why) {
     _exit(127);
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  rex::FlushLogging();
+  runtime::FlushLogging();
   std::_Exit(0);
 }
 
@@ -589,7 +589,7 @@ int g_ready_seq = 0;  // sous g_build_mutex
 // en français) va au journal ; pour toolchain, la liste des outils absents.
 void FailBuild(const Game& g, const std::string& kind, const std::string& msg, const std::string& log_path,
                bool restart = true) {
-  REXLOG_WARN("[dash] {} : échec ({}) : {}", g.name, kind, msg);
+  RTLOG_WARN("[dash] {} : échec ({}) : {}", g.name, kind, msg);
   if (restart) {  // le hub est resté noir : seule la nouvelle instance affiche le message (sinon deux boîtes)
     SaveBuildState("failed", g, 0, "", msg, log_path, kind);
     RestartDashboard("build_failed");
@@ -628,7 +628,7 @@ std::string MissingToolchain() {
   for (const char* t : {"clang", "cmake", "ninja"})
     if (!have(t)) missing += std::string(missing.empty() ? "" : ", ") + t;
   if (missing.empty()) return {};
-  REXLOG_WARN("[dash] outils de compilation manquants : {}. Installer : Arch : pacman -S clang cmake ninja | Debian/Ubuntu : "
+  RTLOG_WARN("[dash] outils de compilation manquants : {}. Installer : Arch : pacman -S clang cmake ninja | Debian/Ubuntu : "
               "apt install clang cmake ninja-build | Fedora : dnf install clang cmake ninja-build.", missing);
   return missing;
 }
@@ -667,13 +667,13 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
     auto now = std::chrono::steady_clock::now();
     if (now - last_log >= std::chrono::seconds(5)) {
       last_log = now;
-      REXLOG_INFO("[dash] construction de {} : {:.0f} %  [{}] {}  ({:.0f} s)", g.name, g_build.percent, g_build.stage,
+      RTLOG_INFO("[dash] construction de {} : {:.0f} %  [{}] {}  ({:.0f} s)", g.name, g_build.percent, g_build.stage,
                   g_build.message, g_build.elapsed);
     }
     if (!alive) break;
     if (now - t_start >= std::chrono::seconds(max_s)) {
       timed_out = true;
-      REXLOG_ERROR("[dash] construction de {} : délai de {} s dépassé, arrêt du processus {}", g.name, max_s, pid);
+      RTLOG_ERROR("[dash] construction de {} : délai de {} s dépassé, arrêt du processus {}", g.name, max_s, pid);
       killpg(pid_t(pid), SIGTERM);  // la construction est chef de session (setsid)
       kill(pid_t(pid), SIGTERM);
       for (int i = 0; i < 10; i++) {
@@ -722,7 +722,7 @@ bool PrepareRecipeGame(Game& g) {
     std::unique_lock<std::mutex> lock(g_build_mutex);
     if (g_build.active) {
       // Jeu resélectionné pendant une construction (celui-ci ou un autre) : boîte d'état à jour, comme le suivi d'un téléchargement.
-      REXLOG_INFO("[dash] une construction est déjà en cours ({}) : boîte d'état", g_build.name);
+      RTLOG_INFO("[dash] une construction est déjà en cours ({}) : boîte d'état", g_build.name);
       g_build.status_seq++;
       lock.unlock();
       if (tl_hub_call) RestartDashboard("build_status");  // la nouvelle instance reprend le suivi et ouvre la boîte d'état
@@ -746,14 +746,14 @@ bool PrepareRecipeGame(Game& g) {
     g.command = JsonField(info, "native");
     g.cwd = JsonField(info, "cwd");
     g.kind = "native";
-    REXLOG_INFO("[dash] {} : binaire du cache {}", g.name, g.cwd);
+    RTLOG_INFO("[dash] {} : binaire du cache {}", g.name, g.cwd);
     return true;
   }
   if (std::string miss = MissingToolchain(); !miss.empty()) {
     FailBuild(g, "toolchain", miss, "", tl_hub_call);
     return false;
   }
-  REXLOG_INFO("[dash] {} : pas de binaire en cache, construction (recette) : {}", g.name, cache);
+  RTLOG_INFO("[dash] {} : pas de binaire en cache, construction (recette) : {}", g.name, cache);
   std::error_code ec;
   fs::create_directories(cache, ec);
   const std::string log_path = cache + "/build.log";
@@ -798,7 +798,7 @@ bool PrepareRecipeGame(Game& g) {
     g_build.message = "démarrage";
     g_build.stage = "identify";
   }
-  REXLOG_INFO("[dash] construction de {} lancée (pid {})", g.name, pid);
+  RTLOG_INFO("[dash] construction de {} lancée (pid {})", g.name, pid);
   SaveBuildState("running", g, pid, cache, "", log_path);
   if (tl_hub_call) {
     // Le hub est noir : nouvelle instance du Dashboard, qui reprend le suivi de la construction (ResumeBuild).
@@ -823,12 +823,12 @@ namespace {
 void HandOverSignIn() {
   std::error_code ec;
   if (fs::exists(dash::session::Path(), ec)) return;
-  auto* ts = rex::runtime::ThreadState::Get();
+  auto* ts = runtime::exec::ThreadState::Get();
   if (!ts) return;  // lancement hors thread invité (--dash_launch) : personne à transmettre
   PPCContext ctx = *ts->context();
   ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
   dash::session::Session s;
-  s.xuid = dash::session::SignedInXuids(ctx, REX_KERNEL_STATE()->memory()->virtual_membase());
+  s.xuid = dash::session::SignedInXuids(ctx, RT_KERNEL_STATE()->memory()->virtual_membase());
   if (s.Any()) dash::session::Write(s);
 }
 }  // namespace
@@ -842,7 +842,7 @@ bool LaunchGame(const Game& g0) {
   std::string exe = SelfExe();
   auto args = SelfArgs();
   if (exe.empty() || args.empty()) {
-    REXLOG_ERROR("[dash] lancement impossible : exécutable du Dashboard introuvable");
+    RTLOG_ERROR("[dash] lancement impossible : exécutable du Dashboard introuvable");
     g_launching = false;
     return false;
   }
@@ -856,13 +856,13 @@ bool LaunchGame(const Game& g0) {
       "cd {}; DASH_RETURNED_FROM={:08X}; export DASH_RETURNED_FROM; {}",
       g.keep_ld ? "" : "unset LD_LIBRARY_PATH; ", Q(game_cwd), Q(cwd0), g.command, g.title_id, cwd0, g.title_id,
       relaunch);
-  REXLOG_INFO("[dash] LANCEMENT de {:08X} « {} » ({}) : {}  [cwd={}]", g.title_id, g.name, g.kind, g.command, game_cwd);
-  REXLOG_INFO("[dash] superviseur : sh -c \"{}\"", script);
-  rex::FlushLogging();
+  RTLOG_INFO("[dash] LANCEMENT de {:08X} « {} » ({}) : {}  [cwd={}]", g.title_id, g.name, g.kind, g.command, game_cwd);
+  RTLOG_INFO("[dash] superviseur : sh -c \"{}\"", script);
+  runtime::FlushLogging();
 
   pid_t pid = fork();
   if (pid < 0) {
-    REXLOG_ERROR("[dash] fork a échoué : {}", std::strerror(errno));
+    RTLOG_ERROR("[dash] fork a échoué : {}", std::strerror(errno));
     g_launching = false;
     return false;
   }
@@ -876,7 +876,7 @@ bool LaunchGame(const Game& g0) {
   }
   // Le Dashboard cède la place (libère GPU/audio/fenêtre) : le superviseur le relancera.
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  rex::FlushLogging();
+  runtime::FlushLogging();
   std::_Exit(0);
 }
 
@@ -900,7 +900,7 @@ std::string AvatarEditorExe() {
 bool EditorInProcess() { return dash::titleswap::Enabled() && dash::titleswap::EditorAvailable(); }
 
 void SetXamLaunchData(const std::vector<uint8_t>& data) {
-  if (auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex")) {
+  if (auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex")) {
     auto& ld = xam->loader_data();
     ld.launch_data = data;
     ld.launch_data_present = !data.empty();
@@ -910,7 +910,7 @@ void SetXamLaunchData(const std::vector<uint8_t>& data) {
 bool LaunchAvatarEditor() {
   // Un seul processus (DASH_TITLE_SWAP=1) : l'éditeur est chargé à la place du Dashboard, XAM et ses sessions restent résidents.
   if (EditorInProcess()) {
-    REXLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
+    RTLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
     dash::titleswap::SwitchTo(dash::titleswap::Title::AvatarEditor);
   }
   const std::string exe = AvatarEditorExe();
@@ -935,7 +935,7 @@ bool LaunchAvatarEditor() {
     // Journal séparé : celui du Dashboard est conservé pour le diagnostic.
     g.command += " " + Q(args[i].rfind("--log_file=", 0) == 0 ? args[i] + ".avatar" : args[i]);
   }
-  REXLOG_INFO("[dash] éditeur d'avatar : {}", exe);
+  RTLOG_INFO("[dash] éditeur d'avatar : {}", exe);
   return LaunchGame(g);
 }
 
@@ -961,18 +961,18 @@ std::string HexDump(const std::vector<uint8_t>& v, size_t n = 64) {
 }
 
 void LogLaunchData() {
-  auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex");
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex");
   if (!xam) return;
   auto& ld = xam->loader_data();
-  REXLOG_INFO("[dash] données de lancement ({} octets) : {}", ld.launch_data.size(), HexDump(ld.launch_data));
+  RTLOG_INFO("[dash] données de lancement ({} octets) : {}", ld.launch_data.size(), HexDump(ld.launch_data));
 }
 
 bool OnLaunchRequest(const char* who, const std::string& path, uint32_t flags) {
-  REXLOG_INFO("[dash] {}(chemin='{}', indicateurs={:#x})", who, path, flags);
+  RTLOG_INFO("[dash] {}(chemin='{}', indicateurs={:#x})", who, path, flags);
   LogLaunchData();
   auto g = Resolve(path);
   if (!g) {
-    REXLOG_WARN("[dash] {} : aucun jeu correspondant dans la bibliothèque, lancement ignoré", who);
+    RTLOG_WARN("[dash] {} : aucun jeu correspondant dans la bibliothèque, lancement ignoré", who);
     return false;
   }
   LaunchFromDashboard(*g);
@@ -1024,7 +1024,7 @@ void ResumeBuild() {
       const char* from = std::getenv("DASH_RETURNED_FROM");
       g_build.status_seq = !alive || (from && std::string(from) == "build_started") ? 0 : 1;
     }
-    REXLOG_INFO("[dash] reprise du suivi de la construction de {} (pid {})", g.name, pid);
+    RTLOG_INFO("[dash] reprise du suivi de la construction de {} (pid {})", g.name, pid);
     std::thread(BuildMonitor, g, pid, cache, false).detach();
   } else {
     fs::remove(BuildStatePath(), ec);  // état illisible
@@ -1034,18 +1034,18 @@ void ResumeBuild() {
 void Init() {
   ResumeBuild();
   if (const char* r = std::getenv("DASH_RETURNED_FROM"))
-    REXLOG_INFO("[dash] retour au Dashboard après le jeu {}", r);
+    RTLOG_INFO("[dash] retour au Dashboard après le jeu {}", r);
   // Bibliothèque : actif sous AppImage (XENONDASH_AUTOSCAN=1, posé par AppRun) ou avec --dash_library_scan ; sans cela un
   // lancement de développement ne crée ni dossier de jeux ni données utilisateur.
   const char* as = std::getenv("XENONDASH_AUTOSCAN");
-  if (REXCVAR_GET(dash_library_scan) || (as && std::string(as) == "1")) RescanLibrary(true, 4);
-  std::string t = REXCVAR_GET(dash_launch);
+  if (RTCVAR_GET(dash_library_scan) || (as && std::string(as) == "1")) RescanLibrary(true, 4);
+  std::string t = RTCVAR_GET(dash_launch);
   if (t.empty()) return;
   uint32_t tid = ParseHex(t);
   std::thread([tid] {
-    std::this_thread::sleep_for(std::chrono::seconds(std::max(0, REXCVAR_GET(dash_launch_delay))));
+    std::this_thread::sleep_for(std::chrono::seconds(std::max(0, RTCVAR_GET(dash_launch_delay))));
     if (auto g = Find(tid)) LaunchGame(*g);
-    else REXLOG_ERROR("[dash] --dash_launch : TitleID {:08X} absent de games.toml", tid);
+    else RTLOG_ERROR("[dash] --dash_launch : TitleID {:08X} absent de games.toml", tid);
   }).detach();
 }
 
@@ -1057,12 +1057,12 @@ namespace {
 [[noreturn]] void ReturnToDashboard(PPCContext& ctx, uint8_t* base) {
   dash::session::Session s;
   s.xuid = dash::session::SignedInXuids(ctx, base);
-  if (auto xam = REX_KERNEL_STATE()->GetKernelModule<rex::kernel::xam::XamModule>("xam.xex")) {
+  if (auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex")) {
     if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
   }
   dash::session::Write(s);
-  REXLOG_INFO("[dash] retour au Dashboard demandé par le titre : le processus se termine, le superviseur relance le Dashboard");
-  rex::FlushLogging();
+  RTLOG_INFO("[dash] retour au Dashboard demandé par le titre : le processus se termine, le superviseur relance le Dashboard");
+  runtime::FlushLogging();
   std::_Exit(0);
 }
 
@@ -1072,7 +1072,7 @@ namespace {
 bool TitleModeLaunch(const char* fn, PPCContext& ctx, uint8_t* base, uint32_t path) {
   if (!dash::xamrt::TitleMode()) return false;
   if (!path) ReturnToDashboard(ctx, base);
-  REXLOG_ERROR("[dash] mode titre : {}({}) refusé : lancer un autre exécutable depuis un jeu natif n'est pas pris en charge (E_FAIL)",
+  RTLOG_ERROR("[dash] mode titre : {}({}) refusé : lancer un autre exécutable depuis un jeu natif n'est pas pris en charge (E_FAIL)",
                fn, dash::launch::GuestStr(base, path));
   ctx.r3.u64 = 0x80004005u;
   return true;
@@ -1087,11 +1087,11 @@ std::atomic<bool> g_title_terminated{false};
 // XamAppUnloadStack, ExTerminateTitleProcess, XexLoadExecutable("\SystemRoot\dash.xex")). En mode titre, le titre natif est ce
 // processus : la fin effective a lieu au chargement suivant (TitleModeLoadAfterTermination), une fois connu l'exécutable demandé.
 // Hors mode titre (Dashboard, éditeur d'avatar lancé par XamLaunchAvatarEditor) : rien, comme le stub du runtime.
-REX_HOOK_RAW(__imp__ExTerminateTitleProcess) {
+RT_HOOK_RAW(__imp__ExTerminateTitleProcess) {
   (void)base;
   if (dash::xamrt::TitleMode()) {
     g_title_terminated = true;
-    REXLOG_INFO("[dash] mode titre : ExTerminateTitleProcess(0x{:X}) par XAM : le titre se termine au chargement suivant", ctx.r3.u32);
+    RTLOG_INFO("[dash] mode titre : ExTerminateTitleProcess(0x{:X}) par XAM : le titre se termine au chargement suivant", ctx.r3.u32);
   }
   ctx.r3.u64 = 0;
 }
@@ -1101,7 +1101,7 @@ bool dash::launch::TitleModeLoadAfterTermination(PPCContext& ctx, uint8_t* base,
   std::string lower(name);
   std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
   if (lower != "\\systemroot\\dash.xex")
-    REXLOG_ERROR("[dash] mode titre : XAM charge \"{}\" après la fin du titre ; lancer un autre exécutable depuis un jeu natif n'est pas "
+    RTLOG_ERROR("[dash] mode titre : XAM charge \"{}\" après la fin du titre ; lancer un autre exécutable depuis un jeu natif n'est pas "
                  "pris en charge : retour au Dashboard",
                  name);
   ReturnToDashboard(ctx, base);
@@ -1124,15 +1124,15 @@ void dash::launch::DashboardReload(PPCContext& ctx, uint8_t* base, const std::st
 
 // Les trois fonctions de lancement du Dashboard. Le Dashboard attend que XAM ne revienne pas : le processus
 // quitte dans LaunchGame ; si aucun jeu ne correspond, on revient (le Dashboard continue).
-REX_HOOK_RAW(__imp__XamLoaderLaunchTitle) {
+RT_HOOK_RAW(__imp__XamLoaderLaunchTitle) {
   uint32_t path = ctx.r3.u32;
   if (TitleModeLaunch("XamLoaderLaunchTitle", ctx, base, path)) return;
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitle", dash::launch::GuestStr(base, path), ctx.r4.u32);
   ctx.r3.u64 = 0x80004005u;  // E_FAIL : le jeu n'a pas été lancé (construction en cours, refus ou jeu inconnu)
 }
 
-REX_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
-  REXLOG_INFO("[dash] XamLoaderLaunchTitleEx(r3={:#x} r4={:#x} r5={:#x} r6={:#x})", ctx.r3.u64, ctx.r4.u64,
+RT_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
+  RTLOG_INFO("[dash] XamLoaderLaunchTitleEx(r3={:#x} r4={:#x} r5={:#x} r6={:#x})", ctx.r3.u64, ctx.r4.u64,
               ctx.r5.u64, ctx.r6.u64);
   // Titre natif lancé par le Dashboard (éditeur d'avatar) : chemin NULL = requête 10 de XAM, retour au Dashboard. Les comptes connectés
   // et les données de lancement que le titre vient de poser (XamLoaderSetLaunchData) passent au Dashboard par le fichier de session ; le
@@ -1150,9 +1150,9 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
 
 // Kinect (13604) / Metro (17559) : « Play Game » du disque passe par XamLoaderLaunchTitleForReason(chemin ou NULL, raison...)
 // (NULL = lancer le disque). Même traitement que XamLoaderLaunchTitle.
-REX_HOOK_RAW(__imp__XamLoaderLaunchTitleForReason) {
+RT_HOOK_RAW(__imp__XamLoaderLaunchTitleForReason) {
   if (TitleModeLaunch("XamLoaderLaunchTitleForReason", ctx, base, ctx.r3.u32)) return;
-  REXLOG_INFO("[dash] XamLoaderLaunchTitleForReason(r3={:#x} r4={:#x} r5={:#x} r6={:#x})", ctx.r3.u64, ctx.r4.u64,
+  RTLOG_INFO("[dash] XamLoaderLaunchTitleForReason(r3={:#x} r4={:#x} r5={:#x} r6={:#x})", ctx.r3.u64, ctx.r4.u64,
               ctx.r5.u64, ctx.r6.u64);
   dash::launch::OnLaunchRequest("XamLoaderLaunchTitleForReason", dash::launch::GuestStr(base, ctx.r3.u32), ctx.r4.u32);
   ctx.r3.u64 = 0x80004005u;  // E_FAIL : le jeu n'a pas été lancé (construction en cours, refus ou jeu inconnu)
@@ -1162,7 +1162,7 @@ REX_HOOK_RAW(__imp__XamLoaderLaunchTitleForReason) {
 // TitleID du disque (le Dashboard l'appelle en démarrant et pour remplir le bouton de disque).
 // Simulation de disque supprimée (demande utilisateur, 2026-11-21) : toujours « aucun média ». Un vrai lecteur
 // optique sera câblé ici plus tard.
-REX_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
+RT_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
   DASH_XAM_TITLE(XamLoaderGetMediaInfo);
   uint32_t type = 0, title = 0;
   auto put = [&](uint32_t addr, uint32_t v) {
@@ -1177,16 +1177,16 @@ REX_HOOK_RAW(__imp__XamLoaderGetMediaInfo) {
   const long count = ++n;
   static const bool trace_all = std::getenv("DASH_TRACE_MEDIA") != nullptr;
   if (trace_all || count <= 5 || count % 5000 == 0) {
-    REXLOG_INFO("[dash] XamLoaderGetMediaInfo -> type={} titre={:08X} (appel {}{})", type, title,
+    RTLOG_INFO("[dash] XamLoaderGetMediaInfo -> type={} titre={:08X} (appel {}{})", type, title,
                 count, trace_all ? "" : " — journal borne, DASH_TRACE_MEDIA=1 pour tout");
   }
   ctx.r3.u64 = 0;
 }
 
 // XamLoaderGetPriorTitleId() : TitleID du titre qui a rendu la main au Dashboard (0 au premier démarrage). Le runtime le laissait
-// en REX_EXPORT_STUB (r3 inchangé = valeur arbitraire). Le superviseur de lancement relance le Dashboard avec
+// en RT_EXPORT_STUB (r3 inchangé = valeur arbitraire). Le superviseur de lancement relance le Dashboard avec
 // DASH_RETURNED_FROM=<TitleID hex> (retour d'un jeu) ; toute autre valeur (raison de relance non numérique) → 0.
-REX_HOOK_RAW(__imp__XamLoaderGetPriorTitleId) {
+RT_HOOK_RAW(__imp__XamLoaderGetPriorTitleId) {
   DASH_XAM_TITLE(XamLoaderGetPriorTitleId);
   static const uint32_t prior = [] {
     const char* r = std::getenv("DASH_RETURNED_FROM");
@@ -1196,7 +1196,7 @@ REX_HOOK_RAW(__imp__XamLoaderGetPriorTitleId) {
     return (*end == '\0' && std::strlen(r) <= 8) ? static_cast<uint32_t>(v) : 0u;
   }();
   static std::atomic<bool> logged{false};
-  if (!logged.exchange(true)) REXLOG_INFO("[dash] XamLoaderGetPriorTitleId -> {:08X}", prior);
+  if (!logged.exchange(true)) RTLOG_INFO("[dash] XamLoaderGetPriorTitleId -> {:08X}", prior);
   ctx.r3.u64 = prior;
 }
 
@@ -1204,7 +1204,7 @@ REX_HOOK_RAW(__imp__XamLoaderGetPriorTitleId) {
 // A, Eject) : la 3e sortie est comparée à 0 et -2 (« pas de média »). Simulation de disque supprimée : a = b = 0
 // (« aucun média », c = 0 ; 0xFFFFFFFE faisait traiter la Games Library comme vide). Un vrai lecteur optique
 // sera câblé ici plus tard.
-REX_HOOK_RAW(__imp__XamLoaderGetMediaInfoEx) {
+RT_HOOK_RAW(__imp__XamLoaderGetMediaInfoEx) {
   DASH_XAM_TITLE(XamLoaderGetMediaInfoEx);
   auto put = [&](uint32_t addr, uint32_t v) {
     if (addr) *reinterpret_cast<uint32_t*>(base + addr) = __builtin_bswap32(v);

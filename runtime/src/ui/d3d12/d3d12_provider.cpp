@@ -6,38 +6,38 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdlib>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_immediate_drawer.h>
-#include <rex/ui/d3d12/d3d12_presenter.h>
-#include <rex/ui/d3d12/d3d12_provider.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_immediate_drawer.h>
+#include <runtime/ui/d3d12/d3d12_presenter.h>
+#include <runtime/ui/d3d12/d3d12_provider.h>
 
 #include <malloc.h>
 
-REXCVAR_DEFINE_BOOL(d3d12_debug, false, "UI/D3D12", "Enable Direct3D 12 and DXGI debug layer")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(d3d12_debug, false, "UI/D3D12", "Enable Direct3D 12 and DXGI debug layer")
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(d3d12_break_on_error, false, "UI/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_break_on_error, false, "UI/D3D12",
                     "Break on Direct3D 12 validation errors");
 
-REXCVAR_DEFINE_BOOL(d3d12_break_on_warning, false, "UI/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_break_on_warning, false, "UI/D3D12",
                     "Break on Direct3D 12 validation warnings");
 
-REXCVAR_DEFINE_INT32(d3d12_adapter, -1, "UI/D3D12",
+RTCVAR_DEFINE_INT32(d3d12_adapter, -1, "UI/D3D12",
                      "Index of the DXGI adapter to use (-1 for any physical, -2 for WARP)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_INT32(d3d12_queue_priority, 1, "UI/D3D12",
+RTCVAR_DEFINE_INT32(d3d12_queue_priority, 1, "UI/D3D12",
                      "Graphics command queue priority (0=normal, 1=high, 2=realtime)")
     .range(0, 2);
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 bool D3D12Provider::IsD3D12APIAvailable() {
   HMODULE library_d3d12 = LoadLibraryW(L"D3D12.dll");
@@ -51,7 +51,7 @@ bool D3D12Provider::IsD3D12APIAvailable() {
 std::unique_ptr<D3D12Provider> D3D12Provider::Create() {
   std::unique_ptr<D3D12Provider> provider(new D3D12Provider);
   if (!provider->Initialize()) {
-    rex::FatalError(
+    runtime::FatalError(
         "Unable to initialize Direct3D 12 graphics subsystem.\n"
         "\n"
         "Ensure that you have the latest drivers for your GPU and it supports "
@@ -78,7 +78,7 @@ D3D12Provider::~D3D12Provider() {
     dxgi_factory_->Release();
   }
 
-  if (REXCVAR_GET(d3d12_debug) && pfn_dxgi_get_debug_interface1_) {
+  if (RTCVAR_GET(d3d12_debug) && pfn_dxgi_get_debug_interface1_) {
     Microsoft::WRL::ComPtr<IDXGIDebug> dxgi_debug;
     if (SUCCEEDED(pfn_dxgi_get_debug_interface1_(0, IID_PPV_ARGS(&dxgi_debug)))) {
       dxgi_debug->ReportLiveObjects(DXGI_DEBUG_ALL, DXGI_DEBUG_RLO_ALL);
@@ -125,7 +125,7 @@ bool D3D12Provider::Initialize() {
   library_dxgi_ = LoadLibraryW(L"dxgi.dll");
   library_d3d12_ = LoadLibraryW(L"D3D12.dll");
   if (!library_dxgi_ || !library_d3d12_) {
-    REXLOG_ERROR("Failed to load dxgi.dll or D3D12.dll");
+    RTLOG_ERROR("Failed to load dxgi.dll or D3D12.dll");
     return false;
   }
   bool libraries_loaded = true;
@@ -141,7 +141,7 @@ bool D3D12Provider::Initialize() {
       (pfn_d3d12_serialize_root_signature_ = PFN_D3D12_SERIALIZE_ROOT_SIGNATURE(
            GetProcAddress(library_d3d12_, "D3D12SerializeRootSignature"))) != nullptr;
   if (!libraries_loaded) {
-    REXLOG_ERROR("Failed to get DXGI or Direct3D 12 functions");
+    RTLOG_ERROR("Failed to get DXGI or Direct3D 12 functions");
     return false;
   }
 
@@ -151,12 +151,12 @@ bool D3D12Provider::Initialize() {
   if (library_d3dcompiler_) {
     pfn_d3d_disassemble_ = pD3DDisassemble(GetProcAddress(library_d3dcompiler_, "D3DDisassemble"));
     if (pfn_d3d_disassemble_ == nullptr) {
-      REXLOG_DEBUG(
+      RTLOG_DEBUG(
           "Failed to get D3DDisassemble from D3DCompiler_47.dll, DXBC "
           "disassembly for debugging will be unavailable");
     }
   } else {
-    REXLOG_DEBUG(
+    RTLOG_DEBUG(
         "Failed to load D3DCompiler_47.dll, DXBC disassembly for debugging "
         "will be unavailable");
   }
@@ -168,12 +168,12 @@ bool D3D12Provider::Initialize() {
     pfn_dxilconv_dxc_create_instance_ =
         DxcCreateInstanceProc(GetProcAddress(library_dxilconv_, "DxcCreateInstance"));
     if (pfn_dxilconv_dxc_create_instance_ == nullptr) {
-      REXLOG_DEBUG(
+      RTLOG_DEBUG(
           "Failed to get DxcCreateInstance from dxilconv.dll, converted DXIL "
           "disassembly for debugging will be unavailable");
     }
   } else {
-    REXLOG_DEBUG(
+    RTLOG_DEBUG(
         "Failed to load dxilconv.dll, converted DXIL disassembly for debugging "
         "will be unavailable - DXIL may be unsupported by your OS version");
   }
@@ -185,12 +185,12 @@ bool D3D12Provider::Initialize() {
     pfn_dxcompiler_dxc_create_instance_ =
         DxcCreateInstanceProc(GetProcAddress(library_dxcompiler_, "DxcCreateInstance"));
     if (pfn_dxcompiler_dxc_create_instance_ == nullptr) {
-      REXLOG_DEBUG(
+      RTLOG_DEBUG(
           "Failed to get DxcCreateInstance from dxcompiler.dll, converted DXIL "
           "disassembly for debugging will be unavailable");
     }
   } else {
-    REXLOG_DEBUG(
+    RTLOG_DEBUG(
         "Failed to load dxcompiler.dll, converted DXIL disassembly for "
         "debugging will be unavailable - if needed, download the DirectX "
         "Shader Compiler from "
@@ -199,16 +199,16 @@ bool D3D12Provider::Initialize() {
   }
 
   // Configure the DXGI debug info queue.
-  if (REXCVAR_GET(d3d12_break_on_error) || REXCVAR_GET(d3d12_break_on_warning)) {
+  if (RTCVAR_GET(d3d12_break_on_error) || RTCVAR_GET(d3d12_break_on_warning)) {
     IDXGIInfoQueue* dxgi_info_queue;
     if (SUCCEEDED(pfn_dxgi_get_debug_interface1_(0, IID_PPV_ARGS(&dxgi_info_queue)))) {
-      if (REXCVAR_GET(d3d12_break_on_error)) {
+      if (RTCVAR_GET(d3d12_break_on_error)) {
         dxgi_info_queue->SetBreakOnSeverity(DXGI_DEBUG_ALL,
                                             DXGI_INFO_QUEUE_MESSAGE_SEVERITY_CORRUPTION, TRUE);
         dxgi_info_queue->SetBreakOnSeverity(DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY_ERROR,
                                             TRUE);
       }
-      if (REXCVAR_GET(d3d12_break_on_warning)) {
+      if (RTCVAR_GET(d3d12_break_on_warning)) {
         dxgi_info_queue->SetBreakOnSeverity(DXGI_DEBUG_ALL,
                                             DXGI_INFO_QUEUE_MESSAGE_SEVERITY_WARNING, TRUE);
       }
@@ -217,14 +217,14 @@ bool D3D12Provider::Initialize() {
   }
 
   // Enable the debug layer.
-  bool debug = REXCVAR_GET(d3d12_debug);
+  bool debug = RTCVAR_GET(d3d12_debug);
   if (debug) {
     ID3D12Debug* debug_interface;
     if (SUCCEEDED(pfn_d3d12_get_debug_interface_(IID_PPV_ARGS(&debug_interface)))) {
       debug_interface->EnableDebugLayer();
       debug_interface->Release();
     } else {
-      REXLOG_WARN("Failed to enable the Direct3D 12 debug layer");
+      RTLOG_WARN("Failed to enable the Direct3D 12 debug layer");
       debug = false;
     }
 
@@ -234,9 +234,9 @@ bool D3D12Provider::Initialize() {
       if (SUCCEEDED(pfn_d3d12_get_debug_interface_(IID_PPV_ARGS(&dred_settings)))) {
         dred_settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
         dred_settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-        REXLOG_INFO("DRED (Device Removed Extended Data) enabled");
+        RTLOG_INFO("DRED (Device Removed Extended Data) enabled");
       } else {
-        REXLOG_WARN(
+        RTLOG_WARN(
             "Failed to enable DRED - device removal diagnostics will be "
             "limited");
       }
@@ -246,7 +246,7 @@ bool D3D12Provider::Initialize() {
   IDXGIFactory2* dxgi_factory;
   if (FAILED(pfn_create_dxgi_factory2_(debug ? DXGI_CREATE_FACTORY_DEBUG : 0,
                                        IID_PPV_ARGS(&dxgi_factory)))) {
-    REXLOG_ERROR("Failed to create a DXGI factory");
+    RTLOG_ERROR("Failed to create a DXGI factory");
     return false;
   }
 
@@ -258,11 +258,11 @@ bool D3D12Provider::Initialize() {
     if (SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
       if (SUCCEEDED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device),
                                              nullptr))) {
-        if (REXCVAR_GET(d3d12_adapter) >= 0) {
-          if (adapter_index == REXCVAR_GET(d3d12_adapter)) {
+        if (RTCVAR_GET(d3d12_adapter) >= 0) {
+          if (adapter_index == RTCVAR_GET(d3d12_adapter)) {
             break;
           }
-        } else if (REXCVAR_GET(d3d12_adapter) == -2) {
+        } else if (RTCVAR_GET(d3d12_adapter) == -2) {
           if (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
             break;
           }
@@ -278,7 +278,7 @@ bool D3D12Provider::Initialize() {
     ++adapter_index;
   }
   if (adapter == nullptr) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "Failed to get an adapter supporting Direct3D 12 with the feature "
         "level of at least 11_0");
     dxgi_factory->Release();
@@ -286,7 +286,7 @@ bool D3D12Provider::Initialize() {
   }
   DXGI_ADAPTER_DESC adapter_desc;
   if (FAILED(adapter->GetDesc(&adapter_desc))) {
-    REXLOG_ERROR("Failed to get the DXGI adapter description");
+    RTLOG_ERROR("Failed to get the DXGI adapter description");
     adapter->Release();
     dxgi_factory->Release();
     return false;
@@ -298,7 +298,7 @@ bool D3D12Provider::Initialize() {
     char* adapter_name_mb = reinterpret_cast<char*>(alloca(adapter_name_mb_size));
     if (WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1, adapter_name_mb,
                             adapter_name_mb_size, nullptr, nullptr) != 0) {
-      REXGPU_INFO("DXGI adapter: {} (vendor 0x{:04X}, device 0x{:04X})", adapter_name_mb,
+      RTGPU_INFO("DXGI adapter: {} (vendor 0x{:04X}, device 0x{:04X})", adapter_name_mb,
                   adapter_desc.VendorId, adapter_desc.DeviceId);
     }
   }
@@ -306,7 +306,7 @@ bool D3D12Provider::Initialize() {
   // Create the Direct3D 12 device.
   ID3D12Device* device;
   if (FAILED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
-    REXLOG_ERROR("Failed to create a Direct3D 12 feature level 11_0 device");
+    RTLOG_ERROR("Failed to create a Direct3D 12 feature level 11_0 device");
     adapter->Release();
     dxgi_factory->Release();
     return false;
@@ -339,16 +339,16 @@ bool D3D12Provider::Initialize() {
     };
     D3D12_INFO_QUEUE_FILTER d3d12_info_queue_filter = {};
     d3d12_info_queue_filter.DenyList.NumSeverities =
-        UINT(rex::countof(d3d12_info_queue_denied_severities));
+        UINT(runtime::countof(d3d12_info_queue_denied_severities));
     d3d12_info_queue_filter.DenyList.pSeverityList = d3d12_info_queue_denied_severities;
-    d3d12_info_queue_filter.DenyList.NumIDs = UINT(rex::countof(d3d12_info_queue_denied_messages));
+    d3d12_info_queue_filter.DenyList.NumIDs = UINT(runtime::countof(d3d12_info_queue_denied_messages));
     d3d12_info_queue_filter.DenyList.pIDList = d3d12_info_queue_denied_messages;
     d3d12_info_queue->PushStorageFilter(&d3d12_info_queue_filter);
-    if (REXCVAR_GET(d3d12_break_on_error)) {
+    if (RTCVAR_GET(d3d12_break_on_error)) {
       d3d12_info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
       d3d12_info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
     }
-    if (REXCVAR_GET(d3d12_break_on_warning)) {
+    if (RTCVAR_GET(d3d12_break_on_warning)) {
       d3d12_info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_WARNING, TRUE);
     }
     d3d12_info_queue->Release();
@@ -357,16 +357,16 @@ bool D3D12Provider::Initialize() {
   // Create the command queue for graphics.
   D3D12_COMMAND_QUEUE_DESC queue_desc;
   queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-  if (REXCVAR_GET(d3d12_queue_priority) >= 2) {
+  if (RTCVAR_GET(d3d12_queue_priority) >= 2) {
     queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME;
     if (!EnableIncreaseBasePriorityPrivilege()) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Failed to enable SeIncreaseBasePriorityPrivilege for global "
           "realtime Direct3D 12 command queue priority, falling back to high "
           "priority, try launching Xenia as administrator");
       queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
     }
-  } else if (REXCVAR_GET(d3d12_queue_priority) >= 1) {
+  } else if (RTCVAR_GET(d3d12_queue_priority) >= 1) {
     queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
   } else {
     queue_desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
@@ -377,7 +377,7 @@ bool D3D12Provider::Initialize() {
   if (FAILED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&direct_queue)))) {
     bool queue_created = false;
     if (queue_desc.Priority == D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Failed to create a Direct3D 12 direct command queue with global "
           "realtime priority, falling back to high priority, try launching "
           "Xenia as administrator");
@@ -386,7 +386,7 @@ bool D3D12Provider::Initialize() {
           SUCCEEDED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&direct_queue)));
     }
     if (!queue_created) {
-      REXLOG_ERROR("Failed to create a Direct3D 12 direct command queue");
+      RTLOG_ERROR("Failed to create a Direct3D 12 direct command queue");
       device->Release();
       dxgi_factory->Release();
       return false;
@@ -443,7 +443,7 @@ bool D3D12Provider::Initialize() {
     virtual_address_bits_per_resource_ =
         virtual_address_support.MaxGPUVirtualAddressBitsPerResource;
   }
-  REXGPU_INFO(
+  RTGPU_INFO(
       "Direct3D 12 device and OS features:\n"
       "* Max GPU virtual address bits per resource: {}\n"
       "* Non-zeroed heap creation: {}\n"
@@ -476,4 +476,4 @@ std::unique_ptr<ImmediateDrawer> D3D12Provider::CreateImmediateDrawer() {
   return D3D12ImmediateDrawer::Create(*this);
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

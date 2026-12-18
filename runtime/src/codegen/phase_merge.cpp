@@ -11,16 +11,16 @@
 
 #include "codegen_flags.h"
 
-#include <rex/codegen/phases.h>
+#include <runtime/codegen/phases.h>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
+#include <runtime/memory/utils.h>
 
-using rex::memory::load_and_swap;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -28,7 +28,7 @@ namespace {
 // Merge to resolve jumps then seal functions
 //=============================================================================
 void mergeAndSeal(CodegenContext& ctx) {
-  REXCODEGEN_TRACE("Analyze: resolving jumps and sealing functions...");
+  RTCODEGEN_TRACE("Analyze: resolving jumps and sealing functions...");
 
   auto& graph = ctx.graph;
   auto& binary = ctx.binary();
@@ -47,7 +47,7 @@ void mergeAndSeal(CodegenContext& ctx) {
 
   size_t iteration = 0;
   size_t totalResolved = 0;
-  const size_t maxResolveIterations = REXCVAR_GET(max_resolve_iterations);
+  const size_t maxResolveIterations = RTCVAR_GET(max_resolve_iterations);
 
   while (iteration < maxResolveIterations) {
     iteration++;
@@ -70,17 +70,17 @@ void mergeAndSeal(CodegenContext& ctx) {
 
   size_t sharedRegs = graph.markFuncletRegisterSharing();
   if (sharedRegs > 0) {
-    REXCODEGEN_DEBUG("Analyze: {} functions share registers with an SEH funclet", sharedRegs);
+    RTCODEGEN_DEBUG("Analyze: {} functions share registers with an SEH funclet", sharedRegs);
   }
 
   size_t totalSealed = graph.sealAllReady();
   size_t stillPending = graph.pendingCount();
 
-  REXCODEGEN_TRACE("Analyze: {} iterations, resolved={}, sealed={}/{}", iteration, totalResolved,
+  RTCODEGEN_TRACE("Analyze: {} iterations, resolved={}, sealed={}/{}", iteration, totalResolved,
                    totalSealed, graph.functionCount());
 
   if (stillPending > 0) {
-    REXCODEGEN_DEBUG("Analyze: {} functions still PENDING with unresolved jumps", stillPending);
+    RTCODEGEN_DEBUG("Analyze: {} functions still PENDING with unresolved jumps", stillPending);
   }
 }
 
@@ -96,4 +96,4 @@ VoidResult Merge(CodegenContext& ctx, ProgressReporter* reporter) {
 
 }  // namespace phases
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

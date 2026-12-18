@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
+ * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for Runtime runtime (POSIX + macOS)
  */
 
 #include <atomic>
@@ -20,33 +20,33 @@
 
 #include <fcntl.h>
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/vm_region.h>
-#endif  // REX_PLATFORM_MAC
+#endif  // RT_PLATFORM_MAC
 
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory/utils.h>
-#include <rex/platform.h>
-#include <rex/string.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory/utils.h>
+#include <runtime/platform.h>
+#include <runtime/string.h>
 
 // macOS off_t is 64-bit with no *64 large-file variants; Linux keeps the
 // explicit *64 forms for legacy 32-bit off_t distributions.
 #if defined(__APPLE__)
-#define rex_mmap64 mmap
-#define rex_ftruncate64 ftruncate
+#define rt_mmap64 mmap
+#define rt_ftruncate64 ftruncate
 #else
-#define rex_mmap64 mmap64
-#define rex_ftruncate64 ftruncate64
+#define rt_mmap64 mmap64
+#define rt_ftruncate64 ftruncate64
 #endif
 
-#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID
+#if RT_PLATFORM_LINUX && !RT_PLATFORM_ANDROID
 #include <linux/fs.h>  // PROCMAP_QUERY (Linux 6.11+)
 #ifndef PROCMAP_QUERY
 // Older kernel headers (the Steam Deck build container): the ABI is stable and
@@ -80,7 +80,7 @@ struct procmap_query {
 #include <sys/ioctl.h>
 #endif
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 #include <string.h>
 
 #include <dlfcn.h>
@@ -89,10 +89,10 @@ struct procmap_query {
 #include <linux/ashmem.h>
 
 // TODO(tomc): Android or maybe na. idk
-#include <rex/main_android.h>
+#include <runtime/main_android.h>
 #endif
 
-namespace rex {
+namespace runtime {
 namespace memory {
 
 // Convert a filesystem path to a valid shm_open name (must start with /, no other slashes).
@@ -108,7 +108,7 @@ static std::string MakeShmName(const std::filesystem::path& path) {
   if (name.empty() || name[0] != '/') {
     name.insert(name.begin(), '/');
   }
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   if (name.size() > 30) {
     const std::size_t h = std::hash<std::string>{}(name);
     char hash_buf[24];
@@ -119,14 +119,14 @@ static std::string MakeShmName(const std::filesystem::path& path) {
   return name;
 }
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 // May be null if no dynamically loaded functions are required.
 static void* libandroid_;
 // API 26+.
 static int (*android_ASharedMemory_create_)(const char* name, size_t size);
 
 void AndroidInitialize() {
-  if (rex::GetAndroidApiLevel() >= 26) {
+  if (runtime::GetAndroidApiLevel() >= 26) {
     libandroid_ = dlopen("libandroid.so", RTLD_NOW);
     assert_not_null(libandroid_);
     if (libandroid_) {
@@ -176,7 +176,7 @@ uint32_t ToPosixProtectFlags(PageAccess access) {
 }
 
 bool IsWritableExecutableMemorySupported() {
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // macOS enforces W^X on Apple Silicon. Shared file mappings cannot be both
   // writable and executable. The code cache must use separate RW and RX views.
   return false;
@@ -186,7 +186,7 @@ bool IsWritableExecutableMemorySupported() {
 }
 
 // TODO(tomc): this needs to go somewhere else. we should utilize the platform namespace more.
-#if REX_PLATFORM_LINUX
+#if RT_PLATFORM_LINUX
 namespace {
 
 struct LinuxMapEntry {
@@ -328,7 +328,7 @@ static PageAccess PermsToPageAccess(const char perms[5]) {
 }
 
 }  // namespace
-#endif  // REX_PLATFORM_LINUX
+#endif  // RT_PLATFORM_LINUX
 
 void* AllocFixed(void* base_address, size_t length, AllocationType allocation_type,
                  PageAccess access) {
@@ -355,7 +355,7 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
     // range uses mprotect to avoid clobbering the existing reservation. Do not
     // widen sub-host-page requests here - higher-level guest heaps must reconcile
     // all guest permissions sharing a host page first.
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   if (base_address != nullptr && allocation_type == AllocationType::kCommit) {
     const size_t host_page = page_size();
     const uintptr_t address = reinterpret_cast<uintptr_t>(base_address);
@@ -370,7 +370,7 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
 #endif
 
   int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   if (access == PageAccess::kExecuteReadWrite || access == PageAccess::kExecuteReadOnly) {
     flags |= MAP_JIT;
   }
@@ -391,7 +391,7 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
   if (result != MAP_FAILED) {
     return result;
   }
-#if defined(MAP_FIXED_NOREPLACE) && REX_PLATFORM_LINUX
+#if defined(MAP_FIXED_NOREPLACE) && RT_PLATFORM_LINUX
   // Handle EEXIST: address already has a mapping (e.g., from prior Reserve)
   // This is the "commit on existing reservation" path
   if (errno == EEXIST && base_address &&
@@ -432,7 +432,7 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
 }
 
 void PunchHole(void* base_address, size_t length) {
-#if REX_PLATFORM_LINUX && defined(MADV_REMOVE)
+#if RT_PLATFORM_LINUX && defined(MADV_REMOVE)
   // MADV_DONTNEED ne libère rien sur un mapping MAP_SHARED de memfd : les pages restent dans le
   // fichier. MADV_REMOVE les retire (et tous les miroirs du même décalage, voulu : bloc libéré).
   // Exige un mapping inscriptible.
@@ -451,14 +451,14 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
     *out_old_access = PageAccess::kNoAccess;
   }
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // mprotect doesn't report the previous protection. Query the Mach region
   // before changing it so this matches VirtualProtect's out parameter.
   if (out_old_access) {
     size_t old_region_length = 0;
     QueryProtect(base_address, old_region_length, *out_old_access);
   }
-#elif REX_PLATFORM_LINUX
+#elif RT_PLATFORM_LINUX
   // NOTE(tomc): we may want to look at doing this differently. it should work for now
   //             but there is a TOCTOU window between reading and changing.
   //             This really shouldn't be an issue since VirtualProtect on Windows isn't truly
@@ -475,14 +475,14 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
   uint32_t prot = ToPosixProtectFlags(access);
   int ret = mprotect(base_address, length, prot);
   if (ret != 0) {
-    REXSYS_ERROR("mprotect({}, 0x{:X}, {}) failed: {} ({})", base_address, length, prot,
+    RTSYS_ERROR("mprotect({}, 0x{:X}, {}) failed: {} ({})", base_address, length, prot,
                  strerror(errno), errno);
   }
   return ret == 0;
 }
 
 bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(base_address);
   mach_vm_size_t region_size = 0;
   vm_region_basic_info_data_64_t info;
@@ -516,7 +516,7 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
     access_out = PageAccess::kNoAccess;
   }
   return true;
-#elif !REX_PLATFORM_LINUX
+#elif !RT_PLATFORM_LINUX
   access_out = PageAccess::kNoAccess;
   length = 0;
   return false;
@@ -539,7 +539,7 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
 
 FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, size_t length,
                                           PageAccess access, bool commit) {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // TODO(Triang3l): Check if memfd can be used instead on API 30+.
   if (android_ASharedMemory_create_) {
     int sharedmem_fd = android_ASharedMemory_create_(path.c_str(), length);
@@ -555,7 +555,7 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
     return kFileMappingHandleInvalid;
   }
   char ashmem_name[ASHMEM_NAME_LEN];
-  strlcpy(ashmem_name, path.c_str(), rex::countof(ashmem_name));
+  strlcpy(ashmem_name, path.c_str(), runtime::countof(ashmem_name));
   if (ioctl(ashmem_fd, ASHMEM_SET_NAME, ashmem_name) < 0 ||
       ioctl(ashmem_fd, ASHMEM_SET_SIZE, length) < 0) {
     close(ashmem_fd);
@@ -596,16 +596,16 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
     oflag |= O_CREAT;
     ret = shm_open(full_path.c_str(), oflag, 0777);
     if (ret < 0) {
-      REXSYS_ERROR("CreateFileMappingHandle: shm_open a echoue pour 0x{:X} octets : {}", length,
+      RTSYS_ERROR("CreateFileMappingHandle: shm_open a echoue pour 0x{:X} octets : {}", length,
                    std::strerror(errno));
       return kFileMappingHandleInvalid;
     }
   }
-  if (rex_ftruncate64(ret, static_cast<off_t>(length)) != 0) {
+  if (rt_ftruncate64(ret, static_cast<off_t>(length)) != 0) {
     const int err = errno;
     close(ret);
     shm_unlink(full_path.c_str());
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "CreateFileMappingHandle: impossible de dimensionner la memoire invitee a 0x{:X} octets "
         "({}) : la memoire de l'invite ne pourra pas etre ecrite (SIGBUS en execution). "
         "Elargir /dev/shm ou autoriser memfd_create.",
@@ -623,7 +623,7 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
 
 void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {
   close(static_cast<int>(handle));
-#if !REX_PLATFORM_ANDROID
+#if !RT_PLATFORM_ANDROID
   auto full_path = MakeShmName(path);
   shm_unlink(full_path.c_str());
 #endif
@@ -647,7 +647,7 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
   }
 
   uint32_t prot = ToPosixProtectFlags(access);
-  void* result = rex_mmap64(base_address, length, prot, flags, static_cast<int>(handle),
+  void* result = rt_mmap64(base_address, length, prot, flags, static_cast<int>(handle),
                             static_cast<off_t>(file_offset));
   if (result == MAP_FAILED) {
     return nullptr;
@@ -667,4 +667,4 @@ bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length) 
 }
 
 }  // namespace memory
-}  // namespace rex
+}  // namespace runtime

@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdint>
 
-#include <rex/assert.h>
-#include <rex/graphics/vulkan/shader.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/provider.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/vulkan/shader.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/provider.h>
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 VulkanShader::VulkanTranslation::~VulkanTranslation() {
   if (shader_module_) {
@@ -45,7 +45,7 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
   if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),
                                                       &shader_module_create_info, nullptr,
                                                       &shader_module_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanShader::VulkanTranslation: Failed to create a Vulkan shader "
         "module for shader {:016X} modification {:016X}",
         shader().ucode_data_hash(), modification());
@@ -69,4 +69,4 @@ Shader::Translation* VulkanShader::CreateTranslationInstance(uint64_t modificati
   return new VulkanTranslation(*this, modification);
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

@@ -8,11 +8,11 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/perf/counter.h>
+#include <runtime/perf/counter.h>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/logging.h>
 
 #include <array>
 #include <atomic>
@@ -23,19 +23,19 @@
 #include <mutex>
 #include <unordered_map>
 
-REXCVAR_DEFINE_STRING(perf_log_csv, "", "Perf",
+RTCVAR_DEFINE_STRING(perf_log_csv, "", "Perf",
                       "Path to write per-frame CSV log (empty = disabled)");
-REXCVAR_DEFINE_BOOL(perf_diagnostics, false, "Perf",
+RTCVAR_DEFINE_BOOL(perf_diagnostics, false, "Perf",
                     "Keep heavyweight draw diagnostics enabled outside explicit captures")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_BOOL(perf_draw_fingerprints, false, "Perf",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_BOOL(perf_draw_fingerprints, false, "Perf",
                     "Collect per-frame draw fingerprints outside explicit captures")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(perf_capture_frames, 120, "Perf",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(perf_capture_frames, 120, "Perf",
                      "Number of frames to collect for F8 performance captures")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::perf {
+namespace runtime::perf {
 
 namespace {
 
@@ -672,7 +672,7 @@ bool StartCapture(const std::filesystem::path& counters_path,
   CaptureState capture;
   capture.active = true;
   capture.record_frames_remaining =
-      static_cast<uint32_t>(std::max(INT32_C(1), REXCVAR_GET(perf_capture_frames)));
+      static_cast<uint32_t>(std::max(INT32_C(1), RTCVAR_GET(perf_capture_frames)));
   capture.drain_frames_remaining = kCaptureDrainFrames;
   capture.counters_path = counters_path;
   capture.fingerprints_path = fingerprints_path;
@@ -686,11 +686,11 @@ bool IsCaptureRecording() {
 }
 
 bool ShouldCollectDrawDiagnostics() {
-  return REXCVAR_GET(perf_diagnostics) || IsCaptureRecording();
+  return RTCVAR_GET(perf_diagnostics) || IsCaptureRecording();
 }
 
 bool ShouldCollectDrawFingerprints() {
-  return REXCVAR_GET(perf_draw_fingerprints) || ShouldCollectDrawDiagnostics();
+  return RTCVAR_GET(perf_draw_fingerprints) || ShouldCollectDrawDiagnostics();
 }
 
 int64_t GetCounter(CounterId id) {
@@ -765,15 +765,15 @@ void ResetFrameCounters() {
     auto fingerprints_path =
         SaveDrawFingerprintEntries(std::move(entries), capture_to_save.fingerprints_path);
     if (counters_path) {
-      REXLOG_INFO("Saved perf capture counter log to {}", counters_path->string());
+      RTLOG_INFO("Saved perf capture counter log to {}", counters_path->string());
     } else {
-      REXLOG_WARN("Failed to save perf capture counter log to {}",
+      RTLOG_WARN("Failed to save perf capture counter log to {}",
                   capture_to_save.counters_path.string());
     }
     if (fingerprints_path) {
-      REXLOG_INFO("Saved perf capture draw fingerprint log to {}", fingerprints_path->string());
+      RTLOG_INFO("Saved perf capture draw fingerprint log to {}", fingerprints_path->string());
     } else {
-      REXLOG_WARN("Failed to save perf capture draw fingerprint log to {}",
+      RTLOG_WARN("Failed to save perf capture draw fingerprint log to {}",
                   capture_to_save.fingerprints_path.string());
     }
   }
@@ -802,9 +802,9 @@ void SetCsvLogPath(const std::string& path) {
   if (path.empty())
     return;
 
-  g_csv_file = rex::filesystem::OpenFile(rex::to_path(path), "w");
+  g_csv_file = runtime::filesystem::OpenFile(runtime::to_path(path), "w");
   if (!g_csv_file) {
-    REXLOG_WARN("perf: failed to open CSV log: {}", path);
+    RTLOG_WARN("perf: failed to open CSV log: {}", path);
     g_csv_path.clear();
     return;
   }
@@ -844,4 +844,4 @@ void FlushCsv() {
   g_csv_path.clear();
 }
 
-}  // namespace rex::perf
+}  // namespace runtime::perf

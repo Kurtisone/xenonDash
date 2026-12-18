@@ -13,9 +13,9 @@
 #include <fstream>
 #include <sstream>
 
-#include <rex/system/map_parser.h>
+#include <runtime/system/map_parser.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 namespace {
 
@@ -159,4 +159,4 @@ std::expected<std::vector<BinarySymbol>, MapParseError> ParseNmMap(
   return ParseNmMapString(contents, options);
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

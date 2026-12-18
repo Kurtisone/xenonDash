@@ -8,19 +8,19 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/achievements_overlay.h>
+#include <runtime/ui/overlay/achievements_overlay.h>
 
 #include <imgui.h>
 
-#include <rex/runtime.h>
-#include <rex/ui/immediate_drawer.h>
+#include <runtime/runtime.h>
+#include <runtime/ui/immediate_drawer.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 AchievementsOverlayDialog::AchievementsOverlayDialog(ImGuiDrawer* imgui_drawer,
                                                      ImmediateDrawer* immediate_drawer,
-                                                     rex::Runtime* runtime,
-                                                     rex::system::AchievementManager* achievements)
+                                                     runtime::Runtime* runtime,
+                                                     runtime::system::AchievementManager* achievements)
     : ImGuiDialog(imgui_drawer),
       achievements_(achievements),
       icon_cache_(immediate_drawer, runtime) {}
@@ -28,7 +28,7 @@ AchievementsOverlayDialog::AchievementsOverlayDialog(ImGuiDrawer* imgui_drawer,
 AchievementsOverlayDialog::~AchievementsOverlayDialog() {}
 
 ImmediateTexture* AchievementsOverlayDialog::GetIcon(
-    const rex::system::AchievementInfo& achievement) {
+    const runtime::system::AchievementInfo& achievement) {
   return icon_cache_.GetIcon(achievement);
 }
 
@@ -143,4 +143,4 @@ void AchievementsOverlayDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopStyleVar(2);
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

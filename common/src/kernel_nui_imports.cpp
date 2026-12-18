@@ -17,15 +17,15 @@
 #include <cstring>
 #include <string>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xtimer.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xtimer.h>
 
 namespace dash::nui {
 
@@ -56,7 +56,7 @@ static void CountImport(uint16_t ordinal) {
   std::string line;
   for (int i = 0; i < 2048; ++i)
     if (const uint64_t n = counts[i].load()) line += " #" + std::to_string(kDashOrdBase + i) + "=" + std::to_string(n);
-  REXLOG_INFO("[nui-imports]{}", line);
+  RTLOG_INFO("[nui-imports]{}", line);
 }
 
 void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base) {
@@ -73,26 +73,26 @@ void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* 
   if (!c) { ctx.r3.u64 = 0; return; }
   PPCFunc* fn = c->fn.load();
   if (!fn) {
-    auto* ks = REX_KERNEL_STATE();
+    auto* ks = RT_KERNEL_STATE();
     auto exe = ks ? ks->GetExecutableModule() : nullptr;
     uint32_t addr = 0;
     if (exe && exe->xex_module()) addr = exe->xex_module()->GetProcAddress(ordinal);
     fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
     if (!fn) {
       if (g_unresolved.fetch_add(1) < 40)
-        REXLOG_WARN("[nui] import dash.xex #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente de dash.xex recompilé", ordinal, thunk,
+        RTLOG_WARN("[nui] import dash.xex #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente de dash.xex recompilé", ordinal, thunk,
                     static_cast<uint32_t>(ctx.lr), addr);
       ctx.r3.u64 = 0;
       return;
     }
     c->addr.store(addr);
     c->fn.store(fn);
-    REXLOG_INFO("[nui] import dash.xex #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", ordinal - 0, addr, static_cast<uint32_t>(ctx.lr));
+    RTLOG_INFO("[nui] import dash.xex #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", ordinal - 0, addr, static_cast<uint32_t>(ctx.lr));
     static const bool ret_log = [] { const char* e = std::getenv("DASH_NUI_IMPORT_STATS"); return e && e[0] == '1'; }();
     if (ret_log) {  // diagnostic : valeur de retour du premier appel (échec d'un import du Dashboard par un module NUI)
       const uint32_t lr = static_cast<uint32_t>(ctx.lr);
       fn(ctx, base);
-      REXLOG_INFO("[nui] import dash.xex #{} : premier retour r3=0x{:08X} (lr=0x{:08X})", ordinal, ctx.r3.u32, lr);
+      RTLOG_INFO("[nui] import dash.xex #{} : premier retour r3=0x{:08X} (lr=0x{:08X})", ordinal, ctx.r3.u32, lr);
       return;
     }
   }
@@ -115,26 +115,26 @@ void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCC
   if (!c) { ctx.r3.u64 = 0; return; }
   PPCFunc* fn = c->fn.load();
   if (!fn) {
-    auto* ks = REX_KERNEL_STATE();
+    auto* ks = RT_KERNEL_STATE();
     uint32_t addr = 0;
-    rex::system::object_ref<rex::system::XModule> mod = ks ? ks->GetModule(module) : nullptr;
+    runtime::system::object_ref<runtime::system::XModule> mod = ks ? ks->GetModule(module) : nullptr;
     if (!mod) {
       // Nom nu (« dashnui.xex ») : le module est enregistré sous son chemin de la partition système étendue.
       mod = ks ? ks->GetModule(std::string("\\Device\\Harddisk0\\SystemExtPartition\\20352400\\") + module) : nullptr;
     }
-    auto* um = mod ? dynamic_cast<rex::system::UserModule*>(mod.get()) : nullptr;
+    auto* um = mod ? dynamic_cast<runtime::system::UserModule*>(mod.get()) : nullptr;
     if (um && um->xex_module()) addr = um->xex_module()->GetProcAddress(ordinal);
     fn = addr ? ks->function_dispatcher()->GetFunction(addr) : nullptr;
     if (!fn) {
       if (g_unresolved.fetch_add(1) < 40)
-        REXLOG_WARN("[nui] import {} #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente (module {})", module, ordinal, thunk,
+        RTLOG_WARN("[nui] import {} #{} (thunk 0x{:08X}, lr=0x{:08X}) : fonction 0x{:08X} absente (module {})", module, ordinal, thunk,
                     static_cast<uint32_t>(ctx.lr), addr, mod ? "chargé" : "non chargé");
       ctx.r3.u64 = 0;
       return;
     }
     c->addr.store(addr);
     c->fn.store(fn);
-    REXLOG_INFO("[nui] import {} #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", module, ordinal, addr, static_cast<uint32_t>(ctx.lr));
+    RTLOG_INFO("[nui] import {} #{} -> 0x{:08X} (premier appel, lr=0x{:08X})", module, ordinal, addr, static_cast<uint32_t>(ctx.lr));
   }
   fn(ctx, base);
 }
@@ -147,10 +147,10 @@ void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCC
 // « section://<module>,nuihub#... » de son habillage). Le runtime lit -1 comme un pointeur de chaîne (introuvable : *handle = 0), puis le
 // XuiLoadSkin du Dashboard rend E_FAIL (mesuré le 2026-11-29 : import dash.xex #10226 -> 0x80004005, Kinect Hub sans scène).
 // Ici : le module recompilé de la partition système étendue dont l'image contient l'appelant (ctx.lr) ; sinon le runtime.
-REX_HOOK_RAW(__imp__XexGetModuleHandle) {
+RT_HOOK_RAW(__imp__XexGetModuleHandle) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__XexGetModuleHandle");
   if (ctx.r3.u32 == 0xFFFFFFFFu && ctx.r4.u32) {
-    auto* ks = REX_KERNEL_STATE();
+    auto* ks = RT_KERNEL_STATE();
     const uint32_t lr = static_cast<uint32_t>(ctx.lr);
     // Tout module chargé à la demande par le Dashboard (g_cache_modules, dash_xam_runtime.cpp) et nuihud. Sans dash.firstuse.xex,
     // sa scène « section://<module>,dashfirs#Welcome.xur » visait un module invalide : E_FAIL, boîte Xbox LIVE 80004005.
@@ -159,7 +159,7 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
                                               "Dash.NuiTroubleshooter.lex"};
     for (const char* n : kCandidates) {
       auto mod = ks ? ks->GetModule(std::string("\\Device\\Harddisk0\\SystemExtPartition\\20352400\\") + n) : nullptr;
-      auto* um = mod ? dynamic_cast<rex::system::UserModule*>(mod.get()) : nullptr;
+      auto* um = mod ? dynamic_cast<runtime::system::UserModule*>(mod.get()) : nullptr;
       if (!um || !um->xex_module()) continue;
       const uint32_t b = um->xex_module()->base_address();
       if (lr < b || lr >= b + um->xex_module()->image_size()) continue;
@@ -167,7 +167,7 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
       std::memcpy(base + ctx.r4.u32, &h, 4);
       static std::atomic<int> logged{0};
       if (logged.fetch_add(1) < 4)
-        REXLOG_INFO("[nui] XexGetModuleHandle(-1) par {} (lr=0x{:08X}) -> module 0x{:08X}", n, lr, um->hmodule_ptr());
+        RTLOG_INFO("[nui] XexGetModuleHandle(-1) par {} (lr=0x{:08X}) -> module 0x{:08X}", n, lr, um->hmodule_ptr());
       ctx.r3.u64 = 0;
       return;
     }
@@ -180,17 +180,17 @@ REX_HOOK_RAW(__imp__XexGetModuleHandle) {
 namespace dash::timers {
 uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc);
 }
-REX_HOOK_RAW(__imp__KeSetTimer) {
+RT_HOOK_RAW(__imp__KeSetTimer) {
   ctx.r3.u64 = dash::timers::SetTimer(base, ctx.r3.u32, static_cast<int64_t>(ctx.r4.s64), 0, ctx.r5.u32);
 }
 
 // Traces de télémétrie (ETW de la console) : sans destinataire.
-REX_HOOK_RAW(__imp__EtxProducerLog) { (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__EtxProducerUnregister) { (void)base; ctx.r3.u64 = 0; }
+RT_HOOK_RAW(__imp__EtxProducerLog) { (void)base; ctx.r3.u64 = 0; }
+RT_HOOK_RAW(__imp__EtxProducerUnregister) { (void)base; ctx.r3.u64 = 0; }
 
 // KeSaveFloatingPointState / KeRestoreFloatingPointState : sans objet sur l'hôte (état flottant par fil), succès.
-REX_HOOK_RAW(__imp__KeSaveFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__KeRestoreFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
+RT_HOOK_RAW(__imp__KeSaveFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
+RT_HOOK_RAW(__imp__KeRestoreFloatingPointState) { (void)base; ctx.r3.u64 = 0; }
 
 namespace {
 // Majuscule/minuscule d'un caractère UTF-16 : ASCII, Latin-1, grec et cyrillique de base (assez pour les noms de fichiers et de profils).
@@ -225,8 +225,8 @@ uint16_t Downcase(uint16_t c) {
 }
 }  // namespace
 
-REX_HOOK_RAW(__imp__RtlUpcaseUnicodeChar) { (void)base; ctx.r3.u64 = Upcase(static_cast<uint16_t>(ctx.r3.u32)); }
-REX_HOOK_RAW(__imp__RtlDowncaseUnicodeChar) { (void)base; ctx.r3.u64 = Downcase(static_cast<uint16_t>(ctx.r3.u32)); }
+RT_HOOK_RAW(__imp__RtlUpcaseUnicodeChar) { (void)base; ctx.r3.u64 = Upcase(static_cast<uint16_t>(ctx.r3.u32)); }
+RT_HOOK_RAW(__imp__RtlDowncaseUnicodeChar) { (void)base; ctx.r3.u64 = Downcase(static_cast<uint16_t>(ctx.r3.u32)); }
 
 // XeKeysGetConsoleID(PBYTE consoleId, PCHAR hexString) : identifiant de console (5 octets) et sa forme hexadécimale (12 caractères + 0).
 // Pas d'identifiant de console : zéros (valeur neutre, rien de fabriqué) ; seules les sorties demandées sont écrites.
@@ -251,12 +251,12 @@ bool AvatarAssetsForeignConsoleId(PPCContext& ctx, uint8_t* base, uint8_t id[5])
   for (int i = 0; i < 5; ++i) id[i] = static_cast<uint8_t>(base[m + 904 + i] ^ 0xFF);
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 4)
-    REXLOG_INFO("[avatar] XeKeysGetConsoleID (ressources d'avatar, manifeste {:08X} sans XUID) : identifiant différent du manifeste",
+    RTLOG_INFO("[avatar] XeKeysGetConsoleID (ressources d'avatar, manifeste {:08X} sans XUID) : identifiant différent du manifeste",
                 m);
   return true;
 }
 }  // namespace
-REX_HOOK_RAW(__imp__XeKeysGetConsoleID) {
+RT_HOOK_RAW(__imp__XeKeysGetConsoleID) {
   uint8_t id[5] = {};
   AvatarAssetsForeignConsoleId(ctx, base, id);
   if (ctx.r3.u32) std::memcpy(base + ctx.r3.u32, id, 5);
@@ -274,7 +274,7 @@ namespace dash::kinect_hle {
 uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx);  // kernel_kinect.cpp : rappel appelé à chaque trame de rendu
 void UnregisterMecClient(uint32_t h);
 }
-REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
+RT_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
   auto r32 = [base](uint32_t a) {
     uint32_t v;
     std::memcpy(&v, base + a, 4);
@@ -287,16 +287,16 @@ REX_HOOK_RAW(__imp__XAudioRegisterRenderDriverMECClient) {
   }
   ctx.r3.u64 = 0;
 }
-REX_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) {
+RT_HOOK_RAW(__imp__XAudioUnregisterRenderDriverMECClient) {
   (void)base;
   dash::kinect_hle::UnregisterMecClient(ctx.r3.u32);
   ctx.r3.u64 = 0;
 }
-REX_HOOK_RAW(__imp__XAudioCaptureRenderDriverFrame) { (void)base; ctx.r3.u64 = 0; }
+RT_HOOK_RAW(__imp__XAudioCaptureRenderDriverFrame) { (void)base; ctx.r3.u64 = 0; }
 namespace dash::kinect_hle {
 uint32_t RenderDriverTic();  // kernel_kinect.cpp : même origine que l'horodatage des trames de micro (Mca 30)
 }
-REX_HOOK_RAW(__imp__XAudioGetRenderDriverTic) {
+RT_HOOK_RAW(__imp__XAudioGetRenderDriverTic) {
   (void)base;
   ctx.r3.u64 = dash::kinect_hle::RenderDriverTic();  // 1 par 5,333 ms
 }

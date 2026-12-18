@@ -108,9 +108,9 @@
  * OTHER DEALINGS IN THE FONT SOFTWARE.
  */
 
-#include <rex/ui/fonts_inter.h>
+#include <runtime/ui/fonts_inter.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 // File: 'InterMenu-Regular.ttf' (16744 bytes)
 // Exported using binary_to_compressed_c.exe -base85 "InterMenu-Regular.ttf" kInterRegular
@@ -507,4 +507,4 @@ const char* GetInterBoldCompressedBase85() {
   return kInterBold_compressed_data_base85;
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

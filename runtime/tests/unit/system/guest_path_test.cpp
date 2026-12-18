@@ -10,9 +10,9 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
-#include <rex/system/guest_path.h>
+#include <runtime/system/guest_path.h>
 
-using rex::system::NormalizeGuestPath;
+using runtime::system::NormalizeGuestPath;
 
 TEST_CASE("Guest path normalization: strip device prefix", "[system][path]") {
   CHECK(NormalizeGuestPath("game:\\bin\\somelib.dll") == "bin/somelib.dll");

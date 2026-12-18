@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -21,47 +21,47 @@
 
 #include <SPIRV/GLSL.std.450.h>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/shader/spirv_builder.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/graphics/pipeline/texture/cache.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
-#include <rex/graphics/vulkan/render_target_cache.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/perf/counter.h>
-#include <rex/platform.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/shader/spirv_builder.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/graphics/pipeline/texture/cache.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/deferred_command_buffer.h>
+#include <runtime/graphics/vulkan/render_target_cache.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/perf/counter.h>
+#include <runtime/platform.h>
+#include <runtime/ui/vulkan/util.h>
 
-REXCVAR_DEFINE_STRING(render_target_path_vulkan, "", "GPU/Vulkan",
+RTCVAR_DEFINE_STRING(render_target_path_vulkan, "", "GPU/Vulkan",
                       "Vulkan render target implementation path")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(vulkan_direct_resolve_fast32, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_direct_resolve_fast32, false, "GPU/Vulkan",
                     "Resolve single-sampled 32bpp color render targets with a single compute "
                     "dispatch reading the host render target directly, instead of the render "
                     "target dump -> EDRAM buffer -> copy round trip (requires "
                     "direct_host_resolve)")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_deferred_resolve_clears, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_deferred_resolve_clears, false, "GPU/Vulkan",
                     "Defer resolve clears of host render targets and replay them inside the next "
                     "render pass binding the render target, instead of a dedicated render pass "
                     "with an attachment clear per resolve")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_allow_inexact_rt_transfers, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_allow_inexact_rt_transfers, false, "GPU/Vulkan",
                     "Allow the host render target path on devices lacking integer sampled-image "
                     "MSAA or UINT transfer format support, degrading render target ownership "
                     "transfers from bit-exact to approximate (for non-conformant drivers such as "
                     "Vulkan-on-D3D12, where the fragment shader interlock path is unavailable)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
 // DEFINE_string(
 //     render_target_path_vulkan, "",
@@ -84,7 +84,7 @@ REXCVAR_DEFINE_BOOL(vulkan_allow_inexact_rt_transfers, false, "GPU/Vulkan",
 //     "always FB because the FSI path is much slower now).",
 //     "GPU");
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -228,7 +228,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       device_properties.fragmentStoresAndAtomics && device_properties.sampleRateShading &&
       device_properties.standardSampleLocations &&
       shared_memory_binding_count < device_properties.maxPerStageDescriptorStorageBuffers;
-  if (REXCVAR_GET(render_target_path_vulkan) == "fsi") {
+  if (RTCVAR_GET(render_target_path_vulkan) == "fsi") {
     path_ = Path::kPixelShaderInterlock;
   } else {
     path_ = Path::kHostRenderTargets;
@@ -266,7 +266,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   constexpr VkFormatFeatureFlags kUsedColorFormatFeatures =
       VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
   bool gamma_render_target_as_unorm16_requested =
-      path_ == Path::kHostRenderTargets && REXCVAR_GET(gamma_render_target_as_unorm16);
+      path_ == Path::kHostRenderTargets && RTCVAR_GET(gamma_render_target_as_unorm16);
   VkFormatProperties depth_unorm24_properties;
   ifn.vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_D24_UNORM_S8_UINT,
                                           &depth_unorm24_properties);
@@ -301,7 +301,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   if (!color_rg16_snorm_supported) {
     if (color_rg16_sfloat_supported) {
       color_rg16_draw_format_fallback_to_float_ = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanRenderTargetCache: R16G16_SNORM render target support is unavailable; "
           "falling back to R16G16_SFLOAT for k_16_16");
     } else {
@@ -312,7 +312,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   if (!color_rgba16_snorm_supported) {
     if (color_rgba16_sfloat_supported) {
       color_rgba16_draw_format_fallback_to_float_ = true;
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanRenderTargetCache: R16G16B16A16_SNORM render target support is unavailable; "
           "falling back to R16G16B16A16_SFLOAT for k_16_16_16_16");
     } else {
@@ -322,7 +322,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   if (path_ == Path::kHostRenderTargets &&
       (!color_rg16_draw_format_supported || !color_rgba16_draw_format_supported)) {
     if (fsi_path_supported) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanRenderTargetCache: Host render target 16-bit formats are unsupported "
           "(R16G16: {}, R16G16B16A16: {}); switching to fragment shader interlock "
           "path for D3D12 parity",
@@ -330,7 +330,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
           color_rgba16_draw_format_supported ? "available" : "unavailable");
       path_ = Path::kPixelShaderInterlock;
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Host render target 16-bit formats are unsupported "
           "(R16G16: {}, R16G16B16A16: {}), and fragment shader interlock fallback "
           "is unavailable",
@@ -342,13 +342,13 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   if (path_ == Path::kHostRenderTargets && gamma_render_target_as_unorm16_requested &&
       !color_rgba16_unorm_supported) {
     if (fsi_path_supported) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanRenderTargetCache: R16G16B16A16_UNORM render target support "
           "is unavailable for k_8_8_8_8_GAMMA linear storage; switching to "
           "fragment shader interlock path for D3D12 parity");
       path_ = Path::kPixelShaderInterlock;
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: R16G16B16A16_UNORM render target support "
           "is unavailable for k_8_8_8_8_GAMMA linear storage, and fragment "
           "shader interlock fallback is unavailable");
@@ -373,7 +373,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       (color_rgba16_uint_properties.optimalTilingFeatures & kUsedColorFormatFeatures) ==
           kUsedColorFormatFeatures;
   if (!color_16bit_transfer_uint_formats_supported_) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanRenderTargetCache: R16G16/R16G16B16A16 UINT ownership transfer formats are not "
         "supported");
   }
@@ -383,16 +383,16 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       (color_rg32_uint_properties.optimalTilingFeatures & kUsedColorFormatFeatures) ==
           kUsedColorFormatFeatures;
   if (!color_32bit_transfer_uint_formats_supported_) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanRenderTargetCache: R32/R32G32 UINT ownership transfer formats are not supported");
   }
   if ((device_properties.framebufferColorSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
       !(device_properties.sampledImageIntegerSampleCounts & VK_SAMPLE_COUNT_4_BIT)) {
-    REXGPU_WARN("VulkanRenderTargetCache: 4x integer sampled-image support is unavailable");
+    RTGPU_WARN("VulkanRenderTargetCache: 4x integer sampled-image support is unavailable");
   }
 
   // 2x MSAA support.
-  if (REXCVAR_GET(native_2x_msaa)) {
+  if (RTCVAR_GET(native_2x_msaa)) {
     msaa_2x_attachments_supported_ =
         (device_properties.framebufferColorSampleCounts &
          device_properties.framebufferDepthSampleCounts &
@@ -406,7 +406,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     msaa_2x_attachments_supported_ = false;
     msaa_2x_no_attachments_supported_ = false;
   }
-  REXGPU_INFO(
+  RTGPU_INFO(
       "VulkanRenderTargetCache: Using {} render target path, native 2x MSAA attachments {}, "
       "native 2x MSAA no-attachments {}",
       path_ == Path::kHostRenderTargets ? "host/FBO" : "fragment shader interlock/FSI",
@@ -428,18 +428,18 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       (!msaa_2x_attachments_supported_ || integer_transfer_sample_2x_supported);
   if (path_ == Path::kHostRenderTargets && !bit_exact_host_color_transfer_supported) {
     if (fsi_path_supported) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanRenderTargetCache: Host render target ownership transfers "
           "can't be bit-exact on this device; switching to fragment shader "
           "interlock path for D3D12 parity");
       path_ = Path::kPixelShaderInterlock;
-    } else if (REXCVAR_GET(vulkan_allow_inexact_rt_transfers)) {
-      REXGPU_WARN(
+    } else if (RTCVAR_GET(vulkan_allow_inexact_rt_transfers)) {
+      RTGPU_WARN(
           "VulkanRenderTargetCache: Proceeding with non-bit-exact host render "
           "target ownership transfers (vulkan_allow_inexact_rt_transfers); "
           "emulated rendering may be inaccurate on this device");
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Bit-exact host render target ownership "
           "transfers require UINT transfer formats and integer sampled-image "
           "MSAA support, and fragment shader interlock fallback is unavailable");
@@ -463,7 +463,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   descriptor_set_layout_create_info.pBindings = descriptor_set_layout_bindings;
   if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
                                       &descriptor_set_layout_storage_buffer_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the descriptor set layout "
         "with one storage buffer");
     Shutdown();
@@ -472,7 +472,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   descriptor_set_layout_bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
                                       &descriptor_set_layout_sampled_image_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the descriptor set layout "
         "with one sampled image");
     Shutdown();
@@ -486,7 +486,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   descriptor_set_layout_create_info.bindingCount = 2;
   if (dfn.vkCreateDescriptorSetLayout(device, &descriptor_set_layout_create_info, nullptr,
                                       &descriptor_set_layout_sampled_image_x2_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the descriptor set layout "
         "with two sampled images");
     Shutdown();
@@ -516,7 +516,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
           ui::vulkan::util::MemoryPurpose::kDeviceLocal, edram_buffer_, edram_buffer_memory_)) {
-    REXGPU_ERROR("VulkanRenderTargetCache: Failed to create the EDRAM buffer");
+    RTGPU_ERROR("VulkanRenderTargetCache: Failed to create the EDRAM buffer");
     Shutdown();
     return false;
   }
@@ -542,7 +542,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       &edram_storage_buffer_descriptor_pool_size;
   if (dfn.vkCreateDescriptorPool(device, &edram_storage_buffer_descriptor_pool_create_info, nullptr,
                                  &edram_storage_buffer_descriptor_pool_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the EDRAM buffer storage "
         "buffer descriptor pool");
     Shutdown();
@@ -559,7 +559,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       &descriptor_set_layout_storage_buffer_;
   if (dfn.vkAllocateDescriptorSets(device, &edram_storage_buffer_descriptor_set_allocate_info,
                                    &edram_storage_buffer_descriptor_set_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to allocate the EDRAM buffer storage "
         "buffer descriptor set");
     Shutdown();
@@ -609,7 +609,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
   resolve_copy_pipeline_layout_create_info.pPushConstantRanges = &resolve_copy_push_constant_range;
   if (dfn.vkCreatePipelineLayout(device, &resolve_copy_pipeline_layout_create_info, nullptr,
                                  &resolve_copy_pipeline_layout_) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the resolve copy pipeline "
         "layout");
     Shutdown();
@@ -632,7 +632,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     pipeline_layout_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeline_layout_create_info.pNext = nullptr;
     pipeline_layout_create_info.flags = 0;
-    pipeline_layout_create_info.setLayoutCount = uint32_t(rex::countof(descriptor_set_layouts));
+    pipeline_layout_create_info.setLayoutCount = uint32_t(runtime::countof(descriptor_set_layouts));
     pipeline_layout_create_info.pSetLayouts = descriptor_set_layouts;
     pipeline_layout_create_info.pushConstantRangeCount = 1;
     pipeline_layout_create_info.pPushConstantRanges = &push_constant_range;
@@ -661,7 +661,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         draw_resolution_scaled ? resolve_copy_shader_code.scaled_size_bytes
                                : resolve_copy_shader_code.unscaled_size_bytes);
     if (resolve_copy_pipeline == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the resolve copy "
           "pipeline {}",
           resolve_copy_shader_info.debug_name);
@@ -678,8 +678,8 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
 
     gamma_render_target_as_unorm16_ = gamma_render_target_as_unorm16_requested;
 
-    depth_float24_round_ = REXCVAR_GET(depth_float24_round);
-    depth_float24_convert_in_pixel_shader_ = REXCVAR_GET(depth_float24_convert_in_pixel_shader);
+    depth_float24_round_ = RTCVAR_GET(depth_float24_round);
+    depth_float24_convert_in_pixel_shader_ = RTCVAR_GET(depth_float24_convert_in_pixel_shader);
 
     // Host depth storing pipeline layout.
     VkDescriptorSetLayout host_depth_store_descriptor_set_layouts[] = {
@@ -698,7 +698,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     host_depth_store_pipeline_layout_create_info.pNext = nullptr;
     host_depth_store_pipeline_layout_create_info.flags = 0;
     host_depth_store_pipeline_layout_create_info.setLayoutCount =
-        uint32_t(rex::countof(host_depth_store_descriptor_set_layouts));
+        uint32_t(runtime::countof(host_depth_store_descriptor_set_layouts));
     host_depth_store_pipeline_layout_create_info.pSetLayouts =
         host_depth_store_descriptor_set_layouts;
     host_depth_store_pipeline_layout_create_info.pushConstantRangeCount = 1;
@@ -706,7 +706,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         &host_depth_store_push_constant_range;
     if (dfn.vkCreatePipelineLayout(device, &host_depth_store_pipeline_layout_create_info, nullptr,
                                    &host_depth_store_pipeline_layout_) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the host depth storing "
           "pipeline layout");
       Shutdown();
@@ -717,14 +717,14 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         {shaders::host_depth_store_2xmsaa_cs, sizeof(shaders::host_depth_store_2xmsaa_cs)},
         {shaders::host_depth_store_4xmsaa_cs, sizeof(shaders::host_depth_store_4xmsaa_cs)},
     };
-    for (size_t i = 0; i < rex::countof(host_depth_store_shaders); ++i) {
+    for (size_t i = 0; i < runtime::countof(host_depth_store_shaders); ++i) {
       const std::pair<const uint32_t*, size_t> host_depth_store_shader =
           host_depth_store_shaders[i];
       VkPipeline host_depth_store_pipeline = ui::vulkan::util::CreateComputePipeline(
           vulkan_device, host_depth_store_pipeline_layout_, host_depth_store_shader.first,
           host_depth_store_shader.second);
       if (host_depth_store_pipeline == VK_NULL_HANDLE) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTargetCache: Failed to create the {}-sample host "
             "depth storing pipeline",
             uint32_t(1) << i);
@@ -746,7 +746,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         ui::vulkan::util::CreateShaderModule(vulkan_device, shaders::passthrough_position_xy_vs,
                                              sizeof(shaders::passthrough_position_xy_vs));
     if (transfer_passthrough_vertex_shader_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the render target "
           "ownership transfer vertex shader");
       Shutdown();
@@ -774,7 +774,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       uint32_t transfer_pipeline_layout_descriptor_sets_remaining =
           transfer_pipeline_layout_info.used_descriptor_sets;
       uint32_t transfer_pipeline_layout_descriptor_set_index;
-      while (rex::bit_scan_forward(transfer_pipeline_layout_descriptor_sets_remaining,
+      while (runtime::bit_scan_forward(transfer_pipeline_layout_descriptor_sets_remaining,
                                    &transfer_pipeline_layout_descriptor_set_index)) {
         transfer_pipeline_layout_descriptor_sets_remaining &=
             ~(uint32_t(1) << transfer_pipeline_layout_descriptor_set_index);
@@ -801,12 +801,12 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
       }
       transfer_pipeline_layout_push_constant_range.size =
           uint32_t(sizeof(uint32_t) *
-                   rex::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords));
+                   runtime::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords));
       transfer_pipeline_layout_create_info.pushConstantRangeCount =
           transfer_pipeline_layout_info.used_push_constant_dwords ? 1 : 0;
       if (dfn.vkCreatePipelineLayout(device, &transfer_pipeline_layout_create_info, nullptr,
                                      &transfer_pipeline_layouts_[i]) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTargetCache: Failed to create the render target "
             "ownership transfer pipeline layout {}",
             i);
@@ -830,14 +830,14 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     dump_pipeline_layout_create_info.pNext = nullptr;
     dump_pipeline_layout_create_info.flags = 0;
     dump_pipeline_layout_create_info.setLayoutCount =
-        uint32_t(rex::countof(dump_pipeline_layout_descriptor_set_layouts));
+        uint32_t(runtime::countof(dump_pipeline_layout_descriptor_set_layouts));
     dump_pipeline_layout_create_info.pSetLayouts = dump_pipeline_layout_descriptor_set_layouts;
     dump_pipeline_layout_create_info.pushConstantRangeCount = 1;
     dump_pipeline_layout_create_info.pPushConstantRanges =
         &dump_pipeline_layout_push_constant_range;
     if (dfn.vkCreatePipelineLayout(device, &dump_pipeline_layout_create_info, nullptr,
                                    &dump_pipeline_layout_color_) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the color render target "
           "dumping pipeline layout");
       Shutdown();
@@ -847,7 +847,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         descriptor_set_layout_sampled_image_x2_;
     if (dfn.vkCreatePipelineLayout(device, &dump_pipeline_layout_create_info, nullptr,
                                    &dump_pipeline_layout_depth_) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the depth render target "
           "dumping pipeline layout");
       Shutdown();
@@ -886,7 +886,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         &resolve_fsi_clear_push_constant_range;
     if (dfn.vkCreatePipelineLayout(device, &resolve_fsi_clear_pipeline_layout_create_info, nullptr,
                                    &resolve_fsi_clear_pipeline_layout_) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the resolve EDRAM buffer "
           "clear pipeline layout");
       Shutdown();
@@ -899,7 +899,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         draw_resolution_scaled ? sizeof(shaders::resolve_clear_32bpp_scaled_cs)
                                : sizeof(shaders::resolve_clear_32bpp_cs));
     if (resolve_fsi_clear_32bpp_pipeline_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the 32bpp resolve EDRAM "
           "buffer clear pipeline");
       Shutdown();
@@ -912,7 +912,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
         draw_resolution_scaled ? sizeof(shaders::resolve_clear_64bpp_scaled_cs)
                                : sizeof(shaders::resolve_clear_64bpp_cs));
     if (resolve_fsi_clear_64bpp_pipeline_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the 64bpp resolve EDRAM "
           "buffer clear pipeline");
       Shutdown();
@@ -947,11 +947,11 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     fsi_render_pass_create_info.pAttachments = nullptr;
     fsi_render_pass_create_info.subpassCount = 1;
     fsi_render_pass_create_info.pSubpasses = &fsi_subpass;
-    fsi_render_pass_create_info.dependencyCount = uint32_t(rex::countof(fsi_subpass_dependencies));
+    fsi_render_pass_create_info.dependencyCount = uint32_t(runtime::countof(fsi_subpass_dependencies));
     fsi_render_pass_create_info.pDependencies = fsi_subpass_dependencies;
     if (dfn.vkCreateRenderPass(device, &fsi_render_pass_create_info, nullptr, &fsi_render_pass_) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the fragment shader "
           "interlock render backend render pass");
       Shutdown();
@@ -975,7 +975,7 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
     fsi_framebuffer_create_info.layers = 1;
     if (dfn.vkCreateFramebuffer(device, &fsi_framebuffer_create_info, nullptr,
                                 &fsi_framebuffer_.framebuffer) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTargetCache: Failed to create the fragment shader "
           "interlock render backend framebuffer");
       Shutdown();
@@ -1084,7 +1084,7 @@ void VulkanRenderTargetCache::Shutdown(bool from_destructor) {
                                          transfer_passthrough_vertex_shader_);
   transfer_vertex_buffer_pool_.reset();
 
-  for (size_t i = 0; i < rex::countof(host_depth_store_pipelines_); ++i) {
+  for (size_t i = 0; i < runtime::countof(host_depth_store_pipelines_); ++i) {
     ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
                                            host_depth_store_pipelines_[i]);
   }
@@ -1170,7 +1170,7 @@ void VulkanRenderTargetCache::EndSubmission() {
 
 void VulkanRenderTargetCache::DebugLogLastUpdateRenderTargetsForTeamProfileBackgroundDraw(
     uint64_t frame) const {
-  REXGPU_WARN(
+  RTGPU_WARN(
       "Team profile BG Vulkan RT trace: frame={}, path={}, render_pass_key={:08X}, "
       "pitch_tiles_32bpp={}, framebuffer={}x{}",
       frame, uint32_t(GetPath()), last_update_render_pass_key_.key,
@@ -1185,7 +1185,7 @@ void VulkanRenderTargetCache::DebugLogLastUpdateRenderTargetsForTeamProfileBackg
     }
     const RenderTargetKey key = rt->key();
     const VulkanRenderTarget* vulkan_rt = static_cast<const VulkanRenderTarget*>(rt);
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Team profile BG Vulkan RT attachment: slot={}, kind={}, base_tiles={}, pitch_tiles={}, "
         "pitch_tiles_32bpp={}, width={}, format={}, msaa={}, image={:016X}, stage={:X}, "
         "access={:X}, layout={}",
@@ -1238,7 +1238,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           draw_util::resolve_copy_shader_info[size_t(copy_shader)];
       bool direct_resolved = false;
       if (GetPath() == Path::kHostRenderTargets) {
-        if (REXCVAR_GET(direct_host_resolve)) {
+        if (RTCVAR_GET(direct_host_resolve)) {
           direct_resolved = TryResolveCopyDirectly(resolve_info, copy_shader,
                                                    draw_resolution_scaled, shared_memory,
                                                    copy_shader_constants);
@@ -1257,7 +1257,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           uint32_t dump_pitch;
           resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
           if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
-            REXGPU_ERROR("VulkanRenderTargetCache: Failed to dump host render targets for resolve");
+            RTGPU_ERROR("VulkanRenderTargetCache: Failed to dump host render targets for resolve");
             return false;
           }
         }
@@ -1288,7 +1288,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
             !texture_cache.GetScaledResolveRange(
                 resolve_info.copy_dest_extent_start, resolve_info.copy_dest_extent_length,
                 copy_shader_info.dest_bpe_log2, copy_dest_use_start, copy_dest_use_length)) {
-          REXGPU_ERROR(
+          RTGPU_ERROR(
               "VulkanRenderTargetCache: Failed to map scaled resolve "
               "destination range (base={:08X}, length={:08X})",
               resolve_info.copy_dest_base, copy_dest_range_unscaled);
@@ -1297,7 +1297,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
       }
 
       if (debug_log_team_profile_background_trace) {
-        REXGPU_WARN(
+        RTGPU_WARN(
             "Team profile BG Vulkan resolve trace: scaled={}, copy_shader={}, dest_base={:08X}, "
             "dest_extent={:08X}+{:X}, dest_range_unscaled={:X}, buffer_offset={:X}, "
             "buffer_range={:X}, use_range={:X}+{:X}, groups={}x{}, dest_bpe_log2={}",
@@ -1321,7 +1321,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
                                                          resolve_info.copy_dest_extent_length);
       }
       if (!copy_dest_committed) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTargetCache: Failed to obtain the resolve destination "
             "memory region");
       } else {
@@ -1363,12 +1363,12 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           UseEdramBuffer(EdramBufferUsage::kComputeRead);
           command_processor_.BindExternalComputePipeline(
               resolve_copy_pipelines_[size_t(copy_shader)]);
-          rex::perf::DrawBucket resolve_timing_bucket =
-              rex::perf::DrawBucket::kCopyResolveShader;
+          runtime::perf::DrawBucket resolve_timing_bucket =
+              runtime::perf::DrawBucket::kCopyResolveShader;
           if (copy_shader == draw_util::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
-            resolve_timing_bucket = rex::perf::DrawBucket::kCopyResolveFast32;
+            resolve_timing_bucket = runtime::perf::DrawBucket::kCopyResolveFast32;
           } else if (copy_shader == draw_util::ResolveCopyShaderIndex::kFull32bpp) {
-            resolve_timing_bucket = rex::perf::DrawBucket::kCopyResolveFull32;
+            resolve_timing_bucket = runtime::perf::DrawBucket::kCopyResolveFull32;
           }
           command_processor_.BeginGpuTimestampedRegion(resolve_timing_bucket);
           VkDescriptorSet descriptor_sets[kResolveCopyDescriptorSetCount] = {};
@@ -1376,7 +1376,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           descriptor_sets[kResolveCopyDescriptorSetDest] = descriptor_set_dest;
           command_buffer.CmdVkBindDescriptorSets(
               VK_PIPELINE_BIND_POINT_COMPUTE, resolve_copy_pipeline_layout_, 0,
-              uint32_t(rex::countof(descriptor_sets)), descriptor_sets, 0, nullptr);
+              uint32_t(runtime::countof(descriptor_sets)), descriptor_sets, 0, nullptr);
           if (draw_resolution_scaled) {
             command_buffer.CmdVkPushConstants(
                 resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
@@ -1395,36 +1395,36 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           PERF_counter_inc(kRtResolveCopyDispatches);
           PERF_counter_add(kRtResolveCopyGroups,
                            uint64_t(copy_group_count_x) * copy_group_count_y);
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-          static constexpr rex::perf::CounterId kResolveCopyDispatchCounters[] = {
-              rex::perf::CounterId::kRtResolveCopyFast32bpp1x2xMsaaDispatches,
-              rex::perf::CounterId::kRtResolveCopyFast32bpp4xMsaaDispatches,
-              rex::perf::CounterId::kRtResolveCopyFast64bpp1x2xMsaaDispatches,
-              rex::perf::CounterId::kRtResolveCopyFast64bpp4xMsaaDispatches,
-              rex::perf::CounterId::kRtResolveCopyFull8bppDispatches,
-              rex::perf::CounterId::kRtResolveCopyFull16bppDispatches,
-              rex::perf::CounterId::kRtResolveCopyFull32bppDispatches,
-              rex::perf::CounterId::kRtResolveCopyFull64bppDispatches,
-              rex::perf::CounterId::kRtResolveCopyFull128bppDispatches,
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
+          static constexpr runtime::perf::CounterId kResolveCopyDispatchCounters[] = {
+              runtime::perf::CounterId::kRtResolveCopyFast32bpp1x2xMsaaDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFast32bpp4xMsaaDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFast64bpp1x2xMsaaDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFast64bpp4xMsaaDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFull8bppDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFull16bppDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFull32bppDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFull64bppDispatches,
+              runtime::perf::CounterId::kRtResolveCopyFull128bppDispatches,
           };
-          static constexpr rex::perf::CounterId kResolveCopyGroupCounters[] = {
-              rex::perf::CounterId::kRtResolveCopyFast32bpp1x2xMsaaGroups,
-              rex::perf::CounterId::kRtResolveCopyFast32bpp4xMsaaGroups,
-              rex::perf::CounterId::kRtResolveCopyFast64bpp1x2xMsaaGroups,
-              rex::perf::CounterId::kRtResolveCopyFast64bpp4xMsaaGroups,
-              rex::perf::CounterId::kRtResolveCopyFull8bppGroups,
-              rex::perf::CounterId::kRtResolveCopyFull16bppGroups,
-              rex::perf::CounterId::kRtResolveCopyFull32bppGroups,
-              rex::perf::CounterId::kRtResolveCopyFull64bppGroups,
-              rex::perf::CounterId::kRtResolveCopyFull128bppGroups,
+          static constexpr runtime::perf::CounterId kResolveCopyGroupCounters[] = {
+              runtime::perf::CounterId::kRtResolveCopyFast32bpp1x2xMsaaGroups,
+              runtime::perf::CounterId::kRtResolveCopyFast32bpp4xMsaaGroups,
+              runtime::perf::CounterId::kRtResolveCopyFast64bpp1x2xMsaaGroups,
+              runtime::perf::CounterId::kRtResolveCopyFast64bpp4xMsaaGroups,
+              runtime::perf::CounterId::kRtResolveCopyFull8bppGroups,
+              runtime::perf::CounterId::kRtResolveCopyFull16bppGroups,
+              runtime::perf::CounterId::kRtResolveCopyFull32bppGroups,
+              runtime::perf::CounterId::kRtResolveCopyFull64bppGroups,
+              runtime::perf::CounterId::kRtResolveCopyFull128bppGroups,
           };
           static_assert(std::size(kResolveCopyDispatchCounters) ==
                         size_t(draw_util::ResolveCopyShaderIndex::kCount));
           static_assert(std::size(kResolveCopyGroupCounters) ==
                         size_t(draw_util::ResolveCopyShaderIndex::kCount));
           size_t copy_shader_index = size_t(copy_shader);
-          rex::perf::IncrementCounter(kResolveCopyDispatchCounters[copy_shader_index]);
-          rex::perf::IncrementCounter(kResolveCopyGroupCounters[copy_shader_index],
+          runtime::perf::IncrementCounter(kResolveCopyDispatchCounters[copy_shader_index]);
+          runtime::perf::IncrementCounter(kResolveCopyGroupCounters[copy_shader_index],
                                       uint64_t(copy_group_count_x) * copy_group_count_y);
 #endif
           if (draw_resolution_scaled) {
@@ -1455,7 +1455,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
       case Path::kHostRenderTargets: {
         // Timed as kCopyDump (the "dump" line of the FPS overlay breakdown) to
         // separate the clear cost from the copy cost within resolves.
-        command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kCopyDump);
+        command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kCopyDump);
         Transfer::Rectangle clear_rectangle;
         RenderTarget* clear_render_targets[2];
         // If PrepareHostRenderTargetsResolveClear returns false, may be just an
@@ -1467,7 +1467,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
           clear_values[0] = resolve_info.rb_depth_clear;
           clear_values[1] =
               resolve_info.rb_color_clear | (uint64_t(resolve_info.rb_color_clear_lo) << 32);
-          if (REXCVAR_GET(vulkan_deferred_resolve_clears) && clear_transfers_[0].empty() &&
+          if (RTCVAR_GET(vulkan_deferred_resolve_clears) && clear_transfers_[0].empty() &&
               clear_transfers_[1].empty()) {
             // Defer the clears to the next render pass binding these render
             // targets instead of clearing in a dedicated render pass now -
@@ -1551,7 +1551,7 @@ bool VulkanRenderTargetCache::Resolve(const memory::Memory& memory,
   // Time from here until the next instrumented point (the next draw's setup
   // work or the draw itself) separately, so the trailing drain of the resolve
   // work doesn't pollute the resolve buckets.
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kResolveGap);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kResolveGap);
 
   return copied && cleared;
 }
@@ -1790,7 +1790,7 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
       color_attachment.attachment = VK_ATTACHMENT_UNUSED;
       continue;
     }
-    uint32_t attachment_index = rex::bit_count(key.depth_and_color_used & (attachment_bit - 1));
+    uint32_t attachment_index = runtime::bit_count(key.depth_and_color_used & (attachment_bit - 1));
     color_attachment.attachment = attachment_index;
     VkAttachmentDescription& attachment = attachments[attachment_index];
     attachment.flags = 0;
@@ -1816,7 +1816,7 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
   subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
   subpass.inputAttachmentCount = 0;
   subpass.pInputAttachments = nullptr;
-  subpass.colorAttachmentCount = 32 - rex::lzcnt(uint32_t(key.depth_and_color_used >> 1));
+  subpass.colorAttachmentCount = 32 - runtime::lzcnt(uint32_t(key.depth_and_color_used >> 1));
   subpass.pColorAttachments = color_attachments;
   subpass.pResolveAttachments = nullptr;
   subpass.pDepthStencilAttachment =
@@ -1854,12 +1854,12 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
   render_pass_create_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
   render_pass_create_info.pNext = nullptr;
   render_pass_create_info.flags = 0;
-  render_pass_create_info.attachmentCount = rex::bit_count(key.depth_and_color_used);
+  render_pass_create_info.attachmentCount = runtime::bit_count(key.depth_and_color_used);
   render_pass_create_info.pAttachments = attachments;
   render_pass_create_info.subpassCount = 1;
   render_pass_create_info.pSubpasses = &subpass;
   render_pass_create_info.dependencyCount =
-      key.depth_and_color_used ? uint32_t(rex::countof(subpass_dependencies)) : 0;
+      key.depth_and_color_used ? uint32_t(runtime::countof(subpass_dependencies)) : 0;
   render_pass_create_info.pDependencies = subpass_dependencies;
 
   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
@@ -1868,7 +1868,7 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
   VkRenderPass render_pass;
   if (dfn.vkCreateRenderPass(device, &render_pass_create_info, nullptr, &render_pass) !=
       VK_SUCCESS) {
-    REXGPU_ERROR("VulkanRenderTargetCache: Failed to create a render pass");
+    RTGPU_ERROR("VulkanRenderTargetCache: Failed to create a render pass");
     render_passes_.emplace(key, VK_NULL_HANDLE);
     return VK_NULL_HANDLE;
   }
@@ -2036,7 +2036,7 @@ uint32_t VulkanRenderTargetCache::GetMaxRenderTargetHeight() const {
 }
 
 RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(RenderTargetKey key) {
-  REXGPU_INFO("VulkanRenderTargetCache: creating render target {} ({}x{}, {}x MSAA)",
+  RTGPU_INFO("VulkanRenderTargetCache: creating render target {} ({}x{}, {}x MSAA)",
               key.GetDebugName(), key.GetWidth(), key.GetPitchTiles(),
               1u << uint32_t(key.msaa_samples));
   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
@@ -2085,7 +2085,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
     image_create_info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
   }
   if (image_create_info.format == VK_FORMAT_UNDEFINED) {
-    REXGPU_ERROR("VulkanRenderTargetCache: Unknown {} render target format {}",
+    RTGPU_ERROR("VulkanRenderTargetCache: Unknown {} render target format {}",
                  key.is_depth ? "depth" : "color", static_cast<uint32_t>(key.resource_format));
     return nullptr;
   }
@@ -2094,7 +2094,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
   if (!ui::vulkan::util::CreateDedicatedAllocationImage(
           vulkan_device, image_create_info, ui::vulkan::util::MemoryPurpose::kDeviceLocal, image,
           memory)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTarget: Failed to create a {}x{} {}xMSAA {} render target "
         "image",
         image_create_info.extent.width, image_create_info.extent.height,
@@ -2119,7 +2119,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
       key.is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
   VkImageView view_depth_color;
   if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &view_depth_color) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTarget: Failed to create a {} view for a {}x{} {}xMSAA {} "
         "render target",
         key.is_depth ? "depth" : "color", image_create_info.extent.width,
@@ -2138,7 +2138,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
         VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &view_depth_stencil) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTarget: Failed to create a depth / stencil view for a "
           "{}x{} {}xMSAA {} render target",
           image_create_info.extent.width, image_create_info.extent.height,
@@ -2151,7 +2151,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
     }
     view_create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
     if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &view_stencil) != VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanRenderTarget: Failed to create a stencil view for a {}x{} "
           "{}xMSAA render target",
           image_create_info.extent.width, image_create_info.extent.height,
@@ -2167,7 +2167,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
     if (is_srgb_view_needed) {
       view_create_info.format = VK_FORMAT_R8G8B8A8_SRGB;
       if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &view_srgb) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTarget: Failed to create an sRGB view for a {}x{} "
             "{}xMSAA render target",
             image_create_info.extent.width, image_create_info.extent.height,
@@ -2183,7 +2183,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
       view_create_info.format = transfer_format;
       if (dfn.vkCreateImageView(device, &view_create_info, nullptr,
                                 &view_color_transfer_separate) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTarget: Failed to create a transfer view for a {}x{} "
             "{}xMSAA {} render target",
             image_create_info.extent.width, image_create_info.extent.height,
@@ -2203,7 +2203,7 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
       key.is_depth ? *descriptor_set_pool_sampled_image_x2_ : *descriptor_set_pool_sampled_image_;
   size_t descriptor_set_index_transfer_source = descriptor_set_pool.Allocate();
   if (descriptor_set_index_transfer_source == SIZE_MAX) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to allocate sampled image descriptors "
         "for a {} render target",
         key.is_depth ? "depth/stencil" : "color");
@@ -2426,7 +2426,7 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
   uint32_t attachment_count = 0;
   uint32_t depth_and_color_rts_remaining = render_pass_key.depth_and_color_used;
   uint32_t rt_index;
-  while (rex::bit_scan_forward(depth_and_color_rts_remaining, &rt_index)) {
+  while (runtime::bit_scan_forward(depth_and_color_rts_remaining, &rt_index)) {
     depth_and_color_rts_remaining &= ~(uint32_t(1) << rt_index);
     const auto& vulkan_rt =
         *static_cast<const VulkanRenderTarget*>(depth_and_color_render_targets[rt_index]);
@@ -2628,7 +2628,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                               source_is_multisampled, 1, spv::ImageFormatUnknown),
         "xe_transfer_color");
     builder.addDecoration(source_color_texture, spv::DecorationDescriptorSet,
-                          rex::bit_count(pipeline_layout_info.used_descriptor_sets &
+                          runtime::bit_count(pipeline_layout_info.used_descriptor_sets &
                                          (kTransferUsedDescriptorSetColorTextureBit - 1)));
     builder.addDecoration(source_color_texture, spv::DecorationBinding, 0);
   }
@@ -2638,7 +2638,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   if (pipeline_layout_info.used_descriptor_sets &
       kTransferUsedDescriptorSetDepthStencilTexturesBit) {
     uint32_t source_depth_stencil_descriptor_set =
-        rex::bit_count(pipeline_layout_info.used_descriptor_sets &
+        runtime::bit_count(pipeline_layout_info.used_descriptor_sets &
                        (kTransferUsedDescriptorSetDepthStencilTexturesBit - 1));
     // Using `depth == false` in makeImageType because comparisons are not
     // required, and other values of `depth` are causing issues in drivers.
@@ -2685,7 +2685,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         builder.createVariable(spv::NoPrecision, spv::StorageClassUniform,
                                type_host_depth_source_buffer, "xe_transfer_host_depth_buffer");
     builder.addDecoration(host_depth_source_buffer, spv::DecorationDescriptorSet,
-                          rex::bit_count(pipeline_layout_info.used_descriptor_sets &
+                          runtime::bit_count(pipeline_layout_info.used_descriptor_sets &
                                          (kTransferUsedDescriptorSetHostDepthBufferBit - 1)));
     builder.addDecoration(host_depth_source_buffer, spv::DecorationBinding, 0);
   }
@@ -2702,7 +2702,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         "xe_transfer_host_depth");
     builder.addDecoration(
         host_depth_source_texture, spv::DecorationDescriptorSet,
-        rex::bit_count(pipeline_layout_info.used_descriptor_sets &
+        runtime::bit_count(pipeline_layout_info.used_descriptor_sets &
                        (kTransferUsedDescriptorSetHostDepthStencilTexturesBit - 1)));
     builder.addDecoration(host_depth_source_texture, spv::DecorationBinding, 0);
   }
@@ -2736,7 +2736,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       builder.addMemberDecoration(
           type_push_constants, push_constants_member_host_depth_address, spv::DecorationOffset,
           sizeof(uint32_t) *
-              rex::bit_count(pipeline_layout_info.used_push_constant_dwords &
+              runtime::bit_count(pipeline_layout_info.used_push_constant_dwords &
                              (kTransferUsedPushConstantDwordHostDepthAddressBit - 1)));
     }
     if (pipeline_layout_info.used_push_constant_dwords & kTransferUsedPushConstantDwordAddressBit) {
@@ -2744,7 +2744,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       builder.addMemberName(type_push_constants, push_constants_member_address, "address");
       builder.addMemberDecoration(
           type_push_constants, push_constants_member_address, spv::DecorationOffset,
-          sizeof(uint32_t) * rex::bit_count(pipeline_layout_info.used_push_constant_dwords &
+          sizeof(uint32_t) * runtime::bit_count(pipeline_layout_info.used_push_constant_dwords &
                                             (kTransferUsedPushConstantDwordAddressBit - 1)));
     }
     if (pipeline_layout_info.used_push_constant_dwords &
@@ -2754,7 +2754,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                             "stencil_mask");
       builder.addMemberDecoration(
           type_push_constants, push_constants_member_stencil_mask, spv::DecorationOffset,
-          sizeof(uint32_t) * rex::bit_count(pipeline_layout_info.used_push_constant_dwords &
+          sizeof(uint32_t) * runtime::bit_count(pipeline_layout_info.used_push_constant_dwords &
                                             (kTransferUsedPushConstantDwordStencilMaskBit - 1)));
     }
     builder.addDecoration(type_push_constants, spv::DecorationBlock);
@@ -3261,7 +3261,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       uint32_t source_color_components_remaining = source_color_texture_component_mask;
       uint32_t source_color_component_index;
       while (
-          rex::bit_scan_forward(source_color_components_remaining, &source_color_component_index)) {
+          runtime::bit_scan_forward(source_color_components_remaining, &source_color_component_index)) {
         source_color_components_remaining &= ~(uint32_t(1) << source_color_component_index);
         source_color[i][source_color_component_index] = builder.createCompositeExtract(
             source_color_vec4, source_color_component_type, source_color_component_index);
@@ -4442,7 +4442,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       vulkan_device, reinterpret_cast<const uint32_t*>(shader_code.data()),
       sizeof(uint32_t) * shader_code.size());
   if (shader_module == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the render target ownership "
         "transfer shader 0x{:08X}",
         key.key);
@@ -4464,7 +4464,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   const VkDevice device = vulkan_device->device();
   const ui::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->properties();
   bool use_dynamic_rendering =
-      REXCVAR_GET(vulkan_dynamic_rendering) && device_properties.dynamicRendering;
+      RTCVAR_GET(vulkan_dynamic_rendering) && device_properties.dynamicRendering;
 
   VkRenderPass render_pass = VK_NULL_HANDLE;
   if (!use_dynamic_rendering) {
@@ -4537,7 +4537,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   input_assembly_state.pNext = nullptr;
   input_assembly_state.flags = 0;
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   input_assembly_state.primitiveRestartEnable = VK_TRUE;
 #else
   input_assembly_state.primitiveRestartEnable = VK_FALSE;
@@ -4598,7 +4598,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
     depth_stencil_state.depthTestEnable = VK_TRUE;
     depth_stencil_state.depthWriteEnable = VK_TRUE;
     depth_stencil_state.depthCompareOp =
-        REXCVAR_GET(depth_transfer_not_equal_test) ? VK_COMPARE_OP_NOT_EQUAL : VK_COMPARE_OP_ALWAYS;
+        RTCVAR_GET(depth_transfer_not_equal_test) ? VK_COMPARE_OP_NOT_EQUAL : VK_COMPARE_OP_ALWAYS;
   }
   if ((mode.output == TransferOutput::kDepth &&
        vulkan_device->extensions().ext_EXT_shader_stencil_export) ||
@@ -4624,7 +4624,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   VkPipelineColorBlendStateCreateInfo color_blend_state = {};
   color_blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
   color_blend_state.attachmentCount =
-      32 - rex::lzcnt(key.render_pass_key.depth_and_color_used >> 1);
+      32 - runtime::lzcnt(key.render_pass_key.depth_and_color_used >> 1);
   color_blend_state.pAttachments = color_blend_attachments;
   if (mode.output == TransferOutput::kColor) {
     assert_true(device_properties.independentBlend);
@@ -4677,7 +4677,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   if (dest_is_masked_sample) {
     pipeline_create_info.flags |= VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT;
   }
-  pipeline_create_info.stageCount = uint32_t(rex::countof(shader_stages));
+  pipeline_create_info.stageCount = uint32_t(runtime::countof(shader_stages));
   pipeline_create_info.pStages = shader_stages;
   pipeline_create_info.pVertexInputState = &vertex_input_state;
   pipeline_create_info.pInputAssemblyState = &input_assembly_state;
@@ -4695,7 +4695,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   pipeline_create_info.basePipelineIndex = -1;
   if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
                                     &pipelines[0]) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create the render target ownership "
         "transfer pipeline for render pass 0x{:08X}, shader 0x{:08X}",
         key.render_pass_key.key, key.shader_key.key);
@@ -4717,7 +4717,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
       sample_mask = uint32_t(1) << host_sample_index;
       if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
                                         &pipelines[i]) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanRenderTargetCache: Failed to create the render target "
             "ownership transfer pipeline for render pass 0x{:08X}, shader "
             "0x{:08X}, sample {}",
@@ -4760,7 +4760,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
     }
   }
   if (transfer_work_needed) {
-    command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kRtTransfer);
+    command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kRtTransfer);
   }
   VkClearRect resolve_clear_rect;
   if (resolve_clear_needed) {
@@ -4834,7 +4834,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
         };
         command_buffer.CmdVkBindDescriptorSets(
             VK_PIPELINE_BIND_POINT_COMPUTE, host_depth_store_pipeline_layout_, 0,
-            uint32_t(rex::countof(host_depth_store_descriptor_sets)),
+            uint32_t(runtime::countof(host_depth_store_descriptor_sets)),
             host_depth_store_descriptor_sets, 0, nullptr);
         // Render target constant.
         HostDepthStoreRenderTargetConstant host_depth_store_render_target_constant =
@@ -5237,10 +5237,10 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
       transfer_viewport.x = 0.0f;
       transfer_viewport.y = 0.0f;
       transfer_viewport.width =
-          float(std::min(rex::next_pow2(transfer_framebuffer->host_extent.width),
+          float(std::min(runtime::next_pow2(transfer_framebuffer->host_extent.width),
                          vulkan_device->properties().maxViewportDimensions[0]));
       transfer_viewport.height =
-          float(std::min(rex::next_pow2(transfer_framebuffer->host_extent.height),
+          float(std::min(runtime::next_pow2(transfer_framebuffer->host_extent.height),
                          vulkan_device->properties().maxViewportDimensions[1]));
       transfer_viewport.minDepth = 0.0f;
       transfer_viewport.maxDepth = 1.0f;
@@ -5433,7 +5433,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_descriptor_sets_unbound & kTransferUsedDescriptorSetHostDepthBufferBit) {
           command_buffer.CmdVkBindDescriptorSets(
               VK_PIPELINE_BIND_POINT_GRAPHICS, transfer_pipeline_layout,
-              rex::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
+              runtime::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
                              (kTransferUsedDescriptorSetHostDepthBufferBit - 1)),
               1, &edram_storage_buffer_descriptor_set_, 0, nullptr);
           transfer_descriptor_sets_bound |= kTransferUsedDescriptorSetHostDepthBufferBit;
@@ -5442,7 +5442,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
             kTransferUsedDescriptorSetHostDepthStencilTexturesBit) {
           command_buffer.CmdVkBindDescriptorSets(
               VK_PIPELINE_BIND_POINT_GRAPHICS, transfer_pipeline_layout,
-              rex::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
+              runtime::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
                              (kTransferUsedDescriptorSetHostDepthStencilTexturesBit - 1)),
               1, &last_descriptor_set_host_depth_stencil_textures, 0, nullptr);
           transfer_descriptor_sets_bound |= kTransferUsedDescriptorSetHostDepthStencilTexturesBit;
@@ -5450,7 +5450,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_descriptor_sets_unbound & kTransferUsedDescriptorSetDepthStencilTexturesBit) {
           command_buffer.CmdVkBindDescriptorSets(
               VK_PIPELINE_BIND_POINT_GRAPHICS, transfer_pipeline_layout,
-              rex::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
+              runtime::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
                              (kTransferUsedDescriptorSetDepthStencilTexturesBit - 1)),
               1, &last_descriptor_set_depth_stencil_textures, 0, nullptr);
           transfer_descriptor_sets_bound |= kTransferUsedDescriptorSetDepthStencilTexturesBit;
@@ -5458,7 +5458,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_descriptor_sets_unbound & kTransferUsedDescriptorSetColorTextureBit) {
           command_buffer.CmdVkBindDescriptorSets(
               VK_PIPELINE_BIND_POINT_GRAPHICS, transfer_pipeline_layout,
-              rex::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
+              runtime::bit_count(transfer_pipeline_layout_info.used_descriptor_sets &
                              (kTransferUsedDescriptorSetColorTextureBit - 1)),
               1, &last_descriptor_set_color_texture, 0, nullptr);
           transfer_descriptor_sets_bound |= kTransferUsedDescriptorSetColorTextureBit;
@@ -5469,7 +5469,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
           command_buffer.CmdVkPushConstants(
               transfer_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT,
               sizeof(uint32_t) *
-                  rex::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
+                  runtime::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
                                  (kTransferUsedPushConstantDwordHostDepthAddressBit - 1)),
               sizeof(uint32_t), &last_host_depth_address_constant);
           transfer_push_constants_set |= kTransferUsedPushConstantDwordHostDepthAddressBit;
@@ -5478,7 +5478,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
           command_buffer.CmdVkPushConstants(
               transfer_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT,
               sizeof(uint32_t) *
-                  rex::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
+                  runtime::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
                                  (kTransferUsedPushConstantDwordAddressBit - 1)),
               sizeof(uint32_t), &last_address_constant);
           transfer_push_constants_set |= kTransferUsedPushConstantDwordAddressBit;
@@ -5494,7 +5494,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
               command_buffer.CmdVkPushConstants(
                   transfer_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT,
                   sizeof(uint32_t) *
-                      rex::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
+                      runtime::bit_count(transfer_pipeline_layout_info.used_push_constant_dwords &
                                      (kTransferUsedPushConstantDwordStencilMaskBit - 1)),
                   sizeof(uint32_t), &transfer_stencil_bit);
               command_buffer.CmdVkSetStencilWriteMask(VK_STENCIL_FACE_FRONT_AND_BACK,
@@ -6066,7 +6066,7 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
       key.is_depth ? dump_pipeline_layout_depth_ : dump_pipeline_layout_color_,
       reinterpret_cast<const uint32_t*>(shader_code.data()), sizeof(uint32_t) * shader_code.size());
   if (pipeline == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to create a render target dumping "
         "pipeline for {}-sample render targets with format {}",
         UINT32_C(1) << uint32_t(key.msaa_samples),
@@ -6334,7 +6334,7 @@ VkPipeline VulkanRenderTargetCache::GetDirectResolveFast32Pipeline(
   std::string compile_error;
   if (!command_processor_.CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, source, spirv,
                                              compile_error)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanRenderTargetCache: Failed to compile the direct fast 32bpp resolve shader "
         "(depth={}, msaa={}): {}",
         is_depth, msaa_index, compile_error);
@@ -6344,12 +6344,12 @@ VkPipeline VulkanRenderTargetCache::GetDirectResolveFast32Pipeline(
                                                      pipeline_layout, spirv.data(),
                                                      sizeof(uint32_t) * spirv.size());
   if (pipeline == VK_NULL_HANDLE) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanRenderTargetCache: Failed to create the direct fast 32bpp resolve pipeline "
         "(depth={}, msaa={})",
         is_depth, msaa_index);
   } else {
-    REXGPU_INFO(
+    RTGPU_INFO(
         "VulkanRenderTargetCache: Direct fast 32bpp resolve pipeline created (depth={}, msaa={})",
         is_depth, msaa_index);
   }
@@ -6369,7 +6369,7 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(
       return;
     }
     --direct_resolve_fallback_logs_remaining;
-    REXGPU_INFO(
+    RTGPU_INFO(
         "VulkanRenderTargetCache: Direct resolve fallback ({}): copy_shader={}, scaled={}, "
         "depth={}, dest_array={}, source_msaa={}, source_format={}, dest_format={}, "
         "dest_number={}, exp_bias={}, sample_select={}, dest={:08X}+{:X}",
@@ -6385,7 +6385,7 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(
         resolve_info.copy_dest_extent_start, resolve_info.copy_dest_extent_length);
   };
   if (direct_resolve_pipeline_layout_color_ == VK_NULL_HANDLE ||
-      !REXCVAR_GET(vulkan_direct_resolve_fast32)) {
+      !RTCVAR_GET(vulkan_direct_resolve_fast32)) {
     log_fallback(direct_resolve_pipeline_layout_color_ == VK_NULL_HANDLE ? "no-pipeline-layout"
                                                                          : "cvar-disabled");
     return false;
@@ -6545,7 +6545,7 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(
                     std::pair<uint32_t, uint32_t>(resolve_info.copy_dest_extent_start,
                                                   resolve_info.copy_dest_extent_length));
 
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kCopyResolveFast32);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kCopyResolveFast32);
   DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
   bool dest_descriptor_set_bound = false;
   command_processor_.SubmitBarriers(true);
@@ -6607,7 +6607,7 @@ bool VulkanRenderTargetCache::TryResolveCopyDirectly(
   static bool direct_resolve_logged = false;
   if (!direct_resolve_logged) {
     direct_resolve_logged = true;
-    REXGPU_INFO(
+    RTGPU_INFO(
         "VulkanRenderTargetCache: First direct fast 32bpp resolve performed "
         "(dest {:08X}+{:X})",
         resolve_info.copy_dest_extent_start, resolve_info.copy_dest_extent_length);
@@ -6685,7 +6685,7 @@ VkClearColorValue VulkanRenderTargetCache::GetResolveClearColorValue(
         if (value_as_uint) {
           color_value.uint32[j] = component;
         } else if (IsColor16FormatFloatLike(key.GetColorFormat())) {
-          color_value.float32[j] = rex::xenos_half_to_float(component);
+          color_value.float32[j] = runtime::xenos_half_to_float(component);
         } else {
           color_value.float32[j] = std::max(float(int16_t(component)) * (1.0f / 32767.0f), -1.0f);
         }
@@ -6744,12 +6744,12 @@ void VulkanRenderTargetCache::DeferResolveClear(VulkanRenderTarget& render_targe
   static bool deferred_clear_logged = false;
   if (!deferred_clear_logged) {
     deferred_clear_logged = true;
-    REXGPU_INFO("VulkanRenderTargetCache: First resolve clear deferred ({})",
+    RTGPU_INFO("VulkanRenderTargetCache: First resolve clear deferred ({})",
                 rt_key.GetDebugName());
   }
   ++deferred_clear_stat_deferred_;
   if (!(deferred_clear_stat_deferred_ % 8192)) {
-    REXGPU_INFO(
+    RTGPU_INFO(
         "VulkanRenderTargetCache: deferred resolve clear stats: deferred={}, pass-entry "
         "flushed={}, standalone flushed={}, immediate={}",
         deferred_clear_stat_deferred_, deferred_clear_stat_pass_entry_flushed_,
@@ -6763,7 +6763,7 @@ void VulkanRenderTargetCache::FlushDeferredResolveClears(VulkanRenderTarget& ren
   if (deferred_clears.empty()) {
     return;
   }
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kRtTransfer);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kRtTransfer);
   RenderTargetKey dest_rt_key = render_target.key();
 
   // The same render pass and framebuffer the ownership transfer and resolve
@@ -6788,7 +6788,7 @@ void VulkanRenderTargetCache::FlushDeferredResolveClears(VulkanRenderTarget& ren
                                         transfer_framebuffer_render_targets);
   }
   if (!transfer_framebuffer) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanRenderTargetCache: Failed to get the render pass or framebuffer for flushing {} "
         "deferred resolve clears of {}, dropping them",
         deferred_clears.size(), dest_rt_key.GetDebugName());
@@ -7012,7 +7012,7 @@ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dum
 
   // Dump the render targets.
   DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kCopyDump);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kCopyDump);
   bool edram_buffer_bound = false;
   VkDescriptorSet last_source_descriptor_set = VK_NULL_HANDLE;
   DumpPitches last_pitches;
@@ -7102,4 +7102,4 @@ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dum
   return all_pipelines_available;
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

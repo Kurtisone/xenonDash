@@ -9,8 +9,8 @@
 
 #include <string>
 
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
 
 namespace dash::achievements {
 int32_t GpdGamerscore();
@@ -42,17 +42,17 @@ void PerformAction(int action) {
     case kActionAchievements: {
       // Rendu natif : l'écran des succès est celui du XAM recompilé (XamShowAchievementsUI, firmware), pas
       // une fenêtre ImGui. Non encore relié depuis le Guide : tant que l'action ne l'appelle pas, rien ne s'affiche.
-      REXLOG_INFO("[guide] succes du jeu en cours : écran firmware non relié");
+      RTLOG_INFO("[guide] succes du jeu en cours : écran firmware non relié");
       break;
     }
     case kActionProfile:
-      REXLOG_INFO("[guide] creation de profil demandee");
+      RTLOG_INFO("[guide] creation de profil demandee");
       break;
     case kActionHome:
-      REXLOG_INFO("[guide] retour au tableau de bord");
+      RTLOG_INFO("[guide] retour au tableau de bord");
       break;
     case kActionQuitGame:
-      REXLOG_INFO("[guide] quitter le jeu");
+      RTLOG_INFO("[guide] quitter le jeu");
       break;
     default:
       break;
@@ -61,7 +61,7 @@ void PerformAction(int action) {
 
 void Attach() {
   g_card_source = &FillCard;
-  REXLOG_INFO("[guide] lame branchee (carte du joueur, actions)");
+  RTLOG_INFO("[guide] lame branchee (carte du joueur, actions)");
 }
 
 }  // namespace dash::guide

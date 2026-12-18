@@ -22,14 +22,14 @@
 #include <cstring>
 #include <utility>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
 
 #include "generated/default/skate1_init.h"
 #include "pause_settings.h"
 
-REXCVAR_DEFINE_BOOL(main_menu_quit, true, "Skate1", "Add a quit entry to the main menu");
+RTCVAR_DEFINE_BOOL(main_menu_quit, true, "Skate1", "Add a quit entry to the main menu");
 
 namespace {
 
@@ -61,7 +61,7 @@ void PatchMainMenu(uint8_t* apt) {
                !std::memcmp(apt + list.options, kOptionsExtras, 14) && apt[list.demo_jump_target + 2] == 0;
   }
   if (!expected) {
-    REXLOG_WARN("main_menu_quit: mainmenu.apt is not the expected one, no quit entry");
+    RTLOG_WARN("main_menu_quit: mainmenu.apt is not the expected one, no quit entry");
     return;
   }
   for (const MenuList& list : kLists) {
@@ -73,7 +73,7 @@ void PatchMainMenu(uint8_t* apt) {
     std::memcpy(apt + list.extras, kDemoEntries + 7, 7);
   }
   apt[kNumVisibleItems + 1] = 9;
-  REXLOG_INFO("main_menu_quit: quit entry added");
+  RTLOG_INFO("main_menu_quit: quit entry added");
 }
 
 }  // namespace
@@ -81,26 +81,26 @@ void PatchMainMenu(uint8_t* apt) {
 void SetMainMenuQuitHandler(std::function<void()> quit) { g_quit = std::move(quit); }
 
 // Runs once a screen's files are loaded, before its script.
-REX_HOOK_RAW(sub_82426FB0) {
+RT_HOOK_RAW(sub_82426FB0) {
   UpdateSettingsLanguage(base);
   const uint32_t entry = ctx.r4.u32;
-  if (REXCVAR_GET(main_menu_quit) &&
+  if (RTCVAR_GET(main_menu_quit) &&
       !std::strcmp(reinterpret_cast<const char*>(base + entry + kEntryName), "mainmenu")) {
-    const uint32_t apt = REX_LOAD_U32(entry + kEntryApt);
+    const uint32_t apt = RT_LOAD_U32(entry + kEntryApt);
     if (apt) PatchMainMenu(base + apt);
   }
   __imp__sub_82426FB0(ctx, base);
 }
 
 // Game.OnMenuSelect
-REX_HOOK_RAW(sub_824359E0) {
-  if (REXCVAR_GET(main_menu_quit) && g_quit) {
+RT_HOOK_RAW(sub_824359E0) {
+  if (RTCVAR_GET(main_menu_quit) && g_quit) {
     PPCContext id = ctx;
     id.r3.u64 = 2;
     __imp__sub_8242E500(id, base);  // the third argument, as a string object
-    const uint32_t text = REX_LOAD_U32(id.r3.u32);
+    const uint32_t text = RT_LOAD_U32(id.r3.u32);
     if (text && !std::strcmp(reinterpret_cast<const char*>(base + text), kQuitId)) {
-      REXLOG_INFO("main_menu_quit: leaving the game");
+      RTLOG_INFO("main_menu_quit: leaving the game");
       g_quit();
       return;
     }

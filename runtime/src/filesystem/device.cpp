@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/device.h>
-#include <rex/logging.h>
+#include <runtime/filesystem/device.h>
+#include <runtime/logging.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 Device::Device(const std::string_view mount_path) : mount_path_(mount_path) {}
 Device::~Device() = default;
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

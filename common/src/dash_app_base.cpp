@@ -7,22 +7,22 @@
 #include <cstring>
 #include <filesystem>
 
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xex_module.h>
-#include <rex/system/xthread.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/input/input_system.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xex_module.h>
+#include <runtime/system/xthread.h>
 #include <string_view>
-#include <rex/system/user_module.h>
+#include <runtime/system/user_module.h>
 
 #include "dash_input.h"
 #include "dash_title_swap.h"
-#include <rex/system/xthread.h>
+#include <runtime/system/xthread.h>
 #include "dash_session.h"
 #include "dash_launch.h"
 #include "dash_xam_host.h"
@@ -40,14 +40,14 @@ namespace dash::testpads {
 void Init();  // manettes SDL virtuelles de test (DASH_TEST_PAD_FIFO), sans effet sinon
 }
 namespace dash::hudui {
-void Init(rex::system::KernelState* ks);
+void Init(runtime::system::KernelState* ks);
 }  // namespace dash::hudui
 
 namespace xenondash {
 
 // DASH_AUDIO=nop : backend audio silencieux (machine sans carte son, voir null_audio.h). Sans moteur audio,
 // le Dashboard désenregistre la classe XUI XuiSoundXAudio et ses scènes ne chargent plus.
-void DashAppBase::OnPreSetup(rex::RuntimeConfig& config) {
+void DashAppBase::OnPreSetup(runtime::RuntimeConfig& config) {
   // Sans émulation GPU, rien ne s'affiche : xenos par défaut (--gpu_plugin=... reste prioritaire).
   if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
   // Clavier → manette avec une disposition adaptée au Dashboard (voir dash_input.h).
@@ -55,10 +55,10 @@ void DashAppBase::OnPreSetup(rex::RuntimeConfig& config) {
   dash::input::ApplyDashGuideButton();
   // XAM recompilé écrit ses paquets de contenu (profils : Content\<XUID>\FFFE07D1\00010000\...) sur
   // \Device\Harddisk0\Partition1, c'est-à-dire dans <game_data_root> : la racine du jeu doit être inscriptible.
-  if (std::getenv("DASH_XAM_MODULE")) REXCVAR_SET(allow_game_relative_writes, true);
+  if (std::getenv("DASH_XAM_MODULE")) RTCVAR_SET(allow_game_relative_writes, true);
   const char* audio = std::getenv("DASH_AUDIO");
   if (audio && std::strcmp(audio, "nop") == 0) {
-    config.audio_factory = REX_AUDIO_BACKEND(dash::audio::NullAudioSystem);
+    config.audio_factory = RT_AUDIO_BACKEND(dash::audio::NullAudioSystem);
   }
 }
 
@@ -96,7 +96,7 @@ void DashAppBase::OnPostSetup() {
     if (auto* xex = mod->xex_module()) {
       uint32_t base = xex->base_address(), size = xex->image_size();
       if (auto* heap = runtime()->memory()->LookupHeap(base)) {
-        heap->Protect(base, size, rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+        heap->Protect(base, size, runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
       }
     }
   }
@@ -109,11 +109,11 @@ void DashAppBase::OnPostSetup() {
   dash::testpads::Init();
   // Palier N5 : progression de construction par les boîtes de message Xbox du HUD de XAM (rendu natif, sans
   // superposition ImGui). Les fenêtres ImGui ont été retirées : seul le HUD de XAM affiche la progression.
-  if (dash::titleswap::Enabled()) rex::system::XThread::EnableSlicedWaits();
+  if (dash::titleswap::Enabled()) runtime::system::XThread::EnableSlicedWaits();
   dash::hudui::Init(runtime()->kernel_state());
   // La flash (\SystemRoot, \Device\Flash) est montée avant XAM : son point d'entrée lit ces chemins.
   dash::xamrt::MountFlash(runtime()->file_system(), game_data_root() / "flash");
-  // XAM recompilé comme module ReXGlue (voir docs/technique.md, « Recompiled XAM ») : hôte partagé avec les jeux (dash_xam_host.h).
+  // XAM recompilé comme module Runtime (voir docs/technique.md, « Recompiled XAM ») : hôte partagé avec les jeux (dash_xam_host.h).
   // Actif seulement si le projet déclare le module (`[[modules]]` dans dash_manifest.toml) ET si DASH_XAM_MODULE est défini.
   dash::xamhost::Start(runtime(), {.data_root = game_data_root(), .game_root = {}, .title = false});
   // Session léguée par le processus précédent (Dashboard -> éditeur d'avatar -> Dashboard) : après le lancement du chargement de XAM

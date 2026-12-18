@@ -24,12 +24,12 @@
 #include <string>
 #include <vector>
 
-#include <rex/codegen/codegen_context.h>
-#include <rex/codegen/codegen_writer.h>
-#include <rex/codegen/test_support.h>
+#include <runtime/codegen/codegen_context.h>
+#include <runtime/codegen/codegen_writer.h>
+#include <runtime/codegen/test_support.h>
 
 namespace fs = std::filesystem;
-using namespace rex::codegen;
+using namespace runtime::codegen;
 
 namespace {
 
@@ -60,7 +60,7 @@ struct WriterFixture {
   std::optional<CodegenContext> ctx;
 
   explicit WriterFixture(std::string_view name, uint32_t functionCount = kFunctionCount)
-      : root(fs::temp_directory_path() / "rexglue_writer_test" / fs::path(name)),
+      : root(fs::temp_directory_path() / "runtime_writer_test" / fs::path(name)),
         data(MakeBlrBinary(functionCount)) {
     fs::remove_all(root);
     fs::create_directories(root);
@@ -224,7 +224,7 @@ TEST_CASE("Every name a recomp file calls is declared in its header", "[codegen_
   REQUIRE(writer.write(false));
 
   static const std::regex callRe(R"(\b([A-Za-z_][A-Za-z0-9_]*)\(ctx, base\))");
-  static const std::regex declRe(R"(DECLARE_REX_FUNC\(([A-Za-z_][A-Za-z0-9_]*)\))");
+  static const std::regex declRe(R"(DECLARE_RT_FUNC\(([A-Za-z_][A-Za-z0-9_]*)\))");
 
   for (const auto& entry : fs::directory_iterator(fx.outputDir())) {
     auto name = entry.path().filename().string();

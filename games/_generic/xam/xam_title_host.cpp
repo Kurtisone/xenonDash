@@ -10,12 +10,12 @@
 #include <string>
 #include <thread>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/input/input_system.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
 
 #include "dash_input.h"
 #include "dash_launch.h"
@@ -24,10 +24,10 @@
 #include "dash_xam_host.h"
 #include "dash_xam_runtime.h"
 
-REXCVAR_DEFINE_STRING(xam_data_root, "", "XAM",
+RTCVAR_DEFINE_STRING(xam_data_root, "", "XAM",
                       "Kinect Dashboard 13604 data folder (flash, hard disk, system extended partition) used by the recompiled XAM");
 
-void XdRegisterXamModules(rex::system::KernelState* kernel_state);  // xam_module_registry.cpp
+void XdRegisterXamModules(runtime::system::KernelState* kernel_state);  // xam_module_registry.cpp
 namespace dash::testpads {
 void Init();  // manettes SDL virtuelles de test (DASH_TEST_PAD_FIFO, common/src/dash_test_pads.cpp), sans effet sinon
 }
@@ -42,13 +42,13 @@ fs::path DefaultDataRoot() {
 }
 
 // Bouton Guide de n'importe quelle manette -> Guide de la console (le Dashboard le guette dans son rendu, dash_guide_front.cpp).
-void WatchGuideButton(rex::Runtime* runtime) {
+void WatchGuideButton(runtime::Runtime* runtime) {
   std::thread([runtime] {
-    auto* input = static_cast<rex::input::InputSystem*>(runtime->input_system());
+    auto* input = static_cast<runtime::input::InputSystem*>(runtime->input_system());
     bool held[4] = {};
     while (input) {
       for (uint32_t user = 0; user < 4; ++user) {
-        rex::input::X_INPUT_STATE state{};
+        runtime::input::X_INPUT_STATE state{};
         const bool down = input->GetStateForUI(user, &state) == 0 && (uint16_t(state.gamepad.buttons) & 0x0400u);
         if (down && !held[user]) dash::hudui::RequestGuide(user);
         held[user] = down;
@@ -68,22 +68,22 @@ void XdXamPreSetup() {
 }
 
 // Après la façade de rendu (XdFrontStart : liens D:/GAME:), avant le lancement du titre.
-void XdXamStart(rex::Runtime* runtime, const fs::path& game_root) {
+void XdXamStart(runtime::Runtime* runtime, const fs::path& game_root) {
   // Mode titre dès maintenant : même si XAM manque, ses imports sont refusés plutôt que servis par le HLE.
   dash::xamrt::SetTitleMode(true);
-  fs::path data = REXCVAR_GET(xam_data_root);
+  fs::path data = RTCVAR_GET(xam_data_root);
   if (data.empty()) data = DefaultDataRoot();
   std::error_code ec;
   data = fs::absolute(data, ec);
-  const fs::path exe_dir = rex::filesystem::GetExecutableFolder();
+  const fs::path exe_dir = runtime::filesystem::GetExecutableFolder();
   if (!fs::is_regular_file(data / "xam.xex") || !fs::is_regular_file(data / "flash" / "xam.xex")) {
-    REXLOG_ERROR("[xamhost] mode titre : {} n'est pas un dossier de données du Dashboard 13604 (xam.xex, flash/xam.xex) : XAM recompilé "
+    RTLOG_ERROR("[xamhost] mode titre : {} n'est pas un dossier de données du Dashboard 13604 (xam.xex, flash/xam.xex) : XAM recompilé "
                  "non chargé, les imports xam.xex du jeu seront REFUSÉS (réglage xam_data_root)",
                  data.string());
     return;
   }
   if (!fs::is_regular_file(exe_dir / "libdash_xam.so")) {
-    REXLOG_ERROR("[xamhost] mode titre : libdash_xam.so absent de {} : XAM recompilé non chargé, les imports xam.xex du jeu seront REFUSÉS",
+    RTLOG_ERROR("[xamhost] mode titre : libdash_xam.so absent de {} : XAM recompilé non chargé, les imports xam.xex du jeu seront REFUSÉS",
                  exe_dir.string());
     return;
   }
@@ -95,10 +95,10 @@ void XdXamStart(rex::Runtime* runtime, const fs::path& game_root) {
   // Titre natif sous le superviseur : XamLoaderLaunchTitle(NULL) = retour au Dashboard (common/src/dash_launch.cpp).
   dash::launch::SetChildMode(true);
   if (!dash::xamhost::Start(runtime, {.data_root = data, .game_root = game_root, .title = true})) {
-    REXLOG_ERROR("[xamhost] mode titre : XAM recompilé non démarré (DASH_XAM_MODULE absent ?) : imports xam.xex REFUSÉS");
+    RTLOG_ERROR("[xamhost] mode titre : XAM recompilé non démarré (DASH_XAM_MODULE absent ?) : imports xam.xex REFUSÉS");
     return;
   }
-  REXLOG_INFO("[xamhost] mode titre : XAM 13604 recompilé en chargement (données {}, jeu {})", data.string(), game_root.string());
+  RTLOG_INFO("[xamhost] mode titre : XAM 13604 recompilé en chargement (données {}, jeu {})", data.string(), game_root.string());
   // Session léguée par le Dashboard (comptes connectés, données de lancement) : après le lancement du chargement de XAM, avant le titre.
   dash::session::Restore(ks);
   dash::hudui::Init(ks);

@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/system/xiocompletion.h>
+#include <runtime/system/xiocompletion.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XIOCompletion::XIOCompletion(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {
-  notification_semaphore_ = rex::thread::Semaphore::Create(0, kMaxNotifications);
+  notification_semaphore_ = runtime::thread::Semaphore::Create(0, kMaxNotifications);
   assert_not_null(notification_semaphore_);
 }
 
@@ -29,8 +29,8 @@ void XIOCompletion::QueueNotification(IONotification& notification) {
 
 bool XIOCompletion::WaitForNotification(uint64_t wait_ticks, IONotification* notify) {
   auto ms = std::chrono::milliseconds(TimeoutTicksToMs(wait_ticks));
-  auto res = rex::thread::Wait(notification_semaphore_.get(), false, ms);
-  if (res == rex::thread::WaitResult::kSuccess) {
+  auto res = runtime::thread::Wait(notification_semaphore_.get(), false, ms);
+  if (res == runtime::thread::WaitResult::kSuccess) {
     std::unique_lock<std::mutex> lock(notification_lock_);
     assert_false(notifications_.empty());
 
@@ -43,4 +43,4 @@ bool XIOCompletion::WaitForNotification(uint64_t wait_ticks, IONotification* not
   return false;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -14,21 +14,21 @@
 
 #include <cstring>
 
-#include <rex/assert.h>
-#include <rex/audio/audio_system.h>
-#include <rex/audio/xma/decoder.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/assert.h>
+#include <runtime/audio/audio_system.h>
+#include <runtime/audio/xma/decoder.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
-using rex::audio::XMA_CONTEXT_DATA;
+using runtime::audio::XMA_CONTEXT_DATA;
 
 // See audio_system.cc for implementation details.
 //
@@ -64,9 +64,9 @@ using rex::audio::XMA_CONTEXT_DATA;
 // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.xaudio2.xaudio2_buffer(v=vs.85).aspx
 
 u32 XMACreateContext_entry(mapped_u32 context_out_ptr) {
-  REXKRNL_NOISY_DEBUG("XMACreateContext called!");
+  RTKRNL_NOISY_DEBUG("XMACreateContext called!");
   auto xma_decoder =
-      static_cast<audio::AudioSystem*>(REX_KERNEL_STATE()->emulator()->audio_system())
+      static_cast<audio::AudioSystem*>(RT_KERNEL_STATE()->emulator()->audio_system())
           ->xma_decoder();
   uint32_t context_ptr = xma_decoder->AllocateContext();
   *context_out_ptr = context_ptr;
@@ -78,7 +78,7 @@ u32 XMACreateContext_entry(mapped_u32 context_out_ptr) {
 
 u32 XMAReleaseContext_entry(mapped_void context_ptr) {
   auto xma_decoder =
-      static_cast<audio::AudioSystem*>(REX_KERNEL_STATE()->emulator()->audio_system())
+      static_cast<audio::AudioSystem*>(RT_KERNEL_STATE()->emulator()->audio_system())
           ->xma_decoder();
   xma_decoder->ReleaseContext(context_ptr.guest_address());
   return 0;
@@ -86,7 +86,7 @@ u32 XMAReleaseContext_entry(mapped_void context_ptr) {
 
 void StoreXmaContextIndexedRegister(system::KernelState* kernel_state, uint32_t base_reg,
                                     uint32_t context_ptr) {
-  uint32_t context_physical_address = REX_KERNEL_MEMORY()->GetPhysicalAddress(context_ptr);
+  uint32_t context_physical_address = RT_KERNEL_MEMORY()->GetPhysicalAddress(context_ptr);
   assert_true(context_physical_address != UINT32_MAX);
   auto xma_decoder =
       static_cast<audio::AudioSystem*>(kernel_state->emulator()->audio_system())->xma_decoder();
@@ -94,12 +94,12 @@ void StoreXmaContextIndexedRegister(system::KernelState* kernel_state, uint32_t 
       (context_physical_address - xma_decoder->context_array_ptr()) / sizeof(XMA_CONTEXT_DATA);
   uint32_t reg_num = base_reg + (hw_index >> 5) * 4;
   uint32_t reg_value = 1 << (hw_index & 0x1F);
-  xma_decoder->WriteRegister(reg_num, rex::byte_swap(reg_value));
+  xma_decoder->WriteRegister(reg_num, runtime::byte_swap(reg_value));
 }
 
 struct XMA_LOOP_DATA {
-  rex::be<uint32_t> loop_start;
-  rex::be<uint32_t> loop_end;
+  runtime::be<uint32_t> loop_start;
+  runtime::be<uint32_t> loop_end;
   uint8_t loop_count;
   uint8_t loop_subframe_end;
   uint8_t loop_subframe_skip;
@@ -107,17 +107,17 @@ struct XMA_LOOP_DATA {
 static_assert_size(XMA_LOOP_DATA, 12);
 
 struct XMA_CONTEXT_INIT {
-  rex::be<uint32_t> input_buffer_0_ptr;
-  rex::be<uint32_t> input_buffer_0_packet_count;
-  rex::be<uint32_t> input_buffer_1_ptr;
-  rex::be<uint32_t> input_buffer_1_packet_count;
-  rex::be<uint32_t> input_buffer_read_offset;
-  rex::be<uint32_t> output_buffer_ptr;
-  rex::be<uint32_t> output_buffer_block_count;
-  rex::be<uint32_t> work_buffer;
-  rex::be<uint32_t> subframe_decode_count;
-  rex::be<uint32_t> channel_count;
-  rex::be<uint32_t> sample_rate;
+  runtime::be<uint32_t> input_buffer_0_ptr;
+  runtime::be<uint32_t> input_buffer_0_packet_count;
+  runtime::be<uint32_t> input_buffer_1_ptr;
+  runtime::be<uint32_t> input_buffer_1_packet_count;
+  runtime::be<uint32_t> input_buffer_read_offset;
+  runtime::be<uint32_t> output_buffer_ptr;
+  runtime::be<uint32_t> output_buffer_block_count;
+  runtime::be<uint32_t> work_buffer;
+  runtime::be<uint32_t> subframe_decode_count;
+  runtime::be<uint32_t> channel_count;
+  runtime::be<uint32_t> sample_rate;
   XMA_LOOP_DATA loop_data;
 };
 static_assert_size(XMA_CONTEXT_INIT, 56);
@@ -129,11 +129,11 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
   uint32_t input_buffer_0_physical_address = 0;
   if (input_buffer_0_guest_ptr) {
     input_buffer_0_physical_address =
-        REX_KERNEL_MEMORY()->GetPhysicalAddress(input_buffer_0_guest_ptr);
+        RT_KERNEL_MEMORY()->GetPhysicalAddress(input_buffer_0_guest_ptr);
     // Xenia-specific safety check.
     assert_true(input_buffer_0_physical_address != UINT32_MAX);
     if (input_buffer_0_physical_address == UINT32_MAX) {
-      REXKRNL_ERROR("XMAInitializeContext: Invalid input buffer 0 virtual address {:08X}",
+      RTKRNL_ERROR("XMAInitializeContext: Invalid input buffer 0 virtual address {:08X}",
                     input_buffer_0_guest_ptr);
       return X_E_FALSE;
     }
@@ -142,10 +142,10 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
   uint32_t input_buffer_1_physical_address = 0;
   if (input_buffer_1_guest_ptr) {
     input_buffer_1_physical_address =
-        REX_KERNEL_MEMORY()->GetPhysicalAddress(input_buffer_1_guest_ptr);
+        RT_KERNEL_MEMORY()->GetPhysicalAddress(input_buffer_1_guest_ptr);
     assert_true(input_buffer_1_physical_address != UINT32_MAX);
     if (input_buffer_1_physical_address == UINT32_MAX) {
-      REXKRNL_ERROR("XMAInitializeContext: Invalid input buffer 1 virtual address {:08X}",
+      RTKRNL_ERROR("XMAInitializeContext: Invalid input buffer 1 virtual address {:08X}",
                     input_buffer_1_guest_ptr);
       return X_E_FALSE;
     }
@@ -153,10 +153,10 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
   uint32_t output_buffer_guest_ptr = context_init->output_buffer_ptr;
   assert_not_zero(output_buffer_guest_ptr);
   uint32_t output_buffer_physical_address =
-      REX_KERNEL_MEMORY()->GetPhysicalAddress(output_buffer_guest_ptr);
+      RT_KERNEL_MEMORY()->GetPhysicalAddress(output_buffer_guest_ptr);
   assert_true(output_buffer_physical_address != UINT32_MAX);
   if (output_buffer_physical_address == UINT32_MAX) {
-    REXKRNL_ERROR("XMAInitializeContext: Invalid output buffer virtual address {:08X}",
+    RTKRNL_ERROR("XMAInitializeContext: Invalid output buffer virtual address {:08X}",
                   output_buffer_guest_ptr);
     return X_E_FALSE;
   }
@@ -186,7 +186,7 @@ u32 XMAInitializeContext_entry(mapped_void context_ptr, ppc_ptr_t<XMA_CONTEXT_IN
 
   context.Store(context_ptr);
 
-  StoreXmaContextIndexedRegister(REX_KERNEL_STATE(), 0x1A80, context_ptr.guest_address());
+  StoreXmaContextIndexedRegister(RT_KERNEL_STATE(), 0x1A80, context_ptr.guest_address());
 
   return 0;
 }
@@ -220,11 +220,11 @@ u32 XMASetInputBufferReadOffset_entry(mapped_void context_ptr, u32 value) {
 
 u32 XMASetInputBuffer0_entry(mapped_void context_ptr, mapped_void buffer, u32 packet_count) {
   uint32_t buffer_physical_address =
-      REX_KERNEL_MEMORY()->GetPhysicalAddress(buffer.guest_address());
+      RT_KERNEL_MEMORY()->GetPhysicalAddress(buffer.guest_address());
   assert_true(buffer_physical_address != UINT32_MAX);
   if (buffer_physical_address == UINT32_MAX) {
     // Xenia-specific safety check.
-    REXKRNL_ERROR("XMASetInputBuffer0: Invalid buffer virtual address {:08X}",
+    RTKRNL_ERROR("XMASetInputBuffer0: Invalid buffer virtual address {:08X}",
                   buffer.guest_address());
     return X_E_FALSE;
   }
@@ -254,11 +254,11 @@ u32 XMASetInputBuffer0Valid_entry(mapped_void context_ptr) {
 
 u32 XMASetInputBuffer1_entry(mapped_void context_ptr, mapped_void buffer, u32 packet_count) {
   uint32_t buffer_physical_address =
-      REX_KERNEL_MEMORY()->GetPhysicalAddress(buffer.guest_address());
+      RT_KERNEL_MEMORY()->GetPhysicalAddress(buffer.guest_address());
   assert_true(buffer_physical_address != UINT32_MAX);
   if (buffer_physical_address == UINT32_MAX) {
     // Xenia-specific safety check.
-    REXKRNL_ERROR("XMASetInputBuffer1: Invalid buffer virtual address {:08X}",
+    RTKRNL_ERROR("XMASetInputBuffer1: Invalid buffer virtual address {:08X}",
                   buffer.guest_address());
     return X_E_FALSE;
   }
@@ -323,14 +323,14 @@ u32 XMAGetPacketMetadata_entry(mapped_void context_ptr) {
 }
 
 u32 XMAEnableContext_entry(mapped_void context_ptr) {
-  StoreXmaContextIndexedRegister(REX_KERNEL_STATE(), 0x1940, context_ptr.guest_address());
+  StoreXmaContextIndexedRegister(RT_KERNEL_STATE(), 0x1940, context_ptr.guest_address());
   return 0;
 }
 
 u32 XMADisableContext_entry(mapped_void context_ptr, u32 wait) {
   X_HRESULT result = X_E_SUCCESS;
-  StoreXmaContextIndexedRegister(REX_KERNEL_STATE(), 0x1A40, context_ptr.guest_address());
-  if (!static_cast<audio::AudioSystem*>(REX_KERNEL_STATE()->emulator()->audio_system())
+  StoreXmaContextIndexedRegister(RT_KERNEL_STATE(), 0x1A40, context_ptr.guest_address());
+  if (!static_cast<audio::AudioSystem*>(RT_KERNEL_STATE()->emulator()->audio_system())
            ->xma_decoder()
            ->BlockOnContext(context_ptr.guest_address(), !wait)) {
     result = X_E_FALSE;
@@ -347,36 +347,36 @@ u32 XMABlockWhileInUse_entry(mapped_void context_ptr) {
     if (!context.work_buffer_ptr) {
       break;
     }
-    rex::thread::Sleep(std::chrono::milliseconds(1));
+    runtime::thread::Sleep(std::chrono::milliseconds(1));
   } while (true);
   return 0;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__XMACreateContext, rex::kernel::xboxkrnl::XMACreateContext_entry)
-REX_EXPORT(__imp__XMAReleaseContext, rex::kernel::xboxkrnl::XMAReleaseContext_entry)
-REX_EXPORT(__imp__XMAInitializeContext, rex::kernel::xboxkrnl::XMAInitializeContext_entry)
-REX_EXPORT(__imp__XMASetLoopData, rex::kernel::xboxkrnl::XMASetLoopData_entry)
-REX_EXPORT(__imp__XMAGetInputBufferReadOffset,
-           rex::kernel::xboxkrnl::XMAGetInputBufferReadOffset_entry)
-REX_EXPORT(__imp__XMASetInputBufferReadOffset,
-           rex::kernel::xboxkrnl::XMASetInputBufferReadOffset_entry)
-REX_EXPORT(__imp__XMASetInputBuffer0, rex::kernel::xboxkrnl::XMASetInputBuffer0_entry)
-REX_EXPORT(__imp__XMAIsInputBuffer0Valid, rex::kernel::xboxkrnl::XMAIsInputBuffer0Valid_entry)
-REX_EXPORT(__imp__XMASetInputBuffer0Valid, rex::kernel::xboxkrnl::XMASetInputBuffer0Valid_entry)
-REX_EXPORT(__imp__XMASetInputBuffer1, rex::kernel::xboxkrnl::XMASetInputBuffer1_entry)
-REX_EXPORT(__imp__XMAIsInputBuffer1Valid, rex::kernel::xboxkrnl::XMAIsInputBuffer1Valid_entry)
-REX_EXPORT(__imp__XMASetInputBuffer1Valid, rex::kernel::xboxkrnl::XMASetInputBuffer1Valid_entry)
-REX_EXPORT(__imp__XMAIsOutputBufferValid, rex::kernel::xboxkrnl::XMAIsOutputBufferValid_entry)
-REX_EXPORT(__imp__XMASetOutputBufferValid, rex::kernel::xboxkrnl::XMASetOutputBufferValid_entry)
-REX_EXPORT(__imp__XMAGetOutputBufferReadOffset,
-           rex::kernel::xboxkrnl::XMAGetOutputBufferReadOffset_entry)
-REX_EXPORT(__imp__XMASetOutputBufferReadOffset,
-           rex::kernel::xboxkrnl::XMASetOutputBufferReadOffset_entry)
-REX_EXPORT(__imp__XMAGetOutputBufferWriteOffset,
-           rex::kernel::xboxkrnl::XMAGetOutputBufferWriteOffset_entry)
-REX_EXPORT(__imp__XMAGetPacketMetadata, rex::kernel::xboxkrnl::XMAGetPacketMetadata_entry)
-REX_EXPORT(__imp__XMAEnableContext, rex::kernel::xboxkrnl::XMAEnableContext_entry)
-REX_EXPORT(__imp__XMADisableContext, rex::kernel::xboxkrnl::XMADisableContext_entry)
-REX_EXPORT(__imp__XMABlockWhileInUse, rex::kernel::xboxkrnl::XMABlockWhileInUse_entry)
+RT_EXPORT(__imp__XMACreateContext, runtime::kernel::xboxkrnl::XMACreateContext_entry)
+RT_EXPORT(__imp__XMAReleaseContext, runtime::kernel::xboxkrnl::XMAReleaseContext_entry)
+RT_EXPORT(__imp__XMAInitializeContext, runtime::kernel::xboxkrnl::XMAInitializeContext_entry)
+RT_EXPORT(__imp__XMASetLoopData, runtime::kernel::xboxkrnl::XMASetLoopData_entry)
+RT_EXPORT(__imp__XMAGetInputBufferReadOffset,
+           runtime::kernel::xboxkrnl::XMAGetInputBufferReadOffset_entry)
+RT_EXPORT(__imp__XMASetInputBufferReadOffset,
+           runtime::kernel::xboxkrnl::XMASetInputBufferReadOffset_entry)
+RT_EXPORT(__imp__XMASetInputBuffer0, runtime::kernel::xboxkrnl::XMASetInputBuffer0_entry)
+RT_EXPORT(__imp__XMAIsInputBuffer0Valid, runtime::kernel::xboxkrnl::XMAIsInputBuffer0Valid_entry)
+RT_EXPORT(__imp__XMASetInputBuffer0Valid, runtime::kernel::xboxkrnl::XMASetInputBuffer0Valid_entry)
+RT_EXPORT(__imp__XMASetInputBuffer1, runtime::kernel::xboxkrnl::XMASetInputBuffer1_entry)
+RT_EXPORT(__imp__XMAIsInputBuffer1Valid, runtime::kernel::xboxkrnl::XMAIsInputBuffer1Valid_entry)
+RT_EXPORT(__imp__XMASetInputBuffer1Valid, runtime::kernel::xboxkrnl::XMASetInputBuffer1Valid_entry)
+RT_EXPORT(__imp__XMAIsOutputBufferValid, runtime::kernel::xboxkrnl::XMAIsOutputBufferValid_entry)
+RT_EXPORT(__imp__XMASetOutputBufferValid, runtime::kernel::xboxkrnl::XMASetOutputBufferValid_entry)
+RT_EXPORT(__imp__XMAGetOutputBufferReadOffset,
+           runtime::kernel::xboxkrnl::XMAGetOutputBufferReadOffset_entry)
+RT_EXPORT(__imp__XMASetOutputBufferReadOffset,
+           runtime::kernel::xboxkrnl::XMASetOutputBufferReadOffset_entry)
+RT_EXPORT(__imp__XMAGetOutputBufferWriteOffset,
+           runtime::kernel::xboxkrnl::XMAGetOutputBufferWriteOffset_entry)
+RT_EXPORT(__imp__XMAGetPacketMetadata, runtime::kernel::xboxkrnl::XMAGetPacketMetadata_entry)
+RT_EXPORT(__imp__XMAEnableContext, runtime::kernel::xboxkrnl::XMAEnableContext_entry)
+RT_EXPORT(__imp__XMADisableContext, runtime::kernel::xboxkrnl::XMADisableContext_entry)
+RT_EXPORT(__imp__XMABlockWhileInUse, runtime::kernel::xboxkrnl::XMABlockWhileInUse_entry)

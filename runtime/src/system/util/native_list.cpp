@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/system/util/native_list.h>
+#include <runtime/system/util/native_list.h>
 
-namespace rex::system::util {
+namespace runtime::system::util {
 
 NativeList::NativeList() = default;
 
@@ -66,4 +66,4 @@ bool NativeList::HasPending() {
   return head_ != kInvalidPointer;
 }
 
-}  // namespace rex::system::util
+}  // namespace runtime::system::util

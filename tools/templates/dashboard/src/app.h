@@ -8,7 +8,7 @@ class DashApp : public xenondash::DashAppBase {
  public:
   using xenondash::DashAppBase::DashAppBase;
 
-  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+  static std::unique_ptr<runtime::ui::WindowedApp> Create(runtime::ui::WindowedAppContext& ctx) {
     return std::unique_ptr<DashApp>(new DashApp(ctx, "dash", PPCImageConfig, "dash.xex"));
   }
 };

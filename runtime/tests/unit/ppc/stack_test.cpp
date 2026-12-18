@@ -1,5 +1,5 @@
 /**
- * Tests for rex::ppc stack push/pop/guard operations.
+ * Tests for runtime::ppc stack push/pop/guard operations.
  */
 
 #include <cstdint>
@@ -7,8 +7,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/ppc/context.h>
-#include <rex/ppc/stack.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/stack.h>
 
 // 64KB test memory, aligned
 alignas(64) static uint8_t g_mem[0x10000] = {};
@@ -17,7 +17,7 @@ TEST_CASE("stack_push scalar decrements r1 and writes byte-swapped value", "[ppc
   PPCContext ctx{};
   ctx.r1.u32 = 0x8000;
 
-  uint32_t addr = rex::ppc::stack_push(ctx, g_mem, uint32_t{0x12345678});
+  uint32_t addr = runtime::ppc::stack_push(ctx, g_mem, uint32_t{0x12345678});
 
   CHECK(ctx.r1.u32 == 0x8000 - 8);
   CHECK(addr == ctx.r1.u32);
@@ -31,7 +31,7 @@ TEST_CASE("stack_push float writes byte-swapped float", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
 
   float val = 3.14f;
-  uint32_t addr = rex::ppc::stack_push(ctx, g_mem, val);
+  uint32_t addr = runtime::ppc::stack_push(ctx, g_mem, val);
 
   CHECK(ctx.r1.u32 == 0x8000 - 8);
   uint32_t raw;
@@ -46,7 +46,7 @@ TEST_CASE("stack_push_string writes NUL-terminated string", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
   std::memset(g_mem + 0x7F00, 0, 0x100);
 
-  uint32_t addr = rex::ppc::stack_push_string(ctx, g_mem, "hello");
+  uint32_t addr = runtime::ppc::stack_push_string(ctx, g_mem, "hello");
 
   CHECK(ctx.r1.u32 == 0x8000 - 8);
   CHECK(addr == ctx.r1.u32);
@@ -57,7 +57,7 @@ TEST_CASE("stack_push_string aligns to 8 bytes", "[ppc][stack]") {
   PPCContext ctx{};
   ctx.r1.u32 = 0x8000;
 
-  uint32_t addr = rex::ppc::stack_push_string(ctx, g_mem, "longstring1");
+  uint32_t addr = runtime::ppc::stack_push_string(ctx, g_mem, "longstring1");
   CHECK(ctx.r1.u32 == 0x8000 - 16);
   CHECK(addr == ctx.r1.u32);
 }
@@ -67,7 +67,7 @@ TEST_CASE("stack_push raw bytes", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
 
   uint8_t data[] = {0xAA, 0xBB, 0xCC};
-  uint32_t addr = rex::ppc::stack_push(ctx, g_mem, data, 3);
+  uint32_t addr = runtime::ppc::stack_push(ctx, g_mem, data, 3);
 
   CHECK(ctx.r1.u32 == 0x8000 - 8);
   CHECK(g_mem[addr] == 0xAA);
@@ -79,10 +79,10 @@ TEST_CASE("stack_pop restores r1", "[ppc][stack]") {
   PPCContext ctx{};
   ctx.r1.u32 = 0x8000;
 
-  rex::ppc::stack_push(ctx, g_mem, uint32_t{42});
+  runtime::ppc::stack_push(ctx, g_mem, uint32_t{42});
   CHECK(ctx.r1.u32 == 0x8000 - 8);
 
-  rex::ppc::stack_pop(ctx, 8);
+  runtime::ppc::stack_pop(ctx, 8);
   CHECK(ctx.r1.u32 == 0x8000);
 }
 
@@ -90,8 +90,8 @@ TEST_CASE("multiple pushes return stable addresses", "[ppc][stack]") {
   PPCContext ctx{};
   ctx.r1.u32 = 0x8000;
 
-  uint32_t addr1 = rex::ppc::stack_push_string(ctx, g_mem, "first");
-  uint32_t addr2 = rex::ppc::stack_push_string(ctx, g_mem, "second");
+  uint32_t addr1 = runtime::ppc::stack_push_string(ctx, g_mem, "first");
+  uint32_t addr2 = runtime::ppc::stack_push_string(ctx, g_mem, "second");
 
   CHECK(addr1 != addr2);
   CHECK(std::strcmp(reinterpret_cast<char*>(g_mem + addr1), "first") == 0);
@@ -103,8 +103,8 @@ TEST_CASE("stack_guard restores r1 on scope exit", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
 
   {
-    rex::ppc::stack_guard guard(ctx);
-    rex::ppc::stack_push_string(ctx, g_mem, "temporary");
+    runtime::ppc::stack_guard guard(ctx);
+    runtime::ppc::stack_push_string(ctx, g_mem, "temporary");
     CHECK(ctx.r1.u32 < 0x8000);
   }
 
@@ -116,10 +116,10 @@ TEST_CASE("stack_guard restores after multiple pushes", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
 
   {
-    rex::ppc::stack_guard guard(ctx);
-    rex::ppc::stack_push(ctx, g_mem, uint32_t{1});
-    rex::ppc::stack_push(ctx, g_mem, uint32_t{2});
-    rex::ppc::stack_push_string(ctx, g_mem, "three");
+    runtime::ppc::stack_guard guard(ctx);
+    runtime::ppc::stack_push(ctx, g_mem, uint32_t{1});
+    runtime::ppc::stack_push(ctx, g_mem, uint32_t{2});
+    runtime::ppc::stack_push_string(ctx, g_mem, "three");
     CHECK(ctx.r1.u32 == 0x8000 - 8 - 8 - 8);
   }
 
@@ -131,12 +131,12 @@ TEST_CASE("nested stack_guards restore correctly", "[ppc][stack]") {
   ctx.r1.u32 = 0x8000;
 
   {
-    rex::ppc::stack_guard outer(ctx);
-    rex::ppc::stack_push_string(ctx, g_mem, "outer");
+    runtime::ppc::stack_guard outer(ctx);
+    runtime::ppc::stack_push_string(ctx, g_mem, "outer");
 
     {
-      rex::ppc::stack_guard inner(ctx);
-      rex::ppc::stack_push_string(ctx, g_mem, "inner");
+      runtime::ppc::stack_guard inner(ctx);
+      runtime::ppc::stack_push_string(ctx, g_mem, "inner");
     }
     CHECK(ctx.r1.u32 == 0x8000 - 8);
   }

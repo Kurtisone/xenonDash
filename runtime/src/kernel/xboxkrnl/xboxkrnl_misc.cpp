@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -17,15 +17,15 @@
 #include <map>
 #include <mutex>
 
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
+namespace runtime::kernel::xboxkrnl {
 
 // Camera (Kinect) device request: no sensor is attached, report "device not connected".
 u32 PsCamDeviceRequest_entry(u32 a, u32 b, u32 c, u32 d) {
@@ -111,14 +111,14 @@ void NicUpdateMcastMembership_entry(u32 handle, mapped_void list, u32 count) {}
 // matériel. Paquet : [0] données, [4] u16 taille, [8] drapeaux, [16] argument et [20] routine de complétion de l'émetteur.
 u32 NicXmit_entry(u32 handle, u32 flag, u32 frame, u32 length, u32 packet) {
   if (g_nic_xmit_drops.fetch_add(1) == 0) {
-    REXKRNL_WARN("NicXmit : paquet abandonné (lien absent), len={} paquet={:08X}", length, packet);
+    RTKRNL_WARN("NicXmit : paquet abandonné (lien absent), len={} paquet={:08X}", length, packet);
   }
-  auto* ks = REX_KERNEL_STATE();
+  auto* ks = RT_KERNEL_STATE();
   const u32 done = g_nic_xmit_done;
   const u32 context = g_nic_context;
   if (done) {
     ks->QueueDeferred([ks, done, context, packet]() {
-      auto* thread = rex::system::XThread::GetCurrentThread();
+      auto* thread = runtime::system::XThread::GetCurrentThread();
       uint64_t args[] = {context, packet};
       auto scope = ks->BeginDPCImpersonation();
       ks->function_dispatcher()->ExecuteDpc(thread->thread_state(), done, args, 2);
@@ -133,156 +133,156 @@ void KeEnableFpuExceptions_entry(u32 enabled) {
   // TODO(benvanik): can we do anything about exceptions?
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__KeEnableFpuExceptions, rex::kernel::xboxkrnl::KeEnableFpuExceptions_entry)
+RT_EXPORT(__imp__KeEnableFpuExceptions, runtime::kernel::xboxkrnl::KeEnableFpuExceptions_entry)
 
-REX_EXPORT_STUB(__imp__ExSetBetaFeaturesEnabled);
-REX_EXPORT_STUB(__imp__ExIsBetaFeatureEnabled);
+RT_EXPORT_STUB(__imp__ExSetBetaFeaturesEnabled);
+RT_EXPORT_STUB(__imp__ExIsBetaFeatureEnabled);
 // Aucune animation de démarrage : retour ignoré par les 2 sites de XAM.
-REX_EXPORT_NOEFFECT(__imp__AniBlockOnAnimation, 0);
-REX_EXPORT_STUB_RETURN(__imp__AniTerminateAnimation, 0);
-REX_EXPORT_STUB_RETURN(__imp__AniSetLogo, 0);
-REX_EXPORT_STUB_RETURN(__imp__AniStartBootAnimation, 0);
-REX_EXPORT_STUB_RETURN(__imp__EtxConsumerDisableEventType, 0);
+RT_EXPORT_NOEFFECT(__imp__AniBlockOnAnimation, 0);
+RT_EXPORT_STUB_RETURN(__imp__AniTerminateAnimation, 0);
+RT_EXPORT_STUB_RETURN(__imp__AniSetLogo, 0);
+RT_EXPORT_STUB_RETURN(__imp__AniStartBootAnimation, 0);
+RT_EXPORT_STUB_RETURN(__imp__EtxConsumerDisableEventType, 0);
 // Aucun consommateur de journal d'événements ; sites 81B3B898/81B3B680 : `blt` = échec, 0 = succès.
-REX_EXPORT_NOEFFECT(__imp__EtxConsumerEnableEventType, 0);
-REX_EXPORT_STUB(__imp__EtxConsumerProcessLogs);
-REX_EXPORT_STUB(__imp__EtxConsumerRegister);
-REX_EXPORT_STUB(__imp__EtxConsumerUnregister);
-REX_EXPORT_STUB(__imp__EtxProducerLog);
-REX_EXPORT_STUB(__imp__EtxProducerLogV);
-REX_EXPORT_STUB_RETURN(__imp__EtxProducerRegister, 0);
-REX_EXPORT_STUB_RETURN(__imp__EtxProducerUnregister, 0);
-REX_EXPORT_NOEFFECT(__imp__EtxConsumerFlushBuffers, 0);
-REX_EXPORT_STUB(__imp__EtxProducerLogXwpp);
-REX_EXPORT_STUB(__imp__EtxProducerLogXwppV);
-REX_EXPORT_STUB(__imp__EtxBufferRegister);
-REX_EXPORT_STUB(__imp__EtxBufferUnregister);
-REX_EXPORT_STUB(__imp__KeEnablePPUPerformanceMonitor);
-REX_EXPORT_STUB_RETURN(__imp__KeEnterUserMode, 0);
-REX_EXPORT_STUB(__imp__KeLeaveUserMode);
-REX_EXPORT_STUB(__imp__KeCreateUserMode);
-REX_EXPORT_STUB(__imp__KeDeleteUserMode);
-REX_EXPORT_STUB(__imp__KeEnablePFMInterrupt);
-REX_EXPORT_STUB(__imp__KeDisablePFMInterrupt);
-REX_EXPORT_STUB(__imp__KeSetProfilerISR);
-REX_EXPORT_STUB(__imp__KeGetVidInfo);
-REX_EXPORT_STUB(__imp__KeExecuteOnProtectedStack);
-REX_EXPORT_STUB(__imp__EmaExecute);
-REX_EXPORT_STUB(__imp__ExRegisterThreadNotification);
-REX_EXPORT_STUB(__imp__ExTerminateTitleProcess);
-REX_EXPORT_STUB(__imp__ExFreeDebugPool);
-REX_EXPORT_STUB(__imp__ExReadModifyWriteXConfigSettingUlong);
-REX_EXPORT_STUB(__imp__ExRegisterXConfigNotification);
-REX_EXPORT_STUB(__imp__ExCancelAlarm);
-REX_EXPORT_STUB(__imp__ExInitializeAlarm);
-REX_EXPORT_STUB(__imp__ExSetAlarm);
-REX_EXPORT_STUB(__imp__KeBlowFuses);
-REX_EXPORT_STUB(__imp__KeGetPMWRegister);
-REX_EXPORT_STUB(__imp__KeGetPRVRegister);
-REX_EXPORT_STUB(__imp__KeGetSocRegister);
-REX_EXPORT_STUB(__imp__KeGetSpecialPurposeRegister);
-REX_EXPORT_STUB(__imp__KeSetPMWRegister);
-REX_EXPORT_STUB(__imp__KeSetPowerMode);
-REX_EXPORT_STUB(__imp__KeSetPRVRegister);
-REX_EXPORT_STUB(__imp__KeSetSocRegister);
-REX_EXPORT_STUB(__imp__KeSetSpecialPurposeRegister);
-REX_EXPORT_STUB(__imp__KeCallAndBlockOnDpcRoutine);
-REX_EXPORT_STUB(__imp__KeCallAndWaitForDpcRoutine);
-REX_EXPORT_STUB(__imp__KeSetPageRelocationCallback);
-REX_EXPORT_STUB(__imp__KeRegisterSwapNotification);
+RT_EXPORT_NOEFFECT(__imp__EtxConsumerEnableEventType, 0);
+RT_EXPORT_STUB(__imp__EtxConsumerProcessLogs);
+RT_EXPORT_STUB(__imp__EtxConsumerRegister);
+RT_EXPORT_STUB(__imp__EtxConsumerUnregister);
+RT_EXPORT_STUB(__imp__EtxProducerLog);
+RT_EXPORT_STUB(__imp__EtxProducerLogV);
+RT_EXPORT_STUB_RETURN(__imp__EtxProducerRegister, 0);
+RT_EXPORT_STUB_RETURN(__imp__EtxProducerUnregister, 0);
+RT_EXPORT_NOEFFECT(__imp__EtxConsumerFlushBuffers, 0);
+RT_EXPORT_STUB(__imp__EtxProducerLogXwpp);
+RT_EXPORT_STUB(__imp__EtxProducerLogXwppV);
+RT_EXPORT_STUB(__imp__EtxBufferRegister);
+RT_EXPORT_STUB(__imp__EtxBufferUnregister);
+RT_EXPORT_STUB(__imp__KeEnablePPUPerformanceMonitor);
+RT_EXPORT_STUB_RETURN(__imp__KeEnterUserMode, 0);
+RT_EXPORT_STUB(__imp__KeLeaveUserMode);
+RT_EXPORT_STUB(__imp__KeCreateUserMode);
+RT_EXPORT_STUB(__imp__KeDeleteUserMode);
+RT_EXPORT_STUB(__imp__KeEnablePFMInterrupt);
+RT_EXPORT_STUB(__imp__KeDisablePFMInterrupt);
+RT_EXPORT_STUB(__imp__KeSetProfilerISR);
+RT_EXPORT_STUB(__imp__KeGetVidInfo);
+RT_EXPORT_STUB(__imp__KeExecuteOnProtectedStack);
+RT_EXPORT_STUB(__imp__EmaExecute);
+RT_EXPORT_STUB(__imp__ExRegisterThreadNotification);
+RT_EXPORT_STUB(__imp__ExTerminateTitleProcess);
+RT_EXPORT_STUB(__imp__ExFreeDebugPool);
+RT_EXPORT_STUB(__imp__ExReadModifyWriteXConfigSettingUlong);
+RT_EXPORT_STUB(__imp__ExRegisterXConfigNotification);
+RT_EXPORT_STUB(__imp__ExCancelAlarm);
+RT_EXPORT_STUB(__imp__ExInitializeAlarm);
+RT_EXPORT_STUB(__imp__ExSetAlarm);
+RT_EXPORT_STUB(__imp__KeBlowFuses);
+RT_EXPORT_STUB(__imp__KeGetPMWRegister);
+RT_EXPORT_STUB(__imp__KeGetPRVRegister);
+RT_EXPORT_STUB(__imp__KeGetSocRegister);
+RT_EXPORT_STUB(__imp__KeGetSpecialPurposeRegister);
+RT_EXPORT_STUB(__imp__KeSetPMWRegister);
+RT_EXPORT_STUB(__imp__KeSetPowerMode);
+RT_EXPORT_STUB(__imp__KeSetPRVRegister);
+RT_EXPORT_STUB(__imp__KeSetSocRegister);
+RT_EXPORT_STUB(__imp__KeSetSpecialPurposeRegister);
+RT_EXPORT_STUB(__imp__KeCallAndBlockOnDpcRoutine);
+RT_EXPORT_STUB(__imp__KeCallAndWaitForDpcRoutine);
+RT_EXPORT_STUB(__imp__KeSetPageRelocationCallback);
+RT_EXPORT_STUB(__imp__KeRegisterSwapNotification);
 
-REX_EXPORT_STUB(__imp__DetroitDeviceRequest);
-REX_EXPORT_STUB(__imp__IptvGetAesCtrTransform);
-REX_EXPORT_STUB(__imp__IptvGetSessionKeyHash);
-REX_EXPORT_STUB(__imp__IptvSetBoundaryKey);
-REX_EXPORT_STUB(__imp__IptvSetSessionKey);
-REX_EXPORT_STUB(__imp__IptvVerifyOmac1Signature);
-REX_EXPORT_STUB(__imp__McaDeviceRequest);
-REX_EXPORT_STUB(__imp__MicDeviceRequest);
-REX_EXPORT_STUB(__imp__MtpdBeginTransaction);
-REX_EXPORT_STUB(__imp__MtpdCancelTransaction);
-REX_EXPORT_STUB(__imp__MtpdEndTransaction);
-REX_EXPORT_STUB(__imp__MtpdGetCurrentDevices);
-REX_EXPORT_STUB(__imp__MtpdReadData);
-REX_EXPORT_STUB(__imp__MtpdReadEvent);
-REX_EXPORT_STUB(__imp__MtpdResetDevice);
-REX_EXPORT_STUB(__imp__MtpdSendData);
-REX_EXPORT_STUB(__imp__MtpdVerifyProximity);
-REX_EXPORT(__imp__NicAttach, rex::kernel::xboxkrnl::NicAttach_entry)
-REX_EXPORT(__imp__NicDetach, rex::kernel::xboxkrnl::NicDetach_entry)
-REX_EXPORT(__imp__NicFlushXmitQueue, rex::kernel::xboxkrnl::NicFlushXmitQueue_entry)
-REX_EXPORT(__imp__NicGetLinkState, rex::kernel::xboxkrnl::NicGetLinkState_entry)
-REX_EXPORT(__imp__NicGetOpt, rex::kernel::xboxkrnl::NicGetOpt_entry)
-REX_EXPORT(__imp__NicGetStats, rex::kernel::xboxkrnl::NicGetStats_entry)
-REX_EXPORT_STUB(__imp__NicRegisterDevice);
-REX_EXPORT(__imp__NicSetOpt, rex::kernel::xboxkrnl::NicSetOpt_entry)
-REX_EXPORT(__imp__NicSetUnicastAddress, rex::kernel::xboxkrnl::NicSetUnicastAddress_entry)
-REX_EXPORT_STUB(__imp__NicShutdown);
-REX_EXPORT_STUB(__imp__NicUnregisterDevice);
-REX_EXPORT(__imp__NicUpdateMcastMembership, rex::kernel::xboxkrnl::NicUpdateMcastMembership_entry)
-REX_EXPORT(__imp__NicXmit, rex::kernel::xboxkrnl::NicXmit_entry)
-REX_EXPORT_STUB(__imp__NomnilGetExtension);
-REX_EXPORT_STUB(__imp__NomnilSetLed);
-REX_EXPORT_STUB(__imp__NomnilStartCloseDevice);
-REX_EXPORT_STUB(__imp__NullCableRequest);
-REX_EXPORT(__imp__PsCamDeviceRequest, rex::kernel::xboxkrnl::PsCamDeviceRequest_entry)
-REX_EXPORT_STUB(__imp__RmcDeviceRequest);
-REX_EXPORT_STUB(__imp__TidDeviceRequest);
-REX_EXPORT_STUB(__imp__TitleDeviceAuthRequest);
-REX_EXPORT_STUB(__imp__UsbdAddDeviceComplete);
-REX_EXPORT_STUB(__imp__UsbdCallAndBlockOnDpcRoutine);
-REX_EXPORT_STUB(__imp__UsbdCancelAsyncTransfer);
-REX_EXPORT_STUB(__imp__UsbdCancelTimer);
-REX_EXPORT_STUB(__imp__UsbdEnableDisableRootHubPort);
-REX_EXPORT_STUB(__imp__UsbdGetDeviceDescriptor);
-REX_EXPORT_STUB(__imp__UsbdGetDeviceRootPortType);
-REX_EXPORT_STUB(__imp__UsbdGetDeviceSpeed);
-REX_EXPORT_STUB(__imp__UsbdGetDeviceTopology);
-REX_EXPORT_STUB(__imp__UsbdGetEndpointDescriptor);
-REX_EXPORT_STUB(__imp__UsbdGetNatalHardwareVersion);
-REX_EXPORT_STUB(__imp__UsbdGetNatalHub);
-REX_EXPORT_STUB(__imp__UsbdGetPortDeviceNode);
-REX_EXPORT_STUB(__imp__UsbdGetRequiredDrivers);
-REX_EXPORT_STUB(__imp__UsbdGetRootHubDeviceNode);
-REX_EXPORT_STUB(__imp__UsbdIsDeviceAuthenticated);
-REX_EXPORT_STUB(__imp__UsbdNatalHubRegisterNotificationCallback);
-REX_EXPORT_STUB(__imp__UsbdOpenDefaultEndpoint);
-REX_EXPORT_STUB(__imp__UsbdOpenEndpoint);
-REX_EXPORT_STUB(__imp__UsbdQueueAsyncTransfer);
-REX_EXPORT_STUB(__imp__UsbdQueueCloseDefaultEndpoint);
-REX_EXPORT_STUB(__imp__UsbdQueueCloseEndpoint);
-REX_EXPORT_STUB(__imp__UsbdQueueIsochTransfer);
-REX_EXPORT_STUB(__imp__UsbdRegisterDriverObject);
-REX_EXPORT_STUB(__imp__UsbdRemoveDeviceComplete);
-REX_EXPORT_STUB(__imp__UsbdResetDevice);
-REX_EXPORT_STUB(__imp__UsbdResetEndpoint);
-REX_EXPORT_STUB(__imp__UsbdSetTimer);
-REX_EXPORT_STUB(__imp__UsbdTitleDriverResetAllUnrecognizedPorts);
-REX_EXPORT_STUB(__imp__UsbdTitleDriverSetUnrecognizedPort);
-REX_EXPORT_STUB(__imp__UsbdUnregisterDriverObject);
-REX_EXPORT_STUB(__imp__VeSetHandlers);
-REX_EXPORT_STUB(__imp__VgcHandler_SetHandlers);
-REX_EXPORT_STUB(__imp__VvcHandlerCancelTransfers);
-REX_EXPORT_STUB(__imp__VvcHandlerRetrieveVoiceExtension);
-REX_EXPORT_STUB(__imp__WifiBeginAuthentication);
-REX_EXPORT_STUB(__imp__WifiCalculateRegulatoryDomain);
-REX_EXPORT_STUB(__imp__WifiChannelToFrequency);
-REX_EXPORT_STUB(__imp__WifiCheckCounterMeasures);
-REX_EXPORT_STUB(__imp__WifiChooseAuthenCipherSetFromBSSID);
-REX_EXPORT_STUB(__imp__WifiCompleteAuthentication);
-REX_EXPORT_STUB(__imp__WifiDeduceNetworkType);
-REX_EXPORT_STUB(__imp__WifiGetAssociationIE);
-REX_EXPORT_STUB(__imp__WifiOnMICError);
-REX_EXPORT_STUB(__imp__WifiPrepareAuthenticationContext);
-REX_EXPORT_STUB(__imp__WifiRecvEAPOLPacket);
-REX_EXPORT_STUB(__imp__WifiSelectAdHocChannel);
-REX_EXPORT_STUB(__imp__XVoicedActivate);
-REX_EXPORT_STUB(__imp__XVoicedClose);
-REX_EXPORT_STUB(__imp__XVoicedGetBatteryStatus);
-REX_EXPORT_STUB(__imp__XVoicedGetDirectionalData);
-REX_EXPORT_STUB(__imp__XVoicedHeadsetPresent);
-REX_EXPORT_STUB(__imp__XVoicedIsActiveProcess);
-REX_EXPORT_STUB(__imp__XVoicedSendVPort);
-REX_EXPORT_STUB(__imp__XVoicedSubmitPacket);
+RT_EXPORT_STUB(__imp__DetroitDeviceRequest);
+RT_EXPORT_STUB(__imp__IptvGetAesCtrTransform);
+RT_EXPORT_STUB(__imp__IptvGetSessionKeyHash);
+RT_EXPORT_STUB(__imp__IptvSetBoundaryKey);
+RT_EXPORT_STUB(__imp__IptvSetSessionKey);
+RT_EXPORT_STUB(__imp__IptvVerifyOmac1Signature);
+RT_EXPORT_STUB(__imp__McaDeviceRequest);
+RT_EXPORT_STUB(__imp__MicDeviceRequest);
+RT_EXPORT_STUB(__imp__MtpdBeginTransaction);
+RT_EXPORT_STUB(__imp__MtpdCancelTransaction);
+RT_EXPORT_STUB(__imp__MtpdEndTransaction);
+RT_EXPORT_STUB(__imp__MtpdGetCurrentDevices);
+RT_EXPORT_STUB(__imp__MtpdReadData);
+RT_EXPORT_STUB(__imp__MtpdReadEvent);
+RT_EXPORT_STUB(__imp__MtpdResetDevice);
+RT_EXPORT_STUB(__imp__MtpdSendData);
+RT_EXPORT_STUB(__imp__MtpdVerifyProximity);
+RT_EXPORT(__imp__NicAttach, runtime::kernel::xboxkrnl::NicAttach_entry)
+RT_EXPORT(__imp__NicDetach, runtime::kernel::xboxkrnl::NicDetach_entry)
+RT_EXPORT(__imp__NicFlushXmitQueue, runtime::kernel::xboxkrnl::NicFlushXmitQueue_entry)
+RT_EXPORT(__imp__NicGetLinkState, runtime::kernel::xboxkrnl::NicGetLinkState_entry)
+RT_EXPORT(__imp__NicGetOpt, runtime::kernel::xboxkrnl::NicGetOpt_entry)
+RT_EXPORT(__imp__NicGetStats, runtime::kernel::xboxkrnl::NicGetStats_entry)
+RT_EXPORT_STUB(__imp__NicRegisterDevice);
+RT_EXPORT(__imp__NicSetOpt, runtime::kernel::xboxkrnl::NicSetOpt_entry)
+RT_EXPORT(__imp__NicSetUnicastAddress, runtime::kernel::xboxkrnl::NicSetUnicastAddress_entry)
+RT_EXPORT_STUB(__imp__NicShutdown);
+RT_EXPORT_STUB(__imp__NicUnregisterDevice);
+RT_EXPORT(__imp__NicUpdateMcastMembership, runtime::kernel::xboxkrnl::NicUpdateMcastMembership_entry)
+RT_EXPORT(__imp__NicXmit, runtime::kernel::xboxkrnl::NicXmit_entry)
+RT_EXPORT_STUB(__imp__NomnilGetExtension);
+RT_EXPORT_STUB(__imp__NomnilSetLed);
+RT_EXPORT_STUB(__imp__NomnilStartCloseDevice);
+RT_EXPORT_STUB(__imp__NullCableRequest);
+RT_EXPORT(__imp__PsCamDeviceRequest, runtime::kernel::xboxkrnl::PsCamDeviceRequest_entry)
+RT_EXPORT_STUB(__imp__RmcDeviceRequest);
+RT_EXPORT_STUB(__imp__TidDeviceRequest);
+RT_EXPORT_STUB(__imp__TitleDeviceAuthRequest);
+RT_EXPORT_STUB(__imp__UsbdAddDeviceComplete);
+RT_EXPORT_STUB(__imp__UsbdCallAndBlockOnDpcRoutine);
+RT_EXPORT_STUB(__imp__UsbdCancelAsyncTransfer);
+RT_EXPORT_STUB(__imp__UsbdCancelTimer);
+RT_EXPORT_STUB(__imp__UsbdEnableDisableRootHubPort);
+RT_EXPORT_STUB(__imp__UsbdGetDeviceDescriptor);
+RT_EXPORT_STUB(__imp__UsbdGetDeviceRootPortType);
+RT_EXPORT_STUB(__imp__UsbdGetDeviceSpeed);
+RT_EXPORT_STUB(__imp__UsbdGetDeviceTopology);
+RT_EXPORT_STUB(__imp__UsbdGetEndpointDescriptor);
+RT_EXPORT_STUB(__imp__UsbdGetNatalHardwareVersion);
+RT_EXPORT_STUB(__imp__UsbdGetNatalHub);
+RT_EXPORT_STUB(__imp__UsbdGetPortDeviceNode);
+RT_EXPORT_STUB(__imp__UsbdGetRequiredDrivers);
+RT_EXPORT_STUB(__imp__UsbdGetRootHubDeviceNode);
+RT_EXPORT_STUB(__imp__UsbdIsDeviceAuthenticated);
+RT_EXPORT_STUB(__imp__UsbdNatalHubRegisterNotificationCallback);
+RT_EXPORT_STUB(__imp__UsbdOpenDefaultEndpoint);
+RT_EXPORT_STUB(__imp__UsbdOpenEndpoint);
+RT_EXPORT_STUB(__imp__UsbdQueueAsyncTransfer);
+RT_EXPORT_STUB(__imp__UsbdQueueCloseDefaultEndpoint);
+RT_EXPORT_STUB(__imp__UsbdQueueCloseEndpoint);
+RT_EXPORT_STUB(__imp__UsbdQueueIsochTransfer);
+RT_EXPORT_STUB(__imp__UsbdRegisterDriverObject);
+RT_EXPORT_STUB(__imp__UsbdRemoveDeviceComplete);
+RT_EXPORT_STUB(__imp__UsbdResetDevice);
+RT_EXPORT_STUB(__imp__UsbdResetEndpoint);
+RT_EXPORT_STUB(__imp__UsbdSetTimer);
+RT_EXPORT_STUB(__imp__UsbdTitleDriverResetAllUnrecognizedPorts);
+RT_EXPORT_STUB(__imp__UsbdTitleDriverSetUnrecognizedPort);
+RT_EXPORT_STUB(__imp__UsbdUnregisterDriverObject);
+RT_EXPORT_STUB(__imp__VeSetHandlers);
+RT_EXPORT_STUB(__imp__VgcHandler_SetHandlers);
+RT_EXPORT_STUB(__imp__VvcHandlerCancelTransfers);
+RT_EXPORT_STUB(__imp__VvcHandlerRetrieveVoiceExtension);
+RT_EXPORT_STUB(__imp__WifiBeginAuthentication);
+RT_EXPORT_STUB(__imp__WifiCalculateRegulatoryDomain);
+RT_EXPORT_STUB(__imp__WifiChannelToFrequency);
+RT_EXPORT_STUB(__imp__WifiCheckCounterMeasures);
+RT_EXPORT_STUB(__imp__WifiChooseAuthenCipherSetFromBSSID);
+RT_EXPORT_STUB(__imp__WifiCompleteAuthentication);
+RT_EXPORT_STUB(__imp__WifiDeduceNetworkType);
+RT_EXPORT_STUB(__imp__WifiGetAssociationIE);
+RT_EXPORT_STUB(__imp__WifiOnMICError);
+RT_EXPORT_STUB(__imp__WifiPrepareAuthenticationContext);
+RT_EXPORT_STUB(__imp__WifiRecvEAPOLPacket);
+RT_EXPORT_STUB(__imp__WifiSelectAdHocChannel);
+RT_EXPORT_STUB(__imp__XVoicedActivate);
+RT_EXPORT_STUB(__imp__XVoicedClose);
+RT_EXPORT_STUB(__imp__XVoicedGetBatteryStatus);
+RT_EXPORT_STUB(__imp__XVoicedGetDirectionalData);
+RT_EXPORT_STUB(__imp__XVoicedHeadsetPresent);
+RT_EXPORT_STUB(__imp__XVoicedIsActiveProcess);
+RT_EXPORT_STUB(__imp__XVoicedSendVPort);
+RT_EXPORT_STUB(__imp__XVoicedSubmitPacket);

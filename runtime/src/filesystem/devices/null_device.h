@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #pragma once
 
 #include <string>
 
-#include <rex/filesystem/device.h>
+#include <runtime/filesystem/device.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 class NullEntry;
 
@@ -50,4 +50,4 @@ class NullDevice : public Device {
   std::vector<std::string> null_paths_;
 };
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

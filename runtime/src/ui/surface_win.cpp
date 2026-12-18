@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/ui/surface_win.h>
+#include <runtime/ui/surface_win.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | WINAPI_PARTITION_GAMES)
@@ -28,4 +28,4 @@ bool Win32HwndSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) co
 #endif
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

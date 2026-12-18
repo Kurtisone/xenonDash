@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Implementing VMA in this translation unit.
 #define VMA_IMPLEMENTATION
 #include <cstring>
 
-#include <rex/logging.h>
-#include <rex/ui/vulkan/mem_alloc.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/mem_alloc.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -95,7 +95,7 @@ VmaAllocator CreateVmaAllocator(const VulkanDevice* const vulkan_device,
   allocator_create_info.preferredLargeHeapBlockSize = 64ull << 20;
   VmaAllocator allocator;
   if (vmaCreateAllocator(&allocator_create_info, &allocator) != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to create a Vulkan Memory Allocator instance");
+    RTLOG_ERROR("Failed to create a Vulkan Memory Allocator instance");
     return VK_NULL_HANDLE;
   }
   return allocator;
@@ -103,4 +103,4 @@ VmaAllocator CreateVmaAllocator(const VulkanDevice* const vulkan_device,
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

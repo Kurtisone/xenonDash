@@ -6,24 +6,24 @@
  * @license     BSD 3-Clause License
  */
 
-#include <rex/platform.h>
-#include <rex/thread.h>
+#include <runtime/platform.h>
+#include <runtime/thread.h>
 
-static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
+static_assert(RT_PLATFORM_WIN32, "This file is Windows-only");
 
 #include "platform_win.h"
 
 #include <spdlog/spdlog.h>
 
-#include <rex/assert.h>
-#include <rex/chrono/chrono_steady_cast.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/chrono_steady_cast.h>
 
 #define LOG_LASTERROR() \
   { spdlog::error("Win32 Error 0x{:08X} in {}(...)", GetLastError(), __FUNCTION__); }
 
 typedef HANDLE (*SetThreadDescriptionFn)(HANDLE hThread, PCWSTR lpThreadDescription);
 
-namespace rex::thread {
+namespace runtime::thread {
 
 void EnableAffinityConfiguration() {
   HANDLE process_handle = GetCurrentProcess();
@@ -280,7 +280,7 @@ class Win32Timer : public Win32Handle<Timer> {
   explicit Win32Timer(HANDLE handle) : Win32Handle(handle) {}
   ~Win32Timer() = default;
 
-  bool SetOnceAfter(rex::chrono::hundrednanoseconds rel_time,
+  bool SetOnceAfter(runtime::chrono::hundrednanoseconds rel_time,
                     std::function<void()> opt_callback) override {
     return SetOnceAt(WClock_::now() + rel_time, std::move(opt_callback));
   }
@@ -298,7 +298,7 @@ class Win32Timer : public Win32Handle<Timer> {
                                                                                        : false;
   }
 
-  bool SetRepeatingAfter(rex::chrono::hundrednanoseconds rel_time, std::chrono::milliseconds period,
+  bool SetRepeatingAfter(runtime::chrono::hundrednanoseconds rel_time, std::chrono::milliseconds period,
                          std::function<void()> opt_callback = nullptr) override {
     return SetRepeatingAt(WClock_::now() + rel_time, period, std::move(opt_callback));
   }
@@ -484,4 +484,4 @@ void Thread::Exit(int exit_code) {
   ExitThread(exit_code);
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread

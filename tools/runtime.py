@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Runtime de XenonDash (runtime/ : bibliothèque librexruntime, outil de codegen rexglue) : construction automatique.
+"""Runtime de XenonDash (runtime/ : bibliothèque libruntime, outil de codegen runtime) : construction automatique.
 
 Le runtime fait partie du dépôt. Tous ses consommateurs (Dashboards, éditeur d'avatar, jeux recompilés par
 tools/recipe_build.py, outils de codegen, AppImage) passent par ce module, qui le construit ou le reconstruit
@@ -9,17 +9,17 @@ quand ses sources changent. Rien n'est à installer à la main.
   tools/runtime.py ensure [--force] [-q]   construit le runtime si l'empreinte de ses sources a changé
   tools/runtime.py status                  à jour / à reconstruire / absent (code de retour 0 si à jour)
   tools/runtime.py fingerprint [--codegen] empreinte des sources (complète, ou celle qui change le code généré)
-  tools/runtime.py path [rexglue|lib|package|stage]   chemin d'un produit (après ensure)
-  tools/runtime.py rexglue <arguments...>  lance rexglue (après ensure)
+  tools/runtime.py path [runtime|lib|package|stage]   chemin d'un produit (après ensure)
+  tools/runtime.py runtime <arguments...>  lance runtime (après ensure)
   tools/runtime.py test                    construit et lance les tests catch2 du runtime (out/runtime/tests)
 
-Produits (non versionnés) : out/runtime/build (arbre CMake, Ninja, Release) et out/runtime/stage (bin/rexglue,
-lib/librexruntime.so, lib/cmake/rexglue, include/, fingerprint.json). Les projets CMake les importent par
+Produits (non versionnés) : out/runtime/build (arbre CMake, Ninja, Release) et out/runtime/stage (bin/runtime,
+lib/libruntime.so, lib/cmake/runtime, include/, fingerprint.json). Les projets CMake les importent par
 cmake/xenondash_runtime.cmake.
 
 Empreinte : sha256 du contenu de runtime/ qui entre dans la construction (src, include, resources, cmake, CMakeLists,
 dépendances internes de thirdparty), des commits des sous-modules de runtime/thirdparty, du compilateur et des options.
-L'empreinte « codegen » n'en garde que ce qui change le code produit par rexglue (le codegen et ses tables d'exports, pas
+L'empreinte « codegen » n'en garde que ce qui change le code produit par runtime (le codegen et ses tables d'exports, pas
 les implémentations HLE du noyau, l'audio, le GPU, l'interface ni les entrées) : recipe_build.py en dérive la clé du
 codegen d'un jeu (une retouche du noyau HLE ne refait que la compilation du jeu, pas ses ~20 min de codegen).
 
@@ -49,15 +49,15 @@ LAYOUT_REV = 1   # à incrémenter si la disposition de out/runtime ou les optio
 # Ce qui entre dans la construction (le reste de runtime/ : docs, scripts, tests, tools/binutils, n'y entre pas).
 TREES = ["src", "include", "resources", "cmake"]
 FILES = ["CMakeLists.txt", "thirdparty/CMakeLists.txt"]
-# Sous-dossiers de runtime/ exclus de l'empreinte du codegen : implémentations exécutées par le jeu, jamais par rexglue.
+# Sous-dossiers de runtime/ exclus de l'empreinte du codegen : implémentations exécutées par le jeu, jamais par runtime.
 # Le codegen ne lit du noyau que les noms et types des exports (export_table*.inc, kernel_init.cpp).
 CODEGEN_SKIP_DIRS = ["src/audio", "src/graphics", "src/input", "src/ui", "src/system/xam",
-                     "include/rex/audio", "include/rex/graphics", "include/rex/input", "include/rex/ui"]
+                     "include/runtime/audio", "include/runtime/graphics", "include/runtime/input", "include/runtime/ui"]
 CODEGEN_SKIP_THIRDPARTY = {"FFmpeg", "ffmpeg-overlay", "sdl3", "imgui", "glslang", "spirv-tools", "spirv-headers",
                            "vulkan-headers", "vulkan-loader", "vulkan-memory-allocator", "moltenvk", "tracy",
                            "renderdoc", "dxbc", "dxc", "stb", "libmspack", "catch2"}
-# Fichiers du codegen sans effet sur le code d'un jeu (commande `rexglue recompile-tests` des tests du runtime)
-CODEGEN_SKIP_FILES = {"src/rexglue/commands/test_recompiler.cpp"}
+# Fichiers du codegen sans effet sur le code d'un jeu (commande `runtime recompile-tests` des tests du runtime)
+CODEGEN_SKIP_FILES = {"src/cli/commands/test_recompiler.cpp"}
 HASH_SUFFIXES_SKIP = (".pyc", ".md")
 
 
@@ -190,8 +190,8 @@ def _files(codegen):
 
 
 def fingerprint(kind="full"):
-    """Empreinte des sources du runtime (16 hexa). kind : « full » (tout ce qui entre dans librexruntime et rexglue) ou
-    « codegen » (ce qui change la sortie de rexglue codegen). Copie empaquetée : valeurs de out/runtime/stage."""
+    """Empreinte des sources du runtime (16 hexa). kind : « full » (tout ce qui entre dans libruntime et runtime) ou
+    « codegen » (ce qui change la sortie de runtime codegen). Copie empaquetée : valeurs de out/runtime/stage."""
     if packaged():
         st = stamp()
         if not st:
@@ -236,11 +236,11 @@ def stamp():
 
 
 def products_ok():
-    return all(os.path.exists(p) for p in (rexglue(), library(), package_dir()))
+    return all(os.path.exists(p) for p in (runtime(), library(), package_dir()))
 
 
-def rexglue():
-    return os.path.join(STAGE, "bin", "rexglue")
+def runtime():
+    return os.path.join(STAGE, "bin", "runtime")
 
 
 def lib_dir():
@@ -248,11 +248,11 @@ def lib_dir():
 
 
 def library():
-    return os.path.join(lib_dir(), "librexruntime.so")
+    return os.path.join(lib_dir(), "libruntime.so")
 
 
 def package_dir():
-    return os.path.join(lib_dir(), "cmake", "rexglue")
+    return os.path.join(lib_dir(), "cmake", "runtime")
 
 
 def export_table(lib):
@@ -352,7 +352,7 @@ def ensure(force=False, quiet=False):
 
 
 def test(quiet=False):
-    """Tests catch2 du runtime (REXGLUE_BUILD_TESTS) dans un arbre séparé : out/runtime/tests."""
+    """Tests catch2 du runtime (RUNTIME_BUILD_TESTS) dans un arbre séparé : out/runtime/tests."""
     if packaged():
         raise RuntimeError("tests impossibles dans une copie empaquetée")
     if not os.path.exists(os.path.join(SRC, "thirdparty", "catch2", ".git")):
@@ -362,7 +362,7 @@ def test(quiet=False):
     tdir = os.path.join(OUT, "tests")
     logf = os.path.join(OUT, "tests.log")
     open(logf, "w").close()
-    args = [a for a in cmake_args() if not a.startswith("-DCMAKE_INSTALL_PREFIX")] + ["-DREXGLUE_BUILD_TESTS=ON"]
+    args = [a for a in cmake_args() if not a.startswith("-DCMAKE_INSTALL_PREFIX")] + ["-DRUNTIME_BUILD_TESTS=ON"]
     if not os.path.isfile(os.path.join(tdir, "build.ninja")):
         _run(["cmake", "-S", SRC, "-B", tdir] + args, logf, quiet)
     _run(["cmake", "--build", tdir], logf, quiet)
@@ -381,8 +381,8 @@ def main():
     f = sub.add_parser("fingerprint")
     f.add_argument("--codegen", action="store_true")
     p = sub.add_parser("path")
-    p.add_argument("what", nargs="?", default="stage", choices=["stage", "rexglue", "lib", "package"])
-    r = sub.add_parser("rexglue")
+    p.add_argument("what", nargs="?", default="stage", choices=["stage", "runtime", "lib", "package"])
+    r = sub.add_parser("runtime")
     r.add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("test")
     a = ap.parse_args()
@@ -398,10 +398,10 @@ def main():
         elif a.cmd == "fingerprint":
             print(fingerprint("codegen" if a.codegen else "full"))
         elif a.cmd == "path":
-            print({"stage": STAGE, "rexglue": rexglue(), "lib": lib_dir(), "package": package_dir()}[a.what])
-        elif a.cmd == "rexglue":
+            print({"stage": STAGE, "runtime": runtime(), "lib": lib_dir(), "package": package_dir()}[a.what])
+        elif a.cmd == "runtime":
             ensure(quiet=True)
-            os.execv(rexglue(), [rexglue()] + a.args)
+            os.execv(runtime(), [runtime()] + a.args)
         elif a.cmd == "test":
             return test()
     except RuntimeError as ex:

@@ -3,7 +3,7 @@
  *
  * @brief       Generic pre-runtime installer dialog.
  */
-#include <rex/ui/overlay/install_wizard_overlay.h>
+#include <runtime/ui/overlay/install_wizard_overlay.h>
 
 #include <algorithm>
 #include <utility>
@@ -12,7 +12,7 @@
 
 #include "wizard_screen.h"
 
-namespace rex::ui {
+namespace runtime::ui {
 
 InstallWizardDialog::InstallWizardDialog(ImGuiDrawer* drawer, std::string title,
                                          std::string section_label, std::string intro,
@@ -155,4 +155,4 @@ void InstallWizardDialog::OnDraw(ImGuiIO& io) {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

@@ -10,13 +10,13 @@
 #include <algorithm>
 #include <cstring>
 
-#include <rex/hook.h>
+#include <runtime/hook.h>
 
 #include "dash_xam_redirect.h"
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/user_profile.h>
-#include <rex/types.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/user_profile.h>
+#include <runtime/types.h>
 
 namespace dash::profile {
 uint64_t LocalXuid();
@@ -38,7 +38,7 @@ inline bool IsLocalUser(uint32_t index) { return index == 0; }
 
 // XamUserGetUserTenure(utilisateur, &a(8), &b(4), &c(8), overlapped) : ancienneté du compte Xbox LIVE.
 // Profil hors ligne : zéros, succès (le hub le sondait toutes les 5 s et traitait l'échec comme « pas de profil »).
-REX_HOOK_RAW(__imp__XamUserGetUserTenure) {
+RT_HOOK_RAW(__imp__XamUserGetUserTenure) {
   DASH_XAM_TITLE(XamUserGetUserTenure); DASH_XAM_FWD(XamUserGetUserTenure);
   Zero(base, ctx.r4.u32, 8);
   Put32(base, ctx.r5.u32, 0);
@@ -47,7 +47,7 @@ REX_HOOK_RAW(__imp__XamUserGetUserTenure) {
 }
 
 // XamUserGetSubscriptionType(utilisateur, &octet, &dword, overlapped) : abonnement (0 = aucun, hors ligne).
-REX_HOOK_RAW(__imp__XamUserGetSubscriptionType) {
+RT_HOOK_RAW(__imp__XamUserGetSubscriptionType) {
   DASH_XAM_TITLE(XamUserGetSubscriptionType); DASH_XAM_FWD(XamUserGetSubscriptionType);
   Zero(base, ctx.r4.u32, 1);
   Put32(base, ctx.r5.u32, 0);
@@ -55,7 +55,7 @@ REX_HOOK_RAW(__imp__XamUserGetSubscriptionType) {
 }
 
 // XamProfileFindAccount(xuid, &compte(0x17C), 0) : 0 = trouvé (le Dashboard lit xuid_online à +0x28 : 0 = hors ligne).
-REX_HOOK_RAW(__imp__XamProfileFindAccount) {
+RT_HOOK_RAW(__imp__XamProfileFindAccount) {
   DASH_XAM_TITLE(XamProfileFindAccount); DASH_XAM_FWD(XamProfileFindAccount);
   uint64_t xuid = ctx.r3.u64;
   if (!xuid || xuid != dash::profile::LocalXuid() || !ctx.r4.u32) {
@@ -67,7 +67,7 @@ REX_HOOK_RAW(__imp__XamProfileFindAccount) {
 }
 
 // XamUserGetIndexFromXUID(xuid, indicateurs, &indice) : >= 0 = succès.
-REX_HOOK_RAW(__imp__XamUserGetIndexFromXUID) {
+RT_HOOK_RAW(__imp__XamUserGetIndexFromXUID) {
   DASH_XAM_TITLE(XamUserGetIndexFromXUID); DASH_XAM_FWD(XamUserGetIndexFromXUID);
   uint64_t xuid = ctx.r3.u64;
   if (xuid && xuid == dash::profile::LocalXuid() && ctx.r5.u32) {
@@ -79,21 +79,21 @@ REX_HOOK_RAW(__imp__XamUserGetIndexFromXUID) {
 }
 
 // Profil hors ligne : pas de niveau d'abonnement, pas de pays/langue Live, adulte, sans contrôle parental.
-REX_HOOK_RAW(__imp__XamUserGetMembershipTierFromXUID) {
+RT_HOOK_RAW(__imp__XamUserGetMembershipTierFromXUID) {
   DASH_XAM_TITLE(XamUserGetMembershipTierFromXUID); DASH_XAM_FWD(XamUserGetMembershipTierFromXUID); (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamUserGetOnlineCountryFromXUID) {
+RT_HOOK_RAW(__imp__XamUserGetOnlineCountryFromXUID) {
   DASH_XAM_TITLE(XamUserGetOnlineCountryFromXUID); DASH_XAM_FWD(XamUserGetOnlineCountryFromXUID); (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamUserGetOnlineLanguageFromXUID) {
+RT_HOOK_RAW(__imp__XamUserGetOnlineLanguageFromXUID) {
   DASH_XAM_TITLE(XamUserGetOnlineLanguageFromXUID); DASH_XAM_FWD(XamUserGetOnlineLanguageFromXUID); (void)base; ctx.r3.u64 = 1; }
-REX_HOOK_RAW(__imp__XamUserGetAge) {
+RT_HOOK_RAW(__imp__XamUserGetAge) {
   DASH_XAM_TITLE(XamUserGetAge); DASH_XAM_FWD(XamUserGetAge); (void)base; ctx.r3.u64 = 25; }
-REX_HOOK_RAW(__imp__XamUserGetAgeGroup) {
+RT_HOOK_RAW(__imp__XamUserGetAgeGroup) {
   DASH_XAM_TITLE(XamUserGetAgeGroup); DASH_XAM_FWD(XamUserGetAgeGroup); (void)base; ctx.r3.u64 = 3; }  // adulte
-REX_HOOK_RAW(__imp__XamUserIsParentalControlled) {
+RT_HOOK_RAW(__imp__XamUserIsParentalControlled) {
   DASH_XAM_TITLE(XamUserIsParentalControlled); DASH_XAM_FWD(XamUserIsParentalControlled); (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamUserIsPartial) {
+RT_HOOK_RAW(__imp__XamUserIsPartial) {
   DASH_XAM_TITLE(XamUserIsPartial); DASH_XAM_FWD(XamUserIsPartial); (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamUserIsUnsafeProgrammingAllowed) {
+RT_HOOK_RAW(__imp__XamUserIsUnsafeProgrammingAllowed) {
   DASH_XAM_TITLE(XamUserIsUnsafeProgrammingAllowed); DASH_XAM_FWD(XamUserIsUnsafeProgrammingAllowed); (void)base; ctx.r3.u64 = 0; }
-REX_HOOK_RAW(__imp__XamUserFlushLogonQueue) {
+RT_HOOK_RAW(__imp__XamUserFlushLogonQueue) {
   DASH_XAM_TITLE(XamUserFlushLogonQueue); DASH_XAM_FWD(XamUserFlushLogonQueue); (void)base; ctx.r3.u64 = 0; }

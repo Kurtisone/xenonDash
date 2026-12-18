@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace rex::kernel::xboxkrnl::bn {
+namespace runtime::kernel::xboxkrnl::bn {
 
 using Limb = uint64_t;
 using Num = std::vector<Limb>;
@@ -172,4 +172,4 @@ inline Num RsaCrt(const Num& c, const Num& p, const Num& q, const Num& dp, const
   return r;
 }
 
-}  // namespace rex::kernel::xboxkrnl::bn
+}  // namespace runtime::kernel::xboxkrnl::bn

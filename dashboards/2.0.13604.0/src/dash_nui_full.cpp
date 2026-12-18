@@ -8,9 +8,9 @@
 #include <cstdint>
 #include <cstdlib>
 
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
 
 extern "C" void __imp__sub_92177218(PPCContext& __restrict, uint8_t*);
 
@@ -20,7 +20,7 @@ extern "C" void sub_92177218(PPCContext& __restrict ctx, uint8_t* base) {
     return e && e[0] == '1';
   }();
   if (on && ctx.r6.u32 != 0) {
-    REXLOG_INFO("[nui] DASH_KINECT_FULL=1 : NUI initialisé en suivi complet (léger {} -> 0)", ctx.r6.u32);
+    RTLOG_INFO("[nui] DASH_KINECT_FULL=1 : NUI initialisé en suivi complet (léger {} -> 0)", ctx.r6.u32);
     ctx.r6.u64 = 0;
   }
   __imp__sub_92177218(ctx, base);

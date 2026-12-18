@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
 extern "C" void hudd3d_call(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCContext&, uint8_t*));
 

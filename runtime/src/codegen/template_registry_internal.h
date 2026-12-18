@@ -8,14 +8,14 @@
 
 #pragma once
 
-#include <rex/codegen/template_registry.h>
+#include <runtime/codegen/template_registry.h>
 #include <nlohmann/json.hpp>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /// Render with pre-parsed json. Avoids double-serialization for internal callers.
 /// Implementation lives in template_registry.cpp.
 std::string renderWithJson(TemplateRegistry& registry, const std::string& id,
                            const nlohmann::json& data);
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

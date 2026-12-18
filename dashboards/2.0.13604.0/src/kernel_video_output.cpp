@@ -35,10 +35,10 @@
 #include <cstdlib>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
 
 #include "kernel_runtime_fn.h"
 
@@ -66,7 +66,7 @@ bool Enabled() {
 }
 }  // namespace
 
-REX_HOOK_RAW(__imp__HalGetCurrentAVPack) {
+RT_HOOK_RAW(__imp__HalGetCurrentAVPack) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__HalGetCurrentAVPack");
   if (!Enabled()) {
     rt(ctx, base);
@@ -75,7 +75,7 @@ REX_HOOK_RAW(__imp__HalGetCurrentAVPack) {
   ctx.r3.u64 = kAvPackVga;
 }
 
-REX_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
+RT_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdGetDisplayDiscoveryData");
   if (!Enabled()) {
     rt(ctx, base);
@@ -89,7 +89,7 @@ REX_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
   }
   static std::atomic<bool> logged{false};
   if (!p || size < kDiscoverySize) {  // aucun appelant connu ne le fait : échec, sans rien écrire
-    REXLOG_WARN("[vd] VdGetDisplayDiscoveryData({:08X}) taille {} refusée (lr {:08X})", p, size, static_cast<uint32_t>(ctx.lr));
+    RTLOG_WARN("[vd] VdGetDisplayDiscoveryData({:08X}) taille {} refusée (lr {:08X})", p, size, static_cast<uint32_t>(ctx.lr));
     ctx.r3.u64 = 0;
     return;
   }
@@ -98,12 +98,12 @@ REX_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
   const uint32_t link = __builtin_bswap32(kLinkVga);
   std::memcpy(d + kLinkOffset, &link, 4);
   if (!logged.exchange(true))
-    REXLOG_INFO("[vd] découverte de l'affichage : liaison VGA (+29 = {}), prise AV {} (lr {:08X})", kLinkVga, kAvPackVga,
+    RTLOG_INFO("[vd] découverte de l'affichage : liaison VGA (+29 = {}), prise AV {} (lr {:08X})", kLinkVga, kAvPackVga,
                 static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
 }
 
-REX_HOOK_RAW(__imp__VdQueryRealVideoMode) {
+RT_HOOK_RAW(__imp__VdQueryRealVideoMode) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryRealVideoMode");
   if (!Enabled() || !ctx.r3.u32) {
     rt(ctx, base);
@@ -135,9 +135,9 @@ static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
   put32(20, bits);
 }
 
-REX_HOOK_RAW(__imp__VdQueryVideoMode) { QueryMode(ctx, base); }
+RT_HOOK_RAW(__imp__VdQueryVideoMode) { QueryMode(ctx, base); }
 
-REX_HOOK_RAW(__imp__VdQueryVideoFlags) {
+RT_HOOK_RAW(__imp__VdQueryVideoFlags) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryVideoFlags");
   const uint32_t w = g_override.width.load();
   if (!Enabled() || !w) {
@@ -148,7 +148,7 @@ REX_HOOK_RAW(__imp__VdQueryVideoFlags) {
   ctx.r3.u64 = (w * 3 >= h * 4 ? 1u : 0u) | (w >= 1024 ? 2u : 0u) | (w >= 1920 ? 4u : 0u);
 }
 
-REX_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
+RT_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSetDisplayModeOverride");
   if (!Enabled()) {
     rt(ctx, base);
@@ -158,19 +158,19 @@ REX_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
   const float hz = static_cast<float>(ctx.f1.f64);
   if (w == 0 && h == 0) {
     if (g_override.width.exchange(0))
-      REXLOG_INFO("[vd] VdSetDisplayModeOverride(0, 0) : retour au mode configuré (lr {:08X})", static_cast<uint32_t>(ctx.lr));
+      RTLOG_INFO("[vd] VdSetDisplayModeOverride(0, 0) : retour au mode configuré (lr {:08X})", static_cast<uint32_t>(ctx.lr));
     g_override.height.store(0);
     ctx.r3.u64 = 1;
     return;
   }
   if (w < 320 || w > 7680 || h < 200 || h > 4320) {
-    REXLOG_WARN("[vd] VdSetDisplayModeOverride({}x{}) refusé : hors limites", w, h);
+    RTLOG_WARN("[vd] VdSetDisplayModeOverride({}x{}) refusé : hors limites", w, h);
     ctx.r3.u64 = 0;
     return;
   }
   g_override.height.store(h);
   g_override.refresh.store(hz);
   g_override.width.store(w);
-  REXLOG_INFO("[vd] VdSetDisplayModeOverride({}x{}, {:.1f} Hz) : mode annoncé (lr {:08X})", w, h, hz, static_cast<uint32_t>(ctx.lr));
+  RTLOG_INFO("[vd] VdSetDisplayModeOverride({}x{}, {:.1f} Hz) : mode annoncé (lr {:08X})", w, h, hz, static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
 }

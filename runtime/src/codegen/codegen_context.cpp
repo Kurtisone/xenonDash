@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/codegen_context.cpp
+ * @file        rtcodegen/codegen_context.cpp
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -12,16 +12,16 @@
 
 #include <fmt/format.h>
 
-#include <rex/codegen/codegen_context.h>
-#include <rex/logging.h>
+#include <runtime/codegen/codegen_context.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 Result<CodegenContext> CodegenContext::Create(const std::filesystem::path& configPath,
                                               Runtime& runtime) {
@@ -69,7 +69,7 @@ Result<CodegenContext> CodegenContext::Create(const std::filesystem::path& confi
   ctx.binary_ = BinaryView::fromModule(*module);
   ctx.resolver_ = runtime.export_resolver();
 
-  REXCODEGEN_TRACE("Loaded XEX: base=0x{:08X}, size=0x{:X}, entry=0x{:08X}",
+  RTCODEGEN_TRACE("Loaded XEX: base=0x{:08X}, size=0x{:X}, entry=0x{:08X}",
                    ctx.binary_.baseAddress(), ctx.binary_.imageSize(), ctx.binary_.entryPoint());
 
   // Initialize AnalysisState from binary
@@ -107,4 +107,4 @@ void CodegenContext::initDecoded() {
   decoded_->decode();
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

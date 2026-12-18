@@ -9,8 +9,8 @@
 #include <cstring>
 #include <vector>
 
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
 
 namespace {
 
@@ -47,7 +47,7 @@ void Md5Block(uint32_t st[4], const uint8_t* p) {
 
 }  // namespace
 
-REX_HOOK_RAW(__imp__XeCryptMd5) {
+RT_HOOK_RAW(__imp__XeCryptMd5) {
   const uint32_t in[3] = {ctx.r3.u32, ctx.r5.u32, ctx.r7.u32};
   const uint32_t len[3] = {ctx.r4.u32, ctx.r6.u32, ctx.r8.u32};
   const uint32_t out = ctx.r9.u32, out_size = ctx.r10.u32;

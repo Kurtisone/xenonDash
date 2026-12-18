@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/function_graph.cpp
+ * @file        rtcodegen/function_graph.cpp
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -19,22 +19,22 @@
 
 #include <fmt/format.h>
 
-#include <rex/codegen/binary_view.h>
-#include <rex/codegen/code_emitter.h>
-#include <rex/codegen/function_graph.h>
-#include <rex/codegen/function_scanner.h>
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
+#include <runtime/codegen/binary_view.h>
+#include <runtime/codegen/code_emitter.h>
+#include <runtime/codegen/function_graph.h>
+#include <runtime/codegen/function_scanner.h>
+#include <runtime/logging.h>
+#include <runtime/memory/utils.h>
 
 #include "codegen_logging.h"
 
 #include <dis-asm.h>
 #include <ppc.h>
 
-using rex::codegen::ppc::Disassemble;
-using rex::memory::load_and_swap;
+using runtime::codegen::ppc::Disassemble;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // Utility
@@ -93,7 +93,7 @@ FunctionNode::FunctionNode(uint32_t base, uint32_t size, FunctionAuthority autho
 //=============================================================================
 
 void FunctionNode::discover(std::vector<Block> blocks,
-                            std::vector<rex::codegen::ppc::Instruction*> instructions,
+                            std::vector<runtime::codegen::ppc::Instruction*> instructions,
                             std::set<uint32_t> labels) {
   assert(canDiscover() && "Invalid state transition: must be kRegistered");
 
@@ -115,7 +115,7 @@ void FunctionNode::discover(std::vector<Block> blocks,
   }
 
   state_ = FunctionState::kDiscovered;
-  REXCODEGEN_DEBUG(
+  RTCODEGEN_DEBUG(
       "FunctionNode 0x{:08X} ({}): DISCOVERED with {} blocks, {} instructions, {} labels", base_,
       name_, blocks_.size(), instructions_.size(), labels_.size());
 }
@@ -126,7 +126,7 @@ void FunctionNode::discoverAsImport() {
 
   // blocks_ and instructions_ remain empty for imports
   state_ = FunctionState::kDiscovered;
-  REXCODEGEN_DEBUG("FunctionNode 0x{:08X} ({}): DISCOVERED as import", base_, name_);
+  RTCODEGEN_DEBUG("FunctionNode 0x{:08X} ({}): DISCOVERED as import", base_, name_);
 }
 
 bool FunctionNode::canSeal() const {
@@ -227,7 +227,7 @@ bool FunctionNode::tryResolveAgainst(FunctionNode* newFunction) {
   for (auto it = unresolvedJumps_.begin(); it != unresolvedJumps_.end();) {
     if (it->target == newFunction->base()) {
       // Target matches new function's entry point -> external call/tail call
-      REXCODEGEN_TRACE(
+      RTCODEGEN_TRACE(
           "FunctionNode 0x{:08X}: resolved jump 0x{:08X} -> 0x{:08X} as external to {}", base_,
           it->site, it->target, newFunction->name());
 
@@ -252,7 +252,7 @@ bool FunctionNode::tryResolveAgainstImport(uint32_t importAddr, const std::strin
 
   for (auto it = unresolvedJumps_.begin(); it != unresolvedJumps_.end();) {
     if (it->target == importAddr) {
-      REXCODEGEN_TRACE("FunctionNode 0x{:08X}: resolved jump 0x{:08X} -> 0x{:08X} as import {}",
+      RTCODEGEN_TRACE("FunctionNode 0x{:08X}: resolved jump 0x{:08X} -> 0x{:08X} as import {}",
                        base_, it->site, it->target, importName);
 
       // Add as tail call to import
@@ -285,7 +285,7 @@ void FunctionNode::absorbRegion(uint32_t regionBase, uint32_t regionSize) {
   // Add as a new block
   addBlock({regionBase, regionSize});
 
-  REXCODEGEN_DEBUG("FunctionNode 0x{:08X}: absorbed region 0x{:08X}-0x{:08X}, new size=0x{:X}",
+  RTCODEGEN_DEBUG("FunctionNode 0x{:08X}: absorbed region 0x{:08X}-0x{:08X}, new size=0x{:X}",
                    base_, regionBase, regionBase + regionSize, size_);
 }
 
@@ -312,7 +312,7 @@ void FunctionNode::seal() {
         // Extend last block to cover both
         uint32_t newEnd = std::max(last.end(), curr.end());
         last.size = newEnd - last.base;
-        REXCODEGEN_TRACE(
+        RTCODEGEN_TRACE(
             "FunctionNode 0x{:08X}: merged overlapping blocks 0x{:08X}-0x{:08X} and "
             "0x{:08X}-0x{:08X}",
             base_, last.base, last.base + last.size - (newEnd - last.end()), curr.base, curr.end());
@@ -322,7 +322,7 @@ void FunctionNode::seal() {
     }
 
     if (merged.size() < blocks_.size()) {
-      REXCODEGEN_DEBUG("FunctionNode 0x{:08X}: reduced {} blocks to {} after merging", base_,
+      RTCODEGEN_DEBUG("FunctionNode 0x{:08X}: reduced {} blocks to {} after merging", base_,
                        blocks_.size(), merged.size());
       blocks_ = std::move(merged);
     }
@@ -333,7 +333,7 @@ void FunctionNode::seal() {
   analysis_ = std::move(analysis);
   state_ = FunctionState::kSealed;
 
-  REXCODEGEN_TRACE(
+  RTCODEGEN_TRACE(
       "FunctionNode 0x{:08X} ({}): SEALED with {} blocks, {} labels, {} calls, {} tail calls",
       base_, name_, blocks_.size(), labels_.size(), calls_.size(), tailCalls_.size());
 }
@@ -367,7 +367,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
 
   // --- Empty stub for functions with no blocks ---
   if (blocks().empty()) {
-    REXCODEGEN_WARN("Function 0x{:08X} has no blocks - generating stub", base());
+    RTCODEGEN_WARN("Function 0x{:08X} has no blocks - generating stub", base());
 
     std::string name;
     if (base() == ctx.entryPoint) {
@@ -379,7 +379,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
     }
 
     emit_println(out, "// STUB: Function at 0x{:08X} has no discovered code blocks", base());
-    emit_println(out, "DEFINE_REX_FUNC({}) {{", name);
+    emit_println(out, "DEFINE_RT_FUNC({}) {{", name);
     emit_println(out, "\tREX_FUNC_PROLOGUE();");
     emit_println(out, "}}\n");
     return out;
@@ -390,7 +390,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
   if (hasExceptionInfo()) {
     sehInfo = exceptionInfo()->asSeh();
     if (sehInfo && !sehInfo->scopes.empty()) {
-      REXCODEGEN_TRACE("Function 0x{:08X} has {} SEH scopes", base(), sehInfo->scopes.size());
+      RTCODEGEN_TRACE("Function 0x{:08X} has {} SEH scopes", base(), sehInfo->scopes.size());
     }
   }
 
@@ -491,7 +491,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
   }
 
   // Function signature with weak/alias pattern
-  emit_println(out, "DEFINE_REX_FUNC({}) {{", name);
+  emit_println(out, "DEFINE_RT_FUNC({}) {{", name);
   emit_println(out, "\tREX_FUNC_PROLOGUE();");
 
   // --- Second pass: emit instruction code ---
@@ -514,7 +514,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
     auto blockEnd = block.end();
     auto* data = reinterpret_cast<const uint32_t*>(ctx.binary.translate(block.base));
     if (!data) {
-      REXCODEGEN_WARN("Block 0x{:08X} in function 0x{:08X} has no mapped data - skipping",
+      RTCODEGEN_WARN("Block 0x{:08X} in function 0x{:08X} has no mapped data - skipping",
                       block.base, base());
       continue;
     }
@@ -543,7 +543,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
       if (insn.opcode == nullptr) {
         emit_println(body, "\t// {}", insn.op_str);
         if (*data != 0)
-          REXCODEGEN_WARN("Unable to decode instruction {:X} at {:X}", *data, blockBase);
+          RTCODEGEN_WARN("Unable to decode instruction {:X} at {:X}", *data, blockBase);
       } else {
         // Late jump table detection for bctr
         if (insn.opcode->id == PPC_INST_BCTR && !activeJt) {
@@ -576,7 +576,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
               for (auto label : activeJt->targets) {
                 labels.emplace(label);
               }
-              REXCODEGEN_INFO("Late-detected jump table at 0x{:08X} with {} entries", blockBase,
+              RTCODEGEN_INFO("Late-detected jump table at 0x{:08X} with {} entries", blockBase,
                               activeJt->targets.size());
             }
           }
@@ -600,7 +600,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
         }
 
         if (!DispatchInstruction(id, builderCtx)) {
-          REXCODEGEN_WARN("Unrecognized instruction at 0x{:X}: {}", blockBase, insn.opcode->name);
+          RTCODEGEN_WARN("Unrecognized instruction at 0x{:X}: {}", blockBase, insn.opcode->name);
           allRecompiled = false;
         }
 
@@ -713,7 +713,7 @@ void FunctionGraph::addCodeBuffer(uint32_t baseAddress, const uint8_t* data, siz
   // buffer.baseAddress = baseAddress;
   // buffer.data.assign(data, data + size);
   // codeBuffers_.push_back(std::move(buffer));
-  // REXCODEGEN_DEBUG("FunctionGraph: added code buffer 0x{:08X}-0x{:08X} ({} bytes)",
+  // RTCODEGEN_DEBUG("FunctionGraph: added code buffer 0x{:08X}-0x{:08X} ({} bytes)",
   //                 baseAddress, baseAddress + static_cast<uint32_t>(size), size);
 }
 
@@ -736,10 +736,10 @@ void FunctionGraph::updateFunctionCodePointers() {
   //         node->setCode(code);
   //         updated++;
   //     } else {
-  //         REXCODEGEN_WARN("FunctionGraph: no code buffer for function 0x{:08X}", base);
+  //         RTCODEGEN_WARN("FunctionGraph: no code buffer for function 0x{:08X}", base);
   //     }
   // }
-  // REXCODEGEN_DEBUG("FunctionGraph: updated code pointers for {} functions", updated);
+  // RTCODEGEN_DEBUG("FunctionGraph: updated code pointers for {} functions", updated);
 }
 
 //=============================================================================
@@ -755,14 +755,14 @@ FunctionNode* FunctionGraph::addFunction(uint32_t base, uint32_t size, FunctionA
 
     // Higher authority wins
     if (existing->authority() >= authority) {
-      REXCODEGEN_TRACE(
+      RTCODEGEN_TRACE(
           "FunctionGraph: ignoring add of 0x{:08X} ({}) - existing has higher authority ({})", base,
           AuthorityName(authority), AuthorityName(existing->authority()));
       return existing;
     }
 
     // Replace with higher authority
-    REXCODEGEN_DEBUG("FunctionGraph: replacing 0x{:08X} ({}) with ({})", base,
+    RTCODEGEN_DEBUG("FunctionGraph: replacing 0x{:08X} ({}) with ({})", base,
                      AuthorityName(existing->authority()), AuthorityName(authority));
   }
 
@@ -798,7 +798,7 @@ FunctionNode* FunctionGraph::addFunction(uint32_t base, uint32_t size, FunctionA
 FunctionNode* FunctionGraph::addImportFunction(uint32_t address, std::string_view resolvedName) {
   // Add as function with IMPORT authority
   auto* node = addFunction(address, 4, FunctionAuthority::IMPORT, resolvedName, true);
-  REXCODEGEN_TRACE("FunctionGraph: added import function 0x{:08X} -> {}", address, resolvedName);
+  RTCODEGEN_TRACE("FunctionGraph: added import function 0x{:08X} -> {}", address, resolvedName);
   // Ne reviennent jamais sur la console (écran STOP) ; le SDK les rend fatales (xboxkrnl_debug.cpp).
   if (resolvedName == "__imp__KeBugCheck" || resolvedName == "__imp__KeBugCheckEx") {
     noReturn_.insert(address);
@@ -821,7 +821,7 @@ bool FunctionGraph::removeFunction(uint32_t entryPoint) {
   if (it == functions_.end()) {
     return false;
   }
-  REXCODEGEN_TRACE("FunctionGraph: removing absorbed function 0x{:08X}", entryPoint);
+  RTCODEGEN_TRACE("FunctionGraph: removing absorbed function 0x{:08X}", entryPoint);
   functionsByBase_.erase(entryPoint);
   functions_.erase(it);
   functionHasXrefs_.erase(entryPoint);  // Clean up xref tracking
@@ -976,7 +976,7 @@ void FunctionGraph::addUnresolvedJumpToFunction(uint32_t entry, uint32_t site, u
   // separate landing function instead of emitting an invalid cross-function goto.
   if (!isCall && chunkParent(target) != 0 && HasEmittedBlockContaining(node, target)) {
     node->addLabel(target);
-    REXCODEGEN_TRACE(
+    RTCODEGEN_TRACE(
         "FunctionGraph: resolved 0x{:08X}->0x{:08X} as emitted chunk label in 0x{:08X}",
         site, target, entry);
     return;
@@ -990,7 +990,7 @@ void FunctionGraph::addUnresolvedJumpToFunction(uint32_t entry, uint32_t site, u
     } else {
       node->addTailCall(site, CallTarget::function(targetFn));
     }
-    REXCODEGEN_TRACE("FunctionGraph: immediately resolved 0x{:08X}->0x{:08X} as {} to {}", site,
+    RTCODEGEN_TRACE("FunctionGraph: immediately resolved 0x{:08X}->0x{:08X} as {} to {}", site,
                      target, isCall ? "call" : "tail call", targetFn->name());
     return;
   }
@@ -1004,14 +1004,14 @@ void FunctionGraph::addUnresolvedJumpToFunction(uint32_t entry, uint32_t site, u
     } else {
       node->addTailCall(site, CallTarget::import(target, importName));
     }
-    REXCODEGEN_TRACE("FunctionGraph: immediately resolved 0x{:08X}->0x{:08X} as {} to import {}",
+    RTCODEGEN_TRACE("FunctionGraph: immediately resolved 0x{:08X}->0x{:08X} as {} to import {}",
                      site, target, isCall ? "call" : "tail call", importName);
     return;
   }
 
   // Not resolvable yet - add as unresolved
   node->addUnresolvedJump(site, target, isCall, conditional);
-  REXCODEGEN_TRACE("FunctionGraph: added unresolved {} 0x{:08X}->0x{:08X} to function 0x{:08X}",
+  RTCODEGEN_TRACE("FunctionGraph: added unresolved {} 0x{:08X}->0x{:08X} to function 0x{:08X}",
                    isCall ? "call" : "jump", site, target, entry);
 }
 
@@ -1029,7 +1029,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
   // Get copy of unresolved jumps (list will be modified)
   auto jumps = node->unresolvedJumps();
 
-  REXCODEGEN_TRACE("FunctionGraph::tryResolveFunction 0x{:08X}: {} unresolved jumps", entry,
+  RTCODEGEN_TRACE("FunctionGraph::tryResolveFunction 0x{:08X}: {} unresolved jumps", entry,
                    jumps.size());
 
   for (const auto& jump : jumps) {
@@ -1041,7 +1041,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
       node->addLabel(jump.target);
       node->removeUnresolvedJump(jump.site);
       resolved++;
-      REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as emitted chunk label", jump.site,
+      RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as emitted chunk label", jump.site,
                        jump.target);
       continue;
     }
@@ -1049,7 +1049,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
     // A branch to this function's own entry is a loop. Other known entry points
     // inside an overlapping PDATA range must stay function/tail-call edges.
     if (!jump.isCall && jump.target == entry && node->tryResolveAsInternalLabel(jump.target)) {
-      REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as internal entry label", jump.site,
+      RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as internal entry label", jump.site,
                        jump.target);
       node->removeUnresolvedJump(jump.site);
       resolved++;
@@ -1058,7 +1058,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
 
     // Try function entry
     if (auto* targetFn = getFunction(jump.target)) {
-      REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as {} to function {}", jump.site,
+      RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as {} to function {}", jump.site,
                        jump.target, jump.isCall ? "call" : "tail call", targetFn->name());
       if (jump.isCall) {
         node->addCall(jump.site, CallTarget::function(targetFn));
@@ -1072,7 +1072,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
 
     // Try internal label after entry-point resolution.
     if (node->tryResolveAsInternalLabel(jump.target)) {
-      REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as internal label", jump.site, jump.target);
+      RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as internal label", jump.site, jump.target);
       node->removeUnresolvedJump(jump.site);
       resolved++;
       continue;
@@ -1082,7 +1082,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
     if (isImport(jump.target)) {
       auto* importNode = getFunction(jump.target);
       const std::string& importName = importNode->name();
-      REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as {} to import {}", jump.site, jump.target,
+      RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: resolved as {} to import {}", jump.site, jump.target,
                        jump.isCall ? "call" : "tail call", importName);
       if (jump.isCall) {
         node->addCall(jump.site, CallTarget::import(jump.target, importName));
@@ -1094,7 +1094,7 @@ size_t FunctionGraph::tryResolveFunction(uint32_t entry) {
       continue;
     }
 
-    REXCODEGEN_TRACE("  0x{:08X}->0x{:08X}: still unresolved", jump.site, jump.target);
+    RTCODEGEN_TRACE("  0x{:08X}->0x{:08X}: still unresolved", jump.site, jump.target);
   }
 
   return resolved;
@@ -1129,15 +1129,15 @@ size_t FunctionGraph::sealAllReady() {
         sealed++;
       } else {
         couldNotSeal++;
-        REXCODEGEN_WARN("FunctionGraph::sealAllReady: 0x{:08X} ({}) cannot seal ({} unresolved)",
+        RTCODEGEN_WARN("FunctionGraph::sealAllReady: 0x{:08X} ({}) cannot seal ({} unresolved)",
                         base, node->name(), node->unresolvedJumps().size());
         for (const auto& jump : node->unresolvedJumps()) {
-          REXCODEGEN_WARN("  0x{:08X} -> 0x{:08X}", jump.site, jump.target);
+          RTCODEGEN_WARN("  0x{:08X} -> 0x{:08X}", jump.site, jump.target);
         }
       }
     }
   }
-  REXCODEGEN_DEBUG("FunctionGraph::sealAllReady: sealed {} functions, {} could not seal", sealed,
+  RTCODEGEN_DEBUG("FunctionGraph::sealAllReady: sealed {} functions, {} could not seal", sealed,
                    couldNotSeal);
   return sealed;
 }
@@ -1175,7 +1175,7 @@ void FunctionGraph::sealAll() {
     throw std::runtime_error(msg);
   }
 
-  REXCODEGEN_INFO("FunctionGraph::sealAll: all {} functions sealed", functions_.size());
+  RTCODEGEN_INFO("FunctionGraph::sealAll: all {} functions sealed", functions_.size());
 }
 
 //=============================================================================
@@ -1187,7 +1187,7 @@ void FunctionGraph::registerChunk(uint32_t base, uint32_t size, uint32_t parent)
   if (parent != 0) {
     chunkParents_[base] = parent;
   }
-  REXCODEGEN_TRACE("FunctionGraph: registered chunk 0x{:08X}-0x{:08X} parent=0x{:08X}", base,
+  RTCODEGEN_TRACE("FunctionGraph: registered chunk 0x{:08X}-0x{:08X} parent=0x{:08X}", base,
                    base + size, parent);
 }
 
@@ -1203,7 +1203,7 @@ bool FunctionGraph::isVacant(uint32_t fromAddr, uint32_t targetAddr) const {
       // Check for null at target (typical inter-function padding)
       auto val = memoryReader_(targetAddr);
       if (val && *val == 0x00000000) {
-        REXCODEGEN_TRACE("FunctionGraph::isVacant: null dword at 0x{:08X} blocks vacancy",
+        RTCODEGEN_TRACE("FunctionGraph::isVacant: null dword at 0x{:08X} blocks vacancy",
                          targetAddr);
         return false;
       }
@@ -1213,7 +1213,7 @@ bool FunctionGraph::isVacant(uint32_t fromAddr, uint32_t targetAddr) const {
   // Rule 2: Check if any chunk claims the target region
   for (const auto& [chunkBase, chunkSize] : chunks_) {
     if (targetAddr >= chunkBase && targetAddr < chunkBase + chunkSize) {
-      REXCODEGEN_TRACE("FunctionGraph::isVacant: chunk 0x{:08X}-0x{:08X} claims 0x{:08X}",
+      RTCODEGEN_TRACE("FunctionGraph::isVacant: chunk 0x{:08X}-0x{:08X} claims 0x{:08X}",
                        chunkBase, chunkBase + chunkSize, targetAddr);
       return false;
     }
@@ -1225,11 +1225,11 @@ bool FunctionGraph::isVacant(uint32_t fromAddr, uint32_t targetAddr) const {
       // Target is within a function - check if it's mergeable
       if (isMergeableEntryPoint(targetAddr)) {
         // GAP_FILL can be absorbed
-        REXCODEGEN_TRACE("FunctionGraph::isVacant: 0x{:08X} is mergeable (GAP_FILL)", targetAddr);
+        RTCODEGEN_TRACE("FunctionGraph::isVacant: 0x{:08X} is mergeable (GAP_FILL)", targetAddr);
         continue;  // Don't block, it's mergeable
       }
       // Protected function - blocks vacancy
-      REXCODEGEN_TRACE("FunctionGraph::isVacant: 0x{:08X} is within protected function 0x{:08X}",
+      RTCODEGEN_TRACE("FunctionGraph::isVacant: 0x{:08X} is within protected function 0x{:08X}",
                        targetAddr, base);
       return false;
     }
@@ -1408,7 +1408,7 @@ void FunctionGraph::resolvePendingAgainst(FunctionNode* node, FunctionNode* newF
         HasEmittedBlockContaining(node, jump.target)) {
       node->addLabel(jump.target);
       node->removeUnresolvedJump(jump.site);
-      REXCODEGEN_TRACE(
+      RTCODEGEN_TRACE(
           "FunctionGraph: resolved 0x{:08X}->0x{:08X} as emitted chunk label in 0x{:08X}",
           jump.site, jump.target, node->base());
     }
@@ -1452,4 +1452,4 @@ void FunctionGraph::flushDeferredAddNotifications() {
   }
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

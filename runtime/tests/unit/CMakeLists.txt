@@ -1,4 +1,4 @@
-# Unit Tests for ReXGlue core components
+# Unit Tests for Runtime core components
 
 add_executable(unit_tests
     test_memory.cpp
@@ -26,8 +26,8 @@ add_executable(unit_tests
 )
 
 target_sources(unit_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/rexglue/ui/ui.cpp
-    ${PROJECT_SOURCE_DIR}/src/rexglue/ui/progress.cpp
+    ${PROJECT_SOURCE_DIR}/src/cli/ui/ui.cpp
+    ${PROJECT_SOURCE_DIR}/src/cli/ui/progress.cpp
 )
 
 target_include_directories(unit_tests PRIVATE
@@ -37,32 +37,32 @@ target_include_directories(unit_tests PRIVATE
 )
 
 target_link_libraries(unit_tests PRIVATE
-    rexcodegen
-    rexruntime
+    rtcodegen
+    runtime
     Catch2::Catch2WithMain
 )
 
-# ReXApp is shipped as source for recomp projects, rather than compiled into
-# rexui. Keep its SDK-consumer compilation path covered by the test build.
-add_library(rexapp_compile_test OBJECT
-    ${PROJECT_SOURCE_DIR}/src/ui/rex_app.cpp
+# RuntimeApp is shipped as source for recomp projects, rather than compiled into
+# rtui. Keep its SDK-consumer compilation path covered by the test build.
+add_library(rtapp_compile_test OBJECT
+    ${PROJECT_SOURCE_DIR}/src/ui/rt_app.cpp
 )
-target_link_libraries(rexapp_compile_test PRIVATE
-    rexruntime
-    rexui
-    rexinput
-    rexaudio
+target_link_libraries(rtapp_compile_test PRIVATE
+    runtime
+    rtui
+    rtinput
+    rtaudio
 )
-add_dependencies(unit_tests rexapp_compile_test)
+add_dependencies(unit_tests rtapp_compile_test)
 
 # Strip Tracy/profiling instrumentation from test targets
 target_compile_options(unit_tests PRIVATE
-    -UTRACY_ENABLE -UREXGLUE_ENABLE_PROFILING
-    -UREXGLUE_ENABLE_PERF_COUNTERS -UREXGLUE_PROFILE_GUEST_FUNCTIONS
+    -UTRACY_ENABLE -URUNTIME_ENABLE_PROFILING
+    -URUNTIME_ENABLE_PERF_COUNTERS -URUNTIME_PROFILE_GUEST_FUNCTIONS
 )
 
 set_target_properties(unit_tests PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:rexruntime>
+    RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:runtime>
 )
 if(UNIX AND NOT APPLE)
     set_target_properties(unit_tests PROPERTIES

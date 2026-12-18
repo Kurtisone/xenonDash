@@ -6,26 +6,26 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 #include <utility>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/shared_memory.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/shared_memory.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-REXCVAR_DEFINE_BOOL(d3d12_tiled_shared_memory, true, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_tiled_shared_memory, true, "GPU/D3D12",
                     "Use tiled shared memory on D3D12")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 D3D12SharedMemory::D3D12SharedMemory(D3D12CommandProcessor& command_processor,
                                      memory::Memory& memory)
@@ -45,12 +45,12 @@ bool D3D12SharedMemory::Initialize() {
   ui::d3d12::util::FillBufferResourceDesc(buffer_desc, kBufferSize,
                                           D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
   buffer_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
-  if (REXCVAR_GET(d3d12_tiled_shared_memory) &&
+  if (RTCVAR_GET(d3d12_tiled_shared_memory) &&
       provider.GetTiledResourcesTier() != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED &&
       !provider.GetGraphicsAnalysis()) {
     if (FAILED(device->CreateReservedResource(&buffer_desc, buffer_state_, nullptr,
                                               IID_PPV_ARGS(&buffer_)))) {
-      REXGPU_ERROR("Shared memory: Failed to create the {} MB tiled buffer", kBufferSize >> 20);
+      RTGPU_ERROR("Shared memory: Failed to create the {} MB tiled buffer", kBufferSize >> 20);
       Shutdown();
       return false;
     }
@@ -58,7 +58,7 @@ bool D3D12SharedMemory::Initialize() {
     InitializeSparseHostGpuMemory(
         std::max(kHostGpuMemoryOptimalSparseAllocationLog2, uint32_t(16)));
   } else {
-    REXGPU_INFO(
+    RTGPU_INFO(
         "Direct3D 12 tiled resources are not used for shared memory "
         "emulation - video memory usage may increase significantly "
         "because a full {} MB buffer will be created",
@@ -66,14 +66,14 @@ bool D3D12SharedMemory::Initialize() {
     if (provider.GetGraphicsAnalysis()) {
       // As of October 8th, 2018, PIX doesn't support tiled buffers.
       // FIXME(Triang3l): Re-enable tiled resources with PIX once fixed.
-      REXGPU_INFO(
+      RTGPU_INFO(
           "This is caused by PIX being attached, which doesn't support tiled "
           "resources yet.");
     }
     if (FAILED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault,
                                                provider.GetHeapFlagCreateNotZeroed(), &buffer_desc,
                                                buffer_state_, nullptr, IID_PPV_ARGS(&buffer_)))) {
-      REXGPU_ERROR("Shared memory: Failed to create the {} MB buffer", kBufferSize >> 20);
+      RTGPU_ERROR("Shared memory: Failed to create the {} MB buffer", kBufferSize >> 20);
       Shutdown();
       return false;
     }
@@ -88,7 +88,7 @@ bool D3D12SharedMemory::Initialize() {
   buffer_descriptor_heap_desc.NodeMask = 0;
   if (FAILED(device->CreateDescriptorHeap(&buffer_descriptor_heap_desc,
                                           IID_PPV_ARGS(&buffer_descriptor_heap_)))) {
-    REXGPU_ERROR("Shared memory: Failed to create the descriptor heap for buffer views");
+    RTGPU_ERROR("Shared memory: Failed to create the descriptor heap for buffer views");
     Shutdown();
     return false;
   }
@@ -135,7 +135,7 @@ bool D3D12SharedMemory::Initialize() {
       buffer_, DXGI_FORMAT_R32G32B32A32_UINT, kBufferSize >> 4);
 
   upload_buffer_pool_ = std::make_unique<ui::d3d12::D3D12UploadBufferPool>(
-      provider, rex::align(ui::d3d12::D3D12UploadBufferPool::kDefaultPageSize,
+      provider, runtime::align(ui::d3d12::D3D12UploadBufferPool::kDefaultPageSize,
                            size_t(1) << page_size_log2()));
 
   return true;
@@ -279,7 +279,7 @@ bool D3D12SharedMemory::AllocateSparseHostGpuMemoryRange(uint32_t offset_allocat
   heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | provider.GetHeapFlagCreateNotZeroed();
   ID3D12Heap* heap;
   if (FAILED(device->CreateHeap(&heap_desc, IID_PPV_ARGS(&heap)))) {
-    REXGPU_ERROR("Shared memory: Failed to create a tile heap");
+    RTGPU_ERROR("Shared memory: Failed to create a tile heap");
     return false;
   }
   buffer_tiled_heaps_.push_back(heap);
@@ -320,7 +320,7 @@ bool D3D12SharedMemory::UploadRanges(
           size_t(1) << page_size_log2(), &upload_buffer, &upload_buffer_offset, &upload_buffer_size,
           nullptr);
       if (upload_buffer_mapping == nullptr) {
-        REXGPU_ERROR("Shared memory: Failed to get an upload buffer");
+        RTGPU_ERROR("Shared memory: Failed to get an upload buffer");
         return false;
       }
       MakeRangeValid(upload_range_start << page_size_log2(), uint32_t(upload_buffer_size), false);
@@ -338,4 +338,4 @@ bool D3D12SharedMemory::UploadRanges(
   return true;
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

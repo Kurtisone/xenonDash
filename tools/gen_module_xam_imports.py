@@ -36,7 +36,7 @@ HEAD = r"""// Imports `xam.xex` de @MOD@.xex recompilé : routés vers XAM recom
 
 #include <cstdint>
 
-#include <rex/ppc/context.h>
+#include <runtime/ppc/context.h>
 
 #include "dash_xam_redirect.h"
 

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,61 +14,61 @@
 #include <cmath>
 #include <iterator>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/video_mode_util.h>
-#include <rex/logging.h>
-#include <rex/ui/imgui_drawer.h>
-#include <rex/ui/presenter.h>
-#include <rex/ui/window.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/video_mode_util.h>
+#include <runtime/logging.h>
+#include <runtime/ui/imgui_drawer.h>
+#include <runtime/ui/presenter.h>
+#include <runtime/ui/window.h>
 
 #include <imgui.h>
 
-REXCVAR_DEFINE_INT32(window_width, 0, "UI/Window",
+RTCVAR_DEFINE_INT32(window_width, 0, "UI/Window",
                      "Window width in logical pixels (0 = use app default)")
     .range(0, 8192);
 
-REXCVAR_DEFINE_INT32(window_height, 0, "UI/Window",
+RTCVAR_DEFINE_INT32(window_height, 0, "UI/Window",
                      "Window height in logical pixels (0 = use app default)")
     .range(0, 8192);
 
 // kHotReload (default): Window::SetFullscreen can be applied live, so the
-// change callback registered in ReXApp::SetupPresentation keeps the window
+// change callback registered in RuntimeApp::SetupPresentation keeps the window
 // in sync whenever this cvar is changed at runtime.
-REXCVAR_DEFINE_BOOL(fullscreen, true, "UI/Window", "Start the window in fullscreen mode");
+RTCVAR_DEFINE_BOOL(fullscreen, true, "UI/Window", "Start the window in fullscreen mode");
 
-REXCVAR_DEFINE_BOOL(fullscreen_exclusive, false, "UI/Window",
+RTCVAR_DEFINE_BOOL(fullscreen_exclusive, false, "UI/Window",
                     "Switch the display mode in fullscreen instead of going "
                     "borderless at the desktop mode");
 
-REXCVAR_DEFINE_INT32(monitor, 0, "UI/Window",
+RTCVAR_DEFINE_INT32(monitor, 0, "UI/Window",
                      "Monitor index to display on (0 = default, 1 = primary, 2 = "
                      "second monitor, etc.)")
     .range(0, 16);
 
-REXCVAR_DEFINE_STRING(video_driver, "", "UI/Window",
+RTCVAR_DEFINE_STRING(video_driver, "", "UI/Window",
                       "SDL video driver to use, such as \"wayland\" or \"x11\". Empty picks "
                       "SDL's default for the session")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(video_mode_width, 1280, "Display", "Guest video mode width in pixels")
+RTCVAR_DEFINE_INT32(video_mode_width, 1280, "Display", "Guest video mode width in pixels")
     .range(640, 0x0FFF)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(video_mode_height, 720, "Display", "Guest video mode height in pixels")
+RTCVAR_DEFINE_INT32(video_mode_height, 720, "Display", "Guest video mode height in pixels")
     .range(480, 0x0FFF)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_STRING(resolution, "", "Display",
+RTCVAR_DEFINE_STRING(resolution, "", "Display",
                       "Common resolution preset for both guest video mode and window (for "
                       "example: 720p, 1080p, 1440p, 4k, 1280x720)");
 
-REXCVAR_DEFINE_DOUBLE(video_mode_refresh_rate, 60.0, "Display",
+RTCVAR_DEFINE_DOUBLE(video_mode_refresh_rate, 60.0, "Display",
                       "Guest video mode refresh rate in Hz")
     .range(24.0, 240.0)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 namespace {
@@ -365,10 +365,10 @@ void Window::SetDesiredLogicalSize(uint32_t new_desired_logical_width,
 }
 
 void Window::ResolveConfiguredLogicalSize(uint32_t& width_out, uint32_t& height_out) {
-  int32_t configured_width = REXCVAR_GET(window_width);
-  int32_t configured_height = REXCVAR_GET(window_height);
+  int32_t configured_width = RTCVAR_GET(window_width);
+  int32_t configured_height = RTCVAR_GET(window_height);
   if (configured_width <= 0 || configured_height <= 0) {
-    rex::graphics::video_mode_util::ResolveConfiguredSize(configured_width, configured_height);
+    runtime::graphics::video_mode_util::ResolveConfiguredSize(configured_width, configured_height);
   }
   width_out = uint32_t(std::clamp(configured_width, 1, 8192));
   height_out = uint32_t(std::clamp(configured_height, 1, 8192));
@@ -561,7 +561,7 @@ void Window::OnSurfaceChanged(bool new_surface_potentially_exists) {
     presenter_->SetWindowSurfaceFromUIThread(this, presenter_surface_.get());
   } else if (phase_ == Phase::kOpen) {
     // Usually a session whose native surface extension the driver lacks.
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "No presentable surface for this window. The graphics provider supports surface types "
         "{:#x}. Set the video_driver cvar to force a different session type.",
         supported_types);
@@ -729,9 +729,9 @@ void Window::OnFileDrop(FileDropEvent& e, WindowDestructionReceiver& destruction
 
 void Window::OnKeyDown(KeyEvent& e, WindowDestructionReceiver& destruction_receiver) {
   if (!e.prev_state() && e.virtual_key() == VirtualKey::kF10 &&
-      (rex::cvar::Query<bool>("skate3_demo_path") ||
-       rex::cvar::Query<bool>("skate3_demo_path_probe"))) {
-    REXLOG_WARN("Skate 3 demo path: raw F10 milestone marker");
+      (runtime::cvar::Query<bool>("skate3_demo_path") ||
+       runtime::cvar::Query<bool>("skate3_demo_path_probe"))) {
+    RTLOG_WARN("Skate 3 demo path: raw F10 milestone marker");
   }
 
   PropagateEventThroughInputListeners(
@@ -903,4 +903,4 @@ void Window::PropagateEventThroughInputListeners(std::function<bool(WindowInputL
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

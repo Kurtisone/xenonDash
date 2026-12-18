@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -17,31 +17,31 @@
 #include <unordered_set>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/render_target/cache.h>
-#include <rex/graphics/register_file.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/render_target/cache.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
 
-REXCVAR_DEFINE_BOOL(mrt_edram_used_range_clamp_to_min, true, "GPU",
+RTCVAR_DEFINE_BOOL(mrt_edram_used_range_clamp_to_min, true, "GPU",
                     "Clamp MRT EDRAM used range to minimum");
 
-REXCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend, true, "GPU",
+RTCVAR_DEFINE_BOOL(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend, true, "GPU",
                     "Execute unclipped draw VS on CPU for PSI render backend");
 
-REXCVAR_DEFINE_BOOL(snorm16_render_target_full_range, true, "GPU",
+RTCVAR_DEFINE_BOOL(snorm16_render_target_full_range, true, "GPU",
                     "Use full range for SNORM16 render targets");
 
-REXCVAR_DEFINE_BOOL(direct_host_resolve, true, "GPU",
+RTCVAR_DEFINE_BOOL(direct_host_resolve, true, "GPU",
                     "Resolve from host render targets directly to shared memory when possible")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void RenderTargetCache::GetPSIColorFormatInfo(xenos::ColorRenderTargetFormat format,
                                               uint32_t write_mask, float& clamp_rgb_low,
@@ -409,7 +409,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   if (msaa_samples > xenos::MsaaSamples::k4X) {
     // Safety check because a lot of code assumes up to 4x.
     assert_always();
-    REXGPU_ERROR("{}x MSAA requested by the guest, Xenos only supports up to 4x",
+    RTGPU_ERROR("{}x MSAA requested by the guest, Xenos only supports up to 4x",
                  uint32_t(1) << uint32_t(msaa_samples));
     return false;
   }
@@ -421,7 +421,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   if (!pitch_pixels) {
     is_rasterization_done = false;
   } else if (pitch_pixels > xenos::kTexture2DCubeMaxWidthHeight) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Surface pitch {} larger than the maximum texture width {} specified "
         "by the guest",
         pitch_pixels, xenos::kTexture2DCubeMaxWidthHeight);
@@ -442,7 +442,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       // the limit, though with 8192 (on Mali) the actual limit for Xenia is
       // 8160 because tile padding is stored - but 8192 should be extremely rare
       // anyway.
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Surface pitch aligned to EDRAM tiles and resolution-scaled {} "
           "larger than the maximum host render target width {}",
           pitch_pixels_tile_aligned_scaled, max_render_target_width);
@@ -518,13 +518,13 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   // Direct3D 10, where if the shader declares an output, it's assumed to be
   // always written (or with an undefined value otherwise).
   rts_remaining = depth_and_color_rts_used_bits & ~(uint32_t(1));
-  while (rex::bit_scan_forward(rts_remaining, &rt_index)) {
+  while (runtime::bit_scan_forward(rts_remaining, &rt_index)) {
     rts_remaining &= ~(uint32_t(1) << rt_index);
     uint32_t edram_base = edram_bases[rt_index];
     uint32_t rts_other_remaining =
         depth_and_color_rts_used_bits & (~((uint32_t(1) << (rt_index + 1)) - 1) | uint32_t(1));
     uint32_t rt_other_index;
-    while (rex::bit_scan_forward(rts_other_remaining, &rt_other_index)) {
+    while (runtime::bit_scan_forward(rts_other_remaining, &rt_other_index)) {
       rts_other_remaining &= ~(uint32_t(1) << rt_other_index);
       if (edram_bases[rt_other_index] == edram_base) {
         depth_and_color_rts_used_bits &= ~(uint32_t(1) << rt_other_index);
@@ -534,7 +534,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
 
   // Clear ownership transfers before adding any.
   if (!interlock_barrier_only) {
-    for (size_t i = 0; i < rex::countof(last_update_transfers_); ++i) {
+    for (size_t i = 0; i < runtime::countof(last_update_transfers_); ++i) {
       last_update_transfers_[i].clear();
     }
   }
@@ -544,7 +544,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     // just check if old bindings can still be used.
     std::memset(last_update_used_render_targets_, 0, sizeof(last_update_used_render_targets_));
     if (are_accumulated_render_targets_valid_) {
-      for (size_t i = 0; i < rex::countof(last_update_accumulated_render_targets_); ++i) {
+      for (size_t i = 0; i < runtime::countof(last_update_accumulated_render_targets_); ++i) {
         const RenderTarget* render_target = last_update_accumulated_render_targets_[i];
         if (!render_target) {
           continue;
@@ -570,7 +570,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       std::min(GetRenderTargetHeight(pitch_tiles_at_32bpp, msaa_samples),
                draw_extent_estimator_.EstimateMaxY(
                    interlock_barrier_only
-                       ? REXCVAR_GET(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend)
+                       ? RTCVAR_GET(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend)
                        : true,
                    vertex_shader));
 
@@ -588,7 +588,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   std::pair<uint32_t, uint32_t> edram_bases_sorted[1 + xenos::kMaxColorRenderTargets];
   uint32_t edram_bases_sorted_count = 0;
   rts_remaining = depth_and_color_rts_used_bits;
-  while (rex::bit_scan_forward(rts_remaining, &rt_index)) {
+  while (runtime::bit_scan_forward(rts_remaining, &rt_index)) {
     rts_remaining &= ~(uint32_t(1) << rt_index);
     edram_bases_sorted[edram_bases_sorted_count++] =
         std::make_pair(edram_bases[rt_index], rt_index);
@@ -602,7 +602,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   // tiles, and a 64bpp color buffer at 675 requiring 1350 tiles, but the
   // smallest distance between two render target bases is 675 tiles).
   uint32_t rt_max_distance_tiles_at_64bpp = xenos::kEdramTileCount * 2;
-  if (REXCVAR_GET(mrt_edram_used_range_clamp_to_min) && edram_bases_sorted_count >= 2) {
+  if (RTCVAR_GET(mrt_edram_used_range_clamp_to_min) && edram_bases_sorted_count >= 2) {
     for (uint32_t i = 1; i < edram_bases_sorted_count; ++i) {
       const std::pair<uint32_t, uint32_t>& rt_base_prev = edram_bases_sorted[i - 1];
       rt_max_distance_tiles_at_64bpp =
@@ -971,7 +971,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
   if (pitch_tiles_at_32bpp > ((xenos::kTexture2DCubeMaxWidthHeight << msaa_samples_x_log2) +
                               (xenos::kEdramTileWidthSamples - 1)) /
                                  xenos::kEdramTileWidthSamples) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Surface pitch in 80-sample groups {} at {}x MSAA larger than the "
         "maximum texture width {} specified by the guest in a resolve",
         pitch_tiles_at_32bpp, uint32_t(1) << uint32_t(msaa_samples),
@@ -985,7 +985,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
   if (pitch_pixels_scaled > max_render_target_width) {
     // TODO(Triang3l): If really needed for some game on some device, clamp the
     // pitch the same way as explained in the comment in Update.
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Surface pitch aligned to EDRAM tiles and resolution-scaled {} larger "
         "than the maximum host render target width {} in a resolve",
         pitch_pixels_scaled, max_render_target_width);
@@ -1155,14 +1155,14 @@ RenderTargetCache::RenderTarget* RenderTargetCache::GetOrCreateRenderTarget(Rend
     uint32_t width = key.GetWidth();
     uint32_t height = GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples);
     if (render_target) {
-      REXGPU_DEBUG(
+      RTGPU_DEBUG(
           "Created a {}x{} {}xMSAA {} render target with guest format {} at "
           "EDRAM base {}",
           width, height, uint32_t(1) << uint32_t(key.msaa_samples),
           key.is_depth ? "depth" : "color", static_cast<uint32_t>(key.resource_format),
           static_cast<uint32_t>(key.base_tiles));
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create a {}x{} {}xMSAA {} render target with guest format "
           "{} at EDRAM base {}",
           width, height, uint32_t(1) << uint32_t(key.msaa_samples),
@@ -1426,4 +1426,4 @@ bool RenderTargetCache::IsOwnershipConfinedToRange(RenderTargetKey key,
   return true;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

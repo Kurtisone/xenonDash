@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/graphics/d3d12/shader.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/shader/dxbc.h>
-#include <rex/logging.h>
-#include <rex/ui/d3d12/d3d12_api.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/d3d12/shader.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/shader/dxbc.h>
+#include <runtime/logging.h>
+#include <runtime/ui/d3d12/d3d12_api.h>
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 D3D12Shader::D3D12Shader(xenos::ShaderType shader_type, uint64_t ucode_data_hash,
                          const uint32_t* ucode_dwords, size_t ucode_dword_count,
@@ -45,7 +45,7 @@ void D3D12Shader::D3D12Translation::DisassembleDxbcAndDxil(const ui::d3d12::D3D1
       disassembly.append(reinterpret_cast<const char*>(dxbc_disassembly->GetBufferPointer()));
       dxbc_disassembly->Release();
     } else {
-      REXGPU_ERROR("Failed to disassemble DXBC shader {:016X}", shader().ucode_data_hash());
+      RTGPU_ERROR("Failed to disassemble DXBC shader {:016X}", shader().ucode_data_hash());
     }
   }
   if (dxbc_converter && dxc_utils && dxc_compiler) {
@@ -75,19 +75,19 @@ void D3D12Shader::D3D12Translation::DisassembleDxbcAndDxil(const ui::d3d12::D3D1
                 reinterpret_cast<const char*>(dxil_disassembly_utf8->GetStringPointer()));
             dxil_disassembly_utf8->Release();
           } else {
-            REXGPU_ERROR("Failed to get DXIL shader {:016X} disassembly as UTF-8",
+            RTGPU_ERROR("Failed to get DXIL shader {:016X} disassembly as UTF-8",
                          shader().ucode_data_hash());
           }
         } else {
-          REXGPU_ERROR("Failed to disassemble DXIL shader {:016X}", shader().ucode_data_hash());
+          RTGPU_ERROR("Failed to disassemble DXIL shader {:016X}", shader().ucode_data_hash());
         }
       } else {
-        REXGPU_ERROR("Failed to create a blob with DXIL shader {:016X}",
+        RTGPU_ERROR("Failed to create a blob with DXIL shader {:016X}",
                      shader().ucode_data_hash());
         CoTaskMemFree(dxil);
       }
     } else {
-      REXGPU_ERROR("Failed to convert shader {:016X} to DXIL", shader().ucode_data_hash());
+      RTGPU_ERROR("Failed to convert shader {:016X} to DXIL", shader().ucode_data_hash());
     }
   }
   set_host_disassembly(std::move(disassembly));
@@ -97,4 +97,4 @@ Shader::Translation* D3D12Shader::CreateTranslationInstance(uint64_t modificatio
   return new D3D12Translation(*this, modification);
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/ui_samplers.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/ui_samplers.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -50,7 +50,7 @@ std::unique_ptr<UISamplers> UISamplers::Create(const VulkanDevice* const vulkan_
     const VkResult sampler_create_result = dfn.vkCreateSampler(
         device, &sampler_create_info, nullptr, &ui_samplers->samplers_[sampler_index]);
     if (sampler_create_result != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "Failed to create the Vulkan UI sampler with filter {}, addressing "
           "mode {}: {}",
           vk::to_string(vk::Filter(sampler_create_info.magFilter)),
@@ -80,4 +80,4 @@ UISamplers::UISamplers(const VulkanDevice* vulkan_device) : vulkan_device_(vulka
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

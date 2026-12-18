@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // clang-format off
 
-#include <rex/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/pipeline/texture/info.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
-using namespace rex::graphics::xenos;
+using namespace runtime::graphics::xenos;
 
 #define FORMAT_INFO(texture_format, format, block_width, block_height, bits_per_pixel) \
     {xenos::TextureFormat::texture_format, #texture_format, FormatType::format, block_width, block_height, bits_per_pixel}
@@ -90,4 +90,4 @@ const FormatInfo* FormatInfo::Get(uint32_t gpu_format) {
 }
 #undef FORMAT_INFO
 
-}  //  namespace rex::graphics
+}  //  namespace runtime::graphics

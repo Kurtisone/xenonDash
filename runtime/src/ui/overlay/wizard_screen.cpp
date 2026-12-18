@@ -10,9 +10,9 @@
 #include <cstdio>
 #include <utility>
 
-#include <rex/ui/imgui_drawer.h>
+#include <runtime/ui/imgui_drawer.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 namespace {
 
 // ---- Style ----------------------------------------------------------------
@@ -317,7 +317,7 @@ int DrawWizardScreen(ImGuiDrawer* drawer, ImGuiIO& io, const WizardScreenSpec& s
   ImGui::SetNextWindowSize(display);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-  if (!ImGui::Begin("##rexglue_wizard_screen", nullptr,
+  if (!ImGui::Begin("##runtime_wizard_screen", nullptr,
                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
@@ -586,4 +586,4 @@ int DrawWizardScreen(ImGuiDrawer* drawer, ImGuiIO& io, const WizardScreenSpec& s
   return activated;
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

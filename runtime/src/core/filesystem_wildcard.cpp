@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 
-#include <rex/assert.h>
-#include <rex/filesystem/wildcard.h>
-#include <rex/string.h>
+#include <runtime/assert.h>
+#include <runtime/filesystem/wildcard.h>
+#include <runtime/string.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 WildcardFlags WildcardFlags::FIRST(true, false, false);
 WildcardFlags WildcardFlags::LAST(false, true, false);
@@ -28,7 +28,7 @@ WildcardFlags::WildcardFlags(bool start, bool end, bool exact_length)
     : FromStart(start), ToEnd(end), ExactLength(exact_length) {}
 
 WildcardRule::WildcardRule(const std::string_view match, const WildcardFlags& flags)
-    : match_(rex::string::utf8_lower_ascii(match)), rules_(flags) {}
+    : match_(runtime::string::utf8_lower_ascii(match)), rules_(flags) {}
 
 bool WildcardRule::Check(const std::string_view lower, std::string::size_type* offset) const {
   if (match_.empty()) {
@@ -97,7 +97,7 @@ void WildcardEngine::SetRule(const std::string_view pattern) {
 }
 
 bool WildcardEngine::Match(const std::string_view str) const {
-  std::string str_lc = rex::string::utf8_lower_ascii(str);
+  std::string str_lc = runtime::string::utf8_lower_ascii(str);
   std::string::size_type offset(0);
   for (const auto& rule : rules_) {
     if (!(rule.Check(str_lc, &offset))) {
@@ -108,4 +108,4 @@ bool WildcardEngine::Match(const std::string_view str) const {
   return true;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

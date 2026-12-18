@@ -6,22 +6,22 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/apps/app.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xenumerator.h>
-#include <rex/thread.h>
+#include <runtime/kernel/xam/apps/app.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/thread.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 namespace apps {
-using namespace rex::system;
+using namespace runtime::system;
 
 XamApp::XamApp(KernelState* kernel_state) : App(kernel_state, 0xFE) {}
 
@@ -32,16 +32,16 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
   switch (message) {
     case 0x0002000E: {
       struct message_data {
-        rex::be<uint32_t> user_index;
-        rex::be<uint32_t> unk_04;
-        rex::be<uint32_t> extra_ptr;
-        rex::be<uint32_t> buffer_ptr;
-        rex::be<uint32_t> buffer_size;
-        rex::be<uint32_t> unk_14;
-        rex::be<uint32_t> length_ptr;
-        rex::be<uint32_t> unk_1C;
+        runtime::be<uint32_t> user_index;
+        runtime::be<uint32_t> unk_04;
+        runtime::be<uint32_t> extra_ptr;
+        runtime::be<uint32_t> buffer_ptr;
+        runtime::be<uint32_t> buffer_size;
+        runtime::be<uint32_t> unk_14;
+        runtime::be<uint32_t> length_ptr;
+        runtime::be<uint32_t> unk_1C;
       }* data = reinterpret_cast<message_data*>(buffer);
-      REXKRNL_DEBUG(
+      RTKRNL_DEBUG(
           "XamAppEnumerateContentAggregate({}, {:08X}, {:08X}, {:08X}, {}, "
           "{:08X}, {:08X}, {:08X})",
           (uint32_t)data->user_index, (uint32_t)data->unk_04, (uint32_t)data->extra_ptr,
@@ -72,30 +72,30 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x00020021: {
       struct message_data {
         char unk_00[64];
-        rex::be<uint32_t> unk_40;  // KeGetCurrentProcessType() < 1 ? 1 : 0
-        rex::be<uint32_t> unk_44;  // ? output_ptr ?
-        rex::be<uint32_t> unk_48;  // ? overlapped_ptr ?
+        runtime::be<uint32_t> unk_40;  // KeGetCurrentProcessType() < 1 ? 1 : 0
+        runtime::be<uint32_t> unk_44;  // ? output_ptr ?
+        runtime::be<uint32_t> unk_48;  // ? overlapped_ptr ?
       }* data = reinterpret_cast<message_data*>(buffer);
       assert_true(buffer_length == sizeof(message_data));
-      auto unk = memory_->TranslateVirtual<rex::be<uint32_t>*>(data->unk_44);
+      auto unk = memory_->TranslateVirtual<runtime::be<uint32_t>*>(data->unk_44);
       *unk = 0;
-      REXKRNL_DEBUG("XamApp(0x00020021)('{}', {:08X}, {:08X}, {:08X})", data->unk_00,
+      RTKRNL_DEBUG("XamApp(0x00020021)('{}', {:08X}, {:08X}, {:08X})", data->unk_00,
                     (uint32_t)data->unk_40, (uint32_t)data->unk_44, (uint32_t)data->unk_48);
       return X_E_SUCCESS;
     }
     case 0x00021012: {
-      REXKRNL_DEBUG("XamApp(0x00021012)");
+      RTKRNL_DEBUG("XamApp(0x00021012)");
       return X_E_SUCCESS;
     }
     case 0x00022005: {
       struct message_data {
-        rex::be<uint32_t> unk_00;  // ? output_ptr ?
-        rex::be<uint32_t> unk_04;  // ? value/jump to? ?
+        runtime::be<uint32_t> unk_00;  // ? output_ptr ?
+        runtime::be<uint32_t> unk_04;  // ? value/jump to? ?
       }* data = reinterpret_cast<message_data*>(buffer);
       assert_true(buffer_length == sizeof(message_data));
-      auto unk = memory_->TranslateVirtual<rex::be<uint32_t>*>(data->unk_00);
+      auto unk = memory_->TranslateVirtual<runtime::be<uint32_t>*>(data->unk_00);
       auto adr = *unk;
-      REXKRNL_DEBUG("XamApp(0x00022005)(%.8X, %.8X)", (uint32_t)data->unk_00,
+      RTKRNL_DEBUG("XamApp(0x00022005)(%.8X, %.8X)", (uint32_t)data->unk_00,
                     (uint32_t)data->unk_04);
       return X_E_SUCCESS;
     }
@@ -105,11 +105,11 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
     case 0x0002C009:  // register / unregister the identity callback (buffer: callback pointer)
     case 0x0002B004:  // NUI shutdown notification
     case 0x0002B001: {  // inactivity timer (0, 30000, 60000, 120000 ms)
-      REXKRNL_DEBUG("XamApp(0x{:08X}) accepted", message);
+      RTKRNL_DEBUG("XamApp(0x{:08X}) accepted", message);
       return X_E_SUCCESS;
     }
   }
-  REXKRNL_ERROR(
+  RTKRNL_ERROR(
       "Unimplemented XAM message app={:08X}, msg={:08X}, arg1={:08X}, "
       "arg2={:08X}",
       app_id(), message, buffer_ptr, buffer_length);
@@ -119,4 +119,4 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
 }  // namespace apps
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime

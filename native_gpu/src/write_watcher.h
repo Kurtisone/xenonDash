@@ -9,7 +9,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
 #include "renderer.h"
 
@@ -17,7 +17,7 @@ namespace ngpu {
 
 class PhysicalWriteWatcher : public native_gpu::WriteWatcher {
  public:
-  explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
+  explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
@@ -57,7 +57,7 @@ class PhysicalWriteWatcher : public native_gpu::WriteWatcher {
     }
     return {start, length};
   }
-  rex::memory::Memory* memory_;
+  runtime::memory::Memory* memory_;
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   std::array<std::atomic<uint32_t>, kPages> pages_{};

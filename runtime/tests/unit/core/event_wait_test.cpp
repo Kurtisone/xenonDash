@@ -8,12 +8,12 @@
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
-#include <rex/thread.h>
+#include <runtime/thread.h>
 
 using namespace std::chrono_literals;
-using rex::thread::Event;
-using rex::thread::WaitHandle;
-using rex::thread::WaitResult;
+using runtime::thread::Event;
+using runtime::thread::WaitHandle;
+using runtime::thread::WaitResult;
 
 // Un Set suivi aussitôt d'un Reset pendant une attente multiple doit la satisfaire (comme sur la console), même entre
 // deux sondages de l'attente (amont a7cae756).
@@ -25,7 +25,7 @@ TEST_CASE("WaitAny returns the manual reset event set then reset while waiting",
     std::atomic<int> result{-1};
     std::thread waiter([&] {
       WaitHandle* handles[] = {b.get(), a.get()};
-      auto r = rex::thread::WaitAny(handles, 2, false, 2000ms);
+      auto r = runtime::thread::WaitAny(handles, 2, false, 2000ms);
       result = static_cast<int>(r.first);
       index = static_cast<int>(r.second);
     });
@@ -44,7 +44,7 @@ TEST_CASE("Pulse wakes a thread in a multiple wait", "[thread][event]") {
   std::atomic<int> result{-1};
   std::thread waiter([&] {
     WaitHandle* handles[] = {a.get(), b.get()};
-    result = static_cast<int>(rex::thread::WaitAny(handles, 2, false, 2000ms).first);
+    result = static_cast<int>(runtime::thread::WaitAny(handles, 2, false, 2000ms).first);
   });
   std::this_thread::sleep_for(20ms);
   b->Pulse();
@@ -56,12 +56,12 @@ TEST_CASE("An unsatisfied multiple wait times out and leaves the event usable", 
   auto a = Event::CreateAutoResetEvent(false);
   auto b = Event::CreateAutoResetEvent(false);
   WaitHandle* handles[] = {a.get(), b.get()};
-  REQUIRE(rex::thread::WaitAny(handles, 2, false, 30ms).first == WaitResult::kTimeout);
+  REQUIRE(runtime::thread::WaitAny(handles, 2, false, 30ms).first == WaitResult::kTimeout);
   a->Set();  // aucun fil inscrit : l'événement reste signalé
-  auto r = rex::thread::WaitAny(handles, 2, false, 30ms);
+  auto r = runtime::thread::WaitAny(handles, 2, false, 30ms);
   REQUIRE(r.first == WaitResult::kSuccess);
   REQUIRE(r.second == 0);
-  REQUIRE(rex::thread::WaitAny(handles, 2, false, 10ms).first == WaitResult::kTimeout);  // auto-reset consommé
+  REQUIRE(runtime::thread::WaitAny(handles, 2, false, 10ms).first == WaitResult::kTimeout);  // auto-reset consommé
 }
 
 // Set, Reset et Pulse rendent l'état d'avant l'appel (KeSetEvent/KeResetEvent, amont e2d2bee9).

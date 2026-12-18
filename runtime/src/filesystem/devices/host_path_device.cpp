@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/host_path_entry.h>
+#include <runtime/filesystem/devices/host_path_entry.h>
 
 #include <algorithm>
 
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/string/utf8.h>
+#include <runtime/filesystem.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/string/utf8.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 namespace {
 
@@ -59,7 +59,7 @@ bool HostPathDevice::Initialize() {
       // Create the path.
       std::filesystem::create_directories(host_path_);
     } else {
-      REXFS_ERROR("Host path does not exist");
+      RTFS_ERROR("Host path does not exist");
       return false;
     }
   }
@@ -89,7 +89,7 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
   // Fallback to a lazy case-insensitive host lookup when an entry is missing
   // from the in-memory tree (for example because casing differs on Linux).
   auto* current_entry = static_cast<HostPathEntry*>(root_entry_.get());
-  for (const auto& part : rex::string::utf8_split_path(path)) {
+  for (const auto& part : runtime::string::utf8_split_path(path)) {
     if (part.empty()) {
       continue;
     }
@@ -99,9 +99,9 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
       // Stat the exact name first: enumerating a directory of hundreds of
       // archives costs milliseconds a walk. Only casing mismatch reaches
       // the scan below.
-      const auto exact_path = current_entry->host_path() / rex::to_path(part);
-      rex::filesystem::FileInfo exact_info;
-      if (rex::filesystem::GetInfo(exact_path, &exact_info)) {
+      const auto exact_path = current_entry->host_path() / runtime::to_path(part);
+      runtime::filesystem::FileInfo exact_info;
+      if (runtime::filesystem::GetInfo(exact_path, &exact_info)) {
         auto* exact_child = HostPathEntry::Create(this, current_entry, exact_path, exact_info);
         if (!exact_child) {
           return nullptr;
@@ -111,9 +111,9 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
         continue;
       }
 
-      auto child_infos = rex::filesystem::ListFiles(current_entry->host_path());
+      auto child_infos = runtime::filesystem::ListFiles(current_entry->host_path());
       auto match = std::find_if(child_infos.begin(), child_infos.end(), [&](const auto& info) {
-        return rex::string::utf8_equal_case(rex::path_to_utf8(info.name), part);
+        return runtime::string::utf8_equal_case(runtime::path_to_utf8(info.name), part);
       });
       if (match == child_infos.end()) {
         return nullptr;
@@ -135,16 +135,16 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
 }
 
 void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry) {
-  auto child_infos = rex::filesystem::ListFiles(parent_entry->host_path());
+  auto child_infos = runtime::filesystem::ListFiles(parent_entry->host_path());
   for (auto& child_info : child_infos) {
     auto child = HostPathEntry::Create(this, parent_entry,
                                        parent_entry->host_path() / child_info.name, child_info);
     parent_entry->children_.push_back(std::unique_ptr<Entry>(child));
 
-    if (child_info.type == rex::filesystem::FileInfo::Type::kDirectory) {
+    if (child_info.type == runtime::filesystem::FileInfo::Type::kDirectory) {
       PopulateEntry(child);
     }
   }
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

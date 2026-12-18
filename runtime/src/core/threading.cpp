@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <thread>
 
-#include <rex/thread.h>
+#include <runtime/thread.h>
 
-namespace rex::thread {
+namespace runtime::thread {
 
 // =============================================================================
 // Common code
@@ -37,4 +37,4 @@ void set_current_thread_id(uint32_t id) {
   current_thread_id_ = id;
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread

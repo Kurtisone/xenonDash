@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/disc_image_device.h>
-#include <rex/filesystem/devices/disc_image_entry.h>
+#include <runtime/filesystem/devices/disc_image_device.h>
+#include <runtime/filesystem/devices/disc_image_entry.h>
 
-#include <rex/literals.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
+#include <runtime/literals.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
-using namespace rex::literals;
+using namespace runtime::literals;
 
 const size_t kXESectorSize = 2_KiB;
 
@@ -32,7 +32,7 @@ DiscImageDevice::~DiscImageDevice() = default;
 bool DiscImageDevice::Initialize() {
   mmap_ = memory::MappedMemory::Open(host_path_, memory::MappedMemory::Mode::kRead);
   if (!mmap_) {
-    REXFS_ERROR("Disc image could not be mapped");
+    RTFS_ERROR("Disc image could not be mapped");
     return false;
   }
 
@@ -41,13 +41,13 @@ bool DiscImageDevice::Initialize() {
   state.size = mmap_->size();
   auto result = Verify(&state);
   if (result != Error::kSuccess) {
-    REXFS_ERROR("Failed to verify disc image header: {}", static_cast<int>(result));
+    RTFS_ERROR("Failed to verify disc image header: {}", static_cast<int>(result));
     return false;
   }
 
   result = ReadAllEntries(&state, state.ptr + state.root_offset);
   if (result != Error::kSuccess) {
-    REXFS_ERROR("Failed to read all GDFX entries: {}", static_cast<int>(result));
+    RTFS_ERROR("Failed to read all GDFX entries: {}", static_cast<int>(result));
     return false;
   }
 
@@ -66,7 +66,7 @@ Entry* DiscImageDevice::ResolvePath(const std::string_view path) {
   // The filesystem will have stripped our prefix off already, so the path will
   // be in the form:
   // some\PATH.foo
-  REXFS_DEBUG("DiscImageDevice::ResolvePath({})", path);
+  RTFS_DEBUG("DiscImageDevice::ResolvePath({})", path);
   return root_entry_->ResolvePath(path);
 }
 
@@ -76,7 +76,7 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
       0x00000000, 0x0000FB20, 0x00020600, 0x02080000, 0x0FD90000,
   };
   bool magic_found = false;
-  for (size_t n = 0; n < rex::countof(likely_offsets); n++) {
+  for (size_t n = 0; n < runtime::countof(likely_offsets); n++) {
     state->game_offset = likely_offsets[n];
     if (VerifyMagic(state, state->game_offset + (32 * kXESectorSize))) {
       magic_found = true;
@@ -151,7 +151,7 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer, uint16
   auto entry = DiscImageEntry::Create(this, parent, name, mmap_.get());
   entry->attributes_ = attributes | kFileAttributeReadOnly;
   entry->size_ = length;
-  entry->allocation_size_ = rex::round_up(length, bytes_per_sector());
+  entry->allocation_size_ = runtime::round_up(length, bytes_per_sector());
 
   // Set to January 1, 1970 (UTC) in 100-nanosecond intervals
   entry->create_timestamp_ = 10000 * 11644473600000LL;
@@ -193,4 +193,4 @@ bool DiscImageDevice::ReadEntry(ParseState* state, const uint8_t* buffer, uint16
   return true;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

@@ -8,23 +8,23 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
-#include <rex/ui/overlay/achievement_toast.h>
+#include <runtime/ui/overlay/achievement_toast.h>
 #include <imgui.h>
 
 #include <algorithm>
 
-#include <rex/ui/immediate_drawer.h>
+#include <runtime/ui/immediate_drawer.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 AchievementToastDialog::AchievementToastDialog(ImGuiDrawer* drawer,
                                                ImmediateDrawer* immediate_drawer,
-                                               rex::Runtime* runtime)
+                                               runtime::Runtime* runtime)
     : AchievementNotificationDialog(drawer), icon_cache_(immediate_drawer, runtime) {}
 
 AchievementToastDialog::~AchievementToastDialog() {}
 
-void AchievementToastDialog::Push(const rex::system::AchievementEvent& event) {
+void AchievementToastDialog::Push(const runtime::system::AchievementEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   queue_.push_back({event, std::chrono::steady_clock::now()});
 }
@@ -97,4 +97,4 @@ void AchievementToastDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopStyleVar();
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

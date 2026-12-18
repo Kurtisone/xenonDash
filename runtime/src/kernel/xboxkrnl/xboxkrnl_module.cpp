@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -18,39 +18,39 @@
 
 #include <fmt/format.h>
 
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/kernel/xboxkrnl/cert_monitor.h>
-#include <rex/kernel/xboxkrnl/debug_monitor.h>
-#include <rex/kernel/xboxkrnl/module.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ppc/context.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xthread.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/kernel/xboxkrnl/cert_monitor.h>
+#include <runtime/kernel/xboxkrnl/debug_monitor.h>
+#include <runtime/kernel/xboxkrnl/module.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ppc/context.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xthread.h>
 
-REXCVAR_DEFINE_BOOL(log_high_frequency_kernel_calls, false, "Kernel",
+RTCVAR_DEFINE_BOOL(log_high_frequency_kernel_calls, false, "Kernel",
                     "Log kernel calls with the kHighFrequency tag");
 
-REXCVAR_DEFINE_STRING(cl, "", "Kernel", "Specify additional command-line provided to guest");
+RTCVAR_DEFINE_STRING(cl, "", "Kernel", "Specify additional command-line provided to guest");
 
-REXCVAR_DEFINE_BOOL(kernel_debug_monitor, false, "Kernel", "Enable debug monitor");
+RTCVAR_DEFINE_BOOL(kernel_debug_monitor, false, "Kernel", "Enable debug monitor");
 
-REXCVAR_DEFINE_BOOL(kernel_cert_monitor, false, "Kernel", "Enable cert monitor");
+RTCVAR_DEFINE_BOOL(kernel_cert_monitor, false, "Kernel", "Enable cert monitor");
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 bool XboxkrnlModule::SendPIXCommand(const char* cmd) {
   // TODO: JIT - PIX commands require JIT processor->Execute
-  // if (!REXCVAR_GET(kernel_pix)) {
+  // if (!RTCVAR_GET(kernel_pix)) {
   //   return false;
   // }
   // ...
@@ -70,7 +70,7 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
   // Offset 0x18 is a 4b pointer to a handler function that seems to take two
   // arguments. If we wanted to see what would happen we could fake that.
   uint32_t pKeDebugMonitorData;
-  if (!REXCVAR_GET(kernel_debug_monitor)) {
+  if (!RTCVAR_GET(kernel_debug_monitor)) {
     pKeDebugMonitorData = memory_->SystemHeapAlloc(4);
     auto lpKeDebugMonitorData = memory_->TranslateVirtual(pKeDebugMonitorData);
     memory::store_and_swap<uint32_t>(lpKeDebugMonitorData, 0);
@@ -90,7 +90,7 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
   // KeCertMonitorData (?*)
   // Always set to zero, ignored.
   uint32_t pKeCertMonitorData;
-  if (!REXCVAR_GET(kernel_cert_monitor)) {
+  if (!RTCVAR_GET(kernel_cert_monitor)) {
     pKeCertMonitorData = memory_->SystemHeapAlloc(4);
     auto lpKeCertMonitorData = memory_->TranslateVirtual(pKeCertMonitorData);
     memory::store_and_swap<uint32_t>(lpKeCertMonitorData, 0);
@@ -158,11 +158,11 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
   // Always set to "default.xex" (with quotes) for now.
   // TODO(gibbed): set this to the actual module name.
   std::string command_line("\"default.xex\"");
-  if (!REXCVAR_GET(cl).empty()) {
-    command_line += " " + REXCVAR_GET(cl);
+  if (!RTCVAR_GET(cl).empty()) {
+    command_line += " " + RTCVAR_GET(cl);
   }
   uint32_t command_line_length =
-      rex::align(static_cast<uint32_t>(command_line.length()) + 1, 1024u);
+      runtime::align(static_cast<uint32_t>(command_line.length()) + 1, 1024u);
   uint32_t pExLoadedCommandLine = memory_->SystemHeapAlloc(command_line_length);
   auto lpExLoadedCommandLine = memory_->TranslateVirtual(pExLoadedCommandLine);
   export_resolver_->SetVariableMapping("xboxkrnl.exe", 0x01AE, pExLoadedCommandLine);
@@ -192,7 +192,7 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
   memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 16,
                                    chrono::Clock::QueryGuestUptimeMillis());
   memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 20, 0);
-  timestamp_timer_ = rex::thread::HighResolutionTimer::CreateRepeating(
+  timestamp_timer_ = runtime::thread::HighResolutionTimer::CreateRepeating(
       std::chrono::milliseconds(1), [lpKeTimeStampBundle]() {
         memory::store_and_swap<uint32_t>(lpKeTimeStampBundle + 16,
                                          chrono::Clock::QueryGuestUptimeMillis());
@@ -227,28 +227,28 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
 }
 
 static auto& get_xboxkrnl_exports() {
-  static std::vector<rex::runtime::Export*> xboxkrnl_exports(4096);
+  static std::vector<runtime::exec::Export*> xboxkrnl_exports(4096);
   return xboxkrnl_exports;
 }
 
-rex::runtime::Export* RegisterExport_xboxkrnl(rex::runtime::Export* export_entry) {
+runtime::exec::Export* RegisterExport_xboxkrnl(runtime::exec::Export* export_entry) {
   auto& xboxkrnl_exports = get_xboxkrnl_exports();
   assert_true(export_entry->ordinal < xboxkrnl_exports.size());
   xboxkrnl_exports[export_entry->ordinal] = export_entry;
   return export_entry;
 }
 
-void XboxkrnlModule::RegisterExportTable(rex::runtime::ExportResolver* export_resolver) {
+void XboxkrnlModule::RegisterExportTable(runtime::exec::ExportResolver* export_resolver) {
   assert_not_null(export_resolver);
 
 // Build the export table used for resolution.
 #include "../export_table_pre.inc"
-  static rex::runtime::Export xboxkrnl_export_table[] = {
+  static runtime::exec::Export xboxkrnl_export_table[] = {
 #include "export_table.inc"
   };
 #include "../export_table_post.inc"
   auto& xboxkrnl_exports = get_xboxkrnl_exports();
-  for (size_t i = 0; i < rex::countof(xboxkrnl_export_table); ++i) {
+  for (size_t i = 0; i < runtime::countof(xboxkrnl_export_table); ++i) {
     auto& export_entry = xboxkrnl_export_table[i];
     assert_true(export_entry.ordinal < xboxkrnl_exports.size());
     if (!xboxkrnl_exports[export_entry.ordinal]) {
@@ -260,4 +260,4 @@ void XboxkrnlModule::RegisterExportTable(rex::runtime::ExportResolver* export_re
 
 XboxkrnlModule::~XboxkrnlModule() = default;
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl

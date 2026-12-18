@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/stfs_container_device.h>
-#include <rex/filesystem/devices/stfs_container_entry.h>
+#include <runtime/filesystem/devices/stfs_container_device.h>
+#include <runtime/filesystem/devices/stfs_container_entry.h>
 
 #include <algorithm>
 #include <queue>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/system/xio.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/system/xio.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 StfsContainerDevice::StfsContainerDevice(const std::string_view mount_path,
                                          const std::filesystem::path& host_path)
@@ -48,7 +48,7 @@ std::unique_ptr<StfsHeader> StfsContainerDevice::ReadPackageHeader(
     return nullptr;
   }
 
-  auto file = rex::filesystem::OpenFile(file_path, "rb");
+  auto file = runtime::filesystem::OpenFile(file_path, "rb");
   if (!file) {
     return nullptr;
   }
@@ -70,19 +70,19 @@ std::unique_ptr<StfsHeader> StfsContainerDevice::ReadPackageHeader(
 bool StfsContainerDevice::Initialize() {
   // Resolve a valid STFS file if a directory is given.
   if (std::filesystem::is_directory(host_path_) && !ResolveFromFolder(host_path_)) {
-    REXFS_ERROR("Could not resolve an STFS container given path {}", rex::path_to_utf8(host_path_));
+    RTFS_ERROR("Could not resolve an STFS container given path {}", runtime::path_to_utf8(host_path_));
     return false;
   }
 
   if (!std::filesystem::exists(host_path_)) {
-    REXFS_ERROR("Path to STFS container does not exist: {}", rex::path_to_utf8(host_path_));
+    RTFS_ERROR("Path to STFS container does not exist: {}", runtime::path_to_utf8(host_path_));
     return false;
   }
 
   // Open the data file(s)
   auto open_result = OpenFiles();
   if (open_result != Error::kSuccess) {
-    REXFS_ERROR("Failed to open STFS container: {}", static_cast<int>(open_result));
+    RTFS_ERROR("Failed to open STFS container: {}", static_cast<int>(open_result));
     return false;
   }
 
@@ -93,25 +93,25 @@ bool StfsContainerDevice::Initialize() {
     case XContentVolumeType::kSvod:
       return ReadSVOD() == Error::kSuccess;
     default:
-      REXFS_ERROR("Unknown XContent volume type: {}",
-                  rex::byte_swap(uint32_t(header_.metadata.volume_type.value)));
+      RTFS_ERROR("Unknown XContent volume type: {}",
+                  runtime::byte_swap(uint32_t(header_.metadata.volume_type.value)));
       return false;
   }
 }
 
 StfsContainerDevice::Error StfsContainerDevice::OpenFiles() {
   // Map the file containing the STFS Header and read it.
-  REXFS_INFO("Loading STFS header file: {}", rex::path_to_utf8(host_path_));
+  RTFS_INFO("Loading STFS header file: {}", runtime::path_to_utf8(host_path_));
 
-  auto header_file = rex::filesystem::OpenFile(host_path_, "rb");
+  auto header_file = runtime::filesystem::OpenFile(host_path_, "rb");
   if (!header_file) {
-    REXFS_ERROR("Error opening STFS header file.");
+    RTFS_ERROR("Error opening STFS header file.");
     return Error::kErrorReadError;
   }
 
   auto header_result = ReadHeaderAndVerify(header_file);
   if (header_result != Error::kSuccess) {
-    REXFS_ERROR("Error reading STFS header: {}", static_cast<int>(header_result));
+    RTFS_ERROR("Error reading STFS header: {}", static_cast<int>(header_result));
     fclose(header_file);
     files_total_size_ = 0;
     return header_result;
@@ -121,7 +121,7 @@ StfsContainerDevice::Error StfsContainerDevice::OpenFiles() {
   // we don't need to map any extra files.
   // NOTE: data_file_count is 0 for STFS and 1 for SVOD
   if (header_.metadata.data_file_count <= 1) {
-    REXFS_INFO("STFS container is a single file.");
+    RTFS_INFO("STFS container is a single file.");
     files_.emplace(std::make_pair(0, header_file));
     return Error::kSuccess;
   }
@@ -131,8 +131,8 @@ StfsContainerDevice::Error StfsContainerDevice::OpenFiles() {
   auto data_fragment_path = host_path_;
   data_fragment_path += ".data";
   if (!std::filesystem::exists(data_fragment_path)) {
-    REXFS_ERROR("STFS container is multi-file, but path {} does not exist.",
-                rex::path_to_utf8(data_fragment_path));
+    RTFS_ERROR("STFS container is multi-file, but path {} does not exist.",
+                runtime::path_to_utf8(data_fragment_path));
     return Error::kErrorFileMismatch;
   }
 
@@ -144,7 +144,7 @@ StfsContainerDevice::Error StfsContainerDevice::OpenFiles() {
             });
 
   if (fragment_files.size() != header_.metadata.data_file_count) {
-    REXFS_ERROR("SVOD expecting {} data fragments, but {} are present.",
+    RTFS_ERROR("SVOD expecting {} data fragments, but {} are present.",
                 header_.metadata.data_file_count.get(), fragment_files.size());
     return Error::kErrorFileMismatch;
   }
@@ -152,19 +152,19 @@ StfsContainerDevice::Error StfsContainerDevice::OpenFiles() {
   for (size_t i = 0; i < fragment_files.size(); i++) {
     auto& fragment = fragment_files.at(i);
     auto path = fragment.path / fragment.name;
-    auto file = rex::filesystem::OpenFile(path, "rb");
+    auto file = runtime::filesystem::OpenFile(path, "rb");
     if (!file) {
-      REXFS_INFO("Failed to map SVOD file {}.", rex::path_to_utf8(path));
+      RTFS_INFO("Failed to map SVOD file {}.", runtime::path_to_utf8(path));
       CloseFiles();
       return Error::kErrorReadError;
     }
 
-    rex::filesystem::Seek(file, 0L, SEEK_END);
-    files_total_size_ += rex::filesystem::Tell(file);
+    runtime::filesystem::Seek(file, 0L, SEEK_END);
+    files_total_size_ += runtime::filesystem::Tell(file);
     // no need to seek back, any reads from this file will seek first anyway
     files_.emplace(std::make_pair(i, file));
   }
-  REXFS_INFO("SVOD successfully mapped {} files.", fragment_files.size());
+  RTFS_INFO("SVOD successfully mapped {} files.", fragment_files.size());
   return Error::kSuccess;
 }
 
@@ -185,15 +185,15 @@ Entry* StfsContainerDevice::ResolvePath(const std::string_view path) {
   // The filesystem will have stripped our prefix off already, so the path will
   // be in the form:
   // some\PATH.foo
-  REXFS_DEBUG("StfsContainerDevice::ResolvePath({})", path);
+  RTFS_DEBUG("StfsContainerDevice::ResolvePath({})", path);
   return root_entry_->ResolvePath(path);
 }
 
 StfsContainerDevice::Error StfsContainerDevice::ReadHeaderAndVerify(FILE* header_file) {
   // Check size of the file is enough to store an STFS header
-  rex::filesystem::Seek(header_file, 0L, SEEK_END);
-  files_total_size_ = rex::filesystem::Tell(header_file);
-  rex::filesystem::Seek(header_file, 0L, SEEK_SET);
+  runtime::filesystem::Seek(header_file, 0L, SEEK_END);
+  files_total_size_ = runtime::filesystem::Tell(header_file);
+  runtime::filesystem::Seek(header_file, 0L, SEEK_SET);
 
   if (sizeof(StfsHeader) > files_total_size_) {
     return Error::kErrorTooSmall;
@@ -238,9 +238,9 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSVOD() {
     // We can expect the magic block to be located immediately after the hash
     // blocks. We also offset block address calculation by 0x1000 by shifting
     // block indices by +0x2.
-    rex::filesystem::Seek(svod_header, 0x2000, SEEK_SET);
+    runtime::filesystem::Seek(svod_header, 0x2000, SEEK_SET);
     if (fread(magic_buf, 1, countof(magic_buf), svod_header) != countof(magic_buf)) {
-      REXFS_ERROR("ReadSVOD failed to read SVOD magic at 0x2000");
+      RTFS_ERROR("ReadSVOD failed to read SVOD magic at 0x2000");
       return Error::kErrorReadError;
     }
 
@@ -248,15 +248,15 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSVOD() {
       svod_base_offset_ = 0x0000;
       magic_offset = 0x2000;
       svod_layout_ = SvodLayoutType::kEnhancedGDF;
-      REXFS_INFO("SVOD uses an EGDF layout. Magic block present at 0x2000.");
+      RTFS_INFO("SVOD uses an EGDF layout. Magic block present at 0x2000.");
     } else {
-      REXFS_ERROR("SVOD uses an EGDF layout, but the magic block was not found.");
+      RTFS_ERROR("SVOD uses an EGDF layout, but the magic block was not found.");
       return Error::kErrorFileMismatch;
     }
   } else {
-    rex::filesystem::Seek(svod_header, 0x12000, SEEK_SET);
+    runtime::filesystem::Seek(svod_header, 0x12000, SEEK_SET);
     if (fread(magic_buf, 1, countof(magic_buf), svod_header) != countof(magic_buf)) {
-      REXFS_ERROR("ReadSVOD failed to read SVOD magic at 0x12000");
+      RTFS_ERROR("ReadSVOD failed to read SVOD magic at 0x12000");
       return Error::kErrorReadError;
     }
     if (std::memcmp(magic_buf, MEDIA_MAGIC, 20) == 0) {
@@ -269,24 +269,24 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSVOD() {
 
       // Check for XSF Header
       const char* XSF_MAGIC = "XSF";
-      rex::filesystem::Seek(svod_header, 0x2000, SEEK_SET);
+      runtime::filesystem::Seek(svod_header, 0x2000, SEEK_SET);
       if (fread(magic_buf, 1, 3, svod_header) != 3) {
-        REXFS_ERROR("ReadSVOD failed to read SVOD XSF magic at 0x2000");
+        RTFS_ERROR("ReadSVOD failed to read SVOD XSF magic at 0x2000");
         return Error::kErrorReadError;
       }
       if (std::memcmp(magic_buf, XSF_MAGIC, 3) == 0) {
         svod_layout_ = SvodLayoutType::kXSF;
-        REXFS_INFO("SVOD uses an XSF layout. Magic block present at 0x12000.");
-        REXFS_INFO("Game was likely converted using a third-party tool.");
+        RTFS_INFO("SVOD uses an XSF layout. Magic block present at 0x12000.");
+        RTFS_INFO("Game was likely converted using a third-party tool.");
       } else {
         svod_layout_ = SvodLayoutType::kUnknown;
-        REXFS_INFO("SVOD appears to use an XSF layout, but no header is present.");
-        REXFS_INFO("SVOD magic block found at 0x12000");
+        RTFS_INFO("SVOD appears to use an XSF layout, but no header is present.");
+        RTFS_INFO("SVOD magic block found at 0x12000");
       }
     } else {
-      rex::filesystem::Seek(svod_header, 0xD000, SEEK_SET);
+      runtime::filesystem::Seek(svod_header, 0xD000, SEEK_SET);
       if (fread(magic_buf, 1, countof(magic_buf), svod_header) != countof(magic_buf)) {
-        REXFS_ERROR("ReadSVOD failed to read SVOD magic at 0xD000");
+        RTFS_ERROR("ReadSVOD failed to read SVOD magic at 0xD000");
         return Error::kErrorReadError;
       }
       if (std::memcmp(magic_buf, MEDIA_MAGIC, 20) == 0) {
@@ -301,22 +301,22 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSVOD() {
         // Check for single file system
         if (header_.metadata.data_file_count == 1) {
           svod_layout_ = SvodLayoutType::kSingleFile;
-          REXFS_INFO("SVOD is a single file. Magic block present at 0xD000.");
+          RTFS_INFO("SVOD is a single file. Magic block present at 0xD000.");
         } else {
           svod_layout_ = SvodLayoutType::kUnknown;
-          REXFS_ERROR(
+          RTFS_ERROR(
               "SVOD is not a single file, but the magic block was found at "
               "0xD000.");
         }
       } else {
-        REXFS_ERROR("Could not locate SVOD magic block.");
+        RTFS_ERROR("Could not locate SVOD magic block.");
         return Error::kErrorReadError;
       }
     }
   }
 
   // Parse the root directory
-  rex::filesystem::Seek(svod_header, magic_offset + 0x14, SEEK_SET);
+  runtime::filesystem::Seek(svod_header, magic_offset + 0x14, SEEK_SET);
 
   struct {
     uint32_t block;
@@ -327,7 +327,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSVOD() {
   static_assert_size(root_data, 0x10);
 
   if (fread(&root_data, sizeof(root_data), 1, svod_header) != 1) {
-    REXFS_ERROR("ReadSVOD failed to read root block data at 0x{:X}", magic_offset + 0x14);
+    RTFS_ERROR("ReadSVOD failed to read root block data at 0x{:X}", magic_offset + 0x14);
     return Error::kErrorReadError;
   }
 
@@ -360,7 +360,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadEntrySVOD(uint32_t block, ui
 
   // Read directory entry
   auto& file = files_.at(entry_file);
-  rex::filesystem::Seek(file, entry_address, SEEK_SET);
+  runtime::filesystem::Seek(file, entry_address, SEEK_SET);
 
 #pragma pack(push, 1)
   struct {
@@ -375,13 +375,13 @@ StfsContainerDevice::Error StfsContainerDevice::ReadEntrySVOD(uint32_t block, ui
 #pragma pack(pop)
 
   if (fread(&dir_entry, sizeof(dir_entry), 1, file) != 1) {
-    REXFS_ERROR("ReadEntrySVOD failed to read directory entry at 0x{:X}", entry_address);
+    RTFS_ERROR("ReadEntrySVOD failed to read directory entry at 0x{:X}", entry_address);
     return Error::kErrorReadError;
   }
 
   auto name_buffer = std::make_unique<char[]>(dir_entry.name_length);
   if (fread(name_buffer.get(), 1, dir_entry.name_length, file) != dir_entry.name_length) {
-    REXFS_ERROR("ReadEntrySVOD failed to read directory entry name at 0x{:X}", entry_address);
+    RTFS_ERROR("ReadEntrySVOD failed to read directory entry name at 0x{:X}", entry_address);
     return Error::kErrorReadError;
   }
 
@@ -425,7 +425,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadEntrySVOD(uint32_t block, ui
     // Entry is a file
     entry->attributes_ = kFileAttributeNormal | kFileAttributeReadOnly;
     entry->size_ = dir_entry.length;
-    entry->allocation_size_ = rex::round_up(dir_entry.length, kBlockSize);
+    entry->allocation_size_ = runtime::round_up(dir_entry.length, kBlockSize);
     entry->data_offset_ = data_address;
     entry->data_size_ = dir_entry.length;
     entry->block_ = dir_entry.data_block;
@@ -436,7 +436,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadEntrySVOD(uint32_t block, ui
     // Fill in all block records, sector by sector.
     if (entry->attributes() & system::X_FILE_ATTRIBUTE_NORMAL) {
       uint32_t block_index = dir_entry.data_block;
-      size_t remaining_size = rex::round_up(dir_entry.length, 0x800);
+      size_t remaining_size = runtime::round_up(dir_entry.length, 0x800);
 
       size_t last_record = -1;
       size_t last_offset = -1;
@@ -553,10 +553,10 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
   size_t n = 0;
   for (n = 0; n < descriptor.file_table_block_count; n++) {
     auto offset = BlockToOffsetSTFS(table_block_index);
-    rex::filesystem::Seek(file, offset, SEEK_SET);
+    runtime::filesystem::Seek(file, offset, SEEK_SET);
 
     if (fread(&directory, sizeof(StfsDirectoryBlock), 1, file) != 1) {
-      REXFS_ERROR("ReadSTFS failed to read directory block at 0x{:X}", offset);
+      RTFS_ERROR("ReadSTFS failed to read directory block at 0x{:X}", offset);
       return Error::kErrorReadError;
     }
 
@@ -575,7 +575,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
         parent_entry = root_entry;
       } else {
         if (dir_entry.directory_index >= all_entries.size()) {
-          REXFS_ERROR("STFS directory entry {} has invalid parent index {}", name,
+          RTFS_ERROR("STFS directory entry {} has invalid parent index {}", name,
                       dir_entry.directory_index.get());
           return Error::kErrorDamagedFile;
         }
@@ -592,7 +592,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
         entry->data_size_ = dir_entry.length;
       }
       entry->size_ = dir_entry.length;
-      entry->allocation_size_ = rex::round_up(dir_entry.length, kBlockSize);
+      entry->allocation_size_ = runtime::round_up(dir_entry.length, kBlockSize);
 
       entry->create_timestamp_ = decode_fat_timestamp(dir_entry.create_date, dir_entry.create_time);
       entry->write_timestamp_ =
@@ -615,7 +615,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
           remaining_size -= block_size;
           auto block_hash = GetBlockHash(block_index);
           if (!block_hash) {
-            REXFS_ERROR("STFS failed to read block hash for entry {} block {}", name,
+            RTFS_ERROR("STFS failed to read block hash for entry {} block {}", name,
                         block_index);
             return Error::kErrorReadError;
           }
@@ -624,7 +624,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
 
         if (remaining_size) {
           // Loop above must have exited prematurely, bad hash tables?
-          REXFS_ERROR(
+          RTFS_ERROR(
               "STFS file {} only found {} bytes for file, expected {} ({} "
               "bytes missing)",
               name, dir_entry.length.get() - remaining_size, dir_entry.length.get(),
@@ -635,7 +635,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
         // Check that the number of blocks retrieved from hash entries matches
         // the block count read from the file entry
         if (entry->block_list_.size() != dir_entry.allocated_data_blocks()) {
-          REXFS_ERROR(
+          RTFS_ERROR(
               "STFS failed to read correct block-chain for entry {}, read {} "
               "blocks, expected {}",
               entry->name_, entry->block_list_.size(), dir_entry.allocated_data_blocks());
@@ -648,7 +648,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
 
     auto block_hash = GetBlockHash(table_block_index);
     if (!block_hash) {
-      REXFS_ERROR("STFS failed to read file table block hash for block {}", table_block_index);
+      RTFS_ERROR("STFS failed to read file table block hash for block {}", table_block_index);
       return Error::kErrorReadError;
     }
     table_block_index = block_hash->level0_next_block();
@@ -658,7 +658,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
   }
 
   if (n + 1 != descriptor.file_table_block_count) {
-    REXFS_ERROR("STFS read {} file table blocks, but STFS headers expected {}!", n + 1,
+    RTFS_ERROR("STFS read {} file table blocks, but STFS headers expected {}!", n + 1,
                 descriptor.file_table_block_count);
     return Error::kErrorDamagedFile;
   }
@@ -671,7 +671,7 @@ size_t StfsContainerDevice::StfsBaseOffset() const {
   // rounds to 0xA000, but the hash tables still begin at the standard 0xB000
   // backing offset. Using the smaller value makes the directory reader consume
   // hash bytes as file-table entries.
-  return std::max<size_t>(0xB000, rex::round_up(header_.header.header_size, kBlockSize));
+  return std::max<size_t>(0xB000, runtime::round_up(header_.header.header_size, kBlockSize));
 }
 
 size_t StfsContainerDevice::BlockToOffsetSTFS(uint64_t block_index) const {
@@ -759,11 +759,11 @@ const StfsHashEntry* StfsContainerDevice::GetBlockHash(uint32_t block_index) {
             auto hash_offset_lv2 = BlockToHashBlockOffsetSTFS(block_index, 2);
 
             if (!cached_hash_tables_.count(hash_offset_lv2)) {
-              rex::filesystem::Seek(file, hash_offset_lv2 + secondary_table_offset, SEEK_SET);
+              runtime::filesystem::Seek(file, hash_offset_lv2 + secondary_table_offset, SEEK_SET);
 
               StfsHashTable table_lv2;
               if (fread(&table_lv2, sizeof(StfsHashTable), 1, file) != 1) {
-                REXFS_ERROR("GetBlockHash failed to read level2 hash table at 0x{:X}",
+                RTFS_ERROR("GetBlockHash failed to read level2 hash table at 0x{:X}",
                             hash_offset_lv2 + secondary_table_offset);
                 return nullptr;
               }
@@ -775,11 +775,11 @@ const StfsHashEntry* StfsContainerDevice::GetBlockHash(uint32_t block_index) {
             secondary_table_offset = record_data->levelN_active_index() ? kBlockSize : 0;
           }
 
-          rex::filesystem::Seek(file, hash_offset_lv1 + secondary_table_offset, SEEK_SET);
+          runtime::filesystem::Seek(file, hash_offset_lv1 + secondary_table_offset, SEEK_SET);
 
           StfsHashTable table_lv1;
           if (fread(&table_lv1, sizeof(StfsHashTable), 1, file) != 1) {
-            REXFS_ERROR("GetBlockHash failed to read level1 hash table at 0x{:X}",
+            RTFS_ERROR("GetBlockHash failed to read level1 hash table at 0x{:X}",
                         hash_offset_lv1 + secondary_table_offset);
             return nullptr;
           }
@@ -792,11 +792,11 @@ const StfsHashEntry* StfsContainerDevice::GetBlockHash(uint32_t block_index) {
       }
     }
 
-    rex::filesystem::Seek(file, hash_offset_lv0 + secondary_table_offset, SEEK_SET);
+    runtime::filesystem::Seek(file, hash_offset_lv0 + secondary_table_offset, SEEK_SET);
 
     StfsHashTable table_lv0;
     if (fread(&table_lv0, sizeof(StfsHashTable), 1, file) != 1) {
-      REXFS_ERROR("GetBlockHash failed to read level0 hash table at 0x{:X}",
+      RTFS_ERROR("GetBlockHash failed to read level0 hash table at 0x{:X}",
                   (hash_offset_lv0 + secondary_table_offset));
       return nullptr;
     }
@@ -840,7 +840,7 @@ bool StfsContainerDevice::ResolveFromFolder(const std::filesystem::path& path) {
       if (magic == XContentPackageType::kCon || magic == XContentPackageType::kLive ||
           magic == XContentPackageType::kPirs) {
         host_path_ = current_file.path / current_file.name;
-        REXFS_INFO("STFS Package found: {}", rex::path_to_utf8(host_path_));
+        RTFS_INFO("STFS Package found: {}", runtime::path_to_utf8(host_path_));
         return true;
       }
     }
@@ -853,4 +853,4 @@ bool StfsContainerDevice::ResolveFromFolder(const std::filesystem::path& path) {
   return true;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <iterator>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/linked_type_descriptor_set_allocator.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/linked_type_descriptor_set_allocator.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -102,7 +102,7 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
     VkDescriptorPool dedicated_descriptor_pool;
     if (dfn.vkCreateDescriptorPool(device, &dedicated_descriptor_pool_create_info, nullptr,
                                    &dedicated_descriptor_pool) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "LinkedTypeDescriptorSetAllocator: Failed to create a dedicated "
           "descriptor pool for a descriptor set that is too large for a pool "
           "page");
@@ -111,7 +111,7 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
     descriptor_set_allocate_info.descriptorPool = dedicated_descriptor_pool;
     if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info, &descriptor_set) !=
         VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "LinkedTypeDescriptorSetAllocator: Failed to allocate descriptors in "
           "a dedicated pool");
       dfn.vkDestroyDescriptorPool(device, dedicated_descriptor_pool, nullptr);
@@ -330,13 +330,13 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
   VkDescriptorPool new_descriptor_pool;
   if (dfn.vkCreateDescriptorPool(device, &new_descriptor_pool_create_info, nullptr,
                                  &new_descriptor_pool) != VK_SUCCESS) {
-    REXLOG_ERROR("LinkedTypeDescriptorSetAllocator: Failed to create a descriptor pool");
+    RTLOG_ERROR("LinkedTypeDescriptorSetAllocator: Failed to create a descriptor pool");
     return VK_NULL_HANDLE;
   }
   descriptor_set_allocate_info.descriptorPool = new_descriptor_pool;
   if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info, &descriptor_set) !=
       VK_SUCCESS) {
-    REXLOG_ERROR("LinkedTypeDescriptorSetAllocator: Failed to allocate descriptors");
+    RTLOG_ERROR("LinkedTypeDescriptorSetAllocator: Failed to allocate descriptors");
     dfn.vkDestroyDescriptorPool(device, new_descriptor_pool, nullptr);
     return VK_NULL_HANDLE;
   }
@@ -381,4 +381,4 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

@@ -6,24 +6,24 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstring>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/exception_handler.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/platform.h>
-#include <rex/system/mmio_handler.h>
-#include <rex/types.h>
+#include <runtime/assert.h>
+#include <runtime/exception_handler.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/platform.h>
+#include <runtime/system/mmio_handler.h>
+#include <runtime/types.h>
 
-using namespace rex::arch;
+using namespace runtime::arch;
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 MMIOHandler* MMIOHandler::global_handler_ = nullptr;
 
@@ -48,7 +48,7 @@ std::unique_ptr<MMIOHandler> MMIOHandler::Install(uint8_t* virtual_membase,
       host_to_guest_virtual_context, access_violation_callback, access_violation_callback_context));
 
   // Install exception handler for memory coherence (SharedMemory write tracking).
-  // Note: MMIO operations are handled at the recompiler level via REX_MM_LOAD/STORE
+  // Note: MMIO operations are handled at the recompiler level via RT_MM_LOAD/STORE
   // macros that call CheckLoad/CheckStore directly.
   arch::ExceptionHandler::Install(ExceptionCallbackThunk, handler.get());
 
@@ -75,7 +75,7 @@ MMIOHandler::~MMIOHandler() {
   if (global_handler_ == this) {
     global_handler_ = nullptr;
   } else {
-    REXLOG_ERROR("~MMIOHandler: global_handler_ does not match this instance");
+    RTLOG_ERROR("~MMIOHandler: global_handler_ does not match this instance");
   }
 }
 
@@ -125,11 +125,11 @@ bool MMIOHandler::CheckStore(uint32_t virtual_address, uint32_t value) {
 
 bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded_out) {
   std::memset(&decoded_out, 0, sizeof(decoded_out));
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
   uint8_t i = 0;  // Current byte decode index.
-  uint8_t rex = 0;
+  uint8_t runtime = 0;
   if ((p[i] & 0xF0) == 0x40) {
-    rex = p[0];
+    runtime = p[0];
     ++i;
   }
   if (p[i] == 0x0F && p[i + 1] == 0x38 && p[i + 2] == 0xF1) {
@@ -183,10 +183,10 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
     return false;
   }
 
-  uint8_t rex_b = rex & 0b0001;
-  uint8_t rex_x = rex & 0b0010;
-  uint8_t rex_r = rex & 0b0100;
-  uint8_t rex_w = rex & 0b1000;
+  uint8_t rt_b = runtime & 0b0001;
+  uint8_t rt_x = runtime & 0b0010;
+  uint8_t rt_r = runtime & 0b0100;
+  uint8_t rt_w = runtime & 0b1000;
 
   // http://www.sandpile.org/x86/opc_rm.htm
   // http://www.sandpile.org/x86/opc_sib.htm
@@ -194,7 +194,7 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
   uint8_t mod = (modrm & 0b11000000) >> 6;
   uint8_t reg = (modrm & 0b00111000) >> 3;
   uint8_t rm = (modrm & 0b00000111);
-  decoded_out.value_reg = reg + (rex_r ? 8 : 0);
+  decoded_out.value_reg = reg + (rt_r ? 8 : 0);
   decoded_out.mem_has_base = false;
   decoded_out.mem_base_reg = 0;
   decoded_out.mem_has_index = false;
@@ -212,11 +212,11 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
         return false;
       }
       decoded_out.mem_has_base = true;
-      decoded_out.mem_base_reg = rm + (rex_b ? 8 : 0);
+      decoded_out.mem_base_reg = rm + (rt_b ? 8 : 0);
       break;
     default:
       decoded_out.mem_has_base = true;
-      decoded_out.mem_base_reg = rm + (rex_b ? 8 : 0);
+      decoded_out.mem_base_reg = rm + (rt_b ? 8 : 0);
       break;
   }
   if (has_sib) {
@@ -230,7 +230,7 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
         break;
       default:
         decoded_out.mem_has_index = true;
-        decoded_out.mem_index_reg = sib_index + (rex_x ? 8 : 0);
+        decoded_out.mem_index_reg = sib_index + (rt_x ? 8 : 0);
         decoded_out.mem_index_size = sizeof(uint64_t);
         break;
     }
@@ -241,7 +241,7 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
         return false;
       default:
         decoded_out.mem_has_base = true;
-        decoded_out.mem_base_reg = sib_base + (rex_b ? 8 : 0);
+        decoded_out.mem_base_reg = sib_base + (rt_b ? 8 : 0);
         break;
     }
   }
@@ -264,7 +264,7 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
   decoded_out.length = i;
   return true;
 
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
   decoded_out.length = sizeof(uint32_t);
   uint32_t instruction = *reinterpret_cast<const uint32_t*>(p);
 
@@ -361,7 +361,7 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
 #else
 #error TryDecodeLoadStore not implemented for the target CPU architecture.
   return false;
-#endif  // REX_ARCH
+#endif  // RT_ARCH
 }
 
 bool MMIOHandler::ExceptionCallbackThunk(arch::Exception* ex, void* data) {
@@ -431,7 +431,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
   auto p = reinterpret_cast<const uint8_t*>(rip);
   DecodedLoadStore decoded_load_store;
   if (!TryDecodeLoadStore(p, decoded_load_store)) {
-    REXLOG_ERROR("Unable to decode MMIO load or store instruction at {:p}",
+    RTLOG_ERROR("Unable to decode MMIO load or store instruction at {:p}",
                  static_cast<const void*>(p));
     assert_always("Unknown MMIO instruction type");
     return false;
@@ -439,7 +439,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
 
   arch::HostThreadContext& thread_context = *ex->thread_context();
 
-#if REX_ARCH_ARM64
+#if RT_ARCH_ARM64
   // Preserve the base address with the pre- or the post-index offset to write
   // it after writing the result (since the base address register and the
   // register to load to may be the same, in which case it should receive the
@@ -454,7 +454,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
     }
     mem_base_writeback_address += decoded_load_store.mem_base_writeback_offset;
   }
-#endif  // REX_ARCH_ARM64
+#endif  // RT_ARCH_ARM64
 
   uint8_t value_reg = decoded_load_store.value_reg;
   if (decoded_load_store.is_load) {
@@ -463,11 +463,11 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
     uint32_t value = range->read(nullptr, range->callback_context, fault_guest_virtual_address);
     if (!decoded_load_store.byte_swap) {
       // We swap only if it's not a movbe, as otherwise we are swapping twice.
-      value = rex::byte_swap(value);
+      value = runtime::byte_swap(value);
     }
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
     ex->ModifyIntRegister(value_reg) = value;
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
     if (value_reg >= DecodedLoadStore::kArm64ValueRegX0 &&
         value_reg <= (DecodedLoadStore::kArm64ValueRegX0 + 30)) {
       ex->ModifyXRegister(value_reg - DecodedLoadStore::kArm64ValueRegX0) = value;
@@ -480,16 +480,16 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
     }
 #else
 #error Register value writing not implemented for the target CPU architecture.
-#endif  // REX_ARCH
+#endif  // RT_ARCH
   } else {
     // Store of a register value - read register, swap, write to range.
     uint32_t value;
     if (decoded_load_store.is_constant) {
       value = uint32_t(decoded_load_store.constant);
     } else {
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
       value = uint32_t(thread_context.int_registers[value_reg]);
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
       if (value_reg >= DecodedLoadStore::kArm64ValueRegX0 &&
           value_reg <= (DecodedLoadStore::kArm64ValueRegX0 + 30)) {
         value = uint32_t(thread_context.x[value_reg - DecodedLoadStore::kArm64ValueRegX0]);
@@ -502,16 +502,16 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
       }
 #else
 #error Register value reading not implemented for the target CPU architecture.
-#endif  // REX_ARCH
+#endif  // RT_ARCH
       if (!decoded_load_store.byte_swap) {
         // We swap only if it's not a movbe, as otherwise we are swapping twice.
-        value = rex::byte_swap(value);
+        value = runtime::byte_swap(value);
       }
     }
     range->write(nullptr, range->callback_context, fault_guest_virtual_address, value);
   }
 
-#if REX_ARCH_ARM64
+#if RT_ARCH_ARM64
   // Write the base address with the pre- or the post-index offset, overwriting
   // the register to load to if it's the same.
   if (decoded_load_store.mem_has_base && decoded_load_store.mem_base_writeback) {
@@ -522,7 +522,7 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
       ex->ModifyXRegister(decoded_load_store.mem_base_reg) = mem_base_writeback_address;
     }
   }
-#endif  // REX_ARCH_ARM64
+#endif  // RT_ARCH_ARM64
 
   // Advance RIP to the next instruction so that we resume properly.
   ex->set_resume_pc(rip + decoded_load_store.length);
@@ -530,4 +530,4 @@ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {
   return true;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

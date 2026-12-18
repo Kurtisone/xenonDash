@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <array>
@@ -18,12 +18,12 @@
 
 #include <SPIRV/GLSL.std.450.h>
 
-#include <rex/assert.h>
-#include <rex/graphics/format/ucode.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/format/ucode.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   if (!export_eM) {
@@ -87,7 +87,7 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   auto for_each_eM = [&](std::function<void(uint32_t eM_index)> fn) {
     uint8_t eM_remaining = export_eM;
     uint32_t eM_index;
-    while (rex::bit_scan_forward(eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(eM_remaining, &eM_index)) {
       eM_remaining &= ~(uint8_t(1) << eM_index);
       fn(eM_index);
     }
@@ -850,4 +850,4 @@ void SpirvShaderTranslator::ExportToMemory(uint8_t export_eM) {
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

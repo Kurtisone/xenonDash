@@ -26,7 +26,7 @@
 // methods are render-thread-only per the interface contract (no locks
 // taken on the caches they touch).
 
-#include <rex/graphics/vulkan/native_rhi_vulkan.h>
+#include <runtime/graphics/vulkan/native_rhi_vulkan.h>
 
 #include <algorithm>
 #include <chrono>
@@ -38,13 +38,13 @@
 #include <utility>
 #include <vector>
 
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/mem_alloc.h>
-#include <rex/ui/vulkan/presenter.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/mem_alloc.h>
+#include <runtime/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 namespace {
 
 using nrhi::Backend;
@@ -540,7 +540,7 @@ class NrDeviceVulkan : public nrhi::Device {
     if (allocator_ == VK_NULL_HANDLE ||
         vmaCreateBuffer(allocator_, &ring_info, &ring_alloc_info, &ring_buffer_,
                         &ring_allocation_, &ring_result_info) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: root-constant ring UBO creation failed");
+      RTLOG_ERROR("nrhi-vulkan: root-constant ring UBO creation failed");
       ring_buffer_ = VK_NULL_HANDLE;
     } else {
       ring_mapping_ = static_cast<uint8_t*>(ring_result_info.pMappedData);
@@ -575,7 +575,7 @@ class NrDeviceVulkan : public nrhi::Device {
     // below: views before their images.
     if (!live_buffers_.empty() || !live_textures_.empty() || !live_views_.empty() ||
         !live_pipelines_.empty() || !live_shaders_.empty()) {
-      REXLOG_INFO(
+      RTLOG_INFO(
           "nrhi-vulkan: releasing app-held objects at device destruction "
           "(buffers={} textures={} views={} pipelines={} shaders={})",
           live_buffers_.size(), live_textures_.size(), live_views_.size(),
@@ -725,7 +725,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VmaAllocationInfo result_info = {};
     if (vmaCreateBuffer(allocator_, &info, &alloc_info, &buffer, &allocation, &result_info) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: buffer creation failed ({} bytes, heap {})", desc.size,
+      RTLOG_ERROR("nrhi-vulkan: buffer creation failed ({} bytes, heap {})", desc.size,
                    uint32_t(desc.heap));
       return nullptr;
     }
@@ -733,7 +733,7 @@ class NrDeviceVulkan : public nrhi::Device {
     vmaGetAllocationMemoryProperties(allocator_, allocation, &mem_flags);
     const bool mem_dl = (mem_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
     if (desc.heap == HeapKind::kDefault && !mem_dl) {
-      REXLOG_WARN("nrhi-vulkan: DEFAULT-heap buffer ({} bytes) landed in HOST memory (flags {:#x})",
+      RTLOG_WARN("nrhi-vulkan: DEFAULT-heap buffer ({} bytes) landed in HOST memory (flags {:#x})",
                   desc.size, uint32_t(mem_flags));
     }
     if (desc.heap == HeapKind::kUpload) {
@@ -791,7 +791,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VmaAllocation allocation = VK_NULL_HANDLE;
     if (vmaCreateImage(allocator_, &info, &alloc_info, &image, &allocation, nullptr) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: texture creation failed ({}x{} fmt {})", desc.width, desc.height,
+      RTLOG_ERROR("nrhi-vulkan: texture creation failed ({}x{} fmt {})", desc.width, desc.height,
                    uint32_t(desc.format));
       return nullptr;
     }
@@ -799,7 +799,7 @@ class NrDeviceVulkan : public nrhi::Device {
       VkMemoryPropertyFlags mem_flags = 0;
       vmaGetAllocationMemoryProperties(allocator_, allocation, &mem_flags);
       if (!(mem_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
-        REXLOG_WARN(
+        RTLOG_WARN(
             "nrhi-vulkan: texture ({}x{} fmt {} samples {}) landed in HOST memory (flags {:#x})",
             desc.width, desc.height, uint32_t(desc.format), desc.sample_count,
             uint32_t(mem_flags));
@@ -1019,7 +1019,7 @@ class NrDeviceVulkan : public nrhi::Device {
     const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device_->functions();
     VkImageView view = VK_NULL_HANDLE;
     if (dfn.vkCreateImageView(vulkan_device_->device(), &info, nullptr, &view) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: texture view creation failed");
+      RTLOG_ERROR("nrhi-vulkan: texture view creation failed");
       return nullptr;
     }
     auto* v = new NrTextureViewVulkan();
@@ -1066,7 +1066,7 @@ class NrDeviceVulkan : public nrhi::Device {
       sampler_info.maxLod = VK_LOD_CLAMP_NONE;
       VkSampler sampler = VK_NULL_HANDLE;
       if (dfn.vkCreateSampler(device, &sampler_info, nullptr, &sampler) != VK_SUCCESS) {
-        REXLOG_ERROR("nrhi-vulkan: immutable sampler creation failed");
+        RTLOG_ERROR("nrhi-vulkan: immutable sampler creation failed");
       }
       samplers.push_back(sampler);
     }
@@ -1128,7 +1128,7 @@ class NrDeviceVulkan : public nrhi::Device {
     set_layout_info.pBindings = set0_bindings.data();
     if (dfn.vkCreateDescriptorSetLayout(device, &set_layout_info, nullptr, &layout->set0_layout) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: set-0 descriptor set layout creation failed");
+      RTLOG_ERROR("nrhi-vulkan: set-0 descriptor set layout creation failed");
     }
 
     // Sets 1..N: one per kTextureTable param, SAMPLED_IMAGE bindings
@@ -1151,7 +1151,7 @@ class NrDeviceVulkan : public nrhi::Device {
       VkDescriptorSetLayout table_layout = VK_NULL_HANDLE;
       if (dfn.vkCreateDescriptorSetLayout(device, &table_layout_info, nullptr, &table_layout) !=
           VK_SUCCESS) {
-        REXLOG_ERROR("nrhi-vulkan: texture-table descriptor set layout creation failed");
+        RTLOG_ERROR("nrhi-vulkan: texture-table descriptor set layout creation failed");
       }
       layout->table_layouts.push_back(table_layout);
     }
@@ -1167,7 +1167,7 @@ class NrDeviceVulkan : public nrhi::Device {
     pipeline_layout_info.pSetLayouts = all_layouts.data();
     if (dfn.vkCreatePipelineLayout(device, &pipeline_layout_info, nullptr,
                                    &layout->pipeline_layout) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: pipeline layout creation failed");
+      RTLOG_ERROR("nrhi-vulkan: pipeline layout creation failed");
       layouts_.push_back(layout);
       return nullptr;
     }
@@ -1177,7 +1177,7 @@ class NrDeviceVulkan : public nrhi::Device {
 
   nrhi::Shader* CreateShader(const nrhi::ShaderDesc& desc) override {
     if (desc.spirv == nullptr || desc.spirv_size_bytes == 0) {
-      REXLOG_ERROR("nrhi-vulkan: no SPIR-V blob for {}:{}",
+      RTLOG_ERROR("nrhi-vulkan: no SPIR-V blob for {}:{}",
                    desc.name != nullptr ? desc.name : "?",
                    desc.entry_point != nullptr ? desc.entry_point : "?");
       return nullptr;
@@ -1185,7 +1185,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VkShaderModule module =
         ui::vulkan::util::CreateShaderModule(vulkan_device_, desc.spirv, desc.spirv_size_bytes);
     if (module == VK_NULL_HANDLE) {
-      REXLOG_ERROR("nrhi-vulkan: shader module creation failed ({}:{})",
+      RTLOG_ERROR("nrhi-vulkan: shader module creation failed ({}:{})",
                    desc.name != nullptr ? desc.name : "?",
                    desc.entry_point != nullptr ? desc.entry_point : "?");
       return nullptr;
@@ -1228,7 +1228,7 @@ class NrDeviceVulkan : public nrhi::Device {
     pipeline->sample_count = desc.sample_count;
     pipeline->list_pipeline = BuildPipeline(*pipeline, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     if (pipeline->list_pipeline == VK_NULL_HANDLE) {
-      REXLOG_ERROR("nrhi-vulkan: graphics pipeline creation failed");
+      RTLOG_ERROR("nrhi-vulkan: graphics pipeline creation failed");
       delete pipeline;
       return nullptr;
     }
@@ -1238,7 +1238,7 @@ class NrDeviceVulkan : public nrhi::Device {
     // a driver crash on gameplay load).
     pipeline->strip_pipeline = BuildPipeline(*pipeline, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
     if (pipeline->strip_pipeline == VK_NULL_HANDLE) {
-      REXLOG_ERROR("nrhi-vulkan: strip pipeline creation failed");
+      RTLOG_ERROR("nrhi-vulkan: strip pipeline creation failed");
       DestroyDeferred(static_cast<nrhi::Pipeline*>(pipeline));
       return nullptr;
     }
@@ -1302,7 +1302,7 @@ class NrDeviceVulkan : public nrhi::Device {
         std::lock_guard<std::mutex> lock(mutex_);
         retired_backlog = retired_.size();
       }
-      REXLOG_INFO(
+      RTLOG_INFO(
           "nrhi-vulkan mem: {} | bufs upload dl={}MB host={}MB, default dl={}MB host={}MB | "
           "retired={} | ring peak={}KB ovf={}",
           line, g_buf_bytes_upload_dl.load(std::memory_order_relaxed) >> 20,
@@ -1381,7 +1381,7 @@ class NrDeviceVulkan : public nrhi::Device {
         s_window_count = 0;
       }
       if (++s_window_count <= 8) {
-        REXLOG_INFO(
+        RTLOG_INFO(
             "nrhi-vulkan: SLOW frame {}us: pass_open={}us/{} flush={}us/{} copies={}us/{} "
             "table_miss={}us/{} set0_miss={}us/{} view_destroy={}us/{} view_create={}us/{} "
             "const={}us/{} pso={}us/{} drain={}us/{}",
@@ -1428,7 +1428,7 @@ class NrDeviceVulkan : public nrhi::Device {
         ++ring_overflow_hops_;
         ++ring_overflow_count_;
         if (ring_overflow_count_ == 1 || (ring_overflow_count_ & 1023u) == 0) {
-          REXLOG_INFO(
+          RTLOG_INFO(
               "nrhi-vulkan: root-constant region overflow (> {} bytes this frame), "
               "continuing in idle region (hop {}/{}, n={})",
               kRingRegionSize, ring_overflow_hops_, kRingOverflowRegions,
@@ -1440,7 +1440,7 @@ class NrDeviceVulkan : public nrhi::Device {
         // region's start. A visual glitch beats a crash.
         if (!ring_wrap_logged_) {
           ring_wrap_logged_ = true;
-          REXLOG_ERROR(
+          RTLOG_ERROR(
               "nrhi-vulkan: root-constant ring exhausted past every overflow region "
               "({} bytes/frame), wrapping - constants may glitch this session",
               kRingRegionSize * (1 + kRingOverflowRegions));
@@ -1484,7 +1484,7 @@ class NrDeviceVulkan : public nrhi::Device {
     info.subresourceRange.layerCount = 1;
     if (vulkan_device_->functions().vkCreateImageView(vulkan_device_->device(), &info, nullptr,
                                                       &t->attachment_view) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: attachment view creation failed");
+      RTLOG_ERROR("nrhi-vulkan: attachment view creation failed");
       t->attachment_view = VK_NULL_HANDLE;
     }
     t->attachment_view_owned = true;
@@ -1574,7 +1574,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VkRenderPass render_pass = VK_NULL_HANDLE;
     if (vulkan_device_->functions().vkCreateRenderPass(vulkan_device_->device(), &info, nullptr,
                                                        &render_pass) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: render pass creation failed");
+      RTLOG_ERROR("nrhi-vulkan: render pass creation failed");
       return VK_NULL_HANDLE;
     }
     render_passes_.emplace(key, render_pass);
@@ -1603,7 +1603,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     if (vulkan_device_->functions().vkCreateFramebuffer(vulkan_device_->device(), &info, nullptr,
                                                         &framebuffer) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: framebuffer creation failed");
+      RTLOG_ERROR("nrhi-vulkan: framebuffer creation failed");
       return VK_NULL_HANDLE;
     }
     framebuffers_.emplace(key, framebuffer);
@@ -1829,12 +1829,12 @@ class NrDeviceVulkan : public nrhi::Device {
       pool_info.pPoolSizes = sizes;
       VkDescriptorPool pool = VK_NULL_HANDLE;
       if (dfn.vkCreateDescriptorPool(device, &pool_info, nullptr, &pool) != VK_SUCCESS) {
-        REXLOG_ERROR("nrhi-vulkan: descriptor pool creation failed");
+        RTLOG_ERROR("nrhi-vulkan: descriptor pool creation failed");
         return false;
       }
       descriptor_pools_.push_back(pool);
     }
-    REXLOG_ERROR("nrhi-vulkan: descriptor set allocation failed");
+    RTLOG_ERROR("nrhi-vulkan: descriptor set allocation failed");
     return false;
   }
 
@@ -1901,7 +1901,7 @@ class NrDeviceVulkan : public nrhi::Device {
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     if (vmaCreateImage(allocator_, &image_info, &alloc_info, &white_image_, &white_allocation_,
                        nullptr) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: white fallback image creation failed");
+      RTLOG_ERROR("nrhi-vulkan: white fallback image creation failed");
       return;
     }
 
@@ -1919,7 +1919,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VmaAllocationInfo staging_result = {};
     if (vmaCreateBuffer(allocator_, &staging_info, &staging_alloc_info, &white_staging_,
                         &white_staging_allocation_, &staging_result) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: white fallback staging buffer creation failed");
+      RTLOG_ERROR("nrhi-vulkan: white fallback staging buffer creation failed");
       return;
     }
     const uint32_t white = 0xFFFFFFFFu;
@@ -1951,7 +1951,7 @@ class NrDeviceVulkan : public nrhi::Device {
     view_info.subresourceRange = range;
     if (vulkan_device_->functions().vkCreateImageView(vulkan_device_->device(), &view_info,
                                                       nullptr, &white_view_) != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: white fallback view creation failed");
+      RTLOG_ERROR("nrhi-vulkan: white fallback view creation failed");
       white_view_ = VK_NULL_HANDLE;
     }
   }
@@ -2013,7 +2013,7 @@ class NrDeviceVulkan : public nrhi::Device {
         static bool depth_clamp_unsupported_logged = false;
         if (!depth_clamp_unsupported_logged) {
           depth_clamp_unsupported_logged = true;
-          REXLOG_ERROR(
+          RTLOG_ERROR(
               "nrhi-vulkan: pipeline wants depth clamp (depth_clip=false) but the device has no "
               "depthClamp feature; using depth clipping");
         }
@@ -2087,7 +2087,7 @@ class NrDeviceVulkan : public nrhi::Device {
     VkResult result = dfn.vkCreateGraphicsPipelines(vulkan_device_->device(), VK_NULL_HANDLE, 1,
                                                     &info, nullptr, &pipeline);
     if (result != VK_SUCCESS) {
-      REXLOG_ERROR("nrhi-vulkan: vkCreateGraphicsPipelines failed ({}, vs '{}' ps '{}')",
+      RTLOG_ERROR("nrhi-vulkan: vkCreateGraphicsPipelines failed ({}, vs '{}' ps '{}')",
                    int32_t(result), p.vs_entry, p.ps_entry);
       return VK_NULL_HANDLE;
     }
@@ -2181,7 +2181,7 @@ void NrCmdVulkan::ResetFrameState() {
     // Should have been closed by the previous EndFrame - close in the
     // current command stream is impossible (different submission), so just
     // drop the flag.
-    REXLOG_ERROR("nrhi-vulkan: render pass leaked across frames (state dropped)");
+    RTLOG_ERROR("nrhi-vulkan: render pass leaked across frames (state dropped)");
     render_pass_open_ = false;
   }
 }
@@ -2251,7 +2251,7 @@ bool NrCmdVulkan::EnsureRenderPassOpen() {
     static bool no_targets_logged = false;
     if (!no_targets_logged) {
       no_targets_logged = true;
-      REXLOG_ERROR("nrhi-vulkan: draw with no render targets latched");
+      RTLOG_ERROR("nrhi-vulkan: draw with no render targets latched");
     }
     return false;
   }
@@ -2694,32 +2694,32 @@ void NrCmdVulkan::FlushBarriers() {
   device->cp()->SubmitBarriers(true);
 }
 
-rex::perf::DrawBucket ProfileStageBucket(nrhi::ProfileStage stage) {
+runtime::perf::DrawBucket ProfileStageBucket(nrhi::ProfileStage stage) {
   switch (stage) {
     case nrhi::ProfileStage::kCommit:
-      return rex::perf::DrawBucket::kNativeCommit;
+      return runtime::perf::DrawBucket::kNativeCommit;
     case nrhi::ProfileStage::kShadow:
-      return rex::perf::DrawBucket::kNativeShadow;
+      return runtime::perf::DrawBucket::kNativeShadow;
     case nrhi::ProfileStage::kStaticSun:
-      return rex::perf::DrawBucket::kNativeSun;
+      return runtime::perf::DrawBucket::kNativeSun;
     case nrhi::ProfileStage::kMain:
-      return rex::perf::DrawBucket::kNativeMain;
+      return runtime::perf::DrawBucket::kNativeMain;
     case nrhi::ProfileStage::kResolve:
-      return rex::perf::DrawBucket::kNativeResolve;
+      return runtime::perf::DrawBucket::kNativeResolve;
     case nrhi::ProfileStage::kAmbientOcclusion:
-      return rex::perf::DrawBucket::kNativeAo;
+      return runtime::perf::DrawBucket::kNativeAo;
     case nrhi::ProfileStage::kSsr:
-      return rex::perf::DrawBucket::kNativeSsr;
+      return runtime::perf::DrawBucket::kNativeSsr;
     case nrhi::ProfileStage::kVolumetrics:
-      return rex::perf::DrawBucket::kNativeVol;
+      return runtime::perf::DrawBucket::kNativeVol;
     case nrhi::ProfileStage::kBloom:
-      return rex::perf::DrawBucket::kNativeBloom;
+      return runtime::perf::DrawBucket::kNativeBloom;
     case nrhi::ProfileStage::k2d:
-      return rex::perf::DrawBucket::kNative2d;
+      return runtime::perf::DrawBucket::kNative2d;
     case nrhi::ProfileStage::kTail:
-      return rex::perf::DrawBucket::kNativeTail;
+      return runtime::perf::DrawBucket::kNativeTail;
   }
-  return rex::perf::DrawBucket::kNativeScene;
+  return runtime::perf::DrawBucket::kNativeScene;
 }
 
 void NrCmdVulkan::ProfileRegion(nrhi::ProfileStage stage) {
@@ -2756,4 +2756,4 @@ void NativeRhiEndFrame(nrhi::Device* device) {
   static_cast<NrDeviceVulkan*>(device)->EndFrame();
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

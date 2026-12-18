@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/system/util/xdbf_utils.h>
+#include <runtime/system/util/xdbf_utils.h>
 
-namespace rex {
+namespace runtime {
 namespace system {
 namespace util {
 
@@ -135,4 +135,4 @@ std::string XdbfGameData::title(XLanguage language) const {
 
 }  // namespace util
 }  // namespace system
-}  // namespace rex
+}  // namespace runtime

@@ -9,16 +9,16 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/hash.h>
+#include <runtime/hash.h>
 
 #include <cstdio>
 #include <memory>
 
 #include <fmt/format.h>
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 
-namespace rex {
+namespace runtime {
 
 namespace {
 
@@ -64,4 +64,4 @@ std::string hash_file(const std::filesystem::path& path) {
   return HexDigest(XXH3_128bits_digest(state.get()));
 }
 
-}  // namespace rex
+}  // namespace runtime

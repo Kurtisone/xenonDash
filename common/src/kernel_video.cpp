@@ -8,14 +8,14 @@
 #include <cstring>
 #include <iterator>
 
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
 
 #include "dash_xam_runtime.h"
 #include "kernel_runtime_fn.h"
 
-REX_HOOK_RAW(__imp__VdQuerySystemCommandBuffer) {
+RT_HOOK_RAW(__imp__VdQuerySystemCommandBuffer) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQuerySystemCommandBuffer");
   if (dash::xamrt::InXamImage(static_cast<uint32_t>(ctx.lr))) ctx.r3.u64 = 1;
   else rt(ctx, base);
@@ -31,8 +31,8 @@ REX_HOOK_RAW(__imp__VdQuerySystemCommandBuffer) {
 #include <mutex>
 #include <string>
 
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
 
 #include "kernel_video.h"
 
@@ -106,7 +106,7 @@ void TrackDisplayOverlay(const uint8_t* phys, uint32_t address, uint32_t words) 
   }
   if (before.enabled != after.enabled || (after.enabled && (before.surface != after.surface || before.x0 != after.x0 ||
                                                             before.y0 != after.y0 || before.x1 != after.x1 || before.y1 != after.y1)))
-    REXLOG_INFO("[vd] plan overlay D1OVL {} : surface {:08X}, pas {}, fenêtre ({},{}) - ({},{})", after.enabled ? "activé" : "désactivé",
+    RTLOG_INFO("[vd] plan overlay D1OVL {} : surface {:08X}, pas {}, fenêtre ({},{}) - ({},{})", after.enabled ? "activé" : "désactivé",
                 after.surface, after.pitch, after.x0, after.y0, after.x1, after.y1);
 }
 }  // namespace
@@ -117,7 +117,7 @@ DisplayOverlay GetDisplayOverlay() {
 }
 }  // namespace dash::vd
 
-REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
+RT_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSetSystemCommandBuffer");
   static const long max_trace = [] {
     const char* e = std::getenv("DASH_TRACE_VD");
@@ -130,7 +130,7 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
     auto rdv = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); };
     const uint32_t p = rdv(ctx.r3.u32), words = rdv(ctx.r3.u32 + 4);
     if (p >= 0x10000 && p < 0x20000000u && words > 0 && words < 0x100000 && p + uint64_t(words) * 4 <= 0x20000000u)
-      dash::vd::TrackDisplayOverlay(rex::system::kernel_memory()->TranslatePhysical(0), p, words);
+      dash::vd::TrackDisplayOverlay(runtime::system::kernel_memory()->TranslatePhysical(0), p, words);
   }
   if (max_trace > 0 && n.fetch_add(1) < max_trace && ctx.r3.u32) {
     auto rd = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); };
@@ -140,17 +140,17 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
       std::snprintf(b, sizeof b, " %08X", rd(ctx.r3.u32 + i * 4));
       d += b;
     }
-    REXLOG_INFO("[vd] VdSetSystemCommandBuffer({:08X}) lr={:08X} total={} :{}", ctx.r3.u32,
+    RTLOG_INFO("[vd] VdSetSystemCommandBuffer({:08X}) lr={:08X} total={} :{}", ctx.r3.u32,
                 static_cast<uint32_t>(ctx.lr), total.load(), d);
     const uint32_t p = rd(ctx.r3.u32);
     if (p >= 0x10000 && p < 0x20000000u) {  // adresse physique
-      const uint8_t* phys = rex::system::kernel_memory()->TranslatePhysical(0);
+      const uint8_t* phys = runtime::system::kernel_memory()->TranslatePhysical(0);
       std::string e;
       for (uint32_t i = 0; i < 16; ++i) {
         std::snprintf(b, sizeof b, " %08X", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(phys + p + i * 4)));
         e += b;
       }
-      REXLOG_INFO("[vd]   tampon {:08X} :{}", p, e);
+      RTLOG_INFO("[vd]   tampon {:08X} :{}", p, e);
     }
   }
   // DASH_TRACE_VD_SCAN=<n> (palier N2) : compte les mots non nuls du tampon (taille = mot 1 du descripteur, en mots) à chaque
@@ -165,7 +165,7 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
     auto rd = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + a)); };
     const uint32_t p = rd(ctx.r3.u32), words = rd(ctx.r3.u32 + 4);
     // Le descripteur donne une adresse PHYSIQUE : ne pas la lire par la vue virtuelle (autre mémoire).
-    const uint8_t* phys = rex::system::kernel_memory()->TranslatePhysical(0);
+    const uint8_t* phys = runtime::system::kernel_memory()->TranslatePhysical(0);
     auto rdp = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(phys + a)); };
     if (p >= 0x10000 && p < 0x20000000u && words > 0 && words < 0x100000) {
       uint32_t nz = 0, first = 0xFFFFFFFFu, lastnz = 0;
@@ -186,7 +186,7 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
             std::fclose(f);
           }
         }
-        REXLOG_INFO("[vdscan] tampon {:08X} mots={} non-nuls={} premier={} dernier={} :{}", p, words, nz,
+        RTLOG_INFO("[vdscan] tampon {:08X} mots={} non-nuls={} premier={} dernier={} :{}", p, words, nz,
                     first == 0xFFFFFFFFu ? -1 : (int)first, (int)lastnz, e);
       }
     }
@@ -212,9 +212,9 @@ REX_HOOK_RAW(__imp__VdSetSystemCommandBuffer) {
 #include <mutex>
 #include <thread>
 
-#include <rex/runtime.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/xthread.h>
+#include <runtime/runtime.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/xthread.h>
 
 namespace {
 std::mutex g_gfx_mutex;
@@ -232,10 +232,10 @@ bool GfxNotifyEnabled() {
 
 // Appelle le rappel de XAM (message, donnees copiees dans le tas systeme invite) depuis le fil invite courant.
 void CallXamGfxCallback(uint32_t cb, uint32_t message, const uint8_t* data, size_t size, const PPCContext& caller, uint8_t* base) {
-  auto* ks = rex::system::kernel_state();
+  auto* ks = runtime::system::kernel_state();
   PPCFunc* fn = ks->function_dispatcher()->GetFunction(cb);
   if (!fn) {
-    REXLOG_WARN("[vd] rappel de XAM 0x{:08X} : fonction absente", cb);
+    RTLOG_WARN("[vd] rappel de XAM 0x{:08X} : fonction absente", cb);
     return;
   }
   const uint32_t guest = ks->memory()->SystemHeapAlloc(0x58);
@@ -247,29 +247,29 @@ void CallXamGfxCallback(uint32_t cb, uint32_t message, const uint8_t* data, size
   n.r4.u64 = message;
   n.r5.u64 = guest;
   fn(n, base);
-  REXLOG_INFO("[vd] notification graphique {} remise a XAM (rappel 0x{:08X})", message, cb);
+  RTLOG_INFO("[vd] notification graphique {} remise a XAM (rappel 0x{:08X})", message, cb);
 }
 }  // namespace
 
 // VdRegisterXamGraphicsNotification(rappel, contexte) : le runtime l'ignore (stub) ; ici le rappel est memorise et recoit aussitot (fil dedie,
 // apres un court delai : XAM acheve son initialisation) le message 2 puis le dernier message 1 deja emis par le D3D du titre.
-REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
+RT_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdRegisterXamGraphicsNotification");
   static PPCFunc* info_fn = dash::RuntimeFunction("__imp__VdGetCurrentDisplayInformation");
   const uint32_t cb = ctx.r3.u32;
   if (rt) rt(ctx, base);  // NOEFFECT : r3 = 0 (le retour est ignoré par XAM)
-  REXLOG_INFO("[vd] VdRegisterXamGraphicsNotification(0x{:08X}, 0x{:08X}) lr={:08X}", cb, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
+  RTLOG_INFO("[vd] VdRegisterXamGraphicsNotification(0x{:08X}, 0x{:08X}) lr={:08X}", cb, ctx.r4.u32, static_cast<uint32_t>(ctx.lr));
   if (!cb || !info_fn || !GfxNotifyEnabled()) return;
   {
     std::lock_guard<std::mutex> lock(g_gfx_mutex);
     g_gfx_cb = cb;
   }
-  auto* ks = rex::system::kernel_state();
+  auto* ks = runtime::system::kernel_state();
   std::thread([ks, cb] {
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    static rex::system::object_ref<rex::system::XHostThread> host;  // vit jusqu'a la fin du processus
-    host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks, cb] {
-      auto* ts = rex::runtime::ThreadState::Get();
+    static runtime::system::object_ref<runtime::system::XHostThread> host;  // vit jusqu'a la fin du processus
+    host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, cb] {
+      auto* ts = runtime::exec::ThreadState::Get();
       if (!ts) return 0;
       uint8_t* mem = ks->memory()->virtual_membase();
       PPCFunc* info = dash::RuntimeFunction("__imp__VdGetCurrentDisplayInformation");
@@ -298,7 +298,7 @@ REX_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
 
 // VdCallGraphicsNotificationRoutines(message, donnees) : appele par le D3D du titre (dash.xex, XDK 20158 : message 1, BufferScaling) ; le
 // noyau le transmet aux rappels enregistres (ici celui de XAM). Memorise pour un rappel enregistre plus tard.
-REX_HOOK_RAW(__imp__VdCallGraphicsNotificationRoutines) {
+RT_HOOK_RAW(__imp__VdCallGraphicsNotificationRoutines) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdCallGraphicsNotificationRoutines");
   const uint32_t message = ctx.r3.u32, data = ctx.r4.u32;
   if (GfxNotifyEnabled() && message == 1 && data) {
@@ -311,7 +311,7 @@ REX_HOOK_RAW(__imp__VdCallGraphicsNotificationRoutines) {
       g_gfx_scaling = copy;
       cb = g_gfx_cb;
     }
-    REXLOG_INFO("[vd] VdCallGraphicsNotificationRoutines(1, {:08X}) lr={:08X} : tampon {}x{}, surface {}x{}", data, static_cast<uint32_t>(ctx.lr),
+    RTLOG_INFO("[vd] VdCallGraphicsNotificationRoutines(1, {:08X}) lr={:08X} : tampon {}x{}, surface {}x{}", data, static_cast<uint32_t>(ctx.lr),
                 (copy[0] << 8) | copy[1], (copy[2] << 8) | copy[3], (copy[4] << 8) | copy[5], (copy[6] << 8) | copy[7]);
     if (cb) CallXamGfxCallback(cb, 1, copy.data(), copy.size(), ctx, base);
   }

@@ -19,9 +19,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/runtime.h>
-#include <rex/embedded_metadata.h>
-#include <rex/system/achievement_manager.h>
+#include <runtime/runtime.h>
+#include <runtime/embedded_metadata.h>
+#include <runtime/system/achievement_manager.h>
 
 namespace {
 
@@ -46,8 +46,8 @@ class TempDirectory {
   std::filesystem::path path_;
 };
 
-rex::system::AchievementInfo MakeAchievement(uint32_t id, std::string label) {
-  rex::system::AchievementInfo info;
+runtime::system::AchievementInfo MakeAchievement(uint32_t id, std::string label) {
+  runtime::system::AchievementInfo info;
   info.id = id;
   info.label = std::move(label);
   info.description = "Unlocked";
@@ -67,7 +67,7 @@ void WriteFile(const std::filesystem::path& path, std::string_view content) {
 }  // namespace
 
 TEST_CASE("achievement metadata layers embedded, TOML, and recomp entries", "[achievements]") {
-  TempDirectory temp("rex_achievement_metadata");
+  TempDirectory temp("rt_achievement_metadata");
   auto metadata_path = temp.path() / "achievements.toml";
   WriteFile(metadata_path, R"(
 [[achievements]]
@@ -90,7 +90,7 @@ gamerscore = 30
 flags = 4
 )");
 
-  rex::system::AchievementManager manager;
+  runtime::system::AchievementManager manager;
   manager.ReplaceAchievements({MakeAchievement(1, "Embedded")});
   REQUIRE(manager.LoadMetadataFile(metadata_path));
 
@@ -107,30 +107,30 @@ flags = 4
 }
 
 TEST_CASE("achievement notifications are explicit and replaceable", "[achievements]") {
-  rex::system::AchievementManager manager;
+  runtime::system::AchievementManager manager;
   manager.RegisterAchievement(MakeAchievement(1, "One"));
   manager.RegisterAchievement(MakeAchievement(2, "Two"));
 
   int unlock_count = 0;
   int notification_count = 0;
   auto unlock_listener =
-      manager.RegisterUnlockCallback([&](const rex::system::AchievementEvent&) { ++unlock_count; });
+      manager.RegisterUnlockCallback([&](const runtime::system::AchievementEvent&) { ++unlock_count; });
   auto notification_listener = manager.RegisterNotificationCallback(
-      [&](const rex::system::AchievementEvent&) { ++notification_count; });
+      [&](const runtime::system::AchievementEvent&) { ++notification_count; });
 
-  CHECK(manager.UnlockAchievement(1) == rex::system::AchievementUnlockResult::kUnlocked);
+  CHECK(manager.UnlockAchievement(1) == runtime::system::AchievementUnlockResult::kUnlocked);
   CHECK(unlock_count == 1);
   CHECK(notification_count == 0);
 
   CHECK(manager.ShowAchievementNotification(1));
   CHECK(notification_count == 1);
 
-  CHECK(manager.UnlockAchievement(1, rex::system::AchievementNotification::kShow) ==
-        rex::system::AchievementUnlockResult::kAlreadyUnlocked);
+  CHECK(manager.UnlockAchievement(1, runtime::system::AchievementNotification::kShow) ==
+        runtime::system::AchievementUnlockResult::kAlreadyUnlocked);
   CHECK(notification_count == 1);
 
-  CHECK(manager.UnlockAchievement(2, rex::system::AchievementNotification::kShow) ==
-        rex::system::AchievementUnlockResult::kUnlocked);
+  CHECK(manager.UnlockAchievement(2, runtime::system::AchievementNotification::kShow) ==
+        runtime::system::AchievementUnlockResult::kUnlocked);
   CHECK(unlock_count == 2);
   CHECK(notification_count == 2);
 
@@ -140,18 +140,18 @@ TEST_CASE("achievement notifications are explicit and replaceable", "[achievemen
 }
 
 TEST_CASE("achievement unlock state persists across manager instances", "[achievements]") {
-  TempDirectory temp("rex_achievement_save");
+  TempDirectory temp("rt_achievement_save");
   auto save_path = temp.path() / "saves" / "12345678.toml";
 
-  rex::system::AchievementManager first;
+  runtime::system::AchievementManager first;
   first.RegisterAchievement(MakeAchievement(1, "One"));
   first.SetUnlockSavePath(save_path);
-  REQUIRE(first.UnlockAchievement(1) == rex::system::AchievementUnlockResult::kUnlocked);
+  REQUIRE(first.UnlockAchievement(1) == runtime::system::AchievementUnlockResult::kUnlocked);
   REQUIRE(std::filesystem::exists(save_path));
   auto unlock_time = first.GetUnlockTime(1);
   REQUIRE(unlock_time != 0);
 
-  rex::system::AchievementManager second;
+  runtime::system::AchievementManager second;
   second.RegisterAchievement(MakeAchievement(1, "One"));
   second.SetUnlockSavePath(save_path);
   second.LoadUnlockState();
@@ -160,10 +160,10 @@ TEST_CASE("achievement unlock state persists across manager instances", "[achiev
 }
 
 TEST_CASE("achievement unlock saves serialize concurrent writers", "[achievements]") {
-  TempDirectory temp("rex_achievement_concurrent_save");
+  TempDirectory temp("rt_achievement_concurrent_save");
   auto save_path = temp.path() / "saves" / "12345678.toml";
 
-  rex::system::AchievementManager manager;
+  runtime::system::AchievementManager manager;
   manager.SetUnlockSavePath(save_path);
   for (uint32_t id = 1; id <= 8; ++id) {
     manager.RegisterAchievement(MakeAchievement(id, "Achievement " + std::to_string(id)));
@@ -177,7 +177,7 @@ TEST_CASE("achievement unlock saves serialize concurrent writers", "[achievement
     thread.join();
   }
 
-  rex::system::AchievementManager reloaded;
+  runtime::system::AchievementManager reloaded;
   reloaded.SetUnlockSavePath(save_path);
   for (uint32_t id = 1; id <= 8; ++id) {
     reloaded.RegisterAchievement(MakeAchievement(id, "Achievement " + std::to_string(id)));
@@ -189,7 +189,7 @@ TEST_CASE("achievement unlock saves serialize concurrent writers", "[achievement
 }
 
 TEST_CASE("runtime metadata root overrides legacy metadata discovery", "[achievements]") {
-  TempDirectory temp("rex_metadata_root");
+  TempDirectory temp("rt_metadata_root");
   auto game_root = temp.path() / "game";
   auto local_metadata = game_root / "metadata" / "achievements.toml";
   auto parent_metadata = temp.path() / "metadata" / "achievements.toml";
@@ -199,7 +199,7 @@ TEST_CASE("runtime metadata root overrides legacy metadata discovery", "[achieve
   WriteFile(explicit_metadata, "explicit");
 
   {
-    rex::Runtime runtime(game_root);
+    runtime::Runtime runtime(game_root);
     REQUIRE(runtime.FindMetadataPath("achievements.toml"));
     CHECK(*runtime.FindMetadataPath("achievements.toml") == local_metadata);
 
@@ -209,7 +209,7 @@ TEST_CASE("runtime metadata root overrides legacy metadata discovery", "[achieve
   }
 
   {
-    rex::Runtime runtime(game_root, {}, {}, {}, temp.path() / "custom");
+    runtime::Runtime runtime(game_root, {}, {}, {}, temp.path() / "custom");
     REQUIRE(runtime.FindMetadataPath("achievements.toml"));
     CHECK(*runtime.FindMetadataPath("achievements.toml") == explicit_metadata);
     CHECK_FALSE(runtime.FindMetadataPath("missing.toml"));
@@ -218,11 +218,11 @@ TEST_CASE("runtime metadata root overrides legacy metadata discovery", "[achieve
 
 TEST_CASE("embedded metadata assets resolve by metadata-relative path", "[achievements]") {
   static constexpr std::uint8_t kIconBytes[] = {0x89, 0x50, 0x4E, 0x47};
-  REQUIRE(rex::RegisterEmbeddedMetadataAsset("icons/custom/unit-test.png", kIconBytes,
+  REQUIRE(runtime::RegisterEmbeddedMetadataAsset("icons/custom/unit-test.png", kIconBytes,
                                              sizeof(kIconBytes)));
 
   auto asset =
-      rex::FindEmbeddedMetadataAsset(std::filesystem::path("icons") / "custom" / "unit-test.png");
+      runtime::FindEmbeddedMetadataAsset(std::filesystem::path("icons") / "custom" / "unit-test.png");
   REQUIRE(asset);
   REQUIRE(asset->bytes.size() == sizeof(kIconBytes));
   CHECK(asset->bytes[0] == 0x89);

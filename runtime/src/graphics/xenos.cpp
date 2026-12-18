@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cmath>
 
-#include <rex/graphics/xenos.h>
-#include <rex/math.h>
-#include <rex/memory.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 namespace xenos {
 
 // Based on X360GammaToLinear and X360LinearToGamma from the Source Engine, with
@@ -27,7 +27,7 @@ namespace xenos {
 float PWLGammaToLinear(float gamma) {
   // Not found in game executables, so just using the logic similar to that in
   // the Source Engine.
-  gamma = rex::saturate(gamma);
+  gamma = runtime::saturate(gamma);
   float scale, offset;
   // While the compiled code for linear to gamma conversion uses `vcmpgtfp
   // constant, value` comparison (constant > value, or value < constant), it's
@@ -68,7 +68,7 @@ float PWLGammaToLinear(float gamma) {
 }
 
 float LinearToPWLGamma(float linear) {
-  linear = rex::saturate(linear);
+  linear = runtime::saturate(linear);
   float scale, offset;
   // While the compiled code uses `vcmpgtfp constant, value` comparison
   // (constant > value, or value < constant), it's preferable to use `value >=
@@ -115,11 +115,11 @@ float Float7e3To32(uint32_t f10) {
   if (!exponent) {
     // Normalize the value in the resulting float.
     // do { Exponent--; Mantissa <<= 1; } while ((Mantissa & 0x80) == 0)
-    uint32_t mantissa_lzcnt = rex::lzcnt(mantissa) - (32 - 8);
+    uint32_t mantissa_lzcnt = runtime::lzcnt(mantissa) - (32 - 8);
     exponent = uint32_t(1 - int32_t(mantissa_lzcnt));
     mantissa = (mantissa << mantissa_lzcnt) & 0x7F;
   }
-  return rex::memory::Reinterpret<float>(uint32_t(((exponent + 124) << 23) | (mantissa << 16)));
+  return runtime::memory::Reinterpret<float>(uint32_t(((exponent + 124) << 23) | (mantissa << 16)));
 }
 
 // Based on CFloat24 from d3dref9.dll and the 6e4 code from:
@@ -131,7 +131,7 @@ uint32_t Float32To20e4(float f32, bool round_to_nearest_even) {
     // Positive only, and not -0 or NaN.
     return 0;
   }
-  auto f32u32 = rex::memory::Reinterpret<uint32_t>(f32);
+  auto f32u32 = runtime::memory::Reinterpret<uint32_t>(f32);
   if (f32u32 >= 0x3FFFFFF8) {
     // Saturate.
     return 0xFFFFFF;
@@ -161,11 +161,11 @@ float Float20e4To32(uint32_t f24) {
   if (!exponent) {
     // Normalize the value in the resulting float.
     // do { Exponent--; Mantissa <<= 1; } while ((Mantissa & 0x100000) == 0)
-    uint32_t mantissa_lzcnt = rex::lzcnt(mantissa) - (32 - 21);
+    uint32_t mantissa_lzcnt = runtime::lzcnt(mantissa) - (32 - 21);
     exponent = uint32_t(1 - int32_t(mantissa_lzcnt));
     mantissa = (mantissa << mantissa_lzcnt) & 0xFFFFF;
   }
-  return rex::memory::Reinterpret<float>(uint32_t(((exponent + 112) << 23) | (mantissa << 3)));
+  return runtime::memory::Reinterpret<float>(uint32_t(((exponent + 112) << 23) | (mantissa << 3)));
 }
 
 const char* GetColorRenderTargetFormatName(ColorRenderTargetFormat format) {
@@ -211,4 +211,4 @@ const char* GetDepthRenderTargetFormatName(DepthRenderTargetFormat format) {
 }
 
 }  // namespace xenos
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

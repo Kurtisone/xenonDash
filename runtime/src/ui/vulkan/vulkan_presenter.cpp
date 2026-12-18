@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -20,57 +20,57 @@
 #include <utility>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/platform.h>
-#include <rex/ui/vulkan/presenter.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
+#include <runtime/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/util.h>
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_upscale.h>
 #include <ffx_api/vk/ffx_api_vk.h>
 #endif
 
-#if REX_PLATFORM_ANDROID
-#include <rex/ui/surface_android.h>
+#if RT_PLATFORM_ANDROID
+#include <runtime/ui/surface_android.h>
 #endif
-#if REX_PLATFORM_GNU_LINUX
-#include <rex/ui/surface_gnulinux.h>
+#if RT_PLATFORM_GNU_LINUX
+#include <runtime/ui/surface_gnulinux.h>
 #endif
-#if REX_PLATFORM_WIN32
-#include <rex/ui/surface_win.h>
+#if RT_PLATFORM_WIN32
+#include <runtime/ui/surface_win.h>
 #endif
-#if REX_PLATFORM_MAC
-#include <rex/ui/surface_mac.h>
+#if RT_PLATFORM_MAC
+#include <runtime/ui/surface_mac.h>
 #endif
 
-REXCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(present_render_pass_clear, true, "UI/Presenter",
                     "Clear render pass during presentation");
 
-REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_immediate, true, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_allow_present_mode_immediate, true, "UI/Vulkan",
                     "Allow immediate present mode (no vsync)");
 
-REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_mailbox, true, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_allow_present_mode_mailbox, true, "UI/Vulkan",
                     "Allow mailbox present mode (triple buffering)");
 
-REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
                     "Allow FIFO relaxed present mode");
 
-REXCVAR_DEFINE_BOOL(vulkan_present_timing_log, false, "UI/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_present_timing_log, false, "UI/Vulkan",
                     "Log averaged Vulkan host presentation timing")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_UINT32(vulkan_present_timing_interval, 120, "UI/Vulkan",
+RTCVAR_DEFINE_UINT32(vulkan_present_timing_interval, 120, "UI/Vulkan",
                       "Number of presented frames per Vulkan timing log entry")
     .range(1, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -97,7 +97,7 @@ void AccumulateAndMaybeLogPresentTiming(bool execute_ui_drawers, uint64_t acquir
                                         uint64_t end_command_buffer_us, uint64_t submit_us,
                                         uint64_t present_us, uint64_t total_us) {
   static VulkanPresentTimingStats stats;
-  if (!REXCVAR_GET(vulkan_present_timing_log)) {
+  if (!RTCVAR_GET(vulkan_present_timing_log)) {
     stats = {};
     return;
   }
@@ -113,13 +113,13 @@ void AccumulateAndMaybeLogPresentTiming(bool execute_ui_drawers, uint64_t acquir
   stats.present_us += present_us;
   stats.total_us += total_us;
 
-  const uint32_t interval = std::max(uint32_t(1), REXCVAR_GET(vulkan_present_timing_interval));
+  const uint32_t interval = std::max(uint32_t(1), RTCVAR_GET(vulkan_present_timing_interval));
   if (stats.frames < interval) {
     return;
   }
 
   const uint64_t frames = stats.frames;
-  REXLOG_INFO(
+  RTLOG_INFO(
       "VulkanPresenter timing: frames={}, ui_thread={}, avg_total_us={}, avg_acquire_us={}, "
       "avg_record_us={}, avg_end_cmd_us={}, avg_submit_us={}, avg_present_us={}",
       frames, stats.ui_thread_frames, stats.total_us / frames, stats.acquire_us / frames,
@@ -130,7 +130,7 @@ void AccumulateAndMaybeLogPresentTiming(bool execute_ui_drawers, uint64_t acquir
 
 }  // namespace
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 namespace {
 
 std::atomic<PFN_vkGetDeviceProcAddr> g_ffx_vk_get_device_proc_addr{nullptr};
@@ -171,13 +171,13 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL FfxVkGetDeviceProcAddrCompat(VkDevice d
 }
 
 }  // namespace
-#endif  // defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#endif  // defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 
 // Generated with `xb buildshaders`.
 namespace shaders {
 #include "../shaders/vulkan_spirv/guest_output_bilinear_dither_ps.h"
 #include "../shaders/vulkan_spirv/guest_output_bilinear_ps.h"
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
 #include "../shaders/vulkan_spirv/guest_output_ffx_cas_resample_dither_ps.h"
 #include "../shaders/vulkan_spirv/guest_output_ffx_cas_resample_ps.h"
 #include "../shaders/vulkan_spirv/guest_output_ffx_cas_sharpen_dither_ps.h"
@@ -212,7 +212,7 @@ bool VulkanPresenter::PaintContext::Submission::Initialize() {
   semaphore_create_info.flags = 0;
   if (dfn.vkCreateSemaphore(device, &semaphore_create_info, nullptr, &acquire_semaphore_) !=
       VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create a swapchain image acquisition "
         "semaphore");
     return false;
@@ -227,7 +227,7 @@ bool VulkanPresenter::PaintContext::Submission::Initialize() {
   command_pool_create_info.queueFamilyIndex = vulkan_device_->queue_family_graphics_compute();
   if (dfn.vkCreateCommandPool(device, &command_pool_create_info, nullptr, &draw_command_pool_) !=
       VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create a command pool for drawing to a "
         "swapchain");
     return false;
@@ -240,7 +240,7 @@ bool VulkanPresenter::PaintContext::Submission::Initialize() {
   command_buffer_allocate_info.commandBufferCount = 1;
   if (dfn.vkAllocateCommandBuffers(device, &command_buffer_allocate_info, &draw_command_buffer_) !=
       VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to allocate a command buffer for drawing to a "
         "swapchain");
     return false;
@@ -267,7 +267,7 @@ VulkanPresenter::~VulkanPresenter() {
   // just one sleep will likely be needed.
   ui_submission_tracker_.Shutdown();
   guest_output_image_refresher_submission_tracker_.Shutdown();
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
   DestroyTemporalUpscalerContext();
 #endif
 
@@ -320,7 +320,7 @@ VulkanPresenter::~VulkanPresenter() {
                              guest_output_paint_image_descriptor_set_layout_);
 }
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 void VulkanPresenter::DestroyTemporalUpscalerContext() {
   if (!temporal_upscaler_context_) {
     return;
@@ -361,7 +361,7 @@ bool VulkanPresenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint3
         vulkan_device_->vulkan_instance()->functions().vkGetInstanceProcAddr(
             vulkan_device_->vulkan_instance()->instance(), "vkGetDeviceProcAddr"));
     if (!vk_device_proc_addr) {
-      REXLOG_WARN("VulkanPresenter: vkGetDeviceProcAddr is unavailable for FidelityFX");
+      RTLOG_WARN("VulkanPresenter: vkGetDeviceProcAddr is unavailable for FidelityFX");
       return false;
     }
     g_ffx_vk_get_device_proc_addr.store(vk_device_proc_addr, std::memory_order_relaxed);
@@ -371,7 +371,7 @@ bool VulkanPresenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint3
 
     ffxContext* context = reinterpret_cast<ffxContext*>(&temporal_upscaler_context_);
     if (ffxCreateContext(context, &create_desc.header, nullptr) != FFX_API_RETURN_OK) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "VulkanPresenter: Failed to create FidelityFX temporal upscaler "
           "context");
       temporal_upscaler_context_ = nullptr;
@@ -392,7 +392,7 @@ bool VulkanPresenter::EnsureTemporalUpscalerContext(uint32_t render_width, uint3
     ffxContext* context = reinterpret_cast<ffxContext*>(&temporal_upscaler_context_);
     if (ffxQuery(context, &provider_version.header) == FFX_API_RETURN_OK &&
         provider_version.versionName) {
-      REXLOG_INFO("VulkanPresenter: FidelityFX upscaler provider {}", provider_version.versionName);
+      RTLOG_INFO("VulkanPresenter: FidelityFX upscaler provider {}", provider_version.versionName);
     }
     temporal_upscaler_provider_logged_ = true;
   }
@@ -494,12 +494,12 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
     return 0;
   }
   Surface::TypeFlags type_flags = 0;
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   if (instance_extensions.ext_KHR_android_surface) {
     type_flags |= Surface::kTypeFlag_AndroidNativeWindow;
   }
 #endif
-#if REX_PLATFORM_GNU_LINUX
+#if RT_PLATFORM_GNU_LINUX
   if (instance_extensions.ext_KHR_wayland_surface) {
     type_flags |= Surface::kTypeFlag_WaylandSurface;
   }
@@ -507,12 +507,12 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
     type_flags |= Surface::kTypeFlag_XcbWindow;
   }
 #endif
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   if (instance_extensions.ext_KHR_win32_surface) {
     type_flags |= Surface::kTypeFlag_Win32Hwnd;
   }
 #endif
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   if (instance_extensions.ext_EXT_metal_surface) {
     type_flags |= Surface::kTypeFlag_CAMetalLayer;
   }
@@ -552,7 +552,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
   if (!util::CreateDedicatedAllocationBuffer(
           vulkan_device_, buffer_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
           util::MemoryPurpose::kReadback, buffer, buffer_memory)) {
-    REXLOG_ERROR("VulkanPresenter: Failed to create the guest output capture buffer");
+    RTLOG_ERROR("VulkanPresenter: Failed to create the guest output capture buffer");
     return false;
   }
 
@@ -568,7 +568,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
     VkCommandPool command_pool;
     if (dfn.vkCreateCommandPool(device, &command_pool_create_info, nullptr, &command_pool) !=
         VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to create the guest output capturing "
           "command pool");
       dfn.vkDestroyBuffer(device, buffer, nullptr);
@@ -585,7 +585,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
     VkCommandBuffer command_buffer;
     if (dfn.vkAllocateCommandBuffers(device, &command_buffer_allocate_info, &command_buffer) !=
         VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to allocate the guest output capturing "
           "command buffer");
       dfn.vkDestroyCommandPool(device, command_pool, nullptr);
@@ -600,7 +600,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
     command_buffer_begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     command_buffer_begin_info.pInheritanceInfo = nullptr;
     if (dfn.vkBeginCommandBuffer(command_buffer, &command_buffer_begin_info) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to begin recording the guest output "
           "capturing command buffer");
       dfn.vkDestroyCommandPool(device, command_pool, nullptr);
@@ -651,7 +651,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
                              nullptr, 1, &buffer_memory_barrier, 1, &image_memory_barrier);
 
     if (dfn.vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to end recording the guest output capturing "
           "command buffer");
       dfn.vkDestroyCommandPool(device, command_pool, nullptr);
@@ -669,7 +669,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
       VulkanSubmissionTracker::FenceAcquisition fence_acqusition(
           submission_tracker.AcquireFenceToAdvanceSubmission());
       if (!fence_acqusition.fence()) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "VulkanPresenter: Failed to acquire a fence for guest output "
             "capturing");
         fence_acqusition.SubmissionFailedOrDropped();
@@ -686,7 +686,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
             dfn.vkQueueSubmit(queue_acquisition.queue(), 1, &submit_info, fence_acqusition.fence());
       }
       if (submit_result != VK_SUCCESS) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "VulkanPresenter: Failed to submit the guest output capturing "
             "command buffer ({})",
             vk::to_string(vk::Result(submit_result)));
@@ -698,7 +698,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
       }
     }
     if (!submission_tracker.AwaitAllSubmissionsCompletion()) {
-      REXLOG_ERROR("VulkanPresenter: Failed to await the guest output capturing fence");
+      RTLOG_ERROR("VulkanPresenter: Failed to await the guest output capturing fence");
       dfn.vkDestroyCommandPool(device, command_pool, nullptr);
       dfn.vkDestroyBuffer(device, buffer, nullptr);
       dfn.vkFreeMemory(device, buffer_memory, nullptr);
@@ -713,7 +713,7 @@ bool VulkanPresenter::CaptureGuestOutput(RawImage& image_out) {
 
   void* mapping;
   if (dfn.vkMapMemory(device, buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to map the guest output capture memory");
+    RTLOG_ERROR("VulkanPresenter: Failed to map the guest output capture memory");
     dfn.vkFreeMemory(device, buffer_memory, nullptr);
     return false;
   }
@@ -759,12 +759,12 @@ VkCommandBuffer VulkanPresenter::AcquireUISetupCommandBufferFromUIThread() {
         continue;
       }
       if (dfn.vkResetCommandPool(device, ui_setup_command_buffer.command_pool, 0) != VK_SUCCESS) {
-        REXLOG_ERROR("VulkanPresenter: Failed to reset a UI setup command pool");
+        RTLOG_ERROR("VulkanPresenter: Failed to reset a UI setup command pool");
         return VK_NULL_HANDLE;
       }
       if (dfn.vkBeginCommandBuffer(ui_setup_command_buffer.command_buffer,
                                    &command_buffer_begin_info) != VK_SUCCESS) {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "VulkanPresenter: Failed to begin UI setup command buffer "
             "recording");
         return VK_NULL_HANDLE;
@@ -785,7 +785,7 @@ VkCommandBuffer VulkanPresenter::AcquireUISetupCommandBufferFromUIThread() {
   VkCommandPool new_command_pool;
   if (dfn.vkCreateCommandPool(device, &command_pool_create_info, nullptr, &new_command_pool) !=
       VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to create a UI setup command pool");
+    RTLOG_ERROR("VulkanPresenter: Failed to create a UI setup command pool");
     return VK_NULL_HANDLE;
   }
   VkCommandBufferAllocateInfo command_buffer_allocate_info;
@@ -797,12 +797,12 @@ VkCommandBuffer VulkanPresenter::AcquireUISetupCommandBufferFromUIThread() {
   VkCommandBuffer new_command_buffer;
   if (dfn.vkAllocateCommandBuffers(device, &command_buffer_allocate_info, &new_command_buffer) !=
       VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to allocate a UI setup command buffer");
+    RTLOG_ERROR("VulkanPresenter: Failed to allocate a UI setup command buffer");
     dfn.vkDestroyCommandPool(device, new_command_pool, nullptr);
     return VK_NULL_HANDLE;
   }
   if (dfn.vkBeginCommandBuffer(new_command_buffer, &command_buffer_begin_info) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to begin UI setup command buffer recording");
+    RTLOG_ERROR("VulkanPresenter: Failed to begin UI setup command buffer recording");
     dfn.vkDestroyCommandPool(device, new_command_pool, nullptr);
     return VK_NULL_HANDLE;
   }
@@ -835,7 +835,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
   // The retirement or destruction of the swapchain here will also cause
   // awaiting completion of the usage of the swapchain and the surface on the
   // GPU.
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // Native macOS fullscreen transitions can reconfigure the CAMetalLayer behind
   // MoltenVK without making the existing VkSurface visibly recoverable. Rebind
   // from the layer instead of preserving the old surface through the transition.
@@ -869,14 +869,14 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     // Check if the surface type is supported according to the Vulkan
     // extensions.
     if (!(GetSupportedSurfaceTypes() & (Surface::TypeFlags(1) << surface_type))) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Tried to create a Vulkan surface for an "
           "unsupported Xenia surface type");
       return SurfacePaintConnectResult::kFailureSurfaceUnusable;
     }
     VkResult vulkan_surface_create_result = VK_ERROR_UNKNOWN;
     switch (surface_type) {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
       case Surface::kTypeIndex_AndroidNativeWindow: {
         auto& android_native_window_surface =
             static_cast<const AndroidNativeWindowSurface&>(new_surface);
@@ -889,7 +889,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
       } break;
 #endif
-#if REX_PLATFORM_GNU_LINUX
+#if RT_PLATFORM_GNU_LINUX
       case Surface::kTypeIndex_XcbWindow: {
         auto& xcb_window_surface = static_cast<const XcbWindowSurface&>(new_surface);
         VkXcbSurfaceCreateInfoKHR surface_create_info;
@@ -913,7 +913,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
       } break;
 #endif
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
       case Surface::kTypeIndex_Win32Hwnd: {
         auto& win32_hwnd_surface = static_cast<const Win32HwndSurface&>(new_surface);
         VkWin32SurfaceCreateInfoKHR surface_create_info;
@@ -926,7 +926,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
       } break;
 #endif
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
       case Surface::kTypeIndex_CAMetalLayer: {
         auto& metal_surface = static_cast<const CAMetalLayerSurface&>(new_surface);
         VkMetalSurfaceCreateInfoEXT surface_create_info;
@@ -940,13 +940,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
 #endif
       default:
         assert_unhandled_case(surface_type);
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "VulkanPresenter: Tried to create a Vulkan surface for an "
             "unknown Xenia surface type");
         return SurfacePaintConnectResult::kFailureSurfaceUnusable;
     }
     if (vulkan_surface_create_result != VK_SUCCESS) {
-      REXLOG_ERROR("VulkanPresenter: Failed to create a Vulkan surface");
+      RTLOG_ERROR("VulkanPresenter: Failed to create a Vulkan surface");
       return SurfacePaintConnectResult::kFailure;
     }
     bool surface_unusable;
@@ -980,7 +980,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     render_pass_attachment.flags = 0;
     render_pass_attachment.format = new_swapchain_format;
     render_pass_attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    render_pass_attachment.loadOp = REXCVAR_GET(present_render_pass_clear)
+    render_pass_attachment.loadOp = RTCVAR_GET(present_render_pass_clear)
                                         ? VK_ATTACHMENT_LOAD_OP_CLEAR
                                         : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     render_pass_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1024,12 +1024,12 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     render_pass_create_info.pAttachments = &render_pass_attachment;
     render_pass_create_info.subpassCount = 1;
     render_pass_create_info.pSubpasses = &render_pass_subpass;
-    render_pass_create_info.dependencyCount = uint32_t(rex::countof(render_pass_dependencies));
+    render_pass_create_info.dependencyCount = uint32_t(runtime::countof(render_pass_dependencies));
     render_pass_create_info.pDependencies = render_pass_dependencies;
     VkRenderPass new_render_pass;
     if (dfn.vkCreateRenderPass(device, &render_pass_create_info, nullptr, &new_render_pass) !=
         VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to create the render pass for drawing to "
           "swapchain images");
       paint_context_.DestroySwapchainAndVulkanSurface();
@@ -1063,7 +1063,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     }
   }
   if (swapchain_images_get_result != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to get swapchain images");
+    RTLOG_ERROR("VulkanPresenter: Failed to get swapchain images");
     paint_context_.DestroySwapchainAndVulkanSurface();
     return SurfacePaintConnectResult::kFailure;
   }
@@ -1101,14 +1101,14 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     image_view_create_info.image = image;
     if (dfn.vkCreateImageView(device, &image_view_create_info, nullptr, &image_view) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("VulkanPresenter: Failed to create a swapchain image view");
+      RTLOG_ERROR("VulkanPresenter: Failed to create a swapchain image view");
       paint_context_.DestroySwapchainAndVulkanSurface();
       return SurfacePaintConnectResult::kFailure;
     }
     VkFramebuffer framebuffer;
     if (dfn.vkCreateFramebuffer(device, &framebuffer_create_info, nullptr, &framebuffer) !=
         VK_SUCCESS) {
-      REXLOG_ERROR("VulkanPresenter: Failed to create a swapchain framebuffer");
+      RTLOG_ERROR("VulkanPresenter: Failed to create a swapchain framebuffer");
       dfn.vkDestroyImageView(device, image_view, nullptr);
       paint_context_.DestroySwapchainAndVulkanSurface();
       return SurfacePaintConnectResult::kFailure;
@@ -1133,7 +1133,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
     VkSemaphore present_semaphore;
     if (dfn.vkCreateSemaphore(device, &present_semaphore_create_info, nullptr,
                               &present_semaphore) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to create a swapchain image presentation "
           "semaphore");
       paint_context_.DestroySwapchainAndVulkanSurface();
@@ -1227,7 +1227,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   VkSurfaceCapabilitiesKHR surface_capabilities;
   if (ifn.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface,
                                                     &surface_capabilities) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to get Vulkan surface capabilities");
+    RTLOG_ERROR("VulkanPresenter: Failed to get Vulkan surface capabilities");
     // Some strange error, try again later.
     return VK_NULL_HANDLE;
   }
@@ -1295,7 +1295,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   // TODO(Triang3l): Support transforms.
   if (!(surface_capabilities.supportedTransforms &
         (VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR))) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: The surface doesn't support identity or "
         "window-system-controlled transform");
     return VK_NULL_HANDLE;
@@ -1327,7 +1327,7 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     // specification violation).
     surface_formats.clear();
   }
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
   // Android uses R8G8B8A8.
   static const VkFormat kFormat8888Primary = VK_FORMAT_R8G8B8A8_UNORM;
   static const VkFormat kFormat8888Secondary = VK_FORMAT_B8G8R8A8_UNORM;
@@ -1471,10 +1471,10 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     swapchain_create_info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
   } else {
     uint32_t composite_alpha_shift;
-    if (!rex::bit_scan_forward(uint32_t(surface_capabilities.supportedCompositeAlpha),
+    if (!runtime::bit_scan_forward(uint32_t(surface_capabilities.supportedCompositeAlpha),
                                &composite_alpha_shift)) {
       // Against the Vulkan specification, but breaks the logic here.
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: The surface doesn't support any composite alpha "
           "mode");
       return VK_NULL_HANDLE;
@@ -1488,19 +1488,19 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   // variable refresh rate may be used where it's available.
   // Note: If the priorities here are changes, update the cvar descriptions.
   constexpr bool allow_immediate_present_mode = true;
-  if (allow_immediate_present_mode && REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
+  if (allow_immediate_present_mode && RTCVAR_GET(vulkan_allow_present_mode_immediate) &&
       std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_IMMEDIATE_KHR) !=
           present_modes.cend()) {
     // Allowing tearing to reduce latency, and possibly variable refresh rate
     // (though on Windows with borderless fullscreen, GDI copying is used
     // instead of independent flip, so it's not supported there).
     swapchain_create_info.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-  } else if (REXCVAR_GET(vulkan_allow_present_mode_mailbox) &&
+  } else if (RTCVAR_GET(vulkan_allow_present_mode_mailbox) &&
              std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_MAILBOX_KHR) !=
                  present_modes.cend()) {
     // Allowing dropping frames to reduce latency, but no tearing.
     swapchain_create_info.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-  } else if (REXCVAR_GET(vulkan_allow_present_mode_fifo_relaxed) &&
+  } else if (RTCVAR_GET(vulkan_allow_present_mode_fifo_relaxed) &&
              std::find(present_modes.cbegin(), present_modes.cend(),
                        VK_PRESENT_MODE_FIFO_RELAXED_KHR) != present_modes.cend()) {
     // Limiting the frame rate, but lets too long frames cause tearing not to
@@ -1514,10 +1514,10 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   swapchain_create_info.oldSwapchain = old_swapchain;
   VkSwapchainKHR swapchain;
   if (dfn.vkCreateSwapchainKHR(device, &swapchain_create_info, nullptr, &swapchain) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to create a swapchain");
+    RTLOG_ERROR("VulkanPresenter: Failed to create a swapchain");
     return VK_NULL_HANDLE;
   }
-  REXLOG_INFO(
+  RTLOG_INFO(
       "VulkanPresenter: Created {}x{} swapchain with format {}, color space "
       "{}, presentation mode {}",
       swapchain_create_info.imageExtent.width, swapchain_create_info.imageExtent.height,
@@ -1620,7 +1620,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
   if (!ui::vulkan::util::CreateDedicatedAllocationImage(
           vulkan_device_, image_create_info, ui::vulkan::util::MemoryPurpose::kDeviceLocal, image_,
           memory_)) {
-    REXLOG_ERROR("VulkanPresenter: Failed to create a guest output image");
+    RTLOG_ERROR("VulkanPresenter: Failed to create a guest output image");
     return false;
   }
 
@@ -1644,7 +1644,7 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
   image_view_create_info.subresourceRange.baseArrayLayer = 0;
   image_view_create_info.subresourceRange.layerCount = 1;
   if (dfn.vkCreateImageView(device, &image_view_create_info, nullptr, &view_) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanPresenter: Failed to create a guest output image view");
+    RTLOG_ERROR("VulkanPresenter: Failed to create a guest output image view");
     return false;
   }
 
@@ -1670,7 +1670,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
 
   VkCommandPool draw_command_pool = paint_submission.draw_command_pool();
   if (dfn.vkResetCommandPool(device, draw_command_pool, 0) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to reset a command buffer for drawing to the "
         "swapchain");
     return PaintResult::kNotPresented;
@@ -1683,7 +1683,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   command_buffer_begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   command_buffer_begin_info.pInheritanceInfo = nullptr;
   if (dfn.vkBeginCommandBuffer(draw_command_buffer, &command_buffer_begin_info) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to being recording the command buffer for "
         "drawing to the swapchain");
     return PaintResult::kNotPresented;
@@ -1703,7 +1703,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_SUBOPTIMAL_KHR:
       break;
     case VK_ERROR_DEVICE_LOST:
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to acquire the swapchain image as the "
           "device has been lost ({})",
           vk::to_string(vk::Result(acquire_result)));
@@ -1713,12 +1713,12 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:
       // Not an error, reporting just as info (may normally occur while resizing
       // on some platforms).
-      REXLOG_INFO(
+      RTLOG_INFO(
           "VulkanPresenter: Presentation to the swapchain image has been "
           "dropped as the swapchain or the surface has become outdated");
       return PaintResult::kNotPresentedConnectionOutdated;
     default:
-      REXLOG_ERROR("VulkanPresenter: Failed to acquire the swapchain image ({})",
+      RTLOG_ERROR("VulkanPresenter: Failed to acquire the swapchain image ({})",
                    vk::to_string(vk::Result(acquire_result)));
       return PaintResult::kNotPresented;
   }
@@ -1895,7 +1895,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
             if (dfn.vkCreateFramebuffer(
                     device, &intermediate_framebuffer_create_info, nullptr,
                     &paint_context_.guest_output_intermediate_framebuffers[i]) != VK_SUCCESS) {
-              REXLOG_ERROR(
+              RTLOG_ERROR(
                   "VulkanPresenter: Failed to create a guest output "
                   "intermediate framebuffer");
               // Don't display the guest output, and don't try to create more
@@ -1995,7 +1995,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
               current_paint_submission_index;
         }
         [[maybe_unused]] bool temporal_effect_selected = false;
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
         temporal_effect_selected =
             guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr2 ||
             guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr3;
@@ -2011,7 +2011,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
               effect_rect_size.second < paint_context_.swapchain_extent.height) {
             static std::atomic<bool> logged_swapchain_expand = false;
             if (!logged_swapchain_expand.exchange(true)) {
-              REXLOG_WARN(
+              RTLOG_WARN(
                   "VulkanPresenter: expanding final guest output rect from "
                   "{}x{} to swapchain {}x{} to avoid top-left-only output",
                   effect_rect_size.first, effect_rect_size.second,
@@ -2026,7 +2026,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
             guest_output_flow.output_y = 0;
             guest_output_flow.letterbox_clear_rectangle_count = 0;
           }
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
           bool use_temporal_upscaler =
               temporal_effect_selected && effect == GuestOutputPaintEffect::kFsrEasu;
           if (use_temporal_upscaler && !is_final_effect) {
@@ -2159,7 +2159,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
           uint32_t effect_constants_size = 0;
           union {
             BilinearConstants bilinear;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
             CasSharpenConstants cas_sharpen;
             CasResampleConstants cas_resample;
             FsrEasuConstants fsr_easu;
@@ -2171,7 +2171,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
               effect_constants_size = sizeof(effect_constants.bilinear);
               effect_constants.bilinear.Initialize(guest_output_flow, i);
             } break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
             case kGuestOutputPaintPipelineLayoutIndexCasSharpen: {
               effect_constants_size = sizeof(effect_constants.cas_sharpen);
               effect_constants.cas_sharpen.Initialize(guest_output_flow, i,
@@ -2350,7 +2350,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
       }
     }
     if (submit_result != VK_SUCCESS) {
-      REXLOG_ERROR("VulkanPresenter: Failed to submit command buffers ({})",
+      RTLOG_ERROR("VulkanPresenter: Failed to submit command buffers ({})",
                    vk::to_string(vk::Result(submit_result)));
       fence_acqusition.SubmissionFailedOrDropped();
       ui_fence_acquisition.SubmissionFailedOrDropped();
@@ -2401,7 +2401,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_SUBOPTIMAL_KHR:
       return PaintResult::kPresentedSuboptimal;
     case VK_ERROR_DEVICE_LOST:
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to present the swapchain image as the "
           "device has been lost ({})",
           vk::to_string(vk::Result(present_result)));
@@ -2411,14 +2411,14 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
     case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:
       // Not an error, reporting just as info (may normally occur while resizing
       // on some platforms).
-      REXLOG_INFO(
+      RTLOG_INFO(
           "VulkanPresenter: Presentation to the swapchain image has been "
           "dropped as the swapchain or the surface has become outdated");
       // Note that the semaphore wait (followed by reset) has been enqueued,
       // however, this should have no effect on anything here likely.
       return PaintResult::kNotPresentedConnectionOutdated;
     default:
-      REXLOG_ERROR("VulkanPresenter: Failed to present the swapchain image ({})",
+      RTLOG_ERROR("VulkanPresenter: Failed to present the swapchain image ({})",
                    vk::to_string(vk::Result(present_result)));
       // The image is in an acquired state - but now, it will be in it forever.
       // To avoid that, recreate the swapchain - don't return just
@@ -2450,13 +2450,13 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
   guest_output_paint_image_descriptor_set_layout_create_info.pNext = nullptr;
   guest_output_paint_image_descriptor_set_layout_create_info.flags = 0;
   guest_output_paint_image_descriptor_set_layout_create_info.bindingCount =
-      uint32_t(rex::countof(guest_output_image_sampler_bindings));
+      uint32_t(runtime::countof(guest_output_image_sampler_bindings));
   guest_output_paint_image_descriptor_set_layout_create_info.pBindings =
       guest_output_image_sampler_bindings;
   if (dfn.vkCreateDescriptorSetLayout(
           device, &guest_output_paint_image_descriptor_set_layout_create_info, nullptr,
           &guest_output_paint_image_descriptor_set_layout_) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create the guest output image descriptor "
         "set layout");
     return false;
@@ -2489,7 +2489,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
       case kGuestOutputPaintPipelineLayoutIndexBilinear:
         guest_output_paint_push_constant_range_ffx.size = sizeof(BilinearConstants);
         break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
       case kGuestOutputPaintPipelineLayoutIndexCasSharpen:
         guest_output_paint_push_constant_range_ffx.size = sizeof(CasSharpenConstants);
         break;
@@ -2511,7 +2511,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
         1 + uint32_t(guest_output_paint_push_constant_range_ffx.size != 0);
     if (dfn.vkCreatePipelineLayout(device, &guest_output_paint_pipeline_layout_create_info, nullptr,
                                    &guest_output_paint_pipeline_layouts_[i]) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to create a guest output presentation "
           "pipeline layout with {} bytes of push constants",
           guest_output_paint_push_constant_range_rect.size +
@@ -2528,7 +2528,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
   shader_module_create_info.pCode = shaders::guest_output_triangle_strip_rect_vs;
   if (dfn.vkCreateShaderModule(device, &shader_module_create_info, nullptr,
                                &guest_output_paint_vs_) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create the guest output presentation "
         "vertex shader module");
     return false;
@@ -2544,7 +2544,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
         shader_module_create_info.codeSize = sizeof(shaders::guest_output_bilinear_dither_ps);
         shader_module_create_info.pCode = shaders::guest_output_bilinear_dither_ps;
         break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
       case GuestOutputPaintEffect::kCasSharpen:
         shader_module_create_info.codeSize = sizeof(shaders::guest_output_ffx_cas_sharpen_ps);
         shader_module_create_info.pCode = shaders::guest_output_ffx_cas_sharpen_ps;
@@ -2582,7 +2582,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
     }
     if (dfn.vkCreateShaderModule(device, &shader_module_create_info, nullptr,
                                  &guest_output_paint_fs_[i]) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanPresenter: Failed to create the guest output painting shader "
           "module for effect {}",
           i);
@@ -2633,11 +2633,11 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
   intermediate_render_pass_create_info.subpassCount = 1;
   intermediate_render_pass_create_info.pSubpasses = &intermediate_render_pass_subpass;
   intermediate_render_pass_create_info.dependencyCount =
-      uint32_t(rex::countof(intermediate_render_pass_dependencies));
+      uint32_t(runtime::countof(intermediate_render_pass_dependencies));
   intermediate_render_pass_create_info.pDependencies = intermediate_render_pass_dependencies;
   if (dfn.vkCreateRenderPass(device, &intermediate_render_pass_create_info, nullptr,
                              &guest_output_intermediate_render_pass_) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create the guest output intermediate image "
         "render pass");
     return false;
@@ -2688,12 +2688,12 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
   guest_output_paint_descriptor_pool_create_info.maxSets =
       PaintContext::kGuestOutputDescriptorSetCount;
   guest_output_paint_descriptor_pool_create_info.poolSizeCount =
-      uint32_t(rex::countof(guest_output_paint_descriptor_pool_sizes));
+      uint32_t(runtime::countof(guest_output_paint_descriptor_pool_sizes));
   guest_output_paint_descriptor_pool_create_info.pPoolSizes =
       guest_output_paint_descriptor_pool_sizes;
   if (dfn.vkCreateDescriptorPool(device, &guest_output_paint_descriptor_pool_create_info, nullptr,
                                  &paint_context_.guest_output_descriptor_pool) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create the guest output painting "
         "descriptor pool");
     return false;
@@ -2702,7 +2702,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
       guest_output_paint_descriptor_set_layouts[PaintContext::kGuestOutputDescriptorSetCount];
   std::fill(guest_output_paint_descriptor_set_layouts,
             guest_output_paint_descriptor_set_layouts +
-                rex::countof(guest_output_paint_descriptor_set_layouts),
+                runtime::countof(guest_output_paint_descriptor_set_layouts),
             guest_output_paint_image_descriptor_set_layout_);
   VkDescriptorSetAllocateInfo guest_output_paint_descriptor_set_allocate_info;
   guest_output_paint_descriptor_set_allocate_info.sType =
@@ -2716,7 +2716,7 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
       guest_output_paint_descriptor_set_layouts;
   if (dfn.vkAllocateDescriptorSets(device, &guest_output_paint_descriptor_set_allocate_info,
                                    paint_context_.guest_output_descriptor_sets) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to allocate the guest output painting "
         "descriptor sets");
     return false;
@@ -2744,7 +2744,7 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
   VkPipelineInputAssemblyStateCreateInfo input_assembly_state = {};
   input_assembly_state.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   input_assembly_state.primitiveRestartEnable = VK_TRUE;
 #endif
 
@@ -2779,14 +2779,14 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
   };
   VkPipelineDynamicStateCreateInfo dynamic_state = {};
   dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-  dynamic_state.dynamicStateCount = uint32_t(rex::countof(kPipelineDynamicStates));
+  dynamic_state.dynamicStateCount = uint32_t(runtime::countof(kPipelineDynamicStates));
   dynamic_state.pDynamicStates = kPipelineDynamicStates;
 
   VkGraphicsPipelineCreateInfo pipeline_create_info;
   pipeline_create_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
   pipeline_create_info.pNext = nullptr;
   pipeline_create_info.flags = 0;
-  pipeline_create_info.stageCount = uint32_t(rex::countof(stages));
+  pipeline_create_info.stageCount = uint32_t(runtime::countof(stages));
   pipeline_create_info.pStages = stages;
   pipeline_create_info.pVertexInputState = &vertex_input_state;
   pipeline_create_info.pInputAssemblyState = &input_assembly_state;
@@ -2810,7 +2810,7 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
   VkPipeline pipeline;
   if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
                                     &pipeline) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanPresenter: Failed to create the guest output painting pipeline "
         "for effect {}",
         size_t(effect));
@@ -2821,4 +2821,4 @@ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffec
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

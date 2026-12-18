@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
@@ -14,14 +14,14 @@
 #include <utility>
 #include <vector>
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_immediate_drawer.h>
-#include <rex/ui/d3d12/d3d12_presenter.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_immediate_drawer.h>
+#include <runtime/ui/d3d12/d3d12_presenter.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -114,7 +114,7 @@ bool D3D12ImmediateDrawer::Initialize() {
   *(root_signature_.ReleaseAndGetAddressOf()) =
       util::CreateRootSignature(provider_, root_signature_desc);
   if (!root_signature_) {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to create the root signature");
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to create the root signature");
     return false;
   }
 
@@ -150,19 +150,19 @@ bool D3D12ImmediateDrawer::Initialize() {
   pipeline_input_elements[2].Format = DXGI_FORMAT_R8G8B8A8_UNORM;
   pipeline_input_elements[2].AlignedByteOffset = offsetof(ImmediateVertex, color);
   pipeline_desc.InputLayout.pInputElementDescs = pipeline_input_elements;
-  pipeline_desc.InputLayout.NumElements = UINT(rex::countof(pipeline_input_elements));
+  pipeline_desc.InputLayout.NumElements = UINT(runtime::countof(pipeline_input_elements));
   pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
   pipeline_desc.NumRenderTargets = 1;
   pipeline_desc.RTVFormats[0] = D3D12Presenter::kSwapChainFormat;
   pipeline_desc.SampleDesc.Count = 1;
   if (FAILED(
           device->CreateGraphicsPipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline_triangle_)))) {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to create the triangle pipeline");
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to create the triangle pipeline");
     return false;
   }
   pipeline_desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
   if (FAILED(device->CreateGraphicsPipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline_line_)))) {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to create the line pipeline");
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to create the line pipeline");
     return false;
   }
 
@@ -173,7 +173,7 @@ bool D3D12ImmediateDrawer::Initialize() {
   sampler_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   sampler_heap_desc.NodeMask = 0;
   if (FAILED(device->CreateDescriptorHeap(&sampler_heap_desc, IID_PPV_ARGS(&sampler_heap_)))) {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to create the sampler descriptor heap");
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to create the sampler descriptor heap");
     return false;
   }
   sampler_heap_cpu_start_ = sampler_heap_->GetCPUDescriptorHandleForHeapStart();
@@ -280,7 +280,7 @@ std::unique_ptr<ImmediateTexture> D3D12ImmediateDrawer::CreateTexture(uint32_t w
         PendingTextureUpload& pending_upload =
             texture_uploads_pending_.emplace_back(resource.Get(), upload_buffer.Get());
       } else {
-        REXLOG_ERROR(
+        RTLOG_ERROR(
             "D3D12ImmediateDrawer: Failed to map an upload buffer for a {}x{} "
             "texture",
             width, height);
@@ -288,14 +288,14 @@ std::unique_ptr<ImmediateTexture> D3D12ImmediateDrawer::CreateTexture(uint32_t w
         resource.Reset();
       }
     } else {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "D3D12ImmediateDrawer: Failed to create an upload buffer for a {}x{} "
           "texture",
           width, height);
       resource.Reset();
     }
   } else {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to create a {}x{} texture", width, height);
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to create a {}x{} texture", width, height);
   }
 
   SamplerIndex sampler_index;
@@ -406,7 +406,7 @@ void D3D12ImmediateDrawer::BeginDrawBatch(const ImmediateDrawBatch& batch) {
       last_paint_submission_index_, vertex_buffer_view.SizeInBytes, sizeof(float), nullptr, nullptr,
       &vertex_buffer_view.BufferLocation);
   if (vertex_buffer_mapping == nullptr) {
-    REXLOG_ERROR("D3D12ImmediateDrawer: Failed to get a buffer for {} vertices",
+    RTLOG_ERROR("D3D12ImmediateDrawer: Failed to get a buffer for {} vertices",
                  batch.vertex_count);
     return;
   }
@@ -423,7 +423,7 @@ void D3D12ImmediateDrawer::BeginDrawBatch(const ImmediateDrawBatch& batch) {
         last_paint_submission_index_, index_buffer_view.SizeInBytes, sizeof(uint16_t), nullptr,
         nullptr, &index_buffer_view.BufferLocation);
     if (index_buffer_mapping == nullptr) {
-      REXLOG_ERROR("D3D12ImmediateDrawer: Failed to get a buffer for {} indices",
+      RTLOG_ERROR("D3D12ImmediateDrawer: Failed to get a buffer for {} indices",
                    batch.index_count);
       return;
     }
@@ -652,4 +652,4 @@ void D3D12ImmediateDrawer::UploadTextures() {
   command_list->ResourceBarrier(UINT(barriers.size()), barriers.data());
 }
 
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

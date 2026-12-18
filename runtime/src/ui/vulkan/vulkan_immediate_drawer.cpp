@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,15 +14,15 @@
 #include <iterator>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/platform.h>
-#include <rex/ui/vulkan/immediate_drawer.h>
-#include <rex/ui/vulkan/presenter.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
+#include <runtime/ui/vulkan/immediate_drawer.h>
+#include <runtime/ui/vulkan/presenter.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -124,7 +124,7 @@ bool VulkanImmediateDrawer::Initialize() {
   texture_descriptor_set_layout_create_info.pBindings = &texture_descriptor_set_layout_binding;
   if (dfn.vkCreateDescriptorSetLayout(device, &texture_descriptor_set_layout_create_info, nullptr,
                                       &texture_descriptor_set_layout_) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanImmediateDrawer: Failed to create the combined image sampler "
         "descriptor set layout");
     return false;
@@ -135,7 +135,7 @@ bool VulkanImmediateDrawer::Initialize() {
   size_t white_texture_pending_upload_index;
   if (!CreateTextureResource(1, 1, ImmediateTextureFilter::kNearest, false, nullptr, white_texture_,
                              white_texture_pending_upload_index)) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create a blank texture");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create a blank texture");
     return false;
   }
 
@@ -152,11 +152,11 @@ bool VulkanImmediateDrawer::Initialize() {
   pipeline_layout_create_info.flags = 0;
   pipeline_layout_create_info.setLayoutCount = 1;
   pipeline_layout_create_info.pSetLayouts = &texture_descriptor_set_layout_;
-  pipeline_layout_create_info.pushConstantRangeCount = uint32_t(rex::countof(push_constant_ranges));
+  pipeline_layout_create_info.pushConstantRangeCount = uint32_t(runtime::countof(push_constant_ranges));
   pipeline_layout_create_info.pPushConstantRanges = push_constant_ranges;
   if (dfn.vkCreatePipelineLayout(device, &pipeline_layout_create_info, nullptr,
                                  &pipeline_layout_) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the pipeline layout");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create the pipeline layout");
     return false;
   }
 
@@ -280,7 +280,7 @@ void VulkanImmediateDrawer::BeginDrawBatch(const ImmediateDrawBatch& batch) {
       vertex_buffer_pool_->Request(last_paint_submission_index_, vertex_buffer_size, sizeof(float),
                                    vertex_buffer, vertex_buffer_offset);
   if (!vertex_buffer_mapping) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to get a buffer for {} vertices",
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to get a buffer for {} vertices",
                  batch.vertex_count);
     return;
   }
@@ -297,7 +297,7 @@ void VulkanImmediateDrawer::BeginDrawBatch(const ImmediateDrawBatch& batch) {
         vertex_buffer_pool_->Request(last_paint_submission_index_, index_buffer_size,
                                      sizeof(uint16_t), index_buffer, index_buffer_offset);
     if (!index_buffer_mapping) {
-      REXLOG_ERROR("VulkanImmediateDrawer: Failed to get a buffer for {} indices",
+      RTLOG_ERROR("VulkanImmediateDrawer: Failed to get a buffer for {} indices",
                    batch.index_count);
       return;
     }
@@ -557,7 +557,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   stages[0].module = util::CreateShaderModule(vulkan_device_, shaders::immediate_vs,
                                               sizeof(shaders::immediate_vs));
   if (stages[0].module == VK_NULL_HANDLE) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the vertex shader module");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create the vertex shader module");
     return false;
   }
   stages[0].pName = "main";
@@ -566,7 +566,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   stages[1].module = util::CreateShaderModule(vulkan_device_, shaders::immediate_ps,
                                               sizeof(shaders::immediate_ps));
   if (stages[1].module == VK_NULL_HANDLE) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the fragment shader module");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create the fragment shader module");
     dfn.vkDestroyShaderModule(device, stages[0].module, nullptr);
     return false;
   }
@@ -596,7 +596,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   vertex_input_state.vertexBindingDescriptionCount = 1;
   vertex_input_state.pVertexBindingDescriptions = &vertex_input_binding;
   vertex_input_state.vertexAttributeDescriptionCount =
-      uint32_t(rex::countof(vertex_input_attributes));
+      uint32_t(runtime::countof(vertex_input_attributes));
   vertex_input_state.pVertexAttributeDescriptions = vertex_input_attributes;
 
   VkPipelineInputAssemblyStateCreateInfo input_assembly_state;
@@ -604,7 +604,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   input_assembly_state.pNext = nullptr;
   input_assembly_state.flags = 0;
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   input_assembly_state.primitiveRestartEnable = VK_TRUE;
 #else
   input_assembly_state.primitiveRestartEnable = VK_FALSE;
@@ -654,14 +654,14 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
   dynamic_state.pNext = nullptr;
   dynamic_state.flags = 0;
-  dynamic_state.dynamicStateCount = uint32_t(rex::countof(dynamic_states));
+  dynamic_state.dynamicStateCount = uint32_t(runtime::countof(dynamic_states));
   dynamic_state.pDynamicStates = dynamic_states;
 
   VkGraphicsPipelineCreateInfo pipeline_create_info;
   pipeline_create_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
   pipeline_create_info.pNext = nullptr;
   pipeline_create_info.flags = VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT;
-  pipeline_create_info.stageCount = uint32_t(rex::countof(stages));
+  pipeline_create_info.stageCount = uint32_t(runtime::countof(stages));
   pipeline_create_info.pStages = stages;
   pipeline_create_info.pVertexInputState = &vertex_input_state;
   pipeline_create_info.pInputAssemblyState = &input_assembly_state;
@@ -679,7 +679,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   pipeline_create_info.basePipelineIndex = -1;
   if (dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
                                     &pipeline_triangle_) != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the triangle list pipeline");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create the triangle list pipeline");
     dfn.vkDestroyShaderModule(device, stages[1].module, nullptr);
     dfn.vkDestroyShaderModule(device, stages[0].module, nullptr);
     return false;
@@ -697,7 +697,7 @@ bool VulkanImmediateDrawer::EnsurePipelinesCreatedForCurrentRenderPass() {
   dfn.vkDestroyShaderModule(device, stages[1].module, nullptr);
   dfn.vkDestroyShaderModule(device, stages[0].module, nullptr);
   if (pipeline_line_create_result != VK_SUCCESS) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to create the line list pipeline");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to create the line list pipeline");
     dfn.vkDestroyPipeline(device, pipeline_triangle_, nullptr);
     pipeline_triangle_ = VK_NULL_HANDLE;
     return false;
@@ -712,7 +712,7 @@ uint32_t VulkanImmediateDrawer::AllocateTextureDescriptor() {
     TextureDescriptorPool* pool = texture_descriptor_pool_recycled_first_;
     assert_not_zero(pool->recycled_bits);
     uint32_t local_index;
-    rex::bit_scan_forward(pool->recycled_bits, &local_index);
+    runtime::bit_scan_forward(pool->recycled_bits, &local_index);
     pool->recycled_bits &= ~(uint64_t(1) << local_index);
     if (!pool->recycled_bits) {
       texture_descriptor_pool_recycled_first_ = pool->recycled_next;
@@ -766,7 +766,7 @@ uint32_t VulkanImmediateDrawer::AllocateTextureDescriptor() {
   VkDescriptorPool descriptor_pool;
   if (dfn.vkCreateDescriptorPool(device, &descriptor_pool_create_info, nullptr, &descriptor_pool) !=
       VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanImmediateDrawer: Failed to create a combined image sampler "
         "descriptor pool with {} descriptors",
         TextureDescriptorPool::kDescriptorCount);
@@ -775,7 +775,7 @@ uint32_t VulkanImmediateDrawer::AllocateTextureDescriptor() {
   allocate_info.descriptorPool = descriptor_pool;
   VkDescriptorSet descriptor_set;
   if (dfn.vkAllocateDescriptorSets(device, &allocate_info, &descriptor_set) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanImmediateDrawer: Failed to allocate a combined image sampler "
         "descriptor");
     dfn.vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
@@ -852,7 +852,7 @@ bool VulkanImmediateDrawer::CreateTextureResource(uint32_t width, uint32_t heigh
   if (!util::CreateDedicatedAllocationImage(vulkan_device_, image_create_info,
                                             util::MemoryPurpose::kDeviceLocal, image,
                                             image_memory)) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanImmediateDrawer: Failed to create an image with dedicated "
         "memory for a {}x{} texture",
         width, height);
@@ -878,7 +878,7 @@ bool VulkanImmediateDrawer::CreateTextureResource(uint32_t width, uint32_t heigh
   image_view_create_info.subresourceRange = util::InitializeSubresourceRange();
   VkImageView image_view;
   if (dfn.vkCreateImageView(device, &image_view_create_info, nullptr, &image_view) != VK_SUCCESS) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "VulkanImmediateDrawer: Failed to create an image view for a {}x{} "
         "image",
         width, height);
@@ -889,7 +889,7 @@ bool VulkanImmediateDrawer::CreateTextureResource(uint32_t width, uint32_t heigh
 
   uint32_t descriptor_index = AllocateTextureDescriptor();
   if (descriptor_index == UINT32_MAX) {
-    REXLOG_ERROR("VulkanImmediateDrawer: Failed to allocate a descriptor for an image");
+    RTLOG_ERROR("VulkanImmediateDrawer: Failed to allocate a descriptor for an image");
     dfn.vkDestroyImageView(device, image_view, nullptr);
     dfn.vkDestroyImage(device, image, nullptr);
     dfn.vkFreeMemory(device, image_memory, nullptr);
@@ -933,7 +933,7 @@ bool VulkanImmediateDrawer::CreateTextureResource(uint32_t width, uint32_t heigh
                                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                util::MemoryPurpose::kUpload, upload_buffer,
                                                upload_buffer_memory, &upload_buffer_memory_type)) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanImmediateDrawer: Failed to create an upload buffer for a "
           "{}x{} image",
           width, height);
@@ -946,7 +946,7 @@ bool VulkanImmediateDrawer::CreateTextureResource(uint32_t width, uint32_t heigh
     void* upload_buffer_mapping;
     if (dfn.vkMapMemory(device, upload_buffer_memory, 0, VK_WHOLE_SIZE, 0,
                         &upload_buffer_mapping) != VK_SUCCESS) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "VulkanImmediateDrawer: Failed to map upload buffer memory for a "
           "{}x{} image",
           width, height);
@@ -1021,4 +1021,4 @@ void VulkanImmediateDrawer::OnImmediateTextureDestroyed(VulkanImmediateTexture& 
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

@@ -10,9 +10,9 @@
  */
 #include <mutex>
 
-#include <rex/audio/downmix.h>
+#include <runtime/audio/downmix.h>
 
-namespace rex::audio {
+namespace runtime::audio {
 namespace {
 
 // One output device exists, so the mix parameters are process state. The
@@ -55,4 +55,4 @@ float GetOutputGain() {
   return g_gain;
 }
 
-}  // namespace rex::audio
+}  // namespace runtime::audio

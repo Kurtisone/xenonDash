@@ -1,30 +1,30 @@
 /**
- * @file        rex/core/main_android.cpp
+ * @file        runtime/core/main_android.cpp
  * @brief       Android process setup shared by the runtime libraries
  *
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/platform.h>
-#if REX_PLATFORM_ANDROID
+#include <runtime/platform.h>
+#if RT_PLATFORM_ANDROID
 
-#include <rex/main_android.h>
-#include <rex/memory/utils.h>
-#include <rex/thread.h>
+#include <runtime/main_android.h>
+#include <runtime/memory/utils.h>
+#include <runtime/thread.h>
 
-namespace rex {
+namespace runtime {
 
 void InitializeAndroid() {
-  rex::memory::AndroidInitialize();
-  rex::thread::AndroidInitialize();
+  runtime::memory::AndroidInitialize();
+  runtime::thread::AndroidInitialize();
 }
 
 void ShutdownAndroid() {
-  rex::thread::AndroidShutdown();
-  rex::memory::AndroidShutdown();
+  runtime::thread::AndroidShutdown();
+  runtime::memory::AndroidShutdown();
 }
 
-}  // namespace rex
+}  // namespace runtime
 
-#endif  // REX_PLATFORM_ANDROID
+#endif  // RT_PLATFORM_ANDROID

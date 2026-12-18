@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdlib>
 
-#include <rex/assert.h>
-#include <rex/kernel.h>
-#include <rex/logging.h>
-#include <rex/system/thread_state.h>
-#include <rex/thread.h>
+#include <runtime/assert.h>
+#include <runtime/kernel.h>
+#include <runtime/logging.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/thread.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 thread_local ThreadState* thread_state_ = nullptr;
 
@@ -27,7 +27,7 @@ ThreadState::ThreadState(uint32_t thread_id, uint32_t stack_base, uint32_t pcr_a
   if (thread_id_ == UINT_MAX) {
     // System thread. Assign the system thread ID with a high bit
     // set so people know what's up.
-    uint32_t system_thread_handle = rex::thread::current_thread_system_id();
+    uint32_t system_thread_handle = runtime::thread::current_thread_system_id();
     thread_id_ = 0x80000000 | system_thread_handle;
   }
 
@@ -36,7 +36,7 @@ ThreadState::ThreadState(uint32_t thread_id, uint32_t stack_base, uint32_t pcr_a
   context_->r13.u64 = pcr_address;  // PCR address
   context_->vscr_nj = 1;            // le materiel demarre chaque thread avec VSCR NJ = 1
 
-  // Note(tomc): the rexglue abi passes memory base via 'base' parameter to each function call,
+  // Note(tomc): the runtime abi passes memory base via 'base' parameter to each function call,
   // so we don't need to store it in the context like JIT did.
 }
 
@@ -59,4 +59,4 @@ uint32_t ThreadState::GetThreadID() {
   return thread_state ? thread_state->thread_id_ : 0xFFFFFFFF;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

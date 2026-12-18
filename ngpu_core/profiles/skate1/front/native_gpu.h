@@ -2,9 +2,9 @@
 
 #pragma once
 
-namespace rex {
+namespace runtime {
 class Runtime;
 }
 
 // Called once at startup; does nothing unless native_gpu is set.
-void StartNativeGpu(rex::Runtime* runtime);
+void StartNativeGpu(runtime::Runtime* runtime);

@@ -6,36 +6,36 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstdint>
 #include <memory>
 
-#include <rex/assert.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
-#include <rex/graphics/vulkan/primitive_processor.h>
-#include <rex/logging.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/deferred_command_buffer.h>
+#include <runtime/graphics/vulkan/primitive_processor.h>
+#include <runtime/logging.h>
+#include <runtime/ui/vulkan/util.h>
 
-REXCVAR_DEFINE_BOOL(vulkan_force_expand_point_sprites_in_vs, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_force_expand_point_sprites_in_vs, false, "GPU/Vulkan",
                     "Force Vulkan point sprite expansion in the vertex shader, even when geometry "
                     "shaders are available")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(
     vulkan_force_expand_rectangle_lists_in_vs, false, "GPU/Vulkan",
     "Force Vulkan rectangle list expansion in the vertex shader, even when geometry "
     "shaders are available")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(vulkan_force_convert_quad_lists_to_triangle_lists, false, "GPU/Vulkan",
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(vulkan_force_convert_quad_lists_to_triangle_lists, false, "GPU/Vulkan",
                     "Force Vulkan quad list conversion to triangle lists in primitive processing, "
                     "even when geometry shaders are available")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 VulkanPrimitiveProcessor::~VulkanPrimitiveProcessor() {
   Shutdown(true);
@@ -54,13 +54,13 @@ bool VulkanPrimitiveProcessor::Initialize() {
   bool geometry_shader_primitive_emulation_allowed = device_properties.geometryShader;
   bool quad_lists_supported_without_conversion =
       geometry_shader_primitive_emulation_allowed &&
-      !REXCVAR_GET(vulkan_force_convert_quad_lists_to_triangle_lists);
+      !RTCVAR_GET(vulkan_force_convert_quad_lists_to_triangle_lists);
   bool point_sprites_supported_without_vs_expansion =
       geometry_shader_primitive_emulation_allowed &&
-      !REXCVAR_GET(vulkan_force_expand_point_sprites_in_vs);
+      !RTCVAR_GET(vulkan_force_expand_point_sprites_in_vs);
   bool rectangle_lists_supported_without_vs_expansion =
       geometry_shader_primitive_emulation_allowed &&
-      !REXCVAR_GET(vulkan_force_expand_rectangle_lists_in_vs);
+      !RTCVAR_GET(vulkan_force_expand_rectangle_lists_in_vs);
 
   if (!InitializeCommon(
           device_properties.fullDrawIndexUint32, triangle_fans_supported_without_conversion, false,
@@ -163,7 +163,7 @@ bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
           VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
           ui::vulkan::util::MemoryPurpose::kDeviceLocal, builtin_index_buffer_,
           builtin_index_buffer_memory_)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan primitive processor: Failed to create the built-in index "
         "buffer GPU resource with {} bytes",
         size_bytes);
@@ -174,7 +174,7 @@ bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
           vulkan_device, builtin_index_buffer_size_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
           ui::vulkan::util::MemoryPurpose::kUpload, builtin_index_buffer_upload_,
           builtin_index_buffer_upload_memory_, &upload_memory_type)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan primitive processor: Failed to create the built-in index "
         "buffer upload resource with {} bytes",
         size_bytes);
@@ -186,7 +186,7 @@ bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
   void* mapping;
   if (dfn.vkMapMemory(device, builtin_index_buffer_upload_memory_, 0, VK_WHOLE_SIZE, 0, &mapping) !=
       VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Vulkan primitive processor: Failed to map the built-in index buffer "
         "upload resource with {} bytes",
         size_bytes);
@@ -231,4 +231,4 @@ void* VulkanPrimitiveProcessor::RequestHostConvertedIndexBufferForCurrentFrame(
   return mapping;
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

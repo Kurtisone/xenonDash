@@ -20,9 +20,9 @@
 #include <thread>
 #include <vector>
 
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
 
 #include "ngpu.h"
 #include "pm4_reader.h"
@@ -58,7 +58,7 @@ uint32_t GpuSwap(uint32_t value, uint32_t endian) {   // ecriture de fence : bou
   }
 }
 
-const uint8_t* Phys(uint32_t address) { return rex::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF); }
+const uint8_t* Phys(uint32_t address) { return runtime::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF); }
 
 void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth);
 
@@ -76,7 +76,7 @@ void TracePacket(Reader& r, uint32_t op, const uint8_t* a, uint32_t n) {
   std::snprintf(name, sizeof name, "%s/%02X_t%u_s%u_z%u_n%u_%016llX.bin", dir, op, Be32(a) & 3, start, size, n - 2, (unsigned long long)h);
   if (FILE* f = std::fopen(name, "wb")) { std::fwrite(a, 1, size_t(n) * 4, f); std::fclose(f); }
   static int shown = 0;
-  if (shown++ < 300) REXLOG_INFO("pm4: trace {:02X} type {} debut {} taille {} mots du paquet {} (payload apres 2 mots : {})", op, Be32(a) & 3, start, size, n, n - 2);
+  if (shown++ < 300) RTLOG_INFO("pm4: trace {:02X} type {} debut {} taille {} mots du paquet {} (payload apres 2 mots : {})", op, Be32(a) & 3, start, size, n, n - 2);
 }
 
 void Run(Reader& r, const uint8_t* p, uint32_t words, int depth) {
@@ -146,7 +146,7 @@ void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords,
   if (const uint32_t cf_end = XdMicrocodeCfEnd(sh.ucode.data(), dwords); cf_end * 3 > dwords) {   // le flux de controle sort du microcode charge
     static std::set<uint64_t> shown;
     if (shown.insert(sh.key ^ (uint64_t(immediate) << 63)).second && shown.size() <= 60) {
-      REXLOG_INFO("pm4: microcode tronque {} {} debut {} adresse {:08X} : {} mots ({} instr) pour un flux de controle jusqu'a l'instruction {} ; cle {:016X} connue {}",
+      RTLOG_INFO("pm4: microcode tronque {} {} debut {} adresse {:08X} : {} mots ({} instr) pour un flux de controle jusqu'a l'instruction {} ; cle {:016X} connue {}",
                   type ? "ps" : "vs", immediate ? "en ligne" : "par adresse", start, address, dwords, dwords / 3, cf_end, sh.key, sh.known);
       if (const char* dir = std::getenv("XD_PM4_TRACE"); dir && *dir && !immediate && address) {   // memoire invitee au-dela de la taille chargee
         char name[320];
@@ -240,7 +240,7 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       const uint32_t init = A(0), address = A(1) & ~3u;
       const uint32_t value = ((init >> 31) & 1) ? uint32_t(r.counter) : A(2);
       if (r.shd_targets.size() < 12 && r.shd_targets.emplace(address, value).second)
-        REXLOG_INFO("pm4: EVENT_WRITE_SHD initiateur {:08X} adresse {:08X} (boutisme {}) valeur {:08X}", init, address, A(1) & 3, value);
+        RTLOG_INFO("pm4: EVENT_WRITE_SHD initiateur {:08X} adresse {:08X} (boutisme {}) valeur {:08X}", init, address, A(1) & 3, value);
       if (uint8_t* dst = const_cast<uint8_t*>(Phys(address))) { const uint32_t v = GpuSwap(value, A(1) & 3); std::memcpy(dst, &v, 4); }   // comme le processeur de commandes : mot echange, stocke en ordre hote
       break;
     }
@@ -280,12 +280,12 @@ void Loop() {
   auto last_log = std::chrono::steady_clock::now();
   for (;;) {
     std::this_thread::sleep_for(std::chrono::microseconds(500));
-    const auto ring = rex::kernel::xboxkrnl::GetNativeRingInfo();
+    const auto ring = runtime::kernel::xboxkrnl::GetNativeRingInfo();
     if (!ring.base) continue;
     const uint8_t* base = Phys(ring.base);
     const uint32_t size_words = (1u << (ring.size_log2 + 3)) / 4;
     g_size_words = size_words;
-    const uint32_t wptr = rex::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size_words;
+    const uint32_t wptr = runtime::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size_words;
     while (g_r.read_index != wptr) {
       const uint32_t end = wptr > g_r.read_index ? wptr : size_words;   // jusqu'a la fin de l'anneau s'il se replie
       Run(g_r, base + 4 * size_t(g_r.read_index), end - g_r.read_index, 0);
@@ -294,22 +294,22 @@ void Loop() {
       if (end == size_words) ++g_r.wraps;
     }
     // Pointeur de lecture rendu a D3D (indice en mots) : l'anneau est libere derriere lui.
-    if (ring.rptr_writeback) PutBe32(rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(ring.rptr_writeback), g_r.read_index);
+    if (ring.rptr_writeback) PutBe32(runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(ring.rptr_writeback), g_r.read_index);
     const auto now = std::chrono::steady_clock::now();
     if (now - last_log > std::chrono::seconds(5)) {
       last_log = now;
       std::string ops, vs, ps, unk;
       for (const auto& [op, n] : g_r.ops) ops += " " + std::to_string(op) + ":" + std::to_string(n);
       for (const auto& [op, n] : g_r.unknown_ops) unk += " " + std::to_string(op) + ":" + std::to_string(n);
-      REXLOG_INFO("pm4: anneau {:08X} {} mots, lu jusqu'a {} ; {} paquets, {} dessins, {} copies, {} swaps, {} IM_LOAD ({} vs, {} ps distincts), {} IM_LOAD_IMMEDIATE, {} reprises",
+      RTLOG_INFO("pm4: anneau {:08X} {} mots, lu jusqu'a {} ; {} paquets, {} dessins, {} copies, {} swaps, {} IM_LOAD ({} vs, {} ps distincts), {} IM_LOAD_IMMEDIATE, {} reprises",
                   ring.base, size_words, g_r.read_index, g_r.packets, g_r.draws, g_r.copies, g_r.swaps, g_r.im_loads, g_r.vs_loaded.size(),
                   g_r.ps_loaded.size(), g_r.im_immediate, g_r.wraps);
-      REXLOG_INFO("pm4: opcodes{} ; inconnus{}", ops, unk);
-      REXLOG_INFO("pm4: dessins {} dont complets au cache {} ; vs inconnus {} ps inconnus {} ; vs en ligne {} ps en ligne {} ; {} cles inconnues", g_r.draws, g_r.draws_ok,
+      RTLOG_INFO("pm4: opcodes{} ; inconnus{}", ops, unk);
+      RTLOG_INFO("pm4: dessins {} dont complets au cache {} ; vs inconnus {} ps inconnus {} ; vs en ligne {} ps en ligne {} ; {} cles inconnues", g_r.draws, g_r.draws_ok,
                   g_r.draws_unknown_vs, g_r.draws_unknown_ps, g_r.draws_imm_vs, g_r.draws_imm_ps, g_r.unknown_keys.size());
       static size_t shown = 0;
       for (auto it = g_r.unknown_keys.begin(); it != g_r.unknown_keys.end() && shown < g_r.unknown_keys.size(); ++it, ++shown)
-        REXLOG_INFO("pm4: cle inconnue {:016X} : {}", it->first, it->second);
+        RTLOG_INFO("pm4: cle inconnue {:016X} : {}", it->first, it->second);
     }
   }
 }
@@ -317,13 +317,13 @@ void Loop() {
 
 bool Pm4ReaderIdle() {
   const uint32_t size = g_size_words;
-  return !size || g_read_index == rex::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size;
+  return !size || g_read_index == runtime::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size;
 }
 
 void Pm4ReaderStart() {
   static std::atomic<bool> started{false};
   if (started.exchange(true)) return;
   std::thread(Loop).detach();
-  REXLOG_INFO("pm4: lecteur de flux de commandes demarre");
+  RTLOG_INFO("pm4: lecteur de flux de commandes demarre");
 }
 }  // namespace ngpu

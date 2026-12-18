@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 
-#include <rex/assert.h>
-#include <rex/math.h>
-#include <rex/ui/graphics_upload_buffer_pool.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
+#include <runtime/ui/graphics_upload_buffer_pool.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 GraphicsUploadBufferPool::~GraphicsUploadBufferPool() {
@@ -94,15 +94,15 @@ GraphicsUploadBufferPool::Page* GraphicsUploadBufferPool::Request(uint64_t submi
                                                                   size_t size, size_t alignment,
                                                                   size_t& offset_out) {
   alignment = std::max(alignment, size_t(1));
-  assert_true(rex::is_pow2(alignment));
-  size = rex::align(size, alignment);
+  assert_true(runtime::is_pow2(alignment));
+  size = runtime::align(size, alignment);
   assert_true(size <= page_size_);
   if (size > page_size_) {
     return nullptr;
   }
   assert_true(!current_page_used_ || submission_index >= writable_first_->last_submission_index_);
   assert_true(!submitted_last_ || submission_index >= submitted_last_->last_submission_index_);
-  size_t current_page_used_aligned = rex::align(current_page_used_, alignment);
+  size_t current_page_used_aligned = runtime::align(current_page_used_, alignment);
   if (current_page_used_aligned + size > page_size_ || !writable_first_) {
     // Start a new page if can't fit all the bytes or don't have an open page.
     if (writable_first_) {
@@ -149,10 +149,10 @@ GraphicsUploadBufferPool::Page* GraphicsUploadBufferPool::RequestPartial(uint64_
                                                                          size_t& offset_out,
                                                                          size_t& size_out) {
   alignment = std::max(alignment, size_t(1));
-  assert_true(rex::is_pow2(alignment));
-  size = rex::align(size, alignment);
+  assert_true(runtime::is_pow2(alignment));
+  size = runtime::align(size, alignment);
   size = std::min(size, page_size_);
-  size_t current_page_used_aligned = rex::align(current_page_used_, alignment);
+  size_t current_page_used_aligned = runtime::align(current_page_used_, alignment);
   if (current_page_used_aligned + alignment <= page_size_) {
     size = std::min(size, (page_size_ - current_page_used_aligned) & ~(alignment - 1));
   }
@@ -167,4 +167,4 @@ GraphicsUploadBufferPool::Page* GraphicsUploadBufferPool::RequestPartial(uint64_
 void GraphicsUploadBufferPool::FlushPageWrites(Page* page, size_t offset, size_t size) {}
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

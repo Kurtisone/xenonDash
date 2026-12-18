@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "platform_win.h"
 
-#include <rex/dbg.h>
-#include <rex/string/buffer.h>
+#include <runtime/dbg.h>
+#include <runtime/string/buffer.h>
 
-namespace rex::debug {
+namespace runtime::debug {
 
 bool IsDebuggerAttached() {
   return IsDebuggerPresent() ? true : false;
@@ -30,4 +30,4 @@ void DebugPrint(const char* s) {
 }
 }  // namespace detail
 
-}  // namespace rex::debug
+}  // namespace runtime::debug

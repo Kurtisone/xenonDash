@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "thirdparty/dxbc/DXBCChecksum.h"
@@ -24,45 +24,45 @@
 
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/perf/counter.h>
-#include <rex/filesystem.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/pipeline_cache.h>
-#include <rex/graphics/d3d12/render_target_cache.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/format/dxbc.h>
-#include <rex/graphics/pipeline_util.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/xenos.h>
-#include <rex/hash.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/string.h>
-#include <rex/string/buffer.h>
-#include <rex/thread.h>
-#include <rex/types.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/perf/counter.h>
+#include <runtime/filesystem.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/pipeline_cache.h>
+#include <runtime/graphics/d3d12/render_target_cache.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/format/dxbc.h>
+#include <runtime/graphics/pipeline_util.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/hash.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/string.h>
+#include <runtime/string/buffer.h>
+#include <runtime/thread.h>
+#include <runtime/types.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-REXCVAR_DEFINE_BOOL(d3d12_dxbc_disasm, false, "GPU/D3D12", "Dump DXBC disassembly");
+RTCVAR_DEFINE_BOOL(d3d12_dxbc_disasm, false, "GPU/D3D12", "Dump DXBC disassembly");
 
-REXCVAR_DEFINE_BOOL(d3d12_dxbc_disasm_dxilconv, false, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_dxbc_disasm_dxilconv, false, "GPU/D3D12",
                     "Dump DXIL conversion disassembly");
 
-REXCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
+RTCVAR_DEFINE_INT32(d3d12_pipeline_creation_threads, -1, "GPU/D3D12",
                      "Number of pipeline creation threads (-1 for auto)")
     .range(-1, 32)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(d3d12_tessellation_wireframe, false, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(d3d12_tessellation_wireframe, false, "GPU/D3D12",
                     "Render tessellation as wireframe");
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -117,26 +117,26 @@ bool PipelineCache::Initialize() {
   dxbc_converter_ = nullptr;
   dxc_utils_ = nullptr;
   dxc_compiler_ = nullptr;
-  if (REXCVAR_GET(d3d12_dxbc_disasm_dxilconv)) {
+  if (RTCVAR_GET(d3d12_dxbc_disasm_dxilconv)) {
     if (FAILED(provider.DxbcConverterCreateInstance(CLSID_DxbcConverter,
                                                     IID_PPV_ARGS(&dxbc_converter_)))) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create DxbcConverter, converted DXIL disassembly for "
           "debugging will be unavailable");
     }
     if (FAILED(provider.DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxc_utils_)))) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create DxcUtils, converted DXIL disassembly for debugging "
           "will be unavailable");
     }
     if (FAILED(provider.DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc_compiler_)))) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create DxcCompiler, converted DXIL disassembly for "
           "debugging will be unavailable");
     }
   }
 
-  uint32_t logical_processor_count = rex::thread::logical_processor_count();
+  uint32_t logical_processor_count = runtime::thread::logical_processor_count();
   if (!logical_processor_count) {
     // Pick some reasonable amount if couldn't determine the number of cores.
     logical_processor_count = 6;
@@ -145,21 +145,21 @@ bool PipelineCache::Initialize() {
   // threads because they may be used anyway to create pipelines from the
   // storage.
   creation_threads_busy_ = 0;
-  creation_completion_event_ = rex::thread::Event::CreateManualResetEvent(true);
+  creation_completion_event_ = runtime::thread::Event::CreateManualResetEvent(true);
   assert_not_null(creation_completion_event_);
   creation_completion_set_event_ = false;
   creation_threads_shutdown_from_ = SIZE_MAX;
-  if (REXCVAR_GET(d3d12_pipeline_creation_threads) != 0) {
+  if (RTCVAR_GET(d3d12_pipeline_creation_threads) != 0) {
     size_t creation_thread_count;
-    if (REXCVAR_GET(d3d12_pipeline_creation_threads) < 0) {
+    if (RTCVAR_GET(d3d12_pipeline_creation_threads) < 0) {
       creation_thread_count = std::max(logical_processor_count * 3 / 4, uint32_t(1));
     } else {
       creation_thread_count =
-          std::min(uint32_t(REXCVAR_GET(d3d12_pipeline_creation_threads)), logical_processor_count);
+          std::min(uint32_t(RTCVAR_GET(d3d12_pipeline_creation_threads)), logical_processor_count);
     }
     for (size_t i = 0; i < creation_thread_count; ++i) {
-      std::unique_ptr<rex::thread::Thread> creation_thread =
-          rex::thread::Thread::Create({}, [this, i]() { CreationThread(i); });
+      std::unique_ptr<runtime::thread::Thread> creation_thread =
+          runtime::thread::Thread::Create({}, [this, i]() { CreationThread(i); });
       assert_not_null(creation_thread);
       creation_thread->set_name("D3D12 Pipelines");
       creation_threads_.push_back(std::move(creation_thread));
@@ -178,7 +178,7 @@ void PipelineCache::Shutdown() {
     }
     creation_request_cond_.notify_all();
     for (size_t i = 0; i < creation_threads_.size(); ++i) {
-      rex::thread::Wait(creation_threads_[i].get(), false);
+      runtime::thread::Wait(creation_threads_[i].get(), false);
     }
     creation_threads_.clear();
   }
@@ -232,10 +232,10 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   auto shader_storage_shareable_root = shader_storage_root / "shareable";
   if (!std::filesystem::exists(shader_storage_shareable_root)) {
     if (!std::filesystem::create_directories(shader_storage_shareable_root)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create the shareable shader storage directory, persistent "
           "shader storage will be disabled: {}",
-          rex::path_to_utf8(shader_storage_shareable_root));
+          runtime::path_to_utf8(shader_storage_shareable_root));
       return;
     }
   }
@@ -251,12 +251,12 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   auto pipeline_storage_file_path =
       shader_storage_shareable_root /
       fmt::format("{:08X}.{}.d3d12.xpso", title_id, edram_rov_used ? "rov" : "rtv");
-  pipeline_storage_file_ = rex::filesystem::OpenFile(pipeline_storage_file_path, "a+b");
+  pipeline_storage_file_ = runtime::filesystem::OpenFile(pipeline_storage_file_path, "a+b");
   if (!pipeline_storage_file_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to open the Direct3D 12 pipeline description storage file for "
         "writing, persistent shader storage will be disabled: {}",
-        rex::path_to_utf8(pipeline_storage_file_path));
+        runtime::path_to_utf8(pipeline_storage_file_path));
     return;
   }
   pipeline_storage_file_flush_needed_ = false;
@@ -264,7 +264,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   const uint32_t pipeline_storage_magic = 0x53504558;
   // 'DXRO' or 'DXRT'.
   const uint32_t pipeline_storage_magic_api = edram_rov_used ? 0x4F525844 : 0x54525844;
-  const uint32_t pipeline_storage_version_swapped = rex::byte_swap(
+  const uint32_t pipeline_storage_version_swapped = runtime::byte_swap(
       std::max(PipelineDescription::kVersion, DxbcShaderTranslator::Modification::kVersion));
   struct {
     uint32_t magic;
@@ -276,15 +276,15 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       pipeline_storage_file_header.magic == pipeline_storage_magic &&
       pipeline_storage_file_header.magic_api == pipeline_storage_magic_api &&
       pipeline_storage_file_header.version_swapped == pipeline_storage_version_swapped) {
-    rex::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END);
-    int64_t pipeline_storage_told_end = rex::filesystem::Tell(pipeline_storage_file_);
+    runtime::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END);
+    int64_t pipeline_storage_told_end = runtime::filesystem::Tell(pipeline_storage_file_);
     size_t pipeline_storage_told_count =
         size_t(pipeline_storage_told_end >= int64_t(sizeof(pipeline_storage_file_header))
                    ? (uint64_t(pipeline_storage_told_end) - sizeof(pipeline_storage_file_header)) /
                          sizeof(PipelineStoredDescription)
                    : 0);
     if (pipeline_storage_told_count &&
-        rex::filesystem::Seek(pipeline_storage_file_, int64_t(sizeof(pipeline_storage_file_header)),
+        runtime::filesystem::Seek(pipeline_storage_file_, int64_t(sizeof(pipeline_storage_file_header)),
                               SEEK_SET)) {
       pipeline_stored_descriptions.resize(pipeline_storage_told_count);
       pipeline_stored_descriptions.resize(
@@ -318,22 +318,22 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
     }
   }
 
-  size_t logical_processor_count = rex::thread::logical_processor_count();
+  size_t logical_processor_count = runtime::thread::logical_processor_count();
   if (!logical_processor_count) {
     // Pick some reasonable amount if couldn't determine the number of cores.
     logical_processor_count = 6;
   }
 
   // Initialize the Xenos shader storage stream.
-  uint64_t shader_storage_initialization_start = rex::chrono::Clock::QueryHostTickCount();
+  uint64_t shader_storage_initialization_start = runtime::chrono::Clock::QueryHostTickCount();
   auto shader_storage_file_path =
       shader_storage_shareable_root / fmt::format("{:08X}.xsh", title_id);
-  shader_storage_file_ = rex::filesystem::OpenFile(shader_storage_file_path, "a+b");
+  shader_storage_file_ = runtime::filesystem::OpenFile(shader_storage_file_path, "a+b");
   if (!shader_storage_file_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to open the guest shader storage file for writing, persistent "
         "shader storage will be disabled: {}",
-        rex::path_to_utf8(shader_storage_file_path));
+        runtime::path_to_utf8(shader_storage_file_path));
     fclose(pipeline_storage_file_);
     pipeline_storage_file_ = nullptr;
     return;
@@ -349,7 +349,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   if (fread(&shader_storage_file_header, sizeof(shader_storage_file_header), 1,
             shader_storage_file_) &&
       shader_storage_file_header.magic == shader_storage_magic &&
-      rex::byte_swap(shader_storage_file_header.version_swapped) == ShaderStoredHeader::kVersion) {
+      runtime::byte_swap(shader_storage_file_header.version_swapped) == ShaderStoredHeader::kVersion) {
     uint64_t shader_storage_valid_bytes = sizeof(shader_storage_file_header);
     // Load and translate shaders written by previous Xenia executions until the
     // end of the file or until a corrupted one is detected.
@@ -380,7 +380,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       IDxbcConverter* dxbc_converter = nullptr;
       IDxcUtils* dxc_utils = nullptr;
       IDxcCompiler* dxc_compiler = nullptr;
-      if (REXCVAR_GET(d3d12_dxbc_disasm_dxilconv) && dxbc_converter_ && dxc_utils_ &&
+      if (RTCVAR_GET(d3d12_dxbc_disasm_dxilconv) && dxbc_converter_ && dxc_utils_ &&
           dxc_compiler_) {
         provider.DxbcConverterCreateInstance(CLSID_DxbcConverter, IID_PPV_ARGS(&dxbc_converter));
         provider.DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxc_utils));
@@ -439,7 +439,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         dxbc_converter->Release();
       }
     };
-    std::vector<std::unique_ptr<rex::thread::Thread>> shader_translation_threads;
+    std::vector<std::unique_ptr<runtime::thread::Thread>> shader_translation_threads;
 
     while (true) {
       if (!fread(&shader_header, sizeof(shader_header), 1, shader_storage_file_)) {
@@ -477,7 +477,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
                      logical_processor_count - size_t(1));
       }
       while (shader_translation_threads.size() < shader_translation_threads_needed) {
-        auto thread = rex::thread::Thread::Create({}, shader_translation_thread_function);
+        auto thread = runtime::thread::Thread::Create({}, shader_translation_thread_function);
         assert_not_null(thread);
         thread->set_name("Shader Translation");
         shader_translation_threads.push_back(std::move(thread));
@@ -498,7 +498,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       }
       shaders_translation_thread_cond.notify_all();
       for (auto& shader_translation_thread : shader_translation_threads) {
-        rex::thread::Wait(shader_translation_thread.get(), false);
+        runtime::thread::Wait(shader_translation_thread.get(), false);
       }
       shader_translation_threads.clear();
       for (D3D12Shader::D3D12Translation* translation : shaders_failed_to_translate) {
@@ -510,21 +510,21 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         }
       }
     }
-    REXGPU_INFO("Translated {} shaders from the storage in {} milliseconds", shaders_translated,
-                (rex::chrono::Clock::QueryHostTickCount() - shader_storage_initialization_start) *
-                    1000 / rex::chrono::Clock::QueryHostTickFrequency());
-    rex::filesystem::TruncateStdioFile(shader_storage_file_, shader_storage_valid_bytes);
+    RTGPU_INFO("Translated {} shaders from the storage in {} milliseconds", shaders_translated,
+                (runtime::chrono::Clock::QueryHostTickCount() - shader_storage_initialization_start) *
+                    1000 / runtime::chrono::Clock::QueryHostTickFrequency());
+    runtime::filesystem::TruncateStdioFile(shader_storage_file_, shader_storage_valid_bytes);
   } else {
-    rex::filesystem::TruncateStdioFile(shader_storage_file_, 0);
+    runtime::filesystem::TruncateStdioFile(shader_storage_file_, 0);
     shader_storage_file_header.magic = shader_storage_magic;
-    shader_storage_file_header.version_swapped = rex::byte_swap(ShaderStoredHeader::kVersion);
+    shader_storage_file_header.version_swapped = runtime::byte_swap(ShaderStoredHeader::kVersion);
     fwrite(&shader_storage_file_header, sizeof(shader_storage_file_header), 1,
            shader_storage_file_);
   }
 
   // Create the pipelines.
   if (!pipeline_stored_descriptions.empty()) {
-    uint64_t pipeline_creation_start_ = rex::chrono::Clock::QueryHostTickCount();
+    uint64_t pipeline_creation_start_ = runtime::chrono::Clock::QueryHostTickCount();
 
     // Launch additional creation threads to use all cores to create
     // pipelines faster. Will also be using the main thread, so minus 1.
@@ -534,7 +534,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
                  creation_thread_original_count);
     while (creation_threads_.size() < creation_thread_original_count) {
       size_t creation_thread_index = creation_threads_.size();
-      std::unique_ptr<rex::thread::Thread> creation_thread = rex::thread::Thread::Create(
+      std::unique_ptr<runtime::thread::Thread> creation_thread = runtime::thread::Thread::Create(
           {}, [this, creation_thread_index]() { CreationThread(creation_thread_index); });
       assert_not_null(creation_thread);
       creation_thread->set_name("D3D12 Pipelines");
@@ -661,7 +661,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         }
         creation_request_cond_.notify_all();
         while (creation_threads_.size() > creation_thread_original_count) {
-          rex::thread::Wait(creation_threads_.back().get(), false);
+          runtime::thread::Wait(creation_threads_.back().get(), false);
           creation_threads_.pop_back();
         }
         bool await_creation_completion_event;
@@ -680,25 +680,25 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         }
         if (await_creation_completion_event) {
           creation_request_cond_.notify_one();
-          rex::thread::Wait(creation_completion_event_.get(), false);
+          runtime::thread::Wait(creation_completion_event_.get(), false);
         }
       }
     }
 
-    REXGPU_INFO(
+    RTGPU_INFO(
         "Created {} graphics pipelines (not including reading the "
         "descriptions) from the storage in {} milliseconds",
         pipelines_created,
-        (rex::chrono::Clock::QueryHostTickCount() - pipeline_creation_start_) * 1000 /
-            rex::chrono::Clock::QueryHostTickFrequency());
+        (runtime::chrono::Clock::QueryHostTickCount() - pipeline_creation_start_) * 1000 /
+            runtime::chrono::Clock::QueryHostTickFrequency());
     // If any pipeline descriptions were corrupted (or the whole file has excess
     // bytes in the end), truncate to the last valid pipeline description.
-    rex::filesystem::TruncateStdioFile(
+    runtime::filesystem::TruncateStdioFile(
         pipeline_storage_file_,
         uint64_t(sizeof(pipeline_storage_file_header) +
                  sizeof(PipelineStoredDescription) * pipeline_stored_descriptions.size()));
   } else {
-    rex::filesystem::TruncateStdioFile(pipeline_storage_file_, 0);
+    runtime::filesystem::TruncateStdioFile(pipeline_storage_file_, 0);
     pipeline_storage_file_header.magic = pipeline_storage_magic;
     pipeline_storage_file_header.magic_api = pipeline_storage_magic_api;
     pipeline_storage_file_header.version_swapped = pipeline_storage_version_swapped;
@@ -713,7 +713,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   storage_write_flush_shaders_ = false;
   storage_write_flush_pipelines_ = false;
   storage_write_thread_shutdown_ = false;
-  storage_write_thread_ = rex::thread::Thread::Create({}, [this]() { StorageWriteThread(); });
+  storage_write_thread_ = runtime::thread::Thread::Create({}, [this]() { StorageWriteThread(); });
   assert_not_null(storage_write_thread_);
   storage_write_thread_->set_name("D3D12 Storage writer");
 }
@@ -725,7 +725,7 @@ void PipelineCache::ShutdownShaderStorage() {
       storage_write_thread_shutdown_ = true;
     }
     storage_write_request_cond_.notify_all();
-    rex::thread::Wait(storage_write_thread_.get(), false);
+    runtime::thread::Wait(storage_write_thread_.get(), false);
     storage_write_thread_.reset();
   }
   storage_write_shader_queue_.clear();
@@ -779,7 +779,7 @@ void PipelineCache::EndSubmission() {
     }
     if (await_creation_completion_event) {
       creation_request_cond_.notify_one();
-      rex::thread::Wait(creation_completion_event_.get(), false);
+      runtime::thread::Wait(creation_completion_event_.get(), false);
     }
   }
 }
@@ -830,7 +830,7 @@ DxbcShaderTranslator::Modification PipelineCache::GetCurrentVertexShaderModifica
 
   auto pa_cl_clip_cntl = regs.Get<reg::PA_CL_CLIP_CNTL>();
   uint32_t user_clip_planes = pa_cl_clip_cntl.clip_disable ? 0 : pa_cl_clip_cntl.ucp_ena;
-  modification.vertex.user_clip_plane_count = rex::bit_count(user_clip_planes);
+  modification.vertex.user_clip_plane_count = runtime::bit_count(user_clip_planes);
   modification.vertex.user_clip_plane_cull =
       uint32_t(user_clip_planes && pa_cl_clip_cntl.ucp_cull_only_ena);
   modification.vertex.point_ps_ucp_mode = pa_cl_clip_cntl.ps_ucp_mode;
@@ -909,7 +909,7 @@ bool PipelineCache::ConfigurePipeline(
   assert_not_null(pipeline_handle_out);
   assert_not_null(root_signature_out);
 
-  bool use_async = REXCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
+  bool use_async = RTCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
                    pixel_shader != nullptr;
 
   // Ensure shaders are translated - needed now for GetCurrentStateDescription.
@@ -930,7 +930,7 @@ bool PipelineCache::ConfigurePipeline(
     if (!vertex_shader->is_translated()) {
       if (!TranslateAnalyzedShader(*shader_translator_, *vertex_shader, dxbc_converter_, dxc_utils_,
                                    dxc_compiler_)) {
-        REXGPU_ERROR("Failed to translate the vertex shader!");
+        RTGPU_ERROR("Failed to translate the vertex shader!");
         return false;
       }
       if (shader_storage_file_ &&
@@ -957,7 +957,7 @@ bool PipelineCache::ConfigurePipeline(
         pixel_shader->shader().AnalyzeUcode(ucode_disasm_buffer_);
         if (!TranslateAnalyzedShader(*shader_translator_, *pixel_shader, dxbc_converter_,
                                      dxc_utils_, dxc_compiler_)) {
-          REXGPU_ERROR("Failed to translate the pixel shader!");
+          RTGPU_ERROR("Failed to translate the pixel shader!");
           return false;
         }
         if (shader_storage_file_ &&
@@ -1064,7 +1064,7 @@ bool PipelineCache::TranslateAnalyzedShader(DxbcShaderTranslator& translator,
   // Perform translation.
   // If this fails the shader will be marked as invalid and ignored later.
   if (!translator.TranslateAnalyzedShader(translation)) {
-    REXGPU_ERROR("Shader {:016X} translation failed; marking as ignored", shader.ucode_data_hash());
+    RTGPU_ERROR("Shader {:016X} translation failed; marking as ignored", shader.ucode_data_hash());
     return false;
   }
 
@@ -1098,7 +1098,7 @@ bool PipelineCache::TranslateAnalyzedShader(DxbcShaderTranslator& translator,
   } else {
     host_shader_type = "pixel";
   }
-  REXGPU_NOISY_DEBUG("Generated {} shader ({}b) - hash {:016X}:\n{}\n", host_shader_type,
+  RTGPU_NOISY_DEBUG("Generated {} shader ({}b) - hash {:016X}:\n{}\n", host_shader_type,
                      shader.ucode_dword_count() * sizeof(uint32_t), shader.ucode_data_hash(),
                      shader.ucode_disassembly().c_str());
 
@@ -1213,18 +1213,18 @@ bool PipelineCache::TranslateAnalyzedShader(DxbcShaderTranslator& translator,
 
   // Disassemble the shader for dumping.
   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
-  if (REXCVAR_GET(d3d12_dxbc_disasm_dxilconv)) {
-    translation.DisassembleDxbcAndDxil(provider, REXCVAR_GET(d3d12_dxbc_disasm), dxbc_converter,
+  if (RTCVAR_GET(d3d12_dxbc_disasm_dxilconv)) {
+    translation.DisassembleDxbcAndDxil(provider, RTCVAR_GET(d3d12_dxbc_disasm), dxbc_converter,
                                        dxc_utils, dxc_compiler);
   } else {
-    translation.DisassembleDxbcAndDxil(provider, REXCVAR_GET(d3d12_dxbc_disasm));
+    translation.DisassembleDxbcAndDxil(provider, RTCVAR_GET(d3d12_dxbc_disasm));
   }
 
   // Dump shader files if desired.
-  if (!REXCVAR_GET(dump_shaders).empty()) {
+  if (!RTCVAR_GET(dump_shaders).empty()) {
     bool edram_rov_used =
         render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
-    translation.Dump(REXCVAR_GET(dump_shaders), (shader.type() == xenos::ShaderType::kPixel)
+    translation.Dump(RTCVAR_GET(dump_shaders), (shader.type() == xenos::ShaderType::kPixel)
                                                     ? (edram_rov_used ? "d3d12_rov" : "d3d12_rtv")
                                                     : "d3d12");
   }
@@ -1425,7 +1425,7 @@ bool PipelineCache::GetCurrentStateDescription(
     description_out.depth_bias_slope_scaled =
         polygon_offset_scale * xenos::kPolygonOffsetScaleSubpixelUnit;
   }
-  if (tessellated && REXCVAR_GET(d3d12_tessellation_wireframe)) {
+  if (tessellated && RTCVAR_GET(d3d12_tessellation_wireframe)) {
     description_out.fill_mode_wireframe = 1;
   }
   description_out.depth_clip = !regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable;
@@ -1608,7 +1608,7 @@ bool PipelineCache::GetGeometryShaderKey(
               pixel_shader_modification.pixel.interpolator_mask);
   GeometryShaderKey key;
   key.type = geometry_shader_type;
-  key.interpolator_count = rex::bit_count(vertex_shader_modification.vertex.interpolator_mask);
+  key.interpolator_count = runtime::bit_count(vertex_shader_modification.vertex.interpolator_mask);
   key.user_clip_plane_count = vertex_shader_modification.vertex.user_clip_plane_count;
   key.user_clip_plane_cull = vertex_shader_modification.vertex.user_clip_plane_cull;
   key.has_vertex_kill_and = vertex_shader_modification.vertex.vertex_kill_and;
@@ -1794,7 +1794,7 @@ void PipelineCache::CreateDxbcGeometryShader(GeometryShaderKey key,
                               sizeof(float) * 4 * 6));
       }
       system_cbuffer_size_vector_aligned_bytes =
-          rex::align(system_cbuffer_size_vector_aligned_bytes, uint32_t(sizeof(uint32_t) * 4));
+          runtime::align(system_cbuffer_size_vector_aligned_bytes, uint32_t(sizeof(uint32_t) * 4));
       rdef_cbuffer_system.size_vector_aligned_bytes = system_cbuffer_size_vector_aligned_bytes;
     }
 
@@ -2680,11 +2680,11 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
   const PipelineDescription& description = runtime_description.description;
 
   if (runtime_description.pixel_shader != nullptr) {
-    REXGPU_DEBUG("Creating graphics pipeline with VS {:016X}, PS {:016X}",
+    RTGPU_DEBUG("Creating graphics pipeline with VS {:016X}, PS {:016X}",
                  runtime_description.vertex_shader->shader().ucode_data_hash(),
                  runtime_description.pixel_shader->shader().ucode_data_hash());
   } else {
-    REXGPU_DEBUG("Creating graphics pipeline with VS {:016X}",
+    RTGPU_DEBUG("Creating graphics pipeline with VS {:016X}",
                  runtime_description.vertex_shader->shader().ucode_data_hash());
   }
 
@@ -2712,7 +2712,7 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
 
   // Primitive topology, vertex, hull, domain and geometry shaders.
   if (!runtime_description.vertex_shader->is_translated()) {
-    REXGPU_ERROR("Vertex shader {:016X} not translated",
+    RTGPU_ERROR("Vertex shader {:016X} not translated",
                  runtime_description.vertex_shader->shader().ucode_data_hash());
     assert_always();
     return nullptr;
@@ -2828,7 +2828,7 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
   // Pixel shader.
   if (runtime_description.pixel_shader != nullptr) {
     if (!runtime_description.pixel_shader->is_translated()) {
-      REXGPU_ERROR("Pixel shader {:016X} not translated",
+      RTGPU_ERROR("Pixel shader {:016X} not translated",
                    runtime_description.pixel_shader->shader().ucode_data_hash());
       assert_always();
       return nullptr;
@@ -3031,22 +3031,22 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
   ID3D12PipelineState* state;
   if (FAILED(device->CreateGraphicsPipelineState(&state_desc, IID_PPV_ARGS(&state)))) {
     if (runtime_description.pixel_shader != nullptr) {
-      REXGPU_ERROR("Failed to create graphics pipeline with VS {:016X}, PS {:016X}",
+      RTGPU_ERROR("Failed to create graphics pipeline with VS {:016X}, PS {:016X}",
                    runtime_description.vertex_shader->shader().ucode_data_hash(),
                    runtime_description.pixel_shader->shader().ucode_data_hash());
     } else {
-      REXGPU_ERROR("Failed to create graphics pipeline with VS {:016X}",
+      RTGPU_ERROR("Failed to create graphics pipeline with VS {:016X}",
                    runtime_description.vertex_shader->shader().ucode_data_hash());
     }
     return nullptr;
   }
   std::u16string name;
   if (runtime_description.pixel_shader != nullptr) {
-    name = rex::string::to_utf16(fmt::format(
+    name = runtime::string::to_utf16(fmt::format(
         "VS {:016X}, PS {:016X}", runtime_description.vertex_shader->shader().ucode_data_hash(),
         runtime_description.pixel_shader->shader().ucode_data_hash()));
   } else {
-    name = rex::string::to_utf16(
+    name = runtime::string::to_utf16(
         fmt::format("VS {:016X}", runtime_description.vertex_shader->shader().ucode_data_hash()));
   }
   state->SetName(reinterpret_cast<LPCWSTR>(name.c_str()));
@@ -3147,7 +3147,7 @@ bool PipelineCache::PrepareRuntimeDescriptionForQueuedCreation(
         translation->shader().AnalyzeUcode(ucode_disasm_buffer_);
         if (!TranslateAnalyzedShader(*shader_translator_, *translation, dxbc_converter_, dxc_utils_,
                                      dxc_compiler_)) {
-          REXGPU_ERROR("Failed to translate queued {} shader", shader_type);
+          RTGPU_ERROR("Failed to translate queued {} shader", shader_type);
           return false;
         }
         if (shader_storage_file_ &&
@@ -3265,4 +3265,4 @@ void PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
   }
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

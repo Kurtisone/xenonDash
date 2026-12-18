@@ -41,7 +41,7 @@ class SubmitSegment(unittest.TestCase):
         self.assertIn("kNull_pending_segments = 0x2A78u", h)
         ligne = [l for l in inc.splitlines() if l.endswith("// SubmitSegment")]
         self.assertEqual(len(ligne), 1)
-        self.assertIn("REX_HOOK_RAW(sub_00002200)", ligne[0])
+        self.assertIn("RT_HOOK_RAW(sub_00002200)", ligne[0])
         self.assertLess(ligne[0].index("__imp__sub_00002200"), ligne[0].index("kNull_pending_segments"))   # après la fonction d'origine
         self.assertIn("!XdFrontPm4Mode()", ligne[0])
 

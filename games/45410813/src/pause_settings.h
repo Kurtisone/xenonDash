@@ -6,9 +6,9 @@
 
 #include <functional>
 
-#include <rex/rex_app.h>
+#include <runtime/rt_app.h>
 
 // The settings to offer, read each time the menu needs them.
-void SetPauseSettingsSource(std::function<rex::ReXApp::VideoSettings()> source);
+void SetPauseSettingsSource(std::function<runtime::RuntimeApp::VideoSettings()> source);
 // Follows the game's language, from its menus' thread.
 void UpdateSettingsLanguage(uint8_t* base);

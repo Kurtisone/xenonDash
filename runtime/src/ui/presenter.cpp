@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -16,106 +16,106 @@
 #include <cmath>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/presenter.h>
-#include <rex/ui/window.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/presenter.h>
+#include <runtime/ui/window.h>
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
 #include <ffx_api/ffx_api.h>
 #include <ffx_api/ffx_upscale.h>
 #endif
 
-REXCVAR_DEFINE_BOOL(host_present_from_non_ui_thread, true, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(host_present_from_non_ui_thread, true, "UI/Presenter",
                     "Allow presentation from non-UI thread");
 
-REXCVAR_DEFINE_BOOL(presenter_strict_guest_output_backpressure, false, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(presenter_strict_guest_output_backpressure, false, "UI/Presenter",
                     "Block guest output when it would replace an unpresented frame in the "
                     "presenter mailbox")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(presenter_strict_guest_output_backpressure_timeout_ms, 100, "UI/Presenter",
+RTCVAR_DEFINE_INT32(presenter_strict_guest_output_backpressure_timeout_ms, 100, "UI/Presenter",
                      "Maximum time strict guest output backpressure may wait before allowing a "
                      "mailbox frame replacement")
     .range(0, 1000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(presenter_present_cadence_swaps, 600, "UI/Presenter",
+RTCVAR_DEFINE_INT32(presenter_present_cadence_swaps, 600, "UI/Presenter",
                      "Swaps per presenter_present_cadence_log line")
     .range(10, 100000);
-REXCVAR_DEFINE_BOOL(presenter_present_cadence_log, false, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(presenter_present_cadence_log, false, "UI/Presenter",
                     "Log guest present cadence statistics every 600 swaps: average/max "
                     "swap-to-swap interval, standard deviation, and frame-to-frame jitter "
                     "(mean absolute successive difference). Attributes perceived judder to "
                     "irregular present timing versus low frame rate.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
-REXCVAR_DEFINE_INT32(present_safe_area_x, 100, "UI/Presenter",
+RTCVAR_DEFINE_INT32(present_safe_area_x, 100, "UI/Presenter",
                      "Horizontal safe area percentage (0-100)")
     .range(0, 100);
 
-REXCVAR_DEFINE_INT32(present_safe_area_y, 100, "UI/Presenter",
+RTCVAR_DEFINE_INT32(present_safe_area_y, 100, "UI/Presenter",
                      "Vertical safe area percentage (0-100)")
     .range(0, 100);
 
-#if defined(REX_HAS_FIDELITYFX_SDK)
-REXCVAR_DEFINE_STRING(present_effect, "bilinear", "UI/Presenter",
+#if defined(RT_HAS_FIDELITYFX_SDK)
+RTCVAR_DEFINE_STRING(present_effect, "bilinear", "UI/Presenter",
                       "Guest output effect: bilinear, cas, fsr, fsr2, fsr3")
     .allowed({"bilinear", "cas", "fsr", "fsr2", "fsr3"})
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_DOUBLE(present_cas_additional_sharpness,
-                      rex::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessDefault,
+RTCVAR_DEFINE_DOUBLE(present_cas_additional_sharpness,
+                      runtime::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessDefault,
                       "UI/Presenter", "Additional CAS sharpness in [0, 1]")
-    .range(rex::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessMin,
-           rex::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessMax)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .range(runtime::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessMin,
+           runtime::ui::Presenter::GuestOutputPaintConfig::kCasAdditionalSharpnessMax)
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_INT32(present_fsr_max_upsampling_passes,
-                     rex::ui::Presenter::GuestOutputPaintConfig::kFsrMaxUpscalingPassesMax,
+RTCVAR_DEFINE_INT32(present_fsr_max_upsampling_passes,
+                     runtime::ui::Presenter::GuestOutputPaintConfig::kFsrMaxUpscalingPassesMax,
                      "UI/Presenter", "Maximum chained FSR EASU passes")
-    .range(1, int32_t(rex::ui::Presenter::GuestOutputPaintConfig::kFsrMaxUpscalingPassesMax))
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .range(1, int32_t(runtime::ui::Presenter::GuestOutputPaintConfig::kFsrMaxUpscalingPassesMax))
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_DOUBLE(present_fsr_sharpness_reduction,
-                      rex::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionDefault,
+RTCVAR_DEFINE_DOUBLE(present_fsr_sharpness_reduction,
+                      runtime::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionDefault,
                       "UI/Presenter", "FSR RCAS sharpness reduction in stops")
-    .range(rex::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionMin,
-           rex::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionMax)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .range(runtime::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionMin,
+           runtime::ui::Presenter::GuestOutputPaintConfig::kFsrSharpnessReductionMax)
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_STRING(
+RTCVAR_DEFINE_STRING(
     present_fsr_quality_mode, "auto", "UI/Presenter",
     "Temporal FSR quality mode: auto, nativeaa, quality, balanced, performance, ultra_performance")
     .allowed({"auto", "nativeaa", "quality", "balanced", "performance", "ultra_performance"})
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 #else
-REXCVAR_DEFINE_STRING(present_effect, "bilinear", "UI/Presenter", "Guest output effect: bilinear")
+RTCVAR_DEFINE_STRING(present_effect, "bilinear", "UI/Presenter", "Guest output effect: bilinear")
     .allowed({"bilinear"})
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 #endif
 
-REXCVAR_DEFINE_BOOL(present_dither, false, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(present_dither, false, "UI/Presenter",
                     "Enable output dithering in the final present pass")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(present_allow_overscan_cutoff, false, "UI/Presenter",
+RTCVAR_DEFINE_BOOL(present_allow_overscan_cutoff, false, "UI/Presenter",
                     "Allow overscan cutoff based on safe area settings")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
 namespace {
-using GuestOutputPaintConfig = rex::ui::Presenter::GuestOutputPaintConfig;
+using GuestOutputPaintConfig = runtime::ui::Presenter::GuestOutputPaintConfig;
 
 GuestOutputPaintConfig::Effect ParsePresentEffect(const std::string& effect_name) {
   std::string lowered = effect_name;
   std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                  [](unsigned char c) { return char(std::tolower(c)); });
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
   if (lowered == "cas") {
     return GuestOutputPaintConfig::Effect::kCas;
   }
@@ -132,7 +132,7 @@ GuestOutputPaintConfig::Effect ParsePresentEffect(const std::string& effect_name
   return GuestOutputPaintConfig::Effect::kBilinear;
 }
 
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
 bool IsTemporalFsrCompatibilityEffect(GuestOutputPaintConfig::Effect effect) {
   return effect == GuestOutputPaintConfig::Effect::kFsr2 ||
          effect == GuestOutputPaintConfig::Effect::kFsr3;
@@ -168,35 +168,35 @@ bool GetFsrQualityModeApiValue(GuestOutputPaintConfig::FsrQualityMode mode,
     case GuestOutputPaintConfig::FsrQualityMode::kAuto:
       return false;
     case GuestOutputPaintConfig::FsrQualityMode::kNativeAa:
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       api_mode_out = FFX_UPSCALE_QUALITY_MODE_NATIVEAA;
 #else
       api_mode_out = 0;
 #endif
       return true;
     case GuestOutputPaintConfig::FsrQualityMode::kQuality:
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       api_mode_out = FFX_UPSCALE_QUALITY_MODE_QUALITY;
 #else
       api_mode_out = 1;
 #endif
       return true;
     case GuestOutputPaintConfig::FsrQualityMode::kBalanced:
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       api_mode_out = FFX_UPSCALE_QUALITY_MODE_BALANCED;
 #else
       api_mode_out = 2;
 #endif
       return true;
     case GuestOutputPaintConfig::FsrQualityMode::kPerformance:
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       api_mode_out = FFX_UPSCALE_QUALITY_MODE_PERFORMANCE;
 #else
       api_mode_out = 3;
 #endif
       return true;
     case GuestOutputPaintConfig::FsrQualityMode::kUltraPerformance:
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
       api_mode_out = FFX_UPSCALE_QUALITY_MODE_ULTRA_PERFORMANCE;
 #else
       api_mode_out = 4;
@@ -234,7 +234,7 @@ bool QueryTemporalFsrRenderResolutionFromQualityMode(uint32_t display_width,
     return false;
   }
 
-#if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+#if defined(RT_HAS_FIDELITYFX_RUNTIME) && RT_HAS_FIDELITYFX_RUNTIME
   ffxQueryDescUpscaleGetRenderResolutionFromQualityMode query_desc = {};
   query_desc.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRESOLUTIONFROMQUALITYMODE;
   query_desc.header.pNext = nullptr;
@@ -258,7 +258,7 @@ bool QueryTemporalFsrRenderResolutionFromQualityMode(uint32_t display_width,
 void LogTemporalFsrCompatibilityPathOnce() {
   static std::atomic<bool> temporal_fsr_compatibility_logged = false;
   if (!temporal_fsr_compatibility_logged.exchange(true)) {
-    REXLOG_WARN(
+    RTLOG_WARN(
         "present_effect=fsr2/fsr3 uses an experimental temporal upscaler path "
         "with synthesized depth/motion inputs and may fall back to spatial FSR");
   }
@@ -267,42 +267,42 @@ void LogTemporalFsrCompatibilityPathOnce() {
 void LogTemporalFsrQualityModeInputLimitOnce() {
   static std::atomic<bool> temporal_fsr_quality_mode_input_limit_logged = false;
   if (!temporal_fsr_quality_mode_input_limit_logged.exchange(true)) {
-    REXLOG_WARN(
+    RTLOG_WARN(
         "present_fsr_quality_mode requested a render size larger than the "
         "guest output; using guest output size");
   }
 }
-#endif  // defined(REX_HAS_FIDELITYFX_SDK)
+#endif  // defined(RT_HAS_FIDELITYFX_SDK)
 
 GuestOutputPaintConfig BuildGuestOutputPaintConfigFromCVar() {
   GuestOutputPaintConfig config;
-  GuestOutputPaintConfig::Effect parsed_effect = ParsePresentEffect(REXCVAR_GET(present_effect));
-#if defined(REX_HAS_FIDELITYFX_SDK)
+  GuestOutputPaintConfig::Effect parsed_effect = ParsePresentEffect(RTCVAR_GET(present_effect));
+#if defined(RT_HAS_FIDELITYFX_SDK)
   if (IsTemporalFsrCompatibilityEffect(parsed_effect)) {
     LogTemporalFsrCompatibilityPathOnce();
   }
 #endif
-  config.SetAllowOverscanCutoff(REXCVAR_GET(present_allow_overscan_cutoff));
+  config.SetAllowOverscanCutoff(RTCVAR_GET(present_allow_overscan_cutoff));
   config.SetEffect(parsed_effect);
-#if defined(REX_HAS_FIDELITYFX_SDK)
-  config.SetCasAdditionalSharpness(float(REXCVAR_GET(present_cas_additional_sharpness)));
+#if defined(RT_HAS_FIDELITYFX_SDK)
+  config.SetCasAdditionalSharpness(float(RTCVAR_GET(present_cas_additional_sharpness)));
   config.SetFsrMaxUpsamplingPasses(
-      uint32_t(std::max(int32_t(1), REXCVAR_GET(present_fsr_max_upsampling_passes))));
-  config.SetFsrSharpnessReduction(float(REXCVAR_GET(present_fsr_sharpness_reduction)));
-  config.SetFsrQualityMode(ParsePresentFsrQualityMode(REXCVAR_GET(present_fsr_quality_mode)));
+      uint32_t(std::max(int32_t(1), RTCVAR_GET(present_fsr_max_upsampling_passes))));
+  config.SetFsrSharpnessReduction(float(RTCVAR_GET(present_fsr_sharpness_reduction)));
+  config.SetFsrQualityMode(ParsePresentFsrQualityMode(RTCVAR_GET(present_fsr_quality_mode)));
 #endif
-  config.SetDither(REXCVAR_GET(present_dither));
+  config.SetDither(RTCVAR_GET(present_dither));
   return config;
 }
 
 }  // namespace
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 void Presenter::FatalErrorHostGpuLossCallback([[maybe_unused]] bool is_responsible,
                                               [[maybe_unused]] bool statically_from_ui_thread) {
-  rex::FatalError("Graphics device lost (probably due to an internal error)");
+  runtime::FatalError("Graphics device lost (probably due to an internal error)");
 }
 
 Presenter::~Presenter() {
@@ -310,7 +310,7 @@ Presenter::~Presenter() {
   // it if needed.
   assert_false(is_executing_ui_drawers_);
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   if (dxgi_ui_tick_thread_.joinable()) {
     {
       std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
@@ -597,7 +597,7 @@ bool Presenter::RefreshGuestOutput(
     // refresh), which VRR displays turn directly into perceived smoothness.
     // jitter = mean absolute successive frame-to-frame difference, the
     // judder-relevant metric; sd and max catch slow drift and hitches.
-    if (REXCVAR_GET(presenter_present_cadence_log)) {
+    if (RTCVAR_GET(presenter_present_cadence_log)) {
       static std::chrono::steady_clock::time_point s_cad_prev{};
       static double s_cad_sum = 0, s_cad_sumsq = 0, s_cad_max = 0;
       static double s_cad_jitter_sum = 0, s_cad_last = 0;
@@ -613,10 +613,10 @@ bool Presenter::RefreshGuestOutput(
           s_cad_jitter_sum += std::abs(ms - s_cad_last);
         }
         s_cad_last = ms;
-        if (++s_cad_n >= uint32_t(REXCVAR_GET(presenter_present_cadence_swaps))) {
+        if (++s_cad_n >= uint32_t(RTCVAR_GET(presenter_present_cadence_swaps))) {
           const double avg = s_cad_sum / s_cad_n;
           const double var = std::max(0.0, s_cad_sumsq / s_cad_n - avg * avg);
-          REXLOG_INFO(
+          RTLOG_INFO(
               "present-cadence: avg={:.2f}ms sd={:.2f} jitter={:.3f} max={:.2f} "
               "({} swaps)",
               avg, std::sqrt(var), s_cad_jitter_sum / (s_cad_n - 1), s_cad_max, s_cad_n);
@@ -645,9 +645,9 @@ bool Presenter::RefreshGuestOutput(
     guest_output_active_last_refresh_ = false;
   }
 
-  if (REXCVAR_GET(presenter_strict_guest_output_backpressure)) {
+  if (RTCVAR_GET(presenter_strict_guest_output_backpressure)) {
     const int32_t timeout_ms =
-        REXCVAR_GET(presenter_strict_guest_output_backpressure_timeout_ms);
+        RTCVAR_GET(presenter_strict_guest_output_backpressure_timeout_ms);
     std::unique_lock<std::mutex> producer_wait_lock(
         guest_output_mailbox_producer_wait_mutex_);
     auto ready_consumed = [&]() {
@@ -847,7 +847,7 @@ void Presenter::SetGuestOutputPaintConfigFromUIThread(const GuestOutputPaintConf
     modified = true;
     request_repaint = true;
   }
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
   if (guest_output_paint_config_.GetFsrSharpnessReduction() !=
       new_config.GetFsrSharpnessReduction()) {
     modified = true;
@@ -872,7 +872,7 @@ void Presenter::SetGuestOutputPaintConfigFromUIThread(const GuestOutputPaintConf
     modified = true;
     request_repaint = true;
   }
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
   if (guest_output_paint_config_.GetFsrQualityMode() != new_config.GetFsrQualityMode()) {
     modified = true;
     if (new_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr2 ||
@@ -980,7 +980,7 @@ bool Presenter::InitializeCommonSurfaceIndependent() {
   }
 
   // Initialize UI frame rate limiting.
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   dxgi_ui_tick_thread_ = std::thread(&Presenter::DXGIUITickThread, this);
 #endif  // XE_PLATFORM
 
@@ -1096,9 +1096,9 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
     // ratio while stretching throughout the entire surface's width, then limit
     // the Y cropping via letterboxing or stretching along X.
     uint32_t present_safe_area;
-    if (config.GetAllowOverscanCutoff() && REXCVAR_GET(present_safe_area_y) > 0 &&
-        REXCVAR_GET(present_safe_area_y) < 100) {
-      present_safe_area = uint32_t(REXCVAR_GET(present_safe_area_y));
+    if (config.GetAllowOverscanCutoff() && RTCVAR_GET(present_safe_area_y) > 0 &&
+        RTCVAR_GET(present_safe_area_y) < 100) {
+      present_safe_area = uint32_t(RTCVAR_GET(present_safe_area_y));
     } else {
       present_safe_area = 100;
     }
@@ -1113,7 +1113,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
       output_height = rescale_unsigned(surface_height_in_paint_connection_, 100, present_safe_area);
       letterbox = true;
     }
-    if (letterbox && REXCVAR_GET(present_letterbox)) {
+    if (letterbox && RTCVAR_GET(present_letterbox)) {
       output_width = rescale_unsigned(surface_height_in_paint_connection_ * 100,
                                       properties.display_aspect_ratio_x,
                                       properties.display_aspect_ratio_y * present_safe_area);
@@ -1132,9 +1132,9 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
     // aspect ratio while stretching throughout the entire surface's height,
     // then limit the X cropping via letterboxing or stretching along Y.
     uint32_t present_safe_area;
-    if (config.GetAllowOverscanCutoff() && REXCVAR_GET(present_safe_area_x) > 0 &&
-        REXCVAR_GET(present_safe_area_x) < 100) {
-      present_safe_area = uint32_t(REXCVAR_GET(present_safe_area_x));
+    if (config.GetAllowOverscanCutoff() && RTCVAR_GET(present_safe_area_x) > 0 &&
+        RTCVAR_GET(present_safe_area_x) < 100) {
+      present_safe_area = uint32_t(RTCVAR_GET(present_safe_area_x));
     } else {
       present_safe_area = 100;
     }
@@ -1148,7 +1148,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
       output_width = rescale_unsigned(surface_width_in_paint_connection_, 100, present_safe_area);
       letterbox = true;
     }
-    if (letterbox && REXCVAR_GET(present_letterbox)) {
+    if (letterbox && RTCVAR_GET(present_letterbox)) {
       output_height = rescale_unsigned(surface_width_in_paint_connection_ * 100,
                                        properties.display_aspect_ratio_y,
                                        properties.display_aspect_ratio_x * present_safe_area);
@@ -1195,7 +1195,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
       output_width < host_rt_width && output_height < host_rt_height) {
     static std::atomic<bool> logged_top_left_expand = false;
     if (!logged_top_left_expand.exchange(true)) {
-      REXLOG_WARN(
+      RTLOG_WARN(
           "Presenter: expanding guest output from {}x{} to host render target "
           "{}x{} to avoid top-left-only presentation",
           output_width, output_height, host_rt_width, host_rt_height);
@@ -1221,7 +1221,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
   uint32_t output_width_clamped = std::min(output_width, max_rt_width);
   uint32_t output_height_clamped = std::min(output_height, max_rt_height);
 
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
   if (config.GetEffect() == GuestOutputPaintConfig::Effect::kCas ||
       config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr ||
       config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr2 ||
@@ -1336,7 +1336,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
                                               : GuestOutputPaintEffect::kCasResample;
     }
   }
-#endif  // defined(REX_HAS_FIDELITYFX_SDK)
+#endif  // defined(RT_HAS_FIDELITYFX_SDK)
 
   std::pair<uint32_t, uint32_t>* last_pre_bilinear_effect_size =
       flow.effect_count ? &flow.effect_output_sizes[flow.effect_count - 1] : nullptr;
@@ -1347,7 +1347,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
     // Clamp the output size of the last effect to the maximum render target
     // size because it will go to an intermediate image now.
     if (last_pre_bilinear_effect_size) {
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
       // RCAS only works for 1:1, clamping must be done explicitly for FSR.
       assert_false(flow.effects[flow.effect_count - 1] == GuestOutputPaintEffect::kFsrRcas &&
                    (last_pre_bilinear_effect_size->first > max_rt_width ||
@@ -1379,7 +1379,7 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
           last_effect = GuestOutputPaintEffect::kBilinearDither;
         }
         break;
-#if defined(REX_HAS_FIDELITYFX_SDK)
+#if defined(RT_HAS_FIDELITYFX_SDK)
       case GuestOutputPaintEffect::kCasSharpen:
         last_effect = GuestOutputPaintEffect::kCasSharpenDither;
         break;
@@ -1511,7 +1511,7 @@ Presenter::PaintMode Presenter::GetDesiredPaintModeFromUIThread(bool is_paintabl
     // lifecycle.
     return PaintMode::kNone;
   }
-  if (!REXCVAR_GET(host_present_from_non_ui_thread)) {
+  if (!RTCVAR_GET(host_present_from_non_ui_thread)) {
     return PaintMode::kUIThreadOnRequest;
   }
   if (surface_paint_connection_has_implicit_vsync_) {
@@ -1631,12 +1631,12 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(bool old_monitor_potentially_di
   // surface, the existence of `surface_` (which implies that `window_` exists
   // too) must be the condition for a non-null monitor, not just the existence
   // of `window_`.
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   HMONITOR surface_new_win32_monitor = nullptr;
   if (surface_) {
     HWND hwnd = static_cast<HWND>(window_->GetNativeWindowHandle());
     // The HWND may be non-existent if the window has been closed and destroyed
-    // (the HWND, not the rex::ui::Window) already.
+    // (the HWND, not the runtime::ui::Window) already.
     if (hwnd) {
       surface_new_win32_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
     }
@@ -1657,7 +1657,7 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(bool old_monitor_potentially_di
     }
     if (!dxgi_ui_tick_factory_) {
       if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&dxgi_ui_tick_factory_)))) {
-        REXLOG_ERROR("Presenter: Failed to create a DXGI factory");
+        RTLOG_ERROR("Presenter: Failed to create a DXGI factory");
       }
     }
     Microsoft::WRL::ComPtr<IDXGIOutput> new_dxgi_output;
@@ -1688,7 +1688,7 @@ bool Presenter::InSurfaceOnMonitorFromUIThread() const {
   if (!surface_) {
     return false;
   }
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return surface_win32_monitor_ != nullptr;
 #else
   return true;
@@ -1760,7 +1760,7 @@ void Presenter::HandleUIDrawersChangeFromUIThread(bool drawers_were_empty) {
 }
 
 void Presenter::UpdateUITicksNeededFromUIThread() {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   bool new_needed = AreUITicksNeededFromUIThread();
   if (dxgi_ui_ticks_needed_ == new_needed) {
     return;
@@ -1778,7 +1778,7 @@ void Presenter::UpdateUITicksNeededFromUIThread() {
 }
 
 void Presenter::WaitForUITickFromUIThread() {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   if (!AreUITicksNeededFromUIThread()) {
     return;
   }
@@ -1807,13 +1807,13 @@ void Presenter::WaitForUITickFromUIThread() {
 }
 
 void Presenter::ForceUIThreadPaintTick() {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
   dxgi_ui_tick_force_requested_ = true;
 #endif  // XE_PLATFORM
 }
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 Microsoft::WRL::ComPtr<IDXGIOutput> Presenter::GetDXGIOutputForMonitor(IDXGIFactory1* factory,
                                                                        HMONITOR monitor) {
   Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
@@ -1865,4 +1865,4 @@ void Presenter::DXGIUITickThread() {
 #endif  // XE_PLATFORM
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

@@ -20,13 +20,13 @@
 
 #include <CLI/CLI.hpp>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform/env.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform/env.h>
 
 #include <toml++/toml.hpp>
 
-namespace rex::cvar {
+namespace runtime::cvar {
 
 namespace {
 
@@ -68,9 +68,9 @@ std::unordered_map<std::string, PendingValues>& GetPendingValuesStorage() {
   return pending;
 }
 
-// Convert flag name to environment variable: gpu_vsync -> REX_GPU_VSYNC
+// Convert flag name to environment variable: gpu_vsync -> RT_GPU_VSYNC
 std::string FlagNameToEnvVar(std::string_view name) {
-  std::string result = "REX_";
+  std::string result = "RT_";
   for (char c : name) {
     result += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
   }
@@ -112,26 +112,26 @@ void ApplyTomlTable(const toml::table& table, const std::string& prefix) {
       } else if (value.is_string()) {
         value_str = value.as_string()->get();
       } else {
-        REXLOG_WARN("Config: unsupported type for key '{}'", full_key);
+        RTLOG_WARN("Config: unsupported type for key '{}'", full_key);
         continue;
       }
 
       if (GetFlagInfo(full_key) == nullptr) {
         std::lock_guard lock(GetRegistryMutex());
         GetPendingValuesStorage()[full_key].config = value_str;
-        REXLOG_DEBUG("Config: '{}' deferred (cvar not yet registered)", full_key);
+        RTLOG_DEBUG("Config: '{}' deferred (cvar not yet registered)", full_key);
         continue;
       }
 
       switch (SetFlagFromSource(full_key, value_str, Source::kConfig)) {
         case ApplyResult::kApplied:
-          REXLOG_DEBUG("Config: {} = {}", full_key, value_str);
+          RTLOG_DEBUG("Config: {} = {}", full_key, value_str);
           break;
         case ApplyResult::kSkipped:
-          REXLOG_DEBUG("Config: {} ignored, already set by a higher-priority source", full_key);
+          RTLOG_DEBUG("Config: {} ignored, already set by a higher-priority source", full_key);
           break;
         case ApplyResult::kRejected:
-          REXLOG_WARN("Config: invalid value for cvar '{}'", full_key);
+          RTLOG_WARN("Config: invalid value for cvar '{}'", full_key);
           break;
       }
     }
@@ -189,7 +189,7 @@ bool WriteConfigFile(const std::filesystem::path& config_path, const toml::table
     std::error_code ec;
     std::filesystem::create_directories(parent, ec);
     if (ec) {
-      REXLOG_ERROR("SaveConfig: failed to create {}: {}", parent.string(), ec.message());
+      RTLOG_ERROR("SaveConfig: failed to create {}: {}", parent.string(), ec.message());
       return false;
     }
   }
@@ -202,14 +202,14 @@ bool WriteConfigFile(const std::filesystem::path& config_path, const toml::table
   {
     std::ofstream file(temp_path, std::ios::trunc);
     if (!file) {
-      REXLOG_ERROR("SaveConfig: failed to open {}", temp_path.string());
+      RTLOG_ERROR("SaveConfig: failed to open {}", temp_path.string());
       return false;
     }
     file << "# Auto-generated cvar configuration\n";
     file << config;
     file.flush();
     if (!file) {
-      REXLOG_ERROR("SaveConfig: failed to write {}", temp_path.string());
+      RTLOG_ERROR("SaveConfig: failed to write {}", temp_path.string());
       std::error_code ec;
       std::filesystem::remove(temp_path, ec);
       return false;
@@ -218,7 +218,7 @@ bool WriteConfigFile(const std::filesystem::path& config_path, const toml::table
   std::error_code ec;
   std::filesystem::rename(temp_path, config_path, ec);
   if (ec) {
-    REXLOG_ERROR("SaveConfig: failed to replace {}: {}", config_path.string(), ec.message());
+    RTLOG_ERROR("SaveConfig: failed to replace {}: {}", config_path.string(), ec.message());
     std::error_code remove_ec;
     std::filesystem::remove(temp_path, remove_ec);
     return false;
@@ -267,11 +267,11 @@ bool ValidateConstraints(const FlagEntry& entry, std::string_view value) {
     }
 
     if (c.min.has_value() && numeric_val < *c.min) {
-      REXLOG_WARN("Flag '{}': value {} below min ({})", entry.name, value, *c.min);
+      RTLOG_WARN("Flag '{}': value {} below min ({})", entry.name, value, *c.min);
       return false;
     }
     if (c.max.has_value() && numeric_val > *c.max) {
-      REXLOG_WARN("Flag '{}': value {} exceeds max ({})", entry.name, value, *c.max);
+      RTLOG_WARN("Flag '{}': value {} exceeds max ({})", entry.name, value, *c.max);
       return false;
     }
   }
@@ -286,14 +286,14 @@ bool ValidateConstraints(const FlagEntry& entry, std::string_view value) {
       }
     }
     if (!found) {
-      REXLOG_WARN("Flag '{}': '{}' not in allowed values", entry.name, value);
+      RTLOG_WARN("Flag '{}': '{}' not in allowed values", entry.name, value);
       return false;
     }
   }
 
   // Custom validator
   if (c.custom_validator && !c.custom_validator(value)) {
-    REXLOG_WARN("Flag '{}': custom validation failed for '{}'", entry.name, value);
+    RTLOG_WARN("Flag '{}': custom validation failed for '{}'", entry.name, value);
     return false;
   }
 
@@ -318,7 +318,7 @@ std::optional<size_t> RegisterFlag(FlagEntry entry) {
   auto& storage = GetRegistryStorage();
   auto it = index.find(entry.name);
   if (it != index.end()) {
-    REXLOG_ERROR("cvar: duplicate registration of '{}'; second registration ignored", entry.name);
+    RTLOG_ERROR("cvar: duplicate registration of '{}'; second registration ignored", entry.name);
     return std::nullopt;
   }
   size_t pos = storage.size();
@@ -333,7 +333,7 @@ std::optional<size_t> RegisterFlag(FlagEntry entry) {
     if (pending_it != pending.end() && pending_it->second.config) {
       ApplyFromSource(stored, *pending_it->second.config, Source::kConfig);
     }
-    auto env_value = rex::platform::env::get(FlagNameToEnvVar(stored.name));
+    auto env_value = runtime::platform::env::get(FlagNameToEnvVar(stored.name));
     if (env_value.has_value()) {
       ApplyFromSource(stored, *env_value, Source::kEnvironment);
     }
@@ -398,7 +398,7 @@ ApplyResult SetFlagFromSource(std::string_view name, std::string_view value, Sou
   }
 
   if (!g_lifecycle_override && entry.lifecycle == Lifecycle::kInitOnly && IsFinalized()) {
-    REXLOG_WARN("Cannot modify init-only flag '{}' after initialization", name);
+    RTLOG_WARN("Cannot modify init-only flag '{}' after initialization", name);
     return ApplyResult::kRejected;
   }
 
@@ -526,7 +526,7 @@ const FlagEntry* GetFlagInfo(std::string_view name) {
 template <>
 bool Query<bool>(std::string_view name) {
   std::string v = GetFlagByName(name);
-  return rex::string::from_string<bool>(v, false);
+  return runtime::string::from_string<bool>(v, false);
 }
 
 template <>
@@ -692,7 +692,7 @@ std::vector<std::string> Init(int argc, char** argv) {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& e) {
     // TODO(tomc): dumb workaround for the stupid chicken and its egg.
-    //             dont call rex logging funcs here for now.
+    //             dont call runtime logging funcs here for now.
     fprintf(stderr, "cvar: CLI11  parse error: %s\n", e.what());
   }
 
@@ -727,16 +727,16 @@ std::vector<std::string> Init(int argc, char** argv) {
 
 void LoadConfig(const std::filesystem::path& config_path) {
   if (!std::filesystem::exists(config_path)) {
-    REXLOG_DEBUG("Config file not found: {}", config_path.string());
+    RTLOG_DEBUG("Config file not found: {}", config_path.string());
     return;
   }
 
   try {
     auto config = toml::parse_file(config_path.string());
     ApplyTomlTable(config, "");
-    REXLOG_DEBUG("Loaded config from {}", config_path.string());
+    RTLOG_DEBUG("Loaded config from {}", config_path.string());
   } catch (const toml::parse_error& err) {
-    REXLOG_ERROR("Failed to parse config {}: {}", config_path.string(), err.what());
+    RTLOG_ERROR("Failed to parse config {}: {}", config_path.string(), err.what());
   }
 }
 
@@ -744,24 +744,24 @@ void ApplyEnvironment() {
   int count = 0;
   for (auto& entry : GetRegistryStorage()) {
     std::string env_name = FlagNameToEnvVar(entry.name);
-    auto env_value = rex::platform::env::get(env_name);
+    auto env_value = runtime::platform::env::get(env_name);
     if (!env_value.has_value()) {
       continue;
     }
     if (!Outranks(Source::kEnvironment, entry)) {
-      REXLOG_DEBUG("Env: {} ignored, already set on the command line", entry.name);
+      RTLOG_DEBUG("Env: {} ignored, already set on the command line", entry.name);
       continue;
     }
     if (ApplyFromSource(entry, *env_value, Source::kEnvironment)) {
-      REXLOG_DEBUG("Env: {} = {} (from {})", entry.name, *env_value, env_name);
+      RTLOG_DEBUG("Env: {} = {} (from {})", entry.name, *env_value, env_name);
       ++count;
     } else {
-      REXLOG_WARN("Env: failed to parse {} = {}", env_name, *env_value);
+      RTLOG_WARN("Env: failed to parse {} = {}", env_name, *env_value);
     }
   }
 
   if (count > 0) {
-    REXLOG_INFO("Applied {} environment variable override(s)", count);
+    RTLOG_INFO("Applied {} environment variable override(s)", count);
   }
 }
 
@@ -770,9 +770,9 @@ void FinalizeInit() {
   g_finalized = true;
   for (const auto& [name, values] : GetPendingValuesStorage()) {
     (void)values;
-    REXLOG_WARN("Config: unknown cvar '{}'", name);
+    RTLOG_WARN("Config: unknown cvar '{}'", name);
   }
-  REXLOG_DEBUG("cvar: initialization finalized");
+  RTLOG_DEBUG("cvar: initialization finalized");
 }
 
 bool IsFinalized() {
@@ -796,10 +796,10 @@ void SaveConfig(const std::filesystem::path& config_path) {
     }
 
     if (WriteConfigFile(config_path, config)) {
-      REXLOG_INFO("Saved config to {}", config_path.string());
+      RTLOG_INFO("Saved config to {}", config_path.string());
     }
   } catch (const std::exception& e) {
-    REXLOG_ERROR("SaveConfig: {}", e.what());
+    RTLOG_ERROR("SaveConfig: {}", e.what());
   }
 }
 
@@ -820,7 +820,7 @@ void SaveConfigValues(const std::filesystem::path& config_path,
       try {
         config = toml::parse_file(config_path.string());
       } catch (const toml::parse_error& err) {
-        REXLOG_WARN("SaveConfigValues: existing config {} is malformed ({}), rewriting it",
+        RTLOG_WARN("SaveConfigValues: existing config {} is malformed ({}), rewriting it",
                     config_path.string(), err.description());
       }
     }
@@ -832,7 +832,7 @@ void SaveConfigValues(const std::filesystem::path& config_path,
       for (std::string_view name : names) {
         auto it = index.find(std::string(name));
         if (it == index.end()) {
-          REXLOG_WARN("SaveConfigValues: unknown cvar '{}'", name);
+          RTLOG_WARN("SaveConfigValues: unknown cvar '{}'", name);
           continue;
         }
         const auto& entry = registry[it->second];
@@ -844,10 +844,10 @@ void SaveConfigValues(const std::filesystem::path& config_path,
     }
 
     if (WriteConfigFile(config_path, config)) {
-      REXLOG_INFO("Saved config to {}", config_path.string());
+      RTLOG_INFO("Saved config to {}", config_path.string());
     }
   } catch (const std::exception& e) {
-    REXLOG_ERROR("SaveConfig: {}", e.what());
+    RTLOG_ERROR("SaveConfig: {}", e.what());
   }
 }
 
@@ -871,4 +871,4 @@ void ResetAllForTesting() {
 
 }  // namespace testing
 
-}  // namespace rex::cvar
+}  // namespace runtime::cvar

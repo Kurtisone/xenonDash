@@ -1,11 +1,11 @@
-#include <rex/math.h>
-#include <rex/platform.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 static_assert(false, "This file is non-MSVC only");
 #endif
 
-namespace rex {
+namespace runtime {
 
 uint8_t lzcnt(uint8_t v) {
   return v == 0 ? 8 : static_cast<uint8_t>(__builtin_clz(v) - 24);
@@ -44,4 +44,4 @@ bool bit_scan_forward(uint64_t v, uint32_t* out_first_set_index) {
   return i != 0;
 }
 
-}  // namespace rex
+}  // namespace runtime

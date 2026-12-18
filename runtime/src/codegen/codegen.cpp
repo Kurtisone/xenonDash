@@ -11,14 +11,14 @@
 
 #include <fmt/format.h>
 
-#include <rex/codegen/analyze.h>
-#include <rex/codegen/codegen.h>
-#include <rex/codegen/codegen_writer.h>
-#include <rex/kernel/init.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <runtime/codegen/analyze.h>
+#include <runtime/codegen/codegen.h>
+#include <runtime/codegen/codegen_writer.h>
+#include <runtime/kernel/init.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 CodegenPipeline::~CodegenPipeline() = default;
 CodegenPipeline::CodegenPipeline(CodegenPipeline&&) noexcept = default;
@@ -47,8 +47,8 @@ Result<CodegenPipeline> CodegenPipeline::Create(const std::filesystem::path& con
   // Create Runtime
   auto xexDir = xexPath.parent_path();
   pipeline.runtime_ = std::make_unique<Runtime>(xexDir.string());
-  auto status = pipeline.runtime_->Setup(rex::RuntimeConfig{
-      .kernel_init = rex::kernel::InitializeKernel,
+  auto status = pipeline.runtime_->Setup(runtime::RuntimeConfig{
+      .kernel_init = runtime::kernel::InitializeKernel,
       .tool_mode = true,
   });
   if (status != X_STATUS_SUCCESS) {
@@ -76,7 +76,7 @@ Result<void> CodegenPipeline::Run(bool force) {
 Result<void> CodegenPipeline::RunAnalyze() {
   auto analyzeResult = Analyze(*ctx_);
   if (!analyzeResult) {
-    REXLOG_ERROR("Analysis failed: {}", analyzeResult.error().message);
+    RTLOG_ERROR("Analysis failed: {}", analyzeResult.error().message);
     return analyzeResult;
   }
   return Ok();
@@ -89,4 +89,4 @@ Result<void> CodegenPipeline::RunWrite(bool force) {
   return Ok();
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

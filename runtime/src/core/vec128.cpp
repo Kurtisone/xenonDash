@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstddef>
@@ -15,9 +15,9 @@
 
 #include <fmt/format.h>
 
-#include <rex/vec128.h>
+#include <runtime/vec128.h>
 
-namespace rex {
+namespace runtime {
 
 std::string to_string(const vec128_t& value) {
   return fmt::format("({}, {}, {}, {})", value.x, value.y, value.z, value.w);
@@ -30,4 +30,4 @@ std::ostream& operator<<(std::ostream& os, const vec128_t& value) {
   return os;
 }
 
-}  // namespace rex
+}  // namespace runtime

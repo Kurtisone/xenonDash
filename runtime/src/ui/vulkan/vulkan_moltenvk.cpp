@@ -9,9 +9,9 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/platform.h>
+#include <runtime/platform.h>
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 
 #include "vulkan_moltenvk.h"
 
@@ -22,9 +22,9 @@
 #include <string_view>
 #include <system_error>
 
-#include <rex/filesystem.h>
+#include <runtime/filesystem.h>
 
-namespace rex::ui::vulkan {
+namespace runtime::ui::vulkan {
 namespace {
 
 namespace fs = std::filesystem;
@@ -40,7 +40,7 @@ constexpr std::array<std::string_view, 2> kSpirvToolsFiles = {
 constexpr std::array<std::string_view, 3> kIcdFiles = {"share/vulkan/icd.d/MoltenVK_icd.json",
                                                        "Resources/vulkan/icd.d/MoltenVK_icd.json",
                                                        "vulkan/icd.d/MoltenVK_icd.json"};
-constexpr std::array<std::string_view, 2> kSdkEnvironmentVariables = {"REX_VULKAN_SDK",
+constexpr std::array<std::string_view, 2> kSdkEnvironmentVariables = {"RT_VULKAN_SDK",
                                                                       "VULKAN_SDK"};
 constexpr std::array<std::string_view, 2> kFallbackRoots = {"/usr/local", "/opt/homebrew"};
 
@@ -91,7 +91,7 @@ void AppendNormalizedRoot(std::vector<fs::path>& roots, const fs::path& candidat
 }
 
 void CollectExecutableRoots(std::vector<fs::path>& roots) {
-  const fs::path executable_dir = rex::filesystem::GetExecutableFolder();
+  const fs::path executable_dir = runtime::filesystem::GetExecutableFolder();
   if (executable_dir.empty()) {
     return;
   }
@@ -209,6 +209,6 @@ void ConfigureMacOSVulkanEnvironment(const MacOSVulkanRuntimePaths& paths) {
   }
 }
 
-}  // namespace rex::ui::vulkan
+}  // namespace runtime::ui::vulkan
 
-#endif  // REX_PLATFORM_MAC
+#endif  // RT_PLATFORM_MAC

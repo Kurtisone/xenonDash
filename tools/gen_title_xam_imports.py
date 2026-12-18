@@ -63,7 +63,7 @@ def main():
         title
         + "// Définitions faibles : une accroche forte de common/ du même nom l'emporte (elle envoie à XAM en mode titre).\n"
         + (f"// Variables importées (non routées, servies par le runtime) : {', '.join(var)}\n" if var else "")
-        + "\n#include <cstdint>\n\n#include <rex/ppc/context.h>\n\n#include \"dash_xam_redirect.h\"\n\n"
+        + "\n#include <cstdint>\n\n#include <runtime/ppc/context.h>\n\n#include \"dash_xam_redirect.h\"\n\n"
         f"#define {macro}(name, ordinal)                                                          \\\n"
         "  extern \"C\" __attribute__((weak)) void __imp__##name(PPCContext& ctx, uint8_t* base) {         \\\n"
         "    static dash::xamredir::ModuleImport imp{#name, ordinal};                                    \\\n"

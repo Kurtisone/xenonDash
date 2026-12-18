@@ -1,6 +1,6 @@
 /**
- * @file        rex/core/fiber_posix.cpp
- * @brief       POSIX backend for rex::thread::Fiber (makecontext/swapcontext)
+ * @file        runtime/core/fiber_posix.cpp
+ * @brief       POSIX backend for runtime::thread::Fiber (makecontext/swapcontext)
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
@@ -16,35 +16,35 @@
 #define _XOPEN_SOURCE 700
 #endif
 
-#include <rex/platform.h>
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#include <runtime/platform.h>
+#if RT_PLATFORM_LINUX || RT_PLATFORM_MAC
 
-#include <rex/thread/fiber.h>
+#include <runtime/thread/fiber.h>
 
 #include <cassert>
 
-namespace rex::thread {
+namespace runtime::thread {
 
 thread_local Fiber* Fiber::tls_current_ = nullptr;
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 
 #if !defined(__aarch64__)
 #error Android fibers are implemented for arm64 only.
 #endif
 
-// void rex_fiber_switch(void** save_stack_pointer, void* load_stack_pointer)
+// void rt_fiber_switch(void** save_stack_pointer, void* load_stack_pointer)
 // Pushes the AAPCS64 callee-saved registers (x19-x30, d8-d15), stores sp,
 // switches to the other stack and pops its registers. Returning through the
 // restored x30 resumes the other fiber.
-extern "C" void rex_fiber_switch(void** save_stack_pointer, void* load_stack_pointer);
+extern "C" void rt_fiber_switch(void** save_stack_pointer, void* load_stack_pointer);
 asm(R"(
   .text
   .p2align 4
-  .globl rex_fiber_switch
-  .hidden rex_fiber_switch
-  .type rex_fiber_switch, %function
-rex_fiber_switch:
+  .globl rt_fiber_switch
+  .hidden rt_fiber_switch
+  .type rt_fiber_switch, %function
+rt_fiber_switch:
   sub sp, sp, #0xa0
   stp x19, x20, [sp, #0x00]
   stp x21, x22, [sp, #0x10]
@@ -71,7 +71,7 @@ rex_fiber_switch:
   ldp d14, d15, [sp, #0x90]
   add sp, sp, #0xa0
   ret
-  .size rex_fiber_switch, .-rex_fiber_switch
+  .size rt_fiber_switch, .-rt_fiber_switch
 )");
 
 Fiber* Fiber::ConvertCurrentThread() {
@@ -86,7 +86,7 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
   f->entry_ = entry;
   f->arg_ = arg;
   f->stack_.resize(stack_size);
-  // Initial frame popped by the first rex_fiber_switch into this fiber: all
+  // Initial frame popped by the first rt_fiber_switch into this fiber: all
   // registers zero except x30, so that switch "returns" into the trampoline.
   uintptr_t top = (uintptr_t(f->stack_.data()) + f->stack_.size()) & ~uintptr_t(15);
   auto* frame = reinterpret_cast<uint64_t*>(top - 0xa0);
@@ -110,10 +110,10 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
 void Fiber::SwitchTo(Fiber* target) {
   Fiber* from = tls_current_;
   tls_current_ = target;
-  rex_fiber_switch(&from->stack_pointer_, target->stack_pointer_);
+  rt_fiber_switch(&from->stack_pointer_, target->stack_pointer_);
 }
 
-#else  // REX_PLATFORM_ANDROID
+#else  // RT_PLATFORM_ANDROID
 
 Fiber* Fiber::ConvertCurrentThread() {
   auto* f = new Fiber();
@@ -156,7 +156,7 @@ void Fiber::SwitchTo(Fiber* target) {
   swapcontext(&from->context_, &target->context_);
 }
 
-#endif  // REX_PLATFORM_ANDROID
+#endif  // RT_PLATFORM_ANDROID
 
 void Fiber::Destroy() {
   // Thread fibers are destroyed from the owning thread itself.
@@ -169,6 +169,6 @@ void Fiber::Destroy() {
   delete this;
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread
 
-#endif  // REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#endif  // RT_PLATFORM_LINUX || RT_PLATFORM_MAC

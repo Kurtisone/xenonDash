@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -17,44 +17,44 @@
 
 #include <fmt/format.h>
 
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/perf/counter.h>
-#include <rex/chrono/clock.h>
-#include <rex/graphics/command_processor.h>
-#include <rex/graphics/native_guest_renderer.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/graphics_system.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/sampler_info.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
-#include <rex/memory/ring_buffer.h>
-#include <rex/platform.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/perf/counter.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/graphics/command_processor.h>
+#include <runtime/graphics/native_guest_renderer.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/graphics_system.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/sampler_info.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
+#include <runtime/memory/ring_buffer.h>
+#include <runtime/platform.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
 
-REXCVAR_DEFINE_BOOL(vsync, false, "GPU", "Enable vertical sync");
-REXCVAR_DEFINE_BOOL(gpu_skip_guest_draws, false, "GPU",
+RTCVAR_DEFINE_BOOL(vsync, false, "GPU", "Enable vertical sync");
+RTCVAR_DEFINE_BOOL(gpu_skip_guest_draws, false, "GPU",
                     "Process the guest's command buffers (registers, fences, interrupts, swaps) "
                     "but execute none of its draws and copies, for a title that renders "
                     "natively instead");
 
-REXCVAR_DEFINE_BOOL(clear_memory_page_state, false, "GPU",
+RTCVAR_DEFINE_BOOL(clear_memory_page_state, false, "GPU",
                     "Refresh page-valid state from GPU-written memory at frame end. "
                     "Disable for minor CPU overhead reduction, but may break memory coherency.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(draw_resolution_scaled_texture_offsets, true, "GPU/Shader",
+RTCVAR_DEFINE_BOOL(draw_resolution_scaled_texture_offsets, true, "GPU/Shader",
                     "Scale texture offsets with draw resolution");
 
-REXCVAR_DEFINE_BOOL(occlusion_query_enable, true, "GPU", "Enable host occlusion query handling")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_BOOL(occlusion_query_enable, true, "GPU", "Enable host occlusion query handling")
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_STRING(readback_resolve, "none", "GPU",
+RTCVAR_DEFINE_STRING(readback_resolve, "none", "GPU",
                       "Controls CPU readback of render-to-texture resolve results.\n"
                       " none: Disable readback (default)\n"
                       " fast: Read previous frame (delayed, copy every frame)\n"
@@ -62,14 +62,14 @@ REXCVAR_DEFINE_STRING(readback_resolve, "none", "GPU",
                       " full: Immediate sync readback (accurate but stalls)\n"
                       " auto: Backend-specific adaptive policy")
     .allowed({"none", "fast", "some", "full", "auto"})
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(readback_resolve_half_pixel_offset, false, "GPU",
+RTCVAR_DEFINE_BOOL(readback_resolve_half_pixel_offset, false, "GPU",
                     "When draw resolution scaling is active, sample from the center of each "
                     "scaled block during resolve readback downscale")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(native_render_force_resolve_readback_max_length, 0, "GPU",
+RTCVAR_DEFINE_INT32(native_render_force_resolve_readback_max_length, 0, "GPU",
                      "When > 0, render-to-texture resolves up to this unscaled byte length are "
                      "read back synchronously into CPU-visible guest memory even when "
                      "readback_resolve is disabled and regardless of gameplay state. Intended "
@@ -79,9 +79,9 @@ REXCVAR_DEFINE_INT32(native_render_force_resolve_readback_max_length, 0, "GPU",
                      "screenshot target from guest memory; without readback the saved photo "
                      "is black). 0 disables (default).")
     .range(0, 16 * 1024 * 1024)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(native_render_targeted_readback_min_interval_ms, 33, "GPU",
+RTCVAR_DEFINE_INT32(native_render_targeted_readback_min_interval_ms, 33, "GPU",
                      "Minimum interval between the targeted always-on resolve readbacks "
                      "(the non-gameplay Import-Skater/preview target) in milliseconds. "
                      "Each readback is a synchronous GPU drain plus a multi-megabyte CPU "
@@ -92,9 +92,9 @@ REXCVAR_DEFINE_INT32(native_render_targeted_readback_min_interval_ms, 33, "GPU",
                      "image). 0 disables the throttle. Does not affect the app-armed "
                      "photo-grab window.")
     .range(0, 1000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(native_render_force_resolve_readback_min_length, 0, "GPU",
+RTCVAR_DEFINE_INT32(native_render_force_resolve_readback_min_length, 0, "GPU",
                      "Lower bound companion to "
                      "native_render_force_resolve_readback_max_length: when > 0, resolves "
                      "SHORTER than this skip the forced CPU copy (they still execute "
@@ -104,9 +104,9 @@ REXCVAR_DEFINE_INT32(native_render_force_resolve_readback_min_length, 0, "GPU",
                      "stutter-fest, while still copying the display-card compose. 0 "
                      "disables (default).")
     .range(0, 16 * 1024 * 1024)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(readback_resolve_force_length, 0, "GPU",
+RTCVAR_DEFINE_INT32(readback_resolve_force_length, 0, "GPU",
                      "When > 0, render-to-texture resolves of exactly this unscaled byte "
                      "length are always read back synchronously into CPU-visible guest "
                      "memory, even when readback_resolve is disabled. For games that "
@@ -115,46 +115,46 @@ REXCVAR_DEFINE_INT32(readback_resolve_force_length, 0, "GPU",
                      "so pick a length no framebuffer-sized resolve shares. 0 disables "
                      "(default).")
     .range(0, 16 * 1024 * 1024)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(readback_memexport, false, "GPU",
+RTCVAR_DEFINE_BOOL(readback_memexport, false, "GPU",
                     "Enable CPU readback of shader memexport writes for guest memory "
                     "coherency (can reduce correctness issues, but may add GPU/CPU sync cost)")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(readback_memexport_fast, true, "GPU",
+RTCVAR_DEFINE_BOOL(readback_memexport_fast, true, "GPU",
                     "Use fast double-buffered memexport readback when possible, with "
                     "automatic fallback to full synchronous readback")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(query_occlusion_fake_sample_count, 1000, "GPU",
+RTCVAR_DEFINE_INT32(query_occlusion_fake_sample_count, 1000, "GPU",
                      "Fake sample count for occlusion queries")
     .range(1, 100000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(async_shader_compilation, !REX_PLATFORM_MAC, "GPU",
+RTCVAR_DEFINE_BOOL(async_shader_compilation, !RT_PLATFORM_MAC, "GPU",
                     "Compile shaders and create pipelines asynchronously in background "
                     "threads. This reduces stutter but may cause brief visual artifacts while "
                     "pipelines are being prepared.")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-REXCVAR_DEFINE_BOOL(gpu_cpu_profile, false, "GPU",
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
+RTCVAR_DEFINE_BOOL(gpu_cpu_profile, false, "GPU",
                     "Log per-frame CPU time attribution for the GPU emulation thread "
                     "(packet processing, draw stages, submission) every 120 frames")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 #endif
 
-REXCVAR_DEFINE_BOOL(gpu_force_msaa_1x, false, "GPU",
+RTCVAR_DEFINE_BOOL(gpu_force_msaa_1x, false, "GPU",
                     "Render every multisampled EDRAM surface single-sampled (no MSAA): much "
                     "cheaper on tiled mobile GPUs, jagged edges; apply at launch");
-REXCVAR_DEFINE_INT32(gpu_force_msaa_1x_min_pitch, 1280, "GPU",
+RTCVAR_DEFINE_INT32(gpu_force_msaa_1x_min_pitch, 1280, "GPU",
                      "gpu_force_msaa_1x only applies to surfaces at least this many pixels wide")
     .range(0, 16383);
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
-using namespace rex::graphics::xenos;
+using namespace runtime::graphics::xenos;
 
 namespace {
 
@@ -183,7 +183,7 @@ CommandProcessor::CommandProcessor(GraphicsSystem* graphics_system,
       graphics_system_(graphics_system),
       register_file_(graphics_system_->register_file()),
       worker_running_(true),
-      write_ptr_index_event_(rex::thread::Event::CreateAutoResetEvent(false)),
+      write_ptr_index_event_(runtime::thread::Event::CreateAutoResetEvent(false)),
       write_ptr_index_(0) {
   assert_not_null(write_ptr_index_event_);
 }
@@ -246,9 +246,9 @@ void CommandProcessor::InvalidateGpuMemory() {}
 
 ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
     bool legacy_readback_resolve_enabled) const {
-  ReadbackResolveMode shared_mode = ParseReadbackResolveMode(REXCVAR_GET(readback_resolve));
+  ReadbackResolveMode shared_mode = ParseReadbackResolveMode(RTCVAR_GET(readback_resolve));
   bool shared_mode_overrides_legacy = shared_mode != ReadbackResolveMode::kDisabled ||
-                                      rex::cvar::HasNonDefaultValue("readback_resolve");
+                                      runtime::cvar::HasNonDefaultValue("readback_resolve");
   if (shared_mode_overrides_legacy) {
     return shared_mode;
   }
@@ -261,12 +261,12 @@ bool CommandProcessor::IsReadbackMemexportEnabled(bool legacy_backend_flag) cons
     legacy_readback_memexport_override_checked_ = true;
     legacy_readback_memexport_overridden_ =
         legacy_readback_memexport_cvar_name_ &&
-        rex::cvar::HasNonDefaultValue(legacy_readback_memexport_cvar_name_);
+        runtime::cvar::HasNonDefaultValue(legacy_readback_memexport_cvar_name_);
   }
   if (legacy_readback_memexport_overridden_) {
     return legacy_backend_flag;
   }
-  return REXCVAR_GET(readback_memexport);
+  return RTCVAR_GET(readback_memexport);
 }
 
 void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect) {
@@ -279,7 +279,7 @@ void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect)
 
 void CommandProcessor::WorkerThreadMain() {
   if (!SetupContext()) {
-    rex::FatalError("Unable to setup command processor internal state");
+    runtime::FatalError("Unable to setup command processor internal state");
     return;
   }
 
@@ -292,7 +292,7 @@ void CommandProcessor::WorkerThreadMain() {
 
     uint32_t write_ptr_index = write_ptr_index_.load();
     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
-      SCOPE_profile_cpu_i("gpu", "rex::graphics::CommandProcessor::Stall");
+      SCOPE_profile_cpu_i("gpu", "runtime::graphics::CommandProcessor::Stall");
       // We've run out of commands to execute.
       // We spin here waiting for new ones, as the overhead of waiting on our
       // event is too high.
@@ -302,11 +302,11 @@ void CommandProcessor::WorkerThreadMain() {
         // If we spin around too much, revert to a "low-power" state.
         if (loop_count > 500) {
           const int wait_time_ms = 5;
-          rex::thread::Wait(write_ptr_index_event_.get(), true,
+          runtime::thread::Wait(write_ptr_index_event_.get(), true,
                             std::chrono::milliseconds(wait_time_ms));
         }
 
-        rex::thread::MaybeYield();
+        runtime::thread::MaybeYield();
         loop_count++;
         write_ptr_index = write_ptr_index_.load();
       } while (worker_running_ && pending_fns_.empty() &&
@@ -359,7 +359,7 @@ void CommandProcessor::Resume() {
   worker_thread_->thread()->Resume();
 }
 
-bool CommandProcessor::Save(::rex::stream::ByteStream* stream) {
+bool CommandProcessor::Save(::runtime::stream::ByteStream* stream) {
   assert_true(paused_);
 
   stream->Write<uint32_t>(primary_buffer_ptr_);
@@ -372,7 +372,7 @@ bool CommandProcessor::Save(::rex::stream::ByteStream* stream) {
   return true;
 }
 
-bool CommandProcessor::Restore(::rex::stream::ByteStream* stream) {
+bool CommandProcessor::Restore(::runtime::stream::ByteStream* stream) {
   assert_true(paused_);
 
   primary_buffer_ptr_ = stream->Read<uint32_t>();
@@ -426,7 +426,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
     auto [it, inserted] = extended_register_values_.insert_or_assign(index, value);
     (void)it;
     if (inserted) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "CommandProcessor::WriteRegister index out of bounds: {} (stored as extended register)",
           index);
     }
@@ -439,8 +439,8 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
   // Only for surfaces at least gpu_force_msaa_1x_min_pitch pixels wide: titles
   // also use narrow multisampled surfaces as a resolution trick (Skate's title
   // screen draws into a 640-wide 4x one), which single-sampled lose 3/4 of.
-  if (index == reg::RB_SURFACE_INFO::register_index && REXCVAR_GET(gpu_force_msaa_1x) &&
-      (value & 0x3FFF) >= uint32_t(REXCVAR_GET(gpu_force_msaa_1x_min_pitch))) {
+  if (index == reg::RB_SURFACE_INFO::register_index && RTCVAR_GET(gpu_force_msaa_1x) &&
+      (value & 0x3FFF) >= uint32_t(RTCVAR_GET(gpu_force_msaa_1x_min_pitch))) {
     value &= ~(uint32_t(3) << 16);
   }
 
@@ -449,9 +449,9 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
   // GetRegisterInfo is a switch over every known register, and titles write
   // tens of thousands of registers per frame: only look it up when the debug
   // message would actually be logged.
-  if (spdlog::logger* gpu_log = ::rex::GetLoggerRaw(::rex::log::gpu());
+  if (spdlog::logger* gpu_log = ::runtime::GetLoggerRaw(::runtime::log::gpu());
       gpu_log && gpu_log->should_log(spdlog::level::debug) && !regs.GetRegisterInfo(index)) {
-    REXGPU_DEBUG("GPU: Write to unknown register ({:04X} = {:08X})", index, value);
+    RTGPU_DEBUG("GPU: Write to unknown register ({:04X} = {:08X})", index, value);
   }
 
   // Scratch register writeback.
@@ -508,7 +508,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
           reg::DC_LUT_RW_INDEX new_gamma_ramp_rw_index = gamma_ramp_rw_index;
           ++new_gamma_ramp_rw_index.rw_index;
           WriteRegister(XE_GPU_REG_DC_LUT_RW_INDEX,
-                        rex::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
+                        runtime::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
         }
         if (write_gamma_ramp_component) {
           OnGammaRamp256EntryTableValueWritten();
@@ -543,7 +543,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
           new_gamma_ramp_rw_index.rw_index = (gamma_ramp_rw_index.rw_index & ~UINT32_C(0x7F)) |
                                              ((gamma_ramp_rw_index_pwl + 1) & 0x7F);
           WriteRegister(XE_GPU_REG_DC_LUT_RW_INDEX,
-                        rex::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
+                        runtime::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
         }
         if (write_gamma_ramp_component) {
           OnGammaRampPWLValueWritten();
@@ -577,7 +577,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
         reg::DC_LUT_RW_INDEX new_gamma_ramp_rw_index = gamma_ramp_rw_index;
         ++new_gamma_ramp_rw_index.rw_index;
         WriteRegister(XE_GPU_REG_DC_LUT_RW_INDEX,
-                      rex::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
+                      runtime::memory::Reinterpret<uint32_t>(new_gamma_ramp_rw_index));
         if (gamma_ramp_write_enable_mask) {
           OnGammaRamp256EntryTableValueWritten();
         }
@@ -677,7 +677,7 @@ void CommandProcessor::MakeCoherent() {
 
   // Volatile because this may be called from the WAIT_REG_MEM loop.
   volatile uint32_t* regs_volatile = register_file_->values;
-  auto status_host = rex::memory::Reinterpret<reg::COHER_STATUS_HOST>(
+  auto status_host = runtime::memory::Reinterpret<reg::COHER_STATUS_HOST>(
       uint32_t(regs_volatile[XE_GPU_REG_COHER_STATUS_HOST]));
   uint32_t base_host = regs_volatile[XE_GPU_REG_COHER_BASE_HOST];
   uint32_t size_host = regs_volatile[XE_GPU_REG_COHER_SIZE_HOST];
@@ -696,7 +696,7 @@ void CommandProcessor::MakeCoherent() {
   }
 
   // TODO(benvanik): notify resource cache of base->size and type.
-  REXGPU_TRACE("Make {:08X} -> {:08X} ({}b) coherent, action = {}", base_host,
+  RTGPU_TRACE("Make {:08X} -> {:08X} ({}b) coherent, action = {}", base_host,
                base_host + size_host, size_host, action);
 
   // Mark coherent.
@@ -718,7 +718,7 @@ uint32_t CommandProcessor::ExecutePrimaryBuffer(uint32_t read_index, uint32_t wr
   do {
     if (!ExecutePacket(&reader)) {
       // This probably should be fatal - but we're going to continue anyways.
-      REXGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
+      RTGPU_ERROR("**** PRIMARY RINGBUFFER: Failed to execute packet.");
       assert_always();
       break;
     }
@@ -739,7 +739,7 @@ void CommandProcessor::ExecuteIndirectBuffer(uint32_t ptr, uint32_t count) {
   do {
     if (!ExecutePacket(&reader)) {
       // Return up a level if we encounter a bad packet.
-      REXGPU_ERROR("**** INDIRECT RINGBUFFER: Failed to execute packet.");
+      RTGPU_ERROR("**** INDIRECT RINGBUFFER: Failed to execute packet.");
       assert_always();
       break;
     }
@@ -752,7 +752,7 @@ void CommandProcessor::ExecutePacket(uint32_t ptr, uint32_t count) {
   reader.set_write_offset(count * sizeof(uint32_t));
   do {
     if (!ExecutePacket(&reader)) {
-      REXGPU_ERROR("**** ExecutePacket: Failed to execute packet.");
+      RTGPU_ERROR("**** ExecutePacket: Failed to execute packet.");
       assert_always();
       break;
     }
@@ -767,7 +767,7 @@ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
   }
 
   if (packet == 0xCDCDCDCD) {
-    REXGPU_WARN("GPU packet is CDCDCDCD - probably read uninitialized memory!");
+    RTGPU_WARN("GPU packet is CDCDCDCD - probably read uninitialized memory!");
   }
 
   switch (packet_type) {
@@ -792,7 +792,7 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, uint32_t p
 
   uint32_t count = ((packet >> 16) & 0x3FFF) + 1;
   if (reader->read_count() < count * sizeof(uint32_t)) {
-    REXGPU_ERROR("ExecutePacketType0 overflow (read count {:08X}, packet count {:08X})",
+    RTGPU_ERROR("ExecutePacketType0 overflow (read count {:08X}, packet count {:08X})",
                  reader->read_count(), count * sizeof(uint32_t));
     return false;
   }
@@ -837,7 +837,7 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
   auto data_start_offset = reader->read_offset();
 
   if (reader->read_count() < count * sizeof(uint32_t)) {
-    REXGPU_ERROR("ExecutePacketType3 overflow (read count {:08X}, packet count {:08X})",
+    RTGPU_ERROR("ExecutePacketType3 overflow (read count {:08X}, packet count {:08X})",
                  reader->read_count(), count * sizeof(uint32_t));
     return false;
   }
@@ -968,7 +968,7 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
     case PM4_CONTEXT_UPDATE: {
       assert_true(count == 1);
       uint32_t value = reader->ReadAndSwap<uint32_t>();
-      REXGPU_INFO("GPU context update = {:08X}", value);
+      RTGPU_INFO("GPU context update = {:08X}", value);
       assert_true(value == 0);
       result = true;
       break;
@@ -977,13 +977,13 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
       // This opcode is used by 5454084E while going / being ingame.
       assert_true(count == 1);
       uint32_t value = reader->ReadAndSwap<uint32_t>();
-      REXGPU_INFO("GPU wait for idle = {:08X}", value);
+      RTGPU_INFO("GPU wait for idle = {:08X}", value);
       result = true;
       break;
     }
 
     default:
-      REXGPU_INFO("Unimplemented GPU OPCODE: 0x{:02X}\t\tCOUNT: {}\n", opcode, count);
+      RTGPU_INFO("Unimplemented GPU OPCODE: 0x{:02X}\t\tCOUNT: {}\n", opcode, count);
       assert_always();
       reader->AdvanceRead(count * sizeof(uint32_t));
       break;
@@ -1033,12 +1033,12 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
                                                   uint32_t count) {
   SCOPE_profile_cpu_f("gpu");
 
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
   {
     static uint64_t last_frame_tick = 0;
-    uint64_t now = rex::chrono::Clock::QueryHostTickCount();
+    uint64_t now = runtime::chrono::Clock::QueryHostTickCount();
     if (last_frame_tick) {
-      uint64_t freq = rex::chrono::Clock::QueryHostTickFrequency();
+      uint64_t freq = runtime::chrono::Clock::QueryHostTickFrequency();
       int64_t dt_us = static_cast<int64_t>((now - last_frame_tick) * 1000000 / freq);
       PROFILE_FRAME_TIME_US(dt_us);
       PROFILE_FPS(freq / (now - last_frame_tick));
@@ -1046,7 +1046,7 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
     last_frame_tick = now;
   }
 #endif
-  rex::perf::Profiler::Flip();
+  runtime::perf::Profiler::Flip();
   legacy_readback_memexport_override_checked_ = false;
 
   // Xenia-specific VdSwap hook.
@@ -1077,7 +1077,7 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
     IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
   }
 
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
   CpuProfileOnFrameEnd();
 #endif
 
@@ -1085,10 +1085,10 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
   return true;
 }
 
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
 void CommandProcessor::CpuProfileOnFrameEnd() {
-  namespace cpu_profile = rex::perf::cpu_profile;
-  if (!REXCVAR_GET(gpu_cpu_profile)) {
+  namespace cpu_profile = runtime::perf::cpu_profile;
+  if (!RTCVAR_GET(gpu_cpu_profile)) {
     if (cpu_profile::enabled.load(std::memory_order_relaxed)) {
       cpu_profile::enabled.store(false, std::memory_order_relaxed);
     }
@@ -1103,7 +1103,7 @@ void CommandProcessor::CpuProfileOnFrameEnd() {
     cpu_profile_frames_ = 0;
     cpu_profile_window_start_ticks_ = now_ticks;
     cpu_profile_window_start_time_ = now_time;
-    REXGPU_INFO("CPU profile armed (gpu_cpu_profile): logging every {} frames",
+    RTGPU_INFO("CPU profile armed (gpu_cpu_profile): logging every {} frames",
                 kCpuProfileLogFrameInterval);
     return;
   }
@@ -1120,7 +1120,7 @@ void CommandProcessor::CpuProfileOnFrameEnd() {
   const uint32_t frames = cpu_profile_frames_;
   if (window_us > 0 && window_ticks > 0) {
     const double us_per_tick = double(window_us) / double(window_ticks);
-    using rex::perf::CounterId;
+    using runtime::perf::CounterId;
     auto avg_us = [&](CounterId id) -> uint64_t {
       return uint64_t(double(cpu_profile::slots[size_t(id)].ticks) * us_per_tick) / frames;
     };
@@ -1136,7 +1136,7 @@ void CommandProcessor::CpuProfileOnFrameEnd() {
     const uint64_t draw_us = avg_us(CounterId::kDrawStageTotalUs);
     const uint64_t swap_us = avg_us(CounterId::kCpuSwapUs);
     const uint64_t accounted_us = guest_wait_us + draw_us + swap_us;
-    REXGPU_INFO(
+    RTGPU_INFO(
         "CPU profile (avg us/frame over {} frames): frame={} pm4={} draws={} | draw={} [anlz={} "
         "prim={} xlat={} smp={} rt={} pso={} tex={} fixfn={} sysconst={} bind={} vb={} barrier={} "
         "pre={} subm={}] copy={} ({}x) | sub_begin={} [fence_check={} fence_wait={}] sub_end={} "
@@ -1241,13 +1241,13 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
       PROFILE_SCOPE_COUNTER(kCpuGuestWaitUs);
       if (wait >= 0x100) {
         PrepareForWait();
-        if (!REXCVAR_GET(vsync)) {
+        if (!RTCVAR_GET(vsync)) {
           // User wants it fast and dangerous.
-          rex::thread::MaybeYield();
+          runtime::thread::MaybeYield();
         } else {
-          rex::thread::Sleep(std::chrono::milliseconds(wait / 0x100));
+          runtime::thread::Sleep(std::chrono::milliseconds(wait / 0x100));
         }
-        rex::thread::SyncMemory();
+        runtime::thread::SyncMemory();
         ReturnFromWait();
 
         if (!worker_running_) {
@@ -1255,7 +1255,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
           return false;
         }
       } else {
-        rex::thread::MaybeYield();
+        runtime::thread::MaybeYield();
       }
     }
   } while (!matched);
@@ -1450,14 +1450,14 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* re
   };
   assert_true(endianness == xenos::Endian::k8in16);
   memory::copy_and_swap_16_unaligned(memory_->TranslatePhysical(address), extents,
-                                     rex::countof(extents));
+                                     runtime::countof(extents));
   return true;
 }
 
 bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader,
                                                           uint32_t packet, uint32_t count) {
   // Set by D3D as BE but struct ABI is LE
-  const uint32_t kQueryFinished = rex::byte_swap(0xFFFFFEED);
+  const uint32_t kQueryFinished = runtime::byte_swap(0xFFFFFEED);
   assert_true(count == 1);
   uint32_t initiator = reader->ReadAndSwap<uint32_t>();
   // Writeback initiator.
@@ -1466,7 +1466,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
   // Occlusion queries:
   // This command is send on query begin and end.
   // As a workaround report some fixed amount of passed samples.
-  auto fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
+  auto fake_sample_count = RTCVAR_GET(query_occlusion_fake_sample_count);
   if (fake_sample_count >= 0) {
     auto* pSampleCounts = memory_->TranslatePhysical<xe_gpu_depth_sample_counts*>(
         register_file_->values[XE_GPU_REG_RB_SAMPLE_COUNT_ADDR]);
@@ -1501,7 +1501,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
 
   assert_not_zero(count_remaining);
   if (!count_remaining) {
-    REXGPU_ERROR("{}: Packet too small, can't read VGT_DRAW_INITIATOR", opcode_name);
+    RTGPU_ERROR("{}: Packet too small, can't read VGT_DRAW_INITIATOR", opcode_name);
     return false;
   }
   reg::VGT_DRAW_INITIATOR vgt_draw_initiator;
@@ -1525,7 +1525,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
       // not two.
       assert_not_zero(count_remaining);
       if (!count_remaining) {
-        REXGPU_ERROR("{}: Packet too small, can't read VGT_DMA_BASE", opcode_name);
+        RTGPU_ERROR("{}: Packet too small, can't read VGT_DMA_BASE", opcode_name);
         return false;
       }
       uint32_t vgt_dma_base = reader->ReadAndSwap<uint32_t>();
@@ -1534,7 +1534,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
       reg::VGT_DMA_SIZE vgt_dma_size;
       assert_not_zero(count_remaining);
       if (!count_remaining) {
-        REXGPU_ERROR("{}: Packet too small, can't read VGT_DMA_SIZE", opcode_name);
+        RTGPU_ERROR("{}: Packet too small, can't read VGT_DMA_SIZE", opcode_name);
         return false;
       }
       vgt_dma_size.value = reader->ReadAndSwap<uint32_t>();
@@ -1554,7 +1554,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
     } break;
     case xenos::SourceSelect::kImmediate: {
       // TODO(Triang3l): VGT_IMMED_DATA.
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "{}: Using immediate vertex indices, which are not supported yet. "
           "Report the game to Xenia developers!",
           opcode_name, uint32_t(vgt_draw_initiator.source_select));
@@ -1577,7 +1577,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
   // we don't support yet.
   reader->AdvanceRead(count_remaining * sizeof(uint32_t));
 
-  bool skip_guest_draw = REXCVAR_GET(gpu_skip_guest_draws);
+  bool skip_guest_draw = RTCVAR_GET(gpu_skip_guest_draws);
   if (draw_succeeded && HasNativeCommandSink()) {
     NativeCommandEvent event;
     event.kind = register_file_->Get<reg::RB_MODECONTROL>().edram_mode == xenos::EdramMode::kCopy
@@ -1622,7 +1622,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
         auto vgt_output_path_cntl = register_file_->Get<reg::VGT_OUTPUT_PATH_CNTL>();
         auto vgt_hos_cntl = register_file_->Get<reg::VGT_HOS_CNTL>();
         auto rb_modecontrol = register_file_->Get<reg::RB_MODECONTROL>();
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "{}({}, {}, {}): Failed in backend "
             "(major_mode={}, explicit_major={}, path_select={}, tess_mode={}, edram_mode={})",
             opcode_name, static_cast<uint32_t>(vgt_draw_initiator.num_indices),
@@ -1649,7 +1649,7 @@ bool CommandProcessor::ExecutePacketType3_DRAW_INDX(memory::RingBuffer* reader, 
   uint32_t count_remaining = count;
   assert_not_zero(count_remaining);
   if (!count_remaining) {
-    REXGPU_ERROR("PM4_DRAW_INDX: Packet too small, can't read the viz query token");
+    RTGPU_ERROR("PM4_DRAW_INDX: Packet too small, can't read the viz query token");
     return false;
   }
   uint32_t viz_query_condition = reader->ReadAndSwap<uint32_t>();
@@ -1832,11 +1832,11 @@ bool CommandProcessor::ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader, 
     // On hardware this clears the internal state of the scan converter (which
     // is different to the register)
     WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, VIZQUERY_START);
-    REXGPU_INFO("Begin viz query ID {:02X}", id);
+    RTGPU_INFO("Begin viz query ID {:02X}", id);
   } else {
     // end the viz query
     WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, VIZQUERY_END);
-    REXGPU_INFO("End viz query ID {:02X}", id);
+    RTGPU_INFO("End viz query ID {:02X}", id);
     // The scan converter writes the internal result back to the register here.
     // We just fake it and say it was visible in case it is read back.
     if (id < 32) {
@@ -1849,4 +1849,4 @@ bool CommandProcessor::ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader, 
   return true;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

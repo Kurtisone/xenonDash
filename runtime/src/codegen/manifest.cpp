@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/manifest.h>
+#include <runtime/codegen/manifest.h>
 
 #include <algorithm>
 #include <cctype>
@@ -20,13 +20,13 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/logging.h>
-#include <rex/system/guest_path.h>
+#include <runtime/logging.h>
+#include <runtime/system/guest_path.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 std::string CanonicalizeModuleGuestPath(std::string_view path, std::string_view project_name) {
-  std::string guest_path = rex::system::NormalizeGuestPath(path);
+  std::string guest_path = runtime::system::NormalizeGuestPath(path);
 
   if (!project_name.empty()) {
     std::string lower_project(project_name);
@@ -75,7 +75,7 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
   try {
     tbl = toml::parse_file(path.string());
   } catch (const toml::parse_error& err) {
-    REXLOG_ERROR("Failed to parse manifest {}: {}", path.string(), err.what());
+    RTLOG_ERROR("Failed to parse manifest {}: {}", path.string(), err.what());
     return std::nullopt;
   }
 
@@ -85,16 +85,16 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
 
   auto* project = tbl["project"].as_table();
   if (!project) {
-    REXLOG_ERROR("Manifest missing [project] section: {}", path.string());
+    RTLOG_ERROR("Manifest missing [project] section: {}", path.string());
     return std::nullopt;
   }
   manifest.projectName = (*project)["name"].value_or<std::string>("");
   if (manifest.projectName.empty()) {
-    REXLOG_ERROR("Manifest missing [project].name: {}", path.string());
+    RTLOG_ERROR("Manifest missing [project].name: {}", path.string());
     return std::nullopt;
   }
   if (!IsValidProjectName(manifest.projectName)) {
-    REXLOG_ERROR(
+    RTLOG_ERROR(
         "Manifest [project].name '{}' is not a valid identifier "
         "(letters, digits, underscore; must not start with a digit): {}",
         manifest.projectName, path.string());
@@ -109,7 +109,7 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
 
   auto* entrypoint = tbl["entrypoint"].as_table();
   if (!entrypoint) {
-    REXLOG_ERROR("Manifest missing [entrypoint] section: {}", path.string());
+    RTLOG_ERROR("Manifest missing [entrypoint] section: {}", path.string());
     return std::nullopt;
   }
   if (!LoadBinaryConfig(*entrypoint, manifest.manifestDir, manifest.projectName,
@@ -122,7 +122,7 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
     for (const auto& mod : *modules) {
       auto* modTbl = mod.as_table();
       if (!modTbl) {
-        REXLOG_ERROR("Manifest [[modules]] entry #{} is not a table", index);
+        RTLOG_ERROR("Manifest [[modules]] entry #{} is not a table", index);
         return std::nullopt;
       }
       BinaryConfig binary;
@@ -131,13 +131,13 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
       }
       auto guest_path = (*modTbl)["guest_path"].value_or<std::string>("");
       if (guest_path.empty()) {
-        REXLOG_ERROR("Manifest [[modules]] entry #{} missing guest_path", index);
+        RTLOG_ERROR("Manifest [[modules]] entry #{} missing guest_path", index);
         return std::nullopt;
       }
       binary.guestPath = CanonicalizeModuleGuestPath(guest_path, manifest.projectName);
       for (const auto& existing : manifest.modules) {
         if (existing.guestPath == binary.guestPath) {
-          REXLOG_ERROR("Manifest [[modules]] duplicate guest_path '{}' (entry #{})",
+          RTLOG_ERROR("Manifest [[modules]] duplicate guest_path '{}' (entry #{})",
                        binary.guestPath, index);
           return std::nullopt;
         }
@@ -191,7 +191,7 @@ bool ManifestConfig::WriteSdkVersionStamp(const std::filesystem::path& path,
                                           std::string_view version) {
   std::ifstream in(path);
   if (!in) {
-    REXLOG_ERROR("Failed to open manifest for stamping: {}", path.string());
+    RTLOG_ERROR("Failed to open manifest for stamping: {}", path.string());
     return false;
   }
   std::vector<std::string> lines;
@@ -238,7 +238,7 @@ bool ManifestConfig::WriteSdkVersionStamp(const std::filesystem::path& path,
   {
     std::ofstream out(tmp_path, std::ios::binary);
     if (!out) {
-      REXLOG_ERROR("Failed to open manifest tmp for writing: {}", tmp_path.string());
+      RTLOG_ERROR("Failed to open manifest tmp for writing: {}", tmp_path.string());
       return false;
     }
     for (size_t i = 0; i < lines.size(); ++i) {
@@ -248,7 +248,7 @@ bool ManifestConfig::WriteSdkVersionStamp(const std::filesystem::path& path,
     }
     out << '\n';
     if (!out.good()) {
-      REXLOG_ERROR("Failed while writing manifest tmp: {}", tmp_path.string());
+      RTLOG_ERROR("Failed while writing manifest tmp: {}", tmp_path.string());
       std::error_code ignore;
       std::filesystem::remove(tmp_path, ignore);
       return false;
@@ -258,7 +258,7 @@ bool ManifestConfig::WriteSdkVersionStamp(const std::filesystem::path& path,
   std::error_code ec;
   std::filesystem::rename(tmp_path, path, ec);
   if (ec) {
-    REXLOG_ERROR("Failed to rename manifest tmp into place: {}", ec.message());
+    RTLOG_ERROR("Failed to rename manifest tmp into place: {}", ec.message());
     std::error_code ignore;
     std::filesystem::remove(tmp_path, ignore);
     return false;
@@ -266,4 +266,4 @@ bool ManifestConfig::WriteSdkVersionStamp(const std::filesystem::path& path,
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

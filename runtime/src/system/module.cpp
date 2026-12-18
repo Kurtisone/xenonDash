@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <utility>
 
-#include <rex/system/module.h>
-#include <rex/system/function_dispatcher.h>
+#include <runtime/system/module.h>
+#include <runtime/system/function_dispatcher.h>
 
-namespace rex::runtime {
+namespace runtime::exec {
 
 Module::Module(FunctionDispatcher* function_dispatcher)
     : function_dispatcher_(function_dispatcher),
@@ -95,4 +95,4 @@ bool Module::isExecutableSection(uint32_t address) const {
   return false;
 }
 
-}  // namespace rex::runtime
+}  // namespace runtime::exec

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -15,17 +15,17 @@
 #include <atomic>
 #include <cstring>
 
-#include <rex/assert.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/assert.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 uint32_t ToXdkProtectFlags(uint32_t protect) {
   uint32_t result = 0;
@@ -65,7 +65,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
                                   u32 alloc_type, u32 protect_bits, u32 debug_memory) {
   uint32_t input_base = base_addr_ptr ? static_cast<uint32_t>(*base_addr_ptr) : 0;
   uint32_t input_size = region_size_ptr ? static_cast<uint32_t>(*region_size_ptr) : 0;
-  REXKRNL_IMPORT_TRACE(
+  RTKRNL_IMPORT_TRACE(
       "NtAllocateVirtualMemory", "base={:#x} size={:#x} type={:#x} protect={:#x} debug={}",
       input_base, input_size, (uint32_t)alloc_type, (uint32_t)protect_bits, (uint32_t)debug_memory);
 
@@ -83,7 +83,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   // assert_true(debug_memory == 0);
   // just warn tf am i gunna do about it
   if ((uint32_t)debug_memory != 0)
-    REXKRNL_WARN("attmpted allocation to devkit memory area (debug_memory={})",
+    RTKRNL_WARN("attmpted allocation to devkit memory area (debug_memory={})",
                  (uint32_t)debug_memory);
 
   // This allocates memory from the kernel heap, which is initialized on startup
@@ -106,13 +106,13 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   // Don't allow games to set execute bits.
   if (protect_bits & (X_PAGE_EXECUTE | X_PAGE_EXECUTE_READ | X_PAGE_EXECUTE_READWRITE |
                       X_PAGE_EXECUTE_WRITECOPY)) {
-    REXKRNL_WARN("Game setting EXECUTE bit on allocation");
+    RTKRNL_WARN("Game setting EXECUTE bit on allocation");
   }
 
   uint32_t page_size;
   if (*base_addr_ptr != 0) {
     // ignore specified page size when base address is specified.
-    auto heap = REX_KERNEL_MEMORY()->LookupHeap(*base_addr_ptr);
+    auto heap = RT_KERNEL_MEMORY()->LookupHeap(*base_addr_ptr);
     if (!heap || heap->heap_type() != memory::HeapType::kGuestVirtual) {
       return X_STATUS_INVALID_PARAMETER;
     }
@@ -132,7 +132,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
       int32_t(*region_size_ptr) < 0 ? -int32_t(region_size_ptr.value()) : region_size_ptr.value();
   // Use 64KB allocation granularity when no base address is specified,
   // matching Xbox 360 behavior. With a base address, use the heap's page size.
-  adjusted_size = rex::round_up(adjusted_size, adjusted_base ? page_size : 64 * 1024);
+  adjusted_size = runtime::round_up(adjusted_size, adjusted_base ? page_size : 64 * 1024);
 
   // Allocate.
   uint32_t allocation_type = 0;
@@ -143,7 +143,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
     allocation_type |= memory::kMemoryAllocationCommit;
   }
   if (alloc_type & X_MEM_RESET) {
-    REXKRNL_ERROR("X_MEM_RESET not implemented");
+    RTKRNL_ERROR("X_MEM_RESET not implemented");
     assert_always();
   }
   uint32_t protect = FromXdkProtectFlags(protect_bits);
@@ -153,7 +153,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   bool was_commited = false;
 
   if (adjusted_base != 0) {
-    heap = REX_KERNEL_MEMORY()->LookupHeap(adjusted_base);
+    heap = RT_KERNEL_MEMORY()->LookupHeap(adjusted_base);
     if (!heap) {
       return X_STATUS_INVALID_PARAMETER;
     }
@@ -169,7 +169,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
     }
   } else {
     bool top_down = !!(alloc_type & X_MEM_TOP_DOWN);
-    heap = REX_KERNEL_MEMORY()->LookupHeapByType(false, page_size);
+    heap = RT_KERNEL_MEMORY()->LookupHeapByType(false, page_size);
     heap->Alloc(adjusted_size, page_size, allocation_type, protect, top_down, &address);
   }
   if (!address) {
@@ -185,7 +185,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
                       memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
       }
       if (!was_commited) {
-        REX_KERNEL_MEMORY()->Zero(address, adjusted_size);
+        RT_KERNEL_MEMORY()->Zero(address, adjusted_size);
       }
       if (!(protect & memory::kMemoryProtectWrite)) {
         heap->Protect(address, adjusted_size, protect);
@@ -196,8 +196,8 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   // Maybe set X_STATUS_ALREADY_COMMITTED if MEM_COMMIT?
   *base_addr_ptr = address;
   *region_size_ptr = adjusted_size;
-  if (!input_base) REX_KERNEL_STATE()->NoteTitleAllocation(address);
-  REXKRNL_IMPORT_RESULT("NtAllocateVirtualMemory", "0x0 addr={:#x} size={:#x}", address,
+  if (!input_base) RT_KERNEL_STATE()->NoteTitleAllocation(address);
+  RTKRNL_IMPORT_RESULT("NtAllocateVirtualMemory", "0x0 addr={:#x} size={:#x}", address,
                         adjusted_size);
   return X_STATUS_SUCCESS;
 }
@@ -215,17 +215,17 @@ u32 NtProtectVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_siz
   // Don't allow games to set execute bits.
   if (protect_bits & (X_PAGE_EXECUTE | X_PAGE_EXECUTE_READ | X_PAGE_EXECUTE_READWRITE |
                       X_PAGE_EXECUTE_WRITECOPY)) {
-    REXKRNL_WARN("Game setting EXECUTE bit on protect");
+    RTKRNL_WARN("Game setting EXECUTE bit on protect");
     return X_STATUS_INVALID_PAGE_PROTECTION;
   }
 
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(*base_addr_ptr);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(*base_addr_ptr);
   if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
     return X_STATUS_INVALID_PARAMETER;
   }
   // Adjust the base downwards to the nearest page boundary.
   uint32_t adjusted_base = *base_addr_ptr - (*base_addr_ptr % heap->page_size());
-  uint32_t adjusted_size = rex::round_up(*region_size_ptr, heap->page_size());
+  uint32_t adjusted_size = runtime::round_up(*region_size_ptr, heap->page_size());
   uint32_t protect = FromXdkProtectFlags(protect_bits);
 
   uint32_t tmp_old_protect = 0;
@@ -251,7 +251,7 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
                               u32 debug_memory) {
   uint32_t base_addr_value = *base_addr_ptr;
   uint32_t region_size_value = *region_size_ptr;
-  REXKRNL_IMPORT_TRACE("NtFreeVirtualMemory", "base={:#x} size={:#x} type={:#x} debug={}",
+  RTKRNL_IMPORT_TRACE("NtFreeVirtualMemory", "base={:#x} size={:#x} type={:#x} debug={}",
                        base_addr_value, region_size_value, (uint32_t)free_type,
                        (uint32_t)debug_memory);
   // X_MEM_DECOMMIT | X_MEM_RELEASE
@@ -269,7 +269,7 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
     return X_STATUS_MEMORY_NOT_ALLOCATED;
   }
 
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_addr_value);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_addr_value);
   if (heap->heap_type() != memory::HeapType::kGuestVirtual) {
     return X_STATUS_INVALID_PARAMETER;
   }
@@ -278,11 +278,11 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
     // If zero, we may need to query size (free whole region).
     assert_not_zero(region_size_value);
 
-    region_size_value = rex::round_up(region_size_value, heap->page_size());
+    region_size_value = runtime::round_up(region_size_value, heap->page_size());
     result = heap->Decommit(base_addr_value, region_size_value);
   } else {
     result = heap->Release(base_addr_value, &region_size_value);
-    if (result) REX_KERNEL_STATE()->ForgetTitleAllocation(base_addr_value);
+    if (result) RT_KERNEL_STATE()->ForgetTitleAllocation(base_addr_value);
   }
   if (!result) {
     return X_STATUS_UNSUCCESSFUL;
@@ -290,7 +290,7 @@ u32 NtFreeVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_size_p
 
   *base_addr_ptr = base_addr_value;
   *region_size_ptr = region_size_value;
-  REXKRNL_IMPORT_RESULT("NtFreeVirtualMemory", "0x0");
+  RTKRNL_IMPORT_RESULT("NtFreeVirtualMemory", "0x0");
   return X_STATUS_SUCCESS;
 }
 
@@ -316,7 +316,7 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
       return X_STATUS_INVALID_PARAMETER;
   }
 
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_address);
   memory::HeapAllocationInfo alloc_info;
   if (heap == nullptr || !heap->QueryRegionInfo(base_address, &alloc_info)) {
     return X_STATUS_INVALID_PARAMETER;
@@ -349,14 +349,14 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
 
 u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bits,
                                      u32 min_addr_range, u32 max_addr_range, u32 alignment) {
-  REXKRNL_IMPORT_TRACE("MmAllocatePhysicalMemoryEx",
+  RTKRNL_IMPORT_TRACE("MmAllocatePhysicalMemoryEx",
                        "flags={:#x} size={:#x} protect={:#x} min={:#x} max={:#x} align={:#x}",
                        (uint32_t)flags, (uint32_t)region_size, (uint32_t)protect_bits,
                        (uint32_t)min_addr_range, (uint32_t)max_addr_range, (uint32_t)alignment);
 
   // Check protection bits.
   if (!(protect_bits & (X_PAGE_READONLY | X_PAGE_READWRITE))) {
-    REXKRNL_ERROR("MmAllocatePhysicalMemoryEx: bad protection bits");
+    RTKRNL_ERROR("MmAllocatePhysicalMemoryEx: bad protection bits");
     return 0;
   }
 
@@ -379,14 +379,14 @@ u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bit
   }
 
   // Round up the region size and alignment to the next page.
-  uint32_t adjusted_size = rex::round_up(region_size, page_size);
-  uint32_t adjusted_alignment = rex::round_up(alignment, page_size);
+  uint32_t adjusted_size = runtime::round_up(region_size, page_size);
+  uint32_t adjusted_alignment = runtime::round_up(alignment, page_size);
 
   uint32_t allocation_type = memory::kMemoryAllocationReserve | memory::kMemoryAllocationCommit;
   uint32_t protect = FromXdkProtectFlags(protect_bits);
   bool top_down = true;
   auto heap =
-      static_cast<memory::PhysicalHeap*>(REX_KERNEL_MEMORY()->LookupHeapByType(true, page_size));
+      static_cast<memory::PhysicalHeap*>(RT_KERNEL_MEMORY()->LookupHeapByType(true, page_size));
   // min_addr_range/max_addr_range are bounds in physical memory, not virtual.
   uint32_t heap_base = heap->heap_base();
   uint32_t heap_physical_address_offset = heap->GetPhysicalAddress(heap_base);
@@ -394,8 +394,8 @@ u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bit
   // for title 545108B4 where min_addr_range comparison fails due to 0x1000 offset.
   // If needed, set heap_physical_address_offset = 0 when min_addr_range && max_addr_range.
   // Reference: xenia-canary 81aaf98e0.
-  uint32_t heap_min_addr = rex::sat_sub(min_addr_range, heap_physical_address_offset);
-  uint32_t heap_max_addr = rex::sat_sub(max_addr_range, heap_physical_address_offset);
+  uint32_t heap_min_addr = runtime::sat_sub(min_addr_range, heap_physical_address_offset);
+  uint32_t heap_max_addr = runtime::sat_sub(max_addr_range, heap_physical_address_offset);
   uint32_t heap_size = heap->heap_size();
   heap_min_addr = heap_base + std::min(heap_min_addr, heap_size - 1);
   heap_max_addr = heap_base + std::min(heap_max_addr, heap_size - 1);
@@ -405,8 +405,8 @@ u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bit
     // Failed - assume no memory available.
     return 0;
   }
-  REXKRNL_IMPORT_RESULT("MmAllocatePhysicalMemoryEx", "addr={:#x}", base_address);
-  REX_KERNEL_STATE()->NoteTitleAllocation(base_address);
+  RTKRNL_IMPORT_RESULT("MmAllocatePhysicalMemoryEx", "addr={:#x}", base_address);
+  RT_KERNEL_STATE()->NoteTitleAllocation(base_address);
 
   return base_address;
 }
@@ -416,14 +416,14 @@ u32 MmAllocatePhysicalMemory_entry(u32 flags, u32 region_size, u32 protect_bits)
 }
 
 void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
-  REXKRNL_IMPORT_TRACE("MmFreePhysicalMemory", "type={:#x} addr={:#x}", (uint32_t)type,
+  RTKRNL_IMPORT_TRACE("MmFreePhysicalMemory", "type={:#x} addr={:#x}", (uint32_t)type,
                        (uint32_t)base_address);
 
   assert_true((base_address & 0x1F) == 0);
 
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_address);
   heap->Release(base_address);
-  REX_KERNEL_STATE()->ForgetTitleAllocation(base_address);
+  RT_KERNEL_STATE()->ForgetTitleAllocation(base_address);
 }
 
 // MmDoubleMapMemory(vue, source, pages, indicateurs) : seconde projection des pages de la source à l'adresse de la vue
@@ -432,14 +432,14 @@ void MmFreePhysicalMemory_entry(u32 type, u32 base_address) {
 // suivant ou à la suppression de la fibre (XamFiber_Delete). Indicateurs (0 dans XAM) ignorés.
 u32 MmDoubleMapMemory_entry(u32 view, u32 source, u32 page_count, u32 flags) {
   const uint32_t v = view, s = source, n = page_count;
-  if (!n || n > 0x10000 || !REX_KERNEL_MEMORY()->MapAlias(v, s, n << 12)) {
-    REXKRNL_WARN("MmDoubleMapMemory(vue {:08X}, source {:08X}, {} pages, indicateurs {:#x}) refusé", v, s, n,
+  if (!n || n > 0x10000 || !RT_KERNEL_MEMORY()->MapAlias(v, s, n << 12)) {
+    RTKRNL_WARN("MmDoubleMapMemory(vue {:08X}, source {:08X}, {} pages, indicateurs {:#x}) refusé", v, s, n,
                  uint32_t(flags));
     return X_STATUS_INVALID_PARAMETER;
   }
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 4) {
-    REXKRNL_INFO("MmDoubleMapMemory : vue {:08X}-{:08X} = pages de {:08X}", v, v + (n << 12) - 1, s);
+    RTKRNL_INFO("MmDoubleMapMemory : vue {:08X}-{:08X} = pages de {:08X}", v, v + (n << 12) - 1, s);
   }
   return X_STATUS_SUCCESS;
 }
@@ -447,15 +447,15 @@ u32 MmDoubleMapMemory_entry(u32 view, u32 source, u32 page_count, u32 flags) {
 // MmUnmapMemory(vue, pages) : retire un double mappage (Memory::UnmapAlias).
 u32 MmUnmapMemory_entry(u32 view, u32 page_count) {
   const uint32_t v = view, n = page_count;
-  if (!n || n > 0x10000 || !REX_KERNEL_MEMORY()->UnmapAlias(v, n << 12)) {
-    REXKRNL_WARN("MmUnmapMemory(vue {:08X}, {} pages) refusé", v, n);
+  if (!n || n > 0x10000 || !RT_KERNEL_MEMORY()->UnmapAlias(v, n << 12)) {
+    RTKRNL_WARN("MmUnmapMemory(vue {:08X}, {} pages) refusé", v, n);
     return X_STATUS_INVALID_PARAMETER;
   }
   return X_STATUS_SUCCESS;
 }
 
 u32 MmQueryAddressProtect_entry(u32 base_address) {
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_address);
   uint32_t access;
   if (!heap->QueryProtect(base_address, &access)) {
     access = 0;
@@ -469,13 +469,13 @@ void MmSetAddressProtect_entry(mapped_void base_address, u32 region_size, u32 pr
   constexpr uint32_t required_protect_bits = X_PAGE_NOACCESS | X_PAGE_READONLY | X_PAGE_READWRITE |
                                              X_PAGE_EXECUTE_READ | X_PAGE_EXECUTE_READWRITE;
 
-  if (rex::bit_count(uint32_t(protect_bits) & required_protect_bits) != 1) {
-    assert_false(rex::bit_count(uint32_t(protect_bits) & required_protect_bits) > 1);
+  if (runtime::bit_count(uint32_t(protect_bits) & required_protect_bits) != 1) {
+    assert_false(runtime::bit_count(uint32_t(protect_bits) & required_protect_bits) > 1);
     return;
   }
 
   uint32_t protect = FromXdkProtectFlags(protect_bits);
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address.guest_address());
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_address.guest_address());
   if (!heap) {
     return;
   }
@@ -487,7 +487,7 @@ void MmSetAddressProtect_entry(mapped_void base_address, u32 region_size, u32 pr
 }
 
 u32 MmQueryAllocationSize_entry(mapped_void base_address) {
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(base_address.guest_address());
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(base_address.guest_address());
   uint32_t size;
   if (!heap->QuerySize(base_address.guest_address(), &size)) {
     size = 0;
@@ -498,26 +498,26 @@ u32 MmQueryAllocationSize_entry(mapped_void base_address) {
 
 // https://code.google.com/p/vdash/source/browse/trunk/vdash/include/kernel.h
 struct X_MM_QUERY_STATISTICS_SECTION {
-  rex::be<uint32_t> available_pages;
-  rex::be<uint32_t> total_virtual_memory_bytes;
-  rex::be<uint32_t> reserved_virtual_memory_bytes;
-  rex::be<uint32_t> physical_pages;
-  rex::be<uint32_t> pool_pages;
-  rex::be<uint32_t> stack_pages;
-  rex::be<uint32_t> image_pages;
-  rex::be<uint32_t> heap_pages;
-  rex::be<uint32_t> virtual_pages;
-  rex::be<uint32_t> page_table_pages;
-  rex::be<uint32_t> cache_pages;
+  runtime::be<uint32_t> available_pages;
+  runtime::be<uint32_t> total_virtual_memory_bytes;
+  runtime::be<uint32_t> reserved_virtual_memory_bytes;
+  runtime::be<uint32_t> physical_pages;
+  runtime::be<uint32_t> pool_pages;
+  runtime::be<uint32_t> stack_pages;
+  runtime::be<uint32_t> image_pages;
+  runtime::be<uint32_t> heap_pages;
+  runtime::be<uint32_t> virtual_pages;
+  runtime::be<uint32_t> page_table_pages;
+  runtime::be<uint32_t> cache_pages;
 };
 
 struct X_MM_QUERY_STATISTICS_RESULT {
-  rex::be<uint32_t> size;
-  rex::be<uint32_t> total_physical_pages;
-  rex::be<uint32_t> kernel_pages;
+  runtime::be<uint32_t> size;
+  runtime::be<uint32_t> total_physical_pages;
+  runtime::be<uint32_t> kernel_pages;
   X_MM_QUERY_STATISTICS_SECTION title;
   X_MM_QUERY_STATISTICS_SECTION system;
-  rex::be<uint32_t> highest_physical_page;
+  runtime::be<uint32_t> highest_physical_page;
 };
 static_assert_size(X_MM_QUERY_STATISTICS_RESULT, 104);
 
@@ -549,11 +549,11 @@ u32 MmQueryStatistics_entry(ppc_ptr_t<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
   uint32_t used_pages = 0;
   uint32_t reserved_pages_bytes = 0;
   const memory::BaseHeap* physical_heaps[3] = {
-      REX_KERNEL_MEMORY()->LookupHeapByType(true, 0x1000),
-      REX_KERNEL_MEMORY()->LookupHeapByType(true, 0x10000),
-      REX_KERNEL_MEMORY()->LookupHeapByType(true, 0x1000000)};
+      RT_KERNEL_MEMORY()->LookupHeapByType(true, 0x1000),
+      RT_KERNEL_MEMORY()->LookupHeapByType(true, 0x10000),
+      RT_KERNEL_MEMORY()->LookupHeapByType(true, 0x1000000)};
 
-  REX_KERNEL_MEMORY()->GetHeapsPageStatsSummary(physical_heaps, std::size(physical_heaps),
+  RT_KERNEL_MEMORY()->GetHeapsPageStatsSummary(physical_heaps, std::size(physical_heaps),
                                                 unreserved_pages, reserved_pages, used_pages,
                                                 reserved_pages_bytes);
 
@@ -592,12 +592,12 @@ u32 MmQueryStatistics_entry(ppc_ptr_t<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
 // https://msdn.microsoft.com/en-us/library/windows/hardware/ff554547(v=vs.85).aspx
 u32 MmGetPhysicalAddress_entry(u32 base_address) {
   // base_address = result of MmAllocatePhysicalMemory.
-  uint32_t physical_address = REX_KERNEL_MEMORY()->GetPhysicalAddress(base_address);
+  uint32_t physical_address = RT_KERNEL_MEMORY()->GetPhysicalAddress(base_address);
   assert_true(physical_address != UINT32_MAX);
   if (physical_address == UINT32_MAX) {
     physical_address = 0;
   }
-  REXKRNL_IMPORT_RESULT("MmGetPhysicalAddress", "addr={:#x} -> {:#x}", (uint32_t)base_address,
+  RTKRNL_IMPORT_RESULT("MmGetPhysicalAddress", "addr={:#x} -> {:#x}", (uint32_t)base_address,
                         physical_address);
   return physical_address;
 }
@@ -618,22 +618,22 @@ struct X_POOL_ALLOC_HEADER {
   uint8_t unk_1;
   uint8_t unk_2;
   uint8_t unk_3;
-  rex::be<uint32_t> tag;
+  runtime::be<uint32_t> tag;
 };
 static_assert_size(X_POOL_ALLOC_HEADER, 8);
 
 u32 ExAllocatePoolTypeWithTag_entry(u32 size, u32 tag, u32 zero) {
   if (size <= 0xFD8) {
     uint32_t adjusted_size = size + sizeof(X_POOL_ALLOC_HEADER);
-    uint32_t addr = REX_KERNEL_MEMORY()->SystemHeapAlloc(adjusted_size, 64);
+    uint32_t addr = RT_KERNEL_MEMORY()->SystemHeapAlloc(adjusted_size, 64);
     if (!addr)
       return 0;
-    auto header = REX_KERNEL_MEMORY()->TranslateVirtual<X_POOL_ALLOC_HEADER*>(addr);
+    auto header = RT_KERNEL_MEMORY()->TranslateVirtual<X_POOL_ALLOC_HEADER*>(addr);
     header->unk_2 = 170;  // magic marker
     header->tag = (uint32_t)tag;
     return addr + sizeof(X_POOL_ALLOC_HEADER);
   } else {
-    return REX_KERNEL_MEMORY()->SystemHeapAlloc(size, 4096);
+    return RT_KERNEL_MEMORY()->SystemHeapAlloc(size, 4096);
   }
 }
 
@@ -646,15 +646,15 @@ void ExFreePool_entry(mapped_void base_address) {
   uint32_t addr = base_address.guest_address();
   if ((addr & (4096 - 1)) == 0) {
     // Page-aligned: large allocation with no pool header.
-    REX_KERNEL_MEMORY()->SystemHeapFree(addr);
+    RT_KERNEL_MEMORY()->SystemHeapFree(addr);
   } else {
     // Small allocation: subtract pool header to get real alloc base.
-    REX_KERNEL_MEMORY()->SystemHeapFree(addr - sizeof(X_POOL_ALLOC_HEADER));
+    RT_KERNEL_MEMORY()->SystemHeapFree(addr - sizeof(X_POOL_ALLOC_HEADER));
   }
 }
 
 u32 KeGetImagePageTableEntry_entry(mapped_void address) {
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(address.guest_address());
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(address.guest_address());
   if (!heap || heap->heap_type() != memory::HeapType::kGuestXex) {
     return 0;
   }
@@ -680,7 +680,7 @@ u32 MmCreateKernelStack_entry(u32 stack_size, u32 r4) {
   uint32_t stack_alignment = (stack_size & 0xF000) ? 0x1000 : 0x10000;
 
   uint32_t stack_address;
-  REX_KERNEL_STATE()
+  RT_KERNEL_STATE()
       ->memory()
       ->LookupHeap(0x70000000)
       ->AllocRange(0x70000000, 0x7F000000, stack_size_aligned, stack_alignment,
@@ -691,7 +691,7 @@ u32 MmCreateKernelStack_entry(u32 stack_size, u32 r4) {
 
 u32 MmDeleteKernelStack_entry(mapped_void stack_base, mapped_void stack_end) {
   // Release the stack (where stack_end is the low address)
-  if (REX_KERNEL_STATE()->memory()->LookupHeap(0x70000000)->Release(stack_end.guest_address())) {
+  if (RT_KERNEL_STATE()->memory()->LookupHeap(0x70000000)->Release(stack_end.guest_address())) {
     return X_STATUS_SUCCESS;
   }
 
@@ -703,11 +703,11 @@ u32 ExAllocatePoolWithTag_entry(u32 numbytes, u32 tag, u32 zero) {
 }
 
 u32 MmIsAddressValid_entry(u32 address) {
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(address);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(address);
   if (!heap) {
     return 0;
   }
-  return heap->QueryRangeAccess(address, address) != rex::memory::PageAccess::kNoAccess;
+  return heap->QueryRangeAccess(address, address) != runtime::memory::PageAccess::kNoAccess;
 }
 
 u32 NtAllocateEncryptedMemory_entry(u32 unk, u32 region_size, mapped_u32 base_addr_ptr) {
@@ -715,13 +715,13 @@ u32 NtAllocateEncryptedMemory_entry(u32 unk, u32 region_size, mapped_u32 base_ad
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  const uint32_t region_size_adjusted = rex::round_up(uint32_t(region_size), 64 * 1024);
+  const uint32_t region_size_adjusted = runtime::round_up(uint32_t(region_size), 64 * 1024);
   if (region_size_adjusted > 16 * 1024 * 1024) {
     return X_STATUS_INVALID_PARAMETER;
   }
 
   uint32_t out_address = 0;
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(0x8C000000);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(0x8C000000);
   if (!heap) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -731,7 +731,7 @@ u32 NtAllocateEncryptedMemory_entry(u32 unk, u32 region_size, mapped_u32 base_ad
     return X_STATUS_UNSUCCESSFUL;
   }
 
-  REXKRNL_IMPORT_RESULT("NtAllocateEncryptedMemory", "addr={:#x}", out_address);
+  RTKRNL_IMPORT_RESULT("NtAllocateEncryptedMemory", "addr={:#x}", out_address);
   *base_addr_ptr = out_address;
   return X_STATUS_SUCCESS;
 }
@@ -741,64 +741,64 @@ u32 NtFreeEncryptedMemory_entry(u32 region_type, mapped_u32 base_address_ptr) {
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  auto heap = REX_KERNEL_MEMORY()->LookupHeap(0x80000000);
+  auto heap = RT_KERNEL_MEMORY()->LookupHeap(0x80000000);
   if (!heap) {
     return X_STATUS_INVALID_PARAMETER;
   }
   const uint32_t encrypt_address = heap->heap_base() + heap->page_size() * (*base_address_ptr);
 
-  auto encrypt_heap = REX_KERNEL_MEMORY()->LookupHeap(encrypt_address);
+  auto encrypt_heap = RT_KERNEL_MEMORY()->LookupHeap(encrypt_address);
   if (!encrypt_heap || encrypt_heap->heap_type() != memory::HeapType::kGuestXex) {
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  REX_KERNEL_MEMORY()->SystemHeapFree(encrypt_address);
+  RT_KERNEL_MEMORY()->SystemHeapFree(encrypt_address);
   return X_STATUS_SUCCESS;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__NtAllocateVirtualMemory, rex::kernel::xboxkrnl::NtAllocateVirtualMemory_entry)
-REX_EXPORT(__imp__NtProtectVirtualMemory, rex::kernel::xboxkrnl::NtProtectVirtualMemory_entry)
-REX_EXPORT(__imp__NtFreeVirtualMemory, rex::kernel::xboxkrnl::NtFreeVirtualMemory_entry)
-REX_EXPORT(__imp__NtQueryVirtualMemory, rex::kernel::xboxkrnl::NtQueryVirtualMemory_entry)
-REX_EXPORT(__imp__MmAllocatePhysicalMemoryEx,
-           rex::kernel::xboxkrnl::MmAllocatePhysicalMemoryEx_entry)
-REX_EXPORT(__imp__MmAllocatePhysicalMemory, rex::kernel::xboxkrnl::MmAllocatePhysicalMemory_entry)
-REX_EXPORT(__imp__MmFreePhysicalMemory, rex::kernel::xboxkrnl::MmFreePhysicalMemory_entry)
-REX_EXPORT(__imp__MmQueryAddressProtect, rex::kernel::xboxkrnl::MmQueryAddressProtect_entry)
-REX_EXPORT(__imp__MmSetAddressProtect, rex::kernel::xboxkrnl::MmSetAddressProtect_entry)
-REX_EXPORT(__imp__MmQueryAllocationSize, rex::kernel::xboxkrnl::MmQueryAllocationSize_entry)
-REX_EXPORT(__imp__MmQueryStatistics, rex::kernel::xboxkrnl::MmQueryStatistics_entry)
-REX_EXPORT(__imp__MmGetPhysicalAddress, rex::kernel::xboxkrnl::MmGetPhysicalAddress_entry)
-REX_EXPORT(__imp__MmMapIoSpace, rex::kernel::xboxkrnl::MmMapIoSpace_entry)
-REX_EXPORT(__imp__ExAllocatePoolTypeWithTag, rex::kernel::xboxkrnl::ExAllocatePoolTypeWithTag_entry)
-REX_EXPORT(__imp__ExAllocatePool, rex::kernel::xboxkrnl::ExAllocatePool_entry)
-REX_EXPORT(__imp__ExFreePool, rex::kernel::xboxkrnl::ExFreePool_entry)
-REX_EXPORT(__imp__KeGetImagePageTableEntry, rex::kernel::xboxkrnl::KeGetImagePageTableEntry_entry)
-REX_EXPORT(__imp__KeLockL2, rex::kernel::xboxkrnl::KeLockL2_entry)
-REX_EXPORT(__imp__KeUnlockL2, rex::kernel::xboxkrnl::KeUnlockL2_entry)
-REX_EXPORT(__imp__MmCreateKernelStack, rex::kernel::xboxkrnl::MmCreateKernelStack_entry)
-REX_EXPORT(__imp__MmDeleteKernelStack, rex::kernel::xboxkrnl::MmDeleteKernelStack_entry)
+RT_EXPORT(__imp__NtAllocateVirtualMemory, runtime::kernel::xboxkrnl::NtAllocateVirtualMemory_entry)
+RT_EXPORT(__imp__NtProtectVirtualMemory, runtime::kernel::xboxkrnl::NtProtectVirtualMemory_entry)
+RT_EXPORT(__imp__NtFreeVirtualMemory, runtime::kernel::xboxkrnl::NtFreeVirtualMemory_entry)
+RT_EXPORT(__imp__NtQueryVirtualMemory, runtime::kernel::xboxkrnl::NtQueryVirtualMemory_entry)
+RT_EXPORT(__imp__MmAllocatePhysicalMemoryEx,
+           runtime::kernel::xboxkrnl::MmAllocatePhysicalMemoryEx_entry)
+RT_EXPORT(__imp__MmAllocatePhysicalMemory, runtime::kernel::xboxkrnl::MmAllocatePhysicalMemory_entry)
+RT_EXPORT(__imp__MmFreePhysicalMemory, runtime::kernel::xboxkrnl::MmFreePhysicalMemory_entry)
+RT_EXPORT(__imp__MmQueryAddressProtect, runtime::kernel::xboxkrnl::MmQueryAddressProtect_entry)
+RT_EXPORT(__imp__MmSetAddressProtect, runtime::kernel::xboxkrnl::MmSetAddressProtect_entry)
+RT_EXPORT(__imp__MmQueryAllocationSize, runtime::kernel::xboxkrnl::MmQueryAllocationSize_entry)
+RT_EXPORT(__imp__MmQueryStatistics, runtime::kernel::xboxkrnl::MmQueryStatistics_entry)
+RT_EXPORT(__imp__MmGetPhysicalAddress, runtime::kernel::xboxkrnl::MmGetPhysicalAddress_entry)
+RT_EXPORT(__imp__MmMapIoSpace, runtime::kernel::xboxkrnl::MmMapIoSpace_entry)
+RT_EXPORT(__imp__ExAllocatePoolTypeWithTag, runtime::kernel::xboxkrnl::ExAllocatePoolTypeWithTag_entry)
+RT_EXPORT(__imp__ExAllocatePool, runtime::kernel::xboxkrnl::ExAllocatePool_entry)
+RT_EXPORT(__imp__ExFreePool, runtime::kernel::xboxkrnl::ExFreePool_entry)
+RT_EXPORT(__imp__KeGetImagePageTableEntry, runtime::kernel::xboxkrnl::KeGetImagePageTableEntry_entry)
+RT_EXPORT(__imp__KeLockL2, runtime::kernel::xboxkrnl::KeLockL2_entry)
+RT_EXPORT(__imp__KeUnlockL2, runtime::kernel::xboxkrnl::KeUnlockL2_entry)
+RT_EXPORT(__imp__MmCreateKernelStack, runtime::kernel::xboxkrnl::MmCreateKernelStack_entry)
+RT_EXPORT(__imp__MmDeleteKernelStack, runtime::kernel::xboxkrnl::MmDeleteKernelStack_entry)
 
-REX_EXPORT(__imp__ExAllocatePoolWithTag, rex::kernel::xboxkrnl::ExAllocatePoolWithTag_entry)
-REX_EXPORT_STUB(__imp__ExQueryPoolBlockSize);
-REX_EXPORT(__imp__MmDoubleMapMemory, rex::kernel::xboxkrnl::MmDoubleMapMemory_entry)
-REX_EXPORT(__imp__MmUnmapMemory, rex::kernel::xboxkrnl::MmUnmapMemory_entry)
-REX_EXPORT(__imp__MmIsAddressValid, rex::kernel::xboxkrnl::MmIsAddressValid_entry)
-REX_EXPORT_STUB(__imp__MmLockAndMapSegmentArray);
-REX_EXPORT_STUB(__imp__MmLockUnlockBufferPages);
-REX_EXPORT_STUB(__imp__MmPersistPhysicalMemoryAllocation);
-REX_EXPORT_STUB(__imp__MmSplitPhysicalMemoryAllocation);
-REX_EXPORT_STUB(__imp__MmUnlockAndUnmapSegmentArray);
-REX_EXPORT_STUB(__imp__MmUnmapIoSpace);
-REX_EXPORT(__imp__NtAllocateEncryptedMemory, rex::kernel::xboxkrnl::NtAllocateEncryptedMemory_entry)
-REX_EXPORT(__imp__NtFreeEncryptedMemory, rex::kernel::xboxkrnl::NtFreeEncryptedMemory_entry)
-REX_EXPORT_STUB(__imp__ExDebugMonitorService);
-REX_EXPORT_STUB(__imp__MmDbgReadCheck);
-REX_EXPORT_STUB(__imp__MmDbgReleaseAddress);
-REX_EXPORT_STUB(__imp__MmDbgWriteCheck);
-REX_EXPORT_STUB(__imp__MmGetPoolPagesType);
-REX_EXPORT_STUB(__imp__ExExpansionInstall);
-REX_EXPORT_STUB(__imp__ExExpansionCall);
-REX_EXPORT_STUB(__imp__MmResetLowestAvailablePages);
+RT_EXPORT(__imp__ExAllocatePoolWithTag, runtime::kernel::xboxkrnl::ExAllocatePoolWithTag_entry)
+RT_EXPORT_STUB(__imp__ExQueryPoolBlockSize);
+RT_EXPORT(__imp__MmDoubleMapMemory, runtime::kernel::xboxkrnl::MmDoubleMapMemory_entry)
+RT_EXPORT(__imp__MmUnmapMemory, runtime::kernel::xboxkrnl::MmUnmapMemory_entry)
+RT_EXPORT(__imp__MmIsAddressValid, runtime::kernel::xboxkrnl::MmIsAddressValid_entry)
+RT_EXPORT_STUB(__imp__MmLockAndMapSegmentArray);
+RT_EXPORT_STUB(__imp__MmLockUnlockBufferPages);
+RT_EXPORT_STUB(__imp__MmPersistPhysicalMemoryAllocation);
+RT_EXPORT_STUB(__imp__MmSplitPhysicalMemoryAllocation);
+RT_EXPORT_STUB(__imp__MmUnlockAndUnmapSegmentArray);
+RT_EXPORT_STUB(__imp__MmUnmapIoSpace);
+RT_EXPORT(__imp__NtAllocateEncryptedMemory, runtime::kernel::xboxkrnl::NtAllocateEncryptedMemory_entry)
+RT_EXPORT(__imp__NtFreeEncryptedMemory, runtime::kernel::xboxkrnl::NtFreeEncryptedMemory_entry)
+RT_EXPORT_STUB(__imp__ExDebugMonitorService);
+RT_EXPORT_STUB(__imp__MmDbgReadCheck);
+RT_EXPORT_STUB(__imp__MmDbgReleaseAddress);
+RT_EXPORT_STUB(__imp__MmDbgWriteCheck);
+RT_EXPORT_STUB(__imp__MmGetPoolPagesType);
+RT_EXPORT_STUB(__imp__ExExpansionInstall);
+RT_EXPORT_STUB(__imp__ExExpansionCall);
+RT_EXPORT_STUB(__imp__MmResetLowestAvailablePages);

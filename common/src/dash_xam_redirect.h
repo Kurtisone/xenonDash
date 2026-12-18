@@ -13,24 +13,24 @@
 #include <atomic>
 #include <cstdint>
 
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/function.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/function.h>
 
 #include "dash_xam_runtime.h"
 
-namespace rex::system {
+namespace runtime::system {
 class KernelState;
 class UserModule;
-}  // namespace rex::system
-namespace rex::runtime {
+}  // namespace runtime::system
+namespace runtime::exec {
 class ExportResolver;
 }
 
 namespace dash::xamredir {
 
 // Appelée après le chargement de XAM recompilé. Lit DASH_XAM_REDIRECT et résout chaque nom vers l'export du module.
-void Configure(rex::system::KernelState* ks, rex::runtime::ExportResolver* resolver, rex::system::UserModule* xam);
+void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* resolver, runtime::system::UserModule* xam);
 
 // Palier G : imports `xam.xex` d'un module recompilé (hud.xex...). Le module définit, pour chaque import XAM, un
 // `__imp__<Nom>` masqué (dashboards/<projet>/src/hud_xam_imports.cpp, produit par tools/gen_module_xam_imports.py) qui
@@ -138,17 +138,17 @@ bool GamesViaXam();
 
 // Idem pour une accroche typée.
 #define DASH_XAM_FAMILY_HOOK(family, name, function)                                                    \
-  extern "C" REX_FUNC(__imp__##name) {                                                                  \
+  extern "C" RT_FUNC(__imp__##name) {                                                                  \
     DASH_XAM_FAMILY(family, name);                                                                      \
-    rex::ppc::HostToGuestFunction<function>(ctx, base);                                                 \
+    runtime::ppc::HostToGuestFunction<function>(ctx, base);                                                 \
   }
 
-// Accroche typée (comme REX_HOOK) qui, en mode profil XAM, exécute l'export de XAM recompilé de même nom.
+// Accroche typée (comme RT_HOOK) qui, en mode profil XAM, exécute l'export de XAM recompilé de même nom.
 #define DASH_XAM_FWD_HOOK(name, function)                                                               \
-  extern "C" REX_FUNC(__imp__##name) {                                                                  \
+  extern "C" RT_FUNC(__imp__##name) {                                                                  \
     if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return;         \
     if (dash::xamredir::ProfileModeXam() && dash::xamredir::CallXamExport(#name, ctx, base)) return;   \
-    rex::ppc::HostToGuestFunction<function>(ctx, base);                                                \
+    runtime::ppc::HostToGuestFunction<function>(ctx, base);                                                \
   }
 
 // Idem pour une accroche brute : à placer en tête du corps.
@@ -161,9 +161,9 @@ bool GamesViaXam();
 #define DASH_XAM_TITLE(name) \
   if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return
 
-// Idem pour une accroche typée (REX_HOOK(__imp__<name>, function)).
+// Idem pour une accroche typée (RT_HOOK(__imp__<name>, function)).
 #define DASH_XAM_TITLE_HOOK(name, function)                                                             \
-  extern "C" REX_FUNC(__imp__##name) {                                                                  \
+  extern "C" RT_FUNC(__imp__##name) {                                                                  \
     if (dash::xamrt::TitleMode() && dash::xamredir::CallTitleExport(#name, ctx, base)) return;         \
-    rex::ppc::HostToGuestFunction<function>(ctx, base);                                                \
+    runtime::ppc::HostToGuestFunction<function>(ctx, base);                                                \
   }

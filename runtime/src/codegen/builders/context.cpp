@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/context.cpp
+ * @file        rtcodegen/builders/context.cpp
  * @brief       PPC context instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -14,14 +14,14 @@
 
 #include <algorithm>
 
-#include <rex/codegen/binary_view.h>
-#include <rex/logging.h>
+#include <runtime/codegen/binary_view.h>
+#include <runtime/logging.h>
 
 #include "../codegen_logging.h"
 #include "../ppc/instruction.h"
-#include <rex/system/export_resolver.h>
+#include <runtime/system/export_resolver.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /// eieio instruction encoding (big-endian). Used for MMIO detection:
 /// if the next instruction after a load/store is eieio, the access is MMIO.
@@ -297,7 +297,7 @@ void BuilderContext::emit_function_call(uint32_t address) {
     }
 
     // Unresolved target from graph
-    REXCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X}", address, base);
+    RTCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X}", address, base);
     println("\t// FATAL: unresolved function 0x{:08X}", address);
     println("\tREX_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
     return;
@@ -309,7 +309,7 @@ void BuilderContext::emit_function_call(uint32_t address) {
     return;
   }
 
-  REXCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X} (no CallTarget in FunctionNode)",
+  RTCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X} (no CallTarget in FunctionNode)",
                    address, base);
   println("\t// FATAL: unresolved function 0x{:08X} (no CallTarget in FunctionNode)", address);
   println("\tREX_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
@@ -358,10 +358,10 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
           println("\t\treturn;");
           println("\t}}");
         } else {
-          REXCODEGEN_ERROR(
+          RTCODEGEN_ERROR(
               "Unresolved conditional branch to 0x{:08X} from 0x{:08X} (no CallTarget)",
               target, base);
-          println("\tif ({}{}.{}) REX_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
+          println("\tif ({}{}.{}) RT_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
                   not_ ? "!" : "", cr(insn.operands[0]), cond, base, target);
         }
       }
@@ -374,9 +374,9 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
         println("\t\treturn;");
         println("\t}}");
       } else {
-        REXCODEGEN_ERROR("Unresolved conditional branch to 0x{:08X} from 0x{:08X}", target, base);
+        RTCODEGEN_ERROR("Unresolved conditional branch to 0x{:08X} from 0x{:08X}", target, base);
         println("\t// ERROR: conditional branch to unknown address 0x{:08X}", target);
-        println("\tif ({}{}.{}) REX_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
+        println("\tif ({}{}.{}) RT_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
                 not_ ? "!" : "", cr(insn.operands[0]), cond, base, target);
       }
       break;
@@ -473,7 +473,7 @@ void BuilderContext::emit_mid_asm_hook() {
       println("\tgoto loc_{:X};", midAsmHook->second.jumpAddress);
   }
 
-  // Le crochet (code hôte) peut changer le mode flottant : le mode mémorisé n'est plus sûr (rexglue 43c2983d).
+  // Le crochet (code hôte) peut changer le mode flottant : le mode mémorisé n'est plus sûr (runtime 43c2983d).
   csrState = CSRState::Unknown;
 }
 
@@ -534,7 +534,7 @@ void BuilderContext::emit_vec_var_shift(const char* shift_dir, const char* eleme
           mask_value);
   println(
       "\t\tsimde_mm_store_si128((simde__m128i*){}.u8, "
-      "rex::ppc::simde_mm_{}_{}"
+      "runtime::ppc::simde_mm_{}_{}"
       "(a, shift));",
       vD, shift_dir, element_type);
   println("\t}}");
@@ -547,13 +547,13 @@ void BuilderContext::emit_vec_var_shift(const char* shift_dir, const char* eleme
 void BuilderContext::emit_load_d_form(const char* load_macro, const char* dest_type,
                                       bool check_mmio) {
   // D-form: rD = LOAD(rA + D) where operands[0]=rD, operands[1]=D, operands[2]=rA
-  // load_macro should be like "REX_LOAD_U8" - we replace REX_LOAD with REX_MM_LOAD for MMIO
+  // load_macro should be like "RT_LOAD_U8" - we replace RT_LOAD with RT_MM_LOAD for MMIO
   const char* macro = load_macro;
   char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_d_form()) {
-    // Replace "REX_LOAD_" with "REX_MM_LOAD_"
-    if (strncmp(load_macro, "REX_LOAD_", 9) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "REX_MM_LOAD_%s", load_macro + 9);
+    // Replace "RT_LOAD_" with "RT_MM_LOAD_"
+    if (strncmp(load_macro, "RT_LOAD_", 9) == 0) {
+      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_LOAD_%s", load_macro + 9);
       macro = mm_macro;
     }
   }
@@ -567,13 +567,13 @@ void BuilderContext::emit_load_d_form(const char* load_macro, const char* dest_t
 void BuilderContext::emit_load_x_form(const char* load_macro, const char* dest_type,
                                       bool check_mmio) {
   // X-form: rD = LOAD(rA + rB) where operands[0]=rD, operands[1]=rA, operands[2]=rB
-  // load_macro should be like "REX_LOAD_U8" - we replace REX_LOAD with REX_MM_LOAD for MMIO
+  // load_macro should be like "RT_LOAD_U8" - we replace RT_LOAD with RT_MM_LOAD for MMIO
   const char* macro = load_macro;
   char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_x_form()) {
-    // Replace "REX_LOAD_" with "REX_MM_LOAD_"
-    if (strncmp(load_macro, "REX_LOAD_", 9) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "REX_MM_LOAD_%s", load_macro + 9);
+    // Replace "RT_LOAD_" with "RT_MM_LOAD_"
+    if (strncmp(load_macro, "RT_LOAD_", 9) == 0) {
+      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_LOAD_%s", load_macro + 9);
       macro = mm_macro;
     }
   }
@@ -587,13 +587,13 @@ void BuilderContext::emit_load_x_form(const char* load_macro, const char* dest_t
 void BuilderContext::emit_store_d_form(const char* store_macro, const char* src_type,
                                        bool check_mmio) {
   // D-form: STORE(rA + D, rS) where operands[0]=rS, operands[1]=D, operands[2]=rA
-  // store_macro should be like "REX_STORE_U8" - we replace REX_STORE with REX_MM_STORE for MMIO
+  // store_macro should be like "RT_STORE_U8" - we replace RT_STORE with RT_MM_STORE for MMIO
   const char* macro = store_macro;
   char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_d_form()) {
-    // Replace "REX_STORE_" with "REX_MM_STORE_"
-    if (strncmp(store_macro, "REX_STORE_", 10) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "REX_MM_STORE_%s", store_macro + 10);
+    // Replace "RT_STORE_" with "RT_MM_STORE_"
+    if (strncmp(store_macro, "RT_STORE_", 10) == 0) {
+      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_STORE_%s", store_macro + 10);
       macro = mm_macro;
     }
   }
@@ -607,13 +607,13 @@ void BuilderContext::emit_store_d_form(const char* store_macro, const char* src_
 void BuilderContext::emit_store_x_form(const char* store_macro, const char* src_type,
                                        bool check_mmio) {
   // X-form: STORE(rA + rB, rS) where operands[0]=rS, operands[1]=rA, operands[2]=rB
-  // store_macro should be like "REX_STORE_U8" - we replace REX_STORE with REX_MM_STORE for MMIO
+  // store_macro should be like "RT_STORE_U8" - we replace RT_STORE with RT_MM_STORE for MMIO
   const char* macro = store_macro;
   char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_x_form()) {  // Use X-form specific check (operands[1] is base)
-    // Replace "REX_STORE_" with "REX_MM_STORE_"
-    if (strncmp(store_macro, "REX_STORE_", 10) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "REX_MM_STORE_%s", store_macro + 10);
+    // Replace "RT_STORE_" with "RT_MM_STORE_"
+    if (strncmp(store_macro, "RT_STORE_", 10) == 0) {
+      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_STORE_%s", store_macro + 10);
       macro = mm_macro;
     }
   }
@@ -624,4 +624,4 @@ void BuilderContext::emit_store_x_form(const char* store_macro, const char* src_
   println("{}.u32, {}.{});", r(insn.operands[2]), r(insn.operands[0]), src_type);
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

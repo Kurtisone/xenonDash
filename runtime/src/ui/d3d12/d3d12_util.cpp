@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/logging.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/logging.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-namespace rex::ui::d3d12 {
+namespace runtime::ui::d3d12 {
 namespace util {
 
 ID3D12RootSignature* CreateRootSignature(const D3D12Provider& provider,
@@ -22,9 +22,9 @@ ID3D12RootSignature* CreateRootSignature(const D3D12Provider& provider,
   ID3DBlob* error_blob = nullptr;
   if (FAILED(provider.SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob,
                                              &error_blob))) {
-    REXLOG_ERROR("Failed to serialize a root signature");
+    RTLOG_ERROR("Failed to serialize a root signature");
     if (error_blob != nullptr) {
-      REXLOG_ERROR("{}", reinterpret_cast<const char*>(error_blob->GetBufferPointer()));
+      RTLOG_ERROR("{}", reinterpret_cast<const char*>(error_blob->GetBufferPointer()));
       error_blob->Release();
     }
     return nullptr;
@@ -114,4 +114,4 @@ void CreateBufferTypedUAV(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE hand
 }
 
 }  // namespace util
-}  // namespace rex::ui::d3d12
+}  // namespace runtime::ui::d3d12

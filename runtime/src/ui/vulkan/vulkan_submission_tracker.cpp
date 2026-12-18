@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstdint>
 
-#include <rex/assert.h>
-#include <rex/ui/vulkan/submission_tracker.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/ui/vulkan/submission_tracker.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -169,4 +169,4 @@ VulkanSubmissionTracker::AcquireFenceToAdvanceSubmission() {
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

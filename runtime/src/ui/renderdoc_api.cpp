@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/ui/renderdoc_api.h>
+#include <runtime/logging.h>
+#include <runtime/ui/renderdoc_api.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // The vendored RenderDoc app API header doesn't expose a macOS path.
   // Keep RenderDoc optional and simply report "not connected" on this platform.
   return nullptr;
@@ -40,7 +40,7 @@ std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
     return nullptr;
   }
 
-  REXLOG_INFO("RenderDoc API initialized");
+  RTLOG_INFO("RenderDoc API initialized");
 
   return renderdoc_api;
 #endif
@@ -51,4 +51,4 @@ RenderDocAPI::~RenderDocAPI() {
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

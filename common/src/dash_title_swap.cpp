@@ -13,12 +13,12 @@
 #include <string>
 #include <thread>
 
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xmemory.h>
+#include <runtime/system/xthread.h>
 
 #include "dash_launch.h"
 #include "dash_xam_redirect.h"
@@ -34,14 +34,14 @@ namespace {
 
 // Octets réservés dans chaque tas invité : ce qu'un titre laisse derrière lui.
 void LogGuestHeaps(const char* when) {
-  auto* memory = REX_KERNEL_STATE()->memory();
+  auto* memory = RT_KERNEL_STATE()->memory();
   std::string line;
   for (uint32_t base : {0x00000000u, 0x40000000u, 0x80000000u, 0x90000000u, 0xA0000000u, 0xC0000000u, 0xE0000000u}) {
     if (auto* heap = memory->LookupHeap(base)) {
       line += fmt::format(" {:08X}={}", base, (uint64_t(heap->reserved_page_count()) * heap->page_size()) >> 20);
     }
   }
-  REXLOG_INFO("[titre] tas invités réservés (Mo) {} :{}", when, line);
+  RTLOG_INFO("[titre] tas invités réservés (Mo) {} :{}", when, line);
 }
 
 std::atomic<Title> g_current{Title::Dashboard};
@@ -68,7 +68,7 @@ void ResetRender(Title from) {
   if (auto fn = lib ? reinterpret_cast<void (*)()>(dlsym(lib, "XdAvatar_ResetTitle")) : nullptr) {
     fn();
   } else {
-    REXLOG_ERROR("[titre] XdAvatar_ResetTitle introuvable : façade de l'éditeur non remise à zéro");
+    RTLOG_ERROR("[titre] XdAvatar_ResetTitle introuvable : façade de l'éditeur non remise à zéro");
   }
   if (lib) dlclose(lib);
 }
@@ -87,22 +87,22 @@ void SetShaderDir(Title t) {
   setenv("DASH_NGPU_SHADERS", (dir + (t == Title::AvatarEditor ? "avatar" : "dash")).c_str(), 1);
 }
 
-void Swap(rex::system::KernelState* ks, Title next) {
+void Swap(runtime::system::KernelState* ks, Title next) {
   const Title prev = g_current.load();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));  // le fil appelant s'est terminé
   LogGuestHeaps("avant l'arrêt");
   ks->TerminateTitleThreads();
-  REXLOG_INFO("[titre] clients audio du titre désinscrits : {}", dash::audioguard::UnregisterTitleClients());
+  RTLOG_INFO("[titre] clients audio du titre désinscrits : {}", dash::audioguard::UnregisterTitleClients());
 
-  static rex::system::object_ref<rex::system::XHostThread> notify;
+  static runtime::system::object_ref<runtime::system::XHostThread> notify;
   std::atomic<bool> done{false};
-  notify.reset(new rex::system::XHostThread(ks, 256 * 1024, 0, [ks, &done] {
+  notify.reset(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, &done] {
     // XAM 13604 : 81872078 est son arrêt COMPLET (il détruit ses tas, que seul son point d'entrée recrée), pas un nettoyage
     // de fin de titre : appelé, XAM plante ensuite dans son allocateur (mesuré le 12/12).
     ks->RunTitleTerminateNotifications({0x81872078});
     // Cet arrêt complet était le seul à éteindre les avatars : sans XamAvatarShutdown, le XamAvatarInitialize du titre
     // suivant échoue (8000FFFF) et l'avatar reste en silhouette une relance sur deux.
-    auto* ts = rex::runtime::ThreadState::Get();
+    auto* ts = runtime::exec::ThreadState::Get();
     PPCContext ctx = *ts->context();
     ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
     dash::xamredir::CallXamExport("XamAvatarShutdown", ctx, ks->memory()->virtual_membase());
@@ -120,16 +120,16 @@ void Swap(rex::system::KernelState* ks, Title next) {
     auto current = ks->GetExecutableModule();
     for (auto& m : ks->UserModulesSnapshot()) {
       if (m.get() == current.get() || m->path().find("SystemExtPartition") == std::string::npos) continue;
-      REXLOG_INFO("[titre] module du titre déchargé : {}", m->name());
+      RTLOG_INFO("[titre] module du titre déchargé : {}", m->name());
       ks->UnloadUserModule(m, false);
     }
   }
   ResetRender(prev);
-  REXLOG_INFO("[titre] mémoire console rendue : {} Mo", ks->ReleaseTitleAllocations() >> 20);
+  RTLOG_INFO("[titre] mémoire console rendue : {} Mo", ks->ReleaseTitleAllocations() >> 20);
   const auto used = mallinfo2();
   malloc_trim(0);  // rend au système ce que le titre a libéré
-  REXLOG_INFO("[titre] allocateur hôte : {} Mo utilisés, {} Mo libres gardés", (used.uordblks + used.hblkhd) >> 20, used.fordblks >> 20);
-  auto* runtime = rex::Runtime::instance();
+  RTLOG_INFO("[titre] allocateur hôte : {} Mo utilisés, {} Mo libres gardés", (used.uordblks + used.hblkhd) >> 20, used.fordblks >> 20);
+  auto* runtime = runtime::Runtime::instance();
   std::string path;
   {
     auto old = ks->GetExecutableModule();
@@ -140,10 +140,10 @@ void Swap(rex::system::KernelState* ks, Title next) {
     ks->SetExecutableModule(nullptr);
   }
   // Le Dashboard (code dans l'exécutable, enregistré par Runtime::Setup) cède sa table de fonctions : l'éditeur occupe la même base.
-  if (prev == Title::Dashboard && !runtime->DetachEntryImage()) REXLOG_ERROR("[titre] table de fonctions du Dashboard non démontée");
+  if (prev == Title::Dashboard && !runtime->DetachEntryImage()) RTLOG_ERROR("[titre] table de fonctions du Dashboard non démontée");
   LogGuestHeaps("image déchargée");
 
-  rex::X_STATUS status;
+  runtime::X_STATUS status;
   if (next == Title::AvatarEditor) {
     if (!g_editor_registered) {
       ks->RegisterRecompiledModule("AvatarEditor.xex", kEditorPath, "dash_avatar");
@@ -153,14 +153,14 @@ void Swap(rex::system::KernelState* ks, Title next) {
     dash::launch::SetChildMode(true);  // XamLoaderLaunchTitleEx(NULL) = retour au Dashboard (dash_launch.cpp)
     status = runtime->LoadRecompiledTitle(kEditorPath);
   } else {
-    if (!runtime->AttachEntryImage()) REXLOG_ERROR("[titre] table de fonctions du Dashboard non rétablie");
+    if (!runtime->AttachEntryImage()) RTLOG_ERROR("[titre] table de fonctions du Dashboard non rétablie");
     SetShaderDir(Title::Dashboard);
     dash::launch::SetChildMode(false);
     status = runtime->LoadXexImage(kDashPath);
   }
   auto main = XSUCCEEDED(status) ? runtime->PrepareModuleLaunch() : nullptr;
   if (main) g_current = next;
-  REXLOG_INFO("[titre] {} -> {} rechargé : 0x{:08X}, fil principal {}", path, next == Title::AvatarEditor ? "éditeur d'avatar" : "Dashboard",
+  RTLOG_INFO("[titre] {} -> {} rechargé : 0x{:08X}, fil principal {}", path, next == Title::AvatarEditor ? "éditeur d'avatar" : "Dashboard",
               uint32_t(status), main ? "créé" : "REFUSÉ");
   if (main) main->Resume();
   // Le titre qui démarre alloue puis libère beaucoup (décodage, pipelines) : sans second malloc_trim, ces pages libres des
@@ -171,7 +171,7 @@ void Swap(rex::system::KernelState* ks, Title next) {
       malloc_trim(0);
     }
   }).detach();
-  rex::FlushLogging();
+  runtime::FlushLogging();
 }
 
 }  // namespace
@@ -188,22 +188,22 @@ Title Current() { return g_current.load(); }
 
 bool EditorAvailable() {
   std::error_code ec;
-  auto* runtime = rex::Runtime::instance();
+  auto* runtime = runtime::Runtime::instance();
   const auto lib = SelfDir() / kEditorLib;
   const bool lib_ok = std::filesystem::exists(lib, ec);
   const auto xex = runtime ? runtime->game_data_root() / "SystemExtPartition" / "20352400" / "AvatarEditor.xex" : std::filesystem::path();
   const bool xex_ok = runtime && std::filesystem::exists(xex, ec);
   if (!lib_ok || !xex_ok)
-    REXLOG_WARN("[titre] éditeur en processus indisponible : {} {}, {} {}", lib.string(), lib_ok ? "présente" : "ABSENTE", xex.string(),
+    RTLOG_WARN("[titre] éditeur en processus indisponible : {} {}, {} {}", lib.string(), lib_ok ? "présente" : "ABSENTE", xex.string(),
                 xex_ok ? "présent" : "ABSENT");
   return lib_ok && xex_ok;
 }
 
 void SwitchTo(Title next) {
-  auto* ks = REX_KERNEL_STATE();
+  auto* ks = RT_KERNEL_STATE();
   ks->set_keep_alive_after_title();
   std::thread(Swap, ks, next).detach();
-  rex::system::XThread::GetCurrentThread()->Exit(0);
+  runtime::system::XThread::GetCurrentThread()->Exit(0);
   std::abort();  // Exit ne revient pas
 }
 

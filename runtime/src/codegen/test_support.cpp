@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/test_support.h>
+#include <runtime/codegen/test_support.h>
 
 #include <algorithm>
 #include <vector>
@@ -18,16 +18,16 @@
 
 #include "ppc/instruction.h"
 
-#include <rex/codegen/codegen_context.h>
-#include <rex/logging.h>
-#include <rex/memory/utils.h>
-#include <rex/system/binary_types.h>
-#include <rex/types.h>
+#include <runtime/codegen/codegen_context.h>
+#include <runtime/logging.h>
+#include <runtime/memory/utils.h>
+#include <runtime/system/binary_types.h>
+#include <runtime/types.h>
 
-using rex::codegen::ppc::decode_instruction;
-using rex::memory::load_and_swap;
+using runtime::codegen::ppc::decode_instruction;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 // --- TestModule ---
 
@@ -39,7 +39,7 @@ void TestModule::Load(uint32_t base_address, const uint8_t* data, size_t size) {
 
   // Populate binary section for FunctionScanner to read instructions
   binary_sections_.clear();
-  binary_sections_.push_back(runtime::BinarySection{
+  binary_sections_.push_back(exec::BinarySection{
       ".text", base_address, static_cast<uint32_t>(size), data,
       true,  // executable
       false  // writable
@@ -114,4 +114,4 @@ void AnalyzeTestBinary(CodegenContext& ctx, std::string_view testName,
   }
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

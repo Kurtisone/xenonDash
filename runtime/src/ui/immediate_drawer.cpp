@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 
-#include <rex/assert.h>
-#include <rex/math.h>
-#include <rex/ui/graphics_util.h>
-#include <rex/ui/immediate_drawer.h>
-#include <rex/ui/presenter.h>
+#include <runtime/assert.h>
+#include <runtime/math.h>
+#include <runtime/ui/graphics_util.h>
+#include <runtime/ui/immediate_drawer.h>
+#include <runtime/ui/presenter.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 
 void ImmediateDrawer::SetPresenter(Presenter* new_presenter) {
@@ -75,13 +75,13 @@ bool ImmediateDrawer::ScissorToRenderTarget(const ImmediateDraw& immediate_draw,
   float scale_x = render_target_width / coordinate_space_width();
   float scale_y = render_target_height / coordinate_space_height();
   float x0_float =
-      rex::clamp_float(immediate_draw.scissor_left * scale_x, 0.0f, render_target_width_float);
+      runtime::clamp_float(immediate_draw.scissor_left * scale_x, 0.0f, render_target_width_float);
   float y0_float =
-      rex::clamp_float(immediate_draw.scissor_top * scale_y, 0.0f, render_target_height_float);
+      runtime::clamp_float(immediate_draw.scissor_top * scale_y, 0.0f, render_target_height_float);
   // Also make sure the size is non-negative.
   float x1_float =
-      rex::clamp_float(immediate_draw.scissor_right * scale_x, x0_float, render_target_width_float);
-  float y1_float = rex::clamp_float(immediate_draw.scissor_bottom * scale_y, y0_float,
+      runtime::clamp_float(immediate_draw.scissor_right * scale_x, x0_float, render_target_width_float);
+  float y1_float = runtime::clamp_float(immediate_draw.scissor_bottom * scale_y, y0_float,
                                     render_target_height_float);
   // Top-left - include .5 (0.128 treated as 0 covered, 0.129 as 0 not covered).
   int32_t x0 = (FloatToD3D11Fixed16p8(x0_float) + 127) >> 8;
@@ -103,4 +103,4 @@ bool ImmediateDrawer::ScissorToRenderTarget(const ImmediateDraw& immediate_draw,
 }
 
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

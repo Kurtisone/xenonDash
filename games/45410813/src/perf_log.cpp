@@ -10,8 +10,8 @@
 // second; one that computes switches rarely. On big.LITTLE SoCs a game thread stuck on a little
 // core shows up here.
 
-#include <rex/platform.h>
-#if REX_PLATFORM_LINUX
+#include <runtime/platform.h>
+#if RT_PLATFORM_LINUX
 
 #include <dirent.h>
 #include <unistd.h>
@@ -25,10 +25,10 @@
 #include <thread>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
 
-REXCVAR_DEFINE_INT32(perf_log_seconds, 0, "Skate1",
+RTCVAR_DEFINE_INT32(perf_log_seconds, 0, "Skate1",
                      "Every this many seconds, log the busiest threads (CPU %, core) and the "
                      "core clocks (0 = off)")
     .range(0, 3600);
@@ -117,7 +117,7 @@ void PerfLogLoop() {
   int waited = 0;
   while (true) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    int interval = REXCVAR_GET(perf_log_seconds);
+    int interval = RTCVAR_GET(perf_log_seconds);
     if (interval <= 0 || ++waited < interval) {
       if (interval <= 0) {
         previous.clear();
@@ -159,8 +159,8 @@ void PerfLogLoop() {
                  usage[i].percent, usage[i].sample->core, usage[i].switches_per_second);
         top += buffer;
       }
-      REXLOG_INFO("perf: process {:.0f}% |{}", total, top);
-      REXLOG_INFO("perf: core MHz{}", ReadCoreClocks());
+      RTLOG_INFO("perf: process {:.0f}% |{}", total, top);
+      RTLOG_INFO("perf: core MHz{}", ReadCoreClocks());
     }
     previous = std::move(current);
     previous_time = now;
@@ -176,4 +176,4 @@ struct PerfLogStarter {
 
 }  // namespace
 
-#endif  // REX_PLATFORM_LINUX
+#endif  // RT_PLATFORM_LINUX

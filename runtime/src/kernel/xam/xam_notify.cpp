@@ -6,22 +6,22 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xnotifylistener.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xnotifylistener.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 uint32_t xeXamNotifyCreateListener(uint64_t mask, uint32_t is_system, uint32_t max_version) {
   assert_true(max_version < 11);
@@ -30,13 +30,13 @@ uint32_t xeXamNotifyCreateListener(uint64_t mask, uint32_t is_system, uint32_t m
     max_version = 10;
   }
 
-  auto listener = object_ref<XNotifyListener>(new XNotifyListener(REX_KERNEL_STATE()));
+  auto listener = object_ref<XNotifyListener>(new XNotifyListener(RT_KERNEL_STATE()));
   listener->Initialize(mask, max_version);
 
   // Handle ref is incremented, so return that.
   uint32_t handle = listener->handle();
 
-  REXKRNL_DEBUG(
+  RTKRNL_DEBUG(
       "XamNotifyCreateListener(mask={:#018x}, is_system={}, max_version={}) -> handle={:08X}", mask,
       is_system, max_version, handle);
 
@@ -63,7 +63,7 @@ u32 XNotifyGetNext_entry(u32 handle, u32 match_id, mapped_u32 id_ptr, mapped_u32
   *id_ptr = 0;
 
   // Grab listener.
-  auto listener = REX_KERNEL_OBJECTS()->LookupObject<XNotifyListener>(handle);
+  auto listener = RT_KERNEL_OBJECTS()->LookupObject<XNotifyListener>(handle);
   if (!listener) {
     return 0;
   }
@@ -89,7 +89,7 @@ u32 XNotifyGetNext_entry(u32 handle, u32 match_id, mapped_u32 id_ptr, mapped_u32
   }
 
   if (dequeued) {
-    REXKRNL_NOISY_DEBUG("XNotifyGetNext({:08X}, {:08X}) -> id={:#x}, param={}", uint32_t(handle),
+    RTKRNL_NOISY_DEBUG("XNotifyGetNext({:08X}, {:08X}) -> id={:#x}, param={}", uint32_t(handle),
                         uint32_t(match_id), id, param);
   }
   return dequeued ? 1 : 0;
@@ -106,20 +106,20 @@ void XNotifyPositionUI_entry(u32 position) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamNotifyCreateListener, rex::kernel::xam::XamNotifyCreateListener_entry)
-REX_EXPORT(__imp__XamNotifyCreateListenerInternal,
-           rex::kernel::xam::XamNotifyCreateListenerInternal_entry)
-REX_EXPORT(__imp__XNotifyGetNext, rex::kernel::xam::XNotifyGetNext_entry)
-REX_EXPORT(__imp__XNotifyDelayUI, rex::kernel::xam::XNotifyDelayUI_entry)
-REX_EXPORT(__imp__XNotifyPositionUI, rex::kernel::xam::XNotifyPositionUI_entry)
+RT_EXPORT(__imp__XamNotifyCreateListener, runtime::kernel::xam::XamNotifyCreateListener_entry)
+RT_EXPORT(__imp__XamNotifyCreateListenerInternal,
+           runtime::kernel::xam::XamNotifyCreateListenerInternal_entry)
+RT_EXPORT(__imp__XNotifyGetNext, runtime::kernel::xam::XNotifyGetNext_entry)
+RT_EXPORT(__imp__XNotifyDelayUI, runtime::kernel::xam::XNotifyDelayUI_entry)
+RT_EXPORT(__imp__XNotifyPositionUI, runtime::kernel::xam::XNotifyPositionUI_entry)
 
-REX_EXPORT_STUB(__imp__XNotifyBroadcast);
-REX_EXPORT_STUB(__imp__XNotifyQueueUI);
-REX_EXPORT_STUB(__imp__XNotifyQueueUIEx);
-REX_EXPORT_STUB(__imp__XNotifyRegisterArea);
-REX_EXPORT_STUB(__imp__XNotifyUIGetOptions);
-REX_EXPORT_STUB(__imp__XNotifyUISetOptions);
-REX_EXPORT_STUB(__imp__XamNotifyCreateListenerRangeInternal);
-REX_EXPORT_STUB(__imp__XamNotifyDelayUIInternal);
+RT_EXPORT_STUB(__imp__XNotifyBroadcast);
+RT_EXPORT_STUB(__imp__XNotifyQueueUI);
+RT_EXPORT_STUB(__imp__XNotifyQueueUIEx);
+RT_EXPORT_STUB(__imp__XNotifyRegisterArea);
+RT_EXPORT_STUB(__imp__XNotifyUIGetOptions);
+RT_EXPORT_STUB(__imp__XNotifyUISetOptions);
+RT_EXPORT_STUB(__imp__XamNotifyCreateListenerRangeInternal);
+RT_EXPORT_STUB(__imp__XamNotifyDelayUIInternal);

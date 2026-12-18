@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/memory/utils.h>
-#include <rex/platform.h>
+#include <runtime/memory/utils.h>
+#include <runtime/platform.h>
 
-#if REX_ARCH_ARM64
+#if RT_ARCH_ARM64
 #include <arm_neon.h>
 #endif
 
 #include <algorithm>
 
-namespace rex {
+namespace runtime {
 namespace memory {
 
 // TODO(benvanik): fancy AVX versions.
@@ -34,17 +34,17 @@ void copy_128_aligned(void* dest, const void* src, size_t count) {
   std::memcpy(dest, src, count * 16);
 }
 
-#if REX_ARCH_AMD64
+#if RT_ARCH_AMD64
 
 // This works around a GCC bug
 // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=100801
 // TODO(Joel Linn): Remove this when fixed GCC versions are common place.
-#if REX_COMPILER_GNUC
-#define REX_WORKAROUND_CONSTANT_RETURN_IF(x) \
+#if RT_COMPILER_GNUC
+#define RT_WORKAROUND_CONSTANT_RETURN_IF(x) \
   if (__builtin_constant_p(x) && (x))        \
     return;
 #else
-#define REX_WORKAROUND_CONSTANT_RETURN_IF(x)
+#define RT_WORKAROUND_CONSTANT_RETURN_IF(x)
 #endif
 void copy_and_swap_16_aligned(void* dest_ptr, const void* src_ptr, size_t count) {
   assert_zero(reinterpret_cast<uintptr_t>(dest_ptr) & 0xF);
@@ -61,7 +61,7 @@ void copy_and_swap_16_aligned(void* dest_ptr, const void* src_ptr, size_t count)
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_store_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 8 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 8 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -79,7 +79,7 @@ void copy_and_swap_16_unaligned(void* dest_ptr, const void* src_ptr, size_t coun
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 8 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 8 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -100,7 +100,7 @@ void copy_and_swap_32_aligned(void* dest_ptr, const void* src_ptr, size_t count)
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_store_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -118,7 +118,7 @@ void copy_and_swap_32_unaligned(void* dest_ptr, const void* src_ptr, size_t coun
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -139,7 +139,7 @@ void copy_and_swap_64_aligned(void* dest_ptr, const void* src_ptr, size_t count)
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_store_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 2 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 2 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -157,7 +157,7 @@ void copy_and_swap_64_unaligned(void* dest_ptr, const void* src_ptr, size_t coun
     __m128i output = _mm_shuffle_epi8(input, shufmask);
     _mm_storeu_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 2 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 2 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = byte_swap(src[i]);
   }
@@ -172,7 +172,7 @@ void copy_and_swap_16_in_32_aligned(void* dest_ptr, const void* src_ptr, size_t 
     __m128i output = _mm_or_si128(_mm_slli_epi32(input, 16), _mm_srli_epi32(input, 16));
     _mm_store_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = (src[i] >> 16) | (src[i] << 16);
   }
@@ -187,13 +187,13 @@ void copy_and_swap_16_in_32_unaligned(void* dest_ptr, const void* src_ptr, size_
     __m128i output = _mm_or_si128(_mm_slli_epi32(input, 16), _mm_srli_epi32(input, 16));
     _mm_storeu_si128(reinterpret_cast<__m128i*>(&dest[i]), output);
   }
-  REX_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
+  RT_WORKAROUND_CONSTANT_RETURN_IF(count % 4 == 0);
   for (; i < count; ++i) {  // handle residual elements
     dest[i] = (src[i] >> 16) | (src[i] << 16);
   }
 }
 
-#elif REX_ARCH_ARM64
+#elif RT_ARCH_ARM64
 
 // Although NEON offers vector rev instructions (like vrev32q_u8), they are
 // slower in benchmarks. Also, using uint8x16xN_t wasn't any faster in the
@@ -368,4 +368,4 @@ void copy_and_swap_16_in_32_unaligned(void* dst_ptr, const void* src_ptr, size_t
 #endif
 
 }  // namespace memory
-}  // namespace rex
+}  // namespace runtime

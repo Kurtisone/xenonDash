@@ -35,11 +35,11 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/runtime.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/runtime.h>
 
 #include "d3d_profile.generated.h"
 #include "device.h"
@@ -52,21 +52,21 @@
 
 namespace ng = native_gpu;
 
-REXCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Skate1",
+RTCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Skate1",
                      "Render and display the scene at this percentage of the console's resolution, 200 being 1440p")
     .range(100, 200)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Skate1",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Skate1",
                      "Picture width for a height of 9: 16 is the game's own, 21 and 32 show more on the sides")
     .range(16, 32)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
-REXCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Skate1",
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Skate1",
                      "Log frame rate and native renderer time every this many seconds (0 = off)");
-REXCVAR_DEFINE_INT32(native_gpu_gamma, 116,
+RTCVAR_DEFINE_INT32(native_gpu_gamma, 116,
                      "Skate1", "Display ramp approximated by a power, in hundredths (116 = 1.16, 100 = none)");
-REXCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Skate1",
+RTCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Skate1",
                       "Write the presented frame to this PPM file (see native_gpu_dump_frame)");
-REXCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Skate1", "Frame number to write to native_gpu_dump_path (0 = none)");
+RTCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Skate1", "Frame number to write to native_gpu_dump_path (0 = none)");
 
 namespace ngpu {
 bool Verbose() { return std::getenv("DASH_NGPU_VERBOSE") != nullptr; }
@@ -80,14 +80,14 @@ namespace {
 using xd_profile::kDevice;
 using xd_profile::kStateSize;
 
-rex::memory::Memory* g_memory = nullptr;
+runtime::memory::Memory* g_memory = nullptr;
 std::unique_ptr<ng::Core> g_core;
 ng::Renderer* g_renderer = nullptr;
 
 // ---- surveillance des ecritures dans la memoire physique (une page de 4 Ko = un bit) ----
 class PhysicalWriteWatcher : public ng::WriteWatcher {
  public:
-  explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
+  explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
@@ -132,7 +132,7 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
     return {start, length};
   }
 
-  rex::memory::Memory* memory_;
+  runtime::memory::Memory* memory_;
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   std::array<std::atomic<uint32_t>, kPages> pages_{};
@@ -161,24 +161,24 @@ const uint8_t* FindShaderContainer(uint64_t key) {
 }
 
 void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container) {
-  if (!object || !container || (REX_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
-  const bool pixel = !(REX_LOAD_U32(container) & 1);
-  const uint32_t virtual_size = REX_LOAD_U32(container + 4);
-  const uint32_t shader = container + REX_LOAD_U32(container + 0x18);
-  const uint32_t size = REX_LOAD_U32(shader + 4);
-  const uint64_t hash = XXH3_64bits(base + container + virtual_size + REX_LOAD_U32(shader), size);
+  if (!object || !container || (RT_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
+  const bool pixel = !(RT_LOAD_U32(container) & 1);
+  const uint32_t virtual_size = RT_LOAD_U32(container + 4);
+  const uint32_t shader = container + RT_LOAD_U32(container + 0x18);
+  const uint32_t size = RT_LOAD_U32(shader + 4);
+  const uint64_t hash = XXH3_64bits(base + container + virtual_size + RT_LOAD_U32(shader), size);
   const bool known = g_known.count(hash) != 0;
   std::lock_guard<std::mutex> lock(g_shader_mutex);
-  g_objects[object] = {known ? hash : 0, REX_LOAD_U32(container + 8)};
+  g_objects[object] = {known ? hash : 0, RT_LOAD_U32(container + 8)};
   if (known) {
     if (!g_containers.count(hash)) {
       g_containers.emplace(hash, std::vector<uint8_t>(base + container, base + container + virtual_size +
-                                                                            REX_LOAD_U32(container + 8)));
+                                                                            RT_LOAD_U32(container + 8)));
     }
     return;
   }
   if (g_misses++ < 64) {
-    REXLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X})", pixel ? "pixel" : "vertex",
+    RTLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X})", pixel ? "pixel" : "vertex",
                 hash, object);
   }
 }
@@ -219,12 +219,12 @@ size_t SnapshotState(uint8_t* base) {
 
 bool ReadRect(uint8_t* base, uint32_t address, int32_t rect[4]) {
   if (!address) return false;
-  for (int i = 0; i < 4; ++i) rect[i] = int32_t(REX_LOAD_U32(address + 4 * i));
+  for (int i = 0; i < 4; ++i) rect[i] = int32_t(RT_LOAD_U32(address + 4 * i));
   return true;
 }
 void ReadColor(uint8_t* base, uint32_t address, float color[4]) {
   for (int c = 0; c < 4 && address; ++c) {
-    const uint32_t bits = REX_LOAD_U32(address + 4 * c);
+    const uint32_t bits = RT_LOAD_U32(address + 4 * c);
     std::memcpy(&color[c], &bits, 4);
   }
 }
@@ -273,8 +273,8 @@ void WritePpm10(const std::string& path, const uint32_t* pixels, uint32_t width,
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
-  g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
+  g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
   RenderDeferredCalls(frame);
   g_renderer->EndFrame(frame.front_buffer);
@@ -282,13 +282,13 @@ void RenderFrame(Frame& frame) {
   if (const uint32_t* pixels = g_renderer->presented()) {
     const uint32_t w = g_renderer->presented_width(), h = g_renderer->presented_height();
     const uint64_t n = ++g_rendered;
-    const int32_t dump = REXCVAR_GET(native_gpu_dump_frame);
-    if (dump > 0 && uint64_t(dump) == n && !REXCVAR_GET(native_gpu_dump_path).empty()) {
-      WritePpm10(REXCVAR_GET(native_gpu_dump_path), pixels, w, h);
-      REXLOG_INFO("native_gpu: frame {} written to {}", n, REXCVAR_GET(native_gpu_dump_path));
+    const int32_t dump = RTCVAR_GET(native_gpu_dump_frame);
+    if (dump > 0 && uint64_t(dump) == n && !RTCVAR_GET(native_gpu_dump_path).empty()) {
+      WritePpm10(RTCVAR_GET(native_gpu_dump_path), pixels, w, h);
+      RTLOG_INFO("native_gpu: frame {} written to {}", n, RTCVAR_GET(native_gpu_dump_path));
     }
     ngpu::VkPresentPacked(pixels, w, h);
-    if (n == 1) REXLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
+    if (n == 1) RTLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
   }
   g_thread_time += std::chrono::steady_clock::now() - start;
 }
@@ -303,7 +303,7 @@ void LogRendererIssues() {
     uint32_t& last = logged[what];
     if (count >= last * 10 + 1) {
       last = count;
-      REXLOG_WARN("native_gpu: {} ({}x)", what, count);
+      RTLOG_WARN("native_gpu: {} ({}x)", what, count);
     }
   }
 }
@@ -333,7 +333,7 @@ void RendererThread() {
 // lecture seule ouverte une fois.
 void ApplyGameAspect(uint8_t* base) {
   static int32_t applied = 16;
-  const int32_t aspect = REXCVAR_GET(native_gpu_aspect);
+  const int32_t aspect = RTCVAR_GET(native_gpu_aspect);
   if (aspect == applied) return;
   static const bool writable = [base] {
     const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
@@ -344,11 +344,11 @@ void ApplyGameAspect(uint8_t* base) {
   const float value = float(aspect) / 9.0f;
   uint32_t bits;
   std::memcpy(&bits, &value, 4);
-  REX_STORE_U32(xd_profile::k_aspect_float, bits);
+  RT_STORE_U32(xd_profile::k_aspect_float, bits);
   const double projection = double(aspect) / 9.0;
   uint64_t projection_bits;
   std::memcpy(&projection_bits, &projection, 8);
-  REX_STORE_U64(xd_profile::k_aspect_double, projection_bits);
+  RT_STORE_U64(xd_profile::k_aspect_double, projection_bits);
   applied = aspect;
 }
 
@@ -373,14 +373,14 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
     case k_EndVertices: {        // (device)
       ng::DrawCall call;
       call.state = state;
-      const uint32_t vs = REX_LOAD_U32(kDevice + xenos::device::kVertexShader);
-      const uint32_t ps = REX_LOAD_U32(kDevice + xenos::device::kPixelShader);
+      const uint32_t vs = RT_LOAD_U32(kDevice + xenos::device::kVertexShader);
+      const uint32_t ps = RT_LOAD_U32(kDevice + xenos::device::kPixelShader);
       const ShaderObject vertex = FindShaderObject(vs);
       const ShaderObject pixel = FindShaderObject(ps);
       call.vs_key = vertex.key;
       call.ps_key = pixel.key;
       if (vs) {
-        call.vs_physical = base + REX_LOAD_U32(vs + 32);
+        call.vs_physical = base + RT_LOAD_U32(vs + 32);
         call.vs_physical_size = vertex.physical_size;
       }
       if (function == k_EndVertices) {
@@ -396,11 +396,11 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r6.u32;
         call.count = before.r7.u32;
         // Objet tampon d'indices : +0 bit 31 = indices 32 bits, +24 donnees, +28 taille.
-        const uint32_t indices = REX_LOAD_U32(kDevice + xenos::device::kIndexBuffer);
+        const uint32_t indices = RT_LOAD_U32(kDevice + xenos::device::kIndexBuffer);
         if (!indices) break;
-        call.indices_32bit = REX_LOAD_U32(indices) >> 31;
-        call.indices_address = g_memory->GetPhysicalAddress(REX_LOAD_U32(indices + 24));
-        call.indices_size = REX_LOAD_U32(indices + 28);
+        call.indices_32bit = RT_LOAD_U32(indices) >> 31;
+        call.indices_address = g_memory->GetPhysicalAddress(RT_LOAD_U32(indices + 24));
+        call.indices_size = RT_LOAD_U32(indices + 28);
       } else {
         call.primitive = before.r4.u32;
         call.start = before.r5.u32;
@@ -459,8 +459,8 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       call.has_rect = ReadRect(base, before.r5.u32, call.rect);
       if (before.r7.u32) {
         call.has_dest_point = true;
-        call.dest_x = int32_t(REX_LOAD_U32(before.r7.u32));
-        call.dest_y = int32_t(REX_LOAD_U32(before.r7.u32 + 4));
+        call.dest_x = int32_t(RT_LOAD_U32(before.r7.u32));
+        call.dest_y = int32_t(RT_LOAD_U32(before.r7.u32 + 4));
       }
       call.clear_depth = float(before.f1.f64);
       g_recording.calls.push_back({DeferredCall::Kind::kResolve, SnapshotState(base), {}, {}, call});
@@ -473,15 +473,15 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
 }
 
 // Registre des shaders : les objets sont crees sur place par ces deux aides (avant : le conteneur est intact apres).
-REX_HOOK_RAW(sub_82CC1038) {
+RT_HOOK_RAW(sub_82CC1038) {
   const uint32_t object = ctx.r3.u32;
-  const uint32_t container = REX_LOAD_U32(ctx.r5.u32);
+  const uint32_t container = RT_LOAD_U32(ctx.r5.u32);
   __imp__sub_82CC1038(ctx, base);
   OnShaderCreate(base, object, container);
 }
-REX_HOOK_RAW(sub_82CC0EB0) {
+RT_HOOK_RAW(sub_82CC0EB0) {
   const uint32_t object = ctx.r3.u32;
-  const uint32_t container = REX_LOAD_U32(ctx.r5.u32);
+  const uint32_t container = RT_LOAD_U32(ctx.r5.u32);
   __imp__sub_82CC0EB0(ctx, base);
   OnShaderCreate(base, object, container);
 }
@@ -494,11 +494,11 @@ void XdFrontOnSwap(uint8_t* base) {
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;
   ++stats_frames;
-  const int32_t stats_seconds = REXCVAR_GET(native_gpu_stats_seconds);
+  const int32_t stats_seconds = RTCVAR_GET(native_gpu_stats_seconds);
   const auto elapsed = swap_start - stats_start;
   if (stats_seconds > 0 && elapsed >= std::chrono::seconds(stats_seconds)) {
     const double seconds = std::chrono::duration<double>(elapsed).count();
-    REXLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame on the renderer thread", stats_frames / seconds,
+    RTLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame on the renderer thread", stats_frames / seconds,
                 std::chrono::duration<double, std::milli>(g_thread_time).count() / stats_frames);
     g_renderer->SavePipelineCache();
     g_thread_time = {};
@@ -519,12 +519,12 @@ void XdFrontOnSwap(uint8_t* base) {
   g_recording.arena.reserve(recorded_bytes + recorded_bytes / 4);
 }
 
-void XdFrontStart(rex::Runtime* runtime) {
+void XdFrontStart(runtime::Runtime* runtime) {
   g_memory = runtime->memory();
   // Cache de shaders compile avec le jeu : SPIR-V par cle de microcode
   native_gpu::StaticShaderProvider provider;
   if (!provider.Initialize()) {
-    REXLOG_ERROR("native_gpu: shader cache unreadable");
+    RTLOG_ERROR("native_gpu: shader cache unreadable");
     return;
   }
   g_watcher = std::make_unique<PhysicalWriteWatcher>(g_memory);
@@ -536,7 +536,7 @@ void XdFrontStart(rex::Runtime* runtime) {
   profile.scene_pitch_max = xd_profile::kScenePitchMax;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
-    REXLOG_ERROR("native_gpu: core initialization failed: {}", error);
+    RTLOG_ERROR("native_gpu: core initialization failed: {}", error);
     g_core.reset();
     return;
   }
@@ -556,7 +556,7 @@ void XdFrontStart(rex::Runtime* runtime) {
   }
   // Rampe d'affichage : le D3D regle l'ecran par une rampe ecrite dans le tampon de commandes (non lu ici) ; approximation par une
   // puissance (docs/ngpu_core.md, « 6770 facade », rampe d'affichage).
-  const double power = REXCVAR_GET(native_gpu_gamma) / 100.0;
+  const double power = RTCVAR_GET(native_gpu_gamma) / 100.0;
   if (power > 0.0 && power != 1.0) {
     uint32_t ramp[256];
     for (int i = 0; i < 256; ++i) {
@@ -566,5 +566,5 @@ void XdFrontStart(rex::Runtime* runtime) {
     g_renderer->SetGammaRamp(ramp);
   }
   std::thread(RendererThread).detach();
-  REXLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
+  RTLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }

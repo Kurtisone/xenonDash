@@ -26,12 +26,12 @@
 #include <fmt/format.h>
 #include <unistd.h>
 
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/types.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/types.h>
 
 #include "../../runtime/thirdparty/crypto/TinySHA1.hpp"
 
@@ -53,12 +53,12 @@ namespace dash::disc {
 std::vector<uint8_t> IconFor(const launch::Game& g);
 }
 
-namespace rex::kernel::xam {
+namespace runtime::kernel::xam {
 uint32_t XamContentCreateInternal_entry(mapped_string root_name, mapped_void content_data_ptr, uint32_t flags,
                                         mapped_u32 disposition_ptr, mapped_u32 license_mask_ptr,
                                         uint32_t cache_size, uint64_t content_size, mapped_void overlapped_ptr);
 uint32_t XamContentClose_entry(mapped_string root_name, mapped_void overlapped_ptr);
-}  // namespace rex::kernel::xam
+}  // namespace runtime::kernel::xam
 
 namespace dash::library {
 
@@ -136,22 +136,22 @@ bool TryMount(const std::string& root, uint8_t* content, uint32_t flags, uint32_
   auto g = launch::Find(title);
   if (!g) return false;
   auto dir = PackageDir(*g);
-  auto* ks = rex::system::kernel_state();
+  auto* ks = runtime::system::kernel_state();
   auto* vfs = ks->file_system();
   std::string device = fmt::format("\\Device\\DashGame_{:08X}", g->title_id);
   std::lock_guard lock(g_mutex);
   static std::set<uint32_t> registered;
   if (!registered.count(g->title_id)) {
-    auto dev = std::make_unique<rex::filesystem::HostPathDevice>(device, dir, true);
+    auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(device, dir, true);
     if (!dev->Initialize() || !vfs->RegisterDevice(std::move(dev))) {
-      REXLOG_ERROR("[dash] bibliothèque : montage de {} impossible", dir.string());
+      RTLOG_ERROR("[dash] bibliothèque : montage de {} impossible", dir.string());
       return false;
     }
     registered.insert(g->title_id);
   }
   vfs->RegisterSymbolicLink(root + ":", device);
   g_roots.insert(root);
-  REXLOG_INFO("[dash] bibliothèque : contenu virtuel {:08X} « {} » monté sous {}: -> {} (indicateurs {:#x})",
+  RTLOG_INFO("[dash] bibliothèque : contenu virtuel {:08X} « {} » monté sous {}: -> {} (indicateurs {:#x})",
               g->title_id, g->name, root, dir.string(), flags);
   *result = 0;
   return true;
@@ -160,7 +160,7 @@ bool TryMount(const std::string& root, uint8_t* content, uint32_t flags, uint32_
 bool TryUnmount(const std::string& root) {
   std::lock_guard lock(g_mutex);
   if (!g_roots.erase(root)) return false;
-  rex::system::kernel_state()->file_system()->UnregisterSymbolicLink(root + ":");
+  runtime::system::kernel_state()->file_system()->UnregisterSymbolicLink(root + ":");
   return true;
 }
 
@@ -215,14 +215,14 @@ std::vector<uint8_t> PackageHeader(const launch::Game& g) {
 
 // En-tête de paquet écrit À TRAVERS le disque monté : l'arbre du VFS est construit au montage, un fichier créé ensuite par le seul hôte
 // reste absent des listes de dossiers (XAM ne le voit pas en énumérant Content). `content` = DataRoot()/Content.
-static rex::filesystem::Entry* ContentEntry(const fs::path& rel, bool create) {
-  auto* entry = REX_KERNEL_FS()->ResolvePath("\\Device\\Harddisk0\\Partition1");
+static runtime::filesystem::Entry* ContentEntry(const fs::path& rel, bool create) {
+  auto* entry = RT_KERNEL_FS()->ResolvePath("\\Device\\Harddisk0\\Partition1");
   std::vector<std::string> parts{"Content"};
   for (const auto& part : rel) parts.push_back(part.string());
   for (size_t i = 0; entry && i < parts.size(); ++i) {
     auto* child = entry->GetChild(parts[i]);
     if (!child && create)
-      child = entry->CreateEntry(parts[i], i + 1 < parts.size() ? rex::filesystem::kFileAttributeDirectory : rex::filesystem::kFileAttributeNormal);
+      child = entry->CreateEntry(parts[i], i + 1 < parts.size() ? runtime::filesystem::kFileAttributeDirectory : runtime::filesystem::kFileAttributeNormal);
     entry = child;
   }
   return entry;
@@ -262,11 +262,11 @@ void SyncPackages() {
     fs::resize_file(shared / rel, header.size() + size, ec);
     if (entry) entry->update();  // taille vue par le VFS
     if (!out) {
-      REXLOG_ERROR("[dash] bibliothèque : paquet {} non écrit", (shared / rel).string());
+      RTLOG_ERROR("[dash] bibliothèque : paquet {} non écrit", (shared / rel).string());
       continue;
     }
     kept.insert(rel);
-    REXLOG_INFO("[dash] bibliothèque : jeu {:08X} « {} » installé comme paquet {}", g.title_id, g.name, name);
+    RTLOG_INFO("[dash] bibliothèque : jeu {:08X} « {} » installé comme paquet {}", g.title_id, g.name, name);
   }
   // Jeux retirés de la bibliothèque : seuls les paquets de l'hôte (préfixe) sont supprimés.
   std::vector<fs::path> stale;
@@ -278,14 +278,14 @@ void SyncPackages() {
     if (auto* entry = ContentEntry(fs::path("0000000000000000") / rel, false)) entry->Delete();
     fs::remove(shared / rel, ec);
     fs::remove_all(root / ".stfs" / "0000000000000000" / rel, ec);
-    REXLOG_INFO("[dash] bibliothèque : paquet {} retiré", rel.string());
+    RTLOG_INFO("[dash] bibliothèque : paquet {} retiré", rel.string());
   }
 }
 
 }  // namespace dash::library
 
 // XamContentCreateInternal(racine, XCONTENT_AGGREGATE_DATA*, indicateurs, &disposition, &licences, cache, taille, overlapped)
-REX_HOOK_RAW(__imp__XamContentCreateInternal) {
+RT_HOOK_RAW(__imp__XamContentCreateInternal) {
   DASH_XAM_TITLE(XamContentCreateInternal);
   // Paquets fabriqués par l'hôte (xdlib_) : montés par l'hôte, XAM refuse d'ouvrir le contenu d'un autre titre (erreur 5). Tout le
   // reste (profils, sauvegardes, contenus des jeux) est à XAM.
@@ -304,42 +304,42 @@ REX_HOOK_RAW(__imp__XamContentCreateInternal) {
       put(disp, 2);          // ouvert (existant)
       put(lic, 0xFFFFFFFFu);  // toutes les licences
       if (ov) {
-        rex::system::kernel_state()->CompleteOverlappedImmediate(ov, r);
+        runtime::system::kernel_state()->CompleteOverlappedImmediate(ov, r);
         r = 0x3E5;  // ERROR_IO_PENDING
       }
       ctx.r3.u64 = r;
       return;
     }
   }
-  rex::ppc::HostToGuestFunction<rex::kernel::xam::XamContentCreateInternal_entry>(ctx, base);
+  runtime::ppc::HostToGuestFunction<runtime::kernel::xam::XamContentCreateInternal_entry>(ctx, base);
 }
 
 // Licence du titre : toutes les copies sont traitées comme des jeux complets (bit 0), y compris les dossiers extraits,
-// qui n'ont plus l'en-tête de paquet portant la licence. REX_LICENSE_MASK=0 rend la version d'essai. Sans
+// qui n'ont plus l'en-tête de paquet portant la licence. RT_LICENSE_MASK=0 rend la version d'essai. Sans
 // DASH_XAM_TITLE : XAM recompilé hébergé par le jeu répondrait « aucune licence ».
 // XamContentGetLicenseMask(&masque, overlapped)
-REX_HOOK_RAW(__imp__XamContentGetLicenseMask) {
+RT_HOOK_RAW(__imp__XamContentGetLicenseMask) {
   const uint32_t mask_ptr = ctx.r3.u32, ov = ctx.r4.u32;
-  const char* env = std::getenv("REX_LICENSE_MASK");
+  const char* env = std::getenv("RT_LICENSE_MASK");
   const uint32_t mask = env && *env ? static_cast<uint32_t>(std::strtoul(env, nullptr, 0)) : 1u;
   if (mask_ptr) *reinterpret_cast<uint32_t*>(base + mask_ptr) = __builtin_bswap32(mask);
-  REXLOG_INFO("[dash] XamContentGetLicenseMask -> {:08X}", mask);
+  RTLOG_INFO("[dash] XamContentGetLicenseMask -> {:08X}", mask);
   if (ov) {
-    rex::system::kernel_state()->CompleteOverlappedImmediate(ov, 0);
+    runtime::system::kernel_state()->CompleteOverlappedImmediate(ov, 0);
     ctx.r3.u64 = 0x3E5;  // ERROR_IO_PENDING
     return;
   }
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__XamContentClose) {
+RT_HOOK_RAW(__imp__XamContentClose) {
   DASH_XAM_TITLE(XamContentClose);
   if (ctx.r3.u32) {
     std::string root(reinterpret_cast<const char*>(base + ctx.r3.u32));
     if (dash::library::TryUnmount(root)) {
       uint32_t ov = ctx.r4.u32;
       if (ov) {
-        rex::system::kernel_state()->CompleteOverlappedImmediate(ov, 0);
+        runtime::system::kernel_state()->CompleteOverlappedImmediate(ov, 0);
         ctx.r3.u64 = 0x3E5;
       } else {
         ctx.r3.u64 = 0;
@@ -348,17 +348,17 @@ REX_HOOK_RAW(__imp__XamContentClose) {
     }
   }
   if (dash::xamredir::ContentViaXam() && dash::xamredir::WaitXam() && dash::xamredir::CallXamExport("XamContentClose", ctx, base)) return;
-  rex::ppc::HostToGuestFunction<rex::kernel::xam::XamContentClose_entry>(ctx, base);
+  runtime::ppc::HostToGuestFunction<runtime::kernel::xam::XamContentClose_entry>(ctx, base);
 }
 
 // XamContentLaunchImageInternal(XCONTENT_AGGREGATE_DATA*, indicateurs) : « Play Game » d'un jeu de « My Games »
 // (sub_921A6128). Jeu construit : superviseur + retour au Dashboard, ne revient pas. Sinon (construction, refus, suivi),
 // LaunchGame revient et le Dashboard reste en place (contrairement au hub, il ne reste pas noir) ; il lit E_FAIL comme un
 // lancement raté et demande sa boîte d'erreur, refermée sans affichage (DismissNextMessageBox).
-REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
+RT_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
   DASH_XAM_TITLE(XamContentLaunchImageInternal);
   uint32_t content = ctx.r3.u32;
-  REXLOG_INFO("[dash] XamContentLaunchImageInternal(contenu={:#x}, indicateurs={:#x})", content, ctx.r4.u32);
+  RTLOG_INFO("[dash] XamContentLaunchImageInternal(contenu={:#x}, indicateurs={:#x})", content, ctx.r4.u32);
   if (content) {
     uint32_t title = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + content + 0x140));
     if (auto g = dash::launch::Find(title)) {
@@ -369,10 +369,10 @@ REX_HOOK_RAW(__imp__XamContentLaunchImageInternal) {
 }
 
 // Kinect/Metro : variante Ex (contenu, indicateurs, masque) de « Play Game » ; même traitement.
-REX_HOOK_RAW(__imp__XamContentLaunchImageInternalEx) {
+RT_HOOK_RAW(__imp__XamContentLaunchImageInternalEx) {
   DASH_XAM_TITLE(XamContentLaunchImageInternalEx);
   uint32_t content = ctx.r3.u32;
-  REXLOG_INFO("[dash] XamContentLaunchImageInternalEx(contenu={:#x}, indicateurs={:#x}, {:#x})", content, ctx.r4.u32,
+  RTLOG_INFO("[dash] XamContentLaunchImageInternalEx(contenu={:#x}, indicateurs={:#x}, {:#x})", content, ctx.r4.u32,
               ctx.r5.u32);
   if (content) {
     uint32_t title = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + content + 0x140));

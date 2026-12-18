@@ -40,17 +40,17 @@
 
 #include "dash_sha256.h"
 
-#include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/devices/host_path_entry.h>
-#include <rex/filesystem/devices/stfs_container_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/runtime.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xfile.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/devices/host_path_entry.h>
+#include <runtime/filesystem/devices/stfs_container_device.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/runtime.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xfile.h>
 #include "dash_xam_runtime.h"
 
 namespace {
@@ -66,7 +66,7 @@ constexpr size_t kVolumeDescriptorOffset = 0x379;  // XCONTENT_HEADER : descript
 
 // Paquet STFS existant : le fichier hôte porte un en-tête signé (CON / LIVE / PIRS) ET une table de fichiers non vide. Un paquet
 // que XAM vient de créer (en-tête seul, profil neuf) n'en a pas : il garde le dossier hôte. nullptr sinon.
-std::unique_ptr<rex::filesystem::StfsContainerDevice> OpenExistingStfs(const std::string& name, const fs::path& host,
+std::unique_ptr<runtime::filesystem::StfsContainerDevice> OpenExistingStfs(const std::string& name, const fs::path& host,
                                                                        std::array<uint8_t, 36>* descriptor) {
   std::error_code ec;
   if (host.empty() || !fs::is_regular_file(host, ec) || fs::file_size(host, ec) <= kVolumeDescriptorOffset + 36) return nullptr;
@@ -77,7 +77,7 @@ std::unique_ptr<rex::filesystem::StfsContainerDevice> OpenExistingStfs(const std
   in.seekg(kVolumeDescriptorOffset);
   in.read(reinterpret_cast<char*>(descriptor->data()), descriptor->size());
   if (!in) return nullptr;
-  auto dev = std::make_unique<rex::filesystem::StfsContainerDevice>(name, host);
+  auto dev = std::make_unique<runtime::filesystem::StfsContainerDevice>(name, host);
   if (!dev->Initialize()) return nullptr;
   auto* root = dev->ResolvePath("");
   if (!root || root->children().empty()) return nullptr;
@@ -154,7 +154,7 @@ std::array<uint8_t, 36> VolumeDigest(const fs::path& dir) {
 // StfsCreateDevice(params, 88) : params (88 octets, gros-boutiens) = { ANSI_STRING nom du périphérique ; +24 handle du fichier
 // paquet ; +64 bloc de mémoire ; +68 taille de l'extension de périphérique demandée ; +72 SORTIE objet de périphérique ;
 // +76 SORTIE extension de périphérique }.
-REX_HOOK_RAW(__imp__StfsCreateDevice) {
+RT_HOOK_RAW(__imp__StfsCreateDevice) {
   const uint32_t params = ctx.r3.u32;
   const uint16_t name_len = __builtin_bswap16(*reinterpret_cast<uint16_t*>(base + params));
   const uint32_t name_ptr = Be32(base, params + 4), handle = Be32(base, params + 24), ext_size = Be32(base, params + 68);
@@ -162,13 +162,13 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
 
   std::string package;
   fs::path host;
-  if (auto file = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XFile>(handle)) {
+  if (auto file = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XFile>(handle)) {
     package = file->entry()->absolute_path();
-    if (auto* he = dynamic_cast<rex::filesystem::HostPathEntry*>(file->entry())) host = he->host_path();
+    if (auto* he = dynamic_cast<runtime::filesystem::HostPathEntry*>(file->entry())) host = he->host_path();
   }
   const fs::path dir = package.empty() ? fs::path() : VolumeDir(package);
   const bool profile = dir.parent_path().filename() == "profiles";
-  REXLOG_INFO("[stfs] StfsCreateDevice : périphérique '{}' (paquet '{}', extension {} octets) -> volume {}", name, package, ext_size,
+  RTLOG_INFO("[stfs] StfsCreateDevice : périphérique '{}' (paquet '{}', extension {} octets) -> volume {}", name, package, ext_size,
               dir.string());
   if (name.empty() || dir.empty()) {
     ctx.r3.u64 = 0xC0000001u;  // STATUS_UNSUCCESSFUL
@@ -181,7 +181,7 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
     // un nom déjà enregistré pour un AUTRE dossier est remplacé (le volume précédent n'est plus monté).
     auto it = g_registered.find(name);
     if (it != g_registered.end() && it->second != dir.string()) {
-      REX_KERNEL_FS()->UnregisterDevice(name);
+      RT_KERNEL_FS()->UnregisterDevice(name);
       g_registered.erase(it);
       g_stfs_descriptor.erase(name);
     }
@@ -189,12 +189,12 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
     if (!g_registered.count(name) && !profile) {
       if (auto stfs = OpenExistingStfs(name, host, &descriptor)) {
         const size_t files = stfs->ResolvePath("")->children().size();
-        if (!REX_KERNEL_FS()->RegisterDevice(std::move(stfs))) {
-          REXLOG_ERROR("[stfs] impossible de monter le paquet '{}' sur {}", name, host.string());
+        if (!RT_KERNEL_FS()->RegisterDevice(std::move(stfs))) {
+          RTLOG_ERROR("[stfs] impossible de monter le paquet '{}' sur {}", name, host.string());
           ctx.r3.u64 = 0xC0000001u;
           return;
         }
-        REXLOG_INFO("[stfs] paquet STFS existant {} : volume en lecture seule lu dans le paquet ({} entrées à la racine)",
+        RTLOG_INFO("[stfs] paquet STFS existant {} : volume en lecture seule lu dans le paquet ({} entrées à la racine)",
                     host.string(), files);
         g_registered[name] = dir.string();
         g_stfs_descriptor[name] = descriptor;
@@ -203,9 +203,9 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
     if (!g_registered.count(name)) {
       std::error_code ec;
       fs::create_directories(dir, ec);
-      auto dev = std::make_unique<rex::filesystem::HostPathDevice>(name, dir, /*read_only=*/false);
-      if (!dev->Initialize() || !REX_KERNEL_FS()->RegisterDevice(std::move(dev))) {
-        REXLOG_ERROR("[stfs] impossible de monter '{}' sur {}", name, dir.string());
+      auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(name, dir, /*read_only=*/false);
+      if (!dev->Initialize() || !RT_KERNEL_FS()->RegisterDevice(std::move(dev))) {
+        RTLOG_ERROR("[stfs] impossible de monter '{}' sur {}", name, dir.string());
         ctx.r3.u64 = 0xC0000001u;
         return;
       }
@@ -215,8 +215,8 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
 
   // Objet de périphérique (opaque pour XAM : il le garde, le référence et le repasse à StfsControlDevice) et extension de
   // périphérique (mémoire que XAM remplit : tout le contexte du paquet).
-  const uint32_t device = REX_KERNEL_MEMORY()->SystemHeapAlloc(0x40);
-  const uint32_t ext = REX_KERNEL_MEMORY()->SystemHeapAlloc(ext_size ? ext_size : 4);
+  const uint32_t device = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x40);
+  const uint32_t ext = RT_KERNEL_MEMORY()->SystemHeapAlloc(ext_size ? ext_size : 4);
   std::memset(base + device, 0, 0x40);
   std::memset(base + ext, 0, ext_size ? ext_size : 4);
   {
@@ -229,10 +229,10 @@ REX_HOOK_RAW(__imp__StfsCreateDevice) {
 }
 
 // StfsControlDevice(périphérique, code, tampon)
-REX_HOOK_RAW(__imp__StfsControlDevice) {
+RT_HOOK_RAW(__imp__StfsControlDevice) {
   const uint32_t device = ctx.r3.u32, code = ctx.r4.u32, buffer = ctx.r5.u32;
   static std::atomic<int> n{0};
-  if (n.fetch_add(1) < 12) REXLOG_INFO("[stfs] StfsControlDevice(0x{:08X}, {}, 0x{:08X})", device, code, buffer);
+  if (n.fetch_add(1) < 12) RTLOG_INFO("[stfs] StfsControlDevice(0x{:08X}, {}, 0x{:08X})", device, code, buffer);
   if (code == 3 && buffer) {
     std::string dir;
     std::array<uint8_t, 36> h{};

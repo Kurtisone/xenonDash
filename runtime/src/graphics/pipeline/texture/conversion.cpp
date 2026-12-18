@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,16 +14,16 @@
 #include <cstring>
 #include <functional>
 
-#include <rex/dbg.h>
-#include <rex/graphics/pipeline/texture/conversion.h>
-#include <rex/hash.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/memory.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/pipeline/texture/conversion.h>
+#include <runtime/hash.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/memory.h>
 
-namespace rex::graphics::texture_conversion {
+namespace runtime::graphics::texture_conversion {
 
-using namespace rex::graphics::xenos;
+using namespace runtime::graphics::xenos;
 
 void CopySwapBlock(xenos::Endian endian, void* output, const void* input, size_t length) {
   switch (endian) {
@@ -140,4 +140,4 @@ void Untile(uint8_t* output_buffer, const uint8_t* input_buffer, const UntileInf
   }
 }
 
-}  // namespace rex::graphics::texture_conversion
+}  // namespace runtime::graphics::texture_conversion

@@ -16,11 +16,11 @@
 
 #include <fmt/format.h>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
-REXLOG_DEFINE_CATEGORY(codegen)
+RTLOG_DEFINE_CATEGORY(codegen)
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 /// Per-thread log capture, active only on emission worker threads (codegen_writer.cpp):
 /// messages are held with their source location and replayed in function order by the
@@ -48,7 +48,7 @@ class LogCapture {
 
   /// Emits the held messages (level already checked at capture time).
   void Replay() {
-    auto* logger = ::rex::GetLoggerRaw(::rex::log::codegen());
+    auto* logger = ::runtime::GetLoggerRaw(::runtime::log::codegen());
     if (logger) {
       for (const auto& e : entries_) {
         logger->log(spdlog::source_loc{e.file, e.line, e.func}, e.level, "{}", e.text);
@@ -61,40 +61,40 @@ class LogCapture {
   std::vector<Entry> entries_;
 };
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen
 
-#define REXCODEGEN_LOG_IMPL(lvl, ...)                                                          \
+#define RTCODEGEN_LOG_IMPL(lvl, ...)                                                          \
   do {                                                                                         \
-    auto* rex_log_ptr_ = ::rex::GetLoggerRaw(::rex::log::codegen());                           \
-    if (rex_log_ptr_ && rex_log_ptr_->should_log(lvl)) {                                       \
-      if (auto* rex_cap_ = ::rex::codegen::LogCapture::Current())                              \
-        rex_cap_->Add(lvl, __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__));        \
+    auto* rt_log_ptr_ = ::runtime::GetLoggerRaw(::runtime::log::codegen());                           \
+    if (rt_log_ptr_ && rt_log_ptr_->should_log(lvl)) {                                       \
+      if (auto* rt_cap_ = ::runtime::codegen::LogCapture::Current())                              \
+        rt_cap_->Add(lvl, __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__));        \
       else                                                                                     \
-        rex_log_ptr_->log(spdlog::source_loc{__FILE__, __LINE__, __FUNCTION__}, lvl,           \
+        rt_log_ptr_->log(spdlog::source_loc{__FILE__, __LINE__, __FUNCTION__}, lvl,           \
                           __VA_ARGS__);                                                        \
     }                                                                                          \
   } while (0)
 
 /** @{ Codegen subsystem logging macros */
-#define REXCODEGEN_TRACE(...) REXCODEGEN_LOG_IMPL(spdlog::level::trace, __VA_ARGS__)
-#define REXCODEGEN_DEBUG(...) REXCODEGEN_LOG_IMPL(spdlog::level::debug, __VA_ARGS__)
-#define REXCODEGEN_INFO(...) REXCODEGEN_LOG_IMPL(spdlog::level::info, __VA_ARGS__)
-#define REXCODEGEN_WARN(...) REXCODEGEN_LOG_IMPL(spdlog::level::warn, __VA_ARGS__)
-#define REXCODEGEN_ERROR(...) REXCODEGEN_LOG_IMPL(spdlog::level::err, __VA_ARGS__)
-#define REXCODEGEN_CRITICAL(...) REXCODEGEN_LOG_IMPL(spdlog::level::critical, __VA_ARGS__)
+#define RTCODEGEN_TRACE(...) RTCODEGEN_LOG_IMPL(spdlog::level::trace, __VA_ARGS__)
+#define RTCODEGEN_DEBUG(...) RTCODEGEN_LOG_IMPL(spdlog::level::debug, __VA_ARGS__)
+#define RTCODEGEN_INFO(...) RTCODEGEN_LOG_IMPL(spdlog::level::info, __VA_ARGS__)
+#define RTCODEGEN_WARN(...) RTCODEGEN_LOG_IMPL(spdlog::level::warn, __VA_ARGS__)
+#define RTCODEGEN_ERROR(...) RTCODEGEN_LOG_IMPL(spdlog::level::err, __VA_ARGS__)
+#define RTCODEGEN_CRITICAL(...) RTCODEGEN_LOG_IMPL(spdlog::level::critical, __VA_ARGS__)
 /** @} */
 
 /** @{ Codegen subsystem noisy logging macros */
-#define REXCODEGEN_NOISY_TRACE(...)  \
+#define RTCODEGEN_NOISY_TRACE(...)  \
   do {                               \
-    if (!REXCVAR_GET(log_noisy))     \
+    if (!RTCVAR_GET(log_noisy))     \
       break;                         \
-    REXCODEGEN_TRACE(__VA_ARGS__);   \
+    RTCODEGEN_TRACE(__VA_ARGS__);   \
   } while (0)
-#define REXCODEGEN_NOISY_DEBUG(...)  \
+#define RTCODEGEN_NOISY_DEBUG(...)  \
   do {                               \
-    if (!REXCVAR_GET(log_noisy))     \
+    if (!RTCVAR_GET(log_noisy))     \
       break;                         \
-    REXCODEGEN_DEBUG(__VA_ARGS__);   \
+    RTCODEGEN_DEBUG(__VA_ARGS__);   \
   } while (0)
 /** @} */

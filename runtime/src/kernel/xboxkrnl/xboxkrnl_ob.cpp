@@ -6,27 +6,27 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-#include <rex/assert.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xsemaphore.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <runtime/assert.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xsemaphore.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 u32 ObOpenObjectByName_entry(mapped_void obj_attributes_ptr, mapped_void object_type_ptr, u32 unk,
                              mapped_u32 handle_ptr) {
@@ -42,13 +42,13 @@ u32 ObOpenObjectByName_entry(mapped_void obj_attributes_ptr, mapped_void object_
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  auto obj_attributes = REX_KERNEL_MEMORY()->TranslateVirtual<X_OBJECT_ATTRIBUTES*>(
+  auto obj_attributes = RT_KERNEL_MEMORY()->TranslateVirtual<X_OBJECT_ATTRIBUTES*>(
       obj_attributes_ptr.guest_address());
   assert_true(obj_attributes->name_ptr != 0);
-  auto name = util::TranslateAnsiStringAddress(REX_KERNEL_MEMORY(), obj_attributes->name_ptr);
+  auto name = util::TranslateAnsiStringAddress(RT_KERNEL_MEMORY(), obj_attributes->name_ptr);
 
   X_HANDLE handle = X_INVALID_HANDLE_VALUE;
-  X_STATUS result = REX_KERNEL_OBJECTS()->GetObjectByName(name, &handle);
+  X_STATUS result = RT_KERNEL_OBJECTS()->GetObjectByName(name, &handle);
   if (XSUCCEEDED(result)) {
     *handle_ptr = handle;
   }
@@ -66,7 +66,7 @@ u32 ObOpenObjectByPointer_entry(mapped_void object_ptr, mapped_u32 out_handle_pt
   if (!object_ptr || !out_handle_ptr) {
     return X_STATUS_INVALID_PARAMETER;
   }
-  auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
+  auto object = XObject::GetNativeObject<XObject>(RT_KERNEL_STATE(), object_ptr);
   if (!object) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -78,7 +78,7 @@ u32 ObOpenObjectByPointer_entry(mapped_void object_ptr, mapped_u32 out_handle_pt
 }
 
 u32 ObLookupThreadByThreadId_entry(u32 thread_id, mapped_u32 out_object_ptr) {
-  auto thread = REX_KERNEL_STATE()->GetThreadByID(thread_id);
+  auto thread = RT_KERNEL_STATE()->GetThreadByID(thread_id);
   if (!thread) {
     return X_STATUS_NOT_FOUND;
   }
@@ -90,7 +90,7 @@ u32 ObLookupThreadByThreadId_entry(u32 thread_id, mapped_u32 out_object_ptr) {
 }
 
 u32 ObReferenceObjectByHandle_entry(u32 handle, u32 object_type_ptr, mapped_u32 out_object_ptr) {
-  REXKRNL_IMPORT_TRACE("ObReferenceObjectByHandle", "handle={:#x} type={:#x}", (uint32_t)handle,
+  RTKRNL_IMPORT_TRACE("ObReferenceObjectByHandle", "handle={:#x} type={:#x}", (uint32_t)handle,
                        (uint32_t)object_type_ptr);
 
   object_ref<XObject> object;
@@ -105,7 +105,7 @@ u32 ObReferenceObjectByHandle_entry(u32 handle, u32 object_type_ptr, mapped_u32 
     }
     object = retain_object(static_cast<XObject*>(thread));
   } else {
-    object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(handle);
+    object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(handle);
   }
 
   if (!object) {
@@ -116,7 +116,7 @@ u32 ObReferenceObjectByHandle_entry(u32 handle, u32 object_type_ptr, mapped_u32 
 
   // Type check using real KernelGuestGlobals addresses.
   if (object_type_ptr) {
-    uint32_t globals_base = REX_KERNEL_STATE()->GetKernelGuestGlobals();
+    uint32_t globals_base = RT_KERNEL_STATE()->GetKernelGuestGlobals();
     uint32_t expected_type = 0;
     switch (object->type()) {
       case XObject::Type::Thread:
@@ -148,14 +148,14 @@ u32 ObReferenceObjectByHandle_entry(u32 handle, u32 object_type_ptr, mapped_u32 
   if (out_object_ptr.guest_address()) {
     *out_object_ptr = native_ptr;
   }
-  REXKRNL_IMPORT_RESULT("ObReferenceObjectByHandle", "0x0 obj={:#x}", native_ptr);
+  RTKRNL_IMPORT_RESULT("ObReferenceObjectByHandle", "0x0 obj={:#x}", native_ptr);
   return X_STATUS_SUCCESS;
 }
 
 u32 ObReferenceObjectByName_entry(mapped_string name, u32 attributes, u32 object_type_ptr,
                                   mapped_void parse_context, mapped_u32 out_object_ptr) {
   X_HANDLE handle = X_INVALID_HANDLE_VALUE;
-  X_STATUS result = REX_KERNEL_OBJECTS()->GetObjectByName(name.value(), &handle);
+  X_STATUS result = RT_KERNEL_OBJECTS()->GetObjectByName(name.value(), &handle);
   if (XSUCCEEDED(result)) {
     return ObReferenceObjectByHandle_entry(handle, object_type_ptr, out_object_ptr);
   }
@@ -166,19 +166,19 @@ u32 ObReferenceObjectByName_entry(mapped_string name, u32 attributes, u32 object
 // Ajoute une reference pointeur a l'objet (symetrique de ObDereferenceObject). Une adresse
 // sans objet enregistre est ignoree.
 void ObReferenceObject_entry(u32 native_ptr) {
-  REXKRNL_IMPORT_TRACE("ObReferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
+  RTKRNL_IMPORT_TRACE("ObReferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
   if (!native_ptr || native_ptr == 0xDEADF00D) {
     return;
   }
   auto object = XObject::GetNativeObject<XObject>(
-      REX_KERNEL_STATE(), REX_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
+      RT_KERNEL_STATE(), RT_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
   if (object) {
     object->RetainHandle();
   }
 }
 
 u32 ObDereferenceObject_entry(u32 native_ptr) {
-  REXKRNL_IMPORT_TRACE("ObDereferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
+  RTKRNL_IMPORT_TRACE("ObDereferenceObject", "ptr={:#x}", (uint32_t)native_ptr);
   // Null pointer (titles release objects they never obtained, e.g. an absent device) or a dummy value from
   // ObReferenceObjectByHandle: nothing to release. Translating 0 used to create a fake object whose handle was stored at
   // guest address 0 and later closed an unrelated file handle.
@@ -187,7 +187,7 @@ u32 ObDereferenceObject_entry(u32 native_ptr) {
   }
 
   auto object = XObject::GetNativeObject<XObject>(
-      REX_KERNEL_STATE(), REX_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
+      RT_KERNEL_STATE(), RT_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
   if (object) {
     object->ReleaseHandle();
   }
@@ -197,16 +197,16 @@ u32 ObDereferenceObject_entry(u32 native_ptr) {
 
 u32 ObCreateSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr,
                                ppc_ptr_t<X_ANSI_STRING> target_ptr) {
-  auto path = rex::string::utf8_canonicalize_guest_path(
-      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr));
-  auto target = rex::string::utf8_canonicalize_guest_path(
-      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), target_ptr));
+  auto path = runtime::string::utf8_canonicalize_guest_path(
+      util::TranslateAnsiPath(RT_KERNEL_MEMORY(), path_ptr));
+  auto target = runtime::string::utf8_canonicalize_guest_path(
+      util::TranslateAnsiPath(RT_KERNEL_MEMORY(), target_ptr));
 
-  if (rex::string::utf8_starts_with(path, u8"\\??\\")) {
+  if (runtime::string::utf8_starts_with(path, u8"\\??\\")) {
     path = path.substr(4);  // Strip the full qualifier
   }
 
-  if (!REX_KERNEL_FS()->RegisterSymbolicLink(path, target)) {
+  if (!RT_KERNEL_FS()->RegisterSymbolicLink(path, target)) {
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -215,12 +215,12 @@ u32 ObCreateSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr,
 
 u32 ObDeleteSymbolicLink_entry(ppc_ptr_t<X_ANSI_STRING> path_ptr) {
   // Meme normalisation que ObCreateSymbolicLink (chemin canonique, prefixe \??\ retire).
-  auto path = rex::string::utf8_canonicalize_guest_path(
-      util::TranslateAnsiPath(REX_KERNEL_MEMORY(), path_ptr));
-  if (rex::string::utf8_starts_with(path, u8"\\??\\")) {
+  auto path = runtime::string::utf8_canonicalize_guest_path(
+      util::TranslateAnsiPath(RT_KERNEL_MEMORY(), path_ptr));
+  if (runtime::string::utf8_starts_with(path, u8"\\??\\")) {
     path = path.substr(4);
   }
-  if (!REX_KERNEL_FS()->UnregisterSymbolicLink(path)) {
+  if (!RT_KERNEL_FS()->UnregisterSymbolicLink(path)) {
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -235,7 +235,7 @@ u32 NtDuplicateObject_entry(u32 handle, mapped_u32 new_handle_ptr, u32 options) 
   // Most games use it to get real handles to the current thread or whatever.
 
   X_HANDLE new_handle = X_INVALID_HANDLE_VALUE;
-  X_STATUS result = REX_KERNEL_OBJECTS()->DuplicateHandle(handle, &new_handle);
+  X_STATUS result = RT_KERNEL_OBJECTS()->DuplicateHandle(handle, &new_handle);
 
   if (new_handle_ptr) {
     *new_handle_ptr = new_handle;
@@ -243,23 +243,23 @@ u32 NtDuplicateObject_entry(u32 handle, mapped_u32 new_handle_ptr, u32 options) 
 
   if (options == 1 /* DUPLICATE_CLOSE_SOURCE */) {
     // Always close the source object.
-    REX_KERNEL_OBJECTS()->RemoveHandle(handle);
+    RT_KERNEL_OBJECTS()->RemoveHandle(handle);
   }
 
   return result;
 }
 
 u32 NtClose_entry(u32 handle) {
-  REXKRNL_IMPORT_TRACE("NtClose", "handle={:#x}", (uint32_t)handle);
-  auto result = REX_KERNEL_OBJECTS()->ReleaseHandle(handle);
-  REXKRNL_IMPORT_RESULT("NtClose", "{:#x}", result);
+  RTKRNL_IMPORT_TRACE("NtClose", "handle={:#x}", (uint32_t)handle);
+  auto result = RT_KERNEL_OBJECTS()->ReleaseHandle(handle);
+  RTKRNL_IMPORT_RESULT("NtClose", "{:#x}", result);
   return result;
 }
 
 u32 NtQueryEvent_entry(u32 handle, mapped_u32 out_struc) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
   if (ev) {
     uint32_t type_tmp, state_tmp;
     ev->Query(&type_tmp, &state_tmp);
@@ -272,34 +272,34 @@ u32 NtQueryEvent_entry(u32 handle, mapped_u32 out_struc) {
   return result;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__ObOpenObjectByName, rex::kernel::xboxkrnl::ObOpenObjectByName_entry)
-REX_EXPORT(__imp__ObOpenObjectByPointer, rex::kernel::xboxkrnl::ObOpenObjectByPointer_entry)
-REX_EXPORT(__imp__ObLookupThreadByThreadId, rex::kernel::xboxkrnl::ObLookupThreadByThreadId_entry)
-REX_EXPORT(__imp__ObReferenceObjectByHandle, rex::kernel::xboxkrnl::ObReferenceObjectByHandle_entry)
-REX_EXPORT(__imp__ObReferenceObjectByName, rex::kernel::xboxkrnl::ObReferenceObjectByName_entry)
-REX_EXPORT(__imp__ObReferenceObject, rex::kernel::xboxkrnl::ObReferenceObject_entry)
-REX_EXPORT(__imp__ObDereferenceObject, rex::kernel::xboxkrnl::ObDereferenceObject_entry)
-REX_EXPORT(__imp__ObCreateSymbolicLink, rex::kernel::xboxkrnl::ObCreateSymbolicLink_entry)
-REX_EXPORT(__imp__ObDeleteSymbolicLink, rex::kernel::xboxkrnl::ObDeleteSymbolicLink_entry)
-REX_EXPORT(__imp__NtDuplicateObject, rex::kernel::xboxkrnl::NtDuplicateObject_entry)
-REX_EXPORT(__imp__NtClose, rex::kernel::xboxkrnl::NtClose_entry)
-REX_EXPORT(__imp__NtQueryEvent, rex::kernel::xboxkrnl::NtQueryEvent_entry)
+RT_EXPORT(__imp__ObOpenObjectByName, runtime::kernel::xboxkrnl::ObOpenObjectByName_entry)
+RT_EXPORT(__imp__ObOpenObjectByPointer, runtime::kernel::xboxkrnl::ObOpenObjectByPointer_entry)
+RT_EXPORT(__imp__ObLookupThreadByThreadId, runtime::kernel::xboxkrnl::ObLookupThreadByThreadId_entry)
+RT_EXPORT(__imp__ObReferenceObjectByHandle, runtime::kernel::xboxkrnl::ObReferenceObjectByHandle_entry)
+RT_EXPORT(__imp__ObReferenceObjectByName, runtime::kernel::xboxkrnl::ObReferenceObjectByName_entry)
+RT_EXPORT(__imp__ObReferenceObject, runtime::kernel::xboxkrnl::ObReferenceObject_entry)
+RT_EXPORT(__imp__ObDereferenceObject, runtime::kernel::xboxkrnl::ObDereferenceObject_entry)
+RT_EXPORT(__imp__ObCreateSymbolicLink, runtime::kernel::xboxkrnl::ObCreateSymbolicLink_entry)
+RT_EXPORT(__imp__ObDeleteSymbolicLink, runtime::kernel::xboxkrnl::ObDeleteSymbolicLink_entry)
+RT_EXPORT(__imp__NtDuplicateObject, runtime::kernel::xboxkrnl::NtDuplicateObject_entry)
+RT_EXPORT(__imp__NtClose, runtime::kernel::xboxkrnl::NtClose_entry)
+RT_EXPORT(__imp__NtQueryEvent, runtime::kernel::xboxkrnl::NtQueryEvent_entry)
 
-REX_EXPORT(__imp__ObCreateObject, rex::kernel::xboxkrnl::ObCreateObject_entry)
-REX_EXPORT_STUB(__imp__ObGetWaitableObject);
-REX_EXPORT_STUB(__imp__ObInsertObject);
-REX_EXPORT_STUB(__imp__ObIsTitleObject);
-REX_EXPORT_STUB(__imp__ObLookupAnyThreadByThreadId);
-REX_EXPORT_STUB(__imp__ObMakeTemporaryObject);
-REX_EXPORT_STUB(__imp__ObTranslateSymbolicLink);
-REX_EXPORT_STUB(__imp__NtCreateDirectoryObject);
-REX_EXPORT_STUB(__imp__NtCreateSymbolicLinkObject);
-REX_EXPORT_STUB(__imp__NtMakeTemporaryObject);
-REX_EXPORT_STUB(__imp__NtOpenDirectoryObject);
-REX_EXPORT_STUB(__imp__NtQueryDirectoryObject);
-REX_EXPORT_STUB(__imp__NtQueryIoCompletion);
-REX_EXPORT_STUB(__imp__NtQueryMutant);
-REX_EXPORT_STUB(__imp__NtQuerySemaphore);
-REX_EXPORT_STUB(__imp__NtQueryTimer);
+RT_EXPORT(__imp__ObCreateObject, runtime::kernel::xboxkrnl::ObCreateObject_entry)
+RT_EXPORT_STUB(__imp__ObGetWaitableObject);
+RT_EXPORT_STUB(__imp__ObInsertObject);
+RT_EXPORT_STUB(__imp__ObIsTitleObject);
+RT_EXPORT_STUB(__imp__ObLookupAnyThreadByThreadId);
+RT_EXPORT_STUB(__imp__ObMakeTemporaryObject);
+RT_EXPORT_STUB(__imp__ObTranslateSymbolicLink);
+RT_EXPORT_STUB(__imp__NtCreateDirectoryObject);
+RT_EXPORT_STUB(__imp__NtCreateSymbolicLinkObject);
+RT_EXPORT_STUB(__imp__NtMakeTemporaryObject);
+RT_EXPORT_STUB(__imp__NtOpenDirectoryObject);
+RT_EXPORT_STUB(__imp__NtQueryDirectoryObject);
+RT_EXPORT_STUB(__imp__NtQueryIoCompletion);
+RT_EXPORT_STUB(__imp__NtQueryMutant);
+RT_EXPORT_STUB(__imp__NtQuerySemaphore);
+RT_EXPORT_STUB(__imp__NtQueryTimer);

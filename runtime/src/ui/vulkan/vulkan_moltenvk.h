@@ -14,11 +14,11 @@
 #include <filesystem>
 #include <vector>
 
-#include <rex/platform.h>
+#include <runtime/platform.h>
 
-namespace rex::ui::vulkan {
+namespace runtime::ui::vulkan {
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 
 struct MacOSVulkanRuntimePaths {
   std::filesystem::path sdk_root;
@@ -30,6 +30,6 @@ struct MacOSVulkanRuntimePaths {
 MacOSVulkanRuntimePaths DetectMacOSVulkanRuntimePaths();
 void ConfigureMacOSVulkanEnvironment(const MacOSVulkanRuntimePaths& paths);
 
-#endif  // REX_PLATFORM_MAC
+#endif  // RT_PLATFORM_MAC
 
-}  // namespace rex::ui::vulkan
+}  // namespace runtime::ui::vulkan

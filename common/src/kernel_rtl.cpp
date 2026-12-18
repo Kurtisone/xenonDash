@@ -8,8 +8,8 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/ppc/context.h>
+#include <runtime/hook.h>
+#include <runtime/ppc/context.h>
 
 namespace {
 
@@ -37,7 +37,7 @@ uint32_t Append(uint8_t* base, uint32_t dst_ptr, const uint8_t* src, uint32_t n)
 }  // namespace
 
 // RtlAppendStringToString(ANSI_STRING* destination, const ANSI_STRING* source)
-REX_HOOK_RAW(__imp__RtlAppendStringToString) {
+RT_HOOK_RAW(__imp__RtlAppendStringToString) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32;
   if (!dst || !src) {
     ctx.r3.u64 = 0;
@@ -48,7 +48,7 @@ REX_HOOK_RAW(__imp__RtlAppendStringToString) {
 }
 
 // RtlAppendUnicodeStringToString(UNICODE_STRING* destination, const UNICODE_STRING* source)
-REX_HOOK_RAW(__imp__RtlAppendUnicodeStringToString) {
+RT_HOOK_RAW(__imp__RtlAppendUnicodeStringToString) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32;
   if (!dst || !src) {
     ctx.r3.u64 = 0;
@@ -59,7 +59,7 @@ REX_HOOK_RAW(__imp__RtlAppendUnicodeStringToString) {
 }
 
 // RtlAppendUnicodeToString(UNICODE_STRING* destination, const wchar_t* source) : source terminée par un zéro (UTF-16 gros-boutien).
-REX_HOOK_RAW(__imp__RtlAppendUnicodeToString) {
+RT_HOOK_RAW(__imp__RtlAppendUnicodeToString) {
   const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32;
   if (!dst || !src) {
     ctx.r3.u64 = 0;

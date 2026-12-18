@@ -12,26 +12,26 @@
 #include "codegen_flags.h"
 #include "ppc/instruction.h"
 
-#include <rex/codegen/phases.h>
+#include <runtime/codegen/phases.h>
 #include "phase_helpers.h"
 
 #include <fmt/format.h>
 
-#include <rex/codegen/config.h>
-#include <rex/logging.h>
+#include <runtime/codegen/config.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/memory/utils.h>
-#include <rex/system/export_resolver.h>
-#include <rex/types.h>
+#include <runtime/memory/utils.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/types.h>
 
 #include <ppc.h>
 
-using rex::codegen::ppc::decode_instruction;
-using rex::codegen::ppc::Opcode;
-using rex::memory::load_and_swap;
+using runtime::codegen::ppc::decode_instruction;
+using runtime::codegen::ppc::Opcode;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -90,7 +90,7 @@ PrologInfo scanProlog(const BinaryView& binary, uint32_t funcAddr, uint32_t prol
 
   // Use pdata prolog length - if 0, we can't safely scan
   if (prologLength == 0) {
-    REXCODEGEN_WARN("SEH function 0x{:08X}: PrologLength=0, cannot determine frame size", funcAddr);
+    RTCODEGEN_WARN("SEH function 0x{:08X}: PrologLength=0, cannot determine frame size", funcAddr);
     return info;
   }
 
@@ -212,9 +212,9 @@ std::optional<ParsedExceptionInfo> parseCxxFuncInfo(uint32_t handlerThunk, uint3
     return std::nullopt;
   }
 
-  if (cxxInfo.maxState > REXCVAR_GET(max_eh_states) ||
-      nTryBlocks > REXCVAR_GET(max_eh_try_blocks) ||
-      nIPMapEntries > REXCVAR_GET(max_eh_ip_map_entries)) {
+  if (cxxInfo.maxState > RTCVAR_GET(max_eh_states) ||
+      nTryBlocks > RTCVAR_GET(max_eh_try_blocks) ||
+      nIPMapEntries > RTCVAR_GET(max_eh_ip_map_entries)) {
     return std::nullopt;
   }
 
@@ -341,7 +341,7 @@ std::optional<ParsedExceptionInfo> parseExceptionInfo(const BinaryView& binary,
                             functionBeginAddr, discoveredFuncs);
   } else {
     uint32_t count = firstWord;
-    if (count == 0 || count > REXCVAR_GET(max_seh_scope_entries)) {
+    if (count == 0 || count > RTCVAR_GET(max_seh_scope_entries)) {
       return std::nullopt;
     }
     return parseSehScopeTable(handlerThunk, tableAddr, count, rdataBase, rdataStart, rdataSize,
@@ -382,7 +382,7 @@ void detectSaveRestoreHelpers(const BinaryView& binary, AnalysisState& state) {
       for (auto& p : patterns) {
         if (instr == p.pattern && *p.state_addr == 0) {
           *p.state_addr = addr;
-          REXCODEGEN_DEBUG("Found {} at 0x{:08X}", p.name, addr);
+          RTCODEGEN_DEBUG("Found {} at 0x{:08X}", p.name, addr);
         }
       }
 
@@ -392,20 +392,20 @@ void detectSaveRestoreHelpers(const BinaryView& binary, AnalysisState& state) {
         if (instr == 0x3960fee0) {
           if (next == 0x7dcb60ce && state.restVmx14Address == 0) {
             state.restVmx14Address = addr;
-            REXCODEGEN_DEBUG("Found __restvmx_14 at 0x{:08X}", addr);
+            RTCODEGEN_DEBUG("Found __restvmx_14 at 0x{:08X}", addr);
           } else if (next == 0x7dcb61ce && state.saveVmx14Address == 0) {
             state.saveVmx14Address = addr;
-            REXCODEGEN_DEBUG("Found __savevmx_14 at 0x{:08X}", addr);
+            RTCODEGEN_DEBUG("Found __savevmx_14 at 0x{:08X}", addr);
           }
         }
 
         if (instr == 0x3960fc00) {
           if (next == 0x100b60cb && state.restVmx64Address == 0) {
             state.restVmx64Address = addr;
-            REXCODEGEN_DEBUG("Found __restvmx_64 at 0x{:08X}", addr);
+            RTCODEGEN_DEBUG("Found __restvmx_64 at 0x{:08X}", addr);
           } else if (next == 0x100b61cb && state.saveVmx64Address == 0) {
             state.saveVmx64Address = addr;
-            REXCODEGEN_DEBUG("Found __savevmx_64 at 0x{:08X}", addr);
+            RTCODEGEN_DEBUG("Found __savevmx_64 at 0x{:08X}", addr);
           }
         }
       }
@@ -418,7 +418,7 @@ void detectSaveRestoreHelpers(const BinaryView& binary, AnalysisState& state) {
 //=============================================================================
 
 VoidResult registerEntryPoints(CodegenContext& ctx) {
-  REXCODEGEN_TRACE("Analyze: registering entry points...");
+  RTCODEGEN_TRACE("Analyze: registering entry points...");
 
   auto& graph = ctx.graph;
   auto& config = ctx.Config();
@@ -452,7 +452,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
   {
     auto* resolver = ctx.resolver();
     if (!resolver) {
-      REXCODEGEN_WARN("No export resolver available - imports won't be resolved");
+      RTCODEGEN_WARN("No export resolver available - imports won't be resolved");
     }
 
     size_t importCount = 0;
@@ -467,7 +467,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
         continue;
       auto at_pos = sym.name.find('@');
       if (at_pos == std::string::npos) {
-        REXCODEGEN_ERROR("Invalid import format (missing @): {}", sym.name);
+        RTCODEGEN_ERROR("Invalid import format (missing @): {}", sym.name);
         continue;
       }
 
@@ -482,7 +482,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
           exp = resolver->GetExportByOrdinal(lib_name, ordinal);
 
         if (exp) {
-          if (exp->type == runtime::Export::Type::kFunction) {
+          if (exp->type == exec::Export::Type::kFunction) {
             resolvedName = "__imp__" + std::string(exp->name);
             resolvedCount++;
           } else {
@@ -493,7 +493,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
       }
 
       if (resolvedName.empty()) {
-        REXCODEGEN_ERROR("Cannot resolve ordinal {} from {}", ordinal, lib_name);
+        RTCODEGEN_ERROR("Cannot resolve ordinal {} from {}", ordinal, lib_name);
         resolvedName = fmt::format("sub_{:X}", sym.address);
         unresolvedCount++;
       }
@@ -508,7 +508,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
       importCount++;
     }
 
-    REXCODEGEN_TRACE(
+    RTCODEGEN_TRACE(
         "Analyze: loaded {} imports ({} resolved, {} unresolved, {} variables skipped)",
         importCount, resolvedCount, unresolvedCount, variableCount);
   }
@@ -569,7 +569,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
     }
   }
   if (configFuncs > 0) {
-    REXCODEGEN_DEBUG("Analyze: {} CONFIG functions, {} chunks", configFuncs, configChunks);
+    RTCODEGEN_DEBUG("Analyze: {} CONFIG functions, {} chunks", configFuncs, configChunks);
   }
 
   // Register PDATA functions
@@ -589,7 +589,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
   uint32_t offsetInSection = pdataAddr - pdataSection->baseAddress;
   const uint8_t* pdataData = pdataSection->data + offsetInSection;
 
-  REXCODEGEN_TRACE("Analyze: PDATA base=0x{:08X}, size={}", pdataAddr, pdataSize);
+  RTCODEGEN_TRACE("Analyze: PDATA base=0x{:08X}, size={}", pdataAddr, pdataSize);
 
   size_t count = pdataSize / sizeof(IMAGE_CE_RUNTIME_FUNCTION);
   auto* entries = reinterpret_cast<const IMAGE_CE_RUNTIME_FUNCTION*>(pdataData);
@@ -636,7 +636,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
 
           // Warn if we have SEH scopes but couldn't determine frame size
           if (!prologInfo.valid && !sehInfo.scopes.empty()) {
-            REXCODEGEN_WARN("SEH function 0x{:08X}: could not determine frame size from prolog",
+            RTCODEGEN_WARN("SEH function 0x{:08X}: could not determine frame size from prolog",
                             beginAddr);
           }
 
@@ -679,7 +679,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
     pdataAdded++;
   }
 
-  REXCODEGEN_TRACE("Analyze: added {} functions from PDATA", pdataAdded);
+  RTCODEGEN_TRACE("Analyze: added {} functions from PDATA", pdataAdded);
 
   // Queue EH-discovered functions
   size_t ehFuncsQueued = 0;
@@ -694,7 +694,7 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
   }
 
   if (ehFuncsQueued > 0) {
-    REXCODEGEN_TRACE("Analyze: queued {} functions from exception handling", ehFuncsQueued);
+    RTCODEGEN_TRACE("Analyze: queued {} functions from exception handling", ehFuncsQueued);
   }
 
   return Ok();
@@ -717,4 +717,4 @@ VoidResult Register(CodegenContext& ctx, ProgressReporter* reporter) {
 
 }  // namespace phases
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

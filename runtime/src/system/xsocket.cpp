@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/kernel/xam/module.h>
-#include <rex/platform.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xsocket.h>
-// #include <rex/system/xnet.h>
+#include <runtime/kernel/xam/module.h>
+#include <runtime/platform.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xsocket.h>
+// #include <runtime/system/xnet.h>
 
-#include <rex/net/socket.h>
+#include <runtime/net/socket.h>
 
 // Standard socket types used by Xbox API emulation
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #include <WinSock2.h>
 
 #include <WS2tcpip.h>
@@ -29,7 +29,7 @@
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <sys/socket.h>
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 #ifdef IPPROTO_TCP
 #undef IPPROTO_TCP
 #endif
@@ -39,7 +39,7 @@
 #endif
 #endif
 
-namespace rex::system {
+namespace runtime::system {
 
 XSocket::XSocket(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
 
@@ -73,7 +73,7 @@ X_STATUS XSocket::Close() {
     return X_STATUS_SUCCESS;
   }
 
-  int ret = rex::net::socket_close(native_handle_);
+  int ret = runtime::net::socket_close(native_handle_);
   native_handle_ = -1;
   if (ret != 0) {
     return X_STATUS_UNSUCCESSFUL;
@@ -104,7 +104,7 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr, 
 }
 
 X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
-  int ret = rex::net::socket_ioctl(native_handle_, cmd, arg_ptr);
+  int ret = runtime::net::socket_ioctl(native_handle_, cmd, arg_ptr);
   if (ret < 0) {
     // TODO: Get last error
     return X_STATUS_UNSUCCESSFUL;
@@ -260,4 +260,4 @@ bool XSocket::QueuePacket(uint32_t src_ip, uint16_t src_port, const uint8_t* buf
   return true;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

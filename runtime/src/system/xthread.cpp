@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,41 +15,41 @@
 
 #include <fmt/format.h>
 
-#include <rex/chrono/clock.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/perf/counter.h>
-#include <rex/literals.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ppc/context.h>
-#include <rex/platform/exceptions.h>
-#include <rex/runtime.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/user_module.h>
-#include <rex/kernel/xboxkrnl/threading.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xmutant.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
-#include <rex/vec128.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/perf/counter.h>
+#include <runtime/literals.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ppc/context.h>
+#include <runtime/platform/exceptions.h>
+#include <runtime/runtime.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xmutant.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
+#include <runtime/vec128.h>
 
-REXCVAR_DEFINE_BOOL(ignore_thread_priorities, true, "Kernel",
+RTCVAR_DEFINE_BOOL(ignore_thread_priorities, true, "Kernel",
                     "Ignores game-specified thread priorities");
 
-REXCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
+RTCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
                     "Ignores game-specified thread affinities");
 
-namespace rex::system {
+namespace runtime::system {
 
 const uint32_t XAPC::kSize;
 const uint32_t XAPC::kDummyKernelRoutine;
 const uint32_t XAPC::kDummyRundownRoutine;
 
-using namespace rex::literals;
+using namespace runtime::literals;
 
 uint32_t next_xthread_id_ = 0;
 
@@ -105,7 +105,7 @@ XThread::~XThread() {
 
   if (thread_) {
     // TODO(benvanik): platform kill
-    REXSYS_ERROR("Thread disposed without exiting");
+    RTSYS_ERROR("Thread disposed without exiting");
   }
 }
 
@@ -208,7 +208,7 @@ static uint8_t GetFakeCpuNumber(uint8_t proc_mask) {
   }
   assert_false(proc_mask & 0xC0);
 
-  uint8_t cpu_number = 7 - rex::lzcnt(proc_mask);
+  uint8_t cpu_number = 7 - runtime::lzcnt(proc_mask);
   assert_true(1 << cpu_number == proc_mask);
   assert_true(cpu_number < 6);
   return cpu_number;
@@ -299,7 +299,7 @@ bool XThread::AllocateStack(uint32_t size) {
 
   auto alignment = heap->page_size();
   auto padding = heap->page_size() * 2;  // Guard page size * 2
-  size = rex::round_up(size, alignment);
+  size = runtime::round_up(size, alignment);
   auto actual_size = size + padding;
 
   uint32_t address = 0;
@@ -340,7 +340,7 @@ void XThread::FreeStack() {
 X_STATUS XThread::Create() {
   // Thread kernel object.
   if (!CreateNative<X_KTHREAD>()) {
-    REXSYS_WARN("Unable to allocate thread object");
+    RTSYS_WARN("Unable to allocate thread object");
     return X_STATUS_NO_MEMORY;
   }
 
@@ -378,7 +378,7 @@ X_STATUS XThread::Create() {
   tls_static_address_ = memory()->SystemHeapAlloc(tls_total_size_);
   tls_dynamic_address_ = tls_static_address_ + tls_extended_size;
   if (!tls_static_address_) {
-    REXSYS_WARN("Unable to allocate thread local storage block");
+    RTSYS_WARN("Unable to allocate thread local storage block");
     return X_STATUS_NO_MEMORY;
   }
 
@@ -407,15 +407,15 @@ X_STATUS XThread::Create() {
   // structure.
   pcr_address_ = memory()->SystemHeapAlloc(0x2D8);
   if (!pcr_address_) {
-    REXSYS_WARN("Unable to allocate thread state block");
+    RTSYS_WARN("Unable to allocate thread state block");
     return X_STATUS_NO_MEMORY;
   }
 
   // Create thread state - needed for interrupt callbacks and kernel exports
   thread_state_ =
-      std::make_unique<runtime::ThreadState>(thread_id_, stack_base_, pcr_address_, memory());
+      std::make_unique<exec::ThreadState>(thread_id_, stack_base_, pcr_address_, memory());
 
-  REXSYS_NOISY_DEBUG("XThread{:08X} ({:X}) Stack: {:08X}-{:08X}", handle(), thread_id_,
+  RTSYS_NOISY_DEBUG("XThread{:08X} ({:X}) Stack: {:08X}-{:08X}", handle(), thread_id_,
                      stack_limit_, stack_base_);
 
   uint8_t cpu_index = GetFakeCpuNumber(static_cast<uint8_t>(creation_params_.creation_flags >> 24));
@@ -440,15 +440,15 @@ X_STATUS XThread::Create() {
   // Always retain when starting - the thread owns itself until exited.
   RetainHandle();
 
-  rex::thread::Thread::CreationParameters params;
+  runtime::thread::Thread::CreationParameters params;
   params.stack_size = 16_MiB;  // Allocate a big host stack.
   params.create_suspended = true;
-  thread_ = rex::thread::Thread::Create(params, [this]() {
-    rex::initialize_seh_thread();
-    runtime::ThreadState::Bind(thread_state_.get());
+  thread_ = runtime::thread::Thread::Create(params, [this]() {
+    runtime::initialize_seh_thread();
+    exec::ThreadState::Bind(thread_state_.get());
 
     // Set thread ID override. This is used by logging.
-    rex::thread::set_current_thread_id(handle());
+    runtime::thread::set_current_thread_id(handle());
 
     // Set name immediately, if we have one.
     thread_->set_name(thread_name_);
@@ -472,7 +472,7 @@ X_STATUS XThread::Create() {
 
   if (!thread_) {
     // TODO(benvanik): translate error?
-    REXSYS_ERROR("CreateThread failed");
+    RTSYS_ERROR("CreateThread failed");
     return X_STATUS_NO_MEMORY;
   }
 
@@ -548,7 +548,7 @@ X_STATUS XThread::Exit(int exit_code) {
   ReleaseHandle();
 
   // NOTE: this does not return!
-  rex::thread::Thread::Exit(exit_code);
+  runtime::thread::Thread::Exit(exit_code);
   return X_STATUS_SUCCESS;
 }
 
@@ -569,7 +569,7 @@ X_STATUS XThread::Terminate(int exit_code) {
     auto self = retain_object(this);
     FreeStack();
     ReleaseHandle();
-    rex::thread::Thread::Exit(exit_code);
+    runtime::thread::Thread::Exit(exit_code);
   } else {
     thread_->Terminate(exit_code);
     FreeStack();
@@ -580,7 +580,7 @@ X_STATUS XThread::Terminate(int exit_code) {
 }
 
 void XThread::Execute() {
-  REXSYS_NOISY_DEBUG("Execute thid {} (handle={:08X}, '{}', native={:08X})", thread_id_, handle(),
+  RTSYS_NOISY_DEBUG("Execute thid {} (handle={:08X}, '{}', native={:08X})", thread_id_, handle(),
                      thread_name_, thread_->system_id());
 
   // Let the kernel know we are starting.
@@ -609,12 +609,12 @@ void XThread::Execute() {
   }
 
   // NOTE(tomc): JIT execution replaced with direct function calls
-  // In rexglue, guest code is compiled ahead of time and called directly.
+  // In runtime, guest code is compiled ahead of time and called directly.
   // The start_address points to a 32bit guest address, for which the function
   // dispatcher maintains a lookup table to retrieve the host function pointer.
   auto* runtime = Runtime::instance();
   if (!runtime || !runtime->function_dispatcher()) {
-    REXSYS_ERROR("XThread::Execute - Runtime not initialized");
+    RTSYS_ERROR("XThread::Execute - Runtime not initialized");
     return;
   }
 
@@ -622,7 +622,7 @@ void XThread::Execute() {
   auto* memory = runtime->memory();
   PPCFunc* func = dispatcher->GetFunction(address);
   if (!func) {
-    REXSYS_ERROR("XThread::Execute - No function registered at {:08X}", address);
+    RTSYS_ERROR("XThread::Execute - No function registered at {:08X}", address);
     return;
   }
 
@@ -652,10 +652,10 @@ void XThread::Execute() {
   // Convert this host thread to a fiber so SwitchTo works bidirectionally.
   // Required on Windows before any CreateFiber; provides the fallback handle
   // when another fiber switches back to the main execution context.
-  main_fiber_ = rex::thread::Fiber::ConvertCurrentThread();
+  main_fiber_ = runtime::thread::Fiber::ConvertCurrentThread();
 
   // Execute the function
-  REXSYS_NOISY_DEBUG("XThread::Execute - Calling function at {:08X}", address);
+  RTSYS_NOISY_DEBUG("XThread::Execute - Calling function at {:08X}", address);
   func(*ctx, base);
 
   exit_code = static_cast<int>(ctx->r3.u32);
@@ -701,7 +701,7 @@ void XThread::EnqueueApc(uint32_t normal_routine, uint32_t normal_context, uint3
                          uint32_t arg2) {
   uint32_t apc_ptr = memory()->SystemHeapAlloc(XAPC::kSize);
   if (!apc_ptr) {
-    REXSYS_WARN("EnqueueApc: allocation failed (thid={}, normal={:08X})", thread_id_,
+    RTSYS_WARN("EnqueueApc: allocation failed (thid={}, normal={:08X})", thread_id_,
                 normal_routine);
     return;
   }
@@ -713,11 +713,11 @@ void XThread::EnqueueApc(uint32_t normal_routine, uint32_t normal_context, uint3
   // Important: use the caller PPC context when queuing to another thread.
   // Using the target thread context here can corrupt APC lock/IRQL bookkeeping.
   PPCContext* queue_ctx =
-      runtime::ThreadState::Get() ? runtime::current_ppc_context() : thread_state_->context();
+      exec::ThreadState::Get() ? exec::current_ppc_context() : thread_state_->context();
 
   if (!kernel::xboxkrnl::xeKeInsertQueueApc(apc, arg1, arg2, 0, queue_ctx)) {
     memory()->SystemHeapFree(apc_ptr);
-    REXSYS_ERROR(
+    RTSYS_ERROR(
         "EnqueueApc: queue rejected (thid={}, normal={:08X}, ctx={:08X}, arg1={:08X}, "
         "arg2={:08X})",
         thread_id_, normal_routine, normal_context, arg1, arg2);
@@ -759,9 +759,9 @@ void XThread::DeliverAPCs() {
         uint64_t kernel_args[] = {apc_ptr, scratch_address_ + 0, scratch_address_ + 4,
                                   scratch_address_ + 8, scratch_address_ + 12};
         dispatcher->ExecuteTrap(thread_state_.get(), apc->kernel_routine, kernel_args,
-                                rex::countof(kernel_args));
+                                runtime::countof(kernel_args));
       } else {
-        REXSYS_ERROR("DeliverAPCs: kernel_routine {:08X} not found", uint32_t(apc->kernel_routine));
+        RTSYS_ERROR("DeliverAPCs: kernel_routine {:08X} not found", uint32_t(apc->kernel_routine));
       }
     } else {
       mem->SystemHeapFree(apc_ptr);
@@ -777,13 +777,13 @@ void XThread::DeliverAPCs() {
       if (dispatcher->GetFunction(normal_routine)) {
         uint64_t normal_args[] = {normal_context, arg1, arg2};
         dispatcher->ExecuteTrap(thread_state_.get(), normal_routine, normal_args,
-                                rex::countof(normal_args));
+                                runtime::countof(normal_args));
       } else {
-        REXSYS_ERROR("DeliverAPCs: normal_routine {:08X} not found", normal_routine);
+        RTSYS_ERROR("DeliverAPCs: normal_routine {:08X} not found", normal_routine);
       }
     }
 
-    REXSYS_DEBUG("Completed delivery of APC to {:08X} ({:08X}, {:08X}, {:08X})", normal_routine,
+    RTSYS_DEBUG("Completed delivery of APC to {:08X} ({:08X}, {:08X}, {:08X})", normal_routine,
                  normal_context, arg1, arg2);
 
     if (needs_freeing) {
@@ -824,9 +824,9 @@ void XThread::RundownAPCs() {
         if (dispatcher->GetFunction(apc->rundown_routine)) {
           uint64_t rundown_args[] = {apc_ptr};
           dispatcher->Execute(thread_state_.get(), apc->rundown_routine, rundown_args,
-                              rex::countof(rundown_args));
+                              runtime::countof(rundown_args));
         } else {
-          REXSYS_WARN("RundownAPCs: rundown_routine {:08X} not found",
+          RTSYS_WARN("RundownAPCs: rundown_routine {:08X} not found",
                       uint32_t(apc->rundown_routine));
         }
       }
@@ -859,17 +859,17 @@ void XThread::SetPriority(int32_t increment) {
   // which surfaced as silent-block audio crackle).
   int32_t target_priority = 0;
   if (increment >= 15) {
-    target_priority = rex::thread::ThreadPriority::kHighest;
+    target_priority = runtime::thread::ThreadPriority::kHighest;
   } else if (increment >= 1) {
-    target_priority = rex::thread::ThreadPriority::kAboveNormal;
+    target_priority = runtime::thread::ThreadPriority::kAboveNormal;
   } else if (increment <= -15) {
-    target_priority = rex::thread::ThreadPriority::kLowest;
+    target_priority = runtime::thread::ThreadPriority::kLowest;
   } else if (increment <= -1) {
-    target_priority = rex::thread::ThreadPriority::kBelowNormal;
+    target_priority = runtime::thread::ThreadPriority::kBelowNormal;
   } else {
-    target_priority = rex::thread::ThreadPriority::kNormal;
+    target_priority = runtime::thread::ThreadPriority::kNormal;
   }
-  if (!REXCVAR_GET(ignore_thread_priorities)) {
+  if (!RTCVAR_GET(ignore_thread_priorities)) {
     thread_->set_priority(target_priority);
   }
 }
@@ -910,12 +910,12 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
     pcr.prcb_data.current_cpu = cpu_index;
   }
 
-  if (rex::thread::logical_processor_count() >= 6) {
-    if (!REXCVAR_GET(ignore_thread_affinities)) {
+  if (runtime::thread::logical_processor_count() >= 6) {
+    if (!RTCVAR_GET(ignore_thread_affinities)) {
       thread_->set_affinity_mask(uint64_t(1) << cpu_index);
     }
   } else {
-    REXSYS_WARN("Too few processor cores - scheduling will be wonky");
+    RTSYS_WARN("Too few processor cores - scheduling will be wonky");
   }
 }
 
@@ -947,14 +947,14 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
   auto guest_thread = guest_object<X_KTHREAD>();
   uint32_t unused_host_suspend_count = 0;
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   uint8_t previous_suspend_count =
       reinterpret_cast<std::atomic_uint8_t*>(&guest_thread->suspend_count)->fetch_sub(1);
   if (out_suspend_count) {
     *out_suspend_count = previous_suspend_count;
   }
   return thread_->Resume(&unused_host_suspend_count) ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
-#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#elif RT_PLATFORM_LINUX || RT_PLATFORM_MAC
   bool should_resume_host = false;
   {
     std::lock_guard<std::mutex> lock(suspend_mutex_);
@@ -1002,7 +1002,7 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
   return thread_->Suspend(&unused_host_suspend_count) ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
 }
 
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#if RT_PLATFORM_LINUX || RT_PLATFORM_MAC
 uint32_t XThread::SelfSuspend() {
   auto guest_thread = guest_object<X_KTHREAD>();
   std::unique_lock<std::mutex> lock(suspend_mutex_);
@@ -1031,33 +1031,33 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
   CheckTitleTermination();
   if (alertable) {
     auto left = std::chrono::milliseconds(timeout_ms);
-    rex::thread::SleepResult result;
+    runtime::thread::SleepResult result;
     do {
       const auto step = WaitSlice(left);
-      result = rex::thread::AlertableSleep(step);
+      result = runtime::thread::AlertableSleep(step);
       CheckTitleTermination();
       left -= step;
-    } while (result == rex::thread::SleepResult::kSuccess && left.count() > 0);
+    } while (result == runtime::thread::SleepResult::kSuccess && left.count() > 0);
     switch (result) {
       default:
-      case rex::thread::SleepResult::kSuccess:
+      case runtime::thread::SleepResult::kSuccess:
         return X_STATUS_SUCCESS;
-      case rex::thread::SleepResult::kAlerted:
+      case runtime::thread::SleepResult::kAlerted:
         return X_STATUS_USER_APC;
     }
   } else {
     if (timeout_ms == 0) {
       // priority_ est à l'échelle invitée (0 = normale) : la comparer à ThreadPriority (valeurs hôte, POSIX kBelowNormal = 8)
-      // faisait dormir 100 µs presque tous les fils sous Linux au lieu de céder la main (rexglue a114a9b6).
+      // faisait dormir 100 µs presque tous les fils sous Linux au lieu de céder la main (runtime a114a9b6).
       if (priority_ < 0) {
-        rex::thread::Sleep(std::chrono::microseconds(100));
+        runtime::thread::Sleep(std::chrono::microseconds(100));
       } else {
-        rex::thread::MaybeYield();
+        runtime::thread::MaybeYield();
       }
     } else {
       for (auto left = std::chrono::milliseconds(timeout_ms); left.count() > 0;) {
         const auto step = WaitSlice(left);
-        rex::thread::Sleep(step);
+        runtime::thread::Sleep(step);
         CheckTitleTermination();
         left -= step;
       }
@@ -1331,14 +1331,14 @@ bool XThread::Save(stream::ByteStream* stream) {
     return false;
   }
 
-  REXSYS_DEBUG("XThread {:08X} serializing...", handle());
+  RTSYS_DEBUG("XThread {:08X} serializing...", handle());
 
   uint32_t pc = 0;
   if (running_) {
-    // TODO(tomc): do we need rexglue-compatible thread serialization?
+    // TODO(tomc): do we need runtime-compatible thread serialization?
     //             ideally any previous use for this (multi-dvds) are reworked in recomp to be
     //             single xex
-    REXSYS_WARN("XThread {:08X} serialization not implemented", handle());
+    RTSYS_WARN("XThread {:08X} serialization not implemented", handle());
     return false;
   }
 
@@ -1384,11 +1384,11 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state, stream::ByteStre
   }
 
   if (stream->Read<uint32_t>() != kThreadSaveSignature) {
-    REXSYS_ERROR("Could not restore XThread - invalid magic!");
+    RTSYS_ERROR("Could not restore XThread - invalid magic!");
     return nullptr;
   }
 
-  REXSYS_DEBUG("XThread {:08X}", thread->handle());
+  RTSYS_DEBUG("XThread {:08X}", thread->handle());
 
   thread->thread_name_ = stream->Read<std::string>();
 
@@ -1411,7 +1411,7 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state, stream::ByteStre
   kernel_state->RegisterThread(thread);
 
   // Create thread state
-  thread->thread_state_ = std::make_unique<runtime::ThreadState>(
+  thread->thread_state_ = std::make_unique<exec::ThreadState>(
       thread->thread_id_, thread->stack_base_, thread->pcr_address_, kernel_state->memory());
 
   if (state.is_running) {
@@ -1421,13 +1421,13 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state, stream::ByteStre
     // Always retain when starting - the thread owns itself until exited.
     thread->RetainHandle();
 
-    rex::thread::Thread::CreationParameters params;
+    runtime::thread::Thread::CreationParameters params;
     params.create_suspended = true;  // Not done restoring yet.
     params.stack_size = 16_MiB;
-    thread->thread_ = rex::thread::Thread::Create(params, [thread, state]() {
+    thread->thread_ = runtime::thread::Thread::Create(params, [thread, state]() {
       // Set thread ID override. This is used by logging.
-      rex::thread::set_current_thread_id(thread->handle());
-      runtime::ThreadState::Bind(thread->thread_state_.get());
+      runtime::thread::set_current_thread_id(thread->handle());
+      exec::ThreadState::Bind(thread->thread_state_.get());
 
       // Set name immediately, if we have one.
       thread->thread_->set_name(thread->name());
@@ -1449,7 +1449,7 @@ object_ref<XThread> XThread::Restore(KernelState* kernel_state, stream::ByteStre
 
       // TODO(tomc): do we need this? threads would need different restoration approach
       //             see XThread::Save
-      REXSYS_ERROR("Thread restore not implemented");
+      RTSYS_ERROR("Thread restore not implemented");
       (void)state;
 
       current_xthread_tls_ = nullptr;
@@ -1475,7 +1475,7 @@ XHostThread::XHostThread(KernelState* kernel_state, uint32_t stack_size, uint32_
 }
 
 void XHostThread::Execute() {
-  REXSYS_DEBUG("XThread::Execute thid {} (handle={:08X}, '{}', native={:08X}, <host>)", thread_id_,
+  RTSYS_DEBUG("XThread::Execute thid {} (handle={:08X}, '{}', native={:08X}, <host>)", thread_id_,
                handle(), thread_name_, thread_->system_id());
 
   // Let the kernel know we are starting.
@@ -1492,4 +1492,4 @@ void XHostThread::Execute() {
   Exit(ret);
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

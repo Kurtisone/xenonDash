@@ -10,16 +10,16 @@
 
 #include <limits>
 
-#include <rex/codegen/binary_view.h>
-#include <rex/logging.h>
+#include <runtime/codegen/binary_view.h>
+#include <runtime/logging.h>
 
 #include "codegen_logging.h"
-#include <rex/system/binary_types.h>
-#include <rex/system/module.h>
+#include <runtime/system/binary_types.h>
+#include <runtime/system/module.h>
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
-BinaryView BinaryView::fromModule(const runtime::Module& module) {
+BinaryView BinaryView::fromModule(const exec::Module& module) {
   BinaryView view;
 
   // Copy metadata
@@ -34,7 +34,7 @@ BinaryView BinaryView::fromModule(const runtime::Module& module) {
   // The import thunk table (and export table after it) extends to end of .text
   uint32_t minImportAddr = std::numeric_limits<uint32_t>::max();
   for (const auto& sym : module.binary_symbols()) {
-    if (sym.type == runtime::BinarySymbolType::Import) {
+    if (sym.type == exec::BinarySymbolType::Import) {
       // Copy symbol for Register phase to use
       view.importSymbols_.push_back(ImportSymbol{.address = sym.address, .name = sym.name});
 
@@ -46,20 +46,20 @@ BinaryView BinaryView::fromModule(const runtime::Module& module) {
   }
   if (minImportAddr != std::numeric_limits<uint32_t>::max()) {
     view.importThunkTableStart_ = minImportAddr;
-    REXCODEGEN_DEBUG("BinaryView: import thunk table starts at 0x{:08X}", minImportAddr);
+    RTCODEGEN_DEBUG("BinaryView: import thunk table starts at 0x{:08X}", minImportAddr);
 
     // Find section containing the import thunk table to determine end of import/export range
     for (const auto& section : module.binary_sections()) {
       uint32_t sectionEnd = section.virtual_address + section.virtual_size;
       if (minImportAddr >= section.virtual_address && minImportAddr < sectionEnd) {
         view.importExportRangeEnd_ = sectionEnd;
-        REXCODEGEN_DEBUG("BinaryView: import/export range ends at 0x{:08X} (end of {} section)",
+        RTCODEGEN_DEBUG("BinaryView: import/export range ends at 0x{:08X} (end of {} section)",
                          view.importExportRangeEnd_, section.name);
         break;
       }
     }
   }
-  REXCODEGEN_DEBUG("BinaryView: copied {} import symbols", view.importSymbols_.size());
+  RTCODEGEN_DEBUG("BinaryView: copied {} import symbols", view.importSymbols_.size());
 
   // Copy section data
   const auto& binarySections = module.binary_sections();
@@ -71,12 +71,12 @@ BinaryView BinaryView::fromModule(const runtime::Module& module) {
   for (const auto& section : binarySections) {
     // Skip sections not mapped into memory
     if (!section.host_data || section.virtual_size == 0) {
-      REXCODEGEN_DEBUG("BinaryView: skipping unmapped section '{}'", section.name);
+      RTCODEGEN_DEBUG("BinaryView: skipping unmapped section '{}'", section.name);
       continue;
     }
     // Skip sections that extend beyond the loaded image
     if (section.virtual_address + section.virtual_size > imageEnd) {
-      REXCODEGEN_DEBUG("BinaryView: skipping section '{}' (extends past image end 0x{:08X})",
+      RTCODEGEN_DEBUG("BinaryView: skipping section '{}' (extends past image end 0x{:08X})",
                        section.name, imageEnd);
       continue;
     }
@@ -94,11 +94,11 @@ BinaryView BinaryView::fromModule(const runtime::Module& module) {
                                          .data = view.sectionData_.back().data(),
                                          .executable = section.executable});
 
-    REXCODEGEN_DEBUG("BinaryView: section '{}' at 0x{:08X} size 0x{:X} exec={}", section.name,
+    RTCODEGEN_DEBUG("BinaryView: section '{}' at 0x{:08X} size 0x{:X} exec={}", section.name,
                      section.virtual_address, section.virtual_size, section.executable);
   }
 
-  REXCODEGEN_DEBUG("BinaryView: loaded {} sections, base=0x{:08X}, size=0x{:X}",
+  RTCODEGEN_DEBUG("BinaryView: loaded {} sections, base=0x{:08X}, size=0x{:X}",
                    view.sections_.size(), view.baseAddress_, view.imageSize_);
 
   return view;
@@ -138,4 +138,4 @@ const SectionView* BinaryView::findSectionByName(std::string_view name) const {
   return nullptr;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

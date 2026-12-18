@@ -36,7 +36,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
 #include "device.h"
 #include "device_layout.h"
@@ -157,7 +157,7 @@ bool EnsureCore() {
   if (g.core) return true;
   if (g.init_tried) return false;
   g.init_tried = true;
-  auto* memory = rex::system::kernel_memory();
+  auto* memory = runtime::system::kernel_memory();
   g.watcher = std::make_unique<ngpu::PhysicalWriteWatcher>(memory);
   auto core = std::make_unique<ng::Core>();
   ng::Profile profile;  // aucune echelle de scene ni liste d'interface
@@ -420,7 +420,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
           std::snprintf(name, sizeof name, "%s_%08X.pgm", td, t.address);
           if (FILE* f = std::fopen(name, "wb")) {
             std::fprintf(f, "P5\n%u %u\n255\n", t.width, t.height);
-            const uint8_t* mem = rex::system::kernel_memory()->TranslatePhysical(0) + t.address;
+            const uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(0) + t.address;
             for (uint32_t y = 0; y < t.height; ++y) std::fwrite(mem + y * t.pitch, 1, t.width, f);
             std::fclose(f);
           }
@@ -508,7 +508,7 @@ void PublishOverlay() {
     // Guide n'empile plus qu'un niveau (XamSceneAboveRest, dash_xam_redirect.cpp).
     uint32_t ui_mask = 0, depth = 0;
     bool above_rest = false;
-    if (auto* ks = rex::system::kernel_state()) {
+    if (auto* ks = runtime::system::kernel_state()) {
       const uint8_t* membase = ks->memory()->virtual_membase();
       const auto* st = reinterpret_cast<const volatile uint32_t*>(membase + 0x81BFCAE8u);
       ui_mask = __builtin_bswap32(st[0]);
@@ -518,7 +518,7 @@ void PublishOverlay() {
     static const bool keep_chrome = std::getenv("DASH_HUD_CHROME") != nullptr;
     if (!keep_chrome && ui_mask == 0 && !above_rest) visible = false;
     // Boîte d'erreur de démarrage (ProcessDump.Xex absent) : jamais montrée.
-    if (auto* ks = rex::system::kernel_state(); ks && dash::xamredir::BootErrorBoxPending(ks->memory()->virtual_membase()) &&
+    if (auto* ks = runtime::system::kernel_state(); ks && dash::xamredir::BootErrorBoxPending(ks->memory()->virtual_membase()) &&
         !std::getenv("DASH_HUD_MSGBOX_KEEP"))
       visible = has_pixels = false;
     if (std::getenv("DASH_HUD_STATS") && (g.frames % 60 == 1 || Evlog()))
@@ -572,7 +572,7 @@ void PublishOverlay() {
   // integrera la pause des titres.
   if (changed && std::getenv("DASH_HUD_NOTIFY")) {
     std::fprintf(stderr, "[hud] HUD %s (image %llu)\n", visible ? "affiche" : "masque", (unsigned long long)g.frames);
-    rex::system::kernel_state()->BroadcastNotification(rex::system::XNotificationID(0x00000009), visible ? 1 : 0);
+    runtime::system::kernel_state()->BroadcastNotification(runtime::system::XNotificationID(0x00000009), visible ? 1 : 0);
   }
 }
 

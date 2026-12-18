@@ -6,37 +6,37 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <filesystem>
 #include <string>
 
-#include <rex/logging.h>
-#include <rex/platform/env.h>
-#include <rex/ui/vulkan/spirv_tools_context.h>
+#include <runtime/logging.h>
+#include <runtime/platform/env.h>
+#include <runtime/ui/vulkan/spirv_tools_context.h>
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
 #include "vulkan_moltenvk.h"
 #endif
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
 bool SpirvToolsContext::Initialize(unsigned int spirv_version) {
   std::filesystem::path library_path;
 
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   const MacOSVulkanRuntimePaths macos_runtime_paths = DetectMacOSVulkanRuntimePaths();
   ConfigureMacOSVulkanEnvironment(macos_runtime_paths);
   library_path = macos_runtime_paths.spirv_tools_library;
 #endif
 
   if (library_path.empty()) {
-    auto vulkan_sdk_env = rex::platform::env::get("VULKAN_SDK");
+    auto vulkan_sdk_env = runtime::platform::env::get("VULKAN_SDK");
     if (!vulkan_sdk_env.has_value() || vulkan_sdk_env->empty()) {
-      REXLOG_INFO("SPIRV-Tools: No Vulkan SDK found; SPIR-V validation is disabled");
+      RTLOG_INFO("SPIRV-Tools: No Vulkan SDK found; SPIR-V validation is disabled");
       Shutdown();
       return false;
     }
@@ -45,7 +45,7 @@ bool SpirvToolsContext::Initialize(unsigned int spirv_version) {
   }
 
   if (!library_.Load(library_path)) {
-    REXLOG_INFO("SPIRV-Tools: Failed to load {}; SPIR-V validation is disabled",
+    RTLOG_INFO("SPIRV-Tools: Failed to load {}; SPIR-V validation is disabled",
                 library_path.string());
     Shutdown();
     return false;
@@ -54,7 +54,7 @@ bool SpirvToolsContext::Initialize(unsigned int spirv_version) {
       !LoadLibraryFunction(fn_spvContextDestroy_, "spvContextDestroy") ||
       !LoadLibraryFunction(fn_spvValidateBinary_, "spvValidateBinary") ||
       !LoadLibraryFunction(fn_spvDiagnosticDestroy_, "spvDiagnosticDestroy")) {
-    REXLOG_ERROR("SPIRV-Tools: Failed to get library function pointers");
+    RTLOG_ERROR("SPIRV-Tools: Failed to get library function pointers");
     Shutdown();
     return false;
   }
@@ -70,7 +70,7 @@ bool SpirvToolsContext::Initialize(unsigned int spirv_version) {
   }
   context_ = fn_spvContextCreate_(target_env);
   if (!context_) {
-    REXLOG_ERROR("SPIRV-Tools: Failed to create a Vulkan 1.0 context");
+    RTLOG_ERROR("SPIRV-Tools: Failed to create a Vulkan 1.0 context");
     Shutdown();
     return false;
   }
@@ -106,4 +106,4 @@ spv_result_t SpirvToolsContext::Validate(const uint32_t* words, size_t num_words
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

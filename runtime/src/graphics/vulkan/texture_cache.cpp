@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -17,65 +17,65 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/bit.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/pipeline/texture/util.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
-#include <rex/graphics/vulkan/texture_cache.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/perf/counter.h>
-#include <rex/ui/vulkan/mem_alloc.h>
-#include <rex/ui/vulkan/ui_samplers.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/bit.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/pipeline/texture/util.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/deferred_command_buffer.h>
+#include <runtime/graphics/vulkan/texture_cache.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/perf/counter.h>
+#include <runtime/ui/vulkan/mem_alloc.h>
+#include <runtime/ui/vulkan/ui_samplers.h>
+#include <runtime/ui/vulkan/util.h>
 
-REXCVAR_DEFINE_BOOL(non_seamless_cube_map, false, "GPU", "Use non-seamless cube map sampling");
-REXCVAR_DEFINE_BOOL(vulkan_scaled_resolve_write_barrier_overlap_only, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(non_seamless_cube_map, false, "GPU", "Use non-seamless cube map sampling");
+RTCVAR_DEFINE_BOOL(vulkan_scaled_resolve_write_barrier_overlap_only, false, "GPU/Vulkan",
                     "Skip consecutive scaled resolve write barriers when destination ranges do "
                     "not overlap")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vulkan_debug_log_3d_as_2d_remaining, 0, "GPU/Vulkan",
+RTCVAR_DEFINE_INT32(vulkan_debug_log_3d_as_2d_remaining, 0, "GPU/Vulkan",
                      "Log scaled 3D-as-2D texture wrapper usage")
     .range(0, 10000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload)
     .debug_only();
 
-REXCVAR_DEFINE_BOOL(vulkan_texel_buffer_texture_loads, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_texel_buffer_texture_loads, false, "GPU/Vulkan",
                     "Read guest texture data through uniform texel buffers instead of raw "
                     "storage buffer loads where a texel-buffer variant of the load shader is "
                     "available - much faster for the tiled access pattern on some hosts, but "
                     "reported to regress badly on others; off by default")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_uncompressed_textures, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_uncompressed_textures, false, "GPU/Vulkan",
                     "Create textures mutable, which keeps tiled mobile GPUs from compressing them: uploading "
                     "to compressed images is very slow with some drivers");
-REXCVAR_DEFINE_BOOL(vulkan_storage_image_texture_loads, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_storage_image_texture_loads, false, "GPU/Vulkan",
                     "Write guest texture data directly from the load shader through a storage "
                     "image where a variant of the load shader is available, instead of going "
                     "through an intermediate buffer and a buffer-to-image copy - the copy is "
                     "several times slower than device bandwidth on some hosts, but reported to "
                     "regress badly on others; off by default")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 namespace {
 
 bool Consume3DAs2DLogBudget() {
-  const int32_t remaining = REXCVAR_GET(vulkan_debug_log_3d_as_2d_remaining);
+  const int32_t remaining = RTCVAR_GET(vulkan_debug_log_3d_as_2d_remaining);
   if (remaining <= 0) {
     return false;
   }
-  REXCVAR_SET(vulkan_debug_log_3d_as_2d_remaining, remaining - 1);
+  RTCVAR_SET(vulkan_debug_log_3d_as_2d_remaining, remaining - 1);
   return true;
 }
 
@@ -848,7 +848,7 @@ void VulkanTextureCache::BeginSubmission(uint64_t new_submission_index) {
     VkImage null_images[] = {null_image_2d_array_cube_, null_image_3d_};
     VkImageSubresourceRange null_image_subresource_range(
         ui::vulkan::util::InitializeSubresourceRange());
-    for (size_t i = 0; i < rex::countof(null_images); ++i) {
+    for (size_t i = 0; i < runtime::countof(null_images); ++i) {
       command_processor_.PushImageMemoryBarrier(
           null_images[i], null_image_subresource_range, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
           VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -858,12 +858,12 @@ void VulkanTextureCache::BeginSubmission(uint64_t new_submission_index) {
     command_processor_.SubmitBarriers(true);
     DeferredCommandBuffer& command_buffer = command_processor_.deferred_command_buffer();
     VkClearColorValue null_image_clear_color = kInvalidTextureFetchFallbackColor;
-    for (size_t i = 0; i < rex::countof(null_images); ++i) {
+    for (size_t i = 0; i < runtime::countof(null_images); ++i) {
       command_buffer.CmdVkClearColorImage(null_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                           &null_image_clear_color, 1,
                                           &null_image_subresource_range);
     }
-    for (size_t i = 0; i < rex::countof(null_images); ++i) {
+    for (size_t i = 0; i < runtime::countof(null_images); ++i) {
       command_processor_.PushImageMemoryBarrier(
           null_images[i], null_image_subresource_range, VK_PIPELINE_STAGE_TRANSFER_BIT,
           guest_shader_pipeline_stages_, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
@@ -888,10 +888,10 @@ void VulkanTextureCache::EndFrame() {
       continue;
     }
     if (!unsupported_header_written) {
-      REXGPU_ERROR("Unsupported texture formats used in the frame:");
+      RTGPU_ERROR("Unsupported texture formats used in the frame:");
       unsupported_header_written = true;
     }
-    REXGPU_ERROR("* {}{}{}{}", FormatInfo::Get(xenos::TextureFormat(i))->name,
+    RTGPU_ERROR("* {}{}{}{}", FormatInfo::Get(xenos::TextureFormat(i))->name,
                  unsupported_features & kUnsupportedResourceBit ? " resource" : "",
                  unsupported_features & kUnsupportedUnormBit ? " unsigned" : "",
                  unsupported_features & kUnsupportedSnormBit ? " signed" : "");
@@ -907,10 +907,10 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
   TextureCache::RequestTextures(used_texture_mask);
 
   // Pre-create 3D-as-2D wrappers while still in texture request phase.
-  if (REXCVAR_GET(gpu_3d_to_2d_texture)) {
+  if (RTCVAR_GET(gpu_3d_to_2d_texture)) {
     uint32_t textures_3d = used_texture_mask;
     uint32_t index_3d;
-    while (rex::bit_scan_forward(textures_3d, &index_3d)) {
+    while (runtime::bit_scan_forward(textures_3d, &index_3d)) {
       textures_3d &= ~(uint32_t(1) << index_3d);
       const TextureBinding* binding = GetValidTextureBinding(index_3d);
       if (!binding || binding->key.dimension != xenos::DataDimension::k3D) {
@@ -935,7 +935,7 @@ void VulkanTextureCache::RequestTextures(uint32_t used_texture_mask) {
                        new_layout);
   uint32_t textures_remaining = used_texture_mask;
   uint32_t index;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &index)) {
     textures_remaining &= ~(uint32_t(1) << index);
     const TextureBinding* binding = GetValidTextureBinding(index);
     if (!binding) {
@@ -999,7 +999,7 @@ VkImageView VulkanTextureCache::GetActiveBindingOrNullImageView(uint32_t fetch_c
             use_signed, binding->host_swizzle);
         if (Consume3DAs2DLogBudget()) {
           const TextureKey& key = texture->key();
-          REXGPU_WARN(
+          RTGPU_WARN(
               "Vulkan 3D-as-2D binding: fetch={}, signed={}, scaled={}, {}x{}x{}, format={}, "
               "view={:016X}",
               fetch_constant_index, use_signed, bool(key.scaled_resolve), key.GetWidth(),
@@ -1040,7 +1040,7 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
   uint32_t filters = uint32_t(binding.mag_filter) | (uint32_t(binding.min_filter) << 8) |
                      (uint32_t(binding.mip_filter) << 16) |
                      (uint32_t(binding.aniso_filter) << 24) | (UINT32_C(1) << 31);
-  int32_t anisotropic_override = REXCVAR_GET(anisotropic_override);
+  int32_t anisotropic_override = RTCVAR_GET(anisotropic_override);
   uint32_t hash = filters;
   for (uint32_t dword : fetch_dwords) {
     hash = (hash ^ dword) * UINT32_C(0x9E3779B1);
@@ -1126,7 +1126,7 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::ComputeSamplerParamete
                                                  &mip_min_level, &mip_max_level);
   parameters.mip_min_level = mip_min_level;
   bool has_mips = mip_max_level > mip_min_level;
-  int32_t anisotropic_override = REXCVAR_GET(anisotropic_override);
+  int32_t anisotropic_override = RTCVAR_GET(anisotropic_override);
   if (anisotropic_override > -1 && anisotropic_override < 6 && has_mips &&
       !parameters.mip_base_map && min_mag_linear && mip_filter_bilinear_or_trilinear) {
     aniso_filter = xenos::AnisoFilter(anisotropic_override);
@@ -1221,7 +1221,7 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
   // GetSamplerParameters.
   VkSamplerCreateInfo sampler_create_info = {};
   sampler_create_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-  if (vulkan_device->properties().nonSeamlessCubeMap && REXCVAR_GET(non_seamless_cube_map)) {
+  if (vulkan_device->properties().nonSeamlessCubeMap && RTCVAR_GET(non_seamless_cube_map)) {
     sampler_create_info.flags |= VK_SAMPLER_CREATE_NON_SEAMLESS_CUBE_MAP_BIT_EXT;
   }
   sampler_create_info.magFilter = parameters.mag_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -1296,11 +1296,11 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
         if (!custom_border_color_fallback_logged) {
           custom_border_color_fallback_logged = true;
           if (!custom_border_colors_supported) {
-            REXGPU_WARN(
+            RTGPU_WARN(
                 "VulkanTextureCache: VK_EXT_custom_border_color support is unavailable; "
                 "falling back to transparent black for YCbCr border color sampling");
           } else {
-            REXGPU_WARN(
+            RTGPU_WARN(
                 "VulkanTextureCache: maxCustomBorderColorSamplers limit ({}) reached; "
                 "falling back to transparent black for additional YCbCr border samplers",
                 vulkan_device->properties().maxCustomBorderColorSamplers);
@@ -1315,7 +1315,7 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
   }
   VkSampler vulkan_sampler;
   if (dfn.vkCreateSampler(device, &sampler_create_info, nullptr, &vulkan_sampler) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanTextureCache: Failed to create the sampler for parameters "
         "0x{:08X}",
         parameters.value);
@@ -1554,7 +1554,7 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
         storage_capable = true;
         break;
       case VK_FORMAT_R8_UNORM:
-        storage_capable = REXCVAR_GET(vulkan_storage_image_texture_loads);
+        storage_capable = RTCVAR_GET(vulkan_storage_image_texture_loads);
         break;
       default:
         break;
@@ -1567,7 +1567,7 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
   image_create_info.pNext = nullptr;
   image_create_info.flags = 0;
   // Qualcomm's driver allocates kernel memory for each copy into a compressed image; a mutable image isn't compressed.
-  if (formats[1] != VK_FORMAT_UNDEFINED || storage_capable || REXCVAR_GET(vulkan_uncompressed_textures)) {
+  if (formats[1] != VK_FORMAT_UNDEFINED || storage_capable || RTCVAR_GET(vulkan_uncompressed_textures)) {
     image_create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
   }
   if (key.dimension == xenos::DataDimension::kCube) {
@@ -1671,17 +1671,17 @@ void VulkanTextureCache::DebugLogTeamProfileBackgroundGpuEvent(
   const bool is_binding_event = std::string_view(action).starts_with("binding") ||
                                 std::string_view(action).starts_with("view");
   const int32_t remaining = is_binding_event
-                                ? REXCVAR_GET(
+                                ? RTCVAR_GET(
                                       vulkan_debug_log_team_profile_background_bindings_remaining)
-                                : REXCVAR_GET(
+                                : RTCVAR_GET(
                                       vulkan_debug_log_team_profile_background_candidates_remaining);
   if (remaining <= 0) {
     return;
   }
   if (is_binding_event) {
-    REXCVAR_SET(vulkan_debug_log_team_profile_background_bindings_remaining, remaining - 1);
+    RTCVAR_SET(vulkan_debug_log_team_profile_background_bindings_remaining, remaining - 1);
   } else {
-    REXCVAR_SET(vulkan_debug_log_team_profile_background_candidates_remaining, remaining - 1);
+    RTCVAR_SET(vulkan_debug_log_team_profile_background_candidates_remaining, remaining - 1);
   }
 
   const VulkanTexture& vulkan_texture = static_cast<const VulkanTexture&>(texture);
@@ -1689,7 +1689,7 @@ void VulkanTextureCache::DebugLogTeamProfileBackgroundGpuEvent(
   const HostFormatPair& host_format_pair = GetHostFormatPair(key);
   const VkFormat unsigned_format = host_format_pair.format_unsigned.format;
   const VkFormat signed_format = host_format_pair.format_signed.format;
-  REXGPU_WARN(
+  RTGPU_WARN(
       "Team profile BG Vulkan texture trace: action={}, fetch={}, signed_view={}, scaled={}, "
       "base={:08X}+{:X}, mips={:08X}+{:X}, image={:016X}, view={:016X}, usage={}, "
       "host_swizzle={:03X}, host_formats=({}, {}), host_swizzle_pair={:03X}",
@@ -1722,7 +1722,7 @@ VkPipeline VulkanTextureCache::GetLoadPipelineScaledTexelBuffer(LoadShaderIndex 
   std::string compile_error;
   if (!command_processor_.CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, source, spirv,
                                              compile_error)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanTextureCache: Failed to compile the texel-buffer load shader (index {}): {}",
         uint32_t(load_shader), compile_error);
     return VK_NULL_HANDLE;
@@ -1731,10 +1731,10 @@ VkPipeline VulkanTextureCache::GetLoadPipelineScaledTexelBuffer(LoadShaderIndex 
       command_processor_.GetVulkanDevice(), load_pipeline_layout_texel_, spirv.data(),
       sizeof(uint32_t) * spirv.size());
   if (pipeline == VK_NULL_HANDLE) {
-    REXGPU_WARN("VulkanTextureCache: Failed to create the texel-buffer load pipeline (index {})",
+    RTGPU_WARN("VulkanTextureCache: Failed to create the texel-buffer load pipeline (index {})",
                 uint32_t(load_shader));
   } else {
-    REXGPU_INFO("VulkanTextureCache: Texel-buffer load pipeline created (index {})",
+    RTGPU_INFO("VulkanTextureCache: Texel-buffer load pipeline created (index {})",
                 uint32_t(load_shader));
   }
   load_pipelines_scaled_texel_[load_shader] = pipeline;
@@ -1774,7 +1774,7 @@ VkPipeline VulkanTextureCache::GetLoadPipelineScaledStorageDest(LoadShaderIndex 
   std::string compile_error;
   if (!command_processor_.CompileGlslToSpirv(VK_SHADER_STAGE_COMPUTE_BIT, source, spirv,
                                              compile_error)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanTextureCache: Failed to compile the storage-image load shader (index {}): {}",
         uint32_t(load_shader), compile_error);
     return VK_NULL_HANDLE;
@@ -1783,10 +1783,10 @@ VkPipeline VulkanTextureCache::GetLoadPipelineScaledStorageDest(LoadShaderIndex 
       command_processor_.GetVulkanDevice(), load_pipeline_layout_storage_dest_, spirv.data(),
       sizeof(uint32_t) * spirv.size());
   if (pipeline == VK_NULL_HANDLE) {
-    REXGPU_WARN("VulkanTextureCache: Failed to create the storage-image load pipeline (index {})",
+    RTGPU_WARN("VulkanTextureCache: Failed to create the storage-image load pipeline (index {})",
                 uint32_t(load_shader));
   } else {
-    REXGPU_INFO("VulkanTextureCache: Storage-image load pipeline created (index {})",
+    RTGPU_INFO("VulkanTextureCache: Storage-image load pipeline created (index {})",
                 uint32_t(load_shader));
   }
   load_pipelines_scaled_storage_dest_[load_shader] = pipeline;
@@ -1879,7 +1879,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
   // pattern on some hosts. Falls back to the storage buffer pipeline if the
   // source ranges can't be expressed as texel buffer views.
   VkPipeline pipeline_texel = VK_NULL_HANDLE;
-  if (texture_key.scaled_resolve && REXCVAR_GET(vulkan_texel_buffer_texture_loads)) {
+  if (texture_key.scaled_resolve && RTCVAR_GET(vulkan_texel_buffer_texture_loads)) {
     pipeline_texel = GetLoadPipelineScaledTexelBuffer(load_shader);
   }
   const LoadShaderInfo& load_shader_info = GetLoadShaderInfo(load_shader);
@@ -1996,7 +1996,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
       level_guest_z_extent_texels = std::max(depth >> level, UINT32_C(1));
     }
     level_host_layout.x_pitch_blocks =
-        rex::round_up((level_guest_x_extent_texels_unscaled * texture_resolution_scale_x +
+        runtime::round_up((level_guest_x_extent_texels_unscaled * texture_resolution_scale_x +
                        (host_block_width - 1)) /
                           host_block_width,
                       host_x_blocks_per_thread);
@@ -2031,12 +2031,12 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
   // unpacked textures with 32-bit-class host formats only.
   VkPipeline pipeline_storage_dest = VK_NULL_HANDLE;
   VkDescriptorSet descriptor_set_dest_storage = VK_NULL_HANDLE;
-  if (REXCVAR_GET(vulkan_storage_image_texture_loads)) {
+  if (RTCVAR_GET(vulkan_storage_image_texture_loads)) {
     static int storage_dest_fallback_logs_remaining = 8;
     auto log_storage_fallback = [&](const char* reason) {
       if (storage_dest_fallback_logs_remaining > 0) {
         --storage_dest_fallback_logs_remaining;
-        REXGPU_INFO(
+        RTGPU_INFO(
             "VulkanTextureCache: storage-image load fallback ({}): load_shader={}, "
             "storage_capable={}, levels={}..{}, packed={}, array={}, {} more logs",
             reason, uint32_t(load_shader), vulkan_texture.image_storage_capable(), level_first,
@@ -2137,7 +2137,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
         source_buffer = scaled_resolve_buffer_;
       } else {
         source_start = start_unscaled;
-        source_range = rex::align(uint64_t(guest_size), uint64_t(source_length_alignment));
+        source_range = runtime::align(uint64_t(guest_size), uint64_t(source_length_alignment));
         if (source_range > uint64_t(SharedMemory::kBufferSize) - source_start) {
           return false;
         }
@@ -2150,7 +2150,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
       if (extra_offset & 15) {
         return false;
       }
-      uint64_t view_range = rex::align(extra_offset + source_range, uint64_t(16));
+      uint64_t view_range = runtime::align(extra_offset + source_range, uint64_t(16));
       if (view_range > max_view_bytes) {
         return false;
       }
@@ -2196,7 +2196,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
       write_descriptor_set_source_base_buffer_info.buffer = scaled_resolve_buffer_;
     } else {
       source_base_start = source_base_start_unscaled;
-      source_base_range = rex::align(uint64_t(vulkan_texture.GetGuestBaseSize()),
+      source_base_range = runtime::align(uint64_t(vulkan_texture.GetGuestBaseSize()),
                                      uint64_t(source_length_alignment));
       if (source_base_range > uint64_t(SharedMemory::kBufferSize) - source_base_start) {
         return false;
@@ -2238,7 +2238,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
       write_descriptor_set_source_mips_buffer_info.buffer = scaled_resolve_buffer_;
     } else {
       source_mips_start = source_mips_start_unscaled;
-      source_mips_range = rex::align(uint64_t(vulkan_texture.GetGuestMipsSize()),
+      source_mips_range = runtime::align(uint64_t(vulkan_texture.GetGuestMipsSize()),
                                      uint64_t(source_length_alignment));
       if (source_mips_range > uint64_t(SharedMemory::kBufferSize) - source_mips_start) {
         return false;
@@ -2283,7 +2283,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
           texture, true, debug_team_profile_mips_serial, debug_team_profile_mips_scaled,
           debug_team_profile_mips_scaled_start, debug_team_profile_mips_scaled_length);
   if (DebugIsTeamProfileBackgroundTexture(texture)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Team profile BG Vulkan upload setup: scaled={}, load_base={}, load_mips={}, "
         "load_shader={}, host_buffer_size={:X}, source_buffer={}, source_base={:X}+{:X}, "
         "source_mips={:X}+{:X}, texture_scale={}x{}, levels={}..{}, packed_level={}",
@@ -2294,7 +2294,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
         level_first, level_last, level_packed);
   }
   if (debug_team_profile_base_overlap || debug_team_profile_mips_overlap) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Team profile BG resolved texture upload: texture_scaled={}, load_base={}, load_mips={}, "
         "{} {}x{}x{} {}, base={:08X}+{:X}, mips={:08X}+{:X}, source_buffer={}, "
         "source_base={:X}+{:X}, source_mips={:X}+{:X}, texture_scale={}x{}, "
@@ -2317,7 +2317,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
   }
   // Attribute the GPU time of the load dispatches (and the barriers around
   // them) to the texture upload profiling bucket.
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kTextureUpload);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kTextureUpload);
 
   if (texture_key.scaled_resolve) {
     UseScaledResolveBufferForRead();
@@ -2476,7 +2476,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
     uint8_t& float_fallback_log_state = float_fallback_log_mask[uint32_t(texture_key.format)];
     if ((float_fallback_log_state & float_fallback_log_bit) == 0) {
       float_fallback_log_state |= float_fallback_log_bit;
-      REXGPU_INFO("VulkanTextureCache: Using two-pass float fallback for format {} ({})",
+      RTGPU_INFO("VulkanTextureCache: Using two-pass float fallback for format {} ({})",
                   FormatInfo::Get(texture_key.format)->name,
                   host_format_is_signed ? "signed" : "unsigned");
     }
@@ -2580,7 +2580,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
 
   // Submit copying from the copy buffer to the host texture.
   // Timed separately from the load dispatches to attribute the upload cost.
-  command_processor_.BeginGpuTimestampedRegion(rex::perf::DrawBucket::kTextureUploadCopy);
+  command_processor_.BeginGpuTimestampedRegion(runtime::perf::DrawBucket::kTextureUploadCopy);
   command_processor_.PushBufferMemoryBarrier(
       scratch_buffer, 0, VK_WHOLE_SIZE,
       scratch_buffer_acquisition.SetStageMask(VK_PIPELINE_STAGE_TRANSFER_BIT),
@@ -2591,7 +2591,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
   VulkanTexture::Usage texture_old_usage =
       vulkan_texture.SetUsage(VulkanTexture::Usage::kTransferDestination);
   if (DebugIsTeamProfileBackgroundTexture(texture)) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "Team profile BG Vulkan upload copy begin: old_usage={}, new_usage=transfer-dst, "
         "scratch_buffer={:016X}, scratch_size={:X}, image={:016X}",
         DebugVulkanTextureUsageName(texture_old_usage), uint64_t(uintptr_t(scratch_buffer)),
@@ -2652,7 +2652,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
         std::max((height * texture_resolution_scale_y) >> level, UINT32_C(1));
     copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
     if (DebugIsTeamProfileBackgroundTexture(texture)) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Team profile BG Vulkan upload copy region: level={}, buffer_offset={:X}, "
           "row_length={}, image_height={}, extent={}x{}x{}, layers={}",
           level, uint64_t(copy_region.bufferOffset), copy_region.bufferRowLength,
@@ -2669,7 +2669,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
 void VulkanTextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) {
   uint32_t bindings_remaining = fetch_constant_mask;
   uint32_t binding_index;
-  while (rex::bit_scan_forward(bindings_remaining, &binding_index)) {
+  while (runtime::bit_scan_forward(bindings_remaining, &binding_index)) {
     bindings_remaining &= ~(UINT32_C(1) << binding_index);
     VulkanTextureBinding& vulkan_binding = vulkan_texture_bindings_[binding_index];
     vulkan_binding.Reset();
@@ -2907,7 +2907,7 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, uint32_t 
   }
   VkImageView view;
   if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &view) != VK_SUCCESS) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanTextureCache: Failed to create an image view for Vulkan format "
         "{} ({}signed) with swizzle 0x{:3X}",
         uint32_t(format), is_signed ? "" : "un", host_swizzle);
@@ -2921,7 +2921,7 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, uint32_t 
 
 VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool is_signed,
                                                                           uint32_t host_swizzle) {
-  if (!REXCVAR_GET(gpu_3d_to_2d_texture)) {
+  if (!RTCVAR_GET(gpu_3d_to_2d_texture)) {
     return VK_NULL_HANDLE;
   }
 
@@ -2956,7 +2956,7 @@ VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool i
       image_create_info.extent.height *= vulkan_texture_cache.draw_resolution_scale_y();
     }
     if (Consume3DAs2DLogBudget()) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "Vulkan 3D-as-2D create: scaled={}, source={}x{}x{}, wrapper={}x{}x1, format={}",
           bool(key().scaled_resolve), key().GetWidth(), key().GetHeight(),
           key().GetDepthOrArraySize(), image_create_info.extent.width,
@@ -2980,7 +2980,7 @@ VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool i
     VmaAllocation allocation_2d;
     if (vmaCreateImage(vulkan_texture_cache.vma_allocator_, &image_create_info,
                        &allocation_create_info, &image_2d, &allocation_2d, nullptr) != VK_SUCCESS) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to create 3D-as-2D wrapper image");
+      RTGPU_ERROR("VulkanTextureCache: Failed to create 3D-as-2D wrapper image");
       return VK_NULL_HANDLE;
     }
 
@@ -2992,12 +2992,12 @@ VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool i
     texture_3d_as_2d_->SetForceLoad3DTiling(true);
 
     if (!vulkan_texture_cache.LoadTextureData(*texture_3d_as_2d_)) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to load 3D-as-2D wrapper data");
+      RTGPU_ERROR("VulkanTextureCache: Failed to load 3D-as-2D wrapper data");
       texture_3d_as_2d_.reset();
       return VK_NULL_HANDLE;
     }
     if (Consume3DAs2DLogBudget()) {
-      REXGPU_WARN("Vulkan 3D-as-2D load complete: scaled={}, wrapper_image={:016X}",
+      RTGPU_WARN("Vulkan 3D-as-2D load complete: scaled={}, wrapper_image={:016X}",
                   bool(key().scaled_resolve),
                   uint64_t(uintptr_t(texture_3d_as_2d_->image())));
     }
@@ -3043,11 +3043,11 @@ VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool i
   view_create_info.subresourceRange.layerCount = 1;
 
   if (dfn.vkCreateImageView(device, &view_create_info, nullptr, &cached_view) != VK_SUCCESS) {
-    REXGPU_ERROR("VulkanTextureCache: Failed to create 3D-as-2D wrapper image view");
+    RTGPU_ERROR("VulkanTextureCache: Failed to create 3D-as-2D wrapper image view");
     return VK_NULL_HANDLE;
   }
   if (Consume3DAs2DLogBudget()) {
-    REXGPU_WARN("Vulkan 3D-as-2D view create: signed={}, scaled={}, view={:016X}", is_signed,
+    RTGPU_WARN("Vulkan 3D-as-2D view create: signed={}, scaled={}, view={:016X}", is_signed,
                 bool(key().scaled_resolve), uint64_t(uintptr_t(cached_view)));
   }
 
@@ -3095,13 +3095,13 @@ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
           VK_SUCCESS) {
     VkMemoryRequirements memory_requirements;
     dfn.vkGetBufferMemoryRequirements(device, scaled_resolve_buffer_, &memory_requirements);
-    if (rex::bit_scan_forward(
+    if (runtime::bit_scan_forward(
             memory_requirements.memoryTypeBits & vulkan_device->memory_types().device_local,
             &scaled_resolve_buffer_memory_type_)) {
       uint32_t alignment_log2;
-      rex::bit_scan_forward(std::max(memory_requirements.alignment, VkDeviceSize(1)),
+      runtime::bit_scan_forward(std::max(memory_requirements.alignment, VkDeviceSize(1)),
                             &alignment_log2);
-      uint32_t size_log2 = rex::log2_ceil(scaled_resolve_buffer_size_);
+      uint32_t size_log2 = runtime::log2_ceil(scaled_resolve_buffer_size_);
       uint32_t preferred_log2 = std::max(uint32_t(0), size_log2 - uint32_t(10));
       scaled_resolve_sparse_granularity_log2_ =
           std::max(alignment_log2, std::max(uint32_t(22), preferred_log2));
@@ -3124,7 +3124,7 @@ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
             ui::vulkan::util::MemoryPurpose::kDeviceLocal, scaled_resolve_buffer_,
             scaled_resolve_buffer_memory_.emplace_back(), &scaled_resolve_buffer_memory_type_)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanTextureCache: Failed to create a scaled resolve buffer with "
           "{} MB address space",
           scaled_resolve_buffer_size_ >> 20);
@@ -3180,7 +3180,7 @@ bool VulkanTextureCache::GetScaledResolveRange(uint32_t start_unscaled, uint32_t
   uint64_t start_scaled = uint64_t(start_unscaled) * scale_area;
   uint64_t length_scaled = uint64_t(length_unscaled) * scale_area;
   uint64_t alignment = uint64_t(1) << length_scaled_alignment_log2;
-  length_scaled = rex::align(length_scaled, alignment);
+  length_scaled = runtime::align(length_scaled, alignment);
 
   if (start_scaled > scaled_resolve_buffer_size_ ||
       length_scaled > scaled_resolve_buffer_size_ - start_scaled) {
@@ -3202,7 +3202,7 @@ bool VulkanTextureCache::EnsureScaledResolveBufferAllocated(uint64_t start_scale
       uint32_t((start_scaled + (length_scaled - 1)) >> scaled_resolve_sparse_granularity_log2_);
   while (true) {
     std::pair<size_t, size_t> allocation_range =
-        rex::bit::GetNextRangeUnset(scaled_resolve_sparse_allocated_.data(), allocation_first,
+        runtime::bit::GetNextRangeUnset(scaled_resolve_sparse_allocated_.data(), allocation_first,
                                     allocation_last - allocation_first + 1);
     if (!allocation_range.second) {
       break;
@@ -3221,7 +3221,7 @@ bool VulkanTextureCache::EnsureScaledResolveBufferAllocated(uint64_t start_scale
     VkDeviceMemory allocation_memory;
     if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &allocation_memory) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanTextureCache: Failed to allocate sparse memory for the "
           "scaled resolve buffer");
       return false;
@@ -3239,7 +3239,7 @@ bool VulkanTextureCache::EnsureScaledResolveBufferAllocated(uint64_t start_scale
         scaled_resolve_buffer_, 1, &bind,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-    rex::bit::SetRange(scaled_resolve_sparse_allocated_.data(), allocation_range.first,
+    runtime::bit::SetRange(scaled_resolve_sparse_allocated_.data(), allocation_range.first,
                        allocation_range.second);
     allocation_first = uint32_t(allocation_range.first + allocation_range.second);
   }
@@ -3304,7 +3304,7 @@ void VulkanTextureCache::UseScaledResolveBufferForWrite(uint64_t written_start_s
     if (ranges_overlap) {
       PERF_counter_inc(kRtScaledResolveWriteBarrierOverlaps);
     }
-    if (ranges_overlap || !REXCVAR_GET(vulkan_scaled_resolve_write_barrier_overlap_only)) {
+    if (ranges_overlap || !RTCVAR_GET(vulkan_scaled_resolve_write_barrier_overlap_only)) {
       VkPipelineStageFlags stage_mask;
       VkAccessFlags access_mask;
       GetScaledResolveUsageMasks(stage_mask, access_mask, true);
@@ -3367,7 +3367,7 @@ bool VulkanTextureCache::Initialize() {
   // Image formats.
 
   // Initialize to the best formats.
-  for (size_t i = 0; i < rex::countof(host_formats_); ++i) {
+  for (size_t i = 0; i < runtime::countof(host_formats_); ++i) {
     host_formats_[i] = kBestHostFormats[i];
   }
 
@@ -3458,12 +3458,12 @@ bool VulkanTextureCache::Initialize() {
                                   kLinearFilterFeatures) == kLinearFilterFeatures;
   if (!rgba16_norm_filterable) {
     if (!rgba16_float_filterable) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanTextureCache: Neither normalized nor float16 RGBA16 formats are linearly "
           "filterable for 10_11_11/11_11_10 texture fallback");
       return false;
     }
-    REXGPU_WARN("VulkanTextureCache: Using RGBA16 float fallback for 10_11_11 / 11_11_10 textures");
+    RTGPU_WARN("VulkanTextureCache: Using RGBA16 float fallback for 10_11_11 / 11_11_10 textures");
     constexpr std::array<xenos::TextureFormat, 4> kR10G11B11Formats = {
         xenos::TextureFormat::k_10_11_11,
         xenos::TextureFormat::k_11_11_10,
@@ -3630,7 +3630,7 @@ bool VulkanTextureCache::Initialize() {
        host_format_16_16_16_16.format_signed.format == VK_FORMAT_R16G16B16A16_SFLOAT);
 
   // Normalize format information structures.
-  for (size_t i = 0; i < rex::countof(host_formats_); ++i) {
+  for (size_t i = 0; i < runtime::countof(host_formats_); ++i) {
     HostFormatPair& host_format = host_formats_[i];
     // load_shader_index is left uninitialized for the tail (non-existent
     // formats), kLoadShaderIndexUnknown may be non-zero, and format support may
@@ -3691,7 +3691,7 @@ bool VulkanTextureCache::Initialize() {
       assert_not_null(guest_format_name);
       if (host_format.format_unsigned.format != VK_FORMAT_UNDEFINED) {
         if (host_format.format_unsigned.format != best_host_format.format_unsigned.format) {
-          REXGPU_INFO(
+          RTGPU_INFO(
               "VulkanTextureCache: Format {} (unsigned) is supported via a "
               "fallback format (using the Vulkan format {} instead of the "
               "preferred {})",
@@ -3699,7 +3699,7 @@ bool VulkanTextureCache::Initialize() {
               uint32_t(best_host_format.format_unsigned.format));
         }
       } else {
-        REXGPU_INFO(
+        RTGPU_INFO(
             "VulkanTextureCache: Format {} (unsigned) is not supported by the "
             "device (preferred Vulkan format is {})",
             guest_format_name, uint32_t(best_host_format.format_unsigned.format));
@@ -3709,7 +3709,7 @@ bool VulkanTextureCache::Initialize() {
       assert_not_null(guest_format_name);
       if (host_format.format_signed.format != VK_FORMAT_UNDEFINED) {
         if (host_format.format_signed.format != best_host_format.format_signed.format) {
-          REXGPU_INFO(
+          RTGPU_INFO(
               "VulkanTextureCache: Format {} (signed) is supported via a "
               "fallback format (using the Vulkan format {} instead of the "
               "preferred {})",
@@ -3717,7 +3717,7 @@ bool VulkanTextureCache::Initialize() {
               uint32_t(best_host_format.format_signed.format));
         }
       } else {
-        REXGPU_INFO(
+        RTGPU_INFO(
             "VulkanTextureCache: Format {} (signed) is not supported by the "
             "device (preferred Vulkan format is {})",
             guest_format_name, uint32_t(best_host_format.format_signed.format));
@@ -3779,7 +3779,7 @@ bool VulkanTextureCache::Initialize() {
   load_pipeline_layout_create_info.pPushConstantRanges = &load_pipeline_layout_push_constant_range;
   if (dfn.vkCreatePipelineLayout(device, &load_pipeline_layout_create_info, nullptr,
                                  &load_pipeline_layout_)) {
-    REXGPU_ERROR("VulkanTexture: Failed to create the texture load pipeline layout");
+    RTGPU_ERROR("VulkanTexture: Failed to create the texture load pipeline layout");
     return false;
   }
 
@@ -3820,7 +3820,7 @@ bool VulkanTextureCache::Initialize() {
                 vulkan_device, 256, 1, &source_texel_pool_size,
                 load_descriptor_set_layout_source_texel_);
       } else {
-        REXGPU_WARN(
+        RTGPU_WARN(
             "VulkanTextureCache: Failed to create the texel-buffer load pipeline layout - using "
             "storage buffer texture loads");
         dfn.vkDestroyDescriptorSetLayout(device, load_descriptor_set_layout_source_texel_,
@@ -3828,7 +3828,7 @@ bool VulkanTextureCache::Initialize() {
         load_descriptor_set_layout_source_texel_ = VK_NULL_HANDLE;
       }
     } else {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanTextureCache: Failed to create the texel-buffer load descriptor set layout - "
           "using storage buffer texture loads");
       load_descriptor_set_layout_source_texel_ = VK_NULL_HANDLE;
@@ -3872,7 +3872,7 @@ bool VulkanTextureCache::Initialize() {
                 vulkan_device, 256, 1, &dest_storage_pool_size,
                 load_descriptor_set_layout_dest_storage_);
       } else {
-        REXGPU_WARN(
+        RTGPU_WARN(
             "VulkanTextureCache: Failed to create the storage-image load pipeline layout - using "
             "buffer texture loads");
         dfn.vkDestroyDescriptorSetLayout(device, load_descriptor_set_layout_dest_storage_,
@@ -3880,7 +3880,7 @@ bool VulkanTextureCache::Initialize() {
         load_descriptor_set_layout_dest_storage_ = VK_NULL_HANDLE;
       }
     } else {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "VulkanTextureCache: Failed to create the storage-image load descriptor set layout - "
           "using buffer texture loads");
       load_descriptor_set_layout_dest_storage_ = VK_NULL_HANDLE;
@@ -3898,7 +3898,7 @@ bool VulkanTextureCache::Initialize() {
       load_shaders_needed[host_format_pair.format_signed.load_shader] = true;
     }
   };
-  for (size_t i = 0; i < rex::countof(host_formats_); ++i) {
+  for (size_t i = 0; i < runtime::countof(host_formats_); ++i) {
     mark_host_format_pair_load_shaders_needed(host_formats_[i]);
   }
   mark_host_format_pair_load_shaders_needed(kHostFormatGBGRUnaligned);
@@ -4062,7 +4062,7 @@ bool VulkanTextureCache::Initialize() {
         vulkan_device, load_pipeline_layout_, current_load_shader_code.first,
         current_load_shader_code.second);
     if (load_pipelines_[i] == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanTextureCache: Failed to create the texture loading pipeline "
           "for shader {}",
           i);
@@ -4076,7 +4076,7 @@ bool VulkanTextureCache::Initialize() {
             vulkan_device, load_pipeline_layout_, current_load_shader_code_scaled.first,
             current_load_shader_code_scaled.second);
         if (load_pipelines_scaled_[i] == VK_NULL_HANDLE) {
-          REXGPU_ERROR(
+          RTGPU_ERROR(
               "VulkanTextureCache: Failed to create the resolution-scaled "
               "texture loading pipeline for shader {}",
               i);
@@ -4114,7 +4114,7 @@ bool VulkanTextureCache::Initialize() {
     null_image_create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (dfn.vkCreateImage(device, &null_image_create_info, nullptr, &null_image_2d_array_cube_) !=
         VK_SUCCESS) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanTextureCache: Failed to create the null 2D array and cube "
           "image");
       return false;
@@ -4125,7 +4125,7 @@ bool VulkanTextureCache::Initialize() {
     null_image_create_info.arrayLayers = 1;
     if (dfn.vkCreateImage(device, &null_image_create_info, nullptr, &null_image_3d_) !=
         VK_SUCCESS) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to create the null 3D image");
+      RTGPU_ERROR("VulkanTextureCache: Failed to create the null 3D image");
       return false;
     }
 
@@ -4143,7 +4143,7 @@ bool VulkanTextureCache::Initialize() {
       // Place both null images in one memory allocation because maximum total
       // memory allocation count is limited.
       VkDeviceSize null_image_memory_offset_3d_ =
-          rex::align(null_image_memory_requirements_2d_array_cube_.size,
+          runtime::align(null_image_memory_requirements_2d_array_cube_.size,
                      std::max(null_image_memory_requirements_3d_.alignment, VkDeviceSize(1)));
       VkMemoryAllocateInfo null_image_memory_allocate_info;
       null_image_memory_allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -4153,21 +4153,21 @@ bool VulkanTextureCache::Initialize() {
       null_image_memory_allocate_info.memoryTypeIndex = null_image_memory_type_common;
       if (dfn.vkAllocateMemory(device, &null_image_memory_allocate_info, nullptr,
                                &null_images_memory_[0]) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to allocate the memory for the null "
             "images");
         return false;
       }
       if (dfn.vkBindImageMemory(device, null_image_2d_array_cube_, null_images_memory_[0], 0) !=
           VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to bind the memory to the null 2D array "
             "and cube image");
         return false;
       }
       if (dfn.vkBindImageMemory(device, null_image_3d_, null_images_memory_[0],
                                 null_image_memory_offset_3d_) != VK_SUCCESS) {
-        REXGPU_ERROR("VulkanTextureCache: Failed to bind the memory to the null 3D image");
+        RTGPU_ERROR("VulkanTextureCache: Failed to bind the memory to the null 3D image");
         return false;
       }
     } else {
@@ -4181,7 +4181,7 @@ bool VulkanTextureCache::Initialize() {
           ui::vulkan::util::MemoryPurpose::kDeviceLocal);
       if (null_image_memory_type_2d_array_cube == UINT32_MAX ||
           null_image_memory_type_3d == UINT32_MAX) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to get the memory types for the null "
             "images");
         return false;
@@ -4207,14 +4207,14 @@ bool VulkanTextureCache::Initialize() {
       }
       if (dfn.vkAllocateMemory(device, &null_image_memory_allocate_info, nullptr,
                                &null_images_memory_[0]) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to allocate the memory for the null 2D "
             "array and cube image");
         return false;
       }
       if (dfn.vkBindImageMemory(device, null_image_2d_array_cube_, null_images_memory_[0], 0) !=
           VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to bind the memory to the null 2D array "
             "and cube image");
         return false;
@@ -4225,13 +4225,13 @@ bool VulkanTextureCache::Initialize() {
       null_image_memory_dedicated_allocate_info.image = null_image_3d_;
       if (dfn.vkAllocateMemory(device, &null_image_memory_allocate_info, nullptr,
                                &null_images_memory_[1]) != VK_SUCCESS) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "VulkanTextureCache: Failed to allocate the memory for the null 3D "
             "image");
         return false;
       }
       if (dfn.vkBindImageMemory(device, null_image_3d_, null_images_memory_[1], 0) != VK_SUCCESS) {
-        REXGPU_ERROR("VulkanTextureCache: Failed to bind the memory to the null 3D image");
+        RTGPU_ERROR("VulkanTextureCache: Failed to bind the memory to the null 3D image");
         return false;
       }
     }
@@ -4256,14 +4256,14 @@ bool VulkanTextureCache::Initialize() {
         VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1);
     if (dfn.vkCreateImageView(device, &null_image_view_create_info, nullptr,
                               &null_image_view_2d_array_) != VK_SUCCESS) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to create the null 2D array image view");
+      RTGPU_ERROR("VulkanTextureCache: Failed to create the null 2D array image view");
       return false;
     }
     null_image_view_create_info.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
     null_image_view_create_info.subresourceRange.layerCount = 6;
     if (dfn.vkCreateImageView(device, &null_image_view_create_info, nullptr,
                               &null_image_view_cube_) != VK_SUCCESS) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to create the null cube image view");
+      RTGPU_ERROR("VulkanTextureCache: Failed to create the null cube image view");
       return false;
     }
     null_image_view_create_info.image = null_image_3d_;
@@ -4271,7 +4271,7 @@ bool VulkanTextureCache::Initialize() {
     null_image_view_create_info.subresourceRange.layerCount = 1;
     if (dfn.vkCreateImageView(device, &null_image_view_create_info, nullptr,
                               &null_image_view_3d_) != VK_SUCCESS) {
-      REXGPU_ERROR("VulkanTextureCache: Failed to create the null 3D image view");
+      RTGPU_ERROR("VulkanTextureCache: Failed to create the null 3D image view");
       return false;
     }
 
@@ -4292,7 +4292,7 @@ bool VulkanTextureCache::Initialize() {
   if (device_properties.samplerAnisotropy) {
     max_anisotropy_ = xenos::AnisoFilter(
         uint32_t(xenos::AnisoFilter::kMax_1_1) +
-        (31 - rex::lzcnt(uint32_t(
+        (31 - runtime::lzcnt(uint32_t(
                   std::min(16.0f, std::max(1.0f, device_properties.maxSamplerAnisotropy))))));
   } else {
     max_anisotropy_ = xenos::AnisoFilter::kDisabled;
@@ -4394,4 +4394,4 @@ xenos::ClampMode VulkanTextureCache::NormalizeClampMode(xenos::ClampMode clamp_m
   return clamp_mode;
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

@@ -20,7 +20,7 @@ CLI :  xcontainer.py info <chemin>            JSON : format, métadonnées, iden
 qui n'ont rien à extraire).
 
 Le nom et l'icône viennent de la ressource XDBF du XEX (ressource nommée par le TitleID) : cela demande l'image
-décodée, obtenue par `rexglue dump-xex` (runtime) ou `xexinfo` ; à défaut, l'en-tête STFS (nom, miniature de titre).
+décodée, obtenue par `runtime dump-xex` (runtime) ou `xexinfo` ; à défaut, l'en-tête STFS (nom, miniature de titre).
 """
 import argparse
 import hashlib
@@ -229,14 +229,14 @@ def xdbf_title(blob):
 
 
 def find_decoder():
-    """Outil qui décode l'image d'un XEX : ('rexglue'|'xexinfo', chemin, env) ou None."""
-    # rexglue du runtime déjà construit (out/runtime/stage, aussi dans l'AppImage) : jamais de construction ici (scan de bibliothèque)
-    cands = [("rexglue", os.environ.get("XD_REXGLUE") or os.path.join(ROOT, "out", "runtime", "stage", "bin", "rexglue")),
+    """Outil qui décode l'image d'un XEX : ('runtime'|'xexinfo', chemin, env) ou None."""
+    # runtime du runtime déjà construit (out/runtime/stage, aussi dans l'AppImage) : jamais de construction ici (scan de bibliothèque)
+    cands = [("runtime", os.environ.get("XD_RUNTIME") or os.path.join(ROOT, "out", "runtime", "stage", "bin", "runtime")),
              ("xexinfo", os.environ.get("XD_XEXINFO") or os.path.join(ROOT, "tools", "xexinfo", "build", "xexinfo"))]
     for kind, p in cands:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
-            return kind, p, dict(os.environ)    # rexglue : RUNPATH $ORIGIN/../lib, sans LD_LIBRARY_PATH
-    for kind in ("rexglue", "xexinfo"):
+            return kind, p, dict(os.environ)    # runtime : RUNPATH $ORIGIN/../lib, sans LD_LIBRARY_PATH
+    for kind in ("runtime", "xexinfo"):
         p = shutil.which(kind)
         if p:
             return kind, p, dict(os.environ)
@@ -249,7 +249,7 @@ def decode_xex_image(xex_path, workdir):
     if not dec:
         return None
     kind, tool, env = dec
-    if kind == "rexglue":
+    if kind == "runtime":
         out = os.path.join(workdir, "img")
         r = subprocess.run([tool, "dump-xex", xex_path, out], env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=300)

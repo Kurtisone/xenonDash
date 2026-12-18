@@ -17,12 +17,12 @@
 #include <string>
 #include <system_error>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
 
-REXCVAR_DECLARE(std::string, game_data_root);
+RTCVAR_DECLARE(std::string, game_data_root);
 
 extern "C" void __imp__sub_921E4C88(PPCContext& __restrict, uint8_t*);
 
@@ -32,9 +32,9 @@ extern "C" void sub_921E4C88(PPCContext& __restrict ctx, uint8_t* base) {
     const char* e = std::getenv("DASH_FONT_PATCH");
     if (e && e[0] == '0') return true;
     std::error_code ec;
-    const auto sc = std::filesystem::absolute(REXCVAR_GET(game_data_root), ec) / "flash" / "XenonSCLatin.xtt";
+    const auto sc = std::filesystem::absolute(RTCVAR_GET(game_data_root), ec) / "flash" / "XenonSCLatin.xtt";
     if (!std::filesystem::is_regular_file(sc, ec)) {
-      REXLOG_WARN("[dash] police {} absente : XenonJKLatin reste la police principale (pas d'icône Gamerscore ; importer "
+      RTLOG_WARN("[dash] police {} absente : XenonJKLatin reste la police principale (pas d'icône Gamerscore ; importer "
                   "les polices de la console avec --fonts-dir)", sc.string());
       return true;
     }

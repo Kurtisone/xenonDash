@@ -16,11 +16,11 @@
 #include <utility>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xobject.h>
-#include <rex/system/xthread.h>
-#include <rex/types.h>
+#include <runtime/logging.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xobject.h>
+#include <runtime/system/xthread.h>
+#include <runtime/types.h>
 
 #include "dash_i18n.h"
 #include "dash_launch.h"
@@ -129,7 +129,7 @@ void GuestLoop() {
       // Guide de la console, pas la lame maison : XAM recompilé l'affiche (ou dit pourquoi il ne peut pas).
       const bool ok = dash::xamredir::ShowXamGuide(g_guide_user.load(), 0);
       if (!ok) {
-        REXLOG_WARN("[guide] XamShowGuideUI n'a pas abouti (voir la ligne [guide] ci-dessus : XAM non chargé, "
+        RTLOG_WARN("[guide] XamShowGuideUI n'a pas abouti (voir la ligne [guide] ci-dessus : XAM non chargé, "
                     "non redirigé, ou appel refusé)");
       }
       continue;
@@ -139,7 +139,7 @@ void GuestLoop() {
     uint32_t choice = 0xFFFFFFFF;
     if (dash::xamredir::ShowXamMessageBox(req.title.c_str(), req.text.c_str(), buttons.data(), buttons.size(), 0, 0,
                                           &choice, req.wait_ms)) {
-      REXLOG_INFO("[hudui] boîte « {} » fermée (bouton {})", Narrow(req.title), choice);
+      RTLOG_INFO("[hudui] boîte « {} » fermée (bouton {})", Narrow(req.title), choice);
     }
   }
 }
@@ -190,7 +190,7 @@ void ShowStatusBox(const dash::launch::BuildStatus& st) {
     text += "  (" + Format(Msg::kStartEta, buf) + ")";
   }
   text += "\n" + std::string(Text(Msg::kStartAuto));
-  REXLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
+  RTLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
   req.text = Wide(text);
   req.buttons = {Wide(Text(Msg::kHide))};
   Push(std::move(req));
@@ -207,7 +207,7 @@ void ShowFailBox(const dash::launch::BuildStatus& st) {
     text += "\n" + std::string(Text(Msg::kFailDetails));
     text += "\n" + Format(Msg::kLog, st.log_path);
   }
-  REXLOG_INFO("[hudui] boîte d'échec ({}) : {}", st.kind, st.error);
+  RTLOG_INFO("[hudui] boîte d'échec ({}) : {}", st.kind, st.error);
   req.text = Wide(text);
   req.buttons = {Wide(Text(Msg::kOk))};
   Push(std::move(req));
@@ -230,7 +230,7 @@ void ToastLoop() {
       t = std::move(g_toasts.front());
       g_toasts.pop_front();
     }
-    if (dash::xamredir::ShowXamToast(t.c_str())) REXLOG_INFO("[hudui] notification : {}", Narrow(t));
+    if (dash::xamredir::ShowXamToast(t.c_str())) RTLOG_INFO("[hudui] notification : {}", Narrow(t));
     std::this_thread::sleep_for(std::chrono::milliseconds(2500));  // laisse la notification en cours s'afficher
   }
 }
@@ -371,7 +371,7 @@ void TestThread(const char* scenario) {
 
 void RequestGuide(uint32_t user) {
   if (!std::getenv("DASH_XAM_MODULE")) {
-    REXLOG_WARN("[guide] demande de Guide ignorée : DASH_XAM_MODULE absent (pas de XAM recompilé)");
+    RTLOG_WARN("[guide] demande de Guide ignorée : DASH_XAM_MODULE absent (pas de XAM recompilé)");
     return;
   }
   {
@@ -380,23 +380,23 @@ void RequestGuide(uint32_t user) {
     g_guide_requested.store(true);
   }
   g_cv.notify_one();
-  REXLOG_INFO("[guide] bouton Guide (utilisateur {}) : demande déposée pour le thread invité", user);
+  RTLOG_INFO("[guide] bouton Guide (utilisateur {}) : demande déposée pour le thread invité", user);
 }
 
-void Init(rex::system::KernelState* ks) {
+void Init(runtime::system::KernelState* ks) {
   if (!ks || !std::getenv("DASH_XAM_MODULE")) return;  // sans XAM recompilé : pas de HUD
   // L'unique thread invité des fenêtres (l'object_ref vit jusqu'à la fin du processus, comme les tests de
   // dash_xam_redirect.cpp). Le corps attend la première demande ; une demande antérieure au chargement de XAM échoue
   // avec un avertissement (ShowXamMessageBox).
-  static rex::system::object_ref<rex::system::XHostThread> host;
-  host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [] {
+  static runtime::system::object_ref<runtime::system::XHostThread> host;
+  host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [] {
     GuestLoop();
     return 0;
   }));
   host->set_name("XAM hudui");
   host->Create();
-  static rex::system::object_ref<rex::system::XHostThread> toast_host;
-  toast_host = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(ks, 256 * 1024, 0, [] {
+  static runtime::system::object_ref<runtime::system::XHostThread> toast_host;
+  toast_host = runtime::system::object_ref<runtime::system::XHostThread>(new runtime::system::XHostThread(ks, 256 * 1024, 0, [] {
     ToastLoop();
     return 0;
   }));
@@ -407,7 +407,7 @@ void Init(rex::system::KernelState* ks) {
     const std::string scenario = test;
     std::thread([scenario] { TestThread(scenario.c_str()); }).detach();
   }
-  REXLOG_INFO("[hudui] fenêtres du HUD de XAM : thread invité prêt (progression de construction par boîte de message Xbox)");
+  RTLOG_INFO("[hudui] fenêtres du HUD de XAM : thread invité prêt (progression de construction par boîte de message Xbox)");
 }
 
 }  // namespace dash::hudui

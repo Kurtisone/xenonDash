@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Repris de Skate1Native (Kurtisone/Skate1Recompiled, GPL-3.0, commit 81805f51), recette XenonDash 45410813.
-// skate1 - ReXGlue Recompiled Project
+// skate1 - Runtime Recompiled Project
 //
-// Customize your app by overriding virtual hooks from rex::ReXApp.
+// Customize your app by overriding virtual hooks from runtime::RuntimeApp.
 
 #pragma once
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/perf/counter.h>
-#include <rex/rex_app.h>
+#include <runtime/cvar.h>
+#include <runtime/filesystem.h>
+#include <runtime/perf/counter.h>
+#include <runtime/rt_app.h>
 
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-REXCVAR_DECLARE(std::string, perf_log_csv);
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
+RTCVAR_DECLARE(std::string, perf_log_csv);
 #endif
 
 #ifdef XD_NATIVE_GPU
@@ -21,12 +21,12 @@ REXCVAR_DECLARE(std::string, perf_log_csv);
 #include "pause_settings.h"
 #include "quit_menu.h"
 
-class Skate1App : public rex::ReXApp {
+class Skate1App : public runtime::RuntimeApp {
  public:
-  using rex::ReXApp::ReXApp;
+  using runtime::RuntimeApp::RuntimeApp;
 
-  static std::unique_ptr<rex::ui::WindowedApp> Create(
-      rex::ui::WindowedAppContext& ctx) {
+  static std::unique_ptr<runtime::ui::WindowedApp> Create(
+      runtime::ui::WindowedAppContext& ctx) {
     return std::unique_ptr<Skate1App>(new Skate1App(ctx, "skate1",
         skate1_PPCImageConfig));
   }
@@ -36,14 +36,14 @@ class Skate1App : public rex::ReXApp {
   // Tracy client has a manual lifetime and nothing in the runtime starts it, nor
   // opens the perf_log_csv per-frame counter log.
   void OnPostInitLogging() override {
-    rex::perf::Profiler::Startup();
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-    rex::perf::SetCsvLogPath(REXCVAR_GET(perf_log_csv));
+    runtime::perf::Profiler::Startup();
+#ifdef RUNTIME_ENABLE_PERF_COUNTERS
+    runtime::perf::SetCsvLogPath(RTCVAR_GET(perf_log_csv));
 #endif
   }
 #ifdef XD_NATIVE_GPU
   // Rendu natif (ngpu_core) : aucun plugin GPU, le D3D invite est remplace (recette 45410813, d3d_profile.toml).
-  void OnPreSetup(rex::RuntimeConfig& config) override { config.gpu_plugin.clear(); }
+  void OnPreSetup(runtime::RuntimeConfig& config) override { config.gpu_plugin.clear(); }
 #endif
   // void OnLoadXexImage(std::string& xex_image) override {}
   void OnPostSetup() override {
@@ -57,14 +57,14 @@ class Skate1App : public rex::ReXApp {
     XdFrontStart(runtime());
 #endif
   }
-  // void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {}
+  // void OnCreateDialogs(runtime::ui::ImGuiDrawer* drawer) override {}
   // void OnShutdown() override {}
   // Portable layout: a relative (or missing) game_data_root resolves next to
   // the exe instead of the working directory, and a portable.txt beside the
   // exe keeps saves and caches in the exe folder too. The app root is the
   // exe folder on desktop and the app's external files folder on Android.
-  void OnConfigurePaths(rex::PathConfig& paths) override {
-    const auto exe_dir = rex::filesystem::GetAppRootFolder();
+  void OnConfigurePaths(runtime::PathConfig& paths) override {
+    const auto exe_dir = runtime::filesystem::GetAppRootFolder();
     if (paths.game_data_root.empty()) paths.game_data_root = exe_dir / "game";
     if (paths.game_data_root.is_relative())
       paths.game_data_root = exe_dir / paths.game_data_root;

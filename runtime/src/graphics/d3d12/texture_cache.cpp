@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -17,22 +17,22 @@
 #include <memory>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/dbg.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/shared_memory.h>
-#include <rex/graphics/d3d12/texture_cache.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/texture/info.h>
-#include <rex/graphics/pipeline/texture/util.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/perf/counter.h>
-#include <rex/math.h>
-#include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/shared_memory.h>
+#include <runtime/graphics/d3d12/texture_cache.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/texture/info.h>
+#include <runtime/graphics/pipeline/texture/util.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/perf/counter.h>
+#include <runtime/math.h>
+#include <runtime/ui/d3d12/d3d12_upload_buffer_pool.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -437,7 +437,7 @@ bool D3D12TextureCache::Initialize() {
   root_parameters[2].DescriptorTable.pDescriptorRanges = &root_source_range;
   root_parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
-  root_signature_desc.NumParameters = UINT(rex::countof(root_parameters));
+  root_signature_desc.NumParameters = UINT(runtime::countof(root_parameters));
   root_signature_desc.pParameters = root_parameters;
   root_signature_desc.NumStaticSamplers = 0;
   root_signature_desc.pStaticSamplers = nullptr;
@@ -445,7 +445,7 @@ bool D3D12TextureCache::Initialize() {
   *(load_root_signature_.ReleaseAndGetAddressOf()) =
       ui::d3d12::util::CreateRootSignature(provider, root_signature_desc);
   if (!load_root_signature_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12TextureCache: Failed to create the texture loading root "
         "signature");
     return false;
@@ -567,7 +567,7 @@ bool D3D12TextureCache::Initialize() {
         device, current_load_shader_code.pShaderBytecode, current_load_shader_code.BytecodeLength,
         load_root_signature_.Get());
     if (!load_pipelines_[i]) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12TextureCache: Failed to create the texture loading pipeline "
           "for shader {}",
           i);
@@ -581,7 +581,7 @@ bool D3D12TextureCache::Initialize() {
                 device, current_load_shader_code_scaled.pShaderBytecode,
                 current_load_shader_code_scaled.BytecodeLength, load_root_signature_.Get());
         if (!load_pipelines_scaled_[i]) {
-          REXGPU_ERROR(
+          RTGPU_ERROR(
               "D3D12TextureCache: Failed to create the resolution-scaled "
               "texture loading pipeline for shader {}",
               i);
@@ -603,7 +603,7 @@ bool D3D12TextureCache::Initialize() {
   null_srv_descriptor_heap_desc.NodeMask = 0;
   if (FAILED(device->CreateDescriptorHeap(&null_srv_descriptor_heap_desc,
                                           IID_PPV_ARGS(&null_srv_descriptor_heap_)))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12TextureCache: Failed to create the descriptor heap for null "
         "SRVs");
     return false;
@@ -686,10 +686,10 @@ void D3D12TextureCache::EndFrame() {
       continue;
     }
     if (!unsupported_header_written) {
-      REXGPU_ERROR("Unsupported texture formats used in the frame:");
+      RTGPU_ERROR("Unsupported texture formats used in the frame:");
       unsupported_header_written = true;
     }
-    REXGPU_ERROR("* {}{}{}{}", FormatInfo::Get(xenos::TextureFormat(i))->name,
+    RTGPU_ERROR("* {}{}{}{}", FormatInfo::Get(xenos::TextureFormat(i))->name,
                  unsupported_features & kUnsupportedResourceBit ? " resource" : "",
                  unsupported_features & kUnsupportedUnormBit ? " unsigned" : "",
                  unsupported_features & kUnsupportedSnormBit ? " signed" : "");
@@ -706,10 +706,10 @@ void D3D12TextureCache::RequestTextures(uint32_t used_texture_mask) {
 
   // Pre-create 3D-as-2D wrappers before draw setup. Wrapper loading may bind
   // compute pipelines and must happen in the texture request phase.
-  if (REXCVAR_GET(gpu_3d_to_2d_texture)) {
+  if (RTCVAR_GET(gpu_3d_to_2d_texture)) {
     uint32_t textures_3d = used_texture_mask;
     uint32_t index_3d;
-    while (rex::bit_scan_forward(textures_3d, &index_3d)) {
+    while (runtime::bit_scan_forward(textures_3d, &index_3d)) {
       textures_3d &= ~(uint32_t(1) << index_3d);
       const TextureBinding* binding = GetValidTextureBinding(index_3d);
       if (!binding || binding->key.dimension != xenos::DataDimension::k3D) {
@@ -736,7 +736,7 @@ void D3D12TextureCache::RequestTextures(uint32_t used_texture_mask) {
   // would be in both states).
   uint32_t textures_remaining = used_texture_mask;
   uint32_t index;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
+  while (runtime::bit_scan_forward(textures_remaining, &index)) {
     textures_remaining &= ~(uint32_t(1) << index);
     const TextureBinding* binding = GetValidTextureBinding(index);
     if (!binding) {
@@ -870,7 +870,7 @@ void D3D12TextureCache::WriteActiveTextureBindfulSRV(
   {
 #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
     SCOPE_profile_cpu_i("gpu",
-                        "rex::graphics::d3d12::D3D12TextureCache::WriteActiveTextureBindfulSRV->"
+                        "runtime::graphics::d3d12::D3D12TextureCache::WriteActiveTextureBindfulSRV->"
                         "CopyDescriptorsSimple");
 #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
     device->CopyDescriptorsSimple(1, handle, source_handle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -970,7 +970,7 @@ D3D12TextureCache::SamplerParameters D3D12TextureCache::GetSamplerParameters(
   xenos::AnisoFilter aniso_filter = binding.aniso_filter == xenos::AnisoFilter::kUseFetchConst
                                         ? fetch.aniso_filter
                                         : binding.aniso_filter;
-  int32_t anisotropic_override = REXCVAR_GET(anisotropic_override);
+  int32_t anisotropic_override = RTCVAR_GET(anisotropic_override);
   if (anisotropic_override > -1 && anisotropic_override < 6 && has_mips && !mip_base_map &&
       min_mag_linear && mip_filter_bilinear_or_trilinear) {
     aniso_filter = xenos::AnisoFilter(anisotropic_override);
@@ -1095,7 +1095,7 @@ bool D3D12TextureCache::ClampDrawResolutionScaleToMaxSupported(
   uint32_t virtual_address_bits_per_resource = provider.GetVirtualAddressBitsPerResource();
   while (scale_x > 1 || scale_y > 1) {
     uint64_t highest_scaled_address = uint64_t(SharedMemory::kBufferSize) * (scale_x * scale_y) - 1;
-    if (uint32_t(64) - rex::lzcnt(highest_scaled_address) <= virtual_address_bits_per_resource) {
+    if (uint32_t(64) - runtime::lzcnt(highest_scaled_address) <= virtual_address_bits_per_resource) {
       break;
     }
     // When reducing from a square size, prefer decreasing the horizontal
@@ -1164,7 +1164,7 @@ bool D3D12TextureCache::EnsureScaledResolveMemoryCommitted(uint32_t start_unscal
     if (FAILED(device->CreateReservedResource(&scaled_resolve_buffer_desc,
                                               kScaledResolveVirtualBufferInitialState, nullptr,
                                               IID_PPV_ARGS(&scaled_resolve_buffer_resource)))) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12TextureCache: Failed to create a 2 GB tiled buffer for draw "
           "resolution scaling");
       return false;
@@ -1188,7 +1188,7 @@ bool D3D12TextureCache::EnsureScaledResolveMemoryCommitted(uint32_t start_unscal
     heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | provider.GetHeapFlagCreateNotZeroed();
     Microsoft::WRL::ComPtr<ID3D12Heap> scaled_resolve_heap;
     if (FAILED(device->CreateHeap(&heap_desc, IID_PPV_ARGS(&scaled_resolve_heap)))) {
-      REXGPU_ERROR("D3D12TextureCache: Failed to create a scaled resolve tile heap");
+      RTGPU_ERROR("D3D12TextureCache: Failed to create a scaled resolve tile heap");
       return false;
     }
     scaled_resolve_heaps_[i] = scaled_resolve_heap;
@@ -1670,18 +1670,18 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, 
       level_host_slice_layout.Footprint.Depth = std::max(depth >> level, uint32_t(1));
     }
     level_host_slice_layout.Footprint.Width =
-        rex::round_up(level_host_slice_layout.Footprint.Width * texture_resolution_scale_x,
+        runtime::round_up(level_host_slice_layout.Footprint.Width * texture_resolution_scale_x,
                       UINT(host_block_width));
     level_host_slice_layout.Footprint.Height =
-        rex::round_up(level_host_slice_layout.Footprint.Height * texture_resolution_scale_y,
+        runtime::round_up(level_host_slice_layout.Footprint.Height * texture_resolution_scale_y,
                       UINT(host_block_height));
     level_host_slice_layout.Footprint.RowPitch =
-        rex::align(rex::round_up(level_host_slice_layout.Footprint.Width / host_block_width,
+        runtime::align(runtime::round_up(level_host_slice_layout.Footprint.Width / host_block_width,
                                  host_x_blocks_per_thread) *
                        load_shader_info.bytes_per_host_block,
                    uint32_t(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
     UINT64 level_host_slice_size =
-        rex::align(UINT64(level_host_slice_layout.Footprint.RowPitch) *
+        runtime::align(UINT64(level_host_slice_layout.Footprint.RowPitch) *
                        (level_host_slice_layout.Footprint.Height / host_block_height) *
                        level_host_slice_layout.Footprint.Depth,
                    UINT64(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT));
@@ -1912,11 +1912,11 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, 
       source_box.front = level_offset_z;
       source_box.right =
           source_box.left +
-          rex::align(std::max((width * texture_resolution_scale_x) >> level, uint32_t(1)),
+          runtime::align(std::max((width * texture_resolution_scale_x) >> level, uint32_t(1)),
                      host_block_width);
       source_box.bottom =
           source_box.top +
-          rex::align(std::max((height * texture_resolution_scale_y) >> level, uint32_t(1)),
+          runtime::align(std::max((height * texture_resolution_scale_y) >> level, uint32_t(1)),
                      host_block_height);
       source_box.back = source_box.front + std::max(depth >> level, uint32_t(1));
       source_box_ptr = &source_box;
@@ -1938,7 +1938,7 @@ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, 
 void D3D12TextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) {
   uint32_t bindings_remaining = fetch_constant_mask;
   uint32_t binding_index;
-  while (rex::bit_scan_forward(bindings_remaining, &binding_index)) {
+  while (runtime::bit_scan_forward(bindings_remaining, &binding_index)) {
     bindings_remaining &= ~(UINT32_C(1) << binding_index);
     D3D12TextureBinding& d3d12_binding = d3d12_texture_bindings_[binding_index];
     d3d12_binding.Reset();
@@ -1975,7 +1975,7 @@ void D3D12TextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) 
 
 ID3D12Resource* D3D12TextureCache::D3D12Texture::GetOrCreate3DAs2DResource(
     D3D12_RESOURCE_STATES end_state) {
-  if (!REXCVAR_GET(gpu_3d_to_2d_texture)) {
+  if (!RTCVAR_GET(gpu_3d_to_2d_texture)) {
     return nullptr;
   }
 
@@ -2011,7 +2011,7 @@ ID3D12Resource* D3D12TextureCache::D3D12Texture::GetOrCreate3DAs2DResource(
   if (FAILED(device->CreateCommittedResource(&ui::d3d12::util::kHeapPropertiesDefault,
                                              provider.GetHeapFlagCreateNotZeroed(), &desc,
                                              initial_state, nullptr, IID_PPV_ARGS(&resource_2d)))) {
-    REXGPU_ERROR("D3D12TextureCache: Failed to create 3D-as-2D wrapper resource");
+    RTGPU_ERROR("D3D12TextureCache: Failed to create 3D-as-2D wrapper resource");
     return nullptr;
   }
 
@@ -2023,7 +2023,7 @@ ID3D12Resource* D3D12TextureCache::D3D12Texture::GetOrCreate3DAs2DResource(
   texture_3d_as_2d_->SetForceLoad3DTiling(true);
 
   if (!d3d12_cache.LoadTextureData(*texture_3d_as_2d_)) {
-    REXGPU_ERROR("D3D12TextureCache: Failed to load 3D-as-2D wrapper data");
+    RTGPU_ERROR("D3D12TextureCache: Failed to load 3D-as-2D wrapper data");
     texture_3d_as_2d_.reset();
     return nullptr;
   }
@@ -2127,7 +2127,7 @@ uint32_t D3D12TextureCache::FindOrCreateTextureDescriptor(D3D12Texture& texture,
   if (bindless_resources_used_) {
     descriptor_index = command_processor_.RequestPersistentViewBindlessDescriptor();
     if (descriptor_index == UINT32_MAX) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create a texture descriptor - no free bindless view "
           "descriptors");
       return UINT32_MAX;
@@ -2151,7 +2151,7 @@ uint32_t D3D12TextureCache::FindOrCreateTextureDescriptor(D3D12Texture& texture,
         while (srv_descriptor_cache_.size() < cache_pages_needed) {
           Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> cache_heap;
           if (FAILED(device->CreateDescriptorHeap(&cache_heap_desc, IID_PPV_ARGS(&cache_heap)))) {
-            REXGPU_ERROR(
+            RTGPU_ERROR(
                 "D3D12TextureCache: Failed to create a texture descriptor - "
                 "couldn't create a descriptor cache heap");
             return UINT32_MAX;
@@ -2204,4 +2204,4 @@ xenos::ClampMode D3D12TextureCache::NormalizeClampMode(xenos::ClampMode clamp_mo
   return clamp_mode;
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

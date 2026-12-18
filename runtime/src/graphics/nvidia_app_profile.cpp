@@ -1,17 +1,17 @@
-#include <rex/graphics/nvidia_app_profile.h>
+#include <runtime/graphics/nvidia_app_profile.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
 
-REXCVAR_DEFINE_BOOL(nvidia_prefer_max_performance, true, "GPU",
+RTCVAR_DEFINE_BOOL(nvidia_prefer_max_performance, true, "GPU",
                     "Write 'Power management mode = Prefer maximum performance' into the NVIDIA "
                     "driver's application profile for this executable at startup, preventing the "
                     "driver from parking the GPU in a low P-state after load-screen lulls (the "
                     "sticky low-fps state). Setting this to false only skips the write; it does "
                     "not remove an already-written profile");
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 
 #include <algorithm>
 #include <cstdint>
@@ -22,9 +22,9 @@ REXCVAR_DEFINE_BOOL(nvidia_prefer_max_performance, true, "GPU",
 
 #include <Windows.h>
 
-#include <rex/platform/dynlib.h>
+#include <runtime/platform/dynlib.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 namespace {
 
@@ -115,7 +115,7 @@ void FillNvapiUnicodeString(NvApiUnicodeString& dest, const std::wstring& src) {
 }
 
 struct NvApiDrs {
-  rex::platform::DynamicLibrary library;
+  runtime::platform::DynamicLibrary library;
   NvStatus (*initialize)() = nullptr;
   NvStatus (*create_session)(NvDrsSessionHandle*) = nullptr;
   NvStatus (*destroy_session)(NvDrsSessionHandle) = nullptr;
@@ -181,7 +181,7 @@ std::wstring GetExecutableBaseNameLower() {
 }  // namespace
 
 void ApplyNvidiaMaxPerformanceProfile() {
-  if (!REXCVAR_GET(nvidia_prefer_max_performance)) {
+  if (!RTCVAR_GET(nvidia_prefer_max_performance)) {
     return;
   }
 
@@ -201,7 +201,7 @@ void ApplyNvidiaMaxPerformanceProfile() {
 
   NvDrsSessionHandle session = nullptr;
   if (api.create_session(&session) != 0 || !session) {
-    REXLOG_WARN("NVIDIA app profile: failed to create a driver settings session");
+    RTLOG_WARN("NVIDIA app profile: failed to create a driver settings session");
     return;
   }
 
@@ -209,7 +209,7 @@ void ApplyNvidiaMaxPerformanceProfile() {
   do {
     NvStatus status = api.load_settings(session);
     if (status != 0) {
-      REXLOG_WARN("NVIDIA app profile: DRS_LoadSettings failed ({})", status);
+      RTLOG_WARN("NVIDIA app profile: DRS_LoadSettings failed ({})", status);
       break;
     }
 
@@ -234,7 +234,7 @@ void ApplyNvidiaMaxPerformanceProfile() {
         FillNvapiUnicodeString(new_profile->profile_name, app_name);
         status = api.create_profile(session, new_profile.get(), &profile);
         if (status != 0 || !profile) {
-          REXLOG_WARN("NVIDIA app profile: DRS_CreateProfile failed ({})", status);
+          RTLOG_WARN("NVIDIA app profile: DRS_CreateProfile failed ({})", status);
           break;
         }
       }
@@ -243,7 +243,7 @@ void ApplyNvidiaMaxPerformanceProfile() {
       std::memcpy(new_application->app_name, app_name_nvapi, sizeof(NvApiUnicodeString));
       status = api.create_application(session, profile, new_application.get());
       if (status != 0) {
-        REXLOG_WARN("NVIDIA app profile: DRS_CreateApplication failed ({})", status);
+        RTLOG_WARN("NVIDIA app profile: DRS_CreateApplication failed ({})", status);
         break;
       }
     }
@@ -254,7 +254,7 @@ void ApplyNvidiaMaxPerformanceProfile() {
     status = api.get_setting(session, profile, kPreferredPstateSettingId, setting.get());
     if (status == 0 && setting->u32_current_value == kPreferredPstatePreferMax &&
         setting->setting_location == 0 /* current profile, not inherited */) {
-      REXLOG_INFO(
+      RTLOG_INFO(
           "NVIDIA app profile: power management already 'Prefer maximum performance' for {}",
           std::string(app_name.begin(), app_name.end()));
       break;
@@ -267,15 +267,15 @@ void ApplyNvidiaMaxPerformanceProfile() {
     new_setting->u32_current_value = kPreferredPstatePreferMax;
     status = api.set_setting(session, profile, new_setting.get());
     if (status != 0) {
-      REXLOG_WARN("NVIDIA app profile: DRS_SetSetting failed ({})", status);
+      RTLOG_WARN("NVIDIA app profile: DRS_SetSetting failed ({})", status);
       break;
     }
     status = api.save_settings(session);
     if (status != 0) {
-      REXLOG_WARN("NVIDIA app profile: DRS_SaveSettings failed ({})", status);
+      RTLOG_WARN("NVIDIA app profile: DRS_SaveSettings failed ({})", status);
       break;
     }
-    REXLOG_INFO(
+    RTLOG_INFO(
         "NVIDIA app profile: set power management to 'Prefer maximum performance' for {} "
         "(prevents the driver parking the GPU in a low P-state; disable with "
         "nvidia_prefer_max_performance=false)",
@@ -285,14 +285,14 @@ void ApplyNvidiaMaxPerformanceProfile() {
   api.destroy_session(session);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics
 
-#else  // !REX_PLATFORM_WIN32
+#else  // !RT_PLATFORM_WIN32
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void ApplyNvidiaMaxPerformanceProfile() {}
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics
 
-#endif  // REX_PLATFORM_WIN32
+#endif  // RT_PLATFORM_WIN32

@@ -4,4 +4,4 @@
 
 #include "generic_app.h"
 
-REX_DEFINE_APP(xdgame, GenericApp::Create)
+RT_DEFINE_APP(xdgame, GenericApp::Create)

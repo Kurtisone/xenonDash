@@ -1,6 +1,6 @@
 /**
  * @file        core/system_posix.cpp
- * @brief       POSIX implementations of rex/system.h platform helpers.
+ * @brief       POSIX implementations of runtime/system.h platform helpers.
  *
  * @copyright   Copyright (c) 2026 Tom Clay
  * @license     BSD 3-Clause License
@@ -8,9 +8,9 @@
 
 #include <cstdio>
 
-#include <rex/system.h>
+#include <runtime/system.h>
 
-namespace rex {
+namespace runtime {
 
 // TODO(tomc): add linux support for showing a native message box
 void ShowSimpleMessageBox(SimpleMessageBoxType type, std::string_view message) {
@@ -30,4 +30,4 @@ void ShowSimpleMessageBox(SimpleMessageBoxType type, std::string_view message) {
   std::fflush(stderr);
 }
 
-}  // namespace rex
+}  // namespace runtime

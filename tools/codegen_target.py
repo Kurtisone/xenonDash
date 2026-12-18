@@ -58,7 +58,7 @@ if os.path.exists(ov):
 
 write()
 for it in range(1, 40):
-    p = subprocess.run([xd_runtime.rexglue(), "codegen", "--ignore-stamp", manifest, "--target", name], cwd=P,
+    p = subprocess.run([xd_runtime.runtime(), "codegen", "--ignore-stamp", manifest, "--target", name], cwd=P,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     out = p.stdout
     print(f"codegen #{it}: rc={p.returncode}", flush=True)
@@ -88,7 +88,7 @@ for it in range(1, 40):
             if a_ not in unres and a_ not in ptr and a_ not in cont: new[a_] = int(m.group(2), 16)
     print(f"  par pointeur : {len(new)} nouvelles", flush=True)
     resid = [l for l in out.splitlines() if l.startswith("Unresolved")]
-    # un codegen réussi peut laisser des branchements non résolus (REX_FATAL à l'exécution) : mêmes continuations qu'en échec
+    # un codegen réussi peut laisser des branchements non résolus (RT_FATAL à l'exécution) : mêmes continuations qu'en échec
     targets = {int(m.group(1), 16): int(m.group(2), 16)
                for m in re.finditer(rf"Unresolved (?:b target|conditional branch to) {A} from {A}", out)}
     newc = close_continuations(image, int(base, 16), targets, set(unres) | set(ptr) | set(cont) | set(new), ts, ts + tsz)

@@ -13,7 +13,7 @@ media_id = "21D6D331"
 sha256_image = "5b7c7cf4a9c2dafe55b13aaa1d91b5930aafbb94b5effc852ed8ac3f84196fb9"
 
 [codegen]
-project = "skate1"                  # nom du projet ReXGlue : les crochets incluent generated/default/skate1_init.h
+project = "skate1"                  # nom du projet Runtime : les crochets incluent generated/default/skate1_init.h
 out_directory = "generated/default"
 files = ["functions.toml"]          # bornes de fonctions et setjmp/longjmp (adresses seulement)
 

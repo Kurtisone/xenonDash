@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "thirdparty/dxbc/DXBCChecksum.h"
@@ -21,33 +21,33 @@
 #include <tuple>
 #include <utility>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/deferred_command_list.h>
-#include <rex/graphics/d3d12/render_target_cache.h>
-#include <rex/graphics/d3d12/texture_cache.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/format/dxbc.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/xenos.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/string.h>
-#include <rex/ui/d3d12/d3d12_provider.h>
-#include <rex/ui/d3d12/d3d12_util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/deferred_command_list.h>
+#include <runtime/graphics/d3d12/render_target_cache.h>
+#include <runtime/graphics/d3d12/texture_cache.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/format/dxbc.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/string.h>
+#include <runtime/ui/d3d12/d3d12_provider.h>
+#include <runtime/ui/d3d12/d3d12_util.h>
 
-REXCVAR_DEFINE_BOOL(native_stencil_value_output_d3d12_intel, false, "GPU/D3D12",
+RTCVAR_DEFINE_BOOL(native_stencil_value_output_d3d12_intel, false, "GPU/D3D12",
                     "Native stencil value output for Intel D3D12");
 
-REXCVAR_DEFINE_STRING(render_target_path_d3d12, "", "GPU/D3D12",
+RTCVAR_DEFINE_STRING(render_target_path_d3d12, "", "GPU/D3D12",
                       "D3D12 render target implementation path")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-REXCVAR_DEFINE_BOOL(native_stencil_value_output, true, "GPU", "Enable native stencil value output");
+RTCVAR_DEFINE_BOOL(native_stencil_value_output, true, "GPU", "Enable native stencil value output");
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 // Generated with `xb buildshaders`.
 namespace shaders {
@@ -173,9 +173,9 @@ bool D3D12RenderTargetCache::Initialize() {
   const ui::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
 
-  if (REXCVAR_GET(render_target_path_d3d12) == "rtv") {
+  if (RTCVAR_GET(render_target_path_d3d12) == "rtv") {
     path_ = Path::kHostRenderTargets;
-  } else if (REXCVAR_GET(render_target_path_d3d12) == "rov") {
+  } else if (RTCVAR_GET(render_target_path_d3d12) == "rov") {
     path_ = Path::kPixelShaderInterlock;
   } else {
     // As of April 2021 (driver version 27.20.0100.9316), on Intel (tested on
@@ -217,7 +217,7 @@ bool D3D12RenderTargetCache::Initialize() {
   if (FAILED(device->CreateCommittedResource(
           &ui::d3d12::util::kHeapPropertiesDefault, D3D12_HEAP_FLAG_NONE, &edram_buffer_desc,
           edram_buffer_state_, nullptr, IID_PPV_ARGS(&edram_buffer_)))) {
-    REXGPU_ERROR("D3D12RenderTargetCache: Failed to create the EDRAM buffer");
+    RTGPU_ERROR("D3D12RenderTargetCache: Failed to create the EDRAM buffer");
     Shutdown();
     return false;
   }
@@ -232,7 +232,7 @@ bool D3D12RenderTargetCache::Initialize() {
   edram_buffer_descriptor_heap_desc.NodeMask = 0;
   if (FAILED(device->CreateDescriptorHeap(&edram_buffer_descriptor_heap_desc,
                                           IID_PPV_ARGS(&edram_buffer_descriptor_heap_)))) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12RenderTargetCache: Failed to create the descriptor heap for "
         "EDRAM buffer views");
     Shutdown();
@@ -327,7 +327,7 @@ bool D3D12RenderTargetCache::Initialize() {
   resolve_copy_root_signature_ =
       ui::d3d12::util::CreateRootSignature(provider, resolve_copy_root_signature_desc);
   if (resolve_copy_root_signature_ == nullptr) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12RenderTargetCache: Failed to create the resolve copy root "
         "signature");
     Shutdown();
@@ -356,13 +356,13 @@ bool D3D12RenderTargetCache::Initialize() {
                                : resolve_copy_shader_code.unscaled_size,
         resolve_copy_root_signature_);
     if (resolve_copy_pipeline == nullptr) {
-      REXGPU_ERROR("D3D12RenderTargetCache: Failed to create {} resolve copy pipeline",
+      RTGPU_ERROR("D3D12RenderTargetCache: Failed to create {} resolve copy pipeline",
                    resolve_copy_shader_info.debug_name);
       Shutdown();
       return false;
     }
     std::u16string resolve_copy_pipeline_name =
-        rex::string::to_utf16(resolve_copy_shader_info.debug_name);
+        runtime::string::to_utf16(resolve_copy_shader_info.debug_name);
     resolve_copy_pipeline->SetName(reinterpret_cast<LPCWSTR>(resolve_copy_pipeline_name.c_str()));
     resolve_copy_pipelines_[i] = resolve_copy_pipeline;
   }
@@ -370,22 +370,22 @@ bool D3D12RenderTargetCache::Initialize() {
   // Using the cvar on emulator initialization so used pipelines are consistent
   // across different titles launched in one emulator instance.
   use_stencil_reference_output_ =
-      REXCVAR_GET(native_stencil_value_output) &&
+      RTCVAR_GET(native_stencil_value_output) &&
       provider.IsPSSpecifiedStencilReferenceSupported() &&
-      (REXCVAR_GET(native_stencil_value_output_d3d12_intel) ||
+      (RTCVAR_GET(native_stencil_value_output_d3d12_intel) ||
        provider.GetAdapterVendorID() != ui::GraphicsProvider::GpuVendorID::kIntel);
 
   if (path_ == Path::kHostRenderTargets) {
     // Host render targets.
 
-    gamma_render_target_as_unorm16_ = REXCVAR_GET(gamma_render_target_as_unorm16);
+    gamma_render_target_as_unorm16_ = RTCVAR_GET(gamma_render_target_as_unorm16);
 
-    depth_float24_round_ = REXCVAR_GET(depth_float24_round);
-    depth_float24_convert_in_pixel_shader_ = REXCVAR_GET(depth_float24_convert_in_pixel_shader);
+    depth_float24_round_ = RTCVAR_GET(depth_float24_round);
+    depth_float24_convert_in_pixel_shader_ = RTCVAR_GET(depth_float24_convert_in_pixel_shader);
 
     // Check if 2x MSAA is supported or needs to be emulated with 4x MSAA
     // instead.
-    if (REXCVAR_GET(native_2x_msaa)) {
+    if (RTCVAR_GET(native_2x_msaa)) {
       msaa_2x_supported_ = true;
       static const DXGI_FORMAT kRenderTargetDXGIFormats[] = {
           DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -407,7 +407,7 @@ bool D3D12RenderTargetCache::Initialize() {
       D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS multisample_quality_levels;
       multisample_quality_levels.SampleCount = 2;
       multisample_quality_levels.Flags = D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE;
-      for (size_t i = 0; i < rex::countof(kRenderTargetDXGIFormats); ++i) {
+      for (size_t i = 0; i < runtime::countof(kRenderTargetDXGIFormats); ++i) {
         multisample_quality_levels.Format = kRenderTargetDXGIFormats[i];
         multisample_quality_levels.NumQualityLevels = 0;
         if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
@@ -435,7 +435,7 @@ bool D3D12RenderTargetCache::Initialize() {
       }
     }
     if (!msaa_2x_supported_) {
-      REXGPU_WARN(
+      RTGPU_WARN(
           "2x MSAA is not supported, emulated via top-left and bottom-right "
           "samples of 4x MSAA");
     }
@@ -512,7 +512,7 @@ bool D3D12RenderTargetCache::Initialize() {
     host_depth_store_root_dest.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     // Root signature.
     D3D12_ROOT_SIGNATURE_DESC host_depth_store_root_desc;
-    host_depth_store_root_desc.NumParameters = UINT(rex::countof(host_depth_store_root_parameters));
+    host_depth_store_root_desc.NumParameters = UINT(runtime::countof(host_depth_store_root_parameters));
     host_depth_store_root_desc.pParameters = host_depth_store_root_parameters;
     host_depth_store_root_desc.NumStaticSamplers = 0;
     host_depth_store_root_desc.pStaticSamplers = nullptr;
@@ -520,7 +520,7 @@ bool D3D12RenderTargetCache::Initialize() {
     host_depth_store_root_signature_ =
         ui::d3d12::util::CreateRootSignature(provider, host_depth_store_root_desc);
     if (!host_depth_store_root_signature_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the host depth storing "
           "root signature");
       Shutdown();
@@ -533,7 +533,7 @@ bool D3D12RenderTargetCache::Initialize() {
                                                sizeof(shaders::host_depth_store_1xmsaa_cs),
                                                host_depth_store_root_signature_);
     if (!host_depth_store_pipelines_[size_t(xenos::MsaaSamples::k1X)]) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the 1-sample host depth "
           "storing pipeline");
       Shutdown();
@@ -547,7 +547,7 @@ bool D3D12RenderTargetCache::Initialize() {
                                                sizeof(shaders::host_depth_store_2xmsaa_cs),
                                                host_depth_store_root_signature_);
     if (!host_depth_store_pipelines_[size_t(xenos::MsaaSamples::k2X)]) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the 2-sample host depth "
           "storing pipeline");
       Shutdown();
@@ -561,7 +561,7 @@ bool D3D12RenderTargetCache::Initialize() {
                                                sizeof(shaders::host_depth_store_4xmsaa_cs),
                                                host_depth_store_root_signature_);
     if (!host_depth_store_pipelines_[size_t(xenos::MsaaSamples::k4X)]) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the 4-sample host depth "
           "storing pipeline");
       Shutdown();
@@ -613,7 +613,7 @@ bool D3D12RenderTargetCache::Initialize() {
       // Stencil mask constant.
       if (transfer_root_mask & kTransferUsedRootParameterStencilMaskConstantBit) {
         D3D12_ROOT_PARAMETER& transfer_root_stencil_mask_constant =
-            transfer_root_parameters[rex::bit_count(
+            transfer_root_parameters[runtime::bit_count(
                 transfer_root_mask & (kTransferUsedRootParameterStencilMaskConstantBit - 1))];
         transfer_root_stencil_mask_constant.ParameterType =
             D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -625,7 +625,7 @@ bool D3D12RenderTargetCache::Initialize() {
       }
       // Color SRV.
       if (transfer_root_mask & kTransferUsedRootParameterColorSRVBit) {
-        D3D12_ROOT_PARAMETER& transfer_root_color_srv = transfer_root_parameters[rex::bit_count(
+        D3D12_ROOT_PARAMETER& transfer_root_color_srv = transfer_root_parameters[runtime::bit_count(
             transfer_root_mask & (kTransferUsedRootParameterColorSRVBit - 1))];
         transfer_root_color_srv.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         transfer_root_color_srv.DescriptorTable.NumDescriptorRanges = 1;
@@ -634,7 +634,7 @@ bool D3D12RenderTargetCache::Initialize() {
       }
       // Depth SRV.
       if (transfer_root_mask & kTransferUsedRootParameterDepthSRVBit) {
-        D3D12_ROOT_PARAMETER& transfer_root_depth_srv = transfer_root_parameters[rex::bit_count(
+        D3D12_ROOT_PARAMETER& transfer_root_depth_srv = transfer_root_parameters[runtime::bit_count(
             transfer_root_mask & (kTransferUsedRootParameterDepthSRVBit - 1))];
         transfer_root_depth_srv.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         transfer_root_depth_srv.DescriptorTable.NumDescriptorRanges = 1;
@@ -643,7 +643,7 @@ bool D3D12RenderTargetCache::Initialize() {
       }
       // Stencil SRV.
       if (transfer_root_mask & kTransferUsedRootParameterStencilSRVBit) {
-        D3D12_ROOT_PARAMETER& transfer_root_stencil_srv = transfer_root_parameters[rex::bit_count(
+        D3D12_ROOT_PARAMETER& transfer_root_stencil_srv = transfer_root_parameters[runtime::bit_count(
             transfer_root_mask & (kTransferUsedRootParameterStencilSRVBit - 1))];
         transfer_root_stencil_srv.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         transfer_root_stencil_srv.DescriptorTable.NumDescriptorRanges = 1;
@@ -654,7 +654,7 @@ bool D3D12RenderTargetCache::Initialize() {
       // Address constant.
       if (transfer_root_mask & kTransferUsedRootParameterAddressConstantBit) {
         D3D12_ROOT_PARAMETER& transfer_root_address_constant =
-            transfer_root_parameters[rex::bit_count(
+            transfer_root_parameters[runtime::bit_count(
                 transfer_root_mask & (kTransferUsedRootParameterAddressConstantBit - 1))];
         transfer_root_address_constant.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         transfer_root_address_constant.Constants.ShaderRegister = kTransferCBVRegisterAddress;
@@ -666,7 +666,7 @@ bool D3D12RenderTargetCache::Initialize() {
       // Host depth SRV.
       if (transfer_root_mask & kTransferUsedRootParameterHostDepthSRVBit) {
         D3D12_ROOT_PARAMETER& transfer_root_host_depth_srv =
-            transfer_root_parameters[rex::bit_count(
+            transfer_root_parameters[runtime::bit_count(
                 transfer_root_mask & (kTransferUsedRootParameterHostDepthSRVBit - 1))];
         transfer_root_host_depth_srv.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         transfer_root_host_depth_srv.DescriptorTable.NumDescriptorRanges = 1;
@@ -677,7 +677,7 @@ bool D3D12RenderTargetCache::Initialize() {
       // Host depth address constant.
       if (transfer_root_mask & kTransferUsedRootParameterHostDepthAddressConstantBit) {
         D3D12_ROOT_PARAMETER& transfer_root_host_address_constant =
-            transfer_root_parameters[rex::bit_count(
+            transfer_root_parameters[runtime::bit_count(
                 transfer_root_mask & (kTransferUsedRootParameterHostDepthAddressConstantBit - 1))];
         transfer_root_host_address_constant.ParameterType =
             D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -688,12 +688,12 @@ bool D3D12RenderTargetCache::Initialize() {
             sizeof(TransferAddressConstant) / sizeof(uint32_t);
         transfer_root_host_address_constant.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       }
-      transfer_root_desc.NumParameters = rex::bit_count(transfer_root_mask);
+      transfer_root_desc.NumParameters = runtime::bit_count(transfer_root_mask);
       assert_true(transfer_root_desc.NumParameters <= kTransferUsedRootParameterCount);
       transfer_root_signatures_[i] =
           ui::d3d12::util::CreateRootSignature(provider, transfer_root_desc);
       if (!transfer_root_signatures_[i]) {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "D3D12RenderTargetCache: Failed to create the render target "
             "ownership transfer root signature {:X}",
             transfer_root_mask);
@@ -771,24 +771,24 @@ bool D3D12RenderTargetCache::Initialize() {
       dump_root_edram.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     }
     D3D12_ROOT_SIGNATURE_DESC dump_root_desc;
-    dump_root_desc.NumParameters = UINT(rex::countof(dump_root_color_parameters));
+    dump_root_desc.NumParameters = UINT(runtime::countof(dump_root_color_parameters));
     dump_root_desc.pParameters = dump_root_color_parameters;
     dump_root_desc.NumStaticSamplers = 0;
     dump_root_desc.pStaticSamplers = nullptr;
     dump_root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
     dump_root_signature_color_ = ui::d3d12::util::CreateRootSignature(provider, dump_root_desc);
     if (!dump_root_signature_color_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the color render target "
           "dumping root signature");
       Shutdown();
       return false;
     }
-    dump_root_desc.NumParameters = UINT(rex::countof(dump_root_depth_parameters));
+    dump_root_desc.NumParameters = UINT(runtime::countof(dump_root_depth_parameters));
     dump_root_desc.pParameters = dump_root_depth_parameters;
     dump_root_signature_depth_ = ui::d3d12::util::CreateRootSignature(provider, dump_root_desc);
     if (!dump_root_signature_depth_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the depth render target "
           "dumping root signature");
       Shutdown();
@@ -811,7 +811,7 @@ bool D3D12RenderTargetCache::Initialize() {
     uint32_rtv_clear_root_signature_ =
         ui::d3d12::util::CreateRootSignature(provider, uint32_rtv_clear_root_desc);
     if (!uint32_rtv_clear_root_signature_) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the k_32_FLOAT / "
           "k_32_32_FLOAT render target clearing root signature");
       Shutdown();
@@ -846,7 +846,7 @@ bool D3D12RenderTargetCache::Initialize() {
         ID3D12PipelineState* uint32_rtv_clear_pipeline;
         if (FAILED(device->CreateGraphicsPipelineState(&uint32_rtv_clear_pipeline_desc,
                                                        IID_PPV_ARGS(&uint32_rtv_clear_pipeline)))) {
-          REXGPU_ERROR(
+          RTGPU_ERROR(
               "D3D12RenderTargetCache: Failed to create the {} {}-sample "
               "render target clearing pipeline",
               i ? "k_32_32_FLOAT" : "k_32_FLOAT", uint32_t(1) << j);
@@ -854,7 +854,7 @@ bool D3D12RenderTargetCache::Initialize() {
           return false;
         }
         uint32_rtv_clear_pipelines_[i][j] = uint32_rtv_clear_pipeline;
-        auto uint32_rtv_clear_pipeline_name = rex::string::to_utf16(fmt::format(
+        auto uint32_rtv_clear_pipeline_name = runtime::string::to_utf16(fmt::format(
             "Resolve Clear {} {}xMSAA", i ? "k_32_32_FLOAT" : "k_32_FLOAT", uint32_t(1) << j));
         uint32_rtv_clear_pipeline->SetName(
             reinterpret_cast<LPCWSTR>(uint32_rtv_clear_pipeline_name.c_str()));
@@ -910,7 +910,7 @@ bool D3D12RenderTargetCache::Initialize() {
     resolve_rov_clear_root_signature_ =
         ui::d3d12::util::CreateRootSignature(provider, resolve_rov_clear_root_signature_desc);
     if (resolve_rov_clear_root_signature_ == nullptr) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the resolve EDRAM buffer "
           "clear root signature");
       Shutdown();
@@ -926,7 +926,7 @@ bool D3D12RenderTargetCache::Initialize() {
                                : sizeof(shaders::resolve_clear_32bpp_cs),
         resolve_rov_clear_root_signature_);
     if (resolve_rov_clear_32bpp_pipeline_ == nullptr) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the 32bpp resolve EDRAM "
           "buffer clear pipeline");
       Shutdown();
@@ -941,7 +941,7 @@ bool D3D12RenderTargetCache::Initialize() {
                                : sizeof(shaders::resolve_clear_64bpp_cs),
         resolve_rov_clear_root_signature_);
     if (resolve_rov_clear_64bpp_pipeline_ == nullptr) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create the 64bpp resolve EDRAM "
           "buffer clear pipeline");
       Shutdown();
@@ -1009,13 +1009,13 @@ void D3D12RenderTargetCache::Shutdown(bool from_destructor) {
     }
   }
   transfer_pipelines_.clear();
-  for (size_t i = 0; i < rex::countof(transfer_root_signatures_); ++i) {
+  for (size_t i = 0; i < runtime::countof(transfer_root_signatures_); ++i) {
     ui::d3d12::util::ReleaseAndNull(transfer_root_signatures_[i]);
   }
 
   transfer_vertex_buffer_pool_.reset();
 
-  for (size_t i = 0; i < rex::countof(host_depth_store_pipelines_); ++i) {
+  for (size_t i = 0; i < runtime::countof(host_depth_store_pipelines_); ++i) {
     ui::d3d12::util::ReleaseAndNull(host_depth_store_pipelines_[i]);
   }
   ui::d3d12::util::ReleaseAndNull(host_depth_store_root_signature_);
@@ -1026,7 +1026,7 @@ void D3D12RenderTargetCache::Shutdown(bool from_destructor) {
   descriptor_pool_depth_.reset();
   descriptor_pool_color_.reset();
 
-  for (size_t i = 0; i < rex::countof(resolve_copy_pipelines_); ++i) {
+  for (size_t i = 0; i < runtime::countof(resolve_copy_pipelines_); ++i) {
     ui::d3d12::util::ReleaseAndNull(resolve_copy_pipelines_[i]);
   }
   ui::d3d12::util::ReleaseAndNull(resolve_copy_root_signature_);
@@ -1196,7 +1196,7 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
           draw_util::resolve_copy_shader_info[size_t(copy_shader)];
       bool direct_resolved = false;
       if (GetPath() == Path::kHostRenderTargets) {
-        if (REXCVAR_GET(direct_host_resolve)) {
+        if (RTCVAR_GET(direct_host_resolve)) {
           direct_resolved =
               TryResolveCopyDirectly(resolve_info, copy_shader, draw_resolution_scaled);
           if (direct_resolved) {
@@ -1214,7 +1214,7 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
           uint32_t dump_pitch;
           resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
           if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
-            REXGPU_ERROR("D3D12RenderTargetCache: Failed to dump host render targets for resolve");
+            RTGPU_ERROR("D3D12RenderTargetCache: Failed to dump host render targets for resolve");
             return false;
           }
         }
@@ -1317,7 +1317,7 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
           copied = true;
         }
       } else {
-        REXGPU_ERROR(
+        RTGPU_ERROR(
             "D3D12RenderTargetCache: Failed to obtain the resolve destination "
             "memory region");
       }
@@ -1569,7 +1569,7 @@ RenderTargetCache::RenderTarget* D3D12RenderTargetCache::CreateRenderTarget(Rend
   }
   assert_true(resource_desc.Format != DXGI_FORMAT_UNKNOWN);
   if (resource_desc.Format == DXGI_FORMAT_UNKNOWN) {
-    REXGPU_ERROR("D3D12RenderTargetCache: Unknown {} render target format {}",
+    RTGPU_ERROR("D3D12RenderTargetCache: Unknown {} render target format {}",
                  key.is_depth ? "depth" : "color", uint32_t(key.resource_format));
     return nullptr;
   }
@@ -1611,7 +1611,7 @@ RenderTargetCache::RenderTarget* D3D12RenderTargetCache::CreateRenderTarget(Rend
     return nullptr;
   }
   {
-    std::u16string resource_name = rex::string::to_utf16(key.GetDebugName());
+    std::u16string resource_name = runtime::string::to_utf16(key.GetDebugName());
     resource->SetName(reinterpret_cast<LPCWSTR>(resource_name.c_str()));
   }
 
@@ -2052,7 +2052,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       rdef_binding_color.bind_point = kTransferSRVRegisterColor;
       rdef_binding_color.bind_count = 1;
       assert_not_zero(source_color_srv_component_mask);
-      rdef_binding_color.flags = (32 - rex::lzcnt(source_color_srv_component_mask) - 1)
+      rdef_binding_color.flags = (32 - runtime::lzcnt(source_color_srv_component_mask) - 1)
                                  << dxbc::kRdefInputFlagsComponentsShift;
       rdef_binding_color.id = srv_index_color;
     }
@@ -3730,7 +3730,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     } else {
       pipeline_desc.DepthStencilState.DepthEnable = TRUE;
       pipeline_desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-      pipeline_desc.DepthStencilState.DepthFunc = REXCVAR_GET(depth_transfer_not_equal_test)
+      pipeline_desc.DepthStencilState.DepthFunc = RTCVAR_GET(depth_transfer_not_equal_test)
                                                       ? D3D12_COMPARISON_FUNC_NOT_EQUAL
                                                       : D3D12_COMPARISON_FUNC_ALWAYS;
       if (use_stencil_reference_output_) {
@@ -3738,7 +3738,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
         pipeline_desc.DepthStencilState.StencilWriteMask = UINT8_MAX;
         pipeline_desc.DepthStencilState.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
         pipeline_desc.DepthStencilState.FrontFace.StencilDepthFailOp =
-            REXCVAR_GET(depth_transfer_not_equal_test) ? D3D12_STENCIL_OP_REPLACE
+            RTCVAR_GET(depth_transfer_not_equal_test) ? D3D12_STENCIL_OP_REPLACE
                                                        : D3D12_STENCIL_OP_KEEP;
         pipeline_desc.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_REPLACE;
         // Using ALWAYS, not NOT_EQUAL, so depth writing is unaffected by
@@ -3774,7 +3774,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                                        ? xenos::GetColorRenderTargetFormatName(dest_color_format)
                                        : xenos::GetDepthRenderTargetFormatName(dest_depth_format);
     if (srv_index_host_depth != UINT32_MAX) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create a render target ownership "
           "transfer pipeline for {}-sample {} + {}-sample host depth{} -> "
           "{}-sample {} for mode {}",
@@ -3783,7 +3783,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
           key.host_depth_source_is_copy ? " copy" : "",
           uint32_t(1) << uint32_t(key.dest_msaa_samples), dest_format_name, uint32_t(key.mode));
     } else {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "D3D12RenderTargetCache: Failed to create a render target ownership "
           "transfer pipeline for {}-sample {} -> {}-sample {} for mode {}",
           uint32_t(1) << uint32_t(key.source_msaa_samples), source_format_name,
@@ -4471,7 +4471,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_root_parameters_unset &
             kTransferUsedRootParameterHostDepthAddressConstantBit) {
           command_list.D3DSetGraphicsRoot32BitConstants(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterHostDepthAddressConstantBit - 1)),
               sizeof(last_host_depth_address_constant) / sizeof(uint32_t),
               &last_host_depth_address_constant, 0);
@@ -4498,14 +4498,14 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
                     .second;
           }
           command_list.D3DSetGraphicsRootDescriptorTable(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterHostDepthSRVBit - 1)),
               descriptor_gpu_handle);
           transfer_root_parameters_set |= kTransferUsedRootParameterHostDepthSRVBit;
         }
         if (transfer_root_parameters_unset & kTransferUsedRootParameterAddressConstantBit) {
           command_list.D3DSetGraphicsRoot32BitConstants(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterAddressConstantBit - 1)),
               sizeof(last_address_constant) / sizeof(uint32_t), &last_address_constant, 0);
           transfer_root_parameters_set |= kTransferUsedRootParameterAddressConstantBit;
@@ -4513,7 +4513,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_root_parameters_unset & kTransferUsedRootParameterStencilSRVBit) {
           assert_true(last_descriptor_index_stencil != UINT32_MAX);
           command_list.D3DSetGraphicsRootDescriptorTable(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterStencilSRVBit - 1)),
               current_temporary_descriptors_gpu_[last_descriptor_index_stencil].second);
           transfer_root_parameters_set |= kTransferUsedRootParameterStencilSRVBit;
@@ -4521,7 +4521,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_root_parameters_unset & kTransferUsedRootParameterDepthSRVBit) {
           assert_true(last_descriptor_index_depth != UINT32_MAX);
           command_list.D3DSetGraphicsRootDescriptorTable(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterDepthSRVBit - 1)),
               current_temporary_descriptors_gpu_[last_descriptor_index_depth].second);
           transfer_root_parameters_set |= kTransferUsedRootParameterDepthSRVBit;
@@ -4529,7 +4529,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         if (transfer_root_parameters_unset & kTransferUsedRootParameterColorSRVBit) {
           assert_true(last_descriptor_index_color != UINT32_MAX);
           command_list.D3DSetGraphicsRootDescriptorTable(
-              rex::bit_count(transfer_root_parameters_used &
+              runtime::bit_count(transfer_root_parameters_used &
                              (kTransferUsedRootParameterColorSRVBit - 1)),
               current_temporary_descriptors_gpu_[last_descriptor_index_color].second);
           transfer_root_parameters_set |= kTransferUsedRootParameterColorSRVBit;
@@ -4541,7 +4541,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
           if (is_stencil_bit) {
             uint32_t transfer_stencil_bit = uint32_t(1) << j;
             command_list.D3DSetGraphicsRoot32BitConstants(
-                rex::bit_count(transfer_root_parameters_used &
+                runtime::bit_count(transfer_root_parameters_used &
                                (kTransferUsedRootParameterStencilMaskConstantBit - 1)),
                 sizeof(transfer_stencil_bit) / sizeof(uint32_t), &transfer_stencil_bit, 0);
           }
@@ -5500,11 +5500,11 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
                                 ? xenos::GetDepthRenderTargetFormatName(key.GetDepthFormat())
                                 : xenos::GetColorRenderTargetFormatName(key.GetColorFormat());
   if (pipeline) {
-    std::u16string pipeline_name = rex::string::to_utf16(
+    std::u16string pipeline_name = runtime::string::to_utf16(
         fmt::format("RT Dump {} {}xMSAA", format_name, uint32_t(1) << uint32_t(key.msaa_samples)));
     pipeline->SetName(reinterpret_cast<LPCWSTR>(pipeline_name.c_str()));
   } else {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "D3D12RenderTargetCache: Failed to create a render target dumping "
         "pipeline for {}-sample render targets with format {}",
         uint32_t(1) << uint32_t(key.msaa_samples), format_name);
@@ -5796,4 +5796,4 @@ bool D3D12RenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dump
   return all_pipelines_available;
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

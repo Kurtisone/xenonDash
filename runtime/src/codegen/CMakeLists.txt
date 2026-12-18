@@ -30,7 +30,7 @@ set(CODEGEN_CORE_SOURCES
     project_recompiler.cpp
 )
 
-# PPC architecture sources (merged from rexarch)
+# PPC architecture sources (merged from rtarch)
 set(CODEGEN_PPC_SOURCES
     ppc/opcode.cpp
     ppc/instruction.cpp
@@ -51,7 +51,7 @@ set(CODEGEN_BUILDER_SOURCES
 )
 
 # Inja templates
-set(TEMPLATE_SOURCE_DIR "${REXGLUE_ROOT}/resources/templates")
+set(TEMPLATE_SOURCE_DIR "${RUNTIME_ROOT}/resources/templates")
 set(TEMPLATE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/templates")
 
 file(GLOB_RECURSE INJA_TEMPLATE_FILES CONFIGURE_DEPENDS "${TEMPLATE_SOURCE_DIR}/*.inja")
@@ -72,40 +72,40 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND}
         -DTEMPLATE_SOURCE_DIR=${TEMPLATE_SOURCE_DIR}
         -DTEMPLATE_OUTPUT_DIR=${TEMPLATE_OUTPUT_DIR}
-        -P ${REXGLUE_ROOT}/cmake/embed_templates.cmake
-    DEPENDS ${INJA_TEMPLATE_FILES} ${REXGLUE_ROOT}/cmake/embed_templates.cmake
+        -P ${RUNTIME_ROOT}/cmake/embed_templates.cmake
+    DEPENDS ${INJA_TEMPLATE_FILES} ${RUNTIME_ROOT}/cmake/embed_templates.cmake
     COMMENT "Embedding inja templates"
     VERBATIM
 )
 
 add_custom_target(embed_templates DEPENDS ${EMBEDDED_HEADERS})
 
-add_library(rexcodegen STATIC
+add_library(rtcodegen STATIC
     ${CODEGEN_CORE_SOURCES}
     ${CODEGEN_PPC_SOURCES}
     ${CODEGEN_BUILDER_SOURCES}
 )
-add_library(rex::codegen ALIAS rexcodegen)
-add_dependencies(rexcodegen embed_templates)
+add_library(runtime::codegen ALIAS rtcodegen)
+add_dependencies(rtcodegen embed_templates)
 
-rex_target_pch(rexcodegen <rex/codegen/function_types.h>)
+rt_target_pch(rtcodegen <runtime/codegen/function_types.h>)
 
-target_include_directories(rexcodegen
+target_include_directories(rtcodegen
     PUBLIC
-        $<BUILD_INTERFACE:${REXGLUE_ROOT}/include>
-        $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/inja/single_include>
-        $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/inja/third_party/include>
+        $<BUILD_INTERFACE:${RUNTIME_ROOT}/include>
+        $<BUILD_INTERFACE:${RUNTIME_ROOT}/thirdparty/inja/single_include>
+        $<BUILD_INTERFACE:${RUNTIME_ROOT}/thirdparty/inja/third_party/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        ${REXGLUE_ROOT}/thirdparty/disasm
+        ${RUNTIME_ROOT}/thirdparty/disasm
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/builders
         ${CMAKE_CURRENT_BINARY_DIR}/generated/templates
 )
 
-target_link_libraries(rexcodegen
+target_link_libraries(rtcodegen
     PUBLIC
-        rexruntime
+        runtime
         fmt::fmt
         spdlog::spdlog
     PRIVATE

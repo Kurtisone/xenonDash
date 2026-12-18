@@ -12,9 +12,9 @@
 #include "instruction.h"
 #include "opcode.h"
 
-#include <rex/types.h>
+#include <runtime/types.h>
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 //=============================================================================
 // Helper functions
@@ -352,4 +352,4 @@ std::string Instruction::to_string() const {
   const auto& info = get_opcode_info(opcode);
   return std::string(info.name);
 }
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

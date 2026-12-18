@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/codegen/project_recompiler.h>
+#include <runtime/codegen/project_recompiler.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -20,20 +20,20 @@
 #include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
-#include <rex/codegen/analyze.h>
-#include <rex/codegen/binary_view.h>
-#include <rex/codegen/codegen.h>
-#include <rex/codegen/codegen_context.h>
-#include <rex/codegen/codegen_writer.h>
-#include <rex/codegen/config.h>
-#include <rex/codegen/output_stamp.h>
-#include <rex/codegen/progress_reporter.h>
-#include <rex/codegen/template_registry.h>
-#include <rex/kernel/init.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xex_module.h>
+#include <runtime/codegen/analyze.h>
+#include <runtime/codegen/binary_view.h>
+#include <runtime/codegen/codegen.h>
+#include <runtime/codegen/codegen_context.h>
+#include <runtime/codegen/codegen_writer.h>
+#include <runtime/codegen/config.h>
+#include <runtime/codegen/output_stamp.h>
+#include <runtime/codegen/progress_reporter.h>
+#include <runtime/codegen/template_registry.h>
+#include <runtime/kernel/init.h>
+#include <runtime/logging.h>
+#include <runtime/runtime.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xex_module.h>
 
 #include <chrono>
 
@@ -42,7 +42,7 @@
 #include "file_io.h"
 #include "template_registry_internal.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 namespace {
 
@@ -84,24 +84,24 @@ std::string FingerprintModule(const RecompilerConfig& cfg,
       fmt::format("generate_exception_handlers={}", cfg.generateExceptionHandlers),
       fmt::format("max_jump_extension={}", cfg.maxJumpExtension),
       fmt::format("data_region_threshold={}", cfg.dataRegionThreshold),
-      fmt::format("max_file_size_bytes={}", REXCVAR_GET(max_file_size_bytes)),
-      fmt::format("max_discovery_iterations={}", REXCVAR_GET(max_discovery_iterations)),
-      fmt::format("max_vtable_iterations={}", REXCVAR_GET(max_vtable_iterations)),
-      fmt::format("max_resolve_iterations={}", REXCVAR_GET(max_resolve_iterations)),
-      fmt::format("max_eh_states={}", REXCVAR_GET(max_eh_states)),
-      fmt::format("max_eh_try_blocks={}", REXCVAR_GET(max_eh_try_blocks)),
-      fmt::format("max_eh_ip_map_entries={}", REXCVAR_GET(max_eh_ip_map_entries)),
-      fmt::format("max_seh_scope_entries={}", REXCVAR_GET(max_seh_scope_entries)),
-      fmt::format("backward_scan_limit={}", REXCVAR_GET(backward_scan_limit)),
-      fmt::format("max_jump_table_entries={}", REXCVAR_GET(max_jump_table_entries)),
-      fmt::format("max_blocks_per_function={}", REXCVAR_GET(max_blocks_per_function)),
+      fmt::format("max_file_size_bytes={}", RTCVAR_GET(max_file_size_bytes)),
+      fmt::format("max_discovery_iterations={}", RTCVAR_GET(max_discovery_iterations)),
+      fmt::format("max_vtable_iterations={}", RTCVAR_GET(max_vtable_iterations)),
+      fmt::format("max_resolve_iterations={}", RTCVAR_GET(max_resolve_iterations)),
+      fmt::format("max_eh_states={}", RTCVAR_GET(max_eh_states)),
+      fmt::format("max_eh_try_blocks={}", RTCVAR_GET(max_eh_try_blocks)),
+      fmt::format("max_eh_ip_map_entries={}", RTCVAR_GET(max_eh_ip_map_entries)),
+      fmt::format("max_seh_scope_entries={}", RTCVAR_GET(max_seh_scope_entries)),
+      fmt::format("backward_scan_limit={}", RTCVAR_GET(backward_scan_limit)),
+      fmt::format("max_jump_table_entries={}", RTCVAR_GET(max_jump_table_entries)),
+      fmt::format("max_blocks_per_function={}", RTCVAR_GET(max_blocks_per_function)),
   };
 
   return ComputeInputFingerprint(inputs, sdkVersion, flags);
 }
 
 void ReportBinaryInfo(ProgressReporter* reporter, std::string_view display_name,
-                      const rex::runtime::XexModule& xex) {
+                      const runtime::exec::XexModule& xex) {
   if (!reporter)
     return;
   BinaryInfo info{};
@@ -179,9 +179,9 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   unchangedFiles_.clear();
 
   if (manifest_.modules.empty()) {
-    REXCODEGEN_TRACE("Recompiling '{}' (entrypoint)", manifest_.projectName);
+    RTCODEGEN_TRACE("Recompiling '{}' (entrypoint)", manifest_.projectName);
   } else {
-    REXCODEGEN_TRACE("Recompiling '{}' (entrypoint + {} DLL{})", manifest_.projectName,
+    RTCODEGEN_TRACE("Recompiling '{}' (entrypoint + {} DLL{})", manifest_.projectName,
                      manifest_.modules.size(), manifest_.modules.size() == 1 ? "" : "s");
   }
 
@@ -288,8 +288,8 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   }
 
   auto runtime = std::make_unique<Runtime>(gameRoot.string());
-  auto rtStatus = runtime->Setup(rex::RuntimeConfig{
-      .kernel_init = rex::kernel::InitializeKernel,
+  auto rtStatus = runtime->Setup(runtime::RuntimeConfig{
+      .kernel_init = runtime::kernel::InitializeKernel,
       .tool_mode = true,
   });
   if (rtStatus != X_STATUS_SUCCESS) {
@@ -310,7 +310,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   ReportBinaryInfo(opts.reporter, entry_display_name,
                    *runtime->kernel_state()->GetExecutableModule()->xex_module());
 
-  std::vector<rex::system::object_ref<rex::system::UserModule>> dllModules;
+  std::vector<runtime::system::object_ref<runtime::system::UserModule>> dllModules;
   for (size_t i = 1; i < targeted.size(); ++i) {
     const auto& dllConfig = targeted[i].config;
     fs::path dllXexPath = configDir / dllConfig.filePath;
@@ -334,7 +334,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
       return Err<void>(ErrorCategory::IO,
                        fmt::format("Failed to load DLL module: {}", targeted[i].targetName));
     }
-    REXCODEGEN_TRACE("Loaded DLL module '{}' at base 0x{:08X}", targeted[i].targetName,
+    RTCODEGEN_TRACE("Loaded DLL module '{}' at base 0x{:08X}", targeted[i].targetName,
                      userMod->xex_module()->base_address());
     auto dll_display_name = std::filesystem::path(targeted[i].config.filePath).filename().string();
     ReportBinaryInfo(opts.reporter, dll_display_name, *userMod->xex_module());
@@ -417,7 +417,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
 
     auto stamp = OutputStamp::Load(outDir / kStampFileName);
     if (stamp && OutputsAreUpToDate(*stamp, fingerprints[i], outDir)) {
-      REXCODEGEN_TRACE("'{}' is up to date, skipping", entry.module->targetName);
+      RTCODEGEN_TRACE("'{}' is up to date, skipping", entry.module->targetName);
       skip[i] = true;
       skippedModules_.push_back(entry.module->targetName);
     }
@@ -493,14 +493,14 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
       opts.reporter->moduleStarted(entry.display_name, i, contexts.size());
     }
     module_started_at[i] = std::chrono::steady_clock::now();
-    REXCODEGEN_TRACE("Analyzing '{}'...", entry.module->targetName);
+    RTCODEGEN_TRACE("Analyzing '{}'...", entry.module->targetName);
     auto result = Analyze(entry.ctx, opts.reporter);
     if (!result) {
       if (opts.force && result.error().category == ErrorCategory::Validation) {
-        REXLOG_WARN("Analysis errors for '{}' (continuing due to --force): {}",
+        RTLOG_WARN("Analysis errors for '{}' (continuing due to --force): {}",
                     entry.module->targetName, result.error().message);
       } else {
-        REXLOG_ERROR("Analysis failed for '{}'", entry.module->targetName);
+        RTLOG_ERROR("Analysis failed for '{}'", entry.module->targetName);
         return result;
       }
     }
@@ -514,7 +514,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
       opts.reporter->moduleStarted(entry.display_name, i, contexts.size());
       opts.reporter->phaseChanged("Write");
     }
-    REXCODEGEN_TRACE("Writing output for '{}'...", entry.module->targetName);
+    RTCODEGEN_TRACE("Writing output for '{}'...", entry.module->targetName);
     CodegenWriter writer(entry.ctx, runtime.get());
     if (!writer.write(opts.force)) {
       return Err<void>(ErrorCategory::Validation,
@@ -565,7 +565,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   }
 
   if (manifest_.modules.empty()) {
-    REXCODEGEN_TRACE("Project recompiler complete");
+    RTCODEGEN_TRACE("Project recompiler complete");
     return Ok();
   }
 
@@ -611,7 +611,7 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
         writtenFiles_.push_back(registryPath.filename().string());
         break;
     }
-    REXCODEGEN_TRACE("Wrote {}", registryPath.string());
+    RTCODEGEN_TRACE("Wrote {}", registryPath.string());
   }
   if (opts.reporter)
     opts.reporter->projectPhaseFinished();
@@ -648,13 +648,13 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
         writtenFiles_.push_back(dllCmakePath.filename().string());
         break;
     }
-    REXCODEGEN_TRACE("Wrote {}", dllCmakePath.string());
+    RTCODEGEN_TRACE("Wrote {}", dllCmakePath.string());
   }
   if (opts.reporter)
     opts.reporter->projectPhaseFinished();
 
-  REXCODEGEN_TRACE("Project recompiler complete");
+  RTCODEGEN_TRACE("Project recompiler complete");
   return Ok();
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

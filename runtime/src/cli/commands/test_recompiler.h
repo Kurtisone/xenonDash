@@ -1,0 +1,21 @@
+/**
+ * @file        runtime/commands/test_recompiler.h
+ * @brief       Recompiler test command interface
+ *
+ * @copyright   Copyright (c) 2026 Tom Clay
+ * @license     BSD 3-Clause License
+ */
+
+#pragma once
+
+#include "../cli_utils.h"
+
+namespace CLI {
+class App;
+}
+
+namespace runtime::cli {
+
+void RegisterRecompileTests(CLI::App& parent, const CliContext& ctx, DeferredAction& pending);
+
+}  // namespace runtime::cli

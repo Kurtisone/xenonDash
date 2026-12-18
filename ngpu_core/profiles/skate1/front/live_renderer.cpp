@@ -33,45 +33,45 @@
 #include <dlfcn.h>
 #include <link.h>
 
-#include <rex/cvar.h>
-#include <rex/graphics/native_guest_renderer.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/native_guest_renderer.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
 
 #include "generated/default/skate1_init.h"
 #include "renderer.h"
 #include "shader_cache.h"
 #include "shader_registry.h"
 
-REXCVAR_DEFINE_BOOL(native_gpu_render, false, "Skate1",
+RTCVAR_DEFINE_BOOL(native_gpu_render, false, "Skate1",
                     "Render through the native D3D layer next to the emulated GPU (offscreen, "
                     "work in progress)");
-REXCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Skate1",
+RTCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Skate1",
                      "Render and display the scene at this percentage of the console's "
                      "resolution, 200 being 1440p: more GPU work")
     .range(100, 200)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Skate1",
+RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Skate1",
                      "Picture width for a height of 9: 16 is the game's own, 21 and 32 show "
                      "more on the sides, with the interface centered at 16:9")
     .range(16, 32)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(native_gpu_present_early, true, "Skate1",
+RTCVAR_DEFINE_BOOL(native_gpu_present_early, true, "Skate1",
                     "Show a frame as soon as the GPU has finished it, instead of when the "
                     "next one has been rendered (one frame less of input latency)");
 
-REXCVAR_DEFINE_BOOL(native_gpu_present, false, "Skate1",
+RTCVAR_DEFINE_BOOL(native_gpu_present, false, "Skate1",
                     "Show the native renderer's frames (with native_gpu_render; pair with "
                     "gpu_skip_guest_draws so the emulated GPU does not render them too)");
-REXCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Skate1",
+RTCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Skate1",
                      "Log frame rate and native renderer time every this many seconds (0 = off)");
-REXCVAR_DEFINE_INT32(native_gpu_dump_seconds, 0, "Skate1",
+RTCVAR_DEFINE_INT32(native_gpu_dump_seconds, 0, "Skate1",
                      "Write the native front buffer this many seconds after the first frame "
                      "(0 = never)");
-REXCVAR_DEFINE_STRING(native_gpu_dump_path, "native_frame.ppm", "Skate1",
+RTCVAR_DEFINE_STRING(native_gpu_dump_path, "native_frame.ppm", "Skate1",
                       "Where native_gpu_dump_seconds writes the front buffer (PPM); creating "
                       "<path>.trigger also writes the next frame");
 
@@ -79,14 +79,14 @@ namespace {
 
 constexpr uint32_t kDevice = 0x40002200;
 
-rex::memory::Memory* g_memory = nullptr;
+runtime::memory::Memory* g_memory = nullptr;
 std::unique_ptr<native_gpu::Renderer> g_renderer;
 
 // Write watching through the physical memory access callbacks (the emulated
 // GPU's shared memory uses the same ones): one dirty bit per 4 KB page.
 class PhysicalWriteWatcher : public native_gpu::WriteWatcher {
  public:
-  explicit PhysicalWriteWatcher(rex::memory::Memory* memory) : memory_(memory) {
+  explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
@@ -133,7 +133,7 @@ class PhysicalWriteWatcher : public native_gpu::WriteWatcher {
     return {start, length};
   }
 
-  rex::memory::Memory* memory_;
+  runtime::memory::Memory* memory_;
   void* handle_ = nullptr;
   std::atomic<uint32_t> sequence_{1};
   // The sequence of the last write to each page, and to each 64 pages.
@@ -160,13 +160,13 @@ uint32_t g_calm_frames = 0;
 double g_shown_ms = 0.0;
 uint32_t g_shown = 0;
 // Presenter-side upload buffer and the guest output images already written.
-rex::graphics::nrhi::Buffer* g_upload = nullptr;
+runtime::graphics::nrhi::Buffer* g_upload = nullptr;
 uint64_t g_upload_size = 0;
-std::unordered_set<rex::graphics::nrhi::Texture*> g_written_outputs;
+std::unordered_set<runtime::graphics::nrhi::Texture*> g_written_outputs;
 
-// Native guest output renderer (rex/graphics/native_guest_renderer.h): copies
+// Native guest output renderer (runtime/graphics/native_guest_renderer.h): copies
 // the last native frame into the presenter's guest output image.
-bool PresentNativeFrame(const rex::graphics::NativeGuestOutputRenderContext& context, void*);
+bool PresentNativeFrame(const runtime::graphics::NativeGuestOutputRenderContext& context, void*);
 
 // The registry is in the runtime-loaded GPU plugin: find its export among
 // the loaded libraries once the plugin is up (first swap).
@@ -174,33 +174,33 @@ void (*g_set_output_size)(uint32_t, uint32_t) = nullptr;
 bool (*g_get_gamma_ramp)(uint32_t*) = nullptr;
 
 bool RegisterPresenter() {
-  using SetRenderer = void (*)(rex::graphics::NativeGuestOutputRenderer, void*);
+  using SetRenderer = void (*)(runtime::graphics::NativeGuestOutputRenderer, void*);
   SetRenderer set = nullptr;
   dl_iterate_phdr(
       [](dl_phdr_info* info, size_t, void* data) {
-        if (!info->dlpi_name || !std::strstr(info->dlpi_name, "rexgpu")) return 0;
+        if (!info->dlpi_name || !std::strstr(info->dlpi_name, "rtgpu")) return 0;
         if (void* handle = dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD)) {
           *static_cast<SetRenderer*>(data) =
-              reinterpret_cast<SetRenderer>(dlsym(handle, "rex_gpu_set_native_guest_output_renderer"));
+              reinterpret_cast<SetRenderer>(dlsym(handle, "rt_gpu_set_native_guest_output_renderer"));
           g_set_output_size =
-              reinterpret_cast<void (*)(uint32_t, uint32_t)>(dlsym(handle, "rex_gpu_set_native_guest_output_size"));
-          g_get_gamma_ramp = reinterpret_cast<bool (*)(uint32_t*)>(dlsym(handle, "rex_gpu_get_native_gamma_ramp"));
+              reinterpret_cast<void (*)(uint32_t, uint32_t)>(dlsym(handle, "rt_gpu_set_native_guest_output_size"));
+          g_get_gamma_ramp = reinterpret_cast<bool (*)(uint32_t*)>(dlsym(handle, "rt_gpu_get_native_gamma_ramp"));
           dlclose(handle);
         }
         return *static_cast<SetRenderer*>(data) ? 1 : 0;
       },
       &set);
   if (!set) {
-    REXLOG_ERROR("native_gpu: the GPU plugin has no native guest output entry point");
+    RTLOG_ERROR("native_gpu: the GPU plugin has no native guest output entry point");
     return false;
   }
   set(&PresentNativeFrame, nullptr);
-  REXLOG_INFO("native_gpu: presenting native frames");
+  RTLOG_INFO("native_gpu: presenting native frames");
   return true;
 }
 
-bool PresentNativeFrame(const rex::graphics::NativeGuestOutputRenderContext& context, void*) {
-  namespace nrhi = rex::graphics::nrhi;
+bool PresentNativeFrame(const runtime::graphics::NativeGuestOutputRenderContext& context, void*) {
+  namespace nrhi = runtime::graphics::nrhi;
   std::lock_guard<std::mutex> lock(g_frame_mutex);
   // Oldest frame first; none ready means the renderer is late, show the last again.
   if (!g_pending_frames.empty()) {
@@ -208,7 +208,7 @@ bool PresentNativeFrame(const rex::graphics::NativeGuestOutputRenderContext& con
     // a while without a late frame, give it up for the latency; a late frame
     // brings it back by itself.
     constexpr uint32_t kCalmFramesBeforeCatchUp = 300;
-    if (REXCVAR_GET(native_gpu_present_early) && g_pending_frames.size() > 1 &&
+    if (RTCVAR_GET(native_gpu_present_early) && g_pending_frames.size() > 1 &&
         ++g_calm_frames >= kCalmFramesBeforeCatchUp) {
       g_pending_frames.pop_front();
       ++g_frames_dropped;
@@ -259,13 +259,13 @@ uint32_t g_inline_stride = 0;
 
 bool ReadRect(uint8_t* base, uint32_t address, int32_t rect[4]) {
   if (!address) return false;
-  for (int i = 0; i < 4; ++i) rect[i] = int32_t(REX_LOAD_U32(address + 4 * i));
+  for (int i = 0; i < 4; ++i) rect[i] = int32_t(RT_LOAD_U32(address + 4 * i));
   return true;
 }
 
 void ReadColor(uint8_t* base, uint32_t address, float color[4]) {
   for (int c = 0; c < 4 && address; ++c) {
-    const uint32_t bits = REX_LOAD_U32(address + 4 * c);
+    const uint32_t bits = RT_LOAD_U32(address + 4 * c);
     std::memcpy(&color[c], &bits, 4);
   }
 }
@@ -286,14 +286,14 @@ void WritePpm(const std::string& path, const std::vector<uint8_t>& rgba, uint32_
 
 void RendererThread();
 
-void StartLiveRenderer(plume::RenderDevice* device, rex::memory::Memory* memory,
+void StartLiveRenderer(plume::RenderDevice* device, runtime::memory::Memory* memory,
                        const std::filesystem::path& cache_folder) {
-  if (!REXCVAR_GET(native_gpu_render)) return;
+  if (!RTCVAR_GET(native_gpu_render)) return;
   g_memory = memory;
   g_watcher = std::make_unique<PhysicalWriteWatcher>(memory);
   g_renderer = std::make_unique<native_gpu::Renderer>();
   if (!g_renderer->Initialize(device, memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get())) {
-    REXLOG_ERROR("native_gpu: renderer initialization failed");
+    RTLOG_ERROR("native_gpu: renderer initialization failed");
     g_renderer.reset();
     return;
   }
@@ -303,7 +303,7 @@ void StartLiveRenderer(plume::RenderDevice* device, rex::memory::Memory* memory,
     g_renderer->LoadPipelineCache((cache_folder / "native_pipelines.bin").string());
   }
   std::thread(RendererThread).detach();
-  REXLOG_INFO("native_gpu: live rendering on{}", REXCVAR_GET(native_gpu_present) ? ", presenting" : "");
+  RTLOG_INFO("native_gpu: live rendering on{}", RTCVAR_GET(native_gpu_present) ? ", presenting" : "");
 }
 
 // Time spent in the renderer on the game's render thread, for the stats line.
@@ -429,8 +429,8 @@ void WaitEarlyPresent() {
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  g_renderer->SetRenderScale(float(REXCVAR_GET(native_gpu_render_scale)) / 100.0f);
-  g_renderer->SetWidth(float(REXCVAR_GET(native_gpu_aspect)) / 16.0f);
+  g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   uint32_t gamma_ramp[256];
   if (g_get_gamma_ramp && g_get_gamma_ramp(gamma_ramp)) g_renderer->SetGammaRamp(gamma_ramp);
   g_renderer->BeginFrame();
@@ -439,7 +439,7 @@ void RenderFrame(Frame& frame) {
   WaitEarlyPresent();
   g_renderer->EndFrame(g_present ? frame.front_buffer : 0);
   const auto copy_start = std::chrono::steady_clock::now();
-  if (g_present && REXCVAR_GET(native_gpu_present_early)) {
+  if (g_present && RTCVAR_GET(native_gpu_present_early)) {
     static const bool started = [] {
       std::thread(EarlyPresentThread).detach();
       return true;
@@ -463,12 +463,12 @@ void RenderFrame(Frame& frame) {
     std::vector<uint8_t> rgba;
     uint32_t width = 0, height = 0;
     if (g_renderer->ReadResolved(frame.front_buffer, rgba, width, height)) {
-      WritePpm(REXCVAR_GET(native_gpu_dump_path), rgba, width, height);
-      REXLOG_INFO("native_gpu: front buffer {:08X} written to {}", frame.front_buffer,
-                  REXCVAR_GET(native_gpu_dump_path));
+      WritePpm(RTCVAR_GET(native_gpu_dump_path), rgba, width, height);
+      RTLOG_INFO("native_gpu: front buffer {:08X} written to {}", frame.front_buffer,
+                  RTCVAR_GET(native_gpu_dump_path));
     }
     for (const auto& [what, count] : g_renderer->stats()) {
-      REXLOG_INFO("native_gpu: {} {}", count, what);
+      RTLOG_INFO("native_gpu: {} {}", count, what);
     }
   }
   const auto spent = std::chrono::steady_clock::now() - start;
@@ -480,7 +480,7 @@ void RenderFrame(Frame& frame) {
   if (++frames == 300) {
     g_renderer->SavePipelineCache();
     const native_gpu::Renderer::Timings t = g_renderer->TakeTimings();
-    REXLOG_INFO("native_gpu: renderer, ms/frame: GPU wait {:.1f}, textures {:.1f} ({} uploaded, {} unchanged, {} deferred, worst frame {:.1f}, watch {:.0f} ms, create {:.0f} ms), "
+    RTLOG_INFO("native_gpu: renderer, ms/frame: GPU wait {:.1f}, textures {:.1f} ({} uploaded, {} unchanged, {} deferred, worst frame {:.1f}, watch {:.0f} ms, create {:.0f} ms), "
                 "buffers {:.1f} (worst frame {:.1f}), submit {:.1f} (worst {:.1f}), present copy {:.1f}; "
                 "worst frame {:.1f}",
                 t.gpu_wait_ms / frames, t.texture_ms / frames, t.textures, t.textures_unchanged, t.textures_deferred, t.worst_texture_frame_ms,
@@ -504,7 +504,7 @@ void LogRendererIssues() {
     uint32_t& last = logged[what];
     if (count >= last * 10 + 1) {
       last = count;
-      REXLOG_WARN("native_gpu: {} ({}x)", what, count);
+      RTLOG_WARN("native_gpu: {} ({}x)", what, count);
     }
   }
 }
@@ -551,14 +551,14 @@ void LiveRendererOnCall(uint32_t function, const PPCContext& before, uint32_t re
     case 0x82CB2E78: {  // EndVertices(device)
       native_gpu::DrawCall call;
       call.state = state;
-      const uint32_t vs = REX_LOAD_U32(kDevice + xenos::device::kVertexShader);
-      const uint32_t ps = REX_LOAD_U32(kDevice + xenos::device::kPixelShader);
+      const uint32_t vs = RT_LOAD_U32(kDevice + xenos::device::kVertexShader);
+      const uint32_t ps = RT_LOAD_U32(kDevice + xenos::device::kPixelShader);
       const ShaderObject vertex = FindShaderObject(vs, false);
       const ShaderObject pixel = FindShaderObject(ps, true);
       call.vs_key = vertex.entry ? vertex.entry->hash : 0;
       call.ps_key = pixel.entry ? pixel.entry->hash : 0;
       if (vs) {
-        call.vs_physical = base + REX_LOAD_U32(vs + 32);
+        call.vs_physical = base + RT_LOAD_U32(vs + 32);
         call.vs_physical_size = vertex.physical_size;
       }
       if (function == 0x82CB2E78) {
@@ -574,11 +574,11 @@ void LiveRendererOnCall(uint32_t function, const PPCContext& before, uint32_t re
         call.start = before.r6.u32;
         call.count = before.r7.u32;
         // Index buffer object: +0 bit 31 = 32-bit indices, +24 data, +28 size.
-        const uint32_t indices = REX_LOAD_U32(kDevice + xenos::device::kIndexBuffer);
+        const uint32_t indices = RT_LOAD_U32(kDevice + xenos::device::kIndexBuffer);
         if (!indices) break;
-        call.indices_32bit = REX_LOAD_U32(indices) >> 31;
-        call.indices_address = g_memory->GetPhysicalAddress(REX_LOAD_U32(indices + 24));
-        call.indices_size = REX_LOAD_U32(indices + 28);
+        call.indices_32bit = RT_LOAD_U32(indices) >> 31;
+        call.indices_address = g_memory->GetPhysicalAddress(RT_LOAD_U32(indices + 24));
+        call.indices_size = RT_LOAD_U32(indices + 28);
       } else {
         call.primitive = before.r4.u32;
         call.start = before.r5.u32;
@@ -645,8 +645,8 @@ void LiveRendererOnCall(uint32_t function, const PPCContext& before, uint32_t re
       call.has_rect = ReadRect(base, before.r5.u32, call.rect);
       if (before.r7.u32) {
         call.has_dest_point = true;
-        call.dest_x = int32_t(REX_LOAD_U32(before.r7.u32));
-        call.dest_y = int32_t(REX_LOAD_U32(before.r7.u32 + 4));
+        call.dest_x = int32_t(RT_LOAD_U32(before.r7.u32));
+        call.dest_y = int32_t(RT_LOAD_U32(before.r7.u32 + 4));
       }
       call.clear_depth = float(before.f1.f64);  // ClearZ
       g_recording.calls.push_back({DeferredCall::Kind::kResolve, SnapshotState(base), {}, {}, call});
@@ -665,7 +665,7 @@ void ApplyGameAspect(uint8_t* base) {
   constexpr uint32_t kAspectConstant = 0x82191174;
   constexpr uint32_t kProjectionAspect = 0x82191258;
   static int32_t applied = 16;
-  const int32_t aspect = REXCVAR_GET(native_gpu_aspect);
+  const int32_t aspect = RTCVAR_GET(native_gpu_aspect);
   if (aspect == applied) return;
   static const bool writable = [base] {
     const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
@@ -676,11 +676,11 @@ void ApplyGameAspect(uint8_t* base) {
   const float value = float(aspect) / 9.0f;
   uint32_t bits;
   std::memcpy(&bits, &value, 4);
-  REX_STORE_U32(kAspectConstant, bits);
+  RT_STORE_U32(kAspectConstant, bits);
   const double projection = double(aspect) / 9.0;
   uint64_t projection_bits;
   std::memcpy(&projection_bits, &projection, 8);
-  REX_STORE_U64(kProjectionAspect, projection_bits);
+  RT_STORE_U64(kProjectionAspect, projection_bits);
   applied = aspect;
 }
 
@@ -704,20 +704,20 @@ void LiveRendererOnSwap(uint8_t* base) {
   worst_swap_ms = std::max(worst_swap_ms, swap_ms);
   late_swaps += swap_ms > 40.0;
   ++stats_frames;
-  const int32_t stats_seconds = REXCVAR_GET(native_gpu_stats_seconds);
+  const int32_t stats_seconds = RTCVAR_GET(native_gpu_stats_seconds);
   const auto elapsed = swap_start - stats_start;
   if (stats_seconds > 0 && elapsed >= std::chrono::seconds(stats_seconds)) {
     const double seconds = std::chrono::duration<double>(elapsed).count();
     const double renderer_ms = std::chrono::duration<double, std::milli>(g_renderer_time).count();
     const double thread_ms = std::chrono::duration<double, std::milli>(g_thread_time).count();
-    REXLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame, {:.1f} ms/frame on the render thread, "
+    RTLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame, {:.1f} ms/frame on the render thread, "
                 "{:.1f} ms/frame on the renderer thread",
                 stats_frames / seconds, 1000.0 * seconds / stats_frames, renderer_ms / stats_frames,
                 thread_ms / stats_frames);
     {
       std::lock_guard<std::mutex> lock(g_frame_mutex);
       const auto [pipelines, pipeline_ms] = g_renderer->TakePipelineStats();
-      REXLOG_INFO("native_gpu: pacing: {} swaps over 40 ms, worst {:.1f} ms, {} frames repeated, {} dropped, "
+      RTLOG_INFO("native_gpu: pacing: {} swaps over 40 ms, worst {:.1f} ms, {} frames repeated, {} dropped, "
                   "{} pipelines in {:.0f} ms, shown {:.1f} ms after the swap",
                   late_swaps, worst_swap_ms, g_frames_repeated, g_frames_dropped, pipelines, pipeline_ms,
                   g_shown ? g_shown_ms / g_shown : 0.0);
@@ -732,12 +732,12 @@ void LiveRendererOnSwap(uint8_t* base) {
     stats_frames = 0;
     g_renderer_time = {};
   }
-  static const bool registered = REXCVAR_GET(native_gpu_present) && RegisterPresenter();
-  g_present = registered && REXCVAR_GET(native_gpu_present);
+  static const bool registered = RTCVAR_GET(native_gpu_present) && RegisterPresenter();
+  g_present = registered && RTCVAR_GET(native_gpu_present);
   static const auto first_frame = std::chrono::steady_clock::now();
   static bool dumped = false;
-  const int32_t seconds = REXCVAR_GET(native_gpu_dump_seconds);
-  const std::string trigger = REXCVAR_GET(native_gpu_dump_path) + ".trigger";
+  const int32_t seconds = RTCVAR_GET(native_gpu_dump_seconds);
+  const std::string trigger = RTCVAR_GET(native_gpu_dump_path) + ".trigger";
   std::error_code error;
   const bool triggered = std::filesystem::remove(trigger, error);
   if (triggered || (!dumped && seconds > 0 &&

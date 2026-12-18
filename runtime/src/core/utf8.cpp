@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <numeric>
 #include <tuple>
 
-#include <rex/string/utf8.h>
+#include <runtime/string/utf8.h>
 
 #define UTF_CPP_CPLUSPLUS 201703L
 #include <utf8.h>
@@ -25,7 +25,7 @@ namespace utfcpp = utf8;
 using citer = std::string_view::const_iterator;
 using utf8_citer = utfcpp::iterator<std::string_view::const_iterator>;
 
-namespace rex::string {
+namespace runtime::string {
 
 std::string to_utf8(const std::u16string_view source) {
   return utfcpp::utf16to8(source);
@@ -709,4 +709,4 @@ std::string utf8_canonicalize_path(const std::string_view path, char32_t separat
                     : to_string(separator) + utf8_join_paths(parts, separator);
 }
 
-}  // namespace rex::string
+}  // namespace runtime::string

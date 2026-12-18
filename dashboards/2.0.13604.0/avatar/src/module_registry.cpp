@@ -1,9 +1,9 @@
 // Modules recompilés du Dashboard (xam, hud, XUI), partagés avec l'exécutable dash : leurs bibliothèques libdash_<nom>.so sont
 // construites par le projet dashboards/2.0.13604.0 et posées à côté de cet exécutable (même fichier que
 // dashboards/2.0.13604.0/generated/dash/module_registry.cpp, produit par le codegen de dash).
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
-void RegisterRecompiledModules(rex::system::KernelState* kernel_state) {
+void RegisterRecompiledModules(runtime::system::KernelState* kernel_state) {
   kernel_state->RegisterRecompiledModule("xam.xex", "xam.xex", "dash_xam");
   kernel_state->RegisterRecompiledModule("hud.xex", "flash/hud.xex", "dash_hud");
   kernel_state->RegisterRecompiledModule("vk.xex", "flash/vk.xex", "dash_vk");

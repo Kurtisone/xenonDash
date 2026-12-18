@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -17,13 +17,13 @@
 #include <disruptorplus/ring_buffer.hpp>
 #include <disruptorplus/sequence_barrier.hpp>
 
-#include <rex/assert.h>
-#include <rex/thread.h>
-#include <rex/thread/timer_queue.h>
+#include <runtime/assert.h>
+#include <runtime/thread.h>
+#include <runtime/thread/timer_queue.h>
 
 namespace dp = disruptorplus;
 
-namespace rex::thread {
+namespace runtime::thread {
 
 using WaitItem = TimerQueueWaitItem;
 
@@ -62,7 +62,7 @@ class TimerQueue {
       return left->due_ < right->due_;
     };
 
-    set_current_thread_name("rex::thread::TimerQueue");
+    set_current_thread_name("runtime::thread::TimerQueue");
 
     while (!stop_token.stop_requested()) {
       {
@@ -158,7 +158,7 @@ class TimerQueue {
   std::jthread dispatch_thread_;
 };
 
-rex::thread::TimerQueue timer_queue_;
+runtime::thread::TimerQueue timer_queue_;
 
 void TimerQueueWaitItem::Disarm() {
   State state;
@@ -206,4 +206,4 @@ std::weak_ptr<WaitItem> QueueTimerRecurring(std::move_only_function<void(void*)>
       std::make_shared<WaitItem>(std::move(callback), userdata, &timer_queue_, due, interval));
 }
 
-}  // namespace rex::thread
+}  // namespace runtime::thread

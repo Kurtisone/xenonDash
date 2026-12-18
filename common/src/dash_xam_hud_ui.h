@@ -11,14 +11,14 @@
 
 #include <cstdint>
 
-namespace rex::system {
+namespace runtime::system {
 class KernelState;
 }
 
 namespace dash::hudui {
 
 // À appeler depuis OnPostSetup. Sans effet si DASH_XAM_MODULE n'est pas défini.
-void Init(rex::system::KernelState* ks);
+void Init(runtime::system::KernelState* ks);
 
 // Ouvre le Guide de la console : appelle XamShowGuideUI de XAM recompilé depuis un thread invité, comme les
 // boîtes de message. C'est ce que fait le bouton Guide (0x0400) depuis que la lame maison a été retirée.

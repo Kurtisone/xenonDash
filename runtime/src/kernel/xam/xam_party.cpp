@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/private.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 
@@ -42,35 +42,35 @@ u32 XamPartyGetBandwidth_entry(u32 r3, u32 r4) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamPartyGetUserList, rex::kernel::xam::XamPartyGetUserList_entry)
-REX_EXPORT(__imp__XamPartySendGameInvites, rex::kernel::xam::XamPartySendGameInvites_entry)
-REX_EXPORT(__imp__XamPartySetCustomData, rex::kernel::xam::XamPartySetCustomData_entry)
-REX_EXPORT(__imp__XamPartyGetBandwidth, rex::kernel::xam::XamPartyGetBandwidth_entry)
+RT_EXPORT(__imp__XamPartyGetUserList, runtime::kernel::xam::XamPartyGetUserList_entry)
+RT_EXPORT(__imp__XamPartySendGameInvites, runtime::kernel::xam::XamPartySendGameInvites_entry)
+RT_EXPORT(__imp__XamPartySetCustomData, runtime::kernel::xam::XamPartySetCustomData_entry)
+RT_EXPORT(__imp__XamPartyGetBandwidth, runtime::kernel::xam::XamPartyGetBandwidth_entry)
 
-REX_EXPORT_STUB(__imp__XamPartyAddLocalUsers);
-REX_EXPORT_STUB(__imp__XamPartyAutomationInprocCall);
-REX_EXPORT_STUB(__imp__XamPartyCreate);
-REX_EXPORT_STUB(__imp__XamPartyGetAccessLevel);
-REX_EXPORT_STUB(__imp__XamPartyGetFormation);
-REX_EXPORT_STUB(__imp__XamPartyGetInfo);
-REX_EXPORT_STUB(__imp__XamPartyGetInfoEx);
-REX_EXPORT_STUB(__imp__XamPartyGetJoinable);
-REX_EXPORT_STUB(__imp__XamPartyGetNetworkCounters);
-REX_EXPORT_STUB(__imp__XamPartyGetRoutingTable);
-REX_EXPORT_STUB(__imp__XamPartyGetState);
-REX_EXPORT_STUB(__imp__XamPartyGetUserListInternal);
-REX_EXPORT_STUB(__imp__XamPartyIsCoordinator);
-REX_EXPORT_STUB(__imp__XamPartyJoin);
-REX_EXPORT_STUB(__imp__XamPartyJoinEx);
-REX_EXPORT_STUB(__imp__XamPartyKickUser);
-REX_EXPORT_STUB(__imp__XamPartyLeave);
-REX_EXPORT_STUB(__imp__XamPartyOverrideNatType);
-REX_EXPORT_STUB(__imp__XamPartyRemoveLocalUsers);
-REX_EXPORT_STUB(__imp__XamPartySendInvite);
-REX_EXPORT_STUB(__imp__XamPartySendInviteDeprecated);
-REX_EXPORT_STUB(__imp__XamPartySetConnectivityGraph);
-REX_EXPORT_STUB(__imp__XamPartySetJoinable);
-REX_EXPORT_STUB(__imp__XamPartySetTestDelay);
-REX_EXPORT_STUB(__imp__XamPartySetTestFlags);
+RT_EXPORT_STUB(__imp__XamPartyAddLocalUsers);
+RT_EXPORT_STUB(__imp__XamPartyAutomationInprocCall);
+RT_EXPORT_STUB(__imp__XamPartyCreate);
+RT_EXPORT_STUB(__imp__XamPartyGetAccessLevel);
+RT_EXPORT_STUB(__imp__XamPartyGetFormation);
+RT_EXPORT_STUB(__imp__XamPartyGetInfo);
+RT_EXPORT_STUB(__imp__XamPartyGetInfoEx);
+RT_EXPORT_STUB(__imp__XamPartyGetJoinable);
+RT_EXPORT_STUB(__imp__XamPartyGetNetworkCounters);
+RT_EXPORT_STUB(__imp__XamPartyGetRoutingTable);
+RT_EXPORT_STUB(__imp__XamPartyGetState);
+RT_EXPORT_STUB(__imp__XamPartyGetUserListInternal);
+RT_EXPORT_STUB(__imp__XamPartyIsCoordinator);
+RT_EXPORT_STUB(__imp__XamPartyJoin);
+RT_EXPORT_STUB(__imp__XamPartyJoinEx);
+RT_EXPORT_STUB(__imp__XamPartyKickUser);
+RT_EXPORT_STUB(__imp__XamPartyLeave);
+RT_EXPORT_STUB(__imp__XamPartyOverrideNatType);
+RT_EXPORT_STUB(__imp__XamPartyRemoveLocalUsers);
+RT_EXPORT_STUB(__imp__XamPartySendInvite);
+RT_EXPORT_STUB(__imp__XamPartySendInviteDeprecated);
+RT_EXPORT_STUB(__imp__XamPartySetConnectivityGraph);
+RT_EXPORT_STUB(__imp__XamPartySetJoinable);
+RT_EXPORT_STUB(__imp__XamPartySetTestDelay);
+RT_EXPORT_STUB(__imp__XamPartySetTestFlags);

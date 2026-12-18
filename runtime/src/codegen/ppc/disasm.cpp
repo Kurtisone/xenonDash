@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/disasm.cpp
+ * @file        rtcodegen/disasm.cpp
  * @brief       PPC disassembly implementation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -11,7 +11,7 @@
 
 #include "disasm.h"
 
-namespace rex::codegen::ppc {
+namespace runtime::codegen::ppc {
 
 // Binutils PPC_OPCODE_* dialect bits (see thirdparty/disasm/ppc-dis.c)
 constexpr uintptr_t kXenonDialect = 0x1          // PPC
@@ -50,4 +50,4 @@ int Disassemble(const void* code, uint64_t base, ppc_insn* out, size_t nOut) {
   return static_cast<int>(nOut) * 4;
 }
 
-}  // namespace rex::codegen::ppc
+}  // namespace runtime::codegen::ppc

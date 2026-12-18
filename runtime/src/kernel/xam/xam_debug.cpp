@@ -7,22 +7,22 @@
  * @license     BSD 3-Clause License
  *              See LICENSE file in the project root for full license text.
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 
 // OutputDebugStringA - ANSI debug string output
 void OutputDebugStringA_entry(mapped_string string) {
   if (string) {
-    REXKRNL_INFO("OutputDebugStringA: {}", string.value());
+    RTKRNL_INFO("OutputDebugStringA: {}", string.value());
   }
 }
 
@@ -40,30 +40,30 @@ void OutputDebugStringW_entry(mapped_wstring string) {
         utf8.push_back('?');  // Non-ASCII fallback
       }
     }
-    REXKRNL_INFO("OutputDebugStringW: {}", utf8);
+    RTKRNL_INFO("OutputDebugStringW: {}", utf8);
   }
 }
 
 // RtlOutputDebugString - Same as OutputDebugStringA
 void RtlOutputDebugString_entry(mapped_string string) {
   if (string) {
-    REXKRNL_INFO("RtlOutputDebugString: {}", string.value());
+    RTKRNL_INFO("RtlOutputDebugString: {}", string.value());
   }
 }
 
 // RtlDebugTrace - Debug trace output
 void RtlDebugTrace_entry(mapped_string string) {
   if (string) {
-    REXKRNL_INFO("RtlDebugTrace: {}", string.value());
+    RTKRNL_INFO("RtlDebugTrace: {}", string.value());
   }
 }
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
 // Hook registrations
-REX_EXPORT(__imp__OutputDebugStringA, rex::kernel::xam::OutputDebugStringA_entry)
-REX_EXPORT(__imp__OutputDebugStringW, rex::kernel::xam::OutputDebugStringW_entry)
-REX_EXPORT(__imp__RtlOutputDebugString, rex::kernel::xam::RtlOutputDebugString_entry)
-REX_EXPORT(__imp__RtlDebugTrace, rex::kernel::xam::RtlDebugTrace_entry)
+RT_EXPORT(__imp__OutputDebugStringA, runtime::kernel::xam::OutputDebugStringA_entry)
+RT_EXPORT(__imp__OutputDebugStringW, runtime::kernel::xam::OutputDebugStringW_entry)
+RT_EXPORT(__imp__RtlOutputDebugString, runtime::kernel::xam::RtlOutputDebugString_entry)
+RT_EXPORT(__imp__RtlDebugTrace, runtime::kernel::xam::RtlDebugTrace_entry)

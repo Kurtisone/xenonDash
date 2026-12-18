@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex::kernel::xboxkrnl {
+namespace runtime::kernel::xboxkrnl {
 
 void HalReturnToFirmware_entry(u32 routine) {
   // void
@@ -30,40 +30,40 @@ void HalReturnToFirmware_entry(u32 routine) {
 
   // TODO(benvank): diediedie much more gracefully
   // Not sure how to blast back up the stack in LLVM without exceptions, though.
-  REXKRNL_ERROR("Game requested shutdown via HalReturnToFirmware");
+  RTKRNL_ERROR("Game requested shutdown via HalReturnToFirmware");
   exit(0);
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__HalReturnToFirmware, rex::kernel::xboxkrnl::HalReturnToFirmware_entry)
+RT_EXPORT(__imp__HalReturnToFirmware, runtime::kernel::xboxkrnl::HalReturnToFirmware_entry)
 
-REX_EXPORT_STUB(__imp__HalGetCurrentAVPack);
-REX_EXPORT_STUB(__imp__HalGpioControl);
-REX_EXPORT_STUB_RETURN(__imp__HalOpenCloseODDTray, 0);
-REX_EXPORT_STUB(__imp__HalReadWritePCISpace);
-REX_EXPORT_STUB(__imp__HalRegisterPowerDownNotification);
+RT_EXPORT_STUB(__imp__HalGetCurrentAVPack);
+RT_EXPORT_STUB(__imp__HalGpioControl);
+RT_EXPORT_STUB_RETURN(__imp__HalOpenCloseODDTray, 0);
+RT_EXPORT_STUB(__imp__HalReadWritePCISpace);
+RT_EXPORT_STUB(__imp__HalRegisterPowerDownNotification);
 // Palier B : enregistrements sans effet (aucun SMC, aucune extinction, aucun lecteur HD DVD). Retours décodés aux sites de XAM : ignorés
 // (HalRegisterXamPowerDownCallback, HalRegisterHdDvdRomNotification, HalRegisterSMCNotification, HalRegisterBackgroundModeTransitionCallback),
 // HalFinalizePowerLossRecovery lu par `cmplwi r3,0` (sub_81872438) : 0 = pas de reprise après coupure.
-REX_EXPORT_NOEFFECT(__imp__HalRegisterSMCNotification, 0);
-REX_EXPORT_STUB_RETURN(__imp__HalSendSMCMessage, 0);
-REX_EXPORT_STUB(__imp__HalSetAudioEnable);
-REX_EXPORT_STUB(__imp__HalIsExecutingPowerDownDpc);
-REX_EXPORT_STUB(__imp__HalGetPowerUpCause);
-REX_EXPORT_STUB_RETURN(__imp__HalRegisterPowerDownCallback, 0);
-REX_EXPORT_NOEFFECT(__imp__HalRegisterBackgroundModeTransitionCallback, 0);
-REX_EXPORT_STUB(__imp__HalClampUnclampOutputDACs);
-REX_EXPORT_STUB(__imp__HalPowerDownToBackgroundMode);
-REX_EXPORT_STUB(__imp__HalNotifyAddRemoveBackgroundTask);
-REX_EXPORT_STUB(__imp__HalCallBackgroundModeNotificationRoutines);
-REX_EXPORT_STUB(__imp__HalGetMemoryInformation);
-REX_EXPORT_STUB(__imp__HalNotifyBackgroundModeTransitionComplete);
-REX_EXPORT_NOEFFECT(__imp__HalFinalizePowerLossRecovery, 0);
-REX_EXPORT_STUB(__imp__HalSetPowerLossRecovery);
-REX_EXPORT_NOEFFECT(__imp__HalRegisterXamPowerDownCallback, 0);
-REX_EXPORT_NOEFFECT(__imp__HalRegisterHdDvdRomNotification, 0);
-REX_EXPORT_STUB(__imp__HalGetNotedArgonErrors);
-REX_EXPORT_STUB(__imp__HalReadArgonEeprom);
-REX_EXPORT_STUB(__imp__HalWriteArgonEeprom);
-REX_EXPORT_STUB(__imp__HalConfigureVeDevice);
+RT_EXPORT_NOEFFECT(__imp__HalRegisterSMCNotification, 0);
+RT_EXPORT_STUB_RETURN(__imp__HalSendSMCMessage, 0);
+RT_EXPORT_STUB(__imp__HalSetAudioEnable);
+RT_EXPORT_STUB(__imp__HalIsExecutingPowerDownDpc);
+RT_EXPORT_STUB(__imp__HalGetPowerUpCause);
+RT_EXPORT_STUB_RETURN(__imp__HalRegisterPowerDownCallback, 0);
+RT_EXPORT_NOEFFECT(__imp__HalRegisterBackgroundModeTransitionCallback, 0);
+RT_EXPORT_STUB(__imp__HalClampUnclampOutputDACs);
+RT_EXPORT_STUB(__imp__HalPowerDownToBackgroundMode);
+RT_EXPORT_STUB(__imp__HalNotifyAddRemoveBackgroundTask);
+RT_EXPORT_STUB(__imp__HalCallBackgroundModeNotificationRoutines);
+RT_EXPORT_STUB(__imp__HalGetMemoryInformation);
+RT_EXPORT_STUB(__imp__HalNotifyBackgroundModeTransitionComplete);
+RT_EXPORT_NOEFFECT(__imp__HalFinalizePowerLossRecovery, 0);
+RT_EXPORT_STUB(__imp__HalSetPowerLossRecovery);
+RT_EXPORT_NOEFFECT(__imp__HalRegisterXamPowerDownCallback, 0);
+RT_EXPORT_NOEFFECT(__imp__HalRegisterHdDvdRomNotification, 0);
+RT_EXPORT_STUB(__imp__HalGetNotedArgonErrors);
+RT_EXPORT_STUB(__imp__HalReadArgonEeprom);
+RT_EXPORT_STUB(__imp__HalWriteArgonEeprom);
+RT_EXPORT_STUB(__imp__HalConfigureVeDevice);

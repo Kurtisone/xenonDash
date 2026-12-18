@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -14,19 +14,19 @@
 
 #include <algorithm>
 
-#include <rex/kernel/xboxkrnl/error.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xthread.h>
-#include <rex/thread/atomic.h>
+#include <runtime/kernel/xboxkrnl/error.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread/atomic.h>
 
-namespace rex::kernel::xboxkrnl {
+namespace runtime::kernel::xboxkrnl {
 
 struct error_lookup_table {
   uint32_t base_code;
@@ -965,7 +965,7 @@ const uint32_t error_table_0xC0980001[] = {
     0x00000037,  // 0xC0980008
 };
 
-#define MAKE_ENTRY(x) {x, rex::countof(error_table_##x), error_table_##x}
+#define MAKE_ENTRY(x) {x, runtime::countof(error_table_##x), error_table_##x}
 const error_lookup_table error_tables[] = {
     MAKE_ENTRY(0x00000103), MAKE_ENTRY(0x40000002), MAKE_ENTRY(0x40020056), MAKE_ENTRY(0x400200AF),
     MAKE_ENTRY(0x80000001), MAKE_ENTRY(0x80000288), MAKE_ENTRY(0x80090300), MAKE_ENTRY(0xC0000001),
@@ -1000,7 +1000,7 @@ uint32_t xeRtlNtStatusToDosError(uint32_t source_status) {
       if (!result) {
         break;
       }
-      REXKRNL_IMPORT_TRACE("xeRtlNtStatusToDosError", "status=0x{:X} => 0x{:X}", status, result);
+      RTKRNL_IMPORT_TRACE("xeRtlNtStatusToDosError", "status=0x{:X} => 0x{:X}", status, result);
       return result;
     }
     ++error_table;
@@ -1010,16 +1010,16 @@ uint32_t xeRtlNtStatusToDosError(uint32_t source_status) {
     return status & 0xFFFF;
   }
 
-  REXKRNL_IMPORT_TRACE("xeRtlNtStatusToDosError", "lookup failed for 0x{:X}", status);
+  RTKRNL_IMPORT_TRACE("xeRtlNtStatusToDosError", "lookup failed for 0x{:X}", status);
   return 317;  // ERROR_MR_MID_NOT_FOUND
 }
 
 u32 RtlNtStatusToDosError_entry(u32 source_status) {
   uint32_t result = xeRtlNtStatusToDosError(source_status);
-  REXKRNL_IMPORT_TRACE("RtlNtStatusToDosError", "status={:#x} -> {}", source_status, result);
+  RTKRNL_IMPORT_TRACE("RtlNtStatusToDosError", "status={:#x} -> {}", source_status, result);
   return result;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__RtlNtStatusToDosError, rex::kernel::xboxkrnl::RtlNtStatusToDosError_entry)
+RT_EXPORT(__imp__RtlNtStatusToDosError, runtime::kernel::xboxkrnl::RtlNtStatusToDosError_entry)

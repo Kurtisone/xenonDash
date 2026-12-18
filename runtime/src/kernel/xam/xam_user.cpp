@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -17,29 +17,29 @@
 #include <cstring>
 #include <thread>
 
-#include <rex/cvar.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xam/user_profile.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xio.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <runtime/cvar.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xam/user_profile.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xio.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
 
-REXCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
-REXCVAR_DEFINE_UINT32(xam_signin_ui_auto_close_ms, 1200, "Kernel",
+RTCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
+RTCVAR_DEFINE_UINT32(xam_signin_ui_auto_close_ms, 1200, "Kernel",
                       "Duration to keep the stubbed sign-in UI active before auto-closing");
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 extern std::atomic<int> xam_dialogs_shown_;
 
@@ -53,7 +53,7 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, mapped_u64 xuid_ptr) {
   uint64_t xuid = 0;
   if (user_index < 4) {
     if (user_index == 0) {
-      const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+      const auto& user_profile = RT_KERNEL_STATE()->user_profile();
       if (user_profile->is_signed_in()) {
         auto type = user_profile->type() & type_mask;
         if (type & (2 | 4)) {
@@ -78,7 +78,7 @@ u32 XamUserGetSigninState_entry(u32 user_index) {
   uint32_t signin_state = 0;
   if (user_index < 4) {
     if (user_index == 0) {
-      const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+      const auto& user_profile = RT_KERNEL_STATE()->user_profile();
       signin_state = user_profile->signin_state();
     }
   }
@@ -86,11 +86,11 @@ u32 XamUserGetSigninState_entry(u32 user_index) {
 }
 
 typedef struct {
-  rex::be<uint64_t> xuid;
-  rex::be<uint32_t> unk08;  // maybe zero?
-  rex::be<uint32_t> signin_state;
-  rex::be<uint32_t> unk10;  // ?
-  rex::be<uint32_t> unk14;  // ?
+  runtime::be<uint64_t> xuid;
+  runtime::be<uint32_t> unk08;  // maybe zero?
+  runtime::be<uint32_t> signin_state;
+  runtime::be<uint32_t> unk10;  // ?
+  runtime::be<uint32_t> unk14;  // ?
   char name[16];
 } X_USER_SIGNIN_INFO;
 static_assert_size(X_USER_SIGNIN_INFO, 40);
@@ -105,14 +105,14 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, u32 flags, ppc_ptr_t<X_USER_SIGNI
     return X_E_NO_SUCH_USER;
   }
 
-  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+  const auto& user_profile = RT_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     return X_E_NO_SUCH_USER;
   }
 
   info->xuid = user_profile->xuid();
   info->signin_state = user_profile->signin_state();
-  rex::string::copy_truncating(info->name, user_profile->name(), rex::countof(info->name));
+  runtime::string::copy_truncating(info->name, user_profile->name(), runtime::countof(info->name));
   return X_E_SUCCESS;
 }
 
@@ -125,7 +125,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
     return X_E_NO_SUCH_USER;
   }
 
-  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+  const auto& user_profile = RT_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     if (buffer && buffer_len) {
       buffer[0] = '\0';
@@ -134,7 +134,7 @@ u32 XamUserGetName_entry(u32 user_index, mapped_string buffer, u32 buffer_len) {
   }
 
   const auto& user_name = user_profile->name();
-  rex::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
+  runtime::string::copy_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
   return X_E_SUCCESS;
 }
 
@@ -147,7 +147,7 @@ u32 XamUserGetGamerTag_entry(u32 user_index, mapped_wstring buffer, u32 buffer_l
     return X_E_NO_SUCH_USER;
   }
 
-  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+  const auto& user_profile = RT_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     return X_ERROR_NO_SUCH_USER;
   }
@@ -156,14 +156,14 @@ u32 XamUserGetGamerTag_entry(u32 user_index, mapped_wstring buffer, u32 buffer_l
     return X_E_INVALIDARG;
   }
 
-  auto user_name = rex::string::to_utf16(user_profile->name());
-  rex::string::copy_and_swap_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
+  auto user_name = runtime::string::to_utf16(user_profile->name());
+  runtime::string::copy_and_swap_truncating(buffer, user_name, std::min(buffer_len, uint32_t(16)));
   return X_E_SUCCESS;
 }
 
 typedef struct {
-  rex::be<uint32_t> setting_count;
-  rex::be<uint32_t> settings_ptr;
+  runtime::be<uint32_t> setting_count;
+  runtime::be<uint32_t> settings_ptr;
 } X_USER_READ_PROFILE_SETTINGS;
 static_assert_size(X_USER_READ_PROFILE_SETTINGS, 8);
 
@@ -229,11 +229,11 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     return X_ERROR_INSUFFICIENT_BUFFER;
   }
 
-  rex::system::xam::UserProfile* user_profile = REX_KERNEL_STATE()->user_profile();
+  runtime::system::xam::UserProfile* user_profile = RT_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
-          REX_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_FUNCTION_FAILED,
+      RT_KERNEL_STATE()->CompleteOverlappedImmediateEx(
+          RT_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_FUNCTION_FAILED,
           X_E_NO_SUCH_USER, 0);
       return X_ERROR_IO_PENDING;
     }
@@ -241,14 +241,14 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   }
 
   if (xuids && static_cast<uint64_t>(xuids[0]) != user_profile->xuid()) {
-    if (auto* other = rex::system::xam::UserProfile::Other(static_cast<uint64_t>(xuids[0]))) {
+    if (auto* other = runtime::system::xam::UserProfile::Other(static_cast<uint64_t>(xuids[0]))) {
       user_profile = other;
     }
   }
   if (xuids && static_cast<uint64_t>(xuids[0]) != user_profile->xuid()) {
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
-          REX_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_FUNCTION_FAILED,
+      RT_KERNEL_STATE()->CompleteOverlappedImmediateEx(
+          RT_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_FUNCTION_FAILED,
           X_E_NO_SUCH_USER, 0);
       return X_ERROR_IO_PENDING;
     }
@@ -261,8 +261,8 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   if (!xuids && user_index) {
     // Only support user 0.
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediate(
-          REX_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_NO_SUCH_USER);
+      RT_KERNEL_STATE()->CompleteOverlappedImmediate(
+          RT_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_NO_SUCH_USER);
       return X_ERROR_IO_PENDING;
     }
     return X_ERROR_NO_SUCH_USER;
@@ -279,7 +279,7 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
     auto setting = user_profile->GetSetting(setting_id);
     if (!setting) {
       any_missing = true;
-      REXKRNL_ERROR(
+      RTKRNL_ERROR(
           "xeXamUserReadProfileSettingsEx requested unimplemented setting "
           "{:08X}",
           setting_id);
@@ -288,8 +288,8 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   if (any_missing) {
     // TODO(benvanik): don't fail? most games don't even check!
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediate(
-          REX_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_INVALID_PARAMETER);
+      RT_KERNEL_STATE()->CompleteOverlappedImmediate(
+          RT_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_INVALID_PARAMETER);
       return X_ERROR_IO_PENDING;
     }
     return X_ERROR_INVALID_PARAMETER;
@@ -298,9 +298,9 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   auto out_header = reinterpret_cast<X_USER_READ_PROFILE_SETTINGS*>(buffer);
   auto out_setting = reinterpret_cast<X_USER_PROFILE_SETTING*>(&out_header[1]);
   out_header->setting_count = static_cast<uint32_t>(setting_count);
-  out_header->settings_ptr = REX_KERNEL_MEMORY()->HostToGuestVirtual(out_setting);
+  out_header->settings_ptr = RT_KERNEL_MEMORY()->HostToGuestVirtual(out_setting);
 
-  UserProfile::SettingByteStream out_stream(REX_KERNEL_MEMORY()->HostToGuestVirtual(buffer), buffer,
+  UserProfile::SettingByteStream out_stream(RT_KERNEL_MEMORY()->HostToGuestVirtual(buffer), buffer,
                                             buffer_size, needed_header_size);
   for (uint32_t n = 0; n < setting_count; ++n) {
     uint32_t setting_id = setting_ids[n];
@@ -322,8 +322,8 @@ uint32_t XamUserReadProfileSettingsEx(uint32_t title_id, uint32_t user_index, ui
   }
 
   if (overlapped) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(
-        REX_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_SUCCESS);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(
+        RT_KERNEL_MEMORY()->HostToGuestVirtual(overlapped), X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   }
   return X_ERROR_SUCCESS;
@@ -357,7 +357,7 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
   if (user_index) {
     // Only support user 0.
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(),
+      RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(),
                                                       X_ERROR_NO_SUCH_USER);
       return X_ERROR_IO_PENDING;
     }
@@ -365,10 +365,10 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
   }
 
   // Update and save settings.
-  const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+  const auto& user_profile = RT_KERNEL_STATE()->user_profile();
   if (!user_profile->is_signed_in()) {
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(),
+      RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(),
                                                       X_ERROR_NO_SUCH_USER);
       return X_ERROR_IO_PENDING;
     }
@@ -383,7 +383,7 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
       continue;
     }
 
-    REXKRNL_DEBUG(
+    RTKRNL_DEBUG(
         "XamUserWriteProfileSettings: setting index [{}]:"
         " from={} setting_id={:08X} data.type={}",
         n, (uint32_t)setting.from, (uint32_t)setting.setting_id, setting.data.type);
@@ -391,7 +391,7 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
     switch (setting_type) {
       case UserProfile::Setting::Type::CONTENT:
       case UserProfile::Setting::Type::BINARY: {
-        uint8_t* binary_ptr = REX_KERNEL_MEMORY()->TranslateVirtual(setting.data.binary.ptr);
+        uint8_t* binary_ptr = RT_KERNEL_MEMORY()->TranslateVirtual(setting.data.binary.ptr);
         size_t binary_size = setting.data.binary.size;
         std::vector<uint8_t> bytes;
         if (setting.data.binary.ptr) {
@@ -412,13 +412,13 @@ u32 XamUserWriteProfileSettings_entry(u32 title_id, u32 user_index, u32 setting_
       case UserProfile::Setting::Type::INT64:
       case UserProfile::Setting::Type::DATETIME:
       default: {
-        REXKRNL_ERROR("XamUserWriteProfileSettings: Unimplemented data type {}", setting_type);
+        RTKRNL_ERROR("XamUserWriteProfileSettings: Unimplemented data type {}", setting_type);
       } break;
     };
   }
 
   if (overlapped) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(), X_ERROR_SUCCESS);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped.guest_address(), X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   }
   return X_ERROR_SUCCESS;
@@ -470,7 +470,7 @@ u32 XamUserContentRestrictionCheckAccess_entry(u32 user_index, u32 unk1, u32 unk
 
   if (overlapped_ptr) {
     // TODO(benvanik): does this need the access arg on it?
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
   }
 
   return X_ERROR_SUCCESS;
@@ -483,7 +483,7 @@ u32 XamUserIsOnlineEnabled_entry(u32 user_index) {
   if (user_index != 0) {
     return 0;
   }
-  return REX_KERNEL_STATE()->user_profile()->is_live_signed_in() ? 1 : 0;
+  return RT_KERNEL_STATE()->user_profile()->is_live_signed_in() ? 1 : 0;
 }
 
 u32 XamUserGetMembershipTier_entry(u32 user_index) {
@@ -493,7 +493,7 @@ u32 XamUserGetMembershipTier_entry(u32 user_index) {
   if (user_index) {
     return X_ERROR_NO_SUCH_USER;
   }
-  if (!REX_KERNEL_STATE()->user_profile()->is_live_signed_in()) {
+  if (!RT_KERNEL_STATE()->user_profile()->is_live_signed_in()) {
     return X_ERROR_NOT_LOGGED_ON;
   }
   return 6 /* 6 appears to be Gold */;
@@ -508,7 +508,7 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, u32 unk1, u32 unk2, mapped_u32 
     result = X_ERROR_INVALID_PARAMETER;
   } else {
     if (user_index == 0) {
-      const auto& user_profile = REX_KERNEL_STATE()->user_profile();
+      const auto& user_profile = RT_KERNEL_STATE()->user_profile();
       if (user_profile->signin_state() == 0) {
         result = X_ERROR_NOT_LOGGED_ON;
       } else {
@@ -528,7 +528,7 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, u32 unk1, u32 unk2, mapped_u32 
     return result;
   } else if (overlapped_ptr) {
     assert_true(!out_value);
-    REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(
+    RT_KERNEL_STATE()->CompleteOverlappedImmediateEx(
         overlapped_ptr, result == X_ERROR_SUCCESS ? X_ERROR_SUCCESS : X_ERROR_FUNCTION_FAILED,
         X_HRESULT_FROM_WIN32(result), result == X_ERROR_SUCCESS ? are_friends : 0);
     return X_ERROR_IO_PENDING;
@@ -540,7 +540,7 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, u32 unk1, u32 unk2, mapped_u32 
 
 u32 XamShowSigninUI_entry(u32 unk, u32 unk_mask) {
   // Mask values vary. Probably matching user types? Local/remote?
-  KernelState* kernel_state = REX_KERNEL_STATE();
+  KernelState* kernel_state = RT_KERNEL_STATE();
 
   // Showing sign-in is a system-UI operation. It should not imply that a local
   // profile has signed in; titles observe the UI notification and then continue
@@ -548,7 +548,7 @@ u32 XamShowSigninUI_entry(u32 unk, u32 unk_mask) {
   kernel_state->BroadcastNotification(0x00000009, 1);
   ++xam_dialogs_shown_;
 
-  const uint32_t close_delay_ms = REXCVAR_GET(xam_signin_ui_auto_close_ms);
+  const uint32_t close_delay_ms = RTCVAR_GET(xam_signin_ui_auto_close_ms);
   std::thread([kernel_state, close_delay_ms]() {
     std::this_thread::sleep_for(std::chrono::milliseconds(close_delay_ms));
     --xam_dialogs_shown_;
@@ -560,19 +560,19 @@ u32 XamShowSigninUI_entry(u32 unk, u32 unk_mask) {
 
 // TODO(gibbed): probably a FILETIME/LARGE_INTEGER, unknown currently
 struct X_ACHIEVEMENT_UNLOCK_TIME {
-  rex::be<uint32_t> unk_0;
-  rex::be<uint32_t> unk_4;
+  runtime::be<uint32_t> unk_0;
+  runtime::be<uint32_t> unk_4;
 };
 
 struct X_ACHIEVEMENT_DETAILS {
-  rex::be<uint32_t> id;
-  rex::be<uint32_t> label_ptr;
-  rex::be<uint32_t> description_ptr;
-  rex::be<uint32_t> unachieved_ptr;
-  rex::be<uint32_t> image_id;
-  rex::be<uint32_t> gamerscore;
+  runtime::be<uint32_t> id;
+  runtime::be<uint32_t> label_ptr;
+  runtime::be<uint32_t> description_ptr;
+  runtime::be<uint32_t> unachieved_ptr;
+  runtime::be<uint32_t> image_id;
+  runtime::be<uint32_t> gamerscore;
   X_ACHIEVEMENT_UNLOCK_TIME unlock_time;
-  rex::be<uint32_t> flags;
+  runtime::be<uint32_t> flags;
 
   static const size_t kStringBufferSize = 464;
 };
@@ -652,7 +652,7 @@ class XStaticAchievementEnumerator : public XEnumerator {
       return 0;
     }
     auto ptr = sb.ptr;
-    rex::string::copy_and_swap_truncating(reinterpret_cast<char16_t*>(sb.data), string, count);
+    runtime::string::copy_and_swap_truncating(reinterpret_cast<char16_t*>(sb.data), string, count);
     sb.ptr += static_cast<uint32_t>(size);
     sb.data += size;
     sb.remaining_bytes -= size;
@@ -686,7 +686,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
   }
 
   auto e = object_ref<XStaticAchievementEnumerator>(
-      new XStaticAchievementEnumerator(REX_KERNEL_STATE(), count, flags));
+      new XStaticAchievementEnumerator(RT_KERNEL_STATE(), count, flags));
   auto result = e->Initialize(user_index, 0xFB, 0xB000A, 0xB000B, 0);
   if (XFAILED(result)) {
     return result;
@@ -696,7 +696,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
   constexpr uint32_t kAchievedFlags = 0x00030000;
 
   auto fill_unlock = [](XStaticAchievementEnumerator::AchievementDetails& item, uint32_t id,
-                        const rex::system::KernelState* ks) {
+                        const runtime::system::KernelState* ks) {
     uint64_t ft = ks->GetAchievementUnlockTime(id);
     if (ft) {
       item.flags |= kAchievedFlags;
@@ -705,7 +705,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
     }
   };
 
-  const auto* ks = REX_KERNEL_STATE();
+  const auto* ks = RT_KERNEL_STATE();
 
   // Prefer the runtime store (populated from TOML or XDBF at boot) so that
   // dev-edited labels/descriptions are visible to the game's own queries.
@@ -714,9 +714,9 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
     for (const auto& info : store) {
       auto item = XStaticAchievementEnumerator::AchievementDetails{
           info.id,
-          rex::string::to_utf16(info.label),
-          rex::string::to_utf16(info.description),
-          rex::string::to_utf16(info.unachieved_description),
+          runtime::string::to_utf16(info.label),
+          runtime::string::to_utf16(info.description),
+          runtime::string::to_utf16(info.unachieved_description),
           info.image_id,
           info.gamerscore,
           {0, 0},
@@ -728,13 +728,13 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u32 x
     const util::XdbfGameData db = ks->title_xdbf();
     if (db.is_valid()) {
       const XLanguage language =
-          db.GetExistingLanguage(static_cast<XLanguage>(REXCVAR_GET(user_language)));
+          db.GetExistingLanguage(static_cast<XLanguage>(RTCVAR_GET(user_language)));
       for (const util::XdbfAchievementTableEntry& entry : db.GetAchievements()) {
         auto item = XStaticAchievementEnumerator::AchievementDetails{
             entry.id,
-            rex::string::to_utf16(db.GetStringTableEntry(language, entry.label_id)),
-            rex::string::to_utf16(db.GetStringTableEntry(language, entry.description_id)),
-            rex::string::to_utf16(db.GetStringTableEntry(language, entry.unachieved_id)),
+            runtime::string::to_utf16(db.GetStringTableEntry(language, entry.label_id)),
+            runtime::string::to_utf16(db.GetStringTableEntry(language, entry.description_id)),
+            runtime::string::to_utf16(db.GetStringTableEntry(language, entry.unachieved_id)),
             entry.image_id,
             entry.gamerscore,
             {0, 0},
@@ -768,7 +768,7 @@ u32 XamReadTileToTexture_entry(u32 unknown, u32 title_id, u64 tile_id, u32 user_
   std::memset(buffer_ptr, 0xFF, size);
 
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   }
   return X_ERROR_SUCCESS;
@@ -776,7 +776,7 @@ u32 XamReadTileToTexture_entry(u32 unknown, u32 title_id, u64 tile_id, u32 user_
 
 u32 XamWriteGamerTile_entry(u32 arg1, u32 arg2, u32 arg3, u32 arg4, u32 arg5, u32 overlapped_ptr) {
   if (overlapped_ptr) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
+    RT_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr, X_ERROR_SUCCESS);
     return X_ERROR_IO_PENDING;
   }
   return X_ERROR_SUCCESS;
@@ -797,90 +797,90 @@ u32 XamSessionRefObjByHandle_entry(u32 handle, mapped_u32 obj_ptr) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamUserGetXUID, rex::kernel::xam::XamUserGetXUID_entry)
-REX_EXPORT(__imp__XamUserGetSigninState, rex::kernel::xam::XamUserGetSigninState_entry)
-REX_EXPORT(__imp__XamUserGetSigninInfo, rex::kernel::xam::XamUserGetSigninInfo_entry)
-REX_EXPORT(__imp__XamUserGetName, rex::kernel::xam::XamUserGetName_entry)
-REX_EXPORT(__imp__XamUserGetGamerTag, rex::kernel::xam::XamUserGetGamerTag_entry)
-REX_EXPORT(__imp__XamUserReadProfileSettings, rex::kernel::xam::XamUserReadProfileSettings_entry)
-REX_EXPORT(__imp__XamUserReadProfileSettingsEx,
-           rex::kernel::xam::XamUserReadProfileSettingsEx_entry)
-REX_EXPORT(__imp__XamUserWriteProfileSettings, rex::kernel::xam::XamUserWriteProfileSettings_entry)
-REX_EXPORT(__imp__XamUserCheckPrivilege, rex::kernel::xam::XamUserCheckPrivilege_entry)
-REX_EXPORT(__imp__XamUserContentRestrictionGetFlags,
-           rex::kernel::xam::XamUserContentRestrictionGetFlags_entry)
-REX_EXPORT(__imp__XamUserContentRestrictionGetRating,
-           rex::kernel::xam::XamUserContentRestrictionGetRating_entry)
-REX_EXPORT(__imp__XamUserContentRestrictionCheckAccess,
-           rex::kernel::xam::XamUserContentRestrictionCheckAccess_entry)
-REX_EXPORT(__imp__XamUserIsOnlineEnabled, rex::kernel::xam::XamUserIsOnlineEnabled_entry)
-REX_EXPORT(__imp__XamUserGetMembershipTier, rex::kernel::xam::XamUserGetMembershipTier_entry)
-REX_EXPORT(__imp__XamUserAreUsersFriends, rex::kernel::xam::XamUserAreUsersFriends_entry)
-REX_EXPORT(__imp__XamShowSigninUI, rex::kernel::xam::XamShowSigninUI_entry)
-REX_EXPORT(__imp__XamUserCreateAchievementEnumerator,
-           rex::kernel::xam::XamUserCreateAchievementEnumerator_entry)
-REX_EXPORT(__imp__XamParseGamerTileKey, rex::kernel::xam::XamParseGamerTileKey_entry)
-REX_EXPORT(__imp__XamReadTileToTexture, rex::kernel::xam::XamReadTileToTexture_entry)
-REX_EXPORT(__imp__XamWriteGamerTile, rex::kernel::xam::XamWriteGamerTile_entry)
-REX_EXPORT(__imp__XamSessionCreateHandle, rex::kernel::xam::XamSessionCreateHandle_entry)
-REX_EXPORT(__imp__XamSessionRefObjByHandle, rex::kernel::xam::XamSessionRefObjByHandle_entry)
+RT_EXPORT(__imp__XamUserGetXUID, runtime::kernel::xam::XamUserGetXUID_entry)
+RT_EXPORT(__imp__XamUserGetSigninState, runtime::kernel::xam::XamUserGetSigninState_entry)
+RT_EXPORT(__imp__XamUserGetSigninInfo, runtime::kernel::xam::XamUserGetSigninInfo_entry)
+RT_EXPORT(__imp__XamUserGetName, runtime::kernel::xam::XamUserGetName_entry)
+RT_EXPORT(__imp__XamUserGetGamerTag, runtime::kernel::xam::XamUserGetGamerTag_entry)
+RT_EXPORT(__imp__XamUserReadProfileSettings, runtime::kernel::xam::XamUserReadProfileSettings_entry)
+RT_EXPORT(__imp__XamUserReadProfileSettingsEx,
+           runtime::kernel::xam::XamUserReadProfileSettingsEx_entry)
+RT_EXPORT(__imp__XamUserWriteProfileSettings, runtime::kernel::xam::XamUserWriteProfileSettings_entry)
+RT_EXPORT(__imp__XamUserCheckPrivilege, runtime::kernel::xam::XamUserCheckPrivilege_entry)
+RT_EXPORT(__imp__XamUserContentRestrictionGetFlags,
+           runtime::kernel::xam::XamUserContentRestrictionGetFlags_entry)
+RT_EXPORT(__imp__XamUserContentRestrictionGetRating,
+           runtime::kernel::xam::XamUserContentRestrictionGetRating_entry)
+RT_EXPORT(__imp__XamUserContentRestrictionCheckAccess,
+           runtime::kernel::xam::XamUserContentRestrictionCheckAccess_entry)
+RT_EXPORT(__imp__XamUserIsOnlineEnabled, runtime::kernel::xam::XamUserIsOnlineEnabled_entry)
+RT_EXPORT(__imp__XamUserGetMembershipTier, runtime::kernel::xam::XamUserGetMembershipTier_entry)
+RT_EXPORT(__imp__XamUserAreUsersFriends, runtime::kernel::xam::XamUserAreUsersFriends_entry)
+RT_EXPORT(__imp__XamShowSigninUI, runtime::kernel::xam::XamShowSigninUI_entry)
+RT_EXPORT(__imp__XamUserCreateAchievementEnumerator,
+           runtime::kernel::xam::XamUserCreateAchievementEnumerator_entry)
+RT_EXPORT(__imp__XamParseGamerTileKey, runtime::kernel::xam::XamParseGamerTileKey_entry)
+RT_EXPORT(__imp__XamReadTileToTexture, runtime::kernel::xam::XamReadTileToTexture_entry)
+RT_EXPORT(__imp__XamWriteGamerTile, runtime::kernel::xam::XamWriteGamerTile_entry)
+RT_EXPORT(__imp__XamSessionCreateHandle, runtime::kernel::xam::XamSessionCreateHandle_entry)
+RT_EXPORT(__imp__XamSessionRefObjByHandle, runtime::kernel::xam::XamSessionRefObjByHandle_entry)
 
-REX_EXPORT_STUB(__imp__XamUserAddRecentPlayer);
-REX_EXPORT_STUB(__imp__XamUserAllowedToPostToSocialNetwork);
-REX_EXPORT_STUB(__imp__XamUserCreateAvatarAssetEnumerator);
-REX_EXPORT_STUB(__imp__XamUserCreatePlayerEnumerator);
-REX_EXPORT_STUB(__imp__XamUserCreateStatsEnumerator);
-REX_EXPORT_STUB(__imp__XamUserCreateTitlesPlayedEnumerator);
-REX_EXPORT_STUB(__imp__XamUserFlushLogonQueue);
-REX_EXPORT_STUB(__imp__XamUserGetAge);
-REX_EXPORT_STUB(__imp__XamUserGetAgeGroup);
-REX_EXPORT_STUB(__imp__XamUserGetCachedUserFlags);
-REX_EXPORT_STUB(__imp__XamUserGetDeviceId);
-REX_EXPORT_STUB(__imp__XamUserGetIndexFromXUID);
-REX_EXPORT_STUB(__imp__XamUserGetMembershipTierFromXUID);
-REX_EXPORT_STUB(__imp__XamUserGetOnlineCountryFromXUID);
-REX_EXPORT_STUB(__imp__XamUserGetOnlineLanguageFromXUID);
-REX_EXPORT_STUB(__imp__XamUserGetOnlineXUIDFromOfflineXUID);
-REX_EXPORT_STUB(__imp__XamUserGetReportingInfo);
-REX_EXPORT_STUB(__imp__XamUserGetRequestedUserIndexMask);
-REX_EXPORT_STUB(__imp__XamUserGetSubscriptionType);
-REX_EXPORT_STUB(__imp__XamUserGetUserFlags);
-REX_EXPORT_STUB(__imp__XamUserGetUserFlagsFromXUID);
-REX_EXPORT_STUB(__imp__XamUserGetUserIndexMask);
-REX_EXPORT_STUB(__imp__XamUserGetUserTenure);
-REX_EXPORT_STUB(__imp__XamUserGetUsersMissingAvatars);
-REX_EXPORT_STUB(__imp__XamUserGetXUIDForTFA);
-REX_EXPORT_STUB(__imp__XamUserInvalidateProfileSetting);
-REX_EXPORT_STUB(__imp__XamUserIsGuest);
-REX_EXPORT_STUB(__imp__XamUserIsLogonPreviewModeEnabled);
-REX_EXPORT_STUB(__imp__XamUserIsParentalControlled);
-REX_EXPORT_STUB(__imp__XamUserIsPartial);
-REX_EXPORT_STUB(__imp__XamUserIsPartialProfile);
-REX_EXPORT_STUB(__imp__XamUserIsUnsafeProgrammingAllowed);
-REX_EXPORT_STUB(__imp__XamUserLockLogonPreviewMode);
-REX_EXPORT_STUB(__imp__XamUserLogon);
-REX_EXPORT_STUB(__imp__XamUserLogonEx);
-REX_EXPORT_STUB(__imp__XamUserLookupDevice);
-REX_EXPORT_STUB(__imp__XamUserNuiBind);
-REX_EXPORT_STUB(__imp__XamUserNuiEnableBiometric);
-REX_EXPORT_STUB(__imp__XamUserNuiGetEnrollmentIndex);
-REX_EXPORT_STUB(__imp__XamUserNuiGetUserIndex);
-REX_EXPORT_STUB(__imp__XamUserNuiGetUserIndexForBind);
-REX_EXPORT_STUB(__imp__XamUserNuiGetUserIndexForSignin);
-REX_EXPORT_STUB(__imp__XamUserNuiIsBiometricEnabled);
-REX_EXPORT_STUB(__imp__XamUserNuiUnbind);
-REX_EXPORT_STUB(__imp__XamUserOverrideBindingCallbacks);
-REX_EXPORT_STUB(__imp__XamUserOverrideDeviceBindings);
-REX_EXPORT_STUB(__imp__XamUserOverrideGlobalState);
-REX_EXPORT_STUB(__imp__XamUserOverrideUserInfo);
-REX_EXPORT_STUB(__imp__XamUserPrefetchProfileSettings);
-REX_EXPORT_STUB(__imp__XamUserProfileSync);
-REX_EXPORT_STUB(__imp__XamUserReadUserPreference);
-REX_EXPORT_STUB(__imp__XamUserResetSubscriptionType);
-REX_EXPORT_STUB(__imp__XamUserUnlockLogonPreviewMode);
-REX_EXPORT_STUB(__imp__XamUserUpdateRecentPlayer);
-REX_EXPORT_STUB(__imp__XamUserValidateAvatarManifest);
-REX_EXPORT_STUB(__imp__XamUserWriteUserPreference);
-REX_EXPORT_STUB(__imp__XamVerifyPasscode);
+RT_EXPORT_STUB(__imp__XamUserAddRecentPlayer);
+RT_EXPORT_STUB(__imp__XamUserAllowedToPostToSocialNetwork);
+RT_EXPORT_STUB(__imp__XamUserCreateAvatarAssetEnumerator);
+RT_EXPORT_STUB(__imp__XamUserCreatePlayerEnumerator);
+RT_EXPORT_STUB(__imp__XamUserCreateStatsEnumerator);
+RT_EXPORT_STUB(__imp__XamUserCreateTitlesPlayedEnumerator);
+RT_EXPORT_STUB(__imp__XamUserFlushLogonQueue);
+RT_EXPORT_STUB(__imp__XamUserGetAge);
+RT_EXPORT_STUB(__imp__XamUserGetAgeGroup);
+RT_EXPORT_STUB(__imp__XamUserGetCachedUserFlags);
+RT_EXPORT_STUB(__imp__XamUserGetDeviceId);
+RT_EXPORT_STUB(__imp__XamUserGetIndexFromXUID);
+RT_EXPORT_STUB(__imp__XamUserGetMembershipTierFromXUID);
+RT_EXPORT_STUB(__imp__XamUserGetOnlineCountryFromXUID);
+RT_EXPORT_STUB(__imp__XamUserGetOnlineLanguageFromXUID);
+RT_EXPORT_STUB(__imp__XamUserGetOnlineXUIDFromOfflineXUID);
+RT_EXPORT_STUB(__imp__XamUserGetReportingInfo);
+RT_EXPORT_STUB(__imp__XamUserGetRequestedUserIndexMask);
+RT_EXPORT_STUB(__imp__XamUserGetSubscriptionType);
+RT_EXPORT_STUB(__imp__XamUserGetUserFlags);
+RT_EXPORT_STUB(__imp__XamUserGetUserFlagsFromXUID);
+RT_EXPORT_STUB(__imp__XamUserGetUserIndexMask);
+RT_EXPORT_STUB(__imp__XamUserGetUserTenure);
+RT_EXPORT_STUB(__imp__XamUserGetUsersMissingAvatars);
+RT_EXPORT_STUB(__imp__XamUserGetXUIDForTFA);
+RT_EXPORT_STUB(__imp__XamUserInvalidateProfileSetting);
+RT_EXPORT_STUB(__imp__XamUserIsGuest);
+RT_EXPORT_STUB(__imp__XamUserIsLogonPreviewModeEnabled);
+RT_EXPORT_STUB(__imp__XamUserIsParentalControlled);
+RT_EXPORT_STUB(__imp__XamUserIsPartial);
+RT_EXPORT_STUB(__imp__XamUserIsPartialProfile);
+RT_EXPORT_STUB(__imp__XamUserIsUnsafeProgrammingAllowed);
+RT_EXPORT_STUB(__imp__XamUserLockLogonPreviewMode);
+RT_EXPORT_STUB(__imp__XamUserLogon);
+RT_EXPORT_STUB(__imp__XamUserLogonEx);
+RT_EXPORT_STUB(__imp__XamUserLookupDevice);
+RT_EXPORT_STUB(__imp__XamUserNuiBind);
+RT_EXPORT_STUB(__imp__XamUserNuiEnableBiometric);
+RT_EXPORT_STUB(__imp__XamUserNuiGetEnrollmentIndex);
+RT_EXPORT_STUB(__imp__XamUserNuiGetUserIndex);
+RT_EXPORT_STUB(__imp__XamUserNuiGetUserIndexForBind);
+RT_EXPORT_STUB(__imp__XamUserNuiGetUserIndexForSignin);
+RT_EXPORT_STUB(__imp__XamUserNuiIsBiometricEnabled);
+RT_EXPORT_STUB(__imp__XamUserNuiUnbind);
+RT_EXPORT_STUB(__imp__XamUserOverrideBindingCallbacks);
+RT_EXPORT_STUB(__imp__XamUserOverrideDeviceBindings);
+RT_EXPORT_STUB(__imp__XamUserOverrideGlobalState);
+RT_EXPORT_STUB(__imp__XamUserOverrideUserInfo);
+RT_EXPORT_STUB(__imp__XamUserPrefetchProfileSettings);
+RT_EXPORT_STUB(__imp__XamUserProfileSync);
+RT_EXPORT_STUB(__imp__XamUserReadUserPreference);
+RT_EXPORT_STUB(__imp__XamUserResetSubscriptionType);
+RT_EXPORT_STUB(__imp__XamUserUnlockLogonPreviewMode);
+RT_EXPORT_STUB(__imp__XamUserUpdateRecentPlayer);
+RT_EXPORT_STUB(__imp__XamUserValidateAvatarManifest);
+RT_EXPORT_STUB(__imp__XamUserWriteUserPreference);
+RT_EXPORT_STUB(__imp__XamVerifyPasscode);

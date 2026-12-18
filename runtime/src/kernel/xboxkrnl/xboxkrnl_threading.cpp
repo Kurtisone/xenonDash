@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -25,31 +25,31 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#include <rex/chrono/clock.h>
-#include <rex/dbg.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/kernel/xboxkrnl/threading.h>
-#include <rex/logging.h>
-#include <rex/ppc/func.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xmutant.h>
-#include <rex/system/xsemaphore.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtimer.h>
-#include <rex/system/xtypes.h>
-#include <rex/thread/atomic.h>
-#include <rex/thread/mutex.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/dbg.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/func.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xmutant.h>
+#include <runtime/system/xsemaphore.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtimer.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/thread/atomic.h>
+#include <runtime/thread/mutex.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
-using rex::runtime::current_ppc_context;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
+using runtime::exec::current_ppc_context;
 
 // r13 + 0x100: pointer to thread local state
 // Thread local state:
@@ -116,7 +116,7 @@ object_ref<T> LookupNamedObject(KernelState* kernel_state, uint32_t obj_attribut
 u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 thread_id_ptr,
                          u32 xapi_thread_startup, mapped_void start_address,
                          mapped_void start_context, u32 creation_flags) {
-  REXKRNL_IMPORT_TRACE(
+  RTKRNL_IMPORT_TRACE(
       "ExCreateThread", "stack={:#x} xapi_startup={:#x} start={:#x} context={:#x} flags={:#x}",
       (uint32_t)stack_size, (uint32_t)xapi_thread_startup, start_address.guest_address(),
       start_context.guest_address(), (uint32_t)creation_flags);
@@ -131,20 +131,20 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
   // DWORD    CreationFlags // 0x80?
 
   // Determine target process based on creation flags.
-  uint32_t guest_process = REX_KERNEL_STATE()->GetTitleProcess();
+  uint32_t guest_process = RT_KERNEL_STATE()->GetTitleProcess();
   if (creation_flags & 2) {
-    REXKRNL_WARN("[ExCreateThread] Guest is creating a system thread!");
-    guest_process = REX_KERNEL_STATE()->GetSystemProcess();
+    RTKRNL_WARN("[ExCreateThread] Guest is creating a system thread!");
+    guest_process = RT_KERNEL_STATE()->GetSystemProcess();
   }
-  // REX_LOG_THREADS=1 : trace le point d'entree de chaque thread invite. Sans cela, un thread
+  // RT_LOG_THREADS=1 : trace le point d'entree de chaque thread invite. Sans cela, un thread
   // cree par adresse est invisible : on sait qu'il existe, pas quel code il execute.
-  static const bool log_threads = std::getenv("REX_LOG_THREADS") != nullptr;
+  static const bool log_threads = std::getenv("RT_LOG_THREADS") != nullptr;
   if (log_threads) {
     uint32_t _appelant = 0;
     if (auto* _cur = XThread::GetCurrentThread()) {
       if (auto* _c = _cur->thread_state()->context()) _appelant = (uint32_t)_c->lr;
     }
-    REXKRNL_INFO("[ExCreateThread] entree={:08X} contexte={:08X} drapeaux={:X} appelant(lr)={:08X}",
+    RTKRNL_INFO("[ExCreateThread] entree={:08X} contexte={:08X} drapeaux={:X} appelant(lr)={:08X}",
                  start_address.guest_address(), start_context.guest_address(), creation_flags, _appelant);
   }
 
@@ -152,20 +152,20 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
   uint32_t actual_stack_size = stack_size;
 
   if (actual_stack_size == 0) {
-    actual_stack_size = REX_KERNEL_STATE()->GetExecutableModule()->stack_size();
+    actual_stack_size = RT_KERNEL_STATE()->GetExecutableModule()->stack_size();
   }
 
   // Stack must be aligned to 16kb pages
   actual_stack_size = std::max((uint32_t)0x4000, ((actual_stack_size + 0xFFF) & 0xFFFFF000));
 
   auto thread = object_ref<XThread>(new XThread(
-      REX_KERNEL_STATE(), actual_stack_size, xapi_thread_startup, start_address.guest_address(),
+      RT_KERNEL_STATE(), actual_stack_size, xapi_thread_startup, start_address.guest_address(),
       start_context.guest_address(), creation_flags, true, false, guest_process));
 
   X_STATUS result = thread->Create();
   if (XFAILED(result)) {
     // Failed!
-    REXKRNL_ERROR("Thread creation failed: {:08X}", result);
+    RTKRNL_ERROR("Thread creation failed: {:08X}", result);
     return result;
   }
 
@@ -181,7 +181,7 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
       *thread_id_ptr = thread->thread_id();
     }
   }
-  REXKRNL_IMPORT_RESULT("ExCreateThread", "{:#x} handle={:#x} tid={}", result,
+  RTKRNL_IMPORT_RESULT("ExCreateThread", "{:#x} handle={:#x} tid={}", result,
                         handle_ptr ? (uint32_t)*handle_ptr : 0,
                         thread_id_ptr ? (uint32_t)*thread_id_ptr : 0);
   return result;
@@ -198,34 +198,34 @@ u32 NtResumeThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
   X_RESULT result = X_STATUS_INVALID_HANDLE;
   uint32_t suspend_count = 0;
 
-  auto thread = REX_KERNEL_OBJECTS()->LookupObject<XThread>(handle);
+  auto thread = RT_KERNEL_OBJECTS()->LookupObject<XThread>(handle);
   if (thread) {
-    REXKRNL_TRACE("[NtResumeThread] handle={:08X} thread={}", uint32_t(handle), thread->name());
+    RTKRNL_TRACE("[NtResumeThread] handle={:08X} thread={}", uint32_t(handle), thread->name());
     result = thread->Resume(&suspend_count);
   } else {
-    REXKRNL_WARN("[NtResumeThread] handle={:08X} NOT FOUND", uint32_t(handle));
+    RTKRNL_WARN("[NtResumeThread] handle={:08X} NOT FOUND", uint32_t(handle));
   }
   if (suspend_count_ptr) {
     *suspend_count_ptr = suspend_count;
   }
 
-  REXKRNL_TRACE("[NtResumeThread] -> {:#x} suspend_count={}", result, suspend_count);
+  RTKRNL_TRACE("[NtResumeThread] -> {:#x} suspend_count={}", result, suspend_count);
   return result;
 }
 
 u32 KeResumeThread_entry(mapped_void thread_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
-  auto thread = XObject::GetNativeObject<XThread>(REX_KERNEL_STATE(), thread_ptr);
+  auto thread = XObject::GetNativeObject<XThread>(RT_KERNEL_STATE(), thread_ptr);
   if (thread) {
-    REXKRNL_TRACE("[KeResumeThread] ptr={:08X} thread={}", thread_ptr.guest_address(),
+    RTKRNL_TRACE("[KeResumeThread] ptr={:08X} thread={}", thread_ptr.guest_address(),
                   thread->name());
     result = thread->Resume();
   } else {
-    REXKRNL_WARN("[KeResumeThread] ptr={:08X} NOT FOUND", thread_ptr.guest_address());
+    RTKRNL_WARN("[KeResumeThread] ptr={:08X} NOT FOUND", thread_ptr.guest_address());
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  REXKRNL_TRACE("[KeResumeThread] -> {:#x}", result);
+  RTKRNL_TRACE("[KeResumeThread] -> {:#x}", result);
   return result;
 }
 
@@ -233,7 +233,7 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
   X_RESULT result = X_STATUS_SUCCESS;
   uint32_t suspend_count = 0;
 
-  auto thread = REX_KERNEL_OBJECTS()->LookupObject<XThread>(handle);
+  auto thread = RT_KERNEL_OBJECTS()->LookupObject<XThread>(handle);
   if (thread) {
     if (thread->type() != XObject::Type::Thread) {
       return X_STATUS_OBJECT_TYPE_MISMATCH;
@@ -244,12 +244,12 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
       return X_STATUS_THREAD_IS_TERMINATING;
     }
 
-    REXKRNL_TRACE("[NtSuspendThread] handle={:08X} thread={}", uint32_t(handle), thread->name());
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+    RTKRNL_TRACE("[NtSuspendThread] handle={:08X} thread={}", uint32_t(handle), thread->name());
+#if RT_PLATFORM_LINUX || RT_PLATFORM_MAC
     auto* current_thread = XThread::GetCurrentThread();
     bool is_self_suspend = current_thread && current_thread == thread.get();
     if (is_self_suspend) {
-      REXKRNL_TRACE("[NtSuspendThread] self-suspend for thread={:08X}", uint32_t(handle));
+      RTKRNL_TRACE("[NtSuspendThread] self-suspend for thread={:08X}", uint32_t(handle));
       suspend_count = thread->SelfSuspend();
       result = X_STATUS_SUCCESS;
     } else {
@@ -259,7 +259,7 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
     result = thread->Suspend(&suspend_count);
 #endif
   } else {
-    REXKRNL_WARN("[NtSuspendThread] handle={:08X} NOT FOUND", uint32_t(handle));
+    RTKRNL_WARN("[NtSuspendThread] handle={:08X} NOT FOUND", uint32_t(handle));
     result = X_STATUS_INVALID_HANDLE;
   }
 
@@ -267,7 +267,7 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
     *suspend_count_ptr = suspend_count;
   }
 
-  REXKRNL_TRACE("[NtSuspendThread] -> {:#x} suspend_count={}", result, suspend_count);
+  RTKRNL_TRACE("[NtSuspendThread] -> {:#x} suspend_count={}", result, suspend_count);
   return result;
 }
 
@@ -325,9 +325,9 @@ void FiberEntry() {
   FiberReleasePrevious();
   HostFiber* f = t_fiber_current;
   // Contexte invite de la cible deja charge par le code invite avant KeSetCurrentStackPointers : on part sur son LR.
-  PPCFunc* start = rex::runtime::ResolveIndirectFunction(uint32_t(f->ctx->lr));
+  PPCFunc* start = runtime::exec::ResolveIndirectFunction(uint32_t(f->ctx->lr));
   if (start) start(*f->ctx, f->base);
-  REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "la routine de depart d'une fibre est revenue (LR {:08X})", uint32_t(f->ctx->lr));
+  RTKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "la routine de depart d'une fibre est revenue (LR {:08X})", uint32_t(f->ctx->lr));
   std::abort();
 }
 
@@ -376,14 +376,14 @@ void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD>
   auto current_thread = XThread::GetCurrentThread();
   auto context = current_thread->thread_state()->context();
   auto pcr =
-      REX_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
+      RT_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
   const uint32_t outgoing_sp = uint32_t(context->r1.u64);  // r1 invite de la fibre qui part (avant la mise a jour)
 
   UpdateGuestStackPointers(thread, pcr, context, stack_ptr.guest_address(),
                            stack_alloc_base.value(), stack_base.value(), stack_limit.value());
 
   if (t_fiber_switch_suppressed || !g_host_fiber_switch.load(std::memory_order_relaxed)) return;
-  uint8_t* base = REX_KERNEL_MEMORY()->virtual_membase();
+  uint8_t* base = RT_KERNEL_MEMORY()->virtual_membase();
   const pthread_t me = pthread_self();
   HostFiber* self = t_fiber_current;
   if (!self) {  // contexte natif du fil : une fibre hote par fil, jamais liberee
@@ -401,21 +401,21 @@ void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD>
     if (it != g_suspended.end()) {  // fibre suspendue : on la reprend
       next = it->second;
       if (next != self && !pthread_equal(next->owner, me)) {
-        REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} suspendue sur un autre fil : bascule invitee seule", stack_ptr.guest_address());
+        RTKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} suspendue sur un autre fil : bascule invitee seule", stack_ptr.guest_address());
         return;
       }
       g_suspended.erase(it);
     } else {  // fibre neuve
       next = NewHostFiber(context, base);
       if (!next) {
-        REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "creation d'une pile hote impossible : bascule invitee seule");
+        RTKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "creation d'une pile hote impossible : bascule invitee seule");
         return;
       }
     }
     if (next == self) return;
     bool expected = false;
     if (!next->active.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-      REXKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} deja active : bascule invitee seule", stack_ptr.guest_address());
+      RTKRNL_IMPORT_WARN("KeSetCurrentStackPointers", "fibre {:08X} deja active : bascule invitee seule", stack_ptr.guest_address());
       return;
     }
     g_suspended[outgoing_sp] = self;
@@ -431,7 +431,7 @@ void KeSetCurrentStackPointers_entry(mapped_void stack_ptr, ppc_ptr_t<X_KTHREAD>
 
 u32 KeSetAffinityThread_entry(mapped_void thread_ptr, u32 affinity,
                               mapped_u32 previous_affinity_ptr) {
-  REXKRNL_IMPORT_TRACE("KeSetAffinityThread", "thread={:#x} affinity={:#x}",
+  RTKRNL_IMPORT_TRACE("KeSetAffinityThread", "thread={:#x} affinity={:#x}",
                        thread_ptr.guest_address(), (uint32_t)affinity);
   // The Xbox 360, according to disassembly of KeSetAffinityThread, unlike
   // Windows NT, stores the previous affinity via the pointer provided as an
@@ -440,9 +440,9 @@ u32 KeSetAffinityThread_entry(mapped_void thread_ptr, u32 affinity,
   if (!affinity) {
     return X_STATUS_INVALID_PARAMETER;
   }
-  auto thread = XObject::GetNativeObject<XThread>(REX_KERNEL_STATE(), thread_ptr);
+  auto thread = XObject::GetNativeObject<XThread>(RT_KERNEL_STATE(), thread_ptr);
   if (!thread) {
-    REXKRNL_IMPORT_WARN("KeSetAffinityThread", "invalid thread handle ptr={:#x}",
+    RTKRNL_IMPORT_WARN("KeSetAffinityThread", "invalid thread handle ptr={:#x}",
                         thread_ptr.guest_address());
     return X_STATUS_INVALID_HANDLE;
   }
@@ -450,34 +450,34 @@ u32 KeSetAffinityThread_entry(mapped_void thread_ptr, u32 affinity,
     *previous_affinity_ptr = uint32_t(1) << thread->active_cpu();
   }
   thread->SetAffinity(affinity);
-  REXKRNL_IMPORT_RESULT("KeSetAffinityThread", "0x0");
+  RTKRNL_IMPORT_RESULT("KeSetAffinityThread", "0x0");
   return X_STATUS_SUCCESS;
 }
 
 u32 KeQueryBasePriorityThread_entry(mapped_void thread_ptr) {
-  REXKRNL_IMPORT_TRACE("KeQueryBasePriorityThread", "thread={:#x}", thread_ptr.guest_address());
+  RTKRNL_IMPORT_TRACE("KeQueryBasePriorityThread", "thread={:#x}", thread_ptr.guest_address());
   int32_t priority = 0;
 
-  auto thread = XObject::GetNativeObject<XThread>(REX_KERNEL_STATE(), thread_ptr);
+  auto thread = XObject::GetNativeObject<XThread>(RT_KERNEL_STATE(), thread_ptr);
   if (thread) {
     priority = thread->QueryPriority();
   }
 
-  REXKRNL_IMPORT_RESULT("KeQueryBasePriorityThread", "{}", priority);
+  RTKRNL_IMPORT_RESULT("KeQueryBasePriorityThread", "{}", priority);
   return priority;
 }
 
 u32 KeSetBasePriorityThread_entry(mapped_void thread_ptr, u32 increment) {
-  REXKRNL_IMPORT_TRACE("KeSetBasePriorityThread", "thread={:#x} increment={}",
+  RTKRNL_IMPORT_TRACE("KeSetBasePriorityThread", "thread={:#x} increment={}",
                        thread_ptr.guest_address(), (int32_t)increment);
   int32_t prev_priority = 0;
-  auto thread = XObject::GetNativeObject<XThread>(REX_KERNEL_STATE(), thread_ptr);
+  auto thread = XObject::GetNativeObject<XThread>(RT_KERNEL_STATE(), thread_ptr);
 
   if (thread) {
     prev_priority = thread->QueryPriority();
     thread->SetPriority(increment);
   }
-  REXKRNL_IMPORT_RESULT("KeSetBasePriorityThread", "prev_priority={}", prev_priority);
+  RTKRNL_IMPORT_RESULT("KeSetBasePriorityThread", "prev_priority={}", prev_priority);
 
   return prev_priority;
 }
@@ -492,13 +492,13 @@ u32 KeGetCurrentProcessType_entry() {
   auto current_thread = XThread::GetCurrentThread();
   auto context = current_thread->thread_state()->context();
   auto pcr =
-      REX_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
+      RT_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
 
   if (pcr->prcb_data.dpc_active) {
     return pcr->processtype_value_in_dpc;
   }
 
-  auto thread = REX_KERNEL_MEMORY()->TranslateVirtual<X_KTHREAD*>(pcr->prcb_data.current_thread);
+  auto thread = RT_KERNEL_MEMORY()->TranslateVirtual<X_KTHREAD*>(pcr->prcb_data.current_thread);
   return thread->process_type;
 }
 
@@ -506,12 +506,12 @@ void KeSetCurrentProcessType_entry(u32 type) {
   // One of X_PROCTYPE_?
   assert_true(type <= 2);
 
-  REX_KERNEL_STATE()->set_process_type(type);
+  RT_KERNEL_STATE()->set_process_type(type);
 
   auto current_thread = XThread::GetCurrentThread();
   auto context = current_thread->thread_state()->context();
   auto pcr =
-      REX_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
+      RT_KERNEL_MEMORY()->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(context->r13.u64));
 
   if (pcr->prcb_data.dpc_active) {
     pcr->processtype_value_in_dpc = static_cast<uint8_t>(type);
@@ -540,7 +540,7 @@ u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 i
 }
 
 u32 NtYieldExecution_entry() {
-  rex::thread::MaybeYield();
+  runtime::thread::MaybeYield();
   return X_STATUS_SUCCESS;
 }
 
@@ -553,24 +553,24 @@ void KeQuerySystemTime_entry(mapped_u64 time_ptr) {
 
 // https://msdn.microsoft.com/en-us/library/ms686801
 u32 KeTlsAlloc_entry() {
-  uint32_t slot = REX_KERNEL_STATE()->AllocateTLS(current_ppc_context());
+  uint32_t slot = RT_KERNEL_STATE()->AllocateTLS(current_ppc_context());
   if (slot != X_TLS_OUT_OF_INDEXES) {
     XThread::GetCurrentThread()->SetTLSValue(slot, 0);
   }
-  REXKRNL_IMPORT_RESULT("KeTlsAlloc", "slot={}", slot);
+  RTKRNL_IMPORT_RESULT("KeTlsAlloc", "slot={}", slot);
   return slot;
 }
 
 // https://msdn.microsoft.com/en-us/library/ms686804
 u32 KeTlsFree_entry(u32 tls_index) {
-  REXKRNL_IMPORT_TRACE("KeTlsFree", "slot={}", (uint32_t)tls_index);
+  RTKRNL_IMPORT_TRACE("KeTlsFree", "slot={}", (uint32_t)tls_index);
   if (tls_index == X_TLS_OUT_OF_INDEXES) {
-    REXKRNL_IMPORT_RESULT("KeTlsFree", "0 (invalid)");
+    RTKRNL_IMPORT_RESULT("KeTlsFree", "0 (invalid)");
     return 0;
   }
 
-  REX_KERNEL_STATE()->FreeTLS(current_ppc_context(), tls_index);
-  REXKRNL_IMPORT_RESULT("KeTlsFree", "1");
+  RT_KERNEL_STATE()->FreeTLS(current_ppc_context(), tls_index);
+  RTKRNL_IMPORT_RESULT("KeTlsFree", "1");
   return 1;
 }
 
@@ -588,16 +588,16 @@ u32 KeTlsGetValue_entry(u32 tls_index) {
 
 // https://msdn.microsoft.com/en-us/library/ms686818
 u32 KeTlsSetValue_entry(u32 tls_index, u32 tls_value) {
-  REXKRNL_IMPORT_TRACE("KeTlsSetValue", "slot={} value={:#x}", (uint32_t)tls_index,
+  RTKRNL_IMPORT_TRACE("KeTlsSetValue", "slot={} value={:#x}", (uint32_t)tls_index,
                        (uint32_t)tls_value);
   // xboxkrnl doesn't actually have an error branch - it always succeeds, even
   // if it overflows the TLS.
   if (XThread::GetCurrentThread()->SetTLSValue(tls_index, tls_value)) {
-    REXKRNL_IMPORT_RESULT("KeTlsSetValue", "1");
+    RTKRNL_IMPORT_RESULT("KeTlsSetValue", "1");
     return 1;
   }
 
-  REXKRNL_IMPORT_RESULT("KeTlsSetValue", "0");
+  RTKRNL_IMPORT_RESULT("KeTlsSetValue", "0");
   return 0;
 }
 
@@ -605,7 +605,7 @@ void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 
   event_ptr.Zero();
   event_ptr->header.type = event_type;
   event_ptr->header.signal_state = (uint32_t)initial_state;
-  auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr, event_type);
+  auto ev = XObject::GetNativeObject<XEvent>(RT_KERNEL_STATE(), event_ptr, event_type);
   if (!ev) {
     assert_always();
     return;
@@ -613,7 +613,7 @@ void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 
 }
 
 uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait) {
-  auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr);
+  auto ev = XObject::GetNativeObject<XEvent>(RT_KERNEL_STATE(), event_ptr);
   if (!ev) {
     assert_always();
     return 0;
@@ -627,7 +627,7 @@ u32 KeSetEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 increment, u32 wait) {
 }
 
 u32 KePulseEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 increment, u32 wait) {
-  auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr);
+  auto ev = XObject::GetNativeObject<XEvent>(RT_KERNEL_STATE(), event_ptr);
   if (!ev) {
     assert_always();
     return 0;
@@ -637,7 +637,7 @@ u32 KePulseEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 increment, u32 wait) {
 }
 
 u32 KeResetEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr) {
-  auto ev = XObject::GetNativeObject<XEvent>(REX_KERNEL_STATE(), event_ptr);
+  auto ev = XObject::GetNativeObject<XEvent>(RT_KERNEL_STATE(), event_ptr);
   if (!ev) {
     assert_always();
     return 0;
@@ -650,7 +650,7 @@ u32 NtCreateEvent_entry(mapped_u32 handle_ptr, ppc_ptr_t<X_OBJECT_ATTRIBUTES> ob
                         u32 event_type, u32 initial_state) {
   // Check for an existing timer with the same name.
   auto existing_object =
-      LookupNamedObject<XEvent>(REX_KERNEL_STATE(), obj_attributes_ptr.guest_address());
+      LookupNamedObject<XEvent>(RT_KERNEL_STATE(), obj_attributes_ptr.guest_address());
   if (existing_object) {
     if (existing_object->type() == XObject::Type::Event) {
       if (handle_ptr) {
@@ -663,7 +663,7 @@ u32 NtCreateEvent_entry(mapped_u32 handle_ptr, ppc_ptr_t<X_OBJECT_ATTRIBUTES> ob
     }
   }
 
-  auto ev = object_ref<XEvent>(new XEvent(REX_KERNEL_STATE()));
+  auto ev = object_ref<XEvent>(new XEvent(RT_KERNEL_STATE()));
   ev->Initialize(!event_type, !!initial_state);
 
   // obj_attributes may have a name inside of it, if != NULL.
@@ -677,10 +677,10 @@ u32 NtCreateEvent_entry(mapped_u32 handle_ptr, ppc_ptr_t<X_OBJECT_ATTRIBUTES> ob
   return X_STATUS_SUCCESS;
 }
 
-uint32_t xeNtSetEvent(uint32_t handle, rex::be<uint32_t>* previous_state_ptr) {
+uint32_t xeNtSetEvent(uint32_t handle, runtime::be<uint32_t>* previous_state_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
   if (ev) {
     int32_t was_signalled = ev->Set(0, false);
     if (previous_state_ptr) {
@@ -700,7 +700,7 @@ u32 NtSetEvent_entry(u32 handle, mapped_u32 previous_state_ptr) {
 u32 NtPulseEvent_entry(u32 handle, mapped_u32 previous_state_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
   if (ev) {
     int32_t was_signalled = ev->Pulse(0, false);
     if (previous_state_ptr) {
@@ -716,7 +716,7 @@ u32 NtPulseEvent_entry(u32 handle, mapped_u32 previous_state_ptr) {
 uint32_t xeNtClearEvent(uint32_t handle) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
+  auto ev = RT_KERNEL_OBJECTS()->LookupObject<XEvent>(handle);
   if (ev) {
     ev->Reset();
   } else {
@@ -736,7 +736,7 @@ void KeInitializeSemaphore_entry(ppc_ptr_t<X_KSEMAPHORE> semaphore_ptr, u32 coun
   semaphore_ptr->header.signal_state = (uint32_t)count;
   semaphore_ptr->limit = (uint32_t)limit;
 
-  auto sem = XObject::GetNativeObject<XSemaphore>(REX_KERNEL_STATE(), semaphore_ptr,
+  auto sem = XObject::GetNativeObject<XSemaphore>(RT_KERNEL_STATE(), semaphore_ptr,
                                                   5 /* SemaphoreObject */);
   if (!sem) {
     assert_always();
@@ -746,7 +746,7 @@ void KeInitializeSemaphore_entry(ppc_ptr_t<X_KSEMAPHORE> semaphore_ptr, u32 coun
 
 uint32_t xeKeReleaseSemaphore(X_KSEMAPHORE* semaphore_ptr, uint32_t increment, uint32_t adjustment,
                               uint32_t wait) {
-  auto sem = XObject::GetNativeObject<XSemaphore>(REX_KERNEL_STATE(), semaphore_ptr);
+  auto sem = XObject::GetNativeObject<XSemaphore>(RT_KERNEL_STATE(), semaphore_ptr);
   if (!sem) {
     assert_always();
     return 0;
@@ -770,7 +770,7 @@ u32 NtCreateSemaphore_entry(mapped_u32 handle_ptr, mapped_void obj_attributes_pt
                             u32 limit) {
   // Check for an existing semaphore with the same name.
   auto existing_object =
-      LookupNamedObject<XSemaphore>(REX_KERNEL_STATE(), obj_attributes_ptr.guest_address());
+      LookupNamedObject<XSemaphore>(RT_KERNEL_STATE(), obj_attributes_ptr.guest_address());
   if (existing_object) {
     if (existing_object->type() == XObject::Type::Semaphore) {
       if (handle_ptr) {
@@ -783,7 +783,7 @@ u32 NtCreateSemaphore_entry(mapped_u32 handle_ptr, mapped_void obj_attributes_pt
     }
   }
 
-  auto sem = object_ref<XSemaphore>(new XSemaphore(REX_KERNEL_STATE()));
+  auto sem = object_ref<XSemaphore>(new XSemaphore(RT_KERNEL_STATE()));
   if (!sem->Initialize((int32_t)count, (int32_t)limit)) {
     if (handle_ptr) {
       *handle_ptr = 0;
@@ -808,7 +808,7 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, mapped_u32 previ
   X_STATUS result = X_STATUS_SUCCESS;
   int32_t previous_count = 0;
 
-  auto sem = REX_KERNEL_OBJECTS()->LookupObject<XSemaphore>(sem_handle);
+  auto sem = RT_KERNEL_OBJECTS()->LookupObject<XSemaphore>(sem_handle);
   if (sem) {
     bool success = sem->ReleaseSemaphore(static_cast<int32_t>(release_count), &previous_count);
     if (!success) {
@@ -829,7 +829,7 @@ u32 NtCreateMutant_entry(mapped_u32 handle_out, ppc_ptr_t<X_OBJECT_ATTRIBUTES> o
                          u32 initial_owner) {
   // Check for an existing timer with the same name.
   auto existing_object =
-      LookupNamedObject<XMutant>(REX_KERNEL_STATE(), obj_attributes.guest_address());
+      LookupNamedObject<XMutant>(RT_KERNEL_STATE(), obj_attributes.guest_address());
   if (existing_object) {
     if (existing_object->type() == XObject::Type::Mutant) {
       if (handle_out) {
@@ -842,7 +842,7 @@ u32 NtCreateMutant_entry(mapped_u32 handle_out, ppc_ptr_t<X_OBJECT_ATTRIBUTES> o
     }
   }
 
-  auto mutant = object_ref<XMutant>(new XMutant(REX_KERNEL_STATE()));
+  auto mutant = object_ref<XMutant>(new XMutant(RT_KERNEL_STATE()));
   mutant->Initialize(initial_owner ? true : false);
 
   // obj_attributes may have a name inside of it, if != NULL.
@@ -868,7 +868,7 @@ u32 NtReleaseMutant_entry(u32 mutant_handle, mapped_u32 previous_count_ptr) {
 
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto mutant = REX_KERNEL_OBJECTS()->LookupObject<XMutant>(mutant_handle);
+  auto mutant = RT_KERNEL_OBJECTS()->LookupObject<XMutant>(mutant_handle);
   if (mutant) {
     result = mutant->ReleaseMutant(priority_increment, abandon, wait);
   } else {
@@ -883,7 +883,7 @@ u32 NtCreateTimer_entry(mapped_u32 handle_ptr, mapped_void obj_attributes_ptr, u
 
   // Check for an existing timer with the same name.
   auto existing_object =
-      LookupNamedObject<XTimer>(REX_KERNEL_STATE(), obj_attributes_ptr.guest_address());
+      LookupNamedObject<XTimer>(RT_KERNEL_STATE(), obj_attributes_ptr.guest_address());
   if (existing_object) {
     if (existing_object->type() == XObject::Type::Timer) {
       if (handle_ptr) {
@@ -896,7 +896,7 @@ u32 NtCreateTimer_entry(mapped_u32 handle_ptr, mapped_void obj_attributes_ptr, u
     }
   }
 
-  auto timer = object_ref<XTimer>(new XTimer(REX_KERNEL_STATE()));
+  auto timer = object_ref<XTimer>(new XTimer(RT_KERNEL_STATE()));
   timer->Initialize(timer_type);
 
   // obj_attributes may have a name inside of it, if != NULL.
@@ -938,7 +938,7 @@ u32 NtSetTimerEx_entry(u32 timer_handle, mapped_u64 due_time_ptr,
 
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto timer = REX_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
+  auto timer = RT_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
   if (timer) {
     result = timer->SetTimer(due_time, period_ms, routine_ptr.guest_address(),
                              routine_arg.guest_address(), resume ? true : false);
@@ -952,7 +952,7 @@ u32 NtSetTimerEx_entry(u32 timer_handle, mapped_u64 due_time_ptr,
 u32 NtCancelTimer_entry(u32 timer_handle, mapped_u8 current_state_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto timer = REX_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
+  auto timer = RT_KERNEL_OBJECTS()->LookupObject<XTimer>(timer_handle);
   if (timer) {
     result = timer->Cancel();
   } else {
@@ -967,7 +967,7 @@ u32 NtCancelTimer_entry(u32 timer_handle, mapped_u8 current_state_ptr) {
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_t processor_mode,
                                  uint32_t alertable, uint64_t* timeout_ptr) {
-  auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
+  auto object = XObject::GetNativeObject<XObject>(RT_KERNEL_STATE(), object_ptr);
 
   if (!object) {
     // The only kind-of failure code (though this should never happen)
@@ -987,14 +987,14 @@ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_
 u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 processor_mode,
                                 u32 alertable, mapped_u64 timeout_ptr) {
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
-  // REXKRNL_IMPORT_TRACE("KeWaitForSingleObject", "obj={:#x} reason={} mode={} alertable={}
+  // RTKRNL_IMPORT_TRACE("KeWaitForSingleObject", "obj={:#x} reason={} mode={} alertable={}
   // timeout={}",
   // object_ptr.guest_address(), (uint32_t)wait_reason,
   //(uint32_t)processor_mode, (uint32_t)alertable,
   // timeout_ptr ? (int64_t)timeout : -1);
   auto result = xeKeWaitForSingleObject(object_ptr, wait_reason, processor_mode, alertable,
                                         timeout_ptr ? &timeout : nullptr);
-  // REXKRNL_IMPORT_RESULT("KeWaitForSingleObject", "{:#x}", result);
+  // RTKRNL_IMPORT_RESULT("KeWaitForSingleObject", "{:#x}", result);
   return result;
 }
 
@@ -1002,7 +1002,7 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
                                   mapped_u64 timeout_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
+  auto object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
   if (object) {
     uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
     result = object->Wait(3, wait_mode, alertable, timeout_ptr ? &timeout : nullptr);
@@ -1023,8 +1023,8 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
 
   std::vector<object_ref<XObject>> objects;
   for (uint32_t n = 0; n < count; n++) {
-    auto object_ptr = REX_KERNEL_MEMORY()->TranslateVirtual(objects_ptr[n]);
-    auto object_ref = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
+    auto object_ptr = RT_KERNEL_MEMORY()->TranslateVirtual(objects_ptr[n]);
+    auto object_ref = XObject::GetNativeObject<XObject>(RT_KERNEL_STATE(), object_ptr);
     if (!object_ref) {
       return X_STATUS_INVALID_PARAMETER;
     }
@@ -1042,7 +1042,7 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
   return result;
 }
 
-uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles,
+uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, runtime::be<uint32_t>* handles,
                                       uint32_t wait_type, uint32_t wait_mode, uint32_t alertable,
                                       uint64_t* timeout_ptr) {
   assert_true(wait_type <= 1);
@@ -1050,7 +1050,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles
   std::vector<object_ref<XObject>> objects;
   for (uint32_t n = 0; n < count; n++) {
     uint32_t object_handle = handles[n];
-    auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
+    auto object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
     if (!object) {
       return X_STATUS_INVALID_PARAMETER;
     }
@@ -1076,8 +1076,8 @@ u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u
                                            u32 r6, mapped_u64 timeout_ptr) {
   X_STATUS result = X_STATUS_SUCCESS;
 
-  auto signal_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(signal_handle);
-  auto wait_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(wait_handle);
+  auto signal_object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(signal_handle);
+  auto wait_object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(wait_handle);
   if (signal_object && wait_object) {
     uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
     result = XObject::SignalAndWait(signal_object.get(), wait_object.get(), 3, 1, alertable,
@@ -1097,7 +1097,7 @@ u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u
 // Take PPCContext* explicitly so they work from any thread (including host threads
 // during InitializeGuestObject, dispatch thread creation, etc.).
 static unsigned char xeKfRaiseIrql(PPCContext* ctx, unsigned char new_irql) {
-  auto* mem = rex::system::kernel_state()->memory();
+  auto* mem = runtime::system::kernel_state()->memory();
   auto pcr = mem->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(ctx->r13.u64));
   uint8_t old_irql = pcr->current_irql;
   pcr->current_irql = new_irql;
@@ -1105,7 +1105,7 @@ static unsigned char xeKfRaiseIrql(PPCContext* ctx, unsigned char new_irql) {
 }
 
 static void xeKfLowerIrql(PPCContext* ctx, unsigned char new_irql) {
-  auto* mem = rex::system::kernel_state()->memory();
+  auto* mem = runtime::system::kernel_state()->memory();
   auto pcr = mem->TranslateVirtual<X_KPCR*>(static_cast<uint32_t>(ctx->r13.u64));
   pcr->current_irql = new_irql;
 }
@@ -1115,10 +1115,10 @@ static void xeKfLowerIrql(PPCContext* ctx, unsigned char new_irql) {
 uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_irql) {
   uint32_t old_irql = change_irql ? xeKfRaiseIrql(ctx, IRQL_DISPATCH) : 0;
   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
-  const uint32_t self = rex::byte_swap(pcr_addr);
+  const uint32_t self = runtime::byte_swap(pcr_addr);
   assert_true(lock->prcb_of_owner.value != self);  // self-deadlock detection
-  while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
-    rex::thread::MaybeYield();
+  while (!runtime::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
+    runtime::thread::MaybeYield();
   }
   return old_irql;
 }
@@ -1126,7 +1126,7 @@ uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_i
 void xeKeKfReleaseSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, uint32_t old_irql,
                            bool change_irql) {
   assert_true(lock->prcb_of_owner == static_cast<uint32_t>(ctx->r13.u64));
-  rex::thread::atomic_store_release(0u, &lock->prcb_of_owner.value);
+  runtime::thread::atomic_store_release(0u, &lock->prcb_of_owner.value);
   if (change_irql && old_irql < IRQL_DISPATCH) {
     xeKfLowerIrql(ctx, static_cast<unsigned char>(old_irql));
   }
@@ -1157,7 +1157,7 @@ uint32_t xeKeInsertQueueApc(XAPC* apc, uint32_t arg1, uint32_t arg2, uint32_t pr
   if (!thread_guest_pointer) {
     return 0;
   }
-  auto* mem = rex::system::kernel_state()->memory();
+  auto* mem = runtime::system::kernel_state()->memory();
   auto target_thread = mem->TranslateVirtual<X_KTHREAD*>(thread_guest_pointer);
   auto old_irql = xeKeKfAcquireSpinLock(ctx, &target_thread->apc_lock);
   uint32_t result;
@@ -1213,7 +1213,7 @@ u32 KeTryToAcquireSpinLockAtRaisedIrql_entry(mapped_u32 lock_ptr) {
   auto lock = reinterpret_cast<X_KSPINLOCK*>(lock_ptr.host_address());
   auto* ctx = current_ppc_context();
   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
-  if (!rex::thread::atomic_cas(0u, rex::byte_swap(pcr_addr), &lock->prcb_of_owner.value)) {
+  if (!runtime::thread::atomic_cas(0u, runtime::byte_swap(pcr_addr), &lock->prcb_of_owner.value)) {
     return 0;
   }
   return 1;
@@ -1248,16 +1248,16 @@ u32 KfRaiseIrql_entry(u32 new_irql) {
 
 void NtQueueApcThread_entry(u32 thread_handle, mapped_void apc_routine,
                             mapped_void apc_routine_context, mapped_void arg1, mapped_void arg2) {
-  auto mem = REX_KERNEL_MEMORY();
-  auto thread = REX_KERNEL_OBJECTS()->LookupObject<XThread>(thread_handle);
+  auto mem = RT_KERNEL_MEMORY();
+  auto thread = RT_KERNEL_OBJECTS()->LookupObject<XThread>(thread_handle);
 
   if (!thread) {
-    REXKRNL_ERROR("NtQueueApcThread: Incorrect thread handle! Might cause crash");
+    RTKRNL_ERROR("NtQueueApcThread: Incorrect thread handle! Might cause crash");
     return;
   }
 
   if (!apc_routine) {
-    REXKRNL_ERROR("NtQueueApcThread: Incorrect apc routine! Might cause crash");
+    RTKRNL_ERROR("NtQueueApcThread: Incorrect apc routine! Might cause crash");
     return;
   }
 
@@ -1300,7 +1300,7 @@ u32 KeRemoveQueueApc_entry(ppc_ptr_t<XAPC> apc) {
     return 0;
   }
   auto* ctx = current_ppc_context();
-  auto mem = REX_KERNEL_MEMORY();
+  auto mem = RT_KERNEL_MEMORY();
   auto target_thread = mem->TranslateVirtual<X_KTHREAD*>(thread_guest_pointer);
   auto old_irql = xeKeKfAcquireSpinLock(ctx, &target_thread->apc_lock);
 
@@ -1326,10 +1326,10 @@ void KeInitializeDpc_entry(ppc_ptr_t<XDPC> dpc, mapped_void routine, mapped_void
 u32 KeInsertQueueDpc_entry(ppc_ptr_t<XDPC> dpc, u32 arg1, u32 arg2) {
   const uint32_t dpc_ptr = dpc.guest_address();
   const uint32_t list_entry_ptr = dpc_ptr + 4;
-  auto* ks = REX_KERNEL_STATE();
+  auto* ks = RT_KERNEL_STATE();
 
   {
-    auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+    auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
     auto dpc_list = ks->dpc_list();
 
     // If already in a queue, abort.
@@ -1348,7 +1348,7 @@ u32 KeInsertQueueDpc_entry(ppc_ptr_t<XDPC> dpc, u32 arg1, u32 arg2) {
   ks->QueueDeferred([ks, dpc_ptr, list_entry_ptr]() {
     uint32_t routine, context, a1, a2;
     {
-      auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+      auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
       auto dpc_list = ks->dpc_list();
       if (!dpc_list->IsQueued(list_entry_ptr)) {
         return;  // KeRemoveQueueDpc ran first
@@ -1360,11 +1360,11 @@ u32 KeInsertQueueDpc_entry(ppc_ptr_t<XDPC> dpc, u32 arg1, u32 arg2) {
       a1 = d->arg1;
       a2 = d->arg2;
     }
-    auto* thread = rex::system::XThread::GetCurrentThread();
+    auto* thread = runtime::system::XThread::GetCurrentThread();
     uint64_t args[] = {dpc_ptr, context, a1, a2};
     auto scope = ks->BeginDPCImpersonation();
     ks->function_dispatcher()->ExecuteDpc(thread->thread_state(), routine, args,
-                                                rex::countof(args));
+                                                runtime::countof(args));
     ks->EndDPCImpersonation(scope);
   });
 
@@ -1376,8 +1376,8 @@ u32 KeRemoveQueueDpc_entry(ppc_ptr_t<XDPC> dpc) {
 
   uint32_t list_entry_ptr = dpc.guest_address() + 4;
 
-  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
-  auto dpc_list = REX_KERNEL_STATE()->dpc_list();
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
+  auto dpc_list = RT_KERNEL_STATE()->dpc_list();
   if (dpc_list->IsQueued(list_entry_ptr)) {
     dpc_list->Remove(list_entry_ptr);
     result = true;
@@ -1533,7 +1533,7 @@ u32 InterlockedPushEntrySList_entry(ppc_ptr_t<X_SLIST_HEADER> plist_ptr,
     old_head = old_hdr.next.next;
     entry->next = old_hdr.next.next;
     new_hdr.next.next = entry.guest_address();
-  } while (!rex::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+  } while (!runtime::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
                                     reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return old_head;
@@ -1547,7 +1547,7 @@ u32 InterlockedPopEntrySList_entry(ppc_ptr_t<X_SLIST_HEADER> plist_ptr) {
   alignas(8) X_SLIST_HEADER new_hdr = {0};
   do {
     old_hdr = *plist_ptr;
-    auto next = REX_KERNEL_MEMORY()->TranslateVirtual<X_SINGLE_LIST_ENTRY*>(old_hdr.next.next);
+    auto next = RT_KERNEL_MEMORY()->TranslateVirtual<X_SINGLE_LIST_ENTRY*>(old_hdr.next.next);
     if (!old_hdr.next.next) {
       return 0;
     }
@@ -1556,7 +1556,7 @@ u32 InterlockedPopEntrySList_entry(ppc_ptr_t<X_SLIST_HEADER> plist_ptr) {
     new_hdr.depth = old_hdr.depth - 1;
     new_hdr.next.next = next->next;
     new_hdr.sequence = old_hdr.sequence;
-  } while (!rex::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+  } while (!runtime::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
                                     reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return popped;
@@ -1574,26 +1574,26 @@ u32 InterlockedFlushSList_entry(ppc_ptr_t<X_SLIST_HEADER> plist_ptr) {
     new_hdr.next.next = 0;
     new_hdr.depth = 0;
     new_hdr.sequence = 0;
-  } while (!rex::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+  } while (!runtime::thread::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
                                     reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return first;
 }
 
-REX_EXPORT_STUB(__imp__KeInsertByKeyDeviceQueue);
-REX_EXPORT_STUB(__imp__KeInsertDeviceQueue);
-REX_EXPORT_STUB(__imp__KeInsertHeadQueue);
-REX_EXPORT_STUB(__imp__KeInsertQueue);
-REX_EXPORT_STUB(__imp__KeReleaseMutant);
-REX_EXPORT_STUB(__imp__KeRemoveByKeyDeviceQueue);
-REX_EXPORT_STUB(__imp__KeRemoveDeviceQueue);
-REX_EXPORT_STUB(__imp__KeRemoveEntryDeviceQueue);
-REX_EXPORT_STUB(__imp__KeRemoveQueue);
-REX_EXPORT_STUB(__imp__KeSetEventBoostPriority);
-REX_EXPORT_STUB(__imp__KiApcNormalRoutineNop_);
+RT_EXPORT_STUB(__imp__KeInsertByKeyDeviceQueue);
+RT_EXPORT_STUB(__imp__KeInsertDeviceQueue);
+RT_EXPORT_STUB(__imp__KeInsertHeadQueue);
+RT_EXPORT_STUB(__imp__KeInsertQueue);
+RT_EXPORT_STUB(__imp__KeReleaseMutant);
+RT_EXPORT_STUB(__imp__KeRemoveByKeyDeviceQueue);
+RT_EXPORT_STUB(__imp__KeRemoveDeviceQueue);
+RT_EXPORT_STUB(__imp__KeRemoveEntryDeviceQueue);
+RT_EXPORT_STUB(__imp__KeRemoveQueue);
+RT_EXPORT_STUB(__imp__KeSetEventBoostPriority);
+RT_EXPORT_STUB(__imp__KiApcNormalRoutineNop_);
 
 u32 KeSuspendThread_entry(mapped_void kthread_ptr) {
-  auto thread = XObject::GetNativeObject<XThread>(REX_KERNEL_STATE(), kthread_ptr);
+  auto thread = XObject::GetNativeObject<XThread>(RT_KERNEL_STATE(), kthread_ptr);
   uint32_t old_suspend_count = 0;
 
   if (thread) {
@@ -1605,125 +1605,125 @@ u32 KeSuspendThread_entry(mapped_void kthread_ptr) {
   return old_suspend_count;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__ExCreateThread, rex::kernel::xboxkrnl::ExCreateThread_entry)
-REX_EXPORT(__imp__ExTerminateThread, rex::kernel::xboxkrnl::ExTerminateThread_entry)
-REX_EXPORT(__imp__NtResumeThread, rex::kernel::xboxkrnl::NtResumeThread_entry)
-REX_EXPORT(__imp__KeResumeThread, rex::kernel::xboxkrnl::KeResumeThread_entry)
-REX_EXPORT(__imp__NtSuspendThread, rex::kernel::xboxkrnl::NtSuspendThread_entry)
-REX_EXPORT(__imp__KeSuspendThread, rex::kernel::xboxkrnl::KeSuspendThread_entry)
-REX_EXPORT(__imp__KeSetCurrentStackPointers, rex::kernel::xboxkrnl::KeSetCurrentStackPointers_entry)
-REX_EXPORT(__imp__KeSetAffinityThread, rex::kernel::xboxkrnl::KeSetAffinityThread_entry)
-REX_EXPORT(__imp__KeQueryBasePriorityThread, rex::kernel::xboxkrnl::KeQueryBasePriorityThread_entry)
-REX_EXPORT(__imp__KeSetBasePriorityThread, rex::kernel::xboxkrnl::KeSetBasePriorityThread_entry)
-REX_EXPORT(__imp__KeSetDisableBoostThread, rex::kernel::xboxkrnl::KeSetDisableBoostThread_entry)
-REX_EXPORT(__imp__KeGetCurrentProcessType, rex::kernel::xboxkrnl::KeGetCurrentProcessType_entry)
-REX_EXPORT(__imp__KeSetCurrentProcessType, rex::kernel::xboxkrnl::KeSetCurrentProcessType_entry)
-REX_EXPORT(__imp__KeQueryPerformanceFrequency,
-           rex::kernel::xboxkrnl::KeQueryPerformanceFrequency_entry)
-REX_EXPORT(__imp__KeDelayExecutionThread, rex::kernel::xboxkrnl::KeDelayExecutionThread_entry)
-REX_EXPORT(__imp__NtYieldExecution, rex::kernel::xboxkrnl::NtYieldExecution_entry)
-REX_EXPORT(__imp__KeQuerySystemTime, rex::kernel::xboxkrnl::KeQuerySystemTime_entry)
-REX_EXPORT(__imp__KeTlsAlloc, rex::kernel::xboxkrnl::KeTlsAlloc_entry)
-REX_EXPORT(__imp__KeTlsFree, rex::kernel::xboxkrnl::KeTlsFree_entry)
-REX_EXPORT(__imp__KeTlsGetValue, rex::kernel::xboxkrnl::KeTlsGetValue_entry)
-REX_EXPORT(__imp__KeTlsSetValue, rex::kernel::xboxkrnl::KeTlsSetValue_entry)
-REX_EXPORT(__imp__KeInitializeEvent, rex::kernel::xboxkrnl::KeInitializeEvent_entry)
-REX_EXPORT(__imp__KeSetEvent, rex::kernel::xboxkrnl::KeSetEvent_entry)
-REX_EXPORT(__imp__KePulseEvent, rex::kernel::xboxkrnl::KePulseEvent_entry)
-REX_EXPORT(__imp__KeResetEvent, rex::kernel::xboxkrnl::KeResetEvent_entry)
-REX_EXPORT(__imp__NtCreateEvent, rex::kernel::xboxkrnl::NtCreateEvent_entry)
-REX_EXPORT(__imp__NtSetEvent, rex::kernel::xboxkrnl::NtSetEvent_entry)
-REX_EXPORT(__imp__NtPulseEvent, rex::kernel::xboxkrnl::NtPulseEvent_entry)
-REX_EXPORT(__imp__NtClearEvent, rex::kernel::xboxkrnl::NtClearEvent_entry)
-REX_EXPORT(__imp__KeInitializeSemaphore, rex::kernel::xboxkrnl::KeInitializeSemaphore_entry)
-REX_EXPORT(__imp__KeReleaseSemaphore, rex::kernel::xboxkrnl::KeReleaseSemaphore_entry)
-REX_EXPORT(__imp__NtCreateSemaphore, rex::kernel::xboxkrnl::NtCreateSemaphore_entry)
-REX_EXPORT(__imp__NtReleaseSemaphore, rex::kernel::xboxkrnl::NtReleaseSemaphore_entry)
-REX_EXPORT(__imp__NtCreateMutant, rex::kernel::xboxkrnl::NtCreateMutant_entry)
-REX_EXPORT(__imp__NtReleaseMutant, rex::kernel::xboxkrnl::NtReleaseMutant_entry)
-REX_EXPORT(__imp__NtCreateTimer, rex::kernel::xboxkrnl::NtCreateTimer_entry)
-REX_EXPORT(__imp__NtSetTimerEx, rex::kernel::xboxkrnl::NtSetTimerEx_entry)
-REX_EXPORT(__imp__NtCancelTimer, rex::kernel::xboxkrnl::NtCancelTimer_entry)
-REX_EXPORT(__imp__KeInitializeTimerEx, rex::kernel::xboxkrnl::KeInitializeTimerEx_entry)
-REX_EXPORT(__imp__KeWaitForSingleObject, rex::kernel::xboxkrnl::KeWaitForSingleObject_entry)
-REX_EXPORT(__imp__NtWaitForSingleObjectEx, rex::kernel::xboxkrnl::NtWaitForSingleObjectEx_entry)
-REX_EXPORT(__imp__KeWaitForMultipleObjects, rex::kernel::xboxkrnl::KeWaitForMultipleObjects_entry)
-REX_EXPORT(__imp__NtWaitForMultipleObjectsEx,
-           rex::kernel::xboxkrnl::NtWaitForMultipleObjectsEx_entry)
-REX_EXPORT(__imp__NtSignalAndWaitForSingleObjectEx,
-           rex::kernel::xboxkrnl::NtSignalAndWaitForSingleObjectEx_entry)
-REX_EXPORT(__imp__KfAcquireSpinLock, rex::kernel::xboxkrnl::KfAcquireSpinLock_entry)
-REX_EXPORT(__imp__KfReleaseSpinLock, rex::kernel::xboxkrnl::KfReleaseSpinLock_entry)
-REX_EXPORT(__imp__KeAcquireSpinLockAtRaisedIrql,
-           rex::kernel::xboxkrnl::KeAcquireSpinLockAtRaisedIrql_entry)
-REX_EXPORT(__imp__KeTryToAcquireSpinLockAtRaisedIrql,
-           rex::kernel::xboxkrnl::KeTryToAcquireSpinLockAtRaisedIrql_entry)
-REX_EXPORT(__imp__KeReleaseSpinLockFromRaisedIrql,
-           rex::kernel::xboxkrnl::KeReleaseSpinLockFromRaisedIrql_entry)
-REX_EXPORT(__imp__KeEnterCriticalRegion, rex::kernel::xboxkrnl::KeEnterCriticalRegion_entry)
-REX_EXPORT(__imp__KeLeaveCriticalRegion, rex::kernel::xboxkrnl::KeLeaveCriticalRegion_entry)
-REX_EXPORT(__imp__KeRaiseIrqlToDpcLevel, rex::kernel::xboxkrnl::KeRaiseIrqlToDpcLevel_entry)
-REX_EXPORT(__imp__KfLowerIrql, rex::kernel::xboxkrnl::KfLowerIrql_entry)
-REX_EXPORT(__imp__NtQueueApcThread, rex::kernel::xboxkrnl::NtQueueApcThread_entry)
-REX_EXPORT(__imp__KeInitializeApc, rex::kernel::xboxkrnl::KeInitializeApc_entry)
-REX_EXPORT(__imp__KeInsertQueueApc, rex::kernel::xboxkrnl::KeInsertQueueApc_entry)
-REX_EXPORT(__imp__KeRemoveQueueApc, rex::kernel::xboxkrnl::KeRemoveQueueApc_entry)
-REX_EXPORT(__imp__KiApcNormalRoutineNop, rex::kernel::xboxkrnl::KiApcNormalRoutineNop_entry)
-REX_EXPORT(__imp__KeInitializeDpc, rex::kernel::xboxkrnl::KeInitializeDpc_entry)
-REX_EXPORT(__imp__KeInsertQueueDpc, rex::kernel::xboxkrnl::KeInsertQueueDpc_entry)
-REX_EXPORT(__imp__KeRemoveQueueDpc, rex::kernel::xboxkrnl::KeRemoveQueueDpc_entry)
-REX_EXPORT(__imp__ExInitializeReadWriteLock, rex::kernel::xboxkrnl::ExInitializeReadWriteLock_entry)
-REX_EXPORT(__imp__ExAcquireReadWriteLockExclusive,
-           rex::kernel::xboxkrnl::ExAcquireReadWriteLockExclusive_entry)
-REX_EXPORT(__imp__ExTryToAcquireReadWriteLockExclusive,
-           rex::kernel::xboxkrnl::ExTryToAcquireReadWriteLockExclusive_entry)
-REX_EXPORT(__imp__ExAcquireReadWriteLockShared,
-           rex::kernel::xboxkrnl::ExAcquireReadWriteLockShared_entry)
-REX_EXPORT(__imp__ExTryToAcquireReadWriteLockShared,
-           rex::kernel::xboxkrnl::ExTryToAcquireReadWriteLockShared_entry)
-REX_EXPORT(__imp__ExReleaseReadWriteLock, rex::kernel::xboxkrnl::ExReleaseReadWriteLock_entry)
-REX_EXPORT(__imp__InterlockedPushEntrySList, rex::kernel::xboxkrnl::InterlockedPushEntrySList_entry)
-REX_EXPORT(__imp__InterlockedPopEntrySList, rex::kernel::xboxkrnl::InterlockedPopEntrySList_entry)
-REX_EXPORT(__imp__InterlockedFlushSList, rex::kernel::xboxkrnl::InterlockedFlushSList_entry)
+RT_EXPORT(__imp__ExCreateThread, runtime::kernel::xboxkrnl::ExCreateThread_entry)
+RT_EXPORT(__imp__ExTerminateThread, runtime::kernel::xboxkrnl::ExTerminateThread_entry)
+RT_EXPORT(__imp__NtResumeThread, runtime::kernel::xboxkrnl::NtResumeThread_entry)
+RT_EXPORT(__imp__KeResumeThread, runtime::kernel::xboxkrnl::KeResumeThread_entry)
+RT_EXPORT(__imp__NtSuspendThread, runtime::kernel::xboxkrnl::NtSuspendThread_entry)
+RT_EXPORT(__imp__KeSuspendThread, runtime::kernel::xboxkrnl::KeSuspendThread_entry)
+RT_EXPORT(__imp__KeSetCurrentStackPointers, runtime::kernel::xboxkrnl::KeSetCurrentStackPointers_entry)
+RT_EXPORT(__imp__KeSetAffinityThread, runtime::kernel::xboxkrnl::KeSetAffinityThread_entry)
+RT_EXPORT(__imp__KeQueryBasePriorityThread, runtime::kernel::xboxkrnl::KeQueryBasePriorityThread_entry)
+RT_EXPORT(__imp__KeSetBasePriorityThread, runtime::kernel::xboxkrnl::KeSetBasePriorityThread_entry)
+RT_EXPORT(__imp__KeSetDisableBoostThread, runtime::kernel::xboxkrnl::KeSetDisableBoostThread_entry)
+RT_EXPORT(__imp__KeGetCurrentProcessType, runtime::kernel::xboxkrnl::KeGetCurrentProcessType_entry)
+RT_EXPORT(__imp__KeSetCurrentProcessType, runtime::kernel::xboxkrnl::KeSetCurrentProcessType_entry)
+RT_EXPORT(__imp__KeQueryPerformanceFrequency,
+           runtime::kernel::xboxkrnl::KeQueryPerformanceFrequency_entry)
+RT_EXPORT(__imp__KeDelayExecutionThread, runtime::kernel::xboxkrnl::KeDelayExecutionThread_entry)
+RT_EXPORT(__imp__NtYieldExecution, runtime::kernel::xboxkrnl::NtYieldExecution_entry)
+RT_EXPORT(__imp__KeQuerySystemTime, runtime::kernel::xboxkrnl::KeQuerySystemTime_entry)
+RT_EXPORT(__imp__KeTlsAlloc, runtime::kernel::xboxkrnl::KeTlsAlloc_entry)
+RT_EXPORT(__imp__KeTlsFree, runtime::kernel::xboxkrnl::KeTlsFree_entry)
+RT_EXPORT(__imp__KeTlsGetValue, runtime::kernel::xboxkrnl::KeTlsGetValue_entry)
+RT_EXPORT(__imp__KeTlsSetValue, runtime::kernel::xboxkrnl::KeTlsSetValue_entry)
+RT_EXPORT(__imp__KeInitializeEvent, runtime::kernel::xboxkrnl::KeInitializeEvent_entry)
+RT_EXPORT(__imp__KeSetEvent, runtime::kernel::xboxkrnl::KeSetEvent_entry)
+RT_EXPORT(__imp__KePulseEvent, runtime::kernel::xboxkrnl::KePulseEvent_entry)
+RT_EXPORT(__imp__KeResetEvent, runtime::kernel::xboxkrnl::KeResetEvent_entry)
+RT_EXPORT(__imp__NtCreateEvent, runtime::kernel::xboxkrnl::NtCreateEvent_entry)
+RT_EXPORT(__imp__NtSetEvent, runtime::kernel::xboxkrnl::NtSetEvent_entry)
+RT_EXPORT(__imp__NtPulseEvent, runtime::kernel::xboxkrnl::NtPulseEvent_entry)
+RT_EXPORT(__imp__NtClearEvent, runtime::kernel::xboxkrnl::NtClearEvent_entry)
+RT_EXPORT(__imp__KeInitializeSemaphore, runtime::kernel::xboxkrnl::KeInitializeSemaphore_entry)
+RT_EXPORT(__imp__KeReleaseSemaphore, runtime::kernel::xboxkrnl::KeReleaseSemaphore_entry)
+RT_EXPORT(__imp__NtCreateSemaphore, runtime::kernel::xboxkrnl::NtCreateSemaphore_entry)
+RT_EXPORT(__imp__NtReleaseSemaphore, runtime::kernel::xboxkrnl::NtReleaseSemaphore_entry)
+RT_EXPORT(__imp__NtCreateMutant, runtime::kernel::xboxkrnl::NtCreateMutant_entry)
+RT_EXPORT(__imp__NtReleaseMutant, runtime::kernel::xboxkrnl::NtReleaseMutant_entry)
+RT_EXPORT(__imp__NtCreateTimer, runtime::kernel::xboxkrnl::NtCreateTimer_entry)
+RT_EXPORT(__imp__NtSetTimerEx, runtime::kernel::xboxkrnl::NtSetTimerEx_entry)
+RT_EXPORT(__imp__NtCancelTimer, runtime::kernel::xboxkrnl::NtCancelTimer_entry)
+RT_EXPORT(__imp__KeInitializeTimerEx, runtime::kernel::xboxkrnl::KeInitializeTimerEx_entry)
+RT_EXPORT(__imp__KeWaitForSingleObject, runtime::kernel::xboxkrnl::KeWaitForSingleObject_entry)
+RT_EXPORT(__imp__NtWaitForSingleObjectEx, runtime::kernel::xboxkrnl::NtWaitForSingleObjectEx_entry)
+RT_EXPORT(__imp__KeWaitForMultipleObjects, runtime::kernel::xboxkrnl::KeWaitForMultipleObjects_entry)
+RT_EXPORT(__imp__NtWaitForMultipleObjectsEx,
+           runtime::kernel::xboxkrnl::NtWaitForMultipleObjectsEx_entry)
+RT_EXPORT(__imp__NtSignalAndWaitForSingleObjectEx,
+           runtime::kernel::xboxkrnl::NtSignalAndWaitForSingleObjectEx_entry)
+RT_EXPORT(__imp__KfAcquireSpinLock, runtime::kernel::xboxkrnl::KfAcquireSpinLock_entry)
+RT_EXPORT(__imp__KfReleaseSpinLock, runtime::kernel::xboxkrnl::KfReleaseSpinLock_entry)
+RT_EXPORT(__imp__KeAcquireSpinLockAtRaisedIrql,
+           runtime::kernel::xboxkrnl::KeAcquireSpinLockAtRaisedIrql_entry)
+RT_EXPORT(__imp__KeTryToAcquireSpinLockAtRaisedIrql,
+           runtime::kernel::xboxkrnl::KeTryToAcquireSpinLockAtRaisedIrql_entry)
+RT_EXPORT(__imp__KeReleaseSpinLockFromRaisedIrql,
+           runtime::kernel::xboxkrnl::KeReleaseSpinLockFromRaisedIrql_entry)
+RT_EXPORT(__imp__KeEnterCriticalRegion, runtime::kernel::xboxkrnl::KeEnterCriticalRegion_entry)
+RT_EXPORT(__imp__KeLeaveCriticalRegion, runtime::kernel::xboxkrnl::KeLeaveCriticalRegion_entry)
+RT_EXPORT(__imp__KeRaiseIrqlToDpcLevel, runtime::kernel::xboxkrnl::KeRaiseIrqlToDpcLevel_entry)
+RT_EXPORT(__imp__KfLowerIrql, runtime::kernel::xboxkrnl::KfLowerIrql_entry)
+RT_EXPORT(__imp__NtQueueApcThread, runtime::kernel::xboxkrnl::NtQueueApcThread_entry)
+RT_EXPORT(__imp__KeInitializeApc, runtime::kernel::xboxkrnl::KeInitializeApc_entry)
+RT_EXPORT(__imp__KeInsertQueueApc, runtime::kernel::xboxkrnl::KeInsertQueueApc_entry)
+RT_EXPORT(__imp__KeRemoveQueueApc, runtime::kernel::xboxkrnl::KeRemoveQueueApc_entry)
+RT_EXPORT(__imp__KiApcNormalRoutineNop, runtime::kernel::xboxkrnl::KiApcNormalRoutineNop_entry)
+RT_EXPORT(__imp__KeInitializeDpc, runtime::kernel::xboxkrnl::KeInitializeDpc_entry)
+RT_EXPORT(__imp__KeInsertQueueDpc, runtime::kernel::xboxkrnl::KeInsertQueueDpc_entry)
+RT_EXPORT(__imp__KeRemoveQueueDpc, runtime::kernel::xboxkrnl::KeRemoveQueueDpc_entry)
+RT_EXPORT(__imp__ExInitializeReadWriteLock, runtime::kernel::xboxkrnl::ExInitializeReadWriteLock_entry)
+RT_EXPORT(__imp__ExAcquireReadWriteLockExclusive,
+           runtime::kernel::xboxkrnl::ExAcquireReadWriteLockExclusive_entry)
+RT_EXPORT(__imp__ExTryToAcquireReadWriteLockExclusive,
+           runtime::kernel::xboxkrnl::ExTryToAcquireReadWriteLockExclusive_entry)
+RT_EXPORT(__imp__ExAcquireReadWriteLockShared,
+           runtime::kernel::xboxkrnl::ExAcquireReadWriteLockShared_entry)
+RT_EXPORT(__imp__ExTryToAcquireReadWriteLockShared,
+           runtime::kernel::xboxkrnl::ExTryToAcquireReadWriteLockShared_entry)
+RT_EXPORT(__imp__ExReleaseReadWriteLock, runtime::kernel::xboxkrnl::ExReleaseReadWriteLock_entry)
+RT_EXPORT(__imp__InterlockedPushEntrySList, runtime::kernel::xboxkrnl::InterlockedPushEntrySList_entry)
+RT_EXPORT(__imp__InterlockedPopEntrySList, runtime::kernel::xboxkrnl::InterlockedPopEntrySList_entry)
+RT_EXPORT(__imp__InterlockedFlushSList, runtime::kernel::xboxkrnl::InterlockedFlushSList_entry)
 
-REX_EXPORT_STUB(__imp__KeAlertResumeThread);
-REX_EXPORT_STUB(__imp__KeAlertThread);
-REX_EXPORT_STUB(__imp__KeBoostPriorityThread);
-REX_EXPORT_STUB(__imp__KeCancelTimer);
-REX_EXPORT_STUB(__imp__KeConnectInterrupt);
-REX_EXPORT_STUB(__imp__KeContextFromKframes);
-REX_EXPORT_STUB(__imp__KeContextToKframes);
-REX_EXPORT_STUB(__imp__KeDisconnectInterrupt);
-REX_EXPORT_STUB(__imp__KeFlushCacheRange);
-REX_EXPORT_STUB(__imp__KeFlushCurrentEntireTb);
-REX_EXPORT_STUB(__imp__KeFlushEntireTb);
-REX_EXPORT_STUB(__imp__KeFlushMultipleTb);
-REX_EXPORT_STUB(__imp__KeFlushUserModeCurrentTb);
-REX_EXPORT_STUB(__imp__KeFlushUserModeTb);
-REX_EXPORT_STUB(__imp__KeInitializeDeviceQueue);
-REX_EXPORT_STUB(__imp__KeInitializeInterrupt);
-REX_EXPORT_STUB(__imp__KeInitializeMutant);
-REX_EXPORT_STUB(__imp__KeInitializeQueue);
-// REX_EXPORT_STUB(__imp__KeInitializeTimerEx); -- implemented below
-REX_EXPORT_STUB(__imp__KeIpiGenericCall);
-REX_EXPORT_STUB(__imp__KeQueryBackgroundProcessors);
-REX_EXPORT_STUB(__imp__KeQueryInterruptTime);
-REX_EXPORT_STUB(__imp__KeRegisterDriverNotification);
-REX_EXPORT_STUB(__imp__KeRestoreFloatingPointState);
-REX_EXPORT_STUB(__imp__KeRestoreVectorUnitState);
-REX_EXPORT_STUB(__imp__KeRetireDpcList);
-REX_EXPORT_STUB(__imp__KeRundownQueue);
-REX_EXPORT_STUB(__imp__KeSaveFloatingPointState);
-REX_EXPORT_STUB(__imp__KeSaveVectorUnitState);
-REX_EXPORT_STUB(__imp__KeSetBackgroundProcessors);
-REX_EXPORT_STUB(__imp__KeSetPriorityClassThread);
-REX_EXPORT(__imp__KeSetPriorityThread, rex::kernel::xboxkrnl::KeSetBasePriorityThread_entry)
-REX_EXPORT_STUB(__imp__KeSetTimer);
-REX_EXPORT_STUB(__imp__KeSetTimerEx);
-REX_EXPORT_STUB(__imp__KeStallExecutionProcessor);
-REX_EXPORT_STUB(__imp__KeSweepDcacheRange);
-REX_EXPORT_STUB(__imp__KeSweepIcacheRange);
-REX_EXPORT_STUB(__imp__KeTestAlertThread);
-REX_EXPORT(__imp__KfRaiseIrql, rex::kernel::xboxkrnl::KfRaiseIrql_entry)
+RT_EXPORT_STUB(__imp__KeAlertResumeThread);
+RT_EXPORT_STUB(__imp__KeAlertThread);
+RT_EXPORT_STUB(__imp__KeBoostPriorityThread);
+RT_EXPORT_STUB(__imp__KeCancelTimer);
+RT_EXPORT_STUB(__imp__KeConnectInterrupt);
+RT_EXPORT_STUB(__imp__KeContextFromKframes);
+RT_EXPORT_STUB(__imp__KeContextToKframes);
+RT_EXPORT_STUB(__imp__KeDisconnectInterrupt);
+RT_EXPORT_STUB(__imp__KeFlushCacheRange);
+RT_EXPORT_STUB(__imp__KeFlushCurrentEntireTb);
+RT_EXPORT_STUB(__imp__KeFlushEntireTb);
+RT_EXPORT_STUB(__imp__KeFlushMultipleTb);
+RT_EXPORT_STUB(__imp__KeFlushUserModeCurrentTb);
+RT_EXPORT_STUB(__imp__KeFlushUserModeTb);
+RT_EXPORT_STUB(__imp__KeInitializeDeviceQueue);
+RT_EXPORT_STUB(__imp__KeInitializeInterrupt);
+RT_EXPORT_STUB(__imp__KeInitializeMutant);
+RT_EXPORT_STUB(__imp__KeInitializeQueue);
+// RT_EXPORT_STUB(__imp__KeInitializeTimerEx); -- implemented below
+RT_EXPORT_STUB(__imp__KeIpiGenericCall);
+RT_EXPORT_STUB(__imp__KeQueryBackgroundProcessors);
+RT_EXPORT_STUB(__imp__KeQueryInterruptTime);
+RT_EXPORT_STUB(__imp__KeRegisterDriverNotification);
+RT_EXPORT_STUB(__imp__KeRestoreFloatingPointState);
+RT_EXPORT_STUB(__imp__KeRestoreVectorUnitState);
+RT_EXPORT_STUB(__imp__KeRetireDpcList);
+RT_EXPORT_STUB(__imp__KeRundownQueue);
+RT_EXPORT_STUB(__imp__KeSaveFloatingPointState);
+RT_EXPORT_STUB(__imp__KeSaveVectorUnitState);
+RT_EXPORT_STUB(__imp__KeSetBackgroundProcessors);
+RT_EXPORT_STUB(__imp__KeSetPriorityClassThread);
+RT_EXPORT(__imp__KeSetPriorityThread, runtime::kernel::xboxkrnl::KeSetBasePriorityThread_entry)
+RT_EXPORT_STUB(__imp__KeSetTimer);
+RT_EXPORT_STUB(__imp__KeSetTimerEx);
+RT_EXPORT_STUB(__imp__KeStallExecutionProcessor);
+RT_EXPORT_STUB(__imp__KeSweepDcacheRange);
+RT_EXPORT_STUB(__imp__KeSweepIcacheRange);
+RT_EXPORT_STUB(__imp__KeTestAlertThread);
+RT_EXPORT(__imp__KfRaiseIrql, runtime::kernel::xboxkrnl::KfRaiseIrql_entry)

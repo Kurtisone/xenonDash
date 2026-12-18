@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 
@@ -46,25 +46,25 @@ u32 XamVoiceHeadsetPresent_entry(mapped_void voice_ptr) {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamVoiceIsActiveProcess, rex::kernel::xam::XamVoiceIsActiveProcess_entry)
-REX_EXPORT(__imp__XamVoiceCreate, rex::kernel::xam::XamVoiceCreate_entry)
-REX_EXPORT(__imp__XamVoiceClose, rex::kernel::xam::XamVoiceClose_entry)
-REX_EXPORT(__imp__XamVoiceHeadsetPresent, rex::kernel::xam::XamVoiceHeadsetPresent_entry)
+RT_EXPORT(__imp__XamVoiceIsActiveProcess, runtime::kernel::xam::XamVoiceIsActiveProcess_entry)
+RT_EXPORT(__imp__XamVoiceCreate, runtime::kernel::xam::XamVoiceCreate_entry)
+RT_EXPORT(__imp__XamVoiceClose, runtime::kernel::xam::XamVoiceClose_entry)
+RT_EXPORT(__imp__XamVoiceHeadsetPresent, runtime::kernel::xam::XamVoiceHeadsetPresent_entry)
 
-REX_EXPORT_STUB(__imp__XamMuteSound);
-REX_EXPORT_STUB(__imp__XamVoiceDisableMicArray);
-REX_EXPORT_STUB(__imp__XamVoiceGetBatteryStatus);
-REX_EXPORT_STUB(__imp__XamVoiceGetDirectionalData);
-REX_EXPORT_STUB(__imp__XamVoiceGetMicArrayAudio);
-REX_EXPORT_STUB(__imp__XamVoiceGetMicArrayAudioEx);
-REX_EXPORT_STUB(__imp__XamVoiceGetMicArrayFilenameDesc);
-REX_EXPORT_STUB(__imp__XamVoiceGetMicArrayStatus);
-REX_EXPORT_STUB(__imp__XamVoiceGetMicArrayUnderrunStatus);
-REX_EXPORT_STUB(__imp__XamVoiceMuteMicArray);
-REX_EXPORT_STUB(__imp__XamVoiceRecordUserPrivileges);
-REX_EXPORT_STUB(__imp__XamVoiceSetAudioCaptureRoutine);
-REX_EXPORT_STUB(__imp__XamVoiceSetMicArrayBeamAngle);
-REX_EXPORT_STUB(__imp__XamVoiceSetMicArrayIdleUsers);
-REX_EXPORT_STUB(__imp__XamVoiceSubmitPacket);
+RT_EXPORT_STUB(__imp__XamMuteSound);
+RT_EXPORT_STUB(__imp__XamVoiceDisableMicArray);
+RT_EXPORT_STUB(__imp__XamVoiceGetBatteryStatus);
+RT_EXPORT_STUB(__imp__XamVoiceGetDirectionalData);
+RT_EXPORT_STUB(__imp__XamVoiceGetMicArrayAudio);
+RT_EXPORT_STUB(__imp__XamVoiceGetMicArrayAudioEx);
+RT_EXPORT_STUB(__imp__XamVoiceGetMicArrayFilenameDesc);
+RT_EXPORT_STUB(__imp__XamVoiceGetMicArrayStatus);
+RT_EXPORT_STUB(__imp__XamVoiceGetMicArrayUnderrunStatus);
+RT_EXPORT_STUB(__imp__XamVoiceMuteMicArray);
+RT_EXPORT_STUB(__imp__XamVoiceRecordUserPrivileges);
+RT_EXPORT_STUB(__imp__XamVoiceSetAudioCaptureRoutine);
+RT_EXPORT_STUB(__imp__XamVoiceSetMicArrayBeamAngle);
+RT_EXPORT_STUB(__imp__XamVoiceSetMicArrayIdleUsers);
+RT_EXPORT_STUB(__imp__XamVoiceSubmitPacket);

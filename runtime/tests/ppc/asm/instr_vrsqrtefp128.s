@@ -1,5 +1,5 @@
 test_vrsqrtefp128_xenon_estimate:
-  # Estimation de Xenon (table de 32 entrées, rex::ppc::ppc_vrsqrtefp_bits), pas la racine exacte de Xenia.
+  # Estimation de Xenon (table de 32 entrées, runtime::ppc::ppc_vrsqrtefp_bits), pas la racine exacte de Xenia.
   #_ REGISTER_IN v3 [3F800000, 40800000, 3E800000, 41800000]
   vrsqrtefp128 v4, v3
   blr

@@ -13,7 +13,7 @@ dashboards/*/assets/
 *.bin
 *.pe
 
-# Code C++ généré depuis dash.xex (traduction du binaire Microsoft, ~117 Mo) : régénérer avec rexglue codegen
+# Code C++ généré depuis dash.xex (traduction du binaire Microsoft, ~117 Mo) : régénérer avec runtime codegen
 dashboards/*/generated/dash/
 dashboards/*/generated/xam/
 
@@ -40,7 +40,7 @@ docs/inventaire/*.json
 dashboards/*/generated/inputs.sha256
 dashboards/*/generated/codegen.runtime
 dashboards/*/generated/*/codegen.d
-# Code de l'éditeur d'avatar traduit depuis AvatarEditor.xex (Microsoft) : refait par `tools/xd build` (rexglue codegen, ~3 s)
+# Code de l'éditeur d'avatar traduit depuis AvatarEditor.xex (Microsoft) : refait par `tools/xd build` (runtime codegen, ~3 s)
 dashboards/*/avatar/generated/
 
 # Binutils PPC Windows (cygwin) : inutiles sous Linux, seuls les exécutables Linux servent aux tests PPC

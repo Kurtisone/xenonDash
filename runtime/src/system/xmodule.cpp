@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/stream.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xmodule.h>
+#include <runtime/logging.h>
+#include <runtime/stream.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xmodule.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XModule::XModule(KernelState* kernel_state, ModuleType module_type)
     : XObject(kernel_state, kObjectType),
@@ -39,9 +39,9 @@ XModule::~XModule() {
 }
 
 bool XModule::Matches(const std::string_view name) const {
-  return rex::string::utf8_equal_case(rex::string::utf8_find_name_from_guest_path(path()), name) ||
-         rex::string::utf8_equal_case(this->name(), name) ||
-         rex::string::utf8_equal_case(path(), name);
+  return runtime::string::utf8_equal_case(runtime::string::utf8_find_name_from_guest_path(path()), name) ||
+         runtime::string::utf8_equal_case(this->name(), name) ||
+         runtime::string::utf8_equal_case(path(), name);
 }  // namespace system
 
 void XModule::OnLoad() {
@@ -68,7 +68,7 @@ uint32_t XModule::GetHandleFromHModule(void* hmodule) {
 }
 
 bool XModule::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("XModule {:08X} ({})", handle(), path());
+  RTSYS_DEBUG("XModule {:08X} ({})", handle(), path());
 
   stream->Write(kModuleSaveSignature);
 
@@ -97,10 +97,10 @@ object_ref<XModule> XModule::Restore(KernelState* kernel_state, stream::ByteStre
     return nullptr;
   }
 
-  REXSYS_DEBUG("XModule {:08X} ({})", module->handle(), module->path());
+  RTSYS_DEBUG("XModule {:08X} ({})", module->handle(), module->path());
 
   module->hmodule_ptr_ = hmodule_ptr;
   return module;
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

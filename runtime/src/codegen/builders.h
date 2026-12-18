@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/internal/builders.h
+ * @file        rtcodegen/internal/builders.h
  * @brief       Code builder interface definitions
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -11,7 +11,7 @@
 
 #pragma once
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 struct BuilderContext;
 
@@ -598,4 +598,4 @@ bool build_vupkhsh(BuilderContext& ctx);
 bool build_vupklsb(BuilderContext& ctx);
 bool build_vupklsh(BuilderContext& ctx);
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

@@ -12,12 +12,12 @@
 // skip event (what the button handler does when data\AllowMovieSkip.txt
 // exists), leaves the title screen never taking Start.
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
 
 #include "generated/default/skate1_init.h"
 
-REXCVAR_DEFINE_BOOL(skip_intro, true, "Skate1", "Skip the EA HD bumper movie at startup");
+RTCVAR_DEFINE_BOOL(skip_intro, true, "Skate1", "Skip the EA HD bumper movie at startup");
 
 namespace {
 constexpr uint32_t kMovieEaHdBumper = 0;
@@ -28,19 +28,19 @@ bool skip_pending = false;
 }  // namespace
 
 // Movie player: start the movie with the given id.
-REX_HOOK_RAW(sub_82468430) {
+RT_HOOK_RAW(sub_82468430) {
   const uint32_t movie_id = ctx.r4.u32;
   __imp__sub_82468430(ctx, base);
-  skip_pending = REXCVAR_GET(skip_intro) && movie_id == kMovieEaHdBumper;
+  skip_pending = RTCVAR_GET(skip_intro) && movie_id == kMovieEaHdBumper;
 }
 
 // Movie screen: per-frame update.
-REX_HOOK_RAW(sub_82362A10) {
+RT_HOOK_RAW(sub_82362A10) {
   if (skip_pending) {
-    const uint32_t movie_system = REX_LOAD_U32(kMovieSystemPointerAddress);
-    const uint32_t decoder_status = movie_system ? REX_LOAD_U32(movie_system + 84) : 0;
+    const uint32_t movie_system = RT_LOAD_U32(kMovieSystemPointerAddress);
+    const uint32_t decoder_status = movie_system ? RT_LOAD_U32(movie_system + 84) : 0;
     if (decoder_status) {
-      REX_STORE_U8(decoder_status + 504, 0);
+      RT_STORE_U8(decoder_status + 504, 0);
     } else {
       skip_pending = false;
     }

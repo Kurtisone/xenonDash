@@ -1,5 +1,5 @@
 // XamLookupCommonStringByIndex(index) : texte d'un message de XAM, par index. Le runtime laisse cette
-// fonction en REX_EXPORT_STUB (renvoie r3 inchangé) : XAM recevait donc l'index à la place d'un
+// fonction en RT_EXPORT_STUB (renvoie r3 inchangé) : XAM recevait donc l'index à la place d'un
 // pointeur de chaîne, et ses boîtes (titre et texte) s'affichaient vides ou fausses.
 //
 // Source : <game_data_root>/flash/dashcomm.xzp, fichier dashStrings.xus (table XUIS du Dashboard,
@@ -20,16 +20,16 @@
 #include <unordered_map>
 #include <vector>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
 #include "kernel_runtime_fn.h"
 #include "dash_xam_runtime.h"
 #include "dash_xam_redirect.h"
 
-REXCVAR_DECLARE(std::string, game_data_root);
+RTCVAR_DECLARE(std::string, game_data_root);
 
 namespace {
 
@@ -77,13 +77,13 @@ void LoadTable(StringTable& t) {
   const fs::path file = dash::xamrt::DataRoot() / "flash" / "dashcomm.xzp";
   std::ifstream in(file, std::ios::binary);
   if (!in) {
-    REXLOG_WARN("[strings] {} introuvable : textes XAM vides", file.string());
+    RTLOG_WARN("[strings] {} introuvable : textes XAM vides", file.string());
     return;
   }
   std::vector<uint8_t> xzp((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   const auto xus = ReadXzpEntry(xzp, "dashStrings.xus");
   if (xus.size() < 12 || std::memcmp(xus.data(), "XUIS", 4) != 0) {
-    REXLOG_WARN("[strings] dashStrings.xus absent de dashcomm.xzp : textes XAM vides");
+    RTLOG_WARN("[strings] dashStrings.xus absent de dashcomm.xzp : textes XAM vides");
     return;
   }
   const uint32_t count = uint32_t(xus[10]) << 8 | xus[11];
@@ -94,12 +94,12 @@ void LoadTable(StringTable& t) {
       start = i + 1;
     }
   }
-  REXLOG_INFO("[strings] dashStrings.xus : {} chaînes", t.strings.size());
+  RTLOG_INFO("[strings] dashStrings.xus : {} chaînes", t.strings.size());
 }
 
 }  // namespace
 
-REX_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
+RT_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
   DASH_XAM_FWD(XamLookupCommonStringByIndex);
   (void)base;
   StringTable& t = Table();
@@ -107,7 +107,7 @@ REX_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
   std::lock_guard<std::mutex> lock(t.mu);
   LoadTable(t);
   if (index >= t.strings.size()) {
-    REXLOG_WARN("[strings] XamLookupCommonStringByIndex({}) : index inconnu", index);
+    RTLOG_WARN("[strings] XamLookupCommonStringByIndex({}) : index inconnu", index);
     ctx.r3.u64 = 0;
     return;
   }
@@ -115,12 +115,12 @@ REX_HOOK_RAW(__imp__XamLookupCommonStringByIndex) {
   if (found == t.guest.end()) {
     const std::string& s = t.strings[index];
     const uint32_t n = uint32_t(s.size() + 1);
-    const uint32_t a = REX_KERNEL_MEMORY()->SystemHeapAlloc(n * 2);
-    auto* dst = reinterpret_cast<uint16_t*>(REX_KERNEL_MEMORY()->virtual_membase() + a);
+    const uint32_t a = RT_KERNEL_MEMORY()->SystemHeapAlloc(n * 2);
+    auto* dst = reinterpret_cast<uint16_t*>(RT_KERNEL_MEMORY()->virtual_membase() + a);
     for (uint32_t i = 0; i < s.size(); ++i) dst[i] = __builtin_bswap16(uint16_t(uint8_t(s[i])));
     dst[s.size()] = 0;
     found = t.guest.emplace(index, a).first;
-    REXLOG_INFO("[strings] XamLookupCommonStringByIndex({}) = \"{}\"", index, s);
+    RTLOG_INFO("[strings] XamLookupCommonStringByIndex({}) = \"{}\"", index, s);
   }
   ctx.r3.u64 = found->second;
 }

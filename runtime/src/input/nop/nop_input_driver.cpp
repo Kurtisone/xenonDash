@@ -6,25 +6,25 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 
-#include <rex/input/flags.h>
-#include <rex/input/nop/nop_input_driver.h>
-#include <rex/logging.h>
+#include <runtime/input/flags.h>
+#include <runtime/input/nop/nop_input_driver.h>
+#include <runtime/logging.h>
 
-namespace rex::input::nop {
+namespace runtime::input::nop {
 
 namespace {
 
 // A single device, so its handle is a constant.
-constexpr rex::input::DeviceId kNopDevice = static_cast<rex::input::DeviceId>(0x4E4F5000);
+constexpr runtime::input::DeviceId kNopDevice = static_cast<runtime::input::DeviceId>(0x4E4F5000);
 
 }  // namespace
 
-NopInputDriver::NopInputDriver(rex::ui::Window* window, size_t window_z_order)
+NopInputDriver::NopInputDriver(runtime::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order) {}
 
 NopInputDriver::~NopInputDriver() = default;
@@ -96,4 +96,4 @@ X_RESULT NopInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   return X_ERROR_EMPTY;
 }
 
-}  // namespace rex::input::nop
+}  // namespace runtime::input::nop

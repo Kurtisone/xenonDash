@@ -16,20 +16,20 @@
 #include <mutex>
 #include <thread>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ppc/context.h>
-#include <rex/system/export_resolver.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/thread_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/thread/mutex.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ppc/context.h>
+#include <runtime/system/export_resolver.h>
+#include <runtime/system/function_dispatcher.h>
+#include <runtime/system/thread_state.h>
+#include <runtime/system/xmemory.h>
+#include <runtime/thread/mutex.h>
 
 #include "test_memory.h"
 
 namespace {
 
-using rex::testing::GetTestMemory;
+using runtime::testing::GetTestMemory;
 
 void DummyFn(PPCContext&, uint8_t*) {}
 
@@ -38,8 +38,8 @@ void DummyFn(PPCContext&, uint8_t*) {}
 TEST_CASE("FunctionDispatcher: caller_address routes thunk to caller's module pool",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kModA = 0x82000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -54,9 +54,9 @@ TEST_CASE("FunctionDispatcher: caller_address routes thunk to caller's module po
   uint32_t thunk_b = dispatcher.AllocateThunk(&DummyFn, kModB + 0x100);
 
   CHECK(thunk_a >= kModA + kCodeSize);
-  CHECK(thunk_a < kModA + kCodeSize + rex::runtime::FunctionDispatcher::kThunkReserveSize);
+  CHECK(thunk_a < kModA + kCodeSize + runtime::exec::FunctionDispatcher::kThunkReserveSize);
   CHECK(thunk_b >= kModB + kCodeSize);
-  CHECK(thunk_b < kModB + kCodeSize + rex::runtime::FunctionDispatcher::kThunkReserveSize);
+  CHECK(thunk_b < kModB + kCodeSize + runtime::exec::FunctionDispatcher::kThunkReserveSize);
 
   CHECK(dispatcher.GetFunction(thunk_a) == &DummyFn);
   CHECK(dispatcher.GetFunction(thunk_b) == &DummyFn);
@@ -68,8 +68,8 @@ TEST_CASE("FunctionDispatcher: AllocateThunk(0) uses the entrypoint pool only wh
   // guest caller (the entrypoint wiring its own __imp__* exports during
   // setup). It must land in the entrypoint module's pool.
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kModA = 0x84000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -80,14 +80,14 @@ TEST_CASE("FunctionDispatcher: AllocateThunk(0) uses the entrypoint pool only wh
 
   uint32_t thunk = dispatcher.AllocateThunk(&DummyFn, 0);
   CHECK(thunk >= kModA + kCodeSize);
-  CHECK(thunk < kModA + kCodeSize + rex::runtime::FunctionDispatcher::kThunkReserveSize);
+  CHECK(thunk < kModA + kCodeSize + runtime::exec::FunctionDispatcher::kThunkReserveSize);
 }
 
 TEST_CASE("FunctionDispatcher: AllocateThunk(0) rejects when no entrypoint registered",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kModA = 0x88000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -101,8 +101,8 @@ TEST_CASE("FunctionDispatcher: AllocateThunk(0) rejects when no entrypoint regis
 TEST_CASE("FunctionDispatcher: AllocateThunk rejects caller_address outside any module",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kModA = 0x86000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -120,8 +120,8 @@ TEST_CASE("FunctionDispatcher: AllocateThunk rejects caller_address outside any 
 TEST_CASE("FunctionDispatcher: SetFunction rejects image data below code_base",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kImageBase = 0x87000000u;
   constexpr uint32_t kCodeBase = kImageBase + 0x10000u;
@@ -135,15 +135,15 @@ TEST_CASE("FunctionDispatcher: SetFunction rejects image data below code_base",
 
 namespace {
 constexpr uint32_t kRegisterModBase = 0x85000000u;
-void RegisterOne(rex::runtime::IModuleRegistrar* registrar) {
+void RegisterOne(runtime::exec::IModuleRegistrar* registrar) {
   registrar->SetFunction(kRegisterModBase + 0x10, &DummyFn);
 }
 }  // namespace
 
 TEST_CASE("FunctionDispatcher: UnregisterModule clears pool and slots", "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kCodeSize = 0x10000u;
   constexpr uint32_t kImageSize = 0x100000u;
@@ -176,8 +176,8 @@ TEST_CASE("FunctionDispatcher: UnregisterModule clears pool and slots", "[runtim
 TEST_CASE("FunctionDispatcher: UnregisterModule on unknown id returns nullopt",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
   CHECK_FALSE(dispatcher.UnregisterModule("nope").has_value());
 }
 
@@ -186,8 +186,8 @@ TEST_CASE("FunctionDispatcher: UnregisterModule on unknown id returns nullopt",
 TEST_CASE("FunctionDispatcher: relocated table receives the function slots",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kImageBase = 0x8A000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -206,8 +206,8 @@ TEST_CASE("FunctionDispatcher: relocated table receives the function slots",
 TEST_CASE("FunctionDispatcher: table_base 0 keeps the default IMAGE_BASE + IMAGE_SIZE table",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kImageBase = 0x8F000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -220,12 +220,12 @@ TEST_CASE("FunctionDispatcher: table_base 0 keeps the default IMAGE_BASE + IMAGE
 
 TEST_CASE("FunctionDispatcher: overlapping tables (direct, alias, outside heaps) are refused",
           "[runtime][dispatcher]") {
-  if (!rex::memory::XexHeapsAliased()) {
-    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec REX_ALIAS_XEX_HEAPS=1");
+  if (!runtime::memory::XexHeapsAliased()) {
+    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec RT_ALIAS_XEX_HEAPS=1");
   }
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kCodeSize = 0x10000u;
   constexpr uint32_t kImageSize = 0x100000u;
@@ -258,16 +258,16 @@ TEST_CASE("FunctionDispatcher: overlapping tables (direct, alias, outside heaps)
 
 TEST_CASE("FunctionDispatcher: separate XEX heaps (default) have no alias overlap",
           "[runtime][dispatcher]") {
-  if (rex::memory::XexHeapsAliased()) {
-    SKIP("REX_ALIAS_XEX_HEAPS=1 : tas XEX aliasés");
+  if (runtime::memory::XexHeapsAliased()) {
+    SKIP("RT_ALIAS_XEX_HEAPS=1 : tas XEX aliasés");
   }
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   // Une image en 0x9xxxxxxx et une table en 0x8xxxxxxx de mêmes huit bits bas ne se recouvrent pas.
-  CHECK_FALSE(rex::memory::GuestRangesOverlap(0x917D0000u, 0x17000u, 0x817E0000u, 0x70000u));
-  CHECK(rex::memory::GuestRangesOverlap(0x817D0000u, 0x17000u, 0x817E0000u, 0x70000u));
+  CHECK_FALSE(runtime::memory::GuestRangesOverlap(0x917D0000u, 0x17000u, 0x817E0000u, 0x70000u));
+  CHECK(runtime::memory::GuestRangesOverlap(0x817D0000u, 0x17000u, 0x817E0000u, 0x70000u));
 
   constexpr uint32_t kCodeSize = 0x10000u;
   constexpr uint32_t kImageSize = 0x100000u;
@@ -286,12 +286,12 @@ TEST_CASE("FunctionDispatcher: separate XEX heaps (default) have no alias overla
 
 TEST_CASE("FunctionDispatcher: table refused when its alias is already in use",
           "[runtime][dispatcher]") {
-  if (!rex::memory::XexHeapsAliased()) {
-    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec REX_ALIAS_XEX_HEAPS=1");
+  if (!runtime::memory::XexHeapsAliased()) {
+    SKIP("tas XEX séparés (défaut) : les recouvrements par alias n'existent qu'avec RT_ALIAS_XEX_HEAPS=1");
   }
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kCodeSize = 0x10000u;
   constexpr uint32_t kImageSize = 0x100000u;
@@ -303,9 +303,9 @@ TEST_CASE("FunctionDispatcher: table refused when its alias is already in use",
   // enregistré.
   REQUIRE(memory.LookupHeap(kBusyPage)
               ->AllocFixed(kBusyPage, 0x1000, 0x1000,
-                           rex::memory::kMemoryAllocationReserve |
-                               rex::memory::kMemoryAllocationCommit,
-                           rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite));
+                           runtime::memory::kMemoryAllocationReserve |
+                               runtime::memory::kMemoryAllocationCommit,
+                           runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite));
   CHECK_FALSE(dispatcher.InitializeFunctionTable(kImageBase, kCodeSize, kImageBase, kImageSize,
                                                  kTableBase));
 
@@ -333,8 +333,8 @@ void ScribbleFn(PPCContext& ctx, uint8_t*) {
 TEST_CASE("FunctionDispatcher: ExecuteTrap restores the interrupted register state",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kTrapModBase = 0x89000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -344,7 +344,7 @@ TEST_CASE("FunctionDispatcher: ExecuteTrap restores the interrupted register sta
   constexpr uint32_t kAddr = kTrapModBase + 0x40;
   REQUIRE(dispatcher.SetFunction(kAddr, &ScribbleFn));
 
-  rex::runtime::ThreadState thread_state(1, 0x70000000u, 0x60000000u, &memory);
+  runtime::exec::ThreadState thread_state(1, 0x70000000u, 0x60000000u, &memory);
   auto* ctx = thread_state.context();
   ctx->r14.u64 = 0x14141414;
   ctx->r31.u64 = 0x2E0B57D0;
@@ -357,7 +357,7 @@ TEST_CASE("FunctionDispatcher: ExecuteTrap restores the interrupted register sta
   const uint64_t saved_r1 = ctx->r1.u64;
 
   uint64_t args[] = {0};
-  dispatcher.ExecuteTrap(&thread_state, kAddr, args, rex::countof(args));
+  dispatcher.ExecuteTrap(&thread_state, kAddr, args, runtime::countof(args));
 
   CHECK(ctx->r14.u64 == 0x14141414);
   CHECK(ctx->r31.u64 == 0x2E0B57D0);
@@ -431,8 +431,8 @@ void DpcMarkFn(PPCContext& ctx, uint8_t*) {
 TEST_CASE("FunctionDispatcher: ExecuteDpc runs while another thread holds the global region",
           "[runtime][dispatcher]") {
   auto& memory = GetTestMemory();
-  rex::runtime::ExportResolver resolver;
-  rex::runtime::FunctionDispatcher dispatcher(&memory, &resolver);
+  runtime::exec::ExportResolver resolver;
+  runtime::exec::FunctionDispatcher dispatcher(&memory, &resolver);
 
   constexpr uint32_t kModBase = 0x8A000000u;
   constexpr uint32_t kCodeSize = 0x10000u;
@@ -443,21 +443,21 @@ TEST_CASE("FunctionDispatcher: ExecuteDpc runs while another thread holds the gl
 
   constexpr uint32_t kPcr = 0x60000000u;
   memory.LookupHeap(kPcr)->AllocFixed(kPcr, 0x1000, 0x1000,
-                                      rex::memory::kMemoryAllocationReserve |
-                                          rex::memory::kMemoryAllocationCommit,
-                                      rex::memory::kMemoryProtectRead |
-                                          rex::memory::kMemoryProtectWrite);
-  rex::memory::store_and_swap<uint32_t>(memory.TranslateVirtual(kPcr), 0xABCD1234u);
+                                      runtime::memory::kMemoryAllocationReserve |
+                                          runtime::memory::kMemoryAllocationCommit,
+                                      runtime::memory::kMemoryProtectRead |
+                                          runtime::memory::kMemoryProtectWrite);
+  runtime::memory::store_and_swap<uint32_t>(memory.TranslateVirtual(kPcr), 0xABCD1234u);
 
   auto run = [&](bool dpc, uint32_t* tls_after, uint64_t* result) {
-    rex::runtime::ThreadState thread_state(2, 0x70000000u, kPcr, &memory);
+    runtime::exec::ThreadState thread_state(2, 0x70000000u, kPcr, &memory);
     uint64_t args[] = {40, 2};
-    *result = dpc ? dispatcher.ExecuteDpc(&thread_state, kAddr, args, rex::countof(args))
-                  : dispatcher.ExecuteInterrupt(&thread_state, kAddr, args, rex::countof(args));
-    *tls_after = rex::memory::load_and_swap<uint32_t>(memory.TranslateVirtual(kPcr));
+    *result = dpc ? dispatcher.ExecuteDpc(&thread_state, kAddr, args, runtime::countof(args))
+                  : dispatcher.ExecuteInterrupt(&thread_state, kAddr, args, runtime::countof(args));
+    *tls_after = runtime::memory::load_and_swap<uint32_t>(memory.TranslateVirtual(kPcr));
   };
 
-  std::unique_lock<std::recursive_mutex> held(rex::thread::global_critical_region::mutex());
+  std::unique_lock<std::recursive_mutex> held(runtime::thread::global_critical_region::mutex());
 
   uint32_t tls = 0, isr_tls = 0;
   uint64_t result = 0, isr_result = 0;

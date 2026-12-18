@@ -1,6 +1,6 @@
-# {{ names.original }} - ReXGlue Recompiled Project
+# {{ names.original }} - Runtime Recompiled Project
 #
-# Runtime boilerplate lives in generated/rexglue.cmake (needs cmake/xenondash_runtime.cmake first).
+# Runtime boilerplate lives in generated/runtime.cmake (needs cmake/xenondash_runtime.cmake first).
 
 cmake_minimum_required(VERSION 3.25)
 project({{ names.original }} LANGUAGES CXX)
@@ -8,7 +8,7 @@ project({{ names.original }} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include(generated/rexglue.cmake)
+include(generated/runtime.cmake)
 
 # Sources
 set({{ names.upper_case }}_SOURCES
@@ -21,4 +21,4 @@ else()
     add_executable({{ names.original }} {{ cmake_var(names.upper_case + "_SOURCES") }})
 endif()
 
-rexglue_setup_target({{ names.original }})
+runtime_setup_target({{ names.original }})

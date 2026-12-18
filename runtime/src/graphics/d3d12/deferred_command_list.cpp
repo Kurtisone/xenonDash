@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/dbg.h>
-#include <rex/graphics/d3d12/command_processor.h>
-#include <rex/graphics/d3d12/deferred_command_list.h>
-#include <rex/graphics/flags.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/d3d12/command_processor.h>
+#include <runtime/graphics/d3d12/deferred_command_list.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/math.h>
 
-namespace rex::graphics::d3d12 {
+namespace runtime::graphics::d3d12 {
 
 DeferredCommandList::DeferredCommandList(const D3D12CommandProcessor& command_processor,
                                          size_t initial_size)
@@ -128,7 +128,7 @@ void DeferredCommandList::Execute(ID3D12GraphicsCommandList* command_list,
         command_list->IASetVertexBuffers(args.start_slot, args.num_views,
                                          reinterpret_cast<const D3D12_VERTEX_BUFFER_VIEW*>(
                                              reinterpret_cast<const uint8_t*>(stream) +
-                                             rex::align(sizeof(D3DIASetVertexBuffersHeader),
+                                             runtime::align(sizeof(D3DIASetVertexBuffersHeader),
                                                         alignof(D3D12_VERTEX_BUFFER_VIEW))));
       } break;
       case Command::kD3DOMSetBlendFactor: {
@@ -150,7 +150,7 @@ void DeferredCommandList::Execute(ID3D12GraphicsCommandList* command_list,
             *reinterpret_cast<const UINT*>(stream),
             reinterpret_cast<const D3D12_RESOURCE_BARRIER*>(
                 reinterpret_cast<const uint8_t*>(stream) +
-                rex::align(sizeof(UINT), alignof(D3D12_RESOURCE_BARRIER))));
+                runtime::align(sizeof(UINT), alignof(D3D12_RESOURCE_BARRIER))));
       } break;
       case Command::kRSSetScissorRect: {
         command_list->RSSetScissorRects(1, reinterpret_cast<const D3D12_RECT*>(stream));
@@ -288,4 +288,4 @@ void* DeferredCommandList::WriteCommand(Command command, size_t arguments_size_b
   return command_stream_.data() + (offset + kCommandHeaderSizeElements);
 }
 
-}  // namespace rex::graphics::d3d12
+}  // namespace runtime::graphics::d3d12

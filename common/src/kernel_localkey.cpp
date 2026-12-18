@@ -18,9 +18,9 @@
 #include <fstream>
 #include <mutex>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
 
 #include "dash_sha256.h"
 #include "dash_xam_runtime.h"
@@ -53,7 +53,7 @@ std::array<uint8_t, 32> LocalKey() {
   std::filesystem::create_directories(path.parent_path(), ec);
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.write(reinterpret_cast<const char*>(key.data()), key.size());
-  REXLOG_INFO("[xekeys] clé locale de signature des paquets créée : {}", path.string());
+  RTLOG_INFO("[xekeys] clé locale de signature des paquets créée : {}", path.string());
   ready = true;
   return key;
 }
@@ -76,7 +76,7 @@ void Sign(const uint8_t* hash, uint8_t* sig) {
 }  // namespace dash::localkey
 
 // XeKeysConsolePrivateKeySign(hachage SHA-1 (20 octets), signature (256 octets)) : 1 (BOOL) si signé.
-REX_HOOK_RAW(__imp__XeKeysConsolePrivateKeySign) {
+RT_HOOK_RAW(__imp__XeKeysConsolePrivateKeySign) {
   const uint32_t hash = ctx.r3.u32, sig = ctx.r4.u32;
   if (!hash || !sig) {
     ctx.r3.u64 = 0;
@@ -88,7 +88,7 @@ REX_HOOK_RAW(__imp__XeKeysConsolePrivateKeySign) {
 
 // XeKeysConsoleSignatureVerification(hachage, signature, &drapeau) : 1 si la signature vient de la clé locale ; *drapeau = 0
 // (« signé par cette console »).
-REX_HOOK_RAW(__imp__XeKeysConsoleSignatureVerification) {
+RT_HOOK_RAW(__imp__XeKeysConsoleSignatureVerification) {
   const uint32_t hash = ctx.r3.u32, sig = ctx.r4.u32, flag = ctx.r5.u32;
   if (!hash || !sig) {
     ctx.r3.u64 = 0;

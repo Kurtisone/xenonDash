@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Projet de jeu recompile d'une recette XenonDash (@NAME@) : gabarit de tools/recipe_build.py, copie dans le cache
 # ~/.local/share/xenondash/games/<TitleID>/<cle>/project/. Runtime : cmake/xenondash_runtime.cmake du depot (runtime precompile,
-# reconstruit si ses sources ont change) ; boilerplate du codegen dans generated/rexglue.cmake (rexglue codegen).
+# reconstruit si ses sources ont change) ; boilerplate du codegen dans generated/runtime.cmake (runtime codegen).
 cmake_minimum_required(VERSION 3.25)
 project(@NAME@ LANGUAGES CXX)
 
@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(XD_ROOT "@XENONDASH_ROOT@")
 
 include(${XD_ROOT}/cmake/xenondash_runtime.cmake)
-include(generated/rexglue.cmake)
+include(generated/runtime.cmake)
 
 # Hooks du jeu (recette : games/<TitleID>/src)
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/gen/*.cpp)
@@ -58,7 +58,7 @@ endif()
 add_executable(@NAME@ ${GAME_SOURCES})
 
 if(XD_NATIVE_GPU)
-    rexglue_setup_target(@NAME@)
+    runtime_setup_target(@NAME@)
     target_compile_definitions(@NAME@ PRIVATE XD_NATIVE_GPU=1)
     target_include_directories(@NAME@ PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/native ${CMAKE_CURRENT_BINARY_DIR}/gen ${CMAKE_CURRENT_SOURCE_DIR}/gen
@@ -66,7 +66,7 @@ if(XD_NATIVE_GPU)
     target_link_libraries(@NAME@ PRIVATE ngpu_core Vulkan::Vulkan)
     target_sources(@NAME@ PRIVATE ${XD_ROOT}/ngpu_core/third_party/smol-v/smolv.cpp)
 else()
-    rexglue_setup_target(@NAME@ GPU_PLUGINS xenos)
+    runtime_setup_target(@NAME@ GPU_PLUGINS xenos)
 endif()
 
 # Code recompile (partitions generees) : -O2 sans vectorisation ni deroulage de boucles. Mesure 15/12 : -12,6 % de CPU de compilation sur
@@ -99,5 +99,5 @@ if(XD_XAM)
     set_target_properties(@NAME@ PROPERTIES ENABLE_EXPORTS ON)
 endif()
 
-# librexruntime.so a cote de l'executable (RUNPATH $ORIGIN : l'hote ne cherche qu'a cote de lui).
+# libruntime.so a cote de l'executable (RUNPATH $ORIGIN : l'hote ne cherche qu'a cote de lui).
 xd_runtime_beside(@NAME@)

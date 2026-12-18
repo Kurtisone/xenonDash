@@ -6,19 +6,19 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "platform_win.h"
 
-#include <rex/memory/utils.h>
+#include <runtime/memory/utils.h>
 
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP | WINAPI_PARTITION_SYSTEM | \
                             WINAPI_PARTITION_GAMES)
-#define REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#define RT_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
 #endif
 
-namespace rex {
+namespace runtime {
 namespace memory {
 
 size_t page_size() {
@@ -103,7 +103,7 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
       break;
   }
   DWORD protect = ToWin32ProtectFlags(access);
-#ifdef REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   return VirtualAlloc(base_address, length, alloc_type, protect);
 #else
   return VirtualAllocFromApp(base_address, length, ULONG(alloc_type), ULONG(protect));
@@ -134,7 +134,7 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
     *out_old_access = PageAccess::kNoAccess;
   }
   DWORD new_protect = ToWin32ProtectFlags(access);
-#ifdef REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   DWORD old_protect = 0;
   BOOL result = VirtualProtect(base_address, length, new_protect, &old_protect);
 #else
@@ -170,7 +170,7 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
                                           PageAccess access, bool commit) {
   DWORD protect = ToWin32ProtectFlags(access) | (commit ? SEC_COMMIT : SEC_RESERVE);
   auto full_path = "Local" / path;
-#ifdef REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   HANDLE h =
       CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, protect, static_cast<DWORD>(length >> 32),
                          static_cast<DWORD>(length), full_path.c_str());
@@ -190,7 +190,7 @@ void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::pat
 
 void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, PageAccess access,
                   size_t file_offset) {
-#ifdef REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
+#ifdef RT_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
   DWORD target_address_low = static_cast<DWORD>(file_offset);
   DWORD target_address_high = static_cast<DWORD>(file_offset >> 32);
   DWORD file_access = 0;
@@ -241,4 +241,4 @@ bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length) 
 }
 
 }  // namespace memory
-}  // namespace rex
+}  // namespace runtime

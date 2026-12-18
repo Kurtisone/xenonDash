@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cfloat>
 #include <cmath>
 
-#include <rex/assert.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 using namespace ucode;
 
 void DxbcShaderTranslator::KillPixel(bool condition, const dxbc::Src& condition_src,
@@ -333,17 +333,17 @@ void DxbcShaderTranslator::ProcessVectorAluOperation(
         remaining_components |= 1 << ((operands[0].swizzle_ >> (i * 2)) & 3);
       }
       uint32_t unique_component_0;
-      rex::bit_scan_forward(remaining_components, &unique_component_0);
+      runtime::bit_scan_forward(remaining_components, &unique_component_0);
       remaining_components &= ~uint32_t(1 << unique_component_0);
       if (remaining_components) {
         uint32_t unique_component_1;
-        rex::bit_scan_forward(remaining_components, &unique_component_1);
+        runtime::bit_scan_forward(remaining_components, &unique_component_1);
         remaining_components &= ~uint32_t(1 << unique_component_1);
         a_.OpMax(dxbc::Dest::R(system_temp_result_, 0b0001), operands[0].Select(unique_component_0),
                  operands[0].Select(unique_component_1));
         while (remaining_components) {
           uint32_t unique_component;
-          rex::bit_scan_forward(remaining_components, &unique_component);
+          runtime::bit_scan_forward(remaining_components, &unique_component);
           remaining_components &= ~uint32_t(1 << unique_component);
           a_.OpMax(dxbc::Dest::R(system_temp_result_, 0b0001),
                    dxbc::Src::R(system_temp_result_, dxbc::Src::kXXXX),
@@ -962,4 +962,4 @@ void DxbcShaderTranslator::ProcessAluInstruction(const ParsedAluInstruction& ins
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

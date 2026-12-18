@@ -6,13 +6,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/logging.h>
-#include <rex/system/util/object_table.h>
-#include <rex/system/xobject.h>
+#include <runtime/logging.h>
+#include <runtime/system/util/object_table.h>
+#include <runtime/system/xobject.h>
 
-using namespace rex;
-using namespace rex::system;
-using namespace rex::system::util;
+using namespace runtime;
+using namespace runtime::system;
+using namespace runtime::system::util;
 
 // =============================================================================
 // Test Fixtures and Helpers
@@ -41,7 +41,7 @@ struct DestructorCountReset {
 void InitTestLogging() {
   static bool initialized = false;
   if (!initialized) {
-    rex::InitLogging();
+    runtime::InitLogging();
     initialized = true;
   }
 }

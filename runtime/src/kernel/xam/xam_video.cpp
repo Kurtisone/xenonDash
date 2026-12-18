@@ -6,21 +6,21 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/private.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
+using namespace runtime::system;
 
 void XGetVideoMode_entry(ppc_ptr_t<X_VIDEO_MODE> video_mode) {
   // TODO(benvanik): actually check to see if these are the same.
@@ -33,12 +33,12 @@ u32 XGetVideoCapabilities_entry() {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XGetVideoMode, rex::kernel::xam::XGetVideoMode_entry)
-REX_EXPORT(__imp__XGetVideoCapabilities, rex::kernel::xam::XGetVideoCapabilities_entry)
+RT_EXPORT(__imp__XGetVideoMode, runtime::kernel::xam::XGetVideoMode_entry)
+RT_EXPORT(__imp__XGetVideoCapabilities, runtime::kernel::xam::XGetVideoCapabilities_entry)
 
-REX_EXPORT_STUB(__imp__XGetVideoFlags);
-REX_EXPORT_STUB(__imp__XGetVideoStandard);
-REX_EXPORT_STUB(__imp__XamLoadExtraAVCodecs2);
-REX_EXPORT_STUB(__imp__XamUnloadExtraAVCodecs2);
+RT_EXPORT_STUB(__imp__XGetVideoFlags);
+RT_EXPORT_STUB(__imp__XGetVideoStandard);
+RT_EXPORT_STUB(__imp__XamLoadExtraAVCodecs2);
+RT_EXPORT_STUB(__imp__XamUnloadExtraAVCodecs2);

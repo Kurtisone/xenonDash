@@ -8,7 +8,7 @@
 // sur l'adresse 0 (fil à 100 % CPU).
 //
 // Correction : chaque fibre de XAM reçoit une fibre HÔTE (ucontext : getcontext/makecontext/swapcontext, comme le backend
-// POSIX de rex::thread::Fiber). L'original (__imp__) fait toujours tout l'échange des registres invités ; ensuite on suspend
+// POSIX de runtime::thread::Fiber). L'original (__imp__) fait toujours tout l'échange des registres invités ; ensuite on suspend
 // la pile hôte de la fibre sortante et on reprend celle de la cible :
 //  - cible déjà suspendue dans cette fonction : swapcontext, elle reprend après son propre swapcontext et revient
 //    normalement à son sub_819BF160 (son LR invité vaut justement 0x819BF248) ;
@@ -17,7 +17,7 @@
 // La fibre sortante est associée à la fibre hôte en cours sur ce fil (ou au contexte natif du fil s'il n'en exécute aucune).
 // sub_819BF0A8 (suppression d'une fibre) libère la fibre hôte qu'on avait créée.
 //
-// Pourquoi pas rex::thread::Fiber : son backend POSIX alloue la pile dans un std::vector (fiber_posix.cpp, runtime afa94c4),
+// Pourquoi pas runtime::thread::Fiber : son backend POSIX alloue la pile dans un std::vector (fiber_posix.cpp, runtime afa94c4),
 // donc sans page de garde (un débordement écrase le tas en silence) et entièrement engagée (le vector la remplit de zéros).
 // Ici la pile est un mmap de kHostStackSize octets réservés sans engagement (MAP_NORESERVE : seules les pages touchées
 // comptent dans le RSS) avec une page PROT_NONE en bas : un débordement donne un SIGSEGV immédiat. On ne touche pas non plus
@@ -45,10 +45,10 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-#include <rex/kernel/xboxkrnl/threading.h>
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
+#include <runtime/system/kernel_state.h>
 
 extern "C" void __imp__sub_819BF2E0(PPCContext& __restrict, uint8_t*);
 extern "C" void __imp__sub_819BF0A8(PPCContext& __restrict, uint8_t*);
@@ -135,7 +135,7 @@ void FiberEntry() {
   // Le contexte invité de la cible a été chargé par __imp__sub_819BF2E0 avant la bascule hôte.
   sub_819BF2D0(*f->ctx, f->base);
   // sub_819BF2D0 se termine par KeBugCheck : une fibre de XAM ne revient jamais.
-  REXLOG_ERROR("[fibre] la fibre XAM {:08X} est revenue de sa routine de départ", f->guest_fiber);
+  RTLOG_ERROR("[fibre] la fibre XAM {:08X} est revenue de sa routine de départ", f->guest_fiber);
   std::abort();
 }
 
@@ -203,7 +203,7 @@ void FiberSwitch(PPCContext& ctx, uint8_t* base) {
       }
       next = CreateHostFiber(ctx, base, target);
       if (!next) {
-        REXLOG_ERROR("[fibre] création de la fibre hôte impossible pour la fibre XAM {:08X} : bascule invitée seule", target);
+        RTLOG_ERROR("[fibre] création de la fibre hôte impossible pour la fibre XAM {:08X} : bascule invitée seule", target);
       } else {
         g_fibers[target] = next;
       }
@@ -211,19 +211,19 @@ void FiberSwitch(PPCContext& ctx, uint8_t* base) {
       next = it->second;
       if (next != self && !pthread_equal(next->owner, me)) {
         if (ShouldLog(g_log_thread))
-          REXLOG_WARN("[fibre] fibre XAM {:08X} : bascule depuis un autre fil, bascule invitée seule", target);
+          RTLOG_WARN("[fibre] fibre XAM {:08X} : bascule depuis un autre fil, bascule invitée seule", target);
         next = nullptr;
       }
     } else {
       if (ShouldLog(g_log_unknown))
-        REXLOG_WARN("[fibre] fibre XAM {:08X} inconnue (lr={:08X}) : bascule invitée seule", target, target_lr);
+        RTLOG_WARN("[fibre] fibre XAM {:08X} inconnue (lr={:08X}) : bascule invitée seule", target, target_lr);
     }
 
     if (next && next != self) {
       bool expected = false;
       if (!next->active.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         if (ShouldLog(g_log_active))
-          REXLOG_WARN("[fibre] fibre XAM {:08X} déjà active : bascule invitée seule", target);
+          RTLOG_WARN("[fibre] fibre XAM {:08X} déjà active : bascule invitée seule", target);
         next = nullptr;
       }
     }
@@ -231,9 +231,9 @@ void FiberSwitch(PPCContext& ctx, uint8_t* base) {
 
   // Échange des registres invités (sauvegarde de la courante, chargement de la cible, KeSetCurrentStackPointers). La bascule
   // générique du runtime (activée par les jeux) doit se taire : la pile hôte change ici.
-  rex::kernel::xboxkrnl::SuppressHostFiberSwitch(true);
+  runtime::kernel::xboxkrnl::SuppressHostFiberSwitch(true);
   __imp__sub_819BF2E0(ctx, base);
-  rex::kernel::xboxkrnl::SuppressHostFiberSwitch(false);
+  runtime::kernel::xboxkrnl::SuppressHostFiberSwitch(false);
   if (!next || next == self) return;
   next->owner = me;
   t_current = next;

@@ -22,39 +22,39 @@
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
-#ifdef __ANDROID__  // before rex/platform.h
+#ifdef __ANDROID__  // before runtime/platform.h
 #include <spdlog/sinks/android_sink.h>
 #endif
 
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/platform/env.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/platform/env.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #include <spdlog/sinks/msvc_sink.h>
 #else
 #include <spdlog/sinks/stdout_sinks.h>
 #endif
 
-REXCVAR_DEFINE_STRING(log_level, "info", "Log",
+RTCVAR_DEFINE_STRING(log_level, "info", "Log",
                       "Global log level: trace, debug, info, warn, error, critical, off")
     .allowed({"trace", "debug", "info", "warn", "error", "critical", "off"});
 
-REXCVAR_DEFINE_STRING(log_file, "", "Log", "Log file path (empty = auto sequential naming)");
+RTCVAR_DEFINE_STRING(log_file, "", "Log", "Log file path (empty = auto sequential naming)");
 
-REXCVAR_DEFINE_BOOL(log_verbose, false, "Log", "Enable verbose logging (sets level to trace)")
+RTCVAR_DEFINE_BOOL(log_verbose, false, "Log", "Enable verbose logging (sets level to trace)")
     .debug_only();
 
-REXCVAR_DEFINE_BOOL(log_noisy, false, "Log", "Enable noisy/high-frequency log macros");
+RTCVAR_DEFINE_BOOL(log_noisy, false, "Log", "Enable noisy/high-frequency log macros");
 
-REXCVAR_DEFINE_INT32(log_flush_interval, 0, "Log", "Periodic flush interval in seconds (0 = off)")
+RTCVAR_DEFINE_INT32(log_flush_interval, 0, "Log", "Periodic flush interval in seconds (0 = off)")
     .range(0, 60)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
 
-namespace rex {
+namespace runtime {
 
 namespace {
 
@@ -193,11 +193,11 @@ void InitLoggingEarly() {
   if (g_early_initialized || g_initialized)
     return;
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   auto sink = std::make_shared<spdlog::sinks::msvc_sink_mt>();
-#elif REX_PLATFORM_ANDROID
+#elif RT_PLATFORM_ANDROID
   // An app's stdout goes nowhere; logcat is where early messages can be read.
-  auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("rexglue");
+  auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("runtime");
 #else
   auto sink = std::make_shared<spdlog::sinks::stdout_sink_mt>();
 #endif
@@ -246,7 +246,7 @@ void InitLogging(const LogConfig& config) {
   //     apps and does not conflict with the stdout console sink, so keep it.
   //   Non-Windows: drop the early stdout sink unconditionally so file-only
   //     configs don't leak to stdout and console configs don't duplicate.
-#if !REX_PLATFORM_WIN32
+#if !RT_PLATFORM_WIN32
   if (g_early_sink) {
     for (auto& entry : g_registry) {
       if (entry.logger)
@@ -257,10 +257,10 @@ void InitLogging(const LogConfig& config) {
 #endif
 
   // Console sink (stdout, colored). Intended for console-subsystem processes.
-#if REX_PLATFORM_ANDROID
-  // Always mirror to logcat (adb logcat -s rexglue) next to the file log.
+#if RT_PLATFORM_ANDROID
+  // Always mirror to logcat (adb logcat -s runtime) next to the file log.
   {
-    auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("rexglue");
+    auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("runtime");
     sink->set_level(spdlog::level::trace);
     sink->set_pattern(config.console_pattern);
     g_console_sink = sink;
@@ -432,7 +432,7 @@ std::shared_ptr<spdlog::logger> GetLogger(LogCategoryId category) {
 }
 
 std::shared_ptr<spdlog::logger> GetLogger() {
-  return GetLogger(rex::log::core());
+  return GetLogger(runtime::log::core());
 }
 
 void SetCategoryLevel(LogCategoryId category, spdlog::level::level_enum level) {
@@ -460,7 +460,7 @@ void SetRootLevel(LogCategoryId root, spdlog::level::level_enum level) {
 }
 
 void RegisterLogLevelCallback() {
-  rex::cvar::RegisterChangeCallback("log_level", [](std::string_view, std::string_view value) {
+  runtime::cvar::RegisterChangeCallback("log_level", [](std::string_view, std::string_view value) {
     if (auto level = ParseLogLevel(std::string(value))) {
       for (size_t i = 0; i < g_registry.size(); ++i) {
         auto& entry = g_registry[i];
@@ -567,10 +567,10 @@ LogConfig BuildLogConfig(const std::string& cli_level,
   config.default_level = kDefaultLogLevel;
 
   // Environment variable
-  if (auto env_level = rex::platform::env::get("REX_LOG_LEVEL")) {
+  if (auto env_level = runtime::platform::env::get("RT_LOG_LEVEL")) {
     if (auto level = ParseLogLevel(*env_level))
       config.default_level = *level;
-  } else if (auto env_level2 = rex::platform::env::get("SPDLOG_LEVEL")) {
+  } else if (auto env_level2 = runtime::platform::env::get("SPDLOG_LEVEL")) {
     if (auto level = ParseLogLevel(*env_level2))
       config.default_level = *level;
   }
@@ -594,11 +594,11 @@ LogConfig BuildLogConfig(const std::string& cli_level,
 }
 
 void ApplyLogCvarOverrides(LogConfig& config) {
-  if (rex::cvar::HasNonDefaultValue("log_file")) {
-    config.log_file = std::string(REXCVAR_GET(log_file));
+  if (runtime::cvar::HasNonDefaultValue("log_file")) {
+    config.log_file = std::string(RTCVAR_GET(log_file));
   }
-  if (rex::cvar::HasNonDefaultValue("log_flush_interval")) {
-    config.flush_interval = std::chrono::seconds(REXCVAR_GET(log_flush_interval));
+  if (runtime::cvar::HasNonDefaultValue("log_flush_interval")) {
+    config.flush_interval = std::chrono::seconds(RTCVAR_GET(log_flush_interval));
   }
 }
 
@@ -630,4 +630,4 @@ std::map<std::string, std::string> ParseCategoryLevelsFromConfig(
   return result;
 }
 
-}  // namespace rex
+}  // namespace runtime

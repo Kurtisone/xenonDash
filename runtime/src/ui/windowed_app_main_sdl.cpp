@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/exit_hooks.h>
+#include <runtime/exit_hooks.h>
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -18,13 +18,13 @@
 #include <vector>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/windowed_app.h>
-#include <rex/ui/windowed_app_context_sdl.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/windowed_app.h>
+#include <runtime/ui/windowed_app_context_sdl.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -38,7 +38,7 @@
 
 #include <SDL3/SDL_hints.h>
 
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -54,7 +54,7 @@
 
 #include <SDL3/SDL_system.h>
 
-#include <rex/main_android.h>
+#include <runtime/main_android.h>
 
 #include <android/log.h>
 
@@ -62,27 +62,27 @@
 #include <fstream>
 #include <iterator>
 
-#if REX_HAS_ADRENOTOOLS
+#if RT_HAS_ADRENOTOOLS
 #include <adrenotools/driver.h>
 
-namespace rex::ui::vulkan {
-// rex/ui/vulkan/instance.h (not included: it needs the Vulkan headers).
+namespace runtime::ui::vulkan {
+// runtime/ui/vulkan/instance.h (not included: it needs the Vulkan headers).
 void SetLoaderLibraryOverride(void* dlopen_handle);
-}  // namespace rex::ui::vulkan
+}  // namespace runtime::ui::vulkan
 #endif
 #endif
 
-#if REX_PLATFORM_WIN32
-REXCVAR_DEFINE_BOOL(win32_high_resolution_timer, true, "Win32",
+#if RT_PLATFORM_WIN32
+RTCVAR_DEFINE_BOOL(win32_high_resolution_timer, true, "Win32",
                     "Requests high-resolution timer from the NT kernel");
-REXCVAR_DEFINE_BOOL(win32_mmcss, true, "Win32",
+RTCVAR_DEFINE_BOOL(win32_mmcss, true, "Win32",
                     "Opt in the Multimedia Class Scheduler Service (MMCSS) scheduling for "
                     "prioritized access to CPU resources");
 #endif
 
 namespace {
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 void RequestWin32HighResolutionTimer() {
   HMODULE ntdll_module = GetModuleHandleW(L"ntdll.dll");
   if (!ntdll_module) {
@@ -129,22 +129,22 @@ void RequestWin32MMCSS() {
 #endif
 
 int RunWindowedApp(int argc, char** argv) {
-  auto remaining = rex::cvar::Init(argc, argv);
-  rex::cvar::ApplyEnvironment();
-  rex::InitLoggingEarly();
+  auto remaining = runtime::cvar::Init(argc, argv);
+  runtime::cvar::ApplyEnvironment();
+  runtime::InitLoggingEarly();
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   // Mirrors Xenia's InitializeWin32App timing setup: parse cvars first, then
   // request high-performance timing and compositor scheduling before windows
   // and render/audio/input subsystems start.
-  if (REXCVAR_GET(win32_high_resolution_timer)) {
+  if (RTCVAR_GET(win32_high_resolution_timer)) {
     RequestWin32HighResolutionTimer();
   }
-  if (REXCVAR_GET(win32_mmcss)) {
+  if (RTCVAR_GET(win32_mmcss)) {
     RequestWin32MMCSS();
   }
 #endif
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // Use native macOS fullscreen so the menu bar and app switching behave like
   // other Mac apps.
   SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
@@ -153,19 +153,19 @@ int RunWindowedApp(int argc, char** argv) {
 
   int result;
   {
-    rex::ui::SDLWindowedAppContext app_context;
+    runtime::ui::SDLWindowedAppContext app_context;
     if (!app_context.Initialize()) {
       return EXIT_FAILURE;
     }
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
     // Apartment-threaded COM for shell dialogs.
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
       return EXIT_FAILURE;
     }
 #endif
 
-    std::unique_ptr<rex::ui::WindowedApp> app = rex::ui::GetWindowedAppCreator()(app_context);
+    std::unique_ptr<runtime::ui::WindowedApp> app = runtime::ui::GetWindowedAppCreator()(app_context);
 
     // Match remaining positional args to the app's expected options.
     const auto& option_names = app->GetPositionalOptions();
@@ -181,14 +181,14 @@ int RunWindowedApp(int argc, char** argv) {
     app->InvokeOnDestroy();
   }
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   CoUninitialize();
 #endif
 
   return result;
 }
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 // Convert wide argv from CommandLineToArgvW to UTF-8 for cvar::Init.
 std::vector<std::string> WideArgsToUtf8(int argc, wchar_t** wargv) {
   std::vector<std::string> args;
@@ -212,7 +212,7 @@ std::vector<std::string> WideArgsToUtf8(int argc, wchar_t** wargv) {
 
 }  // namespace
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 
 int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE hinstance_prev, LPWSTR command_line,
                     int show_cmd) {
@@ -234,7 +234,7 @@ int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE hinstance_prev, LPWSTR comman
   return RunWindowedApp(static_cast<int>(argv_ptrs.size()), argv_ptrs.data());
 }
 
-#elif REX_PLATFORM_ANDROID
+#elif RT_PLATFORM_ANDROID
 
 namespace {
 
@@ -336,9 +336,9 @@ void InstallCrashReporter(const char* folder) {
 }  // namespace
 
 // The folder name below: games built for Android set it with
-// REX_ANDROID_APP_FOLDER.
-#ifndef REX_ANDROID_APP_FOLDER
-#define REX_ANDROID_APP_FOLDER "skate1"
+// RT_ANDROID_APP_FOLDER.
+#ifndef RT_ANDROID_APP_FOLDER
+#define RT_ANDROID_APP_FOLDER "skate1"
 #endif
 
 // The app folder (game/, config, logs, user data): such a folder at the
@@ -347,12 +347,12 @@ void InstallCrashReporter(const char* folder) {
 // it holds game/default.xex; else the app's own external files folder
 // (Android/data/<package>/files), which needs no permission.
 std::string FindAppRoot() {
-  std::vector<std::string> candidates = {"/storage/emulated/0/" REX_ANDROID_APP_FOLDER};
+  std::vector<std::string> candidates = {"/storage/emulated/0/" RT_ANDROID_APP_FOLDER};
   if (DIR* storage = opendir("/storage")) {
     while (dirent* entry = readdir(storage)) {
       std::string name = entry->d_name;
       if (name != "." && name != ".." && name != "emulated" && name != "self") {
-        candidates.push_back("/storage/" + name + "/" REX_ANDROID_APP_FOLDER);
+        candidates.push_back("/storage/" + name + "/" RT_ANDROID_APP_FOLDER);
       }
     }
     closedir(storage);
@@ -366,7 +366,7 @@ std::string FindAppRoot() {
   return external ? external : "";
 }
 
-#if REX_HAS_ADRENOTOOLS
+#if RT_HAS_ADRENOTOOLS
 // A custom Vulkan driver (Turnip, a newer Qualcomm driver) unpacked into
 // <app folder>/driver/: its files are copied into the app's private storage
 // (code can't be loaded from shared storage) and opened through adrenotools.
@@ -383,7 +383,7 @@ void LoadCustomVulkanDriver(const std::string& root) {
   std::string status;
   auto finish = [&](const std::string& message) {
     status += message + "\n";
-    __android_log_print(ANDROID_LOG_INFO, "rexglue", "%s", message.c_str());
+    __android_log_print(ANDROID_LOG_INFO, "runtime", "%s", message.c_str());
     FILE* file = fopen((fs::path(root) / "driver_status.txt").c_str(), "w");
     if (file) {
       fputs(status.c_str(), file);
@@ -444,26 +444,26 @@ void LoadCustomVulkanDriver(const std::string& root) {
     finish("adrenotools could not load " + library_name + "; using the system driver");
     return;
   }
-  rex::ui::vulkan::SetLoaderLibraryOverride(handle);
+  runtime::ui::vulkan::SetLoaderLibraryOverride(handle);
   finish("Loaded custom Vulkan driver " + library_name);
 }
-#endif  // REX_HAS_ADRENOTOOLS
+#endif  // RT_HAS_ADRENOTOOLS
 
 // SDLActivity loads libmain.so and calls SDL_main on its own thread.
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]) {
   std::string root = FindAppRoot();
   if (!root.empty()) {
-    setenv("REX_APP_ROOT", root.c_str(), 1);
+    setenv("RT_APP_ROOT", root.c_str(), 1);
     setenv("HOME", root.c_str(), 1);
     chdir(root.c_str());
     InstallCrashReporter(root.c_str());
-#if REX_HAS_ADRENOTOOLS
+#if RT_HAS_ADRENOTOOLS
     LoadCustomVulkanDriver(root);
 #endif
   }
-  rex::InitializeAndroid();
+  runtime::InitializeAndroid();
   int result = RunWindowedApp(argc, argv);
-  rex::FlushLogging();
+  runtime::FlushLogging();
   std::_Exit(result);
 }
 
@@ -471,11 +471,11 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
 
 int main(int argc, char* argv[]) {
   int result = RunWindowedApp(argc, argv);
-  rex::RunExitHooks();  // une seule fois (deja faites si la fenetre a ete fermee)
+  runtime::RunExitHooks();  // une seule fois (deja faites si la fenetre a ete fermee)
   // Guest threads that could not be stopped may still be running; global
   // static destruction under them can turn a clean quit into an abort or a
   // nonzero exit status. Flush the logs and end the process here.
-  rex::FlushLogging();
+  runtime::FlushLogging();
   std::_Exit(result);
 }
 

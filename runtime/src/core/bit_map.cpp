@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/assert.h>
-#include <rex/bit.h>
-#include <rex/math.h>
-#include <rex/thread/atomic.h>
+#include <runtime/assert.h>
+#include <runtime/bit.h>
+#include <runtime/math.h>
+#include <runtime/thread/atomic.h>
 
-namespace rex::bit {
+namespace runtime::bit {
 
 BitMap::BitMap() = default;
 
@@ -96,4 +96,4 @@ void BitMap::Reset() {
   }
 }
 
-}  // namespace rex::bit
+}  // namespace runtime::bit

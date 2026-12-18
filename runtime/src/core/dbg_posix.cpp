@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
+ * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for Runtime runtime (POSIX + macOS)
  */
 
 #include <csignal>
@@ -23,9 +23,9 @@
 #include <sstream>
 #endif
 
-#include <rex/dbg.h>
+#include <runtime/dbg.h>
 
-namespace rex::debug {
+namespace runtime::debug {
 
 bool IsDebuggerAttached() {
 #if defined(__APPLE__)
@@ -76,4 +76,4 @@ void DebugPrint(const char* s) {
 }
 }  // namespace detail
 
-}  // namespace rex::debug
+}  // namespace runtime::debug

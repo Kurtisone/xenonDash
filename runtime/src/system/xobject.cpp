@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <atomic>
@@ -16,25 +16,25 @@
 #include <utility>
 #include <vector>
 
-#include <rex/logging.h>
+#include <runtime/logging.h>
 
-#include <rex/chrono/clock.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/string_utils.h>  // For TranslateAnsiStringAddress
-#include <rex/system/xobject.h>
-// #include <rex/kernel/xboxkrnl/private.h>  // TODO: JIT only
-#include <rex/system/xenumerator.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xfile.h>
-#include <rex/system/xmodule.h>
-#include <rex/system/xmutant.h>
-#include <rex/system/xnotifylistener.h>
-#include <rex/system/xsemaphore.h>
-#include <rex/system/xsymboliclink.h>
-#include <rex/system/xthread.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/string_utils.h>  // For TranslateAnsiStringAddress
+#include <runtime/system/xobject.h>
+// #include <runtime/kernel/xboxkrnl/private.h>  // TODO: JIT only
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xfile.h>
+#include <runtime/system/xmodule.h>
+#include <runtime/system/xmutant.h>
+#include <runtime/system/xnotifylistener.h>
+#include <runtime/system/xsemaphore.h>
+#include <runtime/system/xsymboliclink.h>
+#include <runtime/system/xthread.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XObject::XObject(Type type) : kernel_state_(nullptr), pointer_ref_count_(1), type_(type) {
   handles_.reserve(10);
@@ -72,13 +72,13 @@ XObject::~XObject() {
   }
 }
 
-rex::Runtime* XObject::emulator() const {
+runtime::Runtime* XObject::emulator() const {
   return kernel_state_->emulator_;
 }
 KernelState* XObject::kernel_state() const {
   return kernel_state_;
 }
-rex::memory::Memory* XObject::memory() const {
+runtime::memory::Memory* XObject::memory() const {
   return kernel_state_->memory();
 }
 
@@ -234,20 +234,20 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
                                 : std::chrono::milliseconds::max();
 
   XThread::CheckTitleTermination();
-  // Diagnostic (REX_LOG_WAITS=1) : carte des attentes noyau. Une seule ligne par couple
+  // Diagnostic (RT_LOG_WAITS=1) : carte des attentes noyau. Une seule ligne par couple
   // (thread, handle), avec le delai demande et le resultat. Sert a identifier un interblocage
   // d'initialisation : XAM laisse tous ses threads invites en attente d'objets que rien ne
   // signale. Inactif par defaut, aucun effet sur le comportement.
-  static const bool log_wait = std::getenv("REX_LOG_WAITS") != nullptr;
+  static const bool log_wait = std::getenv("RT_LOG_WAITS") != nullptr;
   uint64_t wait_ms = 0;
   auto result = SlicedWait(
-      timeout_ms, [&](auto step) { return rex::thread::Wait(wait_handle, alertable ? true : false, step); },
-      [](auto r) { return r == rex::thread::WaitResult::kTimeout; });
+      timeout_ms, [&](auto step) { return runtime::thread::Wait(wait_handle, alertable ? true : false, step); },
+      [](auto r) { return r == runtime::thread::WaitResult::kTimeout; });
   if (log_wait) {
     static std::mutex mu;
     static std::set<std::pair<uint64_t, uint32_t>> seen;
     static long n = 0;
-    const uint64_t tid = rex::thread::current_thread_id();
+    const uint64_t tid = runtime::thread::current_thread_id();
     const uint32_t h = handle();
     bool first = false;
     {
@@ -268,32 +268,32 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
         case Type::Socket: what = "Socket"; break;
         default: break;
       }
-      const char* res = result == rex::thread::WaitResult::kSuccess   ? "signale"
-                        : result == rex::thread::WaitResult::kTimeout ? "delai"
+      const char* res = result == runtime::thread::WaitResult::kSuccess   ? "signale"
+                        : result == runtime::thread::WaitResult::kTimeout ? "delai"
                                                                      : "autre";
       if (opt_timeout) {
         wait_ms = TimeoutTicksToMs(*opt_timeout);
-        REXSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} delai={}ms -> {}", what, h, tid, wait_ms,
+        RTSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} delai={}ms -> {}", what, h, tid, wait_ms,
                     res);
       } else {
-        REXSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} sans delai -> {}", what, h, tid, res);
+        RTSYS_INFO("[wait] {} handle={:08X} thread=0x{:X} sans delai -> {}", what, h, tid, res);
       }
     }
   }
   XThread::CheckTitleTermination();
   switch (result) {
-    case rex::thread::WaitResult::kSuccess:
+    case runtime::thread::WaitResult::kSuccess:
       WaitCallback();
       return X_STATUS_SUCCESS;
-    case rex::thread::WaitResult::kUserCallback:
+    case runtime::thread::WaitResult::kUserCallback:
       // Or X_STATUS_ALERTED?
       return X_STATUS_USER_APC;
-    case rex::thread::WaitResult::kTimeout:
-      rex::thread::MaybeYield();
+    case runtime::thread::WaitResult::kTimeout:
+      runtime::thread::MaybeYield();
       return X_STATUS_TIMEOUT;
     default:
-    case rex::thread::WaitResult::kAbandoned:
-    case rex::thread::WaitResult::kFailed:
+    case runtime::thread::WaitResult::kAbandoned:
+    case runtime::thread::WaitResult::kFailed:
       return X_STATUS_ABANDONED_WAIT_0;
   }
 }
@@ -311,21 +311,21 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
   }
 
   auto result =
-      rex::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
+      runtime::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
                                  alertable ? true : false, timeout_ms);
   switch (result) {
-    case rex::thread::WaitResult::kSuccess:
+    case runtime::thread::WaitResult::kSuccess:
       wait_object->WaitCallback();
       return X_STATUS_SUCCESS;
-    case rex::thread::WaitResult::kUserCallback:
+    case runtime::thread::WaitResult::kUserCallback:
       // Or X_STATUS_ALERTED?
       return X_STATUS_USER_APC;
-    case rex::thread::WaitResult::kTimeout:
-      rex::thread::MaybeYield();
+    case runtime::thread::WaitResult::kTimeout:
+      runtime::thread::MaybeYield();
       return X_STATUS_TIMEOUT;
     default:
-    case rex::thread::WaitResult::kAbandoned:
-    case rex::thread::WaitResult::kFailed:
+    case runtime::thread::WaitResult::kAbandoned:
+    case runtime::thread::WaitResult::kFailed:
       return X_STATUS_ABANDONED_WAIT_0;
   }
 }
@@ -335,7 +335,7 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
                                uint64_t* opt_timeout) {
   // Un objet sans handle d'attente (rien a attendre) est considere comme signale.
   // WaitAny : le premier tel objet satisfait l'attente ; WaitAll : il est simplement ignore.
-  std::vector<rex::thread::WaitHandle*> wait_handles;
+  std::vector<runtime::thread::WaitHandle*> wait_handles;
   wait_handles.reserve(count);
   std::vector<uint32_t> wait_indices;
   wait_indices.reserve(count);
@@ -362,56 +362,56 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
   XThread::CheckTitleTermination();
   if (wait_type) {
     auto result = SlicedWait(
-        timeout_ms, [&](auto step) { return rex::thread::WaitAny(wait_handles, alertable ? true : false, step); },
-        [](auto r) { return r.first == rex::thread::WaitResult::kTimeout; });
+        timeout_ms, [&](auto step) { return runtime::thread::WaitAny(wait_handles, alertable ? true : false, step); },
+        [](auto r) { return r.first == runtime::thread::WaitResult::kTimeout; });
     XThread::CheckTitleTermination();
     switch (result.first) {
-      case rex::thread::WaitResult::kSuccess:
+      case runtime::thread::WaitResult::kSuccess:
         objects[wait_indices[result.second]]->WaitCallback();
 
         return X_STATUS(wait_indices[result.second]);
-      case rex::thread::WaitResult::kUserCallback:
+      case runtime::thread::WaitResult::kUserCallback:
         // Or X_STATUS_ALERTED?
         return X_STATUS_USER_APC;
-      case rex::thread::WaitResult::kTimeout:
-        rex::thread::MaybeYield();
+      case runtime::thread::WaitResult::kTimeout:
+        runtime::thread::MaybeYield();
         return X_STATUS_TIMEOUT;
       default:
-      case rex::thread::WaitResult::kAbandoned:
+      case runtime::thread::WaitResult::kAbandoned:
         return X_STATUS(X_STATUS_ABANDONED_WAIT_0 +
                         (result.second < wait_indices.size() ? wait_indices[result.second]
                                                              : result.second));
-      case rex::thread::WaitResult::kFailed:
+      case runtime::thread::WaitResult::kFailed:
         return X_STATUS_UNSUCCESSFUL;
     }
   } else {
     auto result = SlicedWait(
-        timeout_ms, [&](auto step) { return rex::thread::WaitAll(wait_handles, alertable ? true : false, step); },
-        [](auto r) { return r == rex::thread::WaitResult::kTimeout; });
+        timeout_ms, [&](auto step) { return runtime::thread::WaitAll(wait_handles, alertable ? true : false, step); },
+        [](auto r) { return r == runtime::thread::WaitResult::kTimeout; });
     XThread::CheckTitleTermination();
     switch (result) {
-      case rex::thread::WaitResult::kSuccess:
+      case runtime::thread::WaitResult::kSuccess:
         for (uint32_t i : wait_indices) {
           objects[i]->WaitCallback();
         }
 
         return X_STATUS_SUCCESS;
-      case rex::thread::WaitResult::kUserCallback:
+      case runtime::thread::WaitResult::kUserCallback:
         // Or X_STATUS_ALERTED?
         return X_STATUS_USER_APC;
-      case rex::thread::WaitResult::kTimeout:
-        rex::thread::MaybeYield();
+      case runtime::thread::WaitResult::kTimeout:
+        runtime::thread::MaybeYield();
         return X_STATUS_TIMEOUT;
       default:
-      case rex::thread::WaitResult::kAbandoned:
-      case rex::thread::WaitResult::kFailed:
+      case runtime::thread::WaitResult::kAbandoned:
+      case runtime::thread::WaitResult::kFailed:
         return X_STATUS_ABANDONED_WAIT_0;
     }
   }
 }
 
 uint8_t* XObject::CreateNative(uint32_t size) {
-  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
 
   uint32_t total_size = size + sizeof(X_OBJECT_HEADER);
 
@@ -439,7 +439,7 @@ uint8_t* XObject::CreateNative(uint32_t size) {
 }
 
 void XObject::SetNativePointer(uint32_t native_ptr, bool uninitialized) {
-  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
 
   // If hit: We've already setup the native ptr with CreateNative!
   assert_zero(guest_object_ptr_);
@@ -471,7 +471,7 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
   // We identify this by setting wait_list_flink to a magic value. When set,
   // wait_list_blink will hold a handle to our object.
 
-  auto global_lock = rex::thread::global_critical_region::AcquireDirect();
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
 
   auto header = reinterpret_cast<X_DISPATCH_HEADER*>(native_ptr);
 
@@ -551,4 +551,4 @@ object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state, void* na
   }
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

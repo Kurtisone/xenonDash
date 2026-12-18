@@ -6,37 +6,37 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/module.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/module.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xtypes.h>
 
-#if REX_PLATFORM_WIN32
-#include <rex/platform.h>
+#if RT_PLATFORM_WIN32
+#include <runtime/platform.h>
 #endif
 
 #include <fmt/format.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
-using namespace rex::system::xam;
+using namespace runtime::system;
+using namespace runtime::system::xam;
 
 // https://github.com/LestaD/SourceEngine2007/blob/master/se2007/engine/xboxsystem.cpp#L518
 uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
                         uint32_t buffer_size, uint32_t* items_returned, uint32_t overlapped_ptr) {
   assert_true(flags == 0);
 
-  auto e = REX_KERNEL_OBJECTS()->LookupObject<XEnumerator>(handle);
+  auto e = RT_KERNEL_OBJECTS()->LookupObject<XEnumerator>(handle);
   if (!e) {
     return X_ERROR_INVALID_HANDLE;
   }
@@ -63,7 +63,7 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
     return result;
   } else if (overlapped_ptr) {
     assert_true(!items_returned);
-    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr);
+    RT_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr);
     return X_ERROR_IO_PENDING;
   } else {
     assert_always();
@@ -89,7 +89,7 @@ u32 XamCreateEnumeratorHandle_entry(u32 unk1, u32 unk2, u32 unk3, u32 unk4, u32 
 }
 
 u32 XamGetPrivateEnumStructureFromHandle_entry(u32 handle, mapped_u32 out_object_ptr) {
-  auto e = REX_KERNEL_OBJECTS()->LookupObject<XEnumerator>(handle);
+  auto e = RT_KERNEL_OBJECTS()->LookupObject<XEnumerator>(handle);
   if (!e) {
     return X_STATUS_INVALID_HANDLE;
   }
@@ -107,9 +107,9 @@ u32 XamGetPrivateEnumStructureFromHandle_entry(u32 handle, mapped_u32 out_object
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamEnumerate, rex::kernel::xam::XamEnumerate_entry)
-REX_EXPORT(__imp__XamCreateEnumeratorHandle, rex::kernel::xam::XamCreateEnumeratorHandle_entry)
-REX_EXPORT(__imp__XamGetPrivateEnumStructureFromHandle,
-           rex::kernel::xam::XamGetPrivateEnumStructureFromHandle_entry)
+RT_EXPORT(__imp__XamEnumerate, runtime::kernel::xam::XamEnumerate_entry)
+RT_EXPORT(__imp__XamCreateEnumeratorHandle, runtime::kernel::xam::XamCreateEnumeratorHandle_entry)
+RT_EXPORT(__imp__XamGetPrivateEnumStructureFromHandle,
+           runtime::kernel::xam::XamGetPrivateEnumStructureFromHandle_entry)

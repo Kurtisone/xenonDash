@@ -40,7 +40,7 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "d3d_signatures")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import runtime as xd_runtime   # noqa: E402  (runtime/ du depot : rexglue, construit au besoin)
+import runtime as xd_runtime   # noqa: E402  (runtime/ du depot : runtime, construit au besoin)
 
 # Ordinaux xboxkrnl.exe (stables d'une XDK a l'autre) des imports graphiques servant d'ancres.
 KERNEL_ORDINALS = {
@@ -84,13 +84,13 @@ def estimate_xdk(libs):
 
 
 def decode_xex(xex, outdir):
-    """rexglue dump-xex -> image PE decodee ; renvoie le chemin du .bin."""
+    """runtime dump-xex -> image PE decodee ; renvoie le chemin du .bin."""
     shutil.rmtree(outdir, ignore_errors=True)
     xd_runtime.ensure(quiet=True)
-    r = subprocess.run([xd_runtime.rexglue(), "dump-xex", xex, outdir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run([xd_runtime.runtime(), "dump-xex", xex, outdir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     bins = [f for f in os.listdir(outdir) if f.endswith(".bin")] if os.path.isdir(outdir) else []
     if r.returncode != 0 or not bins:
-        raise RuntimeError("rexglue dump-xex a echoue : " + r.stdout[-500:])
+        raise RuntimeError("runtime dump-xex a echoue : " + r.stdout[-500:])
     return os.path.join(outdir, bins[0])
 
 
@@ -595,10 +595,10 @@ REQUIRED_ROLES = ["DrawVertices", "DrawIndexedVertices", "Clear", "Resolve", "Sw
 OPTIONAL_ROLES = ["BeginVertices", "BeginIndexedVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback", "SubmitSegment"]
 MIN_CONFIDENCE = 0.85
 FIELD_MIN_CONFIDENCE = 0.75    # lecture d'un decalage : un jumeau proche (Set{Vertex,Pixel}ShaderConstantF) baisse la confiance sans fausser le champ
-# Fonctions XAPI du jeu que le runtime remplace par les siennes (section [rexcrt] du codegen) : les fibres. Sans cela SwitchToFiber
+# Fonctions XAPI du jeu que le runtime remplace par les siennes (section [rtcrt] du codegen) : les fibres. Sans cela SwitchToFiber
 # recompile change la pile invitee sous une pile hote inchangee. Appliquees seulement si les cinq sont retrouvees.
-REXCRT_ROLES = ["ConvertThreadToFiber", "ConvertFiberToThread", "CreateFiber", "DeleteFiber", "SwitchToFiber"]
-REXCRT_MIN_CONFIDENCE = 0.9
+RTCRT_ROLES = ["ConvertThreadToFiber", "ConvertFiberToThread", "CreateFiber", "DeleteFiber", "SwitchToFiber"]
+RTCRT_MIN_CONFIDENCE = 0.9
 # Disposition canonique de l'ombre du peripherique (ngpu_core/src/xenos_decode.h, XDK 2.0.5632). Depuis le lot B2 le noyau recoit un
 # instantane canonique que la facade tire de la disposition lue ici (ngpu_core/src/device_layout.h) : une valeur differente n'est
 # plus un refus, une valeur non lue est supposee canonique et signalee (`layout.assumed`).
@@ -741,7 +741,7 @@ def learn(img, family, refs_path, section=None):
 
 
 def load_image(source, work=None):
-    """Chemin d'un .xex (decode par rexglue) ou d'une image .bin/.pe deja decodee -> Image."""
+    """Chemin d'un .xex (decode par runtime) ou d'une image .bin/.pe deja decodee -> Image."""
     if source.lower().endswith((".bin", ".pe")):
         xex = None
         cand = os.path.join(os.path.dirname(source), "default.xex")

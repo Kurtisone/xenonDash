@@ -14,23 +14,23 @@
 #include <cstdint>
 #include <string>
 
-#include <rex/cvar.h>
+#include <runtime/cvar.h>
 
 // Codegen/Output
-REXCVAR_DECLARE(uint32_t, max_file_size_bytes);
-REXCVAR_DECLARE(uint32_t, progress_log_frequency);
-REXCVAR_DECLARE(uint32_t, codegen_threads);
+RTCVAR_DECLARE(uint32_t, max_file_size_bytes);
+RTCVAR_DECLARE(uint32_t, progress_log_frequency);
+RTCVAR_DECLARE(uint32_t, codegen_threads);
 
 // Codegen/Analysis
-REXCVAR_DECLARE(uint32_t, max_discovery_iterations);
-REXCVAR_DECLARE(uint32_t, max_vtable_iterations);
-REXCVAR_DECLARE(uint32_t, max_resolve_iterations);
-REXCVAR_DECLARE(uint32_t, max_eh_states);
-REXCVAR_DECLARE(uint32_t, max_eh_try_blocks);
-REXCVAR_DECLARE(uint32_t, max_eh_ip_map_entries);
-REXCVAR_DECLARE(uint32_t, max_seh_scope_entries);
+RTCVAR_DECLARE(uint32_t, max_discovery_iterations);
+RTCVAR_DECLARE(uint32_t, max_vtable_iterations);
+RTCVAR_DECLARE(uint32_t, max_resolve_iterations);
+RTCVAR_DECLARE(uint32_t, max_eh_states);
+RTCVAR_DECLARE(uint32_t, max_eh_try_blocks);
+RTCVAR_DECLARE(uint32_t, max_eh_ip_map_entries);
+RTCVAR_DECLARE(uint32_t, max_seh_scope_entries);
 
 // Codegen/Discovery
-REXCVAR_DECLARE(uint32_t, backward_scan_limit);
-REXCVAR_DECLARE(uint32_t, max_jump_table_entries);
-REXCVAR_DECLARE(uint32_t, max_blocks_per_function);
+RTCVAR_DECLARE(uint32_t, backward_scan_limit);
+RTCVAR_DECLARE(uint32_t, max_jump_table_entries);
+RTCVAR_DECLARE(uint32_t, max_blocks_per_function);

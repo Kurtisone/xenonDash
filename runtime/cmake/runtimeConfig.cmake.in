@@ -1,0 +1,60 @@
+@PACKAGE_INIT@
+
+set(RUNTIME_VERSION_STRING "@RUNTIME_FULL_VERSION@")
+
+set(RUNTIME_SHARE_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/runtime")
+set(RUNTIME_MOLTENVK_ICD
+    "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/vulkan/icd.d/MoltenVK_icd.json")
+
+include(CMakeFindDependencyMacro)
+
+include("${CMAKE_CURRENT_LIST_DIR}/runtime_helpers.cmake")
+
+list(PREPEND CMAKE_PREFIX_PATH "${PACKAGE_PREFIX_DIR}")
+
+find_dependency(fmt CONFIG)
+find_dependency(spdlog CONFIG)
+find_dependency(utf8cpp CONFIG)
+find_dependency(SDL3 CONFIG)
+
+set(RUNTIME_USE_VULKAN @RUNTIME_USE_VULKAN@)
+if(RUNTIME_USE_VULKAN)
+    find_dependency(VulkanHeaders CONFIG)
+    find_dependency(VulkanMemoryAllocator CONFIG)
+    if(APPLE)
+        if(NOT TARGET runtime::vulkan-loader)
+            add_library(runtime::vulkan-loader SHARED IMPORTED)
+            set_target_properties(runtime::vulkan-loader PROPERTIES
+                IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libvulkan.1.dylib")
+        endif()
+
+        if(NOT TARGET runtime::moltenvk)
+            add_library(runtime::moltenvk SHARED IMPORTED)
+            set_target_properties(runtime::moltenvk PROPERTIES
+                IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libMoltenVK.dylib")
+        endif()
+    endif()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/runtimeTargets.cmake")
+
+# Only Release runtime is installed, so every consumer config has to reach it.
+if(TARGET runtime::runtime)
+    set_target_properties(runtime::runtime PROPERTIES
+        MAP_IMPORTED_CONFIG_DEBUG Release
+        MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+        MAP_IMPORTED_CONFIG_MINSIZEREL Release)
+endif()
+
+if(TARGET runtime::runtime AND NOT TARGET runtime::system)
+    add_library(runtime::system ALIAS runtime::runtime)
+endif()
+if(TARGET runtime::runtime AND NOT TARGET runtime::kernel)
+    add_library(runtime::kernel ALIAS runtime::runtime)
+endif()
+
+if(NOT runtime_FIND_QUIETLY)
+    message(STATUS "Found Runtime SDK ${RUNTIME_VERSION_STRING} at (${PACKAGE_PREFIX_DIR})")
+endif()
+
+check_required_components(runtime)

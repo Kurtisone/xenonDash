@@ -14,21 +14,21 @@
 #include <chrono>
 #include <thread>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
+#include <runtime/cvar.h>
+#include <runtime/hook.h>
 
 #ifdef XD_NATIVE_GPU
 #include "xd_front.h"
 #endif
 #include "generated/default/skate1_init.h"
 
-REXCVAR_DEFINE_INT32(frame_rate_cap, 0, "Skate1",
+RTCVAR_DEFINE_INT32(frame_rate_cap, 0, "Skate1",
                      "Maximum frames per second (0 = uncapped; Skate ran at 30 on the Xbox 360)")
     .range(0, 240)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REX_HOOK_RAW(sub_82CCBE98) {
-  const int32_t cap = REXCVAR_GET(frame_rate_cap);
+RT_HOOK_RAW(sub_82CCBE98) {
+  const int32_t cap = RTCVAR_GET(frame_rate_cap);
   thread_local std::chrono::steady_clock::time_point next_frame;
   if (cap > 0) {
     const auto frame_time =

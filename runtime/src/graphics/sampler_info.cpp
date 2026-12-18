@@ -6,16 +6,16 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <cstring>
 #include <memory>
 
-#include <rex/graphics/sampler_info.h>
-#include <rex/hash.h>
+#include <runtime/graphics/sampler_info.h>
+#include <runtime/hash.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 bool SamplerInfo::Prepare(const xenos::xe_gpu_texture_fetch_t& fetch,
                           const ParsedTextureFetchInstruction& fetch_instr, SamplerInfo* out_info) {
@@ -49,4 +49,4 @@ uint64_t SamplerInfo::hash() const {
   return XXH3_64bits(this, sizeof(SamplerInfo));
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

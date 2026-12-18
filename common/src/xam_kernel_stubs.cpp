@@ -1,7 +1,7 @@
 // xenondash common - stubs noyau dont l'initialisation de XAM a besoin (palier N3+).
 //
 // XAM recompilé démarre une trentaine de threads qui appellent des fonctions noyau laissées en
-// REX_EXPORT_STUB par le runtime. Le stub renvoie r3 inchangé, c'est-à-dire une valeur arbitraire :
+// RT_EXPORT_STUB par le runtime. Le stub renvoie r3 inchangé, c'est-à-dire une valeur arbitraire :
 // l'appelant prend alors un chemin imprévisible. Ces hooks répondent de façon déterministe, dans
 // la ligne du projet (aucune clé de console fabriquée) :
 //
@@ -23,18 +23,18 @@
 #include <string>
 #include <unordered_map>
 
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/file.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc/context.h>
+#include <runtime/filesystem/entry.h>
+#include <runtime/filesystem/file.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/ppc/context.h>
 #include "dash_launch.h"
 #include "dash_xam_runtime.h"
 #include "kernel_runtime_fn.h"
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/lzx.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/lzx.h>
 extern "C" {
 #include <mspack.h>
 #include <lzx.h>
@@ -61,19 +61,19 @@ std::atomic<long> g_etxlogs_calls{0};
 
 // HalSendSMCMessage(buffer_entree, buffer_sortie) : le SMC n'existe pas sur PC. On renvoie le
 // succes et on laisse le buffer de sortie tel quel (XAM l'a zero-rempli avant l'appel).
-REX_HOOK_RAW(__imp__HalSendSMCMessage) {
+RT_HOOK_RAW(__imp__HalSendSMCMessage) {
   (void)base;
   if (++g_smc_calls == 1)
-    REXLOG_INFO("[smc] HalSendSMCMessage : succes (aucun SMC sur PC)");
+    RTLOG_INFO("[smc] HalSendSMCMessage : succes (aucun SMC sur PC)");
   ctx.r3.u64 = 0;
 }
 
 // EtxProducerRegister(...) : enregistrement d'un producteur de télémétrie. Rien n'est collecté,
 // mais l'échec ferait prendre à XAM un chemin d'erreur inutile.
-REX_HOOK_RAW(__imp__EtxProducerRegister) {
+RT_HOOK_RAW(__imp__EtxProducerRegister) {
   (void)base;
   if (++g_etx_calls == 1)
-    REXLOG_INFO("[etx] EtxProducerRegister : succes (télémétrie ignorée)");
+    RTLOG_INFO("[etx] EtxProducerRegister : succes (télémétrie ignorée)");
   ctx.r3.u64 = 0;
 }
 
@@ -85,7 +85,7 @@ REX_HOOK_RAW(__imp__EtxProducerRegister) {
 // « Game Error » / « Unrecognized Disc » au démarrage (traque du 2026-11-21). Le bit 2 (0x4) est lu par deux
 // autres sites. Sur console retail ces contrôles de sécurité sont au vert (status = 0xC), mais la valeur rendue ici est
 // 0x4 par défaut (bit 3 absent) : voir ci-dessous, 0xC empêche le HUD de XAM de démarrer.
-REX_HOOK_RAW(__imp__XeKeysGetStatus) {
+RT_HOOK_RAW(__imp__XeKeysGetStatus) {
   // Défaut 0x4 (bit 3 absent) : avec 0xC le fil du HUD de XAM (sub_818A2F90 -> sub_818A2500) ne démarre pas et le Guide
   // ne s'affiche jamais ; avec 0x4 il démarre et remplit lui-même l'état UI (mesure du 2026-11-22).
   // DASH_XEKEYS_STATUS=<hex> : valeur de test.
@@ -95,7 +95,7 @@ REX_HOOK_RAW(__imp__XeKeysGetStatus) {
   }();
   if (ctx.r3.u32) *reinterpret_cast<uint32_t*>(base + ctx.r3.u32) = __builtin_bswap32(status);
   if (++g_keystatus_calls == 1)
-    REXLOG_INFO("[xekeys] XeKeysGetStatus : cles locales pretes (aucune cle de console), status=0x{:X}", status);
+    RTLOG_INFO("[xekeys] XeKeysGetStatus : cles locales pretes (aucune cle de console), status=0x{:X}", status);
   ctx.r3.u64 = 0;
 }
 
@@ -108,9 +108,9 @@ REX_HOOK_RAW(__imp__XeKeysGetStatus) {
 // Les clés publiques de Microsoft sont dans l'hyperviseur, absentes ici : la signature n'est pas recalculée, elle est
 // acceptée comme le fait déjà le runtime pour XeCryptBnDwLePkcs1Verify (la signature console, elle, est servie par la clé
 // locale de kernel_localkey.cpp). L'intégrité du contenu reste vérifiée par XAM (SHA-1).
-REX_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
+RT_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
   (void)base;
-  REXLOG_INFO("[xekeys] XeKeysVerifyRSASignature(cle {}) lr={:08X} : signature acceptee (cle publique absente)",
+  RTLOG_INFO("[xekeys] XeKeysVerifyRSASignature(cle {}) lr={:08X} : signature acceptee (cle publique absente)",
               ctx.r3.u32, static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
 }
@@ -121,7 +121,7 @@ REX_HOOK_RAW(__imp__XeKeysVerifyRSASignature) {
 // puis compare le SHA-1 des 256 octets de signature (*(tampon+0x10) + 8 : le champ « security_offset » devenu pointeur)
 // au condensat du manifeste. Le noyau rend donc l'en-tête avec ce champ relogé ; les autres champs restent des décalages.
 // La signature RSA de l'en-tête n'est pas vérifiée (clés publiques absentes, voir XeKeysVerifyRSASignature).
-REX_HOOK_RAW(__imp__XexLoadImageHeaders) {
+RT_HOOK_RAW(__imp__XexLoadImageHeaders) {
   auto rd32 = [](const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; };
   const uint32_t str = ctx.r3.u32, out = ctx.r4.u32, size = ctx.r5.u32;
   if (!str || !out) {
@@ -131,10 +131,10 @@ REX_HOOK_RAW(__imp__XexLoadImageHeaders) {
   const uint16_t len = uint16_t(base[str] << 8 | base[str + 1]);
   const uint32_t buf = rd32(base + str + 4);
   const std::string path(reinterpret_cast<const char*>(base + buf), len);
-  rex::filesystem::Entry* entry = REX_KERNEL_FS()->ResolvePath(path);
-  rex::filesystem::File* file = nullptr;
+  runtime::filesystem::Entry* entry = RT_KERNEL_FS()->ResolvePath(path);
+  runtime::filesystem::File* file = nullptr;
   if (!entry || entry->Open(0x80000000u /*GENERIC_READ*/, &file) != 0 || !file) {
-    REXLOG_INFO("[xex] XexLoadImageHeaders({}) : introuvable", path);
+    RTLOG_INFO("[xex] XexLoadImageHeaders({}) : introuvable", path);
     ctx.r3.u64 = 0xC0000034;  // STATUS_OBJECT_NAME_NOT_FOUND
     return;
   }
@@ -150,7 +150,7 @@ REX_HOOK_RAW(__imp__XexLoadImageHeaders) {
     } else if (uint64_t(security_offset) + 8 + 256 > header_size) {
       // Signature (security_offset + 8, 256 octets) hors de l'en-tête : calcul en 64 bits (pas de repli de
       // l'addition sur 32 bits pour un security_offset aberrant), refus sans rien lire.
-      REXLOG_WARN("[xex] XexLoadImageHeaders({}) : security_offset 0x{:X} + 264 hors de l'en-tête (0x{:X} octets)", path,
+      RTLOG_WARN("[xex] XexLoadImageHeaders({}) : security_offset 0x{:X} + 264 hors de l'en-tête (0x{:X} octets)", path,
                   security_offset, header_size);
       status = 0xC000007B;  // STATUS_INVALID_IMAGE_FORMAT
     } else if (file->ReadSync({base + out, header_size}, 0, &got) != 0 || got != header_size) {
@@ -163,20 +163,20 @@ REX_HOOK_RAW(__imp__XexLoadImageHeaders) {
     }
   }
   file->Destroy();
-  REXLOG_INFO("[xex] XexLoadImageHeaders({}, taille {}) -> 0x{:08X}", path, size, status);
+  RTLOG_INFO("[xex] XexLoadImageHeaders({}, taille {}) -> 0x{:08X}", path, size, status);
   ctx.r3.u64 = status;
 }
 
 // KeSetPriorityClassThread(thread, classe) : priorite d'un thread. Sans objet ici (l'ordonnanceur
 // est celui de l'hote), mais l'echec ferait echouer la creation de threads de XAM : 14 appels au
 // demarrage, le stub le plus sollicite.
-REX_HOOK_RAW(__imp__KeSetPriorityClassThread) {
+RT_HOOK_RAW(__imp__KeSetPriorityClassThread) {
   (void)base;
   ctx.r3.u64 = 1;  // TRUE : la priorite est « acceptee »
 }
 
 // EtxConsumerRegister(...) : enregistrement d'un consommateur de telemetrie. Succes, rien n'est lu.
-REX_HOOK_RAW(__imp__EtxConsumerRegister) {
+RT_HOOK_RAW(__imp__EtxConsumerRegister) {
   (void)base;
   ctx.r3.u64 = 0;
 }
@@ -195,10 +195,10 @@ REX_HOOK_RAW(__imp__EtxConsumerRegister) {
 // « en attente » pour toujours. Avec lui (et sans le bit 0x01) : etat 0, drapeaux 0x80000010, XNetGetTitleXnAddr rend
 // ETHERNET | TROUBLESHOOT, ce que voit un titre sur une console sans cable.
 constexpr uint32_t kNicLinkDetermined = 0x10000;
-REX_HOOK_RAW(__imp__NicGetLinkState) {
+RT_HOOK_RAW(__imp__NicGetLinkState) {
   (void)base;
   if (++g_nic_calls == 1)
-    REXLOG_INFO("[net] NicGetLinkState : etat determine, pas de lien (hors ligne)");
+    RTLOG_INFO("[net] NicGetLinkState : etat determine, pas de lien (hors ligne)");
   ctx.r3.u64 = kNicLinkDetermined;
 }
 
@@ -212,19 +212,19 @@ REX_HOOK_RAW(__imp__NicGetLinkState) {
 // n'a aucun trafic : on remplit 72 octets de zeros (pas de division par zero ni de boucle : les
 // sommes et la comparaison > 0 ont ete lues). Les tampons sont lus par l'appelant juste apres,
 // donc deja commits (contrairement a NicGetLinkState). Retourne 0.
-REX_HOOK_RAW(__imp__NicGetStats) {
+RT_HOOK_RAW(__imp__NicGetStats) {
   if (ctx.r4.u32 && ctx.r4.u32 < 0xF0000000u) std::memset(base + ctx.r4.u32, 0, 72);
   if (++g_nicstats_calls == 1)
-    REXLOG_INFO("[net] NicGetStats : compteurs a zero (aucun trafic)");
+    RTLOG_INFO("[net] NicGetStats : compteurs a zero (aucun trafic)");
   ctx.r3.u64 = 0;
 }
 
 // MtpdGetCurrentDevices(*liste, ...) : peripheriques de stockage portables (lecteurs MTP). Aucun
 // sur un PC sans appareil branche : on rend la liste vide avec succes, plutot qu'un r3 arbitraire.
-REX_HOOK_RAW(__imp__MtpdGetCurrentDevices) {
+RT_HOOK_RAW(__imp__MtpdGetCurrentDevices) {
   (void)base;
   if (++g_mtpd_calls == 1)
-    REXLOG_INFO("[net] MtpdGetCurrentDevices : aucun peripherique (liste vide)");
+    RTLOG_INFO("[net] MtpdGetCurrentDevices : aucun peripherique (liste vide)");
   ctx.r3.u64 = 0;
 }
 
@@ -234,14 +234,14 @@ REX_HOOK_RAW(__imp__MtpdGetCurrentDevices) {
 //
 // On l'execute sur un thread systeme, via l'infrastructure du projet (dash_xam_runtime), qui gere
 // deja le contexte de fil invite et le type de processus attendu par XAM.
-REX_HOOK_RAW(__imp__XexStartExecutable) {
+RT_HOOK_RAW(__imp__XexStartExecutable) {
   const uint32_t entry = ctx.r3.u32;
   if (++g_xexstart_calls <= 3)
-    REXLOG_INFO("[xex] XexStartExecutable(0x{:08X}) : demarrage sur un fil systeme", entry);
+    RTLOG_INFO("[xex] XexStartExecutable(0x{:08X}) : demarrage sur un fil systeme", entry);
   if (entry) {
-    if (auto* ks = rex::system::kernel_state()) {
+    if (auto* ks = runtime::system::kernel_state()) {
       dash::xamrt::RunInSystemProcessAsync(ks, [ks, entry] {
-        auto* ts = rex::runtime::ThreadState::Get();
+        auto* ts = runtime::exec::ThreadState::Get();
         if (!ts) return 0;
         ks->function_dispatcher()->Execute(ts, entry, nullptr, 0);
         return 0;
@@ -259,7 +259,7 @@ REX_HOOK_RAW(__imp__XexStartExecutable) {
 // un X_ANSI_STRING : le lire comme tel donnait un nom vide. r5 et r6 sont des VALEURS (types de
 // module, version minimale), pas des pointeurs : on n'y ecrit rien. DASH_TRACE_XEXLOAD=1 journalise
 // chaque appel (nom, handle, r5, r6) ; rien n'est journalise sinon.
-REX_HOOK_RAW(__imp__XexLoadExecutable) {
+RT_HOOK_RAW(__imp__XexLoadExecutable) {
   static const bool trace = std::getenv("DASH_TRACE_XEXLOAD") != nullptr;
   const uint32_t name_ptr = ctx.r3.u32;
   std::string name;
@@ -280,13 +280,13 @@ REX_HOOK_RAW(__imp__XexLoadExecutable) {
   // remonte tel quel a sub_8187A038, qui le tolere (comme 0xC005000A) : sortie de la boucle de
   // chargement, drapeau +632 pose, KeSetEvent(+784), sans VdDisplayFatalError. Tout autre statut
   // negatif (ex. STATUS_DLL_NOT_FOUND, 0xC0000135, mesure) y aboutit a VdDisplayFatalError(0x12247).
-  const bool refuse = !name.empty() && dash::xamrt::IsUnrecompiledSystemExtModule(REX_KERNEL_STATE(), name.c_str());
+  const bool refuse = !name.empty() && dash::xamrt::IsUnrecompiledSystemExtModule(RT_KERNEL_STATE(), name.c_str());
   if (trace)
-    REXLOG_INFO("[xex] XexLoadExecutable(\"{}\", handle=0x{:08X}, r5=0x{:08X}, r6=0x{:08X}) -> {}", name,
+    RTLOG_INFO("[xex] XexLoadExecutable(\"{}\", handle=0x{:08X}, r5=0x{:08X}, r6=0x{:08X}) -> {}", name,
                 ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
                 refuse ? "0xC0050005 (non recompile)" : "succes sans chargement (stub)");
   if (refuse) {
-    REXLOG_WARN("[xex] XexLoadExecutable(\"{}\") refuse : executif non recompile", name);
+    RTLOG_WARN("[xex] XexLoadExecutable(\"{}\") refuse : executif non recompile", name);
     ctx.r3.u64 = 0xC0050005;
     return;
   }
@@ -303,7 +303,7 @@ REX_HOOK_RAW(__imp__XexLoadExecutable) {
 //
 // Le stub du runtime ne remplissait rien. On remplit ici toute la structure : demarrage normal (mise sous tension par
 // l'utilisateur, ce qui est la verite sur un PC), bit 0 de l'octet 4 a 0.
-REX_HOOK_RAW(__imp__HalGetPowerUpCause) {
+RT_HOOK_RAW(__imp__HalGetPowerUpCause) {
   const uint32_t out = ctx.r3.u32;
   if (out && out < 0xF0000000u) {
     // Structure de 8 octets remise a zero, puis :
@@ -320,7 +320,7 @@ REX_HOOK_RAW(__imp__HalGetPowerUpCause) {
     s[4] = 0;
   }
   if (++g_powerup_calls <= 3)
-    REXLOG_INFO("[hal] HalGetPowerUpCause(0x{:08X}) : mise sous tension normale, octets 0-7 = "
+    RTLOG_INFO("[hal] HalGetPowerUpCause(0x{:08X}) : mise sous tension normale, octets 0-7 = "
                 "{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}",
                 out, out ? *(base + out + 0) : 0, out ? *(base + out + 1) : 0,
                 out ? *(base + out + 2) : 0, out ? *(base + out + 3) : 0,
@@ -333,11 +333,11 @@ REX_HOOK_RAW(__imp__HalGetPowerUpCause) {
 // xam.xex (0x81872230 : code 0x12348 ; 0x8187A038 : code 0x12237). On ne l'implemente pas — on
 // JOURNALISE, pour savoir lequel tire et avec quel code. C'est la mesure qui manquait pour
 // distinguer les deux chemins.
-REX_HOOK_RAW(__imp__VdDisplayFatalError) {
+RT_HOOK_RAW(__imp__VdDisplayFatalError) {
   (void)base;
   // Journal simple (pas de formatage) : le but est de savoir si ce hook est appele du tout.
-  REXLOG_WARN("[vd] VdDisplayFatalError appele (voir code et lr ci-dessous)");
-  REXLOG_WARN("[vd]   code={} lr={}", uint32_t(ctx.r3.u32), uint32_t(ctx.lr));
+  RTLOG_WARN("[vd] VdDisplayFatalError appele (voir code et lr ci-dessous)");
+  RTLOG_WARN("[vd]   code={} lr={}", uint32_t(ctx.r3.u32), uint32_t(ctx.lr));
   ctx.r3.u64 = 0;
 }
 
@@ -349,12 +349,12 @@ long VdSwapCount() { return g_vdswap_calls.load(); }
 // VdSwap : appel par lequel le code invite presente une image. Sans lui, le presentateur natif ne
 // recoit jamais d'image — d'ou un ecran noir meme quand le HUD dessine. Observation seule : on note
 // l'appel, puis on rend la main au runtime (qui fait le travail de presentation).
-REX_HOOK_RAW(__imp__VdSwap) {
+RT_HOOK_RAW(__imp__VdSwap) {
   // On COMPTE, puis on laisse le runtime presenter : le remplacer sans l'appeler supprimerait
   // l'affichage au lieu de l'observer.
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdSwap");
   if (++g_vdswap_calls <= 6)
-    REXLOG_INFO("[swap] VdSwap appele (r3=0x{:08X}) lr=0x{:08X}", ctx.r3.u32, uint32_t(ctx.lr));
+    RTLOG_INFO("[swap] VdSwap appele (r3=0x{:08X}) lr=0x{:08X}", ctx.r3.u32, uint32_t(ctx.lr));
   if (rt) rt(ctx, base);
 }
 
@@ -362,10 +362,10 @@ REX_HOOK_RAW(__imp__VdSwap) {
 // (sub_818C596C), boucle sur 4 manettes ; r3 != 0 = « pas de donnee », la manette est sautee puis
 // le code retombe sur HidGetLastInputTime. Aucune saisie texte : on renvoie ERROR_DEVICE_NOT_CONNECTED
 // (1167) sans toucher a la sortie.
-REX_HOOK_RAW(__imp__XInputdGetLastTextInputTime) {
+RT_HOOK_RAW(__imp__XInputdGetLastTextInputTime) {
   (void)base;
   if (++g_textinput_calls == 1)
-    REXLOG_INFO("[xinput] XInputdGetLastTextInputTime : aucune saisie (1167)");
+    RTLOG_INFO("[xinput] XInputdGetLastTextInputTime : aucune saisie (1167)");
   ctx.r3.u64 = 1167;
 }
 
@@ -374,30 +374,30 @@ REX_HOOK_RAW(__imp__XInputdGetLastTextInputTime) {
 // XamGetLiveHiveValueW(nom, tampon, taille, -1, 0) : valeur de la « ruche » Xbox LIVE. Appelants :
 // dash/dash_recomp.88.cpp:7543 (r3 < 0 = ignore le tampon, renvoie l'erreur) et dash_recomp.108.cpp:5739
 // (r3 != 0 = chemin « absent »). Hors ligne : aucune valeur, ERROR_NOT_FOUND (0x80070490, negatif).
-REX_HOOK_RAW(__imp__XamGetLiveHiveValueW) {
+RT_HOOK_RAW(__imp__XamGetLiveHiveValueW) {
   DASH_XAM_FWD(XamGetLiveHiveValueW);
   (void)base;
   if (++g_hive_calls == 1)
-    REXLOG_INFO("[live] XamGetLiveHiveValueW : valeur absente (hors ligne)");
+    RTLOG_INFO("[live] XamGetLiveHiveValueW : valeur absente (hors ligne)");
   ctx.r3.u64 = 0x80070490u;
 }
 
 // XInputdGetDeviceStats(index, sortie) : appelants xam/dash_recomp.7.cpp:4646 et 24.cpp:4721 ; r3 < 0
 // donne l'erreur 1167 (manette absente), sortie non lue. Aucune manette : echec negatif, sortie intacte.
-REX_HOOK_RAW(__imp__XInputdGetDeviceStats) {
+RT_HOOK_RAW(__imp__XInputdGetDeviceStats) {
   (void)base;
   if (++g_devstats_calls == 1)
-    REXLOG_INFO("[xinput] XInputdGetDeviceStats : manette absente (0x8007048F)");
+    RTLOG_INFO("[xinput] XInputdGetDeviceStats : manette absente (0x8007048F)");
   ctx.r3.u64 = 0x8007048Fu;
 }
 
 // EtxConsumerProcessLogs(...) : appelant xam/dash_recomp.37.cpp:31254 ; r3 >= 0 = succes, sinon
 // seuls 0x80000011 / 0xC0000225 sont tolerés. Aucun journal ETW a traiter : succes (comme
 // EtxProducerRegister / EtxConsumerRegister).
-REX_HOOK_RAW(__imp__EtxConsumerProcessLogs) {
+RT_HOOK_RAW(__imp__EtxConsumerProcessLogs) {
   (void)base;
   if (++g_etxlogs_calls == 1)
-    REXLOG_INFO("[etx] EtxConsumerProcessLogs : succes (rien a traiter)");
+    RTLOG_INFO("[etx] EtxConsumerProcessLogs : succes (rien a traiter)");
   ctx.r3.u64 = 0;
 }
 
@@ -409,7 +409,7 @@ REX_HOOK_RAW(__imp__EtxConsumerProcessLogs) {
 //                          r7 = espace de travail ou 0, r8 = UINT* cbSrcBufferMin, r9 = HANDLE* sortie) ; 0 = succès.
 //   LDIDecompress(r3 = handle, r4 = source, r5 = taille source, r6 = destination, r7 = UINT* taille destination, entrée/sortie).
 //   LDIResetDecompression(r3 = handle), LDIDestroyDecompression(r3 = handle) ; 0 = succès.
-// Chaque poignée garde un décodeur LZX persistant (lzxd de libmspack, exporté par librexruntime) : fenêtre, R0-R2 et état de bloc
+// Chaque poignée garde un décodeur LZX persistant (lzxd de libmspack, exporté par libruntime) : fenêtre, R0-R2 et état de bloc
 // survivent d'un appel à l'autre. dashnui.xex enchaîne ainsi les morceaux de database.gmsodf (un cadre de 32 Ko par appel, sans
 // Reset) ; décodé appel par appel comme un flux indépendant, le 2e morceau échouait (« erreur LZX 11 », 24484 -> 32768 octets).
 // Les appelants de XAM remettent l'état à zéro entre deux blocs (Reset, ou Create/Destroy par bloc) : comportement inchangé.
@@ -469,11 +469,11 @@ uint32_t LdiRd32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]
 void LdiWr32(uint8_t* p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 }  // namespace
 
-REX_HOOK_RAW(__imp__LDICreateDecompression) {
+RT_HOOK_RAW(__imp__LDICreateDecompression) {
   const uint32_t cfg = ctx.r4.u32, out = ctx.r9.u32;
   const uint32_t window = cfg ? LdiRd32(base + cfg) : 0;
   if (!out || window < 0x8000u || window > 0x200000u || (window & (window - 1))) {
-    REXLOG_WARN("[ldi] LDICreateDecompression : paramètres refusés (fenêtre 0x{:X}, sortie {:08X})", window, out);
+    RTLOG_WARN("[ldi] LDICreateDecompression : paramètres refusés (fenêtre 0x{:X}, sortie {:08X})", window, out);
     ctx.r3.u64 = 1;  // MDI_ERROR_NOT_ENOUGH_MEMORY / échec
     return;
   }
@@ -487,18 +487,18 @@ REX_HOOK_RAW(__imp__LDICreateDecompression) {
   }
   LdiWr32(base + out, h);
   if (g_ldi_calls.fetch_add(1) < 4)
-    REXLOG_INFO("[ldi] LDICreateDecompression(fenêtre 0x{:X}) -> handle {:08X}", window, h);
+    RTLOG_INFO("[ldi] LDICreateDecompression(fenêtre 0x{:X}) -> handle {:08X}", window, h);
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__LDIDecompress) {
+RT_HOOK_RAW(__imp__LDIDecompress) {
   const uint32_t h = ctx.r3.u32, src = ctx.r4.u32, src_size = ctx.r5.u32, dst = ctx.r6.u32, pdst = ctx.r7.u32;
   const uint32_t dst_size = pdst ? LdiRd32(base + pdst) : 0;
   std::lock_guard<std::mutex> lock(g_ldi_mu);
   auto it = g_ldi.find(h);
   LdiState* st = it != g_ldi.end() ? it->second.get() : nullptr;
   if (!st || !src || !src_size || !dst || !dst_size || dst_size > LZX_FRAME_SIZE) {
-    REXLOG_WARN("[ldi] LDIDecompress(handle {:08X}, source {} octets, destination {} octets) : paramètres refusés", h, src_size,
+    RTLOG_WARN("[ldi] LDIDecompress(handle {:08X}, source {} octets, destination {} octets) : paramètres refusés", h, src_size,
                 dst_size);
     ctx.r3.u64 = 2;  // MDI_ERROR_BAD_PARAMETERS
     return;
@@ -525,7 +525,7 @@ REX_HOOK_RAW(__imp__LDIDecompress) {
   }
   if (rc != MSPACK_ERR_OK) {
     if (g_ldi_errors.fetch_add(1) < 8)
-      REXLOG_WARN("[ldi] LDIDecompress(handle {:08X}, {} -> {} octets) : erreur LZX {}", h, src_size, dst_size, rc);
+      RTLOG_WARN("[ldi] LDIDecompress(handle {:08X}, {} -> {} octets) : erreur LZX {}", h, src_size, dst_size, rc);
     if (st->lzx) {  // état inutilisable : le prochain appel repart d'un flux neuf
       lzxd_free(st->lzx);
       st->lzx = nullptr;
@@ -536,7 +536,7 @@ REX_HOOK_RAW(__imp__LDIDecompress) {
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__LDIResetDecompression) {
+RT_HOOK_RAW(__imp__LDIResetDecompression) {
   (void)base;
   std::lock_guard<std::mutex> lock(g_ldi_mu);
   auto it = g_ldi.find(ctx.r3.u32);
@@ -551,7 +551,7 @@ REX_HOOK_RAW(__imp__LDIResetDecompression) {
   ctx.r3.u64 = 0;
 }
 
-REX_HOOK_RAW(__imp__LDIDestroyDecompression) {
+RT_HOOK_RAW(__imp__LDIDestroyDecompression) {
   (void)base;
   std::lock_guard<std::mutex> lock(g_ldi_mu);
   g_ldi.erase(ctx.r3.u32);

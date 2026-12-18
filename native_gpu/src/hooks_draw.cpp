@@ -21,7 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <rex/system/kernel_state.h>
+#include <runtime/system/kernel_state.h>
 
 #include "guest_tex.h"
 #include "ngpu.h"
@@ -58,7 +58,7 @@ struct State {
   uint64_t draws = 0, skipped = 0;
 } g;
 
-uint8_t* GBase() { return rex::system::kernel_memory()->TranslateVirtual<uint8_t*>(0); }
+uint8_t* GBase() { return runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(0); }
 
 std::string ShaderDir() {
   const char* e = std::getenv("DASH_NGPU_SHADERS");
@@ -179,7 +179,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
   // 0xA/0xC/0xE... diffèrent (décalages de pages du runtime) et ne donnent pas toujours le même contenu.
   bool got = false;
   {
-    const uint8_t* src = rex::system::kernel_memory()->TranslatePhysical(PhysAddr(ti.base));
+    const uint8_t* src = runtime::system::kernel_memory()->TranslatePhysical(PhysAddr(ti.base));
     struct iovec lo{raw.data(), sz}, re{const_cast<uint8_t*>(src), sz};
     if (process_vm_readv(getpid(), &lo, 1, &re, 1, 0) == (ssize_t)sz) got = true;
   }

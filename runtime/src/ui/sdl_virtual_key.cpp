@@ -9,11 +9,11 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/ui/sdl_virtual_key.h>
+#include <runtime/ui/sdl_virtual_key.h>
 
 #include <cstdint>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 VirtualKey TranslateSDLScancode(SDL_Scancode scancode) {
   // Contiguous ranges in both encodings.
@@ -131,4 +131,4 @@ VirtualKey TranslateSDLScancode(SDL_Scancode scancode) {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

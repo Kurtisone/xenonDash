@@ -6,11 +6,11 @@
  * @license     BSD 3-Clause License
  */
 
-#include <rex/assert.h>
-#include <rex/chrono/clock.h>
-#include <rex/platform.h>
+#include <runtime/assert.h>
+#include <runtime/chrono/clock.h>
+#include <runtime/platform.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <sys/time.h>
 
@@ -18,7 +18,7 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <mach/mach_time.h>
 #endif
 
-namespace rex::chrono {
+namespace runtime::chrono {
 
 uint64_t Clock::host_tick_frequency_platform() {
 #ifdef __APPLE__
@@ -72,4 +72,4 @@ uint64_t Clock::QueryHostUptimeMillis() {
   return host_tick_count_platform() * 1000 / host_tick_frequency_platform();
 }
 
-}  // namespace rex::chrono
+}  // namespace runtime::chrono

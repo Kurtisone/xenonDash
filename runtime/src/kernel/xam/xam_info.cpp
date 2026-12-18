@@ -6,32 +6,32 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/module.h>
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/xenumerator.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/module.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/xenumerator.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 #include <windows.h>
 #endif
 
 #include <fmt/format.h>
 #include <fmt/xchar.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
-using namespace rex::system;
+using namespace runtime::system;
 
 u32 XamFeatureEnabled_entry(u32 unk) {
   return 0;
@@ -48,8 +48,8 @@ u32 XamGetOnlineSchema_entry() {
   static uint32_t schema_guest = 0;
 
   if (!schema_guest) {
-    schema_guest = REX_KERNEL_MEMORY()->SystemHeapAlloc(8 + sizeof(schema_bin));
-    auto schema = REX_KERNEL_MEMORY()->TranslateVirtual(schema_guest);
+    schema_guest = RT_KERNEL_MEMORY()->SystemHeapAlloc(8 + sizeof(schema_bin));
+    auto schema = RT_KERNEL_MEMORY()->TranslateVirtual(schema_guest);
     std::memcpy(schema + 8, schema_bin, sizeof(schema_bin));
     memory::store_and_swap<uint32_t>(schema + 0, schema_guest + 8);
     memory::store_and_swap<uint32_t>(schema + 4, sizeof(schema_bin));
@@ -59,7 +59,7 @@ u32 XamGetOnlineSchema_entry() {
   return schema_guest;
 }
 
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 static SYSTEMTIME xeGetLocalSystemTime(uint64_t filetime) {
   FILETIME t;
   t.dwHighDateTime = filetime >> 32;
@@ -77,11 +77,11 @@ void XamFormatDateString_entry(u32 unk, u64 filetime, mapped_void output_buffer,
   std::memset(output_buffer, 0, output_count * sizeof(char16_t));
 
 // TODO: implement this for other platforms
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   auto st = xeGetLocalSystemTime(filetime);
   // TODO: format this depending on users locale?
   auto str = fmt::format(u"{:02d}/{:02d}/{}", st.wMonth, st.wDay, st.wYear);
-  rex::string::copy_and_swap_truncating(output_buffer.as<char16_t*>(), str, output_count);
+  runtime::string::copy_and_swap_truncating(output_buffer.as<char16_t*>(), str, output_count);
 #else
   assert_always();
 #endif
@@ -91,11 +91,11 @@ void XamFormatTimeString_entry(u32 unk, u64 filetime, mapped_void output_buffer,
   std::memset(output_buffer, 0, output_count * sizeof(char16_t));
 
 // TODO: implement this for other platforms
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   auto st = xeGetLocalSystemTime(filetime);
   // TODO: format this depending on users locale?
   auto str = fmt::format(u"{:02d}:{:02d}", st.wHour, st.wMinute);
-  rex::string::copy_and_swap_truncating(output_buffer.as<char16_t*>(), str, output_count);
+  runtime::string::copy_and_swap_truncating(output_buffer.as<char16_t*>(), str, output_count);
 #else
   assert_always();
 #endif
@@ -107,12 +107,12 @@ u32 keXamBuildResourceLocator(uint64_t module, std::u16string_view container,
   std::u16string path;
   if (!module) {
     path = fmt::format(u"file://media:/{}.xzp#{}", container, resource);
-    REXKRNL_DEBUG("XamBuildResourceLocator({0}) returning locator to local file {0}.xzp",
-                  rex::string::to_utf8(container));
+    RTKRNL_DEBUG("XamBuildResourceLocator({0}) returning locator to local file {0}.xzp",
+                  runtime::string::to_utf8(container));
   } else {
     path = fmt::format(u"section://{:X},{}#{}", (uint32_t)module, container, resource);
   }
-  rex::string::copy_and_swap_truncating(buffer_ptr.as<char16_t*>(), path, buffer_count);
+  runtime::string::copy_and_swap_truncating(buffer_ptr.as<char16_t*>(), path, buffer_count);
   return 0;
 }
 
@@ -170,7 +170,7 @@ u32 XGetAVPack_entry() {
   // Other likely values are 3/4/8 for HDMI or something.
   // Games seem to use this as a PAL check - if the result is not 3/4/6/8
   // they explode with errors if not in PAL mode.
-  REXKRNL_IMPORT_RESULT("XGetAVPack", "6");
+  RTKRNL_IMPORT_RESULT("XGetAVPack", "6");
   return 6;
 }
 
@@ -201,7 +201,7 @@ u32 XGetLanguage_entry() {
 u32 XamGetCurrentTitleId_entry() {
   // NOTE(tomc): Switched this up to get title ID from executable module instead of runtime
   // (emulator)
-  auto module = REX_KERNEL_STATE()->GetExecutableModule();
+  auto module = RT_KERNEL_STATE()->GetExecutableModule();
   if (module) {
     return module->title_id();
   }
@@ -210,7 +210,7 @@ u32 XamGetCurrentTitleId_entry() {
 
 u32 XamGetExecutionId_entry(mapped_u32 info_ptr) {
   *info_ptr = 0;
-  auto module = REX_KERNEL_STATE()->GetExecutableModule();
+  auto module = RT_KERNEL_STATE()->GetExecutableModule();
 
   // GetOptHeader(u32*) renvoie bien une adresse invitée.
   uint32_t guest_hdr_ptr = 0;
@@ -224,7 +224,7 @@ u32 XamGetExecutionId_entry(mapped_u32 info_ptr) {
 }
 
 u32 XamLoaderSetLaunchData_entry(mapped_void data, u32 size) {
-  auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   auto& loader_data = xam->loader_data();
   loader_data.launch_data_present = size ? true : false;
   loader_data.launch_data.resize(size);
@@ -237,7 +237,7 @@ u32 XamLoaderGetLaunchDataSize_entry(mapped_u32 size_ptr) {
     return X_ERROR_INVALID_PARAMETER;
   }
 
-  auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   auto& loader_data = xam->loader_data();
   if (!loader_data.launch_data_present) {
     *size_ptr = 0;
@@ -249,7 +249,7 @@ u32 XamLoaderGetLaunchDataSize_entry(mapped_u32 size_ptr) {
 }
 
 u32 XamLoaderGetLaunchData_entry(mapped_void buffer_ptr, u32 buffer_size) {
-  auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
   auto& loader_data = xam->loader_data();
   if (!loader_data.launch_data_present) {
     return X_ERROR_NOT_FOUND;
@@ -261,7 +261,7 @@ u32 XamLoaderGetLaunchData_entry(mapped_void buffer_ptr, u32 buffer_size) {
 }
 
 void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
-  auto xam = REX_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<XamModule>("xam.xex");
 
   auto& loader_data = xam->loader_data();
   loader_data.launch_flags = flags;
@@ -272,10 +272,10 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
     if (path.empty()) {
       loader_data.launch_path = "game:\\default.xex";
     } else {
-      if (rex::string::utf8_find_name_from_guest_path(path) == path) {
-        path = rex::string::utf8_join_guest_paths(
-            rex::string::utf8_find_base_guest_path(
-                REX_KERNEL_STATE()->GetExecutableModule()->path()),
+      if (runtime::string::utf8_find_name_from_guest_path(path) == path) {
+        path = runtime::string::utf8_join_guest_paths(
+            runtime::string::utf8_find_base_guest_path(
+                RT_KERNEL_STATE()->GetExecutableModule()->path()),
             path);
       }
       loader_data.launch_path = path;
@@ -285,12 +285,12 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
   }
 
   // This function does not return.
-  REX_KERNEL_STATE()->TerminateTitle();
+  RT_KERNEL_STATE()->TerminateTitle();
 }
 
 void XamLoaderTerminateTitle_entry() {
   // This function does not return.
-  REX_KERNEL_STATE()->TerminateTitle();
+  RT_KERNEL_STATE()->TerminateTitle();
 }
 
 namespace {
@@ -298,7 +298,7 @@ constexpr uint32_t kXamAllocWorkspace = 0x10000000;
 constexpr uint32_t kXamAllocSystem = 0x04000000;
 }  // namespace
 
-// Renvoie des HRESULT console (rexglue f305a281 + 41259246). Nous n'avons qu'un seul tas
+// Renvoie des HRESULT console (runtime f305a281 + 41259246). Nous n'avons qu'un seul tas
 // (SystemHeap) : les indicateurs workspace et système y aboutissent tous deux.
 u32 XamAlloc_entry(u32 flags, u32 size, mapped_u32 out_ptr) {
   if (!out_ptr) {
@@ -310,7 +310,7 @@ u32 XamAlloc_entry(u32 flags, u32 size, mapped_u32 out_ptr) {
     return X_E_UNEXPECTED;
   }
 
-  uint32_t ptr = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
+  uint32_t ptr = RT_KERNEL_MEMORY()->SystemHeapAlloc(size);
   if (!ptr) {
     return X_E_OUTOFMEMORY;
   }
@@ -322,7 +322,7 @@ void XamFree_entry(mapped_u32 ptr) {
   if (!ptr.guest_address()) {
     return;
   }
-  REX_KERNEL_MEMORY()->SystemHeapFree(ptr.guest_address());
+  RT_KERNEL_MEMORY()->SystemHeapFree(ptr.guest_address());
 }
 
 u32 XamQueryLiveHiveW_entry(mapped_wstring name, mapped_void out_buf, u32 out_size,
@@ -344,41 +344,41 @@ u32 XamLoaderGetDvdTrayState_entry() { return 0; }
 u32 XamSwapDisc_entry(u32 disc_number) {
   // Stub for multi-disc games. Single-disc games (like Blue Dragon's reblue test)
   // don't need this, but the game may look it up dynamically via XexGetProcedureAddress.
-  REXKRNL_DEBUG("XamSwapDisc({}) - stub, returning success", (uint32_t)disc_number);
+  RTKRNL_DEBUG("XamSwapDisc({}) - stub, returning success", (uint32_t)disc_number);
   return X_STATUS_SUCCESS;
 }
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamFeatureEnabled, rex::kernel::xam::XamFeatureEnabled_entry)
-REX_EXPORT(__imp__XamGetOnlineSchema, rex::kernel::xam::XamGetOnlineSchema_entry)
-REX_EXPORT(__imp__XamFormatDateString, rex::kernel::xam::XamFormatDateString_entry)
-REX_EXPORT(__imp__XamFormatTimeString, rex::kernel::xam::XamFormatTimeString_entry)
-REX_EXPORT(__imp__XamBuildResourceLocator, rex::kernel::xam::XamBuildResourceLocator_entry)
-REX_EXPORT(__imp__XamBuildGamercardResourceLocator,
-           rex::kernel::xam::XamBuildGamercardResourceLocator_entry)
-REX_EXPORT(__imp__XamBuildSharedSystemResourceLocator,
-           rex::kernel::xam::XamBuildSharedSystemResourceLocator_entry)
-REX_EXPORT(__imp__XamBuildLegacySystemResourceLocator,
-           rex::kernel::xam::XamBuildLegacySystemResourceLocator_entry)
-REX_EXPORT(__imp__XamBuildXamResourceLocator, rex::kernel::xam::XamBuildXamResourceLocator_entry)
-REX_EXPORT(__imp__XamGetSystemVersion, rex::kernel::xam::XamGetSystemVersion_entry)
-REX_EXPORT(__imp__XCustomRegisterDynamicActions,
-           rex::kernel::xam::XCustomRegisterDynamicActions_entry)
-REX_EXPORT(__imp__XGetAVPack, rex::kernel::xam::XGetAVPack_entry)
-REX_EXPORT(__imp__XGetGameRegion, rex::kernel::xam::XGetGameRegion_entry)
-REX_EXPORT(__imp__XGetLanguage, rex::kernel::xam::XGetLanguage_entry)
-REX_EXPORT(__imp__XamGetCurrentTitleId, rex::kernel::xam::XamGetCurrentTitleId_entry)
-REX_EXPORT(__imp__XamGetExecutionId, rex::kernel::xam::XamGetExecutionId_entry)
-REX_EXPORT(__imp__XamLoaderSetLaunchData, rex::kernel::xam::XamLoaderSetLaunchData_entry)
-REX_EXPORT(__imp__XamLoaderGetLaunchDataSize, rex::kernel::xam::XamLoaderGetLaunchDataSize_entry)
-REX_EXPORT(__imp__XamLoaderGetLaunchData, rex::kernel::xam::XamLoaderGetLaunchData_entry)
-REX_EXPORT(__imp__XamLoaderLaunchTitle, rex::kernel::xam::XamLoaderLaunchTitle_entry)
-REX_EXPORT(__imp__XamLoaderTerminateTitle, rex::kernel::xam::XamLoaderTerminateTitle_entry)
-REX_EXPORT(__imp__XamAlloc, rex::kernel::xam::XamAlloc_entry)
-REX_EXPORT(__imp__XamFree, rex::kernel::xam::XamFree_entry)
-REX_EXPORT(__imp__XamQueryLiveHiveW, rex::kernel::xam::XamQueryLiveHiveW_entry)
-REX_EXPORT(__imp__XamLoaderGetDvdTrayState, rex::kernel::xam::XamLoaderGetDvdTrayState_entry)
-REX_EXPORT(__imp__XamSwapDisc, rex::kernel::xam::XamSwapDisc_entry)
+RT_EXPORT(__imp__XamFeatureEnabled, runtime::kernel::xam::XamFeatureEnabled_entry)
+RT_EXPORT(__imp__XamGetOnlineSchema, runtime::kernel::xam::XamGetOnlineSchema_entry)
+RT_EXPORT(__imp__XamFormatDateString, runtime::kernel::xam::XamFormatDateString_entry)
+RT_EXPORT(__imp__XamFormatTimeString, runtime::kernel::xam::XamFormatTimeString_entry)
+RT_EXPORT(__imp__XamBuildResourceLocator, runtime::kernel::xam::XamBuildResourceLocator_entry)
+RT_EXPORT(__imp__XamBuildGamercardResourceLocator,
+           runtime::kernel::xam::XamBuildGamercardResourceLocator_entry)
+RT_EXPORT(__imp__XamBuildSharedSystemResourceLocator,
+           runtime::kernel::xam::XamBuildSharedSystemResourceLocator_entry)
+RT_EXPORT(__imp__XamBuildLegacySystemResourceLocator,
+           runtime::kernel::xam::XamBuildLegacySystemResourceLocator_entry)
+RT_EXPORT(__imp__XamBuildXamResourceLocator, runtime::kernel::xam::XamBuildXamResourceLocator_entry)
+RT_EXPORT(__imp__XamGetSystemVersion, runtime::kernel::xam::XamGetSystemVersion_entry)
+RT_EXPORT(__imp__XCustomRegisterDynamicActions,
+           runtime::kernel::xam::XCustomRegisterDynamicActions_entry)
+RT_EXPORT(__imp__XGetAVPack, runtime::kernel::xam::XGetAVPack_entry)
+RT_EXPORT(__imp__XGetGameRegion, runtime::kernel::xam::XGetGameRegion_entry)
+RT_EXPORT(__imp__XGetLanguage, runtime::kernel::xam::XGetLanguage_entry)
+RT_EXPORT(__imp__XamGetCurrentTitleId, runtime::kernel::xam::XamGetCurrentTitleId_entry)
+RT_EXPORT(__imp__XamGetExecutionId, runtime::kernel::xam::XamGetExecutionId_entry)
+RT_EXPORT(__imp__XamLoaderSetLaunchData, runtime::kernel::xam::XamLoaderSetLaunchData_entry)
+RT_EXPORT(__imp__XamLoaderGetLaunchDataSize, runtime::kernel::xam::XamLoaderGetLaunchDataSize_entry)
+RT_EXPORT(__imp__XamLoaderGetLaunchData, runtime::kernel::xam::XamLoaderGetLaunchData_entry)
+RT_EXPORT(__imp__XamLoaderLaunchTitle, runtime::kernel::xam::XamLoaderLaunchTitle_entry)
+RT_EXPORT(__imp__XamLoaderTerminateTitle, runtime::kernel::xam::XamLoaderTerminateTitle_entry)
+RT_EXPORT(__imp__XamAlloc, runtime::kernel::xam::XamAlloc_entry)
+RT_EXPORT(__imp__XamFree, runtime::kernel::xam::XamFree_entry)
+RT_EXPORT(__imp__XamQueryLiveHiveW, runtime::kernel::xam::XamQueryLiveHiveW_entry)
+RT_EXPORT(__imp__XamLoaderGetDvdTrayState, runtime::kernel::xam::XamLoaderGetDvdTrayState_entry)
+RT_EXPORT(__imp__XamSwapDisc, runtime::kernel::xam::XamSwapDisc_entry)

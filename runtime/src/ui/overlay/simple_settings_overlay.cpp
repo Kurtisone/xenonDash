@@ -9,7 +9,7 @@
  * Fully navigable with a controller (dpad/left stick, A/B/X/Y, LB/RB),
  * keyboard (arrows/Enter/Esc/Q/E/R/F) and mouse.
  */
-#include <rex/ui/overlay/simple_settings_overlay.h>
+#include <runtime/ui/overlay/simple_settings_overlay.h>
 
 #include <algorithm>
 #include <array>
@@ -24,15 +24,15 @@
 #include <vector>
 
 #include <imgui.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/audio/audio_driver.h>
-#include <rex/platform.h>
-#include <rex/ui/presenter.h>
-#include <rex/ui/window.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/audio/audio_driver.h>
+#include <runtime/platform.h>
+#include <runtime/ui/presenter.h>
+#include <runtime/ui/window.h>
 #include <toml++/toml.hpp>
 
-namespace rex::ui {
+namespace runtime::ui {
 namespace {
 
 constexpr std::array<int32_t, 3> kResolutionScales = {1, 2, 3};
@@ -209,7 +209,7 @@ constexpr ImU32 kColLegendLabel = IM_COL32(228, 236, 235, 255);
 constexpr ImU32 kColWhite = IM_COL32(255, 255, 255, 255);
 
 bool HasCvar(std::string_view name) {
-  return rex::cvar::GetFlagInfo(name) != nullptr;
+  return runtime::cvar::GetFlagInfo(name) != nullptr;
 }
 
 std::vector<std::string_view> GetSimpleSettingsCvars() {
@@ -273,7 +273,7 @@ int DeviceIndexFromCvar(const GraphicsDeviceList& device_list) {
   if (device_list.device_names.empty() || !HasCvar(device_list.cvar_name)) {
     return 0;
   }
-  int32_t current = rex::cvar::Query<int32_t>(device_list.cvar_name);
+  int32_t current = runtime::cvar::Query<int32_t>(device_list.cvar_name);
   if (current >= 0 && current < static_cast<int32_t>(device_list.device_names.size())) {
     return current;
   }
@@ -296,7 +296,7 @@ int ResolutionIndexFromScale(int32_t scale) {
 }
 
 int ResolutionIndexFromCvar() {
-  return ResolutionIndexFromScale(rex::cvar::Query<int32_t>("resolution_scale"));
+  return ResolutionIndexFromScale(runtime::cvar::Query<int32_t>("resolution_scale"));
 }
 
 bool HasHostFrameCapCvars() {
@@ -315,7 +315,7 @@ bool HasHostFrameCapCvars() {
 // is active; otherwise fall back to the host present limiter.
 bool UseGuestFrameCap() {
   return HasCvar("skate3_guest_fps_cap") && HasCvar("skate3_native_render") &&
-         rex::cvar::Query<bool>("skate3_native_render");
+         runtime::cvar::Query<bool>("skate3_native_render");
 }
 
 bool HasFrameCapControl() {
@@ -353,14 +353,14 @@ int FrameCapIndexFromRate(double rate) {
 }
 
 int FrameCapIndexFromCvar() {
-  if (FrameCapHasAuto() && rex::cvar::Query<bool>("skate3_guest_fps_cap_auto")) {
+  if (FrameCapHasAuto() && runtime::cvar::Query<bool>("skate3_guest_fps_cap_auto")) {
     return 0;
   }
   double current = 0.0;
   if (UseGuestFrameCap()) {
-    current = rex::cvar::Query<double>("skate3_guest_fps_cap");
-  } else if (HasHostFrameCapCvars() && rex::cvar::Query<bool>("d3d12_present_frame_limiter")) {
-    current = rex::cvar::Query<double>("d3d12_present_frame_limiter_fps");
+    current = runtime::cvar::Query<double>("skate3_guest_fps_cap");
+  } else if (HasHostFrameCapCvars() && runtime::cvar::Query<bool>("d3d12_present_frame_limiter")) {
+    current = runtime::cvar::Query<double>("d3d12_present_frame_limiter_fps");
   }
   return FrameCapIndexFromRate(current);
 }
@@ -373,7 +373,7 @@ float FieldOfViewFromCvar() {
   if (!HasFieldOfViewCvar()) {
     return 60.0f;
   }
-  return float(std::clamp(rex::cvar::Query<double>("skate3_field_of_view"), 40.0, 120.0));
+  return float(std::clamp(runtime::cvar::Query<double>("skate3_field_of_view"), 40.0, 120.0));
 }
 
 bool HasMsaaCvar() { return HasCvar("skate3_native_render_scene_msaa"); }
@@ -392,7 +392,7 @@ int MsaaIndexFromCvar() {
   if (!HasMsaaCvar()) {
     return 2;
   }
-  return MsaaIndexFromSamples(rex::cvar::Query<int32_t>("skate3_native_render_scene_msaa"));
+  return MsaaIndexFromSamples(runtime::cvar::Query<int32_t>("skate3_native_render_scene_msaa"));
 }
 
 bool HasShadowQualityCvars() {
@@ -421,8 +421,8 @@ int ShadowQualityIndexFromCvar() {
     return 1;
   }
   return ShadowQualityIndexFrom(
-      rex::cvar::Query<bool>("skate3_native_render_scene_shadows"),
-      rex::cvar::Query<int32_t>("skate3_native_render_scene_shadow_tile"));
+      runtime::cvar::Query<bool>("skate3_native_render_scene_shadows"),
+      runtime::cvar::Query<int32_t>("skate3_native_render_scene_shadow_tile"));
 }
 
 bool HasStaticShadowCvars() {
@@ -445,7 +445,7 @@ int StaticShadowResIndexFromCvar() {
     return 2;
   }
   return StaticShadowResIndexFrom(
-      rex::cvar::Query<int32_t>("skate3_native_render_scene_shadow_static_size"));
+      runtime::cvar::Query<int32_t>("skate3_native_render_scene_shadow_static_size"));
 }
 
 bool HasDrawDistanceCvars() {
@@ -472,7 +472,7 @@ int DrawDistanceIndexFromCvar() {
     return 0;
   }
   return NearestValueIndex(kDrawDistanceScales,
-                           rex::cvar::Query<double>("skate3_draw_distance_scale"));
+                           runtime::cvar::Query<double>("skate3_draw_distance_scale"));
 }
 
 int StreamProbeIndexFromCvar() {
@@ -481,21 +481,21 @@ int StreamProbeIndexFromCvar() {
   }
   return NearestValueIndex(
       kStreamProbeRadii,
-      rex::cvar::Query<double>("skate3_draw_distance_stream_probe"));
+      runtime::cvar::Query<double>("skate3_draw_distance_stream_probe"));
 }
 
 // The native/emulated renderer choice only means anything while the native
 // hook layer (skate3_native_render, restart-scoped) is active.
 bool HasRendererChoice() {
   return HasCvar("skate3_native_render_scene") && HasCvar("skate3_native_render") &&
-         rex::cvar::Query<bool>("skate3_native_render");
+         runtime::cvar::Query<bool>("skate3_native_render");
 }
 
 int MonitorIndexFromCvar() {
   if (!HasCvar("monitor")) {
     return 0;
   }
-  return std::clamp(rex::cvar::Query<int32_t>("monitor"), 0,
+  return std::clamp(runtime::cvar::Query<int32_t>("monitor"), 0,
                     static_cast<int>(kMonitorLabels.size()) - 1);
 }
 
@@ -513,7 +513,7 @@ int AudioBufferIndexFromCvar() {
   if (!HasCvar("audio_device_sample_frames")) {
     return 0;
   }
-  return AudioBufferIndexFromFrames(rex::cvar::Query<int32_t>("audio_device_sample_frames"));
+  return AudioBufferIndexFromFrames(runtime::cvar::Query<int32_t>("audio_device_sample_frames"));
 }
 
 int LanguageIndexFromCvar() {
@@ -521,7 +521,7 @@ int LanguageIndexFromCvar() {
     return 0;
   }
   // XLanguage ids are 1-based (1 = English .. 12 = Russian).
-  return std::clamp(static_cast<int>(rex::cvar::Query<uint32_t>("user_language")), 1,
+  return std::clamp(static_cast<int>(runtime::cvar::Query<uint32_t>("user_language")), 1,
                     static_cast<int>(kLanguageLabels.size())) -
          1;
 }
@@ -530,7 +530,7 @@ int LanguageIndexFromCvar() {
 // "custom" (a hand-edited spec the presets don't cover - kept as an extra
 // option so opening the menu never silently rewrites it).
 int MenuChordIndexFromCvar(std::string* custom_spec) {
-  std::string current = rex::cvar::Query<std::string>("menu_chord");
+  std::string current = runtime::cvar::Query<std::string>("menu_chord");
   for (int i = 0; i < static_cast<int>(kMenuChordSpecs.size()); ++i) {
     if (current == kMenuChordSpecs[i]) {
       return i;
@@ -545,7 +545,7 @@ int MenuChordIndexFromCvar(std::string* custom_spec) {
 // ---- CVar default parsing (Y / R "reset to default") ----------------------
 
 std::optional<std::string> CvarDefault(std::string_view name) {
-  const auto* info = rex::cvar::GetFlagInfo(name);
+  const auto* info = runtime::cvar::GetFlagInfo(name);
   if (!info) {
     return std::nullopt;
   }
@@ -575,13 +575,13 @@ void CopyToBuffer(char* buffer, size_t buffer_size, const std::string& value) {
 }
 
 void SetBoolCvar(std::string_view name, bool value) {
-  rex::cvar::SetFlagByName(name, value ? "true" : "false");
+  runtime::cvar::SetFlagByName(name, value ? "true" : "false");
 }
 
 // The Controller Backend row is Windows-only: every other platform always
 // runs the SDL input driver, so there is nothing to choose.
 bool HasInputBackendChoice() {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
   return HasCvar("input_backend");
 #else
   return false;
@@ -590,7 +590,7 @@ bool HasInputBackendChoice() {
 
 // 0 = XInput, 1 = SDL.
 int InputBackendIndexFromCvar() {
-  return rex::cvar::Query<std::string>("input_backend") == "sdl" ? 1 : 0;
+  return runtime::cvar::Query<std::string>("input_backend") == "sdl" ? 1 : 0;
 }
 
 // The Graphics API row only exists on builds with both backends compiled in;
@@ -603,7 +603,7 @@ bool HasGraphicsApiChoice() {
 // 0 = Direct3D 12, 1 = Vulkan. "auto" reads as the backend actually running,
 // so the row reflects reality even after a startup fallback.
 int GraphicsApiIndexFromCvar() {
-  const std::string value = rex::cvar::Query<std::string>("gpu_backend");
+  const std::string value = runtime::cvar::Query<std::string>("gpu_backend");
   if (value == "vulkan") {
     return 1;
   }
@@ -615,10 +615,10 @@ int GraphicsApiIndexFromCvar() {
 
 bool TearingFromCvar() {
   if (HasCvar("d3d12_allow_variable_refresh_rate_and_tearing")) {
-    return rex::cvar::Query<bool>("d3d12_allow_variable_refresh_rate_and_tearing");
+    return runtime::cvar::Query<bool>("d3d12_allow_variable_refresh_rate_and_tearing");
   }
   if (HasCvar("vulkan_allow_present_mode_immediate")) {
-    return rex::cvar::Query<bool>("vulkan_allow_present_mode_immediate");
+    return runtime::cvar::Query<bool>("vulkan_allow_present_mode_immediate");
   }
   return false;
 }
@@ -902,7 +902,7 @@ struct LegendGlyph {
 }  // namespace
 
 void SaveSimpleSettingsConfig(const std::filesystem::path& config_path) {
-  rex::cvar::SaveConfigValues(config_path, GetSimpleSettingsCvars());
+  runtime::cvar::SaveConfigValues(config_path, GetSimpleSettingsCvars());
 }
 
 void EnsureSimpleSettingsConfig(const std::filesystem::path& config_path) {
@@ -1015,7 +1015,7 @@ void SimpleSettingsDialog::LoadSettingsFromCvars() {
   resolution_scale_index_ = ResolutionIndexFromCvar();
   frame_cap_index_ = FrameCapIndexFromCvar();
   aspect_ratio_index_ =
-      HasCvar("skate3_ultrawide") && rex::cvar::Query<bool>("skate3_ultrawide") ? 1 : 0;
+      HasCvar("skate3_ultrawide") && runtime::cvar::Query<bool>("skate3_ultrawide") ? 1 : 0;
   msaa_index_ = MsaaIndexFromCvar();
   shadow_quality_index_ = ShadowQualityIndexFromCvar();
   static_shadow_res_index_ = StaticShadowResIndexFromCvar();
@@ -1023,37 +1023,37 @@ void SimpleSettingsDialog::LoadSettingsFromCvars() {
   audio_buffer_index_ = AudioBufferIndexFromCvar();
   language_index_ = LanguageIndexFromCvar();
   field_of_view_ = FieldOfViewFromCvar();
-  fullscreen_ = rex::cvar::Query<bool>("fullscreen");
-  vsync_ = rex::cvar::Query<bool>("vsync");
+  fullscreen_ = runtime::cvar::Query<bool>("fullscreen");
+  vsync_ = runtime::cvar::Query<bool>("vsync");
   tearing_ = TearingFromCvar();
-  mnk_mode_ = rex::cvar::Query<bool>("mnk_mode");
-  mnk_capture_mouse_ = rex::cvar::Query<bool>("mnk_capture_mouse");
+  mnk_mode_ = runtime::cvar::Query<bool>("mnk_mode");
+  mnk_capture_mouse_ = runtime::cvar::Query<bool>("mnk_capture_mouse");
   renderer_native_ =
-      HasCvar("skate3_native_render_scene") && rex::cvar::Query<bool>("skate3_native_render_scene");
+      HasCvar("skate3_native_render_scene") && runtime::cvar::Query<bool>("skate3_native_render_scene");
   ssao_ = HasCvar("skate3_native_render_scene_ssao") &&
-          rex::cvar::Query<bool>("skate3_native_render_scene_ssao");
+          runtime::cvar::Query<bool>("skate3_native_render_scene_ssao");
   static_shadows_ =
       HasCvar("skate3_native_render_scene_shadow_static_casters") &&
-      rex::cvar::Query<bool>("skate3_native_render_scene_shadow_static_casters");
+      runtime::cvar::Query<bool>("skate3_native_render_scene_shadow_static_casters");
   shadow_pcss_ = HasCvar("skate3_native_render_scene_shadow_pcss") &&
-                 rex::cvar::Query<bool>("skate3_native_render_scene_shadow_pcss");
+                 runtime::cvar::Query<bool>("skate3_native_render_scene_shadow_pcss");
   bloom_ = HasCvar("skate3_native_render_scene_bloom") &&
-           rex::cvar::Query<bool>("skate3_native_render_scene_bloom");
+           runtime::cvar::Query<bool>("skate3_native_render_scene_bloom");
   // The volumetric row drives the shafts + haze pair; either one on shows
   // as On so toggling Off always disables both.
   volumetrics_ = (HasCvar("skate3_native_render_scene_shafts") &&
-                  rex::cvar::Query<bool>("skate3_native_render_scene_shafts")) ||
+                  runtime::cvar::Query<bool>("skate3_native_render_scene_shafts")) ||
                  (HasCvar("skate3_native_render_scene_haze") &&
-                  rex::cvar::Query<bool>("skate3_native_render_scene_haze"));
+                  runtime::cvar::Query<bool>("skate3_native_render_scene_haze"));
   draw_distance_index_ = DrawDistanceIndexFromCvar();
   stream_probe_index_ = StreamProbeIndexFromCvar();
   mode_indicator_ = HasCvar("skate3_native_render_mode_indicator") &&
-                    rex::cvar::Query<bool>("skate3_native_render_mode_indicator");
-  fps_counter_ = HasCvar("show_fps_counter") && rex::cvar::Query<bool>("show_fps_counter");
-  audio_mute_ = HasCvar("audio_mute") && rex::cvar::Query<bool>("audio_mute");
-  rumble_ = HasCvar("hid_rumble_enabled") && rex::cvar::Query<bool>("hid_rumble_enabled");
+                    runtime::cvar::Query<bool>("skate3_native_render_mode_indicator");
+  fps_counter_ = HasCvar("show_fps_counter") && runtime::cvar::Query<bool>("show_fps_counter");
+  audio_mute_ = HasCvar("audio_mute") && runtime::cvar::Query<bool>("audio_mute");
+  rumble_ = HasCvar("hid_rumble_enabled") && runtime::cvar::Query<bool>("hid_rumble_enabled");
   mnk_sensitivity_ = HasCvar("mnk_sensitivity")
-                         ? float(std::clamp(rex::cvar::Query<double>("mnk_sensitivity"), 0.1, 5.0))
+                         ? float(std::clamp(runtime::cvar::Query<double>("mnk_sensitivity"), 0.1, 5.0))
                          : 1.0f;
   chord_custom_.clear();
   chord_index_ = HasCvar("menu_chord") ? MenuChordIndexFromCvar(&chord_custom_) : 0;
@@ -1066,7 +1066,7 @@ bool SimpleSettingsDialog::HasSettingsChanges() const {
          resolution_scale_index_ != ResolutionIndexFromCvar() ||
          frame_cap_index_ != FrameCapIndexFromCvar() ||
          (HasCvar("skate3_ultrawide") &&
-          (aspect_ratio_index_ != 0) != rex::cvar::Query<bool>("skate3_ultrawide")) ||
+          (aspect_ratio_index_ != 0) != runtime::cvar::Query<bool>("skate3_ultrawide")) ||
          (HasMsaaCvar() && msaa_index_ != MsaaIndexFromCvar()) ||
          (HasShadowQualityCvars() && shadow_quality_index_ != ShadowQualityIndexFromCvar()) ||
          (HasStaticShadowCvars() &&
@@ -1075,11 +1075,11 @@ bool SimpleSettingsDialog::HasSettingsChanges() const {
          (HasCvar("audio_device_sample_frames") &&
           audio_buffer_index_ != AudioBufferIndexFromCvar()) ||
          (HasCvar("user_language") && language_index_ != LanguageIndexFromCvar()) ||
-         fullscreen_ != rex::cvar::Query<bool>("fullscreen") ||
-         vsync_ != rex::cvar::Query<bool>("vsync") ||
+         fullscreen_ != runtime::cvar::Query<bool>("fullscreen") ||
+         vsync_ != runtime::cvar::Query<bool>("vsync") ||
          tearing_ != TearingFromCvar() ||
-         mnk_mode_ != rex::cvar::Query<bool>("mnk_mode") ||
-         mnk_capture_mouse_ != rex::cvar::Query<bool>("mnk_capture_mouse");
+         mnk_mode_ != runtime::cvar::Query<bool>("mnk_mode") ||
+         mnk_capture_mouse_ != runtime::cvar::Query<bool>("mnk_capture_mouse");
 }
 
 void SimpleSettingsDialog::Toggle() {
@@ -1141,22 +1141,22 @@ void SimpleSettingsDialog::SaveVideo() {
   // Written only when the selection changed, so an untouched row keeps the
   // cvar on "auto".
   if (HasGraphicsApiChoice() && graphics_api_index_ != GraphicsApiIndexFromCvar()) {
-    rex::cvar::SetFlagByName("gpu_backend", graphics_api_index_ == 1 ? "vulkan" : "d3d12");
+    runtime::cvar::SetFlagByName("gpu_backend", graphics_api_index_ == 1 ? "vulkan" : "d3d12");
   }
   if (!device_list_.device_names.empty() && HasCvar(device_list_.cvar_name)) {
     device_index_ = std::clamp(device_index_, 0,
                                static_cast<int>(device_list_.device_names.size()) - 1);
     // Selecting the device automatic selection already picked keeps the cvar
     // automatic, so new hardware still re-picks the best adapter.
-    rex::cvar::SetFlagByName(device_list_.cvar_name,
+    runtime::cvar::SetFlagByName(device_list_.cvar_name,
                              device_index_ == device_list_.active_index
                                  ? "-1"
                                  : std::to_string(device_index_));
   }
   const auto scale = std::to_string(kResolutionScales[resolution_scale_index_]);
-  rex::cvar::SetFlagByName("resolution_scale", scale);
-  rex::cvar::SetFlagByName("draw_resolution_scale_x", scale);
-  rex::cvar::SetFlagByName("draw_resolution_scale_y", scale);
+  runtime::cvar::SetFlagByName("resolution_scale", scale);
+  runtime::cvar::SetFlagByName("draw_resolution_scale_x", scale);
+  runtime::cvar::SetFlagByName("draw_resolution_scale_y", scale);
   if (UseGuestFrameCap()) {
     const int rate_base = FrameCapRateBaseIndex();
     if (FrameCapHasAuto()) {
@@ -1168,7 +1168,7 @@ void SimpleSettingsDialog::SaveVideo() {
         frame_cap_index_ >= rate_base && frame_cap_index_ < FrameCapUnlimitedIndex()
             ? kFrameCapRates[frame_cap_index_ - rate_base]
             : 0.0;
-    rex::cvar::SetFlagByName("skate3_guest_fps_cap", std::to_string(cap_fps));
+    runtime::cvar::SetFlagByName("skate3_guest_fps_cap", std::to_string(cap_fps));
     // Never run both pacers: the host limiter waits on the paint thread
     // without backpressuring the guest, so presents drop frames on an
     // irregular beat: the judder the guest cap exists to remove.
@@ -1179,7 +1179,7 @@ void SimpleSettingsDialog::SaveVideo() {
     const bool capped = frame_cap_index_ < FrameCapUnlimitedIndex();
     SetBoolCvar("d3d12_present_frame_limiter", capped);
     if (capped) {
-      rex::cvar::SetFlagByName(
+      runtime::cvar::SetFlagByName(
           "d3d12_present_frame_limiter_fps",
           std::to_string(kFrameCapRates[frame_cap_index_ - FrameCapRateBaseIndex()]));
     }
@@ -1189,11 +1189,11 @@ void SimpleSettingsDialog::SaveVideo() {
     SetBoolCvar("skate3_ultrawide", aspect_ratio_index_ != 0);
   }
   if (HasFieldOfViewCvar()) {
-    rex::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
+    runtime::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
   }
   if (HasMsaaCvar()) {
     msaa_index_ = std::clamp(msaa_index_, 0, static_cast<int>(kMsaaSamples.size()) - 1);
-    rex::cvar::SetFlagByName("skate3_native_render_scene_msaa",
+    runtime::cvar::SetFlagByName("skate3_native_render_scene_msaa",
                              std::to_string(kMsaaSamples[msaa_index_]));
   }
   if (HasShadowQualityCvars()) {
@@ -1201,7 +1201,7 @@ void SimpleSettingsDialog::SaveVideo() {
         std::clamp(shadow_quality_index_, 0, static_cast<int>(kShadowQualityTiles.size()) - 1);
     SetBoolCvar("skate3_native_render_scene_shadows", shadow_quality_index_ != 0);
     if (shadow_quality_index_ != 0) {
-      rex::cvar::SetFlagByName("skate3_native_render_scene_shadow_tile",
+      runtime::cvar::SetFlagByName("skate3_native_render_scene_shadow_tile",
                                std::to_string(kShadowQualityTiles[shadow_quality_index_]));
     }
   }
@@ -1209,24 +1209,24 @@ void SimpleSettingsDialog::SaveVideo() {
     static_shadow_res_index_ = std::clamp(
         static_shadow_res_index_, 0,
         static_cast<int>(kStaticShadowResSizes.size()) - 1);
-    rex::cvar::SetFlagByName(
+    runtime::cvar::SetFlagByName(
         "skate3_native_render_scene_shadow_static_size",
         std::to_string(kStaticShadowResSizes[static_shadow_res_index_]));
   }
   if (HasCvar("monitor")) {
     monitor_index_ = std::clamp(monitor_index_, 0, static_cast<int>(kMonitorLabels.size()) - 1);
-    rex::cvar::SetFlagByName("monitor", std::to_string(monitor_index_));
+    runtime::cvar::SetFlagByName("monitor", std::to_string(monitor_index_));
   }
   if (HasCvar("audio_device_sample_frames")) {
     audio_buffer_index_ =
         std::clamp(audio_buffer_index_, 0, static_cast<int>(kAudioBufferFrames.size()) - 1);
-    rex::cvar::SetFlagByName("audio_device_sample_frames",
+    runtime::cvar::SetFlagByName("audio_device_sample_frames",
                              std::to_string(kAudioBufferFrames[audio_buffer_index_]));
   }
   if (HasCvar("user_language")) {
     language_index_ =
         std::clamp(language_index_, 0, static_cast<int>(kLanguageLabels.size()) - 1);
-    rex::cvar::SetFlagByName("user_language", std::to_string(language_index_ + 1));
+    runtime::cvar::SetFlagByName("user_language", std::to_string(language_index_ + 1));
   }
   SetBoolCvar("vsync", vsync_);
   SetTearingCvars(tearing_);
@@ -1353,7 +1353,7 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         if (FrameCapHasAuto()) {
           // Same policy the guest pacer applies (see Window::AutoFrameCapHz).
           const float auto_cap =
-              rex::ui::Window::AutoFrameCapHz(rex::ui::Window::CachedDisplayRefreshHz());
+              runtime::ui::Window::AutoFrameCapHz(runtime::ui::Window::CachedDisplayRefreshHz());
           row.options.push_back(
               auto_cap > 0.0f
                   ? "Auto (" + std::to_string(int(auto_cap)) + " FPS)"
@@ -1681,8 +1681,8 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
           value = std::clamp(value, 0,
                              static_cast<int>(kDrawDistanceScales.size()) - 1);
           const std::string scale = std::to_string(kDrawDistanceScales[value]);
-          rex::cvar::SetFlagByName("skate3_draw_distance_scale", scale);
-          rex::cvar::SetFlagByName("skate3_lod_distance_scale", scale);
+          runtime::cvar::SetFlagByName("skate3_draw_distance_scale", scale);
+          runtime::cvar::SetFlagByName("skate3_lod_distance_scale", scale);
           SaveSimpleSettingsConfig(config_path_);
         };
         row.reset = [this] {
@@ -1691,8 +1691,8 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
               CvarDefaultDouble("skate3_draw_distance_scale", 2.0));
           const std::string scale =
               std::to_string(kDrawDistanceScales[draw_distance_index_]);
-          rex::cvar::SetFlagByName("skate3_draw_distance_scale", scale);
-          rex::cvar::SetFlagByName("skate3_lod_distance_scale", scale);
+          runtime::cvar::SetFlagByName("skate3_draw_distance_scale", scale);
+          runtime::cvar::SetFlagByName("skate3_lod_distance_scale", scale);
           SaveSimpleSettingsConfig(config_path_);
         };
         rows.push_back(std::move(row));
@@ -1713,7 +1713,7 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.on_enum_change = [this](int value) {
           value = std::clamp(value, 0,
                              static_cast<int>(kStreamProbeRadii.size()) - 1);
-          rex::cvar::SetFlagByName("skate3_draw_distance_stream_probe",
+          runtime::cvar::SetFlagByName("skate3_draw_distance_stream_probe",
                                    std::to_string(kStreamProbeRadii[value]));
           SaveSimpleSettingsConfig(config_path_);
         };
@@ -1721,7 +1721,7 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
           stream_probe_index_ = NearestValueIndex(
               kStreamProbeRadii,
               CvarDefaultDouble("skate3_draw_distance_stream_probe", 0.0));
-          rex::cvar::SetFlagByName(
+          runtime::cvar::SetFlagByName(
               "skate3_draw_distance_stream_probe",
               std::to_string(kStreamProbeRadii[stream_probe_index_]));
           SaveSimpleSettingsConfig(config_path_);
@@ -1741,11 +1741,11 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.fmt = "%.0f";
         row.on_value_change = [this] {
           field_of_view_ = std::clamp(field_of_view_, 40.0f, 120.0f);
-          rex::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
+          runtime::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
         };
         row.reset = [this] {
           field_of_view_ = float(CvarDefaultDouble("skate3_field_of_view", 60.0));
-          rex::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
+          runtime::cvar::SetFlagByName("skate3_field_of_view", std::to_string(field_of_view_));
           SaveSimpleSettingsConfig(config_path_);
         };
         rows.push_back(std::move(row));
@@ -1834,11 +1834,11 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.fmt = "%.1f";
         row.on_value_change = [this] {
           mnk_sensitivity_ = std::clamp(mnk_sensitivity_, 0.1f, 5.0f);
-          rex::cvar::SetFlagByName("mnk_sensitivity", std::to_string(mnk_sensitivity_));
+          runtime::cvar::SetFlagByName("mnk_sensitivity", std::to_string(mnk_sensitivity_));
         };
         row.reset = [this] {
           mnk_sensitivity_ = float(CvarDefaultDouble("mnk_sensitivity", 1.0));
-          rex::cvar::SetFlagByName("mnk_sensitivity", std::to_string(mnk_sensitivity_));
+          runtime::cvar::SetFlagByName("mnk_sensitivity", std::to_string(mnk_sensitivity_));
           SaveSimpleSettingsConfig(config_path_);
         };
         rows.push_back(std::move(row));
@@ -1859,12 +1859,12 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.options = {"XInput", "SDL"};
         row.index = &input_backend_index_;
         row.on_enum_change = [this](int value) {
-          rex::cvar::SetFlagByName("input_backend", value == 1 ? "sdl" : "xinput");
+          runtime::cvar::SetFlagByName("input_backend", value == 1 ? "sdl" : "xinput");
           SaveSimpleSettingsConfig(config_path_);
         };
         row.reset = [this] {
           input_backend_index_ = 0;
-          rex::cvar::SetFlagByName("input_backend", "xinput");
+          runtime::cvar::SetFlagByName("input_backend", "xinput");
           SaveSimpleSettingsConfig(config_path_);
         };
         rows.push_back(std::move(row));
@@ -1903,15 +1903,15 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.index = &chord_index_;
         row.on_enum_change = [this](int value) {
           if (value < static_cast<int>(kMenuChordSpecs.size())) {
-            rex::cvar::SetFlagByName("menu_chord", kMenuChordSpecs[value]);
+            runtime::cvar::SetFlagByName("menu_chord", kMenuChordSpecs[value]);
           } else if (!chord_custom_.empty()) {
-            rex::cvar::SetFlagByName("menu_chord", chord_custom_);
+            runtime::cvar::SetFlagByName("menu_chord", chord_custom_);
           }
           SaveSimpleSettingsConfig(config_path_);
         };
         row.reset = [this] {
           chord_index_ = 0;
-          rex::cvar::SetFlagByName("menu_chord", kMenuChordSpecs[0]);
+          runtime::cvar::SetFlagByName("menu_chord", kMenuChordSpecs[0]);
           SaveSimpleSettingsConfig(config_path_);
         };
         rows.push_back(std::move(row));
@@ -1949,7 +1949,7 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
           if (i == 0) {
             // The backend publishes the buffer it chose when running in auto
             // mode; 0 while unknown (explicit size active, or no device yet).
-            const int32_t auto_frames = rex::audio::AutoDeviceSampleFrames();
+            const int32_t auto_frames = runtime::audio::AutoDeviceSampleFrames();
             row.options.push_back(auto_frames > 0
                                       ? "Auto (" + std::to_string(auto_frames) + ")"
                                       : std::string("Auto"));
@@ -2251,7 +2251,7 @@ void SimpleSettingsDialog::OnDraw(ImGuiIO& io) {
   constexpr float kEmPerSize = 2048.0f / 2478.0f;  // Inter upm / (asc - desc)
   auto font_px = [](float size) {
     const float em_quantized = std::round(size * kEmPerSize) / kEmPerSize;
-    // Snap to the 1/64px grid GetFontBaked quantizes to (rexglue imgui
+    // Snap to the 1/64px grid GetFontBaked quantizes to (runtime imgui
     // patch), so the baked size equals the drawn size EXACTLY and RenderText
     // never rescales glyph quads. Stock imgui rounded bakes to whole pixels:
     // the em-quantized 37.51 request baked at 38 and every glyph was
@@ -3122,4 +3122,4 @@ void SimpleSettingsDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopStyleVar(2);
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

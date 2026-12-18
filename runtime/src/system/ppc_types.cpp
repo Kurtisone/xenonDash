@@ -9,4 +9,4 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/ppc/function.h>
+#include <runtime/ppc/function.h>

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -24,48 +24,48 @@
 
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/platform.h>
-#include <rex/thread.h>
-#include <rex/memory.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline_util.h>
-#include <rex/graphics/pipeline/shader/spirv_builder.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/graphics/register_file.h>
-#include <rex/graphics/registers.h>
-#include <rex/graphics/util/draw.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/pipeline_cache.h>
-#include <rex/graphics/vulkan/shader.h>
-#include <rex/graphics/xenos.h>
-#include <rex/hash.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/types.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/filesystem.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/platform.h>
+#include <runtime/thread.h>
+#include <runtime/memory.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline_util.h>
+#include <runtime/graphics/pipeline/shader/spirv_builder.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/graphics/register_file.h>
+#include <runtime/graphics/registers.h>
+#include <runtime/graphics/util/draw.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/pipeline_cache.h>
+#include <runtime/graphics/vulkan/shader.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/hash.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/types.h>
+#include <runtime/ui/vulkan/util.h>
 
-REXCVAR_DEFINE_INT32(
+RTCVAR_DEFINE_INT32(
     vulkan_pipeline_creation_threads, -1, "GPU/Vulkan",
     "Number of pipeline creation threads for Vulkan async pipeline creation (-1 for auto)")
     .range(-1, 32)
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
                     "Render tessellation as wireframe")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vulkan_shader_float_controls, true, "GPU/Vulkan",
+RTCVAR_DEFINE_BOOL(vulkan_shader_float_controls, true, "GPU/Vulkan",
                     "Use the float control execution modes in shaders where the device has them. Off on Adreno "
                     "with the Qualcomm driver: with them gl_FragCoord.xy reads as 0");
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 namespace {
 
@@ -311,7 +311,7 @@ bool VulkanPipelineCache::Initialize() {
         vulkan_device, reinterpret_cast<const uint32_t*>(depth_only_fragment_shader_code.data()),
         depth_only_fragment_shader_code.size());
     if (depth_only_fragment_shader_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanPipelineCache: Failed to create the depth/stencil-only "
           "fragment shader for the fragment shader interlock render backend "
           "implementation");
@@ -326,7 +326,7 @@ bool VulkanPipelineCache::Initialize() {
         reinterpret_cast<const uint32_t*>(depth_float24_truncate_fragment_shader_code.data()),
         depth_float24_truncate_fragment_shader_code.size());
     if (depth_float24_truncate_fragment_shader_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanPipelineCache: Failed to create the float24 truncating "
           "depth-only fragment shader");
       return false;
@@ -339,7 +339,7 @@ bool VulkanPipelineCache::Initialize() {
         reinterpret_cast<const uint32_t*>(depth_float24_round_fragment_shader_code.data()),
         depth_float24_round_fragment_shader_code.size());
     if (depth_float24_round_fragment_shader_ == VK_NULL_HANDLE) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "VulkanPipelineCache: Failed to create the float24 rounding "
           "depth-only fragment shader");
       return false;
@@ -355,36 +355,36 @@ bool VulkanPipelineCache::Initialize() {
         vulkan_device, placeholder_pixel_shader_spirv.data(),
         placeholder_pixel_shader_spirv.size() * sizeof(uint32_t));
   } else {
-    REXGPU_WARN("VulkanPipelineCache: Failed to compile placeholder pixel shader: {}",
+    RTGPU_WARN("VulkanPipelineCache: Failed to compile placeholder pixel shader: {}",
                 placeholder_pixel_shader_compile_error);
   }
   if (placeholder_pixel_shader_ == VK_NULL_HANDLE) {
-    REXGPU_WARN(
+    RTGPU_WARN(
         "VulkanPipelineCache: Failed to create placeholder pixel shader - "
         "async placeholder hot-swap will be unavailable");
   }
 
-  uint32_t logical_processor_count = rex::thread::logical_processor_count();
+  uint32_t logical_processor_count = runtime::thread::logical_processor_count();
   if (!logical_processor_count) {
     logical_processor_count = 6;
   }
   creation_threads_busy_ = 0;
   startup_loading_ = false;
-  creation_completion_event_ = rex::thread::Event::CreateManualResetEvent(true);
+  creation_completion_event_ = runtime::thread::Event::CreateManualResetEvent(true);
   assert_not_null(creation_completion_event_);
   creation_completion_set_event_ = false;
   creation_threads_shutdown_from_ = SIZE_MAX;
-  if (REXCVAR_GET(vulkan_pipeline_creation_threads) != 0) {
+  if (RTCVAR_GET(vulkan_pipeline_creation_threads) != 0) {
     size_t creation_thread_count;
-    if (REXCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
+    if (RTCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
       creation_thread_count = std::max(logical_processor_count * 3 / 4, uint32_t(1));
     } else {
-      creation_thread_count = std::min(uint32_t(REXCVAR_GET(vulkan_pipeline_creation_threads)),
+      creation_thread_count = std::min(uint32_t(RTCVAR_GET(vulkan_pipeline_creation_threads)),
                                        logical_processor_count);
     }
     for (size_t i = 0; i < creation_thread_count; ++i) {
-      std::unique_ptr<rex::thread::Thread> creation_thread =
-          rex::thread::Thread::Create({}, [this, i]() { CreationThread(i); });
+      std::unique_ptr<runtime::thread::Thread> creation_thread =
+          runtime::thread::Thread::Create({}, [this, i]() { CreationThread(i); });
       assert_not_null(creation_thread);
       creation_thread->set_name("Vulkan Pipelines");
       creation_threads_.push_back(std::move(creation_thread));
@@ -406,10 +406,10 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   auto shader_storage_shareable_root = shader_storage_root / "shareable";
   if (!std::filesystem::exists(shader_storage_shareable_root)) {
     if (!std::filesystem::create_directories(shader_storage_shareable_root)) {
-      REXGPU_ERROR(
+      RTGPU_ERROR(
           "Failed to create the shareable shader storage directory, persistent "
           "shader storage will be disabled: {}",
-          rex::path_to_utf8(shader_storage_shareable_root));
+          runtime::path_to_utf8(shader_storage_shareable_root));
       return;
     }
   }
@@ -425,12 +425,12 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   auto pipeline_storage_file_path =
       shader_storage_shareable_root /
       fmt::format("{:08X}.{}.vk.xpso", title_id, edram_fragment_shader_interlock ? "fsi" : "fbo");
-  pipeline_storage_file_ = rex::filesystem::OpenFile(pipeline_storage_file_path, "a+b");
+  pipeline_storage_file_ = runtime::filesystem::OpenFile(pipeline_storage_file_path, "a+b");
   if (!pipeline_storage_file_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to open the Vulkan pipeline description storage file for "
         "writing, persistent shader storage will be disabled: {}",
-        rex::path_to_utf8(pipeline_storage_file_path));
+        runtime::path_to_utf8(pipeline_storage_file_path));
     return;
   }
   // "a+" leaves the read position at the end of the file on BSD-derived C
@@ -441,7 +441,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   // 'XEPS'.
   const uint32_t pipeline_storage_magic = 0x53504558;
   const uint32_t pipeline_storage_magic_api = edram_fragment_shader_interlock ? 1u : 0u;
-  const uint32_t pipeline_storage_version_swapped = rex::byte_swap(
+  const uint32_t pipeline_storage_version_swapped = runtime::byte_swap(
       std::max(PipelineDescription::kVersion, SpirvShaderTranslator::Modification::kVersion));
   struct {
     uint32_t magic;
@@ -453,15 +453,15 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
       pipeline_storage_file_header.magic == pipeline_storage_magic &&
       pipeline_storage_file_header.magic_api == pipeline_storage_magic_api &&
       pipeline_storage_file_header.version_swapped == pipeline_storage_version_swapped) {
-    rex::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END);
-    int64_t pipeline_storage_told_end = rex::filesystem::Tell(pipeline_storage_file_);
+    runtime::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END);
+    int64_t pipeline_storage_told_end = runtime::filesystem::Tell(pipeline_storage_file_);
     size_t pipeline_storage_told_count =
         size_t(pipeline_storage_told_end >= int64_t(sizeof(pipeline_storage_file_header))
                    ? (uint64_t(pipeline_storage_told_end) - sizeof(pipeline_storage_file_header)) /
                          sizeof(PipelineStoredDescription)
                    : 0);
     if (pipeline_storage_told_count &&
-        rex::filesystem::Seek(pipeline_storage_file_, int64_t(sizeof(pipeline_storage_file_header)),
+        runtime::filesystem::Seek(pipeline_storage_file_, int64_t(sizeof(pipeline_storage_file_header)),
                               SEEK_SET)) {
       pipeline_stored_descriptions.resize(pipeline_storage_told_count);
       pipeline_stored_descriptions.resize(
@@ -500,7 +500,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
       }
       pipeline_stored_descriptions.resize(pipeline_storage_kept_count);
       if (pipeline_storage_skipped_unsupported_count || pipeline_storage_skipped_corrupted_count) {
-        REXGPU_INFO(
+        RTGPU_INFO(
             "VulkanPipelineCache: Pipeline storage filtering kept {} descriptions (skipped {} "
             "unsupported, {} corrupted)",
             pipeline_storage_kept_count, pipeline_storage_skipped_unsupported_count,
@@ -512,12 +512,12 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   // Initialize the Xenos shader storage stream.
   auto shader_storage_file_path =
       shader_storage_shareable_root / fmt::format("{:08X}.xsh", title_id);
-  shader_storage_file_ = rex::filesystem::OpenFile(shader_storage_file_path, "a+b");
+  shader_storage_file_ = runtime::filesystem::OpenFile(shader_storage_file_path, "a+b");
   if (!shader_storage_file_) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "Failed to open the guest shader storage file for writing, persistent "
         "shader storage will be disabled: {}",
-        rex::path_to_utf8(shader_storage_file_path));
+        runtime::path_to_utf8(shader_storage_file_path));
     fclose(pipeline_storage_file_);
     pipeline_storage_file_ = nullptr;
     return;
@@ -534,7 +534,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   if (fread(&shader_storage_file_header, sizeof(shader_storage_file_header), 1,
             shader_storage_file_) &&
       shader_storage_file_header.magic == shader_storage_magic &&
-      rex::byte_swap(shader_storage_file_header.version_swapped) == ShaderStoredHeader::kVersion) {
+      runtime::byte_swap(shader_storage_file_header.version_swapped) == ShaderStoredHeader::kVersion) {
     uint64_t shader_storage_valid_bytes = sizeof(shader_storage_file_header);
     // Load shaders written by previous runs until the end of the file or until
     // a corrupted one is detected.
@@ -566,11 +566,11 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
       // Loaded from the current storage - don't write again.
       shader->set_ucode_storage_index(shader_storage_index_);
     }
-    rex::filesystem::TruncateStdioFile(shader_storage_file_, shader_storage_valid_bytes);
+    runtime::filesystem::TruncateStdioFile(shader_storage_file_, shader_storage_valid_bytes);
   } else {
-    rex::filesystem::TruncateStdioFile(shader_storage_file_, 0);
+    runtime::filesystem::TruncateStdioFile(shader_storage_file_, 0);
     shader_storage_file_header.magic = shader_storage_magic;
-    shader_storage_file_header.version_swapped = rex::byte_swap(ShaderStoredHeader::kVersion);
+    shader_storage_file_header.version_swapped = runtime::byte_swap(ShaderStoredHeader::kVersion);
     fwrite(&shader_storage_file_header, sizeof(shader_storage_file_header), 1,
            shader_storage_file_);
   }
@@ -637,18 +637,18 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       startup_loading_ = true;
     }
-    uint32_t logical_processor_count = rex::thread::logical_processor_count();
+    uint32_t logical_processor_count = runtime::thread::logical_processor_count();
     if (!logical_processor_count) {
       // Pick some reasonable amount if couldn't determine the number of cores.
       logical_processor_count = 6;
     }
     size_t creation_thread_count;
-    if (REXCVAR_GET(vulkan_pipeline_creation_threads) == 0) {
+    if (RTCVAR_GET(vulkan_pipeline_creation_threads) == 0) {
       creation_thread_count = 1;
-    } else if (REXCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
+    } else if (RTCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
       creation_thread_count = std::max(logical_processor_count * 3 / 4, uint32_t(1));
     } else {
-      creation_thread_count = std::min(uint32_t(REXCVAR_GET(vulkan_pipeline_creation_threads)),
+      creation_thread_count = std::min(uint32_t(RTCVAR_GET(vulkan_pipeline_creation_threads)),
                                        logical_processor_count);
     }
     if (!blocking) {
@@ -676,21 +676,21 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
     if (creation_thread_count <= 1) {
       creation_worker();
     } else {
-      std::vector<std::unique_ptr<rex::thread::Thread>> creation_threads;
+      std::vector<std::unique_ptr<runtime::thread::Thread>> creation_threads;
       creation_threads.reserve(creation_thread_count);
       for (size_t i = 0; i < creation_thread_count; ++i) {
-        std::unique_ptr<rex::thread::Thread> creation_thread =
-            rex::thread::Thread::Create({}, creation_worker);
+        std::unique_ptr<runtime::thread::Thread> creation_thread =
+            runtime::thread::Thread::Create({}, creation_worker);
         assert_not_null(creation_thread);
         creation_thread->set_name("Vulkan Pipelines");
         creation_threads.push_back(std::move(creation_thread));
       }
       for (const auto& creation_thread : creation_threads) {
-        rex::thread::Wait(creation_thread.get(), false);
+        runtime::thread::Wait(creation_thread.get(), false);
       }
     }
 
-    REXGPU_INFO("Created {} graphics pipelines from Vulkan storage ({} requested)",
+    RTGPU_INFO("Created {} graphics pipelines from Vulkan storage ({} requested)",
                 created_pipeline_count.load(), pipeline_creations.size());
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -700,12 +700,12 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
 
   // If any pipeline descriptions were corrupted (or the whole file has excess
   // bytes in the end), truncate to the last valid pipeline description.
-  rex::filesystem::TruncateStdioFile(
+  runtime::filesystem::TruncateStdioFile(
       pipeline_storage_file_,
       uint64_t(sizeof(pipeline_storage_file_header) +
                sizeof(PipelineStoredDescription) * pipeline_stored_descriptions.size()));
   if (pipeline_stored_descriptions.empty()) {
-    rex::filesystem::TruncateStdioFile(pipeline_storage_file_, 0);
+    runtime::filesystem::TruncateStdioFile(pipeline_storage_file_, 0);
     pipeline_storage_file_header.magic = pipeline_storage_magic;
     pipeline_storage_file_header.magic_api = pipeline_storage_magic_api;
     pipeline_storage_file_header.version_swapped = pipeline_storage_version_swapped;
@@ -720,7 +720,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
   storage_write_flush_shaders_ = false;
   storage_write_flush_pipelines_ = false;
   storage_write_thread_shutdown_ = false;
-  storage_write_thread_ = rex::thread::Thread::Create({}, [this]() { StorageWriteThread(); });
+  storage_write_thread_ = runtime::thread::Thread::Create({}, [this]() { StorageWriteThread(); });
   assert_not_null(storage_write_thread_);
   storage_write_thread_->set_name("Vulkan Storage writer");
 }
@@ -732,7 +732,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
       storage_write_thread_shutdown_ = true;
     }
     storage_write_request_cond_.notify_all();
-    rex::thread::Wait(storage_write_thread_.get(), false);
+    runtime::thread::Wait(storage_write_thread_.get(), false);
     storage_write_thread_.reset();
   }
   storage_write_shader_queue_.clear();
@@ -794,7 +794,7 @@ void VulkanPipelineCache::EndSubmission() {
       }
       if (await_creation_completion_event) {
         creation_request_cond_.notify_one();
-        rex::thread::Wait(creation_completion_event_.get(), false);
+        runtime::thread::Wait(creation_completion_event_.get(), false);
       }
     }
   }
@@ -811,7 +811,7 @@ void VulkanPipelineCache::Shutdown() {
     }
     creation_request_cond_.notify_all();
     for (size_t i = 0; i < creation_threads_.size(); ++i) {
-      rex::thread::Wait(creation_threads_[i].get(), false);
+      runtime::thread::Wait(creation_threads_[i].get(), false);
     }
     creation_threads_.clear();
   }
@@ -952,7 +952,7 @@ SpirvShaderTranslator::Modification VulkanPipelineCache::GetCurrentVertexShaderM
   } else {
     modification.vertex.user_clip_plane_cull = 0;
   }
-  modification.vertex.user_clip_plane_count = rex::bit_count(user_clip_planes);
+  modification.vertex.user_clip_plane_count = runtime::bit_count(user_clip_planes);
   modification.vertex.point_ps_ucp_mode = pa_cl_clip_cntl.ps_ucp_mode;
 
   if (host_vertex_shader_type == Shader::HostVertexShaderType::kPointListAsTriangleStrip) {
@@ -1032,7 +1032,7 @@ bool VulkanPipelineCache::EnsureShadersTranslated(VulkanShader::VulkanTranslatio
   if (!vertex_shader->is_translated()) {
     vertex_shader->shader().AnalyzeUcode(ucode_disasm_buffer_);
     if (!TranslateAnalyzedShader(*shader_translator_, *vertex_shader)) {
-      REXGPU_ERROR("Failed to translate the vertex shader!");
+      RTGPU_ERROR("Failed to translate the vertex shader!");
       return false;
     }
   }
@@ -1044,7 +1044,7 @@ bool VulkanPipelineCache::EnsureShadersTranslated(VulkanShader::VulkanTranslatio
     if (!pixel_shader->is_translated()) {
       pixel_shader->shader().AnalyzeUcode(ucode_disasm_buffer_);
       if (!TranslateAnalyzedShader(*shader_translator_, *pixel_shader)) {
-        REXGPU_ERROR("Failed to translate the pixel shader!");
+        RTGPU_ERROR("Failed to translate the pixel shader!");
         return false;
       }
     }
@@ -1097,7 +1097,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
   if (!GetCurrentStateDescription(vertex_shader, pixel_shader, primitive_processing_result,
                                   normalized_depth_control, normalized_color_mask, render_pass_key,
                                   description)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: GetCurrentStateDescription failed "
         "(guest_prim={}, host_prim={}, host_vs_type={}, tess_mode={}, host_reset={}, "
         "render_pass_key=0x{:08X})",
@@ -1122,7 +1122,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
     }
   }
 
-  bool use_async = REXCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
+  bool use_async = RTCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
                    pixel_shader && placeholder_pixel_shader_ != VK_NULL_HANDLE;
   uint8_t async_priority = pipeline_util::kPriorityLowest;
   if (use_async) {
@@ -1250,7 +1250,7 @@ bool VulkanPipelineCache::TranslateAnalyzedShader(SpirvShaderTranslator& transla
   // Perform translation.
   // If this fails the shader will be marked as invalid and ignored later.
   if (!translator.TranslateAnalyzedShader(translation)) {
-    REXGPU_ERROR("Shader {:016X} translation failed; marking as ignored", shader.ucode_data_hash());
+    RTGPU_ERROR("Shader {:016X} translation failed; marking as ignored", shader.ucode_data_hash());
     return false;
   }
   if (translation.GetOrCreateShaderModule() == VK_NULL_HANDLE) {
@@ -1528,7 +1528,7 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
   } else {
     description_out.polygon_mode = PipelinePolygonMode::kFill;
   }
-  if (tessellated && REXCVAR_GET(vulkan_tessellation_wireframe) &&
+  if (tessellated && RTCVAR_GET(vulkan_tessellation_wireframe) &&
       device_properties.fillModeNonSolid) {
     description_out.polygon_mode = PipelinePolygonMode::kLine;
   }
@@ -1567,7 +1567,7 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
     assert_true(device_properties.independentBlend);
     uint32_t render_pass_color_rts_remaining = render_pass_color_rts;
     uint32_t color_rt_index;
-    while (rex::bit_scan_forward(render_pass_color_rts_remaining, &color_rt_index)) {
+    while (runtime::bit_scan_forward(render_pass_color_rts_remaining, &color_rt_index)) {
       render_pass_color_rts_remaining &= ~(uint32_t(1) << color_rt_index);
       WritePipelineRenderTargetDescription(
           regs.Get<reg::RB_BLENDCONTROL>(reg::RB_BLENDCONTROL::rt_register_indices[color_rt_index]),
@@ -1622,7 +1622,7 @@ bool VulkanPipelineCache::ArePipelineRequirementsMet(const PipelineDescription& 
   if (!device_properties.constantAlphaColorBlendFactors) {
     uint32_t color_rts_remaining = description.render_pass_key.depth_and_color_used >> 1;
     uint32_t color_rt_index;
-    while (rex::bit_scan_forward(color_rts_remaining, &color_rt_index)) {
+    while (runtime::bit_scan_forward(color_rts_remaining, &color_rt_index)) {
       color_rts_remaining &= ~(uint32_t(1) << color_rt_index);
       const PipelineRenderTarget& color_rt = description.render_targets[color_rt_index];
       if (color_rt.src_color_blend_factor == PipelineBlendFactor::kConstantAlpha ||
@@ -1685,7 +1685,7 @@ VkShaderModule VulkanPipelineCache::GetTessellationVertexShader(bool adaptive) {
                                 : GetTessellationIndexedVertexShaderGlsl();
   if (!command_processor_.CompileGlslToSpirv(VK_SHADER_STAGE_VERTEX_BIT, source, shader_spirv,
                                              compile_error)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: Failed to compile tessellation {} vertex "
         "shader: {}",
         adaptive ? "adaptive" : "indexed", compile_error);
@@ -1697,7 +1697,7 @@ VkShaderModule VulkanPipelineCache::GetTessellationVertexShader(bool adaptive) {
                                                        shader_spirv.data(),
                                                        sizeof(uint32_t) * shader_spirv.size());
   if (shader_module == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: Failed to create tessellation {} vertex "
         "shader module",
         adaptive ? "adaptive" : "indexed");
@@ -1739,7 +1739,7 @@ VkShaderModule VulkanPipelineCache::GetTessellationControlShader(
       host_vertex_shader_type, tessellation_mode, input_control_points, output_control_points);
   if (!command_processor_.CompileGlslToSpirv(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, source,
                                              shader_spirv, compile_error)) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: Failed to compile tessellation control shader "
         "0x{:08X}: {}",
         key.key, compile_error);
@@ -1751,7 +1751,7 @@ VkShaderModule VulkanPipelineCache::GetTessellationControlShader(
       command_processor_.GetVulkanDevice(), shader_spirv.data(),
       sizeof(uint32_t) * shader_spirv.size());
   if (shader_module == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: Failed to create tessellation control shader "
         "module 0x{:08X}",
         key.key);
@@ -1780,7 +1780,7 @@ bool VulkanPipelineCache::GetGeometryShaderKey(
   }
   GeometryShaderKey key;
   key.type = geometry_shader_type;
-  key.interpolator_count = rex::bit_count(vertex_shader_modification.vertex.interpolator_mask);
+  key.interpolator_count = runtime::bit_count(vertex_shader_modification.vertex.interpolator_mask);
   key.user_clip_plane_count = vertex_shader_modification.vertex.user_clip_plane_count;
   key.user_clip_plane_cull = vertex_shader_modification.vertex.user_clip_plane_cull;
   key.has_vertex_kill_and = vertex_shader_modification.vertex.vertex_kill_and;
@@ -1870,10 +1870,10 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
   if (cull_distance_count) {
     builder.addCapability(spv::CapabilityCullDistance);
   }
-  bool denorm_flush_to_zero_float32 = REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderDenormFlushToZeroFloat32;
+  bool denorm_flush_to_zero_float32 = RTCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderDenormFlushToZeroFloat32;
   bool signed_zero_inf_nan_preserve_float32 =
-      REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderSignedZeroInfNanPreserveFloat32;
-  bool rounding_mode_rte_float32 = REXCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderRoundingModeRTEFloat32;
+      RTCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderSignedZeroInfNanPreserveFloat32;
+  bool rounding_mode_rte_float32 = RTCVAR_GET(vulkan_shader_float_controls) && device_properties.shaderRoundingModeRTEFloat32;
   if (spirv_version < spv::Spv_1_4) {
     if (denorm_flush_to_zero_float32 || signed_zero_inf_nan_preserve_float32 ||
         rounding_mode_rte_float32) {
@@ -2878,7 +2878,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
       command_processor_.GetVulkanDevice(), reinterpret_cast<const uint32_t*>(shader_code.data()),
       sizeof(uint32_t) * shader_code.size());
   if (shader_module == VK_NULL_HANDLE) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: Failed to create the primitive type geometry "
         "shader 0x{:08X}",
         key.key);
@@ -2892,7 +2892,7 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
     std::pair<const PipelineDescription, Pipeline>* pipeline,
     PipelineCreationArguments& creation_arguments, bool for_placeholder) {
   auto fail = [&](const char* reason) {
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: TryGetPipelineCreationArgumentsForDescription "
         "failed: {} (vs={:016X}, ps={:016X}, topo={}, geom={}, tess_mode={}, "
         "for_placeholder={}, render_pass_key=0x{:08X})",
@@ -2974,7 +2974,7 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
 
   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
   bool use_dynamic_rendering =
-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
+      RTCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
   VkRenderPass render_pass = VK_NULL_HANDLE;
   if (!use_dynamic_rendering) {
     render_pass =
@@ -3035,11 +3035,11 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
   // be created from the disk storage.
 
   if (creation_arguments.pixel_shader) {
-    REXGPU_DEBUG("Creating graphics pipeline state with VS {:016X}, PS {:016X}",
+    RTGPU_DEBUG("Creating graphics pipeline state with VS {:016X}, PS {:016X}",
                  creation_arguments.vertex_shader->shader().ucode_data_hash(),
                  creation_arguments.pixel_shader->shader().ucode_data_hash());
   } else {
-    REXGPU_DEBUG("Creating graphics pipeline state with VS {:016X}",
+    RTGPU_DEBUG("Creating graphics pipeline state with VS {:016X}",
                  creation_arguments.vertex_shader->shader().ucode_data_hash());
   }
 
@@ -3224,7 +3224,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
       assert_unhandled_case(description.primitive_topology);
       return false;
   }
-#if REX_PLATFORM_MAC
+#if RT_PLATFORM_MAC
   // Metal always has primitive restart enabled in the paths MoltenVK exposes.
   // Requesting it disabled produces VK_ERROR_FEATURE_NOT_PRESENT pipeline
   // creation warnings and repeated failed/retried pipeline setup on macOS.
@@ -3382,7 +3382,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
       assert_true(vulkan_device->properties().independentBlend);
       uint32_t color_rts_remaining = color_rts_used;
       uint32_t color_rt_index;
-      while (rex::bit_scan_forward(color_rts_remaining, &color_rt_index)) {
+      while (runtime::bit_scan_forward(color_rts_remaining, &color_rt_index)) {
         color_rts_remaining &= ~(uint32_t(1) << color_rt_index);
         VkPipelineColorBlendAttachmentState& color_blend_attachment =
             color_blend_attachments[color_rt_index];
@@ -3408,7 +3408,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
         color_blend_attachment.colorWriteMask = VkColorComponentFlags(color_rt.color_write_mask);
       }
     }
-    color_blend_state.attachmentCount = 32 - rex::lzcnt(color_rts_used);
+    color_blend_state.attachmentCount = 32 - runtime::lzcnt(color_rts_used);
     color_blend_state.pAttachments = color_blend_attachments;
   }
 
@@ -3442,7 +3442,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
   VkPipelineRenderingCreateInfo pipeline_rendering_create_info = {};
   VkFormat color_attachment_formats[xenos::kMaxColorRenderTargets] = {};
   bool use_dynamic_rendering =
-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
+      RTCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
   if (use_dynamic_rendering) {
     pipeline_rendering_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     pipeline_rendering_create_info.pNext = nullptr;
@@ -3504,7 +3504,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
     uint64_t ps_hash = creation_arguments.pixel_shader
                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()
                            : 0;
-    REXGPU_ERROR(
+    RTGPU_ERROR(
         "VulkanPipelineCache: vkCreateGraphicsPipelines failed (result={}, vs={:016X}, "
         "ps={:016X}, topo={}, geom={}, tess_mode={}, patch_cp={}, render_pass_key=0x{:08X}, "
         "dynamic_rendering={})",
@@ -3719,4 +3719,4 @@ void VulkanPipelineCache::StorageWriteThread() {
   }
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

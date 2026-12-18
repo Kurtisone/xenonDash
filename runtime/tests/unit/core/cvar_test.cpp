@@ -13,32 +13,32 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <rex/cvar.h>
+#include <runtime/cvar.h>
 
 // Test cvars
-REXCVAR_DEFINE_BOOL(test_bool_flag, false, "Test", "Test boolean flag");
-REXCVAR_DEFINE_INT32(test_int32_flag, 42, "Test", "Test int32 flag");
-REXCVAR_DEFINE_STRING(test_string_flag, "default", "Test", "Test string flag");
-REXCVAR_DEFINE_DOUBLE(test_double_flag, 3.14, "Test", "Test double flag");
-REXCVAR_DEFINE_INT32(test_ranged_flag, 5, "Test", "Test ranged flag").range(1, 10);
-REXCVAR_DEFINE_STRING(test_enum_flag, "low", "Test", "Test enum-like flag")
+RTCVAR_DEFINE_BOOL(test_bool_flag, false, "Test", "Test boolean flag");
+RTCVAR_DEFINE_INT32(test_int32_flag, 42, "Test", "Test int32 flag");
+RTCVAR_DEFINE_STRING(test_string_flag, "default", "Test", "Test string flag");
+RTCVAR_DEFINE_DOUBLE(test_double_flag, 3.14, "Test", "Test double flag");
+RTCVAR_DEFINE_INT32(test_ranged_flag, 5, "Test", "Test ranged flag").range(1, 10);
+RTCVAR_DEFINE_STRING(test_enum_flag, "low", "Test", "Test enum-like flag")
     .allowed({"low", "medium", "high"});
-REXCVAR_DEFINE_STRING(test_init_only_flag, "initial", "Test", "Init-only flag")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(test_restart_flag, false, "Test", "Requires restart")
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+RTCVAR_DEFINE_STRING(test_init_only_flag, "initial", "Test", "Init-only flag")
+    .lifecycle(runtime::cvar::Lifecycle::kInitOnly);
+RTCVAR_DEFINE_BOOL(test_restart_flag, false, "Test", "Requires restart")
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
 // Command dispatch test fixtures.
 static int g_noarg_cmd_calls = 0;
 static std::string g_args_cmd_received;
-REXCVAR_DEFINE_COMMAND(
+RTCVAR_DEFINE_COMMAND(
     test_noarg_cmd, []() { ++g_noarg_cmd_calls; }, "Test", "No-arg test command");
-REXCVAR_DEFINE_COMMAND_ARGS(
+RTCVAR_DEFINE_COMMAND_ARGS(
     test_args_cmd, [](std::string_view a) { g_args_cmd_received = std::string(a); }, "Test",
     "Arg test command");
 
 TEST_CASE("cvar registry stores flag metadata", "[cvar]") {
-  auto flags = rex::cvar::ListFlags();
+  auto flags = runtime::cvar::ListFlags();
 
   SECTION("Flags are registered") {
     REQUIRE(flags.size() > 0);
@@ -62,46 +62,46 @@ TEST_CASE("cvar registry stores flag metadata", "[cvar]") {
   }
 }
 
-TEST_CASE("cvar REXCVAR_SET and REXCVAR_GET macros", "[cvar]") {
+TEST_CASE("cvar RTCVAR_SET and RTCVAR_GET macros", "[cvar]") {
   SECTION("Set and get boolean flag") {
-    REXCVAR_SET(test_bool_flag, true);
-    CHECK(REXCVAR_GET(test_bool_flag) == true);
+    RTCVAR_SET(test_bool_flag, true);
+    CHECK(RTCVAR_GET(test_bool_flag) == true);
 
-    REXCVAR_SET(test_bool_flag, false);
-    CHECK(REXCVAR_GET(test_bool_flag) == false);
+    RTCVAR_SET(test_bool_flag, false);
+    CHECK(RTCVAR_GET(test_bool_flag) == false);
   }
 
   SECTION("Set and get int32 flag") {
-    REXCVAR_SET(test_int32_flag, 123);
-    CHECK(REXCVAR_GET(test_int32_flag) == 123);
+    RTCVAR_SET(test_int32_flag, 123);
+    CHECK(RTCVAR_GET(test_int32_flag) == 123);
   }
 
   SECTION("Set and get string flag") {
-    REXCVAR_SET(test_string_flag, "hello world");
-    CHECK(REXCVAR_GET(test_string_flag) == "hello world");
+    RTCVAR_SET(test_string_flag, "hello world");
+    CHECK(RTCVAR_GET(test_string_flag) == "hello world");
   }
 
   SECTION("Set and get double flag") {
-    REXCVAR_SET(test_double_flag, 2.718);
-    CHECK(REXCVAR_GET(test_double_flag) == Catch::Approx(2.718));
+    RTCVAR_SET(test_double_flag, 2.718);
+    CHECK(RTCVAR_GET(test_double_flag) == Catch::Approx(2.718));
   }
 }
 
 TEST_CASE("cvar SetFlagByName and GetFlagByName string API", "[cvar]") {
   SECTION("Set and get by name with string conversion") {
-    REQUIRE(rex::cvar::SetFlagByName("test_bool_flag", "true"));
-    CHECK(rex::cvar::GetFlagByName("test_bool_flag") == "true");
+    REQUIRE(runtime::cvar::SetFlagByName("test_bool_flag", "true"));
+    CHECK(runtime::cvar::GetFlagByName("test_bool_flag") == "true");
 
-    REQUIRE(rex::cvar::SetFlagByName("test_int32_flag", "456"));
-    CHECK(rex::cvar::GetFlagByName("test_int32_flag") == "456");
+    REQUIRE(runtime::cvar::SetFlagByName("test_int32_flag", "456"));
+    CHECK(runtime::cvar::GetFlagByName("test_int32_flag") == "456");
 
-    REQUIRE(rex::cvar::SetFlagByName("test_string_flag", "test value"));
-    CHECK(rex::cvar::GetFlagByName("test_string_flag") == "test value");
+    REQUIRE(runtime::cvar::SetFlagByName("test_string_flag", "test value"));
+    CHECK(runtime::cvar::GetFlagByName("test_string_flag") == "test value");
   }
 
   SECTION("Unknown flag returns false") {
-    CHECK_FALSE(rex::cvar::SetFlagByName("nonexistent_flag", "value"));
-    CHECK(rex::cvar::GetFlagByName("nonexistent_flag").empty());
+    CHECK_FALSE(runtime::cvar::SetFlagByName("nonexistent_flag", "value"));
+    CHECK(runtime::cvar::GetFlagByName("nonexistent_flag").empty());
   }
 }
 
@@ -109,30 +109,30 @@ TEST_CASE("cvar boolean parsing accepts multiple formats", "[cvar]") {
   // This test specifically tests the string-based SetFlagByName API
   // which parses string representations into native types
   SECTION("true values") {
-    rex::cvar::SetFlagByName("test_bool_flag", "true");
-    CHECK(REXCVAR_GET(test_bool_flag) == true);
+    runtime::cvar::SetFlagByName("test_bool_flag", "true");
+    CHECK(RTCVAR_GET(test_bool_flag) == true);
 
-    rex::cvar::SetFlagByName("test_bool_flag", "1");
-    CHECK(REXCVAR_GET(test_bool_flag) == true);
+    runtime::cvar::SetFlagByName("test_bool_flag", "1");
+    CHECK(RTCVAR_GET(test_bool_flag) == true);
 
-    rex::cvar::SetFlagByName("test_bool_flag", "yes");
-    CHECK(REXCVAR_GET(test_bool_flag) == true);
+    runtime::cvar::SetFlagByName("test_bool_flag", "yes");
+    CHECK(RTCVAR_GET(test_bool_flag) == true);
   }
 
   SECTION("false values") {
-    rex::cvar::SetFlagByName("test_bool_flag", "false");
-    CHECK(REXCVAR_GET(test_bool_flag) == false);
+    runtime::cvar::SetFlagByName("test_bool_flag", "false");
+    CHECK(RTCVAR_GET(test_bool_flag) == false);
 
-    rex::cvar::SetFlagByName("test_bool_flag", "0");
-    CHECK(REXCVAR_GET(test_bool_flag) == false);
+    runtime::cvar::SetFlagByName("test_bool_flag", "0");
+    CHECK(RTCVAR_GET(test_bool_flag) == false);
 
-    rex::cvar::SetFlagByName("test_bool_flag", "no");
-    CHECK(REXCVAR_GET(test_bool_flag) == false);
+    runtime::cvar::SetFlagByName("test_bool_flag", "no");
+    CHECK(RTCVAR_GET(test_bool_flag) == false);
   }
 }
 
 TEST_CASE("cvar ListFlagsByCategory", "[cvar]") {
-  auto test_flags = rex::cvar::ListFlagsByCategory("Test");
+  auto test_flags = runtime::cvar::ListFlagsByCategory("Test");
 
   CHECK(test_flags.size() >= 4);
 
@@ -147,22 +147,22 @@ TEST_CASE("cvar ListFlagsByCategory", "[cvar]") {
 }
 
 TEST_CASE("cvar GetFlagInfo returns metadata", "[cvar]") {
-  auto* info = rex::cvar::GetFlagInfo("test_int32_flag");
+  auto* info = runtime::cvar::GetFlagInfo("test_int32_flag");
 
   REQUIRE(info != nullptr);
   CHECK(info->name == "test_int32_flag");
-  CHECK(info->type == rex::cvar::FlagType::Int32);
+  CHECK(info->type == runtime::cvar::FlagType::Int32);
   CHECK(info->category == "Test");
   CHECK(info->default_value == "42");
-  CHECK(info->lifecycle == rex::cvar::Lifecycle::kHotReload);
+  CHECK(info->lifecycle == runtime::cvar::Lifecycle::kHotReload);
 
   SECTION("Unknown flag returns nullptr") {
-    CHECK(rex::cvar::GetFlagInfo("nonexistent") == nullptr);
+    CHECK(runtime::cvar::GetFlagInfo("nonexistent") == nullptr);
   }
 }
 
 TEST_CASE("cvar TOML config loading", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   auto temp_dir = std::filesystem::temp_directory_path();
   auto config_path = temp_dir / "test_config.toml";
@@ -174,28 +174,28 @@ TEST_CASE("cvar TOML config loading", "[cvar]") {
     file << "test_string_flag = \"from config\"\n";
     file.close();
 
-    // Set initial values using REXCVAR_SET
-    REXCVAR_SET(test_bool_flag, false);
-    REXCVAR_SET(test_int32_flag, 0);
-    REXCVAR_SET(test_string_flag, "");
+    // Set initial values using RTCVAR_SET
+    RTCVAR_SET(test_bool_flag, false);
+    RTCVAR_SET(test_int32_flag, 0);
+    RTCVAR_SET(test_string_flag, "");
 
-    rex::cvar::LoadConfig(config_path);
+    runtime::cvar::LoadConfig(config_path);
 
-    CHECK(REXCVAR_GET(test_bool_flag) == true);
-    CHECK(REXCVAR_GET(test_int32_flag) == 999);
-    CHECK(REXCVAR_GET(test_string_flag) == "from config");
+    CHECK(RTCVAR_GET(test_bool_flag) == true);
+    CHECK(RTCVAR_GET(test_int32_flag) == 999);
+    CHECK(RTCVAR_GET(test_string_flag) == "from config");
 
     std::filesystem::remove(config_path);
   }
 
   SECTION("Nonexistent config is handled gracefully") {
     auto missing = temp_dir / "nonexistent.toml";
-    rex::cvar::LoadConfig(missing);
+    runtime::cvar::LoadConfig(missing);
   }
 }
 
 TEST_CASE("cvar config replays values for flags registered after loading", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   auto config_path = std::filesystem::temp_directory_path() / "test_deferred_cvar.toml";
   {
@@ -203,15 +203,15 @@ TEST_CASE("cvar config replays values for flags registered after loading", "[cva
     file << "test_deferred_flag = \"F10\"\n";
   }
 
-  rex::cvar::LoadConfig(config_path);
+  runtime::cvar::LoadConfig(config_path);
   char argv0[] = "cvar_test";
   char* argv[] = {argv0};
-  rex::cvar::Init(1, argv);
+  runtime::cvar::Init(1, argv);
   std::string value = "F7";
   {
-    rex::cvar::FlagRegistrar registrar({
+    runtime::cvar::FlagRegistrar registrar({
         .name = "test_deferred_flag",
-        .type = rex::cvar::FlagType::String,
+        .type = runtime::cvar::FlagType::String,
         .category = "Test",
         .description = "Late registered test flag",
         .setter =
@@ -227,7 +227,7 @@ TEST_CASE("cvar config replays values for flags registered after loading", "[cva
   }
 
   std::filesystem::remove(config_path);
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 }
 
 namespace {
@@ -247,7 +247,7 @@ void SetTestEnv(const char* name, const char* value) {
 }  // namespace
 
 TEST_CASE("cvar source precedence", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   auto config_path = std::filesystem::temp_directory_path() / "test_precedence.toml";
   {
@@ -260,54 +260,54 @@ TEST_CASE("cvar source precedence", "[cvar]") {
     char argv0[] = "cvar_test";
     char arg1[] = "--test_string_flag=from cmdline";
     char* argv[] = {argv0, arg1};
-    rex::cvar::Init(2, argv);
+    runtime::cvar::Init(2, argv);
 
-    rex::cvar::LoadConfig(config_path);
+    runtime::cvar::LoadConfig(config_path);
 
-    CHECK(REXCVAR_GET(test_string_flag) == "from cmdline");
-    CHECK(rex::cvar::GetFlagSource("test_string_flag") == rex::cvar::Source::kCommandLine);
+    CHECK(RTCVAR_GET(test_string_flag) == "from cmdline");
+    CHECK(runtime::cvar::GetFlagSource("test_string_flag") == runtime::cvar::Source::kCommandLine);
 
     // A flag the command line did not mention still takes the config value
-    CHECK(REXCVAR_GET(test_int32_flag) == 111);
-    CHECK(rex::cvar::GetFlagSource("test_int32_flag") == rex::cvar::Source::kConfig);
+    CHECK(RTCVAR_GET(test_int32_flag) == 111);
+    CHECK(runtime::cvar::GetFlagSource("test_int32_flag") == runtime::cvar::Source::kConfig);
   }
 
   SECTION("Command line beats the environment") {
-    SetTestEnv("REX_TEST_INT32_FLAG", "222");
+    SetTestEnv("RT_TEST_INT32_FLAG", "222");
 
     char argv0[] = "cvar_test";
     char arg1[] = "--test_int32_flag=333";
     char* argv[] = {argv0, arg1};
-    rex::cvar::Init(2, argv);
-    rex::cvar::ApplyEnvironment();
+    runtime::cvar::Init(2, argv);
+    runtime::cvar::ApplyEnvironment();
 
-    CHECK(REXCVAR_GET(test_int32_flag) == 333);
-    CHECK(rex::cvar::GetFlagSource("test_int32_flag") == rex::cvar::Source::kCommandLine);
+    CHECK(RTCVAR_GET(test_int32_flag) == 333);
+    CHECK(runtime::cvar::GetFlagSource("test_int32_flag") == runtime::cvar::Source::kCommandLine);
 
-    SetTestEnv("REX_TEST_INT32_FLAG", "");
+    SetTestEnv("RT_TEST_INT32_FLAG", "");
   }
 
   SECTION("Environment beats the config file") {
-    SetTestEnv("REX_TEST_INT32_FLAG", "222");
+    SetTestEnv("RT_TEST_INT32_FLAG", "222");
 
-    rex::cvar::ApplyEnvironment();
-    rex::cvar::LoadConfig(config_path);
+    runtime::cvar::ApplyEnvironment();
+    runtime::cvar::LoadConfig(config_path);
 
-    CHECK(REXCVAR_GET(test_int32_flag) == 222);
-    CHECK(rex::cvar::GetFlagSource("test_int32_flag") == rex::cvar::Source::kEnvironment);
+    CHECK(RTCVAR_GET(test_int32_flag) == 222);
+    CHECK(runtime::cvar::GetFlagSource("test_int32_flag") == runtime::cvar::Source::kEnvironment);
 
-    SetTestEnv("REX_TEST_INT32_FLAG", "");
+    SetTestEnv("RT_TEST_INT32_FLAG", "");
   }
 
   SECTION("Runtime writes beat every startup source") {
     char argv0[] = "cvar_test";
     char arg1[] = "--test_string_flag=from cmdline";
     char* argv[] = {argv0, arg1};
-    rex::cvar::Init(2, argv);
+    runtime::cvar::Init(2, argv);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_string_flag", "from console"));
-    CHECK(REXCVAR_GET(test_string_flag) == "from console");
-    CHECK(rex::cvar::GetFlagSource("test_string_flag") == rex::cvar::Source::kRuntime);
+    REQUIRE(runtime::cvar::SetFlagByName("test_string_flag", "from console"));
+    CHECK(RTCVAR_GET(test_string_flag) == "from console");
+    CHECK(runtime::cvar::GetFlagSource("test_string_flag") == runtime::cvar::Source::kRuntime);
   }
 
   SECTION("Boolean negation from the command line beats the config file") {
@@ -319,19 +319,19 @@ TEST_CASE("cvar source precedence", "[cvar]") {
     char argv0[] = "cvar_test";
     char arg1[] = "--no-test_bool_flag";
     char* argv[] = {argv0, arg1};
-    rex::cvar::Init(2, argv);
+    runtime::cvar::Init(2, argv);
 
-    rex::cvar::LoadConfig(config_path);
+    runtime::cvar::LoadConfig(config_path);
 
-    CHECK(REXCVAR_GET(test_bool_flag) == false);
+    CHECK(RTCVAR_GET(test_bool_flag) == false);
   }
 
   std::filesystem::remove(config_path);
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 }
 
 TEST_CASE("cvar precedence holds for flags registered after startup", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   auto config_path = std::filesystem::temp_directory_path() / "test_late_precedence.toml";
   {
@@ -339,18 +339,18 @@ TEST_CASE("cvar precedence holds for flags registered after startup", "[cvar]") 
     file << "test_late_flag = \"from config\"\n";
   }
 
-  rex::cvar::LoadConfig(config_path);
+  runtime::cvar::LoadConfig(config_path);
 
   char argv0[] = "cvar_test";
   char arg1[] = "--test_late_flag=from cmdline";
   char* argv[] = {argv0, arg1};
-  rex::cvar::Init(2, argv);
+  runtime::cvar::Init(2, argv);
 
   std::string value = "default";
   {
-    rex::cvar::FlagRegistrar registrar({
+    runtime::cvar::FlagRegistrar registrar({
         .name = "test_late_flag",
-        .type = rex::cvar::FlagType::String,
+        .type = runtime::cvar::FlagType::String,
         .category = "Test",
         .description = "Late registered flag",
         .setter =
@@ -366,49 +366,49 @@ TEST_CASE("cvar precedence holds for flags registered after startup", "[cvar]") 
   }
 
   std::filesystem::remove(config_path);
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 }
 
 TEST_CASE("cvar range validation", "[cvar]") {
   SECTION("Value within range succeeds") {
-    REQUIRE(rex::cvar::SetFlagByName("test_ranged_flag", "5"));
-    CHECK(REXCVAR_GET(test_ranged_flag) == 5);
+    REQUIRE(runtime::cvar::SetFlagByName("test_ranged_flag", "5"));
+    CHECK(RTCVAR_GET(test_ranged_flag) == 5);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_ranged_flag", "1"));
-    CHECK(REXCVAR_GET(test_ranged_flag) == 1);
+    REQUIRE(runtime::cvar::SetFlagByName("test_ranged_flag", "1"));
+    CHECK(RTCVAR_GET(test_ranged_flag) == 1);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_ranged_flag", "10"));
-    CHECK(REXCVAR_GET(test_ranged_flag) == 10);
+    REQUIRE(runtime::cvar::SetFlagByName("test_ranged_flag", "10"));
+    CHECK(RTCVAR_GET(test_ranged_flag) == 10);
   }
 
   SECTION("Value outside range fails") {
-    REXCVAR_SET(test_ranged_flag, 5);  // Reset to known value
+    RTCVAR_SET(test_ranged_flag, 5);  // Reset to known value
 
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_ranged_flag", "0"));
-    CHECK(REXCVAR_GET(test_ranged_flag) == 5);  // Unchanged
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_ranged_flag", "0"));
+    CHECK(RTCVAR_GET(test_ranged_flag) == 5);  // Unchanged
 
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_ranged_flag", "11"));
-    CHECK(REXCVAR_GET(test_ranged_flag) == 5);  // Unchanged
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_ranged_flag", "11"));
+    CHECK(RTCVAR_GET(test_ranged_flag) == 5);  // Unchanged
   }
 }
 
 TEST_CASE("cvar allowed values validation", "[cvar]") {
   SECTION("Allowed value succeeds") {
-    REQUIRE(rex::cvar::SetFlagByName("test_enum_flag", "low"));
-    CHECK(REXCVAR_GET(test_enum_flag) == "low");
+    REQUIRE(runtime::cvar::SetFlagByName("test_enum_flag", "low"));
+    CHECK(RTCVAR_GET(test_enum_flag) == "low");
 
-    REQUIRE(rex::cvar::SetFlagByName("test_enum_flag", "medium"));
-    CHECK(REXCVAR_GET(test_enum_flag) == "medium");
+    REQUIRE(runtime::cvar::SetFlagByName("test_enum_flag", "medium"));
+    CHECK(RTCVAR_GET(test_enum_flag) == "medium");
 
-    REQUIRE(rex::cvar::SetFlagByName("test_enum_flag", "high"));
-    CHECK(REXCVAR_GET(test_enum_flag) == "high");
+    REQUIRE(runtime::cvar::SetFlagByName("test_enum_flag", "high"));
+    CHECK(RTCVAR_GET(test_enum_flag) == "high");
   }
 
   SECTION("Disallowed value fails") {
-    REXCVAR_SET(test_enum_flag, "low");  // Reset
+    RTCVAR_SET(test_enum_flag, "low");  // Reset
 
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_enum_flag", "ultra"));
-    CHECK(REXCVAR_GET(test_enum_flag) == "low");  // Unchanged
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_enum_flag", "ultra"));
+    CHECK(RTCVAR_GET(test_enum_flag) == "low");  // Unchanged
   }
 }
 
@@ -418,40 +418,40 @@ TEST_CASE("cvar lifecycle enforcement", "[cvar]") {
 
   SECTION("InitOnly flag can be set before finalization") {
     // Assuming not finalized yet in test context
-    if (!rex::cvar::IsFinalized()) {
-      REQUIRE(rex::cvar::SetFlagByName("test_init_only_flag", "modified"));
-      CHECK(REXCVAR_GET(test_init_only_flag) == "modified");
+    if (!runtime::cvar::IsFinalized()) {
+      REQUIRE(runtime::cvar::SetFlagByName("test_init_only_flag", "modified"));
+      CHECK(RTCVAR_GET(test_init_only_flag) == "modified");
     }
   }
 }
 
 TEST_CASE("cvar restart tracking", "[cvar]") {
   // Clear any existing pending flags
-  rex::cvar::ClearPendingRestartFlags();
+  runtime::cvar::ClearPendingRestartFlags();
 
   SECTION("Changing RequiresRestart flag tracks it") {
-    auto pending = rex::cvar::GetPendingRestartFlags();
+    auto pending = runtime::cvar::GetPendingRestartFlags();
     CHECK(pending.empty());
 
-    REQUIRE(rex::cvar::SetFlagByName("test_restart_flag", "true"));
+    REQUIRE(runtime::cvar::SetFlagByName("test_restart_flag", "true"));
 
-    pending = rex::cvar::GetPendingRestartFlags();
+    pending = runtime::cvar::GetPendingRestartFlags();
     REQUIRE(pending.size() == 1);
     CHECK(pending[0] == "test_restart_flag");
   }
 
   SECTION("ClearPendingRestartFlags clears the list") {
-    rex::cvar::SetFlagByName("test_restart_flag", "true");
-    CHECK_FALSE(rex::cvar::GetPendingRestartFlags().empty());
+    runtime::cvar::SetFlagByName("test_restart_flag", "true");
+    CHECK_FALSE(runtime::cvar::GetPendingRestartFlags().empty());
 
-    rex::cvar::ClearPendingRestartFlags();
-    CHECK(rex::cvar::GetPendingRestartFlags().empty());
+    runtime::cvar::ClearPendingRestartFlags();
+    CHECK(runtime::cvar::GetPendingRestartFlags().empty());
   }
 }
 
 TEST_CASE("cvar ListFlagsByLifecycle", "[cvar]") {
-  auto init_only = rex::cvar::ListFlagsByLifecycle(rex::cvar::Lifecycle::kInitOnly);
-  auto restart = rex::cvar::ListFlagsByLifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+  auto init_only = runtime::cvar::ListFlagsByLifecycle(runtime::cvar::Lifecycle::kInitOnly);
+  auto restart = runtime::cvar::ListFlagsByLifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
   bool found_init =
       std::find(init_only.begin(), init_only.end(), "test_init_only_flag") != init_only.end();
@@ -464,32 +464,32 @@ TEST_CASE("cvar ListFlagsByLifecycle", "[cvar]") {
 
 TEST_CASE("cvar reset and diff utilities", "[cvar]") {
   SECTION("HasNonDefaultValue detects changes") {
-    REXCVAR_SET(test_int32_flag, 42);  // Reset to default
-    CHECK_FALSE(rex::cvar::HasNonDefaultValue("test_int32_flag"));
+    RTCVAR_SET(test_int32_flag, 42);  // Reset to default
+    CHECK_FALSE(runtime::cvar::HasNonDefaultValue("test_int32_flag"));
 
-    REXCVAR_SET(test_int32_flag, 100);
-    CHECK(rex::cvar::HasNonDefaultValue("test_int32_flag"));
+    RTCVAR_SET(test_int32_flag, 100);
+    CHECK(runtime::cvar::HasNonDefaultValue("test_int32_flag"));
   }
 
   SECTION("ResetToDefault restores default value") {
-    REXCVAR_SET(test_int32_flag, 100);
-    CHECK(REXCVAR_GET(test_int32_flag) == 100);
+    RTCVAR_SET(test_int32_flag, 100);
+    CHECK(RTCVAR_GET(test_int32_flag) == 100);
 
-    rex::cvar::ResetToDefault("test_int32_flag");
-    CHECK(REXCVAR_GET(test_int32_flag) == 42);
+    runtime::cvar::ResetToDefault("test_int32_flag");
+    CHECK(RTCVAR_GET(test_int32_flag) == 42);
   }
 
   SECTION("ListModifiedFlags returns changed flags") {
-    REXCVAR_SET(test_int32_flag, 42);    // Default
-    REXCVAR_SET(test_bool_flag, false);  // Default
+    RTCVAR_SET(test_int32_flag, 42);    // Default
+    RTCVAR_SET(test_bool_flag, false);  // Default
 
-    auto modified = rex::cvar::ListModifiedFlags();
+    auto modified = runtime::cvar::ListModifiedFlags();
     bool found_int =
         std::find(modified.begin(), modified.end(), "test_int32_flag") != modified.end();
     CHECK_FALSE(found_int);
 
-    REXCVAR_SET(test_int32_flag, 999);
-    modified = rex::cvar::ListModifiedFlags();
+    RTCVAR_SET(test_int32_flag, 999);
+    modified = runtime::cvar::ListModifiedFlags();
     found_int = std::find(modified.begin(), modified.end(), "test_int32_flag") != modified.end();
     CHECK(found_int);
   }
@@ -497,19 +497,19 @@ TEST_CASE("cvar reset and diff utilities", "[cvar]") {
 
 TEST_CASE("cvar testing utilities", "[cvar]") {
   SECTION("ResetAllForTesting resets state") {
-    REXCVAR_SET(test_int32_flag, 999);
-    rex::cvar::testing::ResetAllForTesting();
-    CHECK(REXCVAR_GET(test_int32_flag) == 42);  // Back to default
+    RTCVAR_SET(test_int32_flag, 999);
+    runtime::cvar::testing::ResetAllForTesting();
+    CHECK(RTCVAR_GET(test_int32_flag) == 42);  // Back to default
   }
 }
 
 TEST_CASE("cvar TOML serialization", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
-  REXCVAR_SET(test_int32_flag, 999);
-  REXCVAR_SET(test_string_flag, "custom");
+  RTCVAR_SET(test_int32_flag, 999);
+  RTCVAR_SET(test_string_flag, "custom");
 
-  auto toml = rex::cvar::SerializeToTOML();
+  auto toml = runtime::cvar::SerializeToTOML();
 
   // Should contain modified flags
   CHECK(toml.find("test_int32_flag = 999") != std::string::npos);
@@ -520,146 +520,146 @@ TEST_CASE("cvar TOML serialization", "[cvar]") {
 }
 
 TEST_CASE("cvar metadata integration test", "[cvar][integration]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   SECTION("Full metadata workflow") {
     // 1. Verify metadata is queryable
-    auto* info = rex::cvar::GetFlagInfo("test_ranged_flag");
+    auto* info = runtime::cvar::GetFlagInfo("test_ranged_flag");
     REQUIRE(info != nullptr);
     CHECK(info->constraints.min.value_or(0) == 1);
     CHECK(info->constraints.max.value_or(0) == 10);
 
     // 2. Verify validation works (set to valid non-default value, then invalid)
-    CHECK(rex::cvar::SetFlagByName("test_ranged_flag", "7"));
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_ranged_flag", "100"));
+    CHECK(runtime::cvar::SetFlagByName("test_ranged_flag", "7"));
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_ranged_flag", "100"));
 
     // 3. Verify change tracking (value 7 is different from default 5)
-    CHECK(rex::cvar::HasNonDefaultValue("test_ranged_flag"));
+    CHECK(runtime::cvar::HasNonDefaultValue("test_ranged_flag"));
 
     // 4. Verify reset works
-    rex::cvar::ResetToDefault("test_ranged_flag");
-    CHECK_FALSE(rex::cvar::HasNonDefaultValue("test_ranged_flag"));
+    runtime::cvar::ResetToDefault("test_ranged_flag");
+    CHECK_FALSE(runtime::cvar::HasNonDefaultValue("test_ranged_flag"));
   }
 }
 
 // Additional test cvars for extended coverage
-REXCVAR_DEFINE_INT64(test_int64_flag, 1000000000LL, "Test", "Test int64 flag");
-REXCVAR_DEFINE_UINT32(test_uint32_flag, 42u, "Test", "Test uint32 flag");
-REXCVAR_DEFINE_UINT64(test_uint64_flag, 999999999999ULL, "Test", "Test uint64 flag");
-REXCVAR_DEFINE_STRING(test_validated_flag, "valid", "Test", "Custom validated flag")
+RTCVAR_DEFINE_INT64(test_int64_flag, 1000000000LL, "Test", "Test int64 flag");
+RTCVAR_DEFINE_UINT32(test_uint32_flag, 42u, "Test", "Test uint32 flag");
+RTCVAR_DEFINE_UINT64(test_uint64_flag, 999999999999ULL, "Test", "Test uint64 flag");
+RTCVAR_DEFINE_STRING(test_validated_flag, "valid", "Test", "Custom validated flag")
     .validator([](std::string_view v) { return v.size() >= 3; });
-REXCVAR_DEFINE_BOOL(test_debug_flag, false, "Test", "Debug-only flag").debug_only();
-REXCVAR_DEFINE_STRING(test_category_flag, "value", "TestCategory", "For category filter test");
+RTCVAR_DEFINE_BOOL(test_debug_flag, false, "Test", "Debug-only flag").debug_only();
+RTCVAR_DEFINE_STRING(test_category_flag, "value", "TestCategory", "For category filter test");
 
 TEST_CASE("cvar INT64/UINT32/UINT64 types", "[cvar]") {
   SECTION("INT64 get/set") {
-    REXCVAR_SET(test_int64_flag, 9876543210LL);
-    CHECK(REXCVAR_GET(test_int64_flag) == 9876543210LL);
+    RTCVAR_SET(test_int64_flag, 9876543210LL);
+    CHECK(RTCVAR_GET(test_int64_flag) == 9876543210LL);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_int64_flag", "-123456789"));
-    CHECK(REXCVAR_GET(test_int64_flag) == -123456789LL);
+    REQUIRE(runtime::cvar::SetFlagByName("test_int64_flag", "-123456789"));
+    CHECK(RTCVAR_GET(test_int64_flag) == -123456789LL);
   }
 
   SECTION("UINT32 get/set") {
-    REXCVAR_SET(test_uint32_flag, 4000000000u);
-    CHECK(REXCVAR_GET(test_uint32_flag) == 4000000000u);
+    RTCVAR_SET(test_uint32_flag, 4000000000u);
+    CHECK(RTCVAR_GET(test_uint32_flag) == 4000000000u);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_uint32_flag", "123"));
-    CHECK(REXCVAR_GET(test_uint32_flag) == 123u);
+    REQUIRE(runtime::cvar::SetFlagByName("test_uint32_flag", "123"));
+    CHECK(RTCVAR_GET(test_uint32_flag) == 123u);
   }
 
   SECTION("UINT64 get/set") {
-    REXCVAR_SET(test_uint64_flag, 18446744073709551000ULL);
-    CHECK(REXCVAR_GET(test_uint64_flag) == 18446744073709551000ULL);
+    RTCVAR_SET(test_uint64_flag, 18446744073709551000ULL);
+    CHECK(RTCVAR_GET(test_uint64_flag) == 18446744073709551000ULL);
 
-    REQUIRE(rex::cvar::SetFlagByName("test_uint64_flag", "999"));
-    CHECK(REXCVAR_GET(test_uint64_flag) == 999ULL);
+    REQUIRE(runtime::cvar::SetFlagByName("test_uint64_flag", "999"));
+    CHECK(RTCVAR_GET(test_uint64_flag) == 999ULL);
   }
 }
 
 TEST_CASE("cvar custom validator", "[cvar]") {
   SECTION("Valid value passes") {
-    REQUIRE(rex::cvar::SetFlagByName("test_validated_flag", "abc"));
-    CHECK(REXCVAR_GET(test_validated_flag) == "abc");
+    REQUIRE(runtime::cvar::SetFlagByName("test_validated_flag", "abc"));
+    CHECK(RTCVAR_GET(test_validated_flag) == "abc");
 
-    REQUIRE(rex::cvar::SetFlagByName("test_validated_flag", "long_string"));
-    CHECK(REXCVAR_GET(test_validated_flag) == "long_string");
+    REQUIRE(runtime::cvar::SetFlagByName("test_validated_flag", "long_string"));
+    CHECK(RTCVAR_GET(test_validated_flag) == "long_string");
   }
 
   SECTION("Invalid value fails") {
-    REXCVAR_SET(test_validated_flag, "valid");
+    RTCVAR_SET(test_validated_flag, "valid");
 
     // Too short (less than 3 chars)
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_validated_flag", "ab"));
-    CHECK(REXCVAR_GET(test_validated_flag) == "valid");  // Unchanged
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_validated_flag", "ab"));
+    CHECK(RTCVAR_GET(test_validated_flag) == "valid");  // Unchanged
 
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_validated_flag", "x"));
-    CHECK(REXCVAR_GET(test_validated_flag) == "valid");  // Unchanged
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_validated_flag", "x"));
+    CHECK(RTCVAR_GET(test_validated_flag) == "valid");  // Unchanged
   }
 }
 
 TEST_CASE("cvar debug_only flag", "[cvar]") {
-  auto* info = rex::cvar::GetFlagInfo("test_debug_flag");
+  auto* info = runtime::cvar::GetFlagInfo("test_debug_flag");
   REQUIRE(info != nullptr);
   CHECK(info->is_debug_only == true);
 
   // Non-debug flag should have is_debug_only = false
-  auto* non_debug = rex::cvar::GetFlagInfo("test_bool_flag");
+  auto* non_debug = runtime::cvar::GetFlagInfo("test_bool_flag");
   REQUIRE(non_debug != nullptr);
   CHECK(non_debug->is_debug_only == false);
 }
 
 TEST_CASE("cvar ScopedLifecycleOverride", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   // Finalize to lock init-only flags
-  rex::cvar::FinalizeInit();
-  CHECK(rex::cvar::IsFinalized());
+  runtime::cvar::FinalizeInit();
+  CHECK(runtime::cvar::IsFinalized());
 
   SECTION("Init-only blocked after finalization") {
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_init_only_flag", "blocked"));
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_init_only_flag", "blocked"));
   }
 
   SECTION("ScopedLifecycleOverride allows modification") {
     {
-      rex::cvar::testing::ScopedLifecycleOverride override;
-      REQUIRE(rex::cvar::SetFlagByName("test_init_only_flag", "overridden"));
-      CHECK(REXCVAR_GET(test_init_only_flag) == "overridden");
+      runtime::cvar::testing::ScopedLifecycleOverride override;
+      REQUIRE(runtime::cvar::SetFlagByName("test_init_only_flag", "overridden"));
+      CHECK(RTCVAR_GET(test_init_only_flag) == "overridden");
     }
     // After scope, should be blocked again
-    CHECK_FALSE(rex::cvar::SetFlagByName("test_init_only_flag", "blocked_again"));
+    CHECK_FALSE(runtime::cvar::SetFlagByName("test_init_only_flag", "blocked_again"));
   }
 
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 }
 
 TEST_CASE("cvar ResetAllToDefaults", "[cvar]") {
   // Modify several flags
-  REXCVAR_SET(test_bool_flag, true);
-  REXCVAR_SET(test_int32_flag, 999);
-  REXCVAR_SET(test_string_flag, "modified");
+  RTCVAR_SET(test_bool_flag, true);
+  RTCVAR_SET(test_int32_flag, 999);
+  RTCVAR_SET(test_string_flag, "modified");
 
-  CHECK(REXCVAR_GET(test_bool_flag) == true);
-  CHECK(REXCVAR_GET(test_int32_flag) == 999);
-  CHECK(REXCVAR_GET(test_string_flag) == "modified");
+  CHECK(RTCVAR_GET(test_bool_flag) == true);
+  CHECK(RTCVAR_GET(test_int32_flag) == 999);
+  CHECK(RTCVAR_GET(test_string_flag) == "modified");
 
-  rex::cvar::ResetAllToDefaults();
+  runtime::cvar::ResetAllToDefaults();
 
-  CHECK(REXCVAR_GET(test_bool_flag) == false);
-  CHECK(REXCVAR_GET(test_int32_flag) == 42);
-  CHECK(REXCVAR_GET(test_string_flag) == "default");
+  CHECK(RTCVAR_GET(test_bool_flag) == false);
+  CHECK(RTCVAR_GET(test_int32_flag) == 42);
+  CHECK(RTCVAR_GET(test_string_flag) == "default");
 }
 
 TEST_CASE("cvar SerializeToTOML with category filter", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   // Modify flags in different categories
-  REXCVAR_SET(test_int32_flag, 123);           // Category: Test
-  REXCVAR_SET(test_category_flag, "changed");  // Category: TestCategory
+  RTCVAR_SET(test_int32_flag, 123);           // Category: Test
+  RTCVAR_SET(test_category_flag, "changed");  // Category: TestCategory
 
   SECTION("Filter by category returns only that category") {
-    auto test_toml = rex::cvar::SerializeToTOML("Test");
-    auto category_toml = rex::cvar::SerializeToTOML("TestCategory");
+    auto test_toml = runtime::cvar::SerializeToTOML("Test");
+    auto category_toml = runtime::cvar::SerializeToTOML("TestCategory");
 
     CHECK(test_toml.find("test_int32_flag") != std::string::npos);
     CHECK(test_toml.find("test_category_flag") == std::string::npos);
@@ -670,7 +670,7 @@ TEST_CASE("cvar SerializeToTOML with category filter", "[cvar]") {
 }
 
 TEST_CASE("cvar SaveConfig", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   auto temp_dir = std::filesystem::temp_directory_path();
   auto save_path = temp_dir / "test_save_config.toml";
@@ -679,10 +679,10 @@ TEST_CASE("cvar SaveConfig", "[cvar]") {
   std::filesystem::remove(save_path);
 
   SECTION("SaveConfig writes modified flags to file") {
-    REXCVAR_SET(test_int32_flag, 777);
-    REXCVAR_SET(test_string_flag, "saved_value");
+    RTCVAR_SET(test_int32_flag, 777);
+    RTCVAR_SET(test_string_flag, "saved_value");
 
-    rex::cvar::SaveConfig(save_path);
+    runtime::cvar::SaveConfig(save_path);
 
     // Verify file exists and contains expected content
     REQUIRE(std::filesystem::exists(save_path));
@@ -703,35 +703,35 @@ TEST_CASE("cvar SaveConfig", "[cvar]") {
   }
 
   SECTION("SaveConfig with no modifications creates no file or empty") {
-    rex::cvar::testing::ResetAllForTesting();
-    rex::cvar::SaveConfig(save_path);
+    runtime::cvar::testing::ResetAllForTesting();
+    runtime::cvar::SaveConfig(save_path);
     // Either file doesn't exist or is minimal (just header comment)
   }
 }
 
 TEST_CASE("cvar ApplyEnvironment", "[cvar]") {
-  rex::cvar::testing::ResetAllForTesting();
+  runtime::cvar::testing::ResetAllForTesting();
 
   // Note: This test modifies the environment, which may affect other tests
   // In practice, environment application happens once at startup
 
-  SECTION("Environment variables are applied with REX_ prefix") {
+  SECTION("Environment variables are applied with RT_ prefix") {
 // Set environment variable
 #ifdef _WIN32
-    _putenv_s("REX_TEST_INT32_FLAG", "12345");
+    _putenv_s("RT_TEST_INT32_FLAG", "12345");
 #else
-    setenv("REX_TEST_INT32_FLAG", "12345", 1);
+    setenv("RT_TEST_INT32_FLAG", "12345", 1);
 #endif
 
-    rex::cvar::ApplyEnvironment();
+    runtime::cvar::ApplyEnvironment();
 
-    CHECK(REXCVAR_GET(test_int32_flag) == 12345);
+    CHECK(RTCVAR_GET(test_int32_flag) == 12345);
 
 // Clean up
 #ifdef _WIN32
-    _putenv_s("REX_TEST_INT32_FLAG", "");
+    _putenv_s("RT_TEST_INT32_FLAG", "");
 #else
-    unsetenv("REX_TEST_INT32_FLAG");
+    unsetenv("RT_TEST_INT32_FLAG");
 #endif
   }
 }
@@ -739,18 +739,18 @@ TEST_CASE("cvar ApplyEnvironment", "[cvar]") {
 TEST_CASE("cvar InvokeCommand dispatches commands", "[cvar]") {
   SECTION("no-arg command is invoked") {
     g_noarg_cmd_calls = 0;
-    REQUIRE(rex::cvar::InvokeCommand("test_noarg_cmd", ""));
+    REQUIRE(runtime::cvar::InvokeCommand("test_noarg_cmd", ""));
     CHECK(g_noarg_cmd_calls == 1);
   }
   SECTION("arg command receives its arguments") {
     g_args_cmd_received.clear();
-    REQUIRE(rex::cvar::InvokeCommand("test_args_cmd", "hello world"));
+    REQUIRE(runtime::cvar::InvokeCommand("test_args_cmd", "hello world"));
     CHECK(g_args_cmd_received == "hello world");
   }
   SECTION("non-command name returns false") {
-    CHECK_FALSE(rex::cvar::InvokeCommand("test_bool_flag", "x"));
+    CHECK_FALSE(runtime::cvar::InvokeCommand("test_bool_flag", "x"));
   }
   SECTION("missing name returns false") {
-    CHECK_FALSE(rex::cvar::InvokeCommand("does_not_exist", ""));
+    CHECK_FALSE(runtime::cvar::InvokeCommand("does_not_exist", ""));
   }
 }

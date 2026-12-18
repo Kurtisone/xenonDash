@@ -13,7 +13,7 @@
 
 ## ⚠ Major traps (full list: `banc.md`)
 
-- `REX_EXPORT_STUB` doesn't write outputs, r3 = success → stack leftovers: grep `STUB` in log. Wrong prototype worse (`XamLoaderGetDvdTrayState`).
+- `RT_EXPORT_STUB` doesn't write outputs, r3 = success → stack leftovers: grep `STUB` in log. Wrong prototype worse (`XamLoaderGetDvdTrayState`).
 - Keys = Dashboard mapping (Enter=A, P=Start, Tab=Back): try another key before concluding freeze.
 - `dash.log` ≠ stdout (`[ngpu]` = stderr), cumulative (keep from last `dash starting`); ask for the FILE.
 - ✗ `pgrep -f`/`pkill -f` → `pkill -9 -x dash`/PID. 1 dash only (~2 GB arena, keys to wrong window).

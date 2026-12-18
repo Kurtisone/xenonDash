@@ -1,4 +1,4 @@
-set(REXKERNEL_SOURCES
+set(RTKERNEL_SOURCES
     kernel_init.cpp
 
     # XAM subsystem - provides __imp__Xam* symbols
@@ -63,7 +63,7 @@ set(REXKERNEL_SOURCES
     crt/threading.cpp
 )
 
-list(TRANSFORM REXKERNEL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
-target_sources(rexruntime PRIVATE ${REXKERNEL_SOURCES})
+list(TRANSFORM RTKERNEL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+target_sources(runtime PRIVATE ${RTKERNEL_SOURCES})
 
-target_link_libraries(rexruntime PRIVATE o1heap rexcore rexfilesystem rexui rexaudio rexinput imgui)
+target_link_libraries(runtime PRIVATE o1heap rtcore rtfilesystem rtui rtaudio rtinput imgui)

@@ -1,4 +1,4 @@
-set(REXSYSTEM_SOURCES
+set(RTSYSTEM_SOURCES
     runtime.cpp
     embedded_metadata.cpp
     achievement_manager.cpp
@@ -48,39 +48,39 @@ set(REXSYSTEM_SOURCES
     xex_module.cpp
 )
 
-add_library(rexruntime SHARED ${REXSYSTEM_SOURCES})
-add_library(rex::runtime ALIAS rexruntime)
-add_library(rex::system ALIAS rexruntime)
-add_library(rex::kernel ALIAS rexruntime)
+add_library(runtime SHARED ${RTSYSTEM_SOURCES})
+add_library(runtime::runtime ALIAS runtime)
+add_library(runtime::system ALIAS runtime)
+add_library(runtime::kernel ALIAS runtime)
 
-set_target_properties(rexruntime PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
-rexglue_add_version_resource(rexruntime DESCRIPTION "ReXGlue runtime")
+set_target_properties(runtime PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
+runtime_add_version_resource(runtime DESCRIPTION "Runtime runtime")
 
-rex_target_pch(rexruntime
+rt_target_pch(runtime
     <mutex>
     <unordered_map>
-    <rex/math.h>
-    <rex/string.h>
-    <rex/memory.h>
-    <rex/filesystem.h>
-    <rex/thread.h>
-    <rex/thread/mutex.h>
-    <rex/ppc/context.h>
-    <rex/system/kernel_state.h>
+    <runtime/math.h>
+    <runtime/string.h>
+    <runtime/memory.h>
+    <runtime/filesystem.h>
+    <runtime/thread.h>
+    <runtime/thread/mutex.h>
+    <runtime/ppc/context.h>
+    <runtime/system/kernel_state.h>
 )
 
-target_include_directories(rexruntime PUBLIC
-    $<BUILD_INTERFACE:${REXGLUE_ROOT}/include>
+target_include_directories(runtime PUBLIC
+    $<BUILD_INTERFACE:${RUNTIME_ROOT}/include>
     $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>
-    $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/imgui>
-    $<BUILD_INTERFACE:${REXGLUE_ROOT}/thirdparty/xxHash>
+    $<BUILD_INTERFACE:${RUNTIME_ROOT}/thirdparty/imgui>
+    $<BUILD_INTERFACE:${RUNTIME_ROOT}/thirdparty/xxHash>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_include_directories(rexruntime PRIVATE
-    ${REXGLUE_ROOT}/thirdparty
+target_include_directories(runtime PRIVATE
+    ${RUNTIME_ROOT}/thirdparty
 )
 
-target_link_libraries(rexruntime
+target_link_libraries(runtime
     PUBLIC
         simde
         fmt::fmt
@@ -93,65 +93,65 @@ target_link_libraries(rexruntime
         xxHash::xxhash
 )
 
-if(REXGLUE_ENABLE_TRACY)
+if(RUNTIME_ENABLE_TRACY)
     # TARGET_NAME is what tells install(EXPORT) this text is a target to
     # namespace. Without it the plain name survives into the installed config
     # and consumers link a bare TracyClient they have no search path for.
-    target_link_libraries(rexruntime PUBLIC
+    target_link_libraries(runtime PUBLIC
         $<$<NOT:$<CONFIG:Release>>:$<TARGET_NAME:TracyClient>>)
-    target_compile_definitions(rexruntime PUBLIC
-        $<$<NOT:$<CONFIG:Release>>:REXGLUE_ENABLE_PROFILING>)
+    target_compile_definitions(runtime PUBLIC
+        $<$<NOT:$<CONFIG:Release>>:RUNTIME_ENABLE_PROFILING>)
 endif()
 
-if(REXGLUE_ENABLE_PERF_COUNTERS)
-    target_compile_definitions(rexruntime PUBLIC REXGLUE_ENABLE_PERF_COUNTERS)
+if(RUNTIME_ENABLE_PERF_COUNTERS)
+    target_compile_definitions(runtime PUBLIC RUNTIME_ENABLE_PERF_COUNTERS)
 endif()
 
 if(WIN32)
-    target_link_libraries(rexruntime PRIVATE ws2_32)
+    target_link_libraries(runtime PRIVATE ws2_32)
 
     # Version metadata for the runtime DLL. Unsigned binaries without any
     # version resource are prone to antivirus false positives; embedding
     # identity here also lets crash dumps and support logs name the build.
     # The embedding application may override these before including the SDK.
     enable_language(RC)
-    if(NOT REXGLUE_RUNTIME_RC_VERSION)
-        set(REXGLUE_RUNTIME_RC_VERSION "0,0,0,0")
+    if(NOT RUNTIME_RUNTIME_RC_VERSION)
+        set(RUNTIME_RUNTIME_RC_VERSION "0,0,0,0")
     endif()
-    if(NOT REXGLUE_RUNTIME_RC_VERSION_STRING)
-        set(REXGLUE_RUNTIME_RC_VERSION_STRING "0.0.0")
+    if(NOT RUNTIME_RUNTIME_RC_VERSION_STRING)
+        set(RUNTIME_RUNTIME_RC_VERSION_STRING "0.0.0")
     endif()
-    if(NOT REXGLUE_RUNTIME_RC_PRODUCT_NAME)
-        set(REXGLUE_RUNTIME_RC_PRODUCT_NAME "rexglue")
+    if(NOT RUNTIME_RUNTIME_RC_PRODUCT_NAME)
+        set(RUNTIME_RUNTIME_RC_PRODUCT_NAME "runtime")
     endif()
-    if(NOT REXGLUE_RUNTIME_RC_COMPANY)
-        set(REXGLUE_RUNTIME_RC_COMPANY "rexglue project")
+    if(NOT RUNTIME_RUNTIME_RC_COMPANY)
+        set(RUNTIME_RUNTIME_RC_COMPANY "runtime project")
     endif()
-    if(NOT REXGLUE_RUNTIME_RC_DESCRIPTION)
-        set(REXGLUE_RUNTIME_RC_DESCRIPTION "rexglue guest runtime library")
+    if(NOT RUNTIME_RUNTIME_RC_DESCRIPTION)
+        set(RUNTIME_RUNTIME_RC_DESCRIPTION "runtime guest runtime library")
     endif()
-    if(NOT REXGLUE_RUNTIME_RC_COPYRIGHT)
-        set(REXGLUE_RUNTIME_RC_COPYRIGHT "(c) rexglue contributors")
+    if(NOT RUNTIME_RUNTIME_RC_COPYRIGHT)
+        set(RUNTIME_RUNTIME_RC_COPYRIGHT "(c) runtime contributors")
     endif()
     configure_file(
-        ${CMAKE_CURRENT_SOURCE_DIR}/rexruntime_version.rc.in
-        ${CMAKE_CURRENT_BINARY_DIR}/rexruntime_version.rc
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtruntime_version.rc.in
+        ${CMAKE_CURRENT_BINARY_DIR}/rtruntime_version.rc
         @ONLY)
-    target_sources(rexruntime PRIVATE
-        ${CMAKE_CURRENT_BINARY_DIR}/rexruntime_version.rc)
-    target_link_libraries(rexruntime PUBLIC dxgi dxguid)
-    target_compile_definitions(rexruntime PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_sources(runtime PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}/rtruntime_version.rc)
+    target_link_libraries(runtime PUBLIC dxgi dxguid)
+    target_compile_definitions(runtime PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-if(REXGLUE_USE_D3D12)
-    target_link_libraries(rexruntime PUBLIC dxc-headers)
-    target_compile_definitions(rexruntime PUBLIC REX_HAS_D3D12=1)
+if(RUNTIME_USE_D3D12)
+    target_link_libraries(runtime PUBLIC dxc-headers)
+    target_compile_definitions(runtime PUBLIC RT_HAS_D3D12=1)
 endif()
-if(REXGLUE_USE_VULKAN)
-    target_link_libraries(rexruntime PUBLIC
+if(RUNTIME_USE_VULKAN)
+    target_link_libraries(runtime PUBLIC
         Vulkan::Headers
         GPUOpen::VulkanMemoryAllocator
         spirv-tools-headers
     )
-    target_compile_definitions(rexruntime PUBLIC REX_HAS_VULKAN=1)
+    target_compile_definitions(runtime PUBLIC RT_HAS_VULKAN=1)
 endif()

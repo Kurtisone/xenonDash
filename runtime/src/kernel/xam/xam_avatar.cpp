@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/kernel/xam/private.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xtypes.h>
+#include <runtime/kernel/xam/private.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xtypes.h>
 
-namespace rex {
+namespace runtime {
 namespace kernel {
 namespace xam {
 
@@ -37,30 +37,30 @@ void XamAvatarShutdown_entry() {
 
 }  // namespace xam
 }  // namespace kernel
-}  // namespace rex
+}  // namespace runtime
 
-REX_EXPORT(__imp__XamAvatarInitialize, rex::kernel::xam::XamAvatarInitialize_entry)
-REX_EXPORT(__imp__XamAvatarShutdown, rex::kernel::xam::XamAvatarShutdown_entry)
+RT_EXPORT(__imp__XamAvatarInitialize, runtime::kernel::xam::XamAvatarInitialize_entry)
+RT_EXPORT(__imp__XamAvatarShutdown, runtime::kernel::xam::XamAvatarShutdown_entry)
 
-REX_EXPORT_STUB(__imp__XamAvatarBeginEnumAssets);
-REX_EXPORT_STUB(__imp__XamAvatarEndEnumAssets);
-REX_EXPORT_STUB(__imp__XamAvatarEnumAssets);
-REX_EXPORT_STUB(__imp__XamAvatarGenerateMipMaps);
-REX_EXPORT_STUB(__imp__XamAvatarGetAssetBinary);
-REX_EXPORT_STUB(__imp__XamAvatarGetAssetIcon);
-REX_EXPORT_STUB(__imp__XamAvatarGetAssets);
-REX_EXPORT_STUB(__imp__XamAvatarGetAssetsResultSize);
-REX_EXPORT_STUB(__imp__XamAvatarGetInstalledAssetPackageDescription);
-REX_EXPORT_STUB(__imp__XamAvatarGetInstrumentation);
-REX_EXPORT_STUB(__imp__XamAvatarGetManifestLocalUser);
-REX_EXPORT_STUB(__imp__XamAvatarGetManifestsByXuid);
-REX_EXPORT_STUB(__imp__XamAvatarGetMetadataRandom);
-REX_EXPORT_STUB(__imp__XamAvatarGetMetadataSignedOutProfile);
-REX_EXPORT_STUB(__imp__XamAvatarGetMetadataSignedOutProfileCount);
-REX_EXPORT_STUB(__imp__XamAvatarLoadAnimation);
-REX_EXPORT_STUB(__imp__XamAvatarManifestGetBodyType);
-REX_EXPORT_STUB(__imp__XamAvatarReinstallAwardedAsset);
-REX_EXPORT_STUB(__imp__XamAvatarSetCustomAsset);
-REX_EXPORT_STUB(__imp__XamAvatarSetManifest);
-REX_EXPORT_STUB(__imp__XamAvatarSetMocks);
-REX_EXPORT_STUB(__imp__XamAvatarWearNow);
+RT_EXPORT_STUB(__imp__XamAvatarBeginEnumAssets);
+RT_EXPORT_STUB(__imp__XamAvatarEndEnumAssets);
+RT_EXPORT_STUB(__imp__XamAvatarEnumAssets);
+RT_EXPORT_STUB(__imp__XamAvatarGenerateMipMaps);
+RT_EXPORT_STUB(__imp__XamAvatarGetAssetBinary);
+RT_EXPORT_STUB(__imp__XamAvatarGetAssetIcon);
+RT_EXPORT_STUB(__imp__XamAvatarGetAssets);
+RT_EXPORT_STUB(__imp__XamAvatarGetAssetsResultSize);
+RT_EXPORT_STUB(__imp__XamAvatarGetInstalledAssetPackageDescription);
+RT_EXPORT_STUB(__imp__XamAvatarGetInstrumentation);
+RT_EXPORT_STUB(__imp__XamAvatarGetManifestLocalUser);
+RT_EXPORT_STUB(__imp__XamAvatarGetManifestsByXuid);
+RT_EXPORT_STUB(__imp__XamAvatarGetMetadataRandom);
+RT_EXPORT_STUB(__imp__XamAvatarGetMetadataSignedOutProfile);
+RT_EXPORT_STUB(__imp__XamAvatarGetMetadataSignedOutProfileCount);
+RT_EXPORT_STUB(__imp__XamAvatarLoadAnimation);
+RT_EXPORT_STUB(__imp__XamAvatarManifestGetBodyType);
+RT_EXPORT_STUB(__imp__XamAvatarReinstallAwardedAsset);
+RT_EXPORT_STUB(__imp__XamAvatarSetCustomAsset);
+RT_EXPORT_STUB(__imp__XamAvatarSetManifest);
+RT_EXPORT_STUB(__imp__XamAvatarSetMocks);
+RT_EXPORT_STUB(__imp__XamAvatarWearNow);

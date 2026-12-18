@@ -1,5 +1,5 @@
-# Third-party vendored dependencies for ReXGlue
-include(${PROJECT_SOURCE_DIR}/cmake/rexglue_vulkan_stack.cmake)
+# Third-party vendored dependencies for Runtime
+include(${PROJECT_SOURCE_DIR}/cmake/runtime_vulkan_stack.cmake)
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
@@ -44,7 +44,7 @@ set(REQUIRED_SUBMODULES
     sdl3
 )
 
-if(REXGLUE_USE_VULKAN)
+if(RUNTIME_USE_VULKAN)
     list(APPEND REQUIRED_SUBMODULES
         vulkan-headers vulkan-memory-allocator
         spirv-headers spirv-tools glslang
@@ -55,11 +55,11 @@ if(REXGLUE_USE_VULKAN)
 endif()
 
 
-if(REXGLUE_ENABLE_TRACY)
+if(RUNTIME_ENABLE_TRACY)
     list(APPEND REQUIRED_SUBMODULES tracy)
 endif()
 
-if(REXGLUE_BUILD_TESTS)
+if(RUNTIME_BUILD_TESTS)
     list(APPEND REQUIRED_SUBMODULES catch2)
 endif()
 
@@ -133,7 +133,7 @@ target_include_directories(mspack PUBLIC
 # Suppress warnings in third-party C code
 target_compile_options(mspack PRIVATE -w)
 
-# o1heap - O(1) heap allocator for real-time systems (used by rexcrt heap)
+# o1heap - O(1) heap allocator for real-time systems (used by rtcrt heap)
 # NOTE: o1heap.c auto-detects CLZ via __builtin_clzl when __clang__/__GNUC__
 # are defined, but on Windows unsigned long is 32-bit even on x64.  We inject
 # a config header that provides a correct 64-bit CLZ
@@ -144,7 +144,7 @@ target_include_directories(o1heap PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/o1heap/o1heap>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_definitions(o1heap PRIVATE
-    "O1HEAP_CONFIG_HEADER=\"${CMAKE_CURRENT_SOURCE_DIR}/../include/rex/o1heap_config.h\"")
+    "O1HEAP_CONFIG_HEADER=\"${CMAKE_CURRENT_SOURCE_DIR}/../include/runtime/o1heap_config.h\"")
 target_compile_options(o1heap PRIVATE -w)
 
 # xxHash - extremely fast non-cryptographic hash (git submodule)
@@ -185,8 +185,8 @@ add_subdirectory(utfcpp)
 #=============================================================================
 # Vulkan dependencies (only when Vulkan backend is enabled)
 #=============================================================================
-if(REXGLUE_USE_VULKAN)
-    message(STATUS "Vulkan stack: SDK ${REXGLUE_VULKAN_SDK_VERSION}")
+if(RUNTIME_USE_VULKAN)
+    message(STATUS "Vulkan stack: SDK ${RUNTIME_VULKAN_SDK_VERSION}")
 
     # Vulkan-Headers
     set(VULKAN_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
@@ -201,12 +201,12 @@ if(REXGLUE_USE_VULKAN)
     if(APPLE)
         # Build the loader and MoltenVK revisions shipped by the pinned SDK.
         # They remain runtime-loaded; no Vulkan implementation is linked into
-        # rexglue itself.
+        # runtime itself.
         set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(BUILD_WERROR OFF CACHE BOOL "" FORCE)
         set(LOADER_CODEGEN OFF CACHE BOOL "" FORCE)
         string(REGEX REPLACE "\\.[0-9]+$" "" VulkanHeaders_VERSION
-            "${REXGLUE_VULKAN_SDK_VERSION}")
+            "${RUNTIME_VULKAN_SDK_VERSION}")
         add_subdirectory(vulkan-loader EXCLUDE_FROM_ALL)
         set_target_properties(vulkan PROPERTIES EXCLUDE_FROM_ALL FALSE)
 
@@ -219,7 +219,7 @@ endif()
 #=============================================================================
 # FidelityFX (optional, fetched on demand)
 #=============================================================================
-include(${PROJECT_SOURCE_DIR}/cmake/rexglue_fidelityfx.cmake)
+include(${PROJECT_SOURCE_DIR}/cmake/runtime_fidelityfx.cmake)
 
 #=============================================================================
 # FreeType - font rasterizer for imgui (fetched on demand, all optional deps
@@ -331,7 +331,7 @@ add_subdirectory(sdl3)
 #=============================================================================
 # DXC API headers (vendored from DirectXShaderCompiler, runtime-loaded)
 #=============================================================================
-if(REXGLUE_USE_D3D12)
+if(RUNTIME_USE_D3D12)
     add_library(dxc-headers INTERFACE)
     target_include_directories(dxc-headers INTERFACE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/dxc/include>
@@ -341,7 +341,7 @@ endif()
 #=============================================================================
 # SPIR-V toolchain (only when Vulkan backend is enabled)
 #=============================================================================
-if(REXGLUE_USE_VULKAN)
+if(RUNTIME_USE_VULKAN)
     # SPIRV-Headers
     set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
     set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
@@ -374,14 +374,14 @@ endif()
 #=============================================================================
 # Catch2 - Test framework (only when tests are enabled, not part of SDK install)
 #=============================================================================
-if(REXGLUE_BUILD_TESTS)
+if(RUNTIME_BUILD_TESTS)
     add_subdirectory(catch2)
 endif()
 
 #=============================================================================
 # Tracy Profiler (optional)
 #=============================================================================
-if(REXGLUE_ENABLE_TRACY)
+if(RUNTIME_ENABLE_TRACY)
     set(TRACY_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/tracy)
     set(TRACY_PUBLIC_DIR ${TRACY_ROOT}/public)
 

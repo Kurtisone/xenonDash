@@ -2,7 +2,7 @@
 """Régénère le code de tous les modules de dashboards/2.0.13604.0 (XAM, hud, modules XUI du HUD), palier N3
 (docs/xam_recompile.md).
 
-Pourquoi pas un seul `rexglue codegen --ignore-stamp` : le codegen charge TOUS les XEX du manifeste en mémoire avant
+Pourquoi pas un seul `runtime codegen --ignore-stamp` : le codegen charge TOUS les XEX du manifeste en mémoire avant
 d'analyser, et signin.xex, createprofile.xex et gamerprofile.xex ont la même base fixe 0x90100000 : le dernier chargé écrase
 les autres (code généré faux). Le codegen du runtime (runtime/) refuse donc un recouvrement dès qu'un des deux modules est à générer.
 Les modules sont générés par groupes sans base commune (`--target`) : {xam, hud, vk, deviceselector, ximecore, signin},
@@ -20,7 +20,7 @@ P = os.path.join(ROOT, "dashboards/2.0.13604.0")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import codegen_reuse  # noqa: E402
 import runtime as xd_runtime  # noqa: E402
-RG = xd_runtime.rexglue()
+RG = xd_runtime.runtime()
 XUI = ["vk", "signin", "createprofile", "gamerprofile", "deviceselector", "ximecore", "Guide_AvatarMiniCreator", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse", "nuihud", "Guide_NuiTroubleshooter", "Dash_FieldCalibration", "Dash_Kiosk", "Dash_AttractionScreen", "dash_ExtraAVCodecs", "Dash_MP_Offline", "livepack", "Xam_Community", "Xam_LiveMessenger", "Xam_WordRegister", "natalsu"]
 GROUPS = [["xam", "hud", "vk", "deviceselector", "ximecore", "signin", "dashnui", "dash_nuihub", "Dash_NuiTroubleshooter", "dash_NuiFirstUse", "dash_natalpregame", "dash_firstuse", "Dash_FieldCalibration", "Dash_Kiosk", "Dash_AttractionScreen", "dash_ExtraAVCodecs", "Dash_MP_Offline", "livepack", "Xam_Community", "Xam_LiveMessenger", "natalsu"], ["createprofile"], ["gamerprofile"],
           ["Guide_AvatarMiniCreator"], ["nuihud"], ["Guide_NuiTroubleshooter"], ["Xam_WordRegister"]]

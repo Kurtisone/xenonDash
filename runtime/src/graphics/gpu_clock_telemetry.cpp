@@ -1,11 +1,11 @@
-#include <rex/graphics/gpu_clock_telemetry.h>
+#include <runtime/graphics/gpu_clock_telemetry.h>
 
 #include <mutex>
 
-#include <rex/platform.h>
-#include <rex/platform/dynlib.h>
+#include <runtime/platform.h>
+#include <runtime/platform/dynlib.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 namespace {
 
@@ -26,7 +26,7 @@ constexpr int kNvmlClockSm = 1;
 constexpr int kNvmlClockMem = 2;
 
 struct NvmlApi {
-  rex::platform::DynamicLibrary library;
+  runtime::platform::DynamicLibrary library;
   NvmlReturn (*init)() = nullptr;
   NvmlReturn (*device_get_handle_by_index)(unsigned int, NvmlDevice*) = nullptr;
   NvmlReturn (*device_get_clock_info)(NvmlDevice, int, unsigned int*) = nullptr;
@@ -42,9 +42,9 @@ NvmlApi& GetNvml() {
   static NvmlApi api;
   static std::once_flag once;
   std::call_once(once, [] {
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
     bool loaded = api.library.Load("nvml.dll");
-#elif REX_PLATFORM_LINUX
+#elif RT_PLATFORM_LINUX
     bool loaded = api.library.Load("libnvidia-ml.so.1");
 #else
     bool loaded = false;
@@ -130,4 +130,4 @@ GpuClockSample SampleGpuClocks() {
   return sample;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

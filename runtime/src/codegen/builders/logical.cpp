@@ -1,5 +1,5 @@
 /**
- * @file        rexcodegen/builders/logical.cpp
+ * @file        rtcodegen/builders/logical.cpp
  * @brief       PPC logical instruction code generation
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
@@ -11,7 +11,7 @@
 
 #include "helpers.h"
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // AND Operations
@@ -493,4 +493,4 @@ bool build_crnot(BuilderContext& ctx) {
   return true;
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

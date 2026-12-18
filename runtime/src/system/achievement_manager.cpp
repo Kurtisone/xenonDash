@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/system/achievement_manager.h>
+#include <runtime/system/achievement_manager.h>
 
 #include <algorithm>
 #include <chrono>
@@ -18,10 +18,10 @@
 #include <utility>
 
 #include <fmt/format.h>
-#include <rex/logging.h>
+#include <runtime/logging.h>
 #include <toml++/toml.hpp>
 
-namespace rex::system {
+namespace runtime::system {
 
 uint64_t AchievementManager::CurrentFileTime() {
   using namespace std::chrono;
@@ -33,7 +33,7 @@ uint64_t AchievementManager::CurrentFileTime() {
 
 bool AchievementManager::RegisterAchievement(AchievementInfo info) {
   if (info.id == 0) {
-    REXSYS_WARN("Achievement store: refusing achievement with ID 0");
+    RTSYS_WARN("Achievement store: refusing achievement with ID 0");
     return false;
   }
 
@@ -60,7 +60,7 @@ void AchievementManager::ReplaceAchievements(std::vector<AchievementInfo> achiev
   achievements_.clear();
   for (auto& achievement : achievements) {
     if (achievement.id == 0) {
-      REXSYS_WARN("Achievement store: refusing achievement with ID 0");
+      RTSYS_WARN("Achievement store: refusing achievement with ID 0");
       continue;
     }
     auto existing =
@@ -72,7 +72,7 @@ void AchievementManager::ReplaceAchievements(std::vector<AchievementInfo> achiev
       achievements_.push_back(std::move(achievement));
     }
   }
-  REXSYS_DEBUG("Achievement store: loaded {} entries", achievements_.size());
+  RTSYS_DEBUG("Achievement store: loaded {} entries", achievements_.size());
 }
 
 bool AchievementManager::LoadMetadataFile(const std::filesystem::path& path) {
@@ -80,7 +80,7 @@ bool AchievementManager::LoadMetadataFile(const std::filesystem::path& path) {
     auto table = toml::parse_file(path.string());
     const auto* entries = table["achievements"].as_array();
     if (!entries) {
-      REXSYS_WARN("Achievement metadata has no [[achievements]] entries: {}", path.string());
+      RTSYS_WARN("Achievement metadata has no [[achievements]] entries: {}", path.string());
       return false;
     }
 
@@ -104,10 +104,10 @@ bool AchievementManager::LoadMetadataFile(const std::filesystem::path& path) {
         ++loaded;
       }
     }
-    REXSYS_DEBUG("Loaded achievements.toml: {} entries from {}", loaded, path.string());
+    RTSYS_DEBUG("Loaded achievements.toml: {} entries from {}", loaded, path.string());
     return true;
   } catch (const toml::parse_error& error) {
-    REXSYS_WARN("Failed to parse {}: {}", path.string(), error.what());
+    RTSYS_WARN("Failed to parse {}: {}", path.string(), error.what());
     return false;
   }
 }
@@ -135,7 +135,7 @@ AchievementUnlockResult AchievementManager::UnlockAchievement(
     auto info = std::find_if(achievements_.begin(), achievements_.end(),
                              [&](const AchievementInfo& current) { return current.id == id; });
     if (info == achievements_.end()) {
-      REXSYS_WARN("Achievement store: ignoring unknown achievement {:08X}", id);
+      RTSYS_WARN("Achievement store: ignoring unknown achievement {:08X}", id);
       return AchievementUnlockResult::kUnknownAchievement;
     }
 
@@ -147,7 +147,7 @@ AchievementUnlockResult AchievementManager::UnlockAchievement(
     event = {*info, it->second};
   }
 
-  REXSYS_INFO("Achievement unlocked: {:08X}", id);
+  RTSYS_INFO("Achievement unlocked: {:08X}", id);
   SaveUnlockState();
   DispatchCallbacks(unlock_callbacks_, event);
   if (notification == AchievementNotification::kShow) {
@@ -252,16 +252,16 @@ void AchievementManager::LoadUnlockState() {
       }
     }
     if (!unlocked_achievements_.empty()) {
-      REXSYS_DEBUG("Loaded {} persisted unlocks from {}", unlocked_achievements_.size(),
+      RTSYS_DEBUG("Loaded {} persisted unlocks from {}", unlocked_achievements_.size(),
                    save_path.string());
     }
   } catch (const std::exception& error) {
-    REXSYS_WARN("Failed to parse unlock save {}: {}", save_path.string(), error.what());
+    RTSYS_WARN("Failed to parse unlock save {}: {}", save_path.string(), error.what());
     return;
   }
 
   if (migrated) {
-    REXSYS_DEBUG("Migrating legacy achievement save format: {}", save_path.string());
+    RTSYS_DEBUG("Migrating legacy achievement save format: {}", save_path.string());
     SaveUnlockState();
   }
 }
@@ -285,12 +285,12 @@ void AchievementManager::SaveUnlockState() const {
     std::filesystem::create_directories(save_path.parent_path(), ec);
   }
   if (ec) {
-    REXSYS_WARN("Achievement save: cannot create {}: {}", save_path.parent_path().string(),
+    RTSYS_WARN("Achievement save: cannot create {}: {}", save_path.parent_path().string(),
                 ec.message());
     return;
   }
 
-  std::string content = "# Achievement unlock state - managed by ReXGlue runtime\n\n";
+  std::string content = "# Achievement unlock state - managed by Runtime runtime\n\n";
   for (const auto& [id, filetime] : unlocked) {
     content += fmt::format("[unlocked.{}]\nfiletime = {}\n\n", id, filetime);
   }
@@ -300,7 +300,7 @@ void AchievementManager::SaveUnlockState() const {
   {
     std::ofstream file(temporary_path, std::ios::binary);
     if (!file) {
-      REXSYS_WARN("Achievement save: cannot write {}", temporary_path.string());
+      RTSYS_WARN("Achievement save: cannot write {}", temporary_path.string());
       return;
     }
     file << content;
@@ -310,7 +310,7 @@ void AchievementManager::SaveUnlockState() const {
   ec.clear();
   std::filesystem::rename(temporary_path, save_path, ec);
   if (ec) {
-    REXSYS_WARN("Achievement save: rename failed: {}", ec.message());
+    RTSYS_WARN("Achievement save: rename failed: {}", ec.message());
   }
 }
 
@@ -331,4 +331,4 @@ void AchievementManager::DispatchCallbacks(
   }
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

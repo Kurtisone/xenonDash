@@ -1,11 +1,11 @@
-#include <rex/platform.h>
-#include <rex/platform/dynlib.h>
+#include <runtime/platform.h>
+#include <runtime/platform/dynlib.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <dlfcn.h>
 
-namespace rex::platform {
+namespace runtime::platform {
 
 DynamicLibrary::~DynamicLibrary() {
   Close();
@@ -50,4 +50,4 @@ void* DynamicLibrary::GetRawSymbol(const char* name) const {
   return dlsym(handle_, name);
 }
 
-}  // namespace rex::platform
+}  // namespace runtime::platform

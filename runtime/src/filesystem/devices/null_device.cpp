@@ -6,18 +6,18 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/filesystem/devices/null_entry.h>
+#include <runtime/filesystem/devices/null_entry.h>
 
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/null_device.h>
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/string.h>
+#include <runtime/filesystem.h>
+#include <runtime/filesystem/devices/null_device.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/string.h>
 
-namespace rex::filesystem {
+namespace runtime::filesystem {
 
 NullDevice::NullDevice(const std::string& mount_path,
                        const std::initializer_list<std::string>& null_paths)
@@ -43,7 +43,7 @@ void NullDevice::Dump(string::StringBuffer* string_buffer) {
 }
 
 Entry* NullDevice::ResolvePath(const std::string_view path) {
-  REXFS_DEBUG("NullDevice::ResolvePath({})", path);
+  RTFS_DEBUG("NullDevice::ResolvePath({})", path);
 
   auto root = root_entry_.get();
   if (path.empty()) {
@@ -51,7 +51,7 @@ Entry* NullDevice::ResolvePath(const std::string_view path) {
   }
 
   for (auto& child : root->children()) {
-    if (!rex::string::compare_case(child->path().c_str(), path.data())) {
+    if (!runtime::string::compare_case(child->path().c_str(), path.data())) {
       return child.get();
     }
   }
@@ -59,4 +59,4 @@ Entry* NullDevice::ResolvePath(const std::string_view path) {
   return nullptr;
 }
 
-}  // namespace rex::filesystem
+}  // namespace runtime::filesystem

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -16,27 +16,27 @@
 #include <string>
 #include <string_view>
 
-#include <rex/cvar.h>
-#include <rex/dbg.h>
-#include <rex/input/device_assignment.h>
-#include <rex/input/flags.h>
-#include <rex/input/input_driver.h>
-#include <rex/input/input_system.h>
-#include <rex/input/mnk/mnk_input_driver.h>
-#include <rex/input/nop/nop_input_driver.h>
-#include <rex/input/sdl/sdl_input_driver.h>
-#include <rex/input/state_merge.h>
-#include <rex/input/xinput/xinput_input_driver.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/ui_event.h>
-#include <rex/ui/window_listener.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/cvar.h>
+#include <runtime/dbg.h>
+#include <runtime/input/device_assignment.h>
+#include <runtime/input/flags.h>
+#include <runtime/input/input_driver.h>
+#include <runtime/input/input_system.h>
+#include <runtime/input/mnk/mnk_input_driver.h>
+#include <runtime/input/nop/nop_input_driver.h>
+#include <runtime/input/sdl/sdl_input_driver.h>
+#include <runtime/input/state_merge.h>
+#include <runtime/input/xinput/xinput_input_driver.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/ui_event.h>
+#include <runtime/ui/window_listener.h>
+#include <runtime/system/kernel_state.h>
 
 namespace {
 
 constexpr const char* kDefaultInputBackend =
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
     "xinput";
 #else
     "sdl";
@@ -44,31 +44,31 @@ constexpr const char* kDefaultInputBackend =
 
 }  // namespace
 
-REXCVAR_DEFINE_STRING(input_backend, kDefaultInputBackend, "Input", "Input backend: sdl, xinput")
+RTCVAR_DEFINE_STRING(input_backend, kDefaultInputBackend, "Input", "Input backend: sdl, xinput")
     .allowed({"sdl", "xinput"});
 
-REXCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
+RTCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
 // Back+Start is deliberately not the default: Steam Input uses View+Menu
 // (Back+Start) as its Guide-button chord on pads without a Guide button, so
 // opening our settings would also pop the Steam overlay.
-REXCVAR_DEFINE_STRING(menu_chord, "rb+start", "Input",
+RTCVAR_DEFINE_STRING(menu_chord, "rb+start", "Input",
                       "Controller chord that toggles the settings menu. Buttons joined by '+': "
                       "a, b, x, y, lb, rb, l3, r3, back, start, dpad_up, dpad_down, dpad_left, "
                       "dpad_right. Empty disables the chord.");
-REXCVAR_DEFINE_BOOL(hid_rumble_enabled, true, "Input", "Enable controller vibration");
-REXCVAR_DEFINE_UINT32(hid_rumble_min_motor_speed, 0x1000, "Input",
+RTCVAR_DEFINE_BOOL(hid_rumble_enabled, true, "Input", "Enable controller vibration");
+RTCVAR_DEFINE_UINT32(hid_rumble_min_motor_speed, 0x1000, "Input",
                       "Minimum XInput motor speed forwarded to host controllers")
     .range(0, 0xFFFF);
 
-REXCVAR_DEFINE_BOOL(vibration, true, "Input", "Enable controller vibration");
+RTCVAR_DEFINE_BOOL(vibration, true, "Input", "Enable controller vibration");
 
-REXCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
+RTCVAR_DEFINE_DOUBLE(left_stick_deadzone_percentage, 0.0, "Input",
                       "Deadzone applied to the left stick, as a fraction of its range")
     .range(0.0, 1.0);
-REXCVAR_DEFINE_DOUBLE(right_stick_deadzone_percentage, 0.0, "Input",
+RTCVAR_DEFINE_DOUBLE(right_stick_deadzone_percentage, 0.0, "Input",
                       "Deadzone applied to the right stick, as a fraction of its range")
     .range(0.0, 1.0);
-namespace rex::input {
+namespace runtime::input {
 
 namespace {
 
@@ -118,7 +118,7 @@ constexpr uint32_t kXNotificationSystemInputDevicesChanged = 0x00000012;
 
 }  // namespace
 
-InputSystem::InputSystem(rex::ui::Window* window) : window_(window) {}
+InputSystem::InputSystem(runtime::ui::Window* window) : window_(window) {}
 
 InputSystem::~InputSystem() = default;
 
@@ -128,9 +128,9 @@ X_STATUS InputSystem::Setup() {
 
 void InputSystem::Shutdown() {
   if (window_) {
-    rex::ui::UIEvent closing_event(window_);
+    runtime::ui::UIEvent closing_event(window_);
     for (auto& driver : drivers_) {
-      if (auto* window_listener = dynamic_cast<rex::ui::WindowListener*>(driver.get())) {
+      if (auto* window_listener = dynamic_cast<runtime::ui::WindowListener*>(driver.get())) {
         window_listener->OnClosing(closing_event);
       }
     }
@@ -146,7 +146,7 @@ void InputSystem::AddDriver(std::unique_ptr<InputDriver> driver) {
   drivers_.push_back(std::move(driver));
 }
 
-void InputSystem::AttachWindow(rex::ui::Window* window) {
+void InputSystem::AttachWindow(runtime::ui::Window* window) {
   window_ = window;
   for (auto& driver : drivers_) {
     driver->OnWindowAvailable(window);
@@ -322,14 +322,14 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
   }
   connected_users_.set(user_index, connected);
   if (connected) {
-    REXLOG_INFO("New controller connected to slot {}.", user_index);
+    RTLOG_INFO("New controller connected to slot {}.", user_index);
   } else {
-    REXLOG_INFO("Controller disconnected from slot {}.", user_index);
+    RTLOG_INFO("Controller disconnected from slot {}.", user_index);
   }
 
   // Titles poll capabilities off this rather than every frame, so without it
   // a pad plugged in mid-game is never noticed.
-  if (auto* kernel_state = REX_KERNEL_STATE()) {
+  if (auto* kernel_state = RT_KERNEL_STATE()) {
     kernel_state->BroadcastNotification(kXNotificationSystemInputDevicesChanged, 0);
   }
 
@@ -417,7 +417,7 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
     last_used_user_ = user_index;
   }
 
-  const uint16_t menu_chord_buttons = ChordMaskFromSpec(REXCVAR_GET(menu_chord));
+  const uint16_t menu_chord_buttons = ChordMaskFromSpec(RTCVAR_GET(menu_chord));
   const bool menu_chord_down =
       menu_chord_buttons != 0 &&
       (static_cast<uint16_t>(merged.gamepad.buttons) & menu_chord_buttons) == menu_chord_buttons;
@@ -490,11 +490,11 @@ void InputSystem::RemoveUIInputBlocker() {
 }
 
 bool InputSystem::GetVibrationEnabled() const {
-  return REXCVAR_GET(vibration);
+  return RTCVAR_GET(vibration);
 }
 
 void InputSystem::ToggleVibration() {
-  REXCVAR_SET(vibration, !REXCVAR_GET(vibration));
+  RTCVAR_SET(vibration, !RTCVAR_GET(vibration));
   // The guest's next SetState may never come while a motor is running.
   X_INPUT_VIBRATION silence = {};
   for (uint32_t user_index = 0; user_index < kMaxGuestUsers; user_index++) {
@@ -529,20 +529,20 @@ void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gam
   const auto& maxima = user_max_joystick_value_[user_index];
   int16_t lx = gamepad->thumb_lx;
   int16_t ly = gamepad->thumb_ly;
-  apply(REXCVAR_GET(left_stick_deadzone_percentage), maxima.first, lx, ly);
+  apply(RTCVAR_GET(left_stick_deadzone_percentage), maxima.first, lx, ly);
   gamepad->thumb_lx = lx;
   gamepad->thumb_ly = ly;
 
   int16_t rx = gamepad->thumb_rx;
   int16_t ry = gamepad->thumb_ry;
-  apply(REXCVAR_GET(right_stick_deadzone_percentage), maxima.second, rx, ry);
+  apply(RTCVAR_GET(right_stick_deadzone_percentage), maxima.second, rx, ry);
   gamepad->thumb_rx = rx;
   gamepad->thumb_ry = ry;
 }
 
 X_INPUT_VIBRATION InputSystem::ModifyVibrationLevel(const X_INPUT_VIBRATION* vibration) const {
   X_INPUT_VIBRATION modified = *vibration;
-  if (!REXCVAR_GET(vibration)) {
+  if (!RTCVAR_GET(vibration)) {
     modified.left_motor_speed = 0;
     modified.right_motor_speed = 0;
   }
@@ -559,8 +559,8 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   }
 
   X_INPUT_VIBRATION filtered_vibration = {};
-  if (REXCVAR_GET(hid_rumble_enabled)) {
-    const uint32_t min_motor_speed = REXCVAR_GET(hid_rumble_min_motor_speed);
+  if (RTCVAR_GET(hid_rumble_enabled)) {
+    const uint32_t min_motor_speed = RTCVAR_GET(hid_rumble_min_motor_speed);
     const auto filter_motor = [min_motor_speed](uint16_t speed) -> uint16_t {
       return speed >= min_motor_speed ? speed : 0;
     };
@@ -646,8 +646,8 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
   auto input = std::make_unique<InputSystem>(nullptr);
 
   if (!tool_mode) {
-#if REX_PLATFORM_WIN32
-    if (REXCVAR_GET(input_backend) == "xinput") {
+#if RT_PLATFORM_WIN32
+    if (RTCVAR_GET(input_backend) == "xinput") {
       auto xinput_driver = std::make_unique<xinput::XinputInputDriver>(nullptr, 0);
       if (xinput_driver->Setup() == X_STATUS_SUCCESS) {
         input->AddDriver(std::move(xinput_driver));
@@ -655,7 +655,7 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
     }
 #endif
 
-    if (REXCVAR_GET(input_backend) == "sdl") {
+    if (RTCVAR_GET(input_backend) == "sdl") {
       auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
       if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
         input->AddDriver(std::move(sdl_driver));
@@ -676,4 +676,4 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
   return input;
 }
 
-}  // namespace rex::input
+}  // namespace runtime::input

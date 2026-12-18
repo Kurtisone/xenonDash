@@ -3,12 +3,12 @@
  *
  * @brief       Registry of the graphics devices the active backend enumerated.
  */
-#include <rex/ui/graphics_device_list.h>
+#include <runtime/ui/graphics_device_list.h>
 
 #include <mutex>
 #include <utility>
 
-namespace rex::ui {
+namespace runtime::ui {
 namespace {
 
 std::mutex g_graphics_device_list_mutex;
@@ -26,4 +26,4 @@ GraphicsDeviceList GetGraphicsDeviceList() {
   return g_graphics_device_list;
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

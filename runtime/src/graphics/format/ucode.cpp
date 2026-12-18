@@ -6,12 +6,12 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/graphics/format/ucode.h>
+#include <runtime/graphics/format/ucode.h>
 
-namespace rex::graphics::ucode {
+namespace runtime::graphics::ucode {
 
 const AluScalarOpcodeInfo kAluScalarOpcodeInfos[64] = {
     {"adds", 1, true, kAluOpChangedStateNone},
@@ -115,4 +115,4 @@ const AluVectorOpcodeInfo kAluVectorOpcodeInfos[32] = {
     {"opcode_31", {}, kAluOpChangedStateNone},
 };
 
-}  // namespace rex::graphics::ucode
+}  // namespace runtime::graphics::ucode

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include "thirdparty/dxbc/DXBCChecksum.h"
@@ -16,19 +16,19 @@
 #include <cstring>
 #include <memory>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/pipeline/shader/dxbc.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/graphics/xenos.h>
-#include <rex/math.h>
-#include <rex/ui/graphics_provider.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/pipeline/shader/dxbc.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/graphics/xenos.h>
+#include <runtime/math.h>
+#include <runtime/ui/graphics_provider.h>
 
-REXCVAR_DEFINE_BOOL(dxbc_switch, true, "GPU/Shader", "Use switch statements in DXBC");
+RTCVAR_DEFINE_BOOL(dxbc_switch, true, "GPU/Shader", "Use switch statements in DXBC");
 
-REXCVAR_DEFINE_BOOL(dxbc_source_map, false, "GPU/Shader", "Generate source maps for DXBC");
+RTCVAR_DEFINE_BOOL(dxbc_source_map, false, "GPU/Shader", "Generate source maps for DXBC");
 
-namespace rex::graphics {
+namespace runtime::graphics {
 using namespace ucode;
 
 // Notes about operands:
@@ -70,7 +70,7 @@ DxbcShaderTranslator::DxbcShaderTranslator(ui::GraphicsProvider::GpuVendorID ven
       msaa_2x_supported_(msaa_2x_supported),
       draw_resolution_scale_x_(draw_resolution_scale_x),
       draw_resolution_scale_y_(draw_resolution_scale_y),
-      emit_source_map_(force_emit_source_map || REXCVAR_GET(dxbc_source_map)) {
+      emit_source_map_(force_emit_source_map || RTCVAR_GET(dxbc_source_map)) {
   assert_not_zero(draw_resolution_scale_x);
   assert_not_zero(draw_resolution_scale_y);
   // Don't allocate again and again for the first shader.
@@ -175,7 +175,7 @@ uint32_t DxbcShaderTranslator::GetModificationRegisterCount() const {
 
 bool DxbcShaderTranslator::UseSwitchForControlFlow() const {
   // Xenia crashes on Intel HD Graphics 4000 with switch.
-  return REXCVAR_GET(dxbc_switch) && vendor_id_ != ui::GraphicsProvider::GpuVendorID::kIntel;
+  return RTCVAR_GET(dxbc_switch) && vendor_id_ != ui::GraphicsProvider::GpuVendorID::kIntel;
 }
 
 uint32_t DxbcShaderTranslator::PushSystemTemp(uint32_t zero_mask, uint32_t count) {
@@ -428,7 +428,7 @@ void DxbcShaderTranslator::StartVertexOrDomainShader() {
   }
 
   // Zero the interpolators.
-  uint32_t interpolator_count = rex::bit_count(GetModificationInterpolatorMask());
+  uint32_t interpolator_count = runtime::bit_count(GetModificationInterpolatorMask());
   for (uint32_t i = 0; i < interpolator_count; ++i) {
     a_.OpMov(dxbc::Dest::O(out_reg_vs_interpolators_ + i), dxbc::Src::LF(0.0f));
   }
@@ -635,7 +635,7 @@ void DxbcShaderTranslator::StartPixelShader() {
     a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, i) : dxbc::Dest::R(i),
              (i < xenos::kMaxInterpolators && (interpolator_mask & (UINT32_C(1) << i)))
                  ? dxbc::Src::V1D(in_reg_ps_interpolators_ +
-                                  rex::bit_count(interpolator_mask & ((UINT32_C(1) << i) - 1)))
+                                  runtime::bit_count(interpolator_mask & ((UINT32_C(1) << i) - 1)))
                  : dxbc::Src::LF(0.0f));
   }
 
@@ -773,7 +773,7 @@ void DxbcShaderTranslator::StartTranslation() {
   // Set up the input and output registers.
   Modification shader_modification = GetDxbcShaderModification();
   uint32_t interpolator_register_mask = GetModificationInterpolatorMask();
-  uint32_t interpolator_register_count = rex::bit_count(interpolator_register_mask);
+  uint32_t interpolator_register_count = runtime::bit_count(interpolator_register_mask);
   if (is_vertex_shader()) {
     uint32_t out_reg_index = 0;
     // Interpolators.
@@ -872,7 +872,7 @@ void DxbcShaderTranslator::StartTranslation() {
     system_temp_memexport_address_ = PushSystemTemp(0b1111);
     uint8_t memexport_eM_remaining = memexport_eM_written;
     uint32_t memexport_eM_index;
-    while (rex::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
+    while (runtime::bit_scan_forward(memexport_eM_remaining, &memexport_eM_index)) {
       memexport_eM_remaining &= ~(uint8_t(1) << memexport_eM_index);
       system_temps_memexport_data_[memexport_eM_index] = PushSystemTemp(0b1111);
     }
@@ -1056,7 +1056,7 @@ void DxbcShaderTranslator::CompleteShaderCode() {
     // - system_temp_memexport_enabled_and_eM_written_.
     // - system_temp_memexport_address_.
     // - system_temps_memexport_data_.
-    PopSystemTemp(rex::bit_count(uint32_t(memexport_eM_written)) + 2);
+    PopSystemTemp(runtime::bit_count(uint32_t(memexport_eM_written)) + 2);
   }
 
   // Write stage-specific epilogue.
@@ -1290,7 +1290,7 @@ dxbc::Src DxbcShaderTranslator::LoadOperand(const InstructionOperand& operand,
   temp_pushed_out = false;
 
   uint32_t first_needed_component;
-  if (!rex::bit_scan_forward(needed_components, &first_needed_component)) {
+  if (!runtime::bit_scan_forward(needed_components, &first_needed_component)) {
     return dxbc::Src::LF(0.0f);
   }
 
@@ -1406,7 +1406,7 @@ void DxbcShaderTranslator::StoreResult(const InstructionResult& result, const dx
       uint32_t interpolator_bit = UINT32_C(1) << result.storage_index;
       if (interpolator_mask & interpolator_bit) {
         dest = dxbc::Dest::O(out_reg_vs_interpolators_ +
-                             rex::bit_count(interpolator_mask & (interpolator_bit - 1)));
+                             runtime::bit_count(interpolator_mask & (interpolator_bit - 1)));
       }
     } break;
     case InstructionStorageTarget::kPosition:
@@ -1872,7 +1872,7 @@ void DxbcShaderTranslator::ProcessAllocInstruction(const ParsedAllocInstruction&
     // Break dependencies from the previous memexport.
     uint8_t export_eM_remaining = export_eM;
     uint32_t eM_index;
-    while (rex::bit_scan_forward(export_eM_remaining, &eM_index)) {
+    while (runtime::bit_scan_forward(export_eM_remaining, &eM_index)) {
       export_eM_remaining &= ~(uint8_t(1) << eM_index);
       a_.OpMov(dxbc::Dest::R(system_temps_memexport_data_[eM_index]), dxbc::Src::LF(0.0f));
     }
@@ -2135,7 +2135,7 @@ void DxbcShaderTranslator::WriteResourceDefinition() {
 
     constants_bool_loop[0].name_ptr = constant_name_ptr_bool;
     constants_bool_loop[0].size_bytes = sizeof(uint32_t) * 4 * 2;
-    for (size_t i = 0; i < rex::countof(constant_register_map.bool_bitmap); ++i) {
+    for (size_t i = 0; i < runtime::countof(constant_register_map.bool_bitmap); ++i) {
       if (constant_register_map.bool_bitmap[i]) {
         constants_bool_loop[0].flags |= dxbc::kRdefVariableFlagUsed;
         break;
@@ -2183,7 +2183,7 @@ void DxbcShaderTranslator::WriteResourceDefinition() {
         shader_object_.data() + constant_position_dwords_descriptor_indices);
     constant_descriptor_indices.name_ptr = constant_name_ptr_descriptor_indices;
     constant_descriptor_indices.size_bytes =
-        sizeof(uint32_t) * rex::align(GetBindlessResourceCount(), uint32_t(4));
+        sizeof(uint32_t) * runtime::align(GetBindlessResourceCount(), uint32_t(4));
     constant_descriptor_indices.flags = dxbc::kRdefVariableFlagUsed;
     constant_descriptor_indices.type_ptr =
         types_ptr +
@@ -2235,7 +2235,7 @@ void DxbcShaderTranslator::WriteResourceDefinition() {
         cbuffer.variables_ptr =
             (constant_position_dwords_system - blob_position_dwords) * sizeof(uint32_t);
         cbuffer.size_vector_aligned_bytes =
-            uint32_t(rex::align(sizeof(SystemConstants), sizeof(uint32_t) * 4));
+            uint32_t(runtime::align(sizeof(SystemConstants), sizeof(uint32_t) * 4));
       } else if (i == cbuffer_index_float_constants_) {
         assert_not_zero(constant_register_map.float_count);
         cbuffer.name_ptr = cbuffer_name_ptr_float;
@@ -2262,7 +2262,7 @@ void DxbcShaderTranslator::WriteResourceDefinition() {
         cbuffer.variables_ptr =
             (constant_position_dwords_descriptor_indices - blob_position_dwords) * sizeof(uint32_t);
         cbuffer.size_vector_aligned_bytes =
-            sizeof(uint32_t) * rex::align(GetBindlessResourceCount(), uint32_t(4));
+            sizeof(uint32_t) * runtime::align(GetBindlessResourceCount(), uint32_t(4));
       } else {
         assert_unhandled_case(i);
       }
@@ -2579,7 +2579,7 @@ void DxbcShaderTranslator::WriteInputSignature() {
     // Intepolators (TEXCOORD#).
     size_t interpolator_position = shader_object_.size();
     uint32_t interpolator_mask = GetModificationInterpolatorMask();
-    uint32_t interpolator_count = rex::bit_count(interpolator_mask);
+    uint32_t interpolator_count = runtime::bit_count(interpolator_mask);
     shader_object_.resize(shader_object_.size() + interpolator_count * kParameterDwords);
     parameter_count += interpolator_count;
     {
@@ -2588,7 +2588,7 @@ void DxbcShaderTranslator::WriteInputSignature() {
       uint32_t used_interpolator_index = 0;
       uint32_t interpolators_remaining = interpolator_mask;
       uint32_t interpolator_index;
-      while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+      while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
         interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
         dxbc::SignatureParameter& interpolator = interpolators[used_interpolator_index];
         interpolator.semantic_index = used_interpolator_index;
@@ -2825,7 +2825,7 @@ void DxbcShaderTranslator::WriteOutputSignature() {
   if (is_vertex_shader()) {
     // Intepolators (TEXCOORD#).
     size_t interpolator_position = shader_object_.size();
-    uint32_t interpolator_count = rex::bit_count(GetModificationInterpolatorMask());
+    uint32_t interpolator_count = runtime::bit_count(GetModificationInterpolatorMask());
     shader_object_.resize(shader_object_.size() + interpolator_count * kParameterDwords);
     parameter_count += interpolator_count;
     {
@@ -2969,7 +2969,7 @@ void DxbcShaderTranslator::WriteOutputSignature() {
 
       // Color render targets (SV_Target#).
       size_t target_position = SIZE_MAX;
-      uint32_t color_targets_written_count = rex::bit_count(color_targets_written);
+      uint32_t color_targets_written_count = runtime::bit_count(color_targets_written);
       if (color_targets_written) {
         target_position = shader_object_.size();
         shader_object_.resize(shader_object_.size() +
@@ -3272,7 +3272,7 @@ void DxbcShaderTranslator::WriteShaderCode() {
       }
     }
     // Interpolator output.
-    uint32_t interpolator_count = rex::bit_count(GetModificationInterpolatorMask());
+    uint32_t interpolator_count = runtime::bit_count(GetModificationInterpolatorMask());
     for (uint32_t i = 0; i < interpolator_count; ++i) {
       ao_.OpDclOutput(dxbc::Dest::O(out_reg_vs_interpolators_ + i));
     }
@@ -3311,7 +3311,7 @@ void DxbcShaderTranslator::WriteShaderCode() {
     uint32_t interpolator_register_index = in_reg_ps_interpolators_;
     uint32_t interpolators_remaining = GetModificationInterpolatorMask();
     uint32_t interpolator_index;
-    while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
+    while (runtime::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
       interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
       if (interpolator_index >= register_count()) {
         break;
@@ -3414,4 +3414,4 @@ void DxbcShaderTranslator::WriteShaderCode() {
   shader_object_[blob_position_dwords + 1] = uint32_t(shader_object_.size()) - blob_position_dwords;
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
@@ -16,24 +16,24 @@
 #include <cstddef>
 #include <string>
 
-#include <rex/chrono/chrono_steady_cast.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/kernel/xboxkrnl/rtl.h>
-#include <rex/kernel/xboxkrnl/threading.h>
-#include <rex/logging.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/string.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
-#include <rex/thread/atomic.h>
+#include <runtime/chrono/chrono_steady_cast.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/kernel/xboxkrnl/rtl.h>
+#include <runtime/kernel/xboxkrnl/threading.h>
+#include <runtime/logging.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/string.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
+#include <runtime/thread/atomic.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 // https://msdn.microsoft.com/en-us/library/ff561778
 u32 RtlCompareMemory_entry(mapped_void source1, mapped_void source2, u32 length) {
@@ -77,7 +77,7 @@ void RtlFillMemoryUlong_entry(mapped_void destination, u32 length, u32 pattern) 
   uint32_t count = length >> 2;
 
   uint32_t* p = destination.as<uint32_t*>();
-  uint32_t swapped_pattern = rex::byte_swap(pattern);
+  uint32_t swapped_pattern = runtime::byte_swap(pattern);
   for (uint32_t n = 0; n < count; n++, p++) {
     *p = swapped_pattern;
   }
@@ -102,7 +102,7 @@ u32 RtlLowerChar_entry(u32 in) {
 }
 
 u32 RtlCompareString_entry(mapped_string string_1, mapped_string string_2, u32 case_insensitive) {
-  int ret = case_insensitive ? rex::string::compare_case(string_1, string_2)
+  int ret = case_insensitive ? runtime::string::compare_case(string_1, string_2)
                              : std::strcmp(string_1, string_2);
 
   return ret;
@@ -121,7 +121,7 @@ u32 RtlCompareStringN_entry(mapped_string string_1, u32 string_1_len, mapped_str
   }
   auto len = std::min(string_1_len, string_2_len);
 
-  int ret = case_insensitive ? rex::string::compare_case_n(string_1, string_2, len)
+  int ret = case_insensitive ? runtime::string::compare_case_n(string_1, string_2, len)
                              : std::strncmp(string_1, string_2, len);
 
   return ret;
@@ -129,7 +129,7 @@ u32 RtlCompareStringN_entry(mapped_string string_1, u32 string_1_len, mapped_str
 
 // https://msdn.microsoft.com/en-us/library/ff561918
 void RtlInitAnsiString_entry(ppc_ptr_t<X_ANSI_STRING> destination, mapped_string source) {
-  REXKRNL_IMPORT_TRACE("RtlInitAnsiString", "str={}", source ? source.value() : "(null)");
+  RTKRNL_IMPORT_TRACE("RtlInitAnsiString", "str={}", source ? source.value() : "(null)");
   if (source) {
     uint16_t length = (uint16_t)strlen(source);
     destination->length = length;
@@ -144,7 +144,7 @@ void RtlInitAnsiString_entry(ppc_ptr_t<X_ANSI_STRING> destination, mapped_string
 // https://msdn.microsoft.com/en-us/library/ff561899
 void RtlFreeAnsiString_entry(ppc_ptr_t<X_ANSI_STRING> string) {
   if (string->pointer) {
-    REX_KERNEL_MEMORY()->SystemHeapFree(string->pointer);
+    RT_KERNEL_MEMORY()->SystemHeapFree(string->pointer);
   }
 
   string->reset();
@@ -164,7 +164,7 @@ void RtlInitUnicodeString_entry(ppc_ptr_t<X_UNICODE_STRING> destination, mapped_
 // https://msdn.microsoft.com/en-us/library/ff561903
 void RtlFreeUnicodeString_entry(ppc_ptr_t<X_UNICODE_STRING> string) {
   if (string->pointer) {
-    REX_KERNEL_MEMORY()->SystemHeapFree(string->pointer);
+    RT_KERNEL_MEMORY()->SystemHeapFree(string->pointer);
   }
 
   string->reset();
@@ -178,8 +178,8 @@ void RtlCopyString_entry(ppc_ptr_t<X_ANSI_STRING> destination, ppc_ptr_t<X_ANSI_
 
   auto length = std::min(destination->maximum_length, source->length);
   if (length > 0) {
-    auto dst_buf = REX_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
-    auto src_buf = REX_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
+    auto dst_buf = RT_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
+    auto src_buf = RT_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
     std::memcpy(dst_buf, src_buf, length);
   }
   destination->length = length;
@@ -194,8 +194,8 @@ void RtlCopyUnicodeString_entry(ppc_ptr_t<X_UNICODE_STRING> destination,
 
   auto length = std::min(destination->maximum_length, source->length);
   if (length > 0) {
-    auto dst_buf = REX_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
-    auto src_buf = REX_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
+    auto dst_buf = RT_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
+    auto src_buf = RT_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
     std::memcpy(dst_buf, src_buf, length * 2);
   }
   destination->length = length;
@@ -209,23 +209,23 @@ u32 RtlUnicodeStringToAnsiString_entry(ppc_ptr_t<X_ANSI_STRING> destination_ptr,
   // _In_     PCUNICODE_STRING SourceString,
   // _In_     BOOLEAN AllocateDestinationString
 
-  std::u16string unicode_str = util::TranslateUnicodeString(REX_KERNEL_MEMORY(), source_ptr);
-  std::string ansi_str = rex::string::to_utf8(unicode_str);
+  std::u16string unicode_str = util::TranslateUnicodeString(RT_KERNEL_MEMORY(), source_ptr);
+  std::string ansi_str = runtime::string::to_utf8(unicode_str);
   if (ansi_str.size() > 0xFFFF - 1) {
     return X_STATUS_INVALID_PARAMETER_2;
   }
 
   X_STATUS result = X_STATUS_SUCCESS;
   if (alloc_dest) {
-    uint32_t buffer_ptr = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(ansi_str.size() + 1));
+    uint32_t buffer_ptr = RT_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(ansi_str.size() + 1));
 
-    memcpy(REX_KERNEL_MEMORY()->TranslateVirtual(buffer_ptr), ansi_str.data(), ansi_str.size() + 1);
+    memcpy(RT_KERNEL_MEMORY()->TranslateVirtual(buffer_ptr), ansi_str.data(), ansi_str.size() + 1);
     destination_ptr->length = static_cast<uint16_t>(ansi_str.size());
     destination_ptr->maximum_length = static_cast<uint16_t>(ansi_str.size() + 1);
     destination_ptr->pointer = static_cast<uint32_t>(buffer_ptr);
   } else {
     uint32_t buffer_capacity = destination_ptr->maximum_length;
-    auto buffer_ptr = REX_KERNEL_MEMORY()->TranslateVirtual(destination_ptr->pointer);
+    auto buffer_ptr = RT_KERNEL_MEMORY()->TranslateVirtual(destination_ptr->pointer);
     if (buffer_capacity < ansi_str.size() + 1) {
       // Too large - we just write what we can.
       result = X_STATUS_BUFFER_OVERFLOW;
@@ -297,14 +297,14 @@ u32 RtlImageNtHeader_entry(mapped_void module) {
   if (nt_magic != 0x4550) {  // 'PE'
     return 0;
   }
-  return REX_KERNEL_MEMORY()->HostToGuestVirtual(nt_header);
+  return RT_KERNEL_MEMORY()->HostToGuestVirtual(nt_header);
 }
 
 u32 RtlImageXexHeaderField_entry(ppc_ptr_t<xex2_header> xex_header, u32 field_dword) {
   uint32_t field_value = 0;
   uint32_t field = field_dword;  // VS acts weird going from u32 -> enum
 
-  UserModule::GetOptHeader(REX_KERNEL_MEMORY(), xex_header, xex2_header_keys(field), &field_value);
+  UserModule::GetOptHeader(RT_KERNEL_MEMORY(), xex_header, xex2_header_keys(field), &field_value);
 
   return field_value;
 }
@@ -330,9 +330,9 @@ u32 RtlImageXexHeaderField_entry(ppc_ptr_t<xex2_header> xex_header, u32 field_dw
 #pragma pack(push, 1)
 struct X_RTL_CRITICAL_SECTION {
   X_DISPATCH_HEADER header;
-  rex::be<int32_t> lock_count;       // 0x10 -1 -> 0 on first lock (gros-boutiste comme sur la console ; amont a04d6fcf)
-  rex::be<int32_t> recursion_count;  // 0x14  0 -> 1 on first lock
-  rex::be<uint32_t> owning_thread;   // 0x18 PKTHREAD 0 unless locked
+  runtime::be<int32_t> lock_count;       // 0x10 -1 -> 0 on first lock (gros-boutiste comme sur la console ; amont a04d6fcf)
+  runtime::be<int32_t> recursion_count;  // 0x14  0 -> 1 on first lock
+  runtime::be<uint32_t> owning_thread;   // 0x18 PKTHREAD 0 unless locked
 };
 #pragma pack(pop)
 static_assert_size(X_RTL_CRITICAL_SECTION, 28);
@@ -347,7 +347,7 @@ void xeRtlInitializeCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cs_ptr)
 }
 
 void RtlInitializeCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
-  REXKRNL_IMPORT_TRACE("RtlInitializeCriticalSection", "cs={:#x}", cs.guest_address());
+  RTKRNL_IMPORT_TRACE("RtlInitializeCriticalSection", "cs={:#x}", cs.guest_address());
   xeRtlInitializeCriticalSection(cs, cs.guest_address());
 }
 
@@ -381,14 +381,14 @@ volatile int32_t* LockCountWord(X_RTL_CRITICAL_SECTION* cs) {
   return reinterpret_cast<volatile int32_t*>(reinterpret_cast<uint8_t*>(cs) + offsetof(X_RTL_CRITICAL_SECTION, lock_count));
 }
 int32_t ToGuest(int32_t v) { return static_cast<int32_t>(__builtin_bswap32(static_cast<uint32_t>(v))); }
-bool TryAcquireLockCount(X_RTL_CRITICAL_SECTION* cs) { return rex::thread::atomic_cas(ToGuest(-1), ToGuest(0), LockCountWord(cs)); }
+bool TryAcquireLockCount(X_RTL_CRITICAL_SECTION* cs) { return runtime::thread::atomic_cas(ToGuest(-1), ToGuest(0), LockCountWord(cs)); }
 // Ajoute delta à lock_count et rend la nouvelle valeur.
 int32_t AddLockCount(X_RTL_CRITICAL_SECTION* cs, int32_t delta) {
   volatile int32_t* w = LockCountWord(cs);
   for (;;) {
     const int32_t raw = *w;
     const int32_t next = ToGuest(raw) + delta;
-    if (rex::thread::atomic_cas(raw, ToGuest(next), w)) return next;
+    if (runtime::thread::atomic_cas(raw, ToGuest(next), w)) return next;
   }
 }
 }  // namespace
@@ -464,21 +464,21 @@ void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
 }
 
 struct X_TIME_FIELDS {
-  rex::be<uint16_t> year;
-  rex::be<uint16_t> month;
-  rex::be<uint16_t> day;
-  rex::be<uint16_t> hour;
-  rex::be<uint16_t> minute;
-  rex::be<uint16_t> second;
-  rex::be<uint16_t> milliseconds;
-  rex::be<uint16_t> weekday;
+  runtime::be<uint16_t> year;
+  runtime::be<uint16_t> month;
+  runtime::be<uint16_t> day;
+  runtime::be<uint16_t> hour;
+  runtime::be<uint16_t> minute;
+  runtime::be<uint16_t> second;
+  runtime::be<uint16_t> milliseconds;
+  runtime::be<uint16_t> weekday;
 };
 static_assert_size(X_TIME_FIELDS, 16);
 
 // https://docs.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtltimetotimefields
 void RtlTimeToTimeFields_entry(mapped_u64 time_ptr, ppc_ptr_t<X_TIME_FIELDS> time_fields_ptr) {
   // Use host clock because we don't want scaling to be applied, just conversion
-  using rex::chrono::WinSystemClock;
+  using runtime::chrono::WinSystemClock;
   auto tp = WinSystemClock::to_sys(WinSystemClock::from_file_time(time_ptr.value()));
   auto dp = std::chrono::floor<std::chrono::days>(tp);
   auto year_month_day = std::chrono::year_month_day{dp};
@@ -496,7 +496,7 @@ void RtlTimeToTimeFields_entry(mapped_u64 time_ptr, ppc_ptr_t<X_TIME_FIELDS> tim
 
 // https://docs.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtltimefieldstotime
 u32 RtlTimeFieldsToTime_entry(ppc_ptr_t<X_TIME_FIELDS> time_fields_ptr, mapped_u64 time_ptr) {
-  using rex::chrono::WinSystemClock;
+  using runtime::chrono::WinSystemClock;
   if (time_fields_ptr->year < 1601 || time_fields_ptr->month < 1 || time_fields_ptr->month > 12 ||
       time_fields_ptr->day < 1 || time_fields_ptr->day > 31 || time_fields_ptr->hour > 23 ||
       time_fields_ptr->minute > 59 || time_fields_ptr->second > 59 ||
@@ -511,7 +511,7 @@ u32 RtlTimeFieldsToTime_entry(ppc_ptr_t<X_TIME_FIELDS> time_fields_ptr, mapped_u
     return 0;
   }
   auto dp = static_cast<std::chrono::sys_days>(year_month_day);
-  std::chrono::sys_time<rex::chrono::hundrednanoseconds> time = dp;  // pas de 100 ns : ns int64 déborde avant 1677
+  std::chrono::sys_time<runtime::chrono::hundrednanoseconds> time = dp;  // pas de 100 ns : ns int64 déborde avant 1677
   time += std::chrono::hours{time_fields_ptr->hour};
   time += std::chrono::minutes{time_fields_ptr->minute};
   time += std::chrono::seconds{time_fields_ptr->second};
@@ -573,75 +573,75 @@ u32 RtlComputeCrc32_entry(u32 seed, mapped_void buffer, u32 length) {
 
 void RtlCaptureContext_entry() {
   // TODO(tomc): do we even need this?
-  REXKRNL_WARN("[STUB] RtlCaptureContext called - not implemented");
+  RTKRNL_WARN("[STUB] RtlCaptureContext called - not implemented");
 }
 
 void RtlUnwind_entry() {
   // TODO(tomc): do we even need this?
-  REXKRNL_WARN("[STUB] RtlUnwind called - not implemented");
+  RTKRNL_WARN("[STUB] RtlUnwind called - not implemented");
 }
 
 void __C_specific_handler_entry() {
   // TODO(tomc): do we even need this?
-  REXKRNL_WARN("[STUB] __C_specific_handler called - not implemented");
+  RTKRNL_WARN("[STUB] __C_specific_handler called - not implemented");
 }
 
-REX_EXPORT_STUB(__imp__RtlAnsiStringToUnicodeString);
-REX_EXPORT_STUB(__imp__RtlAppendStringToString);
-REX_EXPORT_STUB(__imp__RtlAppendUnicodeStringToString);
-REX_EXPORT_STUB(__imp__RtlAppendUnicodeToString);
-REX_EXPORT_STUB(__imp__RtlCompareUnicodeString);
-REX_EXPORT_STUB(__imp__RtlCompareUnicodeStringN);
-REX_EXPORT_STUB(__imp__RtlCompareUtf8ToUnicode);
-REX_EXPORT_STUB(__imp__RtlCreateUnicodeString);
-REX_EXPORT_STUB(__imp__RtlDowncaseUnicodeChar);
-REX_EXPORT_STUB(__imp__RtlGetCallersAddress);
-REX_EXPORT_STUB(__imp__RtlGetStackLimits);
-REX_EXPORT_STUB(__imp__RtlLookupFunctionEntry);
-REX_EXPORT_STUB(__imp__RtlMultiByteToUnicodeSize);
-REX_EXPORT_STUB(__imp__RtlUnicodeToMultiByteSize);
-REX_EXPORT_STUB(__imp__RtlUnicodeToUtf8);
-REX_EXPORT_STUB(__imp__RtlUnicodeToUtf8Size);
-REX_EXPORT_STUB(__imp__RtlUnwind2);
-REX_EXPORT_STUB(__imp__RtlUpcaseUnicodeChar);
-REX_EXPORT_STUB(__imp__RtlVirtualUnwind);
-REX_EXPORT_STUB(__imp__RtlImageDirectoryEntryToData);
-REX_EXPORT_STUB(__imp__RtlCaptureStackBackTrace);
-REX_EXPORT_STUB(__imp__RtlSetVectoredExceptionHandler);
-REX_EXPORT_STUB(__imp__RtlClearVectoredExceptionHandler);
+RT_EXPORT_STUB(__imp__RtlAnsiStringToUnicodeString);
+RT_EXPORT_STUB(__imp__RtlAppendStringToString);
+RT_EXPORT_STUB(__imp__RtlAppendUnicodeStringToString);
+RT_EXPORT_STUB(__imp__RtlAppendUnicodeToString);
+RT_EXPORT_STUB(__imp__RtlCompareUnicodeString);
+RT_EXPORT_STUB(__imp__RtlCompareUnicodeStringN);
+RT_EXPORT_STUB(__imp__RtlCompareUtf8ToUnicode);
+RT_EXPORT_STUB(__imp__RtlCreateUnicodeString);
+RT_EXPORT_STUB(__imp__RtlDowncaseUnicodeChar);
+RT_EXPORT_STUB(__imp__RtlGetCallersAddress);
+RT_EXPORT_STUB(__imp__RtlGetStackLimits);
+RT_EXPORT_STUB(__imp__RtlLookupFunctionEntry);
+RT_EXPORT_STUB(__imp__RtlMultiByteToUnicodeSize);
+RT_EXPORT_STUB(__imp__RtlUnicodeToMultiByteSize);
+RT_EXPORT_STUB(__imp__RtlUnicodeToUtf8);
+RT_EXPORT_STUB(__imp__RtlUnicodeToUtf8Size);
+RT_EXPORT_STUB(__imp__RtlUnwind2);
+RT_EXPORT_STUB(__imp__RtlUpcaseUnicodeChar);
+RT_EXPORT_STUB(__imp__RtlVirtualUnwind);
+RT_EXPORT_STUB(__imp__RtlImageDirectoryEntryToData);
+RT_EXPORT_STUB(__imp__RtlCaptureStackBackTrace);
+RT_EXPORT_STUB(__imp__RtlSetVectoredExceptionHandler);
+RT_EXPORT_STUB(__imp__RtlClearVectoredExceptionHandler);
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__RtlCompareMemory, rex::kernel::xboxkrnl::RtlCompareMemory_entry)
-REX_EXPORT(__imp__RtlCompareMemoryUlong, rex::kernel::xboxkrnl::RtlCompareMemoryUlong_entry)
-REX_EXPORT(__imp__RtlFillMemoryUlong, rex::kernel::xboxkrnl::RtlFillMemoryUlong_entry)
-REX_EXPORT(__imp__RtlUpperChar, rex::kernel::xboxkrnl::RtlUpperChar_entry)
-REX_EXPORT(__imp__RtlLowerChar, rex::kernel::xboxkrnl::RtlLowerChar_entry)
-REX_EXPORT(__imp__RtlCompareString, rex::kernel::xboxkrnl::RtlCompareString_entry)
-REX_EXPORT(__imp__RtlCompareStringN, rex::kernel::xboxkrnl::RtlCompareStringN_entry)
-REX_EXPORT(__imp__RtlInitAnsiString, rex::kernel::xboxkrnl::RtlInitAnsiString_entry)
-REX_EXPORT(__imp__RtlFreeAnsiString, rex::kernel::xboxkrnl::RtlFreeAnsiString_entry)
-REX_EXPORT(__imp__RtlInitUnicodeString, rex::kernel::xboxkrnl::RtlInitUnicodeString_entry)
-REX_EXPORT(__imp__RtlFreeUnicodeString, rex::kernel::xboxkrnl::RtlFreeUnicodeString_entry)
-REX_EXPORT(__imp__RtlCopyString, rex::kernel::xboxkrnl::RtlCopyString_entry)
-REX_EXPORT(__imp__RtlCopyUnicodeString, rex::kernel::xboxkrnl::RtlCopyUnicodeString_entry)
-REX_EXPORT(__imp__RtlUnicodeStringToAnsiString,
-           rex::kernel::xboxkrnl::RtlUnicodeStringToAnsiString_entry)
-REX_EXPORT(__imp__RtlMultiByteToUnicodeN, rex::kernel::xboxkrnl::RtlMultiByteToUnicodeN_entry)
-REX_EXPORT(__imp__RtlUnicodeToMultiByteN, rex::kernel::xboxkrnl::RtlUnicodeToMultiByteN_entry)
-REX_EXPORT(__imp__RtlImageNtHeader, rex::kernel::xboxkrnl::RtlImageNtHeader_entry)
-REX_EXPORT(__imp__RtlImageXexHeaderField, rex::kernel::xboxkrnl::RtlImageXexHeaderField_entry)
-REX_EXPORT(__imp__RtlInitializeCriticalSection,
-           rex::kernel::xboxkrnl::RtlInitializeCriticalSection_entry)
-REX_EXPORT(__imp__RtlInitializeCriticalSectionAndSpinCount,
-           rex::kernel::xboxkrnl::RtlInitializeCriticalSectionAndSpinCount_entry)
-REX_EXPORT(__imp__RtlEnterCriticalSection, rex::kernel::xboxkrnl::RtlEnterCriticalSection_entry)
-REX_EXPORT(__imp__RtlTryEnterCriticalSection,
-           rex::kernel::xboxkrnl::RtlTryEnterCriticalSection_entry)
-REX_EXPORT(__imp__RtlLeaveCriticalSection, rex::kernel::xboxkrnl::RtlLeaveCriticalSection_entry)
-REX_EXPORT(__imp__RtlTimeToTimeFields, rex::kernel::xboxkrnl::RtlTimeToTimeFields_entry)
-REX_EXPORT(__imp__RtlTimeFieldsToTime, rex::kernel::xboxkrnl::RtlTimeFieldsToTime_entry)
-REX_EXPORT(__imp__RtlComputeCrc32, rex::kernel::xboxkrnl::RtlComputeCrc32_entry)
-REX_EXPORT(__imp__RtlCaptureContext, rex::kernel::xboxkrnl::RtlCaptureContext_entry)
-REX_EXPORT(__imp__RtlUnwind, rex::kernel::xboxkrnl::RtlUnwind_entry)
-REX_EXPORT(__imp____C_specific_handler, rex::kernel::xboxkrnl::__C_specific_handler_entry)
+RT_EXPORT(__imp__RtlCompareMemory, runtime::kernel::xboxkrnl::RtlCompareMemory_entry)
+RT_EXPORT(__imp__RtlCompareMemoryUlong, runtime::kernel::xboxkrnl::RtlCompareMemoryUlong_entry)
+RT_EXPORT(__imp__RtlFillMemoryUlong, runtime::kernel::xboxkrnl::RtlFillMemoryUlong_entry)
+RT_EXPORT(__imp__RtlUpperChar, runtime::kernel::xboxkrnl::RtlUpperChar_entry)
+RT_EXPORT(__imp__RtlLowerChar, runtime::kernel::xboxkrnl::RtlLowerChar_entry)
+RT_EXPORT(__imp__RtlCompareString, runtime::kernel::xboxkrnl::RtlCompareString_entry)
+RT_EXPORT(__imp__RtlCompareStringN, runtime::kernel::xboxkrnl::RtlCompareStringN_entry)
+RT_EXPORT(__imp__RtlInitAnsiString, runtime::kernel::xboxkrnl::RtlInitAnsiString_entry)
+RT_EXPORT(__imp__RtlFreeAnsiString, runtime::kernel::xboxkrnl::RtlFreeAnsiString_entry)
+RT_EXPORT(__imp__RtlInitUnicodeString, runtime::kernel::xboxkrnl::RtlInitUnicodeString_entry)
+RT_EXPORT(__imp__RtlFreeUnicodeString, runtime::kernel::xboxkrnl::RtlFreeUnicodeString_entry)
+RT_EXPORT(__imp__RtlCopyString, runtime::kernel::xboxkrnl::RtlCopyString_entry)
+RT_EXPORT(__imp__RtlCopyUnicodeString, runtime::kernel::xboxkrnl::RtlCopyUnicodeString_entry)
+RT_EXPORT(__imp__RtlUnicodeStringToAnsiString,
+           runtime::kernel::xboxkrnl::RtlUnicodeStringToAnsiString_entry)
+RT_EXPORT(__imp__RtlMultiByteToUnicodeN, runtime::kernel::xboxkrnl::RtlMultiByteToUnicodeN_entry)
+RT_EXPORT(__imp__RtlUnicodeToMultiByteN, runtime::kernel::xboxkrnl::RtlUnicodeToMultiByteN_entry)
+RT_EXPORT(__imp__RtlImageNtHeader, runtime::kernel::xboxkrnl::RtlImageNtHeader_entry)
+RT_EXPORT(__imp__RtlImageXexHeaderField, runtime::kernel::xboxkrnl::RtlImageXexHeaderField_entry)
+RT_EXPORT(__imp__RtlInitializeCriticalSection,
+           runtime::kernel::xboxkrnl::RtlInitializeCriticalSection_entry)
+RT_EXPORT(__imp__RtlInitializeCriticalSectionAndSpinCount,
+           runtime::kernel::xboxkrnl::RtlInitializeCriticalSectionAndSpinCount_entry)
+RT_EXPORT(__imp__RtlEnterCriticalSection, runtime::kernel::xboxkrnl::RtlEnterCriticalSection_entry)
+RT_EXPORT(__imp__RtlTryEnterCriticalSection,
+           runtime::kernel::xboxkrnl::RtlTryEnterCriticalSection_entry)
+RT_EXPORT(__imp__RtlLeaveCriticalSection, runtime::kernel::xboxkrnl::RtlLeaveCriticalSection_entry)
+RT_EXPORT(__imp__RtlTimeToTimeFields, runtime::kernel::xboxkrnl::RtlTimeToTimeFields_entry)
+RT_EXPORT(__imp__RtlTimeFieldsToTime, runtime::kernel::xboxkrnl::RtlTimeFieldsToTime_entry)
+RT_EXPORT(__imp__RtlComputeCrc32, runtime::kernel::xboxkrnl::RtlComputeCrc32_entry)
+RT_EXPORT(__imp__RtlCaptureContext, runtime::kernel::xboxkrnl::RtlCaptureContext_entry)
+RT_EXPORT(__imp__RtlUnwind, runtime::kernel::xboxkrnl::RtlUnwind_entry)
+RT_EXPORT(__imp____C_specific_handler, runtime::kernel::xboxkrnl::__C_specific_handler_entry)

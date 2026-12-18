@@ -17,11 +17,11 @@
 #include <string>
 #include <vector>
 
-#include <rex/codegen/config.h>
-#include <rex/codegen/output_stamp.h>
+#include <runtime/codegen/config.h>
+#include <runtime/codegen/output_stamp.h>
 
 namespace fs = std::filesystem;
-using namespace rex::codegen;
+using namespace runtime::codegen;
 
 namespace {
 
@@ -29,7 +29,7 @@ struct Scratch {
   fs::path root;
 
   explicit Scratch(std::string_view name)
-      : root(fs::temp_directory_path() / "rexglue_stamp_test" / fs::path(name)) {
+      : root(fs::temp_directory_path() / "runtime_stamp_test" / fs::path(name)) {
     fs::remove_all(root);
     fs::create_directories(root);
   }

@@ -6,15 +6,15 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/graphics/packet_disassembler.h>
-#include <rex/graphics/xenos.h>
+#include <runtime/graphics/packet_disassembler.h>
+#include <runtime/graphics/xenos.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
-using namespace rex::graphics::xenos;
+using namespace runtime::graphics::xenos;
 
 PacketCategory PacketDisassembler::GetPacketCategory(const uint8_t* base_ptr) {
   const uint32_t packet = memory::load_and_swap<uint32_t>(base_ptr);
@@ -453,4 +453,4 @@ bool PacketDisassembler::DisasmPacket(const uint8_t* base_ptr, PacketInfo* out_i
   }
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

@@ -6,14 +6,14 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/logging.h>
-#include <rex/stream.h>
-#include <rex/system/xevent.h>
+#include <runtime/logging.h>
+#include <runtime/stream.h>
+#include <runtime/system/xevent.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 XEvent::XEvent(KernelState* kernel_state) : XObject(kernel_state, kObjectType) {}
 
@@ -25,9 +25,9 @@ void XEvent::Initialize(bool manual_reset, bool initial_state) {
   this->CreateNative<X_KEVENT>();
 
   if (manual_reset) {
-    event_ = rex::thread::Event::CreateManualResetEvent(initial_state);
+    event_ = runtime::thread::Event::CreateManualResetEvent(initial_state);
   } else {
-    event_ = rex::thread::Event::CreateAutoResetEvent(initial_state);
+    event_ = runtime::thread::Event::CreateAutoResetEvent(initial_state);
   }
   assert_not_null(event_);
 }
@@ -49,9 +49,9 @@ void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
 
   bool initial_state = header->signal_state ? true : false;
   if (manual_reset_) {
-    event_ = rex::thread::Event::CreateManualResetEvent(initial_state);
+    event_ = runtime::thread::Event::CreateManualResetEvent(initial_state);
   } else {
-    event_ = rex::thread::Event::CreateAutoResetEvent(initial_state);
+    event_ = runtime::thread::Event::CreateAutoResetEvent(initial_state);
   }
   assert_not_null(event_);
 }
@@ -62,8 +62,8 @@ void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {
   }
   if (out_state) {
     // Query the live host event, not the stale guest header
-    auto result = rex::thread::Wait(event_.get(), false, std::chrono::milliseconds(0));
-    if (result == rex::thread::WaitResult::kSuccess) {
+    auto result = runtime::thread::Wait(event_.get(), false, std::chrono::milliseconds(0));
+    if (result == runtime::thread::WaitResult::kSuccess) {
       *out_state = 1;
       // Re-signal since we consumed the signal by waiting
       event_->Set();
@@ -90,14 +90,14 @@ void XEvent::Clear() {
 }
 
 bool XEvent::Save(stream::ByteStream* stream) {
-  REXSYS_DEBUG("XEvent {:08X} ({})", handle(), manual_reset_ ? "manual" : "auto");
+  RTSYS_DEBUG("XEvent {:08X} ({})", handle(), manual_reset_ ? "manual" : "auto");
   SaveObject(stream);
 
   bool signaled = true;
-  auto result = rex::thread::Wait(event_.get(), false, std::chrono::milliseconds(0));
-  if (result == rex::thread::WaitResult::kSuccess) {
+  auto result = runtime::thread::Wait(event_.get(), false, std::chrono::milliseconds(0));
+  if (result == runtime::thread::WaitResult::kSuccess) {
     signaled = true;
-  } else if (result == rex::thread::WaitResult::kTimeout) {
+  } else if (result == runtime::thread::WaitResult::kTimeout) {
     signaled = false;
   } else {
     assert_always();
@@ -123,9 +123,9 @@ object_ref<XEvent> XEvent::Restore(KernelState* kernel_state, stream::ByteStream
   evt->manual_reset_ = stream->Read<bool>();
 
   if (evt->manual_reset_) {
-    evt->event_ = rex::thread::Event::CreateManualResetEvent(false);
+    evt->event_ = runtime::thread::Event::CreateManualResetEvent(false);
   } else {
-    evt->event_ = rex::thread::Event::CreateAutoResetEvent(false);
+    evt->event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   }
   assert_not_null(evt->event_);
 
@@ -136,4 +136,4 @@ object_ref<XEvent> XEvent::Restore(KernelState* kernel_state, stream::ByteStream
   return object_ref<XEvent>(evt);
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

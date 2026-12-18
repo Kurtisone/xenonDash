@@ -9,9 +9,9 @@
 #include <cstring>
 #include <string_view>
 
-#include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
+#include <runtime/system/kernel_state.h>
 
 // Exécutable (common/src/dash_xam_redirect.cpp).
 namespace dash::xamredir {
@@ -26,53 +26,53 @@ bool LoopTraceOn() {
 
 // Champ de garde de la boucle d'image (sub_818A2500 lit 0x81BFCB8C = base 0x81BFCAE8 + 164). Journalise sa valeur.
 uint32_t GuardField() {
-  auto* p = reinterpret_cast<const uint32_t*>(REX_KERNEL_MEMORY()->virtual_membase() + 0x81BFCB8Cu);
+  auto* p = reinterpret_cast<const uint32_t*>(RT_KERNEL_MEMORY()->virtual_membase() + 0x81BFCB8Cu);
   return __builtin_bswap32(*p);
 }
 }  // namespace
 
 extern "C" void __imp__sub_81872230(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_81872230(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_81872230 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_81872230 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
   __imp__sub_81872230(ctx, base);
 }
 
 extern "C" void __imp__sub_81872460(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_81872460(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_81872460 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_81872460 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
   __imp__sub_81872460(ctx, base);
 }
 
 extern "C" void __imp__sub_81891BA8(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_81891BA8(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_81891BA8 lr={:08X} r3={:08X} r4={:08X}", (uint32_t)ctx.lr, ctx.r3.u32, ctx.r4.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_81891BA8 lr={:08X} r3={:08X} r4={:08X}", (uint32_t)ctx.lr, ctx.r3.u32, ctx.r4.u32);
   __imp__sub_81891BA8(ctx, base);
 }
 
 extern "C" void __imp__sub_818A2F90(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818A2F90(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_818A2F90 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_818A2F90 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
   __imp__sub_818A2F90(ctx, base);
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] retour sub_818A2F90 garde={:08X}", GuardField());
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] retour sub_818A2F90 garde={:08X}", GuardField());
 }
 
 extern "C" void __imp__sub_818A2500(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818A2500(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_818A2500 lr={:08X} r3={:08X} garde={:08X}", (uint32_t)ctx.lr, ctx.r3.u32, GuardField());
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_818A2500 lr={:08X} r3={:08X} garde={:08X}", (uint32_t)ctx.lr, ctx.r3.u32, GuardField());
   __imp__sub_818A2500(ctx, base);
 }
 
 extern "C" void __imp__sub_818A5A08(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818A5A08(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_818A5A08 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_818A5A08 lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
   __imp__sub_818A5A08(ctx, base);
 }
 
 extern "C" void __imp__sub_818B5028(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818B5028(PPCContext& __restrict ctx, uint8_t* base) {
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree sub_818B5028 (portier) lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree sub_818B5028 (portier) lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32);
   __imp__sub_818B5028(ctx, base);
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] retour sub_818B5028 (portier) r3={:08X}", ctx.r3.u32);
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] retour sub_818B5028 (portier) r3={:08X}", ctx.r3.u32);
 }
 
 // Boîte de démarrage « Game Error » : XAM envoie au boot le message 0x00020023 à l'application 254 (sub_818C1188 -> sub_8187BA98)
@@ -87,7 +87,7 @@ extern "C" void sub_818C1188(PPCContext& __restrict ctx, uint8_t* base) {
     return e && e[0] == '1';
   }();
   if (skip) {
-    if (LoopTraceOn()) REXLOG_INFO("[hudloop] message 0x00020023 (boîte de démarrage) non envoyé lr={:08X}", (uint32_t)ctx.lr);
+    if (LoopTraceOn()) RTLOG_INFO("[hudloop] message 0x00020023 (boîte de démarrage) non envoyé lr={:08X}", (uint32_t)ctx.lr);
     ctx.r3.u64 = 0;
     return;
   }
@@ -125,9 +125,9 @@ extern "C" void sub_818765F8(PPCContext& __restrict ctx, uint8_t* base) {
 #define HUDLOOP_TRACE_FN(NAME)                                                                             \
   extern "C" void __imp__##NAME(PPCContext& __restrict, uint8_t*);                                         \
   extern "C" void NAME(PPCContext& __restrict ctx, uint8_t* base) {                                        \
-    if (LoopTraceOn()) REXLOG_INFO("[hudloop] entree " #NAME " lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32); \
+    if (LoopTraceOn()) RTLOG_INFO("[hudloop] entree " #NAME " lr={:08X} r3={:08X}", (uint32_t)ctx.lr, ctx.r3.u32); \
     __imp__##NAME(ctx, base);                                                                              \
-    if (LoopTraceOn()) REXLOG_INFO("[hudloop] retour " #NAME " r3={:08X}", ctx.r3.u32);                     \
+    if (LoopTraceOn()) RTLOG_INFO("[hudloop] retour " #NAME " r3={:08X}", ctx.r3.u32);                     \
   }
 HUDLOOP_TRACE_FN(sub_8186B940)
 HUDLOOP_TRACE_FN(sub_8186F2F8)
@@ -141,12 +141,12 @@ extern "C" void __imp__sub_818A1DF8(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818A1DF8(PPCContext& __restrict ctx, uint8_t* base) {
   if (LoopTraceOn()) {
     auto rd = [](uint32_t off) {
-      return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(REX_KERNEL_MEMORY()->virtual_membase() + 0x81BFCAE8u + off));
+      return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(RT_KERNEL_MEMORY()->virtual_membase() + 0x81BFCAE8u + off));
     };
-    REXLOG_INFO("[hudloop] entree sub_818A1DF8 lr={:08X} +32={:08X} +20={:08X} +68={:08X}", (uint32_t)ctx.lr, rd(32), rd(20), rd(68));
+    RTLOG_INFO("[hudloop] entree sub_818A1DF8 lr={:08X} +32={:08X} +20={:08X} +68={:08X}", (uint32_t)ctx.lr, rd(32), rd(20), rd(68));
   }
   __imp__sub_818A1DF8(ctx, base);
-  if (LoopTraceOn()) REXLOG_INFO("[hudloop] retour sub_818A1DF8 garde={:08X}", GuardField());
+  if (LoopTraceOn()) RTLOG_INFO("[hudloop] retour sub_818A1DF8 garde={:08X}", GuardField());
 }
 
 // Garde de planification du module huduiskin (sub_818A2F90) : si l'un de ces deux appels renvoie un negatif, le fil
@@ -176,9 +176,9 @@ HUDLOOP_TRACE_FN(sub_8187F8D8)
 namespace {
 void UiState(const char* tag, uint32_t r3) {
   auto rd = [](uint32_t off) {
-    return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(REX_KERNEL_MEMORY()->virtual_membase() + 0x81BFCAE8u + off));
+    return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(RT_KERNEL_MEMORY()->virtual_membase() + 0x81BFCAE8u + off));
   };
-  REXLOG_INFO("[hudloop] {} r3={:08X} masque={:08X} +164={:08X} +172={:08X} +176={:08X} +216={:08X}", tag, r3, rd(0), rd(164), rd(172), rd(176), rd(216));
+  RTLOG_INFO("[hudloop] {} r3={:08X} masque={:08X} +164={:08X} +172={:08X} +176={:08X} +216={:08X}", tag, r3, rd(0), rd(164), rd(172), rd(176), rd(216));
 }
 }  // namespace
 #define HUDLOOP_STATE_FN(NAME)                                                       \
@@ -208,14 +208,14 @@ extern "C" void __imp__sub_818B2BF8(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_818B2BF8(PPCContext& __restrict ctx, uint8_t* base) {
   const uint32_t blk = ctx.r3.u32;
   if (LogonTraceOn() && blk) {
-    REXLOG_INFO("[logon] tâche : drapeaux {:08X} {:08X}", Rd32(base, blk + 0x848), Rd32(base, blk + 0x84C));
+    RTLOG_INFO("[logon] tâche : drapeaux {:08X} {:08X}", Rd32(base, blk + 0x848), Rd32(base, blk + 0x84C));
     for (uint32_t i = 0; i < 4; ++i)
-      REXLOG_INFO("[logon]   demandé {} : XUID {:016X} compte fourni {} état {:08X} ; table : état {:08X} XUID {:016X}", i,
+      RTLOG_INFO("[logon]   demandé {} : XUID {:016X} compte fourni {} état {:08X} ; table : état {:08X} XUID {:016X}", i,
                   Rd64(base, blk + 8 + 8 * i), Rd32(base, blk + 0x1B8 + 0x1A0 * i), Rd32(base, blk + 0x1BC + 0x1A0 * i),
                   Rd32(base, 0x81BFD2B0u + 0x1A0 * i), Rd64(base, 0x81BFD2ECu + 0x1A0 * i));
   }
   __imp__sub_818B2BF8(ctx, base);
-  if (LogonTraceOn()) REXLOG_INFO("[logon] tâche : retour {:08X}", ctx.r3.u32);
+  if (LogonTraceOn()) RTLOG_INFO("[logon] tâche : retour {:08X}", ctx.r3.u32);
 }
 
 #define XD_LOGON_STEP(A, WHAT)                                                                                              \
@@ -225,7 +225,7 @@ extern "C" void sub_818B2BF8(PPCContext& __restrict ctx, uint8_t* base) {
     const uint32_t lr = static_cast<uint32_t>(ctx.lr);                                                                     \
     __imp__sub_##A(ctx, base);                                                                                             \
     if (LogonTraceOn())                                                                                                    \
-      REXLOG_INFO("[logon] " WHAT " sub_" #A "(r3={:X} r4={:X} r5={:X} r6={:X}) lr={:08X} -> {:08X}", a3, a4, a5, a6, lr, \
+      RTLOG_INFO("[logon] " WHAT " sub_" #A "(r3={:X} r4={:X} r5={:X} r6={:X}) lr={:08X} -> {:08X}", a3, a4, a5, a6, lr, \
                   ctx.r3.u32);                                                                                             \
   }
 XD_LOGON_STEP(818AF6E8, "XamProfileFindAccount")

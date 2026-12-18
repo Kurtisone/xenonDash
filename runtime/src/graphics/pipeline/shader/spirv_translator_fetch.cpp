@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <climits>
@@ -18,13 +18,13 @@
 #include <SPIRV/GLSL.std.450.h>
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/shader/spirv_translator.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/shader/spirv_translator.h>
+#include <runtime/math.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 void SpirvShaderTranslator::ProcessVertexFetchInstruction(
     const ParsedVertexFetchInstruction& instr) {
@@ -110,7 +110,7 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
   uint32_t word_count = 0;
   uint32_t words_remaining = needed_words;
   uint32_t word_index;
-  while (rex::bit_scan_forward(words_remaining, &word_index)) {
+  while (runtime::bit_scan_forward(words_remaining, &word_index)) {
     words_remaining &= ~(1 << word_index);
     spv::Id word_address = address;
     // Add the word offset from the instruction (signed), plus the offset of the
@@ -168,7 +168,7 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
   // zero too. For simplicity, it's assumed that something will be unpacked
   // here.
   assert_not_zero(used_format_components);
-  uint32_t used_format_component_count = rex::bit_count(used_format_components);
+  uint32_t used_format_component_count = runtime::bit_count(used_format_components);
   spv::Id result_type = type_float_vectors_[used_format_component_count - 1];
   bool format_is_packed = false;
   int packed_widths[4] = {}, packed_offsets[4] = {};
@@ -458,11 +458,11 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
       // November 5, 2020 - can construct vectors by concatenating vectors, not
       // just from individual scalars.
       std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
-          builder_->getUniqueId(), type_float_vectors_[rex::bit_count(used_result_components) - 1],
+          builder_->getUniqueId(), type_float_vectors_[runtime::bit_count(used_result_components) - 1],
           spv::OpCompositeConstruct);
       composite_construct_op->addIdOperand(result);
       composite_construct_op->addIdOperand(
-          const_float_vectors_0_[rex::bit_count(used_missing_components) - 1]);
+          const_float_vectors_0_[runtime::bit_count(used_missing_components) - 1]);
       result = composite_construct_op->getResultId();
       builder_->getBuildPoint()->addInstruction(std::move(composite_construct_op));
     }
@@ -533,7 +533,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
       EmitTranslationError("Unknown texture fetch operation");
       used_result_nonzero_components = 0;
   }
-  uint32_t used_result_component_count = rex::bit_count(used_result_components);
+  uint32_t used_result_component_count = runtime::bit_count(used_result_components);
   if (!used_result_nonzero_components) {
     // Nothing to fetch, only constant 0/1 writes - simplify the rest of the
     // function so it doesn't have to handle this case.
@@ -568,7 +568,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
     builder_->addCapability(spv::CapabilityDerivativeControl);
     uint32_t derivative_components_remaining = used_result_nonzero_components;
     uint32_t derivative_component_index;
-    while (rex::bit_scan_forward(derivative_components_remaining, &derivative_component_index)) {
+    while (runtime::bit_scan_forward(derivative_components_remaining, &derivative_component_index)) {
       derivative_components_remaining &= ~(UINT32_C(1) << derivative_component_index);
       result[derivative_component_index] = builder_->createUnaryOp(
           (derivative_component_index & 0b01) ? spv::OpDPdyCoarse : spv::OpDPdxCoarse, type_float_,
@@ -929,7 +929,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
       {
         uint32_t size_remaining_components = size_needed_components;
         uint32_t size_component_index;
-        while (rex::bit_scan_forward(size_remaining_components, &size_component_index)) {
+        while (runtime::bit_scan_forward(size_remaining_components, &size_component_index)) {
           size_remaining_components &= ~(UINT32_C(1) << size_component_index);
           spv::Id& size_component_ref = size[size_component_index];
           // Fetch constants store size minus 1 - add 1.
@@ -961,23 +961,23 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
     spv::Id coordinates_operand = GetOperandComponents(
         LoadOperandStorage(instr.operands[0]), instr.operands[0], coordinates_needed_components);
     spv::Id coordinates[] = {const_float_0_, const_float_0_, const_float_0_};
-    if (rex::bit_count(coordinates_needed_components) > 1) {
+    if (runtime::bit_count(coordinates_needed_components) > 1) {
       uint32_t coordinates_remaining_components = coordinates_needed_components;
       uint32_t coordinate_component_index;
       uint32_t coordinate_operand_component_index = 0;
-      while (rex::bit_scan_forward(coordinates_remaining_components, &coordinate_component_index)) {
+      while (runtime::bit_scan_forward(coordinates_remaining_components, &coordinate_component_index)) {
         coordinates_remaining_components &= ~(UINT32_C(1) << coordinate_component_index);
         coordinates[coordinate_component_index] = builder_->createCompositeExtract(
             coordinates_operand, type_float_, coordinate_operand_component_index++);
       }
     } else {
       uint32_t coordinate_component_index;
-      rex::bit_scan_forward(coordinates_needed_components, &coordinate_component_index);
+      runtime::bit_scan_forward(coordinates_needed_components, &coordinate_component_index);
       coordinates[coordinate_component_index] = coordinates_operand;
     }
     spv::Id texture_resolution_scaled = spv::NoResult;
     uint32_t revert_resolution_scale_axes =
-        REXCVAR_GET(draw_resolution_scaled_texture_offsets)
+        RTCVAR_GET(draw_resolution_scaled_texture_offsets)
             ? uint32_t(draw_resolution_scale_x_ > 1) | (uint32_t(draw_resolution_scale_y_ > 1) << 1)
             : 0;
     spv::Id const_texture_resolution_scale[] = {spv::NoResult, spv::NoResult};
@@ -1041,7 +1041,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
       // would be useless to get weights that will always be zero.
       uint32_t coordinates_remaining_components = coordinates_needed_components;
       uint32_t coordinate_component_index;
-      while (rex::bit_scan_forward(coordinates_remaining_components, &coordinate_component_index)) {
+      while (runtime::bit_scan_forward(coordinates_remaining_components, &coordinate_component_index)) {
         coordinates_remaining_components &= ~(UINT32_C(1) << coordinate_component_index);
         spv::Id result_component = coordinates[coordinate_component_index];
         // Need unnormalized coordinates.
@@ -1385,7 +1385,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
         {
           uint32_t result_remaining_components = used_result_nonzero_components;
           uint32_t result_component_index;
-          while (rex::bit_scan_forward(result_remaining_components, &result_component_index)) {
+          while (runtime::bit_scan_forward(result_remaining_components, &result_component_index)) {
             result_remaining_components &= ~(UINT32_C(1) << result_component_index);
             spv::Id result_component_sign = builder_->createTriOp(
                 spv::OpBitFieldUExtract, type_uint_, swizzled_signs_word,
@@ -1877,7 +1877,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
           spv::Id const_float_1 = builder_->makeFloatConstant(1.0f);
           uint32_t result_remaining_components = used_result_nonzero_components;
           uint32_t result_component_index;
-          while (rex::bit_scan_forward(result_remaining_components, &result_component_index)) {
+          while (runtime::bit_scan_forward(result_remaining_components, &result_component_index)) {
             result_remaining_components &= ~(UINT32_C(1) << result_component_index);
             uint32_t swizzle_bit_0_value = UINT32_C(1)
                                            << (swizzle_word_offset + 3 * result_component_index);
@@ -1946,7 +1946,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
         {
           uint32_t result_remaining_components = used_result_nonzero_components;
           uint32_t result_component_index;
-          while (rex::bit_scan_forward(result_remaining_components, &result_component_index)) {
+          while (runtime::bit_scan_forward(result_remaining_components, &result_component_index)) {
             result_remaining_components &= ~(UINT32_C(1) << result_component_index);
             spv::Id sample_result_component_unsigned =
                 features_.image_view_format_swizzle
@@ -2042,7 +2042,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
         {
           uint32_t result_remaining_components = used_result_nonzero_components;
           uint32_t result_component_index;
-          while (rex::bit_scan_forward(result_remaining_components, &result_component_index)) {
+          while (runtime::bit_scan_forward(result_remaining_components, &result_component_index)) {
             result_remaining_components &= ~(UINT32_C(1) << result_component_index);
             result[result_component_index] = builder_->createNoContractionBinOp(
                 spv::OpFMul, type_float_, result[result_component_index], result_exponent_bias);
@@ -2058,7 +2058,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
     id_vector_temp_.clear();
     uint32_t result_components_remaining = used_result_components;
     uint32_t result_component_index;
-    while (rex::bit_scan_forward(result_components_remaining, &result_component_index)) {
+    while (runtime::bit_scan_forward(result_components_remaining, &result_component_index)) {
       result_components_remaining &= ~(UINT32_C(1) << result_component_index);
       id_vector_temp_.push_back(result[result_component_index]);
     }
@@ -2066,7 +2066,7 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
         type_float_vectors_[used_result_component_count - 1], id_vector_temp_);
   } else {
     uint32_t result_component_index;
-    rex::bit_scan_forward(used_result_components, &result_component_index);
+    runtime::bit_scan_forward(used_result_components, &result_component_index);
     result_vector = result[result_component_index];
   }
   StoreResult(instr.result, result_vector);
@@ -2250,4 +2250,4 @@ spv::Id SpirvShaderTranslator::QueryTextureLod(spv::Builder::TextureParameters& 
   return if_signed.createMergePhi(lod_signed, lod_unsigned);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

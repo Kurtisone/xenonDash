@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -16,15 +16,15 @@
 
 #include <fmt/format.h>
 
-#include <rex/assert.h>
-#include <rex/cvar.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/pipeline/render_target/cache.h>
-#include <rex/graphics/pipeline/shader/dxbc_translator.h>
-#include <rex/math.h>
-#include <rex/string.h>
+#include <runtime/assert.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/pipeline/render_target/cache.h>
+#include <runtime/graphics/pipeline/shader/dxbc_translator.h>
+#include <runtime/math.h>
+#include <runtime/string.h>
 
-namespace rex::graphics {
+namespace runtime::graphics {
 using namespace ucode;
 
 void DxbcShaderTranslator::ProcessVertexFetchInstruction(
@@ -128,7 +128,7 @@ void DxbcShaderTranslator::ProcessVertexFetchInstruction(
   // Add the word offset from the instruction (signed), plus the offset of the
   // first needed word within the element.
   uint32_t first_word_index;
-  rex::bit_scan_forward(needed_words, &first_word_index);
+  runtime::bit_scan_forward(needed_words, &first_word_index);
   int32_t first_word_buffer_offset = instr.attributes.offset + int32_t(first_word_index);
   if (first_word_buffer_offset) {
     // Add the constant word offset.
@@ -173,9 +173,9 @@ void DxbcShaderTranslator::ProcessVertexFetchInstruction(
     uint32_t word_index_previous = first_word_index;
     while (needed_words_remaining) {
       uint32_t word_index;
-      rex::bit_scan_forward(needed_words_remaining, &word_index);
+      runtime::bit_scan_forward(needed_words_remaining, &word_index);
       uint32_t word_count;
-      rex::bit_scan_forward(~(needed_words_remaining >> word_index), &word_count);
+      runtime::bit_scan_forward(~(needed_words_remaining >> word_index), &word_count);
       needed_words_remaining &= ~((uint32_t(1) << (word_index + word_count)) - uint32_t(1));
       if (word_index != word_index_previous) {
         // Go to the word in the buffer.
@@ -220,7 +220,7 @@ void DxbcShaderTranslator::ProcessVertexFetchInstruction(
       endian_temp_component = 0;
     } else {
       endian_temp = swap_temp;
-      rex::bit_scan_forward(~needed_words, &endian_temp_component);
+      runtime::bit_scan_forward(~needed_words, &endian_temp_component);
     }
     a_.OpAnd(dxbc::Dest::R(endian_temp, 1 << endian_temp_component),
              fetch_constant_src.SelectFromSwizzled(1), dxbc::Src::LU(0b11));
@@ -879,7 +879,7 @@ void DxbcShaderTranslator::ProcessTextureFetchInstruction(
     }
   }
   uint32_t revert_resolution_scale_axes =
-      REXCVAR_GET(draw_resolution_scaled_texture_offsets)
+      RTCVAR_GET(draw_resolution_scaled_texture_offsets)
           ? uint32_t(draw_resolution_scale_x_ > 1) | (uint32_t(draw_resolution_scale_y_ > 1) << 1)
           : 0;
 
@@ -1704,7 +1704,7 @@ void DxbcShaderTranslator::ProcessTextureFetchInstruction(
       }
       // Check if any component is not signed, and if any component is signed.
       uint32_t result_first_component;
-      rex::bit_scan_forward(used_result_nonzero_components, &result_first_component);
+      runtime::bit_scan_forward(used_result_nonzero_components, &result_first_component);
       dxbc::Src is_all_signed_src(dxbc::Src::R(is_signed_temp).Select(result_first_component));
       dxbc::Src is_any_signed_src(dxbc::Src::R(is_signed_temp).Select(result_first_component));
       if (used_result_nonzero_components != (1 << result_first_component)) {
@@ -1717,7 +1717,7 @@ void DxbcShaderTranslator::ProcessTextureFetchInstruction(
         uint32_t result_remaining_components =
             used_result_nonzero_components & ~(uint32_t(1) << result_first_component);
         uint32_t result_component;
-        while (rex::bit_scan_forward(result_remaining_components, &result_component)) {
+        while (runtime::bit_scan_forward(result_remaining_components, &result_component)) {
           result_remaining_components &= ~(uint32_t(1) << result_component);
           a_.OpAnd(is_all_signed_dest, is_all_signed_src,
                    dxbc::Src::R(is_signed_temp).Select(result_component));
@@ -1969,4 +1969,4 @@ void DxbcShaderTranslator::ProcessTextureFetchInstruction(
   StoreResult(instr.result, dxbc::Src::R(system_temp_result_));
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

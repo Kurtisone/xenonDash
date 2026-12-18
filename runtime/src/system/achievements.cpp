@@ -9,14 +9,14 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/system/achievements.h>
+#include <runtime/system/achievements.h>
 
 #include <utility>
 
-#include <rex/system/achievement_manager.h>
-#include <rex/system/kernel_state.h>
+#include <runtime/system/achievement_manager.h>
+#include <runtime/system/kernel_state.h>
 
-namespace rex::system {
+namespace runtime::system {
 
 bool RegisterAchievement(AchievementInfo info) {
   auto* ks = kernel_state();
@@ -44,4 +44,4 @@ bool IsAchievementUnlocked(uint32_t id) {
   return ks->achievements().IsUnlocked(id);
 }
 
-}  // namespace rex::system
+}  // namespace runtime::system

@@ -9,7 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/ui/windowed_app_context_sdl.h>
+#include <runtime/ui/windowed_app_context_sdl.h>
 
 #include <cstdlib>
 #include <string>
@@ -17,13 +17,13 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/platform.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/window_sdl.h>
+#include <runtime/cvar.h>
+#include <runtime/logging.h>
+#include <runtime/platform.h>
+#include <runtime/ui/flags.h>
+#include <runtime/ui/window_sdl.h>
 
-namespace rex::ui {
+namespace runtime::ui {
 
 SDLWindowedAppContext::~SDLWindowedAppContext() {
   if (event_watch_registered_) {
@@ -40,8 +40,8 @@ SDLWindowedAppContext::~SDLWindowedAppContext() {
 bool SDLWindowedAppContext::Initialize() {
   // Picked before SDL_InitSubSystem, long before a graphics instance can say
   // which surface extensions it has, so the cvar is the escape hatch.
-  std::string requested_driver = REXCVAR_GET(video_driver);
-#if REX_PLATFORM_MAC
+  std::string requested_driver = RTCVAR_GET(video_driver);
+#if RT_PLATFORM_MAC
   // macOS presents via a CAMetalLayer surface obtained from the Cocoa driver.
   if (requested_driver.empty()) {
     requested_driver = "cocoa";
@@ -51,20 +51,20 @@ bool SDLWindowedAppContext::Initialize() {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, requested_driver.c_str());
   }
   if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
-    REXLOG_ERROR("SDL_InitSubSystem(SDL_INIT_VIDEO) failed: {}", SDL_GetError());
+    RTLOG_ERROR("SDL_InitSubSystem(SDL_INIT_VIDEO) failed: {}", SDL_GetError());
     return false;
   }
   const char* video_driver_in_use = SDL_GetCurrentVideoDriver();
-  REXLOG_INFO("SDL video driver: {}", video_driver_in_use ? video_driver_in_use : "unknown");
+  RTLOG_INFO("SDL video driver: {}", video_driver_in_use ? video_driver_in_use : "unknown");
   uint32_t first = SDL_RegisterEvents(2);
   if (first == 0) {
-    REXLOG_ERROR("SDL_RegisterEvents failed: {}", SDL_GetError());
+    RTLOG_ERROR("SDL_RegisterEvents failed: {}", SDL_GetError());
     return false;
   }
   wakeup_event_type_ = first;
   paint_event_type_ = first + 1;
   if (!SDL_AddEventWatch(WatchEvent, this)) {
-    REXLOG_ERROR("SDL_AddEventWatch failed: {}", SDL_GetError());
+    RTLOG_ERROR("SDL_AddEventWatch failed: {}", SDL_GetError());
     return false;
   }
   event_watch_registered_ = true;
@@ -88,7 +88,7 @@ int SDLWindowedAppContext::RunMainMessageLoop() {
   while (!HasQuitFromUIThread()) {
     SDL_Event event;
     if (!SDL_WaitEvent(&event)) {
-      REXLOG_ERROR("SDL_WaitEvent failed: {}", SDL_GetError());
+      RTLOG_ERROR("SDL_WaitEvent failed: {}", SDL_GetError());
       return EXIT_FAILURE;
     }
     ProcessEvent(event);
@@ -130,7 +130,7 @@ void SDLWindowedAppContext::ProcessEvent(SDL_Event& event) {
     return;
   }
   switch (event.type) {
-#if REX_PLATFORM_ANDROID
+#if RT_PLATFORM_ANDROID
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
       for (const auto& [id, window] : windows_) {
         window->OnAndroidEnterBackground();
@@ -206,7 +206,7 @@ bool SDLCALL SDLWindowedAppContext::WatchEvent(void* userdata, SDL_Event* event)
 
 void SDLWindowedAppContext::ProcessQuitRequest() {
   // SDL_EVENT_QUIT: SIGINT/SIGTERM (SDL's signal handlers), session logout, or the last window going away.
-  REXLOG_INFO("SDL quit request (SIGINT/SIGTERM, session end or application quit): closing the window");
+  RTLOG_INFO("SDL quit request (SIGINT/SIGTERM, session end or application quit): closing the window");
   // Use the normal close-request path rather than terminating the message loop
   // directly. Window listeners use OnClosing to stop guest, audio and GPU
   // threads; bypassing it leaves the process hanging during teardown.
@@ -226,4 +226,4 @@ void SDLWindowedAppContext::ProcessQuitRequest() {
   }
 }
 
-}  // namespace rex::ui
+}  // namespace runtime::ui

@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 
-#include <rex/logging.h>
-#include <rex/math.h>
-#include <rex/ui/vulkan/upload_buffer_pool.h>
-#include <rex/ui/vulkan/util.h>
+#include <runtime/logging.h>
+#include <runtime/math.h>
+#include <runtime/ui/vulkan/upload_buffer_pool.h>
+#include <runtime/ui/vulkan/util.h>
 
-namespace rex {
+namespace runtime {
 namespace ui {
 namespace vulkan {
 
@@ -29,7 +29,7 @@ VulkanUploadBufferPool::VulkanUploadBufferPool(const VulkanDevice* const vulkan_
                                                const VkBufferUsageFlags usage,
                                                const size_t page_size)
     : GraphicsUploadBufferPool(size_t(
-          rex::round_up(VkDeviceSize(page_size), vulkan_device->properties().nonCoherentAtomSize))),
+          runtime::round_up(VkDeviceSize(page_size), vulkan_device->properties().nonCoherentAtomSize))),
       vulkan_device_(vulkan_device),
       usage_(usage) {}
 
@@ -81,7 +81,7 @@ GraphicsUploadBufferPool::Page* VulkanUploadBufferPool::CreatePageImplementation
   buffer_create_info.pQueueFamilyIndices = nullptr;
   VkBuffer buffer;
   if (dfn.vkCreateBuffer(device, &buffer_create_info, nullptr, &buffer) != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to create a Vulkan upload buffer with {} bytes", page_size_);
+    RTLOG_ERROR("Failed to create a Vulkan upload buffer with {} bytes", page_size_);
     return nullptr;
   }
 
@@ -91,7 +91,7 @@ GraphicsUploadBufferPool::Page* VulkanUploadBufferPool::CreatePageImplementation
     memory_type_ = util::ChooseHostMemoryType(vulkan_device_->memory_types(),
                                               memory_requirements.memoryTypeBits, false);
     if (memory_type_ == UINT32_MAX) {
-      REXLOG_ERROR(
+      RTLOG_ERROR(
           "No host-visible memory types can store an Vulkan upload buffer with "
           "{} bytes",
           page_size_);
@@ -143,13 +143,13 @@ GraphicsUploadBufferPool::Page* VulkanUploadBufferPool::CreatePageImplementation
   }
   VkDeviceMemory memory;
   if (dfn.vkAllocateMemory(device, &memory_allocate_info, nullptr, &memory) != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to allocate {} bytes of Vulkan upload buffer memory", allocation_size_);
+    RTLOG_ERROR("Failed to allocate {} bytes of Vulkan upload buffer memory", allocation_size_);
     dfn.vkDestroyBuffer(device, buffer, nullptr);
     return nullptr;
   }
 
   if (dfn.vkBindBufferMemory(device, buffer, memory, 0) != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to bind memory to a Vulkan upload buffer with {} bytes", page_size_);
+    RTLOG_ERROR("Failed to bind memory to a Vulkan upload buffer with {} bytes", page_size_);
     dfn.vkDestroyBuffer(device, buffer, nullptr);
     dfn.vkFreeMemory(device, memory, nullptr);
     return nullptr;
@@ -157,7 +157,7 @@ GraphicsUploadBufferPool::Page* VulkanUploadBufferPool::CreatePageImplementation
 
   void* mapping;
   if (dfn.vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
-    REXLOG_ERROR("Failed to map {} bytes of Vulkan upload buffer memory", allocation_size_);
+    RTLOG_ERROR("Failed to map {} bytes of Vulkan upload buffer memory", allocation_size_);
     dfn.vkDestroyBuffer(device, buffer, nullptr);
     dfn.vkFreeMemory(device, memory, nullptr);
     return nullptr;
@@ -182,4 +182,4 @@ VulkanUploadBufferPool::VulkanPage::~VulkanPage() {
 
 }  // namespace vulkan
 }  // namespace ui
-}  // namespace rex
+}  // namespace runtime

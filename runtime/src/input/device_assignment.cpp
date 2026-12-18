@@ -9,9 +9,9 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <rex/input/device_assignment.h>
+#include <runtime/input/device_assignment.h>
 
-namespace rex::input {
+namespace runtime::input {
 
 void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
   for (auto& user : users_) {
@@ -53,4 +53,4 @@ void SharedAssignment::DevicesForUser(uint32_t user_index, std::vector<DeviceId>
   out = user0_;
 }
 
-}  // namespace rex::input
+}  // namespace runtime::input

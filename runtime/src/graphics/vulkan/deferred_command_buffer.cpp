@@ -6,7 +6,7 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
@@ -14,14 +14,14 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/assert.h>
-#include <rex/dbg.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/vulkan/command_processor.h>
-#include <rex/graphics/vulkan/deferred_command_buffer.h>
-#include <rex/math.h>
+#include <runtime/assert.h>
+#include <runtime/dbg.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/vulkan/command_processor.h>
+#include <runtime/graphics/vulkan/deferred_command_buffer.h>
+#include <runtime/math.h>
 
-namespace rex::graphics::vulkan {
+namespace runtime::graphics::vulkan {
 
 DeferredCommandBuffer::DeferredCommandBuffer(const VulkanCommandProcessor& command_processor,
                                              size_t initial_size)
@@ -62,7 +62,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         render_pass_begin_info.renderArea = args.render_area;
         render_pass_begin_info.clearValueCount = args.clear_value_count;
         if (render_pass_begin_info.clearValueCount) {
-          offset_bytes = rex::align(offset_bytes, alignof(VkClearValue));
+          offset_bytes = runtime::align(offset_bytes, alignof(VkClearValue));
           render_pass_begin_info.pClearValues = reinterpret_cast<const VkClearValue*>(
               reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
           offset_bytes += sizeof(VkClearValue) * render_pass_begin_info.clearValueCount;
@@ -80,13 +80,13 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
       case Command::kVkBindDescriptorSets: {
         auto& args = *reinterpret_cast<const ArgsVkBindDescriptorSets*>(stream);
         size_t offset_bytes =
-            rex::align(sizeof(ArgsVkBindDescriptorSets), alignof(VkDescriptorSet));
+            runtime::align(sizeof(ArgsVkBindDescriptorSets), alignof(VkDescriptorSet));
         const VkDescriptorSet* descriptor_sets = reinterpret_cast<const VkDescriptorSet*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
         offset_bytes += sizeof(VkDescriptorSet) * args.descriptor_set_count;
         const uint32_t* dynamic_offsets = nullptr;
         if (args.dynamic_offset_count) {
-          offset_bytes = rex::align(offset_bytes, alignof(uint32_t));
+          offset_bytes = runtime::align(offset_bytes, alignof(uint32_t));
           dynamic_offsets = reinterpret_cast<const uint32_t*>(
               reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
           offset_bytes += sizeof(uint32_t) * args.dynamic_offset_count;
@@ -108,11 +108,11 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
 
       case Command::kVkBindVertexBuffers: {
         auto& args = *reinterpret_cast<const ArgsVkBindVertexBuffers*>(stream);
-        size_t offset_bytes = rex::align(sizeof(ArgsVkBindVertexBuffers), alignof(VkBuffer));
+        size_t offset_bytes = runtime::align(sizeof(ArgsVkBindVertexBuffers), alignof(VkBuffer));
         const VkBuffer* buffers = reinterpret_cast<const VkBuffer*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
         offset_bytes =
-            rex::align(offset_bytes + sizeof(VkBuffer) * args.binding_count, alignof(VkDeviceSize));
+            runtime::align(offset_bytes + sizeof(VkBuffer) * args.binding_count, alignof(VkDeviceSize));
         const VkDeviceSize* offsets = reinterpret_cast<const VkDeviceSize*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
         dfn.vkCmdBindVertexBuffers(command_buffer, args.first_binding, args.binding_count, buffers,
@@ -122,10 +122,10 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
       case Command::kVkClearAttachments: {
         auto& args = *reinterpret_cast<const ArgsVkClearAttachments*>(stream);
         size_t offset_bytes =
-            rex::align(sizeof(ArgsVkClearAttachments), alignof(VkClearAttachment));
+            runtime::align(sizeof(ArgsVkClearAttachments), alignof(VkClearAttachment));
         const VkClearAttachment* attachments = reinterpret_cast<const VkClearAttachment*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
-        offset_bytes = rex::align(offset_bytes + sizeof(VkClearAttachment) * args.attachment_count,
+        offset_bytes = runtime::align(offset_bytes + sizeof(VkClearAttachment) * args.attachment_count,
                                   alignof(VkClearRect));
         const VkClearRect* rects = reinterpret_cast<const VkClearRect*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
@@ -139,7 +139,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             command_buffer, args.image, args.image_layout, &args.color, args.range_count,
             reinterpret_cast<const VkImageSubresourceRange*>(
                 reinterpret_cast<const uint8_t*>(stream) +
-                rex::align(sizeof(ArgsVkClearColorImage), alignof(VkImageSubresourceRange))));
+                runtime::align(sizeof(ArgsVkClearColorImage), alignof(VkImageSubresourceRange))));
       } break;
 
       case Command::kVkClearDepthStencilImage: {
@@ -148,7 +148,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             command_buffer, args.image, args.image_layout, &args.depth_stencil, args.range_count,
             reinterpret_cast<const VkImageSubresourceRange*>(
                 reinterpret_cast<const uint8_t*>(stream) +
-                rex::align(sizeof(ArgsVkClearDepthStencilImage),
+                runtime::align(sizeof(ArgsVkClearDepthStencilImage),
                            alignof(VkImageSubresourceRange))));
       } break;
 
@@ -157,7 +157,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         dfn.vkCmdCopyBuffer(command_buffer, args.src_buffer, args.dst_buffer, args.region_count,
                             reinterpret_cast<const VkBufferCopy*>(
                                 reinterpret_cast<const uint8_t*>(stream) +
-                                rex::align(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy))));
+                                runtime::align(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy))));
       } break;
 
       case Command::kVkCopyBufferToImage: {
@@ -167,7 +167,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             args.region_count,
             reinterpret_cast<const VkBufferImageCopy*>(
                 reinterpret_cast<const uint8_t*>(stream) +
-                rex::align(sizeof(ArgsVkCopyBufferToImage), alignof(VkBufferImageCopy))));
+                runtime::align(sizeof(ArgsVkCopyBufferToImage), alignof(VkBufferImageCopy))));
       } break;
 
       case Command::kVkCopyImageToBuffer: {
@@ -177,7 +177,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
             args.region_count,
             reinterpret_cast<const VkBufferImageCopy*>(
                 reinterpret_cast<const uint8_t*>(stream) +
-                rex::align(sizeof(ArgsVkCopyImageToBuffer), alignof(VkBufferImageCopy))));
+                runtime::align(sizeof(ArgsVkCopyImageToBuffer), alignof(VkBufferImageCopy))));
       } break;
 
       case Command::kVkCopyQueryPoolResults: {
@@ -217,7 +217,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
       case Command::kVkBeginRendering: {
         auto& args = *reinterpret_cast<const ArgsVkBeginRendering*>(stream);
         size_t offset_bytes =
-            rex::align(sizeof(ArgsVkBeginRendering), alignof(VkRenderingAttachmentInfo));
+            runtime::align(sizeof(ArgsVkBeginRendering), alignof(VkRenderingAttachmentInfo));
         const VkRenderingAttachmentInfo* color_attachments =
             args.color_attachment_count
                 ? reinterpret_cast<const VkRenderingAttachmentInfo*>(
@@ -258,21 +258,21 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         size_t barrier_offset_bytes = sizeof(ArgsVkPipelineBarrier);
         const VkMemoryBarrier* memory_barriers = nullptr;
         if (args.memory_barrier_count) {
-          barrier_offset_bytes = rex::align(barrier_offset_bytes, alignof(VkMemoryBarrier));
+          barrier_offset_bytes = runtime::align(barrier_offset_bytes, alignof(VkMemoryBarrier));
           memory_barriers = reinterpret_cast<const VkMemoryBarrier*>(
               reinterpret_cast<const uint8_t*>(stream) + barrier_offset_bytes);
           barrier_offset_bytes += sizeof(VkMemoryBarrier) * args.memory_barrier_count;
         }
         const VkBufferMemoryBarrier* buffer_memory_barriers = nullptr;
         if (args.buffer_memory_barrier_count) {
-          barrier_offset_bytes = rex::align(barrier_offset_bytes, alignof(VkBufferMemoryBarrier));
+          barrier_offset_bytes = runtime::align(barrier_offset_bytes, alignof(VkBufferMemoryBarrier));
           buffer_memory_barriers = reinterpret_cast<const VkBufferMemoryBarrier*>(
               reinterpret_cast<const uint8_t*>(stream) + barrier_offset_bytes);
           barrier_offset_bytes += sizeof(VkBufferMemoryBarrier) * args.buffer_memory_barrier_count;
         }
         const VkImageMemoryBarrier* image_memory_barriers = nullptr;
         if (args.image_memory_barrier_count) {
-          barrier_offset_bytes = rex::align(barrier_offset_bytes, alignof(VkImageMemoryBarrier));
+          barrier_offset_bytes = runtime::align(barrier_offset_bytes, alignof(VkImageMemoryBarrier));
           image_memory_barriers = reinterpret_cast<const VkImageMemoryBarrier*>(
               reinterpret_cast<const uint8_t*>(stream) + barrier_offset_bytes);
           barrier_offset_bytes += sizeof(VkImageMemoryBarrier) * args.image_memory_barrier_count;
@@ -292,7 +292,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
 
       case Command::kVkPushUniformBufferDescriptorSet: {
         auto& args = *reinterpret_cast<const ArgsVkPushUniformBufferDescriptorSet*>(stream);
-        size_t offset_bytes = rex::align(sizeof(ArgsVkPushUniformBufferDescriptorSet),
+        size_t offset_bytes = runtime::align(sizeof(ArgsVkPushUniformBufferDescriptorSet),
                                          alignof(VkDescriptorBufferInfo));
         const VkDescriptorBufferInfo* buffer_infos = reinterpret_cast<const VkDescriptorBufferInfo*>(
             reinterpret_cast<const uint8_t*>(stream) + offset_bytes);
@@ -340,7 +340,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         dfn.vkCmdSetScissor(command_buffer, args.first_scissor, args.scissor_count,
                             reinterpret_cast<const VkRect2D*>(
                                 reinterpret_cast<const uint8_t*>(stream) +
-                                rex::align(sizeof(ArgsVkSetScissor), alignof(VkRect2D))));
+                                runtime::align(sizeof(ArgsVkSetScissor), alignof(VkRect2D))));
       } break;
 
       case Command::kVkSetStencilCompareMask: {
@@ -363,7 +363,7 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         dfn.vkCmdSetViewport(command_buffer, args.first_viewport, args.viewport_count,
                              reinterpret_cast<const VkViewport*>(
                                  reinterpret_cast<const uint8_t*>(stream) +
-                                 rex::align(sizeof(ArgsVkSetViewport), alignof(VkViewport))));
+                                 runtime::align(sizeof(ArgsVkSetViewport), alignof(VkViewport))));
       } break;
 
       case Command::kVkWriteTimestamp: {
@@ -390,19 +390,19 @@ void DeferredCommandBuffer::CmdVkPipelineBarrier(
   size_t arguments_size = sizeof(ArgsVkPipelineBarrier);
   size_t memory_barriers_offset = 0;
   if (memory_barrier_count) {
-    arguments_size = rex::align(arguments_size, alignof(VkMemoryBarrier));
+    arguments_size = runtime::align(arguments_size, alignof(VkMemoryBarrier));
     memory_barriers_offset = arguments_size;
     arguments_size += sizeof(VkMemoryBarrier) * memory_barrier_count;
   }
   size_t buffer_memory_barriers_offset = 0;
   if (buffer_memory_barrier_count) {
-    arguments_size = rex::align(arguments_size, alignof(VkBufferMemoryBarrier));
+    arguments_size = runtime::align(arguments_size, alignof(VkBufferMemoryBarrier));
     buffer_memory_barriers_offset = arguments_size;
     arguments_size += sizeof(VkBufferMemoryBarrier) * buffer_memory_barrier_count;
   }
   size_t image_memory_barriers_offset = 0;
   if (image_memory_barrier_count) {
-    arguments_size = rex::align(arguments_size, alignof(VkImageMemoryBarrier));
+    arguments_size = runtime::align(arguments_size, alignof(VkImageMemoryBarrier));
     image_memory_barriers_offset = arguments_size;
     arguments_size += sizeof(VkImageMemoryBarrier) * image_memory_barrier_count;
   }
@@ -433,7 +433,7 @@ void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering
   assert_null(rendering_info->pNext);
 
   size_t arguments_size =
-      rex::align(sizeof(ArgsVkBeginRendering), alignof(VkRenderingAttachmentInfo));
+      runtime::align(sizeof(ArgsVkBeginRendering), alignof(VkRenderingAttachmentInfo));
   size_t color_attachments_offset = arguments_size;
   arguments_size += sizeof(VkRenderingAttachmentInfo) * rendering_info->colorAttachmentCount;
   size_t depth_attachment_offset = arguments_size;
@@ -482,4 +482,4 @@ void* DeferredCommandBuffer::WriteCommand(Command command, size_t arguments_size
   return stream.data() + (offset + kCommandHeaderSizeElements);
 }
 
-}  // namespace rex::graphics::vulkan
+}  // namespace runtime::graphics::vulkan

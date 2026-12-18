@@ -6,10 +6,10 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
-#include <rex/graphics/graphics_system.h>
+#include <runtime/graphics/graphics_system.h>
 
 #include <algorithm>
 #include <atomic>
@@ -21,51 +21,51 @@
 #include <mutex>
 #include <utility>
 
-#include <rex/cvar.h>
-#include <rex/graphics/command_processor.h>
-#include <rex/graphics/flags.h>
-#include <rex/graphics/native_rhi.h>
-#include <rex/graphics/nvidia_app_profile.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/logging.h>
-#include <rex/stream.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
-#include <rex/ui/graphics_provider.h>
-#include <rex/ui/window.h>
-#include <rex/ui/windowed_app_context.h>
+#include <runtime/cvar.h>
+#include <runtime/graphics/command_processor.h>
+#include <runtime/graphics/flags.h>
+#include <runtime/graphics/native_rhi.h>
+#include <runtime/graphics/nvidia_app_profile.h>
+#include <runtime/kernel/xboxkrnl/video.h>
+#include <runtime/logging.h>
+#include <runtime/stream.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xthread.h>
+#include <runtime/thread.h>
+#include <runtime/ui/graphics_provider.h>
+#include <runtime/ui/window.h>
+#include <runtime/ui/windowed_app_context.h>
 
-REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
+RTCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
     .allowed({"none", "fxaa", "fxaa_extreme"})
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
-REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
+RTCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
                     "Store shaders persistently and load them when loading games to avoid "
                     "runtime spikes and freezes when playing the game not for the first time.");
 
-REXCVAR_DEFINE_BOOL(vblank_host_clock_pacing, false, "GPU",
+RTCVAR_DEFINE_BOOL(vblank_host_clock_pacing, false, "GPU",
                     "Pace guest vblank from an absolute host-clock schedule instead of repeatedly "
                     "polling the guest clock")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vblank_precise_sleep_margin_us, 1000, "GPU",
+RTCVAR_DEFINE_INT32(vblank_precise_sleep_margin_us, 1000, "GPU",
                      "How early the vblank worker should wake before the target for precise wait")
     .range(0, 5000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_INT32(vblank_precise_spin_us, 150, "GPU",
+RTCVAR_DEFINE_INT32(vblank_precise_spin_us, 150, "GPU",
                      "Final vblank wait window that should busy-spin for tighter pacing")
     .range(0, 1000)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
-REXCVAR_DEFINE_BOOL(vblank_no_vsync_use_present_limiter, false, "GPU",
+RTCVAR_DEFINE_BOOL(vblank_no_vsync_use_present_limiter, false, "GPU",
                     "Use the host present limiter FPS as the guest no-vsync vblank cadence")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
 namespace {
 
-rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
+runtime::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
     const std::string& effect_name) {
   std::string lowered = effect_name;
   std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) {
@@ -73,16 +73,16 @@ rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
     return c == '-' ? '_' : char(c);
   });
   if (lowered == "fxaa") {
-    return rex::graphics::CommandProcessor::SwapPostEffect::kFxaa;
+    return runtime::graphics::CommandProcessor::SwapPostEffect::kFxaa;
   }
   if (lowered == "fxaa_extreme" || lowered == "extreme") {
-    return rex::graphics::CommandProcessor::SwapPostEffect::kFxaaExtreme;
+    return runtime::graphics::CommandProcessor::SwapPostEffect::kFxaaExtreme;
   }
-  return rex::graphics::CommandProcessor::SwapPostEffect::kNone;
+  return runtime::graphics::CommandProcessor::SwapPostEffect::kNone;
 }
 }  // namespace
 
-namespace rex::graphics {
+namespace runtime::graphics {
 
 namespace {
 
@@ -96,9 +96,9 @@ uint64_t UsToTicksInteger(uint64_t us, uint64_t frequency) {
 
 void PreciseWaitUntilHostTick(uint64_t target_host_tick, uint64_t host_frequency) {
   const uint64_t sleep_margin_ticks = UsToTicksInteger(
-      uint64_t(std::max(0, REXCVAR_GET(vblank_precise_sleep_margin_us))), host_frequency);
+      uint64_t(std::max(0, RTCVAR_GET(vblank_precise_sleep_margin_us))), host_frequency);
   const uint64_t spin_ticks = UsToTicksInteger(
-      uint64_t(std::max(0, REXCVAR_GET(vblank_precise_spin_us))), host_frequency);
+      uint64_t(std::max(0, RTCVAR_GET(vblank_precise_spin_us))), host_frequency);
 
   while (true) {
     uint64_t now = chrono::Clock::QueryHostTickCount();
@@ -110,12 +110,12 @@ void PreciseWaitUntilHostTick(uint64_t target_host_tick, uint64_t host_frequency
       uint64_t sleep_ticks = remaining_ticks - sleep_margin_ticks;
       uint64_t sleep_us = TicksToUsInteger(sleep_ticks, host_frequency);
       if (sleep_us >= 1000) {
-        rex::thread::Sleep(std::chrono::microseconds(sleep_us));
+        runtime::thread::Sleep(std::chrono::microseconds(sleep_us));
       } else {
-        rex::thread::MaybeYield();
+        runtime::thread::MaybeYield();
       }
     } else if (remaining_ticks > spin_ticks && spin_ticks) {
-      rex::thread::MaybeYield();
+      runtime::thread::MaybeYield();
     } else {
       std::atomic_signal_fence(std::memory_order_seq_cst);
     }
@@ -129,12 +129,12 @@ void PreciseWaitUntilHostTick(uint64_t target_host_tick, uint64_t host_frequency
 // systems.
 // https://developer.download.nvidia.com/devzone/devcenter/gamegraphics/files/OptimusRenderingPolicies.pdf
 // https://stackoverflow.com/questions/17458803/amd-equivalent-to-nvoptimusenablement
-#if REX_PLATFORM_WIN32
+#if RT_PLATFORM_WIN32
 extern "C" {
 __declspec(dllexport) uint32_t NvOptimusEnablement = 0x00000001;
 __declspec(dllexport) uint32_t AmdPowerXpressRequestHighPerformance = 1;
 }  // extern "C"
-#endif  // REX_PLATFORM_WIN32
+#endif  // RT_PLATFORM_WIN32
 
 GraphicsSystem::GraphicsSystem() : vsync_worker_running_(false) {}
 
@@ -152,14 +152,14 @@ X_STATUS GraphicsSystem::SetupPresentation(ui::WindowedAppContext* app_context) 
     ApplyNvidiaMaxPerformanceProfile();
     CreateProvider(true);
     if (!provider_) {
-      REXGPU_ERROR("Unable to create graphics provider");
+      RTGPU_ERROR("Unable to create graphics provider");
       return X_STATUS_UNSUCCESSFUL;
     }
     provider_supports_presentation_ = true;
   } else if (!provider_supports_presentation_) {
     // A prior SetupGuestGpu built a headless provider; backends like Vulkan
     // need swapchain support baked in at provider creation time.
-    REXGPU_ERROR("SetupPresentation called after headless SetupGuestGpu; call order is reversed");
+    RTGPU_ERROR("SetupPresentation called after headless SetupGuestGpu; call order is reversed");
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -177,13 +177,13 @@ X_STATUS GraphicsSystem::SetupPresentation(ui::WindowedAppContext* app_context) 
   }
 
   if (!presenter_) {
-    REXGPU_ERROR("Unable to create presenter");
+    RTGPU_ERROR("Unable to create presenter");
     return X_STATUS_UNSUCCESSFUL;
   }
   return X_STATUS_SUCCESS;
 }
 
-X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dispatcher,
+X_STATUS GraphicsSystem::SetupGuestGpu(exec::FunctionDispatcher* function_dispatcher,
                                        system::KernelState* kernel_state) {
   memory_ = function_dispatcher->memory();
   function_dispatcher_ = function_dispatcher;
@@ -200,10 +200,10 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
   // incoming ringbuffer packets.
   command_processor_ = CreateCommandProcessor();
   if (!command_processor_->Initialize()) {
-    REXGPU_ERROR("Unable to initialize command processor");
+    RTGPU_ERROR("Unable to initialize command processor");
     return X_STATUS_UNSUCCESSFUL;
   }
-  command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(REXCVAR_GET(swap_post_effect)));
+  command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(RTCVAR_GET(swap_post_effect)));
 
   // Register GPU MMIO handlers
   // GPU registers are at 0x7FC80000-0x7FCFFFFF
@@ -211,8 +211,8 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
                                  0xFFFF0000,  // mask
                                  0x0000FFFF,  // size (64KB)
                                  this,        // context (GraphicsSystem*)
-                                 reinterpret_cast<runtime::MMIOReadCallback>(ReadRegisterThunk),
-                                 reinterpret_cast<runtime::MMIOWriteCallback>(WriteRegisterThunk));
+                                 reinterpret_cast<exec::MMIOReadCallback>(ReadRegisterThunk),
+                                 reinterpret_cast<exec::MMIOWriteCallback>(WriteRegisterThunk));
 
   // Guest vblank timer based on the configured guest video mode.
   vsync_worker_running_ = true;
@@ -229,10 +229,10 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
             std::max(uint64_t(1), uint64_t(double(host_tick_frequency) / refresh_rate_hz));
         auto get_no_vsync_interval_ticks = [](uint64_t frequency) {
           double no_vsync_rate_hz = 1000.0;
-          if (REXCVAR_GET(vblank_no_vsync_use_present_limiter) &&
-              rex::cvar::Query<bool>("d3d12_present_frame_limiter")) {
+          if (RTCVAR_GET(vblank_no_vsync_use_present_limiter) &&
+              runtime::cvar::Query<bool>("d3d12_present_frame_limiter")) {
             no_vsync_rate_hz =
-                std::clamp(rex::cvar::Query<double>("d3d12_present_frame_limiter_fps"), 1.0,
+                std::clamp(runtime::cvar::Query<double>("d3d12_present_frame_limiter_fps"), 1.0,
                            1000.0);
           }
           return std::max(uint64_t(1), uint64_t(double(frequency) / no_vsync_rate_hz));
@@ -240,14 +240,14 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
         uint64_t no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
         uint64_t no_vsync_interval_host_ticks = get_no_vsync_interval_ticks(host_tick_frequency);
         uint64_t initial_interval_ticks =
-            REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
+            RTCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
         uint64_t next_frame_time = chrono::Clock::QueryGuestTickCount() + initial_interval_ticks;
         uint64_t next_frame_host_tick =
             chrono::Clock::QueryHostTickCount() +
-            (REXCVAR_GET(vsync) ? vsync_interval_host_ticks : no_vsync_interval_host_ticks);
+            (RTCVAR_GET(vsync) ? vsync_interval_host_ticks : no_vsync_interval_host_ticks);
         while (vsync_worker_running_) {
-          if (REXCVAR_GET(vblank_host_clock_pacing)) {
-            bool vsync_enabled = REXCVAR_GET(vsync);
+          if (RTCVAR_GET(vblank_host_clock_pacing)) {
+            bool vsync_enabled = RTCVAR_GET(vsync);
             no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
             no_vsync_interval_host_ticks = get_no_vsync_interval_ticks(host_tick_frequency);
             uint64_t interval_ticks =
@@ -258,7 +258,7 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
             if (vsync_enabled) {
               PreciseWaitUntilHostTick(next_frame_host_tick, host_tick_frequency);
             } else {
-              rex::thread::Sleep(std::chrono::milliseconds(1));
+              runtime::thread::Sleep(std::chrono::milliseconds(1));
             }
 
             uint64_t current_host_tick = chrono::Clock::QueryHostTickCount();
@@ -283,7 +283,7 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
           }
 
           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
-          bool vsync_enabled = REXCVAR_GET(vsync);
+          bool vsync_enabled = RTCVAR_GET(vsync);
           no_vsync_interval_ticks = get_no_vsync_interval_ticks(guest_tick_frequency);
           uint64_t interval_ticks = vsync_enabled ? vsync_interval_ticks : no_vsync_interval_ticks;
 
@@ -304,17 +304,17 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
 
           current_time = chrono::Clock::QueryGuestTickCount();
           if (!vsync_enabled) {
-            rex::thread::Sleep(std::chrono::milliseconds(1));
+            runtime::thread::Sleep(std::chrono::milliseconds(1));
           } else if (next_frame_time > current_time) {
             uint64_t sleep_ticks = next_frame_time - current_time;
             uint64_t sleep_us = sleep_ticks * 1000000 / guest_tick_frequency;
             if (sleep_us > 2000) {
-              rex::thread::Sleep(std::chrono::microseconds(sleep_us - 1000));
+              runtime::thread::Sleep(std::chrono::microseconds(sleep_us - 1000));
             } else {
-              rex::thread::MaybeYield();
+              runtime::thread::MaybeYield();
             }
           } else {
-            rex::thread::MaybeYield();
+            runtime::thread::MaybeYield();
           }
         }
         return 0;
@@ -368,7 +368,7 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread([[maybe_unused]] bool is_respons
   if (host_gpu_loss_reported_.test_and_set(std::memory_order_relaxed)) {
     return;
   }
-  rex::FatalError("Graphics device lost (probably due to an internal error)");
+  runtime::FatalError("Graphics device lost (probably due to an internal error)");
 }
 
 uint32_t GraphicsSystem::ReadRegisterThunk(void* ppc_context, GraphicsSystem* gs, uint32_t addr) {
@@ -405,7 +405,7 @@ uint32_t GraphicsSystem::ReadRegister(uint32_t addr) {
     }
     default:
       if (!register_file_.GetRegisterInfo(r)) {
-        REXGPU_DEBUG("GPU: Read from unknown register ({:04X})", r);
+        RTGPU_DEBUG("GPU: Read from unknown register ({:04X})", r);
       }
   }
 
@@ -423,7 +423,7 @@ void GraphicsSystem::WriteRegister(uint32_t addr, uint32_t value) {
     case 0x1844:  // AVIVO_D1GRPH_PRIMARY_SURFACE_ADDRESS
       break;
     default:
-      REXGPU_WARN("Unknown GPU register {:04X} write: {:08X}", r, value);
+      RTGPU_WARN("Unknown GPU register {:04X} write: {:08X}", r, value);
       break;
   }
 
@@ -442,7 +442,7 @@ void GraphicsSystem::EnableReadPointerWriteBack(uint32_t ptr, uint32_t block_siz
 void GraphicsSystem::SetInterruptCallback(uint32_t callback, uint32_t user_data) {
   interrupt_callback_ = callback;
   interrupt_callback_data_ = user_data;
-  REXGPU_INFO("SetInterruptCallback({:08X}, {:08X})", callback, user_data);
+  RTGPU_INFO("SetInterruptCallback({:08X}, {:08X})", callback, user_data);
 }
 
 void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
@@ -459,12 +459,12 @@ void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
   }
   thread->SetActiveCpu(cpu);
 
-  // REXGPU_INFO("Dispatching GPU interrupt at {:08X} w/ mode {} on cpu {}",
+  // RTGPU_INFO("Dispatching GPU interrupt at {:08X} w/ mode {} on cpu {}",
   //          interrupt_callback_, source, cpu);
 
   uint64_t args[] = {source, interrupt_callback_data_};
   function_dispatcher_->ExecuteInterrupt(thread->thread_state(), interrupt_callback_, args,
-                                         rex::countof(args));
+                                         runtime::countof(args));
 }
 
 void GraphicsSystem::MarkVblank() {
@@ -501,7 +501,7 @@ void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_
   if (!cache_root.empty()) {
     nrhi::SetShaderBytecodeCacheDirectory((cache_root / "nrhi_shaders").string().c_str());
   }
-  if (!REXCVAR_GET(store_shaders)) {
+  if (!RTCVAR_GET(store_shaders)) {
     return;
   }
   if (blocking) {
@@ -510,7 +510,7 @@ void GraphicsSystem::InitializeShaderStorage(const std::filesystem::path& cache_
       // race condition.
       command_processor_->InitializeShaderStorage(cache_root, title_id, true);
     } else {
-      rex::thread::Fence fence;
+      runtime::thread::Fence fence;
       command_processor_->CallInThread([this, cache_root, title_id, &fence]() {
         command_processor_->InitializeShaderStorage(cache_root, title_id, true);
         fence.Signal();
@@ -534,16 +534,16 @@ void GraphicsSystem::Resume() {
   command_processor_->Resume();
 }
 
-bool GraphicsSystem::Save(::rex::stream::ByteStream* stream) {
+bool GraphicsSystem::Save(::runtime::stream::ByteStream* stream) {
   stream->Write<uint32_t>(interrupt_callback_);
   stream->Write<uint32_t>(interrupt_callback_data_);
   return command_processor_->Save(stream);
 }
 
-bool GraphicsSystem::Restore(::rex::stream::ByteStream* stream) {
+bool GraphicsSystem::Restore(::runtime::stream::ByteStream* stream) {
   interrupt_callback_ = stream->Read<uint32_t>();
   interrupt_callback_data_ = stream->Read<uint32_t>();
   return command_processor_->Restore(stream);
 }
 
-}  // namespace rex::graphics
+}  // namespace runtime::graphics

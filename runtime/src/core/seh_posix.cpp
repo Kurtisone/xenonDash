@@ -6,17 +6,17 @@
  * @license     BSD 3-Clause License
  */
 
-#include <rex/platform.h>
-#include <rex/platform/seh.h>
+#include <runtime/platform.h>
+#include <runtime/platform/seh.h>
 
-static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <signal.h>
 #include <cstdlib>  // std::abort()
 
-#include <rex/platform/exceptions.h>
+#include <runtime/platform/exceptions.h>
 
-namespace rex::platform {
+namespace runtime::platform {
 
 static thread_local SehThreadState tls_seh_state;
 static thread_local bool tls_seh_active = false;
@@ -120,4 +120,4 @@ bool& seh_active() {
   return tls_seh_active;
 }
 
-}  // namespace rex::platform
+}  // namespace runtime::platform

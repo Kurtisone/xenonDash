@@ -6,20 +6,20 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstdarg>
 
-#include <rex/assert.h>
-#include <rex/literals.h>
-#include <rex/math.h>
-#include <rex/string/buffer.h>
+#include <runtime/assert.h>
+#include <runtime/literals.h>
+#include <runtime/math.h>
+#include <runtime/string/buffer.h>
 
-namespace rex::string {
+namespace runtime::string {
 
-using namespace rex::literals;
+using namespace runtime::literals;
 
 StringBuffer::StringBuffer(size_t initial_capacity) {
   buffer_capacity_ = std::max(initial_capacity, static_cast<size_t>(16_KiB));
@@ -44,7 +44,7 @@ void StringBuffer::Grow(size_t additional_length) {
   }
   size_t old_capacity = buffer_capacity_;
   size_t new_capacity =
-      std::max(rex::round_up(buffer_offset_ + additional_length, 16_KiB), old_capacity * 2);
+      std::max(runtime::round_up(buffer_offset_ + additional_length, 16_KiB), old_capacity * 2);
   auto new_buffer = std::realloc(buffer_, new_capacity);
   assert_not_null(new_buffer);
   buffer_ = reinterpret_cast<char*>(new_buffer);
@@ -103,4 +103,4 @@ std::vector<uint8_t> StringBuffer::to_bytes() const {
   return bytes;
 }
 
-}  // namespace rex::string
+}  // namespace runtime::string

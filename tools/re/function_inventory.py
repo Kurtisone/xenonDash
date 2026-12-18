@@ -63,11 +63,11 @@ ROLE_RULES = [
     ("divers", ()),
 ]
 
-CALL_RE = re.compile(r'^DEFINE_REX_FUNC\((sub_[0-9A-Fa-f]+)\) \{', re.M)
+CALL_RE = re.compile(r'^DEFINE_RT_FUNC\((sub_[0-9A-Fa-f]+)\) \{', re.M)
 BL_RE = re.compile(r'\t// bl 0x([0-9A-Fa-f]+)')
 CALL_RE2 = re.compile(r'\t(sub_[0-9A-Fa-f]+)\(ctx, base\);')
 IMPORT_RE = re.compile(r'__imp__(\w+)')
-INDIRECT_RE = re.compile(r'REX_CALL_INDIRECT_FUNC')
+INDIRECT_RE = re.compile(r'RT_CALL_INDIRECT_FUNC')
 
 
 def role_for(imports):

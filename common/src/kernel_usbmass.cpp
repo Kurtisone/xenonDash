@@ -34,17 +34,17 @@
 
 #include <cerrno>
 
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/ppc/context.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xobject.h>
-#include <rex/types.h>
+#include <runtime/filesystem/devices/host_path_device.h>
+#include <runtime/filesystem/vfs.h>
+#include <runtime/hook.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/ppc/context.h>
+#include <runtime/runtime.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xobject.h>
+#include <runtime/types.h>
 
 #include "kernel_usbmass.h"
 
@@ -117,7 +117,7 @@ std::vector<std::string> HostMounts() {
 }
 
 uint32_t GuestString(uint8_t* base, const std::string& s) {
-  const uint32_t ea = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(s.size() + 1));
+  const uint32_t ea = RT_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(s.size() + 1));
   if (ea) std::memcpy(base + ea, s.c_str(), s.size() + 1);
   return ea;
 }
@@ -131,9 +131,9 @@ bool Refresh(uint8_t* base) {
   for (uint32_t i = 0; i < kSlots; ++i) {  // retraits
     Slot& s = g_slot[i];
     if (s.host.empty() || std::find(hosts.begin(), hosts.end(), s.host) != hosts.end()) continue;
-    REXLOG_INFO("[usb] retrait de {} ({})", s.device, s.host);
+    RTLOG_INFO("[usb] retrait de {} ({})", s.device, s.host);
     g_queue.push_back({s.name_ptr, 2});
-    REX_KERNEL_FS()->UnregisterDevice(s.device);
+    RT_KERNEL_FS()->UnregisterDevice(s.device);
     s.host.clear();
     changed = true;
   }
@@ -145,15 +145,15 @@ bool Refresh(uint8_t* base) {
       Slot& s = g_slot[i];
       if (!s.host.empty()) continue;
       s.device = "\\Device\\Mass" + std::to_string(i);
-      auto dev = std::make_unique<rex::filesystem::HostPathDevice>(s.device, h, /*read_only=*/true);
-      if (!dev->Initialize() || !REX_KERNEL_FS()->RegisterDevice(std::move(dev))) {
-        REXLOG_WARN("[usb] {} : montage de {} impossible", s.device, h);
+      auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(s.device, h, /*read_only=*/true);
+      if (!dev->Initialize() || !RT_KERNEL_FS()->RegisterDevice(std::move(dev))) {
+        RTLOG_WARN("[usb] {} : montage de {} impossible", s.device, h);
         break;
       }
       if (!s.name_ptr) s.name_ptr = GuestString(base, s.device);
       if (!s.body) s.body = DashObNewBody(base, 0x40);
       s.host = h;
-      REXLOG_INFO("[usb] {} monté sur {}", s.device, h);
+      RTLOG_INFO("[usb] {} monté sur {}", s.device, h);
       g_queue.push_back({s.name_ptr, 1});
       changed = true;
       break;
@@ -165,7 +165,7 @@ bool Refresh(uint8_t* base) {
 void Notify(uint8_t* base) {
   const uint32_t cb = g_callback.load();
   if (cb != kStorageCallback13604) return;  // le rappel de XAM 13604 = KeSetEvent(0x81BE0DE8)
-  if (auto ev = rex::system::XObject::GetNativeObject<rex::system::XEvent>(REX_KERNEL_STATE(), base + kStorageEvent13604))
+  if (auto ev = runtime::system::XObject::GetNativeObject<runtime::system::XEvent>(RT_KERNEL_STATE(), base + kStorageEvent13604))
     ev->Set(1, false);
 }
 
@@ -206,14 +206,14 @@ uint32_t DeviceBody(uint8_t* base, std::string_view name) {
 
 // DrvSetContentStorageCallback(rappel) : le stub du runtime laisse r3 (⚠ ne pas renvoyer 0, voir xboxkrnl_hid.cpp) ; on mémorise le
 // rappel pour signaler les branchements.
-REX_HOOK_RAW(__imp__DrvSetContentStorageCallback) {
+RT_HOOK_RAW(__imp__DrvSetContentStorageCallback) {
   g_callback.store(ctx.r3.u32);
   (void)base;
 }
 
 // DrvGetContentStorageNotification(tampon) : sert la file ; échec quand elle est vide (le thread de stockage de XAM termine alors
 // son passage : sub_8185C5E0).
-REX_HOOK_RAW(__imp__DrvGetContentStorageNotification) {
+RT_HOOK_RAW(__imp__DrvGetContentStorageNotification) {
   Start(base);
   std::lock_guard lock(g_mutex);
   const uint32_t buf = ctx.r3.u32;

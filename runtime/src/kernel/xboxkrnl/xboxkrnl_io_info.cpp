@@ -6,32 +6,32 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-#include <rex/filesystem/device.h>
-#include <rex/kernel/xboxkrnl/private.h>
-#include <rex/logging.h>
-#include <rex/memory.h>
-#include <rex/hook.h>
-#include <rex/types.h>
-#include <rex/system/info/file.h>
-#include <rex/system/info/volume.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/string_utils.h>
-#include <rex/system/xevent.h>
-#include <rex/system/xfile.h>
-#include <rex/system/xiocompletion.h>
-#include <rex/system/xsymboliclink.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
-#include <rex/thread/mutex.h>
+#include <runtime/filesystem/device.h>
+#include <runtime/kernel/xboxkrnl/private.h>
+#include <runtime/logging.h>
+#include <runtime/memory.h>
+#include <runtime/hook.h>
+#include <runtime/types.h>
+#include <runtime/system/info/file.h>
+#include <runtime/system/info/volume.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/system/util/string_utils.h>
+#include <runtime/system/xevent.h>
+#include <runtime/system/xfile.h>
+#include <runtime/system/xiocompletion.h>
+#include <runtime/system/xsymboliclink.h>
+#include <runtime/system/xthread.h>
+#include <runtime/system/xtypes.h>
+#include <runtime/thread/mutex.h>
 
-namespace rex::kernel::xboxkrnl {
-using namespace rex::system;
+namespace runtime::kernel::xboxkrnl {
+using namespace runtime::system;
 
 static bool IsValidPath(const std::string_view s, bool is_pattern) {
   // TODO(gibbed): validate path components individually.
@@ -115,7 +115,7 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
     return X_STATUS_INFO_LENGTH_MISMATCH;
   }
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     return X_STATUS_INVALID_HANDLE;
   }
@@ -130,7 +130,7 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
       // Internal unique file pointer. Not sure why anyone would want this.
       // TODO(benvanik): use pointer to fs::entry?
       auto info = info_ptr.as<X_FILE_INTERNAL_INFORMATION*>();
-      info->index_number = rex::memory::hash_combine(0, file->path());
+      info->index_number = runtime::memory::hash_combine(0, file->path());
       out_length = sizeof(*info);
       break;
     }
@@ -141,15 +141,15 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
       break;
     }
     case XFileSectorInformation: {
-      REXKRNL_DEBUG("Stub XFileSectorInformation!");
+      RTKRNL_DEBUG("Stub XFileSectorInformation!");
       auto info = info_ptr.as<uint32_t*>();
-      size_t fname_hash = rex::memory::hash_combine(82589933LL, file->path());
+      size_t fname_hash = runtime::memory::hash_combine(82589933LL, file->path());
       *info = static_cast<uint32_t>(fname_hash ^ (fname_hash >> 32));
       out_length = sizeof(uint32_t);
       break;
     }
     case XFileXctdCompressionInformation: {
-      REXKRNL_ERROR(
+      RTKRNL_ERROR(
           "NtQueryInformationFile(XFileXctdCompressionInformation) "
           "unimplemented");
       // Files that are XCTD compressed begin with the magic 0x0FF512ED but we
@@ -242,7 +242,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
     return X_STATUS_INFO_LENGTH_MISMATCH;
   }
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     return X_STATUS_INVALID_HANDLE;
   }
@@ -280,7 +280,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
       bool delete_on_close = info->delete_file ? true : false;
       file->entry()->SetForDeletion(delete_on_close);
       out_length = 0;
-      REXKRNL_WARN("NtSetInformationFile set deleting flag for {} on close to: {}", file->name(),
+      RTKRNL_WARN("NtSetInformationFile set deleting flag for {} on close to: {}", file->name(),
                    delete_on_close);
       break;
     }
@@ -292,12 +292,12 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
     }
     case XFileRenameInformation: {
       auto info = info_ptr.as<X_FILE_RENAME_INFORMATION*>();
-      auto target_path = util::TranslateAnsiPath(REX_KERNEL_MEMORY(), &info->ansi_string);
+      auto target_path = util::TranslateAnsiPath(RT_KERNEL_MEMORY(), &info->ansi_string);
       if (!IsValidPath(target_path, false)) {
         return X_STATUS_OBJECT_NAME_INVALID;
       }
 
-      auto target_file_path = rex::to_path(target_path);
+      auto target_file_path = runtime::to_path(target_path);
       if (!target_file_path.has_filename()) {
         return X_STATUS_INVALID_PARAMETER;
       }
@@ -320,7 +320,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
       result = file->SetLength(info->end_of_file);
       out_length = sizeof(*info);
 
-      // Update the files rex::filesystem::Entry information
+      // Update the files runtime::filesystem::Entry information
       file->entry()->update();
       break;
     }
@@ -330,7 +330,7 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
       auto handle = uint32_t(info->handle);
       auto key = uint32_t(info->key);
       out_length = sizeof(*info);
-      auto port = REX_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
+      auto port = RT_KERNEL_OBJECTS()->LookupObject<XIOCompletion>(handle);
       if (!port) {
         result = X_STATUS_INVALID_HANDLE;
       } else {
@@ -364,7 +364,7 @@ uint32_t GetQueryVolumeInfoMinimumLength(uint32_t info_class) {
     case XFileFsAttributeInformation:
       return sizeof(X_FILE_FS_ATTRIBUTE_INFORMATION);
     default:
-      REXKRNL_WARN("Unimplemented Info Class: 0x{:08x}", info_class);
+      RTKRNL_WARN("Unimplemented Info Class: 0x{:08x}", info_class);
       return 0;
   }
 }
@@ -381,7 +381,7 @@ u32 NtQueryVolumeInformationFile_entry(u32 file_handle,
     return X_STATUS_INFO_LENGTH_MISMATCH;
   }
 
-  auto file = REX_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
+  auto file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(file_handle);
   if (!file) {
     return X_STATUS_INVALID_HANDLE;
   }
@@ -431,7 +431,7 @@ u32 NtQueryVolumeInformationFile_entry(u32 file_handle,
     }
     case XFileFsDeviceInformation: {
       auto info = info_ptr.as<X_FILE_FS_DEVICE_INFORMATION*>();
-      REXKRNL_WARN("Stub XFileFsDeviceInformation!");
+      RTKRNL_WARN("Stub XFileFsDeviceInformation!");
       info->device_type = FILE_DEVICE_UNKNOWN;
       info->characteristics = 0;
       out_length = sizeof(X_FILE_FS_DEVICE_INFORMATION);
@@ -453,9 +453,9 @@ u32 NtQueryVolumeInformationFile_entry(u32 file_handle,
   return status;
 }
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace runtime::kernel::xboxkrnl
 
-REX_EXPORT(__imp__NtQueryInformationFile, rex::kernel::xboxkrnl::NtQueryInformationFile_entry)
-REX_EXPORT(__imp__NtSetInformationFile, rex::kernel::xboxkrnl::NtSetInformationFile_entry)
-REX_EXPORT(__imp__NtQueryVolumeInformationFile,
-           rex::kernel::xboxkrnl::NtQueryVolumeInformationFile_entry)
+RT_EXPORT(__imp__NtQueryInformationFile, runtime::kernel::xboxkrnl::NtQueryInformationFile_entry)
+RT_EXPORT(__imp__NtSetInformationFile, runtime::kernel::xboxkrnl::NtSetInformationFile_entry)
+RT_EXPORT(__imp__NtQueryVolumeInformationFile,
+           runtime::kernel::xboxkrnl::NtQueryVolumeInformationFile_entry)

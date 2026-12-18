@@ -12,12 +12,12 @@
 
 #include <algorithm>
 
-#include <rex/memory/utils.h>
-#include <rex/types.h>
+#include <runtime/memory/utils.h>
+#include <runtime/types.h>
 
-using rex::memory::load_and_swap;
+using runtime::memory::load_and_swap;
 
-namespace rex::codegen {
+namespace runtime::codegen {
 
 //=============================================================================
 // DecodedBinary Implementation
@@ -47,7 +47,7 @@ void DecodedBinary::decode() {
         uint32_t addr = section.baseAddress + offset;
         uint32_t raw = load_and_swap<uint32_t>(section.data + offset);
 
-        auto insn = rex::codegen::ppc::decode_instruction(addr, raw);
+        auto insn = runtime::codegen::ppc::decode_instruction(addr, raw);
         sec.instructions.push_back(insn);
       }
     }
@@ -198,4 +198,4 @@ void DecodedBinary::computeCodeRegions() {
   }
 }
 
-}  // namespace rex::codegen
+}  // namespace runtime::codegen

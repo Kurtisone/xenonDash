@@ -1,7 +1,7 @@
-# dash 2.0.13604.0 (Dashboard Kinect) avec XAM 13604 recompilé (modules ReXGlue) : seule variante 13604 depuis le 2026-11-26
+# dash 2.0.13604.0 (Dashboard Kinect) avec XAM 13604 recompilé (modules Runtime) : seule variante 13604 depuis le 2026-11-26
 # (l'ancienne variante sans XAM, dont celle-ci était une copie, est supprimée ; ses overrides de dash.xex sont ici).
 #
-# Le boilerplate du runtime est dans generated/rexglue.cmake (écrit par `rexglue codegen`), après cmake/xenondash_runtime.cmake.
+# Le boilerplate du runtime est dans generated/runtime.cmake (écrit par `runtime codegen`), après cmake/xenondash_runtime.cmake.
 
 cmake_minimum_required(VERSION 3.25)
 project(dash LANGUAGES CXX)
@@ -52,11 +52,11 @@ endif()
 
 # Runtime du dépôt (runtime/) : construit ou reconstruit automatiquement quand ses sources changent (cmake/xenondash_runtime.cmake).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/xenondash_runtime.cmake)
-include(generated/rexglue.cmake)
+include(generated/runtime.cmake)
 
 # Module XAM (cible dash_xam, créée par generated/dash/dll_targets.cmake) : le gabarit du codegen (runtime/, commit e28335b) ne
-# range plus {projet}_register.cpp dans les sources : ReXModule_Register / ReXModule_GetImageInfo manquaient dans la DLL
-# (« ReXModule_Register not found »). On ajoute le fichier généré à la cible. À retirer quand le gabarit le rétablit
+# range plus {projet}_register.cpp dans les sources : RuntimeModule_Register / RuntimeModule_GetImageInfo manquaient dans la DLL
+# (« RuntimeModule_Register not found »). On ajoute le fichier généré à la cible. À retirer quand le gabarit le rétablit
 # (docs/xam_recompile.md).
 if(TARGET dash_xam)
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/generated/xam/dash_register.cpp)
@@ -209,12 +209,12 @@ target_compile_definitions(dash PRIVATE DASH_NATIVE_GPU=1)
 # Le module XAM (DLL chargée par dlopen) appelle des fonctions de l'exécutable (accroches [[midasm_hook]] de
 # overrides/xam_overrides.toml, src/xam_neutralize.cpp) : leurs symboles doivent figurer dans la table dynamique de l'exécutable.
 set_target_properties(dash PROPERTIES ENABLE_EXPORTS ON)
-rexglue_setup_target(dash)
-# librexruntime.so à côté de dash (et des libdash_*.so) : lancement sans LD_LIBRARY_PATH.
+runtime_setup_target(dash)
+# libruntime.so à côté de dash (et des libdash_*.so) : lancement sans LD_LIBRARY_PATH.
 xd_runtime_beside(dash)
 
 # Éditeur d'avatar recompilé comme module (cible dash_avatar) : chargé à la place de dash.xex par le swap de titre
-# (common/src/dash_title_swap.cpp, DASH_TITLE_SWAP=1). Code = celui du projet avatar/ (`rexglue codegen avatar_manifest.toml`, fait par
+# (common/src/dash_title_swap.cpp, DASH_TITLE_SWAP=1). Code = celui du projet avatar/ (`runtime codegen avatar_manifest.toml`, fait par
 # tools/xd build avant ce configure) ; façade D3D = native_gpu profil avatar13604 liée dans la bibliothèque. -Bsymbolic : les symboles
 # sub_92xxxxxx de l'éditeur et ceux de dash.xex (même base 0x92000000) portent les mêmes noms ; chacun doit se lier à son propre code.
 if(TARGET xenondash_native_gpu_avatar)
@@ -222,13 +222,13 @@ if(TARGET xenondash_native_gpu_avatar)
     include(${XD_AVATAR_GEN}/sources.cmake)
     set(XD_AVATAR_SOURCES ${GENERATED_SOURCES})
     set(GENERATED_SOURCES ${_xd_av_saved})
-    set_source_files_properties(${XD_AVATAR_SOURCES} PROPERTIES COMPILE_OPTIONS "${REXGLUE_RECOMP_OPTIONS}")
+    set_source_files_properties(${XD_AVATAR_SOURCES} PROPERTIES COMPILE_OPTIONS "${RUNTIME_RECOMP_OPTIONS}")
     add_library(dash_avatar SHARED ${XD_AVATAR_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/src_avatar/avatar_module.cpp
-        ${XD_AVATAR_GEN}/avatar_register.cpp)  # ReXModule_Register : absent de sources.cmake (comme dash_xam)
+        ${XD_AVATAR_GEN}/avatar_register.cpp)  # RuntimeModule_Register : absent de sources.cmake (comme dash_xam)
     target_include_directories(dash_avatar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${XD_AVATAR_GEN})
-    target_link_libraries(dash_avatar PRIVATE rex::runtime xenondash_native_gpu_avatar)
-    rexglue_apply_recomp_settings(dash_avatar "${XD_AVATAR_GEN}/avatar_pch.h")
+    target_link_libraries(dash_avatar PRIVATE runtime::runtime xenondash_native_gpu_avatar)
+    runtime_apply_recomp_settings(dash_avatar "${XD_AVATAR_GEN}/avatar_pch.h")
     set_target_properties(dash_avatar PROPERTIES CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
     target_link_options(dash_avatar PRIVATE -Wl,-Bsymbolic -Wl,--exclude-libs,ALL)
-    rexglue_configure_module_target(dash_avatar HOST dash)
+    runtime_configure_module_target(dash_avatar HOST dash)
 endif()

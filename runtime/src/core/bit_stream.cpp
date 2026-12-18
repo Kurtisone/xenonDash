@@ -6,17 +6,17 @@
  * Released under the BSD license - see LICENSE in the root for more details. *
  ******************************************************************************
  *
- * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+ * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
 #include <algorithm>
 #include <cstring>
 
-#include <rex/assert.h>
-#include <rex/stream.h>
-#include <rex/types.h>
+#include <runtime/assert.h>
+#include <runtime/stream.h>
+#include <runtime/types.h>
 
-namespace rex::stream {
+namespace runtime::stream {
 
 BitStream::BitStream(uint8_t* buffer, size_t size_in_bits)
     : buffer_(buffer), size_bits_(size_in_bits) {}
@@ -51,7 +51,7 @@ uint64_t BitStream::Peek(size_t num_bits) {
 
   // We need the data in little endian.
   // TODO: Have a flag specifying endianness of data?
-  bits = rex::byte_swap(bits);
+  bits = runtime::byte_swap(bits);
 
   // Shift right
   // .....[junk]........| target bits |
@@ -154,4 +154,4 @@ void BitStream::Advance(size_t num_bits) {
   SetOffset(offset_bits_ + num_bits);
 }
 
-}  // namespace rex::stream
+}  // namespace runtime::stream
