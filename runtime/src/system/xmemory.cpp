@@ -1831,6 +1831,11 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
     // TODO(benvanik): figure out why games are using memory after releasing
     // it. It's possible this is some virtual/physical stuff where the GPU
     // still can access it.
+    // Pages rendues à l'OS (sinon le memfd ne décroît jamais : dérive de ~5 Mo par swap de titre).
+    if (!IsRawPhysicalView(heap_type_, heap_base_)) {
+      rex::memory::PunchHole(TranslateRelative(base_page_number << page_size_shift_),
+                             base_page_entry.region_page_count << page_size_shift_);
+    }
     if (REXCVAR_GET(protect_on_release) && !IsRawPhysicalView(heap_type_, heap_base_)) {
       if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
                                 base_page_entry.region_page_count << page_size_shift_,

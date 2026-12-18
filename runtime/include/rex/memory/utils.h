@@ -101,6 +101,11 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
 // released.
 bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocation_type);
 
+// Rend à l'OS les pages d'un bloc mappé sur le fichier de mémoire invité (memfd) : trou dans le
+// fichier, le bloc se relit à zéro. Linux seulement ; ailleurs, sans effet. Ne change pas les droits
+// finaux du bloc (rétablis par l'appelant).
+void PunchHole(void* base_address, size_t length);
+
 // Sets the access rights for the given block of memory and returns the previous
 // access rights. Both base_address and length will be adjusted to page_size().
 bool Protect(void* base_address, size_t length, PageAccess access,
