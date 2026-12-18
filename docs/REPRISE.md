@@ -1,7 +1,8 @@
 # Resume
 
-## State (2026-12-16)
+## State (2026-12-18)
 
+- 18/12: `runtime/` = independent fork (ReXGlue origin: `NOTICE`), fully renamed (namespace `runtime::`, sub-ns `exec`, macros `RT_*`, `RUNTIME_*` options, `bin/runtime`, `libruntime`; CMake `runtime::cli` tool / `runtime::runtime` lib); Linux x86-64 + Vulkan only (D3D12, Windows/macOS/Android code, moltenvk/vulkan-loader removed), Tracy OFF default. ⚠ generated code / stage from before the rename is stale: `tools/xd build` regenerates; old `out/runtime` fingerprints invalid.
 - AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/`, `tools/xd appimage`; native, XAM + avatar editor recompiled); validated Deck 27/11, later fixes dated → `historique/reprise-2026-12.md`.
 - Deck to verify (bench ✓, Deck ✗): recompiled-XAM paths (Storage, Game Library, Play Game, profile delete/Customize/Switch, achievements, game names), package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`, `DASH_UIACTIVE_SCENES=1` = old criterion), Vulkan present bounded wait (Wayland), AppRun `wait_builds` (KA rebuilt every launch), Trials: sign-in handed to titles + title profile settings saved (`jeux.md`); race ✓ rendered 16/12 on lavapipe + RADV (5 causes in `renderer.cpp`, `jeux_generique.md`), Deck ✗, full-game licence unseen. A/B `DASH_XAM_IMPORTS=hle`.
 - 16/12: XAM `.xttp` fonts fix of update 13604 applied (`DASH_BLDR_FLAGS`, `xam_services.md`); theme picker lists only Xbox 360 (DashPack not mounted); import: zip as source unzipped (Python `zipfile` fallback), XEX2/PE check before shaders; `tools/xd radv` bench (`banc.md`).
