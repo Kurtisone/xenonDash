@@ -528,26 +528,6 @@ def c_sync(a):
         print(f"worktree courant ({cur}) : quitte-le (ExitWorktree remove ou `git worktree remove`) puis supprime sa branche.")
 
 
-def c_amont(a):
-    """Commits de ReXGlue amont pas encore passés en revue (refs/amont/revu = dernier point examiné, 54dc932a au départ)."""
-    url = "https://github.com/rexglue/rexglue-sdk"
-    if not a.sans_fetch:
-        sh(["git", "fetch", "--no-tags", url, "main:refs/amont/main", "--force"])
-    ok = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/amont/revu"], cwd=RACINE, capture_output=True).returncode == 0
-    if not ok:
-        sh(["git", "update-ref", "refs/amont/revu", "54dc932a01b044847f022810a6abbb9d4f8ca4d4"])
-    n = git("rev-list", "--count", "refs/amont/revu..refs/amont/main")
-    print(f"{n} commit(s) amont depuis refs/amont/revu ({git('rev-parse', '--short', 'refs/amont/revu')})")
-    log = git("log", "--oneline", "--no-merges", "refs/amont/revu..refs/amont/main").splitlines()
-    for l in log[: (len(log) if a.tout else 40)]:
-        print(l)
-    if len(log) > 40 and not a.tout:
-        print(f"… {len(log) - 40} de plus (--tout)")
-    if a.marque:
-        sh(["git", "update-ref", "refs/amont/revu", "refs/amont/main"])
-        print("refs/amont/revu avancé : à noter dans PLAN.md « Maintenance »")
-
-
 def c_worktree(a):
     base = racine_principale()
     chem = os.path.join(base, ".claude", "worktrees", a.nom)
@@ -588,10 +568,6 @@ def main():
 
     cmd("help", lambda a: ap.print_help(), "affiche cette aide")
     cmd("status", c_status, "état du dépôt, du runtime, du disque, des processus")
-    p = cmd("amont", c_amont, "commits de ReXGlue amont à passer en revue (fetch sans étiquettes, refs/amont/*)")
-    p.add_argument("--tout", action="store_true", help="liste complète")
-    p.add_argument("--marque", action="store_true", help="avance refs/amont/revu (revue terminée)")
-    p.add_argument("--sans-fetch", action="store_true")
     cmd("doctor", c_doctor, "ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède")
     p = cmd("runtime", c_runtime, "runtime.py ensure")
     p.add_argument("--force", action="store_true")
