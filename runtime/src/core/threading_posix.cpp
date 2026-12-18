@@ -25,11 +25,6 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 #include <pthread.h>
 #include <semaphore.h>
 
-#if defined(__APPLE__)
-#include <cstdio>
-
-#include <fcntl.h>
-#endif
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -42,14 +37,7 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <sched.h>
 
-#if RT_PLATFORM_ANDROID
-#include <dlfcn.h>
 
-#include <runtime/main_android.h>
-#include <runtime/string.h>
-#endif
-
-#if RT_PLATFORM_LINUX
 // SIGEV_THREAD_ID in timer_create(...) is a Linux extension
 #define RT_HAS_SIGEV_THREAD_ID 1
 #ifdef __GLIBC__
@@ -58,38 +46,9 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 #if __GLIBC__ == 2 && __GLIBC_MINOR__ < 30
 #define gettid() syscall(SYS_gettid)
 #endif
-#else
-#define RT_HAS_SIGEV_THREAD_ID 0
-#endif
 
 namespace runtime::thread {
 
-#if RT_PLATFORM_ANDROID
-// May be null if no dynamically loaded functions are required.
-static void* android_libc_;
-// API 26+.
-static int (*android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n);
-
-void AndroidInitialize() {
-  if (runtime::GetAndroidApiLevel() >= 26) {
-    android_libc_ = dlopen("libc.so", RTLD_NOW);
-    assert_not_null(android_libc_);
-    if (android_libc_) {
-      android_pthread_getname_np_ = reinterpret_cast<decltype(android_pthread_getname_np_)>(
-          dlsym(android_libc_, "pthread_getname_np"));
-      assert_not_null(android_pthread_getname_np_);
-    }
-  }
-}
-
-void AndroidShutdown() {
-  android_pthread_getname_np_ = nullptr;
-  if (android_libc_) {
-    dlclose(android_libc_);
-    android_libc_ = nullptr;
-  }
-}
-#endif
 
 template <typename _Rep, typename _Period>
 inline timespec DurationToTimeSpec(std::chrono::duration<_Rep, _Period> duration) {
@@ -105,49 +64,17 @@ inline timespec DurationToTimeSpec(std::chrono::duration<_Rep, _Period> duration
 enum class SignalType {
   kThreadSuspend,
   kThreadUserCallback,
-#if RT_PLATFORM_ANDROID
-  // pthread_cancel is not available on Android, using a signal handler for
-  // simplified PTHREAD_CANCEL_ASYNCHRONOUS-like behavior - not disabling
-  // cancellation currently, so should be enough.
-  kThreadTerminate,
-#endif
   k_Count
 };
 
 int GetSystemSignal(SignalType num) {
-#if defined(__APPLE__)
-  // macOS has no realtime signals (SIGRTMIN..SIGRTMAX); map the runtime's
-  // signals onto the two user-defined signals.
-  switch (num) {
-    case SignalType::kThreadSuspend:
-      return SIGUSR1;
-    case SignalType::kThreadUserCallback:
-      return SIGUSR2;
-    default:
-      assert_unhandled_case(num);
-      return SIGUSR1;
-  }
-#else
   auto result = SIGRTMIN + static_cast<int>(num);
   assert_true(result < SIGRTMAX);
   return result;
-#endif
 }
 
 SignalType GetSystemSignalType(int num) {
-#if defined(__APPLE__)
-  switch (num) {
-    case SIGUSR1:
-      return SignalType::kThreadSuspend;
-    case SIGUSR2:
-      return SignalType::kThreadUserCallback;
-    default:
-      assert_unhandled_case(num);
-      return SignalType::kThreadSuspend;
-  }
-#else
   return static_cast<SignalType>(num - SIGRTMIN);
-#endif
 }
 
 std::array<std::atomic<bool>, static_cast<size_t>(SignalType::k_Count)> signal_handler_installed =
@@ -176,11 +103,7 @@ void EnableAffinityConfiguration() {}
 // uint64_t ticks() { return mach_absolute_time(); }
 
 uint32_t current_thread_system_id() {
-#if defined(__APPLE__)
-  return static_cast<uint32_t>(pthread_mach_thread_np(pthread_self()));
-#else
   return static_cast<uint32_t>(syscall(SYS_gettid));
-#endif
 }
 
 void MaybeYield() {
@@ -248,31 +171,12 @@ bool SetTlsValue(TlsHandle handle, uintptr_t value) {
          0;
 }
 
-#if defined(__APPLE__)
-// macOS does not implement unnamed POSIX semaphores (sem_init fails with
-// ENOSYS). Emulate one with a named semaphore that is unlinked immediately
-// after creation: the name is released but the descriptor stays valid until
-// sem_close, and sem_wait/sem_post remain async-signal-safe (needed because
-// WaitSuspended() runs from a signal handler).
-static sem_t* RtCreateAnonymousSemaphore() {
-  static std::atomic<uint64_t> counter{0};
-  char name[64];
-  std::snprintf(name, sizeof(name), "/rtsusp_%d_%llu", static_cast<int>(getpid()),
-                static_cast<unsigned long long>(counter.fetch_add(1, std::memory_order_relaxed)));
-  sem_t* sem = sem_open(name, O_CREAT | O_EXCL, 0600, 0);
-  if (sem != SEM_FAILED) {
-    sem_unlink(name);
-  }
-  return sem;
-}
-#endif  // __APPLE__
 
 constexpr auto kAlertablePollSlice = std::chrono::milliseconds(1);
 
 class PosixConditionBase {
  public:
   PosixConditionBase() {
-#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
     // Use robust mutexes so waits can recover if owner thread terminates.
     pthread_mutexattr_t attr;
     if (pthread_mutexattr_init(&attr) == 0) {
@@ -283,7 +187,6 @@ class PosixConditionBase {
       }
       pthread_mutexattr_destroy(&attr);
     }
-#endif
   }
 
   virtual ~PosixConditionBase() = default;
@@ -306,7 +209,6 @@ class PosixConditionBase {
   WaitResult WaitUntil(PosixConditionBase* to_signal,
                        std::chrono::steady_clock::time_point deadline,
                        const std::atomic<bool>* alert_flag) {
-#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
     int lock_result = pthread_mutex_lock(native_mutex);
     if (lock_result == EOWNERDEAD) {
@@ -315,9 +217,6 @@ class PosixConditionBase {
       return WaitResult::kFailed;
     }
     std::unique_lock<std::mutex> lock(mutex_, std::adopt_lock);
-#else
-    std::unique_lock<std::mutex> lock(mutex_);
-#endif
     if (to_signal && to_signal != this && !to_signal->Signal()) {
       return WaitResult::kFailed;
     }
@@ -408,7 +307,6 @@ class PosixConditionBase {
       locks.reserve(handles.size());
 
       for (size_t i = 0; i < handles.size(); ++i) {
-#if RT_PLATFORM_GNU_LINUX  // Bionic has no robust mutexes.
         auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
         int result = pthread_mutex_trylock(native_mutex);
         if (result == 0 || result == EOWNERDEAD) {
@@ -420,13 +318,6 @@ class PosixConditionBase {
           all_locked = false;
           break;
         }
-#else
-        locks.emplace_back(handles[i]->mutex_, std::try_to_lock);
-        if (!locks.back().owns_lock()) {
-          all_locked = false;
-          break;
-        }
-#endif
       }
 
       if (!all_locked) {
@@ -794,14 +685,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
         exit_code_(0),
         state_(State::kUninitialized),
         suspend_count_(0) {
-#if defined(__APPLE__)
-    suspend_sem_ = RtCreateAnonymousSemaphore();
-#else
     sem_init(&suspend_sem_, 0, 0);
-#endif
-#if RT_PLATFORM_ANDROID
-    android_pre_api_26_name_[0] = '\0';
-#endif
   }
   bool Initialize(Thread::CreationParameters params, ThreadStartData* start_data) {
     start_data->create_suspended = params.create_suspended;
@@ -840,14 +724,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
         exit_code_(0),
         state_(State::kRunning),
         suspend_count_(0) {
-#if defined(__APPLE__)
-    suspend_sem_ = RtCreateAnonymousSemaphore();
-#else
     sem_init(&suspend_sem_, 0, 0);
-#endif
-#if RT_PLATFORM_ANDROID
-    android_pre_api_26_name_[0] = '\0';
-#endif
   }
 
   virtual ~PosixCondition() {
@@ -863,23 +740,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     auto result = std::array<char, 17>{'\0'};
     std::unique_lock<std::mutex> lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
-#if RT_PLATFORM_ANDROID
-      // pthread_getname_np was added in API 26 - below that, store the name in
-      // this object, which may be only modified through Xenia threading, but
-      // should be enough in most cases.
-      if (android_pthread_getname_np_) {
-        if (android_pthread_getname_np_(thread_, result.data(), result.size() - 1) != 0) {
-          assert_always();
-        }
-      } else {
-        std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-        runtime::string::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
-      }
-#else
       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
         assert_always();
       }
-#endif
     }
     return std::string(result.data());
   }
@@ -888,58 +751,19 @@ class PosixCondition<Thread> : public PosixConditionBase {
     WaitStarted();
     std::unique_lock<std::mutex> lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
-#if defined(__APPLE__)
-      // macOS pthread_setname_np() only names the calling thread.
-      if (pthread_equal(thread_, pthread_self())) {
-        pthread_setname_np(std::string(name).c_str());
-      }
-#else
       pthread_setname_np(thread_, std::string(name).c_str());
-#endif
-#if RT_PLATFORM_ANDROID
-      SetAndroidPreApi26Name(name);
-#endif
     }
   }
 
-#if RT_PLATFORM_ANDROID
-  void SetAndroidPreApi26Name(const std::string_view name) {
-    if (android_pthread_getname_np_) {
-      return;
-    }
-    std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-    runtime::string::copy_truncating(android_pre_api_26_name_, name,
-                                 runtime::countof(android_pre_api_26_name_));
-  }
-#endif
 
-#if defined(__APPLE__)
-  uint32_t system_id() const { return static_cast<uint32_t>(pthread_mach_thread_np(thread_)); }
-#else
   uint32_t system_id() const { return static_cast<uint32_t>(thread_); }
-#endif
 
   uint64_t affinity_mask() {
     WaitStarted();
-#if defined(__APPLE__)
-    // macOS doesn't expose Linux-style pthread affinity masks; report every
-    // logical processor as available.
-    auto cpu_count = std::min<uint32_t>(logical_processor_count(), 64);
-    if (cpu_count == 64) {
-      return std::numeric_limits<uint64_t>::max();
-    }
-    return (uint64_t(1) << cpu_count) - 1;
-#else
     cpu_set_t cpu_set;
-#if RT_PLATFORM_ANDROID
-    if (sched_getaffinity(kernel_tid_.load(std::memory_order_acquire), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
-    }
-#else
     if (pthread_getaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
-#endif
     uint64_t result = 0;
     auto cpu_count = std::min(CPU_SETSIZE, 64);
     for (auto i = 0u; i < cpu_count; i++) {
@@ -947,16 +771,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
       result |= set << i;
     }
     return result;
-#endif
   }
 
   void set_affinity_mask(uint64_t mask) {
     WaitStarted();
-#if defined(__APPLE__)
-    // macOS doesn't expose Linux-style pthread affinity masks; keep this a
-    // no-op so higher layers can build and run.
-    (void)mask;
-#else
     cpu_set_t cpu_set;
     CPU_ZERO(&cpu_set);
     for (auto i = 0u; i < 64; i++) {
@@ -964,16 +782,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
         CPU_SET(i, &cpu_set);
       }
     }
-#if RT_PLATFORM_ANDROID
-    if (sched_setaffinity(kernel_tid_.load(std::memory_order_acquire), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
-    }
-#else
     if (pthread_setaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
-#endif
-#endif
   }
 
   int priority() {
@@ -1025,36 +836,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
       return;
     }
 
-#if defined(__APPLE__)
-    // macOS has no sigqueue/pthread_sigqueue; pthread_kill delivers the signal
-    // without the sigval payload.
-    int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
-#else
     sigval value{};
     value.sival_ptr = this;
-#if RT_PLATFORM_ANDROID
-    // sigqueue takes a process id; target this thread of our process, and
-    // skip threads that have exited (title termination signals every thread).
-    pid_t tid;
-    {
-      std::unique_lock<std::mutex> state_lock(state_mutex_);
-      if (state_ == State::kFinished) {
-        return;
-      }
-      tid = kernel_tid_.load(std::memory_order_acquire);
-    }
-    siginfo_t info = {};
-    info.si_signo = GetSystemSignal(SignalType::kThreadUserCallback);
-    info.si_code = SI_QUEUE;
-    info.si_pid = getpid();
-    info.si_uid = getuid();
-    info.si_value = value;
-    int result = tid ? int(syscall(SYS_rt_tgsigqueueinfo, getpid(), tid, info.si_signo, &info))
-                     : -1;
-#else
     int result = pthread_sigqueue(thread_, GetSystemSignal(SignalType::kThreadUserCallback), value);
-#endif
-#endif
     if (result != 0) {
       RTSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
     }
@@ -1162,15 +946,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (is_current_thread) {
       pthread_exit(reinterpret_cast<void*>(exit_code));
     } else {
-#if RT_PLATFORM_ANDROID
-      if (pthread_kill(thread_, GetSystemSignal(SignalType::kThreadTerminate)) != 0) {
-        assert_always();
-      }
-#else
       if (pthread_cancel(thread_) != 0) {
         assert_always();
       }
-#endif
     }
   }
 
@@ -1201,33 +979,16 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (thread_) {
       pthread_join(thread_, nullptr);
     }
-#if defined(__APPLE__)
-    if (suspend_sem_ != SEM_FAILED) {
-      sem_close(suspend_sem_);
-      suspend_sem_ = SEM_FAILED;
-    }
-#else
     sem_destroy(&suspend_sem_);
-#endif
   }
   pthread_t thread_;
   std::atomic<bool> joined_{false};
   bool signaled_;
   int exit_code_;
   State state_;             // Protected by state_mutex_
-#if RT_PLATFORM_ANDROID
-  // Kernel thread id, set when the thread starts: bionic aborts the process
-  // when pthread_gettid_np gets the pthread_t of a thread that has exited.
-  std::atomic<pid_t> kernel_tid_{0};
-#endif
   uint32_t suspend_count_;  // Protected by state_mutex_
-#if defined(__APPLE__)
-  sem_t* suspend_sem_ = SEM_FAILED;
-  sem_t* suspend_sem_ptr() { return suspend_sem_; }
-#else
   sem_t suspend_sem_;
   sem_t* suspend_sem_ptr() { return &suspend_sem_; }
-#endif
   mutable std::mutex state_mutex_;
   mutable std::mutex callback_mutex_;
   mutable std::condition_variable state_signal_;
@@ -1240,12 +1001,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
   }
 
  private:
-#if RT_PLATFORM_ANDROID
-  // Name accessible via name() on Android before API 26 which added
-  // pthread_getname_np.
-  mutable std::mutex android_pre_api_26_name_mutex_;
-  char android_pre_api_26_name_[16];
-#endif
 };
 
 class PosixWaitHandle {
@@ -1617,11 +1372,9 @@ class PosixThread : public PosixConditionHandle<Thread> {
 thread_local PosixThread* current_thread_ = nullptr;
 
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !RT_PLATFORM_ANDROID
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
-#endif
   set_current_thread_name("");
 
   auto start_data = static_cast<ThreadStartData*>(parameter);
@@ -1635,9 +1388,6 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
 
   current_thread_ = thread;
   current_thread_condition_ = &thread->handle_;
-#if RT_PLATFORM_ANDROID
-  thread->handle_.kernel_tid_.store(gettid(), std::memory_order_release);
-#endif
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
@@ -1681,9 +1431,6 @@ std::unique_ptr<Thread> Thread::Create(CreationParameters params,
                                        std::function<void()> start_routine) {
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if RT_PLATFORM_ANDROID
-  install_signal_handler(SignalType::kThreadTerminate);
-#endif
   auto thread = std::make_unique<PosixThread>();
   if (!thread->Initialize(params, std::move(start_routine)))
     return nullptr;
@@ -1700,9 +1447,6 @@ Thread* Thread::GetCurrentThread() {
   // process-wide signal handlers used by suspend/APC machinery.
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if RT_PLATFORM_ANDROID
-  install_signal_handler(SignalType::kThreadTerminate);
-#endif
 
   // Should take this route only for threads not created by Thread::Create.
   // The only thread not created by Thread::Create should be the main thread.
@@ -1730,16 +1474,7 @@ void Thread::Exit(int exit_code) {
 }
 
 void set_current_thread_name(const std::string_view name) {
-#if defined(__APPLE__)
-  pthread_setname_np(std::string(name).c_str());
-#else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
-#endif
-#if RT_PLATFORM_ANDROID
-  if (!android_pthread_getname_np_ && current_thread_) {
-    current_thread_->condition().SetAndroidPreApi26Name(name);
-  }
-#endif
 }
 
 static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
@@ -1754,11 +1489,6 @@ static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
       // Callbacks are drained from alertable waits in normal thread context.
       // This signal is only used as a wakeup hint.
     } break;
-#if RT_PLATFORM_ANDROID
-    case SignalType::kThreadTerminate: {
-      pthread_exit(reinterpret_cast<void*>(-1));
-    } break;
-#endif
     default:
       assert_always();
   }

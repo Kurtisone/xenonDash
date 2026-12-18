@@ -22,9 +22,6 @@
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
-#ifdef __ANDROID__  // before runtime/platform.h
-#include <spdlog/sinks/android_sink.h>
-#endif
 
 #include <toml++/toml.hpp>
 
@@ -33,11 +30,7 @@
 #include <runtime/platform.h>
 #include <runtime/platform/env.h>
 
-#if RT_PLATFORM_WIN32
-#include <spdlog/sinks/msvc_sink.h>
-#else
 #include <spdlog/sinks/stdout_sinks.h>
-#endif
 
 RTCVAR_DEFINE_STRING(log_level, "info", "Log",
                       "Global log level: trace, debug, info, warn, error, critical, off")
@@ -193,14 +186,7 @@ void InitLoggingEarly() {
   if (g_early_initialized || g_initialized)
     return;
 
-#if RT_PLATFORM_WIN32
-  auto sink = std::make_shared<spdlog::sinks::msvc_sink_mt>();
-#elif RT_PLATFORM_ANDROID
-  // An app's stdout goes nowhere; logcat is where early messages can be read.
-  auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("runtime");
-#else
   auto sink = std::make_shared<spdlog::sinks::stdout_sink_mt>();
-#endif
   sink->set_level(spdlog::level::trace);
   sink->set_pattern("[%l] [%n] %v");
   g_early_sink = sink;
@@ -246,7 +232,6 @@ void InitLogging(const LogConfig& config) {
   //     apps and does not conflict with the stdout console sink, so keep it.
   //   Non-Windows: drop the early stdout sink unconditionally so file-only
   //     configs don't leak to stdout and console configs don't duplicate.
-#if !RT_PLATFORM_WIN32
   if (g_early_sink) {
     for (auto& entry : g_registry) {
       if (entry.logger)
@@ -254,25 +239,14 @@ void InitLogging(const LogConfig& config) {
     }
     g_early_sink.reset();
   }
-#endif
 
   // Console sink (stdout, colored). Intended for console-subsystem processes.
-#if RT_PLATFORM_ANDROID
-  // Always mirror to logcat (adb logcat -s runtime) next to the file log.
-  {
-    auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("runtime");
-    sink->set_level(spdlog::level::trace);
-    sink->set_pattern(config.console_pattern);
-    g_console_sink = sink;
-  }
-#else
   if (config.log_to_console) {
     auto sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     sink->set_level(spdlog::level::trace);
     sink->set_pattern(config.console_pattern);
     g_console_sink = sink;
   }
-#endif
 
   std::filesystem::path resolved_path = config.log_file;
   if (resolved_path.empty() && !config.app_name.empty()) {

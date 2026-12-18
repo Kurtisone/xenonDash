@@ -36,13 +36,7 @@ std::string PluginFileName(std::string_view name) {
   } else if (kConfig == "RelWithDebInfo") {
     postfix = "rd";
   }
-#if RT_PLATFORM_WIN32
-  return fmt::format("rtgpu-{}{}.dll", name, postfix);
-#elif RT_PLATFORM_MAC
-  return fmt::format("librexgpu-{}{}.dylib", name, postfix);
-#else
   return fmt::format("librexgpu-{}{}.so", name, postfix);
-#endif
 }
 
 // Plugins stay loaded for process lifetime: guest threads may still be in

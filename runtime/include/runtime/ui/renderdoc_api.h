@@ -14,11 +14,7 @@
 
 #include <runtime/platform/dynlib.h>
 
-#if RT_PLATFORM_MAC
-struct RENDERDOC_API_1_0_0;
-#else
 #include <renderdoc_app.h>
-#endif
 
 namespace runtime {
 namespace ui {

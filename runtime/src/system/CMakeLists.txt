@@ -54,7 +54,6 @@ add_library(runtime::system ALIAS runtime)
 add_library(runtime::kernel ALIAS runtime)
 
 set_target_properties(runtime PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
-runtime_add_version_resource(runtime DESCRIPTION "Runtime runtime")
 
 rt_target_pch(runtime
     <mutex>
@@ -105,42 +104,6 @@ endif()
 
 if(RUNTIME_ENABLE_PERF_COUNTERS)
     target_compile_definitions(runtime PUBLIC RUNTIME_ENABLE_PERF_COUNTERS)
-endif()
-
-if(WIN32)
-    target_link_libraries(runtime PRIVATE ws2_32)
-
-    # Version metadata for the runtime DLL. Unsigned binaries without any
-    # version resource are prone to antivirus false positives; embedding
-    # identity here also lets crash dumps and support logs name the build.
-    # The embedding application may override these before including the SDK.
-    enable_language(RC)
-    if(NOT RUNTIME_RUNTIME_RC_VERSION)
-        set(RUNTIME_RUNTIME_RC_VERSION "0,0,0,0")
-    endif()
-    if(NOT RUNTIME_RUNTIME_RC_VERSION_STRING)
-        set(RUNTIME_RUNTIME_RC_VERSION_STRING "0.0.0")
-    endif()
-    if(NOT RUNTIME_RUNTIME_RC_PRODUCT_NAME)
-        set(RUNTIME_RUNTIME_RC_PRODUCT_NAME "runtime")
-    endif()
-    if(NOT RUNTIME_RUNTIME_RC_COMPANY)
-        set(RUNTIME_RUNTIME_RC_COMPANY "runtime project")
-    endif()
-    if(NOT RUNTIME_RUNTIME_RC_DESCRIPTION)
-        set(RUNTIME_RUNTIME_RC_DESCRIPTION "runtime guest runtime library")
-    endif()
-    if(NOT RUNTIME_RUNTIME_RC_COPYRIGHT)
-        set(RUNTIME_RUNTIME_RC_COPYRIGHT "(c) runtime contributors")
-    endif()
-    configure_file(
-        ${CMAKE_CURRENT_SOURCE_DIR}/rtruntime_version.rc.in
-        ${CMAKE_CURRENT_BINARY_DIR}/rtruntime_version.rc
-        @ONLY)
-    target_sources(runtime PRIVATE
-        ${CMAKE_CURRENT_BINARY_DIR}/rtruntime_version.rc)
-    target_link_libraries(runtime PUBLIC dxgi dxguid)
-    target_compile_definitions(runtime PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
 if(RUNTIME_USE_VULKAN)

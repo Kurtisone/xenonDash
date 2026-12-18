@@ -4537,11 +4537,7 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   input_assembly_state.pNext = nullptr;
   input_assembly_state.flags = 0;
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-#if RT_PLATFORM_MAC
-  input_assembly_state.primitiveRestartEnable = VK_TRUE;
-#else
   input_assembly_state.primitiveRestartEnable = VK_FALSE;
-#endif
 
   // Dynamic, to stay within maxViewportDimensions while preferring a
   // power-of-two factor for converting from pixel coordinates to NDC for exact

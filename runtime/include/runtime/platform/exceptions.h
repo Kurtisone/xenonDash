@@ -94,28 +94,6 @@ inline void initialize_seh() {
 // SEH Guard Scope and Macros
 //=============================================================================
 
-#if RT_PLATFORM_WIN32
-
-class SehGuard {
- public:
-  SehGuard() = default;
-  ~SehGuard() = default;
-  SehGuard(const SehGuard&) = delete;
-  SehGuard& operator=(const SehGuard&) = delete;
-};
-
-#define SEH_TRY __try {
-#define SEH_CATCH \
-  }               \
-  __except (::runtime::platform::seh_filter(GetExceptionCode(), GetExceptionInformation())) {
-#define SEH_CATCH_ALL \
-  }                   \
-  __except (::runtime::platform::seh_filter(GetExceptionCode(), GetExceptionInformation())) {
-#define SEH_RETHROW ::runtime::platform::seh_rethrow()
-
-#define SEH_END }
-
-#else  // !RT_PLATFORM_WIN32
 
 class SehGuard {
  public:
@@ -146,6 +124,5 @@ class SehGuard {
 
 #define SEH_END }
 
-#endif  // RT_PLATFORM_WIN32
 
 }  // namespace runtime

@@ -23,9 +23,6 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
 
 #include <runtime/assert.h>
 #include <runtime/filesystem.h>
@@ -35,26 +32,16 @@
 #include <runtime/string.h>
 
 #include <dirent.h>
-#if RT_PLATFORM_ANDROID
-#include <dlfcn.h>
-#endif
 #include <ftw.h>
 #include <libgen.h>
 #include <pwd.h>
 
 // macOS off_t is 64-bit with no *64 large-file variants; Linux keeps the
 // explicit *64 forms for legacy 32-bit off_t distributions.
-#if defined(__APPLE__)
-using rt_off64_t = off_t;
-#define rt_fseeko64 fseeko
-#define rt_ftello64 ftello
-#define rt_ftruncate64 ftruncate
-#else
 using rt_off64_t = off64_t;
 #define rt_fseeko64 fseeko64
 #define rt_ftello64 ftello64
 #define rt_ftruncate64 ftruncate64
-#endif
 
 namespace runtime {
 
@@ -77,37 +64,6 @@ std::filesystem::path to_path(const std::u16string_view source) {
 namespace filesystem {
 
 std::filesystem::path GetExecutablePath() {
-#if defined(__APPLE__)
-  // Darwin has no /proc; query the executable path via the dyld API. The first
-  // call reports the required buffer size.
-  uint32_t executable_path_size = 0;
-  _NSGetExecutablePath(nullptr, &executable_path_size);
-  if (!executable_path_size) {
-    return {};
-  }
-
-  std::string executable_path(executable_path_size, '\0');
-  if (_NSGetExecutablePath(executable_path.data(), &executable_path_size) != 0) {
-    return {};
-  }
-
-  if (!executable_path.empty() && executable_path.back() == '\0') {
-    executable_path.pop_back();
-  }
-
-  std::error_code ec;
-  std::filesystem::path canonical_path = std::filesystem::weakly_canonical(executable_path, ec);
-  return ec ? std::filesystem::path(executable_path) : canonical_path;
-#elif RT_PLATFORM_ANDROID
-  // /proc/self/exe is the zygote's app_process. The app's own code is this
-  // shared library, extracted into the APK's native library folder next to
-  // the GPU plugin.
-  Dl_info info;
-  if (!dladdr(reinterpret_cast<void*>(&GetExecutablePath), &info) || !info.dli_fname) {
-    return {};
-  }
-  return std::filesystem::path(info.dli_fname);
-#else
   char buff[FILENAME_MAX] = "";
   ssize_t length = readlink("/proc/self/exe", buff, FILENAME_MAX - 1);
   if (length < 0) {
@@ -116,7 +72,6 @@ std::filesystem::path GetExecutablePath() {
   buff[length] = '\0';
   std::string s(buff);
   return s;
-#endif
 }
 
 std::filesystem::path GetExecutableFolder() {
@@ -124,41 +79,10 @@ std::filesystem::path GetExecutableFolder() {
 }
 
 std::filesystem::path GetAppRootFolder() {
-#if RT_PLATFORM_ANDROID
-  // The "executable" is the zygote's app_process; the Android entry point
-  // sets this to the app's external files folder, where the user copies the
-  // game and the config.
-  if (auto root = runtime::platform::env::get("RT_APP_ROOT")) {
-    return std::filesystem::path(*root);
-  }
-#endif
   auto folder = GetExecutableFolder();
-#if RT_PLATFORM_MAC
-  // <root>/<name>.app/Contents/MacOS/<exe> -> <root>
-  if (folder.filename() == "MacOS") {
-    const auto contents = folder.parent_path();
-    const auto bundle = contents.parent_path();
-    if (contents.filename() == "Contents" && bundle.extension() == ".app") {
-      return bundle.parent_path();
-    }
-  }
-#endif
   return folder;
 }
 
-#if RT_PLATFORM_ANDROID
-bool IsAndroidContentUri(const std::string_view source) {
-  return source.substr(0, 10) == "content://";
-}
-
-int OpenAndroidContentFileDescriptor(const std::string_view uri, const char* mode) {
-  // Opening content:// URIs needs a ContentResolver call through JNI; the
-  // game is read from a plain folder instead, so this is not wired up.
-  (void)uri;
-  (void)mode;
-  return -1;
-}
-#endif  // RT_PLATFORM_ANDROID
 
 std::filesystem::path GetUserFolder() {
   // get preferred data home

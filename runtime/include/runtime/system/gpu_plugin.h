@@ -20,11 +20,7 @@
 
 #include <runtime/system/interfaces/graphics.h>
 
-#if defined(_WIN32)
-#define RT_GPU_PLUGIN_EXPORT __declspec(dllexport)
-#else
 #define RT_GPU_PLUGIN_EXPORT __attribute__((visibility("default")))
-#endif
 
 namespace runtime::system {
 

@@ -19,10 +19,6 @@
 
 namespace runtime {
 
-#if RT_PLATFORM_ANDROID
-bool InitializeAndroidSystemForApplicationContext();
-void ShutdownAndroidSystem();
-#endif
 
 // The URL must include the protocol.
 void LaunchWebBrowser(const std::string_view url);

@@ -581,11 +581,7 @@ void SetBoolCvar(std::string_view name, bool value) {
 // The Controller Backend row is Windows-only: every other platform always
 // runs the SDL input driver, so there is nothing to choose.
 bool HasInputBackendChoice() {
-#if RT_PLATFORM_WIN32
-  return HasCvar("input_backend");
-#else
   return false;
-#endif
 }
 
 // 0 = XInput, 1 = SDL.

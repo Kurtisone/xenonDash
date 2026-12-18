@@ -129,12 +129,6 @@ void PreciseWaitUntilHostTick(uint64_t target_host_tick, uint64_t host_frequency
 // systems.
 // https://developer.download.nvidia.com/devzone/devcenter/gamegraphics/files/OptimusRenderingPolicies.pdf
 // https://stackoverflow.com/questions/17458803/amd-equivalent-to-nvoptimusenablement
-#if RT_PLATFORM_WIN32
-extern "C" {
-__declspec(dllexport) uint32_t NvOptimusEnablement = 0x00000001;
-__declspec(dllexport) uint32_t AmdPowerXpressRequestHighPerformance = 1;
-}  // extern "C"
-#endif  // RT_PLATFORM_WIN32
 
 GraphicsSystem::GraphicsSystem() : vsync_worker_running_(false) {}
 

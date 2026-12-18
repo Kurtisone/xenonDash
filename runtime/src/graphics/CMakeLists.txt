@@ -70,7 +70,6 @@ set_target_properties(rtgpu-xenos PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
-runtime_add_version_resource(rtgpu-xenos DESCRIPTION "Runtime Xenos GPU emulation")
 
 target_include_directories(rtgpu-xenos PRIVATE
     ${RUNTIME_ROOT}/thirdparty/renderdoc

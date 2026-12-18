@@ -8,36 +8,6 @@
 #==========================================================
 include_guard(GLOBAL)
 
-function(_runtime_stage_macos_vulkan_runtime target_name)
-    if(TARGET Vulkan::Loader AND TARGET MoltenVK::MoltenVK)
-        set(_runtime_vulkan_loader Vulkan::Loader)
-        set(_runtime_moltenvk MoltenVK::MoltenVK)
-        set(_runtime_moltenvk_icd "${RUNTIME_ROOT}/cmake/MoltenVK_icd.json")
-    elseif(TARGET runtime::vulkan-loader AND TARGET runtime::moltenvk)
-        set(_runtime_vulkan_loader runtime::vulkan-loader)
-        set(_runtime_moltenvk runtime::moltenvk)
-        set(_runtime_moltenvk_icd "${RUNTIME_MOLTENVK_ICD}")
-    else()
-        message(FATAL_ERROR "runtime: pinned macOS Vulkan runtime targets are unavailable")
-    endif()
-
-    add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:${target_name}>/vulkan/lib"
-            "$<TARGET_FILE_DIR:${target_name}>/vulkan/share/vulkan/icd.d"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:${_runtime_vulkan_loader}>"
-            "$<TARGET_FILE_DIR:${target_name}>/vulkan/lib/libvulkan.1.dylib"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:${_runtime_moltenvk}>"
-            "$<TARGET_FILE_DIR:${target_name}>/vulkan/lib/libMoltenVK.dylib"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${_runtime_moltenvk_icd}"
-            "$<TARGET_FILE_DIR:${target_name}>/vulkan/share/vulkan/icd.d/MoltenVK_icd.json"
-        VERBATIM
-    )
-endfunction()
-
 #==========================================================
 # runtime_apply_target_settings(<target>) - Common flags
 #
@@ -46,27 +16,14 @@ endfunction()
 #==========================================================
 function(runtime_apply_target_settings target_name)
     set(_runtime_target_processor "${CMAKE_SYSTEM_PROCESSOR}")
-    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
-        list(LENGTH CMAKE_OSX_ARCHITECTURES _runtime_osx_arch_count)
-        if(_runtime_osx_arch_count EQUAL 1)
-            set(_runtime_target_processor "${CMAKE_OSX_ARCHITECTURES}")
-        endif()
-    endif()
 
-    if(UNIX AND NOT APPLE)
-        # Large executable support
-        if(_runtime_target_processor MATCHES "x86_64|AMD64")
-            target_link_options(${target_name} PRIVATE -Wl,--no-relax)
-            target_compile_options(${target_name} PRIVATE -mcmodel=large)
-        elseif(_runtime_target_processor MATCHES "aarch64|ARM64")
-            target_compile_options(${target_name} PRIVATE -march=armv8-a)
-        endif()
-    endif()
-
-    if(NOT MSVC AND NOT APPLE)
-        if(_runtime_target_processor MATCHES "x86_64|AMD64")
-            target_compile_options(${target_name} PRIVATE -msse4.1)
-        endif()
+    # Large executable support
+    if(_runtime_target_processor MATCHES "x86_64|AMD64")
+        target_link_options(${target_name} PRIVATE -Wl,--no-relax)
+        target_compile_options(${target_name} PRIVATE -mcmodel=large)
+        target_compile_options(${target_name} PRIVATE -msse4.1)
+    elseif(_runtime_target_processor MATCHES "aarch64|ARM64")
+        target_compile_options(${target_name} PRIVATE -march=armv8-a)
     endif()
 endfunction()
 
@@ -78,9 +35,6 @@ endfunction()
 #   - RuntimeApp base class source (rt_app.cpp)
 #   - Build-config define for the version stamp
 #   - $ORIGIN RPATH on UNIX so the host finds libruntime.so next to itself
-#   - Windows POST_BUILD copy of TARGET_RUNTIME_DLLS and the FidelityFX DLLs.
-#     Guest modules colocate with the host (see runtime_configure_module_target),
-#     so this single copy handles them transitively.
 #==========================================================
 function(runtime_configure_target target_name)
     cmake_parse_arguments(ARG "" "" "GPU_PLUGINS" ${ARGN})
@@ -104,63 +58,12 @@ function(runtime_configure_target target_name)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_BINARY_DIR}/runtime-sdk/include)
 
-    if(UNIX AND NOT APPLE)
-        set_target_properties(${target_name} PROPERTIES
-            INSTALL_RPATH "$ORIGIN"
-            BUILD_WITH_INSTALL_RPATH ON
-        )
-    elseif(APPLE)
-        # macOS analogue of $ORIGIN: resolve @rpath dylibs (libruntime,
-        # libTracyClient, ...) next to the executable. Pairs with the runtime
-        # dylib staging below so the app is self-contained.
-        set_target_properties(${target_name} PROPERTIES
-            INSTALL_RPATH "@executable_path"
-            BUILD_WITH_INSTALL_RPATH ON
-        )
-    endif()
+    set_target_properties(${target_name} PROPERTIES
+        INSTALL_RPATH "$ORIGIN"
+        BUILD_WITH_INSTALL_RPATH ON
+    )
 
     runtime_apply_target_settings(${target_name})
-
-    if(WIN32)
-        # Stage runtime DLLs (runtime, TracyClient, etc.) next to the host
-        # binary on every link. copy_if_different is a no-op when up to date.
-        add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:${target_name}>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:${target_name}>;$<TARGET_FILE_DIR:${target_name}>>"
-            COMMAND_EXPAND_LISTS
-            VERBATIM
-        )
-    elseif(APPLE)
-        # macOS: $<TARGET_RUNTIME_DLLS> does not resolve imported dylibs, so
-        # stage the shared runtime libraries explicitly next to the executable
-        # (paired with the @executable_path rpath above). Everything else the
-        # runtime links (fmt, spdlog, SDL3, ...) is static. Target names
-        # differ between an in-tree build and an installed SDK import.
-        foreach(_runtime_runtime_lib runtime::runtime runtime runtime::TracyClient TracyClient)
-            if(TARGET ${_runtime_runtime_lib})
-                add_custom_command(TARGET ${target_name} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                        $<TARGET_FILE:${_runtime_runtime_lib}>
-                        $<TARGET_FILE_DIR:${target_name}>
-                    VERBATIM
-                )
-            endif()
-        endforeach()
-    endif()
-
-    if(WIN32)
-        # FidelityFX is linked PRIVATE by rtui (to avoid propagating DLL
-        # requirements to tool-mode targets), so copy its DLLs explicitly.
-        foreach(_fx amd_fidelityfx_vk)
-            if(TARGET ${_fx})
-                add_custom_command(TARGET ${target_name} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                        $<TARGET_FILE:${_fx}>
-                        $<TARGET_FILE_DIR:${target_name}>
-                    VERBATIM
-                )
-            endif()
-        endforeach()
-    endif()
 
     # Stage requested GPU emulation plugins next to the executable. Plugins
     # are runtime-loaded (never linked), so TARGET_RUNTIME_DLLS misses them.
@@ -185,10 +88,6 @@ function(runtime_configure_target target_name)
         )
         unset(_plugin_target)
     endforeach()
-
-    if(APPLE AND RUNTIME_USE_VULKAN)
-        _runtime_stage_macos_vulkan_runtime(${target_name})
-    endif()
 endfunction()
 
 #==========================================================
@@ -222,17 +121,10 @@ function(runtime_configure_module_target target_name)
         )
     endif()
 
-    if(APPLE)
-        set_target_properties(${target_name} PROPERTIES
-            INSTALL_RPATH "@loader_path"
-            BUILD_WITH_INSTALL_RPATH ON
-        )
-    elseif(UNIX AND NOT APPLE)
-        set_target_properties(${target_name} PROPERTIES
-            INSTALL_RPATH "$ORIGIN"
-            BUILD_WITH_INSTALL_RPATH ON
-        )
-    endif()
+    set_target_properties(${target_name} PROPERTIES
+        INSTALL_RPATH "$ORIGIN"
+        BUILD_WITH_INSTALL_RPATH ON
+    )
 
     runtime_apply_target_settings(${target_name})
 endfunction()

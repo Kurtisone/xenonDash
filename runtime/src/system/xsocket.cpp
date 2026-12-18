@@ -20,24 +20,10 @@
 #include <runtime/net/socket.h>
 
 // Standard socket types used by Xbox API emulation
-#if RT_PLATFORM_WIN32
-#include <WinSock2.h>
-
-#include <WS2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <sys/socket.h>
-#if RT_PLATFORM_MAC
-#ifdef IPPROTO_TCP
-#undef IPPROTO_TCP
-#endif
-#ifdef IPPROTO_UDP
-#undef IPPROTO_UDP
-#endif
-#endif
-#endif
 
 namespace runtime::system {
 

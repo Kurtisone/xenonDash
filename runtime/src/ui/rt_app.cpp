@@ -46,19 +46,13 @@
 #include <runtime/ui/keybinds.h>
 #include <runtime/version.h>
 
-#if RT_PLATFORM_LINUX
 #ifdef __GLIBC__
 #include <gnu/libc-version.h>
 #endif
 #include <sys/stat.h>
 #include <sys/utsname.h>
-#endif
 
-#if RT_PLATFORM_WIN32
-#include <windows.h>
-#else
 #include <unistd.h>
-#endif
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -116,13 +110,8 @@ void SetConfigLine(const std::filesystem::path& path, std::string_view key, cons
 }
 
 constexpr bool kBlockShaderStorageStartup =
-#if RT_PLATFORM_WIN32
-    true;
-#else
     false;
-#endif
 
-#if RT_PLATFORM_LINUX
 std::string Trim(std::string value) {
   const auto first = value.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) {
@@ -248,7 +237,6 @@ void LogLinuxRuntimeDiagnostics() {
   LogEnvIfSet("VK_DRIVER_FILES");
 }
 
-#endif
 
 // Once a close is requested the process must terminate even if a teardown
 // step deadlocks (a wedged GPU worker or guest thread otherwise leaves a
@@ -268,19 +256,9 @@ void StartForcedExitWatchdog(const char* reason) {
     char msg[160];
     std::snprintf(msg, sizeof(msg), "%s watchdog terminating process after shutdown timeout\n",
                   reason);
-#if RT_PLATFORM_WIN32
-    OutputDebugStringA(msg);
-    HANDLE log_handle = GetStdHandle(STD_ERROR_HANDLE);
-    if (log_handle != INVALID_HANDLE_VALUE && log_handle != nullptr) {
-      DWORD written = 0;
-      WriteFile(log_handle, msg, DWORD(std::strlen(msg)), &written, nullptr);
-    }
-    TerminateProcess(GetCurrentProcess(), EXIT_SUCCESS);
-#else
     ssize_t written = write(STDERR_FILENO, msg, std::strlen(msg));
     (void)written;
     std::_Exit(EXIT_SUCCESS);
-#endif
   }).detach();
 }
 
@@ -361,24 +339,9 @@ bool RuntimeApp::OnInitialize() {
     return true;
   }
 
-#if RT_PLATFORM_MAC
-  // Let the platform event loop run once before runtime setup. SDL creates the
-  // Cocoa window synchronously, but the app may not visibly activate if guest
-  // initialization starts before the first event-loop pass.
-  app_context().CallInUIThreadDeferred([this, paths = std::move(*paths)]() mutable {
-    if (shutting_down_.load(std::memory_order_acquire))
-      return;
-    if (!ConstructRuntime(paths)) {
-      app_context().QuitFromUIThread();
-      return;
-    }
-    LaunchModule();
-  });
-#else
   if (!ConstructRuntime(*paths))
     return false;
   LaunchModule();
-#endif
   return true;
 }
 
@@ -526,9 +489,7 @@ bool RuntimeApp::SetupEnvironment() {
   if (!metadata_root_.empty()) {
     RTLOG_DEBUG("  Metadata root:  {}", metadata_root_.string());
   }
-#if RT_PLATFORM_LINUX
   LogLinuxRuntimeDiagnostics();
-#endif
 
   return true;
 }
@@ -549,21 +510,6 @@ bool RuntimeApp::ConstructRuntime(const PathConfig& paths) {
                                  paths.game_data_root.string(), game_dir_error.message())
                    : fmt::format("--game_data_root does not exist: {}",
                                  paths.game_data_root.string());
-#if RT_PLATFORM_ANDROID
-    // Which component Android refuses, and whose it is.
-    RTLOG_ERROR("App uid {} gid {}", getuid(), getgid());
-    std::filesystem::path component;
-    for (const auto& part : paths.game_data_root / "default.xex") {
-      component /= part;
-      struct stat st;
-      if (stat(component.c_str(), &st) == 0) {
-        RTLOG_ERROR("  {}: uid {} gid {} mode {:o}", component.string(), st.st_uid, st.st_gid,
-                     st.st_mode);
-      } else {
-        RTLOG_ERROR("  {}: {}", component.string(), strerror(errno));
-      }
-    }
-#endif
     RTLOG_ERROR("{}", msg);
     runtime::ShowSimpleMessageBox(runtime::SimpleMessageBoxType::Error, msg);
     return false;
@@ -1065,9 +1011,6 @@ void RuntimeApp::LaunchModule() {
       app_context().QuitFromUIThread();
       return;
     }
-#if RT_PLATFORM_MAC
-    main_thread_ = main_thread;
-#endif
 
     auto* graphics_system = runtime_->graphics_system();
     if (graphics_system && !runtime_->cache_root().empty()) {
@@ -1115,11 +1058,6 @@ void RuntimeApp::OnClosing(ui::UIEvent& e) {
   RTLOG_INFO("Window closing, shutting down...");
   StartForcedExitWatchdog("Window close");
   shutting_down_.store(true, std::memory_order_release);
-#if RT_PLATFORM_MAC
-  if (main_thread_ && main_thread_->is_running()) {
-    main_thread_->Terminate(0);
-  }
-#endif
   // Peripheriques hote (Kinect) arretes avant TerminateTitle, qui peut rester bloque (chien de garde, sans crochets).
   runtime::RunExitHooks();
   if (runtime_ && runtime_->kernel_state()) {
@@ -1180,12 +1118,6 @@ void RuntimeApp::OnDestroy() {
   // Notify subclass before cleanup
   OnShutdown();
 
-#if RT_PLATFORM_MAC
-  shutting_down_.store(true, std::memory_order_release);
-  if (main_thread_ && main_thread_->is_running()) {
-    main_thread_->Terminate(0);
-  }
-#endif
 
   // Unregister overlay keybinds before destroying dialogs
   runtime::ui::UnregisterBind("bind_fps_counter");
@@ -1234,9 +1166,6 @@ void RuntimeApp::OnDestroy() {
   if (module_thread_.joinable()) {
     module_thread_.join();
   }
-#if RT_PLATFORM_MAC
-  main_thread_ = nullptr;
-#endif
   // Input drivers may still be registered as window listeners. Detach them
   // before destroying the SDL window so their backend state is released in
   // listener order.

@@ -14,8 +14,6 @@
 // This file contains the main platform switches used by runtime as well as any
 // fixups required to normalize the environment. Everything in here should be
 // largely portable.
-// Platform-specific headers, like platform_win.h, are used to house any
-// super platform-specific stuff that implies code is not platform-agnostic.
 //
 // NOTE: ordering matters here as sometimes multiple flags are defined on
 // certain platforms.

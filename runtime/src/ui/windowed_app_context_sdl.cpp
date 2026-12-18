@@ -41,12 +41,6 @@ bool SDLWindowedAppContext::Initialize() {
   // Picked before SDL_InitSubSystem, long before a graphics instance can say
   // which surface extensions it has, so the cvar is the escape hatch.
   std::string requested_driver = RTCVAR_GET(video_driver);
-#if RT_PLATFORM_MAC
-  // macOS presents via a CAMetalLayer surface obtained from the Cocoa driver.
-  if (requested_driver.empty()) {
-    requested_driver = "cocoa";
-  }
-#endif
   if (!requested_driver.empty()) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, requested_driver.c_str());
   }
@@ -130,18 +124,6 @@ void SDLWindowedAppContext::ProcessEvent(SDL_Event& event) {
     return;
   }
   switch (event.type) {
-#if RT_PLATFORM_ANDROID
-    case SDL_EVENT_WILL_ENTER_BACKGROUND:
-      for (const auto& [id, window] : windows_) {
-        window->OnAndroidEnterBackground();
-      }
-      break;
-    case SDL_EVENT_DID_ENTER_FOREGROUND:
-      for (const auto& [id, window] : windows_) {
-        window->OnAndroidEnterForeground();
-      }
-      break;
-#endif
     case SDL_EVENT_QUIT:
       if (synchronously_handled_quit_events_ != 0) {
         --synchronously_handled_quit_events_;

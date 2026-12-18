@@ -3224,14 +3224,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
       assert_unhandled_case(description.primitive_topology);
       return false;
   }
-#if RT_PLATFORM_MAC
-  // Metal always has primitive restart enabled in the paths MoltenVK exposes.
-  // Requesting it disabled produces VK_ERROR_FEATURE_NOT_PRESENT pipeline
-  // creation warnings and repeated failed/retried pipeline setup on macOS.
-  input_assembly_state.primitiveRestartEnable = VK_TRUE;
-#else
   input_assembly_state.primitiveRestartEnable = description.primitive_restart ? VK_TRUE : VK_FALSE;
-#endif
 
   VkPipelineViewportStateCreateInfo viewport_state;
   viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;

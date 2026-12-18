@@ -3517,9 +3517,7 @@ bool VulkanCommandProcessor::PushImageMemoryBarrier(
   return true;
 }
 
-#if !RT_PLATFORM_WIN32
 #include <dlfcn.h>
-#endif
 
 namespace {
 // vulkan_log_render_pass_breaks: which code ends render passes, as caller
@@ -3545,14 +3543,12 @@ void RecordRenderPassBreak(void* caller) {
   for (size_t i = 0; i < sorted.size() && i < 12; ++i) {
     const char* lib = "?";
     uintptr_t offset = sorted[i].first;
-#if !RT_PLATFORM_WIN32
     Dl_info info;
     if (dladdr(reinterpret_cast<void*>(sorted[i].first), &info) && info.dli_fname) {
       const char* slash = strrchr(info.dli_fname, '/');
       lib = slash ? slash + 1 : info.dli_fname;
       offset -= reinterpret_cast<uintptr_t>(info.dli_fbase);
     }
-#endif
     line += fmt::format(" {}+{:#x}={}", lib, offset, sorted[i].second);
   }
   RTGPU_INFO("Render pass breaks in 2 s by caller:{}", line);
