@@ -5,7 +5,7 @@ exemples, binaires d'autres plates-formes) ; `--reset` remet l'arbre complet. So
 dans .gitmodules : jamais initialisés par `git submodule update --init`) : `--avec <nom>` en initialise un.
 N'entre pas dans l'empreinte du runtime (HEAD des sous-modules seulement).
 
-    python3 tools/sous_modules.py [--reset] [--dry-run] [--avec catch2|moltenvk|vulkan-loader]
+    python3 tools/sous_modules.py [--reset] [--dry-run] [--avec catch2]
 """
 import argparse
 import os
@@ -24,7 +24,6 @@ EXCLUS = {
     T + "glslang": ["Test", "kokoro"],
     T + "spirv-tools": ["kokoro"],
     T + "tracy": ["profiler", "manual", "doc"],
-    T + "vulkan-loader": ["tests", "docs"],
     T + "imgui": ["examples", "docs"],
     T + "fmt": ["test", "doc"],
     T + "catch2": ["docs"],
@@ -34,8 +33,8 @@ EXCLUS = {
                                        "lib/x64/libdxcompiler.dylib"],
 }
 
-# sous-modules `update = none` (.gitmodules) : macOS seulement (moltenvk, vulkan-loader) ou tests catch2 (runtime.py test)
-OPTIONNELS = {T + "moltenvk", T + "vulkan-loader", T + "catch2"}
+# sous-modules `update = none` (.gitmodules) : tests catch2 (runtime.py test)
+OPTIONNELS = {T + "catch2"}
 
 
 def motifs(chemin):
