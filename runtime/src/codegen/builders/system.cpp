@@ -329,9 +329,9 @@ bool build_mtmsrd(BuilderContext& ctx) {
     // Other = leave lock (enable interrupts)
     uint32_t src_reg = ctx.insn.operands[0];
     if (src_reg == 13) {
-      ctx.println("\tREX_ENTER_GLOBAL_LOCK();");
+      ctx.println("\tRT_ENTER_GLOBAL_LOCK();");
     } else {
-      ctx.println("\tREX_LEAVE_GLOBAL_LOCK();");
+      ctx.println("\tRT_LEAVE_GLOBAL_LOCK();");
     }
   }
   return true;

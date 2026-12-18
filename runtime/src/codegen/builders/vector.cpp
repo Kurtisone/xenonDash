@@ -1114,8 +1114,8 @@ bool build_vrlh(BuilderContext& ctx) {
   ctx.println("\t\t\tsimde_mm_load_si128((simde__m128i*){}.u8), simde_mm_set1_epi16(0xF));", vB);
   ctx.println("\t\tsimde__m128i rsh = simde_mm_sub_epi16(simde_mm_set1_epi16(16), sh);");
   ctx.println("\t\tsimde__m128i result = simde_mm_or_si128(");
-  ctx.println("\t\t\trex::ppc::simde_mm_sllv_epi16(a, sh),");
-  ctx.println("\t\t\trex::ppc::simde_mm_srlv_epi16(a, rsh));");
+  ctx.println("\t\t\truntime::ppc::simde_mm_sllv_epi16(a, sh),");
+  ctx.println("\t\t\truntime::ppc::simde_mm_srlv_epi16(a, rsh));");
   ctx.println("\t\tsimde_mm_store_si128((simde__m128i*){}.u8, result);", vD);
   ctx.println("\t}}");
   return true;

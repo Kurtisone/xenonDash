@@ -42,5 +42,5 @@ if(WIN32)
     endif()
 endif()
 
-add_executable(runtime::cli ALIAS runtime)
+add_executable(runtime::cli ALIAS runtime_cli)
 set_target_properties(runtime_cli PROPERTIES OUTPUT_NAME runtime EXPORT_NAME cli)

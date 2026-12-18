@@ -299,7 +299,7 @@ void BuilderContext::emit_function_call(uint32_t address) {
     // Unresolved target from graph
     RTCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X}", address, base);
     println("\t// FATAL: unresolved function 0x{:08X}", address);
-    println("\tREX_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
+    println("\tRT_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
     return;
   }
 
@@ -312,7 +312,7 @@ void BuilderContext::emit_function_call(uint32_t address) {
   RTCODEGEN_ERROR("Unresolved function 0x{:08X} from 0x{:08X} (no CallTarget in FunctionNode)",
                    address, base);
   println("\t// FATAL: unresolved function 0x{:08X} (no CallTarget in FunctionNode)", address);
-  println("\tREX_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
+  println("\tRT_FATAL(\"Unresolved call from 0x{:08X} to 0x{:08X}\");", base, address);
 }
 
 void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {

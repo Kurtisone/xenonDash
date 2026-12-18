@@ -380,7 +380,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
 
     emit_println(out, "// STUB: Function at 0x{:08X} has no discovered code blocks", base());
     emit_println(out, "DEFINE_RT_FUNC({}) {{", name);
-    emit_println(out, "\tREX_FUNC_PROLOGUE();");
+    emit_println(out, "\tRT_FUNC_PROLOGUE();");
     emit_println(out, "}}\n");
     return out;
   }
@@ -492,7 +492,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
 
   // Function signature with weak/alias pattern
   emit_println(out, "DEFINE_RT_FUNC({}) {{", name);
-  emit_println(out, "\tREX_FUNC_PROLOGUE();");
+  emit_println(out, "\tRT_FUNC_PROLOGUE();");
 
   // --- Second pass: emit instruction code ---
   const JumpTable* activeJt = nullptr;
@@ -619,7 +619,7 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
   bool generateSeh = sehInfo && !sehInfo->scopes.empty() && ctx.config.generateExceptionHandlers;
   if (generateSeh) {
     emit_println(body, "\t\t}} SEH_CATCH_ALL {{");
-    emit_println(body, "\t\t\tREXLOG_WARN(\"SEH exception caught in sub_{:08X}\");", base());
+    emit_println(body, "\t\t\tRTLOG_WARN(\"SEH exception caught in sub_{:08X}\");", base());
 
     if (sehInfo->frameSize > 0) {
       emit_println(body, "\t\t\tctx.r12.s64 = ctx.r31.s64 + {};  // Establisher frame pointer",

@@ -280,7 +280,7 @@ inline void emitAtomicLoadReserve(BuilderContext& ctx, const char* ptr_type, con
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32;", ctx.r(ctx.insn.operands[2]));
-  ctx.println("\trex::ppc::AcquireReservation(ctx, {}, sizeof({}));", ctx.ea(), ptr_type);
+  ctx.println("\truntime::ppc::AcquireReservation(ctx, {}, sizeof({}));", ctx.ea(), ptr_type);
   ctx.println("\t{}.{} = *(volatile {}*)RT_RAW_ADDR({});", ctx.reserved(), reserved_field,
               ptr_type, ctx.ea());
   ctx.println("\t{}.u64 = {}({}.{});", ctx.r(ctx.insn.operands[0]), bswap_func, ctx.reserved(),
@@ -311,7 +311,7 @@ inline void emitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type
       "{}.{}, {}({}.{}));",
       ctx.cr(0), ctx.ea(), ptr_type, ctx.ea(), ctx.reserved(), field, bswap_func,
       ctx.r(ctx.insn.operands[0]), field);
-  ctx.println("\trex::ppc::ReleaseReservation(ctx);");
+  ctx.println("\truntime::ppc::ReleaseReservation(ctx);");
   ctx.println("\t{}.so = {}.so;", ctx.cr(0), ctx.xer());
 }
 

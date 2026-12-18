@@ -333,7 +333,7 @@ bool build_sth(BuilderContext& ctx) {
 }
 
 bool build_sthbrx(BuilderContext& ctx) {
-  ctx.print("{}", ctx.mmio_check_x_form() ? "\tREX_MM_STORE_U16(" : "\tREX_STORE_U16(");
+  ctx.print("{}", ctx.mmio_check_x_form() ? "\tRT_MM_STORE_U16(" : "\tRT_STORE_U16(");
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32, __builtin_bswap16({}.u16));", ctx.r(ctx.insn.operands[2]),
@@ -390,13 +390,13 @@ bool build_stmw(BuilderContext& ctx) {
   else
     ctx.println("\t{} = {};", ctx.ea(), offset);
   for (uint32_t i = rS; i <= 31; ++i) {
-    ctx.println("\tREX_STORE_U32({} + {}, {}.u32);", ctx.ea(), (i - rS) * 4, ctx.r(i));
+    ctx.println("\tRT_STORE_U32({} + {}, {}.u32);", ctx.ea(), (i - rS) * 4, ctx.r(i));
   }
   return true;
 }
 
 bool build_stwbrx(BuilderContext& ctx) {
-  ctx.print("{}", ctx.mmio_check_x_form() ? "\tREX_MM_STORE_U32(" : "\tREX_STORE_U32(");
+  ctx.print("{}", ctx.mmio_check_x_form() ? "\tRT_MM_STORE_U32(" : "\tRT_STORE_U32(");
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32, __builtin_bswap32({}.u32));", ctx.r(ctx.insn.operands[2]),
@@ -448,7 +448,7 @@ bool build_stdux(BuilderContext& ctx) {
 
 bool build_stfd(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.print("{}", ctx.mmio_check_d_form() ? "\tREX_MM_STORE_U64(" : "\tREX_STORE_U64(");
+  ctx.print("{}", ctx.mmio_check_d_form() ? "\tRT_MM_STORE_U64(" : "\tRT_STORE_U64(");
   if (ctx.insn.operands[2] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[2]));
   ctx.println("{}, {}.u64);", static_cast<int32_t>(ctx.insn.operands[1]),
@@ -458,7 +458,7 @@ bool build_stfd(BuilderContext& ctx) {
 
 bool build_stfdx(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.print("{}", ctx.mmio_check_x_form() ? "\tREX_MM_STORE_U64(" : "\tREX_STORE_U64(");
+  ctx.print("{}", ctx.mmio_check_x_form() ? "\tRT_MM_STORE_U64(" : "\tRT_STORE_U64(");
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32, {}.u64);", ctx.r(ctx.insn.operands[2]), ctx.f(ctx.insn.operands[0]));
@@ -470,14 +470,14 @@ bool build_stfdux(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
   ctx.println("\t{} = {}.u32 + {}.u32;", ctx.ea(), ctx.r(ctx.insn.operands[1]),
               ctx.r(ctx.insn.operands[2]));
-  ctx.println("\tREX_STORE_U64({}, {}.u64);", ctx.ea(), ctx.f(ctx.insn.operands[0]));
+  ctx.println("\tRT_STORE_U64({}, {}.u64);", ctx.ea(), ctx.f(ctx.insn.operands[0]));
   ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[1]), ctx.ea());
   return true;
 }
 
 bool build_stfiwx(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
-  ctx.print("{}", ctx.mmio_check_x_form() ? "\tREX_MM_STORE_U32(" : "\tREX_STORE_U32(");
+  ctx.print("{}", ctx.mmio_check_x_form() ? "\tRT_MM_STORE_U32(" : "\tRT_STORE_U32(");
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32, {}.u32);", ctx.r(ctx.insn.operands[2]), ctx.f(ctx.insn.operands[0]));
@@ -487,7 +487,7 @@ bool build_stfiwx(BuilderContext& ctx) {
 bool build_stfs(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
   ctx.println("\t{}.f32 = float({}.f64);", ctx.temp(), ctx.f(ctx.insn.operands[0]));
-  ctx.print("{}", ctx.mmio_check_d_form() ? "\tREX_MM_STORE_U32(" : "\tREX_STORE_U32(");
+  ctx.print("{}", ctx.mmio_check_d_form() ? "\tRT_MM_STORE_U32(" : "\tRT_STORE_U32(");
   if (ctx.insn.operands[2] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[2]));
   ctx.println("{}, {}.u32);", static_cast<int32_t>(ctx.insn.operands[1]), ctx.temp());
@@ -497,7 +497,7 @@ bool build_stfs(BuilderContext& ctx) {
 bool build_stfsx(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
   ctx.println("\t{}.f32 = float({}.f64);", ctx.temp(), ctx.f(ctx.insn.operands[0]));
-  ctx.print("{}", ctx.mmio_check_x_form() ? "\tREX_MM_STORE_U32(" : "\tREX_STORE_U32(");
+  ctx.print("{}", ctx.mmio_check_x_form() ? "\tRT_MM_STORE_U32(" : "\tRT_STORE_U32(");
   if (ctx.insn.operands[1] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[1]));
   ctx.println("{}.u32, {}.u32);", ctx.r(ctx.insn.operands[2]), ctx.temp());
@@ -509,7 +509,7 @@ bool build_stfdu(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(false);
   ctx.println("\t{} = {} + {}.u32;", ctx.ea(), static_cast<int32_t>(ctx.insn.operands[1]),
               ctx.r(ctx.insn.operands[2]));
-  ctx.println("\tREX_STORE_U64({}, {}.u64);", ctx.ea(), ctx.f(ctx.insn.operands[0]));
+  ctx.println("\tRT_STORE_U64({}, {}.u64);", ctx.ea(), ctx.f(ctx.insn.operands[0]));
   ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
   return true;
 }
@@ -520,7 +520,7 @@ bool build_stfsu(BuilderContext& ctx) {
   ctx.println("\t{} = {} + {}.u32;", ctx.ea(), static_cast<int32_t>(ctx.insn.operands[1]),
               ctx.r(ctx.insn.operands[2]));
   ctx.println("\t{}.f32 = float({}.f64);", ctx.temp(), ctx.f(ctx.insn.operands[0]));
-  ctx.println("\tREX_STORE_U32({}, {}.u32);", ctx.ea(), ctx.temp());
+  ctx.println("\tRT_STORE_U32({}, {}.u32);", ctx.ea(), ctx.temp());
   ctx.println("\t{}.u32 = {};", ctx.r(ctx.insn.operands[2]), ctx.ea());
   return true;
 }
@@ -600,7 +600,7 @@ bool build_stvebx(BuilderContext& ctx) {
   // TODO(tomc): vectorize
   // NOTE: accounting for the full vector reversal here
   emitVectorEA(ctx);
-  ctx.println("\tREX_STORE_U8({}, {}.u8[15 - ({} & 0xF)]);", ctx.ea(), ctx.v(ctx.insn.operands[0]),
+  ctx.println("\tRT_STORE_U8({}, {}.u8[15 - ({} & 0xF)]);", ctx.ea(), ctx.v(ctx.insn.operands[0]),
               ctx.ea());
   return true;
 }
@@ -609,7 +609,7 @@ bool build_stvehx(BuilderContext& ctx) {
   // TODO(tomc): vectorize
   // NOTE: accounting for the full vector reversal here
   emitVectorEA(ctx, "0x1");
-  ctx.println("\tREX_STORE_U16(ea, {}.u16[7 - (({} & 0xF) >> 1)]);", ctx.v(ctx.insn.operands[0]),
+  ctx.println("\tRT_STORE_U16(ea, {}.u16[7 - (({} & 0xF) >> 1)]);", ctx.v(ctx.insn.operands[0]),
               ctx.ea());
   return true;
 }
@@ -618,7 +618,7 @@ bool build_stvewx(BuilderContext& ctx) {
   // TODO(tomc): vectorize
   // NOTE: accounting for the full vector reversal here
   emitVectorEA(ctx, "0x3");
-  ctx.println("\tREX_STORE_U32(ea, {}.u32[3 - (({} & 0xF) >> 2)]);", ctx.v(ctx.insn.operands[0]),
+  ctx.println("\tRT_STORE_U32(ea, {}.u32[3 - (({} & 0xF) >> 2)]);", ctx.v(ctx.insn.operands[0]),
               ctx.ea());
   return true;
 }
@@ -629,7 +629,7 @@ bool build_stvlx(BuilderContext& ctx) {
   emitVectorEA(ctx);
 
   ctx.println("\tfor (size_t i = 0; i < (16 - ({} & 0xF)); i++)", ctx.ea());
-  ctx.println("\t\tREX_STORE_U8({} + i, {}.u8[15 - i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
+  ctx.println("\t\tRT_STORE_U8({} + i, {}.u8[15 - i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
   return true;
 }
 
@@ -639,7 +639,7 @@ bool build_stvrx(BuilderContext& ctx) {
   emitVectorEA(ctx);
 
   ctx.println("\tfor (size_t i = 0; i < ({} & 0xF); i++)", ctx.ea());
-  ctx.println("\t\tREX_STORE_U8({} - i - 1, {}.u8[i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
+  ctx.println("\t\tRT_STORE_U8({} - i - 1, {}.u8[i]);", ctx.ea(), ctx.v(ctx.insn.operands[0]));
   return true;
 }
 
