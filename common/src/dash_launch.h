@@ -34,7 +34,6 @@ struct BuildStatus {
   int index = 0, total = 0;  // étape courante / nombre d'étapes
   double percent = 0.0;  // 0..100
   double elapsed = 0.0;  // secondes
-  double estimate = 0.0; // secondes (estimation de la recette)
   std::string log_path;
   // Demandes de suivi (jeu resélectionné pendant sa construction, ou reprise après une relance qui n'est pas le départ) : chaque
   // incrément ouvre une boîte d'état à jour (dash_xam_hud_ui.cpp) ; 0 = aucune.

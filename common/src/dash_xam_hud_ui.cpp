@@ -162,10 +162,7 @@ void ShowStartBox(const dash::launch::BuildStatus& st) {
   using namespace dash::i18n;
   BoxRequest req;
   req.title = Wide(st.name);
-  char mins[16];
-  std::snprintf(mins, sizeof mins, "%.0f", st.estimate / 60.0);
-  std::string text = std::string(Text(Msg::kStartFirst)) + " ";
-  text += st.estimate > 0 ? Format(Msg::kStartEta, mins) : std::string(Text(Msg::kStartLong));
+  std::string text = std::string(Text(Msg::kStartFirst)) + " " + Text(Msg::kStartLong);
   text += " " + std::string(Text(Msg::kStartAuto));
   text += "\n" + std::string(Text(Msg::kStartNotify));
   req.text = Wide(text);
@@ -185,10 +182,6 @@ void ShowStatusBox(const dash::launch::BuildStatus& st) {
   text += "\n" + Format(Msg::kProgress, buf);
   std::snprintf(buf, sizeof buf, "%.0f", st.elapsed / 60.0);
   text += "\n" + Format(Msg::kElapsed, buf);
-  if (st.estimate > 0) {
-    std::snprintf(buf, sizeof buf, "%.0f", st.estimate / 60.0);
-    text += "  (" + Format(Msg::kStartEta, buf) + ")";
-  }
   text += "\n" + std::string(Text(Msg::kStartAuto));
   RTLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
   req.text = Wide(text);
@@ -340,7 +333,6 @@ void TestThread(const char* scenario) {
         g_sim_status.active = i < 5;
         g_sim_status.ready_seq = i < 5 ? 0 : 1;
         g_sim_status.name = "Jeu de test (HUD)";
-        g_sim_status.estimate = 900;
         g_sim_status.log_path = "/tmp/xenondash-test/build.log";
         g_sim_status.total = 5;
         g_sim_status.index = i < 5 ? i + 1 : 5;
@@ -362,7 +354,6 @@ void TestThread(const char* scenario) {
     st.error = "erreur simulée par DASH_TEST_BUILDBOX";
     ShowFailBox(st);
   } else {
-    st.estimate = 900;
     ShowStartBox(st);
   }
 }

@@ -660,7 +660,6 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
       g_build.message = JsonField(j, "message");
       g_build.percent = std::atof(JsonField(j, "percent").c_str());
       g_build.elapsed = std::atof(JsonField(j, "elapsed_s").c_str());
-      g_build.estimate = std::atof(JsonField(j, "estimate_s").c_str());
       g_build.index = std::atoi(JsonField(j, "index").c_str());
       g_build.total = std::atoi(JsonField(j, "total").c_str());
     }
