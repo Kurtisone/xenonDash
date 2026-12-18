@@ -549,7 +549,7 @@ void BuilderContext::emit_load_d_form(const char* load_macro, const char* dest_t
   // D-form: rD = LOAD(rA + D) where operands[0]=rD, operands[1]=D, operands[2]=rA
   // load_macro should be like "REX_LOAD_U8" - we replace REX_LOAD with REX_MM_LOAD for MMIO
   const char* macro = load_macro;
-  static char mm_macro[64];
+  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_d_form()) {
     // Replace "REX_LOAD_" with "REX_MM_LOAD_"
     if (strncmp(load_macro, "REX_LOAD_", 9) == 0) {
@@ -569,7 +569,7 @@ void BuilderContext::emit_load_x_form(const char* load_macro, const char* dest_t
   // X-form: rD = LOAD(rA + rB) where operands[0]=rD, operands[1]=rA, operands[2]=rB
   // load_macro should be like "REX_LOAD_U8" - we replace REX_LOAD with REX_MM_LOAD for MMIO
   const char* macro = load_macro;
-  static char mm_macro[64];
+  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_x_form()) {
     // Replace "REX_LOAD_" with "REX_MM_LOAD_"
     if (strncmp(load_macro, "REX_LOAD_", 9) == 0) {
@@ -589,7 +589,7 @@ void BuilderContext::emit_store_d_form(const char* store_macro, const char* src_
   // D-form: STORE(rA + D, rS) where operands[0]=rS, operands[1]=D, operands[2]=rA
   // store_macro should be like "REX_STORE_U8" - we replace REX_STORE with REX_MM_STORE for MMIO
   const char* macro = store_macro;
-  static char mm_macro[64];
+  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_d_form()) {
     // Replace "REX_STORE_" with "REX_MM_STORE_"
     if (strncmp(store_macro, "REX_STORE_", 10) == 0) {
@@ -609,7 +609,7 @@ void BuilderContext::emit_store_x_form(const char* store_macro, const char* src_
   // X-form: STORE(rA + rB, rS) where operands[0]=rS, operands[1]=rA, operands[2]=rB
   // store_macro should be like "REX_STORE_U8" - we replace REX_STORE with REX_MM_STORE for MMIO
   const char* macro = store_macro;
-  static char mm_macro[64];
+  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
   if (check_mmio && mmio_check_x_form()) {  // Use X-form specific check (operands[1] is base)
     // Replace "REX_STORE_" with "REX_MM_STORE_"
     if (strncmp(store_macro, "REX_STORE_", 10) == 0) {

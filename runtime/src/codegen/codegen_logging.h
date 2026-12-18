@@ -11,20 +11,90 @@
 
 #pragma once
 
+#include <string>
+#include <vector>
+
+#include <fmt/format.h>
+
 #include <rex/logging.h>
 
 REXLOG_DEFINE_CATEGORY(codegen)
 
+namespace rex::codegen {
+
+/// Per-thread log capture, active only on emission worker threads (codegen_writer.cpp):
+/// messages are held with their source location and replayed in function order by the
+/// writer, so the log stays identical to the serial run (tools/codegen_loop.py reads it).
+class LogCapture {
+ public:
+  struct Entry {
+    spdlog::level::level_enum level;
+    const char* file;
+    int line;
+    const char* func;
+    std::string text;
+  };
+
+  /// Capture of the current thread, nullptr = log directly.
+  static LogCapture*& Current() {
+    static thread_local LogCapture* current = nullptr;
+    return current;
+  }
+
+  void Add(spdlog::level::level_enum level, const char* file, int line, const char* func,
+           std::string text) {
+    entries_.push_back({level, file, line, func, std::move(text)});
+  }
+
+  /// Emits the held messages (level already checked at capture time).
+  void Replay() {
+    auto* logger = ::rex::GetLoggerRaw(::rex::log::codegen());
+    if (logger) {
+      for (const auto& e : entries_) {
+        logger->log(spdlog::source_loc{e.file, e.line, e.func}, e.level, "{}", e.text);
+      }
+    }
+    entries_.clear();
+  }
+
+ private:
+  std::vector<Entry> entries_;
+};
+
+}  // namespace rex::codegen
+
+#define REXCODEGEN_LOG_IMPL(lvl, ...)                                                          \
+  do {                                                                                         \
+    auto* rex_log_ptr_ = ::rex::GetLoggerRaw(::rex::log::codegen());                           \
+    if (rex_log_ptr_ && rex_log_ptr_->should_log(lvl)) {                                       \
+      if (auto* rex_cap_ = ::rex::codegen::LogCapture::Current())                              \
+        rex_cap_->Add(lvl, __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__));        \
+      else                                                                                     \
+        rex_log_ptr_->log(spdlog::source_loc{__FILE__, __LINE__, __FUNCTION__}, lvl,           \
+                          __VA_ARGS__);                                                        \
+    }                                                                                          \
+  } while (0)
+
 /** @{ Codegen subsystem logging macros */
-#define REXCODEGEN_TRACE(...) REXLOG_CAT_TRACE(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_DEBUG(...) REXLOG_CAT_DEBUG(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_INFO(...) REXLOG_CAT_INFO(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_WARN(...) REXLOG_CAT_WARN(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_ERROR(...) REXLOG_CAT_ERROR(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_CRITICAL(...) REXLOG_CAT_CRITICAL(::rex::log::codegen(), __VA_ARGS__)
+#define REXCODEGEN_TRACE(...) REXCODEGEN_LOG_IMPL(spdlog::level::trace, __VA_ARGS__)
+#define REXCODEGEN_DEBUG(...) REXCODEGEN_LOG_IMPL(spdlog::level::debug, __VA_ARGS__)
+#define REXCODEGEN_INFO(...) REXCODEGEN_LOG_IMPL(spdlog::level::info, __VA_ARGS__)
+#define REXCODEGEN_WARN(...) REXCODEGEN_LOG_IMPL(spdlog::level::warn, __VA_ARGS__)
+#define REXCODEGEN_ERROR(...) REXCODEGEN_LOG_IMPL(spdlog::level::err, __VA_ARGS__)
+#define REXCODEGEN_CRITICAL(...) REXCODEGEN_LOG_IMPL(spdlog::level::critical, __VA_ARGS__)
 /** @} */
 
 /** @{ Codegen subsystem noisy logging macros */
-#define REXCODEGEN_NOISY_TRACE(...) REXLOG_CAT_NOISY_TRACE(::rex::log::codegen(), __VA_ARGS__)
-#define REXCODEGEN_NOISY_DEBUG(...) REXLOG_CAT_NOISY_DEBUG(::rex::log::codegen(), __VA_ARGS__)
+#define REXCODEGEN_NOISY_TRACE(...)  \
+  do {                               \
+    if (!REXCVAR_GET(log_noisy))     \
+      break;                         \
+    REXCODEGEN_TRACE(__VA_ARGS__);   \
+  } while (0)
+#define REXCODEGEN_NOISY_DEBUG(...)  \
+  do {                               \
+    if (!REXCVAR_GET(log_noisy))     \
+      break;                         \
+    REXCODEGEN_DEBUG(__VA_ARGS__);   \
+  } while (0)
 /** @} */
