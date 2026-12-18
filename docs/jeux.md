@@ -83,7 +83,7 @@ Same `+10896/+10908`; beyond ≠ (14884/14876) → per-game table.
 
 ## Generic (no recipe)
 
-→ `jeux_generique.md` (d3d_match, facade, codegen, shaders, title mode, Fusion/Trials, Kinect Adventures!).
+→ `jeux_generique.md` (d3d_match, facade, codegen, shaders, title mode, Kinect Adventures!) ; Fusion/Trials → `jeux_fusion.md`.
 
 ## Licence
 
