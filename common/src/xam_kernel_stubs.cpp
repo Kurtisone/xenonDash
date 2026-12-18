@@ -26,6 +26,7 @@
 #include <runtime/filesystem/entry.h>
 #include <runtime/filesystem/file.h>
 #include <runtime/filesystem/vfs.h>
+#include <runtime/exit_hooks.h>
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
@@ -66,6 +67,17 @@ RT_HOOK_RAW(__imp__HalSendSMCMessage) {
   if (++g_smc_calls == 1)
     RTLOG_INFO("[smc] HalSendSMCMessage : succes (aucun SMC sur PC)");
   ctx.r3.u64 = 0;
+}
+
+// HalReturnToFirmware(routine) : « Éteindre la console » du Guide (routine 1) et chemins de redémarrage/erreur du Dashboard (2, 5, 6).
+// Sur PC, la console éteinte = le processus se termine : crochets de sortie (capteur Kinect arrêté, LED éteinte), journal vidé, puis
+// std::_Exit (le runtime ne passe jamais par atexit). Aucun superviseur ne relance : le Dashboard n'est pas un titre lancé.
+RT_HOOK_RAW(__imp__HalReturnToFirmware) {
+  (void)base;
+  RTLOG_INFO("[hal] HalReturnToFirmware({}) : extinction de la console, le processus se termine", ctx.r3.u32);
+  runtime::RunExitHooks();
+  runtime::FlushLogging();
+  std::_Exit(0);
 }
 
 // EtxProducerRegister(...) : enregistrement d'un producteur de télémétrie. Rien n'est collecté,

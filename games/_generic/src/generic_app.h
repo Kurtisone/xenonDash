@@ -5,10 +5,13 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 
 #include <runtime/cvar.h>
 #include <runtime/filesystem.h>
 #include <runtime/rt_app.h>
+#include <runtime/system/kernel_state.h>
+#include <runtime/ui/window.h>
 
 #include "xd_front.h"
 
@@ -34,7 +37,15 @@ class GenericApp : public runtime::RuntimeApp {
     XdXamPreSetup();
 #endif
   }
+  // Titre de la fenetre : nom du jeu (ressource XDBF du XEX, langue par defaut du titre) au lieu du nom interne « xdgame ».
+  std::string GetWindowTitle() const override { return game_title_.empty() ? runtime::RuntimeApp::GetWindowTitle() : game_title_; }
+
   void OnPostSetup() override {
+    if (runtime() && runtime()->kernel_state()) {
+      const auto db = runtime()->kernel_state()->title_xdbf();
+      if (db.is_valid()) game_title_ = db.title();
+      if (!game_title_.empty() && window()) window()->SetTitle(game_title_);
+    }
     XdFrontStart(runtime());
 #ifdef XD_XAM
     XdXamStart(runtime(), game_data_root());
@@ -50,4 +61,7 @@ class GenericApp : public runtime::RuntimeApp {
       paths.cache_root = paths.user_data_root / "cache";
     }
   }
+
+ private:
+  std::string game_title_;
 };

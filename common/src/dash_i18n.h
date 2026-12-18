@@ -11,7 +11,6 @@ enum class Msg {
   kProgress,       // « {pourcentage} »
   kStep,           // « {index}/{total} »
   kStartFirst,
-  kStartEta,       // « {minutes} »
   kStartLong,
   kStartAuto,
   kStartNotify,
