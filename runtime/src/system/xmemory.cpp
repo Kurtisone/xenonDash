@@ -15,9 +15,6 @@
 #include <cstring>
 #include <utility>
 
-#if RT_PLATFORM_MAC
-#include <sys/mman.h>
-#endif
 
 #include <fmt/format.h>
 
@@ -171,16 +168,6 @@ bool Memory::Initialize() {
     return false;
   }
 
-#if RT_PLATFORM_MAC
-  // On macOS, reserve a contiguous host range first, then carve guest views
-  // into it with MAP_SHARED|MAP_FIXED so all views share the same backing fd.
-  if (MapViewsMac()) {
-    RTSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
-    assert_always();
-    return false;
-  }
-  mapping_base_ = views_.all_views[0];
-#else
   // Attempt to create our views. This may fail at the first address
   // we pick, so try a few times.
   mapping_base_ = 0;
@@ -196,7 +183,6 @@ bool Memory::Initialize() {
     assert_always();
     return false;
   }
-#endif
   virtual_membase_ = mapping_base_;
   physical_membase_ = mapping_base_ + 0x100000000ull;
 
@@ -354,51 +340,6 @@ static uint64_t MapTarget(size_t n) {
   return map_info[n].target_address;
 }
 
-#if RT_PLATFORM_MAC
-int Memory::MapViewsMac() {
-  assert_true(runtime::countof(map_info) == runtime::countof(views_.all_views));
-
-  // macOS does not guarantee that a non-MAP_FIXED mmap will honor a requested
-  // address. Reserve a contiguous range first, then MAP_FIXED each view within
-  // it so the guest layout is stable across runs.
-  const size_t total_size =
-      static_cast<size_t>(map_info[runtime::countof(map_info) - 1].virtual_address_end -
-                          map_info[0].virtual_address_start + 1);
-
-  void* reserved_base = mmap(nullptr, total_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (reserved_base == MAP_FAILED) {
-    RTSYS_ERROR("MapViewsMac: reserve failed: {}", std::strerror(errno));
-    return 1;
-  }
-
-  uint8_t* mapping_base = reinterpret_cast<uint8_t*>(reserved_base);
-  uint64_t granularity_mask = ~uint64_t(system_allocation_granularity_ - 1);
-
-  for (size_t n = 0; n < runtime::countof(map_info); n++) {
-    size_t view_size = static_cast<size_t>(map_info[n].virtual_address_end -
-                                           map_info[n].virtual_address_start + 1);
-    size_t file_offset = static_cast<size_t>(MapTarget(n) & granularity_mask);
-    void* target_address = mapping_base + map_info[n].virtual_address_start;
-    void* result = mmap(target_address, view_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
-                        mapping_, file_offset);
-    if (result == MAP_FAILED || result != target_address) {
-      int err = errno;
-      RTSYS_ERROR(
-          "MapViewsMac: map failed view {} addr 0x{:016X} size 0x{:X} offset 0x{:X} err {} ({})", n,
-          reinterpret_cast<uintptr_t>(target_address), view_size, file_offset, err,
-          std::strerror(err));
-      munmap(reserved_base, total_size);
-      for (auto& view : views_.all_views) {
-        view = nullptr;
-      }
-      return 1;
-    }
-    views_.all_views[n] = reinterpret_cast<uint8_t*>(result);
-  }
-
-  return 0;
-}
-#endif  // RT_PLATFORM_MAC
 
 int Memory::MapViews(uint8_t* mapping_base) {
   assert_true(runtime::countof(map_info) == runtime::countof(views_.all_views));

@@ -87,23 +87,6 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_DATADIR}/runtime
 )
 
-if(APPLE AND RUNTIME_USE_VULKAN)
-    install(FILES "$<TARGET_FILE:Vulkan::Loader>"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        CONFIGURATIONS Release
-        RENAME libvulkan.1.dylib
-    )
-    install(FILES "$<TARGET_FILE:MoltenVK::MoltenVK>"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        CONFIGURATIONS Release
-        RENAME libMoltenVK.dylib
-    )
-    install(FILES cmake/MoltenVK_icd.json
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/vulkan/icd.d
-        CONFIGURATIONS Release
-    )
-endif()
-
 # Generate and install package config files
 configure_package_config_file(
     cmake/runtimeConfig.cmake.in

@@ -823,11 +823,7 @@ class VulkanCommandProcessor : public CommandProcessor {
   } active_occlusion_query_;
   // MoltenVK maps timestamp queries to Metal counter sample buffers with a
   // small per-pool limit, so keep the per-frame query budget modest there.
-#if RT_PLATFORM_MAC
-  static constexpr uint32_t kMaxGpuTimestampQueriesPerFrame = 1024;
-#else
   static constexpr uint32_t kMaxGpuTimestampQueriesPerFrame = 4096;
-#endif
   VkQueryPool gpu_timestamp_query_pool_ = VK_NULL_HANDLE;
   VkBuffer gpu_timestamp_readback_buffer_ = VK_NULL_HANDLE;
   VkDeviceMemory gpu_timestamp_readback_memory_ = VK_NULL_HANDLE;

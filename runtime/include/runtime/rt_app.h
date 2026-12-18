@@ -25,9 +25,6 @@
 #include <runtime/platform.h>
 #include <runtime/logging/types.h>
 #include <runtime/runtime.h>
-#if RT_PLATFORM_MAC
-#include <runtime/system/xthread.h>
-#endif
 #include <runtime/ui/imgui_dialog.h>
 #include <runtime/ui/imgui_drawer.h>
 #include <runtime/ui/immediate_drawer.h>
@@ -328,9 +325,6 @@ class RuntimeApp : public ui::WindowedApp, public ui::WindowListener, public ui:
   std::filesystem::path metadata_root_;
   std::unique_ptr<Runtime> runtime_;
   std::unique_ptr<ui::Window> window_;
-#if RT_PLATFORM_MAC
-  system::object_ref<system::XThread> main_thread_;
-#endif
   std::thread module_thread_;
   std::atomic<bool> shutting_down_{false};
   std::unique_ptr<ui::ImmediateDrawer> immediate_drawer_;

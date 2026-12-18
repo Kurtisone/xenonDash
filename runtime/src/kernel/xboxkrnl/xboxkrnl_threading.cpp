@@ -245,7 +245,6 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
     }
 
     RTKRNL_TRACE("[NtSuspendThread] handle={:08X} thread={}", uint32_t(handle), thread->name());
-#if RT_PLATFORM_LINUX || RT_PLATFORM_MAC
     auto* current_thread = XThread::GetCurrentThread();
     bool is_self_suspend = current_thread && current_thread == thread.get();
     if (is_self_suspend) {
@@ -255,9 +254,6 @@ u32 NtSuspendThread_entry(u32 handle, mapped_u32 suspend_count_ptr) {
     } else {
       result = thread->Suspend(&suspend_count);
     }
-#else
-    result = thread->Suspend(&suspend_count);
-#endif
   } else {
     RTKRNL_WARN("[NtSuspendThread] handle={:08X} NOT FOUND", uint32_t(handle));
     result = X_STATUS_INVALID_HANDLE;

@@ -2,15 +2,9 @@
 # Construit par tools/runtime.py (out/runtime) ; importé par cmake/xenondash_runtime.cmake.
 cmake_minimum_required(VERSION 3.25)
 
-if(APPLE)
-    set(RUNTIME_LANGUAGES C CXX OBJC OBJCXX)
-else()
-    set(RUNTIME_LANGUAGES C CXX)
-endif()
-
 project(Runtime
     VERSION 0.10.0
-    LANGUAGES ${RUNTIME_LANGUAGES}
+    LANGUAGES C CXX
     DESCRIPTION "Xbox 360 Recompilation SDK"
 )
 # Floor only: bump MAJOR.MINOR for API changes. Patch is derived from git tags
@@ -47,46 +41,22 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/runtime_helpers.cmake)
 
-if(APPLE)
-    # Keep app bundles and command-line launches able to find dylibs staged
-    # beside the executable.
-    list(APPEND CMAKE_INSTALL_RPATH
-        "@loader_path"
-        "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
-    )
-    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
-elseif(UNIX AND NOT APPLE)
-    # Keep installed binaries self-contained by resolving shared libs relative
-    # to the install prefix (for example, bin -> ../lib).
-    set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
-    list(APPEND CMAKE_INSTALL_RPATH
-        "$ORIGIN"
-        "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
-    )
-    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
-elseif(APPLE)
-    # Use loader-relative install names on macOS so installed binaries remain
-    # self-contained within the install prefix.
-    list(APPEND CMAKE_INSTALL_RPATH
-        "@loader_path"
-        "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
-    )
-    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+# Keep installed binaries self-contained by resolving shared libs relative
+# to the install prefix (for example, bin -> ../lib).
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+list(APPEND CMAKE_INSTALL_RPATH
+    "$ORIGIN"
+    "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
+)
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+
+# Enforce a Clang toolchain
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "Runtime requires the Clang compiler. Please set CMAKE_CXX_COMPILER to clang++")
 endif()
 
-# Enforce a Clang toolchain (LLVM Clang or Apple's Clang)
-if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
-    message(FATAL_ERROR "Runtime requires the Clang compiler (LLVM Clang or AppleClang). Please set CMAKE_CXX_COMPILER to clang++")
-endif()
-
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "18.0")
-        message(FATAL_ERROR "Runtime requires Clang 18 or newer (found ${CMAKE_CXX_COMPILER_VERSION})")
-    endif()
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
-    if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "16.0")
-        message(FATAL_ERROR "Runtime requires AppleClang 16 or newer / Xcode 16+ for C++23 support (found ${CMAKE_CXX_COMPILER_VERSION})")
-    endif()
+if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "18.0")
+    message(FATAL_ERROR "Runtime requires Clang 18 or newer (found ${CMAKE_CXX_COMPILER_VERSION})")
 endif()
 
 # Enforce x64 architecture
@@ -109,19 +79,15 @@ function(rt_config_postfix target)
         RELWITHDEBINFO_POSTFIX "${CMAKE_RELWITHDEBINFO_POSTFIX}")
 endfunction()
 
-if(NOT WIN32)
-    # Use appropriate code model based on architecture
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND NOT APPLE)
-        # Large code model on Linux x86_64 for linking with very large recompiled executables (35MB+).
-        # macOS uses small: the ld64 linker on macOS 15+ rejects text relocations produced
-        # by -mcmodel=large, and macOS maps binaries in the low address space so ±2GB is sufficient.
-        add_compile_options(-mcmodel=large)
-    else()
-        add_compile_options(-mcmodel=small)
-    endif()
-    # Position-independent code for all targets
-    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# Use appropriate code model based on architecture
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+    # Large code model on x86_64 for linking with very large recompiled executables (35MB+).
+    add_compile_options(-mcmodel=large)
+else()
+    add_compile_options(-mcmodel=small)
 endif()
+# Position-independent code for all targets
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Global compile options
 add_compile_options(
@@ -134,50 +100,23 @@ add_compile_options(
     -fno-char8_t
 )
 
-if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_compile_options(-msse4.1)
 endif()
 
-# Platform detection (supports AMD64 and ARM64)
+# Platform detection (Linux only; AMD64 and ARM64)
 set(RT_TARGET_PROCESSOR "${CMAKE_SYSTEM_PROCESSOR}")
-if(APPLE AND CMAKE_OSX_ARCHITECTURES)
-    list(LENGTH CMAKE_OSX_ARCHITECTURES RT_OSX_ARCH_COUNT)
-    if(RT_OSX_ARCH_COUNT GREATER 1)
-        message(FATAL_ERROR "Runtime macOS presets expect a single CMAKE_OSX_ARCHITECTURES value")
-    endif()
-    list(GET CMAKE_OSX_ARCHITECTURES 0 RT_TARGET_PROCESSOR)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Unsupported platform. Runtime supports Linux only.")
 endif()
-
-if(WIN32)
-    if(RT_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
-        set(RT_PLATFORM "win-amd64")
-    elseif(RT_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-        set(RT_PLATFORM "win-arm64")
-    else()
-        message(FATAL_ERROR "Unsupported Windows architecture: ${RT_TARGET_PROCESSOR}")
-    endif()
-    add_compile_definitions(RT_PLATFORM_WINDOWS=1)
-elseif(UNIX AND NOT APPLE)
-    if(RT_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
-        set(RT_PLATFORM "linux-amd64")
-    elseif(RT_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-        set(RT_PLATFORM "linux-arm64")
-    else()
-        set(RT_PLATFORM "linux-${RT_TARGET_PROCESSOR}")
-    endif()
-    add_compile_definitions(RT_PLATFORM_LINUX=1)
-elseif(APPLE)
-    if(RT_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
-        set(RT_PLATFORM "mac-amd64")
-    elseif(RT_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-        set(RT_PLATFORM "mac-arm64")
-    else()
-        set(RT_PLATFORM "mac-${RT_TARGET_PROCESSOR}")
-    endif()
-    add_compile_definitions(RT_PLATFORM_MAC=1)
+if(RT_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
+    set(RT_PLATFORM "linux-amd64")
+elseif(RT_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
+    set(RT_PLATFORM "linux-arm64")
 else()
-    message(FATAL_ERROR "Unsupported platform. Runtime supports Windows, Linux, and macOS only.")
+    set(RT_PLATFORM "linux-${RT_TARGET_PROCESSOR}")
 endif()
+add_compile_definitions(RT_PLATFORM_LINUX=1)
 
 # Build config as compile definition (multi-config generators don't know config at configure time)
 add_compile_definitions(RUNTIME_BUILD_CONFIG="$<CONFIG>")

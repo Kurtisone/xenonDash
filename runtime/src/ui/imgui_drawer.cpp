@@ -361,22 +361,6 @@ void ImGuiDrawer::SetupFonts() {
   io.Fonts->AddFontFromMemoryCompressedBase85TTF(kProggyTinyCompressedDataBase85, 10.0f,
                                                  &font_config, font_glyph_ranges);
 
-#if RT_PLATFORM_WIN32
-  // TODO(benvanik): jp font on other platforms?
-  // https://github.com/Koruri/kibitaki looks really good, but is 1.5MiB.
-  const char* jp_font_path = "C:\\Windows\\Fonts\\msgothic.ttc";
-  if (std::filesystem::exists(jp_font_path)) {
-    ImFontConfig jp_font_config;
-    jp_font_config.MergeMode = true;
-    jp_font_config.OversampleH = jp_font_config.OversampleV = 1;
-    jp_font_config.PixelSnapH = true;
-    jp_font_config.FontNo = 0;
-    io.Fonts->AddFontFromFileTTF(jp_font_path, 12.0f, &jp_font_config,
-                                 io.Fonts->GetGlyphRangesJapanese());
-  } else {
-    RTLOG_WARN("Unable to load Japanese font; JP characters will be boxes");
-  }
-#endif
 
   if (font_setup_) {
     font_setup_(io.Fonts);
@@ -449,47 +433,6 @@ void ImGuiDrawer::SetupFonts() {
     }
     return nullptr;
   };
-#if RT_PLATFORM_WIN32
-  // Helvetica family first (per-user font dir too - user-installed fonts land
-  // in %LOCALAPPDATA%, not C:\Windows\Fonts); Arial is a metric-compatible
-  // Helvetica clone every Windows ships, Segoe UI is the last resort.
-  std::string user_font_dir;
-  if (const char* local_appdata = std::getenv("LOCALAPPDATA")) {
-    user_font_dir = std::string(local_appdata) + "\\Microsoft\\Windows\\Fonts\\";
-  }
-  auto win_font_paths = [&user_font_dir](std::initializer_list<const char*> names) {
-    std::vector<std::string> paths;
-    for (const char* name : names) {
-      if (!user_font_dir.empty()) {
-        paths.push_back(user_font_dir + name);
-      }
-      paths.push_back(std::string("C:\\Windows\\Fonts\\") + name);
-    }
-    return paths;
-  };
-  if (!ui_font_) {
-    ui_font_ = add_first_available(win_font_paths(
-        {"HelveticaNowText-Regular.ttf", "HelveticaNowDisplay-Regular.ttf",
-         "HelveticaNow-Regular.ttf", "Helvetica.ttf", "HelveticaNeue.ttf", "arial.ttf",
-         "segoeui.ttf"}));
-  }
-  if (!ui_font_semibold_) {
-    ui_font_semibold_ = add_first_available(win_font_paths(
-        {"HelveticaNowText-Bold.ttf", "HelveticaNowDisplay-Bold.ttf", "HelveticaNow-Bold.ttf",
-         "Helvetica-Bold.ttf", "HelveticaNeue-Bold.ttf", "arialbd.ttf", "seguisb.ttf",
-         "segoeuib.ttf"}));
-  }
-#elif defined(__APPLE__)
-  if (!ui_font_) {
-    ui_font_ = add_first_available({"/System/Library/Fonts/Helvetica.ttc",
-                                    "/System/Library/Fonts/Supplemental/Arial.ttf"});
-  }
-  if (!ui_font_semibold_) {
-    ui_font_semibold_ =
-        add_first_available({"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-                             "/System/Library/Fonts/Helvetica.ttc"});
-  }
-#else
   if (!ui_font_) {
     ui_font_ = add_first_available(
         {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -504,7 +447,6 @@ void ImGuiDrawer::SetupFonts() {
          "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
          "/usr/share/fonts/noto/NotoSans-Bold.ttf"});
   }
-#endif
   if (!ui_font_) {
     RTLOG_WARN("No system UI font found; styled overlays use the default font");
   }

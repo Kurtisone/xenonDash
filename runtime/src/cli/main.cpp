@@ -107,11 +107,7 @@ int main(int argc, char** argv) {
         output_dir = fs::absolute(dump_output_dir);
       }
 
-#ifdef _WIN32
-      _putenv_s("RUNTIME_DUMP_XEX_IMAGE_DIR", output_dir.string().c_str());
-#else
       setenv("RUNTIME_DUMP_XEX_IMAGE_DIR", output_dir.string().c_str(), 1);
-#endif
 
       runtime::Runtime runtime(xex_path.parent_path(), {}, {}, output_dir);
       runtime::X_STATUS status = runtime.Setup(runtime::RuntimeConfig{

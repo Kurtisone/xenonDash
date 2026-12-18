@@ -17,9 +17,6 @@
 #include <string>
 
 #include <runtime/platform.h>
-#if RT_PLATFORM_WIN32
-#include <windows.h>
-#endif
 
 #include <fmt/format.h>
 #include <runtime/assert.h>
@@ -804,14 +801,12 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
     // Nom de cible CMake (« dash_xam ») : sous Linux le fichier est libdash_xam.so, à côté de l'exécutable
     // (dlopen ne complète ni le préfixe « lib » ni le suffixe).
     std::filesystem::path lib_path(recomp->shared_lib_name);
-#if !defined(_WIN32)
     if (!lib_path.has_extension() && !lib_path.has_parent_path()) {
       std::filesystem::path soname = "lib" + recomp->shared_lib_name + ".so";
       auto beside_exe = runtime::filesystem::GetExecutableFolder() / soname;
       std::error_code ec;
       lib_path = std::filesystem::exists(beside_exe, ec) ? beside_exe : soname;
     }
-#endif
     if (!library_local.Load(lib_path, runtime::platform::SymbolResolution::kImmediate)) {
       RTSYS_ERROR("Failed to load shared library for module '{}'", recomp->pe_name);
     } else {

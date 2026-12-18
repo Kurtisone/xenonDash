@@ -23,11 +23,6 @@
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xtypes.h>
 
-#if RT_PLATFORM_WIN32
-#include <windows.h>
-
-#include <bcrypt.h>
-#endif
 
 #include "bignum.h"
 #include "crypto/TinySHA1.hpp"

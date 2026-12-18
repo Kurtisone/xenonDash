@@ -36,11 +36,7 @@
 namespace {
 
 constexpr const char* kDefaultInputBackend =
-#if RT_PLATFORM_WIN32
-    "xinput";
-#else
     "sdl";
-#endif
 
 }  // namespace
 
@@ -646,14 +642,6 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
   auto input = std::make_unique<InputSystem>(nullptr);
 
   if (!tool_mode) {
-#if RT_PLATFORM_WIN32
-    if (RTCVAR_GET(input_backend) == "xinput") {
-      auto xinput_driver = std::make_unique<xinput::XinputInputDriver>(nullptr, 0);
-      if (xinput_driver->Setup() == X_STATUS_SUCCESS) {
-        input->AddDriver(std::move(xinput_driver));
-      }
-    }
-#endif
 
     if (RTCVAR_GET(input_backend) == "sdl") {
       auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);

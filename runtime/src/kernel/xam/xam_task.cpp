@@ -21,9 +21,6 @@
 #include <runtime/system/xthread.h>
 #include <runtime/system/xtypes.h>
 
-#if RT_PLATFORM_WIN32
-#include <runtime/platform.h>
-#endif
 
 #include <fmt/format.h>
 

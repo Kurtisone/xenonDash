@@ -50,10 +50,6 @@ Dst Reinterpret(const Src& RT_RESTRICT_VAR src) {
   return dst;
 }
 
-#if RT_PLATFORM_ANDROID
-void AndroidInitialize();
-void AndroidShutdown();
-#endif
 
 // Returns the native page size of the system, in bytes.
 // This should be ~4KiB.
@@ -121,25 +117,17 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out);
 // The memory must be freed with AlignedFree.
 template <typename T>
 inline T* AlignedAlloc(size_t alignment) {
-#if RT_PLATFORM_WIN32
-  return reinterpret_cast<T*>(_aligned_malloc(sizeof(T), alignment));
-#else
   void* ptr = nullptr;
   if (posix_memalign(&ptr, alignment, sizeof(T))) {
     return nullptr;
   }
   return reinterpret_cast<T*>(ptr);
-#endif
 }
 
 // Frees memory previously allocated with AlignedAlloc.
 template <typename T>
 void AlignedFree(T* ptr) {
-#if RT_PLATFORM_WIN32
-  _aligned_free(ptr);
-#else
   free(ptr);
-#endif
 }
 
 // Opaque file mapping handle.

@@ -22,14 +22,9 @@
 #include <runtime/platform.h>
 #include <runtime/ui/vulkan/instance.h>
 
-#if !RT_PLATFORM_WIN32
 #include <dlfcn.h>
-#endif
 #include <runtime/ui/vulkan/presenter.h>
 
-#if RT_PLATFORM_MAC
-#include "vulkan_moltenvk.h"
-#endif
 
 RTCVAR_DEFINE_BOOL(vulkan_log_debug_messages, false, "UI/Vulkan", "Log Vulkan debug messages");
 
@@ -58,36 +53,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   bool functions_loaded = true;
   bool loader_loaded = false;
-#if RT_PLATFORM_MAC
-  const MacOSVulkanRuntimePaths macos_runtime_paths = DetectMacOSVulkanRuntimePaths();
-  ConfigureMacOSVulkanEnvironment(macos_runtime_paths);
-
-  std::vector<std::filesystem::path> loader_candidates = macos_runtime_paths.loader_candidates;
-  loader_candidates.emplace_back(platform::lib_names::kVulkanLoader);
-  loader_candidates.emplace_back("libvulkan.dylib");
-  loader_candidates.emplace_back("libMoltenVK.dylib");
-
-  std::vector<std::string> attempted_loader_paths;
-  attempted_loader_paths.reserve(loader_candidates.size());
-  for (const std::filesystem::path& candidate : loader_candidates) {
-    if (candidate.empty()) {
-      continue;
-    }
-    attempted_loader_paths.push_back(candidate.string());
-    if (vulkan_instance->loader_.Load(candidate)) {
-      loader_loaded = true;
-      RTLOG_INFO("Loaded Vulkan runtime from {}", candidate.string());
-      break;
-    }
-  }
-  if (!loader_loaded) {
-    RTLOG_ERROR("Failed to load a Vulkan runtime on macOS");
-    for (const std::string& attempted_loader_path : attempted_loader_paths) {
-      RTLOG_ERROR("* tried {}", attempted_loader_path);
-    }
-    return nullptr;
-  }
-#else
   if (!g_loader_library_override) {
     loader_loaded = vulkan_instance->loader_.Load(platform::lib_names::kVulkanLoader);
     if (!loader_loaded) {
@@ -97,18 +62,12 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   } else {
     RTLOG_INFO("Using the app-provided Vulkan driver library");
   }
-#endif
 
-#if RT_PLATFORM_MAC || RT_PLATFORM_WIN32
-#define XE_VULKAN_LOAD_LOADER_FUNCTION(name) \
-  functions_loaded &= (ifn.name = vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
-#else
 #define XE_VULKAN_LOAD_LOADER_FUNCTION(name)                                                   \
   functions_loaded &=                                                                          \
       (ifn.name = g_loader_library_override                                                    \
                       ? reinterpret_cast<PFN_##name>(dlsym(g_loader_library_override, #name)) \
                       : vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
-#endif
   XE_VULKAN_LOAD_LOADER_FUNCTION(vkGetInstanceProcAddr);
   XE_VULKAN_LOAD_LOADER_FUNCTION(vkDestroyInstance);
 #undef XE_VULKAN_LOAD_LOADER_FUNCTION
@@ -174,21 +133,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     // #7.
     requested_extensions.emplace("VK_KHR_wayland_surface",
                                  &vulkan_instance->extensions_.ext_KHR_wayland_surface);
-#endif
-#ifdef VK_USE_PLATFORM_ANDROID_KHR
-    // #9.
-    requested_extensions.emplace("VK_KHR_android_surface",
-                                 &vulkan_instance->extensions_.ext_KHR_android_surface);
-#endif
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-    // #10.
-    requested_extensions.emplace("VK_KHR_win32_surface",
-                                 &vulkan_instance->extensions_.ext_KHR_win32_surface);
-#endif
-#ifdef VK_USE_PLATFORM_METAL_EXT
-    // #217.
-    requested_extensions.emplace("VK_EXT_metal_surface",
-                                 &vulkan_instance->extensions_.ext_EXT_metal_surface);
 #endif
   }
 
@@ -446,21 +390,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
   if (vulkan_instance->extensions_.ext_KHR_wayland_surface) {
 #include <runtime/ui/vulkan/functions/instance_khr_wayland_surface.inc>
-  }
-#endif
-#ifdef VK_USE_PLATFORM_ANDROID_KHR
-  if (vulkan_instance->extensions_.ext_KHR_android_surface) {
-#include <runtime/ui/vulkan/functions/instance_khr_android_surface.inc>
-  }
-#endif
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-  if (vulkan_instance->extensions_.ext_KHR_win32_surface) {
-#include <runtime/ui/vulkan/functions/instance_khr_win32_surface.inc>
-  }
-#endif
-#ifdef VK_USE_PLATFORM_METAL_EXT
-  if (vulkan_instance->extensions_.ext_EXT_metal_surface) {
-#include <runtime/ui/vulkan/functions/instance_ext_metal_surface.inc>
   }
 #endif
   if (vulkan_instance->extensions_.ext_KHR_surface) {

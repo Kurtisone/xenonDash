@@ -27,19 +27,8 @@
 #include <runtime/ui/flags.h>
 #include <runtime/ui/sdl_virtual_key.h>
 
-#if RT_PLATFORM_WIN32
-#include <runtime/ui/surface_win.h>
-#elif RT_PLATFORM_MAC
-#include <CoreFoundation/CoreFoundation.h>
-#include <SDL3/SDL_metal.h>
-
-#include <runtime/ui/surface_mac.h>
-#elif RT_PLATFORM_ANDROID
-#include <runtime/ui/surface_android.h>
-#else
 #include <X11/Xlib-xcb.h>
 #include <runtime/ui/surface_gnulinux.h>
-#endif
 
 namespace runtime::ui {
 
@@ -101,13 +90,8 @@ bool WindowSDL::OpenImpl() {
   // SDL window coordinates are physical pixels on Windows and X11. Cocoa
   // uses logical points and applies the backing scale itself.
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-#if RT_PLATFORM_MAC
-  int initial_width = int(GetDesiredLogicalWidth());
-  int initial_height = int(GetDesiredLogicalHeight());
-#else
   int initial_width = int(SizeToPhysical(GetDesiredLogicalWidth()));
   int initial_height = int(SizeToPhysical(GetDesiredLogicalHeight()));
-#endif
   sdl_window_ = SDL_CreateWindow(GetTitle().c_str(), initial_width, initial_height, flags);
   if (!sdl_window_) {
     RTLOG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
@@ -122,11 +106,6 @@ bool WindowSDL::OpenImpl() {
     ApplyFullscreenModeNow();
     SDL_SetWindowFullscreen(sdl_window_, true);
   }
-#if RT_PLATFORM_MAC
-  CFPreferencesSetAppValue(CFSTR("ApplePressAndHoldEnabled"), kCFBooleanFalse,
-                           kCFPreferencesCurrentApplication);
-  CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
-#endif
   // SDL3 requires explicit opt in for text input events. Reapplied from the
   // desired state so a reopened window comes back with the state it had.
   ApplyTextInputActiveNow();
@@ -177,15 +156,7 @@ void WindowSDL::DestroySDLWindow() {
 }
 
 void* WindowSDL::GetNativeWindowHandle() const {
-#if RT_PLATFORM_WIN32
-  if (!sdl_window_) {
-    return nullptr;
-  }
-  return SDL_GetPointerProperty(SDL_GetWindowProperties(sdl_window_),
-                                SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-#else
   return nullptr;
-#endif
 }
 
 bool WindowSDL::SetRelativeMouseMode(bool enable) {
@@ -293,12 +264,8 @@ void WindowSDL::ApplyNewDesiredLogicalSize() {
                        (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
     return;
   }
-#if RT_PLATFORM_MAC
-  SDL_SetWindowSize(sdl_window_, int(GetDesiredLogicalWidth()), int(GetDesiredLogicalHeight()));
-#else
   SDL_SetWindowSize(sdl_window_, int(SizeToPhysical(GetDesiredLogicalWidth())),
                     int(SizeToPhysical(GetDesiredLogicalHeight())));
-#endif
 }
 
 void WindowSDL::CenterOnConfiguredDisplay() {
@@ -439,38 +406,6 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
   if (!sdl_window_) {
     return nullptr;
   }
-#if RT_PLATFORM_WIN32
-  SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);
-  if (allowed_types & Surface::kTypeFlag_Win32Hwnd) {
-    HWND hwnd = static_cast<HWND>(
-        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-    HINSTANCE hinstance = static_cast<HINSTANCE>(
-        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr));
-    if (hwnd) {
-      return std::make_unique<Win32HwndSurface>(hinstance, hwnd);
-    }
-  }
-#elif RT_PLATFORM_MAC
-  if (allowed_types & Surface::kTypeFlag_CAMetalLayer) {
-    SDL_MetalView metal_view = SDL_Metal_CreateView(sdl_window_);
-    if (metal_view) {
-      void* layer = SDL_Metal_GetLayer(metal_view);
-      if (layer) {
-        return std::make_unique<CAMetalLayerSurface>(sdl_window_, metal_view, layer);
-      }
-      SDL_Metal_DestroyView(metal_view);
-    }
-  }
-#elif RT_PLATFORM_ANDROID
-  if (allowed_types & Surface::kTypeFlag_AndroidNativeWindow) {
-    auto* native_window = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
-        SDL_GetWindowProperties(sdl_window_), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
-    if (native_window) {
-      android_native_window_ = native_window;
-      return std::make_unique<AndroidNativeWindowSurface>(native_window);
-    }
-  }
-#else
   SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);
   if (allowed_types & Surface::kTypeFlag_WaylandSurface) {
     auto* wl_display_ptr = static_cast<struct wl_display*>(
@@ -490,7 +425,6 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
       return std::make_unique<XcbWindowSurface>(XGetXCBConnection(display), x11_window);
     }
   }
-#endif
   return nullptr;
 }
 
@@ -508,62 +442,9 @@ void WindowSDL::RequestPaintImpl() {
 
 void WindowSDL::HandlePaintEvent() {
   paint_pending_.store(false, std::memory_order_release);
-#if RT_PLATFORM_ANDROID
-  SyncAndroidSurface();
-#endif
   OnPaint();
 }
 
-#if RT_PLATFORM_ANDROID
-void WindowSDL::OnAndroidEnterBackground() {
-  // The native window is about to go away: stop presenting to it.
-  android_in_background_ = true;
-  if (HasSurface()) {
-    OnSurfaceChanged(false);
-  }
-  android_native_window_ = nullptr;
-}
-
-void WindowSDL::OnAndroidEnterForeground() {
-  android_in_background_ = false;
-  SyncAndroidSurface();
-  // The new surface may only arrive after the resume, and nothing paints
-  // while there is no surface: poll for it for a few seconds.
-  android_resume_checks_.store(50, std::memory_order_relaxed);
-  SDL_AddTimer(100, AndroidResumeTimerCallback, this);
-}
-
-uint32_t WindowSDL::AndroidResumeTimerCallback(void* userdata, SDL_TimerID timer_id,
-                                               uint32_t interval) {
-  (void)timer_id;
-  auto* window = static_cast<WindowSDL*>(userdata);
-  if (window->android_resume_checks_.fetch_sub(1, std::memory_order_relaxed) <= 1) {
-    return 0;
-  }
-  // Runs on SDL's timer thread; the check itself happens on the UI thread.
-  SDL_Event event{};
-  event.type = window->sdl_app_context().paint_event_type();
-  event.user.windowID = window->sdl_window_id_;
-  SDL_PushEvent(&event);
-  return interval;
-}
-
-void WindowSDL::SyncAndroidSurface() {
-  if (android_in_background_ || !sdl_window_ || phase() != Phase::kOpen) {
-    return;
-  }
-  void* native_window = SDL_GetPointerProperty(SDL_GetWindowProperties(sdl_window_),
-                                               SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
-  if (!native_window || (native_window == android_native_window_ && HasSurface())) {
-    return;
-  }
-  RTLOG_INFO("Android: attaching the presenter to the new native window");
-  OnSurfaceChanged(true);
-  if (HasSurface()) {
-    android_resume_checks_.store(0, std::memory_order_relaxed);
-  }
-}
-#endif
 
 void WindowSDL::HandleWindowEvent(SDL_Event& event) {
   WindowDestructionReceiver destruction_receiver(this);
@@ -577,15 +458,8 @@ void WindowSDL::HandleWindowEvent(SDL_Event& event) {
       // only (mirrors the Win32 WM_SIZE handling).
       SDL_WindowFlags flags = SDL_GetWindowFlags(sdl_window_);
       if (!(flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
-#if RT_PLATFORM_MAC
-        // Cocoa reports the client size in logical points. Converting it from
-        // the backing DPI a second time would halve the desired size on Retina
-        // displays.
-        OnDesiredLogicalSizeUpdate(uint32_t(event.window.data1), uint32_t(event.window.data2));
-#else
         OnDesiredLogicalSizeUpdate(SizeToLogical(uint32_t(event.window.data1)),
                                    SizeToLogical(uint32_t(event.window.data2)));
-#endif
       }
       break;
     }

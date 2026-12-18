@@ -9,40 +9,38 @@ if(NOT RUNTIME_ENABLE_FIDELITYFX)
 endif()
 
 # ── Dependency validation ────────────────────────────────────────────────
-if(NOT WIN32)
-    find_package(Vulkan QUIET)
-    if(NOT Vulkan_FOUND)
+find_package(Vulkan QUIET)
+if(NOT Vulkan_FOUND)
+    message(WARNING
+        "RUNTIME_ENABLE_FIDELITYFX requires the Vulkan SDK but it was not found.\n"
+        "Install the LunarG Vulkan SDK: https://vulkan.lunarg.com/sdk/home\n"
+        "Disabling FidelityFX.")
+    set(RUNTIME_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
+    return()
+elseif(Vulkan_VERSION VERSION_LESS "1.3.250")
+    message(WARNING
+        "RUNTIME_ENABLE_FIDELITYFX requires Vulkan SDK >= 1.3.250 "
+        "(found ${Vulkan_VERSION}).\n"
+        "Update via: https://vulkan.lunarg.com/sdk/home\n"
+        "Disabling FidelityFX.")
+    set(RUNTIME_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
+    return()
+else()
+    find_program(_runtime_glslc glslc)
+    find_program(_runtime_glslang glslangValidator)
+    if(NOT _runtime_glslc AND NOT _runtime_glslang)
         message(WARNING
-            "RUNTIME_ENABLE_FIDELITYFX requires the Vulkan SDK but it was not found.\n"
-            "Install the LunarG Vulkan SDK: https://vulkan.lunarg.com/sdk/home\n"
+            "RUNTIME_ENABLE_FIDELITYFX requires Vulkan shader tools "
+            "(glslc or glslangValidator) but neither was found.\n"
+            "Install the full LunarG Vulkan SDK: https://vulkan.lunarg.com/sdk/home\n"
             "Disabling FidelityFX.")
         set(RUNTIME_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
-        return()
-    elseif(Vulkan_VERSION VERSION_LESS "1.3.250")
-        message(WARNING
-            "RUNTIME_ENABLE_FIDELITYFX requires Vulkan SDK >= 1.3.250 "
-            "(found ${Vulkan_VERSION}).\n"
-            "Update via: https://vulkan.lunarg.com/sdk/home\n"
-            "Disabling FidelityFX.")
-        set(RUNTIME_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
-        return()
-    else()
-        find_program(_runtime_glslc glslc)
-        find_program(_runtime_glslang glslangValidator)
-        if(NOT _runtime_glslc AND NOT _runtime_glslang)
-            message(WARNING
-                "RUNTIME_ENABLE_FIDELITYFX requires Vulkan shader tools "
-                "(glslc or glslangValidator) but neither was found.\n"
-                "Install the full LunarG Vulkan SDK: https://vulkan.lunarg.com/sdk/home\n"
-                "Disabling FidelityFX.")
-            set(RUNTIME_ENABLE_FIDELITYFX OFF CACHE BOOL "" FORCE)
-            unset(_runtime_glslc CACHE)
-            unset(_runtime_glslang CACHE)
-            return()
-        endif()
         unset(_runtime_glslc CACHE)
         unset(_runtime_glslang CACHE)
+        return()
     endif()
+    unset(_runtime_glslc CACHE)
+    unset(_runtime_glslang CACHE)
 endif()
 
 # ── Fetch FidelityFX SDK ─────────────────────────────────────────────────
@@ -66,11 +64,7 @@ set(FFX_API_BACKEND VK_X64 CACHE STRING "" FORCE)
 
 # ── Build FidelityFX ─────────────────────────────────────────────────────
 set(FFX_API_ENABLE_FRAMEGEN_PROVIDER OFF CACHE BOOL "" FORCE)
-if(WIN32)
-    set(FFX_API_AUTO_COMPILE_SHADERS ON CACHE BOOL "" FORCE)
-else()
-    set(FFX_API_AUTO_COMPILE_SHADERS OFF CACHE BOOL "" FORCE)
-endif()
+set(FFX_API_AUTO_COMPILE_SHADERS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${fidelityfx_SOURCE_DIR}/ffx-api" "${fidelityfx_BINARY_DIR}/ffx-api" EXCLUDE_FROM_ALL)
 
 # The upstream FidelityFX targets expose source-tree include paths in

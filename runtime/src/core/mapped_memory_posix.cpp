@@ -23,17 +23,10 @@
 // macOS off_t is 64-bit and provides no *64 large-file variants; the base
 // names already are the large-file interfaces. Linux still ships legacy 32-bit
 // off_t on some distributions, so keep the explicit *64 forms there.
-#if defined(__APPLE__)
-using rt_stat64_t = struct stat;
-using rt_off64_t = off_t;
-#define rt_fstat64 fstat
-#define rt_ftruncate64 ftruncate
-#else
 using rt_stat64_t = struct stat64;
 using rt_off64_t = off64_t;
 #define rt_fstat64 fstat64
 #define rt_ftruncate64 ftruncate64
-#endif
 
 namespace runtime::memory {
 
@@ -121,26 +114,6 @@ std::unique_ptr<MappedMemory> MappedMemory::Open(const std::filesystem::path& pa
   return PosixMappedMemory::WrapFileDescriptor(file_descriptor, mode, offset, length);
 }
 
-#if RT_PLATFORM_ANDROID
-std::unique_ptr<MappedMemory> MappedMemory::OpenForAndroidContentUri(const std::string_view uri,
-                                                                     Mode mode, size_t offset,
-                                                                     size_t length) {
-  const char* open_mode = nullptr;
-  switch (mode) {
-    case Mode::kRead:
-      open_mode = "r";
-      break;
-    case Mode::kReadWrite:
-      open_mode = "rw";
-      break;
-  }
-  int file_descriptor = runtime::filesystem::OpenAndroidContentFileDescriptor(uri, open_mode);
-  if (file_descriptor < 0) {
-    return nullptr;
-  }
-  return PosixMappedMemory::WrapFileDescriptor(file_descriptor, mode, offset, length);
-}
-#endif  // RT_PLATFORM_ANDROID
 
 std::unique_ptr<ChunkedMappedMemoryWriter> ChunkedMappedMemoryWriter::Open(
     const std::filesystem::path& path, size_t chunk_size, bool low_address_space) {

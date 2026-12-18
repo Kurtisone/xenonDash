@@ -1,9 +1,6 @@
 #include <runtime/math.h>
 #include <runtime/platform.h>
 
-#if RT_PLATFORM_WIN32
-static_assert(false, "This file is non-MSVC only");
-#endif
 
 namespace runtime {
 

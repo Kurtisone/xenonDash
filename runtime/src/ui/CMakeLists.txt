@@ -42,7 +42,6 @@ set(RTUI_OVERLAY_SOURCES
 # Vulkan UI backend
 set(RTUI_VULKAN_SOURCES
     vulkan/linked_type_descriptor_set_allocator.cpp
-    vulkan/vulkan_moltenvk.cpp
     vulkan/single_layout_descriptor_set_pool.cpp
     vulkan/spirv_tools_context.cpp
     vulkan/ui_samplers.cpp
@@ -58,22 +57,9 @@ set(RTUI_VULKAN_SOURCES
 )
 
 # Platform-specific sources (windowing itself is SDL3, platform-independent)
-if(WIN32)
-    set(RTUI_PLATFORM_SOURCES
-        surface_win.cpp
-    )
-elseif(APPLE)
-    set(RTUI_PLATFORM_SOURCES
-        surface_mac.cpp
-    )
-elseif(ANDROID)
-    # surface_android.h is header-only.
-    set(RTUI_PLATFORM_SOURCES)
-else()
-    set(RTUI_PLATFORM_SOURCES
-        surface_gnulinux.cpp
-    )
-endif()
+set(RTUI_PLATFORM_SOURCES
+    surface_gnulinux.cpp
+)
 
 # Combine sources
 set(RTUI_SOURCES
@@ -134,29 +120,18 @@ if(RUNTIME_USE_VULKAN)
     )
 endif()
 
-# Platform-specific dependencies
-if(ANDROID)
-    target_link_libraries(rtui PUBLIC android log)
-elseif(UNIX AND NOT APPLE)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(X11_XCB REQUIRED x11-xcb)
-    # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every
-    # Linux build.
-    pkg_check_modules(WAYLAND REQUIRED wayland-client)
+# Linux dependencies
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(X11_XCB REQUIRED x11-xcb)
+# Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every
+# Linux build.
+pkg_check_modules(WAYLAND REQUIRED wayland-client)
 
-    target_include_directories(rtui PUBLIC
-        ${X11_XCB_INCLUDE_DIRS}
-        ${WAYLAND_INCLUDE_DIRS}
-    )
-    target_link_libraries(rtui PUBLIC
-        ${X11_XCB_LIBRARIES}
-        ${WAYLAND_LIBRARIES}
-    )
-elseif(APPLE)
-    target_link_libraries(rtui PRIVATE "-framework CoreFoundation")
-endif()
-
-if(WIN32)
-    target_link_libraries(rtui PUBLIC dxgi dxguid)
-endif()
-
+target_include_directories(rtui PUBLIC
+    ${X11_XCB_INCLUDE_DIRS}
+    ${WAYLAND_INCLUDE_DIRS}
+)
+target_link_libraries(rtui PUBLIC
+    ${X11_XCB_LIBRARIES}
+    ${WAYLAND_LIBRARIES}
+)

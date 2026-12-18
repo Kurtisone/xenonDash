@@ -14,21 +14,9 @@
 #include <runtime/platform.h>
 #include <cstddef>
 
-#if RT_PLATFORM_ANDROID
-// Bionic has no ucontext switching: fibers switch stacks with a small
-// assembly routine instead (fiber_posix.cpp).
-#include <cstdint>
-#include <vector>
-#elif RT_PLATFORM_LINUX || RT_PLATFORM_MAC
-#if RT_PLATFORM_MAC && !defined(_XOPEN_SOURCE)
-// Darwin hides the deprecated ucontext APIs unless _XOPEN_SOURCE is defined
-// before including <ucontext.h>.
-#define _XOPEN_SOURCE 700
-#endif
 #include <ucontext.h>
 #include <cstdint>
 #include <vector>
-#endif
 
 namespace runtime::thread {
 
@@ -58,23 +46,13 @@ struct Fiber {
  private:
   static thread_local Fiber* tls_current_;
 
-#if RT_PLATFORM_WIN32
-  void* handle_ = nullptr;
-  bool is_thread_fiber_ = false;
-#elif RT_PLATFORM_LINUX || RT_PLATFORM_MAC
-#if RT_PLATFORM_ANDROID
-  // Saved stack pointer; the callee-saved registers are on that stack.
-  void* stack_pointer_ = nullptr;
-#else
   ucontext_t context_{};
-#endif
   std::vector<uint8_t> stack_;
   void (*entry_)(void*) = nullptr;
   void* arg_ = nullptr;
   bool is_thread_fiber_ = false;
 
   static void Trampoline();
-#endif
 };
 
 }  // namespace runtime::thread
