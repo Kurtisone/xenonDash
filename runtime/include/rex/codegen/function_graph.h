@@ -71,6 +71,7 @@ class FunctionGraph {
   // linear instead of (adds x functions) - GapFill adds tens of thousands.
   void beginDeferredAddNotifications();
   void flushDeferredAddNotifications();
+  bool deferringAddNotifications() const { return deferAddNotifications_; }
 
   // Add a resolved import as a callable function with __imp__ name
   // Address is the thunk address that bl instructions target

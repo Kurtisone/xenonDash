@@ -183,35 +183,40 @@ def run_loop(rexglue, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
             continue
         final_warn = "\n".join(l for l in out.splitlines() if l.startswith("Unresolved"))
         init = os.path.join(gen_dir, init_name)
-        cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), image.path, f"{image.base:X}", init,
-                               f"{ts:X}", f"{te:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
-        cpath = os.path.join(log_dir, "ptr_candidates.toml")
-        open(cpath, "w").write(cand)
-        kept = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "filter_inside.py"), gen_dir, cpath],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
-        new = {}
-        for line in kept.splitlines():
-            m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
-            if m and int(m.group(1), 16) not in unresolved and int(m.group(1), 16) not in ptr \
-                    and int(m.group(1), 16) not in cont:
-                new[int(m.group(1), 16)] = int(m.group(2), 16)
-        # candidats dont la reference est un POINTEUR DE DONNEES (vtable, table de rappels) : fonctions meme situes dans une fonction
-        # generee (blocs partages, queues communes) ; mesure sur Skate : 26 vrais pour 2 faux. Les refs lis/addi du code restent filtrees
-        # (1045 faux pour 70 vrais).
         text_lo, text_hi = ts, te
-        for line in cand.splitlines():
-            m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
-            if m:
-                a_, r_ = int(m.group(1), 16), int(m.group(2), 16)
-                if not (text_lo <= r_ < text_hi) and a_ not in unresolved and a_ not in ptr and a_ not in cont and a_ not in extra:
-                    new.setdefault(a_, r_)
         # les branchements conditionnels non resolus ne sont signales qu'avec un prefixe de journal : non ramasses, ils restaient
         # des REX_FATAL dans le jeu construit (Kinect Adventures! : 4 sites)
         targets = {int(m.group(1), 16): int(m.group(2), 16)
                    for m in re.finditer(rf"Unresolved (?:b target|conditional branch to) {ADDR} from {ADDR}", out)}
         known = {int(a, 16) for a in re.findall(r"\{ 0x([0-9A-F]{8}), ", open(init).read())}
-        known |= set(unresolved) | set(ptr) | set(cont) | set(new) | set(extra) | set(rexcrt.values())
+        known |= set(unresolved) | set(ptr) | set(cont) | set(extra) | set(rexcrt.values())
         newc = close_continuations(image.data, image.base, targets, known, text_lo, text_hi)
+        new = {}
+        # Defaut : outils pointeurs a chaque passe (sortie identique a l'octet a l'ancien ordre, Crackdown + KA 15/12).
+        # XD_CODEGEN_PTR_LAST=1 : seulement a la derniere passe (−21 s sur KA, outils sans resultat) ; ⚠ un candidat trouve apres des
+        # continuations arrive une passe plus tard (Crackdown : 3 passes, 17 fonctions changent de fichier, sortie non identique).
+        if not (newc and os.environ.get("XD_CODEGEN_PTR_LAST")):
+            cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), image.path, f"{image.base:X}", init,
+                                   f"{ts:X}", f"{te:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+            cpath = os.path.join(log_dir, "ptr_candidates.toml")
+            open(cpath, "w").write(cand)
+            kept = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "filter_inside.py"), gen_dir, cpath],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+            new = {}
+            for line in kept.splitlines():
+                m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
+                if m and int(m.group(1), 16) not in unresolved and int(m.group(1), 16) not in ptr \
+                        and int(m.group(1), 16) not in cont:
+                    new[int(m.group(1), 16)] = int(m.group(2), 16)
+            # candidats dont la reference est un POINTEUR DE DONNEES (vtable, table de rappels) : fonctions meme situes dans une fonction
+            # generee (blocs partages, queues communes) ; mesure sur Skate : 26 vrais pour 2 faux. Les refs lis/addi du code restent filtrees
+            # (1045 faux pour 70 vrais).
+            for line in cand.splitlines():
+                m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
+                if m:
+                    a_, r_ = int(m.group(1), 16), int(m.group(2), 16)
+                    if not (text_lo <= r_ < text_hi) and a_ not in unresolved and a_ not in ptr and a_ not in cont and a_ not in extra:
+                        new.setdefault(a_, r_)
         log(f"  fonctions par pointeur : {len(new)} nouvelles ; continuations : {len(newc)}")
         if not new and not newc:
             n_fn = len(re.findall(r"\{ 0x[0-9A-F]{8}, sub_", open(init).read()))
