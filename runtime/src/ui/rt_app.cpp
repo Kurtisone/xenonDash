@@ -291,10 +291,8 @@ RTCVAR_DEFINE_BOOL(advanced_settings_overlay_enabled, false, "UI/Advanced",
     .debug_only();
 
 RTCVAR_DEFINE_STRING(gpu_backend, "auto", "GPU",
-                      "Graphics API used for rendering (auto, d3d12, vulkan). Auto prefers "
-                      "Direct3D 12 when available. Applied at startup; when the selected API "
-                      "fails to initialize, any other compiled-in backend is tried.")
-    .allowed({"auto", "d3d12", "vulkan"})
+                      "Graphics API used for rendering (auto, vulkan). Applied at startup.")
+    .allowed({"auto", "vulkan"})
     .lifecycle(runtime::cvar::Lifecycle::kRequiresRestart);
 
 RTCVAR_DEFINE_BOOL(quit_dialog, false, "UI",
@@ -701,24 +699,10 @@ bool RuntimeApp::SetupPresentation() {
 
   OnPreSetup(config_);
 
-  // Candidate plugin backends in preference order. The gpu_backend cvar
-  // (already loaded from the config/settings files by SetupEnvironment) puts
-  // the requested API first; "auto" prefers Direct3D 12 where it exists. When
-  // the first candidate fails to come up, the next one is tried.
-  std::vector<const char*> backends;
+  // Candidate plugin backends: Vulkan only. The gpu_backend cvar is kept for
+  // configs that set it ("auto" or "vulkan").
+  std::vector<const char*> backends = {"vulkan"};
   const std::string requested = RTCVAR_GET(gpu_backend);
-#if RT_PLATFORM_WIN32
-  if (requested == "vulkan") {
-    backends = {"vulkan", "d3d12"};
-  } else {
-    backends = {"d3d12", "vulkan"};
-  }
-#else
-  if (requested == "d3d12") {
-    RTLOG_WARN("gpu_backend=d3d12 is not available on this platform; using vulkan");
-  }
-  backends = {"vulkan"};
-#endif
 
   const bool plugin_graphics = !config_.graphics && !config_.gpu_plugin.empty();
   size_t backend_index = 0;

@@ -87,15 +87,6 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_DATADIR}/runtime
 )
 
-# Install DXC API headers (vendored, for D3D12 backend)
-if(RUNTIME_USE_D3D12)
-    install(FILES
-        thirdparty/dxc/include/DxbcConverter.h
-        thirdparty/dxc/include/dxcapi.h
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dxc
-    )
-endif()
-
 if(APPLE AND RUNTIME_USE_VULKAN)
     install(FILES "$<TARGET_FILE:Vulkan::Loader>"
         DESTINATION ${CMAKE_INSTALL_LIBDIR}

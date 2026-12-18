@@ -57,20 +57,6 @@ set(RTUI_VULKAN_SOURCES
     vulkan/vulkan_util.cpp
 )
 
-# D3D12 UI backend
-if(RUNTIME_USE_D3D12)
-    set(RTUI_D3D12_SOURCES
-        d3d12/d3d12_cpu_descriptor_pool.cpp
-        d3d12/d3d12_descriptor_heap_pool.cpp
-        d3d12/d3d12_immediate_drawer.cpp
-        d3d12/d3d12_presenter.cpp
-        d3d12/d3d12_provider.cpp
-        d3d12/d3d12_submission_tracker.cpp
-        d3d12/d3d12_upload_buffer_pool.cpp
-        d3d12/d3d12_util.cpp
-    )
-endif()
-
 # Platform-specific sources (windowing itself is SDL3, platform-independent)
 if(WIN32)
     set(RTUI_PLATFORM_SOURCES
@@ -98,10 +84,6 @@ set(RTUI_SOURCES
 
 if(RUNTIME_USE_VULKAN)
     list(APPEND RTUI_SOURCES ${RTUI_VULKAN_SOURCES})
-endif()
-
-if(RUNTIME_USE_D3D12)
-    list(APPEND RTUI_SOURCES ${RTUI_D3D12_SOURCES})
 endif()
 
 add_library(rtui OBJECT ${RTUI_SOURCES})
@@ -140,10 +122,6 @@ if(TARGET amd_fidelityfx_vk)
     target_link_libraries(rtui PRIVATE amd_fidelityfx_vk)
     set(RTUI_HAS_FIDELITYFX_RUNTIME ON)
 endif()
-if(TARGET amd_fidelityfx_dx12)
-    target_link_libraries(rtui PRIVATE amd_fidelityfx_dx12)
-    set(RTUI_HAS_FIDELITYFX_RUNTIME ON)
-endif()
 if(RTUI_HAS_FIDELITYFX_RUNTIME)
     target_compile_definitions(rtui PRIVATE RT_HAS_FIDELITYFX_RUNTIME=1)
 endif()
@@ -180,10 +158,5 @@ endif()
 
 if(WIN32)
     target_link_libraries(rtui PUBLIC dxgi dxguid)
-endif()
-
-# D3D12 backend dependencies (dxgi/dxguid linked unconditionally on Windows above)
-if(RUNTIME_USE_D3D12)
-    target_link_libraries(rtui PUBLIC dxc-headers)
 endif()
 

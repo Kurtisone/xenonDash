@@ -32,26 +32,11 @@ if(RUNTIME_ENABLE_PERF_COUNTERS)
     add_compile_definitions(RUNTIME_ENABLE_PERF_COUNTERS)
 endif()
 
-# Graphics backend selection
-# D3D12: Windows only, ON by default.
-# Vulkan: Cross-platform, ON by default everywhere. Windows builds both
-# backends by default; the active one is chosen at runtime (gpu_backend cvar).
-if(WIN32)
-    option(RUNTIME_USE_D3D12  "Enable D3D12 graphics backend" ON)
-    option(RUNTIME_USE_VULKAN "Enable Vulkan graphics backend" ON)
-else()
-    set(RUNTIME_USE_D3D12 OFF)
-    option(RUNTIME_USE_VULKAN "Enable Vulkan graphics backend" ON)
-endif()
+# Graphics backend: Vulkan only.
+option(RUNTIME_USE_VULKAN "Enable Vulkan graphics backend" ON)
 
-if(NOT RUNTIME_USE_D3D12 AND NOT RUNTIME_USE_VULKAN)
-    message(FATAL_ERROR "At least one graphics backend must be enabled (RUNTIME_USE_D3D12 or RUNTIME_USE_VULKAN)")
-endif()
-
-if (RUNTIME_ENABLE_FIDELITYFX AND
-    NOT (RUNTIME_USE_VULKAN OR RUNTIME_USE_D3D12))
-    message(FATAL_ERROR
-        "RUNTIME_ENABLE_FIDELITYFX requires at least one graphics backend")
+if(NOT RUNTIME_USE_VULKAN)
+    message(FATAL_ERROR "RUNTIME_USE_VULKAN must be ON (Vulkan is the only graphics backend)")
 endif()
 
 # Root of the SDK source tree
@@ -295,7 +280,7 @@ message(STATUS "  Compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSIO
 message(STATUS "  Configurations: ${CMAKE_CONFIGURATION_TYPES}")
 message(STATUS "  Output Dir: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 message(STATUS "  C++ Standard: C++${CMAKE_CXX_STANDARD}")
-message(STATUS "  Graphics: D3D12=${RUNTIME_USE_D3D12} Vulkan=${RUNTIME_USE_VULKAN}")
+message(STATUS "  Graphics: Vulkan=${RUNTIME_USE_VULKAN}")
 message(STATUS "  FidelityFX: ${RUNTIME_ENABLE_FIDELITYFX}")
 message(STATUS "  Tracy: ${RUNTIME_ENABLE_TRACY}")
 message(STATUS "  Perf Counters: ${RUNTIME_ENABLE_PERF_COUNTERS}")

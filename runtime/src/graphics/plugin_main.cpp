@@ -15,9 +15,6 @@
 #include <runtime/logging.h>
 #include <runtime/system/gpu_plugin.h>
 
-#if RT_HAS_D3D12
-#include <runtime/graphics/d3d12/graphics_system.h>
-#endif
 #if RT_HAS_VULKAN
 #include <runtime/graphics/vulkan/graphics_system.h>
 #endif
@@ -61,11 +58,6 @@ extern "C" RT_GPU_PLUGIN_EXPORT runtime::system::IGraphicsSystem* rt_gpu_create(
   }
 
   std::string_view backend = info->backend ? info->backend : "any";
-#if RT_HAS_D3D12
-  if (backend == "any" || backend == "d3d12") {
-    return new runtime::graphics::d3d12::D3D12GraphicsSystem();
-  }
-#endif
 #if RT_HAS_VULKAN
   if (backend == "any" || backend == "vulkan") {
     return new runtime::graphics::vulkan::VulkanGraphicsSystem();

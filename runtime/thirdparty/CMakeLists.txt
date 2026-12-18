@@ -309,16 +309,6 @@ endif()
 add_subdirectory(sdl3)
 
 #=============================================================================
-# DXC API headers (vendored from DirectXShaderCompiler, runtime-loaded)
-#=============================================================================
-if(RUNTIME_USE_D3D12)
-    add_library(dxc-headers INTERFACE)
-    target_include_directories(dxc-headers INTERFACE
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/dxc/include>
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/dxc>)
-endif()
-
-#=============================================================================
 # SPIR-V toolchain (only when Vulkan backend is enabled)
 #=============================================================================
 if(RUNTIME_USE_VULKAN)

@@ -55,7 +55,7 @@ CODEGEN_SKIP_DIRS = ["src/audio", "src/graphics", "src/input", "src/ui", "src/sy
                      "include/runtime/audio", "include/runtime/graphics", "include/runtime/input", "include/runtime/ui"]
 CODEGEN_SKIP_THIRDPARTY = {"FFmpeg", "ffmpeg-overlay", "sdl3", "imgui", "glslang", "spirv-tools", "spirv-headers",
                            "vulkan-headers", "vulkan-memory-allocator", "tracy",
-                           "renderdoc", "dxbc", "dxc", "stb", "libmspack", "catch2"}
+                           "renderdoc", "stb", "libmspack", "catch2"}
 # Fichiers du codegen sans effet sur le code d'un jeu (commande `runtime recompile-tests` des tests du runtime)
 CODEGEN_SKIP_FILES = {"src/cli/commands/test_recompiler.cpp"}
 HASH_SUFFIXES_SKIP = (".pyc", ".md")
