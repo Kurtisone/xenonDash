@@ -32,6 +32,7 @@
 #include <runtime/ui/overlay/fps_overlay.h>
 #include <runtime/ui/overlay/quit_overlay.h>
 #include <runtime/ui/overlay/settings_overlay.h>
+#include <runtime/ui/overlay/simple_settings_overlay.h>
 #include <runtime/audio/audio_system.h>
 #include <runtime/audio/sdl/sdl_audio_system.h>
 #include <runtime/input/input_system.h>
@@ -863,6 +864,16 @@ void RuntimeApp::SetupOverlays(runtime::ui::Presenter* presenter, runtime::ui::I
     } else {
       settings_overlay_ = std::make_unique<ui::SettingsDialog>(imgui_drawer_.get(), config_path_);
     }
+  });
+  // F11 : fenêtré -> sans bordures -> plein écran exclusif -> fenêtré ; appliqué à chaud (cvars `fullscreen*`) et persisté.
+  runtime::ui::RegisterBind("bind_window_mode", "F11", "Cycle window mode (windowed, borderless, fullscreen)", [this] {
+    const bool full = RTCVAR_GET(fullscreen);
+    const bool exclusive = RTCVAR_GET(fullscreen_exclusive);
+    const int next = !full ? 1 : (!exclusive ? 2 : 0);
+    runtime::cvar::SetFlagByName("fullscreen_exclusive", next == 2 ? "true" : "false");
+    runtime::cvar::SetFlagByName("fullscreen", next != 0 ? "true" : "false");
+    RTLOG_INFO("[fenetre] mode de fenêtre : {}", next == 0 ? "fenêtré" : (next == 1 ? "sans bordures" : "plein écran exclusif"));
+    ui::SaveSimpleSettingsConfig(config_path_);
   });
   // Only when enabled: a bound key is consumed, and apps may use Escape.
   if (RTCVAR_GET(quit_dialog)) {

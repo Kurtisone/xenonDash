@@ -69,12 +69,23 @@ RT_HOOK_RAW(__imp__HalSendSMCMessage) {
   ctx.r3.u64 = 0;
 }
 
-// HalReturnToFirmware(routine) : « Éteindre la console » du Guide (routine 1) et chemins de redémarrage/erreur du Dashboard (2, 5, 6).
+// HalReturnToFirmware(routine) : chemins de redémarrage/erreur du Dashboard (2, 5, 6) et routine 1.
 // Sur PC, la console éteinte = le processus se termine : crochets de sortie (capteur Kinect arrêté, LED éteinte), journal vidé, puis
 // std::_Exit (le runtime ne passe jamais par atexit). Aucun superviseur ne relance : le Dashboard n'est pas un titre lancé.
 RT_HOOK_RAW(__imp__HalReturnToFirmware) {
   (void)base;
   RTLOG_INFO("[hal] HalReturnToFirmware({}) : extinction de la console, le processus se termine", ctx.r3.u32);
+  runtime::RunExitHooks();
+  runtime::FlushLogging();
+  std::_Exit(0);
+}
+
+// HalPowerDownToBackgroundMode() : « Éteindre la console » du Guide 13604 (mesuré Deck 18/12 : appel unique après la boîte de
+// confirmation, jamais HalReturnToFirmware). Sur console = veille en arrière-plan ; sur PC = même sortie que HalReturnToFirmware.
+RT_HOOK_RAW(__imp__HalPowerDownToBackgroundMode) {
+  (void)base;
+  (void)ctx;
+  RTLOG_INFO("[hal] HalPowerDownToBackgroundMode : extinction de la console, le processus se termine");
   runtime::RunExitHooks();
   runtime::FlushLogging();
   std::_Exit(0);
