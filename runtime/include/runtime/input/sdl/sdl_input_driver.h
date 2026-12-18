@@ -65,6 +65,9 @@ class SDLInputDriver final : public InputDriver, public runtime::ui::WindowListe
     X_INPUT_STATE state;
     bool state_changed;
     bool is_active;
+    // Accord Back+Start -> Guide (Steam en cours) : boutons physiques tenus, et accord actif.
+    uint16_t chord_raw = 0;
+    bool chord_guide = false;
     DeviceId id;
     // Per pad rather than per guest user, so it survives reassignment.
     KeystrokeState keystroke;

@@ -14,6 +14,7 @@
 
 // Input/HID configuration flags
 RTCVAR_DECLARE(bool, guide_button);
+RTCVAR_DECLARE(bool, guide_chord_steam);
 RTCVAR_DECLARE(std::string, hid_mappings_file);
 RTCVAR_DECLARE(std::string, input_backend);
 RTCVAR_DECLARE(bool, vibration);
