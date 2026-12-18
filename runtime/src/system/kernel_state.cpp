@@ -898,6 +898,11 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
   return module;
 }
 
+std::vector<object_ref<UserModule>> KernelState::UserModulesSnapshot() {
+  auto global_lock = global_critical_region_.Acquire();
+  return user_modules_;
+}
+
 void KernelState::UnloadUserModule(const object_ref<UserModule>& module, bool call_entry) {
   // Run guest DllMain DETACH outside the global lock to avoid deadlock with
   // subsystem mutexes acquired from inside the guest callback.

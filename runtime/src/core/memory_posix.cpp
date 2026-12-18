@@ -431,6 +431,21 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
   }
 }
 
+void PunchHole(void* base_address, size_t length) {
+#if REX_PLATFORM_LINUX && defined(MADV_REMOVE)
+  // MADV_DONTNEED ne libère rien sur un mapping MAP_SHARED de memfd : les pages restent dans le
+  // fichier. MADV_REMOVE les retire (et tous les miroirs du même décalage, voulu : bloc libéré).
+  // Exige un mapping inscriptible.
+  if (madvise(base_address, length, MADV_REMOVE) == 0) return;
+  if (errno == EACCES && mprotect(base_address, length, PROT_READ | PROT_WRITE) == 0) {
+    (void)madvise(base_address, length, MADV_REMOVE);
+  }
+#else
+  (void)base_address;
+  (void)length;
+#endif
+}
+
 bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* out_old_access) {
   if (out_old_access) {
     *out_old_access = PageAccess::kNoAccess;

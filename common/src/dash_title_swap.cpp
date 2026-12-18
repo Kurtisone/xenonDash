@@ -112,6 +112,18 @@ void Swap(rex::system::KernelState* ks, Title next) {
   notify->Create();
   for (int i = 0; i < 100 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
+  // Modules chargés par le titre lui-même (SystemExtPartition : livepack, dash.ExtraAVCodecs…) : leurs données statiques gardent des
+  // pointeurs dans les arènes du titre, libérées ci-dessous. Le titre suivant (ou le Dashboard rechargé) les retrouvait chargés
+  // (`XdfLoadXexFromCache` rend le même module) et lisait ces pointeurs périmés. Déchargés ici, rechargés à neuf à la demande.
+  // XAM et hud (Partition1) restent : ils appartiennent à la console, pas au titre.
+  {
+    auto current = ks->GetExecutableModule();
+    for (auto& m : ks->UserModulesSnapshot()) {
+      if (m.get() == current.get() || m->path().find("SystemExtPartition") == std::string::npos) continue;
+      REXLOG_INFO("[titre] module du titre déchargé : {}", m->name());
+      ks->UnloadUserModule(m, false);
+    }
+  }
   ResetRender(prev);
   REXLOG_INFO("[titre] mémoire console rendue : {} Mo", ks->ReleaseTitleAllocations() >> 20);
   const auto used = mallinfo2();
