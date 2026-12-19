@@ -506,6 +506,55 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
                 y0, bpp, call.resolve_endian, call.lr);
 }
 
+// ---- chaine de luminance de Trials Fusion : relue par le processeur ----
+// L'exposition est calculee par le code du jeu (constante c1.w du composite : monte de 1 par seconde vers une cible quasi infinie quand la
+// memoire de destination reste a zero, mesure RADV 19/12) : les petites copies (<= 64x64, k_16_FLOAT / k_16_16_FLOAT / k_16_16 entier
+// signe a biais) sont donc ecrites en memoire invitee, comme ReadBackResolve (qui ne sert qu'aux peripheriques NUI).
+std::atomic<uint64_t> g_small_readbacks{0};
+static float HalfBitsToFloat(uint16_t h) {
+  const uint32_t e = (h >> 10) & 31, m = h & 1023;
+  const float f = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
+  return (h & 0x8000) ? -f : f;
+}
+void ReadBackSmallResolve(const DeferredCall& call, const xenos::DeviceState& state) {
+  if (call.resolve.flags & 4) return;  // copie de profondeur
+  const uint32_t info = state.Reg(0x231B);  // RB_COPY_DEST_INFO
+  const uint32_t destFormat = (info >> 7) & 0x3F, numberType = (info >> 13) & 7, endian = info & 7;
+  const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+  if (!dest || !pitch || !height || pitch > 64 || height > 64) return;
+  const bool fixed = destFormat == 25 && (numberType == 1 || numberType == 3);
+  if (destFormat != 30 && destFormat != 31 && !fixed) return;
+  std::vector<uint8_t> data;
+  uint32_t w = 0, h = 0, bpp = 0;
+  plume::RenderFormat fmt = plume::RenderFormat::UNKNOWN;
+  float sx = 1, sy = 1;
+  if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f || fmt != plume::RenderFormat::R16G16_FLOAT || bpp != 4) return;
+  const int32_t bias = int32_t(info << 10) >> 26;  // RB_COPY_DEST_INFO COPY_DEST_EXP_BIAS
+  uint8_t* mem = g_memory->TranslatePhysical(dest);
+  const uint32_t log2bpp = destFormat == 30 ? 1 : 2;
+  for (uint32_t y = 0; y < height && y < h; ++y) {
+    for (uint32_t x = 0; x < pitch && x < w; ++x) {
+      const uint8_t* src = data.data() + (size_t(y) * w + x) * 4;
+      uint16_t half[2] = {uint16_t(src[0] | src[1] << 8), uint16_t(src[2] | src[3] << 8)};
+      uint8_t pixel[4];
+      if (fixed) {
+        for (int c = 0; c < 2; ++c) {
+          const long v = std::lround(HalfBitsToFloat(half[c]) * std::ldexp(1.0f, bias));
+          const int16_t raw = int16_t(std::clamp<long>(v, -32768, 32767));
+          pixel[2 * c] = uint8_t(raw & 0xFF);
+          pixel[2 * c + 1] = uint8_t(uint16_t(raw) >> 8);
+        }
+      } else {
+        std::memcpy(pixel, src, 4);
+      }
+      const uint32_t bytes = destFormat == 30 ? 2 : 4;
+      xenos::SwapEndian(pixel, bytes, endian);
+      std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), pitch, log2bpp), pixel, bytes);
+    }
+  }
+  if (++g_small_readbacks <= 3) RTLOG_INFO("native_gpu: small resolve read back : {}x{} at {:08X}, dest format {}, endian {}, bias {}", pitch, height, dest, destFormat, endian, bias);
+}
+
 void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   for (DeferredCall& call : frame.calls) {
     const xenos::DeviceState state{frame.arena.data() + call.state};
@@ -525,6 +574,8 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         call.resolve.state = state;
         g_renderer->Resolve(call.resolve);
         if (read_back) ReadBackResolve(call, state);
+        else if (static const bool smallReadback = std::getenv("XD_PM4_SMALL_READBACK") != nullptr; smallReadback && call.resolve.unscaled)
+          ReadBackSmallResolve(call, state);
         break;
     }
   }
@@ -556,6 +607,54 @@ void WritePpm10(const std::string& path, const uint32_t* pixels, uint32_t width,
   std::fclose(f);
 }
 
+// Fil de presentation : VkPresentPacked attend le compositeur (file FIFO, 60 Hz) -- mesure RADV 19/12 : 13 a 20 ms par image
+// sur le fil de rendu, serialise avec les 10 ms d'enregistrement des dessins (31-44 i/s au lieu de 60). L'image est copiee ici
+// puis presentee par un fil a part ; le fil de rendu n'attend que si l'image precedente n'est pas encore prise en charge
+// (1 image en attente au plus : le fil de rendu garde ainsi le rythme du compositeur).
+struct PresentJob {
+  std::vector<uint32_t> pixels;
+  uint32_t width = 0, height = 0;
+  bool pending = false;
+};
+PresentJob g_present_job;
+std::mutex g_present_mutex;
+std::condition_variable g_present_cv;
+
+void PresentThread() {
+  std::vector<uint32_t> pixels;
+  for (;;) {
+    uint32_t w, h;
+    {
+      std::unique_lock<std::mutex> lock(g_present_mutex);
+      g_present_cv.wait(lock, [] { return g_present_job.pending; });
+      pixels.swap(g_present_job.pixels);
+      w = g_present_job.width;
+      h = g_present_job.height;
+      g_present_job.pending = false;
+    }
+    g_present_cv.notify_all();
+    ngpu::VkPresentPacked(pixels.data(), w, h);
+  }
+}
+
+void SubmitPresent(const uint32_t* pixels, uint32_t w, uint32_t h) {
+  static const bool threaded = [] { const char* e = std::getenv("XD_PRESENT_THREAD"); return !(e && e[0] == '0'); }();
+  if (!threaded) {
+    ngpu::VkPresentPacked(pixels, w, h);
+    return;
+  }
+  static std::once_flag started;
+  std::call_once(started, [] { std::thread(PresentThread).detach(); });
+  std::unique_lock<std::mutex> lock(g_present_mutex);
+  g_present_cv.wait(lock, [] { return !g_present_job.pending; });
+  g_present_job.pixels.assign(pixels, pixels + size_t(w) * h);
+  g_present_job.width = w;
+  g_present_job.height = h;
+  g_present_job.pending = true;
+  lock.unlock();
+  g_present_cv.notify_all();
+}
+
 // Le moteur a une image de retard : presented() est l'image precedente, deja terminee (nulle si elle n'avait pas de tampon avant,
 // comme un travail NUI seul : l'image d'affichage d'avant est alors presentee apres ce travail).
 void PresentFinished() {
@@ -572,10 +671,21 @@ void PresentFinished() {
       WritePpm10(RTCVAR_GET(native_gpu_dump_path), pixels, w, h);
       RTLOG_INFO("native_gpu: frame {} written to {}", n, RTCVAR_GET(native_gpu_dump_path));
     }
-    ngpu::VkPresentPacked(pixels, w, h);
+    SubmitPresent(pixels, w, h);
     if (n == 1) RTLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
   }
 }
+
+// Mesure (DASH_NGPU_DIAG=1, mode PM4) : temps du fil de rendu par phase, moyennes sur 300 images, journal « native_gpu diag ».
+struct RenderDiag {
+  double wait_ms = 0, calls_ms = 0, end_ms = 0, present_ms = 0, block_ms = 0;   // block_ms : lecteur PM4 attendant que le fil de rendu soit libre
+  double submit_ms = 0;
+  uint64_t submits = 0, frames = 0, calls = 0;
+};
+RenderDiag g_diag;
+std::atomic<uint64_t> g_diag_block_us{0};
+const bool g_diag_on = std::getenv("DASH_NGPU_DIAG") != nullptr;
+double MsSince(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
@@ -584,9 +694,27 @@ void RenderFrame(Frame& frame) {
   g_renderer->BeginFrame();
   for (Frame& other : frame.before) RenderDeferredCalls(other);
   RenderDeferredCalls(frame);
+  const auto t1 = std::chrono::steady_clock::now();
   g_renderer->EndFrame(frame.front_buffer);
+  const auto t2 = std::chrono::steady_clock::now();
   PresentFinished();
-  g_thread_time += std::chrono::steady_clock::now() - start;
+  const auto t3 = std::chrono::steady_clock::now();
+  g_thread_time += t3 - start;
+  if (g_diag_on) {
+    g_diag.calls_ms += std::chrono::duration<double, std::milli>(t1 - start).count();
+    g_diag.end_ms += std::chrono::duration<double, std::milli>(t2 - t1).count();
+    g_diag.present_ms += std::chrono::duration<double, std::milli>(t3 - t2).count();
+    g_diag.calls += frame.calls.size();
+    if (++g_diag.frames == 300) {
+      const double n = 300;
+      RTLOG_INFO("native_gpu diag : par image {:.2f} ms appels (dont {:.2f} ms en {:.1f} soumissions-attentes), {:.2f} ms EndFrame, {:.2f} ms presentation, {:.2f} ms attente d'image ; lecteur bloque {:.2f} ms ; {:.0f} appels",
+                  g_diag.calls_ms / n, (g_renderer->submit_wait_ms() - g_diag.submit_ms) / n, double(g_renderer->submit_waits() - g_diag.submits) / n,
+                  g_diag.end_ms / n, g_diag.present_ms / n, g_diag.wait_ms / n, g_diag_block_us.exchange(0) / 1000.0 / n, g_diag.calls / n);
+      g_diag = RenderDiag{};
+      g_diag.submit_ms = g_renderer->submit_wait_ms();
+      g_diag.submits = g_renderer->submit_waits();
+    }
+  }
 }
 
 // Travail NUI seul, ses Resolve relus en memoire invitee au fil de l'eau (un Resolve suivant peut lire la cible d'un precedent).
@@ -605,7 +733,8 @@ void RenderNuiJob(Frame& frame) {
 void LogRendererIssues() {
   static std::map<std::string, uint32_t> logged;
   for (const auto& [what, count] : g_renderer->stats()) {
-    if (what.find("skipped") == std::string::npos && what.find("vertex element") == std::string::npos &&
+    static const bool all = std::getenv("DASH_NGPU_STATS") != nullptr;  // diagnostic : tous les compteurs du moteur
+    if (!all && what.find("skipped") == std::string::npos && what.find("vertex element") == std::string::npos &&
         what.find("heap full") == std::string::npos) {
       continue;
     }
@@ -623,8 +752,10 @@ void RendererThread() {
     Frame frame;
     NuiJob* job = nullptr;
     {
+      const auto wait_start = std::chrono::steady_clock::now();
       std::unique_lock<std::mutex> lock(g_queue_mutex);
       g_queue_cv.wait(lock, [] { return g_queued.has_value() || !g_nui_jobs.empty(); });
+      if (g_diag_on) g_diag.wait_ms += MsSince(wait_start);
       // Une image deja confiee passe d'abord : elle porte le travail NUI plus ancien (Frame::before).
       if (g_queued) {
         frame = std::move(*g_queued);
@@ -1301,10 +1432,14 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
                 g_pm4_frame.arena.size() >> 10);
   Frame frame = std::move(g_pm4_frame);
   g_pm4_frame = Frame{};
+  g_pm4_frame.arena.reserve(frame.arena.size() + frame.arena.size() / 8);   // une image ~ la precedente : pas de doublements (copies de plusieurs Mo)
+  g_pm4_frame.calls.reserve(frame.calls.size() + frame.calls.size() / 8);
   frame.front_buffer = front_buffer & 0x1FFFFFFF;
   if (g_watcher) frame.watch_stamp = g_watcher->Stamp();
+  const auto block_start = std::chrono::steady_clock::now();
   std::unique_lock<std::mutex> lock(g_queue_mutex);
   g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
+  if (g_diag_on) g_diag_block_us += uint64_t(MsSince(block_start) * 1000.0);
   g_queued = std::move(frame);
   lock.unlock();
   g_queue_cv.notify_all();

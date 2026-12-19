@@ -292,6 +292,7 @@ class Renderer {
     uint64_t serial = 0;
     bool pm4 = false;  // resolved by the PM4 front (dashnui): fetched through GetGuestTexture, directly only once kept (KeepResolved)
     uint32_t cover_w = 0, cover_h = 0, gpu_guest_format = 0;
+    int32_t fixed_bias = 0;  // resolve k_16_16 entier signe garde en flottant : octets bruts = valeur * 2^fixed_bias (RB_COPY_DEST_INFO + RB_COLOR_INFO)
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
     bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
@@ -328,6 +329,8 @@ class Renderer {
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
   bool keep_edram_color_ = false;  // DrawCall::keep_edram_color du dessin en cours
+  bool msaa_grid_ = false;  // PM4 : 4x MSAA = grille d'echantillons (MsaaGrid)
+  float MsaaGrid(const xenos::DeviceState& state) const;
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
   Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);
   Texture& GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width = 0);
@@ -366,6 +369,8 @@ class Renderer {
   std::shared_ptr<AliasGpu> alias_gpu_;
   bool AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32_t width, uint32_t height);
   const uint8_t* physical_ = nullptr;
+  std::unordered_set<uint32_t> signed_k1616_;  // adresses (page) de resolves k_16_16 relus en entier signe : le resolve garde le flottant
+  std::unordered_map<uint64_t, uint64_t> pm4_fetch_uploads_;  // frontal PM4 : fetch constantes de sommets deja envoyees dans cette image
   std::function<const uint8_t*(uint64_t)> container_;
 
   // Frames in flight: the game's render thread records frame N while the GPU

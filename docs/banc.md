@@ -24,6 +24,7 @@ Memory/CPU profile (15/12; `perf` ✗ `perf_event_paranoid=2`, `ptrace` ✗ scop
 RADV 15/12 (Dashboard 13604 at rest): RSS 494 → 350 MB (✓ `XmaContext::Setup` allocated 320 × ~450 KB FFmpeg contexts, freed at 1st `PrepareDecoder`: now lazy + freed in `Release`; live heap 216 → 33 MB). 1 guest thread ≈ 25 % core; present = `conversion_ms` 1.5 (dominated by memcpy into uncached staging, SSE2 loop ✗ no gain, measured) + `queuepresent_ms` 12.5 (FIFO wait, not CPU). ? XMA real decode after lazy context not run (bench `DASH_AUDIO=nop`).
 XMA change 15/12 verified: FNV hash of each decoded frame (ctx 0-2, 301 frames) bit-identical old/new runtime. ⚠ final mix not comparable run to run when startup speed changes (UI sounds fire at other times): compare decoder frames, not `audio.wav`. Audio headless: SDL has only alsa/pulseaudio/pipewire (no `dummy`/`disk`); ALSA `file`+`null` plugin runs unpaced (3.4 GB in 60 s ✗); use `radv --audio`.
 gdb: `handle SIGSEGV nostop noprint pass` mandatory (else false `[rec2]` crashes). RADV+Wayland headless: `tools/xd radv` (`tools/radv.py`; manual recipe: `technique.md`).
+Persistent RADV session with virtual pad (19/12): `python3 tools/radv.py sess start|pad|shot|cpu|grep|stop <n> [--data <dir with games.toml>] [--env K=V]` (state `work/banc/<n>/radv-session.json`; pad `attach`, `<btn>[:s]`, `wait:<s>`, `axis:<n>:<v>`, `raw:`; `sess grep <n> -- -c <re>`). ⚠ a game launched from the Dashboard = 2nd process (`xdgame`, own FIFO): send `attach` again. Trials route + diag env vars: `jeux_fusion.md`.
 
 ## ⚠ Pitfalls
 

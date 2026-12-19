@@ -4,8 +4,11 @@
 Rien n'est installé sur le système ni lancé en service : weston et pulseaudio sont extraits (Arch, paquets officiels vérifiés par
 gpgv) dans ~/.cache/xenondash/radv, démarrés pour la durée de la commande, puis arrêtés. Aucun son ne sort de la machine : la
 sortie audio de dash va dans un puits nul dont on enregistre le moniteur (WAV, analysé : niveau par seconde).
-Mesures : RSS, fils les plus actifs (CPU), capture PNG. Pas de pilotage clavier (voir banc.py pour Xvfb + lavapipe).
+Mesures : RSS, fils les plus actifs (CPU), capture PNG. Pilotage : mode session (`radv.py sess start|pad|shot|cpu|grep|stop`, manette virtuelle
+DASH_TEST_PAD_FIFO, pour un jeu : parcours manette sous weston + RADV) ; sinon pas de pilotage (banc.py : Xvfb + lavapipe).
 """
+import argparse
+import json
 import array
 import glob
 import math
@@ -236,5 +239,195 @@ def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
     return dossier
 
 
+# --- mode session : weston + dash/jeu gardés vivants, pilotés par la manette virtuelle (tube DASH_TEST_PAD_FIFO) ---
+
+def _etat(nom, dossier=None):
+    d = dossier or os.path.join(os.environ.get("XD_BANC_RUNS", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "work/banc")), nom)
+    return d, os.path.join(d, "radv-session.json")
+
+
+def _lit(nom):
+    d, f = _etat(nom)
+    if not os.path.exists(f):
+        erreur(f"pas de session {nom} (radv.py sess start)")
+    return d, json.load(open(f))
+
+
+def _pid_jeu(st):
+    """Processus (dash, puis jeu relancé) de la session : celui dont l'environnement porte le tube ; le plus récent."""
+    cle = f"DASH_TEST_PAD_FIFO={st['fifo']}".encode()
+    trouvés = []
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        try:
+            if cle in open(f"/proc/{p}/environ", "rb").read().split(b"\0"):
+                trouvés.append((int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[19]), int(p)))
+        except OSError:
+            pass
+    return max(trouvés)[1] if trouvés else None
+
+
+def _vivant(pid):
+    return bool(pid) and os.path.exists(f"/proc/{pid}")
+
+
+def sess_start(a):
+    if not prêt():
+        installe()
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    d, f = _etat(a.nom)
+    if os.path.exists(f) and any(_vivant(p) for p in json.load(open(f))["pids"]):
+        erreur(f"la session {a.nom} tourne encore (radv.py sess stop {a.nom})")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    rt = tempfile.mkdtemp(prefix="xdradv-", dir="/run/user/%d" % os.getuid() if os.path.isdir("/run/user/%d" % os.getuid()) else None)
+    os.chmod(rt, 0o700)
+    base = dict(os.environ, XDG_RUNTIME_DIR=rt)
+    socket = "wl-xdradv"
+    fifo = os.path.join(rt, "pad")
+    pids = []
+
+    def démarre(argv, env, log, **kw):
+        p = subprocess.Popen(argv, env=env, stdout=open(os.path.join(d, log), "wb"), stderr=subprocess.STDOUT, start_new_session=True, **kw)
+        pids.append(p.pid)
+        return p
+
+    w = RACINE_PKG
+    démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280", "--height=720",
+             "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
+    _attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
+    data = os.path.abspath(a.data)
+    env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV, DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam",
+               XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12", DASH_AUDIO="nop", DASH_TEST_PAD_FIFO=fifo,
+               SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1", XENONDASH_AUTOSCAN="1",
+               XENONDASH_GAMES_DIR=os.path.expanduser(os.environ.get("XENONDASH_GAMES_DIR", "~/XenonDash/Games")),
+               XENONDASH_LIBRARY_DIR=os.path.join(d, "bibliotheque"), LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"))
+    os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
+    for kv in a.env:
+        k, _, v = kv.partition("=")
+        env[k] = v
+    build = os.path.join(racine, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
+    log = os.path.join(d, "dash.log")
+    dash = démarre([os.path.join(build, "dash"), f"--game_data_root={data}", f"--log_file={log}", "--log_flush_interval=1"], env, "out.log", cwd=data)
+    st = dict(rt=rt, socket=socket, fifo=fifo, pids=pids, log=log, out=os.path.join(d, "out.log"), data=data, shots=0)
+    json.dump(st, open(f, "w"))
+    _attend(lambda: os.path.exists(fifo), 60, "tube de manette")
+    time.sleep(0.5)
+    sess_pad(argparse.Namespace(nom=a.nom, cmds=["attach"], pause=0.5))
+    print(f"session {a.nom} : dash pid {dash.pid}, tube {fifo}")
+
+
+def _ecrit(fifo, lignes):
+    with open(fifo, "w") as t:
+        for l in lignes:
+            t.write(l + "\n")
+            t.flush()
+
+
+def sess_pad(a):
+    """Commandes : attach, detach, <bouton> (appui 0,15 s), <bouton>:<s> (appui prolongé), wait:<s>, axis:<nom>:<valeur>, raw:<ligne>."""
+    _, st = _lit(a.nom)
+    for c in a.cmds:
+        if c == "attach":
+            _ecrit(st["fifo"], ["attach 0"])
+        elif c == "detach":
+            _ecrit(st["fifo"], ["detach 0"])
+        elif c.startswith("wait:"):
+            time.sleep(float(c[5:]))
+        elif c.startswith("raw:"):
+            _ecrit(st["fifo"], [c[4:]])
+        elif c.startswith("axis:"):
+            _, nom, val = c.split(":")
+            _ecrit(st["fifo"], [f"0 axis {nom} {val}"])
+        else:
+            bouton, _, duree = c.partition(":")
+            _ecrit(st["fifo"], [f"0 {bouton} 1"])
+            time.sleep(float(duree or 0.15))
+            _ecrit(st["fifo"], [f"0 {bouton} 0"])
+            time.sleep(a.pause)
+
+
+def sess_shot(a):
+    d, st = _lit(a.nom)
+    w = RACINE_PKG
+    subprocess.run([os.path.join(w, "usr/bin/weston-screenshooter")], cwd=d, capture_output=True, text=True,
+                   env=dict(os.environ, XDG_RUNTIME_DIR=st["rt"], WAYLAND_DISPLAY=st["socket"], **_env_weston()), timeout=30)
+    png = (sorted(glob.glob(os.path.join(d, "wayland-screenshot-*.png"))) or [None])[-1]
+    if not png:
+        erreur("capture : échec")
+    dest = os.path.join(d, f"{a.label}.png")
+    shutil.move(png, dest)
+    print(f"capture : {dest}")
+
+
+def sess_cpu(a):
+    d, st = _lit(a.nom)
+    pid = _pid_jeu(st)
+    if not _vivant(pid):
+        erreur("aucun processus dash/jeu vivant")
+    rss = next((int(l.split()[1]) // 1024 for l in open(f"/proc/{pid}/status") if l.startswith("VmRSS")), 0)
+    print(f"pid {pid} RSS {rss} Mo, {len(os.listdir(f'/proc/{pid}/task'))} fils")
+    print("CPU (% d'un cœur) : " + ", ".join(f"{n.strip()} {c:.0f} %" for n, c in cpu_fils(pid, a.secs, 10)))
+
+
+def sess_grep(a):
+    d, st = _lit(a.nom)
+    sys.exit(subprocess.run(["grep", "-a"] + a.args + [st["log"], st["out"]]).returncode)
+
+
+def sess_stop(a):
+    d, st = _lit(a.nom)
+    pid = _pid_jeu(st)
+    tous = list(st["pids"]) + ([pid] if pid else [])
+    for p in reversed(tous):
+        try:
+            os.killpg(p, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            try:
+                os.kill(p, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    time.sleep(3)
+    for p in tous:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    shutil.rmtree(st["rt"], ignore_errors=True)
+    print(f"session {a.nom} arrêtée")
+
+
 if __name__ == "__main__":
-    installe()
+    if len(sys.argv) > 1 and sys.argv[1] == "sess":
+        ap = argparse.ArgumentParser(prog="radv.py sess")
+        sp = ap.add_subparsers(dest="c", required=True)
+        p = sp.add_parser("start")
+        p.add_argument("nom")
+        p.add_argument("--data", required=True)
+        p.add_argument("--env", action="append", default=[])
+        p.set_defaults(f=sess_start)
+        p = sp.add_parser("pad")
+        p.add_argument("nom")
+        p.add_argument("cmds", nargs="+")
+        p.add_argument("--pause", type=float, default=0.5)
+        p.set_defaults(f=sess_pad)
+        p = sp.add_parser("shot")
+        p.add_argument("nom")
+        p.add_argument("label")
+        p.set_defaults(f=sess_shot)
+        p = sp.add_parser("cpu")
+        p.add_argument("nom")
+        p.add_argument("--secs", type=float, default=6.0)
+        p.set_defaults(f=sess_cpu)
+        p = sp.add_parser("grep")
+        p.add_argument("nom")
+        p.add_argument("args", nargs="+")
+        p.set_defaults(f=sess_grep)
+        p = sp.add_parser("stop")
+        p.add_argument("nom")
+        p.set_defaults(f=sess_stop)
+        a = ap.parse_args(sys.argv[2:])
+        a.f(a)
+    else:
+        installe()
