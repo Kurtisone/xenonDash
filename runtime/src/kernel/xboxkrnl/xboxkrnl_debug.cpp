@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <cstdlib>
 #include <algorithm>
 #include <iterator>
 #include <string>
@@ -78,6 +79,8 @@ void HandleSetThreadName(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
 
   if (thread) {
     RTKRNL_DEBUG("SetThreadName({}, {})", thread->thread_id(), name);
+    if (static const bool trace = std::getenv("XD_IOTRACE") != nullptr; trace)   // diagnostic : nom -> fonction d'entree invitee
+      RTLOG_INFO("[iotrace] thread {} nomme {} entree {:08X} contexte {:08X}", thread->thread_id(), name, thread->creation_params()->start_address, thread->creation_params()->start_context);
     thread->set_name(name);
   }
 

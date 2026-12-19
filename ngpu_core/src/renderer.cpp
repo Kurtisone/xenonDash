@@ -2801,6 +2801,19 @@ void Renderer::Draw(const DrawCall& call) {
       shared.rawFetches[slot] = {uint32_t(it->second), uint32_t(it->second >> 32), fetch.size, 0};
     }
   }
+  if (static const bool coherLog = getenv("DASH_NGPU_COHERLOG") != nullptr; coherLog) {  // diagnostic : dessins qui nomment une destination d'export memoire
+    static int lines = 0;
+    static std::set<std::tuple<uint64_t, uint64_t, uint32_t, uint32_t>> seen;
+    uint32_t any = call.count >= 50000 ? 1u : 0u;
+    for (uint32_t r = 0x2006; r <= 0x200D; ++r) any ^= state.Reg(r) * (r - 0x2005);
+    static const bool every = getenv("DASH_NGPU_COHERLOG")[0] == '2';   // 2 : tous les dessins (sinon un par combinaison)
+    if (any && (every || seen.emplace(call.vs_key, call.ps_key, call.count, any).second) && lines++ < 3000) {
+      fprintf(stderr, "[coher f%llu] vs %016llX ps %016llX prim %u count %u mode %u regs", (unsigned long long)frame_number_, (unsigned long long)call.vs_key,
+              (unsigned long long)call.ps_key, call.primitive, call.count, state.Reg(0x2208) & 7);
+      for (uint32_t r = 0x2006; r <= 0x200D; ++r) fprintf(stderr, " %08X", state.Reg(r));
+      fprintf(stderr, " | s0 %08X\n", state.Reg(0x4800 + 1));
+    }
+  }
   static const char* drawTex = getenv("DASH_NGPU_DRAWTEX");  // debugging: textures of each draw of the first frame after that many seconds
   static const auto processStart = std::chrono::steady_clock::now();
   static uint64_t drawTexFrame = 0;
@@ -2824,6 +2837,8 @@ void Renderer::Draw(const DrawCall& call) {
     fprintf(stderr, " vte %08X clip %08X sref %08X sref_bf %08X", state.Reg(0x2206), state.Reg(0x2204), state.Reg(0x210D), state.Reg(0x210C));
     fprintf(stderr, " scissor %d(%d,%d,%d,%d) wsc %08X %08X sscr %08X %08X", call.has_scissor ? 1 : 0, call.scissor[0], call.scissor[1], call.scissor[2],
             call.scissor[3], state.Reg(0x2081), state.Reg(0x2082), state.Reg(0x200E), state.Reg(0x200F));
+    for (uint32_t r = 0x2006; r <= 0x200D; ++r)
+      if (state.Reg(r)) fprintf(stderr, " coher%X=%08X", r - 0x2006, state.Reg(r));
     fprintf(stderr, " mrt %u ci1 %08X ci2 %08X ci3 %08X psout %X", call.color_targets, state.Reg(0x2003), state.Reg(0x2004), state.Reg(0x2005),
             ps ? unsigned(ps->color_outputs) : 0u);
     if (call.count <= 6 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c5 of a small (clear) draw

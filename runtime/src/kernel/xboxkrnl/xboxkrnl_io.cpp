@@ -12,6 +12,10 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <execinfo.h>
 #include <cstring>
 
 #include <runtime/chrono/clock.h>
@@ -173,6 +177,20 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
 
   *handle_out = handle;
+  if (std::getenv("XD_IOTRACE")) {   // diagnostic : ouvertures (chemin, resultat, options) ; pile invitee des fichiers vtex
+    RTLOG_INFO("[iotrace] NtCreateFile {} -> {:08X} (acces {:X}, disposition {}, options {:X})", target_path, uint32_t(result), uint32_t(desired_access), uint32_t(creation_disposition), uint32_t(create_options));
+    static std::atomic<int> opens{0};
+    if (target_path.find("vtex") != std::string::npos && opens++ < 6) {
+      void* frames[40];
+      const int depth = backtrace(frames, 40);
+      char** names = backtrace_symbols(frames, depth);
+      std::string stack;
+      for (int i = 0; i < depth; ++i)
+        if (const char* f = names ? std::strstr(names[i], "sub_") : nullptr) stack += std::string(" ") + std::string(f, std::strcspn(f, ") "));
+      std::free(names);
+      RTLOG_INFO("[iotrace] pile ouverture {} :{}", target_path, stack);
+    }
+  }
   if (XFAILED(result)) {
     // Games probe loose files before their archives: not finding one is routine.
     if (result == X_STATUS_NO_SUCH_FILE) {
@@ -253,12 +271,30 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
     result = X_STATUS_INVALID_HANDLE;
   }
 
+  if (file && std::getenv("XD_IOTRACE") && file->path().find("vtex") != std::string::npos) {   // pile invitee (symboles sub_ de l'executable) des lectures vtex
+    static std::atomic<int> stacks{0};
+    if (stacks++ < 60) {
+      void* frames[40];
+      const int depth = backtrace(frames, 40);
+      char** names = backtrace_symbols(frames, depth);
+      std::string stack;
+      for (int i = 0; i < depth; ++i)
+        if (const char* f = names ? std::strstr(names[i], "sub_") : nullptr) stack += std::string(" ") + std::string(f, std::strcspn(f, ") "));
+      std::free(names);
+      RTLOG_INFO("[iotrace] pile {} off={} :{}", file->path(), byte_offset_ptr ? int64_t(byte_offset) : -1, stack);
+    }
+  }
+  if (file && std::getenv("XD_IOTRACE"))  // diagnostic : lectures de fichier (chemin, tampon invite, taille, decalage)
+    RTLOG_INFO("[iotrace] NtReadFile {} buf={:08X} len={:X} off={} thread={}", file->path(), buffer.guest_address(), uint32_t(buffer_length),
+               byte_offset_ptr ? int64_t(byte_offset) : -1, XThread::GetCurrentThreadId());
   if (XSUCCEEDED(result)) {
     uint32_t bytes_read = 0;
     result = file->Read(buffer.guest_address(), buffer_length,
                         byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                         &bytes_read, apc_context.guest_address());
 
+    if (std::getenv("XD_IOTRACE") && (IsErrorStatus(result) || bytes_read != uint32_t(buffer_length)))   // diagnostic : lecture incomplete ou en erreur
+      RTLOG_INFO("[iotrace] lecture {} off={} demandes {:X} lus {:X} statut {:08X}", file->path(), byte_offset_ptr ? int64_t(byte_offset) : -1, uint32_t(buffer_length), bytes_read, uint32_t(result));
     if (!IsErrorStatus(result)) {
       if (io_status_block) {
         io_status_block->status = result;
@@ -331,6 +367,9 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
     result = X_STATUS_INVALID_HANDLE;
   }
 
+  if (file && std::getenv("XD_IOTRACE"))
+    RTLOG_INFO("[iotrace] NtReadFileScatter {} segments={:08X} len={:X} off={}", file->path(), segment_array.guest_address(), uint32_t(length),
+               byte_offset_ptr ? int64_t(static_cast<uint64_t>(*byte_offset_ptr)) : -1);
   if (XSUCCEEDED(result)) {
     uint32_t bytes_read = 0;
     result = file->ReadScatter(segment_array.guest_address(), length,
