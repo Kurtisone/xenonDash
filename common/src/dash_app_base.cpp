@@ -16,6 +16,7 @@
 #include <runtime/runtime.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xex_module.h>
+#include "dash_flash_patch.h"
 #include <runtime/system/xthread.h>
 #include <string_view>
 #include <runtime/system/user_module.h>
@@ -98,6 +99,9 @@ void DashAppBase::OnPostSetup() {
       if (auto* heap = runtime()->memory()->LookupHeap(base)) {
         heap->Protect(base, size, runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
       }
+      // Libellés du mode de fenêtre à la place de « Reference Levels » (ressources intégrées à l'image : dash_flash_patch.cpp).
+      if (!std::getenv("DASH_NO_WINDOW_MODE_ROW"))
+        dash::xamrt::PatchResidentArchives(runtime()->memory()->virtual_membase(), base, size);
     }
   }
   // Réglages du profil servis par le HLE (carte joueur : Gamerscore, zone, réputation). En mode profil XAM (DASH_PROFILE_MODE=xam,

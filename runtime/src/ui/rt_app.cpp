@@ -32,6 +32,8 @@
 #include <runtime/ui/overlay/fps_overlay.h>
 #include <runtime/ui/overlay/quit_overlay.h>
 #include <runtime/ui/overlay/settings_overlay.h>
+#include <atomic>
+#include <mutex>
 #include <runtime/ui/overlay/simple_settings_overlay.h>
 #include <runtime/audio/audio_system.h>
 #include <runtime/audio/sdl/sdl_audio_system.h>
@@ -287,7 +289,32 @@ RTCVAR_DEFINE_BOOL(show_fps_counter, false, "UI", "Show the guest FPS counter ov
 
 // --- RuntimeApp ---
 
-RuntimeApp::~RuntimeApp() = default;
+namespace {
+std::atomic<RuntimeApp*> g_window_mode_app{nullptr};
+}
+
+RuntimeApp::~RuntimeApp() {
+  RuntimeApp* self = this;
+  g_window_mode_app.compare_exchange_strong(self, nullptr);
+}
+
+int RuntimeApp::WindowMode() {
+  if (!RTCVAR_GET(fullscreen)) return 0;
+  return RTCVAR_GET(fullscreen_exclusive) ? 2 : 1;
+}
+
+void RuntimeApp::SetWindowMode(int mode) {
+  mode = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
+  if (mode == WindowMode()) return;
+  runtime::cvar::SetFlagByName("fullscreen_exclusive", mode == 2 ? "true" : "false");
+  runtime::cvar::SetFlagByName("fullscreen", mode != 0 ? "true" : "false");
+  RTLOG_INFO("[fenetre] mode de fenêtre : {}", mode == 0 ? "fenêtré" : (mode == 1 ? "sans bordures" : "plein écran exclusif"));
+  if (RuntimeApp* app = g_window_mode_app.load()) {
+    static std::mutex save_mutex;
+    std::lock_guard<std::mutex> lock(save_mutex);
+    ui::SaveSimpleSettingsConfig(app->config_path_);
+  }
+}
 
 RuntimeApp::RuntimeApp(ui::WindowedAppContext& ctx, std::string_view name, PPCImageInfo ppc_info,
                std::string_view usage)
@@ -443,6 +470,7 @@ bool RuntimeApp::SetupEnvironment() {
   cache_root_ = path_config.cache_root;
   metadata_root_ = path_config.metadata_root;
   config_path_ = path_config.config_path;
+  g_window_mode_app.store(this);  // persistance du mode de fenêtre (SetWindowMode)
   resolved_defaults_ = std::move(path_config);
 
   // OnConfigurePaths may point at another config file; load it as well so log
@@ -866,15 +894,8 @@ void RuntimeApp::SetupOverlays(runtime::ui::Presenter* presenter, runtime::ui::I
     }
   });
   // F11 : fenêtré -> sans bordures -> plein écran exclusif -> fenêtré ; appliqué à chaud (cvars `fullscreen*`) et persisté.
-  runtime::ui::RegisterBind("bind_window_mode", "F11", "Cycle window mode (windowed, borderless, fullscreen)", [this] {
-    const bool full = RTCVAR_GET(fullscreen);
-    const bool exclusive = RTCVAR_GET(fullscreen_exclusive);
-    const int next = !full ? 1 : (!exclusive ? 2 : 0);
-    runtime::cvar::SetFlagByName("fullscreen_exclusive", next == 2 ? "true" : "false");
-    runtime::cvar::SetFlagByName("fullscreen", next != 0 ? "true" : "false");
-    RTLOG_INFO("[fenetre] mode de fenêtre : {}", next == 0 ? "fenêtré" : (next == 1 ? "sans bordures" : "plein écran exclusif"));
-    ui::SaveSimpleSettingsConfig(config_path_);
-  });
+  runtime::ui::RegisterBind("bind_window_mode", "F11", "Cycle window mode (windowed, borderless, fullscreen)",
+                            [] { RuntimeApp::SetWindowMode((RuntimeApp::WindowMode() + 1) % 3); });
   // Only when enabled: a bound key is consumed, and apps may use Escape.
   if (RTCVAR_GET(quit_dialog)) {
     runtime::ui::RegisterBind("bind_quit", "Escape", "Open the quit dialog",

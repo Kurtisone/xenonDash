@@ -26,6 +26,7 @@
 #include <toml++/toml.hpp>
 
 #include <runtime/cvar.h>
+#include <runtime/rt_app.h>
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
@@ -361,11 +362,39 @@ RT_HOOK_RAW(__imp__ExReadModifyWriteXConfigSettingUlong) {
   ctx.r3.u64 = 0;
 }
 
+// Mode de fenêtre de l'hôte dans la ligne « Reference Levels » de Console Settings > Display (Dashboard : XConfig 3/0x0029, un champ de
+// 2 bits par prise AV, décalage 2 x prise, prise 8 = 4 ; sub_9225CF38 écrit, sub_92265508 relit : champ 1 = « Expanded », 2 =
+// « Intermediate », 0 ou 3 = « Standard »). Les libellés sont remplacés par Plein écran / Sans bordures / Fenêtré (consoles.xzp
+// modifié, dash_flash_patch.cpp). Ce réglage n'est jamais rangé : il vient des cvars `fullscreen*` (F11 compris) et y retourne.
+constexpr uint32_t kWindowModeSetting = 0x0029;
+uint32_t WindowModeEncoded() {
+  static constexpr uint32_t kLevel[3] = {3, 2, 1};  // fenêtré = Standard, sans bordures = Intermediate, plein écran = Expanded
+  const uint32_t level = kLevel[runtime::RuntimeApp::WindowMode()];
+  uint32_t v = 0;
+  for (int shift = 0; shift < 16; shift += 2) v |= level << shift;
+  return v;
+}
+
 // ExSetXConfigSetting(catégorie, réglage, tampon, taille)
 RT_HOOK_RAW(__imp__ExSetXConfigSetting) {
   const uint32_t category = ctx.r3.u32 & 0xFFFF, setting = ctx.r4.u32 & 0xFFFF, buf = ctx.r5.u32, size = ctx.r6.u32 & 0xFFFF;
   if (!buf || !size) {
     ctx.r3.u64 = 0xC000000Du;  // STATUS_INVALID_PARAMETER
+    return;
+  }
+  if (category == 3 && setting == kWindowModeSetting && size == 4) {
+    const uint32_t now = WindowModeEncoded();
+    const uint32_t v = uint32_t(base[buf]) << 24 | uint32_t(base[buf + 1]) << 16 | uint32_t(base[buf + 2]) << 8 | base[buf + 3];
+    for (int shift = 0; shift < 16; shift += 2) {
+      const uint32_t level = v >> shift & 3;
+      if (level == (now >> shift & 3)) continue;
+      const int mode = level == 1 ? 2 : (level == 2 ? 1 : 0);
+      RTLOG_INFO("[xconfig] niveaux de référence {:08X} (champ {} = {}) -> mode de fenêtre {} (lr {:08X})", v, shift / 2, level, mode,
+                  static_cast<uint32_t>(ctx.lr));
+      runtime::RuntimeApp::SetWindowMode(mode);
+      break;
+    }
+    ctx.r3.u64 = 0;
     return;
   }
   {
@@ -385,6 +414,13 @@ RT_HOOK_RAW(__imp__ExGetXConfigSetting) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ExGetXConfigSetting");
   const uint32_t category = ctx.r3.u32 & 0xFFFF, setting = ctx.r4.u32 & 0xFFFF, buf = ctx.r5.u32, size = ctx.r6.u32 & 0xFFFF,
                  required = ctx.r7.u32;
+  if (category == 3 && setting == kWindowModeSetting && buf && size >= 4) {
+    const uint32_t v = WindowModeEncoded();
+    for (int i = 0; i < 4; ++i) base[buf + i] = uint8_t(v >> (24 - 8 * i));
+    if (required) *reinterpret_cast<uint16_t*>(base + required) = __builtin_bswap16(uint16_t(4));
+    ctx.r3.u64 = 0;
+    return;
+  }
   {
     std::lock_guard lock(g_mutex);
     LoadPersistedLocked();

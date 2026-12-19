@@ -93,6 +93,11 @@ class SettingsDialog;
 /// @endcode
 class RuntimeApp : public ui::WindowedApp, public ui::WindowListener, public ui::WindowInputListener {
  public:
+  /// Window mode shared by F11 and the guest (Dashboard « Reference Levels » row): 0 = windowed, 1 = borderless, 2 = exclusive
+  /// fullscreen. Set applies the `fullscreen*` cvars (hot) and persists them. Callable from any thread.
+  static int WindowMode();
+  static void SetWindowMode(int mode);
+
   ~RuntimeApp() override;
 
   // The settings the quit dialog offers, each with its live setter (which also
