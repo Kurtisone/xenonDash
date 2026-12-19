@@ -148,6 +148,7 @@ RenderFormat RawVertexFormat(uint32_t format) {
   switch (format) {
     case k_10_11_11: return RenderFormat::R32_UINT;
     case k_8_8_8_8: return RenderFormat::R32_UINT;  // packed to 10_11_11 (see Draw)
+    case k_2_10_10_10: return RenderFormat::R32_UINT;  // idem (normales et tangentes de Trials Fusion)
     case k_32_FLOAT: return RenderFormat::R32_UINT;
     case k_32_32_FLOAT: return RenderFormat::R32G32_UINT;
     case k_32_32_32_FLOAT: return RenderFormat::R32G32B32_UINT;
@@ -546,6 +547,7 @@ void Renderer::BeginFrame() {
     dump_serial_ = 0;
   }
   ++texture_generation_;  // what the game wrote is looked at once a frame
+  pm4_fetch_uploads_.clear();
   world_draws_last_frame_ = std::exchange(world_draws_, 0);
   interface_cover_ = false;
   if (render_scale_ != requested_scale_ || render_wide_ != requested_wide_) {
@@ -1157,7 +1159,31 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
   auto it = resolved_.find(t.address & 0xFFFFF000);
   if (it == resolved_.end()) return nullptr;
   Texture& r = it->second;
-  if (!r.texture || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8)) return nullptr;
+  if (t.format == 25 && t.is_signed && t.is_integer && r.texture && r.format != RenderFormat::R16G16_FLOAT)
+    signed_k1616_.insert(t.address & 0xFFFFF000);   // le prochain resolve vers cette adresse garde le flottant (Resolve)
+  if (!r.texture || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8)) {
+    if (t.format == 25 && t.is_signed && t.is_integer) ++stats_["signed k_16_16 fetch skipped (resolved image not marked as covering the copy)"];
+    return nullptr;
+  }
+  if (t.format == 25 && t.is_signed && t.is_integer) {
+    // Trials Fusion, chaine de luminance (log de luminance, negative) : resolve k_16_16 entier signe avec biais +10 (RB_COPY_DEST_INFO
+    // 000A6C81 : octets bruts = valeur * 2^10), relu par tfetch signe + entier + exp_adjust -15 (valeur = octets bruts * 2^-15). L'image
+    // UNORM ecrasait les valeurs negatives a 0 (luminance moyenne 0 -> exposition maximale, image blanche) : un resolve vers cette
+    // adresse garde alors les flottants de la cible (Resolve, signed_k1616_, fixed_bias) et le pass GPU applique 2^(biais + exp_adjust).
+    const ScaledTexture sc = TextureScaling(t);
+    if (sc.components != 2 || sc.bits != 16 || r.cover_w < t.width || r.cover_h < t.height) {
+      ++stats_["signed k_16_16 fetch skipped (resolved image does not cover it)"];
+      return nullptr;
+    }
+    if (r.format != RenderFormat::R16G16_FLOAT) {
+      ++stats_["signed k_16_16 fetch skipped (UNORM image, float kept from the next resolve)"];
+      return nullptr;
+    }
+    format = ScaledFormat(sc);
+    mode = 0;
+    scale = std::ldexp(1.0f, r.fixed_bias + t.exp_adjust);
+    return &r;
+  }
   if (t.format == 25) {  // k_16_16 read as floats (exp_adjust: value * 2^exp): the UNORM image already holds raw / 65535
     const ScaledTexture sc = TextureScaling(t);
     if (r.format != RenderFormat::R16G16_UNORM || sc.components != 2 || t.is_integer || t.is_signed || r.cover_w < t.width || r.cover_h < t.height)
@@ -1470,7 +1496,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     static int written = 0;
     static const auto dumpStart = std::chrono::steady_clock::now();
     static const char* after = getenv("DASH_NGPU_TEXDUMP_AFTER");  // seconds since the first texture before dumping starts
-    if (sscanf(dump, "%ux%u", &w, &h) == 2 && t.width == w && t.height == h && written < 60 &&
+    if (sscanf(dump, "%ux%u", &w, &h) == 2 && t.width == w && t.height == h && written < (getenv("DASH_NGPU_TEXDUMP_MAX") ? atoi(getenv("DASH_NGPU_TEXDUMP_MAX")) : 60) &&
         (!after || std::chrono::duration<double>(std::chrono::steady_clock::now() - dumpStart).count() >= atof(after))) {
       const char* dir = getenv("DASH_NGPU_TEXDUMP_DIR");
       char name[512];
@@ -1652,6 +1678,17 @@ static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch, ui
   return right > float(pitch) && right < 4096.0f ? uint32_t(std::ceil(right)) : pitch;
 }
 
+// 4x MSAA (RB_SURFACE_INFO bits 16-17 = 2) as a grid of samples: a pixel is 2x2 samples whose EDRAM layout is that of a 1x surface twice as
+// wide and tall (Trials Fusion : light passes in 4x at pitch 520, viewport 512x304, on the depth and stencil of the 1x G-buffer at pitch
+// 1040 : same tiles, a sample = a 1x pixel, the stencil marking being drawn in 4x and tested in 1x). The host image of such a surface is
+// the 1x image of that size (same key), the guest coordinates (viewport, scissor, rects) are scaled by 2: no copy between the two uses.
+// The width is the pitch, not the viewport's right edge (SurfaceWidth): the clear draws of the pass run with the previous pass's
+// viewport registers (1x 1024 wide), which made the 4x clear target a 2048 wide image of its own.
+float Renderer::MsaaGrid(const xenos::DeviceState& state) const {
+  static const bool off = getenv("DASH_NGPU_NOMSAAGRID") != nullptr;
+  return msaa_grid_ && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 ? 2.0f : 1.0f;
+}
+
 // The scene and what works at its size; the small passes stay as they are.
 float Renderer::SurfaceScale(uint32_t pitch) const {
   if (unscaled_) return 1.0f;
@@ -1673,22 +1710,23 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
   // image par format guest laissait la seconde passe sur une image vide.
   const uint32_t format_class = format == 1 ? 0 : (format == 3 || format == 10 || format == 12) ? 2 : format == 6 ? 4 : format == 7 ? 5 : format;
   const float scale = SurfaceScale(pitch);
-  const uint32_t width = SurfaceWidth(state, pitch, tiled_width);
+  const float grid = MsaaGrid(state);
+  const uint32_t width = (grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width)) * uint32_t(grid);  // in samples of the grid
   const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format_class) << 12 | uint64_t(width) << 16 |
                        uint64_t(scale * 4.0f) << 40 | uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (target & 3) {  // MRT : sans le cache de la cible 0
     Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
-    other.scale = scale;
-    other.scale_x = scale * SurfaceWide(pitch);
+    other.scale = scale * grid;
+    other.scale_x = scale * SurfaceWide(pitch) * grid;
     return other;
   }
   if (key != last_color_key_ || !last_color_) {
     last_color_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
-    last_color_->scale = scale;
-    last_color_->scale_x = scale * SurfaceWide(pitch);
     last_color_key_ = key;
   }
+  last_color_->scale = scale * grid;  // per use: the same image serves the 1x and the 4x views
+  last_color_->scale_x = scale * SurfaceWide(pitch) * grid;
   return *last_color_;
 }
 
@@ -1697,16 +1735,17 @@ Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, ui
   const uint32_t depth = state.Reg(xenos::reg::RB_DEPTH_INFO);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const float scale = SurfaceScale(pitch);
-  const uint32_t width = SurfaceWidth(state, pitch, tiled_width);
+  const float grid = MsaaGrid(state);
+  const uint32_t width = (grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width)) * uint32_t(grid);
   const uint64_t key = uint64_t(depth & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(scale * 4.0f) << 40 |
                        uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (key != last_depth_key_ || !last_depth_) {
     last_depth_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), RenderFormat::D32_FLOAT_S8_UINT, true);
-    last_depth_->scale = scale;
-    last_depth_->scale_x = scale * SurfaceWide(pitch);
     last_depth_key_ = key;
   }
+  last_depth_->scale = scale * grid;
+  last_depth_->scale_x = scale * SurfaceWide(pitch) * grid;
   return *last_depth_;
 }
 
@@ -1748,7 +1787,9 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         const Texture* owner = edram_owners_[tile];
         if (!owner || owner == &color || owner == &depth) return;
         const int32_t x = int32_t(column * w * color.scale_x), y = int32_t(row * h * color.scale);
-        const int32_t right = int32_t((column + 1) * w * color.scale_x), bottom = int32_t((row + 1) * h * color.scale);
+        const int32_t right = std::min(int32_t((column + 1) * w * color.scale_x), int32_t(color.width));
+        const int32_t bottom = std::min(int32_t((row + 1) * h * color.scale), int32_t(color.height));
+        if (x >= right || y >= bottom) return;
         if (!stale.empty() && stale.back().right == x && stale.back().top == y) {
           stale.back().right = right;
         } else {
@@ -1992,6 +2033,12 @@ void Renderer::Clear(const ClearCall& call) {
   if (call.has_rect) {
     rect = RenderRect(int32_t(call.rect[0] * color.scale_x), int32_t(call.rect[1] * color.scale),
                       int32_t(call.rect[2] * color.scale_x), int32_t(call.rect[3] * color.scale));
+    // The render area is the image: a rect past it (a resolve of 2048 rows, shadow maps wider than their host surface)
+    // is invalid for vkCmdClearAttachments (VUID-00016).
+    rect.left = std::clamp(rect.left, 0, int32_t(color.width));
+    rect.top = std::clamp(rect.top, 0, int32_t(color.height));
+    rect.right = std::clamp(rect.right, rect.left, int32_t(color.width));
+    rect.bottom = std::clamp(rect.bottom, rect.top, int32_t(color.height));
   }
   if (static const bool clearLog = getenv("DASH_NGPU_CLEARLOG") != nullptr; clearLog)  // debugging
     fprintf(stderr, "[clear f%llu] flags %X rect %d %d,%d,%d,%d color %g %g %g %g surface %08X color_info %08X depth_info %08X -> %ux%u %p\n",
@@ -2075,6 +2122,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   // Frontal PM4 (dashnui) : surfaces sans echelle de scene ; la cle de surface (echelle comprise) change, d'ou last_* oublies.
   if (unscaled_ != call.unscaled) last_color_ = last_depth_ = nullptr;
   unscaled_ = call.unscaled;
+  msaa_grid_ = call.unscaled;
   const bool depth = call.flags & 4;
   Texture& source = depth ? GetDepthSurface(call.state) : GetColorSurface(call.state, call.color_target);
   uint32_t address = call.state.Reg(0x2319) & 0xFFFFF000;  // RB_COPY_DEST_BASE
@@ -2131,7 +2179,8 @@ void Renderer::Resolve(const ResolveCall& call) {
     // game fetches it as (shadow depth and mask in 0..1). A float destination
     // (16_FLOAT, 16_16_FLOAT) keeps the float values: Trials Fusion's log
     // luminance is negative, and clamping it to 0 blew up the exposure.
-    format = RenderFormat::R16G16_UNORM;
+    // Sauf cible relue en entier signe (chaine de luminance, voir ResolvedPass) : valeurs negatives gardees.
+    if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) format = RenderFormat::R16G16_UNORM;
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
@@ -2139,7 +2188,7 @@ void Renderer::Resolve(const ResolveCall& call) {
             (unsigned long long)frame_number_, address, destPitch, destHeight, rect[0], rect[1], rect[2], rect[3], x, y, width, height,
             depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags);
   if (static const bool resolveRegs = getenv("DASH_NGPU_RESOLVELOG") != nullptr && getenv("DASH_NGPU_RESOLVEREGS"); resolveRegs)
-    fprintf(stderr, "[resolveregs] COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(0x2318), call.state.Reg(0x2319),
+    fprintf(stderr, "[resolveregs] SURF %08X COLOR %08X DEPTH %08X COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO), call.state.Reg(xenos::reg::RB_DEPTH_INFO), call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
   if (!depth) {
     if (auto stale = resolved_.find(address | 0x80000000u); stale != resolved_.end()) {  // copie flottante d'une ancienne profondeur
@@ -2195,6 +2244,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   dest.serial = ++resolve_serial_;
   dest.pm4 = call.unscaled;
   dest.cover_w = dest.cover_h = dest.gpu_guest_format = 0;
+  dest.fixed_bias = 0;
   // PM4 copy rewriting the whole image (no scale, channel swap or conversion beyond the destination format): what the memory copy it
   // stands for holds is derived from this image alone (GuestFromResolved, GuestPassFromResolved, or sampled as is: pm4_guest_format).
   if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width &&
@@ -2213,6 +2263,12 @@ void Renderer::Resolve(const ResolveCall& call) {
       else if (format == RenderFormat::R16G16_UNORM && destFormat == 25 && number_type == 0) covers = direct = true;  // k_16_16 as is
       else if (format == RenderFormat::R16G16_FLOAT && (destFormat == 30 || destFormat == 31)) covers = direct = true;  // k_16_FLOAT / k_16_16_FLOAT as is (luminance de Trials Fusion)
       else if (format == RenderFormat::R8G8B8A8_UNORM && (destFormat == 61 || (destFormat == 2 && number_type == 0))) covers = true;
+    } else if (!swap_rb && format == RenderFormat::R16G16_FLOAT && destFormat == 25 && (number_type == 1 || number_type == 3) &&
+               signed_k1616_.count(address & 0xFFFFF000)) {
+      // Chaine de luminance de Trials Fusion : RB_COPY_DEST_INFO k_16_16 entier signe, biais +10 (octets bruts = valeur * 2^10). Flottant
+      // de la cible garde, biais applique par ResolvedPass (fixed_bias).
+      covers = true;
+      dest.fixed_bias = copy_bias + target_bias;
     }
     if (covers) {
       dest.cover_w = hostWidth;
@@ -2354,6 +2410,7 @@ void Renderer::Draw(const DrawCall& call) {
   if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
   keep_edram_color_ = call.keep_edram_color;
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
+  msaa_grid_ = call.honor_vte;
   const xenos::DeviceState& state = call.state;
   RenderPrimitiveTopology topology;
   bool quads = false;
@@ -2467,6 +2524,10 @@ void Renderer::Draw(const DrawCall& call) {
       return;
     }
     xenos::VertexFetchInstruction fetch = xenos::DecodeVertexFetchInstruction(microcode + at);
+    if (static const bool vfLog = getenv("DASH_NGPU_VFLOG") != nullptr; vfLog)  // debugging: vertex elements of each new layout
+      fprintf(stderr, "[vflog-layout vs %016llX] usage %u.%u indexed %d at %zu slot %u fmt %u stride %u off %d exp %d signed %d int %d mini %d\n",
+              (unsigned long long)call.vs_key, element.usage, element.usage_index, element.indexed ? 1 : 0, at / 12, fetch.fetch_slot, fetch.format,
+              fetch.stride, fetch.offset, fetch.exp_adjust, fetch.is_signed, fetch.is_integer, fetch.is_mini);
     if (!fetch.is_vfetch) {
       ++stats_["draw skipped: vertex element is not a vfetch"];
       traceSkip("notvfetch");
@@ -2515,7 +2576,7 @@ void Renderer::Draw(const DrawCall& call) {
     if (!fetchesData) continue;
     const bool raw = IsRawUsage(element.usage);
     const RenderFormat format = raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
-    if (raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_8_8_8_8)) packedNormals = true;
+    if (raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) packedNormals = true;
     if (raw && (fetch.format == xenos::k_16_16_FLOAT || fetch.format == xenos::k_16_16_16_16_FLOAT)) {
       halfNormals = true;
     }
@@ -2537,8 +2598,9 @@ void Renderer::Draw(const DrawCall& call) {
       narrowed.emplace_back();
       packed.emplace_back();
     }
-    if (raw && fetch.format == xenos::k_8_8_8_8) {
-      packed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
+    if (raw && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) {
+      // bit 0 : signe ; bit 1 : source 2_10_10_10 (10 bits par composante, alpha 2 bits ignore) au lieu de 8_8_8_8
+      packed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | (fetch.format == xenos::k_2_10_10_10 ? 2u : 0u));
     }
     if (fetch.format == xenos::k_10_11_11 && !raw) {
       narrowed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
@@ -2565,6 +2627,12 @@ void Renderer::Draw(const DrawCall& call) {
   for (uint32_t slot = 0; slot < slotFetch.size(); ++slot) {
     const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slotFetch[slot]);
     const uint32_t stride = inputSlots[slot].stride;
+    if (dump_frame_ == frame_number_ && getenv("DASH_NGPU_VFLOG")) {  // debugging: vertex streams of the draw
+      uint32_t w0 = 0;
+      if (fetch.size && uint64_t(fetch.address & 0x1FFFFFFF) + 16 <= 0x20000000ull) w0 = xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF));
+      fprintf(stderr, "[vflog f%llu vs %016llX] stream %u slot %u addr %08X size %u endian %u stride %u first %08X inl %d\n", (unsigned long long)frame_number_,
+              (unsigned long long)call.vs_key, slot, slotFetch[slot], fetch.address, fetch.size, fetch.endian, stride, w0, call.inline_vertices ? 1 : 0);
+    }
     auto convert = [&](uint8_t* data, uint32_t size, uint32_t endian) {
       xenos::SwapEndian(data, size, endian);
       for (const auto& [offset, is_signed] : narrowed[slot]) {
@@ -2580,14 +2648,26 @@ void Renderer::Draw(const DrawCall& call) {
         }
       }
       // 8_8_8_8 normals, in the 10_11_11 layout the shaders' normal fetch decodes.
-      for (const auto& [offset, is_signed] : packed[slot]) {
-        const auto scaled = [is_signed = is_signed](uint32_t byte, int32_t one, uint32_t mask) {
+      for (const auto& [offset, flags] : packed[slot]) {
+        const bool is_signed = flags & 1;
+        const auto scaled = [is_signed](uint32_t byte, int32_t one, uint32_t mask) {
           const float value = is_signed ? std::max(float(int8_t(byte)) / 127.0f, -1.0f) : float(byte) / 255.0f;
+          return uint32_t(std::clamp(int32_t(std::lround(value * float(one))), -one, one - 1)) & mask;
+        };
+        // 2_10_10_10 : composantes de 10 bits (x bits 0-9, y 10-19, z 20-29), signees (complement a deux) ou non.
+        const auto scaled10 = [is_signed](uint32_t bits, int32_t one, uint32_t mask) {
+          const float value = is_signed ? std::max(float((int32_t(bits << 22)) >> 22) / 511.0f, -1.0f) : float(bits) / 1023.0f;
           return uint32_t(std::clamp(int32_t(std::lround(value * float(one))), -one, one - 1)) & mask;
         };
         for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
-          const uint32_t v = scaled(p[0], 1024, 0x7FF) | scaled(p[1], 1024, 0x7FF) << 11 | scaled(p[2], 512, 0x3FF) << 22;
+          uint32_t v;
+          if (flags & 2) {
+            std::memcpy(&v, p, 4);
+            v = scaled10(v & 0x3FF, 1024, 0x7FF) | scaled10((v >> 10) & 0x3FF, 1024, 0x7FF) << 11 | scaled10((v >> 20) & 0x3FF, 512, 0x3FF) << 22;
+          } else {
+            v = scaled(p[0], 1024, 0x7FF) | scaled(p[1], 1024, 0x7FF) << 11 | scaled(p[2], 512, 0x3FF) << 22;
+          }
           std::memcpy(p, &v, 4);
         }
       }
@@ -2697,7 +2777,13 @@ void Renderer::Draw(const DrawCall& call) {
     // Rectangles : sommets hote 4r + k, indice invite start + 3r + k ; sinon SV_VertexID inclut deja start.
     shared.vertexBase = rects ? int32_t(call.start) : 0;
     shared.vertexRects = rects ? 1u : 0u;
-    std::unordered_map<uint64_t, uint64_t> uploaded;  // (adresse, taille, boutisme) -> adresse hote
+    // (adresse, taille, boutisme) -> adresse hote : une conversion + une copie par image, pas par dessin (mesure RADV 19/12, Trials Fusion :
+    // ~1000 dessins/image rechargeaient chaque fetch constante valide, memcpy + SwapEndian = ~40 % du fil de rendu). Comme les textures
+    // (texture_generation_), la memoire invitee est lue une fois par image ; l'adresse hote reste valide jusqu'a la fin de l'image
+    // (tampons de depassement retenus dans retired_buffers_).
+    static const bool noFetchCache = getenv("DASH_NGPU_NOFETCHCACHE") != nullptr;  // essai diagnostic : une conversion par dessin (avant le 19/12)
+    std::unordered_map<uint64_t, uint64_t> perDraw;
+    std::unordered_map<uint64_t, uint64_t>& uploaded = noFetchCache ? perDraw : pm4_fetch_uploads_;
     for (uint32_t slot = 0; slot < 96; ++slot) {
       if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
       const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
@@ -2731,6 +2817,57 @@ void Renderer::Draw(const DrawCall& call) {
     fprintf(stderr, " prim %u count %u %s surface %08X color_info %08X blend %08X mask %08X", call.primitive, call.count,
             call.inline_vertices ? "inline" : "fetch", state.Reg(xenos::reg::RB_SURFACE_INFO), state.Reg(xenos::reg::RB_COLOR_INFO),
             state.Reg(xenos::reg::RB_BLENDCONTROL0), state.Reg(xenos::reg::RB_COLOR_MASK));
+    fprintf(stderr, " depth_info %08X depthctl %08X vp(%g %g %g %g z %g %g) mode %08X", state.Reg(xenos::reg::RB_DEPTH_INFO),
+            state.Reg(xenos::reg::RB_DEPTHCONTROL), state.RegF(xenos::reg::PA_CL_VPORT_XSCALE), state.RegF(xenos::reg::PA_CL_VPORT_XOFFSET),
+            state.RegF(xenos::reg::PA_CL_VPORT_YSCALE), state.RegF(xenos::reg::PA_CL_VPORT_YOFFSET), state.RegF(xenos::reg::PA_CL_VPORT_ZSCALE),
+            state.RegF(xenos::reg::PA_CL_VPORT_ZOFFSET), state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL));
+    fprintf(stderr, " vte %08X clip %08X sref %08X sref_bf %08X", state.Reg(0x2206), state.Reg(0x2204), state.Reg(0x210D), state.Reg(0x210C));
+    fprintf(stderr, " scissor %d(%d,%d,%d,%d) wsc %08X %08X sscr %08X %08X", call.has_scissor ? 1 : 0, call.scissor[0], call.scissor[1], call.scissor[2],
+            call.scissor[3], state.Reg(0x2081), state.Reg(0x2082), state.Reg(0x200E), state.Reg(0x200F));
+    fprintf(stderr, " mrt %u ci1 %08X ci2 %08X ci3 %08X psout %X", call.color_targets, state.Reg(0x2003), state.Reg(0x2004), state.Reg(0x2005),
+            ps ? unsigned(ps->color_outputs) : 0u);
+    if (call.count <= 6 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c5 of a small (clear) draw
+      fprintf(stderr, " vc:");
+      for (uint32_t w = 0; w < 24; ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
+    }
+    if (static const char* dv = getenv("DASH_NGPU_DRAWTEX_VERTS"); dv && dv[0] == '2' && !call.inline_vertices && call.count > 6) {  // debugging: every valid vertex fetch (first 2 vertices' words)
+      for (uint32_t slot = 0; slot < 96; ++slot) {
+        if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
+        const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
+        if (!fetch.size || uint64_t(fetch.address & 0x1FFFFFFF) + fetch.size > 0x20000000ull) continue;
+        fprintf(stderr, " vf%u(%08X sz %u e%u):", slot, fetch.address, fetch.size, fetch.endian);
+        uint64_t nonzero = 0, first = ~0ull;
+        for (uint32_t w = 0; w < fetch.size / 4; ++w)
+          if (xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w)) { ++nonzero; if (first == ~0ull) first = w; }
+        fprintf(stderr, " nz %llu first %lld :", (unsigned long long)nonzero, (long long)first);
+        for (uint32_t w = 0; w < std::min<uint32_t>(fetch.size / 4, slot == 95 ? 60 : 16); ++w)
+          fprintf(stderr, " %08X", xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w));
+      }
+    }
+    if (static const char* dv = getenv("DASH_NGPU_DRAWTEX_VERTS"); dv && dv[0] == '2' && call.indices_size && !call.inline_indices && call.count > 6) {
+      // debugging: indices (as the host reads them after the endian swap): first ones, maximum, number of out of range at 0xFFFF
+      const uint8_t* ib = physical_ + (call.indices_address & 0x1FFFFFFF);
+      const uint32_t width = call.indices_32bit ? 4 : 2, n = std::min<uint32_t>(call.count, call.indices_size / width);
+      uint32_t maxIndex = 0, first[12] = {};
+      for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t v = width == 4 ? xenos::LoadBE32(ib + 4 * i) : (uint32_t(ib[2 * i]) << 8 | ib[2 * i + 1]);
+        if (i < 12) first[i] = v;
+        maxIndex = std::max(maxIndex, v);
+      }
+      fprintf(stderr, " ib(%08X n %u w %u start %u max %u):", call.indices_address, n, width, call.start, maxIndex);
+      for (uint32_t i = 0; i < 12; ++i) fprintf(stderr, " %u", first[i]);
+    }
+    if (call.count <= 6 && !call.inline_vertices && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: first fetched words of a small (clear) draw
+      for (uint32_t slot = 0; slot < 96; ++slot) {
+        if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
+        const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
+        if (!fetch.size || uint64_t(fetch.address & 0x1FFFFFFF) + fetch.size > 0x20000000ull) continue;
+        fprintf(stderr, " vf%u(sz %u e%u):", slot, fetch.size, fetch.endian);
+        for (uint32_t w = 0; w < std::min<uint32_t>(fetch.size / 4, 18); ++w)
+          fprintf(stderr, " %g", xenos::LoadBEFloat(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w));
+        break;
+      }
+    }
     if (call.inline_vertices && call.inline_size >= 48 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: first inline words
       fprintf(stderr, " v:");
       for (uint32_t w = 0; w < std::min<uint32_t>(call.inline_size / 4, 1024); ++w) fprintf(stderr, " %08X", xenos::LoadBE32(call.inline_vertices + 4 * w));
@@ -2742,8 +2879,16 @@ void Renderer::Draw(const DrawCall& call) {
     }
     for (uint32_t slot = 0; slot < 16; ++slot) {
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
-      if (t.valid)
-        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "");
+      if (t.valid) {
+        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s%s%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "", t.is_signed ? " sg" : "", t.is_integer ? " int" : "");
+        if (t.exp_adjust) fprintf(stderr, " e%d", t.exp_adjust);
+        if (getenv("DASH_NGPU_DRAWTEX_NZ")) {  // debugging: share of non-zero 32-bit words of the guest memory behind the texture (sampled)
+          const uint32_t size = xenos::TextureByteSize(t);
+          uint64_t nz = 0, total = 0;
+          for (uint64_t o = 0; o + 4 <= size; o += 4 * 251, ++total) nz += xenos::LoadBE32(physical_ + (t.address & 0x1FFFFFFF) + o) != 0;
+          fprintf(stderr, " nz%llu/%llu", (unsigned long long)nz, (unsigned long long)total);
+        }
+      }
     }
     fputc('\n', stderr);
   }
@@ -2871,6 +3016,8 @@ void Renderer::Draw(const DrawCall& call) {
   desc.depthEnabled = (depthControl >> 1) & 1;
   desc.depthWriteEnabled = (depthControl >> 2) & 1;
   desc.depthFunction = RenderComparisonFunction(((depthControl >> 4) & 7) + 1);
+  static const bool noDepthTest = getenv("DASH_NGPU_NODEPTHTEST") != nullptr;  // essai diagnostic (dessins PM4)
+  if (noDepthTest && call.honor_vte) desc.depthEnabled = false;
   // Stencil (RB_DEPTHCONTROL bit 0; front func/fail/zpass/zfail at 8/11/14/17,
   // back at 20/23/26/29 when bit 7; RB_STENCILREFMASK ref/mask/writemask).
   static const bool noStencil = getenv("DASH_NGPU_NOSTENCIL") != nullptr;  // essai diagnostic (dessins PM4)
@@ -2887,6 +3034,8 @@ void Renderer::Draw(const DrawCall& call) {
                                              (depthControl >> 26) & 7, (depthControl >> 29) & 7)
                                : desc.stencilFrontFace;
   }
+  if (static const bool stencilSwap = getenv("DASH_NGPU_STENCILSWAP") != nullptr; stencilSwap && call.honor_vte && desc.stencilEnabled)  // essai diagnostic
+    std::swap(desc.stencilFrontFace, desc.stencilBackFace);
   // PA_CL_CLIP_CNTL (0x2204) bit 16 CLIP_DISABLE : frontal PM4 (dashnui) sans decoupage. Ses rectangles portent un drapeau de sommet en z
   // (v0 0, v1/v2 1, quatrieme sommet v1 + v2 - v0 = 2) : decoupes en z > 1, les tuiles des parties du corps ne produisaient aucun pixel.
   const bool clipDisabled = call.honor_vte && ((state.Reg(0x2204) >> 16) & 1);

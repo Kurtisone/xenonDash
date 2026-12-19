@@ -227,21 +227,36 @@ namespace dash::stubs {
 std::atomic<u32> g_speaker_config{0x00010001};  // même valeur par défaut que XAudioGetSpeakerConfig du runtime (stéréo)
 }  // namespace dash::stubs
 
+// Les trois imports XAudio* ci-dessous sont des exports de xboxkrnl.exe (pas de XAM) : jamais routés vers XAM recompilé en mode titre
+// (DASH_XAM_TITLE les refusait en E_FAIL, journal `[error] [xamredir] ... refusé`, Trials Fusion 19/12).
 // XAudioSetSpeakerConfig(config) : retient la configuration, relue par XAudioGetSpeakerConfig.
 RT_HOOK_RAW(__imp__XAudioSetSpeakerConfig) {
-  DASH_XAM_TITLE(XAudioSetSpeakerConfig);
   (void)base;
   dash::stubs::g_speaker_config = ctx.r3.u32;
   ctx.r3.u64 = 0;  // X_ERROR_SUCCESS
 }
 RT_HOOK_RAW(__imp__XAudioGetSpeakerConfig) {
-  DASH_XAM_TITLE(XAudioGetSpeakerConfig);
   if (ctx.r3.u32) *reinterpret_cast<uint32_t*>(base + ctx.r3.u32) = __builtin_bswap32(dash::stubs::g_speaker_config.load());
   ctx.r3.u64 = 0;
 }
 // XAudioSetVoiceCategoryVolume(catégorie, volume flottant en f1) : succès, sans effet (XAudioGetVoiceCategoryVolume du runtime rend 1,0).
 RT_HOOK_RAW(__imp__XAudioSetVoiceCategoryVolume) {
-  DASH_XAM_TITLE(XAudioSetVoiceCategoryVolume);
+  (void)base;
+  ctx.r3.u64 = 0;
+}
+// XamGetLocaleEx(max_country, max_locale) : ordinal 1495, absent de XAM 13604 (un titre plus récent l'importe ; refusé il rendait E_FAIL).
+// = XamGetLocale de XAM recompilé (région de la console) ramené dans la borne max_locale ; ? même contrat que le HLE du runtime
+// (xeXamGetLocaleEx : locale si <= max_locale, sinon repli US = 36). Sans XAM recompilé (Dashboard hors mode XAM) : repli US.
+RT_HOOK_RAW(__imp__XamGetLocaleEx) {
+  const uint32_t max_locale = ctx.r4.u32;
+  uint32_t locale = 36;
+  if (dash::xamredir::CallXamExport("XamGetLocale", ctx, base)) locale = ctx.r3.u32;
+  ctx.r3.u64 = locale <= max_locale ? locale : 36;
+}
+// XVoicedIsActiveProcess() : le fil voix du jeu l'appelle ~420 fois/s (Trials Fusion) ; RT_EXPORT_STUB laissait r3 inchangé (valeur
+// arbitraire) et journalisait un avertissement par appel (114 593 lignes en 4 min). Aucun traitement de voix (casque) : processus
+// inactif = 0 (FALSE), sans journal. ? effet sur la cadence d'appel du jeu à mesurer.
+RT_HOOK_RAW(__imp__XVoicedIsActiveProcess) {
   (void)base;
   ctx.r3.u64 = 0;
 }
