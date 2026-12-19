@@ -40,9 +40,6 @@ class QuitDialog final : public ImGuiDialog {
     int current = 0;
     std::function<void(int)> set;
     const char* format = "Frame rate: %d FPS";
-    // Non-empty: the row shows labels[index of current] instead of `format`.
-    std::vector<const char*> labels;
-    const char* title = "";  // label prefix with `labels`, e.g. "Window mode"
   };
 
   // Optional vsync row, the same way. No callback, no row.
@@ -55,17 +52,11 @@ class QuitDialog final : public ImGuiDialog {
              ActionCallback on_cancel, FrameRate frame_rate, Vsync vsync, FrameRate resolution,
              FrameRate aspect);
 
-  // Window mode and picture shape rows. With `display_only` the dialog is a plain
-  // "Display" menu (no quit question): A / B / Enter / Esc close it.
-  void SetDisplayRows(FrameRate window_mode, FrameRate present_aspect, bool display_only);
-
  protected:
   void OnDraw(ImGuiIO& io) override;
 
  private:
-  enum Choice : int { kCancel = 0, kQuit = 1, kFrameRate = 2, kVsync = 3, kResolution = 4, kAspect = 5, kWindow = 6, kPresent = 7 };
-
-  FrameRate* ChoiceFor(int row);
+  enum Choice : int { kCancel = 0, kQuit = 1, kFrameRate = 2, kVsync = 3, kResolution = 4, kAspect = 5 };
 
   PollGamepadCallback poll_gamepad_;
   ActionCallback on_quit_;
@@ -74,9 +65,6 @@ class QuitDialog final : public ImGuiDialog {
   Vsync vsync_;
   FrameRate resolution_;
   FrameRate aspect_;
-  FrameRate window_mode_;
-  FrameRate present_aspect_;
-  bool display_only_ = false;
   int selection_ = kCancel;
   // The buttons that opened the dialog (a chord including Start, or A on a
   // menu) are still held on the first frames; ignore them until released.

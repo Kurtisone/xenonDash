@@ -297,7 +297,6 @@ class RuntimeApp : public ui::WindowedApp, public ui::WindowListener, public ui:
   void SetupOverlays(ui::Presenter* presenter, ui::ImmediateDrawer* drawer);
   // Opens or closes the "Quit the game?" dialog. UI thread only.
   void ToggleQuitDialog();
-  void ToggleDisplayDialog();
 
   // WindowedApp overrides
   bool OnInitialize() override;

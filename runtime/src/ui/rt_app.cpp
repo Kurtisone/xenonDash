@@ -875,8 +875,6 @@ void RuntimeApp::SetupOverlays(runtime::ui::Presenter* presenter, runtime::ui::I
     RTLOG_INFO("[fenetre] mode de fenêtre : {}", next == 0 ? "fenêtré" : (next == 1 ? "sans bordures" : "plein écran exclusif"));
     ui::SaveSimpleSettingsConfig(config_path_);
   });
-  runtime::ui::RegisterBind("bind_display", "F10", "Display menu (window mode, aspect ratio)",
-                            [this] { ToggleDisplayDialog(); });
   // Only when enabled: a bound key is consumed, and apps may use Escape.
   if (RTCVAR_GET(quit_dialog)) {
     runtime::ui::RegisterBind("bind_quit", "Escape", "Open the quit dialog",
@@ -949,70 +947,6 @@ RuntimeApp::VideoSettings RuntimeApp::MakeVideoSettings() {
     };
   }
   return video;
-}
-
-// F10 : menu « Affichage » de l'hôte (mode de fenêtre, format d'image, vsync), utilisable au clavier et à la manette.
-void RuntimeApp::ToggleDisplayDialog() {
-  if (quit_dialog_) {
-    quit_dialog_.reset();
-    quit_dialog_open_.store(false, std::memory_order_release);
-    return;
-  }
-  if (!imgui_drawer_ || shutting_down_.load(std::memory_order_acquire)) {
-    return;
-  }
-  auto poll_gamepad = [this]() {
-    ui::QuitDialog::Gamepad pad;
-    auto* input_sys =
-        runtime_ ? static_cast<runtime::input::InputSystem*>(runtime_->input_system()) : nullptr;
-    runtime::input::X_INPUT_GAMEPAD gamepad = {};
-    if (input_sys && input_sys->GetUiGamepadState(&gamepad)) {
-      pad.connected = true;
-      pad.buttons = static_cast<uint16_t>(gamepad.buttons);
-      pad.thumb_ly = static_cast<int16_t>(gamepad.thumb_ly);
-    }
-    return pad;
-  };
-  auto close = [this]() {
-    app_context().CallInUIThreadDeferred([this]() {
-      quit_dialog_.reset();
-      quit_dialog_open_.store(false, std::memory_order_release);
-    });
-  };
-  RTLOG_INFO("[fenetre] menu Affichage ouvert (F10)");
-  ui::QuitDialog::FrameRate window_mode;
-  window_mode.title = ui::QuitDialog::Text("Window mode", "Mode de fenêtre");
-  window_mode.rates = {0, 1, 2};
-  window_mode.labels = {ui::QuitDialog::Text("Windowed", "Fenêtré"), ui::QuitDialog::Text("Borderless", "Sans bordures"),
-                        ui::QuitDialog::Text("Fullscreen", "Plein écran exclusif")};
-  window_mode.current = !RTCVAR_GET(fullscreen) ? 0 : (RTCVAR_GET(fullscreen_exclusive) ? 2 : 1);
-  window_mode.set = [this](int mode) {
-    runtime::cvar::SetFlagByName("fullscreen_exclusive", mode == 2 ? "true" : "false");
-    runtime::cvar::SetFlagByName("fullscreen", mode != 0 ? "true" : "false");
-    ui::SaveSimpleSettingsConfig(config_path_);
-  };
-  static const char* const kShapes[] = {"auto", "4:3", "5:4", "16:10", "16:9", "21:9", "32:9"};
-  ui::QuitDialog::FrameRate shape;
-  shape.title = ui::QuitDialog::Text("Aspect ratio", "Format d'image");
-  const std::string forced = runtime::cvar::GetFlagByName("present_aspect");
-  for (int i = 0; i < 7; ++i) {
-    shape.rates.push_back(i);
-    shape.labels.push_back(i == 0 ? ui::QuitDialog::Text("Auto", "Auto") : kShapes[i]);
-    if (forced == kShapes[i]) shape.current = i;
-  }
-  shape.set = [this](int i) {
-    runtime::cvar::SetFlagByName("present_aspect", kShapes[i]);
-    SetConfigLine(config_path_, "present_aspect", kShapes[i]);
-  };
-  VideoSettings video = MakeVideoSettings();
-  video.frame_rate = {};
-  video.resolution = {};
-  video.aspect = {};
-  quit_dialog_ = std::make_unique<ui::QuitDialog>(imgui_drawer_.get(), std::move(poll_gamepad), close, close,
-                                                  std::move(video.frame_rate), std::move(video.vsync),
-                                                  std::move(video.resolution), std::move(video.aspect));
-  quit_dialog_->SetDisplayRows(std::move(window_mode), std::move(shape), true);
-  quit_dialog_open_.store(true, std::memory_order_release);
 }
 
 void RuntimeApp::ToggleQuitDialog() {
