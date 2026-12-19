@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
+#include <cstdio>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -52,6 +53,10 @@ RTCVAR_DEFINE_BOOL(presenter_present_cadence_log, false, "UI/Presenter",
                     "irregular present timing versus low frame rate.")
     .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 
+RTCVAR_DEFINE_STRING(present_aspect, "auto", "UI/Presenter",
+                     "Picture shape on the window: auto (the guest's), or W:H (4:3, 16:10, 16:9, 21:9, 32:9...); "
+                     "the image is stretched to that shape and letterboxed in the window")
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 RTCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
@@ -565,6 +570,14 @@ bool Presenter::RefreshGuestOutput(
     uint32_t frontbuffer_width, uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
     uint32_t display_aspect_ratio_y,
     std::function<bool(GuestOutputRefreshContext& context)> refresher) {
+  {
+    unsigned ax = 0, ay = 0;
+    const std::string forced = RTCVAR_GET(present_aspect);
+    if (std::sscanf(forced.c_str(), "%u:%u", &ax, &ay) == 2 && ax && ay && ax <= 1024 && ay <= 1024) {
+      display_aspect_ratio_x = ax;
+      display_aspect_ratio_y = ay;
+    }
+  }
   GuestOutputProperties& writable_properties =
       guest_output_properties_[guest_output_mailbox_writable_];
   writable_properties.frontbuffer_width = frontbuffer_width;

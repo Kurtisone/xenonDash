@@ -135,6 +135,7 @@ std::vector<Mode> ParseModes(const std::string& text, char sep) {
 
 std::vector<Mode> DetectHostModes() {
   std::vector<Mode> raw;
+  Mode native{0, 0};  // mode préféré = premier mode listé par le noyau (5120x1440 : plus petit en surface que 3840x2160)
   if (const char* e = std::getenv("DASH_VIDEO_MODES"); e && *e) {
     raw = ParseModes(e, ',');
   } else {
@@ -147,22 +148,22 @@ std::vector<Mode> DetectHostModes() {
       std::string line;
       while (md && std::getline(md, line)) {
         auto m = ParseModes(line, '\n');
+        if (!native.w && !m.empty()) native = m[0];
         raw.insert(raw.end(), m.begin(), m.end());
       }
     }
   }
   // Sans écran identifiable (banc Xvfb, session sans DRM) : les modes classiques de la liste PC, jusqu'au 1080p.
   if (raw.empty()) raw = {{640, 480}, {848, 480}, {1024, 768}, {1280, 720}, {1280, 768}, {1280, 1024}, {1360, 768}, {1440, 900}, {1680, 1050}, {1920, 1080}};
-  uint32_t nw = 0, nh = 0;  // écran natif = le plus grand mode listé
-  for (const auto& m : raw)
-    if (static_cast<uint64_t>(m.w) * m.h > static_cast<uint64_t>(nw) * nh) nw = m.w, nh = m.h;
-  // Modes de la table du Dashboard utilisables en plus des modes hôte (plus petits que le natif) : repli sur écran plus grand.
+  if (!native.w) native = raw[0];
+  const uint32_t nw = native.w, nh = native.h;
+  // Modes de la table du Dashboard utilisables en plus des modes hôte : classiques tenant dans l'écran natif.
   std::vector<Mode> all = raw;
   for (const Mode& c : std::vector<Mode>{{640, 480}, {1024, 768}, {1280, 720}, {1920, 1080}})
     if (c.w <= nw && c.h <= nh) all.push_back(c);
   std::vector<Mode> uniq;
   for (const auto& m : all) {
-    if (m.w > nw || m.h > nh || m.w < 640 || m.h < 480 || m.w > 7680 || m.h > 4320) continue;
+    if (m.w < 640 || m.h < 480 || m.w > 7680 || m.h > 4320) continue;
     if (std::none_of(uniq.begin(), uniq.end(), [&](const Mode& u) { return u.w == m.w && u.h == m.h; })) uniq.push_back(m);
   }
   if (uniq.empty()) uniq.push_back({1280, 720});
