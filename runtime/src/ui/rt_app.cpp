@@ -9,7 +9,6 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-#include <runtime/exit_hooks.h>
 #include <runtime/rt_app.h>
 
 #include <cstdlib>
@@ -33,6 +32,10 @@
 #include <runtime/ui/overlay/quit_overlay.h>
 #include <runtime/ui/overlay/settings_overlay.h>
 #include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <runtime/exit_hooks.h>
 #include <mutex>
 #include <runtime/ui/overlay/simple_settings_overlay.h>
 #include <runtime/audio/audio_system.h>
@@ -291,6 +294,7 @@ RTCVAR_DEFINE_BOOL(show_fps_counter, false, "UI", "Show the guest FPS counter ov
 
 namespace {
 std::atomic<RuntimeApp*> g_window_mode_app{nullptr};
+std::atomic<void (*)(int)> g_window_mode_saver{nullptr};
 }
 
 RuntimeApp::~RuntimeApp() {
@@ -309,11 +313,21 @@ void RuntimeApp::SetWindowMode(int mode) {
   runtime::cvar::SetFlagByName("fullscreen_exclusive", mode == 2 ? "true" : "false");
   runtime::cvar::SetFlagByName("fullscreen", mode != 0 ? "true" : "false");
   RTLOG_INFO("[fenetre] mode de fenêtre : {}", mode == 0 ? "fenêtré" : (mode == 1 ? "sans bordures" : "plein écran exclusif"));
-  if (RuntimeApp* app = g_window_mode_app.load()) {
-    static std::mutex save_mutex;
-    std::lock_guard<std::mutex> lock(save_mutex);
-    ui::SaveSimpleSettingsConfig(app->config_path_);
-  }
+  if (auto* saver = g_window_mode_saver.load()) saver(mode);
+}
+
+void RuntimeApp::SetWindowModeSaver(void (*saver)(int mode)) { g_window_mode_saver.store(saver); }
+
+void RuntimeApp::LeaveExclusiveFullscreen() {
+  RuntimeApp* app = g_window_mode_app.load();
+  if (!app || !RTCVAR_GET(fullscreen_exclusive) || !RTCVAR_GET(fullscreen)) return;
+  auto done = std::make_shared<std::promise<void>>();
+  auto fut = done->get_future();
+  app->app_context().CallInUIThread([app, done] {
+    if (app->window_) app->window_->SetFullscreen(false);
+    done->set_value();
+  });
+  fut.wait_for(std::chrono::seconds(1));
 }
 
 RuntimeApp::RuntimeApp(ui::WindowedAppContext& ctx, std::string_view name, PPCImageInfo ppc_info,
@@ -470,7 +484,9 @@ bool RuntimeApp::SetupEnvironment() {
   cache_root_ = path_config.cache_root;
   metadata_root_ = path_config.metadata_root;
   config_path_ = path_config.config_path;
-  g_window_mode_app.store(this);  // persistance du mode de fenêtre (SetWindowMode)
+  g_window_mode_app.store(this);  // SetWindowMode / LeaveExclusiveFullscreen
+  static std::once_flag exit_hook_once;
+  std::call_once(exit_hook_once, [] { runtime::AddExitHook([] { RuntimeApp::LeaveExclusiveFullscreen(); }); });
   resolved_defaults_ = std::move(path_config);
 
   // OnConfigurePaths may point at another config file; load it as well so log

@@ -104,6 +104,7 @@ void DashAppBase::OnPostSetup() {
         dash::xamrt::PatchResidentArchives(runtime()->memory()->virtual_membase(), base, size);
     }
   }
+  dash::xamrt::InstallWindowModePersistence();
   // Réglages du profil servis par le HLE (carte joueur : Gamerscore, zone, réputation). En mode profil XAM (DASH_PROFILE_MODE=xam,
   // palier N4) ils restent servis ainsi : XamUserReadProfileSettings(Ex) de XAM recompilé, appelé par le Dashboard, planterait
   // (lecture invitée de 0x7008004F : le Dashboard prend un identifiant de réglage pour un pointeur, résultat asynchrone non attendu).

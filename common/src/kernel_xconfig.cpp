@@ -27,6 +27,9 @@
 
 #include <runtime/cvar.h>
 #include <runtime/rt_app.h>
+#include <chrono>
+#include <thread>
+#include "dash_launch.h"
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
@@ -397,10 +400,25 @@ RT_HOOK_RAW(__imp__ExSetXConfigSetting) {
     ctx.r3.u64 = 0;
     return;
   }
+  bool language_changed = false;
   {
     std::lock_guard lock(g_mutex);
     LoadPersistedLocked();
-    StoreLocked(ctx, base, category, setting, std::vector<uint8_t>(base + buf, base + buf + size));
+    std::vector<uint8_t> bytes(base + buf, base + buf + size);
+    if (category == 3 && setting == 0x0009 && size == 4) {
+      const auto cur = g_values.find(Key(3, 0x0009));
+      language_changed = cur != g_values.end() && cur->second != bytes;
+    }
+    StoreLocked(ctx, base, category, setting, std::move(bytes));
+  }
+  if (language_changed) {
+    // Le Dashboard ne relit la langue qu'au démarrage (menu principal et Guide gardaient l'ancienne : Deck 19/12) ; sur console le
+    // changement relance le Dashboard. Délai : fin du réglage en cours (valeur déjà rangée sur disque par StoreLocked).
+    RTLOG_INFO("[xconfig] langue changée : relance du Dashboard pour l'appliquer");
+    std::thread([] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(800));
+      dash::launch::RestartDashboardFromHook("langue");
+    }).detach();
   }
   std::string hex;
   for (uint32_t i = 0; i < size && i < 8; ++i) hex += fmt::format("{:02X}", base[buf + i]);

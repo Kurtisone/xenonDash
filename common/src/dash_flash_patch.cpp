@@ -18,6 +18,12 @@
 #include <string>
 
 #include <runtime/logging.h>
+#include <runtime/rt_app.h>
+
+#include <filesystem>
+#include <fstream>
+
+#include "dash_xam_runtime.h"
 
 
 namespace dash::xamrt {
@@ -245,4 +251,27 @@ int PatchResidentArchives(uint8_t* membase, uint32_t base, uint32_t size) {
   return patched;
 }
 
+}  // namespace dash::xamrt
+
+namespace dash::xamrt {
+namespace {
+void SaveWindowMode(int mode) {
+  std::error_code ec;
+  const auto path = DataRoot() / "fenetre.txt";
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream f(path, std::ios::trunc);
+  if (f) f << mode << "\n";
+  RTLOG_INFO("[fenetre] mode {} rangé dans {} ({})", mode, path.string(), f ? "ok" : "échec");
+}
+}  // namespace
+
+void InstallWindowModePersistence() {
+  runtime::RuntimeApp::SetWindowModeSaver(&SaveWindowMode);
+  std::ifstream f(DataRoot() / "fenetre.txt");
+  int mode = -1;
+  if (f >> mode && mode >= 0 && mode <= 2) {
+    RTLOG_INFO("[fenetre] mode {} relu depuis {}", mode, (DataRoot() / "fenetre.txt").string());
+    runtime::RuntimeApp::SetWindowMode(mode);
+  }
+}
 }  // namespace dash::xamrt
