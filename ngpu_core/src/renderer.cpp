@@ -3164,9 +3164,10 @@ void Renderer::Draw(const DrawCall& call) {
     uint32_t regions = 0;
     for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
       const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
+      // Un COHER_DEST_BASE nomme sa fenetre et les suivantes ouvertes jusqu'a 4 fenetres plus loin (flux de 16 Mio : caches de pages de Trials Fusion).
       for (uint32_t i = 0; b && i < export_count_ && regions < kExportWindows; ++i) {
-        if (export_bases_[i] != b) continue;
-        shared.exportRegions[regions++] = {b, b + kExportWindowSize, i * kExportWindowSize, 0};
+        if (export_bases_[i] < b || export_bases_[i] >= b + 4 * kExportWindowSize || (export_bases_[i] - b) % kExportWindowSize) continue;
+        shared.exportRegions[regions++] = {export_bases_[i], export_bases_[i] + kExportWindowSize, i * kExportWindowSize, 0};
       }
     }
     if (regions) {

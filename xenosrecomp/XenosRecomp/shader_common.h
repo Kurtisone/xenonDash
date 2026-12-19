@@ -290,6 +290,14 @@ void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4
 #endif
 #endif
 
+// getCompTexLOD : niveau de detail non borne (derivees du quad), recopie dans les 4 composantes (le shader lit .x).
+float4 getLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    float lod = texture.CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+    return float4(lod, lod, lod, lod);
+}
+
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];

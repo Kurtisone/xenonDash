@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -41,7 +42,7 @@ struct Reader {
   std::map<uint32_t, uint32_t> shd_targets;
   uint64_t counter = 0;   // compteur ecrit par EVENT_WRITE_SHD a bit 31
   // Microcode courant par type (0 sommets, 1 pixels) : octets invites copies, cle, connu du cache, charge en ligne (IM_LOAD_IMMEDIATE)
-  struct Shader { std::vector<uint8_t> ucode; uint64_t key = 0; bool known = false, immediate = false; uint32_t dwords = 0; } shader[2];
+  struct Shader { std::vector<uint8_t> ucode; uint64_t key = 0; bool known = false, immediate = false, exports = false; uint32_t dwords = 0; } shader[2];
   uint64_t draws_ok = 0, draws_unknown_vs = 0, draws_unknown_ps = 0, draws_imm_vs = 0, draws_imm_ps = 0;
   std::map<uint64_t, std::string> unknown_keys;   // cle -> description (dessins ne trouvant pas leur shader)
 };
@@ -140,9 +141,31 @@ void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords,
   Reader::Shader& sh = r.shader[type];
   sh.immediate = immediate;
   sh.dwords = dwords;
-  if (!ucode || !dwords || dwords > 8192) { sh.ucode.clear(); sh.key = 0; sh.known = false; return; }
+  if (!ucode || !dwords || dwords > 8192) { sh.ucode.clear(); sh.key = 0; sh.known = false; sh.exports = false; return; }
   sh.ucode.assign(ucode, ucode + size_t(dwords) * 4);
   sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
+  sh.exports = XdMicrocodeExportsMemory(sh.ucode.data(), dwords);
+  if (static const bool fetchOps = std::getenv("XD_FETCHOPS") != nullptr; fetchOps) {   // diagnostic : opcodes de fetch (VS et PS) au dela de TextureFetch/VertexFetch
+    static std::set<uint64_t> seen;
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    if (seen.insert(sh.key ^ type).second) {
+      uint32_t ops[32] = {};
+      for (uint32_t slot = 0; slot < 2 * (dwords / 3); ++slot) {
+        const uint8_t* d = sh.ucode.data() + 12 * size_t(slot / 2);
+        const uint64_t lo = Be32(d), mid = Be32(d + 4), hi = Be32(d + 8);
+        const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
+        const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7, seq = (cf >> 16) & 0xFFF;
+        if (op < 1 || op > 6) continue;
+        for (uint32_t i = 0; i < (count ? count : 8) && (address + i + 1) * 3 <= dwords; ++i)
+          if ((seq >> (2 * i)) & 1) ++ops[Be32(sh.ucode.data() + 12 * size_t(address + i)) & 0x1F];
+      }
+      std::string line;
+      for (uint32_t o = 0; o < 32; ++o)
+        if (ops[o]) line += fmt::format(" op{}x{}", o, ops[o]);
+      RTLOG_INFO("[fetchops] {} {:016X} connu {} :{}", type ? "ps" : "vs", sh.key, sh.known, line);
+    }
+  }
   if (const uint32_t cf_end = XdMicrocodeCfEnd(sh.ucode.data(), dwords); cf_end * 3 > dwords) {   // le flux de controle sort du microcode charge
     static std::set<uint64_t> shown;
     if (shown.insert(sh.key ^ (uint64_t(immediate) << 63)).second && shown.size() <= 60) {
@@ -217,6 +240,7 @@ void Op(Reader& r, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
         d.ps_key = r.shader[1].key;
         d.vs_ucode = r.shader[0].ucode.data();
         d.vs_dwords = uint32_t(r.shader[0].ucode.size() / 4);
+        d.exports_memory = r.shader[0].exports || r.shader[1].exports;
         XdFrontPm4Draw(d);
       }
       ++r.draws;

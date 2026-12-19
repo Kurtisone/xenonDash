@@ -157,6 +157,7 @@ struct DeferredCall {
   size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
   uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
   uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
+  bool exports_memory = false;    // dessin dont un shader ecrit eA (memexport)
 };
 struct Frame {
   std::vector<DeferredCall> calls;
@@ -246,6 +247,8 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
   }
 
   uint32_t Stamp() const { return sequence_.load(std::memory_order_acquire); }
+  // Ecriture faite par l'hote (export memoire, relecture de copie) : invisible aux rappels d'acces, signalee ici.
+  void Written(uint32_t address, uint32_t size) { OnWrite(this, address, size, false); }
 
   bool Dirty(uint32_t address, uint32_t size, uint32_t stamp) override {
     if (!size) return false;
@@ -596,7 +599,13 @@ std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
 uint64_t g_readback_serial = 0;
 
 void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& state) {
-  if (call.resolve.flags & 4) return;   // copie de profondeur
+  if (static const bool log = std::getenv("XD_PM4_READBACK_LOG") != nullptr; log) {   // diagnostic : toutes les formes de petits resolves (une ligne par forme)
+    static std::set<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>> shapes;
+    const uint32_t info = state.Reg(0x231B), pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+    if (pitch * height <= 65536 && shapes.emplace(pitch, height, (info >> 7) & 0x3F, (info >> 13) & 7, call.resolve.flags).second)
+      RTLOG_INFO("[readback] {}x{} dest {:08X} format {} numtype {} endian {} flags {:X} rect {}", pitch, height, state.Reg(0x2319) & 0xFFFFF000, (info >> 7) & 0x3F, (info >> 13) & 7, info & 7, call.resolve.flags, call.resolve.has_rect);
+  }
+  if (call.resolve.flags & 4) return;   // copie de profondeur (essai D24S8 dans un 8_8_8_8 le 19/12 : aucun effet sur les pages)
   static const uint32_t max_texels = [] {
     const char* e = std::getenv("XD_PM4_READBACK_MAX");
     return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 65536u;
@@ -648,6 +657,89 @@ void FlushResolveReadbacks() {
   }
 }
 
+// ---- export memoire (memexport) d'un dessin PM4 ----
+// Un shader qui ecrit dans eM (XenosRecomp XENOS_NGPU_EXT) range ses elements a l'adresse du flux (constante VS/PS : x = 0x40000000 | adresse >> 2,
+// y/z/w = 2^23 + index / format / compte) ; les COHER_DEST_BASE_0..7 (0x2006-0x200D) nomment les fenetres d'export (4 Mio chacune, ngpu_core).
+// Trials Fusion : les pages de la memoire virtuelle de textures (caches 4096x4096 DXT5 1BF2E000 / 1CF2E000) sont compressees par un pixel shader
+// (VS 0B97B324A220D326, PS C81A62EB) qui exporte les blocs DXT : sans export la memoire reste a zero et le terrain sans albedo.
+// Apres le dessin, GPU attendu et plages des flux recopiees en memoire invitee (comme Pm4Reg de native_gpu). DASH_NGPU_PM4EXPORT=0 : desactive.
+struct ExportStream {
+  uint32_t start, end;
+};
+std::vector<ExportStream> ExportStreams(const xenos::DeviceState& state) {
+  std::vector<ExportStream> out;
+  for (uint32_t bank : {xenos::device::kVertexConstants, xenos::device::kPixelConstants})
+    for (uint32_t c = 0; c < 256; ++c) {
+      const uint8_t* k = state.data + bank + 16 * c;
+      const uint32_t sx = ngpu::Be32(k), sy = ngpu::Be32(k + 4), sz = ngpu::Be32(k + 8), sw = ngpu::Be32(k + 12);
+      if ((sx >> 30) != 1 || (sy >> 23) != 0x96 || (sz >> 23) != 0x96 || (sw >> 23) != 0x96) continue;
+      uint32_t log2 = 2;
+      switch ((sz >> 8) & 63) {
+        case 2: case 8: case 9: log2 = 0; break;
+        case 3: case 4: case 5: case 10: case 15: case 24: case 30: log2 = 1; break;
+        case 26: case 32: case 37: log2 = 3; break;
+        case 38: log2 = 4; break;
+        default: break;
+      }
+      const uint32_t base = (sx << 2) & 0x1FFFFFFF, index = sy & 0x7FFFFF, count = sw & 0x7FFFFF;
+      const uint64_t first = uint64_t(base) + (uint64_t(index) << log2);
+      const uint64_t end = std::min<uint64_t>(uint64_t(base) + (uint64_t(count) << log2), 0x20000000u);
+      static std::atomic<int> shown{0};
+      if (shown++ < 12) RTLOG_INFO("native_gpu pm4: flux d'export base {:08X} index {} compte {} format {} (c{})", base, index, count, (sz >> 8) & 63, c);
+      if (first < end) out.push_back({uint32_t(first), uint32_t(end)});
+    }
+  return out;
+}
+
+void ExportBefore(const xenos::DeviceState& state, std::vector<ExportStream>& streams) {
+  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_PM4EXPORT"); return !e || e[0] != '0'; }();
+  streams.clear();
+  if (!on) return;
+  streams = ExportStreams(state);
+  if (streams.empty()) return;
+  // Fenetres de 4 Mio de chaque COHER_DEST_BASE jusqu'a la fin des flux (au plus 4 fenetres) ; relues depuis la memoire invitee a chaque dessin :
+  // le processeur ecrit lui aussi dans ces plages (pages decompressees), seules les differences apres le dessin sont des ecritures du GPU.
+  for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
+    const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
+    if (!b) continue;
+    uint32_t last = b;
+    for (const ExportStream& st : streams)
+      if (st.end > b && st.start < b + 4 * ng::Renderer::kExportWindowSize) last = std::max(last, std::min<uint32_t>(st.end, b + 4 * ng::Renderer::kExportWindowSize));
+    if (last == b) continue;   // aucun flux ne touche cette base (registre ancien)
+    for (uint32_t w = b; w < last; w += ng::Renderer::kExportWindowSize) {
+      bool fresh = false;
+      uint8_t* window = g_renderer->ExportWindow(w, fresh);
+      if (window) std::memcpy(window, g_memory->TranslatePhysical(w), std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - w));
+    }
+  }
+}
+
+void ExportAfter(const xenos::DeviceState& state, const std::vector<ExportStream>& streams) {
+  if (!g_renderer->ExportsPending()) return;
+  g_renderer->FinishExports();
+  static std::atomic<uint64_t> flushes{0}, bytes{0};
+  uint64_t copied = 0;
+  for (const ExportStream& st : streams) {
+    for (uint32_t a = st.start & ~0xFFFu; a < st.end; a += 4096) {
+      const uint32_t n = 4096;
+      const uint8_t* from = g_renderer->ExportedBytes(a, n);
+      uint8_t* to = g_memory->TranslatePhysical(a);
+      if (!from || !to || !std::memcmp(to, from, n)) continue;   // hors fenetre ou inchange
+      std::memcpy(to, from, n);
+      copied += n;
+      if (g_watcher) g_watcher->Written(a, n);
+    }
+  }
+  g_renderer->GuestMemoryWritten();
+  bytes += copied;
+  if (++flushes <= 6 || flushes % 500 == 0) {
+    RTLOG_INFO("native_gpu pm4: export memoire #{} : {} flux, {} Kio modifies (total {} Kio)", flushes.load(), streams.size(), copied >> 10, bytes.load() >> 10);
+    if (flushes <= 6)
+      for (const ExportStream& st : streams) RTLOG_INFO("  flux {:08X}-{:08X}", st.start, st.end);
+  }
+  (void)state;
+}
+
 void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   for (DeferredCall& call : frame.calls) {
     const xenos::DeviceState state{frame.arena.data() + call.state};
@@ -657,7 +749,12 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         if (call.inline_vertices != SIZE_MAX) call.draw.inline_vertices = frame.arena.data() + call.inline_vertices;
         if (call.inline_indices != SIZE_MAX) call.draw.inline_indices = frame.arena.data() + call.inline_indices;
         if (call.vs_physical != SIZE_MAX) call.draw.vs_physical = frame.arena.data() + call.vs_physical;
-        g_renderer->Draw(call.draw);
+        {
+          std::vector<ExportStream> streams;
+          if (call.exports_memory) ExportBefore(call.draw.state, streams);
+          g_renderer->Draw(call.draw);
+          if (call.exports_memory) ExportAfter(call.draw.state, streams);
+        }
         break;
       case DeferredCall::Kind::kClear:
         call.clear.state = state;
@@ -1374,6 +1471,22 @@ uint32_t XdMicrocodeCfEnd(const uint8_t* ucode_be, uint32_t dwords) {
   return max_end;
 }
 
+bool XdMicrocodeExportsMemory(const uint8_t* ucode_be, uint32_t dwords) {
+  for (uint32_t slot = 0; slot < 2 * (dwords / 3); ++slot) {
+    const uint8_t* d = ucode_be + 12 * size_t(slot / 2);
+    const uint64_t lo = xenos::LoadBE32(d), mid = xenos::LoadBE32(d + 4), hi = xenos::LoadBE32(d + 8);
+    const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
+    const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7, sequence = (cf >> 16) & 0xFFF;
+    if (op < 1 || op > 6) continue;
+    for (uint32_t i = 0; i < (count ? count : 8) && (address + i + 1) * 3 <= dwords; ++i) {
+      if ((sequence >> (2 * i)) & 1) continue;   // fetch
+      const uint32_t w0 = xenos::LoadBE32(ucode_be + 12 * size_t(address + i));
+      if ((w0 >> 15 & 1) && ((w0 & 0x3F) == 32 || ((w0 >> 8) & 0x3F) == 32)) return true;   // exportData, vectorDest / scalarDest = eA
+    }
+  }
+  return false;
+}
+
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known) {
   const uint64_t direct = XXH3_64bits(ucode_be, size_t(dwords) * 4);
   uint64_t key = direct;
@@ -1501,6 +1614,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   arena.resize(arena.size() + microcode_offset, 0);
   arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
   deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
+  deferred.exports_memory = d.exports_memory;
   g_pm4_frame.calls.push_back(deferred);
   ++drawn;
 }
