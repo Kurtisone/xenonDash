@@ -10,6 +10,9 @@ struct PPCContext;
 
 namespace dash::launch {
 
+// Relance le Dashboard à l'identique (superviseur détaché, puis sortie du processus) : changement de langue (kernel_xconfig.cpp).
+void RestartDashboardFromHook(const char* why);
+
 struct Game {
   uint32_t title_id = 0;
   std::string name;

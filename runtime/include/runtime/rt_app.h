@@ -97,6 +97,11 @@ class RuntimeApp : public ui::WindowedApp, public ui::WindowListener, public ui:
   /// fullscreen. Set applies the `fullscreen*` cvars (hot) and persists them. Callable from any thread.
   static int WindowMode();
   static void SetWindowMode(int mode);
+  // Rappelé (thread quelconque) à chaque changement de mode : l'application le range là où elle peut écrire (le dossier de l'exécutable
+  // est en lecture seule dans l'AppImage).
+  static void SetWindowModeSaver(void (*saver)(int mode));
+  // Quitte le plein écran exclusif (rend le mode d'affichage du bureau) ; borné à 1 s ; appelé à la sortie du processus.
+  static void LeaveExclusiveFullscreen();
 
   ~RuntimeApp() override;
 

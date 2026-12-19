@@ -810,6 +810,8 @@ bool PrepareRecipeGame(Game& g) {
 
 }  // namespace
 
+void RestartDashboardFromHook(const char* why) { RestartDashboard(why); }
+
 BuildStatus GetBuildStatus() {
   std::lock_guard<std::mutex> lock(g_build_mutex);
   return g_build;
