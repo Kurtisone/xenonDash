@@ -17,6 +17,7 @@ add_library(xenondash_common OBJECT
     src/dash_title_swap.cpp
     src/dash_library.cpp
     src/dash_xam_runtime.cpp
+    src/dash_flash_patch.cpp
     src/dash_xam_host.cpp
     src/dash_xam_redirect.cpp
     src/dash_xam_hud_ui.cpp
