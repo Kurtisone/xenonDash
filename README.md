@@ -56,6 +56,7 @@ Manette SDL (Xbox, DualShock, DualSense...) directement. Clavier, positions QWER
 | `WASD` (AZERTY `ZQSD`) | stick gauche | `Shift` + flèches | stick droit |
 | `G` | **Guide** | `F6` | rescanner les jeux |
 | `F11` | mode de fenêtre : fenêtré, sans bordures, plein écran (retenu) | | |
+| `F10` | menu Affichage de l'hôte : mode de fenêtre, format d'image (auto, 4:3, 5:4, 16:10, 16:9, 21:9, 32:9), vsync ; flèches ou croix + A pour fermer | | |
 
 Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide.
 **Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).
