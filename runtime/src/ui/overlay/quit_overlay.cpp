@@ -55,26 +55,6 @@ QuitDialog::QuitDialog(ImGuiDrawer* imgui_drawer, PollGamepadCallback poll_gamep
       resolution_(std::move(resolution)),
       aspect_(std::move(aspect)) {}
 
-void QuitDialog::SetDisplayRows(FrameRate window_mode, FrameRate present_aspect, bool display_only) {
-  window_mode_ = std::move(window_mode);
-  present_aspect_ = std::move(present_aspect);
-  display_only_ = display_only;
-  if (display_only_) {
-    selection_ = !window_mode_.rates.empty() ? kWindow : kPresent;
-  }
-}
-
-QuitDialog::FrameRate* QuitDialog::ChoiceFor(int row) {
-  switch (row) {
-    case kFrameRate: return &frame_rate_;
-    case kResolution: return &resolution_;
-    case kAspect: return &aspect_;
-    case kWindow: return &window_mode_;
-    case kPresent: return &present_aspect_;
-    default: return nullptr;
-  }
-}
-
 void QuitDialog::OnDraw(ImGuiIO& io) {
   if (acted_) {
     return;
@@ -129,18 +109,15 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
   if (!resolution_.rates.empty()) rows.push_back(kResolution);
   if (!aspect_.rates.empty()) rows.push_back(kAspect);
   if (has_vsync) rows.push_back(kVsync);
-  if (!window_mode_.rates.empty()) rows.push_back(kWindow);
-  if (!present_aspect_.rates.empty()) rows.push_back(kPresent);
-  if (!display_only_) rows.push_back(kCancel);
-  if (rows.empty()) rows.push_back(kCancel);
+  rows.push_back(kCancel);
   if (move_y != 0) {
     const int current_row = selection_ == kQuit ? kCancel : selection_;
     const auto found = std::find(rows.begin(), rows.end(), current_row);
     const int index = std::clamp(int(found - rows.begin()) + move_y, 0, int(rows.size()) - 1);
     if (rows[index] != current_row) selection_ = rows[index];
   }
-  if (FrameRate* picked = ChoiceFor(selection_)) {
-    FrameRate& choice = *picked;
+  if (selection_ == kFrameRate || selection_ == kResolution || selection_ == kAspect) {
+    FrameRate& choice = selection_ == kFrameRate ? frame_rate_ : selection_ == kResolution ? resolution_ : aspect_;
     if (move_x != 0) {
       const int count = int(choice.rates.size());
       int index = 0;
@@ -165,7 +142,7 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowBgAlpha(0.92f);
   ImGui::PushFont(nullptr, 26.0f);
-  if (ImGui::Begin(display_only_ ? "##display_dialog" : "##quit_dialog", nullptr,
+  if (ImGui::Begin("##quit_dialog", nullptr,
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize)) {
     const auto option = [](bool selected, const char* text) {
@@ -187,22 +164,9 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
       std::snprintf(text, sizeof(text), aspect_.format, aspect_.current);
       option(selection_ == kAspect, text);
     }
-    for (int row : {int(kWindow), int(kPresent)}) {
-      const FrameRate* c = ChoiceFor(row);
-      if (c->rates.empty()) continue;
-      const char* label = "";
-      for (size_t i = 0; i < c->rates.size() && i < c->labels.size(); ++i)
-        if (c->rates[i] == c->current) label = c->labels[i];
-      char text[96];
-      std::snprintf(text, sizeof(text), "%s : %s", c->title, label);
-      option(selection_ == row, text);
-    }
     if (has_vsync) {
       option(selection_ == kVsync, vsync_.enabled ? Text("VSync: On", "VSync : Oui") : Text("VSync: Off", "VSync : Non"));
     }
-    if (display_only_) {
-      ImGui::Dummy(ImVec2(0.0f, 8.0f));
-    } else {
     if (rows.size() > 1) {
       ImGui::Dummy(ImVec2(0.0f, 8.0f));
     }
@@ -235,7 +199,6 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
       ImGui::PopStyleVar();
       ImGui::PopStyleColor(4);
     }
-    }  // !display_only_
     ImGui::PushFont(nullptr, 16.0f);
     ImGui::TextDisabled("%s", rows.size() > 1
                                   ? Text("Up / Down: row    A / Enter: select    B / Esc: back",
@@ -247,7 +210,7 @@ void QuitDialog::OnDraw(ImGuiIO& io) {
   ImGui::End();
   ImGui::PopFont();
 
-  if (cancel || (confirm && (display_only_ || selection_ != kQuit))) {
+  if (cancel || (confirm && selection_ != kQuit)) {
     acted_ = true;
     if (on_cancel_) {
       on_cancel_();

@@ -36,7 +36,7 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 | | État |
 |---|---|
 | Dashboard Kinect : hub, My Xbox, Xbox LIVE (hors ligne), Game Library, succès, navigation | fonctionne |
-| Console Settings > Display : résolutions détectées sur votre écran (liste du Dashboard), « Screen Format » en modes 4:3 | fonctionne au banc ; à confirmer sur Steam Deck. Le rendu reste en 1280x720, mis à l'échelle par la fenêtre ; `F11` règle le plein écran |
+| Console Settings > Display : résolutions détectées sur votre écran (jusqu'à 20 modes, dont 3440x1440, 5120x1440...), plus des modes de chaque format (4:3, 16:10, 16:9, 21:9, 32:9) : la forme de l'image suit le mode choisi ; « Screen Format » en modes 4:3 | fonctionne au banc ; à confirmer sur Steam Deck. Le rendu reste en 1280x720, mis à l'échelle par la fenêtre ; `F11` règle le plein écran |
 | Profil local, création de profil et connexion comme sur console (clavier virtuel, fenêtres XAM) | fonctionne (hors ligne) |
 | Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
@@ -56,7 +56,6 @@ Manette SDL (Xbox, DualShock, DualSense...) directement. Clavier, positions QWER
 | `WASD` (AZERTY `ZQSD`) | stick gauche | `Shift` + flèches | stick droit |
 | `G` | **Guide** | `F6` | rescanner les jeux |
 | `F11` | mode de fenêtre : fenêtré, sans bordures, plein écran (retenu) | | |
-| `F10` | menu Affichage de l'hôte : mode de fenêtre, format d'image (auto, 4:3, 5:4, 16:10, 16:9, 21:9, 32:9), vsync ; flèches ou croix + A pour fermer | | |
 
 Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide.
 **Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).

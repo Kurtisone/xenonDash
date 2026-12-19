@@ -93,6 +93,7 @@ constexpr uint32_t kAvPackDvi = 8;          // « DVI » dans les réglages (« 
 constexpr uint32_t kPcTable = 0x9201D330;   // table des modes acceptés par le rappel d'énumération (10 x 8 octets)
 constexpr uint32_t kModeCount = 0x92953B4C; // compteur de la liste construite (tête 0x92953B48 + 4)
 constexpr int kTableEntries = 10;
+constexpr int kListEntries = 20;            // liste construite par sub_9225CB30 (92979580, refuse au-delà de 20 : compteur 0x13)
 constexpr uint32_t kDiscoverySize = 35;     // taille passée par tous les appelants (dash.xex et XAM)
 constexpr uint32_t kLinkOffset = 29;        // u32 grand-boutiste non aligné : type de liaison
 constexpr uint32_t kLinkVga = 1;
@@ -133,6 +134,11 @@ std::vector<Mode> ParseModes(const std::string& text, char sep) {
   return out;
 }
 
+// Modes « de forme » : la forme de l'image affichée est celle du mode choisi (VdQueryVideoMode → rapport d'aspect du presenter),
+// d'où le choix du format 4:3, 16:10, 16:9, 21:9, 32:9 par la liste des résolutions (ajoutés s'ils tiennent dans l'écran natif).
+const std::vector<Mode> kShapeModes = {{640, 480},   {1024, 768},  {1600, 1200}, {1280, 800},  {1920, 1200}, {1280, 720},
+                                       {1920, 1080}, {2560, 1080}, {3440, 1440}, {3840, 1080}, {5120, 1440}};
+
 std::vector<Mode> DetectHostModes() {
   std::vector<Mode> raw;
   Mode native{0, 0};  // mode préféré = premier mode listé par le noyau (5120x1440 : plus petit en surface que 3840x2160)
@@ -159,8 +165,10 @@ std::vector<Mode> DetectHostModes() {
   const uint32_t nw = native.w, nh = native.h;
   // Modes de la table du Dashboard utilisables en plus des modes hôte : classiques tenant dans l'écran natif.
   std::vector<Mode> all = raw;
-  for (const Mode& c : std::vector<Mode>{{640, 480}, {1024, 768}, {1280, 720}, {1920, 1080}})
-    if (c.w <= nw && c.h <= nh) all.push_back(c);
+  const bool forced = std::getenv("DASH_VIDEO_MODES") && *std::getenv("DASH_VIDEO_MODES");  // liste figée (banc) : rien d'ajouté
+  if (!forced)
+    for (const Mode& c : kShapeModes)
+      if (c.w <= nw && c.h <= nh) all.push_back(c);
   std::vector<Mode> uniq;
   for (const auto& m : all) {
     if (m.w < 640 || m.h < 480 || m.w > 7680 || m.h > 4320) continue;
@@ -168,15 +176,19 @@ std::vector<Mode> DetectHostModes() {
   }
   if (uniq.empty()) uniq.push_back({1280, 720});
   auto area = [](const Mode& m) { return static_cast<uint64_t>(m.w) * m.h; };
+  auto is_shape = [](const Mode& m) {
+    return std::any_of(kShapeModes.begin(), kShapeModes.end(), [&](const Mode& c) { return c.w == m.w && c.h == m.h; });
+  };
   auto rank = [&](const Mode& m) -> uint64_t {  // plus petit = gardé en premier
     if (m.w == nw && m.h == nh) return 0;
     if (m.w == 1280 && m.h == 720) return 1;
     if (m.w == 1920 && m.h == 1080) return 2;
     if (m.w == 640 && m.h == 480) return 3;
-    return 4 + (UINT64_C(1) << 40) / std::max<uint64_t>(area(m), 1);  // les plus grands d'abord
+    if (is_shape(m)) return 4;
+    return 5 + (UINT64_C(1) << 40) / std::max<uint64_t>(area(m), 1);  // les plus grands d'abord
   };
-  std::sort(uniq.begin(), uniq.end(), [&](const Mode& a, const Mode& b) { return rank(a) < rank(b); });
-  if (uniq.size() > static_cast<size_t>(kTableEntries)) uniq.resize(kTableEntries);
+  std::stable_sort(uniq.begin(), uniq.end(), [&](const Mode& a, const Mode& b) { return rank(a) < rank(b); });
+  if (uniq.size() > static_cast<size_t>(kListEntries)) uniq.resize(kListEntries);
   std::sort(uniq.begin(), uniq.end(), [](const Mode& a, const Mode& b) { return a.w < b.w || (a.w == b.w && a.h < b.h); });
   return uniq;
 }
@@ -350,6 +362,10 @@ RT_HOOK_RAW(__imp__VdEnumerateVideoModes) {
     std::memset(s, 0, 16);
     Put16(base, sp + 2, static_cast<uint16_t>(m.w));
     Put16(base, sp + 4, static_cast<uint16_t>(m.h));
+    // Liste blanche de 10 entrées (sub_9225CB30, boucle jusqu'à 0x50) : le mode présenté y est mis en entrée 0, ce qui lève la limite
+    // de 10 (reste celle de la liste construite : 20).
+    Put16(base, kPcTable, static_cast<uint16_t>(m.w));
+    Put16(base, kPcTable + 2, static_cast<uint16_t>(m.h));
     const float hz = 60.f;
     uint32_t bits;
     std::memcpy(&bits, &hz, 4);
@@ -364,6 +380,7 @@ RT_HOOK_RAW(__imp__VdEnumerateVideoModes) {
     fn(c, base);
     ++n;
   }
+  WriteModeTable(base);
   uint32_t count;
   std::memcpy(&count, base + kModeCount, 4);
   RTLOG_INFO("[vd] VdEnumerateVideoModes : {} modes présentés au rappel {:08X}, liste construite : {}", n, cb, __builtin_bswap32(count));
