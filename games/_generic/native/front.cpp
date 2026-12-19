@@ -44,6 +44,8 @@
 #include <vector>
 
 #include <dlfcn.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -623,26 +625,175 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   }();
   const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, info = state.Reg(0x231B);
   const uint32_t dest_format = (info >> 7) & 0x3F, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
-  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2)) return;
+  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 25 && std::getenv("XD_PM4_RB16")))) return;
   if (pitch * height > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
   PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, g_readback_serial};
   if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
-  if (pending.read.bytes_per_pixel != 4 || pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM) return;   // tampon deja cree, simplement ignore
+  if (pending.read.bytes_per_pixel != 4 ||
+      (pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (pending.read.format == plume::RenderFormat::R16G16_FLOAT || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
+    return;   // tampon deja cree, simplement ignore
   g_pending_readbacks.push_back(std::move(pending));
 }
 
 // Appelee apres EndFrame de l'image `g_readback_serial` : EndFrame attend alors l'image precedente (deux images en vol), donc les copies des images
 // anterieures sont terminees ; celles de l'image courante sont ecrites a l'appel suivant (le GPU de la console a, lui aussi, une image de retard).
+// XD_READTRACE=1 (diagnostic, pile guest du premier lecteur) : apres chaque recopie d'une petite resolution en memoire invitee, ses pages sont protegees (PROT_NONE, 3 vues
+// A/C/E) ; la premiere lecture du processeur invite journalise la pile `sub_...` (fil, adresse) et rend l'acces. Un seul declencheur par plage.
+struct ReadTrap { uint8_t* lo[3]; size_t len; uint32_t phys; };
+ReadTrap g_trap{};
+std::atomic<int> g_trap_armed{0}, g_trap_logs{0};
+struct sigaction g_trap_old;
+// XD_READTRACE=2 : meme principe pour TOUTES les resolutions (profondeur comprise, jamais recopiees en memoire invitee) : 64 plages au plus,
+// une par adresse de destination ; un acces du processeur invite (lecture ou ecriture) journalise la forme de la resolution et la pile.
+struct MultiTrap { uint8_t* lo[3]; size_t len; uint32_t phys; char tag[40]; std::atomic<int> armed; };
+MultiTrap g_multi[64];
+std::atomic<int> g_multi_count{0};
+void TrapHandler(int sig, siginfo_t* info, void* ctx) {
+  uint8_t* a = static_cast<uint8_t*>(info->si_addr);
+  for (int i = 0, n = g_multi_count.load(); i < n; ++i) {
+    MultiTrap& t = g_multi[i];
+    if (!t.armed.load()) continue;
+    for (int v = 0; v < 3; ++v)
+      if (a >= t.lo[v] && a < t.lo[v] + t.len) {
+        for (int w = 0; w < 3; ++w) mprotect(t.lo[w], t.len, PROT_READ | PROT_WRITE);
+        t.armed = 0;
+        if (std::this_thread::get_id() != g_render_tid.load()) {
+          void* frames[24];
+          const int depth = backtrace(frames, 24);
+          char** names = backtrace_symbols(frames, depth);
+          std::string stack;
+          for (int k = 0; k < depth; ++k) {
+            const char* nm = names ? names[k] : "?";
+            if (const char* f = std::strstr(nm, "sub_")) stack += std::string(" ") + std::string(f, std::strcspn(f, ") "));
+          }
+          const bool write = static_cast<ucontext_t*>(ctx)->uc_mcontext.gregs[REG_ERR] & 2;
+          RTLOG_INFO("[readtrace2] {} de {:08X}+{:X} ({}) fil {}{}", write ? "ECRITURE" : "lecture", t.phys, uint32_t(a - t.lo[v]), t.tag, long(syscall(SYS_gettid)), stack);
+          free(names);
+        }
+        return;
+      }
+  }
+  if (g_trap_armed.load()) {
+    for (int v = 0; v < 3; ++v)
+      if (a >= g_trap.lo[v] && a < g_trap.lo[v] + g_trap.len) {
+        for (int w = 0; w < 3; ++w) mprotect(g_trap.lo[w], g_trap.len, PROT_READ | PROT_WRITE);
+        g_trap_armed = 0;
+        if (std::this_thread::get_id() != g_render_tid.load() && g_trap_logs++ < 40) {
+          void* frames[24];
+          const int depth = backtrace(frames, 24);
+          char** names = backtrace_symbols(frames, depth);
+          std::string stack;
+          for (int i = 0; i < depth; ++i) {
+            const char* n = names ? names[i] : "?";
+            if (const char* f = std::strstr(n, "sub_")) stack += std::string(" ") + std::string(f, std::strcspn(f, ") "));
+          }
+          RTLOG_INFO("[readtrace] lecture de {:08X}+{:X} (vue {}) fil {}{}", g_trap.phys, uint32_t(a - g_trap.lo[v]), v, long(syscall(SYS_gettid)), stack);
+          free(names);
+        }
+        return;
+      }
+  }
+  if (g_trap_old.sa_flags & SA_SIGINFO) g_trap_old.sa_sigaction(sig, info, ctx);
+  else if (g_trap_old.sa_handler != SIG_DFL && g_trap_old.sa_handler != SIG_IGN) g_trap_old.sa_handler(sig);
+  else { signal(sig, SIG_DFL); }
+}
+void ReadTrapDisarm() {
+  if (!g_trap_armed.exchange(0)) return;
+  for (int w = 0; w < 3; ++w) mprotect(g_trap.lo[w], g_trap.len, PROT_READ | PROT_WRITE);
+}
+bool ReadTrapInstall() {
+  static const char mode = [] {
+    const char* e = std::getenv("XD_READTRACE");
+    if (!e || (e[0] != '1' && e[0] != '2')) return '0';
+    struct sigaction sa{};
+    sa.sa_sigaction = TrapHandler;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, &g_trap_old);
+    return e[0];
+  }();
+  return mode != '0';
+}
+void ReadTrapArmAny(uint32_t phys, uint32_t bytes, const std::string& tag) {
+  static const bool on = [] { const char* e = std::getenv("XD_READTRACE"); return e && e[0] == '2' && ReadTrapInstall(); }();
+  if (!on) return;
+  static std::set<uint32_t> seen;
+  const int n = g_multi_count.load();
+  if (n >= 64 || !seen.insert(phys).second) return;
+  MultiTrap& t = g_multi[n];
+  const uint32_t first = phys & ~0xFFFu, last = (phys + bytes + 0xFFF) & ~0xFFFu;
+  t.phys = phys;
+  t.len = last - first;
+  std::snprintf(t.tag, sizeof(t.tag), "%s", tag.c_str());
+  const uint32_t bases[3] = {0xA0000000u, 0xC0000000u, 0xE0000000u};
+  for (int v = 0; v < 3; ++v) t.lo[v] = g_memory->TranslateVirtual<uint8_t*>(bases[v] + first);
+  t.armed = 1;
+  g_multi_count = n + 1;
+  for (int w = 0; w < 3; ++w) mprotect(t.lo[w], t.len, PROT_NONE);
+}
+void ReadTrapArm(uint32_t phys, uint32_t bytes) {
+  static const bool on = [] { const char* e = std::getenv("XD_READTRACE"); return e && e[0] == '1' && ReadTrapInstall(); }();
+  if (!on || g_trap_armed.load() || g_trap_logs.load() >= 40) return;
+  const uint32_t first = phys & ~0xFFFu, last = (phys + bytes + 0xFFF) & ~0xFFFu;
+  g_trap.phys = phys;
+  g_trap.len = last - first;
+  const uint32_t bases[3] = {0xA0000000u, 0xC0000000u, 0xE0000000u};
+  for (int v = 0; v < 3; ++v) g_trap.lo[v] = g_memory->TranslateVirtual<uint8_t*>(bases[v] + first);
+  g_trap_armed = 1;
+  for (int w = 0; w < 3; ++w) mprotect(g_trap.lo[w], g_trap.len, PROT_NONE);
+}
+
 void FlushResolveReadbacks() {
   static std::atomic<uint64_t> logged{0};
   while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
     PendingReadback& p = g_pending_readbacks.front();
     const uint8_t* data = static_cast<const uint8_t*>(p.read.buffer->map());
     uint8_t* mem = g_memory->TranslatePhysical(p.dest);
+    ReadTrapDisarm();
     const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f), w = p.read.width, h = p.read.height;
     for (uint32_t y = 0; y < p.height && y * scale_y < h; ++y)
       for (uint32_t x = 0; x < p.pitch && x * scale_x < w; ++x) {
         const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
+        if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
+          static const int mode = [] { const char* e = std::getenv("XD_PM4_RB16"); return e ? atoi(e) : 0; }();
+          uint16_t raw[2];
+          std::memcpy(raw, src, 4);
+          float f[2];
+          for (int c = 0; c < 2; ++c) {
+            if (p.read.format == plume::RenderFormat::R16G16_UNORM) { f[c] = raw[c] / 65535.0f; continue; }
+            const uint32_t h = raw[c], e = (h >> 10) & 31, m = h & 1023;
+            const float mag = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
+            f[c] = (h & 0x8000) ? -mag : mag;
+          }
+          static std::atomic<int> stat_logs{0}, stat_calls{0};
+          if (x == 0 && y == 0 && ((stat_logs < 6) || (p.pitch == 256 && ++stat_calls % 150 == 0 && stat_logs < 40))) {
+            ++stat_logs;
+            uint32_t rmin = 65535, rmax = 0, gmin = 65535, gmax = 0, n = 0;
+            double rsum = 0, gsum = 0;
+            for (uint32_t yy = 0; yy < p.height && yy * scale_y < h; ++yy)
+              for (uint32_t xx = 0; xx < p.pitch && xx * scale_x < w; ++xx) {
+                uint16_t r2[2]; std::memcpy(r2, data + (size_t(yy * scale_y) * w + xx * scale_x) * 4, 4);
+                rmin = std::min<uint32_t>(rmin, r2[0]); rmax = std::max<uint32_t>(rmax, r2[0]); rsum += r2[0];
+                gmin = std::min<uint32_t>(gmin, r2[1]); gmax = std::max<uint32_t>(gmax, r2[1]); gsum += r2[1]; ++n;
+              }
+            RTLOG_INFO("[rb16] dest {:08X} {}x{} format hote {} R {}..{} moy {:.0f} G {}..{} moy {:.0f} (mode {})", p.dest, p.pitch, p.height, int(p.read.format), rmin, rmax, n ? rsum / n : 0.0, gmin, gmax, n ? gsum / n : 0.0, mode);
+          }
+          int16_t out[2];
+          for (int c = 0; c < 2; ++c) {
+            float v = f[c];
+            switch (mode) {
+              case 1: out[c] = int16_t(std::lround(std::clamp(v / 32.0f, -1.0f, 1.0f) * 32767.0f)); break;
+              case 2: out[c] = int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); break;
+              case 3: out[c] = int16_t(std::lround(std::clamp(v * 1024.0f, -32768.0f, 32767.0f))); break;
+              default: out[c] = int16_t(raw[c]); break;
+            }
+          }
+          if (mode == 0) continue;
+          uint8_t pixel[4];
+          std::memcpy(pixel, out, 4);
+          xenos::SwapEndian(pixel, 4, p.endian);
+          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
+          continue;
+        }
         if (p.dest_format == 2) {
           mem[xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 0)] = src[0];
         } else {
@@ -652,6 +803,7 @@ void FlushResolveReadbacks() {
         }
       }
     p.read.buffer->unmap();
+    if (p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
     if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
     g_pending_readbacks.pop_front();
   }
@@ -763,6 +915,12 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
       case DeferredCall::Kind::kResolve:
         call.resolve.state = state;
         g_renderer->Resolve(call.resolve);
+        if (call.resolve.unscaled) {
+          const uint32_t info = state.Reg(0x231B), pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+          if (const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000; dest && pitch && height)
+            ReadTrapArmAny(dest, pitch * height * (((info >> 7) & 0x3F) == 26 ? 8 : 4),
+                           std::to_string(pitch) + "x" + std::to_string(height) + " fmt " + std::to_string((info >> 7) & 0x3F) + (call.resolve.flags & 4 ? " prof" : ""));
+        }
         if (read_back) {
           ReadBackResolve(call, state);
         } else if (call.resolve.unscaled) {
@@ -1721,7 +1879,19 @@ void XdFrontStart(runtime::Runtime* runtime) {
         if (!f) continue;
         unsigned long address = 0, length = 0;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
-        while (std::fscanf(f, "%lx %lx", &address, &length) == 2) ranges.emplace_back(uint32_t(address), uint32_t(length));
+        char line[256];
+        while (std::fgets(line, sizeof line, f)) {
+          char pattern[64] = {};
+          const int n = std::sscanf(line, "%lx %lx %63s", &address, &length, pattern);
+          if (n == 3 && std::strlen(pattern) == 32) {   // "<adresse> <longueur> <16 octets hex>" : remplit la plage de ce motif (essai : quelle texture lit ce cache ?)
+            uint8_t block[16];
+            for (int i = 0; i < 16; ++i) { unsigned v = 0; std::sscanf(pattern + 2 * i, "%2x", &v); block[i] = uint8_t(v); }
+            uint8_t* dst = g_memory->TranslatePhysical(uint32_t(address));
+            for (unsigned long o = 0; o + 16 <= length; o += 16) std::memcpy(dst + o, block, 16);
+            if (g_watcher) g_watcher->Written(uint32_t(address), uint32_t(length));
+            RTLOG_INFO("[memdump] {:08X} + {:X} rempli", uint32_t(address), uint32_t(length));
+          } else if (n >= 2) ranges.emplace_back(uint32_t(address), uint32_t(length));
+        }
         std::fclose(f);
         ::unlink(path.c_str());
         for (auto [a, n] : ranges) {

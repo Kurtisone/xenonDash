@@ -2187,6 +2187,8 @@ void Renderer::Resolve(const ResolveCall& call) {
     fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X\n",
             (unsigned long long)frame_number_, address, destPitch, destHeight, rect[0], rect[1], rect[2], rect[3], x, y, width, height,
             depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags);
+  if (static const bool resolveLog2 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog2)
+    fprintf(stderr, "[resolveimg f%llu] dest %08X source img %u\n", (unsigned long long)frame_number_, address, source.index);
   if (static const bool resolveRegs = getenv("DASH_NGPU_RESOLVELOG") != nullptr && getenv("DASH_NGPU_RESOLVEREGS"); resolveRegs)
     fprintf(stderr, "[resolveregs] SURF %08X COLOR %08X DEPTH %08X COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO), call.state.Reg(xenos::reg::RB_DEPTH_INFO), call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
@@ -2412,6 +2414,12 @@ void Renderer::Draw(const DrawCall& call) {
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   msaa_grid_ = call.honor_vte;
   const xenos::DeviceState& state = call.state;
+  // Diagnostic : ne garde de la passe G-buffer de Trials Fusion (couleur 0 a la base EDRAM 0x1EE, pas 1040, triangles) que les dessins
+  // dont le vertex shader (32 bits de poids faible de la cle) vaut DASH_NGPU_ONLYVS (hexadecimal).
+  if (static const char* only = getenv("DASH_NGPU_ONLYVS"); only && call.honor_vte && call.primitive == 4 &&
+      (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x1EE && (state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) == 0x410 &&
+      uint32_t(call.vs_key) != uint32_t(strtoul(only, nullptr, 16)))
+    return;
   RenderPrimitiveTopology topology;
   bool quads = false;
   bool rects = false;
@@ -2841,9 +2849,9 @@ void Renderer::Draw(const DrawCall& call) {
       if (state.Reg(r)) fprintf(stderr, " coher%X=%08X", r - 0x2006, state.Reg(r));
     fprintf(stderr, " mrt %u ci1 %08X ci2 %08X ci3 %08X psout %X", call.color_targets, state.Reg(0x2003), state.Reg(0x2004), state.Reg(0x2005),
             ps ? unsigned(ps->color_outputs) : 0u);
-    if (call.count <= 6 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c5 of a small (clear) draw
+    if (call.count <= 36 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c15 of a small (clear, light volume) draw
       fprintf(stderr, " vc:");
-      for (uint32_t w = 0; w < 24; ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
+      for (uint32_t w = 0; w < (call.count <= 6 ? 24u : 64u); ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
     }
     if (static const char* dv = getenv("DASH_NGPU_DRAWTEX_VERTS"); dv && dv[0] == '2' && !call.inline_vertices && call.count > 6) {  // debugging: every valid vertex fetch (first 2 vertices' words)
       for (uint32_t slot = 0; slot < 96; ++slot) {
@@ -2855,7 +2863,7 @@ void Renderer::Draw(const DrawCall& call) {
         for (uint32_t w = 0; w < fetch.size / 4; ++w)
           if (xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w)) { ++nonzero; if (first == ~0ull) first = w; }
         fprintf(stderr, " nz %llu first %lld :", (unsigned long long)nonzero, (long long)first);
-        for (uint32_t w = 0; w < std::min<uint32_t>(fetch.size / 4, slot == 95 ? 60 : 16); ++w)
+        for (uint32_t w = 0; w < std::min<uint32_t>(fetch.size / 4, slot == 95 ? 60 : call.count <= 36 ? 96 : 16); ++w)
           fprintf(stderr, " %08X", xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w));
       }
     }
@@ -3015,6 +3023,9 @@ void Renderer::Draw(const DrawCall& call) {
     SetTargets(color.texture.get(), depth.texture.get());
   }
   SetMainLayout();
+  if (drawTex && dump_frame_ == frame_number_ && call.honor_vte)   // diagnostic (DASH_NGPU_DRAWTEX + RESOLVEDUMP) : images de ce dessin
+    fprintf(stderr, "[drawrt f%llu] color0 img %u (%ux%u scale %g) color1 img %d depth img %u mask %08X\n", (unsigned long long)frame_number_,
+            color.index, color.width, color.height, color.scale, colors[1] ? int(colors[1]->index) : -1, depth.index, state.Reg(xenos::reg::RB_COLOR_MASK));
 
   // Pipeline.
   const uint32_t depthControl = state.Reg(xenos::reg::RB_DEPTHCONTROL);
