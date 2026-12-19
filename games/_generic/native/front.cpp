@@ -21,6 +21,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <execinfo.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <chrono>
 #include <set>
 #include <condition_variable>
@@ -223,6 +226,14 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
  public:
   explicit PhysicalWriteWatcher(runtime::memory::Memory* memory) : memory_(memory) {
     handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&OnWrite, this);
+    if (const char* trace = std::getenv("XD_WRITETRACE")) {   // diagnostic : "adresse:taille" (hex) physique, premieres ecritures + pile hote
+      unsigned long lo = 0, size = 0;
+      if (std::sscanf(trace, "%lx:%lx", &lo, &size) == 2 && size) {
+        trace_lo_ = uint32_t(lo), trace_hi_ = uint32_t(lo + size);
+        memory_->EnablePhysicalMemoryAccessCallbacks(trace_lo_, size, true, false);
+        RTLOG_INFO("[writetrace] surveille {:08X}-{:08X}", trace_lo_, trace_hi_);
+      }
+    }
   }
   ~PhysicalWriteWatcher() override { memory_->UnregisterPhysicalMemoryInvalidationCallback(handle_); }
 
@@ -264,11 +275,25 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
 
  private:
   static constexpr uint32_t kPages = 0x20000000 >> 12;
+  uint32_t trace_lo_ = 0, trace_hi_ = 0;
+  std::atomic<uint32_t> trace_count_{0};
 
   static std::pair<uint32_t, uint32_t> OnWrite(void* context, uint32_t start, uint32_t length, bool) {
     auto* self = static_cast<PhysicalWriteWatcher*>(context);
     // Ne pas rendre (0, UINT32_MAX) : cela cesserait de surveiller les 4 Mo voisins.
     if (!length) return {start, 0};
+    if (self->trace_hi_ && (start & 0x1FFFFFFF) < self->trace_hi_ && (start & 0x1FFFFFFF) + length > self->trace_lo_ && self->trace_count_++ < 2000) {
+      void* frames[24];
+      const int depth = backtrace(frames, 24);
+      char** names = backtrace_symbols(frames, depth);
+      std::string stack;
+      for (int i = 0; i < depth; ++i) {
+        const char* n = names ? names[i] : "?";
+        if (const char* f = std::strstr(n, "sub_")) stack += std::string(" ") + std::string(f, std::strcspn(f, ") "));
+      }
+      RTLOG_INFO("[writetrace] ecriture {:08X}+{:X} fil {}{}", start, length, long(syscall(SYS_gettid)), stack);
+      free(names);
+    }
     const uint32_t sequence = self->sequence_.fetch_add(1, std::memory_order_acq_rel) + 1;
     const uint32_t first = (start & 0x1FFFFFFF) >> 12;
     const uint32_t last = std::min(kPages - 1, ((start & 0x1FFFFFFF) + length - 1) >> 12);
@@ -555,6 +580,74 @@ void ReadBackSmallResolve(const DeferredCall& call, const xenos::DeviceState& st
   if (++g_small_readbacks <= 3) RTLOG_INFO("native_gpu: small resolve read back : {}x{} at {:08X}, dest format {}, endian {}, bias {}", pitch, height, dest, destFormat, endian, bias);
 }
 
+// ---- petits resolves relus par le processeur : retour en memoire invitee ----
+// Trials Fusion (memoire virtuelle de textures) : le moteur rend les demandes de pages dans une cible 8_8_8_8 de 256x128 (shaders vtpagerequest), la copie
+// en memoire (k_8_8_8_8, tous les 4 images) et la relit sur le processeur pour choisir les pages a charger (VTLoader / VTDECOMPRESS, fichiers data\vtex).
+// Sans retour en memoire invitee, la zone reste a zero : aucune page chargee, caches 4096x4096 DXT5 vides, terrain sans albedo (mesure 19/12 : lectures
+// de pages vtex a decalage non nul seulement avec ce retour). Les copies couleur de 65536 texels au plus (XD_PM4_READBACK_MAX, 0 = aucune ; adresses
+// seules : XD_PM4_READBACK_DEST=<hex>[,...], sans limite de taille) vers k_8_8_8_8 / k_8, rendues en RGBA8 par l'hote, sont donc ecrites en pavage materiel
+// avec le boutisme de RB_COPY_DEST_INFO (k_8 : composante R). Lecture differee (QueueResolvedRead) : une seule attente du GPU en fin d'image.
+struct PendingReadback {
+  ng::Renderer::QueuedRead read;
+  uint32_t dest, dest_format, endian, pitch, height;
+  uint64_t serial;   // image de rendu qui a enregistre la copie
+};
+std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
+uint64_t g_readback_serial = 0;
+
+void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& state) {
+  if (call.resolve.flags & 4) return;   // copie de profondeur
+  static const uint32_t max_texels = [] {
+    const char* e = std::getenv("XD_PM4_READBACK_MAX");
+    return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 65536u;
+  }();
+  static const std::vector<uint32_t> wanted = [] {
+    std::vector<uint32_t> v;
+    if (const char* e = std::getenv("XD_PM4_READBACK_DEST"))
+      for (const char* p = e; *p;) {
+        char* end = nullptr;
+        v.push_back(uint32_t(std::strtoul(p, &end, 16)));
+        p = *end == ',' ? end + 1 : end;
+        if (end == p && *p) break;
+      }
+    return v;
+  }();
+  const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, info = state.Reg(0x231B);
+  const uint32_t dest_format = (info >> 7) & 0x3F, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2)) return;
+  if (pitch * height > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
+  PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, g_readback_serial};
+  if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
+  if (pending.read.bytes_per_pixel != 4 || pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM) return;   // tampon deja cree, simplement ignore
+  g_pending_readbacks.push_back(std::move(pending));
+}
+
+// Appelee apres EndFrame de l'image `g_readback_serial` : EndFrame attend alors l'image precedente (deux images en vol), donc les copies des images
+// anterieures sont terminees ; celles de l'image courante sont ecrites a l'appel suivant (le GPU de la console a, lui aussi, une image de retard).
+void FlushResolveReadbacks() {
+  static std::atomic<uint64_t> logged{0};
+  while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
+    PendingReadback& p = g_pending_readbacks.front();
+    const uint8_t* data = static_cast<const uint8_t*>(p.read.buffer->map());
+    uint8_t* mem = g_memory->TranslatePhysical(p.dest);
+    const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f), w = p.read.width, h = p.read.height;
+    for (uint32_t y = 0; y < p.height && y * scale_y < h; ++y)
+      for (uint32_t x = 0; x < p.pitch && x * scale_x < w; ++x) {
+        const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
+        if (p.dest_format == 2) {
+          mem[xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 0)] = src[0];
+        } else {
+          uint8_t pixel[4] = {src[0], src[1], src[2], src[3]};
+          xenos::SwapEndian(pixel, 4, p.endian);
+          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
+        }
+      }
+    p.read.buffer->unmap();
+    if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
+    g_pending_readbacks.pop_front();
+  }
+}
+
 void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   for (DeferredCall& call : frame.calls) {
     const xenos::DeviceState state{frame.arena.data() + call.state};
@@ -573,9 +666,12 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
       case DeferredCall::Kind::kResolve:
         call.resolve.state = state;
         g_renderer->Resolve(call.resolve);
-        if (read_back) ReadBackResolve(call, state);
-        else if (static const bool smallReadback = std::getenv("XD_PM4_SMALL_READBACK") != nullptr; smallReadback && call.resolve.unscaled)
-          ReadBackSmallResolve(call, state);
+        if (read_back) {
+          ReadBackResolve(call, state);
+        } else if (call.resolve.unscaled) {
+          QueueResolveReadback(call, state);
+          if (static const bool smallReadback = std::getenv("XD_PM4_SMALL_READBACK") != nullptr; smallReadback) ReadBackSmallResolve(call, state);
+        }
         break;
     }
   }
@@ -696,6 +792,8 @@ void RenderFrame(Frame& frame) {
   RenderDeferredCalls(frame);
   const auto t1 = std::chrono::steady_clock::now();
   g_renderer->EndFrame(frame.front_buffer);
+  FlushResolveReadbacks();
+  ++g_readback_serial;
   const auto t2 = std::chrono::steady_clock::now();
   PresentFinished();
   const auto t3 = std::chrono::steady_clock::now();
@@ -1499,6 +1597,31 @@ void XdFrontStart(runtime::Runtime* runtime) {
     g_renderer->SetGammaRamp(ramp);
   }
   std::thread(RendererThread).detach();
+  // Diagnostic XD_MEMDUMP=<fichier declencheur> : a chaque apparition du fichier (un "adresse_physique_hex longueur_hex" par ligne), la plage de memoire
+  // invitee physique est ecrite dans /tmp/xd_memdump_<adresse>.bin (lecture hors ptrace : le noyau interdit /proc/pid/mem entre processus freres).
+  if (const char* trigger = std::getenv("XD_MEMDUMP"); trigger && *trigger) {
+    std::thread([path = std::string(trigger)] {
+      for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) continue;
+        unsigned long address = 0, length = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> ranges;
+        while (std::fscanf(f, "%lx %lx", &address, &length) == 2) ranges.emplace_back(uint32_t(address), uint32_t(length));
+        std::fclose(f);
+        ::unlink(path.c_str());
+        for (auto [a, n] : ranges) {
+          char name[96];
+          std::snprintf(name, sizeof name, "/tmp/xd_memdump_%08X.bin", a);
+          if (FILE* out = std::fopen(name, "wb")) {
+            std::fwrite(g_memory->TranslatePhysical(a), 1, n, out);
+            std::fclose(out);
+            RTLOG_INFO("[memdump] {:08X} + {:X} -> {}", a, n, name);
+          }
+        }
+      }
+    }).detach();
+  }
   if (XdFrontWantsCommandSink()) InstallCommandSink();
   if (XdFrontPm4Mode()) ngpu::Pm4ReaderStart();
   RTLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
