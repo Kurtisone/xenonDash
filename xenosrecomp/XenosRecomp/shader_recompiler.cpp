@@ -329,7 +329,11 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
 
 void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicubic)
 {
-    if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
+    // getCompTexLOD (GetTextureComputedLod) : niveau de detail calcule d'une coordonnee 2D, pixel shader seulement (derivees) ; Trials Fusion
+    // (memoire virtuelle de textures, shaders vtpagerequest) en deduit le niveau de page demande : ignoree, la demande etait uniforme.
+    const bool computedLod = ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureComputedLod &&
+        (instr.dimension == TextureDimension::Texture1D || instr.dimension == TextureDimension::Texture2D);
+    if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights && !computedLod)
         return;
 
     if (instr.isPredicated)
@@ -407,6 +411,11 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case FetchOpcode::GetTextureWeights:
     {
         out += "getWeights";
+        break;
+    }
+    case FetchOpcode::GetTextureComputedLod:
+    {
+        out += "getLod";
         break;
     }
     }

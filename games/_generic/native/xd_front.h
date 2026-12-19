@@ -37,6 +37,7 @@ void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint3
 // 2 mots de controle de 48 bits par triplet ; la section de controle s'arrete a la plus petite adresse d'execution) ; 0 si aucun bloc.
 // `dwords` borne la lecture : au plus (dwords / 3) instructions sont decodees.
 uint32_t XdMicrocodeCfEnd(const uint8_t* ucode_be, uint32_t dwords);
+bool XdMicrocodeExportsMemory(const uint8_t* ucode_be, uint32_t dwords);   // ecrit-il eA (export memoire) ?
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known);
 // Shader charge en ligne dans le flux de commandes (IM_LOAD_IMMEDIATE), sans conteneur du jeu : `container` est le conteneur synthetique
 // (pm4_reader.cpp). Enregistre pour le rendu (declaration des sommets) et, si la cle n'est pas au cache, ecrit dans missing_shaders/
@@ -54,6 +55,7 @@ struct Pm4Draw {
   uint64_t vs_key = 0, ps_key = 0;
   const uint8_t* vs_ucode = nullptr;      // microcode du VS tel que le GPU le charge (octets invites)
   uint32_t vs_dwords = 0;
+  bool exports_memory = false;   // VS ou PS ecrit dans eA (memexport)
 };
 void XdFrontPm4Draw(const Pm4Draw& draw);
 void XdFrontPm4Copy(const uint32_t* regs);   // resolution (RB_MODECONTROL copie)
