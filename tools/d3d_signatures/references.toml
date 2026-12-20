@@ -265,6 +265,10 @@ WaitSecond = 0x82225A20
 Swap = 0x826CB050
 # rappel d'interruption 826C3270 (VdSetGraphicsInterruptCallback) -> 826CA188 pour le type 0 (vblank)
 VblankHandler = 0x826CA188
+# GpuLoadShaders : vidage differe des shaders courants (VS dev+13072, PS dev+13068) en paquets IM_LOAD 0xC0012700, appele par le dessin quand le masque sale & 0x1E0000 (Ghidra 21/12)
+GpuLoadShaders = 0x82225058
+# emetteur d'un groupe de registres sale (dev, masque, registre de base 0x2000..0x2380, ombre) ; les ombres 10368..10832 sont celles de la disposition canonique
+EmitRegisterGroup = 0x822280A8
 [fusion-21256.fields]
 vertex_shader = ["SetVertexShader", 13072, "disp"]
 pixel_shader = ["SetPixelShader", 13068, "disp"]
