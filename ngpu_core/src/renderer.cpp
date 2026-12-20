@@ -2849,6 +2849,19 @@ void Renderer::Draw(const DrawCall& call) {
       if (state.Reg(r)) fprintf(stderr, " coher%X=%08X", r - 0x2006, state.Reg(r));
     fprintf(stderr, " mrt %u ci1 %08X ci2 %08X ci3 %08X psout %X", call.color_targets, state.Reg(0x2003), state.Reg(0x2004), state.Reg(0x2005),
             ps ? unsigned(ps->color_outputs) : 0u);
+    if (static const char* dumpVs = getenv("DASH_NGPU_DUMPVC"); dumpVs && uint32_t(call.vs_key) == uint32_t(strtoul(dumpVs, nullptr, 16))) {
+      // debugging : constantes vertex (c0..c255) d'un dessin identifie par le poids faible de la cle du VS ; 4 impressions au plus
+      static int printed = 0;
+      if (printed++ < 4) {
+        fprintf(stderr, "[dumpvc f%llu] vs %016llX count %u:", (unsigned long long)frame_number_, (unsigned long long)call.vs_key, call.count);
+        for (uint32_t r = 0; r < 256; ++r) {
+          float v[4];
+          for (int k = 0; k < 4; ++k) v[k] = xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 16 * r + 4 * k);
+          if (v[0] != 0.0f || v[1] != 0.0f || v[2] != 0.0f || v[3] != 0.0f) fprintf(stderr, " c%u(%g %g %g %g)", r, v[0], v[1], v[2], v[3]);
+        }
+        fprintf(stderr, "\n");
+      }
+    }
     if (call.count <= 36 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c15 of a small (clear, light volume) draw
       fprintf(stderr, " vc:");
       for (uint32_t w = 0; w < (call.count <= 6 ? 24u : 64u); ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
