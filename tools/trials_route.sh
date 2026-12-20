@@ -11,7 +11,7 @@ fi
 nom="$1"
 shift
 
-commun="$(git -C "$(dirname "$0")" rev-parse --git-common-dir)"
+commun="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)"
 principal="$(cd "$(dirname "$commun")" && pwd)"
 racine="${XD_ROUTE_ROOT:-$principal}"   # checkout dont on teste le build (radv.py, dash, jeu) ; données toujours celles du principal
 radv="$racine/tools/radv.py"
