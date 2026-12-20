@@ -2420,6 +2420,18 @@ void Renderer::Draw(const DrawCall& call) {
       (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x1EE && (state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) == 0x410 &&
       uint32_t(call.vs_key) != uint32_t(strtoul(only, nullptr, 16)))
     return;
+  // Diagnostic : DASH_NGPU_SKIPVS=h1,h2,... ne dessine pas (passe G-buffer, toutes primitives) les VS dont les 32 bits de poids faible de la cle valent h.
+  if (static const char* skip = getenv("DASH_NGPU_SKIPVS"); skip && (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x1EE &&
+      (state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) == 0x410) {
+    for (const char* q = skip; *q;) {
+      char* e = nullptr;
+      uint32_t v = uint32_t(strtoul(q, &e, 16));
+      if (uint32_t(call.vs_key) == v) return;
+      if (e == q) break;
+      q = *e == ',' ? e + 1 : e;
+      if (!*e) break;
+    }
+  }
   RenderPrimitiveTopology topology;
   bool quads = false;
   bool rects = false;
@@ -2785,6 +2797,48 @@ void Renderer::Draw(const DrawCall& call) {
     // Rectangles : sommets hote 4r + k, indice invite start + 3r + k ; sinon SV_VertexID inclut deja start.
     shared.vertexBase = rects ? int32_t(call.start) : 0;
     shared.vertexRects = rects ? 1u : 0u;
+    // Listes de rectangles : le materiel complete (v0, v1, v2) par le 4e sommet oppose au coin d'angle droit (pivot P) : v_a + v_b - v_P.
+    // xeVertexIndex / xeRawVertexFetch (shader) calculent v1 + v2 - v0 (pivot v0). Trials Fusion envoie (haut-gauche, haut-droite,
+    // bas-droite) : pivot v1 (mesure 20/12 : 10 listes de rectangles de l'image, toutes v1). Les effacements z/stencil de la passe
+    // G-buffer ne couvraient qu'un triangle de l'ecran (4e sommet hors du rectangle), le reste gardait la profondeur de la passe
+    // precedente : toute la geometrie y etait rejetee. Pivot cherche sur les 2 premiers flottants du premier flux (position en tete,
+    // pas = taille / nombre de sommets, flux dimensionne par le dessin) ; si non trouve : pivot v0 (avant). Les sommets du flux sont
+    // permutes par rectangle (P, v_{P+1}, v_{P+2}) dans une copie propre au dessin : le shader et ses indices restent inchanges.
+    std::vector<uint8_t> rectPivot;
+    if (static const bool noRectPivot = getenv("DASH_NGPU_NORECTPIVOT") != nullptr; rects && !noRectPivot && call.count >= 3 && call.count % 3 == 0 && call.count <= 3 * 4096) {
+      for (uint32_t slot = 0; slot < 96; ++slot) {
+        if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
+        const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
+        const uint32_t address = fetch.address & 0x1FFFFFFF;
+        const uint32_t stride = fetch.size / (call.start + call.count) / 4 * 4;  // octets, flux dimensionne par le dessin
+        if (!fetch.size || fetch.size > (256u << 10) || uint64_t(address) + fetch.size > 0x20000000ull || stride < 8 ||
+            uint64_t(stride) * (call.start + call.count) != fetch.size)
+          break;  // premier flux valide seulement
+        bool any = false;
+        rectPivot.assign(call.count / 3, 0);
+        for (uint32_t r = 0; r < call.count / 3; ++r) {
+          float p[3][2];
+          for (uint32_t i = 0; i < 3; ++i)
+            for (uint32_t c = 0; c < 2; ++c) p[i][c] = xenos::LoadBEFloat(physical_ + address + size_t(call.start + 3 * r + i) * stride + 4 * c);
+          float best = 0.05f;
+          for (uint32_t i = 0; i < 3; ++i) {
+            const uint32_t j = (i + 1) % 3, k = (i + 2) % 3;
+            const float ax = p[j][0] - p[i][0], ay = p[j][1] - p[i][1], bx = p[k][0] - p[i][0], by = p[k][1] - p[i][1];
+            const float la = ax * ax + ay * ay, lb = bx * bx + by * by;
+            if (!(la > 0 && lb > 0)) continue;
+            const float cosine = std::fabs(ax * bx + ay * by) / std::sqrt(la * lb);
+            if (cosine < best) best = cosine, rectPivot[r] = uint8_t(i);
+          }
+          any |= rectPivot[r] != 0;
+        }
+        if (!any) rectPivot.clear();
+        else ++stats_["rect lists with pivot v1/v2 (4th vertex fixed)"];
+        if (static const bool rectLog = getenv("DASH_NGPU_RECTLOG") != nullptr; rectLog && dump_frame_ == frame_number_)
+          fprintf(stderr, "[rect f%llu vs %016llX] slot %u stride %u start %u count %u pivot0 %d\n", (unsigned long long)frame_number_,
+                  (unsigned long long)call.vs_key, slot, stride, call.start, call.count, rectPivot.empty() ? -1 : int(rectPivot[0]));
+        break;
+      }
+    }
     // (adresse, taille, boutisme) -> adresse hote : une conversion + une copie par image, pas par dessin (mesure RADV 19/12, Trials Fusion :
     // ~1000 dessins/image rechargeaient chaque fetch constante valide, memcpy + SwapEndian = ~40 % du fil de rendu). Comme les textures
     // (texture_generation_), la memoire invitee est lue une fois par image ; l'adresse hote reste valide jusqu'a la fin de l'image
@@ -2799,6 +2853,24 @@ void Renderer::Draw(const DrawCall& call) {
       // Borne : toutes les fetch constantes valides sont envoyees a chaque dessin (rectangles de dashnui : 0x144 octets).
       if (!fetch.size || fetch.size > (256u << 10) || uint64_t(address) + fetch.size > 0x20000000ull) continue;
       const uint64_t key = uint64_t(address) | uint64_t(fetch.size) << 29 | uint64_t(fetch.endian) << 62;
+      if (!rectPivot.empty()) {  // liste de rectangles a pivot v1/v2 : copie propre au dessin, sommets permutes (voir plus haut)
+        const uint32_t stride = fetch.size / (call.start + call.count) / 4 * 4;
+        if (stride && uint64_t(stride) * (call.start + call.count) == fetch.size) {
+          convert_buffer_.assign(physical_ + address, physical_ + address + fetch.size);
+          xenos::SwapEndian(convert_buffer_.data(), fetch.size, fetch.endian);
+          std::vector<uint8_t> record(3 * size_t(stride));
+          for (uint32_t r = 0; r < rectPivot.size(); ++r) {
+            const uint32_t pivot = rectPivot[r];
+            if (!pivot) continue;
+            uint8_t* v = convert_buffer_.data() + size_t(call.start + 3 * r) * stride;
+            std::memcpy(record.data(), v, record.size());
+            for (uint32_t i = 0; i < 3; ++i) std::memcpy(v + size_t(i) * stride, record.data() + size_t((pivot + i) % 3) * stride, stride);
+          }
+          const uint64_t at = Allocate(convert_buffer_.data(), fetch.size, 16);
+          shared.rawFetches[slot] = {uint32_t(upload_address_ + at), uint32_t((upload_address_ + at) >> 32), fetch.size, 0};
+          continue;
+        }
+      }
       auto [it, fresh] = uploaded.try_emplace(key, 0);
       if (fresh) {
         convert_buffer_.assign(physical_ + address, physical_ + address + fetch.size);
@@ -2898,9 +2970,18 @@ void Renderer::Draw(const DrawCall& call) {
         if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
         const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
         if (!fetch.size || uint64_t(fetch.address & 0x1FFFFFFF) + fetch.size > 0x20000000ull) continue;
-        fprintf(stderr, " vf%u(sz %u e%u):", slot, fetch.size, fetch.endian);
+        fprintf(stderr, " vf%u(sz %u e%u start %u):", slot, fetch.size, fetch.endian, call.start);
         for (uint32_t w = 0; w < std::min<uint32_t>(fetch.size / 4, 18); ++w)
           fprintf(stderr, " %g", xenos::LoadBEFloat(physical_ + (fetch.address & 0x1FFFFFFF) + 4 * w));
+        {  // les call.count sommets a partir de call.start (stride en mots de 32 bits)
+          fprintf(stderr, " | verts:");
+          const uint32_t st = 4;  // stride supposee 16 octets
+          for (uint32_t v = 0; v < call.count && v < 4; ++v)
+            for (uint32_t w = 0; w < st && w < 8; ++w) {
+              const uint64_t off = (uint64_t(call.start + v) * st + w) * 4;
+              if (off + 4 <= fetch.size) fprintf(stderr, " %g", xenos::LoadBEFloat(physical_ + (fetch.address & 0x1FFFFFFF) + off));
+            }
+        }
         break;
       }
     }
@@ -3016,6 +3097,36 @@ void Renderer::Draw(const DrawCall& call) {
   Texture& color = GetColorSurface(state);
   Texture& depth = GetDepthSurface(state);
   if (call.honor_vte && (state.Reg(0x2200) & 3)) AliasColorToDepth(state, depth);  // RB_DEPTHCONTROL : stencil ou z actif
+  if (static const char* sdump = getenv("DASH_NGPU_STENCILDUMP"); sdump && call.honor_vte && dump_frame_ == frame_number_) {
+    // diagnostic : plan de stencil de l'image de profondeur juste avant le 1er dessin de chaque famille (G-buffer, marquage de lumiere, lumiere)
+    static uint64_t doneFrame = 0;
+    static uint32_t doneMask = 0;
+    static bool clear1Seen = false;
+    if (doneFrame != frame_number_) doneFrame = frame_number_, doneMask = 0, clear1Seen = false;
+    const uint32_t dc = state.Reg(xenos::reg::RB_DEPTHCONTROL);
+    const uint32_t surf = state.Reg(xenos::reg::RB_SURFACE_INFO);
+    const char* tag = nullptr;
+    uint32_t bit = 0;
+    if (dc == 0x00008777 && surf == 0x10000410 && !clear1Seen) tag = "clr1", bit = 1, clear1Seen = true;
+    else if (dc == 0x00008777 && surf == 0x08020208 && clear1Seen) tag = "clr2", bit = 2;
+    else if (dc == 0x007087E7) tag = "gbuf", bit = 4;
+    else if (dc == 0x00744FE3) tag = "mark", bit = 8;
+    else if (dc == 0x005005E1) tag = "light", bit = 16;
+    if (tag && !(doneMask & bit)) {
+      doneMask |= bit;
+      DumpStencil(depth, tag);
+    }
+    static bool tracing = false;  // DASH_NGPU_STENCILTRACE=1 : histogramme du stencil avant chaque dessin entre le 1er marquage et la 1re lumiere
+    if (getenv("DASH_NGPU_STENCILTRACE")) {
+      if (tag && tag[0] == 'm' && (doneMask & 8) && !tracing) tracing = true;
+      if (tag && tag[0] == 'l') tracing = false;
+      if (tracing) {
+        fprintf(stderr, "[stenciltrace] vs %08X prim %u count %u surf %08X ci %08X depthctl %08X sref %08X : ", uint32_t(call.vs_key), call.primitive, call.count,
+                surf, state.Reg(xenos::reg::RB_COLOR_INFO), dc, state.Reg(0x210D));
+        DumpStencil(depth, "trace", false);
+      }
+    }
+  }
   uint32_t colorTargets = std::clamp(call.color_targets, 1u, 4u);
   Texture* colors[4] = {&color, nullptr, nullptr, nullptr};
   if (colorTargets > 1) {  // MRT (frontal PM4) : cibles 1..3 = RB_COLOR1/2/3_INFO
@@ -3073,6 +3184,26 @@ void Renderer::Draw(const DrawCall& call) {
                                              (depthControl >> 26) & 7, (depthControl >> 29) & 7)
                                : desc.stencilFrontFace;
   }
+  if (static const char* ovr = getenv("DASH_NGPU_STENCILOVR"); ovr && call.honor_vte && desc.stencilEnabled && depthControl == 0x005005E1) {
+    // diagnostic : fichier "func ref mask(hex)" remplace le test de stencil des passes de lumiere NOTEQUAL 0 (relu a chaque dessin)
+    if (FILE* f = fopen(ovr, "r")) {
+      unsigned fn = 0, ref = 0, mask = 0;
+      if (fscanf(f, "%u %x %x", &fn, &ref, &mask) == 3) {
+        desc.stencilReference = ref;
+        desc.stencilReadMask = mask;
+        desc.stencilFrontFace.compareFunction = desc.stencilBackFace.compareFunction = RenderComparisonFunction(fn + 1);
+      }
+      fclose(f);
+    }
+  }
+  // Face avant du Xenos = sens horaire si PA_SU_SC_MODE_CNTL bit 2, anti-horaire sinon ; plume rasterise toujours en sens horaire (viewport
+  // inverse) : face avant Vulkan = face avant Xenos seulement si le bit 2 est a 1 (voir cullMode plus bas, meme regle). Avec le bit 2 a 0,
+  // les operations de stencil avant / arriere sont a echanger. Trials Fusion, passe de lumiere : plein ecran a face avant anti-horaire,
+  // z EQUAL (z = sol), zfail INCR_WRAP en avant et KEEP en arriere (RB_DEPTHCONTROL 007C07A3) = +1 sur tout pixel non ciel : le stencil
+  // restait a 0 (operations arriere appliquees), les 46 dessins NOTEQUAL 0 qui suivent n'eclairaient rien.
+  if (static const bool noFaceSwap = getenv("DASH_NGPU_NOSTENCILFACESWAP") != nullptr;
+      !noFaceSwap && desc.stencilEnabled && ((depthControl >> 7) & 1) && !(state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL) & 4))
+    std::swap(desc.stencilFrontFace, desc.stencilBackFace);
   if (static const bool stencilSwap = getenv("DASH_NGPU_STENCILSWAP") != nullptr; stencilSwap && call.honor_vte && desc.stencilEnabled)  // essai diagnostic
     std::swap(desc.stencilFrontFace, desc.stencilBackFace);
   // PA_CL_CLIP_CNTL (0x2204) bit 16 CLIP_DISABLE : frontal PM4 (dashnui) sans decoupage. Ses rectangles portent un drapeau de sommet en z
@@ -3455,6 +3586,88 @@ bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uin
   readback->unmap();
   ++stats_["resolve readbacks"];
   return true;
+}
+
+void Renderer::DumpStencil(Texture& depth, const char* tag, bool files) {
+  const char* dir = getenv("DASH_NGPU_STENCILDUMP");
+  if (!dir || !depth.texture) return;
+  const uint32_t w = depth.width, h = std::min<uint32_t>(depth.height, 640);
+  auto readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(w) * h));
+  Transition(depth.texture.get(), RenderTextureLayout::COPY_SOURCE);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 0, 1};
+  region.imageExtent = {w, h, 1};
+  vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(depth.texture.get())->vk,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(readback.get())->vk, 1, &region);
+  Transition(depth.texture.get(), RenderTextureLayout::DEPTH_WRITE);
+  SubmitAndWait();
+  const uint8_t* mapped = static_cast<const uint8_t*>(readback->map());
+  std::map<uint32_t, uint64_t> histogram;
+  char name[512];
+  std::snprintf(name, sizeof name, "%s/stencil_%s_f%llu_img%u.ppm", dir, tag, (unsigned long long)frame_number_, depth.index);
+  if (!files) {
+    for (size_t i = 0; i < size_t(w) * h; ++i) ++histogram[mapped[i]];
+  } else if (FILE* f = std::fopen(name, "wb")) {
+    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+    std::vector<uint8_t> row(size_t(w) * 3);
+    for (uint32_t y = 0; y < h; ++y) {
+      for (uint32_t x = 0; x < w; ++x) {
+        const uint8_t v = mapped[size_t(y) * w + x];
+        ++histogram[v];
+        uint8_t c[3] = {0, 0, 0};
+        switch (v) {
+          case 0: break;
+          case 1: c[0] = c[1] = c[2] = 255; break;
+          case 0x10: c[0] = 255; break;
+          case 0x20: c[1] = 255; break;
+          case 0x40: c[2] = 255; break;
+          case 0x80: c[0] = c[1] = 255; break;
+          default: c[0] = c[1] = c[2] = 128; break;
+        }
+        std::memcpy(&row[size_t(x) * 3], c, 3);
+      }
+      std::fwrite(row.data(), 1, row.size(), f);
+    }
+    std::fclose(f);
+  }
+  readback->unmap();
+  std::fprintf(stderr, files ? "[stencildump] %s %ux%u :" : "[stencildump] %.0s%ux%u :", name, w, h);
+  for (auto& [v, n] : histogram) std::fprintf(stderr, " %02X=%llu", v, (unsigned long long)n);
+  std::fprintf(stderr, "\n");
+  if (!files) return;
+  // plan de profondeur (D32_FLOAT : 4 octets) : PGM 8 bits (z * 255, sature), stats min/max
+  if (depth.format == RenderFormat::D32_FLOAT_S8_UINT) {
+    auto rbd = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(w) * h * 4));
+    Transition(depth.texture.get(), RenderTextureLayout::COPY_SOURCE);
+    VkBufferImageCopy rd{};
+    rd.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    rd.imageExtent = {w, h, 1};
+    vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VulkanTexture*>(depth.texture.get())->vk,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VulkanBuffer*>(rbd.get())->vk, 1, &rd);
+    Transition(depth.texture.get(), RenderTextureLayout::DEPTH_WRITE);
+    SubmitAndWait();
+    const float* z = static_cast<const float*>(rbd->map());
+    std::snprintf(name, sizeof name, "%s/depth_%s_f%llu_img%u.pgm", dir, tag, (unsigned long long)frame_number_, depth.index);
+    float zmin = 1e30f, zmax = -1e30f;
+    uint64_t zeros = 0;
+    if (FILE* f = std::fopen(name, "wb")) {
+      std::fprintf(f, "P5\n%u %u\n255\n", w, h);
+      std::vector<uint8_t> row(w);
+      for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+          const float v = z[size_t(y) * w + x];
+          zmin = std::min(zmin, v), zmax = std::max(zmax, v), zeros += v == 0.0f;
+          row[x] = uint8_t(std::lround(std::min(1.0f, std::max(0.0f, v)) * 255.0f));
+        }
+        std::fwrite(row.data(), 1, row.size(), f);
+      }
+      std::fclose(f);
+    }
+    rbd->unmap();
+    std::fprintf(stderr, "[depthdump] %s min %g max %g zeros %llu\n", name, zmin, zmax, (unsigned long long)zeros);
+  } else {
+    std::fprintf(stderr, "[depthdump] format %d non gere\n", int(depth.format));
+  }
 }
 
 bool Renderer::QueueResolvedRead(uint32_t address, QueuedRead& out) {

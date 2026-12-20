@@ -348,6 +348,7 @@ class Renderer {
   // surface wrote since it did.
   // Alias EDRAM : couleur 8888 relue comme D24S8 aux memes tuiles (frontal PM4 de dashnui : stencil ecrit en couleur).
   void AliasColorToDepth(const xenos::DeviceState& state, Texture& depth);
+  void DumpStencil(Texture& depth, const char* tag, bool files = true);  // diagnostic DASH_NGPU_STENCILDUMP
   void TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool color_written,
                   bool depth_written, uint32_t height, bool check);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);

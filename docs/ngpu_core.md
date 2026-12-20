@@ -117,3 +117,5 @@ native_gpu/tools/run_headless_native.sh <display> <s> <nom>                     
 Old docs: `git show edeedcf:docs/{ngpu_core,rendu_natif}.md`.
 
 - XenosRecomp fetch opcodes: 17 (getCompTexLOD) handled by `getLod2D` (`shader_recompiler.cpp` `computedLod`, 19/12); 18 and 24-26 still silently ignored.
+
+- Rect list (prim 8, PM4 draws): 4th vertex = `v_a + v_b - v_pivot`, pivot = right-angle corner; Fusion pivot = v1 (shader assumes v0) → vertices rotated per draw (`NORECTPIVOT=1` = off). Stencil: front/back faces swapped when two-sided and `PA_SU_SC_MODE_CNTL` bit 2 = 0 (`NOSTENCILFACESWAP=1` = off). Diag: `DASH_NGPU_{STENCILDUMP=dir, STENCILTRACE, STENCILOVR=file, RECTLOG, SKIPVS=hex,…}`.
