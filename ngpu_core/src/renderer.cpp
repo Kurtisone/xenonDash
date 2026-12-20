@@ -222,8 +222,10 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
 struct ScaledTexture {
   uint32_t components = 0;  // 0 : pas de conversion
   uint32_t bits = 0;        // 8 ou 16 par composante
+  bool half = false;        // hote en demi-flottants (k_1_5_5_5 entier : valeurs 0..31 exactes, 8 octets par texel au lieu de 16)
 };
 static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
+  static const bool kOff1555Int = getenv("DASH_NGPU_NO1555INT") != nullptr;  // diagnostic / A-B : ancien chargement normalise des k_1_5_5_5 entiers
   if (!t.is_integer && !t.exp_adjust) return {};
   switch (t.format) {
     case xenos::kTex_8: return {1, 8};
@@ -232,10 +234,12 @@ static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
     case xenos::kTex_16: return {1, 16};
     case xenos::kTex_16_16: return {2, 16};
     case xenos::kTex_16_16_16_16: return {4, 16};
+    case xenos::kTex_1_5_5_5: return t.is_integer && !kOff1555Int ? ScaledTexture{4, 16, true} : ScaledTexture{};  // champs bruts 0..31 (table de pages de memoire virtuelle de Trials Fusion), voir Expand1555Integer
     default: return {};
   }
 }
 static RenderFormat ScaledFormat(const ScaledTexture& s) {
+  if (s.half) return RenderFormat::R16G16B16A16_FLOAT;
   return s.components == 1 ? RenderFormat::R32_FLOAT : s.components == 2 ? RenderFormat::R32G32_FLOAT : RenderFormat::R32G32B32A32_FLOAT;
 }
 // count composantes (ordre hote, apres permutation d'octets) -> flottants. Le type est choisi hors de la boucle (le compilateur
@@ -1323,6 +1327,13 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   static const bool pm4_hash = [] { const char* e = getenv("DASH_NGPU_PM4HASH"); return e && e[0] == '1'; }();
   const bool exact = unscaled_ && pm4_hash;
   const bool no_defer = unscaled_;
+  if (static const uint32_t traceAddress = [] { const char* e = getenv("DASH_NGPU_TEXTRACE"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
+      traceAddress && (t.address & 0x1FFFFFFF) == traceAddress) {  // diagnostic : chemin pris pour cette texture a chaque recherche
+    static int lines = 0;
+    if (lines++ < 400)
+      fprintf(stderr, "[textrace f%llu] %08X inserted %d texture %d gpu_built %d dirty %d stamp %u\n", (unsigned long long)frame_number_, t.address, int(inserted),
+              int(bool(guest.texture)), int(gpu_built), int(watcher_ && watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp)), guest.watch_stamp);
+  }
   if (!inserted && !verifyTextures && !exact && !gpu_built && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
@@ -1546,7 +1557,30 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       convert_buffer_.resize(levelSize);
       xenos::UntileLevel(physical_, t, m, slice, convert_buffer_.data());
       uint64_t at;
-      if (t.format == xenos::kTex_1_5_5_5) {
+      if (t.format == xenos::kTex_1_5_5_5 && scaled.components) {
+        // Lecture en entiers (num_format 1) : R, G, B = champs de 5 bits tels quels (0..31), A = 0 ou 1, en flottants 32 bits, fois 2^exp_adjust.
+        const size_t texels = size_t(blocksX) * blocksY;
+        at = Allocate(nullptr, texels * 8, 512);
+        xenos::Expand1555Integer(convert_buffer_.data(), texels, std::ldexp(1.0f, t.exp_adjust), reinterpret_cast<uint16_t*>(upload_memory_ + at));
+        if (static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
+            statAddress && (t.address & 0x1FFFFFFF) == statAddress && level == 0) {  // diagnostic : contenu de la table de pages (niveau 0)
+          const uint8_t* raw = convert_buffer_.data();   // mots de 16 bits (ordre hote) : A R5 G5 B5
+          uint64_t nonzero = 0, valid = 0, byLevel[32] = {};
+          uint32_t maxXY = 0;
+          for (size_t k = 0; k < texels; ++k) {
+            const uint32_t v = uint32_t(raw[2 * k]) | uint32_t(raw[2 * k + 1]) << 8;
+            const uint32_t r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31, a = v >> 15;
+            nonzero += (r | g | b | a) != 0;
+            valid += a != 0;
+            ++byLevel[r & 31];
+            maxXY = std::max({maxXY, g, b});
+          }
+          fprintf(stderr, "[texstat] table de pages %08X %ux%u : %llu/%zu entrees non nulles, %llu avec A=1, max(G,B) %u ; R : ", t.address, m.width, m.height,
+                  (unsigned long long)nonzero, texels, (unsigned long long)valid, maxXY);
+          for (uint32_t k = 0; k < 32; ++k) if (byLevel[k]) fprintf(stderr, "%u:%llu ", k, (unsigned long long)byLevel[k]);
+          fputc('\n', stderr);
+        }
+      } else if (t.format == xenos::kTex_1_5_5_5) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * blocksY * 4);
         xenos::Expand1555(convert_buffer_.data(), size_t(blocksX) * blocksY, texels.data());
         at = Allocate(nullptr, texels.size(), 512);
@@ -2168,10 +2202,18 @@ void Renderer::Resolve(const ResolveCall& call) {
   // the size the game fetches it at: the destination pitch, unless that is
   // just the width padded to 32 texels.
   const uint32_t rectWidth = uint32_t(rect[2] - rect[0]);
-  const uint32_t width = crop ? cropWidth : (rect[0] == 0 && destPitch == ((rectWidth + 31) & ~31u)) ? rectWidth : destPitch;
+  // Copie PM4 partielle (RECT = fenetre de scissor de la copie, XdFrontPm4Copy) plus petite que la destination d'au moins une tuile : image hote
+  // de la seule region (a l'origine du pas de destination), pas une image pitch x hauteur dont le reste serait du bruit. Trials Fusion :
+  // la table de pages de la memoire virtuelle (2048x2048 k_1_5_5_5) est mise a jour par morceaux de 8x8 a 256x256 texels, la base de chaque copie
+  // etant deja decalee a la tuile visee.
+  const bool partial = call.unscaled && call.has_rect && !depth && !crop && !call.has_dest_point && rect[0] == 0 && rect[1] == 0 &&
+                       rect[2] > 0 && rect[3] > 0 && !getenv("DASH_NGPU_NOPARTIALRESOLVE");
+  const bool partialW = partial && ((uint32_t(rect[2]) + 31) & ~31u) < destPitch;
+  const bool partialH = partial && ((uint32_t(rect[3]) + 31) & ~31u) < destHeight;
+  const uint32_t width = partialW ? rectWidth : crop ? cropWidth : (rect[0] == 0 && destPitch == ((rectWidth + 31) & ~31u)) ? rectWidth : destPitch;
   // Predicated tiling resolves the tiles of one image into the same texture: the destination height is
   // then the image's, and the tile's point lies inside it. Otherwise it counts from the point.
-  const uint32_t height = crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
+  const uint32_t height = partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
   RenderFormat format = source.format;
   const float scale = source.scale, scaleX = source.scale_x;
   const uint32_t hostWidth = uint32_t(width * scaleX), hostHeight = uint32_t(height * scale);

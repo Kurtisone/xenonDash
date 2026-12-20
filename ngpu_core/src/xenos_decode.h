@@ -502,6 +502,30 @@ inline void Expand1555(const uint8_t* in, size_t texels, uint8_t* out) {
   }
 }
 
+// k_1_5_5_5 lu en entiers : A1 R5 G5 B5 -> (R, G, B, A) demi-flottants = valeurs brutes des champs (0..31, A 0 ou 1) fois `scale` (puissance de 2).
+// Les entiers 0..31 sont exacts en demi-flottant : table des 32 valeurs, un texel = 4 mots de 16 bits.
+inline uint16_t SmallIntToHalf(uint32_t v, int exp_adjust) {
+  if (!v) return 0;
+  uint32_t e = 0;
+  while ((v >> (e + 1)) != 0) ++e;   // e = log2(v)
+  const uint32_t mantissa = (v << (10 - e)) & 0x3FF;
+  return uint16_t(((e + 15 + exp_adjust) << 10) | mantissa);
+}
+inline void Expand1555Integer(const uint8_t* in, size_t texels, float scale, uint16_t* out) {
+  int exp_adjust = 0;
+  while (scale >= 2.0f) { scale *= 0.5f; ++exp_adjust; }
+  while (scale < 1.0f && scale > 0.0f) { scale *= 2.0f; --exp_adjust; }
+  uint16_t table[32];
+  for (uint32_t v = 0; v < 32; ++v) table[v] = SmallIntToHalf(v, exp_adjust);
+  for (size_t i = 0; i < texels; ++i) {
+    const uint32_t v = uint32_t(in[2 * i]) | uint32_t(in[2 * i + 1]) << 8;
+    out[4 * i + 0] = table[(v >> 10) & 31];
+    out[4 * i + 1] = table[(v >> 5) & 31];
+    out[4 * i + 2] = table[v & 31];
+    out[4 * i + 3] = table[v >> 15];
+  }
+}
+
 // DXT5A : blocs de 8 octets (deux references a0 a1, 16 indices de 3 bits) -> un octet par texel (la composante rouge ; l'echange est dans
 // la constante de fetch). Les blocs sont deja en ordre hote (octets echanges a l'untile, comme DXT3A ci-dessus).
 inline void ExpandDXT5A(const uint8_t* blocks, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {

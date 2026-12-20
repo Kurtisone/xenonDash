@@ -23,6 +23,8 @@ FIXUPS = {
     "STENCILFACESWAP": ("DASH_NGPU_NOSTENCILFACESWAP", "1", "stencil : faces avant/arrière échangées si PA_SU_SC_MODE_CNTL bit 2 = 0"),
     "RB16": ("XD_PM4_RB16", "0", "relecture CPU des resolves k_16_16 (pyramide Hi-Z d'occlusion)"),
     "RESOLVE8888": ("DASH_NGPU_RESOLVE_SWAP8888", "1", "resolve k_8_8_8_8 swap=0 : mode 0 (sans échange R/B) ; coupé = ancien mode 3 (image de requêtes VT lue R/B inversés)"),
+    "REGION": ("XD_PM4_NOREGION", "1", "copie PM4 partielle : région = fenêtre de scissor (image hôte de la région, pas pitch x hauteur) ; coupé = ancien comportement"),
+    "INT1555": ("DASH_NGPU_NO1555INT", "1", "k_1_5_5_5 lu en entiers (champs 0..31 en demi-flottants) ; coupé = RGBA8 normalisé (Expand1555)"),
     "STENCIL": ("DASH_NGPU_NOSTENCIL", "1", "stencil entièrement coupé (témoin : doit changer l'image si le jeu l'utilise)"),
     "DEPTHTEST": ("DASH_NGPU_NODEPTHTEST", "1", "test de profondeur coupé (témoin)"),
 }

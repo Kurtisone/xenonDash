@@ -595,6 +595,8 @@ void ReadBackSmallResolve(const DeferredCall& call, const xenos::DeviceState& st
 struct PendingReadback {
   ng::Renderer::QueuedRead read;
   uint32_t dest, dest_format, endian, pitch, height;
+  bool swap_rb;      // RB_COPY_DEST_INFO bit 24
+  uint32_t region_w, region_h;   // region copiee (fenetre de scissor) si plus petite que pitch x hauteur, sinon 0
   uint64_t serial;   // image de rendu qui a enregistre la copie
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
@@ -627,9 +629,14 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   }();
   const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, info = state.Reg(0x231B);
   const uint32_t dest_format = (info >> 7) & 0x3F, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
-  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 25 && Rb16Mode() != 0))) return;
-  if (pitch * height > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
-  PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, g_readback_serial};
+  // k_1_5_5_5 (table de pages de la memoire virtuelle de Trials Fusion, mises a jour partielles) : ecriture en memoire invitee seulement sur demande
+  // (XD_PM4_PAGETABLE=1) : la texture 2048x2048 qui la lit est alors renvoyee en entier a chaque image (~2 FPS de moins, RADV 20/12) pour aucun gain visible mesure.
+  static const bool page_table = std::getenv("XD_PM4_PAGETABLE") != nullptr;
+  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 3 && page_table) && !(dest_format == 25 && Rb16Mode() != 0))) return;
+  const uint32_t texels = call.resolve.has_rect ? uint32_t(call.resolve.rect[2] - call.resolve.rect[0]) * uint32_t(call.resolve.rect[3] - call.resolve.rect[1]) : pitch * height;
+  if (texels > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
+  PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, bool((info >> 24) & 1),
+                           call.resolve.has_rect ? uint32_t(call.resolve.rect[2]) : 0u, call.resolve.has_rect ? uint32_t(call.resolve.rect[3]) : 0u, g_readback_serial};
   if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
   if (pending.read.bytes_per_pixel != 4 ||
       (pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (pending.read.format == plume::RenderFormat::R16G16_FLOAT || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
@@ -759,8 +766,10 @@ void FlushResolveReadbacks() {
     uint8_t* mem = g_memory->TranslatePhysical(p.dest);
     ReadTrapDisarm();
     const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f), w = p.read.width, h = p.read.height;
-    for (uint32_t y = 0; y < p.height && y * scale_y < h; ++y)
-      for (uint32_t x = 0; x < p.pitch && x * scale_x < w; ++x) {
+    uint32_t written_lo = ~0u, written_hi = 0;   // octets ecrits (k_1_5_5_5) : signales au surveillant, la texture qui les lit est a renvoyer
+    const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
+    for (uint32_t y = 0; y < limit_y && y * scale_y < h; ++y)
+      for (uint32_t x = 0; x < limit_x && x * scale_x < w; ++x) {
         const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
         if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
           const int mode = Rb16Mode();
@@ -805,7 +814,18 @@ void FlushResolveReadbacks() {
           std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
           continue;
         }
-        if (p.dest_format == 2) {
+        if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
+          auto q5 = [](uint8_t v) { return uint32_t(v * 31u + 127u) / 255u; };
+          const uint32_t b0 = q5(src[0]), g5 = q5(src[1]), b2 = q5(src[2]);
+          const uint32_t r5 = p.swap_rb ? b0 : b2, bl5 = p.swap_rb ? b2 : b0;
+          const uint16_t bits = uint16_t((src[3] >= 128 ? 0x8000u : 0u) | r5 << 10 | g5 << 5 | bl5);
+          uint8_t pixel[2] = {uint8_t(bits & 0xFF), uint8_t(bits >> 8)};   // ordre hote, puis boutisme de la destination
+          xenos::SwapEndian(pixel, 2, p.endian);
+          const uint32_t offset = xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1);
+          std::memcpy(mem + offset, pixel, 2);
+          written_lo = std::min(written_lo, offset);
+          written_hi = std::max(written_hi, offset + 2);
+        } else if (p.dest_format == 2) {
           mem[xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 0)] = src[0];
         } else {
           uint8_t pixel[4] = {src[0], src[1], src[2], src[3]};
@@ -814,6 +834,13 @@ void FlushResolveReadbacks() {
         }
       }
     p.read.buffer->unmap();
+    if (written_hi > written_lo && g_watcher) g_watcher->Written(p.dest + written_lo, written_hi - written_lo);
+    if (p.dest_format == 3) {
+      static std::atomic<uint64_t> table_writes{0};
+      static const bool trace_table = std::getenv("XD_PM4_TABLELOG") != nullptr;   // diagnostic : copies k_1_5_5_5 ecrites en memoire invitee
+      if (trace_table && ++table_writes <= 300) RTLOG_INFO("[pagetable] copie {:08X} pitch {} region {}x{} octets {:X}..{:X} image {}", p.dest, p.pitch, p.region_w, p.region_h, written_lo, written_hi, p.serial);
+      else if (!trace_table) ++table_writes;
+    }
     if (p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
     if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
     g_pending_readbacks.pop_front();
@@ -1800,6 +1827,22 @@ void XdFrontPm4Copy(const uint32_t* regs) {
   call.flags = (source == 4 ? 4u : 0u) | (control & 0x300);   // 0x100 / 0x200 : effacement couleur / profondeur apres la copie
   call.color_target = source < 4 ? source : 0;
   call.unscaled = true;
+  // Region de la copie = fenetre de scissor (PA_SC_WINDOW_SCISSOR_TL/BR, origine 0) quand elle est plus petite que la destination d'au moins une
+  // tuile 32x32 : mises a jour partielles (table de pages de la memoire virtuelle de Trials Fusion, 8x8 a 256x256 texels dans une destination
+  // 2048x2048). Sinon (plein ecran, scissor par defaut 0x2000) : toute la destination, comme avant. XD_PM4_NOREGION=1 : ancien comportement.
+  if (source < 4 && !std::getenv("XD_PM4_NOREGION")) {
+    const uint32_t tl = regs[0x2081], br = regs[0x2082], dest_pitch = regs[0x231A] & 0x3FFF, dest_height = (regs[0x231A] >> 16) & 0x3FFF;
+    const uint32_t dest_format = (regs[0x231B] >> 7) & 0x3F;
+    const int32_t x1 = int32_t(br & 0x3FFF), y1 = int32_t((br >> 16) & 0x3FFF);
+    if (dest_format != 61 && dest_pitch && dest_height && (tl & 0x3FFF) == 0 && ((tl >> 16) & 0x3FFF) == 0 && x1 > 0 && y1 > 0 &&
+        uint32_t(x1) <= dest_pitch && uint32_t(y1) <= dest_height &&
+        (((uint32_t(x1) + 31) & ~31u) < dest_pitch || ((uint32_t(y1) + 31) & ~31u) < dest_height)) {
+      call.has_rect = true;
+      call.rect[0] = call.rect[1] = 0;
+      call.rect[2] = x1;
+      call.rect[3] = y1;
+    }
+  }
   g_pm4_frame.calls.push_back({DeferredCall::Kind::kResolve, Pm4Snapshot(regs), {}, {}, call});
 }
 

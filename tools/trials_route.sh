@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Route Trials Fusion : session radv (weston + dash), navigation manette jusqu'à la course, capture.
 # Usage : tools/trials_route.sh <nom_session> [--keep] [--env K=V ...]
+# Profil avec carrière sauvegardée (après une 1re course) : SELECT TRACK = un `a` de plus (déjà dans la liste ci-dessous).
 # Lancé depuis n'importe quel checkout ; radv.py et les données sont pris dans le checkout PRINCIPAL.
 set -euo pipefail
 
@@ -36,20 +37,33 @@ sleep 40
 # Dashboard sur « My Xbox » : pas de up.
 sess pad "$nom" right wait:1 right wait:1 a wait:6 down wait:1 down wait:1 y wait:5 attach
 
-echo "[route] attente de xdgame (max ${XD_ROUTE_WAIT:-90} s)"
+# Premier lancement après un changement de source (ou cache vidé) : le Dashboard recompile le jeu (1-5 min), écrit « est prêt : sélectionnez
+# le jeu pour le lancer » et attend une 2e validation (a = Select) : renvoyée ici une fois. XD_ROUTE_WAIT = secondes max (défaut 420).
+journal="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["log"])' "${XD_BANC_RUNS:-$racine/work/banc}/$nom/radv-session.json" 2>/dev/null || true)"
+echo "[route] attente de xdgame (max ${XD_ROUTE_WAIT:-420} s)"
 attente=0
+relance=0
 until pgrep -x xdgame >/dev/null 2>&1; do
-    if [ "$attente" -ge "${XD_ROUTE_WAIT:-90}" ]; then
-        echo "[route] ECHEC : pas de processus xdgame après ${XD_ROUTE_WAIT:-90} s" >&2
+    if [ "$attente" -ge "${XD_ROUTE_WAIT:-420}" ]; then
+        echo "[route] ECHEC : pas de processus xdgame après ${XD_ROUTE_WAIT:-420} s" >&2
         sess stop "$nom" || true
         exit 1
+    fi
+    if [ "$relance" = 0 ] && [ -n "$journal" ] && grep -q -- "${XD_ROUTE_READY:-est prêt : sélectionnez}" "$journal" 2>/dev/null; then
+        echo "[route] jeu compilé après ${attente} s : 2e validation"
+        sleep 3
+        sess pad "$nom" a wait:5 attach
+        relance=1
     fi
     sleep 2
     attente=$((attente + 2))
 done
 sleep 30
 
-timeout 180 python3 "$radv" sess pad "$nom" start wait:6 a wait:8 a wait:8 start wait:8 a wait:8 a wait:12
+timeout 180 python3 "$radv" sess pad "$nom" start wait:6 a wait:8 a wait:8 start wait:8 a wait:8 a wait:8 a wait:12
+# La piste se charge (~35 s), l'ascenseur monte, puis la moto attend sur la ligne de départ (caméra fixe, chrono qui tourne) : capture là,
+# scène la plus reproductible d'une exécution à l'autre (XD_ROUTE_SETTLE = secondes, 0 = capture tout de suite).
+sleep "${XD_ROUTE_SETTLE:-50}"
 sess shot "$nom" route
 [ "$garde" = 1 ] || sess stop "$nom"
 echo "[route] fin en $((SECONDS - debut)) s"
