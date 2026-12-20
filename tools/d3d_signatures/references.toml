@@ -241,12 +241,26 @@ second_word = ["WaitSecond", 4, "disp"]
 description = "Trials Fusion XBLA (58411401 default.xex v0.0.0.3), D3D9 2.0.21256 ; adresses du travail de Kurtisone sur Fusion (table « D3D entry points » de son fork, git blame : Kurtisone seul), Swap et VblankHandler derives au desassemblage"
 experimental = true   # rendu natif non valide (image noire mesuree avec XD_ALLOW_UNSUPPORTED=1)
 [fusion-21256.roles]
+BeginVertices = 0x822272B8
+DrawVerticesUP = 0x822259D8
+DrawIndexedVerticesUP = 0x826DA670
+BeginIndexedVertices = 0x826DA130
 DrawVertices = 0x8222FDF8
 DrawIndexedVertices = 0x82228DB0
 Clear = 0x8220DD40
+# Resolve public 82222180 -> ResolveInner 82226160 (callee_of)
+Resolve = 0x82222180
 ResolveInner = 0x82226160
+CreateVertexShader = 0x826C98C0
+CreatePixelShader = 0x826C96D8
+CreateVertexShaderInPlace = 0x826C97C8
+CreatePixelShaderInPlace = 0x826C9168
+SetTexture = 0x826C6940
 SetVertexShader = 0x82221AB0
 SetPixelShader = 0x826C91A0
+WaitFence = 0x8225B0A0
+WaitDrain = 0x821FE770
+WaitSecond = 0x82225A20
 # Swap public 826CB7B8 -> 826CB050, seule fonction qui appelle VdSwap
 Swap = 0x826CB050
 # rappel d'interruption 826C3270 (VdSetGraphicsInterruptCallback) -> 826CA188 pour le type 0 (vblank)
@@ -256,3 +270,14 @@ vertex_shader = ["SetVertexShader", 13072, "disp"]
 pixel_shader = ["SetPixelShader", 13068, "disp"]
 index_buffer = ["DrawIndexedVertices", 12812, "disp"]
 reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
+fence_ptr = ["WaitFence", 11024, "disp"]
+fence_value = ["WaitFence", 11036, "disp"]
+drain_ptr_word = ["WaitDrain", 60, "disp"]
+second_word = ["WaitSecond", 4, "disp"]
+fetch_base_slot = ["SetTexture", 48, "imm"]
+fetch_stride = ["SetTexture", 24, "imm"]
+texture_table = ["SetTexture", 3230, "imm"]
+[fusion-21256.relations]
+ResolveInner = ["callee_of", "Resolve"]
+CreateVertexShaderInPlace = ["callee_of", "CreateVertexShader"]
+CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
