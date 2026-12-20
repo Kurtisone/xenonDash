@@ -13,7 +13,8 @@ shift
 
 commun="$(git -C "$(dirname "$0")" rev-parse --git-common-dir)"
 principal="$(cd "$(dirname "$commun")" && pwd)"
-radv="$principal/tools/radv.py"
+racine="${XD_ROUTE_ROOT:-$principal}"   # checkout dont on teste le build (radv.py, dash, jeu) ; données toujours celles du principal
+radv="$racine/tools/radv.py"
 donnees="$principal/work/banc/xdrun-donnees"
 sess() { python3 "$radv" sess "$@"; }
 
