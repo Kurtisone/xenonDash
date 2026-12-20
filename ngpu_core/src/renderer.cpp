@@ -756,6 +756,15 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
     // The provider hands over the recompiled shader's SPIR-V (uncompressed).
     std::vector<uint8_t> spirv;
     if (!shader_provider_->Find(key, spirv)) return nullptr;
+    // Diagnostic DASH_NGPU_SHADEROVR=<cle hex 16 chiffres>:<fichier.spv> : remplace le SPIR-V de ce shader (sonde de valeurs).
+    if (const char* ovr = std::getenv("DASH_NGPU_SHADEROVR"); ovr && std::strlen(ovr) > 17 && std::strtoull(ovr, nullptr, 16) == key) {
+      if (FILE* f = std::fopen(ovr + 17, "rb")) {
+        std::vector<uint8_t> o(1 << 20);
+        o.resize(std::fread(o.data(), 1, o.size(), f));
+        std::fclose(f);
+        if (!o.empty()) { spirv = std::move(o); fprintf(stderr, "[shaderovr] %016llX remplace (%zu octets)\n", (unsigned long long)key, spirv.size()); }
+      }
+    }
     info.valid = true;
     info.shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
     {
@@ -2172,7 +2181,9 @@ void Renderer::Resolve(const ResolveCall& call) {
     format = RenderFormat::R8G8B8A8_UNORM;
     push.mode = 1;
   } else if (format == RenderFormat::R8G8B8A8_UNORM) {
-    push.mode = 3;
+    // Copie k_8_8_8_8 sans echange R/B (RB_COPY_DEST_INFO bit 24 nul, ex. image de requetes VT de Trials Fusion lue par le CPU) : couleur telle
+    // quelle (x = rouge) ; avec echange (copies A8R8G8B8 de D3D), ordre memoire x = bleu.
+    push.mode = (destFormat == 6 && !((call.state.Reg(0x231B) >> 24) & 1) && !getenv("DASH_NGPU_RESOLVE_SWAP8888")) ? 0 : 3;
   } else if (format == RenderFormat::R16G16_FLOAT && destFormat != 30 && destFormat != 31) {
     // A resolve converts: the EDRAM value (fixed point, -32..32) is written
     // in the destination format, here the unsigned normalized 16_16 the
@@ -2420,6 +2431,35 @@ void Renderer::Draw(const DrawCall& call) {
       (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x1EE && (state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) == 0x410 &&
       uint32_t(call.vs_key) != uint32_t(strtoul(only, nullptr, 16)))
     return;
+  // Diagnostic : DASH_NGPU_REQSKIP_FILE=<fichier> : liste hexadecimale (virgules) de VS (32 bits de poids faible) non dessines dans la passe de requetes VT (surface 04000140, couleur 0x20)
+  if (static const char* rf = getenv("DASH_NGPU_REQSKIP_FILE"); rf && state.Reg(xenos::reg::RB_SURFACE_INFO) == 0x04000140u &&
+      (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x20) {
+    if (FILE* f = fopen(rf, "r")) {
+      char buf[512] = {};
+      size_t n = fread(buf, 1, sizeof buf - 1, f);
+      fclose(f);
+      buf[n] = 0;
+      for (const char* q = buf; *q;) {
+        char* e = nullptr;
+        uint32_t v = uint32_t(strtoul(q, &e, 16));
+        if (e == q) break;
+        if (uint32_t(call.vs_key) == v) return;
+        q = *e == ',' ? e + 1 : e;
+        if (!*e) break;
+      }
+    }
+  }
+  // Diagnostic : DASH_NGPU_REQCOUNT_FILE=<fichier "min max [seul]"> : dans la passe de requetes VT, les dessins de F6708141 dont le nombre d'indices
+  // sort de [min, max] sont ignores ; avec seul=1, tout autre dessin de la passe l'est aussi.
+  if (static const char* cf = getenv("DASH_NGPU_REQCOUNT_FILE"); cf && state.Reg(xenos::reg::RB_SURFACE_INFO) == 0x04000140u &&
+      (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x20) {
+    unsigned lo = 0, hi = ~0u, only = 0;
+    if (FILE* f = fopen(cf, "r")) {
+      if (fscanf(f, "%u %u %u", &lo, &hi, &only) < 2) { lo = 0; hi = ~0u; only = 0; }
+      fclose(f);
+    }
+    if (uint32_t(call.vs_key) == 0xF6708141u ? (call.count < lo || call.count > hi) : only != 0) return;
+  }
   // Diagnostic : DASH_NGPU_SKIPVS=h1,h2,... ne dessine pas (passe G-buffer, toutes primitives) les VS dont les 32 bits de poids faible de la cle valent h.
   if (static const char* skip = getenv("DASH_NGPU_SKIPVS"); skip && (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF) == 0x1EE &&
       (state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) == 0x410) {
@@ -2652,6 +2692,24 @@ void Renderer::Draw(const DrawCall& call) {
       if (fetch.size && uint64_t(fetch.address & 0x1FFFFFFF) + 16 <= 0x20000000ull) w0 = xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF));
       fprintf(stderr, "[vflog f%llu vs %016llX] stream %u slot %u addr %08X size %u endian %u stride %u first %08X inl %d\n", (unsigned long long)frame_number_,
               (unsigned long long)call.vs_key, slot, slotFetch[slot], fetch.address, fetch.size, fetch.endian, stride, w0, call.inline_vertices ? 1 : 0);
+    }
+    if (dump_frame_ == frame_number_ && getenv("DASH_NGPU_UVLOG") && (call.vs_key & 0xFFFFFFFF) == 0xF6708141 && fetch.size && stride) {  // diagnostic : mot 0 de chaque sommet (demi-flottants)
+      auto half = [](uint16_t v) {
+        const uint32_t e = (v >> 10) & 31, m = v & 1023;
+        float f = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
+        return (v & 0x8000) ? -f : f;
+      };
+      const uint32_t nv = fetch.size / stride;
+      float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+      for (uint32_t i = 0; i < nv; ++i) {
+        const uint32_t w = xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + size_t(i) * stride);
+        const float u = half(uint16_t(w >> 16)), v = half(uint16_t(w & 0xFFFF));
+        lo[0] = std::min(lo[0], u); hi[0] = std::max(hi[0], u); lo[1] = std::min(lo[1], v); hi[1] = std::max(hi[1], v);
+        if (i < 48 || i % 100 == 0) fprintf(stderr, "[uvlog v%u] %08X u %g v %g | %08X %08X\n", i, w, u, v,
+            stride >= 8 ? xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + size_t(i) * stride + 4) : 0u,
+            stride >= 12 ? xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + size_t(i) * stride + 8) : 0u);
+      }
+      fprintf(stderr, "[uvlog] stream %u nv %u stride %u u [%g %g] v [%g %g] count %u start %u\n", slot, nv, stride, lo[0], hi[0], lo[1], hi[1], call.count, call.start);
     }
     auto convert = [&](uint8_t* data, uint32_t size, uint32_t endian) {
       xenos::SwapEndian(data, size, endian);
@@ -2921,6 +2979,12 @@ void Renderer::Draw(const DrawCall& call) {
       if (state.Reg(r)) fprintf(stderr, " coher%X=%08X", r - 0x2006, state.Reg(r));
     fprintf(stderr, " mrt %u ci1 %08X ci2 %08X ci3 %08X psout %X", call.color_targets, state.Reg(0x2003), state.Reg(0x2004), state.Reg(0x2005),
             ps ? unsigned(ps->color_outputs) : 0u);
+    if (getenv("DASH_NGPU_REQLOG") && state.Reg(xenos::reg::RB_SURFACE_INFO) == 0x04000140u) {  // diagnostic : c16/c17 de chaque dessin de la passe de requetes VT
+      float v[8];
+      for (int k = 0; k < 8; ++k) v[k] = xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 16 * 16 + 4 * k);
+      fprintf(stderr, "[reqlog f%llu] vs %08X ps %08X count %u c16(%g %g %g %g) c17(%g %g %g %g)\n", (unsigned long long)frame_number_, uint32_t(call.vs_key),
+              uint32_t(call.ps_key), call.count, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+    }
     if (static const char* dumpVs = getenv("DASH_NGPU_DUMPVC"); dumpVs && uint32_t(call.vs_key) == uint32_t(strtoul(dumpVs, nullptr, 16))) {
       // debugging : constantes vertex (c0..c255) d'un dessin identifie par le poids faible de la cle du VS ; 4 impressions au plus
       static int printed = 0;

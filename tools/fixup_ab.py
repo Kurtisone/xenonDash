@@ -22,6 +22,7 @@ FIXUPS = {
     "RECTPIVOT": ("DASH_NGPU_NORECTPIVOT", "1", "RECTLIST : sommet à angle droit en v1 → pivot v0"),
     "STENCILFACESWAP": ("DASH_NGPU_NOSTENCILFACESWAP", "1", "stencil : faces avant/arrière échangées si PA_SU_SC_MODE_CNTL bit 2 = 0"),
     "RB16": ("XD_PM4_RB16", "0", "relecture CPU des resolves k_16_16 (pyramide Hi-Z d'occlusion)"),
+    "RESOLVE8888": ("DASH_NGPU_RESOLVE_SWAP8888", "1", "resolve k_8_8_8_8 swap=0 : mode 0 (sans échange R/B) ; coupé = ancien mode 3 (image de requêtes VT lue R/B inversés)"),
     "STENCIL": ("DASH_NGPU_NOSTENCIL", "1", "stencil entièrement coupé (témoin : doit changer l'image si le jeu l'utilise)"),
     "DEPTHTEST": ("DASH_NGPU_NODEPTHTEST", "1", "test de profondeur coupé (témoin)"),
 }
