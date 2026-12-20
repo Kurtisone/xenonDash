@@ -600,6 +600,8 @@ struct PendingReadback {
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
 uint64_t g_readback_serial = 0;
 
+int Rb16Mode();
+
 void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& state) {
   if (static const bool log = std::getenv("XD_PM4_READBACK_LOG") != nullptr; log) {   // diagnostic : toutes les formes de petits resolves (une ligne par forme)
     static std::set<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>> shapes;
@@ -625,7 +627,7 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   }();
   const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, info = state.Reg(0x231B);
   const uint32_t dest_format = (info >> 7) & 0x3F, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
-  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 25 && std::getenv("XD_PM4_RB16")))) return;
+  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 25 && Rb16Mode() != 0))) return;
   if (pitch * height > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
   PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, g_readback_serial};
   if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
@@ -742,6 +744,13 @@ void ReadTrapArm(uint32_t phys, uint32_t bytes) {
   for (int w = 0; w < 3; ++w) mprotect(g_trap.lo[w], g_trap.len, PROT_NONE);
 }
 
+// XD_PM4_RB16 : ecriture en memoire invitee des resolutions k_16_16 petites (pyramide d'occlusion de Trials Fusion lue par `Visibility Culler`,
+// `sub_82818D60`). 0 = coupe, 1-4 = essais de conversion, 3 = valeur*1024 entier signe 16 bits, 5 (defaut) = 3 + G := R quand G = 0.
+int Rb16Mode() {
+  static const int mode = [] { const char* e = std::getenv("XD_PM4_RB16"); return e ? atoi(e) : 5; }();
+  return mode;
+}
+
 void FlushResolveReadbacks() {
   static std::atomic<uint64_t> logged{0};
   while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
@@ -754,7 +763,7 @@ void FlushResolveReadbacks() {
       for (uint32_t x = 0; x < p.pitch && x * scale_x < w; ++x) {
         const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
         if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
-          static const int mode = [] { const char* e = std::getenv("XD_PM4_RB16"); return e ? atoi(e) : 0; }();
+          const int mode = Rb16Mode();
           uint16_t raw[2];
           std::memcpy(raw, src, 4);
           float f[2];
@@ -783,11 +792,13 @@ void FlushResolveReadbacks() {
             switch (mode) {
               case 1: out[c] = int16_t(std::lround(std::clamp(v / 32.0f, -1.0f, 1.0f) * 32767.0f)); break;
               case 2: out[c] = int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); break;
-              case 3: out[c] = int16_t(std::lround(std::clamp(v * 1024.0f, -32768.0f, 32767.0f))); break;
+              case 3:
+              case 5: out[c] = int16_t(std::lround(std::clamp(v * 1024.0f, -32768.0f, 32767.0f))); break;
               default: out[c] = int16_t(raw[c]); break;
             }
           }
           if (mode == 0) continue;
+          if (mode == 5 && out[1] == 0) out[1] = out[0];   // le test d'occlusion du jeu lit le 2e demi-mot (G) : a 0 = « tout au plan proche » = tout occulte
           uint8_t pixel[4];
           std::memcpy(pixel, out, 4);
           xenos::SwapEndian(pixel, 4, p.endian);
