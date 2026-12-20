@@ -36,11 +36,11 @@ sleep 40
 # Dashboard sur « My Xbox » : pas de up.
 sess pad "$nom" right wait:1 right wait:1 a wait:6 down wait:1 down wait:1 y wait:5 attach
 
-echo "[route] attente de xdgame (max 90 s)"
+echo "[route] attente de xdgame (max ${XD_ROUTE_WAIT:-90} s)"
 attente=0
 until pgrep -x xdgame >/dev/null 2>&1; do
-    if [ "$attente" -ge 90 ]; then
-        echo "[route] ECHEC : pas de processus xdgame après 90 s" >&2
+    if [ "$attente" -ge "${XD_ROUTE_WAIT:-90}" ]; then
+        echo "[route] ECHEC : pas de processus xdgame après ${XD_ROUTE_WAIT:-90} s" >&2
         sess stop "$nom" || true
         exit 1
     fi
