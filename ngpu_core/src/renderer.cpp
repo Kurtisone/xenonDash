@@ -2257,6 +2257,8 @@ void Renderer::Resolve(const ResolveCall& call) {
     fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X\n",
             (unsigned long long)frame_number_, address, destPitch, destHeight, rect[0], rect[1], rect[2], rect[3], x, y, width, height,
             depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags);
+  if (static const bool resolveLog3 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog3 && depth)
+    fprintf(stderr, "[resolvedepth f%llu] dest %08X unscaled %d crop %d x %d y %d scale %g scaleX %g host %ux%u\n", (unsigned long long)frame_number_, address, int(call.unscaled), int(crop), x, y, scale, scaleX, hostWidth, hostHeight);
   if (static const bool resolveLog2 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog2)
     fprintf(stderr, "[resolveimg f%llu] dest %08X source img %u\n", (unsigned long long)frame_number_, address, source.index);
   if (static const bool resolveRegs = getenv("DASH_NGPU_RESOLVELOG") != nullptr && getenv("DASH_NGPU_RESOLVEREGS"); resolveRegs)
@@ -2363,18 +2365,24 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->drawInstanced(3, 1, 0, 0);
   Transition(dest.texture.get(), RenderTextureLayout::SHADER_READ);
   ++stats_[depth ? "resolves (depth)" : "resolves (color)"];
-  if (depth && call.unscaled && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f) {
+  // Surface rendue a N x la taille invitee (Trials Fusion : profondeur 512x304 a l'echelle 2, entree de la pyramide Hi-Z) : la copie flottante est
+  // faite a la taille invitee (mode 5 du shader de resolution : texel (pixel * N)), les offsets des fetchs du jeu etant en texels invites.
+  // Avant : pas de copie, le fetch lisait la memoire invitee (jamais ecrite en retour) = zero = pyramide uniforme (tout au plan lointain).
+  static const bool scaledDepthCopy = getenv("DASH_NGPU_NO_SCALED_DEPTHCOPY") == nullptr;
+  const bool downscale = scaledDepthCopy && scale == scaleX && scale > 1.0f && scale == std::floor(scale);
+  if (depth && call.unscaled && !crop && x == 0 && y == 0 && ((scale == 1.0f && scaleX == 1.0f) || downscale)) {
+    const uint32_t auxWidth = downscale ? width : hostWidth, auxHeight = downscale ? height : hostHeight;
     // Texture de profondeur lue par un fetch k_24_8 / k_24_8_FLOAT (22 / 23) : sur Xenos la profondeur en flottant dans .x. Copie R32_FLOAT
     // a part (le paquet D24S8 en RGBA8 ci-dessus sert les fetchs 8_8_8_8), cle adresse | 0x80000000, servie par DepthFetch.
     Texture& aux = resolved_[address | 0x80000000u];
     aux.pm4_guest_format = 0;
-    if (!aux.texture || aux.width != hostWidth || aux.height < hostHeight) {
+    if (!aux.texture || aux.width != auxWidth || aux.height < auxHeight) {
       ++texture_generation_;
       if (aux.texture) RetireResolved(aux);
-      aux.texture = device_->createTexture(RenderTextureDesc::ColorTarget(hostWidth, hostHeight, RenderFormat::R32_FLOAT));
+      aux.texture = device_->createTexture(RenderTextureDesc::ColorTarget(auxWidth, auxHeight, RenderFormat::R32_FLOAT));
       aux.format = RenderFormat::R32_FLOAT;
-      aux.width = hostWidth;
-      aux.height = hostHeight;
+      aux.width = auxWidth;
+      aux.height = auxHeight;
       RenderTextureViewDesc view;
       view.format = RenderFormat::R32_FLOAT;
       view.dimension = RenderTextureViewDimension::TEXTURE_2D;
@@ -2397,14 +2405,14 @@ void Renderer::Resolve(const ResolveCall& call) {
       desc.renderTargetCount = 1;
       auxPipeline = device_->createGraphicsPipeline(desc);
     }
-    ResolvePushConstants auxPush{source.index, 0, 1.0f, int32_t(rect[0]), int32_t(rect[1]), 0};
+    ResolvePushConstants auxPush{source.index, downscale ? 5u : 0u, downscale ? scale : 1.0f, int32_t(rect[0]), int32_t(rect[1]), 0};
     commands_->setGraphicsPipelineLayout(resolve_layout_.get());
     commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
     main_layout_bound_ = false;
     commands_->setPipeline(auxPipeline.get());
     commands_->setGraphicsPushConstants(0, &auxPush);
-    aux.scale = scale;
-    aux.scale_x = scaleX;
+    aux.scale = downscale ? 1.0f : scale;
+    aux.scale_x = downscale ? 1.0f : scaleX;
     aux.serial = ++resolve_serial_;
     aux.pm4 = true;
     aux.cover_w = aux.cover_h = aux.gpu_guest_format = 0;
@@ -3209,6 +3217,14 @@ void Renderer::Draw(const DrawCall& call) {
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
     auto depth_copy = (t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23)) ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
+    if (static const char* bk = getenv("DASH_NGPU_BINDLOG"); bk && call.vs_key == strtoull(bk, nullptr, 16)) {  // diagnostic : texture reellement liee (cle de VS hexa)
+      const Texture* chosen = depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end() ? &depth_copy->second
+                              : resolved_usable ? &resolved->second : nullptr;
+      fprintf(stderr, "[bindlog f%llu] slot %u %08X %ux%u f%u : %s hote %ux%u fmt %d ; resolu %s, copie profondeur %s\n", (unsigned long long)frame_number_, slot, t.address, t.width,
+              t.height, t.format, chosen == (depth_copy != resolved_.end() ? &depth_copy->second : nullptr) && chosen ? "copie flottante de profondeur" : chosen ? "image resolue" : "memoire invitee",
+              chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
+              depth_copy != resolved_.end() ? "oui" : "non");
+    }
     if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
       t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);
     } else if (resolved_usable) {

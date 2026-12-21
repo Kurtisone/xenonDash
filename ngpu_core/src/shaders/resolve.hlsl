@@ -8,6 +8,7 @@
 //           lay it out; the game's fetches swizzle it back).
 //   mode 4: dashnui mask (k_DXT3A_AS_1_1_1_1 copy of an 8_8_8_8 target in memory order): each component >= 0.5 -> 1, laid out as
 //           the texture the guest reads back from memory (red = memory byte 2, green = 1, blue = 0, alpha = 3).
+//   mode 5: depth .x of the texel (position * Scale) + Offset : a surface rendered at Scale x the guest size, read back at guest size
 //   mode 1: depth packed as D24S8 (depth << 8 | stencil) in an 8_8_8_8
 //           texture, as a depth resolve read through an 8_8_8_8 fetch sees
 //           it (Skate tags objects in the stencil and reads the tag back).
@@ -36,6 +37,8 @@ float4 VSMain(uint id : SV_VertexID) : SV_Position
 float4 PSMain(float4 position : SV_Position) : SV_Target
 {
     int2 p = int2(position.xy) + int2(g_Push.OffsetX, g_Push.OffsetY);
+    if (g_Push.Mode == 5)
+        p = int2(position.xy * g_Push.Scale) + int2(g_Push.OffsetX, g_Push.OffsetY);
     if (g_Push.Mode == 4)
     {
         // OffsetX/Y = size of the resolved image: the texels past it were never written by the copy (zero in memory).
