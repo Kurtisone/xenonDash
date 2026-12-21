@@ -230,6 +230,15 @@ InsertCallback = 0x82C25480
 ClearInner = 0x82C3AB78
 ClearEmit = 0x82C3A5D8
 SetDepthStencilSurface = 0x82C33560
+# roles de Fusion retrouves en 11775 (image KA 21/12 : signatures de Fusion/Skate seules, puis recoupes au desassemblage)
+# DrawVerticesUP (dev, prim, ptr/stride...) = BeginVertices + copie du jeu + fin (meme forme que Fusion 822259D8, stocke dev+13652 en dev+48)
+DrawVerticesUP = 0x82C368E0
+SetTexture = 0x82C30350
+# vidage differe des shaders courants en paquets IM_LOAD (Fusion 82225058)
+GpuLoadShaders = 0x82C395D0
+# emetteur d'un groupe de registres sale (Fusion 822280A8)
+EmitRegisterGroup = 0x82C381E0
+# ABSENTS par construction en 11775 (ne pas rechercher) : GpuBeginShaderConstantF4 (aucun ori ...,0x5600 dans 82C20000..82C50000 ; seul candidat .255 = 82516660 hors zone D3D, faux positif), DrawIndexedVerticesUP public (82ACF428 = enveloppe du jeu, appelle 82C36928 via 82ACEE20 ; 3 appels directs de 82C36928 par le jeu 82ACF05C/12C/4DC), Set{V,P}ConstantF (.16/.12 hors zone), SubmitSegment .37, Create*Inner
 [kinect-11775.relations]
 SetVertexShader = ["after", "SetPixelShader"]
 CreateVertexShader = ["after", "CreatePixelShader"]
@@ -246,6 +255,9 @@ fence_ptr = ["WaitFence", 10896, "disp"]
 fence_value = ["WaitFence", 10908, "disp"]
 drain_ptr_word = ["WaitDrain", 60, "disp"]
 second_word = ["WaitSecond", 4, "disp"]
+fetch_base_slot = ["SetTexture", 48, "imm"]
+fetch_stride = ["SetTexture", 24, "imm"]
+texture_table = ["SetTexture", 3180, "imm"]
 
 [fusion-21256]
 description = "Trials Fusion XBLA (58411401 default.xex v0.0.0.3), D3D9 2.0.21256 ; adresses du travail de Kurtisone sur Fusion (table « D3D entry points » de son fork, git blame : Kurtisone seul), Swap et VblankHandler derives au desassemblage"
