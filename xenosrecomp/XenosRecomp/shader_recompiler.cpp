@@ -331,6 +331,20 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 {
     // getCompTexLOD (GetTextureComputedLod) : niveau de detail calcule d'une coordonnee 2D, pixel shader seulement (derivees) ; Trials Fusion
     // (memoire virtuelle de textures, shaders vtpagerequest) en deduit le niveau de page demande : ignoree, la demande etait uniforme.
+    // setTexLOD (SetTextureLod, 0012) : niveau choisi par le shader (registre, composante x de l'operande), lu par les fetchs suivants qui portent
+    // useRegLod. Ignore, la table de pages de Trials Fusion (mips de 2048x2048 k_1_5_5_5) etait relue au niveau des derivees : entrees vides.
+    if (ngpuExt && instr.opcode == FetchOpcode::SetTextureLod)
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+        }
+        indent();
+        println("texLod = r{}.{};", instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3]);
+        return;
+    }
+
     const bool computedLod = ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureComputedLod &&
         (instr.dimension == TextureDimension::Texture1D || instr.dimension == TextureDimension::Texture2D);
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights && !computedLod)
@@ -455,7 +469,12 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     // Coordonnees en texels (UnnormalizedTextureCoords) : rendu natif ngpu en 1D/2D/3D (dashnui : indices de texel).
     const bool denormalized = instr.opcode == FetchOpcode::TextureFetch && instr.texCoordDenorm &&
         ngpuExt && instr.dimension != TextureDimension::TextureCube;
-    if (denormalized)
+    // Niveau explicite (useRegLod sans useCompLod : `texLod` de setTexLOD), 2D seulement ; les coordonnees en texels y sont celles du niveau lu.
+    const bool explicitLod = ngpuExt && instr.opcode == FetchOpcode::TextureFetch && instr.dimension == TextureDimension::Texture2D &&
+        instr.useRegLod && !instr.useCompLod;
+    if (explicitLod)
+        out += "Lod";
+    else if (denormalized)
         out += "Denorm";
 
 #ifdef UNLEASHED_RECOMP
@@ -471,6 +490,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case TextureDimension::Texture1D:  // échantillonnée comme une 2D (voir plus haut) : offset inclus
     case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
+        if (explicitLod)
+            print(", texLod, {}", denormalized ? "true" : "false");
         break;
     case TextureDimension::TextureCube:
         out += ", cubeMapData";
@@ -1871,7 +1892,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tbool p0 = false;\n";
     out += "\tfloat ps = 0.0;\n";
     if (ngpuExt)
-        out += "\tfloat xeFetchIndex = 0.0;\n";
+        out += "\tfloat xeFetchIndex = 0.0;\n\tfloat texLod = 0.0;\n";
     if (isPixelShader)
     {
 #ifdef UNLEASHED_RECOMP

@@ -736,6 +736,8 @@ def learn(img, family, refs_path, section=None):
             extra["relation"] = {"kind": kind, "role": other}
         sigs[role] = build_signature(img, addr, role, fields_by_role.get(role), extra, terminator=role in term)
     nd, ver = estimate_xdk(img.libs)
+    if nd is None:      # image decodee sans ses bibliotheques (.bin seul) : le build vient de references.toml, sinon la famille experimentale n'est plus reconnue
+        nd = refs.get("xdk_build")
     return {"family": family, "description": refs.get("description", ""), "xdk": ver, "xdk_build": nd, "signatures": sigs,
             "experimental": bool(refs.get("experimental", False))}
 

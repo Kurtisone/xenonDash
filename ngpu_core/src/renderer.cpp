@@ -3014,6 +3014,7 @@ void Renderer::Draw(const DrawCall& call) {
             state.Reg(xenos::reg::RB_DEPTHCONTROL), state.RegF(xenos::reg::PA_CL_VPORT_XSCALE), state.RegF(xenos::reg::PA_CL_VPORT_XOFFSET),
             state.RegF(xenos::reg::PA_CL_VPORT_YSCALE), state.RegF(xenos::reg::PA_CL_VPORT_YOFFSET), state.RegF(xenos::reg::PA_CL_VPORT_ZSCALE),
             state.RegF(xenos::reg::PA_CL_VPORT_ZOFFSET), state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL));
+    if (call.primitive == 1) fprintf(stderr, " pt %08X/%08X", state.Reg(0x2280), state.Reg(0x2281));
     fprintf(stderr, " vte %08X clip %08X sref %08X sref_bf %08X", state.Reg(0x2206), state.Reg(0x2204), state.Reg(0x210D), state.Reg(0x210C));
     fprintf(stderr, " scissor %d(%d,%d,%d,%d) wsc %08X %08X sscr %08X %08X", call.has_scissor ? 1 : 0, call.scissor[0], call.scissor[1], call.scissor[2],
             call.scissor[3], state.Reg(0x2081), state.Reg(0x2082), state.Reg(0x200E), state.Reg(0x200F));

@@ -108,6 +108,21 @@ float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex,
     return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset) / getTexture2DDimensions(texture));
 }
 
+// Niveau choisi par le shader (setTexLOD) ; coordonnees en texels (`denormalized`) ou normalisees. Un niveau au-dela du dernier lit zero
+// (les images d'amorce de la table de pages de Trials Fusion lisent le niveau 8 de 8 pour repartir d'un niveau vide).
+float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    uint width, height, levels;
+    texture.GetDimensions(0, width, height, levels);
+    if (uint(max(lod, 0.0)) >= levels)
+        return 0.0;
+    texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
+    float2 dimensions = float2(width, height);
+    float2 uv = denormalized ? (texCoord + offset) / dimensions : texCoord + offset / dimensions;
+    return texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod);
+}
+
 float4 tfetch1DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];

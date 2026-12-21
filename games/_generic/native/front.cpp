@@ -598,6 +598,7 @@ struct PendingReadback {
   bool swap_rb;      // RB_COPY_DEST_INFO bit 24
   uint32_t region_w, region_h;   // region copiee (fenetre de scissor) si plus petite que pitch x hauteur, sinon 0
   uint64_t serial;   // image de rendu qui a enregistre la copie
+  uint32_t number = 0;   // RB_COPY_DEST_INFO.copy_dest_number : 0 fraction non signee (mise a l'echelle), 2 entier non signe (octet repris tel quel)
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
 uint64_t g_readback_serial = 0;
@@ -629,14 +630,16 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   }();
   const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, info = state.Reg(0x231B);
   const uint32_t dest_format = (info >> 7) & 0x3F, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
-  // k_1_5_5_5 (table de pages de la memoire virtuelle de Trials Fusion, mises a jour partielles) : ecriture en memoire invitee seulement sur demande
-  // (XD_PM4_PAGETABLE=1) : la texture 2048x2048 qui la lit est alors renvoyee en entier a chaque image (~2 FPS de moins, RADV 20/12) pour aucun gain visible mesure.
-  static const bool page_table = std::getenv("XD_PM4_PAGETABLE") != nullptr;
+  // k_1_5_5_5 (table de pages de la memoire virtuelle de Trials Fusion, mises a jour partielles par lecture-modification-ecriture : le jeu relit sa
+  // table de la memoire invitee a chaque image) : ecriture en memoire invitee par defaut ; XD_PM4_PAGETABLE=0 la coupe (table vide, sol d'un seul
+  // aplat). Mesure 21/12 avec setTexLOD (xenosrecomp 0017) et copy_dest_number 2 : 35968 entrees non nulles sur 4194304 au lieu de 0-19, albedo
+  // du terrain visible. Cout : la texture 2048x2048 est renvoyee en entier a chaque image.
+  static const bool page_table = [] { const char* e = std::getenv("XD_PM4_PAGETABLE"); return !(e && e[0] == '0'); }();
   if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 3 && page_table) && !(dest_format == 25 && Rb16Mode() != 0))) return;
   const uint32_t texels = call.resolve.has_rect ? uint32_t(call.resolve.rect[2] - call.resolve.rect[0]) * uint32_t(call.resolve.rect[3] - call.resolve.rect[1]) : pitch * height;
   if (texels > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
   PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, bool((info >> 24) & 1),
-                           call.resolve.has_rect ? uint32_t(call.resolve.rect[2]) : 0u, call.resolve.has_rect ? uint32_t(call.resolve.rect[3]) : 0u, g_readback_serial};
+                           call.resolve.has_rect ? uint32_t(call.resolve.rect[2]) : 0u, call.resolve.has_rect ? uint32_t(call.resolve.rect[3]) : 0u, g_readback_serial, (info >> 13) & 7};
   if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
   if (pending.read.bytes_per_pixel != 4 ||
       (pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (pending.read.format == plume::RenderFormat::R16G16_FLOAT || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
@@ -815,10 +818,20 @@ void FlushResolveReadbacks() {
           continue;
         }
         if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
-          auto q5 = [](uint8_t v) { return uint32_t(v * 31u + 127u) / 255u; };
+          // copy_dest_number 2 (entier non signe) : l'octet de la cible 8_8_8_8 est la valeur du champ (saturee a 31, alpha a 1), pas une fraction.
+          // La table de pages de Trials Fusion se met a jour en lecture-modification-ecriture : le shader recopie les champs bruts 0..31 de la
+          // table, valeur * 1/255 (PS 6398EA62924808FA, c255.x = 0x3B808081) ; la mise a l'echelle * 31 / 255 les ecrasait vers 0 (1..8 -> 0 ou 1).
+          static const bool noInt = std::getenv("XD_PM4_TABLE_NOINT") != nullptr;
+          const bool integer = p.number == 2 && !noInt;
+          auto q5 = [integer](uint8_t v) { return integer ? std::min<uint32_t>(v, 31u) : uint32_t(v * 31u + 127u) / 255u; };
           const uint32_t b0 = q5(src[0]), g5 = q5(src[1]), b2 = q5(src[2]);
           const uint32_t r5 = p.swap_rb ? b0 : b2, bl5 = p.swap_rb ? b2 : b0;
-          const uint16_t bits = uint16_t((src[3] >= 128 ? 0x8000u : 0u) | r5 << 10 | g5 << 5 | bl5);
+          const bool alpha = integer ? src[3] != 0 : src[3] >= 128;
+          const uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | r5 << 10 | g5 << 5 | bl5);
+          if (static const bool tl = std::getenv("XD_PM4_TABLELOG") != nullptr; tl && (src[0] | src[1] | src[2])) {
+            static std::atomic<int> lines{0};
+            if (lines++ < 60) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> r5 {} g5 {} b5 {} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], r5, g5, bl5, p.number, integer ? 1 : 0);
+          }
           uint8_t pixel[2] = {uint8_t(bits & 0xFF), uint8_t(bits >> 8)};   // ordre hote, puis boutisme de la destination
           xenos::SwapEndian(pixel, 2, p.endian);
           const uint32_t offset = xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1);
