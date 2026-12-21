@@ -491,7 +491,13 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
         if (explicitLod)
-            print(", texLod, {}", denormalized ? "true" : "false");
+        {
+            // lodBias : 7 bits signes en 1/16 de niveau (le biais de la fetch constant est applique par l'echantillonneur hote)
+            if (instr.lodBias)
+                print(", texLod + ({}), {}", float(instr.lodBias) / 16.0f, denormalized ? "true" : "false");
+            else
+                print(", texLod, {}", denormalized ? "true" : "false");
+        }
         break;
     case TextureDimension::TextureCube:
         out += ", cubeMapData";

@@ -829,8 +829,8 @@ void FlushResolveReadbacks() {
           const bool alpha = integer ? src[3] != 0 : src[3] >= 128;
           const uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | r5 << 10 | g5 << 5 | bl5);
           if (static const bool tl = std::getenv("XD_PM4_TABLELOG") != nullptr; tl && (src[0] | src[1] | src[2])) {
-            static std::atomic<int> lines{0};
-            if (lines++ < 60) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> r5 {} g5 {} b5 {} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], r5, g5, bl5, p.number, integer ? 1 : 0);
+            static std::atomic<int> lines{0}, lines_g{0};
+            if (src[1] ? lines_g++ < 40 : lines++ < 20) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> r5 {} g5 {} b5 {} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], r5, g5, bl5, p.number, integer ? 1 : 0);
           }
           uint8_t pixel[2] = {uint8_t(bits & 0xFF), uint8_t(bits >> 8)};   // ordre hote, puis boutisme de la destination
           xenos::SwapEndian(pixel, 2, p.endian);

@@ -143,6 +143,15 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
 // itself: packed 10_11_11 (SPEC_CONSTANT_R11G11B10_NORMAL) or float bits.
 bool IsRawUsage(uint32_t usage) { return usage == 3 || usage == 6 || usage == 7; }
 
+// Trials Fusion, liste de points qui met a jour la table de pages du terrain (VS A51D58E98399CAA1, 3e mot de chaque sommet = k_8_8_8_8
+// normalise, octets invites [page x, page y, niveau, 0]) : le PS recopie le mot dans la cible 8888 puis la resolution le range en k_1_5_5_5
+// (R5 = niveau, G5 = page y, B5 = page x, A = 0). Le decodage standard (x = bits 7:0 du mot echange) donne (x,y,z,w) = (0, niveau, page y,
+// page x) et, apres le wxyz du VS, G = 0 et A = page y : la table n'avait aucune page y. Mesure : x,y,z,w = octets 1,2,3,0 du mot invite
+// remplit G (1..16) et A = 0, le terrain est texture et coherent. Cause generique non trouvee (oracle Xenia : meme decodage standard) ;
+// DASH_NGPU_VTXROT=0 la desactive.
+constexpr uint64_t kByteRotationVs = 0xA51D58E98399CAA1ull;
+constexpr uint32_t kByteRotation = 0x100;  // valeur de « dwords » de half_swaps : rotation d'octets d'un mot, pas un echange de demi-mots
+
 RenderFormat RawVertexFormat(uint32_t format) {
   using namespace xenos;
   switch (format) {
@@ -1563,7 +1572,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         at = Allocate(nullptr, texels * 8, 512);
         xenos::Expand1555Integer(convert_buffer_.data(), texels, std::ldexp(1.0f, t.exp_adjust), reinterpret_cast<uint16_t*>(upload_memory_ + at));
         if (static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
-            statAddress && (t.address & 0x1FFFFFFF) == statAddress && level == 0) {  // diagnostic : contenu de la table de pages (niveau 0)
+            statAddress && (t.address & 0x1FFFFFFF) == statAddress) {  // diagnostic : contenu de la table de pages (niveau 0 : comptes ; DASH_NGPU_TEXSTAT_DIR : tous les niveaux)
           const uint8_t* raw = convert_buffer_.data();   // mots de 16 bits (ordre hote) : A R5 G5 B5
           uint64_t nonzero = 0, valid = 0, byLevel[32] = {};
           uint32_t maxXY = 0;
@@ -1575,10 +1584,18 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
             ++byLevel[r & 31];
             maxXY = std::max({maxXY, g, b});
           }
-          fprintf(stderr, "[texstat] table de pages %08X %ux%u : %llu/%zu entrees non nulles, %llu avec A=1, max(G,B) %u ; R : ", t.address, m.width, m.height,
+          if (const char* dir = getenv("DASH_NGPU_TEXSTAT_DIR"); dir && nonzero) {   // diagnostic : table en binaire (u16 hote A R5 G5 B5 par entree), un fichier par niveau, ecrase a chaque envoi
+            char path[512];
+            snprintf(path, sizeof(path), "%s/table_l%u_%ux%u.bin", dir, level, m.width, m.height);
+            if (FILE* f = fopen(path, "wb")) { fwrite(raw, 2, texels, f); fclose(f); }
+          }
+          if (level == 0)
+            fprintf(stderr, "[texstat] table de pages %08X %ux%u : %llu/%zu entrees non nulles, %llu avec A=1, max(G,B) %u ; R : ", t.address, m.width, m.height,
                   (unsigned long long)nonzero, texels, (unsigned long long)valid, maxXY);
-          for (uint32_t k = 0; k < 32; ++k) if (byLevel[k]) fprintf(stderr, "%u:%llu ", k, (unsigned long long)byLevel[k]);
+          if (level == 0) {
+            for (uint32_t k = 0; k < 32; ++k) if (byLevel[k]) fprintf(stderr, "%u:%llu ", k, (unsigned long long)byLevel[k]);
           fputc('\n', stderr);
+          }
         }
       } else if (t.format == xenos::kTex_1_5_5_5) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * blocksY * 4);
@@ -2715,10 +2732,24 @@ void Renderer::Draw(const DrawCall& call) {
                                                                               : 0;
       if (components) rectFloats[slot].emplace_back(uint32_t(fetch.offset * 4), components);
     }
+    if (static const bool rotation = [] { const char* e = getenv("DASH_NGPU_VTXROT"); return !(e && e[0] == '0'); }();
+        rotation && !raw && fetch.format == xenos::k_8_8_8_8 && !fetch.is_integer && call.vs_key == kByteRotationVs) {
+      halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), kByteRotation);
+    }
     if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
       halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 1);
     } else if (fetch.format == xenos::k_16_16_16_16 || fetch.format == xenos::k_16_16_16_16_FLOAT) {
       halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 2);
+    }
+    if (static const char* vk = getenv("DASH_NGPU_VTXLOG"); vk && call.vs_key == strtoull(vk, nullptr, 16)) {  // diagnostic : format et premiers sommets d'un VS (cle hexa)
+      static int logged = 0;
+      if (logged++ < 40) {
+        const xenos::VertexFetch vf = xenos::DecodeVertexFetch(state, fetch.fetch_slot);
+        fprintf(stderr, "[vtxlog f%llu] usage %u.%u fmt %u signed %d integer %d offset %u stride %u slot %u addr %08X size %u endian %u count %u :", (unsigned long long)frame_number_,
+                element.usage, element.usage_index, fetch.format, fetch.is_signed, fetch.is_integer, fetch.offset, fetch.stride, fetch.fetch_slot, vf.address, vf.size, vf.endian, call.count);
+        for (uint32_t i = 0; i < 6 && vf.size; ++i) fprintf(stderr, " %08X", xenos::LoadBE32(physical_ + (vf.address & 0x1FFFFFFF) + size_t(i) * std::max(fetch.stride, 1u) * 4 + fetch.offset * 4));
+        fputc('\n', stderr);
+      }
     }
     inputElements.emplace_back("", 0, uint32_t(location), format, slot, uint32_t(fetch.offset * 4));
   }
@@ -2729,6 +2760,15 @@ void Renderer::Draw(const DrawCall& call) {
   for (uint32_t slot = 0; slot < slotFetch.size(); ++slot) {
     const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slotFetch[slot]);
     const uint32_t stride = inputSlots[slot].stride;
+    if (static const char* vk = getenv("DASH_NGPU_VTXLOG"); vk && call.vs_key == strtoull(vk, nullptr, 16) && fetch.size) {  // diagnostic : mots du flux a chaque dessin du VS (cle hexa)
+      static int logged = 0;
+      if (logged++ < 200) {
+        fprintf(stderr, "[vtxdata f%llu] count %u stride %u size %u :", (unsigned long long)frame_number_, call.count, stride, fetch.size);
+        for (uint32_t i = 0; i < std::min(call.count, 12u); ++i)
+          fprintf(stderr, " %08X", xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF) + size_t(i) * stride + 8));
+        fputc('\n', stderr);
+      }
+    }
     if (dump_frame_ == frame_number_ && getenv("DASH_NGPU_VFLOG")) {  // debugging: vertex streams of the draw
       uint32_t w0 = 0;
       if (fetch.size && uint64_t(fetch.address & 0x1FFFFFFF) + 16 <= 0x20000000ull) w0 = xenos::LoadBE32(physical_ + (fetch.address & 0x1FFFFFFF));
@@ -2794,6 +2834,11 @@ void Renderer::Draw(const DrawCall& call) {
       for (const auto& [offset, dwords] : halfSwaps[slot]) {
         for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
+          if (dwords == kByteRotation) {   // octets hote b0..b3 -> b2 b1 b0 b3 : x,y,z,w = octets 1,2,3,0 du mot invite (voir kByteRotationVs)
+            const uint8_t b[4] = {p[0], p[1], p[2], p[3]};
+            p[0] = b[2]; p[1] = b[1]; p[2] = b[0]; p[3] = b[3];
+            continue;
+          }
           for (uint32_t d = 0; d < dwords; ++d, p += 4) {
             std::swap(p[0], p[2]);
             std::swap(p[1], p[3]);
