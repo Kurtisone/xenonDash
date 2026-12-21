@@ -207,6 +207,10 @@ Clear = 0x82C3B2C8
 BeginTiling = 0x82C3D1B8
 Resolve = 0x82C3CED8
 ResolveInner = 0x82C3BD90   # le jeu l appelle directement depuis huit fonctions, l enveloppe depuis trois.
+# meme triplet que Fusion : BeginTilingInternal appele par Swap 82C22638, aide d effacement par tuile, coeur d InsertCallback (enveloppe 82C25480)
+BeginTilingInternal = 0x82C44D28
+BeginTilingClear = 0x82C44608
+InsertCallbackInner = 0x82C24FE8
 Swap = 0x82C22638
 CreateVertexShader = 0x82C28618
 CreatePixelShader = 0x82C28270
@@ -269,6 +273,13 @@ VblankHandler = 0x826CA188
 GpuLoadShaders = 0x82225058
 # emetteur d'un groupe de registres sale (dev, masque, registre de base 0x2000..0x2380, ombre) ; les ombres 10368..10832 sont celles de la disposition canonique
 EmitRegisterGroup = 0x822280A8
+# BeginTilingInternal (dev, flags, count, 6 registres) : appele par Swap seul (reamorce le pavage du cadre suivant, pas l API publique), range ses arguments dans dev+22088..22108, appelle BeginTilingClear (effacement par tuile, divisions + clear Z flottant) puis InsertCallbackInner (Ghidra 21/12) ; BeginTiling public absent (aucun appelant du jeu)
+BeginTilingInternal = 0x826D4AC0
+BeginTilingClear = 0x826D43A8
+# GpuBeginShaderConstantF4 (dev, pixel, premier registre, nombre) : reserve la place et ecrit l entete SET_SHADER_CONSTANTS 0x5600 ; les Set*ConstantF de cette XDK sont des methodes de tampons de constantes (82219CB0/82219DF0/82219F70), pas du peripherique
+GpuBeginShaderConstantF4 = 0x8222C6D8
+# coeur d InsertCallback (dev, curseur, type, fonction, contexte) : ecrit fonction/contexte dans l enregistrement dev+11028 (+0x10/+0x14) lu par le rappel d interruption 826C3270 (type 1) ; pas d enveloppe publique, appelants 826D4AC0 826CAB90 826CD058
+InsertCallbackInner = 0x826C3450
 [fusion-21256.fields]
 vertex_shader = ["SetVertexShader", 13072, "disp"]
 pixel_shader = ["SetPixelShader", 13068, "disp"]
