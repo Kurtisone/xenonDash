@@ -143,14 +143,13 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
 // itself: packed 10_11_11 (SPEC_CONSTANT_R11G11B10_NORMAL) or float bits.
 bool IsRawUsage(uint32_t usage) { return usage == 3 || usage == 6 || usage == 7; }
 
-// Trials Fusion, liste de points qui met a jour la table de pages du terrain (VS A51D58E98399CAA1, 3e mot de chaque sommet = k_8_8_8_8
-// normalise, octets invites [page x, page y, niveau, 0]) : le PS recopie le mot dans la cible 8888 puis la resolution le range en k_1_5_5_5
-// (R5 = niveau, G5 = page y, B5 = page x, A = 0). Le decodage standard (x = bits 7:0 du mot echange) donne (x,y,z,w) = (0, niveau, page y,
-// page x) et, apres le wxyz du VS, G = 0 et A = page y : la table n'avait aucune page y. Mesure : x,y,z,w = octets 1,2,3,0 du mot invite
-// remplit G (1..16) et A = 0, le terrain est texture et coherent. Cause generique non trouvee (oracle Xenia : meme decodage standard) ;
-// DASH_NGPU_VTXROT=0 la desactive.
-constexpr uint64_t kByteRotationVs = 0xA51D58E98399CAA1ull;
-constexpr uint32_t kByteRotation = 0x100;  // valeur de « dwords » de half_swaps : rotation d'octets d'un mot, pas un echange de demi-mots
+// Permutation de composantes d'un element k_8_8_8_8 (valeur de « dwords » de half_swaps, bit 16 = permutation, 3 bits par destination : composante
+// source 0..3 de l'octet hote, 7 = inchangee). Cause generique (Trials Fusion, mesuree 21/12) : D3D reecrit a l'edition de liens le swizzle de
+// destination du vfetch dans le microcode en memoire invitee (VS A51D58E9 : xyzw -> zyxw ; terrain 828C5362 : kkzw -> kkxw ; paires de demi-mots
+// des k_16_16* : xyzw -> yxwz, deja compensees par les echanges de demi-mots ci-dessous), alors que xenosrecomp traduit le microcode du CONTENEUR
+// (swizzle d'origine). Le materiel lit r[i] = brut[swizzle_execution(i)] ; le shader traduit lit r[i] = entree[swizzle_conteneur(i)] : l'entree
+// hote doit donc valoir entree[swizzle_conteneur(i)] = brut[swizzle_execution(i)]. DASH_NGPU_NOVTXSWZ=1 = ancien comportement.
+constexpr uint32_t kComponentPermutation = 0x10000;
 
 RenderFormat RawVertexFormat(uint32_t format) {
   using namespace xenos;
@@ -553,6 +552,67 @@ void Renderer::SetMainLayout() {
   main_layout_bound_ = true;
 }
 
+static constexpr uint32_t kGpuProfPairs = 4096;
+
+void Renderer::GpuProfBegin(uint64_t label) {
+  GpuProf& p = gpuprof_[frame_];
+  VkDevice dev = static_cast<VulkanDevice*>(device_)->vk;
+  if (!p.pool) {
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = kGpuProfPairs * 2;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    vkCreateQueryPool(dev, &info, nullptr, &pool);
+    p.pool = pool;
+    vkCmdResetQueryPool(static_cast<VulkanCommandList*>(commands_)->vk, pool, 0, kGpuProfPairs * 2);
+  }
+  if (p.count >= kGpuProfPairs * 2 - 2 || p.labels.size() * 2 != p.count) return;
+  p.labels.push_back(label);
+  vkCmdWriteTimestamp(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, static_cast<VkQueryPool>(p.pool), p.count++);
+}
+
+void Renderer::GpuProfEnd() {
+  GpuProf& p = gpuprof_[frame_];
+  if (!p.pool || p.count % 2 != 1) return;
+  vkCmdWriteTimestamp(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, static_cast<VkQueryPool>(p.pool), p.count++);
+}
+
+// Appelee apres l'attente du fence de l'image `slot` : lit ses horodatages, cumule, remet le pool a zero (commande enregistree dans l'image qui commence).
+void Renderer::GpuProfCollect(uint32_t slot) {
+  GpuProf& p = gpuprof_[slot];
+  if (!p.pool) return;
+  VkDevice dev = static_cast<VulkanDevice*>(device_)->vk;
+  if (p.count) {
+    std::vector<uint64_t> t(p.count);
+    if (vkGetQueryPoolResults(dev, static_cast<VkQueryPool>(p.pool), 0, p.count, t.size() * 8, t.data(), 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+      const double period = static_cast<VulkanDevice*>(device_)->physicalDeviceProperties.limits.timestampPeriod * 1e-6;  // ms
+      for (uint32_t i = 0; i + 1 < p.count; i += 2) {
+        auto& total = gpuprof_total_[p.labels[i / 2]];
+        total.first += double(t[i + 1] - t[i]) * period;
+        ++total.second;
+      }
+    }
+  }
+  p.count = 0;
+  p.labels.clear();
+  vkCmdResetQueryPool(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VkQueryPool>(p.pool), 0, kGpuProfPairs * 2);
+  if (slot == 0 && ++gpuprof_frames_ % 300 == 0) {
+    std::vector<std::pair<double, uint64_t>> order;
+    double sum = 0;
+    for (auto& [label, v] : gpuprof_total_) { order.emplace_back(v.first, label); sum += v.first; }
+    std::sort(order.rbegin(), order.rend());
+    std::fprintf(stderr, "[gpuprof] %u images x2, GPU total %.2f ms/image (dessins/resolutions mesures)\n", gpuprof_frames_, sum / (gpuprof_frames_ * 2.0));
+    for (size_t i = 0; i < order.size() && i < 14; ++i) {
+      const auto& v = gpuprof_total_[order[i].second];
+      std::fprintf(stderr, "[gpuprof]   %s %08X/%08X : %.2f ms/image, %.1f appels/image, %.3f ms/appel\n", order[i].second >> 63 ? "resolve" : "dessin ",
+                   uint32_t(order[i].second >> 32 & 0x7FFFFFFF), uint32_t(order[i].second), order[i].first / (gpuprof_frames_ * 2.0),
+                   v.second / (gpuprof_frames_ * 2.0), order[i].first / v.second);
+    }
+    gpuprof_total_.clear();
+    gpuprof_frames_ = 0;
+  }
+}
+
 void Renderer::BeginFrame() {
   ++frame_number_;
   if (const char* trigger = std::getenv("DASH_NGPU_RESOLVEDUMP_FILE"); trigger && ::unlink(trigger) == 0) {  // diagnostic
@@ -574,6 +634,10 @@ void Renderer::BeginFrame() {
   commands_ = frame.commands.get();
   UseUploadBuffer(frame.upload.get(), frame.upload_memory, kUploadSize);
   commands_->begin();
+  if (static const bool prof = std::getenv("DASH_NGPU_GPUPROF") != nullptr; prof) {
+    gpuprof_on_ = true;
+    GpuProfCollect(frame_);
+  }
   current_targets_ = {};
   main_layout_bound_ = false;
 }
@@ -777,6 +841,12 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
         std::fclose(f);
         if (!o.empty()) { spirv = std::move(o); fprintf(stderr, "[shaderovr] %016llX remplace (%zu octets)\n", (unsigned long long)key, spirv.size()); }
       }
+    }
+    // Diagnostic DASH_NGPU_SPVDUMP=<dossier> : ecrit le SPIR-V decode de chaque shader charge (<cle>.spv, a passer a spirv-dis).
+    if (const char* dd = std::getenv("DASH_NGPU_SPVDUMP"); dd && *dd) {
+      char path[512];
+      std::snprintf(path, sizeof path, "%s/%016llX.spv", dd, (unsigned long long)key);
+      if (FILE* f = std::fopen(path, "wb")) { std::fwrite(spirv.data(), 1, spirv.size(), f); std::fclose(f); }
     }
     info.valid = true;
     info.shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
@@ -1167,7 +1237,12 @@ Renderer::Texture* Renderer::GuestFromResolvedStrip(const xenos::TextureFetch& t
 }
 
 bool Renderer::DirectUsable(const Texture& r, const xenos::TextureFetch& t) {
-  return t.dimension == 1 && !t.stacked && t.format == (r.pm4_guest_format & 0xFF) && t.endian == (r.pm4_guest_format >> 8 & 3) && t.tiled &&
+  // k_16_EXPAND / k_16_16_EXPAND / k_16_16_16_16_EXPAND (27..29) se lisent comme les formats flottants 16 bits (30..32) : Trials Fusion copie son
+  // HDR en k_16_16_16_16_FLOAT (RB_COPY_DEST_INFO 0000F001) puis le relit en k_16_16_16_16_EXPAND (bloom, luminance). Sans cette equivalence l'image
+  // resolue etait refusee et le fetch lisait la memoire invitee (profondeur perimee de la meme adresse) : bloom sature = voile blanc (mesure 21/12).
+  static const bool expandAsFloat = !getenv("DASH_NGPU_NOEXPANDFLOAT");
+  const auto family = [](uint32_t f) { return expandAsFloat && f >= 27 && f <= 29 ? f + 3 : f; };
+  return t.dimension == 1 && !t.stacked && family(t.format) == family(r.pm4_guest_format & 0xFF) && t.endian == (r.pm4_guest_format >> 8 & 3) && t.tiled &&
          !t.mip_address && !t.mip_max_level && !t.mip_min_level && t.width == r.width && t.height == r.height && !t.exp_adjust;
 }
 
@@ -2179,6 +2254,7 @@ void Renderer::ForgetResolved(uint32_t address) {
 }
 
 void Renderer::Resolve(const ResolveCall& call) {
+  GpuProfScope gpuprof(this, 1ull << 63 | (call.state.Reg(0x2319) & 0xFFFFF000));
   // Frontal PM4 (dashnui) : surfaces sans echelle de scene ; la cle de surface (echelle comprise) change, d'ou last_* oublies.
   if (unscaled_ != call.unscaled) last_color_ = last_depth_ = nullptr;
   unscaled_ = call.unscaled;
@@ -2266,6 +2342,14 @@ void Renderer::Resolve(const ResolveCall& call) {
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
   if (!depth) {
     if (auto stale = resolved_.find(address | 0x80000000u); stale != resolved_.end()) {  // copie flottante d'une ancienne profondeur
+      RetireResolved(stale->second);
+      if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
+      for (const auto& [swizzle, entry] : stale->second.swizzled_views)
+        if (entry.second) retired_slots_.emplace_back(1, entry.second);
+      resolved_.erase(stale);
+      ++texture_generation_;
+    }
+    if (auto stale = resolved_.find(address | 0x40000000u); stale != resolved_.end()) {  // copie a la taille invitee d'un ancien resolve couleur
       RetireResolved(stale->second);
       if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
       for (const auto& [swizzle, entry] : stale->second.swizzled_views)
@@ -2424,6 +2508,55 @@ void Renderer::Resolve(const ResolveCall& call) {
     Transition(aux.texture.get(), RenderTextureLayout::SHADER_READ);
     ++stats_["resolves (depth, float copy)"];
   }
+  // Resolve couleur d'une surface rendue a N x la taille invitee (Trials Fusion : HDR 512x304 invite en 1024x608 hote, resolve k_16_16_16_16_FLOAT
+// relu en k_16_16_16_16_EXPAND par le bloom et la luminance avec des coordonnees en texels invites : ImageQuerySize doit rendre 512x304, et la
+// valeur est la moyenne des N x N echantillons) : copie moyennee a la taille invitee, cle adresse | 0x40000000, servie a la place de l'image
+// hote par la liaison des textures (DirectUsable sur la copie). DASH_NGPU_NO_SCALED_COLORCOPY=1 = ancien comportement (memoire invitee).
+  static const bool scaledColorCopy = getenv("DASH_NGPU_NO_SCALED_COLORCOPY") == nullptr;
+  if (scaledColorCopy && !depth && call.unscaled && !crop && x == 0 && y == 0 && scale == scaleX && scale > 1.0f && scale == std::floor(scale) &&
+      format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32 && !((call.state.Reg(0x231B) >> 24) & 1) && ((call.state.Reg(0x231B) >> 13) & 7) == 7 &&
+      (int32_t(call.state.Reg(0x231B) << 10) >> 26) == 0 && uint32_t(rect[2] - rect[0]) == width && uint32_t(rect[3] - rect[1]) == height) {
+    Texture& aux = resolved_[address | 0x40000000u];
+    if (!aux.texture || aux.format != format || aux.width != width || aux.height < height) {
+      ++texture_generation_;
+      if (aux.texture) RetireResolved(aux);
+      aux.texture = device_->createTexture(RenderTextureDesc::ColorTarget(width, height, format));
+      aux.format = format;
+      aux.width = width;
+      aux.height = height;
+      RenderTextureViewDesc view;
+      view.format = format;
+      view.dimension = RenderTextureViewDimension::TEXTURE_2D;
+      view.mipLevels = 1;
+      aux.view = aux.texture->createTextureView(view);
+      if (!aux.index) aux.index = AllocateSlot(1);
+      texture_2d_set_->setTexture(aux.index, aux.texture.get(), RenderTextureLayout::SHADER_READ, aux.view.get());
+    }
+    Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
+    SetTargets(aux.texture.get(), nullptr);
+    auto& auxPipeline = pipelines_[uint64_t(format) | 1ull << 62];
+    ResolvePushConstants auxPush{source.index, 6u, scale, int32_t(rect[0]), int32_t(rect[1]), 0};
+    commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+    commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+    main_layout_bound_ = false;
+    commands_->setPipeline(auxPipeline.get());
+    commands_->setGraphicsPushConstants(0, &auxPush);
+    aux.scale = aux.scale_x = 1.0f;
+    aux.serial = ++resolve_serial_;
+    aux.pm4 = true;
+    aux.cover_w = width;
+    aux.cover_h = height;
+    aux.gpu_guest_format = destFormat | (call.state.Reg(0x231B) & 3u) << 8;
+    aux.pm4_guest_format = aux.gpu_guest_format;
+    RenderViewport auxViewport(0.0f, 0.0f, float(width), float(height));
+    RenderRect auxScissor(0, 0, int32_t(width), int32_t(height));
+    commands_->setViewports(&auxViewport, 1);
+    commands_->setScissors(&auxScissor, 1);
+    commands_->drawInstanced(3, 1, 0, 0);
+    Transition(aux.texture.get(), RenderTextureLayout::SHADER_READ);
+    ++texture_generation_;
+    ++stats_["resolves (color, copy at guest size)"];
+  }
   if (static const bool sync_resolves = getenv("DASH_NGPU_RESOLVE_SYNC") != nullptr; sync_resolves) SubmitAndWait();  // diagnostic : attente GPU apres chaque resolution
   if (dump_frame_ == frame_number_) {  // DASH_NGPU_RESOLVEDUMP_DIR : chaque resolution de l'image, en PPM 8 bits (flottants satures a 0..1)
     std::vector<uint8_t> data;
@@ -2440,6 +2573,10 @@ void Renderer::Resolve(const ResolveCall& call) {
       char name[512];
       std::snprintf(name, sizeof name, "%s/r%02u_%08X_%ux%u_fmt%u.ppm", std::getenv("DASH_NGPU_RESOLVEDUMP_DIR") ? std::getenv("DASH_NGPU_RESOLVEDUMP_DIR") : ".",
                     dump_serial_++, address, w, h, unsigned(fmt));
+      if (static const bool raw = getenv("DASH_NGPU_RESOLVEDUMP_RAW") != nullptr; raw) {   // octets hote bruts (flottants non satures) : <nom>.raw, entete dans le nom
+        std::string rawName = std::string(name) + ".raw." + std::to_string(w) + "x" + std::to_string(h) + "x" + std::to_string(bpp) + "f" + std::to_string(unsigned(fmt));
+        if (FILE* f = std::fopen(rawName.c_str(), "wb")) { std::fwrite(data.data(), 1, data.size(), f); std::fclose(f); }
+      }
       if (FILE* f = std::fopen(name, "wb")) {
         std::fprintf(f, "P6\n%u %u\n255\n", w, h);
         double sum = 0;
@@ -2487,6 +2624,7 @@ void Renderer::Resolve(const ResolveCall& call) {
 }
 
 void Renderer::Draw(const DrawCall& call) {
+  GpuProfScope gpuprof(this, (call.vs_key & 0x7FFFFFFF) << 32 | uint32_t(call.ps_key));
   if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
   keep_edram_color_ = call.keep_edram_color;
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
@@ -2652,9 +2790,10 @@ void Renderer::Draw(const DrawCall& call) {
     }
     xenos::VertexFetchInstruction fetch = xenos::DecodeVertexFetchInstruction(microcode + at);
     if (static const bool vfLog = getenv("DASH_NGPU_VFLOG") != nullptr; vfLog)  // debugging: vertex elements of each new layout
-      fprintf(stderr, "[vflog-layout vs %016llX] usage %u.%u indexed %d at %zu slot %u fmt %u stride %u off %d exp %d signed %d int %d mini %d\n",
+      fprintf(stderr, "[vflog-layout vs %016llX] usage %u.%u indexed %d at %zu slot %u fmt %u stride %u off %d exp %d signed %d int %d mini %d dstreg %u swz conteneur %03X execution %03X\n",
               (unsigned long long)call.vs_key, element.usage, element.usage_index, element.indexed ? 1 : 0, at / 12, fetch.fetch_slot, fetch.format,
-              fetch.stride, fetch.offset, fetch.exp_adjust, fetch.is_signed, fetch.is_integer, fetch.is_mini);
+              fetch.stride, fetch.offset, fetch.exp_adjust, fetch.is_signed, fetch.is_integer, fetch.is_mini, element.dst_register, unsigned(element.dst_swizzle),
+              unsigned(xenos::LoadBE32(microcode + at + 4) & 0xFFF));
     if (!fetch.is_vfetch) {
       ++stats_["draw skipped: vertex element is not a vfetch"];
       traceSkip("notvfetch");
@@ -2740,9 +2879,19 @@ void Renderer::Draw(const DrawCall& call) {
                                                                               : 0;
       if (components) rectFloats[slot].emplace_back(uint32_t(fetch.offset * 4), components);
     }
-    if (static const bool rotation = [] { const char* e = getenv("DASH_NGPU_VTXROT"); return !(e && e[0] == '0'); }();
-        rotation && !raw && fetch.format == xenos::k_8_8_8_8 && !fetch.is_integer && call.vs_key == kByteRotationVs) {
-      halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), kByteRotation);
+    if (static const bool swizzleFix = [] { const char* e = getenv("DASH_NGPU_NOVTXSWZ"); return !(e && e[0] == '1'); }(); swizzleFix && !raw &&
+        fetch.format == xenos::k_8_8_8_8 && !element.indexed) {
+      const uint32_t runtimeSwizzle = xenos::LoadBE32(microcode + at + 4) & 0xFFF, containerSwizzle = uint32_t(element.dst_swizzle) & 0xFFF;
+      uint32_t source[4] = {7, 7, 7, 7};
+      bool valid = runtimeSwizzle != containerSwizzle, changed = false;
+      for (uint32_t i = 0; i < 4 && valid; ++i) {
+        const uint32_t r = (runtimeSwizzle >> (3 * i)) & 7, c = (containerSwizzle >> (3 * i)) & 7;
+        if (r > 3 || c > 3) continue;   // constante 0/1 ou composante non ecrite : rien a permuter
+        if (source[c] != 7) valid = false; else source[c] = r;
+        changed |= r != c;
+      }
+      if (valid && changed)
+        halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), kComponentPermutation | source[0] | source[1] << 3 | source[2] << 6 | source[3] << 9);
     }
     if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
       halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 1);
@@ -2842,9 +2991,10 @@ void Renderer::Draw(const DrawCall& call) {
       for (const auto& [offset, dwords] : halfSwaps[slot]) {
         for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
-          if (dwords == kByteRotation) {   // octets hote b0..b3 -> b2 b1 b0 b3 : x,y,z,w = octets 1,2,3,0 du mot invite (voir kByteRotationVs)
+          if (dwords & kComponentPermutation) {   // octets hote x,y,z,w : composante d recoit la composante source (dwords >> 3d) & 7 (voir kComponentPermutation)
             const uint8_t b[4] = {p[0], p[1], p[2], p[3]};
-            p[0] = b[2]; p[1] = b[1]; p[2] = b[0]; p[3] = b[3];
+            for (uint32_t d = 0; d < 4; ++d)
+              if (const uint32_t from = (dwords >> (3 * d)) & 7; from < 4) p[d] = b[from];
             continue;
           }
           for (uint32_t d = 0; d < dwords; ++d, p += 4) {
@@ -3094,6 +3244,19 @@ void Renderer::Draw(const DrawCall& call) {
         fprintf(stderr, "\n");
       }
     }
+    if (static const char* dumpPs = getenv("DASH_NGPU_DUMPPC"); dumpPs && uint32_t(call.ps_key) == uint32_t(strtoul(dumpPs, nullptr, 16))) {
+      // debugging : constantes pixel (c0..c255) non nulles d'un dessin identifie par le poids faible de la cle du PS ; une impression par image, 40 au plus
+      static int printed = 0;
+      if (printed++ < 40) {
+        fprintf(stderr, "[dumppc f%llu] ps %016llX:", (unsigned long long)frame_number_, (unsigned long long)call.ps_key);
+        for (uint32_t r = 0; r < 256; ++r) {
+          float v[4];
+          for (int k = 0; k < 4; ++k) v[k] = xenos::LoadBEFloat(state.data + xenos::device::kPixelConstants + 16 * r + 4 * k);
+          if (v[0] != 0.0f || v[1] != 0.0f || v[2] != 0.0f || v[3] != 0.0f) fprintf(stderr, " c%u(%g %g %g %g)", r, v[0], v[1], v[2], v[3]);
+        }
+        fprintf(stderr, "\n");
+      }
+    }
     if (call.count <= 36 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c15 of a small (clear, light volume) draw
       fprintf(stderr, " vc:");
       for (uint32_t w = 0; w < (call.count <= 6 ? 24u : 64u); ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
@@ -3201,17 +3364,22 @@ void Renderer::Draw(const DrawCall& call) {
       }
       resolved_.erase(resolved);
       resolved = resolved_.end();
-      if (auto stale = resolved_.find(t.address | 0x80000000u); stale != resolved_.end()) {
-        RetireResolved(stale->second);
-        if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
-        for (const auto& [swizzle, entry] : stale->second.swizzled_views)
-          if (entry.second) retired_slots_.emplace_back(1, entry.second);
-        resolved_.erase(stale);
-      }
+      for (const uint32_t tag : {0x80000000u, 0x40000000u})
+        if (auto stale = resolved_.find(t.address | tag); stale != resolved_.end()) {
+          RetireResolved(stale->second);
+          if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
+          for (const auto& [swizzle, entry] : stale->second.swizzled_views)
+            if (entry.second) retired_slots_.emplace_back(1, entry.second);
+          resolved_.erase(stale);
+        }
       ++texture_generation_;
       ++stats_["resolved textures overwritten by the game"];
     }
     // Gardee par KeepResolved : seulement pour un fetch 2D du format equivalent et de la taille de la cible, sinon la memoire.
+    // Resolve couleur d'une surface a l'echelle N : la copie moyennee a la taille invitee sert les fetchs de la taille invitee.
+    auto color_copy = resolved != resolved_.end() && !(resolved->second.pm4_guest_format && DirectUsable(resolved->second, t)) ? resolved_.find(t.address | 0x40000000u)
+                                                                                                                                : resolved_.end();
+    const bool color_copy_usable = color_copy != resolved_.end() && color_copy->second.texture && DirectUsable(color_copy->second, t);
     const bool resolved_usable =
         resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
@@ -3219,6 +3387,7 @@ void Renderer::Draw(const DrawCall& call) {
     auto depth_copy = (t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23)) ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
     if (static const char* bk = getenv("DASH_NGPU_BINDLOG"); bk && call.vs_key == strtoull(bk, nullptr, 16)) {  // diagnostic : texture reellement liee (cle de VS hexa)
       const Texture* chosen = depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end() ? &depth_copy->second
+                              : color_copy_usable ? &color_copy->second
                               : resolved_usable ? &resolved->second : nullptr;
       fprintf(stderr, "[bindlog f%llu] slot %u %08X %ux%u f%u : %s hote %ux%u fmt %d ; resolu %s, copie profondeur %s\n", (unsigned long long)frame_number_, slot, t.address, t.width,
               t.height, t.format, chosen == (depth_copy != resolved_.end() ? &depth_copy->second : nullptr) && chosen ? "copie flottante de profondeur" : chosen ? "image resolue" : "memoire invitee",
@@ -3227,6 +3396,8 @@ void Renderer::Draw(const DrawCall& call) {
     }
     if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
       t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);
+    } else if (color_copy_usable) {
+      t2d[slot] = ResolvedIndex(color_copy->second, t.swizzle);
     } else if (resolved_usable) {
       if (static const bool keep_log = getenv("DASH_NGPU_PM4KEEP_LOG") != nullptr; keep_log && resolved->second.pm4_guest_format) {
         static std::set<uint64_t> seen;

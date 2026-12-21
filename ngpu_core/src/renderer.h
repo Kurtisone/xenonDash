@@ -395,6 +395,24 @@ class Renderer {
     bool present_ready = false;
   };
   static constexpr uint32_t kFramesInFlight = 2;
+  // Diagnostic DASH_NGPU_GPUPROF=1 : horodatages GPU autour de chaque dessin / resolution, cumules par (VS, PS) ; journal « [gpuprof] » toutes les 300 images.
+  struct GpuProf {
+    void* pool = nullptr;  // VkQueryPool
+    uint32_t count = 0;
+    std::vector<uint64_t> labels;  // une etiquette par paire de horodatages
+  };
+  GpuProf gpuprof_[kFramesInFlight];
+  std::unordered_map<uint64_t, std::pair<double, uint32_t>> gpuprof_total_;
+  uint32_t gpuprof_frames_ = 0;
+  bool gpuprof_on_ = false;
+  void GpuProfBegin(uint64_t label);
+  void GpuProfEnd();
+  void GpuProfCollect(uint32_t slot);
+  struct GpuProfScope {
+    Renderer* r;
+    GpuProfScope(Renderer* renderer, uint64_t label) : r(renderer) { if (r->gpuprof_on_) r->GpuProfBegin(label); }
+    ~GpuProfScope() { if (r->gpuprof_on_) r->GpuProfEnd(); }
+  };
   // Tampon de relecture de ReadHostTexture, reutilise tant que la taille ne change pas (WaitIdle avant chaque relecture : jamais en vol).
   std::unique_ptr<plume::RenderBuffer> host_readback_;
   uint64_t host_readback_size_ = 0;

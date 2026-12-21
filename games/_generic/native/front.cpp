@@ -558,7 +558,12 @@ void ReadBackSmallResolve(const DeferredCall& call, const xenos::DeviceState& st
   uint32_t w = 0, h = 0, bpp = 0;
   plume::RenderFormat fmt = plume::RenderFormat::UNKNOWN;
   float sx = 1, sy = 1;
-  if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f || fmt != plume::RenderFormat::R16G16_FLOAT || bpp != 4) return;
+  const bool read = g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy);
+  if (static const bool log = std::getenv("XD_PM4_SMALL_READBACK_LOG") != nullptr; log) {   // diagnostic : pourquoi une petite copie n'est (pas) relue
+    static int printed = 0;
+    if (printed++ < 40) RTLOG_INFO("[smallreadback] dest {:08X} {}x{} format {} lu {} hote {}x{} fmt {} bpp {} echelle {} {}", dest, pitch, height, destFormat, read, w, h, int(fmt), bpp, sx, sy);
+  }
+  if (!read || sx != 1.0f || sy != 1.0f || fmt != plume::RenderFormat::R16G16_FLOAT || bpp != 4) return;
   const int32_t bias = int32_t(info << 10) >> 26;  // RB_COPY_DEST_INFO COPY_DEST_EXP_BIAS
   uint8_t* mem = g_memory->TranslatePhysical(dest);
   const uint32_t log2bpp = destFormat == 30 ? 1 : 2;
