@@ -226,11 +226,17 @@ CreatePixelShaderInPlace = 0x82C28238
 # D3DDevice::InsertCallback (dev, type 0 immediat / 1 differe, fonction, contexte) : meme code que 921989F0 du Dashboard 13604 ; la
 # bibliotheque NUI du jeu (sub_82D24290) s'en sert pour enchainer sa chaine de suivi (le GPU appelle la fonction a ce point du flux).
 InsertCallback = 0x82C25480
+# memes trois roles que Fusion (recoupes par signature, aucune adresse partagee) : Clear 82C3B2C8 -> ClearInner (rect, viewport, scissor) -> ClearEmit (paquets de registres) ; SetDepthStencilSurface = ecrit la surface en dev+0x3220 de Fusion, appelee par Swap
+ClearInner = 0x82C3AB78
+ClearEmit = 0x82C3A5D8
+SetDepthStencilSurface = 0x82C33560
 [kinect-11775.relations]
 SetVertexShader = ["after", "SetPixelShader"]
 CreateVertexShader = ["after", "CreatePixelShader"]
 CreateVertexShaderInPlace = ["callee_of", "CreateVertexShader"]
 CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
+ClearInner = ["callee_of", "Clear"]
+ClearEmit = ["callee_of", "ClearInner"]
 ResolveInner = ["callee_of", "Resolve"]
 [kinect-11775.fields]
 vertex_shader = ["SetVertexShader", 12872, "disp"]
@@ -280,6 +286,12 @@ BeginTilingClear = 0x826D43A8
 GpuBeginShaderConstantF4 = 0x8222C6D8
 # coeur d InsertCallback (dev, curseur, type, fonction, contexte) : ecrit fonction/contexte dans l enregistrement dev+11028 (+0x10/+0x14) lu par le rappel d interruption 826C3270 (type 1) ; pas d enveloppe publique, appelants 826D4AC0 826CAB90 826CD058
 InsertCallbackInner = 0x826C3450
+# Clear public 8220DD40 -> ClearInner (dev, flags, rect, count) : borne le rectangle au viewport (dev+0x32E0..0x32EC) et au scissor, appelle ClearEmit par rectangle puis EmitRegisterGroup (Ghidra 21/12)
+ClearInner = 0x82221390
+# ClearEmit (flags, rect, cible de rendu, couleur/Z) : ecrit les paquets de registres d effacement (0x210D, 0x2080...) pour un rectangle ; appele deux fois par ClearInner
+ClearEmit = 0x82218AD0
+# SetDepthStencilSurface (dev, surface) : range la surface en dev+0x3220, recopie ses registres (surface+0x1C/+0x20 -> dev+0x2888/0x2940), marque les groupes sales (dev+0x10 |= 0x80000000020100) ; appele par Swap, BeginTiling, tiling (7 appelants)
+SetDepthStencilSurface = 0x82222E00
 [fusion-21256.fields]
 vertex_shader = ["SetVertexShader", 13072, "disp"]
 pixel_shader = ["SetPixelShader", 13068, "disp"]
@@ -296,3 +308,6 @@ texture_table = ["SetTexture", 3230, "imm"]
 ResolveInner = ["callee_of", "Resolve"]
 CreateVertexShaderInPlace = ["callee_of", "CreateVertexShader"]
 CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
+
+ClearInner = ["callee_of", "Clear"]
+ClearEmit = ["callee_of", "ClearInner"]
