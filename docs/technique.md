@@ -18,7 +18,7 @@ Static recompilation: `runtime/` (independent fork of ReXGlue ← Xenia: codegen
 | `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | unversioned |
 | `symbols/2.0.13604.0/` | RE names |
 
-Shared: `common/`, render, `tools/templates/dashboard/`. Per version: manifest, bounds, `version_stubs.cpp`, `diag_hooks.cpp`, D3D profiles. Dashboard ↔ XAM: selective import redirection.
+Shared: `common/`, render, `tools/templates/dashboard/`. Per version: manifest, bounds, D3D profiles, `src/` (6770 only: `version_stubs.cpp`, `diag_hooks.cpp`; 17559: `auto_stubs.cpp`). Dashboard ↔ XAM: selective import redirection.
 
 ## Build
 
@@ -36,7 +36,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 ```
 
 - Avatar editor code (`avatar/generated/`, not versioned since 15/12): `tools/xd build` runs `runtime codegen avatar_manifest.toml` (~3 s) once `avatar/assets/AvatarEditor.xex` exists (linked from user data); byte-identical to the old versioned copy.
-- **Assets** (outside repo): `assets/{dash.xex,flash/,sep/}`; `sep/`: `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex` (copies of `20352400/` from update; without `.lex` codegen fails « DLL XEX not found »). Codegen refuses symlink leaving `assets/`.
+- **Assets** (outside repo): `assets/{dash.xex,flash/,sep/}`; `sep/`: `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex dash.NuiFirstUse.xex dash.natalpregame.xex dash.firstuse.xex Dash.FieldCalibration.lex Dash.Kiosk.lex Dash.AttractionScreen.xex dash.ExtraAVCodecs.xex Dash.MP.Offline.lex livepack.xex Xam.Community.xex Xam.LiveMessenger.xex Xam.WordRegister.xex natalsu.xex` (19, copies of `20352400/` from update; any one missing → codegen fails « DLL XEX not found »; ⚠ `tools/xd doctor` checks only the first 6). Codegen refuses symlink leaving `assets/`.
 - **Runtime**: nothing to run. `runtime.py ensure` called by Dashboard configure, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. sha256 fingerprint (`src include resources cmake CMakeLists`, internal thirdparty, submodule commits, compiler, options) vs `out/runtime/stage/fingerprint.json` → incremental Ninja `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/runtime`, `lib/libruntime.so`, CMake package, headers). Targets `runtime::cli` (codegen tool, exe `runtime_cli` → `bin/runtime`)/`runtime::runtime` (lib); Linux x86-64 + Vulkan only, Tracy OFF (`RUNTIME_ENABLE_TRACY`); include .cmake before `generated/runtime.cmake`. CLI: `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
 - ⚠ submodule commit change: seen by fingerprint, not by configure deps → `runtime.py ensure`.
 - `xd_runtime_beside(cible)`: `libruntime.so` copied next to exe (RUNPATH `$ORIGIN`, ✗ `LD_LIBRARY_PATH`). 1 runtime per copy: Dashboard, `libdash_*.so`, title-mode games.
@@ -51,16 +51,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 
 ### Without host toolchain (SteamOS): podman
 
-Base image `localhost/xenondash-sdk-builder` (historical name):
-```sh
-podman build -t xd-builder:latest -f - . <<'EOF'
-FROM localhost/xenondash-sdk-builder:latest
-USER root
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      libvulkan-dev libxkbcommon-dev xxhash vulkan-tools xvfb mesa-vulkan-drivers \
-      librsvg2-bin fuse file gdb strace && rm -rf /var/lib/apt/lists/*
-EOF
-```
+`tools/container/build_appimage.sh` (host): image `localhost/xenondash-appimage-builder` from `tools/container/Containerfile` (Ubuntu 24.04, clang-20; rebuilt when the file's sha256 changes) → runs `in_container.sh`; ccache `~/.cache/xenondash-ccache` (`XD_CCACHE_DIR`), `XD_WORK_DIR`.
 `tools/container/in_container.sh`: runtime+Dashboard+avatar editor (if `avatar/assets/AvatarEditor.xex`; 22/12, ✗ run)+AppImage (repo mounted at same path; `work/` only if it exists).
 Tracked binaries: only `runtime/tools/binutils/powerpc-none-elf-{as,ld,nm}` (PPC tests, fallback: `ppc_test_pipeline.cmake` prefers system `powerpc*-linux-gnu-*`/`powerpc-none-elf-*`); `tools/tests/test_depot.py` fails on any other.
 
@@ -90,7 +81,7 @@ Archived: `historique/technique.md`.
 
 ## Launching games (`common/src/dash_launch.cpp`; continued: `jeux.md`)
 
-- Registry `<game_data_root>/games.toml` (reread on each open): `[game.<TitleID>]` `name`, + `native="cmd"`(+`cwd`) | `xenia="p"` (`--dash_xenia`, `DASH_XENIA`, `[xenia] command`) | `recipe="dir|default.xex|ISO"`; `type` (default `arcade`), `icon`/`spa`, `keep_ld_library_path`, root `library = true` (« My Games »). Key `disc` removed (21/11: `XamLoaderGetMediaInfo` = no media, `DvdTrayState` 2, notif `0x8000000D` never).
+- Registry `<game_data_root>/games.toml` (reread on each open): `[game.<TitleID>]` `name`, + `native="cmd"`(+`cwd`) | `xenia="p"` (`--dash_xenia`, `DASH_XENIA`, `[xenia] command`) | `recipe="dir|default.xex|ISO"`; `type` (default `arcade`), `icon`/`spa`, `keep_ld_library_path`, root `library = true` (« My Games »). Key `disc` removed (21/11: `XamLoaderGetMediaInfo` = no media, `DvdTrayState` → recompiled XAM, HLE fallback 0 = closed; notif `0x8000000D` once per run, param 0 = no media, 1.5 s after the last listener created).
 - Triggers: `XamLoaderLaunchTitle(Ex)` (TitleID in path), `--dash_launch=<ID> [--dash_launch_delay=5]`.
 - Mechanism: detached supervisor (`/bin/sh -c`, new session), Dashboard `_Exit` (2 Vulkan windows/2 audio drivers block) → `(unset LD_LIBRARY_PATH; cd cwd; cmd)` → relaunch same exe+args (except `--dash_launch*`) + `DASH_RETURNED_FROM=<ID>`; exit code ignored; returns to Games. Logs « LANCEMENT de », « superviseur : sh -c ». Hooks replace runtime `LaunchTitle(Ex)`.
 - ⚠ Detached build (`recipe_build.py`, setsid, survives Dashboard exit/relaunch) runs tools served by the AppImage FUSE mount (`runtime-<v>` link → `/tmp/.mount_*`: toolchain, XenosRecomp, `usr/lib/compat` libstdc++); mount dies w/ its AppRun → SIGBUS (-7) on 1st non-resident page. AppRun `wait_builds`: stays (no window) while any `games/*/build.lock` held (flock -n poll 2 s; TERM/HUP exit).
@@ -108,7 +99,7 @@ SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspac
 - Content: `usr/bin/{dash,avatar}`, `libdash_*.so`, `libruntime.so`, AppRun, `.desktop`, icon, `games.example.toml`, import (`port_dashboard.py` extract/assets, `stfs.py`, `xex_resource.py`, `xzp_alias.py`, `xexinfo`, `dash_shaders.py`, `hud_shaders.py`, XenosRecomp, `dxc-linux`, `xxhsum`), recompilation chain. 0 MS files. `appimagetool` requires `file`, `rsvg-convert`. Log lists « module recompilé embarqué ».
 - Host: Python 3, Vulkan GPU, FUSE 2, official 13604 update.
 - Import: update given as `.zip`, or found beside the AppImage (only an archive holding `$SystemUpdate/` or `dash.xex`), is unzipped (`unzip`, else Python `zipfile`: NixOS) into `.part`, renamed once complete; `xenondash_import.py` checks XEX2 mark + PE image from `xexinfo` before shader extraction (clear message).
-- 1st launch: without `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → path asked (zenity/kdialog/console) → `xenondash_import.py` → SPIR-V shaders (~20 s) → `profiles/`, `games.toml` → launches `--game_data_root`. Options `--import p --modules d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --help`; `XENONDASH_DATA`.
+- 1st launch: without `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → path asked (zenity/kdialog/console) → `xenondash_import.py` → SPIR-V shaders (~20 s) → `profiles/`, `games.toml` → launches `--game_data_root`. Options `--import p --modules d --fonts-dir d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --help`; `XENONDASH_DATA`.
 - Tests: `tools/test_appimage.sh <v> xebuild-6770` (temp HOME), `dashboards/2.0.13604.0/e2e_natif.sh`.
 - ⚠ personal use: never version/publish (translated MS code).
 
@@ -153,7 +144,7 @@ Blades: fonts/flash via XeBuilds (`--flash-dir`).
 
 GPL-3.0 (Skate1Native code ← UnleashedRecomp); MIT/BSD/zlib/Apache/LGPL compatible, `ngpu_core/THIRD_PARTY.md`.
 ⚠ `TekRantGaming/Trials-ReVolution-Collection`: NO license (checked 2/12), no agreement → ✗ reuse its code. Its `sdk-patches/0001-0021` (entered `runtime/` via imports `3e7537e`/`9ffe3e4`) and our Vulkan port of its fixes (`72b3def`) removed 2/12. Remaining: our fork files (Linux port, `xenosrecomp/` 0003). `main` history (here and `xenondash-sdk`) rewritten 3/12 to remove it; ⚠ any earlier clone: re-clone, ✗ merge.
- Skate1Native/Trials = Runtime 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12.0 not taken (`PLAN.md` Entretien).
+ Skate1Native/Trials = Runtime 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12 ported 3/12 (last one taken; independent since 18/12, `NOTICE`, `PLAN.md` « Maintenance »).
 
 ## Known issues
 

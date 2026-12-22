@@ -1,5 +1,9 @@
 # XenosRecomp
 
+> **XenonDash** : README d'origine, conservé tel quel ; il ne décrit plus exactement ces sources (changements : `ORIGIN.md`, build : `tools/build_xenosrecomp.sh`).
+> Ne sont plus vrais ici : table de constantes obligatoire, constantes entières, textures 1D ; avec `XENOS_RECOMP_NGPU=1` : export mémoire, niveau de LOD,
+> mini vertex fetch. Sous Linux, SPIR-V seul (DXIL = option Windows).
+
 XenosRecomp is a tool that converts Xbox 360 shader binaries to HLSL. The resulting files can be recompiled to DXIL and SPIR-V using the DirectX Shader Compiler (DXC) for use in Direct3D 12 (D3D12) and Vulkan.
 
 The current implementation is designed around [Unleashed Recompiled](https://github.com/hedge-dev/UnleashedRecomp), a recompilation project that implements a translation layer for the renderer rather than emulating the Xbox 360 GPU. Unleashed Recompiled specific implementations are placed under the `UNLEASHED_RECOMP` preprocessor macro.

@@ -1,5 +1,7 @@
 # Releasing Runtime SDK
 
+> **XenonDash**: not applicable, kept as the original project's text (`NOTICE`). Here: 1 branch `main`, no tag, no release or nightly workflow; version fixed at `PROJECT_VERSION` (`runtime/CMakeLists.txt`); a build is identified by the source fingerprint (`tools/runtime.py`, `out/runtime/stage/fingerprint.json`).
+
 ## Branches
 
 `main` always sits at the most recent stable tag. `development` is the working canary; all feature work merges here first. `release/X.Y.Z` is short-lived: branched from dev tip when a release is cut, merged into both dev and main when the release is published, then deleted.

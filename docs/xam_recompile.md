@@ -6,7 +6,7 @@ Loaded in Dashboard process, native rendering. Bench measurements Nov 2026. Pali
 
 palier A XAM decoded + codegen · palier B black hub = function tables overlapping dash · palier C `function_table_base` · palier D hub with XAM · palier E import redirection · palier F `XamShowMessageBoxUI` accepted · palier G recompiled HUD + module imports · palier H virtual pad `XInputd*` · palier N2 native HUD rendering · palier N3 vk/createprofile, heaps 8/9 split, `regen_xam_modules.py` · palier N4 profile via XAM + STFS · palier N5 HUD boxes from host.
 
-## Modules (`dash_manifest.toml` `[[modules]]`, 13)
+## Modules (`dash_manifest.toml` `[[modules]]`, 27)
 
 | module | guest path | base | table | role |
 |---|---|---|---|---|
@@ -21,10 +21,11 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | Guide_AvatarMiniCreator | `\sep\20352400\Guide.AvatarMiniCreator.xex` | `90100000` | `84F00000` | avatar choice |
 | dashnui | `\Device\Harddisk0\SystemExtPartition\20352400\dashnui.xex` | `9E490000` | `85000000` | NUI (`kinect_hle.md`) |
 | dash_nuihub | `…\20352400\dash.nuihub.xex` | `9CE80000` | `85400000` | Kinect Hub |
-| nuihud | `\sep\20352400\nuihud.xex` | | `85500000` | NUI HUD |
-| Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | | `85600000` | |
+| nuihud | `\sep\20352400\nuihud.xex` | `90100000` | `85500000` | NUI HUD |
+| Guide_NuiTroubleshooter | `\sep\20352400\Guide.NuiTroubleshooter.xex` | `90100000` | `85600000` | |
 
 `huduiskin.xex` = resources (`XamStrings.xus`), no code. `AvatarEditor.xex` = separate exe (`dashboards/2.0.13604.0/avatar`).
+- +4 (base / table): `Dash.NuiTroubleshooter.lex` 9CB50000 / 85700000, `dash.NuiFirstUse.xex` 9D950000 / 85800000, `dash.natalpregame.xex` 9C7D0000 / 85C00000, `dash.firstuse.xex` 9B760000 / 85E00000 (`XdfLoadXexFromCache`, `kinect_ui.md`).
 - +10 (14/12, table bases): `Dash.FieldCalibration.lex` 86200000, `Dash.Kiosk.lex` 86400000, `Dash.AttractionScreen.xex` 86500000, `dash.ExtraAVCodecs.xex` 86600000, `Dash.MP.Offline.lex` 86A00000, `livepack.xex` 86C00000, `Xam.Community.xex` 87600000, `Xam.LiveMessenger.xex` 87700000, `Xam.WordRegister.xex` 87800000, `natalsu.xex` 87900000; XEX copied into `assets/sep/` from the update. FieldCalibration loads, then needs `XeKeysGetKey` (console key, stub → box `80004005`). ✗ `BiometricSetup.xex` (base 92000000 = separate executable).
 
 ## Bases and tables
@@ -36,7 +37,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 
 ## Regeneration
 
-- `python3 tools/regen_xam_modules.py` after any manifest/overrides change, then build. One codegen pass for all XEX, same base or not (22/12: each image copied, module unloaded before the next; `--target` groups dropped, each regenerated `dash.xex` too). ABSOLUTE manifest path (else fingerprint ≠ → CMake regenerates all). Then `xam_unimpl_patch.py` (crmove `81936D14`, crnot `81936D28`, vavguw `81B19A48`), `gen_module_xam_imports.py` (→ `src_hud/ src_xui/`), NUI: `gen_nui_dash_imports.py`.
+- `python3 tools/regen_xam_modules.py` after any manifest/overrides change, then build. One codegen pass for all XEX, same base or not (22/12: each image copied, module unloaded before the next; `--target` groups dropped, each regenerated `dash.xex` too). ABSOLUTE manifest path (else fingerprint ≠ → CMake regenerates all). Then `xam_unimpl_patch.py` (replaces leftover `RT_UNIMPLEMENTED`; now 0: codegen emits crmove, crnot, vavguw itself), `gen_module_xam_imports.py` (→ `src_hud/ src_xui/`), NUI: `gen_nui_dash_imports.py`.
 - ⚠ standalone `runtime codegen --target` overwrites `dll_targets.cmake` and `module_registry.cpp`: go through script.
 - Overrides `overrides/<m>_overrides.toml` (manual) / `<m>_auto_overrides.toml` (written) via `tools/codegen_module.py`; XAM 16914 fn, 9 unresolved, 83 via pointer.
 - CMake adds `generated/<d>/dash_register.cpp`; `ENABLE_EXPORTS ON` on `dash` (`xam_skip_device_auth`, `hudd3d_call`, `CallModuleImport`).
@@ -46,7 +47,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 
 - `main.cpp` default `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`. Flash mounted before XAM; `Partition1 MU0 \Device\CdRom0`(empty) on `DASH_XAM_STATE` (`${XDG_DATA_HOME:-~/.local/share}/xenondash/xam`); `game:`=flash.
 - Loaded on async system thread (`RunInSystemProcess`; `DASH_XAM_SYNC=1`). `KeGetCurrentProcessType`=2 if lr in XAM/HUD (`InXamImage`, `90000000-91800000`).
-- Hook `XexLoadImage`: bare name → `game:\flash\<n>`; MiniCreator recognized under `\sep` and SystemExtPartition, other XEX refused.
+- Hook `XexLoadImage`: bare name → `game:\flash\<n>`; any recompiled module of the extended partition recognized under `\sep` and SystemExtPartition (`RecompiledSystemExtPath`), non-recompiled one refused (`0xC0000034`). `dash.xex` side: `XdfLoadXexFromCache` → `g_cache_modules` (12 names).
 - Resources: `XexModule::is_resource_module()`, `XexGetModuleSection`.
 - XUI on demand: `8189BE20` (app 254) copies name to `81BFCAE8+224`, `81894210` `XexLoadImage(n,40000008)`, `818943E8` unloads; end `XamAppUnloadSelf`.
 - `[[midasm_hook]]`: `818CD070` (`\Device\DeviceAuth` else `KeBugCheck(29)`) neutralized (`src/xam_neutralize.cpp`). XAM apps: table `817E4B60` (FC xlivebase FD uvbase FB xgi FA musicplayer F7 LiveMessenger F5 ximecore F4 Community F2/F3 avatar F8 cert), `818951C8`.
@@ -91,14 +92,16 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | `DASH_XAM_PACKAGES=hle`, `DASH_XMP_HLE=1`, `DASH_VIDEO_DISCOVERY=0` | |
 | `DASH_VIDEO_MODES=WxH,…`, `DASH_VIDEO_START=WxH`, `DASH_VIDEO_LINK=1\|2\|3`, `DASH_AVPACK=n` | display: host modes forced (default `/sys/class/drm/*/modes` of connected outputs), mode announced at boot (⚠ 4:3 start = grey screen if announced non-wide), link type (1 = VGA fixed PC list), AV pack (6 VGA, 8 DVI, 4 DVI+A) |
 | `DASH_XEKEYS_STATUS=hex` | default 4 |
+| `DASH_XAM_TITLE_WAIT_MS=ms` | title mode: how long a title's call waits for XAM to be bound (60000) |
+| `DASH_MEDIA_NOTIFY=id:param`, `DASH_TRACE_MEDIA=1` | media notification test; every `XamLoaderGetMediaInfo` call logged |
 | `DASH_XAM_TRACE_MODULE=n`, `DASH_XAM_EXPORTS=ords`, `DASH_XAM_ALT=nom` | `[xamtrace]`; addresses; other module |
 | `DASH_HUD_SHADERS`, `DASH_NGPU_SHADERS` | |
 | `DASH_HUD_NOTIFY=1` | `XN_SYS_UI` to titles (off: blocks system UI) |
 | `DASH_HUD_{DISABLE,NOIDLE,NODIM_SKIP,NODRAW,CHROME,MSGBOX_KEEP}`, `DASH_XAM_NO_BOOTBOX` | diag |
-| `DASH_HUD_{RESOLVES,EVLOG,DUMP,STATS,DRAWRANGE,TEXDUMP,CALLERS,D3D_TRACE,D3D_SEQ,D3D_SEQT,D3D_DEVDUMP,D3D_PROBE}` | traces `hud_front.cpp`, `hud_d3d_trace.cpp` |
+| `DASH_HUD_{RESOLVES,EVLOG,DUMP,STATS,DRAWRANGE,TEXDUMP,CALLERS,TRACE,LOOP_TRACE,D3D_TRACE,D3D_SEQ,D3D_SEQ2,D3D_SEQT,D3D_DEVDUMP,D3D_PROBE}` | traces `hud_front.cpp`, `hud_d3d_trace.cpp` |
 | `DASH_TRACE_VD{,_SCAN,_DUMP}` | system buffer |
-| `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_WATCH_APPS` (`817E4B64`) | |
-| `DASH_TEST_{MSGBOX,KEYBOARD,SIGNIN,CREATEPROFILE,GUIDE}=s`, `DASH_TEST_BUILDBOX=start\|fail\|progress\|status` (`_WAIT`), `DASH_TEST_UI=s`+`DASH_TEST_UI_CALL="Import:a,b,w:txt;…"`, `DASH_TEST_PEEK=addr`, `DASH_TEST_NAV=s`+`DASH_TEST_NAV_PARAM=hex` (XAM launch data {+4 = param} + `0x80040016`), `DASH_TEST_XNOTIFY=s`+`_ID=hex`(default 6001A)+`_PARAM` (`XNotifyBroadcast` of recompiled XAM) | windows without pad |
+| `DASH_GUIDE_LEGACY=1` (host blade), `DASH_NUI_IMPORT_STATS=1`, `DASH_TEST_NUIHUB=s\|boot` (Kinect Hub without a gesture), `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_WATCH_APPS` (`817E4B64`) | |
+| `DASH_TEST_{MSGBOX,KEYBOARD,SIGNIN,CREATEPROFILE,GUIDE}=s` (`DASH_TEST_{MSGBOX,KEYBOARD}_WAIT` = s waited for closing, 60), `DASH_TEST_BUILDBOX=start\|fail\|progress\|status`, `DASH_TEST_UI=s`+`DASH_TEST_UI_CALL="Import:a,b,w:txt;…"`, `DASH_TEST_PEEK=addr`, `DASH_TEST_NAV=s`+`DASH_TEST_NAV_PARAM=hex` (XAM launch data {+4 = param} + `0x80040016`), `DASH_TEST_XNOTIFY=s`+`_ID=hex`(default 6001A)+`_PARAM` (`XNotifyBroadcast` of recompiled XAM) | windows without pad |
 | `DASH_RETURN_CHANNEL=0`, `DASH_AUDIO=nop`, `DASH_RETURNED_FROM`, `DASH_XENIA`, `DASH_AVATAR_EXE` | |
 | `RT_LOG_THREADS`, `RT_LOG_DLLMAIN`, `RT_ALIAS_XEX_HEAPS` | runtime |
 

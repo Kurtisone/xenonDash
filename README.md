@@ -16,7 +16,7 @@ avec une bibliothèque de jeux qui se remplit toute seule et des jeux recompilé
 ## Installer et lancer
 
 1. Récupérez `XenonDash-Kinect.AppImage` et rendez-la exécutable (`chmod +x`).
-2. Lancez-la. Au premier lancement, elle demande où se trouve la mise à jour système (fenêtre `zenity`/`kdialog`, sinon le terminal), l'importe, génère les shaders (une vingtaine de secondes)
+2. Lancez-la. Au premier lancement, elle prend la mise à jour système posée à côté d'elle (dossier `$SystemUpdate`, paquet `su20076000_00000000` ou leur `.zip`), sinon demande où elle se trouve (fenêtre `zenity`/`kdialog`, sinon le terminal), l'importe, génère les shaders (une vingtaine de secondes)
    et crée le dossier de jeux `~/XenonDash/Games`. Ensuite, elle démarre directement.
 3. Données (profil, import) : `~/.local/share/xenondash/2.0.13604.0/`. Journaux : `~/.local/share/xenondash/logs/xenondash-<date>-<pid>.log` (les 10 derniers, `latest.log` = le dernier).
 
@@ -25,10 +25,10 @@ En ligne de commande : `--import '/chemin/vers/$SystemUpdate'`, `--help`, `--rei
 
 ## Ajouter des jeux
 
-Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extrait avec `default.xex`, `.xex`, ISO, paquet XBLA, Games on Demand. Rien n'est copié ni modifié.
+Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extrait avec `default.xex`, `.xex`, ISO, paquet XBLA, Games on Demand. Vos fichiers ne sont jamais modifiés ; une image (ISO, XBLA, Games on Demand) est extraite dans le cache au premier **Play Game**.
 Le Dashboard les repère au démarrage (**F6** relance l'analyse) et ils apparaissent dans la **Game Library**.
 
-Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu), puis démarre ; le Dashboard revient
+Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu ; il faut 4 Go libres, plus la taille de l'image si le jeu en est une) ; une notification annonce qu'il est prêt : sélectionnez-le de nouveau pour jouer. Le Dashboard revient
 quand vous le quittez. Un jeu non rendu nativement est refusé avec une explication : aucun repli sur un émulateur. Journal : `~/.local/share/xenondash/games/<TitleID>/<clé>/build.log`.
 
 ## Ce qui marche
@@ -58,7 +58,7 @@ Manette SDL (Xbox, DualShock, DualSense...) directement. Clavier, positions QWER
 | `F11` | mode de fenêtre : fenêtré, sans bordures, plein écran (retenu) | | |
 
 Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide, et le referme.
-**Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).
+**Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms à respecter, majuscules comprises : `Space`, `Return`, `Backspace`, `Tab`, `Escape`, `Down`...).
 
 ## En cas de problème
 

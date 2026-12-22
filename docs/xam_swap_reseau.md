@@ -21,7 +21,7 @@ Sequence: stop title threads → terminate notifications (guest system thread) �
 - ⚠ Notification `81872078` = XAM FULL shutdown (destroys its heaps, recreated only by entry point `81872460`→`818BAE80`): called → SIGSEGV `818EE808` (NULL critical section). Skipped; it was also the only avatar shutdown (else `XamAvatarInitialize` `8000FFFF` every other reload).
 - Guest memory: freed = allocations whose kernel-import `lr` is inside the title image (`NoteTitleAllocation`); XAM's own stay.
 - Host: without `malloc_trim` after `ResetTitle`, +250…700 MB RSS per reload (glibc retention).
-- ✗ Not done: games in process (editor ✓ as library); title handles/objects not closed; `dashnui` child modules; Kinect/audio/input during swap; Deck.
+- ✗ Not done: games in process (editor ✓ as library); title handles/objects not closed; `dashnui` unloaded with the other `SystemExtPartition` modules but swap never tried with a sensor; Kinect/input during swap; Deck.
 
 ## Network (virtual NIC)
 
@@ -54,6 +54,6 @@ Source: `dash.log` of banc `premiere menus squelette` + `tools/xd run` 120 s; `R
 - ✗ left as `STUB` (reason):
   - `XeKeysGetKey` 57 (RSA public key 272 B for `XeCryptBnDwLePkcs1Verify`, sites `8196CE84`, `81AB7728`, `81A628CC`, `9220FC2C`), 65, 66, 56: ✗ key fabricated; r3 = key id (> 0) never a failure (key 57 failure = invalid signature), buffer untouched, as before. The wrapper hook prints `XeKeysGetKey STUB - clé N absente` as witness.
   - `XeCryptRotSumSha(in1, n1, 0, 0, out20, 20)`: algorithm not derived (✗ firmware), only feeds the always-accepted RSA verify (key 57); output buffer untouched.
-  - `DumpGetRawDumpInfo`: r3 must stay ≠ 0 = boot « crash dump » path (see « HUD, input… » 14/12 `Unrecognized Disc`); 0 → boot type 0 `systemupdate.xex`, no `dash.firstuse`; XAM `818722A4` then reads `*(buf+5)`.
+  - `DumpGetRawDumpInfo`: r3 must stay ≠ 0 = boot « crash dump » path (see `xam_recompile.md` « Pitfalls », 14/12 `Unrecognized Disc`); 0 → boot type 0 `systemupdate.xex`, no `dash.firstuse`; XAM `818722A4` then reads `*(buf+5)`.
   - Never reached on bench: remaining `Drv*` (`SetAutobind`, `GetContentStorageNotification`, `XenonButtonPressed`, `BindToUser`, `DeviceConfigChange`), ~480 other `xboxkrnl`/`NetDll_XHttp*`/`WSA*` stubs; `NicGetOpt` was already `RT_EXPORT` (virtual NIC), no stub.
 - ⚠ bench 17/12 main checkout: `premiere` KO (pixels > 32: 0.17 %, worst zone 3.9), `squelette` timeout 590 s; cause unmeasured (? pre-existing). Worktree palier B (`xd test --tout`, catch2 `--runtime` OK): `premiere` 7/7, `menus` 10/10, `squelette` OK 99 s (1 `[error]` `STFS read 1 file table blocks`, allowed).

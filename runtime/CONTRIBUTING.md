@@ -1,6 +1,6 @@
 # Contributing
 
-See the [Contributing Guide](https://github.com/runtime/runtime-sdk/wiki/Development/Contributing) in the wiki for:
+This runtime is part of the XenonDash repository: build in `docs/technique.md`, rules in `CLAUDE.md`. The wiki of the original project (`NOTICE`) is not followed; it covered:
 
 - Build prerequisites and setup
 - Code style conventions

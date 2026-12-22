@@ -42,7 +42,7 @@ Guest stack sampler (20/12, `tools/stacksample.c`, LD_PRELOAD, no rebuild; works
 - `--data`: copy of `work/banc/refs/2.0.13604.0/donnees` mandatory (snapshot damaged 26/11).
 - `banc.py` sets `DASH_FIRSTUSE=0` (snapshots have no first-use settings); `premiere` sets 1. After a relaunch the new dash has another PID (`banc_suite.vivant`, `banc.py stop` handles it). A stored 7/`0x000C` wins over `DASH_FIRSTUSE=0`.
 - ✗ `pgrep -f`/`pkill -f`; `pkill -9 -x dash`/PID; `pgrep -c -x dash` before interacting; bounded waits.
-- `dash_shaders.py`: `xxhsum`≤0.8.1.
+- `dash_shaders.py`: needs `xxhsum` (`XD_XXHSUM` = path), any version.
 - `generated/**`: temp probes only.
 - Runtime: `runtime.py status` / `ensure --force`.
 - gdb: `break *__imp__sub_X`; `ctx.r3` = `*(unsigned*)$rdi`; in batch, `commands…continue` stops gdb silently → `gdb.Breakpoint.stop()` returning False; `gdb -p` requires `LD_PRELOAD=libptracer.so`.

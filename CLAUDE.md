@@ -36,7 +36,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
 | `clean` | test processes, temp files, worktree `out/` |
-| `sync` | needs clean tree (else main not advanced); runs `test` before pushing (failure = no push); `push origin HEAD:main`, ff local main, purge merged branches/worktrees (a worktree with uncommitted work is kept) |
+| `sync` | needs clean tree (else refused; main checkout not clean = local main not advanced); reminds of the bench if rendering/runtime changed; runs `test` before pushing (failure = no push); `push origin HEAD:main`, ff local main, purge merged branches/worktrees (a worktree with uncommitted work is kept) |
 | `worktree n` | throwaway worktree + assets (hardlinks) + submodules + main checkout's built runtime and generated code (copies) |
 
 `-q` (or `XD_QUIET=1`): tool output to `out/xd/*.log`, screen = 1 line + errors/end on failure (agents' default). `--dry-run`: `build appimage run clean sync worktree`. Cold: runtime 3-10 min, codegen ~10 s, Dashboard + avatar ~14 (ccache 32 %). Required: `dashboards/2.0.13604.0/assets/` (outside repo).

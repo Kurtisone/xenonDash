@@ -1,41 +1,16 @@
-> **XenonDash** : ce dossier est le runtime de XenonDash (fork de Runtime, ex-dépôt `xenondash-sdk` fusionné avec son historique). Il n'est plus
+> **XenonDash** : ce dossier est le runtime de XenonDash (fork indépendant, origine et licences : `NOTICE` ; ex-dépôt `xenondash-sdk` fusionné avec son historique). Il n'est plus
 > installé à part : `tools/runtime.py` le construit dans `out/runtime/` quand ses sources changent (voir `docs/technique.md`). Le texte ci-dessous est
-> celui de Runtime en amont, où « SDK » désigne ce même runtime.
+> celui du projet d'origine (`NOTICE`), renommé mécaniquement : « SDK » y désigne ce même runtime ; ses
+> liens de téléchargement, qui ne menaient plus nulle part, sont retirés. Ce runtime ne se construit que sous Linux.
 
 > [!CAUTION]
 > This project is in early development. Expect things to not work quite right and there to be significant changes and breaking public API updates as development progresses. Contributions and feedback are welcome, but please be aware that the codebase is still evolving rapidly.
 
-<h1 align="center">
-  <br>
-  <a href="https://github.com/runtime/runtime-sdk">
-    <img src="https://github.com/runtime/runtime-media/blob/main/Runtime_Banner.png" alt="Runtime banner">
-  </a>
-  <br>
-  <br>
-  <a href="https://discord.gg/CNTxwSNZfT">
-    <img src="https://img.shields.io/badge/Discord-Join%20Server-5865F2?logo=discord&logoColor=white" alt="Discord">
-  </a>
-  <a href="https://github.com/runtime/runtime-sdk/stargazers">
-    <img src="https://img.shields.io/github/stars/runtime/runtime-sdk" alt="runtime-sdk stargazers">
-  </a>
-</h1>
+# Runtime
 
 Runtime converts Xbox 360 PowerPC code into portable C++ that runs natively on modern platforms.
 
-Runtime is heavily rooted on the foundations of [Xenia](https://github.com/xenia-project), the Xbox 360 emulator. Rather than interpreting or JIT-compiling PPC instructions at runtime, Runtime takes a different path: it generates C++ source code ahead of time, an approach inspired by [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) and [rtdex's recompiler](https://github.com/rtdex/recompiler).
-
-Latest SDK builds and releases are published on [GitHub Releases](https://github.com/runtime/runtime-sdk/releases). Join the [Discord server](https://discord.gg/CNTxwSNZfT) for updates and share what you have created.
-
-## Builds
-
-| Channel | CI | Download |
-| --- | --- | --- |
-| Release | [![win-amd64](https://github.com/runtime/runtime-sdk/actions/workflows/build-win-amd64.yaml/badge.svg)](https://github.com/runtime/runtime-sdk/actions/workflows/build-win-amd64.yaml) [![linux-amd64](https://github.com/runtime/runtime-sdk/actions/workflows/build-linux-amd64.yaml/badge.svg)](https://github.com/runtime/runtime-sdk/actions/workflows/build-linux-amd64.yaml) [![linux-arm64](https://github.com/runtime/runtime-sdk/actions/workflows/build-linux-aarch64.yaml/badge.svg)](https://github.com/runtime/runtime-sdk/actions/workflows/build-linux-aarch64.yaml) | [Latest stable](https://github.com/runtime/runtime-sdk/releases/latest) |
-| Nightly | [![nightly](https://github.com/runtime/runtime-sdk/actions/workflows/nightly.yaml/badge.svg)](https://github.com/runtime/runtime-sdk/actions/workflows/nightly.yaml) | [Latest pre-release](https://github.com/runtime/runtime-sdk/releases?q=prerelease%3Atrue) |
-
-## Quickstart
-
-For quick start guide, full CLI reference, and config file options, see the [wiki](https://github.com/runtime/runtime-sdk/wiki).
+Runtime is heavily rooted on the foundations of [Xenia](https://github.com/xenia-project), the Xbox 360 emulator. Rather than interpreting or JIT-compiling PPC instructions at runtime, Runtime takes a different path: it generates C++ source code ahead of time, an approach inspired by [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) and [rexdex's recompiler](https://github.com/rexdex/recompiler).
 
 # **Disclaimer**
 Runtime is not affiliated with nor endorsed by Microsoft or Xbox. It is an independent project created for educational and development purposes. All trademarks and copyrights belong to their respective owners. 
@@ -60,5 +35,5 @@ The list above is not exhaustive. Thanks to everyone in the Runtime community wh
 ## Very Special Thank You:
 - [Project Xenia](https://github.com/xenia-project/xenia/tree/master/src/xenia) - Their invaluable work on Xbox 360 emulation laid the groundwork for Runtime's development. This project (and numerous others) would not exist without their hard work and dedication.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) - For pioneering the modern static recompilation approach for Xbox 360. A lot of the codegen analysis logic and instruction translations are based on their work. Thank you!
-- [rtdex's recompiler](https://github.com/rtdex/recompiler) - The OG static recompiler for Xbox 360. 
+- [rexdex's recompiler](https://github.com/rexdex/recompiler) - The OG static recompiler for Xbox 360.
 - Many others in the Xbox 360 homebrew and modding communities whose work and research have contributed to the collective knowledge that makes projects like this possible.

@@ -4,7 +4,7 @@ Split from `kinect.md` (CAUSES 1-12).
 
 ## Black view / skeleton
 
-- dash NUI loop (`92171C88`→`921774C8`) requests images only if `NuiSkeletonGetNextFrame` succeeds. `92171EE8` picks full if `[929694A0]` (I2C SMC cmd 11, dev 90, reg 3, `92177A40`) AND `Flags&1000` (Argon = demo kiosk, see below); else light = normal for any retail console. `[92969498]` = OOBE pending (`DASH_FIRSTUSE=1`).
+- dash NUI loop (`92171C88`→`921774C8`) requests images only if `NuiSkeletonGetNextFrame` succeeds. `92171EE8` picks full if `[929694A0]` (I2C SMC cmd 11, dev 90, reg 3, `92177A40`) AND `Flags&1000` (Argon = demo kiosk, see below); else light = normal for any retail console. `[92969498]` = OOBE pending (default on a new console; `DASH_FIRSTUSE=0` = no).
 - Loop `sub_9E6B1EA0`: waits `9E7F56CC` (image; count `[9E7F8240]` 30/s) / `56DC` (GPU end; slots `[824C]/[8250]` alternate) / `56EC` (reset). `[9E7F823C]` = elements replaced/freed, ✗ image counter (stuck at 6-7 normal).
 - Engines (`NuipInitialize`): flag `8|1` → full `[56A8]=1` (`sub_9E70B5B8`); `0x200` (light `40000332`) → `[56AC]=1` (`sub_9E6AE178`, `sub_9E6BBCC8`, `sub_9E70B938`), per image `sub_9E6BC028(sol [86E4|86EC] selon [5708], [param_2+0x14]+48, trame)`. Call in `sub_9E6AED80` (VMX128, Ghidra truncated: read `generated/dash/dashnui/dash_recomp.8.cpp`). Neither → publish w/o compute.
 - Published frame: `9E7F5FB0`+n·`0xAE0` (status `5F90`+n·`0xAE0`, index `5F88/5F8C`), 0x30 + 6×448; no. (+8) grows 30/s, flags (+12) 4. `sub_9E6B2FA8` → `NuipBuildXamNuiFrameData`(frame, locked textures 10500/10501) → XAM `2B002`. ⚠ frame seen by dash.xex (`0x9296A410`, `[nui]`) ≠ dashnui frame: header frozen (5, 0, `4EBE`); measure in dashnui.
