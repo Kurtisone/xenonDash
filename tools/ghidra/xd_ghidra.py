@@ -17,7 +17,8 @@ Sous-commandes :
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
-Modules : xam, dash, et les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator). Les XEX sont lus dans --data (dossier de données de l'AppImage, par défaut
+Modules : xam, dash, avatar, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
+nuihub, nuifirstuse). Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
 projet (xd13604.gpr) et les images restent hors du dépôt : ils contiennent du code Microsoft. Ghidra : GHIDRA_INSTALL_DIR,
 sinon /opt/ghidra. Le projet ne doit pas être ouvert dans l'interface de Ghidra pendant une commande (verrou).
@@ -33,7 +34,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSION = "2.0.13604.0"
-VARIANT = VERSION + "-xam"
+DASH = os.path.join(ROOT, "dashboards", VERSION)
 PROJECT = "xd13604"
 LANG = "PowerPC:BE:64:A2ALT-32addr"
 MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/20352400/AvatarEditor.xex"}  # avatar : éditeur d'avatar (même D3D que dash.xex)
@@ -275,12 +276,12 @@ def build_entries(module, data):
     if pd:
         gen = None
     elif module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0/avatar)
-        gen = os.path.join(ROOT, "dashboards", VERSION + "-avatar", "generated", "avatar")
+        gen = os.path.join(DASH, "avatar", "generated", "avatar")
     else:
-        gen = os.path.join(ROOT, "dashboards", VARIANT, "generated", *(("dash", module) if module in XUI_MODULES else (module,)))
+        gen = os.path.join(DASH, "generated", *(("dash", module) if module in XUI_MODULES else (module,)))
     part = os.path.join(gen, "codegen.partition.json") if gen else None
     if not pd and not os.path.exists(part):
-        sys.exit(f"code généré absent : {part} (il est produit par la compilation de {VARIANT})")
+        sys.exit(f"code généré absent : {part} (produit par `tools/xd build`)")
     code = [(va, va + size) for _, va, size, flags in info["sections"] if flags & 2]
     E = {}
 
@@ -375,7 +376,7 @@ def headless(args, log_name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", default=os.path.expanduser(f"~/.local/share/xenondash/{VARIANT}"))
+    ap.add_argument("--data", default=os.path.expanduser(f"~/.local/share/xenondash/{VERSION}"))
     sp = ap.add_subparsers(dest="cmd", required=True)
     for c in ("entries", "import", "apply"):
         p = sp.add_parser(c)

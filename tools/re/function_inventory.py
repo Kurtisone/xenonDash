@@ -151,7 +151,6 @@ def scan_module(mod_dir):
 def load_names(version, module):
     """Noms connus, clé = adresse en minuscules (comme scan_module) : entrées Ghidra générées (work/ghidra/<version>/
     <module>.entries.tsv, si présentes), puis le fichier versionné symbols/<version>/<module>.tsv, prioritaire."""
-    base_version = version.removesuffix("-xam")
     mod = os.path.basename(module.rstrip("/"))
     names = {}
     work = os.environ.get("XD_GHIDRA_WORK")  # même dossier que tools/ghidra/xd_ghidra.py
@@ -159,7 +158,7 @@ def load_names(version, module):
         r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                            capture_output=True, text=True)
         main = os.path.dirname(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else ROOT
-        work = os.path.join(main, "work", "ghidra", base_version)
+        work = os.path.join(main, "work", "ghidra", version)
     ent = os.path.join(work, mod + ".entries.tsv")
     if os.path.exists(ent):
         with open(ent, encoding="utf-8") as f:
@@ -167,7 +166,7 @@ def load_names(version, module):
                 p = line.rstrip("\n").split("\t")
                 if not line.startswith("#") and len(p) >= 3 and not p[2].startswith("sub_"):
                     names[p[1].lower()] = p[2]
-    sym = os.path.join(ROOT, "symbols", base_version, mod + ".tsv")
+    sym = os.path.join(ROOT, "symbols", version, mod + ".tsv")
     if os.path.exists(sym):
         with open(sym, encoding="utf-8") as f:
             for line in f:

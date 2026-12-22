@@ -44,7 +44,7 @@ Données : $DATA
                                (à reporter dans docs/REPRISE.md : tools/xd deck-report <fichier> --apply)
   --help                       cette aide
 Les autres options sont transmises au Dashboard (ex. --log_level=trace). Python 3 système requis pour l'import.
-Journal : chaque lancement écrit logs/xenondash-<date>.log (sortie de l'AppImage, messages du rendu et journal du runtime,
+Journal : chaque lancement écrit logs/xenondash-<date>-<pid>.log (sortie de l'AppImage, messages du rendu et journal du runtime,
 trace en cas de plantage ; 10 derniers gardés, logs/latest.log = le dernier) sous ${XENONDASH_DATA:-~/.local/share/xenondash}.
 Sans option et sans données, une fenêtre (zenity/kdialog) ou la console demande les chemins.
 Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash propose une fois par session une ACL temporaire
@@ -52,7 +52,7 @@ Capteur Kinect sans règle udev : s'il est branché mais inaccessible, XenonDash
 USG
 }
 
-UPDATE= MODULES= XAM= FONTS= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 CHECKLIST=0 KINECT_TEST=0
+UPDATE= MODULES= XAM= FONTS= CACHE= REIMPORT=0 GAMES_ONLY=0 REGEN_SHADERS=0 BUILD_GAME= DIAG=0 CHECKLIST=0 KINECT_TEST=0
 KINECT="$SHARE/tools/kinect_access.sh"
 # Les arguments inconnus (cvars du runtime : --no-fullscreen…) sont conservés dans l'ordre pour le Dashboard sans arrêter la lecture
 # des options de l'AppRun qui les suivent : un sentinelle marque la fin, chaque inconnu est rotaté en queue de liste.
@@ -65,15 +65,21 @@ while [ $# -gt 0 ] && [ "$1" != --xd-fin-options ]; do
     --kinect-test) KINECT_TEST=1; shift;;
     --install-udev) exec sh "$KINECT" install-udev "$SHARE/kinect/60-xenondash-kinect.rules";;
     --uninstall-udev) exec sh "$KINECT" uninstall-udev;;
-    --build-game) BUILD_GAME=$2; shift 2;;
+    --build-game|--import|--modules|--fonts-dir|--shrdres-xam)
+      # valeur oubliée : la sentinelle serait prise pour elle, et cette boucle ne finirait jamais
+      [ "$2" != --xd-fin-options ] || { echo "$1 : valeur manquante (voir --help)" >&2; exit 2; }
+      case $1 in
+        --build-game) BUILD_GAME=$2;;
+        --import) UPDATE=$2;;
+        --modules) MODULES=$2;;
+        --fonts-dir) FONTS=$2;;
+        --shrdres-xam) XAM=$2;;
+      esac
+      shift 2;;
     --build-game=*) BUILD_GAME=${1#*=}; shift;;
-    --import) UPDATE=$2; shift 2;;
     --import=*) UPDATE=${1#*=}; shift;;
-    --modules) MODULES=$2; shift 2;;
     --modules=*) MODULES=${1#*=}; shift;;
-    --fonts-dir) FONTS=$2; shift 2;;
     --fonts-dir=*) FONTS=${1#*=}; shift;;
-    --shrdres-xam) XAM=$2; shift 2;;
     --shrdres-xam=*) XAM=${1#*=}; shift;;
     --reimport) REIMPORT=1; shift;;
     --regen-shaders) REGEN_SHADERS=1; shift;;
@@ -87,7 +93,7 @@ done
 
 # ---- Journal de session (un fichier par lancement) ----
 # Tout ce que l'AppRun, l'import, les outils et le Dashboard écrivent sur stdout/stderr (messages [ngpu]/[hud] du rendu compris,
-# trace de plantage de common/src/crash_trace.cpp) va dans logs/xenondash-<date>.log, en plus du terminal ; le journal du runtime
+# trace de plantage de common/src/crash_trace.cpp) va dans logs/xenondash-<date>-<pid>.log, en plus du terminal ; le journal du runtime
 # (--log_file) y est ajouté à la fin du lancement. C'est le fichier à envoyer (ou celui de --diag). XENONDASH_NO_LOG=1 : désactivé.
 ROOTDATA=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}
 LOGDIR=$ROOTDATA/logs
@@ -140,6 +146,12 @@ do_import() {
   python3 -I "$SHARE/tools/xenondash_import.py" "$@" --games-example "$SHARE/games.example.toml"
 }
 
+# Noms des fichiers d'une archive zip.
+zip_names() {
+  if command -v unzip >/dev/null 2>&1; then unzip -Z1 "$1" 2>/dev/null
+  else python3 -I -c 'import sys,zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$1" 2>/dev/null; fi
+}
+
 # Cherche les fichiers de l'import a cote de l'AppImage (dossier de l'AppImage = $SIDEDIR).
 # Renseigne UPDATE / MODULES / FONTS / XAM si vides. Ne demande rien : l'utilisateur pose ses
 # fichiers et lance, sans dialogue (demande explicite).
@@ -158,18 +170,22 @@ detect_side_files() {
   done
   # 3. Archive zip d'une mise a jour : dezippee une fois dans le cache
   if [ -z "$UPDATE" ]; then
-    for z in "$SIDEDIR"/*.zip "$SIDEDIR"/*SystemUpdate*.zip; do
+    for z in "$SIDEDIR"/*.zip; do
       [ -f "$z" ] || continue
+      zip_names "$z" | grep -qiE '^(\$systemupdate[/\\]|dash\.xex$)' || continue    # une autre archive du meme dossier (Telechargements)
       CACHE=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}/cache/$(basename "$z" .zip)
       # Le zip range le dossier en minuscules ($systemupdate) : la recherche ignore la casse (Linux distingue les noms).
       upd_dir() { find "$1" -maxdepth 1 -mindepth 1 -type d -iname '$systemupdate' 2>/dev/null | head -1; }
       if [ -z "$(upd_dir "$CACHE")" ] && [ ! -f "$CACHE/dash.xex" ]; then
         echo "XenonDash : dezippage de $(basename "$z") (une seule fois)" >&2
-        mkdir -p "$CACHE"
+        # Dossier provisoire : un dezippage interrompu (disque plein, fermeture) ne doit pas passer pour une mise a jour complete.
+        rm -rf "$CACHE.part"; mkdir -p "$CACHE.part"
         # unzip absent sur NixOS (et d'autres) : repli sur le module zipfile de Python (extractall refuse les chemins hors du dossier).
-        if command -v unzip >/dev/null 2>&1; then unzip -qo "$z" -d "$CACHE" 2>/dev/null
-        else python3 -I -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$z" "$CACHE" \
-          || echo "XenonDash : dezippage de $(basename "$z") impossible (ni unzip ni python3 zipfile)" >&2; fi
+        # unzip rend 1 pour un simple avertissement (chemins a la Windows), fichiers bien extraits.
+        if command -v unzip >/dev/null 2>&1; then unzip -qo "$z" -d "$CACHE.part" >&2; [ $? -le 1 ]
+        else python3 -I -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$z" "$CACHE.part"; fi
+        if [ $? -eq 0 ]; then rm -rf "$CACHE"; mv "$CACHE.part" "$CACHE"
+        else rm -rf "$CACHE.part"; echo "XenonDash : dezippage de $(basename "$z") impossible (archive abimee, disque plein, ou ni unzip ni python3)" >&2; fi
       fi
       D=$(upd_dir "$CACHE")
       if [ -n "$D" ]; then UPDATE=$D
@@ -409,6 +425,8 @@ if [ "$REIMPORT" = 1 ] || [ -n "$UPDATE" ] || ! ready; then
   # L'import dure plusieurs minutes (shaders) sans fenêtre : un retour de notification, si possible.
   command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : import en cours" "$UPDATE — plusieurs minutes (shaders), une notification signalera la fin" 2>/dev/null
   do_import "$DATA" "$UPDATE" "$MODULES" "$XAM" "$FONTS" || {
+    # mise à jour dézippée par une ancienne version de l'AppRun, peut-être incomplète : dézippée de nouveau au prochain lancement
+    [ -n "$CACHE" ] && case $UPDATE in "$CACHE"|"$CACHE"/*) rm -rf "$CACHE";; esac
     command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : import en échec" "Voir la console ; relancer depuis un terminal pour le détail" 2>/dev/null
     echo "Import en échec (voir ci-dessus)." >&2; exit 1; }
   command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : import terminé" "Lancement du Dashboard $VERSION" 2>/dev/null

@@ -25,7 +25,6 @@ import argparse
 import os
 import shutil
 import struct
-import sys
 
 MAGICS = (b"CON ", b"LIVE", b"PIRS")
 TYPES = {

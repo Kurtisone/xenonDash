@@ -13,7 +13,8 @@ d'overrides genere jusqu'a un codegen propre :
   4. setjmp/longjmp du CRT : adresses donnees par le matcher de signatures (d3d_match.py), ecrites en tete du fichier.
 Avant la 1re passe, tools/func_discover.py declare les fonctions feuilles atteintes seulement par pointeur (donnees, lis/addi) dont le
 debut est plausible ; si le codegen echoue sans cible exploitable, ces candidats sont retires par paliers (data-in, code, puis tous) et
-la passe est refaite : un faux positif ne peut pas bloquer la boucle. L'etat de la boucle est memorise (state_path) : une relance
+la passe est refaite : un faux positif ne peut pas bloquer la boucle. L'etape 2 peut reproposer un candidat retire : celui que l'erreur
+nommait est ecarte pour de bon, ceux d'un palier (sains pour la plupart) reviennent une fois et sont ecartes si la panne revient. L'etat de la boucle est memorise (state_path) : une relance
 apres l'ajout d'une fonction decouverte a l'execution ne coute qu'une passe (runtime ne reecrit que les fichiers qui changent).
 Les imports sans thunk et les ordinaux inconnus sont traites par le runtime (runtime/) et par les stubs generes a la compilation
 (`write_auto_stubs`). Aucune dependance a port_dashboard.py (ses fonctions sont couplees a son contexte) : ce module est le
@@ -29,6 +30,16 @@ import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ADDR = r"0x([0-9A-Fa-f]{8})"
+
+
+def _read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def _write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
 
 
 class CodegenError(Exception):
@@ -90,15 +101,17 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
     extra = {a: v for a, v in extra.items() if a not in rtcrt.values()}
     unresolved, ptr, cont = {}, dict(seeds or {}), {}     # seeds : fonctions imposees (crochets) declarees des la 1re passe
     static, dropped = {}, []
+    banned, returned = set(), set()     # candidats ecartes pour de bon ; candidats retires puis reproposes a la derniere passe
     resumed = False
     if state_path and os.path.isfile(state_path):         # reprise : etat d'une boucle precedente sur la meme image
         try:
-            st = json.load(open(state_path))
+            st = json.loads(_read(state_path))
             unresolved = {int(k): v for k, v in st["unresolved"].items()}
             ptr.update({int(k): v for k, v in st["ptr"].items()})
             cont = {int(k): tuple(v) for k, v in st["cont"].items()}
             static = {int(k): v for k, v in st["static"].items()}
             dropped = st.get("dropped", [])
+            banned = set(st.get("banned", []))
             resumed = True
             log(f"  reprise de la boucle : {len(unresolved)} cibles, {len(ptr)} par pointeur, {len(cont)} continuations")
         except (ValueError, KeyError):
@@ -114,8 +127,9 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
 
     def save_state():
         if state_path:
-            json.dump({"unresolved": unresolved, "ptr": ptr, "cont": cont, "static": static, "dropped": dropped},
-                      open(state_path, "w"))
+            with open(state_path, "w") as f:
+                json.dump({"unresolved": unresolved, "ptr": ptr, "cont": cont, "static": static, "dropped": dropped,
+                           "banned": sorted(banned)}, f)
 
     def write():
         write_overrides(overrides, unresolved, ptr, cont, setjmp, longjmp, extra, rtcrt)
@@ -141,7 +155,7 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         p = subprocess.run([runtime, "--force", "codegen", manifest], cwd=proj, env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, errors="replace")
         out = p.stdout
-        open(lp, "w").write(out)
+        _write(lp, out)
         log(f"codegen #{it} : code {p.returncode} ({time.time() - t0:.0f} s)")
         if tick:
             tick(it, max_iter)
@@ -152,9 +166,12 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
                 if t not in unresolved and t not in cont:
                     new.setdefault(t, s)
             if not new:
-                # rejet automatique des candidats statiques : d'abord ceux que l'erreur nomme, puis par paliers de confiance
+                # rejet automatique des candidats statiques : d'abord ceux que l'erreur nomme, puis ceux que l'etape 2 vient de
+                # ramener (la passe precedente reussissait sans eux), puis par paliers de confiance
                 named = {int(x, 16) for x in re.findall(ADDR, out)}
-                drop = [a for a in static if a in named]
+                drop = sorted(a for a in set(static) | returned if a in named) or sorted(returned)
+                banned.update(drop)
+                returned = set()
                 if not drop:
                     bisect = bool(os.environ.get("XD_CODEGEN_BISECT"))    # optionnel : voir docs/jeux.md
                     for kind in ("data-in", "code", "data"):
@@ -171,7 +188,7 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
                                        fail_details(it, out))
                 rejects.append({"pass": it, "named": bool(named), "count": len(drop), "addresses": [f"0x{a:08X}" for a in drop[:20]]})
                 for a in drop:
-                    static.pop(a)
+                    static.pop(a, None)
                     ptr.pop(a, None)
                 dropped += drop
                 log(f"  codegen en echec : {len(drop)} candidat(s) statique(s) retire(s), nouvelle passe")
@@ -188,7 +205,7 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         # des RT_FATAL dans le jeu construit (Kinect Adventures! : 4 sites)
         targets = {int(m.group(1), 16): int(m.group(2), 16)
                    for m in re.finditer(rf"Unresolved (?:b target|conditional branch to) {ADDR} from {ADDR}", out)}
-        known = {int(a, 16) for a in re.findall(r"\{ 0x([0-9A-F]{8}), ", open(init).read())}
+        known = {int(a, 16) for a in re.findall(r"\{ 0x([0-9A-F]{8}), ", _read(init))}
         known |= set(unresolved) | set(ptr) | set(cont) | set(extra) | set(rtcrt.values())
         newc = close_continuations(image.data, image.base, targets, known, text_lo, text_hi)
         new = {}
@@ -199,14 +216,14 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
             cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), image.path, f"{image.base:X}", init,
                                    f"{ts:X}", f"{te:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
             cpath = os.path.join(log_dir, "ptr_candidates.toml")
-            open(cpath, "w").write(cand)
+            _write(cpath, cand)
             kept = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "filter_inside.py"), gen_dir, cpath],
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
             new = {}
             for line in kept.splitlines():
                 m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
                 if m and int(m.group(1), 16) not in unresolved and int(m.group(1), 16) not in ptr \
-                        and int(m.group(1), 16) not in cont:
+                        and int(m.group(1), 16) not in cont and int(m.group(1), 16) not in banned:
                     new[int(m.group(1), 16)] = int(m.group(2), 16)
             # candidats dont la reference est un POINTEUR DE DONNEES (vtable, table de rappels) : fonctions meme situes dans une fonction
             # generee (blocs partages, queues communes) ; mesure sur Skate : 26 vrais pour 2 faux. Les refs lis/addi du code restent filtrees
@@ -215,15 +232,17 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
                 m = re.match(r"0x([0-9A-F]{8}) = \{\}\s+# ref 0x([0-9A-F]{8})", line)
                 if m:
                     a_, r_ = int(m.group(1), 16), int(m.group(2), 16)
-                    if not (text_lo <= r_ < text_hi) and a_ not in unresolved and a_ not in ptr and a_ not in cont and a_ not in extra:
+                    if not (text_lo <= r_ < text_hi) and a_ not in unresolved and a_ not in ptr and a_ not in cont and a_ not in extra \
+                            and a_ not in banned:
                         new.setdefault(a_, r_)
         log(f"  fonctions par pointeur : {len(new)} nouvelles ; continuations : {len(newc)}")
         if not new and not newc:
-            n_fn = len(re.findall(r"\{ 0x[0-9A-F]{8}, sub_", open(init).read()))
+            n_fn = len(re.findall(r"\{ 0x[0-9A-F]{8}, sub_", _read(init)))
             save_state()
             return {"iterations": it, "functions": n_fn, "unresolved": len(unresolved), "pointer": len(ptr),
                     "continuations": len(cont), "static": len(static), "static_dropped": len(dropped),
                     "resumed": resumed, "residual_warnings": final_warn.splitlines()[:20]}
+        returned = set(new) & set(dropped)
         ptr.update(new)
         cont.update(newc)
         write()

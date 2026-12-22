@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Suite de non-régression du banc (Dashboard Kinect 2.0.13604, variante -xam) : un parcours fixe, des captures comparées
+"""Suite de non-régression du banc (Dashboard Kinect 2.0.13604) : un parcours fixe, des captures comparées
 à des références gardées hors du dépôt, des assertions sur le journal et la charge par fil, un verdict OK ou KO.
 
 Une seule exécution de dash (tools/banc.py : Xvfb + lavapipe, rendu natif) sur une copie fraîche d'un instantané des
@@ -186,6 +186,11 @@ def shaders_perimes(data):
 PROPRE_A_UNE_CONSOLE = ("xconfig.toml", "profiles", "Content", "Cache", "dash.log", "shaders")
 
 
+def copie(src, dest, **options):
+    """Copie d'un dossier de données : liens et trous des fichiers gardés."""
+    shutil.copytree(src, dest, symlinks=True, copy_function=banc.copie_creuse, **options)
+
+
 def prepare_donnees(etat, dest):
     """Dossier de données d'une exécution : « base » = l'instantané, « neuve » = l'instantané sans réglages ni profils
     (console sortie de sa boîte), autre nom = instantané neuf + ce que l'état gardé ajoute. Shaders : toujours ceux de base."""
@@ -197,26 +202,29 @@ def prepare_donnees(etat, dest):
     ignore = None
     if etat != "base":
         ignore = lambda d, noms: [n for n in noms if d == snap and n in PROPRE_A_UNE_CONSOLE and n != "shaders"]
-    shutil.copytree(snap, dest, symlinks=True, ignore=ignore)
+    copie(snap, dest, ignore=ignore)
     if etat not in ("base", "neuve"):
         src = os.path.join(refs_dir(), "etats", etat)
         if not os.path.isdir(src):
             sys.exit(f"état absent : {etat} ({src}) : lancer le parcours qui le produit (banc_suite.py liste)")
-        shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True)
+        copie(src, dest, dirs_exist_ok=True)
 
 
 def garde_etat(data, nom):
     """Garde les réglages, profils et contenus d'un dossier de données sous <refs>/etats/<nom>."""
     dst = os.path.join(refs_dir(), "etats", nom)
-    if os.path.exists(dst):
-        shutil.rmtree(dst)
-    os.makedirs(dst)
+    neuf = dst + ".neuf"    # l'état précédent n'est remplacé qu'une fois la copie complète
+    shutil.rmtree(neuf, ignore_errors=True)
+    os.makedirs(neuf)
     for e in ("xconfig.toml", "profiles", "Content"):
         s = os.path.join(data, e)
         if os.path.isdir(s):
-            shutil.copytree(s, os.path.join(dst, e), symlinks=True)
+            copie(s, os.path.join(neuf, e))
         elif os.path.exists(s):
-            shutil.copy2(s, dst)
+            shutil.copy2(s, neuf)
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    os.rename(neuf, dst)
     print(f"état « {nom} » gardé : {dst}")
 
 
@@ -235,7 +243,7 @@ def cmd_init(a):
         sys.exit(f"absent : {src}")
     if os.path.exists(dst):
         shutil.rmtree(dst)
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("dash.log", "dash.log.*"), symlinks=True)
+    copie(src, dst, ignore=shutil.ignore_patterns("dash.log", "dash.log.*"))
     print(f"instantané : {src} -> {dst}")
     # Jeux : liens vers les entrées présentes aujourd'hui (pas de copie : plusieurs Go). Un jeu ajouté plus tard ne
     # change pas la Game Library de la suite.
@@ -275,10 +283,12 @@ def compare_masked(cp, ref, cur, nom="menus"):
 
 
 def send(st, keys):
+    """Envoie des touches ; rend le message d'erreur de xkeys.py (touche inconnue, fenêtre absente), vide si tout est parti."""
     env = banc.display_env(st)
     env["XKEYS_HOLD"] = env.get("XKEYS_HOLD", "0.12")
-    subprocess.run([sys.executable, "-I", os.path.join(banc.ROOT, "tools/xkeys.py")] + keys, env=env, timeout=120,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = subprocess.run([sys.executable, "-I", os.path.join(banc.ROOT, "tools/xkeys.py")] + keys, env=env, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    return (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1] if r.returncode else ""
 
 
 def scan_log(st):
@@ -306,8 +316,8 @@ def thread_loads(pid):
     return sorted(rows, reverse=True) or [(0.0, "")]
 
 
-def judge(cp, ref, cur, tol, outdir, name, parcours="menus"):
-    """Compare une capture à sa référence (zones de MASKS ignorées) ; écrit l'image des écarts si le point échoue."""
+def ecarts(cp, ref, cur, tol, parcours="menus"):
+    """Compare une capture à sa référence (zones de MASKS ignorées) ; rend (mesures, pire zone, image des écarts, dépassements)."""
     r, diff = compare_masked(cp, ref, cur, parcours)
     zmax = max(z["ecart_moyen"] for z in r["zones"])
     t = dict(DEFAULT_TOL)
@@ -319,6 +329,12 @@ def judge(cp, ref, cur, tol, outdir, name, parcours="menus"):
         fails.append(f"pixels > 32 : {100 * r['part_pixels_gt32']:.2f} % > {100 * t['part_gt32']:.2f} %")
     if zmax > t["zone_max"]:
         fails.append(f"pire zone {zmax:.1f} > {t['zone_max']:.1f}")
+    return r, zmax, diff, fails
+
+
+def judge(cp, ref, cur, tol, outdir, name, parcours="menus"):
+    """Verdict d'un point ; écrit l'image des écarts s'il échoue."""
+    r, zmax, diff, fails = ecarts(cp, ref, cur, tol, parcours)
     if fails:
         w, h, d = diff
         dp = os.path.join(outdir, f"{name}_{cp}_ecarts.png")
@@ -342,8 +358,12 @@ def vivant(st):
     return 0
 
 
-def joue(st, mots):
-    """Exécute les mots d'un parcours ; rend {point: capture} et la liste des attentes manquées."""
+REPRISES = 4      # captures de plus d'un point qui diffère : la pulsation de l'élément choisi passe, un vrai défaut reste sur toutes
+
+
+def joue(st, mots, conforme=None):
+    """Exécute les mots d'un parcours ; rend {point: capture} et la liste des attentes manquées. conforme(point, capture) : faux
+    = capture à reprendre."""
     shots, manques = {}, []
     mots = mots.split()
     for i, m in enumerate(mots):
@@ -354,8 +374,12 @@ def joue(st, mots):
                 break
         suivant = mots[i + 1] if i + 1 < len(mots) else ""
         if m.startswith("@"):
-            with contextlib.redirect_stdout(io.StringIO()):
-                out = banc.capture(st, m[1:])
+            for _ in range(1 + REPRISES):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    out = banc.capture(st, m[1:])
+                if not (out and conforme) or conforme(m[1:], out):
+                    break
+                time.sleep(0.3)
             if out:
                 shots[m[1:]] = out
         elif m.startswith("~"):
@@ -370,7 +394,9 @@ def joue(st, mots):
                 time.sleep(2)
         else:
             touche, _, n = m.partition("*")
-            send(st, [touche] * int(n or 1))
+            rate = send(st, [touche] * int(n or 1))
+            if rate:
+                manques.append(f"touche « {m} » non envoyée : {rate}")
             if not suivant.startswith("~"):
                 time.sleep(PAUSE)
     return shots, manques
@@ -380,13 +406,17 @@ def work_dir():
     return os.path.join(main_checkout(), "work")
 
 
+def seul():
+    """Refuse de continuer si un Dashboard tourne : 2 Go d'arène chacun, mesures de charge faussées. Appelé avant de toucher aux
+    dossiers de données : l'un d'eux est peut-être celui de ce Dashboard."""
+    autres = banc.dash_en_cours()
+    if autres:
+        sys.exit(f"un Dashboard tourne déjà (pid {', '.join(map(str, autres))}) : « banc fin <nom> » ou « xd clean »")
+
+
 def lance(nom, data, build, display, env, boot):
     """Démarre dash (banc.py) avec les jeux et la bibliothèque figés des références."""
-    autres = subprocess.run(["pgrep", "-x", "-r", "R,S,D", "dash"], capture_output=True, text=True).stdout.split()
-    autres = [p for p in autres if os.path.basename(os.path.realpath(f"/proc/{p}/exe")).startswith("dash")
-              and os.path.realpath(f"/proc/{p}/exe") != "/usr/bin/dash"]  # le shell « dash » du système ne compte pas
-    if autres:  # 2 Go d'arène chacun, mesures de charge faussées : « fin <nom> » ou « xd clean »
-        sys.exit(f"un Dashboard tourne déjà (pid {', '.join(autres)})")
+    seul()
     rd = refs_dir()
     if os.path.isdir(os.path.join(rd, "jeux")):
         env = [f"XENONDASH_GAMES_DIR={os.path.join(rd, 'jeux')}"] + env
@@ -397,6 +427,7 @@ def lance(nom, data, build, display, env, boot):
 
 def cmd_essai(a):
     """Lance un dash pour un essai à la main : état choisi, capteur rejoué au besoin ; suite avec « joue » puis « fin »."""
+    seul()
     data = os.path.join(banc.DEFAULT_RUNS, f"{a.nom}.donnees")
     os.makedirs(banc.DEFAULT_RUNS, exist_ok=True)
     prepare_donnees(a.etat, data)
@@ -418,10 +449,10 @@ def cmd_fin(a):
 def cmd_run(a):
     nom = a.parcours
     p = PARCOURS[nom]
-    rd = refs_dir()
     if p.besoin and not os.path.isdir(os.path.join(work_dir(), p.besoin)):
         print(f"VERDICT {nom} : ABSENT (enregistrement {p.besoin} introuvable sous {work_dir()})")
         return 2
+    seul()
     only = set(a.only.split(",")) if a.only else None
     data = os.path.join(banc.DEFAULT_RUNS, f"{a.name}.donnees")
     os.makedirs(banc.DEFAULT_RUNS, exist_ok=True)
@@ -435,7 +466,12 @@ def cmd_run(a):
     t0 = time.time()
     lance(a.name, data, a.build, a.display, env, a.boot)
     st = banc.load_state(a.name)
-    shots, manques = joue(st, p.mots)
+    tol = load_tol(nom)
+
+    def conforme(cp, capture):
+        ref = os.path.join(refs_de(nom), f"{cp}.png")
+        return not os.path.exists(ref) or not ecarts(cp, ref, capture, tol, nom)[3]
+    shots, manques = joue(st, p.mots, conforme)
     pid = vivant(st)
     alive_end = bool(pid)
     loads = thread_loads(pid) if pid else [(0.0, "")]
@@ -466,7 +502,6 @@ def cmd_run(a):
     if unexpected:
         problems.append(f"journal : {len(unexpected)} ligne(s) [error] hors liste, ex. {unexpected[0][:160]}")
 
-    tol = load_tol(nom)
     rows = []
     for cp in points(nom):
         if only and cp not in only:
@@ -545,7 +580,7 @@ def cmd_shaders(a):
         return 0
     tmp = os.path.join(rd, "donnees.regen")
     shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(snap, tmp, symlinks=True)
+    copie(snap, tmp)
     base = main_checkout()  # xexinfo et XenosRecomp y sont construits
     env = dict(os.environ, PYTHONPATH=os.path.join(base, "tools"), PYTHONDONTWRITEBYTECODE="1")
     log = os.path.join(rd, "shaders.log")

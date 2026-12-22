@@ -12,7 +12,6 @@ import time
 import zlib
 
 NS_ACHIEVEMENT, NS_IMAGE, NS_TITLE = 1, 2, 4
-DASH_TITLE = 0xFFFE07D1
 ACHIEVED = 0x00020000  # obtenu (hors ligne)
 SHOW_UNACHIEVED = 0x8
 

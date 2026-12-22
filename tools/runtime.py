@@ -104,6 +104,8 @@ def cmake_args():
             f"-DCMAKE_C_FLAGS={cflags}", f"-DCMAKE_CXX_FLAGS={cxxflags}"]
     if ccache:
         args += ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
+    else:   # un arbre configuré avec ccache garderait le lanceur dans son cache
+        args += ["-UCMAKE_C_COMPILER_LAUNCHER", "-UCMAKE_CXX_COMPILER_LAUNCHER"]
     return args + [f"-DCMAKE_INSTALL_PREFIX={STAGE}"]
 
 
@@ -258,10 +260,6 @@ def package_dir():
 def export_table(lib):
     """Table d'exports du noyau (lib = xam, xboxkrnl...) : présente aussi dans la copie empaquetée."""
     return os.path.join(SRC, "src", "kernel", lib, "export_table.inc")
-
-
-def mspack_include():
-    return os.path.join(SRC, "thirdparty", "libmspack", "libmspack", "mspack")
 
 
 def status():

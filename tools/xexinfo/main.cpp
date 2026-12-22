@@ -32,6 +32,11 @@ int main(int argc, char** argv) {
     size_t n = 0;
     for (auto& s : img.symbols) { printf("SYM 0x%08zX %s\n", s.address, s.name.c_str()); n++; }
     printf("NAMED_IMPORTS %zu\n", n);
-    if (argc > 2) { std::ofstream(argv[2], std::ios::binary).write((const char*)img.data.get(), img.size); }
+    if (argc > 2) {
+        std::ofstream out(argv[2], std::ios::binary);
+        out.write((const char*)img.data.get(), img.size);
+        out.close();
+        if (!out) { fprintf(stderr, "cannot write %s\n", argv[2]); return 1; }
+    }
     return 0;
 }

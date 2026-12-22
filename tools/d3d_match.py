@@ -26,10 +26,9 @@ import argparse
 import bisect
 import collections
 import difflib
-import hashlib
+import functools
 import json
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -123,7 +122,6 @@ class Image:
             self.libs = static_libraries(self.xex_bytes)
             self._read_imports()
         self._pdata()
-        self._tokens()
 
     # -- imports du noyau (thunks)
     def _read_imports(self):
@@ -182,15 +180,28 @@ class Image:
         o = start - self.base
         return struct.unpack(f">{count}I", self.data[o:o + 4 * count])
 
-    # -- jetons
-    def _tokens(self):
-        lo, hi = self.text_lo, self.text_hi
-        n = (hi - lo) // 4
-        w = struct.unpack(f">{n}I", self.data[lo:lo + 4 * n])
-        self.text_words = w
-        self.loose = [loose_token(x) for x in w]
-        self.tight = [tight_token(x) for x in w]
-        self.loose_bytes = b"".join(struct.pack(">H", t) for t in self.loose)
+    # -- jetons, calcules a la premiere lecture : seule la recherche de signatures s'en sert, pas l'extraction des shaders ni la
+    # lecture d'une fonction (plusieurs secondes par image)
+    @functools.cached_property
+    def text_words(self):
+        n = (self.text_hi - self.text_lo) // 4
+        return struct.unpack(f">{n}I", self.data[self.text_lo:self.text_lo + 4 * n])
+
+    def _tokens(self, token):
+        t = {w: token(w) for w in set(self.text_words)}     # chaque mot distinct une seule fois
+        return [t[w] for w in self.text_words]
+
+    @functools.cached_property
+    def loose(self):
+        return self._tokens(loose_token)
+
+    @functools.cached_property
+    def tight(self):
+        return self._tokens(tight_token)
+
+    @functools.cached_property
+    def loose_bytes(self):
+        return struct.pack(f">{len(self.loose)}H", *self.loose)
 
     def idx(self, addr):
         return (addr - self.base - self.text_lo) // 4
@@ -293,7 +304,8 @@ def load_signatures(sigdir=SIGDIR, exclude=()):
     if os.path.isdir(sigdir):
         for f in sorted(os.listdir(sigdir)):
             if f.endswith(".json"):
-                s = json.load(open(os.path.join(sigdir, f)))
+                with open(os.path.join(sigdir, f), encoding="utf-8") as h:
+                    s = json.load(h)
                 if s["family"] not in exclude:
                     sigs.append(s)
     return sigs
@@ -745,12 +757,10 @@ def learn(img, family, refs_path, section=None):
 def load_image(source, work=None):
     """Chemin d'un .xex (decode par runtime) ou d'une image .bin/.pe deja decodee -> Image."""
     if source.lower().endswith((".bin", ".pe")):
-        xex = None
         cand = os.path.join(os.path.dirname(source), "default.xex")
         return Image(source, xex=cand if os.path.isfile(cand) else None)
-    work = work or tempfile.mkdtemp(prefix="d3dmatch-")
-    path = decode_xex(source, os.path.join(work, "image"))
-    return Image(path, xex=source)
+    with tempfile.TemporaryDirectory(prefix="d3dmatch-") as tmp:     # Image lit tout le fichier : rien a garder
+        return Image(decode_xex(source, os.path.join(work or tmp, "image")), xex=source)
 
 
 def main():

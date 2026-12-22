@@ -4,6 +4,7 @@ Clic de souris : "click:X,Y" (pixels de l'écran ; pour les boîtes de dialogue 
 Touches : noms de keysym X11 (Return, Escape, Right, Left, Up, Down, e, q, Tab...).
 Préfixe "Shift+" accepté. Chaque touche est enfoncée XKEYS_HOLD s (0.15 par défaut, sous le délai de répétition de 400 ms) puis relâchée, 400 ms entre deux."""
 import ctypes
+import os
 import sys
 import time
 
@@ -80,15 +81,22 @@ def click(x, y):
     time.sleep(0.4)
 
 
-for arg in sys.argv[1:]:
+def lit(arg):
+    """« click:X,Y » -> (x, y) ; touche -> codes à enfoncer."""
     if arg.startswith("click:"):
-        click(*[int(v) for v in arg[6:].split(",")])
+        x, y = arg[6:].split(",")
+        return int(x), int(y)
+    return [keycode("Shift_L" if p == "Shift" else p) for p in arg.split("+")]
+
+
+for action in [lit(a) for a in sys.argv[1:]]:   # tout est lu d'abord : une faute n'envoie pas la moitié des touches
+    if isinstance(action, tuple):
+        click(*action)
         continue
-    parts = arg.split("+")
-    codes = [keycode("Shift_L" if p == "Shift" else p) for p in parts]
+    codes = action
     for c in codes:
         send(c, True)
-    time.sleep(float(__import__("os").environ.get("XKEYS_HOLD", "0.15")))
+    time.sleep(float(os.environ.get("XKEYS_HOLD", "0.15")))
     for c in reversed(codes):
         send(c, False)
     time.sleep(0.4)

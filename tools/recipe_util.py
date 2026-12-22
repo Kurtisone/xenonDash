@@ -57,6 +57,22 @@ def write_if_changed(path, text):
         f.write(text)
 
 
+def write_json(path, content):
+    """Ecriture atomique : une coupure ne laisse pas un fichier tronque, relu en erreur a chaque construction suivante."""
+    with open(path + ".tmp", "w") as f:
+        json.dump(content, f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def read_json(path):
+    """Contenu d'un JSON ; None s'il est absent ou illisible."""
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def sync_tree(src, dst, skip=("__pycache__",)):
     """Copie src dans dst en ne touchant que les fichiers dont le contenu differe ; supprime ceux qui n'existent plus."""
     os.makedirs(dst, exist_ok=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Banc visuel du Dashboard 13604 (variante -xam) sous Xvfb + lavapipe, piloté pas à pas.
+"""Banc visuel du Dashboard 13604 sous Xvfb + lavapipe, piloté pas à pas.
 
 Lance le Dashboard comme l'AppImage (rendu natif, XAM recompilé en mode 2, parcours profil XAM), sur un écran
 Xvfb dédié, avec une COPIE du dossier de données et une COPIE de la bibliothèque de jeux (scan du démarrage) : les
@@ -24,11 +24,13 @@ Sous-commandes :
   grep  <nom> <motif>                   nombre de lignes du journal (dash.log + stdout) qui contiennent le motif
   stop  <nom>                           arrête dash puis Xvfb (par PID), indique si dash était encore vivant
   status <nom>
+Code de sortie 1 : start, dash mort pendant le démarrage ; wait, motif absent ou dash arrêté.
 
 Touches du Dashboard (common/src/dash_input.h) : A = Return ou space, B = Escape ou BackSpace, Start = p, Back = Tab,
 LB/RB = 1/3, croix = flèches, Guide = g.
 """
 import argparse
+import errno
 import json
 import os
 import re
@@ -43,6 +45,39 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUILD = os.path.join(ROOT, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
 DEFAULT_RUNS = os.environ.get("XD_BANC_RUNS", os.path.join(ROOT, "work/banc"))
 LVP = "/usr/share/vulkan/icd.d/lvp_icd.json"
+
+
+def copie_creuse(src, dst, *, follow_symlinks=True):
+    """Copie d'un fichier (pour shutil.copytree) qui garde les trous. Les partitions système rejouées (`xdlib_*`, jusqu'à 7 Go)
+    sont presque vides : copiées par shutil.copy2, elles occupent toute leur taille sur le disque."""
+    if not follow_symlinks and os.path.islink(src):
+        return shutil.copy2(src, dst, follow_symlinks=False)
+    st = os.stat(src)
+    if st.st_blocks * 512 >= st.st_size:
+        return shutil.copy2(src, dst)
+    # Lecture sans tampon : os.lseek déplace la position du fichier dans le dos d'un tampon, qui rendait alors les octets d'ailleurs.
+    with open(src, "rb", buffering=0) as e, open(dst, "wb") as s:
+        fin = 0
+        while fin < st.st_size:
+            try:
+                debut = os.lseek(e.fileno(), fin, os.SEEK_DATA)
+            except OSError as ex:
+                if ex.errno != errno.ENXIO:     # ENXIO : plus de données jusqu'à la fin
+                    raise
+                break
+            fin = os.lseek(e.fileno(), debut, os.SEEK_HOLE)
+            e.seek(debut)
+            s.seek(debut)
+            reste = fin - debut
+            while reste:
+                bloc = e.read(min(reste, 1 << 20))
+                if not bloc:
+                    break
+                s.write(bloc)
+                reste -= len(bloc)
+        s.truncate(st.st_size)
+    shutil.copystat(src, dst)
+    return dst
 
 
 def run_dir(name):
@@ -74,13 +109,29 @@ def alive(pid):
         return False
 
 
-def is_ours(pid, marker):
-    """Vrai si le processus pid est bien celui qu'on a lancé (sa ligne de commande contient le marqueur)."""
+def ligne_commande(pid):
+    """Ligne de commande d'un processus, arguments séparés par des espaces ; vide s'il n'existe plus."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return marker.encode() in f.read()
+            return f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
     except OSError:
-        return False
+        return ""
+
+
+def is_ours(pid, marker):
+    """Vrai si le processus pid est bien celui qu'on a lancé (sa ligne de commande contient le marqueur)."""
+    return marker in ligne_commande(pid)
+
+
+def dash_en_cours():
+    """PID des Dashboards qui tournent. Le shell « dash » du système ne compte pas."""
+    r = subprocess.run(["pgrep", "-x", "-r", "R,S,D", "-u", str(os.getuid()), "dash"], capture_output=True, text=True)
+    res = []
+    for p in r.stdout.split():
+        exe = os.path.realpath(f"/proc/{p}/exe")
+        if os.path.basename(exe).startswith("dash") and not exe.startswith(("/usr/bin/", "/bin/")):
+            res.append(int(p))
+    return res
 
 
 def capture(st, label=None):
@@ -132,14 +183,28 @@ def user_library():
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", "library")
 
 
+def etat_xam(d):
+    """{DASH_XAM_STATE: <d>/xam} : état de XAM propre à l'exécution (session.txt, copies du firmware Kinect). Sans lui, un essai relancé
+    par le Dashboard (langue, éditeur d'avatar, jeu) écrivait la session de la vraie installation, ou consommait la sienne. La clé locale
+    y est copiée : elle signe les profils des données. Pas de clé à copier (jamais lancé ici) : {}, le Dashboard crée la sienne."""
+    vrai = os.environ.get("DASH_XAM_STATE") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", "xam")
+    cle = os.path.join(vrai, "local_console.key")
+    if not os.path.isfile(cle):
+        return {}
+    etat = os.path.join(os.path.abspath(d), "xam")
+    os.makedirs(etat, exist_ok=True)
+    shutil.copy2(cle, etat)
+    return {"DASH_XAM_STATE": etat}
+
+
 def cmd_start(a):
     d = run_dir(a.name)
     if os.path.exists(os.path.join(d, "state.json")):
-        st = json.load(open(os.path.join(d, "state.json")))
+        st = load_state(a.name)
         if alive(st.get("dash_pid", -1)) or alive(st.get("xvfb_pid", -1)):
             sys.exit(f"{a.name} tourne encore : banc.py stop {a.name}")
         shutil.rmtree(d)
-    os.makedirs(os.path.join(d, "fb"))
     data = os.path.abspath(a.data)
     build = os.path.abspath(a.build)
     dash = os.path.join(build, getattr(a, "exe", None) or "dash")  # --exe avatar : éditeur d'avatar (dashboards/2.0.13604.0/avatar)
@@ -151,12 +216,16 @@ def cmd_start(a):
             sys.exit(f"absent : {p}")
     if os.path.exists(f"/tmp/.X11-unix/X{a.display}") or os.path.exists(f"/tmp/.X{a.display}-lock"):
         sys.exit(f"l'écran :{a.display} est déjà pris (choisir --display)")
+    os.makedirs(os.path.join(d, "fb"), exist_ok=True)   # après les contrôles : un refus ne laisse pas de dossier sans state.json
     xvfb = subprocess.Popen(["Xvfb", f":{a.display}", "-screen", "0", "1280x720x24", "-nocursor", "-fbdir", os.path.join(d, "fb"), "-nolisten", "tcp"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(50):
         if os.path.exists(os.path.join(d, "fb", "Xvfb_screen0")):
             break
         time.sleep(0.1)
+    else:
+        xvfb.kill()
+        sys.exit(f"Xvfb n'a pas ouvert l'écran :{a.display}")
     env = dict(os.environ)
     env.update({
         "DISPLAY": f":{a.display}",
@@ -182,6 +251,8 @@ def cmd_start(a):
     if os.path.isdir(seed):
         shutil.copytree(seed, lib, symlinks=True)
     env["XENONDASH_LIBRARY_DIR"] = lib
+    if not any(kv.startswith("XDG_DATA_HOME=") for kv in a.env or []):  # --appimage dans un dossier à part : son état y est déjà
+        env.update(etat_xam(d))
     for kv in a.env or []:
         k, _, v = kv.partition("=")
         env[k] = v
@@ -229,11 +300,13 @@ def cmd_start(a):
             print(f"dash a quitté pendant le démarrage (code {p.poll()})")
             break
         time.sleep(1)
-    if alive(p.pid):
+    vivant = alive(p.pid)
+    if vivant:
         focus(st)
         time.sleep(3)
     capture(st)
     save_state(a.name, st)
+    return 0 if vivant else 1
 
 
 def cmd_keys(a):
@@ -242,10 +315,11 @@ def cmd_keys(a):
         print("attention : dash ne tourne plus")
     env = display_env(st)  # xkeys.py donne lui-même le focus à la fenêtre du haut
     env["XKEYS_HOLD"] = env.get("XKEYS_HOLD", "0.12")
-    subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools/xkeys.py")] + a.keys, env=env, timeout=120)
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools/xkeys.py")] + a.keys, env=env, timeout=120)
     time.sleep(a.pause)
     capture(st)
     save_state(a.name, st)
+    return r.returncode
 
 
 def cmd_shot(a):
@@ -276,12 +350,13 @@ def cmd_wait(a):
             for line in chunk.decode("utf-8", "replace").splitlines():
                 if rx.search(line):
                     print(f"trouvé après {a.timeout - (t_end - time.time()):.0f} s : {line[:200]}")
-                    return
+                    return 0
         if not alive(st["dash_pid"]):
             print("dash a quitté")
-            return
+            return 1
         time.sleep(1)
     print(f"motif absent après {a.timeout} s")
+    return 1
 
 
 def thread_ticks(pid):
@@ -354,9 +429,8 @@ def relaunched_pids(st):
     for e in os.listdir("/proc"):
         if not e.isdigit() or int(e) in (me, st["dash_pid"], st["xvfb_pid"]):
             continue
+        cmd = ligne_commande(e)
         try:
-            with open(f"/proc/{e}/cmdline", "rb") as f:
-                cmd = f.read().decode("utf-8", "replace")
             with open(f"/proc/{e}/environ", "rb") as f:
                 env = f.read().decode("utf-8", "replace")
         except OSError:
@@ -373,7 +447,7 @@ def cmd_stop(a):
     # Dashboard relancé par le superviseur après un titre natif : d'abord le shell superviseur (sinon il relancerait le Dashboard),
     # puis les processus restants.
     kids = relaunched_pids(st)
-    for pid in sorted(kids, key=lambda p: 0 if "sh -c" in open(f"/proc/{p}/cmdline", "rb").read().decode("utf-8", "replace") else 1):
+    for pid in sorted(kids, key=lambda p: "sh -c" not in ligne_commande(p)):
         try:
             os.kill(pid, signal.SIGKILL)
             was = True
@@ -439,7 +513,7 @@ def main():
     p.add_argument("name")
     p.set_defaults(fn=cmd_status)
     a = ap.parse_args()
-    a.fn(a)
+    sys.exit(a.fn(a) or 0)
 
 
 if __name__ == "__main__":

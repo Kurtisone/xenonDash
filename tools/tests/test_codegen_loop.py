@@ -6,9 +6,11 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import codegen_loop
+import func_discover
 import recipe_build
 
 BASE = 0x82000000
@@ -45,6 +47,46 @@ class Closure(unittest.TestCase):
     def test_outside_text_ignored(self):
         got = codegen_loop.close_continuations(image([BLR]), BASE, {BASE + 0x100: BASE}, set(), BASE, BASE + 4)
         self.assertEqual(got, {})
+
+
+class FalsePositive(unittest.TestCase):
+    """Un candidat statique qui casse le codegen, que l'etape 2 repropose : la boucle converge sans lui et garde les candidats sains."""
+
+    def run_loop(self, named):
+        bad, good = BASE + 8, [BASE + 16, BASE + 24]
+        with tempfile.TemporaryDirectory() as d:
+            gen, over, init = f"{d}/gen", f"{d}/auto.toml", f"{d}/gen/init.cpp"
+            os.makedirs(gen)
+            runtime = f"{d}/runtime"        # faux codegen : echoue si le candidat fautif est declare, sinon ecrit les fonctions declarees
+            with open(runtime, "w") as f:
+                f.write(f"#!/bin/sh\nif grep -q '^0x{bad:08X} ' {over}; then echo 'erreur {'0x%08X' % bad if named else 'interne'}'; exit 1; fi\n"
+                        f"sed -n 's/^0x\\([0-9A-F]*\\) = .*/{{ 0x\\1, sub_\\1 }},/p' {over} > {init}\n")
+            os.chmod(runtime, 0o755)
+            os.makedirs(f"{d}/tools")
+            with open(f"{d}/tools/find_ptr_funcs.py", "w") as f:    # repropose tout ce que init.cpp ne contient pas
+                f.write(f"import sys\ninit = open(sys.argv[3]).read()\nfor a in {[bad] + good}:\n"
+                        "    if '0x%08X, ' % a not in init: print('0x%08X = {}  # ref 0x83000000' % a)\n")
+            with open(f"{d}/tools/filter_inside.py", "w") as f:
+                f.write("import sys\nprint(open(sys.argv[2]).read())\n")
+            img = mock.Mock(path="x", base=BASE, data=image([BLR] * 64), sections={}, thunks={})
+            with mock.patch.object(codegen_loop, "TOOLS", f"{d}/tools"), mock.patch.object(func_discover, "code_range", lambda i: (BASE, BASE + 256)), \
+                    mock.patch.object(func_discover, "discover", lambda i: {a: ("data", 0x83000000) for a in [bad] + good}):
+                stats = codegen_loop.run_loop(runtime, d, d, "m.toml", gen, "init.cpp", img, over, d, log=lambda m: None)
+            with open(over) as f:
+                declared = f.read()
+        return stats, [a for a in good if f"0x{a:08X} = " in declared], f"0x{bad:08X} = " in declared
+
+    def test_named(self):
+        stats, kept, bad = self.run_loop(named=True)
+        self.assertFalse(bad)
+        self.assertEqual(kept, [BASE + 16, BASE + 24])
+        self.assertEqual(stats["iterations"], 2)
+
+    def test_unnamed(self):
+        """Erreur sans adresse : le palier part, revient, casse encore ; la boucle converge quand meme."""
+        stats, _, bad = self.run_loop(named=False)
+        self.assertFalse(bad)
+        self.assertEqual(stats["iterations"], 4)
 
 
 class RuntimeCalls(unittest.TestCase):

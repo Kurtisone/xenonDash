@@ -13,6 +13,9 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
             --tout : Python + tous les parcours ; --runtime : tests catch2
   banc      parcours, états et essais à la main (tools/banc_suite.py : liste, donnees, joue, refs, shaders, init)
   run       lance le Dashboard (Xvfb + lavapipe, copie des données) via tools/banc.py, capture PNG, arrêt
+  radv      lance le Dashboard sous weston headless + RADV (GPU réel) : mémoire, CPU, capture ; --appimage : l'AppImage construite
+  kinect-check  essai du capteur sans Dashboard (tools/kinect/kinect_probe)
+  deck-report   checklist Deck : journal de session -> rapport ; rapport .json -> tableau de docs/REPRISE.md
   png       convertit une capture PPM ou XWD en PNG (tools/ppm2png.py)
   log       résume un journal dash.log (erreurs, gels, squelettes, présentations) en ~30 lignes
   clean     arrête les processus de test, supprime les temporaires (--dry-run pour simuler)
@@ -69,9 +72,16 @@ def sh_silencieux(cmd, aff, cwd, check, env):
     """XD_QUIET=1 : sortie complète dans out/xd/<outil>-<heure>.log ; écran = 1 ligne, + erreurs et fin si échec."""
     dossier = os.path.join(RACINE, "out", "xd")
     os.makedirs(dossier, exist_ok=True)
-    journal = os.path.join(dossier, f"{os.path.basename(cmd[0])}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+    base = os.path.join(dossier, f"{os.path.basename(cmd[0])}-{time.strftime('%Y%m%d-%H%M%S')}")
     debut = time.time()
-    with open(journal, "w", encoding="utf-8", errors="replace") as f:
+    for n in range(1, 100):     # deux commandes dans la même seconde : chacune son journal
+        journal = base + (f"-{n}" if n > 1 else "") + ".log"
+        try:
+            f = open(journal, "x", encoding="utf-8", errors="replace")
+            break
+        except FileExistsError:
+            pass
+    with f:
         f.write(f"$ {aff}\n")
         f.flush()
         r = subprocess.run(cmd, cwd=cwd or RACINE, text=True, env=env, stdout=f, stderr=subprocess.STDOUT)
@@ -99,8 +109,10 @@ def racine_principale():
 
 
 def pids(nom):
+    """PID des processus de test de ce nom. Le shell « dash » du système et le weston d'une session réelle ne comptent pas."""
     r = subprocess.run(["pgrep", "-x", nom, "-u", str(os.getuid())], capture_output=True, text=True)
-    return [int(x) for x in r.stdout.split()]
+    return [int(x) for x in r.stdout.split() if not (nom in ("dash", "weston") and
+            os.path.realpath(f"/proc/{x}/exe").startswith(("/usr/bin/", "/bin/")))]
 
 
 def sha256(chemin):
@@ -215,6 +227,9 @@ def c_build(a):
 
 
 def c_appimage(a):
+    inconnus = [x for x in a.extra if x not in ("--no-strip", "--no-build-tools", "--no-toolchain")]
+    if inconnus:       # avant la construction, pas un quart d'heure après
+        erreur(f"arguments inconnus : {' '.join(inconnus)}")
     if not a.no_build:
         c_build(a)
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")
@@ -274,6 +289,14 @@ def c_banc(a):
     sys.exit(subprocess.run([sys.executable, os.path.join(ICI, "banc_suite.py")] + a.args, cwd=RACINE).returncode)
 
 
+def copie_donnees(ref, dest):
+    """Copie fraîche d'un instantané de données (liens et trous des fichiers gardés)."""
+    sys.path.insert(0, ICI)
+    import banc
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(ref, dest, symlinks=True, copy_function=banc.copie_creuse)
+
+
 def c_run(a):
     base = racine_principale()
     ref = a.data_ref or os.path.join(base, "work/banc/refs", VERSION, "donnees")
@@ -290,19 +313,25 @@ def c_run(a):
     else:
         if pids("dash"):
             erreur("un dash tourne déjà (OOM, touches mal adressées) : `tools/xd clean`")
-        shutil.rmtree(donnees, ignore_errors=True)
-        shutil.copytree(ref, donnees, symlinks=True)
+        copie_donnees(ref, donnees)
     cmd = banc + ["start", a.nom, "--data", donnees, "--boot", str(a.secs)]
     for e in a.env:
         cmd += ["--env", e]
-    sh(cmd, dry=a.dry_run)
+    rc = sh(cmd, dry=a.dry_run, check=False)
     png = os.path.join(runs, a.nom, f"{a.nom}_0.png")
     if a.dry_run:
         return
-    if a.out and os.path.exists(png):
-        shutil.copy2(png, a.out)
-        png = a.out
-    print(f"capture : {png}")
+    if not os.path.exists(png):
+        print("capture : aucune")
+    else:
+        if a.out:
+            shutil.copy2(png, a.out)
+            png = a.out
+        print(f"capture : {png}")
+    if rc:  # dash mort au démarrage (journaux dans le dossier de l'exécution), ou refus de banc.py
+        if os.path.exists(os.path.join(runs, a.nom, "state.json")):
+            sh(banc + ["stop", a.nom], check=False)
+        erreur(f"le Dashboard n'a pas démarré : journaux dans {os.path.join(runs, a.nom)}")
     if not a.keep:
         sh(banc + ["stop", a.nom], check=False)
     else:
@@ -321,6 +350,10 @@ def c_radv(a):
             cmd_ai += ["--appimage", a.appimage]
         if a.out:
             cmd_ai += ["--out", a.out]
+        for e in a.env:
+            cmd_ai += ["--env", e]
+        if a.audio:
+            erreur("--audio n'existe pas avec --appimage (le son de l'AppImage n'est pas capturé)")
         sh(cmd_ai)
         return
     base = racine_principale()
@@ -336,8 +369,7 @@ def c_radv(a):
     dossier = os.path.join(runs, a.nom)
     donnees = os.path.join(runs, f"{a.nom}-donnees")
     shutil.rmtree(dossier, ignore_errors=True)
-    shutil.rmtree(donnees, ignore_errors=True)
-    shutil.copytree(ref, donnees, symlinks=True)
+    copie_donnees(ref, donnees)
     env = dict(e.partition("=")[::2] for e in a.env)
     radv.lance(RACINE, dash_dir, donnees, a.secs, a.audio, env, a.out, dossier)
 
@@ -349,7 +381,7 @@ def c_png(a):
 def c_log(a):
     if not os.path.isfile(a.fichier):
         erreur(f"journal introuvable : {a.fichier}")
-    n = lignes = erreurs = critiques = swaps = lancements = 0
+    lignes = erreurs = critiques = swaps = lancements = 0
     err, gel, nui, ngpu, kin = {}, [], [], [], []
     # Kinect / micros / lancements / modules : lignes clés seulement (le reste se cherche avec grep)
     kin_re = re.compile(r"\[kinect\] (énumération|USB :|audio :|micro :|XAudio|paquet NATAL|XAM : machine|XAM état 12|capteur)"
@@ -464,10 +496,31 @@ def c_clean(a):
         if any(x in p.split(os.sep) for x in ("work", "firmware")) or p.startswith(os.path.expanduser("~/XenonDash")):
             continue
         print(f"{'[simulation] ' if a.dry_run else ''}suppression {p}")
-        if not a.dry_run:
+        if a.dry_run:
+            continue
+        if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)
+        else:
+            os.remove(p)
     if not cibles:
         print("rien à supprimer")
+
+
+def travail_en_cours(chem):
+    """Vrai si ce worktree a des fichiers modifiés ou nouveaux, ou si git ne peut pas le dire (dossier déjà effacé : faux)."""
+    if not os.path.isdir(chem):
+        return False
+    r = subprocess.run(["git", "-C", chem, "status", "--porcelain"], capture_output=True, text=True)
+    return bool(r.returncode or r.stdout.strip())
+
+
+RENDU = ("ngpu_core/", "native_gpu/", "xenosrecomp/", "runtime/")   # changent l'image ou le squelette Kinect sans qu'un test rapide le voie
+
+
+def rappel_banc(fichiers):
+    """Parcours du banc à lancer avant de pousser ces fichiers (chaîne vide : aucun)."""
+    touches = [d for d in RENDU if any(f.startswith(d) for f in fichiers)]
+    return f"rappel : {' '.join(touches)} modifié, à passer au banc : `tools/xd test --suite menus squelette`" if touches else ""
 
 
 def c_sync(a):
@@ -492,6 +545,9 @@ def c_sync(a):
     ahead = git("rev-list", "--count", "origin/main..HEAD")
     print(f"{cur} : {ahead} commit(s) devant origin/main")
     if int(ahead):
+        rappel = rappel_banc(git("diff", "--name-only", "origin/main...HEAD").splitlines())
+        if rappel:
+            print(rappel)
         # ce qui part sur main passe d'abord les tests rapides (échec : rien n'est poussé)
         sh([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"], dry=dry)
         sh(["git", "push", "origin", "HEAD:main"], dry=dry)
@@ -516,6 +572,9 @@ def c_sync(a):
         if not chem or chem in (base, RACINE) or "locked" in d:
             continue
         if br and subprocess.run(["git", "merge-base", "--is-ancestor", br, "origin/main"], cwd=RACINE).returncode == 0:
+            if travail_en_cours(chem):      # « --force » (sous-modules, assets) l'effacerait aussi
+                print(f"worktree laissé, travail non commité : {chem}")
+                continue
             sh(["git", "worktree", "remove", "--force", chem], dry=dry)
             sh(["git", "branch", "-D", br], check=False, dry=dry)
     sh(["git", "worktree", "prune"], dry=dry)
@@ -551,7 +610,8 @@ def c_worktree(a):
             sh(["cp", "-al", src, dst], dry=a.dry_run)
     if not a.no_submodules:
         sh(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], cwd=chem if not a.dry_run else base, dry=a.dry_run)
-        sh([sys.executable, os.path.join(ICI, "sous_modules.py")], cwd=chem if not a.dry_run else base, dry=a.dry_run)
+        # celui du worktree : le script allège les sous-modules du dépôt où il se trouve, quel que soit le dossier courant
+        sh([sys.executable, os.path.join(chem, "tools", "sous_modules.py")], cwd=chem if not a.dry_run else base, dry=a.dry_run)
     if a.dry_run:
         print(f"[simulation] reprise du runtime construit et du code généré de {base}")
     elif not a.no_submodules:  # l'empreinte du générateur comprend les sous-modules
@@ -584,7 +644,8 @@ def main():
     p = cmd("appimage", c_appimage, "AppImage : build, make_appimage.sh, copie, sha256", dry=True)
     p.add_argument("--no-build", action="store_true", help="sans recompiler le Dashboard")
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
-    p.add_argument("extra", nargs="*", help="options de make_appimage.sh (--no-build-tools, ...)")
+    p.set_defaults(extra=[], reste="extra")
+    p.epilog = "Toute autre option va à make_appimage.sh (--no-build-tools, --no-strip...)."
     p = cmd("test", c_test, "tests Python rapides ; --suite banc visuel ; --runtime tests du runtime")
     p.add_argument("--suite", action="store_true")
     p.add_argument("--tout", action="store_true", help="tests Python puis tous les parcours du banc")
@@ -623,7 +684,11 @@ def main():
     p = cmd("worktree", c_worktree, "worktree jetable avec assets et sous-modules", dry=True)
     p.add_argument("nom")
     p.add_argument("--no-submodules", action="store_true")
-    a = ap.parse_args()
+    a, reste = ap.parse_known_args()
+    if getattr(a, "reste", None):
+        a.extra = [x for x in reste if x != "--"]
+    elif reste:
+        ap.error(f"arguments inconnus : {' '.join(reste)}")
     if a.quiet:
         os.environ["XD_QUIET"] = "1"
     if not a.cmd:

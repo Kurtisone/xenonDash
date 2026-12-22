@@ -6,11 +6,9 @@ Lancer : python3 -m unittest discover -s tools/tests -p 'test_library_*.py'   (d
 """
 import json
 import os
-import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 import unittest
@@ -125,6 +123,45 @@ class Scan(tf.TmpCase):
         r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HERE), "game_library.py"), "list"],
                            capture_output=True, text=True, env=env)
         self.assertIn("Trials Fusion", r.stdout)
+
+
+class Relecture(tf.TmpCase):
+    """Un fichier illisible n'arrête pas l'inventaire, et ce qui est corrigé ensuite est relu."""
+
+    def setUp(self):
+        super().setUp()
+        self.games, self.out = os.path.join(self.tmp, "Games"), os.path.join(self.tmp, "out")
+        os.makedirs(self.games)
+
+    def test_nom_dans_un_autre_encodage(self):
+        tf.wfile(os.path.join(os.fsencode(self.games), b"lisez\xe9.nfo"), b"x")
+        d = os.path.join(self.games, "Jeu")
+        os.makedirs(d)
+        tf.wfile(os.path.join(d, "default.xex"), tf.xex_factice())
+        lib = gl.scan(self.games, self.out)
+        self.assertEqual(list(lib["games"]), ["41420001"])
+        self.assertEqual([e["source"] for e in lib["errors"]], [os.path.join(self.games, "lisez\ufffd.nfo")])
+
+    def test_data_copie_apres_l_en_tete(self):
+        img, hdr = os.path.join(self.tmp, "img.bin"), os.path.join(self.games, "0123456789ABCDEF")
+        with open(img, "wb") as o:
+            tf.write_xdvdfs(o, {"default.xex": tf.xex_factice()})
+        data = tf.write_god(hdr, img)
+        os.rename(data, data + ".ailleurs")
+        os.rename(data + ".ailleurs", os.path.join(self.tmp, "data"))
+        self.assertEqual(len(gl.scan(self.games, self.out)["errors"]), 1)
+        os.rename(os.path.join(self.tmp, "data"), data)
+        lib = gl.scan(self.games, self.out)
+        self.assertEqual((lib["errors"], list(lib["games"])), ([], ["41420001"]))
+
+    def test_default_xex_en_capitales_encore_en_copie(self):
+        d = os.path.join(self.games, "Jeu")
+        os.makedirs(d)
+        x = os.path.join(d, "Default.xex")
+        tf.wfile(x, tf.xex_factice()[:0x40] + bytes(0x40))
+        self.assertEqual(gl.scan(self.games, self.out)["games"], {})
+        tf.wfile(x, tf.xex_factice())
+        self.assertEqual(list(gl.scan(self.games, self.out)["games"]), ["41420001"])
 
 
 class Init(tf.TmpCase):

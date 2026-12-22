@@ -8,9 +8,10 @@ Mesures : RSS, fils les plus actifs (CPU), capture PNG. Pilotage : mode session 
 DASH_TEST_PAD_FIFO, pour un jeu : parcours manette sous weston + RADV) ; sinon pas de pilotage (banc.py : Xvfb + lavapipe).
 """
 import argparse
-import json
 import array
+import errno
 import glob
+import json
 import math
 import os
 import shutil
@@ -21,6 +22,8 @@ import tempfile
 import time
 import urllib.request
 import wave
+
+from banc import etat_xam
 
 PAQUETS = ["weston", "libinput", "libevdev", "mtdev", "libwacom", "seatd", "libunwind", "lua", "libgudev", "pulseaudio"]
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "xenondash", "radv")
@@ -67,7 +70,8 @@ def installe():
         open(keyring, "wb").write(r.stdout)
     if not gpgv:
         print("radv : gpgv ou trousseau pacman absent, signatures NON vérifiées")
-    for u in _urls(db):
+    urls = _urls(db)
+    for u in urls:
         nom = u.rsplit("/", 1)[1]
         dest = os.path.join(pk, nom)
         if not os.path.exists(dest):
@@ -86,7 +90,13 @@ def installe():
                 os.replace(dest + ".part", dest)
     shutil.rmtree(RACINE_PKG, ignore_errors=True)
     os.makedirs(RACINE_PKG)
+    voulus = {u.rsplit("/", 1)[1] for u in urls}
     for f in sorted(glob.glob(os.path.join(pk, "*.pkg.tar.zst"))):
+        if os.path.basename(f) not in voulus:       # version précédente : mêlée à la nouvelle, weston chargeait les modules de l'autre
+            for vieux in (f, f + ".sig"):
+                if os.path.exists(vieux):
+                    os.remove(vieux)
+            continue
         subprocess.run(["bsdtar", "-xf", f, "-C", RACINE_PKG, "--exclude=.PKGINFO", "--exclude=.MTREE", "--exclude=.BUILDINFO", "--exclude=.INSTALL"],
                        check=False, capture_output=True)
     if not prêt():
@@ -95,10 +105,12 @@ def installe():
 
 
 def _env_weston():
-    w = RACINE_PKG
-    mods = [f for d in ("usr/lib/libweston-15", "usr/lib/weston") for f in glob.glob(os.path.join(w, d, "*.so"))]
+    lib = os.path.join(RACINE_PKG, "usr/lib")
+    dossiers = [d for d in glob.glob(os.path.join(lib, "libweston-*")) if os.path.isdir(d)]     # libweston-15, -17... selon la version
+    dossiers.append(os.path.join(lib, "weston"))
+    mods = [f for d in dossiers for f in glob.glob(os.path.join(d, "*.so"))]
     return {
-        "LD_LIBRARY_PATH": ":".join(os.path.join(w, "usr/lib") + s for s in ("", "/weston", "/libweston-15")),
+        "LD_LIBRARY_PATH": ":".join([lib] + dossiers),
         "WESTON_MODULE_MAP": "".join(f"{os.path.basename(m)}={m};" for m in mods),
     }
 
@@ -183,7 +195,7 @@ def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
         env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV,
                    DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam", XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12",
                    XENONDASH_LIBRARY_DIR=os.path.join(dossier, "bibliotheque"), DASH_AUDIO="nop",
-                   LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"))
+                   LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"), **etat_xam(dossier))
         os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
         parec = None
         wav = os.path.join(dossier, "audio.wav")
@@ -250,22 +262,37 @@ def _lit(nom):
     d, f = _etat(nom)
     if not os.path.exists(f):
         erreur(f"pas de session {nom} (radv.py sess start)")
-    return d, json.load(open(f))
+    with open(f) as e:
+        return d, json.load(e)
+
+
+def _processus(variable):
+    """[(instant de départ, pid)] des processus dont l'environnement contient « NOM=valeur », les plus anciens d'abord."""
+    cle, trouvés = variable.encode(), []
+    for p in os.listdir("/proc"):
+        if not p.isdigit() or int(p) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{p}/environ", "rb") as e:
+                if cle not in e.read().split(b"\0"):
+                    continue
+            with open(f"/proc/{p}/stat") as e:
+                trouvés.append((int(e.read().rsplit(")", 1)[1].split()[19]), int(p)))
+        except OSError:
+            pass
+    return sorted(trouvés)
 
 
 def _pid_jeu(st):
     """Processus (dash, puis jeu relancé) de la session : celui dont l'environnement porte le tube ; le plus récent."""
-    cle = f"DASH_TEST_PAD_FIFO={st['fifo']}".encode()
-    trouvés = []
-    for p in os.listdir("/proc"):
-        if not p.isdigit():
-            continue
-        try:
-            if cle in open(f"/proc/{p}/environ", "rb").read().split(b"\0"):
-                trouvés.append((int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[19]), int(p)))
-        except OSError:
-            pass
-    return max(trouvés)[1] if trouvés else None
+    trouvés = _processus(f"DASH_TEST_PAD_FIFO={st['fifo']}")
+    return trouvés[-1][1] if trouvés else None
+
+
+def _de_la_session(st):
+    """Tous les processus de la session (weston, dash, superviseur, jeu), par leur dossier XDG_RUNTIME_DIR propre à elle : un PID
+    retenu dans radv-session.json peut, après un redémarrage, appartenir à un autre programme."""
+    return [p for _, p in _processus(f"XDG_RUNTIME_DIR={st['rt']}")]
 
 
 def _vivant(pid):
@@ -275,18 +302,26 @@ def _vivant(pid):
 def sess_start(a):
     if not prêt():
         installe()
-    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     d, f = _etat(a.nom)
-    if os.path.exists(f) and any(_vivant(p) for p in json.load(open(f))["pids"]):
+    if os.path.exists(f) and _de_la_session(_lit(a.nom)[1]):
         erreur(f"la session {a.nom} tourne encore (radv.py sess stop {a.nom})")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     rt = tempfile.mkdtemp(prefix="xdradv-", dir="/run/user/%d" % os.getuid() if os.path.isdir("/run/user/%d" % os.getuid()) else None)
     os.chmod(rt, 0o700)
     base = dict(os.environ, XDG_RUNTIME_DIR=rt)
-    socket = "wl-xdradv"
-    fifo = os.path.join(rt, "pad")
-    pids = []
+    st = dict(rt=rt, socket="wl-xdradv", fifo=os.path.join(rt, "pad"), pids=[], log=os.path.join(d, "dash.log"),
+              out=os.path.join(d, "out.log"), data=os.path.abspath(a.data), shots=0)
+    try:
+        _demarre_session(a, d, f, st, base)
+    except BaseException:       # délai dépassé, Ctrl-C : ni weston ni dash ne restent derrière
+        sess_stop(a, st)
+        raise
+
+
+def _demarre_session(a, d, f, st, base):
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rt, socket, fifo, pids, log, data = (st[k] for k in ("rt", "socket", "fifo", "pids", "log", "data"))
 
     def démarre(argv, env, log, **kw):
         p = subprocess.Popen(argv, env=env, stdout=open(os.path.join(d, log), "wb"), stderr=subprocess.STDOUT, start_new_session=True, **kw)
@@ -297,29 +332,42 @@ def sess_start(a):
     démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280", "--height=720",
              "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
     _attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
-    data = os.path.abspath(a.data)
     env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV, DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam",
                XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12", DASH_AUDIO="nop", DASH_TEST_PAD_FIFO=fifo,
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1", XENONDASH_AUTOSCAN="1",
                XENONDASH_GAMES_DIR=os.path.expanduser(os.environ.get("XENONDASH_GAMES_DIR", "~/XenonDash/Games")),
-               XENONDASH_LIBRARY_DIR=os.path.join(d, "bibliotheque"), LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"))
+               XENONDASH_LIBRARY_DIR=os.path.join(d, "bibliotheque"), LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"),
+               **etat_xam(d))
     os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v
     build = os.path.join(racine, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
-    log = os.path.join(d, "dash.log")
     dash = démarre([os.path.join(build, "dash"), f"--game_data_root={data}", f"--log_file={log}", "--log_flush_interval=1"], env, "out.log", cwd=data)
-    st = dict(rt=rt, socket=socket, fifo=fifo, pids=pids, log=log, out=os.path.join(d, "out.log"), data=data, shots=0)
-    json.dump(st, open(f, "w"))
+    with open(f, "w") as e:
+        json.dump(st, e)
     _attend(lambda: os.path.exists(fifo), 60, "tube de manette")
     time.sleep(0.5)
     sess_pad(argparse.Namespace(nom=a.nom, cmds=["attach"], pause=0.5))
     print(f"session {a.nom} : dash pid {dash.pid}, tube {fifo}")
 
 
-def _ecrit(fifo, lignes):
-    with open(fifo, "w") as t:
+def _ecrit(fifo, lignes, délai=10):
+    """Écrit dans le tube de la manette. Sans lecteur (dash ou jeu mort), une ouverture simple attendrait sans fin ; le jeu qui
+    prend la suite du Dashboard met quelques secondes à rouvrir le tube."""
+    fin = time.time() + délai
+    while True:
+        try:
+            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError as e:
+            if e.errno not in (errno.ENXIO, errno.ENOENT):
+                raise
+            if time.time() > fin:
+                erreur(f"personne ne lit la manette virtuelle depuis {délai} s : dash ou le jeu est arrêté")
+            time.sleep(0.2)
+    os.set_blocking(fd, True)
+    with os.fdopen(fd, "w") as t:
         for l in lignes:
             t.write(l + "\n")
             t.flush()
@@ -376,24 +424,20 @@ def sess_grep(a):
     sys.exit(subprocess.run(["grep", "-a"] + a.args + [st["log"], st["out"]]).returncode)
 
 
-def sess_stop(a):
-    d, st = _lit(a.nom)
-    pid = _pid_jeu(st)
-    tous = list(st["pids"]) + ([pid] if pid else [])
-    for p in reversed(tous):
-        try:
-            os.killpg(p, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            try:
-                os.kill(p, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-    time.sleep(3)
-    for p in tous:
-        try:
-            os.kill(p, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+def sess_stop(a, st=None):
+    st = st or _lit(a.nom)[1]
+    # Les plus anciens d'abord : le superviseur (sh) part avant le jeu qu'il surveille, sinon il relancerait le Dashboard.
+    for sig, délai in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+        fin = time.time() + délai
+        while (tous := _de_la_session(st)) and time.time() < fin:
+            for p in tous:
+                try:
+                    os.kill(p, sig)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.5)
+    if tous:
+        erreur(f"processus encore vivants : {tous}")
     shutil.rmtree(st["rt"], ignore_errors=True)
     print(f"session {a.nom} arrêtée")
 
@@ -429,5 +473,7 @@ if __name__ == "__main__":
         p.set_defaults(f=sess_stop)
         a = ap.parse_args(sys.argv[2:])
         a.f(a)
+    elif len(sys.argv) > 1:
+        sys.exit("usage : radv.py (installe weston et pulseaudio) | radv.py sess -h ; un essai simple : tools/xd radv")
     else:
         installe()

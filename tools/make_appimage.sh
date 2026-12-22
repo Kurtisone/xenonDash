@@ -73,7 +73,7 @@ A=$R/work/appimage/AppDir-$V
 rm -rf "$A"
 mkdir -p "$A/usr/bin" "$A/usr/share/xenondash/tools"
 cp "$BIN" "$A/usr/bin/dash"
-# Éditeur d'avatar (2e exécutable, dashboards/<version sans -xam>-avatar) : même dossier de build, mêmes libdash_*.so (octet pour octet
+# Éditeur d'avatar (2e exécutable, dashboards/<version>/avatar) : même dossier de build, mêmes libdash_*.so (octet pour octet
 # ceux du Dashboard : le chargeur les cherche à côté de l'exécutable). Le superviseur le relance par l'AppImage (XENONDASH_EXE=avatar).
 # AVATAR_BIN=<chemin> : exécutable de l'éditeur d'avatar pris ailleurs (build hors de l'arbre).
 AV=${AVATAR_BIN:-$R/dashboards/$V/avatar/out/build/$BUILD/avatar}
@@ -157,9 +157,6 @@ if [ $BUILD_TOOLS = 1 ]; then
   # shader_common.h des sources ; le Deck régénérait alors ses shaders avec lui (10/12 : 80 SPIR-V de dash/dashnui sur 288
   # différents, dont CE950F3EB8C7788D, passes du cadre Kinect du menu → cadre noir).
   bash "$R/tools/build_xenosrecomp.sh" >&2 || { echo "construction de XenosRecomp impossible (tools/build_xenosrecomp.sh)" >&2; exit 1; }
-  for need in xenosrecomp/build/XenosRecomp/XenosRecomp; do
-    [ -e "$R/$need" ] || { echo "manquant : $need (voir tools/build_xenosrecomp.sh) ; --no-build-tools pour s'en passer" >&2; exit 1; }
-  done
   cp "$R"/tools/*.py "$S/tools/"
   for d in $TOOLS_DIRS; do cp -a "$R/tools/$d" "$S/tools/"; done
   for d in $ROOT_DIRS; do cp -a "$R/$d" "$S/"; done

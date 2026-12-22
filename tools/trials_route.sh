@@ -31,7 +31,9 @@ done
 
 debut=$SECONDS
 echo "[route] start $nom"
+# Une session du même nom encore ouverte (--keep) fait échouer « start » : elle n'est pas à nous, le trap ne se pose qu'après.
 sess start "$nom" --data "$donnees" "${envs[@]}"
+trap '[ "$garde" = 1 ] || sess stop "$nom" || true' EXIT   # aussi en cas d'échec : une session oubliée fausse les mesures suivantes
 sleep 40
 
 # Dashboard sur « My Xbox » : pas de up.
@@ -46,7 +48,6 @@ relance=0
 until pgrep -x xdgame >/dev/null 2>&1; do
     if [ "$attente" -ge "${XD_ROUTE_WAIT:-420}" ]; then
         echo "[route] ECHEC : pas de processus xdgame après ${XD_ROUTE_WAIT:-420} s" >&2
-        sess stop "$nom" || true
         exit 1
     fi
     if [ "$relance" = 0 ] && [ -n "$journal" ] && grep -q -- "${XD_ROUTE_READY:-est prêt : sélectionnez}" "$journal" 2>/dev/null; then
@@ -78,5 +79,4 @@ fi
 # scène la plus reproductible d'une exécution à l'autre (XD_ROUTE_SETTLE = secondes, 0 = capture tout de suite).
 sleep "${XD_ROUTE_SETTLE:-50}"
 sess shot "$nom" route
-[ "$garde" = 1 ] || sess stop "$nom"
 echo "[route] fin en $((SECONDS - debut)) s"

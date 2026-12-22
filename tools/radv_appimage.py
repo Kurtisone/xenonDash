@@ -18,6 +18,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import banc  # noqa: E402
 import radv  # noqa: E402
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -69,7 +70,7 @@ def main():
     lancés, résultat, png = [], 2, None
     try:
         données = os.path.join(tmp, "data")
-        shutil.copytree(a.data, os.path.join(données, VERSION), symlinks=True)
+        shutil.copytree(a.data, os.path.join(données, VERSION), symlinks=True, copy_function=banc.copie_creuse)
         home = os.path.join(tmp, "home")
         os.makedirs(os.path.join(home, "tmp"))
         socket = "wl-xdradvai"

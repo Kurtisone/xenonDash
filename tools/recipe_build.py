@@ -9,10 +9,12 @@ cache `$XDG_DATA_HOME/xenondash/games/<TitleID>/<cle>/` (defaut ~/.local/share).
   recipe_build.py identify <default.xex>                identifie le XEX (TitleID, version, hachage de l'image decodee)
   recipe_build.py build    <default.xex|dossier|iso> [--force] [--stages a,b,...]   construit (ou reutilise) le cache
   recipe_build.py status   <default.xex|dossier|iso>    etat du cache (build.ok, cle, chemin, commande de lancement)
-  recipe_build.py launch-info <TitleID> --source ...    JSON : commande + cwd du jeu construit (pour games.toml)
-  recipe_build.py clean    <TitleID> [--all]            supprime le cache du jeu
+  recipe_build.py launch-info <default.xex|dossier|iso> JSON : commande + cwd du jeu construit, `built` (pour le Dashboard)
+  recipe_build.py clean    <TitleID> [--all]            supprime le cache du jeu ; --all : aussi l'image extraite (`sources/`)
 
 Etapes : identify, prepare, extract, scaffold, codegen, shaders, compile.
+`status` et `launch-info` repondent vite : d'une image non extraite, ils ne lisent que default.xex (le Dashboard les arrete apres
+120 s) ; l'extraction complete est l'etape `extract` de la construction.
 La progression est ecrite dans `<cache>/progress.json` (et en lignes `[recipe] ...` sur la sortie) pour le Dashboard.
 Format de la recette et flux : docs/jeux.md et docs/technique.md.
 """
@@ -27,7 +29,6 @@ import struct
 import subprocess
 import sys
 import time
-import threading
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,9 +36,11 @@ import codegen_loop
 import d3d_match
 import func_discover
 import runtime as xd_runtime
+import xcontainer
 from recipe_profiles import AFTER_ROLES, gen_d3d_profile, gen_generic_profile  # noqa: F401
 from recipe_util import (JOB_GB, STAGES, Progress, RecipeError, data_home, free_gb, log, mem_available_gb, mem_gb,  # noqa: F401
-                         run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed)
+                         read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
+                         write_json)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAMES = os.path.join(ROOT, "games")
@@ -290,9 +293,10 @@ def ngpu_prebuilt(b, env_flags, logp):
 
 
 def ccache_args():
-    """ccache s'il est installe (cache de compilation partage entre constructions) ; sinon rien, sans erreur."""
+    """ccache s'il est installe (cache de compilation partage entre constructions) ; sinon rien, sans erreur (un projet configure
+    avec ccache en garderait le lanceur dans son cache)."""
     if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
-        return []
+        return ["-UCMAKE_C_COMPILER_LAUNCHER", "-UCMAKE_CXX_COMPILER_LAUNCHER"]
     return ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
 
 
@@ -341,65 +345,72 @@ def cache_key(info, recipe, rdir):
 # --------------------------------------------------------------------------------------------------
 # Sources (dossier du jeu, ISO)
 # --------------------------------------------------------------------------------------------------
-def find_xex(d):
-    """Chemin du default.xex de d, sans tenir compte de la casse (Kinect Adventures! : « Default.xex »), ou None."""
-    try:
-        for f in os.listdir(d):
-            if f.lower() == "default.xex" and os.path.isfile(os.path.join(d, f)):
-                return os.path.join(d, f)
-    except OSError:
-        pass
-    return None
+CONTAINER_ERRORS = (xcontainer.FormatError, OSError, KeyError, ValueError, struct.error)
 
 
 def ensure_default_xex(game):
     """Dossier extrait dans NOTRE cache : lien `default.xex` vers `Default.xex` (le runtime ouvre le nom en minuscules, sensible a la casse)."""
-    x = find_xex(game)
+    x = xcontainer.default_xex(game)
     if x and os.path.basename(x) != "default.xex" and not os.path.lexists(os.path.join(game, "default.xex")):
         os.symlink(os.path.basename(x), os.path.join(game, "default.xex"))
     return os.path.join(game, "default.xex") if x else None
 
 
-def resolve_source(arg, cache_parent_for_iso):
-    """Renvoie (dossier_du_jeu, chemin_default_xex). Un dossier contient default.xex ; ISO, STFS, GOD... sont extraits (cache)
-    par tools/xcontainer.py (lot A) ; repli sur tools/extract_iso.py pour une ISO si xcontainer est absent."""
+def resolve_source(arg, sources):
+    """Renvoie (dossier du jeu, chemin de default.xex, image restant a extraire ou None). Un dossier contenant default.xex et un .xex
+    servent tels quels ; d'une image (ISO, STFS, GOD), seul default.xex est extrait ici, dans sources/src-<hachage du chemin> :
+    identifier un jeu ne demande pas ses 7 Go. extract_source fait le reste."""
     arg = os.path.abspath(os.path.expanduser(arg))
     if os.path.isdir(arg):
-        x = find_xex(arg)
+        x = xcontainer.default_xex(arg)
         if x:
-            return arg, x
+            return arg, x, None
     if arg.lower().endswith(".xex") and os.path.isfile(arg):
-        return os.path.dirname(arg), arg
-    xc = os.path.join(TOOLS, "xcontainer.py")
-    if os.path.exists(arg) and os.path.isfile(xc):
-        if os.path.isdir(arg):    # arborescence de paquets (<TitleID>/<type>/<paquet>) : on extrait celui qui contient un XEX
-            r = subprocess.run([sys.executable, "-I", xc, "info", arg], stdout=subprocess.PIPE, text=True)
-            try:
-                pk = [x["name"] for x in json.loads(r.stdout).get("packages", [])]
-            except ValueError:
-                pk = []
-            for name in pk:
-                try:
-                    return resolve_source(os.path.join(arg, name), cache_parent_for_iso)
-                except RecipeError:
-                    continue
-        out = os.path.join(cache_parent_for_iso, "src-" + hashlib.sha256(arg.encode()).hexdigest()[:10])
-        os.makedirs(out, exist_ok=True)
-        r = subprocess.run([sys.executable, "-I", xc, "extract", arg, out], stdout=subprocess.PIPE, text=True)
-        game = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-        if r.returncode == 0 and game and find_xex(game):
-            return game, ensure_default_xex(game)
-        raise RecipeError(f"extraction de {arg} par xcontainer.py echouee")
-    if arg.lower().endswith(".iso") and os.path.isfile(arg):
-        out = os.path.join(cache_parent_for_iso, "iso-" + hashlib.sha256(arg.encode()).hexdigest()[:10])
-        if not find_xex(out):
-            os.makedirs(out, exist_ok=True)
-            log(f"extraction de l'ISO {arg} -> {out}")
-            r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "extract_iso.py"), arg, out])
-            if r.returncode != 0:
-                raise RecipeError("extraction de l'ISO echouee")
-        return out, ensure_default_xex(out) or os.path.join(out, "default.xex")
-    raise RecipeError(f"source non reconnue : {arg} (dossier avec default.xex, .xex, ISO, STFS, GOD)")
+        return os.path.dirname(arg), arg, None
+    if xcontainer.detect(arg) is None:
+        raise RecipeError(f"source non reconnue : {arg} (dossier avec default.xex, .xex, ISO, STFS, GOD)")
+    try:
+        c = xcontainer.open(arg)
+        try:
+            if c.format == "tree":    # arborescence de paquets (<TitleID>/<type>/<paquet>) : le premier qui contient un XEX
+                for name in [p["name"] for p in c.list()]:
+                    try:
+                        return resolve_source(os.path.join(arg, name), sources)
+                    except RecipeError:
+                        continue
+                raise RecipeError(f"aucun jeu dans {arg}")
+            xex = c.find_xex()
+            if not xex:
+                raise RecipeError(f"pas de default.xex dans {arg}")
+            out = os.path.join(sources, "src-" + hashlib.sha256(arg.encode()).hexdigest()[:10])
+            done = c.extracted(out)
+            if not done:
+                c.extract(out, only=[xex])
+            return out, ensure_default_xex(out), None if done else arg
+        finally:
+            c.close()
+    except CONTAINER_ERRORS as e:
+        raise RecipeError(f"lecture de {arg} impossible : {e}")
+
+
+def extract_source(image, out, progress=None):
+    """Extraction complete d'une image dans out (reprise apres une interruption)."""
+    try:
+        c = xcontainer.open(image)
+        try:
+            c.extract(out, progress)
+        finally:
+            c.close()
+    except CONTAINER_ERRORS as e:
+        raise RecipeError(f"extraction de {image} impossible : {e}")
+
+
+def source_size(image):
+    c = xcontainer.open(image)
+    try:
+        return sum(f["size"] for f in c.list())
+    finally:
+        c.close()
 
 
 def analysis_cache_path(digest):
@@ -418,14 +429,15 @@ def analyze_xex(xex, image_path=None):
         image_path = decode_image(xex, tmp)[0]
     digest = sha256_file(image_path)
     cache = analysis_cache_path(digest)
-    if os.path.isfile(cache):
-        return json.load(open(cache))
+    rep = read_json(cache)
+    if rep:
+        return rep
     img = d3d_match.Image(image_path, xex=xex)
     rep = d3d_match.analyze(img, d3d_match.load_signatures())
     rep.pop("_raw")
     rep["sha256_image"] = digest
     os.makedirs(os.path.dirname(cache), exist_ok=True)
-    json.dump(rep, open(cache, "w"), indent=1)
+    write_json(cache, rep)
     shutil.rmtree(tmp, ignore_errors=True)
     return rep
 
@@ -504,14 +516,18 @@ def harvest_runtime_calls(b):
     return add_user_functions(title, good, "appel sans fonction releve en jeu")
 
 
-def extra_modules(game_dir, xex):
-    """XEX secondaires et DLL du jeu (non recompiles par le mode generique)."""
-    out = []
-    for dp, _, files in os.walk(game_dir):
-        for f in files:
-            if f.lower().endswith((".xex", ".dll", ".xexp")) and os.path.abspath(os.path.join(dp, f)) != os.path.abspath(xex):
-                out.append(os.path.relpath(os.path.join(dp, f), game_dir))
-    return sorted(out)[:50]
+def extra_modules(game_dir, xex, image=None):
+    """XEX secondaires et DLL du jeu (non recompiles par le mode generique) ; noms lus dans l'image tant qu'elle n'est pas extraite."""
+    if image:
+        c = xcontainer.open(image)
+        try:
+            names = [f["name"] for f in c.list()]
+        finally:
+            c.close()
+    else:
+        names = [os.path.relpath(os.path.join(dp, f), game_dir) for dp, _, files in os.walk(game_dir) for f in files]
+    main = os.path.relpath(xex, game_dir).lower()      # « Default.xex » d'une image et son lien default.xex : le meme
+    return sorted(n for n in names if n.lower().endswith((".xex", ".dll", ".xexp")) and n.lower() != main)[:50]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -534,7 +550,7 @@ class Build:
     def do_identify(self):
         home = data_home()
         os.makedirs(home, exist_ok=True)
-        self.game_dir, self.xex = resolve_source(self.source_arg, os.path.join(home, "sources"))
+        self.game_dir, self.xex, self.image = resolve_source(self.source_arg, os.path.join(home, "sources"))
         self.info = xex_header(self.xex)
         recipe, rdir = load_recipe(self.info["title_id"])
         tmp = os.path.join(home, "tmp-identify")
@@ -595,14 +611,25 @@ class Build:
             path = ""
         prog.update(error=msg, message="echec", failure=path)
 
+    def missing_added(self):
+        """Shaders manques d'une partie precedente que contient shaders/."""
+        return (read_json(os.path.join(self.cache, "shaders", "info.json")) or {}).get("missing_added", 0)
+
     def ok(self):
         """Construction a jour ? Sinon la raison est journalisee (« reconstruction : ... ») : relance a chaque lancement = lire cette ligne."""
         p = os.path.join(self.cache, "build.ok")
         if not os.path.isfile(p):
             log("reconstruction : pas de build.ok")
             return False
+        if self.image:
+            log(f"reconstruction : {self.image} n'est pas (ou plus) extrait")
+            return False
+        if not os.path.isfile(os.path.join(self.cache, "bin", self.recipe["codegen"]["project"])):
+            log("reconstruction : executable absent du cache")
+            return False
         try:
-            ok = json.load(open(p))
+            with open(p) as f:
+                ok = json.load(f)
             if ok.get("recipe_rev") != recipe_rev(self.rdir):
                 log(f"reconstruction : recette/noyau de rendu changes ({ok.get('recipe_rev')} -> {recipe_rev(self.rdir)})")
                 return False
@@ -615,7 +642,9 @@ class Build:
             if self.mode == "generic":    # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
                 missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
                 now = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-                was = json.load(open(os.path.join(self.cache, "shaders", "info.json"))).get("missing_added", 0)
+                # nombre du dernier executable construit (build.ok), pas celui de shaders/ : une compilation interrompue apres la
+                # traduction laisserait croire que l'executable les contient ; repli : build.ok d'avant ce champ
+                was = ok["missing_added"] if "missing_added" in ok else self.missing_added()
                 if now != was:
                     log(f"reconstruction : shaders manques {was} -> {now} ({missing})")
                     return False
@@ -636,8 +665,10 @@ class Build:
         os.makedirs(self.cache, exist_ok=True)
         fd = free_gb(self.cache)
         errs = []
+        if self.image:
+            need_disk += self.image_bytes / 1e9
         if fd < need_disk:
-            errs.append(f"espace disque : {fd:.0f} Go libres, {need_disk} Go necessaires")
+            errs.append(f"espace disque : {fd:.0f} Go libres, {need_disk:.0f} Go necessaires")
         if mem_gb() < need_ram:
             log(f"avertissement : {mem_gb():.0f} Go de memoire, {need_ram} Go conseilles")
         for tool in ("clang", "clang++", "cmake", "ninja", "python3"):
@@ -657,12 +688,22 @@ class Build:
 
     # -- etape extract
     def do_extract(self, prog):
-        """Le jeu n'est jamais copie dans le depot ; le cache memorise sa source (dossier du jeu, par chemin)."""
+        """Le jeu n'est jamais copie dans le depot ; le cache memorise sa source (dossier du jeu, par chemin). Une image est extraite
+        ici, avec sa progression."""
         src = {"game_dir": self.game_dir, "xex": self.xex, "needs": self.recipe.get("extract", {}).get("needs", [])}
+        write_json(os.path.join(self.cache, "source.json"), src)      # avant : `clean --all` retrouve aussi une extraction interrompue
+        if self.image:
+            last = [0.0]
+
+            def progress(done, total, name):
+                if time.time() - last[0] >= 1.0 or done >= total:
+                    last[0] = time.time()
+                    prog.sub(done / max(1, total), f"extraction du jeu : {done >> 20}/{total >> 20} Mo")
+            extract_source(self.image, self.game_dir, progress)
+            self.image = None
         for n in src["needs"]:
             if not os.path.exists(os.path.join(self.game_dir, n)):
                 raise RecipeError(f"{n} absent de {self.game_dir}")
-        json.dump(src, open(os.path.join(self.cache, "source.json"), "w"), indent=1)
 
     # -- etape scaffold
     def do_scaffold(self, prog):
@@ -737,7 +778,7 @@ class Build:
                 + (" ..." if len(extra) > 8 else ""))
         rep = analyze_xex(self.xex, self.image_path)
         rep["extra_modules"] = extra
-        json.dump(rep, open(os.path.join(self.cache, "analysis.json"), "w"), indent=1)
+        write_json(os.path.join(self.cache, "analysis.json"), rep)
         found = len(rep["roles"])
         log(f"analyse D3D : XDK {rep['xdk']}, {found} fonctions retrouvees, manquantes : {rep['missing'] or 'aucune'}")
         if not rep["supported"] and rep.get("pm4_supported"):
@@ -816,8 +857,6 @@ class Build:
         est = self.recipe.get("build", {}).get("estimate_minutes", {}).get("codegen", 10) * 60
         t0 = time.time()
         # progression : le codegen n'a pas de pourcentage ; on estime par le temps
-        done = {"v": False}
-
         passes = {"i": 0, "n": 1}   # compteur de passes du codegen : entre dans le pourcentage (jamais en dessous de l'estime au temps)
         prog.tick_fn = lambda: prog.sub(min(0.95, max((time.time() - t0) / est, passes["i"] / max(1, passes["n"]))), None)
         runtime_bin()
@@ -1049,7 +1088,9 @@ class Build:
             log(f"{len(undef)} import(s) inconnu(s) -> stubs generes (gen/auto_stubs.cpp)")
             run_logged(["cmake", "-S", proj, "-B", bdir], lp)
             run_logged(build_cmd, lp, on_line=on_line)
-        # produits du cache : binaire + bibliotheques dans bin/
+        # produits du cache : binaire + bibliotheques dans bin/ ; build.ok part d'abord : bin/ interrompu a mi-copie n'est pas a jour
+        if os.path.isfile(os.path.join(self.cache, "build.ok")):
+            os.remove(os.path.join(self.cache, "build.ok"))
         bin_dir = os.path.join(self.cache, "bin")
         shutil.rmtree(bin_dir, ignore_errors=True)
         os.makedirs(bin_dir)
@@ -1092,7 +1133,10 @@ class Build:
             log(f"purge des anciens caches ignoree : {e}")
         est = sum(self.recipe.get("build", {}).get("estimate_minutes", {"x": 30}).values()) * 60
         em = self.recipe.get("build", {}).get("estimate_minutes", {})
-        weights = {"identify": 3, "prepare": 3, "extract": 10, "scaffold": 5}
+        self.image_bytes = source_size(self.image) if self.image else 0
+        t_extract = max(10, self.image_bytes / 60e6)    # 60 Mo/s : carte SD ou disque dur vers le SSD
+        est += t_extract - 10
+        weights = {"identify": 3, "prepare": 3, "extract": t_extract, "scaffold": 5}
         weights.update({k: v * 60 for k, v in em.items() if k in STAGES})
         prog = Progress(self.cache, est, weights)
         prog.update(title_id=info["title_id"], name=self.name, cache=self.cache, source=self.game_dir, failure="")
@@ -1117,7 +1161,7 @@ class Build:
                 "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native"}
         try:
             for name, fn in steps:
-                if name not in self.stages:
+                if name not in self.stages and not (name == "extract" and self.image):    # sans le jeu extrait, aucune etape n'est possible
                     continue
                 prog.stage(name, msgs[name])
                 t = time.time()
@@ -1125,11 +1169,11 @@ class Build:
                     fn(prog)
                 self.t[name] = round(time.time() - t, 1)
             if self.stages == STAGES:
-                json.dump({"title_id": info["title_id"], "name": self.name, "xex": info["sha256_image"],
-                           "version": info["version"], "key": self.key, "keyparts": self.keyparts,
-                           "recipe_rev": recipe_rev(self.rdir), "mode": self.mode, "seconds": self.t, "built": time.strftime("%F %T"),
-                           "game_dir": self.game_dir, "user_functions": sorted(read_user_functions(info["title_id"]))},
-                          open(os.path.join(self.cache, "build.ok"), "w"), indent=1)
+                write_json(os.path.join(self.cache, "build.ok"), {
+                    "title_id": info["title_id"], "name": self.name, "xex": info["sha256_image"], "version": info["version"], "key": self.key,
+                    "keyparts": self.keyparts, "recipe_rev": recipe_rev(self.rdir), "mode": self.mode, "seconds": self.t,
+                    "built": time.strftime("%F %T"), "game_dir": self.game_dir, "missing_added": self.missing_added(),
+                    "user_functions": sorted(read_user_functions(info["title_id"]))})
             if self.stages == STAGES:
                 try:
                     purge_old_caches(info["title_id"], self.key, after_success=True)
@@ -1203,11 +1247,7 @@ def launch_info(b):
     if b.mode == "generic" and not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
         # refus deja mesure pour cette image et ces signatures (analyse en cache) : pas de construction relancee a chaque
         # lancement (sinon boite de depart puis boite d'echec ~15 s apres) ; le Dashboard affiche le refus directement
-        ap = analysis_cache_path(b.info["sha256_image"])
-        try:
-            rep = json.load(open(ap)) if os.path.isfile(ap) else None
-        except (OSError, ValueError):
-            rep = None
+        rep = read_json(analysis_cache_path(b.info["sha256_image"]))
         if rep is not None and not rep.get("supported") and not rep.get("pm4_supported"):
             out.update(supported=False, reason=rep.get("reason", ""))
     return out
@@ -1216,16 +1256,16 @@ def launch_info(b):
 def identify_report(source, force_generic=False):
     """identify : TitleID, version, hachage, mode (recette/generique), XDK, fonctions D3D retrouvees ou manquantes, verdict."""
     home = data_home()
-    game_dir, xex = resolve_source(source, os.path.join(home, "sources"))
+    game_dir, xex, image = resolve_source(source, os.path.join(home, "sources"))
     tmp = os.path.join(home, "tmp-identify")
     os.makedirs(tmp, exist_ok=True)
     info = identify(xex, tmp)
-    image = info.pop("image", None)
+    decoded = info.pop("image", None)
     recipe, rdir = load_recipe(info["title_id"])
     info["recipe"] = bool(recipe)
     info["match"] = bool(recipe and match_xex(recipe, info))
     info["mode"] = "recipe" if info["match"] and not (force_generic or os.environ.get("XD_GENERIC")) else "generic"
-    rep = analyze_xex(xex, image)
+    rep = analyze_xex(xex, decoded)
     shutil.rmtree(tmp, ignore_errors=True)
     info["xdk"] = rep["xdk"]
     info["static_libraries"] = rep["libs"]
@@ -1243,10 +1283,34 @@ def identify_report(source, force_generic=False):
         info["reason"] = "" if info["supported"] else rep["reason"]
         if rep.get("pm4_supported") and not rep["supported"]:
             info["mode_note"] = "mode flux de commandes (PM4), experimental : " + rep["reason"]
-    info["extra_modules"] = extra_modules(game_dir, xex)
+    try:
+        info["extra_modules"] = extra_modules(game_dir, xex, image)
+    except CONTAINER_ERRORS as e:
+        raise RecipeError(f"lecture de {image} impossible : {e}")
     if info["extra_modules"]:
         info["note"] = "XEX secondaires/DLL presents : non recompiles par le mode generique"
     return info
+
+
+def clean(title_id, everything=False):
+    """Supprime le cache d'un jeu ; everything : aussi son image extraite (plusieurs Go, refaite a la construction suivante)."""
+    if not re.fullmatch(r"[0-9A-Fa-f]{8}", title_id):    # un nom vide ou « .. » viserait un autre dossier
+        raise RecipeError(f"TitleID attendu (8 chiffres hexadecimaux) : {title_id!r}")
+    d = os.path.join(data_home(), "games", title_id.upper())
+    sources = os.path.realpath(os.path.join(data_home(), "sources"))
+    extracted = set()
+    for key in os.listdir(d) if os.path.isdir(d) else []:
+        game = (read_json(os.path.join(d, key, "source.json")) or {}).get("game_dir", "")
+        if game and os.path.dirname(os.path.realpath(game)) == sources:    # jamais le dossier de l'utilisateur
+            extracted.add(os.path.realpath(game))
+    shutil.rmtree(d, ignore_errors=True)
+    log(f"cache supprime : {d}")
+    for game in sorted(extracted):
+        if everything:
+            shutil.rmtree(game, ignore_errors=True)
+            log(f"image extraite supprimee : {game}")
+        else:
+            log(f"image extraite gardee ({game}) : --all pour la supprimer")
 
 
 def main():
@@ -1266,13 +1330,11 @@ def main():
             s.add_argument("--container", action="store_true")
     c = sub.add_parser("clean")
     c.add_argument("title_id")
-    c.add_argument("--all", action="store_true")
+    c.add_argument("--all", action="store_true", help="aussi l'image du jeu extraite par une construction (sources/)")
     args = ap.parse_args()
     try:
         if args.cmd == "clean":
-            d = os.path.join(data_home(), "games", args.title_id.upper())
-            shutil.rmtree(d, ignore_errors=True)
-            log(f"cache supprime : {d}")
+            clean(args.title_id, args.all)
             return 0
         if args.cmd == "identify":
             print(json.dumps(identify_report(args.source, args.generic), indent=1))

@@ -71,7 +71,8 @@ def init(d=None):
 # Découverte
 # ---------------------------------------------------------------------------------------------
 def discover(root):
-    """[(chemin, 'dir'|'file')] : dossiers de jeu (default.xex) et fichiers candidats."""
+    """[(chemin, 'dir'|'file'|'nom')] : dossiers de jeu (default.xex) et fichiers candidats. 'nom' : nom qui n'est pas en UTF-8 (vieille
+    archive, copie d'une carte FAT) : ni l'inventaire (JSON) ni games.auto.toml ne peuvent le porter ; chemin affichable, signalé."""
     out, seen = [], set()
 
     def walk(d, depth):
@@ -88,11 +89,16 @@ def discover(root):
             if n.startswith("."):
                 continue
             try:
+                n.encode()
+            except UnicodeEncodeError:
+                out.append((os.fsencode(p).decode("utf-8", "replace"), "nom"))
+                continue
+            try:
                 isdir = os.path.isdir(p)
             except OSError:
                 continue
             if isdir:
-                if xc._has_default_xex(p):
+                if xc.default_xex(p):
                     out.append((p, "dir"))
                 elif n.lower().endswith(".data") and os.path.isfile(p[:-5]):
                     continue                       # données d'un jeu Games on Demand : lues via l'en-tête
@@ -101,7 +107,7 @@ def discover(root):
             elif n != "LISEZMOI.txt":
                 out.append((p, "file"))
 
-    if xc._has_default_xex(root):
+    if xc.default_xex(root):
         out.append((root, "dir"))
     else:
         walk(root, 0)
@@ -140,6 +146,8 @@ def game_type(content_type):
 def identify_source(path, kind):
     """Renvoie (enregistrement, icône | None). Enregistrement : kind = game | not_game | unknown | error."""
     rec = {"source": path}
+    if kind == "nom":
+        return {**rec, "kind": "error", "error": "nom illisible (il n'est pas en UTF-8) : renommer le fichier ou le dossier"}, None
     try:
         fmt = "dir" if kind == "dir" else xc.detect_file(path)
     except OSError as e:
@@ -221,7 +229,8 @@ def scan(gdir=None, out=None, force=False):
     for path, kind in discover(gdir) if os.path.isdir(gdir) else []:
         old = prev.get(path)
         icon_file = os.path.join(cache_icons, src_hash(path) + ".png")
-        if old and old.get("kind_hint") == kind and sig_valid(old.get("sig")) and (
+        # une erreur est toujours relue : ce qui la corrige (dossier .data copié après l'en-tête...) ne change pas la signature
+        if old and old["kind"] != "error" and old.get("kind_hint") == kind and sig_valid(old.get("sig")) and (
                 old["kind"] != "game" or not old.get("icon_bytes") or os.path.isfile(icon_file)):
             sources[path] = old
             reused += 1
@@ -229,7 +238,7 @@ def scan(gdir=None, out=None, force=False):
         rec, icon = identify_source(path, kind)
         rec["kind_hint"] = kind
         if "sig" not in rec:
-            rec["sig"] = stat_sig([path] if kind == "file" else [os.path.join(path, "default.xex")])
+            rec["sig"] = stat_sig([xc.default_xex(path) or path] if kind == "dir" else [path])
         if icon:
             atomic_write(icon_file, icon)
         elif os.path.isfile(icon_file):

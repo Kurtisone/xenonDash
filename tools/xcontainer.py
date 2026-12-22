@@ -15,7 +15,8 @@ API :  detect(path) -> format | None ;  open(path) -> Container
 CLI :  xcontainer.py info <chemin>            JSON : format, métadonnées, identité du XEX, nom et icône
        xcontainer.py list <chemin>            fichiers du conteneur
        xcontainer.py cat <chemin> <fichier>   écrit le fichier sur stdout
-       xcontainer.py extract <chemin> <dest>  extraction complète (progression sur stderr, idempotente : .extracted.ok)
+       xcontainer.py extract <chemin> <dest>  extraction complète (progression sur stderr, idempotente : .extracted.ok ;
+                                              interrompue, elle reprend au fichier suivant : .extracting)
 `extract` affiche sur stdout le dossier qui contient default.xex (dest, ou le dossier source pour `dir` et `xex`,
 qui n'ont rien à extraire).
 
@@ -61,7 +62,6 @@ class FormatError(Exception):
 
 def u16(b, o=0): return struct.unpack_from(">H", b, o)[0]
 def u32(b, o=0): return struct.unpack_from(">I", b, o)[0]
-def u64(b, o=0): return struct.unpack_from(">Q", b, o)[0]
 def u24le(b, o=0): return b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)
 
 
@@ -318,12 +318,15 @@ class Xdvdfs:
 
     def _walk(self):
         files, dirs_seen = {}, set()
-        pending = [(self.root_sector, self.root_size, "")]
+        pending = [(self.root_sector, self.root_size, "", ())]
         while pending:
-            sector, size, prefix = pending.pop()
-            if (sector, prefix) in dirs_seen or size > (1 << 26):
+            sector, size, prefix, parents = pending.pop()
+            # image corrompue : un dossier qui contient l'un de ses parents se déroulerait sans fin
+            if (sector, prefix) in dirs_seen or sector in parents or size > (1 << 26):
                 continue
             dirs_seen.add((sector, prefix))
+            if len(dirs_seen) > 1 << 16:
+                raise FormatError("arborescence XDVDFS incohérente")
             buf = self.stream.read_at(self.base + sector * SECTOR, size)
             seen_nodes, stack = set(), [0]
             while stack:
@@ -344,7 +347,7 @@ class Xdvdfs:
                 path = prefix + name
                 if attr & 0x10:
                     if length:
-                        pending.append((sec, length, path + "/"))
+                        pending.append((sec, length, path + "/", parents + (sector,)))
                 else:
                     files[path] = (sec, length)
         return files
@@ -520,6 +523,21 @@ def bi_next_ok(fs, chain, k):
 # ---------------------------------------------------------------------------------------------
 # Conteneurs
 # ---------------------------------------------------------------------------------------------
+def _marker_source(path):
+    """Signature de la source notée dans un marqueur d'extraction ; None s'il est absent ou illisible."""
+    try:
+        with _fopen(path) as f:
+            return json.load(f)["source"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_marker(path, content):
+    with _fopen(path + ".tmp", "w") as f:
+        json.dump(content, f)
+    os.replace(path + ".tmp", path)
+
+
 class Container:
     format = None
 
@@ -614,28 +632,43 @@ class Container:
             return fb_name, fb_icon, "en-tête"
         return None, None, None
 
-    def extract(self, dest, progress=None):
-        """Extraction complète dans dest ; idempotente (.extracted.ok). Renvoie le dossier contenant default.xex."""
+    def extracted(self, dest):
+        """Vrai si dest contient déjà l'extraction complète de cette source (mêmes tailles et dates)."""
+        return _marker_source(os.path.join(dest, ".extracted.ok")) == self._extract_sig()
+
+    def extract(self, dest, progress=None, only=None):
+        """Extraction dans dest. Complète, elle est marquée (.extracted.ok) et n'est plus refaite ; interrompue, elle reprend au fichier
+        suivant (.extracting). `only` : noms des seuls fichiers voulus (default.xex, pour identifier un jeu sans attendre toute l'image).
+        Renvoie le dossier contenant default.xex."""
+        if self.extracted(dest):
+            return dest
         sig = self._extract_sig()
-        marker = os.path.join(dest, ".extracted.ok")
-        try:
-            with _fopen(marker) as f:
-                if json.load(f).get("source") == sig:
-                    return dest
-        except (OSError, ValueError):
-            pass
-        files = self.list()
+        marker, partial = os.path.join(dest, ".extracted.ok"), os.path.join(dest, ".extracting")
+        for f in self.list():
+            parts = f["name"].split("/")
+            if ".." in parts or "" in parts:     # « /x » et « x//y » donnent aussi un élément vide
+                raise FormatError(f"nom de fichier refusé : {f['name']!r}")
+        files = [f for f in self.list() if only is None or f["name"] in only]
         total = sum(f["size"] for f in files)
         done = 0
         os.makedirs(dest, exist_ok=True)
+        # Un fichier déjà là n'est gardé que s'il vient de cette même source : une autre image posée au même chemin a souvent des
+        # fichiers de même taille. Ils sont tous retirés avant de signer le dossier, même ceux que `only` ne demande pas : l'extraction
+        # complète qui suit les prendrait pour les siens.
+        resume = _marker_source(partial) == sig
+        if not resume:
+            if os.path.lexists(marker):
+                os.remove(marker)
+            for f in self.list():
+                old = os.path.join(dest, *f["name"].split("/"))
+                if os.path.isfile(old):
+                    os.remove(old)
+            _write_marker(partial, {"source": sig})
         for f in files:
             rel = f["name"]
-            parts = rel.split("/")
-            if rel.startswith("/") or ".." in parts or "" in parts:
-                raise FormatError(f"nom de fichier refusé : {rel!r}")
-            dst = os.path.join(dest, *parts)
+            dst = os.path.join(dest, *rel.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if os.path.isfile(dst) and os.path.getsize(dst) == f["size"] and not os.path.exists(dst + ".part"):
+            if resume and os.path.isfile(dst) and os.path.getsize(dst) == f["size"]:
                 done += f["size"]
                 if progress:
                     progress(done, total, rel)
@@ -647,8 +680,9 @@ class Container:
                     if progress:
                         progress(done, total, rel)
             os.replace(dst + ".part", dst)
-        with _fopen(marker, "w") as m:
-            json.dump({"source": sig, "files": len(files), "bytes": total, "date": time.strftime("%Y-%m-%dT%H:%M:%S")}, m)
+        if only is None:
+            _write_marker(marker, {"source": sig, "files": len(files), "bytes": total, "date": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            os.remove(partial)
         return dest
 
     def _extract_sig(self):
@@ -693,19 +727,17 @@ class DirContainer(Container):
             return f.read(n)
 
     def find_xex(self):
-        try:
-            for f in os.listdir(self.root):
-                if f.lower() == "default.xex":
-                    return f
-        except OSError:
-            pass
-        return None
+        x = default_xex(self.root)
+        return os.path.basename(x) if x else None
 
     def signature_files(self):
         x = self.find_xex()
         return [os.path.join(self.root, x)] if x else [self.root]
 
-    def extract(self, dest, progress=None):
+    def extracted(self, dest):
+        return True
+
+    def extract(self, dest, progress=None, only=None):
         return self.root      # rien à extraire : le dossier est déjà utilisable
 
 
@@ -726,7 +758,10 @@ class XexContainer(Container):
     def extract_xex_to(self, dest):
         return self.path
 
-    def extract(self, dest, progress=None):
+    def extracted(self, dest):
+        return True
+
+    def extract(self, dest, progress=None, only=None):
         return os.path.dirname(self.path)
 
 
@@ -894,7 +929,7 @@ class TreeContainer(Container):
     def read_range(self, name, off, n):
         raise FormatError("arborescence : ouvrir un paquet précis")
 
-    def extract(self, dest, progress=None):
+    def extract(self, dest, progress=None, only=None):
         raise FormatError("arborescence : extraire un paquet précis")
 
 
@@ -920,11 +955,15 @@ def detect_file(path):
     return None
 
 
-def _has_default_xex(d):
+def default_xex(d):
+    """Chemin du default.xex du dossier d, sans tenir compte de la casse (Kinect Adventures! : « Default.xex ») ; None s'il n'y en a pas."""
     try:
-        return any(f.lower() == "default.xex" and os.path.isfile(os.path.join(d, f)) for f in os.listdir(d))
+        for f in os.listdir(d):
+            if f.lower() == "default.xex" and os.path.isfile(os.path.join(d, f)):
+                return os.path.join(d, f)
     except OSError:
-        return False
+        pass
+    return None
 
 
 def detect(path):
@@ -932,7 +971,7 @@ def detect(path):
     try:
         path = os.path.abspath(path)
         if os.path.isdir(path):
-            if _has_default_xex(path):
+            if default_xex(path):
                 return "dir"
             for p in iter_packages(path, 4):
                 if detect_file(p) in ("stfs", "god", "xdvdfs", "xex"):

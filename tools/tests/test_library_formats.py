@@ -211,7 +211,6 @@ class StfsBuilder:
         nxt = 1          # le bloc 0 est la table de fichiers
         alloc = {}       # bloc logique -> octets
         chains = {}      # bloc -> suivant (fichiers non consécutifs)
-        order = []
         for name, data, consec in self.files:
             nb = max(1, (len(data) + 0xFFF) // 0x1000)
             if consec:
@@ -444,6 +443,86 @@ class SyntheticSTFS(TmpCase):
         self.assertEqual(c.metadata()["title_name"], "Synth STFS")
         self.assertEqual(c.title_fallback()[1][:4], b"\x89PNG")
         self.assertTrue(c.fs.verify_block(c.fs.block_chain(c.fs.files()["big.bin"])[300]))
+
+
+def xex_factice(title_id=0x41420001, size=0x2000):
+    """En-tête XEX2 minimal d'un titre (identité seule : rien à décoder)."""
+    x = bytearray(size)
+    struct.pack_into(">4sIIIII", x, 0, b"XEX2", 1, 0x1000, 0, 0, 1)
+    struct.pack_into(">II", x, 0x18, 0x40006, 0x100)
+    struct.pack_into(">IIIIBBBB", x, 0x100, 0x1234, 0x00000300, 0x00000300, title_id, 0, 0, 1, 1)
+    return bytes(x)
+
+
+class Extraction(TmpCase):
+    def image(self, **files):
+        p = os.path.join(self.tmp, "jeu.iso")
+        with open(p, "wb") as o:
+            write_xdvdfs(o, {n.replace("__", "."): v for n, v in {"Default__xex": xex_factice(), **files}.items()})
+        return p
+
+    def content(self, name):
+        return rfile(os.path.join(self.dest, name))
+
+    def setUp(self):
+        super().setUp()
+        self.dest = os.path.join(self.tmp, "out")
+
+    def test_autre_image_au_meme_chemin(self):
+        xc.open(self.image(a__bin=b"OLD!")).extract(self.dest)
+        p = self.image(a__bin=b"NEW!")
+        os.utime(p, (1, 1))
+        c = xc.open(p)
+        self.assertFalse(c.extracted(self.dest))
+        c.extract(self.dest)
+        self.assertEqual(self.content("a.bin"), b"NEW!")         # même taille : l'ancien fichier restait
+        self.assertTrue(c.extracted(self.dest))
+
+    def test_identifier_puis_extraire(self):
+        c = xc.open(self.image(a__bin=b"alpha"))
+        c.extract(self.dest, only=[c.find_xex()])
+        self.assertEqual(sorted(os.listdir(self.dest)), [".extracting", "Default.xex"])
+        self.assertFalse(c.extracted(self.dest))
+        ino = os.stat(os.path.join(self.dest, "Default.xex")).st_ino
+        c.extract(self.dest)
+        self.assertEqual(sorted(os.listdir(self.dest)), [".extracted.ok", "Default.xex", "a.bin"])
+        self.assertEqual(os.stat(os.path.join(self.dest, "Default.xex")).st_ino, ino)     # pas relu
+
+    def test_autre_image_identifiee_puis_extraite(self):
+        """L'identification (default.xex seul) ne doit pas faire passer les autres fichiers de l'ancienne image pour ceux de la nouvelle."""
+        xc.open(self.image(a__bin=b"OLD!")).extract(self.dest)
+        p = self.image(a__bin=b"NEW!")
+        os.utime(p, (1, 1))
+        c = xc.open(p)
+        c.extract(self.dest, only=[c.find_xex()])
+        c.extract(self.dest)
+        self.assertEqual(self.content("a.bin"), b"NEW!")
+
+    def test_reprise(self):
+        c = xc.open(self.image(a__bin=b"alpha", b__bin=b"beta"))
+        lus = []
+
+        def coupe(done, total, name):
+            lus.append(name)
+            if name == "a.bin":
+                raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            c.extract(self.dest, coupe)
+        self.assertEqual(lus, ["Default.xex", "a.bin"])
+        self.assertFalse(c.extracted(self.dest))
+        c.extract(self.dest)
+        self.assertEqual((self.content("a.bin"), self.content("b.bin")), (b"alpha", b"beta"))
+        self.assertEqual([f for f in os.listdir(self.dest) if f.endswith(".part")], [])
+
+    def test_dossier_qui_se_contient(self):
+        p = self.image(data={"x.bin": b"x"})
+        c = xc.open(p)
+        entry = struct.pack("<II", c.fs.root_sector, c.fs.root_size)
+        raw = bytearray(rfile(p))
+        at = raw.index(b"data") - 14 + 4          # secteur et taille du dossier « data » -> ceux de la racine
+        raw[at:at + 8] = entry
+        wfile(p, bytes(raw))
+        self.assertEqual([f["name"] for f in xc.open(p).list()], ["Default.xex"])
 
 
 class Robustesse(TmpCase):

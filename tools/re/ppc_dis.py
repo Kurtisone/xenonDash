@@ -9,7 +9,6 @@ usage : ppc_dis.py <image.pe> <debut_hex> [fin_hex] [--xex fichier.xex] [--init 
         --init : table d'imports du code genere (generated/<projet>/<projet>_init.cpp) pour nommer les appels du noyau
         sans fin : la fonction de .pdata contenant `debut` (ou 0x100 octets si aucune)
 """
-import bisect
 import os
 import re
 import struct

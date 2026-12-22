@@ -103,7 +103,6 @@ def stage_extract(a, ctx):
         shutil.copy(src, os.path.join(ex, "$flash_dash.xex"))
     else:
         paths = [src] if os.path.isfile(src) else [os.path.join(dp, f) for dp, _, fs in os.walk(src) for f in fs]
-        n = 0
         for p in sorted(paths):
             if is_stfs(p):
                 sub = os.path.join(ex, os.path.basename(p))
@@ -112,7 +111,6 @@ def stage_extract(a, ctx):
                 for dp, _, fs in os.walk(sub):
                     for f in fs:
                         files.append(os.path.join(dp, f))
-                n += 1
             elif p.lower().endswith((".xex", ".xtt", ".xttp")):
                 files.append(p)
         if not files:
@@ -169,7 +167,6 @@ def stage_assets(a, ctx):
     flash = os.path.join(assets, "flash")
     os.makedirs(flash, exist_ok=True)
     shutil.copy(ctx["dash"], os.path.join(assets, "dash.xex"))
-    n = 0
     if a.flash_dir:  # archive XeBuilds : modules complets + polices de la version
         for f in sorted(os.listdir(a.flash_dir)):
             low = f.lower()
@@ -177,10 +174,8 @@ def stage_assets(a, ctx):
                 continue  # non déchiffrable ici / inutilisé (XAM émulé)
             if low.endswith(".xex"):
                 shutil.copy(os.path.join(a.flash_dir, f), os.path.join(flash, f))
-                n += 1
             elif low in FONT_NAMES:
                 shutil.copy(os.path.join(a.flash_dir, f), os.path.join(flash, FONT_NAMES[low]))
-                n += 1
     for f in sorted(ctx["files"]):  # modules complets de la mise à jour (prioritaires)
         b = os.path.basename(f)
         if b.startswith("$flash_") and b.lower().endswith(".xttp"):
@@ -189,14 +184,12 @@ def stage_assets(a, ctx):
             base = FONT_NAMES.get(flash_name(b).lower()[:-1], None)
             if base:
                 shutil.copy(f, os.path.join(flash, base + "p1"))
-                n += 1
             continue
         if b.startswith(("$flash_", "$install_")) and b.lower().endswith((".xex", ".xtt")):
             nm = flash_name(b)
             if nm.lower() == "xam.xex":
                 continue
             shutil.copy(f, os.path.join(flash, FONT_NAMES.get(nm.lower(), nm)))
-            n += 1
     if not a.flash_dir:
         log("avertissement : pas de --flash-dir (archive XeBuilds) : seuls les modules complets de la mise "
             "à jour sont copiés ; les .xexp (deltas) ne sont pas appliqués")

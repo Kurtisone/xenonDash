@@ -4,7 +4,6 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="$(cd "$HERE/../.." && pwd)"
-WORK="${XD_WORK_DIR:-/home/kurtisone/Projects/xbox360/work}"
 CCACHE_HOST="${XD_CCACHE_DIR:-$HOME/.cache/xenondash-ccache}"
 IMAGE=localhost/xenondash-appimage-builder:latest
 
@@ -19,7 +18,11 @@ fi
 # Worktree : le fichier .git pointe vers le dépôt commun (…/.git/worktrees/<nom>) : il doit être monté au même chemin,
 # sinon git rev-parse échoue dans le conteneur.
 GITDIR="$(cd "$R" && cd "$(git rev-parse --git-common-dir)" && pwd)"
+# Dossier de travail (hors dépôt, copie principale) : seulement s'il existe.
+WORK="${XD_WORK_DIR:-$(dirname "$GITDIR")/work}"
+MOUNTS=(-v "$R:$R" -v "$GITDIR:$GITDIR" -v "$CCACHE_HOST:/ccache")
+if [ -d "$WORK" ]; then MOUNTS+=(-v "$WORK:$WORK"); fi
 exec podman run --rm --userns=keep-id:uid=0,gid=0 \
-  -v "$R:$R" -v "$WORK:$WORK" -v "$GITDIR:$GITDIR" -v "$CCACHE_HOST:/ccache" \
+  "${MOUNTS[@]}" \
   -e CCACHE_DIR=/ccache -e XD_JOBS="$(nproc)" -e XD_ROOT="$R" \
   -w "$R" "$IMAGE" bash "$R/tools/container/in_container.sh"

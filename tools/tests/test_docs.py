@@ -3,6 +3,7 @@
 
 docs/historique/ (archive) est ignoré ; runtime/ n'est pas contrôlé côté renvois (le modifier reconstruit le runtime).
 """
+import functools
 import os
 import re
 import subprocess
@@ -12,7 +13,7 @@ RACINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 SUIVIS = subprocess.run(["git", "-C", RACINE, "ls-files", "--cached", "--others", "--exclude-standard"],
                         capture_output=True, text=True, check=True).stdout.splitlines()
 PRESENTS = [f for f in SUIVIS if os.path.isfile(os.path.join(RACINE, f))]
-DOCS = [f for f in PRESENTS if f in ("CLAUDE.md", "PLAN.md", "README.md") or re.fullmatch(r"docs/[^/]+\.md", f)]
+DOCS = [f for f in PRESENTS if f in ("CLAUDE.md", "PLAN.md", "README.md") or re.fullmatch(r"(docs|\.claude/agents)/[^/]+\.md", f)]
 CODE = [f for f in PRESENTS if not f.startswith("docs/") and not f.endswith(".md") and "/generated/" not in f]
 # Variables citées comme supprimées
 SUPPRIMEES = {"XD_SDK"}
@@ -22,6 +23,7 @@ TETES = ("tools/", "docs/", "common/", "runtime/", "native_gpu/", "ngpu_core/", 
 LOCAUX = re.compile(r"(^|/)(out|assets|generated|build|runs|work)(/|$)")
 
 
+@functools.cache
 def lire(f):
     with open(os.path.join(RACINE, f), encoding="utf-8", errors="replace") as h:
         return h.read()
@@ -63,14 +65,21 @@ class Docs(unittest.TestCase):
         absentes = []
         for doc in DOCS:
             texte = lire(doc)
-            for mot in re.findall(r"(?:DASH|XD|XENONDASH)_(?:[A-Z0-9_]|\{[A-Z0-9_,= a-z:.|]*\})+", texte):
+            for mot in re.findall(r"(?:DASH|XD|XENONDASH)_(?:[A-Z0-9_]|\{[^{}`\n]*\})+", texte):
                 for v in developpe(mot):
                     v = re.split(r"[={ ]", v)[0]
-                    if v.endswith("_") or "}" in v:      # préfixe seul (DASH_HUD_*) ou accolades sans liste
+                    if v.endswith(("_", "…")) or "}" in v:      # préfixe seul (DASH_HUD_*), « etc. » ou accolades sans liste
                         continue
                     if v not in connues and v not in SUPPRIMEES:
                         absentes.append(f"{doc} : {v}")
         self.assertEqual(sorted(set(absentes)), [])
+
+    def test_touches_annoncees(self):
+        """Une touche F1-F12 promise à l'utilisateur est liée quelque part (F6 était restée annoncée un mois après sa suppression)."""
+        liees = set(re.findall(r'RegisterBind\(\s*"\w+",\s*"(F\d+)"', "\n".join(lire(f) for f in CODE if f.endswith(".cpp"))))
+        absentes = {f"{f} : {t}" for f in ("README.md", "tools/appimage/AppRun", "games.example.toml")
+                    for t in re.findall(r"\bF(?:[1-9]|1[0-2])\b", lire(f)) if t not in liees}
+        self.assertEqual(sorted(absentes), [])
 
     def test_renvois_du_code(self):
         """« docs/x.md », « docs/x.md, palier N » et « docs/x.md, « Section » » du code doivent mener quelque part."""
@@ -95,14 +104,13 @@ class Docs(unittest.TestCase):
 
     def test_ancien_nom_du_runtime(self):
         """Le runtime s'appelle `runtime` (fork indépendant) : ni `rexglue`, ni `rex::`, ni macros `REX*` hors NOTICE, mention d'origine (CLAUDE.md, PLAN.md, technique.md) et historique."""
-        motif = re.compile(r"rexglue|\brex::|\bREX(CVAR|LOG)|\bREX_[A-Z]")
-        motif_nom = re.compile(r"rexglue", re.I)
+        motif = re.compile(r"\brex::|\bREX(CVAR|LOG)|\bREX_[A-Z]")
         trouves = []
         for f in PRESENTS:
             if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "docs/technique.md") or f.startswith(("docs/historique/", "runtime/thirdparty/", "xenosrecomp/thirdparty/", "tools/tests/test_docs.py")):
                 continue
             t = lire(f)
-            if motif_nom.search(t) or motif.search(t):
+            if "rexglue" in t.lower() or (("rex::" in t or "REX" in t) and motif.search(t)):    # 28 Mo de texte : littéraux d'abord
                 trouves.append(f)
         self.assertEqual(trouves, [])
 

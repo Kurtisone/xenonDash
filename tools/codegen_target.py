@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Boucle de codegen d'un module du manifeste de dashboards/2.0.13604.0 avec `--target` (modules dont la base recouvre celle d'un
-autre module du manifeste, comme nuihud.xex en 0x90100000 : un codegen sans --target le refuse). Variante de tools/codegen_module.py :
+"""Boucle de codegen d'un seul module du manifeste de dashboards/2.0.13604.0 (`--target`). Variante de tools/codegen_module.py :
 sections et image lues par tools/xexinfo (aucun argument d'adresse), candidats par pointeur écrits dans un fichier temporaire.
 
 usage : codegen_target.py <nom du module (dash_manifest.toml : out_directory_path)> <fichier.xex>
