@@ -69,6 +69,7 @@
 #include "static_shader_provider.h"
 #include "vk_backend.h"
 #include "xd_front.h"
+#include "gpu_stream.h"
 #include "pm4_reader.h"
 #include "xd_mode.generated.h"
 #include <runtime/kernel/xboxkrnl/threading.h>
@@ -93,8 +94,9 @@ RTCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Generic", "Frame number to write 
 
 namespace ngpu {
 // HUD de XAM recompile (boites de message, Guide, notifications : native_gpu/src/hud_front.cpp), lie seulement quand le jeu heberge XAM
-// (XD_XAM) : symbole faible, nul sinon. Superpose l'overlay du HUD a l'image du jeu (pixels A2B10G10R10) ; vrai si l'image est modifiee.
-bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak));
+// (XD_XAM) : symbole faible, nul sinon. Superpose l'overlay du HUD a l'image du jeu (pixels A2B10G10R10) dans `out` ; faux sans rien
+// ecrire si le HUD n'a rien a montrer.
+bool HudComposite(const uint32_t* pixels, uint32_t w, uint32_t h, std::vector<uint32_t>& out) __attribute__((weak));
 bool Verbose() { return std::getenv("DASH_NGPU_VERBOSE") != nullptr; }
 bool Observe() { return false; }
 bool Enabled() { return true; }
@@ -331,7 +333,6 @@ std::mutex g_shader_mutex;
 std::unordered_map<uint32_t, ShaderObject> g_objects;
 std::unordered_map<uint64_t, std::vector<uint8_t>> g_containers;  // cle -> conteneur (virtuel + physique), copie
 std::unordered_set<uint64_t> g_known;                              // cles du cache de shaders
-uint32_t g_misses = 0;
 std::unordered_set<uint64_t> g_missing_logged;
 
 const uint8_t* FindShaderContainer(uint64_t key) {
@@ -349,11 +350,14 @@ void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t si
   char name[64];
   std::snprintf(name, sizeof(name), "%016llX_%s.bin", static_cast<unsigned long long>(hash), pixel ? "ps" : "vs");
   const std::filesystem::path path = std::filesystem::path(xd_profile::kMissingShaderDir) / name;
-  if (std::filesystem::exists(path, ec)) return;
-  if (FILE* f = std::fopen(path.string().c_str(), "wb")) {
-    std::fwrite(data, 1, size, f);
-    std::fclose(f);
-  }
+  if (std::filesystem::file_size(path, ec) == size && !ec) return;     // autre taille : fichier tronque, a refaire
+  // nom definitif une fois complet : un fichier tronque (jeu tue, disque plein) ferait echouer toutes les reconstructions
+  const std::string part = path.string() + ".part";
+  FILE* f = std::fopen(part.c_str(), "wb");
+  if (!f) return;
+  const bool written = std::fwrite(data, 1, size, f) == size;
+  if (std::fclose(f) == 0 && written) std::filesystem::rename(part, path, ec);
+  else std::filesystem::remove(part, ec);
 }
 
 
@@ -374,28 +378,14 @@ std::vector<uint8_t> UcodeBytes(const uint32_t* ucode, uint32_t dwords) {   // m
 }
 uint64_t MaskedUcodeKey(std::vector<uint8_t> bytes) {   // `bytes` : microcode en grand boutisme
   const uint32_t dwords = uint32_t(bytes.size() / 4);
-  const auto word = [&](uint32_t i) { return xenos::LoadBE32(bytes.data() + 4 * i); };
-  uint32_t first_exec = 0xFFFFFFFF;   // adresse (en triplets de mots) du premier bloc exec : fin du flux de controle
-  for (uint32_t k = 0; k / 2 < first_exec && (k / 2) * 3 + 2 < dwords; ++k) {
-    const uint32_t base = (k / 2) * 3;
-    uint32_t w0, w1;   // mot 0 (32 bits) et mot 1 (16 bits) de l'instruction de controle (48 bits)
-    if (k % 2 == 0) {
-      w0 = word(base);
-      w1 = word(base + 1) & 0xFFFF;
-    } else {
-      w0 = (word(base + 1) >> 16) | (word(base + 2) << 16);
-      w1 = word(base + 2) >> 16;
-    }
-    const uint32_t opcode = (w1 >> 12) & 0xF;
-    if (!((opcode >= 1 && opcode <= 6) || opcode == 13 || opcode == 14)) continue;   // exec, cexec, ... (pas boucle, saut, alloc)
-    const uint32_t address = w0 & 0xFFF, count = (w0 >> 12) & 7, sequence = (w0 >> 16) & 0xFFF;
-    first_exec = std::min(first_exec, address);
+  ngpu::ForEachExecBlock(bytes.data(), dwords, [&](uint32_t address, uint32_t count, uint32_t sequence) {
     for (uint32_t i = 0; i < count; ++i) {
       if (!((sequence >> (2 * i)) & 1)) continue;   // instruction ALU
       const uint32_t at = (address + i) * 3;
       if (at + 3 <= dwords) std::memset(bytes.data() + 4 * at, 0, 12);
     }
-  }
+    return true;
+  });
   return XXH3_64bits(bytes.data(), bytes.size());
 }
 std::unordered_map<uint64_t, uint64_t> g_vs_masked;   // cle masquee -> cle d'origine (shaders de sommets crees par le jeu et connus), sous g_shader_mutex
@@ -413,7 +403,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   // Trials Fusion : des objets `vtpage*` (PS 8C5C8428 / 33753D4E, VS BA49E7AE / FB545783 / 4CE17754) sont crees avant que le jeu ecrive leur
   // microcode : la memoire garde celui d'un ancien occupant (cle differente a chaque lancement, flux de controle qui sort de `size`, mesure
   // en memoire invitee). Pas un shader utilisable : ni cle, ni conteneur, ni dump (? le microcode est ecrit plus tard, non mesure).
-  if (XdMicrocodeCfEnd(base + microcode, size / 4) * 12 > size) {
+  if (ngpu::MicrocodeEnd(base + microcode, size / 4) * 12 > size) {
     static std::atomic<int> logged{0};
     if (logged++ < 10) RTLOG_INFO("native_gpu: objet shader {:08X} : microcode pas encore ecrit (flux de controle au-dela de {} instructions), ignore", object, size / 12);
     std::lock_guard<std::mutex> lock(g_shader_mutex);
@@ -439,7 +429,6 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
     if (!g_containers.count(hash)) g_containers.emplace(hash, whole());
     return;
   }
-  ++g_misses;
   if (g_missing_logged.insert(hash).second) {
     RTLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X}) : draw skipped, microcode written to {}",
                 pixel ? "pixel" : "vertex", hash, object, xd_profile::kMissingShaderDir);
@@ -998,7 +987,6 @@ struct NuiJob {
   bool done = false;
 };
 std::deque<NuiJob*> g_nui_jobs;
-bool g_busy = false;
 std::atomic<uint64_t> g_rendered{0};
 std::chrono::steady_clock::duration g_thread_time{};
 
@@ -1068,11 +1056,8 @@ void PresentFinished() {
   if (const uint32_t* pixels = g_renderer->presented()) {
     const uint32_t w = g_renderer->presented_width(), h = g_renderer->presented_height();
     const uint64_t n = ++g_rendered;
-    if (ngpu::HudComposite) {  // comme le Dashboard (native_gpu/src/front_profile.cpp) : le HUD de XAM par-dessus l'image du titre
-      static std::vector<uint32_t> composed;
-      composed.assign(pixels, pixels + size_t(w) * h);
-      if (ngpu::HudComposite(composed.data(), w, h)) pixels = composed.data();
-    }
+    static std::vector<uint32_t> composed;  // comme le Dashboard (native_gpu/src/front_profile.cpp) : le HUD de XAM par-dessus l'image du titre
+    if (ngpu::HudComposite && ngpu::HudComposite(pixels, w, h, composed)) pixels = composed.data();
     const int32_t dump = RTCVAR_GET(native_gpu_dump_frame);
     if (dump > 0 && uint64_t(dump) == n && !RTCVAR_GET(native_gpu_dump_path).empty()) {
       WritePpm10(RTCVAR_GET(native_gpu_dump_path), pixels, w, h);
@@ -1173,11 +1158,16 @@ void RendererThread() {
         job = g_nui_jobs.front();
         g_nui_jobs.pop_front();
       }
-      g_busy = true;
     }
     if (job) {
       RenderNuiJob(job->frame);
+      {
+        std::lock_guard<std::mutex> lock(g_queue_mutex);
+        job->done = true;
+      }
+      g_queue_cv.notify_all();
     } else {
+      g_queue_cv.notify_all();   // la place est libre des maintenant : le jeu qui attend y met son image sans attendre la fin de ce rendu
       g_render_stamp = frame.watch_stamp;
       RenderFrame(frame);
       g_render_stamp = 0;
@@ -1188,12 +1178,6 @@ void RendererThread() {
           RTLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
       }
     }
-    {
-      std::lock_guard<std::mutex> lock(g_queue_mutex);
-      g_busy = false;
-      if (job) job->done = true;
-    }
-    g_queue_cv.notify_all();
   }
 }
 
@@ -1670,37 +1654,6 @@ void InstallCommandSink() {
 }
 }  // namespace
 
-uint32_t XdMicrocodeCfEnd(const uint8_t* ucode_be, uint32_t dwords) {
-  uint32_t limit = dwords / 3, max_end = 0;
-  for (uint32_t slot = 0; slot < 2 * limit; ++slot) {
-    const uint8_t* d = ucode_be + 12 * size_t(slot / 2);
-    const uint64_t lo = xenos::LoadBE32(d), mid = xenos::LoadBE32(d + 4), hi = xenos::LoadBE32(d + 8);
-    const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
-    const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7;
-    if (op >= 1 && op <= 8) {
-      limit = std::min(limit, address);
-      max_end = std::max(max_end, address + count);
-    }
-  }
-  return max_end;
-}
-
-bool XdMicrocodeExportsMemory(const uint8_t* ucode_be, uint32_t dwords) {
-  for (uint32_t slot = 0; slot < 2 * (dwords / 3); ++slot) {
-    const uint8_t* d = ucode_be + 12 * size_t(slot / 2);
-    const uint64_t lo = xenos::LoadBE32(d), mid = xenos::LoadBE32(d + 4), hi = xenos::LoadBE32(d + 8);
-    const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
-    const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7, sequence = (cf >> 16) & 0xFFF;
-    if (op < 1 || op > 6) continue;
-    for (uint32_t i = 0; i < (count ? count : 8) && (address + i + 1) * 3 <= dwords; ++i) {
-      if ((sequence >> (2 * i)) & 1) continue;   // fetch
-      const uint32_t w0 = xenos::LoadBE32(ucode_be + 12 * size_t(address + i));
-      if ((w0 >> 15 & 1) && ((w0 & 0x3F) == 32 || ((w0 >> 8) & 0x3F) == 32)) return true;   // exportData, vectorDest / scalarDest = eA
-    }
-  }
-  return false;
-}
-
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known) {
   const uint64_t direct = XXH3_64bits(ucode_be, size_t(dwords) * 4);
   uint64_t key = direct;
@@ -1909,6 +1862,7 @@ void XdFrontStart(runtime::Runtime* runtime) {
   for (const uint64_t* k = xd_profile::kCornerVertexShaders; *k; ++k) profile.corner_vertex_shaders.push_back(*k);
   profile.scene_pitch_min = xd_profile::kScenePitchMin;
   profile.scene_pitch_max = xd_profile::kScenePitchMax;
+  profile.msaa_grid = true;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
     RTLOG_ERROR("native_gpu: core initialization failed: {}", error);

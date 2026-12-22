@@ -25,6 +25,7 @@
 #include <runtime/logging.h>
 #include <runtime/system/kernel_state.h>
 
+#include "gpu_stream.h"
 #include "ngpu.h"
 #include "pm4_reader.h"
 #include "xd_front.h"
@@ -81,35 +82,9 @@ void TracePacket(Reader& r, uint32_t op, const uint8_t* a, uint32_t n) {
 }
 
 void Run(Reader& r, const uint8_t* p, uint32_t words, int depth) {
-  auto W = [&](uint32_t k) { return Be32(p + 4 * size_t(k)); };
-  for (uint32_t i = 0; i < words;) {
-    const uint32_t h = W(i);
-    ++r.packets;
-    switch (h >> 30) {
-      case 0: {
-        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, reg = h & 0x7FFF;
-        for (uint32_t k = 0; k < n && i + 1 + k < words; ++k) r.regs[(reg + ((h & 0x8000) ? 0 : k)) & 0xFFFF] = W(i + 1 + k);
-        i += 1 + n;
-        break;
-      }
-      case 1:
-        if (i + 2 < words) {
-          r.regs[h & 0x7FF] = W(i + 1);
-          r.regs[(h >> 11) & 0x7FF] = W(i + 2);
-        }
-        i += 3;
-        break;
-      case 2:
-        ++i;
-        break;
-      default: {
-        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, op = (h >> 8) & 0x7F;
-        if (i + n < words + 1) Op(r, op, p + 4 * size_t(i + 1), std::min(n, words - i - 1), depth);
-        i += 1 + n;
-        break;
-      }
-    }
-  }
+  r.packets += WalkPm4(
+      p, words, [&](uint32_t reg, uint32_t value) { r.regs[reg & 0xFFFF] = value; },
+      [&](uint32_t op, const uint8_t* a, uint32_t n) { Op(r, op, a, n, depth); });
 }
 
 uint32_t ConstBase(uint32_t type) {
@@ -144,29 +119,27 @@ void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords,
   if (!ucode || !dwords || dwords > 8192) { sh.ucode.clear(); sh.key = 0; sh.known = false; sh.exports = false; return; }
   sh.ucode.assign(ucode, ucode + size_t(dwords) * 4);
   sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
-  sh.exports = XdMicrocodeExportsMemory(sh.ucode.data(), dwords);
+  sh.exports = MicrocodeExportsMemory(sh.ucode.data(), dwords);
+  const uint32_t cf_end = MicrocodeEnd(sh.ucode.data(), dwords);
+  const bool coherent = cf_end * 3 <= dwords;
   if (static const bool fetchOps = std::getenv("XD_FETCHOPS") != nullptr; fetchOps) {   // diagnostic : opcodes de fetch (VS et PS) au dela de TextureFetch/VertexFetch
     static std::set<uint64_t> seen;
     static std::mutex mu;
     std::lock_guard<std::mutex> lk(mu);
     if (seen.insert(sh.key ^ type).second) {
       uint32_t ops[32] = {};
-      for (uint32_t slot = 0; slot < 2 * (dwords / 3); ++slot) {
-        const uint8_t* d = sh.ucode.data() + 12 * size_t(slot / 2);
-        const uint64_t lo = Be32(d), mid = Be32(d + 4), hi = Be32(d + 8);
-        const uint64_t cf = (slot & 1) ? ((mid >> 16) | (hi << 16)) : (lo | ((mid & 0xFFFF) << 32));
-        const uint32_t op = (cf >> 44) & 0xF, address = cf & 0xFFF, count = (cf >> 12) & 7, seq = (cf >> 16) & 0xFFF;
-        if (op < 1 || op > 6) continue;
-        for (uint32_t i = 0; i < (count ? count : 8) && (address + i + 1) * 3 <= dwords; ++i)
-          if ((seq >> (2 * i)) & 1) ++ops[Be32(sh.ucode.data() + 12 * size_t(address + i)) & 0x1F];
-      }
+      ForEachExecBlock(sh.ucode.data(), dwords, [&](uint32_t address, uint32_t count, uint32_t sequence) {
+        for (uint32_t i = 0; i < count && (address + i + 1) * 3 <= dwords; ++i)
+          if ((sequence >> (2 * i)) & 1) ++ops[Be32(sh.ucode.data() + 12 * size_t(address + i)) & 0x1F];
+        return true;
+      });
       std::string line;
       for (uint32_t o = 0; o < 32; ++o)
         if (ops[o]) line += fmt::format(" op{}x{}", o, ops[o]);
       RTLOG_INFO("[fetchops] {} {:016X} connu {} :{}", type ? "ps" : "vs", sh.key, sh.known, line);
     }
   }
-  if (const uint32_t cf_end = XdMicrocodeCfEnd(sh.ucode.data(), dwords); cf_end * 3 > dwords) {   // le flux de controle sort du microcode charge
+  if (!coherent) {   // le flux de controle sort du microcode charge
     static std::set<uint64_t> shown;
     if (shown.insert(sh.key ^ (uint64_t(immediate) << 63)).second && shown.size() <= 60) {
       RTLOG_INFO("pm4: microcode tronque {} {} debut {} adresse {:08X} : {} mots ({} instr) pour un flux de controle jusqu'a l'instruction {} ; cle {:016X} connue {}",
@@ -181,7 +154,6 @@ void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords,
   // Les shaders en ligne n'ont pas de conteneur du jeu : celui du microcode, a son nom. (Un shader du jeu rechargé en ligne garde le sien.)
   // Idem par adresse quand OnShaderCreate ne l'a jamais vu (PS BCFF66D9, VS 6E11F29E de Fusion) : microcode coherent seulement
   // (flux de controle dans la taille chargee), un microcode pas encore ecrit ne produit ni cle ni dump.
-  const bool coherent = XdMicrocodeCfEnd(sh.ucode.data(), dwords) * 3 <= dwords;
   if ((immediate || coherent) && !sh.known) XdFrontRegisterSyntheticShader(sh.key, type == 0, BuildContainer(type == 0, sh.ucode.data(), dwords));
 }
 
@@ -310,12 +282,14 @@ void Loop() {
     const uint32_t size_words = (1u << (ring.size_log2 + 3)) / 4;
     g_size_words = size_words;
     const uint32_t wptr = runtime::kernel::xboxkrnl::GetNativeGpuRegister(0x1C5) % size_words;
-    while (g_r.read_index != wptr) {
-      const uint32_t end = wptr > g_r.read_index ? wptr : size_words;   // jusqu'a la fin de l'anneau s'il se replie
-      Run(g_r, base + 4 * size_t(g_r.read_index), end - g_r.read_index, 0);
-      g_r.read_index = end % size_words;
-      g_read_index = g_r.read_index;
-      if (end == size_words) ++g_r.wraps;
+    if (g_r.read_index != wptr) {
+      static std::vector<uint8_t> line;
+      uint32_t words = 0;
+      const uint8_t* span = RingSpan(base, size_words, g_r.read_index, wptr, line, &words);
+      if (wptr < g_r.read_index) ++g_r.wraps;
+      Run(g_r, span, words, 0);
+      g_r.read_index = wptr;
+      g_read_index = wptr;
     }
     // Pointeur de lecture rendu a D3D (indice en mots) : l'anneau est libere derriere lui.
     if (ring.rptr_writeback) PutBe32(runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(ring.rptr_writeback), g_r.read_index);

@@ -400,6 +400,16 @@ def containers(buf):
         else:
             i += 1
 
+
+def complete_container(data):
+    """Fichier = un conteneur entier, tel que le jeu l'a donne a D3D. Pas de recherche ici, donc sans l'indice 0x24 exige par `containers` :
+    un shader sans table de constantes a ces champs nuls."""
+    if len(data) < 0x28:
+        return False
+    flags, vsize, psize = struct.unpack_from(">III", data)
+    return flags & 0xFFFFFFFE == 0x102A1100 and vsize + psize == len(data)
+
+
 # --- microcode brut (tableaux litteraux du code du jeu, sans en-tete de conteneur) ---------------------------------------------
 # Flux de controle (CF) de 48 bits, deux par groupe de 3 mots : execs (1-6, 13, 14) adressent des instructions de 3 mots a la suite
 # de la section CF ; ALLOC 12 ; NOP 0 (tout a zero). Taille = fin du dernier exec + 1 (mesure : 6 shaders inline de Trials Fusion).
@@ -568,7 +578,12 @@ def main():
     if missing and os.path.isdir(missing):
         for name in sorted(os.listdir(missing)):
             if name.endswith(".bin"):
-                emit(open(os.path.join(missing, name), "rb").read(), "missing")
+                with open(os.path.join(missing, name), "rb") as f:
+                    data = f.read()
+                if complete_container(data):
+                    emit(data, "missing")
+                else:             # jeu tue ou disque plein pendant l'ecriture
+                    print(f"shader manque illisible, ignore : {name}")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
           f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {len(ue3)} paquets UE3, {stats['missing']} manques ajoutes")
 

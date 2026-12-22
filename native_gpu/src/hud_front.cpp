@@ -41,6 +41,7 @@
 #include "device.h"
 #include "device_layout.h"
 #include "ngpu.h"
+#include "parallel.h"
 #include "write_watcher.h"
 #include "hud_xam13604.h"
 #include "dash_xam_redirect.h"
@@ -745,9 +746,6 @@ void Handle(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCConte
 
 }  // namespace
 
-// Superpose l'overlay du HUD (alpha premultiplie) a l'image du Dashboard (pixels A2B10G10R10 empaquetes du noyau : R bits 0-9, G 10-19,
-// B 20-29) ; renvoie false (image inchangee) si le HUD n'a rien a montrer. Interpolation bilineaire de l'overlay (852x480) vers la taille
-// de l'image (1280x720).
 namespace {
 // Plan overlay du contrôleur d'affichage (kernel_video.cpp) : XAM y montre ses notifications. Il affiche la surface resolue telle
 // quelle (pas de mise a l'echelle) a sa fenetre du bureau, quel que soit l'etat des scenes de XAM. Appelant : verrou de g_overlay tenu.
@@ -796,45 +794,71 @@ void CompositePlane(uint32_t* pixels, uint32_t w, uint32_t h, const dash::vd::Di
 }  // namespace
 
 namespace ngpu {
-bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) {
+// Superpose l'overlay du HUD (alpha premultiplie) a l'image du Dashboard (pixels A2B10G10R10 empaquetes du noyau : R bits 0-9, G 10-19,
+// B 20-29) dans `out` ; renvoie false sans rien ecrire si le HUD n'a rien a montrer. Interpolation bilineaire de l'overlay (852x480) vers
+// la taille de l'image (1280x720).
+bool HudComposite(const uint32_t* pixels, uint32_t w, uint32_t h, std::vector<uint32_t>& out) {
   const dash::vd::DisplayOverlay plane = dash::vd::GetDisplayOverlay();
   std::lock_guard<std::mutex> lock(g_overlay.mutex);
   if (g_overlay.rgba.empty() || !w || !h) return false;
   if (OverlayPlaneShown(plane)) {
-    CompositePlane(pixels, w, h, plane);
+    out.assign(pixels, pixels + size_t(w) * h);
+    CompositePlane(out.data(), w, h, plane);
     return true;
   }
   if (!g_overlay.visible || OverlayPlaneHidden(plane)) return false;
+  out.resize(size_t(w) * h);
   const uint32_t ow = g_overlay.w, oh = g_overlay.h;
   const uint8_t* src = g_overlay.rgba.data();
   const float dim = g_overlay.dim;
+  // Calculs communs a toutes les rangees (15 ms par image quand tout etait refait par pixel, sur un seul fil ; 1,6 ms ainsi).
+  struct Column {
+    uint32_t x0, x1;
+    float t;
+  };
+  static std::vector<Column> columns;  // sous g_overlay.mutex
+  columns.resize(w);
+  for (uint32_t x = 0; x < w; ++x) {
+    const float fx = std::max(0.0f, (x + 0.5f) * ow / w - 0.5f);
+    const uint32_t x0 = std::min(ow - 1, uint32_t(fx));
+    columns[x] = {x0, std::min(ow - 1, x0 + 1), fx - float(x0)};
+  }
   // Fond atténué : toute l'image du Dashboard est multipliee par le facteur, comme le quad plein ecran
   // du HUD sur la console ; l'overlay est ensuite superpose avec son alpha, ses boites opaques restent
   // donc nettes. (Une exception de boite englobante laissait le fond clair derriere le panneau.)
-  for (uint32_t y = 0; y < h; ++y) {
-    const float fy = std::max(0.0f, (y + 0.5f) * oh / h - 0.5f);
-    const uint32_t y0 = std::min(oh - 1, uint32_t(fy)), y1 = std::min(oh - 1, y0 + 1);
-    const float ty = fy - float(y0);
-    for (uint32_t x = 0; x < w; ++x) {
-      const float fx = std::max(0.0f, (x + 0.5f) * ow / w - 0.5f);
-      const uint32_t x0 = std::min(ow - 1, uint32_t(fx)), x1 = std::min(ow - 1, x0 + 1);
-      const float tx = fx - float(x0);
-      float c[4];
-      for (int k = 0; k < 4; ++k) {
-        const float a = src[4 * (size_t(y0) * ow + x0) + k] * (1 - tx) + src[4 * (size_t(y0) * ow + x1) + k] * tx;
-        const float b = src[4 * (size_t(y1) * ow + x0) + k] * (1 - tx) + src[4 * (size_t(y1) * ow + x1) + k] * tx;
-        c[k] = a * (1 - ty) + b * ty;
+  uint32_t dimmed[1024];
+  for (uint32_t v = 0; v < 1024; ++v) dimmed[v] = dim < 1.0f ? uint32_t(v * dim + 0.5f) : v;
+  ngpu_core::ParallelRows(h, 16, [&](uint32_t first, uint32_t last) {
+    for (uint32_t y = first; y < last; ++y) {
+      const float fy = std::max(0.0f, (y + 0.5f) * oh / h - 0.5f);
+      const uint32_t y0 = std::min(oh - 1, uint32_t(fy)), y1 = std::min(oh - 1, y0 + 1);
+      const float ty = fy - float(y0);
+      const uint8_t *top = src + 4 * size_t(y0) * ow, *bottom = src + 4 * size_t(y1) * ow;
+      const uint32_t* in = pixels + size_t(y) * w;
+      uint32_t* row = out.data() + size_t(y) * w;
+      for (uint32_t x = 0; x < w; ++x) {
+        const uint32_t p = in[x];
+        uint32_t q = (p & 0xC0000000u) | dimmed[(p >> 20) & 1023] << 20 | dimmed[(p >> 10) & 1023] << 10 | dimmed[p & 1023];
+        const Column& col = columns[x];
+        const uint8_t *a0 = top + 4 * size_t(col.x0), *a1 = top + 4 * size_t(col.x1);
+        const uint8_t *b0 = bottom + 4 * size_t(col.x0), *b1 = bottom + 4 * size_t(col.x1);
+        uint32_t texels[4];
+        std::memcpy(&texels[0], a0, 4);
+        std::memcpy(&texels[1], a1, 4);
+        std::memcpy(&texels[2], b0, 4);
+        std::memcpy(&texels[3], b1, 4);
+        if (texels[0] | texels[1] | texels[2] | texels[3]) {
+          float c[4];
+          for (int k = 0; k < 4; ++k) {
+            const float a = a0[k] * (1 - col.t) + a1[k] * col.t, b = b0[k] * (1 - col.t) + b1[k] * col.t;
+            c[k] = a * (1 - ty) + b * ty;
+          }
+          if (c[0] > 0.0f || c[1] > 0.0f || c[2] > 0.0f || c[3] > 0.0f) Over(q, c);
+        }
+        row[x] = q;
       }
-      const float alpha = c[3] / 255.0f;
-      uint32_t& p = pixels[size_t(y) * w + x];
-      if (dim < 1.0f) {  // fond atténué, avant la superposition
-        const float r0 = (p & 1023) * dim, g0 = ((p >> 10) & 1023) * dim, b0 = ((p >> 20) & 1023) * dim;
-        p = (p & 0xC0000000u) | uint32_t(b0 + 0.5f) << 20 | uint32_t(g0 + 0.5f) << 10 | uint32_t(r0 + 0.5f);
-      }
-      if (alpha <= 0.0f && c[0] <= 0.0f && c[1] <= 0.0f && c[2] <= 0.0f) continue;
-      Over(p, c);
     }
-  }
+  });
   return true;
 }
 // Une notification sur le plan overlay ne prend pas les entrees (le Dashboard reste pilotable sous le toast) : seul le HUD plein ecran compte.

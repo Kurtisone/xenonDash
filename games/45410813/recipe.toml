@@ -21,7 +21,7 @@ files = ["functions.toml"]          # bornes de fonctions et setjmp/longjmp (adr
 file = "runtime.toml"
 
 [extract]
-sources = ["folder", "iso"]         # dossier deja extrait, ou ISO (tools/extract_iso.py)
+sources = ["folder", "iso"]         # dossier deja extrait, ou ISO (tools/xcontainer.py)
 needs = ["default.xex", "data"]
 
 [shaders]

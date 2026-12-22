@@ -595,8 +595,11 @@ uint64_t VkPresent() {
   } else {
     g.acquire_timeouts = 0;
   }
-  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { Submit(); DestroySwapchain(); return g.presented; }
-  if (r != VK_SUCCESS) { Submit(); return g.presented; }
+  if (r == VK_ERROR_OUT_OF_DATE_KHR) { Submit(); DestroySwapchain(); return g.presented; }
+  // VK_SUBOPTIMAL_KHR : une image EST rendue et g.sem_acq sera signalé ; la présenter (sinon le sémaphore, jamais attendu, resterait
+  // signalé pour la prochaine acquisition), la swapchain est recréée après.
+  const bool suboptimal = r == VK_SUBOPTIMAL_KHR;
+  if (r != VK_SUCCESS && !suboptimal) { Submit(); return g.presented; }
   const auto p1 = pclk::now();
   VkImage si = g.scimgs[idx];
   Barrier(g.cb, si, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -622,8 +625,8 @@ uint64_t VkPresent() {
   if (pr != VK_SUCCESS) {
     static uint64_t bad = 0;
     if (bad++ < 5 || bad % 600 == 0) std::fprintf(stderr, "[ngpu] vkQueuePresentKHR -> %d (fois %llu)\n", (int)pr, (unsigned long long)bad);
-    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) { vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX); DestroySwapchain(); }
   }
+  const bool recreate = suboptimal || pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR;
   if (g.presented == 0) std::fprintf(stderr, "[ngpu] première image présentée (swapchain %ux%u)\n", g.scext.width, g.scext.height);
   if (g.fifo_stalled) {  // sans FIFO, rien ne cadence la boucle du Dashboard : 60 images/s au plus, comme la synchro verticale de la console
     using clk = std::chrono::steady_clock;
@@ -634,6 +637,7 @@ uint64_t VkPresent() {
   }
   const auto p3 = pclk::now();
   vkWaitForFences(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX);
+  if (recreate) DestroySwapchain();
   const auto p4 = pclk::now();
   // DASH_NGPU_PRESENT_NOIDLE=1 (essai Deck 5/12) : sans vkQueueWaitIdle ; la barrière ci-dessus suffit à réutiliser g.cb.
   static const bool no_idle = std::getenv("DASH_NGPU_PRESENT_NOIDLE") != nullptr;

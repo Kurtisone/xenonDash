@@ -4,8 +4,8 @@
 //
 // Skate ran at 30 FPS on the Xbox 360, but its frame pacing lets it present
 // every vblank when a frame is quick enough, so with headroom (a single-pass
-// scene, scene_msaa_off) it runs well above 30 and the game, the GPU
-// emulation thread and the GPU all do up to twice the work per second. On a
+// scene, scene_msaa_off) it runs well above 30 and the game, the render
+// thread and the GPU all do up to twice the work per second. On a
 // handheld that is heat and battery for nothing visible. frame_rate_cap
 // sleeps the render thread in D3D Swap (sub_82CCBE98) until the cap's frame
 // time has passed since the previous one.

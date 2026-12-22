@@ -4,9 +4,8 @@
 //
 // Skate renders its main scene with 4x MSAA. At 720p that does not fit the
 // Xbox 360's 10 MB of EDRAM, so the scene uses predicated tiling: D3D replays
-// the whole scene's command buffers once per 1280x256 band, three times per
-// frame, and the GPU emulation thread translates every scene draw three times
-// - most of its work in free skate.
+// the whole scene's command buffers once per 1280x256 band: three times the
+// scene draws every frame, most of the rendering work in free skate.
 //
 // The scene view (+120 of the renderer) keeps two surface sets: +472
 // single-sampled (one tile, table at +36) and +480 4x MSAA (three tiles, table
@@ -23,7 +22,7 @@
 
 RTCVAR_DEFINE_BOOL(scene_msaa_off, false, "Skate1",
                     "Render the 3D scene single-sampled in one pass instead of with 4x MSAA in "
-                    "three predicated tiles (about a third of the GPU emulation work)");
+                    "three predicated tiles (a third of the scene draws, aliased edges)");
 
 // Every scene pass begins in sub_82736238(view); switch a view set up for 4x
 // MSAA back to its single-sampled surfaces there, whichever path set it up.

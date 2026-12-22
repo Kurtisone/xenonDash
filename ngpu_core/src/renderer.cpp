@@ -475,6 +475,13 @@ uint32_t Renderer::AllocateSlot(uint32_t dimension) {
   return next++;
 }
 
+void Renderer::WriteSlot(uint32_t dimension, uint32_t& index, const RenderTexture* texture, const RenderTextureView* view) {
+  if (!index) index = AllocateSlot(dimension);
+  if (!index) return;  // heap full: slot 0 stays the null texture for every other draw
+  RenderDescriptorSet* set = dimension == 2 ? texture_3d_set_.get() : dimension == 3 ? texture_cube_set_.get() : texture_2d_set_.get();
+  set->setTexture(index, texture, RenderTextureLayout::SHADER_READ, view);
+}
+
 void Renderer::WaitIdle() {
   for (Frame& frame : frames_) WaitFrame(frame);
 }
@@ -669,9 +676,7 @@ void Renderer::EndFrame(uint32_t present_address) {
       view.dimension = RenderTextureViewDimension::TEXTURE_2D;
       view.mipLevels = 1;
       gamma_view_ = gamma_texture_->createTextureView(view);
-      if (!gamma_index_) gamma_index_ = AllocateSlot(1);
-      texture_2d_set_->setTexture(gamma_index_, gamma_texture_.get(), RenderTextureLayout::SHADER_READ,
-                                  gamma_view_.get());
+      WriteSlot(1, gamma_index_, gamma_texture_.get(), gamma_view_.get());
     }
     if (!present_texture_ || present_width_ != source.width || present_height_ != source.height) {
       present_width_ = source.width;
@@ -906,8 +911,7 @@ uint32_t Renderer::ResolvedIndex(Texture& texture, uint32_t swizzle) {
     desc.mipLevels = 1;
     desc.componentMapping = SwizzleMapping(swizzle);
     view = texture.texture->createTextureView(desc);
-    if (!index) index = AllocateSlot(1);
-    texture_2d_set_->setTexture(index, texture.texture.get(), RenderTextureLayout::SHADER_READ, view.get());
+    WriteSlot(1, index, texture.texture.get(), view.get());
   }
   return index;
 }
@@ -1149,8 +1153,7 @@ Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Tex
     view.mipLevels = 1;
     view.componentMapping = SwizzleMapping(t.swizzle);
     guest.view = guest.texture->createTextureView(view);
-    if (!guest.index) guest.index = AllocateSlot(2);
-    texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    WriteSlot(2, guest.index, guest.texture.get(), guest.view.get());
     guest.gpu_stamps.assign(t.depth, 0);
     ++texture_generation_;
   }
@@ -1217,8 +1220,7 @@ Renderer::Texture* Renderer::GuestFromResolvedStrip(const xenos::TextureFetch& t
     view.mipLevels = 1;
     view.componentMapping = SwizzleMapping(t.swizzle);
     guest.view = guest.texture->createTextureView(view);
-    if (!guest.index) guest.index = AllocateSlot(2);
-    texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    WriteSlot(2, guest.index, guest.texture.get(), guest.view.get());
     guest.gpu_stamps.clear();
     ++texture_generation_;
   }
@@ -1329,8 +1331,7 @@ Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t,
     view.mipLevels = 1;
     view.componentMapping = SwizzleMapping(t.swizzle);
     guest.view = guest.texture->createTextureView(view);
-    if (!guest.index) guest.index = AllocateSlot(1);
-    texture_2d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    WriteSlot(1, guest.index, guest.texture.get(), guest.view.get());
     ++texture_generation_;
   }
   Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
@@ -1448,8 +1449,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       }
     }
     if (!guest.texture ||
-        !(exact || gpu_built || watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
-                       (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
+        !(exact || gpu_built || (watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
+                       (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp)))))) {
       return guest.texture ? &guest : nullptr;
     }
     // Streaming rewrites many textures at once: past the frame's budget, keep
@@ -1575,8 +1576,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     view.mipLevels = 1;
     view.componentMapping = SwizzleMapping(t.swizzle);
     guest.view = guest.texture->createTextureView(view);
-    if (!guest.index) guest.index = AllocateSlot(2);
-    texture_3d_set_->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+    WriteSlot(2, guest.index, guest.texture.get(), guest.view.get());
     if (inserted) ++stats_["textures (3D)"];
     return &guest;
   }
@@ -1751,9 +1751,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   view.mipLevels = uint32_t(levels.size());
   view.componentMapping = SwizzleMapping(t.swizzle);
   guest.view = guest.texture->createTextureView(view);
-  if (!guest.index) guest.index = AllocateSlot(cube ? 3 : 1);
-  (cube ? texture_cube_set_ : texture_2d_set_)
-      ->setTexture(guest.index, guest.texture.get(), RenderTextureLayout::SHADER_READ, guest.view.get());
+  WriteSlot(cube ? 3 : 1, guest.index, guest.texture.get(), guest.view.get());
   if (inserted) ++stats_[cube ? "textures (cube)" : "textures (2D)"];
   return &guest;
 }
@@ -1772,9 +1770,8 @@ Renderer::Texture& Renderer::CreateSurface(uint64_t key, uint32_t width, uint32_
   view.dimension = RenderTextureViewDimension::TEXTURE_2D;
   view.mipLevels = 1;
   surface.view = surface.texture->createTextureView(view);
-  surface.index = AllocateSlot(1);
-  texture_2d_set_->setTexture(surface.index, surface.texture.get(), RenderTextureLayout::SHADER_READ,
-                              surface.view.get());
+  surface.index = 0;
+  WriteSlot(1, surface.index, surface.texture.get(), surface.view.get());
   if (depth) {
     // plume views a depth target's depth aspect only: swap in a stencil
     // aspect view under a plume view object.
@@ -1788,9 +1785,8 @@ Renderer::Texture& Renderer::CreateSurface(uint64_t key, uint32_t width, uint32_
     info.format = VK_FORMAT_D32_SFLOAT_S8_UINT;
     info.subresourceRange = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
     vkCreateImageView(vkDevice, &info, nullptr, &vulkanView->vk);
-    surface.stencil_index = AllocateSlot(1);
-    texture_2d_set_->setTexture(surface.stencil_index, surface.texture.get(), RenderTextureLayout::SHADER_READ,
-                                surface.stencil_view.get());
+    surface.stencil_index = 0;
+    WriteSlot(1, surface.stencil_index, surface.texture.get(), surface.stencil_view.get());
   }
   return surface;
 }
@@ -1821,7 +1817,7 @@ static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch, ui
 // viewport registers (1x 1024 wide), which made the 4x clear target a 2048 wide image of its own.
 float Renderer::MsaaGrid(const xenos::DeviceState& state) const {
   static const bool off = getenv("DASH_NGPU_NOMSAAGRID") != nullptr;
-  return msaa_grid_ && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 ? 2.0f : 1.0f;
+  return profile_.msaa_grid && msaa_grid_ && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 ? 2.0f : 1.0f;
 }
 
 // The scene and what works at its size; the small passes stay as they are.
@@ -1961,6 +1957,16 @@ struct Renderer::AliasGpu {
   VkDescriptorPool pool = VK_NULL_HANDLE;
   VkDescriptorSet set = VK_NULL_HANDLE;
   std::unique_ptr<RenderBuffer> color, depth, stencil;
+  VkDevice device = VK_NULL_HANDLE;
+  // Le peripherique vit plus longtemps que le moteur et le GPU est au repos (Core::~Core) : un par front et par titre lance.
+  ~AliasGpu() {
+    if (!device) return;
+    vkDestroyDescriptorPool(device, pool, nullptr);
+    vkDestroyPipeline(device, pipeline, nullptr);
+    vkDestroyPipelineLayout(device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
+    vkDestroyShaderModule(device, module, nullptr);
+  }
 };
 
 bool Renderer::AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32_t width, uint32_t height) {
@@ -1969,6 +1975,7 @@ bool Renderer::AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32
   VkDevice dev = static_cast<VulkanDevice*>(device_)->vk;
   if (!a.tried) {
     a.tried = true;
+    a.device = dev;
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     mi.codeSize = sizeof(k_alias_depth_cs);
     mi.pCode = reinterpret_cast<const uint32_t*>(k_alias_depth_cs);
@@ -2244,10 +2251,6 @@ void Renderer::ForgetResolved(uint32_t address) {
   auto it = resolved_.find(address & 0xFFFFF000);
   if (it == resolved_.end()) return;
   RetireResolved(it->second);
-  if (it->second.index) retired_slots_.emplace_back(1, it->second.index);
-  for (const auto& [swizzle, entry] : it->second.swizzled_views) {
-    if (entry.second) retired_slots_.emplace_back(1, entry.second);
-  }
   resolved_.erase(it);
   ++texture_generation_;
   ++stats_["PM4 resolved textures replaced by the guest copy"];
@@ -2341,22 +2344,13 @@ void Renderer::Resolve(const ResolveCall& call) {
     fprintf(stderr, "[resolveregs] SURF %08X COLOR %08X DEPTH %08X COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO), call.state.Reg(xenos::reg::RB_DEPTH_INFO), call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
   if (!depth) {
-    if (auto stale = resolved_.find(address | 0x80000000u); stale != resolved_.end()) {  // copie flottante d'une ancienne profondeur
-      RetireResolved(stale->second);
-      if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
-      for (const auto& [swizzle, entry] : stale->second.swizzled_views)
-        if (entry.second) retired_slots_.emplace_back(1, entry.second);
-      resolved_.erase(stale);
-      ++texture_generation_;
-    }
-    if (auto stale = resolved_.find(address | 0x40000000u); stale != resolved_.end()) {  // copie a la taille invitee d'un ancien resolve couleur
-      RetireResolved(stale->second);
-      if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
-      for (const auto& [swizzle, entry] : stale->second.swizzled_views)
-        if (entry.second) retired_slots_.emplace_back(1, entry.second);
-      resolved_.erase(stale);
-      ++texture_generation_;
-    }
+    // Copie flottante d'une ancienne profondeur, copie a la taille invitee d'un ancien resolve couleur.
+    for (const uint32_t tag : {0x80000000u, 0x40000000u})
+      if (auto stale = resolved_.find(address | tag); stale != resolved_.end()) {
+        RetireResolved(stale->second);
+        resolved_.erase(stale);
+        ++texture_generation_;
+      }
   }
   Texture& dest = resolved_[address];
   dest.pm4_guest_format = 0;
@@ -2372,9 +2366,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     view.dimension = RenderTextureViewDimension::TEXTURE_2D;
     view.mipLevels = 1;
     dest.view = dest.texture->createTextureView(view);
-    if (!dest.index) dest.index = AllocateSlot(1);
-    texture_2d_set_->setTexture(dest.index, dest.texture.get(), RenderTextureLayout::SHADER_READ,
-                                dest.view.get());
+    WriteSlot(1, dest.index, dest.texture.get(), dest.view.get());
   }
 
   // Draw the source into the destination with the resolve shader.
@@ -2472,8 +2464,7 @@ void Renderer::Resolve(const ResolveCall& call) {
       view.dimension = RenderTextureViewDimension::TEXTURE_2D;
       view.mipLevels = 1;
       aux.view = aux.texture->createTextureView(view);
-      if (!aux.index) aux.index = AllocateSlot(1);
-      texture_2d_set_->setTexture(aux.index, aux.texture.get(), RenderTextureLayout::SHADER_READ, aux.view.get());
+      WriteSlot(1, aux.index, aux.texture.get(), aux.view.get());
     }
     Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
     SetTargets(aux.texture.get(), nullptr);
@@ -2529,8 +2520,7 @@ void Renderer::Resolve(const ResolveCall& call) {
       view.dimension = RenderTextureViewDimension::TEXTURE_2D;
       view.mipLevels = 1;
       aux.view = aux.texture->createTextureView(view);
-      if (!aux.index) aux.index = AllocateSlot(1);
-      texture_2d_set_->setTexture(aux.index, aux.texture.get(), RenderTextureLayout::SHADER_READ, aux.view.get());
+      WriteSlot(1, aux.index, aux.texture.get(), aux.view.get());
     }
     Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
     SetTargets(aux.texture.get(), nullptr);
@@ -3358,18 +3348,11 @@ void Renderer::Draw(const DrawCall& call) {
                         resolved->second.watch_stamp)) {
       // Written by the game since it was resolved: the guest texture now.
       RetireResolved(resolved->second);
-      if (resolved->second.index) retired_slots_.emplace_back(1, resolved->second.index);
-      for (const auto& [swizzle, entry] : resolved->second.swizzled_views) {
-        if (entry.second) retired_slots_.emplace_back(1, entry.second);
-      }
       resolved_.erase(resolved);
       resolved = resolved_.end();
       for (const uint32_t tag : {0x80000000u, 0x40000000u})
         if (auto stale = resolved_.find(t.address | tag); stale != resolved_.end()) {
           RetireResolved(stale->second);
-          if (stale->second.index) retired_slots_.emplace_back(1, stale->second.index);
-          for (const auto& [swizzle, entry] : stale->second.swizzled_views)
-            if (entry.second) retired_slots_.emplace_back(1, entry.second);
           resolved_.erase(stale);
         }
       ++texture_generation_;
@@ -3636,8 +3619,8 @@ void Renderer::Draw(const DrawCall& call) {
                          !profile_.IsInterface(call.vs_key);
   const uint64_t vsConstants = uploadConstants(vs_constants_, state.data + xenos::device::kVertexConstants);
   const uint64_t psConstants = uploadConstants(ps_constants_, state.data + xenos::device::kPixelConstants);
-  shared.booleans = (state.U32(xenos::device::kVertexBoolConstants) & 0xFF) |
-                    ((state.U32(xenos::device::kPixelBoolConstants) & 0xFF) << 16);
+  shared.booleans = (state.U32(xenos::device::kVertexBoolConstants) & 0xFFFF) |
+                    ((state.U32(xenos::device::kPixelBoolConstants) & 0xFFFF) << 16);
   for (uint32_t i = 0; i < 16; ++i) shared.pixelLoops[i] = state.U32(xenos::device::kPixelLoopConstants + 4 * i);
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
   // Sommets en coordonnees de fenetre (PA_CL_VTE_CNTL sans echelle ni decalage x/y) : pixels -> NDC dans le VS, centre de pixel
@@ -3865,15 +3848,18 @@ void Renderer::Draw(const DrawCall& call) {
     }
   } else if (quads) {
     const uint32_t quadCount = call.count / 4;
-    std::vector<uint16_t> indices;
+    std::vector<uint32_t> indices;  // 32 bits : un sommet au-dela de 65535 (16384 quads, ou depart eleve) reviendrait au debut
+    indices.reserve(size_t(quadCount) * 6);
     for (uint32_t q = 0; q < quadCount; ++q) {
-      const uint16_t v = uint16_t(call.start + 4 * q);
-      for (uint16_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(uint16_t(v + i));
+      const uint32_t v = call.start + 4 * q;
+      for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(v + i);
     }
-    const uint64_t at = Allocate(indices.data(), indices.size() * 2, 16);
-    RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 2), RenderFormat::R16_UINT};
-    commands_->setIndexBuffer(&view);
-    commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0);
+    if (!indices.empty()) {
+      const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
+      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
+      commands_->setIndexBuffer(&view);
+      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0);
+    }
   } else {
     commands_->drawInstanced(call.count, 1, call.start, 0);
   }

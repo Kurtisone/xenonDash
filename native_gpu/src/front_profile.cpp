@@ -68,7 +68,7 @@ void TraceSeq(const char* what) {
 
 namespace ngpu {
 // Superposition de l'overlay du HUD de XAM (hud_front.cpp, palier N2) : symbole faible, absent des builds sans HUD recompile.
-bool HudComposite(uint32_t* pixels, uint32_t w, uint32_t h) __attribute__((weak));
+bool HudComposite(const uint32_t* pixels, uint32_t w, uint32_t h, std::vector<uint32_t>& out) __attribute__((weak));
 
 // Lame Guide (bouton Xbox) : composee APRES le HUD, dans le meme tampon R10G10B10A2. Fournie par
 // dash_guide_front.cpp quand la lame est active. Renvoie true si l'image a ete modifiee.
@@ -137,7 +137,8 @@ thread_local Front* t_front = &g_fronts[kFronts];
 // Ecriture de la memoire invitee par l'hote (recopie d'export, relecture de copie EDRAM) : signalee aux surveillants de TOUS les
 // fronts. Chaque front a le sien ; la trame que dashnui exporte (1D1E0000 + n x 0x30000) est lue comme texture par dash (cadre
 // Kinect du menu, autre front) : signalee au seul front de dashnui, elle restait a sa premiere conversion chez dash (cadre noir).
-// Les watcher sont crees une fois a l'initialisation de leur front et jamais detruits ; Written n'utilise que des atomiques.
+// Les watcher vivent autant que leur titre : ResetTitle (changement de titre) les detruit avec leur front, une fois les fils du titre
+// arretes. A n'appeler que d'un fil du titre ; Written n'utilise que des atomiques.
 void NotifyHostWrite(uint32_t address, uint32_t size) {
   for (Front& f : g_fronts)
     if (PhysicalWriteWatcher* w = f.watcher.get()) w->Written(address, size);
@@ -925,7 +926,7 @@ NGPU_HOOK(NGP_DrawIndexedVerticesUP) {
   NGPU_ORIG(NGP_DrawIndexedVerticesUP);
   SelectFront(base, dev);  // les appels imbriques ont pu changer le front du fil
   std::lock_guard<std::mutex> lock(g.mutex);
-  if (!IsDevice(base, dev) || !g.core && !EnsureCore()) return true;
+  if (!IsDevice(base, dev) || (!g.core && !EnsureCore())) return true;
   if (!nidx || !stride || stride > 1020) return true;
   const uint32_t vs = ngpu::Be32(base + dev + ngpu_profile::kVertexShader), ps = ngpu::Be32(base + dev + ngpu_profile::kPixelShader);
   if (!CopyVsPhysical(base, vs, g.vs_copy)) return true;
@@ -2142,7 +2143,7 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       if (x.trace_copies) {
         const uint32_t addr = A(1);
         const bool mem = (A(0) >> 4) & 1;
-        const uint32_t cur = mem ? ngpu::Be32(runtime::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : x.state ? 0u : 0u;
+        const uint32_t cur = mem ? ngpu::Be32(runtime::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : 0u;
         std::fprintf(stderr, "[nui-wait] dessins %u : WAIT_REG_MEM %08X %08X ref %08X masque %08X ; valeur actuelle %08X%s\n", x.draws,
                      A(0), addr, A(2), A(3), cur, mem ? "" : " (registre)");
       }
@@ -2478,10 +2479,9 @@ NGPU_HOOK(NGP_Swap) {
       auto diag_t3 = diag_t1;
       if (const uint32_t* pixels = renderer.presented()) {
         static std::vector<uint32_t> composed;
-        if (ngpu::HudComposite) {  // le HUD de XAM (boite de message...) est superpose a l'image du Dashboard
-          composed.assign(pixels, pixels + size_t(renderer.presented_width()) * renderer.presented_height());
-          if (ngpu::HudComposite(composed.data(), renderer.presented_width(), renderer.presented_height())) pixels = composed.data();
-        }
+        // le HUD de XAM (boite de message...) est superpose a l'image du Dashboard
+        if (ngpu::HudComposite && ngpu::HudComposite(pixels, renderer.presented_width(), renderer.presented_height(), composed))
+          pixels = composed.data();
         // Le Guide n'est PLUS une lame dessinee par le titre : sur Xbox 360 c'est une interface de
         // XAM (XamShowGuideUI). Mais ce point d'appel reste celui qui LIT le bouton Guide (0x0400)
         // une fois par image, et c'est lui qui declenche la demande de Guide de la console
@@ -2490,13 +2490,14 @@ NGPU_HOOK(NGP_Swap) {
         // La lame maison n'est composee que si DASH_GUIDE_LEGACY=1 (diagnostic).
         static const bool legacy_guide = std::getenv("DASH_GUIDE_LEGACY") != nullptr;
         if (ngpu::GuideComposite) {
-          if (composed.size() != size_t(renderer.presented_width()) * renderer.presented_height())
-            composed.assign(pixels, pixels + size_t(renderer.presented_width()) * renderer.presented_height());
-          // GuideFrame lit les entrees et, hors mode legacy, appelle RequestGuide() sur front montant ;
-          // il ne dessine que si la lame est ouverte (jamais hors legacy).
-          if (ngpu::GuideComposite(composed.data(), renderer.presented_width(),
-                                   renderer.presented_height()) && legacy_guide)
-            pixels = composed.data();
+          // GuideFrame lit les entrees et, hors mode legacy, appelle RequestGuide() sur front montant sans rien dessiner :
+          // copie de l'image (4 Mo) en mode legacy seulement, tampon nul sinon.
+          uint32_t* target = nullptr;
+          if (legacy_guide) {
+            if (pixels != composed.data()) composed.assign(pixels, pixels + size_t(renderer.presented_width()) * renderer.presented_height());
+            target = composed.data();
+          }
+          if (ngpu::GuideComposite(target, renderer.presented_width(), renderer.presented_height()) && target) pixels = target;
         }
         if (const char* dm = std::getenv("DASH_NGPU_DUMP")) {  // "<image>:<fichier.ppm>" : image presentee par le noyau
           char* colon = nullptr;

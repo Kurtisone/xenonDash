@@ -322,7 +322,7 @@ inline int32_t TiledOffset2D(int32_t x, int32_t y, uint32_t pitch, uint32_t byte
 }
 
 // Blocs contigus en memoire pavee a partir d'un x multiple de cette valeur (meme y) : 16 octets (2 blocs de 8, 4 de 4, 8 de 2),
-// 8 blocs d'un octet, 1 bloc de 16. Verifie contre TiledOffset2D (tools/tests : test_untile).
+// 8 blocs d'un octet, 1 bloc de 16. Verifie contre TiledOffset2D (tools/tests/test_untile.py).
 inline uint32_t TiledRun(uint32_t bytes_per_block_log2) { return bytes_per_block_log2 >= 4 ? 1u : bytes_per_block_log2 == 0 ? 8u : 16u >> bytes_per_block_log2; }
 
 // Bytes of guest memory a texture's base level spans (tiled slices padded to

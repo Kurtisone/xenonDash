@@ -255,7 +255,6 @@ void RenderDeferredCalls(Frame& frame) {
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
 std::optional<Frame> g_queued;
-bool g_busy = false;
 std::atomic<uint64_t> g_rendered{0};
 std::chrono::steady_clock::duration g_thread_time{};
 
@@ -316,16 +315,11 @@ void RendererThread() {
       g_queue_cv.wait(lock, [] { return g_queued.has_value(); });
       frame = std::move(*g_queued);
       g_queued.reset();
-      g_busy = true;
     }
+    g_queue_cv.notify_all();   // la place est libre des maintenant : le jeu qui attend y met son image sans attendre la fin de ce rendu
     RenderFrame(frame);
     static uint32_t rendered = 0;
     if (++rendered % 300 == 0) LogRendererIssues();
-    {
-      std::lock_guard<std::mutex> lock(g_queue_mutex);
-      g_busy = false;
-    }
-    g_queue_cv.notify_all();
   }
 }
 

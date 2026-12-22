@@ -22,6 +22,9 @@ struct Profile {
   // (SetRenderScale / SetWidth) ne s'appliquent qu'a elles ; les passes plus petites gardent leur taille.
   uint32_t scene_pitch_min = 1024;
   uint32_t scene_pitch_max = 1280;
+  // Frontal PM4 : surfaces MSAA 4x tenues comme une grille d'echantillons (Renderer::MsaaGrid). Jeux recompiles seulement : les
+  // calculs de dashnui (Kinect) passent par des surfaces 4x et lisent la position du pixel, que la grille double (aucun squelette).
+  bool msaa_grid = false;
 
   bool IsInterface(uint64_t key) const {
     return std::find(interface_vertex_shaders.begin(), interface_vertex_shaders.end(), key) !=

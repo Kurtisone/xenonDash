@@ -33,11 +33,6 @@ void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint3
 
 // Cle de cache d'un microcode (octets invites, grand boutisme) charge par le flux de commandes : la sienne, ou pour un vertex shader
 // reecrit par D3D celle du conteneur du jeu qui ne differe que par ses lectures de sommets. `known` : la cle a un shader dans le cache.
-// Plus grande fin de bloc d'execution (adresse + nombre, en instructions de 3 mots) du flux de controle d'un microcode (octets invites ;
-// 2 mots de controle de 48 bits par triplet ; la section de controle s'arrete a la plus petite adresse d'execution) ; 0 si aucun bloc.
-// `dwords` borne la lecture : au plus (dwords / 3) instructions sont decodees.
-uint32_t XdMicrocodeCfEnd(const uint8_t* ucode_be, uint32_t dwords);
-bool XdMicrocodeExportsMemory(const uint8_t* ucode_be, uint32_t dwords);   // ecrit-il eA (export memoire) ?
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known);
 // Shader charge en ligne dans le flux de commandes (IM_LOAD_IMMEDIATE), sans conteneur du jeu : `container` est le conteneur synthetique
 // (pm4_reader.cpp). Enregistre pour le rendu (declaration des sommets) et, si la cle n'est pas au cache, ecrit dans missing_shaders/

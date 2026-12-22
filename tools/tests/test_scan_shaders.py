@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """games/_generic/tools/scan_shaders.py : paquets `.pak` à entrées `LZX!` et paquets UE3 `.xxx` (flux construits à la main, sans donnée de jeu)."""
+import contextlib
 import importlib.util
+import io
 import os
 import struct
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 RACINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location("scan_shaders", os.path.join(RACINE, "games", "_generic", "tools", "scan_shaders.py"))
@@ -118,6 +123,24 @@ class PaquetUE3(unittest.TestCase):
         self.assertEqual(list(ss.ue3_shader_caches(b"autre chose" * 20)), [])
         paquet = paquet_ue3("frag", [conteneur_factice(4)])
         self.assertEqual(list(ss.ue3_shader_caches(paquet[:len(paquet) - 60])), [])    # fragment tronqué : pas d'exception
+
+
+class ShadersManques(unittest.TestCase):
+    def test_fichier_vide_ou_tronque_ignore(self):
+        bon = struct.pack(">9I", 0x102A1101, 0x30, 12, 0, 0, 0, 0x24, 0, 0) + bytes(24)    # sans table de constantes : mots 3 à 5 nuls
+        with tempfile.TemporaryDirectory() as d:
+            manques, sortie, image = os.path.join(d, "manques"), os.path.join(d, "sortie"), os.path.join(d, "image")
+            os.makedirs(manques)
+            for nom, octets in (("1_vs.bin", bon), ("2_ps.bin", b""), ("3_vs.bin", bon[:0x30]), (image, bytes(64))):
+                with open(os.path.join(manques, nom), "wb") as f:
+                    f.write(octets)
+            with mock.patch.object(sys, "argv", ["scan_shaders.py", "-", image, sortie, manques]), contextlib.redirect_stdout(io.StringIO()) as texte:
+                ss.main()
+            fichiers = os.listdir(sortie)
+            self.assertEqual(len(fichiers), 1)
+            with open(os.path.join(sortie, fichiers[0]), "rb") as f:
+                self.assertEqual(f.read(), bon)
+        self.assertEqual(texte.getvalue().count("illisible"), 2)
 
 
 class MicrocodeBrut(unittest.TestCase):

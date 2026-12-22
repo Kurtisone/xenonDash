@@ -446,6 +446,8 @@ class Renderer {
   // a new one: commands already recorded, and the frame on the GPU, keep
   // reading the old texture through the old slot until they have completed.
   uint32_t AllocateSlot(uint32_t dimension);
+  // Writes a texture into its slot of the heap, allocated on first use (index 0).
+  void WriteSlot(uint32_t dimension, uint32_t& index, const plume::RenderTexture* texture, const plume::RenderTextureView* view);
   std::vector<uint32_t> free_slots_[3];
   std::vector<std::pair<uint32_t, uint32_t>> retired_slots_;
 
