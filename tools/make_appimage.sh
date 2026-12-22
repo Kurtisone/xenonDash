@@ -42,7 +42,7 @@ GPU=xenos
 grep -q '^DASH_NATIVE_GPU:BOOL=ON' "$BDIR/$BUILD/CMakeCache.txt" 2>/dev/null && GPU=native
 grep -q 'DDASH_NATIVE_GPU=1' "$BDIR/$BUILD/build.ninja" 2>/dev/null && GPU=native
 echo "build embarqué : $BUILD (rendu : $GPU)"
-if [ $GPU = native ] && grep -a -q 'librexgpu-xenos' "$BIN"; then
+if [ $GPU = native ] && grep -a -q 'librtgpu-xenos' "$BIN"; then
   echo "le binaire natif référence encore le plugin xenos : refusé" >&2; exit 1
 fi
 # Runtime (runtime/ du dépôt) : construit ou reconstruit si ses sources ont changé (empreinte, tools/runtime.py). Le Dashboard doit
@@ -56,7 +56,7 @@ if ! cmp -s "$RT/lib/libruntime.so" "$BDIR/$BUILD/libruntime.so"; then
 fi
 echo "runtime embarqué : empreinte $RTFP"
 [ -f "$R/tools/xexinfo/build/xexinfo" ] || { echo "manquant : tools/xexinfo/build/xexinfo" >&2; exit 1; }
-[ $GPU = xenos ] && { [ -f "$RT/lib/librexgpu-xenos.so" ] || { echo "manquant : librexgpu-xenos.so du runtime" >&2; exit 1; }; }
+[ $GPU = xenos ] && { [ -f "$RT/lib/librtgpu-xenos.so" ] || { echo "manquant : librtgpu-xenos.so du runtime" >&2; exit 1; }; }
 TOOLS=$R/work/appimage-tools
 mkdir -p "$TOOLS"
 # appimagetool : version « continuous » (non figée), sans somme de contrôle vérifiée. APPIMAGETOOL_URL=<url> pour imposer une
@@ -85,7 +85,7 @@ else
   echo "erreur : éditeur d'avatar absent ($AV) : tools/xd build le construit ; NO_AVATAR=1 pour livrer sans" >&2
   [ "${NO_AVATAR:-0}" = 1 ] || exit 1
 fi
-LIBS="libruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librexgpu-xenos.so"
+LIBS="libruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librtgpu-xenos.so"
 for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done
 # Modules recompilés de la variante (libdash_xam.so, libdash_hud.so…) : le chargeur les cherche
 # à côté de l'exécutable (GetExecutableFolder). Sans eux, l'AppImage retombe en mode HLE : pas de

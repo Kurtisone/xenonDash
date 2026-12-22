@@ -13,6 +13,9 @@
 #include "helpers.h"
 
 #include <algorithm>
+#include <cassert>
+#include <string>
+#include <string_view>
 
 #include <runtime/codegen/binary_view.h>
 #include <runtime/logging.h>
@@ -26,6 +29,14 @@ namespace runtime::codegen {
 /// eieio instruction encoding (big-endian). Used for MMIO detection:
 /// if the next instruction after a load/store is eieio, the access is MMIO.
 static constexpr uint32_t kEieioEncoding = 0xAC06007C;
+
+/// "RT_LOAD_U32" -> "RT_MM_LOAD_U32" (likewise for RT_STORE_*). Prefix length taken from the prefix itself: a hard-coded one
+/// went stale when the macros were renamed (2026-12-18) and every D/X-form MMIO access was emitted as plain memory.
+static std::string mmio_macro(std::string_view macro) {
+  constexpr std::string_view kPrefix = "RT_";
+  assert(macro.starts_with(kPrefix));
+  return std::string("RT_MM_").append(macro.substr(kPrefix.size()));
+}
 
 //=============================================================================
 // Convenience Accessors
@@ -548,15 +559,7 @@ void BuilderContext::emit_load_d_form(const char* load_macro, const char* dest_t
                                       bool check_mmio) {
   // D-form: rD = LOAD(rA + D) where operands[0]=rD, operands[1]=D, operands[2]=rA
   // load_macro should be like "RT_LOAD_U8" - we replace RT_LOAD with RT_MM_LOAD for MMIO
-  const char* macro = load_macro;
-  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
-  if (check_mmio && mmio_check_d_form()) {
-    // Replace "RT_LOAD_" with "RT_MM_LOAD_"
-    if (strncmp(load_macro, "RT_LOAD_", 9) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_LOAD_%s", load_macro + 9);
-      macro = mm_macro;
-    }
-  }
+  const std::string macro = check_mmio && mmio_check_d_form() ? mmio_macro(load_macro) : load_macro;
 
   print("\t{}.{} = {}(", r(insn.operands[0]), dest_type, macro);
   if (insn.operands[2] != 0)
@@ -568,15 +571,7 @@ void BuilderContext::emit_load_x_form(const char* load_macro, const char* dest_t
                                       bool check_mmio) {
   // X-form: rD = LOAD(rA + rB) where operands[0]=rD, operands[1]=rA, operands[2]=rB
   // load_macro should be like "RT_LOAD_U8" - we replace RT_LOAD with RT_MM_LOAD for MMIO
-  const char* macro = load_macro;
-  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
-  if (check_mmio && mmio_check_x_form()) {
-    // Replace "RT_LOAD_" with "RT_MM_LOAD_"
-    if (strncmp(load_macro, "RT_LOAD_", 9) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_LOAD_%s", load_macro + 9);
-      macro = mm_macro;
-    }
-  }
+  const std::string macro = check_mmio && mmio_check_x_form() ? mmio_macro(load_macro) : load_macro;
 
   print("\t{}.{} = {}(", r(insn.operands[0]), dest_type, macro);
   if (insn.operands[1] != 0)
@@ -588,15 +583,7 @@ void BuilderContext::emit_store_d_form(const char* store_macro, const char* src_
                                        bool check_mmio) {
   // D-form: STORE(rA + D, rS) where operands[0]=rS, operands[1]=D, operands[2]=rA
   // store_macro should be like "RT_STORE_U8" - we replace RT_STORE with RT_MM_STORE for MMIO
-  const char* macro = store_macro;
-  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
-  if (check_mmio && mmio_check_d_form()) {
-    // Replace "RT_STORE_" with "RT_MM_STORE_"
-    if (strncmp(store_macro, "RT_STORE_", 10) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_STORE_%s", store_macro + 10);
-      macro = mm_macro;
-    }
-  }
+  const std::string macro = check_mmio && mmio_check_d_form() ? mmio_macro(store_macro) : store_macro;
 
   print("\t{}(", macro);
   if (insn.operands[2] != 0)
@@ -608,15 +595,7 @@ void BuilderContext::emit_store_x_form(const char* store_macro, const char* src_
                                        bool check_mmio) {
   // X-form: STORE(rA + rB, rS) where operands[0]=rS, operands[1]=rA, operands[2]=rB
   // store_macro should be like "RT_STORE_U8" - we replace RT_STORE with RT_MM_STORE for MMIO
-  const char* macro = store_macro;
-  char mm_macro[64];  // local: emission runs on several threads (codegen_threads)
-  if (check_mmio && mmio_check_x_form()) {  // Use X-form specific check (operands[1] is base)
-    // Replace "RT_STORE_" with "RT_MM_STORE_"
-    if (strncmp(store_macro, "RT_STORE_", 10) == 0) {
-      snprintf(mm_macro, sizeof(mm_macro), "RT_MM_STORE_%s", store_macro + 10);
-      macro = mm_macro;
-    }
-  }
+  const std::string macro = check_mmio && mmio_check_x_form() ? mmio_macro(store_macro) : store_macro;
 
   print("\t{}(", macro);
   if (insn.operands[1] != 0)

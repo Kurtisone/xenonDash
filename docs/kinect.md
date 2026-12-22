@@ -35,7 +35,7 @@ SAFETY: no flash/FW/persistent write to sensor (PsCam 19 ops 13/14/15/17 simulat
 
 ## Recordings, oracle, references
 
-- xenos oracle (`--gpu_plugin=xenos`, runtime plugin copied next to `dash`): PM4 `0x5D` not implemented (341 × "PRIMARY RINGBUFFER: Failed to execute packet") → no oracle for dashnui per-image work; frames not published.
+- xenos oracle (`--gpu_plugin=xenos`, plugin linked next to `dash`, `ngpu_core.md`): PM4 `0x5D` not implemented (341 × "PRIMARY RINGBUFFER: Failed to execute packet") → no oracle for dashnui per-image work; frames not published.
 - `rec4` (03/12, AppImage `be1f82b`, w/o `reginfo.bin`, angle 6.5°); `rec5` (03/12, wt-squelette, `reginfo.bin`, angle 4.5°, 1800 img): `work/kinect/`.
 - ⚠ `rec2`/`rec3` unusable for tracking: table top at bottom of field (depth invalid below line ~320/~355), head out of frame (`color_0300`). Full-body recording needed.
 - Trial 29/11: standing 2.5 m, 30 fps no loss, `work/kinect/rec3` (900 img). Outside repo: `rec2` (seated).

@@ -36,7 +36,7 @@ std::string PluginFileName(std::string_view name) {
   } else if (kConfig == "RelWithDebInfo") {
     postfix = "rd";
   }
-  return fmt::format("librexgpu-{}{}.so", name, postfix);
+  return fmt::format("librtgpu-{}{}.so", name, postfix);
 }
 
 // Plugins stay loaded for process lifetime: guest threads may still be in

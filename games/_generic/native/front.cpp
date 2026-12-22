@@ -1641,8 +1641,7 @@ bool OnNativeCommand(const runtime::graphics::NativeCommandEvent& event, void*) 
 }
 
 void InstallCommandSink() {
-  void* plugin = dlopen("librexgpu-xenos.so", RTLD_NOW | RTLD_NOLOAD);
-  if (!plugin) plugin = dlopen("rtgpu-xenos", RTLD_NOW | RTLD_NOLOAD);
+  void* plugin = dlopen("librtgpu-xenos.so", RTLD_NOW | RTLD_NOLOAD);
   using SetSink = void (*)(runtime::graphics::NativeCommandSink, void*);
   auto set = plugin ? reinterpret_cast<SetSink>(dlsym(plugin, "rt_gpu_set_native_command_sink")) : nullptr;
   if (!set) {

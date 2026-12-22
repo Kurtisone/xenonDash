@@ -103,6 +103,8 @@ MMIORange* MMIOHandler::LookupRange(uint32_t virtual_address) {
 }
 
 bool MMIOHandler::CheckLoad(uint32_t virtual_address, uint32_t* out_value) {
+  // RT_MM_LOAD_* ignores the result: without a range (native rendering, before VdInitializeRingBuffer) the register reads 0.
+  *out_value = 0;
   for (const auto& range : mapped_ranges_) {
     if ((virtual_address & range.mask) == range.address) {
       *out_value =

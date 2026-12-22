@@ -519,9 +519,9 @@ def stage_build(a, ctx):
             log(f"  {len(undef)} symbole(s) non défini(s) -> {os.path.relpath(sp, ROOT)}")
             continue
         raise StageError("compilation en échec :\n" + "\n".join(out.splitlines()[-30:]))
-    link = os.path.join(bdir, "librexgpu-xenos.so")
+    link = os.path.join(bdir, "librtgpu-xenos.so")
     if not os.path.lexists(link):
-        os.symlink(os.path.join(xd_runtime.lib_dir(), "librexgpu-xenos.so"), link)
+        os.symlink(os.path.join(xd_runtime.lib_dir(), "librtgpu-xenos.so"), link)
     if not os.path.exists(os.path.join(bdir, "dash")):
         raise StageError("l'exécutable dash n'a pas été produit")
 
