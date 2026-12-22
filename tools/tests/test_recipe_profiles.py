@@ -77,5 +77,21 @@ class DessinIndexe(unittest.TestCase):
         self.assertIn("kDraw_indexed_base_arg = false;", genere({**rapport(), "draw_indexed_base_arg": False})[0])
 
 
+class DecodeurVideo(unittest.TestCase):
+    """Vidéos CRI Mana : la réparation passe avant le décodage, et seulement si la fonction est retrouvée avec confiance."""
+    def rapport_cri(self, confiance):
+        r = rapport()
+        r["roles"]["CriMvDecodeFrame"] = {"addr": "0x00002300", "confidence": confiance, "family": "x"}
+        return r
+
+    def test_reparation_avant_le_decodage(self):
+        ligne = [l for l in genere(self.rapport_cri(1.0))[1].splitlines() if l.endswith("// CriMvDecodeFrame")]
+        self.assertEqual(len(ligne), 1)
+        self.assertLess(ligne[0].index("XdFrontBeforeVideoDecode"), ligne[0].index("__imp__sub_00002300"))
+
+    def test_autre_jeu_pas_de_crochet(self):
+        self.assertNotIn("CriMvDecodeFrame", genere(self.rapport_cri(0.43))[1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -193,6 +193,11 @@ def gen_generic_profile(report, dest, missing_dir):
         ng.append("void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);")
         ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t frame = ctx.r4.u32; __imp__sub_{a}(ctx, base);"
                   f" XdFrontNuiSkeletonFrame(base, frame, ctx.r3.u32); }}  // NuiSkeletonGetNextFrame")
+    if ok("CriMvDecodeFrame"):   # (decodeur d'un flux) : images de reference perdues par la bibliotheque video (cri_front.cpp)
+        a = f"{roles['CriMvDecodeFrame']:08X}"
+        hooked["CriMvDecodeFrame"] = roles["CriMvDecodeFrame"]
+        ng.append("void XdFrontBeforeVideoDecode(uint8_t* base, uint32_t decoder);")
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontBeforeVideoDecode(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // CriMvDecodeFrame")
     open(os.path.join(dest, "d3d_nullgpu_hooks.generated.inc"), "w").write("\n".join(ng) + "\n")
     for r in ("WaitFence", "WaitDrain", "WaitSecond"):
         hooked[r] = roles[r]

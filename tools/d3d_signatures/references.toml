@@ -237,6 +237,8 @@ EndCommandBuffer = 0x82C26348
 GpuLoadVertexShaderConstantF4 = 0x82C36328
 # NuiSkeletonGetNextFrame (delai ms, trame de 2736 octets) de la NUI liee au jeu : journal du suivi seulement (nui_front.cpp).
 NuiSkeletonGetNextFrame = 0x82D26768
+# CriMvDecodeFrame (decodeur d'un flux) de la bibliotheque video CRI Mana : decode une image si un tampon est libre. Course sur les images de reference : cri_front.cpp.
+CriMvDecodeFrame = 0x82F55B50
 # memes trois roles que Fusion (recoupes par signature, aucune adresse partagee) : Clear 82C3B2C8 -> ClearInner (rect, viewport, scissor) -> ClearEmit (paquets de registres) ; SetDepthStencilSurface = ecrit la surface en dev+0x3220 de Fusion, appelee par Swap
 ClearInner = 0x82C3AB78
 ClearEmit = 0x82C3A5D8
