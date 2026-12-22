@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -102,9 +103,39 @@ def extract(image, out):
     return n
 
 
+def _sha1(chemin):
+    """Empreinte d'un fichier ; vide s'il n'existe pas."""
+    try:
+        with open(chemin, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _lit_memo(chemin):
+    """{nom: (empreinte, étape, cause)} ; étape vide = traduit. Une ligne JSON par résultat, la dernière l'emporte ; une ligne
+    coupée par un arrêt est ignorée."""
+    memo = {}
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            for ligne in f:
+                try:
+                    nom, empreinte, etape, cause = json.loads(ligne)
+                except ValueError:
+                    continue
+                memo[nom] = (empreinte, etape, cause)
+    except OSError:
+        pass
+    return memo
+
+
 def batch(src, out, root, text_fix=None, log=None, ngpu=False):
-    """XenosRecomp puis dxc sur chaque <src>/ui/*.bin -> <out>/ui_<nom>.spv (comme tools/xenos_batch.py, avec progression).
+    """XenosRecomp puis dxc sur chaque <src>/ui/*.bin -> <out>/ui_<nom>.spv (comme tools/xenos_batch.py, avec progression), plusieurs
+    shaders à la fois (XENOS_RECOMP_THREADS, défaut : cœurs - 1, 8 au plus).
     `text_fix(hlsl) -> hlsl` : retouche facultative du HLSL produit ; `ngpu` : XENOS_RECOMP_NGPU.
+    Reprise : <out>/memo.jsonl consigne chaque résultat avec l'empreinte de ce qui l'a produit (conteneur, XenosRecomp, en-tête HLSL,
+    mode). Même empreinte : .spv gardé, ou échec rappelé sans nouvel essai ; sinon le .spv présent vient d'un autre outil ou d'un autre
+    mode et il est refait (les dates ne le disaient pas : le VS CE950F3EB8C7788D gardait sa traduction sans export mémoire).
     Renvoie la liste des échecs (nom, étape, cause)."""
     X = f"{root}/build/XenosRecomp/XenosRecomp"
     DXC = f"{root}/thirdparty/dxc-bin/bin/x64/dxc-linux"
@@ -114,58 +145,65 @@ def batch(src, out, root, text_fix=None, log=None, ngpu=False):
     if ngpu:
         env["XENOS_RECOMP_NGPU"] = "1"
     os.makedirs(out, exist_ok=True)
-    files = sorted(f for f in os.listdir(os.path.join(src, "ui")) if f.endswith(".bin"))
-    fails = []
-    # reprise : .spv déjà produit pour la même entrée et le même XenosRecomp = sauté ; échec connu pour la même
-    # entrée et le même XenosRecomp = non retenté (empreinte = sha1 du .bin + date de l'exécutable + options)
-    memo_f = f"{out}/echecs.json"
-    try:
-        memo = json.load(open(memo_f))
-    except (OSError, ValueError):
-        memo = {}
-    outil = f"{os.path.getmtime(X) if os.path.exists(X) else 0}|{int(ngpu)}"
-    memo_neuf = {}
-    for i, f in enumerate(files, 1):
-        name = f[:-4]
+
+    def traduit(name):
+        """(étape en échec, cause) ; étape vide = <out>/ui_<name>.spv écrit."""
         h, o = f"{out}/ui_{name}.hlsl", f"{out}/ui_{name}.spv"
-        empreinte = hashlib.sha1(open(os.path.join(src, "ui", f), "rb").read()).hexdigest() + "|" + outil
-        if os.path.exists(o) and os.path.getmtime(o) >= os.path.getmtime(os.path.join(src, "ui", f)) and name not in memo:
-            continue
-        if name in memo and memo[name][0] == empreinte:
-            fails.append((name, memo[name][1], memo[name][2]))
-            memo_neuf[name] = memo[name]
-            continue
-        n_avant = len(fails)
+        for vieux in (h, o):
+            if os.path.exists(vieux):
+                os.remove(vieux)
         try:
-            r = subprocess.run([X, os.path.join(src, "ui", f), h, INC], capture_output=True, text=True, env=env, timeout=60)
+            r = subprocess.run([X, os.path.join(src, "ui", name + ".bin"), h, INC], capture_output=True, text=True, env=env, timeout=60)
             if r.returncode != 0 or not os.path.exists(h):
-                fails.append((name, "recomp", (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1][:160]))
-            else:
-                if text_fix:
-                    with open(h) as fh:
-                        text = text_fix(fh.read())
-                    with open(h, "w") as fh:
-                        fh.write(text)
-                sm = "6_2" if ngpu else "6_0"  # 16 bits : modele >= 6.2
-                t = ("ps_" if name.endswith("PS") else "vs_") + sm
-                args = [DXC, "-T", t, "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout", "-Qstrip_debug"]
-                if t.startswith("vs_"):
-                    args.append("-fvk-invert-y")
-                if ngpu:  # export memoire d'elements 16 bits sans lecture-modification-ecriture (shader_common.h, __HLSL_ENABLE_16_BIT)
-                    args.append("-enable-16bit-types")
-                r = subprocess.run(args + [h, "-Fo", o], capture_output=True, text=True, env=env, timeout=300)
-                if r.returncode != 0 or not os.path.exists(o):
-                    errs = [l for l in r.stderr.splitlines() if "error" in l]
-                    fails.append((name, "dxc", (errs[0] if errs else r.stderr.strip())[:160]))
+                return "recomp", (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1][:160]
+            if text_fix:
+                with open(h) as fh:
+                    text = text_fix(fh.read())
+                with open(h, "w") as fh:
+                    fh.write(text)
+            sm = "6_2" if ngpu else "6_0"  # 16 bits : modele >= 6.2
+            t = ("ps_" if name.endswith("PS") else "vs_") + sm
+            args = [DXC, "-T", t, "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout", "-Qstrip_debug"]
+            if t.startswith("vs_"):
+                args.append("-fvk-invert-y")
+            if ngpu:  # export memoire d'elements 16 bits sans lecture-modification-ecriture (shader_common.h, __HLSL_ENABLE_16_BIT)
+                args.append("-enable-16bit-types")
+            r = subprocess.run(args + [h, "-Fo", o], capture_output=True, text=True, env=env, timeout=300)
+            if r.returncode != 0 or not os.path.exists(o):
+                errs = [l for l in r.stderr.splitlines() if "error" in l]
+                return "dxc", (errs[0] if errs else r.stderr.strip())[:160]
         except subprocess.TimeoutExpired:
-            fails.append((name, "timeout", ""))
-        if len(fails) > n_avant:
-            memo_neuf[name] = [empreinte, fails[-1][1], fails[-1][2]]
-        if i % 10 == 0 or i == len(files):
-            (log or (lambda m: print(f"[shaders] {m}", flush=True)))(f"traduction {i}/{len(files)} ({len(fails)} échec(s))")
-    with open(memo_f, "w") as fh:
-        json.dump(memo_neuf, fh)
-    return fails
+            return "timeout", ""
+        return "", ""
+
+    names = sorted(f[:-4] for f in os.listdir(os.path.join(src, "ui")) if f.endswith(".bin"))
+    memo_f = f"{out}/memo.jsonl"
+    memo = _lit_memo(memo_f)
+    outil = f"{_sha1(X)}|{_sha1(INC)}|{int(ngpu)}"
+    fails, a_faire = [], {}
+    for name in names:
+        empreinte = _sha1(os.path.join(src, "ui", name + ".bin")) + "|" + outil
+        connue, etape, cause = memo.get(name, ("", "", ""))
+        if connue != empreinte or not (etape or os.path.exists(f"{out}/ui_{name}.spv")):
+            a_faire[name] = empreinte
+        elif etape:
+            fails.append((name, etape, cause))
+    fils = int(os.environ.get("XENOS_RECOMP_THREADS") or 0) or min(8, max(1, (os.cpu_count() or 2) - 1))
+    with ThreadPoolExecutor(fils) as ex:
+        taches = {ex.submit(traduit, name): name for name in a_faire}
+        try:
+            for i, tache in enumerate(as_completed(taches), len(names) - len(taches) + 1):
+                name, (etape, cause) = taches[tache], tache.result()
+                if etape:
+                    fails.append((name, etape, cause))
+                with open(memo_f, "a", encoding="utf-8") as fh:     # au fil de l'eau : une génération coupée reprend là où elle en était
+                    fh.write("\n" + json.dumps([name, a_faire[name], etape, cause]))   # saut de ligne d'abord : il clôt une ligne coupée
+                if i % 10 == 0 or i == len(names):
+                    (log or (lambda m: print(f"[shaders] {m}", flush=True)))(f"traduction {i}/{len(names)} ({len(fails)} échec(s))")
+        except BaseException:
+            ex.shutdown(cancel_futures=True)    # arrêt demandé ou erreur : seuls les shaders en cours se terminent
+            raise
+    return sorted(fails)
 
 
 def keys(bindir, spvdir, out):
@@ -179,7 +217,8 @@ def keys(bindir, spvdir, out):
         if not os.path.isfile(spv):
             untranslated.append(name[:-4])
             continue
-        key = microcode_key(open(os.path.join(bindir, name), "rb").read())
+        with open(os.path.join(bindir, name), "rb") as f:
+            key = microcode_key(f.read())
         if key is not None:
             shutil.copyfile(spv, os.path.join(out, f"{key:016X}.spv"))
             done += 1
@@ -188,23 +227,29 @@ def keys(bindir, spvdir, out):
     return done, untranslated
 
 
+def dossiers_travail(out):
+    """Dossiers de travail de translate() à côté de `out` : (entrées, sorties) du mode normal, puis du mode NGPU."""
+    base = os.path.abspath(out).rstrip("/") + ".travail"
+    return [base, base + "-out", base + "-ngpu", base + "-ngpu-out"]
+
+
 def translate(bindir, out, root, text_fix=None, log=print, ngpu=False):
     """Traduit tous les .bin de `bindir` vers <out>/<cle>.spv. Renvoie (nombre, échecs)."""
     # répertoire de travail stable (à côté de `out`) : un relancement reprend où il s'était arrêté (voir batch)
-    tmp = os.path.abspath(out).rstrip("/") + ".travail"
+    tmp, tmp_out = dossiers_travail(out)[2:] if ngpu else dossiers_travail(out)[:2]
     os.makedirs(os.path.join(tmp, "ui"), exist_ok=True)
     voulus = set()
     for name in os.listdir(bindir):
         if name.endswith(".bin"):
             voulus.add(name)
             dst = os.path.join(tmp, "ui", name)
-            if not (os.path.exists(dst) and open(dst, "rb").read() == open(os.path.join(bindir, name), "rb").read()):
+            if _sha1(dst) != _sha1(os.path.join(bindir, name)):
                 shutil.copyfile(os.path.join(bindir, name), dst)
     for name in os.listdir(os.path.join(tmp, "ui")):
         if name.endswith(".bin") and name not in voulus:
             os.remove(os.path.join(tmp, "ui", name))
-    fails = batch(tmp, tmp + "-out", root, text_fix, log, ngpu)
-    done, untranslated = keys(os.path.join(tmp, "ui"), tmp + "-out", out)
+    fails = batch(tmp, tmp_out, root, text_fix, log, ngpu)
+    done, untranslated = keys(os.path.join(tmp, "ui"), tmp_out, out)
     print(f"{done} shaders nommes par cle -> {out} ({len(untranslated)} non traduit(s))", flush=True)
     deja = {n for n, _, _ in fails}
     return done, fails + [(n, "absent", "") for n in untranslated if n not in deja]

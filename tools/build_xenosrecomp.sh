@@ -27,4 +27,8 @@ if [[ ! -f $B/build.ninja ]]; then
     || { tail -20 "$B/configure.log"; exit 1; }
 fi
 cmake --build "$B" -j"$(nproc)" > "$B/build.log" 2>&1 || { tail -30 "$B/build.log"; exit 1; }
+if ldd "$B/XenosRecomp/XenosRecomp" | grep "not found"; then
+  echo "XenosRecomp construit mais incapable de démarrer (bibliothèque ci-dessus introuvable) : supprimer $B et relancer" >&2
+  exit 1
+fi
 echo "XenosRecomp prêt : $B/XenosRecomp/XenosRecomp"

@@ -2,23 +2,42 @@
 #include "shader_recompiler.h"
 #include "dxc_compiler.h"
 
+// Fichier illisible : pointeur nul, taille 0 (l'appelant decide).
 static std::unique_ptr<uint8_t[]> readAllBytes(const char* filePath, size_t& fileSize)
 {
+    fileSize = 0;
     FILE* file = fopen(filePath, "rb");
+    if (file == nullptr)
+        return nullptr;
     fseek(file, 0, SEEK_END);
-    fileSize = ftell(file);
+    const long size = ftell(file);
     fseek(file, 0, SEEK_SET);
-    auto data = std::make_unique<uint8_t[]>(fileSize);
-    fread(data.get(), 1, fileSize, file);
+    auto data = std::make_unique<uint8_t[]>(size > 0 ? size : 0);
+    if (size > 0)
+        fileSize = fread(data.get(), 1, size, file);
     fclose(file);
     return data;
 }
 
-static void writeAllBytes(const char* filePath, const void* data, size_t dataSize)
+// Disque plein : rien ne reste plutot qu'un fichier coupe, que l'etape suivante prendrait pour un resultat.
+static bool writeAllBytes(const char* filePath, const void* data, size_t dataSize)
 {
     FILE* file = fopen(filePath, "wb");
-    fwrite(data, 1, dataSize, file);
-    fclose(file);
+    if (file == nullptr)
+        return false;
+    const bool written = fwrite(data, 1, dataSize, file) == dataSize;
+    if (fclose(file) == 0 && written)
+        return true;
+    remove(filePath);
+    return false;
+}
+
+static int writeOutput(const char* filePath, const std::string& text)
+{
+    if (writeAllBytes(filePath, text.data(), text.size()))
+        return 0;
+    fmt::println(stderr, "XenosRecomp : écriture impossible (disque plein ?) : {}", filePath);
+    return 1;
 }
 
 struct RecompiledShader
@@ -66,6 +85,11 @@ int main(int argc, char** argv)
 
     size_t includeSize = 0;
     auto includeData = readAllBytes(includeInput, includeSize);
+    if (includeSize == 0)
+    {
+        fmt::println(stderr, "XenosRecomp : en-tête commun illisible : {}", includeInput);
+        return 1;
+    }
     std::string_view include(reinterpret_cast<const char*>(includeData.get()), includeSize);
 
     if (std::filesystem::is_directory(input))
@@ -98,9 +122,11 @@ int main(int argc, char** argv)
             for (size_t i = 0; fileSize > sizeof(ShaderContainer) && i < fileSize - sizeof(ShaderContainer) - 1;)
             {
                 auto shaderContainer = reinterpret_cast<const ShaderContainer*>(fileData.get() + i);
-                size_t dataSize = shaderContainer->virtualSize + shaderContainer->physicalSize;
+                // Sur 64 bits, et au moins l'en-tete : des tailles nulles n'avanceraient jamais.
+                size_t dataSize = size_t(shaderContainer->virtualSize) + shaderContainer->physicalSize;
 
                 if ((shaderContainer->flags & 0xFFFFFF00) == 0x102A1100 &&
+                    dataSize >= sizeof(ShaderContainer) &&
                     dataSize <= (fileSize - i) &&
                     ((shaderContainer->field1C == 0 && shaderContainer->field20 == 0) ||
                      getenv("XENOS_RECOMP_MICROCODE_KEY") != nullptr))
@@ -113,13 +139,13 @@ int main(int argc, char** argv)
                     if (getenv("XENOS_RECOMP_MICROCODE_KEY") != nullptr)
                     {
                         auto shaderInfo = reinterpret_cast<const Shader*>(fileData.get() + i + shaderContainer->shaderOffset);
-                        size_t microcodeOffset = size_t(shaderContainer->virtualSize) + shaderInfo->physicalOffset;
                         if (shaderContainer->shaderOffset + sizeof(Shader) > shaderContainer->virtualSize ||
-                            microcodeOffset + shaderInfo->size > dataSize)
+                            size_t(shaderContainer->virtualSize) + shaderInfo->physicalOffset + shaderInfo->size > dataSize)
                         {
                             i += sizeof(uint32_t);
                             continue;
                         }
+                        size_t microcodeOffset = size_t(shaderContainer->virtualSize) + shaderInfo->physicalOffset;
                         hash = XXH3_64bits(fileData.get() + i + microcodeOffset, shaderInfo->size);
                     }
                     else
@@ -202,14 +228,18 @@ int main(int argc, char** argv)
                         auto tmp = (ok ? cacheFile : cacheNeg).string() + fmt::format(".{}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
                         if (FILE* cf = fopen(tmp.c_str(), "wb"))
                         {
+                            bool written = true;
                             if (ok)
                             {
-                                fwrite(&shader.specConstantsMask, 1, sizeof(uint32_t), cf);
-                                fwrite(shader.spirv.data(), 1, shader.spirv.size(), cf);
+                                written = fwrite(&shader.specConstantsMask, 1, sizeof(uint32_t), cf) == sizeof(uint32_t) &&
+                                    fwrite(shader.spirv.data(), 1, shader.spirv.size(), cf) == shader.spirv.size();
                             }
-                            fclose(cf);
+                            written = fclose(cf) == 0 && written;
                             std::error_code ec;
-                            std::filesystem::rename(tmp, ok ? cacheFile : cacheNeg, ec);
+                            if (written)
+                                std::filesystem::rename(tmp, ok ? cacheFile : cacheNeg, ec);
+                            else  // disque plein : un SPIR-V coupe serait relu a chaque construction suivante
+                                std::filesystem::remove(tmp, ec);
                         }
                     };
 
@@ -234,13 +264,15 @@ int main(int argc, char** argv)
                 assert(*(reinterpret_cast<uint32_t *>(shader.dxil->GetBufferPointer()) + 1) != 0 && "DXIL was not signed properly!");
 #endif
 
-                IDxcBlob* spirv = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, false, true);
+                bool refused = false;
+                IDxcBlob* spirv = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, false, true, &refused);
                 if (spirv == nullptr)
                 {
                     // Un shader que DXC refuse ne doit pas faire tomber tout le cache : il est écarté (le jeu journalise
                     // « not in the shader cache » et saute le dessin), les autres restent servis.
                     fmt::println("XenosRecomp : shader 0x{:X} ignoré (compilation DXC en échec)", hashShaderPair.first);
-                    writeCache(false);
+                    if (refused)  // pas une panne passagere (memoire) : inutile de le reessayer
+                        writeCache(false);
                     return;
                 }
 
@@ -354,20 +386,25 @@ int main(int argc, char** argv)
         f.println("const size_t g_spirvCacheDecompressedSize = {};", spirv.size());
         f.println("const size_t g_shaderCacheEntryCount = {};", emittedEntries);
 
-        writeAllBytes(output, f.out.data(), f.out.size());
+        return writeOutput(output, f.out);
     }
     else
     {
         ShaderRecompiler recompiler;
         size_t fileSize;
-        recompiler.recompile(readAllBytes(input, fileSize).get(), include);
+        auto fileData = readAllBytes(input, fileSize);
+        auto shaderContainer = reinterpret_cast<const ShaderContainer*>(fileData.get());
+        if (fileSize < sizeof(ShaderContainer) || size_t(shaderContainer->virtualSize) + shaderContainer->physicalSize > fileSize)
+        {
+            fmt::println(stderr, "XenosRecomp : conteneur illisible ou coupé : {}", input);
+            return 2;
+        }
+        recompiler.recompile(fileData.get(), include);
         if (recompiler.invalid)
         {
             fmt::println(stderr, "XenosRecomp : shader ignoré (conteneur incohérent{}{})", recompiler.invalidReason.empty() ? "" : " : ", recompiler.invalidReason);
             return 2;
         }
-        writeAllBytes(output, recompiler.out.data(), recompiler.out.size());
+        return writeOutput(output, recompiler.out);
     }
-
-    return 0;
 }

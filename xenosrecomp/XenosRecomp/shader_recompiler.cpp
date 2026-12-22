@@ -548,7 +548,31 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         SCALAR_CONSTANT_1
     };
 
-    auto op = [&](size_t operand)
+    // Components the vector operation writes (a component of an export that both masks name is the constant 1, written further down).
+    const uint32_t vectorLanes = instr.exportData ? instr.vectorWriteMask & ~instr.scalarWriteMask : instr.vectorWriteMask;
+    bool scalarReadsVectorResult = false;
+
+    // Predicate, address register and kill operations read fixed components whatever the write mask: .w for p0 and a0, .x for the
+    // predicate counter, all four for a kill (one is enough when both swizzles repeat it).
+    const auto sameLanes = [&](uint32_t a, uint32_t b)
+        {
+            const auto same = [&](uint32_t swizzle) { return (((swizzle >> (a * 2)) + a) & 0x3) == (((swizzle >> (b * 2)) + b) & 0x3); };
+            return same(instr.src1Swizzle) && same(instr.src2Swizzle);
+        };
+    const uint32_t killLanes = sameLanes(0, 1) && sameLanes(0, 2) && sameLanes(0, 3) ? 0b1 : 0b1111;
+    const auto pushComparison = [&]()
+        {
+            switch (instr.vectorOpcode)
+            {
+            case AluVectorOpcode::SetpEqPush: return "==";
+            case AluVectorOpcode::SetpNePush: return "!=";
+            case AluVectorOpcode::SetpGtPush: return ">";
+            default: return ">=";
+            }
+        };
+
+    // Text of an operand. `lanes`: components of the operation read from a vector operand (0: those its opcode and write mask imply).
+    auto op = [&](size_t operand, uint32_t lanes = 0)
         {
             size_t reg = 0;
             size_t swizzle = 0;
@@ -617,9 +641,24 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             if (select)
             {
                 regFormatted = fmt::format("r{}", reg);
+
+                if (operand >= SCALAR_0 && !instr.exportData && reg == instr.vectorDest)
+                {
+                    const bool first = operand == SCALAR_0 || operand == SCALAR_CONSTANT_0;
+                    scalarReadsVectorResult |= ((vectorLanes >> (first ? ((swizzle >> 6) + 3) & 0x3 : swizzle & 0x3)) & 0x1) != 0;
+                }
             }
             else
             {
+                // Which of const_0_rel_abs / const_1_rel_abs an operand takes depends on the constants before it.
+                bool relative = false;
+                switch (operand)
+                {
+                case VECTOR_0: relative = instr.const0Relative; break;
+                case VECTOR_1: relative = instr.src1Select ? instr.const0Relative : instr.const1Relative; break;
+                default: relative = (instr.src1Select && instr.src2Select) ? instr.const0Relative : instr.const1Relative; break;
+                }
+
                 auto findResult = float4Constants.find(reg);
                 if (findResult != float4Constants.end())
                 {
@@ -636,7 +675,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     #endif
                         {
                             regFormatted = fmt::format("{}({}{})", constantName,
-                                reg - findResult->second->registerIndex, instr.const0Relative ? (instr.constAddressRegisterRelative ? " + a0" : " + aL") : "");
+                                reg - findResult->second->registerIndex, relative ? (instr.constAddressRegisterRelative ? " + a0" : " + aL") : "");
                         }
                     }
                     else
@@ -647,20 +686,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 }
                 else
                 {
-                    // Which of const_0_rel_abs / const_1_rel_abs an operand takes depends on the constants before it.
-                    bool relative = false;
-                    if (!select && !float4Definitions.count(reg))
-                    {
-                        switch (operand)
-                        {
-                        case VECTOR_0: relative = instr.const0Relative; break;
-                        case VECTOR_1: relative = instr.src1Select ? instr.const0Relative : instr.const1Relative; break;
-                        default: relative = (instr.src1Select && instr.src2Select) ? instr.const0Relative : instr.const1Relative; break;
-                        }
-                    }
                     // Literal definitions are locals; other registers no
                     // constant table entry names are read from the buffer, +a0 / +aL included (skinning bones).
-                    if (relative)
+                    if (relative && !float4Definitions.count(reg))
                         regFormatted = fmt::format("xr_crel({} + {})", reg, instr.constAddressRegisterRelative ? "a0" : "aL");
                     else
                         regFormatted = fmt::format(float4Definitions.count(reg) ? "c{}" : "xr_c{}", reg);
@@ -702,9 +730,12 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     break;
 
                 default:
-                    mask = instr.vectorWriteMask != 0 ? instr.vectorWriteMask : 0b1;
+                    mask = vectorLanes != 0 ? vectorLanes : 0b1;
                     break;
                 }
+
+                if (lanes != 0)
+                    mask = lanes;
 
                 for (size_t i = 0; i < 4; i++)
                 {
@@ -737,22 +768,22 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     {
     case AluVectorOpcode::KillEq:
         indent();
-        println("clip(any({} == {}) ? -1 : 1);", op(VECTOR_0), op(VECTOR_1));
+        println("clip(any({} == {}) ? -1 : 1);", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
         break;
     
     case AluVectorOpcode::KillGt:
         indent();
-        println("clip(any({} > {}) ? -1 : 1);", op(VECTOR_0), op(VECTOR_1));
+        println("clip(any({} > {}) ? -1 : 1);", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
         break;
     
     case AluVectorOpcode::KillGe:
         indent();
-        println("clip(any({} >= {}) ? -1 : 1);", op(VECTOR_0), op(VECTOR_1));
+        println("clip(any({} >= {}) ? -1 : 1);", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
         break;
     
     case AluVectorOpcode::KillNe:
         indent();
-        println("clip(any({} != {}) ? -1 : 1);", op(VECTOR_0), op(VECTOR_1));
+        println("clip(any({} != {}) ? -1 : 1);", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
         break;
     }
 
@@ -842,55 +873,33 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     if (instr.vectorOpcode >= AluVectorOpcode::SetpEqPush && instr.vectorOpcode <= AluVectorOpcode::SetpGePush)
     {
         indent();
-        print("p0 = {} == 0.0 && {} ", op(VECTOR_0), op(VECTOR_1));
-
-        switch (instr.vectorOpcode)
-        {
-        case AluVectorOpcode::SetpEqPush:
-            out += "==";
-            break;
-        case AluVectorOpcode::SetpNePush:
-            out += "!=";
-            break;
-        case AluVectorOpcode::SetpGtPush:
-            out += ">";
-            break;
-        case AluVectorOpcode::SetpGePush:
-            out += ">=";
-            break;
-        }
-
-        out += " 0.0;\n";
+        println("p0 = {} == 0.0 && {} {} 0.0;", op(VECTOR_0, 0b1000), op(VECTOR_1, 0b1000), pushComparison());
     }
     else if (instr.vectorOpcode >= AluVectorOpcode::MaxA)
     {
         indent();
-        println("a0 = (int)clamp(floor(({}).w + 0.5), -256.0, 255.0);", op(VECTOR_0));
+        println("a0 = (int)clamp(floor({} + 0.5), -256.0, 255.0);", op(VECTOR_0, 0b1000));
     }
 
-    uint32_t vectorWriteMask = instr.vectorWriteMask;
-    if (instr.exportData)
-        vectorWriteMask &= ~instr.scalarWriteMask;
+    // The statement of the vector operation: rewritten below when the scalar operation reads what it writes.
+    const size_t vectorStatement = out.size();
+    size_t vectorDestination = 0;
+    std::string vectorRegister, vectorComponents;
 
-    if (vectorWriteMask != 0)
+    if (vectorLanes != 0)
     {
-        indent();
-        if (!exportRegister.empty())
-        {
-            out += exportRegister;
-            out += '.';
-        }
-        else
-        {
-            print("r{}.", instr.vectorDest);
-        }
-
+        vectorRegister = exportRegister.empty() ? fmt::format("r{}", instr.vectorDest) : std::string(exportRegister);
+        vectorComponents = ".";
         for (size_t i = 0; i < 4; i++)
         {
-            if ((vectorWriteMask >> i) & 0x1)
-                out += SWIZZLES[i];
+            if ((vectorLanes >> i) & 0x1)
+                vectorComponents += SWIZZLES[i];
         }
 
+        indent();
+        vectorDestination = out.size();
+        out += vectorRegister;
+        out += vectorComponents;
         out += " = ";
 
         if (instr.vectorSaturate)
@@ -969,7 +978,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluVectorOpcode::Cube:
-            print("cube(r{}, cubeMapData)", instr.src1Register);
+            print("cube(r{}, cubeMapData){}", instr.src1Register, vectorLanes != 0b1111 ? vectorComponents : "");
             break;
 
         case AluVectorOpcode::Max4:
@@ -980,27 +989,30 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluVectorOpcode::SetpNePush:
         case AluVectorOpcode::SetpGtPush:
         case AluVectorOpcode::SetpGePush:
-            print("p0 ? 0.0 : {} + 1.0", op(VECTOR_0));
+            if (sameLanes(0, 3))
+                print("p0 ? 0.0 : {} + 1.0", op(VECTOR_0, 0b1));
+            else
+                print("({0} == 0.0 && {1} {2} 0.0) ? 0.0 : {0} + 1.0", op(VECTOR_0, 0b1), op(VECTOR_1, 0b1), pushComparison());
             break;
 
         case AluVectorOpcode::KillEq:
-            print("any({} == {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} == {})", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
             break;
 
         case AluVectorOpcode::KillGt:
-            print("any({} > {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} > {})", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
             break;
 
         case AluVectorOpcode::KillGe:
-            print("any({} >= {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} >= {})", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
             break;
 
         case AluVectorOpcode::KillNe:
-            print("any({} != {})", op(VECTOR_0), op(VECTOR_1));
+            print("any({} != {})", op(VECTOR_0, killLanes), op(VECTOR_1, killLanes));
             break;
 
         case AluVectorOpcode::Dst:
-            print("dst({}, {})", op(VECTOR_0), op(VECTOR_1));
+            print("dst({}, {}){}", op(VECTOR_0, 0b1111), op(VECTOR_1, 0b1111), vectorComponents);
             break;
         }
 
@@ -1240,6 +1252,19 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         }
     }
 
+    if (scalarReadsVectorResult)
+    {
+        // A co-issued pair reads its sources before either operation writes: the vector result waits in a temporary until the
+        // scalar operation has read the register (wrong colors otherwise: 30 instructions in 14 shaders of the Dashboard).
+        const std::string tabs(indentation, '\t');
+        out.replace(vectorDestination, vectorRegister.size(), "xeV");
+        out.insert(vectorStatement, tabs + "{\n" + tabs + "float4 xeV;\n");
+        indent();
+        println("{0}{1} = xeV{1};", vectorRegister, vectorComponents);
+        indent();
+        out += "}\n";
+    }
+
     uint32_t scalarWriteMask = instr.scalarWriteMask;
     if (instr.exportData)
         scalarWriteMask &= ~instr.vectorWriteMask;
@@ -1345,6 +1370,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             else if (valid)
             {
                 valid = interpolatorCount <= wordsAvailable;
+            }
+        }
+
+        // Table de constantes : descriptions et noms dans le conteneur (un seul blob malforme faisait tomber toute la generation).
+        if (valid && shaderContainer->constantTableOffset != 0)
+        {
+            const uint64_t totalSize = virtualSize + physicalSize;
+            const uint64_t tableOffset = shaderContainer->constantTableOffset;
+            const uint64_t base = tableOffset + offsetof(ConstantTableContainer, constantTable);
+
+            valid = base + sizeof(ConstantTable) <= totalSize;
+            if (valid)
+            {
+                const auto& table = reinterpret_cast<const ConstantTableContainer*>(shaderData + tableOffset)->constantTable;
+                const uint64_t constants = table.constants, constantInfo = base + table.constantInfo;
+
+                valid = constantInfo + constants * sizeof(ConstantInfo) <= totalSize;
+                for (uint64_t i = 0; valid && i < constants; i++)
+                {
+                    const uint64_t name = base + reinterpret_cast<const ConstantInfo*>(shaderData + constantInfo + i * sizeof(ConstantInfo))->name;
+                    valid = name < totalSize && memchr(shaderData + name, 0, totalSize - name) != nullptr;
+                }
             }
         }
 
@@ -1630,7 +1677,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 // indexée (xeIndexedVertexFetch), pas d'entrée de sommet dans la signature.
                 const be<uint32_t>* fetchCode = reinterpret_cast<const be<uint32_t>*>(
                     shaderData + shaderContainer->virtualSize + shader->physicalOffset) + uint32_t(vertexElement.address) * 3;
-                const uint32_t word0 = fetchCode[0];
+                const uint32_t word0 = (uint32_t(vertexElement.address) + 1) * 12 <= shader->size ? fetchCode[0].get() : 0;
                 if ((word0 & 0x1F) == 0 && ((word0 >> 5) & 0x3F) != 0)
                 {
                     indexedElements.emplace(uint32_t(vertexElement.address), i);
@@ -1923,7 +1970,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     auto controlFlowCode = code;
     uint32_t instrAddress = 0;
-    uint32_t instrSize = shader->size;
+    uint32_t instrSize = shader->size / 12 * 12;
     bool simpleControlFlow = true;
 
     while (instrAddress < instrSize)
@@ -2003,6 +2050,61 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\t\t{\n";
     }
 
+    // Test of a boolean constant; `set`: true when the constant must be set.
+    const auto boolTest = [&](uint32_t address, bool set)
+        {
+            const char* comparison = set ? "!=" : "==";
+            auto findResult = boolConstants.find(address);
+            if (findResult != boolConstants.end())
+                return fmt::format("(g_Booleans & {}) {} 0", findResult->second, comparison);
+
+            // Booleen sans nom (shader sans table de constantes, ou constante non listee) : il vit dans g_Booleans, fourni par
+            // le rendu : bits 0-15 pour les 16 premiers booleens du vertex shader, 16-31 pour ceux du pixel shader (adresses 128 a 143).
+            const uint32_t index = isPixelShader && address >= 128 ? address - 128 : address;
+            if (index < 16)
+                return fmt::format("(g_Booleans & (1u << {})) {} 0", index + (isPixelShader ? 16 : 0), comparison);
+            return fmt::format("(g_Booleans & 0u) {} 0", comparison);
+        };
+
+    // Whether an exec block guarded by p0 holds an instruction that does not carry that predicate itself (the compiler repeats it on
+    // each instruction: the guard then only saves time on the console, and is left out).
+    const auto needsPredicateGuard = [&](const ControlFlowCondExecPredInstruction& exec)
+        {
+            for (uint32_t i = 0; i < exec.count; i++)
+            {
+                union
+                {
+                    TextureFetchInstruction fetch;  // same predicate bits as a vertex fetch
+                    AluInstruction alu;
+                    uint32_t words[3];
+                };
+
+                for (uint32_t j = 0; j < 3; j++)
+                    words[j] = code[(exec.address + i) * 3 + j];
+
+                bool predicated, condition;
+                if ((exec.sequence >> (i * 2)) & 0x1)
+                {
+                    predicated = fetch.isPredicated;
+                    condition = fetch.predCondition;
+                }
+                else
+                {
+                    if (alu.vectorWriteMask == 0 && alu.scalarWriteMask == 0 && alu.scalarOpcode == AluScalarOpcode::RetainPrev &&
+                        alu.vectorOpcode < AluVectorOpcode::SetpEqPush)
+                        continue;  // no effect
+
+                    predicated = alu.isPredicated;
+                    condition = alu.predicateCondition;
+                }
+
+                if (!predicated || condition != bool(exec.condition))
+                    return true;
+            }
+
+            return false;
+        };
+
     controlFlowCode = code;
     instrAddress = 0;
     uint32_t pc = 0;
@@ -2043,6 +2145,16 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             bool shouldReturn = false;
             bool shouldCloseCurlyBracket = false;
 
+            const auto openBlock = [&](const std::string& condition)
+                {
+                    indent();
+                    println("if ({})", condition);
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                    shouldCloseCurlyBracket = true;
+                };
+
             switch (cfInstr.opcode)
             {
             case ControlFlowOpcode::Alloc:
@@ -2069,7 +2181,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 address = cfInstr.condExec.address;
                 count = cfInstr.condExec.count;
                 sequence = cfInstr.condExec.sequence;
-                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecEnd);
+                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecPredCleanEnd);
+                // Skipped unless the boolean constant has the expected value (avatar lighting of the Dashboard: with or without shadows).
+                openBlock(boolTest(cfInstr.condExec.boolAddress, cfInstr.condExec.condition));
                 break;
 
             case ControlFlowOpcode::CondExecPred:
@@ -2078,6 +2192,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 count = cfInstr.condExecPred.count;
                 sequence = cfInstr.condExecPred.sequence;
                 shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecPredEnd);
+                if (shouldReturn || needsPredicateGuard(cfInstr.condExecPred))
+                    openBlock(cfInstr.condExecPred.condition ? "p0" : "!p0");
                 break;
 
             case ControlFlowOpcode::LoopStart:
@@ -2101,6 +2217,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             case ControlFlowOpcode::LoopEnd:
                 if (simpleControlFlow)
                 {
+                    if (cfInstr.loopEnd.isPredicatedBreak)
+                    {
+                        indent();
+                        println("if ({}p0)", cfInstr.loopEnd.condition ? "" : "!");
+                        indent();
+                        out += "\tbreak;\n";
+                    }
                     --indentation;
                     indent();
                     out += "}\n";
@@ -2108,7 +2231,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 else
                 {
                     out += "\t\t\t++aL;\n";
-                    println("\t\t\tif (aL < i{}.x)", uint32_t(cfInstr.loopEnd.loopId));
+                    println("\t\t\tif (aL < i{}.x{})", uint32_t(cfInstr.loopEnd.loopId),
+                        !cfInstr.loopEnd.isPredicatedBreak ? "" : cfInstr.loopEnd.condition ? " && !p0" : " && p0");
                     out += "\t\t\t{\n";
                     println("\t\t\t\tpc = {};", uint32_t(cfInstr.loopEnd.address));
                     out += "\t\t\t\tcontinue;\n";
@@ -2133,20 +2257,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     }
                     else
                     {
-                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
-                        if (findResult != boolConstants.end())
-                            println("if ((g_Booleans & {}) {}= 0)", findResult->second, cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                        else
-                        {
-                            // Booleen sans nom (shader sans table de constantes, ou constante non listee) : il vit dans g_Booleans, fourni par
-                            // le rendu : bits 0-7 pour les 8 premiers booleens du vertex shader, 16-23 pour ceux du pixel shader (adresses 128 a 135).
-                            const uint32_t address = cfInstr.condJmp.boolAddress;
-                            const uint32_t index = isPixelShader && address >= 128 ? address - 128 : address;
-                            if (index < 8)
-                                println("if ((g_Booleans & (1u << {})) {}= 0)", index + (isPixelShader ? 16 : 0), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                            else
-                                println("if ((g_Booleans & 0u) {}= 0)", cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                        }
+                        println("if ({})", boolTest(cfInstr.condJmp.boolAddress, cfInstr.condJmp.condition ^ simpleControlFlow));
                     }
 
                     if (simpleControlFlow)

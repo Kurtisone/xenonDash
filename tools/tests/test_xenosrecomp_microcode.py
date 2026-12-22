@@ -1,10 +1,11 @@
-"""XenosRecomp : un bloc exec qui sort du microcode du conteneur est écarté (code retour 2, cause lisible) au lieu de lire
-au-delà du tampon (HLSL arbitraire, `unknown type name 'r1'` côté dxc : Trials Fusion PS 33753D4E…, exec jusqu'à l'instruction 138
-pour 59). Conteneur synthétique (même disposition que BuildContainer, games/_generic/native/pm4_reader.cpp). Ignoré sans binaire construit."""
+"""XenosRecomp sur des conteneurs synthétiques (même disposition que BuildContainer, games/_generic/native/pm4_reader.cpp) : sens des
+instructions (HLSL produit, accepté par dxc), conteneurs malformés écartés avec une cause lisible, sortie impossible à écrire signalée.
+Ignoré sans binaire construit."""
 import os
+import resource
+import signal
 import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -12,41 +13,174 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 XR_DIR = os.path.join(ROOT, "xenosrecomp")
 XR = os.environ.get("XD_XENOSRECOMP", os.path.join(XR_DIR, "build", "XenosRecomp", "XenosRecomp"))
 COMMON = os.path.join(XR_DIR, "XenosRecomp", "shader_common.h")
+DXC = os.path.join(XR_DIR, "thirdparty", "dxc-bin", "bin", "x64", "dxc-linux")
 LIB = os.path.join(XR_DIR, "thirdparty", "dxc-bin", "lib", "x64")
+ENV = dict(os.environ, LD_LIBRARY_PATH=LIB + ":" + os.environ.get("LD_LIBRARY_PATH", ""))
+
+EXEC, EXEC_END, COND_EXEC, PRED_CLEAN_END = 1, 2, 3, 14
+ADD, MAX, SETP_EQ_PUSH, KILL_GT, MAXA = 0, 2, 20, 25, 29
+RCP, RETAIN_PREV = 19, 50
 
 
-def conteneur_ps(instructions):
-    """Pixel shader : un triplet de contrôle (exec_end adresse 1, `count` d'après les arguments) puis `instructions` ALU nulles."""
-    count, n_alu = instructions
-    cf0 = 1 | (count << 12) | (0 << 16) | (2 << 44)   # exec_end, adresse 1, séquence 0 (ALU)
-    ucode = struct.pack(">3I", cf0 & 0xFFFFFFFF, cf0 >> 32, 0) + bytes(12 * n_alu)
-    shader = [0, len(ucode), 0, 0xFF00, 0, 16 << 5, 0, 1] + [k | (5 << 4) | (k << 8) for k in range(16)]
-    virtuel = 0x24 + 4 * len(shader)
-    mots = [0x102A1100, virtuel, len(ucode), 0x24, 0, 0, 0x24, 0, 0] + shader
-    return struct.pack(f">{len(mots)}I", *mots) + ucode
+def cf(op, adresse, nombre, booleen=0, condition=0):
+    return adresse | nombre << 12 | booleen << 34 | condition << 42 | op << 44
+
+
+def alu(op=MAX, dest=0, masque=0, src=(1, 1, 0), constantes=0, scalaire=RETAIN_PREV, dest_s=0, masque_s=0, export=0, relatif=0):
+    """`src` : registres 1 à 3 ; `constantes` : bits 1 et 2 = la source 1 ou 2 est une constante ; `relatif` : idem, indexée par a0."""
+    m0 = dest | dest_s << 8 | export << 15 | masque << 16 | masque_s << 20 | scalaire << 26
+    m1 = (relatif != 0) << 29 | (relatif >> 1 & 1) << 30 | (relatif & 1) << 31
+    selection = 1 << 29 | (not constantes >> 1 & 1) << 30 | (not constantes & 1) << 31
+    return m0, m1, src[2] | src[1] << 8 | src[0] << 16 | op << 24 | selection
+
+
+def conteneur(controle, instructions, table=None, taille_table=None):
+    """Pixel shader (une sortie, oC0). `table` : (premier registre, nombre) d'un tableau de constantes nommé g_Bones."""
+    controle = controle + [0] * (len(controle) % 2)
+    mots = []
+    for a, b in zip(controle[::2], controle[1::2]):
+        mots += [a & 0xFFFFFFFF, a >> 32 | (b & 0xFFFF) << 16, b >> 16]
+    ucode = struct.pack(f">{len(mots)}I", *mots) + b"".join(struct.pack(">3I", *i) for i in instructions)
+    shader = struct.pack(">8I", 0, len(ucode), 0, 0xFF00, 0, 0, 0, 1)
+    decalage, donnees = 0, b""
+    if table:
+        decalage = 0x24 + len(shader)
+        donnees = struct.pack(">I7I", 0, 28, 0, 0, 1, 28 if taille_table is None else taille_table, 0, 0)
+        donnees += struct.pack(">IHHHHII", 48, 2, table[0], table[1], 0, 0, 0) + b"g_Bones\0"
+    virtuel = 0x24 + len(shader) + len(donnees)
+    return struct.pack(">9I", 0x102A1100, virtuel, len(ucode), 0, decalage, 0, 0x24, 0, 0) + shader + donnees + ucode
+
+
+SORTIE = alu(MAX, masque=0xF, export=1)    # oC0 = r1
 
 
 @unittest.skipUnless(os.path.isfile(XR), "XenosRecomp non construit (tools/build_xenosrecomp.sh)")
-class MicrocodeTronque(unittest.TestCase):
-    def lancer(self, contenu):
-        with tempfile.TemporaryDirectory() as t:
-            e, s = os.path.join(t, "in.bin"), os.path.join(t, "out.hlsl")
-            with open(e, "wb") as f:
-                f.write(contenu)
-            env = dict(os.environ, LD_LIBRARY_PATH=LIB + ":" + os.environ.get("LD_LIBRARY_PATH", ""))
-            r = subprocess.run([XR, e, s, COMMON], capture_output=True, text=True, env=env, timeout=60)
-            return r, os.path.isfile(s)
+class Traducteur(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.t = t.name
 
-    def test_exec_dans_le_microcode(self):
-        r, ecrit = self.lancer(conteneur_ps((1, 1)))   # adresse 1 + 1 instruction <= 2 triplets
+    def lancer(self, contenus, sortie, env=None, **options):
+        """`contenus` : un conteneur (mode fichier), ou {nom: conteneur} (mode dossier, cache de shaders C++)."""
+        if isinstance(contenus, dict):
+            entree = os.path.join(self.t, "in")
+            os.makedirs(entree, exist_ok=True)
+        else:
+            entree, contenus = os.path.join(self.t, "in.bin"), {"": contenus}
+        for nom, contenu in contenus.items():
+            with open(os.path.join(entree, nom) if nom else entree, "wb") as f:
+                f.write(contenu)
+        s = os.path.join(self.t, sortie)
+        r = subprocess.run([XR, entree, s, COMMON], capture_output=True, text=True, env=dict(ENV, **(env or {})), timeout=20, **options)
+        texte = None
+        if os.path.isfile(s):
+            with open(s, encoding="utf-8") as f:
+                texte = f.read()
+        return r, texte
+
+    def corps(self, contenu):
+        """Corps de la fonction principale, une fois dxc satisfait."""
+        r, texte = self.lancer(contenu, "out.hlsl")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(ecrit)
+        if os.path.isfile(DXC):
+            d = subprocess.run([DXC, "-T", "ps_6_0", "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
+                                os.path.join(self.t, "out.hlsl"), "-Fo", os.path.join(self.t, "out.spv")],
+                               capture_output=True, text=True, env=ENV, timeout=60)
+            self.assertEqual(d.returncode, 0, d.stderr[:2000])
+        return texte.rsplit("CubeMapData cubeMapData", 1)[1]
+
+    def assertOrdre(self, texte, *morceaux):
+        position = 0
+        for m in morceaux:
+            trouve = texte.find(m, position)
+            self.assertNotEqual(trouve, -1, f"« {m} » absent (ou avant le précédent) dans :\n{texte}")
+            position = trouve + len(m)
+
+    # ---- sens des instructions ----
+    def test_paire_simultanee(self):
+        """Les deux moitiés d'une instruction lisent leurs sources avant que l'une ou l'autre écrive : rcp lit l'ancien r0."""
+        c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(ADD, 0, 0xF, (1, 2, 0), scalaire=RCP, dest_s=3, masque_s=1)]))
+        self.assertOrdre(c, "xeV.xyzw = r1.xyzw + r2.xyzw;", "rcp(r0.w)", "r0.xyzw = xeV.xyzw;", "r3.x = ps;")
+
+    def test_bloc_conditionnel(self):
+        """cexec : le bloc dépend du booléen (adresse 128 = b0 des pixels, bits 16-31 de g_Booleans), pas du prédicat."""
+        for adresse, condition, attendu in ((131, 1, "if ((g_Booleans & (1u << 19)) != 0)"), (128, 0, "if ((g_Booleans & (1u << 16)) == 0)")):
+            c = self.corps(conteneur([cf(COND_EXEC, 1, 1, adresse, condition), cf(EXEC_END, 2, 0)], [SORTIE]))
+            self.assertOrdre(c, attendu, "{", "oC0.xyzw =", "}", "return;")
+
+    def test_fin_conditionnelle(self):
+        """cexec_pred_clean_end : ne termine le shader que si le booléen a la valeur demandée."""
+        c = self.corps(conteneur([cf(PRED_CLEAN_END, 1, 1, 128, 1), cf(EXEC_END, 1, 1)], [SORTIE]))
+        self.assertOrdre(c, "if ((g_Booleans & (1u << 16)) != 0)", "{", "oC0.xyzw =", "return;", "}", "oC0.xyzw =", "return;")
+
+    def test_maxa(self):
+        """maxa sans destination : a0 vient de la composante w des sources (`(r1.x).w` était refusé par dxc)."""
+        self.assertIn("a0 = (int)clamp(floor(r1.w + 0.5), -256.0, 255.0);", self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(MAXA)])))
+
+    def test_kill(self):
+        """kill sans masque d'écriture : les quatre composantes sont comparées."""
+        self.assertIn("clip(any(r1.xyzw > r2.xyzw) ? -1 : 1);", self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(KILL_GT, src=(1, 2, 0))])))
+
+    def test_setp_push(self):
+        """setp_eq_push : prédicat sur w, compteur sur x."""
+        c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(SETP_EQ_PUSH, masque=1, src=(1, 2, 0))]))
+        self.assertOrdre(c, "p0 = r1.w == 0.0 && r2.w == 0.0;", "r0.x = (r1.x == 0.0 && r2.x == 0.0) ? 0.0 : r1.x + 1.0;")
+
+    def test_constante_relative(self):
+        """Seule la source marquée relative est indexée par a0 : c10 reste c10, le tableau nommé est indexé."""
+        c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(ADD, 0, 0xF, (10, 20, 0), constantes=3, relatif=2)], table=(20, 8)))
+        self.assertIn("r0.xyzw = xr_c10.xyzw + g_Bones(0 + a0).xyzw;", c)
+
+    # ---- conteneurs malformés ----
+    def refuse(self, contenu, cause):
+        r, texte = self.lancer(contenu, "out.hlsl")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(cause, r.stderr)
+        self.assertIsNone(texte)
 
     def test_exec_hors_du_microcode(self):
-        r, ecrit = self.lancer(conteneur_ps((6, 1)))   # adresse 1 + 6 instructions > 2 triplets
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("microcode tronque", r.stderr)
-        self.assertFalse(ecrit)
+        """Trials Fusion, PS 33753D4E… : exec jusqu'à l'instruction 138 pour 59 (HLSL arbitraire autrefois)."""
+        self.refuse(conteneur([cf(EXEC_END, 1, 6)], [SORTIE]), "microcode tronque")
+
+    def test_table_de_constantes_fausse(self):
+        self.refuse(conteneur([cf(EXEC_END, 1, 1)], [SORTIE], table=(20, 8), taille_table=0x7FFFFFF0), "incohérent")
+
+    def test_conteneur_coupe(self):
+        entier = conteneur([cf(EXEC_END, 1, 1)], [SORTIE])
+        for taille in (0, 20, 0x24, len(entier) - 4):
+            with self.subTest(taille=taille):
+                self.refuse(entier[:taille], "")
+
+    def test_dossier(self):
+        """Un conteneur faux n'empêche pas les autres ; des tailles nulles n'arrêtent pas le parcours."""
+        bon = conteneur([cf(EXEC_END, 1, 1)], [SORTIE])
+        faux = conteneur([cf(EXEC_END, 1, 1)], [SORTIE, SORTIE], table=(20, 8), taille_table=0x7FFFFFF0)
+        vide = struct.pack(">9I", 0x102A1100, 0, 0, 0, 0, 0, 0x24, 0, 0) + bytes(32)
+        r, texte = self.lancer({"a_faux.bin": faux, "b_vide.bin": vide + bon, "c_bon.bin": bon}, "cache.cpp")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("incohérent", r.stdout)
+        self.assertIn("g_shaderCacheEntryCount = 1;", texte)
+
+    # ---- écriture impossible ----
+    def test_disque_plein(self):
+        """Code 1, pas de fichier tronqué, et le cache par shader ne garde rien de faux : la passe suivante est complète."""
+        def limite():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        cache = os.path.join(self.t, "cache")
+        os.makedirs(cache)
+        bon, env = conteneur([cf(EXEC_END, 1, 1)], [SORTIE]), {"XENOS_RECOMP_CACHE_DIR": cache}
+        for contenus, sortie in ((bon, "out.hlsl"), ({"a.bin": bon}, "cache.cpp")):
+            with self.subTest(sortie=sortie):
+                r, texte = self.lancer(contenus, sortie, env, preexec_fn=limite)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn("écriture impossible", r.stderr)
+                self.assertIsNone(texte)
+                r, texte = self.lancer(contenus, sortie, env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(texte)
+        self.assertIn("g_shaderCacheEntryCount = 1;", texte)
 
 
 if __name__ == "__main__":

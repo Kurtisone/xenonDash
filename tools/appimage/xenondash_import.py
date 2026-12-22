@@ -37,7 +37,7 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "5"
+SHADER_VERSION = "6"
 DASH_NGPU_KEYS = {0xCE950F3EB8C7788D}  # VS de dash.xex traduits en mode NGPU (export mémoire)
 
 
@@ -95,6 +95,15 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     shutil.rmtree(new, ignore_errors=True)
     if os.path.exists(stamp_path):
         os.remove(stamp_path)
+    # Une génération coupée (AppImage fermée) reprend ses traductions, seulement si toutes ses entrées sont les mêmes.
+    travail = ds.dossiers_travail(new)
+    marque = os.path.join(travail[0], "tampon")
+    if force or not (os.path.isfile(marque) and open(marque).read().strip() == stamp):
+        for d in travail:
+            shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(travail[0], exist_ok=True)
+    with open(marque, "w") as f:
+        f.write(stamp + "\n")
     if part in ("dash", "avatar"):  # mêmes conteneurs de shaders (D3D 2.0.20158 identique)
         src = xex
         pe = os.path.join(tmp, "dash.pe")
@@ -147,6 +156,8 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     os.replace(new, dest)
     with open(stamp_path, "w") as f:
         f.write(stamp + "\n")
+    for d in travail:
+        shutil.rmtree(d, ignore_errors=True)
     say(f"{part} : {done} shaders dans {dest}, {len(fails)} non traduit(s) (liste : {part}-echecs.txt)")
     for name, stage, cause in fails[:5]:
         say(f"  non traduit : {name} ({stage}) {cause}")
