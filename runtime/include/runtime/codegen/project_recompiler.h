@@ -63,12 +63,6 @@ class ProjectRecompiler {
   std::vector<std::string> writtenFiles_;
   std::vector<std::string> unchangedFiles_;
   std::vector<std::string> skippedModules_;
-  // Génération par groupes sans recouvrement (voir Run) : une passe (RunOnce) signale qu'elle doit être découpée,
-  // les groupes sont exécutés chacun dans sa propre passe (un runtime par passe).
-  Result<void> RunOnce(const ProjectRecompilerOptions& opts);
-  bool groupingDone_ = false;
-  bool groupingRequested_ = false;
-  std::vector<std::vector<std::string>> pendingGroups_;
 };
 
 }  // namespace runtime::codegen

@@ -81,3 +81,24 @@ TEST_CASE("Event Set Reset and Pulse report the previous signal state", "[thread
   REQUIRE(automatic->Reset());
   REQUIRE_FALSE(automatic->Reset());
 }
+
+// Deux handles du même événement dans une attente multiple : le second trylock du même verrou échouait toujours, l'attente
+// tournait sans fin et ignorait son délai.
+TEST_CASE("A multiple wait accepts the same event twice", "[thread][event]") {
+  auto a = Event::CreateAutoResetEvent(false);
+  auto b = Event::CreateManualResetEvent(false);
+  WaitHandle* handles[] = {b.get(), a.get(), a.get()};
+  REQUIRE(runtime::thread::WaitAny(handles, 3, false, 30ms).first == WaitResult::kTimeout);
+
+  a->Set();
+  auto any = runtime::thread::WaitAny(handles, 3, false, 30ms);
+  REQUIRE(any.first == WaitResult::kSuccess);
+  REQUIRE(any.second == 1);
+  REQUIRE(runtime::thread::WaitAny(handles, 3, false, 10ms).first == WaitResult::kTimeout);  // consommé une seule fois
+
+  a->Set();
+  REQUIRE(runtime::thread::WaitAll(handles, 3, false, 10ms) == WaitResult::kTimeout);  // b manque : a reste signalé
+  b->Set();
+  REQUIRE(runtime::thread::WaitAll(handles, 3, false, 30ms) == WaitResult::kSuccess);
+  REQUIRE(runtime::thread::Wait(a.get(), false, 0ms) == WaitResult::kTimeout);
+}

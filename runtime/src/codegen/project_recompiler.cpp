@@ -124,59 +124,12 @@ void ReportBinaryInfo(ProgressReporter* reporter, std::string_view display_name,
 ProjectRecompiler::ProjectRecompiler(ManifestConfig manifest) : manifest_(std::move(manifest)) {}
 
 Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
-  // Passe unique, puis, si des modules à générer se recouvrent (sans --force/--ignore-stamp), découpage en groupes sans
-  // recouvrement : chaque groupe est généré par une passe ciblée (comme `--target`), puis la passe finale trouve tout à
-  // jour. Chaque passe crée son runtime ; elles ne se chevauchent donc jamais.
-  deletedFiles_.clear();
-  writtenFiles_.clear();
-  unchangedFiles_.clear();
-  skippedModules_.clear();
-  groupingRequested_ = false;
-  auto first = RunOnce(opts);
-  if (!first || !groupingRequested_)
-    return first;
-  groupingRequested_ = false;
-
-  std::vector<std::string> written, deleted, unchanged, skipped;
-  auto append = [](std::vector<std::string>& dst, const std::vector<std::string>& src) {
-    dst.insert(dst.end(), src.begin(), src.end());
-  };
-  auto collect = [&] {
-    append(written, writtenFiles_);
-    append(deleted, deletedFiles_);
-    append(unchanged, unchangedFiles_);
-    append(skipped, skippedModules_);
-  };
-
-  auto groups = pendingGroups_;
-  pendingGroups_.clear();
-  for (const auto& group : groups) {
-    ProjectRecompilerOptions sub = opts;
-    sub.targets = group;
-    if (auto result = RunOnce(sub); !result)
-      return result;
-    collect();
-  }
-
-  groupingDone_ = true;
-  auto result = RunOnce(opts);
-  groupingDone_ = false;
-  if (!result)
-    return result;
-  collect();
-  writtenFiles_ = std::move(written);
-  deletedFiles_ = std::move(deleted);
-  unchangedFiles_ = std::move(unchanged);
-  skippedModules_ = std::move(skipped);
-  return result;
-}
-
-Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   namespace fs = std::filesystem;
 
   deletedFiles_.clear();
   writtenFiles_.clear();
   unchangedFiles_.clear();
+  skippedModules_.clear();
 
   if (manifest_.modules.empty()) {
     RTCODEGEN_TRACE("Recompiling '{}' (entrypoint)", manifest_.projectName);
@@ -196,7 +149,6 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   allModules.push_back({DeriveTargetNameFromFilePath(manifest_.entrypoint.recompiler.filePath), "",
                         false, manifest_.entrypoint.recompiler});
   for (auto& mod : manifest_.modules) {
-    // Copie : le manifeste doit rester intact pour les passes suivantes (génération par groupes).
     allModules.push_back({DeriveTargetNameFromFilePath(mod.recompiler.filePath), mod.guestPath,
                           true, mod.recompiler});
   }
@@ -310,7 +262,9 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
   ReportBinaryInfo(opts.reporter, entry_display_name,
                    *runtime->kernel_state()->GetExecutableModule()->xex_module());
 
-  std::vector<runtime::system::object_ref<runtime::system::UserModule>> dllModules;
+  // Several modules may have the same base address (the console never loads them together): each one is copied out of guest memory
+  // (BinaryView), then unloaded before the next is loaded. The analysis works on the copies alone.
+  std::vector<BinaryView> dllViews;
   for (size_t i = 1; i < targeted.size(); ++i) {
     const auto& dllConfig = targeted[i].config;
     fs::path dllXexPath = configDir / dllConfig.filePath;
@@ -338,7 +292,8 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
                      userMod->xex_module()->base_address());
     auto dll_display_name = std::filesystem::path(targeted[i].config.filePath).filename().string();
     ReportBinaryInfo(opts.reporter, dll_display_name, *userMod->xex_module());
-    dllModules.push_back(std::move(userMod));
+    dllViews.push_back(BinaryView::fromModule(*userMod->xex_module()));
+    runtime->kernel_state()->UnloadUserModule(userMod, false);
   }
 
   struct ContextEntry {
@@ -377,16 +332,13 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
     contexts.push_back({std::move(ctx), &targeted[0], std::move(entry_display)});
   }
 
-  for (size_t i = 0; i < dllModules.size(); ++i) {
-    auto& userMod = dllModules[i];
-    auto bv = BinaryView::fromModule(*userMod->xex_module());
-
+  for (size_t i = 0; i < dllViews.size(); ++i) {
     auto dll_display = make_display_name(targeted[i + 1].config.filePath);
     RecompilerConfig cfg = std::move(targeted[i + 1].config);
     if (opts.enableExceptionHandlers)
       cfg.generateExceptionHandlers = true;
 
-    auto ctx = CodegenContext::Create(std::move(bv), std::move(cfg));
+    auto ctx = CodegenContext::Create(std::move(dllViews[i]), std::move(cfg));
     ctx.setResolver(resolver);
     ctx.setConfigDir(configDir);
     ctx.analysisState().format = "xex";
@@ -399,7 +351,6 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
     contexts.push_back({std::move(ctx), &targeted[i + 1], std::move(dll_display)});
   }
 
-  skippedModules_.clear();
   std::vector<std::string> fingerprints(contexts.size());
   std::vector<bool> skip(contexts.size(), false);
   std::vector<fs::path> allInputs;
@@ -421,67 +372,6 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
       skip[i] = true;
       skippedModules_.push_back(entry.module->targetName);
     }
-  }
-
-  // Tous les XEX sont chargés ensemble en mémoire : deux modules dont les images se recouvrent s'écrasent l'un l'autre
-  // (leur code généré serait faux). Le recouvrement n'est donc admis que si aucun des deux n'est à (re)générer. Sinon,
-  // les modules à générer sont répartis en groupes sans recouvrement : chaque groupe est généré par un Run ciblé
-  // (comme `--target`), puis la passe finale trouve tout à jour. Avec --force/--ignore-stamp, le recouvrement reste refusé.
-  auto imagesOverlap = [&](size_t i, size_t j) {
-    uint32_t a_base = contexts[i].ctx.binary().baseAddress();
-    uint32_t a_end = a_base + contexts[i].ctx.binary().imageSize();
-    uint32_t b_base = contexts[j].ctx.binary().baseAddress();
-    uint32_t b_end = b_base + contexts[j].ctx.binary().imageSize();
-    return a_base < b_end && b_base < a_end;
-  };
-  bool anyOverlap = false;
-  for (size_t i = 0; i < contexts.size(); ++i) {
-    for (size_t j = i + 1; j < contexts.size(); ++j) {
-      if ((skip[i] && skip[j]) || !imagesOverlap(i, j))
-        continue;
-      if (opts.force || opts.ignoreStamp || groupingDone_) {
-        return Err<void>(
-            ErrorCategory::Validation,
-            fmt::format("Module '{}' [{:08X}, {:08X}) overlaps '{}' [{:08X}, {:08X}): generate "
-                        "overlapping modules one group at a time with --target",
-                        contexts[i].module->targetName, contexts[i].ctx.binary().baseAddress(),
-                        contexts[i].ctx.binary().baseAddress() + contexts[i].ctx.binary().imageSize(),
-                        contexts[j].module->targetName, contexts[j].ctx.binary().baseAddress(),
-                        contexts[j].ctx.binary().baseAddress() + contexts[j].ctx.binary().imageSize()));
-      }
-      anyOverlap = true;
-    }
-  }
-  if (anyOverlap) {
-    // Groupes gloutons : un module rejoint le premier groupe où il ne recouvre aucun membre.
-    std::vector<std::vector<size_t>> groups;
-    for (size_t i = 0; i < contexts.size(); ++i) {
-      // L'entrée (non DLL) n'a pas de --target : elle est générée par la passe finale.
-      if (skip[i] || !contexts[i].module->isDll)
-        continue;
-      bool placed = false;
-      for (auto& group : groups) {
-        if (std::none_of(group.begin(), group.end(), [&](size_t j) { return imagesOverlap(i, j); })) {
-          group.push_back(i);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed)
-        groups.push_back({i});
-    }
-
-    // Pas de génération ici : Run exécute les groupes, chacun avec son propre runtime (celui de cette passe est détruit
-    // au retour).
-    pendingGroups_.clear();
-    for (const auto& group : groups) {
-      std::vector<std::string> names;
-      for (size_t i : group)
-        names.push_back(contexts[i].module->targetName);
-      pendingGroups_.push_back(std::move(names));
-    }
-    groupingRequested_ = true;
-    return Ok();
   }
 
   std::vector<std::chrono::steady_clock::time_point> module_started_at(contexts.size());
@@ -623,9 +513,9 @@ Result<void> ProjectRecompiler::RunOnce(const ProjectRecompilerOptions& opts) {
     dllTargetsData["project"] = manifest_.projectName;
     auto& dllTargetsArray = dllTargetsData["dll_modules"];
     dllTargetsArray = nlohmann::json::array();
-    for (size_t i = 0; i < dllModules.size(); ++i) {
-      auto& mod = targeted[i + 1];
-      auto& dllCtx = contexts[i + 1].ctx;
+    for (size_t i = 1; i < targeted.size(); ++i) {
+      auto& mod = targeted[i];
+      auto& dllCtx = contexts[i].ctx;
       nlohmann::json entry;
       entry["target_name"] = mod.targetName;
       entry["lib_name"] = manifest_.projectName + "_" + mod.targetName;

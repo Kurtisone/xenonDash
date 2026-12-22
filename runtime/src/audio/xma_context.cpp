@@ -544,6 +544,11 @@ void XmaContext::StoreContextMerged(const XMA_CONTEXT_DATA& data,
   // DWORD 2: input_buffer_read_offset (0-25) + error_status (26-30).
   cas_update(2, 0x7FFFFFFFu, d[2] & 0x7FFFFFFFu);
 
+  // DWORD 3: parser_error_status (26-30), set by the old decoder alone; the loop start beside it is game-owned.
+  if (data.parser_error_status != initial_data.parser_error_status) {
+    cas_update(3, 0x7C000000u, d[3] & 0x7C000000u);
+  }
+
   // DWORD 4: current_buffer (bit 31).
   cas_update(4, 0x80000000u, d[4] & 0x80000000u);
 }
@@ -888,8 +893,9 @@ bool XmaContext::WorkOldFrameDecoder() {
 
   auto context_ptr = memory()->TranslateVirtual(guest_ptr());
   XMA_CONTEXT_DATA data(context_ptr);
+  const XMA_CONTEXT_DATA initial_data = data;
   DecodeOldFrame(&data);
-  data.Store(context_ptr);
+  StoreContextMerged(data, initial_data, context_ptr);
   return true;
 }
 
@@ -1197,6 +1203,15 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
         old_split_frame_len_ = static_cast<uint32_t>(slen.Read(kBitsPerFrameHeader));
       }
 
+      // Flux abîmé : la trame annoncée tiendrait déjà dans ce qui a été copié. La soustraction passerait sous zéro et Copy
+      // écrirait des centaines de mégaoctets dans xma_frame_.
+      if (old_split_frame_len_ < old_split_frame_len_partial_) {
+        old_split_frame_len_ = 0;
+        old_split_frame_len_partial_ = 0;
+        old_split_frame_padding_start_ = 0;
+        SwapInputBuffer(data);
+        return;
+      }
       stream.Copy(xma_frame_.data() + 1 +
                       ((old_split_frame_len_partial_ + old_split_frame_padding_start_) / 8),
                   old_split_frame_len_ - old_split_frame_len_partial_);

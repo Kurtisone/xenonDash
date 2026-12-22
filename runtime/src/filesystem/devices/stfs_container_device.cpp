@@ -463,7 +463,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadEntrySVOD(uint32_t block, ui
     }
   }
 
-  parent->children_.emplace_back(std::move(entry));
+  parent->Adopt(std::move(entry));
 
   // Read the right node.
   if (dir_entry.node_r) {
@@ -643,7 +643,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
         }
       }
 
-      parent_entry->children_.emplace_back(std::move(entry));
+      parent_entry->Adopt(std::move(entry));
     }
 
     auto block_hash = GetBlockHash(table_block_index);

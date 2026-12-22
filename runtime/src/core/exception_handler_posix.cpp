@@ -253,7 +253,7 @@ void ExceptionHandler::Install(Handler fn, void* data) {
 
     std::memset(&signal_handler, 0, sizeof(signal_handler));
     signal_handler.sa_sigaction = ExceptionHandlerCallback;
-    signal_handler.sa_flags = SA_SIGINFO;
+    signal_handler.sa_flags = SA_SIGINFO | SA_ONSTACK;  // guest stack overflow: see SignalStack (threading_posix.cpp)
 
     if (sigaction(SIGILL, &signal_handler, &original_sigill_handler_) != 0) {
       assert_always("Failed to install new SIGILL handler");

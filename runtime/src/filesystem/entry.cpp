@@ -10,10 +10,12 @@
  */
 
 #include <algorithm>
+#include <atomic>
 
 #include <runtime/filesystem.h>
 #include <runtime/filesystem/device.h>
 #include <runtime/filesystem/entry.h>
+#include <runtime/logging.h>
 #include <runtime/string.h>
 
 namespace runtime::filesystem {
@@ -33,7 +35,91 @@ Entry::Entry(Device* device, Entry* parent, const std::string_view path)
   name_ = runtime::string::utf8_find_name_from_guest_path(path);
 }
 
-Entry::~Entry() = default;
+Entry::~Entry() {
+  if (open_state_) {
+    auto global_lock = global_critical_region_.Acquire();
+    open_state_->entry = nullptr;
+  }
+}
+
+std::shared_ptr<Entry::OpenState> Entry::AddHandle() {
+  auto global_lock = global_critical_region_.Acquire();
+  if (!open_state_) {
+    open_state_ = std::make_shared<OpenState>(OpenState{this, 0});
+  }
+  ++open_state_->handles;
+  return open_state_;
+}
+
+void Entry::RemoveHandle(const std::shared_ptr<OpenState>& state, bool delete_on_close) {
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
+  Entry* entry = state->entry;
+  if (delete_on_close && entry) {
+    entry->SetForDeletion(true);
+  }
+  if (--state->handles) {
+    return;
+  }
+  if (state->removed) {
+    state->removed.reset();
+    return;
+  }
+  if (!entry || !entry->delete_on_close_ || !entry->parent_) {
+    return;
+  }
+  entry->delete_on_close_ = false;  // an entry that stays can be opened again
+  // Files may have been created in a directory since it was marked: they are not swept away with it.
+  if ((entry->attributes_ & kFileAttributeDirectory) && !entry->IsEmpty()) {
+    RTFS_WARN("'{}' marked for deletion but not empty: kept", entry->absolute_path_);
+    return;
+  }
+  const std::string path = entry->absolute_path_;
+  if (entry->Delete()) {
+    RTFS_INFO("'{}' deleted on close", path);
+    NotifyDeleted(path);
+  } else {
+    RTFS_WARN("'{}' marked for deletion could not be deleted", path);
+  }
+}
+
+namespace {
+std::atomic<Entry::DeletedListener> deleted_listener{nullptr};
+}
+
+void Entry::set_deleted_listener(DeletedListener listener) {
+  deleted_listener = listener;
+}
+
+void Entry::NotifyDeleted(const std::string& absolute_path) {
+  if (const auto listener = deleted_listener.load()) {
+    listener(absolute_path);
+  }
+}
+
+void Entry::Discard(std::unique_ptr<Entry> entry) {
+  for (auto& child : entry->children_) {
+    Discard(std::move(child));
+  }
+  entry->children_.clear();
+  entry->parent_ = nullptr;
+  if (const auto state = entry->open_state_; state && state->handles) {
+    state->removed = std::move(entry);
+  }
+}
+
+X_STATUS Entry::SetForDeletion(bool delete_on_close) {
+  auto global_lock = global_critical_region_.Acquire();
+  if (delete_on_close) {
+    if (is_read_only() || !parent_) {
+      return X_STATUS_ACCESS_DENIED;
+    }
+    if ((attributes_ & kFileAttributeDirectory) && !IsEmpty()) {
+      return X_STATUS_DIRECTORY_NOT_EMPTY;
+    }
+  }
+  delete_on_close_ = delete_on_close;
+  return X_STATUS_SUCCESS;
+}
 
 void Entry::Dump(runtime::string::StringBuffer* string_buffer, int indent) {
   for (int i = 0; i < indent; ++i) {
@@ -77,17 +163,23 @@ Entry* Entry::ResolvePath(const std::string_view path) {
   return entry;
 }
 
-Entry* Entry::IterateChildren(const runtime::filesystem::WildcardEngine& engine,
-                              size_t* current_index) {
+Entry* Entry::IterateChildren(const runtime::filesystem::WildcardEngine& engine, size_t* cursor) {
   auto global_lock = global_critical_region_.Acquire();
-  while (*current_index < children_.size()) {
-    auto& child = children_[*current_index];
-    *current_index = *current_index + 1;
-    if (engine.Match(child->name())) {
-      return child.get();
+  auto it = std::upper_bound(children_.cbegin(), children_.cend(), *cursor,
+                             [](size_t order, const auto& child) { return order < child->order_; });
+  for (; it != children_.cend(); ++it) {
+    *cursor = (*it)->order_;
+    if (engine.Match((*it)->name())) {
+      return it->get();
     }
   }
   return nullptr;
+}
+
+Entry* Entry::Adopt(std::unique_ptr<Entry> child) {
+  child->order_ = ++last_child_order_;
+  children_.push_back(std::move(child));
+  return children_.back().get();
 }
 
 Entry* Entry::CreateEntry(const std::string_view name, uint32_t attributes) {
@@ -103,10 +195,9 @@ Entry* Entry::CreateEntry(const std::string_view name, uint32_t attributes) {
   if (!entry) {
     return nullptr;
   }
-  children_.push_back(std::move(entry));
-  // TODO(benvanik): resort? would break iteration?
+  Entry* child = Adopt(std::move(entry));
   Touch();
-  return children_.back().get();
+  return child;
 }
 
 bool Entry::Delete(Entry* entry) {
@@ -122,7 +213,9 @@ bool Entry::Delete(Entry* entry) {
   }
   for (auto it = children_.begin(); it != children_.end(); ++it) {
     if (it->get() == entry) {
+      auto owned = std::move(*it);
       children_.erase(it);
+      Discard(std::move(owned));
       break;
     }
   }
@@ -135,25 +228,76 @@ bool Entry::Delete() {
   return parent_->Delete(this);
 }
 
-X_STATUS Entry::Rename(const std::filesystem::path& file_path) {
-  // Store the string so split path string_views remain valid.
-  const std::string path_str = runtime::path_to_utf8(file_path);
-  std::vector<std::string_view> path_parts = runtime::string::utf8_split_path(path_str);
-  if (!path_parts.empty()) {
-    // Drop root path (for example, "game:").
-    path_parts.erase(path_parts.begin());
+X_STATUS Entry::MoveTo(Entry* new_parent, const std::string_view name, bool replace_existing) {
+  auto global_lock = global_critical_region_.Acquire();
+  if (!parent_ || is_read_only()) {
+    return X_STATUS_ACCESS_DENIED;
+  }
+  if (new_parent->device_ != device_) {
+    return X_STATUS_NOT_SAME_DEVICE;
+  }
+  if (!(new_parent->attributes_ & kFileAttributeDirectory)) {
+    return X_STATUS_OBJECT_PATH_NOT_FOUND;
+  }
+  for (const Entry* p = new_parent; p; p = p->parent_) {
+    if (p == this) {
+      return X_STATUS_ACCESS_DENIED;  // a directory cannot move into itself
+    }
   }
 
-  X_STATUS status = RenameEntryInternal(path_parts);
+  Entry* existing = new_parent->GetChild(name);
+  if (existing == this) {
+    existing = nullptr;  // only the case of the name changes
+  }
+  if (existing) {
+    if (!replace_existing) {
+      return X_STATUS_OBJECT_NAME_COLLISION;
+    }
+    if ((existing->attributes_ & kFileAttributeDirectory) ||
+        (existing->open_state_ && existing->open_state_->handles)) {
+      return X_STATUS_ACCESS_DENIED;
+    }
+  }
+
+  // Kept alive for the views of path_parts.
+  const std::string new_path = runtime::string::utf8_join_guest_paths(new_parent->path_, name);
+  const X_STATUS status = RenameEntryInternal(runtime::string::utf8_split_path(new_path));
   if (status != X_STATUS_SUCCESS) {
     return status;
   }
 
-  const std::string guest_path = runtime::string::utf8_join_guest_paths(path_parts);
-  absolute_path_ = runtime::string::utf8_join_guest_paths(device_->mount_path(), guest_path);
-  path_ = guest_path;
-  name_ = runtime::path_to_utf8(file_path.filename());
+  // The host has replaced the target: only its entry goes.
+  const auto take = [](Entry* parent, const Entry* child) -> std::unique_ptr<Entry> {
+    auto& children = parent->children_;
+    const auto it = std::find_if(children.begin(), children.end(), [&](const auto& c) { return c.get() == child; });
+    if (it == children.end()) {
+      return nullptr;
+    }
+    auto owned = std::move(*it);
+    children.erase(it);
+    return owned;
+  };
+  if (existing) {
+    take(new_parent, existing);
+  }
+  if (new_parent != parent_) {
+    if (auto self = take(parent_, this)) {
+      new_parent->Adopt(std::move(self));
+    }
+    parent_ = new_parent;
+  }
+  name_ = std::string(name);
+  UpdatePath();
   return X_STATUS_SUCCESS;
+}
+
+void Entry::UpdatePath() {
+  path_ = runtime::string::utf8_join_guest_paths(parent_->path_, name_);
+  absolute_path_ = runtime::string::utf8_join_guest_paths(device_->mount_path(), path_);
+  OnMoved();
+  for (auto& child : children_) {
+    child->UpdatePath();
+  }
 }
 
 void Entry::Touch() {

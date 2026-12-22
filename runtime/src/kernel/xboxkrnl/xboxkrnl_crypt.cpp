@@ -52,10 +52,14 @@ void XeCryptRc4Key_entry(ppc_ptr_t<XECRYPT_RC4_STATE> rc4_ctx, mapped_void key, 
   for (uint32_t x = 0; x < 0x100; x++) {
     rc4_ctx->S[x] = (uint8_t)x;
   }
+  if (!key_size) {
+    return;
+  }
 
+  // XAM signe ses réglages réseau avec une clé de 20 octets (HMAC-SHA1 entier), les jeux ont les leurs.
   uint32_t idx = 0;
   for (uint32_t x = 0; x < 0x100; x++) {
-    idx = (idx + rc4_ctx->S[x] + key[x % 0x10]) % 0x100;
+    idx = (idx + rc4_ctx->S[x] + key[x % key_size]) % 0x100;
     uint8_t temp = rc4_ctx->S[idx];
     rc4_ctx->S[idx] = rc4_ctx->S[x];
     rc4_ctx->S[x] = temp;

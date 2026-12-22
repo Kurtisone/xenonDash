@@ -24,7 +24,9 @@
 namespace runtime::system {
 
 XFile::XFile(KernelState* kernel_state, runtime::filesystem::File* file, bool synchronous)
-    : XObject(kernel_state, kObjectType), file_(file), is_synchronous_(synchronous) {
+    : XObject(kernel_state, kObjectType),
+      file_(file),
+      is_synchronous_(synchronous) {
   async_event_ = runtime::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(async_event_);
 }
@@ -55,6 +57,8 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
   std::lock_guard<std::mutex> lock(file_lock_);
   assert_not_null(out_info);
 
+  // The entry found may be deleted by another thread until it is copied.
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
   runtime::filesystem::Entry* entry = nullptr;
 
   if (!file_name.empty()) {
@@ -106,6 +110,16 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info, size_t le
   return X_STATUS_SUCCESS;
 }
 
+namespace {
+
+// Pas de ByteOffset (-1, posé par les points d'entrée Nt*) ou FILE_USE_FILE_POINTER_POSITION (-2). Le décalage 0 est un
+// vrai décalage : le début du fichier.
+bool IsCurrentPosition(uint64_t byte_offset) {
+  return byte_offset == uint64_t(-1) || byte_offset == uint64_t(-2);
+}
+
+}  // namespace
+
 X_STATUS XFile::Read(uint32_t buffer_guest_address, uint32_t buffer_length, uint64_t byte_offset,
                      uint32_t* out_bytes_read, uint32_t apc_context, bool notify_completion) {
   std::lock_guard<std::mutex> lock(file_lock_);
@@ -116,8 +130,7 @@ X_STATUS XFile::Read(uint32_t buffer_guest_address, uint32_t buffer_length, uint
 X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_length,
                              uint64_t byte_offset, uint32_t* out_bytes_read, uint32_t apc_context,
                              bool notify_completion) {
-  if (byte_offset == uint64_t(-1)) {
-    // Read from current position.
+  if (IsCurrentPosition(byte_offset)) {
     byte_offset = position_;
   }
 
@@ -174,10 +187,7 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_leng
                   buffer_length, true, true);
             }
 
-            if (byte_offset) {
-              position_ = byte_offset;
-            }
-            position_ += bytes_read;
+            position_ = byte_offset + bytes_read;
           }
         }
       }
@@ -229,9 +239,7 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
     uint32_t bytes_read = 0;
     result = ReadInternal(
         read_buffer, read_length,
-        byte_offset
-            ? ((byte_offset != -1 && byte_offset != -2) ? byte_offset + read_total : byte_offset)
-            : -1,
+        IsCurrentPosition(byte_offset) ? uint64_t(-1) : byte_offset + read_total,
         &bytes_read, apc_context, false);
 
     if (result != X_STATUS_SUCCESS) {
@@ -261,8 +269,7 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
 X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length, uint64_t byte_offset,
                       uint32_t* out_bytes_written, uint32_t apc_context) {
   std::lock_guard<std::mutex> lock(file_lock_);
-  if (byte_offset == uint64_t(-1)) {
-    // Write from current position.
+  if (IsCurrentPosition(byte_offset)) {
     byte_offset = position_;
   }
 
@@ -271,7 +278,7 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length, uin
       std::span<const uint8_t>(memory()->TranslateVirtual(buffer_guest_address), buffer_length),
       size_t(byte_offset), &bytes_written);
   if (XSUCCEEDED(result)) {
-    position_ += bytes_written;
+    position_ = byte_offset + bytes_written;
   }
 
   XIOCompletion::IONotification notify;
@@ -303,11 +310,6 @@ X_STATUS XFile::SetAllocation(size_t size) {
     return X_STATUS_SUCCESS;
   }
   return file_->SetLength(size);
-}
-
-X_STATUS XFile::Rename(const std::filesystem::path& file_path) {
-  std::lock_guard<std::mutex> lock(file_lock_);
-  return entry()->Rename(file_path);
 }
 
 void XFile::RegisterIOCompletionPort(uint32_t key, object_ref<XIOCompletion> port) {

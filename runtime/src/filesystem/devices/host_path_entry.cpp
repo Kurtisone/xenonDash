@@ -151,9 +151,17 @@ X_STATUS HostPathEntry::RenameEntryInternal(const std::vector<std::string_view>&
                 runtime::path_to_utf8(host_path_), runtime::path_to_utf8(new_host_path), ec.message());
     return X_STATUS_ACCESS_DENIED;
   }
-
-  host_path_ = new_host_path;
   return X_STATUS_SUCCESS;
+}
+
+bool HostPathEntry::IsEmpty() const {
+  // The host's word: files that no one asked for yet are not among the children.
+  std::error_code ec;
+  return std::filesystem::is_empty(host_path_, ec) && !ec;
+}
+
+void HostPathEntry::OnMoved() {
+  host_path_ = static_cast<HostPathEntry*>(parent_)->host_path_ / runtime::to_path(name_);
 }
 
 void HostPathEntry::update() {

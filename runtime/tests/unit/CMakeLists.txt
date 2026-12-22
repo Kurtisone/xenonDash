@@ -6,6 +6,8 @@ add_executable(unit_tests
     memory/query_protect_test.cpp
     kernel/object_table_test.cpp
     kernel/bignum_test.cpp
+    kernel/crt_wstring_test.cpp
+    kernel/xboxkrnl_exports_test.cpp
     core/cvar_test.cpp
     core/fiber_test.cpp
     core/filesystem_test.cpp
@@ -14,6 +16,8 @@ add_executable(unit_tests
     core/stream_test.cpp
     core/chrono_test.cpp
     core/event_wait_test.cpp
+    core/signal_stack_test.cpp
+    core/thread_release_test.cpp
     ppc/import_function_test.cpp
     ppc/stack_test.cpp
     system/guest_path_test.cpp

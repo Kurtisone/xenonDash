@@ -9,6 +9,10 @@
  * @license     BSD 3-Clause License
  */
 
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <runtime/cvar.h>
@@ -751,4 +755,78 @@ TEST_CASE("LookupHeapByType selects correct heap", "[memory][heap]") {
     REQUIRE(heap != nullptr);
     // Should be vC0000000 heap
   }
+}
+
+// =============================================================================
+// Bounds and concurrency
+// =============================================================================
+
+namespace {
+constexpr uint32_t kReserveCommit = runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit;
+constexpr uint32_t kReadWrite = runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite;
+}  // namespace
+
+TEST_CASE("Releasing a free first page is refused", "[memory][heap]") {
+  auto* heap = MutableHeap(GetTestMemory().LookupHeap(0x40000000));
+  REQUIRE(heap != nullptr);
+  runtime::memory::HeapAllocationInfo info{};
+  REQUIRE(heap->QueryRegionInfo(0x40000000, &info));
+  REQUIRE(info.state == 0);
+  CHECK_FALSE(heap->Release(0x40000000, nullptr));
+}
+
+TEST_CASE("AllocFixed refuses a range that ends past the heap", "[memory][heap]") {
+  auto* heap = MutableHeap(GetTestMemory().LookupHeap(0x40000000));
+  REQUIRE(heap != nullptr);
+  const uint32_t page = heap->page_size();
+  const uint32_t last = heap->heap_base() + heap->heap_size() - page;
+  CHECK_FALSE(heap->AllocFixed(last, page * 2, page, kReserveCommit, kReadWrite));
+  REQUIRE(heap->AllocFixed(last, page, page, kReserveCommit, kReadWrite));
+  CHECK(heap->Release(last, nullptr));
+}
+
+TEST_CASE("AllocRange keeps the whole allocation under the highest address", "[memory][physical]") {
+  auto& memory = GetTestMemory();
+  auto* heap = MutableHeap(memory.LookupHeapByType(true, 4096));
+  REQUIRE(heap != nullptr);
+  constexpr uint32_t kHighest = 0x0FFFFFFF;  // physical, inclusive
+  const uint32_t high = heap->heap_base() + kHighest - memory.GetPhysicalAddress(heap->heap_base());
+  uint32_t address = 0;
+  REQUIRE(heap->AllocRange(heap->heap_base(), high, 4096, 4096, kReserveCommit, kReadWrite, true, &address));
+  CHECK(memory.GetPhysicalAddress(address) == 0x0FFFF000);
+  CHECK(heap->Release(address, nullptr));
+}
+
+TEST_CASE("Physical pages being released are not given to another thread too early", "[memory][physical]") {
+  // The release of a view zeroes its pages: done after the parent heap has given them back, it wiped the next owner's data.
+  auto& memory = GetTestMemory();
+  auto* releasing = MutableHeap(memory.LookupHeapByType(true, 0x10000));
+  auto* allocating = MutableHeap(memory.LookupHeapByType(true, 0x1000));
+  std::atomic<bool> stop{false};
+  std::thread other([&] {
+    while (!stop) {
+      uint32_t address = 0;
+      if (releasing->Alloc(0x10000, 0x10000, kReserveCommit, kReadWrite, true, &address)) {
+        releasing->Release(address, nullptr);
+      }
+    }
+  });
+  int lost = 0, rounds = 0;
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+  while (std::chrono::steady_clock::now() < end) {
+    uint32_t address = 0;
+    if (!allocating->Alloc(0x10000, 0x10000, kReserveCommit, kReadWrite, true, &address)) continue;
+    volatile uint32_t* words = memory.TranslatePhysical<uint32_t*>(memory.GetPhysicalAddress(address));
+    for (int i = 0; i < 0x4000; i += 64) words[i] = 0xCAFEBABE;
+    std::this_thread::sleep_for(std::chrono::microseconds(50));
+    bool intact = true;
+    for (int i = 0; i < 0x4000; i += 64) intact &= words[i] == 0xCAFEBABE;
+    lost += !intact;
+    ++rounds;
+    allocating->Release(address, nullptr);
+  }
+  stop = true;
+  other.join();
+  INFO(rounds << " allocations");
+  CHECK(lost == 0);
 }

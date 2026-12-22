@@ -101,7 +101,6 @@ class XFile : public XObject {
 
   X_STATUS SetLength(size_t length);
   X_STATUS SetAllocation(size_t size);
-  X_STATUS Rename(const std::filesystem::path& file_path);
 
   void RegisterIOCompletionPort(uint32_t key, object_ref<XIOCompletion> port);
   void RemoveIOCompletionPort(uint32_t key);
@@ -121,6 +120,7 @@ class XFile : public XObject {
     find_index_ = 0;
   }
 
+  // The entry is only sure to exist while the caller holds the global critical region.
   runtime::filesystem::Entry* FindNext() {
     return file_->entry()->IterateChildren(find_engine_, &find_index_);
   }

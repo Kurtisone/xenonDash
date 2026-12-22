@@ -176,6 +176,18 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
       out_length = sizeof(*info);
       break;
     }
+    case XFileBasicInformation: {
+      file->entry()->update();
+
+      auto info = info_ptr.as<X_FILE_BASIC_INFORMATION*>();
+      info->creation_time = file->entry()->create_timestamp();
+      info->last_access_time = file->entry()->access_timestamp();
+      info->last_write_time = file->entry()->write_timestamp();
+      info->change_time = file->entry()->write_timestamp();
+      info->attributes = file->entry()->attributes();
+      out_length = sizeof(*info);
+      break;
+    }
     case XFileAlignmentInformation: {
       // Requested by XMountUtilityDrive XAM-task
       auto info = info_ptr.as<uint32_t*>();
@@ -267,7 +279,12 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
         basic_result &= file->entry()->SetWriteTimestamp(info->last_write_time);
       }
 
-      basic_result &= file->entry()->SetAttributes(info->attributes);
+      // 0 = attributs inchangés (XAM 818540C0 ne pose que les dates) ; le bit répertoire appartient au système de fichiers.
+      if (info->attributes) {
+        const uint32_t directory =
+            file->entry()->attributes() & runtime::filesystem::kFileAttributeDirectory;
+        basic_result &= file->entry()->SetAttributes(info->attributes | directory);
+      }
       if (!basic_result) {
         result = X_STATUS_UNSUCCESSFUL;
       }
@@ -278,10 +295,10 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
     case XFileDispositionInformation: {
       auto info = info_ptr.as<X_FILE_DISPOSITION_INFORMATION*>();
       bool delete_on_close = info->delete_file ? true : false;
-      file->entry()->SetForDeletion(delete_on_close);
+      result = file->entry()->SetForDeletion(delete_on_close);
       out_length = 0;
-      RTKRNL_WARN("NtSetInformationFile set deleting flag for {} on close to: {}", file->name(),
-                   delete_on_close);
+      RTKRNL_DEBUG("NtSetInformationFile set deleting flag for {} on close to: {} -> {:08X}", file->name(),
+                    delete_on_close, uint32_t(result));
       break;
     }
     case XFilePositionInformation: {
@@ -297,12 +314,17 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
         return X_STATUS_OBJECT_NAME_INVALID;
       }
 
-      auto target_file_path = runtime::to_path(target_path);
-      if (!target_file_path.has_filename()) {
-        return X_STATUS_INVALID_PARAMETER;
+      runtime::filesystem::Entry* root_entry = nullptr;
+      if (info->root_dir_handle && info->root_dir_handle != 0xFFFFFFFD) {  // ObDosDevices
+        auto root_file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(info->root_dir_handle);
+        if (!root_file) {
+          return X_STATUS_INVALID_HANDLE;
+        }
+        root_entry = root_file->entry();
       }
 
-      result = file->Rename(target_file_path);
+      result = RT_KERNEL_FS()->RenameEntry(file->entry(), root_entry, target_path,
+                                           info->replace_existing != 0);
       out_length = sizeof(*info);
       break;
     }

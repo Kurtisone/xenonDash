@@ -10,6 +10,8 @@
  * @modified    Tom Clay, 2026 - Adapted for Runtime runtime
  */
 
+#include <mutex>
+
 #include <runtime/system/xobject.h>
 #include <runtime/system/xtypes.h>
 #include <runtime/thread.h>
@@ -46,11 +48,13 @@ class XTimer : public XObject {
   runtime::thread::WaitHandle* GetWaitHandle() override { return timer_.get(); }
 
  private:
-  std::unique_ptr<runtime::thread::Timer> timer_;
-
-  XThread* callback_thread_ = nullptr;
+  std::mutex set_mutex_;                 // deux fils peuvent armer la même minuterie ; le rappel ne le prend pas
+  object_ref<XThread> callback_thread_;  // retenu : la minuterie peut survivre au fil qui l'a armée
   uint32_t callback_routine_ = 0;
   uint32_t callback_routine_arg_ = 0;
+
+  // En dernier, donc détruite en premier : son rappel, qu'elle attend alors, lit les champs ci-dessus.
+  std::unique_ptr<runtime::thread::Timer> timer_;
 };
 
 }  // namespace runtime::system

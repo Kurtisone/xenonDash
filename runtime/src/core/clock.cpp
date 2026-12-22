@@ -10,8 +10,11 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <mutex>
+#include <thread>
+#include <utility>
 
 #include <runtime/chrono/clock.h>
 #include <runtime/cvar.h>
@@ -30,21 +33,33 @@ double guest_time_scalar_ = 1.0;
 uint64_t guest_tick_frequency_ = Clock::host_tick_frequency_platform();
 // Base FILETIME of the guest system from app start.
 uint64_t guest_system_time_base_ = Clock::QueryHostSystemTime();
-// Combined time and frequency ratio between host and guest.
-// Split in numerator (first) and denominator (second).
-// Computed by RecomputeGuestTickScalar.
-std::pair<uint64_t, uint64_t> guest_tick_ratio_ = std::make_pair(1, 1);
 
-// Native guest ticks.
-uint64_t last_guest_tick_count_ = 0;
-// Last sampled host tick count.
-uint64_t last_host_tick_count_ = Clock::QueryHostTickCount();
-// Mutex to ensure last_host_tick_count_ and last_guest_tick_count_ are in sync
-std::mutex tick_mutex_;
+// The guest tick count is guest_base + (host now - host_base) * numerator / denominator: computed from a fixed origin, so nothing is
+// lost by rounding however often it is read (adding up truncated deltas made the guest clock run 1 to 16 % slow under mftb loops, and
+// samples taken before the lock made it run fast between threads). The origin moves only when the ratio changes.
+// Readers take no lock: guest_clock_sequence_ is odd while the origin is being written.
+struct GuestClock {
+  std::atomic<uint64_t> host_base;
+  std::atomic<uint64_t> guest_base{0};
+  std::atomic<uint64_t> numerator{1};
+  std::atomic<uint64_t> denominator{1};
+};
+GuestClock guest_clock_{Clock::QueryHostTickCount()};
+std::atomic<uint32_t> guest_clock_sequence_{0};
+std::mutex tick_mutex_;  // writers
 
-void RecomputeGuestTickScalar() {
+uint64_t ScaleTicks(uint64_t ticks, uint64_t numerator, uint64_t denominator) {
+  uint64_t product;
+  if (!__builtin_mul_overflow(ticks, numerator, &product)) {
+    return product / denominator;
+  }
+  return static_cast<uint64_t>(static_cast<unsigned __int128>(ticks) * numerator / denominator);
+}
+
+// new_frequency: the guest ticks counted so far are converted too, so that the guest time (ticks / frequency) goes on.
+void RecomputeGuestTickScalar(uint64_t new_frequency) {
   // Create a rational number with numerator (first) and denominator (second)
-  auto frac = std::make_pair(guest_tick_frequency_, Clock::QueryHostTickFrequency());
+  auto frac = std::make_pair(new_frequency, Clock::QueryHostTickFrequency());
   // Doing it this way ensures we don't mess up our frequency scaling and
   // precisely controls the precision the guest_time_scalar_ can have.
   if (guest_time_scalar_ > 1.0) {
@@ -58,33 +73,47 @@ void RecomputeGuestTickScalar() {
   reduce_fraction(frac);
 
   std::lock_guard<std::mutex> lock(tick_mutex_);
-  guest_tick_ratio_ = frac;
+  const uint64_t host_now = Clock::QueryHostTickCount();
+  const uint64_t host_base = guest_clock_.host_base.load(std::memory_order_relaxed);
+  const uint64_t guest_now =
+      guest_clock_.guest_base.load(std::memory_order_relaxed) +
+      ScaleTicks(host_now > host_base ? host_now - host_base : 0,
+                 guest_clock_.numerator.load(std::memory_order_relaxed),
+                 guest_clock_.denominator.load(std::memory_order_relaxed));
+
+  guest_clock_sequence_.fetch_add(1, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
+  guest_clock_.host_base.store(host_now, std::memory_order_relaxed);
+  guest_clock_.guest_base.store(ScaleTicks(guest_now, new_frequency, guest_tick_frequency_),
+                                std::memory_order_relaxed);
+  guest_clock_.numerator.store(frac.first, std::memory_order_relaxed);
+  guest_clock_.denominator.store(frac.second, std::memory_order_relaxed);
+  guest_tick_frequency_ = new_frequency;
+  guest_clock_sequence_.fetch_add(1, std::memory_order_release);
 }
 
-// Update the guest timer for all threads.
-// Return a copy of the value so locking is reduced.
+// Current guest tick count.
 uint64_t UpdateGuestClock() {
-  uint64_t host_tick_count = Clock::QueryHostTickCount();
+  while (true) {
+    const uint32_t sequence = guest_clock_sequence_.load(std::memory_order_acquire);
+    if (sequence & 1) {
+      std::this_thread::yield();
+      continue;
+    }
+    const uint64_t host_base = guest_clock_.host_base.load(std::memory_order_relaxed);
+    const uint64_t guest_base = guest_clock_.guest_base.load(std::memory_order_relaxed);
+    const uint64_t numerator = guest_clock_.numerator.load(std::memory_order_relaxed);
+    const uint64_t denominator = guest_clock_.denominator.load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (guest_clock_sequence_.load(std::memory_order_relaxed) != sequence) {
+      continue;
+    }
 
-  if (RTCVAR_GET(clock_no_scaling)) {
-    // Nothing to update, calculate on the fly
-    return host_tick_count * guest_tick_ratio_.first / guest_tick_ratio_.second;
-  }
-
-  std::unique_lock<std::mutex> lock(tick_mutex_, std::defer_lock);
-  if (lock.try_lock()) {
-    // Translate host tick count to guest tick count.
-    uint64_t host_tick_delta =
-        host_tick_count > last_host_tick_count_ ? host_tick_count - last_host_tick_count_ : 0;
-    last_host_tick_count_ = host_tick_count;
-    uint64_t guest_tick_delta =
-        host_tick_delta * guest_tick_ratio_.first / guest_tick_ratio_.second;
-    last_guest_tick_count_ += guest_tick_delta;
-    return last_guest_tick_count_;
-  } else {
-    // Wait until another thread has finished updating the clock.
-    lock.lock();
-    return last_guest_tick_count_;
+    const uint64_t host_now = Clock::QueryHostTickCount();
+    if (RTCVAR_GET(clock_no_scaling)) {
+      return ScaleTicks(host_now, numerator, denominator);
+    }
+    return guest_base + ScaleTicks(host_now > host_base ? host_now - host_base : 0, numerator, denominator);
   }
 }
 
@@ -130,12 +159,13 @@ void Clock::set_guest_time_scalar(double scalar) {
   }
 
   guest_time_scalar_ = scalar;
-  RecomputeGuestTickScalar();
+  RecomputeGuestTickScalar(guest_tick_frequency_);
 }
 
 std::pair<uint64_t, uint64_t> Clock::guest_tick_ratio() {
   std::lock_guard<std::mutex> lock(tick_mutex_);
-  return guest_tick_ratio_;
+  return {guest_clock_.numerator.load(std::memory_order_relaxed),
+          guest_clock_.denominator.load(std::memory_order_relaxed)};
 }
 
 uint64_t Clock::guest_tick_frequency() {
@@ -143,8 +173,7 @@ uint64_t Clock::guest_tick_frequency() {
 }
 
 void Clock::set_guest_tick_frequency(uint64_t frequency) {
-  guest_tick_frequency_ = frequency;
-  RecomputeGuestTickScalar();
+  RecomputeGuestTickScalar(frequency);
 }
 
 uint64_t Clock::guest_system_time_base() {

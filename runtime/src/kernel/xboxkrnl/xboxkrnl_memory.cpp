@@ -12,8 +12,11 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include <runtime/assert.h>
 #include <runtime/kernel/xboxkrnl/private.h>
@@ -149,8 +152,8 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
   uint32_t protect = FromXdkProtectFlags(protect_bits);
   uint32_t address = 0;
   memory::BaseHeap* heap;
-  memory::HeapAllocationInfo prev_alloc_info = {};
-  bool was_commited = false;
+  // Pages the call commits: those already committed keep their contents, the others start at zero.
+  std::vector<std::pair<uint32_t, uint32_t>> new_ranges;  // address, size
 
   if (adjusted_base != 0) {
     heap = RT_KERNEL_MEMORY()->LookupHeap(adjusted_base);
@@ -161,8 +164,21 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
       // Specified the wrong page size for the wrong heap.
       return X_STATUS_ACCESS_DENIED;
     }
-    was_commited = heap->QueryRegionInfo(adjusted_base, &prev_alloc_info) &&
-                   (prev_alloc_info.state & memory::kMemoryAllocationCommit) != 0;
+    if (alloc_type & X_MEM_COMMIT) {
+      const uint64_t end = uint64_t(adjusted_base) + adjusted_size;
+      for (uint64_t at = adjusted_base; at < end;) {
+        memory::HeapAllocationInfo info = {};
+        if (at - heap->heap_base() >= heap->heap_size() || !heap->QueryRegionInfo(uint32_t(at), &info) ||
+            !info.region_size) {
+          break;  // out of the heap: AllocFixed refuses the call
+        }
+        const uint64_t next = std::min<uint64_t>(end, at + info.region_size);
+        if (!(info.state & memory::kMemoryAllocationCommit)) {
+          new_ranges.emplace_back(uint32_t(at), uint32_t(next - at));
+        }
+        at = next;
+      }
+    }
 
     if (heap->AllocFixed(adjusted_base, adjusted_size, page_size, allocation_type, protect)) {
       address = adjusted_base;
@@ -171,6 +187,7 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
     bool top_down = !!(alloc_type & X_MEM_TOP_DOWN);
     heap = RT_KERNEL_MEMORY()->LookupHeapByType(false, page_size);
     heap->Alloc(adjusted_size, page_size, allocation_type, protect, top_down, &address);
+    new_ranges.emplace_back(address, adjusted_size);
   }
   if (!address) {
     // Failed - assume no memory available.
@@ -184,8 +201,8 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
         heap->Protect(address, adjusted_size,
                       memory::kMemoryProtectRead | memory::kMemoryProtectWrite);
       }
-      if (!was_commited) {
-        RT_KERNEL_MEMORY()->Zero(address, adjusted_size);
+      for (const auto& [start, size] : new_ranges) {
+        RT_KERNEL_MEMORY()->Zero(start, size);
       }
       if (!(protect & memory::kMemoryProtectWrite)) {
         heap->Protect(address, adjusted_size, protect);

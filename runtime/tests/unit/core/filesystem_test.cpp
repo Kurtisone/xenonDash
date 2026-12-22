@@ -4,6 +4,8 @@
  * Covers the host-side handle only; guest path translation is out of scope.
  */
 
+#include <unistd.h>
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -24,7 +26,7 @@ class ScopedTempFile {
  public:
   ScopedTempFile() {
     path_ = std::filesystem::temp_directory_path() /
-            ("runtime_filesystem_test_" + std::to_string(counter_++) + ".bin");
+            ("runtime_filesystem_test_" + std::to_string(getpid()) + "_" + std::to_string(counter_++) + ".bin");
     FILE* file = runtime::filesystem::OpenFile(path_, "wb");
     REQUIRE(file != nullptr);
     fwrite(kPayload.data(), 1, kPayload.size(), file);

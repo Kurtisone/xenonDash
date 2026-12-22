@@ -309,7 +309,6 @@ class KernelState {
   const char* GetOrCreateFiberName(uint32_t guest_addr, const char* thread_name);
 
   void RegisterNotifyListener(XNotifyListener* listener);
-  void UnregisterNotifyListener(XNotifyListener* listener);
   void BroadcastNotification(XNotificationID id, uint32_t data);
 
   void SetUserContext(uint32_t user_index, uint32_t context_id, uint32_t value);

@@ -48,7 +48,8 @@ class HostPathDevice : public Device {
   uint32_t bytes_per_sector() const override { return 0x200; }
 
  private:
-  void PopulateEntry(HostPathEntry* parent_entry);
+  void PopulateEntry(HostPathEntry* parent_entry, bool in_link = false);
+  HostPathEntry* AddChild(HostPathEntry* parent_entry, HostPathEntry* child);
 
   std::string name_;
   std::filesystem::path host_path_;

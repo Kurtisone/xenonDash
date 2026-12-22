@@ -15,6 +15,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <runtime/cvar.h>
 #include <runtime/dbg.h>
@@ -348,8 +349,10 @@ void InputSystem::UpdateConnectedUser(uint32_t user_index, bool connected) {
   if (driver->GetDeviceCapabilities(chosen, 0, &caps) != X_ERROR_SUCCESS) {
     return;
   }
-  user_max_joystick_value_[user_index] = {{caps.gamepad.thumb_lx, caps.gamepad.thumb_ly},
-                                          {caps.gamepad.thumb_rx, caps.gamepad.thumb_ry}};
+  // Capabilities are bit masks (0xFFFF from SDL): the range of an axis is 0x7FFF at most.
+  const auto range = [](int16_t mask) { return std::min<uint16_t>(static_cast<uint16_t>(mask), 0x7FFF); };
+  user_max_joystick_value_[user_index] = {{range(caps.gamepad.thumb_lx), range(caps.gamepad.thumb_ly)},
+                                          {range(caps.gamepad.thumb_rx), range(caps.gamepad.thumb_ry)}};
 }
 
 X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
@@ -420,10 +423,12 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
   const bool menu_chord_down =
       menu_chord_buttons != 0 &&
       (static_cast<uint16_t>(merged.gamepad.buttons) & menu_chord_buttons) == menu_chord_buttons;
-  if (menu_chord_down && !menu_chord_down_ && menu_chord_callback_) {
-    menu_chord_callback_();
+  if (user_index < kMaxGuestUsers) {
+    const bool was_down = std::exchange(menu_chord_down_[user_index], menu_chord_down);
+    if (menu_chord_down && !was_down && menu_chord_callback_) {
+      menu_chord_callback_();
+    }
   }
-  menu_chord_down_ = menu_chord_down;
 
   if (active_callback_ && !active_callback_()) {
     std::memset(&merged.gamepad, 0, sizeof(merged.gamepad));
@@ -515,8 +520,8 @@ void InputSystem::AdjustDeadzoneLevels(uint32_t user_index, X_INPUT_GAMEPAD* gam
     const double deadzone_x = max.first * percentage;
     const double deadzone_y = max.second * percentage;
     const double theta = std::atan2(static_cast<double>(axis_y), static_cast<double>(axis_x));
-    const double cutoff_x = std::cos(theta) * deadzone_x;
-    const double cutoff_y = std::sin(theta) * deadzone_y;
+    const double cutoff_x = std::abs(std::cos(theta) * deadzone_x);
+    const double cutoff_y = std::abs(std::sin(theta) * deadzone_y);
     if (axis_x > -cutoff_x && axis_x < cutoff_x) {
       axis_x = 0;
     }

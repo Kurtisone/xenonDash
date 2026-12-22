@@ -753,8 +753,7 @@ struct host_set {
   object_ref<XSocket> sockets[64];
 
   void Load(const x_fd_set* guest_set) {
-    assert_true(guest_set->fd_count < 64);
-    this->count = guest_set->fd_count;
+    this->count = std::min<uint32_t>(guest_set->fd_count, 64);
     for (uint32_t i = 0; i < this->count; ++i) {
       auto socket_handle = static_cast<X_HANDLE>(guest_set->fd_array[i]);
       if (socket_handle == -1) {
@@ -784,6 +783,15 @@ struct host_set {
     for (uint32_t i = 0; i < this->count; ++i) {
       FD_SET(this->sockets[i]->native_handle(), native_set);
     }
+  }
+
+  // One past the highest descriptor, for select(): Winsock ignores nfds, and titles pass 0.
+  int NativeCount() const {
+    int native_count = 0;
+    for (uint32_t i = 0; i < this->count; ++i) {
+      native_count = std::max(native_count, int(this->sockets[i]->native_handle()) + 1);
+    }
+    return native_count;
   }
 
   void UpdateFrom(fd_set* native_set) {
@@ -828,7 +836,9 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
                                              reinterpret_cast<int32_t*>(&timeout.tv_usec));
     timeout_in = &timeout;
   }
-  int ret = select(nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
+  const int native_nfds = std::max(
+      {host_readfds.NativeCount(), host_writefds.NativeCount(), host_exceptfds.NativeCount()});
+  int ret = select(native_nfds, readfds ? &native_readfds : nullptr, writefds ? &native_writefds : nullptr,
                    exceptfds ? &native_exceptfds : nullptr, timeout_in);
   if (readfds) {
     host_readfds.UpdateFrom(&native_readfds);

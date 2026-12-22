@@ -116,15 +116,20 @@ void VirtualFileSystem::DumpState() {
 }
 
 bool VirtualFileSystem::UnregisterDevice(const std::string_view path) {
+  return DetachDevice(path) != nullptr;
+}
+
+std::unique_ptr<Device> VirtualFileSystem::DetachDevice(const std::string_view path) {
   auto global_lock = global_critical_region_.Acquire();
   for (auto it = devices_.begin(); it != devices_.end(); ++it) {
     if ((*it)->mount_path() == path) {
       RTFS_DEBUG("Unregistered device: {}", (*it)->mount_path());
+      auto device = std::move(*it);
       devices_.erase(it);
-      return true;
+      return device;
     }
   }
-  return false;
+  return nullptr;
 }
 
 bool VirtualFileSystem::RegisterSymbolicLink(const std::string_view path,
@@ -272,6 +277,7 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
 }
 
 Entry* VirtualFileSystem::CreatePath(const std::string_view path, uint32_t attributes) {
+  auto global_lock = global_critical_region_.Acquire();
   // Create all required directories recursively.
   auto path_parts = runtime::string::utf8_split_path(path);
   if (path_parts.empty()) {
@@ -298,6 +304,7 @@ Entry* VirtualFileSystem::CreatePath(const std::string_view path, uint32_t attri
 }
 
 bool VirtualFileSystem::DeletePath(const std::string_view path) {
+  auto global_lock = global_critical_region_.Acquire();
   auto entry = ResolvePath(path);
   if (!entry) {
     return false;
@@ -307,13 +314,41 @@ bool VirtualFileSystem::DeletePath(const std::string_view path) {
     // Can't delete root.
     return false;
   }
-  return parent->Delete(entry);
+  const std::string deleted = entry->absolute_path();
+  if (!parent->Delete(entry)) {
+    return false;
+  }
+  Entry::NotifyDeleted(deleted);
+  return true;
+}
+
+X_STATUS VirtualFileSystem::RenameEntry(Entry* entry, Entry* root_entry, const std::string_view path,
+                                       bool replace_existing) {
+  auto global_lock = global_critical_region_.Acquire();
+  const auto base_path = runtime::string::utf8_find_base_guest_path(path);
+  const auto name = runtime::string::utf8_find_name_from_guest_path(path);
+  if (name.empty()) {
+    return X_STATUS_OBJECT_NAME_INVALID;
+  }
+  Entry* parent = base_path.empty() ? (root_entry ? root_entry : entry->parent())
+                  : root_entry      ? root_entry->ResolvePath(base_path)
+                                    : ResolvePath(base_path);
+  if (!parent) {
+    return X_STATUS_OBJECT_PATH_NOT_FOUND;
+  }
+  if (!root_entry && !base_path.empty()) {
+    ResolvePath(path);  // a target that is on the host but was never asked for becomes a child of parent
+  }
+  return entry->MoveTo(parent, name, replace_existing);
 }
 
 X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view path,
                                      FileDisposition creation_disposition, uint32_t desired_access,
                                      bool is_directory, bool is_non_directory, File** out_file,
                                      FileAction* out_action) {
+  // An entry found stays valid only under this lock, until the file opened holds it (File).
+  auto global_lock = global_critical_region_.Acquire();
+
   // TODO(gibbed): should 'is_directory' remain as a bool or should it be
   // flipped to a generic FileAttributeFlags?
 
@@ -382,6 +417,9 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
         }
       }
     }
+    if (entry && entry->delete_on_close()) {
+      return X_STATUS_DELETE_PENDING;  // goes away with the last file that is open on it
+    }
   }
 
   // Check if exists (if we need it to), or that it doesn't (if it shouldn't).
@@ -419,6 +457,12 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   if (!entry) {
     *out_action = FileAction::kCreated;
   } else {
+    // Replacing a directory is refused (the fallback below would delete its whole tree).
+    if ((entry->attributes() & kFileAttributeDirectory) && creation_disposition != FileDisposition::kOpen &&
+        creation_disposition != FileDisposition::kOpenIf) {
+      *out_action = FileAction::kExists;
+      return X_STATUS_OBJECT_NAME_COLLISION;
+    }
     // May need to delete, if it exists.
     switch (creation_disposition) {
       case FileDisposition::kCreate:
@@ -484,6 +528,8 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
   }
   if (XFAILED(result)) {
     *out_action = FileAction::kDoesNotExist;
+  } else if (*out_action == FileAction::kCreated) {
+    (*out_file)->set_created();
   }
   return result;
 }

@@ -9,8 +9,9 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <unistd.h>
+
 #include <atomic>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -29,9 +30,8 @@ class TempDirectory {
  public:
   explicit TempDirectory(std::string_view name) {
     static std::atomic<uint64_t> next_id{0};
-    auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
     path_ = std::filesystem::temp_directory_path() /
-            (std::string(name) + "_" + std::to_string(suffix) + "_" + std::to_string(next_id++));
+            (std::string(name) + "_" + std::to_string(getpid()) + "_" + std::to_string(next_id++));
     std::filesystem::create_directories(path_);
   }
 

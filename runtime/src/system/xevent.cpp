@@ -24,6 +24,7 @@ void XEvent::Initialize(bool manual_reset, bool initial_state) {
 
   this->CreateNative<X_KEVENT>();
 
+  manual_reset_ = manual_reset;
   if (manual_reset) {
     event_ = runtime::thread::Event::CreateManualResetEvent(initial_state);
   } else {

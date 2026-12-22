@@ -71,6 +71,11 @@ void XamFormatTimeString_entry(u32 unk, u64 filetime, mapped_void output_buffer,
   assert_always();
 }
 
+// Guest text in host order, empty for a null pointer: value() is a view of the big-endian characters.
+static std::u16string GuestText(mapped_wstring text) {
+  return text ? runtime::memory::load_and_swap<std::u16string>(text.host_address()) : std::u16string();
+}
+
 u32 keXamBuildResourceLocator(uint64_t module, std::u16string_view container,
                               std::u16string_view resource, mapped_void buffer_ptr,
                               uint32_t buffer_count) {
@@ -88,7 +93,7 @@ u32 keXamBuildResourceLocator(uint64_t module, std::u16string_view container,
 
 u32 XamBuildResourceLocator_entry(u64 module, mapped_wstring container, mapped_wstring resource,
                                   mapped_void buffer_ptr, u32 buffer_count) {
-  return keXamBuildResourceLocator(module, container.value(), resource.value(), buffer_ptr,
+  return keXamBuildResourceLocator(module, GuestText(container), GuestText(resource), buffer_ptr,
                                    buffer_count);
 }
 
@@ -102,13 +107,13 @@ u32 XamBuildGamercardResourceLocator_entry(mapped_wstring filename, mapped_void 
   // If you're running an app that'll need them, make sure to extract xam.xex
   // resources with xextool ("xextool -d . xam.xex") and add a .xzp extension.
 
-  return keXamBuildResourceLocator(0, u"gamercrd", filename.value(), buffer_ptr, buffer_count);
+  return keXamBuildResourceLocator(0, u"gamercrd", GuestText(filename), buffer_ptr, buffer_count);
 }
 
 u32 XamBuildSharedSystemResourceLocator_entry(mapped_wstring filename, mapped_void buffer_ptr,
                                               u32 buffer_count) {
   // see notes inside XamBuildGamercardResourceLocator above
-  return keXamBuildResourceLocator(0, u"shrdres", filename.value(), buffer_ptr, buffer_count);
+  return keXamBuildResourceLocator(0, u"shrdres", GuestText(filename), buffer_ptr, buffer_count);
 }
 
 u32 XamBuildLegacySystemResourceLocator_entry(mapped_wstring filename, mapped_void buffer_ptr,
@@ -118,7 +123,7 @@ u32 XamBuildLegacySystemResourceLocator_entry(mapped_wstring filename, mapped_vo
 
 u32 XamBuildXamResourceLocator_entry(mapped_wstring filename, mapped_void buffer_ptr,
                                      u32 buffer_count) {
-  return keXamBuildResourceLocator(0, u"xam", filename.value(), buffer_ptr, buffer_count);
+  return keXamBuildResourceLocator(0, u"xam", GuestText(filename), buffer_ptr, buffer_count);
 }
 
 u32 XamGetSystemVersion_entry() {
@@ -238,7 +243,7 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
 
   // Translate the launch path to a full path.
   if (raw_name_ptr) {
-    auto path = raw_name_ptr.value();
+    std::string path(raw_name_ptr.value());  // copied: rebuilt below
     if (path.empty()) {
       loader_data.launch_path = "game:\\default.xex";
     } else {

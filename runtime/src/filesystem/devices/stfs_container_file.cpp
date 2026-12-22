@@ -13,7 +13,11 @@
 #include <runtime/filesystem/devices/stfs_container_file.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
+
+#include <unistd.h>
 
 #include <runtime/math.h>
 
@@ -51,8 +55,15 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
     size_t read_length = std::min(record.length - read_offset, remaining_length);
 
     auto& file = entry_->files()->at(record.file);
-    runtime::filesystem::Seek(file, record.offset + read_offset, SEEK_SET);
-    auto num_read = fread(p, 1, read_length, file);
+    // Positioned reads: the files of a package share these FILE*, and a seek then read pair of two threads mixes their data.
+    size_t num_read = 0;
+    while (num_read < read_length) {
+      const ssize_t n = pread(fileno(file), p + num_read, read_length - num_read,
+                              off_t(record.offset + read_offset + num_read));
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      num_read += size_t(n);
+    }
 
     *out_bytes_read += num_read;
     p += num_read;

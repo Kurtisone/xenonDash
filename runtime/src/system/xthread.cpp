@@ -741,7 +741,6 @@ void XThread::DeliverAPCs() {
     PERF_counter_inc(kApcQueueDepth);
     XAPC* apc = user_apc_queue.HeadObject(mem);
     uint32_t apc_ptr = mem->HostToGuestVirtual(apc);
-    bool needs_freeing = apc->kernel_routine != XAPC::kDummyKernelRoutine;
 
     util::XeRemoveEntryList(&apc->list_entry, mem);
     apc->enqueued = 0;
@@ -754,6 +753,8 @@ void XThread::DeliverAPCs() {
     memory::store_and_swap<uint32_t>(scratch_ptr + 8, apc->arg1);
     memory::store_and_swap<uint32_t>(scratch_ptr + 12, apc->arg2);
 
+    // Le KAPC appartient à qui l'a alloué : celui de l'invité est rendu par sa routine noyau (XAM 8187AE28 : ExFreePool),
+    // le libérer encore ici rendrait la page à un tiers qui l'a reprise entre-temps. Seuls ceux d'EnqueueApc sont à nous.
     if (apc->kernel_routine != XAPC::kDummyKernelRoutine) {
       if (dispatcher->GetFunction(apc->kernel_routine)) {
         uint64_t kernel_args[] = {apc_ptr, scratch_address_ + 0, scratch_address_ + 4,
@@ -765,7 +766,6 @@ void XThread::DeliverAPCs() {
       }
     } else {
       mem->SystemHeapFree(apc_ptr);
-      needs_freeing = false;
     }
 
     uint32_t normal_routine = memory::load_and_swap<uint32_t>(scratch_ptr + 0);
@@ -785,10 +785,6 @@ void XThread::DeliverAPCs() {
 
     RTSYS_DEBUG("Completed delivery of APC to {:08X} ({:08X}, {:08X}, {:08X})", normal_routine,
                  normal_context, arg1, arg2);
-
-    if (needs_freeing) {
-      mem->SystemHeapFree(apc_ptr);
-    }
 
     old_irql = kernel::xboxkrnl::xeKeKfAcquireSpinLock(ctx, &kthread->apc_lock);
   }
@@ -842,7 +838,8 @@ void XThread::RundownAPCs() {
 }
 
 int32_t XThread::QueryPriority() {
-  return thread_->priority();
+  // What the guest set: the host priority is not applied by default (ignore_thread_priorities) nor allowed without privileges.
+  return priority_;
 }
 
 void XThread::SetPriority(int32_t increment) {
@@ -920,7 +917,7 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
 }
 
 bool XThread::GetTLSValue(uint32_t slot, uint32_t* value_out) {
-  if (slot * 4 > tls_total_size_) {
+  if (slot * 4 >= tls_total_size_) {
     return false;
   }
 
@@ -947,7 +944,6 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
   auto guest_thread = guest_object<X_KTHREAD>();
   uint32_t unused_host_suspend_count = 0;
 
-  bool should_resume_host = false;
   {
     std::lock_guard<std::mutex> lock(suspend_mutex_);
     uint8_t previous = guest_thread->suspend_count;
@@ -957,14 +953,13 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
     if (out_suspend_count) {
       *out_suspend_count = previous;
     }
-    should_resume_host = (guest_thread->suspend_count == 0);
     suspend_cv_.notify_all();
   }
 
-  // Self-suspended threads are resumed via guest suspend count transitions.
-  if (should_resume_host) {
-    thread_->Resume(&unused_host_suspend_count);
-  }
+  // One host resume per guest resume: Suspend() raises the host count each time, so resuming the host only when the guest count
+  // reaches 0 left a thread suspended twice stopped for good. A self-suspended thread has no host count (no effect here): it waits
+  // on suspend_cv_ for the guest count.
+  thread_->Resume(&unused_host_suspend_count);
   return X_STATUS_SUCCESS;
 }
 

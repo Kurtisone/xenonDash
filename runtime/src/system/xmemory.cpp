@@ -1455,7 +1455,8 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
   uint32_t start_page_number = (base_address - heap_base_) >> page_size_shift_;
   uint32_t end_page_number = start_page_number + page_count - 1;
-  if (start_page_number >= page_table_.size() || end_page_number > page_table_.size()) {
+  if (!page_count || start_page_number >= page_table_.size() ||
+      page_count > page_table_.size() - start_page_number) {
     RTSYS_ERROR("BaseHeap::AllocFixed passed out of range address range");
     return false;
   }
@@ -1543,13 +1544,15 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t 
   alignment = runtime::round_up(alignment, page_size_);
   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
   low_address = std::max(heap_base_, runtime::align(low_address, alignment));
-  high_address = std::min(heap_base_ + (heap_size_ - 1), runtime::align(high_address, alignment));
-  if (high_address < low_address) {
+  high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
+  // high_address is the last byte allowed: a page that ends past it is out of the range.
+  const uint64_t end_offset = uint64_t(high_address) + 1 - heap_base_;
+  if (high_address < low_address || end_offset < page_size_) {
     RTSYS_ERROR("BaseHeap::Alloc invalid requested range");
     return false;
   }
   uint32_t low_page_number = (low_address - heap_base_) >> page_size_shift_;
-  uint32_t high_page_number = (high_address - heap_base_) >> page_size_shift_;
+  uint32_t high_page_number = uint32_t(end_offset >> page_size_shift_) - 1;
   low_page_number = std::min(uint32_t(page_table_.size()) - 1, low_page_number);
   high_page_number = std::min(uint32_t(page_table_.size()) - 1, high_page_number);
   if (high_page_number < low_page_number) {
@@ -1741,9 +1744,10 @@ bool BaseHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
   // Given address must be a region base address.
+  // A free entry is all zeros: base_address alone would take page 0 for the start of a region of 0 pages.
   uint32_t base_page_number = (base_address - heap_base_) >> page_size_shift_;
   auto base_page_entry = page_table_[base_page_number];
-  if (base_page_entry.base_address != base_page_number) {
+  if (!base_page_entry.state || base_page_entry.base_address != base_page_number) {
     RTSYS_ERROR("BaseHeap::Release failed because address is not a region start");
     return false;
   }
@@ -1891,7 +1895,7 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect, uint32
 
 bool BaseHeap::QueryRegionInfo(uint32_t base_address, HeapAllocationInfo* out_info) {
   uint32_t start_page_number = (base_address - heap_base_) >> page_size_shift_;
-  if (start_page_number > page_table_.size()) {
+  if (start_page_number >= page_table_.size()) {
     RTSYS_ERROR("BaseHeap::QueryRegionInfo base page out of range");
     return false;
   }
@@ -2178,12 +2182,7 @@ bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
 
 bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   auto global_lock = global_critical_region_.Acquire();
-
-  uint32_t parent_base_address = GetPhysicalAddress(base_address);
-  if (!parent_heap_->Release(parent_base_address, out_region_size)) {
-    RTSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
-    return false;
-  }
+  const uint32_t parent_base_address = GetPhysicalAddress(base_address);
 
   // Must invalidate here because the range being released may be reused in
   // another mapping of physical memory - but callback flags are set in each
@@ -2193,12 +2192,21 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   // state of the allocator as of February 24th, 2020). If memory is invalidated
   // in Alloc instead, Alloc won't be aware of callbacks enabled in other heaps,
   // thus callback handlers will keep considering this range valid forever.
-  uint32_t region_size;
-  if (QuerySize(base_address, &region_size)) {
+  uint32_t region_size = 0;
+  if (QuerySize(base_address, &region_size) && region_size) {
     TriggerCallbacks(std::move(global_lock), base_address, region_size, true, true);
   }
 
-  return BaseHeap::Release(base_address, out_region_size);
+  // This view first, while the parent still holds the pages: once the parent has released them another thread may be given them, and
+  // this view's release (pages punched to zero, page table cleared) would destroy its data.
+  if (!BaseHeap::Release(base_address, out_region_size)) {
+    return false;
+  }
+  if (!parent_heap_->Release(parent_base_address, nullptr)) {
+    RTSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
+    return false;
+  }
+  return true;
 }
 
 bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,

@@ -341,8 +341,9 @@ bool build_mtfsf(BuilderContext& ctx) {
   uint32_t fm = ctx.insn.operands[0];
   uint32_t mask = 0;
   for (int j = 0; j < 8; j++) {
-    if (fm & (1 << (7 - j)))
-      mask |= 0xF << (4 * j);
+    // The field's high bit (0x80) stands for FPSCR field 0, the highest nibble.
+    if (fm & (1 << j))
+      mask |= 0xFu << (4 * j);
   }
   if (mask == 0xFFFFFFFF) {
     ctx.println("\tctx.fpscr.storeFromGuest({}.u32);", ctx.f(ctx.insn.operands[1]));

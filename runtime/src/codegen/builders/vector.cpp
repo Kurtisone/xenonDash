@@ -1364,6 +1364,17 @@ bool build_vpkswus(BuilderContext& ctx) {
   return true;
 }
 
+// Stores the words of the packed value (vTemp) at word `shift` of vD. Written at once, after the last read of vB: vD may be vB.
+static void emitPackedWords(BuilderContext& ctx, size_t count) {
+  const size_t shift = ctx.insn.operands[4];
+  if (shift + count > 4) {
+    RTCODEGEN_WARN("vpkd3d128 at {:X}: packed value past the end of the register (shift={})", ctx.base, shift);
+  }
+  for (size_t i = 0; i < count && shift + i < 4; i++) {
+    ctx.println("\t{}.u32[{}] = {}.u32[{}];", ctx.v(ctx.insn.operands[0]), shift + i, ctx.v_temp(), i);
+  }
+}
+
 bool build_vpkd3d128(BuilderContext& ctx) {
   // TODO(tomc): vectorize
   // NOTE: handling vector reversal here too
@@ -1413,13 +1424,14 @@ bool build_vpkd3d128(BuilderContext& ctx) {
       // We need to saturate to signed 16-bit range [-32767, 32767] (NOT -32768, based on tests)
       // NOTE: Guest element 0 is at array index 3, element 1 is at index 2 (reversed for host)
       // Element 0 (index 3) goes to HIGH word, element 1 (index 2) goes to LOW word
-      ctx.println("\t{}.s32 = {}.s32[3] - 0x40400000;", ctx.temp(), ctx.v(ctx.insn.operands[1]));
-      ctx.println("\t{}.s32 = {}.s32 > 32767 ? 32767 : ({}.s32 < -32767 ? -32767 : {}.s32);",
+      // In 64 bits: a negative float is below INT32_MIN once 3.0f is subtracted, and would wrap to the positive limit.
+      ctx.println("\t{}.s64 = int64_t({}.s32[3]) - 0x40400000;", ctx.temp(), ctx.v(ctx.insn.operands[1]));
+      ctx.println("\t{}.s64 = {}.s64 > 32767 ? 32767 : ({}.s64 < -32767 ? -32767 : {}.s64);",
                   ctx.temp(), ctx.temp(), ctx.temp(), ctx.temp());
       ctx.println("\t{}.u32[0] = uint32_t(uint16_t({}.s32)) << 16;", ctx.v_temp(),
                   ctx.temp());  // element 0 to high word
-      ctx.println("\t{}.s32 = {}.s32[2] - 0x40400000;", ctx.temp(), ctx.v(ctx.insn.operands[1]));
-      ctx.println("\t{}.s32 = {}.s32 > 32767 ? 32767 : ({}.s32 < -32767 ? -32767 : {}.s32);",
+      ctx.println("\t{}.s64 = int64_t({}.s32[2]) - 0x40400000;", ctx.temp(), ctx.v(ctx.insn.operands[1]));
+      ctx.println("\t{}.s64 = {}.s64 > 32767 ? 32767 : ({}.s64 < -32767 ? -32767 : {}.s64);",
                   ctx.temp(), ctx.temp(), ctx.temp(), ctx.temp());
       ctx.println("\t{}.u32[0] |= uint16_t({}.s32);", ctx.v_temp(),
                   ctx.temp());  // element 1 to low word
@@ -1480,11 +1492,11 @@ bool build_vpkd3d128(BuilderContext& ctx) {
       // Output u16 index = (1-i) + 2*shift for element i
       for (size_t i = 0; i < 2; i++) {
         size_t srcIdx = 3 - i;  // Guest element i is at host array index 3-i
-        size_t dstIdx =
-            (1 - i) + (2 * ctx.insn.operands[4]);  // Output reversed: elem 0 to high, elem 1 to low
-        ctx.println("\t{}.u16[{}] = runtime::float_to_xenos_half({}.f32[{}]);",
-                    ctx.v(ctx.insn.operands[0]), dstIdx, ctx.v(ctx.insn.operands[1]), srcIdx);
+        size_t dstIdx = 1 - i;  // Output reversed: elem 0 to high, elem 1 to low
+        ctx.println("\t{}.u16[{}] = runtime::float_to_xenos_half({}.f32[{}]);", ctx.v_temp(), dstIdx,
+                    ctx.v(ctx.insn.operands[1]), srcIdx);
       }
+      emitPackedWords(ctx, 1);
       break;
     }
 
@@ -1495,14 +1507,14 @@ bool build_vpkd3d128(BuilderContext& ctx) {
       // Output u16 index = (3-i) + 2*shift for element i
       for (size_t i = 0; i < 4; i++) {
         size_t srcIdx = 3 - i;  // Guest element i is at host array index 3-i
-        size_t dstIdx = (3 - i) + (2 * ctx.insn.operands[4]);  // Output also reversed
-        ctx.println("\t{}.s32 = {}.s32[{}] - 0x40400000;", ctx.temp(), ctx.v(ctx.insn.operands[1]),
-                    srcIdx);
-        ctx.println("\t{}.s32 = {}.s32 > 32767 ? 32767 : ({}.s32 < -32767 ? -32767 : {}.s32);",
+        size_t dstIdx = 3 - i;  // Output also reversed
+        ctx.println("\t{}.s64 = int64_t({}.s32[{}]) - 0x40400000;", ctx.temp(),
+                    ctx.v(ctx.insn.operands[1]), srcIdx);
+        ctx.println("\t{}.s64 = {}.s64 > 32767 ? 32767 : ({}.s64 < -32767 ? -32767 : {}.s64);",
                     ctx.temp(), ctx.temp(), ctx.temp(), ctx.temp());
-        ctx.println("\t{}.u16[{}] = uint16_t({}.s32);", ctx.v(ctx.insn.operands[0]), dstIdx,
-                    ctx.temp());
+        ctx.println("\t{}.u16[{}] = uint16_t({}.s32);", ctx.v_temp(), dstIdx, ctx.temp());
       }
+      emitPackedWords(ctx, 2);
       break;
     }
 
@@ -1531,11 +1543,12 @@ bool build_vpkd3d128(BuilderContext& ctx) {
       // element 0 in the high halfword and element 1 in the low halfword.
       for (size_t i = 0; i < 4; i++) {
         size_t srcIdx = 3 - i;
-        size_t dstIdx = (3 - i) + (2 * shift);
+        size_t dstIdx = 3 - i;
 
         ctx.println("\t{}.u16[{}] = runtime::float_to_xenos_half({}.f32[{}], false, true);",
-                    ctx.v(ctx.insn.operands[0]), dstIdx, ctx.v(ctx.insn.operands[1]), srcIdx);
+                    ctx.v_temp(), dstIdx, ctx.v(ctx.insn.operands[1]), srcIdx);
       }
+      emitPackedWords(ctx, 2);
       break;
     }
 

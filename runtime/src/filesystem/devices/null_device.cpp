@@ -21,7 +21,7 @@ namespace runtime::filesystem {
 
 NullDevice::NullDevice(const std::string& mount_path,
                        const std::initializer_list<std::string>& null_paths)
-    : Device(mount_path), null_paths_(null_paths), name_("NullDevice") {}
+    : Device(mount_path), name_("NullDevice"), null_paths_(null_paths) {}
 
 NullDevice::~NullDevice() = default;
 
@@ -32,7 +32,7 @@ bool NullDevice::Initialize() {
 
   for (auto path : null_paths_) {
     auto child = NullEntry::Create(this, root_entry, path);
-    root_entry->children_.push_back(std::unique_ptr<Entry>(child));
+    root_entry->Adopt(std::unique_ptr<Entry>(child));
   }
   return true;
 }
@@ -51,7 +51,7 @@ Entry* NullDevice::ResolvePath(const std::string_view path) {
   }
 
   for (auto& child : root->children()) {
-    if (!runtime::string::compare_case(child->path().c_str(), path.data())) {
+    if (runtime::string::utf8_equal_case(child->path(), path)) {
       return child.get();
     }
   }

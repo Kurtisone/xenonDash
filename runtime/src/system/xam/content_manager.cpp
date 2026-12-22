@@ -361,12 +361,13 @@ X_RESULT ContentManager::OpenContentFile(const std::string_view root_name,
       !runtime::filesystem::StfsContainerDevice::ReadPackageHeader(host_path)) {
     return X_ERROR_FILE_NOT_FOUND;
   }
-  auto package = std::make_unique<ContentPackage>(kernel_state_, root_name,
-                                                  XCONTENT_AGGREGATE_DATA{}, host_path);
+  // Checked before the package is built: its destructor would remove the link of the root already mounted.
   auto global_lock = global_critical_region_.Acquire();
   if (open_packages_.count(string::string_key_case(root_name))) {
     return X_ERROR_ALREADY_EXISTS;
   }
+  auto package = std::make_unique<ContentPackage>(kernel_state_, root_name,
+                                                  XCONTENT_AGGREGATE_DATA{}, host_path);
   open_packages_.insert({string::string_key_case::create(root_name), package.release()});
   return X_ERROR_SUCCESS;
 }

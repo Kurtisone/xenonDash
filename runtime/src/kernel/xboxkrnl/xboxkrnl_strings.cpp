@@ -262,6 +262,7 @@ RT_HOOK_RAW(__imp___vsnprintf) {
     }
   } else {
     std::memcpy(buffer, data.str().c_str(), buffer_count);
+    count = -1;
   }
   ctx.r3.u64 = count;
 }
@@ -328,6 +329,7 @@ RT_HOOK_RAW(__imp___vsnwprintf) {
   } else {
     runtime::memory::copy_and_swap(buffer, reinterpret_cast<const uint16_t*>(data.wstr().c_str()),
                                buffer_count);
+    count = -1;
   }
   ctx.r3.u64 = count;
 }

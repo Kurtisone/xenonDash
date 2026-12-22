@@ -474,18 +474,21 @@ u32 XamShowKeyboardUI_entry(u32 user_index, u32 flags, mapped_wstring default_te
 
   auto buffer_size = static_cast<size_t>(buffer_length) * 2;
 
+  // Without an interface, default_text goes back into the buffer as the answer.
+  auto answer_default = [default_text, buffer, buffer_length, buffer_size]() -> X_RESULT {
+    if (!default_text) {
+      std::memset(buffer, 0, buffer_size);
+    } else {
+      // In host order first: the copy swaps.
+      const auto text = runtime::memory::load_and_swap<std::u16string>(default_text.host_address());
+      runtime::string::copy_and_swap_truncating(buffer, text, buffer_length);
+    }
+    return X_ERROR_SUCCESS;
+  };
+
   X_RESULT result;
   if (RTCVAR_GET(headless)) {
-    auto run = [default_text, buffer, buffer_length, buffer_size]() -> X_RESULT {
-      // Redirect default_text back into the buffer.
-      if (!default_text) {
-        std::memset(buffer, 0, buffer_size);
-      } else {
-        runtime::string::copy_and_swap_truncating(buffer, default_text.value(), buffer_length);
-      }
-      return X_ERROR_SUCCESS;
-    };
-    result = xeXamDispatchHeadless(run, overlapped.guest_address());
+    result = xeXamDispatchHeadless(answer_default, overlapped.guest_address());
   } else {
     auto close = [buffer, buffer_length](KeyboardInputDialog* dialog, uint32_t& extended_error,
                                          uint32_t& length) -> X_RESULT {
@@ -526,16 +529,7 @@ u32 XamShowKeyboardUI_entry(u32 user_index, u32 flags, mapped_wstring default_te
                                   buffer_length_safe),
           close, overlapped.guest_address());
     } else {
-      // Fallback to headless
-      auto run = [default_text, buffer, buffer_length, buffer_size]() -> X_RESULT {
-        if (!default_text) {
-          std::memset(buffer, 0, buffer_size);
-        } else {
-          runtime::string::copy_and_swap_truncating(buffer, default_text.value(), buffer_length);
-        }
-        return X_ERROR_SUCCESS;
-      };
-      result = xeXamDispatchHeadless(run, overlapped.guest_address());
+      result = xeXamDispatchHeadless(answer_default, overlapped.guest_address());
     }
   }
   return result;

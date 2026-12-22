@@ -101,7 +101,7 @@ class InputSystem : public system::IInputSystem {
   std::vector<std::unique_ptr<InputDriver>> drivers_;
   std::function<bool()> active_callback_ = nullptr;
   std::function<void()> menu_chord_callback_ = nullptr;
-  bool menu_chord_down_ = false;
+  bool menu_chord_down_[kMaxGuestUsers] = {};  // per user: every slot is polled each frame
 
   std::unique_ptr<DeviceAssignment> assignment_;
   ActiveDeviceTracker active_devices_;

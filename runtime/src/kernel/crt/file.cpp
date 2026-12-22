@@ -294,6 +294,7 @@ u32 FindFirstFileA_entry(mapped_string lpFileName, mapped_void lpFindFileData) {
       runtime::system::object_ref<runtime::system::XFile>(new runtime::system::XFile(ks, vfs_file, true));
   xfile->SetFindPattern(pattern);
 
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();  // the entry until it is copied
   auto* entry = xfile->FindNext();
   if (!entry) {
     RTKRNL_DEBUG("rtcrt_FindFirstFileA: no matches for '{}' in '{}'", pattern, dir);
@@ -313,6 +314,7 @@ u32 FindNextFileA_entry(u32 hFindFile, mapped_void lpFindFileData) {
   if (!file)
     return 0;
 
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();  // the entry until it is copied
   auto* entry = file->FindNext();
   if (!entry)
     return 0;

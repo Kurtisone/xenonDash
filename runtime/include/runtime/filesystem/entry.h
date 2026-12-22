@@ -98,7 +98,23 @@ class Entry {
   virtual bool SetCreateTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
   virtual bool SetAccessTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
   virtual bool SetWriteTimestamp([[maybe_unused]] uint64_t timestamp) { return false; }
-  void SetForDeletion(bool delete_on_close) { delete_on_close_ = delete_on_close; }
+
+  // What the open files of an entry keep of it: they may outlive its device. Guarded by the global critical region.
+  struct OpenState {
+    Entry* entry;  // null once the entry is destroyed
+    uint32_t handles;
+    std::unique_ptr<Entry> removed;  // an entry deleted by its path while open: out of the tree, destroyed with its last file
+  };
+  // One call each per open file (File). The entry marked by SetForDeletion is deleted when its last file closes.
+  std::shared_ptr<OpenState> AddHandle();
+  static void RemoveHandle(const std::shared_ptr<OpenState>& state, bool delete_on_close);
+  // Told the absolute path of each file the guest deletes (not of those the host removed). Called with or without the global critical
+  // region held: must take no lock that is held while asking for it.
+  using DeletedListener = void (*)(const std::string& absolute_path);
+  static void set_deleted_listener(DeletedListener listener);
+  static void NotifyDeleted(const std::string& absolute_path);
+  // FileDispositionInformation: refused on a read-only device, a device root and a directory that is not empty.
+  X_STATUS SetForDeletion(bool delete_on_close);
 
   bool is_read_only() const;
 
@@ -110,13 +126,15 @@ class Entry {
 
   const std::vector<std::unique_ptr<Entry>>& children() const { return children_; }
   size_t child_count() const { return children_.size(); }
-  Entry* IterateChildren(const runtime::filesystem::WildcardEngine& engine, size_t* current_index);
+  // Next child after *cursor (0: from the start). Children deleted or added between two calls neither hide nor repeat others.
+  Entry* IterateChildren(const runtime::filesystem::WildcardEngine& engine, size_t* cursor);
 
   Entry* CreateEntry(const std::string_view name, uint32_t attributes);
   bool Delete(Entry* entry);
   bool Delete();
   virtual bool Truncate() { return false; }
-  X_STATUS Rename(const std::filesystem::path& file_path);
+  // Moves the entry under new_parent (same device) as name. An existing file is replaced only if asked and not open.
+  X_STATUS MoveTo(Entry* new_parent, const std::string_view name, bool replace_existing);
   void Touch();
 
   // If successful, out_file points to a new file. When finished, call
@@ -136,6 +154,9 @@ class Entry {
  protected:
   Entry(Device* device, Entry* parent, const std::string_view path);
 
+  // The only way into children_: numbers the child for IterateChildren.
+  Entry* Adopt(std::unique_ptr<Entry> child);
+
   virtual std::unique_ptr<Entry> CreateEntryInternal(const std::string_view name,
                                                      uint32_t attributes) {
     (void)name;
@@ -146,6 +167,10 @@ class Entry {
     (void)entry;
     return false;
   }
+  // Directories: nothing inside, as far as the device knows.
+  virtual bool IsEmpty() const { return children_.empty(); }
+  // After a move, name_ and parent_ being up to date.
+  virtual void OnMoved() {}
   virtual X_STATUS RenameEntryInternal(const std::vector<std::string_view>& path_parts) {
     (void)path_parts;
     return X_STATUS_NOT_SUPPORTED;
@@ -165,6 +190,15 @@ class Entry {
   uint64_t write_timestamp_;
   std::vector<std::unique_ptr<Entry>> children_;
   bool delete_on_close_ = false;
+
+ private:
+  void UpdatePath();
+  // Destroys an entry taken out of the tree, or leaves it to its open files.
+  static void Discard(std::unique_ptr<Entry> entry);
+
+  size_t order_ = 0;             // among the children of the parent, always increasing
+  size_t last_child_order_ = 0;
+  std::shared_ptr<OpenState> open_state_;  // created by the first AddHandle
 };
 
 }  // namespace runtime::filesystem

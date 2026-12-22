@@ -106,8 +106,7 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
         if (!exact_child) {
           return nullptr;
         }
-        current_entry->children_.push_back(std::unique_ptr<Entry>(exact_child));
-        current_entry = static_cast<HostPathEntry*>(exact_child);
+        current_entry = AddChild(current_entry, exact_child);
         continue;
       }
 
@@ -124,8 +123,7 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
       if (!new_child) {
         return nullptr;
       }
-      child = new_child;
-      current_entry->children_.push_back(std::unique_ptr<Entry>(new_child));
+      child = AddChild(current_entry, new_child);
     }
 
     current_entry = static_cast<HostPathEntry*>(child);
@@ -134,15 +132,40 @@ Entry* HostPathDevice::ResolvePath(const std::string_view path) {
   return current_entry;
 }
 
-void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry) {
+// Takes child, unless another thread has found the same file meanwhile: returns the one that is in the tree.
+HostPathEntry* HostPathDevice::AddChild(HostPathEntry* parent_entry, HostPathEntry* child) {
+  std::unique_ptr<Entry> owned(child);
+  auto global_lock = global_critical_region_.Acquire();
+  if (Entry* existing = parent_entry->GetChild(child->name())) {
+    return static_cast<HostPathEntry*>(existing);
+  }
+  parent_entry->Adopt(std::move(owned));
+  return child;
+}
+
+void HostPathDevice::PopulateEntry(HostPathEntry* parent_entry, bool in_link) {
   auto child_infos = runtime::filesystem::ListFiles(parent_entry->host_path());
   for (auto& child_info : child_infos) {
     auto child = HostPathEntry::Create(this, parent_entry,
                                        parent_entry->host_path() / child_info.name, child_info);
-    parent_entry->children_.push_back(std::unique_ptr<Entry>(child));
+    parent_entry->Adopt(std::unique_ptr<Entry>(child));
 
     if (child_info.type == runtime::filesystem::FileInfo::Type::kDirectory) {
-      PopulateEntry(child);
+      // Links to a parent, or directories that link to each other, would be walked without end: such a link stays listed, its content is
+      // found on demand (ResolvePath).
+      std::error_code ec;
+      const bool link = std::filesystem::is_symlink(child->host_path(), ec);
+      if (link) {
+        if (in_link) {
+          continue;
+        }
+        const auto target = std::filesystem::canonical(child->host_path(), ec);
+        const auto parent = std::filesystem::canonical(parent_entry->host_path(), ec);
+        if (ec || std::mismatch(target.begin(), target.end(), parent.begin(), parent.end()).first == target.end()) {
+          continue;
+        }
+      }
+      PopulateEntry(child, in_link || link);
     }
   }
 }

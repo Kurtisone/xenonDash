@@ -56,6 +56,8 @@ class HostPathEntry : public Entry {
                                              uint32_t attributes) override;
   bool DeleteEntryInternal(Entry* entry) override;
   X_STATUS RenameEntryInternal(const std::vector<std::string_view>& path_parts) override;
+  bool IsEmpty() const override;
+  void OnMoved() override;
 
   std::filesystem::path host_path_;
 };

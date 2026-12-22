@@ -13,6 +13,7 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <signal.h>
 
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cerrno>
@@ -24,6 +25,7 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 
 #include <pthread.h>
 #include <semaphore.h>
+#include <sys/mman.h>
 
 #include <sys/syscall.h>
 #include <sys/time.h>
@@ -279,24 +281,21 @@ class PosixConditionBase {
                         ? std::chrono::steady_clock::time_point::max()
                         : start_time + timeout;
 
+    // Un même objet peut figurer deux fois (deux handles du même événement) : verrou, ticket et consommation ne se font
+    // qu'une fois par objet. Sinon le second trylock échoue toujours et l'attente tourne sans fin, délai compris.
+    std::vector<PosixConditionBase*> distinct;
+    distinct.reserve(handles.size());
+    for (auto* h : handles) {
+      if (std::find(distinct.begin(), distinct.end(), h) == distinct.end()) distinct.push_back(h);
+    }
+
     // Le fil s'inscrit comme attente sur chaque objet (ticket) avant le premier test : un Set suivi d'un Reset (pulse,
     // poignée de main d'une variable de condition) pendant l'attente la satisfait comme sur la console, même s'il
     // tombe entre deux sondages (amont a7cae756, adapté aux tickets de PosixCondition<Event>).
-    for (auto* h : handles) {
+    for (auto* h : distinct) {
       std::lock_guard<std::mutex> g(h->mutex_);
       h->OnWaitEnter();
     }
-    // Sortie : verrous tenus (`held`) ou repris un à un ; `taken` = objets consommés.
-    auto leave = [&handles](bool held, const std::vector<bool>& taken) {
-      for (size_t i = 0; i < handles.size(); ++i) {
-        if (held) {
-          handles[i]->OnWaitExit(taken[i]);
-        } else {
-          std::lock_guard<std::mutex> g(handles[i]->mutex_);
-          handles[i]->OnWaitExit(false);
-        }
-      }
-    };
 
     while (true) {
       size_t first_signaled = std::numeric_limits<size_t>::max();
@@ -304,16 +303,16 @@ class PosixConditionBase {
       bool all_locked = true;
 
       std::vector<std::unique_lock<std::mutex>> locks;
-      locks.reserve(handles.size());
+      locks.reserve(distinct.size());
 
-      for (size_t i = 0; i < handles.size(); ++i) {
-        auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
+      for (auto* h : distinct) {
+        auto native_mutex = static_cast<pthread_mutex_t*>(h->mutex_.native_handle());
         int result = pthread_mutex_trylock(native_mutex);
         if (result == 0 || result == EOWNERDEAD) {
           if (result == EOWNERDEAD) {
             pthread_mutex_consistent(native_mutex);
           }
-          locks.emplace_back(handles[i]->mutex_, std::adopt_lock);
+          locks.emplace_back(h->mutex_, std::adopt_lock);
         } else {
           all_locked = false;
           break;
@@ -348,17 +347,12 @@ class PosixConditionBase {
         }
       }
 
-      if (condition_met) {
-        std::vector<bool> taken(handles.size(), wait_all);
-        if (wait_all) {
-          for (size_t i = 0; i < handles.size(); ++i) {
-            handles[i]->post_execution();
-          }
-        } else {
-          handles[first_signaled]->post_execution();
-          taken[first_signaled] = true;
+      if (condition_met) {  // verrous tenus : consommer, puis quitter l'attente
+        auto is_taken = [&](const PosixConditionBase* h) { return wait_all || h == handles[first_signaled]; };
+        for (auto* h : distinct) {
+          if (is_taken(h)) h->post_execution();
         }
-        leave(true, taken);
+        for (auto* h : distinct) h->OnWaitExit(is_taken(h));
         return std::make_pair(WaitResult::kSuccess, first_signaled);
       }
 
@@ -366,7 +360,10 @@ class PosixConditionBase {
 
       auto now = std::chrono::steady_clock::now();
       if (now >= end_time) {
-        leave(false, std::vector<bool>(handles.size(), false));
+        for (auto* h : distinct) {
+          std::lock_guard<std::mutex> g(h->mutex_);
+          h->OnWaitExit(false);
+        }
         return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
       }
 
@@ -709,6 +706,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       }
     }
     if (pthread_create(&thread_, &attr, ThreadStartRoutine, start_data) != 0) {
+      thread_ = 0;  // pthread_create laisse un identifiant invalide derrière un échec
       pthread_attr_destroy(&attr);
       return false;
     }
@@ -731,6 +729,11 @@ class PosixCondition<Thread> : public PosixConditionBase {
     // Match Canary/Edge behavior.
     // Force-cancel/join from the condition destructor can self-join/crash
     // depending on shutdown ordering, so threads must be stopped explicitly.
+    // Un fil que personne n'a attendu est détaché : sinon sa pile (16 Mio) et son descripteur restent réservés jusqu'à la
+    // fin du processus. Permis depuis le fil lui-même (XThread::Exit rend la dernière référence en déroulant sa pile).
+    if (thread_ && !joined_.exchange(true)) {
+      pthread_detach(thread_);
+    }
   }
 
   bool Signal() override { return true; }
@@ -765,10 +768,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
       assert_always();
     }
     uint64_t result = 0;
-    auto cpu_count = std::min(CPU_SETSIZE, 64);
-    for (auto i = 0u; i < cpu_count; i++) {
-      auto set = CPU_ISSET(i, &cpu_set);
-      result |= set << i;
+    for (int i = 0; i < std::min(CPU_SETSIZE, 64); i++) {
+      if (CPU_ISSET(i, &cpu_set)) result |= uint64_t(1) << i;  // CPU_ISSET is an int: shifting it lost CPUs 32 and up
     }
     return result;
   }
@@ -1371,11 +1372,46 @@ class PosixThread : public PosixConditionHandle<Thread> {
 
 thread_local PosixThread* current_thread_ = nullptr;
 
+// Alternate stack for the fault handlers (SA_ONSTACK) of one thread. Without it the kernel cannot deliver SIGSEGV on an
+// exhausted stack (runaway guest recursion, fiber guard page): the process dies without a crash trace.
+class SignalStack {
+ public:
+  SignalStack() {
+    void* memory = mmap(nullptr, kSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (memory == MAP_FAILED)
+      return;
+    stack_t stack{};
+    stack.ss_sp = memory;
+    stack.ss_size = kSize;
+    if (sigaltstack(&stack, nullptr) == 0) {
+      memory_ = memory;
+    } else {
+      munmap(memory, kSize);
+    }
+  }
+  ~SignalStack() {
+    if (!memory_)
+      return;
+    stack_t disable{};
+    disable.ss_flags = SS_DISABLE;
+    // Refused while running on it (thread ended from a handler): leave it mapped.
+    if (sigaltstack(&disable, nullptr) == 0)
+      munmap(memory_, kSize);
+  }
+  SignalStack(const SignalStack&) = delete;
+  SignalStack& operator=(const SignalStack&) = delete;
+
+ private:
+  static constexpr size_t kSize = 256 * 1024;  // committed on use only
+  void* memory_ = nullptr;
+};
+
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
   set_current_thread_name("");
+  SignalStack signal_stack;
 
   auto start_data = static_cast<ThreadStartData*>(parameter);
   assert_not_null(start_data);

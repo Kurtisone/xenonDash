@@ -48,6 +48,7 @@ struct CreateOptions {
   static const uint32_t FILE_SYNCHRONOUS_IO_ALERT = 0x00000010;
   static const uint32_t FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
   static const uint32_t FILE_NON_DIRECTORY_FILE = 0x00000040;
+  static const uint32_t FILE_DELETE_ON_CLOSE = 0x00001000;
   // Optimization - file access will be random, not sequential.
   static const uint32_t FILE_RANDOM_ACCESS = 0x00000800;
 };
@@ -152,7 +153,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
 
   // Attempt open (or create).
   runtime::filesystem::File* vfs_file;
-  runtime::filesystem::FileAction file_action;
+  runtime::filesystem::FileAction file_action = runtime::filesystem::FileAction::kDoesNotExist;
   X_STATUS result = RT_KERNEL_FS()->OpenFile(
       root_entry, target_path, runtime::filesystem::FileDisposition((uint32_t)creation_disposition),
       desired_access, (create_options & CreateOptions::FILE_DIRECTORY_FILE) != 0,
@@ -166,6 +167,9 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
                        (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_NONALERT);
     file = object_ref<XFile>(new XFile(RT_KERNEL_STATE(), vfs_file, synchronous));
     file->set_unbuffered((create_options & CreateOptions::FILE_NO_INTERMEDIATE_BUFFERING) != 0);
+    if (create_options & CreateOptions::FILE_DELETE_ON_CLOSE) {
+      vfs_file->set_delete_on_close();
+    }
 
     // Handle ref is incremented, so return that.
     handle = file->handle();

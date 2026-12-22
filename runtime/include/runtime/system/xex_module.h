@@ -203,6 +203,8 @@ class XexModule : public Module {
   void ReadSecurityInfo();
 
   int ReadImage(const void* xex_addr, size_t xex_length, bool use_dev_key);
+  bool AllocateImage(uint32_t size);
+  void ReleaseImage();
   int ReadImageUncompressed(const void* xex_addr, size_t xex_length);
   int ReadImageBasicCompressed(const void* xex_addr, size_t xex_length);
   int ReadImageCompressed(const void* xex_addr, size_t xex_length);
@@ -229,6 +231,7 @@ class XexModule : public Module {
   bool is_dev_kit_ = false;
 
   bool loaded_ = false;         // Loaded into memory?
+  bool image_allocated_ = false;  // Memory at base_address_ taken by AllocateImage
   bool finished_load_ = false;  // PE/imports/symbols/etc all loaded?
 
   uint32_t base_address_ = 0;

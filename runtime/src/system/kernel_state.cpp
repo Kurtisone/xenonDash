@@ -1261,20 +1261,12 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
   }
 }
 
-void KernelState::UnregisterNotifyListener(XNotifyListener* listener) {
-  auto global_lock = global_critical_region_.Acquire();
-  for (auto it = notify_listeners_.begin(); it != notify_listeners_.end(); ++it) {
-    if ((*it).get() == listener) {
-      notify_listeners_.erase(it);
-      break;
-    }
-  }
-}
-
 void KernelState::BroadcastNotification(XNotificationID id, uint32_t data) {
   std::vector<object_ref<XNotifyListener>> snapshot;
   {
     auto global_lock = global_critical_region_.Acquire();
+    // Écouteur dont l'invité a fermé tous les handles : plus personne ne lira sa file, qui grossirait à chaque diffusion.
+    std::erase_if(notify_listeners_, [](auto& listener) { return listener->handles().empty(); });
     RTSYS_DEBUG("BroadcastNotification(id={:#x}, data={}) to {} listeners",
                  static_cast<uint32_t>(id), data, notify_listeners_.size());
     snapshot = notify_listeners_;

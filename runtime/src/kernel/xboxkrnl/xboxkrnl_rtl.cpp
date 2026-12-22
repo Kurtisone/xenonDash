@@ -101,30 +101,32 @@ u32 RtlLowerChar_entry(u32 in) {
   return c;
 }
 
-u32 RtlCompareString_entry(mapped_string string_1, mapped_string string_2, u32 case_insensitive) {
-  int ret = case_insensitive ? runtime::string::compare_case(string_1, string_2)
-                             : std::strcmp(string_1, string_2);
+// À préfixe égal, la longueur départage : « Xbox » n'est pas « Xbox360 ».
+static int CompareCounted(const char* s1, uint32_t len1, const char* s2, uint32_t len2, bool case_insensitive) {
+  const uint32_t len = std::min(len1, len2);
+  const int ret = case_insensitive ? runtime::string::compare_case_n(s1, s2, len) : std::strncmp(s1, s2, len);
+  return ret ? ret : int(len1) - int(len2);
+}
 
-  return ret;
+// Deux ANSI_STRING, sans nul final garanti.
+u32 RtlCompareString_entry(ppc_ptr_t<X_ANSI_STRING> string_1, ppc_ptr_t<X_ANSI_STRING> string_2, u32 case_insensitive) {
+  const auto* memory = RT_KERNEL_MEMORY();
+  return CompareCounted(memory->TranslateVirtual<const char*>(string_1->pointer), string_1->length,
+                        memory->TranslateVirtual<const char*>(string_2->pointer), string_2->length, case_insensitive);
 }
 
 u32 RtlCompareStringN_entry(mapped_string string_1, u32 string_1_len, mapped_string string_2,
                             u32 string_2_len, u32 case_insensitive) {
-  uint32_t len1 = string_1_len;
-  uint32_t len2 = string_2_len;
-
-  if (string_1_len == 0xFFFF) {
+  // Longueurs sur 16 bits, 0xFFFF = chaîne terminée par un nul (XAM 81A45C68 passe -1).
+  uint32_t len1 = uint16_t(string_1_len);
+  uint32_t len2 = uint16_t(string_2_len);
+  if (len1 == 0xFFFF) {
     len1 = uint32_t(std::strlen(string_1));
   }
-  if (string_2_len == 0xFFFF) {
+  if (len2 == 0xFFFF) {
     len2 = uint32_t(std::strlen(string_2));
   }
-  auto len = std::min(string_1_len, string_2_len);
-
-  int ret = case_insensitive ? runtime::string::compare_case_n(string_1, string_2, len)
-                             : std::strncmp(string_1, string_2, len);
-
-  return ret;
+  return CompareCounted(string_1, len1, string_2, len2, case_insensitive);
 }
 
 // https://msdn.microsoft.com/en-us/library/ff561918
@@ -196,7 +198,7 @@ void RtlCopyUnicodeString_entry(ppc_ptr_t<X_UNICODE_STRING> destination,
   if (length > 0) {
     auto dst_buf = RT_KERNEL_MEMORY()->TranslateVirtual(destination->pointer);
     auto src_buf = RT_KERNEL_MEMORY()->TranslateVirtual(source->pointer);
-    std::memcpy(dst_buf, src_buf, length * 2);
+    std::memcpy(dst_buf, src_buf, length);  // length est déjà en octets
   }
   destination->length = length;
 }

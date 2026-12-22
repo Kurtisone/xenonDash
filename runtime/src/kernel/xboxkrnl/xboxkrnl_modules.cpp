@@ -106,9 +106,7 @@ u32 XexLoadImage_entry(mapped_string module_name, u32 module_flags, u32 min_vers
   if (!hmodule) {
     auto user_module = RT_KERNEL_STATE()->LoadUserModule(module_name.value());
     if (user_module) {
-      // Released by the last XexUnloadImage call.
-      auto user_module_raw = user_module.release();
-      hmodule = user_module_raw->hmodule_ptr();
+      hmodule = user_module->hmodule_ptr();
       auto lock = runtime::thread::global_critical_region::AcquireDirect();
       auto ldr_data = RT_KERNEL_MEMORY()->TranslateVirtual<X_LDR_DATA_TABLE_ENTRY*>(hmodule);
       ldr_data->load_count++;
@@ -140,7 +138,6 @@ u32 XexUnloadImage_entry(mapped_void hmodule) {
   }
 
   if (last_ref) {
-    module->Release();
     RT_KERNEL_STATE()->UnloadUserModule(
         object_ref<UserModule>(reinterpret_cast<UserModule*>(module.release())));
   }

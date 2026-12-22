@@ -10,13 +10,17 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <runtime/chrono/chrono.h>
 #include <runtime/chrono/chrono_steady_cast.h>
+#include <runtime/chrono/clock.h>
 
 using runtime::chrono::WinSystemClock;
 
@@ -326,4 +330,46 @@ TEST_CASE("NT times converted to steady clock keep early and far future times or
   const auto after = std::chrono::steady_clock::now();
   REQUIRE(epoch < before);
   REQUIRE(far_future > after);
+}
+
+// =============================================================================
+// Guest tick count
+// =============================================================================
+
+TEST_CASE("The guest clock neither drifts nor goes back when several threads poll it", "[chrono][clock]") {
+  using runtime::chrono::Clock;
+  const uint64_t initial_frequency = Clock::guest_tick_frequency();
+  const uint64_t time_before = Clock::QueryGuestSystemTime();
+  Clock::set_guest_tick_frequency(50000000);  // the console's time base
+  const uint64_t time_after = Clock::QueryGuestSystemTime();
+  CHECK(time_after >= time_before);
+  CHECK(time_after - time_before < 1000000);  // 100 ms: a change of frequency is not a jump in time
+
+  for (const int count : {1, 4}) {
+    std::atomic<bool> stop{false};
+    std::atomic<int> backward{0};
+    const uint64_t guest_start = Clock::QueryGuestTickCount();
+    const auto host_start = std::chrono::steady_clock::now();
+    std::vector<std::thread> threads;
+    for (int i = 0; i < count; ++i) {
+      threads.emplace_back([&] {
+        uint64_t last = 0;
+        while (!stop.load(std::memory_order_relaxed)) {
+          const uint64_t now = Clock::QueryGuestTickCount();
+          backward += now < last;
+          last = now;
+        }
+      });
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    stop = true;
+    for (auto& thread : threads) thread.join();
+    const double host = std::chrono::duration<double>(std::chrono::steady_clock::now() - host_start).count();
+    const double guest = double(Clock::QueryGuestTickCount() - guest_start) / 50e6;
+    INFO(count << " threads: " << guest << " s for " << host << " s");
+    CHECK(backward == 0);
+    CHECK(guest / host > 0.998);
+    CHECK(guest / host < 1.002);
+  }
+  Clock::set_guest_tick_frequency(initial_frequency);
 }

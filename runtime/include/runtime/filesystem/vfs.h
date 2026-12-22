@@ -33,6 +33,9 @@ class VirtualFileSystem {
 
   bool RegisterDevice(std::unique_ptr<Device> device);
   bool UnregisterDevice(const std::string_view path);
+  // Same, but hands the device back (null if absent). Open files keep raw Entry pointers into it: a caller that cannot
+  // rule them out (USB stick pulled out) keeps it alive instead of destroying it.
+  std::unique_ptr<Device> DetachDevice(const std::string_view path);
 
   bool RegisterSymbolicLink(const std::string_view path, const std::string_view target);
   bool UnregisterSymbolicLink(const std::string_view path);
@@ -45,6 +48,8 @@ class VirtualFileSystem {
 
   Entry* CreatePath(const std::string_view path, uint32_t attributes);
   bool DeletePath(const std::string_view path);
+  // FileRenameInformation: path is absolute, or relative to root_entry when there is one.
+  X_STATUS RenameEntry(Entry* entry, Entry* root_entry, const std::string_view path, bool replace_existing);
 
   X_STATUS OpenFile(Entry* root_entry, const std::string_view path,
                     FileDisposition creation_disposition, uint32_t desired_access,

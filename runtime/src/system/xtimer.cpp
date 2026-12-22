@@ -57,8 +57,16 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
     due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::from_file_time(due_time));
   }
 
+  object_ref<XThread> previous_thread;  // déclaré avant le verrou : rendu après lui
+  std::lock_guard<std::mutex> lock(set_mutex_);
+  // Réarmement : un tir en cours du réglage précédent lit encore les champs qui suivent.
+  timer_->Cancel();
+
   // Stash routine for callback.
-  callback_thread_ = XThread::GetCurrentThread();
+  previous_thread = std::move(callback_thread_);
+  if (routine) {
+    callback_thread_ = retain_object(XThread::GetCurrentThread());
+  }
   callback_routine_ = routine;
   callback_routine_arg_ = routine_arg;
 
@@ -73,7 +81,9 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
       uint32_t time_high = static_cast<uint32_t>(time >> 32);
       RTSYS_DEBUG("XTimer enqueuing timer callback to {:08X}({:08X}, {:08X}, {:08X})",
                    callback_routine_, callback_routine_arg_, time_low, time_high);
-      callback_thread_->EnqueueApc(callback_routine_, callback_routine_arg_, time_low, time_high);
+      if (callback_thread_->is_running()) {
+        callback_thread_->EnqueueApc(callback_routine_, callback_routine_arg_, time_low, time_high);
+      }
     };
   }
 
@@ -89,6 +99,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
 }
 
 X_STATUS XTimer::Cancel() {
+  std::lock_guard<std::mutex> lock(set_mutex_);
   return timer_->Cancel() ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
 }
 

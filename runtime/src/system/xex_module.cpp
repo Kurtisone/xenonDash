@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
+#include <utility>
 
 #include <fmt/format.h>
 
@@ -514,6 +515,7 @@ int XexModule::ReadImage(const void* xex_addr, size_t xex_length, bool use_dev_k
   }
 
   is_dev_kit_ = use_dev_key;
+  ReleaseImage();  // the attempt with the other key
 
   if (is_patch()) {
     // Make a copy of patch data for other XEX's to use with ApplyPatch()
@@ -560,20 +562,36 @@ int XexModule::ReadImage(const void* xex_addr, size_t xex_length, bool use_dev_k
   return 3;
 }
 
+bool XexModule::AllocateImage(uint32_t size) {
+  // Reserved first, on its own: only that is refused where a module is already loaded (several system modules share a base address);
+  // reserving and committing in one call takes the pages over, and this image would be written on top of the other.
+  auto* heap = memory()->LookupHeap(base_address_);
+  constexpr uint32_t kProtect = runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite;
+  if (!heap || !heap->AllocFixed(base_address_, size, 4096, runtime::memory::kMemoryAllocationReserve, kProtect)) {
+    RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_, size);
+    return false;
+  }
+  image_allocated_ = true;
+  if (!heap->AllocFixed(base_address_, size, 4096, runtime::memory::kMemoryAllocationCommit, kProtect)) {
+    RTLOG_ERROR("Unable to commit XEX memory at {:08X}-{:08X}.", base_address_, size);
+    ReleaseImage();
+    return false;
+  }
+  return true;
+}
+
+void XexModule::ReleaseImage() {
+  if (std::exchange(image_allocated_, false)) {
+    memory()->LookupHeap(base_address_)->Release(base_address_);
+  }
+}
+
 int XexModule::ReadImageUncompressed(const void* xex_addr, size_t xex_length) {
   // Allocate in-place the XEX memory.
   const uint32_t exe_length = static_cast<uint32_t>(xex_length - xex_header()->header_size);
 
   uint32_t uncompressed_size = exe_length;
-  bool alloc_result =
-      memory()
-          ->LookupHeap(base_address_)
-          ->AllocFixed(base_address_, uncompressed_size, 4096,
-                       runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
-                       runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
-  if (!alloc_result) {
-    RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
-                 uncompressed_size);
+  if (!AllocateImage(uncompressed_size)) {
     return 2;
   }
   uint8_t* buffer = memory()->TranslateVirtual(base_address_);
@@ -630,13 +648,7 @@ int XexModule::ReadImageBasicCompressed(const void* xex_addr, size_t xex_length)
   }
 
   // Allocate in-place the XEX memory.
-  bool alloc_result =
-      heap->AllocFixed(base_address_, total_size, 4096,
-                       runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
-                       runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
-  if (!alloc_result) {
-    RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
-                 uncompressed_size);
+  if (!AllocateImage(total_size)) {
     return 1;
   }
 
@@ -772,15 +784,7 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
     uint32_t uncompressed_size = image_size();
 
     // Allocate in-place the XEX memory.
-    bool alloc_result =
-        memory()
-            ->LookupHeap(base_address_)
-            ->AllocFixed(
-                base_address_, uncompressed_size, 4096,
-                runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
-                runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite);
-
-    if (alloc_result) {
+    if (AllocateImage(uncompressed_size)) {
       uint8_t* buffer = memory()->TranslateVirtual(base_address_);
       std::memset(buffer, 0, uncompressed_size);
 
@@ -788,8 +792,6 @@ int XexModule::ReadImageCompressed(const void* xex_addr, size_t xex_length) {
       result_code = lzx_decompress(compress_buffer, d - compress_buffer, buffer, uncompressed_size,
                                    compression_info->normal.window_size, nullptr, 0);
     } else {
-      RTLOG_ERROR("Unable to allocate XEX memory at {:08X}-{:08X}.", base_address_,
-                   uncompressed_size);
       result_code = 3;
     }
   }
@@ -975,6 +977,7 @@ bool XexModule::Load(const std::string_view name, const std::string_view path, c
     result_code = ReadImage(xex_addr, xex_length, true);
     if (result_code) {
       RTLOG_ERROR("XEX load failed with code {}, tried both encryption keys", result_code);
+      ReleaseImage();
       return false;
     }
   }
@@ -1122,17 +1125,12 @@ bool XexModule::LoadContinue() {
 }
 
 bool XexModule::Unload() {
+  // Even if the load failed half way; a patch takes no memory, and memory held by another module is not this one's to free.
+  ReleaseImage();
   if (!loaded_) {
     return true;
   }
   loaded_ = false;
-
-  // If this isn't a patch, just deallocate the memory occupied by the exe
-  if (!is_patch()) {
-    assert_not_zero(base_address_);
-
-    memory()->LookupHeap(base_address_)->Release(base_address_);
-  }
 
   xex_header_mem_.resize(0);
 

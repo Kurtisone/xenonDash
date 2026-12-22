@@ -601,12 +601,14 @@ void SDLInputDriver::HandleEvent(const SDL_Event& event) {
 }
 
 std::unique_lock<std::mutex> SDLInputDriver::DrainAndLock() {
+  // The controllers' lock first: two threads that each took a batch before it could apply them in the wrong order (a release before
+  // its press: button stuck). HandleEvent takes the queue's lock alone.
+  std::unique_lock<std::mutex> guard(controllers_mutex_);
   std::vector<SDL_Event> events;
   {
-    std::lock_guard<std::mutex> guard(event_queue_mutex_);
+    std::lock_guard<std::mutex> queue_guard(event_queue_mutex_);
     events.swap(pending_events_);
   }
-  std::unique_lock<std::mutex> guard(controllers_mutex_);
   for (const auto& event : events) {
     ProcessEventLocked(event);
   }
