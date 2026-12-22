@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 
 import sous_modules as sm
 
@@ -18,8 +19,7 @@ OUTILS = ("git", "cmake", "ninja", "clang", "clang++", "python3")
 OUTILS_FACULTATIFS = (("ccache", "recompilations plus rapides, partagées entre worktrees"),
                       ("Xvfb", "banc (`tools/xd test --suite`, `tools/xd run`)"),
                       ("vulkaninfo", "diagnostic Vulkan"))
-SEP = ("Guide.AvatarMiniCreator.xex", "dashnui.xex", "nuihud.xex", "dash.nuihub.xex", "Guide.NuiTroubleshooter.xex",
-       "Dash.NuiTroubleshooter.lex")
+MANIFESTE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), DASH, "dash_manifest.toml")
 DISQUE_MIN_GO = 20
 
 
@@ -29,6 +29,14 @@ def sous_modules(root):
     absents = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("-") and l[1:].split()[1] not in sm.OPTIONNELS]
     decales = [l[1:].split()[1] for l in sortie.splitlines() if l.startswith("+")]
     return absents, decales
+
+
+def xex_requis():
+    """Chemins (relatifs à assets/) des XEX que le codegen lit : dash.xex et tous les modules de dash_manifest.toml.
+    Un seul absent arrête le codegen (« DLL XEX not found »)."""
+    with open(MANIFESTE, "rb") as f:
+        m = tomllib.load(f)
+    return [os.path.relpath(e["file_path"], "assets") for e in (m["entrypoint"], *m["modules"])]
 
 
 def donnees_avatar():
@@ -55,9 +63,9 @@ def verifie(root, disque_libre=None):
     else:
         ajoute("ok", "sous-modules", f"{len(decales)} à un autre commit que celui du dépôt" if decales else "")
     assets = os.path.join(root, DASH, "assets")
-    manque = [f for f in ("dash.xex", "flash", *(os.path.join("sep", s) for s in SEP)) if not os.path.exists(os.path.join(assets, f))]
+    manque = [f for f in xex_requis() if not os.path.exists(os.path.join(assets, f))]
     if manque:
-        ajoute("MANQUE", "assets du Dashboard", f"{DASH}/assets : absents {', '.join(manque[:4])}{'…' if len(manque) > 4 else ''}",
+        ajoute("MANQUE", "assets du Dashboard", f"{DASH}/assets : {len(manque)} absent(s), {', '.join(manque[:4])}{'…' if len(manque) > 4 else ''}",
                "importer depuis une mise à jour 13604 (docs/technique.md « Assets ») ; worktree : `tools/xd worktree`")
     else:
         ajoute("ok", "assets du Dashboard")
