@@ -1,0 +1,28 @@
+# Kinect Adventures! (4D5308ED)
+
+Unreal Engine 3 (5860, game package « Springfield »), Scaleform UI, CRI Mana videos (`.usm`), own linked NUI (XDK 11775.3), LTCG. Generic build (`games/_generic/`), XAM in process. Tracking causes 13-17 → `kinect_skeleton.md`; matcher, codegen → `jeux_generique.md`.
+
+## Rendering facts (`games/_generic/native/front.cpp`, roles in `tools/d3d_signatures/references.toml`)
+
+- Devices: display `409DBC80`; recording only (no Swap) `40A45E80`, `41FD6C80`.
+- `DrawIndexedVertices` lost its base vertex argument (LTCG) → layout read in the prologue (`d3d_match.py`), constant of the profile; else 3 vertices per mesh.
+- `D3DRESOLVE_EXPONENTBIAS`: UE3 scene resolved at 2^-3 → applied to color resolves (else image 8x too bright).
+- Null pixel shader = depth-only draw (UE3 prepass), no color written.
+- `GpuLoadVertexShaderConstantF4` (`82C36328`, `LOAD_ALU_CONSTANT`): bones read from memory by the GPU, device shadow not written → copied to the shadow at the call, last write wins.
+- Missing texts: texture watch lost (`xmemory.cpp`: page protection + watch now under one lock).
+
+## Videos: frame lost by CRI Mana
+
+Decoder (`82F54BC0`, role `CriMvDecodeFrame` `82F55B50`): +60 queue, +80 reference frame; queue heads +16+4*id (0 free, 1 to show, 2 shown but still reference, 3 reference not shown). `82F547B8`/`82F54580` compare with the reference then store, no lock: reference changed in between → frame stuck in list 2, no free buffer, video stops (introduction frozen on `FIG. 8`, 2 starts of 39). → `cri_front.cpp`: before each decode, list 2 frames that are no longer the reference → free list; log `[video] image de reference perdue par la bibliotheque CRI`. Proof: window widened by 20 ms = frozen at 1st logo without, complete with.
+
+## Player, screens
+
+- `SpringfieldPlayerManager`: 2 feeds of 264 B at +148 (+4 player, +8 tracking id, +16 state: 0 Lost 1 Waiting (`JOIN IN`) 2 Spectator 3 Calibrating 4 Attached 5 Secondary 7 PlaySpaceWarning; +48/+52/+56 x/y/z histories); tick `82B6BBE8`, state `82B743F8`. Person created only if the measured speeds stay < 1 → any NaN = never.
+- Game copy of the skeleton frame `83AD1C90`, filter `82A55830`.
+- Hand cursor `83A385D8/DC` (left x,y), `83A385E4/E8` (right), [-1,1], y up. Pad: only X/Y act on the hand buttons.
+- Introduction = `Adventures101.usm` → `StartCalibration` (`SpringfieldCalibration2D`) → activities. Rallyball = `MiniPong.*` (`PongBall.Tick`; contact = native physics; `MiniPongPawn.AuthBallPawnHit` ends the service).
+
+## UE3 in memory (reading objects/scripts)
+
+- UObject: +4 index, +8 flags, +0x28 Outer, +0x2C/+0x30 name (index, number), +0x34 Class, +0x38 archetype. UStruct words from +56: [2] super, [5] bytecode, [6] size. UProperty: array dim +64, element size +68, offset +84, bool mask +104. UFunction: native index +112. State frame (+0x18): object +20, node +44.
+- Names: entries `{index<<1, next, ASCII}` in 64 KB pools (1st `40AD0000`), no pointer table found. Script pointers = 8 B.

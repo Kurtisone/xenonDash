@@ -51,7 +51,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `docs/technique.md` | tree, build, runtime, container, porting, game launch, controls, AppImage, Deck, versions |
 | `docs/xam_recompile.md` | XAM/XUI modules, loading, avatar, `DASH_*`, pitfalls, open; split: `xam_redirection.md` (Dashboard import redirection), `xam_swap_reseau.md` (title swap, virtual NIC, stub coverage), `xam_services.md` (HUD, input, profile/storage, partition, Guide, Media) |
 | `docs/ngpu_core.md` | native rendering, D3D facades, addresses, shaders, parity, `DASH_NGPU_*` |
-| `docs/jeux.md` | library, formats, recipes, licence, e2e; split: `jeux_generique.md` (generic recompiler, d3d_match, KA), `jeux_fusion.md` (Fusion PM4, Trials, hand-over) |
+| `docs/jeux.md` | library, formats, recipes, licence, e2e; split: `jeux_generique.md` (generic recompiler, d3d_match), `jeux_ka.md` (Kinect Adventures!: rendering, videos, player, UE3), `jeux_fusion.md` (Fusion PM4, Trials, hand-over) |
 | `docs/kinect.md` | sensor index, facts, variables, open; split: `kinect_hle.md` (kernel, dashnui), `kinect_skeleton.md` (black view, CAUSES, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access) |
 | `docs/banc.md` | bench, diagnostics, all traps |
 | `docs/ghidra.md` | decompilation, symbols |

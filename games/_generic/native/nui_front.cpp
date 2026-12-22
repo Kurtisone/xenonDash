@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -291,6 +293,24 @@ void ApplyTestPose(uint8_t* base, uint32_t frame) {
   }
   for (uint32_t j : {kElbow, kWrist, kHand}) ngpu::PutBe32(base + skeleton + kStates + 4 * j, 2);
 }
+
+// Plan du sol de la trame (+0x10 : normale, hauteur). La bibliothèque du jeu l'oriente avec acos(a.b) de deux verticales mesurées : un produit
+// arrondi au-dessus de 1 donne une normale NaN, que le lissage des jeux garde ensuite pour toujours (Kinect Adventures! : « JOIN IN » sans fin).
+// Remplacée par la verticale mesurée (+0x20), la hauteur restant bonne ; sans verticale, plan nul = sol inconnu.
+void RepairFloorPlane(uint8_t* base, uint32_t frame) {
+  auto at = [&](uint32_t offset) { return std::bit_cast<float>(RT_LOAD_U32(frame + offset)); };
+  auto finite = [&](uint32_t offset, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k)
+      if (!std::isfinite(at(offset + 4 * k))) return false;
+    return true;
+  };
+  if (finite(0x10, 4)) return;
+  const bool usable = finite(0x20, 3) && std::isfinite(at(0x1C));
+  for (uint32_t k = 0; k < 3; ++k) RT_STORE_U32(frame + 0x10 + 4 * k, usable ? RT_LOAD_U32(frame + 0x20 + 4 * k) : 0);
+  if (!usable) RT_STORE_U32(frame + 0x1C, 0);
+  static uint32_t lines = 0;
+  if (lines++ < 8) RTLOG_WARN("[nui] plan du sol invalide (NaN) dans la trame {} : {}", RT_LOAD_U32(frame + 8), usable ? "verticale mesurée utilisée" : "sol déclaré inconnu");
+}
 }  // namespace
 
 // NuiSkeletonGetNextFrame(delai, trame) du jeu, apres la fonction d'origine : trame = 6 squelettes de 448 octets a partir de +0x30, etat en +0
@@ -304,6 +324,7 @@ void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result) {
   static int last = -1;
   ++calls;
   if (frame && int32_t(result) >= 0) {
+    RepairFloorPlane(base, frame);
     ApplyTestPose(base, frame);
     int tracked = 0, positioned = 0;
     std::string states;

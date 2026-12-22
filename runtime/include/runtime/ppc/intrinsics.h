@@ -99,8 +99,7 @@ inline simde__m128 simde_mm_vrsqrtefp_ps(simde__m128 value) {
   return simde_mm_load_ps(lanes);
 }
 
-// Match Xenia's vmsum3fp128/vmsum4fp128 lowering: a single-precision SSE dot
-// product, followed by the emulator's overflow-to-QNaN behavior and guest FTZ.
+// Overflow becomes the default QNaN, denormal results are flushed to a signed zero.
 inline float ppc_vmsumfp_result(float value) {
   constexpr uint32_t qnan_bits = 0x7FC00000u;
   if (!std::isfinite(value))
@@ -112,18 +111,29 @@ inline float ppc_vmsumfp_result(float value) {
   return std::bit_cast<float>(bits);
 }
 
-inline simde__m128 ppc_vmsumfp_result(simde__m128 value) {
-  alignas(16) float lanes[4];
-  simde_mm_store_ps(lanes, value);
-  return simde_mm_set1_ps(ppc_vmsumfp_result(lanes[0]));
+// Dot product rounded once: float products are exact in double precision. Rounding every step (SSE dpps) makes v.v of a normalized vector
+// exceed 1 for ~8 % of the directions, and acos(v.v) is then NaN (floor plane of the Kinect library: docs/kinect_skeleton.md, CAUSE 17).
+// Guest x, y, z, w are host lanes 3, 2, 1, 0.
+inline simde__m128d ppc_vmsumfp_zw(simde__m128 a, simde__m128 b) {
+  return simde_mm_mul_pd(simde_mm_cvtps_pd(a), simde_mm_cvtps_pd(b));
+}
+
+inline simde__m128d ppc_vmsumfp_xy(simde__m128 a, simde__m128 b) {
+  return ppc_vmsumfp_zw(simde_mm_movehl_ps(a, a), simde_mm_movehl_ps(b, b));
+}
+
+inline simde__m128 ppc_vmsumfp_round(simde__m128d sum) {
+  return simde_mm_set1_ps(ppc_vmsumfp_result(simde_mm_cvtss_f32(simde_mm_cvtpd_ps(sum))));
 }
 
 inline simde__m128 simde_mm_vmsum3fp128_ps(simde__m128 a, simde__m128 b) {
-  return ppc_vmsumfp_result(simde_mm_dp_ps(a, b, 0xEF));
+  const simde__m128d xy = ppc_vmsumfp_xy(a, b), zw = ppc_vmsumfp_zw(a, b);
+  return ppc_vmsumfp_round(simde_mm_add_sd(simde_mm_add_sd(xy, simde_mm_unpackhi_pd(xy, xy)), simde_mm_unpackhi_pd(zw, zw)));
 }
 
 inline simde__m128 simde_mm_vmsum4fp128_ps(simde__m128 a, simde__m128 b) {
-  return ppc_vmsumfp_result(simde_mm_dp_ps(a, b, 0xFF));
+  const simde__m128d sums = simde_mm_add_pd(ppc_vmsumfp_xy(a, b), ppc_vmsumfp_zw(a, b));
+  return ppc_vmsumfp_round(simde_mm_add_sd(sums, simde_mm_unpackhi_pd(sums, sums)));
 }
 
 //=============================================================================
