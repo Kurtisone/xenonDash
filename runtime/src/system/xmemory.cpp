@@ -2062,9 +2062,8 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
   size = runtime::round_up(size, page_size_);
   alignment = runtime::round_up(alignment, page_size_);
 
-  // Global critical region before heap_mutex_ - see
-  // AcquireHostPageReconcileLock for why the order matters.
-  auto global_lock = AcquireHostPageReconcileLock();
+  // Global critical region before heap_mutex_, whatever the page size: watches must not change until the pages are ready.
+  auto global_lock = global_critical_region_.Acquire();
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
   // Allocate from parent heap (gets our physical address in 0-512mb).
@@ -2095,9 +2094,8 @@ bool PhysicalHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t ali
   size = runtime::round_up(size, page_size_);
   alignment = runtime::round_up(alignment, page_size_);
 
-  // Global critical region before heap_mutex_ - see
-  // AcquireHostPageReconcileLock for why the order matters.
-  auto global_lock = AcquireHostPageReconcileLock();
+  // Global critical region before heap_mutex_, whatever the page size: watches must not change until the pages are ready.
+  auto global_lock = global_critical_region_.Acquire();
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
   // Allocate from parent heap (gets our physical address in 0-512mb).
@@ -2131,9 +2129,8 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint3
   size = runtime::round_up(size, page_size_);
   alignment = runtime::round_up(alignment, page_size_);
 
-  // Global critical region before heap_mutex_ - see
-  // AcquireHostPageReconcileLock for why the order matters.
-  auto global_lock = AcquireHostPageReconcileLock();
+  // Global critical region before heap_mutex_, whatever the page size: watches must not change until the pages are ready.
+  auto global_lock = global_critical_region_.Acquire();
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
   // Allocate from parent heap (gets our physical address in 0-512mb).
@@ -2166,6 +2163,8 @@ bool PhysicalHeap::AllocSystemHeap(uint32_t size, uint32_t alignment, uint32_t a
 }
 
 bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
+  // Held to the end: a texture watched again between the callbacks and the change of the pages would stay marked as watched on writable
+  // pages (EnableAccessCallbacks then skips them) and its later writes would never be seen.
   auto global_lock = global_critical_region_.Acquire();
 
   uint32_t parent_address = GetPhysicalAddress(address);
@@ -2175,12 +2174,14 @@ bool PhysicalHeap::Decommit(uint32_t address, uint32_t size) {
   }
 
   // Not caring about the contents anymore.
-  TriggerCallbacks(std::move(global_lock), address, size, true, true);
+  TriggerCallbacks(global_critical_region_.Acquire(), address, size, true, true);
 
   return BaseHeap::Decommit(address, size);
 }
 
 bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
+  // Held to the end: a texture watched again between the callbacks and the change of the pages would stay marked as watched on writable
+  // pages (EnableAccessCallbacks then skips them) and its later writes would never be seen.
   auto global_lock = global_critical_region_.Acquire();
   const uint32_t parent_base_address = GetPhysicalAddress(base_address);
 
@@ -2194,7 +2195,7 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
   // thus callback handlers will keep considering this range valid forever.
   uint32_t region_size = 0;
   if (QuerySize(base_address, &region_size) && region_size) {
-    TriggerCallbacks(std::move(global_lock), base_address, region_size, true, true);
+    TriggerCallbacks(global_critical_region_.Acquire(), base_address, region_size, true, true);
   }
 
   // This view first, while the parent still holds the pages: once the parent has released them another thread may be given them, and
@@ -2211,12 +2212,14 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
 
 bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
                            uint32_t* old_protect) {
+  // Held to the end: a texture watched again between the callbacks and the change of the pages would stay marked as watched on writable
+  // pages (EnableAccessCallbacks then skips them) and its later writes would never be seen.
   auto global_lock = global_critical_region_.Acquire();
 
   // Only invalidate if making writable again, for simplicity - not when simply
   // marking some range as immutable, for instance.
   if (protect & memory::kMemoryProtectWrite) {
-    TriggerCallbacks(std::move(global_lock), address, size, true, true, false);
+    TriggerCallbacks(global_critical_region_.Acquire(), address, size, true, true, false);
   }
 
   if (!parent_heap_->Protect(GetPhysicalAddress(address), size, protect, old_protect)) {

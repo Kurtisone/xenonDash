@@ -942,9 +942,11 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
   } buffer_timer{this};
   if (cached.buffer) {
     // A write nearby or of the same data (pages are watched as a whole): keep it.
+    // Watched again before the hash: a write in between would be lost.
+    const uint32_t stamp = watcher_->Watch(address, size);
     const uint64_t hash = XXH3_64bits(physical_ + address, size);
     if (hash == cached.content_hash) {
-      cached.watch_stamp = watcher_->Watch(address, size);
+      cached.watch_stamp = stamp;
       return cached.buffer.get();
     }
     // Written to by the game: the frame may still use the old copy.
@@ -1470,12 +1472,17 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       return &guest;
     }
     // A write nearby or of the same data (pages are watched as a whole): keep it.
+    // Watched again BEFORE the hash: a write between the hash and the watch would be lost (font atlas, letters missing for good).
     if (guest.texture) {
+      uint32_t stamp = guest.watch_stamp;
+      if (watcher_) {
+        stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
+        if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
+      }
       const uint64_t hash = TextureContentHash(t, byteSize);
       known_hash = hash;
       if (hash == guest.content_hash && !gpu_built) {
-        guest.watch_stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
-        if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
+        guest.watch_stamp = stamp;
         ++timings_.textures_unchanged;
         if (exact) ++stats_["PM4 textures compared: unchanged"];
         return &guest;
