@@ -602,9 +602,9 @@ REQUIRED_ROLES = ["DrawVertices", "DrawIndexedVertices", "Clear", "Resolve", "Sw
                   "VblankHandler", "WaitFence", "WaitDrain", "WaitSecond"]
 # Roles crochetes seulement s'ils sont retrouves avec confiance : un jeu peut ne pas les contenir (BeginTiling : rendu sans tuiles
 # predicatees ; Begin/EndVertices fondus dans le code du jeu par l'editeur de liens ; GpuBeginShaderConstantF4 : jeux qui
-# ecrivent leurs constantes directement dans le tampon de commandes ; {Run,Begin,End}CommandBuffer, NuiSkeletonGetNextFrame : bibliotheque NUI, jeux Kinect ; SubmitSegment : XDK 2.0.4802, compteur de segments en vol que
+# ecrivent leurs constantes directement dans le tampon de commandes, GpuLoadVertexShaderConstantF4 : jeux qui les font charger par le GPU ; {Run,Begin,End}CommandBuffer, NuiSkeletonGetNextFrame : bibliotheque NUI, jeux Kinect ; SubmitSegment : XDK 2.0.4802, compteur de segments en vol que
 # le GPU decrementerait). Leur absence est signalee (`optional_missing`).
-OPTIONAL_ROLES = ["BeginVertices", "BeginIndexedVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "InsertCallback", "RunCommandBuffer", "BeginCommandBuffer", "EndCommandBuffer", "NuiSkeletonGetNextFrame", "SubmitSegment"]
+OPTIONAL_ROLES = ["BeginVertices", "BeginIndexedVertices", "EndVertices", "BeginTiling", "GpuBeginShaderConstantF4", "GpuLoadVertexShaderConstantF4", "InsertCallback", "RunCommandBuffer", "BeginCommandBuffer", "EndCommandBuffer", "NuiSkeletonGetNextFrame", "SubmitSegment"]
 MIN_CONFIDENCE = 0.85
 FIELD_MIN_CONFIDENCE = 0.75    # lecture d'un decalage : un jumeau proche (Set{Vertex,Pixel}ShaderConstantF) baisse la confiance sans fausser le champ
 # Fonctions XAPI du jeu que le runtime remplace par les siennes (section [rtcrt] du codegen) : les fibres. Sans cela SwitchToFiber

@@ -43,6 +43,9 @@ void XdFrontOnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physi
 // GpuBeginShaderConstantF4 vient de reserver, sur `device`, `count` vecteurs a partir du registre `start` (sommets ou pixels) :
 // `address` est l'adresse invitee ou le jeu va les ecrire.
 void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint32_t start, uint32_t count, uint32_t address);
+// GpuLoadVertexShaderConstantF4 : le GPU charge `count` vecteurs a partir du registre `start` depuis l'objet tampon D3D `buffer` (paquet
+// LOAD_ALU_CONSTANT), sans passer par l'ombre du peripherique.
+void XdFrontOnLoadVertexConstants(uint8_t* base, uint32_t device, uint32_t start, uint32_t count, uint32_t buffer);
 
 // Cle de cache d'un microcode (octets invites, grand boutisme) charge par le flux de commandes : la sienne, ou pour un vertex shader
 // reecrit par D3D celle du conteneur du jeu qui ne differe que par ses lectures de sommets. `known` : la cle a un shader dans le cache.

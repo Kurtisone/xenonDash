@@ -1236,6 +1236,16 @@ void XdFrontOnGpuConstants(uint8_t* base, uint32_t device, uint32_t pixel, uint3
   ++g_cur->constant_sets;
 }
 
+// Os des avatars de Kinect Adventures! (c40..., 82A7C990) : sans cela leurs dessins lisaient la palette laissee dans l'ombre par d'autres
+// personnages. Range dans l'ombre plutot que par-dessus (gpu_constants) : le dernier ecrit gagne, comme dans les registres du GPU.
+void XdFrontOnLoadVertexConstants(uint8_t* base, uint32_t device, uint32_t start, uint32_t count, uint32_t buffer) {
+  if (!buffer || start >= 256 || !g_memory) return;
+  const uint32_t address = RT_LOAD_U32(buffer + 24);   // donnees de l'objet, comme un tampon d'indices
+  if (!address) return;
+  std::memcpy(base + device + Layout().vertex_constants + 16 * start, g_memory->TranslatePhysical(g_memory->GetPhysicalAddress(address)),
+              16 * std::min(count, 256 - start));
+}
+
 namespace {
 // Diagnostic (Trials Fusion 11/12 : « draw without a bound shader », vs/ps lus nuls a la disposition du profil) : aux premiers
 // dessins sans shader lie, cherche dans le peripherique les mots egaux a un objet shader cree par le jeu (OnShaderCreate) et journalise

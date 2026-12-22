@@ -122,6 +122,11 @@ def gen_generic_profile(report, dest, missing_dir):
         hooked["GpuBeginShaderConstantF4"] = roles["GpuBeginShaderConstantF4"]
         inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32, pixel = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;"
                    f" __imp__sub_{a}(ctx, base); XdFrontOnGpuConstants(base, device, pixel, start, count, ctx.r3.u32); }}  // GpuBeginShaderConstantF4")
+    if ok("GpuLoadVertexShaderConstantF4"):   # (peripherique, premier registre, nombre, objet tampon) : le GPU lit les constantes en memoire
+        a = f"{roles['GpuLoadVertexShaderConstantF4']:08X}"
+        hooked["GpuLoadVertexShaderConstantF4"] = roles["GpuLoadVertexShaderConstantF4"]
+        inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32, start = ctx.r4.u32, count = ctx.r5.u32, buffer = ctx.r6.u32;"
+                   f" __imp__sub_{a}(ctx, base); XdFrontOnLoadVertexConstants(base, device, start, count, buffer); }}  // GpuLoadVertexShaderConstantF4")
     for kind in ("Vertex", "Pixel"):
         inner, wrap = roles.get(f"Create{kind}ShaderInner"), roles[f"Create{kind}Shader"]
         if inner and ok(f"Create{kind}ShaderInner"):   # constructeur sur place (objet = r3, &info = r5, info[0] = conteneur)
