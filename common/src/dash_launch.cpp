@@ -53,6 +53,7 @@
 #include <runtime/kernel/xam/module.h>
 #include <runtime/types.h>
 
+#include "dash_file.h"
 #include "dash_gpd.h"
 #include "dash_launch.h"
 #include "dash_session.h"
@@ -83,7 +84,6 @@ RTCVAR_DECLARE(std::string, game_data_root);
 
 namespace dash::achievements {
 void MarkPlayed(uint32_t title_id, uint64_t filetime);
-uint64_t LastPlayed(uint32_t title_id);
 }
 
 namespace dash::launch {
@@ -232,8 +232,8 @@ bool LibraryEnabled() {
 }
 
 // Titre à lancer pour un chemin de lancement du Dashboard : on cherche un TitleID (8 chiffres hexadécimaux) dans
-// le chemin, puis un jeu dont le nom figure dans le chemin. Plus aucun repli « disque » : sans correspondance il
-// n'y a rien à lancer (la simulation de disque est supprimée, demande utilisateur du 2026-11-21).
+// le chemin. Plus aucun repli « disque » : sans correspondance il n'y a rien à lancer (la simulation de disque est
+// supprimée, demande utilisateur du 2026-11-21).
 std::optional<Game> Resolve(const std::string& path) {
   for (size_t i = 0; i + 8 <= path.size(); i++) {
     bool hex = true;
@@ -313,23 +313,29 @@ void TouchLastPlayed(uint32_t title_id) {
     }
     auto& b = f.Bytes();
     for (int i = 0; i < 8; i++) b[loc->first + 32 + i] = uint8_t(ft >> (56 - 8 * i));
-    std::ofstream o(path, std::ios::binary | std::ios::trunc);
-    o.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
-    RTLOG_INFO("[dash] {:08X} : dernier lancement mis à jour dans {}", title_id, path.string());
+    if (WriteFileAtomic(path, b.data(), b.size()))
+      RTLOG_INFO("[dash] {:08X} : dernier lancement mis à jour dans {}", title_id, path.string());
+    else
+      RTLOG_WARN("[dash] {:08X} : dernier lancement non enregistré, écriture de {} impossible", title_id, path.string());
   }
 }
 
 // ---- Bibliothèque de jeux : init + scan au démarrage (tools/game_library.py) ------------------------------------------
 // Le dossier de jeux est créé au premier lancement (`init`), puis `scan` met à jour games.auto.toml (cache incrémental : une
-// fraction de seconde si rien n'a changé). Au démarrage on attend au plus quelques secondes ; au-delà le scan continue en
-// arrière-plan et le registre est relu à sa fin (Games() surveille la date du fichier). F6 relance un scan.
+// fraction de seconde si rien n'a changé). Au démarrage on attend au plus quelques secondes ; au-delà le scan est repris du début en
+// arrière-plan, sans limite, et le registre est relu à sa fin (Games() surveille la date du fichier). F6 relance un scan
+// (dash_app_base.cpp).
 namespace {
 
 std::string JsonFieldFwd(const std::string& j, const std::string& key);
 std::string ToolsRootStr();
 
 std::mutex g_lib_mutex;
-LibraryStatus g_lib;
+struct {  // dernier scan
+  bool scanning = false;
+  int count = 0;  // jeux venant de games.auto.toml
+  std::string message, games_dir;
+} g_lib;
 
 // Exécute une commande sans shell ; arrête-la après timeout_s secondes (0 = pas de limite). Renvoie vrai si elle a fini
 // avant le délai, code de retour dans *rc, sortie standard (tronquée) dans *out.
@@ -403,18 +409,12 @@ void ScanWorker(int timeout_s, bool init_first) {
   bool done = RunWithTimeout({"python3", "-I", tool, "scan", "--out", out_dir}, timeout_s, &rc);
   std::lock_guard lock(g_lib_mutex);
   g_lib.scanning = false;
-  g_lib.done_at = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   g_lib.count = CountLibraryGames();
   g_lib.message = !done ? "délai dépassé" : rc != 0 ? "échec du scan (code " + std::to_string(rc) + ")" : "terminé";
   RTLOG_INFO("[dash] bibliothèque : scan {} ({} jeux, dossier {})", g_lib.message, g_lib.count, g_lib.games_dir);
 }
 
 }  // namespace
-
-LibraryStatus GetLibraryStatus() {
-  std::lock_guard lock(g_lib_mutex);
-  return g_lib;
-}
 
 void RescanLibrary(bool wait, int timeout_s) {
   {
@@ -432,7 +432,7 @@ void RescanLibrary(bool wait, int timeout_s) {
   }
   const bool first = g_lib.games_dir.empty();
   if (wait) {
-    // Démarrage : délai court ; au-delà, le scan se termine en arrière-plan sans limite.
+    // Démarrage : délai court ; au-delà, un nouveau scan sans limite prend la suite en arrière-plan.
     std::thread([first, timeout_s] {
       ScanWorker(timeout_s, first);
     }).join();
@@ -556,8 +556,24 @@ void SaveBuildState(const std::string& state, const Game& g, long pid, const std
     << "\", \"pid\": " << pid << ", \"error\": \"" << JsonEsc(text) << "\", \"log\": \"" << JsonEsc(log_path) << "\", \"kind\": \"" << JsonEsc(kind) << "\"}\n";
 }
 
-// Relance le Dashboard à l'identique (superviseur détaché puis sortie), sans jeu.
+// Le titre lancé, ou le Dashboard relancé, est un autre processus, au XAM vierge : les comptes connectés lui passent par le fichier de session
+// (dash_session.h). Un fichier déjà présent vient d'être écrit par l'appelant (éditeur d'avatar, avec ses données de
+// lancement) : conservé.
+void HandOverSignIn() {
+  std::error_code ec;
+  if (fs::exists(dash::session::Path(), ec)) return;
+  auto* ts = runtime::exec::ThreadState::Get();
+  if (!ts) return;  // lancement hors thread invité (--dash_launch) : personne à transmettre
+  PPCContext ctx = *ts->context();
+  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, RT_KERNEL_STATE()->memory()->virtual_membase());
+  if (s.Any()) dash::session::Write(s);
+}
+
+// Relance le Dashboard à l'identique (superviseur détaché puis sortie), sans jeu, comptes connectés gardés.
 void RestartDashboard(const char* why) {
+  HandOverSignIn();
   std::string exe = SelfExe();
   auto args = SelfArgs();
   if (exe.empty() || args.empty()) return;
@@ -633,6 +649,15 @@ std::string MissingToolchain() {
   return missing;
 }
 
+// Construction toujours en cours ? Un PID relu dans current_build.json peut avoir été réattribué (machine redémarrée) : sans la ligne de
+// commande de recipe_build.py, ce n'est pas la nôtre, et il ne faut ni la suivre ni l'arrêter.
+bool BuildAlive(long pid) {
+  if (kill(pid_t(pid), 0) != 0) return false;
+  std::ifstream f("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+  const std::string cmdline{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+  return cmdline.find("recipe_build.py") != std::string::npos;
+}
+
 // Suit la construction (processus enfant de ce Dashboard, ou orphelin repris après une relance) jusqu'à sa fin.
 void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
   const fs::path progress = fs::path(cache) / "progress.json";
@@ -648,7 +673,7 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
   for (;;) {
     int st = 0;
     pid_t r = waitpid(pid_t(pid), &st, WNOHANG);  // enfant : le récolte ; sinon -1
-    const bool alive = r == 0 || (r < 0 && kill(pid_t(pid), 0) == 0);
+    const bool alive = r == 0 || (r < 0 && BuildAlive(pid));
     std::string j;
     {
       std::ifstream f(progress);
@@ -810,29 +835,18 @@ bool PrepareRecipeGame(Game& g) {
 
 }  // namespace
 
-void RestartDashboardFromHook(const char* why) { RestartDashboard(why); }
+void RestartDashboardLater(const char* why, int delay_ms) {
+  HandOverSignIn();  // ici : le fil de la relance n'est pas un fil invité
+  std::thread([why, delay_ms] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+    RestartDashboard(why);
+  }).detach();
+}
 
 BuildStatus GetBuildStatus() {
   std::lock_guard<std::mutex> lock(g_build_mutex);
   return g_build;
 }
-
-namespace {
-// Le titre lancé est un autre processus, au XAM vierge : les comptes connectés lui passent par le fichier de session
-// (dash_session.h). Un fichier déjà présent vient d'être écrit par l'appelant (éditeur d'avatar, avec ses données de
-// lancement) : conservé.
-void HandOverSignIn() {
-  std::error_code ec;
-  if (fs::exists(dash::session::Path(), ec)) return;
-  auto* ts = runtime::exec::ThreadState::Get();
-  if (!ts) return;  // lancement hors thread invité (--dash_launch) : personne à transmettre
-  PPCContext ctx = *ts->context();
-  ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
-  dash::session::Session s;
-  s.xuid = dash::session::SignedInXuids(ctx, RT_KERNEL_STATE()->memory()->virtual_membase());
-  if (s.Any()) dash::session::Write(s);
-}
-}  // namespace
 
 bool LaunchGame(const Game& g0) {
   Game g = g0;
@@ -855,7 +869,7 @@ bool LaunchGame(const Game& g0) {
   std::string script = fmt::format(
       "sleep 1; ( {}cd {} || cd {}; {} ) ; rc=$? ; echo \"[dash] jeu {:08X} termine (code $rc), retour au Dashboard\" >&2; "
       "cd {}; DASH_RETURNED_FROM={:08X}; export DASH_RETURNED_FROM; {}",
-      g.keep_ld ? "" : "unset LD_LIBRARY_PATH; ", Q(game_cwd), Q(cwd0), g.command, g.title_id, cwd0, g.title_id,
+      g.keep_ld ? "" : "unset LD_LIBRARY_PATH; ", Q(game_cwd), Q(cwd0), g.command, g.title_id, Q(cwd0), g.title_id,
       relaunch);
   RTLOG_INFO("[dash] LANCEMENT de {:08X} « {} » ({}) : {}  [cwd={}]", g.title_id, g.name, g.kind, g.command, game_cwd);
   RTLOG_INFO("[dash] superviseur : sh -c \"{}\"", script);
@@ -1011,7 +1025,7 @@ void ResumeBuild() {
   } else if (state == "running" && pid > 0) {
     // Processus fini pendant que le Dashboard était fermé (jeu lancé entre-temps) : le moniteur lit progress.json tout de suite et
     // annonce « prêt » ou l'échec.
-    const bool alive = kill(pid_t(pid), 0) == 0;
+    const bool alive = BuildAlive(pid);
     {
       std::lock_guard<std::mutex> lock(g_build_mutex);
       g_build = BuildStatus{};

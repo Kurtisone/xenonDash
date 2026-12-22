@@ -258,6 +258,12 @@ void FixKernelVariables(runtime::system::KernelState* ks, runtime::exec::ExportR
       RTLOG_INFO("[dash] XboxHardwareInfo.BldrFlags = 0x{:04X}", bldr);
     }
   }
+  // Mot u16 d'une page fixe du noyau (pas un export) : bit 0 = pays de la console modifiable. Seul dash.xex le lit : à 0, la ligne
+  // « Locale » de Console Settings est grisée (sub_922610C8, avec le contrôle parental coupé) et la première utilisation saute le
+  // choix du pays (sub_9231F2C8, dashSysCslSetCountry.xur). XAM lit d'autres bits du même mot, laissés à 0.
+  constexpr uint32_t kKernelConsoleFlags = 0x8E038614;
+  const uint16_t locale_allowed = __builtin_bswap16(uint16_t(1));
+  std::memcpy(ks->memory()->virtual_membase() + kKernelConsoleFlags, &locale_allowed, sizeof(locale_allowed));
   // XboxKrnlVersion (xboxkrnl 0x158) : le runtime annonce 2.15.65535.0. Sur la console le noyau et le Dashboard sont de la même
   // version système ; XAM compare la version de system.manifest (partition système étendue) à celle du noyau
   // (sub_818BE8B8 : sub_818BF860 contre sub_818B4E80) et ignore un manifeste d'une autre version : l'index de son

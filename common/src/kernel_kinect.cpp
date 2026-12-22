@@ -176,7 +176,6 @@ struct Sensor {
   std::mutex mu;
   std::condition_variable cv;
   bool thread_started = false;
-  std::atomic<bool> hot_dirty{false};
   uint32_t hub_handle = 0;  // pointeur invité opaque rendu par UsbdGetNatalHub
 
   // Mémorisation des commandes simulées.
@@ -523,7 +522,6 @@ void InitSensor() {
       const char* n = d == Device::Camera ? "caméra" : d == Device::Motor ? "moteur" : "audio";
       RTLOG_INFO("[kinect] USB : {} {}", n, present ? "branché" : "débranché");
       if (d == Device::Audio && !present) MicDeviceGone();
-      S().hot_dirty = true;
       S().cv.notify_all();
     });
     const auto motor = s.host->Info(Device::Motor);
@@ -1175,6 +1173,13 @@ void StreamLoop(runtime::system::KernelState* ks) {
   Streams& st = ST();
   auto last_log = std::chrono::steady_clock::now();
   uint32_t last_n[2] = {0, 0};
+#ifdef DASH_HAVE_LIBUSB
+  struct {
+    std::chrono::steady_clock::time_point at{};  // pas de nouvel essai avant
+    std::chrono::seconds delay{1};
+    std::string result;  // dernier échec journalisé
+  } retry[2];
+#endif
   for (;;) {
     bool start[2] = {false, false}, stop = false;
     std::deque<StreamDone> run;
@@ -1193,20 +1198,23 @@ void StreamLoop(runtime::system::KernelState* ks) {
         s.host->StopStreams();
         RTLOG_INFO("[kinect] flux caméra arrêtés (demande de dashnui, code 2)");
       }
-      if (start[0] && !s.host->DepthRunning()) {
-        const bool ok = s.host->StartDepth();
-        RTLOG_INFO("[kinect] flux de profondeur 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
-        if (!ok) {
+      const bool running[2] = {s.host->DepthRunning(), s.host->VideoRunning()};
+      for (int k = 0; k < 2; ++k) {
+        if (!start[k] || running[k] || std::chrono::steady_clock::now() < retry[k].at) continue;
+        const bool ok = k == 0 ? s.host->StartDepth() : s.host->StartVideo();
+        const std::string result = ok ? "oui" : s.host->LastError();
+        if (result != retry[k].result)
+          RTLOG_INFO("[kinect] flux {} 640x480 démarré pour dashnui : {}", k == 0 ? "de profondeur" : "couleur (Bayer)", result);
+        retry[k].result = ok ? std::string() : result;
+        // Échec (capteur débranché ou ré-énuméré en plein flux) : dashnui attend la fin des requêtes déjà soumises avant d'en
+        // soumettre d'autres. Tant qu'il en reste, on retente (1, 2 puis 4 s) ; sinon l'image resterait noire au retour du capteur.
+        if (ok) {
+          retry[k].delay = std::chrono::seconds(1);
+        } else {
+          retry[k].at = std::chrono::steady_clock::now() + retry[k].delay;
+          retry[k].delay = std::min(retry[k].delay * 2, std::chrono::seconds(4));
           std::lock_guard<std::mutex> l(st.mu);
-          st.want[0] = false;
-        }
-      }
-      if (start[1] && !s.host->VideoRunning()) {
-        const bool ok = s.host->StartVideo();
-        RTLOG_INFO("[kinect] flux couleur (Bayer) 640x480 démarré pour dashnui : {}", ok ? std::string("oui") : s.host->LastError());
-        if (!ok) {
-          std::lock_guard<std::mutex> l(st.mu);
-          st.want[1] = false;
+          st.want[k] = !st.pend[k].empty();
         }
       }
     }

@@ -58,6 +58,11 @@ bool ProfileModeXam();
 // dès que la pile est vue vide après avoir été non vide : XamAppUnloadStack (signin.xex, sub_901047C0) vide toute la pile,
 // scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
 bool XamSceneAboveRest(const uint8_t* base);
+// La même chose depuis n'importe quel fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
+bool XamSceneShown();
+
+// Ferme toutes les scènes de XAM (XamAppUnloadStack(1)). Fil invité seulement.
+bool CloseXamScenes();
 
 // Boîte d'erreur de démarrage que XAM fait afficher faute de ProcessDump.Xex (« Disque non reconnu » / « Unrecognized
 // Disc » / « Game Error » selon langue et démarrage) : signalée par xam_hud_trace.cpp à sa cause, donc sans dépendre du

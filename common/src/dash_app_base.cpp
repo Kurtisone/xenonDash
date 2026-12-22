@@ -21,9 +21,11 @@
 #include <string_view>
 #include <runtime/system/user_module.h>
 
+#include <runtime/ui/keybinds.h>
+
+#include "dash_guide_actions.h"
 #include "dash_input.h"
 #include "dash_title_swap.h"
-#include <runtime/system/xthread.h>
 #include "dash_session.h"
 #include "dash_launch.h"
 #include "dash_xam_host.h"
@@ -105,13 +107,14 @@ void DashAppBase::OnPostSetup() {
     }
   }
   dash::xamrt::InstallWindowModePersistence();
-  // Réglages du profil servis par le HLE (carte joueur : Gamerscore, zone, réputation). En mode profil XAM (DASH_PROFILE_MODE=xam,
-  // palier N4) ils restent servis ainsi : XamUserReadProfileSettings(Ex) de XAM recompilé, appelé par le Dashboard, planterait
-  // (lecture invitée de 0x7008004F : le Dashboard prend un identifiant de réglage pour un pointeur, résultat asynchrone non attendu).
+  // Réglages du profil du HLE (carte joueur : Gamerscore, zone, réputation). En mode profil XAM (DASH_PROFILE_MODE=xam, palier N4),
+  // XAM recompilé les sert lui-même (dash_xam_redirect.cpp) : ceux-ci ne servent alors que sous DASH_XAM_NOREDIRECT.
   dash::profile::ApplyProfileSettings();
   dash::launch::Init();
+  runtime::ui::RegisterBind("bind_rescan_games", "F6", "Rescan the games folder", [] { dash::launch::RescanLibrary(false); });
   dash::disc::Init();
   dash::testpads::Init();
+  dash::guide::Attach();  // carte du joueur de la lame maison (diagnostic, DASH_GUIDE_LEGACY=1)
   // Palier N5 : progression de construction par les boîtes de message Xbox du HUD de XAM (rendu natif, sans
   // superposition ImGui). Les fenêtres ImGui ont été retirées : seul le HUD de XAM affiche la progression.
   if (dash::titleswap::Enabled()) runtime::system::XThread::EnableSlicedWaits();

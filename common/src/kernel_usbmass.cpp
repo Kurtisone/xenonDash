@@ -133,7 +133,9 @@ bool Refresh(uint8_t* base) {
     if (s.host.empty() || std::find(hosts.begin(), hosts.end(), s.host) != hosts.end()) continue;
     RTLOG_INFO("[usb] retrait de {} ({})", s.device, s.host);
     g_queue.push_back({s.name_ptr, 2});
-    RT_KERNEL_FS()->UnregisterDevice(s.device);
+    // Gardé en vie : un fichier encore ouvert par l'invité pointe dans ses entrées (lecture suivante = erreur d'E/S, pas un plantage).
+    static std::vector<std::unique_ptr<runtime::filesystem::Device>> removed;  // sous g_mutex
+    if (auto dev = RT_KERNEL_FS()->DetachDevice(s.device)) removed.push_back(std::move(dev));
     s.host.clear();
     changed = true;
   }

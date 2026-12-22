@@ -35,7 +35,6 @@ RTCVAR_DECLARE(std::string, keybind_rstick_left);
 RTCVAR_DECLARE(std::string, keybind_rstick_right);
 RTCVAR_DECLARE(std::string, keybind_back);
 RTCVAR_DECLARE(std::string, keybind_start);
-RTCVAR_DECLARE(std::string, keybind_guide);
 
 namespace dash::input {
 
@@ -68,11 +67,7 @@ inline void ApplyDashKeyboardLayout() {
   Rebind(RTCVAR_GET(keybind_right_trigger), "E,O", "3");
   Rebind(RTCVAR_GET(keybind_back), "Z,Tab", "Tab");
   Rebind(RTCVAR_GET(keybind_start), "X,Return", "P");
-  // Bouton Guide (lame Xbox) : G. Le runtime le laisse VIDE par defaut
-  // (RTCVAR_DEFINE_STRING(keybind_guide, "", ...)), ce qui rend le Guide inatteignable au clavier
-  // sans option. On le lie ici pour qu'il fonctionne des le premier lancement.
-  Rebind(RTCVAR_GET(keybind_guide), "", "G");
-}
+}   // bouton Guide : G, valeur par defaut du runtime (keybind_guide) ; vide = touche retiree par l'utilisateur
 
 // Bouton Guide des manettes : le pilote SDL du runtime l'ignore tant que `guide_button` est faux (valeur par défaut), si bien que le
 // bouton Xbox d'une manette (« guide » du mappage SDL, aussi « misc1 » du Steam Deck et le pavé tactile PlayStation) n'arrivait jamais

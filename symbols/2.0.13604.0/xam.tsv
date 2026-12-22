@@ -14,6 +14,7 @@ adresse	nom	commentaire
 0x818A2F90		Garde de planification du module huduiskin : si l'un de ses deux appels renvoie un négatif, sub_818A2C98 n'est jamais planifié.
 0x818B58E8		Lit le bit 0x8 de XeKeysGetStatus (non modifiée : seul l'envoi du message de sub_818C1188 est court-circuité).
 0x818C1188		Au démarrage, envoie le message 0x00020023 (boîte « Game Error ») à l'application 254 par sub_8187BA98 si le bit 0x8 de XeKeysGetStatus est absent.
+0x818C3628	XamInput_XenonButtonPressed	Gestionnaire du bouton Guide : une interface de XAM ouverte (+164, sub_8189C358) est fermée par XamAppUnloadStack(1), sinon hud.xex est chargé (sub_818A21B0) ; pose le drapeau lu par XamIsSysUiInvokedByXenonButton. Jamais atteint chez nous : même règle dans dash_xam_hud_ui.cpp (RequestGuide).
 0x818C4240	XamInput_GetStateCore	Cœur de XamInputGetState (port, drapeaux, &état) ; drapeau système 0x80000000 : celui de signin.xex (voir src_xam_patch/xam_input_patch.cpp).
 0x818CAD20		XGetAVPack : saut direct vers HalGetCurrentAVPack (stub du SDK, remplacé par dashboards/2.0.13604.0/src/kernel_video_output.cpp).
 0x818CAD28		Réglage XConfig (catégorie 3, n° 11, 4 octets ; 0x10001 s'il est nul), ou 2 si HalGetCurrentAVPack vaut 2.

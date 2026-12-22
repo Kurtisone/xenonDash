@@ -229,8 +229,8 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     }
     return;
   }
-  // Mode profil XAM : les réglages de profil restent servis par le HLE (voir dash_app_base.cpp, ApplyProfileSettings), mais le
-  // Dashboard les demande pour le XUID du compte connecté dans XAM recompilé. Le HLE refusait ce XUID (le sien est celui de
+  // Mode profil XAM, réglages de profil servis par le HLE (seulement si DASH_XAM_NOREDIRECT retire ces deux imports : par défaut, XAM
+  // les sert) : le Dashboard les demande pour le XUID du compte connecté dans XAM recompilé. Le HLE refusait ce XUID (le sien est celui de
   // l'utilisateur fixe du runtime) : X_E_NO_SUCH_USER, carte joueur vide (ni gamertag ni avatar, « 0 » au lieu du Gamerscore).
   // On aligne donc l'identité du profil HLE sur le compte connecté (XUID et gamertag lus dans XAM) avant de servir la requête.
   if (ProfileModeXam() && !s.guest.load() &&
@@ -1138,6 +1138,24 @@ bool XamSceneAboveRest(const uint8_t* base) {
   if (depth) seen_scene.store(true);
   else if (seen_scene.load()) rest.store(0);
   return depth > rest.load();
+}
+
+bool XamSceneShown() {
+  auto* ks = g_ks.load();
+  if (!ks || !g_xam.load()) return false;
+  const uint8_t* base = ks->memory()->virtual_membase();
+  return !BootErrorBoxPending(base) && XamSceneAboveRest(base);
+}
+
+bool CloseXamScenes() {
+  auto* ts = runtime::exec::ThreadState::Get();
+  auto* ks = g_ks.load();
+  if (!ts || !ks) return false;
+  PPCContext ctx = *ts->context();
+  ctx.r3.u64 = 1;
+  if (!CallXamExport("XamAppUnloadStack", ctx, ks->memory()->virtual_membase())) return false;
+  RTLOG_INFO("[guide] XamAppUnloadStack(1) = 0x{:08X}", ctx.r3.u32);
+  return static_cast<int32_t>(ctx.r3.u32) >= 0;
 }
 
 // Détecteur de boucle d'attente (journal toujours actif, borné à 16 signalements) : dash.xex appelle XamIsUIActive à chaque image depuis

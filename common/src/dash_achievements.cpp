@@ -34,6 +34,7 @@
 #include <runtime/system/xtypes.h>
 #include <runtime/types.h>
 
+#include "dash_file.h"
 #include "dash_gpd.h"
 #include "dash_xam_redirect.h"
 
@@ -50,8 +51,6 @@ std::vector<uint8_t> IconFor(const launch::Game& g);
 namespace dash::achievements {
 
 using namespace runtime;
-
-constexpr uint32_t kDashTitleId = 0xFFFE07D1;
 
 // --- Données du profil, chargées une fois ---------------------------------------
 
@@ -289,7 +288,7 @@ u32 XamUserCreateAchievementEnumerator_entry(u32 title_id, u32 user_index, u64 x
 
 // --- Images : icônes de jeu et de succès --------------------------------------------
 
-constexpr uint32_t kTileAchievement = 0, kTileGameIcon = 1, kTileGamer = 2, kTileGamerSmall = 3;
+constexpr uint32_t kTileGameIcon = 1, kTileGamer = 2, kTileGamerSmall = 3;
 
 std::vector<uint8_t> FindTile(uint32_t type, uint32_t title_id, uint64_t tile_id) {
   if (type == kTileGamer || type == kTileGamerSmall) {
@@ -362,33 +361,6 @@ u32 XamIsXbox1TitleId_entry(u32 title_id) {
   return (title_id & 0xFFFF) < 0x7D0;
 }
 
-// Succès d'un jeu avec leurs images, (l'ancien écran ImGui de remplacement a été retiré ; succès = XAM du firmware, pas encore relié au Guide).
-struct TitleView {
-  std::u16string name;
-  std::vector<std::pair<gpd::Achievement, std::vector<uint8_t>>> items;
-};
-
-TitleView GetTitleView(uint32_t title_id) {
-  std::lock_guard lock(g_mutex);
-  TitleView view;
-  for (auto& t : AllTitles()) {
-    if (t.title_id == title_id) view.name = t.name;
-  }
-  if (auto* f = TitleGpd(title_id)) {
-    auto list = f->Achievements();
-    std::sort(list.begin(), list.end(), [](auto& a, auto& b) {
-      if (a.earned() != b.earned()) return a.earned();          // obtenus d'abord,
-      if (a.earned()) return a.unlock_time > b.unlock_time;     // les plus récents en tête
-      return a.id < b.id;
-    });
-    for (auto& a : list) {
-      auto img = f->Get(gpd::kImage, a.image_id);
-      view.items.emplace_back(a, img ? *img : std::vector<uint8_t>{});
-    }
-  }
-  return view;
-}
-
 // Date « dernier joué » d'un jeu absent du GPD du Dashboard (écrite au lancement, voir dash_launch.cpp).
 void MarkPlayed(uint32_t title_id, uint64_t filetime) {
   auto path = profile::ProfileDir(profile::LocalXuid()) / "library_played.txt";
@@ -396,27 +368,9 @@ void MarkPlayed(uint32_t title_id, uint64_t filetime) {
   m[title_id] = filetime;
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
-  FILE* f = std::fopen(path.string().c_str(), "w");
-  if (!f) return;
-  for (auto& [id, ft] : m) std::fprintf(f, "%08X %llu\n", id, static_cast<unsigned long long>(ft));
-  std::fclose(f);
-}
-
-// Date « dernier joué » (FILETIME) d'un jeu : GPD du Dashboard ou library_played.txt ; 0 si jamais joué.
-uint64_t LastPlayed(uint32_t title_id) {
-  std::lock_guard lock(g_mutex);
-  uint64_t t = 0;
-  for (auto& x : Data().dash.Titles())
-    if (x.title_id == title_id) t = x.last_played;
-  auto m = ReadPlayed(profile::ProfileDir(profile::LocalXuid()));
-  if (m.count(title_id) && m[title_id] > t) t = m[title_id];
-  return t;
-}
-
-// Relit les GPD au prochain accès (après un nouveau scan de la bibliothèque).
-void Reload() {
-  std::lock_guard lock(g_mutex);
-  g_data = ProfileData{};
+  std::string text;
+  for (auto& [id, ft] : m) text += fmt::format("{:08X} {}\n", id, ft);
+  if (!WriteFileAtomic(path, text)) RTLOG_WARN("[dash] {} non écrit : date « dernier joué » de {:08X} perdue", path.string(), title_id);
 }
 
 // Gamerscore obtenu, d'après les GPD (0 sans données).

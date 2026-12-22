@@ -10,8 +10,9 @@ struct PPCContext;
 
 namespace dash::launch {
 
-// Relance le Dashboard à l'identique (superviseur détaché, puis sortie du processus) : changement de langue (kernel_xconfig.cpp).
-void RestartDashboardFromHook(const char* why);
+// Depuis un fil invité : relance le Dashboard à l'identique après `delay_ms` (superviseur détaché, puis sortie du processus), comptes
+// connectés gardés : changement de langue (kernel_xconfig.cpp). `why` : chaîne littérale.
+void RestartDashboardLater(const char* why, int delay_ms);
 
 struct Game {
   uint32_t title_id = 0;
@@ -46,15 +47,8 @@ struct BuildStatus {
 };
 BuildStatus GetBuildStatus();
 
-// Bibliothèque de jeux (tools/game_library.py) : état du dernier scan.
-struct LibraryStatus {
-  bool scanning = false;
-  int count = 0;            // jeux venant de games.auto.toml
-  double done_at = 0;       // horloge monotone (s) de la fin du dernier scan
-  std::string message, games_dir;
-};
-LibraryStatus GetLibraryStatus();
-void RescanLibrary(bool wait, int timeout_s = 4);  // `game_library.py init` (1re fois) puis `scan`
+// Bibliothèque de jeux (tools/game_library.py) : `init` (1re fois) puis `scan`.
+void RescanLibrary(bool wait, int timeout_s = 4);
 
 std::vector<Game> Games();  // relit games.toml à chaque appel
 std::optional<Game> Find(uint32_t title_id);

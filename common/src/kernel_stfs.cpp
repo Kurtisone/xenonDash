@@ -114,6 +114,46 @@ fs::path VolumeDir(const std::string& guest_path) {
   return out;
 }
 
+bool IsProfileVolume(const fs::path& dir) { return dir.parent_path().filename() == "profiles"; }
+
+// Sur la console, les fichiers d'un paquet sont DANS le paquet : supprimé, il les emporte. Ici le dossier du volume doit suivre, sinon
+// un paquet recréé sous le même nom (sauvegarde effacée puis refaite) retrouve les anciens. profiles/<XUID>/Content (sauvegardes du
+// mode HLE) n'appartient pas au paquet du profil.
+void EraseVolume(const fs::path& dir) {
+  std::error_code ec;
+  std::vector<fs::path> content;
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (!(IsProfileVolume(dir) && e.path().filename() == "Content")) content.push_back(e.path());
+  for (const auto& p : content) fs::remove_all(p, ec);
+  fs::remove(dir, ec);  // seulement s'il est vide
+  if (!content.empty()) RTLOG_INFO("[stfs] volume {} effacé avec son paquet", dir.string());
+}
+
+std::mutex g_erased_mutex;  // seul verrou pris par OnDeleted, qui peut être appelé sous le verrou global du runtime
+std::vector<std::string> g_erased;  // volumes effacés dont le périphérique est peut-être encore monté
+
+// Fichier supprimé par la console : \Device\Harddisk0\Partition1\Content\<XUID>\<titre>\<type>\<nom> est un paquet.
+void OnDeleted(const std::string& path) {
+  constexpr std::string_view kContent = "\\Device\\Harddisk0\\Partition1\\Content\\";
+  if (path.compare(0, kContent.size(), kContent) || std::count(path.begin() + kContent.size(), path.end(), '\\') != 3) return;
+  const fs::path dir = VolumeDir(path);
+  EraseVolume(dir);
+  std::lock_guard lock(g_erased_mutex);
+  g_erased.push_back(dir.string());
+}
+const bool g_listening = (runtime::filesystem::Entry::set_deleted_listener(OnDeleted), true);
+
+// Démonte les périphériques d'un volume effacé. Sous g_mutex.
+void DropDevices(const std::string& dir) {
+  static std::vector<std::unique_ptr<runtime::filesystem::Device>> dropped;  // un fichier ouvert peut encore y pointer
+  for (auto it = g_registered.begin(); it != g_registered.end();) {
+    if (it->second != dir) { ++it; continue; }
+    if (auto dev = RT_KERNEL_FS()->DetachDevice(it->first)) dropped.push_back(std::move(dev));
+    g_stfs_descriptor.erase(it->first);
+    it = g_registered.erase(it);
+  }
+}
+
 // Empreinte du volume (36 octets, comme le code 3 de la console : un descripteur de volume STFS) : SHA-256 des fichiers du dossier
 // (chemin relatif, taille, contenu, par ordre alphabétique). Elle change quand le contenu change : XAM réécrit alors l'en-tête du
 // paquet et le signe (kernel_localkey.cpp). Vide (zéros) pour un dossier vide.
@@ -162,12 +202,14 @@ RT_HOOK_RAW(__imp__StfsCreateDevice) {
 
   std::string package;
   fs::path host;
+  bool created = false;
   if (auto file = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XFile>(handle)) {
     package = file->entry()->absolute_path();
+    created = file->file()->created();
     if (auto* he = dynamic_cast<runtime::filesystem::HostPathEntry*>(file->entry())) host = he->host_path();
   }
   const fs::path dir = package.empty() ? fs::path() : VolumeDir(package);
-  const bool profile = dir.parent_path().filename() == "profiles";
+  const bool profile = IsProfileVolume(dir);
   RTLOG_INFO("[stfs] StfsCreateDevice : périphérique '{}' (paquet '{}', extension {} octets) -> volume {}", name, package, ext_size,
               dir.string());
   if (name.empty() || dir.empty()) {
@@ -177,11 +219,24 @@ RT_HOOK_RAW(__imp__StfsCreateDevice) {
 
   {
     std::lock_guard lock(g_mutex);
+    std::vector<std::string> erased;
+    {
+      std::lock_guard erased_lock(g_erased_mutex);
+      erased.swap(g_erased);
+    }
+    // Paquet créé à l'instant : un volume déjà là est celui d'un paquet disparu (versions d'avant le 22/12). Pas pour un profil : le
+    // dossier d'un profil d'avant XAM recompilé attend son paquet.
+    if (created && !profile && fs::exists(dir)) {
+      EraseVolume(dir);
+      erased.push_back(dir.string());
+    }
+    for (const auto& gone : erased) DropDevices(gone);
     // XAM nomme le périphérique d'après un identifiant de paquet qui peut être le même pour deux paquets (« Package_BEBE... ») :
     // un nom déjà enregistré pour un AUTRE dossier est remplacé (le volume précédent n'est plus monté).
     auto it = g_registered.find(name);
     if (it != g_registered.end() && it->second != dir.string()) {
-      RT_KERNEL_FS()->UnregisterDevice(name);
+      static std::vector<std::unique_ptr<runtime::filesystem::Device>> replaced;  // sous g_mutex ; un fichier ouvert peut encore y pointer
+      if (auto dev = RT_KERNEL_FS()->DetachDevice(name)) replaced.push_back(std::move(dev));
       g_registered.erase(it);
       g_stfs_descriptor.erase(name);
     }

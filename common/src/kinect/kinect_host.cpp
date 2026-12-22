@@ -175,6 +175,7 @@ struct Host::Impl {
   std::condition_variable cv;
   std::mutex rescan_mu;
   std::mutex cmd_mu;           // sérialise les commandes PS1080
+  std::mutex motor_mu;         // transfert moteur en cours : la poignée ne se ferme pas pendant
   uint16_t seq = 0;
   std::mutex color_mu;         // ApplyColorControl
   int opmode_saved = -1;       // 0x0106 d'origine (avant le premier réglage manuel), rétabli en automatique
@@ -229,6 +230,10 @@ struct Host::Impl {
     std::lock_guard<std::mutex> l(mu);
     return SlotOf(d).h;
   }
+  std::string OpenError(Device d) const {  // copie : DoRescan réécrit ce texte toutes les 2 s tant que l'ouverture échoue
+    std::lock_guard<std::mutex> l(mu);
+    return SlotOf(d).info.error;
+  }
   bool Cmd(uint16_t op, const void* in, size_t in_len, void* out, size_t* out_len);
   bool WriteReg(uint16_t r, uint16_t v) {
     uint8_t p[4];
@@ -238,7 +243,6 @@ struct Host::Impl {
     size_t n = sizeof(rep);
     return Cmd(0x03, p, 4, rep, &n);
   }
-  bool Fetch(uint16_t op, std::vector<uint8_t>* out);
 
   // ---- flux ----
   bool StartStream(Stream& s, int which_mode);
@@ -277,14 +281,17 @@ void Host::Impl::CloseSlot(Device d) {
     StopStream(depth);
     StopStream(video);
   }
+  std::unique_lock<std::mutex> al(au.cmd_mu, std::defer_lock);  // tenu jusqu'à libusb_close : aucun transfert sur une poignée fermée
   if (d == Device::Audio) {
     {
       std::lock_guard<std::mutex> sl(stream_mu);
       StopAudioLocked();
     }
-    std::lock_guard<std::mutex> al(au.cmd_mu);
+    al.lock();
     au.boot_claimed = false;  // la poignée part : l'interface réclamée avec elle
   }
+  std::unique_lock<std::mutex> ml(motor_mu, std::defer_lock);
+  if (d == Device::Motor) ml.lock();
   std::lock_guard<std::mutex> cl(cmd_mu);
   libusb_device_handle* h;
   {
@@ -444,7 +451,9 @@ bool Host::Impl::Cmd(uint16_t op, const void* in, size_t in_len, void* out, size
   int r = libusb_control_transfer(h, 0x40, 0, 0, 0, msg.data(), static_cast<uint16_t>(msg.size()),
                                   1000);
   if (r != static_cast<int>(msg.size())) {
-    SetError("envoi de commande 0x" + std::to_string(op) + " : " + (r < 0 ? UsbErr(r) : "court"));
+    char hex[8];
+    std::snprintf(hex, sizeof(hex), "0x%02x", op);
+    SetError(std::string("envoi de commande ") + hex + " : " + (r < 0 ? UsbErr(r) : "court"));
     return false;
   }
   uint8_t rep[512];
@@ -479,22 +488,6 @@ bool Host::Impl::Cmd(uint16_t op, const void* in, size_t in_len, void* out, size
     *out_len = plen;
   }
   return true;
-}
-
-bool Host::Impl::Fetch(uint16_t op, std::vector<uint8_t>* out) {
-  // Les paramètres exacts de ces commandes ne sont pas garantis : on essaie sans charge utile,
-  // puis avec deux mots nuls.
-  uint8_t zero[4] = {};
-  std::vector<uint8_t> buf(512);
-  for (size_t in_len : {size_t{0}, size_t{4}}) {
-    size_t n = buf.size();
-    if (Cmd(op, zero, in_len, buf.data(), &n)) {
-      buf.resize(n);
-      *out = std::move(buf);
-      return true;
-    }
-  }
-  return false;
 }
 
 // ---- flux isochrones -----------------------------------------------------------------------
@@ -591,7 +584,7 @@ bool Host::Impl::StartStream(Stream& s, int mode) {
   std::lock_guard<std::mutex> sl(stream_mu);
   libusb_device_handle* h = Handle(Device::Camera);
   if (!h) {
-    SetError("caméra non ouverte : " + cam.info.error);
+    SetError("caméra non ouverte : " + OpenError(Device::Camera));
     return false;
   }
   if (s.running) return true;
@@ -719,9 +712,10 @@ void Host::Impl::StopStream(Stream& s) {
 }
 
 bool Host::Impl::MotorCtrl(uint8_t type, uint8_t req, uint16_t val, uint8_t* data, uint16_t len) {
+  std::lock_guard<std::mutex> ml(motor_mu);
   libusb_device_handle* h = Handle(Device::Motor);
   if (!h) {
-    SetError("moteur non ouvert : " + motor.info.error);
+    SetError("moteur non ouvert : " + OpenError(Device::Motor));
     return false;
   }
   int r = libusb_control_transfer(h, type, req, val, 0, data, len, 1000);
@@ -1106,7 +1100,18 @@ bool Host::FetchAlgorithmParam(uint16_t id, uint16_t resolution, uint16_t fps, s
   *out = std::move(buf);
   return true;
 }
-bool Host::FetchZeroPlaneRaw(std::vector<uint8_t>* out) { return impl_->Fetch(0x04, out); }
+// Paramètres fixes : opcode 0x04, cinq mots nuls (comme le noyau, kernel_kinect.cpp Cal) ; les quatre valeurs utiles finissent à 110.
+bool Host::FetchZeroPlaneRaw(std::vector<uint8_t>* out) {
+  const uint8_t zero[10] = {};
+  std::vector<uint8_t> buf(512);
+  size_t n = buf.size();
+  if (!impl_->Cmd(0x04, zero, sizeof(zero), buf.data(), &n)) return false;
+  buf.resize(n);
+  *out = std::move(buf);
+  if (n >= 110) return true;
+  impl_->SetError("paramètres fixes : réponse courte (" + std::to_string(n) + " octets)");
+  return false;
+}
 
 bool Host::StartDepth(DepthMode m) {
   return impl_->StartStream(impl_->depth, m == DepthMode::Qvga320x240 ? 1 : 0);
@@ -1183,12 +1188,16 @@ bool Host::StopMotor() {
 
 bool Host::GetMotorState(MotorState* s) {
   uint8_t b[10] = {};
-  libusb_device_handle* h = impl_->Handle(Device::Motor);
-  if (!h) {
-    impl_->SetError("moteur non ouvert : " + impl_->motor.info.error);
-    return false;
+  int r;
+  {
+    std::lock_guard<std::mutex> ml(impl_->motor_mu);
+    libusb_device_handle* h = impl_->Handle(Device::Motor);
+    if (!h) {
+      impl_->SetError("moteur non ouvert : " + impl_->OpenError(Device::Motor));
+      return false;
+    }
+    r = libusb_control_transfer(h, 0xC0, 0x32, 0, 0, b, sizeof(b), 1000);
   }
-  int r = libusb_control_transfer(h, 0xC0, 0x32, 0, 0, b, sizeof(b), 1000);
   if (r < 10) {
     impl_->SetError("état du moteur : " + (r < 0 ? UsbErr(r) : std::string("réponse courte")));
     return false;

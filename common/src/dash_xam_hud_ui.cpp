@@ -103,6 +103,7 @@ void Push(BoxRequest req) {
 std::mutex g_toast_mu;
 std::condition_variable g_toast_cv;
 std::deque<std::u16string> g_toasts;
+std::atomic<bool> g_close_requested{false};  // bouton Guide, scène affichée : ici car l'autre fil invité attend la fermeture d'une boîte
 
 // Corps du thread invité (motif XHostThread des tests de dash_xam_redirect.cpp, StartTestThread) : sert les demandes
 // les unes après les autres. Vit jusqu'à la fin du processus (object_ref retenu par Init).
@@ -215,16 +216,26 @@ void PushToast(const std::string& text) {
 }
 
 void ToastLoop() {
+  auto next_toast = std::chrono::steady_clock::now();
   for (;;) {
     std::u16string t;
     {
       std::unique_lock<std::mutex> lock(g_toast_mu);
-      g_toast_cv.wait(lock, [] { return !g_toasts.empty(); });
-      t = std::move(g_toasts.front());
-      g_toasts.pop_front();
+      const auto close = [] { return g_close_requested.load(); };
+      g_toast_cv.wait(lock, [&] { return close() || !g_toasts.empty(); });
+      // La notification en cours garde 2,5 s à l'écran ; une fermeture n'attend pas.
+      if (!close()) g_toast_cv.wait_until(lock, next_toast, close);
+      if (!g_close_requested.exchange(false)) {
+        t = std::move(g_toasts.front());
+        g_toasts.pop_front();
+      }
+    }
+    if (t.empty()) {
+      if (dash::xamredir::XamSceneShown() && !dash::xamredir::CloseXamScenes()) RTLOG_WARN("[guide] bouton Guide : scène de XAM non fermée");
+      continue;
     }
     if (dash::xamredir::ShowXamToast(t.c_str())) RTLOG_INFO("[hudui] notification : {}", Narrow(t));
-    std::this_thread::sleep_for(std::chrono::milliseconds(2500));  // laisse la notification en cours s'afficher
+    next_toast = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
   }
 }
 
@@ -363,6 +374,15 @@ void TestThread(const char* scenario) {
 void RequestGuide(uint32_t user) {
   if (!std::getenv("DASH_XAM_MODULE")) {
     RTLOG_WARN("[guide] demande de Guide ignorée : DASH_XAM_MODULE absent (pas de XAM recompilé)");
+    return;
+  }
+  if (dash::xamredir::XamSceneShown()) {
+    {
+      std::lock_guard<std::mutex> lock(g_toast_mu);
+      g_close_requested.store(true);
+    }
+    g_toast_cv.notify_one();
+    RTLOG_INFO("[guide] bouton Guide (utilisateur {}) : scène de XAM affichée, fermeture demandée", user);
     return;
   }
   {

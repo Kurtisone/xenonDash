@@ -112,8 +112,11 @@ void Restore(runtime::system::KernelState* ks) {
     if (!ts) return 0;
     const auto t0 = std::chrono::steady_clock::now();
     auto ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(); };
-    for (int i = 0; i < 300 && !ks->GetModule("xam.xex", true); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    std::this_thread::sleep_for(std::chrono::seconds(4));  // point d'entrée de XAM exécuté, redirections configurées
+    if (!dash::xamredir::WaitXam()) {  // point d'entrée de XAM exécuté, redirections configurées
+      RTLOG_ERROR("[session] XAM recompilé non lié après {} ms : comptes non reconnectés", ms());
+      g_logon_done.store(true);
+      return 0;
+    }
     uint8_t* base = ks->memory()->virtual_membase();
     const uint32_t arr = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x40);
     std::memset(base + arr, 0, 0x40);

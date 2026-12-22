@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -95,8 +96,8 @@ void Swap(runtime::system::KernelState* ks, Title next) {
   RTLOG_INFO("[titre] clients audio du titre désinscrits : {}", dash::audioguard::UnregisterTitleClients());
 
   static runtime::system::object_ref<runtime::system::XHostThread> notify;
-  std::atomic<bool> done{false};
-  notify.reset(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, &done] {
+  auto done = std::make_shared<std::atomic<bool>>(false);  // partagé : l'attente ci-dessous est bornée, le fil peut finir après elle
+  notify.reset(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, done] {
     // XAM 13604 : 81872078 est son arrêt COMPLET (il détruit ses tas, que seul son point d'entrée recrée), pas un nettoyage
     // de fin de titre : appelé, XAM plante ensuite dans son allocateur (mesuré le 12/12).
     ks->RunTitleTerminateNotifications({0x81872078});
@@ -106,11 +107,12 @@ void Swap(runtime::system::KernelState* ks, Title next) {
     PPCContext ctx = *ts->context();
     ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
     dash::xamredir::CallXamExport("XamAvatarShutdown", ctx, ks->memory()->virtual_membase());
-    done = true;
+    done->store(true);
     return 0;
   }));
   notify->Create();
-  for (int i = 0; i < 100 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  for (int i = 0; i < 100 && !done->load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  if (!done->load()) RTLOG_WARN("[titre] notifications de fin de titre toujours en cours après 5 s : bascule poursuivie");
 
   // Modules chargés par le titre lui-même (SystemExtPartition : livepack, dash.ExtraAVCodecs…) : leurs données statiques gardent des
   // pointeurs dans les arènes du titre, libérées ci-dessous. Le titre suivant (ou le Dashboard rechargé) les retrouvait chargés
@@ -134,7 +136,8 @@ void Swap(runtime::system::KernelState* ks, Title next) {
   {
     auto old = ks->GetExecutableModule();
     path = old->path();
-    if (prev == Title::AvatarEditor) ks->UnloadUserModule(old, false);  // module recompilé : table, bibliothèque ; dash.xex n'est pas dans user_modules_
+    if (prev == Title::AvatarEditor) ks->UnloadUserModule(old, false);  // module recompilé : table, bibliothèque
+    else old->ReleaseHandle();                                          // dash.xex n'est pas dans user_modules_ : sa poignée le retient
     // Dernière référence au module sortant (celle du noyau) : l'image XEX n'est libérée qu'à sa destruction ; sans cela l'image de
     // l'éditeur (54 Mo) occupe encore [0x92000000, 0x9541C000) quand le Dashboard se recharge.
     ks->SetExecutableModule(nullptr);

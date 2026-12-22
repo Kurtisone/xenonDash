@@ -58,11 +58,16 @@ const char* SigName(int sig) {
   }
 }
 
-volatile sig_atomic_t g_in_handler = 0;
+long g_owner = 0;  // fil qui écrit la trace
 
 void OnFatal(int sig, siginfo_t* info, void* /*uctx*/) {
-  if (!g_in_handler) {
-    g_in_handler = 1;
+  const long self = static_cast<long>(syscall(SYS_gettid));
+  long owner = 0;
+  if (!__atomic_compare_exchange_n(&g_owner, &owner, self, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) && owner != self) {
+    // Un autre fil a planté juste avant : le laisser finir sa trace (il relève ensuite le signal, qui termine le processus).
+    for (;;) pause();
+  }
+  if (owner == 0) {  // sinon : faute pendant l'écriture de la trace, on termine
     PutStr("\n*** XenonDash : plantage, signal ");
     PutDec(sig);
     PutStr(" (");
@@ -72,7 +77,7 @@ void OnFatal(int sig, siginfo_t* info, void* /*uctx*/) {
     PutStr(", code ");
     PutDec(info ? info->si_code : 0);
     PutStr(", fil ");
-    PutDec(static_cast<long>(syscall(SYS_gettid)));
+    PutDec(self);
     PutStr("\n*** pile hôte :\n");
     void* frames[64];
     const int n = backtrace(frames, 64);
@@ -92,10 +97,18 @@ __attribute__((constructor)) void InstallCrashTrace() {
   if (off && off[0] == '0') return;
   void* warm[2];
   (void)backtrace(warm, 2);  // charge libgcc_s maintenant : ni dlopen ni malloc dans le gestionnaire
+  // Pile de secours du fil principal : sans elle, un débordement de pile tue le processus sans trace. Les fils du runtime ont la leur
+  // (runtime/src/core/threading_posix.cpp).
+  static char stack[64 * 1024];
+  stack_t alt;
+  std::memset(&alt, 0, sizeof(alt));
+  alt.ss_sp = stack;
+  alt.ss_size = sizeof(stack);
+  sigaltstack(&alt, nullptr);
   struct sigaction sa;
   std::memset(&sa, 0, sizeof(sa));
   sa.sa_sigaction = OnFatal;
-  sa.sa_flags = SA_SIGINFO;
+  sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&sa.sa_mask);
   for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
 }

@@ -39,7 +39,6 @@ constexpr uint32_t kMaxPads = 4;                      // emplacements (utilisate
 constexpr uint32_t kStatusNotConnected = 0xC000009Du;  // STATUS_DEVICE_NOT_CONNECTED
 constexpr uint32_t kXamArrivalSlot = 0x81BE1E10u;     // rappel d'arrivée de XAM pour le type 0 (posé à l'initialisation)
 
-std::atomic<uint32_t> g_binding_cb{0};
 std::atomic<bool> g_arrival_started{false};
 std::atomic<uint32_t> g_pad_mask{0};  // emplacements annoncés à XAM (bit N = manette N), lu par xam_input_patch.cpp
 
@@ -151,16 +150,13 @@ void StartArrival(uint32_t cb) {
 // Emplacements de manette annoncés à XAM (bit N = manette N) : lu par le correctif d'entrée du module XAM (src_xam_patch).
 extern "C" uint32_t dash_xinputd_pad_mask() { return g_pad_mask.load(); }
 
-// DrvSetUserBindingCallback(callback) : mémorisé ; l'arrivée de la manette virtuelle est lancée.
+// DrvSetUserBindingCallback(callback) : l'arrivée de la manette virtuelle est lancée.
 RT_HOOK_RAW(__imp__DrvSetUserBindingCallback) {
   static PPCFunc* fn = dash::RuntimeFunction("__imp__DrvSetUserBindingCallback");
   if (fn) fn(ctx, base);
   const uint32_t cb = ctx.r3.u32;
   RTLOG_INFO("[xinputd] DrvSetUserBindingCallback(0x{:08X})", cb);
-  if (cb) {
-    g_binding_cb.store(cb);
-    StartArrival(cb);
-  }
+  if (cb) StartArrival(cb);
 }
 
 // XInputdWriteState(identifiant, port, XINPUT_VIBRATION*) : vibration demandée par XamInputSetState de XAM (sub_818C4458). Le stub

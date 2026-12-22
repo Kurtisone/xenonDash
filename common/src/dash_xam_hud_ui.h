@@ -20,7 +20,8 @@ namespace dash::hudui {
 // À appeler depuis OnPostSetup. Sans effet si DASH_XAM_MODULE n'est pas défini.
 void Init(runtime::system::KernelState* ks);
 
-// Ouvre le Guide de la console : appelle XamShowGuideUI de XAM recompilé depuis un thread invité, comme les
+// Bouton Guide, comme le gestionnaire de XAM (sub_818C3628) : une scène de XAM déjà affichée (Guide, boîte, connexion) est fermée, sinon
+// le Guide s'ouvre. Ouverture : appelle XamShowGuideUI de XAM recompilé depuis un thread invité, comme les
 // boîtes de message. C'est ce que fait le bouton Guide (0x0400) depuis que la lame maison a été retirée.
 // Peut être appelé depuis n'importe quel fil (le rendu) : la demande est déposée et servie par le thread
 // invité du HUD. Sans effet (et journalisé) si XAM n'est pas chargé. `user` : utilisateur (emplacement de manette 0 à 3) dont le

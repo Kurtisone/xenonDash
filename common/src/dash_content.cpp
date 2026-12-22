@@ -506,18 +506,17 @@ u32 XamContentGetLocalizedString_entry(mapped_void meta_ptr, mapped_void name, u
 }
 
 // --- Suppression d'un profil --------------------------------------------------------
-// XamProfileDelete(périphérique, XUID) de XAM recompilé : il déconnecte et oublie le compte ; les fichiers restent à
-// l'hôte (mesuré au banc : 0 et rien d'effacé). Sans XAM (mode HLE) : rien à appeler, succès.
-static uint32_t XamForgetProfile(uint32_t device, uint64_t xuid) {
+// Export de XAM recompilé qui déconnecte et oublie le compte : XamProfileDelete(périphérique, XUID) efface aussi tout
+// Content/<XUID> ; XamContentDeleteInternal(élément, 0) n'efface que le paquet du profil. Sans XAM (mode HLE) : rien à appeler, succès.
+static uint32_t XamForgetProfile(const char* name, uint64_t r3, uint64_t r4) {
   auto* ts = runtime::exec::ThreadState::Get();
   if (!ts || !dash::xamredir::ProfileModeXam()) return X_ERROR_SUCCESS;
   PPCContext ctx = *ts->context();
   ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x400;
-  ctx.r3.u64 = device;
-  ctx.r4.u64 = xuid;
-  const bool called = dash::xamredir::CallXamExport("XamProfileDelete", ctx, system::kernel_state()->memory()->virtual_membase());
-  RTLOG_INFO("[dash] XamProfileDelete({}, {:016X}) de XAM recompilé {} -> {:#x}", device, xuid, called ? "appelé" : "absent",
-              ctx.r3.u32);
+  ctx.r3.u64 = r3;
+  ctx.r4.u64 = r4;
+  const bool called = dash::xamredir::CallXamExport(name, ctx, system::kernel_state()->memory()->virtual_membase());
+  RTLOG_INFO("[dash] {}({:#x}, {:016X}) de XAM recompilé {} -> {:#x}", name, r3, r4, called ? "appelé" : "absent", ctx.r3.u32);
   return called ? ctx.r3.u32 : uint32_t(X_ERROR_SUCCESS);
 }
 
@@ -568,7 +567,7 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
       if (it.path.empty()) { result = X_ERROR_ACCESS_DENIED; break; }  // élément virtuel
       // Profil (« Delete Profile Only ») : XAM recompilé d'abord, puis le paquet et son volume.
       if (it.type == kTypeGamerProfile && it.title_id == kTitleDash) {
-        XamForgetProfile(kDeviceHdd, it.xuid);
+        XamForgetProfile("XamContentDeleteInternal", item_ptr.guest_address(), 0);
         std::error_code rm;
         std::filesystem::remove(it.path, rm);  // paquet hors de Content/ (profiles/<XUID>/Content)
         result = !rm && RemoveProfileFiles(it.xuid, false) ? X_ERROR_SUCCESS : X_ERROR_ACCESS_DENIED;
@@ -708,8 +707,9 @@ RT_HOOK_RAW(__imp__XamProfileDelete) {
   (void)base;
   const uint32_t device = ctx.r3.u32;
   const uint64_t xuid = ctx.r4.u64;
-  uint32_t result = dash::content::XamForgetProfile(device, xuid);
-  if (!result && !dash::content::RemoveProfileFiles(xuid, true)) result = 0x80070005;  // E_ACCESSDENIED
+  uint32_t result = dash::content::XamForgetProfile("XamProfileDelete", device, xuid);
+  // Sauf appareil refusé, XAM a oublié le compte même s'il n'a pas pu tout effacer : l'hôte finit.
+  if (result != 0x8007048F) result = dash::content::RemoveProfileFiles(xuid, true) ? 0 : 0x80070005;  // ERROR_DEVICE_NOT_CONNECTED ; E_ACCESSDENIED
   ctx.r3.u64 = result;
 }
 

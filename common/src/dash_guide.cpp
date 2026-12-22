@@ -177,8 +177,6 @@ void FillRectSoft(uint32_t* px, uint32_t w, uint32_t h, int x0, int y0, int x1, 
 }
 
 // Texte : echelle entiere, 6 px d'avance par caractere (5 + 1 d'espace).
-int TextWidth(const std::string& s, int scale) { return int(s.size()) * 6 * scale; }
-
 void DrawText(uint32_t* px, uint32_t w, uint32_t h, int x, int y, const std::string& s, int scale,
               uint32_t rgba, float alpha) {
   int cx = x;
@@ -326,7 +324,7 @@ bool Draw(State& st, uint32_t* pixels, uint32_t w, uint32_t h, float dt, const P
 
 bool GuidePressed() {
   // Bouton Guide de la manette (0x0400) s'il est transmis (--guide_button), ou la touche
-  // configuree par keybind_guide (vide par defaut : voir le README pour l'activer).
+  // configuree par keybind_guide (G par defaut).
   static bool was_down = false;
   bool down = false;
   // GetStateForUI : lecture cote hote, sans perturber l'edge tracking du code invite.

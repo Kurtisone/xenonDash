@@ -27,8 +27,6 @@
 
 #include <runtime/cvar.h>
 #include <runtime/rt_app.h>
-#include <chrono>
-#include <thread>
 #include "dash_launch.h"
 #include <runtime/hook.h>
 #include <runtime/logging.h>
@@ -37,6 +35,7 @@
 #include <runtime/system/user_module.h>
 #include <runtime/system/xex_module.h>
 
+#include "dash_file.h"
 #include "host_timezone.h"
 #include "kernel_runtime_fn.h"
 #include "timezone_table.h"
@@ -151,26 +150,12 @@ void PersistLocked() {
     if (it != g_values.end()) merged[key] = it->second;
   }
   const auto path = PersistPath();
-  auto tmp = path;
-  tmp += ".tmp";
-  std::error_code ec;
-  {
-    std::ofstream f(tmp, std::ios::trunc);
-    f << "# Réglages de console (XConfig) écrits par le Dashboard : System Settings. Clé <catégorie>_<réglage hexa>, valeur = octets hexa.\n"
-      << "# Supprimer une ligne ou le fichier rend le réglage par défaut.\n"
-      << "[xconfig]\n";
-    for (const auto& [key, bytes] : merged) f << fmt::format("{}_{:04X} = \"{}\"\n", key >> 16, key & 0xFFFF, ToHex(bytes));
-    f.flush();
-    if (!f) {
-      RTLOG_WARN("[xconfig] écriture de {} impossible", tmp.string());
-      std::filesystem::remove(tmp, ec);
-      return;
-    }
-  }
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    RTLOG_WARN("[xconfig] renommage vers {} impossible : {}", path.string(), ec.message());
-    std::filesystem::remove(tmp, ec);
+  std::string text = "# Réglages de console (XConfig) écrits par le Dashboard : System Settings. Clé <catégorie>_<réglage hexa>, valeur = octets hexa.\n"
+                     "# Supprimer une ligne ou le fichier rend le réglage par défaut.\n"
+                     "[xconfig]\n";
+  for (const auto& [key, bytes] : merged) text += fmt::format("{}_{:04X} = \"{}\"\n", key >> 16, key & 0xFFFF, ToHex(bytes));
+  if (!dash::WriteFileAtomic(path, text)) {
+    RTLOG_WARN("[xconfig] écriture de {} impossible", path.string());
     return;
   }
   RTLOG_INFO("[xconfig] {} réglage(s) persisté(s) dans {}", merged.size(), path.string());
@@ -406,8 +391,10 @@ RT_HOOK_RAW(__imp__ExSetXConfigSetting) {
     LoadPersistedLocked();
     std::vector<uint8_t> bytes(base + buf, base + buf + size);
     if (category == 3 && setting == 0x0009 && size == 4) {
+      // Rien de rangé (installation neuve) : comparer à la langue par défaut que le Dashboard a lue au démarrage.
       const auto cur = g_values.find(Key(3, 0x0009));
-      language_changed = cur != g_values.end() && cur->second != bytes;
+      const auto old = cur != g_values.end() ? std::optional(cur->second) : DefaultValue(ctx, base, 3, 0x0009, 4);
+      language_changed = old && *old != bytes;
     }
     StoreLocked(ctx, base, category, setting, std::move(bytes));
   }
@@ -415,10 +402,7 @@ RT_HOOK_RAW(__imp__ExSetXConfigSetting) {
     // Le Dashboard ne relit la langue qu'au démarrage (menu principal et Guide gardaient l'ancienne : Deck 19/12) ; sur console le
     // changement relance le Dashboard. Délai : fin du réglage en cours (valeur déjà rangée sur disque par StoreLocked).
     RTLOG_INFO("[xconfig] langue changée : relance du Dashboard pour l'appliquer");
-    std::thread([] {
-      std::this_thread::sleep_for(std::chrono::milliseconds(800));
-      dash::launch::RestartDashboardFromHook("langue");
-    }).detach();
+    dash::launch::RestartDashboardLater("langue", 800);
   }
   std::string hex;
   for (uint32_t i = 0; i < size && i < 8; ++i) hex += fmt::format("{:02X}", base[buf + i]);

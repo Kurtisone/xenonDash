@@ -22,6 +22,7 @@
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 
+#include "dash_file.h"
 #include "dash_sha256.h"
 #include "dash_xam_runtime.h"
 
@@ -51,9 +52,10 @@ std::array<uint8_t, 32> LocalKey() {
   }
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out.write(reinterpret_cast<const char*>(key.data()), key.size());
-  RTLOG_INFO("[xekeys] clé locale de signature des paquets créée : {}", path.string());
+  if (dash::WriteFileAtomic(path, key.data(), key.size()))
+    RTLOG_INFO("[xekeys] clé locale de signature des paquets créée : {}", path.string());
+  else  // clé en mémoire seulement : les profils signés pendant cette session seront refusés à la prochaine
+    RTLOG_ERROR("[xekeys] clé locale de signature des paquets non enregistrée ({}) : disque plein ou dossier protégé ?", path.string());
   ready = true;
   return key;
 }

@@ -103,7 +103,7 @@ bool GuideFrame(uint32_t* pixels, uint32_t w, uint32_t h) {
   last = now;
 
   const Buttons b = ReadButtons();
-  // DASH_GUIDE_OPEN=1 : ouvre la lame au demarrage (diagnostic et captures). Sans cette variable,
+  // DASH_GUIDE_OPEN=1 (avec DASH_GUIDE_LEGACY=1) : ouvre la lame au demarrage (diagnostic et captures). Sans cette variable,
   // seule la pression du bouton Guide l'ouvre.
   static const bool auto_open = std::getenv("DASH_GUIDE_OPEN") != nullptr;
   if (auto_open && !g_items_built && !g_state.open) Toggle(g_state);
