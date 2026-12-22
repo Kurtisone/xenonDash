@@ -9,7 +9,7 @@ avec une bibliothèque de jeux qui se remplit toute seule et des jeux recompilé
 ## Ce qu'il vous faut
 
 - Un PC **Linux x86-64** avec un **GPU Vulkan** (pilotes à jour) ; 16 Go de mémoire vive recommandés pour recompiler les jeux.
-- Pour recompiler des jeux : `python3` (3.11 ou plus), `clang`, `cmake`, `ninja` (Arch : `sudo pacman -S python clang cmake ninja`). Pour importer le Dashboard : `python3` seul.
+- Pour recompiler des jeux : `python3` (3.11 ou plus) ; `clang`, `cmake` et `ninja` sont fournis dans l'AppImage (Steam Deck : SteamOS 3.9 ou plus). Pour importer le Dashboard : `python3` seul.
 - **FUSE 2** pour lancer l'AppImage ; sinon `APPIMAGE_EXTRACT_AND_RUN=1`.
 - **Vos propres fichiers** : la mise à jour système officielle 2.0.13604 (dossier `$SystemUpdate` ou paquet `su20076000_00000000`), facultativement les modules et polices de la flash, et vos jeux.
 
@@ -41,7 +41,7 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 | Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
 | Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
-| Jeux : Skate | fonctionne ; Kinect Adventures! : introduction seulement ; Trials Fusion : expérimental, la course ne s'affiche pas encore |
+| Jeux : Skate | fonctionne ; Kinect Adventures! : introduction seulement ; Trials Fusion : expérimental (la course s'affiche au banc ; rendu encore incomplet et cadence basse ; à confirmer sur Steam Deck) |
 | Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770) et Metro (17559) | indisponibles ; non prioritaires |
 
 ## Contrôles
@@ -57,13 +57,13 @@ Manette SDL (Xbox, DualShock, DualSense...) directement. Clavier, positions QWER
 | `G` | **Guide** | `F6` | rescanner les jeux |
 | `F11` | mode de fenêtre : fenêtré, sans bordures, plein écran (retenu) | | |
 
-Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide.
+Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes ; le bouton Guide (bouton Xbox) de n'importe laquelle ouvre le Guide, et le referme.
 **Steam / Steam Deck** : Steam garde le bouton Steam pour lui. Quand Steam tourne (jeu lancé depuis Steam, ou processus `steam`), **Back + Start** tenus ensemble valent bouton Guide (`--guide_chord_steam=false` pour le retirer). Sur Deck, un clavier à l'écran (Steam + X) ou une touche assignée dans Steam Input donne `F11`. `Entrée` envoie **A**, pas Start. Redéfinition : `--keybind_a=Return,Space`, `--keybind_right_shoulder=E` (noms X11 : `space`, `Return`, `BackSpace`, `Tab`, `Escape`, `Down`...).
 
 ## En cas de problème
 
 - **Écran noir** : `--regen-shaders` ; vérifiez Vulkan (`vulkaninfo`). **L'AppImage ne démarre pas** : `APPIMAGE_EXTRACT_AND_RUN=1 ./XenonDash-Kinect.AppImage`.
-- **Un jeu n'apparaît pas** : vérifiez le dossier, **F6**, puis le journal le plus récent (`logs/latest.log`). **La construction échoue** : `build.log`, `clang`, `cmake`, `ninja`, espace disque.
+- **Un jeu n'apparaît pas** : vérifiez le dossier, **F6**, puis le journal le plus récent (`logs/latest.log`). **La construction échoue** : `build.log`, `python3`, mémoire et espace disque.
 
 ## Usage et licence
 Licence **GPL-3.0** (`LICENSE`). Les fichiers importés et les programmes générés à partir d'eux (Dashboard et jeux recompilés) contiennent une traduction de code propriétaire : usage

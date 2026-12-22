@@ -2,7 +2,7 @@
 
 Sensor 1414 (cam `045e:02ae`, motor `02b0`, audio `02ad`), since 28/11.
 
-Split by topic: `kinect_hle.md` (kernel protocol, dashnui), `kinect_skeleton.md` (black view, CAUSES 1-11, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access).
+Split by topic: `kinect_hle.md` (kernel protocol, dashnui), `kinect_skeleton.md` (black view, CAUSES 1-12, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access).
 
 ## Architecture
 
@@ -50,4 +50,5 @@ SAFETY: no flash/FW/persistent write to sensor (PsCam 19 ops 13/14/15/17 simulat
 ## Remaining
 
 Real sensor w/ tracked player: Kinect Guide by gesture (relay 6001A, Deck ?), silhouette; msg `41` emitter (Hub); hand navigation; Deck mics (loading, stream, byte order); Deck w/o udev; Kinect Adventures.
+22/12 sensor re-enumerated mid-stream: stream start retried after 1, 2, then 4 s while dashnui keeps requests pending (`StreamLoop`, `kernel_kinect.cpp`; before: request dropped → picture black until next launch); ✗ real sensor. ? drop < 2 s: XAM does not reload the mic firmware.
 NUI/Hub measurements 29/11: `historique/kinect.md`.

@@ -1,6 +1,6 @@
 # Kinect: skeleton and NUI cadence
 
-Split from `kinect.md` (CAUSES 1-11).
+Split from `kinect.md` (CAUSES 1-12).
 
 ## Black view / skeleton
 
@@ -25,6 +25,8 @@ Split from `kinect.md` (CAUSES 1-11).
   - CAUSES 7-9 (black frame): `NotifyHostWrite` to all fronts; dash memexport VSs translated in NGPU (`DASH_NGPU_KEYS`, `CE950F3E`); 16-bit write `RawBufferStore<uint16_t>` (xenosrecomp 0014, `SHADER_VERSION` 4). Diagnostic `DASH_NGPU_D3DEXPORTLOG=N`.
   - CAUSE 10 (wave): `liTimeStamp` = PsCam block +0x48 (64 bits) not written → dt zero → `CompleteRequest` writes `{numéro, 0, ms 64 bits}`, ms = number × 100/3; replay `rec6`: Kinect Hub ✓.
 - Skeleton open items (4/12): slow re-acquisition on replay (~14 s lost / 30 s); 4th vertex of rectangles computed before VS (NaN on v0); `DASH_KINECT_FULL=1` now useless ? ✗ `DASH_NGPU_IMMEDIATE=1` (Deck ~33 fps, hands lost). ✗ deferred copy-back at end of image (pass 3 rewrites `1DB91000` read by pass 2: cycle to zero).
+
+- CAUSE 12 (0 % tracking 19/12 → 22/12, AppImage of 20/12 included): 4x surfaces as sample grid (`Renderer::MsaaGrid`, Trials Fusion) also applied to dashnui command buffers: its passes render to 4x surfaces and read the pixel position (doubled by the grid) → 1st frame, then none. → `Profile::msaa_grid`, set by the games' front only. RADV + `rec6`: 0 → 26 new frames/s, 100 %; `DASH_NGPU_NOMSAAGRID=1` = grid off. ⚠ unseen 3 days: only `xd test --suite squelette` sees it, run it after any change in `ngpu_core/`, `native_gpu/`, `xenosrecomp/`, `runtime/` (`xd sync` reminds).
 
 ## NUI cadence (CAUSE 11, open)
 
