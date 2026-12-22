@@ -53,6 +53,13 @@ if(XD_NATIVE_GPU)
         ${XD_ROOT}/native_gpu/src/vk_backend.cpp ${XD_SHADER_CACHE})
     set_source_files_properties(${XD_SHADER_CACHE} PROPERTIES
         INCLUDE_DIRECTORIES "${XD_ROOT}/ngpu_core/profiles/skate1")
+    # Jeu Kinect : shaders de sa bibliotheque NUI traduits a part (etape shaders, native/nui_front.cpp).
+    get_filename_component(XD_NUI_SHADER_DIR "${XD_SHADER_CACHE}" DIRECTORY)
+    if(EXISTS "${XD_NUI_SHADER_DIR}/nui/nui_shader_cache.cpp")
+        set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/native/nui_front.cpp PROPERTIES
+            COMPILE_DEFINITIONS XD_NUI_SHADERS=1 INCLUDE_DIRECTORIES "${XD_NUI_SHADER_DIR}/nui"
+            OBJECT_DEPENDS "${XD_NUI_SHADER_DIR}/nui/nui_shader_cache.cpp")
+    endif()
 endif()
 
 add_executable(@NAME@ ${GAME_SOURCES})

@@ -190,6 +190,7 @@ struct DeviceRec {
   uint8_t gpu_constants[2][256 * 16] = {};   // [0] sommets, [1] pixels : octets invites
   uint32_t gpu_first[2] = {256, 256}, gpu_last[2] = {0, 0};   // plage de registres deja ecrits par cette voie
   uint64_t constant_sets = 0;
+  uint64_t resolves = 0;
   uint64_t dropped = 0;  // enregistrements abandonnes faute de Swap pour les emporter (borne memoire)
 };
 std::mutex g_rec_mutex;
@@ -343,13 +344,15 @@ const uint8_t* FindShaderContainer(uint64_t key) {
 
 // Microcode d'un shader absent du cache : conteneur ecrit dans le cache utilisateur (xd_profile::kMissingShaderDir) pour qu'une
 // reconstruction l'ajoute (boucle « jouer -> reconstruire », docs/jeux.md) ; le dessin correspondant est saute.
-void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t size) {
+// `sub` : sous-dossier (« nui » : cache des tampons de commandes de la NUI).
+void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t size, const char* sub = "") {
   if (!xd_profile::kMissingShaderDir[0]) return;
   std::error_code ec;
-  std::filesystem::create_directories(xd_profile::kMissingShaderDir, ec);
+  const std::filesystem::path dir = std::filesystem::path(xd_profile::kMissingShaderDir) / sub;
+  std::filesystem::create_directories(dir, ec);
   char name[64];
   std::snprintf(name, sizeof(name), "%016llX_%s.bin", static_cast<unsigned long long>(hash), pixel ? "ps" : "vs");
-  const std::filesystem::path path = std::filesystem::path(xd_profile::kMissingShaderDir) / name;
+  const std::filesystem::path path = dir / name;
   if (std::filesystem::file_size(path, ec) == size && !ec) return;     // autre taille : fichier tronque, a refaire
   // nom definitif une fois complet : un fichier tronque (jeu tue, disque plein) ferait echouer toutes les reconstructions
   const std::string part = path.string() + ".part";
@@ -393,7 +396,7 @@ std::unordered_map<uint64_t, uint64_t> g_vs_masked;   // cle masquee -> cle d'or
 // `physical` : adresse de la partie physique quand le jeu la tient a part du conteneur (objet construit en place : conteneur copie
 // dans l'objet, microcode alloue ailleurs) ; 0 : elle suit la partie virtuelle du conteneur.
 void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t physical = 0) {
-  if (!object || !container || (RT_LOAD_U32(container) & 0xFFFFFFFE) != 0x102A1100) return;
+  if (!object || !container || (RT_LOAD_U32(container) & 0xFFFFFFEE) != 0x102A1100) return;   // bit 4 : informations de debogage (bibliotheque NUI)
   const bool pixel = !(RT_LOAD_U32(container) & 1);
   const uint32_t virtual_size = RT_LOAD_U32(container + 4);
   const uint32_t physical_size = RT_LOAD_U32(container + 8);
@@ -421,14 +424,13 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   };
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   g_objects[object] = {known ? hash : 0, physical_size};
-  if (known && (RT_LOAD_U32(container) & 1)) {
+  const bool nui = XdNuiShaderKnown(hash);   // aussi traduit pour les tampons de commandes de la NUI (nui_front.cpp)
+  if ((known || nui) && (RT_LOAD_U32(container) & 1)) {
     const uint8_t* bytes = base + microcode;
     g_vs_masked.emplace(MaskedUcodeKey(std::vector<uint8_t>(bytes, bytes + size)), hash);
   }
-  if (known) {
-    if (!g_containers.count(hash)) g_containers.emplace(hash, whole());
-    return;
-  }
+  if ((known || nui) && !g_containers.count(hash)) g_containers.emplace(hash, whole());
+  if (known) return;
   if (g_missing_logged.insert(hash).second) {
     RTLOG_WARN("native_gpu: {} shader {:016X} not in the shader cache (object {:08X}) : draw skipped, microcode written to {}",
                 pixel ? "pixel" : "vertex", hash, object, xd_profile::kMissingShaderDir);
@@ -443,7 +445,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
 void OnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) {
   if (!object || !physical) return;
   for (uint32_t off = 8; off <= 1024; off += 4) {
-    if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+    if ((RT_LOAD_U32(object + off) & 0xFFFFFFEE) == 0x102A1100) {
       OnShaderCreate(base, object, object + off, physical);
       return;
     }
@@ -1079,8 +1081,23 @@ std::atomic<uint64_t> g_diag_block_us{0};
 const bool g_diag_on = std::getenv("DASH_NGPU_DIAG") != nullptr;
 double MsSince(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
 
+// Destinations ecrites en memoire invitee par le noyau NUI depuis l'image precedente : une texture resolue que ce moteur-ci tiendrait pour
+// la meme adresse (passes de la NUI vues a l'enregistrement de ses tampons) masquerait la memoire.
+std::mutex g_nui_written_mutex;
+std::set<uint32_t> g_nui_written;
+void ForgetNuiWritten() {
+  std::set<uint32_t> written;
+  {
+    std::lock_guard<std::mutex> lock(g_nui_written_mutex);
+    written.swap(g_nui_written);
+  }
+  for (uint32_t address : written) g_renderer->ForgetResolved(address);
+  if (!written.empty()) g_renderer->GuestMemoryWritten();
+}
+
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
+  ForgetNuiWritten();
   g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
   g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
@@ -1253,7 +1270,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
       if (g_objects.count(object)) continue;
     }
     for (uint32_t off = 8; off <= 1024; off += 4) {
-      if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+      if ((RT_LOAD_U32(object + off) & 0xFFFFFFEE) == 0x102A1100) {
         OnShaderCreate(base, object, object + off, RT_LOAD_U32(object + xd_profile::kShader_physical_ptr));
         break;
       }
@@ -1283,7 +1300,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
                     RT_LOAD_U32(object + 16), RT_LOAD_U32(object + 20), g_objects.size());
         std::string dump;
         for (uint32_t off = 0; off <= 1024; off += 4) {
-          if ((RT_LOAD_U32(object + off) & 0xFFFFFFFE) == 0x102A1100) {
+          if ((RT_LOAD_U32(object + off) & 0xFFFFFFEE) == 0x102A1100) {
             RTLOG_WARN("native_gpu: object {:08X} holds a shader container at +{}, physical pointer {:08X}", object, off,
                         uint32_t(RT_LOAD_U32(object + xd_profile::kShader_physical_ptr)));
             break;
@@ -1453,6 +1470,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.dest_y = int32_t(RT_LOAD_U32(dest_point + 4));
       }
       call.clear_depth = float(before.f1.f64);
+      ++g_cur->resolves;
       const size_t snapshot = SnapshotState(base);
       g_cur->recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
       // Texture de destination (r8 en disposition interne, r6 sinon) : sa constante de fetch (+28 de l'objet D3D) donne l'endianness
@@ -1663,6 +1681,40 @@ uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex,
   }
   *known = g_known.count(key) != 0;
   return key;
+}
+
+const uint8_t* XdFrontShaderContainer(uint64_t key) { return FindShaderContainer(key); }
+
+uint64_t XdFrontMaskedShaderKey(const uint8_t* ucode_be, uint32_t dwords) {
+  const uint64_t masked = MaskedUcodeKey(std::vector<uint8_t>(ucode_be, ucode_be + size_t(dwords) * 4));
+  std::lock_guard<std::mutex> lock(g_shader_mutex);
+  const auto it = g_vs_masked.find(masked);
+  return it == g_vs_masked.end() ? 0 : it->second;
+}
+
+void XdFrontDumpNuiShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container) {
+  DumpMissingShader(key, !vertex, container.data(), container.size(), "nui");
+}
+
+// Etat de depart d'un tampon rejoue : l'ombre du peripherique qui l'a enregistre (sans Swap, avec des Resolve), comme le front de dashnui ;
+// a defaut celle du peripherique de l'appel.
+void XdFrontCanonicalState(uint8_t* base, uint32_t device, uint8_t* state) {
+  {
+    std::lock_guard<std::mutex> lock(g_rec_mutex);
+    uint64_t resolves = 0;
+    for (const auto& [address, rec] : g_recs)
+      if (!rec->swaps && rec->resolves > resolves) {
+        resolves = rec->resolves;
+        device = address;
+      }
+  }
+  xenos::Canonicalize(Layout(), base + device, state);
+}
+
+void XdFrontGuestWritten(uint32_t address, uint32_t size) {
+  if (g_watcher) g_watcher->Written(address, size);
+  std::lock_guard<std::mutex> lock(g_nui_written_mutex);
+  g_nui_written.insert(address & 0x1FFFF000);
 }
 
 void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container) {

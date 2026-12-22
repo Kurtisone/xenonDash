@@ -56,6 +56,7 @@ endif()
 add_library(ngpu_core STATIC
   src/renderer.cpp
   src/device.cpp
+  src/nui_commands.cpp
 )
 target_include_directories(ngpu_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${NGPU_XXHASH_DIR})
 target_compile_features(ngpu_core PUBLIC cxx_std_20)

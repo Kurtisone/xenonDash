@@ -393,7 +393,8 @@ def containers(buf):
             return
         flags, vsize, psize = struct.unpack_from(">III", buf, i)
         size = vsize + psize
-        if ((flags & 0xFFFFFF00) == 0x102A1100 and flags & 0xFE == 0 and 0 < size <= n - i and size < 0x400000
+        # bit 0 : vertex shader ; bit 4 : informations de debogage (chemin du .updb), meme disposition (bibliotheque NUI des jeux Kinect)
+        if (flags & 0xFFFFFFEE == 0x102A1100 and 0 < size <= n - i and size < 0x400000
                 and 0x24 in struct.unpack_from(">III", buf, i + 12)):
             yield i, bytes(buf[i:i + size])
             i += size
@@ -407,7 +408,17 @@ def complete_container(data):
     if len(data) < 0x28:
         return False
     flags, vsize, psize = struct.unpack_from(">III", data)
-    return flags & 0xFFFFFFFE == 0x102A1100 and vsize + psize == len(data)
+    return flags & 0xFFFFFFEE == 0x102A1100 and vsize + psize == len(data)
+
+
+def container_microcode(data):
+    """Microcode seul d'un conteneur (la partie physique commence par les constantes litterales des vertex shaders)."""
+    vsize, = struct.unpack_from(">I", data, 4)
+    offset, = struct.unpack_from(">I", data, 0x18)
+    if offset + 8 > vsize:
+        return b""
+    start, size = struct.unpack_from(">II", data, offset)
+    return data[vsize + start:vsize + start + size]
 
 
 # --- microcode brut (tableaux litteraux du code du jeu, sans en-tete de conteneur) ---------------------------------------------
@@ -521,6 +532,8 @@ def main():
             return
         seen.add(d)
         kind = "ps" if (data[3] & 1) == 0 else "vs"
+        if data[3] & 0x10:   # XenosRecomp ne connait que 0x102A1100/01 ; le reste de l'en-tete est identique (cf. dash_shaders.py)
+            data = data[:3] + bytes((data[3] & 1,)) + data[4:]
         with open(os.path.join(out, f"{tag}_{d[:16]}_{kind}.bin"), "wb") as f:
             f.write(data)
         stats[tag] += 1
@@ -531,7 +544,7 @@ def main():
     ucodes = set()
     for _, data in containers(img):
         emit(data, "image")
-        ucodes.add(data[struct.unpack_from(">I", data, 4)[0]:])
+        ucodes.add(container_microcode(data))
     # microcode brut dans l'image (shaders inline du jeu, sans conteneur : evite de les attendre d'une partie)
     for off, kind, dwords in raw_microcode(img):
         ucode = img[off:off + dwords * 4]

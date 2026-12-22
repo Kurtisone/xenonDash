@@ -22,6 +22,17 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
 void XdFrontOnSwap(uint8_t* base, uint32_t device);
 // Rappel InsertCallback du peripherique `device` : rend et relit son travail (peripherique sans Swap, NUI) avant le rappel.
 void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);
+// Tampon de commandes enregistre rejoue par la bibliotheque NUI d'un jeu Kinect (RunCommandBufferAsync) : nui_front.cpp.
+void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
+// NuiSkeletonGetNextFrame du jeu : journal du suivi.
+void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);
+bool XdNuiShaderKnown(uint64_t key);   // cle presente dans le cache de shaders NUI
+// Services de front.cpp pour nui_front.cpp.
+const uint8_t* XdFrontShaderContainer(uint64_t key);                              // conteneur du jeu (grand boutisme) ou nul
+uint64_t XdFrontMaskedShaderKey(const uint8_t* ucode_be, uint32_t dwords);        // vertex shader reecrit par D3D -> cle d'origine, 0 sinon
+void XdFrontDumpNuiShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container);   // missing_shaders/nui/, prochaine reconstruction
+void XdFrontCanonicalState(uint8_t* base, uint32_t device, uint8_t* state);       // ombre canonique du peripherique d'enregistrement NUI
+void XdFrontGuestWritten(uint32_t address, uint32_t size);                        // memoire invitee ecrite par l'hote : textures a relire
 void XdFrontResolveNest(int delta);   // appel de la fonction Resolve publique en cours (l'appel interne imbrique n'est pas compte)
 bool XdFrontResolveNested();
 // Un shader vient d'etre construit par la XDK : `object` (resultat) et `container` (conteneur 0x102A11xx) pour le registre de shaders.

@@ -31,6 +31,26 @@
 #include "xd_front.h"
 
 namespace ngpu {
+// Conteneur de shader (format D3D, grand boutisme) d'un microcode charge en ligne : partie virtuelle = en-tete (0x24), structure Shader,
+// champs du type, 16 interpolateurs TexCoord k <-> registre k (meme nommage cote sommets et pixels : le lien se fait par nom) ;
+// partie physique = le microcode. Sans table de constantes ni element de sommet : XenosRecomp lit les vfetch dans le microcode
+// (XENOS_RECOMP_NGPU, xeRawVertexFetch). Sorties pixel : COLOR0 seule.
+std::vector<uint8_t> BuildContainer(bool vertex, const uint8_t* ucode_be, uint32_t dwords) {
+  std::vector<uint32_t> w;   // mots du conteneur, ecrits ensuite en grand boutisme
+  const uint32_t fields = vertex ? 3 : 2;   // VS : field18, nombre d'elements, field20 ; PS : field18, sorties
+  const uint32_t shader_bytes = 6 * 4 + fields * 4 + 16 * 4;
+  const uint32_t virtual_size = 0x24 + shader_bytes, physical_size = dwords * 4;
+  w = {0x102A1100u | (vertex ? 1u : 0u), virtual_size, physical_size, 0x24, 0, 0, 0x24, 0, 0};
+  w.insert(w.end(), {0u, physical_size, 0u, 0xFF00u, 0u, 16u << 5});   // Shader : decalage physique, taille, ..., registre de position (aucun), ..., interpolateurs
+  if (vertex) w.insert(w.end(), {0u, 0u, 0u});
+  else w.insert(w.end(), {0u, 0x1u});   // field18, sorties : COLOR0
+  for (uint32_t k = 0; k < 16; ++k) w.push_back(k | (5u << 4) | (k << 8));   // usageIndex k, usage TexCoord (5), registre k
+  std::vector<uint8_t> out;
+  for (uint32_t v : w) for (int b = 24; b >= 0; b -= 8) out.push_back(uint8_t(v >> b));
+  out.insert(out.end(), ucode_be, ucode_be + size_t(dwords) * 4);
+  return out;
+}
+
 namespace {
 
 struct Reader {
@@ -90,26 +110,6 @@ void Run(Reader& r, const uint8_t* p, uint32_t words, int depth) {
 uint32_t ConstBase(uint32_t type) {
   static constexpr uint32_t kBase[5] = {0x4000, 0x4800, 0x4900, 0x4908, 0x2000};
   return type < 5 ? kBase[type] : 0;
-}
-
-// Conteneur de shader (format D3D, grand boutisme) d'un microcode charge en ligne : partie virtuelle = en-tete (0x24), structure Shader,
-// champs du type, 16 interpolateurs TexCoord k <-> registre k (meme nommage cote sommets et pixels : le lien se fait par nom) ;
-// partie physique = le microcode. Sans table de constantes ni element de sommet : XenosRecomp lit les vfetch dans le microcode
-// (XENOS_RECOMP_NGPU, xeRawVertexFetch). Sorties pixel : COLOR0 seule.
-std::vector<uint8_t> BuildContainer(bool vertex, const uint8_t* ucode_be, uint32_t dwords) {
-  std::vector<uint32_t> w;   // mots du conteneur, ecrits ensuite en grand boutisme
-  const uint32_t fields = vertex ? 3 : 2;   // VS : field18, nombre d'elements, field20 ; PS : field18, sorties
-  const uint32_t shader_bytes = 6 * 4 + fields * 4 + 16 * 4;
-  const uint32_t virtual_size = 0x24 + shader_bytes, physical_size = dwords * 4;
-  w = {0x102A1100u | (vertex ? 1u : 0u), virtual_size, physical_size, 0x24, 0, 0, 0x24, 0, 0};
-  w.insert(w.end(), {0u, physical_size, 0u, 0xFF00u, 0u, 16u << 5});   // Shader : decalage physique, taille, ..., registre de position (aucun), ..., interpolateurs
-  if (vertex) w.insert(w.end(), {0u, 0u, 0u});
-  else w.insert(w.end(), {0u, 0x1u});   // field18, sorties : COLOR0
-  for (uint32_t k = 0; k < 16; ++k) w.push_back(k | (5u << 4) | (k << 8));   // usageIndex k, usage TexCoord (5), registre k
-  std::vector<uint8_t> out;
-  for (uint32_t v : w) for (int b = 24; b >= 0; b -= 8) out.push_back(uint8_t(v >> b));
-  out.insert(out.end(), ucode_be, ucode_be + size_t(dwords) * 4);
-  return out;
 }
 
 void LoadShader(Reader& r, uint32_t type, const uint8_t* ucode, uint32_t dwords, bool immediate, uint32_t start = 0, uint32_t address = 0) {

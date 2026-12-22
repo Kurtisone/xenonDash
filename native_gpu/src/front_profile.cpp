@@ -48,6 +48,7 @@
 
 #include "device.h"
 #include "device_layout.h"
+#include "nui_commands.h"
 #include "parallel.h"
 #include "ngpu.h"
 #include "vk_backend.h"
@@ -86,6 +87,7 @@ namespace {
 
 using namespace ngpu;
 namespace ng = native_gpu;
+namespace nui = native_gpu::nui;
 
 // ---- une instance, un verrou ----
 struct ShaderObject {
@@ -1034,14 +1036,7 @@ static Front* g_nui_front = nullptr;
 // l'ecrit dans la memoire invitee ; ici le rendu est dans une texture hote : apres chaque Resolve venant de dashnui, la texture est relue
 // (soumission + attente, DASH_NGPU_NUIREADBACK=0 pour l'inhiber) et ecrite en memoire invitee, en pavage materiel, avec l'endianness de
 // la texture de destination. Hypothese : echelle de rendu 1 (sinon la relecture est refusee et comptee).
-struct NuiResolveInfo {
-  uint32_t flags = 0, dest = 0, pitch = 0, height = 0, x = 0, y = 0, rw = 0, rh = 0, endian = 2, format = 0xFF;
-  // Frontal PM4 : RB_COPY_DEST_INFO bits 13-15 (0 UNORM, 1 SNORM, 2 USCALED, 3 SSCALED, 4 UINT, 5 SINT) et echelle
-  // 2^(biais de la copie, bits 16-21 + biais de la cible, RB_COLOR_INFO bits 20-25) ; la cible hote garde la valeur du shader.
-  uint32_t number_type = 0;
-  float scale = 1.0f;
-  bool swap_red_blue = false;  // RB_COPY_DEST_INFO bit 24 (dashnui : 01034302, profondeur/joueur relue en .x par swizzle 0x60A)
-};
+using NuiResolveInfo = nui::CopyInfo;
 static NuiResolveInfo NuiInfoFrom(const uint8_t* base, const uint8_t* shadow, uint32_t tex, uint32_t flags, const ng::ResolveCall& call) {
   const xenos::DeviceState state{const_cast<uint8_t*>(shadow)};
   NuiResolveInfo info;
@@ -1082,423 +1077,7 @@ static void NuiDump(const NuiResolveInfo& i, int seq, const char* tag) {
     std::fclose(f);
   }
 }
-// ---- conversion d'un pixel de surface hote vers le format de destination d'une copie EDRAM (RB_COPY_DEST_INFO bits 7-12) ----
-// Le materiel de resolve convertit le format de la surface vers celui de la destination : ecrire le pixel hote tel quel deborde
-// quand la surface est plus large (16_16_16_16 -> 8_8_8_8 de dashnui : 8 octets ecrits pour 4, tampon de commande voisin ecrase).
-static float HalfToFloat(uint16_t h) {
-  const uint32_t s = uint32_t(h & 0x8000) << 16, e = (h >> 10) & 0x1F, m = h & 0x3FF;
-  uint32_t bits;
-  if (e == 0) {
-    if (!m) bits = s;
-    else {  // denormal
-      int ex = -1;
-      uint32_t mm = m;
-      do { ++ex; mm <<= 1; } while (!(mm & 0x400));
-      bits = s | uint32_t(127 - 15 - ex) << 23 | (mm & 0x3FF) << 13;
-    }
-  } else if (e == 31) bits = s | 0x7F800000u | m << 13;
-  else bits = s | (e + 112) << 23 | m << 13;
-  float f;
-  std::memcpy(&f, &bits, 4);
-  return f;
-}
-static uint16_t FloatToHalf(float f) {
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  const uint32_t s = (x >> 16) & 0x8000;
-  const int32_t e = int32_t((x >> 23) & 0xFF) - 127 + 15;
-  uint32_t m = x & 0x7FFFFF;
-  if (((x >> 23) & 0xFF) == 0xFF) return uint16_t(s | 0x7C00 | (m ? 0x200 : 0));
-  if (e >= 31) return uint16_t(s | 0x7C00);
-  if (e <= 0) {
-    if (e < -10) return uint16_t(s);
-    m |= 0x800000;
-    const uint32_t shift = uint32_t(14 - e);
-    return uint16_t(s | ((m + (1u << (shift - 1))) >> shift));
-  }
-  return uint16_t(s | uint32_t(e) << 10 | ((m + 0x1000) >> 13));
-}
-// Pixel hote -> 4 composantes (faux : format hote non pris en charge).
-static bool HostPixel(plume::RenderFormat f, const uint8_t* p, float v[4]) {
-  v[0] = v[1] = v[2] = 0.0f;
-  v[3] = 1.0f;
-  auto u16 = [&](int i) { uint16_t x; std::memcpy(&x, p + 2 * i, 2); return x; };
-  auto f32 = [&](int i) { float x; std::memcpy(&x, p + 4 * i, 4); return x; };
-  using F = plume::RenderFormat;
-  switch (f) {
-    case F::R8_UNORM: v[0] = p[0] / 255.0f; return true;
-    case F::R8G8_UNORM: for (int i = 0; i < 2; ++i) v[i] = p[i] / 255.0f; return true;
-    case F::R8G8B8A8_UNORM: for (int i = 0; i < 4; ++i) v[i] = p[i] / 255.0f; return true;
-    case F::B8G8R8A8_UNORM: v[0] = p[2] / 255.0f; v[1] = p[1] / 255.0f; v[2] = p[0] / 255.0f; v[3] = p[3] / 255.0f; return true;
-    case F::R16_FLOAT: v[0] = HalfToFloat(u16(0)); return true;
-    case F::R16_UNORM: v[0] = u16(0) / 65535.0f; return true;
-    case F::R16G16_FLOAT: for (int i = 0; i < 2; ++i) v[i] = HalfToFloat(u16(i)); return true;
-    case F::R16G16_UNORM: for (int i = 0; i < 2; ++i) v[i] = u16(i) / 65535.0f; return true;
-    case F::R16G16B16A16_FLOAT: for (int i = 0; i < 4; ++i) v[i] = HalfToFloat(u16(i)); return true;
-    case F::R16G16B16A16_UNORM: for (int i = 0; i < 4; ++i) v[i] = u16(i) / 65535.0f; return true;
-    case F::R32_FLOAT: v[0] = f32(0); return true;
-    case F::R32G32_FLOAT: for (int i = 0; i < 2; ++i) v[i] = f32(i); return true;
-    case F::R32G32B32A32_FLOAT: for (int i = 0; i < 4; ++i) v[i] = f32(i); return true;
-    default: return false;
-  }
-}
-// 4 composantes -> pixel au format de texture Xenos `format`, mots de 32 bits dans l'ordre de l'hote (composante 0 en bits de
-// poids faible), avant l'echange d'octets de la destination. Renvoie la taille (0 : format non pris en charge).
-static uint32_t DestPixel(uint32_t format, const float in[4], uint8_t out[16], uint32_t number_type = 0, float scale = 1.0f) {
-  float v[4];
-  for (int i = 0; i < 4; ++i) v[i] = in[i] * scale;
-  if (number_type & 0x100) std::swap(v[0], v[2]);  // echange rouge/bleu (bit 8 du type passe par NuiWriteBack)
-  number_type &= 7;
-  // Composante entiere sur `max` (2^n - 1) : normalisee (UNORM/SNORM) ou valeur entiere (SCALED/INT), signee en complement a deux.
-  auto un = [number_type](float x, float max) -> uint32_t {
-    if (std::isnan(x)) x = 0.0f;
-    const bool is_signed = number_type == 1 || number_type == 3 || number_type == 5;
-    const bool integer = number_type >= 2;
-    const float half = std::floor(max / 2.0f);
-    if (is_signed) {
-      const float r = integer ? std::min(std::max(std::nearbyint(x), -half - 1.0f), half) : std::nearbyint(std::min(std::max(x, -1.0f), 1.0f) * half);
-      return uint32_t(int32_t(r)) & uint32_t(max);
-    }
-    return integer ? uint32_t(std::min(std::max(std::nearbyint(x), 0.0f), max)) : uint32_t(std::min(std::max(x, 0.0f), 1.0f) * max + 0.5f);
-  };
-  auto put32 = [&](int i, uint32_t x) { std::memcpy(out + 4 * i, &x, 4); };
-  auto put16 = [&](int i, uint16_t x) { std::memcpy(out + 2 * i, &x, 2); };
-  switch (format) {
-    case 2: out[0] = uint8_t(un(v[0], 255)); return 1;                                                        // k_8
-    case 10: out[0] = uint8_t(un(v[0], 255)); out[1] = uint8_t(un(v[1], 255)); return 2;                      // k_8_8
-    case 6: put32(0, un(v[0], 255) | un(v[1], 255) << 8 | un(v[2], 255) << 16 | un(v[3], 255) << 24); return 4;  // k_8_8_8_8
-    case 24: put16(0, uint16_t(un(v[0], 65535))); return 2;                                                   // k_16
-    case 25: put32(0, un(v[0], 65535) | un(v[1], 65535) << 16); return 4;                                    // k_16_16
-    case 26: put32(0, un(v[0], 65535) | un(v[1], 65535) << 16); put32(1, un(v[2], 65535) | un(v[3], 65535) << 16); return 8;
-    case 30: put16(0, FloatToHalf(v[0])); return 2;                                                           // k_16_FLOAT
-    case 31: put32(0, FloatToHalf(v[0]) | uint32_t(FloatToHalf(v[1])) << 16); return 4;                       // k_16_16_FLOAT
-    case 32: put32(0, FloatToHalf(v[0]) | uint32_t(FloatToHalf(v[1])) << 16);                                 // k_16_16_16_16_FLOAT
-             put32(1, FloatToHalf(v[2]) | uint32_t(FloatToHalf(v[3])) << 16); return 8;
-    case 36: std::memcpy(out, v, 4); return 4;                                                                // k_32_FLOAT
-    case 37: std::memcpy(out, v, 8); return 8;                                                                // k_32_32_FLOAT
-    case 38: std::memcpy(out, v, 16); return 16;                                                              // k_32_32_32_32_FLOAT
-    default: return 0;
-  }
-}
-
-// Chemins rapides des copies relues (Pm4FlushCopies) : meme resultat que HostPixel + DestPixel pixel par pixel, par tables.
-// Composantes hote de 8 ou 16 bits (UNORM ou demi-flottant) ; order[i] = indice brut de la composante logique i.
-// Controle (DASH_NGPU_WBCHECK=1, Pm4FlushCopies) : chemin general force pour comparer les octets ecrits.
-static thread_local bool g_wb_slow = false;
-struct HostLayout {
-  uint32_t comps = 0, bits = 0;
-  bool is_float = false;
-  uint8_t order[4] = {0, 1, 2, 3};
-};
-static bool DescribeHost(plume::RenderFormat f, HostLayout& l) {
-  using F = plume::RenderFormat;
-  switch (f) {
-    case F::R8_UNORM: l = {1, 8, false, {0, 1, 2, 3}}; return true;
-    case F::R8G8_UNORM: l = {2, 8, false, {0, 1, 2, 3}}; return true;
-    case F::R8G8B8A8_UNORM: l = {4, 8, false, {0, 1, 2, 3}}; return true;
-    case F::B8G8R8A8_UNORM: l = {4, 8, false, {2, 1, 0, 3}}; return true;
-    case F::R16_FLOAT: l = {1, 16, true, {0, 1, 2, 3}}; return true;
-    case F::R16_UNORM: l = {1, 16, false, {0, 1, 2, 3}}; return true;
-    case F::R16G16_FLOAT: l = {2, 16, true, {0, 1, 2, 3}}; return true;
-    case F::R16G16_UNORM: l = {2, 16, false, {0, 1, 2, 3}}; return true;
-    case F::R16G16B16A16_FLOAT: l = {4, 16, true, {0, 1, 2, 3}}; return true;
-    case F::R16G16B16A16_UNORM: l = {4, 16, false, {0, 1, 2, 3}}; return true;
-    default: return false;
-  }
-}
-// Valeur d'une composante brute (expressions de HostPixel).
-static float HostComp(const HostLayout& l, uint32_t raw) {
-  return l.is_float ? HalfToFloat(uint16_t(raw)) : l.bits == 8 ? uint8_t(raw) / 255.0f : uint16_t(raw) / 65535.0f;
-}
-static uint32_t DestComponent(float x, uint32_t dest_bits, uint32_t number_type, float scale) {
-  const float in[4] = {x, 0.0f, 0.0f, 1.0f};
-  uint8_t out[16] = {};
-  DestPixel(dest_bits == 8 ? 2u : 24u, in, out, number_type, scale);
-  return dest_bits == 8 ? out[0] : uint32_t(out[0]) | uint32_t(out[1]) << 8;
-}
-// Table : composante brute -> composante entiere de destination (DestPixel k_8 / k_16), par format, type et echelle.
-static const std::vector<uint16_t>& ComponentLut(const HostLayout& l, uint32_t dest_bits, uint32_t number_type, float scale) {
-  static std::mutex mu;
-  static std::map<std::tuple<uint32_t, bool, uint32_t, uint32_t, float>, std::vector<uint16_t>> cache;
-  std::lock_guard<std::mutex> lock(mu);
-  auto& t = cache[{l.bits, l.is_float, dest_bits, number_type, scale}];
-  if (t.empty()) {
-    t.resize(size_t(1) << l.bits);
-    for (uint32_t r = 0; r < t.size(); ++r) t[r] = uint16_t(DestComponent(HostComp(l, r), dest_bits, number_type, scale));
-  }
-  return t;
-}
-// Format de destination entier composante par composante : nombre de composantes et bits (0 : autre format).
-static uint32_t IntegerDest(uint32_t format, uint32_t& bits) {
-  switch (format) {
-    case 2: bits = 8; return 1;
-    case 10: bits = 8; return 2;
-    case 6: bits = 8; return 4;
-    case 24: bits = 16; return 1;
-    case 25: bits = 16; return 2;
-    case 26: bits = 16; return 4;
-    default: return 0;
-  }
-}
-// Copie vers un format entier par tables. Faux : format hote ou de destination non couvert (chemin general).
-static bool WriteBackInteger(const NuiResolveInfo& info, const uint8_t* data, uint32_t w, uint32_t h, plume::RenderFormat fmt, uint32_t bpp,
-                             bool swap, uint8_t* mem) {
-  HostLayout l;
-  uint32_t dest_bits = 0;
-  const uint32_t dest_comps = IntegerDest(info.format, dest_bits);
-  if (!dest_comps || !DescribeHost(fmt, l) || bpp != l.comps * l.bits / 8) return false;
-  const uint32_t nt = info.number_type & 7;
-  const std::vector<uint16_t>& lut = ComponentLut(l, dest_bits, nt, info.scale);
-  // Composante de destination j <- composante logique (rouge/bleu echanges si `swap`) <- indice brut ou constante (0, alpha 1).
-  int src[4];
-  uint32_t constant[4];
-  for (uint32_t j = 0; j < dest_comps; ++j) {
-    const uint32_t logical = swap && j == 0 ? 2 : swap && j == 2 ? 0 : j;
-    src[j] = logical < l.comps ? int(l.order[logical]) : -1;
-    constant[j] = DestComponent(logical == 3 ? 1.0f : 0.0f, dest_bits, nt, info.scale);
-  }
-  const uint32_t dbpp = dest_comps * dest_bits / 8;
-  const uint32_t log2bpp = dbpp == 1 ? 0 : dbpp == 2 ? 1 : dbpp == 4 ? 2 : 3;
-  // Par rangee : pixels de destination contigus, ordre d'octets de la destination en un bloc (meme regle que StoreSwapped), puis
-  // dispersion par plages contigues de la memoire pavee (xenos::TiledRun).
-  const uint32_t x_end = std::min(info.x + info.rw, w);
-  if (x_end <= info.x) return true;
-  const uint32_t count = x_end - info.x;
-  const uint32_t run = xenos::TiledRun(log2bpp);
-  const uint32_t rows = info.y < h ? std::min(info.rh, h - info.y) : 0;
-  ngpu_core::ParallelRows(rows, 16384u / std::max(count * dbpp, 1u) + 1, [&](uint32_t row0, uint32_t row1) {
-  thread_local std::vector<uint8_t> line_out;
-  line_out.resize(size_t(count) * dbpp + 16);
-  for (uint32_t row = row0; row < row1; ++row) {
-    const uint32_t py = info.y + row;
-    const uint8_t* line = data + size_t(py) * w * bpp;
-    uint8_t* o = line_out.data();
-    for (uint32_t px = info.x; px < x_end; ++px, o += dbpp) {
-      const uint8_t* q = line + size_t(px) * bpp;
-      for (uint32_t j = 0; j < dest_comps; ++j) {
-        uint32_t v;
-        if (src[j] < 0) v = constant[j];
-        else if (l.bits == 8) v = lut[q[src[j]]];
-        else {
-          uint16_t raw;
-          std::memcpy(&raw, q + 2 * src[j], 2);
-          v = lut[raw];
-        }
-        if (dest_bits == 8) o[j] = uint8_t(v);
-        else {
-          o[2 * j] = uint8_t(v);
-          o[2 * j + 1] = uint8_t(v >> 8);
-        }
-      }
-    }
-    if (dbpp >= 4) xenos::SwapEndian(line_out.data(), size_t(count) * dbpp, info.endian);
-    else if (dbpp == 2 && info.endian == 1) xenos::SwapEndian(line_out.data(), size_t(count) * 2, 1);
-    uint32_t px = info.x;
-    const uint8_t* b = line_out.data();
-    for (; px < x_end && px % run; ++px, b += dbpp)
-      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), b, dbpp);
-    for (; px + run <= x_end; px += run, b += size_t(run) * dbpp)
-      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), b, size_t(run) * dbpp);
-    for (; px < x_end; ++px, b += dbpp)
-      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), b, dbpp);
-  }
-  });
-  return true;
-}
-
-// Relit la destination d'un Resolve (texture hote du noyau, echelle 1) et l'ecrit dans la memoire invitee, en pavage materiel, avec
-// l'endianness de la destination. Appelee avec g.mutex tenu. Renvoie false si la relecture est refusee.
-// Diagnostic (DASH_NGPU_NUICMDLOG=2) : octets non nuls et plus grande composante de la derniere surface relue.
-static uint64_t g_nui_host_nonzero = 0;
-static float g_nui_host_max = 0.0f;
-static char g_nui_host_box[96] = "";  // diagnostic : rectangle des pixels hote non nuls et taille de la relecture
-static std::atomic<uint64_t> g_wb_total_us{0}, g_wb_worst_us{0}, g_wb_refused{0}, g_wb_done{0};
-static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
-                             uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0);
-static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
-  if (!info.dest || !info.pitch || !info.height) return false;
-  const auto t0 = std::chrono::steady_clock::now();
-  std::vector<uint8_t> data;
-  uint32_t w = 0, h = 0;
-  plume::RenderFormat fmt = plume::RenderFormat::UNKNOWN;
-  uint32_t bpp = 0;
-  float sx = 1, sy = 1;
-  if (!g.core->renderer().ReadResolvedNow(info.dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
-    ++g_wb_refused;
-    if (trace && g_wb_refused <= 8) std::fprintf(stderr, "[nui-resolve] #%d relecture refusee (format hote %d, echelle %g)\n", n, int(fmt), sx);
-    return false;
-  }
-  return NuiWriteBackFrom(info, data, w, h, fmt, bpp, n, trace, t0);
-}
-// Conversion au format de la destination et ecriture en memoire invitee de pixels hote deja relus (immediat ou differe).
-static bool NuiWriteBackFrom(const NuiResolveInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
-                             uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0) {
-  auto& total_us = g_wb_total_us;
-  auto& worst_us = g_wb_worst_us;
-  auto& refused = g_wb_refused;
-  auto& done = g_wb_done;
-  if (trace && n < 24) std::fprintf(stderr, "[nui-resolve] #%d hote : format %d, %u octets/pixel, %ux%u\n", n, int(fmt), bpp, w, h);
-  static const bool host_stats = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '2'; }();
-  g_nui_host_nonzero = 0;
-  g_nui_host_max = 0.0f;
-  if (host_stats) for (uint8_t b : data) g_nui_host_nonzero += b != 0;
-  if (host_stats && bpp) {
-    uint32_t x0 = w, y0 = h, x1 = 0, y1 = 0;
-    for (uint32_t y = 0; y < h; ++y)
-      for (uint32_t x = 0; x < w; ++x) {
-        const uint8_t* q = data.data() + (size_t(y) * w + x) * bpp;
-        bool nz = false;
-        for (uint32_t k = 0; k < bpp; ++k) nz |= q[k] != 0;
-        if (nz) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
-      }
-    std::snprintf(g_nui_host_box, sizeof g_nui_host_box, "hote %ux%u, non nuls x %u-%u y %u-%u", w, h, x0, x1, y0, y1);
-  }
-  for (size_t k = 0; host_stats && k + bpp <= data.size(); k += bpp) {
-    float v[4];
-    if (!HostPixel(fmt, data.data() + k, v)) break;
-    for (float c : v) if (c == c) g_nui_host_max = std::max(g_nui_host_max, std::fabs(c));
-  }
-  uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(info.dest);
-  // k_DXT3A_AS_1_1_1_1 (61) : masque d'un bit par composante en blocs 4x4 de 8 octets (decodage : xenos::ExpandDXT3AAs1111) ;
-  // pas et hauteur de la copie en blocs. Composante source >= 0,5 -> 1 (copies RB_COPY_CONTROL 0x00200000 de dashnui : masque
-  // de la surface 160x120 qu'echantillonnent les passes suivantes).
-  if (info.format == 61) {
-    float v[4];
-    if (!HostPixel(fmt, data.data(), v)) return false;
-    static const bool fast61 = [] { const char* e = std::getenv("DASH_NGPU_WBFAST"); return !(e && e[0] == '0'); }();
-    HostLayout l;
-    if (fast61 && !g_wb_slow && DescribeHost(fmt, l) && bpp == l.comps * l.bits / 8 && l.bits == 8) {
-      // Composante logique i >= 0,5 (HostComp, meme test que ci-dessous) par table ; absente : 0 -> 0, alpha 1 -> 1.
-      static const std::array<uint8_t, 256> half = [] {
-        std::array<uint8_t, 256> t{};
-        for (uint32_t r = 0; r < 256; ++r) t[r] = uint8_t(r / 255.0f >= 0.5f);
-        return t;
-      }();
-      // Ordre des bits : rouge 1, vert 2, bleu 4, alpha 8, apres l'echange rouge/bleu des cibles 8888 (comme ci-dessous).
-      int src[4];
-      for (uint32_t c = 0; c < 4; ++c) {
-        const uint32_t logical = fmt == plume::RenderFormat::R8G8B8A8_UNORM && (c == 0 || c == 2) ? 2 - c : c;
-        src[c] = logical < l.comps ? int(l.order[logical]) : logical == 3 ? -2 : -1;
-      }
-      for (uint32_t by = 0; by < info.rh; ++by) {
-        for (uint32_t bx = 0; bx < info.rw; ++bx) {
-          uint64_t bits = 0;
-          for (uint32_t i = 0; i < 16; ++i) {
-            const uint32_t px = (info.x + bx) * 4 + i % 4, py = (info.y + by) * 4 + i / 4;
-            if (px >= w || py >= h) continue;
-            const uint8_t* q = data.data() + (size_t(py) * w + px) * bpp;
-            uint64_t nibble = 0;
-            for (uint32_t c = 0; c < 4; ++c)
-              nibble |= uint64_t(src[c] >= 0 ? half[q[src[c]]] : src[c] == -2 ? 1u : 0u) << c;
-            bits |= nibble << (4 * i);
-          }
-          uint8_t block[8];
-          for (int k = 0; k < 8; ++k) block[k] = uint8_t(bits >> (8 * k));
-          xenos::SwapEndian(block, 8, info.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(info.x + bx), int32_t(info.y + by), info.pitch, 3), block, 8);
-        }
-      }
-      g.core->renderer().MarkLowRedMask(info.dest);
-      return true;
-    }
-    for (uint32_t by = 0; by < info.rh; ++by) {
-      for (uint32_t bx = 0; bx < info.rw; ++bx) {
-        uint64_t bits = 0;
-        for (uint32_t i = 0; i < 16; ++i) {
-          const uint32_t px = (info.x + bx) * 4 + i % 4, py = (info.y + by) * 4 + i / 4;
-          if (px >= w || py >= h) continue;
-          HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
-          // Cible 8888 copiee dans l'ordre memoire (Renderer::Resolve mode 3 : x = bleu) : composantes logiques retablies
-          // (masque de dashnui : joueur 1 rouge, 2 vert, 3 les deux ; la foret relit x + 2y + 4z + 8w).
-          if (fmt == plume::RenderFormat::R8G8B8A8_UNORM) std::swap(v[0], v[2]);
-          const uint64_t nibble = (v[0] >= 0.5f ? 1u : 0u) | (v[1] >= 0.5f ? 2u : 0u) | (v[2] >= 0.5f ? 4u : 0u) | (v[3] >= 0.5f ? 8u : 0u);
-          bits |= nibble << (4 * i);
-        }
-        uint8_t block[8];
-        for (int k = 0; k < 8; ++k) block[k] = uint8_t(bits >> (8 * k));
-        xenos::SwapEndian(block, 8, info.endian);
-        std::memcpy(mem + xenos::TiledOffset2D(int32_t(info.x + bx), int32_t(info.y + by), info.pitch, 3), block, 8);
-      }
-    }
-    g.core->renderer().MarkLowRedMask(info.dest);
-    return true;
-  }
-  // Taille du pixel de destination : celle du format de la copie (le pixel hote est converti) ; format inconnu : rien d'ecrit.
-  float probe[4] = {0, 0, 0, 1};
-  uint8_t scratch[16];
-  // Cible 8888 relue dans l'ordre memoire (Renderer::Resolve mode 3, value.bgra : rouge et bleu deja echanges) : l'ordre logique est
-  // retabli puis le bit d'echange de la copie (RB_COPY_DEST_INFO bit 24) applique -> echange si les deux different.
-  const bool swap = info.swap_red_blue != (fmt == plume::RenderFormat::R8G8B8A8_UNORM);
-  const uint32_t dbpp = DestPixel(info.format, probe, scratch, info.number_type | (swap ? 0x100u : 0u), info.scale);
-  if (!dbpp || !HostPixel(fmt, data.data(), probe)) {
-    ++refused;
-    static std::atomic<int> unknown{0};
-    if (trace && unknown++ < 8)
-      std::fprintf(stderr, "[nui-resolve] #%d destination %08X : format %u (hote %d) non converti, rien d'ecrit\n", n, info.dest, info.format, int(fmt));
-    return false;
-  }
-  // Region ecrite : le rectangle resolu, a partir du point de destination, dans la surface (pavage 32x32 au pas de la destination).
-  const uint32_t log2bpp = dbpp == 1 ? 0 : dbpp == 2 ? 1 : dbpp == 4 ? 2 : dbpp == 8 ? 3 : 4;
-  // Chemin direct : hote RGBA16F -> k_16_16_16_16_FLOAT (32) sans echelle ni echange = les 4 demi-flottants tels quels (le detour
-  // demi -> flottant -> demi est l'identite). L'essentiel des copies de dashnui (640x240, 4 x 320x120... : ~7 ms par tampon au banc).
-  static const bool wb_fast = [] { const char* e = std::getenv("DASH_NGPU_WBFAST"); return !(e && e[0] == '0'); }();
-  if (fmt == plume::RenderFormat::R16G16B16A16_FLOAT && info.format == 32 && info.scale == 1.0f && !swap && bpp == 8) {
-    const uint32_t rows16 = info.y < h ? std::min(info.rh, h - info.y) : 0;
-    ngpu_core::ParallelRows(rows16, 16384u / std::max(info.rw * 8, 1u) + 1, [&](uint32_t row0, uint32_t row1) {
-    for (uint32_t row = row0; row < row1; ++row) {
-      const uint32_t py = info.y + row;
-      const uint8_t* src = data.data() + size_t(py) * w * 8;
-      const uint32_t end = std::min(info.x + info.rw, w);
-      uint32_t px = info.x;
-      // Paires de pixels alignees : 16 octets contigus en memoire pavee (xenos::TiledRun(3)).
-      if (wb_fast && !g_wb_slow) {
-        if (px & 1) {
-          uint8_t pixel[8];
-          std::memcpy(pixel, src + size_t(px) * 8, 8);
-          xenos::SwapEndian(pixel, 8, info.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, 3), pixel, 8);
-          ++px;
-        }
-        for (; px + 2 <= end; px += 2) {
-          uint8_t pair[16];
-          std::memcpy(pair, src + size_t(px) * 8, 16);
-          xenos::SwapEndian(pair, 16, info.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, 3), pair, 16);
-        }
-      }
-      for (; px < end; ++px) {
-        uint8_t pixel[8];
-        std::memcpy(pixel, src + size_t(px) * 8, 8);
-        xenos::SwapEndian(pixel, 8, info.endian);
-        std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, 3), pixel, 8);
-      }
-    }
-    });
-  } else if (wb_fast && !g_wb_slow && WriteBackInteger(info, data.data(), w, h, fmt, bpp, swap, mem)) {
-  } else
-  for (uint32_t row = 0; row < info.rh && info.y + row < h; ++row) {
-    for (uint32_t col = 0; col < info.rw && info.x + col < w; ++col) {
-      const uint32_t px = info.x + col, py = info.y + row;
-      float v[4];
-      HostPixel(fmt, data.data() + (size_t(py) * w + px) * bpp, v);
-      uint8_t pixel[16];
-      DestPixel(info.format, v, pixel, info.number_type | (swap ? 0x100u : 0u), info.scale);
-      // Endianness : par mot de 32 bits des 4, 8 et 16 octets ; un pixel de 16 bits n'a que le cas 8in16 ; 8 bits : rien.
-      if (dbpp >= 4) xenos::SwapEndian(pixel, dbpp, info.endian);
-      else if (dbpp == 2 && info.endian == 1) std::swap(pixel[0], pixel[1]);
-      std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), info.pitch, log2bpp), pixel, dbpp);
-    }
-  }
-  const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
-  total_us += us;
-  uint64_t prev = worst_us.load();
-  while (us > prev && !worst_us.compare_exchange_weak(prev, us)) {}
-  const uint64_t k = ++done;
-  if (trace && k % 500 == 0)
-    std::fprintf(stderr, "[nui-cost] %llu resolves relus : moyenne %.2f ms, pire %.2f ms, refus %llu\n", (unsigned long long)k, total_us.load() / 1000.0 / k,
-                 worst_us.load() / 1000.0, (unsigned long long)refused.load());
-  return true;
-}
+static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace);  // plus bas (NuiHost)
 static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t flags, const ng::ResolveCall& resolve) {
   static const bool trace = std::getenv("DASH_NGPU_NUITRACE") != nullptr;
   static const bool readback = [] { const char* e = std::getenv("DASH_NGPU_NUIREADBACK"); return !e || std::strcmp(e, "0") != 0; }();
@@ -1586,360 +1165,6 @@ NGPU_HOOK(NGP_Resolve) {
 // DASH_NGPU_NUICMD=0 : desactive ; DASH_NGPU_NUICMDLOG=1 : bilan des premieres executions puis toutes les 300.
 namespace {
 
-struct Pm4Exec {
-  uint8_t* base = nullptr;
-  uint32_t cmdbuf = 0;        // adresse du tampon (traces)
-  uint8_t* state = nullptr;   // ombre canonique (kCanonicalStateSize octets)
-  uint64_t mask = ~0ull;      // SET_BIN_MASK_HI:LO
-  uint64_t select = ~0ull;    // SET_BIN_SELECT_HI:LO
-  uint32_t vs = 0, ps = 0;    // adresses physiques du microcode charge par IM_LOAD
-  bool vs_known = false, ps_known = false;  // faux apres IM_LOAD_IMMEDIATE (shader interne du D3D, sans objet)
-  uint32_t draws = 0, copies = 0, predicated = 0, unknown_shader = 0, immediate = 0, readback = 0, other_mode = 0;
-  bool trace_copies = false;
-  uint32_t coher_size = 0, exports = 0, export_bytes = 0;
-  bool exported = false;  // exports du dernier dessin (hors shaders internes) termines : ses plages de coherence suivantes sont a recopier
-  std::map<uint32_t, uint32_t> stream_end;  // flux d'export du dernier dessin : base -> fin (octets, base + compte x taille d'element)
-  std::map<uint32_t, uint32_t> unknown_ops;
-  std::map<uint32_t, uint32_t> unknown_microcode;
-  // Copies (Resolve) dont la relecture est differee : ecrites en memoire invitee, dans l'ordre, au premier besoin (Pm4FlushCopies).
-  struct PendingCopy {
-    NuiResolveInfo info;
-    ng::Renderer::QueuedRead read;
-  };
-  std::vector<PendingCopy> pending;
-  uint32_t flushes = 0;
-};
-
-double g_pm4_draw_ms = 0, g_pm4_wb_ms = 0;  // mesure DASH_NGPU_DIAG (ligne [ngpu-diag] nui)
-// Ecrit en memoire invitee, dans l'ordre, les copies differees : une seule soumission + attente du GPU pour toutes.
-// Copie dont la memoire ecrite equivaut a la cible hote (chemin direct RGBA16F -> 32 de NuiWriteBackFrom), destination entiere
-// depuis (0,0) : la texture resolue peut rester liee aux fetchs 2D de ce format (Renderer::KeepResolved). Essai, DASH_NGPU_PM4KEEP=1 (defaut : memoire).
-static bool NuiKeepable(const NuiResolveInfo& info, plume::RenderFormat fmt) {
-  static const bool keep = [] { const char* e = std::getenv("DASH_NGPU_PM4KEEP"); return e && e[0] == '1'; }();
-  return keep && fmt == plume::RenderFormat::R16G16B16A16_FLOAT && info.format == 32 && info.scale == 1.0f && !info.swap_red_blue &&
-         info.x == 0 && info.y == 0 && info.rw >= info.pitch && info.rh >= info.height;
-}
-// Mesure DASH_NGPU_DIAG : temps total des vidages de copies (attente GPU comprise) et des resolutions (Pm4Copy).
-double g_pm4_flush_total_ms = 0, g_pm4_resolve_ms = 0;
-struct DiagTimer {
-  double& acc;
-  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-  ~DiagTimer() { acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
-};
-void Pm4FlushCopies(Pm4Exec& x) {
-  if (x.pending.empty()) return;
-  DiagTimer flush_timer{g_pm4_flush_total_ms};
-  ng::Renderer& renderer = g.core->renderer();
-  renderer.WaitQueuedReads();
-  ++x.flushes;
-  std::vector<uint8_t> data;
-  for (Pm4Exec::PendingCopy& p : x.pending) {
-    const ng::Renderer::QueuedRead& r = p.read;
-    bool ok = false;
-    if (r.scale_x == 1.0f && r.scale_y == 1.0f) {
-      const uint8_t* m = static_cast<const uint8_t*>(r.buffer->map());
-      data.assign(m, m + size_t(r.width) * r.height * r.bytes_per_pixel);
-      r.buffer->unmap();
-      const auto w0 = std::chrono::steady_clock::now();
-      static const bool wb_check = std::getenv("DASH_NGPU_WBCHECK") != nullptr;
-      if (wb_check) {  // ancien chemin puis chemins rapides sur la meme destination : octets identiques attendus
-        const xenos::TextureBlock blk = xenos::GetTextureBlock(p.info.format);
-        const size_t n = size_t((p.info.pitch + 31) & ~31u) * ((p.info.height + 31) & ~31u) * (blk.bytes ? blk.bytes : 16u);
-        uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(p.info.dest);
-        std::vector<uint8_t> before(mem, mem + n), slow;
-        g_wb_slow = true;
-        NuiWriteBackFrom(p.info, data, r.width, r.height, r.format, r.bytes_per_pixel, -1, false, w0);
-        g_wb_slow = false;
-        slow.assign(mem, mem + n);
-        std::memcpy(mem, before.data(), n);
-        static std::atomic<uint64_t> checked{0}, differ{0};
-        ok = NuiWriteBackFrom(p.info, data, r.width, r.height, r.format, r.bytes_per_pixel, -1, false, w0);
-        const bool same = std::memcmp(mem, slow.data(), n) == 0;
-        if (!same && differ++ < 20) {
-          size_t first = 0;
-          while (first < n && mem[first] == slow[first]) ++first;
-          std::fprintf(stderr, "[wbcheck] DIFFERENCE hote %d -> format %u endian %u nombre %u echange %u echelle %g rect %ux%u pas %u : octet %zu/%zu "
-                       "rapide %02X%02X%02X%02X ancien %02X%02X%02X%02X\n", int(r.format), p.info.format, p.info.endian, p.info.number_type,
-                       p.info.swap_red_blue, p.info.scale, p.info.rw, p.info.rh, p.info.pitch, first, n, mem[first & ~3], mem[(first & ~3) + 1],
-                       mem[(first & ~3) + 2], mem[(first & ~3) + 3], slow[first & ~3], slow[(first & ~3) + 1], slow[(first & ~3) + 2], slow[(first & ~3) + 3]);
-        }
-        if (++checked % 2000 == 0) std::fprintf(stderr, "[wbcheck] %llu copies comparees, %llu differences\n",
-                                                (unsigned long long)checked.load(), (unsigned long long)differ.load());
-      } else
-        ok = NuiWriteBackFrom(p.info, data, r.width, r.height, r.format, r.bytes_per_pixel, -1, false, w0);
-      static const bool fmt_log = std::getenv("DASH_NGPU_NUIFMT") != nullptr;  // diagnostic : paires de formats des copies
-      if (fmt_log) {
-        static std::map<std::string, std::pair<uint64_t, double>> seen;
-        char k[160];
-        std::snprintf(k, sizeof k, "hote %d %ubpp %ux%u -> format %u endian %u nombre %u echange %u rect %ux%u pas %u dest %08X", int(r.format),
-                      r.bytes_per_pixel, r.width, r.height, p.info.format, p.info.endian, p.info.number_type, p.info.swap_red_blue, p.info.rw,
-                      p.info.rh, p.info.pitch, p.info.dest);
-        auto& [count, ms] = seen[k];
-        ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
-        if (++count == 300) std::fprintf(stderr, "[nui-fmt] %s %.3f ms\n", k, ms / count);
-      }
-      g_pm4_wb_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
-    }
-    if (!ok) continue;
-    ++x.readback;
-    NotifyHostWrite(p.info.dest, p.info.pitch * p.info.height * 16);
-    if (NuiKeepable(p.info, p.read.format)) renderer.KeepResolved(p.info.dest, 32u | (p.info.endian & 3u) << 8);
-    else renderer.ForgetResolved(p.info.dest);
-    renderer.GuestMemoryWritten();
-  }
-  x.pending.clear();
-}
-// Vrai si une constante de fetch (texture : base et mips ; sommets) recouvre la destination d'une copie differee (borne haute :
-// 16 octets par texel / pixel de copie). Une constante perimee ne fait que forcer une ecriture plus tot.
-bool DrawReadsPending(const Pm4Exec& x) {
-  if (x.pending.empty()) return false;
-  static const bool why = std::getenv("DASH_NGPU_FLUSHWHY") != nullptr;  // diagnostic : copie et lecteur de chaque attente forcee
-  const uint8_t* f = x.state + xenos::device::kFetchConstants;
-  const Pm4Exec::PendingCopy* hit = nullptr;
-  // Tailles exactes (DASH_NGPU_FLUSHEXACT=0 : bornes hautes de 16 octets par pixel) : copie = surface pavee de son format de
-  // destination (pas et hauteur alignes sur 32, dimensions comptees en blocs : majorant pour les formats compresses) ; lecteur =
-  // TextureByteSize de sa constante (couches empilees comprises). Les bornes hautes faisaient deborder une copie sur la texture
-  // voisine (160x60 16F a 1E347000 sur le lecteur 1E35F000) : attente GPU sans lecture reelle.
-  static const bool exact = [] { const char* e = std::getenv("DASH_NGPU_FLUSHEXACT"); return !(e && e[0] == '0'); }();
-  auto copy_bytes = [](const NuiResolveInfo& i) {
-    if (!exact) return i.pitch * i.height * 16;
-    const xenos::TextureBlock b = xenos::GetTextureBlock(i.format);
-    return ((i.pitch + 31) & ~31u) * ((i.height + 31) & ~31u) * (b.bytes ? b.bytes : 16u);
-  };
-  auto hits = [&x, &hit, &copy_bytes](uint32_t a, uint32_t n) {
-    for (const Pm4Exec::PendingCopy& p : x.pending) {
-      const uint32_t d = p.info.dest & 0x1FFFFFFF, e = d + copy_bytes(p.info);
-      if (a < e && d < a + n) {
-        hit = &p;
-        return true;
-      }
-    }
-    return false;
-  };
-  auto report = [&](const char* kind, uint32_t slot, const uint32_t* w) {
-    if (!why) return;
-    static std::mutex mu;
-    static std::map<std::string, uint64_t> seen;
-    char k[200];
-    std::snprintf(k, sizeof k, "%s slot %u copie %ux%u fmt %u dest %08X lecteur %08X %ux%u fmt %u dim %u empile %u", kind, slot, hit->info.pitch,
-                  hit->info.height, hit->info.format, hit->info.dest, w[1] & 0x1FFFF000, (w[2] & 0x1FFF) + 1, ((w[2] >> 13) & 0x1FFF) + 1,
-                  w[1] & 0x3F, (w[5] >> 9) & 3, (w[1] >> 10) & 1);
-    std::lock_guard<std::mutex> l(mu);
-    if (++seen[k] == 30) std::fprintf(stderr, "[flushwhy] %s\n", k);
-    static std::map<std::string, uint64_t> by_class;  // totaux par classe (format, empile, nombre de copies en attente)
-    static uint64_t total = 0;
-    char c[100];
-    std::snprintf(c, sizeof c, "%s fmt %u empile %u dim %u", kind, w[1] & 0x3F, (w[1] >> 10) & 1, (w[5] >> 9) & 3);
-    ++by_class[c];
-    if (++total % 3000 == 0) {
-      for (const auto& [name, n] : by_class) std::fprintf(stderr, "[flushwhy-classe] %s : %llu\n", name.c_str(), (unsigned long long)n);
-      std::fprintf(stderr, "[flushwhy-classe] total %llu\n", (unsigned long long)total);
-    }
-  };
-  for (uint32_t slot = 0; slot < 32; ++slot) {
-    uint32_t w[6];
-    for (int k = 0; k < 6; ++k) w[k] = ngpu::Be32(f + 24 * slot + 4 * k);
-    if ((w[0] & 3) == 2) {  // texture
-      const uint32_t width = (w[2] & 0x1FFF) + 1, height = ((w[2] >> 13) & 0x1FFF) + 1;
-      uint32_t n = std::max(4096u, std::min(width * height * 16, 64u << 20));
-      if (exact) {
-        const xenos::TextureFetch t = xenos::DecodeTextureFetch(xenos::DeviceState{x.state}, slot);
-        if (xenos::GetTextureBlock(t.format).bytes) n = std::max(4096u, std::min(xenos::TextureByteSize(t), 64u << 20));
-      }
-      if (hits(w[1] & 0x1FFFF000, n) || ((w[5] & 0x1FFFF000) && hits(w[5] & 0x1FFFF000, n))) {
-        // Lecteur que le renderer construit sur le GPU a partir des images resolues : aucune ecriture en memoire a attendre.
-        if (g.core->renderer().ServesFromResolved(xenos::DecodeTextureFetch(xenos::DeviceState{x.state}, slot))) continue;
-        report("texture", slot, w);
-        return true;
-      }
-    } else {
-      for (int k = 0; k < 6; k += 2)  // trois constantes de sommets de 2 mots
-        if ((w[k] & 3) == 3 && hits(w[k] & 0x1FFFFFFC, std::max(4u, ((w[k + 1] >> 2) & 0xFFFFFF) * 4))) {
-          const uint32_t v[6] = {0, w[k], 0, 0, 0, 0};
-          report("sommets", slot, v);
-          return true;
-        }
-    }
-  }
-  return false;
-}
-
-void Pm4WriteReg(uint8_t* st, uint32_t reg, uint32_t v) {
-  uint32_t off = 0;
-  if (reg >= 0x4000 && reg < 0x4400) off = xenos::device::kVertexConstants + 4 * (reg - 0x4000);
-  else if (reg >= 0x4400 && reg < 0x4800) off = xenos::device::kPixelConstants + 4 * (reg - 0x4400);
-  else if (reg >= 0x4800 && reg < 0x48C0) off = xenos::device::kFetchConstants + 4 * (reg - 0x4800);
-  else if (reg >= 0x4900 && reg < 0x4908) off = xenos::device::kVertexBoolConstants + 4 * (reg - 0x4900);  // VS 4 mots puis PS 4 mots
-  else if (reg >= 0x4908 && reg < 0x4928) off = xenos::device::kVertexLoopConstants + 4 * (reg - 0x4908);  // VS 16 puis PS 16
-  else off = xenos::RegisterOffset(reg);
-  if (off) ngpu::PutBe32(st + off, v);
-}
-// Registre de base d'un type de constante (SET_CONSTANT, LOAD_ALU_CONSTANT) : 0 ALU, 1 fetch, 2 booleens, 3 boucles, 4 registres.
-uint32_t Pm4ConstBase(uint32_t type) {
-  static constexpr uint32_t kBase[5] = {0x4000, 0x4800, 0x4900, 0x4908, 0x2000};
-  return type < 5 ? kBase[type] : 0;
-}
-
-// Export memoire : CP_COHER_SIZE (0x0A2F) puis CP_COHER_BASE (0x0A30) suivent chaque passe qui exporte (COHER_DEST_BASE_n,
-// 0x2006-0x200D) : le GPU est alors attendu et la plage [base, base + taille) recopiee des fenetres d'export dans la memoire invitee
-// (seulement elle : le reste des fenetres peut avoir ete modifie par le CPU depuis leur ouverture).
-// Un dessin a plusieurs flux d'export est suivi d'une plage par flux, separees par des dessins de synchronisation internes
-// (PS 5DA98975 de dashnui : 1E7B0000 + 28000 puis 1D780000 + 30000, la trame profondeur + joueur) : toutes sont recopiees.
-// Mesure DASH_NGPU_DIAG (ligne [ngpu-diag] nui) : temps cumule de FinishExports (soumission + attente GPU) et des recopies.
-double g_pm4_finish_ms = 0, g_pm4_copy_ms = 0;
-uint64_t g_pm4_copy_bytes = 0, g_pm4_flushes = 0, g_pm4_copies = 0;
-void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
-  Pm4WriteReg(x.state, reg, v);
-  if (reg == 0x0A2F) x.coher_size = v;
-  if (reg != 0x0A30) return;
-  Pm4FlushCopies(x);
-  ng::Renderer& renderer = g.core->renderer();
-  using dms = std::chrono::duration<double, std::milli>;
-  if (renderer.ExportsPending()) {
-    const auto f0 = std::chrono::steady_clock::now();
-    renderer.FinishExports();
-    g_pm4_finish_ms += dms(std::chrono::steady_clock::now() - f0).count();
-    x.exported = true;
-  } else if (!x.exported) {
-    return;
-  }
-  const auto c0 = std::chrono::steady_clock::now();
-  ++x.exports;
-  if (x.trace_copies) std::fprintf(stderr, "[nui-export] apres dessin #%u : %08X + %X\n", x.draws, v & 0x1FFFFFFF, x.coher_size);
-  // La plage de coherence statique peut ne couvrir que le premier emplacement d'un flux tournant (trame profondeur + joueur
-  // de dashnui : 0x30000 sur 4 x 0x30000, l'emplacement venant de l'index du vertex shader) : etendue au compte du flux.
-  const uint32_t base = v & 0x1FFFFFFF;
-  uint32_t size = x.coher_size;
-  if (auto it = x.stream_end.find(base); it != x.stream_end.end()) size = std::max(size, it->second - base);
-  size = std::min(size, 16u << 20);
-  for (uint32_t off = 0; off < size; off += 4096) {
-    const uint32_t n = std::min(4096u, size - off);
-    const uint8_t* src = renderer.ExportedBytes(base + off, n);
-    uint8_t* dst = runtime::system::kernel_memory()->TranslatePhysical(base + off);
-    if (src && dst) {
-      std::memcpy(dst, src, n);
-      x.export_bytes += n;
-      g_pm4_copy_bytes += n;
-      NotifyHostWrite(base + off, n);
-      renderer.GuestMemoryWritten();
-    }
-  }
-  g_pm4_copy_ms += dms(std::chrono::steady_clock::now() - c0).count();
-  if (x.trace_copies) {
-    // Mots de 16 bits gros-boutistes de la plage : non nuls et repartition modulo 4 (indice de joueur de la profondeur).
-    const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(base);
-    uint32_t nonzero = 0, mod[4] = {}, half[2] = {};
-    for (uint32_t k = 0; k + 2 <= size; k += 2) {
-      const uint32_t w = uint32_t(m[k]) << 8 | m[k + 1];
-      if (w) { ++nonzero; ++mod[w & 3]; }
-      if ((w & 3) == 1) ++half[(k >> 1) & 1];
-    }
-    if (size >= 0x28000) {
-      // Simulation du masque (PS 166C73E7, 160x120) : texel (2x, 2y) de la texture 320x240 k_16_16 en tuiles, mot haut, valeur mod 4.
-      uint32_t sim[4] = {};
-      for (uint32_t y = 0; y < 240; y += 2)
-        for (uint32_t xx = 0; xx < 320; xx += 2) {
-          const uint32_t o = uint32_t(xenos::TiledOffset2D(int32_t(xx), int32_t(y), 320, 2));
-          if (o + 2 > 0x4B000) continue;
-          ++sim[(uint32_t(m[o]) << 8 | m[o + 1]) & 3];
-        }
-      std::fprintf(stderr, "[nui-export] simulation du masque (tuiles, mot haut) mod 4 : %u %u %u %u\n", sim[0], sim[1], sim[2], sim[3]);
-    }
-    std::fprintf(stderr, "[nui-export] %08X : %u mots 16 bits non nuls, mod 4 : %u %u %u %u ; mod 1 en mot haut/bas %u/%u\n", base, nonzero, mod[0], mod[1], mod[2], mod[3], half[0], half[1]);
-  }
-}
-
-// Fenetres d'export des COHER_DEST_BASE_n du dessin : ouvertes une fois, remplies depuis la memoire invitee.
-void Pm4ExportWindows(Pm4Exec& x) {
-  const xenos::DeviceState st{x.state};
-  // Constantes de flux (eA) : x = 0x40000000 | adresse >> 2, y/z/w = 2^23 + index / format / compte (memExport de shader_common.h).
-  x.stream_end.clear();
-  for (uint32_t bank : {xenos::device::kVertexConstants, xenos::device::kPixelConstants})
-    for (uint32_t c = 0; c < 256; ++c) {
-      const uint8_t* k = x.state + bank + 16 * c;
-      const uint32_t sx = ngpu::Be32(k), sy = ngpu::Be32(k + 4), sz = ngpu::Be32(k + 8), sw = ngpu::Be32(k + 12);
-      if ((sx >> 30) != 1 || (sy >> 23) != 0x96 || (sz >> 23) != 0x96 || (sw >> 23) != 0x96) continue;
-      uint32_t log2 = 2;
-      switch ((sz >> 8) & 63) {
-        case 2: case 8: case 9: log2 = 0; break;
-        case 3: case 4: case 5: case 10: case 15: case 24: case 30: log2 = 1; break;
-        case 26: case 32: case 37: log2 = 3; break;
-        case 38: log2 = 4; break;
-        default: break;
-      }
-      const uint32_t b = (sx << 2) & 0x1FFFFFFF;
-      const uint64_t end = std::min<uint64_t>(uint64_t(b) + (uint64_t(sw & 0x7FFFFF) << log2), 0x20000000u);
-      uint32_t& e = x.stream_end[b];
-      e = std::max(e, uint32_t(end));
-    }
-  for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
-    const uint32_t b = st.Reg(r) & 0x1FFFFFFF;
-    if (!b) continue;
-    bool fresh = false;
-    uint8_t* window = g.core->renderer().ExportWindow(b, fresh);
-    if (window && fresh) {
-      const uint32_t n = std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - b);
-      std::memcpy(window, runtime::system::kernel_memory()->TranslatePhysical(b), n);
-    }
-  }
-}
-
-// Copie EDRAM -> memoire (RB_MODECONTROL = 6) : Resolve natif de la cible choisie, puis relecture dans la memoire invitee.
-void Pm4Copy(Pm4Exec& x) {
-  DiagTimer resolve_timer{g_pm4_resolve_ms};
-  const xenos::DeviceState st{x.state};
-  const uint32_t control = st.Reg(0x2318), dest_info = st.Reg(0x231B);  // RB_COPY_CONTROL, RB_COPY_DEST_INFO
-  const uint32_t source = control & 7;                                    // 0..3 cible couleur, 4 profondeur
-  ng::ResolveCall resolve;
-  resolve.state.data = x.state;
-  resolve.flags = (source == 4 ? 4u : 0u) | (control & 0x300);  // 0x100 / 0x200 : effacement couleur / profondeur apres la copie
-  resolve.color_target = source < 4 ? source : 0;
-  resolve.unscaled = true;
-  ++x.copies;
-  ++g.resolves;
-  g.core->renderer().Resolve(resolve);
-  static const bool defer = [] { const char* e = std::getenv("DASH_NGPU_NUIDEFER"); return !e || std::strcmp(e, "0") != 0; }();
-  NuiResolveInfo info;
-  info.flags = resolve.flags;
-  info.dest = st.Reg(0x2319) & 0xFFFFF000;
-  info.pitch = st.Reg(0x231A) & 0x3FFF;
-  info.height = (st.Reg(0x231A) >> 16) & 0x3FFF;
-  info.rw = info.pitch;
-  info.rh = info.height;
-  info.endian = dest_info & 7;
-  info.format = (dest_info >> 7) & 0x3F;
-  info.number_type = (dest_info >> 13) & 7;
-  info.swap_red_blue = (dest_info >> 24) & 1;
-  {
-    static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
-    const int32_t copy_bias = int32_t(dest_info << 10) >> 26;  // bits 16-21, signe
-    const int32_t target_bias = source < 4 ? int32_t(st.Reg(kColorInfo[source]) << 6) >> 26 : 0;  // bits 20-25, signe
-    info.scale = std::ldexp(1.0f, copy_bias + target_bias);
-  }
-  if (defer && !x.trace_copies && info.dest && info.pitch && info.height) {
-    Pm4Exec::PendingCopy p;
-    p.info = info;
-    if (g.core->renderer().QueueResolvedRead(info.dest, p.read)) {
-      x.pending.push_back(std::move(p));
-      return;
-    }
-  }
-  const bool ok = NuiWriteBack(info, -1, false);
-  if (ok) ++x.readback;
-  if (ok) NotifyHostWrite(info.dest, info.pitch * info.height * 16);  // borne haute (16 octets par pixel)
-  if (ok) g.core->renderer().ForgetResolved(info.dest);
-  if (ok) g.core->renderer().GuestMemoryWritten();
-  if (x.trace_copies) {
-    uint32_t nz = 0;
-    const uint8_t* m = runtime::system::kernel_memory()->TranslatePhysical(info.dest);
-    for (uint32_t k = 0; m && k < info.pitch * info.height; ++k) nz += ngpu::Be32(m + 4 * size_t(k)) != 0;
-    std::fprintf(stderr, "[nui-copy] #%u dest %08X %ux%u source %u controle %08X info %08X surface %08X couleur %08X %08X %08X %08X masque %08X : %s, %u mots non nuls (hote : %llu octets non nuls, max %g)\n", x.copies,
-                 info.dest, info.pitch, info.height, source, control, dest_info, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2003), st.Reg(0x2004),
-                 st.Reg(0x2005), st.Reg(xenos::reg::RB_COLOR_MASK), ok ? "relue" : "REFUSEE", nz, (unsigned long long)g_nui_host_nonzero, g_nui_host_max);
-    std::fprintf(stderr, "[nui-copy] #%u %s\n", x.copies, g_nui_host_box);
-  }
-}
-
 uint32_t MicrocodeObject(uint32_t address) {
   std::lock_guard<std::mutex> lock(g_microcode_mutex);
   const auto it = g_microcode.find(address);
@@ -1957,245 +1182,39 @@ std::string MicrocodeNearest(uint32_t address) {
   return b;
 }
 
-void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
-  if (!(x.mask & x.select)) {
-    ++x.predicated;
-    return;
-  }
-  const xenos::DeviceState st{x.state};
-  const uint32_t mode = st.Reg(0x2208) & 7;  // RB_MODECONTROL : 4 couleur+profondeur, 5 profondeur, 6 copie
-  if (mode == 6) return Pm4Copy(x);
-  if (DrawReadsPending(x)) Pm4FlushCopies(x);
-  if (mode != 4 && mode != 5) {
-    ++x.other_mode;
-    return;
-  }
-  const uint32_t prim = initiator & 0x3F, source = (initiator >> 6) & 3, count = initiator >> 16;
-  const bool idx32 = (initiator >> 11) & 1;
-  if (!x.vs_known || !x.vs || (mode == 4 && x.ps && !x.ps_known)) {
-    ++x.immediate;  // shader interne (IM_LOAD_IMMEDIATE)
-    return;
-  }
-  const uint32_t vs_obj = MicrocodeObject(x.vs);
-  if (!vs_obj) {
-    ++x.unknown_shader;
-    ++x.unknown_microcode[x.vs];
-    return;
-  }
-  uint32_t ps_obj = 0;
-  if (mode == 4 && x.ps) {
-    ps_obj = MicrocodeObject(x.ps);
-    if (!ps_obj) {
-      ++x.unknown_shader;
-      ++x.unknown_microcode[x.ps];
-      return;
+// Ce que l'executeur commun (ngpu_core/src/nui_commands.h) demande au Dashboard : front courant (g), memoire, objets shader D3D.
+class NuiHost final : public nui::Host {
+ public:
+  const uint8_t* base = nullptr;
+  ng::Renderer& renderer() override { return g.core->renderer(); }
+  uint8_t* Translate(uint32_t physical) override { return runtime::system::kernel_memory()->TranslatePhysical(physical); }
+  void Written(uint32_t address, uint32_t size) override { NotifyHostWrite(address, size); }
+  bool FindShader(bool vertex, uint32_t address, uint32_t, nui::ShaderRef& out) override {
+    out.object = MicrocodeObject(address);
+    if (!out.object) return false;
+    if (vertex) {   // partie physique telle que D3D l'a patchee
+      if (!CopyVsPhysical(base, out.object, g.vs_copy)) return false;
+      out.physical = g.vs_copy.data();
+      out.physical_size = uint32_t(g.vs_copy.size());
     }
+    const auto it = g.objects.find(out.object);
+    out.key = it == g.objects.end() ? 0 : it->second.key;
+    return true;
   }
-  if (!CopyVsPhysical(x.base, vs_obj, g.vs_copy)) {
-    ++x.unknown_shader;
-    return;
+  void Draw(const nui::ShaderRef& vs, const nui::ShaderRef* ps, const uint8_t* state, const nui::DrawParams& p) override {
+    DrawSource src;
+    src.primitive = p.primitive;
+    src.count = p.count;
+    src.start = p.start;
+    src.base_vertex = p.base_vertex;
+    src.indices_address = p.indices_address;
+    src.indices_size = p.indices_size;
+    src.indices32 = p.indices32;
+    src.color_targets = p.color_targets;
+    src.pm4 = true;
+    ExecuteDraw(base, vs.object, ps ? ps->object : 0, state, vs.physical, vs.physical_size, src, nullptr);
   }
-  DrawSource src;
-  src.primitive = prim;
-  src.count = count;
-  if (source == 2) {
-    src.start = st.Reg(0x2102);  // indices automatiques + VGT_INDX_OFFSET
-  } else if (source == 0 && dma) {
-    src.base_vertex = st.Reg(0x2102);
-    src.indices32 = idx32;
-    src.indices_address = index_base & 0x1FFFFFFF;
-    src.indices_size = count * (idx32 ? 4 : 2);
-  } else {
-    ++x.other_mode;  // indices en ligne : absents des tampons de dashnui
-    return;
-  }
-  const uint32_t mask = st.Reg(xenos::reg::RB_COLOR_MASK);
-  src.color_targets = 1;
-  src.pm4 = true;
-  for (uint32_t t = 1; t < 4; ++t)
-    if ((mask >> (4 * t)) & 0xF) src.color_targets = t + 1;
-  ++x.draws;
-  x.exported = false;
-  Pm4ExportWindows(x);
-  if (x.trace_copies) {
-    const uint8_t* f = x.state + xenos::device::kFetchConstants;
-    const auto key = [&](uint32_t obj) -> unsigned long long { auto it = g.objects.find(obj); return it == g.objects.end() ? 0ull : it->second.key; };
-    std::fprintf(stderr, "[nui-draw] #%u cles vs %016llX ps %016llX ; fetch0 d3 %08X d4 %08X fetch1 d3 %08X\n", x.draws, key(vs_obj), key(ps_obj),
-                 ngpu::Be32(f + 12), ngpu::Be32(f + 16), ngpu::Be32(f + 36));
-    {
-      std::string cs;
-      for (uint32_t c : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 40u}) {
-        char t[96];
-        float v[4];
-        for (uint32_t i = 0; i < 4; ++i) {
-          const uint32_t w = ngpu::Be32(x.state + xenos::device::kPixelConstants + 16 * c + 4 * i);
-          std::memcpy(&v[i], &w, 4);
-        }
-        std::snprintf(t, sizeof t, " c%u(%g %g %g %g)", c, v[0], v[1], v[2], v[3]);
-        cs += t;
-      }
-      std::fprintf(stderr, "[nui-draw] #%u constantes PS%s\n", x.draws, cs.c_str());
-      std::fprintf(stderr, "[nui-draw] #%u boucles PS i16-i19 %08X %08X %08X %08X\n", x.draws,
-                   ngpu::Be32(x.state + xenos::device::kPixelLoopConstants), ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 4),
-                   ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 8), ngpu::Be32(x.state + xenos::device::kPixelLoopConstants + 12));
-      std::string vcs;
-      for (uint32_t c = 0; c < 6; ++c) {
-        char t[96];
-        float v[4];
-        for (uint32_t i = 0; i < 4; ++i) {
-          const uint32_t w = ngpu::Be32(x.state + xenos::device::kVertexConstants + 16 * c + 4 * i);
-          std::memcpy(&v[i], &w, 4);
-        }
-        std::snprintf(t, sizeof t, " c%u(%g %g %g %g)", c, v[0], v[1], v[2], v[3]);
-        vcs += t;
-      }
-      std::fprintf(stderr, "[nui-draw] #%u constantes VS%s ; fetch16 d0-d5 %08X %08X %08X %08X %08X %08X\n", x.draws, vcs.c_str(),
-                   ngpu::Be32(f + 24 * 16), ngpu::Be32(f + 24 * 16 + 4), ngpu::Be32(f + 24 * 16 + 8), ngpu::Be32(f + 24 * 16 + 12),
-                   ngpu::Be32(f + 24 * 16 + 16), ngpu::Be32(f + 24 * 16 + 20));
-      std::string ts;
-      for (uint32_t slot = 0; slot < 32; ++slot) {
-        const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, slot);
-        if (!t.valid) continue;
-        char tb[80];
-        std::snprintf(tb, sizeof tb, " t%u:%08X %ux%u f%u sw%03X", slot, t.address, t.width, t.height, t.format, t.swizzle);
-        ts += tb;
-        // Diagnostic (DASH_NGPU_NUIDUMP=dossier) : memoire de la texture au moment du dessin trace (reproduction CPU des shaders).
-        if (static const char* dump = std::getenv("DASH_NGPU_NUIDUMP"); dump) {
-          char path[256];
-          std::snprintf(path, sizeof path, "%s/%08X_d%u_t%u_%08X_%ux%u_f%u.bin", dump, x.cmdbuf, x.draws, slot, t.address, t.width, t.height, t.format);
-          if (FILE* out = std::fopen(path, "wb")) {
-            std::fwrite(runtime::system::kernel_memory()->TranslatePhysical(t.address & 0x1FFFFFFF), 1, xenos::TextureByteSize(t), out);
-            std::fclose(out);
-          }
-        }
-      }
-      std::fprintf(stderr, "[nui-draw] #%u textures%s\n", x.draws, ts.c_str());
-    }
-    for (uint32_t slot : {94u, 95u}) {
-      const uint32_t d0 = ngpu::Be32(f + 8 * slot), d1 = ngpu::Be32(f + 8 * slot + 4);
-      std::fprintf(stderr, "[nui-draw] #%u vfetch %u : %08X %08X", x.draws, slot, d0, d1);
-      const uint8_t* m = (d0 & 3) == 3 ? runtime::system::kernel_memory()->TranslatePhysical(d0 & 0x1FFFFFFC) : nullptr;
-      for (uint32_t k = 0; m && k < (slot == 94 ? 16u : 12u); ++k) {
-        uint32_t w = ngpu::Be32(m + 4 * size_t((slot == 95 ? src.start * 3 : 0) + k));
-        if ((d1 & 3) == 0) w = __builtin_bswap32(w);  // boutisme 0 : octets dans l'ordre hote
-        float fv;
-        std::memcpy(&fv, &w, 4);
-        std::fprintf(stderr, " %g", fv);
-      }
-      std::fprintf(stderr, "\n");
-    }
-    std::fprintf(stderr, "[nui-draw] #%u vs %08X ps %08X prim %u n %u source %u debut %u cibles %u surface %08X couleur %08X mode %u fetch0 %08X %08X %08X fetch1 %08X %08X vport %08X %08X depth %08X masque %08X melange %08X mode_su %08X vte %08X vport_y %08X %08X z %08X %08X stencil %08X profondeur %08X\n",
-                 x.draws, x.vs, x.ps, prim, count, source, src.start, src.color_targets, st.Reg(0x2000), st.Reg(0x2001), mode, ngpu::Be32(f), ngpu::Be32(f + 4),
-                 ngpu::Be32(f + 8), ngpu::Be32(f + 24), ngpu::Be32(f + 28), st.Reg(0x210F), st.Reg(0x2110), st.Reg(0x2200), st.Reg(0x2104),
-                 st.Reg(0x2201), st.Reg(0x2205), st.Reg(0x2206), st.Reg(0x2111), st.Reg(0x2112), st.Reg(0x2113), st.Reg(0x2114), st.Reg(0x210D), st.Reg(0x2002));
-  }
-  const auto d0 = std::chrono::steady_clock::now();
-  ExecuteDraw(x.base, vs_obj, ps_obj, x.state, g.vs_copy.data(), uint32_t(g.vs_copy.size()), src, nullptr);
-  g_pm4_draw_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - d0).count();
-  if (x.trace_copies && mode == 4) {
-    static const bool after = std::getenv("DASH_NGPU_NUIDRAWREAD") != nullptr;  // diagnostic : cible relue apres chaque dessin trace
-    if (after)
-      for (uint32_t t = 0; t < std::max(1u, src.color_targets); ++t)
-        std::fprintf(stderr, "[nui-draw] #%u apres : %s\n", x.draws, g.core->renderer().DebugColorStats(st, t).c_str());
-  }
-}
-
-void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth);
-
-void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
-  auto A = [&](uint32_t k) { return k < n ? ngpu::Be32(a + 4 * size_t(k)) : 0u; };
-  switch (op) {
-    case 0x2D: {  // SET_CONSTANT (decalage | type << 16, valeurs)
-      const uint32_t ot = A(0), first = Pm4ConstBase((ot >> 16) & 0xFF);
-      if (first)
-        for (uint32_t k = 1; k < n; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k - 1, A(k));
-      break;
-    }
-    case 0x2F: {  // LOAD_ALU_CONSTANT (adresse, decalage | type << 16, taille en mots)
-      const uint32_t ot = A(1), first = Pm4ConstBase((ot >> 16) & 0xFF), size = A(2) & 0xFFF;
-      const uint8_t* src = runtime::system::kernel_memory()->TranslatePhysical(A(0) & 0x1FFFFFFF);
-      if (first && src)
-        for (uint32_t k = 0; k < size; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k, ngpu::Be32(src + 4 * size_t(k)));
-      break;
-    }
-    case 0x27: {  // IM_LOAD (adresse | type, debut << 16 | taille)
-      const uint32_t at = A(0), type = at & 3, address = at & 0x1FFFFFFC;
-      if (type == 0) x.vs = address, x.vs_known = true;
-      else if (type == 1) x.ps = address, x.ps_known = true;
-      break;
-    }
-    case 0x2B: {  // IM_LOAD_IMMEDIATE : shader interne du D3D (dessins de synchronisation), sans objet
-      const uint32_t type = A(0) & 3;
-      if (type == 0) x.vs_known = false;
-      else if (type == 1) x.ps_known = false;
-      break;
-    }
-    case 0x22: Pm4Draw(x, A(1), A(2), n >= 4); break;  // DRAW_INDX (requete de visibilite, initiateur, [base, taille d'indices])
-    case 0x36: Pm4Draw(x, A(0), 0, false); break;       // DRAW_INDX_2 (initiateur, [indices en ligne])
-    case 0x60: x.mask = (x.mask & ~0xFFFFFFFFull) | A(0); break;                      // SET_BIN_MASK_LO
-    case 0x61: x.mask = (x.mask & 0xFFFFFFFFull) | uint64_t(A(0)) << 32; break;       // SET_BIN_MASK_HI
-    case 0x62: x.select = (x.select & ~0xFFFFFFFFull) | A(0); break;                  // SET_BIN_SELECT_LO
-    case 0x63: x.select = (x.select & 0xFFFFFFFFull) | uint64_t(A(0)) << 32; break;   // SET_BIN_SELECT_HI
-    case 0x3F: case 0x37:  // INDIRECT_BUFFER(_PFD)
-      if (depth < 4) Pm4Run(x, A(0), A(1) & 0xFFFFF, depth + 1);
-      break;
-    case 0x3C:  // WAIT_REG_MEM (fonction/espace, adresse|registre, reference, masque, intervalle)
-      if (x.trace_copies) {
-        const uint32_t addr = A(1);
-        const bool mem = (A(0) >> 4) & 1;
-        const uint32_t cur = mem ? ngpu::Be32(runtime::system::kernel_memory()->TranslatePhysical(addr & 0x1FFFFFFC)) : 0u;
-        std::fprintf(stderr, "[nui-wait] dessins %u : WAIT_REG_MEM %08X %08X ref %08X masque %08X ; valeur actuelle %08X%s\n", x.draws,
-                     A(0), addr, A(2), A(3), cur, mem ? "" : " (registre)");
-      }
-      break;
-    case 0x3B: case 0x3D: case 0x3E: case 0x46: case 0x58: case 0x59: case 0x5B:  // traces : MEM_WRITE, REG_TO_MEM, EVENT_WRITE*...
-      if (x.trace_copies)
-        std::fprintf(stderr, "[nui-sync] dessins %u : op %02X %08X %08X %08X %08X\n", x.draws, op, A(0), A(1), A(2), A(3));
-      break;
-    // Synchronisation, evenements, caches : sans objet pour un rendu synchrone.
-    case 0x10: case 0x21: case 0x26: case 0x54:
-    case 0x5D: case 0x5E:
-      break;
-    default:
-      ++x.unknown_ops[op];
-      break;
-  }
-}
-
-void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
-  const uint8_t* p = runtime::system::kernel_memory()->TranslatePhysical(address & 0x1FFFFFFF);
-  if (!p) return;
-  auto W = [&](uint32_t k) { return ngpu::Be32(p + 4 * size_t(k)); };
-  uint32_t i = 0;
-  while (i < words) {
-    const uint32_t h = W(i);
-    switch (h >> 30) {
-      case 0: {  // ecriture de registres consecutifs (ou d'un seul, bit 15)
-        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, reg = h & 0x7FFF;
-        const bool one = h & 0x8000;
-        for (uint32_t k = 0; k < n && i + 1 + k < words; ++k) Pm4Reg(x, reg + (one ? 0 : k), W(i + 1 + k));
-        i += 1 + n;
-        break;
-      }
-      case 1:  // deux registres
-        if (i + 2 < words) {
-          Pm4Reg(x, h & 0x7FF, W(i + 1));
-          Pm4Reg(x, (h >> 11) & 0x7FF, W(i + 2));
-        }
-        i += 3;
-        break;
-      case 2:
-        ++i;
-        break;
-      default: {
-        const uint32_t n = ((h >> 16) & 0x3FFF) + 1, op = (h >> 8) & 0x7F;
-        if (i + n < words + 1) Pm4Op(x, op, p + 4 * size_t(i + 1), std::min(n, words - i - 1), depth);
-        i += 1 + n;
-        break;
-      }
-    }
-  }
-}
+};
 
 // Diagnostic (DASH_NGPU_DIAG) : fils du processus les plus occupes depuis l'appel precedent (/proc/self/task/*/stat, utime + stime),
 // en % d'un coeur, et total : dit si la cadence NUI est limitee par le processeur (Deck : 4 coeurs / 8 fils).
@@ -2256,11 +1275,6 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
   Snapshot(base, state);
   g_nui_begin_ms += ms_since(b0);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
-  Pm4Exec x;
-  x.cmdbuf = cmdbuf;
-  x.base = base;
-  x.state = state;
-  x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
   static const bool copies_log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '2' || e[0] == '3'); }();
   // =3 : trace meme sans joueur (moteur leger du menu : parametre de joueur nul)
   static const bool any_player = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '3'; }();
@@ -2278,20 +1292,12 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
     if (traced_frame.size() >= 3) trace_phase = 2;
     if (trace_now) std::fprintf(stderr, "[nui-cmd] trace %08X parametre joueur %08X\n", cmdbuf, player);
   }
-  x.trace_copies = trace_now;
-  struct FlushCount {
-    Pm4Exec& x;
-    ~FlushCount() { g_pm4_flushes += x.flushes; g_pm4_copies += x.copies; }
-  } flush_count{x};
-  if (x.trace_copies)
+  if (trace_now)
     for (const auto& [what, n] : g.core->renderer().stats()) std::fprintf(stderr, "[nui-cmd] noyau avant %08X : %s : %u\n", cmdbuf, what.c_str(), n);
-  uint32_t segments = 0;
-  for (uint32_t p = ngpu::Be32(base + cmdbuf + 0x74); p && segments < 256; p = ngpu::Be32(base + p)) {
-    const uint32_t n = ngpu::Be32(base + p + 4);
-    for (uint32_t k = 0; k < n && segments < 256; ++k, ++segments)
-      Pm4Run(x, ngpu::Be32(base + p + 12 + 8 * k), ngpu::Be32(base + p + 8 + 8 * k) & 0xFFFFFF, 0);
-  }
-  Pm4FlushCopies(x);  // dashnui lit ses resultats apres le tampon (rappels)
+  NuiHost host;
+  host.base = base;
+  const nui::RunStats x = nui::ExecuteCommandBuffer(host, base, cmdbuf, select_hi, state, trace_now);
+  g.resolves += x.copies;
   static const bool log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '1' || e[0] == '2'); }();
   static std::map<uint32_t, uint64_t> runs;
   const uint64_t r = ++runs[cmdbuf];
@@ -2304,7 +1310,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
       micro += b + MicrocodeNearest(m);
     }
     std::fprintf(stderr, "[nui-cmd] tampon %08X (selecteur %08X, execution %llu) : %u segments, %u dessins, %u copies (%u relues), %u predication, %u shader inconnu, %u shader interne, %u autre, %u exports (%u octets) ; opcodes inconnus%s ; microcode inconnu%s\n",
-                 cmdbuf, select_hi, (unsigned long long)r, segments, x.draws, x.copies, x.readback, x.predicated, x.unknown_shader, x.immediate, x.other_mode, x.exports, x.export_bytes,
+                 cmdbuf, select_hi, (unsigned long long)r, x.segments, x.draws, x.copies, x.readback, x.predicated, x.unknown_shader, x.immediate, x.other_mode, x.exports, x.export_bytes,
                  ops.empty() ? " -" : ops.c_str(), micro.empty() ? " -" : micro.c_str());
   }
   // Le front de dashnui ne presente jamais (pas de Swap) : sans fin d'image, tampons d'envoi de debordement, tampons et textures
@@ -2315,6 +1321,10 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   g.in_frame = false;
 }
 }  // namespace
+static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
+  NuiHost host;
+  return nui::WriteBack(host, info, n, trace);
+}
 
 // Diagnostic (DASH_NGPU_NUIPARAMS=N) : 1DB9E000 (sommets/parametres de l'emplacement 94) aux N premiers appels 11561 / InsertCallback.
 static void NuiParamsTrace(const char* where, uint32_t a, uint32_t b) {
@@ -2370,15 +1380,16 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
       if (secs >= 10) {
         char nom[32] = "?";
         pthread_getname_np(pthread_self(), nom, sizeof nom);
+        nui::Costs& c = nui::costs();
         std::fprintf(stderr, "[ngpu-diag] nui : %.1f tampons/s, %.2f ms moyen, %.2f ms max, occupation %.0f %% (fil %s) ; par tampon : "
                      "FinishExports %.2f ms, recopies %.2f ms (%.0f Kio), copies %.1f, attentes de copies %.1f ; attentes GPU %.1f (%.2f ms), "
                      "verrou %.2f ms, debut %.2f ms, EndFrame %.2f ms, dessins %.2f ms (textures %.2f ms : %.1f envois %.0f Kio, empreintes %.2f, envois %.2f ; alias profondeur %.1f / %.2f ms), conversion des copies %.2f ms, vidages %.2f ms, resolutions %.2f ms\n", n / secs, sum / n, mx,
-                     100.0 * sum / (secs * 1000), nom, g_pm4_finish_ms / n, g_pm4_copy_ms / n, g_pm4_copy_bytes / 1024.0 / n,
-                     double(g_pm4_copies) / n, double(g_pm4_flushes) / n, double(g.core->renderer().submit_waits() - waits0) / n,
-                     (g.core->renderer().submit_wait_ms() - wait_ms0) / n, g_nui_lock_ms / n, g_nui_begin_ms / n, g_nui_end_ms / n, g_pm4_draw_ms / n, (g.core->renderer().guest_texture_ms - tex_ms0) / n,
+                     100.0 * sum / (secs * 1000), nom, c.finish_ms / n, c.copy_ms / n, c.copy_bytes / 1024.0 / n,
+                     double(c.copies) / n, double(c.flushes) / n, double(g.core->renderer().submit_waits() - waits0) / n,
+                     (g.core->renderer().submit_wait_ms() - wait_ms0) / n, g_nui_lock_ms / n, g_nui_begin_ms / n, g_nui_end_ms / n, c.draw_ms / n, (g.core->renderer().guest_texture_ms - tex_ms0) / n,
                      double(g.core->renderer().tex_uploads - up0) / n, (g.core->renderer().tex_upload_bytes - upb0) / 1024.0 / n,
                      (g.core->renderer().tex_hash_ms - hash_ms0) / n, (g.core->renderer().tex_untile_ms - untile_ms0) / n,
-                     double(g.core->renderer().alias_count - alias0) / n, (g.core->renderer().alias_ms - alias_ms0) / n, g_pm4_wb_ms / n, g_pm4_flush_total_ms / n, g_pm4_resolve_ms / n);
+                     double(g.core->renderer().alias_count - alias0) / n, (g.core->renderer().alias_ms - alias_ms0) / n, c.write_back_ms / n, c.flush_total_ms / n, c.resolve_ms / n);
         tex_ms0 = g.core->renderer().guest_texture_ms;
         up0 = g.core->renderer().tex_uploads;
         upb0 = g.core->renderer().tex_upload_bytes;
@@ -2389,11 +1400,8 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
         std::fprintf(stderr, "[ngpu-diag] fils (%% d'un coeur) : %s\n", TopThreads(10).c_str());
         wait_ms0 = g.core->renderer().submit_wait_ms();
         waits0 = g.core->renderer().submit_waits();
-        g_pm4_draw_ms = g_pm4_wb_ms = 0;
         g_nui_lock_ms = g_nui_begin_ms = g_nui_end_ms = 0;
-        g_pm4_flush_total_ms = g_pm4_resolve_ms = 0;
-        g_pm4_finish_ms = g_pm4_copy_ms = 0;
-        g_pm4_copy_bytes = g_pm4_flushes = g_pm4_copies = 0;
+        c = nui::Costs{};
         since = t1;
         sum = mx = 0;
         n = 0;

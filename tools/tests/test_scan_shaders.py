@@ -163,6 +163,26 @@ class MicrocodeBrut(unittest.TestCase):
         self.assertEqual(c[-36:], self.PS)
         self.assertEqual(ss.synthetic_container(True, self.PS)[3] & 1, 1)
 
+    def test_conteneur_de_debogage(self):
+        """0x102A1110 (bibliothèque NUI d'un jeu Kinect) : lu comme un conteneur, sorti sous la marque 1100, et préféré à son microcode brut."""
+        c = bytearray(ss.synthetic_container(False, self.PS))
+        c[3] |= 0x10
+        struct.pack_into(">I", c, 12, 0x24)
+        image = bytes(range(1, 41)) * 3 + bytes(c) + b"\xff" * 64
+        self.assertEqual([i for i, _ in ss.containers(image)], [120])
+        self.assertEqual(ss.container_microcode(bytes(c)), self.PS)
+        with tempfile.TemporaryDirectory() as d:
+            chemin, sortie = os.path.join(d, "image.bin"), os.path.join(d, "sortie")
+            with open(chemin, "wb") as f:
+                f.write(image)
+            with mock.patch.object(sys, "argv", ["scan_shaders.py", "-", chemin, sortie]), contextlib.redirect_stdout(io.StringIO()):
+                ss.main()
+            noms = os.listdir(sortie)
+            self.assertEqual(len(noms), 1)
+            self.assertTrue(noms[0].startswith("image_") and noms[0].endswith("_ps.bin"), noms)
+            with open(os.path.join(sortie, noms[0]), "rb") as f:
+                self.assertEqual(f.read(4), bytes.fromhex("102a1100"))
+
 
 if __name__ == "__main__":
     unittest.main()

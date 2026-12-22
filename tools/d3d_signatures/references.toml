@@ -226,6 +226,11 @@ CreatePixelShaderInPlace = 0x82C28238
 # D3DDevice::InsertCallback (dev, type 0 immediat / 1 differe, fonction, contexte) : meme code que 921989F0 du Dashboard 13604 ; la
 # bibliotheque NUI du jeu (sub_82D24290) s'en sert pour enchainer sa chaine de suivi (le GPU appelle la fonction a ce point du flux).
 InsertCallback = 0x82C25480
+# D3DDevice::RunCommandBufferAsync (dev, jeton, tampon enregistre, selecteur) : meme code que 921A7F08 du Dashboard 13604 (ordinal 11561) ; ecrit
+# SET_BIN_SELECT_HI puis un INDIRECT_BUFFER par segment (liste a tampon+116). Seul appelant : la NUI du jeu (sub_82D1F720, 5 tampons par image).
+RunCommandBuffer = 0x82C27890
+# NuiSkeletonGetNextFrame (delai ms, trame de 2736 octets) de la NUI liee au jeu : journal du suivi seulement (nui_front.cpp).
+NuiSkeletonGetNextFrame = 0x82D26768
 # memes trois roles que Fusion (recoupes par signature, aucune adresse partagee) : Clear 82C3B2C8 -> ClearInner (rect, viewport, scissor) -> ClearEmit (paquets de registres) ; SetDepthStencilSurface = ecrit la surface en dev+0x3220 de Fusion, appelee par Swap
 ClearInner = 0x82C3AB78
 ClearEmit = 0x82C3A5D8

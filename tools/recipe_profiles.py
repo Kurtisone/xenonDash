@@ -168,6 +168,18 @@ def gen_generic_profile(report, dest, missing_dir):
         ng.append("void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);")
         ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32;"
                   f" __imp__sub_{a}(ctx, base); XdFrontOnInsertCallback(base, dev); ngpu::NullGpuInsertCallback(type, fn, context); }}  // InsertCallback")
+    if ok("RunCommandBuffer"):   # (peripherique, jeton, tampon enregistre, selecteur) : la NUI d'un jeu Kinect rejoue sa classification (nui_front.cpp)
+        a = f"{roles['RunCommandBuffer']:08X}"
+        hooked["RunCommandBuffer"] = roles["RunCommandBuffer"]
+        ng.append("void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);")
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, cmdbuf = ctx.r5.u32, select_hi = ctx.r6.u32;"
+                  f" __imp__sub_{a}(ctx, base); XdFrontRunCommandBuffer(base, dev, cmdbuf, select_hi); }}  // RunCommandBuffer")
+    if ok("NuiSkeletonGetNextFrame"):   # (delai, trame) : journal du suivi (nui_front.cpp), resultat inchange
+        a = f"{roles['NuiSkeletonGetNextFrame']:08X}"
+        hooked["NuiSkeletonGetNextFrame"] = roles["NuiSkeletonGetNextFrame"]
+        ng.append("void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);")
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t frame = ctx.r4.u32; __imp__sub_{a}(ctx, base);"
+                  f" XdFrontNuiSkeletonFrame(base, frame, ctx.r3.u32); }}  // NuiSkeletonGetNextFrame")
     open(os.path.join(dest, "d3d_nullgpu_hooks.generated.inc"), "w").write("\n".join(ng) + "\n")
     for r in ("WaitFence", "WaitDrain", "WaitSecond"):
         hooked[r] = roles[r]

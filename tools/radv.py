@@ -342,14 +342,22 @@ def _demarre_session(a, d, f, st, base):
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v
-    build = os.path.join(racine, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
-    dash = démarre([os.path.join(build, "dash"), f"--game_data_root={data}", f"--log_file={log}", "--log_flush_interval=1"], env, "out.log", cwd=data)
+    if a.jeu:                   # jeu recompilé seul (mode titre), sans passer par le Dashboard : session posée comme il la lègue
+        jeu = os.path.abspath(a.jeu)
+        if a.xuid and "DASH_XAM_STATE" in env:
+            with open(os.path.join(env["DASH_XAM_STATE"], "session.txt"), "w") as s:
+                s.write(f"xuid0={a.xuid.lower()}\n")
+        argv, cwd = [jeu, f"--xam_data_root={data}"], os.path.dirname(jeu)
+    else:
+        build = os.path.abspath(a.build) if a.build else os.path.join(racine, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
+        argv, cwd = [os.path.join(build, "dash"), f"--game_data_root={data}"], data
+    dash = démarre(argv + [f"--log_file={log}", "--log_flush_interval=1"], env, "out.log", cwd=cwd)
     with open(f, "w") as e:
         json.dump(st, e)
     _attend(lambda: os.path.exists(fifo), 60, "tube de manette")
     time.sleep(0.5)
     sess_pad(argparse.Namespace(nom=a.nom, cmds=["attach"], pause=0.5))
-    print(f"session {a.nom} : dash pid {dash.pid}, tube {fifo}")
+    print(f"session {a.nom} : {'jeu' if a.jeu else 'dash'} pid {dash.pid}, tube {fifo}")
 
 
 def _ecrit(fifo, lignes, délai=10):
@@ -450,6 +458,9 @@ if __name__ == "__main__":
         p.add_argument("nom")
         p.add_argument("--data", required=True)
         p.add_argument("--env", action="append", default=[])
+        p.add_argument("--jeu", help="exécutable d'un jeu recompilé (bin/xdgame) lancé à la place du Dashboard ; --data = données de XAM")
+        p.add_argument("--build", help="dossier de construction du Dashboard à lancer (défaut : celui de ce dépôt) : témoin d'une comparaison")
+        p.add_argument("--xuid", help="avec --jeu : profil des données connecté au démarrage (hexadécimal)")
         p.set_defaults(f=sess_start)
         p = sp.add_parser("pad")
         p.add_argument("nom")

@@ -950,11 +950,15 @@ class Build:
         missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
         try:
-            pm4 = (lambda r: not r["supported"] and bool(r.get("pm4_supported")))(json.load(open(os.path.join(self.cache, "analysis.json"))))
+            analysis = json.load(open(os.path.join(self.cache, "analysis.json")))
+            pm4 = not analysis["supported"] and bool(analysis.get("pm4_supported"))
         except (OSError, ValueError, KeyError):
-            pm4 = False
+            analysis, pm4 = {}, False
+        nui = not pm4 and "RunCommandBuffer" in analysis.get("roles", {}) and "RunCommandBuffer" not in analysis.get("optional_missing", [])
+        nui_missing = os.path.join(missing, "nui")
+        nnui = len([f for f in os.listdir(nui_missing) if f.endswith(".bin")]) if os.path.isdir(nui_missing) else 0
         ngpu_ext = pm4 or bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}r1" + ("n" if ngpu_ext else "")
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}r2" + ("n" if ngpu_ext else "") + (f"k{nnui}" if nui else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
@@ -986,9 +990,27 @@ class Build:
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))
         log(f"{n} shaders dans le cache ({nmiss} issus de parties precedentes)")
+        if nui:
+            self.do_shaders_nui(prog, sh, image, nui_missing, dict(env), lp)
         json.dump({"shaders": n, "missing_added": nmiss}, open(os.path.join(sh, "info.json"), "w"))
         shutil.rmtree(inp, ignore_errors=True)
         self.set_stamp("shaders", rev)
+
+    def do_shaders_nui(self, prog, sh, image, missing, env, lp):
+        """Jeu Kinect : shaders de l'image du jeu (la NUI y est liee) traduits une 2e fois avec l'extension du rendu natif (lecture brute des
+        sommets, export memoire), pour les tampons de commandes du suivi du squelette (native/nui_front.cpp)."""
+        prog.update(message="shaders du suivi Kinect (SPIR-V)")
+        out = os.path.join(sh, "nui")
+        inp = os.path.join(out, "input")
+        os.makedirs(out)
+        run_logged([sys.executable, "-I", os.path.join(self.rdir, "tools", "scan_shaders.py"), "-", image, inp, missing], lp)
+        env["XENOS_RECOMP_NGPU"] = "1"
+        env.pop("XENOS_RECOMP_CACHE_DIR", None)   # une centaine de shaders : quelques secondes
+        dest = os.path.join(out, "nui_shader_cache.cpp")
+        run_logged([XENOSRECOMP, inp, dest, os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
+        n = len(re.findall(r"(?m)^\t\{ 0x", open(dest).read()))
+        log(f"{n} shaders du suivi Kinect")
+        shutil.rmtree(inp, ignore_errors=True)
 
     # -- etape compile
     def do_compile(self, prog):
