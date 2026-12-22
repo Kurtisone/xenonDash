@@ -7,6 +7,7 @@ import unittest
 
 RACINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(RACINE, "tools"))
+import d3d_match  # noqa: E402
 import recipe_profiles  # noqa: E402
 
 ROLES = {"BeginVertices": 0x1000, "EndVertices": 0x1100, "DrawVertices": 0x1200, "DrawIndexedVertices": 0x1300, "Clear": 0x1400,
@@ -58,6 +59,22 @@ class SubmitSegment(unittest.TestCase):
         h, inc = genere(rapport(decalage=None))
         self.assertNotIn("pending_segments", h)
         self.assertNotIn("SubmitSegment", inc)
+
+
+def mr(rd, rs):
+    return 31 << 26 | rs << 21 | rd << 16 | rs << 11 | 444 << 1
+
+
+class DessinIndexe(unittest.TestCase):
+    """Sommet de base retiré par l'éditeur de liens (Kinect Adventures!) : le prologue de la fonction ne sauve jamais r7."""
+    def test_disposition_lue_dans_le_prologue(self):
+        self.assertTrue(d3d_match.indexed_draw_has_base([mr(18, 4), mr(31, 3), mr(17, 5), mr(21, 6), mr(19, 7)]))
+        self.assertFalse(d3d_match.indexed_draw_has_base([mr(18, 4), mr(31, 3), mr(21, 5), mr(19, 6)]))
+        self.assertTrue(d3d_match.indexed_draw_has_base([mr(31, 3)]))   # prologue inconnu : disposition publique
+
+    def test_constante_du_profil(self):
+        self.assertIn("kDraw_indexed_base_arg = true;", genere(rapport())[0])
+        self.assertIn("kDraw_indexed_base_arg = false;", genere({**rapport(), "draw_indexed_base_arg": False})[0])
 
 
 if __name__ == "__main__":

@@ -662,6 +662,13 @@ def device_layout(offsets):
     return lay
 
 
+def indexed_draw_has_base(words):
+    """DrawIndexedVertices (dev, type, sommet de base, premier indice, nombre) : l'editeur de liens (LTCG) retire le sommet de base quand le jeu
+    passe toujours 0 (Kinect Adventures! : dev, type, premier indice, nombre). Le prologue sauve alors r4-r6 (`mr rN,rX`) mais jamais r7."""
+    saved = {w >> 21 & 31 for w in words if w >> 26 == 31 and (w >> 1 & 0x3FF) == 444 and (w >> 21 & 31) == (w >> 11 & 31)}
+    return not ({4, 5, 6} <= saved and 7 not in saved)
+
+
 def analyze(img, sigs):
     """Rapport complet : fonctions, decalages lus, disposition de l'ombre, verdict `supported` et raison."""
     res = match_image(img, sigs)
@@ -703,7 +710,8 @@ def analyze(img, sigs):
     # les fonctions requises presentes et les decalages de fence. Reserve a la famille experimentale validee a la capture (fusion-21256).
     pm4 = bool(used_exp) and not missing and all(k in flat for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word"))
     return {"xdk": estimate_xdk(img.libs)[1], "libs": [f"{n} {v}" for n, v in img.libs if n in ("D3D9", "XGRAPHC", "D3DX9", "XBOXKRNL")],
-            "roles": roles_out, "offsets": flat, "offset_sources": {k: v[1] for k, v in offsets.items()}, "layout": layout,
+            "roles": roles_out, "draw_indexed_base_arg": "DrawIndexedVertices" not in res or
+            indexed_draw_has_base(img.words(res["DrawIndexedVertices"]["addr"], 60)), "offsets": flat, "offset_sources": {k: v[1] for k, v in offsets.items()}, "layout": layout,
             "missing": missing, "weak": weak, "optional_missing": sorted(set(optional_missing)),
             "supported": not reasons, "pm4_supported": pm4, "reason": " ; ".join(reasons), "_raw": res}
 

@@ -2322,6 +2322,9 @@ void Renderer::Resolve(const ResolveCall& call) {
   const uint32_t hostWidth = uint32_t(width * scaleX), hostHeight = uint32_t(height * scale);
   ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * scaleX), int32_t((rect[1] - y) * scale),
                             source.stencil_index};
+  // D3DRESOLVE_EXPONENTBIAS (bits 26-31, signed) of the D3D call: color * 2^bias. The scene of UE3 games (Kinect Adventures!) is resolved at
+  // -3, then multiplied by 8 by the shaders that read it. PM4 copies build their own flags, their bias is in RB_COPY_DEST_INFO (below).
+  if (!depth && !call.unscaled) push.scale = std::ldexp(1.0f, int32_t(call.flags) >> 26);
   if (depth) {
     format = RenderFormat::R8G8B8A8_UNORM;
     push.mode = 1;

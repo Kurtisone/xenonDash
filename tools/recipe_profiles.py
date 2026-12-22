@@ -87,6 +87,7 @@ def gen_generic_profile(report, dest, missing_dir):
     h.append("constexpr uint32_t kLayout_register_groups[7] = {" + ", ".join(map(str, lay["register_groups"])) + "};")
     # objet shader de la XDK : decalage du pointeur vers sa partie physique (microcode patche par D3D)
     h.append(f"constexpr uint32_t kShader_physical_ptr = {report.get('shader_physical_ptr', 32)};")
+    h.append(f"constexpr bool kDraw_indexed_base_arg = {'true' if report.get('draw_indexed_base_arg', True) else 'false'};   // false : sans sommet de base (LTCG)")
     # aucune liste de shaders d'interface, aucune plage de pitch de scene : echelle de rendu 1
     h += ["constexpr uint64_t kInterfaceVertexShaders[] = {0};", "constexpr uint64_t kCornerVertexShaders[] = {0};",
           "constexpr uint32_t kScenePitchMin = 1;", "constexpr uint32_t kScenePitchMax = 0;", "}  // namespace xd_profile"]

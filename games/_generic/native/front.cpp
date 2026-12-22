@@ -1436,9 +1436,10 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       ng::DrawCall call;
       if (function == k_DrawIndexedVertices) {
         call.primitive = before.r4.u32;
-        call.base_vertex = before.r5.u32;
-        call.start = before.r6.u32;
-        call.count = before.r7.u32;
+        const bool base_arg = kDraw_indexed_base_arg;   // sans lui (device, prim, start index, count), sommet de base nul
+        call.base_vertex = base_arg ? before.r5.u32 : 0;
+        call.start = base_arg ? before.r6.u32 : before.r5.u32;
+        call.count = base_arg ? before.r7.u32 : before.r6.u32;
         // Objet tampon d'indices : +0 bit 31 = indices 32 bits, +24 donnees, +28 taille.
         const uint32_t indices = RT_LOAD_U32(device + Layout().index_buffer);
         if (!indices) break;
