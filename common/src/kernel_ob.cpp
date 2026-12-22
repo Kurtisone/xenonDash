@@ -8,7 +8,8 @@
 // en-tête de 16 octets : compte de pointeurs, compte de handles, type) ; ObInsertObject lui attribue un handle propre
 // à ce fichier ; ObReferenceObjectByHandle et NtClose reconnaissent ces handles et passent les autres au runtime.
 // Le compte de pointeurs de l'en-tête suit ObReferenceObject(ByHandle) / ObDereferenceObject, qui ne passent jamais au runtime
-// pour ces corps. Limites : le corps n'est jamais libéré et les procédures du type (destructeur, fermeture) ne sont pas appelées.
+// pour ces corps. NtClose appelle la procédure de fermeture du type (OBJECT_TYPE +8), avec le compte de handles d'avant.
+// Limites : le corps n'est jamais libéré et le destructeur du type n'est pas appelé.
 
 #include <atomic>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/string/utf8.h>
+#include <runtime/system/function_dispatcher.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/util/string_utils.h>
 #include <runtime/system/xobject.h>
@@ -54,6 +56,16 @@ void AdjustPointerCount(uint8_t* base, uint32_t body, int delta) {
   uint32_t* w = Word(base, body - kHeader);
   const int32_t n = static_cast<int32_t>(__builtin_bswap32(*w)) + delta;
   *w = __builtin_bswap32(static_cast<uint32_t>(n < 0 ? 0 : n));
+}
+
+// Nouveau handle de ce fichier vers un corps ; le compte de handles de l'en-tête (corps - 12) suit, comme sur la console.
+uint32_t NewHandle(uint8_t* base, uint32_t body) {
+  const uint32_t handle = g_next_handle.fetch_add(4);
+  std::lock_guard lock(g_mutex);
+  g_handle_to_body[handle] = body;
+  uint32_t* count = Word(base, body - kHeader + 4);
+  *count = __builtin_bswap32(__builtin_bswap32(*count) + 1);
+  return handle;
 }
 
 }  // namespace
@@ -95,11 +107,7 @@ RT_HOOK_RAW(__imp__ObCreateObject) {
 // ObInsertObject(objet, attributs, biaisPointeurs, &handle)
 RT_HOOK_RAW(__imp__ObInsertObject) {
   const uint32_t body = ctx.r3.u32, out = ctx.r6.u32;
-  const uint32_t handle = g_next_handle.fetch_add(4);
-  {
-    std::lock_guard lock(g_mutex);
-    g_handle_to_body[handle] = body;
-  }
+  const uint32_t handle = NewHandle(base, body);
   if (out) *Word(base, out) = __builtin_bswap32(handle);
   ctx.r3.u64 = 0;
 }
@@ -116,12 +124,7 @@ RT_HOOK_RAW(__imp__ObOpenObjectByPointer) {
     ours = g_bodies.count(body) != 0;
   }
   if (ours && out) {
-    const uint32_t handle = g_next_handle.fetch_add(4);
-    {
-      std::lock_guard lock(g_mutex);
-      g_handle_to_body[handle] = body;
-    }
-    *Word(base, out) = __builtin_bswap32(handle);
+    *Word(base, out) = __builtin_bswap32(NewHandle(base, body));
     ctx.r3.u64 = 0;
     return;
   }
@@ -231,13 +234,36 @@ RT_HOOK_RAW(__imp__NtWaitForMultipleObjectsEx) {
   ctx.r3.u64 = r;
 }
 
-// NtClose(handle)
+// NtClose(handle). Un handle de ce fichier : la procédure de fermeture du type reçoit (corps, compte de handles avant la fermeture),
+// 1 = dernier handle. Sans elle, le flux d'images de la NUI (type 'Nuio') restait « déjà ouvert » (0x83010003) après une première
+// fermeture : Kinect Adventures! ferme puis rouvre les siens à chaque écran à boutons, et son curseur de main restait en (0,0).
 RT_HOOK_RAW(__imp__NtClose) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__NtClose");
   const uint32_t handle = ctx.r3.u32;
   if (handle >= kHandleBase + 4 && handle < kHandleBase + 0x01000000u) {
-    std::lock_guard lock(g_mutex);
-    if (g_handle_to_body.erase(handle)) {
+    uint32_t body = 0, count = 0, close = 0;
+    {
+      std::lock_guard lock(g_mutex);
+      if (auto it = g_handle_to_body.find(handle); it != g_handle_to_body.end()) {
+        body = it->second;
+        g_handle_to_body.erase(it);
+        uint32_t* c = Word(base, body - kHeader + 4);
+        count = __builtin_bswap32(*c);
+        if (count) *c = __builtin_bswap32(count - 1);
+        if (const uint32_t type = __builtin_bswap32(*Word(base, body - kHeader + 8))) close = __builtin_bswap32(*Word(base, type + 8));
+      }
+    }
+    if (body) {
+      if (PPCFunc* fn = close ? RT_KERNEL_STATE()->function_dispatcher()->GetFunction(close) : nullptr) {
+        static std::atomic<uint32_t> last{0};
+        if (last.exchange(close) != close)
+          RTLOG_INFO("[kernel] NtClose(0x{:08X}) : fermeture de l'objet 0x{:08X} (procédure 0x{:08X}, {} handle(s))", handle, body, close, count);
+        PPCContext call = ctx;
+        call.r1.u64 = static_cast<uint32_t>(call.r1.u64) - 0x100;
+        call.r3.u64 = body;
+        call.r4.u64 = count;
+        fn(call, base);
+      }
       ctx.r3.u64 = 0;
       return;
     }

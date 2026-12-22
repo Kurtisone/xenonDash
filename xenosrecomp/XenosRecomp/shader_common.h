@@ -102,10 +102,15 @@ float4 tfetch1D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
 
 #ifdef XENOS_NGPU_EXT
 // Coordonnees en texels (UnnormalizedTextureCoords du fetch) : 1D (repliee ou non), 2D, 3D.
+// Une coordonnee entiere tombe sur le bord entre deux texels : une fois normalisee puis remise a l'echelle par l'echantillonneur elle peut passer
+// sous l'entier (AMD : 7 / 40) et lire le texel precedent. Le Xenos lit le bon : meme decalage que le traducteur de reference
+// (runtime/src/graphics/pipeline/shader/spirv_translator_fetch.cpp, kRoundingOffset).
+static const float XE_TEXEL_ROUNDING = 1.5 / 1024.0;
+
 float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset) / getTexture2DDimensions(texture));
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset + XE_TEXEL_ROUNDING) / getTexture2DDimensions(texture));
 }
 
 // Niveau choisi par le shader (setTexLOD) ; coordonnees en texels (`denormalized`) ou normalisees. Un niveau au-dela du dernier lit zero
@@ -119,7 +124,7 @@ float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, fl
         return 0.0;
     texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
     float2 dimensions = float2(width, height);
-    float2 uv = denormalized ? (texCoord + offset) / dimensions : texCoord + offset / dimensions;
+    float2 uv = denormalized ? (texCoord + offset + XE_TEXEL_ROUNDING) / dimensions : texCoord + offset / dimensions;
     return texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod);
 }
 
@@ -128,9 +133,9 @@ float4 tfetch1DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex,
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
     uint2 dimensions = getTexture2DDimensions(texture);
     if (dimensions.y <= 1)
-        return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], float2((texCoord.x + offset.x) / float(dimensions.x), 0.5));
+        return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], float2((texCoord.x + offset.x + XE_TEXEL_ROUNDING) / float(dimensions.x), 0.5));
     int width = int(dimensions.x * dimensions.y);
-    int texel = clamp(int(floor(texCoord.x + offset.x)), 0, width - 1);
+    int texel = clamp(int(floor(texCoord.x + offset.x + XE_TEXEL_ROUNDING)), 0, width - 1);
     return texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0));
 }
 
@@ -139,7 +144,7 @@ float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex,
     Texture3D<float4> texture = g_Texture3DDescriptorHeap[resourceDescriptorIndex];
     uint width, height, depth, levels;
     texture.GetDimensions(0, width, height, depth, levels);
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord / float3(width, height, depth));
+    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + XE_TEXEL_ROUNDING) / float3(width, height, depth));
 }
 
 float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)

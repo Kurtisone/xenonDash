@@ -37,7 +37,7 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "6"
+SHADER_VERSION = "7"
 DASH_NGPU_KEYS = {0xCE950F3EB8C7788D}  # VS de dash.xex traduits en mode NGPU (export mémoire)
 
 

@@ -12,13 +12,15 @@
 // Shaders : seconde traduction, avec l'extension XENOS_RECOMP_NGPU (lecture brute des sommets, export memoire), des shaders de l'image du
 // jeu (tools/recipe_build.py, shaders/nui/nui_shader_cache.cpp).
 // DASH_NGPU_NUICMD=0 : desactive ; DASH_NGPU_NUICMDLOG=1 : bilan toutes les 300 executions ; DASH_NGPU_NUICMDAT=n : trace de l'execution n ;
-// DASH_NGPU_DIAG=1 : cadence.
+// DASH_NGPU_DIAG=1 : cadence ; DASH_NUI_POSE=<fichier> : gestes du banc (ApplyTestPose).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -238,6 +240,59 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
   LogRun(cmdbuf, select_hi, stats, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
+namespace {
+// Banc seulement (DASH_NUI_POSE=<fichier>, absent par defaut) : aucun enregistrement du capteur ne contient les gestes des menus et des jeux.
+// Le dernier joueur reellement suivi est conserve, et le fichier, relu quand il change, deplace sa main droite et son corps :
+// « hx hy hz [bx by bz] » en metres ; h = main droite par rapport a l'epaule droite, b = decalage du corps entier. Mouvement borne a 3 cm
+// par trame. Verifie la suite du jeu (menus, epreuves, rendu), pas le suivi.
+void ApplyTestPose(uint8_t* base, uint32_t frame) {
+  static const char* path = std::getenv("DASH_NUI_POSE");
+  if (!path) return;
+  static uint8_t held[448];
+  static bool have = false;
+  static float target[6] = {}, current[6] = {};
+  static std::filesystem::file_time_type stamp{};
+  std::error_code ec;
+  if (const auto t = std::filesystem::last_write_time(path, ec); !ec && t != stamp) {
+    if (FILE* f = std::fopen(path, "r")) {
+      float v[6] = {};
+      if (std::fscanf(f, "%f %f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4, v + 5) >= 3) std::memcpy(target, v, sizeof v), stamp = t;
+      std::fclose(f);
+    }
+  }
+  uint32_t skeleton = 0;
+  for (uint32_t i = 0; i < 6 && !skeleton; ++i)
+    if (RT_LOAD_U32(frame + 0x30 + 448 * i) == 2) skeleton = frame + 0x30 + 448 * i;
+  const bool posed = stamp != std::filesystem::file_time_type{};
+  if (skeleton && (!have || !posed)) std::memcpy(held, base + skeleton, sizeof held), have = true;   // corps fige des la premiere pose
+  if (!have || !posed) return;
+  if (!skeleton) skeleton = frame + 0x30;
+  std::memcpy(base + skeleton, held, sizeof held);
+  for (int k = 0; k < 6; ++k) current[k] += std::clamp(target[k] - current[k], -0.03f, 0.03f);
+  auto at = [&](uint32_t offset) {
+    float v;
+    const uint32_t bits = ngpu::Be32(base + skeleton + offset);
+    std::memcpy(&v, &bits, 4);
+    return v;
+  };
+  auto put = [&](uint32_t offset, float v) {
+    uint32_t bits;
+    std::memcpy(&bits, &v, 4);
+    ngpu::PutBe32(base + skeleton + offset, bits);
+  };
+  constexpr uint32_t kJoints = 0x20, kStates = 0x160, kShoulder = 8, kElbow = 9, kWrist = 10, kHand = 11;
+  for (uint32_t k = 0; k < 3; ++k) {
+    const float shoulder = at(kJoints + 16 * kShoulder + 4 * k);
+    put(kJoints + 16 * kElbow + 4 * k, shoulder + current[k] * 0.5f);
+    put(kJoints + 16 * kWrist + 4 * k, shoulder + current[k] * 0.85f);
+    put(kJoints + 16 * kHand + 4 * k, shoulder + current[k]);
+    put(0x10 + 4 * k, at(0x10 + 4 * k) + current[3 + k]);
+    for (uint32_t j = 0; j < 20; ++j) put(kJoints + 16 * j + 4 * k, at(kJoints + 16 * j + 4 * k) + current[3 + k]);
+  }
+  for (uint32_t j : {kElbow, kWrist, kHand}) ngpu::PutBe32(base + skeleton + kStates + 4 * j, 2);
+}
+}  // namespace
+
 // NuiSkeletonGetNextFrame(delai, trame) du jeu, apres la fonction d'origine : trame = 6 squelettes de 448 octets a partir de +0x30, etat en +0
 // (2 = suivi, 1 = position seule), identifiant en +4. Journal borne : chaque changement du nombre de joueurs suivis (64 lignes), cadence
 // toutes les 10 s (memes mots que le Dashboard, dash_xam_redirect.cpp : `tools/xd log` lit les deux).
@@ -249,6 +304,7 @@ void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result) {
   static int last = -1;
   ++calls;
   if (frame && int32_t(result) >= 0) {
+    ApplyTestPose(base, frame);
     int tracked = 0, positioned = 0;
     std::string states;
     for (int i = 0; i < 6; ++i) {
@@ -263,6 +319,26 @@ void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result) {
       ++lines;
       last = tracked;
       RTLOG_INFO("[nui] trame de squelettes du jeu : {} suivi(s), {} en position seule, état/identifiant [{}]", tracked, positioned, states);
+      std::string head;
+      for (uint32_t o = 0; o < 0x30; o += 4) head += fmt::format("{}{:08X}", o ? " " : "", RT_LOAD_U32(frame + o));
+      RTLOG_INFO("[nui] en-tête +0..+2F (date, numéro, drapeaux, plan du sol, gravité) : {}", head);
+      for (uint32_t i = 0; i < 6; ++i) {
+        const uint32_t skeleton = frame + 0x30 + 448 * i;
+        if (RT_LOAD_U32(skeleton) != 2) continue;
+        auto at = [&](uint32_t offset) {
+          float v;
+          const uint32_t bits = RT_LOAD_U32(skeleton + offset);
+          std::memcpy(&v, &bits, 4);
+          return v;
+        };
+        static constexpr std::pair<uint32_t, const char*> kShown[] = {{0, "hanches"}, {3, "tête"}, {4, "épaule G"}, {7, "main G"}, {8, "épaule D"}, {11, "main D"}};
+        std::string joints;
+        for (const auto& [j, name] : kShown)
+          joints += fmt::format(" ; {} {:.2f},{:.2f},{:.2f},{:.2f}/{}", name, at(0x20 + 16 * j), at(0x24 + 16 * j), at(0x28 + 16 * j), at(0x2C + 16 * j),
+                                RT_LOAD_U32(skeleton + 0x160 + 4 * j));
+        RTLOG_INFO("[nui] articulations (x,y,z,w m/état) id {:X}{}", RT_LOAD_U32(skeleton + 4), joints);
+        break;
+      }
     }
   }
   const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
