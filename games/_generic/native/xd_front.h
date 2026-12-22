@@ -22,6 +22,8 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
 void XdFrontOnSwap(uint8_t* base, uint32_t device);
 // Rappel InsertCallback du peripherique `device` : rend et relit son travail (peripherique sans Swap, NUI) avant le rappel.
 void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);
+// BeginCommandBuffer (recording) / EndCommandBuffer du peripherique : entre les deux, ses dessins sont enregistres par D3D, pas executes.
+void XdFrontCommandBufferRecording(uint32_t device, bool recording);
 // Tampon de commandes enregistre rejoue par la bibliotheque NUI d'un jeu Kinect (RunCommandBufferAsync) : nui_front.cpp.
 void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
 // NuiSkeletonGetNextFrame du jeu : journal du suivi.

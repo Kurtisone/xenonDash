@@ -229,6 +229,9 @@ InsertCallback = 0x82C25480
 # D3DDevice::RunCommandBufferAsync (dev, jeton, tampon enregistre, selecteur) : meme code que 921A7F08 du Dashboard 13604 (ordinal 11561) ; ecrit
 # SET_BIN_SELECT_HI puis un INDIRECT_BUFFER par segment (liste a tampon+116). Seul appelant : la NUI du jeu (sub_82D1F720, 5 tampons par image).
 RunCommandBuffer = 0x82C27890
+# BeginCommandBuffer (dev, tampon, drapeaux, 3 heritages) : pose dev+0x35A0 = tampon en cours ; EndCommandBuffer (dev) : clot la liste, remet dev+0x35A0 a 0
+BeginCommandBuffer = 0x82C25D50
+EndCommandBuffer = 0x82C26348
 # NuiSkeletonGetNextFrame (delai ms, trame de 2736 octets) de la NUI liee au jeu : journal du suivi seulement (nui_front.cpp).
 NuiSkeletonGetNextFrame = 0x82D26768
 # memes trois roles que Fusion (recoupes par signature, aucune adresse partagee) : Clear 82C3B2C8 -> ClearInner (rect, viewport, scissor) -> ClearEmit (paquets de registres) ; SetDepthStencilSurface = ecrit la surface en dev+0x3220 de Fusion, appelee par Swap

@@ -3570,9 +3570,9 @@ void Renderer::Draw(const DrawCall& call) {
     b.blendEnabled = !(b.srcBlend == RenderBlend::ONE && b.dstBlend == RenderBlend::ZERO && b.blendOp == RenderBlendOperation::ADD &&
                        b.srcBlendAlpha == RenderBlend::ONE && b.dstBlendAlpha == RenderBlend::ZERO && b.blendOpAlpha == RenderBlendOperation::ADD);
     b.renderTargetWriteMask = uint8_t((state.Reg(xenos::reg::RB_COLOR_MASK) >> (4 * t)) & 0xF);
-    if (ps && !((ps->color_outputs >> t) & 1)) {
-      b.renderTargetWriteMask = 0;  // cible non exportee par le pixel shader : intacte (Xenos)
-      if (t) ++stats_["MRT targets not exported by the pixel shader (kept)"];
+    if (!ps || !((ps->color_outputs >> t) & 1)) {
+      b.renderTargetWriteMask = 0;  // cible non exportee par le pixel shader, ou aucun pixel shader : intacte (Xenos)
+      if (t && ps) ++stats_["MRT targets not exported by the pixel shader (kept)"];
     }
   }
   RenderBlendDesc& blend = desc.renderTargetBlend[0];

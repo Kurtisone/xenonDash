@@ -159,6 +159,7 @@ struct DeferredCall {
   size_t inline_vertices = SIZE_MAX;
   size_t inline_indices = SIZE_MAX;
   size_t vs_physical = SIZE_MAX;  // copie : D3D repatche le microcode pour chaque disposition de sommets
+  uint32_t resolve_bpp = 0;       // Resolve : octets par pixel de la texture de destination (0 : format non lu)
   uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
   uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
   bool exports_memory = false;    // dessin dont un shader ecrit eA (memexport)
@@ -195,6 +196,7 @@ struct DeviceRec {
 };
 std::mutex g_rec_mutex;
 std::map<uint32_t, std::unique_ptr<DeviceRec>> g_recs;
+std::set<uint32_t> g_command_buffer_devices;   // peripheriques entre BeginCommandBuffer et EndCommandBuffer (sous g_rec_mutex)
 DeviceRec* g_cur = nullptr;   // peripherique de l'appel en cours : valable seulement sous g_rec_mutex
 
 // Enregistrement du peripherique (cree au premier appel), sous g_rec_mutex.
@@ -486,6 +488,18 @@ void ReadColor(uint8_t* base, uint32_t address, float color[4]) {
   }
 }
 
+// Octets par pixel d'un format de texture Xenos non compresse (0 : autre format, taille inconnue).
+uint32_t GuestBytesPerPixel(uint32_t format) {
+  switch (format) {
+    case 2: case 8: case 9: return 1;                                   // k_8, k_8_A, k_8_B
+    case 3: case 4: case 5: case 10: case 15: case 24: case 30: return 2;   // 16 bits
+    case 6: case 7: case 14: case 16: case 17: case 22: case 23: case 25: case 31: case 33: case 36: case 50: case 54: case 55: case 56: return 4;
+    case 26: case 32: case 34: case 37: return 8;
+    case 35: case 38: return 16;
+    default: return 0;
+  }
+}
+
 // ---- relecture d'un Resolve vers la memoire invitee (travail des peripheriques NUI, comme NuiResolved du Dashboard) ----
 // La NUI du jeu (suivi du squelette) lit sur le processeur le resultat de ses Resolve, que le GPU de la console ecrit en memoire
 // invitee ; ici le rendu est dans une texture hote : elle est relue (soumission + attente) et ecrite a la destination, en pavage
@@ -508,6 +522,12 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
   if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
     if (++g_readbacks_refused <= 4)
       RTLOG_WARN("native_gpu: NUI resolve to {:08X} not read back (host format {}, scale {})", dest, int(fmt), sx);
+    return;
+  }
+  // L'hote range certains formats sur plus d'octets que le jeu (4 octets -> R16G16B16A16) : ecrits tels quels, ils debordent de la texture sur
+  // les allocations voisines (Kinect Adventures! : 640 Kio de trop, tampons de commandes du suivi effaces).
+  if (call.resolve_bpp && call.resolve_bpp != bpp) {
+    if (++g_readbacks_refused <= 4) RTLOG_WARN("native_gpu: resolve to {:08X} not read back ({} bytes/pixel in the game, {} on the host)", dest, call.resolve_bpp, bpp);
     return;
   }
   uint8_t* mem = g_memory->TranslatePhysical(dest);
@@ -1253,7 +1273,9 @@ namespace {
 
 void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t vs, uint32_t ps) {
   static uint64_t unbound = 0;
-  if (!vs || !ps) {   // aucun shader lie dans l'ombre : le jeu les charge par une autre voie que Set{Vertex,Pixel}Shader
+  // Sans pixel shader (SetPixelShader(NULL)) : dessin de profondeur / stencil seuls, cle 0 pour le noyau (passe de profondeur prealable des
+  // moteurs Unreal : sans elle, tout le decor echoue ensuite au test de profondeur).
+  if (!vs) {   // aucun shader lie dans l'ombre : le jeu les charge par une autre voie que Set{Vertex,Pixel}Shader
     DiagnoseUnbound(base, g_diag_device);
     if (++unbound == 1 || unbound % 5000 == 0) {
       RTLOG_WARN("native_gpu: draw without a bound shader in the device shadow (vs {:08X}, ps {:08X}) : skipped ({}x)", vs, ps,
@@ -1388,6 +1410,12 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
                   function, device, before.r4.u32, before.r5.u32, before.r6.u32, before.r7.u32, result, vs, ps, g_cur->constant_sets);
     }
   }
+  // Tampon de commandes en cours d'enregistrement : la console n'execute rien ici, mais a chaque RunCommandBufferAsync (nui_front.cpp).
+  // Reserve aux peripheriques sans Swap (NUI) : le travail d'un tampon rejoue ne rejoint pas l'image de l'affichage.
+  if (!g_cur->swaps && g_command_buffer_devices.count(device)) {
+    if (function == k_Resolve || function == k_ResolveInner) ++g_cur->resolves;   // designe l'etat de depart des tampons (XdFrontCanonicalState)
+    return;
+  }
   switch (function) {
     case k_BeginVertices:  // (device, prim, count, stride) -> pointeur de sommets
       g_cur->inl = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};
@@ -1477,8 +1505,11 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       // des donnees ecrites en memoire invitee, utile a la relecture des Resolve de la NUI (XdFrontOnInsertCallback).
       const uint32_t tex = function == k_ResolveInner ? before.r8.u32 : before.r6.u32;
       g_cur->recording.calls.back().lr = uint32_t(before.lr);
-      if (tex > 0x10000 && tex < 0xF0000000u && (RT_LOAD_U32(tex + 28) & 3) == 2)
-        g_cur->recording.calls.back().resolve_endian = (RT_LOAD_U32(tex + 32) >> 6) & 3;
+      if (tex > 0x10000 && tex < 0xF0000000u && (RT_LOAD_U32(tex + 28) & 3) == 2) {
+        const uint32_t fetch1 = RT_LOAD_U32(tex + 32);
+        g_cur->recording.calls.back().resolve_endian = (fetch1 >> 6) & 3;
+        g_cur->recording.calls.back().resolve_bpp = GuestBytesPerPixel(fetch1 & 0x3F);
+      }
       if (!(call.flags & 4)) {
         g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
       }
@@ -1572,6 +1603,12 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
 // appelant est celui de l'affichage, l'image en cours est rendue en deux parties (le reste au Swap), les cibles de rendu persistant
 // d'une partie a l'autre. Kinect Adventures! insere ses rappels NUI (sub_82D24290) sur le peripherique d'affichage juste apres le
 // Swap : rien a rendre, aucune attente, tant que sa NUI n'emet pas de travail GPU.
+void XdFrontCommandBufferRecording(uint32_t device, bool recording) {
+  std::lock_guard<std::mutex> lock(g_rec_mutex);
+  if (recording) g_command_buffer_devices.insert(device);
+  else g_command_buffer_devices.erase(device);
+}
+
 void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
   if (!g_renderer) return;
   NuiJob job;

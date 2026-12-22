@@ -174,6 +174,13 @@ def gen_generic_profile(report, dest, missing_dir):
         ng.append("void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);")
         ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32, cmdbuf = ctx.r5.u32, select_hi = ctx.r6.u32;"
                   f" __imp__sub_{a}(ctx, base); XdFrontRunCommandBuffer(base, dev, cmdbuf, select_hi); }}  // RunCommandBuffer")
+        if ok("BeginCommandBuffer") and ok("EndCommandBuffer"):   # les dessins enregistres ne sont pas executes a l'enregistrement (front.cpp)
+            ng.append("void XdFrontCommandBufferRecording(uint32_t device, bool recording);")
+            for role, on in (("BeginCommandBuffer", "true"), ("EndCommandBuffer", "false")):
+                a = f"{roles[role]:08X}"
+                hooked[role] = roles[role]
+                ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
+                          f" XdFrontCommandBufferRecording(dev, {on}); }}  // {role}")
     if ok("NuiSkeletonGetNextFrame"):   # (delai, trame) : journal du suivi (nui_front.cpp), resultat inchange
         a = f"{roles['NuiSkeletonGetNextFrame']:08X}"
         hooked["NuiSkeletonGetNextFrame"] = roles["NuiSkeletonGetNextFrame"]
