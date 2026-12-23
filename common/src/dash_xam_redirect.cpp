@@ -918,6 +918,54 @@ void MaybeRunNuiHubTest(PPCContext& caller, uint8_t* base) {
   RTLOG_INFO("[nuihub] test : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
 }
 
+// DASH_TEST_EC=<secondes>:<commande>[:<paramètre>] : DIAGNOSTIC (désactivé par défaut), exécute une commande de tuile de dash.xex comme le
+// fait un appui (sub_92305AE0, table des 41 noms à 9202BBA0) sans la main que le Kinect Hub exige. Ex. : 90:EcShowNuiAchievementsUI,
+// 90:EcLaunchFromSystemPackage:AvatarEditor.xex. Fil principal, une fois, `secondes` après la configuration.
+std::atomic<int64_t> g_ec_due_ms{0};  // 0 : désarmé
+std::string g_ec_cmd, g_ec_param;     // écrits avant l'armement
+void ArmEcTest() {
+  const char* e = std::getenv("DASH_TEST_EC");
+  const char* c = e ? std::strchr(e, ':') : nullptr;
+  if (!c || !c[1]) return;
+  g_ec_cmd = c + 1;
+  if (const size_t p = g_ec_cmd.find(':'); p != std::string::npos) {
+    g_ec_param = g_ec_cmd.substr(p + 1);
+    g_ec_cmd.resize(p);
+  }
+  g_ec_due_ms.store(NuiHubNowMs() + std::atoi(e) * 1000LL);
+}
+void MaybeRunEcTest(PPCContext& caller, uint8_t* base) {
+  const int64_t due = g_ec_due_ms.load();
+  if (!due || NuiHubNowMs() < due) return;
+  int64_t expected = due;
+  if (!g_ec_due_ms.compare_exchange_strong(expected, 0)) return;
+  auto* ks = g_ks.load();
+  auto* fn = ks ? ks->function_dispatcher()->GetFunction(0x92305AE0) : nullptr;
+  if (!fn || g_ec_cmd.size() > 63 || g_ec_param.size() > 127) {
+    RTLOG_WARN("[tuile] test : commande {} impossible", g_ec_cmd);
+    return;
+  }
+  // Commande : {?, nom, paramètres 1 à 7}, chaînes UTF-16.
+  const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x200);
+  std::memset(base + data, 0, 0x200);
+  auto wide = [&](uint32_t field, uint32_t at, const std::string& v) {
+    if (v.empty()) return;
+    for (size_t i = 0; i < v.size(); ++i) base[data + at + 2 * i + 1] = static_cast<uint8_t>(v[i]);
+    *reinterpret_cast<uint32_t*>(base + data + field) = __builtin_bswap32(data + at);
+  };
+  wide(4, 0x40, g_ec_cmd);
+  wide(8, 0xC0, g_ec_param);
+  PPCContext ctx = caller;
+  ctx.r1.u64 = (static_cast<uint32_t>(caller.r1.u64) - 0x400) & ~0xFull;
+  ctx.r3.u64 = 0;
+  ctx.r4.u64 = 0;
+  ctx.r5.u64 = data;
+  ctx.r6.u64 = 0;
+  RTLOG_INFO("[tuile] test : {}({})", g_ec_cmd, g_ec_param);
+  (*fn)(ctx, base);
+  RTLOG_INFO("[tuile] test : retour r3=0x{:08X}", ctx.r3.u32);
+}
+
 void StartTestThread(runtime::system::KernelState* ks, const char* env, const char* thread_name,
                      std::function<void(runtime::system::KernelState*)> body) {
   const char* test = std::getenv(env);
@@ -1144,7 +1192,13 @@ bool XamSceneShown() {
   auto* ks = g_ks.load();
   if (!ks || !g_xam.load()) return false;
   const uint8_t* base = ks->memory()->virtual_membase();
-  return !BootErrorBoxPending(base) && XamSceneAboveRest(base);
+  if (BootErrorBoxPending(base)) return false;
+  // Même critère que le gestionnaire du bouton Guide de XAM (sub_818C3628 -> 8189C358 : mot +164 de l'état UI). La pile +36 reste à 1
+  // sans aucune scène visible dès que le HUD est rechargé (repos appris retombé à 0) : avec un capteur, le bouton Guide demandait
+  // sans fin une fermeture refusée (0x80004005) au lieu d'ouvrir le Guide (banc du 2026-12-23). Mode titre : +164 vaut 1 au repos
+  // (scène de boot de l'application 252), la pile reste le critère.
+  if (dash::xamrt::TitleMode()) return XamSceneAboveRest(base);
+  return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + 164)) != 0;
 }
 
 bool CloseXamScenes() {
@@ -1229,6 +1283,7 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
 // DASH_UIACTIVE_SCENES=1 rétablit l'ancien critère (diagnostic).
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
+  MaybeRunEcTest(ctx, base);      // DASH_TEST_EC (idem)
   // Mode titre : l'export de XAM (+164 de l'état UI) vaut 1 au repos (scène de boot de l'application 252 toujours empilée, voir plus
   // haut) : le titre se croirait sous une interface système en permanence. L'état réel est la pile de scènes au-dessus du repos.
   if (dash::xamrt::TitleMode()) {
@@ -2069,6 +2124,7 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
     }
   });
   ArmNuiHubTest();
+  ArmEcTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
                   [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
 

@@ -124,6 +124,25 @@ void Restore(runtime::system::KernelState* ks) {
       const uint64_t be = __builtin_bswap64(s.xuid[i]);
       std::memcpy(base + arr + 8 * i, &be, 8);
     }
+    // XAM lié n'a pas encore énuméré les profils : XamProfileFindAccount rend 0x57 et la connexion 0x8007065B (titre relancé sans
+    // compte : « The player signed out » dans l'éditeur d'avatar). Attente du compte lui-même, pas d'un délai fixe.
+    const uint32_t account = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x200);  // compte de 380 octets
+    for (int i = 0; i < 4; ++i) {
+      if (!s.xuid[i]) continue;
+      uint32_t r = 0;
+      for (;;) {
+        PPCContext c = *ts->context();
+        c.r1.u64 = static_cast<uint32_t>(c.r1.u64) - 0x200;
+        c.r3.u64 = s.xuid[i];
+        c.r4.u64 = account;
+        c.r5.u64 = 0;
+        if (!dash::xamredir::CallXamExport("XamProfileFindAccount", c, base)) break;
+        r = c.r3.u32;
+        if (!r || ms() > 12000) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+      if (r) RTLOG_ERROR("[session] compte {} introuvable dans XAM après {} ms (0x{:X})", i, ms(), r);
+    }
     PPCContext ctx = *ts->context();
     ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
     ctx.r3.u64 = arr;

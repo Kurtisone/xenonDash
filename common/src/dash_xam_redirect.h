@@ -58,7 +58,8 @@ bool ProfileModeXam();
 // dès que la pile est vue vide après avoir été non vide : XamAppUnloadStack (signin.xex, sub_901047C0) vide toute la pile,
 // scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
 bool XamSceneAboveRest(const uint8_t* base);
-// La même chose depuis n'importe quel fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
+// Interface de XAM affichée selon XAM lui-même (mot +164, celui de son bouton Guide ; mode titre : la pile ci-dessus), depuis n'importe quel
+// fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
 bool XamSceneShown();
 
 // Ferme toutes les scènes de XAM (XamAppUnloadStack(1)). Fil invité seulement.
