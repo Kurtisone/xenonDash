@@ -7,11 +7,14 @@ Isolé : tout s'écrit sous `out/jeux` du dépôt (XD_JEUX pour un autre dossier
 import argparse
 import array
 import collections
+import contextlib
 import glob
 import json
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -327,23 +330,153 @@ def sess(*mots, **kw):
     return subprocess.run([sys.executable, os.path.join(RACINE, "tools", "radv.py"), "sess", *mots], cwd=RACINE, **kw)
 
 
+def reglages(tid):
+    """Section du jeu dans tools/parcours.toml."""
+    with open(os.path.join(RACINE, "tools", "parcours.toml"), "rb") as f:
+        return tomllib.load(f).get(tid, {})
+
+
 def parcours(tid):
     """(variables de `lance`, {nom: mots}) du jeu dans tools/parcours.toml."""
-    with open(os.path.join(RACINE, "tools", "parcours.toml"), "rb") as f:
-        p = tomllib.load(f).get(tid, {})
+    p = reglages(tid)
     return p.get("env", []), {nom: mots.split() for nom, mots in p.get("vers", {}).items()}
 
 
-def developpe(tid, mots):
-    """Remplace chaque `vers:<nom>` par les mots de son parcours."""
-    connus = parcours(tid)[1]
+def developpe(tid, mots, dans=()):
+    """Remplace chaque `vers:<nom>` par les mots de son parcours, qui peut en contenir d'autres."""
+    connus, suite = parcours(tid)[1], []
     for m in mots:
-        if m.startswith("vers:") and m[5:] not in connus:
+        if not m.startswith("vers:"):
+            suite.append(m)
+        elif m[5:] in dans:
+            raise Refus(f"parcours « {m[5:]} » contenu dans lui-même (tools/parcours.toml)")
+        elif m[5:] in connus:
+            suite += developpe(tid, connus[m[5:]], (*dans, m[5:]))
+        else:
             raise Refus(f"parcours « {m[5:]} » inconnu pour {tid} : {' '.join(sorted(connus)) or 'aucun'} (tools/parcours.toml)")
-    return [x for m in mots for x in (connus[m[5:]] if m.startswith("vers:") else [m])]
+    return suite
 
 
-def lance(c, env, neuf, installe):
+# ---- joueur Kinect piloté : le capteur est rejoué, le moteur place les mains lues dans pose.txt (ApplyTestPose, nui_front.cpp) ----
+BRAS_BAISSES = (0.05, -0.55, -0.05)
+
+
+def sans_buste(profondeur, ligne=260):
+    """Image de profondeur du capteur (640x480, mots de 16 bits) sans rien au-dessus de `ligne` : 0x7FF = pas de mesure."""
+    n = ligne * 640 * 2
+    return b"\x07\xff" * (n // 2) + profondeur[n:]
+
+
+def fige_capteur(source, d, image):
+    """Rejeu en liens dans d : les images 0..image-1, puis l'image `image` sans le buste, sans fin.
+
+    Un jeu affine la main du squelette dans la profondeur : il y trouvait celle de la personne enregistrée, pas celle que le banc pose. Les
+    jambes suffisent à la présence (« IS ANYBODY THERE? » de Kinect Adventures! si l'image est vide)."""
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    for sorte in ("depth", "color"):
+        for i in range(image + 1):
+            de = os.path.join(source, f"{sorte}_{i:04d}.bin")
+            if not os.path.isfile(de):
+                raise Refus(f"image {i} absente de {source}")
+            vers = os.path.join(d, os.path.basename(de))
+            if sorte == "depth" and i == image:
+                with open(de, "rb") as f, open(vers, "wb") as g:
+                    g.write(sans_buste(f.read()))
+            else:
+                os.symlink(de, vers)
+    for f in ("fixedparams.bin", "reginfo.bin"):
+        if os.path.isfile(os.path.join(source, f)):
+            os.symlink(os.path.join(source, f), os.path.join(d, f))
+    with open(os.path.join(source, "meta.txt")) as f, open(os.path.join(d, "meta.txt"), "w") as g:
+        g.write(f.read().rstrip("\n") + f"\nboucle={image}\n")
+    return d
+
+
+def capteur_rejoue(d, nom):
+    """Variables de `lance` pour un joueur rejoué depuis work/kinect/<nom> (copie principale) et piloté par `main:`, `pose:`, `bouge:`.
+
+    nom = REC (tel quel, en boucle) ou REC:N (figé à l'image N : curseur de la main stable)."""
+    import banc_suite
+    nom, _, image = nom.partition(":")
+    source = os.path.join(banc_suite.work_dir(), "kinect", nom)
+    if not os.path.isdir(source):
+        raise Refus(f"enregistrement du capteur absent : {source}")
+    if image:
+        source = fige_capteur(source, d + "-capteur", int(image))       # à côté : `start` vide d
+    return [f"DASH_KINECT_REPLAY={source}", "DASH_KINECT_REPLAY_MS=133", f"DASH_NUI_POSE={d}/pose.txt"]
+
+
+def mot_kinect(m):
+    """« main:X,Y[,S] » → ("main", [X, Y, S]) ; None si ce n'est pas un mot du joueur Kinect ; ValueError s'il est mal écrit."""
+    mot, _, reste = m.partition(":")
+    if mot not in ("main", "pose", "bouge"):
+        return None
+    if mot == "pose" and reste in ("bas", "reel"):
+        return mot, list(BRAS_BAISSES) if reste == "bas" else []
+    v = [float(x) for x in reste.split(",")]
+    if len(v) not in {"main": (2, 3), "pose": (3, 6, 9), "bouge": (1,)}[mot]:
+        raise ValueError(f"{m} : main:<x>,<y>[,<s>] (pixel 1280x720, tenue s secondes), pose:<3, 6 ou 9 mètres>|bas|reel, bouge:<s>")
+    return mot, v
+
+
+def ecrit_pose(d, v):
+    f = os.path.join(d, "pose.txt")
+    with open(f + ".n", "w", encoding="ascii") as g:
+        g.write(" ".join(f"{x:.3f}" for x in v))
+    os.replace(f + ".n", f)       # le jeu ne lit jamais un fichier à moitié écrit
+
+
+def vise(x, y, curseur, bouge, essais=6):
+    """Main droite par rapport à son épaule (m) dont le curseur du jeu est sur le pixel (x, y) d'une image 1280x720. Premier jet mesuré dans
+    Kinect Adventures! (0,33 m par demi-écran), qui dépend de la posture du joueur ; corrigé sur `curseur()`, position lue dans la mémoire du
+    jeu ([-1, 1], y vers le haut), None si son adresse n'est pas connue. bouge(x, y) place la main et attend qu'elle y soit."""
+    tx, ty = x / 640 - 1, 1 - y / 360
+    mx, my, lu = tx / 3 + 0.024, ty / 3.3 - 0.019, None
+    for _ in range(essais):
+        bouge(mx, my)
+        lu = curseur()
+        if lu is None or (abs(tx - lu[0]) < .05 and abs(ty - lu[1]) < .06):
+            break
+        mx, my = min(.6, max(-.6, mx + (tx - lu[0]) / 3.5)), min(.6, max(-.6, my + (ty - lu[1]) / 3.5))
+    return lu
+
+
+def lit_curseur(c):
+    """Curseur de la main dans la mémoire du jeu : deux flottants à l'adresse `curseur` de tools/parcours.toml."""
+    adresse = reglages(c.tid).get("curseur")
+    if not adresse:
+        return None
+    with memoire_ouverte(c) as lit:
+        x, y = struct.unpack(">2f", lit(int(adresse, 16), 8))
+    return x, y
+
+
+def joue_kinect(c, d, mot, v):
+    if not os.path.exists(os.path.join(d, "pose.txt")):
+        raise Refus(f"{mot}: : partie lancée sans joueur Kinect (`kinect = \"rec6\"` de tools/parcours.toml, ou lance --kinect rec6)")
+    if mot == "pose":
+        ecrit_pose(d, v)
+    elif mot == "main":
+        ecrit_pose(d, (0.1, 0.1, -0.35))        # levée d'abord : un bouton du bas n'est pas atteint depuis des bras baissés
+        time.sleep(1.5)
+
+        def bouge(x, y):
+            ecrit_pose(d, (x, y, -0.35))
+            time.sleep(2.8)         # curseur lissé par le jeu : lu plus tôt, il dépasse encore sa cible
+        lu = vise(v[0], v[1], lambda: lit_curseur(c), bouge)
+        time.sleep(v[2] if len(v) > 2 else 5)
+        ecrit_pose(d, BRAS_BAISSES)
+        if lu:
+            print(f"main:{v[0]:.0f},{v[1]:.0f} : curseur en {640 * (lu[0] + 1):.0f},{360 * (1 - lu[1]):.0f}")
+    else:
+        fin, u = time.time() + v[0], random.Random(3).uniform
+        while time.time() < fin:
+            ecrit_pose(d, (u(-.2, .5), u(-.2, .5), -.4, u(-.3, .3), 0, 0, u(-.5, .2), u(-.2, .5), -.4))
+            time.sleep(min(.7, max(0, fin - time.time())))
+
+
+def lance(c, env, neuf, installe, kinect=None):
     """Session RADV du jeu, prête pour `joue` et `image`. installe : l'exécutable de l'utilisateur (témoin « avant »), données isolées."""
     if installe:
         c = next((j for j in cibles.jeux() if j.tid == c.tid and not isole(j)), None) or c
@@ -354,7 +487,9 @@ def lance(c, env, neuf, installe):
         raise Refus(f"exécutable absent de {abrege(c.cache)}/bin ({etape(c)})")
     d = dossier_session(c)
     opts = [f"XDG_DATA_HOME={ISOLE}", "MESA_VK_WSI_PRESENT_MODE=mailbox", "DASH_NGPU_GPUPROF=1", f"DASH_NGPU_RESOLVEDUMP_FILE={d}/image.demande",
-            f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + parcours(c.tid)[0] + env
+            f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + parcours(c.tid)[0]
+    kinect = kinect or reglages(c.tid).get("kinect")
+    opts += (capteur_rejoue(d, kinect) if kinect else []) + env
     if (lib := ptracable()):
         env_lib = next((e for e in opts if e.startswith("LD_PRELOAD=")), None)      # celui de --env passe avec, pas à la place
         opts = [e for e in opts if e != env_lib] + [f"{env_lib}:{lib}" if env_lib else f"LD_PRELOAD={lib}"]
@@ -362,6 +497,8 @@ def lance(c, env, neuf, installe):
         os.remove(os.path.join(d, "garde.txt"))
     r = sess("start", os.path.basename(d), "--data", donnees(neuf), "--jeu", exe, *[x for e in opts for x in ("--env", e)])
     if r.returncode == 0:
+        if kinect:
+            ecrit_pose(d, ())       # vide : joueur enregistré
         g = memoire_gpu()
         if g:       # réglable : une construction du Dashboard en parallèle ne prend pas de mémoire GPU, un autre jeu si
             limite = os.environ.get("XD_GPU_MAX_MO") or str(min(6000, g[2] // 2))
@@ -375,12 +512,13 @@ def lance(c, env, neuf, installe):
 def joue(c, mots, pause=0.5):
     """Mots de `radv.py sess pad`, plus : shot:<nom> (capture), image[:<nom>] (analyse), jusqua:<RE> (appuie sur A, 1,2 s entre deux
     appuis, jusqu'à ce que le motif paraisse dans les journaux ; `jusqua:<bouton>:<RE>` pour un autre bouton, 40 appuis au plus),
-    vers:<nom> (suite de mots de tools/parcours.toml)."""
+    vers:<nom> (suite de mots de tools/parcours.toml) ; joueur Kinect : main:<x>,<y>[,<s>] (main droite tenue s secondes, 5 par défaut,
+    sur ce pixel d'une image 1280x720, puis bras baissés), pose:<mètres>|bas|reel, bouge:<s> (gestes au hasard, toujours les mêmes)."""
     import radv
     nom, d = os.path.basename(dossier_session(c)), dossier_session(c)
     attente, mots = [], developpe(c.tid, mots)
     try:        # une faute de frappe se voit avant d'avoir joué la moitié de la suite
-        mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) else radv.mot_manette(m) for m in mots]
+        mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) or mot_kinect(m) else radv.mot_manette(m) for m in mots]
     except ValueError as e:
         raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>, vers:<nom>") from None
 
@@ -396,6 +534,9 @@ def joue(c, mots, pause=0.5):
         elif m == "image" or m.startswith("image:"):
             vide()
             image(c, m[6:] or "image")
+        elif (k := mot_kinect(m)):
+            vide()
+            joue_kinect(c, d, *k)
         elif m.startswith("jusqua:"):
             vide()
             bouton, _, motif = m[7:].partition(":")
@@ -468,7 +609,7 @@ def trace(c, args):
     """Appels de fonctions du jeu en cours de partie, par gdb et sans recompiler : arguments, mémoire pointée, valeur rendue, appelant."""
     import desasm
     p = argparse.ArgumentParser(prog="xd jeu <jeu> trace", description=trace.__doc__)
-    p.add_argument("quoi", nargs="+", help="adresse invitée de début de fonction, sub_X, rôle D3D, nom d'un import (NtCreateFile)")
+    p.add_argument("quoi", nargs="+", help="adresse invitée de début de fonction, sub_X, rôle D3D, nom d'un import (NtCreateFile) ; ecrit:82D33C58 = qui écrit ce mot (4 au plus)")
     p.add_argument("--mem", action="append", default=[], metavar="r4:8", help="mots lus à l'entrée, relus à la sortie s'ils changent")
     p.add_argument("--si", action="append", default=[], metavar="'[r3]=0'", help="ne relève que ces appels : r4=3, [r3]=0, [r3+0x10]!=0x82000000")
     p.add_argument("--secs", type=float, default=20)
@@ -482,14 +623,21 @@ def trace(c, args):
         raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
     code = desasm.Code(c)
     points = []
+    ecrits = []
     for q in a.quoi:
+        if q.startswith("ecrit:"):
+            o, _ = adresse_hote(q[6:])
+            ecrits.append([q[6:], base_invitee(d) + o])
+            continue
         debut = desasm.resout(code, q)[0]
         f, fin, _ = code.fonction(debut)
         if fin is not None and f != debut:
             raise Refus(f"{q} est au milieu de sub_{f:08X} : seul un début de fonction se trace")
         importe = debut in code.img.thunks
         points.append([code.noms.get(debut) or f"sub_{debut:08X}", f"__imp__{code.noms[debut]}" if importe else f"sub_{debut:08X}"])
-    reglages = {"points": points, "mem": mem, "si": si, "secs": a.secs, "maxi": a.max}
+    if len(ecrits) > 4:
+        raise Refus("4 adresses `ecrit:` au plus (registres de débogage du processeur)")
+    reglages = {"points": points, "ecrits": ecrits, "mem": mem, "si": si, "secs": a.secs, "maxi": a.max}
     cmd = ["gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-solib-add off", "-iex", "set pagination off",
            "-iex", "set print thread-events off", "-p", str(st["pids"][-1]), "-ex", "handle all nostop noprint pass",
            "-ex", "handle SIGINT stop nopass", "-ex", "handle SIGTRAP stop nopass", "-ex", "sharedlibrary runtime",
@@ -541,6 +689,32 @@ def vide_mots(adresse, d):
     return out
 
 
+def base_invitee(d):
+    """Adresse, dans le processus du jeu, de l'adresse invitée 0 (lue dans son journal)."""
+    return next((int(m[1], 16) for l in lignes(os.path.join(d, "dash.log")) if (m := re.search(r"virtual base 0x([0-9A-F]+)", l))), 1 << 32)
+
+
+@contextlib.contextmanager
+def memoire_ouverte(c):
+    """Lecteur lit(décalage dans l'arène, octets) de la mémoire du jeu en marche."""
+    d = dossier_session(c)
+    st = cibles.lit_json(os.path.join(d, "radv-session.json"))
+    if not st or not os.path.exists(f"/proc/{st['pids'][-1]}"):
+        raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
+    base = base_invitee(d)
+    with open(f"/proc/{st['pids'][-1]}/mem", "rb", buffering=0) as f:
+        def lit(o, n):
+            try:
+                f.seek(base + o)
+                r = f.read(n)
+            except OSError as e:
+                raise Refus(f"{o & 0xFFFFFFFF:08X} illisible ({e.strerror}) : adresse non allouée ?") from e
+            while len(r) < n and (suite := f.read(n - len(r))):
+                r += suite
+            return r
+        yield lit
+
+
 def memoire(c, args):
     """Mémoire du jeu en marche, sans l'arrêter : mots, texte, statistiques, image d'une texture linéaire, changement dans le temps."""
     import framecmp
@@ -557,20 +731,7 @@ def memoire(c, args):
         geo = int(x[1]), int(x[2]), int(x[3] or x[1]), int(x[4] or 1)
     zs = [(z, *adresse_hote(z)) for z in a.zones]
     d = dossier_session(c)
-    st = cibles.lit_json(os.path.join(d, "radv-session.json"))
-    if not st or not os.path.exists(f"/proc/{st['pids'][-1]}"):
-        raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
-    base = next((int(m[1], 16) for l in lignes(os.path.join(d, "dash.log")) if (m := re.search(r"virtual base 0x([0-9A-F]+)", l))), 1 << 32)
-    with open(f"/proc/{st['pids'][-1]}/mem", "rb", buffering=0) as f:
-        def lit(o, n):
-            try:
-                f.seek(base + o)
-                r = f.read(n)
-            except OSError as e:
-                raise Refus(f"{o & 0xFFFFFFFF:08X} illisible ({e.strerror}) : adresse non allouée ?") from e
-            while len(r) < n and (suite := f.read(n - len(r))):
-                r += suite
-            return r
+    with memoire_ouverte(c) as lit:
         n_img = geo[2] * geo[1] * geo[3] if geo else 0
         avant = [lit(o, max(n, n_img)) for _, o, n in zs]
         time.sleep(a.apres)
@@ -777,7 +938,7 @@ def shader(c, cles):
     return 0
 
 
-def commande(args, env=(), neuf=False, installe=False, options=()):
+def commande(args, env=(), neuf=False, installe=False, options=(), kinect=None):
     if not args:
         return liste()
     nom, action, reste = args[0], args[1] if len(args) > 1 else "etat", args[2:]
@@ -789,7 +950,7 @@ def commande(args, env=(), neuf=False, installe=False, options=()):
     if action == "etat":
         return etat(c)
     if action == "lance":
-        return lance(c, list(env), neuf, installe)
+        return lance(c, list(env), neuf, installe, kinect)
     if action == "joue":
         return joue(c, reste)
     if action == "image":

@@ -131,12 +131,71 @@ class Manette(unittest.TestCase):
                 self.assertRegex(tid, "^[0-9A-F]{8}$")
                 for nom in p["vers"]:       # chaque mot est jouable : le RE se compile, la manette connaît le reste
                     for m in jeu.developpe(tid, ["a", f"vers:{nom}"]):
-                        re.compile(m) if m.startswith("jusqua:") else radv.mot_manette(m)
+                        re.compile(m) if m.startswith("jusqua:") else jeu.mot_kinect(m) or radv.mot_manette(m)
         with self.assertRaises(jeu.Refus):
             jeu.developpe("4D5307DC", ["vers:nulle-part"])
 
+    def test_parcours_imbriques(self):
+        with mock.patch.object(jeu, "parcours", return_value=([], {"un": ["a"], "deux": ["vers:un", "b"], "soi": ["vers:soi"]})):
+            self.assertEqual(jeu.developpe("x", ["vers:deux", "vers:un"]), ["a", "b", "a"])
+            with self.assertRaises(jeu.Refus):
+                jeu.developpe("x", ["vers:soi"])
+
+    def test_joueur_kinect(self):
+        self.assertIsNone(jeu.mot_kinect("wait:2"))
+        self.assertEqual(jeu.mot_kinect("main:640,360,4"), ("main", [640, 360, 4]))
+        self.assertEqual(jeu.mot_kinect("pose:reel"), ("pose", []))
+        for faux in ("main:1", "pose:1,2", "bouge:", "pose:haut"):
+            with self.assertRaises(ValueError, msg=faux):
+                jeu.mot_kinect(faux)
+        # Curseur décalé par la posture du joueur : corrigé en lisant la mémoire ; sans adresse connue, premier jet seul.
+        poses = []
+        lu = jeu.vise(790, 530, lambda: (3 * poses[-1][0] - .2, 3.2 * poses[-1][1] + .3), lambda x, y: poses.append((x, y)))
+        self.assertTrue(abs(lu[0] - .234) < .06 and abs(lu[1] + .472) < .07 and 1 < len(poses) < 6, (lu, poses))
+        poses.clear()
+        self.assertIsNone(jeu.vise(1280, 0, lambda: None, lambda x, y: poses.append((x, y))))
+        self.assertTrue(len(poses) == 1 and poses[0][0] > .25 and poses[0][1] > .25)      # à droite et au-dessus de l'épaule
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(jeu.time, "sleep"), mock.patch.object(jeu, "reglages", return_value={}):
+            with self.assertRaises(jeu.Refus):      # partie lancée sans joueur Kinect
+                jeu.joue_kinect(mock.Mock(tid="x"), d, "pose", [1, 2, 3])
+            jeu.ecrit_pose(d, ())
+            jeu.joue_kinect(mock.Mock(tid="x"), d, "main", [640, 360])
+            with open(os.path.join(d, "pose.txt"), encoding="ascii") as f:
+                self.assertEqual(f.read(), "0.050 -0.550 -0.050")      # bras baissés à la fin
+
+
+    def test_capteur_fige(self):
+        """REC:N : les images 0..N-1 telles quelles, puis N sans le buste, en boucle sur elle seule."""
+        with tempfile.TemporaryDirectory() as t:
+            rec = os.path.join(t, "rec")
+            os.makedirs(rec)
+            for i in range(4):
+                for sorte in ("depth", "color"):
+                    with open(os.path.join(rec, f"{sorte}_{i:04d}.bin"), "wb") as f:
+                        f.write(bytes([i]) * (640 * 480 * 2))
+            with open(os.path.join(rec, "meta.txt"), "w") as f:
+                f.write("bcd=010B")
+            for _ in range(2):      # deuxième lancement : refait, l'enregistrement reste intact
+                d = jeu.fige_capteur(rec, os.path.join(t, "s-capteur"), 2)
+            self.assertEqual(sorted(os.listdir(d)), [f"{s}_{i:04d}.bin" for s in ("color", "depth") for i in range(3)] + ["meta.txt"])
+            self.assertEqual(len(os.listdir(rec)), 9)
+            with open(os.path.join(d, "depth_0002.bin"), "rb") as f:
+                p = f.read()
+            self.assertEqual((len(p), p[:2], p[260 * 1280 - 2:260 * 1280 + 2]), (640 * 480 * 2, b"\x07\xff", b"\x07\xff\x02\x02"))
+            with open(os.path.join(d, "meta.txt")) as f:
+                self.assertEqual(f.read(), "bcd=010B\nboucle=2\n")
+            with self.assertRaises(jeu.Refus):
+                jeu.fige_capteur(rec, d, 9)
+
 
 class Trace(unittest.TestCase):
+    def test_ecrivain(self):
+        """`ecrit:` : la pile hôte réduite aux fonctions invitées ; l'hôte n'apparaît que s'il écrit lui-même."""
+        chemin = gdb_trace.chemin
+        self.assertEqual(chemin(["__imp__sub_1", "sub_1", "sub_2", "runtime::Appel(int)", "sub_3"]), "sub_1 ← sub_2 ← sub_3")
+        self.assertEqual(chemin(["memcpy(void*)", "xam::Copie", "sub_9"]), "memcpy ← sub_9")
+        self.assertEqual(chemin(["", ""]), "?")
+
     def test_zones(self):
         self.assertEqual(jeu.zones(["r3", "r4:8", "r31+0x10:2", "r5-4"]), [["r3", 0, 4], ["r4", 0, 8], ["r31", 16, 2], ["r5", -4, 4]])
         for faux in ("r32", "r3:65", "r3:0", "f1:4", "[r3]:4"):

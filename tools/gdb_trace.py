@@ -1,6 +1,6 @@
 """Exécuté DANS gdb par `xd jeu <jeu> trace` (tools/jeu.py) : une ligne par appel des fonctions du jeu demandées, arguments à l'entrée,
 résultat à la sortie. Réglages en JSON dans XD_GDB_TRACE : points [[nom, symbole ou *adresse]], mem [[registre, décalage, mots]],
-si [[pointé ?, registre, décalage, égal ?, valeur]] (toutes vraies), maxi, secs.
+si [[pointé ?, registre, décalage, égal ?, valeur]] (toutes vraies), ecrits [[nom, adresse hôte]] (qui écrit ce mot), maxi, secs.
 
 Aucune recompilation : `sub_X` est un symbole de l'exécutable, appelé (PPCContext* rdi, base invitée rsi). gdb reprend la main à chaque
 arrêt (jamais de création de point d'arrêt dans `stop()`, gdb l'interdit) ; tout le jeu est figé le temps d'une ligne : ✗ fonction
@@ -24,6 +24,15 @@ F1 = 384
 
 def mots(octets):
     return " ".join(f"{m:08X}" for m in struct.unpack(f">{len(octets) // 4}I", octets))
+
+
+def chemin(noms, n=4):
+    """Fonctions invitées d'une pile hôte, de l'écriture vers ses appelants ; l'hôte seulement s'il écrit lui-même (premier cadre)."""
+    noms = [x.removeprefix("__imp__") for x in noms if x]
+    invites = [x for x in noms if x.startswith("sub_")]
+    propres = [x for i, x in enumerate(invites) if i == 0 or x != invites[i - 1]][:n]
+    hote = noms[0].split("(")[0] if noms and not noms[0].startswith("sub_") else ""
+    return " ← ".join(([hote] if hote else []) + propres) or "?"
 
 
 def main():
@@ -88,7 +97,32 @@ def main():
             continue
         p.silent = True
         entrees[p.number] = [p, nom, 0]
-    if not entrees:
+    ecrits, chemins = {}, {}
+    for nom, ou in o.get("ecrits", []):
+        try:
+            p = gdb.Breakpoint(f"*(unsigned int*){ou:#x}", type=gdb.BP_WATCHPOINT, wp_class=gdb.WP_WRITE, internal=True)
+        except (gdb.error, RuntimeError) as e:
+            dit(f"@! {nom} : {e}")
+            continue
+        p.silent = True
+        ecrits[p.number] = [p, nom, ou, 0]
+
+    def ecriture(e):
+        noms, f = [], gdb.newest_frame()
+        while f and len(noms) < 24:
+            noms.append(f.name() or "")
+            try:
+                f = f.older()
+            except gdb.error:
+                break
+        qui, v = chemin(noms), mots(bytes(inf.read_memory(e[2], 4)))
+        e[3] += 1
+        vus = chemins.setdefault(e[1], {})
+        if qui not in vus:
+            dit(f"@ {time.monotonic() - t0:7.3f}s t{gdb.selected_thread().ptid[1]} {e[1]} = {v} ({struct.unpack('>f', bytes.fromhex(v))[0]:g}) par {qui}")
+        vus[qui] = vus.get(qui, 0) + 1
+
+    if not entrees and not ecrits:
         return
     touche = []
     gdb.events.stop.connect(lambda e: touche.extend(b.number for b in getattr(e, "breakpoints", [])))
@@ -102,7 +136,7 @@ def main():
     threading.Thread(target=minuterie, daemon=True).start()
     dit("@pret")
     try:
-        while time.monotonic() - t0 < o["secs"] and (retours or any(p.enabled for p, _, _ in entrees.values())):
+        while time.monotonic() - t0 < o["secs"] and (retours or any(p.enabled for p, *_ in [*entrees.values(), *ecrits.values()])):
             touche.clear()
             gdb.execute("continue", to_string=True)
             if not inf.pid:
@@ -111,6 +145,11 @@ def main():
             for n in list(touche):
                 if n in retours:
                     sort(n)
+            for n in list(touche):
+                if n in ecrits and ecrits[n][0].enabled:
+                    ecriture(ecrits[n])
+                    if ecrits[n][3] >= 25 * o["maxi"]:
+                        ecrits[n][0].enabled = False
             for n in list(touche):
                 if n in entrees and entrees[n][0].enabled and entre(entrees[n][1]):
                     entrees[n][2] += 1
@@ -122,6 +161,10 @@ def main():
     fin.set()
     for _, _, nom, r, *_ in retours.values():
         dit(f"@ {nom} r3={r['r3']:08X} lr={r['lr']:08X} : pas encore revenue")
+    for _, nom, _, n in ecrits.values():
+        dit(f"@= {nom} : {n} écriture(s)")
+        for qui, k in sorted(chemins.get(nom, {}).items(), key=lambda x: -x[1]):
+            dit(f"@    x{k} {qui}")
     for nom in dict(o["points"]):
         c = comptes.get(nom, {})
         dit(f"@= {nom} : {sum(c.values())} appel(s)" + (" ; rendu " + ", ".join(f"{v:08X} x{n}" for v, n in sorted(c.items(), key=lambda x: -x[1])[:8]) if c else ""))

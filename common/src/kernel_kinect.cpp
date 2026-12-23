@@ -314,6 +314,7 @@ struct Replay {
                                                 // retardait de 3,7 s le fil de démarrage de XAM, qui n'atteignait plus son étape 5)
   uint32_t count[2] = {0, 0};                   // nombre d'images par flux (0 profondeur, 1 couleur)
   uint32_t first_index[2] = {0, 0};             // numéro d'image de la première image enregistrée
+  uint32_t loop_from = 0;                       // image où reprend la boucle (meta.txt `boucle=N` : les N premières ne passent qu'une fois)
   uint16_t bcd = 0x010B;                        // version de la caméra (code PsCam 34)
   std::string serial;                           // chiffres du numéro de série
   int16_t accel[3] = {0, 819, 0};               // accéléromètre servi en rejeu (capteur à plat par défaut)
@@ -371,6 +372,7 @@ bool LoadReplay(const std::string& dir) {
     } else if (double a; std::sscanf(line.c_str(), "angle=%lf", &a) == 1) rp.angle = a;
     else if (std::sscanf(line.c_str(), "first_depth_index=%u", &v) == 1) rp.first_index[0] = v;
     else if (std::sscanf(line.c_str(), "first_color_index=%u", &v) == 1) rp.first_index[1] = v;
+    else if (std::sscanf(line.c_str(), "boucle=%u", &v) == 1) rp.loop_from = v;
   }
   if (rp.count[0] == 0 || rp.count[1] == 0) {
     RTLOG_WARN("[kinect] rejeu : {} ne contient pas d'images (depth_NNNN.bin / color_NNNN.bin)", dir);
@@ -1014,7 +1016,9 @@ void ReplayLoop() {
       if (!TakeRequest(k, &r)) continue;
       static const char* names[2] = {"depth", "color"};
       thread_local std::vector<uint8_t> v;
-      if (!ReadWholeFile(fs::path(rp.dir) / fmt::format("{}_{:04}.bin", names[k], n[k] % rp.count[k]), &v)) v.assign(k == 0 ? 0x96000 : 0x4B000, 0);
+      const uint32_t from = rp.loop_from < rp.count[k] ? rp.loop_from : 0;
+      const uint32_t image = n[k] < from ? n[k] : from + (n[k] - from) % (rp.count[k] - from);
+      if (!ReadWholeFile(fs::path(rp.dir) / fmt::format("{}_{:04}.bin", names[k], image), &v)) v.assign(k == 0 ? 0x96000 : 0x4B000, 0);
       if (k == 1) {  // réglages de la caméra (PsCam 35) : luminosité ∝ gain × temps
         const double f = ReplayColorScale();
         if (f != 1.0) {

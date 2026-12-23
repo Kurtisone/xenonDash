@@ -252,7 +252,7 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
 
 namespace {
 // Banc seulement (DASH_NUI_POSE=<fichier>, absent par defaut) : aucun enregistrement du capteur ne contient les gestes des menus et des jeux.
-// Le dernier joueur reellement suivi, de face et complet, est conserve ; le fichier, relu quand il change, deplace son corps et ses mains :
+// Le dernier joueur reellement suivi, de face, complet et bien place (au bord du champ, les jeux l'ecartent) est conserve ; le fichier, relu quand il change, deplace son corps et ses mains :
 // « dx dy dz [bx by bz [gx gy gz]] » en metres ; d, g = main droite, gauche par rapport a leur epaule ; b = decalage du corps entier.
 // Bras plies aux longueurs du joueur (les jeux refusent un corps incoherent), 8 cm par trame au plus. Fichier vide : joueur reel rendu.
 // Verifie la suite du jeu (menus, epreuves, rendu), pas le suivi.
@@ -270,6 +270,7 @@ void ApplyTestPose(uint8_t* base, uint32_t frame) {
   constexpr uint32_t kSize = 448, kPosition = 0x10, kJoints = 0x20, kStates = 0x160, kShoulderL = 4, kShoulderR = 8, kHipL = 12, kHipR = 16;
   static uint8_t held[kSize];
   static bool have = false, posed = false;
+  static uint32_t slot = 0;
   static float target[9] = {}, current[9] = {};
   static std::filesystem::file_time_type stamp{};
   std::error_code ec;
@@ -290,14 +291,21 @@ void ApplyTestPose(uint8_t* base, uint32_t frame) {
   auto joint = [&](uint32_t j) { return Vec{get(kJoints + 16 * j), get(kJoints + 16 * j + 4), get(kJoints + 16 * j + 8)}; };
   auto move = [&](uint32_t j, const Vec& v) { put(kJoints + 16 * j, v.x), put(kJoints + 16 * j + 4, v.y), put(kJoints + 16 * j + 8, v.z); };
   auto state = [&](uint32_t j) { return ngpu::Be32(base + skeleton + kStates + 4 * j); };
-  if (skeleton && !posed) {
-    bool whole = std::abs(joint(kShoulderL).z - joint(kShoulderR).z) < 0.10f;
+  if (skeleton && (!posed || !have)) {
+    const float x = get(kPosition), z = get(kPosition + 8);
+    bool whole = std::abs(joint(kShoulderL).z - joint(kShoulderR).z) < 0.10f && std::abs(x) < 0.35f && z > 1.6f && z < 3.2f;
     for (uint32_t j = 0; j < 20; ++j) whole = whole && state(j) != 0;
     for (uint32_t j : {0u, 3u, kShoulderL, kShoulderR, kHipL, kHipR}) whole = whole && state(j) == 2;
-    if (whole || !have) std::memcpy(held, base + skeleton, sizeof held), have = true;
+    if (whole) std::memcpy(held, base + skeleton, sizeof held), slot = (skeleton - frame - 0x30) / kSize;
+    if (whole && !have) {
+      have = true;
+      RTLOG_INFO("[nui] joueur du banc retenu à {:.2f},{:.2f},{:.2f} m", x, get(kPosition + 4), z);
+    }
   }
   if (!have || !posed) return;
-  if (!skeleton) skeleton = frame + 0x30;
+  // Seul dans la trame et toujours au même emplacement : l'enregistrement en change et y ajoute des passants, le jeu réidentifierait la main.
+  std::memset(base + frame + 0x30, 0, 6 * kSize);
+  skeleton = frame + 0x30 + kSize * slot;
   std::memcpy(base + skeleton, held, sizeof held);
   for (int k = 0; k < 9; ++k) current[k] += std::clamp(target[k] - current[k], -0.08f, 0.08f);
   const Vec body{current[3], current[4], current[5]};
