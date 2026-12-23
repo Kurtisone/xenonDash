@@ -71,7 +71,9 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - `dashboards/2.0.13604.0/biometric` (base 92000000, separate process like the avatar editor): Hub tile → `XdfLaunchNewImageFromCache(BiometricSetup.xex)` → `LaunchBiometricSetup` (`dash_launch.cpp`), exe `DASH_BIOMETRIC_EXE` | neighbor `biometric`; title exit → Dashboard relaunched. ✗ `DASH_TITLE_SWAP=1`.
 - Entry held until the XAM sensor state machine is ready (~6 s); its NUI library talks to XAM app `0xFE` (`XMsgInProcessCall`) → recompiled XAM (`RouteNuiMessagesToXam`).
 - Rendering, shaders → `ngpu_core.md` (per-title profiles, VS linking, `ngpu_from`).
-- ✓ bench 23/12 (`rec6`, lavapipe): tile → pages 1-3 → « Continue as » → pose game (avatar + silhouette) → B → Dashboard. ✗ « Choose a Profile » / « Choose Another Profile »: pad press never reaches `XamShowNuiSigninUI`, cause ? (replayed hand taking the focus ?). ✗ enrolment, recognition (real sensor). ✗ suites `menus`/`squelette` since these renderer changes.
+- ✓ bench 23/12 (`rec6`, lavapipe): tile → pages 1-3 → « Continue as » → pose game (avatar + silhouette) → B → Dashboard; « Choose a Profile » / « Choose Another Profile » → `XamShowNuiSigninUI(tracking, FF, 1000001)` → profile list → logon → pose game. Suites `menus` 10/10, `squelette` 1/1.
+- ⚠ Pad focus stays on the hidden « Next » of page 1 after a page change (XUI linked in the title, no host code; press handler `sub_920D5A48`, control in r4): A repeats page 2 until the hand has hovered a button. Bench: repeat keys, or gdb: r4 ← page control (`+0xCC` page 2, `+0xDC`/`+0xE0` profile buttons) at `sub_920D5A48`.
+- ✗ Real sensor: enrolment, recognition, buttons pressed by hand.
 
 ## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert; not default, see ⚠)
 

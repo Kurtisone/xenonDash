@@ -2,7 +2,7 @@
 
 ## State (2026-12-23)
 
-- Kinect ID recompiled (`xam_recompile.md` « Kinect ID »), branch `wt-kinect-id`, not on `main`: before `tools/xd sync`, run suites `menus` + `squelette` (shaders v9), then new AppImage, Deck.
+- 23/12 Kinect ID (Hub tile) recompiled, bench ✓ up to the pose game → `xam_recompile.md` « Kinect ID ». Next: new AppImage, Deck (enrolment, recognition, hand presses). ⚠ `SHADER_VERSION` 9: bench snapshot stale → `tools/xd banc shaders` before `--suite`.
 - 23/12 Kinect Adventures! ✓ playable end to end on bench with a steered player: 5 activities, rendering fixed (gamma textures, UV sets, normals, instanced foliage, projected shadow, distortion, video freeze, player lost for good) → `jeux_ka.md`. Next: new AppImage, Deck with a real player (installed KA rebuilds itself: translator + renderer changed); read `[stockage]` if « NO STORAGE DEVICE » appears; Tuner « Head not detected » to retry (floor plane NaN fixed, `kinect_skeleton.md` CAUSE 17).
 - 22/12 general review (translator, runtime, tools, Dashboard layer). ⚠ AppImage of 20/12 = no skeleton tracking (`kinect_skeleton.md` CAUSE 12, fixed, bench ✓) → new AppImage needed. ✗ Deck: skeleton tracking, Region, 1st language change (→ restart, accounts kept), Guide button closes the Guide, F6 (library rescan, `bind_rescan_games`), Kinect picture after a USB drop, account restore after editor/game (no more 4 s sleep), avatar shadows + Kinect frame of the menu (`cexec`, co-issue: `xenosrecomp/ORIGIN.md` 0018), Guide/box frame rate, game pacing (queue wake-up), 1st Play of a disc image (extraction = build step), profile/save deletion (now real, `xam_services.md`). Update side effects, once: shaders regenerated (`SHADER_VERSION` 6), installed games recompiled, network settings reset (`xam_swap_reseau.md`). ⚠ bench snapshot `work/banc/refs/2.0.13604.0/donnees` still v5 → `tools/xd banc shaders` before `--suite`.
 - 18/12: `runtime/` = independent fork (origin: `NOTICE`), fully renamed (namespace `runtime::`, sub-ns `exec`, macros `RT_*`, `RUNTIME_*` options, `bin/runtime`, `libruntime`; CMake `runtime::cli` tool / `runtime::runtime` lib); Linux x86-64 + Vulkan only (D3D12, Windows/macOS/Android code, moltenvk/vulkan-loader removed), Tracy OFF default. ⚠ generated code / stage from before the rename is stale: `tools/xd build` regenerates; old `out/runtime` fingerprints invalid.
@@ -53,6 +53,7 @@ Open (order):
 | Tuner / Sign in / OOBE wave | Tuner ✗ 15/12 (reachable, not working right; `183706`), Sign in ✓ 15/12 (user), OOBE ✗ not tested |
 | AppImage post-sign-in, Kinect Tuner settings, USB ACL | ✗ (Desktop + Game Mode) |
 | Avatar editor | ✗ |
+| Kinect ID: tile by hand, face enrolment, recognition at sign-in | ✗ |
 | Games: KA no recompile every launch (AppRun `wait_builds`) | ✗ |
 
 Sensor: `kinect_probe calib`; factory console (default), player 2-3 m full body, arms apart → `[nui] trame de squelettes`; Deck: rebuilt AppImage.
