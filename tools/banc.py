@@ -471,7 +471,7 @@ def main():
     p.add_argument("--data", required=True)
     p.add_argument("--build", default=DEFAULT_BUILD)
     p.add_argument("--appimage", help="chemin d'une AppImage à lancer à la place de dash (--data : son dossier de données, ex. <XDG>/xenondash/<version> ; XDG_DATA_HOME via --env)")
-    p.add_argument("--exe", default="dash", help="exécutable du dossier de build (dash ; avatar : éditeur d'avatar)")
+    p.add_argument("--exe", default="dash", help="exécutable du dossier de build (dash ; avatar : éditeur d'avatar ; biometric : Kinect ID)")
     p.add_argument("--display", type=int, default=96)
     p.add_argument("--env", action="append")
     p.add_argument("--unset", action="append")

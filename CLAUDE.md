@@ -28,7 +28,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `cherche RE [paths]` | grep of tracked files (✗ third-party, generated, archive) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named |
 | `attend f RE --pid P --max S` | bounded wait, pattern and/or process end: 0 seen, 1 timeout, 3 died without it (Bash `timeout` > `--max`, default 110) |
 | `muet [--garde RE] cmd…` | any command: output to `out/xd/*.log`, errors + end on failure |
-| `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data); `ccache` used if installed |
+| `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`) + Kinect ID (`biometric/`), XEX linked from data; `ccache` used if installed |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
 | `test [module…]` | fast Python (~5 s, parallel; `test docs outils` = those only); `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |

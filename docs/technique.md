@@ -35,7 +35,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 ./run_headless.sh 40 essai                   # → runs/essai.png ; DASH_AUDIO=nop (common/src/null_audio.h)
 ```
 
-- Avatar editor code (`avatar/generated/`, not versioned since 15/12): `tools/xd build` runs `runtime codegen avatar_manifest.toml` (~3 s) once `avatar/assets/AvatarEditor.xex` exists (linked from user data); byte-identical to the old versioned copy.
+- Avatar editor code (`avatar/generated/`, not versioned since 15/12): `tools/xd build` runs `runtime codegen avatar_manifest.toml` (~3 s) once `avatar/assets/AvatarEditor.xex` exists (linked from user data); byte-identical to the old versioned copy. Kinect ID (`biometric/`, `assets/BiometricSetup.xex`): same.
 - **Assets** (outside repo): `assets/{dash.xex,flash/,sep/}`; `sep/`: `Guide.AvatarMiniCreator.xex dashnui.xex nuihud.xex dash.nuihub.xex Guide.NuiTroubleshooter.xex Dash.NuiTroubleshooter.lex dash.NuiFirstUse.xex dash.natalpregame.xex dash.firstuse.xex Dash.FieldCalibration.lex Dash.Kiosk.lex Dash.AttractionScreen.xex dash.ExtraAVCodecs.xex Dash.MP.Offline.lex livepack.xex Xam.Community.xex Xam.LiveMessenger.xex Xam.WordRegister.xex natalsu.xex` (19, copies of `20352400/` from update; any one missing → codegen fails « DLL XEX not found »; `tools/xd doctor` checks every `file_path` of the manifest). Codegen refuses symlink leaving `assets/`.
 - **Runtime**: nothing to run. `runtime.py ensure` called by Dashboard configure, `recipe_build.py`, `regen_xam_modules.py`, `port_dashboard.py`, `make_appimage.sh`. sha256 fingerprint (`src include resources cmake CMakeLists`, internal thirdparty, submodule commits, compiler, options) vs `out/runtime/stage/fingerprint.json` → incremental Ninja `out/runtime/build` (Release, `-march=x86-64-v2`) → `stage/` (`bin/runtime`, `lib/libruntime.so`, CMake package, headers). Targets `runtime::cli` (codegen tool, exe `runtime_cli` → `bin/runtime`)/`runtime::runtime` (lib); Linux x86-64 + Vulkan only, Tracy OFF (`RUNTIME_ENABLE_TRACY`); include .cmake before `generated/runtime.cmake`. CLI: `ensure [--force] | status | fingerprint [--codegen] | test`. Log `out/runtime/build.log`.
 - ⚠ submodule commit change: seen by fingerprint, not by configure deps → `runtime.py ensure`.
@@ -53,7 +53,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 ### Without host toolchain (SteamOS): podman
 
 `tools/container/build_appimage.sh` (host): image `localhost/xenondash-appimage-builder` from `tools/container/Containerfile` (Ubuntu 24.04, clang-20; rebuilt when the file's sha256 changes) → runs `in_container.sh`; ccache `~/.cache/xenondash-ccache` (`XD_CCACHE_DIR`), `XD_WORK_DIR`.
-`tools/container/in_container.sh`: runtime+Dashboard+avatar editor (if `avatar/assets/AvatarEditor.xex`; 22/12, ✗ run)+AppImage (repo mounted at same path; `work/` only if it exists).
+`tools/container/in_container.sh`: runtime+Dashboard+avatar editor+Kinect ID (each if its `assets/*.xex`; ✗ run)+AppImage (repo mounted at same path; `work/` only if it exists).
 Tracked binaries: only `runtime/tools/binutils/powerpc-none-elf-{as,ld,nm}` (PPC tests, fallback: `ppc_test_pipeline.cmake` prefers system `powerpc*-linux-gnu-*`/`powerpc-none-elf-*`); `tools/tests/test_depot.py` fails on any other.
 
 ## Porting a new version

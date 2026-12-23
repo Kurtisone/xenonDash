@@ -70,8 +70,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 
 - `dashboards/2.0.13604.0/biometric` (base 92000000, separate process like the avatar editor): Hub tile → `XdfLaunchNewImageFromCache(BiometricSetup.xex)` → `LaunchBiometricSetup` (`dash_launch.cpp`), exe `DASH_BIOMETRIC_EXE` | neighbor `biometric`; title exit → Dashboard relaunched. ✗ `DASH_TITLE_SWAP=1`.
 - Entry held until the XAM sensor state machine is ready (~6 s); its NUI library talks to XAM app `0xFE` (`XMsgInProcessCall`) → recompiled XAM (`RouteNuiMessagesToXam`).
-- Rendering: profile `biometric13604.h`; background = window coordinates (`kWindowCoordsVte`, VS `18D3D6C39B47C97A` translated NGPU). D3D may link a VS inside the command buffer (`sub_92104510`, `IM_LOAD_IMMEDIATE`), object keeps empty vfetch → heads missing; hooks `NGP_LinkShaders`/`NGP_LoadShaderInline` read that copy. dash/avatar profiles: no such hook, same case ?.
-- Shaders at unaligned addresses extracted (`dash_shaders.py`), `SHADER_VERSION` 9 → bench snapshot stale until `tools/xd banc shaders`.
+- Rendering, shaders → `ngpu_core.md` (per-title profiles, VS linking, `ngpu_from`).
 - ✓ bench 23/12 (`rec6`, lavapipe): tile → pages 1-3 → « Continue as » → pose game (avatar + silhouette) → B → Dashboard. ✗ « Choose a Profile » / « Choose Another Profile »: pad press never reaches `XamShowNuiSigninUI`, cause ? (replayed hand taking the focus ?). ✗ enrolment, recognition (real sensor). ✗ suites `menus`/`squelette` since these renderer changes.
 
 ## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert; not default, see ⚠)

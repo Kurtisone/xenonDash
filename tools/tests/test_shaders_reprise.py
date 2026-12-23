@@ -1,4 +1,4 @@
-"""dash_shaders.batch : reprise d'une génération coupée et mémoire des échecs, sans jamais garder la sortie d'un autre outil."""
+"""dash_shaders : extraction des conteneurs ; batch : reprise d'une génération coupée et mémoire des échecs, sans jamais garder la sortie d'un autre outil."""
 import os
 import stat
 import struct
@@ -97,6 +97,45 @@ class Reprise(unittest.TestCase):
                 self.assertEqual(ds.translate(bins, sortie, self.root, log=lambda m: None, ngpu=ngpu), (1, []))
                 self.assertEqual(lit(f"{sortie}/{0x1234:016X}.spv"), f"A\n{attendu}\n")
         self.assertTrue(all(os.path.isdir(d) for d in ds.dossiers_travail(sortie)))
+
+
+class Extraction(unittest.TestCase):
+    """dash_shaders.extract : conteneurs à toute adresse (BiometricSetup.xex en range à des adresses impaires)."""
+
+    def extrait(self, data, base=0x92000000):
+        with tempfile.TemporaryDirectory() as t, mock.patch("d3d_match.Image", return_value=mock.Mock(data=bytes(data), base=base)):
+            n = ds.extract("image", t)
+            noms = {}
+            for nom in os.listdir(t):
+                with open(os.path.join(t, nom), "rb") as f:
+                    noms[nom] = f.read()
+        self.assertEqual(n, len(noms))
+        return noms
+
+    @staticmethod
+    def conteneur(marque, octet):
+        """En-tête de 0x30 octets (partie physique de 16 octets), sans contenu Microsoft."""
+        c = bytearray(0x30) + bytes([octet]) * 16
+        struct.pack_into(">III", c, 0, 0x102A1100 | marque, 0x30, 16)
+        struct.pack_into(">I", c, 0x18, 0x24)
+        return bytes(c)
+
+    def test_adresses_alignees_et_impaires(self):
+        d = bytearray(0x400)
+        for adresse, marque in ((0x40, 0), (0x101, 1), (0x1A2, 0x10), (0x243, 0x11)):
+            c = self.conteneur(marque, marque + 1)
+            d[adresse:adresse + len(c)] = c
+        noms = self.extrait(d)
+        self.assertEqual(sorted(noms), ["92000040_PS.bin", "92000101_VS.bin", "920001A2_PS.bin", "92000243_VS.bin"])
+        self.assertEqual(noms["92000101_VS.bin"], self.conteneur(1, 2))
+        self.assertEqual(noms["92000243_VS.bin"][:4], b"\x10\x2a\x11\x01")  # marque de dashnui.xex ramenée à celle que XenosRecomp connaît
+
+    def test_faux_conteneurs_et_fin_d_image(self):
+        d = bytearray(0x200)
+        d[0x21:0x24] = b"\x10\x2a\x11"  # marque sans taille valable
+        d[0x1A0:0x1A0 + 0x30] = self.conteneur(0, 1)[:0x30]
+        d += self.conteneur(1, 1)[:0x20]  # tronqué par la fin de l'image
+        self.assertEqual(sorted(self.extrait(d)), ["920001A0_PS.bin"])
 
 
 if __name__ == "__main__":
