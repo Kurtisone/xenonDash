@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Moteur de recettes : identification d'une image sans l'extraire en entier, décision de reconstruire, caches abîmés, nettoyage."""
+import inspect
 import json
 import os
+import subprocess
 import sys
 import threading
 import unittest
@@ -65,6 +67,19 @@ class ShadersDuringCodegen(Case):
             except rb.RecipeError as e:
                 return b, order, str(e)
         return b, order, ""
+
+    def test_already_low_priority(self):
+        """Construction lancée sous nice 15 : Linux refuse de remonter à 10, l'étape doit garder sa priorité et réussir."""
+        code = ("import os, recipe_util as u\n"
+                "n = []\n"
+                "a = u.Ahead('shaders', lambda prog: n.append(os.getpriority(os.PRIO_PROCESS, 0)))\n"
+                "a.thread.join()\n"
+                "print(n, a.error)")
+        tools = os.path.dirname(HERE)
+        for nice, want in ((0, 10), (15, 15)):
+            start = os.getpriority(os.PRIO_PROCESS, 0)
+            r = subprocess.run([sys.executable, "-c", "import os; os.nice(%d)\n%s" % (nice, code)], cwd=tools, capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "[%d] None" % max(want, min(19, start + nice)), r.stderr)
 
     def test_overlap_then_compile(self):
         started = threading.Event()
@@ -204,6 +219,20 @@ class Clean(Case):
         self.built()
         rb.clean("41420001", everything=True)
         self.assertTrue(os.path.isfile(os.path.join(d, "default.xex")))
+
+
+class CodegenOnce(unittest.TestCase):
+    """do_codegen a déjà généré le code : la construction du jeu ne doit pas refaire une passe avant de compiler."""
+
+    def test_build_does_not_rerun_codegen(self):
+        tpl = os.path.join(rb.ROOT, "runtime", "resources", "templates", "init", "runtime_cmake.inja")
+        with open(tpl, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('option(RUNTIME_CODEGEN_IN_BUILD "Run codegen from the build when its inputs change" ON)', text)
+        guard = text.index("if(RUNTIME_CODEGEN_IN_BUILD)")
+        self.assertLess(guard, text.index("add_custom_command("))
+        self.assertIn("else()\n    add_custom_target({{ names.original }}_codegen)\nendif()", text[guard:])
+        self.assertIn('"-DRUNTIME_CODEGEN_IN_BUILD=OFF"', inspect.getsource(rb.Build.do_compile))
 
 
 if __name__ == "__main__":

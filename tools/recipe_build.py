@@ -1032,6 +1032,7 @@ class Build:
               f"-DCMAKE_C_FLAGS={(os.environ.get('CFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
               f"-DCMAKE_CXX_FLAGS={(os.environ.get('CXXFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
               "-DRUNTIME_ENABLE_TRACY=OFF", "-DRUNTIME_ENABLE_PERF_COUNTERS=OFF", "-DRUNTIME_RECOMP_DEBUG_INFO=none",
+              "-DRUNTIME_CODEGEN_IN_BUILD=OFF",   # do_codegen vient de le faire ; sinon ninja refait une passe entiere avant de compiler
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
               f"-DXD_SHADER_CACHE={os.path.join(self.cache, 'shaders', 'shader_cache.cpp')}",
               f"-DXD_NGPU_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
@@ -1086,11 +1087,6 @@ class Build:
             if not new_fn and not todo:
                 break
             repairs += 1
-            # Le build refait lui-meme le codegen quand une entree de codegen.d a change (functions.toml apres add_user_functions) :
-            # ce codegen-la reecrirait l'en-tete sans la declaration ajoutee (construction neuve, cache vide). On le laisse donc
-            # passer avant d'ajouter les declarations (cible <projet>_codegen ; le codegen n'ecrit que les fichiers changes).
-            run_logged(["cmake", "-S", proj, "-B", bdir], lp)
-            run_logged(["cmake", "--build", bdir, "--target", self.recipe["codegen"]["project"] + "_codegen"], lp, check=False)
             todo = sorted({(h[0], h[1], h[2]) for h in hits})
             for d, num, fn in todo:
                 hp = os.path.join(d, f"xdgame_funcs.{num}.h")
