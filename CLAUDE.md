@@ -15,7 +15,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 - 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`, end: `tools/xd sync`). Confirm before force-push/deletion/publishing.
 - Hypothesis measured before claimed; visual result = capture looked at (log alone insufficient).
 - Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus if stuck; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
-- Tokens: doc > 15 KB (`jeux_fusion.md`, `technique.md`, `xam_services.md`, `ngpu_core.md`, `xam_swap_reseau.md`, `kinect_ui.md`, `jeux_generique.md`, `jeux.md`, `kinect_skeleton.md`) read by section (`grep -n '^## '` then bounded read) or targeted `grep`; logs/build output filtered (`tail`, `grep`, `tools/xd log`), never whole; captures: only the one to judge; ✗ `generated/` `runtime/thirdparty/` in broad search; new fact = 1 file only (memory = preferences/decisions, not state or log).
+- Tokens (measured: 1 call re-reads ~170 k of context ≈ 60 KB of fresh output; file reading = 55 % of output) → few, precise calls: read = `tools/xd lis` (by name, several targets per call; ✗ guessed `sed -n` ranges, ✗ whole file > 15 KB, docs included), search = `cherche`, logs = `log f RE`, wait = `attend` or background (✗ `sleep` loops), independent commands grouped in 1 call; captures: only those to judge, several = `planche`; new fact = 1 file only (memory = preferences/decisions, not state or log).
 - ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked.
 
 ## `tools/xd <cmd>` (`help`, `<cmd> -h`)
@@ -24,22 +24,27 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 |---|---|
 | `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
-| `build` | runtime (+ codegen of all modules if missing or inputs/codegen changed, `tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data) (preset `linux-amd64-relwithdebinfo`; `ccache` used if installed, shared across worktrees) |
+| `lis f…` | `f.cpp` outline; `f.cpp:Name` function; `f:120` function holding the line; `:Name` same file as previous; `f:40-80`; `d.md:title` section |
+| `cherche RE [paths]` | grep of tracked files (✗ third-party, generated, archive) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named |
+| `attend f RE --pid P --max S` | bounded wait, pattern and/or process end: 0 seen, 1 timeout, 3 died without it (Bash `timeout` > `--max`, default 110) |
+| `muet [--garde RE] cmd…` | any command: output to `out/xd/*.log`, errors + end on failure |
+| `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`, `AvatarEditor.xex` linked from data); `ccache` used if installed |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
-| `test` | fast Python; `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |
+| `test [module…]` | fast Python (~5 s, parallel; `test docs outils` = those only); `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |
 | `banc …` | manual try: `essai n [--etat E] [--capteur rec6]` → `joue n mots…` → `fin n`; `liste donnees refs shaders` |
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, data copy, PNG |
-| `radv [nom] --secs N --audio --env K=V --out f.png` | weston headless + RADV (real GPU), RSS/CPU per thread, PNG; `--audio`: real audio into private PulseAudio null sink → `audio.wav` analysed (nothing leaves the machine); `--appimage [f]`: tests the built AppImage (`--checklist`, session log, record); `--installe`: weston+pulseaudio → `~/.cache/xenondash/radv` (Arch, gpgv-checked, auto at 1st run; no system install, no service) |
+| `radv [nom] --secs N --audio --env K=V --out f.png` | weston headless + RADV (real GPU), RSS/CPU per thread, PNG; `--audio`: private null sink → `audio.wav` analysed (nothing leaves the machine); `--appimage [f]`: built AppImage; `--installe`: weston+pulseaudio in user cache (auto at 1st run) |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
-| `log f` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules |
+| `planche out in…` | several captures → 1 PNG (`--echelle 2 --colonnes 2`) |
+| `log f [RE]` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules; RE: its lines, repeats merged (count, last) |
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
 | `clean` | test processes, temp files, worktree `out/` |
-| `sync` | needs clean tree (else refused; main checkout not clean = local main not advanced); reminds of the bench if rendering/runtime changed; runs `test` before pushing (failure = no push); `push origin HEAD:main`, ff local main, purge merged branches/worktrees (a worktree with uncommitted work is kept) |
+| `sync` | clean tree needed; bench reminder if rendering/runtime changed; `test` (failure = no push), `push origin HEAD:main`, ff local main (if main checkout clean), purge merged branches/worktrees (uncommitted work kept) |
 | `worktree n` | throwaway worktree + assets (hardlinks) + submodules + main checkout's built runtime and generated code (copies) |
 
-`-q` (or `XD_QUIET=1`): tool output to `out/xd/*.log`, screen = 1 line + errors/end on failure (agents' default). `--dry-run`: `build appimage run clean sync worktree`. Cold: runtime 3-10 min, codegen ~10 s, Dashboard + avatar ~14 (ccache 32 %). Required: `dashboards/2.0.13604.0/assets/` (outside repo).
+Off-terminal = quiet by default: tool output to `out/xd/*.log`, screen = 1 line + errors/end on failure (`-v` or `XD_QUIET=0`: everything). `--dry-run`: `build appimage run clean sync worktree`. Cold: runtime 3-10 min, codegen ~10 s, Dashboard + avatar ~14 (ccache 32 %). Required: `dashboards/2.0.13604.0/assets/` (outside repo).
 `test`: fast Python tests, incl. `test_docs.py` (docs ↔ code consistency); worktree: XEX decoder and `firmware/` borrowed from main checkout.
 
 ## Map

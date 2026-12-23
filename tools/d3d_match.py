@@ -820,7 +820,8 @@ def main():
         img = load_image(args.source)
         res = match_image(img, load_signatures(args.sigs, args.exclude))
         for role, r in res.items():
-            print(f"{role:28s} {r['addr']:08X} score {r['score']:.3f} (lache {r['loose']:.3f} serre {r['tight']:.3f}) "
+            detail = "" if r["loose"] == r["tight"] else f"(lache {r['loose']:.3f} serre {r['tight']:.3f}) "
+            print(f"{role:28s} {r['addr']:08X} score {r['score']:.3f} {detail}"
                   f"conf {r['confidence']:.3f} marge {r['margin']} controles {r['checks']} champs {r['fields']}")
 
 

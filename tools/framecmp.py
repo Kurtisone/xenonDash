@@ -107,7 +107,7 @@ def write_png(path, w, h, rgb):
 
 
 def montage(paths, out, scale=3, cols=3):
-    """Planche contact : images réduites par `scale` (moyenne par blocs), `cols` colonnes."""
+    """Planche contact : images réduites par `scale` (d'après la première ; les autres tailles y sont ramenées), `cols` colonnes."""
     ims = [load(p) for p in paths]
     w, h = ims[0][0] // scale, ims[0][1] // scale
     rows = (len(ims) + cols - 1) // cols
@@ -117,7 +117,7 @@ def montage(paths, out, scale=3, cols=3):
         ox, oy = (n % cols) * w, (n // cols) * h
         for y in range(h):
             for x in range(w):
-                i = ((y * scale) * iw + x * scale) * 3
+                i = (y * ih // h * iw + x * iw // w) * 3
                 o = ((oy + y) * W + ox + x) * 3
                 buf[o:o + 3] = d[i:i + 3]
     write_png(out, W, H, bytes(buf))
