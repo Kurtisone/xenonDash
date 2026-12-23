@@ -510,6 +510,7 @@ uint64_t Renderer::Allocate(const void* data, uint64_t size, uint64_t alignment)
     // Full (texture streaming): continue in an overflow buffer that lives
     // until this frame completes.
     ++stats_["upload overflow buffers"];
+    ++overflow_buffers_;
     const uint64_t overflowSize = std::max<uint64_t>(kUploadSize, size + alignment);
     auto overflow = device_->createBuffer(RenderBufferDesc::UploadBuffer(
         overflowSize, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
@@ -654,6 +655,8 @@ void Renderer::BeginFrame() {
     last_color_ = last_depth_ = nullptr;
   }
   last_edram_use_ = {};
+  TrimGuestCaches();
+  LogMemory();
   Frame& frame = frames_[frame_];
   WaitFrame(frame);
   commands_ = frame.commands.get();
@@ -670,6 +673,7 @@ void Renderer::BeginFrame() {
 }
 
 void Renderer::EndFrame(uint32_t present_address) {
+  FlushClears();
   Frame& frame = frames_[frame_];
   frame.present_ready = false;
   auto front = resolved_.find(present_address & 0xFFFFF000);
@@ -939,10 +943,36 @@ uint32_t Renderer::ResolvedIndex(Texture& texture, uint32_t swizzle) {
   return index;
 }
 
+uint32_t Renderer::StreamSize(const DrawCall& call, uint32_t address, uint32_t size, uint32_t stride, uint32_t margin) {
+  if (size < 64u << 10 || !stride) return size;
+  StreamEnd& end = stream_ends_.try_emplace(address + size, StreamEnd{address}).first->second;
+  end.shared |= end.address != address;
+  if (!end.shared) return size;
+  if (drawn_vertices_ < 0) {
+    if (!call.indices_size) {
+      drawn_vertices_ = int64_t(call.start) + call.count;
+    } else {
+      const uint32_t width = call.indices_32bit ? 4 : 2;
+      const uint32_t first = std::min(call.start, call.indices_size / width);
+      const uint32_t count = std::min(call.count, call.indices_size / width - first);
+      const uint8_t* indices = (call.inline_indices ? call.inline_indices : physical_ + call.indices_address) + size_t(first) * width;
+      uint32_t last = 0;
+      if (width == 4) {
+        for (uint32_t i = 0; i < count; ++i) last = std::max(last, xenos::LoadBE32(indices + size_t(i) * 4));
+      } else {
+        for (uint32_t i = 0; i < count; ++i) last = std::max(last, uint32_t(uint16_t(indices[2 * i] << 8 | indices[2 * i + 1])));
+      }
+      drawn_vertices_ = std::max<int64_t>(int64_t(last) + int32_t(call.base_vertex) + 1, 1);
+    }
+  }
+  return uint32_t(std::min<uint64_t>(size, uint64_t(drawn_vertices_) * stride + margin));
+}
+
 const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
-                                             const std::function<void(uint8_t*)>& convert) {
+                                             const std::function<void(uint8_t*)>& convert, bool part) {
   const uint64_t key = XXH3_64bits_withSeed(&address, 4, layout ^ uint64_t(size) << 32);
   GuestBuffer& cached = guest_buffers_[key];
+  cached.last_used = frame_number_;
   if (cached.buffer && !(watcher_ && watcher_->Dirty(address, size, cached.watch_stamp))) {
     static const bool verify = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
     if (verify) {
@@ -978,7 +1008,12 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
     ++cached.rewrites;
   } else {
     ++stats_["buffers"];
+    cached.address = address;
+    cached.size = size;
+    cached.part = part;
+    guest_buffer_bytes_ += size;
   }
+  NoteCreated('b', address, size, size);
   if (watcher_) cached.watch_stamp = watcher_->Watch(address, size);
   cached.content_hash = XXH3_64bits(physical_ + address, size);
   cached.buffer = device_->createBuffer(
@@ -993,7 +1028,74 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
   return cached.buffer.get();
 }
 
-uint64_t Renderer::GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian) {
+void Renderer::TrimGuestCaches() {
+  static const uint64_t budget = [] { const char* e = getenv("DASH_NGPU_CACHE_MB"); return uint64_t(e ? strtoul(e, nullptr, 10) : 1536) << 20; }();
+  // Left alone while used this recently; far past the budget, only what the last frames drew stays.
+  const bool urgent = guest_buffer_bytes_ + guest_texture_bytes_ > budget / 2 * 3;
+  if (!urgent && frame_number_ % 60) return;
+  const uint64_t part_frames = 300, frames = urgent ? 8 : 120;
+  const auto dropBuffer = [&](auto it) {
+    if (it->second.buffer) guest_buffer_bytes_ -= it->second.size, retired_buffers_.push_back(std::move(it->second.buffer));
+    return guest_buffers_.erase(it);
+  };
+  for (auto it = guest_buffers_.begin(); it != guest_buffers_.end();)
+    it = it->second.part && it->second.last_used + part_frames < frame_number_ ? dropBuffer(it) : std::next(it);
+  if (guest_buffer_bytes_ + guest_texture_bytes_ <= budget) return;
+  // Oldest first, down to three quarters of the budget. Textures the GPU built from resolved images stay: their memory may not hold them.
+  std::vector<std::tuple<uint64_t, bool, uint64_t>> order;  // last use, texture, key
+  for (const auto& [key, buffer] : guest_buffers_) order.emplace_back(buffer.last_used, false, key);
+  for (const auto& [key, texture] : guest_textures_)
+    if (texture.texture && texture.gpu_serials.empty()) order.emplace_back(texture.last_used, true, key);
+  std::sort(order.begin(), order.end());
+  for (const auto& [last_used, texture, key] : order) {
+    if (last_used + frames >= frame_number_ || guest_buffer_bytes_ + guest_texture_bytes_ <= budget / 4 * 3) break;
+    if (texture) {
+      const auto it = guest_textures_.find(key);
+      guest_texture_bytes_ -= it->second.guest_bytes;
+      RetireGuest(it->second);
+      guest_textures_.erase(it);
+      ++stats_["guest textures dropped (cache budget)"];
+    } else {
+      dropBuffer(guest_buffers_.find(key));
+      ++stats_["guest buffers dropped (cache budget)"];
+    }
+  }
+}
+
+void Renderer::NoteCreated(char kind, uint32_t address, uint32_t size, uint64_t bytes) {
+  static const bool log = getenv("DASH_NGPU_MEMLOG") != nullptr;
+  if (!log) return;
+  Created& created = created_[{kind, address, size}];
+  ++created.count;
+  created.bytes += bytes;
+}
+
+void Renderer::LogMemory() {
+  static const bool log = getenv("DASH_NGPU_MEMLOG") != nullptr;
+  if (!log || frame_number_ % 60) return;
+  uint64_t retired = 0, slots = 0, bytes[2] = {}, count[2] = {};
+  for (const Frame& frame : frames_) retired += frame.retired_buffers.size() + frame.retired_textures.size();
+  for (const auto& free : free_slots_) slots += free.size();
+  std::vector<std::pair<Created, std::tuple<char, uint32_t, uint32_t>>> order;
+  for (const auto& [what, created] : created_) {
+    const int kind = std::get<0>(what) == 't';
+    bytes[kind] += created.bytes;
+    count[kind] += created.count;
+    order.emplace_back(created, what);
+  }
+  fprintf(stderr, "[memlog f%llu] caches : %zu tampons (%llu Mo), %zu textures (%llu Mo) ; retires en attente %llu ; crees en 60 images : %llu tampons (%llu Mo), "
+                  "%llu textures (%llu Mo), %llu tampons de depassement\n",
+          (unsigned long long)frame_number_, guest_buffers_.size(), (unsigned long long)(guest_buffer_bytes_ >> 20), guest_textures_.size(),
+          (unsigned long long)(guest_texture_bytes_ >> 20), (unsigned long long)retired, (unsigned long long)count[0], (unsigned long long)(bytes[0] >> 20), (unsigned long long)count[1],
+          (unsigned long long)(bytes[1] >> 20), (unsigned long long)std::exchange(overflow_buffers_, 0));
+  std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first.bytes > b.first.bytes; });
+  for (size_t i = 0; i < std::min<size_t>(order.size(), 6); ++i)
+    fprintf(stderr, "[memlog]   %s %08X taille %X : %llu fois, %llu Ko\n", std::get<0>(order[i].second) == 't' ? "texture" : "tampon", std::get<1>(order[i].second),
+            std::get<2>(order[i].second), (unsigned long long)order[i].first.count, (unsigned long long)(order[i].first.bytes >> 10));
+  created_.clear();
+}
+
+uint64_t Renderer::GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian, bool part) {
   constexpr uint64_t kLayout = 0x7665727465786964ull;  // no input slot's layout
   const auto swap = [&](uint8_t* data) { xenos::SwapEndian(data, size, endian); };
   // Rewritten again and again (bone palettes): a copy in the frame's upload memory is cheaper than a new buffer.
@@ -1004,7 +1106,7 @@ uint64_t Renderer::GuestBufferAddress(uint32_t address, uint32_t size, uint32_t 
     const uint64_t at = Allocate(convert_buffer_.data(), size, 16);  // may move to another upload buffer
     return upload_address_ + at;
   }
-  const RenderBuffer* buffer = GetGuestBuffer(address, size, kLayout ^ endian, swap);
+  const RenderBuffer* buffer = GetGuestBuffer(address, size, kLayout ^ endian, swap, part);
   return buffer ? buffer->getDeviceAddress() : 0;
 }
 
@@ -1431,6 +1533,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
                              t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust)};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
+  guest.last_used = frame_number_;
   if (t.stacked) {
     std::vector<Texture*> layers;
     if (ResolvedLayers(t, layers)) return GuestFromResolved(t, guest, layers);
@@ -1560,6 +1663,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     timings_.texture_watch_ms +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - watch_start).count();
   }
+  NoteCreated('t', t.address, byteSize, byteSize);
+  guest_texture_bytes_ -= guest.guest_bytes;
+  guest.guest_bytes = uint64_t(byteSize) + (t.mip_address ? byteSize / 3 : 0);
+  guest_texture_bytes_ += guest.guest_bytes;
   guest.content_hash = known_hash ? *known_hash : TextureContentHash(t, byteSize);
   guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
   // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
@@ -2278,6 +2385,7 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
 }
 
 void Renderer::Clear(const ClearCall& call) {
+  FlushClears();
   if (unscaled_) last_color_ = last_depth_ = nullptr;
   unscaled_ = false;  // facades D3D : echelle de scene
   msaa_grid_ = false;
@@ -2760,11 +2868,17 @@ void Renderer::Resolve(const ResolveCall& call) {
     clear.depth = call.clear_depth;
     clear.flags |= (call.flags & 0x200) ? 0x20 : 0;
     clear.color_target = call.color_target;
-    Clear(clear);
+    if (call.tiled) pending_clears_.push_back(clear);
+    else Clear(clear);
   }
 }
 
+void Renderer::FlushClears() {
+  for (const ClearCall& clear : std::exchange(pending_clears_, {})) Clear(clear);
+}
+
 void Renderer::Draw(const DrawCall& call) {
+  FlushClears();
   if (profile_.split_draws && ++draws_since_submit_ > profile_.split_draws) SubmitPart();
   GpuProfScope gpuprof(this, (call.vs_key & 0x7FFFFFFF) << 32 | uint32_t(call.ps_key));
   if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
@@ -3112,6 +3226,7 @@ void Renderer::Draw(const DrawCall& call) {
   vertexLayout.slot_layouts.resize(slotFetch.size());
   std::vector<RenderVertexBufferView>& vertexViews = vertex_views_;
   vertexViews.clear();
+  drawn_vertices_ = -1;
   for (uint32_t slot = 0; slot < slotFetch.size(); ++slot) {
     const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slotFetch[slot]);
     const uint32_t stride = inputSlots[slot].stride;
@@ -3250,10 +3365,11 @@ void Renderer::Draw(const DrawCall& call) {
       vertexLayout.slot_layouts[slot] = layout;
     }
     const uint32_t address = fetch.address & 0x1FFFFFFF;
-    const auto fill = [&](uint8_t* data) { convert(data, fetch.size, fetch.endian); };
+    const uint32_t size = StreamSize(call, address, fetch.size, stride);
+    const auto fill = [&](uint8_t* data) { convert(data, size, fetch.endian); };
     const RenderBuffer* buffer =
-        GetGuestBuffer(address, fetch.size, vertexLayout.slot_layouts[slot] ^ fetch.endian, std::ref(fill));
-    vertexViews.push_back({buffer, fetch.size});
+        GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, std::ref(fill), size != fetch.size);
+    vertexViews.push_back({buffer, size});
   }
 
   // Textures (resolved ones by address first) and samplers.
@@ -3279,8 +3395,10 @@ void Renderer::Draw(const DrawCall& call) {
             lastAddress = upload_address_ + at;
           }
         } else if (fetch.size && uint64_t(address) + fetch.size <= 0x20000000ull) {
-          lastSize = fetch.size;
-          lastAddress = GuestBufferAddress(address, lastSize, fetch.endian);
+          // The index is computed (particle = vertex / 4, plus an offset from a constant): not provably below the vertex count, hence the
+          // margin on a shared stream. Past `size` the shader reads zeros.
+          lastSize = StreamSize(call, address, fetch.size, indexed.stride * 4, 64u << 10);
+          lastAddress = GuestBufferAddress(address, lastSize, fetch.endian, lastSize != fetch.size);
         }
         ++stats_["indexed vertex fetches"];
       }

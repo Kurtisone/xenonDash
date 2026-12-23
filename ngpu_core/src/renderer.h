@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -105,6 +106,9 @@ struct ResolveCall {
   int32_t dest_x = 0;
   int32_t dest_y = 0;
   float clear_depth = 1.0f;  // ClearZ (f1), for flags 0x200
+  // Image rendue par tuiles sur la console, d'un bloc ici : l'effacement (0x100 / 0x200) ne touche la-bas que la tuile presente en EDRAM, meme
+  // si le rectangle couvre toute l'image. Differe jusqu'au prochain dessin : la copie de la tuile suivante lit encore l'image (Crackdown).
+  bool tiled = false;
   uint32_t color_target = 0;  // cible couleur source (0..3, RB_COPY_CONTROL bits 0-2 ; D3DRESOLVE_RENDERTARGETn : drapeaux, bits 0-1)
   // Appel D3D : ce que dit la constante de fetch de la texture de destination (RB_COPY_DEST_INFO vaut 0 dans l'ombre de D3D de certains XDK,
   // ex. 2.0.8276). Format 0 = inconnu.
@@ -296,6 +300,8 @@ class Renderer {
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
     uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
+    uint64_t last_used = 0;      // guest textures: frame of the last fetch (TrimGuestCaches)
+    uint64_t guest_bytes = 0;    // and the size they are counted for
     uint32_t levels = 0, depth = 0;  // guest textures: mip levels and depth of the host image (re-upload in place)
     // PM4 resolves (Resolve, call.unscaled): serial of the last resolve into this image, the destination region it fully rewrote
     // (host pixels from (0,0); 0 = not usable) and the guest format+endian its memory copy stands for (format | endian << 8).
@@ -337,9 +343,18 @@ class Renderer {
   bool serve_query_ = false;  // ServesFromResolved en cours (diagnostic)
   // A guest vertex or index buffer converted to host order by `convert`.
   // Device address of a guest buffer in host order, for the shader to read (computed vertex indices); 0: none.
-  uint64_t GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian);
+  uint64_t GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian, bool part);
   const plume::RenderBuffer* GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
-                                            const std::function<void(uint8_t*)>& convert);
+                                            const std::function<void(uint8_t*)>& convert, bool part = false);
+  // Bytes of a vertex stream the draw needs. A fetch constant runs to the end of its buffer: streams packed in one buffer (Crackdown: 5.7 MB
+  // shared by every dynamic draw, each at its own offset) all have the same end, and copying each up to there took 768 MB a second.
+  // Only buffers seen from several offsets are cut to what the draw can read; the others are copied whole, once for every draw.
+  uint32_t StreamSize(const DrawCall& call, uint32_t address, uint32_t size, uint32_t stride, uint32_t margin = 0);
+  struct StreamEnd { uint32_t address = 0; bool shared = false; };
+  std::unordered_map<uint32_t, StreamEnd> stream_ends_;  // by end address
+  std::vector<ClearCall> pending_clears_;  // ResolveCall::tiled
+  void FlushClears();
+  int64_t drawn_vertices_ = -1;  // vertices the current draw can read (StreamSize; -1: not counted yet)
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
@@ -381,6 +396,9 @@ class Renderer {
     uint64_t content_hash = 0;  // NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;
     uint32_t rewrites = 0;  // times the game changed it
+    uint32_t address = 0, size = 0;
+    uint64_t last_used = 0;  // frame
+    bool part = false;       // only the vertices one draw could read (StreamSize)
   };
 
   plume::RenderDevice* device_ = nullptr;
@@ -388,6 +406,16 @@ class Renderer {
   ShaderProvider* shader_provider_ = nullptr;
   Profile profile_;
   std::unordered_map<uint64_t, GuestBuffer> guest_buffers_;
+  // Copies of guest memory (buffers, textures) are kept until written to; a title that streams its world leaves them behind at addresses
+  // it no longer draws from. Past the budget (DASH_NGPU_CACHE_MB), the ones unused for the longest time go. Called between two frames.
+  void TrimGuestCaches();
+  uint64_t guest_buffer_bytes_ = 0, guest_texture_bytes_ = 0;
+  // DASH_NGPU_MEMLOG=1: every 120 frames, what the caches hold and the guest buffers and textures created meanwhile.
+  void LogMemory();
+  void NoteCreated(char kind, uint32_t address, uint32_t size, uint64_t bytes);
+  uint64_t overflow_buffers_ = 0;
+  struct Created { uint64_t count = 0, bytes = 0; };
+  std::map<std::tuple<char, uint32_t, uint32_t>, Created> created_;  // ('b' buffer | 't' texture, address, size)
   std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers_;
   // Alias couleur -> profondeur sur le GPU (shaders/alias_depth.comp) : pipeline de calcul Vulkan et tampons persistants.
   struct AliasGpu;  // renderer.cpp

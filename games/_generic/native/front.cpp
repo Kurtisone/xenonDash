@@ -171,6 +171,7 @@ struct Frame {
   uint32_t front_buffer = 0;
   uint32_t watch_stamp = 0;   // cachet du surveillant d'ecritures quand le lecteur PM4 a termine l'image (mesure du risque Swap a 1 image)
   bool dump = false;
+  bool tiled = false;         // BeginTiling de plusieurs tuiles vu dans l'image (ResolveCall::tiled)
   // Travail des peripheriques qui ne presentent pas (NUI) enregistre depuis le Swap precedent : rendu avant l'image, dans l'ordre.
   std::vector<Frame> before;
 };
@@ -1599,6 +1600,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
     }
     case k_BeginTiling: {  // (device, flags, count, tile rects, clear color, ...) : rendu sans tuiles, un effacement de toutes
       if (!before.r6.u32 || !before.r5.u32) break;
+      g_cur->recording.tiled |= before.r5.u32 > 1;
       ng::ClearCall call;
       call.flags = 0x30;
       call.stencil = before.r8.u32;
@@ -1633,6 +1635,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.dest_y = int32_t(RT_LOAD_U32(dest_point + 4));
       }
       call.clear_depth = float(before.f1.f64);
+      call.tiled = g_cur->recording.tiled;
       ++g_cur->resolves;
       const size_t snapshot = SnapshotState(base);
       g_cur->recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
