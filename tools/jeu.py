@@ -498,6 +498,81 @@ def trace(c, args):
     return 0
 
 
+def adresse_hote(texte):
+    """« 82D33C58:32 » (mémoire virtuelle) ou « p:1B8B2000:0x100 » (physique, celle des textures) -> (décalage dans l'arène, octets)."""
+    x = re.fullmatch(r"(p:)?(?:0x)?([0-9A-Fa-f]{1,8})(?::(0x[0-9A-Fa-f]+|\d+))?", texte)
+    if not x or (x[1] and int(x[2], 16) >= 0x20000000):
+        raise Refus(f"{texte} : attendu 82D33C58, 82D33C58:32 (octets) ou p:1B8B2000 (adresse physique, sous 20000000)")
+    return int(x[2], 16) + (1 << 32 if x[1] else 0), int(x[3] or "64", 0)
+
+
+def vide_mots(adresse, d):
+    """Lignes de 4 mots gros-boutiens et texte ; les lignes identiques à la précédente sont comptées, pas répétées."""
+    out, avant, pareilles = [], None, 0
+    for i in range(0, len(d), 16):
+        b = d[i:i + 16]
+        if b == avant and i + 16 < len(d):
+            pareilles += 1
+            continue
+        if pareilles:
+            out.append(f"         … {pareilles} lignes identiques")
+        avant, pareilles = b, 0
+        out.append(f"{adresse + i:08X} " + " ".join(b[k:k + 4].hex().upper() for k in range(0, len(b), 4)) + "  "
+                   + "".join(chr(o) if 32 <= o < 127 else "." for o in b))
+    return out
+
+
+def memoire(c, args):
+    """Mémoire du jeu en marche, sans l'arrêter : mots, texte, statistiques, image d'une texture linéaire, changement dans le temps."""
+    import framecmp
+    p = argparse.ArgumentParser(prog="xd jeu <jeu> memoire", description=memoire.__doc__)
+    p.add_argument("zones", nargs="+", help="82D33C58:32 (adresse hexadécimale, octets) ; p:1B8B2000:64 = adresse physique (textures, tampons)")
+    p.add_argument("--image", metavar="LxH[:pas[:octets]]", help="PNG en gris (1 octet par pixel) ou couleur (4 : A R V B) ; pas en pixels ; ✗ textures en tuiles")
+    p.add_argument("--apres", type=float, default=0, metavar="S", help="relit après S secondes et dit combien d'octets ont changé")
+    a = p.parse_args(args)
+    geo = None
+    if a.image:
+        x = re.fullmatch(r"(\d+)x(\d+)(?::(\d+)(?::([14]))?)?", a.image)
+        if not x:
+            raise Refus(f"--image {a.image} : attendu 1280x720, 640x360:768 ou 1280x720:1280:4")
+        geo = int(x[1]), int(x[2]), int(x[3] or x[1]), int(x[4] or 1)
+    zs = [(z, *adresse_hote(z)) for z in a.zones]
+    d = dossier_session(c)
+    st = cibles.lit_json(os.path.join(d, "radv-session.json"))
+    if not st or not os.path.exists(f"/proc/{st['pids'][-1]}"):
+        raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
+    base = next((int(m[1], 16) for l in lignes(os.path.join(d, "dash.log")) if (m := re.search(r"virtual base 0x([0-9A-F]+)", l))), 1 << 32)
+    with open(f"/proc/{st['pids'][-1]}/mem", "rb", buffering=0) as f:
+        def lit(o, n):
+            try:
+                f.seek(base + o)
+                r = f.read(n)
+            except OSError as e:
+                raise Refus(f"{o & 0xFFFFFFFF:08X} illisible ({e.strerror}) : adresse non allouée ?") from e
+            while len(r) < n and (suite := f.read(n - len(r))):
+                r += suite
+            return r
+        n_img = geo[2] * geo[1] * geo[3] if geo else 0
+        avant = [lit(o, max(n, n_img)) for _, o, n in zs]
+        time.sleep(a.apres)
+        apres = [lit(o, len(b)) for (_, o, _), b in zip(zs, avant)] if a.apres else avant
+    for (z, o, n), b, b2 in zip(zs, avant, apres):
+        note = f" ; {sum(x != y for x, y in zip(b, b2))} octets changés en {a.apres:g} s" if a.apres else ""
+        print(f"{z} : {len(b)} octets, min {min(b)} max {max(b)} moyenne {sum(b) / len(b):.1f}, {len(set(b))} valeurs{note}")
+        if geo:
+            l, h, pas, oct_ = geo
+            rgb = bytearray()
+            for y in range(h):
+                r = b2[y * pas * oct_:(y * pas + l) * oct_]
+                rgb += bytes(v for v in r for _ in range(3)) if oct_ == 1 else bytes(v for i in range(0, len(r), 4) for v in r[i + 1:i + 4])
+            nom = os.path.join(d, f"mem_{z.replace(':', '')}.png")
+            framecmp.write_png(nom, l, h, bytes(rgb))
+            print(f"image : {abrege(nom)}")
+        else:
+            print("\n".join(vide_mots(o & 0xFFFFFFFF, b2[:n])))
+    return 0
+
+
 def lignes(chemin):
     try:
         with open(chemin, encoding="utf-8", errors="replace") as f:
@@ -530,24 +605,25 @@ def valeurs_douteuses(brut, largeur, canaux):
 
 
 def passes(journal, image):
-    """Dessins d'une image vidée, réunis par état identique et consécutif, entrecoupés de leurs résolutions."""
-    out, prec = [], None
+    """Dessins d'une image vidée, réunis par état dans chaque passe (ordre de première apparition : nombre, sommets, premier et
+    dernier numéro), entrecoupés de leurs résolutions."""
+    out, vus = [], {}
     for l in lignes(journal):
         if m := re.search(r"\[resolvedump\] .*/(r\d+_\w+)\.ppm moyenne (\S+)", l):
             out.append(("resolution", m[1], m[2]))
-            prec = None
+            vus = {}
         elif m := re.search(r"\[drawtex f(\d+) (\d+)\] vs (\w+) ps (\w+) prim (\d+) count (\d+).*?surface (\w+) color_info (\w+) blend (\w+) mask (\w+) "
                             r"depth_info (\w+) depthctl (\w+)", l):
             if image and int(m[1]) != image:
                 continue
             surf = int(m[7], 16)
             cle = (m[3][8:], m[4][8:], surf & 0x3FFF, 1 << ((surf >> 16) & 3), m[8], m[9], m[10][-4:], m[12])
-            if cle == prec:
-                out[-1][2][0] += 1
-                out[-1][2][1] += int(m[6])
-            else:
-                out.append(("dessins", cle, [1, int(m[6]), int(m[2])]))
-                prec = cle
+            if cle not in vus:
+                vus[cle] = [0, 0, int(m[2]), 0]
+                out.append(("dessins", cle, vus[cle]))
+            vus[cle][0] += 1
+            vus[cle][1] += int(m[6])
+            vus[cle][3] = int(m[2])
     return out
 
 
@@ -597,7 +673,7 @@ def image(c, nom="image"):
     for p in passes(extrait, 0):
         if p[0] == "dessins":
             vs, ps, pas, msaa, couleur, melange, masque, z = p[1]
-            texte.append(f"  {p[2][0]:4} dessins {p[2][1]:7} sommets  vs {vs} ps {ps}  pas {pas} {msaa}x couleur {couleur} mélange {melange} masque {masque} Z {z}")
+            texte.append(f"  {p[2][0]:4} dessins {p[2][1]:7} sommets  vs {vs} ps {ps}  pas {pas} {msaa}x couleur {couleur} mélange {melange} masque {masque} Z {z}  n° {p[2][2]}" + (f"-{p[2][3]}" if p[2][0] > 1 else ""))
             continue
         brut = glob.glob(os.path.join(vidage, p[1] + ".ppm.raw.*"))
         alerte = ""
@@ -689,9 +765,11 @@ def commande(args, env=(), neuf=False, installe=False, options=()):
         return shader(c, reste)
     if action == "trace":
         return trace(c, reste + list(options))
+    if action == "memoire":
+        return memoire(c, reste + list(options))
     if action == "fin":
         return sess("stop", os.path.basename(dossier_session(c))).returncode
-    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader trace fin")
+    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader trace memoire fin")
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--garde"]:

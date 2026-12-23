@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/jeu.py (`xd jeu`) et la planche de framecmp : lecture des journaux et des images vidées, sans jeu ni GPU."""
+import ctypes
+import io
 import json
 import os
 import re
@@ -67,10 +69,11 @@ class Image(Dossier):
 
     def test_passes_reunies(self):
         j = self.ecrit("j.txt", self.DESSIN.format(n=1, c=30) + self.DESSIN.format(n=2, c=12) + "[resolvedump] /x/r00_1280x720.ppm moyenne 41\n"
-                       + self.DESSIN.format(n=3, c=3))
+                       + self.DESSIN.format(n=3, c=3) + self.DESSIN.format(n=4, c=5).replace("BBBB0002", "CCCC0003") + self.DESSIN.format(n=5, c=3))
         p = jeu.passes(j, 0)
-        self.assertEqual([x[0] for x in p], ["dessins", "resolution", "dessins"])
-        self.assertEqual(p[0][2], [2, 42, 1])
+        self.assertEqual([x[0] for x in p], ["dessins", "resolution", "dessins", "dessins"])
+        self.assertEqual(p[0][2], [2, 42, 1, 2])
+        self.assertEqual([x[2] for x in p[2:]], [[2, 6, 3, 5], [1, 5, 4, 4]])       # même état réuni malgré un autre dessin entre les deux
         self.assertEqual(p[0][1][:4], ("AAAA0001", "BBBB0002", 0x500, 4))
         self.assertEqual(jeu.passes(j, 8)[0][0], "resolution")      # dessins d'une autre image écartés
 
@@ -145,6 +148,38 @@ class Trace(unittest.TestCase):
         champs = champs[:champs.index("ctr") + 1]
         self.assertEqual({n: 8 * i for i, n in enumerate(champs)}, gdb_trace.REGS)
         self.assertEqual(gdb_trace.mots(bytes(range(8))), "00010203 04050607")
+
+
+class Memoire(Dossier):
+    def test_adresses(self):
+        self.assertEqual([jeu.adresse_hote(z) for z in ("82D33C58", "0x82D33C58:32", "p:1B8B2000:0x100")],
+                         [(0x82D33C58, 64), (0x82D33C58, 32), (0x11B8B2000, 256)])
+        for faux in ("p:20000000", "xyz", "82D33C58:", "123456789"):
+            with self.assertRaises(jeu.Refus, msg=faux):
+                jeu.adresse_hote(faux)
+
+    def test_lignes_identiques_comptees(self):
+        lignes = jeu.vide_mots(0x1000, bytes(64) + b"Xbox 360" + bytes(8))
+        self.assertEqual(lignes, ["00001000 00000000 00000000 00000000 00000000  " + "." * 16, "         … 3 lignes identiques",
+                                  "00001040 58626F78 20333630 00000000 00000000  Xbox 360........"])
+
+    def test_lecture_et_changement(self):
+        """Lit la mémoire d'un vrai processus (celui du test), à la base annoncée par le journal."""
+        zone = ctypes.create_string_buffer(b"\x00\x40\x80\xff" * 16, 64)
+        self.ecrit("dash.log", f"virtual base 0x{ctypes.addressof(zone) - 0x1000:X}\n")
+        self.ecrit("radv-session.json", json.dumps({"pids": [os.getpid()]}))
+        with mock.patch.object(jeu, "dossier_session", return_value=self.d), mock.patch("sys.stdout", new_callable=io.StringIO) as ecran:
+            self.assertEqual(jeu.memoire(mock.Mock(tid="00000000"), ["1000:64", "--image", "4x4"]), 0)
+            with mock.patch.object(jeu.time, "sleep", side_effect=lambda s: ctypes.memset(zone, 1, 3)):
+                jeu.memoire(mock.Mock(tid="00000000"), ["1000:64", "--apres", "1"])
+        self.assertIn("min 0 max 255", ecran.getvalue())
+        self.assertIn("3 octets changés en 1 s", ecran.getvalue())
+        with open(os.path.join(self.d, "mem_100064.png"), "rb") as f:
+            self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (4, 4))
+
+    def test_sans_partie(self):
+        with mock.patch.object(jeu, "dossier_session", return_value=self.d), self.assertRaises(jeu.Refus):
+            jeu.memoire(mock.Mock(tid="00000000"), ["1000"])
 
 
 if __name__ == "__main__":
