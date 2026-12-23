@@ -256,6 +256,11 @@ def asm(mots):
     return out
 
 
+# `or rN,rN,rN` = indication au processeur Xenon, que llvm-mc écrit `mr` (noms de runtime/thirdparty/disasm/ppc-dis.c)
+INDICATIONS = {0x7C210B78: "cctpl ; priorité basse", 0x7C421378: "cctpm ; priorité normale", 0x7C631B78: "cctph ; priorité haute",
+               0x7F9CE378: "db8cyc ; délai", 0x7FBDEB78: "db10cyc ; délai", 0x7FDEF378: "db12cyc ; délai", 0x7FFFFB78: "db16cyc ; attente active ou délai"}
+
+
 def saut(w):
     """Mnémonique d'un branchement conditionnel (BO, BI) : beq, bne cr6, bdnz..."""
     bo, bi = w >> 21 & 31, w >> 16 & 31
@@ -283,6 +288,8 @@ def lignes(code, d, fin):
             t = ("bl " if w & 1 else "b ") + code.nom(c) + (f" [{code.roles[c]}]" if c in code.noms and c in code.roles else "")
         elif op == 16:
             t = f"{saut(w)} loc_{a + signe16(w & 0xFFFC):08X}"
+        elif w in INDICATIONS:
+            t = INDICATIONS[w]
         elif op == 15 and ra == 0:
             haut[rt] = imm << 16
         elif op == 24 and rt in haut:

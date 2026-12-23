@@ -5,6 +5,7 @@ import struct
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cibles  # noqa: E402
@@ -58,6 +59,11 @@ class Bornes(unittest.TestCase):
 class Texte(unittest.TestCase):
     def test_branchements_conditionnels(self):
         self.assertEqual([desasm.saut(bc(bo, bi, 8)) for bo, bi in ((12, 2), (4, 26), (16, 0), (12, 0), (4, 1))], ["beq", "bne cr6,", "bdnz", "blt", "ble"])
+
+    def test_indication_au_processeur_nommee(self):
+        c = code([0x7FFFFB78, NOP, BLR])
+        with mock.patch.object(desasm, "asm", lambda mots: ["mr r31, r31", "nop", "blr"]):
+            self.assertEqual([t for _, t in desasm.lignes(c, BASE, BASE + 12)], ["db16cyc ; attente active ou délai", "nop", "blr"])
 
     def test_signe(self):
         self.assertEqual([desasm.signe16(v) for v in (0x7FFF, 0x8000, 0xFFFF)], [32767, -32768, -1])
