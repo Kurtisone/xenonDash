@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cibles  # noqa: E402
@@ -326,6 +327,22 @@ def sess(*mots, **kw):
     return subprocess.run([sys.executable, os.path.join(RACINE, "tools", "radv.py"), "sess", *mots], cwd=RACINE, **kw)
 
 
+def parcours(tid):
+    """(variables de `lance`, {nom: mots}) du jeu dans tools/parcours.toml."""
+    with open(os.path.join(RACINE, "tools", "parcours.toml"), "rb") as f:
+        p = tomllib.load(f).get(tid, {})
+    return p.get("env", []), {nom: mots.split() for nom, mots in p.get("vers", {}).items()}
+
+
+def developpe(tid, mots):
+    """Remplace chaque `vers:<nom>` par les mots de son parcours."""
+    connus = parcours(tid)[1]
+    for m in mots:
+        if m.startswith("vers:") and m[5:] not in connus:
+            raise Refus(f"parcours « {m[5:]} » inconnu pour {tid} : {' '.join(sorted(connus)) or 'aucun'} (tools/parcours.toml)")
+    return [x for m in mots for x in (connus[m[5:]] if m.startswith("vers:") else [m])]
+
+
 def lance(c, env, neuf, installe):
     """Session RADV du jeu, prête pour `joue` et `image`. installe : l'exécutable de l'utilisateur (témoin « avant »), données isolées."""
     if installe:
@@ -337,7 +354,7 @@ def lance(c, env, neuf, installe):
         raise Refus(f"exécutable absent de {abrege(c.cache)}/bin ({etape(c)})")
     d = dossier_session(c)
     opts = [f"XDG_DATA_HOME={ISOLE}", "MESA_VK_WSI_PRESENT_MODE=mailbox", "DASH_NGPU_GPUPROF=1", f"DASH_NGPU_RESOLVEDUMP_FILE={d}/image.demande",
-            f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + env
+            f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + parcours(c.tid)[0] + env
     if (lib := ptracable()):
         env_lib = next((e for e in opts if e.startswith("LD_PRELOAD=")), None)      # celui de --env passe avec, pas à la place
         opts = [e for e in opts if e != env_lib] + [f"{env_lib}:{lib}" if env_lib else f"LD_PRELOAD={lib}"]
@@ -350,20 +367,22 @@ def lance(c, env, neuf, installe):
             limite = os.environ.get("XD_GPU_MAX_MO") or str(min(6000, g[2] // 2))
             subprocess.Popen([sys.executable, os.path.abspath(__file__), "--garde", d, limite], cwd=RACINE, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"journaux {abrege(d)}/{{dash,out}}.log ; suite : xd jeu {c.tid} joue a wait:2 shot:menu | image | fin")
+        print(f"journaux {abrege(d)}/{{dash,out}}.log ; suite : xd jeu {c.tid} joue a wait:2 shot:menu | image | fin"
+              + "".join(f" ; joue vers:{n}" for n in parcours(c.tid)[1]))
     return r.returncode
 
 
 def joue(c, mots, pause=0.5):
     """Mots de `radv.py sess pad`, plus : shot:<nom> (capture), image[:<nom>] (analyse), jusqua:<RE> (appuie sur A, 1,2 s entre deux
-    appuis, jusqu'à ce que le motif paraisse dans les journaux ; `jusqua:<bouton>:<RE>` pour un autre bouton, 40 appuis au plus)."""
+    appuis, jusqu'à ce que le motif paraisse dans les journaux ; `jusqua:<bouton>:<RE>` pour un autre bouton, 40 appuis au plus),
+    vers:<nom> (suite de mots de tools/parcours.toml)."""
     import radv
     nom, d = os.path.basename(dossier_session(c)), dossier_session(c)
-    attente = []
+    attente, mots = [], developpe(c.tid, mots)
     try:        # une faute de frappe se voit avant d'avoir joué la moitié de la suite
         mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) else radv.mot_manette(m) for m in mots]
     except ValueError as e:
-        raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>") from None
+        raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>, vers:<nom>") from None
 
     def vide():
         if attente:

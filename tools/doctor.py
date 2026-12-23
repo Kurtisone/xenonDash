@@ -45,6 +45,15 @@ def donnees_avatar():
     return os.path.join(base, "xenondash", VERSION, "SystemExtPartition", "20352400", "AvatarEditor.xex")
 
 
+def horloge():
+    """Source d'horloge du noyau ; hors TSC, chaque lecture est un appel système (~1,2 µs) : profils et cadences faussés."""
+    try:
+        with open("/sys/devices/system/clocksource/clocksource0/current_clocksource", encoding="ascii") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def verifie(root, disque_libre=None):
     """Liste de (niveau, sujet, détail, remède)."""
     r = []
@@ -97,6 +106,10 @@ def verifie(root, disque_libre=None):
         ajoute("avert", "disque", f"{libre:.0f} Go libres (< {DISQUE_MIN_GO} Go : runtime, code généré et builds)")
     else:
         ajoute("ok", "disque", f"{libre:.0f} Go libres")
+    source = horloge()
+    if source in ("hpet", "acpi_pm"):
+        ajoute("avert", "horloge", f"{source} (TSC écarté par le noyau : journalctl -k -g tsc) ; ~1,2 µs par lecture, cadences mesurées ici plus basses "
+                                   "que sur une machine à TSC")
     return r
 
 

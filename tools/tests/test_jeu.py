@@ -124,6 +124,17 @@ class Manette(unittest.TestCase):
             jeu.joue(cible, ["a", "strat"])
         s.assert_not_called()
 
+    def test_parcours(self):
+        import tomllib
+        with open(os.path.join(jeu.RACINE, "tools", "parcours.toml"), "rb") as f:
+            for tid, p in tomllib.load(f).items():
+                self.assertRegex(tid, "^[0-9A-F]{8}$")
+                for nom in p["vers"]:       # chaque mot est jouable : le RE se compile, la manette connaît le reste
+                    for m in jeu.developpe(tid, ["a", f"vers:{nom}"]):
+                        re.compile(m) if m.startswith("jusqua:") else radv.mot_manette(m)
+        with self.assertRaises(jeu.Refus):
+            jeu.developpe("4D5307DC", ["vers:nulle-part"])
+
 
 class Trace(unittest.TestCase):
     def test_zones(self):

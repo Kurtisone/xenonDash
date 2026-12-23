@@ -1,0 +1,8 @@
+# Parcours de jeux génériques : `xd jeu <jeu> joue vers:<nom>` joue la suite de mots, depuis un `lance` neuf ou non.
+# Chaque parcours a été joué et la capture d'arrivée regardée ; `env` est ajouté à `lance` (diagnostics dont les motifs ont besoin).
+
+[4D5307DC]  # Crackdown
+env = ["DASH_NGPU_MEMLOG=1"]    # lignes `caches : N tampons` : > 99 = décor 3D affiché
+
+[4D5307DC.vers]
+hangar = "wait:18 start wait:4 a wait:4 a wait:4 a wait:3 a wait:3 a wait:3 a jusqua:a:caches\\s:\\s[1-9][0-9][0-9]+\\stampons wait:1 a wait:3 a wait:12"

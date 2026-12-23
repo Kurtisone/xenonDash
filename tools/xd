@@ -857,7 +857,7 @@ def main():
     p.add_argument("--installe", action="store_true", help="lance : exécutable de l'utilisateur, témoin « avant » (données isolées)")
     p.set_defaults(extra=[], reste="extra")
     p.epilog = ("construit : toute autre option va à recipe_build.py (--force, --generic, --jobs N). joue : mots de radv.py sess pad (a, b:0.5, "
-                "wait:2, axis:rt:32767) + shot:<nom> image[:<nom>] jusqua:[bouton:]<RE du journal>. image : planche <nom>-passes.png, dessins de "
+                "wait:2, axis:rt:32767) + shot:<nom> image[:<nom>] jusqua:[bouton:]<RE du journal> vers:<parcours de tools/parcours.toml>. image : planche <nom>-passes.png, dessins de "
                 "chaque passe dans <nom>-passes.txt. shader : <clé vs/ps d'une passe>… → sa traduction, sans l'en-tête commun. lance : partie coupée "
                 "si la mémoire GPU dépasse XD_GPU_MAX_MO (défaut 6000) ; `fin` avant un nouveau `lance`. trace : <adresse|sub_X|rôle|import>… "
                 "[--mem r3:8] [--si '[r3]=0'] [--joue 'a wait:2'] [--secs 20] [--max 40] = appels du jeu en cours, arguments, valeur rendue "
