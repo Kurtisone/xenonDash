@@ -17,6 +17,7 @@ add_executable(unit_tests
     core/chrono_test.cpp
     core/event_wait_test.cpp
     core/signal_stack_test.cpp
+    core/spin_wait_test.cpp
     core/thread_release_test.cpp
     ppc/import_function_test.cpp
     ppc/stack_test.cpp
@@ -29,6 +30,7 @@ add_executable(unit_tests
     codegen/output_partition_test.cpp
     codegen/output_stamp_test.cpp
     codegen/mmio_access_test.cpp
+    codegen/spin_loop_test.cpp
 )
 
 target_sources(unit_tests PRIVATE

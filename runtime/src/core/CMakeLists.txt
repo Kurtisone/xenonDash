@@ -41,6 +41,7 @@ target_sources(rtcore PRIVATE
     platform/env_posix.cpp
     seh_posix.cpp
     socket_posix.cpp
+    spin_wait_posix.cpp
     system_posix.cpp
     threading_posix.cpp
 )

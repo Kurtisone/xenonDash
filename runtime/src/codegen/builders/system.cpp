@@ -11,6 +11,9 @@
 
 #include "builder_context.h"
 #include "helpers.h"
+#include "../spin_loop.h"
+
+#include <runtime/memory/utils.h>
 
 namespace runtime::codegen {
 
@@ -61,8 +64,15 @@ bool build_eieio(BuilderContext& ctx) {
 }
 
 bool build_db16cyc(BuilderContext& ctx) {
-  // Xenon-specific 16-cycle delay hint, no effect in recompiled code
-  (void)ctx;
+  // Xenon gives the core to its other hardware thread for 16 cycles. In a loop that polls a state, the host thread does the same
+  // (rt_spin_wait); in a counted delay the hint has no effect: the loop is already slower than on the console.
+  if (ctx.base < ctx.fn.base() || ctx.base >= ctx.fn.end())
+    return true;  // bloc détaché du corps de la fonction
+  const size_t before = (ctx.base - ctx.fn.base()) / 4;
+  const uint32_t* first = ctx.data - before;
+  const size_t count = (ctx.fn.end() - ctx.fn.base()) / 4;
+  if (IsPollingLoop([first](size_t i) { return memory::load_and_swap<uint32_t>(first + i); }, count, before))
+    ctx.println("\trt_spin_wait();");
   return true;
 }
 

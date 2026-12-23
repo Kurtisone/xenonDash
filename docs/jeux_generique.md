@@ -67,6 +67,12 @@ Guest writes SignalState itself (cause of the calls into nowhere) ✓ 23/12:
 - Fix: `Event::ShareGuestSignal` = the word of the guest header is part of the host event (Set/Reset/wait write it, 0 = not signaled); events by pointer and by handle. Same sequence, old / new runtime: 2 runs each, 6-7 / 0 `Unregistered call`. ⚠ semaphores, timers, mutants: header still not kept up to date.
 - Same idiom in any XDK title and in recompiled XAM/Dashboard code.
 
+Active waits (`db16cyc` = `or r31,r31,r31`) ✓ 23/12:
+- Console: hint gives the core to the other hardware thread for 16 cycles. Was translated to nothing → a thread waiting for another one took a full host core (Crackdown hall: 2 threads at 100 % in the processor barrier `sub_82A50000`, called by `sub_82A509D8`).
+- Codegen (`runtime/src/codegen/spin_loop.h`, `build_db16cyc`): smallest loop around the hint rereads a state (load, `lwarx`, `mftb`) and counts nothing → `rt_spin_wait()`; counted delay (`bdnz`, `addic.`, `addi rN,rN,x`, counter stored in memory) → nothing, sleeping there would lengthen it. Waits / hints: Crackdown 2/10, KA 10/31, Trials HD 2/17.
+- `rt_spin_wait` (`runtime/src/core/spin_wait_posix.cpp`): `pause`, then after 2^18 TSC ticks (~0.1 ms) of continuous waiting 20 µs sleeps. `XD_SPIN_WAIT=0` = `pause` only.
+- Crackdown hall, 1 session, behaviour switched live every 10 s, calm machine: CPU of the game 392 → 193 %, same FPS (31.5 / 31.4). Trials HD race (60 FPS, 250 %) and KA menus: no difference. ⚠ neighbour builds (9 cores) halve the FPS: compare only within 1 session. Same trick for any wait helper: `LD_PRELOAD` a library redefining it (`--env LD_PRELOAD=…`), it lives in `libruntime.so`.
+
 Vertex shader patched by D3D after creation (cause of the invisible Bink videos) ✓ 23/12:
 - D3D rewrites the `vfetch` of a vertex shader at draw time (declaration, strides). `GpuLoadShaders` (Crackdown `sub_826C6C48`, called by every draw function): `sub_826C6B00` patches the object in place when the GPU is past its last fence; `sub_826C68E0` writes a patched copy into the command buffer (`IM_LOAD_IMMEDIATE`, header `C0002B00 | (n+1)<<16`, 0, n, n words) and leaves the object unpatched (vertex `format 0`) — taken when VS outputs ≠ PS inputs (`[vs+…+20] ^ [ps+…+20]`, low 19 bits; exports relinked by `sub_826C67A0`).
 - Fix: `LastVertexShaderLoad` (`gpu_stream.h`) reads back what the draw just wrote before the cursor `device+48` (same offset XDK 4802, 11775, 8276); an inline load replaces the object's microcode for that draw. Log: `charge en ligne dans le flux`.

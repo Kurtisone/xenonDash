@@ -33,6 +33,10 @@ namespace runtime::exec {
 PPCFunc* ResolveIndirectFunction(uint32_t guest_address);
 }  // namespace runtime::exec
 
+/// Attente active (`db16cyc`) d'une boucle qui relit un état : `pause`, puis sommeils courts quand elle dure (> 0,1 ms) pour
+/// rendre le cœur aux autres fils. Placée par le générateur (codegen/spin_loop.h) ; XD_SPIN_WAIT=0 : `pause` seul.
+void rt_spin_wait() noexcept;
+
 //=============================================================================
 // PPC Function Macros
 //=============================================================================
