@@ -43,7 +43,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
 | `tokens [--jours 7]` | Claude Code tokens spent on this repo (local transcripts, worktrees included): last period vs previous, context size, agents, sessions |
-| `clean` | test processes, temp files, worktree `out/` |
+| `clean [--tout]` | test processes of this checkout, unused temp files, worktree `out/`; `--tout`: other sessions' processes too (⚠ kills their work) |
 | `sync` | clean tree needed; bench reminder if rendering/runtime changed; `test` (failure = no push), `push origin HEAD:main`, ff local main (if main checkout clean), purge merged branches/worktrees (uncommitted work kept) |
 | `worktree n` | throwaway worktree + assets (hardlinks) + submodules + main checkout's built runtime and generated code (copies) |
 

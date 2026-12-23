@@ -47,8 +47,28 @@ class Etats(unittest.TestCase):
         p = mock.patch.dict(os.environ, {"XD_BANC_REFS": os.path.join(self.t, "refs")})
         p.start()
         self.addCleanup(p.stop)
-        for f in ("dash.xex", "xconfig.toml", "profiles/A/compte", "Content/A/jeu", "shaders/dash.stamp"):
+        p = mock.patch.object(bs.banc, "ROOT", self.depot())
+        p.start()
+        self.addCleanup(p.stop)
+        for f in ("dash.xex", "xconfig.toml", "profiles/A/compte", "Content/A/jeu"):
             ecrit(os.path.join(self.t, "refs/donnees", f))
+        self.shaders(os.path.join(self.t, "refs/donnees"), self.v)
+
+    def depot(self):
+        """Copie de travail factice : la version des shaders du vrai code, un dossier out/ à elle."""
+        chemin = "tools/appimage/xenondash_import.py"
+        with open(os.path.join(bs.banc.ROOT, chemin), encoding="utf-8") as f:
+            self.v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
+        ecrit(os.path.join(self.t, "depot", chemin), f'SHADER_VERSION = "{self.v}"\n')
+        return os.path.join(self.t, "depot")
+
+    def shaders(self, data, version):
+        for part in ("dash", "hud"):
+            ecrit(os.path.join(data, "shaders", f"{part}.stamp"), f"aa|bb|v{version}|cc|dd\n")  # après la version : autres XEX
+
+    def version(self, data):
+        with open(os.path.join(data, "shaders/dash.stamp")) as f:
+            return f.read().split("|")[2]
 
     def presents(self, d):
         return {e for e in ("dash.xex", "xconfig.toml", "profiles", "Content", "shaders") if os.path.exists(os.path.join(d, e))}
@@ -68,11 +88,34 @@ class Etats(unittest.TestCase):
 
     def test_version_des_shaders(self):
         d = os.path.join(self.t, "refs/donnees")
-        with open(os.path.join(bs.banc.ROOT, "tools/appimage/xenondash_import.py")) as f:
-            v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
-        ecrit(os.path.join(d, "shaders/dash.stamp"), f"aa|bb|v{v}|cc|dd\n")  # champs après la version : autres XEX
+        self.assertEqual(bs.shaders_perimes(d), [])
         ecrit(os.path.join(d, "shaders/hud.stamp"), "aa|bb|v0\n")
-        self.assertEqual(bs.shaders_perimes(d), [f"hud : version 0, code {v}"])
+        self.assertEqual(bs.shaders_perimes(d), [f"hud : version 0, code {self.v}"])
+
+    def test_instantane_perime_retraduit_a_part(self):
+        """L'exécution reçoit les shaders du code ; l'instantané, commun aux autres sessions, garde les siens."""
+        snap, d = os.path.join(self.t, "refs/donnees"), os.path.join(self.t, "run")
+        self.shaders(snap, "0")
+        avant = []
+
+        def traduit(data, option, journal):
+            avant.append((option, self.version(data)))
+            self.shaders(data, self.v)
+            return True
+        with mock.patch.object(bs, "traduit", traduit):
+            bs.prepare_donnees("neuve", d)
+            bs.prepare_donnees("base", d)
+        self.assertEqual((self.version(d), self.version(snap)), (f"v{self.v}", "v0"))
+        self.assertEqual(avant, [("--native-shaders", "v0"), ("--native-shaders", f"v{self.v}")])  # 2e fois : repris de out/
+
+    def test_traduction_impossible(self):
+        """Sans traducteur, l'exécution garde les anciens shaders : le verdict du banc le dit (shaders_perimes)."""
+        d = os.path.join(self.t, "run")
+        self.shaders(os.path.join(self.t, "refs/donnees"), "0")
+        with mock.patch.object(bs, "outils_de_shaders", return_value=None), mock.patch("builtins.print"):
+            bs.prepare_donnees("neuve", d)
+        self.assertEqual(len(bs.shaders_perimes(d)), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "depot/out/banc-shaders")))
 
 
 if __name__ == "__main__":

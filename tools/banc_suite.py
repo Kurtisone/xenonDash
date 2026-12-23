@@ -48,6 +48,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import banc  # noqa: E402
 import framecmp  # noqa: E402
+import processus  # noqa: E402
 
 VARIANT = "2.0.13604.0"
 DEFAULT_DATA = os.path.expanduser(f"~/.local/share/xenondash/{VARIANT}")
@@ -166,14 +167,14 @@ def points(nom):
     return [m[1:] for m in PARCOURS[nom].mots.split() if m.startswith("@")]
 
 
-def shaders_perimes(data):
+def shaders_perimes(data, dossier="shaders"):
     """Parties dont les shaders d'un dossier de données n'ont pas la version du code (SHADER_VERSION)."""
     with open(os.path.join(banc.ROOT, "tools/appimage/xenondash_import.py"), encoding="utf-8") as f:
         v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
     res = []
     for part in ("dash", "hud"):
         try:
-            with open(os.path.join(data, "shaders", f"{part}.stamp"), encoding="utf-8") as f:
+            with open(os.path.join(data, dossier, f"{part}.stamp"), encoding="utf-8") as f:
                 m = re.search(r"\|v(\w+)", f.read())  # XEX|XenosRecomp|vN[|autres XEX]
             eu = m.group(1) if m else "illisible"
         except OSError:
@@ -193,7 +194,8 @@ def copie(src, dest, **options):
 
 def prepare_donnees(etat, dest):
     """Dossier de données d'une exécution : « base » = l'instantané, « neuve » = l'instantané sans réglages ni profils
-    (console sortie de sa boîte), autre nom = instantané neuf + ce que l'état gardé ajoute. Shaders : toujours ceux de base."""
+    (console sortie de sa boîte), autre nom = instantané neuf + ce que l'état gardé ajoute. Shaders : ceux de base, sauf d'une
+    autre version que le code (shaders_du_code)."""
     snap = os.path.join(refs_dir(), "donnees")
     if not os.path.isdir(snap):
         sys.exit(f"pas d'instantané des données ({snap}) : banc_suite.py init")
@@ -208,6 +210,49 @@ def prepare_donnees(etat, dest):
         if not os.path.isdir(src):
             sys.exit(f"état absent : {etat} ({src}) : lancer le parcours qui le produit (banc_suite.py liste)")
         copie(src, dest, dirs_exist_ok=True)
+    shaders_du_code(dest)
+
+
+def outils_de_shaders():
+    """Copie dont XenosRecomp et xexinfo sont construits : celle-ci d'abord (traducteur du code essayé), sinon la principale."""
+    for base in (banc.ROOT, main_checkout()):
+        if all(os.path.isfile(os.path.join(base, x)) for x in ("xenosrecomp/build/XenosRecomp/XenosRecomp", "tools/xexinfo/build/xexinfo")):
+            return base
+    return None
+
+
+def traduit(data, option, journal):
+    """Traduit les shaders d'un dossier de données ; vrai si leur version est ensuite celle du code."""
+    base = outils_de_shaders()
+    if not base:
+        return False
+    env = dict(os.environ, PYTHONPATH=os.path.join(base, "tools"), PYTHONDONTWRITEBYTECODE="1")
+    os.makedirs(os.path.dirname(journal), exist_ok=True)
+    with open(journal, "w") as f:
+        r = subprocess.run([sys.executable, os.path.join(base, "tools/appimage/xenondash_import.py"), data, option],
+                           env=env, stdout=f, stderr=subprocess.STDOUT, timeout=1800)
+    return not r.returncode and not shaders_perimes(data)
+
+
+def shaders_du_code(data):
+    """Un dossier de données aux shaders d'une autre version que le code reçoit ceux du code, gardés dans out/ de cette copie :
+    l'instantané, commun à toutes les sessions, ne change pas (une autre branche y a peut-être sa version)."""
+    if not shaders_perimes(data):
+        return
+    garde = os.path.join(banc.ROOT, "out", "banc-shaders")
+    ici = os.path.join(data, "shaders")
+    if os.path.isdir(garde) and not shaders_perimes(os.path.dirname(garde), "banc-shaders"):
+        shutil.rmtree(ici, ignore_errors=True)
+        copie(garde, ici)
+    journal = os.path.join(banc.ROOT, "out", "xd", "banc-shaders.log")
+    if not traduit(data, "--native-shaders", journal):    # ne retraduit que ce qui a changé (XEX, XenosRecomp, version)
+        print(f"shaders de l'instantané d'une autre version que le code, et non retraduits : {journal}")
+        return
+    neuf = garde + ".neuf"
+    shutil.rmtree(neuf, ignore_errors=True)
+    copie(ici, neuf)
+    shutil.rmtree(garde, ignore_errors=True)
+    os.rename(neuf, garde)
 
 
 def garde_etat(data, nom):
@@ -407,11 +452,11 @@ def work_dir():
 
 
 def seul():
-    """Refuse de continuer si un Dashboard tourne : 2 Go d'arène chacun, mesures de charge faussées. Appelé avant de toucher aux
-    dossiers de données : l'un d'eux est peut-être celui de ce Dashboard."""
-    autres = banc.dash_en_cours()
-    if autres:
-        sys.exit(f"un Dashboard tourne déjà (pid {', '.join(map(str, autres))}) : « banc fin <nom> » ou « xd clean »")
+    """Un seul Dashboard à la fois : 2 Go d'arène chacun, mesures de charge faussées. Refuse s'il est de cette copie (appelé avant
+    de toucher aux dossiers de données : l'un d'eux est peut-être le sien), attend s'il est à une autre session."""
+    raison = processus.attend_libre(banc.dash_en_cours, float(os.environ.get("XD_ATTENTE_DASH", 900)))
+    if raison:
+        sys.exit(raison)
 
 
 def lance(nom, data, build, display, env, boot):
@@ -581,14 +626,9 @@ def cmd_shaders(a):
     tmp = os.path.join(rd, "donnees.regen")
     shutil.rmtree(tmp, ignore_errors=True)
     copie(snap, tmp)
-    base = main_checkout()  # xexinfo et XenosRecomp y sont construits
-    env = dict(os.environ, PYTHONPATH=os.path.join(base, "tools"), PYTHONDONTWRITEBYTECODE="1")
     log = os.path.join(rd, "shaders.log")
-    with open(log, "w") as f:
-        r = subprocess.run([sys.executable, os.path.join(base, "tools/appimage/xenondash_import.py"), tmp, "--regen-shaders"],
-                           env=env, stdout=f, stderr=subprocess.STDOUT, timeout=1800)
-    if r.returncode or shaders_perimes(tmp):
-        print(f"échec ({r.returncode}) : {log}")
+    if not traduit(tmp, "--regen-shaders", log):
+        print(f"échec : {log}")
         shutil.rmtree(tmp, ignore_errors=True)
         return 1
     ancien = os.path.join(rd, "shaders.precedent")

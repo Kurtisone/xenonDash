@@ -50,6 +50,7 @@ PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
 COPIE = os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")
 PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "weston")
+ATTENTE_DASH = float(os.environ.get("XD_ATTENTE_DASH", 900))    # secondes : fin du Dashboard d'une autre session
 
 
 class Sortie:
@@ -170,6 +171,15 @@ def pids(nom):
             os.path.realpath(f"/proc/{x}/exe").startswith(("/usr/bin/", "/bin/")))]
 
 
+def place_libre():
+    """Un seul Dashboard à la fois (mémoire, touches mal adressées) : attend celui d'une autre session, refuse s'il est d'ici."""
+    sys.path.insert(0, ICI)
+    import processus
+    raison = processus.attend_libre(lambda: pids("dash"), ATTENTE_DASH)
+    if raison:
+        erreur(raison)
+
+
 def sha256(chemin):
     h = hashlib.sha256()
     with open(chemin, "rb") as f:
@@ -212,6 +222,11 @@ def c_status(a):
     tout = {n: pids(n) for n in PROCESSUS}
     actifs = {n: p for n, p in tout.items() if p}
     print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
+    sys.path.insert(0, ICI)
+    import processus
+    for n, p in actifs.items():
+        for pid, a in processus.partage(p)[1]:
+            print(f"  {n} (pid {pid}) : {a}, pas d'ici")
     print("== AppImage")
     for f in (APPIMAGE, COPIE):
         if os.path.exists(f):
@@ -366,7 +381,10 @@ def c_test(a):
     inconnus = [n for n in noms if n not in banc_suite.PARCOURS]
     if inconnus:
         erreur(f"parcours inconnu : {' '.join(inconnus)} (connus : {' '.join(banc_suite.PARCOURS)})")
-    codes = {n: suite(n) for n in noms}
+    codes = {}
+    for n in noms:
+        place_libre()    # ici et non dans banc_suite.py seul : l'attente se lit à l'écran, pas dans le journal
+        codes[n] = suite(n)
     print("== " + "  ".join(f"{n}={ {0: 'OK', 2: 'ABSENT'}.get(c, 'KO') }" for n, c in codes.items()))
     sys.exit(1 if any(c not in (0, 2) for c in codes.values()) else 0)
 
@@ -397,8 +415,7 @@ def c_run(a):
     if a.dry_run:
         print(f"[simulation] copie {ref} -> {donnees}")
     else:
-        if pids("dash"):
-            erreur("un dash tourne déjà (OOM, touches mal adressées) : `tools/xd clean`")
+        place_libre()
         copie_donnees(ref, donnees)
     cmd = banc + ["start", a.nom, "--data", donnees, "--boot", str(a.secs)]
     for e in a.env:
@@ -449,8 +466,7 @@ def c_radv(a):
     dash_dir = os.path.join(DASH, "out/build", PRESET)
     if not os.path.exists(os.path.join(dash_dir, "dash")):
         erreur(f"{dash_dir}/dash absent : `tools/xd build`")
-    if pids("dash"):
-        erreur("un dash tourne déjà : `tools/xd clean`")
+    place_libre()
     runs = os.environ.get("XD_BANC_RUNS", os.path.join(RACINE, "work/banc"))
     dossier = os.path.join(runs, a.nom)
     donnees = os.path.join(runs, f"{a.nom}-donnees")
@@ -615,12 +631,15 @@ def c_deck_report(a):
 
 
 def c_clean(a):
+    sys.path.insert(0, ICI)
+    import processus
     base = racine_principale()
-    print("== processus (par nom exact, jamais pgrep -f)")
+    print("== processus de cette copie (par nom exact, jamais pgrep -f)")
     for n in PROCESSUS:
-        for p in pids(n):
-            if p == os.getpid():
-                continue
+        miens, autres = processus.partage(p for p in pids(n) if p != os.getpid())
+        for p, qui in autres:
+            print(f"{n} (pid {p}) : {qui}, " + ("compris (--tout)" if a.tout else "laissé (--tout l'arrête aussi)"))
+        for p in miens + ([p for p, _ in autres] if a.tout else []):
             print(f"{'[simulation] ' if a.dry_run else ''}arrêt de {n} (pid {p})")
             if not a.dry_run:
                 try:
@@ -629,6 +648,10 @@ def c_clean(a):
                     print(f"  échec : {e}")
     print("== temporaires")
     cibles = [os.path.join("/tmp", x) for x in os.listdir("/tmp") if x.startswith(("xd-", "xdtest", "xenondash-tmp"))]
+    pris = processus.en_usage(cibles)
+    for p in sorted(pris):
+        print(f"{p} : utilisé par un processus en cours, laissé")
+    cibles = [p for p in cibles if p not in pris]
     for sous in ("runs",):
         for d in os.listdir(os.path.join(RACINE, "dashboards")):
             p = os.path.join(RACINE, "dashboards", d, sous)
@@ -882,7 +905,8 @@ def main():
     p = cmd("deck-report", c_deck_report, "checklist Deck : journal -> rapport ; rapport .json -> tableau de docs/REPRISE.md (--apply écrit)")
     p.add_argument("fichier")
     p.add_argument("--apply", action="store_true")
-    cmd("clean", c_clean, "arrête les processus de test et supprime les temporaires", dry=True)
+    p = cmd("clean", c_clean, "arrête les processus de test de cette copie et supprime les temporaires", dry=True)
+    p.add_argument("--tout", action="store_true", help="aussi les processus des autres sessions et d'origine inconnue")
     cmd("sync", c_sync, "fast-forward, poussée et nettoyage vers l'unique branche main", dry=True)
     p = cmd("worktree", c_worktree, "worktree jetable avec assets et sous-modules", dry=True)
     p.add_argument("nom")
