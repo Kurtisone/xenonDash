@@ -71,6 +71,7 @@
 #include "vk_backend.h"
 #include "xd_front.h"
 #include "gpu_stream.h"
+#include "nui_commands.h"
 #include "pm4_reader.h"
 #include "xd_mode.generated.h"
 #include <runtime/kernel/xboxkrnl/threading.h>
@@ -1751,6 +1752,105 @@ void XdFrontCommandBufferRecording(uint32_t device, bool recording) {
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (recording) g_command_buffer_devices.insert(device);
   else g_command_buffer_devices.erase(device);
+}
+
+// RunCommandBuffer(device, tampon, selecteur), forme synchrone : tampons precompiles que le jeu charge avec ses donnees (decor de Crackdown :
+// 826C3750, un tampon par bloc de ville). Ils ne passent par aucune fonction de dessin : leurs paquets sont lus ici, depuis l'etat courant du
+// peripherique, et chaque DRAW_INDX rejoint l'image en cours. D3D reemet ensuite lui-meme les registres que le tampon a changes.
+// DASH_NGPU_NUICMDLOG=1 : bilan toutes les 2 000 executions.
+namespace {
+class RecordHost final : public ng::nui::Host {
+ public:
+  ng::Renderer& renderer() override { return *g_renderer; }
+  uint8_t* Translate(uint32_t physical) override { return g_memory->TranslatePhysical(physical); }
+  void Written(uint32_t, uint32_t) override {}
+  bool records_only() const override { return true; }
+  bool segment_address_first() const override { return true; }
+  bool FindShader(bool vertex, uint32_t address, uint32_t dwords, ng::nui::ShaderRef& out) override {
+    if (!dwords || dwords > 8192) return false;
+    const uint8_t* ucode = Translate(address & 0x1FFFFFFF);
+    const auto [it, fresh] = shaders_.try_emplace(XXH3_64bits(ucode, size_t(dwords) * 4));
+    Shader& shader = it->second;
+    if (fresh || !shader.known) {   // inconnu : le conteneur du jeu a pu etre cree entre-temps
+      shader.key = XdFrontShaderKey(ucode, dwords, vertex, &shader.known);
+      const uint8_t* container = FindShaderContainer(shader.key);
+      if (!container) XdFrontRegisterSyntheticShader(shader.key, vertex, ngpu::BuildContainer(vertex, ucode, dwords));
+      else if (vertex) shader.offset = xenos::LoadBE32(container + xenos::LoadBE32(container + 0x18));
+    }
+    if (!shader.known) return false;
+    out.key = shader.key;
+    if (vertex) {   // partie physique lue par le moteur : constantes litterales (posees par le tampon) puis le microcode charge
+      physical_.assign(shader.offset, 0);
+      physical_.insert(physical_.end(), ucode, ucode + size_t(dwords) * 4);
+      out.physical = physical_.data();
+      out.physical_size = uint32_t(physical_.size());
+    }
+    return true;
+  }
+  void Draw(const ng::nui::ShaderRef& vs, const ng::nui::ShaderRef* ps, const uint8_t* state, const ng::nui::DrawParams& p) override {
+    std::vector<uint8_t>& arena = g_cur->recording.arena;
+    ng::DrawCall call;
+    call.vs_key = vs.key;
+    call.ps_key = ps ? ps->key : 0;
+    call.primitive = p.primitive;
+    call.count = p.count;
+    call.start = p.start;
+    call.base_vertex = p.base_vertex;
+    call.indices_address = p.indices_address;
+    call.indices_size = p.indices_size;
+    call.indices_32bit = p.indices32;
+    call.window_coords_vte = true;   // comme les autres dessins du jeu (RecordDraw)
+    call.vs_physical_size = vs.physical_size;
+    call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{state}, call.scissor);
+    DeferredCall deferred{DeferredCall::Kind::kDraw, arena.size(), call, {}, {}};
+    arena.insert(arena.end(), state, state + xenos::kCanonicalStateSize);
+    deferred.vs_physical = arena.size();
+    arena.insert(arena.end(), vs.physical, vs.physical + vs.physical_size);
+    g_cur->recording.calls.push_back(deferred);
+  }
+
+ private:
+  struct Shader {
+    uint64_t key = 0;
+    uint32_t offset = 0;   // debut du microcode dans la partie physique
+    bool known = false;
+  };
+  std::unordered_map<uint64_t, Shader> shaders_;   // empreinte du microcode charge -> cle du cache
+  std::vector<uint8_t> physical_;
+};
+}  // namespace
+
+void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi) {
+  if (!g_renderer || !cmdbuf || XdFrontPm4Mode()) return;
+  std::lock_guard<std::mutex> lock(g_rec_mutex);
+  if (!g_recs.count(device)) return;   // peripherique pas encore capture
+  g_cur = &Rec(device);
+  FlushPendingConstants(base);
+  CloseInlineDraw(base);
+  static std::vector<uint8_t> state;   // copie de travail : le tampon y ecrit ses registres
+  const size_t snapshot = SnapshotState(base);
+  std::vector<uint8_t>& arena = g_cur->recording.arena;
+  state.assign(arena.begin() + snapshot, arena.end());
+  arena.resize(snapshot);
+  static RecordHost host;
+  // Execution tracee (stderr) : DASH_NGPU_NUICMDAT=n, numero de l'execution depuis le lancement.
+  static const long trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::atol(e) : -1; }();
+  static uint64_t runs = 0, draws = 0, skipped = 0;
+  const bool trace = trace_at >= 0 && runs == uint64_t(trace_at);
+  const ng::nui::RunStats s = ng::nui::ExecuteCommandBuffer(host, base, cmdbuf, select_hi, state.data(), trace);
+  draws += s.draws;
+  skipped += s.unknown_shader + s.immediate + s.other_mode;
+  ++runs;
+  static const bool verbose = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] != '0'; }();
+  static std::set<uint32_t> reported;   // tampons dont des dessins sont sautes : dits une fois
+  const bool lost = (s.unknown_shader || s.immediate || s.other_mode || !s.unknown_ops.empty()) && reported.size() < 12 && reported.insert(cmdbuf).second;
+  if (runs <= 4 || lost || (verbose && runs % 2000 == 0)) {
+    std::string unknown;
+    for (const auto& [op, n] : s.unknown_ops) unknown += fmt::format(" op{:02X}x{}", op, n);
+    RTLOG_INFO("native_gpu: tampon de commandes {:08X} rejoue (selecteur {:08X}, execution {}) : {} segments, {} dessins, {} hors selection, {} shader inconnu, "
+               "{} shader interne, {} autre{} ; total {} dessins, {} sautes", cmdbuf, select_hi, runs, s.segments, s.draws, s.predicated, s.unknown_shader, s.immediate,
+               s.other_mode, unknown, draws, skipped);
+  }
 }
 
 void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {

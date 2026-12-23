@@ -187,6 +187,11 @@ def gen_generic_profile(report, dest, missing_dir):
                 hooked[role] = roles[role]
                 ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t dev = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
                           f" XdFrontCommandBufferRecording(dev, {on}); }}  // {role}")
+    if ok("RunCommandBufferSync"):   # (peripherique, tampon precompile, selecteur) : decor charge avec les donnees du jeu (front.cpp). Avant l'original, qui
+        a = f"{roles['RunCommandBufferSync']:08X}"   # vide les drapeaux de l'ombre et lie les surfaces de l'etat courant
+        hooked["RunCommandBufferSync"] = roles["RunCommandBufferSync"]
+        ng.append("void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);")
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontReplayCommandBuffer(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32); __imp__sub_{a}(ctx, base); }}  // RunCommandBufferSync")
     if ok("NuiSkeletonGetNextFrame"):   # (delai, trame) : journal du suivi (nui_front.cpp), resultat inchange
         a = f"{roles['NuiSkeletonGetNextFrame']:08X}"
         hooked["NuiSkeletonGetNextFrame"] = roles["NuiSkeletonGetNextFrame"]

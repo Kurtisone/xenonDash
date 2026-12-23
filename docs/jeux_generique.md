@@ -51,9 +51,13 @@ Skate generic: 115154 fn (10476 by ptr), 177 shaders (recipe 348), device `40002
 - Tiled rendering: clear carried by a `Resolve` deferred to next draw/clear/end of frame (console clears only the tile in EDRAM).
 - Shared vertex streams: fetch constant runs to the end of the common buffer → copied size follows drawn vertices, 64 KB margin if index computed by VS. `DASH_NGPU_MEMLOG=1` = GPU memory per 60 frames, `DASH_NGPU_CACHE_MB` = eviction budget (1536).
 
-Crackdown city, next step:
-- Cause `?` (code read, ✗ counted in game): static environment = precompiled D3D command buffers from the data files, replayed by `RunCommandBuffer` 826C3750 (device, cmdbuf, predication select), sole call 823B3FE8 in `sub_823B3328`; no role matched for XDK 4802 → never drawn. All `DRAW_INDX` emitters are hooked, city files are read.
-- Header built in place: `sub_823BD140` → 826C4148 (relocation), 826C3D90 (surfaces fix-up); 826C4030 = texture fix-up `?`. ✗ Begin/EndCommandBuffer needed. Segment list at cmdbuf+0x74 as in KA: {next, count, then address, size pairs from +8}; matches `ExecuteCommandBuffer` (`nui_commands.cpp`).
-- ⚠ KA role = other signature (device, token, cmdbuf, select) → separate role. `XdFrontRunCommandBuffer` draws on its own core: here draws must join the current frame (a `nui::Host` whose `Draw` records into `front.cpp`), starting from the device's current constants.
-- Measure first: calls to 826C3750 per frame, then `RunStats` (draws, unknown shaders).
-- Other open: 40 calls to absurd addresses from `sub_82A49908`/`sub_82A49C88` (✗ studied); intro video black.
+Precompiled command buffers (Crackdown world geometry) ✓:
+- Static environment = D3D command buffers built offline, read from the data files, replayed by `RunCommandBuffer` 826C3750 (device, cmdbuf, predication select; sole call 823B3FE8 in `sub_823B3328`). ✗ Begin/EndCommandBuffer. Header relocated in place: `sub_823BD140` → 826C4148, 826C3D90 (surfaces fix-up); 826C4030 = texture fix-up `?`.
+- Role `RunCommandBufferSync` (optional; ⚠ KA's `RunCommandBuffer` = other signature: device, token, cmdbuf, select) → hook calls `XdFrontReplayCommandBuffer` (`front.cpp`) before the original: `nui_commands.cpp` interpreter on a copy of the device's current state, `RecordHost::Draw` records into the current frame (`records_only`: ✗ EDRAM copy, export, renderer access).
+- ⚠ Segment pairs at cmdbuf+0x74: {address, size} in XDK 4802, {size, address} in NUI/13604 → `Host::segment_address_first`. Wrong order = 0 draws, black screen, ~30 buffers/s.
+- Measured in the Agency hall: 1 segment per buffer, 1.7 draws, 0 unknown shader, 0 skipped; 23-30 FPS on RENOIR, 1.0-1.3 GB GPU memory. `DASH_NGPU_NUICMDLOG=1` (totals every 2 000 buffers), `DASH_NGPU_NUICMDAT=n` (full trace of the nth).
+- ⚠ Not handled: draw whose vertex shader was set by the game before the buffer (counted `shader interne`, reported once per buffer).
+- Look-alikes `?` (score < 0.7, ✗ hooked): Skate 82CD3790, KA 82C26A60.
+
+Other open (Crackdown):
+- 40 calls to absurd addresses from `sub_82A49908`/`sub_82A49C88` (✗ studied); intro video black.

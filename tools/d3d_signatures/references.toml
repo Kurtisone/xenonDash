@@ -186,6 +186,9 @@ VblankHandler = 0x826BC2D0
 WaitFence = 0x826BB4F0
 WaitDrain = 0x826BAC90
 WaitSecond = 0x826BA678
+# D3DDevice::RunCommandBuffer (dev, tampon, selecteur), forme synchrone : reemet l'etat en attente dont le tampon herite, SET_BIN_SELECT_HI, puis un
+# INDIRECT_BUFFER par segment (liste a tampon+116). Seul appelant : le decor (sub_823B3328), tampons precompiles dans les donnees du jeu.
+RunCommandBufferSync = 0x826C3750
 SubmitSegment = 0x826BB348   # (peripherique, fin, debut physique, ...) : soumet un segment du tampon de commandes au GPU, compte `pending_segments`
 [kinect-4802.relations]
 EndVertices = ["after_end", "BeginVertices"]

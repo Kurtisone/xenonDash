@@ -26,6 +26,8 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);
 void XdFrontCommandBufferRecording(uint32_t device, bool recording);
 // Tampon de commandes enregistre rejoue par la bibliotheque NUI d'un jeu Kinect (RunCommandBufferAsync) : nui_front.cpp.
 void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
+// Tampon precompile du jeu rejoue par RunCommandBuffer (forme synchrone) : ses dessins rejoignent l'image en cours (front.cpp).
+void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
 // NuiSkeletonGetNextFrame du jeu : journal du suivi.
 void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);
 bool XdNuiShaderKnown(uint64_t key);   // cle presente dans le cache de shaders NUI

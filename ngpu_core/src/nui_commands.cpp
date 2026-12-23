@@ -654,7 +654,7 @@ uint32_t Pm4ConstBase(uint32_t type) {
 void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   Pm4WriteReg(x.state, reg, v);
   if (reg == 0x0A2F) x.coher_size = v;
-  if (reg != 0x0A30) return;
+  if (reg != 0x0A30 || t_host->records_only()) return;
   Pm4FlushCopies(x);
   Renderer& renderer = t_host->renderer();
   using dms = std::chrono::duration<double, std::milli>;
@@ -809,8 +809,13 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
   }
   const xenos::DeviceState st{x.state};
   const uint32_t mode = st.Reg(0x2208) & 7;  // RB_MODECONTROL : 4 couleur+profondeur, 5 profondeur, 6 copie
-  if (mode == 6) return Pm4Copy(x);
-  if (DrawReadsPending(x)) Pm4FlushCopies(x);
+  if (t_host->records_only()) {
+    if (mode == 6) ++x.other_mode;   // copie EDRAM non suivie, comptee
+  } else {
+    if (mode == 6) return Pm4Copy(x);
+    if (DrawReadsPending(x)) Pm4FlushCopies(x);
+  }
+  if (mode == 6) return;
   if (mode != 4 && mode != 5) {
     ++x.other_mode;
     return;
@@ -854,7 +859,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
     if ((mask >> (4 * t)) & 0xF) src.color_targets = t + 1;
   ++x.draws;
   x.exported = false;
-  Pm4ExportWindows(x);
+  if (!t_host->records_only()) Pm4ExportWindows(x);
   if (x.trace_copies) {
     const uint8_t* f = x.state + xenos::device::kFetchConstants;
     std::fprintf(stderr, "[nui-draw] #%u cles vs %016llX ps %016llX ; fetch0 d3 %08X d4 %08X fetch1 d3 %08X\n", x.draws, (unsigned long long)vs.key, (unsigned long long)ps.key,
@@ -1050,10 +1055,11 @@ RunStats ExecuteCommandBuffer(Host& host, const uint8_t* base, uint32_t cmdbuf, 
   x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
   x.trace_copies = trace;
   RunStats r;
+  const uint32_t address_at = host.segment_address_first() ? 8 : 12, size_at = 20 - address_at;
   for (uint32_t p = Be32(base + cmdbuf + 0x74); p && r.segments < 256; p = Be32(base + p)) {
     const uint32_t n = Be32(base + p + 4);
     for (uint32_t k = 0; k < n && r.segments < 256; ++k, ++r.segments)
-      Pm4Run(x, Be32(base + p + 12 + 8 * k), Be32(base + p + 8 + 8 * k) & 0xFFFFFF, 0);
+      Pm4Run(x, Be32(base + p + address_at + 8 * k), Be32(base + p + size_at + 8 * k) & 0xFFFFFF, 0);
   }
   Pm4FlushCopies(x);  // la NUI lit ses resultats apres le tampon (rappels)
   g_costs.flushes += x.flushes;

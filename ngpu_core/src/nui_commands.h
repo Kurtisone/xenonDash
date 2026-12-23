@@ -54,6 +54,11 @@ class Host {
   // address : adresse physique du microcode, dwords : taille annoncee par IM_LOAD. Faux : shader inconnu, dessin ignore (compte).
   virtual bool FindShader(bool vertex, uint32_t address, uint32_t dwords, ShaderRef& out) = 0;
   virtual void Draw(const ShaderRef& vs, const ShaderRef* ps, const uint8_t* state, const DrawParams& params) = 0;
+  // Vrai : les dessins sont seulement enregistres (tampons precompiles d'un jeu, rejoues dans son image, front.cpp) : ni copie EDRAM, ni
+  // export memoire, ni renderer(), que le fil de rendu utilise au meme moment.
+  virtual bool records_only() const { return false; }
+  // Couples de la liste des segments (tampon + 0x74) : {taille, adresse} dans la NUI, {adresse, taille} dans la XDK 4802 (826C3AB8).
+  virtual bool segment_address_first() const { return false; }
 };
 
 // Relit la destination d'un Resolve (texture hote du noyau, echelle 1) et l'ecrit dans la memoire invitee, en pavage materiel, au
