@@ -187,7 +187,9 @@ class Ahead:
     def _run(self, fn):
         t0 = time.time()
         try:
-            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)     # ce fil et les commandes qu'il lance
+            me = threading.get_native_id()     # ce fil et les commandes qu'il lance ; remonter une priorite deja plus basse est refuse
+            if os.getpriority(os.PRIO_PROCESS, me) < 10:
+                os.setpriority(os.PRIO_PROCESS, me, 10)
             fn(self.prog)
         except BaseException as e:
             self.error = e
