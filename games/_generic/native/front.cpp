@@ -70,6 +70,7 @@
 #include "static_shader_provider.h"
 #include "vk_backend.h"
 #include "xd_front.h"
+#include "frame_arena.h"
 #include "gpu_stream.h"
 #include "nui_commands.h"
 #include "pm4_reader.h"
@@ -168,7 +169,7 @@ struct DeferredCall {
 };
 struct Frame {
   std::vector<DeferredCall> calls;
-  std::vector<uint8_t> arena;
+  xd_front::Arena arena;
   uint32_t front_buffer = 0;
   uint32_t watch_stamp = 0;   // cachet du surveillant d'ecritures quand le lecteur PM4 a termine l'image (mesure du risque Swap a 1 image)
   bool dump = false;
@@ -176,6 +177,20 @@ struct Frame {
   // Travail des peripheriques qui ne presentent pas (NUI) enregistre depuis le Swap precedent : rendu avant l'image, dans l'ordre.
   std::vector<Frame> before;
 };
+xd_front::FrameBuffers<DeferredCall> g_frame_buffers;
+// Image vide pour la suite de l'enregistrement, de la taille de `last`, l'image que l'on vient d'emporter.
+Frame NextFrame(const Frame& last) {
+  Frame next;
+  const size_t calls = last.calls.size(), bytes = last.arena.size();
+  g_frame_buffers.Take(next.calls, next.arena, calls + calls / 4, bytes + bytes / 4);
+  return next;
+}
+// Image rendue : ses tampons serviront aux suivantes.
+void RecycleFrame(Frame& frame) {
+  for (Frame& other : frame.before) RecycleFrame(other);
+  frame.before.clear();
+  g_frame_buffers.Give(std::move(frame.calls), std::move(frame.arena));
+}
 // Dessin a sommets en ligne ouvert par BeginVertices (voir CloseInlineDraw).
 struct InlineDraw {
   bool open = false;
@@ -490,7 +505,7 @@ ShaderObject FindShaderObject(uint32_t object) {
 }
 
 size_t SnapshotState(uint8_t* base) {
-  std::vector<uint8_t>& arena = g_cur->recording.arena;
+  xd_front::Arena& arena = g_cur->recording.arena;
   const size_t offset = arena.size();
   arena.resize(offset + xenos::kCanonicalStateSize);
   uint8_t* state = arena.data() + offset;
@@ -1269,6 +1284,7 @@ void RendererThread() {
     }
     if (job) {
       RenderNuiJob(job->frame);
+      RecycleFrame(job->frame);
       {
         std::lock_guard<std::mutex> lock(g_queue_mutex);
         job->done = true;
@@ -1285,6 +1301,7 @@ void RendererThread() {
         if (frame.watch_stamp)
           RTLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
       }
+      RecycleFrame(frame);
     }
   }
 }
@@ -1461,7 +1478,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   call.vs_physical_size = vertex.physical_size;
   call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{g_cur->recording.arena.data() + state_offset}, call.scissor);
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
-  std::vector<uint8_t>& arena = g_cur->recording.arena;
+  xd_front::Arena& arena = g_cur->recording.arena;
   if (call.inline_vertices) {
     deferred.inline_vertices = arena.size();
     arena.insert(arena.end(), call.inline_vertices, call.inline_vertices + call.inline_size);
@@ -1722,7 +1739,6 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     return;
   }
   Frame frame;
-  size_t recorded_calls = 0, recorded_bytes = 0;
   {
     std::lock_guard<std::mutex> lock(g_rec_mutex);
     auto it = g_recs.find(device);
@@ -1746,18 +1762,14 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
                     swaps, rec.recording.calls.size(), kinds[0], kinds[1], kinds[2], device, rec.recording.front_buffer);
       }
     }
-    recorded_calls = rec.recording.calls.size();
-    recorded_bytes = rec.recording.arena.size();
     frame = std::move(rec.recording);
-    rec.recording = Frame{};
-    rec.recording.calls.reserve(recorded_calls + recorded_calls / 4);
-    rec.recording.arena.reserve(recorded_bytes + recorded_bytes / 4);
+    rec.recording = NextFrame(frame);
     // Ce que les peripheriques sans Swap (NUI) ont enregistre depuis : rendu avant l'image, comme le GPU l'aurait execute entre-temps.
     // Un dessin en ligne encore ouvert (sommets en cours d'ecriture par l'autre fil) garde son enregistrement jusqu'au Swap suivant.
     for (auto& [other_device, other] : g_recs) {
       if (other->swaps || other->recording.calls.empty() || other->inl.open) continue;
       frame.before.push_back(std::move(other->recording));
-      other->recording = Frame{};
+      other->recording = NextFrame(frame.before.back());
     }
   }
   ngpu::NullGpuAttach(device, base);
@@ -1832,7 +1844,7 @@ class RecordHost final : public ng::nui::Host {
     return true;
   }
   void Draw(const ng::nui::ShaderRef& vs, const ng::nui::ShaderRef* ps, const uint8_t* state, const ng::nui::DrawParams& p) override {
-    std::vector<uint8_t>& arena = g_cur->recording.arena;
+    xd_front::Arena& arena = g_cur->recording.arena;
     ng::DrawCall call;
     call.vs_key = vs.key;
     call.ps_key = ps ? ps->key : 0;
@@ -1873,7 +1885,7 @@ void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf,
   CloseInlineDraw(base);
   static std::vector<uint8_t> state;   // copie de travail : le tampon y ecrit ses registres
   const size_t snapshot = SnapshotState(base);
-  std::vector<uint8_t>& arena = g_cur->recording.arena;
+  xd_front::Arena& arena = g_cur->recording.arena;
   state.assign(arena.begin() + snapshot, arena.end());
   arena.resize(snapshot);
   static RecordHost host;
@@ -1910,13 +1922,13 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
     for (auto& [other_device, other] : g_recs) {
       if (other_device == device || other->swaps || other->recording.calls.empty() || other->inl.open) continue;
       job.frame.before.push_back(std::move(other->recording));
-      other->recording = Frame{};
+      other->recording = NextFrame(job.frame.before.back());
     }
     if (!g_cur->recording.calls.empty()) {
       const uint32_t front = g_cur->recording.front_buffer;
       job.frame.calls = std::move(g_cur->recording.calls);
       job.frame.arena = std::move(g_cur->recording.arena);
-      g_cur->recording = Frame{};
+      g_cur->recording = NextFrame(job.frame);
       g_cur->recording.front_buffer = front;  // la suite de l'image garde son tampon avant (son Resolve a pu preceder le rappel)
     }
     if (job.frame.calls.empty() && job.frame.before.empty()) return;
@@ -2084,7 +2096,7 @@ bool Pm4LogThisSwap() {
 // Fichier de registres du GPU -> ombre canonique (octets invites) : groupes de registres, constantes (sommets 0x4000, pixels 0x4400),
 // constantes de fetch (0x4800), booleens (0x4900) et boucles (0x4908). Meme correspondance que Pm4WriteReg (native_gpu/src/front_profile.cpp).
 size_t Pm4Snapshot(const uint32_t* regs) {
-  std::vector<uint8_t>& arena = g_pm4_frame.arena;
+  xd_front::Arena& arena = g_pm4_frame.arena;
   const size_t offset = arena.size();
   arena.resize(offset + xenos::kCanonicalStateSize);
   uint8_t* st = arena.data() + offset;
@@ -2151,7 +2163,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   // Partie physique du VS telle que le renderer la lit : `microcode_offset` octets (constantes litterales) puis le microcode charge.
   uint32_t microcode_offset = 0;
   if (const uint8_t* container = FindShaderContainer(d.vs_key)) microcode_offset = xenos::LoadBE32(container + xenos::LoadBE32(container + 0x18));
-  std::vector<uint8_t>& arena = g_pm4_frame.arena;
+  xd_front::Arena& arena = g_pm4_frame.arena;
   DeferredCall deferred{DeferredCall::Kind::kDraw, Pm4Snapshot(d.regs), call, {}, {}};
   deferred.vs_physical = arena.size();
   arena.resize(arena.size() + microcode_offset, 0);
@@ -2202,9 +2214,7 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
     RTLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
                 g_pm4_frame.arena.size() >> 10);
   Frame frame = std::move(g_pm4_frame);
-  g_pm4_frame = Frame{};
-  g_pm4_frame.arena.reserve(frame.arena.size() + frame.arena.size() / 8);   // une image ~ la precedente : pas de doublements (copies de plusieurs Mo)
-  g_pm4_frame.calls.reserve(frame.calls.size() + frame.calls.size() / 8);
+  g_pm4_frame = NextFrame(frame);
   frame.front_buffer = front_buffer & 0x1FFFFFFF;
   if (g_watcher) frame.watch_stamp = g_watcher->Stamp();
   const auto block_start = std::chrono::steady_clock::now();

@@ -72,6 +72,7 @@ Vertex shader patched by D3D after creation (cause of the invisible Bink videos)
 
 Rendering facts common to generic games:
 - Renderer thread = limit of heavy scenes (Crackdown hall, 2 300 draws). 23/12: per-draw statistics timers used `steady_clock` = system call on a machine without TSC (`hpet`, 1.2 µs × 16 000/frame) → `StatClock` (`ngpu_core/src/stat_clock.h`): 34 → 22 ms/frame, 28.5 → 32.1 FPS (= the game's own pace). `?` Deck (TSC: small gain expected). Next cost: 4 KB constant compare/copy per draw (14 % of user time). Measure: `tools/xd jeu <jeu> profil`, `DASH_NGPU_DIAG=1`.
+- Frame buffers recycled between the game's render thread and the Vulkan thread (`NextFrame`/`RecycleFrame`, `games/_generic/native/front.cpp`, `frame_arena.h`): every draw copies the 13 KB D3D state into the frame arena, freshly allocated each frame = page faults. KA Rallyball: 17 662 → 1 faults/s on that thread, kernel share 52 → 44 % of a core, same FPS (68-69).
 - Shaders always translated with the native extension (`XENOS_RECOMP_NGPU`); `XD_NGPU_SHADERS=0` = without, to compare. `tools/xd jeu <jeu> shader <key>` = HLSL of one.
 - Conditional surveys (`PA_SC_VIZ_QUERY` 0x2293) ✗ computed: everything drawn.
 - XDK 8276 (Trials HD): `RB_COPY_DEST_INFO` = 0 at `Resolve` → format of the destination texture's fetch constant.
