@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -46,6 +47,55 @@ class Case(tf.TmpCase):
         with mock.patch.object(rb.Build, "do_compile", compile_), steps["do_prepare"], steps["do_scaffold"], steps["do_codegen"], steps["do_shaders"]:
             rb.Build(self.iso).run()
         return b
+
+
+class ShadersDuringCodegen(Case):
+    """Les shaders se traduisent pendant le codegen : même résultat que l'un après l'autre, erreurs et durées comprises."""
+
+    def run_build(self, codegen, shaders):
+        order = []
+        none = lambda s, prog: None
+        with (mock.patch.object(rb.Build, "do_prepare", none), mock.patch.object(rb.Build, "do_scaffold", none),
+              mock.patch.object(rb.Build, "do_codegen", lambda s, prog: codegen(prog, order)),
+              mock.patch.object(rb.Build, "do_shaders", lambda s, prog: shaders(prog, order)),
+              mock.patch.object(rb.Build, "do_compile", lambda s, prog: order.append("compile"))):
+            b = rb.Build(self.iso)
+            try:
+                b.run()
+            except rb.RecipeError as e:
+                return b, order, str(e)
+        return b, order, ""
+
+    def test_overlap_then_compile(self):
+        started = threading.Event()
+
+        def codegen(prog, order):
+            self.assertTrue(started.wait(10))      # sans recouvrement, jamais leve
+            order.append("codegen")
+
+        def shaders(prog, order):
+            started.set()
+            prog.update(message="traduction")
+            prog.sub(0.5)
+            order.append("shaders")
+        b, order, err = self.run_build(codegen, shaders)
+        self.assertEqual((err, order[-1], sorted(order)), ("", "compile", ["codegen", "compile", "shaders"]))
+        self.assertIn("shaders", b.t)
+
+    def test_shader_failure_stops_before_compile(self):
+        def shaders(prog, order):
+            raise rb.RecipeError("traduction en echec")
+        b, order, err = self.run_build(lambda prog, order: order.append("codegen"), shaders)
+        self.assertEqual((order, err), (["codegen"], "traduction en echec"))
+        with open(os.path.join(b.cache, "progress.json")) as f:
+            self.assertIn("traduction en echec", json.load(f)["error"])
+
+    def test_codegen_failure_is_the_one_reported(self):
+        def codegen(prog, order):
+            raise rb.RecipeError("codegen en echec")
+        _, order, err = self.run_build(codegen, lambda prog, order: order.append("shaders"))
+        self.assertEqual(err, "codegen en echec")
+        self.assertNotIn("compile", order)
 
 
 class Source(Case):

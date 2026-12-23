@@ -40,6 +40,23 @@ static int writeOutput(const char* filePath, const std::string& text)
     return 1;
 }
 
+// Compressed cache as `<output>.<name>.bin` pulled in with #embed: as decimal text, 40 MB of SPIR-V was a 130 MB source file clang
+// parsed for over a minute. The hash is there for compiler caches that do not follow #embed.
+static bool embedArray(StringBuffer& f, const char* output, const char* arrayName, const std::vector<uint8_t>& data)
+{
+    const std::string path = fmt::format("{}.{}.bin", output, arrayName);
+    if (!writeAllBytes(path.c_str(), data.data(), data.size()))
+    {
+        fmt::println(stderr, "XenosRecomp : écriture impossible (disque plein ?) : {}", path);
+        return false;
+    }
+    f.println("// {:016X}", XXH3_64bits(data.data(), data.size()));
+    f.println("const uint8_t {}[] = {{", arrayName);
+    f.println("#embed \"{}\" if_empty(0)", std::filesystem::path(path).filename().string());
+    f.println("}};");
+    return true;
+}
+
 struct RecompiledShader
 {
     uint8_t* data = nullptr;
@@ -314,6 +331,7 @@ int main(int argc, char** argv)
 
         StringBuffer f;
         f.println("#include \"shader_cache.h\"");
+        f.println("#pragma clang diagnostic ignored \"-Wc23-extensions\"");
         f.println("ShaderCacheEntry g_shaderCacheEntries[] = {{");
 
         std::vector<uint8_t> dxil;
@@ -350,12 +368,8 @@ int main(int argc, char** argv)
         std::vector<uint8_t> dxilCompressed(ZSTD_compressBound(dxil.size()));
         dxilCompressed.resize(ZSTD_compress(dxilCompressed.data(), dxilCompressed.size(), dxil.data(), dxil.size(), level));
 
-        f.print("const uint8_t g_compressedDxilCache[] = {{");
-
-        for (auto data : dxilCompressed)
-            f.print("{},", data);
-
-        f.println("}};");
+        if (!embedArray(f, output, "g_compressedDxilCache", dxilCompressed))
+            return 1;
         f.println("const size_t g_dxilCacheCompressedSize = {};", dxilCompressed.size());
         f.println("const size_t g_dxilCacheDecompressedSize = {};", dxil.size());
 #endif
@@ -375,12 +389,8 @@ int main(int argc, char** argv)
             spirvCompressed.resize(ZSTD_compress(spirvCompressed.data(), spirvCompressed.size(), spirv.data(), spirv.size(), level));
         }
 
-        f.print("const uint8_t g_compressedSpirvCache[] = {{");
-
-        for (auto data : spirvCompressed)
-            f.print("{},", data);
-
-        f.println("}};");
+        if (!embedArray(f, output, "g_compressedSpirvCache", spirvCompressed))
+            return 1;
 
         f.println("const size_t g_spirvCacheCompressedSize = {};", spirvCompressed.size());
         f.println("const size_t g_spirvCacheDecompressedSize = {};", spirv.size());

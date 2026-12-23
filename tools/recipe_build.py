@@ -38,7 +38,7 @@ import func_discover
 import runtime as xd_runtime
 import xcontainer
 from recipe_profiles import AFTER_ROLES, gen_d3d_profile, gen_generic_profile  # noqa: F401
-from recipe_util import (JOB_GB, STAGES, Progress, RecipeError, data_home, free_gb, log, mem_available_gb, mem_gb,  # noqa: F401
+from recipe_util import (JOB_GB, STAGES, Ahead, Progress, RecipeError, data_home, free_gb, log, mem_available_gb, mem_gb,  # noqa: F401
                          read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
                          write_json)
 
@@ -196,6 +196,11 @@ def ensure_engine():
     r = subprocess.run(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if r.returncode or not os.path.isfile(XENOSRECOMP):
         raise RecipeError("construction de XenosRecomp impossible :\n" + r.stdout[-1500:])
+
+
+# Registres d'etat sortis de PPCContext vers des variables locales : -16 % d'instructions de clang, -21 % de code (Kinect Adventures!,
+# 23/12). Le codegen verifie module par module qu'aucune fonction n'en herite (register_liveness.h) et garde les autres dans ctx.
+LOCAL_REGISTERS = "".join(f"{n}_as_local = true\n" for n in ("cr", "xer", "ctr", "reserved"))
 
 
 def runtime_id():
@@ -744,7 +749,7 @@ class Build:
         table = f"function_table_base = 0x{XAM_TITLE_TABLE_BASE:08X}\n" if self.xam else ""
         manifest = (f'[project]\nname = "{name}"\nsdk_version = "0.10.0"\ngame_root = "{self.game_dir}"\n\n'
                     f'[entrypoint]\nfile_path = "{self.xex}"\nout_directory_path = "{cg["out_directory"]}"\n'
-                    f'{table}includes = [{includes}]\n')
+                    f'{table}includes = [{includes}]\n{LOCAL_REGISTERS}')
         write_if_changed(os.path.join(proj, f"{name}_manifest.toml"), manifest)
         # CMakeLists du jeu depuis le gabarit
         t = open(os.path.join(TEMPLATE, "CMakeLists.txt")).read()
@@ -1181,12 +1186,18 @@ class Build:
                 "scaffold": "projet de la recette" if self.mode == "recipe" else "analyse D3D (motifs de code) et projet generique",
                 "codegen": "recompilation du XEX en C++ (runtime codegen)",
                 "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native"}
+        ahead = None
         try:
             for name, fn in steps:
                 if name not in self.stages and not (name == "extract" and self.image):    # sans le jeu extrait, aucune etape n'est possible
                     continue
                 prog.stage(name, msgs[name])
                 t = time.time()
+                if name == "codegen" and "shaders" in self.stages:
+                    ahead = Ahead("shaders", self.do_shaders)
+                if ahead and name == ahead.name:
+                    self.t[name] = ahead.finish(prog)
+                    continue
                 if fn:
                     fn(prog)
                 self.t[name] = round(time.time() - t, 1)
