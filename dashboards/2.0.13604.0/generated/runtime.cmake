@@ -98,6 +98,11 @@ endmacro()
 # codegen, including one a project assembles itself rather than taking the
 # library runtime_setup_target() builds. The stamp comes first: the DEPFILE
 # names it.
+# RUNTIME_CODEGEN_IN_BUILD=OFF: a driver runs codegen itself before the build
+# (tools/recipe_build.py). In a fresh tree ninja has no record of the command
+# and would run a whole pass again before compiling anything.
+option(RUNTIME_CODEGEN_IN_BUILD "Run codegen from the build when its inputs change" ON)
+if(RUNTIME_CODEGEN_IN_BUILD)
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/codegen.build.stamp"
            ${RUNTIME_ENTRYPOINT_GENERATED_SOURCES}
@@ -109,6 +114,9 @@ add_custom_command(
 )
 add_custom_target(dash_codegen
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/codegen.build.stamp")
+else()
+    add_custom_target(dash_codegen)
+endif()
 
 # Include DLL module shared library targets if codegen has generated them
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/dll_targets.cmake")
