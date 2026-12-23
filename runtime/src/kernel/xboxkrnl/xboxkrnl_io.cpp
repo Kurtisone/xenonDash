@@ -166,7 +166,6 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
     bool synchronous = (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_ALERT) ||
                        (create_options & CreateOptions::FILE_SYNCHRONOUS_IO_NONALERT);
     file = object_ref<XFile>(new XFile(RT_KERNEL_STATE(), vfs_file, synchronous));
-    file->set_unbuffered((create_options & CreateOptions::FILE_NO_INTERMEDIATE_BUFFERING) != 0);
     if (create_options & CreateOptions::FILE_DELETE_ON_CLOSE) {
       vfs_file->set_delete_on_close();
     }
@@ -247,6 +246,13 @@ u32 NtSetSystemTime_entry(mapped_u64 new_time, mapped_u64 old_time) {
 // Statut d'erreur NT (bits de sévérité 11) : pas de bloc d'état ni de signalement (runtime a795c933).
 static bool IsErrorStatus(X_STATUS status) {
   return (status & 0xC0000000) == 0xC0000000;
+}
+
+// An asynchronous handle (FILE_FLAG_OVERLAPPED) reports STATUS_PENDING even though the transfer is already done: the IO status
+// block, the event and the APC carry the result. Titles rely on it, buffered or not: Crackdown's save library treats a TRUE
+// WriteFile/ReadFile whose GetLastError is not ERROR_IO_PENDING as a failed device (sub_82551778, sub_82551218).
+static X_STATUS AsyncCompletionStatus(const XFile* file, bool completed, X_STATUS result) {
+  return completed && file && !file->is_synchronous() ? X_STATUS_PENDING : result;
 }
 
 u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_ptr,
@@ -349,10 +355,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
     RTKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (apc_requested={}, apc_queued={})", result,
                           apc_requested, apc_queued);
   }
-  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
-    return X_STATUS_PENDING;
-  }
-  return result;
+  return AsyncCompletionStatus(file.get(), signal_event, result);
 }
 
 u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_ptr,
@@ -407,10 +410,7 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
     ev->Set(0, false);
   }
 
-  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
-    return X_STATUS_PENDING;
-  }
-  return result;
+  return AsyncCompletionStatus(file.get(), signal_event, result);
 }
 
 u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
@@ -437,6 +437,9 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
     result = file->Write(buffer.guest_address(), buffer_length,
                          byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                          &bytes_written, apc_context.guest_address());
+    if (std::getenv("XD_IOTRACE"))
+      RTLOG_INFO("[iotrace] NtWriteFile {} len={:X} off={} -> {:08X} ({:X} ecrits)", file->path(), uint32_t(buffer_length),
+                 byte_offset_ptr ? int64_t(byte_offset_ptr.value()) : -1, uint32_t(result), bytes_written);
 
     if (!IsErrorStatus(result)) {
       if (io_status_block) {
@@ -465,10 +468,7 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
     ev->Set(0, false);
   }
 
-  if (signal_event && file && file->is_unbuffered() && !file->is_synchronous()) {
-    return X_STATUS_PENDING;
-  }
-  return result;
+  return AsyncCompletionStatus(file.get(), signal_event, result);
 }
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,

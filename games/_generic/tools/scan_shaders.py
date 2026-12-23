@@ -10,6 +10,8 @@ decompressees : leurs shaders arrivent par la boucle « jouer -> reconstruire »
 Exception : les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
 decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage. Les paquets UE3 `.xxx` (Kinect Adventures!, 709 fichiers, 1,7 Go) sont lus
 par leur table d'exports : seul l'export `SeekFreeShaderCache` est decode (blocs LZX de 128 Ko a la demande), en parallele.
+Archives qui rangent les parties virtuelles d'un cote et les microcodes de l'autre (Crackdown : 555 conteneurs dans `vfx_shaders.spk` et
+`RTWUberShader.bin`) : la region des microcodes est retrouvee par validation, sans connaitre le format (`split_containers`).
 """
 import array
 import hashlib
@@ -384,7 +386,8 @@ def pak_entries(buf):
                 continue
 
 
-def containers(buf):
+def container_headers(buf):
+    """(decalage, taille virtuelle, taille physique) de chaque en-tete de conteneur plausible, dans l'ordre du fichier."""
     i = 0
     n = len(buf)
     while True:
@@ -396,10 +399,88 @@ def containers(buf):
         # bit 0 : vertex shader ; bit 4 : informations de debogage (chemin du .updb), meme disposition (bibliotheque NUI des jeux Kinect)
         if (flags & 0xFFFFFFEE == 0x102A1100 and 0 < size <= n - i and size < 0x400000
                 and (0x24 in struct.unpack_from(">III", buf, i + 12) or bare_container(buf, i, vsize, psize))):
-            yield i, bytes(buf[i:i + size])
-            i += size
+            # Partie physique ailleurs dans le fichier : l'en-tete suivant peut commencer avant i + size.
+            i += (yield i, vsize, psize) or size
         else:
             i += 1
+
+
+def containers(buf, stats=None):
+    """Conteneurs entiers de `buf` : (decalage, octets). Ceux dont le microcode ne suit pas l'en-tete sont recomposes ; un conteneur dont
+    le microcode reste introuvable est rendu tel quel (XenosRecomp l'ecarte et le dit)."""
+    orphans = []
+    headers = container_headers(buf)
+    step = None
+    while True:
+        try:
+            i, vsize, psize = headers.send(step)
+        except StopIteration:
+            break
+        step = None
+        data = bytes(buf[i:i + vsize + psize])
+        if microcode_ok(container_microcode(data)):
+            yield i, data
+        else:
+            orphans.append((i, vsize, psize))
+            step = max(4, vsize)
+    if orphans:
+        found = split_containers(buf, orphans)
+        if stats is not None:
+            stats["split"] = stats.get("split", 0) + len(found)
+            stats["lost"] = stats.get("lost", 0) + len(orphans) - len(found)
+        for i, vsize, psize in orphans:
+            at = found.get(i)
+            yield i, bytes(buf[i:i + vsize]) + bytes(buf[at:at + psize]) if at is not None else bytes(buf[i:i + vsize + psize])
+
+
+# Conteneurs eclates : une archive peut ecrire toutes les parties virtuelles, puis toutes les parties physiques, dans le meme ordre et
+# alignees (mesure : Crackdown, 0x20). Le premier microcode est cherche dans le fichier ; les suivants doivent alors tomber juste.
+SPLIT_ALIGN = (4, 16, 32, 64, 128, 256, 2048, 4096)
+SPLIT_WINDOW = 64 << 20
+SPLIT_MIN_CHAIN = 4         # un ou deux microcodes valides de suite peuvent etre un hasard
+SPLIT_RESTARTS = 16
+
+
+def split_containers(buf, orphans):
+    """{decalage de l'en-tete: decalage de la partie physique} pour les conteneurs dont le microcode est range ailleurs dans `buf`."""
+    base = orphans[0][0]
+    window = bytes(buf[base:min(len(buf), base + SPLIT_WINDOW)])
+    hits = None
+    found, k, restarts = {}, 0, 0
+    shaders = [struct.unpack_from(">II", window, i - base + struct.unpack_from(">I", window, i - base + 0x18)[0])
+               if i - base + 0x1C <= len(window) and i - base + struct.unpack_from(">I", window, i - base + 0x18)[0] + 8 <= len(window) else (0, 0)
+               for i, _, _ in orphans]
+
+    def valid(j, at):
+        start, size = shaders[j]
+        return size and at >= 0 and at + start + size <= len(window) and microcode_ok(window[at + start:at + start + size])
+
+    while k < len(orphans) and restarts < SPLIT_RESTARTS:
+        if hits is None:
+            hits = control_flow_hits(window)
+        restarts += 1
+        best = []
+        for h in hits:
+            first = h - shaders[k][0]
+            if not valid(k, first):
+                continue
+            for align in SPLIT_ALIGN:
+                chain, at = [first], first
+                for j in range(k + 1, len(orphans)):
+                    at = first + (at + orphans[j - 1][2] - first + align - 1) // align * align
+                    if not valid(j, at):
+                        break
+                    chain.append(at)
+                if len(chain) > len(best):
+                    best = chain
+            if len(best) == len(orphans) - k:
+                break
+        if len(best) >= min(SPLIT_MIN_CHAIN, len(orphans)) and (len(best) > 1 or len(orphans) == 1):
+            found.update((orphans[k + n][0], base + at) for n, at in enumerate(best))
+            k += len(best)
+        else:
+            k += 1
+    return found
 
 
 def bare_container(buf, i, vsize, psize):
@@ -436,6 +517,8 @@ def container_microcode(data):
 EXEC_OPS = frozenset((1, 2, 3, 4, 5, 6, 13, 14))
 END_OPS = frozenset((2, 4, 6, 14))
 CF_OPS = EXEC_OPS | {0, 12}
+LOOP_OPS = frozenset((7, 8))       # adresse = instruction de controle visee, pas une instruction executee
+ALU_SCALAR_MAX, ALU_VECTOR_MAX = 50, 29
 RAW_MAX_DWORDS = 8192
 
 
@@ -469,16 +552,57 @@ def raw_microcode_at(words, i):
     for cf in cfs:
         a, c, seq = cf & 0xFFF, (cf >> 12) & 7, (cf >> 16) & 0xFFF
         for k in range(c):
-            w0 = words[i + 3 * (a + k)]
-            if not (seq >> (2 * k)) & 1 and w0 & (1 << 15):   # ALU avec export
+            if (seq >> (2 * k)) & 1:
+                continue
+            w0, _, w2 = words[i + 3 * (a + k):i + 3 * (a + k) + 3]
+            if w0 >> 26 > ALU_SCALAR_MAX or (w2 >> 24) & 0x1F > ALU_VECTOR_MAX:   # operation inexistante : pas un microcode
+                return None
+            if w0 & (1 << 15):   # ALU avec export
                 exports.add(w0 & 0x3F)
     if not exports:
         return None
     return ("vs" if 62 in exports else "ps"), size
 
 
+def microcode_ok(code):
+    """Vrai si `code` (taille exacte, donnee par le conteneur) est un microcode coherent : tous les blocs exec restent dedans, apres la
+    section de controle, et l'un d'eux termine le programme. Plus tolerant que `raw_microcode_at` (boucles, sauts, blocs non contigus)."""
+    total = len(code) // 12
+    if total == 0 or len(code) % 12:
+        return False
+    first, ended, g = total, False, 0
+    while g < first:
+        lo, mid, hi = struct.unpack_from(">III", code, 12 * g)
+        for cf in (lo | ((mid & 0xFFFF) << 32), (mid >> 16) | (hi << 16)):
+            op = (cf >> 44) & 0xF
+            if op in EXEC_OPS:
+                a, c = cf & 0xFFF, (cf >> 12) & 7
+                if a + c > total or (c and a <= g):
+                    return False
+                if c:
+                    first = min(first, a)
+                ended = ended or op in END_OPS
+            elif op == 0 and cf and not ended:
+                return False
+        g += 1
+    return ended
+
+
+def control_flow_hits(buf):
+    """Decalages (multiples de 4) ou les deux premiers mots de controle ont des operations possibles pour un debut de microcode."""
+    buf = buf[:len(buf) & ~3]
+    a = buf[2::4].translate(_NIB_LO)[1:]
+    b = buf[0::4].translate(_NIB_ANY)[2:]
+    m = min(len(a), len(b))
+    both = (int.from_bytes(a[:m], "big") & int.from_bytes(b[:m], "big")).to_bytes(m, "big")
+    return [hit.start() * 4 for hit in re.finditer(b"\x01", both)]
+
+
 _NIB_LO = bytes(1 if (b & 0xF) in (EXEC_OPS | {12}) else 0 for b in range(256))   # premier CF : jamais un NOP
 _NIB_HI = bytes(1 if (b >> 4) in CF_OPS else 0 for b in range(256))
+
+
+_NIB_ANY = bytes(1 if (b >> 4) in CF_OPS | LOOP_OPS | {9, 10, 11, 15} else 0 for b in range(256))
 
 
 def raw_microcode(buf):
@@ -533,7 +657,7 @@ def main():
     missing = sys.argv[4] if len(sys.argv) > 4 else None
     os.makedirs(out, exist_ok=True)
     seen = set()
-    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0, "ue3": 0}
+    stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0, "ue3": 0, "split": 0, "lost": 0}
 
     def emit(data, tag):
         d = hashlib.sha1(data).hexdigest()
@@ -551,7 +675,7 @@ def main():
     with open(image, "rb") as f:
         img = f.read()
     ucodes = set()
-    for _, data in containers(img):
+    for _, data in containers(img, stats):
         emit(data, "image")
         ucodes.add(container_microcode(data))
     # microcode brut dans l'image (shaders inline du jeu, sans conteneur : evite de les attendre d'une partie)
@@ -575,12 +699,12 @@ def main():
                     with open(p, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
                         stats["files"] += 1
                         stats["bytes"] += size
-                        for _, data in containers(m):
+                        for _, data in containers(m, stats):
                             emit(data, "game")
                         # paquet a entrees LZX : petit (<= PAK_MAX_FILE) ou nomme « shader » (data_shaders.pak, 0,5 Mo)
                         if size <= PAK_MAX_FILE or "shader" in name.lower():
                             for entry in pak_entries(m):
-                                for _, data in containers(entry):
+                                for _, data in containers(entry, stats):
                                     emit(data, "game")
                 except (OSError, ValueError):
                     continue
@@ -608,6 +732,8 @@ def main():
                     print(f"shader manque illisible, ignore : {name}")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
           f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {len(ue3)} paquets UE3, {stats['missing']} manques ajoutes")
+    if stats["split"] or stats["lost"]:
+        print(f"microcode range a part de l'en-tete : {stats['split']} conteneurs recomposes, {stats['lost']} sans microcode retrouve")
 
 
 if __name__ == "__main__":

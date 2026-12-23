@@ -116,6 +116,37 @@ class UpToDate(Case):
         self.assertEqual(rb.read_json(path)["xdk"], "2")
 
 
+class Failure(unittest.TestCase):
+    NINJA = "[1/3] Building CXX object a.o\n[2/3] Building CXX object b.o\n"
+
+    def test_errors_before_tail(self):
+        text = self.NINJA + "a.cpp:3:1: error: x\n" * 3 + "Recompiling shaders... 3%\rRecompiling shaders... 4%\n" + "\n".join(f"n{i}" for i in range(40))
+        lines, n = recipe_util.log_excerpt(text)
+        self.assertEqual((n, lines[0], lines[-1], len(lines)), (1, "a.cpp:3:1: error: x", "n39", 9))
+        self.assertFalse([l for l in lines if "Recompiling" in l or "Building" in l])
+
+    def test_signal_named(self):
+        self.assertIn("SIGBUS", recipe_util.failure_text(["/x/XenosRecomp", "in"], -7, "Recompiling shaders... 12%\n"))
+        self.assertEqual(recipe_util.exit_meaning(1, "a.cpp:1: error: x"), "")
+
+    def test_compiler_killed(self):
+        killed = self.NINJA + "FAILED: [code=255] c.o\n/usr/bin/clang++ -c c.cpp\nninja: build stopped\n"
+        self.assertTrue(recipe_util.compiler_killed(killed))
+        self.assertTrue(recipe_util.compiler_killed(killed + "clang++: error: unable to execute command: Killed\n"))
+        self.assertFalse(recipe_util.compiler_killed(killed + "c.cpp:1:1: error: use of undeclared identifier\n"))
+        self.assertIn("interrompu", recipe_util.failure_text(["cmake"], 1, killed))
+
+    def test_only_last_command(self):
+        """Le journal est cumulé : l'erreur d'une construction précédente n'est pas celle-ci."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            lp = os.path.join(d, "l.log")
+            tf.wfile(lp, b"vieux.cpp:1:1: error: ancienne\n")
+            with self.assertRaises(recipe_util.RecipeError) as c:
+                recipe_util.run_logged([sys.executable, "-c", "print('neuf.cpp:2:2: error: nouvelle'); raise SystemExit(3)"], lp)
+        self.assertEqual((c.exception.details["exit_code"], c.exception.details["errors"]), (3, ["neuf.cpp:2:2: error: nouvelle"]))
+
+
 class Clean(Case):
     def test_title_id_required(self):
         os.makedirs(os.path.join(self.home, "games", "41420001"))

@@ -254,6 +254,14 @@ int main(int argc, char** argv)
                     return;
                 }
 
+                // XENOS_RECOMP_HLSL_DIR : écrit la traduction de chaque shader (<clé>_ps|vs.hlsl) et ne compile rien (`xd jeu <jeu> shader`).
+                if (const char* hlslDir = getenv("XENOS_RECOMP_HLSL_DIR"))
+                {
+                    auto path = std::filesystem::path(hlslDir) / fmt::format("{:016X}_{}.hlsl", hashShaderPair.first, recompiler.isPixelShader ? "ps" : "vs");
+                    writeAllBytes(path.string().c_str(), recompiler.out.data(), recompiler.out.size());
+                    return;
+                }
+
                 shader.specConstantsMask = recompiler.specConstantsMask;
 
                 thread_local DxcCompiler dxcCompiler;

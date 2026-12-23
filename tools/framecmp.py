@@ -106,20 +106,23 @@ def write_png(path, w, h, rgb):
                            + chunk(b'IDAT', zlib.compress(rows, 6)) + chunk(b'IEND', b''))
 
 
-def montage(paths, out, scale=3, cols=3):
-    """Planche contact : images réduites par `scale` (d'après la première ; les autres tailles y sont ramenées), `cols` colonnes."""
+def montage(paths, out, scale=3, cols=3, case=None):
+    """Planche contact : images réduites par `scale` (d'après la première ; les autres tailles y sont ramenées), `cols` colonnes.
+    case=(l, h) : cases fixes, chaque image y garde ses proportions (résolutions de tailles diverses)."""
     ims = [load(p) for p in paths]
-    w, h = ims[0][0] // scale, ims[0][1] // scale
+    w, h = case or (ims[0][0] // scale, ims[0][1] // scale)
     rows = (len(ims) + cols - 1) // cols
     W, H = w * cols, h * rows
-    buf = bytearray(W * H * 3)
+    buf = bytearray((b"\x30\x30\x30" if case else b"\0\0\0") * (W * H))
     for n, (iw, ih, d) in enumerate(ims):
         ox, oy = (n % cols) * w, (n // cols) * h
-        for y in range(h):
-            for x in range(w):
-                i = (y * ih // h * iw + x * iw // w) * 3
-                o = ((oy + y) * W + ox + x) * 3
-                buf[o:o + 3] = d[i:i + 3]
+        r = min((w - 2) / iw, (h - 2) / ih) if case else None
+        lw, lh = (max(1, int(iw * r)), max(1, int(ih * r))) if case else (w, h)
+        cx = [x * iw // lw * 3 for x in range(lw)]
+        for y in range(lh):
+            b = y * ih // lh * iw * 3
+            o = ((oy + y) * W + ox) * 3
+            buf[o:o + lw * 3] = b"".join([d[b + c:b + c + 3] for c in cx])
     write_png(out, W, H, bytes(buf))
 
 

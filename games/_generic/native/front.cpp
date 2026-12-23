@@ -410,9 +410,9 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   // Trials Fusion : des objets `vtpage*` (PS 8C5C8428 / 33753D4E, VS BA49E7AE / FB545783 / 4CE17754) sont crees avant que le jeu ecrive leur
   // microcode : la memoire garde celui d'un ancien occupant (cle differente a chaque lancement, flux de controle qui sort de `size`, mesure
   // en memoire invitee). Pas un shader utilisable : ni cle, ni conteneur, ni dump (? le microcode est ecrit plus tard, non mesure).
-  if (ngpu::MicrocodeEnd(base + microcode, size / 4) * 12 > size) {
+  if (!ngpu::MicrocodeCoherent(base + microcode, size / 4)) {
     static std::atomic<int> logged{0};
-    if (logged++ < 10) RTLOG_INFO("native_gpu: objet shader {:08X} : microcode pas encore ecrit (flux de controle au-dela de {} instructions), ignore", object, size / 12);
+    if (logged++ < 10) RTLOG_INFO("native_gpu: objet shader {:08X} : pas de microcode coherent en {:08X} ({} instructions), ignore", object, microcode, size / 12);
     std::lock_guard<std::mutex> lock(g_shader_mutex);
     g_objects[object] = {0, physical_size};
     return;
@@ -454,6 +454,25 @@ void OnShaderCreateInPlace(uint8_t* base, uint32_t object, uint32_t physical) {
       return;
     }
   }
+}
+
+// Partie physique d'un objet shader dont le conteneur est en `object + container_offset`. Le pointeur suit l'en-tete de ressource D3D (24 octets)
+// d'un pixel shader et deux mots plus loin celui d'un vertex shader (mesure : XDK 4802, l'autre mot est nul). Lu a +32 pour les deux, un pixel
+// shader prenait la memoire voisine pour son microcode : cle fausse, dessin saute, capture inutilisable.
+uint32_t ShaderPhysicalPart(uint8_t* base, uint32_t object, uint32_t container_offset) {
+  const uint32_t container = object + container_offset;
+  const uint32_t shader = container + RT_LOAD_U32(container + 0x18), size = RT_LOAD_U32(shader + 4);
+  const bool pixel = !(RT_LOAD_U32(container) & 1);
+  const uint32_t vertex_offset = xd_profile::kShader_physical_ptr, pixel_offset = 24;
+  uint32_t fallback = 0;
+  for (const uint32_t offset : {pixel ? pixel_offset : vertex_offset, pixel ? vertex_offset : pixel_offset}) {
+    if (offset >= container_offset) continue;
+    const uint32_t physical = RT_LOAD_U32(object + offset);
+    if (physical < 0xA0000000u || (physical & 3)) continue;   // vues physiques seulement : un autre champ ne se dereference pas
+    if (ngpu::MicrocodeCoherent(base + physical + RT_LOAD_U32(shader), size / 4)) return physical;
+    if (!fallback) fallback = physical;
+  }
+  return fallback;
 }
 
 ShaderObject FindShaderObject(uint32_t object) {
@@ -1383,7 +1402,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
     }
     for (uint32_t off = 8; off <= 1024; off += 4) {
       if ((RT_LOAD_U32(object + off) & 0xFFFFFFEE) == 0x102A1100) {
-        OnShaderCreate(base, object, object + off, RT_LOAD_U32(object + xd_profile::kShader_physical_ptr));
+        OnShaderCreate(base, object, object + off, ShaderPhysicalPart(base, object, off));
         break;
       }
     }
@@ -1392,6 +1411,9 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   const ShaderObject pixel = FindShaderObject(ps);
   call.vs_key = vertex.key;
   call.ps_key = pixel.key;
+  // D3DRS_VIEWPORTENABLE a FALSE (PA_CL_VTE_CNTL = 0x400) : passes plein ecran aux sommets donnes en pixels (toutes celles de Crackdown,
+  // etalees de 25 a 100 % en largeur et de 0 a 75 % en hauteur quand le moteur les prenait pour des coordonnees normalisees).
+  call.window_coords_vte = true;
   if (DrawStackFilter()) LogDrawStack(call);
   if (Trace()) {   // paires de shaders distinctes (les 80 premieres) : ce que le jeu dessine, et quand
     static std::set<std::pair<uint64_t, uint64_t>> pairs;
@@ -1415,7 +1437,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
         for (uint32_t off = 0; off <= 1024; off += 4) {
           if ((RT_LOAD_U32(object + off) & 0xFFFFFFEE) == 0x102A1100) {
             RTLOG_WARN("native_gpu: object {:08X} holds a shader container at +{}, physical pointer {:08X}", object, off,
-                        uint32_t(RT_LOAD_U32(object + xd_profile::kShader_physical_ptr)));
+                        ShaderPhysicalPart(base, object, off));
             break;
           }
         }

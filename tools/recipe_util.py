@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Utilitaires du moteur de recettes (tools/recipe_build.py) : erreur, fichiers et hachages, progression, journaux, mémoire."""
+import collections
 import hashlib
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -165,6 +168,61 @@ class Progress:
         self.update(**kw)
 
 
+LOG_ERRORS = re.compile(r"(\berror\b|\berreur\b|FAILED|fatal|Traceback|undefined reference|undefined symbol|\w+Error\b|terminate called|Assertion)", re.I)
+LOG_NOISE = re.compile(r"^\s*$|^\$ |^Recompiling shaders|^\[\d+/\d+\] (?!.*FAILED)|^\S*/(cc|c\+\+|clang\S*|g\+\+|gcc|ccache|cmake)\s|^: && |-Werror")
+
+
+def log_excerpt(text, errors=12, tail=8, width=240):
+    """Ce qu'il faut lire d'un journal en echec : premieres erreurs distinctes puis fin, sans progression ni lignes de compilateur.
+    Les lignes d'une seule commande suffisent (run_logged les garde) : une erreur d'une construction precedente n'y figure pas."""
+    lines = [l[:width] for l in re.split(r"[\r\n]+", text) if not LOG_NOISE.search(l)]
+    err = list(dict.fromkeys(l for l in lines if LOG_ERRORS.search(l)))
+    return err[:errors] + [l for l in lines[-tail:] if l not in err[:errors]], len(err)
+
+
+def exit_meaning(code, text=""):
+    """Phrase pour un code de sortie sans message : signal recu (negatif ou 128+n), compilateur tue (ninja le dit code=255)."""
+    m = re.search(r"FAILED: \[code=(\d+)\]", text)
+    if code > 0 and m:
+        code = int(m.group(1))
+    sig = -code if code < 0 else code - 128 if 128 < code < 160 else 0
+    if sig:
+        try:
+            name = signal.Signals(sig).name
+        except ValueError:
+            name = f"signal {sig}"
+        hint = {"SIGKILL": " (memoire insuffisante ?)", "SIGBUS": " (disque plein ou fichier tronque ?)"}.get(name, "")
+        return f"processus arrete par {name}{hint}"
+    if code == 255 and not re.search(r"\berror:", text):
+        return "compilateur interrompu sans message d'erreur (tue : memoire insuffisante, arret de la session ?)"
+    return ""
+
+
+def compiler_killed(text):
+    """Echec sans faute de source : aucun `error:` propre au code, le compilateur a ete tue. Refaisable avec moins de taches."""
+    errs = [l for l in text.splitlines() if re.search(r"\berror:|undefined (?:reference|symbol)|No space left", l)]
+    return "FAILED:" in text and all(re.search(r"unable to execute command|due to signal|cannot allocate|out of memory", l, re.I) for l in errs)
+
+
+def failure_text(cmd, code, text):
+    """Message d'un echec de commande : nom de l'outil, sens du code, erreurs du journal."""
+    lines, _ = log_excerpt(text)
+    why = exit_meaning(code, text)
+    tool = next((os.path.basename(str(c)) for c in cmd if not str(c).startswith("-") and "python" not in os.path.basename(str(c))), str(cmd[0]))
+    return "\n".join([f"{tool} en echec (code {code})" + (f" : {why}" if why else "")] + lines)
+
+
+def build_error(cmd, code, text, log_path):
+    return RecipeError(failure_text(cmd, code, text), details={"command": " ".join(map(str, cmd)), "exit_code": code,
+                                                               "errors": log_excerpt(text)[0], "log": log_path})
+
+
+def log_since(log_path, pos):
+    with open(log_path, errors="replace") as f:
+        f.seek(pos)
+        return f.read()
+
+
 def run_logged(cmd, log_path, cwd=None, env=None, on_line=None, check=True, timeout=None):
     """Execute une commande dont la sortie va dans log_path ; on_line(ligne) suit la progression."""
     e = dict(os.environ)
@@ -176,8 +234,10 @@ def run_logged(cmd, log_path, cwd=None, env=None, on_line=None, check=True, time
         p = subprocess.Popen(cmd, cwd=cwd, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", bufsize=1)
         t0 = time.time()
+        kept = collections.deque(maxlen=20000)      # sortie de cette commande seule (le journal garde aussi les precedentes)
         for line in p.stdout:
             lf.write(line)
+            kept.append(line)
             if on_line:
                 on_line(line)
             if timeout and time.time() - t0 > timeout:
@@ -185,8 +245,7 @@ def run_logged(cmd, log_path, cwd=None, env=None, on_line=None, check=True, time
                 break
         p.wait()
     if check and p.returncode != 0:
-        tail = "".join(open(log_path, errors="replace").readlines()[-25:])
-        raise RecipeError(f"commande en echec ({p.returncode}) : {' '.join(map(str, cmd))}\n{tail}")
+        raise build_error(cmd, p.returncode, "".join(kept), log_path)
     return p.returncode
 
 

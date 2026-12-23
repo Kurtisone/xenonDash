@@ -66,13 +66,14 @@ struct DrawCall {
   uint32_t color_targets = 1;
   // PA_CL_VTE_CNTL (0x2206) respecte : sans echelle ni decalage x/y (bits 0-3), sommets en coordonnees de fenetre, ramenes en NDC
   // par le VS (g_ScreenMul / g_ScreenAdd, shaders XENOS_RECOMP_NGPU) sur un viewport couvrant la surface. Frontal PM4 de dashnui
-  // (VTE 0x400) ; les facades D3D gardent la transformation de viewport sans condition.
+  // (VTE 0x400) ; les facades D3D ont window_coords_vte.
   bool honor_vte = false;
   // Frontal PM4 generique (jeux recompiles) : les tuiles EDRAM d'une autre surface ne vident pas la couleur (voir TrackEdram). Trials Fusion
   // efface la couleur puis une profondeur MSAA 4x de meme base (0x214) avant la scene : la moitie haute de l'image restait noire.
   bool keep_edram_color = false;
   // Facades D3D : PA_CL_VTE_CNTL lu (sans les autres effets de honor_vte) ; bits 0-3 nuls = sommets en coordonnees de fenetre, ramenes
-  // en NDC par g_ScreenMul / g_ScreenAdd (shaders XENOS_RECOMP_NGPU). HUD de XAM : image de profondeur du Kinect Tuner (VTE 0).
+  // en NDC par g_ScreenMul / g_ScreenAdd (shaders XENOS_RECOMP_NGPU). HUD de XAM : image de profondeur du Kinect Tuner (VTE 0). Jeux recompiles :
+  // passes plein ecran de Crackdown (VTE 0x400).
   bool window_coords_vte = false;
 };
 

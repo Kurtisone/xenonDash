@@ -780,6 +780,7 @@ RTCRT_MIN_CONFIDENCE = 0.9
 CANONICAL_LAYOUT = {"vertex_shader": 12688, "pixel_shader": 12684, "index_buffer": 12428, "fetch_base_slot": 48,
                     "fetch_stride": 24, "vertex_constants_slot": 120, "pixel_constants_slot": 376,
                     "reg_surface_info": 10368, "reg_copy_dest_base": 10780}
+CANONICAL_BLOCK = 0x480         # debut du bloc des constantes (constantes de fetch)
 CANONICAL_GROUPS = [10368, 10444, 10528, 10548, 10596, 10680, 10832]     # groupes de registres 0x2000 ... 0x2380
 REQUIRED_OFFSETS = ["vertex_shader", "pixel_shader", "index_buffer"]    # doivent etre lus dans le code du jeu
 FREE_OFFSETS = ["fence_ptr", "fence_value", "drain_ptr_word", "second_word"]
@@ -797,8 +798,63 @@ def plausible_offset(name, v):
     return 0 < v < 0x8000 and not v & 3
 
 
-def device_layout(offsets):
-    """Disposition de l'ombre (decalages en octets dans le D3DDevice) d'apres les champs lus ; `assumed` = valeurs non lues."""
+# Bloc des constantes de l'ombre : une seule structure, dans l'ordre des registres du GPU (fetch 0x4800, float4 VS puis PS, booleens, boucles).
+# En lire un membre donne donc les autres. Position de chaque membre par rapport au debut (constantes de fetch) :
+CONSTANT_BLOCK = {"fetch_constants": 0, "vertex_constants": 0x300, "pixel_constants": 0x1300, "vertex_bool_constants": 0x2300, "pixel_bool_constants": 0x2310}
+CONSTANT_MIN_CONFIDENCE = 0.5   # lecture structurelle, retenue seulement si deux fonctions donnent le meme bloc
+
+
+def constant_index_base(words):
+    """Octets ajoutes au peripherique par une fonction Set*(dev, indice r4, ...) qui range un element d'indice r4 : {taille d'element: base}.
+
+    Deux formes selon la XDK : `addi rX,r4,F` puis mise a l'echelle de rX (F fentes), ou mise a l'echelle de r4 puis `addi rY,rY,B` (B octets)."""
+    fentes, octets, out = {}, {}, {}
+    for w in words:
+        op, d, a, imm = w >> 26, w >> 21 & 31, w >> 16 & 31, w & 0xFFFF
+        if op == 14 and a == 4 and 0 < imm < 1024:
+            fentes[d] = imm
+        elif op == 21 and w & 0xFFFF == 4 << 11 | 27 << 1:       # slwi rA,rS,4 : S = d, A = a
+            if d in fentes:
+                out.setdefault(16, fentes[d] * 16)
+        elif op == 7 and a == 4 and imm == 24:                    # mulli rD,r4,24
+            octets[d] = 24
+        elif op == 7 and a in fentes and imm == 24:
+            out.setdefault(24, fentes[a] * 24)
+        elif op == 31 and (w >> 1 & 0x3FF) == 266 and (a in octets or (w >> 11 & 31) in octets):     # add rD,rA,rB
+            octets[d] = 24
+        elif op == 14 and a in octets and 0 < imm < 0x4000:
+            out.setdefault(24, imm)
+        elif op == 18:
+            continue
+    return out
+
+
+def constant_block(img, res, offsets):
+    """(debut du bloc des constantes, source) ou None : vote des champs lus et de la lecture structurelle de SetTexture/Set*ShaderConstantF."""
+    votes = collections.defaultdict(dict)       # {debut: {role: certain}}
+    for name, (v, role, conf) in offsets.items():
+        member, octets = {"vertex_constants": ("vertex_constants", v), "pixel_constants": ("pixel_constants", v),
+                          "vertex_constants_slot": ("vertex_constants", v * 16), "pixel_constants_slot": ("pixel_constants", v * 16),
+                          "fetch_base_slot": ("fetch_constants", v * 24)}.get(name, (None, 0))
+        if member:
+            votes[octets - CONSTANT_BLOCK[member]][role] = True
+    for role, taille, member in (("SetTexture", 24, "fetch_constants"), ("SetVertexShaderConstantF", 16, "vertex_constants"),
+                                 ("SetPixelShaderConstantF", 16, "pixel_constants")):
+        r = res.get(role)
+        if r and r["confidence"] >= CONSTANT_MIN_CONFIDENCE and (v := constant_index_base(img.words(r["addr"], 40)).get(taille)) is not None:
+            votes[v - CONSTANT_BLOCK[member]].setdefault(role, r["confidence"] >= FIELD_MIN_CONFIDENCE)
+    votes = {b: v for b, v in votes.items() if b > 0 and not b & 7 and (len(v) >= 2 or any(v.values()))}
+    if not votes:
+        return None
+    b, v = max(votes.items(), key=lambda x: (len(x[1]), sum(x[1].values())))
+    return b, "+".join(sorted(v))
+
+
+def device_layout(offsets, block=None):
+    """Disposition de l'ombre (decalages en octets dans le D3DDevice) d'apres les champs lus ; `assumed` = valeurs non lues.
+
+    `block` : debut du bloc des constantes (constant_block). Non lu, il est suppose suivre les groupes de registres, ranges juste apres
+    (XDK 4802 : les deux 128 octets plus bas que dans l'ombre canonique ; toutes les autres images mesurees : aucun glissement)."""
     assumed = []
 
     def get(name):
@@ -807,21 +863,18 @@ def device_layout(offsets):
             assumed.append(name)
             return CANONICAL_LAYOUT[name]
         return v
-    stride = get("fetch_stride")
-    lay = {"fetch_constants": get("fetch_base_slot") * stride}
-    for k in ("vertex_constants", "pixel_constants"):      # en octets (lus dans BeginVertices) ou en fentes de 16 octets (Set*ConstantF)
-        lay[k] = offsets[k] if offsets.get(k) is not None else get(k + "_slot") * 16
-    lay["vertex_bool_constants"] = lay["pixel_constants"] + 0x1000
-    lay["pixel_bool_constants"] = lay["pixel_constants"] + 0x1010
     d_low = get("reg_surface_info") - CANONICAL_LAYOUT["reg_surface_info"]        # groupes 0x2000 a 0x2280
     d_high = get("reg_copy_dest_base") - CANONICAL_LAYOUT["reg_copy_dest_base"]    # groupes 0x2300 et 0x2380
+    if block is None:
+        assumed.append("constant_block")
+        block = CANONICAL_BLOCK + d_low
+    lay = {k: block + v for k, v in CONSTANT_BLOCK.items()}
     lay["register_groups"] = [g + (d_low if i < 5 else d_high) for i, g in enumerate(CANONICAL_GROUPS)]
     for k in ("index_buffer", "pixel_shader", "vertex_shader"):
         lay[k] = get(k)
     lay["assumed"] = assumed
-    lay["canonical"] = all(lay[k] == v for k, v in (("fetch_constants", 0x480), ("vertex_constants", 0x780), ("pixel_constants", 0x1780),
-                                                    ("register_groups", CANONICAL_GROUPS), ("index_buffer", 12428),
-                                                    ("pixel_shader", 12684), ("vertex_shader", 12688)))
+    lay["canonical"] = block == CANONICAL_BLOCK and all(lay[k] == v for k, v in (
+        ("register_groups", CANONICAL_GROUPS), ("index_buffer", 12428), ("pixel_shader", 12684), ("vertex_shader", 12688)))
     return lay
 
 
@@ -886,13 +939,14 @@ def analyze(img, sigs):
     unread = [k for k in REQUIRED_OFFSETS + FREE_OFFSETS if k not in flat]
     if unread:
         reasons.append("decalages du peripherique non lus dans le code du jeu : " + ", ".join(unread))
-    layout = device_layout(flat)
+    block = constant_block(img, res, offsets)
+    layout = device_layout(flat, block and block[0])
     # Flux de commandes (PM4, games/_generic/native/pm4_reader.cpp) : le rendu ne depend pas des fonctions D3D faiblement retrouvees ; il lui faut
     # les fonctions requises presentes et les decalages de fence. Reserve a la famille experimentale validee a la capture (fusion-21256).
     pm4 = bool(used_exp) and not missing and all(k in flat for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word"))
     return {"xdk": estimate_xdk(img.libs)[1], "libs": [f"{n} {v}" for n, v in img.libs if n in ("D3D9", "XGRAPHC", "D3DX9", "XBOXKRNL")],
             "roles": roles_out, "draw_indexed_base_arg": "DrawIndexedVertices" not in res or
-            indexed_draw_has_base(img.words(res["DrawIndexedVertices"]["addr"], 60)), "offsets": flat, "offset_sources": {k: v[1] for k, v in offsets.items()}, "layout": layout,
+            indexed_draw_has_base(img.words(res["DrawIndexedVertices"]["addr"], 60)), "offsets": flat, "offset_sources": {k: v[1] for k, v in offsets.items()} | ({"constant_block": block[1]} if block else {}), "layout": layout,
             "missing": missing, "weak": weak, "optional_missing": sorted(set(optional_missing)),
             "supported": not reasons, "pm4_supported": pm4, "reason": " ; ".join(reasons), "_raw": res}
 

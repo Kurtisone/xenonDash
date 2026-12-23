@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Jeux recompilés, vus par un agent (`xd jeu`) : où en est la construction, pourquoi elle a échoué, ce qui manque au rendu, et une
+session RADV isolée (construire, lancer, jouer, analyser une image entière).
+
+Isolé : tout s'écrit sous `out/jeux` du dépôt (XD_JEUX pour un autre dossier) ; l'installation de l'utilisateur est lue, jamais écrite."""
+import array
+import collections
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cibles  # noqa: E402
+import d3d_match  # noqa: E402
+import recipe_util  # noqa: E402
+
+RACINE = cibles.RACINE
+ISOLE = cibles.ISOLE
+MOTEUR = [sys.executable, os.path.join(RACINE, "tools", "recipe_build.py")]
+
+
+class Refus(Exception):
+    pass
+
+
+# -- état ------------------------------------------------------------------------------------------------------------------------
+
+def isole(c):
+    return bool(c.cache) and os.path.abspath(c.cache).startswith(os.path.abspath(ISOLE) + os.sep)
+
+
+def abrege(chemin):
+    chemin = chemin or ""
+    for base, nom in ((RACINE + "/", ""), (os.path.expanduser("~") + "/", "~/")):
+        if chemin.startswith(base):
+            return nom + chemin[len(base):]
+    return chemin
+
+
+def compte(motif):
+    return len(glob.glob(motif))
+
+
+def perime(ok):
+    """Ce qui a changé depuis cette construction, d'après build.ok (mêmes comparaisons que recipe_build.Build.ok)."""
+    import recipe_build as rb
+    out = []
+    parts = ok.get("keyparts", {})
+    for nom, cle, lit in (("traducteur de shaders", "xenosrecomp", rb.xenosrecomp_id), ("runtime", "runtime", lambda: rb.runtime_id()[1])):
+        try:
+            if parts.get(cle) != lit():
+                out.append(nom)
+        except recipe_util.RecipeError:
+            out.append(f"{nom} ? (non construit ici)")
+    rdir = os.path.join(rb.GAMES, "_generic" if ok.get("mode") == "generic" else ok.get("title_id", ""))
+    if os.path.isdir(rdir) and ok.get("recipe_rev") != rb.recipe_rev(rdir):
+        out.append("recette ou noyau de rendu")
+    return out
+
+
+def shaders(c):
+    """(traduits, manqués en jeu, manqués déjà intégrés, {refus: nombre}) d'après info.json, missing_shaders/ et la fin de shaders.log."""
+    info = cibles.lit_json(os.path.join(c.cache, "shaders", "info.json"))
+    manques = compte(os.path.join(os.path.dirname(c.cache), "missing_shaders", "*.bin"))
+    refus = collections.Counter()
+    for l in dernier_passage(os.path.join(c.cache, "shaders.log")).splitlines():
+        if l.startswith("XenosRecomp : "):
+            refus[re.sub(r"\b(0x)?[0-9A-F]{7,16}\b", "…", re.sub(r"\bbloc exec .*", "bloc exec hors limites)", l[14:]))] += 1
+    return info.get("shaders"), manques, info.get("missing_added", 0), refus
+
+
+def dernier_passage(journal):
+    """Sortie de la dernière commande d'un journal cumulé (run_logged écrit « $ commande » en tête de chacune)."""
+    try:
+        with open(journal, encoding="utf-8", errors="replace") as f:
+            return f.read().rpartition("\n$ ")[2]
+    except OSError:
+        return ""
+
+
+def journal_de_jeu(c):
+    """Dernier journal d'exécution : session isolée d'abord, sinon celui du cache (lancé par le Dashboard)."""
+    faits = glob.glob(os.path.join(c.cache, "bin", "logs", "*.log")) + glob.glob(os.path.join(dossier_session(c), "dash.log"))
+    return max(faits, key=os.path.getmtime) if faits else None
+
+
+def bilan_journal(chemin, n=8):
+    """Avertissements d'un journal de jeu réunis par motif, dernière cadence, appels de fonctions absentes."""
+    motifs, fps, absents = collections.Counter(), None, set()
+    exemple = {}
+    with open(chemin, encoding="utf-8", errors="replace") as f:
+        for l in f:
+            if m := re.search(r"native_gpu: ([\d.]+) FPS", l):
+                fps = float(m.group(1))
+            elif m := re.search(r"Unregistered call to 0x([0-9A-Fa-f]{8})", l):
+                absents.add(m.group(1).upper())
+            elif re.search(r"\[(warning|error|critical)\]", l) and "ALSA" not in l:
+                texte = re.sub(r"^(\[[^\]]*\] ?)+", "", l.strip())
+                cle = re.sub(r"0x[0-9A-Fa-f]+|\b[0-9A-Fa-f]{6,16}\b|\d+", "#", texte)
+                motifs[cle] += 1
+                exemple.setdefault(cle, texte[:200])
+    return fps, sorted(absents), [(k, exemple[c]) for c, k in motifs.most_common(n)]
+
+
+def etape(c):
+    p = cibles.lit_json(os.path.join(c.cache, "progress.json"))
+    if p.get("error"):
+        return f"ÉCHEC à l'étape {p.get('stage')}"
+    if p.get("done"):
+        return "construit" if os.path.isfile(os.path.join(c.cache, "build.ok")) else f"étapes faites jusqu'à {p.get('stage')}"
+    if not p:
+        return "jamais construit"
+    if p.get("pid") and os.path.isdir(f"/proc/{p['pid']}"):
+        return f"en cours : {p.get('stage')} {p.get('percent', 0):.0f} % ({p.get('message', '')}, {p.get('elapsed_s', 0):.0f} s)"
+    return f"interrompu à l'étape {p.get('stage')}"
+
+
+def liste():
+    tous = cibles.jeux()
+    for c in tous:
+        n, manques, inclus, _ = shaders(c)
+        a = cibles.lit_json(os.path.join(c.cache, "analysis.json"))
+        rendu = "" if not a else "D3D" if a.get("supported") else "PM4" if a.get("pm4_supported") else "rendu refusé"
+        print(f"{c.tid}  {c.nom[:34]:34}  {'isolé ' if isole(c) else 'installé'}  {etape(c)}"
+              + (f", {n} shaders" if n else "") + (f", {manques - inclus} manqués à intégrer" if manques > inclus else "") + (f", {rendu}" if rendu else "")
+              + ("  (ancienne clé)" if c.ancien else ""))
+    sources = [p for p in sorted(glob.glob(os.path.expanduser("~/XenonDash/Games/*"))) if not os.path.basename(p).startswith(".")]
+    if sources:
+        print("sources : " + " | ".join(abrege(p) for p in sources))
+    return 0 if tous or sources else 1
+
+
+def etat(c):
+    """État complet : ce qu'un agent lisait dans six fichiers. La dernière ligne est la commande suivante."""
+    p = cibles.lit_json(os.path.join(c.cache, "progress.json"))
+    ok = cibles.lit_json(os.path.join(c.cache, "build.ok"))
+    a = cibles.lit_json(os.path.join(c.cache, "analysis.json"))
+    echec = cibles.lit_json(os.path.join(c.cache, "failure.json"))
+    print(f"{c.tid} {c.nom} — {'isolé' if isole(c) else 'installé'} : {etape(c)}")
+    print(f"  cache {abrege(c.cache)}")
+    print(f"  source {abrege(cibles.lit_json(os.path.join(c.cache, 'source.json')).get('game_dir', '?'))}")
+    if ok:
+        vieux = perime(ok)
+        print(f"  mode {ok.get('mode')}, v{ok.get('version')}, construit {ok.get('built')}" + (f" ; périmé : {', '.join(vieux)}" if vieux else " ; à jour"))
+    if a:
+        faibles = [f"{r} {v}" for r, v in (a["weak"].items() if isinstance(a.get("weak"), dict) else ((x, "") for x in a.get("weak", [])))]
+        verdict = "D3D natif" if a.get("supported") else "flux PM4" if a.get("pm4_supported") else "REFUSÉ"
+        print(f"  rendu {verdict}, XDK {a.get('xdk')}" + (f" : {a['reason']}" if a.get("reason") else ""))
+        for nom, l in (("absents", a.get("missing")), ("peu sûrs", faibles), ("facultatifs absents", a.get("optional_missing"))):
+            if l:
+                print(f"  rôles {nom} : {', '.join(map(str, l))}")
+        bas = sorted((v["confidence"], r) for r, v in a.get("roles", {}).items() if d3d_match.MIN_CONFIDENCE <= v.get("confidence", 1) < 0.9)
+        if bas:
+            print("  rôles retenus de justesse : " + ", ".join(f"{r} {s:.2f}" for s, r in bas[:8]) + "  (vérifier : xd desasm "
+                  + f"{c.tid} {bas[0][1]} --vs <autre jeu>:{bas[0][1]})")
+    n, manques, inclus, refus = shaders(c)
+    if n:
+        print(f"  shaders {n} traduits" + (f", {manques} manqués en jeu dont {inclus} intégrés" if manques else ""))
+    for r, k in refus.most_common(4):
+        print(f"    {k} x {r}")
+    if echec:
+        print(f"  échec ({echec.get('when')}, étape {echec.get('stage')}) : {echec.get('message', '').splitlines()[0][:300]}")
+        for l in (echec.get("errors") or echec.get("message", "").splitlines()[1:])[:10]:
+            print(f"    {l[:240]}")
+        if echec.get("log"):
+            print(f"  journal {abrege(echec['log'])}")
+    j = journal_de_jeu(c)
+    if j:
+        fps, absents, motifs = bilan_journal(j)
+        print(f"  dernière partie {time.strftime('%d/%m %H:%M', time.localtime(os.path.getmtime(j)))} ({abrege(j)})" + (f" : {fps} images/s" if fps else ""))
+        if absents:
+            print(f"    {len(absents)} fonction(s) absente(s) : {' '.join(absents[:8])}  (déclarées au prochain lancement par le Dashboard)")
+        for k, l in motifs:
+            print(f"    {k} x {l}")
+    fait = bool(ok) and not echec
+    if p.get("pid") and os.path.isdir(f"/proc/{p['pid']}") and not p.get("done") and not p.get("error"):
+        suite = f"xd attend --pid {p['pid']}"
+    elif not isole(c) or not fait or manques > inclus or (ok and perime(ok)):
+        suite = f"xd jeu {c.tid} construit"
+    else:
+        suite = f"xd jeu {c.tid} lance"
+    print(f"suite : {suite}")
+    return 0
+
+
+# -- construction et session ----------------------------------------------------------------------------------------------------
+
+def dossier_session(c):
+    runs = os.environ.get("XD_BANC_RUNS") or os.path.join(RACINE, "work", "banc")
+    return os.path.join(runs, f"jeu-{c.tid}")
+
+
+def env_isole():
+    return dict(os.environ, XDG_DATA_HOME=ISOLE)
+
+
+def cherche_source(nom):
+    """Jeu jamais construit : fichier ou dossier donné, sinon nom approché dans ~/XenonDash/Games."""
+    if os.path.exists(nom):
+        return os.path.abspath(nom)
+    vus = [p for p in glob.glob(os.path.expanduser("~/XenonDash/Games/*")) if nom.lower() in os.path.basename(p).lower()]
+    if len(vus) != 1:
+        raise Refus(f"« {nom} » : " + (f"plusieurs sources ({', '.join(map(os.path.basename, vus))})" if vus else "ni jeu connu, ni fichier, ni dossier de ~/XenonDash/Games"))
+    return vus[0]
+
+
+def construit(nom, options):
+    """Construction dans ISOLE. Les microcodes et fonctions relevés en jeu par l'utilisateur y sont copiés une fois."""
+    try:
+        c = cibles.trouve(nom)
+    except cibles.Introuvable:
+        c = None
+    if c is not None and not c.cache:
+        raise Refus(f"{c.nom} n'est pas un jeu")
+    source = cibles.lit_json(os.path.join(c.cache, "source.json")).get("game_dir") if c else None
+    if not source or not os.path.isdir(source):
+        source = cherche_source(nom)
+    if c and not isole(c):
+        dest = os.path.join(ISOLE, "xenondash", "games", c.tid)
+        os.makedirs(dest, exist_ok=True)
+        for f in ("missing_shaders", "missing_functions.toml"):
+            de, vers = os.path.join(os.path.dirname(c.cache), f), os.path.join(dest, f)
+            if os.path.exists(de) and not os.path.exists(vers):
+                (shutil.copytree if os.path.isdir(de) else shutil.copy2)(de, vers)
+    os.makedirs(ISOLE, exist_ok=True)
+    journal = os.path.join(ISOLE, f"construit-{re.sub(r'[^A-Za-z0-9]+', '-', c.tid if c else nom).strip('-')}.log")
+    print(f"construction de {abrege(source)} dans {abrege(ISOLE)}, journal {abrege(journal)}", flush=True)
+    debut = time.time()
+    with open(journal, "w", encoding="utf-8") as f:
+        rc = subprocess.run(MOTEUR + ["build", source] + options, env=env_isole(), stdout=f, stderr=subprocess.STDOUT, cwd=RACINE).returncode
+    print(f"code {rc} en {time.time() - debut:.0f} s")
+    if rc:
+        with open(journal, encoding="utf-8", errors="replace") as f:
+            print("\n".join(recipe_util.log_excerpt(f.read())[0]))
+    try:
+        etat(cibles.trouve(c.tid if c else nom))
+    except cibles.Introuvable:
+        pass
+    return rc
+
+
+def donnees(neuf):
+    """Données de XAM (profil, contenus) de la session : copie de l'instantané du banc, gardée d'un essai à l'autre (sauvegardes)."""
+    import banc
+    dest = os.path.join(ISOLE, "donnees")
+    if neuf or not os.path.isdir(dest):
+        ref = next((d for r in cibles.racines() if os.path.isdir(d := os.path.join(r, "work", "banc", "refs", cibles.VERSION, "donnees"))), None)
+        if not ref:
+            raise Refus("instantané de données absent (work/banc/refs/<version>/donnees, docs/banc.md)")
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(ref, dest, symlinks=True, copy_function=banc.copie_creuse)
+    return dest
+
+
+def sess(*mots, **kw):
+    return subprocess.run([sys.executable, os.path.join(RACINE, "tools", "radv.py"), "sess", *mots], cwd=RACINE, **kw)
+
+
+def lance(c, env, neuf, installe):
+    """Session RADV du jeu, prête pour `joue` et `image`. installe : l'exécutable de l'utilisateur (témoin « avant »), données isolées."""
+    if installe:
+        c = next((j for j in cibles.jeux() if j.tid == c.tid and not isole(j)), None) or c
+    elif not isole(c):
+        raise Refus(f"pas de construction isolée : xd jeu {c.tid} construit (ou lance --installe : exécutable installé, données isolées)")
+    exe = next((p for p in glob.glob(os.path.join(c.cache, "bin", "*")) if os.access(p, os.X_OK) and os.path.isfile(p) and "." not in os.path.basename(p)), None)
+    if not exe:
+        raise Refus(f"exécutable absent de {abrege(c.cache)}/bin ({etape(c)})")
+    d = dossier_session(c)
+    opts = [f"XDG_DATA_HOME={ISOLE}", "MESA_VK_WSI_PRESENT_MODE=mailbox", "DASH_NGPU_GPUPROF=1", f"DASH_NGPU_RESOLVEDUMP_FILE={d}/image.demande",
+            f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + env
+    r = sess("start", os.path.basename(d), "--data", donnees(neuf), "--jeu", exe, *[x for e in opts for x in ("--env", e)])
+    if r.returncode == 0:
+        print(f"journaux {abrege(d)}/{{dash,out}}.log ; suite : xd jeu {c.tid} joue a wait:2 shot:menu | image | fin")
+    return r.returncode
+
+
+def joue(c, mots, pause=0.5):
+    """Mots de `radv.py sess pad`, plus : shot:<nom> (capture), image[:<nom>] (analyse), jusqua:<RE> (appuie sur A, 1,2 s entre deux
+    appuis, jusqu'à ce que le motif paraisse dans les journaux ; `jusqua:<bouton>:<RE>` pour un autre bouton, 40 appuis au plus)."""
+    import radv
+    nom, d = os.path.basename(dossier_session(c)), dossier_session(c)
+    attente = []
+    try:        # une faute de frappe se voit avant d'avoir joué la moitié de la suite
+        mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) else radv.mot_manette(m) for m in mots]
+    except ValueError as e:
+        raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>") from None
+
+    def vide():
+        if attente:
+            if sess("pad", nom, *attente, "--pause", str(pause)).returncode:
+                raise Refus("manette : session arrêtée ?")
+            attente.clear()
+    for m in mots:
+        if m.startswith("shot:"):
+            vide()
+            sess("shot", nom, m[5:])
+        elif m == "image" or m.startswith("image:"):
+            vide()
+            image(c, m[6:] or "image")
+        elif m.startswith("jusqua:"):
+            vide()
+            bouton, _, motif = m[7:].partition(":")
+            if bouton not in radv.BOUTONS:
+                bouton, motif = "a", m[7:]
+            for i in range(40):
+                if any(re.search(motif, l) for f in ("out.log", "dash.log") for l in lignes(os.path.join(d, f))):
+                    print(f"motif vu après {i} appuis")
+                    break
+                attente += [bouton, "wait:1.2"]
+                vide()
+            else:
+                raise Refus(f"motif « {motif} » absent après 40 appuis sur {bouton}")
+        else:
+            attente.append(m)
+    vide()
+    return 0
+
+
+def lignes(chemin):
+    try:
+        with open(chemin, encoding="utf-8", errors="replace") as f:
+            yield from f
+    except OSError:
+        return
+
+
+# -- une image entière ----------------------------------------------------------------------------------------------------------
+
+FLOTTANTS = {10: 4, 26: 2, 43: 1}       # RenderFormat hôte -> demi-flottants par pixel : R16G16B16A16, R16G16, R16
+NON_FINI = bytes(1 if (h >> 2) & 31 == 31 else 0 for h in range(256))      # octet fort d'un demi-flottant : exposant 31
+NEGATIF = bytes(1 if h >= 0x81 and (h >> 2) & 31 != 31 else 0 for h in range(256))
+
+
+def valeurs_douteuses(brut, largeur, canaux):
+    """{« NaN/inf » | « négatif »: (nombre, x0, y0, x1, y1)} d'une cible en demi-flottants. Un seul pixel suffit : les flous l'étalent."""
+    forts, out = brut[1::2], {}
+    for nom, table in (("NaN/inf", NON_FINI), ("négatif", NEGATIF)):
+        marques = forts.translate(table)
+        n = marques.count(1)
+        if not n:
+            continue
+        i, xs, ys = -1, [], []
+        while (i := marques.find(1, i + 1)) >= 0 and len(xs) < 200000:
+            xs.append(i // canaux % largeur)
+            ys.append(i // canaux // largeur)
+        out[nom] = (n, min(xs), min(ys), max(xs), max(ys))
+    return out
+
+
+def passes(journal, image):
+    """Dessins d'une image vidée, réunis par état identique et consécutif, entrecoupés de leurs résolutions."""
+    out, prec = [], None
+    for l in lignes(journal):
+        if m := re.search(r"\[resolvedump\] .*/(r\d+_\w+)\.ppm moyenne (\S+)", l):
+            out.append(("resolution", m[1], m[2]))
+            prec = None
+        elif m := re.search(r"\[drawtex f(\d+) (\d+)\] vs (\w+) ps (\w+) prim (\d+) count (\d+).*?surface (\w+) color_info (\w+) blend (\w+) mask (\w+) "
+                            r"depth_info (\w+) depthctl (\w+)", l):
+            if image and int(m[1]) != image:
+                continue
+            surf = int(m[7], 16)
+            cle = (m[3][8:], m[4][8:], surf & 0x3FFF, 1 << ((surf >> 16) & 3), m[8], m[9], m[10][-4:], m[12])
+            if cle == prec:
+                out[-1][2][0] += 1
+                out[-1][2][1] += int(m[6])
+            else:
+                out.append(("dessins", cle, [1, int(m[6]), int(m[2])]))
+                prec = cle
+    return out
+
+
+def image(c, nom="image"):
+    """Vide l'image suivante : planche de toutes les résolutions, passes dans l'ordre, NaN et négatifs, temps GPU des plus chers."""
+    import framecmp
+    d = dossier_session(c)
+    vidage = os.path.join(d, "image")
+    shutil.rmtree(vidage, ignore_errors=True)
+    os.makedirs(vidage)
+    journal = os.path.join(d, "out.log")
+    if not os.path.isfile(journal):
+        raise Refus(f"pas de session : xd jeu {c.tid} lance")
+    depart = os.path.getsize(journal)
+    open(os.path.join(d, "image.demande"), "w").close()
+    fin, avant = time.time() + 30, -1
+    while time.time() < fin:        # fini : la demande est consommée et plus rien ne s'écrit pendant 1 s
+        time.sleep(1)
+        n = sum(os.path.getsize(f) for f in glob.glob(os.path.join(vidage, "*")))
+        if not os.path.exists(os.path.join(d, "image.demande")) and n == avant:
+            break
+        avant = n
+    if os.path.exists(os.path.join(d, "image.demande")):
+        raise Refus(f"aucune image rendue en 30 s (jeu arrêté ? xd log {abrege(d)}/dash.log)")
+    extrait = os.path.join(vidage, "journal.txt")
+    with open(journal, "rb") as f, open(extrait, "wb") as g:
+        f.seek(depart)
+        g.write(f.read())
+    vues, texte = [], []
+    for p in passes(extrait, 0):
+        if p[0] == "dessins":
+            vs, ps, pas, msaa, couleur, melange, masque, z = p[1]
+            texte.append(f"  {p[2][0]:4} dessins {p[2][1]:7} sommets  vs {vs} ps {ps}  pas {pas} {msaa}x couleur {couleur} mélange {melange} masque {masque} Z {z}")
+            continue
+        brut = glob.glob(os.path.join(vidage, p[1] + ".ppm.raw.*"))
+        alerte = ""
+        if brut and (m := re.search(r"\.(\d+)x(\d+)x(\d+)f(\d+)$", brut[0])) and int(m[4]) in FLOTTANTS:
+            with open(brut[0], "rb") as f:
+                douteux = valeurs_douteuses(f.read(), int(m[1]), FLOTTANTS[int(m[4])])
+            alerte = "".join(f"  {'⚠ ' if k == 'NaN/inf' else ''}{k} {n} en ({x0},{y0})-({x1},{y1})" for k, (n, x0, y0, x1, y1) in douteux.items())
+        vues.append(os.path.join(vidage, p[1] + ".ppm"))
+        texte.append(f"[{len(vues)}] {p[1]} moyenne {p[2]}{alerte}")
+    with open(os.path.join(d, f"{nom}-passes.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(texte) + "\n")
+    print("\n".join(texte[:90]) + (f"\n  … {len(texte) - 90} lignes : {abrege(d)}/{nom}-passes.txt" if len(texte) > 90 else ""))
+    cadence = [l.rstrip() for l in lignes(journal) if l.startswith("[gpuprof]")]
+    total = [i for i, l in enumerate(cadence) if "GPU total" in l]
+    if total:
+        print("\n".join(cadence[total[-1]:total[-1] + 7]))
+    if vues:
+        png = os.path.join(d, f"{nom}-passes.png")      # `shot:<nom>` écrit déjà <nom>.png
+        framecmp.montage(vues, png, cols=min(6, len(vues)), case=(320, 180))
+        print(f"planche {abrege(png)} : {len(vues)} résolutions, numéros de gauche à droite puis de haut en bas")
+    return 0
+
+
+def propre_au_shader(texte):
+    """Ce qui distingue une traduction : constantes nommées (registre), entrées, littéraux et calculs. Sans l'en-tête commun, les
+    déclarations de sortie, les mises à zéro et la table i0-i15, identiques d'un shader à l'autre."""
+    noms = [f"{n}{t or ''}={r}" for n, t, r in re.findall(r"^\t(?:float4|uint|bool) (\w+)(\[\d+\])? : packoffset\((c\d+(?:\.[xyzw])?)\)", texte, re.M)
+            if not re.search(r"Texture(3D|Cube)Descriptor|SamplerDescriptor|^xr_c\d+$", n)]
+    corps = texte[max(0, texte.rfind("\nvoid main(") + 1):]
+    bruit = re.compile(r"^\t(out float4 o\w+ : \w+,|in float4 i(TexCoord|Color)\d+ : \w+,|o\w+ = 0\.0;|(float4 )?r\d+ = 0\.0;|int4 i\d+ = int4\(vk::Raw.*"
+                       r"|(int|bool|float|CubeMapData) (a0|aL|p0|ps|xeFetchIndex|texLod|cubeMapData) = .*)$|^#|^,$")
+    return ("constantes : " + " ".join(noms) + "\n" if noms else "") + "\n".join(l for l in corps.splitlines() if l.strip() and not bruit.match(l))
+
+
+def shader(c, cles):
+    """Traduction HLSL des shaders désignés par leur clé (16 chiffres, ou les 8 derniers qu'affiche `image`). Première fois : balayage du jeu
+    et traduction sans compilation, gardés dans le dossier de la session tant que le traducteur et les shaders manqués ne changent pas."""
+    import recipe_build as rb
+    base = os.path.join(dossier_session(c), "hlsl")
+    manques = os.path.join(os.path.dirname(c.cache), "missing_shaders")
+    marque = f"{c.cache} {rb.xenosrecomp_id()} {compte(os.path.join(manques, '*.bin'))}"
+    fait = os.path.join(base, "fait")
+    if not os.path.isfile(fait) or open(fait, encoding="utf-8").read() != marque:
+        images = glob.glob(os.path.join(c.cache, "image", "*.bin"))
+        if not images:
+            raise Refus(f"image du jeu absente de {abrege(c.cache)} : xd jeu {c.tid} construit")
+        shutil.rmtree(base, ignore_errors=True)
+        os.makedirs(os.path.join(base, "conteneurs"))
+        dossier_jeu = cibles.lit_json(os.path.join(c.cache, "build.ok")).get("game_dir") or cibles.lit_json(os.path.join(c.cache, "source.json")).get("game_dir") or "-"
+        journal = os.path.join(base, "journal.log")
+        recipe_util.run_logged([sys.executable, "-I", os.path.join(rb.GAMES, "_generic", "tools", "scan_shaders.py"), dossier_jeu, images[0],
+                                os.path.join(base, "conteneurs"), manques], journal)
+        recipe_util.run_logged([rb.XENOSRECOMP, os.path.join(base, "conteneurs"), os.path.join(base, "vide.cpp"),
+                                os.path.join(rb.XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], journal,
+                               env={**rb.xenosrecomp_env(rb.ngpu_shaders()), "XENOS_RECOMP_HLSL_DIR": base})
+        with open(fait, "w", encoding="utf-8") as f:
+            f.write(marque)
+    if not cles:
+        print(f"{compte(os.path.join(base, '*.hlsl'))} traductions : {abrege(base)}/<clé>_ps|vs.hlsl")
+    for cle in cles:
+        trouves = glob.glob(os.path.join(base, f"*{cle.upper()}_?s.hlsl"))
+        if not trouves:
+            raise Refus(f"{cle} absent des {compte(os.path.join(base, '*.hlsl'))} traductions de {abrege(base)}")
+        for t in trouves:
+            texte = open(t, encoding="utf-8", errors="replace").read()
+            # l'en-tête commun (shader_common.h) est le même pour tous : seul le shader est montré
+            print(f"== {abrege(t)}\n{propre_au_shader(texte)}")
+    return 0
+
+
+def commande(args, env=(), neuf=False, installe=False, options=()):
+    if not args:
+        return liste()
+    nom, action, reste = args[0], args[1] if len(args) > 1 else "etat", args[2:]
+    if action == "construit":
+        return construit(nom, list(options) + reste)
+    c = cibles.trouve(nom)
+    if not c.cache:
+        raise Refus(f"{c.nom} n'est pas un jeu ; `xd jeu` : liste")
+    if action == "etat":
+        return etat(c)
+    if action == "lance":
+        return lance(c, list(env), neuf, installe)
+    if action == "joue":
+        return joue(c, reste)
+    if action == "image":
+        return image(c, *(reste[:1] or ["image"]))
+    if action == "shader":
+        return shader(c, reste)
+    if action == "fin":
+        return sess("stop", os.path.basename(dossier_session(c))).returncode
+    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader fin")

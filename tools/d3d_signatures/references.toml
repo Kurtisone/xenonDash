@@ -1,8 +1,10 @@
 # References des signatures D3D : adresses (invitees) de fonctions connues dans des XEX dont la XDK est identifiee, et valeurs
 # attendues des champs lus. Aucune octet de code : `d3d_match.py learn` en tire les masques (tools/d3d_signatures/*.json).
+# `cible` : image d'ou viennent les adresses (nom de tools/cibles.py : TitleID ou module@version), pour tools/d3d_bench.py et `xd desasm`.
 # Les adresses viennent de games/45410813/d3d_profile.toml (Skate) et de native_gpu/src/front6770.cpp (Dashboard 6770).
 
 [skate-5632]
+cible = "45410813"
 description = "Skate (45410813), D3D9 2.0.5632"
 terminator = ["setjmp", "longjmp"]   # extension = jusqu'a la 1re instruction terminale (la fonction n'a pas de .pdata propre)
 [skate-5632.roles]
@@ -59,6 +61,7 @@ reg_surface_info = ["BeginTiling", 10368, "disp"]
 reg_copy_dest_base = ["Resolve", 10780, "disp"]
 
 [dash-6770]
+cible = "dash@6770"
 description = "Dashboard 2.0.6770 (dash.xex), D3D9 2.0.6132.4"
 [dash-6770.roles]
 BeginVertices = 0x925CC6B8
@@ -98,6 +101,7 @@ pixel_constants_slot = ["SetPixelShaderConstantF", 376, "imm"]
 
 # CRT seul : setjmp/longjmp de Dashboards recompiles (dashboards/*/dash_overrides.toml)
 [crt-13604]
+cible = "dash@13604"
 description = "Dashboard 2.0.13604 : setjmp/longjmp du CRT"
 terminator = ["setjmp", "longjmp"]
 [crt-13604.roles]
@@ -105,6 +109,7 @@ setjmp = 0x9288D320
 longjmp = 0x9288CEF0
 
 [crt-17559]
+cible = "dash@17559"
 description = "Dashboard 2.0.17559 : setjmp/longjmp du CRT"
 terminator = ["setjmp", "longjmp"]
 [crt-17559.roles]
@@ -117,6 +122,7 @@ longjmp = 0x9291C330
 # (ResolveInner, utile pour lire le registre RB_COPY_DEST_BASE). Les constructeurs sur place des shaders n'ont pas de role : leur
 # convention d'appel (objet, copie du microcode) n'est pas celle de Skate (objet, taille, &info).
 [dash-13604]
+cible = "dash@13604"
 description = "Dashboard 2.0.13604 (dash.xex), D3D9 2.0.20158"
 [dash-13604.roles]
 BeginVertices = 0x927E0A58
@@ -159,6 +165,7 @@ pixel_constants = ["BeginVertices", 6016, "imm"]
 reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
 
 [kinect-4802]
+cible = "4D5307DC"
 description = "Crackdown (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage (ppc_dis) contre la structure de Skate"
 [kinect-4802.roles]
 BeginVertices = 0x826B91E0
@@ -196,6 +203,7 @@ reg_copy_dest_base = ["Resolve", 10652, "disp"]
 pending_segments = ["SubmitSegment", 10872, "disp"]
 
 [kinect-11775]
+cible = "4D5308ED"
 description = "Kinect Adventures! (4D5308ED v0.0.0.3), D3D9 2.0.11775.3 (XGRAPHC) ; disposition du Dashboard 13604 ; Wait* validees au desassemblage"
 [kinect-11775.roles]
 BeginVertices = 0x82C36420
@@ -276,6 +284,7 @@ fetch_stride = ["SetTexture", 24, "imm"]
 texture_table = ["SetTexture", 3180, "imm"]
 
 [fusion-21256]
+cible = "58411401"
 description = "Trials Fusion XBLA (58411401 default.xex v0.0.0.3), D3D9 2.0.21256 ; adresses du travail de Kurtisone sur Fusion (table « D3D entry points » de son fork, git blame : Kurtisone seul), Swap et VblankHandler derives au desassemblage"
 experimental = true   # rendu natif non valide (image noire mesuree avec XD_ALLOW_UNSUPPORTED=1)
 xdk_build = 21256   # repli si l image decodee n a pas ses bibliotheques (learn depuis un .bin)

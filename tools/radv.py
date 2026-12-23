@@ -348,6 +348,8 @@ def _demarre_session(a, d, f, st, base):
             with open(os.path.join(env["DASH_XAM_STATE"], "session.txt"), "w") as s:
                 s.write(f"xuid0={a.xuid.lower()}\n")
         argv, cwd = [jeu, f"--xam_data_root={data}"], os.path.dirname(jeu)
+        if os.path.exists(os.path.join(cwd, "libruntime.so")):   # le runtime avec lequel le jeu a été compilé (ABI), pas celui du dépôt
+            env["LD_LIBRARY_PATH"] = cwd + ":" + env["LD_LIBRARY_PATH"]
     else:
         build = os.path.abspath(a.build) if a.build else os.path.join(racine, "dashboards/2.0.13604.0/out/build/linux-amd64-relwithdebinfo")
         argv, cwd = [os.path.join(build, "dash"), f"--game_data_root={data}"], data
@@ -381,9 +383,36 @@ def _ecrit(fifo, lignes, délai=10):
             t.flush()
 
 
+BOUTONS = ("a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb", "up", "down", "left", "right")     # common/src/dash_test_pads.cpp
+AXES = ("lx", "ly", "rx", "ry", "lt", "rt")
+
+
+def mot_manette(c):
+    """Commande de manette normalisée (boutons et axes en minuscules) ; ValueError si le tube l'ignorerait sans rien dire."""
+    mot, *reste = c.split(":")
+    if mot in ("raw", "wait"):
+        if mot == "wait":
+            float(reste[0] if len(reste) == 1 else "")
+        return c
+    mot = mot.lower()
+    if mot == "axis":
+        if len(reste) != 2 or reste[0].lower() not in AXES:
+            raise ValueError(f"{c} : axis:<{'|'.join(AXES)}>:<-32768..32767>")
+        return f"axis:{reste[0].lower()}:{int(reste[1])}"
+    if mot not in BOUTONS + ("attach", "detach"):
+        raise ValueError(f"{c} : commande inconnue ; boutons {' '.join(BOUTONS)}, attach, detach, wait:<s>, axis:<nom>:<valeur>, raw:<ligne>")
+    if reste:
+        float(reste[0])
+    return ":".join([mot, *reste])
+
+
 def sess_pad(a):
     """Commandes : attach, detach, <bouton> (appui 0,15 s), <bouton>:<s> (appui prolongé), wait:<s>, axis:<nom>:<valeur>, raw:<ligne>."""
     _, st = _lit(a.nom)
+    try:
+        a.cmds = [mot_manette(c) for c in a.cmds]       # tout vérifier avant d'envoyer quoi que ce soit
+    except ValueError as e:
+        erreur(f"manette : {e}")
     for c in a.cmds:
         if c == "attach":
             _ecrit(st["fifo"], ["attach 0"])

@@ -7,6 +7,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
 
   lis       fonctions, sections ou plages précises : f.cpp (plan), f.cpp:Nom g.h:120 h.py:40-80 d.md:titre
   cherche   grep des fichiers suivis (hors tiers, généré), groupé par fichier et fonction, lignes coupées
+  desasm    code invité d'un module, d'un jeu ou d'un XEX : adresse, sub_X, rôle D3D, nom ou "texte" -> fonction, appelants, assembleur
   attend    attente bornée en un appel : motif dans un journal et/ou fin d'un processus
   muet      lance une commande quelconque, sortie dans out/xd/*.log, erreurs et fin si échec
 
@@ -477,6 +478,24 @@ def c_cherche(a):
     sys.exit(lecture().cherche(a.motif, a.chemins, RACINE, a.n, not a.i, a.l))
 
 
+def c_desasm(a):
+    sys.path.insert(0, ICI)
+    import desasm
+    try:
+        sys.exit(desasm.commande(a.cible, a.quoi, ou=a.ou, qui=a.qui, voir_cpp=a.cpp, vs=a.vs, n=a.n))
+    except desasm.cibles.Introuvable as e:
+        erreur(f"desasm : {e}")
+
+
+def c_jeu(a):
+    sys.path.insert(0, ICI)
+    import jeu
+    try:
+        sys.exit(jeu.commande(a.args, env=a.env, neuf=a.neuf, installe=a.installe, options=a.extra))
+    except (jeu.Refus, jeu.cibles.Introuvable) as e:
+        erreur(f"jeu : {e}")
+
+
 def c_attend(a):
     if not a.pid and not (a.fichier and a.motif):
         erreur("attend : --pid P, ou un journal et un motif (les deux ensemble : s'arrête aussi si le processus meurt)")
@@ -823,6 +842,22 @@ def main():
     p.add_argument("-i", action="store_true", help="sans casse")
     p.add_argument("-l", action="store_true", help="fichiers et comptes seulement")
     p.add_argument("-n", type=int, default=40, help="lignes montrées (défaut 40)")
+    p = cmd("desasm", c_desasm, "code invité : fonction d'une adresse, assembleur annoté, références, C++ généré, comparaison")
+    p.add_argument("cible", help="dash, xam, hud@17559, TitleID ou nom d'un jeu, fichier .xex/.bin ; 13604 : module d'après l'adresse")
+    p.add_argument("quoi", nargs="+", help="adresse (n'importe où dans la fonction), sub_X, rôle D3D, nom, plage A-B, ou \"texte\"")
+    p.add_argument("--ou", action="store_true", help="une ligne par adresse : fonction, bornes, fichier C++ généré (pile gdb)")
+    p.add_argument("--qui", action="store_true", help="toutes les références : appels, pointeurs, lis + addi")
+    p.add_argument("--cpp", action="store_true", help="C++ généré au lieu de l'assembleur")
+    p.add_argument("--vs", metavar="CIBLE:QUOI", help="différences avec une autre fonction, décalages compris")
+    p.add_argument("-n", type=int, default=120, help="lignes par fonction (défaut 120, 0 = tout)")
+    p = cmd("jeu", c_jeu, "jeux recompilés : état en un appel, construction isolée, session RADV pilotée, analyse d'une image entière")
+    p.add_argument("args", nargs="*", metavar="jeu [etat|construit|lance|joue|image|fin] …", help="sans argument : liste ; jeu = TitleID, mot du nom, initiales, dossier ou image")
+    p.add_argument("--env", action="append", default=[], help="lance : K=V pour le jeu")
+    p.add_argument("--neuf", action="store_true", help="lance : données de XAM recopiées (sinon sauvegardes des essais gardées)")
+    p.add_argument("--installe", action="store_true", help="lance : exécutable de l'utilisateur, témoin « avant » (données isolées)")
+    p.set_defaults(extra=[], reste="extra")
+    p.epilog = ("construit : toute autre option va à recipe_build.py (--force, --generic, --jobs N). joue : mots de radv.py sess pad (a, b:0.5, "
+                "wait:2, axis:rt:32767) + shot:<nom> image[:<nom>] jusqua:[bouton:]<RE du journal>.")
     p = cmd("attend", c_attend, "attente bornée : motif dans un journal et/ou fin d'un processus (0 vu, 1 délai, 3 mort sans le motif)")
     p.add_argument("fichier", nargs="?")
     p.add_argument("motif", nargs="?")

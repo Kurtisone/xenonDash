@@ -38,8 +38,8 @@ import func_discover
 import runtime as xd_runtime
 import xcontainer
 from recipe_profiles import AFTER_ROLES, gen_d3d_profile, gen_generic_profile  # noqa: F401
-from recipe_util import (JOB_GB, STAGES, Progress, RecipeError, data_home, free_gb, log, mem_available_gb, mem_gb,  # noqa: F401
-                         read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
+from recipe_util import (JOB_GB, STAGES, Progress, RecipeError, build_error, compiler_killed, data_home, free_gb, log,  # noqa: F401
+                         log_since, mem_available_gb, mem_gb, read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
                          write_json)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -211,6 +211,13 @@ def runtime_id():
         return xd_runtime.fingerprint("codegen"), xd_runtime.fingerprint()
     except RuntimeError as e:
         raise RecipeError(f"runtime indisponible : {e}")
+
+
+def xenosrecomp_env(ngpu=False):
+    """Environnement du traducteur : clé = microcode (celle du moteur), SPIR-V sans zstd ; ngpu : extension du rendu natif."""
+    libs = (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH"))
+    env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1", "LD_LIBRARY_PATH": ":".join(p for p in libs if p)}
+    return {**env, "XENOS_RECOMP_NGPU": "1"} if ngpu else env
 
 
 def ngpu_shaders():
@@ -945,8 +952,7 @@ class Build:
         run_logged(py + [os.path.join(tools, s["image_shaders"]), img, inp], lp)
         # 3. XenosRecomp
         prog.update(message="XenosRecomp (SPIR-V)")
-        env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
-               "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
+        env = xenosrecomp_env()
         run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
                     os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
         n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))
@@ -985,10 +991,7 @@ class Build:
         image = os.path.join(self.cache, "image", next(f for f in os.listdir(os.path.join(self.cache, "image")) if f.endswith(".bin")))
         run_logged([sys.executable, "-I", os.path.join(self.rdir, "tools", "scan_shaders.py"), self.game_dir, image, inp, missing], lp)
         prog.update(message="XenosRecomp (SPIR-V)")
-        env = {"XENOS_RECOMP_MICROCODE_KEY": "1", "XENOS_RECOMP_NO_ZSTD": "1",
-               "LD_LIBRARY_PATH": ":".join(p for p in (os.environ.get("XD_COMPAT_LIBS"), os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64"), os.environ.get("LD_LIBRARY_PATH")) if p)}
-        if ngpu_ext:
-            env["XENOS_RECOMP_NGPU"] = "1"
+        env = xenosrecomp_env(ngpu_ext)
         # cache disque par shader (partage entre les cles de cache du jeu) : un shader deja traduit n'est pas retraduit quand seuls
         # missing_shaders ou le codegen changent ; nom = binaire + shader_common.h + modes, les autres repertoires sont purges
         objs_root = os.path.join(data_home(), "games", self.info["title_id"], "shader_objs")
@@ -1068,7 +1071,19 @@ class Build:
             build_cmd = ["nice", "-n", "15"] + build_cmd
         if self.mode == "generic":
             build_cmd += ["--", "-k", "0"]     # toutes les erreurs d'un coup (ninja s'arrete sinon au premier fichier en echec)
-        rc = run_logged(build_cmd, lp, on_line=on_line, check=self.mode != "generic")
+        started = os.path.getsize(lp)     # le journal est cumule : seule la sortie de cette construction decrit son echec
+        rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
+        for _ in range(2):      # compilateur tue sans erreur de source (memoire : Skate, 19/12) : le reste seul, avec moins de taches
+            text = log_since(lp, started)
+            if rc == 0 or jobs == 1 or not compiler_killed(text):
+                break
+            jobs = max(1, jobs // 2)
+            log(f"compilateur interrompu sans erreur de source : reprise avec {jobs} taches")
+            build_cmd[build_cmd.index("-j") + 1] = str(jobs)
+            started = os.path.getsize(lp)
+            rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
+        if rc != 0 and self.mode != "generic":
+            raise build_error(build_cmd, rc, log_since(lp, started), lp)
         # Mode generique : « use of undeclared identifier 'sub_XXXXXXXX' » = le codegen a emis un appel (branchement inconditionnel
         # vers un second point d'entree, Kinect Adventures! 0x82B33308) sans declarer la fonction. L'adresse devient une fonction
         # utilisateur, le codegen est refait (la boucle reprend son etat : une passe) puis la compilation reprend.
@@ -1111,12 +1126,13 @@ class Build:
             log(f"{len(set(h[2] for h in hits))} fonction(s) appelee(s) mais non declaree(s) ({len(new_fn)} nouvelle(s) au codegen, "
                 f"{len(todo)} declaration(s) ajoutee(s) aux en-tetes, reparation {repairs}) : " + ", ".join(sorted(set(h[2] for h in hits))[:8]))
             run_logged(["cmake", "-S", proj, "-B", bdir], lp)
+            started = os.path.getsize(lp)
             rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
         if rc != 0:   # mode generique : imports du XEX sans implementation (ordinaux inconnus) -> stubs generes, puis 2e passe
             text = open(lp, errors="replace").read()
             undef = sorted(set(re.findall(r"undefined (?:reference to|symbol:) [`']?(sub_[0-9A-F]{8})", text)))
             if not undef:
-                raise RecipeError("compilation en echec :\n" + "".join(text.splitlines(True)[-25:]))
+                raise build_error(build_cmd, rc, log_since(lp, started), lp)
             sp = os.path.join(proj, "gen", "auto_stubs.cpp")
             codegen_loop.write_auto_stubs(sp, undef)
             log(f"{len(undef)} import(s) inconnu(s) -> stubs generes (gen/auto_stubs.cpp)")

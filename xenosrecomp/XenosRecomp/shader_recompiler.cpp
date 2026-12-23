@@ -529,8 +529,49 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
 }
 
+// Sorties (PIXEL_SHADER_OUTPUT_*) ecrites par les instructions ALU des blocs exec, `size` en instructions de 3 mots.
+static uint32_t writtenPixelOutputs(const be<uint32_t>* code, uint32_t size)
+{
+    uint32_t outputs = 0;
+    uint32_t limit = size;
+    for (uint32_t slot = 0; slot < limit * 2; ++slot)
+    {
+        const uint32_t w0 = code[slot / 2 * 3], w1 = code[slot / 2 * 3 + 1], w2 = code[slot / 2 * 3 + 2];
+        const uint64_t cf = (slot & 1) ? (uint64_t(w2) << 16) | (w1 >> 16) : (uint64_t(w1 & 0xFFFF) << 32) | w0;
+        const uint32_t opcode = (cf >> 44) & 0xF;
+        if (!((opcode >= 1 && opcode <= 6) || opcode == 13 || opcode == 14))
+            continue;
+        const uint32_t address = cf & 0xFFF, count = (cf >> 12) & 0x7, sequence = (cf >> 16) & 0xFFF;
+        if (address != 0)
+            limit = std::min(limit, address);
+        for (uint32_t i = 0; i < count && address + i < size; ++i)
+        {
+            if ((sequence >> (i * 2)) & 0x1)
+                continue;
+            AluInstruction alu;
+            uint32_t words[3] = { code[(address + i) * 3], code[(address + i) * 3 + 1], code[(address + i) * 3 + 2] };
+            memcpy(&alu, words, sizeof(words));
+            if (!alu.exportData || (alu.vectorWriteMask | alu.scalarWriteMask) == 0)
+                continue;
+            if (alu.vectorDest <= uint32_t(ExportRegister::PSColor3))
+                outputs |= PIXEL_SHADER_OUTPUT_COLOR0 << alu.vectorDest;
+            else if (alu.vectorDest == uint32_t(ExportRegister::PSDepth))
+                outputs |= PIXEL_SHADER_OUTPUT_DEPTH;
+        }
+    }
+    return outputs;
+}
+
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
+    // Operations inexistantes : ce n'est pas un microcode (faux positif d'un balayage, memoire reprise par autre chose).
+    if (uint32_t(instr.scalarOpcode) > uint32_t(AluScalarOpcode::RetainPrev) || uint32_t(instr.vectorOpcode) > uint32_t(AluVectorOpcode::MaxA))
+    {
+        invalid = true;
+        invalidReason = fmt::format("operation inexistante (vectorielle {}, scalaire {})", uint32_t(instr.vectorOpcode), uint32_t(instr.scalarOpcode));
+        return;
+    }
+
     if (instr.isPredicated)
     {
         indent();
@@ -1651,16 +1692,15 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\tin uint iFace : SV_IsFrontFace\n";
         out += "#endif\n";
 
-        auto pixelShader = reinterpret_cast<const PixelShader*>(shader);
-        if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR0)
-            out += ",\n\tout float4 oC0 : SV_Target0";
-        if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR1)
-            out += ",\n\tout float4 oC1 : SV_Target1";
-        if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR2)
-            out += ",\n\tout float4 oC2 : SV_Target2";
-        if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_COLOR3)
-            out += ",\n\tout float4 oC3 : SV_Target3";
-        if (pixelShader->outputs & PIXEL_SHADER_OUTPUT_DEPTH)
+        // L'en-tete peut declarer moins de sorties que le microcode n'en ecrit (Crackdown, vfx_shaders.spk : oC1 a oC3).
+        pixelOutputs = uint32_t(reinterpret_cast<const PixelShader*>(shader)->outputs) |
+            writtenPixelOutputs(reinterpret_cast<const be<uint32_t>*>(shaderData + shaderContainer->virtualSize + shader->physicalOffset), shader->size / 12);
+        for (uint32_t target = 0; target < 4; ++target)
+        {
+            if (pixelOutputs & (PIXEL_SHADER_OUTPUT_COLOR0 << target))
+                print(",\n\tout float4 oC{0} : SV_Target{0}", target);
+        }
+        if (pixelOutputs & PIXEL_SHADER_OUTPUT_DEPTH)
             out += ",\n\tout float oDepth : SV_Depth";
     }
     else
@@ -2374,7 +2414,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += "//@MEMORY_EXPORT_STORE\n";
                 }
 
-                if (isPixelShader)
+                if (isPixelShader && (pixelOutputs & PIXEL_SHADER_OUTPUT_COLOR0))
                 {
                     specConstantsMask |= SPEC_CONSTANT_ALPHA_TEST;
 
@@ -2406,10 +2446,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += '}';
                 #endif
 
-                    const uint32_t outputs = reinterpret_cast<const PixelShader*>(shader)->outputs;
+                }
+
+                if (isPixelShader)
+                {
                     for (uint32_t target = 0; target < 4; ++target)
                     {
-                        if (outputs & (PIXEL_SHADER_OUTPUT_COLOR0 << target))
+                        if (pixelOutputs & (PIXEL_SHADER_OUTPUT_COLOR0 << target))
                             println("\n\t\toC{0} = xeStoreColor(oC{0});", target);
                     }
                 }
