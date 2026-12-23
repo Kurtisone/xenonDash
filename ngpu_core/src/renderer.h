@@ -305,6 +305,7 @@ class Renderer {
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
     uint64_t edram_layout = 0;  // color surfaces: base tile, pitch, MSAA and sample size of the last write (TrackEdram)
+    uint64_t edram_frame = 0;   // frame of that write
     bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
     std::vector<uint32_t> gpu_stamps;  // stacked: watch stamp of the layers read from guest memory
   };
@@ -341,10 +342,13 @@ class Renderer {
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
+  uint64_t ColorSurfaceKey(uint32_t color_info, uint32_t scene_pitch, uint32_t width) const;
   uint32_t draws_since_submit_ = 0;
   bool keep_edram_color_ = false;  // DrawCall::keep_edram_color du dessin en cours
   bool msaa_grid_ = false;  // PM4 : 4x MSAA = grille d'echantillons (MsaaGrid)
+  bool msaa_own_ = false;   // D3D clear of a whole color target: nothing of the EDRAM is kept, no MsaaAlias
   float MsaaGrid(const xenos::DeviceState& state) const;
+  bool MsaaAlias(const xenos::DeviceState& state) const;
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
   Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);
   Texture& GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width = 0);

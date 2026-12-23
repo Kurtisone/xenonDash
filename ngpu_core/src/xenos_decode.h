@@ -86,6 +86,7 @@ constexpr uint32_t RB_BLENDCONTROL0 = 0x2201;
 constexpr uint32_t RB_COLORCONTROL = 0x2202;
 constexpr uint32_t PA_SU_SC_MODE_CNTL = 0x2205;
 constexpr uint32_t PA_CL_VTE_CNTL = 0x2206;
+constexpr uint32_t PA_SC_VIZ_QUERY = 0x2293;  // bit 0 survey on, 1-6 id, 7 kill the pixels once depth tested
 }  // namespace reg
 
 // A view of a device shadow snapshot (big-endian guest bytes).

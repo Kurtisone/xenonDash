@@ -21,8 +21,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <execinfo.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <chrono>
 #include <set>
@@ -47,7 +49,6 @@
 #include <signal.h>
 #include <ucontext.h>
 #include <sys/mman.h>
-#include <unistd.h>
 
 #define XXH_INLINE_ALL
 #include <xxhash.h>
@@ -193,6 +194,7 @@ struct DeviceRec {
   uint64_t constant_sets = 0;
   uint64_t resolves = 0;
   uint64_t dropped = 0;  // enregistrements abandonnes faute de Swap pour les emporter (borne memoire)
+  uint32_t stack[10] = {};   // XD_DRAWSTACK : adresses de retour du dernier appel de dessin, la plus proche d'abord
 };
 std::mutex g_rec_mutex;
 std::map<uint32_t, std::unique_ptr<DeviceRec>> g_recs;
@@ -615,6 +617,7 @@ struct PendingReadback {
   uint32_t region_w, region_h;   // region copiee (fenetre de scissor) si plus petite que pitch x hauteur, sinon 0
   uint64_t serial;   // image de rendu qui a enregistre la copie
   uint32_t number = 0;   // RB_COPY_DEST_INFO.copy_dest_number : 0 fraction non signee (mise a l'echelle), 2 entier non signe (octet repris tel quel)
+  bool d3d = false;      // jeu D3D : texels de l'hote deja dans la disposition de la texture (Resolve), seul le boutisme change
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
 uint64_t g_readback_serial = 0;
@@ -660,6 +663,38 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   if (pending.read.bytes_per_pixel != 4 ||
       (pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (pending.read.format == plume::RenderFormat::R16G16_FLOAT || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
     return;   // tampon deja cree, simplement ignore
+  g_pending_readbacks.push_back(std::move(pending));
+}
+
+// Jeux D3D : une petite copie couleur peut etre lue par le processeur (Trials HD : luminance moyenne 1x1 en k_8_8_8_8, d'ou le jeu tire son
+// exposition ; memoire a zero = exposition au maximum, image brulee). RB_COPY_DEST_INFO y est nul : format et boutisme viennent de la texture.
+// XD_D3D_READBACK_MAX : nombre de texels au plus (4096 ; 0 = aucune copie).
+bool SameTexels(uint32_t guest_format, plume::RenderFormat host) {
+  using F = plume::RenderFormat;
+  switch (guest_format) {
+    case 2: return host == F::R8_UNORM;
+    case 6: return host == F::R8G8B8A8_UNORM;
+    case 30: return host == F::R16_FLOAT;
+    case 31: return host == F::R16G16_FLOAT;
+    case 32: return host == F::R16G16B16A16_FLOAT;
+    case 36: return host == F::R32_FLOAT;
+    default: return false;
+  }
+}
+void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state) {
+  static const uint32_t max_texels = [] {
+    const char* e = std::getenv("XD_D3D_READBACK_MAX");
+    return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 4096u;
+  }();
+  const ng::ResolveCall& resolve = call.resolve;
+  if ((resolve.flags & 4) || !resolve.dest_format) return;
+  const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
+  if (!dest || !pitch || !height || uint64_t(pitch) * height > max_texels) return;   // toute la texture est relue
+  const uint32_t w = resolve.has_rect ? uint32_t(resolve.rect[2] - resolve.rect[0]) : pitch, h = resolve.has_rect ? uint32_t(resolve.rect[3] - resolve.rect[1]) : height;
+  const uint32_t x0 = uint32_t(resolve.has_dest_point ? resolve.dest_x : resolve.has_rect ? resolve.rect[0] : 0);
+  const uint32_t y0 = uint32_t(resolve.has_dest_point ? resolve.dest_y : resolve.has_rect ? resolve.rect[1] : 0);
+  PendingReadback pending{{}, dest, resolve.dest_format, call.resolve_endian, pitch, height, false, x0 + w, y0 + h, g_readback_serial, 0, true};
+  if (!g_renderer->QueueResolvedRead(dest, pending.read) || !SameTexels(resolve.dest_format, pending.read.format)) return;
   g_pending_readbacks.push_back(std::move(pending));
 }
 
@@ -789,6 +824,14 @@ void FlushResolveReadbacks() {
     const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
     for (uint32_t y = 0; y < limit_y && y * scale_y < h; ++y)
       for (uint32_t x = 0; x < limit_x && x * scale_x < w; ++x) {
+        if (p.d3d) {
+          const uint32_t bpp = p.read.bytes_per_pixel;
+          uint8_t pixel[8];
+          std::memcpy(pixel, data + (size_t(y * scale_y) * w + x * scale_x) * bpp, bpp);
+          if (bpp > 1) xenos::SwapEndian(pixel, bpp, p.endian);
+          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(bpp))), pixel, bpp);
+          continue;
+        }
         const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
         if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
           const int mode = Rb16Mode();
@@ -870,7 +913,7 @@ void FlushResolveReadbacks() {
       if (trace_table && ++table_writes <= 300) RTLOG_INFO("[pagetable] copie {:08X} pitch {} region {}x{} octets {:X}..{:X} image {}", p.dest, p.pitch, p.region_w, p.region_h, written_lo, written_hi, p.serial);
       else if (!trace_table) ++table_writes;
     }
-    if (p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
+    if (!p.d3d && p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
     if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
     g_pending_readbacks.pop_front();
   }
@@ -993,6 +1036,8 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         } else if (call.resolve.unscaled) {
           QueueResolveReadback(call, state);
           if (static const bool smallReadback = std::getenv("XD_PM4_SMALL_READBACK") != nullptr; smallReadback) ReadBackSmallResolve(call, state);
+        } else {
+          QueueD3dReadback(call, state);
         }
         break;
     }
@@ -1281,6 +1326,41 @@ namespace {
 // ensuite. Sans crochet EndVertices (fonction de trois instructions, fondue dans le code des XDK tardives), le dessin est clos au
 // prochain appel D3D suivi du meme peripherique.
 
+// Diagnostic : XD_DRAWSTACK=<32 bits de poids faible d'une cle de VS ou de PS, ou *> : code du jeu qui demande ces dessins (chaine d'appels
+// invitee, une ligne par chaine distincte, puis a chaque dizaine). Atteint les appels par table virtuelle, que `xd desasm --qui` ne voit pas.
+const char* DrawStackFilter() {
+  static const char* filter = std::getenv("XD_DRAWSTACK");
+  return filter;
+}
+bool SafeLoadU32(const uint8_t* base, uint32_t address, uint32_t& value) {   // le haut de la pile d'un fil n'est pas suivi de memoire
+  iovec to{&value, 4}, from{const_cast<uint8_t*>(base) + address, 4};
+  if (process_vm_readv(getpid(), &to, 1, &from, 1, 0) != 4) return false;
+  value = __builtin_bswap32(value);
+  return true;
+}
+void CaptureDrawStack(uint8_t* base, const PPCContext& before) {
+  uint32_t* out = g_cur->stack;
+  std::fill_n(out, std::size(g_cur->stack), 0u);
+  *out++ = uint32_t(before.lr);
+  for (uint32_t sp = before.r1.u32; out != std::end(g_cur->stack);) {   // adresse de retour rangee a -8 du cadre de l'appelant
+    uint32_t caller = 0, address = 0;
+    if (!SafeLoadU32(base, sp, caller) || caller <= sp || caller - sp > 0x100000u || !SafeLoadU32(base, caller - 8, address)) break;
+    *out++ = address;
+    sp = caller;
+  }
+}
+void LogDrawStack(const ng::DrawCall& call) {
+  static const uint32_t wanted = uint32_t(std::strtoull(DrawStackFilter(), nullptr, 16));
+  if (*DrawStackFilter() != '*' && uint32_t(call.vs_key) != wanted && uint32_t(call.ps_key) != wanted) return;
+  static std::map<std::string, uint64_t> seen;   // sous g_rec_mutex
+  std::string chain;
+  for (const uint32_t address : g_cur->stack)
+    if (address) chain += fmt::format(" {:08X}", address);
+  const uint64_t n = ++seen[chain];
+  if ((n == 1 && seen.size() <= 200) || n == 10 || n == 1000)
+    RTLOG_INFO("[drawstack] vs {:016X} ps {:016X} prim {} count {} ({}x) :{}", call.vs_key, call.ps_key, call.primitive, call.count, n, chain);
+}
+
 void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t vs, uint32_t ps) {
   static uint64_t unbound = 0;
   // Sans pixel shader (SetPixelShader(NULL)) : dessin de profondeur / stencil seuls, cle 0 pour le noyau (passe de profondeur prealable des
@@ -1312,6 +1392,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   const ShaderObject pixel = FindShaderObject(ps);
   call.vs_key = vertex.key;
   call.ps_key = pixel.key;
+  if (DrawStackFilter()) LogDrawStack(call);
   if (Trace()) {   // paires de shaders distinctes (les 80 premieres) : ce que le jeu dessine, et quand
     static std::set<std::pair<uint64_t, uint64_t>> pairs;
     static const auto t0 = std::chrono::steady_clock::now();
@@ -1428,6 +1509,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
   }
   FlushPendingConstants(base);
   if (function != k_EndVertices) CloseInlineDraw(base);
+  if (DrawStackFilter() && function != k_EndVertices) CaptureDrawStack(base, before);
   const uint32_t vs = RT_LOAD_U32(device + Layout().vertex_shader);
   const uint32_t ps = RT_LOAD_U32(device + Layout().pixel_shader);
   g_diag_device = device;

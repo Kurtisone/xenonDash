@@ -1863,7 +1863,29 @@ static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch, ui
 // viewport registers (1x 1024 wide), which made the 4x clear target a 2048 wide image of its own.
 float Renderer::MsaaGrid(const xenos::DeviceState& state) const {
   static const bool off = getenv("DASH_NGPU_NOMSAAGRID") != nullptr;
-  return profile_.msaa_grid && msaa_grid_ && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 ? 2.0f : 1.0f;
+  return profile_.msaa_grid && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 && (msaa_grid_ || MsaaAlias(state)) ? 2.0f
+                                                                                                                                   : 1.0f;
+}
+
+// D3D games: a 4x surface has its own image at the guest size (a grid would cost four times the pixels), unless it is a view of what the 1x
+// surface twice as wide holds: same base and format, owner of the tiles, written in this frame. Trials HD resolves its 1280x672 lighting
+// through a 640x336 4x view (reduction by 2, for the luminance and the bloom) and multiplies it by the exposure in that view.
+bool Renderer::MsaaAlias(const xenos::DeviceState& state) const {
+  if (unscaled_ || msaa_own_) return false;
+  const uint32_t color = state.Reg(xenos::reg::RB_COLOR_INFO);
+  const uint32_t pitch = 2 * std::max(state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF, 1u);
+  const auto it = surfaces_.find(ColorSurfaceKey(color, pitch, pitch));
+  return it != surfaces_.end() && it->second.edram_frame == frame_number_ && edram_owners_[color & 2047] == &it->second;
+}
+
+// Formats de meme disposition EDRAM et de meme format hote = une seule image : le jeu change le format d'une cible a la meme base
+// en cours de passe (Trials Fusion : 2_10_10_10_FLOAT puis sa variante AS_16_16_16_16, bandes de post-traitement puis ciel) ; une
+// image par format guest laissait la seconde passe sur une image vide.
+uint64_t Renderer::ColorSurfaceKey(uint32_t color_info, uint32_t scene_pitch, uint32_t width) const {
+  const uint32_t format = (color_info >> 16) & 0xF;
+  const uint32_t format_class = format == 1 ? 0 : (format == 3 || format == 10 || format == 12) ? 2 : format == 6 ? 4 : format == 7 ? 5 : format;
+  return uint64_t(color_info & 0xFFF) | uint64_t(format_class) << 12 | uint64_t(width) << 16 | uint64_t(SurfaceScale(scene_pitch) * 4.0f) << 40 |
+         uint64_t(SurfaceWide(scene_pitch) * 16.0f) << 48;
 }
 
 // The scene and what works at its size; the small passes stay as they are.
@@ -1880,17 +1902,12 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
   const uint32_t surface = state.Reg(xenos::reg::RB_SURFACE_INFO);
   static constexpr uint32_t kColorInfo[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};  // RB_COLOR{,1,2,3}_INFO
   const uint32_t color = state.Reg(kColorInfo[target & 3]);
-  const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
   const uint32_t format = (color >> 16) & 0xF;
-  // Formats de meme disposition EDRAM et de meme format hote = une seule image : le jeu change le format d'une cible a la meme base
-  // en cours de passe (Trials Fusion : 2_10_10_10_FLOAT puis sa variante AS_16_16_16_16, bandes de post-traitement puis ciel) ; une
-  // image par format guest laissait la seconde passe sur une image vide.
-  const uint32_t format_class = format == 1 ? 0 : (format == 3 || format == 10 || format == 12) ? 2 : format == 6 ? 4 : format == 7 ? 5 : format;
-  const float scale = SurfaceScale(pitch);
   const float grid = MsaaGrid(state);
-  const uint32_t width = (grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width)) * uint32_t(grid);  // in samples of the grid
-  const uint64_t key = uint64_t(color & 0xFFF) | uint64_t(format_class) << 12 | uint64_t(width) << 16 |
-                       uint64_t(scale * 4.0f) << 40 | uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
+  const uint32_t pitch = std::max(surface & 0x3FFF, 1u) * uint32_t(grid);  // in samples of the grid
+  const float scale = SurfaceScale(pitch);
+  const uint32_t width = grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width);
+  const uint64_t key = ColorSurfaceKey(color, pitch, width);
   if (target & 3) {  // MRT : sans le cache de la cible 0
     Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
     other.scale = scale * grid;
@@ -1910,10 +1927,10 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
 Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width) {
   const uint32_t surface = state.Reg(xenos::reg::RB_SURFACE_INFO);
   const uint32_t depth = state.Reg(xenos::reg::RB_DEPTH_INFO);
-  const uint32_t pitch = std::max(surface & 0x3FFF, 1u);
-  const float scale = SurfaceScale(pitch);
   const float grid = MsaaGrid(state);
-  const uint32_t width = (grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width)) * uint32_t(grid);
+  const uint32_t pitch = std::max(surface & 0x3FFF, 1u) * uint32_t(grid);
+  const float scale = SurfaceScale(pitch);
+  const uint32_t width = grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width);
   const uint64_t key = uint64_t(depth & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(scale * 4.0f) << 40 |
                        uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
   if (key != last_depth_key_ || !last_depth_) {
@@ -2029,6 +2046,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
       edram_owners_[tile] = &color;
     });
     color.edram_layout = layout;
+    color.edram_frame = frame_number_;
   }
   if (depthWritten) {
     tiles(state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF, false,
@@ -2262,8 +2280,13 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
 void Renderer::Clear(const ClearCall& call) {
   if (unscaled_) last_color_ = last_depth_ = nullptr;
   unscaled_ = false;  // facades D3D : echelle de scene
+  msaa_grid_ = false;
+  msaa_own_ = (call.flags & 0xF) && (!call.has_rect || (call.rect[0] <= 0 && call.rect[1] <= 0 &&
+                                                        call.rect[2] >= int32_t(call.state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) &&
+                                                        call.rect[3] >= int32_t(ViewportBottom(call.state))));
   Texture& color = GetColorSurface(call.state, call.color_target, call.surface_width);
   Texture& depth = GetDepthSurface(call.state, call.surface_width);
+  msaa_own_ = false;
   SetTargets(color.texture.get(), depth.texture.get());
   RenderRect rect(0, 0, int32_t(color.width), int32_t(color.height));
   if (call.has_rect) {
@@ -2406,9 +2429,11 @@ void Renderer::Resolve(const ResolveCall& call) {
   // then the image's, and the tile's point lies inside it. Otherwise it counts from the point.
   const uint32_t height = partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
   RenderFormat format = source.format;
-  const float scale = source.scale, scaleX = source.scale_x;
+  // D3D color resolve of a 4x view of a 1x image (MsaaAlias): the mean of the samples, at the size of the texture (modes 9 and 10).
+  const float mean = !depth && !call.unscaled ? MsaaGrid(call.state) : 1.0f;
+  const float scale = source.scale / mean, scaleX = source.scale_x / mean;
   const uint32_t hostWidth = uint32_t(width * scaleX), hostHeight = uint32_t(height * scale);
-  ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * scaleX), int32_t((rect[1] - y) * scale),
+  ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * source.scale_x), int32_t((rect[1] - y) * source.scale),
                             source.stencil_index};
   const uint32_t k1616Format = call.dest_format ? call.dest_format : destFormat;
   // D3DRESOLVE_EXPONENTBIAS (bits 26-31, signed) of the D3D call: color * 2^bias. The scene of UE3 games (Kinect Adventures!) is resolved at
@@ -2443,6 +2468,13 @@ void Renderer::Resolve(const ResolveCall& call) {
     } else if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) {
       format = RenderFormat::R16G16_UNORM;
     }
+  }
+
+  if (mean > 1.0f) {
+    push.mode = push.mode == 3 ? 10 : 9;
+    std::memcpy(&push.stencil_index, &push.scale, sizeof(float));
+    push.scale = mean;
+    ++stats_["resolves (4x view of a 1x image)"];
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
@@ -2740,6 +2772,9 @@ void Renderer::Draw(const DrawCall& call) {
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   msaa_grid_ = call.honor_vte;
   const xenos::DeviceState& state = call.state;
+  // BeginConditionalSurvey(id, 1) : le GPU compte ce qui passe le test de profondeur puis tue les pixels, rien ne s'ecrit (Trials HD : un quad par
+  // lampe, sinon carre noir dans l'albedo).
+  if ((state.Reg(xenos::reg::PA_SC_VIZ_QUERY) & 0x81) == 0x81) return;
   // Diagnostic : DASH_NGPU_HIDE_FILE=<fichier> : 32 bits de poids faible (hexa, separes par des blancs) des cles de VS ou de PS non dessines, relu a
   // chaque image. Jeu en pause : isole un dessin par dichotomie.
   if (static const char* hide = getenv("DASH_NGPU_HIDE_FILE"); hide) {

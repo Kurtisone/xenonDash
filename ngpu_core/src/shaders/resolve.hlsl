@@ -11,6 +11,7 @@
 //   mode 5: depth .x of the texel (position * Scale) + Offset : a surface rendered at Scale x the guest size, read back at guest size
 //   mode 6: color of the guest texel = mean of the Scale x Scale host texels of a surface rendered at Scale x the guest size (an MSAA resolve:
 //           4 samples = 2x2 host texels), no multiplication.
+//   mode 9, 10: as mode 6, times the float whose bits are in StencilIndex (exponent bias of the resolve); 10: memory order (x = blue).
 //   mode 7: EDRAM bits of a 2_10_10_10_FLOAT target (7e3 components, 2-bit alpha) as an 8_8_8_8 target at the same tiles sees them.
 //   mode 8: the opposite. Unreal Engine 3 accumulates its full-size distortion over the scene's tiles, without a clear, and goes on
 //           with the scene afterwards.
@@ -65,7 +66,7 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
         if (p.x >= g_Push.OffsetX || p.y >= g_Push.OffsetY)
             return float4(0, 0, 0, 0);
     }
-    if (g_Push.Mode == 6)
+    if (g_Push.Mode == 6 || g_Push.Mode == 9 || g_Push.Mode == 10)
     {
         int n = int(g_Push.Scale + 0.5);
         int2 q = int2(position.xy) * n + int2(g_Push.OffsetX, g_Push.OffsetY);
@@ -73,7 +74,11 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
         for (int j = 0; j < n; ++j)
             for (int i = 0; i < n; ++i)
                 sum += g_Textures[g_Push.SourceIndex].Load(int3(q + int2(i, j), 0));
-        return sum / float(n * n);
+        sum /= float(n * n);
+        if (g_Push.Mode == 6)
+            return sum;
+        sum *= asfloat(g_Push.StencilIndex);
+        return g_Push.Mode == 10 ? sum.bgra : sum;
     }
     float4 value = g_Textures[g_Push.SourceIndex].Load(int3(p, 0));
     if (g_Push.Mode == 5)

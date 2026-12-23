@@ -2405,6 +2405,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     indent();
                     out += '}';
                 #endif
+
+                    const uint32_t outputs = reinterpret_cast<const PixelShader*>(shader)->outputs;
+                    for (uint32_t target = 0; target < 4; ++target)
+                    {
+                        if (outputs & (PIXEL_SHADER_OUTPUT_COLOR0 << target))
+                            println("\n\t\toC{0} = xeStoreColor(oC{0});", target);
+                    }
                 }
                 else
                 {

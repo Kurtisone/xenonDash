@@ -101,6 +101,12 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
     return dimensions;
 }
 
+// EDRAM colour formats hold no NaN (written as 0): kept in a host float target, one bad pixel spreads through the blurs (black squares, Trials HD).
+float4 xeStoreColor(float4 value)
+{
+    return select(isnan(value), float4(0.0, 0.0, 0.0, 0.0), value);
+}
+
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
