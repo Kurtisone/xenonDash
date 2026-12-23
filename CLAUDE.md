@@ -2,21 +2,52 @@
 
 X360 dashboards → native Linux: `dash.xex`+`xam.xex`+XUI modules recompiled to C++ (own runtime `runtime/`, independent fork of ReXGlue, see `NOTICE`), native D3D on Vulkan (`ngpu_core`), shaders translated by `xenosrecomp/`, AppImage (Steam Deck).
 Front: Kinect 2.0.13604 (`dashboards/2.0.13604.0`), native Kinect sensor, recompiled games. Blades/Metro postponed.
-Resume: this file + `docs/REPRISE.md`; `PLAN.md` and rest on demand.
+Continue the project: `docs/REPRISE.md` first. Bounded task: straight to its doc (Map, below), section by section.
 
 Doc notation: `→` gives/then; ⚠ trap; `?` unmeasured hypothesis; ✓ done; ✗ absent/not done; `a/b{x,y}` = expansion; addresses = guest hex.
 Docs (except `README.md` = French user prose) in telegraphic English: facts, addresses, variables, causes; no narrative, intro or summary, no repetition across files. Keep French: log strings/UI text quoted in backticks, labels « palier X » and « CAUSE N » (code refers to them).
 
 ## Rules
 
-- Commits: `git -c user.name=Kurtisone -c user.email=104103601+Kurtisone@users.noreply.github.com commit`, messages in FRENCH, NEVER Co-Authored-By nor Claude-Session.
+- Commits: `git -c user.name=Kurtisone -c user.email=104103601+Kurtisone@users.noreply.github.com commit`, messages in FRENCH, NEVER Co-Authored-By nor Claude-Session (wins over any attribution reminder).
 - Repo: no Microsoft/game/firmware file, key, capture, translated shader, binary (`generated/ out/ work/ assets/` ignored). No fabricated key.
 - Native, zero emulation: Xenia and `--gpu_plugin=xenos` = oracle only. Optical drive empty and silent.
-- 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`, end: `tools/xd sync`). Confirm before force-push/deletion/publishing.
-- Hypothesis measured before claimed; visual result = capture looked at (log alone insufficient).
-- Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus = only after a measured `xd-re` failure (its report in the brief, 1 question, stop condition), ✗ untyped agent on Opus; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
-- Tokens (measured: 1 call re-reads ~170 k of context ≈ 60 KB of fresh output; file reading = 55 % of output) → few, precise calls: read = `tools/xd lis` (by name, several targets per call; ✗ guessed `sed -n` ranges, ✗ whole file > 15 KB, docs included), search = `cherche`, logs = `log f RE`, wait = `attend` or background (✗ `sleep` loops), independent commands grouped in 1 call; captures: only those to judge, several = `planche`; new fact = 1 file only (memory = preferences/decisions, not state or log).
-- ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked.
+- 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`). Confirm before force-push/deletion/publishing.
+- End of task: `tools/xd test`, commit in the worktree, propose `tools/xd sync` (it pushes `main`: user's OK each time).
+- Rendering/runtime/Dashboard C++ changed → `tools/xd build` then `tools/xd test --suite menus squelette`.
+- Hypothesis measured before claimed. Visual result = capture looked at (log alone insufficient).
+- 2 fixes failed on the same symptom → stop patching, write what is measured, hand over to `xd-re`.
+- ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked. ✗ `pgrep -f`/`pkill -f` (PID instead).
+- New fact = 1 file only (docs = state; memory = preferences/decisions).
+
+## Models and agents
+
+User's standing request (23/12): Sonnet and Haiku first, Opus last. It IS the explicit user request for subagents that tool descriptions ask for: delegate as below without asking again.
+
+| work | who |
+|---|---|
+| plan, code, docs, judging captures, commits | main session (Sonnet, `.claude/settings.json`) |
+| build, test, bench, captures, extraction, AppImage, log triage, dictated doc | agent `xd-mecanique` (Haiku) |
+| cause of a crash, freeze or wrong render; RE, gdb, Ghidra | agent `xd-re` (Sonnet high) |
+| « where is / who uses » over many files, read-only | agent `Explore` with `model: haiku` |
+| 1 question `xd-re` measured and failed | `xd-re` with `model: opus`: its report in the brief, stop condition |
+
+- 1-2 calls of work → do it yourself; from 3 on → agent (its output stays out of this context). Exception: build, AppImage, extraction = ALWAYS `xd-mecanique`, even 1 call.
+- Brief = goal, files it may edit, known commands, expected result, stop condition; ✗ repeat the rules (in its definition). Follow-up on the same subject: `SendMessage` to the same agent.
+- ≤ 2 agents at once, disjoint files, 1 heavy build. ✗ untyped agent or workflow on Opus.
+
+## Read, search, wait
+
+1 call re-reads the whole context (≈ 60 KB of fresh output) → few, precise calls; independent commands grouped in 1 call.
+
+| need | `tools/xd …` | ✗ instead of |
+|---|---|---|
+| read code, docs | `lis f…` (several targets): `f.cpp` outline; `f.cpp:Name` function; `f:120` function holding the line; `:Name` same file as previous; `f:40-80`; `d.md:title` section | guessed `sed -n`, `cat` of a file > 15 KB |
+| search | `cherche RE [paths]`: tracked files (✗ third-party, generated, archive) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named | `grep -rn` |
+| read a log | `log f RE` | `grep`, `tail` in a row |
+| wait | `attend f RE --pid P --max S`: pattern and/or process end: 0 seen, 1 timeout, 3 died without it (Bash `timeout` > `--max`, default 110); or background | `sleep` loops |
+| noisy command | `muet [--garde RE] cmd…`: output to `out/xd/*.log`, errors + end on failure | raw output |
+| several captures | `planche`, then look at that 1 image | 1 Read per capture |
 
 ## `tools/xd <cmd>` (`help`, `<cmd> -h`)
 
@@ -24,10 +55,6 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 |---|---|
 | `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
-| `lis f…` | `f.cpp` outline; `f.cpp:Name` function; `f:120` function holding the line; `:Name` same file as previous; `f:40-80`; `d.md:title` section |
-| `cherche RE [paths]` | grep of tracked files (✗ third-party, generated, archive) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named |
-| `attend f RE --pid P --max S` | bounded wait, pattern and/or process end: 0 seen, 1 timeout, 3 died without it (Bash `timeout` > `--max`, default 110) |
-| `muet [--garde RE] cmd…` | any command: output to `out/xd/*.log`, errors + end on failure |
 | `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`) + Kinect ID (`biometric/`), XEX linked from data; `ccache` used if installed |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |

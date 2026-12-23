@@ -1,6 +1,7 @@
 # État local de Claude Code (worktrees jetables, réglages)
 .claude/*
 !.claude/agents/
+!.claude/settings.json
 
 # Fichiers Microsoft (firmware, exécutables, polices, ressources) : ne jamais versionner
 firmware/
