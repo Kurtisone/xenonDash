@@ -796,9 +796,9 @@ def main():
             if name.endswith(".bin"):
                 with open(os.path.join(missing, name), "rb") as f:
                     data = f.read()
-                if complete_container(data):
+                if complete_container(data) and microcode_ok(container_microcode(data) or b""):
                     emit(data, "missing")
-                else:             # jeu tue ou disque plein pendant l'ecriture
+                else:             # jeu tue ou disque plein pendant l'ecriture ; objet cree avant que son microcode soit en memoire
                     print(f"shader manque illisible, ignore : {name}")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
           f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {ue3} paquets UE3, {stats['missing']} manques ajoutes")

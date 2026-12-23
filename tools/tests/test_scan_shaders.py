@@ -129,11 +129,13 @@ class PaquetUE3(unittest.TestCase):
 
 class ShadersManques(unittest.TestCase):
     def test_fichier_vide_ou_tronque_ignore(self):
-        bon = struct.pack(">9I", 0x102A1101, 0x30, 12, 0, 0, 0, 0x24, 0, 0) + bytes(24)    # sans table de constantes : mots 3 à 5 nuls
+        code = MicrocodeBrut.microcode(1, vertex=True)
+        tete = struct.pack(">9I", 0x102A1101, 0x30, len(code), 0, 0, 0, 0x24, 0, 0) + struct.pack(">3I", 0, len(code), 0)   # sans table de constantes : mots 3 à 5 nuls
+        bon, avant = tete + code, tete + tete[:len(code)]          # `avant` : objet créé avant que son microcode soit en mémoire
         with tempfile.TemporaryDirectory() as d:
             manques, sortie, image = os.path.join(d, "manques"), os.path.join(d, "sortie"), os.path.join(d, "image")
             os.makedirs(manques)
-            for nom, octets in (("1_vs.bin", bon), ("2_ps.bin", b""), ("3_vs.bin", bon[:0x30]), (image, bytes(64))):
+            for nom, octets in (("1_vs.bin", bon), ("2_ps.bin", b""), ("3_vs.bin", bon[:0x30]), ("4_vs.bin", avant), (image, bytes(64))):
                 with open(os.path.join(manques, nom), "wb") as f:
                     f.write(octets)
             with mock.patch.object(sys, "argv", ["scan_shaders.py", "-", image, sortie, manques]), contextlib.redirect_stdout(io.StringIO()) as texte:
@@ -142,7 +144,7 @@ class ShadersManques(unittest.TestCase):
             self.assertEqual(len(fichiers), 1)
             with open(os.path.join(sortie, fichiers[0]), "rb") as f:
                 self.assertEqual(f.read(), bon)
-        self.assertEqual(texte.getvalue().count("illisible"), 2)
+        self.assertEqual(texte.getvalue().count("illisible"), 3)
 
 
 class FichiersDuJeu(unittest.TestCase):
