@@ -61,7 +61,8 @@ struct DrawCall {
   bool has_scissor = false;
   int32_t scissor[4] = {};
   // Cibles couleur simultanees (MRT) : 1 = RB_COLOR_INFO seule (facades D3D) ; 2..4 = aussi RB_COLOR1/2/3_INFO, masques et
-  // melanges par cible (frontal PM4 des tampons de commande de dashnui).
+  // melanges par cible (frontal PM4 des tampons de commande de dashnui) ; 0 = d'apres RB_COLOR_MASK et les sorties du pixel shader
+  // (jeux recompiles par leur D3D : G-buffer de Trials HD, dont seule la premiere cible etait dessinee).
   uint32_t color_targets = 1;
   // PA_CL_VTE_CNTL (0x2206) respecte : sans echelle ni decalage x/y (bits 0-3), sommets en coordonnees de fenetre, ramenes en NDC
   // par le VS (g_ScreenMul / g_ScreenAdd, shaders XENOS_RECOMP_NGPU) sur un viewport couvrant la surface. Frontal PM4 de dashnui
@@ -103,7 +104,7 @@ struct ResolveCall {
   int32_t dest_x = 0;
   int32_t dest_y = 0;
   float clear_depth = 1.0f;  // ClearZ (f1), for flags 0x200
-  uint32_t color_target = 0;  // cible couleur source (0..3, RB_COPY_CONTROL bits 0-2 ; les facades D3D : 0)
+  uint32_t color_target = 0;  // cible couleur source (0..3, RB_COPY_CONTROL bits 0-2 ; D3DRESOLVE_RENDERTARGETn : drapeaux, bits 0-1)
 };
 
 // Tells the renderer when the game writes guest memory it has converted

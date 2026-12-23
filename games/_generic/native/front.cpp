@@ -1349,6 +1349,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   }
   call.vs_physical = base + RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
   call.vs_physical_size = vertex.physical_size;
+  call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{g_cur->recording.arena.data() + state_offset}, call.scissor);
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
   std::vector<uint8_t>& arena = g_cur->recording.arena;
   if (call.inline_vertices) {
@@ -1366,12 +1367,29 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   g_cur->recording.calls.push_back(deferred);
 }
 
+// Un effacement D3D vise jusqu'a quatre cibles (bits 0-3) : celles qui sont liees, que D3D reflete dans RB_COLOR_MASK (4 bits par
+// cible) ; RB_COLOR1..3_INFO garde la valeur du dernier SetRenderTarget et ne dit rien. Un appel du noyau = une cible couleur.
+void RecordClear(uint8_t* base, ng::ClearCall call) {
+  const size_t snapshot = SnapshotState(base);
+  const uint32_t mask = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(xenos::reg::RB_COLOR_MASK);
+  const uint32_t targets = call.flags & 0xF;
+  if (!(targets & 1)) call.flags &= ~0xFu;
+  if (call.flags) g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, snapshot, {}, call, {}});
+  call.flags = 0xF;
+  for (uint32_t t = 1; t < 4; ++t) {
+    if (!((targets >> t) & 1) || !((mask >> (4 * t)) & 0xF)) continue;
+    call.color_target = t;
+    g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, snapshot, {}, call, {}});
+  }
+}
+
 void CloseInlineDraw(uint8_t* base) {
   InlineDraw& inl = g_cur->inl;
   if (!inl.open) return;
   inl.open = false;
   if (!inl.vertices) return;
   ng::DrawCall call;
+  call.color_targets = 0;   // comme les dessins sur tampons
   call.primitive = inl.primitive;
   call.count = inl.count;
   call.inline_vertices = base + inl.vertices;
@@ -1461,6 +1479,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.start = before.r5.u32;
         call.count = before.r6.u32;
       }
+      call.color_targets = 0;   // plusieurs cibles a la fois si le pixel shader les ecrit
       RecordDraw(base, call, SnapshotState(base), vs, ps);
       break;
     }
@@ -1471,7 +1490,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       ReadColor(base, before.r6.u32, call.color);
       call.depth = float(before.f1.f64);
       call.stencil = before.r7.u32;
-      g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
+      RecordClear(base, call);
       break;
     }
     case k_BeginTiling: {  // (device, flags, count, tile rects, clear color, ...) : rendu sans tuiles, un effacement de toutes
@@ -1492,13 +1511,14 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         ReadColor(base, before.r7.u32, call.color);
       }
       call.depth = float(before.f1.f64);
-      g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, SnapshotState(base), {}, call, {}});
+      RecordClear(base, call);
       break;
     }
     case k_ResolveInner:  // meme appel, disposition interne : r6 = r7 = 0, texture r8, point de destination r9
     case k_Resolve: {     // (device, flags, source rect, texture, dest point, ...)
       ng::ResolveCall call;
       call.flags = before.r4.u32;
+      call.color_target = call.flags & 4 ? 0 : call.flags & 3;   // D3DRESOLVE_RENDERTARGET0..3, 4 = profondeur
       call.has_rect = ReadRect(base, before.r5.u32, call.rect);
       // Disposition de l'enveloppe publique : texture r6, point de destination r7. Disposition interne (XDK 2.0.11775, qui est celle
       // que le jeu appelle le plus souvent) : r6 = r7 = 0, texture r8, point r9.

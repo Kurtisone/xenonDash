@@ -1867,14 +1867,16 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     bool printedRegisters[64]{};  // 64 GPR : les pixel shaders de dashnui (conteneur 0x102A1110) en emploient jusqu'a r40
 
-    // Pixel shader loop constants i16..i31 (the loop count is the low byte), kept per draw after the SharedConstants table.
-    if (isPixelShader)
+    // Loop constants the shader does not define itself (vertex i0..i15, pixel i16..i31; the loop count is the low byte), set by the game
+    // and kept per draw in SharedConstants: pixelLoops (+1312), vertexLoops (+3168).
     {
+        const int first = isPixelShader ? 16 : 0;
+        const int table = isPixelShader ? 1312 : 3168;
         out += "#ifdef __spirv__\n";
-        for (int n = 16; n < 32; n++)
+        for (int n = first; n < first + 16; n++)
         {
             if (!int4Definitions.count(n))
-                println("\tint4 i{} = int4(vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {}) & 0xFF, 0, 0, 0);", n, 1312 + (n - 16) * 4);
+                println("\tint4 i{} = int4(vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {}) & 0xFF, 0, 0, 0);", n, table + (n - first) * 4);
         }
         out += "#endif\n";
     }

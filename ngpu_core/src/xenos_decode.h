@@ -10,6 +10,7 @@
 #pragma once
 #include "parallel.h"
 
+#include <cmath>
 #include <cstdint>
 #include <algorithm>
 #include <cstring>
@@ -95,6 +96,21 @@ struct DeviceState {
   [[gnu::always_inline]] uint32_t Reg(uint32_t r) const { return U32(RegisterOffset(r)); }
   [[gnu::always_inline]] float RegF(uint32_t r) const { return LoadBEFloat(data + RegisterOffset(r)); }
 };
+
+// Effective scissor of a draw: D3D keeps the viewport cut by SetScissorRect (when enabled) right behind the 0x2000 group (words 17
+// and 18, 15-bit signed x | y << 16) and writes PA_SC_WINDOW_SCISSOR from it; same place in the 8 XDKs checked (2.0.4802..2.0.21256).
+// False when it does not cut the viewport (which clips anyway) or was never set. An empty rectangle is a valid answer: nothing shows.
+inline bool EffectiveScissor(const DeviceState& state, int32_t (&rect)[4]) {
+  const uint32_t tl = state.Reg(0x2011), br = state.Reg(0x2012);
+  if (!tl && !br) return false;
+  const auto low = [](uint32_t v) { return int32_t(v << 17) >> 17; };
+  rect[0] = low(tl), rect[1] = low(tl >> 16), rect[2] = low(br), rect[3] = low(br >> 16);
+  if ((state.Reg(reg::PA_CL_VTE_CNTL) & 0xF) != 0xF) return true;  // window coordinates: no viewport to compare with
+  const float xs = std::fabs(state.RegF(reg::PA_CL_VPORT_XSCALE)), xo = state.RegF(reg::PA_CL_VPORT_XOFFSET);
+  const float ys = std::fabs(state.RegF(reg::PA_CL_VPORT_YSCALE)), yo = state.RegF(reg::PA_CL_VPORT_YOFFSET);
+  return float(rect[0]) > xo - xs + 1.0f || float(rect[1]) > yo - ys + 1.0f || float(rect[2]) < xo + xs - 1.0f ||
+         float(rect[3]) < yo + ys - 1.0f;
+}
 
 // Vertex fetch constant (2 dwords): dword 0 = type | address, dword 1 =
 // endian | size in dwords.

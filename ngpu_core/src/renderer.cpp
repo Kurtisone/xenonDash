@@ -89,7 +89,10 @@ struct SharedConstants {
   uint32_t vsTexture3DIndices[4]{};
   uint32_t vsTextureCubeIndices[4]{};
   uint32_t vsSamplerIndices[4]{};
+  // Constantes de boucle des vertex shaders i0..i15 (XenosRecomp) : nombre de tours dans l'octet bas, comme pixelLoops.
+  uint32_t vertexLoops[16]{};
 };
+static_assert(offsetof(SharedConstants, vertexLoops) == 3168, "XenosRecomp's vertex loop constants");
 static_assert(offsetof(SharedConstants, pixelLoops) == 1312, "XenosRecomp's pixel loop constants");
 static_assert(offsetof(SharedConstants, exportMemory) == 1376, "XenosRecomp's g_ExportMemory (XENOS_NGPU_EXT)");
 static_assert(offsetof(SharedConstants, exportRegions) == 1392, "XenosRecomp's g_ExportRegions (XENOS_NGPU_EXT)");
@@ -2274,9 +2277,10 @@ void Renderer::Clear(const ClearCall& call) {
     rect.bottom = std::clamp(rect.bottom, rect.top, int32_t(color.height));
   }
   if (static const bool clearLog = getenv("DASH_NGPU_CLEARLOG") != nullptr; clearLog)  // debugging
-    fprintf(stderr, "[clear f%llu] flags %X rect %d %d,%d,%d,%d color %g %g %g %g surface %08X color_info %08X depth_info %08X -> %ux%u %p\n",
+    fprintf(stderr, "[clear f%llu] flags %X rect %d %d,%d,%d,%d color %g %g %g %g surface %08X color_info %08X %08X %08X %08X mask %08X depth_info %08X -> %ux%u %p\n",
             (unsigned long long)frame_number_, call.flags, call.has_rect, call.rect[0], call.rect[1], call.rect[2], call.rect[3], call.color[0],
             call.color[1], call.color[2], call.color[3], call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO),
+            call.state.Reg(0x2003), call.state.Reg(0x2004), call.state.Reg(0x2005), call.state.Reg(xenos::reg::RB_COLOR_MASK),
             call.state.Reg(xenos::reg::RB_DEPTH_INFO), color.width, color.height, (void*)color.texture.get());
   TrackEdram(call.state, color, depth, call.flags & 0xF, call.flags & 0x30,
              call.has_rect ? uint32_t(std::max(call.rect[3], 0)) : ViewportBottom(call.state), false);
@@ -2423,7 +2427,16 @@ void Renderer::Resolve(const ResolveCall& call) {
     // (16_FLOAT, 16_16_FLOAT) keeps the float values: Trials Fusion's log
     // luminance is negative, and clamping it to 0 blew up the exposure.
     // Sauf cible relue en entier signe (chaine de luminance, voir ResolvedPass) : valeurs negatives gardees.
-    if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) format = RenderFormat::R16G16_UNORM;
+    // D3D call, destination k_16_16 in signed integers (RB_COPY_DEST_INFO number 1 / 3 ; D3D's G16R16_SIGNED_INTEGER) : the raw integer is
+    // color * 2^bias and the game reads it back with exp_adjust -15. The image holds what the fetch returns, color * 2^(bias - 15) : Trials HD's
+    // variance shadow maps (cleared to 32, bias +10) were saturated to 1 by the UNORM image, and the lighting with them.
+    const uint32_t destNumber = (call.state.Reg(0x231B) >> 13) & 7;
+    if (!call.unscaled && destFormat == 25 && (destNumber == 1 || destNumber == 3)) {
+      push.scale = std::ldexp(push.scale, -15);
+      ++stats_["resolves (signed integer k_16_16)"];
+    } else if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) {
+      format = RenderFormat::R16G16_UNORM;
+    }
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
@@ -3400,6 +3413,14 @@ void Renderer::Draw(const DrawCall& call) {
         fprintf(stderr, "\n");
       }
     }
+    if (call.inline_vertices && call.count && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: the vertices written by the game (first 4)
+      const uint32_t words = call.inline_size / 4 / call.count;
+      fprintf(stderr, " iv(%u words):", words);
+      for (uint32_t v = 0; v < std::min(call.count, 4u); ++v) {
+        fprintf(stderr, v ? " |" : "");
+        for (uint32_t w = 0; w < std::min(words, 8u); ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(call.inline_vertices + 4 * (v * words + w)));
+      }
+    }
     if (call.count <= 36 && getenv("DASH_NGPU_DRAWTEX_VERTS")) {  // debugging: vertex constants c0..c15 of a small (clear, light volume) draw
       fprintf(stderr, " vc:");
       for (uint32_t w = 0; w < (call.count <= 6 ? 24u : 64u); ++w) fprintf(stderr, " %g", xenos::LoadBEFloat(state.data + xenos::device::kVertexConstants + 4 * w));
@@ -3534,6 +3555,8 @@ void Renderer::Draw(const DrawCall& call) {
               chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
               depth_copy != resolved_.end() ? "oui" : "non");
     }
+    if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed && t.is_integer && t.exp_adjust == -15))
+      ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
     if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
       t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);
     } else if (color_copy_usable) {
@@ -3613,6 +3636,11 @@ void Renderer::Draw(const DrawCall& call) {
     }
   }
   uint32_t colorTargets = std::clamp(call.color_targets, 1u, 4u);
+  if (!call.color_targets && ps) {
+    const uint32_t mask = state.Reg(xenos::reg::RB_COLOR_MASK);
+    for (uint32_t t = 1; t < 4; ++t)
+      if (((ps->color_outputs >> t) & 1) && ((mask >> (4 * t)) & 0xF)) colorTargets = t + 1;
+  }
   Texture* colors[4] = {&color, nullptr, nullptr, nullptr};
   if (colorTargets > 1) {  // MRT (frontal PM4) : cibles 1..3 = RB_COLOR1/2/3_INFO
     RenderTexture* attachments[4] = {color.texture.get()};
@@ -3785,7 +3813,10 @@ void Renderer::Draw(const DrawCall& call) {
   const uint64_t psConstants = uploadConstants(ps_constants_, state.data + xenos::device::kPixelConstants);
   shared.booleans = (state.U32(xenos::device::kVertexBoolConstants) & 0xFFFF) |
                     ((state.U32(xenos::device::kPixelBoolConstants) & 0xFFFF) << 16);
-  for (uint32_t i = 0; i < 16; ++i) shared.pixelLoops[i] = state.U32(xenos::device::kPixelLoopConstants + 4 * i);
+  for (uint32_t i = 0; i < 16; ++i) {
+    shared.pixelLoops[i] = state.U32(xenos::device::kPixelLoopConstants + 4 * i);
+    shared.vertexLoops[i] = state.U32(xenos::device::kVertexLoopConstants + 4 * i);
+  }
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
   // Sommets en coordonnees de fenetre (PA_CL_VTE_CNTL sans echelle ni decalage x/y) : pixels -> NDC dans le VS, centre de pixel
   // D3D9 compris ; le viewport couvre alors la surface (plus bas).
