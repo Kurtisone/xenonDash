@@ -701,13 +701,13 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
         n = 0;
       }
     }
-    // Diagnostic permanent et bon marché (quelques images seulement) : part de pixels non noirs de l'image du noyau de rendu.
-    // Distingue « le rendu est noir » de « l'image n'atteint pas l'écran » (journal de session, --diag de l'AppImage).
+    // Diagnostic (DASH_NGPU_DIAG, posé par --diag de l'AppImage ; quelques images seulement) : part de pixels non noirs de l'image du noyau de rendu.
+    // Distingue « le rendu est noir » de « l'image n'atteint pas l'écran » (journal de session).
     {
       // Compteur propre aux images du noyau : g.presented compte aussi les VkPresent() directs (hooks_frame), qui feraient sauter les paliers.
       static uint64_t packed = 0;
       const uint64_t n = ++packed;
-      if (n == 1 || n == 10 || n == 60 || n == 300 || n == 900 || n % 3600 == 0) {
+      if (diag && (n == 1 || n == 10 || n == 60 || n == 300 || n == 900 || n % 3600 == 0)) {
         uint64_t lit = 0;
         for (uint32_t y = 0; y < ch; ++y)
           for (uint32_t x = 0; x < cw; ++x) {

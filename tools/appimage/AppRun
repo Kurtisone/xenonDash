@@ -566,6 +566,7 @@ if [ -f "$SHARE/xam" ]; then
   DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
 fi
 cd "$DATA" || exit 1
+[ "$DIAG" = 1 ] && export DASH_NGPU_DIAG=1   # mesures [ngpu-diag] et ligne « pixels non noirs » dans le rapport
 [ "$DIAG" = 1 ] && [ -n "$SESSION_LOG" ] && export DASH_NGPU_DUMP="${XENONDASH_DIAG_DUMP_FRAME:-600}:$LOGDIR/diag-$STAMP-image.ppm"
 splash_start
 echo "XenonDash : étape demarrage"
