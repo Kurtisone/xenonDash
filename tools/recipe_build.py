@@ -976,7 +976,8 @@ class Build:
         nui_missing = os.path.join(missing, "nui")
         nnui = len([f for f in os.listdir(nui_missing) if f.endswith(".bin")]) if os.path.isdir(nui_missing) else 0
         ngpu_ext = pm4 or ngpu_shaders()
-        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}r2" + ("n" if ngpu_ext else "") + (f"k{nnui}" if nui else "")
+        scan_rev = sha256_tree([(self.rdir, os.path.join("tools", "scan_shaders.py"))])[:12]     # balayeur retouche : autres conteneurs
+        rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}s{scan_rev}" + ("n" if ngpu_ext else "") + (f"k{nnui}" if nui else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
@@ -989,7 +990,7 @@ class Build:
         prog.tick_fn = lambda: prog.sub(min(0.95, (time.time() - t0) / est), None)
         prog.update(message="balayage des conteneurs de microcode (fichiers du jeu, image, shaders manques)")
         image = os.path.join(self.cache, "image", next(f for f in os.listdir(os.path.join(self.cache, "image")) if f.endswith(".bin")))
-        run_logged([sys.executable, "-I", os.path.join(self.rdir, "tools", "scan_shaders.py"), self.game_dir, image, inp, missing], lp)
+        run_logged([sys.executable, "-I", os.path.join(self.rdir, "tools", "scan_shaders.py"), self.game_dir, image, inp, missing, self.info["title_id"]], lp)
         prog.update(message="XenosRecomp (SPIR-V)")
         env = xenosrecomp_env(ngpu_ext)
         # cache disque par shader (partage entre les cles de cache du jeu) : un shader deja traduit n'est pas retraduit quand seuls

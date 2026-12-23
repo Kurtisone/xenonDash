@@ -758,7 +758,7 @@ def shader(c, cles):
         dossier_jeu = cibles.lit_json(os.path.join(c.cache, "build.ok")).get("game_dir") or cibles.lit_json(os.path.join(c.cache, "source.json")).get("game_dir") or "-"
         journal = os.path.join(base, "journal.log")
         recipe_util.run_logged([sys.executable, "-I", os.path.join(rb.GAMES, "_generic", "tools", "scan_shaders.py"), dossier_jeu, images[0],
-                                os.path.join(base, "conteneurs"), manques], journal)
+                                os.path.join(base, "conteneurs"), manques, c.tid], journal)
         recipe_util.run_logged([rb.XENOSRECOMP, os.path.join(base, "conteneurs"), os.path.join(base, "vide.cpp"),
                                 os.path.join(rb.XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], journal,
                                env={**rb.xenosrecomp_env(rb.ngpu_shaders()), "XENOS_RECOMP_HLSL_DIR": base})

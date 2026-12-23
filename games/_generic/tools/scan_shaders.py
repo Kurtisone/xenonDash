@@ -2,7 +2,7 @@
 """Recolte generique des conteneurs de microcode Xenos (magie 0x102A11xx) : balayage binaire de tous les fichiers du jeu
 (archives non compressees comprises), de l'image decodee du XEX et du dossier des shaders manques (journal d'execution).
 
-  scan_shaders.py <dossier du jeu | -> <image decodee> <sortie> [<dossier shaders manques>]
+  scan_shaders.py <dossier du jeu | -> <image decodee> <sortie> [<dossier shaders manques> [<title ID>]]
 
 Un conteneur est accepte quand sa taille (virtuelle + physique) tient dans le fichier et que l'un des deux champs suivants de
 l'en-tete vaut 0x24 (taille de l'en-tete), comme les conteneurs de la XDK. Les archives compressees (RefPack, zlib...) ne sont pas
@@ -12,6 +12,8 @@ decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage. Les paquets UE3 `.
 par leur table d'exports : seul l'export `SeekFreeShaderCache` est decode (blocs LZX de 128 Ko a la demande), en parallele.
 Archives qui rangent les parties virtuelles d'un cote et les microcodes de l'autre (Crackdown : 555 conteneurs dans `vfx_shaders.spk` et
 `RTWUberShader.bin`) : la region des microcodes est retrouvee par validation, sans connaitre le format (`split_containers`).
+Paquets STFS d'un autre titre poses sur le disque (Kinect Adventures! : demos de Your Shape, Dance Central et Joy Ride, 1,4 Go) : ecartes
+quand le title ID est donne, leurs shaders ne servent jamais au jeu.
 """
 import array
 import hashlib
@@ -652,9 +654,55 @@ def ue3_containers(path):
         return []
 
 
+def foreign_package(buf, title_id):
+    """Vrai pour un paquet STFS (CON, LIVE, PIRS) dont l'en-tete nomme un autre titre que `title_id` (None : on ne sait pas, donc faux)."""
+    if title_id is None or len(buf) < 0x364 or bytes(buf[:4]) not in (b"CON ", b"LIVE", b"PIRS"):
+        return False
+    return int.from_bytes(buf[0x360:0x364], "big") not in (0, title_id)
+
+
+def file_containers(task):
+    """(taille lue, ecarte, conteneurs en clair, conteneurs UE3, statistiques) d'un fichier du jeu ; taille 0 : trop petit ou illisible."""
+    path, title_id = task
+    stats = {}
+    try:
+        size = os.path.getsize(path)
+        if size < 0x30:
+            return 0, False, [], [], stats
+        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            if foreign_package(m, title_id):
+                return size, True, [], [], stats
+            plain = [data for _, data in containers(m, stats)]
+            # paquet a entrees LZX : petit (<= PAK_MAX_FILE) ou nomme « shader » (data_shaders.pak, 0,5 Mo)
+            if size <= PAK_MAX_FILE or "shader" in os.path.basename(path).lower():
+                for entry in pak_entries(m):
+                    plain += [data for _, data in containers(entry, stats)]
+    except (OSError, ValueError):
+        return 0, False, [], [], stats
+    # paquet UE3 comprime (LZX) : seul le `SeekFreeShaderCache` (blocs de 128 Ko) est decode
+    return size, False, plain, ue3_containers(path) if path.lower().endswith(".xxx") else [], stats
+
+
+def scan_files(paths, title_id):
+    """`file_containers` de chaque fichier, dans l'ordre, sur tous les coeurs (un fichier par tache : les tailles vont de 1 Ko a 600 Mo)."""
+    tasks = [(p, title_id) for p in paths]
+    workers = min(len(tasks), os.cpu_count() or 1)
+    if workers > 1:
+        try:
+            pool = multiprocessing.Pool(workers)
+        except OSError:         # pas de semaphores ou de processus disponibles : un seul fil
+            pool = None
+        if pool:
+            with pool:
+                yield from pool.imap(file_containers, tasks)
+            return
+    yield from map(file_containers, tasks)
+
+
 def main():
     game, image, out = sys.argv[1:4]
     missing = sys.argv[4] if len(sys.argv) > 4 else None
+    title_id = int(sys.argv[5], 16) if len(sys.argv) > 5 else None
     os.makedirs(out, exist_ok=True)
     seen = set()
     stats = {"files": 0, "bytes": 0, "image": 0, "game": 0, "missing": 0, "raw": 0, "ue3": 0, "split": 0, "lost": 0}
@@ -685,41 +733,22 @@ def main():
             ucodes.add(ucode)
             emit(synthetic_container(kind == "vs", ucode), "raw")
     # fichiers du jeu
-    ue3 = []
+    ue3, foreign = 0, []
     if game and game != "-":
-        for dp, _, files in os.walk(game):
-            for name in sorted(files):
-                p = os.path.join(dp, name)
-                try:
-                    size = os.path.getsize(p)
-                    if size < 0x30:
-                        continue
-                    if name.lower().endswith(".xxx"):
-                        ue3.append(p)
-                    with open(p, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                        stats["files"] += 1
-                        stats["bytes"] += size
-                        for _, data in containers(m, stats):
-                            emit(data, "game")
-                        # paquet a entrees LZX : petit (<= PAK_MAX_FILE) ou nomme « shader » (data_shaders.pak, 0,5 Mo)
-                        if size <= PAK_MAX_FILE or "shader" in name.lower():
-                            for entry in pak_entries(m):
-                                for _, data in containers(entry, stats):
-                                    emit(data, "game")
-                except (OSError, ValueError):
-                    continue
-    # paquets UE3 comprimes (LZX) : decodes en parallele, seuls les `SeekFreeShaderCache` (blocs de 128 Ko) le sont
-    if ue3:
-        try:
-            with multiprocessing.Pool(min(len(ue3), os.cpu_count() or 1)) as pool:
-                results = pool.imap(ue3_containers, ue3, 4)
-                for found in results:
-                    for data in found:
-                        emit(data, "ue3")
-        except OSError:
-            for p in ue3:
-                for data in ue3_containers(p):
-                    emit(data, "ue3")
+        paths = [os.path.join(dp, name) for dp, _, files in os.walk(game) for name in sorted(files)]
+        for path, (size, skipped, plain, packed, found) in zip(paths, scan_files(paths, title_id)):
+            if skipped:
+                foreign.append(size)
+                continue
+            stats["files"] += size > 0
+            stats["bytes"] += size
+            ue3 += path.lower().endswith(".xxx")
+            for k, n in found.items():
+                stats[k] += n
+            for data in plain:
+                emit(data, "game")
+            for data in packed:
+                emit(data, "ue3")
     # shaders manques (microcode ecrit par la facade pendant une partie)
     if missing and os.path.isdir(missing):
         for name in sorted(os.listdir(missing)):
@@ -731,7 +760,9 @@ def main():
                 else:             # jeu tue ou disque plein pendant l'ecriture
                     print(f"shader manque illisible, ignore : {name}")
     print(f"{len(seen)} conteneurs : {stats['image']} dans l'image, {stats['game']} dans {stats['files']} fichiers "
-          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {len(ue3)} paquets UE3, {stats['missing']} manques ajoutes")
+          f"({stats['bytes'] / 1e6:.0f} Mo), {stats['raw']} microcodes bruts de l'image, {stats['ue3']} dans {ue3} paquets UE3, {stats['missing']} manques ajoutes")
+    if foreign:
+        print(f"{len(foreign)} paquets d'un autre titre ecartes ({sum(foreign) / 1e6:.0f} Mo)")
     if stats["split"] or stats["lost"]:
         print(f"microcode range a part de l'en-tete : {stats['split']} conteneurs recomposes, {stats['lost']} sans microcode retrouve")
 

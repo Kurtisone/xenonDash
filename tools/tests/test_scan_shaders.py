@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -141,6 +142,48 @@ class ShadersManques(unittest.TestCase):
             with open(os.path.join(sortie, fichiers[0]), "rb") as f:
                 self.assertEqual(f.read(), bon)
         self.assertEqual(texte.getvalue().count("illisible"), 2)
+
+
+class FichiersDuJeu(unittest.TestCase):
+    PS = struct.pack(">9I", 0x102A1100, 0x30, 12, 0x24, 0, 0, 0x24, 0, 0) + bytes(24)
+
+    def paquet(self, titre, contenu, magie=b"LIVE"):
+        return magie + bytes(0x35C) + struct.pack(">I", titre) + bytes(0x100) + contenu
+
+    def test_paquet_d_un_autre_titre(self):
+        self.assertTrue(ss.foreign_package(self.paquet(0x55538868, b"", b"PIRS"), 0x4D5308ED))
+        for octets, titre in ((self.paquet(0x4D5308ED, b""), 0x4D5308ED), (self.paquet(0, b""), 0x4D5308ED), (self.paquet(0x55538868, b""), None),
+                              (self.paquet(0x55538868, b"", b"abcd"), 0x4D5308ED), (b"LIVE", 0x4D5308ED)):
+            self.assertFalse(ss.foreign_package(octets, titre))
+
+    def balaye(self, d, *titre):
+        """Le vrai programme : les processus du balayage doivent pouvoir recharger le module."""
+        sortie = os.path.join(d, "sortie" + "".join(titre))
+        script = os.path.join(RACINE, "games", "_generic", "tools", "scan_shaders.py")
+        r = subprocess.run([sys.executable, "-I", script, os.path.join(d, "jeu"), os.path.join(d, "image"), sortie, "", *titre],
+                           capture_output=True, text=True, check=True)
+        return sorted(os.listdir(sortie)), r.stdout
+
+    def test_programme_entier(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "jeu"))
+            contenus = {"a.bin": self.PS + bytes([1] * 12), "vide": b"", "demo": self.paquet(0x55538868, self.PS)}
+            for i in range(6):          # conteneurs distincts : dernier octet de la partie virtuelle
+                contenus[f"f{i}.dat"] = self.PS[:0x2F] + bytes([i]) + self.PS[0x30:]
+            for nom, octets in contenus.items():
+                with open(os.path.join(d, "jeu", nom), "wb") as f:
+                    f.write(octets)
+            with open(os.path.join(d, "image"), "wb") as f:
+                f.write(bytes(64))
+            seul, texte = self.balaye(d, "4D5308ED")
+            self.assertIn("1 paquets d'un autre titre ecartes", texte)
+            self.assertEqual(len(seul), 6)      # a.bin et f0.dat portent le meme conteneur
+            tout, texte = self.balaye(d)        # sans title ID : le paquet est balaye comme avant, meme conteneur que a.bin
+            self.assertEqual(tout, seul)
+            self.assertNotIn("ecartes", texte)
+            with mock.patch.object(ss.os, "cpu_count", return_value=1):     # un seul coeur : sans processus, memes resultats
+                chemins = [os.path.join(d, "jeu", n) for n in sorted(contenus)]
+                self.assertEqual([len(r[2]) for r in ss.scan_files(chemins, 0x4D5308ED)], [1, 0, 1, 1, 1, 1, 1, 1, 0])
 
 
 class MicrocodeBrut(unittest.TestCase):
