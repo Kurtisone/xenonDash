@@ -74,6 +74,7 @@
 #include "gpu_stream.h"
 #include "nui_commands.h"
 #include "pm4_reader.h"
+#include "runtime_translate.h"
 #include "xd_mode.generated.h"
 #include <runtime/kernel/xboxkrnl/threading.h>
 
@@ -360,8 +361,14 @@ struct ShaderObject {
 std::mutex g_shader_mutex;
 std::unordered_map<uint32_t, ShaderObject> g_objects;
 std::unordered_map<uint64_t, std::vector<uint8_t>> g_containers;  // cle -> conteneur (virtuel + physique), copie
-std::unordered_set<uint64_t> g_known;                              // cles du cache de shaders
+std::unordered_set<uint64_t> g_known;                              // cles du cache de shaders, et traduits pendant la partie
+std::mutex g_known_mutex;                                          // g_known grandit pendant la partie (jamais pris avec un autre dedans)
 std::unordered_set<uint64_t> g_missing_logged;
+
+bool Known(uint64_t key) {
+  std::lock_guard<std::mutex> lock(g_known_mutex);
+  return g_known.count(key) != 0;
+}
 
 const uint8_t* FindShaderContainer(uint64_t key) {
   std::lock_guard<std::mutex> lock(g_shader_mutex);
@@ -390,6 +397,27 @@ void DumpMissingShader(uint64_t hash, bool pixel, const uint8_t* data, size_t si
   else std::filesystem::remove(part, ec);
 }
 
+
+// Shader absent du cache : traduit tout de suite (runtime_translate.h) ; faux si ce n'est pas possible (le dessin sera saute, le
+// microcode garde pour la reconstruction, comme avant).
+bool TranslateNow(uint64_t key, bool pixel, const std::vector<uint8_t>& container) {
+  if (!g_core || !xd_translate::Available()) return false;
+  std::vector<uint8_t> spirv;
+  const bool ok = xd_translate::Translate(key, container, spirv);
+  static std::atomic<uint32_t> translated{0}, refused{0};
+  const uint32_t n = ++(ok ? translated : refused);
+  if (n == 1)   // stderr : repris par le journal de session du Dashboard (journal du jeu : bin/logs)
+    std::fprintf(stderr, "[ngpu] shader %016llX %s\n", static_cast<unsigned long long>(key),
+                 ok ? "compile par le jeu : traduit pendant la partie" : "absent du cache : traduction pendant la partie refusee");
+  if (!ok) return false;
+  g_core->shaders().AddBlob(key, std::move(spirv));
+  {
+    std::lock_guard<std::mutex> lock(g_known_mutex);
+    g_known.insert(key);
+  }
+  if (n <= 10 || n % 50 == 0) RTLOG_INFO("native_gpu: {} shader {:016X} traduit pendant la partie ({} au total)", pixel ? "pixel" : "vertex", key, n);
+  return true;
+}
 
 // ---- microcode : cle sans les lectures de sommets ----
 // D3D reecrit les instructions vfetch d'un vertex shader quand il le charge (registres, swizzles, constante de fetch) : le microcode que voit le
@@ -441,7 +469,6 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
     return;
   }
   const uint64_t hash = XXH3_64bits(base + microcode, size);
-  const bool known = g_known.count(hash) != 0;
   // conteneur complet (partie virtuelle puis partie physique) : copie contigue, quelle que soit la disposition en memoire du jeu
   const auto whole = [&] {
     std::vector<uint8_t> out(base + container, base + container + virtual_size);
@@ -449,6 +476,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
     out.insert(out.end(), phys, phys + physical_size);
     return out;
   };
+  const bool known = Known(hash) || TranslateNow(hash, pixel, whole());   // hors de g_shader_mutex : le fil de rendu le prend
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   g_objects[object] = {known ? hash : 0, physical_size, RT_LOAD_U32(shader), size / 4};
   const bool nui = XdNuiShaderKnown(hash);   // aussi traduit pour les tampons de commandes de la NUI (nui_front.cpp)
@@ -2009,7 +2037,7 @@ std::set<std::pair<uint64_t, uint64_t>> g_sink_pairs;
 uint64_t SinkKey(const uint32_t* ucode, uint32_t dwords, bool vertex, bool* via_mask) {
   const std::vector<uint8_t> bytes = UcodeBytes(ucode, dwords);
   const uint64_t direct = XXH3_64bits(bytes.data(), bytes.size());
-  if (g_known.count(direct) || !vertex) return direct;
+  if (Known(direct) || !vertex) return direct;
   std::lock_guard<std::mutex> lock(g_shader_mutex);
   const auto it = g_vs_masked.find(MaskedUcodeKey(bytes));
   if (it == g_vs_masked.end()) return direct;
@@ -2032,7 +2060,7 @@ bool OnNativeCommand(const runtime::graphics::NativeCommandEvent& event, void*) 
   const uint64_t vs = event.vs_ucode ? SinkKey(event.vs_ucode, event.vs_dwords, true, &via_mask) : 0;
   const uint64_t ps = event.ps_ucode ? SinkKey(event.ps_ucode, event.ps_dwords, false, &via_mask) : 0;
   if (via_mask) ++g_sink.via_mask;
-  const bool vs_known = vs && g_known.count(vs), ps_known = ps && g_known.count(ps);
+  const bool vs_known = vs && Known(vs), ps_known = ps && Known(ps);
   if (!vs_known) ++g_sink.unknown_vs;
   if (event.ps_ucode && !ps_known) ++g_sink.unknown_ps;
   if (vs_known && (!event.ps_ucode || ps_known)) ++g_sink.known_both;
@@ -2060,12 +2088,12 @@ void InstallCommandSink() {
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known) {
   const uint64_t direct = XXH3_64bits(ucode_be, size_t(dwords) * 4);
   uint64_t key = direct;
-  if (!g_known.count(direct) && vertex) {
+  if (!Known(direct) && vertex) {
     std::lock_guard<std::mutex> lock(g_shader_mutex);
     const auto it = g_vs_masked.find(MaskedUcodeKey(std::vector<uint8_t>(ucode_be, ucode_be + size_t(dwords) * 4)));
     if (it != g_vs_masked.end()) key = it->second;
   }
-  *known = g_known.count(key) != 0;
+  *known = Known(key);
   return key;
 }
 
@@ -2104,13 +2132,11 @@ void XdFrontGuestWritten(uint32_t address, uint32_t size) {
 }
 
 void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container) {
-  bool known;
   {
     std::lock_guard<std::mutex> lock(g_shader_mutex);
     if (!g_containers.emplace(key, container).second) return;   // deja vu
-    known = g_known.count(key) != 0;
   }
-  if (!known) {
+  if (!Known(key) && !TranslateNow(key, !vertex, container)) {
     RTLOG_WARN("native_gpu: inline {} shader {:016X} not in the shader cache : synthetic container written to {}", vertex ? "vertex" : "pixel", key,
                 xd_profile::kMissingShaderDir);
     DumpMissingShader(key, !vertex, container.data(), container.size());
@@ -2169,13 +2195,13 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   if (!g_renderer) return;
   static std::atomic<uint64_t> skipped{0}, drawn{0};
   const uint32_t mode = d.regs[0x2208] & 7;   // RB_MODECONTROL : 4 couleur + profondeur, 5 profondeur seule
-  if ((mode != 4 && mode != 5) || !d.vs_key || !g_known.count(d.vs_key) || (mode == 4 && d.ps_key && !g_known.count(d.ps_key))) {
+  if ((mode != 4 && mode != 5) || !d.vs_key || !Known(d.vs_key) || (mode == 4 && d.ps_key && !Known(d.ps_key))) {
     static std::mutex pair_mu; static std::set<std::tuple<uint64_t, uint64_t, uint32_t>> pairs;
     {
       std::lock_guard<std::mutex> lk(pair_mu);
       if (pairs.size() < 60 && pairs.emplace(d.vs_key, d.ps_key, mode).second)
-        RTLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && g_known.count(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
-                    d.ps_key && g_known.count(d.ps_key) ? "connu" : "absent du cache");
+        RTLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && Known(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
+                    d.ps_key && Known(d.ps_key) ? "connu" : "absent du cache");
     }
     if (++skipped % 20000 == 1) RTLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;

@@ -6,12 +6,19 @@
 // l'adresse fautive, le fil et la pile hôte (backtrace_symbols_fd : symboles exportés, sinon module+décalage, à résoudre avec
 // addr2line sur le binaire non dépouillé), puis on rétablit l'action par défaut et on relève le signal (code de sortie inchangé).
 // Rien n'est alloué dans le gestionnaire (backtrace() est préchargé au démarrage). DASH_CRASH_TRACE=0 : désactivé.
+//
+// SIGQUIT : relevé à la demande des piles hôtes de TOUS les fils (gel), le processus continue. Le veilleur de tools/appimage/AppRun
+// l'envoie quand le journal du Dashboard ne bouge plus ; à la main : `kill -QUIT <pid>`.
 
 #include <execinfo.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -92,6 +99,72 @@ void OnFatal(int sig, siginfo_t* info, void* /*uctx*/) {
   raise(sig);
 }
 
+// Piles à la demande. Signal temps réel libre (le runtime prend SIGRTMIN + n, runtime/src/core/threading_posix.cpp).
+int DumpSignal() { return SIGRTMAX - 2; }
+int g_dumped = 0;   // fil interrogé : pile écrite
+int g_dumping = 0;  // un seul relevé à la fois
+
+void DumpSelf() {
+  char name[17] = {};
+  prctl(PR_GET_NAME, name);
+  PutStr("*** fil ");
+  PutDec(static_cast<long>(syscall(SYS_gettid)));
+  PutStr(" (");
+  PutStr(name);
+  PutStr(")\n");
+  void* frames[48];
+  const int n = backtrace(frames, 48);
+  backtrace_symbols_fd(frames, n, 2);
+}
+
+void OnThreadDump(int) {
+  const int e = errno;
+  DumpSelf();
+  __atomic_store_n(&g_dumped, 1, __ATOMIC_SEQ_CST);
+  errno = e;
+}
+
+// Le fil qui reçoit SIGQUIT écrit sa pile puis fait écrire la sienne à chaque autre fil, l'un après l'autre (200 ms au plus : un fil
+// en attente non interruptible ne répond pas). Appels système seuls : un fil gelé peut tenir le verrou de malloc ou du journal.
+void OnQuit(int) {
+  if (__atomic_exchange_n(&g_dumping, 1, __ATOMIC_SEQ_CST)) return;
+  const int e = errno;
+  const long pid = getpid(), self = static_cast<long>(syscall(SYS_gettid));
+  PutStr("\n*** XenonDash : piles hôtes de tous les fils (SIGQUIT)\n");
+  DumpSelf();
+  const int dir = open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  alignas(8) char buf[1024];
+  struct Entry {  // linux_dirent64
+    uint64_t ino;
+    int64_t off;
+    unsigned short reclen;
+    unsigned char type;
+    char name[1];
+  };
+  for (long n; dir >= 0 && (n = syscall(SYS_getdents64, dir, buf, sizeof(buf))) > 0;) {
+    for (long pos = 0; pos < n;) {
+      const Entry* d = reinterpret_cast<const Entry*>(buf + pos);
+      pos += d->reclen;
+      long tid = 0;
+      for (const char* c = d->name; *c >= '0' && *c <= '9'; ++c) tid = tid * 10 + (*c - '0');
+      if (!tid || tid == self) continue;
+      __atomic_store_n(&g_dumped, 0, __ATOMIC_SEQ_CST);
+      if (syscall(SYS_tgkill, pid, tid, DumpSignal()) != 0) continue;  // fil fini entre-temps
+      const timespec ms{0, 1000000};
+      for (int i = 0; i < 200 && !__atomic_load_n(&g_dumped, __ATOMIC_SEQ_CST); ++i) nanosleep(&ms, nullptr);
+      if (!__atomic_load_n(&g_dumped, __ATOMIC_SEQ_CST)) {
+        PutStr("*** fil ");
+        PutDec(tid);
+        PutStr(" : pas de réponse\n");
+      }
+    }
+  }
+  if (dir >= 0) close(dir);
+  PutStr("*** fin des piles (addr2line -e <binaire> <décalage> pour les adresses sans nom)\n");
+  __atomic_store_n(&g_dumping, 0, __ATOMIC_SEQ_CST);
+  errno = e;
+}
+
 __attribute__((constructor)) void InstallCrashTrace() {
   const char* off = std::getenv("DASH_CRASH_TRACE");
   if (off && off[0] == '0') return;
@@ -111,6 +184,15 @@ __attribute__((constructor)) void InstallCrashTrace() {
   sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&sa.sa_mask);
   for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
+  // Relevé des piles : appels interrompus repris (SA_RESTART), le processus n'en voit rien.
+  struct sigaction dump;
+  std::memset(&dump, 0, sizeof(dump));
+  dump.sa_flags = SA_RESTART | SA_ONSTACK;
+  sigemptyset(&dump.sa_mask);
+  dump.sa_handler = OnThreadDump;
+  sigaction(DumpSignal(), &dump, nullptr);
+  dump.sa_handler = OnQuit;
+  sigaction(SIGQUIT, &dump, nullptr);
 }
 
 }  // namespace

@@ -231,6 +231,25 @@ def ngpu_shaders():
     return os.environ.get("XD_NGPU_SHADERS", "1") != "0"
 
 
+def copy_runtime_translator(bin_dir):
+    """Traducteur a cote de l'executable d'un jeu generique (games/_generic/native/runtime_translate.h) : les shaders qu'un titre
+    compile a l'execution (Trials HD) sont traduits pendant la partie. Copie, pas lien : le montage de l'AppImage a disparu quand le
+    jeu tourne. Sans l'extension native (XD_NGPU_SHADERS=0, comparaison), rien."""
+    if not ngpu_shaders():
+        return
+    here = os.path.dirname(XENOSRECOMP)
+    dxc = os.path.join(here, "libdxcompiler.so")     # AppImage : a cote du binaire ; depot : thirdparty/dxc-bin
+    if not os.path.isfile(dxc):
+        dxc = os.path.join(XENOSRECOMP_DIR, "thirdparty", "dxc-bin", "lib", "x64", "libdxcompiler.so")
+    files = (XENOSRECOMP, dxc, os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h"))
+    missing = [f for f in files if not os.path.isfile(f)]
+    if missing:
+        log(f"AVERTISSEMENT : traducteur de shaders incomplet ({', '.join(missing)}) : shaders manques traduits a la reconstruction seulement")
+        return
+    for f in files:
+        shutil.copy(f, bin_dir)
+
+
 def xenosrecomp_id():
     h = hashlib.sha256(b"ngpu" if ngpu_shaders() else b"")   # le mode de traduction compte : le changer retraduit et recompile
     common = os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")   # lu par XenosRecomp a l'execution
@@ -1163,6 +1182,8 @@ class Build:
                     shutil.copy(os.path.join(libs, f), bin_dir)
                     n += 1
             log(f"{n} modules de XAM recompiles copies depuis {libs}")
+        if self.mode == "generic":
+            copy_runtime_translator(bin_dir)
         portable_bin(bin_dir)
 
     # -- orchestration

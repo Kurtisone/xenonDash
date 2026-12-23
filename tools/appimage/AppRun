@@ -324,6 +324,40 @@ wait_builds() {
   done
 }
 
+# Veilleur de gel (Deck 23/12 : Dashboard noir et muet au retour d'un jeu, tué de l'extérieur, aucune trace). Le Dashboard journalise
+# en continu : journal immobile XENONDASH_STALL_SECONDS (15 ; 0 : pas de veilleur) -> état des fils d'après /proc (écrit directement dans
+# le journal de session) puis SIGQUIT, sur lequel common/src/crash_trace.cpp écrit les piles de tous les fils. 3 relevés au plus.
+stall_report() {
+  pid=$1
+  {
+    echo "XenonDash : aucune ligne de journal depuis $2 s ($(date +%H:%M:%S)), état du processus $pid"
+    grep -E '^(State|Threads|VmRSS|VmSwap|SigCgt)' "/proc/$pid/status"
+    grep -E '^(MemAvailable|SwapFree)' /proc/meminfo
+    for t in /proc/"$pid"/task/*; do
+      # stat : « tid (nom) état ... utime(14) stime(15) » ; le nom peut contenir des espaces
+      st=$(sed 's/^.*) //' "$t/stat" 2>/dev/null | awk '{print "état " $1 " cpu " $12 "+" $13}')
+      echo "  fil ${t##*/} « $(cat "$t/comm" 2>/dev/null) » $st wchan $(cat "$t/wchan" 2>/dev/null)"
+    done
+  } >> "$SESSION_LOG" 2>/dev/null
+  # sans gestionnaire (bit 3 de SigCgt), SIGQUIT tuerait le processus
+  case $(awk '/^SigCgt/ {print $2}' "/proc/$pid/status" 2>/dev/null) in
+    *[4567cdef]) kill -QUIT "$pid" 2>/dev/null;;
+  esac
+}
+watch_freeze() {
+  limit=${XENONDASH_STALL_SECONDS:-15} last= still=0 reports=0
+  [ "$limit" -gt 0 ] 2>/dev/null || return 0
+  while sleep 1 && kill -0 "$1" 2>/dev/null; do
+    size=$(stat -c %s "$RUNTIME_LOG" 2>/dev/null)
+    if [ "$size" != "$last" ]; then last=$size still=0; continue; fi
+    still=$((still + 1))
+    if [ "$still" = "$limit" ] && [ "$reports" -lt 3 ]; then
+      reports=$((reports + 1))
+      stall_report "$1" "$still"
+    fi
+  done
+}
+
 # Avec un journal de session : l'exécutable est un processus fils (l'AppRun reste pour noter son code de sortie, un éventuel
 # signal, et ajouter le journal du runtime au journal de session) ; sans journal : exec comme avant, journal du runtime dans $2.
 run_main() {
@@ -333,6 +367,8 @@ run_main() {
   fi
   "$exe" --log_file="$RUNTIME_LOG" --log_flush_interval=1 "$@" &
   CHILD=$!
+  watch_freeze "$CHILD" &
+  WATCH=$!
   trap 'kill -TERM $CHILD 2>/dev/null' TERM HUP
   trap ':' INT
   if [ "$DIAG" = 1 ]; then
@@ -349,6 +385,7 @@ run_main() {
   rc=0
   while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD"; rc=$?; done
   wait "$CHILD" 2>/dev/null; r2=$?; [ "$r2" != 127 ] && rc=$r2
+  kill "$WATCH" 2>/dev/null
   if [ "$rc" = 127 ]; then  # bibliothèque absente : les nommer (NixOS n'a ni /usr/lib ni ldconfig)
     miss=$(ldd "$exe" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
     [ -n "$miss" ] && echo "XenonDash : bibliothèques de l'hôte introuvables : $miss"

@@ -21,6 +21,8 @@ class DashAppBase : public runtime::RuntimeApp {
               runtime::PPCImageInfo ppc_info, std::string xex_name)
       : runtime::RuntimeApp(ctx, app_name, ppc_info), xex_name_(std::move(xex_name)) {}
 
+  // Titre de la fenêtre, sans l'étiquette du runtime (version et type de construction : au journal). Aussi pour les éditeurs.
+  std::string GetWindowTitle() const override { return "XenonDash"; }
 
  protected:
   void OnPreSetup(runtime::RuntimeConfig& config) override;
