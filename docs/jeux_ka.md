@@ -9,6 +9,15 @@ Unreal Engine 3 (5860, game package « Springfield »), Scaleform UI, CRI Mana v
 - `D3DRESOLVE_EXPONENTBIAS`: UE3 scene resolved at 2^-3 → applied to color resolves (else image 8x too bright).
 - Null pixel shader = depth-only draw (UE3 prepass), no color written.
 - `GpuLoadVertexShaderConstantF4` (`82C36328`, `LOAD_ALU_CONSTANT`): bones read from memory by the GPU, device shadow not written → copied to the shadow at the call, last write wins.
+- Occlusion queries (`query_front.cpp`): every query answered « visible ». Unanswered → UE3 stops animating the skeleton after 1 s (avatar frozen). ? cost: no culling.
+- VS samplers: avatars read a per-bone colour texture (fetch constant 16) → `ngpu_core.md` « VTF ».
+- Normals/tangents = `k_8_8_8_8` unsigned **integer** (num_format 1), shader does `/127.5 - 1`, 4th byte = binormal sign → `SPEC_CONSTANT_BYTE_NORMAL`. Read as 0..1: all normals (-1 -1 -1) = dark balls, wrong light everywhere.
+- Instanced foliage: vfetch index computed in `r0` (`r0.w` instance, `r0.z` mesh vertex; `c10` = 1/vertices, `c11` = vertices) → `vertex_index.h`. Read as vertex inputs: black fans over the river. ~160 of 2330 VS use such an index.
+- Depth read as float: scene `k_24_8_FLOAT` 1280x720, shadow maps `k_24_8` 512x512, value in `.x`. Projected shadow: PS `2813891E5D0F8D8C`, lit if map depth > pixel depth. Read from the RGBA8 copy: `.x` = stencil → dark box around the raft.
+- Distortion (splashes, heat): half size at EDRAM `658`, or full size **over the scene** at `2D0` in 8_8_8_8 without clear, stencil = touched pixels, then PS `590ADD8D` copies them back in raw 2_10_10_10 and the scene goes on as 7e3 → `edram_color_bits`. Without: black frame while the splash lasts.
+- Colour textures: signs `3F` = gamma on x, y, z; shaders work in linear light, last pass applies the 1/2.2 power → `ngpu_core.md` « Texture sign 3 ».
+- Meshes with one UV set: other TEXCOORDs read the same words → `convertOnce` (banner « JUMP TO START » transposed, scrambled crates and rocks before).
+- UE3 effect shaders in containers without constant table → `scan_shaders.py` `bare_container` (150 missing at first play before).
 - Missing texts: texture watch lost (`xmemory.cpp`: page protection + watch now under one lock).
 
 ## Videos: frame lost by CRI Mana
@@ -21,6 +30,12 @@ Decoder (`82F54BC0`, role `CriMvDecodeFrame` `82F55B50`): +60 queue, +80 referen
 - Game copy of the skeleton frame `83AD1C90`, filter `82A55830`.
 - Hand cursor `83A385D8/DC` (left x,y), `83A385E4/E8` (right), [-1,1], y up. Pad: only X/Y act on the hand buttons.
 - Introduction = `Adventures101.usm` → `StartCalibration` (`SpringfieldCalibration2D`) → activities. Rallyball = `MiniPong.*` (`PongBall.Tick`; contact = native physics; `MiniPongPawn.AuthBallPawnHit` ends the service).
+
+## Bench results (RADV Renoir under `tools/radv.py`, steered sensor, 23/12)
+
+- Finished: Rallyball (58, bronze), Reflex Ridge « Cruiser » (77, bronze), River Rush « Bouncing Brook » (12, bronze). Adventures: intro video + 1st challenge starts.
+- Skeletons seen by the game: ~18 new/s in River Rush (13.5 before `split_draws`), up to 25 in menus; ~43 FPS in River Rush. ✗ real sensor, ✗ Deck.
+- Storage: `XamShowNuiDeviceSelectorUI` (ord. 1136) answers device 1 at once. ~2 sessions in 40: « NO STORAGE DEVICE » box, YES fails again; cause ? → log `[stockage]` (arguments, return, result, extended error).
 
 ## UE3 in memory (reading objects/scripts)
 

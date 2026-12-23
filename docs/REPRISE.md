@@ -1,7 +1,8 @@
 # Resume
 
-## State (2026-12-22)
+## State (2026-12-23)
 
+- 23/12 Kinect Adventures! ✓ playable end to end on bench with a steered player: Rallyball, Reflex Ridge, River Rush finished, rendering fixed (normals, instanced foliage, projected shadow, distortion, video freeze, player lost for good) → `jeux_ka.md`. Next: new AppImage, Deck with a real player (installed KA rebuilds itself: translator + renderer changed); read `[stockage]` if « NO STORAGE DEVICE » appears; Tuner « Head not detected » to retry (floor plane NaN fixed, `kinect_skeleton.md` CAUSE 17).
 - 22/12 general review (translator, runtime, tools, Dashboard layer). ⚠ AppImage of 20/12 = no skeleton tracking (`kinect_skeleton.md` CAUSE 12, fixed, bench ✓) → new AppImage needed. ✗ Deck: skeleton tracking, Region, 1st language change (→ restart, accounts kept), Guide button closes the Guide, F6 (library rescan, `bind_rescan_games`), Kinect picture after a USB drop, account restore after editor/game (no more 4 s sleep), avatar shadows + Kinect frame of the menu (`cexec`, co-issue: `xenosrecomp/ORIGIN.md` 0018), Guide/box frame rate, game pacing (queue wake-up), 1st Play of a disc image (extraction = build step), profile/save deletion (now real, `xam_services.md`). Update side effects, once: shaders regenerated (`SHADER_VERSION` 6), installed games recompiled, network settings reset (`xam_swap_reseau.md`). ⚠ bench snapshot `work/banc/refs/2.0.13604.0/donnees` still v5 → `tools/xd banc shaders` before `--suite`.
 - 18/12: `runtime/` = independent fork (origin: `NOTICE`), fully renamed (namespace `runtime::`, sub-ns `exec`, macros `RT_*`, `RUNTIME_*` options, `bin/runtime`, `libruntime`; CMake `runtime::cli` tool / `runtime::runtime` lib); Linux x86-64 + Vulkan only (D3D12, Windows/macOS/Android code, moltenvk/vulkan-loader removed), Tracy OFF default. ⚠ generated code / stage from before the rename is stale: `tools/xd build` regenerates; old `out/runtime` fingerprints invalid.
 - AppImage `out/appimage/XenonDash-Kinect.AppImage` (copy `~/XenonDash/`, `tools/xd appimage`; native, XAM + avatar editor recompiled); validated Deck 27/11, later fixes dated → `historique/reprise-2026-12.md`.
@@ -37,7 +38,7 @@ Open (order):
 4. OOBE FIRSTUSE: keys ✓ bench 11/12 (Continue disabled until 3 random avatars load: `XeKeysGetConsoleID` zeros = local avatar w/o XUID → fix lr-guarded); A → Network → Internet Connection. Avatars ✓ (BeginTiling clear). Kinect steps ✓ bench (NuiTroubleshooter.lex → NuiFirstUse "First, stand up" → Tuner → "Wave"); open: wave on real sensor (Deck), `dash.firstuse.xex` ∉ OOBE (Welcome slot, Hub Full) → `kinect_ui.md` "OOBE".
 5. Deck feedback 6/12 (KA recompiled every launch, Hub tiles, audio calibration) → `PLAN.md`; read Deck log before any hypothesis.
 6. 14/12 (`wt-kinect30`): audio calibration fixed (navigation flag was duplicated in `libdash_xam`); 10 more modules; buffers 14.2 → 11.4 ms. ✓ 30.0 skeletons/s on bench 15/12 (8.2 ms/buffer, `NOWSI=120`; 22.5/s at 45 Hz) → `kinect_skeleton.md`; Deck ?. ✗ Deck 60 fps under Kinect load (41 seen in log `212757`), unmeasured here.
-7. Hand cursor: bench shows only the resting icon (Guide, home); raised-hand cursor not reproduced, no recording has that gesture → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
+7. Hand cursor: bench shows only the resting icon (Guide, home); raised hand exists in recordings (rec5 images ~300, 1080, 1790; rec6 240-480), cursor in the Dashboard ✗ judged on them; wave → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
 8. Mic: frames reach XAM normally in Deck logs 14/12; voice was off part of the evening (XConfig 7/0x000C=4) → retest, log line `crêtes`.
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)

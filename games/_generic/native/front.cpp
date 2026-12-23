@@ -1963,6 +1963,8 @@ void XdFrontStart(runtime::Runtime* runtime) {
   profile.scene_pitch_max = xd_profile::kScenePitchMax;
   profile.msaa_grid = true;
   profile.edram_color_bits = true;
+  const char* split = std::getenv("DASH_NGPU_SPLIT");   // mesure : dessins par soumission, 0 = une seule par image
+  profile.split_draws = split ? uint32_t(std::atoi(split)) : XdNuiPresent() ? 100 : 0;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
     RTLOG_ERROR("native_gpu: core initialization failed: {}", error);

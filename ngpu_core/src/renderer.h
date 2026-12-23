@@ -283,6 +283,7 @@ class Renderer {
     std::unordered_map<uint32_t, std::pair<std::unique_ptr<plume::RenderTextureView>, uint32_t>>
         swizzled_views;
     uint32_t resolved_size = 0;  // the guest memory a resolve writes
+    bool linear_stored = false;     // copy of an 8_8_8_8_GAMMA target: linear values where the hardware has the gamma curve
     uint32_t pm4_guest_format = 0;  // resolved textures kept by KeepResolved: the guest texture format they stand for (0: any fetch)
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
@@ -333,6 +334,7 @@ class Renderer {
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
+  uint32_t draws_since_submit_ = 0;
   bool keep_edram_color_ = false;  // DrawCall::keep_edram_color du dessin en cours
   bool msaa_grid_ = false;  // PM4 : 4x MSAA = grille d'echantillons (MsaaGrid)
   float MsaaGrid(const xenos::DeviceState& state) const;
@@ -344,6 +346,8 @@ class Renderer {
   void Transition(plume::RenderTexture* texture, plume::RenderTextureLayout layout);
   void SetTargets(plume::RenderTexture* color, plume::RenderTexture* depth);
   void SubmitAndWait();  // soumet la liste en cours, attend, puis la reprend (etat lie a refaire)
+  void SubmitPart();     // soumet la liste en cours sans attendre et continue l'image dans une autre (Profile::split_draws)
+  void ForgetBoundState();
   double submit_wait_ms_ = 0;
   uint64_t submit_waits_ = 0;
   void SetTargetsMrt(plume::RenderTexture* const* colors, uint32_t count, plume::RenderTexture* depth);
@@ -390,6 +394,8 @@ class Renderer {
     std::unique_ptr<plume::RenderBuffer> upload;  // per-frame uploads
     uint8_t* upload_memory = nullptr;             // mapped once, at creation
     bool pending = false;
+    std::vector<std::unique_ptr<plume::RenderCommandList>> parts;  // listes suivantes de l'image (SubmitPart)
+    size_t parts_used = 0;
     // Released once the frame has completed.
     std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers;
     std::vector<std::unique_ptr<plume::RenderTexture>> retired_textures;

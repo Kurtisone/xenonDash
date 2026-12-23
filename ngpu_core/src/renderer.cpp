@@ -227,6 +227,18 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
   }
 }
 
+// Composantes lues par le shader (bit 0 = x) dont le signe est gamma, apres la permutation de la fetch constant.
+static uint32_t GammaComponents(const xenos::TextureFetch& t) {
+  static const bool off = getenv("DASH_NGPU_NOTEXGAMMA") != nullptr;  // comparaison A/B
+  uint32_t components = 0;
+  if (off || t.is_integer) return 0;
+  for (uint32_t c = 0; c < 4; ++c) {
+    const uint32_t source = (t.swizzle >> (3 * c)) & 7;
+    if (source < 4 && ((t.signs >> (2 * source)) & 3) == 3) components |= 1u << c;
+  }
+  return components;
+}
+
 // Texture lue en entiers (num_format 1) ou mise a l'echelle (exp_adjust) : formats 8/16 bits sans equivalent hote direct, convertis
 // au chargement en flottants 32 bits (valeur entiere brute, ou normalisee, fois 2^exp_adjust). Passe de classification de dashnui :
 // profondeur 16_16_16_16 en entiers (etiquette du joueur dans les bits bas), 01017690 = exp_adjust 11.
@@ -642,6 +654,8 @@ void Renderer::BeginFrame() {
   Frame& frame = frames_[frame_];
   WaitFrame(frame);
   commands_ = frame.commands.get();
+  frame.parts_used = 0;
+  draws_since_submit_ = 0;
   UseUploadBuffer(frame.upload.get(), frame.upload_memory, kUploadSize);
   commands_->begin();
   if (static const bool prof = std::getenv("DASH_NGPU_GPUPROF") != nullptr; prof) {
@@ -1984,7 +1998,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
       // must not get an old frame. Clear them, as the tiled path does.
       std::vector<RenderRect> stale, moved;
       Texture* source = nullptr;  // color surface with the same layout: its bits are kept
-      const bool keepBits = profile_.edram_color_bits && !mrt_bound_ && !wide;
+      const bool keepBits = profile_.edram_color_bits && !keep_edram_color_ && !mrt_bound_ && !wide;
       tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t column, uint32_t row, uint32_t w, uint32_t h) {
         const Texture* owner = edram_owners_[tile];
         if (!owner || owner == &color || owner == &depth) return;
@@ -2434,6 +2448,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   }
   Texture& dest = resolved_[address];
   dest.pm4_guest_format = 0;
+  dest.linear_stored = !depth && ((call.state.Reg(xenos::reg::RB_COLOR_INFO) >> 16) & 0xF) == 1;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
     ++texture_generation_;
     if (dest.texture) RetireResolved(dest);
@@ -2698,6 +2713,7 @@ void Renderer::Resolve(const ResolveCall& call) {
 }
 
 void Renderer::Draw(const DrawCall& call) {
+  if (profile_.split_draws && ++draws_since_submit_ > profile_.split_draws) SubmitPart();
   GpuProfScope gpuprof(this, (call.vs_key & 0x7FFFFFFF) << 32 | uint32_t(call.ps_key));
   if (unscaled_ != call.honor_vte) last_color_ = last_depth_ = nullptr;
   keep_edram_color_ = call.keep_edram_color;
@@ -2853,6 +2869,16 @@ void Renderer::Draw(const DrawCall& call) {
   bool& packedNormals = vertexLayout.packed_normals;
   bool& halfNormals = vertexLayout.half_normals;
   bool& byteNormals = vertexLayout.byte_normals;
+  // Conversion d'un mot du flux, une seule fois : plusieurs elements peuvent lire les memes octets (Unreal Engine 3 fait pointer les jeux
+  // de coordonnees absents d'un maillage sur le dernier present ; deux echanges de demi-mots s'annulaient : U et V transposes).
+  const auto convertOnce = [&](std::vector<std::pair<uint32_t, uint32_t>>& list, uint32_t offset, uint32_t value) {
+    for (const auto& [at, present] : list) {
+      if (at != offset) continue;
+      if (present != value) ++stats_["vertex word read by two elements in different ways"];
+      return;
+    }
+    list.emplace_back(offset, value);
+  };
   if (freshLayout) for (const Shader::Element& element : vs->elements) {
     // D3D relinks the vertex fetches it loads: registers may move between
     // fetch instructions, and swizzles change (x and y swapped for its 16-bit
@@ -2981,10 +3007,10 @@ void Renderer::Draw(const DrawCall& call) {
     }
     if (raw && !bytes && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) {
       // bit 0 : signe ; bit 1 : source 2_10_10_10 (10 bits par composante, alpha 2 bits ignore) au lieu de 8_8_8_8
-      packed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | (fetch.format == xenos::k_2_10_10_10 ? 2u : 0u));
+      convertOnce(packed[slot], uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | (fetch.format == xenos::k_2_10_10_10 ? 2u : 0u));
     }
     if (fetch.format == xenos::k_10_11_11 && !raw) {
-      narrowed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
+      convertOnce(narrowed[slot], uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
     }
     if (!raw) {
       const uint32_t components = fetch.format == xenos::k_32_FLOAT           ? 1
@@ -3006,12 +3032,13 @@ void Renderer::Draw(const DrawCall& call) {
         changed |= r != c;
       }
       if (valid && changed)
-        halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), kComponentPermutation | source[0] | source[1] << 3 | source[2] << 6 | source[3] << 9);
+        convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), kComponentPermutation | source[0] | source[1] << 3 | source[2] << 6 | source[3] << 9);
     }
     if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
-      halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 1);
+      convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), 1);
     } else if (fetch.format == xenos::k_16_16_16_16 || fetch.format == xenos::k_16_16_16_16_FLOAT) {
-      halfSwaps[slot].emplace_back(uint32_t(fetch.offset * 4), 2);
+      convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), 1);   // un mot a la fois : un autre element peut n'en lire qu'un
+      convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4 + 4), 1);
     }
     if (static const char* vk = getenv("DASH_NGPU_VTXLOG"); vk && call.vs_key == strtoull(vk, nullptr, 16)) {  // diagnostic : format et premiers sommets d'un VS (cle hexa)
       static int logged = 0;
@@ -3436,7 +3463,7 @@ void Renderer::Draw(const DrawCall& call) {
     for (uint32_t slot = 0; slot < 20; ++slot) {  // 16-19 : textures des vertex shaders
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
       if (t.valid) {
-        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s%s%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "", t.is_signed ? " sg" : "", t.is_integer ? " int" : "");
+        fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s%s%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "", t.is_signed ? " sg" : (t.signs & 0x3F) == 0x3F ? " gamma" : t.signs ? " signes?" : "", t.is_integer ? " int" : "");
         if (t.exp_adjust) fprintf(stderr, " e%d", t.exp_adjust);
         if (getenv("DASH_NGPU_DRAWTEX_NZ")) {  // debugging: share of non-zero 32-bit words of the guest memory behind the texture (sampled)
           const uint32_t size = xenos::TextureByteSize(t);
@@ -3492,6 +3519,8 @@ void Renderer::Draw(const DrawCall& call) {
     const bool resolved_usable =
         resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
+    // Cible 8_8_8_8_GAMMA : le materiel y ecrit la courbe gamma, l'hote garde la valeur lineaire ; rien a convertir a la lecture.
+    const bool linear_stored = (color_copy_usable || resolved_usable) && resolved != resolved_.end() && resolved->second.linear_stored;
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
     const bool depth_fetch = t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23);
     if (depth_fetch) depth_fetched_ = true;
@@ -3523,6 +3552,12 @@ void Renderer::Draw(const DrawCall& call) {
        : texture->dimension == 2 ? t3d
                                  : t2d)[slot] = texture->index;
     }
+    if (const uint32_t gamma = GammaComponents(t); gamma && !linear_stored) {
+      (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot] |= gamma << 28;  // xeGammaToLinear (shader_common.h)
+    } else if (linear_stored && !gamma) {
+      ++stats_["8_8_8_8_GAMMA target read without the gamma sign"];
+    }
+    if (t.signs != 0 && t.signs != 0x55 && (t.signs & 0x3F) != 0x3F) ++stats_["texture signs " + std::to_string(t.signs) + " format " + std::to_string(t.format)];
     tsamp[slot] = GetSampler(t);
     std::memcpy(binding.fetch, fetchConstant, 24);
     binding.generation = texture_generation_;
@@ -4251,11 +4286,29 @@ void Renderer::SubmitAndWait() {
   ++submit_waits_;
   // The frame goes on in the same command list: what a render pass had bound has to be bound again.
   commands_->begin();
+  ForgetBoundState();
+}
+
+void Renderer::ForgetBoundState() {
+  draws_since_submit_ = 0;
   current_targets_ = {};
   mrt_bound_ = false;
   main_layout_bound_ = false;
   bound_pipeline_ = nullptr;
   has_bound_viewport_ = has_bound_bias_ = false;
+}
+
+void Renderer::SubmitPart() {
+  Frame& frame = frames_[frame_];
+  commands_->end();
+  const RenderCommandList* lists[] = {commands_};
+  // Sans barriere de fin propre : celle de l'image (EndFrame) couvre tout ce qui a ete soumis avant elle sur la file.
+  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+  if (frame.parts_used == frame.parts.size()) frame.parts.push_back(queue_->createCommandList());
+  commands_ = frame.parts[frame.parts_used++].get();
+  commands_->begin();
+  ForgetBoundState();
+  ++stats_["frame parts submitted early"];
 }
 
 uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {

@@ -79,6 +79,14 @@ bool XdNuiShaderKnown(uint64_t key) {
 #endif
 }
 
+bool XdNuiPresent() {
+#ifdef XD_NUI_SHADERS
+  return true;
+#else
+  return false;
+#endif
+}
+
 namespace {
 
 std::mutex g_mutex;   // un tampon a la fois : le moteur n'a qu'un fil

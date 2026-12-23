@@ -218,6 +218,7 @@ struct TextureFetch {
   uint32_t mag_filter, min_filter, mip_filter, aniso_filter;
   float lod_bias;
   bool is_signed;     // all components signed
+  uint32_t signs;     // TextureSign par composante memoire (2 bits chacune) : 0 non signe, 1 signe, 2 non signe biaise, 3 gamma
   bool is_integer;    // num_format (dword 3 bit 0) : 1 = valeurs entieres brutes, pas normalisees
   int32_t exp_adjust; // dword 3 bits 13-18 (signe) : valeur lue multipliee par 2^exp_adjust
   uint32_t mip_address;  // physical, levels >= 1 (0 = none)
@@ -231,7 +232,8 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   for (uint32_t i = 0; i < 6; ++i) d[i] = state.U32(device::kFetchConstants + 24 * slot + 4 * i);
   TextureFetch t{};
   t.valid = (d[0] & 3) == 2;
-  t.is_signed = ((d[0] >> 2) & 0xFF) == 0x55;  // TextureSign::kSigned on xyzw
+  t.signs = (d[0] >> 2) & 0xFF;
+  t.is_signed = t.signs == 0x55;  // TextureSign::kSigned on xyzw
   t.clamp[0] = (d[0] >> 10) & 7;
   t.clamp[1] = (d[0] >> 13) & 7;
   t.clamp[2] = (d[0] >> 16) & 7;

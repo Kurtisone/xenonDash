@@ -28,6 +28,10 @@ struct Profile {
   // Les bits d'une cible couleur 32 bits passent a la cible d'un autre format posee sur les memes tuiles EDRAM (au lieu de l'effacer) :
   // distorsion pleine resolution d'Unreal Engine 3, accumulee en 8_8_8_8 par-dessus la scene 7e3 que le jeu reprend ensuite.
   bool edram_color_bits = false;
+  // Nombre de dessins apres lequel la liste de commandes part au GPU sans attendre la fin de l'image (0 : une seule soumission par
+  // image). Le noyau alterne les files entre deux soumissions, jamais pendant : le suivi du joueur (autre peripherique, nui_front.cpp)
+  // attendait la fin de l'image entiere (Kinect Adventures! : 13,5 -> 18 squelettes/s, images/s inchangees, 23/12).
+  uint32_t split_draws = 0;
 
   bool IsInterface(uint64_t key) const {
     return std::find(interface_vertex_shaders.begin(), interface_vertex_shaders.end(), key) !=

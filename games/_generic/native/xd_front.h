@@ -29,6 +29,7 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
 // NuiSkeletonGetNextFrame du jeu : journal du suivi.
 void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);
 bool XdNuiShaderKnown(uint64_t key);   // cle presente dans le cache de shaders NUI
+bool XdNuiPresent();                   // jeu Kinect : shaders NUI traduits avec le jeu
 // Services de front.cpp pour nui_front.cpp.
 const uint8_t* XdFrontShaderContainer(uint64_t key);                              // conteneur du jeu (grand boutisme) ou nul
 uint64_t XdFrontMaskedShaderKey(const uint8_t* ucode_be, uint32_t dwords);        // vertex shader reecrit par D3D -> cle d'origine, 0 sinon

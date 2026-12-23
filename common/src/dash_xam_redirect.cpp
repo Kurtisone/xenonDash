@@ -1725,6 +1725,14 @@ void CallDeviceSelector(PPCFunc* fn, PPCContext& ctx, uint8_t* base) {
   fn(ctx, base);
   RTLOG_INFO("[stockage] sélecteur de périphérique (Kinect) : squelette {:X}, joueur {}, type {}, drapeaux {:08X}, {} octets -> {}", skeleton,
              user, type, flags, bytes, ctx.r3.u32);
+  if (ctx.r3.u32 != 997 && ctx.r3.u32 != 0) {
+    // Refus immédiat : 5 si XamNuiHudIsEnabled (81882C18) dit non (pas d'objet HUD, octet +80 nul, ou bit 1 du masque absent) ou si la
+    // place de l'interface (81BFCAE8) est prise ; 0x65B si le HUD refuse le squelette (81882B88).
+    const auto word = [&](uint32_t at) { return __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + at)); };
+    const uint32_t hud = word(0x81BFB4B0);
+    RTLOG_WARN("[stockage] sélecteur refusé : HUD Kinect {:08X} (actif {}, +81 = {}), masque {:08X}, place de l'interface {:X}, {:X}", hud,
+               hud ? base[hud + 80] : 0, hud ? base[hud + 81] : 0, word(0x81C2B2AC), word(0x81BFCAE8), word(0x81BFCB8C));
+  }
   if (ctx.r3.u32 == 997 && overlapped && device) {
     g_selector_device.store(device);
     g_selector_overlapped.store(overlapped);

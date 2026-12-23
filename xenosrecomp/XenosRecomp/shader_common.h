@@ -76,6 +76,24 @@ Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
 SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 
+// Indice de descripteur ecrit par l'hote : bits 0-27 = place dans le tas, bits 28-31 = composantes lues (apres permutation) de signe gamma
+// (TextureSign 3 de la fetch constant) : l'octet suit la courbe du Xenos, lineaire par morceaux (ni sRGB ni puissance 2,2 : deux
+// fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
+#define XE_HEAP_INDEX(index) ((index) & 0x0FFFFFFFu)
+
+float4 xeGammaToLinear(uint index, float4 value)
+{
+    uint components = index >> 28;
+    if (components == 0)
+        return value;
+    float4 gamma = saturate(value) * 255.0;
+    float4 slope = select(gamma >= 96.0, select(gamma >= 192.0, 8.0, 4.0), select(gamma >= 64.0, 2.0, 1.0));
+    float4 start = select(gamma >= 96.0, select(gamma >= 192.0, -1024.0, -256.0), select(gamma >= 64.0, -64.0, 0.0));
+    float4 l = gamma * slope + start;
+    l = (l + floor(l * slope / 1024.0)) / 1023.0;
+    return select((components.xxxx & uint4(1, 2, 4, 8)) != 0, l, value);
+}
+
 uint2 getTexture2DDimensions(Texture2D<float4> texture)
 {
     uint2 dimensions;
@@ -85,21 +103,21 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
 
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture)));
 }
 
 // Texture 1D : une 2D d'une rangée (tfetch2D, comme avant) ; plus large qu'une image hôte, le rendu natif la replie en
 // plusieurs rangées contiguës (largeur = rangée * rangées) : texel u * largeur + décalage, sans filtrage, borné.
 float4 tfetch1D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     uint2 dimensions = getTexture2DDimensions(texture);
     if (dimensions.y <= 1)
         return tfetch2D(resourceDescriptorIndex, samplerDescriptorIndex, texCoord, offset);
     int width = int(dimensions.x * dimensions.y);
     int texel = clamp(int(floor(texCoord.x * float(width) + offset.x)), 0, width - 1);
-    return texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0));
+    return xeGammaToLinear(resourceDescriptorIndex, texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0)));
 }
 
 #ifdef XENOS_NGPU_EXT
@@ -111,15 +129,15 @@ static const float XE_TEXEL_ROUNDING = 1.5 / 1024.0;
 
 float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset + XE_TEXEL_ROUNDING) / getTexture2DDimensions(texture));
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset + XE_TEXEL_ROUNDING) / getTexture2DDimensions(texture)));
 }
 
 // Niveau choisi par le shader (setTexLOD) ; coordonnees en texels (`denormalized`) ou normalisees. Un niveau au-dela du dernier lit zero
 // (les images d'amorce de la table de pages de Trials Fusion lisent le niveau 8 de 8 pour repartir d'un niveau vide).
 float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     uint width, height, levels;
     texture.GetDimensions(0, width, height, levels);
     if (uint(max(lod, 0.0)) >= levels)
@@ -127,26 +145,26 @@ float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, fl
     texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
     float2 dimensions = float2(width, height);
     float2 uv = denormalized ? (texCoord + offset + XE_TEXEL_ROUNDING) / dimensions : texCoord + offset / dimensions;
-    return texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod);
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod));
 }
 
 float4 tfetch1DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     uint2 dimensions = getTexture2DDimensions(texture);
     if (dimensions.y <= 1)
-        return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], float2((texCoord.x + offset.x + XE_TEXEL_ROUNDING) / float(dimensions.x), 0.5));
+        return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], float2((texCoord.x + offset.x + XE_TEXEL_ROUNDING) / float(dimensions.x), 0.5)));
     int width = int(dimensions.x * dimensions.y);
     int texel = clamp(int(floor(texCoord.x + offset.x + XE_TEXEL_ROUNDING)), 0, width - 1);
-    return texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0));
+    return xeGammaToLinear(resourceDescriptorIndex, texture.Load(int3(texel % int(dimensions.x), texel / int(dimensions.x), 0)));
 }
 
 float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
 {
-    Texture3D<float4> texture = g_Texture3DDescriptorHeap[resourceDescriptorIndex];
+    Texture3D<float4> texture = g_Texture3DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     uint width, height, depth, levels;
     texture.GetDimensions(0, width, height, depth, levels);
-    return XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + XE_TEXEL_ROUNDING) / float3(width, height, depth));
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + XE_TEXEL_ROUNDING) / float3(width, height, depth)));
 }
 
 float4 tfetch3DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
@@ -315,14 +333,14 @@ void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4
 // getCompTexLOD : niveau de detail non borne (derivees du quad), recopie dans les 4 composantes (le shader lit .x).
 float4 getLod2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     float lod = texture.CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
     return float4(lod, lod, lod, lod);
 }
 
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     return select(isnan(texCoord), 0.0, frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5));
 }
 
@@ -368,7 +386,7 @@ float h1(float a)
 
 float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
     SamplerState samplerState = g_SamplerDescriptorHeap[samplerDescriptorIndex];
     uint2 dimensions = getTexture2DDimensions(texture);
     
@@ -395,18 +413,18 @@ float4 tfetch2DBicubic(uint resourceDescriptorIndex, uint samplerDescriptorIndex
         g1(fy) * (g0x * XENOS_SAMPLE(texture, samplerState, float2(px + h0x, py + h1y) / float2(dimensions)) +
             g1x * XENOS_SAMPLE(texture, samplerState, float2(px + h1x, py + h1y) / float2(dimensions)));
 
-    return r;
+    return xeGammaToLinear(resourceDescriptorIndex, r);
 }
 
 float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
 {
-    return XENOS_SAMPLE(g_Texture3DDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(g_Texture3DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)], g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord));
 }
 
 float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, float3 offset)
 {
     uint width, height, depth, levels;
-    g_Texture3DDescriptorHeap[resourceDescriptorIndex].GetDimensions(0, width, height, depth, levels);
+    g_Texture3DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)].GetDimensions(0, width, height, depth, levels);
     return tfetch3D(resourceDescriptorIndex, samplerDescriptorIndex, texCoord + offset / float3(width, height, depth));
 }
 
@@ -418,7 +436,7 @@ struct CubeMapData
 
 float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
-    return XENOS_SAMPLE(g_TextureCubeDescriptorHeap[resourceDescriptorIndex], g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(g_TextureCubeDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)], g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]));
 }
 
 float4 tfetchR11G11B10(uint4 value)
@@ -610,7 +628,7 @@ float4 max4(float4 src0)
 
 float2 getPixelCoord(uint resourceDescriptorIndex, float2 texCoord)
 {
-    return getTexture2DDimensions(g_Texture2DDescriptorHeap[resourceDescriptorIndex]) * texCoord;
+    return getTexture2DDimensions(g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)]) * texCoord;
 }
 
 float computeMipLevel(float2 pixelCoord)
