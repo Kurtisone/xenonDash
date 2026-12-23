@@ -33,6 +33,7 @@
 
 #include "codegen_logging.h"
 #include "file_io.h"
+#include "register_liveness.h"
 #include "template_registry_internal.h"
 
 namespace {
@@ -283,6 +284,15 @@ bool CodegenWriter::write(bool force) {
     threads = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), 8);
   }
   threads = std::min(threads, std::max<size_t>(1, count / 64));
+
+  const RecompilerConfig& cfg = config();
+  if (cfg.crRegistersAsLocalVariables || cfg.ctrAsLocalVariable || cfg.xerAsLocalVariable ||
+      cfg.reservedRegisterAsLocalVariable) {
+    RegisterLiveness liveness = AnalyzeRegisterLiveness(emitCtx, functions, threads);
+    emitCtx.localizable = liveness.localizable;
+    RTCODEGEN_INFO("Registers kept in the context despite *_as_local: {}",
+                   liveness.kept.empty() ? "none" : liveness.kept);
+  }
 
   if (threads <= 1) {
     for (size_t i = 0; i < count; ++i) {

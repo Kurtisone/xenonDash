@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Moteur de recettes : identification d'une image sans l'extraire en entier, décision de reconstruire, caches abîmés, nettoyage."""
+import inspect
 import json
 import os
+import subprocess
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -46,6 +49,68 @@ class Case(tf.TmpCase):
         with mock.patch.object(rb.Build, "do_compile", compile_), steps["do_prepare"], steps["do_scaffold"], steps["do_codegen"], steps["do_shaders"]:
             rb.Build(self.iso).run()
         return b
+
+
+class ShadersDuringCodegen(Case):
+    """Les shaders se traduisent pendant le codegen : même résultat que l'un après l'autre, erreurs et durées comprises."""
+
+    def run_build(self, codegen, shaders):
+        order = []
+        none = lambda s, prog: None
+        with (mock.patch.object(rb.Build, "do_prepare", none), mock.patch.object(rb.Build, "do_scaffold", none),
+              mock.patch.object(rb.Build, "do_codegen", lambda s, prog: codegen(prog, order)),
+              mock.patch.object(rb.Build, "do_shaders", lambda s, prog: shaders(prog, order)),
+              mock.patch.object(rb.Build, "do_compile", lambda s, prog: order.append("compile"))):
+            b = rb.Build(self.iso)
+            try:
+                b.run()
+            except rb.RecipeError as e:
+                return b, order, str(e)
+        return b, order, ""
+
+    def test_already_low_priority(self):
+        """Construction lancée sous nice 15 : Linux refuse de remonter à 10, l'étape doit garder sa priorité et réussir."""
+        code = ("import os, recipe_util as u\n"
+                "n = []\n"
+                "a = u.Ahead('shaders', lambda prog: n.append(os.getpriority(os.PRIO_PROCESS, 0)))\n"
+                "a.thread.join()\n"
+                "print(n, a.error)")
+        tools = os.path.dirname(HERE)
+        for nice, want in ((0, 10), (15, 15)):
+            start = os.getpriority(os.PRIO_PROCESS, 0)
+            r = subprocess.run([sys.executable, "-c", "import os; os.nice(%d)\n%s" % (nice, code)], cwd=tools, capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "[%d] None" % max(want, min(19, start + nice)), r.stderr)
+
+    def test_overlap_then_compile(self):
+        started = threading.Event()
+
+        def codegen(prog, order):
+            self.assertTrue(started.wait(10))      # sans recouvrement, jamais leve
+            order.append("codegen")
+
+        def shaders(prog, order):
+            started.set()
+            prog.update(message="traduction")
+            prog.sub(0.5)
+            order.append("shaders")
+        b, order, err = self.run_build(codegen, shaders)
+        self.assertEqual((err, order[-1], sorted(order)), ("", "compile", ["codegen", "compile", "shaders"]))
+        self.assertIn("shaders", b.t)
+
+    def test_shader_failure_stops_before_compile(self):
+        def shaders(prog, order):
+            raise rb.RecipeError("traduction en echec")
+        b, order, err = self.run_build(lambda prog, order: order.append("codegen"), shaders)
+        self.assertEqual((order, err), (["codegen"], "traduction en echec"))
+        with open(os.path.join(b.cache, "progress.json")) as f:
+            self.assertIn("traduction en echec", json.load(f)["error"])
+
+    def test_codegen_failure_is_the_one_reported(self):
+        def codegen(prog, order):
+            raise rb.RecipeError("codegen en echec")
+        _, order, err = self.run_build(codegen, lambda prog, order: order.append("shaders"))
+        self.assertEqual(err, "codegen en echec")
+        self.assertNotIn("compile", order)
 
 
 class Source(Case):
@@ -224,6 +289,20 @@ class Empreintes(tf.TmpCase):
             self.assertEqual(rb.xam_libs_dir(), os.path.join(arbre, sortie))
             os.environ["XD_XAM_LIBS"] = self.tmp        # donné mais vide : pas de repli silencieux
             self.assertIsNone(rb.xam_libs_dir())
+
+
+class CodegenOnce(unittest.TestCase):
+    """do_codegen a déjà généré le code : la construction du jeu ne doit pas refaire une passe avant de compiler."""
+
+    def test_build_does_not_rerun_codegen(self):
+        tpl = os.path.join(rb.ROOT, "runtime", "resources", "templates", "init", "runtime_cmake.inja")
+        with open(tpl, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('option(RUNTIME_CODEGEN_IN_BUILD "Run codegen from the build when its inputs change" ON)', text)
+        guard = text.index("if(RUNTIME_CODEGEN_IN_BUILD)")
+        self.assertLess(guard, text.index("add_custom_command("))
+        self.assertIn("else()\n    add_custom_target({{ names.original }}_codegen)\nendif()", text[guard:])
+        self.assertIn('"-DRUNTIME_CODEGEN_IN_BUILD=OFF"', inspect.getsource(rb.Build.do_compile))
 
 
 if __name__ == "__main__":

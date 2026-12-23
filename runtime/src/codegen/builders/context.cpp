@@ -92,7 +92,7 @@ std::string BuilderContext::v(size_t index) {
 }
 
 std::string BuilderContext::cr(size_t index) {
-  if (config().crRegistersAsLocalVariables) {
+  if (config().crRegistersAsLocalVariables && emitCtx.localizable.cr[index]) {
     locals.cr[index] = true;
     return fmt::format("cr{}", index);
   }
@@ -100,7 +100,7 @@ std::string BuilderContext::cr(size_t index) {
 }
 
 const char* BuilderContext::ctr() {
-  if (config().ctrAsLocalVariable) {
+  if (config().ctrAsLocalVariable && emitCtx.localizable.ctr) {
     locals.ctr = true;
     return "ctr";
   }
@@ -108,7 +108,7 @@ const char* BuilderContext::ctr() {
 }
 
 const char* BuilderContext::xer() {
-  if (config().xerAsLocalVariable) {
+  if (config().xerAsLocalVariable && emitCtx.localizable.xer) {
     locals.xer = true;
     return "xer";
   }
@@ -116,7 +116,7 @@ const char* BuilderContext::xer() {
 }
 
 const char* BuilderContext::reserved() {
-  if (config().reservedRegisterAsLocalVariable) {
+  if (config().reservedRegisterAsLocalVariable && emitCtx.localizable.reserved) {
     locals.reserved = true;
     return "reserved";
   }
@@ -316,6 +316,7 @@ void BuilderContext::emit_function_call(uint32_t address) {
 
   // No pre-resolved target found - this is an error
   if (auto* targetFn = graph().getFunction(address)) {
+    emitCtx.reference(targetFn->name());
     println("\t{}(ctx, base);", targetFn->name());
     return;
   }
@@ -364,6 +365,7 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
         }
       } else {
         if (auto* targetFn = graph().getFunction(target)) {
+          emitCtx.reference(targetFn->name());
           println("\tif ({}{}.{}) {{", not_ ? "!" : "", cr(insn.operands[0]), cond);
           println("\t\t{}(ctx, base);", targetFn->name());
           println("\t\treturn;");
@@ -380,6 +382,7 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
 
     case TargetKind::Unknown:
       if (auto* targetFn = graph().getFunction(target)) {
+        emitCtx.reference(targetFn->name());
         println("\tif ({}{}.{}) {{", not_ ? "!" : "", cr(insn.operands[0]), cond);
         println("\t\t{}(ctx, base);", targetFn->name());
         println("\t\treturn;");

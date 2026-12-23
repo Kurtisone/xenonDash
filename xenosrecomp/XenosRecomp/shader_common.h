@@ -81,6 +81,7 @@ SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 // fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
 #define XE_HEAP_INDEX(index) ((index) & 0x0FFFFFFFu)
 
+[noinline]  // une copie par echantillonnage sinon : traduction plus longue, meme resultat
 float4 xeGammaToLinear(uint index, float4 value)
 {
     uint components = index >> 28;
@@ -528,6 +529,8 @@ float xeVertexSelect(float4 v, uint source)
     return source == 0 ? v.x : source == 1 ? v.y : source == 2 ? v.z : source == 3 ? v.w : source == 5 ? 1.0 : 0.0;
 }
 
+// [noinline] : recopie a chaque vfetch, le decodeur de formats multipliait par 10 la taille du SPIR-V et le temps de DXC.
+[noinline]
 float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
 {
     uint64_t entry = g_PushConstants.SharedConstants + 288 + element * 32;

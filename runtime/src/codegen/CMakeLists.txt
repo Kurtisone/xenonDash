@@ -13,6 +13,7 @@ set(CODEGEN_CORE_SOURCES
     config.cpp
     function_graph.cpp
     function_scanner.cpp
+    register_liveness.cpp
     sig_scanner.cpp
     vtable_scanner.cpp
     binary_view.cpp

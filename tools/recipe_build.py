@@ -38,7 +38,7 @@ import func_discover
 import runtime as xd_runtime
 import xcontainer
 from recipe_profiles import AFTER_ROLES, gen_d3d_profile, gen_generic_profile  # noqa: F401
-from recipe_util import (JOB_GB, STAGES, Progress, RecipeError, build_error, compiler_killed, data_home, free_gb, log,  # noqa: F401
+from recipe_util import (JOB_GB, STAGES, Ahead, Progress, RecipeError, build_error, compiler_killed, data_home, free_gb, log,  # noqa: F401
                          log_since, mem_available_gb, mem_gb, read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
                          write_json)
 
@@ -202,6 +202,11 @@ def ensure_engine():
     r = subprocess.run(["bash", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if r.returncode or not os.path.isfile(XENOSRECOMP):
         raise RecipeError("construction de XenosRecomp impossible :\n" + r.stdout[-1500:])
+
+
+# Registres d'etat sortis de PPCContext vers des variables locales : -16 % d'instructions de clang, -21 % de code (Kinect Adventures!,
+# 23/12). Le codegen verifie module par module qu'aucune fonction n'en herite (register_liveness.h) et garde les autres dans ctx.
+LOCAL_REGISTERS = "".join(f"{n}_as_local = true\n" for n in ("cr", "xer", "ctr", "reserved"))
 
 
 def runtime_id():
@@ -763,7 +768,7 @@ class Build:
         table = f"function_table_base = 0x{XAM_TITLE_TABLE_BASE:08X}\n" if self.xam else ""
         manifest = (f'[project]\nname = "{name}"\nsdk_version = "0.10.0"\ngame_root = "{self.game_dir}"\n\n'
                     f'[entrypoint]\nfile_path = "{self.xex}"\nout_directory_path = "{cg["out_directory"]}"\n'
-                    f'{table}includes = [{includes}]\n')
+                    f'{table}includes = [{includes}]\n{LOCAL_REGISTERS}')
         write_if_changed(os.path.join(proj, f"{name}_manifest.toml"), manifest)
         # CMakeLists du jeu depuis le gabarit
         t = open(os.path.join(TEMPLATE, "CMakeLists.txt")).read()
@@ -1043,6 +1048,7 @@ class Build:
               f"-DCMAKE_C_FLAGS={(os.environ.get('CFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
               f"-DCMAKE_CXX_FLAGS={(os.environ.get('CXXFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
               "-DRUNTIME_ENABLE_TRACY=OFF", "-DRUNTIME_ENABLE_PERF_COUNTERS=OFF", "-DRUNTIME_RECOMP_DEBUG_INFO=none",
+              "-DRUNTIME_CODEGEN_IN_BUILD=OFF",   # do_codegen vient de le faire ; sinon ninja refait une passe entiere avant de compiler
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
               f"-DXD_SHADER_CACHE={os.path.join(self.cache, 'shaders', 'shader_cache.cpp')}",
               f"-DXD_NGPU_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
@@ -1109,11 +1115,6 @@ class Build:
             if not new_fn and not todo:
                 break
             repairs += 1
-            # Le build refait lui-meme le codegen quand une entree de codegen.d a change (functions.toml apres add_user_functions) :
-            # ce codegen-la reecrirait l'en-tete sans la declaration ajoutee (construction neuve, cache vide). On le laisse donc
-            # passer avant d'ajouter les declarations (cible <projet>_codegen ; le codegen n'ecrit que les fichiers changes).
-            run_logged(["cmake", "-S", proj, "-B", bdir], lp)
-            run_logged(["cmake", "--build", bdir, "--target", self.recipe["codegen"]["project"] + "_codegen"], lp, check=False)
             todo = sorted({(h[0], h[1], h[2]) for h in hits})
             for d, num, fn in todo:
                 hp = os.path.join(d, f"xdgame_funcs.{num}.h")
@@ -1210,12 +1211,18 @@ class Build:
                 "scaffold": "projet de la recette" if self.mode == "recipe" else "analyse D3D (motifs de code) et projet generique",
                 "codegen": "recompilation du XEX en C++ (runtime codegen)",
                 "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native"}
+        ahead = None
         try:
             for name, fn in steps:
                 if name not in self.stages and not (name == "extract" and self.image):    # sans le jeu extrait, aucune etape n'est possible
                     continue
                 prog.stage(name, msgs[name])
                 t = time.time()
+                if name == "codegen" and "shaders" in self.stages:
+                    ahead = Ahead("shaders", self.do_shaders)
+                if ahead and name == ahead.name:
+                    self.t[name] = ahead.finish(prog)
+                    continue
                 if fn:
                     fn(prog)
                 self.t[name] = round(time.time() - t, 1)

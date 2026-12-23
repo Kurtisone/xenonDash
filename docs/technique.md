@@ -45,9 +45,10 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 - Codegen 1 module: `python3 tools/runtime.py runtime codegen dash_manifest.toml` (⚠ isolated `--target`: see `xam_recompile.md`).
 - On-demand tools: `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compiles `xenosrecomp/`, submodules required).
 - Runtime history: `git log -- runtime/<p>` after merge; `git log <merge>^2 -- <p sans runtime/>` before (old hashes valid: `d787e8fe`, `6ae5586d`).
-- Tests: `python3 -m unittest discover -s tools/tests`; `runtime.py test` (`out/runtime/tests`; 22/12: 1749 cases, 0 failure, 6 skipped; incremental: `ninja -C out/runtime/tests`, then `ctest` there).
+- Tests: `python3 -m unittest discover -s tools/tests`; `runtime.py test` (`out/runtime/tests`; 23/12: 1762 cases, 0 failure, 6 skipped; incremental: `ninja -C out/runtime/tests`, then `ctest` there).
 - Build logs: `out/build/<preset>/logs/`; `--log_level=trace`.
-- `ccache` (if installed; `XD_NO_CCACHE=1` to skip): `xd build` disables PCH (`CMAKE_DISABLE_PRECOMPILE_HEADERS=ON`), `CCACHE_BASEDIR` = repo root → Dashboard + avatar objects shared across worktrees. Measured 12/14: fresh worktree 29 s (470/472 hits) vs 431 s; cold cache +60 % (664 s). Runtime keeps PCH: cached only when rebuilt in the same directory.
+- `ccache` (if installed; `XD_NO_CCACHE=1` to skip): `xd build` disables PCH (`CMAKE_DISABLE_PRECOMPILE_HEADERS=ON`), `CCACHE_BASEDIR` = repo root → Dashboard + avatar objects shared across worktrees. Measured 12/14: fresh worktree 29 s (470/472 hits) vs 431 s; cold cache +60 % (664 s). Runtime keeps PCH: cached only when rebuilt in the same directory. ⚠ `XD_NO_CCACHE=1` changes the runtime fingerprint → full runtime rebuild; to time a build: `CCACHE_DISABLE=1`.
+- Recompiled code (`runtime_apply_target_settings`): `RUNTIME_CODE_MODEL` = `small` (23/12; `large` before = 10-byte absolute address per call, needed only above 2 GB of code); overflow = link error, never silent.
 - ⚠ Never share PCH objects across directories: clang PCH stores absolute paths → `redefinition of ...`.
 
 ### Without host toolchain (SteamOS): podman

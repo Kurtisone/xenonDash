@@ -31,6 +31,7 @@ add_executable(unit_tests
     codegen/output_stamp_test.cpp
     codegen/mmio_access_test.cpp
     codegen/spin_loop_test.cpp
+    codegen/register_liveness_test.cpp
 )
 
 target_sources(unit_tests PRIVATE

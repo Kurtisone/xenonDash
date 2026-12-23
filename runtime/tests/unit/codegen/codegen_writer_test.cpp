@@ -252,3 +252,53 @@ TEST_CASE("Every name a recomp file calls is declared in its header", "[codegen_
     }
   }
 }
+
+TEST_CASE("Every branch emitted as a call is declared in the file header", "[codegen_writer]") {
+  // A branch out of the function whose target was never recorded as a CallTarget is still emitted as a call: without the
+  // declaration the generated file does not compile (Kinect Adventures!, 0x82D232F8 and 0x82B33308).
+  const std::vector<uint32_t> words = {
+      0x42400010,  // bdz +0x10
+      0x41820010,  // beq +0x10
+      0x48000010,  // b +0x10
+      0x4E800020,  // blr
+      0x4E800020, 0x4E800020, 0x4E800020,
+  };
+  std::vector<uint8_t> data;
+  for (uint32_t w : words)
+    data.insert(data.end(), {uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w)});
+  const fs::path root = fs::temp_directory_path() / "runtime_writer_test" / "declared_calls";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  TestModule module;
+  module.Load(kBaseAddress, data.data(), data.size());
+  RecompilerConfig config;
+  config.projectName = "testproj";
+  config.outDirectoryPath = "generated";
+  auto ctx = CodegenContext::Create(BinaryView::fromModule(module), std::move(config));
+  ctx.setConfigDir(root);
+  ctx.analysisState().format = "xex";
+  ctx.analysisState().loadAddress = kBaseAddress;
+  ctx.analysisState().entryPoint = kBaseAddress;
+  ctx.analysisState().imageSize = static_cast<uint32_t>(data.size());
+  for (auto [offset, size] : {std::pair{0u, 16u}, {16u, 4u}, {20u, 4u}, {24u, 4u}}) {
+    auto* node =
+        ctx.graph.addFunction(kBaseAddress + offset, size, FunctionAuthority::DISCOVERED, true);
+    REQUIRE(node != nullptr);
+    node->discover({{kBaseAddress + offset, size}}, {}, {});
+    node->seal();
+  }
+
+  CodegenWriter writer(ctx);
+  REQUIRE(writer.write(false));
+  const std::string code = ReadAll(root / "generated" / "testproj_recomp.0.cpp");
+  const std::string header = ReadAll(root / "generated" / "testproj_funcs.0.h");
+  size_t calls = 0;
+  const std::regex call(R"(\t(\w+)\(ctx, base\);)");
+  for (std::sregex_iterator it(code.begin(), code.end(), call), end; it != end; ++it, ++calls) {
+    INFO((*it)[1].str());
+    CHECK(header.find("DECLARE_RT_FUNC(" + (*it)[1].str() + ");") != std::string::npos);
+  }
+  CHECK(calls == 3);
+  std::error_code ec;
+  fs::remove_all(root, ec);
+}

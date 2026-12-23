@@ -296,7 +296,8 @@ inline std::unordered_map<u32, jmp_buf>& get_jmp_buf_map() {
 // Trap Handling
 //=============================================================================
 
-inline void ppc_trap(PPCContext& ctx, u8* base, u16 trap_type) {
+// Never inlined: one inlined copy of the logging calls costs clang more than a whole small function.
+[[gnu::noinline, gnu::cold]] inline void ppc_trap(PPCContext& ctx, u8* base, u16 trap_type) {
   switch (trap_type) {
     case 20:
     case 26: {

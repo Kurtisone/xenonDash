@@ -225,6 +225,50 @@ def log_since(log_path, pos):
         return f.read()
 
 
+class Ahead:
+    """Etape faite pendant une autre (les shaders pendant le codegen, qui n'occupe qu'un coeur) : priorite plus basse que l'etape
+    affichee, progression montree seulement quand vient son tour. Pas un demon : si le codegen echoue, ce qui est commence se termine
+    et servira au prochain essai."""
+
+    def __init__(self, name, fn):
+        self.name, self.error, self.seconds = name, None, 0.0
+        self.prog = Progress(None, 0)      # sans fichier : seule l'etape affichee ecrit progress.json
+        self.prog.state["index"] = STAGES.index(name) + 1
+        self.fraction = 0.0
+        self.prog.sub = self._sub
+        self.thread = threading.Thread(target=self._run, args=(fn,), name=name)
+        self.thread.start()
+
+    def _sub(self, fraction, message=None):
+        self.fraction = fraction
+        if message is not None:
+            self.prog.state["message"] = message
+
+    def _run(self, fn):
+        t0 = time.time()
+        try:
+            me = threading.get_native_id()     # ce fil et les commandes qu'il lance ; remonter une priorite deja plus basse est refuse
+            if os.getpriority(os.PRIO_PROCESS, me) < 10:
+                os.setpriority(os.PRIO_PROCESS, me, 10)
+            fn(self.prog)
+        except BaseException as e:
+            self.error = e
+        self.seconds = round(time.time() - t0, 1)
+
+    def finish(self, prog):
+        """Attend la fin en la montrant dans prog ; leve l'erreur de l'etape, sinon rend sa duree."""
+        def tick():
+            if self.prog.tick_fn:
+                self.prog.tick_fn()
+            prog.sub(self.fraction, self.prog.state["message"] or None)
+        prog.tick_fn = tick
+        self.thread.join()
+        prog.tick_fn = None
+        if self.error:
+            raise self.error
+        return self.seconds
+
+
 def run_logged(cmd, log_path, cwd=None, env=None, on_line=None, check=True, timeout=None):
     """Execute une commande dont la sortie va dans log_path ; on_line(ligne) suit la progression."""
     e = dict(os.environ)
