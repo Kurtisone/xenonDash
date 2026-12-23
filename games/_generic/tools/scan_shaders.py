@@ -440,6 +440,7 @@ def containers(buf, stats=None):
 SPLIT_ALIGN = (4, 16, 32, 64, 128, 256, 2048, 4096)
 SPLIT_WINDOW = 64 << 20
 SPLIT_MIN_CHAIN = 4         # un ou deux microcodes valides de suite peuvent etre un hasard
+SPLIT_MIN_ALONE = 12        # instructions d'un conteneur seul : plus court, un microcode plausible peut etre un hasard
 SPLIT_RESTARTS = 16
 
 
@@ -447,7 +448,7 @@ def split_containers(buf, orphans):
     """{decalage de l'en-tete: decalage de la partie physique} pour les conteneurs dont le microcode est range ailleurs dans `buf`."""
     base = orphans[0][0]
     window = bytes(buf[base:min(len(buf), base + SPLIT_WINDOW)])
-    hits = None
+    hits = {}
     found, k, restarts = {}, 0, 0
     shaders = [struct.unpack_from(">II", window, i - base + struct.unpack_from(">I", window, i - base + 0x18)[0])
                if i - base + 0x1C <= len(window) and i - base + struct.unpack_from(">I", window, i - base + 0x18)[0] + 8 <= len(window) else (0, 0)
@@ -455,14 +456,16 @@ def split_containers(buf, orphans):
 
     def valid(j, at):
         start, size = shaders[j]
-        return size and at >= 0 and at + start + size <= len(window) and microcode_ok(window[at + start:at + start + size])
+        return (size and at >= 0 and at + start + size <= len(window)
+                and microcode_strict(window[at + start:at + start + size], bool(buf[orphans[j][0] + 3] & 1)))
 
     while k < len(orphans) and restarts < SPLIT_RESTARTS:
-        if hits is None:
-            hits = control_flow_hits(window)
+        top = shaders[k][1] // 12 >> 8
+        if top not in hits:
+            hits[top] = control_flow_hits(window, top)
         restarts += 1
-        best = []
-        for h in hits:
+        best, places = [], 0     # places : positions qui donnent une suite aussi longue
+        for h in hits[top]:
             first = h - shaders[k][0]
             if not valid(k, first):
                 continue
@@ -474,10 +477,14 @@ def split_containers(buf, orphans):
                         break
                     chain.append(at)
                 if len(chain) > len(best):
-                    best = chain
-            if len(best) == len(orphans) - k:
+                    best, places = chain, 1
+                elif len(chain) == len(best) and chain[0] != best[0]:
+                    places += 1
+            if len(best) == len(orphans) - k and len(best) >= SPLIT_MIN_CHAIN:
                 break
-        if len(best) >= min(SPLIT_MIN_CHAIN, len(orphans)) and (len(best) > 1 or len(orphans) == 1):
+        # suite courte : un autre microcode du fichier peut avoir la meme taille et le meme type ; retenue si une seule place convient
+        if (len(best) >= min(SPLIT_MIN_CHAIN, len(orphans)) and (len(best) >= SPLIT_MIN_CHAIN or places == 1)
+                and (len(best) > 1 or shaders[k][1] >= 12 * SPLIT_MIN_ALONE)):
             found.update((orphans[k + n][0], base + at) for n, at in enumerate(best))
             k += len(best)
         else:
@@ -519,7 +526,7 @@ def container_microcode(data):
 EXEC_OPS = frozenset((1, 2, 3, 4, 5, 6, 13, 14))
 END_OPS = frozenset((2, 4, 6, 14))
 CF_OPS = EXEC_OPS | {0, 12}
-LOOP_OPS = frozenset((7, 8))       # adresse = instruction de controle visee, pas une instruction executee
+FLOW_OPS = frozenset((7, 8, 11))     # debut et fin de boucle, saut conditionnel
 ALU_SCALAR_MAX, ALU_VECTOR_MAX = 50, 29
 RAW_MAX_DWORDS = 8192
 
@@ -527,17 +534,25 @@ RAW_MAX_DWORDS = 8192
 def raw_microcode_at(words, i):
     """(type 'vs'|'ps', nombre de mots) si words[i:] commence par un microcode Xenos coherent, sinon None."""
     n = len(words)
-    limit, end, nxt, ends, cfs, g = 0xFFF, 0, None, False, [], 0
+    limit, end, nxt, ends, cfs, targets, g = 0xFFF, 0, None, False, [], [], 0
     while g < limit:   # section CF : jusqu'a l'adresse du premier exec
         if g > 64 or i + 3 * g + 3 > n:
             return None
         lo, mid, hi = words[i + 3 * g:i + 3 * g + 3]
         for cf in (lo | ((mid & 0xFFFF) << 32), (mid >> 16) | (hi << 16)):
             op = (cf >> 44) & 0xF
+            if op in FLOW_OPS:   # boucle ou saut (29 % des microcodes mesures en ont, ou un exec vide) : la cible est dans la section de controle
+                targets.append(cf & 0x1FFF)
+                continue
             if op not in CF_OPS or (op == 0 and cf):
                 return None
             if op in EXEC_OPS:
                 a, c = cf & 0xFFF, (cf >> 12) & 7
+                if cf >> 15 & 1:
+                    return None
+                if not c:
+                    ends = ends or op in END_OPS
+                    continue
                 if nxt is None:
                     limit = min(limit, a)
                 elif a != nxt:
@@ -548,7 +563,7 @@ def raw_microcode_at(words, i):
                 cfs.append(cf)
         g += 1
     size = (end + 1) * 3   # mesure : le jeu charge une instruction apres la fin du dernier exec
-    if not cfs or not ends or g != limit or size > RAW_MAX_DWORDS or i + size > n:
+    if not cfs or not ends or g != limit or any(t >= 2 * limit for t in targets) or size > RAW_MAX_DWORDS or i + size > n:
         return None
     exports = set()
     for cf in cfs:
@@ -590,21 +605,47 @@ def microcode_ok(code):
     return ended
 
 
-def control_flow_hits(buf):
-    """Decalages (multiples de 4) ou les deux premiers mots de controle ont des operations possibles pour un debut de microcode."""
+def microcode_strict(code, vertex):
+    """`microcode_ok` et ce que verifient tous les microcodes mesures (3 434, Crackdown, Trials HD, Kinect Adventures!) : blocs exec
+    contigus depuis la fin de la section de controle, une instruction apres le dernier, operations ALU existantes, un export au moins,
+    export 62 (position) chez les vertex shaders seulement. Dans 32 Mo d'octets au hasard : aucun faux a partir de 12 instructions. Pour reconnaitre un microcode au milieu d'octets quelconques."""
+    if not microcode_ok(code):
+        return False
+    first, end, g, exports = len(code) // 12, None, 0, set()
+    while g < first:
+        lo, mid, hi = struct.unpack_from(">III", code, 12 * g)
+        for cf in (lo | ((mid & 0xFFFF) << 32), (mid >> 16) | (hi << 16)):
+            a, c, seq = cf & 0xFFF, (cf >> 12) & 7, (cf >> 16) & 0xFFF
+            if (cf >> 44) & 0xF not in EXEC_OPS or not c:
+                continue
+            if cf >> 15 & 1 or (end is not None and a != end):
+                return False
+            first, end = min(first, a), a + c
+            for k in range(c):
+                if (seq >> (2 * k)) & 1:
+                    continue
+                w0, _, w2 = struct.unpack_from(">III", code, 12 * (a + k))
+                if w0 >> 26 > ALU_SCALAR_MAX or (w2 >> 24) & 0x1F > ALU_VECTOR_MAX:
+                    return False
+                if w0 & (1 << 15):
+                    exports.add(w0 & 0x3F)
+        g += 1
+    return end is not None and g == first and end + 1 == len(code) // 12 and bool(exports) and (62 in exports) == vertex
+
+
+def control_flow_hits(buf, top=15):
+    """Decalages (multiples de 4) ou le premier mot de controle a une operation possible pour un debut de microcode et une adresse dont les
+    4 bits hauts (sur 12) ne depassent pas `top` : celle d'un exec reste dans le code, un ALLOC les a nuls."""
     buf = buf[:len(buf) & ~3]
-    a = buf[2::4].translate(_NIB_LO)[1:]
-    b = buf[0::4].translate(_NIB_ANY)[2:]
+    a = buf[2::4].translate(_CF0)[1:]
+    b = buf[2::4].translate(bytes(1 if (x & 0xF) <= top else 0 for x in range(256)))
     m = min(len(a), len(b))
     both = (int.from_bytes(a[:m], "big") & int.from_bytes(b[:m], "big")).to_bytes(m, "big")
     return [hit.start() * 4 for hit in re.finditer(b"\x01", both)]
 
 
-_NIB_LO = bytes(1 if (b & 0xF) in (EXEC_OPS | {12}) else 0 for b in range(256))   # premier CF : jamais un NOP
-_NIB_HI = bytes(1 if (b >> 4) in CF_OPS else 0 for b in range(256))
-
-
-_NIB_ANY = bytes(1 if (b >> 4) in CF_OPS | LOOP_OPS | {9, 10, 11, 15} else 0 for b in range(256))
+_CF0 = bytes(1 if (b >> 4) in (EXEC_OPS | {12}) and not b & 9 else 0 for b in range(256))   # premier CF : jamais un NOP ; bits 40 et 43 nuls (3 434 microcodes)
+_CF1 = bytes(1 if (b >> 4) in CF_OPS | FLOW_OPS else 0 for b in range(256))
 
 
 def raw_microcode(buf):
@@ -615,8 +656,8 @@ def raw_microcode(buf):
     if sys.byteorder == "little":
         words.byteswap()
     # prefiltre : mot i+1 bits 12-15 (octet 2) et mot i+2 bits 28-31 (octet 0) sont des operations de flux de controle
-    a = buf[2::4].translate(_NIB_LO)[1:]
-    b = buf[0::4].translate(_NIB_HI)[2:]
+    a = buf[2::4].translate(_CF0)[1:]
+    b = buf[0::4].translate(_CF1)[2:]
     m = min(len(a), len(b))
     both = (int.from_bytes(a[:m], "big") & int.from_bytes(b[:m], "big")).to_bytes(m, "big")
     found, skip = [], -1

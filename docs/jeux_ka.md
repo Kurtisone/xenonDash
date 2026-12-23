@@ -34,7 +34,7 @@ Decoder (`82F54BC0`, role `CriMvDecodeFrame` `82F55B50`): +60 queue, +80 referen
 ## Bench results (RADV Renoir under `tools/radv.py`, steered sensor, 23/12)
 
 - 5 activities played to the end by random arm/body moves (captures looked at): Rallyball (76, silver), Reflex Ridge (173, silver; results → CONTINUE by hand → next level loads and starts), River Rush (12, bronze), 20,000 Leaks (54, bronze), Space Pop (127). Adventures: intro video + 1st challenge starts.
-- FPS: Rallyball, Space Pop, Reflex Ridge 49-60; 20,000 Leaks 47-49; River Rush ~43.
+- FPS: Rallyball 68-72 (49-60 before `StatClock` and recycled frame buffers, `jeux_generique.md`); measured before them only: Space Pop, Reflex Ridge 49-60; 20,000 Leaks 47-49; River Rush ~43.
 - Rallyball: own avatar fades to nothing near the screen centre (feet opaque, thighs/head half) = smooth gradient, game's own fade `?` (✗ compared with a console).
 - Sound (23/12, menus + Rallyball, 6 min recorded): continuous, no clipping, 3 gaps of 21 ms. Startup video chopped = bench compositor (`banc.md`), not the game.
 - Skeletons seen by the game: 16-20 new/s in levels (River Rush 13.5 before `split_draws`), 28 with nobody tracked. ✗ real sensor, ✗ Deck.

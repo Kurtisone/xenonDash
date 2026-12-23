@@ -201,6 +201,8 @@ def exit_meaning(code, text=""):
 def compiler_killed(text):
     """Echec sans faute de source : aucun `error:` propre au code, le compilateur a ete tue. Refaisable avec moins de taches."""
     errs = [l for l in text.splitlines() if re.search(r"\berror:|undefined (?:reference|symbol)|No space left", l)]
+    if not errs:   # aucun message : tue seulement si ninja donne le code d'un processus tue (255, 128+9, 128+15), sinon commande en echec muet
+        return bool(re.search(r"FAILED: \[code=(?:255|137|143)\]", text))
     return "FAILED:" in text and all(re.search(r"unable to execute command|due to signal|cannot allocate|out of memory", l, re.I) for l in errs)
 
 

@@ -134,6 +134,7 @@ class Failure(unittest.TestCase):
         self.assertTrue(recipe_util.compiler_killed(killed))
         self.assertTrue(recipe_util.compiler_killed(killed + "clang++: error: unable to execute command: Killed\n"))
         self.assertFalse(recipe_util.compiler_killed(killed + "c.cpp:1:1: error: use of undeclared identifier\n"))
+        self.assertFalse(recipe_util.compiler_killed(killed.replace("code=255", "code=1")))   # script en échec sans message : pas à refaire
         self.assertIn("interrompu", recipe_util.failure_text(["cmake"], 1, killed))
 
     def test_only_last_command(self):

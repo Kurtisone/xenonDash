@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -244,6 +245,72 @@ class MicrocodeBrut(unittest.TestCase):
     def test_conteneurs_eclates_sans_corps(self):
         buf, v, debut = self.eclates(5, 4)
         self.assertEqual(ss.split_containers(buf[:debut] + b"\xaa" * 512, [(k * v, v, 36 + 4 * k) for k in range(5)]), {})
+
+    @staticmethod
+    def microcode(alu, vertex=False):
+        """Microcode bien formé de `alu` instructions ALU (blocs exec contigus de 6 au plus), la première exporte la position ou la couleur 0."""
+        blocs = [min(6, alu - k) for k in range(0, alu, 6)]
+        groupes = len(blocs) // 2 + 1
+        cfs, a = [0xC << 44 | (1 if vertex else 2) << 41], groupes        # ALLOC position ou couleurs
+        for k, n in enumerate(blocs):
+            cfs.append((2 if k == len(blocs) - 1 else 1) << 44 | n << 12 | a)
+            a += n
+        cfs += [0] * (2 * groupes - len(cfs))
+        mots = b"".join(struct.pack(">III", x & 0xFFFFFFFF, x >> 32 | (y & 0xFFFF) << 16, y >> 16) for x, y in zip(cfs[::2], cfs[1::2]))
+        export = struct.pack(">I", 0xC80F8000 | (62 if vertex else 0)) + bytes.fromhex("00000000e2000000")
+        return mots + export + bytes.fromhex("c80f000000000000e2000000") * (alu - 1) + bytes(12)
+
+    def test_microcode_strict(self):
+        for alu in (1, 6, 7, 13, 40):
+            for vertex in (False, True):
+                code = self.microcode(alu, vertex)
+                self.assertTrue(ss.microcode_strict(code, vertex), (alu, vertex))
+                self.assertFalse(ss.microcode_strict(code, not vertex), (alu, vertex))      # export 62 = vertex shader
+                self.assertFalse(ss.microcode_strict(code + bytes(12), vertex), (alu, vertex))   # instructions après la fin
+        self.assertTrue(ss.microcode_strict(self.PS, False))
+        muet = bytearray(self.microcode(7))
+        muet[24 + 2] &= 0x7F                                       # sans export
+        self.assertFalse(ss.microcode_strict(bytes(muet), False))
+        self.assertFalse(ss.microcode_strict(bytes(36), False))    # aucun exec
+
+    def test_brut_sauts_boucles_exec_vide(self):
+        """29 % des microcodes réels ont un saut, une boucle ou un bloc exec vide ; la cible doit rester dans la section de contrôle."""
+        def avec(op, cible):
+            code = bytearray(self.microcode(7))                    # ALLOC, exec, exec_end, libre
+            lo, mid, hi = struct.unpack_from(">III", code, 12)
+            cf = op << 44 | cible
+            struct.pack_into(">III", code, 12, lo, mid & 0xFFFF | (cf & 0xFFFF) << 16, cf >> 16)
+            return bytes(code)
+        bourre = b"\xff" * 64
+        for op, cible in ((7, 3), (8, 1), (11, 2), (2, 0)):        # boucle, fin de boucle, saut, exec_end sans instruction
+            self.assertEqual(ss.raw_microcode(avec(op, cible) + bourre), [(0, "ps", 30)], op)
+        self.assertEqual(ss.raw_microcode(avec(11, 4) + bourre), [])      # saut hors de la section de contrôle
+        self.assertEqual(ss.raw_microcode(avec(10, 0) + bourre), [])      # retour de sous-programme : jamais vu
+
+    def test_premier_controle_exec_nu(self):
+        """Premier mot de contrôle = exec sans aucun drapeau : 91 des 3 434 microcodes mesurés, ignorés par l'ancien filtre."""
+        code = bytes.fromhex("00001001" "10021000" "20000000") + self.PS[12:24] * 2 + bytes(12)
+        self.assertEqual(ss.control_flow_hits(code, 0)[:1], [0])
+        self.assertTrue(ss.microcode_strict(code, False))
+        self.assertEqual(ss.raw_microcode(code + b"\xff" * 64), [(0, "ps", 12)])
+
+    def orphelin(self, code, vertex=False):
+        tete = ss.synthetic_container(vertex, code)
+        v = struct.unpack_from(">I", tete, 4)[0]
+        return tete[:v], [(0, v, len(code))]
+
+    def test_conteneur_eclate_seul(self):
+        """Un seul en-tête : aucune suite ne confirme la place, donc microcode assez long et place unique exigés."""
+        bruit = random.Random(1).randbytes(1 << 20)
+        for vertex in (False, True):
+            code = self.microcode(13, vertex)
+            tete, orphelins = self.orphelin(code, vertex)
+            self.assertEqual(ss.split_containers(tete + bruit, orphelins), {})
+            self.assertEqual(ss.split_containers(tete + bruit + code + bruit[:4096], orphelins), {0: len(tete) + len(bruit)})
+            self.assertEqual(ss.split_containers(tete + bruit + code + bruit[:4096] + code, orphelins), {})      # deux places possibles
+            self.assertEqual(ss.split_containers(tete + self.microcode(13, not vertex) + bruit[:4096], orphelins), {})   # l'autre type
+        tete, orphelins = self.orphelin(self.PS)
+        self.assertEqual(ss.split_containers(tete + bruit[:4096] + self.PS + bruit[:4096], orphelins), {})       # trop court pour être sûr
 
     def test_conteneur_de_debogage(self):
         """0x102A1110 (bibliothèque NUI d'un jeu Kinect) : lu comme un conteneur, sorti sous la marque 1100, et préféré à son microcode brut."""
