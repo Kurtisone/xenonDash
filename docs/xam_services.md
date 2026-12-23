@@ -7,7 +7,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - 852x480 → `ngpu::HudComposite` onto 1280x720 premultiplied alpha, into its own buffer, rows in parallel, nothing copied when nothing to show (22/12: 14-16 → 1.3-3.3 ms/image). `HudActive()` (16 px alpha≥8) suspends Dashboard input until release.
 - Dimmed background: 1st draw (full quad, vs `509E…` ps `4D19…`, `ColorFactor` .22) skipped, factor applied to the whole Dashboard image.
 - `VdRegisterXamGraphicsNotification`/`VdCallGraphicsNotificationRoutines` (`kernel_video.cpp`): callback `818A04F8` msg 2 (`X_DISPLAY_INFO`) then 1, else NaN vertices. `VdQuerySystemCommandBuffer`=1.
-- Overlay D1OVL (reg `1860-186B`, PM4 type0 in system buffer): toasts 244x90 bottom-center, no input.
+- Overlay D1OVL (reg `1860-186B`, PM4 type0 in system buffer): toasts 90 high, bottom-center, no input. Window = desktop pixels (`X_DISPLAY_INFO`), ⚠ title image often smaller (Trials Fusion 1024x608): `CompositePlane` scales it, else toast cut at the bottom.
 - Kinect Guide gesture indicator (left arm at 45°): same plane, surface 360x361 window (0,304)-(360,665), plane enabled ~2 s. ⚠ Same physical address as 852x480 HUD (`1F488000`); plane disabled + surface window-sized → neither fullscreen composite nor `HudActive()` (`OverlayPlaneHidden`, `hud_front.cpp`); before 4/12: ring stretched ×3.6/×2 over whole screen.
 - Shaders `tools/hud_shaders.py extract|translate`: 34 containers `102A0E0x` (29 PS 5 VS), 34/34 translated (measured 2/12); name = XXH3-64 of microcode vfetch at 0; `DASH_HUD_SHADERS`.
 - HUD runs from frame 2 (loading chrome unrequested; `DASH_HUD_CHROME=1`).

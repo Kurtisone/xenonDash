@@ -43,6 +43,8 @@
 #include <runtime/system/xthread.h>
 #include <runtime/types.h>
 
+extern "C" void __imp__XMsgStartIORequest(PPCContext& __restrict ctx, uint8_t* base);  // import des titres, défini plus bas
+
 namespace dash::kinect_hle {
 bool SensorPresent();               // common/src/kernel_kinect.cpp : capteur Kinect réel présent et utilisable
 bool WaitXamReady(int timeout_ms);  // idem : attend l'état « prêt » (12) de la machine d'état du capteur de XAM
@@ -874,6 +876,44 @@ void RunUiCallEnv(runtime::system::KernelState* ks) {
     Dispatch(*slot, ctx, base);
     RTLOG_INFO("[xamredir] test {} : retour r3=0x{:08X}", name, static_cast<uint32_t>(ctx.r3.u64));
     std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+}
+
+// DASH_TEST_ACHIEVEMENT=<secondes>:<id>[,<id>...] (DIAGNOSTIC, mode titre) : débloque des succès du jeu en cours comme le fait sa
+// bibliothèque (XUserWriteAchievements) : XMsgStartIORequest(XGI 0xFB, 0x000B0008, XOVERLAPPED, {nombre, liste {utilisateur, id}}, 8), par
+// l'import du jeu et depuis un fil titre. Un appel par succès, 6 s entre deux (durée d'une notification) ; « 31+32 » = les deux dans le même appel.
+void RunAchievementTest(runtime::system::KernelState* ks) {
+  const char* e = std::getenv("DASH_TEST_ACHIEVEMENT");
+  const char* ids = e ? std::strchr(e, ':') : nullptr;
+  auto* ts = runtime::exec::ThreadState::Get();
+  if (!ids || !ts) return;
+  uint8_t* base = ks->memory()->virtual_membase();
+  const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x100);  // +0 demande, +0x20 XOVERLAPPED, +0x40 succès
+  auto put = [&](uint32_t at, uint32_t v) { *reinterpret_cast<uint32_t*>(base + data + at) = __builtin_bswap32(v); };
+  for (const std::string& id : SplitList(ids + 1)) {
+    std::memset(base + data, 0, 0x100);
+    uint32_t count = 0;
+    for (const char* p = id.c_str(); p && count < 16; ++count) {
+      put(0x44 + 8 * count, static_cast<uint32_t>(std::strtoul(p, nullptr, 0)));  // {utilisateur 0, succès}
+      p = std::strchr(p, '+');
+      if (p) ++p;
+    }
+    put(0, count);
+    put(4, data + 0x40);
+    PPCContext ctx = *ts->context();
+    ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+    ctx.r3.u64 = 0xFB;
+    ctx.r4.u64 = 0x000B0008;
+    ctx.r5.u64 = data + 0x20;
+    ctx.r6.u64 = data;
+    ctx.r7.u64 = 8;
+    __imp__XMsgStartIORequest(ctx, base);
+    const uint32_t started = ctx.r3.u32;
+    WaitOverlapped(base, data + 0x20, 10000, "succès");
+    RTLOG_INFO("[succes] test : succès {} -> 0x{:08X}, terminé 0x{:08X} (étendu 0x{:08X})", id, started,
+                __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + data + 0x20)),
+                __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + data + 0x38)));
+    std::this_thread::sleep_for(std::chrono::seconds(6));
   }
 }
 
@@ -2076,6 +2116,7 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
   StartTestThread(ks, "DASH_TEST_SIGNIN", "XAM test signin",
                   [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
   StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](runtime::system::KernelState* k) { RunUiCallEnv(k); });
+  StartTestThread(ks, "DASH_TEST_ACHIEVEMENT", "XAM test succes", RunAchievementTest);
   // DASH_TEST_NAV=<secondes> + DASH_TEST_NAV_PARAM=<hex> (DIAGNOSTIC) : diffuse au Dashboard 0x80040016 (navigation demandée par XAM :
   // Guide > bibliothèques 0x2F, Kinect Tuner du Guide 0x3F) comme xam_notify_patch.cpp.
   StartTestThread(ks, "DASH_TEST_NAV", "XAM test nav", [](runtime::system::KernelState* k) {
