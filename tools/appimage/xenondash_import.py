@@ -70,14 +70,27 @@ def check_xex(src, pd, pe, log_path):
         raise SystemExit(f"{os.path.basename(src)} : XEX2 (taille {size}) mais xexinfo n'a pas produit d'image PE (chiffrement/compression/delta non gérés ?)\n{tail}")
 
 
+def part_stamp(xex, xenos_root, extra_xex=None, ngpu_from=None):
+    """Empreinte des entrées d'une partie (contenu de <part>.stamp)."""
+    xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
+    return "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or []) + (ngpu_from or [])])
+
+
+def up_to_date(root, part, xex, xenos_root, extra_xex=None, ngpu_from=None):
+    dest = os.path.join(root, "shaders", part)
+    if not os.path.isfile(dest + ".stamp") or not os.path.isdir(dest):
+        return False
+    with open(dest + ".stamp") as f:
+        return f.read().strip() == part_stamp(xex, xenos_root, extra_xex, ngpu_from)
+
+
 def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None, ngpu_from=None):
     """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex) ; `extra_xex` : autres images dont les conteneurs
     s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes ; Guide.NuiTroubleshooter.xex pour hud) ;
     `ngpu_from` : images dont les shaders, présents aussi dans `xex`, sont traduits en mode NGPU. Lève pd.StageError."""
     dest = os.path.join(root, "shaders", part)
     stamp_path = dest + ".stamp"
-    xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
-    stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or []) + (ngpu_from or [])])
+    stamp = part_stamp(xex, xenos_root, extra_xex, ngpu_from)
     why = "régénération demandée" if force else None
     if not force and os.path.isfile(stamp_path) and os.path.isdir(dest):
         old = open(stamp_path).read().strip()
@@ -183,7 +196,7 @@ def generate_native_shaders(root, force=False):
     if not os.environ.get("XD_XXHSUM") and not shutil.which("xxhsum"):
         say("ÉCHEC : xxhsum introuvable (XD_XXHSUM=<chemin>)")
         return ["dash", "hud"]
-    failed = []
+    failed, jobs = [], []
     ext = os.path.join(root, "SystemExtPartition", "20352400")
     for part, xex in (("dash", os.path.join(root, "dash.xex")), ("hud", os.path.join(root, "xam.xex")),
                       ("avatar", os.path.join(ext, "AvatarEditor.xex")), ("biometric", os.path.join(ext, "BiometricSetup.xex"))):
@@ -197,10 +210,8 @@ def generate_native_shaders(root, force=False):
             say(f"{part} : {os.path.basename(xex)} absent de la mise à jour : shaders non générés")
             failed.append(part)
             continue
-        os.makedirs(os.path.join(root, "shaders"), exist_ok=True)
-        tmp = tempfile.mkdtemp(prefix=f"xenondash-{part}-")
+        extra = nui = None
         try:
-            extra = nui = None
             if part == "dash":
                 # dashnui.xex (suivi du squelette : 41 shaders) et dash.nuihub.xex (Kinect Hub ; aucun conteneur de shader mesuré le 2026-11-29,
                 # il dessine par la bibliothèque D3D de dash.xex) : leurs conteneurs 0x102A11xx s'ajoutent à ceux de dash.xex.
@@ -214,6 +225,16 @@ def generate_native_shaders(root, force=False):
                 extra = [tuner] if os.path.isfile(tuner) else None
             elif part == "biometric":
                 nui = [x for x in (os.path.join(ext, "dashnui.xex"),) if os.path.isfile(x)] or None
+            jobs.append((part, xex, extra, nui, not force and up_to_date(root, part, xex, xenos, extra, nui)))
+        except OSError as e:
+            say(f"ÉCHEC {part} : {e}")
+            failed.append(part)
+    # Lu par l'écran de lancement (tools/splash) pour estimer le temps restant.
+    say("à générer : " + " ".join(job[0] for job in jobs if not job[4]))
+    for part, xex, extra, nui, _ in jobs:
+        os.makedirs(os.path.join(root, "shaders"), exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=f"xenondash-{part}-")
+        try:
             generate_part(root, part, xex, xenos, tmp, force, extra, nui)
         except (pd.StageError, OSError, RuntimeError) as e:
             say(f"ÉCHEC {part} : {e}")

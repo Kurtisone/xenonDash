@@ -108,6 +108,16 @@ if cmake -S "$R/tools/kinect" -B "$R/out/kinect_probe" -G Ninja -DCMAKE_BUILD_TY
 else
   echo "avertissement : kinect_probe non construit (--kinect-test indisponible)" >&2
 fi
+# Écran de lancement (tools/splash, lancé par l'AppRun) et sa police (police libre de la machine de build ; SPLASH_FONT=<ttf>).
+if cmake -S "$R/tools/splash" -B "$R/out/splash" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXD_STAGE="$RT" >/dev/null && cmake --build "$R/out/splash" >/dev/null; then
+  cp "$R/out/splash/xd_splash" "$A/usr/bin/" && echo "écran de lancement embarqué (xd_splash)"
+  [ $STRIP = 1 ] && strip --strip-unneeded "$A/usr/bin/xd_splash"
+  SFONT=${SPLASH_FONT:-$(fc-match -f '%{file}' 'Noto Sans:style=Regular' 2>/dev/null)}
+  case $SFONT in *.ttf) cp "$SFONT" "$A/usr/share/xenondash/splash.ttf" && echo "police de l'écran de lancement : $SFONT";;
+    *) echo "avertissement : pas de police .ttf : l'écran de lancement prendra une police de l'hôte" >&2;; esac
+else
+  echo "avertissement : xd_splash non construit (pas d'écran de lancement)" >&2
+fi
 # Capteur Kinect (common/src/kinect) : libusb-1.0 (LGPL) embarquée, dash y est lié et une distribution peut ne pas l'avoir.
 # Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect_voice.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')

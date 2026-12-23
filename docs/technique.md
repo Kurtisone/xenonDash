@@ -12,7 +12,7 @@ Static recompilation: `runtime/` (independent fork of ReXGlue ← Xenia: codegen
 | `native_gpu/` | OBJECT lib `xenondash_native_gpu` (depends on `runtime::runtime`, links `ngpu_core`): guest D3D facades per version (`NGPU_PROFILE` 6770/13604/avatar13604 → `profiles/*.h` + `src/*_entries.inc`), hooks `d3d_trace.cpp`, null GPU + callback relay `null_gpu.cpp`, XAM HUD `hud_front.cpp`, SDL window + Vulkan `vk_backend.cpp`; also compiled by `tools/templates/game/`; `NGPU_CORE=OFF` (6770) = old render `hooks_draw.cpp`, oracle |
 | `games/<TitleID>/` | recipes; `games.example.toml` |
 | `runtime/` | ex-`xenondash-sdk` (merged with history 1/12): `src/`, `include/runtime/`, `resources/templates/`, `thirdparty/` (submodules FFmpeg, SDL, fmt…; copied sources libmspack, o1heap, utfcpp: `thirdparty/VENDORED.md`) |
-| `tools/` | flat chain: `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), bench (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), games (`recipe_build.py`, `game_library.py`), embedded formats (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`); `tools/re/` = one-off analyses (disassembly, call graph, coverage, inventory, NAND, XZP, SPA); `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/d3d_signatures/` |
+| `tools/` | flat chain: `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), bench (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), games (`recipe_build.py`, `game_library.py`), embedded formats (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`); `tools/re/` = one-off analyses (disassembly, call graph, coverage, inventory, NAND, XZP, SPA); `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/splash/` (launch screen), `tools/d3d_signatures/` |
 | `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | auto runtime build → `out/runtime/` |
 | `xenosrecomp/` | shader translator (integrated sources, `ORIGIN.md`) |
 | `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | unversioned |
@@ -105,6 +105,16 @@ SDL gamepad. Physical QWERTY keyboard: arrows=D-pad, Enter/Space=A, Esc/Backspac
 - 1st launch: without `~/.local/share/xenondash/2.0.13604.0/{dash.xex,.ready}` → path asked (zenity/kdialog/console) → `xenondash_import.py` → SPIR-V shaders (~20 s) → `profiles/`, `games.toml` → launches `--game_data_root`. Options `--import p --modules d --fonts-dir d --shrdres-xam --reimport --data-dir --games-dir --regen-shaders --help`; `XENONDASH_DATA`.
 - Tests: `tools/test_appimage.sh <v> xebuild-6770` (temp HOME), `dashboards/2.0.13604.0/e2e_natif.sh`.
 - ⚠ personal use: never version/publish (translated MS code).
+
+### Launch screen
+
+- `tools/splash/` → `usr/bin/xd_splash` + `usr/share/xenondash/splash.ttf` (build host `fc-match 'Noto Sans'`, `SPLASH_FONT=<ttf>`; fallback: host fonts). SDL3 static from runtime stage (no SDL renderer) → CPU drawing (`splash_draw.h`, original artwork) copied into a Vulkan swapchain, 30 fps.
+- Input = session log only (no Dashboard/runtime change): AppRun `XenonDash : dezippage de` / `étape {import,verification,demarrage}`, `[shaders] à générer : <parts>`, `[shaders] <part> : …`, `[shaders] traduction i/n` (sub-batches cumulated), `[port] === …`, `[import] ÉCHEC`. Changing one of these lines → `splash_model.h` (`tools/tests/test_splash.py`).
+- Quits at `[ngpu] première image présentée`; failure → error screen until key/button (2 min max, AppRun waits); quits if AppRun dies.
+- Log read by its own thread from process start (✗ after SDL/Vulkan init: lines then arrive in one batch → null durations).
+- Time left: measured durations in `<XENONDASH_DATA>/splash.times` (s per shader, zip, import, check, boot); Deck defaults 0.07 s/shader, boot 9 s.
+- Off: `XENONDASH_SPLASH=0`, `XENONDASH_NO_LOG=1`, no display, `--build-game`, `--regen-shaders`, `--games-dir`, avatar/biometric relaunch. Windowed if `--no-fullscreen` or `fenetre.txt`=0. `kinect_access.sh ensure` runs before it (password prompt); stopped before `ask` dialogs.
+- Visual check without display: `xd_splash --log <log> --capture f.ppm --size 1280x800`. ✓ AppImage under Xvfb+lavapipe (first launch + plain launch); ? Deck (Desktop, Game Mode): focus handover, gamepad on error screen, estimate accuracy.
 
 ### Logs / diagnostics
 

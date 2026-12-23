@@ -43,6 +43,7 @@ Données : $DATA
                                puis lit le journal, interroge sur les points sans signal et écrit logs/xenondash-<date>-...-checklist.json
                                (à reporter dans docs/REPRISE.md : tools/xd deck-report <fichier> --apply)
   --help                       cette aide
+Écran de lancement : étapes en cours et temps restant jusqu'à la première image du Dashboard (XENONDASH_SPLASH=0 pour s'en passer).
 Les autres options sont transmises au Dashboard (ex. --log_level=trace). Python 3 système requis pour l'import.
 Journal : chaque lancement écrit logs/xenondash-<date>-<pid>.log (sortie de l'AppImage, messages du rendu et journal du runtime,
 trace en cas de plantage ; 10 derniers gardés, logs/latest.log = le dernier) sous ${XENONDASH_DATA:-~/.local/share/xenondash}.
@@ -125,6 +126,31 @@ session_header() {
 }
 [ -n "$SESSION_LOG" ] && session_header "$@"
 
+# ---- Écran de lancement (tools/splash) : suit le journal de session, se ferme à la 1re image du Dashboard ----
+# Absent sans journal (XENONDASH_NO_LOG=1), sans affichage, avec XENONDASH_SPLASH=0 et pour les commandes du terminal.
+SPLASH_PID= SPLASH_WINDOWED=
+for a in "$@"; do [ "$a" = --no-fullscreen ] && SPLASH_WINDOWED=--windowed; done
+[ "$(cat "$DATA/fenetre.txt" 2>/dev/null)" = 0 ] && SPLASH_WINDOWED=--windowed
+splash_start() {
+  [ -z "$SPLASH_PID" ] && [ -n "$SESSION_LOG" ] && [ "${XENONDASH_SPLASH:-1}" != 0 ] || return 0
+  [ "$REGEN_SHADERS$GAMES_ONLY" = 00 ] && [ -z "$BUILD_GAME" ] && [ -z "${XENONDASH_EXE:-}" ] || return 0
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -x "$HERE/usr/bin/xd_splash" ] || return 0
+  "$HERE/usr/bin/xd_splash" --log "$SESSION_LOG" --times "$ROOTDATA/splash.times" --font "$SHARE/splash.ttf" $SPLASH_WINDOWED &
+  SPLASH_PID=$!
+}
+# Avant une boîte de dialogue : l'écran plein la masquerait.
+splash_stop() { [ -n "$SPLASH_PID" ] && kill "$SPLASH_PID" 2>/dev/null; SPLASH_PID=; }
+# Fin de l'AppRun avant la 1re image : l'écran d'échec reste jusqu'à un appui (2 min au plus).
+splash_exit() {
+  rc=$?
+  [ -n "$SPLASH_PID" ] && kill -0 "$SPLASH_PID" 2>/dev/null || return 0
+  case $rc in
+    0|130|143) kill "$SPLASH_PID" 2>/dev/null;;
+    *) echo "XenonDash : échec au lancement (code $rc)"; wait "$SPLASH_PID";;
+  esac
+}
+trap splash_exit EXIT
+
 # Demande d'un chemin : $1 = texte, $2 = 1 si obligatoire. Écrit le chemin (ou rien) sur stdout.
 ask() {
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
@@ -177,6 +203,7 @@ detect_side_files() {
       # Le zip range le dossier en minuscules ($systemupdate) : la recherche ignore la casse (Linux distingue les noms).
       upd_dir() { find "$1" -maxdepth 1 -mindepth 1 -type d -iname '$systemupdate' 2>/dev/null | head -1; }
       if [ -z "$(upd_dir "$CACHE")" ] && [ ! -f "$CACHE/dash.xex" ]; then
+        splash_start
         echo "XenonDash : dezippage de $(basename "$z") (une seule fois)" >&2
         # Dossier provisoire : un dezippage interrompu (disque plein, fermeture) ne doit pas passer pour une mise a jour complete.
         rm -rf "$CACHE.part"; mkdir -p "$CACHE.part"
@@ -410,11 +437,17 @@ case "${XENONDASH_EXE:-dash}" in avatar|biometric)
   run_main "$HERE/usr/bin/$T" "$DATA/$T.log" --game_data_root="$DATA" "$@"
 esac
 
+# Capteur Kinect : accès aux nœuds USB sans règle udev (ACL temporaire proposée une fois par session, veilleur root qui suit les
+# rebranchements ; tools/appimage/kinect_access.sh). Jamais bloquant : sans accès, le Dashboard démarre sans capteur. Avant l'écran
+# de lancement : la demande de mot de passe ne doit pas être masquée.
+[ "$REGEN_SHADERS$GAMES_ONLY" = 00 ] && [ -z "$BUILD_GAME" ] && [ -f "$KINECT" ] && sh "$KINECT" ensure
+
 IMPORTED=0
 if [ "$REIMPORT" = 1 ] || [ -n "$UPDATE" ] || ! ready; then
   detect_side_files
   if [ -z "$UPDATE" ]; then
     echo "XenonDash $VERSION : premier lancement, import de la mise à jour système officielle." >&2
+    splash_stop
     UPDATE=$(ask "Mise à jour système $VERSION (dossier \$SystemUpdate, paquet STFS su20076000_00000000 ou dossier de fichiers extraits)" 1)
     if [ -z "$UPDATE" ]; then
       echo "Aucune mise à jour indiquée. Relancer avec : $0 --import <chemin>  (voir --help)" >&2
@@ -425,6 +458,8 @@ if [ "$REIMPORT" = 1 ] || [ -n "$UPDATE" ] || ! ready; then
   fi
   [ -d "$XAM" ] && for c in "$XAM/\$flash_xam.xex" "$XAM/xam.xex"; do [ -f "$c" ] && XAM=$c && break; done
   # L'import dure plusieurs minutes (shaders) sans fenêtre : un retour de notification, si possible.
+  splash_start
+  echo "XenonDash : étape import"
   command -v notify-send >/dev/null 2>&1 && notify-send -a XenonDash "XenonDash : import en cours" "$UPDATE — plusieurs minutes (shaders), une notification signalera la fin" 2>/dev/null
   do_import "$DATA" "$UPDATE" "$MODULES" "$XAM" "$FONTS" || {
     # mise à jour dézippée par une ancienne version de l'AppRun, peut-être incomplète : dézippée de nouveau au prochain lancement
@@ -458,6 +493,8 @@ if [ "$REGEN_SHADERS" = 1 ]; then
 fi
 # Rendu natif : shaders SPIR-V présents et à jour (contrôle des empreintes ; rien à faire après un import qui vient de les générer)
 if [ "$GPU" = native ] && [ "$IMPORTED" = 0 ]; then
+  splash_start
+  echo "XenonDash : étape verification"
   python3 -I "$SHARE/tools/xenondash_import.py" "$DATA" --native-shaders || echo "XenonDash : shaders natifs incomplets (voir ci-dessus)." >&2
 fi
 
@@ -491,9 +528,8 @@ if [ -f "$SHARE/xam" ]; then
   DASH_XAM_MODULE=$(cat "$SHARE/xam") ; export DASH_XAM_MODULE
   DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
 fi
-# Capteur Kinect : accès aux nœuds USB sans règle udev (ACL temporaire proposée une fois par session, veilleur root qui suit les
-# rebranchements ; tools/appimage/kinect_access.sh). Jamais bloquant : sans accès, le Dashboard démarre sans capteur.
-[ -f "$KINECT" ] && sh "$KINECT" ensure
 cd "$DATA" || exit 1
 [ "$DIAG" = 1 ] && [ -n "$SESSION_LOG" ] && export DASH_NGPU_DUMP="${XENONDASH_DIAG_DUMP_FRAME:-600}:$LOGDIR/diag-$STAMP-image.ppm"
+splash_start
+echo "XenonDash : étape demarrage"
 run_main "$HERE/usr/bin/dash" "$DATA/dash.log" --game_data_root="$DATA" $GPU_ARG "$@"
