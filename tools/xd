@@ -50,7 +50,6 @@ PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
 COPIE = os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")
 PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "weston")
-ATTENTE_DASH = float(os.environ.get("XD_ATTENTE_DASH", 900))    # secondes : fin du Dashboard d'une autre session
 
 
 class Sortie:
@@ -175,7 +174,7 @@ def place_libre():
     """Un seul Dashboard à la fois (mémoire, touches mal adressées) : attend celui d'une autre session, refuse s'il est d'ici."""
     sys.path.insert(0, ICI)
     import processus
-    raison = processus.attend_libre(lambda: pids("dash"), ATTENTE_DASH)
+    raison = processus.attend_libre(lambda: pids("dash"), float(os.environ.get("XD_ATTENTE_DASH", 900)))
     if raison:
         erreur(raison)
 
@@ -218,15 +217,15 @@ def c_status(a):
     for p in {RACINE, os.path.expanduser("~")}:
         u = shutil.disk_usage(p)
         print(f"{p} : {u.free / 1e9:.0f} Go libres sur {u.total / 1e9:.0f} Go")
-    print("== processus de test")
-    tout = {n: pids(n) for n in PROCESSUS}
-    actifs = {n: p for n, p in tout.items() if p}
-    print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
     sys.path.insert(0, ICI)
     import processus
-    for n, p in actifs.items():
-        for pid, a in processus.partage(p)[1]:
-            print(f"  {n} (pid {pid}) : {a}, pas d'ici")
+    print("== processus de test")
+    tout = {n: pids(n) for n in PROCESSUS}
+    for n, p in tout.items():
+        for pid, qui in processus.partage(p)[1]:
+            print(f"{n} (pid {pid}) : {qui}, pas d'ici")
+    actifs = {n: p for n, p in tout.items() if p}
+    print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
     print("== AppImage")
     for f in (APPIMAGE, COPIE):
         if os.path.exists(f):
