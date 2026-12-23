@@ -9,6 +9,7 @@ Avec --native-shaders (AppImage native, 13604), génère aussi les shaders SPIR-
 fichiers importés et des outils de l'AppImage (XenosRecomp et dxc : XD_XENOSRECOMP, xxhsum : XD_XXHSUM, définis par AppRun) :
   <root>/shaders/dash  <- dash.xex (conteneurs 0x102A11xx)
   <root>/shaders/avatar <- SystemExtPartition/20352400/AvatarEditor.xex (éditeur d'avatar, 2e exécutable ; absent : ignoré)
+  <root>/shaders/biometric <- SystemExtPartition/20352400/BiometricSetup.xex (Kinect ID, 3e exécutable ; absent : ignoré)
   <root>/shaders/hud   <- xam.xex de la mise à jour, copié à l'import (conteneurs 0x102A0E0x du HUD ; rechiffré si besoin)
 Idempotent : <part>.stamp décrit les entrées (empreintes du XEX, de XenosRecomp, version du format) ; une génération n'est
 refaite que si elles changent. Un échec est signalé (ligne « ÉCHEC ») sans interrompre l'import ; les shaders non traduits
@@ -37,8 +38,9 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "8"
-DASH_NGPU_KEYS = {0xCE950F3EB8C7788D}  # VS de dash.xex traduits en mode NGPU (export mémoire)
+SHADER_VERSION = "9"
+# VS traduits en mode NGPU : export mémoire (dash.xex), fond en coordonnées de fenêtre (BiometricSetup.xex).
+DASH_NGPU_KEYS = {0xCE950F3EB8C7788D, 0x18D3D6C39B47C97A}
 
 
 def say(msg):
@@ -68,13 +70,14 @@ def check_xex(src, pd, pe, log_path):
         raise SystemExit(f"{os.path.basename(src)} : XEX2 (taille {size}) mais xexinfo n'a pas produit d'image PE (chiffrement/compression/delta non gérés ?)\n{tail}")
 
 
-def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
+def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None, ngpu_from=None):
     """Génère <root>/shaders/<part> à partir de `xex` (dash.xex ou xam.xex) ; `extra_xex` : autres images dont les conteneurs
-    s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes ; Guide.NuiTroubleshooter.xex pour hud). Lève pd.StageError."""
+    s'ajoutent (dashnui.xex pour la partie dash : mêmes conteneurs 0x102A11xx, clés de microcode distinctes ; Guide.NuiTroubleshooter.xex pour hud) ;
+    `ngpu_from` : images dont les shaders, présents aussi dans `xex`, sont traduits en mode NGPU. Lève pd.StageError."""
     dest = os.path.join(root, "shaders", part)
     stamp_path = dest + ".stamp"
     xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
-    stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or [])])
+    stamp = "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or []) + (ngpu_from or [])])
     why = "régénération demandée" if force else None
     if not force and os.path.isfile(stamp_path) and os.path.isdir(dest):
         old = open(stamp_path).read().strip()
@@ -83,7 +86,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
             return
         # Cause écrite dans le journal : une régénération à chaque lancement serait un défaut (le tampon est sur le disque des données).
         o, n = old.split("|"), stamp.split("|")
-        names = ["XEX source", "XenosRecomp", "version du format"] + [os.path.basename(x) for x in (extra_xex or [])]
+        names = ["XEX source", "XenosRecomp", "version du format"] + [os.path.basename(x) for x in (extra_xex or []) + (ngpu_from or [])]
         changed = [names[i] if i < len(names) else f"entrée {i}" for i in range(max(len(o), len(n)))
                    if i >= len(o) or i >= len(n) or o[i] != n[i]]
         why = "changé : " + ", ".join(changed)
@@ -104,7 +107,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
     os.makedirs(travail[0], exist_ok=True)
     with open(marque, "w") as f:
         f.write(stamp + "\n")
-    if part in ("dash", "avatar"):  # mêmes conteneurs de shaders (D3D 2.0.20158 identique)
+    if part in ("dash", "avatar", "biometric"):  # mêmes conteneurs de shaders (D3D 2.0.20158 identique)
         src = xex
         pe = os.path.join(tmp, "dash.pe")
         check_xex(src, pd, pe, os.path.join(tmp, "dash_xexinfo.txt"))
@@ -112,10 +115,17 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
         done, fails = ds.translate(bins, new, xenos_root, log=say)
         # VS de dash à export mémoire lus ensuite par dash : retraduits en mode NGPU (sinon export absent). CE950F3EB8C7788D : 3 passes
         # du cadre Kinect du menu (profondeur 128x96 de la scène). Les 64 VS à export du décodeur WMV (décodé en logiciel) restent hors liste.
+        # biometric : le NUI est lié dans le titre, ses shaders (mêmes clés que ceux de dashnui.xex, 41/41) sont mêlés à ceux de l'interface.
+        ngpu_keys = set(DASH_NGPU_KEYS)
+        for i, nui in enumerate(ngpu_from or []):
+            npe, nbins = os.path.join(tmp, f"nui{i}.pe"), os.path.join(tmp, f"{part}-nui{i}")
+            pd.run([pd.XEXINFO, nui, npe], log_path=os.path.join(tmp, f"nui{i}_xexinfo.txt"))
+            if ds.extract(npe, nbins):
+                ngpu_keys |= {ds.microcode_key(open(os.path.join(nbins, n), "rb").read()) for n in os.listdir(nbins) if n.endswith(".bin")}
         ngpu_bins = os.path.join(tmp, f"{part}-ngpu")
         os.makedirs(ngpu_bins, exist_ok=True)
         for name in os.listdir(bins):
-            if name.endswith(".bin") and ds.microcode_key(open(os.path.join(bins, name), "rb").read()) in DASH_NGPU_KEYS:
+            if name.endswith(".bin") and ds.microcode_key(open(os.path.join(bins, name), "rb").read()) in ngpu_keys:
                 shutil.copyfile(os.path.join(bins, name), os.path.join(ngpu_bins, name))
         if os.listdir(ngpu_bins):
             n, ngpu_fails = ds.translate(ngpu_bins, new, xenos_root, log=say, ngpu=True)
@@ -164,7 +174,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None):
 
 
 def generate_native_shaders(root, force=False):
-    """Génère les shaders des deux parties. Renvoie la liste des parties en échec (l'import continue malgré un échec)."""
+    """Génère les shaders de toutes les parties. Renvoie la liste des parties en échec (l'import continue malgré un échec)."""
     xenos = ds.xenos_root()
     miss = ds.xenos_missing(xenos)
     if miss:
@@ -174,10 +184,14 @@ def generate_native_shaders(root, force=False):
         say("ÉCHEC : xxhsum introuvable (XD_XXHSUM=<chemin>)")
         return ["dash", "hud"]
     failed = []
-    avatar_xex = os.path.join(root, "SystemExtPartition", "20352400", "AvatarEditor.xex")
-    for part, xex in (("dash", os.path.join(root, "dash.xex")), ("hud", os.path.join(root, "xam.xex")), ("avatar", avatar_xex)):
+    ext = os.path.join(root, "SystemExtPartition", "20352400")
+    for part, xex in (("dash", os.path.join(root, "dash.xex")), ("hud", os.path.join(root, "xam.xex")),
+                      ("avatar", os.path.join(ext, "AvatarEditor.xex")), ("biometric", os.path.join(ext, "BiometricSetup.xex"))):
         if part == "avatar" and not os.path.isfile(xex):
             say("avatar : AvatarEditor.xex absent de la partition système étendue : shaders de l'éditeur non générés (Customize Avatar : MiniCreator)")
+            continue
+        if part == "biometric" and not os.path.isfile(xex):
+            say("biometric : BiometricSetup.xex absent de la partition système étendue : shaders de Kinect ID non générés (tuile sans effet)")
             continue
         if not os.path.isfile(xex):
             say(f"{part} : {os.path.basename(xex)} absent de la mise à jour : shaders non générés")
@@ -186,7 +200,7 @@ def generate_native_shaders(root, force=False):
         os.makedirs(os.path.join(root, "shaders"), exist_ok=True)
         tmp = tempfile.mkdtemp(prefix=f"xenondash-{part}-")
         try:
-            extra = None
+            extra = nui = None
             if part == "dash":
                 # dashnui.xex (suivi du squelette : 41 shaders) et dash.nuihub.xex (Kinect Hub ; aucun conteneur de shader mesuré le 2026-11-29,
                 # il dessine par la bibliothèque D3D de dash.xex) : leurs conteneurs 0x102A11xx s'ajoutent à ceux de dash.xex.
@@ -198,7 +212,9 @@ def generate_native_shaders(root, force=False):
                 # d'ancien format comme ceux de xam.xex ; nuihud.xex n'en a aucun.
                 tuner = os.path.join(root, "SystemExtPartition", "20352400", "Guide.NuiTroubleshooter.xex")
                 extra = [tuner] if os.path.isfile(tuner) else None
-            generate_part(root, part, xex, xenos, tmp, force, extra)
+            elif part == "biometric":
+                nui = [x for x in (os.path.join(ext, "dashnui.xex"),) if os.path.isfile(x)] or None
+            generate_part(root, part, xex, xenos, tmp, force, extra, nui)
         except (pd.StageError, OSError, RuntimeError) as e:
             say(f"ÉCHEC {part} : {e}")
             failed.append(part)

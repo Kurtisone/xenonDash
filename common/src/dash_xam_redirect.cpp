@@ -1711,6 +1711,17 @@ bool LaunchAvatarEditorWithData(const uint8_t* data, uint32_t size, PPCContext& 
   return dash::launch::LaunchAvatarEditor();
 }
 
+// « Kinect ID » du Kinect Hub : même lancement (données 'EPIX' de dash.xex), titre BiometricSetup.xex = exécutable `biometric`.
+bool LaunchBiometricWithData(const uint8_t* data, uint32_t size, PPCContext& ctx, uint8_t* base) {
+  if (dash::launch::BiometricSetupExe().empty()) return false;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, base);
+  s.launch.assign(data, data + size);
+  dash::session::Write(s);
+  RTLOG_INFO("[nui] XdfLaunchNewImageFromCache(BiometricSetup.xex) : lancement de Kinect ID (exécutable séparé)");
+  return dash::launch::LaunchBiometricSetup();
+}
+
 // Vrai si l'import a été servi ici (XamLaunchAvatarEditor).
 bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (std::string_view(imp.name) != "XamLaunchAvatarEditor") return false;
@@ -2301,13 +2312,15 @@ DASH_XAM_REDIRECT_HOOK(XamTaskCloseHandle)
 // (il attend l'événement, que XAM ne signalerait peut-être jamais). Sans XAM recompilé, CallModuleImport se replie sur le
 // HLE. DASH_XMP_HLE=1 : XMP au HLE (comparaison).
 namespace {
-constexpr uint32_t kAppXmp = 0xFA;
+constexpr uint32_t kAppXmp = 0xFA, kAppNui = 0xFE;
+std::atomic<bool> g_nui_to_xam{false};  // dash::xamredir::RouteNuiMessagesToXam
 std::mutex g_xmp_mutex;
 std::vector<uint32_t> g_xmp_requests;  // XOVERLAPPED des requêtes asynchrones confiées à XAM
 
 bool XmpToXam(uint32_t app) {
   // Mode titre : toutes les applications de XAM (0xFA lecteur multimédia, 0xFB, 0xFC, 0xFE...) reçoivent les messages du titre.
   if (dash::xamrt::TitleMode()) return true;
+  if (app == kAppNui) return g_nui_to_xam.load(std::memory_order_relaxed);
   static const bool hle = std::getenv("DASH_XMP_HLE") != nullptr;
   return app == kAppXmp && !hle;
 }
@@ -2332,7 +2345,7 @@ bool TakeXmpRequest(uint32_t overlapped) {
 }
 
 // Journal : les 16 premiers messages XMP (tous avec DASH_XMP_LOG=1), puis chaque message en échec une fois.
-void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
+void LogXmp(const char* fn, uint32_t app, uint32_t message, uint32_t result, bool xam) {
   static std::atomic<int> n{0};
   static std::mutex m;
   static std::vector<uint32_t> failed;
@@ -2346,19 +2359,22 @@ void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
     }
   }
   if (log)
-    RTLOG_INFO("[xmp] {}(0xFA, 0x{:08X}) -> 0x{:08X} par {}", fn, message, result,
+    RTLOG_INFO("[xmp] {}(0x{:02X}, 0x{:08X}) -> 0x{:08X} par {}", fn, app, message, result,
                 xam ? "XAM recompilé" : "HLE (XAM absent)");
 }
 }  // namespace
 
+void dash::xamredir::RouteNuiMessagesToXam() { g_nui_to_xam = true; }
+
 #define DASH_XMP_XMSG_HOOK(fn, ordinal, overlapped_expr)                \
   RT_HOOK_RAW(__imp__##fn) {                                           \
     const uint32_t overlapped = (overlapped_expr), message = ctx.r4.u32; \
-    if (XmpToXam(ctx.r3.u32)) {                                         \
+    const uint32_t app = ctx.r3.u32;                                    \
+    if (XmpToXam(app)) {                                                \
       static dash::xamredir::ModuleImport imp{#fn, ordinal};            \
       dash::xamredir::CallModuleImport(imp, ctx, base);                 \
       NoteXmpRequest(overlapped, imp.guest.load());                     \
-      LogXmp(#fn, message, ctx.r3.u32, imp.guest.load());               \
+      LogXmp(#fn, app, message, ctx.r3.u32, imp.guest.load());          \
       return;                                                           \
     }                                                                   \
     NoteXmpRequest(overlapped, false);                                  \
@@ -2500,14 +2516,17 @@ RT_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
 }
 // « Customize Avatar » de dash.xex depuis que la version 13604 est annoncée : XdfLaunchNewImageFromCache(chemin, données de
 // lancement 'EPIX', taille) au lieu de XamLaunchAvatarEditor. XAM recompilé demanderait à charger AvatarEditor.xex (refusé,
-// non recompilé) : l'éditeur est l'exécutable séparé. Autres images : XAM recompilé.
+// non recompilé) : l'éditeur est l'exécutable séparé, comme BiometricSetup.xex (« Kinect ID »). Autres images : XAM recompilé.
 RT_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
   DASH_XAM_TITLE(XdfLaunchNewImageFromCache);
-  if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C &&
-      std::strstr(reinterpret_cast<const char*>(base + ctx.r3.u32), "AvatarEditor") &&
-      dash::xamredir::LaunchAvatarEditorWithData(base + ctx.r4.u32, ctx.r5.u32, ctx, base)) {
-    ctx.r3.u64 = 0;
-    return;
+  if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C) {  // taille fixe dans dash.xex (sub_922F5050)
+    const char* path = reinterpret_cast<const char*>(base + ctx.r3.u32);
+    const uint8_t* data = base + ctx.r4.u32;
+    if ((std::strstr(path, "AvatarEditor") && dash::xamredir::LaunchAvatarEditorWithData(data, ctx.r5.u32, ctx, base)) ||
+        (std::strstr(path, "BiometricSetup") && dash::xamredir::LaunchBiometricWithData(data, ctx.r5.u32, ctx, base))) {
+      ctx.r3.u64 = 0;
+      return;
+    }
   }
   static dash::xamredir::ModuleImport imp{"XdfLaunchNewImageFromCache", 1625};
   dash::xamredir::CallModuleImport(imp, ctx, base);

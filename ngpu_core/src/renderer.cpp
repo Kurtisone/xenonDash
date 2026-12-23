@@ -133,6 +133,8 @@ int32_t UsageLocation(uint32_t usage, uint32_t index) {
       {0, 2, 20}, {0, 3, 21},
       // Position 4 : VS de Trials Fusion (xenosrecomp/ORIGIN.md 0016).
       {0, 4, 22},
+      // TessFactor 0 : VS d'avatar de BiometricSetup.xex (xenosrecomp/ORIGIN.md 0024).
+      {8, 0, 23},
   };
   for (const auto& entry : kLocations) {
     if (entry.usage == usage && entry.index == index) return int32_t(entry.location);

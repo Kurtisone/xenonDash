@@ -3,7 +3,7 @@
 """`tools/xd doctor` : ce qui manque pour construire et lancer depuis ce clone, avec la commande qui y remédie.
 
 Niveaux : ok ; MANQUE = bloque `tools/xd build` (code de sortie 1) ; à construire = produit par `tools/xd build` ;
-avert = facultatif (banc, ccache, éditeur d'avatar). Rien n'est modifié.
+avert = facultatif (banc, ccache, éditeur d'avatar, Kinect ID). Rien n'est modifié.
 """
 import os
 import shutil
@@ -23,6 +23,11 @@ MANIFESTE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 DISQUE_MIN_GO = 20
 
 
+# titres système recompilés (exécutables `avatar` et `biometric`, comme tools/xd TITRES) : (dossier, XEX, ce qui manque sans lui)
+TITRES = (("avatar", "AvatarEditor.xex", "éditeur d'avatar non construit, Customize Avatar = MiniCreator"),
+          ("biometric", "BiometricSetup.xex", "Kinect ID non construit, tuile du Kinect Hub sans effet"))
+
+
 def sous_modules(root):
     """(non initialisés, à un autre commit) d'après `git submodule status`."""
     sortie = subprocess.run(["git", "submodule", "status"], cwd=root, capture_output=True, text=True).stdout
@@ -39,10 +44,10 @@ def xex_requis():
     return [os.path.relpath(e["file_path"], "assets") for e in (m["entrypoint"], *m["modules"])]
 
 
-def donnees_avatar():
-    """Où `tools/xd build` prend AvatarEditor.xex (données Dashboard de l'utilisateur, hors dépôt)."""
+def donnees_titre(fichier):
+    """Où `tools/xd build` prend un titre système (données Dashboard de l'utilisateur, hors dépôt)."""
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "xenondash", VERSION, "SystemExtPartition", "20352400", "AvatarEditor.xex")
+    return os.path.join(base, "xenondash", VERSION, "SystemExtPartition", "20352400", fichier)
 
 
 def verifie(root, disque_libre=None):
@@ -69,13 +74,13 @@ def verifie(root, disque_libre=None):
                "importer depuis une mise à jour 13604 (docs/technique.md « Assets ») ; worktree : `tools/xd worktree`")
     else:
         ajoute("ok", "assets du Dashboard")
-    xex = os.path.join(root, DASH, "avatar", "assets", "AvatarEditor.xex")
-    if os.path.exists(xex):
-        ajoute("ok", "AvatarEditor.xex")
-    elif os.path.exists(donnees_avatar()):
-        ajoute("ok", "AvatarEditor.xex", "dans les données utilisateur, lié par `tools/xd build`")
-    else:
-        ajoute("avert", "AvatarEditor.xex", "absent : éditeur d'avatar non construit, Customize Avatar = MiniCreator")
+    for nom, fichier, manque in TITRES:
+        if os.path.exists(os.path.join(root, DASH, nom, "assets", fichier)):
+            ajoute("ok", fichier)
+        elif os.path.exists(donnees_titre(fichier)):
+            ajoute("ok", fichier, "dans les données utilisateur, lié par `tools/xd build`")
+        else:
+            ajoute("avert", fichier, f"absent : {manque}")
     if not os.path.isdir(os.path.join(root, "firmware")):
         ajoute("avert", "firmware/", "absent (données utilisateur : seulement pour les essais qui en lisent)")
     pas_a_pas = (("runtime", "out/runtime/stage/bin/runtime", "tools/xd runtime"),
@@ -90,8 +95,9 @@ def verifie(root, disque_libre=None):
         ajoute("à construire", "code généré (dash, XAM, XUI)", f"{DASH}/generated/", "tools/xd build (2-6 min)")
     else:
         ajoute("ok", "code généré (dash, XAM, XUI)")
-    if not os.path.exists(os.path.join(root, DASH, "avatar", "generated", "avatar", "avatar_init.h")):
-        ajoute("à construire", "code généré (avatar)", "traduit depuis AvatarEditor.xex à chaque clone", "tools/xd build (~3 s)")
+    for nom, fichier, _ in TITRES:
+        if not os.path.exists(os.path.join(root, DASH, nom, "generated", nom, f"{nom}_init.h")):
+            ajoute("à construire", f"code généré ({nom})", f"traduit depuis {fichier} à chaque clone", "tools/xd build (~3 s)")
     libre = disque_libre if disque_libre is not None else shutil.disk_usage(root).free / 1e9
     if libre < DISQUE_MIN_GO:
         ajoute("avert", "disque", f"{libre:.0f} Go libres (< {DISQUE_MIN_GO} Go : runtime, code généré et builds)")

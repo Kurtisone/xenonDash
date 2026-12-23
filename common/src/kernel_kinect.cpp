@@ -1617,11 +1617,20 @@ uint32_t PsCamFirmwareCmd(uint8_t* base, uint32_t b) {
   return st;
 }
 
-// Appelant « runtime NUI » de la caméra (et non le fil de gestion du capteur de XAM) : dashnui.xex du Dashboard (0x9E490000-0x9E830000), ou,
-// quand un jeu héberge XAM (mode titre), la bibliothèque NUI liée dans le jeu, c'est-à-dire tout appelant hors de l'image de XAM et de ses
+// Plages du runtime NUI lié dans le titre natif (exécutable `biometric`, posées avant le démarrage du titre) : AddNuiCallerRange.
+struct NuiRange {
+  uint32_t lo = 0, hi = 0;
+};
+NuiRange g_nui_ranges[4];
+int g_nui_range_count = 0;
+
+// Appelant « runtime NUI » de la caméra (et non le fil de gestion du capteur de XAM) : dashnui.xex du Dashboard (0x9E490000-0x9E830000), le
+// NUI lié dans un titre système recompilé (BiometricSetup.xex), ou, quand un jeu héberge XAM (mode titre), la bibliothèque NUI liée dans le jeu, c'est-à-dire tout appelant hors de l'image de XAM et de ses
 // modules XUI. Le runtime NUI ne tient la caméra pour prête qu'à l'état 2 ou 4 (code 0), XAM accepte 8.
 bool NuiClient(uint32_t lr) {
   if (lr >= 0x9E490000u && lr < 0x9E830000u) return true;
+  for (int i = 0; i < g_nui_range_count; ++i)
+    if (lr >= g_nui_ranges[i].lo && lr < g_nui_ranges[i].hi) return true;
   return dash::xamrt::TitleMode() && !dash::xamrt::InXamImage(lr);
 }
 
@@ -1967,6 +1976,10 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
 
 namespace dash::kinect_hle {
 bool SensorPresent() { return Present(); }
+
+void AddNuiCallerRange(uint32_t lo, uint32_t hi) {
+  if (g_nui_range_count < 4) g_nui_ranges[g_nui_range_count++] = {lo, hi};
+}
 
 // Clients MEC du pilote de rendu audio (XAudioRegisterRenderDriverMECClient({rappel, contexte}, &poignée)) : la console appelle chaque
 // rappel à chaque trame de rendu (256 éch. à 48 kHz = 5,333 ms). dashnui (init sub_9E575B08) y inscrit sub_9E574E78, qui relève UNE

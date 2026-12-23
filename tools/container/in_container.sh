@@ -14,6 +14,7 @@ COMMON=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
   -DCMAKE_CXX_FLAGS="$FL" -DCMAKE_C_FLAGS="$FL" -DCMAKE_EXE_LINKER_FLAGS="$FL" -DCMAKE_SHARED_LINKER_FLAGS="$FL")
 DASHB=dashboards/2.0.13604.0/out/build/native
 AVATAR=dashboards/2.0.13604.0/avatar
+BIOMETRIC=dashboards/2.0.13604.0/biometric
 
 # Runtime (runtime/) : construit ou reconstruit si l'empreinte de ses sources a changé (out/runtime, CFLAGS/CXXFLAGS ci-dessus, ccache).
 # Le configure du Dashboard le ferait aussi (cmake/xenondash_runtime.cmake) ; étape séparée pour un journal lisible.
@@ -24,6 +25,9 @@ python3 tools/runtime.py ensure
 if [ -e "$AVATAR/assets/AvatarEditor.xex" ]; then
   (cd "$AVATAR" && "$R/out/runtime/stage/bin/runtime" codegen avatar_manifest.toml)
 fi
+if [ -e "$BIOMETRIC/assets/BiometricSetup.xex" ]; then
+  (cd "$BIOMETRIC" && "$R/out/runtime/stage/bin/runtime" codegen biometric_manifest.toml)
+fi
 
 echo "== dash configure + build"
 cmake -S dashboards/2.0.13604.0 -B "$DASHB" -G Ninja "${COMMON[@]}"
@@ -32,6 +36,11 @@ if [ -e "$AVATAR/assets/AvatarEditor.xex" ]; then
   echo "== éditeur d'avatar"
   cmake -S "$AVATAR" -B "$AVATAR/out/build/native" -G Ninja "${COMMON[@]}"
   cmake --build "$AVATAR/out/build/native" -j"$J"
+fi
+if [ -e "$BIOMETRIC/assets/BiometricSetup.xex" ]; then
+  echo "== Kinect ID"
+  cmake -S "$BIOMETRIC" -B "$BIOMETRIC/out/build/native" -G Ninja "${COMMON[@]}"
+  cmake --build "$BIOMETRIC/out/build/native" -j"$J"
 fi
 ccache -s || true
 echo "== AppImage"

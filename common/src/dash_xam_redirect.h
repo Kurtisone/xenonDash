@@ -100,6 +100,10 @@ bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base);
 // l'appel est traité (r3 = 0, adresse écrite) ; faux : le noyau du runtime le traite (autre module, appelant XAM, export absent).
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base);
 
+// Titre système lié au NUI (BiometricSetup.xex) : ses messages XMsg à l'application 0xFE (services NUI de XAM : identité, trames,
+// réglages) vont à XAM recompilé. Le Dashboard n'en a pas besoin : dashnui.xex, module, appelle déjà XAM directement.
+void RouteNuiMessagesToXam();
+
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).
 uint32_t PutWide(const char16_t* s);
 

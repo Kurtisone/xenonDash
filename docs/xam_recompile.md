@@ -26,7 +26,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 
 `huduiskin.xex` = resources (`XamStrings.xus`), no code. `AvatarEditor.xex` = separate exe (`dashboards/2.0.13604.0/avatar`).
 - +4 (base / table): `Dash.NuiTroubleshooter.lex` 9CB50000 / 85700000, `dash.NuiFirstUse.xex` 9D950000 / 85800000, `dash.natalpregame.xex` 9C7D0000 / 85C00000, `dash.firstuse.xex` 9B760000 / 85E00000 (`XdfLoadXexFromCache`, `kinect_ui.md`).
-- +10 (14/12, table bases): `Dash.FieldCalibration.lex` 86200000, `Dash.Kiosk.lex` 86400000, `Dash.AttractionScreen.xex` 86500000, `dash.ExtraAVCodecs.xex` 86600000, `Dash.MP.Offline.lex` 86A00000, `livepack.xex` 86C00000, `Xam.Community.xex` 87600000, `Xam.LiveMessenger.xex` 87700000, `Xam.WordRegister.xex` 87800000, `natalsu.xex` 87900000; XEX copied into `assets/sep/` from the update. FieldCalibration loads, then needs `XeKeysGetKey` (console key, stub → box `80004005`). ✗ `BiometricSetup.xex` (base 92000000 = separate executable).
+- +10 (14/12, table bases): `Dash.FieldCalibration.lex` 86200000, `Dash.Kiosk.lex` 86400000, `Dash.AttractionScreen.xex` 86500000, `dash.ExtraAVCodecs.xex` 86600000, `Dash.MP.Offline.lex` 86A00000, `livepack.xex` 86C00000, `Xam.Community.xex` 87600000, `Xam.LiveMessenger.xex` 87700000, `Xam.WordRegister.xex` 87800000, `natalsu.xex` 87900000; XEX copied into `assets/sep/` from the update. FieldCalibration loads, then needs `XeKeysGetKey` (console key, stub → box `80004005`). `BiometricSetup.xex` (base 92000000) = separate exe → « Kinect ID ».
 
 ## Bases and tables
 
@@ -65,6 +65,14 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - AppImage: `usr/bin/avatar` (⚠ absent → `make_appimage.sh` fails, `NO_AVATAR=1` to override; 6/12 AppImage built without → Customize Avatar = MiniCreator; `tools/xd build` builds it, `assets/AvatarEditor.xex` linked from `~/.local/share/xenondash/<version>/SystemExtPartition/20352400/`), relaunch `XENONDASH_EXE=avatar`, log `avatar.log`; shaders `shaders/avatar` (89/91 measured, 91/91 with patch 0010).
 - Return to My Xbox: command 35 (`dash_return_channel.cpp`, `DASH_RETURN_CHANNEL=0` → Welcome); grey silhouette: `historique/xam_recompile.md`.
 - ✓ 14/12 bench: garbled tile labels after an icon grid = stale resolve (`ngpu_core.md`). Hairstyle/Tops grid icons render; other grids ✗ checked, Deck ✗.
+
+## Kinect ID
+
+- `dashboards/2.0.13604.0/biometric` (base 92000000, separate process like the avatar editor): Hub tile → `XdfLaunchNewImageFromCache(BiometricSetup.xex)` → `LaunchBiometricSetup` (`dash_launch.cpp`), exe `DASH_BIOMETRIC_EXE` | neighbor `biometric`; title exit → Dashboard relaunched. ✗ `DASH_TITLE_SWAP=1`.
+- Entry held until the XAM sensor state machine is ready (~6 s); its NUI library talks to XAM app `0xFE` (`XMsgInProcessCall`) → recompiled XAM (`RouteNuiMessagesToXam`).
+- Rendering: profile `biometric13604.h`; background = window coordinates (`kWindowCoordsVte`, VS `18D3D6C39B47C97A` translated NGPU). D3D may link a VS inside the command buffer (`sub_92104510`, `IM_LOAD_IMMEDIATE`), object keeps empty vfetch → heads missing; hooks `NGP_LinkShaders`/`NGP_LoadShaderInline` read that copy. dash/avatar profiles: no such hook, same case ?.
+- Shaders at unaligned addresses extracted (`dash_shaders.py`), `SHADER_VERSION` 9 → bench snapshot stale until `tools/xd banc shaders`.
+- ✓ bench 23/12 (`rec6`, lavapipe): tile → pages 1-3 → « Continue as » → pose game (avatar + silhouette) → B → Dashboard. ✗ « Choose a Profile » / « Choose Another Profile »: pad press never reaches `XamShowNuiSigninUI`, cause ? (replayed hand taking the focus ?). ✗ enrolment, recognition (real sensor). ✗ suites `menus`/`squelette` since these renderer changes.
 
 ## Title swap, XAM resident (experimental: `DASH_TITLE_SWAP=1`, else inert; not default, see ⚠)
 

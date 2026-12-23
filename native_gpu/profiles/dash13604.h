@@ -42,4 +42,10 @@ constexpr uint32_t kSeqIgnore = 0;
 // +0x780/+0x1780, groupes de registres 10368..10832) ; seuls les objets courants sont decales de 184 octets.
 constexpr uint32_t kIndexBuffer = 12612, kPixelShader = 12868, kVertexShader = 12872;
 constexpr uint32_t kShaderPhysicalPtr = 32;  // objet shader + : pointeur vers la partie physique (microcode patche par D3D)
+// Appelants NUI : dashnui.xex (base 0x9E490000, taille de l'image < 0x3A0000).
+struct AddressRange {
+  uint32_t lo, hi;
+};
+constexpr AddressRange kNuiRanges[] = {{0x9E490000, 0x9E830000}};
+constexpr bool kWindowCoordsVte = false;  // PA_CL_VTE_CNTL ignore hors PM4 (voir biometric13604.h)
 }  // namespace ngpu_profile
