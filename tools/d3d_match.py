@@ -130,11 +130,13 @@ class Image:
         if 0x103FF not in opt:
             return
         off = opt[0x103FF]
-        _, strsz, nlib = struct.unpack(">III", x[off:off + 12])
+        total, strsz, _ = struct.unpack(">III", x[off:off + 12])     # le 3e mot compte les noms, pas les blocs (Dashboard 17559 : 2 noms, 3 blocs)
         names = [n.decode() for n in x[off + 12:off + 12 + strsz].split(b"\0") if n]
         p = off + 12 + strsz
-        for _ in range(nlib):
+        while p + 0x28 <= off + total:
             size, = struct.unpack(">I", x[p:p + 4])
+            if size < 0x28:
+                break
             nameidx, nimp = struct.unpack(">HH", x[p + 0x24:p + 0x28])
             for j in range(nimp):
                 a, = struct.unpack(">I", x[p + 0x28 + j * 4:p + 0x2C + j * 4])
@@ -284,6 +286,36 @@ def immediates(w):
     return None
 
 
+def traits(words):
+    """(constantes, decalages) d'une fonction, [(indice, valeur)] : ce que les jetons masquent et qui la distingue d'une jumelle.
+
+    Constantes : valeurs independantes de la XDK (registres GPU, masques, tailles). Decalages : champs de structure (addi, acces memoire hors
+    pile), qui glissent d'une XDK a l'autre. Les moities d'adresses invitees (lis 0x82xx puis addi/ori) changent a chaque jeu : ecartees."""
+    consts, offsets, guest = [], [], {}
+    for k, w in enumerate(words):
+        op, rt, ra, v = w >> 26, w >> 21 & 31, w >> 16 & 31, w & 0xFFFF
+        if op == 15 and ra == 0:                                       # lis
+            guest[rt] = 0x8200 <= v < 0xA000
+            if not guest[rt] and 0x100 <= v != 0x8000:
+                consts.append((k, v))
+        elif op == 14 and ra:                                          # addi
+            if ra != 1 and not guest.get(ra) and v & 0x8000 == 0 and v >= 0x100:
+                offsets.append((k, v))
+            guest[rt] = False
+        elif 32 <= op <= 55:                                           # acces memoire
+            if ra not in (0, 1) and not guest.get(ra) and v & 0x8000 == 0 and v >= 0x100:
+                offsets.append((k, v))
+            if op < 36 or 40 <= op < 44:
+                guest[rt] = False
+        elif op == 24 and guest.get(rt):                               # ori sur une adresse invitee
+            guest[ra] = False
+        else:
+            i = immediates(w)
+            if i is not None and abs(i) >= 0x100 and v != 0x8000:
+                consts.append((k, v))
+    return consts, offsets
+
+
 def branch_target(addr, w):
     op = w >> 26
     if op == 18 and not w & 2:
@@ -318,8 +350,7 @@ def build_signature(img, start, role, fields=None, extra=None, terminator=False)
     words = img.text_words[i:i + n]
     loose = img.loose[i:i + n]
     tight = img.tight[i:i + n]
-    consts = sorted({v & 0xFFFF for v in (immediates(w) for w in words) if v is not None and abs(v) >= 0x100
-                     and (v & 0xFFFF) not in (0x8000,)})
+    consts, offsets = traits(words)
     imports = []
     calls = []
     for k, w in enumerate(words):
@@ -330,9 +361,9 @@ def build_signature(img, start, role, fields=None, extra=None, terminator=False)
             if nm:
                 imports.append(nm)
             else:
-                calls.append(t)
+                calls.append((k, t))
     sig = {"role": role, "n": n, "loose": loose, "tight": [t & 0xFFFFFFFF for t in tight],
-           "consts": consts, "imports": sorted(set(imports)), "ref_calls": calls}
+           "consts": consts, "offsets": offsets, "imports": sorted(set(imports)), "ref_calls": calls}
     if fields:
         sig["fields"] = {}
         for name, (value, kind) in fields.items():
@@ -454,6 +485,25 @@ def callees(img, start, count):
     return out
 
 
+def check_traits(img, sig, cand):
+    """Constantes et decalages de la reference retrouves dans le candidat -> (retrouves, attendus, glissements admis).
+
+    Une XDK plus ancienne ou plus recente deplace des blocs entiers du D3DDevice : un decalage est admis s'il est identique ou s'il glisse
+    de la meme valeur qu'un autre decalage de la fonction (VblankHandler de la XDK 8276 : 0x4220 et 0x4194 tous deux a -216)."""
+    i = img.idx(cand["addr"])
+    consts, offsets = traits(img.text_words[i:i + cand["count"]])
+    have, at = {v for _, v in consts}, dict(offsets)
+    want = {v for _, v in sig.get("consts", ())}
+    moved = {v: at[j] - v for k, v in sig.get("offsets", ()) if (j := cand["mapping"].get(k)) in at}
+    shared = collections.Counter(moved.values())
+    gaps = sorted(g for g, n in shared.items() if g and n > 1)
+    offs = {v for _, v in sig.get("offsets", ())}
+    held = {v for v in offs if v in at.values() or shared[moved.get(v)] > 1}
+    if len(offs) < 4:       # trop peu de champs pour etablir un glissement : un decalage deplace seul ne prouve rien
+        offs -= moved.keys() - held
+    return len(want & have) + len(held), len(want) + len(offs), gaps
+
+
 def check_candidate(img, sig, cand):
     """Verifie imports du noyau appeles (directement ou un niveau plus bas) et constantes caracteristiques. -> (ok, total, details)"""
     ok, total, notes = 0, 0, []
@@ -471,16 +521,13 @@ def check_candidate(img, sig, cand):
             ok += 1
         else:
             notes.append(f"import {imp} absent")
-    if sig.get("consts"):
-        i = img.idx(start)
-        have = {v & 0xFFFF for v in (immediates(w) for w in img.text_words[i:i + count]) if v is not None}
-        # constantes caracteristiques : proportion retrouvee (version-dependantes en partie : on en exige la moitie)
-        inter = len(have & set(sig["consts"]))
+    good, seen, gaps = check_traits(img, sig, cand)
+    if seen:
         total += 1
-        if inter * 2 >= len(sig["consts"]):
+        if good * 2 >= seen:      # version-dependantes en partie : on en exige la moitie
             ok += 1
         else:
-            notes.append(f"constantes {inter}/{len(sig['consts'])}")
+            notes.append(f"constantes {good}/{seen}" + (f" (glissements {gaps})" if gaps else ""))
     return ok, total, notes
 
 
@@ -500,21 +547,32 @@ def read_fields(img, sig, cand):
 # --------------------------------------------------------------------------------------------------
 # Appariement complet
 # --------------------------------------------------------------------------------------------------
-def confidence(score, margin, ok, total):
+def confidence(score, margin, ok, total, calls=(0, 0), length=1.0):
+    """Confiance d'un appariement. `calls` : cibles d'appel confirmees/contredites par d'autres roles ; `length` : rapport des longueurs.
+
+    XDK sans famille : le code differe (score 0,71 a 0,84) mais la fonction est la bonne. Elle est admise si tout concorde : controles
+    passes, nette avance sur le 2e candidat, longueur voisine, graphe d'appels. Mesure sur 7 images, famille de l'image exclue puis fonction
+    vraie interdite : 11/11 roles requis partout, aucun faux de plus au-dessus du seuil (tools/d3d_bench.py)."""
     c = score
     if total:
         c *= 0.6 + 0.4 * ok / total
     if margin is not None and margin < 0.02:
         c *= 0.8
+    yes, no = calls
+    if score >= 0.7 and total and ok == total and margin is not None and margin >= 0.2 and length >= 0.75 and yes >= 2 and yes >= 3 * no:
+        c = max(c, 0.5 + 0.5 * score)
     return round(c, 3)
 
 
 def match_image(img, sigs):
-    """Pour chaque role, meilleure fonction parmi toutes les familles de signatures. Renvoie {role: resultat}.
-
-    Deux passes : meilleurs candidats par role, puis resolution des relations (« commence apres la fin de X », « apres X »)
-    et de l'unicite (une fonction ne sert qu'un role)."""
+    """Pour chaque role, meilleure fonction parmi toutes les familles de signatures. Renvoie {role: resultat}."""
     mt = Matcher(img, sigs)
+    return assign_roles(mt, *candidate_pools(mt))
+
+
+def candidate_pools(mt):
+    """({role: [(famille, signature)]}, {role: candidats tries}) : meilleurs candidats de chaque role, toutes familles confondues."""
+    img, sigs = mt.img, mt.sigs
     roles = collections.OrderedDict()
     for s in sigs:
         for role, sig in s["signatures"].items():
@@ -533,6 +591,107 @@ def match_image(img, sigs):
                 if r["addr"] not in pool or rank(entry) > rank(pool[r["addr"]]):
                     pool[r["addr"]] = entry
         pools[role] = sorted(pool.values(), key=lambda e: -e["score"])
+    return roles, pools
+
+
+def alignments(mt, roles, chosen):
+    """[(role, famille, signature, alignement)] : la fonction retenue pour chaque role, alignee sur la signature de chaque famille."""
+    return [(role, fam, sig, e["mapping"] if sig is e["sig"] else mt.verify(sig, e["addr"], e["count"])[2])
+            for role, e in chosen.items() for fam, sig in roles[role]]
+
+
+def offset_gaps(mt, chosen, aligned):
+    """{role: [(famille, decalage de reference, glissement)]} : chaque champ de structure accede donne le deplacement local de la structure."""
+    out = collections.defaultdict(list)
+    at = {r: dict(traits(mt.img.words(e["addr"], e["count"]))[1]) for r, e in chosen.items()}
+    for role, fam, sig, m in aligned:
+        out[role] += [(fam, v, at[role][j] - v) for k, v in sig["offsets"] if (j := m.get(k)) in at[role]]
+    return out
+
+
+def voted_offset(gaps, family, ref):
+    """Valeur, dans le jeu, du champ situe a `ref` dans la famille, d'apres les champs voisins -> (valeur, voix) ou None.
+
+    Une seule instruction alignee peut mentir (deux ecritures permutees par le compilateur : RB_COPY_DEST_BASE de la XDK 8276 lu 4 octets
+    trop loin) : trois voix concordantes au moins, dans le voisinage le plus etroit qui les donne."""
+    for radius in (0, 16, 64, 128):
+        votes = collections.Counter(g for f, v, g in gaps if f == family and abs(v - ref) <= radius)
+        if votes:
+            gap, n = votes.most_common(1)[0]
+            if n >= 3 and n >= 0.75 * sum(votes.values()):
+                return ref + gap, n
+    return None
+
+
+def call_witnesses(mt, chosen, aligned):
+    """{role: (cibles confirmees, cibles contredites)} : le graphe d'appels relie des fonctions retrouvees separement.
+
+    Alignee sur la reference, chaque instruction `bl` associe une fonction de la reference a une fonction du jeu. Quand deux roles
+    donnent la meme association (ou qu'un role en appelle un autre), ils se confirment ; deux associations differentes se contredisent."""
+    img = mt.img
+    pairs = collections.defaultdict(set)      # (famille, fonction de reference, fonction du jeu) -> roles temoins
+    seen = collections.defaultdict(set)       # role -> memes cles
+    for role, fam, sig, m in aligned:
+        addr = chosen[role]["addr"]
+        i = img.idx(addr)
+        keys = {(fam, sig["ref_addr"], addr)}
+        for k, t in sig["ref_calls"]:
+            j = m.get(k)
+            if k > 2 and j is not None and img.text_words[i + j] >> 26 == 18:      # k <= 2 : __savegprlr_N du prologue
+                keys.add((fam, t, branch_target(img.addr_of(i + j), img.text_words[i + j])))
+        for key in keys:
+            pairs[key].add(role)
+        seen[role] |= keys
+    truth = collections.defaultdict(set)      # (famille, fonction de reference) -> fonctions du jeu proposees par au moins un role
+    for (fam, ref, got), who in pairs.items():
+        truth[fam, ref].add((got, frozenset(who)))
+    out = {}
+    for role, keys in seen.items():
+        yes = {got for fam, ref, got in keys if pairs[fam, ref, got] - {role}}
+        no = {got for fam, ref, got in keys if got not in yes and any(g != got and len(who - {role}) > 1 for g, who in truth[fam, ref])}
+        out[role] = (len(yes), len(no))
+    return out
+
+
+def texture_argument(words):
+    """Registre d'argument (4 a 10) lu comme une D3DTexture (constante de fetch a +28) dans le corps d'un Resolve, ou None."""
+    alias = {a: a for a in range(4, 11)}                # registre courant -> argument d'origine
+    reads = collections.defaultdict(set)
+    for k, w in enumerate(words[:400]):
+        op, rt, ra = w >> 26, w >> 21 & 31, w >> 16 & 31
+        if op == 31 and (w >> 1 & 0x3FF) == 444 and rt == (w >> 11 & 31):      # mr rA,rS
+            alias.pop(ra, None)
+            if rt in alias and k < 60:
+                alias[ra] = alias[rt]
+            continue
+        if op == 32 and ra in alias and w & 0xFFFF in (28, 32, 36, 40, 44, 48):
+            reads[alias[ra]].add(w & 0xFFFF)
+        if op in (14, 15, 32, 34, 40, 42):
+            alias.pop(rt, None)
+        elif op in (21, 24, 25, 28, 29):
+            alias.pop(ra, None)
+        elif op == 18 and w & 1 and k > 2:               # appel (hors __savegprlr_N du prologue) : registres volatils perdus
+            for r in range(4, 11):
+                alias.pop(r, None)
+    best = max(reads, key=lambda a: len(reads[a]), default=None)
+    return best if best is not None and 28 in reads[best] and len(reads[best]) >= 3 else None
+
+
+def monolithic_resolve(img, chosen, pools):
+    """Resolve d'un seul bloc (XDK 4802 a 8276 au moins) pris pour ResolveInner (XDK 11775 et suivantes : enveloppe + corps).
+
+    Les corps se ressemblent, l'ordre des arguments tranche : texture en r6 pour l'API publique, en r8 pour ResolveInner."""
+    inner, outer = chosen.get("ResolveInner"), chosen.get("Resolve")
+    if inner and inner["count"] >= 600 and (not outer or outer["score"] < inner["score"]) and \
+            texture_argument(img.words(inner["addr"], inner["count"])) == 6:
+        chosen["Resolve"], pools["Resolve"] = chosen.pop("ResolveInner"), pools["ResolveInner"]     # marge : contre les candidats de la meme signature
+
+
+def assign_roles(mt, roles, pools):
+    """Deux passes : meilleur candidat de chaque role, puis relations (« commence apres la fin de X », « apres X ») et unicite (une fonction
+    ne sert qu'un role)."""
+    img = mt.img
+    pools = {r: [dict(e) for e in p] for r, p in pools.items()}
     # passe 1 : meilleur de chaque role
     chosen = {r: p[0] for r, p in pools.items() if p}
     # passe 2 : relations ; on ajoute le candidat « juste apres l'ancre » et on bonifie ceux qui respectent la relation
@@ -580,6 +739,9 @@ def match_image(img, sigs):
                 break
         else:
             del chosen[role]
+    monolithic_resolve(img, chosen, pools)
+    aligned = alignments(mt, roles, chosen)
+    witnesses, gaps = call_witnesses(mt, chosen, aligned), offset_gaps(mt, chosen, aligned)
     result = {}
     for role, top in chosen.items():
         # une fonction deja retenue par un autre role n'est pas une ambiguite (jumeaux Resolve/ResolveInner de la famille dash-13604)
@@ -587,12 +749,13 @@ def match_image(img, sigs):
         margin = None if not others else round(top["score"] - others[0]["score"], 4)
         rel_ok = top.get("rel_ok")
         fields = read_fields(img, top["sig"], top)
-        conf = confidence(top["score"], margin, top["ok"], top["total"])
+        a, b = top["count"], len(top["sig"]["loose"])
+        conf = confidence(top["score"], margin, top["ok"], top["total"], witnesses[role], min(a, b) / max(a, b))
         if rel_ok:
             conf = round(min(1.0, conf + 0.05), 3)
         result[role] = {"addr": top["addr"], "score": top["score"], "loose": top["loose"], "tight": top["tight"],
                         "family": top["family"], "margin": margin, "checks": f"{top['ok']}/{top['total']}",
-                        "notes": top["notes"], "fields": fields, "relation": rel_ok, "count": top["count"],
+                        "notes": top["notes"], "fields": fields, "relation": rel_ok, "calls": witnesses[role], "gaps": gaps[role], "count": top["count"],
                         "confidence": conf, "alternatives": [(hex(e["addr"]), e["score"]) for e in others[:2]]}
     return result
 
@@ -669,6 +832,23 @@ def indexed_draw_has_base(words):
     return not ({4, 5, 6} <= saved and 7 not in saved)
 
 
+def vote_fields(res, sigs):
+    """{champ: (valeur, source, 1.0)} des champs du D3DDevice etablis par le vote de toutes les fonctions sures."""
+    gaps = [g for r in res.values() if r["confidence"] >= FIELD_MIN_CONFIDENCE for g in r["gaps"]]
+    tally = collections.defaultdict(collections.Counter)
+    for s in sigs:
+        for sig in s["signatures"].values():
+            for name, f in sig.get("fields", {}).items():
+                if f["kind"] == "disp" and f["ref"] >= 0x100 and (got := voted_offset(gaps, s["family"], f["ref"])):
+                    tally[name][got[0]] += got[1]
+    out = {}
+    for name, values in tally.items():
+        v, n = values.most_common(1)[0]
+        if plausible_offset(name, v) and n >= 0.75 * sum(values.values()):
+            out[name] = (v, f"vote ({n} acces)", 1.0)
+    return out
+
+
 def analyze(img, sigs):
     """Rapport complet : fonctions, decalages lus, disposition de l'ombre, verdict `supported` et raison."""
     res = match_image(img, sigs)
@@ -678,6 +858,7 @@ def analyze(img, sigs):
         for k, v in r["fields"].items():
             if plausible_offset(k, v) and r["confidence"] >= FIELD_MIN_CONFIDENCE and (k not in offsets or r["confidence"] > offsets[k][2]):
                 offsets[k] = (v, role, r["confidence"])
+    offsets.update(vote_fields(res, sigs))
     roles_out = {}
     for role, r in res.items():
         roles_out[role] = {"addr": f"0x{r['addr']:08X}", "score": r["score"], "confidence": r["confidence"], "family": r["family"],
@@ -762,11 +943,27 @@ def learn(img, family, refs_path, section=None):
             "experimental": bool(refs.get("experimental", False))}
 
 
-def load_image(source, work=None):
+def xex_of_image(path):
+    """XEX d'une image decodee : `default.xex` a cote, sinon celui note par le cache du jeu (<cache>/image/x.bin, <cache>/source.json)."""
+    here = os.path.dirname(os.path.abspath(path))
+    beside = os.path.join(here, "default.xex")
+    if os.path.isfile(beside):
+        return beside
+    try:
+        with open(os.path.join(os.path.dirname(here), "source.json"), encoding="utf-8") as f:
+            xex = json.load(f).get("xex")
+    except (OSError, ValueError):
+        return None
+    return xex if xex and os.path.isfile(xex) else None
+
+
+def load_image(source, work=None, xex=None):
     """Chemin d'un .xex (decode par runtime) ou d'une image .bin/.pe deja decodee -> Image."""
     if source.lower().endswith((".bin", ".pe")):
-        cand = os.path.join(os.path.dirname(source), "default.xex")
-        return Image(source, xex=cand if os.path.isfile(cand) else None)
+        xex = xex or xex_of_image(source)
+        if not xex:
+            print(f"{source} : pas de XEX associe (--xex), imports du noyau et XDK inconnus : confiance sous-estimee", file=sys.stderr)
+        return Image(source, xex=xex)
     with tempfile.TemporaryDirectory(prefix="d3dmatch-") as tmp:     # Image lit tout le fichier : rien a garder
         return Image(decode_xex(source, os.path.join(work or tmp, "image")), xex=source)
 
@@ -793,9 +990,13 @@ def main():
     l.add_argument("--family", required=True)
     l.add_argument("--refs", default=os.path.join(SIGDIR, "references.toml"))
     l.add_argument("--out", default=None)
+    for sp in (m, a_, c_, l):
+        sp.add_argument("--xex", help="XEX d'une image .bin (imports, XDK) ; trouve seul a cote de l'image ou par le source.json du cache")
     args = ap.parse_args()
     if args.cmd == "learn":
-        img = load_image(args.source)
+        img = load_image(args.source, xex=args.xex)
+        if not img.thunks:
+            ap.error("learn : XEX introuvable a cote de l'image, la famille perdrait ses imports du noyau (--xex)")
         out = learn(img, args.family, args.refs)
         path = args.out or os.path.join(SIGDIR, args.family + ".json")
         with open(path, "w") as f:
@@ -803,7 +1004,7 @@ def main():
         print(f"{len(out['signatures'])} signatures -> {path} ({os.path.getsize(path)} octets)")
         return 0
     if args.cmd == "compare":
-        img = load_image(args.source)
+        img = load_image(args.source, xex=args.xex)
         rep = analyze(img, load_signatures(args.sigs, args.exclude))
         rows = compare_profile(rep, args.profile)
         for name, want, got, ok in rows:
@@ -811,13 +1012,13 @@ def main():
         print(f"{sum(r[3] for r in rows)}/{len(rows)} identiques")
         return 0 if all(r[3] for r in rows) else 1
     if args.cmd == "analyze":
-        img = load_image(args.source)
+        img = load_image(args.source, xex=args.xex)
         rep = analyze(img, load_signatures(args.sigs, args.exclude))
         rep.pop("_raw")
         print(json.dumps(rep, indent=1))
         return 0
     if args.cmd == "match":
-        img = load_image(args.source)
+        img = load_image(args.source, xex=args.xex)
         res = match_image(img, load_signatures(args.sigs, args.exclude))
         for role, r in res.items():
             detail = "" if r["loose"] == r["tight"] else f"(lache {r['loose']:.3f} serre {r['tight']:.3f}) "
