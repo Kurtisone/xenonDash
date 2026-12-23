@@ -63,8 +63,14 @@ XAM_LIBS_SKIP = ("libdash_dashnui.so", "libdash_dash_nuihub.so")
 
 
 def xam_libs_dir():
-    d = os.environ.get("XD_XAM_LIBS") or os.path.join(ROOT, "dashboards", "2.0.13604.0", "out", "build", "linux-amd64-relwithdebinfo")
-    return d if os.path.isfile(os.path.join(d, "libdash_xam.so")) else None
+    """Modules de XAM recompiles : XD_XAM_LIBS, sinon le Dashboard construit de ce depot, sinon celui de la copie principale (un worktree
+    n'a en general que le runtime : sans repli, le jeu construit y demarrait sans XAM, imports refuses, ecran noir)."""
+    if os.environ.get("XD_XAM_LIBS"):
+        candidats = [os.environ["XD_XAM_LIBS"]]
+    else:
+        candidats = [os.path.join(r, "dashboards", "2.0.13604.0", "out", "build", "linux-amd64-relwithdebinfo")
+                     for r in dict.fromkeys((ROOT, ROOT.split("/.claude/worktrees/")[0]))]
+    return next((d for d in candidats if os.path.isfile(os.path.join(d, "libdash_xam.so"))), None)
 
 
 def portable_bin(bin_dir):
@@ -207,8 +213,14 @@ def runtime_id():
         raise RecipeError(f"runtime indisponible : {e}")
 
 
+def ngpu_shaders():
+    """Shaders traduits avec l'extension du rendu natif (coordonnees en texels, niveau explicite, SetpInv, viewport coupe, vfetch hors
+    en-tete) : tout jeu est rendu par ngpu_core, donc toujours ; XD_NGPU_SHADERS=0 pour comparer sans elle."""
+    return os.environ.get("XD_NGPU_SHADERS", "1") != "0"
+
+
 def xenosrecomp_id():
-    h = hashlib.sha256()
+    h = hashlib.sha256(b"ngpu" if ngpu_shaders() else b"")   # le mode de traduction compte : le changer retraduit et recompile
     common = os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")   # lu par XenosRecomp a l'execution
     if os.path.isfile(common):
         with open(common, "rb") as f:
@@ -957,7 +969,7 @@ class Build:
         nui = not pm4 and "RunCommandBuffer" in analysis.get("roles", {}) and "RunCommandBuffer" not in analysis.get("optional_missing", [])
         nui_missing = os.path.join(missing, "nui")
         nnui = len([f for f in os.listdir(nui_missing) if f.endswith(".bin")]) if os.path.isdir(nui_missing) else 0
-        ngpu_ext = pm4 or bool(os.environ.get("XD_NGPU_SHADERS"))   # traduction avec l'extension du rendu natif (flux de commandes : vfetch bruts, export memoire)
+        ngpu_ext = pm4 or ngpu_shaders()
         rev = self.keyparts["xex_image"][:12] + self.keyparts["xenosrecomp"] + self.keyparts["runtime_codegen"] + f"m{nmiss}r2" + ("n" if ngpu_ext else "") + (f"k{nnui}" if nui else "")
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")

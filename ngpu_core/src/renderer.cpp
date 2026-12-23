@@ -2410,39 +2410,46 @@ void Renderer::Resolve(const ResolveCall& call) {
   const uint32_t hostWidth = uint32_t(width * scaleX), hostHeight = uint32_t(height * scale);
   ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * scaleX), int32_t((rect[1] - y) * scale),
                             source.stencil_index};
+  const uint32_t k1616Format = call.dest_format ? call.dest_format : destFormat;
   // D3DRESOLVE_EXPONENTBIAS (bits 26-31, signed) of the D3D call: color * 2^bias. The scene of UE3 games (Kinect Adventures!) is resolved at
   // -3, then multiplied by 8 by the shaders that read it. PM4 copies build their own flags, their bias is in RB_COPY_DEST_INFO (below).
   if (!depth && !call.unscaled) push.scale = std::ldexp(1.0f, int32_t(call.flags) >> 26);
+  // D3D call: the copy converts to the format of the destination texture and swaps red and blue when its swizzle is ARGB. Trials HD resolves its
+  // 2_10_10_10_FLOAT lighting to A8R8G8B8 textures: kept in floats and unswapped, the image was read back with red and blue exchanged.
+  const bool toUnorm8 = !depth && !call.unscaled && call.dest_format == 6 && format == RenderFormat::R16G16B16A16_FLOAT;
   if (depth) {
     format = RenderFormat::R8G8B8A8_UNORM;
     push.mode = 1;
+  } else if (toUnorm8 || (!call.unscaled && call.dest_format && format == RenderFormat::R16G16B16A16_FLOAT)) {
+    if (toUnorm8) format = RenderFormat::R8G8B8A8_UNORM;
+    push.mode = call.dest_swap_rb ? 3 : 0;
   } else if (format == RenderFormat::R8G8B8A8_UNORM) {
     // Copie k_8_8_8_8 sans echange R/B (RB_COPY_DEST_INFO bit 24 nul, ex. image de requetes VT de Trials Fusion lue par le CPU) : couleur telle
     // quelle (x = rouge) ; avec echange (copies A8R8G8B8 de D3D), ordre memoire x = bleu.
     push.mode = (destFormat == 6 && !((call.state.Reg(0x231B) >> 24) & 1) && !getenv("DASH_NGPU_RESOLVE_SWAP8888")) ? 0 : 3;
-  } else if (format == RenderFormat::R16G16_FLOAT && destFormat != 30 && destFormat != 31) {
+  } else if (format == RenderFormat::R16G16_FLOAT && k1616Format != 30 && k1616Format != 31) {
     // A resolve converts: the EDRAM value (fixed point, -32..32) is written
     // in the destination format, here the unsigned normalized 16_16 the
     // game fetches it as (shadow depth and mask in 0..1). A float destination
     // (16_FLOAT, 16_16_FLOAT) keeps the float values: Trials Fusion's log
     // luminance is negative, and clamping it to 0 blew up the exposure.
     // Sauf cible relue en entier signe (chaine de luminance, voir ResolvedPass) : valeurs negatives gardees.
-    // D3D call, destination k_16_16 in signed integers (RB_COPY_DEST_INFO number 1 / 3 ; D3D's G16R16_SIGNED_INTEGER) : the raw integer is
-    // color * 2^bias and the game reads it back with exp_adjust -15. The image holds what the fetch returns, color * 2^(bias - 15) : Trials HD's
-    // variance shadow maps (cleared to 32, bias +10) were saturated to 1 by the UNORM image, and the lighting with them.
-    const uint32_t destNumber = (call.state.Reg(0x231B) >> 13) & 7;
-    if (!call.unscaled && destFormat == 25 && (destNumber == 1 || destNumber == 3)) {
-      push.scale = std::ldexp(push.scale, -15);
-      ++stats_["resolves (signed integer k_16_16)"];
+    // D3D call, signed k_16_16 destination (D3DFMT_G16R16_SIGNED_INTEGER) : the texture is read back with its exp_adjust, so the image holds
+    // what the fetch returns, color * 2^(bias + exp_adjust). Trials HD's variance shadow maps (cleared to (32, 1), bias +10, exp_adjust -15)
+    // were saturated to 1 by the UNORM image, and the lighting with them.
+    if (!call.unscaled && call.dest_format == 25 && call.dest_signed) {
+      push.scale = std::ldexp(push.scale, call.dest_exp_adjust);
+      ++stats_["resolves (signed k_16_16)"];
     } else if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) {
       format = RenderFormat::R16G16_UNORM;
     }
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
-    fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X\n",
+    fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X dest_format %u%s%s e%d\n",
             (unsigned long long)frame_number_, address, destPitch, destHeight, rect[0], rect[1], rect[2], rect[3], x, y, width, height,
-            depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags);
+            depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags, call.dest_format,
+            call.dest_swap_rb ? " swap" : "", call.dest_signed ? " signed" : "", call.dest_exp_adjust);
   if (static const bool resolveLog3 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog3 && depth)
     fprintf(stderr, "[resolvedepth f%llu] dest %08X unscaled %d crop %d x %d y %d scale %g scaleX %g host %ux%u\n", (unsigned long long)frame_number_, address, int(call.unscaled), int(crop), x, y, scale, scaleX, hostWidth, hostHeight);
   if (static const bool resolveLog2 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog2)
@@ -3555,7 +3562,7 @@ void Renderer::Draw(const DrawCall& call) {
               chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
               depth_copy != resolved_.end() ? "oui" : "non");
     }
-    if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed && t.is_integer && t.exp_adjust == -15))
+    if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed))
       ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
     if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
       t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);

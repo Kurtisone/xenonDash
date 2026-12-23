@@ -4,7 +4,7 @@
 // fetches expect:
 //   mode 0: color * scale (a resolve converts the value to the destination
 //           format, which is the host texture's)
-//   mode 3: 8_8_8_8 color in memory order (x = blue, as D3D's A8R8G8B8 copies
+//   mode 3: color * scale in memory order (x = blue, as D3D's A8R8G8B8 copies
 //           lay it out; the game's fetches swizzle it back).
 //   mode 4: dashnui mask (k_DXT3A_AS_1_1_1_1 copy of an 8_8_8_8 target in memory order): each component >= 0.5 -> 1, laid out as
 //           the texture the guest reads back from memory (red = memory byte 2, green = 1, blue = 0, alpha = 3).
@@ -91,7 +91,7 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
     }
     if (g_Push.Mode == 3)
     {
-        return value.bgra;
+        return value.bgra * g_Push.Scale;
     }
     if (g_Push.Mode == 7)
     {

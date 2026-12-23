@@ -1540,6 +1540,12 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         const uint32_t fetch1 = RT_LOAD_U32(tex + 32);
         g_cur->recording.calls.back().resolve_endian = (fetch1 >> 6) & 3;
         g_cur->recording.calls.back().resolve_bpp = GuestBytesPerPixel(fetch1 & 0x3F);
+        ng::ResolveCall& resolve = g_cur->recording.calls.back().resolve;
+        resolve.dest_format = fetch1 & 0x3F;
+        resolve.dest_signed = ((RT_LOAD_U32(tex + 28) >> 2) & 0xF) == 5;   // signes de x et y (2 bits chacun, 1 = signe)
+        const uint32_t fetch3 = RT_LOAD_U32(tex + 40);
+        resolve.dest_exp_adjust = int32_t(fetch3 << 13) >> 26;
+        resolve.dest_swap_rb = ((fetch3 >> 1) & 7) == 2 && ((fetch3 >> 7) & 7) == 0;
       }
       if (!(call.flags & 4)) {
         g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE

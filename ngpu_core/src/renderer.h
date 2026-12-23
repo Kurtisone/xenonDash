@@ -105,6 +105,12 @@ struct ResolveCall {
   int32_t dest_y = 0;
   float clear_depth = 1.0f;  // ClearZ (f1), for flags 0x200
   uint32_t color_target = 0;  // cible couleur source (0..3, RB_COPY_CONTROL bits 0-2 ; D3DRESOLVE_RENDERTARGETn : drapeaux, bits 0-1)
+  // Appel D3D : ce que dit la constante de fetch de la texture de destination (RB_COPY_DEST_INFO vaut 0 dans l'ombre de D3D de certains XDK,
+  // ex. 2.0.8276). Format 0 = inconnu.
+  uint32_t dest_format = 0;
+  bool dest_signed = false;       // signes de x et y
+  int32_t dest_exp_adjust = 0;    // la valeur lue est multipliee par 2^dest_exp_adjust
+  bool dest_swap_rb = false;      // swizzle ARGB : la copie range x = bleu
 };
 
 // Tells the renderer when the game writes guest memory it has converted
