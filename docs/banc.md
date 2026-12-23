@@ -35,6 +35,8 @@ Steered player in a game (23/12, `games/_generic/native/nui_front.cpp`): `DASH_K
 
 ## ⚠ Pitfalls
 
+Black « frozen » window after a crash (23/12): all threads state I / `do_exit` except one S / `anon_pipe_write` = core being written into the systemd-coredump pipe (~7 GiB mapped: guest memfd + private), not a freeze; SIGQUIT unanswered. Silent too: `seh_initialize` replaced `crash_trace`'s SEGV/BUS/FPE/ILL handlers without chaining (now chains). Now `RLIMIT_CORE=1` (no core, pipe included); `DASH_CORE=1` keeps one without shared guest memory. Check: `kill -SEGV <pid>` → `plantage` in the log, immediate exit. Still silent: fault inside a handler, stack overflow on a thread without altstack.
+
 - Frozen Dashboard in the AppImage: AppRun watchdog (runtime log still 15 s, `XENONDASH_STALL_SECONDS`, 0 = off, 3 reports max) writes thread states (`/proc`) then `SIGQUIT` → host stacks of all threads in the session log (`common/src/crash_trace.cpp`); by hand `kill -QUIT <pid>` (the process survives).
 
 - Runtime codegen modified: `xd build` regenerates (`generated/codegen.runtime`); ✗ raw `cmake --build`. Runtime reinstalled: PCH `out/build/*/CMakeFiles/dash_recomp.dir/cmake_pch.hxx.pch` stale ("has been modified since the precompiled header") → delete it.

@@ -2,7 +2,7 @@
 
 ## State (2026-12-23)
 
-- ⚠ OPEN (Deck 23/12, bench ✗ 15 launch-and-return chains): Dashboard relaunched after Trials HD (Guide quit) frozen ~2 s after start, black, all threads silent, killed. Window closed by hand: no `Window closing` line → UI thread blocked; `journalctl` of the minute empty (✗ OOM); SIGKILL sender ? (✗ runtime exit watchdog: `_Exit(0)`; Ctrl+C cannot reach it, `setsid`). Next Deck freeze: wait 20 s before killing, send the session log (freeze watchdog writes thread states + stacks, `banc.md`).
+- ⚠ OPEN (Deck 23/12, seen twice; bench ✗: 15 chains + 7 `DASH_RETURNED_FROM=5841095A` runs): Dashboard relaunched after Trials HD (Guide quit / Return to Game Library) crashes ~2 s after start; cause unknown, thread 105925 `?` (guest thread started just before profile reads). Looked like a freeze (core dump, `banc.md`), no trace (handler replaced). Fixed: trace + no core. Next Deck crash: send the session log (`*** XenonDash : plantage` + stack).
 - 23/12 Deck: Trials HD 3D world black (runtime-compiled shaders) → translated in game, `jeux_generique.md`; bench RADV ✓ fresh build, Deck ✗. Window title = `XenonDash` (runtime version/build type: log only).
 - 23/12 generic recompiler: Crackdown, Trials HD, Kinect Adventures! play without a recipe → `jeux_generique.md`; active waits (`db16cyc`) release their core; provided/zeroed kernel variables unblock XAM's task dispatcher in every title (`technique.md` « Kernel and HLE »). Bench: `xd jeu <jeu> construit|lance|joue vers:…|image|trace|profil`; several sessions at once OK (`banc.md`). ✗ Deck: none of the three since.
 - 23/12 Kinect ID (Hub tile) recompiled, bench ✓ up to the pose game → `xam_recompile.md` « Kinect ID ». Next: new AppImage, Deck (enrolment, recognition, hand presses).

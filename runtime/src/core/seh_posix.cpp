@@ -30,13 +30,30 @@ int seh_filter(uint32_t /*code*/, void* /*ep*/) {
   return 0;
 }
 
+// Actions in place before seh_initialize: the application's crash trace, which must still see a fatal signal.
+static struct sigaction previous_actions[NSIG];
+
+/// Put back what was there before us and raise again (SIG_IGN would loop on a fault: default instead).
+static void raise_previous(int sig) {
+  struct sigaction previous = previous_actions[sig];
+  if (!(previous.sa_flags & SA_SIGINFO) && previous.sa_handler == SIG_IGN) {
+    previous.sa_handler = SIG_DFL;
+  }
+  sigaction(sig, &previous, nullptr);
+  raise(sig);
+}
+
 /// Signal handler for SIGSEGV/SIGBUS/SIGFPE/SIGILL
-static void signal_handler(int sig, siginfo_t* info, void* /*ucontext*/) {
+static void signal_handler(int sig, siginfo_t* info, void* ucontext) {
   // Only handle if we're in SEH-protected code
   if (!tls_seh_active) {
-    // Not in SEH region - restore default handler and re-raise
-    signal(sig, SIG_DFL);
-    raise(sig);
+    // Not in SEH region - hand the fault (address and context kept) to the previous handler
+    const struct sigaction& previous = previous_actions[sig];
+    if ((previous.sa_flags & SA_SIGINFO) && previous.sa_sigaction) {
+      previous.sa_sigaction(sig, info, ucontext);
+    } else {
+      raise_previous(sig);
+    }
     return;
   }
 
@@ -94,9 +111,8 @@ static void signal_handler(int sig, siginfo_t* info, void* /*ucontext*/) {
     default:
       abort();
   }
-  // Restore default handler and re-raise
-  signal(sig, SIG_DFL);
-  raise(sig);
+  // Restore the previous handler and re-raise
+  raise_previous(sig);
   abort();  // Should not reach here
 }
 
@@ -110,10 +126,9 @@ void seh_initialize() {
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_SIGINFO | SA_NODEFER;  // SA_NODEFER allows re-entry for nested exceptions
 
-  sigaction(SIGSEGV, &sa, nullptr);
-  sigaction(SIGBUS, &sa, nullptr);
-  sigaction(SIGFPE, &sa, nullptr);
-  sigaction(SIGILL, &sa, nullptr);
+  for (int sig : {SIGSEGV, SIGBUS, SIGFPE, SIGILL}) {
+    sigaction(sig, &sa, &previous_actions[sig]);
+  }
 }
 
 bool& seh_active() {

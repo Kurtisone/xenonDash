@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -165,9 +166,29 @@ void OnQuit(int) {
   errno = e;
 }
 
+// Core dump : le journal porte déjà la pile, et l'écriture de plusieurs Go dans systemd-coredump laissait une fenêtre noire figée
+// que l'on prenait pour un gel (Deck 23/12). RLIMIT_CORE = 1 : aucun core, même à travers un tube (0 n'y suffit pas).
+// DASH_CORE=1 : core gardé, sans la mémoire partagée de l'invité (coredump_filter 0x31).
+void LimitCoreDump() {
+  const char* keep = std::getenv("DASH_CORE");
+  if (keep && keep[0] == '1') {
+    const int fd = open("/proc/self/coredump_filter", O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      (void)!write(fd, "0x31", 4);
+      close(fd);
+    }
+    return;
+  }
+  rlimit limit;
+  if (getrlimit(RLIMIT_CORE, &limit) != 0 || limit.rlim_max < 1) return;
+  limit.rlim_cur = 1;
+  setrlimit(RLIMIT_CORE, &limit);
+}
+
 __attribute__((constructor)) void InstallCrashTrace() {
   const char* off = std::getenv("DASH_CRASH_TRACE");
   if (off && off[0] == '0') return;
+  LimitCoreDump();
   void* warm[2];
   (void)backtrace(warm, 2);  // charge libgcc_s maintenant : ni dlopen ni malloc dans le gestionnaire
   // Pile de secours du fil principal : sans elle, un débordement de pile tue le processus sans trace. Les fils du runtime ont la leur

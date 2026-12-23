@@ -331,7 +331,7 @@ stall_report() {
   pid=$1
   {
     echo "XenonDash : aucune ligne de journal depuis $2 s ($(date +%H:%M:%S)), état du processus $pid"
-    grep -E '^(State|Threads|VmRSS|VmSwap|SigCgt)' "/proc/$pid/status"
+    grep -E '^(State|CoreDumping|Threads|VmRSS|VmSwap|SigCgt)' "/proc/$pid/status"
     grep -E '^(MemAvailable|SwapFree)' /proc/meminfo
     for t in /proc/"$pid"/task/*; do
       # stat : « tid (nom) état ... utime(14) stime(15) » ; le nom peut contenir des espaces
