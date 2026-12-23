@@ -1962,6 +1962,7 @@ void XdFrontStart(runtime::Runtime* runtime) {
   profile.scene_pitch_min = xd_profile::kScenePitchMin;
   profile.scene_pitch_max = xd_profile::kScenePitchMax;
   profile.msaa_grid = true;
+  profile.edram_color_bits = true;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
     RTLOG_ERROR("native_gpu: core initialization failed: {}", error);

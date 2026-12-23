@@ -1,6 +1,7 @@
 #include <set>
 #include "shader_recompiler.h"
 #include "shader_common.h"
+#include "../../ngpu_core/src/vertex_index.h"
 
 static constexpr char SWIZZLES[] = 
 { 
@@ -220,8 +221,10 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     // constante et le microcode patché par D3D.
     if (auto indexed = indexedElements.find(address); indexed != indexedElements.end())
     {
-        print("xeIndexedVertexFetch({}, r{}.{}, {}).", indexed->second, uint32_t(instr.srcRegister),
-            SWIZZLES[instr.srcSwizzle & 3], instr.isIndexRounded ? "true" : "false");
+        const std::string index = !ngpuExt ? fmt::format("r{}.{}", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3])
+            : instr.isMiniFetch ? std::string("xeFetchIndex")
+            : fmt::format("(xeFetchIndex = r{}.{})", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3]);
+        print("xeIndexedVertexFetch({}, {}, {}).", indexed->second, index, instr.isIndexRounded ? "true" : "false");
         printDstSwizzle(instr.dstSwizzle, true);
         out += ";\n";
         printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
@@ -1668,6 +1671,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         // chaque (usage, index) qu'une fois, dxc refusant le paramètre redéfini. Les définitions de
         // fetch (vertexElements, par adresse) restent toutes en place.
         std::set<std::pair<uint32_t, uint32_t>> declaredInputs;
+        const std::vector<bool> computedIndices = ngpu_core::ComputedVertexIndices(
+            shaderData + shaderContainer->virtualSize + shader->physicalOffset, shader->size);
+        vertexIndexInput = ngpuExt || std::find(computedIndices.begin(), computedIndices.end(), true) != computedIndices.end();
         for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
         {
             union
@@ -1680,17 +1686,12 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             vertexElements.emplace(uint32_t(vertexElement.address), vertexElement);
 
+            // vfetch dont l'indice n'est pas celui du sommet (autre registre, autre composante de r0, r0.x réécrit) :
+            // lecture indexée (xeIndexedVertexFetch), pas d'entrée de sommet dans la signature.
+            if (vertexElement.address < computedIndices.size() && computedIndices[vertexElement.address])
             {
-                // vfetch dont l'indice vient d'un autre registre que r0 (indice du sommet) : lecture
-                // indexée (xeIndexedVertexFetch), pas d'entrée de sommet dans la signature.
-                const be<uint32_t>* fetchCode = reinterpret_cast<const be<uint32_t>*>(
-                    shaderData + shaderContainer->virtualSize + shader->physicalOffset) + uint32_t(vertexElement.address) * 3;
-                const uint32_t word0 = (uint32_t(vertexElement.address) + 1) * 12 <= shader->size ? fetchCode[0].get() : 0;
-                if ((word0 & 0x1F) == 0 && ((word0 >> 5) & 0x3F) != 0)
-                {
-                    indexedElements.emplace(uint32_t(vertexElement.address), i);
-                    continue;
-                }
+                indexedElements.emplace(uint32_t(vertexElement.address), i);
+                continue;
             }
 
             if (!declaredInputs.emplace(uint32_t(vertexElement.usage), uint32_t(vertexElement.usageIndex)).second)
@@ -1726,7 +1727,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 uint32_t(vertexElement.usageIndex), USAGE_SEMANTICS[uint32_t(vertexElement.usage)]);
         }
 
-        if (ngpuExt)
+        if (vertexIndexInput)
             out += "\tin uint iVertexId : SV_VertexID,\n";
     #ifdef UNLEASHED_RECOMP
         if (hasIndexCount)
@@ -1938,6 +1939,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             {
                 // Indice du sommet (r0.x du materiel), lu par les vfetch hors en-tete (xeRawVertexFetch).
                 out += "float4(xeVertexIndex(iVertexId), 0.0, 0.0, 0.0);\n";
+            }
+            else if (vertexIndexInput && !isPixelShader && i == 0)
+            {
+                out += "float4(float(iVertexId), 0.0, 0.0, 0.0);\n";
             }
             else
             {

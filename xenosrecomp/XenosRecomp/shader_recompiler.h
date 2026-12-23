@@ -37,6 +37,7 @@ struct ShaderRecompiler : StringBuffer
     // vfetch indexés par un registre autre que l'indice du sommet (r0) : adresse -> rang de l'élément
     // dans le header (entrée de la table des fetchs indexés des constantes partagées).
     std::unordered_map<uint32_t, uint32_t> indexedElements;
+    bool vertexIndexInput = false;  // r0.x = indice du sommet (SV_VertexID) : le shader en calcule d'autres
     // vfetch non declare (rendu natif ngpu) : emplacement et pas du dernier vfetch complet, repris par les mini-fetch.
     uint32_t rawFetchSlot = 0, rawFetchStride = 0;
     std::unordered_map<uint32_t, std::string> interpolators;

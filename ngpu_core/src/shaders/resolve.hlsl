@@ -11,6 +11,9 @@
 //   mode 5: depth .x of the texel (position * Scale) + Offset : a surface rendered at Scale x the guest size, read back at guest size
 //   mode 6: color of the guest texel = mean of the Scale x Scale host texels of a surface rendered at Scale x the guest size (an MSAA resolve:
 //           4 samples = 2x2 host texels), no multiplication.
+//   mode 7: EDRAM bits of a 2_10_10_10_FLOAT target (7e3 components, 2-bit alpha) as an 8_8_8_8 target at the same tiles sees them.
+//   mode 8: the opposite. Unreal Engine 3 accumulates its full-size distortion over the scene's tiles, without a clear, and goes on
+//           with the scene afterwards.
 //   mode 1: depth packed as D24S8 (depth << 8 | stencil) in an 8_8_8_8
 //           texture, as a depth resolve read through an 8_8_8_8 fetch sees
 //           it (Skate tags objects in the stencil and reads the tag back).
@@ -29,6 +32,20 @@ struct PushConstants
 [[vk::binding(0, 0)]] Texture2D<float4> g_Textures[];
 // The same heap, for stencil views.
 [[vk::binding(0, 0)]] Texture2D<uint4> g_UintTextures[];
+
+uint PackFloat7e3(float value)
+{
+    uint bits = asuint(clamp(value, 0.0, 31.875));
+    uint biased = bits < 0x3E800000u ? ((bits & 0x7FFFFFu) | 0x800000u) >> min(125u - (bits >> 23), 24u) : bits + 0xC2000000u;
+    return ((biased + 0x7FFFu + ((biased >> 16) & 1u)) >> 16) & 0x3FFu;
+}
+
+float UnpackFloat7e3(uint value)
+{
+    uint exponent = value >> 7, mantissa = value & 0x7F;
+    // Below 0.25 the mantissa has no implicit bit.
+    return exponent == 0 ? float(mantissa) / 512.0 : asfloat(((exponent + 124u) << 23) | (mantissa << 16));
+}
 
 float4 VSMain(uint id : SV_VertexID) : SV_Position
 {
@@ -64,7 +81,8 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
     if (g_Push.Mode == 1)
     {
         uint stencil = g_UintTextures[g_Push.StencilIndex].Load(int3(p, 0)).x & 0xFF;
-        uint packed = (uint(saturate(value.x) * 16777215.0 + 0.5) << 8) | stencil;
+        // 16777215.5 rounds to 2^24 in 32-bit float: without the min, depth 1.0 packed as 0.
+        uint packed = (min(uint(saturate(value.x) * 16777215.0 + 0.5), 0xFFFFFFu) << 8) | stencil;
         return float4(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF, packed >> 24) / 255.0;
     }
     if (g_Push.Mode == 4)
@@ -74,6 +92,19 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
     if (g_Push.Mode == 3)
     {
         return value.bgra;
+    }
+    if (g_Push.Mode == 7)
+    {
+        uint bits = PackFloat7e3(value.r) | (PackFloat7e3(value.g) << 10) | (PackFloat7e3(value.b) << 20) |
+                    (uint(saturate(value.a) * 3.0 + 0.5) << 30);
+        return float4(bits & 0xFF, (bits >> 8) & 0xFF, (bits >> 16) & 0xFF, bits >> 24) / 255.0;
+    }
+    if (g_Push.Mode == 8)
+    {
+        uint4 bytes = uint4(value * 255.0 + 0.5);
+        uint bits = bytes.r | (bytes.g << 8) | (bytes.b << 16) | (bytes.a << 24);
+        return float4(UnpackFloat7e3(bits & 0x3FF), UnpackFloat7e3((bits >> 10) & 0x3FF), UnpackFloat7e3((bits >> 20) & 0x3FF),
+                      float(bits >> 30) / 3.0);
     }
     return value * g_Push.Scale;
 }

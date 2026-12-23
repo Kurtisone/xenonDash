@@ -445,45 +445,7 @@ float4 tfetchR11G11B10(uint4 value)
     }
 }
 
-// vfetch indexé (palette d'os) : table de 32 entrées de 32 octets à SharedConstants + 288, remplie
-// par l'hôte. Entrée : adresse (uint2), pas en dwords | format << 8, décalage en dwords (signé),
-// taille en octets. Données déjà converties en petit-boutiste par l'hôte. Formats flottants 32 bits.
-#ifdef __spirv__
-float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
-{
-    uint64_t entry = g_PushConstants.SharedConstants + 288 + element * 32;
-    uint4 e = vk::RawBufferLoad<uint4>(entry);
-    uint size = vk::RawBufferLoad<uint>(entry + 16);
-    uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
-    if (base == 0)
-        return 0.0;
-    uint stride = e.z & 0xFF;
-    uint format = (e.z >> 8) & 0x3F;
-    int i = int(rounded ? floor(index + 0.5) : floor(index));
-    int dword = max(i, 0) * int(stride) + asint(e.w);
-    uint bytes = format == 38 ? 16 : format == 57 ? 12 : format == 37 ? 8 : 4;
-    if (dword < 0 || uint(dword) * 4 + bytes > size)
-        return 0.0;
-    uint64_t at = base + uint64_t(dword) * 4;
-    switch (format)
-    {
-    case 36: return float4(asfloat(vk::RawBufferLoad<uint>(at)), 0.0, 0.0, 1.0);
-    case 37: return float4(asfloat(vk::RawBufferLoad<uint2>(at)), 0.0, 1.0);
-    case 57: return float4(asfloat(vk::RawBufferLoad<uint3>(at)), 1.0);
-    case 38: return asfloat(vk::RawBufferLoad<uint4>(at));
-    }
-    return 0.0;
-}
-#else
-float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
-{
-    return 0.0;
-}
-#endif
-
-#if defined(XENOS_NGPU_EXT) && defined(__spirv__)
-// vfetch hors en-tete (rendu natif ngpu) : table par emplacement de fetch constante (0..95) a SharedConstants + 1552,
-// {adresse basse, haute, taille, 0}, donnees en petit-boutiste (converties par l'hote). flags : 1 signe, 2 entier (sinon normalise).
+// Composantes d'un element de sommet Xenos (mots en petit-boutiste). flags : 1 signe, 2 entier (sinon normalise).
 float xeRawComponent(uint bits, uint width, uint flags)
 {
     bool isSigned = (flags & 1) != 0, isInteger = (flags & 2) != 0;
@@ -495,6 +457,84 @@ float xeRawComponent(uint bits, uint width, uint flags)
     return isInteger ? float(bits) : float(bits) / float(width == 32 ? 4294967295.0 : float((1u << width) - 1));
 }
 
+uint xeVertexBytes(uint format)
+{
+    return (format == 38 || format == 35) ? 16 : format == 57 ? 12 : (format == 37 || format == 34 || format == 26 || format == 32) ? 8 : 4;
+}
+
+float4 xeVertexDecode(uint4 w, uint format, uint flags, int expAdjust)
+{
+    float4 v = float4(0.0, 0.0, 0.0, 1.0);
+    switch (format)
+    {
+    case 6: v = float4(xeRawComponent(w.x & 0xFF, 8, flags), xeRawComponent((w.x >> 8) & 0xFF, 8, flags),
+                       xeRawComponent((w.x >> 16) & 0xFF, 8, flags), xeRawComponent(w.x >> 24, 8, flags)); break;
+    case 7: v = float4(xeRawComponent(w.x & 0x3FF, 10, flags), xeRawComponent((w.x >> 10) & 0x3FF, 10, flags),
+                       xeRawComponent((w.x >> 20) & 0x3FF, 10, flags), xeRawComponent(w.x >> 30, 2, flags)); break;
+    case 16: v = float4(xeRawComponent(w.x & 0x7FF, 11, flags), xeRawComponent((w.x >> 11) & 0x7FF, 11, flags),
+                        xeRawComponent(w.x >> 22, 10, flags), 1.0); break;
+    case 17: v = float4(xeRawComponent(w.x & 0x3FF, 10, flags), xeRawComponent((w.x >> 10) & 0x7FF, 11, flags),
+                        xeRawComponent(w.x >> 21, 11, flags), 1.0); break;
+    case 25: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags), 0.0, 1.0); break;
+    case 26: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags),
+                        xeRawComponent(w.y & 0xFFFF, 16, flags), xeRawComponent(w.y >> 16, 16, flags)); break;
+    case 31: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), 0.0, 1.0); break;
+    case 32: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), f16tof32(w.y), f16tof32(w.y >> 16)); break;
+    case 33: v = float4(xeRawComponent(w.x, 32, flags), 0.0, 0.0, 1.0); break;
+    case 34: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), 0.0, 1.0); break;
+    case 35: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), xeRawComponent(w.z, 32, flags), xeRawComponent(w.w, 32, flags)); break;
+    case 36: v = float4(asfloat(w.x), 0.0, 0.0, 1.0); break;
+    case 37: v = float4(asfloat(w.xy), 0.0, 1.0); break;
+    case 57: v = float4(asfloat(w.xyz), 1.0); break;
+    case 38: v = asfloat(w); break;
+    }
+    if (format != 36 && format != 37 && format != 57 && format != 38 && format != 31 && format != 32)
+        v *= exp2(float(expAdjust));
+    return v;
+}
+
+// vfetch à indice calculé (palette d'os, instances) : table de 32 entrées de 32 octets à SharedConstants + 288, remplie
+// par l'hôte. Entrée : adresse (uint2), pas en dwords | format << 8, décalage en dwords (signé), taille en octets, puis
+// signé | entier << 1 | exposant << 2 (6 bits signés) | choix << 8 (3 bits par composante : 0-3 source, 4 zéro, 5 un ; le
+// swizzle du vfetch patché par D3D, rapporté à celui du conteneur). Données déjà converties en petit-boutiste par l'hôte.
+#ifdef __spirv__
+float xeVertexSelect(float4 v, uint source)
+{
+    source &= 7;
+    return source == 0 ? v.x : source == 1 ? v.y : source == 2 ? v.z : source == 3 ? v.w : source == 5 ? 1.0 : 0.0;
+}
+
+float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
+{
+    uint64_t entry = g_PushConstants.SharedConstants + 288 + element * 32;
+    uint4 e = vk::RawBufferLoad<uint4>(entry);
+    uint2 f = vk::RawBufferLoad<uint2>(entry + 16);
+    uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
+    if (base == 0)
+        return 0.0;
+    uint format = (e.z >> 8) & 0x3F;
+    int i = int(rounded ? floor(index + 0.5) : floor(index));
+    int dword = max(i, 0) * int(e.z & 0xFF) + asint(e.w);
+    uint bytes = xeVertexBytes(format);
+    if (dword < 0 || uint(dword) * 4 + bytes > f.x)
+        return 0.0;
+    uint64_t at = base + uint64_t(dword) * 4;
+    uint4 w = uint4(vk::RawBufferLoad<uint>(at), bytes > 4 ? vk::RawBufferLoad<uint>(at + 4) : 0u,
+                    bytes > 8 ? vk::RawBufferLoad<uint>(at + 8) : 0u, bytes > 12 ? vk::RawBufferLoad<uint>(at + 12) : 0u);
+    float4 v = xeVertexDecode(w, format, f.y, int(f.y << 24) >> 26);
+    uint s = f.y >> 8;
+    return float4(xeVertexSelect(v, s), xeVertexSelect(v, s >> 3), xeVertexSelect(v, s >> 6), xeVertexSelect(v, s >> 9));
+}
+#else
+float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
+{
+    return 0.0;
+}
+#endif
+
+#if defined(XENOS_NGPU_EXT) && defined(__spirv__)
+// vfetch hors en-tete (rendu natif ngpu) : table par emplacement de fetch constante (0..95) a SharedConstants + 1552,
+// {adresse basse, haute, taille, 0}, donnees en petit-boutiste (converties par l'hote).
 // Indice du sommet invite (+ 3088 : {base, listes de rectangles}) : le rendu developpe un rectangle en 4 sommets hote ; le 4e
 // (v1 + v2 - v0, apres le VS sur le materiel) est code -(1 + indice de v0) et recompose par xeRawVertexFetch.
 float xeVertexIndex(uint vertexId)
@@ -529,35 +569,13 @@ float4 xeRawVertexFetchAt(uint4 e, int i, uint stride, int offset, uint format, 
 {
     uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
     int dword = max(i, 0) * int(stride) + offset;
-    uint bytes = (format == 38 || format == 35) ? 16 : format == 57 ? 12 : (format == 37 || format == 34 || format == 26 || format == 32) ? 8 : 4;
+    uint bytes = xeVertexBytes(format);
     if (dword < 0 || uint(dword) * 4 + bytes > e.z)
         return float4(0.0, 0.0, 0.0, 1.0);
     uint64_t at = base + uint64_t(dword) * 4;
     uint4 w = uint4(vk::RawBufferLoad<uint>(at), bytes > 4 ? vk::RawBufferLoad<uint>(at + 4) : 0u,
                     bytes > 8 ? vk::RawBufferLoad<uint>(at + 8) : 0u, bytes > 12 ? vk::RawBufferLoad<uint>(at + 12) : 0u);
-    float4 v = float4(0.0, 0.0, 0.0, 1.0);
-    switch (format)
-    {
-    case 6: v = float4(xeRawComponent(w.x & 0xFF, 8, flags), xeRawComponent((w.x >> 8) & 0xFF, 8, flags),
-                       xeRawComponent((w.x >> 16) & 0xFF, 8, flags), xeRawComponent(w.x >> 24, 8, flags)); break;
-    case 7: v = float4(xeRawComponent(w.x & 0x3FF, 10, flags), xeRawComponent((w.x >> 10) & 0x3FF, 10, flags),
-                       xeRawComponent((w.x >> 20) & 0x3FF, 10, flags), xeRawComponent(w.x >> 30, 2, flags)); break;
-    case 25: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags), 0.0, 1.0); break;
-    case 26: v = float4(xeRawComponent(w.x & 0xFFFF, 16, flags), xeRawComponent(w.x >> 16, 16, flags),
-                        xeRawComponent(w.y & 0xFFFF, 16, flags), xeRawComponent(w.y >> 16, 16, flags)); break;
-    case 31: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), 0.0, 1.0); break;
-    case 32: v = float4(f16tof32(w.x), f16tof32(w.x >> 16), f16tof32(w.y), f16tof32(w.y >> 16)); break;
-    case 33: v = float4(xeRawComponent(w.x, 32, flags), 0.0, 0.0, 1.0); break;
-    case 34: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), 0.0, 1.0); break;
-    case 35: v = float4(xeRawComponent(w.x, 32, flags), xeRawComponent(w.y, 32, flags), xeRawComponent(w.z, 32, flags), xeRawComponent(w.w, 32, flags)); break;
-    case 36: v = float4(asfloat(w.x), 0.0, 0.0, 1.0); break;
-    case 37: v = float4(asfloat(w.xy), 0.0, 1.0); break;
-    case 57: v = float4(asfloat(w.xyz), 1.0); break;
-    case 38: v = asfloat(w); break;
-    }
-    if (format != 36 && format != 37 && format != 57 && format != 38 && format != 31 && format != 32)
-        v *= exp2(float(expAdjust));
-    return v;
+    return xeVertexDecode(w, format, flags, expAdjust);
 }
 #endif
 

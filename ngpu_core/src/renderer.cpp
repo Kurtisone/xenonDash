@@ -17,6 +17,7 @@
 #include <thread>
 #include <type_traits>
 #include "parallel.h"
+#include "vertex_index.h"
 #include <chrono>
 #include <algorithm>
 #include <cmath>
@@ -61,7 +62,7 @@ struct SharedConstants {
   struct IndexedFetch {
     uint32_t address_low, address_high, stride_format;
     int32_t offset;
-    uint32_t size, padding[3];
+    uint32_t size, flags, padding[2];
   } indexedFetches[32]{};
   // Pixel shader loop constants i16..i31 (XenosRecomp patch 0010): the iteration count is the low byte.
   uint32_t pixelLoops[16]{};
@@ -883,6 +884,9 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
         // the Shader struct; elements after field18 dwords from +0x24.
         const uint32_t field18 = xenos::LoadBE32(data + shader + 0x18);
         const uint32_t count = xenos::LoadBE32(data + shader + 0x1C);
+        // As XenosRecomp decides: a vfetch whose index is not the vertex's.
+        const std::vector<bool> computed = ngpu_core::ComputedVertexIndices(
+            data + xenos::LoadBE32(data + 4) + info.microcode_offset, xenos::LoadBE32(data + shader + 4));
         for (uint32_t i = 0; i < count; ++i) {
           const uint32_t value = xenos::LoadBE32(data + shader + 0x24 + 4 * (field18 + i));
           const uint32_t address = value & 0xFFF;
@@ -894,8 +898,8 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
           info.elements.push_back({address, (value >> 12) & 0xF, (value >> 16) & 0xF,
                                    (word0 >> 12) & 0x3F,
                                    xenos::LoadBE32(instruction + 4) & 0xFFF,
-                                   // As XenosRecomp decides: a vfetch whose index is not r0 (the vertex index).
-                                   (word0 & 0x1F) == 0 && ((word0 >> 5) & 0x3F) != 0});
+                                   ((word0 >> 5) & 0x3F) | (word0 >> 30) << 6,
+                                   address < computed.size() && computed[address]});
         }
       }
     }
@@ -954,13 +958,14 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
     // Written to by the game: the frame may still use the old copy.
     retired_buffers_.push_back(std::move(cached.buffer));
     ++stats_["buffers re-uploaded"];
+    ++cached.rewrites;
   } else {
     ++stats_["buffers"];
   }
   if (watcher_) cached.watch_stamp = watcher_->Watch(address, size);
   cached.content_hash = XXH3_64bits(physical_ + address, size);
   cached.buffer = device_->createBuffer(
-      RenderBufferDesc::UploadBuffer(std::max(size, 4u), RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
+      RenderBufferDesc::UploadBuffer(std::max(size, 4u), RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
   // Converted in cached memory: reading the mapped buffer back is uncached, and
   // that alone took 5 ms a frame on the Deck.
   convert_buffer_.assign(physical_ + address, physical_ + address + size);
@@ -969,6 +974,21 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
   std::memcpy(data, convert_buffer_.data(), size);
   cached.buffer->unmap();
   return cached.buffer.get();
+}
+
+uint64_t Renderer::GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian) {
+  constexpr uint64_t kLayout = 0x7665727465786964ull;  // no input slot's layout
+  const auto swap = [&](uint8_t* data) { xenos::SwapEndian(data, size, endian); };
+  // Rewritten again and again (bone palettes): a copy in the frame's upload memory is cheaper than a new buffer.
+  const uint64_t key = XXH3_64bits_withSeed(&address, 4, (kLayout ^ endian) ^ uint64_t(size) << 32);
+  if (const auto it = guest_buffers_.find(key); it != guest_buffers_.end() && it->second.rewrites >= 3) {
+    convert_buffer_.assign(physical_ + address, physical_ + address + size);
+    swap(convert_buffer_.data());
+    const uint64_t at = Allocate(convert_buffer_.data(), size, 16);  // may move to another upload buffer
+    return upload_address_ + at;
+  }
+  const RenderBuffer* buffer = GetGuestBuffer(address, size, kLayout ^ endian, swap);
+  return buffer ? buffer->getDeviceAddress() : 0;
 }
 
 uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
@@ -1889,6 +1909,45 @@ Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, ui
   return *last_depth_;
 }
 
+bool Renderer::TransferColorBits(Texture& source, Texture& color, Texture& depth, const std::vector<RenderRect>& rects) {
+  uint32_t mode;
+  if (source.format == RenderFormat::R16G16B16A16_FLOAT && color.format == RenderFormat::R8G8B8A8_UNORM) mode = 7;
+  else if (source.format == RenderFormat::R8G8B8A8_UNORM && color.format == RenderFormat::R16G16B16A16_FLOAT) mode = 8;
+  else return false;
+  Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
+  SetTargets(color.texture.get(), nullptr);
+  auto& pipeline = pipelines_[uint64_t(color.format) | 1ull << 62];  // the resolves'
+  if (!pipeline) {
+    RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = resolve_layout_.get();
+    desc.vertexShader = resolve_vs_.get();
+    desc.pixelShader = resolve_ps_.get();
+    desc.renderTargetFormat[0] = color.format;
+    desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+    desc.renderTargetCount = 1;
+    pipeline = device_->createGraphicsPipeline(desc);
+  }
+  const ResolvePushConstants push{source.index, mode, 1.0f, 0, 0, 0};
+  commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+  commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+  main_layout_bound_ = false;
+  commands_->setPipeline(pipeline.get());
+  commands_->setGraphicsPushConstants(0, &push);
+  const RenderViewport viewport(0.0f, 0.0f, float(color.width), float(color.height));
+  commands_->setViewports(&viewport, 1);
+  // Rows of tiles joined into blocks.
+  for (size_t i = 0; i < rects.size();) {
+    RenderRect block = rects[i++];
+    while (i < rects.size() && rects[i].left == block.left && rects[i].right == block.right && rects[i].top == block.bottom) block.bottom = rects[i++].bottom;
+    commands_->setScissors(&block, 1);
+    commands_->drawInstanced(3, 1, 0, 0);
+  }
+  SetTargets(color.texture.get(), depth.texture.get());
+  SetMainLayout();  // the draw that follows already asked for it
+  ++stats_["EDRAM: color bits handed to another format"];
+  return true;
+}
+
 void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool colorWritten,
                           bool depthWritten, uint32_t height, bool check) {
   const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO);
@@ -1917,25 +1976,33 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
     const uint32_t info = state.Reg(xenos::reg::RB_COLOR_INFO);
     const uint32_t format = (info >> 16) & 0xF;
     const bool wide = format == 5 || format == 7 || format == 15;  // 64 bits per sample
+    const uint64_t layout = (info & 0xFFF) | uint64_t(surfaceInfo & 0x33FFF) << 12 | uint64_t(wide) << 40 | 1ull << 63;
     if (check) {
       // On the GPU those tiles now hold the other surface's data, here this
       // surface's last contents; passes that keep what is in EDRAM (Skate's
       // untiled scene path clears depth only, and foliage writes no alpha)
       // must not get an old frame. Clear them, as the tiled path does.
-      std::vector<RenderRect> stale;
+      std::vector<RenderRect> stale, moved;
+      Texture* source = nullptr;  // color surface with the same layout: its bits are kept
+      const bool keepBits = profile_.edram_color_bits && !mrt_bound_ && !wide;
       tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t column, uint32_t row, uint32_t w, uint32_t h) {
         const Texture* owner = edram_owners_[tile];
         if (!owner || owner == &color || owner == &depth) return;
+        const bool move = keepBits && owner->edram_layout == layout && owner->width == color.width && owner->height == color.height &&
+                          owner->scale == color.scale && owner->scale_x == color.scale_x && (!source || source == owner);
+        if (move) source = const_cast<Texture*>(owner);
+        std::vector<RenderRect>& list = move ? moved : stale;
         const int32_t x = int32_t(column * w * color.scale_x), y = int32_t(row * h * color.scale);
         const int32_t right = std::min(int32_t((column + 1) * w * color.scale_x), int32_t(color.width));
         const int32_t bottom = std::min(int32_t((row + 1) * h * color.scale), int32_t(color.height));
         if (x >= right || y >= bottom) return;
-        if (!stale.empty() && stale.back().right == x && stale.back().top == y) {
-          stale.back().right = right;
+        if (!list.empty() && list.back().right == x && list.back().top == y) {
+          list.back().right = right;
         } else {
-          stale.emplace_back(x, y, right, bottom);
+          list.emplace_back(x, y, right, bottom);
         }
       });
+      if (!moved.empty() && !TransferColorBits(*source, color, depth, moved)) stale.insert(stale.end(), moved.begin(), moved.end());
       if (!stale.empty() && !keep_edram_color_) {
         commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), stale.data(), uint32_t(stale.size()));
         ++stats_["EDRAM: color target overwritten by another surface"];
@@ -1944,6 +2011,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
     tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
       edram_owners_[tile] = &color;
     });
+    color.edram_layout = layout;
   }
   if (depthWritten) {
     tiles(state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF, false,
@@ -2457,8 +2525,11 @@ void Renderer::Resolve(const ResolveCall& call) {
   // faite a la taille invitee (mode 5 du shader de resolution : texel (pixel * N)), les offsets des fetchs du jeu etant en texels invites.
   // Avant : pas de copie, le fetch lisait la memoire invitee (jamais ecrite en retour) = zero = pyramide uniforme (tout au plan lointain).
   static const bool scaledDepthCopy = getenv("DASH_NGPU_NO_SCALED_DEPTHCOPY") == nullptr;
-  const bool downscale = scaledDepthCopy && scale == scaleX && scale > 1.0f && scale == std::floor(scale);
-  if (depth && call.unscaled && !crop && x == 0 && y == 0 && ((scale == 1.0f && scaleX == 1.0f) || downscale)) {
+  const bool downscale = call.unscaled && scaledDepthCopy && scale == scaleX && scale > 1.0f && scale == std::floor(scale);
+  // Jeux D3D : meme copie, a la taille et au rectangle de l'image empaquetee, des qu'un fetch 22 / 23 a ete vu (Kinect Adventures! : scene en
+  // k_24_8_FLOAT, cartes d'ombre en k_24_8). Sans elle, .x = octet de stencil : rectangle d'ombre plein, particules et distorsion fausses.
+  const bool d3dCopy = depth && !call.unscaled && !crop && depth_fetched_;
+  if (d3dCopy || (depth && call.unscaled && !crop && x == 0 && y == 0 && ((scale == 1.0f && scaleX == 1.0f) || downscale))) {
     const uint32_t auxWidth = downscale ? width : hostWidth, auxHeight = downscale ? height : hostHeight;
     // Texture de profondeur lue par un fetch k_24_8 / k_24_8_FLOAT (22 / 23) : sur Xenos la profondeur en flottant dans .x. Copie R32_FLOAT
     // a part (le paquet D24S8 en RGBA8 ci-dessus sert les fetchs 8_8_8_8), cle adresse | 0x80000000, servie par DepthFetch.
@@ -2493,6 +2564,7 @@ void Renderer::Resolve(const ResolveCall& call) {
       auxPipeline = device_->createGraphicsPipeline(desc);
     }
     ResolvePushConstants auxPush{source.index, downscale ? 5u : 0u, downscale ? scale : 1.0f, int32_t(rect[0]), int32_t(rect[1]), 0};
+    if (d3dCopy) auxPush.offset_x = push.offset_x, auxPush.offset_y = push.offset_y;
     commands_->setGraphicsPipelineLayout(resolve_layout_.get());
     commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
     main_layout_bound_ = false;
@@ -2501,10 +2573,10 @@ void Renderer::Resolve(const ResolveCall& call) {
     aux.scale = downscale ? 1.0f : scale;
     aux.scale_x = downscale ? 1.0f : scaleX;
     aux.serial = ++resolve_serial_;
-    aux.pm4 = true;
+    aux.pm4 = call.unscaled;
     aux.cover_w = aux.cover_h = aux.gpu_guest_format = 0;
     RenderViewport auxViewport(0.0f, 0.0f, float(aux.width), float(aux.height));
-    RenderRect auxScissor(0, 0, int32_t(rect[2] - rect[0]), int32_t(rect[3] - rect[1]));
+    const RenderRect auxScissor = d3dCopy ? scissor : RenderRect(0, 0, int32_t(rect[2] - rect[0]), int32_t(rect[3] - rect[1]));
     commands_->setViewports(&auxViewport, 1);
     commands_->setScissors(&auxScissor, 1);
     commands_->drawInstanced(3, 1, 0, 0);
@@ -2632,6 +2704,22 @@ void Renderer::Draw(const DrawCall& call) {
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   msaa_grid_ = call.honor_vte;
   const xenos::DeviceState& state = call.state;
+  // Diagnostic : DASH_NGPU_HIDE_FILE=<fichier> : 32 bits de poids faible (hexa, separes par des blancs) des cles de VS ou de PS non dessines, relu a
+  // chaque image. Jeu en pause : isole un dessin par dichotomie.
+  if (static const char* hide = getenv("DASH_NGPU_HIDE_FILE"); hide) {
+    static thread_local uint64_t read_at = ~0ull;  // scene et NUI dessinent chacune sur leur fil
+    static thread_local std::vector<uint32_t> hidden;
+    if (read_at != frame_number_) {
+      read_at = frame_number_;
+      hidden.clear();
+      if (FILE* f = fopen(hide, "r")) {
+        for (unsigned v; fscanf(f, "%x", &v) == 1;) hidden.push_back(v);
+        fclose(f);
+      }
+    }
+    for (const uint32_t v : hidden)
+      if (uint32_t(call.vs_key) == v || uint32_t(call.ps_key) == v) return;
+  }
   // Diagnostic : ne garde de la passe G-buffer de Trials Fusion (couleur 0 a la base EDRAM 0x1EE, pas 1040, triangles) que les dessins
   // dont le vertex shader (32 bits de poids faible de la cle) vaut DASH_NGPU_ONLYVS (hexadecimal).
   if (static const char* only = getenv("DASH_NGPU_ONLYVS"); only && call.honor_vte && call.primitive == 4 &&
@@ -2776,14 +2864,20 @@ void Renderer::Draw(const DrawCall& call) {
       return mask;
     };
     size_t at = element.address * 12;
-    // An indexed fetch is read in place: its rows share destination registers with other bones'.
-    if (!element.indexed) for (const Shader::Element& other : vs->elements) {
-      const size_t candidate = other.address * 12;
-      if (candidate + 12 <= microcodeSize &&
-          ((xenos::LoadBE32(microcode + candidate) >> 12) & 0x3F) == element.dst_register &&
-          written(xenos::LoadBE32(microcode + candidate + 4) & 0xFFF) == written(element.dst_swizzle) &&
-          (xenos::LoadBE32(microcode + candidate) & 0x1F) == 0) {
-        at = candidate;
+    const auto matches = [&](size_t candidate) {
+      if (candidate + 12 > microcodeSize) return false;
+      const uint32_t word0 = xenos::LoadBE32(microcode + candidate);
+      // A mini fetch keeps the index of the full one before it.
+      const bool index = !element.indexed || (xenos::LoadBE32(microcode + candidate + 4) >> 30 & 1) ||
+                         (((word0 >> 5) & 0x3F) | (word0 >> 30) << 6) == element.index_source;
+      return (word0 & 0x1F) == 0 && ((word0 >> 12) & 0x3F) == element.dst_register && index &&
+             written(xenos::LoadBE32(microcode + candidate + 4) & 0xFFF) == written(element.dst_swizzle);
+    };
+    // An indexed fetch is read in place unless D3D moved it: its rows share destination registers with other bones'.
+    const bool inPlace = element.indexed && at + 12 <= microcodeSize && ((xenos::LoadBE32(microcode + at) >> 12) & 0x3F) == element.dst_register;
+    if (!inPlace) for (const Shader::Element& other : vs->elements) {
+      if (matches(other.address * 12)) {
+        at = other.address * 12;
         break;
       }
     }
@@ -2832,7 +2926,21 @@ void Renderer::Draw(const DrawCall& call) {
       }
       const uint32_t rank = uint32_t(&element - vs->elements.data());
       if (rank < 32) {
-        vertexLayout.indexed.push_back({rank, fetch.fetch_slot, fetch.stride, fetch.format, fetch.offset});
+        // The container's swizzle picks among these components: give each the one the patched fetch writes there.
+        const uint32_t patched = xenos::LoadBE32(microcode + at + 4) & 0xFFF;
+        uint32_t choice = 0 | 1 << 3 | 2 << 6 | 3 << 9, chosen = 0;
+        for (uint32_t i = 0; i < 4; ++i) {
+          const uint32_t r = (patched >> (3 * i)) & 7, c = (element.dst_swizzle >> (3 * i)) & 7;
+          if (c > 3 || r > 5) continue;
+          if ((chosen >> c & 1) && ((choice >> (3 * c)) & 7) != r) ++stats_["indexed vertex fetch: component read two ways"];
+          chosen |= 1u << c;
+          choice = (choice & ~(7u << (3 * c))) | r << (3 * c);
+        }
+        vertexLayout.indexed.push_back({rank, fetch.fetch_slot, fetch.stride, fetch.format, fetch.offset,
+                                        uint32_t(fetch.is_signed) | uint32_t(fetch.is_integer) << 1 |
+                                            (uint32_t(fetch.exp_adjust) & 0x3F) << 2 | choice << 8});
+      } else {
+        ++stats_["indexed vertex fetch: more than 32 elements"];
       }
       continue;
     }
@@ -3078,20 +3186,19 @@ void Renderer::Draw(const DrawCall& call) {
         lastSlot = indexed.fetch_slot;
         const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, indexed.fetch_slot);
         const uint32_t address = fetch.address & 0x1FFFFFFF;
+        lastAddress = 0;
+        lastSize = 0;
         if (call.inline_vertices) {
           convert_buffer_.assign(call.inline_vertices, call.inline_vertices + call.inline_size);
           xenos::SwapEndian(convert_buffer_.data(), call.inline_size, 2);
+          lastSize = call.inline_size;
+          if (lastSize) {
+            const uint64_t at = Allocate(convert_buffer_.data(), lastSize, 16);
+            lastAddress = upload_address_ + at;
+          }
         } else if (fetch.size && uint64_t(address) + fetch.size <= 0x20000000ull) {
-          convert_buffer_.assign(physical_ + address, physical_ + address + fetch.size);
-          xenos::SwapEndian(convert_buffer_.data(), fetch.size, fetch.endian);
-        } else {
-          convert_buffer_.clear();
-        }
-        lastSize = uint32_t(convert_buffer_.size());
-        lastAddress = 0;
-        if (lastSize) {
-          const uint64_t at = Allocate(convert_buffer_.data(), lastSize, 16);
-          lastAddress = upload_address_ + at;
+          lastSize = fetch.size;
+          lastAddress = GuestBufferAddress(address, lastSize, fetch.endian);
         }
         ++stats_["indexed vertex fetches"];
       }
@@ -3101,6 +3208,7 @@ void Renderer::Draw(const DrawCall& call) {
       entry.stride_format = (indexed.stride & 0xFF) | (indexed.format & 0x3F) << 8;
       entry.offset = indexed.offset;
       entry.size = lastSize;
+      entry.flags = indexed.flags;
     }
   }
   // Frontal PM4 : chaque fetch constante de sommets valide (type 3), donnees converties une fois par dessin (taille bornee).
@@ -3385,7 +3493,9 @@ void Renderer::Draw(const DrawCall& call) {
         resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
-    auto depth_copy = (t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23)) ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
+    const bool depth_fetch = t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23);
+    if (depth_fetch) depth_fetched_ = true;
+    auto depth_copy = depth_fetch ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
     if (static const char* bk = getenv("DASH_NGPU_BINDLOG"); bk && call.vs_key == strtoull(bk, nullptr, 16)) {  // diagnostic : texture reellement liee (cle de VS hexa)
       const Texture* chosen = depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end() ? &depth_copy->second
                               : color_copy_usable ? &color_copy->second

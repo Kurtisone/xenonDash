@@ -1705,6 +1705,32 @@ LaunchCopy& ModuleLaunchData() {
   return *c;
 }
 
+// Choix du périphérique de sauvegarde demandé par un jeu Kinect (r3 squelette, r4 joueur, r5 type, r6 drapeaux, r7 octets, r8 périphérique
+// rendu, r9 XOVERLAPPED) : arguments, retour et résultat asynchrone. Kinect Adventures! affiche « NO STORAGE DEVICE » sur tout échec.
+std::atomic<uint32_t> g_selector_overlapped{0}, g_selector_device{0};
+void LogDeviceSelectorResult(const uint8_t* base) {
+  const uint32_t overlapped = g_selector_overlapped.load(std::memory_order_relaxed);
+  if (!overlapped) return;
+  const auto rd = [base](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + a)); };
+  const uint32_t status = rd(overlapped);
+  if (status == 997) return;  // ERROR_IO_PENDING
+  uint32_t expected = overlapped;
+  if (!g_selector_overlapped.compare_exchange_strong(expected, 0)) return;
+  RTLOG_INFO("[stockage] sélecteur de périphérique : résultat {:08X}, erreur étendue {:08X}, périphérique {:08X}", status, rd(overlapped + 24),
+             rd(g_selector_device.load()));
+}
+void CallDeviceSelector(PPCFunc* fn, PPCContext& ctx, uint8_t* base) {
+  const uint32_t skeleton = ctx.r3.u32, user = ctx.r4.u32, type = ctx.r5.u32, flags = ctx.r6.u32, device = ctx.r8.u32, overlapped = ctx.r9.u32;
+  const uint64_t bytes = ctx.r7.u64;
+  fn(ctx, base);
+  RTLOG_INFO("[stockage] sélecteur de périphérique (Kinect) : squelette {:X}, joueur {}, type {}, drapeaux {:08X}, {} octets -> {}", skeleton,
+             user, type, flags, bytes, ctx.r3.u32);
+  if (ctx.r3.u32 == 997 && overlapped && device) {
+    g_selector_device.store(device);
+    g_selector_overlapped.store(overlapped);
+  }
+}
+
 void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   PPCFunc* fn = imp.fn.load();
   if (!fn) {
@@ -1747,6 +1773,11 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (n == 1) {
     RTLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
                 imp.guest.load() ? "XAM recompilé" : "HLE", static_cast<uint32_t>(ctx.lr));
+  }
+  LogDeviceSelectorResult(base);
+  if (std::string_view(imp.name) == "XamShowNuiDeviceSelectorUI") {
+    CallDeviceSelector(fn, ctx, base);
+    return;
   }
   if (AvatarEditorOption2(imp, ctx, base)) return;  // personnalisation de l'avatar : option 2 (voir plus haut)
   if (LivePromptAnsweredNo(imp, ctx, base)) return;  // question « sign in to Xbox LIVE? » de signin.xex : Non (voir plus haut)

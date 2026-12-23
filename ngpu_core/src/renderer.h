@@ -257,7 +257,8 @@ class Renderer {
       uint32_t address, usage, usage_index;
       uint32_t dst_register;  // the original vfetch's destination register
       uint32_t dst_swizzle;   // and its destination swizzle (components written)
-      bool indexed = false;   // fetched by an index other than the vertex's (bone palettes): read by the shader
+      uint32_t index_source = 0;  // the original vfetch's index: register | component << 6
+      bool indexed = false;   // index computed by the shader (bone palettes, instances; vertex_index.h): read by the shader
     };
     std::vector<Element> elements;
     std::unique_ptr<plume::RenderShader> shader;
@@ -295,6 +296,7 @@ class Renderer {
     int32_t fixed_bias = 0;  // resolve k_16_16 entier signe garde en flottant : octets bruts = valeur * 2^fixed_bias (RB_COPY_DEST_INFO + RB_COLOR_INFO)
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
+    uint64_t edram_layout = 0;  // color surfaces: base tile, pitch, MSAA and sample size of the last write (TrackEdram)
     bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
     std::vector<uint32_t> gpu_stamps;  // stacked: watch stamp of the layers read from guest memory
   };
@@ -321,8 +323,11 @@ class Renderer {
   // 2D fetch of the same size and format as a kept resolved image (sampled directly).
   static bool DirectUsable(const Texture& resolved, const xenos::TextureFetch& t);
   uint64_t resolve_serial_ = 0;
+  bool depth_fetched_ = false;  // a k_24_8 / k_24_8_FLOAT fetch was seen: D3D depth resolves also keep a float copy
   bool serve_query_ = false;  // ServesFromResolved en cours (diagnostic)
   // A guest vertex or index buffer converted to host order by `convert`.
+  // Device address of a guest buffer in host order, for the shader to read (computed vertex indices); 0: none.
+  uint64_t GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian);
   const plume::RenderBuffer* GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
                                             const std::function<void(uint8_t*)>& convert);
   uint32_t GetSampler(const xenos::TextureFetch& fetch);
@@ -349,6 +354,8 @@ class Renderer {
   // Alias EDRAM : couleur 8888 relue comme D24S8 aux memes tuiles (frontal PM4 de dashnui : stencil ecrit en couleur).
   void AliasColorToDepth(const xenos::DeviceState& state, Texture& depth);
   void DumpStencil(Texture& depth, const char* tag, bool files = true);  // diagnostic DASH_NGPU_STENCILDUMP
+  // Hands the EDRAM bits of `source` over to `color`, a surface of another format at the same tiles; false: formats not handled.
+  bool TransferColorBits(Texture& source, Texture& color, Texture& depth, const std::vector<plume::RenderRect>& rects);
   void TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool color_written,
                   bool depth_written, uint32_t height, bool check);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
@@ -357,6 +364,7 @@ class Renderer {
     std::unique_ptr<plume::RenderBuffer> buffer;
     uint64_t content_hash = 0;  // NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;
+    uint32_t rewrites = 0;  // times the game changed it
   };
 
   plume::RenderDevice* device_ = nullptr;
@@ -515,6 +523,7 @@ class Renderer {
     struct Indexed {
       uint32_t element, fetch_slot, stride, format;
       int32_t offset;
+      uint32_t flags;  // signed | integer << 1 | exponent << 2 | component choice << 8
     };
     std::vector<Indexed> indexed;
   };

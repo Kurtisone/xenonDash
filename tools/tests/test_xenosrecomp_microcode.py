@@ -51,6 +51,22 @@ def conteneur(controle, instructions, table=None, taille_table=None):
     return struct.pack(">9I", 0x102A1100, virtuel, len(ucode), 0, decalage, 0, 0x24, 0, 0) + shader + donnees + ucode
 
 
+def vfetch(dest, source=0, composante=0, emplacement=0, swizzle=0o3210):
+    return source << 5 | dest << 12 | 1 << 19 | emplacement << 20 | composante << 30, swizzle, 0
+
+
+def conteneur_sommets(controle, instructions, elements):
+    """Vertex shader. `elements` : (adresse de l'instruction, usage, index d'usage)."""
+    controle = controle + [0] * (len(controle) % 2)
+    mots = []
+    for a, b in zip(controle[::2], controle[1::2]):
+        mots += [a & 0xFFFFFFFF, a >> 32 | (b & 0xFFFF) << 16, b >> 16]
+    ucode = struct.pack(f">{len(mots)}I", *mots) + b"".join(struct.pack(">3I", *i) for i in instructions)
+    shader = struct.pack(">9I", 0, len(ucode), 0, 0, 0, 0, 0, len(elements), 0)
+    shader += b"".join(struct.pack(">I", a | u << 12 | i << 16) for a, u, i in elements)
+    return struct.pack(">9I", 0x102A1101, 0x24 + len(shader), len(ucode), 0, 0, 0, 0x24, 0, 0) + shader + ucode
+
+
 SORTIE = alu(MAX, masque=0xF, export=1)    # oC0 = r1
 
 
@@ -138,6 +154,29 @@ class Traducteur(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn(cause, r.stderr)
         self.assertIsNone(texte)
+
+    def test_indice_de_sommet_calcule(self):
+        """Un vfetch lit une entrée de sommet seulement si son indice est r0.x tel que posé par le matériel : une autre composante de
+        r0 (feuillage instancié d'Unreal Engine 3) ou r0.x réécrit passent par la lecture indexée."""
+        TEXCOORD, NORMALE = 5, 3
+        lecture, ecriture = 1, 0
+        sequence = sum(t << 2 * i for i, t in enumerate((lecture, lecture, lecture, ecriture, lecture)))
+        c = conteneur_sommets([cf(EXEC_END, 1, 5) | sequence << 16],
+                              [vfetch(2), vfetch(3, composante=2), vfetch(4, composante=1, emplacement=1), alu(MAX, dest=0, masque=1),
+                               vfetch(5, emplacement=2)],
+                              [(1, TEXCOORD, 0), (2, TEXCOORD, 1), (3, NORMALE, 0), (5, TEXCOORD, 2)])
+        for env in ({}, {"XENOS_RECOMP_NGPU": "1"}):
+            with self.subTest(env=env):
+                r, hlsl = self.lancer(c, "indice%d.hlsl" % len(env), env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                corps = hlsl[hlsl.rindex("void main("):]
+                self.assertIn("iTexCoord0 : TEXCOORD0", corps)
+                for absente in ("iTexCoord1 :", "iNormal0 :", "iTexCoord2 :"):
+                    self.assertNotIn(absente, corps)
+                self.assertIn("SV_VertexID", corps)
+                self.assertRegex(corps, r"r3\.xyzw = xeIndexedVertexFetch\(1, .*r0\.z")
+                self.assertRegex(corps, r"r4\.xyzw = xeIndexedVertexFetch\(2, .*r0\.y")
+                self.assertRegex(corps, r"r5\.xyzw = xeIndexedVertexFetch\(3, .*r0\.x")
 
     def test_exec_hors_du_microcode(self):
         """Trials Fusion, PS 33753D4E… : exec jusqu'à l'instruction 138 pour 59 (HLSL arbitraire autrefois)."""

@@ -25,6 +25,9 @@ struct Profile {
   // Frontal PM4 : surfaces MSAA 4x tenues comme une grille d'echantillons (Renderer::MsaaGrid). Jeux recompiles seulement : les
   // calculs de dashnui (Kinect) passent par des surfaces 4x et lisent la position du pixel, que la grille double (aucun squelette).
   bool msaa_grid = false;
+  // Les bits d'une cible couleur 32 bits passent a la cible d'un autre format posee sur les memes tuiles EDRAM (au lieu de l'effacer) :
+  // distorsion pleine resolution d'Unreal Engine 3, accumulee en 8_8_8_8 par-dessus la scene 7e3 que le jeu reprend ensuite.
+  bool edram_color_bits = false;
 
   bool IsInterface(uint64_t key) const {
     return std::find(interface_vertex_shaders.begin(), interface_vertex_shaders.end(), key) !=
