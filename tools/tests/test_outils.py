@@ -14,6 +14,7 @@ from importlib.machinery import SourceFileLoader
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 import banc  # noqa: E402
+import nettoyage  # noqa: E402
 import radv  # noqa: E402
 
 
@@ -153,10 +154,10 @@ class Sync(Temp):
         self.git("commit", "-q", "--allow-empty", "-m", "a")
         w = os.path.join(self.t, "w")
         self.git("worktree", "add", "-q", "-b", "essai", w)
-        self.assertFalse(xd.travail_en_cours(w))
+        self.assertFalse(nettoyage.travail_en_cours(w))
         open(os.path.join(w, "nouveau.txt"), "w").close()
-        self.assertTrue(xd.travail_en_cours(w))
-        self.assertFalse(xd.travail_en_cours(os.path.join(self.t, "disparu")))
+        self.assertTrue(nettoyage.travail_en_cours(w))
+        self.assertFalse(nettoyage.travail_en_cours(os.path.join(self.t, "disparu")))
 
 
 class Processus(unittest.TestCase):

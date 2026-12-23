@@ -28,7 +28,8 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   planche   réunit des captures PNG/PPM en une seule image
   log       résume un journal dash.log (~30 lignes) ; log f RE : lignes du motif, répétitions réunies
   clean     arrête les processus de test, supprime les temporaires (--dry-run pour simuler)
-  sync      tests rapides, fast-forward sur main, poussée, nettoyage des branches/worktrees fusionnés (--dry-run)
+  sync      tests rapides, fast-forward sur main, poussée, puis plus aucune trace : worktrees finis (le courant compris, sauf
+            --garde), branches locales et distantes fusionnées, temporaires, journaux ; dit ce qui reste et pourquoi (--dry-run)
   worktree  crée un worktree jetable (assets et sous-modules compris) : tools/xd worktree <nom>
 """
 import argparse
@@ -109,6 +110,7 @@ def sh(cmd, cwd=None, check=True, capture=False, dry=False, env=None, montre=Fal
 ERREURS = re.compile(r"(\berror\b|\berreur\b|FAILED|fatal|Traceback|undefined reference|\w+Error\b|FAIL:)", re.I)
 BRUIT = re.compile(r"^(\s*$|\S*/(cc|c\+\+|clang\S*|g\+\+|gcc|ccache|cmake)\s|: && )|-Werror")   # lignes de commande du compilateur
 TUS = []        # commandes réussies en moins de 5 s, non affichées
+JOURNAUX = []   # écrits par cette exécution
 
 
 def extrait_echec(lignes, erreurs=12, fin=12, large=240):
@@ -130,6 +132,7 @@ def sh_silencieux(cmd, aff, cwd, check, env, bilan=None):
         journal = base + (f"-{n}" if n > 1 else "") + ".log"
         try:
             f = open(journal, "x", encoding="utf-8", errors="replace")
+            JOURNAUX.append(journal)
             break
         except FileExistsError:
             pass
@@ -363,6 +366,7 @@ def tests_python(noms=()):
     dossier = os.path.join(RACINE, "out", "xd")
     os.makedirs(dossier, exist_ok=True)
     journal = os.path.join(dossier, f"tests-{time.strftime('%Y%m%d-%H%M%S')}.log")
+    JOURNAUX.append(journal)
     with open(journal, "w", encoding="utf-8") as f:
         f.write("".join(f"== {n} ({r.returncode})\n{r.stdout}\n" for n, r in res.items()))
     compte = lambda rx: sum(int(x) for r in res.values() for x in re.findall(rx, r.stdout, re.M))
@@ -656,18 +660,19 @@ def c_clean(a):
                 except OSError as e:
                     print(f"  échec : {e}")
     print("== temporaires")
+    nettoyage = charge_nettoyage()
     cibles = [os.path.join("/tmp", x) for x in os.listdir("/tmp") if x.startswith(("xd-", "xdtest", "xenondash-tmp"))]
     pris = processus.en_usage(cibles)
     for p in sorted(pris):
         print(f"{p} : utilisé par un processus en cours, laissé")
     cibles = [p for p in cibles if p not in pris]
+    cibles += [p for p in nettoyage.temporaires(nettoyage.processus()) if p not in cibles and p not in pris]
     for sous in ("runs",):
         for d in os.listdir(os.path.join(RACINE, "dashboards")):
             p = os.path.join(RACINE, "dashboards", d, sous)
             if os.path.isdir(p):
                 cibles.append(p)
-    for dp, dn, _ in os.walk(os.path.join(RACINE, "tools")):
-        cibles += [os.path.join(dp, d) for d in dn if d == "__pycache__"]
+    cibles += nettoyage.caches_python(RACINE)
     if RACINE != base and os.path.isdir(os.path.join(RACINE, "out")):  # out/ d'un worktree : jamais celui de la copie principale
         cibles.append(os.path.join(RACINE, "out"))
     for p in cibles:
@@ -677,20 +682,17 @@ def c_clean(a):
         print(f"{'[simulation] ' if a.dry_run else ''}suppression {p}")
         if a.dry_run:
             continue
-        if os.path.isdir(p) and not os.path.islink(p):
-            shutil.rmtree(p, ignore_errors=True)
-        else:
-            os.remove(p)
+        nettoyage.efface(p)
     if not cibles:
         print("rien à supprimer")
 
 
-def travail_en_cours(chem):
-    """Vrai si ce worktree a des fichiers modifiés ou nouveaux, ou si git ne peut pas le dire (dossier déjà effacé : faux)."""
-    if not os.path.isdir(chem):
-        return False
-    r = subprocess.run(["git", "-C", chem, "status", "--porcelain"], capture_output=True, text=True)
-    return bool(r.returncode or r.stdout.strip())
+def charge_nettoyage():
+    sys.path.insert(0, ICI)
+    garde, sys.dont_write_bytecode = sys.dont_write_bytecode, True      # pas de __pycache__ laissé par le nettoyage
+    import nettoyage
+    sys.dont_write_bytecode = garde
+    return nettoyage
 
 
 RENDU = ("ngpu_core/", "native_gpu/", "xenosrecomp/", "runtime/")   # changent l'image ou le squelette Kinect sans qu'un test rapide le voie
@@ -703,8 +705,11 @@ def rappel_banc(fichiers):
 
 
 def c_sync(a):
+    global RACINE
     dry = a.dry_run
-    base = racine_principale()
+    base, ici = racine_principale(), RACINE
+    nettoyage = charge_nettoyage()
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if git("status", "--porcelain"):
         if not dry:
             erreur("arbre non propre : commit d'abord")
@@ -719,11 +724,10 @@ def c_sync(a):
             erreur(f"{cur} a divergé de origin/main : rebase (`git rebase origin/main`) puis relance")
         retard = git("rev-list", "--count", "HEAD..origin/main")
         print(f"{cur} : {retard} commit(s) derrière origin/main, rien à pousser")
-        if not dry and cur == "main" and not git("status", "--porcelain"):
-            sh(["git", "merge", "--ff-only", "origin/main"])
-    ahead = git("rev-list", "--count", "origin/main..HEAD")
+    ahead = int(git("rev-list", "--count", "origin/main..HEAD"))
     print(f"{cur} : {ahead} commit(s) devant origin/main")
-    if int(ahead):
+    cible = git("rev-parse", "HEAD") if dry and ahead else "origin/main"     # ce que main contiendra, simulation comprise
+    if ahead:
         rappel = rappel_banc(git("diff", "--name-only", "origin/main...HEAD").splitlines())
         if rappel:
             print(rappel)
@@ -735,46 +739,122 @@ def c_sync(a):
         sh(["git", "push", "origin", "HEAD:main"], dry=dry)
     if not dry:
         git("fetch", "origin")
-    # main local : avancé dans la copie principale (où il est extrait)
-    cible = "HEAD" if dry else "origin/main"
-    if git("rev-parse", "main") != git("rev-parse", cible):
-        if git("status", "--porcelain", cwd=base):
-            print("copie principale non propre : main local non avancé")
-        else:
-            sh(["git", "-C", base, "merge", "--ff-only", cible if not dry else "HEAD"], dry=dry)
-    # branches locales fusionnées
-    for b in git("branch", "--merged", "main", "--format=%(refname:short)").split():
-        if b not in ("main", cur):
-            sh(["git", "branch", "-d", b], check=False, dry=dry)
-    # worktrees fusionnés (sauf la copie principale, le courant, les verrouillés)
-    bloc = git("worktree", "list", "--porcelain").split("\n\n")
-    for e in bloc:
-        d = dict(l.split(" ", 1) if " " in l else (l, "") for l in e.splitlines())
-        chem, br = d.get("worktree", ""), d.get("branch", "").replace("refs/heads/", "")
-        if not chem or chem in (base, RACINE) or "locked" in d:
-            continue
-        if br and subprocess.run(["git", "merge-base", "--is-ancestor", br, "origin/main"], cwd=RACINE).returncode == 0:
-            if travail_en_cours(chem):      # « --force » (sous-modules, assets) l'effacerait aussi
-                print(f"worktree laissé, travail non commité : {chem}")
-                continue
-            sh(["git", "worktree", "remove", "--force", chem], dry=dry)
-            sh(["git", "branch", "-D", br], check=False, dry=dry)
-    sh(["git", "worktree", "prune"], dry=dry)
-    # branches distantes autres que main
-    for b in git("branch", "-r", "--format=%(refname:short)").split():
-        if b.startswith("origin/") and b not in ("origin/main", "origin/HEAD"):
-            if subprocess.run(["git", "merge-base", "--is-ancestor", b, "origin/main"], cwd=RACINE).returncode == 0:
-                sh(["git", "push", "origin", "--delete", b[7:]], check=False, dry=dry)
-            else:
-                print(f"branche distante non fusionnée laissée : {b}")
-    # contrôle final
-    reste = [b for b in git("branch", "-a", "--format=%(refname:short)").split() if b not in ("origin", "origin/HEAD")]
-    tags = git("tag").split()
-    print(f"branches : {' '.join(reste)} ; étiquettes : {' '.join(tags) or 'aucune'}")
+    # à partir d'ici, tout part de la copie principale : le worktree courant peut disparaître
+    RACINE = base
+    os.chdir(base)
+    extraite = avance_main(base, ici, cur, cible, a)
+    restes = nettoie_git(nettoyage, base, ici, extraite, cible, a)
+    nettoie_fichiers(nettoyage, base, dry)
+    tags, remises = git("tag").split(), git("stash", "list").splitlines()
     if tags:
-        print("ATTENTION : des étiquettes existent (le dépôt n'en veut aucune)")
-    if cur != "main":
-        print(f"worktree courant ({cur}) : quitte-le (ExitWorktree remove ou `git worktree remove`) puis supprime sa branche.")
+        restes.append(f"étiquettes : {' '.join(tags)} (le dépôt n'en veut aucune)")
+    if remises:
+        restes.append(f"{len(remises)} remise(s) de git stash, communes à toutes les sessions")
+    print("\n".join(["reste :"] + [f"  {r}" for r in restes]) if restes else "aucune trace : une branche main, aucun worktree, aucune étiquette")
+    if ici != base and not os.path.isdir(ici):
+        print(f"worktree courant supprimé : `cd {base}` (session Claude : ExitWorktree keep, puis `tools/xd worktree` pour une suite)")
+
+
+def avance_main(base, ici, cur, cible, a):
+    """main local rejoint `cible` ; une copie principale restée sur une branche livrée revient sur main. Rend la branche extraite."""
+    dry, propre = a.dry_run, not git("status", "--porcelain")
+    extraite = git("rev-parse", "--abbrev-ref", "HEAD")
+    if ici == base and cur not in ("main", "HEAD") and not a.garde and propre:
+        sh(["git", "switch", "main"], dry=dry)
+        extraite = "main"
+    if git("rev-parse", "main") == git("rev-parse", cible):
+        pass
+    elif extraite != "main":    # main n'est pas extrait ici : seule sa référence avance
+        sh(["git", "fetch", ".", f"{cible}:main"], check=False, dry=dry)
+    elif not propre:
+        print("copie principale non propre : main local non avancé")
+    else:
+        sh(["git", "merge", "--ff-only", cible], dry=dry)
+    return extraite
+
+
+def raison_de_garder(nettoyage, chem, tete, verrou, cible, procs, sien, dry):
+    """Pourquoi laisser ce worktree en place (chaîne vide : rien ne s'y oppose)."""
+    if verrou:
+        return "verrouillé"
+    if not nettoyage.integree(RACINE, tete, cible):
+        return f"{git('rev-list', '--count', f'{cible}..{tete}')} commit(s) non livrés"
+    if nettoyage.travail_en_cours(chem):        # « --force » (sous-modules, assets) l'effacerait aussi
+        return "travail non commité"
+    if propres := nettoyage.donnees_propres(chem):
+        return f"données à trier ({', '.join(propres[:4])}{'…' if len(propres) > 4 else ''})"
+    if not sien and nettoyage.neuf(chem):
+        return "neuf, aucun commit encore"
+    pids_ = nettoyage.utilisateurs(chem, procs, nettoyage.lignee(procs, os.getpid()) if sien else ())
+    if sien and pids_ and set(pids_) <= {p for n in PROCESSUS for p in pids(n)}:    # Dashboard d'essai oublié par la session qui livre
+        print(f"{'[simulation] ' if dry else ''}arrêt de {' '.join(f'{procs[p].nom} (pid {p})' for p in pids_)}")
+        pids_ = [] if dry else nettoyage.arrete(pids_)
+    return f"en service ({', '.join(f'{procs[p].nom} {p}' for p in pids_[:4])}{'…' if len(pids_) > 4 else ''})" if pids_ else ""
+
+
+def nettoie_git(nettoyage, base, ici, extraite, cible, a):
+    """Worktrees finis, puis branches locales et distantes dont tout est dans `cible`. Rend ce qui reste, avec la raison."""
+    dry, gardees, procs = a.dry_run, {"main", "HEAD", extraite}, nettoyage.processus()
+    faits, restes = [], [] if extraite == "main" else [f"copie principale : sur {extraite}, pas sur main"]
+    for chem, br, tete, verrou in nettoyage.worktrees(base)[1:]:
+        sien = os.path.realpath(chem) == os.path.realpath(ici)
+        if not os.path.isdir(chem) and not verrou:      # dossier déjà effacé : `prune` s'en charge
+            continue
+        raison = "courant (--garde)" if sien and a.garde else raison_de_garder(nettoyage, chem, tete, verrou, cible, procs, sien, dry)
+        if raison:
+            gardees.add(br)
+            restes.append(f"worktree {os.path.relpath(chem, base)} : {raison}")
+            continue
+        sh(["git", "worktree", "remove", "--force", chem], check=False, dry=dry)
+        # un fichier écrit pendant la suppression : git a pu oublier le worktree sans vider le dossier
+        if not dry and os.path.isdir(chem) and (chem in [w[0] for w in nettoyage.worktrees(base)] or not nettoyage.efface(chem)):
+            gardees.add(br)
+            restes.append(f"worktree {os.path.relpath(chem, base)} : suppression refusée")
+        else:
+            faits.append(f"worktree {os.path.relpath(chem, base)}")
+    sh(["git", "worktree", "prune"], dry=dry)
+    for b in git("for-each-ref", "refs/heads", "--format=%(refname:lstrip=2)").split():
+        if b in gardees:
+            continue
+        if nettoyage.integree(base, b, cible):
+            if not sh(["git", "branch", "-D", b], check=False, dry=dry):
+                faits.append(f"branche {b}")
+        else:
+            gardees.add(b)
+            restes.append(f"branche {b} : {git('rev-list', '--count', f'{cible}..{b}')} commit(s) non livrés")
+    finies = []
+    for l in git("for-each-ref", "refs/remotes/origin", "--format=%(refname:lstrip=3) %(objectname)").splitlines():
+        b, tete = l.split()
+        if b not in gardees and nettoyage.integree(base, tete, cible):
+            finies.append((b, tete))
+        elif b not in gardees:
+            restes.append(f"branche distante {b} : {git('rev-list', '--count', f'{cible}..{tete}')} commit(s) non livrés")
+    if finies:      # bail : une branche avancée entre-temps par une autre machine n'est pas supprimée
+        if not sh(["git", "push", "origin", *[f"--force-with-lease=refs/heads/{b}:{t}" for b, t in finies],
+                   *[f":refs/heads/{b}" for b, _ in finies]], check=False, dry=dry):
+            faits += [f"origin/{b}" for b, _ in finies]
+    vides, pleins = nettoyage.orphelins(base)
+    for p in vides:
+        if not dry:
+            os.rmdir(p)
+        faits.append(f"dossier vide {os.path.relpath(p, base)}")
+    if faits:
+        print(f"{'[simulation] ' if dry else ''}supprimé : {', '.join(faits)}")
+    restes += [f"dossier inconnu de git : {os.path.relpath(p, base)}" for p in pleins]
+    return restes
+
+
+def nettoie_fichiers(nettoyage, base, dry):
+    """Temporaires des outils, journaux de plus d'un jour et de cette exécution, caches de Python."""
+    for nom, cibles in (("temporaires", nettoyage.temporaires(nettoyage.processus())), ("journaux de out/xd", nettoyage.vieux_journaux(base)),
+                        ("caches de Python", nettoyage.caches_python(base))):
+        if cibles:
+            faits = cibles if dry else [p for p in cibles if nettoyage.efface(p)]
+            print(f"{'[simulation] ' if dry else ''}{nom} : {len(faits)} supprimé(s)" + (f" ({', '.join(map(os.path.basename, faits))})" if nom == "temporaires" else ""))
+    if not dry:     # les journaux de la synchronisation réussie n'apprennent rien de plus
+        for p in JOURNAUX:
+            nettoyage.efface(p)
+        TUS.clear()
 
 
 def c_worktree(a):
@@ -916,7 +996,8 @@ def main():
     p.add_argument("--apply", action="store_true")
     p = cmd("clean", c_clean, "arrête les processus de test de cette copie et supprime les temporaires", dry=True)
     p.add_argument("--tout", action="store_true", help="aussi les processus des autres sessions et d'origine inconnue")
-    cmd("sync", c_sync, "fast-forward, poussée et nettoyage vers l'unique branche main", dry=True)
+    p = cmd("sync", c_sync, "fast-forward, poussée, puis plus aucune trace hors de l'unique branche main", dry=True)
+    p.add_argument("--garde", action="store_true", help="garde le worktree et la branche d'où part la commande (livraison en cours de route)")
     p = cmd("worktree", c_worktree, "worktree jetable avec assets et sous-modules", dry=True)
     p.add_argument("nom")
     p.add_argument("--no-submodules", action="store_true")
