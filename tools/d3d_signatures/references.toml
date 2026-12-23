@@ -166,7 +166,7 @@ reg_copy_dest_base = ["ResolveInner", 10780, "disp"]
 
 [kinect-4802]
 cible = "4D5307DC"
-description = "Crackdown (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage (ppc_dis) contre la structure de Skate"
+description = "Crackdown (4D5307DC), D3D9 2.0.4802.0 (XGRAPHC) ; adresses validees au desassemblage contre la structure de Skate"
 [kinect-4802.roles]
 BeginVertices = 0x826B91E0
 EndVertices = 0x826B9678

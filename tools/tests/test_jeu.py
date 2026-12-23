@@ -2,6 +2,7 @@
 """tools/jeu.py (`xd jeu`) et la planche de framecmp : lecture des journaux et des images vidées, sans jeu ni GPU."""
 import json
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import framecmp  # noqa: E402
+import gdb_trace  # noqa: E402
 import jeu  # noqa: E402
 import radv  # noqa: E402
 
@@ -118,6 +120,31 @@ class Manette(unittest.TestCase):
         with mock.patch.object(jeu, "sess") as s, self.assertRaises(jeu.Refus):
             jeu.joue(cible, ["a", "strat"])
         s.assert_not_called()
+
+
+class Trace(unittest.TestCase):
+    def test_zones(self):
+        self.assertEqual(jeu.zones(["r3", "r4:8", "r31+0x10:2", "r5-4"]), [["r3", 0, 4], ["r4", 0, 8], ["r31", 16, 2], ["r5", -4, 4]])
+        for faux in ("r32", "r3:65", "r3:0", "f1:4", "[r3]:4"):
+            with self.assertRaises(jeu.Refus, msg=faux):
+                jeu.zones([faux])
+
+    def test_conditions(self):
+        self.assertEqual(jeu.conditions(["r4=3", "[r3]=0", "[r3 + 0x10] != 0x82000000", "lr=0x82A49944"]),
+                         [[False, "r4", 0, True, 3], [True, "r3", 0, True, 0], [True, "r3", 16, False, 0x82000000],
+                          [False, "lr", 0, True, 0x82A49944]])
+        for faux in ("r4", "[r3=0", "r3]=0", "r3==0", "r3>4"):
+            with self.assertRaises(jeu.Refus, msg=faux):
+                jeu.conditions([faux])
+
+    def test_registres_du_contexte(self):
+        """Décalages lus par gdb_trace.py = ordre des champs de PPCContext (sinon les arguments affichés seraient faux, sans erreur)."""
+        with open(os.path.join(jeu.RACINE, "runtime", "include", "runtime", "ppc", "context.h"), encoding="utf-8") as f:
+            corps = f.read().split("struct alignas(0x40) PPCContext {", 1)[1]
+        champs = re.findall(r"^\s+(?:PPCRegister|uint64_t) (\w+);", corps, re.M)
+        champs = champs[:champs.index("ctr") + 1]
+        self.assertEqual({n: 8 * i for i, n in enumerate(champs)}, gdb_trace.REGS)
+        self.assertEqual(gdb_trace.mots(bytes(range(8))), "00010203 04050607")
 
 
 if __name__ == "__main__":

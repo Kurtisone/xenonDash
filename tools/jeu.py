@@ -4,9 +4,11 @@
 session RADV isolée (construire, lancer, jouer, analyser une image entière).
 
 Isolé : tout s'écrit sous `out/jeux` du dépôt (XD_JEUX pour un autre dossier) ; l'installation de l'utilisateur est lue, jamais écrite."""
+import argparse
 import array
 import collections
 import glob
+import json
 import os
 import re
 import shutil
@@ -336,6 +338,9 @@ def lance(c, env, neuf, installe):
     d = dossier_session(c)
     opts = [f"XDG_DATA_HOME={ISOLE}", "MESA_VK_WSI_PRESENT_MODE=mailbox", "DASH_NGPU_GPUPROF=1", f"DASH_NGPU_RESOLVEDUMP_FILE={d}/image.demande",
             f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + env
+    if (lib := ptracable()):
+        env_lib = next((e for e in opts if e.startswith("LD_PRELOAD=")), None)      # celui de --env passe avec, pas à la place
+        opts = [e for e in opts if e != env_lib] + [f"{env_lib}:{lib}" if env_lib else f"LD_PRELOAD={lib}"]
     if os.path.isdir(d) and os.path.exists(os.path.join(d, "garde.txt")):
         os.remove(os.path.join(d, "garde.txt"))
     r = sess("start", os.path.basename(d), "--data", donnees(neuf), "--jeu", exe, *[x for e in opts for x in ("--env", e)])
@@ -400,6 +405,97 @@ def bilan(d):
             fps = m[1]
     g = memoire_gpu()
     print(" ; ".join([f"{fps or '?'} images/s"] + ([f"mémoire GPU {g[0] + g[1]} Mo"] if g else []) + sante(d)))
+
+
+def ptracable():
+    """Bibliothèque préchargée qui laisse gdb s'attacher au jeu d'essai (ptrace_scope=1 n'admet sinon que les enfants de gdb) ; None sans compilateur."""
+    so = os.path.join(RACINE, "out", "xd", "ptracable.so")
+    if not os.path.exists(so):
+        os.makedirs(os.path.dirname(so), exist_ok=True)
+        code = "#include <sys/prctl.h>\n__attribute__((constructor)) static void p(void) { prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0); }\n"
+        try:
+            r = subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-x", "c", "-", "-o", f"{so}.{os.getpid()}"], input=code, text=True, capture_output=True)
+        except OSError:
+            return None
+        if r.returncode:
+            return None
+        os.replace(f"{so}.{os.getpid()}", so)
+    return so
+
+
+def zones(textes):
+    """« r3:8 » ou « r3+0x10:4 » (mots de 32 bits) -> [[registre, décalage, mots]] pour gdb_trace.py."""
+    out = []
+    for t in textes:
+        x = re.fullmatch(r"(r(?:[0-9]|[12][0-9]|3[01]))(?:([+-])(0x[0-9A-Fa-f]+|\d+))?(?::(\d+))?", t)
+        if not x or not 1 <= int(x[4] or 4) <= 64:
+            raise Refus(f"--mem {t} : attendu r3, r3:8 ou r3+0x10:4 (64 mots au plus)")
+        out.append([x[1], int(x[3] or "0", 0) * (-1 if x[2] == "-" else 1), int(x[4] or 4)])
+    return out
+
+
+def conditions(textes):
+    """« r4=3 », « [r3]=0 », « [r3+0x10]!=0x82000000 » (mot de 32 bits) -> [[pointé, registre, décalage, égal, valeur]]."""
+    out = []
+    for t in textes:
+        x = re.fullmatch(r"(\[?)(r(?:[0-9]|[12][0-9]|3[01])|lr)(?:([+-])(0x[0-9A-Fa-f]+|\d+))?(\]?)(!?=)(0x[0-9A-Fa-f]+|\d+)", t.replace(" ", ""))
+        if not x or bool(x[1]) != bool(x[5]):
+            raise Refus(f"--si {t} : attendu r4=3, [r3]=0 ou [r3+0x10]!=0x82000000")
+        out.append([bool(x[1]), x[2], int(x[4] or "0", 0) * (-1 if x[3] == "-" else 1), x[6] == "=", int(x[7], 0)])
+    return out
+
+
+def trace(c, args):
+    """Appels de fonctions du jeu en cours de partie, par gdb et sans recompiler : arguments, mémoire pointée, valeur rendue, appelant."""
+    import desasm
+    p = argparse.ArgumentParser(prog="xd jeu <jeu> trace", description=trace.__doc__)
+    p.add_argument("quoi", nargs="+", help="adresse invitée de début de fonction, sub_X, rôle D3D, nom d'un import (NtCreateFile)")
+    p.add_argument("--mem", action="append", default=[], metavar="r4:8", help="mots lus à l'entrée, relus à la sortie s'ils changent")
+    p.add_argument("--si", action="append", default=[], metavar="'[r3]=0'", help="ne relève que ces appels : r4=3, [r3]=0, [r3+0x10]!=0x82000000")
+    p.add_argument("--secs", type=float, default=20)
+    p.add_argument("--max", type=int, default=40, help="appels relevés par fonction ; rend la main quand toutes y sont")
+    p.add_argument("--joue", default="", metavar="'a wait:2'", help="mots de `joue` envoyés une fois les points posés")
+    a = p.parse_args(args)
+    mem, si = zones(a.mem), conditions(a.si)
+    d = dossier_session(c)
+    st = cibles.lit_json(os.path.join(d, "radv-session.json"))
+    if not st or not os.path.exists(f"/proc/{st['pids'][-1]}"):
+        raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
+    code = desasm.Code(c)
+    points = []
+    for q in a.quoi:
+        debut = desasm.resout(code, q)[0]
+        f, fin, _ = code.fonction(debut)
+        if fin is not None and f != debut:
+            raise Refus(f"{q} est au milieu de sub_{f:08X} : seul un début de fonction se trace")
+        importe = debut in code.img.thunks
+        points.append([code.noms.get(debut) or f"sub_{debut:08X}", f"__imp__{code.noms[debut]}" if importe else f"sub_{debut:08X}"])
+    reglages = {"points": points, "mem": mem, "si": si, "secs": a.secs, "maxi": a.max}
+    cmd = ["gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-solib-add off", "-iex", "set pagination off",
+           "-iex", "set print thread-events off", "-p", str(st["pids"][-1]), "-ex", "handle all nostop noprint pass",
+           "-ex", "handle SIGINT stop nopass", "-ex", "handle SIGTRAP stop nopass", "-ex", "sharedlibrary runtime",
+           "-x", os.path.join(RACINE, "tools", "gdb_trace.py"), "-ex", "detach"]
+    journal = os.path.join(d, "trace.log")
+    with open(journal, "w", encoding="utf-8") as brut:
+        g = subprocess.Popen(cmd, env={**os.environ, "XD_GDB_TRACE": json.dumps(reglages)}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+        jeu_de_touches, pret = None, False
+        for l in g.stdout:
+            brut.write(l)
+            if l.startswith("@pret"):
+                pret = True
+                if a.joue:
+                    jeu_de_touches = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--joue", c.tid, *a.joue.split()], cwd=RACINE,
+                                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            elif l.startswith("@"):
+                print(re.sub(r"\blr=([0-9A-F]{8})", lambda m: f"lr={m[1]} {code.situe(int(m[1], 16))}", l[1:].rstrip()).strip("\n"), flush=True)
+        g.wait()
+        if jeu_de_touches:
+            jeu_de_touches.wait()
+    if not pret:
+        raise Refus(f"gdb n'a pas pu s'attacher ou poser les points : {abrege(journal)}")
+    bilan(d)
+    return 0
 
 
 def lignes(chemin):
@@ -591,10 +687,14 @@ def commande(args, env=(), neuf=False, installe=False, options=()):
         return image(c, *(reste[:1] or ["image"]))
     if action == "shader":
         return shader(c, reste)
+    if action == "trace":
+        return trace(c, reste + list(options))
     if action == "fin":
         return sess("stop", os.path.basename(dossier_session(c))).returncode
-    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader fin")
+    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader trace fin")
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--garde"]:
     sys.exit(garde(sys.argv[2], int(sys.argv[3])))
+if __name__ == "__main__" and sys.argv[1:2] == ["--joue"]:      # pendant une trace
+    sys.exit(joue(cibles.trouve(sys.argv[2]), sys.argv[3:]))
