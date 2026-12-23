@@ -83,7 +83,7 @@ struct SharedConstants {
   int32_t vertexBase = 0;
   uint32_t vertexRects = 0;
   uint32_t padding3[2]{};
-  // Echantillonneurs de VS (XenosRecomp XENOS_NGPU_EXT, registres 0-3) : fetch constantes 16-19 pour le frontal PM4, 0-3 sinon.
+  // Echantillonneurs de VS (XenosRecomp, registres 0-3) : fetch constantes 16-19.
   uint32_t vsTexture2DIndices[4]{};
   uint32_t vsTexture3DIndices[4]{};
   uint32_t vsTextureCubeIndices[4]{};
@@ -95,7 +95,7 @@ static_assert(offsetof(SharedConstants, exportRegions) == 1392, "XenosRecomp's g
 static_assert(offsetof(SharedConstants, rawFetches) == 1552, "XenosRecomp's xeRawVertexFetch table (XENOS_NGPU_EXT)");
 static_assert(offsetof(SharedConstants, vertexBase) == 3088, "XenosRecomp's xeVertexIndex (XENOS_NGPU_EXT)");
 static_assert(offsetof(SharedConstants, vsTexture2DIndices) == 3104 && offsetof(SharedConstants, vsSamplerIndices) == 3152,
-              "XenosRecomp's vertex shader sampler table (XENOS_NGPU_EXT)");
+              "XenosRecomp's vertex shader sampler table");
 static_assert(offsetof(SharedConstants, screenMul) == 1520 && offsetof(SharedConstants, screenAdd) == 1536, "XenosRecomp's g_ScreenMul/Add (XENOS_NGPU_EXT)");
 static_assert(offsetof(SharedConstants, indexedFetches) == 288, "XenosRecomp's xeIndexedVertexFetch table");
 
@@ -217,6 +217,8 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
     case kTex_16_16_FLOAT: return RenderFormat::R16G16_FLOAT;
     case kTex_16_16_16_16_FLOAT: return RenderFormat::R16G16B16A16_FLOAT;
     case kTex_32_FLOAT: return RenderFormat::R32_FLOAT;
+    case kTex_32_32_FLOAT: return RenderFormat::R32G32_FLOAT;
+    case kTex_32_32_32_32_FLOAT: return RenderFormat::R32G32B32A32_FLOAT;
     case kTex_1_5_5_5: return RenderFormat::R8G8B8A8_UNORM;  // etendu au chargement (Expand1555)
     case kTex_DXT5A: return RenderFormat::R8_UNORM;  // décompressé au chargement (ExpandDXT5A)
     case kTex_DXT3A_AS_1_1_1_1: return RenderFormat::R8G8B8A8_UNORM;  // décompressé au chargement (ExpandDXT3AAs1111)
@@ -3231,10 +3233,10 @@ void Renderer::Draw(const DrawCall& call) {
       fprintf(stderr, "[reqlog f%llu] vs %08X ps %08X count %u c16(%g %g %g %g) c17(%g %g %g %g)\n", (unsigned long long)frame_number_, uint32_t(call.vs_key),
               uint32_t(call.ps_key), call.count, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
     }
-    if (static const char* dumpVs = getenv("DASH_NGPU_DUMPVC"); dumpVs && uint32_t(call.vs_key) == uint32_t(strtoul(dumpVs, nullptr, 16))) {
-      // debugging : constantes vertex (c0..c255) d'un dessin identifie par le poids faible de la cle du VS ; 4 impressions au plus
+    if (static const char* dumpVs = getenv("DASH_NGPU_DUMPVC"); dumpVs && (dumpVs[0] == '*' || uint32_t(call.vs_key) == uint32_t(strtoul(dumpVs, nullptr, 16)))) {
+      // debugging : constantes vertex (c0..c255) d'un dessin identifie par le poids faible de la cle du VS ; 4 impressions au plus (« * » : tous les dessins)
       static int printed = 0;
-      if (printed++ < 4) {
+      if (dumpVs[0] == '*' || printed++ < 4) {
         fprintf(stderr, "[dumpvc f%llu] vs %016llX count %u:", (unsigned long long)frame_number_, (unsigned long long)call.vs_key, call.count);
         for (uint32_t r = 0; r < 256; ++r) {
           float v[4];
@@ -3244,10 +3246,10 @@ void Renderer::Draw(const DrawCall& call) {
         fprintf(stderr, "\n");
       }
     }
-    if (static const char* dumpPs = getenv("DASH_NGPU_DUMPPC"); dumpPs && uint32_t(call.ps_key) == uint32_t(strtoul(dumpPs, nullptr, 16))) {
-      // debugging : constantes pixel (c0..c255) non nulles d'un dessin identifie par le poids faible de la cle du PS ; une impression par image, 40 au plus
+    if (static const char* dumpPs = getenv("DASH_NGPU_DUMPPC"); dumpPs && (dumpPs[0] == '*' || uint32_t(call.ps_key) == uint32_t(strtoul(dumpPs, nullptr, 16)))) {
+      // debugging : constantes pixel (c0..c255) non nulles d'un dessin identifie par le poids faible de la cle du PS ; 40 impressions au plus (« * » : tous les dessins)
       static int printed = 0;
-      if (printed++ < 40) {
+      if (dumpPs[0] == '*' || printed++ < 40) {
         fprintf(stderr, "[dumppc f%llu] ps %016llX:", (unsigned long long)frame_number_, (unsigned long long)call.ps_key);
         for (uint32_t r = 0; r < 256; ++r) {
           float v[4];
@@ -3317,7 +3319,7 @@ void Renderer::Draw(const DrawCall& call) {
       fprintf(stderr, " c%u(%g %g %g %g)", c, xenos::LoadBEFloat(p), xenos::LoadBEFloat(p + 4), xenos::LoadBEFloat(p + 8),
               xenos::LoadBEFloat(p + 12));
     }
-    for (uint32_t slot = 0; slot < 16; ++slot) {
+    for (uint32_t slot = 0; slot < 20; ++slot) {  // 16-19 : textures des vertex shaders
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
       if (t.valid) {
         fprintf(stderr, " s%u:%08X/%08X %ux%u f%u %s p%u sw%03X d%u z%u%s%s%s", slot, t.address, t.mip_address, t.width, t.height, t.format, t.tiled ? "T" : "L", t.pitch, t.swizzle, t.dimension, t.depth, t.stacked ? "S" : "", t.is_signed ? " sg" : "", t.is_integer ? " int" : "");

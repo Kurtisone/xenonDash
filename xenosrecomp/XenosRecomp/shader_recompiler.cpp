@@ -391,7 +391,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     }
     else
     {
-        constName = fmt::format("s{}", samplerIndex);
+        // Vertex shader sans table : 16-19 = echantillonneurs de VS (table a part, comme ceux que nomme la table de constantes).
+        constName = fmt::format("{}{}", !isPixelShader && instr.constIndex >= 16 && instr.constIndex < 20 ? "sv" : "s", samplerIndex);
         constNamePtr = constName.c_str();
     }
 
@@ -1487,8 +1488,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         case RegisterSet::Sampler:
         {
             // Rendu natif ngpu : echantillonneurs de VS (registres 0-3) dans leur propre table (SharedConstants + 3104 : 2D, 3D, cube,
-            // echantillonneur, 4 entrees chacun) ; le materiel les lit aux fetch constantes 16-19 (D3D les y place), le rendu la remplit.
-            const bool vsTable = ngpuExt && !isPixelShader && constantInfo->registerIndex < 4;
+            // echantillonneur, 4 entrees chacun) ; le materiel les lit aux fetch constantes 16-19 (D3D les y place), le rendu la remplit
+            // toujours. Meme sans XENOS_RECOMP_NGPU : les jeux generiques lisaient la texture du pixel shader (avatars KA blancs).
+            const bool vsTable = !isPixelShader && constantInfo->registerIndex < 4;
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
             {
                 println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
@@ -1529,6 +1531,12 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
                 println("#define s{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, TEXTURE_DIMENSIONS[j], j * 64 + r * 4);
             println("#define s{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, std::size(TEXTURE_DIMENSIONS) * 64 + r * 4);
+        }
+        for (uint32_t r = 0; r < 4 && !isPixelShader; r++)
+        {
+            for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
+                println("#define sv{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, TEXTURE_DIMENSIONS[j], 3104 + j * 16 + r * 4);
+            println("#define sv{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, 3104 + std::size(TEXTURE_DIMENSIONS) * 16 + r * 4);
         }
     }
 

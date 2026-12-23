@@ -287,6 +287,8 @@ enum TextureFormat : uint32_t {
   kTex_16_16_FLOAT = 31,
   kTex_16_16_16_16_FLOAT = 32,
   kTex_32_FLOAT = 36,
+  kTex_32_32_FLOAT = 37,
+  kTex_32_32_32_32_FLOAT = 38,  // couleurs par os lues par les vertex shaders (avatars de Kinect Adventures!)
   kTex_DXT5A = 59,             // un canal, bloc 4x4 de 8 octets (alpha de DXT4_5) : polices de Trials Fusion
   kTex_DXT3A_AS_1_1_1_1 = 61,  // blocs DXT3A (4 bits par texel), chaque bit une composante de 1 bit
 };
@@ -303,7 +305,8 @@ inline TextureBlock GetTextureBlock(uint32_t format) {
     case kTex_8: return {1, 1};
     case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: return {1, 2};
     case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
-    case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: return {1, 8};
+    case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: case kTex_32_32_FLOAT: return {1, 8};
+    case kTex_32_32_32_32_FLOAT: return {1, 16};
     case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
     case kTex_DXT2_3: case kTex_DXT4_5: return {4, 16};
     default: return {1, 0};
