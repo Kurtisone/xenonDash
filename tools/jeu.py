@@ -573,6 +573,20 @@ def memoire(c, args):
     return 0
 
 
+def profil(c, args):
+    """Temps processeur du jeu en marche : fils actifs (utilisateur, noyau), puis fonctions du plus chargé, avec leur appelant."""
+    import profil as pr
+    p = argparse.ArgumentParser(prog="xd jeu <jeu> profil", description=profil.__doc__)
+    p.add_argument("--secs", type=float, default=3, help="durée du relevé (3)")
+    p.add_argument("--fil", default="", help="numéro ou nom d'un autre fil que le plus chargé")
+    p.add_argument("--pour", default="", metavar="RE", help="chemins d'appel des relevés qui passent par cette fonction (ou bibliothèque)")
+    a = p.parse_args(args)
+    st = cibles.lit_json(os.path.join(dossier_session(c), "radv-session.json"))
+    if not st or not os.path.exists(f"/proc/{st['pids'][-1]}"):
+        raise Refus(f"aucune partie en cours : xd jeu {c.tid} lance")
+    return pr.profil(st["pids"][-1], a.secs, a.fil, a.pour)
+
+
 def lignes(chemin):
     try:
         with open(chemin, encoding="utf-8", errors="replace") as f:
@@ -767,9 +781,11 @@ def commande(args, env=(), neuf=False, installe=False, options=()):
         return trace(c, reste + list(options))
     if action == "memoire":
         return memoire(c, reste + list(options))
+    if action == "profil":
+        return profil(c, reste + list(options))
     if action == "fin":
         return sess("stop", os.path.basename(dossier_session(c))).returncode
-    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader trace memoire fin")
+    raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader trace memoire profil fin")
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--garde"]:

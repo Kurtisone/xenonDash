@@ -851,7 +851,7 @@ def main():
     p.add_argument("--vs", metavar="CIBLE:QUOI", help="différences avec une autre fonction, décalages compris")
     p.add_argument("-n", type=int, default=120, help="lignes par fonction (défaut 120, 0 = tout)")
     p = cmd("jeu", c_jeu, "jeux recompilés : état en un appel, construction isolée, session RADV pilotée, analyse d'une image entière")
-    p.add_argument("args", nargs="*", metavar="jeu [etat|construit|lance|joue|image|shader|trace|memoire|fin] …", help="sans argument : liste ; jeu = TitleID, mot du nom, initiales, dossier ou image")
+    p.add_argument("args", nargs="*", metavar="jeu [etat|construit|lance|joue|image|shader|trace|memoire|profil|fin] …", help="sans argument : liste ; jeu = TitleID, mot du nom, initiales, dossier ou image")
     p.add_argument("--env", action="append", default=[], help="lance : K=V pour le jeu")
     p.add_argument("--neuf", action="store_true", help="lance : données de XAM recopiées (sinon sauvegardes des essais gardées)")
     p.add_argument("--installe", action="store_true", help="lance : exécutable de l'utilisateur, témoin « avant » (données isolées)")
@@ -862,7 +862,8 @@ def main():
                 "si la mémoire GPU dépasse XD_GPU_MAX_MO (défaut 6000) ; `fin` avant un nouveau `lance`. trace : <adresse|sub_X|rôle|import>… "
                 "[--mem r3:8] [--si '[r3]=0'] [--joue 'a wait:2'] [--secs 20] [--max 40] = appels du jeu en cours, arguments, valeur rendue "
                 "et appelant, sans recompiler. memoire : <82D33C58:32|p:1B8B2000:64>… [--image 1280x720[:pas[:4]]] [--apres S] = mémoire du jeu en "
-                "marche (p: = physique).")
+                "marche (p: = physique). profil : [--secs 3] [--fil N] [--pour RE] = temps processeur par fil, puis fonctions du plus chargé et "
+                "leur appelant.")
     p = cmd("attend", c_attend, "attente bornée : motif dans un journal et/ou fin d'un processus (0 vu, 1 délai, 3 mort sans le motif)")
     p.add_argument("fichier", nargs="?")
     p.add_argument("motif", nargs="?")
