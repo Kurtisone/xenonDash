@@ -14,7 +14,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 - Native, zero emulation: Xenia and `--gpu_plugin=xenos` = oracle only. Optical drive empty and silent.
 - 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`, end: `tools/xd sync`). Confirm before force-push/deletion/publishing.
 - Hypothesis measured before claimed; visual result = capture looked at (log alone insufficient).
-- Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus if stuck; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
+- Agents (`.claude/agents/`): `xd-mecanique` (Haiku: build, test, bench, extraction, dictated doc), `xd-re` (Sonnet high: causes, RE); Opus = only after a measured `xd-re` failure (its report in the brief, 1 question, stop condition), ✗ untyped agent on Opus; broad read-only search = `Explore`; short briefs (rules in definition); parent = plan, judges captures, commits; max 1 heavy build; ✗ `pgrep -f`/`pkill -f`.
 - Tokens (measured: 1 call re-reads ~170 k of context ≈ 60 KB of fresh output; file reading = 55 % of output) → few, precise calls: read = `tools/xd lis` (by name, several targets per call; ✗ guessed `sed -n` ranges, ✗ whole file > 15 KB, docs included), search = `cherche`, logs = `log f RE`, wait = `attend` or background (✗ `sleep` loops), independent commands grouped in 1 call; captures: only those to judge, several = `planche`; new fact = 1 file only (memory = preferences/decisions, not state or log).
 - ✗ touch `work/ firmware/ ~/XenonDash` (user data) unless asked.
 
@@ -40,6 +40,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `log f [RE]` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules; RE: its lines, repeats merged (count, last) |
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
+| `tokens [--jours 7]` | Claude Code tokens spent on this repo (local transcripts, worktrees included): last period vs previous, context size, agents, sessions |
 | `clean` | test processes, temp files, worktree `out/` |
 | `sync` | clean tree needed; bench reminder if rendering/runtime changed; `test` (failure = no push), `push origin HEAD:main`, ff local main (if main checkout clean), purge merged branches/worktrees (uncommitted work kept) |
 | `worktree n` | throwaway worktree + assets (hardlinks) + submodules + main checkout's built runtime and generated code (copies) |

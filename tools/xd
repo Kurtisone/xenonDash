@@ -12,6 +12,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
 
   doctor    ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
+  tokens    tokens dépensés par Claude Code sur ce dépôt, période récente et précédente
   build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
   appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect.AppImage, taille, sha256
@@ -482,6 +483,12 @@ def c_attend(a):
     sys.exit(lecture().attend(a.fichier, a.motif, a.pid, a.max, a.fin))
 
 
+def c_tokens(a):
+    sys.path.insert(0, ICI)
+    import tokens
+    sys.exit(tokens.bilan(racine_principale(), a.jours))
+
+
 def c_muet(a):
     cmd = a.args[1:] if a.args[:1] == ["--"] else a.args
     if not cmd:
@@ -822,6 +829,8 @@ def main():
     p.add_argument("--pid", type=int)
     p.add_argument("--max", type=float, default=110, help="secondes (défaut 110, sous le délai de 120 s de l'outil Bash)")
     p.add_argument("--fin", type=int, default=5, help="dernières lignes du journal montrées si le motif manque")
+    p = cmd("tokens", c_tokens, "tokens dépensés par Claude Code sur ce dépôt : période récente et précédente (transcripts locaux)")
+    p.add_argument("--jours", type=float, default=7, help="durée des deux périodes (défaut 7)")
     p = cmd("muet", c_muet, "lance une commande, sortie dans out/xd/*.log, erreurs et fin si échec")
     p.add_argument("--garde", help="motif des lignes à montrer malgré tout")
     p.add_argument("args", nargs=argparse.REMAINDER)
