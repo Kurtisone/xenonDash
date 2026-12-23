@@ -4,7 +4,7 @@ sections et image lues par tools/xexinfo (aucun argument d'adresse), candidats p
 
 usage : codegen_target.py <nom du module (dash_manifest.toml : out_directory_path)> <fichier.xex>
         (runtime construit au besoin par tools/runtime.py ; écrit dashboards/2.0.13604.0/overrides/<nom>_auto_overrides.toml)"""
-import os, re, subprocess, sys, tempfile
+import atexit, os, re, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import runtime as xd_runtime  # noqa: E402
@@ -17,7 +17,8 @@ name, xex = sys.argv[1:3]
 manifest = os.path.join(P, "dash_manifest.toml")
 ov = os.path.join(P, "overrides", f"{name}_auto_overrides.toml")
 gen = os.path.join(P, "generated/dash", name)
-tmp = tempfile.mkdtemp()
+tmp = tempfile.mkdtemp(prefix="xd-codegen-")
+atexit.register(shutil.rmtree, tmp, True)
 pe = os.path.join(tmp, "img.pe")
 info = subprocess.run([os.path.join(ROOT, "tools/xexinfo/build/xexinfo"), xex, pe], capture_output=True, text=True, errors="replace", check=True).stdout
 base = [l for l in info.splitlines() if l.startswith("BASE")][0].split()[1][2:]
