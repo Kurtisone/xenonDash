@@ -33,6 +33,8 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
 | `test [module…]` | fast Python (~5 s, parallel; `test docs outils` = those only); `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |
 | `banc …` | manual try: `essai n [--etat E] [--capteur rec6]` → `joue n mots…` → `fin n`; `liste donnees refs shaders` |
+| `jeu <jeu> etat\|construit\|lance\|joue\|image\|shader\|fin` | generic game by name or title ID: isolated build (`XD_JEUX=<dir>`), play by words (`a start wait:2 shot:n image:n jusqua:RE`), render passes → `<n>-passes.png/.txt` in `work/banc/jeu-<TID>/`; `fin` before a new `lance` |
+| `desasm <cible> <adresse>…` | guest disassembly + callers, callees, strings; `-n 0` all, `--ou` enclosing function, `--qui`, `--cpp`, `--vs CIBLE:QUOI` diff; ⚠ VMX128 shown as `.long`/`lxvp` |
 | `run [nom] --secs N --env K=V --keep` | Xvfb+lavapipe, data copy, PNG |
 | `radv [nom] --secs N --audio --env K=V --out f.png` | weston headless + RADV (real GPU), RSS/CPU per thread, PNG; `--audio`: private null sink → `audio.wav` analysed (nothing leaves the machine); `--appimage [f]`: built AppImage; `--installe`: weston+pulseaudio in user cache (auto at 1st run) |
 | `png in out` | PPM/XWD → PNG (`tools/ppm2png.py`) |
