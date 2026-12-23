@@ -496,6 +496,22 @@ static bool is_function_boundary(u32 code, const Instruction& instr, guest_addr_
   return false;
 }
 
+std::optional<JumpTable> FunctionScanner::detect_late_jump_table(const uint32_t* code,
+                                                                 guest_addr_t bctr_address) {
+  constexpr uint32_t MTCTR_MASK = 0xFC1FFFFF;
+  constexpr uint32_t MTCTR_OPCODE = 0x7C0003A6;
+  constexpr uint32_t NOP = 0x60000000;
+
+  for (int i = 1; i <= 3; i++) {
+    const uint32_t previous = memory::load_and_swap<uint32_t>(code - i);
+    if ((previous & MTCTR_MASK) == MTCTR_OPCODE)
+      return detect_jump_table(bctr_address);
+    if (previous != NOP)
+      break;
+  }
+  return std::nullopt;
+}
+
 //=============================================================================
 // Helper: Detect jump table pattern at bctr instruction
 //=============================================================================

@@ -547,38 +547,15 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
       } else {
         // Late jump table detection for bctr
         if (insn.opcode->id == PPC_INST_BCTR && !activeJt) {
-          bool is_switch_pattern = false;
-          constexpr uint32_t MTCTR_MASK = 0xFC1FFFFF;
-          constexpr uint32_t MTCTR_OPCODE = 0x7C0003A6;
-          constexpr uint32_t NOP = 0x60000000;
-
-          for (int i = 1; i <= 3 && !is_switch_pattern; i++) {
-            uint32_t prev_insn = load_and_swap<uint32_t>(data - i);
-            if ((prev_insn & MTCTR_MASK) == MTCTR_OPCODE) {
-              is_switch_pattern = true;
-              for (int j = 1; j < i; j++) {
-                if (load_and_swap<uint32_t>(data - j) != NOP) {
-                  is_switch_pattern = false;
-                  break;
-                }
-              }
-            } else if (prev_insn != NOP) {
-              break;
+          FunctionScanner scanner(ctx.binary);
+          if (auto jt_opt = scanner.detect_late_jump_table(data, blockBase)) {
+            lateJumpTables.emplace(blockBase, std::move(*jt_opt));
+            activeJt = &lateJumpTables.at(blockBase);
+            for (auto label : activeJt->targets) {
+              labels.emplace(label);
             }
-          }
-
-          if (is_switch_pattern) {
-            FunctionScanner scanner(ctx.binary);
-            auto jt_opt = scanner.detect_jump_table(blockBase);
-            if (jt_opt.has_value()) {
-              lateJumpTables.emplace(blockBase, std::move(*jt_opt));
-              activeJt = &lateJumpTables.at(blockBase);
-              for (auto label : activeJt->targets) {
-                labels.emplace(label);
-              }
-              RTCODEGEN_INFO("Late-detected jump table at 0x{:08X} with {} entries", blockBase,
-                              activeJt->targets.size());
-            }
+            RTCODEGEN_INFO("Late-detected jump table at 0x{:08X} with {} entries", blockBase,
+                            activeJt->targets.size());
           }
         }
 

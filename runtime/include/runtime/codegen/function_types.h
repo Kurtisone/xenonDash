@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <array>
 #include <bitset>
 #include <cstdint>
 #include <functional>
@@ -45,6 +46,14 @@ struct RecompilerConfig;
 
 /// Lightweight context passed to FunctionNode::emitCpp() and BuilderContext.
 /// Non-owning references -- caller must ensure lifetimes.
+/// Registers the optional *_as_local settings may move out of ctx (register_liveness.h).
+struct LocalizableRegisters {
+  std::array<bool, 8> cr{true, true, true, true, true, true, true, true};
+  bool ctr = true;
+  bool xer = true;
+  bool reserved = true;
+};
+
 struct EmitContext {
   const BinaryView& binary;
   const RecompilerConfig& config;
@@ -55,6 +64,8 @@ struct EmitContext {
   /// Every function name emitted as a call. The writer turns this into the
   /// per-file declaration header, so a missed name is a compile error.
   std::unordered_set<std::string>* referenced = nullptr;
+
+  LocalizableRegisters localizable;
 
   void reference(std::string_view name) const {
     if (referenced)

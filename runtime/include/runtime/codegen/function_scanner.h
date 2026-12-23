@@ -95,6 +95,11 @@ class FunctionScanner {
    */
   std::optional<JumpTable> detect_jump_table(runtime::guest_addr_t bctr_address);
 
+  /// Jump table of a bctr no analysis phase resolved: only when an mtctr directly precedes it (nops
+  /// aside). `code` points at the bctr. Emission and register liveness must see the same edges.
+  std::optional<JumpTable> detect_late_jump_table(const uint32_t* code,
+                                                  runtime::guest_addr_t bctr_address);
+
   /**
    * Discover all reachable blocks from entry point.
    * Uses recursive block discovery with pending stack.
