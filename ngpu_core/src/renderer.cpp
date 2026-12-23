@@ -2163,6 +2163,19 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   }
 }
 
+void Renderer::OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height) {
+  static constexpr uint32_t kColorInfoMrt[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
+  const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO), info = state.Reg(kColorInfoMrt[target]);
+  const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u), msaa = (surfaceInfo >> 16) & 3, format = (info >> 16) & 0xF;
+  height = std::min(height, kMaxSurfaceHeight);
+  const bool wide = format == 5 || format == 7 || format == 15;
+  const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
+  const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (height + tileHeight - 1) / tileHeight;
+  for (uint32_t row = 0; row < rows; ++row)
+    for (uint32_t column = 0; column < columns; ++column) edram_owners_[((info & 0xFFF) + row * columns + column) & 2047] = &color;
+  last_edram_use_ = {};
+}
+
 // Les tuiles EDRAM de la profondeur appartiennent a une couleur 32 bits (8_8_8_8) de meme taille : sur le materiel, la profondeur
 // relit ces bits (D24S8 : profondeur = 24 bits hauts, stencil = octet bas = R ; moities de tuile de 40 echantillons echangees). Passe de classification de dashnui : couleur ecrite
 // a la base 0x168 (pas 160) puis test de stencil NOTEQUAL 0 a la meme base. Relecture de la couleur, conversion, envoi dans la
@@ -2388,9 +2401,9 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
 
 void Renderer::Clear(const ClearCall& call) {
   FlushClears();
-  if (unscaled_) last_color_ = last_depth_ = nullptr;
-  unscaled_ = false;  // facades D3D : echelle de scene
-  msaa_grid_ = false;
+  if (unscaled_ != call.unscaled) last_color_ = last_depth_ = nullptr;
+  unscaled_ = call.unscaled;  // facades D3D : echelle de scene
+  msaa_grid_ = call.unscaled;
   msaa_own_ = (call.flags & 0xF) && (!call.has_rect || (call.rect[0] <= 0 && call.rect[1] <= 0 &&
                                                         call.rect[2] >= int32_t(call.state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) &&
                                                         call.rect[3] >= int32_t(ViewportBottom(call.state))));
@@ -2415,8 +2428,11 @@ void Renderer::Clear(const ClearCall& call) {
             call.color[1], call.color[2], call.color[3], call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO),
             call.state.Reg(0x2003), call.state.Reg(0x2004), call.state.Reg(0x2005), call.state.Reg(xenos::reg::RB_COLOR_MASK),
             call.state.Reg(xenos::reg::RB_DEPTH_INFO), color.width, color.height, (void*)color.texture.get());
-  TrackEdram(call.state, color, depth, call.flags & 0xF, call.flags & 0x30,
-             call.has_rect ? uint32_t(std::max(call.rect[3], 0)) : ViewportBottom(call.state), false);
+  // TrackEdram ne connait que la cible 0 : les tuiles d'une cible 1-3 sont celles de son propre registre, sinon la cible 0 passait a l'image
+  // de l'autre et le dessin suivant l'effacait.
+  const uint32_t bottom = call.has_rect ? uint32_t(std::max(call.rect[3], 0)) : ViewportBottom(call.state);
+  TrackEdram(call.state, color, depth, (call.flags & 0xF) && !call.color_target, call.flags & 0x30, bottom, false);
+  if ((call.flags & 0xF) && call.color_target) OwnEdram(call.state, call.color_target, color, bottom);
   if (call.flags & 0xF) {
     commands_->clearColor(0, RenderColor(call.color[0], call.color[1], call.color[2], call.color[3]), &rect, 1);
   }
@@ -2870,6 +2886,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     clear.depth = call.clear_depth;
     clear.flags |= (call.flags & 0x200) ? 0x20 : 0;
     clear.color_target = call.color_target;
+    clear.unscaled = call.unscaled;
     if (call.tiled) pending_clears_.push_back(clear);
     else Clear(clear);
   }
@@ -4026,21 +4043,8 @@ void Renderer::Draw(const DrawCall& call) {
   // reprend ces tuiles (dashnui : BodyPartClear, cible 0 en 0xC0 = cible 3 du dessin precedent) les croyait a une autre surface et
   // les effacait (centroides perdus).
   if (colorTargets > 1) {
-    const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO);
-    const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u), msaa = (surfaceInfo >> 16) & 3;
-    const uint32_t height = std::min(ViewportBottom(state), kMaxSurfaceHeight);
-    static constexpr uint32_t kColorInfoMrt[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
-    for (uint32_t t = 1; t < colorTargets; ++t) {
-      if (!desc.renderTargetBlend[t].renderTargetWriteMask) continue;
-      const uint32_t info = state.Reg(kColorInfoMrt[t]);
-      const uint32_t format = (info >> 16) & 0xF;
-      const bool wide = format == 5 || format == 7 || format == 15;
-      const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
-      const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (height + tileHeight - 1) / tileHeight;
-      for (uint32_t row = 0; row < rows; ++row)
-        for (uint32_t column = 0; column < columns; ++column) edram_owners_[((info & 0xFFF) + row * columns + column) & 2047] = colors[t];
-    }
-    last_edram_use_ = {};
+    for (uint32_t t = 1; t < colorTargets; ++t)
+      if (desc.renderTargetBlend[t].renderTargetWriteMask) OwnEdram(state, t, *colors[t], ViewportBottom(state));
   }
 
   // Viewport from the D3D viewport transform (the shaders invert Y).

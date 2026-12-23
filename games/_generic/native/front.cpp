@@ -214,6 +214,7 @@ struct DeviceRec {
   uint32_t stack[10] = {};   // XD_DRAWSTACK : adresses de retour du dernier appel de dessin, la plus proche d'abord
   // Shader de sommets charge en ligne (gpu_stream.h) : objet concerne et microcode corrige ; vide : l'objet fait foi.
   uint32_t stream_end = 0;   // fin du flux deja lue
+  uint32_t stream_lo = 0, stream_hi = 0;   // pages engagees autour d'elle : la suite n'est lue d'un trait que dans la meme allocation
   uint32_t inline_vs = 0;
   std::vector<uint8_t> inline_microcode;
 };
@@ -659,6 +660,7 @@ struct PendingReadback {
   uint64_t serial;   // image de rendu qui a enregistre la copie
   uint32_t number = 0;   // RB_COPY_DEST_INFO.copy_dest_number : 0 fraction non signee (mise a l'echelle), 2 entier non signe (octet repris tel quel)
   bool d3d = false;      // jeu D3D : texels de l'hote deja dans la disposition de la texture (Resolve), seul le boutisme change
+  std::vector<uint8_t> before = {};   // d3d : octets invites de la destination quand la copie a ete demandee (GuestTexels)
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
 uint64_t g_readback_serial = 0;
@@ -722,6 +724,22 @@ bool SameTexels(uint32_t guest_format, plume::RenderFormat host) {
     default: return false;
   }
 }
+// Octets que la recopie de `p` remplacera. La recopie a une image de retard : si le jeu les a changes entre-temps, la zone est a lui (reecrite
+// ou reattribuee). Compares eux-memes : le surveillant d'ecritures travaille par page, un voisin suffirait a annuler la recopie.
+std::vector<uint8_t> GuestTexels(const PendingReadback& p) {
+  const uint32_t bpp = p.read.bytes_per_pixel, scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f);
+  const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
+  const uint8_t* mem = g_memory->TranslatePhysical(p.dest);
+  std::vector<uint8_t> out;
+  out.reserve(size_t(limit_x) * limit_y * bpp);
+  for (uint32_t y = 0; y < limit_y && y * scale_y < p.read.height; ++y)
+    for (uint32_t x = 0; x < limit_x && x * scale_x < p.read.width; ++x) {
+      const uint8_t* texel = mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(bpp)));
+      out.insert(out.end(), texel, texel + bpp);
+    }
+  return out;
+}
+
 void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state) {
   static const uint32_t max_texels = [] {
     const char* e = std::getenv("XD_D3D_READBACK_MAX");
@@ -736,6 +754,7 @@ void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state)
   const uint32_t y0 = uint32_t(resolve.has_dest_point ? resolve.dest_y : resolve.has_rect ? resolve.rect[1] : 0);
   PendingReadback pending{{}, dest, resolve.dest_format, call.resolve_endian, pitch, height, false, x0 + w, y0 + h, g_readback_serial, 0, true};
   if (!g_renderer->QueueResolvedRead(dest, pending.read) || !SameTexels(resolve.dest_format, pending.read.format)) return;
+  pending.before = GuestTexels(pending);
   g_pending_readbacks.push_back(std::move(pending));
 }
 
@@ -857,6 +876,18 @@ void FlushResolveReadbacks() {
   static std::atomic<uint64_t> logged{0};
   while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
     PendingReadback& p = g_pending_readbacks.front();
+    std::vector<PendingReadback*> later;   // copies suivantes vers la meme destination, encore intactes : notre ecriture n'est pas celle du jeu
+    if (p.d3d) {
+      if (GuestTexels(p) != p.before) {
+        static std::atomic<uint64_t> skipped{0};
+        if (const uint64_t n = ++skipped; n <= 4 || n % 1000 == 0)
+          RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} non recopie : le jeu a ecrit la zone depuis ({} fois)", p.dest, p.pitch, p.height, p.dest_format, n);
+        g_pending_readbacks.pop_front();
+        continue;
+      }
+      for (size_t i = 1; i < g_pending_readbacks.size(); ++i)
+        if (PendingReadback& q = g_pending_readbacks[i]; q.d3d && q.dest == p.dest && GuestTexels(q) == q.before) later.push_back(&q);
+    }
     const uint8_t* data = static_cast<const uint8_t*>(p.read.buffer->map());
     uint8_t* mem = g_memory->TranslatePhysical(p.dest);
     ReadTrapDisarm();
@@ -947,6 +978,7 @@ void FlushResolveReadbacks() {
         }
       }
     p.read.buffer->unmap();
+    for (PendingReadback* q : later) q->before = GuestTexels(*q);
     if (written_hi > written_lo && g_watcher) g_watcher->Written(p.dest + written_lo, written_hi - written_lo);
     if (p.dest_format == 3) {
       static std::atomic<uint64_t> table_writes{0};
@@ -1498,6 +1530,22 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   g_cur->recording.calls.push_back(deferred);
 }
 
+// Pages engagees [lo, hi) de l'allocation qui finit par `end` ; rend le debut des 64 derniers Ko a lire, 0 si `end` n'est pas engage.
+uint32_t StreamStart(uint32_t end, uint32_t& lo, uint32_t& hi) {
+  runtime::memory::HeapAllocationInfo info{}, first{};
+  runtime::memory::BaseHeap* heap = g_memory->LookupHeap(end - 4);
+  lo = hi = 0;
+  if (!heap || !heap->QueryRegionInfo(end - 4, &info) || !(info.state & runtime::memory::kMemoryAllocationCommit)) return 0;
+  const uint32_t page = heap->page_size() - 1;   // region_size compte depuis le debut de la page demandee
+  uint32_t start = std::max(info.allocation_base, end - std::min(end, 64u << 10));
+  // une allocation peut n'etre engagee que par morceaux : la region interrogee depuis `start` doit atteindre `end`
+  if (!heap->QueryRegionInfo(start, &first) || !(first.state & runtime::memory::kMemoryAllocationCommit) || (start & ~page) + first.region_size < end)
+    start = (end - 4) & ~page;
+  lo = start;
+  hi = ((end - 4) & ~page) + info.region_size;
+  return start;
+}
+
 // Lit ce que le D3D a ajoute au tampon de commandes depuis l'appel precedent et retient la version du shader de sommets lie que le GPU aurait
 // chargee : l'objet du jeu ou une copie corrigee mise en ligne dans le flux (gpu_stream.h).
 void TrackVertexShaderLoad(uint8_t* base, uint32_t device, uint32_t vs) {
@@ -1511,11 +1559,12 @@ void TrackVertexShaderLoad(uint8_t* base, uint32_t device, uint32_t vs) {
     g_cur->inline_microcode.clear();
   }
   if (!vs) return;
-  if (!start || end < start || end - start > (4u << 20)) {   // premier appel, ou l'anneau est revenu a son debut : la fin du flux, sans sortir de l'allocation
-    runtime::memory::HeapAllocationInfo info{};
-    runtime::memory::BaseHeap* heap = g_memory->LookupHeap(end - 4);
-    if (!heap || !heap->QueryRegionInfo(end - 4, &info) || !(info.state & runtime::memory::kMemoryAllocationCommit)) return;
-    start = std::max(info.allocation_base, end - std::min(end, 64u << 10));
+  if (!start || end < start || end - start > (4u << 20) || start < g_cur->stream_lo || end > g_cur->stream_hi) {
+    // premier appel, anneau revenu a son debut ou autre tampon : la fin du flux, sans sortir des pages engagees de l'allocation
+    const uint32_t from = StreamStart(end, g_cur->stream_lo, g_cur->stream_hi);
+    if (!from) return;
+    const bool same = start && start <= end && end - start <= (4u << 20) && start >= g_cur->stream_lo;   // l'allocation a grandi
+    start = same ? start : from;
   }
   const ShaderObject shader = FindShaderObject(vs);
   const uint32_t address = g_memory->GetPhysicalAddress(RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr) + shader.microcode_offset);

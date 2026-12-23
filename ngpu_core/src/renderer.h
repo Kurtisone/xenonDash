@@ -88,6 +88,7 @@ struct ClearCall {
   float depth = 1.0f;    // the Z argument (f1)
   uint32_t stencil = 0;  // the stencil argument
   uint32_t color_target = 0;  // cible couleur effacee (0..3, RB_COLORn_INFO)
+  bool unscaled = false;      // effacement demande par une copie du frontal PM4 (ResolveCall::unscaled) : memes surfaces qu'elle
   // Predicated tiling: width of the tiled image (right of the union of the tiles) for the clear BeginTiling issues, the
   // viewport then being its own; 0 = from the viewport (SurfaceWidth). The draws use that image's host surface.
   uint32_t surface_width = 0;
@@ -389,6 +390,8 @@ class Renderer {
   bool TransferColorBits(Texture& source, Texture& color, Texture& depth, const std::vector<plume::RenderRect>& rects);
   void TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool color_written,
                   bool depth_written, uint32_t height, bool check);
+  // Tiles of colour target `target` (0-3, RB_COLORn_INFO) now hold `color`: what TrackEdram does for target 0, without its checks.
+  void OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
 
   struct GuestBuffer {
@@ -410,7 +413,7 @@ class Renderer {
   // it no longer draws from. Past the budget (DASH_NGPU_CACHE_MB), the ones unused for the longest time go. Called between two frames.
   void TrimGuestCaches();
   uint64_t guest_buffer_bytes_ = 0, guest_texture_bytes_ = 0;
-  // DASH_NGPU_MEMLOG=1: every 120 frames, what the caches hold and the guest buffers and textures created meanwhile.
+  // DASH_NGPU_MEMLOG=1: every 60 frames, what the caches hold and the guest buffers and textures created meanwhile.
   void LogMemory();
   void NoteCreated(char kind, uint32_t address, uint32_t size, uint64_t bytes);
   uint64_t overflow_buffers_ = 0;

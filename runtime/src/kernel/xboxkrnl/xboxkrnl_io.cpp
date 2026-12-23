@@ -39,6 +39,11 @@
 namespace runtime::kernel::xboxkrnl {
 using namespace runtime::system;
 
+static bool IoTrace() {   // diagnostic des fichiers ; lu une fois : ces fonctions sont appelees a chaque lecture et ecriture
+  static const bool on = std::getenv("XD_IOTRACE") != nullptr;
+  return on;
+}
+
 struct CreateOptions {
   // https://processhacker.sourceforge.io/doc/ntioapi_8h.html
   static const uint32_t FILE_DIRECTORY_FILE = 0x00000001;
@@ -180,7 +185,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
 
   *handle_out = handle;
-  if (std::getenv("XD_IOTRACE")) {   // diagnostic : ouvertures (chemin, resultat, options) ; pile invitee des fichiers vtex
+  if (IoTrace()) {   // diagnostic : ouvertures (chemin, resultat, options) ; pile invitee des fichiers vtex
     RTLOG_INFO("[iotrace] NtCreateFile {} -> {:08X} (acces {:X}, disposition {}, options {:X})", target_path, uint32_t(result), uint32_t(desired_access), uint32_t(creation_disposition), uint32_t(create_options));
     static std::atomic<int> opens{0};
     if (target_path.find("vtex") != std::string::npos && opens++ < 6) {
@@ -281,7 +286,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  if (file && std::getenv("XD_IOTRACE") && file->path().find("vtex") != std::string::npos) {   // pile invitee (symboles sub_ de l'executable) des lectures vtex
+  if (file && IoTrace() && file->path().find("vtex") != std::string::npos) {   // pile invitee (symboles sub_ de l'executable) des lectures vtex
     static std::atomic<int> stacks{0};
     if (stacks++ < 60) {
       void* frames[40];
@@ -294,7 +299,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       RTLOG_INFO("[iotrace] pile {} off={} :{}", file->path(), byte_offset_ptr ? int64_t(byte_offset) : -1, stack);
     }
   }
-  if (file && std::getenv("XD_IOTRACE"))  // diagnostic : lectures de fichier (chemin, tampon invite, taille, decalage)
+  if (file && IoTrace())  // diagnostic : lectures de fichier (chemin, tampon invite, taille, decalage)
     RTLOG_INFO("[iotrace] NtReadFile {} buf={:08X} len={:X} off={} thread={}", file->path(), buffer.guest_address(), uint32_t(buffer_length),
                byte_offset_ptr ? int64_t(byte_offset) : -1, XThread::GetCurrentThreadId());
   if (XSUCCEEDED(result)) {
@@ -303,7 +308,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
                         byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                         &bytes_read, apc_context.guest_address());
 
-    if (std::getenv("XD_IOTRACE") && (IsErrorStatus(result) || bytes_read != uint32_t(buffer_length)))   // diagnostic : lecture incomplete ou en erreur
+    if (IoTrace() && (IsErrorStatus(result) || bytes_read != uint32_t(buffer_length)))   // diagnostic : lecture incomplete ou en erreur
       RTLOG_INFO("[iotrace] lecture {} off={} demandes {:X} lus {:X} statut {:08X}", file->path(), byte_offset_ptr ? int64_t(byte_offset) : -1, uint32_t(buffer_length), bytes_read, uint32_t(result));
     if (!IsErrorStatus(result)) {
       if (io_status_block) {
@@ -374,7 +379,7 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  if (file && std::getenv("XD_IOTRACE"))
+  if (file && IoTrace())
     RTLOG_INFO("[iotrace] NtReadFileScatter {} segments={:08X} len={:X} off={}", file->path(), segment_array.guest_address(), uint32_t(length),
                byte_offset_ptr ? int64_t(static_cast<uint64_t>(*byte_offset_ptr)) : -1);
   if (XSUCCEEDED(result)) {
@@ -437,7 +442,7 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
     result = file->Write(buffer.guest_address(), buffer_length,
                          byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                          &bytes_written, apc_context.guest_address());
-    if (std::getenv("XD_IOTRACE"))
+    if (IoTrace())
       RTLOG_INFO("[iotrace] NtWriteFile {} len={:X} off={} -> {:08X} ({:X} ecrits)", file->path(), uint32_t(buffer_length),
                  byte_offset_ptr ? int64_t(byte_offset_ptr.value()) : -1, uint32_t(result), bytes_written);
 
