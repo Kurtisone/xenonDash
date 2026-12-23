@@ -187,5 +187,43 @@ class Clean(Case):
         self.assertTrue(os.path.isfile(os.path.join(d, "default.xex")))
 
 
+
+class Empreintes(tf.TmpCase):
+    def test_identite_du_traducteur(self):
+        """Mode de traduction, en-tête commun et binaire (même à taille égale) : chacun change l'identité, donc retraduit."""
+        binaire, commun = os.path.join(self.tmp, "XenosRecomp.bin"), os.path.join(self.tmp, "XenosRecomp", "shader_common.h")
+        os.makedirs(os.path.dirname(commun))
+        tf.wfile(binaire, b"aaaa")
+        tf.wfile(commun, b"x")
+        env = {k: v for k, v in os.environ.items() if k != "XD_NGPU_SHADERS"}
+        with mock.patch.object(rb, "XENOSRECOMP", binaire), mock.patch.object(rb, "XENOSRECOMP_DIR", self.tmp), mock.patch.dict(os.environ, env, clear=True):
+            vus = [rb.xenosrecomp_id()]
+            self.assertEqual(rb.xenosrecomp_id(), vus[0])
+            os.environ["XD_NGPU_SHADERS"] = "0"
+            vus.append(rb.xenosrecomp_id())
+            del os.environ["XD_NGPU_SHADERS"]
+            tf.wfile(binaire, b"aaab")
+            vus.append(rb.xenosrecomp_id())
+            tf.wfile(commun, b"y")
+            vus.append(rb.xenosrecomp_id())
+        self.assertEqual(len(set(vus)), 4, vus)
+
+    def test_modules_xam(self):
+        """Modules XAM : XD_XAM_LIBS seul s'il est donné, sinon ce dépôt, sinon la copie principale ; rien sans libdash_xam.so."""
+        sortie = os.path.join("dashboards", "2.0.13604.0", "out", "build", "linux-amd64-relwithdebinfo")
+        principal, arbre = os.path.join(self.tmp, "depot"), os.path.join(self.tmp, "depot", ".claude", "worktrees", "essai")
+        env = {k: v for k, v in os.environ.items() if k != "XD_XAM_LIBS"}
+        for r in (principal, arbre):
+            os.makedirs(os.path.join(r, sortie))
+        with mock.patch.object(rb, "ROOT", arbre), mock.patch.dict(os.environ, env, clear=True):
+            self.assertIsNone(rb.xam_libs_dir())
+            tf.wfile(os.path.join(principal, sortie, "libdash_xam.so"), b"")
+            self.assertEqual(rb.xam_libs_dir(), os.path.join(principal, sortie))
+            tf.wfile(os.path.join(arbre, sortie, "libdash_xam.so"), b"")
+            self.assertEqual(rb.xam_libs_dir(), os.path.join(arbre, sortie))
+            os.environ["XD_XAM_LIBS"] = self.tmp        # donné mais vide : pas de repli silencieux
+            self.assertIsNone(rb.xam_libs_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

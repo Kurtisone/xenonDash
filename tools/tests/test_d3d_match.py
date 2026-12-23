@@ -5,6 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import d3d_bench  # noqa: E402
 import d3d_match as m  # noqa: E402
 
 BASE = 0x82000000
@@ -136,6 +137,15 @@ class Lectures(unittest.TestCase):
         self.assertEqual(m.constant_block(FausseImage(code), roles, {}), (0x400, "SetTexture+SetVertexShaderConstantF"))
         del roles["SetTexture"]                         # une seule lecture incertaine ne prouve rien
         self.assertIsNone(m.constant_block(FausseImage(code), roles, {}))
+
+
+
+class Banc(unittest.TestCase):
+    def test_compte_roles(self):
+        """Une adresse fausse au-dessus du seuil est un faux, en dessous un manque ; la confiance n'est donnée que pour la bonne adresse."""
+        trouves = {"Clear": (1, .9), "Swap": (2, .9), "Resolve": (3, .5), "Draw": (9, .5)}
+        self.assertEqual(d3d_bench.compte_roles(trouves, {"Clear": 1, "Swap": 7, "Resolve": 3, "Draw": 4, "Lock": 5}, .85),
+                         (1, [("Swap", .9)], [("Resolve", .5), ("Draw", None), ("Lock", None)]))
 
 
 if __name__ == "__main__":
