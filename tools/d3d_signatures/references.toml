@@ -237,6 +237,9 @@ EndCommandBuffer = 0x82C26348
 GpuLoadVertexShaderConstantF4 = 0x82C36328
 # NuiSkeletonGetNextFrame (delai ms, trame de 2736 octets) de la NUI liee au jeu : journal du suivi seulement (nui_front.cpp).
 NuiSkeletonGetNextFrame = 0x82D26768
+# D3DQuery::Issue (requete, 1 fin / 2 debut) : une occlusion finie recoit le marqueur FFFFFEED, que le GPU remplace par le nombre de pixels
+# (EVENT_WRITE_ZPD, 82C48608) ; lue par GetData (82C34240). Sans reponse, Unreal Engine 3 n'anime plus les personnages (query_front.cpp).
+QueryIssue = 0x82C33F90
 # CriMvDecodeFrame (decodeur d'un flux) de la bibliotheque video CRI Mana : decode une image si un tampon est libre. Course sur les images de reference : cri_front.cpp.
 CriMvDecodeFrame = 0x82F55B50
 # memes trois roles que Fusion (recoupes par signature, aucune adresse partagee) : Clear 82C3B2C8 -> ClearInner (rect, viewport, scissor) -> ClearEmit (paquets de registres) ; SetDepthStencilSurface = ecrit la surface en dev+0x3220 de Fusion, appelee par Swap

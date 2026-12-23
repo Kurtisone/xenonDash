@@ -244,54 +244,75 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
 
 namespace {
 // Banc seulement (DASH_NUI_POSE=<fichier>, absent par defaut) : aucun enregistrement du capteur ne contient les gestes des menus et des jeux.
-// Le dernier joueur reellement suivi est conserve, et le fichier, relu quand il change, deplace sa main droite et son corps :
-// « hx hy hz [bx by bz] » en metres ; h = main droite par rapport a l'epaule droite, b = decalage du corps entier. Mouvement borne a 3 cm
-// par trame. Verifie la suite du jeu (menus, epreuves, rendu), pas le suivi.
+// Le dernier joueur reellement suivi, de face et complet, est conserve ; le fichier, relu quand il change, deplace son corps et ses mains :
+// « dx dy dz [bx by bz [gx gy gz]] » en metres ; d, g = main droite, gauche par rapport a leur epaule ; b = decalage du corps entier.
+// Bras plies aux longueurs du joueur (les jeux refusent un corps incoherent), 8 cm par trame au plus. Fichier vide : joueur reel rendu.
+// Verifie la suite du jeu (menus, epreuves, rendu), pas le suivi.
+struct Vec {
+  float x = 0, y = 0, z = 0;
+  Vec operator+(const Vec& o) const { return {x + o.x, y + o.y, z + o.z}; }
+  Vec operator-(const Vec& o) const { return {x - o.x, y - o.y, z - o.z}; }
+  Vec operator*(float k) const { return {x * k, y * k, z * k}; }
+  float Length() const { return std::sqrt(x * x + y * y + z * z); }
+};
+
 void ApplyTestPose(uint8_t* base, uint32_t frame) {
   static const char* path = std::getenv("DASH_NUI_POSE");
   if (!path) return;
-  static uint8_t held[448];
-  static bool have = false;
-  static float target[6] = {}, current[6] = {};
+  constexpr uint32_t kSize = 448, kPosition = 0x10, kJoints = 0x20, kStates = 0x160, kShoulderL = 4, kShoulderR = 8, kHipL = 12, kHipR = 16;
+  static uint8_t held[kSize];
+  static bool have = false, posed = false;
+  static float target[9] = {}, current[9] = {};
   static std::filesystem::file_time_type stamp{};
   std::error_code ec;
   if (const auto t = std::filesystem::last_write_time(path, ec); !ec && t != stamp) {
     if (FILE* f = std::fopen(path, "r")) {
-      float v[6] = {};
-      if (std::fscanf(f, "%f %f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4, v + 5) >= 3) std::memcpy(target, v, sizeof v), stamp = t;
+      float v[9] = {0.05f, -0.5f, -0.1f, 0, 0, 0, -0.05f, -0.5f, -0.1f};   // bras le long du corps
+      posed = std::fscanf(f, "%f %f %f %f %f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) >= 3;
+      if (posed) std::memcpy(target, v, sizeof v);
+      stamp = t;
       std::fclose(f);
     }
   }
   uint32_t skeleton = 0;
   for (uint32_t i = 0; i < 6 && !skeleton; ++i)
-    if (RT_LOAD_U32(frame + 0x30 + 448 * i) == 2) skeleton = frame + 0x30 + 448 * i;
-  const bool posed = stamp != std::filesystem::file_time_type{};
-  if (skeleton && (!have || !posed)) std::memcpy(held, base + skeleton, sizeof held), have = true;   // corps fige des la premiere pose
+    if (RT_LOAD_U32(frame + 0x30 + kSize * i) == 2) skeleton = frame + 0x30 + kSize * i;
+  auto get = [&](uint32_t offset) { return std::bit_cast<float>(ngpu::Be32(base + skeleton + offset)); };
+  auto put = [&](uint32_t offset, float v) { ngpu::PutBe32(base + skeleton + offset, std::bit_cast<uint32_t>(v)); };
+  auto joint = [&](uint32_t j) { return Vec{get(kJoints + 16 * j), get(kJoints + 16 * j + 4), get(kJoints + 16 * j + 8)}; };
+  auto move = [&](uint32_t j, const Vec& v) { put(kJoints + 16 * j, v.x), put(kJoints + 16 * j + 4, v.y), put(kJoints + 16 * j + 8, v.z); };
+  auto state = [&](uint32_t j) { return ngpu::Be32(base + skeleton + kStates + 4 * j); };
+  if (skeleton && !posed) {
+    bool whole = std::abs(joint(kShoulderL).z - joint(kShoulderR).z) < 0.10f;
+    for (uint32_t j = 0; j < 20; ++j) whole = whole && state(j) != 0;
+    for (uint32_t j : {0u, 3u, kShoulderL, kShoulderR, kHipL, kHipR}) whole = whole && state(j) == 2;
+    if (whole || !have) std::memcpy(held, base + skeleton, sizeof held), have = true;
+  }
   if (!have || !posed) return;
   if (!skeleton) skeleton = frame + 0x30;
   std::memcpy(base + skeleton, held, sizeof held);
-  for (int k = 0; k < 6; ++k) current[k] += std::clamp(target[k] - current[k], -0.03f, 0.03f);
-  auto at = [&](uint32_t offset) {
-    float v;
-    const uint32_t bits = ngpu::Be32(base + skeleton + offset);
-    std::memcpy(&v, &bits, 4);
-    return v;
+  for (int k = 0; k < 9; ++k) current[k] += std::clamp(target[k] - current[k], -0.08f, 0.08f);
+  const Vec body{current[3], current[4], current[5]};
+  auto arm = [&](uint32_t shoulder, Vec reach) {   // epaule, coude, poignet, main = 4 articulations qui se suivent
+    const Vec s = joint(shoulder), e = joint(shoulder + 1), w = joint(shoulder + 2), h = joint(shoulder + 3);
+    const float upper = (e - s).Length(), wrist = (w - e).Length(), fore = wrist + (h - w).Length();
+    float d = std::max(reach.Length(), 0.05f);
+    const float longest = 0.98f * (upper + fore), shortest = std::abs(upper - fore) + 0.02f, wanted = std::clamp(d, shortest, longest);
+    reach = reach * (wanted / d), d = wanted;
+    const float along = (upper * upper - fore * fore + d * d) / (2 * d), side = std::sqrt(std::max(0.0f, upper * upper - along * along));
+    const Vec dir = reach * (1 / d);
+    Vec down = Vec{0, -1, 0.2f} - dir * (-dir.y + 0.2f * dir.z);   // coude vers le bas et l'arriere, perpendiculaire au bras
+    if (down.Length() < 0.05f) down = Vec{0, 0, 1} - dir * dir.z;
+    const Vec elbow = s + dir * along + down * (side / down.Length()), hand = s + reach;
+    move(shoulder + 1, elbow), move(shoulder + 2, elbow + (hand - elbow) * (wrist / fore)), move(shoulder + 3, hand);
   };
-  auto put = [&](uint32_t offset, float v) {
-    uint32_t bits;
-    std::memcpy(&bits, &v, 4);
-    ngpu::PutBe32(base + skeleton + offset, bits);
-  };
-  constexpr uint32_t kJoints = 0x20, kStates = 0x160, kShoulder = 8, kElbow = 9, kWrist = 10, kHand = 11;
-  for (uint32_t k = 0; k < 3; ++k) {
-    const float shoulder = at(kJoints + 16 * kShoulder + 4 * k);
-    put(kJoints + 16 * kElbow + 4 * k, shoulder + current[k] * 0.5f);
-    put(kJoints + 16 * kWrist + 4 * k, shoulder + current[k] * 0.85f);
-    put(kJoints + 16 * kHand + 4 * k, shoulder + current[k]);
-    put(0x10 + 4 * k, at(0x10 + 4 * k) + current[3 + k]);
-    for (uint32_t j = 0; j < 20; ++j) put(kJoints + 16 * j + 4 * k, at(kJoints + 16 * j + 4 * k) + current[3 + k]);
+  arm(kShoulderR, {current[0], current[1], current[2]});
+  arm(kShoulderL, {current[6], current[7], current[8]});
+  for (uint32_t j = 0; j < 20; ++j) {
+    move(j, joint(j) + body);
+    ngpu::PutBe32(base + skeleton + kStates + 4 * j, 2);
   }
-  for (uint32_t j : {kElbow, kWrist, kHand}) ngpu::PutBe32(base + skeleton + kStates + 4 * j, 2);
+  put(kPosition, get(kPosition) + body.x), put(kPosition + 4, get(kPosition + 4) + body.y), put(kPosition + 8, get(kPosition + 8) + body.z);
 }
 
 // Plan du sol de la trame (+0x10 : normale, hauteur). La bibliothèque du jeu l'oriente avec acos(a.b) de deux verticales mesurées : un produit

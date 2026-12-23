@@ -93,5 +93,16 @@ class DecodeurVideo(unittest.TestCase):
         self.assertNotIn("CriMvDecodeFrame", genere(self.rapport_cri(0.43))[1])
 
 
+class RequetesOcclusion(unittest.TestCase):
+    """D3DQuery::Issue : la réponse est écrite après l'émission (la fonction du jeu pose d'abord le marqueur « pas prêt »)."""
+    def test_reponse_apres_l_emission(self):
+        r = rapport()
+        r["roles"]["QueryIssue"] = {"addr": "0x00002400", "confidence": 1.0, "family": "x"}
+        ligne = [l for l in genere(r)[1].splitlines() if l.endswith("// QueryIssue")]
+        self.assertEqual(len(ligne), 1)
+        self.assertLess(ligne[0].index("flags = ctx.r4.u32"), ligne[0].index("__imp__sub_00002400"))
+        self.assertLess(ligne[0].index("__imp__sub_00002400"), ligne[0].index("XdFrontOnQueryIssued(base"))
+
+
 if __name__ == "__main__":
     unittest.main()

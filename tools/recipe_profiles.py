@@ -193,6 +193,11 @@ def gen_generic_profile(report, dest, missing_dir):
         ng.append("void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);")
         ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t frame = ctx.r4.u32; __imp__sub_{a}(ctx, base);"
                   f" XdFrontNuiSkeletonFrame(base, frame, ctx.r3.u32); }}  // NuiSkeletonGetNextFrame")
+    if ok("QueryIssue"):   # (requete, 1 fin / 2 debut) : la reponse que le GPU aurait ecrite (query_front.cpp)
+        a = f"{roles['QueryIssue']:08X}"
+        hooked["QueryIssue"] = roles["QueryIssue"]
+        ng.append(f"void XdFrontOnQueryIssued(uint8_t* base, uint32_t query, uint32_t flags);")
+        ng.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t query = ctx.r3.u32, flags = ctx.r4.u32; __imp__sub_{a}(ctx, base); XdFrontOnQueryIssued(base, query, flags); }}  // QueryIssue")
     if ok("CriMvDecodeFrame"):   # (decodeur d'un flux) : images de reference perdues par la bibliotheque video (cri_front.cpp)
         a = f"{roles['CriMvDecodeFrame']:08X}"
         hooked["CriMvDecodeFrame"] = roles["CriMvDecodeFrame"]
