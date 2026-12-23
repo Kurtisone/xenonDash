@@ -85,6 +85,15 @@ else
   echo "erreur : éditeur d'avatar absent ($AV) : tools/xd build le construit ; NO_AVATAR=1 pour livrer sans" >&2
   [ "${NO_AVATAR:-0}" = 1 ] || exit 1
 fi
+# Kinect ID (3e exécutable, dashboards/<version>/biometric) : même principe (XENONDASH_EXE=biometric), facultatif : sans lui la tuile du
+# Kinect Hub ne fait rien. BIOMETRIC_BIN=<chemin> : exécutable pris ailleurs.
+BI=${BIOMETRIC_BIN:-$R/dashboards/$V/biometric/out/build/$BUILD/biometric}
+if [ -x "$BI" ]; then
+  cp "$BI" "$A/usr/bin/biometric"
+  echo "Kinect ID embarqué : $BI"
+else
+  echo "avertissement : Kinect ID absent ($BI) : tuile du Kinect Hub sans effet (tools/xd build le construit)" >&2
+fi
 LIBS="libruntime.so"; [ $GPU = xenos ] && LIBS="$LIBS librtgpu-xenos.so"
 for l in $LIBS; do cp "$RT/lib/$l" "$A/usr/bin/$l"; done
 # Modules recompilés de la variante (libdash_xam.so, libdash_hud.so…) : le chargeur les cherche
@@ -113,7 +122,7 @@ for l in libstdc++.so.6 libgcc_s.so.1; do
 done
 strings "$A/usr/lib/compat/libstdc++.so.6" | grep -E '^GLIBCXX_[0-9.]+$' | sort -V | tail -1 > "$A/usr/lib/compat/needs"
 echo "libstdc++ de compatibilité : $(cat "$A/usr/lib/compat/needs")"
-if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/kinect_probe" ] && strip --strip-unneeded "$A/usr/bin/kinect_probe"; [ -f "$A/usr/bin/avatar" ] && strip --strip-unneeded "$A/usr/bin/avatar"; fi
+if [ $STRIP = 1 ]; then strip --strip-unneeded "$A/usr/bin/dash" "$A/usr/bin/"*.so*; [ -f "$A/usr/bin/kinect_probe" ] && strip --strip-unneeded "$A/usr/bin/kinect_probe"; for t in avatar biometric; do [ -f "$A/usr/bin/$t" ] && strip --strip-unneeded "$A/usr/bin/$t"; done; fi
 # Dépendances dynamiques non système : SDL3, spdlog, ffmpeg... sont liés statiquement. Reste : libc/libstdc++/X11/
 # wayland/xcb/Vulkan (loader et pilote) du système, volontairement non embarqués.
 echo "dépendances système restantes :"

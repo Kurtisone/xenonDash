@@ -14,7 +14,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   doctor    ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
   tokens    tokens dépensés par Claude Code sur ce dépôt, période récente et précédente
-  build     compile le Dashboard 13604 et son éditeur d'avatar (cmake preset linux-amd64-relwithdebinfo)
+  build     compile le Dashboard 13604, son éditeur d'avatar et Kinect ID (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
   appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect.AppImage, taille, sha256
   test      tests Python rapides (tools/tests, ou modules nommés : test docs outils) ; --suite [parcours...] : banc visuel (défaut menus, ~4 min) ;
@@ -45,11 +45,13 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 VERSION = "2.0.13604.0"
 DASH = os.path.join(RACINE, "dashboards", VERSION)
-AVATAR = os.path.join(DASH, "avatar")
+# titres système recompilés, un exécutable chacun : (nom de l'exécutable et du dossier, XEX, ce qui manque sans lui)
+TITRES = (("avatar", "AvatarEditor.xex", "éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)"),
+          ("biometric", "BiometricSetup.xex", "Kinect ID non construit (tuile du Kinect Hub sans effet)"))
 PRESET = "linux-amd64-relwithdebinfo"
 APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
 COPIE = os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")
-PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "weston")
+PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "biometric", "weston")
 
 
 class Sortie:
@@ -225,7 +227,7 @@ def c_status(a):
         for pid, qui in processus.partage(p)[1]:
             print(f"{n} (pid {pid}) : {qui}, pas d'ici")
     actifs = {n: p for n, p in tout.items() if p}
-    print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, weston)")
+    print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, biometric, weston)")
     print("== AppImage")
     for f in (APPIMAGE, COPIE):
         if os.path.exists(f):
@@ -269,30 +271,38 @@ def c_build(a):
         print(f"code généré à refaire : {pourquoi}")
         sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
     cache = options_ccache()
-    # éditeur d'avatar (exe `avatar`, embarqué par l'AppImage ; bibliothèque libdash_avatar.so du Dashboard pour DASH_TITLE_SWAP=1) : sans
-    # lui « Customize Avatar » retombe sur le MiniCreator (Deck 6/12). Son code est généré AVANT le configure du Dashboard (cible dash_avatar).
-    xex = os.path.join(AVATAR, "assets", "AvatarEditor.xex")
-    src = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", VERSION,
-                       "SystemExtPartition", "20352400", "AvatarEditor.xex")   # données Dashboard de l'utilisateur (hors dépôt)
-    if os.path.isdir(AVATAR) and not os.path.exists(xex) and os.path.exists(src) and not a.dry_run:
-        os.makedirs(os.path.dirname(xex), exist_ok=True)
-        try:
-            os.link(src, xex)
-        except OSError:
-            shutil.copy2(src, xex)
-        print(f"assets de l'éditeur d'avatar : {xex} <- {src}")
-    avatar_ok = os.path.isdir(AVATAR) and (os.path.exists(xex) or a.dry_run)
-    if avatar_ok:
-        # code de l'éditeur : traduit ici depuis AvatarEditor.xex comme celui du Dashboard (non versionné) ; ~3 s, ignoré si à jour
-        import runtime as xd_runtime
-        sh([xd_runtime.runtime(), "codegen", "avatar_manifest.toml"], cwd=AVATAR, dry=a.dry_run)
+    # titres système (exe `avatar` et `biometric`, embarqués par l'AppImage ; bibliothèque libdash_avatar.so du Dashboard pour
+    # DASH_TITLE_SWAP=1) : sans l'éditeur « Customize Avatar » retombe sur le MiniCreator (Deck 6/12). Leur code est généré AVANT le
+    # configure du Dashboard (cible dash_avatar).
+    ext = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", VERSION,
+                       "SystemExtPartition", "20352400")   # données Dashboard de l'utilisateur (hors dépôt)
+    prets, absents = [], []
+    for nom, fichier, manque in TITRES:
+        dossier = os.path.join(DASH, nom)
+        xex, src = os.path.join(dossier, "assets", fichier), os.path.join(ext, fichier)
+        if not os.path.isdir(dossier):
+            continue
+        if not os.path.exists(xex) and os.path.exists(src) and not a.dry_run:
+            os.makedirs(os.path.dirname(xex), exist_ok=True)
+            try:
+                os.link(src, xex)
+            except OSError:
+                shutil.copy2(src, xex)
+            print(f"assets de {nom} : {xex} <- {src}")
+        if os.path.exists(xex) or a.dry_run:
+            # code du titre : traduit ici depuis son XEX comme celui du Dashboard (non versionné) ; ~3 s, ignoré si à jour
+            import runtime as xd_runtime
+            sh([xd_runtime.runtime(), "codegen", f"{nom}_manifest.toml"], cwd=dossier, dry=a.dry_run)
+            prets.append(dossier)
+        else:
+            absents.append(f"{xex} absent : {manque}")
     sh(["cmake", "--preset", PRESET] + cache, cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
-    if os.path.isdir(AVATAR) and not avatar_ok:
-        print(f"avertissement : {xex} absent : éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)", file=sys.stderr)
-    elif avatar_ok:
-        sh(["cmake", "--preset", PRESET] + cache, cwd=AVATAR, dry=a.dry_run)
-        sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=AVATAR, dry=a.dry_run)
+    for message in absents:
+        print(f"avertissement : {message}", file=sys.stderr)
+    for dossier in prets:
+        sh(["cmake", "--preset", PRESET] + cache, cwd=dossier, dry=a.dry_run)
+        sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=dossier, dry=a.dry_run)
 
 
 def c_appimage(a):
@@ -812,7 +822,7 @@ def main():
     cmd("doctor", c_doctor, "ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède")
     p = cmd("runtime", c_runtime, "runtime.py ensure")
     p.add_argument("--force", action="store_true")
-    p = cmd("build", c_build, "compile le Dashboard 13604 et son éditeur d avatar (avatar/)", dry=True)
+    p = cmd("build", c_build, "compile le Dashboard 13604, son éditeur d avatar (avatar/) et Kinect ID (biometric/)", dry=True)
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     p = cmd("appimage", c_appimage, "AppImage : build, make_appimage.sh, copie, sha256", dry=True)
     p.add_argument("--no-build", action="store_true", help="sans recompiler le Dashboard")

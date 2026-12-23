@@ -13,7 +13,7 @@ Modules, loading, variables, pitfalls → `xam_recompile.md`.
 - Notifications (13/12, `XamNotifications()`): listeners, `XNotifyGetNext`, `XNotifyBroadcast` = XAM; host events → `dash::xamredir::Notify` (dedicated guest thread → XAM `XNotifyBroadcast`); sign-in/setting/gesture/navigation rebroadcasts off. `DASH_XAM_NOTIFY=hle` = runtime queues. ✓ bench: sign in/out, `80040016` (= hle), suite. ✗ Guide gesture, storage `0xB` after profile create, Deck.
 - ⚠ `CallXamExport` before XAM load must not cache "absent" (fixed 13/12).
 - Rumble: XAM `XamInputSetState` → `XInputdWriteState(id, ?, XINPUT_VIBRATION*)`, was a runtime stub (games too); now `kernel_xinputd.cpp` (✓ bench `DASH_TEST_UI_CALL`, ✗ real pad).
-- App `0xFA` (XMP: `XMsgInProcessCall XMsgSystemProcessCall XMsgStartIORequest(Ex)`) → XAM (`DASH_XMP_HLE=1`).
+- App `0xFA` (XMP: `XMsgInProcessCall XMsgSystemProcessCall XMsgStartIORequest(Ex)`) → XAM (`DASH_XMP_HLE=1`). App `0xFE` (NUI) → XAM for biometric only (`RouteNuiMessagesToXam`; else 262 unimplemented messages).
 - Modules: generated `__imp__N` → `CallModuleImport` → XAM export, else `dlsym(RTLD_DEFAULT)`+warn; `xboxkrnl` = runtime.
 - `dash.xex` imports w/o `common/` hook (12/12): weak `__imp__N` (`dash_xam_imports.cpp`, `gen_title_xam_imports.py --dashboard`) → `CallDashImport` → XAM export in profile mode (waits XAM ≤ 15 s), except `dashboards/2.0.13604.0/xam_hle.txt` (✓ 17/12: file empty, 361 imports → XAM, 0 HLE, was 84; `xam_swap_reseau.md` « Network »). A/B: `DASH_XAM_IMPORTS=hle`, one name `DASH_XAM_NOREDIRECT`; log `[xamdash]` = 1st call, args → r3.
 - ⚠ Real `XamGetSystemVersion` `20352400` (HLE: 0) ⇒ title takes `NetDll_XNetStartupEx` (runtime, = `XNetStartup`; stubbed → black screen at boot).

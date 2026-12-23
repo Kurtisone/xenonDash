@@ -58,7 +58,8 @@ bool ProfileModeXam();
 // dès que la pile est vue vide après avoir été non vide : XamAppUnloadStack (signin.xex, sub_901047C0) vide toute la pile,
 // scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
 bool XamSceneAboveRest(const uint8_t* base);
-// La même chose depuis n'importe quel fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
+// Interface de XAM affichée selon XAM lui-même (mot +164, celui de son bouton Guide ; mode titre : la pile ci-dessus), depuis n'importe quel
+// fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
 bool XamSceneShown();
 
 // Ferme toutes les scènes de XAM (XamAppUnloadStack(1)). Fil invité seulement.
@@ -98,6 +99,10 @@ bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base);
 // rendue est celle de l'export de XAM recompilé (comme ses imports, routés par CallModuleImport), pas le relais HLE du runtime. Vrai si
 // l'appel est traité (r3 = 0, adresse écrite) ; faux : le noyau du runtime le traite (autre module, appelant XAM, export absent).
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base);
+
+// Titre système lié au NUI (BiometricSetup.xex) : ses messages XMsg à l'application 0xFE (services NUI de XAM : identité, trames,
+// réglages) vont à XAM recompilé. Le Dashboard n'en a pas besoin : dashnui.xex, module, appelle déjà XAM directement.
+void RouteNuiMessagesToXam();
 
 // Chaîne UTF-16 big-endian dans le tas système invité ; renvoie son adresse invitée (0 si le noyau n'est pas prêt).
 uint32_t PutWide(const char16_t* s);

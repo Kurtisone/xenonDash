@@ -23,12 +23,12 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 - ? **« signed out » toast** (bench 15/12, `DASH_LOGON_TRACE=1`: Guide X → Yes = `XamUserLogon` flags `0x29` from `hud.xex` lr `913F9D80`): `sub_818B0200` queues `XNotifyQueueUI` 6-9 only if flag `0x20` clear (`r23 = ~flags>>5 & 1`, `818B0308`); `hud` and `signin` (`0x425`) both pass `0x20` → no toast, same recompiled code as console. `dash.xex` queues only type 34, `hud.xex` none. Switch Profile (bench 15/12, Player1 → « a »): `XamUserLogonEx` `0x25` then `0x425`, same `0x20` → no `XNotifyQueueUI`, no toast on captures: toast seen at switch (user memory) ✗ reproduced. Probably by design (toast = XAM-initiated sign-out, e.g. pad loss); ✗ measured on console. Not a runtime bug: no fabricated toast.
 - ✗ **Xbox UI**: hub Achievements button; frozen box text (`XuiTextElementSetText`).
 - ✓ **Profile**: `XamUserReadProfileSettings(Ex)`/`Write` → XAM (13/12, ✓ bench; `xam_recompile.md`).
-- ✗ **Achievements** unlocked by a title, `XN_` notifications.
+- **Achievements** unlocked by a title: ✓ bench 23/12 (`xam_recompile.md` « Open »), Deck ✗; ✗ `XN_` notifications.
 - ✗ **Resolutions**: mode announced (4:3 to 32:9, image shape follows the mode), render stays 1280x720.
 - ✗ **Media**: playback; sources Computer/Current Disc (`Portable Device` ✓ listed 16/12, `kernel_usbmass.cpp`); real drive `\Device\CdRom0`.
 - ~ **Games**: Kinect Adventures! ✓ playable on bench 23/12 (5 activities played with a simulated sensor, `jeux_ka.md`), ✗ real sensor/Deck; Deck recompilation every launch (XenosRecomp SIGBUS ~59 %, failures now memoized: `jeux.md` « Open: Deck recompilation »); Trials Fusion race rendered 16/12 (lavapipe+RADV, Deck ✗, `jeux_generique.md`), VT page table + bloom veil fixed 20-21/12, left: outdoor composite white, 16-18 swaps/s median on Renoir (GPU-bound): `jeux_fusion.md`; Crackdown; real ISO/GOD → `jeux.md`.
 - ~ **Kinect audio**: mics + « Xbox » voice ✓ Deck; audio calibration ✓ bench (fixed 14/12), ✗ Deck 15/12 failed, cause ? (`REPRISE.md`).
-- ✗ **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements tiles do nothing, « Sign In » always shown.
+- **Kinect Hub, signed-in profile** (Deck 6/12): Avatar Editor and Achievements ✓ bench 23/12 (`kinect_ui.md`), hand press on Deck to verify; « Sign In » always shown = firmware. Kinect ID tile: recompiled 23/12 (`xam_recompile.md` « Kinect ID »), Deck ✗.
 
 ## Plan: full recompiled XAM + full HLE kernel
 

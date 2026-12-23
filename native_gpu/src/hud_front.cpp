@@ -773,21 +773,35 @@ inline void Over(uint32_t& p, const float c[4]) {
   p = (p & 0xC0000000u) | B << 20 | G << 10 | R;
 }
 
-// La fenetre est en pixels du bureau, c'est-a-dire du tampon d'affichage (display_width x display_height du mode video), que
-// l'image presentee reproduit : echelle 1 en 1280x720. Pixel du bureau (x, y) -> pixel de surface (x - x0, y - y0).
+// La fenetre est en pixels du bureau (plane.desktop_w x desktop_h, 1280x720), l'image presentee en pixels du tampon du titre : 1280x720 pour
+// le Dashboard (echelle 1, copie exacte), moins pour beaucoup de jeux (Trials Fusion 1024x608), que le controleur d'affichage agrandit au
+// bureau. Sans mise a l'echelle, la notification d'un jeu sortait par le bas de l'ecran. Interpolation bilineaire de la surface.
 void CompositePlane(uint32_t* pixels, uint32_t w, uint32_t h, const dash::vd::DisplayOverlay& plane) {
-  const uint32_t ow = g_overlay.w, oh = g_overlay.h;
+  const int32_t ow = std::min(int32_t(g_overlay.w), plane.x1 - plane.x0), oh = std::min(int32_t(g_overlay.h), plane.y1 - plane.y0);
+  if (ow <= 0 || oh <= 0) return;
+  const uint32_t stride = g_overlay.w;
   const uint8_t* src = g_overlay.rgba.data();
-  const int32_t x0 = std::max(plane.x0, 0), y0 = std::max(plane.y0, 0);
-  const int32_t x1 = std::min({plane.x1, int32_t(w), plane.x0 + int32_t(ow)});
-  const int32_t y1 = std::min({plane.y1, int32_t(h), plane.y0 + int32_t(oh)});
+  const float sx = float(w) / plane.desktop_w, sy = float(h) / plane.desktop_h;
+  // Pixels de l'image dont le centre tombe dans la fenetre.
+  auto edge = [](int32_t desktop, float scale, uint32_t limit) {
+    return std::clamp(int32_t(std::ceil(desktop * scale - 0.5f)), 0, int32_t(limit));
+  };
+  const int32_t x0 = edge(plane.x0, sx, w), x1 = edge(plane.x0 + ow, sx, w), y0 = edge(plane.y0, sy, h), y1 = edge(plane.y0 + oh, sy, h);
   for (int32_t y = y0; y < y1; ++y) {
-    const uint8_t* row = src + 4 * size_t(y - plane.y0) * ow;
+    const float fy = std::clamp((y + 0.5f) / sy - 0.5f - plane.y0, 0.0f, float(oh - 1));
+    const int32_t v0 = int32_t(fy), v1 = std::min(oh - 1, v0 + 1);
+    const float ty = fy - float(v0);
+    const uint8_t *top = src + 4 * size_t(v0) * stride, *bottom = src + 4 * size_t(v1) * stride;
     for (int32_t x = x0; x < x1; ++x) {
-      const uint8_t* s = row + 4 * size_t(x - plane.x0);
-      if (!s[0] && !s[1] && !s[2] && !s[3]) continue;
-      const float c[4] = {float(s[0]), float(s[1]), float(s[2]), float(s[3])};
-      Over(pixels[size_t(y) * w + x], c);
+      const float fx = std::clamp((x + 0.5f) / sx - 0.5f - plane.x0, 0.0f, float(ow - 1));
+      const int32_t u0 = int32_t(fx), u1 = std::min(ow - 1, u0 + 1);
+      const float tx = fx - float(u0);
+      float c[4];
+      for (int k = 0; k < 4; ++k) {
+        const float a = top[4 * u0 + k] * (1 - tx) + top[4 * u1 + k] * tx, b = bottom[4 * u0 + k] * (1 - tx) + bottom[4 * u1 + k] * tx;
+        c[k] = a * (1 - ty) + b * ty;
+      }
+      if (c[0] > 0.0f || c[1] > 0.0f || c[2] > 0.0f || c[3] > 0.0f) Over(pixels[size_t(y) * w + x], c);
     }
   }
 }

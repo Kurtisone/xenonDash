@@ -375,7 +375,7 @@ write_diag() {
     [ -f "$KINECT" ] && sh "$KINECT" check 2>&1 | head -30
     echo "--- données ---"
     ls -la "$DATA" 2>&1 | head -40
-    for p in dash hud avatar; do [ -f "$DATA/shaders/$p.stamp" ] && echo "shaders/$p : $(ls "$DATA/shaders/$p" 2>/dev/null | wc -l) fichiers, $(wc -l < "$DATA/shaders/$p-echecs.txt" 2>/dev/null || echo ?) échecs"; done
+    for p in dash hud avatar biometric; do [ -f "$DATA/shaders/$p.stamp" ] && echo "shaders/$p : $(ls "$DATA/shaders/$p" 2>/dev/null | wc -l) fichiers, $(wc -l < "$DATA/shaders/$p-echecs.txt" 2>/dev/null || echo ?) échecs"; done
     echo "--- lignes clés du journal ---"
     grep -aE '\[ngpu\]|\[hud\]|ERREUR|\[error\]|\[critical\]|FATAL|\*\*\*|Window closing|Window close requested|SDL quit request|terminé|accès au capteur|\[kinect\] (capteur|énumération)|XamUserLogonEx\(' "$SESSION_LOG" | head -300
     [ -f "$LOGDIR/diag-$STAMP-image.ppm" ] && echo "image du tampon d'affichage : $LOGDIR/diag-$STAMP-image.ppm (facultatif, à joindre si demandé)"
@@ -395,18 +395,20 @@ fi
 
 # Éditeur d'avatar (2e exécutable, AvatarEditor.xex recompilé) : le Dashboard cède la place au superviseur, qui relance l'AppImage avec
 # XENONDASH_EXE=avatar (le montage de l'AppImage d'où tournait le Dashboard disparaît avec lui). Chemin court : pas d'import ni de contrôle
-# de shaders, mêmes données, journal à part. Même XAM recompilé et mêmes modules (libdash_*.so) que le Dashboard.
-if [ "${XENONDASH_EXE:-dash}" = avatar ]; then
+# de shaders, mêmes données, journal à part. Même XAM recompilé et mêmes modules (libdash_*.so) que le Dashboard. Kinect ID
+# (BiometricSetup.xex recompilé, XENONDASH_EXE=biometric) : même chemin.
+case "${XENONDASH_EXE:-dash}" in avatar|biometric)
+  T=$XENONDASH_EXE
   ready || { echo "Données absentes : $DATA (utiliser --import)" >&2; exit 1; }
-  [ -x "$HERE/usr/bin/avatar" ] || { echo "XenonDash : éditeur d'avatar absent de cette AppImage" >&2; exit 1; }
+  [ -x "$HERE/usr/bin/$T" ] || { echo "XenonDash : exécutable $T absent de cette AppImage" >&2; exit 1; }
   unset XENONDASH_EXE
   if [ -f "$SHARE/xam" ]; then
     DASH_XAM_MODULE=$(cat "$SHARE/xam") ; export DASH_XAM_MODULE
     DASH_PROFILE_MODE=xam ; export DASH_PROFILE_MODE
   fi
   cd "$DATA" || exit 1
-  run_main "$HERE/usr/bin/avatar" "$DATA/avatar.log" --game_data_root="$DATA" "$@"
-fi
+  run_main "$HERE/usr/bin/$T" "$DATA/$T.log" --game_data_root="$DATA" "$@"
+esac
 
 IMPORTED=0
 if [ "$REIMPORT" = 1 ] || [ -n "$UPDATE" ] || ! ready; then

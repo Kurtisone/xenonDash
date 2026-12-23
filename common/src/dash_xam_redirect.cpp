@@ -43,6 +43,8 @@
 #include <runtime/system/xthread.h>
 #include <runtime/types.h>
 
+extern "C" void __imp__XMsgStartIORequest(PPCContext& __restrict ctx, uint8_t* base);  // import des titres, défini plus bas
+
 namespace dash::kinect_hle {
 bool SensorPresent();               // common/src/kernel_kinect.cpp : capteur Kinect réel présent et utilisable
 bool WaitXamReady(int timeout_ms);  // idem : attend l'état « prêt » (12) de la machine d'état du capteur de XAM
@@ -877,6 +879,44 @@ void RunUiCallEnv(runtime::system::KernelState* ks) {
   }
 }
 
+// DASH_TEST_ACHIEVEMENT=<secondes>:<id>[,<id>...] (DIAGNOSTIC, mode titre) : débloque des succès du jeu en cours comme le fait sa
+// bibliothèque (XUserWriteAchievements) : XMsgStartIORequest(XGI 0xFB, 0x000B0008, XOVERLAPPED, {nombre, liste {utilisateur, id}}, 8), par
+// l'import du jeu et depuis un fil titre. Un appel par succès, 6 s entre deux (durée d'une notification) ; « 31+32 » = les deux dans le même appel.
+void RunAchievementTest(runtime::system::KernelState* ks) {
+  const char* e = std::getenv("DASH_TEST_ACHIEVEMENT");
+  const char* ids = e ? std::strchr(e, ':') : nullptr;
+  auto* ts = runtime::exec::ThreadState::Get();
+  if (!ids || !ts) return;
+  uint8_t* base = ks->memory()->virtual_membase();
+  const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x100);  // +0 demande, +0x20 XOVERLAPPED, +0x40 succès
+  auto put = [&](uint32_t at, uint32_t v) { *reinterpret_cast<uint32_t*>(base + data + at) = __builtin_bswap32(v); };
+  for (const std::string& id : SplitList(ids + 1)) {
+    std::memset(base + data, 0, 0x100);
+    uint32_t count = 0;
+    for (const char* p = id.c_str(); p && count < 16; ++count) {
+      put(0x44 + 8 * count, static_cast<uint32_t>(std::strtoul(p, nullptr, 0)));  // {utilisateur 0, succès}
+      p = std::strchr(p, '+');
+      if (p) ++p;
+    }
+    put(0, count);
+    put(4, data + 0x40);
+    PPCContext ctx = *ts->context();
+    ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
+    ctx.r3.u64 = 0xFB;
+    ctx.r4.u64 = 0x000B0008;
+    ctx.r5.u64 = data + 0x20;
+    ctx.r6.u64 = data;
+    ctx.r7.u64 = 8;
+    __imp__XMsgStartIORequest(ctx, base);
+    const uint32_t started = ctx.r3.u32;
+    WaitOverlapped(base, data + 0x20, 10000, "succès");
+    RTLOG_INFO("[succes] test : succès {} -> 0x{:08X}, terminé 0x{:08X} (étendu 0x{:08X})", id, started,
+                __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + data + 0x20)),
+                __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + data + 0x38)));
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+  }
+}
+
 // DASH_TEST_NUIHUB=<secondes> (ou « boot », voir XamLoaderGetLaunchData) : déclencheur de DIAGNOSTIC (désactivé par défaut) du Kinect Hub recompilé. Fait ce que dash.xex fait à son
 // initialisation quand ses données de lancement portent la commande 0x41 (sub_9216B740 -> sub_9216B190 : commande en +4 de la structure) :
 // appelle sub_9216B190 avec une structure {?, 0x41, ...} (sub_9224F430(0) puis sub_9216E270 : charge dash.nuihub.xex par
@@ -916,6 +956,54 @@ void MaybeRunNuiHubTest(PPCContext& caller, uint8_t* base) {
               static_cast<uint32_t>(caller.lr));
   (*fn)(ctx, base);
   RTLOG_INFO("[nuihub] test : retour r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
+}
+
+// DASH_TEST_EC=<secondes>:<commande>[:<paramètre>] : DIAGNOSTIC (désactivé par défaut), exécute une commande de tuile de dash.xex comme le
+// fait un appui (sub_92305AE0, table des 41 noms à 9202BBA0) sans la main que le Kinect Hub exige. Ex. : 90:EcShowNuiAchievementsUI,
+// 90:EcLaunchFromSystemPackage:AvatarEditor.xex. Fil principal, une fois, `secondes` après la configuration.
+std::atomic<int64_t> g_ec_due_ms{0};  // 0 : désarmé
+std::string g_ec_cmd, g_ec_param;     // écrits avant l'armement
+void ArmEcTest() {
+  const char* e = std::getenv("DASH_TEST_EC");
+  const char* c = e ? std::strchr(e, ':') : nullptr;
+  if (!c || !c[1]) return;
+  g_ec_cmd = c + 1;
+  if (const size_t p = g_ec_cmd.find(':'); p != std::string::npos) {
+    g_ec_param = g_ec_cmd.substr(p + 1);
+    g_ec_cmd.resize(p);
+  }
+  g_ec_due_ms.store(NuiHubNowMs() + std::atoi(e) * 1000LL);
+}
+void MaybeRunEcTest(PPCContext& caller, uint8_t* base) {
+  const int64_t due = g_ec_due_ms.load();
+  if (!due || NuiHubNowMs() < due) return;
+  int64_t expected = due;
+  if (!g_ec_due_ms.compare_exchange_strong(expected, 0)) return;
+  auto* ks = g_ks.load();
+  auto* fn = ks ? ks->function_dispatcher()->GetFunction(0x92305AE0) : nullptr;
+  if (!fn || g_ec_cmd.size() > 63 || g_ec_param.size() > 127) {
+    RTLOG_WARN("[tuile] test : commande {} impossible", g_ec_cmd);
+    return;
+  }
+  // Commande : {?, nom, paramètres 1 à 7}, chaînes UTF-16.
+  const uint32_t data = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x200);
+  std::memset(base + data, 0, 0x200);
+  auto wide = [&](uint32_t field, uint32_t at, const std::string& v) {
+    if (v.empty()) return;
+    for (size_t i = 0; i < v.size(); ++i) base[data + at + 2 * i + 1] = static_cast<uint8_t>(v[i]);
+    *reinterpret_cast<uint32_t*>(base + data + field) = __builtin_bswap32(data + at);
+  };
+  wide(4, 0x40, g_ec_cmd);
+  wide(8, 0xC0, g_ec_param);
+  PPCContext ctx = caller;
+  ctx.r1.u64 = (static_cast<uint32_t>(caller.r1.u64) - 0x400) & ~0xFull;
+  ctx.r3.u64 = 0;
+  ctx.r4.u64 = 0;
+  ctx.r5.u64 = data;
+  ctx.r6.u64 = 0;
+  RTLOG_INFO("[tuile] test : {}({})", g_ec_cmd, g_ec_param);
+  (*fn)(ctx, base);
+  RTLOG_INFO("[tuile] test : retour r3=0x{:08X}", ctx.r3.u32);
 }
 
 void StartTestThread(runtime::system::KernelState* ks, const char* env, const char* thread_name,
@@ -1144,7 +1232,13 @@ bool XamSceneShown() {
   auto* ks = g_ks.load();
   if (!ks || !g_xam.load()) return false;
   const uint8_t* base = ks->memory()->virtual_membase();
-  return !BootErrorBoxPending(base) && XamSceneAboveRest(base);
+  if (BootErrorBoxPending(base)) return false;
+  // Même critère que le gestionnaire du bouton Guide de XAM (sub_818C3628 -> 8189C358 : mot +164 de l'état UI). La pile +36 reste à 1
+  // sans aucune scène visible dès que le HUD est rechargé (repos appris retombé à 0) : avec un capteur, le bouton Guide demandait
+  // sans fin une fermeture refusée (0x80004005) au lieu d'ouvrir le Guide (banc du 2026-12-23). Mode titre : +164 vaut 1 au repos
+  // (scène de boot de l'application 252), la pile reste le critère.
+  if (dash::xamrt::TitleMode()) return XamSceneAboveRest(base);
+  return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + 164)) != 0;
 }
 
 bool CloseXamScenes() {
@@ -1229,6 +1323,7 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
 // DASH_UIACTIVE_SCENES=1 rétablit l'ancien critère (diagnostic).
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
+  MaybeRunEcTest(ctx, base);      // DASH_TEST_EC (idem)
   // Mode titre : l'export de XAM (+164 de l'état UI) vaut 1 au repos (scène de boot de l'application 252 toujours empilée, voir plus
   // haut) : le titre se croirait sous une interface système en permanence. L'état réel est la pile de scènes au-dessus du repos.
   if (dash::xamrt::TitleMode()) {
@@ -1656,6 +1751,17 @@ bool LaunchAvatarEditorWithData(const uint8_t* data, uint32_t size, PPCContext& 
   return dash::launch::LaunchAvatarEditor();
 }
 
+// « Kinect ID » du Kinect Hub : même lancement (données 'EPIX' de dash.xex), titre BiometricSetup.xex = exécutable `biometric`.
+bool LaunchBiometricWithData(const uint8_t* data, uint32_t size, PPCContext& ctx, uint8_t* base) {
+  if (dash::launch::BiometricSetupExe().empty()) return false;
+  dash::session::Session s;
+  s.xuid = dash::session::SignedInXuids(ctx, base);
+  s.launch.assign(data, data + size);
+  dash::session::Write(s);
+  RTLOG_INFO("[nui] XdfLaunchNewImageFromCache(BiometricSetup.xex) : lancement de Kinect ID (exécutable séparé)");
+  return dash::launch::LaunchBiometricSetup();
+}
+
 // Vrai si l'import a été servi ici (XamLaunchAvatarEditor).
 bool AvatarEditorOption2(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
   if (std::string_view(imp.name) != "XamLaunchAvatarEditor") return false;
@@ -2010,6 +2116,7 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
   StartTestThread(ks, "DASH_TEST_SIGNIN", "XAM test signin",
                   [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowSigninUI", 1, 0); });
   StartTestThread(ks, "DASH_TEST_UI", "XAM test ui", [](runtime::system::KernelState* k) { RunUiCallEnv(k); });
+  StartTestThread(ks, "DASH_TEST_ACHIEVEMENT", "XAM test succes", RunAchievementTest);
   // DASH_TEST_NAV=<secondes> + DASH_TEST_NAV_PARAM=<hex> (DIAGNOSTIC) : diffuse au Dashboard 0x80040016 (navigation demandée par XAM :
   // Guide > bibliothèques 0x2F, Kinect Tuner du Guide 0x3F) comme xam_notify_patch.cpp.
   StartTestThread(ks, "DASH_TEST_NAV", "XAM test nav", [](runtime::system::KernelState* k) {
@@ -2069,6 +2176,7 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
     }
   });
   ArmNuiHubTest();
+  ArmEcTest();
   StartTestThread(ks, "DASH_TEST_CREATEPROFILE", "XAM test createprofile",
                   [](runtime::system::KernelState* k) { RunUiCallTest(k, "XamShowCreateProfileUI", 0, 0); });
 
@@ -2245,13 +2353,15 @@ DASH_XAM_REDIRECT_HOOK(XamTaskCloseHandle)
 // (il attend l'événement, que XAM ne signalerait peut-être jamais). Sans XAM recompilé, CallModuleImport se replie sur le
 // HLE. DASH_XMP_HLE=1 : XMP au HLE (comparaison).
 namespace {
-constexpr uint32_t kAppXmp = 0xFA;
+constexpr uint32_t kAppXmp = 0xFA, kAppNui = 0xFE;
+std::atomic<bool> g_nui_to_xam{false};  // dash::xamredir::RouteNuiMessagesToXam
 std::mutex g_xmp_mutex;
 std::vector<uint32_t> g_xmp_requests;  // XOVERLAPPED des requêtes asynchrones confiées à XAM
 
 bool XmpToXam(uint32_t app) {
   // Mode titre : toutes les applications de XAM (0xFA lecteur multimédia, 0xFB, 0xFC, 0xFE...) reçoivent les messages du titre.
   if (dash::xamrt::TitleMode()) return true;
+  if (app == kAppNui) return g_nui_to_xam.load(std::memory_order_relaxed);
   static const bool hle = std::getenv("DASH_XMP_HLE") != nullptr;
   return app == kAppXmp && !hle;
 }
@@ -2276,7 +2386,7 @@ bool TakeXmpRequest(uint32_t overlapped) {
 }
 
 // Journal : les 16 premiers messages XMP (tous avec DASH_XMP_LOG=1), puis chaque message en échec une fois.
-void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
+void LogXmp(const char* fn, uint32_t app, uint32_t message, uint32_t result, bool xam) {
   static std::atomic<int> n{0};
   static std::mutex m;
   static std::vector<uint32_t> failed;
@@ -2290,19 +2400,22 @@ void LogXmp(const char* fn, uint32_t message, uint32_t result, bool xam) {
     }
   }
   if (log)
-    RTLOG_INFO("[xmp] {}(0xFA, 0x{:08X}) -> 0x{:08X} par {}", fn, message, result,
+    RTLOG_INFO("[xmp] {}(0x{:02X}, 0x{:08X}) -> 0x{:08X} par {}", fn, app, message, result,
                 xam ? "XAM recompilé" : "HLE (XAM absent)");
 }
 }  // namespace
 
+void dash::xamredir::RouteNuiMessagesToXam() { g_nui_to_xam = true; }
+
 #define DASH_XMP_XMSG_HOOK(fn, ordinal, overlapped_expr)                \
   RT_HOOK_RAW(__imp__##fn) {                                           \
     const uint32_t overlapped = (overlapped_expr), message = ctx.r4.u32; \
-    if (XmpToXam(ctx.r3.u32)) {                                         \
+    const uint32_t app = ctx.r3.u32;                                    \
+    if (XmpToXam(app)) {                                                \
       static dash::xamredir::ModuleImport imp{#fn, ordinal};            \
       dash::xamredir::CallModuleImport(imp, ctx, base);                 \
       NoteXmpRequest(overlapped, imp.guest.load());                     \
-      LogXmp(#fn, message, ctx.r3.u32, imp.guest.load());               \
+      LogXmp(#fn, app, message, ctx.r3.u32, imp.guest.load());          \
       return;                                                           \
     }                                                                   \
     NoteXmpRequest(overlapped, false);                                  \
@@ -2444,14 +2557,17 @@ RT_HOOK_RAW(__imp__XamLaunchAvatarEditor) {
 }
 // « Customize Avatar » de dash.xex depuis que la version 13604 est annoncée : XdfLaunchNewImageFromCache(chemin, données de
 // lancement 'EPIX', taille) au lieu de XamLaunchAvatarEditor. XAM recompilé demanderait à charger AvatarEditor.xex (refusé,
-// non recompilé) : l'éditeur est l'exécutable séparé. Autres images : XAM recompilé.
+// non recompilé) : l'éditeur est l'exécutable séparé, comme BiometricSetup.xex (« Kinect ID »). Autres images : XAM recompilé.
 RT_HOOK_RAW(__imp__XdfLaunchNewImageFromCache) {
   DASH_XAM_TITLE(XdfLaunchNewImageFromCache);
-  if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C &&
-      std::strstr(reinterpret_cast<const char*>(base + ctx.r3.u32), "AvatarEditor") &&
-      dash::xamredir::LaunchAvatarEditorWithData(base + ctx.r4.u32, ctx.r5.u32, ctx, base)) {
-    ctx.r3.u64 = 0;
-    return;
+  if (ctx.r3.u32 && ctx.r4.u32 && ctx.r5.u32 == 0x10C) {  // taille fixe dans dash.xex (sub_922F5050)
+    const char* path = reinterpret_cast<const char*>(base + ctx.r3.u32);
+    const uint8_t* data = base + ctx.r4.u32;
+    if ((std::strstr(path, "AvatarEditor") && dash::xamredir::LaunchAvatarEditorWithData(data, ctx.r5.u32, ctx, base)) ||
+        (std::strstr(path, "BiometricSetup") && dash::xamredir::LaunchBiometricWithData(data, ctx.r5.u32, ctx, base))) {
+      ctx.r3.u64 = 0;
+      return;
+    }
   }
   static dash::xamredir::ModuleImport imp{"XdfLaunchNewImageFromCache", 1625};
   dash::xamredir::CallModuleImport(imp, ctx, base);

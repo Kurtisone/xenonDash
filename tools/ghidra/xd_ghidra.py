@@ -17,7 +17,7 @@ Sous-commandes :
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
-Modules : xam, dash, avatar, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
+Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
 nuihub, nuifirstuse). Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
 projet (xd13604.gpr) et les images restent hors du dépôt : ils contiennent du code Microsoft. Ghidra : GHIDRA_INSTALL_DIR,
@@ -37,7 +37,8 @@ VERSION = "2.0.13604.0"
 DASH = os.path.join(ROOT, "dashboards", VERSION)
 PROJECT = "xd13604"
 LANG = "PowerPC:BE:64:A2ALT-32addr"
-MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/20352400/AvatarEditor.xex"}  # avatar : éditeur d'avatar (même D3D que dash.xex)
+MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/20352400/AvatarEditor.xex",  # éditeur d'avatar (même D3D que dash.xex)
+           "biometric": "SystemExtPartition/20352400/BiometricSetup.xex"}  # Kinect ID (D3D de dash.xex, NUI lié dans le titre)
 # Modules XUI recompilés (chargés à la demande à 0x90100000) : XEX dans flash/, code généré dans generated/dash/<module>.
 XUI_MODULES = ("signin", "gamerprofile", "createprofile", "Guide_AvatarMiniCreator")
 for _m in XUI_MODULES:
@@ -172,7 +173,7 @@ def xam_exports(xex, img, base):
 def helpers(gen_dir):
     res = {}
     for fn in sorted(os.listdir(gen_dir)):
-        if re.match(r"(dash|avatar)_recomp\.\d+\.cpp$", fn):
+        if re.match(r"(dash|avatar|biometric)_recomp\.\d+\.cpp$", fn):
             with open(os.path.join(gen_dir, fn), encoding="utf-8", errors="replace") as f:
                 for m in HELPER_RE.finditer(f.read()):
                     res[int(m.group(1), 16)] = m.group(2)
@@ -275,8 +276,8 @@ def build_entries(module, data):
     pd = module in PDATA_MODULES
     if pd:
         gen = None
-    elif module == "avatar":  # 2e exécutable (dashboards/2.0.13604.0/avatar)
-        gen = os.path.join(DASH, "avatar", "generated", "avatar")
+    elif module in ("avatar", "biometric"):  # autres exécutables (dashboards/2.0.13604.0/{avatar,biometric})
+        gen = os.path.join(DASH, module, "generated", module)
     else:
         gen = os.path.join(DASH, "generated", *(("dash", module) if module in XUI_MODULES else (module,)))
     part = os.path.join(gen, "codegen.partition.json") if gen else None

@@ -5,7 +5,7 @@
 # Principe : les nœuds /dev/bus/usb/BBB/DDD du capteur appartiennent à root (0664) ; libusb ne peut pas les ouvrir en écriture. Si le
 # capteur est branché et inaccessible, on propose UNE élévation par session (pkexec, sinon sudo) qui lance un petit veilleur root :
 # il pose une ACL `setfacl -m u:<uid>:rw` sur ces seuls nœuds, puis surveille les nœuds du capteur (rebranchement = nouveau numéro
-# de périphérique : ACL reposée) tant qu'un processus XenonDash de l'utilisateur tourne (Dashboard, éditeur d'avatar, jeu, AppRun).
+# de périphérique : ACL reposée) tant qu'un processus XenonDash de l'utilisateur tourne (Dashboard, éditeur d'avatar, Kinect ID, jeu, AppRun).
 # Rien n'est installé dans le système : l'ACL disparaît au débranchement ou au redémarrage. Repli chmod/chown : jamais.
 #
 # usage : kinect_access.sh ensure              accès au capteur (mode XENONDASH_KINECT_ACCESS) ; code 0 = accessible ou absent
@@ -54,7 +54,7 @@ root_watch() {
       if setfacl -m "u:$u:rw" "$node"; then echo "[$PROG] ACL u:$u:rw posée sur $node (045e:$pid)"
       else echo "[$PROG] setfacl en échec sur $node"; fi
     done
-    if pgrep -U "$u" -x 'dash|avatar|xdgame|AppRun' >/dev/null 2>&1; then idle=0
+    if pgrep -U "$u" -x 'dash|avatar|biometric|xdgame|AppRun' >/dev/null 2>&1; then idle=0
     else idle=$((idle + 1)); [ "$idle" -ge "$grace" ] && break; fi
     sleep 1
   done

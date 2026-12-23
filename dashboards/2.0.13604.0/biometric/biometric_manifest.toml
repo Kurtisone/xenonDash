@@ -1,0 +1,12 @@
+# BiometricSetup.xex 2.0.13604 (titre 584D07D7) : Kinect ID (enrôlement et reconnaissance du joueur), lancé par la tuile du Kinect Hub
+# (XdfLaunchNewImageFromCache). Troisième exécutable du Dashboard Kinect, même runtime et mêmes modules XAM/HUD que dash.
+# Base 0x92000000 comme dash.xex : les deux ne peuvent pas cohabiter dans un processus (docs/kinect_ui.md « Kinect ID »).
+[project]
+name = "biometric"
+sdk_version = "0.10.0"
+game_root = "assets"
+
+[entrypoint]
+file_path = "assets/BiometricSetup.xex"
+out_directory_path = "generated/biometric"
+includes = ["biometric_overrides.toml"]

@@ -120,6 +120,8 @@ struct Front {
   InlineDraw inl;
   alignas(16) uint8_t shadow[xenos::kCanonicalStateSize] = {};
   std::vector<uint8_t> scratch, scratch_idx, vs_copy;
+  uint32_t inline_vs = 0;               // vertex shader dont D3D a mis le microcode relie dans le tampon de commandes (NGP_LoadShaderInline)
+  std::vector<uint8_t> inline_microcode;
   uint64_t draws = 0, clipped = 0, skipped = 0, clears = 0, resolves = 0, tiling = 0;
   struct Pending {   // Resolve de dashnui dont le contenu doit etre ecrit dans la memoire invitee
     uint32_t dest = 0, width = 0, height = 0, pitch = 0, bytes = 0, endian = 0, format = 0;
@@ -613,6 +615,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   call.ps_key = ps ? ps->key : 0;  // 0 : passe de profondeur / stencil seule
   call.color_targets = src.color_targets;
   call.honor_vte = src.pm4;
+  call.window_coords_vte = ngpu_profile::kWindowCoordsVte;
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
   uint32_t prim = src.primitive;
@@ -812,6 +815,14 @@ bool CopyVsPhysical(const uint8_t* base, uint32_t vs_obj, std::vector<uint8_t>& 
   out.assign(base + physical, base + physical + vs->physical_size);
   return true;
 }
+// Microcode que le GPU execute pour un dessin du peripherique : la copie du tampon de commandes si D3D l'y a reliee, sinon celle de l'objet.
+bool CopyLoadedVs(const uint8_t* base, uint32_t vs_obj, std::vector<uint8_t>& out) {
+  if (!CopyVsPhysical(base, vs_obj, out)) return false;
+  if (g.inline_vs != vs_obj || g.inline_microcode.empty()) return true;
+  const uint32_t offset = g.objects.at(vs_obj).microcode_offset;
+  if (offset + g.inline_microcode.size() <= out.size()) std::copy(g.inline_microcode.begin(), g.inline_microcode.end(), out.begin() + offset);
+  return true;
+}
 
 }  // namespace
 
@@ -880,6 +891,37 @@ NGPU_HOOK(NGP_CreatePixelShader) {
   return true;
 }
 
+#ifdef NGP_LinkShaders
+// Liaison du vertex shader au moment du dessin. D3D ecrit les vfetch (tampon, format, pas) dans la copie de l'objet, SAUF si les sorties du
+// VS ne correspondent pas aux entrees du PS (tete de l'avatar de « Kinect ID ») ou si le GPU lit encore cette copie : le microcode relie part
+// alors dans le tampon de commandes (IM_LOAD_IMMEDIATE) et l'objet garde des vfetch vides (format 0, pas 0 : rien n'est dessine).
+// (dev, etats a envoyer) : un nouveau chargement (memes conditions que le code d'origine) perime la copie precedente.
+NGPU_HOOK(NGP_LinkShaders) {
+  const uint32_t dev = ctx.r3.u32;
+  SelectFront(base, dev);
+  const bool no_pixel = !ngpu::Be32(base + dev + ngpu_profile::kPixelShader);
+  if ((ctx.r4.u64 & ngpu_profile::kLinkDirty) || (no_pixel && (ngpu::Be32(base + dev + ngpu_profile::kEdramMode) & 7) != 5)) {
+    std::lock_guard<std::mutex> lock(g.mutex);
+    g.inline_vs = 0;
+  }
+  return false;
+}
+// (dev, interpolateurs a relier, objet VS, ..., [r10] variante) -> commandes ecrites : 3 mots d'en-tete puis le microcode, dev+48 = dernier mot.
+NGPU_HOOK(NGP_LoadShaderInline) {
+  const uint32_t dev = ctx.r3.u32, vs = ctx.r5.u32, variant = ctx.r10.u32;
+  NGPU_ORIG(NGP_LoadShaderInline);
+  SelectFront(base, dev);
+  std::lock_guard<std::mutex> lock(g.mutex);
+  if (variant || !IsDevice(base, dev) || !RegisterObject(base, vs, false)) return true;
+  const uint32_t shader = vs + kVsVirtual + ngpu::Be32(base + vs + kVsVirtual + 0x18), size = ngpu::Be32(base + shader + 4);
+  const uint32_t start = ngpu::Be32(base + dev + ngpu_profile::kCommandPtr) + 4 - size;
+  if (!size || ((ngpu::Be32(base + start - 12) >> 8) & 0x7F) != 0x2B || ngpu::Be32(base + start - 4) != size / 4) return true;  // plus de place : rien d'ecrit
+  g.inline_vs = vs;
+  g.inline_microcode.assign(base + start, base + start + size);
+  return true;
+}
+#endif
+
 // ----------------------------------------------------------------------------------------------------------
 // Dessins
 // ----------------------------------------------------------------------------------------------------------
@@ -905,7 +947,7 @@ NGPU_HOOK(NGP_BeginVertices) {
   g.inl.state.resize(xenos::kCanonicalStateSize);
   Snapshot(base, g.inl.state.data());
   std::memcpy(g.inl.planes, CapturePlanes(base).v, sizeof g.inl.planes);
-  if (!CopyVsPhysical(base, g.inl.vs, g.inl.vs_physical)) g.inl.vs_physical.clear();
+  if (!CopyLoadedVs(base, g.inl.vs, g.inl.vs_physical)) g.inl.vs_physical.clear();
   return true;
 }
 NGPU_HOOK(NGP_EndVertices) {
@@ -931,7 +973,7 @@ NGPU_HOOK(NGP_DrawIndexedVerticesUP) {
   if (!IsDevice(base, dev) || (!g.core && !EnsureCore())) return true;
   if (!nidx || !stride || stride > 1020) return true;
   const uint32_t vs = ngpu::Be32(base + dev + ngpu_profile::kVertexShader), ps = ngpu::Be32(base + dev + ngpu_profile::kPixelShader);
-  if (!CopyVsPhysical(base, vs, g.vs_copy)) return true;
+  if (!CopyLoadedVs(base, vs, g.vs_copy)) return true;
   Snapshot(base, g.shadow);
   DrawSource src;
   src.primitive = prim;
@@ -950,7 +992,7 @@ static void StreamDraw(uint8_t* base, bool indexed, uint32_t dev, uint32_t prim,
   if (!IsDevice(base, dev) || !EnsureCore()) return;
   CloseInline(base);
   const uint32_t vs = ngpu::Be32(base + dev + ngpu_profile::kVertexShader), ps = ngpu::Be32(base + dev + ngpu_profile::kPixelShader);
-  if (!CopyVsPhysical(base, vs, g.vs_copy)) return;
+  if (!CopyLoadedVs(base, vs, g.vs_copy)) return;
   Snapshot(base, g.shadow);
   DrawSource src;
   src.primitive = prim;
@@ -1026,8 +1068,12 @@ NGPU_HOOK(NGP_ClearF) {
   g.core->renderer().Clear(clear);
   return true;
 }
-// Appel venant de dashnui.xex (base 0x9E490000, taille de l'image < 0x3A0000) : le thunk d'import conserve LR.
-static bool InNui(uint32_t lr) { return lr >= 0x9E490000u && lr < 0x9E830000u; }
+// Appel venant du runtime NUI (ngpu_profile::kNuiRanges : dashnui.xex, dont le thunk d'import conserve LR ; ou code NUI lie dans le titre).
+static bool InNui(uint32_t lr) {
+  for (const auto& r : ngpu_profile::kNuiRanges)
+    if (lr >= r.lo && lr < r.hi) return true;
+  return false;
+}
 // Front qui execute les Resolve de dashnui (son peripherique d'enregistrement) : celui des tampons de commande rejoues.
 static Front* g_nui_front = nullptr;
 

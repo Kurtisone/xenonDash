@@ -47,6 +47,7 @@ namespace {
 constexpr uint32_t kOvlFirst = 0x1860, kOvlLast = 0x186B;  // D1OVL_ENABLE .. D1OVL_UPDATE
 std::mutex g_ovl_mutex;
 uint32_t g_ovl_regs[kOvlLast - kOvlFirst + 1] = {};
+int32_t g_desktop_w = 1280, g_desktop_h = 720;  // sous g_ovl_mutex : SetDesktopSize
 
 DisplayOverlay Decode(const uint32_t* r) {
   DisplayOverlay o;
@@ -58,6 +59,8 @@ DisplayOverlay Decode(const uint32_t* r) {
   o.y0 = int32_t(start & 0x1FFF);
   o.x1 = int32_t((end >> 16) & 0x1FFF);
   o.y1 = int32_t(end & 0x1FFF);
+  o.desktop_w = g_desktop_w;
+  o.desktop_h = g_desktop_h;
   return o;
 }
 
@@ -108,6 +111,15 @@ void TrackDisplayOverlay(const uint8_t* phys, uint32_t address, uint32_t words) 
                                                             before.y0 != after.y0 || before.x1 != after.x1 || before.y1 != after.y1)))
     RTLOG_INFO("[vd] plan overlay D1OVL {} : surface {:08X}, pas {}, fenêtre ({},{}) - ({},{})", after.enabled ? "activé" : "désactivé",
                 after.surface, after.pitch, after.x0, after.y0, after.x1, after.y1);
+}
+
+// Taille de l'affichage remise à XAM (X_DISPLAY_INFO, +0x48/+0x4A, grand-boutistes).
+void SetDesktopSize(const uint8_t* display_info) {
+  const int32_t w = (display_info[0x48] << 8) | display_info[0x49], h = (display_info[0x4A] << 8) | display_info[0x4B];
+  if (w <= 0 || h <= 0) return;
+  std::lock_guard<std::mutex> lock(g_ovl_mutex);
+  g_desktop_w = w;
+  g_desktop_h = h;
 }
 }  // namespace
 
@@ -280,6 +292,7 @@ RT_HOOK_RAW(__imp__VdRegisterXamGraphicsNotification) {
       c.r1.u64 = static_cast<uint32_t>(c.r1.u64) - 0x100;
       c.r3.u64 = data;
       info(c, mem);  // X_DISPLAY_INFO de l'affichage courant
+      dash::vd::SetDesktopSize(mem + data);
       CallXamGfxCallback(cb, 2, mem + data, 0x58, *ts->context(), mem);
       std::array<uint8_t, 64> scaling{};
       bool have;

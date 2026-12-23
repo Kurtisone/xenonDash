@@ -83,8 +83,9 @@ def extract(image, out):
     d = img.data
     os.makedirs(out, exist_ok=True)
     n = 0
-    for o in range(0, len(d) - 0x30, 4):
-        if d[o:o + 3] != b"\x10\x2a\x11" or d[o + 3] & 0xEE != 0:  # 0x00/0x01 (dash.xex, dashnui.xex) et 0x10/0x11 (dashnui.xex)
+    o = -1
+    while (o := d.find(b"\x10\x2a\x11", o + 1, len(d) - 0x2D)) >= 0:  # toute adresse : BiometricSetup.xex en range 5 à des adresses impaires
+        if d[o + 3] & 0xEE != 0:  # 0x00/0x01 (dash.xex, dashnui.xex) et 0x10/0x11 (dashnui.xex)
             continue
         magic = d[o + 3]
         vsize, psize = struct.unpack(">II", d[o + 4:o + 12])

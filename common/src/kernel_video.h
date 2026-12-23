@@ -13,6 +13,7 @@ struct DisplayOverlay {
   uint32_t surface = 0;  // adresse physique de la surface (D1OVL_SURFACE_ADDRESS)
   uint32_t pitch = 0;    // en pixels
   int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // fenêtre [x0, x1[ x [y0, y1[ (D1OVL_START, D1OVL_END)
+  int32_t desktop_w = 1280, desktop_h = 720;  // taille du bureau donnée à XAM (X_DISPLAY_INFO) : repère de la fenêtre
 };
 
 // État courant (copie), lisible depuis n'importe quel fil.

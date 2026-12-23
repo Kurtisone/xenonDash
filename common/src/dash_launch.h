@@ -68,6 +68,10 @@ std::string AvatarEditorExe();
 // Lance l'éditeur sous le superviseur (même chemin que LaunchGame : le Dashboard cède la place, puis est relancé à la sortie de
 // l'éditeur). Mêmes options que le Dashboard, journal à part (<journal>.avatar). Ne revient pas si le lancement réussit.
 bool LaunchAvatarEditor();
+// « Kinect ID » (BiometricSetup.xex recompilé, 3e exécutable `biometric`, dashboards/2.0.13604.0/biometric) : mêmes règles que l'éditeur
+// d'avatar (DASH_BIOMETRIC_EXE, journal <journal>.biometric), toujours en exécutable séparé.
+std::string BiometricSetupExe();
+bool LaunchBiometricSetup();
 // Dans un titre natif lancé par le superviseur (l'éditeur) : XamLoaderLaunchTitleEx(NULL) = retour au Dashboard (écrit la session,
 // quitte le processus).
 void SetChildMode(bool on);

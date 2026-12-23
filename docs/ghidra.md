@@ -3,7 +3,7 @@
 Requires: Ghidra 12.2 (`/opt/ghidra`|`GHIDRA_INSTALL_DIR`), Java 21, `tools/xexinfo/build/xexinfo`, 13604 `generated/`, `xam.xex`+`dash.xex` from data (`--data`, default `~/.local/share/xenondash/2.0.13604.0`).
 
 ```sh
-python3 tools/ghidra/xd_ghidra.py import xam|dash|signin|gamerprofile|createprofile|Guide_AvatarMiniCreator   # (also avatar, dashnui, nuihub, nuifirstuse; `--data` before the subcommand) ; xam 35 s/16474 fn, dash 68 s/32877
+python3 tools/ghidra/xd_ghidra.py import xam|dash|signin|gamerprofile|createprofile|Guide_AvatarMiniCreator   # (also avatar, biometric, dashnui, nuihub, nuifirstuse; `--data` before the subcommand) ; xam 35 s/16474 fn, dash 68 s/32877
 python3 tools/ghidra/xd_ghidra.py decompile xam sub_819BE610 XamFiber_Switch    # 1 .c/fn
 python3 tools/ghidra/xd_ghidra.py apply xam        # after editing symbols/2.0.13604.0/xam.tsv
 python3 tools/ghidra/xd_ghidra.py entries <m>      # list without Ghidra

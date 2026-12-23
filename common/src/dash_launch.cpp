@@ -895,22 +895,57 @@ bool LaunchGame(const Game& g0) {
   std::_Exit(0);
 }
 
-std::string AvatarEditorExe() {
-  if (const char* e = std::getenv("DASH_AVATAR_EXE"); e && *e) return fs::exists(e) ? e : std::string();
+namespace {
+// Exécutable d'un titre système recompilé (`exe`) : variable d'environnement `env`, sinon à côté du Dashboard, sinon build voisin.
+std::string SystemTitleExe(const char* exe, const char* env) {
+  if (const char* e = std::getenv(env); e && *e) return fs::exists(e) ? e : std::string();
   const std::string self = SelfExe();
   if (self.empty()) return {};
   std::error_code ec;
-  const fs::path beside = fs::path(self).parent_path() / "avatar";
+  const fs::path beside = fs::path(self).parent_path() / exe;
   if (fs::is_regular_file(beside, ec) && beside != self) return beside.string();
-  const std::string from = "/2.0.13604.0/", to = "/2.0.13604.0/avatar/";
+  const std::string from = "/2.0.13604.0/", to = from + exe + "/";
   if (const size_t p = self.find(from); p != std::string::npos) {
     std::string dev = self;
     dev.replace(p, from.size(), to);
-    dev = (fs::path(dev).parent_path() / "avatar").string();
+    dev = (fs::path(dev).parent_path() / exe).string();
     if (fs::is_regular_file(dev, ec)) return dev;
   }
   return {};
 }
+
+// Lance un titre système recompilé sous le superviseur (ne revient pas si le lancement réussit). `exe` : nom de l'exécutable, valeur de
+// XENONDASH_EXE et suffixe du journal.
+bool LaunchSystemTitle(const std::string& path, const char* exe, uint32_t title_id, const char* name) {
+  if (path.empty()) return false;
+  Game g;
+  g.title_id = title_id;
+  g.name = name;
+  g.kind = "native";
+  g.keep_ld = true;  // runtime partagé : même LD_LIBRARY_PATH que le Dashboard
+  g.command = "exec " + Q(path);
+  const auto args = SelfArgs();
+  // Sous AppImage, le montage d'où tourne le Dashboard disparaît avec lui : le superviseur relance l'AppImage (comme pour le retour au
+  // Dashboard), dont l'AppRun lance usr/bin/<exe> avec les mêmes données (XENONDASH_EXE=<exe> ; options et journal posés par l'AppRun).
+  const char* ai = std::getenv("APPIMAGE");
+  const bool in_appimage = ai && *ai && fs::exists(ai);
+  if (in_appimage) g.command = std::string("XENONDASH_EXE=") + exe + " exec " + Q(ai);
+  for (size_t i = 1; i < args.size() && !in_appimage; i++) {
+    if (args[i].rfind("--dash_launch", 0) == 0) {  // lancement de test du Dashboard : pas pour le titre
+      if (args[i].find('=') == std::string::npos && i + 1 < args.size()) i++;
+      continue;
+    }
+    // Journal séparé : celui du Dashboard est conservé pour le diagnostic.
+    g.command += " " + Q(args[i].rfind("--log_file=", 0) == 0 ? args[i] + "." + exe : args[i]);
+  }
+  RTLOG_INFO("[dash] titre système {} : {}", name, path);
+  return LaunchGame(g);
+}
+}  // namespace
+
+std::string AvatarEditorExe() { return SystemTitleExe("avatar", "DASH_AVATAR_EXE"); }
+std::string BiometricSetupExe() { return SystemTitleExe("biometric", "DASH_BIOMETRIC_EXE"); }
+bool LaunchBiometricSetup() { return LaunchSystemTitle(BiometricSetupExe(), "biometric", 0x584D07D7, "Kinect ID"); }
 
 bool EditorInProcess() { return dash::titleswap::Enabled() && dash::titleswap::EditorAvailable(); }
 
@@ -928,30 +963,7 @@ bool LaunchAvatarEditor() {
     RTLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
     dash::titleswap::SwitchTo(dash::titleswap::Title::AvatarEditor);
   }
-  const std::string exe = AvatarEditorExe();
-  if (exe.empty()) return false;
-  Game g;
-  g.title_id = 0x584D07D1;
-  g.name = "Avatar Editor";
-  g.kind = "native";
-  g.keep_ld = true;  // runtime partagé : même LD_LIBRARY_PATH que le Dashboard
-  g.command = "exec " + Q(exe);
-  const auto args = SelfArgs();
-  // Sous AppImage, le montage d'où tourne le Dashboard disparaît avec lui : le superviseur relance l'AppImage (comme pour le retour au
-  // Dashboard), dont l'AppRun lance usr/bin/avatar avec les mêmes données (XENONDASH_EXE=avatar ; options et journal posés par l'AppRun).
-  const char* ai = std::getenv("APPIMAGE");
-  const bool in_appimage = ai && *ai && fs::exists(ai);
-  if (in_appimage) g.command = "XENONDASH_EXE=avatar exec " + Q(ai);
-  for (size_t i = 1; i < args.size() && !in_appimage; i++) {
-    if (args[i].rfind("--dash_launch", 0) == 0) {  // lancement de test du Dashboard : pas pour l'éditeur
-      if (args[i].find('=') == std::string::npos && i + 1 < args.size()) i++;
-      continue;
-    }
-    // Journal séparé : celui du Dashboard est conservé pour le diagnostic.
-    g.command += " " + Q(args[i].rfind("--log_file=", 0) == 0 ? args[i] + ".avatar" : args[i]);
-  }
-  RTLOG_INFO("[dash] éditeur d'avatar : {}", exe);
-  return LaunchGame(g);
+  return LaunchSystemTitle(AvatarEditorExe(), "avatar", 0x584D07D1, "Avatar Editor");
 }
 
 namespace {

@@ -11,13 +11,18 @@ option(NGPU_CORE "Facade 6770 sur le noyau ngpu_core (OFF : ancien backend vk_ba
 #   6770  : D3D 2.0.6132, crochets d'adresses fixes (front6770.cpp, hooks_frame.cpp), entrees de trace d3d6770_entries.inc.
 #   13604 : D3D 2.0.20158, facade front_profile.cpp pilotee par profiles/dash13604.h (adresses retrouvees par tools/d3d_match.py).
 #   avatar13604 : meme D3D lie dans AvatarEditor.xex (profiles/avatar13604.h).
+#   biometric13604 : meme D3D lie dans BiometricSetup.xex (profiles/biometric13604.h).
 set(NGPU_PROFILE "6770" CACHE STRING "Version du D3D invite : 6770 ou 13604")
-if(NGPU_PROFILE STREQUAL "13604" OR NGPU_PROFILE STREQUAL "avatar13604")
+if(NGPU_PROFILE STREQUAL "13604" OR NGPU_PROFILE STREQUAL "avatar13604" OR NGPU_PROFILE STREQUAL "biometric13604")
   set(NGPU_CORE ON)
   if(NGPU_PROFILE STREQUAL "avatar13604")
     # AvatarEditor.xex 13604 (titre 584D07D1) : meme bibliotheque D3D que dash.xex, autres adresses (profiles/avatar13604.h).
     set(NGPU_PROFILE_FILE avatar13604.h)
     set(NGPU_ENTRIES_FILE avatar13604_entries.inc)
+  elseif(NGPU_PROFILE STREQUAL "biometric13604")
+    # BiometricSetup.xex 13604 (titre 584D07D7) : idem, avec le runtime NUI lie dans le titre.
+    set(NGPU_PROFILE_FILE biometric13604.h)
+    set(NGPU_ENTRIES_FILE biometric13604_entries.inc)
   else()
     set(NGPU_PROFILE_FILE dash13604.h)
     set(NGPU_ENTRIES_FILE d3d13604_entries.inc)
