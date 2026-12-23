@@ -152,9 +152,24 @@ class Manette(unittest.TestCase):
                 self.assertRegex(tid, "^[0-9A-F]{8}$")
                 for nom in p["vers"]:       # chaque mot est jouable : le RE se compile, la manette connaît le reste
                     for m in jeu.developpe(tid, ["a", f"vers:{nom}"]):
-                        re.compile(m) if m.startswith("jusqua:") else jeu.mot_kinect(m) or radv.mot_manette(m)
+                        re.compile(m) if m.startswith("jusqua:") else jeu.mot_kinect(m) or jeu.mot_ecran(m) or radv.mot_manette(m)
         with self.assertRaises(jeu.Refus):
             jeu.developpe("4D5307DC", ["vers:nulle-part"])
+
+    def test_mot_ecran(self):
+        self.assertIsNone(jeu.mot_ecran("a"))
+        points = jeu.mot_ecran("ecran:0,0=102030+1279,719=FFffFF")
+        self.assertEqual(points, [(0, 0, (16, 32, 48)), (1279, 719, (255, 255, 255))])
+        self.assertEqual(jeu.mot_ecran("ecran:5,6"), [(5, 6, None)])
+        for faux in ("ecran:", "ecran:1280,0=000000", "ecran:1,2=12345", "ecran:1,2=000000+"):
+            with self.assertRaises(ValueError):
+                jeu.mot_ecran(faux)
+        image = (2, 2, bytes([16, 32, 48]) + bytes(6) + bytes([250, 240, 255]))      # image plus petite : coordonnées ramenées à sa taille
+        lus = jeu.points_lus(image, points)
+        self.assertEqual(lus, [(16, 32, 48), (250, 240, 255)])
+        self.assertTrue(jeu.ecran_vu(lus, points))
+        self.assertFalse(jeu.ecran_vu([(16, 32, 48), (250, 220, 255)], points))
+        self.assertTrue(jeu.ecran_vu([(1, 2, 3)], [(5, 6, None)]))
 
     def test_parcours_imbriques(self):
         with mock.patch.object(jeu, "parcours", return_value=([], {"un": ["a"], "deux": ["vers:un", "b"], "soi": ["vers:soi"]})):

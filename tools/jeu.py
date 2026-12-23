@@ -517,18 +517,62 @@ def lance(c, env, neuf, installe, kinect=None):
     return r.returncode
 
 
+def mot_ecran(m):
+    """« ecran:X,Y=RRGGBB[+X,Y=RRGGBB…] » → [(X, Y, (r, g, b) ou None)] ; None si ce n'est pas ce mot ; ValueError s'il est mal écrit."""
+    if not m.startswith("ecran:"):
+        return None
+    points = []
+    for p in m[6:].split("+"):
+        lu = re.fullmatch(r"(\d+),(\d+)(?:=([0-9A-Fa-f]{6}))?", p)
+        if not lu or int(lu[1]) >= 1280 or int(lu[2]) >= 720:
+            raise ValueError(f"{m} : ecran:<x>,<y>=<RRGGBB>[+<x>,<y>=<RRGGBB>…], pixels d'une image 1280x720 (sans couleur : écrit celle lue)")
+        points.append((int(lu[1]), int(lu[2]), tuple(bytes.fromhex(lu[3])) if lu[3] else None))
+    return points
+
+
+def points_lus(image, points):
+    """Couleur de chaque point (coordonnées 1280x720) dans une image (largeur, hauteur, octets RGB)."""
+    w, h, rgb = image
+    return [tuple(rgb[(i := 3 * (y * h // 720 * w + x * w // 1280)):i + 3]) for x, y, _ in points]
+
+
+def ecran_vu(lus, points, tolerance=20):
+    return all(voulu is None or max(abs(a - b) for a, b in zip(lu, voulu)) <= tolerance for lu, (_, _, voulu) in zip(lus, points))
+
+
+def attend_ecran(c, points, secs=150):
+    """Attend que l'image affichée ait ces couleurs : un parcours ainsi écrit ne dépend pas de la cadence, donc pas de la charge voisine."""
+    import framecmp
+    d, debut = dossier_session(c), time.time()
+    while True:
+        r = sess("shot", os.path.basename(d), "ecran", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if r.returncode:
+            raise Refus(f"ecran : capture impossible ; {arrete(d) or 'jeu en marche'}")
+        lus = points_lus(framecmp.read_png(os.path.join(d, "ecran.png")), points)
+        texte = " ".join(f"{x},{y}={bytes(lu).hex().upper()}" for (x, y, _), lu in zip(points, lus))
+        if ecran_vu(lus, points):
+            print(f"écran vu après {time.time() - debut:.0f} s : {texte}")
+            return
+        if mort := arrete(d):
+            raise Refus(mort)
+        if time.time() - debut > secs:
+            raise Refus(f"écran absent après {secs} s : lu {texte} ({abrege(d)}/ecran.png)")
+        time.sleep(1)
+
+
 def joue(c, mots, pause=0.5):
     """Mots de `radv.py sess pad`, plus : shot:<nom> (capture), image[:<nom>] (analyse), jusqua:<RE> (appuie sur A, 1,2 s entre deux
     appuis, jusqu'à ce que le motif paraisse dans les journaux ; `jusqua:<bouton>:<RE>` pour un autre bouton, 40 appuis au plus),
+    ecran:<x>,<y>=<RRGGBB>[+…] (attend ces couleurs à l'image, 150 s au plus ; sans couleur : écrit celle lue),
     vers:<nom> (suite de mots de tools/parcours.toml) ; joueur Kinect : main:<x>,<y>[,<s>] (main droite tenue s secondes, 5 par défaut,
     sur ce pixel d'une image 1280x720, puis bras baissés), pose:<mètres>|bas|reel, bouge:<s> (gestes au hasard, toujours les mêmes)."""
     import radv
     nom, d = os.path.basename(dossier_session(c)), dossier_session(c)
     attente, mots = [], developpe(c.tid, mots)
     try:        # une faute de frappe se voit avant d'avoir joué la moitié de la suite
-        mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) or mot_kinect(m) else radv.mot_manette(m) for m in mots]
+        mots = [m if m == "image" or m.startswith(("shot:", "image:", "jusqua:")) or mot_kinect(m) or mot_ecran(m) else radv.mot_manette(m) for m in mots]
     except ValueError as e:
-        raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>, vers:<nom>") from None
+        raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>, ecran:<x>,<y>=<RRGGBB>, vers:<nom>") from None
 
     if mort := arrete(d):      # sinon : 10 s d'attente de la manette, puis une cause qui n'en est pas une
         raise Refus(f"{mort} (xd log {abrege(d)}/dash.log ; relancer : xd jeu {c.tid} lance)")
@@ -550,6 +594,9 @@ def joue(c, mots, pause=0.5):
         elif (k := mot_kinect(m)):
             vide()
             joue_kinect(c, d, *k)
+        elif (points := mot_ecran(m)):
+            vide()
+            attend_ecran(c, points)
         elif m.startswith("jusqua:"):
             vide()
             bouton, _, motif = m[7:].partition(":")
