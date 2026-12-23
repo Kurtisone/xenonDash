@@ -2,6 +2,8 @@
 # Chaque parcours a été joué et la capture d'arrivée regardée ; `env` est ajouté à `lance` (diagnostics dont les motifs ont besoin).
 # `kinect` : enregistrement du capteur (work/kinect/) rejoué par `lance`, joueur piloté par main:, pose:, bouge: ; `curseur` : adresse du
 # curseur de la main (main: vise alors juste quelle que soit la posture). Un parcours peut en contenir un autre (vers:).
+# ecran:x,y=RRGGBB attend l'image (bouton actif, pas seulement affiché) : à préférer à wait:, qui dérape quand la machine est chargée ;
+# `joue ecran:x,y` sans couleur écrit celle lue, à relever sur deux captures espacées (un repère animé ne sert à rien).
 
 [4D5307DC]  # Crackdown
 env = ["DASH_NGPU_MEMLOG=1"]    # lignes `caches : N tampons` : > 99 = décor 3D affiché
@@ -19,8 +21,8 @@ curseur = "83A385E4"     # main droite, x et y dans [-1, 1]
 
 [4D5308ED.vers]
 # bouton de l'introduction, geste du Guide (bras gauche à 45°), écran « START »
-titre = "wait:55 main:790,530,5 wait:3 pose:0.05,-0.55,-0.03,0,0,0,-0.38,-0.38,-0.03 wait:6 pose:bas wait:36"
+titre = "ecran:425,500=0F090F+470,300=72991B main:790,530,5 ecran:446,360=749719 pose:0.05,-0.55,-0.03,0,0,0,-0.38,-0.38,-0.03 wait:6 pose:bas ecran:425,500=6A883B+1150,400=667D35"
 # START, « SIGN IN? » NO, FREE PLAY
-epreuves = "vers:titre main:640,500,5 wait:18 main:500,590,5 wait:4 main:672,360,5 wait:4"
+epreuves = "vers:titre main:640,500,5 ecran:470,560=231715+640,498=DFE0A9 main:500,590,5 ecran:1180,60=18131A+150,460=782771 main:672,360,5 ecran:1180,60=18141A+150,460=68A912"
 # Rallyball, « Treasure Chest », règles, « ROOM FOR TWO? » NO ; puis bouge:<s> pour jouer
-rallyball = "vers:epreuves main:672,360,5 wait:3 main:660,400,5 wait:35"
+rallyball = "vers:epreuves main:672,360,5 ecran:1220,130=171513+1120,640=191715 main:660,400,5 ecran:1060,330=161F1F+190,290=151D1E"
