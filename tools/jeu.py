@@ -89,22 +89,79 @@ def journal_de_jeu(c):
     return max(faits, key=os.path.getmtime) if faits else None
 
 
-def bilan_journal(chemin, n=8):
-    """Avertissements d'un journal de jeu réunis par motif, dernière cadence, appels de fonctions absentes."""
-    motifs, fps, absents = collections.Counter(), None, set()
+GPU_PERDU = re.compile(r"context is lost|CS has been (?:cancelled|rejected)|VK_ERROR_\w+|DEVICE_LOST|Not enough memory for command submission", re.I)
+
+
+def bilan_journal(chemin, n=8, code=(0x82000000, 0xA0000000)):
+    """(cadence, fonctions absentes, {adresse absurde: {lr}}, motifs) d'un journal de jeu, avertissements réunis par motif.
+
+    `code` : plage du jeu. Un appel au-dehors n'est pas une fonction oubliée du codegen mais un pointeur faux : objet non construit, table
+    virtuelle nulle, flottant pris pour une adresse ; `lr` désigne l'appelant à désassembler."""
+    motifs, fps, absents, absurdes = collections.Counter(), None, set(), {}
     exemple = {}
-    with open(chemin, encoding="utf-8", errors="replace") as f:
-        for l in f:
-            if m := re.search(r"native_gpu: ([\d.]+) FPS", l):
-                fps = float(m.group(1))
-            elif m := re.search(r"Unregistered call to 0x([0-9A-Fa-f]{8})", l):
-                absents.add(m.group(1).upper())
-            elif re.search(r"\[(warning|error|critical)\]", l) and "ALSA" not in l:
-                texte = re.sub(r"^(\[[^\]]*\] ?)+", "", l.strip())
-                cle = re.sub(r"0x[0-9A-Fa-f]+|\b[0-9A-Fa-f]{6,16}\b|\d+", "#", texte)
-                motifs[cle] += 1
-                exemple.setdefault(cle, texte[:200])
-    return fps, sorted(absents), [(k, exemple[c]) for c, k in motifs.most_common(n)]
+    for l in lignes(chemin):
+        if m := re.search(r"native_gpu: ([\d.]+) FPS", l):
+            fps = float(m.group(1))
+        elif m := re.search(r"Unregistered call to 0x([0-9A-Fa-f]{8})(?: \(lr=0x([0-9A-Fa-f]{8}))?", l):
+            if code[0] <= int(m[1], 16) < code[1] and not int(m[1], 16) & 3:
+                absents.add(m[1].upper())
+            else:
+                absurdes.setdefault(m[1].upper(), set()).add((m[2] or "?").upper())
+        elif re.search(r"\[(warning|error|critical)\]", l) and "ALSA" not in l:
+            texte = re.sub(r"^(\[[^\]]*\] ?)+", "", l.strip())
+            cle = re.sub(r"0x[0-9A-Fa-f]+|\b[0-9A-Fa-f]{6,16}\b|\d+", "#", texte)
+            motifs[cle] += 1
+            exemple.setdefault(cle, texte[:200])
+    return fps, sorted(absents), absurdes, [(k, exemple[c]) for c, k in motifs.most_common(n)]
+
+
+def sante(d):
+    """Lignes d'alerte d'une session : GPU perdu ou à court de mémoire (sortie du pilote), partie coupée par le garde-fou."""
+    out, vus = [], collections.Counter()
+    for f in ("out.log", "dash.log"):
+        for l in lignes(os.path.join(d, f)):
+            if m := GPU_PERDU.search(l):
+                vus[m[0]] += 1
+    if vus:
+        out.append("⚠ GPU perdu ou à court de mémoire : " + ", ".join(f"{k} x {m}" for m, k in vus.most_common(4)) + "  (suivre : --env DASH_NGPU_MEMLOG=1)")
+    out += [f"⚠ {l.strip()}" for l in lignes(os.path.join(d, "garde.txt"))]
+    return out
+
+
+def memoire_gpu():
+    """(VRAM, GTT, GTT totale) en Mo d'après amdgpu, ou None (autre pilote)."""
+    for base in sorted(glob.glob("/sys/class/drm/card*/device/mem_info_gtt_used")):
+        d = os.path.dirname(base)
+        try:
+            return tuple(int(open(os.path.join(d, f"mem_info_{n}")).read()) >> 20 for n in ("vram_used", "gtt_used", "gtt_total"))
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def garde(session, limite, pas=1.0):
+    """Processus détaché de `lance` : coupe la session si la mémoire GPU dépasse `limite` Mo (au-delà la machine entière se fige),
+    puis s'arrête avec elle. Écrit la raison dans garde.txt, que `etat`, `joue` et `image` montrent."""
+    st = cibles.lit_json(os.path.join(session, "radv-session.json"))
+    # `rt` est propre à cette session : une suivante du même nom a un autre dossier, et son propre garde-fou
+    while st and os.path.isdir(st["rt"]) and any(os.path.exists(f"/proc/{p}") for p in st["pids"]):
+        g = memoire_gpu()
+        if g is None:
+            return 0
+        if g[1] > limite:
+            with open(os.path.join(session, "garde.txt"), "w", encoding="utf-8") as f:
+                f.write(f"partie coupée : mémoire GPU à {g[1]} Mo, limite {limite} Mo (XD_GPU_MAX_MO pour la changer)\n")
+            return sess("stop", os.path.basename(session)).returncode
+        time.sleep(pas)
+    return 0
+
+
+def plage_code(c):
+    """[début, fin[ du jeu, lue dans le code généré ; à défaut toute la zone des exécutables."""
+    try:
+        return cibles.plage(c) if c.gen else (0x82000000, 0xA0000000)
+    except (OSError, cibles.Introuvable):
+        return 0x82000000, 0xA0000000
 
 
 def etape(c):
@@ -171,10 +228,16 @@ def etat(c):
             print(f"  journal {abrege(echec['log'])}")
     j = journal_de_jeu(c)
     if j:
-        fps, absents, motifs = bilan_journal(j)
+        fps, absents, absurdes, motifs = bilan_journal(j, code=plage_code(c))
         print(f"  dernière partie {time.strftime('%d/%m %H:%M', time.localtime(os.path.getmtime(j)))} ({abrege(j)})" + (f" : {fps} images/s" if fps else ""))
         if absents:
             print(f"    {len(absents)} fonction(s) absente(s) : {' '.join(absents[:8])}  (déclarées au prochain lancement par le Dashboard)")
+        for l in sante(os.path.dirname(j)):
+            print(f"    {l}")
+        if absurdes:
+            lrs = sorted({x for v in absurdes.values() for x in v})
+            print(f"    appels vers {len(absurdes)} adresse(s) hors du code ({' '.join(sorted(absurdes)[:6])}), appelants {' '.join(lrs[:6])}  "
+                  f"(xd desasm {c.tid} {lrs[0]} --ou)")
         for k, l in motifs:
             print(f"    {k} x {l}")
     fait = bool(ok) and not echec
@@ -273,8 +336,15 @@ def lance(c, env, neuf, installe):
     d = dossier_session(c)
     opts = [f"XDG_DATA_HOME={ISOLE}", "MESA_VK_WSI_PRESENT_MODE=mailbox", "DASH_NGPU_GPUPROF=1", f"DASH_NGPU_RESOLVEDUMP_FILE={d}/image.demande",
             f"DASH_NGPU_RESOLVEDUMP_DIR={d}/image", "DASH_NGPU_RESOLVEDUMP_RAW=1", "DASH_NGPU_DRAWTEX=1000000"] + env
+    if os.path.isdir(d) and os.path.exists(os.path.join(d, "garde.txt")):
+        os.remove(os.path.join(d, "garde.txt"))
     r = sess("start", os.path.basename(d), "--data", donnees(neuf), "--jeu", exe, *[x for e in opts for x in ("--env", e)])
     if r.returncode == 0:
+        g = memoire_gpu()
+        if g:       # réglable : une construction du Dashboard en parallèle ne prend pas de mémoire GPU, un autre jeu si
+            limite = os.environ.get("XD_GPU_MAX_MO") or str(min(6000, g[2] // 2))
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--garde", d, limite], cwd=RACINE, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(f"journaux {abrege(d)}/{{dash,out}}.log ; suite : xd jeu {c.tid} joue a wait:2 shot:menu | image | fin")
     return r.returncode
 
@@ -318,7 +388,18 @@ def joue(c, mots, pause=0.5):
         else:
             attente.append(m)
     vide()
+    bilan(d)
     return 0
+
+
+def bilan(d):
+    """Une ligne après chaque suite : cadence, mémoire GPU, alertes. Un journal muet et une image figée se ressemblent."""
+    fps = None
+    for l in lignes(os.path.join(d, "dash.log")):
+        if m := re.search(r"native_gpu: ([\d.]+) FPS", l):
+            fps = m[1]
+    g = memoire_gpu()
+    print(" ; ".join([f"{fps or '?'} images/s"] + ([f"mémoire GPU {g[0] + g[1]} Mo"] if g else []) + sante(d)))
 
 
 def lignes(chemin):
@@ -374,6 +455,23 @@ def passes(journal, image):
     return out
 
 
+def resume_passes(texte, maxi=40):
+    """Une ligne par résolution, avec les dessins qui la précèdent ; les lignes de dessins restent dans le fichier (plus de 100 par image)."""
+    out, n, sommets = [], 0, 0
+    for l in texte:
+        if m := re.match(r"\s+(\d+) dessins +(\d+) sommets", l):
+            n, sommets = n + int(m[1]), sommets + int(m[2])
+        else:
+            out.append(f"{l}  ← {n} dessins, {sommets} sommets")
+            n = sommets = 0
+    if n:
+        out.append(f"après la dernière résolution : {n} dessins, {sommets} sommets")
+    if len(out) > maxi:
+        gardes = [i for i, l in enumerate(out) if "⚠" in l or i < maxi // 2 or i >= len(out) - maxi // 2]
+        out = [out[i] for i in gardes] + [f"… {len(out) - len(gardes)} autres résolutions"]
+    return out
+
+
 def image(c, nom="image"):
     """Vide l'image suivante : planche de toutes les résolutions, passes dans l'ordre, NaN et négatifs, temps GPU des plus chers."""
     import framecmp
@@ -415,7 +513,7 @@ def image(c, nom="image"):
         texte.append(f"[{len(vues)}] {p[1]} moyenne {p[2]}{alerte}")
     with open(os.path.join(d, f"{nom}-passes.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(texte) + "\n")
-    print("\n".join(texte[:90]) + (f"\n  … {len(texte) - 90} lignes : {abrege(d)}/{nom}-passes.txt" if len(texte) > 90 else ""))
+    print("\n".join(resume_passes(texte)) + f"\n  détail des dessins : {abrege(d)}/{nom}-passes.txt")
     cadence = [l.rstrip() for l in lignes(journal) if l.startswith("[gpuprof]")]
     total = [i for i, l in enumerate(cadence) if "GPU total" in l]
     if total:
@@ -496,3 +594,7 @@ def commande(args, env=(), neuf=False, installe=False, options=()):
     if action == "fin":
         return sess("stop", os.path.basename(dossier_session(c))).returncode
     raise Refus(f"action « {action} » inconnue : etat construit lance joue image shader fin")
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--garde"]:
+    sys.exit(garde(sys.argv[2], int(sys.argv[3])))

@@ -851,13 +851,15 @@ def main():
     p.add_argument("--vs", metavar="CIBLE:QUOI", help="différences avec une autre fonction, décalages compris")
     p.add_argument("-n", type=int, default=120, help="lignes par fonction (défaut 120, 0 = tout)")
     p = cmd("jeu", c_jeu, "jeux recompilés : état en un appel, construction isolée, session RADV pilotée, analyse d'une image entière")
-    p.add_argument("args", nargs="*", metavar="jeu [etat|construit|lance|joue|image|fin] …", help="sans argument : liste ; jeu = TitleID, mot du nom, initiales, dossier ou image")
+    p.add_argument("args", nargs="*", metavar="jeu [etat|construit|lance|joue|image|shader|fin] …", help="sans argument : liste ; jeu = TitleID, mot du nom, initiales, dossier ou image")
     p.add_argument("--env", action="append", default=[], help="lance : K=V pour le jeu")
     p.add_argument("--neuf", action="store_true", help="lance : données de XAM recopiées (sinon sauvegardes des essais gardées)")
     p.add_argument("--installe", action="store_true", help="lance : exécutable de l'utilisateur, témoin « avant » (données isolées)")
     p.set_defaults(extra=[], reste="extra")
     p.epilog = ("construit : toute autre option va à recipe_build.py (--force, --generic, --jobs N). joue : mots de radv.py sess pad (a, b:0.5, "
-                "wait:2, axis:rt:32767) + shot:<nom> image[:<nom>] jusqua:[bouton:]<RE du journal>.")
+                "wait:2, axis:rt:32767) + shot:<nom> image[:<nom>] jusqua:[bouton:]<RE du journal>. image : planche <nom>-passes.png, dessins de "
+                "chaque passe dans <nom>-passes.txt. shader : <clé vs/ps d'une passe>… → sa traduction, sans l'en-tête commun. lance : partie coupée "
+                "si la mémoire GPU dépasse XD_GPU_MAX_MO (défaut 6000) ; `fin` avant un nouveau `lance`.")
     p = cmd("attend", c_attend, "attente bornée : motif dans un journal et/ou fin d'un processus (0 vu, 1 délai, 3 mort sans le motif)")
     p.add_argument("fichier", nargs="?")
     p.add_argument("motif", nargs="?")

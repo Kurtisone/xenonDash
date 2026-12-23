@@ -163,6 +163,45 @@ class MicrocodeBrut(unittest.TestCase):
         self.assertEqual(c[-36:], self.PS)
         self.assertEqual(ss.synthetic_container(True, self.PS)[3] & 1, 1)
 
+    def test_operation_inexistante(self):
+        """Une instruction ALU dont l'opération n'existe pas trahit des données prises pour un microcode."""
+        faux = bytearray(self.PS)
+        faux[12] = 0xFC                                            # opération scalaire 63
+        self.assertEqual(ss.raw_microcode(bytes(faux) + b"\xff" * 64), [])
+
+    def test_microcode_coherent(self):
+        self.assertTrue(ss.microcode_ok(self.PS))
+        for faux in (b"", self.PS[:-4], self.PS[:12], bytes(36), self.PS[12:] + self.PS[:12]):       # vide, coupé, exec hors du code, sans fin
+            self.assertFalse(ss.microcode_ok(faux), faux.hex())
+
+    def eclates(self, n, align):
+        """n en-têtes à la suite, puis leurs parties physiques ailleurs, alignées sur `align` et de tailles différentes."""
+        entier = ss.synthetic_container(False, self.PS)
+        v = struct.unpack_from(">I", entier, 4)[0]
+        entetes, corps = bytearray(), bytearray()
+        for k in range(n):
+            tete = bytearray(entier[:v])
+            struct.pack_into(">I", tete, 8, 36 + 4 * k)
+            entetes += tete
+            corps += b"\xaa" * (-len(corps) % align) + self.PS + b"\xaa" * (4 * k)
+        debut = 1024
+        return bytes(entetes) + b"\xaa" * (debut - len(entetes)) + bytes(corps), v, debut
+
+    def test_conteneurs_eclates(self):
+        for align in (4, 32):
+            buf, v, debut = self.eclates(5, align)
+            orphelins = [(k * v, v, 36 + 4 * k) for k in range(5)]
+            trouves = ss.split_containers(buf, orphelins)
+            attendus, at = {}, 0
+            for k in range(5):
+                attendus[k * v] = debut + at
+                at = (at + 36 + 4 * k + align - 1) // align * align
+            self.assertEqual(trouves, attendus, align)
+
+    def test_conteneurs_eclates_sans_corps(self):
+        buf, v, debut = self.eclates(5, 4)
+        self.assertEqual(ss.split_containers(buf[:debut] + b"\xaa" * 512, [(k * v, v, 36 + 4 * k) for k in range(5)]), {})
+
     def test_conteneur_de_debogage(self):
         """0x102A1110 (bibliothèque NUI d'un jeu Kinect) : lu comme un conteneur, sorti sous la marque 1100, et préféré à son microcode brut."""
         c = bytearray(ss.synthetic_container(False, self.PS))
