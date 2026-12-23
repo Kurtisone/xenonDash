@@ -161,6 +161,8 @@ if(TARGET dash_xam)
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xam_patch/xam_fiber_switch.cpp)
     # Notifications de XAM que le Dashboard attend sur le HLE (navigation vers les bibliothèques du Guide).
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xam_patch/xam_notify_patch.cpp)
+    # Police de XAM contenant le glyphe Gamerscore (« <score> G » du Guide et des succès).
+    target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xam_patch/xam_font_patch.cpp)
 endif()
 
 # Code partagé entre versions (bibliothèque OBJECT : tous les hooks sont liés)

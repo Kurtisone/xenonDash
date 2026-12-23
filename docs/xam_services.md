@@ -64,6 +64,7 @@ Measured: Dashboard boot 90 s `--log_level=trace` no sensor → Welcome ✓; Hub
 
 ### Fonts: `.xttp1` (measured 16/12)
 
+- XAM typeface = `sub_8189C918` (path in r3; region ≠ 258 → JKLatin, which lacks U+E00A = Gamerscore glyph written `L"%u %lc"` `817E90A0` by `sub_818F8CF0`) → `src_xam_patch/xam_font_patch.cpp` (23/12): SCLatin if `media:\XenonSCLatin.xtt`; its `.xttp1/2` (never imported) or none. `DASH_FONT_PATCH=0` off.
 - XAM `sub_8189C980` (`8189CBC0` picks base `sub_8189C918`): patch path from `u16 [XboxHardwareInfo+14]` = `BldrFlags` (import slot `817E0460`): bit `0x1000` → `file://media:/Xenon{C,JK,SC}Latin.xttp1`, `0x2000` → `.xttp2`, none → base `.xtt` only. Loader `sub_8196CEF0` (`xttf` magic, 280 B header). Same bits pick `p1/p2` module-path suffixes (`81869E60`, `818DDBF8`, partition `20352400`).
 - Runtime left BldrFlags = 0 → patch never applied. `FixKernelVariables` now sets `0x1000` if `flash/XenonCLatin.xttp1` exists; `DASH_BLDR_FLAGS=<hex>` forces (0 = off). Real value of a console ?
 - Effect (Guide, capture): text wider (`Xbox Guide` 121 → 133 px), 1-2 px lower. Dashboard UI itself unchanged (own typefaces `media:/Xenon*Latin.xtt`, `dash_font_patch.cpp`; dash `dvdmedia:` DVD scenes also read `.xttp1/2`). Corrupted `.xttp` w/o flag: no effect.
