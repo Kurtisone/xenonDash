@@ -2764,6 +2764,7 @@ void Renderer::Draw(const DrawCall& call) {
   auto& packed = vertexLayout.packed;
   bool& packedNormals = vertexLayout.packed_normals;
   bool& halfNormals = vertexLayout.half_normals;
+  bool& byteNormals = vertexLayout.byte_normals;
   if (freshLayout) for (const Shader::Element& element : vs->elements) {
     // D3D relinks the vertex fetches it loads: registers may move between
     // fetch instructions, and swizzles change (x and y swapped for its 16-bit
@@ -2843,8 +2844,12 @@ void Renderer::Draw(const DrawCall& call) {
     }
     if (!fetchesData) continue;
     const bool raw = IsRawUsage(element.usage);
-    const RenderFormat format = raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
-    if (raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) packedNormals = true;
+    // Octets entiers 0..255 (num_format 1) : le shader fait lui-meme * 1/127.5 - 1 (Unreal Engine 3), composante w comprise (signe de la binormale).
+    // Ramenes a 0..1 comme les fractions, toutes les normales valaient (-1 -1 -1).
+    const bool bytes = raw && fetch.format == xenos::k_8_8_8_8 && fetch.is_integer && !fetch.is_signed;
+    const RenderFormat format = bytes ? RenderFormat::R8G8B8A8_UINT : raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
+    if (bytes) byteNormals = true;
+    else if (raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) packedNormals = true;
     if (raw && (fetch.format == xenos::k_16_16_FLOAT || fetch.format == xenos::k_16_16_16_16_FLOAT)) {
       halfNormals = true;
     }
@@ -2866,7 +2871,7 @@ void Renderer::Draw(const DrawCall& call) {
       narrowed.emplace_back();
       packed.emplace_back();
     }
-    if (raw && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) {
+    if (raw && !bytes && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) {
       // bit 0 : signe ; bit 1 : source 2_10_10_10 (10 bits par composante, alpha 2 bits ignore) au lieu de 8_8_8_8
       packed[slot].emplace_back(uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | (fetch.format == xenos::k_2_10_10_10 ? 2u : 0u));
     }
@@ -2881,7 +2886,7 @@ void Renderer::Draw(const DrawCall& call) {
                                                                               : 0;
       if (components) rectFloats[slot].emplace_back(uint32_t(fetch.offset * 4), components);
     }
-    if (static const bool swizzleFix = [] { const char* e = getenv("DASH_NGPU_NOVTXSWZ"); return !(e && e[0] == '1'); }(); swizzleFix && !raw &&
+    if (static const bool swizzleFix = [] { const char* e = getenv("DASH_NGPU_NOVTXSWZ"); return !(e && e[0] == '1'); }(); swizzleFix && (!raw || bytes) &&
         fetch.format == xenos::k_8_8_8_8 && !element.indexed) {
       const uint32_t runtimeSwizzle = xenos::LoadBE32(microcode + at + 4) & 0xFFF, containerSwizzle = uint32_t(element.dst_swizzle) & 0xFFF;
       uint32_t source[4] = {7, 7, 7, 7};
@@ -2912,6 +2917,7 @@ void Renderer::Draw(const DrawCall& call) {
     }
     inputElements.emplace_back("", 0, uint32_t(location), format, slot, uint32_t(fetch.offset * 4));
   }
+  if (freshLayout && byteNormals && (packedNormals || halfNormals)) ++stats_["vertex normals: integer bytes mixed with another format"];
   vertexLayout.valid = true;
   vertexLayout.slot_layouts.resize(slotFetch.size());
   std::vector<RenderVertexBufferView>& vertexViews = vertex_views_;
@@ -3583,6 +3589,7 @@ void Renderer::Draw(const DrawCall& call) {
   RenderBlendDesc& blend = desc.renderTargetBlend[0];
   uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
   if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
+  if (byteNormals) specConstants |= 1 << 6;          // SPEC_CONSTANT_BYTE_NORMAL
   // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais ... 6 >=, 7 toujours). Le shader ne sait que clip(a - ref),
   // soit >= ; toujours : aucun test (dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7).
   const uint32_t alphaFunc = colorControl & 7;

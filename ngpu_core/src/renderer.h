@@ -502,7 +502,7 @@ class Renderer {
   uint64_t last_color_key_ = 0, last_depth_key_ = 0;
   // Per-draw work done once. Each compares what it depends on with the last draw.
   struct VertexLayout {
-    bool valid = false, packed_normals = false, half_normals = false;
+    bool valid = false, packed_normals = false, half_normals = false, byte_normals = false;
     std::vector<plume::RenderInputElement> elements;
     std::vector<plume::RenderInputSlot> slots;
     std::vector<uint32_t> slot_fetch;

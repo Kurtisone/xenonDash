@@ -395,11 +395,20 @@ def containers(buf):
         size = vsize + psize
         # bit 0 : vertex shader ; bit 4 : informations de debogage (chemin du .updb), meme disposition (bibliotheque NUI des jeux Kinect)
         if (flags & 0xFFFFFFEE == 0x102A1100 and 0 < size <= n - i and size < 0x400000
-                and 0x24 in struct.unpack_from(">III", buf, i + 12)):
+                and (0x24 in struct.unpack_from(">III", buf, i + 12) or bare_container(buf, i, vsize, psize))):
             yield i, bytes(buf[i:i + size])
             i += size
         else:
             i += 1
+
+
+def bare_container(buf, i, vsize, psize):
+    """Conteneur sans table de constantes ni de definitions (petits pixel shaders d'effets d'Unreal) : ces champs sont nuls, le shader suit
+    l'en-tete (0x24) et son microcode tient dans la partie physique."""
+    if vsize < 0x2C or struct.unpack_from(">IIII", buf, i + 12) != (0, 0, 0, 0x24):
+        return False
+    start, size = struct.unpack_from(">II", buf, i + 0x24)
+    return 0 < size and size % 12 == 0 and start + size <= psize
 
 
 def complete_container(data):

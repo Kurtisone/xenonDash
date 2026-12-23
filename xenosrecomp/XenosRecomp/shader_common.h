@@ -5,6 +5,8 @@
 #define SPEC_CONSTANT_ALPHA_TEST        (1 << 1)
 // Normals, tangents and binormals fetched as half floats (raw 16-bit values).
 #define SPEC_CONSTANT_HALF_NORMAL       (1 << 5)
+// Same, fetched as integer bytes (0 to 255, not normalized): the shader scales them itself (Unreal Engine 3: * 1/127.5 - 1).
+#define SPEC_CONSTANT_BYTE_NORMAL       (1 << 6)
 
 #ifdef UNLEASHED_RECOMP
     #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
@@ -432,6 +434,10 @@ float4 tfetchR11G11B10(uint4 value)
     else if (g_SpecConstants() & SPEC_CONSTANT_HALF_NORMAL)
     {
         return f16tof32(value);
+    }
+    else if (g_SpecConstants() & SPEC_CONSTANT_BYTE_NORMAL)
+    {
+        return float4(value);
     }
     else
     {

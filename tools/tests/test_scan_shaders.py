@@ -183,6 +183,18 @@ class MicrocodeBrut(unittest.TestCase):
             with open(os.path.join(sortie, noms[0]), "rb") as f:
                 self.assertEqual(f.read(4), bytes.fromhex("102a1100"))
 
+    def test_conteneur_sans_table_de_constantes(self):
+        """Petits pixel shaders d'effets d'Unreal : champs des tables nuls, shader juste après l'en-tête ; un faux en-tête reste refusé."""
+        vsize = 0x24 + 24 + 28
+        c = struct.pack(">9I", 0x102A1100, vsize, len(self.PS), 0, 0, 0, 0x24, 0, 0) + struct.pack(">6I", 0, len(self.PS), 0x10000500, 8, 0, 0)
+        c += bytes(vsize - len(c)) + self.PS
+        self.assertEqual(list(ss.containers(b"\1" * 7 + c + b"\2" * 9)), [(7, c)])
+        self.assertEqual(ss.container_microcode(c), self.PS)
+        for debut, taille in ((0, 0), (0, len(self.PS) + 12), (12, len(self.PS)), (0, len(self.PS) - 4)):
+            faux = bytearray(c)
+            struct.pack_into(">II", faux, 0x24, debut, taille)
+            self.assertEqual(list(ss.containers(bytes(faux))), [], (debut, taille))
+
 
 if __name__ == "__main__":
     unittest.main()
