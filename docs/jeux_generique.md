@@ -2,7 +2,7 @@
 
 ## Generic (no recipe)
 
-`games/_generic/native/gpu_stream.h`: walk of PM4 packets + microcode control flow, runtime-free (`front.cpp`, `pm4_reader.cpp`, `tools/tests/test_gpu_stream.py`).
+`games/_generic/native/gpu_stream.h`: walk of PM4 packets + microcode control flow + last vertex shader load, runtime-free (`front.cpp`, `pm4_reader.cpp`, `tools/tests/test_gpu_stream.py`).
 Fusion / Trials (PM4 reader, `XD_GPU_SINK`, race, hand-over, XBLA refusal) → `jeux_fusion.md`.
 
 Recipe if XEX locked, else `games/_generic/` (`--generic`, `XD_GENERIC=1`; `XD_MIN_DISK_GB`). scaffold (`d3d_match.py` → `gen/`), codegen (`codegen_loop.py`), shaders (`_generic/tools/scan_shaders.py`), compile (stubs for unknown imports). `identify`: `mode supported reason xdk static_libraries d3d{found,missing,weak,offsets,layout,optional_missing,offset_sources} extra_modules generic_supported/reason`.
@@ -55,7 +55,7 @@ Precompiled command buffers (Crackdown world geometry) ✓:
 - Static environment = D3D command buffers built offline, read from the data files, replayed by `RunCommandBuffer` 826C3750 (device, cmdbuf, predication select; sole call 823B3FE8 in `sub_823B3328`). ✗ Begin/EndCommandBuffer. Header relocated in place: `sub_823BD140` → 826C4148, 826C3D90 (surfaces fix-up); 826C4030 = texture fix-up `?`.
 - Role `RunCommandBufferSync` (optional; ⚠ KA's `RunCommandBuffer` = other signature: device, token, cmdbuf, select) → hook calls `XdFrontReplayCommandBuffer` (`front.cpp`) before the original: `nui_commands.cpp` interpreter on a copy of the device's current state, `RecordHost::Draw` records into the current frame (`records_only`: ✗ EDRAM copy, export, renderer access).
 - ⚠ Segment pairs at cmdbuf+0x74: {address, size} in XDK 4802, {size, address} in NUI/13604 → `Host::segment_address_first`. Wrong order = 0 draws, black screen, ~30 buffers/s.
-- Measured in the Agency hall: 1 segment per buffer, 1.7 draws, 0 unknown shader, 0 skipped; 23-30 FPS on RENOIR, 1.0-1.3 GB GPU memory. `DASH_NGPU_NUICMDLOG=1` (totals every 2 000 buffers), `DASH_NGPU_NUICMDAT=n` (full trace of the nth).
+- Measured in the Agency hall: 1 segment per buffer, 1.7 draws, 0 unknown shader, 0 skipped; 1.0-1.3 GB GPU memory. `DASH_NGPU_NUICMDLOG=1` (totals every 2 000 buffers), `DASH_NGPU_NUICMDAT=n` (full trace of the nth).
 - ⚠ Not handled: draw whose vertex shader was set by the game before the buffer (counted `shader interne`, reported once per buffer).
 - Look-alikes `?` (score < 0.7, ✗ hooked): Skate 82CD3790, KA 82C26A60.
 
@@ -65,10 +65,16 @@ Guest writes SignalState itself (cause of the calls into nowhere) ✓ 23/12:
 - Fix: `Event::ShareGuestSignal` = the word of the guest header is part of the host event (Set/Reset/wait write it, 0 = not signaled); events by pointer and by handle. Same sequence, old / new runtime: 2 runs each, 6-7 / 0 `Unregistered call`. ⚠ semaphores, timers, mutants: header still not kept up to date.
 - Same idiom in any XDK title and in recompiled XAM/Dashboard code.
 
+Vertex shader patched by D3D after creation (cause of the invisible Bink videos) ✓ 23/12:
+- D3D rewrites the `vfetch` of a vertex shader at draw time (declaration, strides). `GpuLoadShaders` (Crackdown `sub_826C6C48`, called by every draw function): `sub_826C6B00` patches the object in place when the GPU is past its last fence; `sub_826C68E0` writes a patched copy into the command buffer (`IM_LOAD_IMMEDIATE`, header `C0002B00 | (n+1)<<16`, 0, n, n words) and leaves the object unpatched (vertex `format 0`) — taken when VS outputs ≠ PS inputs (`[vs+…+20] ^ [ps+…+20]`, low 19 bits; exports relinked by `sub_826C67A0`).
+- Fix: `LastVertexShaderLoad` (`gpu_stream.h`) reads back what the draw just wrote before the cursor `device+48` (same offset XDK 4802, 11775, 8276); an inline load replaces the object's microcode for that draw. Log: `charge en ligne dans le flux`.
+- Verified on captures: Microsoft Game Studios logo, boot sphere, intro. ⚠ `nui_commands.cpp` replay still skips draws whose shader comes from `IM_LOAD_IMMEDIATE` (counter `immediate`) `?`.
+
 Rendering facts common to generic games:
+- Renderer thread = limit of heavy scenes (Crackdown hall, 2 300 draws). 23/12: per-draw statistics timers used `steady_clock` = system call on a machine without TSC (`hpet`, 1.2 µs × 16 000/frame) → `StatClock` (`ngpu_core/src/stat_clock.h`): 34 → 22 ms/frame, 28.5 → 32.1 FPS (= the game's own pace). `?` Deck (TSC: small gain expected). Next cost: 4 KB constant compare/copy per draw (14 % of user time). Measure: `tools/xd jeu <jeu> profil`, `DASH_NGPU_DIAG=1`.
 - Shaders always translated with the native extension (`XENOS_RECOMP_NGPU`); `XD_NGPU_SHADERS=0` = without, to compare. `tools/xd jeu <jeu> shader <key>` = HLSL of one.
 - Conditional surveys (`PA_SC_VIZ_QUERY` 0x2293) ✗ computed: everything drawn.
 - XDK 8276 (Trials HD): `RB_COPY_DEST_INFO` = 0 at `Resolve` → format of the destination texture's fetch constant.
 - `XD_D3D_READBACK_MAX` (4096 texels, 0 = none): small resolved textures copied back to guest memory for the CPU.
 
-Other open (Crackdown): intro video black; save write ✗ seen; textures `dimension 1` skipped, vertex elements `format 0` (usages 0, 5, 10) `?`.
+Other open (Crackdown): save write ✗ seen; textures `dimension 1` skipped; vertex element usage 5 `format 7 integer` `?`; `ObDereferenceObject(3032B000)` stale header (handle of type 3) `?`; `XConfig` category 5 ✗.
