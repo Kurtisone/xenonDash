@@ -10,6 +10,8 @@
 #include <optional>
 #include "renderer.h"
 
+#include "stat_clock.h"
+
 #include <string_view>
 #include <set>
 #include <tuple>
@@ -986,9 +988,9 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
   }
   struct BufferTimer {
     Renderer* renderer;
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    StatClock::time_point start = StatClock::now();
     ~BufferTimer() {
-      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      const double ms = StatClock::MsSince(start);
       renderer->timings_.buffer_ms += ms;
       renderer->buffer_frame_ms_ += ms;
     }
@@ -1148,7 +1150,7 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
 }
 
 uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const {
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto t0 = StatClock::now();
   // Grandes textures : empreinte par quarts en parallèle puis empreinte des quatre (comparée seulement à elle-même).
   const auto content = [&](const uint8_t* p) -> uint64_t {
     if (byte_size < 131072) return XXH3_64bits(p, byte_size);
@@ -1161,7 +1163,7 @@ uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byt
   };
   uint64_t hash = content(physical_ + (t.address & 0x1FFFFFFF));
   if (t.mip_address) hash ^= content(physical_ + (t.mip_address & 0x1FFFFFFF));
-  const_cast<Renderer*>(this)->tex_hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  const_cast<Renderer*>(this)->tex_hash_ms += StatClock::MsSince(t0);
   return hash;
 }
 
@@ -1511,8 +1513,8 @@ Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t,
 Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   struct Timer {
     Renderer& r;
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    ~Timer() { r.guest_texture_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+    StatClock::time_point t0 = StatClock::now();
+    ~Timer() { r.guest_texture_ms += StatClock::MsSince(t0); }
   } timer{*this};
   // 1D plus large qu'une image hote (16384) : repliee en k rangees contigues de W/k texels (W/k multiple de 32 = pas lineaire
   // exact), lue par tfetch1D de XenosRecomp (indice de texel = u * largeur * hauteur). Trame de profondeur brute de dashnui :
@@ -1652,8 +1654,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   tex_upload_bytes += byteSize;
   struct UntileTimer {
     Renderer& r;
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    ~UntileTimer() { r.tex_untile_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+    StatClock::time_point t0 = StatClock::now();
+    ~UntileTimer() { r.tex_untile_ms += StatClock::MsSince(t0); }
   } untile_timer{*this};
   // The mip chain lives elsewhere and fits in the size of level 0.
   if (watcher_) {
@@ -2293,8 +2295,8 @@ bool Renderer::AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32
 void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth) {
   struct Timer {
     Renderer& r;
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    ~Timer() { r.alias_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+    StatClock::time_point t0 = StatClock::now();
+    ~Timer() { r.alias_ms += StatClock::MsSince(t0); }
   } timer{*this};
   const uint32_t tile = state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF;
   const Texture* owner = edram_owners_[tile];

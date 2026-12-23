@@ -20,6 +20,7 @@
 
 #include "device_layout.h"
 #include "parallel.h"
+#include "stat_clock.h"
 
 namespace native_gpu::nui {
 namespace {
@@ -931,9 +932,9 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
                  Be32(f + 8), Be32(f + 24), Be32(f + 28), st.Reg(0x210F), st.Reg(0x2110), st.Reg(0x2200), st.Reg(0x2104),
                  st.Reg(0x2201), st.Reg(0x2205), st.Reg(0x2206), st.Reg(0x2111), st.Reg(0x2112), st.Reg(0x2113), st.Reg(0x2114), st.Reg(0x210D), st.Reg(0x2002));
   }
-  const auto d0 = std::chrono::steady_clock::now();
+  const auto d0 = StatClock::now();
   t_host->Draw(vs, has_ps ? &ps : nullptr, x.state, src);
-  g_costs.draw_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - d0).count();
+  g_costs.draw_ms += StatClock::MsSince(d0);
   if (x.trace_copies && mode == 4) {
     static const bool after = std::getenv("DASH_NGPU_NUIDRAWREAD") != nullptr;  // diagnostic : cible relue apres chaque dessin trace
     if (after)
