@@ -33,8 +33,9 @@ Decoder (`82F54BC0`, role `CriMvDecodeFrame` `82F55B50`): +60 queue, +80 referen
 
 ## Bench results (RADV Renoir under `tools/radv.py`, steered sensor, 23/12)
 
-- Finished: Rallyball (58, bronze), Reflex Ridge « Cruiser » (77, bronze), River Rush « Bouncing Brook » (12, bronze). Adventures: intro video + 1st challenge starts.
-- Skeletons seen by the game: ~18 new/s in River Rush (13.5 before `split_draws`), up to 25 in menus; ~43 FPS in River Rush. ✗ real sensor, ✗ Deck.
+- 5 activities played to the end by random arm/body moves (captures looked at): Rallyball (76, silver), Reflex Ridge (162, bronze, results screen), River Rush (12, bronze), 20,000 Leaks (54, bronze), Space Pop (127). Adventures: intro video + 1st challenge starts.
+- FPS: Rallyball, Space Pop, Reflex Ridge 49-60; 20,000 Leaks 47-49; River Rush ~43.
+- Skeletons seen by the game: 16-20 new/s in levels (River Rush 13.5 before `split_draws`), 28 with nobody tracked. ✗ real sensor, ✗ Deck.
 - Storage: `XamShowNuiDeviceSelectorUI` (ord. 1136) answers device 1 at once. ~2 sessions in 40: « NO STORAGE DEVICE » box, YES fails again; cause ? → log `[stockage]` (arguments, return, result, extended error).
 
 ## UE3 in memory (reading objects/scripts)

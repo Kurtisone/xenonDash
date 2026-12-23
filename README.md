@@ -41,7 +41,7 @@ quand vous le quittez. Un jeu non rendu nativement est refusé avec une explicat
 | Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
 | Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
-| Jeux : Skate | fonctionne ; Kinect Adventures! : jouable au banc avec un capteur simulé (trois activités terminées : Rallyball, Reflex Ridge, River Rush), à confirmer avec un vrai capteur et sur Steam Deck ; Trials Fusion : expérimental (la course s'affiche au banc ; rendu encore incomplet et cadence basse ; à confirmer sur Steam Deck) |
+| Jeux : Skate | fonctionne ; Kinect Adventures! : jouable au banc avec un joueur simulé (les cinq activités), à confirmer avec un vrai capteur et sur Steam Deck ; Trials Fusion : expérimental (la course s'affiche au banc ; rendu encore incomplet et cadence basse ; à confirmer sur Steam Deck) |
 | Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770) et Metro (17559) | indisponibles ; non prioritaires |
 
 ## Contrôles
