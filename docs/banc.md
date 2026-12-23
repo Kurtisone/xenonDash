@@ -46,7 +46,7 @@ Steered player in a game (23/12, `games/_generic/native/nui_front.cpp`): `DASH_K
 - Heaps `8…`/`9…` = 2 views (`RT_ALIAS_XEX_HEAPS=1`); `function_table_base` without physical overlap.
 - `--data`: copy of `work/banc/refs/2.0.13604.0/donnees` mandatory (snapshot damaged 26/11).
 - `banc.py` sets `DASH_FIRSTUSE=0` (snapshots have no first-use settings); `premiere` sets 1. After a relaunch the new dash has another PID (`banc_suite.vivant`, `banc.py stop` handles it). A stored 7/`0x000C` wins over `DASH_FIRSTUSE=0`.
-- ✗ `pgrep -f`/`pkill -f`; `pkill -9 -x dash`/PID; `pgrep -c -x dash` before interacting; bounded waits.
+- ✗ `pgrep -f`/`pkill -f`; PID or `xd clean` (✗ `pkill -x dash`: other sessions); `xd status` before interacting; bounded waits.
 - `dash_shaders.py`: needs `xxhsum` (`XD_XXHSUM` = path), any version.
 - `generated/**`: temp probes only.
 - Runtime: `runtime.py status` / `ensure --force`.
