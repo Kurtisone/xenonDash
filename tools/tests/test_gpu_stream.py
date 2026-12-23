@@ -100,6 +100,24 @@ int main() {
   CHECK(!exports(2, 0, {32}, 1), "registre temporaire 32 pris pour eA");
   CHECK(!exports(2, 0, {0, vector_ea}, 1), "instruction hors du bloc prise en compte");
   CHECK(!exports(2, 0, {vector_ea}, 0), "bloc vide : aucune instruction");
+
+  // Shader de sommets charge : le dernier chargement gagne, en ligne ou depuis l'objet ; type, adresse et taille d'un autre shader ignores.
+  using Kind = VertexShaderLoad::Kind;
+  const uint32_t at = 0x1BB0BD40, im_load = 0xC0012700, inline3 = 0xC0002B00 | 4u << 16;
+  const auto load = [&](const std::vector<uint32_t>& w, Kind kind, int microcode, const char* what) {
+    const std::vector<uint8_t> b = Bytes(w);
+    const VertexShaderLoad l = LastVertexShaderLoad(b.data(), w.size(), at, 3);
+    CHECK(l.kind == kind && (microcode < 0 ? !l.microcode : l.microcode == b.data() + 4 * microcode), "chargement de shader : %s", what);
+  };
+  load({}, Kind::kNone, -1, "flux vide");
+  load({inline3, 0, 3, 7, 8, 9}, Kind::kInline, 3, "en ligne");
+  load({0, inline3 | 1, 0, 3, 7, 8, 9, 0x80000000}, Kind::kInline, 4, "en ligne a predicat");
+  load({im_load, at, 3}, Kind::kObject, -1, "depuis l'objet");
+  load({inline3, 0, 3, 7, 8, 9, im_load, at, 3}, Kind::kObject, -1, "l'objet en dernier");
+  load({im_load, at, 3, inline3, 0, 3, 7, 8, 9}, Kind::kInline, 6, "en ligne en dernier");
+  load({inline3, 0, 3, 7, 8, 9, im_load, at | 1, 3, im_load, at + 64, 3, im_load, at, 6}, Kind::kInline, 3, "autres shaders");
+  load({inline3, 1, 3, 7, 8, 9}, Kind::kNone, -1, "pixel shader en ligne");
+  load({inline3, 0, 3, 7, 8}, Kind::kNone, -1, "paquet coupe");
   std::printf("%d erreur(s)\n", errors);
   return errors ? 1 : 0;
 }

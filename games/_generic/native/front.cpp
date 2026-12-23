@@ -197,6 +197,10 @@ struct DeviceRec {
   uint64_t resolves = 0;
   uint64_t dropped = 0;  // enregistrements abandonnes faute de Swap pour les emporter (borne memoire)
   uint32_t stack[10] = {};   // XD_DRAWSTACK : adresses de retour du dernier appel de dessin, la plus proche d'abord
+  // Shader de sommets charge en ligne (gpu_stream.h) : objet concerne et microcode corrige ; vide : l'objet fait foi.
+  uint32_t stream_end = 0;   // fin du flux deja lue
+  uint32_t inline_vs = 0;
+  std::vector<uint8_t> inline_microcode;
 };
 std::mutex g_rec_mutex;
 std::map<uint32_t, std::unique_ptr<DeviceRec>> g_recs;
@@ -335,6 +339,7 @@ std::unique_ptr<PhysicalWriteWatcher> g_watcher;
 struct ShaderObject {
   uint64_t key = 0;             // 0 : absent du cache
   uint32_t physical_size = 0;   // taille de la partie physique (constantes litterales puis microcode)
+  uint32_t microcode_offset = 0, microcode_dwords = 0;   // microcode dans la partie physique
 };
 std::mutex g_shader_mutex;
 std::unordered_map<uint32_t, ShaderObject> g_objects;
@@ -429,7 +434,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
     return out;
   };
   std::lock_guard<std::mutex> lock(g_shader_mutex);
-  g_objects[object] = {known ? hash : 0, physical_size};
+  g_objects[object] = {known ? hash : 0, physical_size, RT_LOAD_U32(shader), size / 4};
   const bool nui = XdNuiShaderKnown(hash);   // aussi traduit pour les tampons de commandes de la NUI (nui_front.cpp)
   if ((known || nui) && (RT_LOAD_U32(container) & 1)) {
     const uint8_t* bytes = base + microcode;
@@ -1468,8 +1473,46 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   if (call.vs_physical && call.vs_physical_size) {
     deferred.vs_physical = arena.size();
     arena.insert(arena.end(), call.vs_physical, call.vs_physical + call.vs_physical_size);
+    const std::vector<uint8_t>& microcode = g_cur->inline_microcode;
+    if (g_cur->inline_vs == vs && !microcode.empty() && vertex.microcode_offset + microcode.size() <= call.vs_physical_size) {
+      std::copy(microcode.begin(), microcode.end(), arena.begin() + deferred.vs_physical + vertex.microcode_offset);
+    }
   }
   g_cur->recording.calls.push_back(deferred);
+}
+
+// Lit ce que le D3D a ajoute au tampon de commandes depuis l'appel precedent et retient la version du shader de sommets lie que le GPU aurait
+// chargee : l'objet du jeu ou une copie corrigee mise en ligne dans le flux (gpu_stream.h).
+void TrackVertexShaderLoad(uint8_t* base, uint32_t device, uint32_t vs) {
+  constexpr uint32_t kCommand_cursor = 48;   // dernier mot ecrit : meme place dans les XDK 4802, 11775 et celle de Trials HD (mesure)
+  const uint32_t end = RT_LOAD_U32(device + kCommand_cursor) + 4;
+  uint32_t start = g_cur->stream_end;
+  if (end < 0x10000 || end >= 0xF0000000u || (end & 3)) return;
+  g_cur->stream_end = end;
+  if (g_cur->inline_vs != vs) {   // un autre shader a ete lie : le D3D recharge toujours celui-ci
+    g_cur->inline_vs = 0;
+    g_cur->inline_microcode.clear();
+  }
+  if (!vs) return;
+  if (!start || end < start || end - start > (4u << 20)) {   // premier appel, ou l'anneau est revenu a son debut : la fin du flux, sans sortir de l'allocation
+    runtime::memory::HeapAllocationInfo info{};
+    runtime::memory::BaseHeap* heap = g_memory->LookupHeap(end - 4);
+    if (!heap || !heap->QueryRegionInfo(end - 4, &info) || !(info.state & runtime::memory::kMemoryAllocationCommit)) return;
+    start = std::max(info.allocation_base, end - std::min(end, 64u << 10));
+  }
+  const ShaderObject shader = FindShaderObject(vs);
+  const uint32_t address = g_memory->GetPhysicalAddress(RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr) + shader.microcode_offset);
+  const ngpu::VertexShaderLoad load = ngpu::LastVertexShaderLoad(g_memory->TranslateVirtual<const uint8_t*>(start), (end - start) / 4,
+                                                                         address, shader.microcode_dwords);
+  if (load.kind == ngpu::VertexShaderLoad::Kind::kNone) return;   // pas recharge : la version precedente reste en place
+  g_cur->inline_vs = 0;
+  g_cur->inline_microcode.clear();
+  if (load.kind != ngpu::VertexShaderLoad::Kind::kInline) return;
+  g_cur->inline_vs = vs;
+  g_cur->inline_microcode.assign(load.microcode, load.microcode + 4 * size_t(shader.microcode_dwords));
+  static std::set<uint64_t> seen;   // sous g_rec_mutex
+  if (seen.size() < 32 && seen.insert(shader.key).second)
+    RTLOG_INFO("native_gpu: vs {:016X} charge en ligne dans le flux (microcode corrige par le D3D, {} mots)", shader.key, shader.microcode_dwords);
 }
 
 // Un effacement D3D vise jusqu'a quatre cibles (bits 0-3) : celles qui sont liees, que D3D reflete dans RB_COLOR_MASK (4 bits par
@@ -1550,6 +1593,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
     if (function == k_Resolve || function == k_ResolveInner) ++g_cur->resolves;   // designe l'etat de depart des tampons (XdFrontCanonicalState)
     return;
   }
+  TrackVertexShaderLoad(base, device, vs);
   switch (function) {
     case k_BeginVertices:  // (device, prim, count, stride) -> pointeur de sommets
       g_cur->inl = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};

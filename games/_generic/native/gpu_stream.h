@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // XenonDash - parcours des flux du GPU, sans dependance au runtime (tools/tests/test_gpu_stream.py) : paquets PM4 d'un tampon de
-// commandes, blocs exec du flux de controle d'un microcode. Octets invites (grand boutisme).
+// commandes, blocs exec du flux de controle d'un microcode, shader de sommets charge en ligne. Octets invites (grand boutisme).
 #pragma once
 
 #include <algorithm>
@@ -121,6 +121,33 @@ inline bool MicrocodeExportsMemory(const uint8_t* ucode, uint32_t dwords) {
     return !exports;
   });
   return exports;
+}
+
+// Version du shader de sommets que le D3D du jeu charge vraiment, lue dans son tampon de commandes. Il corrige le microcode (vfetch : format,
+// pas, decalage ; sorties reliees aux entrees du pixel shader) au moment du dessin : sur place dans l'objet quand il le peut, sinon (sorties a
+// relier, GPU suppose encore lire l'objet) dans une copie mise en ligne dans le flux (IM_LOAD_IMMEDIATE), l'objet gardant des vfetch de
+// format 0 : dessin sans position, invisible (videos Bink de Crackdown).
+struct VertexShaderLoad {
+  enum class Kind { kNone, kObject, kInline } kind = Kind::kNone;
+  const uint8_t* microcode = nullptr;   // kInline : dans le flux
+};
+// Dernier chargement, dans `words` mots de flux, du shader de sommets de `dwords` mots dont le microcode est en `address` (physique). Recherche
+// par signature de trois mots (en-tete avec sa longueur, type ou adresse, taille) et non de paquet en paquet : le bourrage entre deux segments
+// n'est pas initialise. Les autres shaders (taille ou adresse differentes, variante de la passe de profondeur) sont ignores.
+inline VertexShaderLoad LastVertexShaderLoad(const uint8_t* stream, size_t words, uint32_t address, uint32_t dwords) {
+  using Kind = VertexShaderLoad::Kind;
+  if (!dwords || dwords > 0x3FFE || words < 3) return {};
+  const uint32_t immediate = 0xC0002B00u | (dwords + 1) << 16;
+  for (size_t i = words - 2; i-- > 0;) {
+    const uint8_t* p = stream + 4 * i;
+    const uint32_t header = xenos::LoadBE32(p) & ~1u;   // bit 0 : paquet a predicat (tuiles)
+    if (header != immediate && header != 0xC0012700u) continue;
+    const uint32_t first = xenos::LoadBE32(p + 4), size = xenos::LoadBE32(p + 8);
+    if (size != dwords) continue;
+    if (header == immediate && !first && i + 3 + dwords <= words) return {Kind::kInline, p + 12};
+    if (header == 0xC0012700u && first == address) return {Kind::kObject, nullptr};
+  }
+  return {};
 }
 
 }  // namespace ngpu
