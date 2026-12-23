@@ -1187,10 +1187,13 @@ bool XexModule::SetupLibraryImports(const std::string_view name,
             RTLOG_DEBUG("Patched variable import {}:{:#x} ({}) -> {:#x}", base_name, ordinal,
                          kernel_export->name, kernel_export->variable_ptr);
           } else {
-            // write garbage value if we don't have it implemented
-            *record_slot = 0xD000BEEF | (kernel_export->ordinal & 0xFFF) << 16;
-            RTLOG_WARN("Variable import {}:{:#x} ({}) not implemented", base_name, ordinal,
-                        kernel_export->name);
+            // A zeroed block of its own, shared by every module importing it. The former marker
+            // (0xDxxxBEEF) is a valid address of the physical view: the guest read, and through
+            // GetNativeObject wrote, in the middle of the title's textures.
+            const uint32_t block = kernel_state_->MissingVariable(kernel_export);
+            *record_slot = block;
+            RTLOG_WARN("Variable import {}:{:#x} ({}) not implemented: zeroed block at {:#x}",
+                       base_name, ordinal, kernel_export->name, block);
           }
         }
       }

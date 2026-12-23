@@ -106,6 +106,11 @@ KernelState::KernelState(Runtime* emulator)
   auto* usbd_event = reinterpret_cast<X_DISPATCH_HEADER*>(&globals->UsbdBootEnumerationDoneEvent);
   usbd_event->type = 1;  // NotificationEvent
   usbd_event->signal_state = 1;
+  for (auto* event : {globals->UsbdDriverLoadRequiredEvent, globals->StfsDeviceErrorEvent}) {
+    auto* header = reinterpret_cast<X_DISPATCH_HEADER*>(event);
+    header->type = 1;
+    header->signal_state = 0;
+  }
 
   // Initialize OddObj self-referencing pointer
   uint32_t oddobject_offset = kernel_guest_globals_ + offsetof(KernelGuestGlobals, OddObj);
@@ -233,6 +238,15 @@ KernelState::~KernelState() {
 
 KernelState* KernelState::shared() {
   return shared_kernel_state_;
+}
+
+uint32_t KernelState::MissingVariable(const runtime::exec::Export* variable) {
+  auto global_lock = global_critical_region_.Acquire();
+  uint32_t& block = missing_variables_[variable];
+  if (!block) {
+    block = memory_->SystemHeapAlloc(0x100);
+  }
+  return block;
 }
 
 uint32_t KernelState::title_id() const {

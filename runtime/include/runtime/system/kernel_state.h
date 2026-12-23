@@ -162,6 +162,10 @@ struct KernelGuestGlobals {
   X_KSPINLOCK tls_lock;  // protects per-process TLS slot allocation bitmap
   // UsbdBootEnumerationDoneEvent uses X_DISPATCH_HEADER layout (0x10 bytes)
   uint8_t UsbdBootEnumerationDoneEvent[0x10];
+  // Never signaled here (no USB driver to load, no STFS device error to report), but XAM's task
+  // dispatcher waits on them together with its own events: they must be valid objects.
+  uint8_t UsbdDriverLoadRequiredEvent[0x10];
+  uint8_t StfsDeviceErrorEvent[0x10];
 };
 
 struct DPCImpersonationScope {
@@ -215,6 +219,10 @@ class KernelState {
   }
 
   uint32_t GetKernelGuestGlobals() const { return kernel_guest_globals_; }
+
+  // Guest address given to modules importing a variable the kernel does not provide: a zeroed block of
+  // 0x100 bytes per variable, the same one for every module.
+  uint32_t MissingVariable(const runtime::exec::Export* variable);
 
   uint32_t GetTitleProcess() const {
     return kernel_guest_globals_ + offsetof(KernelGuestGlobals, title_process);
@@ -417,6 +425,7 @@ class KernelState {
   std::vector<runtime::platform::DynamicLibrary> deferred_unload_libraries_;
 
   uint32_t kernel_guest_globals_ = 0;
+  std::unordered_map<const runtime::exec::Export*, uint32_t> missing_variables_;
 
   AchievementManager achievement_manager_;
 

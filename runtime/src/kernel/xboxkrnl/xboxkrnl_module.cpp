@@ -224,6 +224,10 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
       "xboxkrnl.exe", 0x0112, kgg + offsetof(KernelGuestGlobals, ObSymbolicLinkObjectType));
   export_resolver_->SetVariableMapping(
       "xboxkrnl.exe", 0x02DB, kgg + offsetof(KernelGuestGlobals, UsbdBootEnumerationDoneEvent));
+  export_resolver_->SetVariableMapping(
+      "xboxkrnl.exe", 0x02F1, kgg + offsetof(KernelGuestGlobals, UsbdDriverLoadRequiredEvent));
+  export_resolver_->SetVariableMapping("xboxkrnl.exe", 0x02DC,
+                                       kgg + offsetof(KernelGuestGlobals, StfsDeviceErrorEvent));
 }
 
 static auto& get_xboxkrnl_exports() {
