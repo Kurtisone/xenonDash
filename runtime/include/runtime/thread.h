@@ -281,6 +281,11 @@ class Event : public WaitHandle {
   // the nonsignaled state after releasing the appropriate number of waiting
   // threads. Returns true when the event was signaled before the call.
   virtual bool Pulse() = 0;
+
+  // Binds the event to the SignalState word of its guest dispatcher header (big-endian, 0 = not signaled).
+  // The XDK inlines KeResetEvent as a plain store of 0 into that word, and KeReadStateEvent as a load: the event
+  // counts as signaled only while the word is non-zero, and every Set/Reset/satisfied wait writes it.
+  virtual void ShareGuestSignal(std::atomic<uint32_t>* word) = 0;
 };
 
 // Models a Win32-like semaphore object.

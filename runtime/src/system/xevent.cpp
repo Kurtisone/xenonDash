@@ -22,7 +22,7 @@ XEvent::~XEvent() = default;
 void XEvent::Initialize(bool manual_reset, bool initial_state) {
   assert_false(event_);
 
-  this->CreateNative<X_KEVENT>();
+  auto* native = this->CreateNative<X_KEVENT>();
 
   manual_reset_ = manual_reset;
   if (manual_reset) {
@@ -31,6 +31,15 @@ void XEvent::Initialize(bool manual_reset, bool initial_state) {
     event_ = runtime::thread::Event::CreateAutoResetEvent(initial_state);
   }
   assert_not_null(event_);
+  if (native) {
+    native->header.type = manual_reset ? 0x00 : 0x01;
+    ShareSignal(&native->header);
+  }
+}
+
+// Guest code reads and clears SignalState in place (KeReadStateEvent, KeResetEvent inlined by the XDK).
+void XEvent::ShareSignal(X_DISPATCH_HEADER* header) {
+  event_->ShareGuestSignal(reinterpret_cast<std::atomic<uint32_t>*>(&header->signal_state));
 }
 
 void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
@@ -55,6 +64,7 @@ void XEvent::InitializeNative(void* native_ptr, X_DISPATCH_HEADER* header) {
     event_ = runtime::thread::Event::CreateAutoResetEvent(initial_state);
   }
   assert_not_null(event_);
+  ShareSignal(header);
 }
 
 void XEvent::Query(uint32_t* out_type, uint32_t* out_state) {

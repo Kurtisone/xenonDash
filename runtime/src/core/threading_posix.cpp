@@ -36,6 +36,7 @@ static_assert(RT_PLATFORM_LINUX || RT_PLATFORM_MAC, "This file is POSIX-only");
 #include <runtime/chrono/chrono_steady_cast.h>
 #include <runtime/logging.h>
 #include <runtime/thread/timer_queue.h>
+#include <runtime/types.h>
 
 #include <sched.h>
 
@@ -417,14 +418,14 @@ class PosixCondition<Event> : public PosixConditionBase {
   // Signale l'événement ; rend vrai s'il l'était avant l'appel (amont e2d2bee9 : KeSetEvent rend l'état précédent).
   bool Set() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
-    const bool was_signaled = signal_;
+    const bool was_signaled = raised();
     if (manual_reset_) {
       // On Windows and the 360 kernel, SetEvent satisfies every wait that is
       // in progress at that moment; a ResetEvent right after (the Set/Reset
       // "pulse" that guest condition variables rely on) only affects threads
       // that start waiting later. Remember the ticket boundary so the threads
       // already waiting still return success after the reset.
-      signal_ = true;
+      mark(true);
       release_boundary_ = next_ticket_;
       cond_.notify_all();
       return was_signaled;
@@ -441,7 +442,7 @@ class PosixCondition<Event> : public PosixConditionBase {
       }
       ++release_count_;
     } else {
-      signal_ = true;
+      mark(true);
     }
     cond_.notify_all();
     return was_signaled;
@@ -449,12 +450,29 @@ class PosixCondition<Event> : public PosixConditionBase {
 
   bool Reset() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
-    const bool was_signaled = signal_;
-    signal_ = false;
+    const bool was_signaled = raised();
+    mark(false);
     return was_signaled;
   }
 
+  void ShareGuestSignal(std::atomic<uint32_t>* word) {
+    auto lock = std::unique_lock<std::mutex>(mutex_);
+    guest_word_ = word;
+    mark(signal_);
+  }
+
  private:
+  // Etat signalé : le jeu l'efface aussi en écrivant 0 dans l'en-tête invité (KeResetEvent en ligne du XDK), sans nous
+  // appeler. Un signal ainsi effacé ne doit plus satisfaire d'attente.
+  bool raised() const {
+    return signal_ && (!guest_word_ || guest_word_->load(std::memory_order_acquire) != 0);
+  }
+  void mark(bool state) {
+    signal_ = state;
+    if (guest_word_) {
+      guest_word_->store(state ? runtime::byte_swap(uint32_t(1)) : 0u, std::memory_order_release);
+    }
+  }
   // Ticket du fil courant sur cet objet, s'il y attend (une attente multiple en tient un par objet).
   const uint64_t* MyTicket() const {
     for (const auto& t : tls_tickets_) {
@@ -471,7 +489,7 @@ class PosixCondition<Event> : public PosixConditionBase {
     return manual_reset_ && t && *t < release_boundary_;
   }
   inline bool signaled() const override {
-    return signal_ || eligible() || released_by_earlier_set();
+    return raised() || eligible() || released_by_earlier_set();
   }
   inline void post_execution() override {
     if (manual_reset_) {
@@ -480,7 +498,7 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (eligible()) {
       --release_count_;
     } else {
-      signal_ = false;
+      mark(false);
     }
   }
   void OnWaitEnter() override {
@@ -497,12 +515,13 @@ class PosixCondition<Event> : public PosixConditionBase {
     }
     // Reservations nobody eligible can take fold back into a plain signal.
     if (release_count_ > eligible_waiters_) {
-      signal_ = true;
+      mark(true);
       release_count_ = eligible_waiters_;
     }
     (void)consumed;
   }
   bool signal_;
+  std::atomic<uint32_t>* guest_word_ = nullptr;  // SignalState de l'en-tête invité, gros-boutien
   const bool manual_reset_;
   uint32_t waiters_ = 0;
   uint32_t release_count_ = 0;
@@ -1225,6 +1244,7 @@ class PosixEvent : public PosixConditionHandle<Event> {
   ~PosixEvent() override = default;
   bool Set() override { return handle_.Set(); }
   bool Reset() override { return handle_.Reset(); }
+  void ShareGuestSignal(std::atomic<uint32_t>* word) override { handle_.ShareGuestSignal(word); }
   bool Pulse() override {
     using namespace std::chrono_literals;
     const bool was_signaled = handle_.Set();

@@ -46,6 +46,8 @@ class XEvent : public XObject {
   runtime::thread::WaitHandle* GetWaitHandle() override { return event_.get(); }
 
  private:
+  void ShareSignal(X_DISPATCH_HEADER* header);
+
   bool manual_reset_ = false;
   std::unique_ptr<runtime::thread::Event> event_;
 };

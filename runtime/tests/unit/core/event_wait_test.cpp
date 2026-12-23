@@ -102,3 +102,40 @@ TEST_CASE("A multiple wait accepts the same event twice", "[thread][event]") {
   REQUIRE(runtime::thread::WaitAll(handles, 3, false, 30ms) == WaitResult::kSuccess);
   REQUIRE(runtime::thread::Wait(a.get(), false, 0ms) == WaitResult::kTimeout);
 }
+
+// KeResetEvent est mis en ligne par le XDK : le jeu écrit 0 dans le SignalState de l'en-tête, sans appeler le noyau
+// (sans cela, Crackdown terminait des pistes sonores à peine choisies et appelait des voix absentes).
+TEST_CASE("Clearing the guest signal word resets the event", "[thread][event]") {
+  for (bool manual : {false, true}) {
+    std::atomic<uint32_t> word{0xFFFFFFFFu};
+    auto e = manual ? Event::CreateManualResetEvent(false) : Event::CreateAutoResetEvent(false);
+    e->ShareGuestSignal(&word);
+    REQUIRE(word == 0);
+    e->Set();
+    REQUIRE(word == 0x01000000u);  // 1 gros-boutien
+    word = 0;
+    REQUIRE(runtime::thread::Wait(e.get(), false, 0ms) == WaitResult::kTimeout);
+    auto other = Event::CreateAutoResetEvent(false);
+    WaitHandle* handles[] = {e.get(), other.get()};
+    REQUIRE(runtime::thread::WaitAny(handles, 2, false, 5ms).first == WaitResult::kTimeout);
+    REQUIRE_FALSE(e->Set());  // rendu de KeSetEvent : l'événement n'était plus signalé
+    REQUIRE(runtime::thread::Wait(e.get(), false, 0ms) == WaitResult::kSuccess);
+    REQUIRE(word == (manual ? 0x01000000u : 0u));
+  }
+}
+
+TEST_CASE("A thread already waiting keeps the signal cleared right after it", "[thread][event]") {
+  for (bool manual : {false, true}) {
+    std::atomic<uint32_t> word{0};
+    auto e = manual ? Event::CreateManualResetEvent(false) : Event::CreateAutoResetEvent(false);
+    e->ShareGuestSignal(&word);
+    std::atomic<int> result{-1};
+    std::thread waiter([&] { result = static_cast<int>(runtime::thread::Wait(e.get(), false, 2000ms)); });
+    std::this_thread::sleep_for(20ms);
+    e->Set();
+    word = 0;
+    waiter.join();
+    REQUIRE(result == static_cast<int>(WaitResult::kSuccess));
+    REQUIRE(runtime::thread::Wait(e.get(), false, 0ms) == WaitResult::kTimeout);
+  }
+}
