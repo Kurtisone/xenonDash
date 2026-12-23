@@ -524,8 +524,12 @@ def joue(c, mots, pause=0.5):
 
     def vide():
         if attente:
-            if sess("pad", nom, *attente, "--pause", str(pause)).returncode:
-                raise Refus("manette : session arrêtée ?")
+            r = sess("pad", nom, *attente, "--pause", str(pause), stderr=subprocess.PIPE, text=True)
+            if r.returncode:        # cause sur la dernière ligne : un agent ne lit souvent qu'elle
+                st = cibles.lit_json(os.path.join(d, "radv-session.json"))
+                vif = st and os.path.exists(f"/proc/{st['pids'][-1]}")
+                cause = (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1]
+                raise Refus(f"manette ({' '.join(attente)}) : {cause} ; jeu {'en marche' if vif else 'arrêté'}")
             attente.clear()
     for m in mots:
         if m.startswith("shot:"):

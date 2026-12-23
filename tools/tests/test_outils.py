@@ -80,24 +80,55 @@ class Manette(Temp):
         super().setUp()
         self.fifo = os.path.join(self.t, "pad")
         os.mkfifo(self.fifo)
+        self.addCleanup(lambda: [os.close(radv._tubes.pop(f)) for f in list(radv._tubes)])
 
     def test_personne_au_bout(self):
         """Dashboard mort : une erreur, pas une attente sans fin."""
         with self.assertRaises(SystemExit):
             radv._ecrit(self.fifo, ["A"], délai=0.3)
 
-    def test_lecteur_en_retard(self):
+    def lit(self, n, attente=0.0):
+        """Lecteur du jeu : ouvre, lit jusqu'à la fin de fichier, rouvre ; `n` lignes en tout."""
         lu = []
 
         def lecteur():
-            time.sleep(0.4)
-            with open(self.fifo) as f:
-                lu.append(f.read())
-        t = threading.Thread(target=lecteur)
+            time.sleep(attente)
+            while len(lu) < n:
+                with open(self.fifo) as f:
+                    for l in f:
+                        lu.append(l.strip())
+                        if len(lu) == n:
+                            return
+        t = threading.Thread(target=lecteur, daemon=True)
         t.start()
+        return lu, t
+
+    def test_lecteur_en_retard(self):
+        lu, t = self.lit(2, 0.4)
         radv._ecrit(self.fifo, ["A", "B"], délai=10)
         t.join(10)
-        self.assertEqual(lu[0].split(), ["A", "B"])
+        self.assertEqual(lu, ["A", "B"])
+
+    def test_ecritures_collees(self):
+        """Le lecteur fermait son tube entre deux écritures : EPIPE une fois sur deux, ligne perdue ou non."""
+        voulu = [str(i) for i in range(300)]
+        lu, t = self.lit(len(voulu))
+        for l in voulu:
+            radv._ecrit(self.fifo, [l], délai=5)
+        t.join(10)
+        self.assertEqual(lu, voulu)
+
+    def test_tube_recree(self):
+        """Le jeu qui succède au Dashboard recrée le tube : la suite des commandes va à lui, pas à l'ancien lecteur."""
+        avant, t = self.lit(1)
+        radv._ecrit(self.fifo, ["A"], délai=5)
+        t.join(5)
+        os.unlink(self.fifo)
+        os.mkfifo(self.fifo)
+        apres, t = self.lit(1)
+        radv._ecrit(self.fifo, ["B"], délai=5)
+        t.join(5)
+        self.assertEqual((avant, apres), (["A"], ["B"]))
 
 
 class EtatXam(Temp):

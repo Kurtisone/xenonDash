@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import struct
 import sys
 import tempfile
@@ -123,6 +124,14 @@ class Manette(unittest.TestCase):
         with mock.patch.object(jeu, "sess") as s, self.assertRaises(jeu.Refus):
             jeu.joue(cible, ["a", "strat"])
         s.assert_not_called()
+
+    def test_panne_de_manette_dite(self):
+        """La dernière ligne donne les mots en cours, la cause rendue par radv.py et l'état du jeu, pas une supposition."""
+        rate = subprocess.CompletedProcess([], 1, None, "bavardage\nradv : personne ne lit la manette\n")
+        for pid, etat in ((os.getpid(), "en marche"), (2 ** 30, "arrêté")):
+            with mock.patch.object(jeu, "sess", return_value=rate), mock.patch.object(jeu.cibles, "lit_json", return_value={"pids": [pid]}):
+                with self.assertRaisesRegex(jeu.Refus, rf"\(a wait:2\) : radv : personne ne lit la manette ; jeu {etat}"):
+                    jeu.joue(mock.Mock(tid="00000000"), ["a", "wait:2", "shot:x"])
 
     def test_parcours(self):
         import tomllib

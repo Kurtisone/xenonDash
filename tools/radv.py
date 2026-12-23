@@ -362,25 +362,44 @@ def _demarre_session(a, d, f, st, base):
     print(f"session {a.nom} : {'jeu' if a.jeu else 'dash'} pid {dash.pid}, tube {fifo}")
 
 
-def _ecrit(fifo, lignes, délai=10):
-    """Écrit dans le tube de la manette. Sans lecteur (dash ou jeu mort), une ouverture simple attendrait sans fin ; le jeu qui
-    prend la suite du Dashboard met quelques secondes à rouvrir le tube."""
+_tubes = {}         # chemin -> descripteur gardé ouvert
+
+
+def _ouvre_tube(fifo, délai):
     fin = time.time() + délai
     while True:
         try:
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-            break
+            os.set_blocking(fd, True)
+            return fd
         except OSError as e:
             if e.errno not in (errno.ENXIO, errno.ENOENT):
                 raise
             if time.time() > fin:
                 erreur(f"personne ne lit la manette virtuelle depuis {délai} s : dash ou le jeu est arrêté")
             time.sleep(0.2)
-    os.set_blocking(fd, True)
-    with os.fdopen(fd, "w") as t:
-        for l in lignes:
-            t.write(l + "\n")
-            t.flush()
+
+
+def _ecrit(fifo, lignes, délai=10):
+    """Écrit dans le tube de la manette. Sans lecteur (dash ou jeu mort), une ouverture simple attendrait sans fin ; le jeu qui
+    prend la suite du Dashboard met quelques secondes à recréer le tube (autre inode). Le tube reste ouvert d'une commande à l'autre :
+    le lecteur ferme et rouvre le sien à chaque fin de fichier, et une écriture collée à la précédente tombait dans l'intervalle
+    (EPIPE une fois sur deux)."""
+    for l in lignes:
+        for essai in range(3):
+            fd = _tubes.get(fifo)
+            try:
+                if fd is not None and os.fstat(fd).st_ino != os.stat(fifo).st_ino:
+                    raise BrokenPipeError
+                if fd is None:
+                    fd = _tubes[fifo] = _ouvre_tube(fifo, délai)
+                os.write(fd, (l + "\n").encode())
+                break
+            except (BrokenPipeError, FileNotFoundError):
+                if fd is not None:
+                    os.close(_tubes.pop(fifo))
+                if essai == 2:
+                    raise
 
 
 BOUTONS = ("a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb", "up", "down", "left", "right")     # common/src/dash_test_pads.cpp

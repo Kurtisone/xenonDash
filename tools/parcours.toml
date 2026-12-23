@@ -9,6 +9,10 @@ env = ["DASH_NGPU_MEMLOG=1"]    # lignes `caches : N tampons` : > 99 = décor 3D
 [4D5307DC.vers]
 hangar = "wait:18 start wait:4 a wait:4 a wait:4 a wait:3 a wait:3 a wait:3 a jusqua:a:caches\\s:\\s[1-9][0-9][0-9]+\\stampons wait:1 a wait:3 a wait:12"
 
+[5841095A.vers]  # Trials HD
+# connexion, PLAY GAME, BEGINNER, « Tutorial », moto, départ ; puis axis:rt:19000 (gaz ; plein gaz = chute), b = dernier point de contrôle
+course = "wait:20 start wait:5 a wait:5 a wait:5 a wait:5 a wait:6 a wait:9"
+
 [4D5308ED]  # Kinect Adventures!
 kinect = "rec6:280"
 curseur = "83A385E4"     # main droite, x et y dans [-1, 1]
