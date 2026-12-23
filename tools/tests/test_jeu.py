@@ -128,10 +128,22 @@ class Manette(unittest.TestCase):
     def test_panne_de_manette_dite(self):
         """La dernière ligne donne les mots en cours, la cause rendue par radv.py et l'état du jeu, pas une supposition."""
         rate = subprocess.CompletedProcess([], 1, None, "bavardage\nradv : personne ne lit la manette\n")
-        for pid, etat in ((os.getpid(), "en marche"), (2 ** 30, "arrêté")):
-            with mock.patch.object(jeu, "sess", return_value=rate), mock.patch.object(jeu.cibles, "lit_json", return_value={"pids": [pid]}):
+        vif, mort = {"pids": [os.getpid()]}, {"pids": [2 ** 30]}
+        for etats, etat in (([vif, vif], "en marche"), ([vif, mort], "arrêté")):      # avant la suite, puis après l'échec
+            with mock.patch.object(jeu, "sess", return_value=rate), mock.patch.object(jeu.cibles, "lit_json", side_effect=etats):
                 with self.assertRaisesRegex(jeu.Refus, rf"\(a wait:2\) : radv : personne ne lit la manette ; jeu {etat}"):
                     jeu.joue(mock.Mock(tid="00000000"), ["a", "wait:2", "shot:x"])
+
+    def test_jeu_deja_arrete(self):
+        """Refus immédiat, avec la raison du garde-fou, sans toucher à la manette."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "garde.txt"), "w", encoding="utf-8") as f:
+                f.write("partie coupée : mémoire GPU à 7000 Mo\n")
+            with mock.patch.object(jeu, "sess") as s, mock.patch.object(jeu, "dossier_session", return_value=d), \
+                 mock.patch.object(jeu.cibles, "lit_json", return_value={"pids": [2 ** 30]}):
+                with self.assertRaisesRegex(jeu.Refus, "jeu arrêté.*7000 Mo"):
+                    jeu.joue(mock.Mock(tid="00000000"), ["a"])
+            s.assert_not_called()
 
     def test_parcours(self):
         import tomllib

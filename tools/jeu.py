@@ -145,6 +145,14 @@ def memoire_gpu():
     return None
 
 
+def arrete(d):
+    """« jeu arrêté » et sa cause connue (garde-fou, GPU perdu) si le jeu de la session `d` ne tourne plus, sinon None."""
+    st = cibles.lit_json(os.path.join(d, "radv-session.json"))
+    if st and os.path.exists(f"/proc/{st['pids'][-1]}"):
+        return None
+    return " ; ".join(["jeu arrêté"] + sante(d))
+
+
 def garde(session, limite, pas=1.0):
     """Processus détaché de `lance` : coupe la session si la mémoire GPU dépasse `limite` Mo (au-delà la machine entière se fige),
     puis s'arrête avec elle. Écrit la raison dans garde.txt, que `etat`, `joue` et `image` montrent."""
@@ -522,14 +530,15 @@ def joue(c, mots, pause=0.5):
     except ValueError as e:
         raise Refus(f"joue : {e}, shot:<nom>, image[:<nom>], jusqua:[bouton:]<RE>, vers:<nom>") from None
 
+    if mort := arrete(d):      # sinon : 10 s d'attente de la manette, puis une cause qui n'en est pas une
+        raise Refus(f"{mort} (xd log {abrege(d)}/dash.log ; relancer : xd jeu {c.tid} lance)")
+
     def vide():
         if attente:
             r = sess("pad", nom, *attente, "--pause", str(pause), stderr=subprocess.PIPE, text=True)
             if r.returncode:        # cause sur la dernière ligne : un agent ne lit souvent qu'elle
-                st = cibles.lit_json(os.path.join(d, "radv-session.json"))
-                vif = st and os.path.exists(f"/proc/{st['pids'][-1]}")
                 cause = (r.stderr.strip().splitlines() or [f"code {r.returncode}"])[-1]
-                raise Refus(f"manette ({' '.join(attente)}) : {cause} ; jeu {'en marche' if vif else 'arrêté'}")
+                raise Refus(f"manette ({' '.join(attente)}) : {cause} ; {arrete(d) or 'jeu en marche'}")
             attente.clear()
     for m in mots:
         if m.startswith("shot:"):
