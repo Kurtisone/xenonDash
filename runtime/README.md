@@ -20,20 +20,4 @@ This project is not intended to promote piracy nor unauthorized use of copyright
 
 # Credits
 
-## Runtime
-- [Tom (crack)](https://github.com/tomcl7) - Project Founder
-- [Loreaxe](https://github.com/Loreaxe) - Linux Contributor
-- [mystixor](https://github.com/Mystixor) - Windows Contributor
-- [Graine25](https://github.com/Graine25) - Project Support
-- [Carlos Estrague (mrcmunir)](https://github.com/mrcmunir) - Linux / ARM64 Contributor
-- [sanjay900](https://github.com/sanjay900) - Linux / SDL Contributor
-- [Toby](https://github.com/TbyDtch) - Project Support
-- [Roxxsen](https://github.com/Roxxsen) - CI/CD Contributor
-
-The list above is not exhaustive. Thanks to everyone in the Runtime community who contributes code, files issues, tests builds, and keeps the project moving.
-
-## Very Special Thank You:
-- [Project Xenia](https://github.com/xenia-project/xenia/tree/master/src/xenia) - Their invaluable work on Xbox 360 emulation laid the groundwork for Runtime's development. This project (and numerous others) would not exist without their hard work and dedication.
-- [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) - For pioneering the modern static recompilation approach for Xbox 360. A lot of the codegen analysis logic and instruction translations are based on their work. Thank you!
-- [rexdex's recompiler](https://github.com/rexdex/recompiler) - The OG static recompiler for Xbox 360.
-- Many others in the Xbox 360 homebrew and modding communities whose work and research have contributed to the collective knowledge that makes projects like this possible.
+Auteurs, origine et travaux repris : section « Crédits » du [README de XenonDash](../README.md#crédits).

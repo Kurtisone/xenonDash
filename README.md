@@ -69,6 +69,24 @@ Plusieurs manettes : chacune pilote le Guide, le clavier virtuel et les boîtes 
 Licence **GPL-3.0** (`LICENSE`). Les fichiers importés et les programmes générés à partir d'eux (Dashboard et jeux recompilés) contiennent une traduction de code propriétaire : usage
 personnel uniquement, ne les partagez pas. Utilisez du contenu dont vous êtes propriétaire.
 
+## Crédits
+
+XenonDash s'appuie sur le travail d'autres personnes. Merci à elles.
+
+**Runtime** (`runtime/`) : fork indépendant de [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), fondé par [Tom Clay (tomcl7)](https://github.com/tomcl7). Licence BSD 3 clauses (`runtime/LICENSE`).
+
+- Principaux contributeurs de ReXGlue : [Loreaxe](https://github.com/Loreaxe) (Linux), [mystixor](https://github.com/Mystixor) (Windows), [Graine25 / Rien Gupta](https://github.com/Graine25) (soutien), [Carlos Estrague (mrcmunir)](https://github.com/mrcmunir) (Linux, ARM64), [sanjay900 / Sanjay Govind](https://github.com/sanjay900) (Linux, SDL), [Toby](https://github.com/TbyDtch) (soutien), [Roxxsen](https://github.com/Roxxsen) (intégration continue).
+- Autres auteurs de ses commits : Alex Abbatiello, Bastian, beeeeswax, bomabomabomaboma, Cioscos, CradleKing24, datamothra, David (Creesic), dcmpbass, Dean K Pearce, dnb4ever, Dwreck, Dyotson, etonedemid, Fancy2209, gtguerreiro-max, Harrison Holgate, Igynx, ihatecompvir, jnack, Joseph Lee, LaLemniscata, Marco Andronaco, Mathieu Rancourt, Mavis, Minositu, mkalkhoven-po, Natan822, Paulo Gabriel Da Silva, perneky, RapidSamphire, Richard M, Ryan Fisher, scrieve, Simon3Sarkis, SolarCookies, The Great Wizard Azkali, theTwister, thorgny, Tiago Lima, tuhana, Twister, Tyler, Tzeentchnet, Ultra TM, Vi., WizardOfWor1969, Wolfie, YoshiCrystal9.
+
+**Travaux dont le projet est issu ou inspiré**
+
+- [Xenia](https://xenia.jp) (Ben Vanik et les contributeurs du projet) : fondation du runtime.
+- [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) et le [recompilateur de rexdex](https://github.com/rexdex/recompiler) : recompilation statique de la Xbox 360.
+- [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) (MIT) : traducteur de shaders, repris et modifié dans `xenosrecomp/` (détail : `xenosrecomp/ORIGIN.md`) ; Skate1Native (GPL-3.0) pour l'un de ses correctifs.
+- [OpenKinect / libfreenect](https://github.com/OpenKinect/libfreenect) : connaissance du protocole du capteur Kinect.
+
+Les bibliothèques reprises ou liées (`runtime/thirdparty/`, `xenosrecomp/thirdparty/`) gardent leurs auteurs et leurs licences.
+
 ## Pour les développeurs
 
 Compiler, porter une version, XAM, rendu natif, reprise du travail : [CLAUDE.md](CLAUDE.md) (carte de la documentation), [docs/REPRISE.md](docs/REPRISE.md) et [PLAN.md](PLAN.md) (décisions, To-Do).
