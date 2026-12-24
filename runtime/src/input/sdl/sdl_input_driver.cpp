@@ -644,6 +644,18 @@ void SDLInputDriver::StopRumbleLocked(ControllerState& state) {
   }
 }
 
+// Une manette ouverte mais muette (noyau, Steam) ne laisse sinon aucune trace : sa ligne manque dans le journal.
+void SDLInputDriver::NoteFirstInputLocked(ControllerState& state) {
+  if (state.input_seen) {
+    return;
+  }
+  state.input_seen = true;
+  const char* name = SDL_GetGamepadName(state.sdl);
+  const char* path = SDL_GetGamepadPath(state.sdl);
+  RTLOG_INFO("[input] première entrée reçue de \"{}\" (périphérique {}, {})", name ? name : "?",
+              static_cast<uint64_t>(state.id), path ? path : "sans chemin");
+}
+
 void SDLInputDriver::OnJoystickDeviceAddedLocked(const SDL_Event& event) {
   // Devices SDL cannot promote to a gamepad, such as some guitars and drum
   // kits, never reach the gamepad event and would otherwise vanish silently.
@@ -765,6 +777,10 @@ void SDLInputDriver::OnControllerDeviceAxisMotionLocked(const SDL_Event& event) 
       break;
   }
   controllers_.at(*idx).state_changed = true;
+  // Au-delà de la mi-course : un stick au repos bouge toujours un peu.
+  if (event.gaxis.value > 16384 || event.gaxis.value < -16384) {
+    NoteFirstInputLocked(controllers_.at(*idx));
+  }
 }
 
 namespace {
@@ -846,6 +862,7 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
   auto xbutton = xbutton_lookup.at(event.gbutton.button);
   // Pressed or released?
   if (event.gbutton.down) {
+    NoteFirstInputLocked(controller);
     if (xbutton == X_INPUT_GAMEPAD_GUIDE && !RTCVAR_GET(guide_button)) {
       return;
     }

@@ -68,6 +68,7 @@ class SDLInputDriver final : public InputDriver, public runtime::ui::WindowListe
     // Accord Back+Start -> Guide (Steam en cours) : boutons physiques tenus, et accord actif.
     uint16_t chord_raw = 0;
     bool chord_guide = false;
+    bool input_seen = false;  // diagnostic : première entrée déjà journalisée
     DeviceId id;
     // Per pad rather than per guest user, so it survives reassignment.
     KeystrokeState keystroke;
@@ -82,6 +83,7 @@ class SDLInputDriver final : public InputDriver, public runtime::ui::WindowListe
   std::unique_lock<std::mutex> DrainAndLock();
   void ProcessEventLocked(const SDL_Event& event);
   void StopRumbleLocked(ControllerState& state);
+  void NoteFirstInputLocked(ControllerState& state);
   void OnJoystickDeviceAddedLocked(const SDL_Event& event);
   void OnControllerDeviceAddedLocked(const SDL_Event& event);
   void OnControllerDeviceRemovedLocked(const SDL_Event& event);
