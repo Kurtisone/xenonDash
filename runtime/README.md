@@ -1,4 +1,4 @@
-> **XenonDash** : ce dossier est le runtime de XenonDash (fork indépendant, origine et licences : `NOTICE` ; ex-dépôt `xenondash-sdk` fusionné avec son historique). Il n'est plus
+> **XenonDash** : ce dossier est le runtime de XenonDash (fork indépendant, origine et licences : `NOTICE` ; ex-dépôt `xenondash-sdk`, importé en un seul commit). Il n'est plus
 > installé à part : `tools/runtime.py` le construit dans `out/runtime/` quand ses sources changent (voir `docs/technique.md`). Le texte ci-dessous est
 > celui du projet d'origine (`NOTICE`), renommé mécaniquement : « SDK » y désigne ce même runtime ; ses
 > liens de téléchargement, qui ne menaient plus nulle part, sont retirés. Ce runtime ne se construit que sous Linux.

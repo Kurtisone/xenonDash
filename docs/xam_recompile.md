@@ -144,4 +144,4 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - ✓ 7/12 `XexModule::ReadImage` no longer does `BaseHeap::Reset` (emptied images, function tables and aliases of already-loaded modules; overlaps undetected); aliases already freed by `DestroyFunctionTable`, image by `Unload`. Bench `--suite` OK, `[sys] clamping alignment base=92EA8000` ×2 unchanged. ✓ 22/12 load on an occupied base refused before any write (`AllocateImage`: reserve, then commit; one combined call accepted it: signin + createprofile = 111 KB overwritten) → whoever drops a module must drop every reference: `XexLoadImage` keeps none of its own, title swap releases the handle of `dash.xex`.
 - signin/createprofile/gamerprofile simultaneously impossible.
 
-Old docs: `git show edeedcf:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.
+Old docs: `git show 9aed018:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.

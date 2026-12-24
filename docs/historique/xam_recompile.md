@@ -77,7 +77,7 @@ Retour du Deck du 27/11 (lot deckB), mesures au banc :
   `XamAppUnloadStack`, stub du runtime qui laissait la boîte ouverte : redirigé vers XAM (liste par défaut). Avec la prise AV 6 (VGA) le Dashboard repose
   la question tant qu'on ne répond pas Yes (boucle de `sub_9225EC80`) ; les deux premières relances échouent (`XamShowMessageBoxUI` rend 5 tant que la
   boîte précédente n'est pas déchargée, `XamIsUIActive` restant celui du HLE). Le rendu natif ne change pas de résolution (tampon 1280x720).
-- « Profile » / Customize Avatar du menu principal : non reproduits (HEAD et AppImage du Deck contiennent 09c6272). Journal ciblé `[xamredir]
+- « Profile » / Customize Avatar du menu principal : non reproduits (HEAD et AppImage du Deck contiennent 0efe7b5). Journal ciblé `[xamredir]
   XamShowGamerCardUIForXUID(utilisateur, xuid) -> code`. Toast de déconnexion : non affiché au banc, même sans les redirections ci-dessus ; XAM n'appelle
   pas `XNotifyQueueUI` (journal ciblé `[notify] XNotifyQueueUI type ... -> code`), seulement `XamUser` 0x20003 (déconnexion) ; cause à établir (To-Do 9).
 
@@ -124,8 +124,8 @@ Interface Xbox seule (To-Do 1 et 4) :
 
 ### Avatar (banc, 2026-11-24)
 - L'avatar choisi s'affiche en couleur sur le XMB. Causes de la silhouette grise, toutes corrigées : `LDI*` (LZX) stubs (`xam_kernel_stubs.cpp`,
-  `e53d076`) ; `vavguw`/`crmove`/`crnot` absents du recompilateur (`afa94c4b`) ; `vfetch` indexé des os ignoré par XenosRecomp (patch
-  `0009-dash13604-indexed-vfetch.patch`, `b88dd18`) ; hauteur de texture résolue `y + destHeight` sous tuilage prédit (`ngpu_core/src/renderer.cpp`, `108d24f`).
+  `fc3b3b9`) ; `vavguw`/`crmove`/`crnot` absents du recompilateur (`afa94c4b`) ; `vfetch` indexé des os ignoré par XenosRecomp (patch
+  `0009-dash13604-indexed-vfetch.patch`, `cb7eb8c`) ; hauteur de texture résolue `y + destHeight` sous tuilage prédit (`ngpu_core/src/renderer.cpp`, `ba910a1`).
 - Option 2 (retenue) : choix d'avatar à la place de l'éditeur ; réglage `0x63E80044` (1000 octets) écrit dans `profiles/<XUID>/FFFE07D1.gpd`.
   Option 1 (éditeur complet recompilé) : retirer l'appel à `AvatarEditorOption2`.
 - Carte d'ombre noire (passes de profondeur seule ignorées) : sans effet visible, pas de correctif. `XexLoadImage` refuse les XEX d'avatar non recompilés

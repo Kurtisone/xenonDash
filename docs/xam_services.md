@@ -38,7 +38,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - « Sign In » tiles (13/12, ✓ bench): per XUID `XamReadTile(type 10)` (`profiles/<XUID>/tile_64.png`, XAM's chosen picture, also used top right) and `XamUserReadProfileSettingsEx(0x10040006, 0x63E80044)`; other accounts served from their `FFFE07D1.gpd` (`UserProfile::SetOtherResolver`). ⚠ `…Ex` guest ABI: r9 flags, r10 size pointer (runtime had them swapped → every call `0x57`).
 - Aggregate item (512 B) +0x158 = game name (library, else header +0x1691): group title in Storage (`sub_922D3268`; empty → « Unknown Game »); type 0x6/0x7xxxx read metadata +0x1691 instead.
 - Switch profile: same slot keeps signin state → host `XN_SYS_SIGNINCHANGED` on XUID change (✓ bench: back to My Xbox).
-- Bench ✓: "No Profiles Found" → createprofile + vk → `XamProfileCreate` → Logon → My Xbox; restart "1 Profile Found". XMB gamertag: HLE sync (`760dc82`). `DASH_TEST_SIGNIN`.
+- Bench ✓: "No Profiles Found" → createprofile + vk → `XamProfileCreate` → Logon → My Xbox; restart "1 Profile Found". XMB gamertag: HLE sync (`cbb8d3e`). `DASH_TEST_SIGNIN`.
 
 ## Extended system partition
 

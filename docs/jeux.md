@@ -110,7 +110,7 @@ AppImage 49.9 MB as measured before toolchain (19.8 `--no-build-tools`); current
 
 Trials; Dash 17559 generic (✗ Swap); 13604: generic verdict ✓, generic build not tried; `lis/addi` flow; RefPack/zlib; pipeline cache; incremental codegen; Skate as generic; Trials recipes; `--container`; ISO/GOD/STFS e2e unverified; My Xbox/"All Games" tile; AppImage options not replayed on relaunch; Skate: 720p CPU copy, gamma 1.16 approx, MSAA, `.sk1c`.
 
-Old docs: `git show edeedcf:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.
+Old docs: `git show 9aed018:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.
 
 ## Open: Deck recompilation
 

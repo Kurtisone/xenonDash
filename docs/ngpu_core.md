@@ -135,7 +135,7 @@ native_gpu/tools/run_headless_native.sh <display> <s> <nom>                     
 - Diag valid in a generic game (`xd jeu <jeu> lance --env …`): `DRAWTEX=99999` + `xd jeu <jeu> image` (passes, draws by state; adds textures and constants to the log), `DRAWTEX_VERTS=1`, `DUMPPC`/`DUMPVC` (constants), `TEXTRACE=<address>`, `TEXSTAT`, `TEXLOG`, `TEXDUMP`, `MEMLOG=1`, `DIAG=1`, `HIDE_FILE`, `VFLOG=1` (vertex formats), `SHADEROVR=<16-digit key>:<f.spv>`. Facades of the Dashboard only: `DRAWINFO`, `REGDUMP`, `PIXLOG`, `EVLOG`.
 - Probe shader (a value seen on screen): `xd jeu <jeu> shader <key>` writes the HLSL → edit → `xenosrecomp/thirdparty/dxc-bin` `dxc-linux -T ps_6_0 -HV 2021 -all-resources-bound -spirv -fvk-use-dx-layout -E main` → `DASH_NGPU_SHADEROVR`. HLSL 2021: `select()`, ✗ vector ternary.
 
-Old docs: `git show edeedcf:docs/{ngpu_core,rendu_natif}.md`.
+Old docs: `git show 9aed018:docs/{ngpu_core,rendu_natif}.md`.
 
 - XenosRecomp fetch opcodes: 17 (getCompTexLOD) handled by `getLod2D` (`shader_recompiler.cpp` `computedLod`, 19/12); 24 (`setTexLOD`) → `texLod` (0017); both only under `XENOS_RECOMP_NGPU`; 18, 25, 26 still silently ignored.
 
