@@ -31,6 +31,7 @@
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 #include "dash_launch.h"
+#include "dash_xam_host.h"
 #include "dash_xam_runtime.h"
 #include "kernel_runtime_fn.h"
 #include <runtime/runtime.h>
@@ -267,6 +268,7 @@ RT_HOOK_RAW(__imp__XexStartExecutable) {
         auto* ts = runtime::exec::ThreadState::Get();
         if (!ts) return 0;
         ks->function_dispatcher()->Execute(ts, entry, nullptr, 0);
+        dash::xamhost::TitleInitDone();
         return 0;
       });
     }

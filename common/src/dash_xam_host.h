@@ -33,4 +33,10 @@ bool Start(runtime::Runtime* runtime, const Options& options);
 // XAM d'un jeu la version système du Dashboard (XboxKrnlVersion) : XAM ignore un system.manifest d'une autre version que le noyau.
 uint32_t XexVersion(const std::filesystem::path& xex);
 
+// Initialisation du titre par XAM (XexStartExecutable : tas XAM du titre, entre autres). Sur la console elle s'exécute sur le fil
+// principal du titre AVANT son point d'entrée ; ici XAM la lance sur un fil système, donc l'hôte attend sa fin avant de démarrer le
+// titre. Sans effet si XAM n'est pas chargé avec son point d'entrée.
+void TitleInitDone();
+void WaitTitleInit();
+
 }  // namespace dash::xamhost

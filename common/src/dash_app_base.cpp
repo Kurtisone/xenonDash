@@ -127,6 +127,8 @@ void DashAppBase::OnPostSetup() {
   // Session léguée par le processus précédent (Dashboard -> éditeur d'avatar -> Dashboard) : après le lancement du chargement de XAM
   // (la connexion en dépend), avant le démarrage du titre : les comptes sont reconnectés quand le titre vérifie l'utilisateur.
   dash::session::Restore(runtime()->kernel_state());
+  // Le titre ne démarre qu'après son initialisation par XAM, comme sur la console (sinon : XamAlloc dans un tas du titre pas encore créé).
+  dash::xamhost::WaitTitleInit();
 }
 
 }  // namespace xenondash

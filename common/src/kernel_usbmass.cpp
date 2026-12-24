@@ -123,11 +123,11 @@ uint32_t GuestString(uint8_t* base, const std::string& s) {
 }
 
 // Compare les supports de l'hôte aux emplacements : monte les nouveaux, démonte les disparus, empile les notifications.
-// Retourne true si la file a changé.
+// Retourne true si la file a changé. Un seul fil l'appelle (celui de Start), donc lui seul écrit les emplacements.
 bool Refresh(uint8_t* base) {
   const auto hosts = HostMounts();
   bool changed = false;
-  std::lock_guard lock(g_mutex);
+  std::unique_lock lock(g_mutex);
   for (uint32_t i = 0; i < kSlots; ++i) {  // retraits
     Slot& s = g_slot[i];
     if (s.host.empty() || std::find(hosts.begin(), hosts.end(), s.host) != hosts.end()) continue;
@@ -148,7 +148,12 @@ bool Refresh(uint8_t* base) {
       if (!s.host.empty()) continue;
       s.device = "\\Device\\Mass" + std::to_string(i);
       auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(s.device, h, /*read_only=*/true);
-      if (!dev->Initialize() || !RT_KERNEL_FS()->RegisterDevice(std::move(dev))) {
+      // Initialize parcourt tout le support (des secondes sur une carte SD pleine) : hors du verrou, que prennent les fils de XAM et du
+      // titre (DeviceBody, DrvGetContentStorageNotification).
+      lock.unlock();
+      const bool read = dev->Initialize();
+      lock.lock();
+      if (!read || !RT_KERNEL_FS()->RegisterDevice(std::move(dev))) {
         RTLOG_WARN("[usb] {} : montage de {} impossible", s.device, h);
         break;
       }
@@ -171,15 +176,17 @@ void Notify(uint8_t* base) {
     ev->Set(1, false);
 }
 
+// Les supports sont montés par un fil hôte, puis signalés comme un branchement : comme sur la console, l'énumération USB ne retient
+// ni le chargeur de XAM ni le titre.
 void Start(uint8_t* base) {
   if (g_started.exchange(true) || !Enabled()) return;
-  Refresh(base);  // supports déjà branchés : servis à la première lecture
-  if (std::getenv("DASH_MASS_DIR")) return;  // dossiers fixes : rien à surveiller
-  // Branchement / retrait : le noyau signale tout changement de la table des montages par POLLERR|POLLPRI sur /proc/self/mountinfo
-  // (pas de sondage périodique). Un support monté par udisks n'apparaît qu'après le montage, donc l'événement suffit.
-  const int fd = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return;
-  std::thread([base, fd] {
+  std::thread([base] {
+    // Branchement / retrait : le noyau signale tout changement de la table des montages par POLLERR|POLLPRI sur /proc/self/mountinfo
+    // (pas de sondage périodique). Un support monté par udisks n'apparaît qu'après le montage, donc l'événement suffit. Ouvert avant le
+    // premier parcours : un changement pendant celui-ci n'est pas perdu.
+    const int fd = std::getenv("DASH_MASS_DIR") ? -1 : open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);  // dossiers fixes : rien à surveiller
+    if (Refresh(base)) Notify(base);
+    if (fd < 0) return;
     for (;;) {
       pollfd p{fd, POLLERR | POLLPRI, 0};
       if (poll(&p, 1, -1) < 0 && errno != EINTR) break;

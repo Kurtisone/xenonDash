@@ -2,9 +2,12 @@
 
 #include "dash_xam_host.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +24,31 @@
 namespace dash::xamhost {
 
 namespace fs = std::filesystem;
+
+namespace {
+std::mutex g_init_mutex;
+std::condition_variable g_init_cv;
+bool g_init_expected = false;  // XAM chargé avec son point d'entrée
+bool g_init_done = false;
+}  // namespace
+
+void TitleInitDone() {
+  std::lock_guard lock(g_init_mutex);
+  g_init_done = true;
+  g_init_cv.notify_all();
+}
+
+void WaitTitleInit() {
+  std::unique_lock lock(g_init_mutex);
+  if (!g_init_expected || g_init_done) return;
+  const auto t0 = std::chrono::steady_clock::now();
+  const bool done = g_init_cv.wait_for(lock, std::chrono::seconds(30), [] { return g_init_done; });
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  if (done)
+    RTLOG_INFO("[xamhost] initialisation du titre par XAM attendue {} ms", ms);
+  else
+    RTLOG_ERROR("[xamhost] XAM n'a pas initialisé le titre après {} ms : titre démarré quand même", ms);
+}
 
 uint32_t XexVersion(const fs::path& xex) {
   // En-tête XEX2 : « XEX2 », +0x14 nombre d'en-têtes optionnels, puis paires (clé, valeur) de 8 octets à partir de +0x18. L'en-tête
@@ -64,6 +92,10 @@ bool Start(runtime::Runtime* runtime, const Options& o) {
   // DASH_XAM_MODULE=1 : chargement seul ; =2 : + point d'entrée (DllMain/DLL_PROCESS_ATTACH) sur un fil invité.
   const bool run_entry = std::string_view(module_env) == "2";
   auto* resolver = runtime->export_resolver();
+  {
+    std::lock_guard lock(g_init_mutex);
+    g_init_expected = run_entry;
+  }
   auto load = [ks, resolver, run_entry]() {
     // DASH_XAM_ALT=<nom> : charger un AUTRE module que xam.xex. Expérience contrôlée pour savoir si c'est le chargement (la machinerie)
     // ou XAM (son contenu) qui coupe l'affichage : si n'importe quel module produit le même effet, le coupable est la machinerie.
@@ -72,6 +104,7 @@ bool Start(runtime::Runtime* runtime, const Options& o) {
     auto xam = ks->LoadUserModule(module_path, run_entry);
     RTLOG_INFO("[dash] module xam.xex recompilé ({}) : {}", module_path, xam ? "chargé" : "ÉCHEC");
     if (xam) dash::xamrt::SetXamImageRange(xam->xex_module()->base_address(), xam->xex_module()->image_size());
+    if (!xam) TitleInitDone();  // pas de XAM : aucune initialisation du titre à attendre
     // Palier E : redirection des imports XAM (DASH_XAM_REDIRECT ; en mode titre, tous), voir dash_xam_redirect.h.
     dash::xamredir::Configure(ks, resolver, xam.get());
     return 0;

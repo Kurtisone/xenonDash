@@ -52,6 +52,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 - XUI on demand: `8189BE20` (app 254) copies name to `81BFCAE8+224`, `81894210` `XexLoadImage(n,40000008)`, `818943E8` unloads; end `XamAppUnloadSelf`.
 - `[[midasm_hook]]`: `818CD070` (`\Device\DeviceAuth` else `KeBugCheck(29)`) neutralized (`src/xam_neutralize.cpp`). XAM apps: table `817E4B60` (FC xlivebase FD uvbase FB xgi FA musicplayer F7 LiveMessenger F5 ximecore F4 Community F2/F3 avatar F8 cert), `818951C8`.
 - `KeBugCheck(Ex)` logs then fatal (`14c5f205`).
+- Title start waits for XAM's title init (`dash::xamhost::WaitTitleInit`, 30 s max): loader `8187A310` → `XexStartExecutable(81879B48 → 818798E8)` creates the title XAM heap (index 0, `[81C061AC]`); console ? runs it on the title main thread before the entry point, here a system thread. Without the wait, a replayed sign-in (language restart, return from a game) + slow loader: on-behalf-of-title XAM task → `XamAllocEx` (`818BA678`) `RtlEnterCriticalSection(0)`, SIGSEGV address `0x18` (Deck 23-24/12). Slow loader = USB scan: `818786C8` → `ObReferenceObjectByName` blocked while `HostPathDevice::Initialize` walked the whole SD card; now walked on a host thread, outside the lock, then signalled like a hotplug. Repro: `DASH_MASS_DIR=/usr` + `session.txt` `xuid0=` (before 5/5 crash, after 0/5). ✗ games: `xam_title_host.cpp` does not wait (same chain; race ? unmeasured).
 
 ## Dashboard import redirection (`common/src/dash_xam_redirect.{h,cpp}`)
 
