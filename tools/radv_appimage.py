@@ -27,7 +27,7 @@ VERSION = "2.0.13604.0"
 
 def appimage_par_défaut():
     for c in (os.path.join(RACINE, "out/appimage/XenonDash-Kinect.AppImage"),
-              os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")):
+              os.path.join(RACINE.split(os.sep + os.path.join(".claude", "worktrees") + os.sep)[0], "out/appimage/XenonDash-Kinect.AppImage")):
         if os.path.exists(c):
             return c
     return None

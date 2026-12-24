@@ -16,7 +16,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   tokens    tokens dépensés par Claude Code sur ce dépôt, période récente et précédente
   build     compile le Dashboard 13604, son éditeur d'avatar et Kinect ID (cmake preset linux-amd64-relwithdebinfo)
   runtime   construit le runtime si ses sources ont changé (tools/runtime.py ensure)
-  appimage  build + make_appimage.sh + copie ~/XenonDash/XenonDash-Kinect.AppImage, taille, sha256
+  appimage  build + make_appimage.sh → out/appimage/ de la copie principale (seule AppImage), taille, sha256
   test      tests Python rapides (tools/tests, ou modules nommés : test docs outils) ; --suite [parcours...] : banc visuel (défaut menus, ~4 min) ;
             --tout : Python + tous les parcours ; --runtime : tests catch2
   banc      parcours, états et essais à la main (tools/banc_suite.py : liste, donnees, joue, refs, shaders, init)
@@ -50,8 +50,9 @@ DASH = os.path.join(RACINE, "dashboards", VERSION)
 TITRES = (("avatar", "AvatarEditor.xex", "éditeur d'avatar non construit (AppImage refusée sans NO_AVATAR=1)"),
           ("biometric", "BiometricSetup.xex", "Kinect ID non construit (tuile du Kinect Hub sans effet)"))
 PRESET = "linux-amd64-relwithdebinfo"
-APPIMAGE = os.path.join(RACINE, "out", "appimage", "XenonDash-Kinect.AppImage")
-COPIE = os.path.expanduser("~/XenonDash/XenonDash-Kinect.AppImage")
+# une seule AppImage, dans la copie principale, même construite depuis un worktree
+APPIMAGE = os.path.join(RACINE.split(os.sep + os.path.join(".claude", "worktrees") + os.sep)[0], "out", "appimage",
+                        "XenonDash-Kinect.AppImage")
 PROCESSUS = ("Xvfb", "xdgame", "dash", "avatar", "biometric", "weston")
 
 
@@ -232,11 +233,10 @@ def c_status(a):
     actifs = {n: p for n, p in tout.items() if p}
     print("  ".join(f"{n}={len(p)}" for n, p in actifs.items()) if actifs else "aucun (Xvfb, xdgame, dash, avatar, biometric, weston)")
     print("== AppImage")
-    for f in (APPIMAGE, COPIE):
-        if os.path.exists(f):
-            print(f"{f} : {taille_humaine(os.path.getsize(f))}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(f)))}")
-        else:
-            print(f"{f} : absente")
+    if os.path.exists(APPIMAGE):
+        print(f"{APPIMAGE} : {taille_humaine(os.path.getsize(APPIMAGE))}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(APPIMAGE)))}")
+    else:
+        print(f"{APPIMAGE} : absente")
 
 
 def c_doctor(a):
@@ -317,18 +317,16 @@ def c_appimage(a):
         erreur(f"arguments inconnus : {' '.join(inconnus)}")
     if not a.no_build:
         c_build(a)
-    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")
+    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1", APPIMAGE_OUT=APPIMAGE)
     cmd = [os.path.join(ICI, "make_appimage.sh"), VERSION] + a.extra
     if a.dry_run:
         sh(cmd, dry=True)
-        print(f"[simulation] copie {APPIMAGE} -> {COPIE}")
+        print(f"[simulation] AppImage : {APPIMAGE}")
         return
     sh(cmd, env=env)
     if not os.path.exists(APPIMAGE):
         erreur(f"AppImage non produite : {APPIMAGE}")
-    os.makedirs(os.path.dirname(COPIE), exist_ok=True)
-    shutil.copy2(APPIMAGE, COPIE)
-    print(f"AppImage : {COPIE}\ntaille : {taille_humaine(os.path.getsize(COPIE))}\nsha256 : {sha256(COPIE)}")
+    print(f"AppImage : {APPIMAGE}\ntaille : {taille_humaine(os.path.getsize(APPIMAGE))}\nsha256 : {sha256(APPIMAGE)}")
 
 
 RESUME = re.compile(r"^(  KO|  planche|VERDICT|[\w-]+ : \d+/\d+ points|état « )")
