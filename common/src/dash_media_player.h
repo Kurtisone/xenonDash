@@ -5,9 +5,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace dash::media {
+
+// Host player in use: DASH_MEDIA_HOST is not 0 and libxdmedia.so is loaded. Otherwise the original player and its file list stay.
+bool Enabled();
+
+// `path` ends with the extension of a video container that only the host player reads (added to the media browser's list).
+bool HostOnlyVideo(std::string_view path);
 
 // One media file. Calls come from the playback thread only, except DurationMs/Width/Height/FrameRate (constant after open).
 class Decoder {

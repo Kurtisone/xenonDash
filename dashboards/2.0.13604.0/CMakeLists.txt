@@ -163,6 +163,9 @@ if(TARGET dash_xam)
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xam_patch/xam_notify_patch.cpp)
     # Police de XAM contenant le glyphe Gamerscore (« <score> G » du Guide et des succès).
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xam_patch/xam_font_patch.cpp)
+    # Conteneurs video du lecteur hote (.mkv, .webm...) ajoutes a la liste du navigateur de medias de XAM.
+    target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src/dash_media_extensions.cpp)
+    target_include_directories(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
 endif()
 
 # Code partagé entre versions (bibliothèque OBJECT : tous les hooks sont liés)

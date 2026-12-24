@@ -69,6 +69,30 @@ const Library& Lib() {
   return library;
 }
 
+}  // namespace
+
+bool Enabled() {
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_MEDIA_HOST");
+    return !(e && *e == '0') && Lib().open;
+  }();
+  return on;
+}
+
+bool HostOnlyVideo(std::string_view path) {
+  static constexpr std::string_view kExtensions[] = {"mkv",  "webm", "flv", "ts",  "m2ts", "mts", "mpg",
+                                                     "mpeg", "vob",  "m2v", "ogv", "asf",  "f4v"};
+  const auto dot = path.rfind('.');
+  if (dot == std::string_view::npos) return false;
+  const auto ext = path.substr(dot + 1);
+  return std::any_of(std::begin(kExtensions), std::end(kExtensions), [&](std::string_view known) {
+    return std::equal(ext.begin(), ext.end(), known.begin(), known.end(),
+                      [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b; });
+  });
+}
+
+namespace {
+
 class HostDecoder final : public Decoder {
  public:
   HostDecoder(xdm_file* file, const xdm_info& info) : file_(file), info_(info) {}
@@ -196,14 +220,6 @@ struct Session {
 std::mutex g_mutex;
 std::shared_ptr<Session> g_session;  // une lecture a la fois
 runtime::system::object_ref<runtime::system::XHostThread> g_thread;
-
-bool Enabled() {
-  static const bool on = [] {
-    const char* e = std::getenv("DASH_MEDIA_HOST");
-    return !(e && *e == '0') && Lib().open;
-  }();
-  return on;
-}
 
 std::shared_ptr<Session> Find(uint32_t self) {
   std::lock_guard<std::mutex> lock(g_mutex);
@@ -449,6 +465,27 @@ uint32_t GetInfo(uint8_t* base, uint32_t self, uint32_t out) {
 
 }  // namespace
 }  // namespace dash::media
+
+// Fiche d'un fichier (icone et metadonnees) : dash l'ouvre avec son resolveur de sources (sub_922966C0), qui ne connait ni EBML
+// ni les autres conteneurs ajoutes : icone « interdit ». Pour eux, son echec devient celui d'un MP4 (C00DF236, codec absent :
+// fichier video). Chemin vu a l'ouverture du flux (92430D50), resultat corrige au retour du resolveur (924318B0).
+namespace {
+thread_local bool t_host_only_entry = false;
+}
+
+extern "C" void __imp__sub_92430D50(PPCContext& __restrict, uint8_t*);
+extern "C" void sub_92430D50(PPCContext& __restrict ctx, uint8_t* base) {
+  if (uint32_t(ctx.lr) == 0x922967D8u)
+    t_host_only_entry = dash::media::Enabled() && dash::media::HostOnlyVideo(reinterpret_cast<const char*>(base + ctx.r3.u32));
+  __imp__sub_92430D50(ctx, base);
+}
+
+extern "C" void __imp__sub_924318B0(PPCContext& __restrict, uint8_t*);
+extern "C" void sub_924318B0(PPCContext& __restrict ctx, uint8_t* base) {
+  const bool entry = uint32_t(ctx.lr) == 0x922968A8u && t_host_only_entry;
+  __imp__sub_924318B0(ctx, base);
+  if (entry && ctx.r3.s32 < 0) ctx.r3.u64 = 0xC00DF236u;
+}
 
 // Methodes de la vtable 92083AB8.
 #define MEDIA_HOOK(address, ...)                                              \
