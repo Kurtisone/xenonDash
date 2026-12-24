@@ -4,6 +4,7 @@
 
 #include "vk_backend.h"
 
+#include <runtime/ui/flags.h>
 #include <SDL3/SDL.h>
 #include <X11/Xlib.h>
 #include <vulkan/vulkan.h>
@@ -609,6 +610,30 @@ uint64_t VkPresent() {
   // haut-gauche d'un tampon 1280x720 (image reduite vers le haut gauche).
   bl.srcOffsets[1] = {(int32_t)(g.blit_w ? g.blit_w : kBackbufferWidth), (int32_t)(g.blit_h ? g.blit_h : kBackbufferHeight), 1};
   bl.dstOffsets[1] = {(int32_t)g.scext.width, (int32_t)g.scext.height, 1};
+  // Forme choisie (« Screen Resolution » des réglages, ou present_aspect) : image centrée dans la fenêtre, bandes noires autour ;
+  // sans choix, toute la fenêtre. Calculée sur la taille de la fenêtre : sous Wayland la swapchain (1280x720) y est étirée.
+  uint32_t ax = 0, ay = 0;
+  if (runtime::ui::ForcedPictureShape(ax, ay)) {
+    int ww = 0, wh = 0;
+    if (!SDL_GetWindowSizeInPixels(g.win, &ww, &wh) || ww <= 0 || wh <= 0) { ww = (int)g.scext.width; wh = (int)g.scext.height; }
+    const uint64_t wide = uint64_t(ww) * ay, tall = uint64_t(wh) * ax;  // wide > tall : fenêtre plus large que l'image
+    int32_t w = (int32_t)g.scext.width, h = (int32_t)g.scext.height;
+    if (wide > tall) w = (int32_t)((uint64_t(w) * tall + wide / 2) / wide);
+    else h = (int32_t)((uint64_t(h) * wide + tall / 2) / tall);
+    bl.dstOffsets[0] = {((int32_t)g.scext.width - w) / 2, ((int32_t)g.scext.height - h) / 2, 0};
+    bl.dstOffsets[1] = {bl.dstOffsets[0].x + w, bl.dstOffsets[0].y + h, 1};
+    static uint64_t shown = 0;
+    const uint64_t key = uint64_t(w) << 32 | uint32_t(h);
+    if (key != shown) {
+      shown = key;
+      std::fprintf(stderr, "[ngpu] forme d'image %u:%u : %dx%d dans la swapchain %ux%u (fenêtre %dx%d)\n", ax, ay, w, h,
+                   g.scext.width, g.scext.height, ww, wh);
+    }
+    const VkClearColorValue black{{0.f, 0.f, 0.f, 1.f}};
+    const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(g.cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+    Barrier(g.cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);  // effacement avant copie
+  }
   vkCmdBlitImage(g.cb, g.bb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
   Barrier(g.cb, si, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
   vkEndCommandBuffer(g.cb); g.recording = false;

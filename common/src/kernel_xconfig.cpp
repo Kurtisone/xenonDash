@@ -27,6 +27,7 @@
 
 #include <runtime/cvar.h>
 #include <runtime/rt_app.h>
+#include <runtime/ui/flags.h>
 #include "dash_launch.h"
 #include <runtime/hook.h>
 #include <runtime/logging.h>
@@ -126,6 +127,11 @@ void ApplySideEffects(uint32_t key, const std::vector<uint8_t>& v) {
     if (lang >= 1 && lang <= 12) RTCVAR_SET(user_language, lang);
   } else if (key == Key(3, 0x000E) && v.size() == 1) {
     RTCVAR_SET(user_country, uint32_t(v[0]));
+  } else if (key == Key(3, 0x0013) && v.size() == 4) {
+    // Mode choisi dans « Screen Resolution » (prise DVI/HDMI : largeur << 16 | hauteur) : forme de l'image de la fenêtre.
+    const uint32_t w = uint32_t(v[0]) << 8 | v[1], h = uint32_t(v[2]) << 8 | v[3];
+    const bool valid = w >= 640 && w <= 7680 && h >= 480 && h <= 4320;
+    RTCVAR_SET(present_mode_size, valid ? int32_t(w << 16 | h) : 0);
   }
 }
 
@@ -488,5 +494,14 @@ uint32_t Language() {
   }
   const uint32_t lang = RTCVAR_GET(user_language);
   return lang >= 1 && lang <= 12 ? lang : 1;
+}
+
+// Mode d'affichage choisi (largeur << 16 | hauteur, 0 : aucun) : XConfig 3/0x0013, relu du fichier au premier appel.
+uint32_t ScreenSize() {
+  {
+    std::lock_guard lock(g_mutex);
+    LoadPersistedLocked();
+  }
+  return uint32_t(RTCVAR_GET(present_mode_size));
 }
 }  // namespace dash::xconfig

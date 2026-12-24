@@ -57,6 +57,10 @@ RTCVAR_DEFINE_STRING(present_aspect, "auto", "UI/Presenter",
                      "Picture shape on the window: auto (the guest's), or W:H (4:3, 16:10, 16:9, 21:9, 32:9...); "
                      "the image is stretched to that shape and letterboxed in the window")
     .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(present_mode_size, 0, "UI/Presenter",
+                    "Display mode chosen in the console's settings (width << 16 | height): the picture takes "
+                    "its shape unless present_aspect forces one; 0 = none")
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 RTCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
@@ -566,18 +570,26 @@ void Presenter::PaintFromUIThread(bool force_paint) {
   }
 }
 
+bool ForcedPictureShape(uint32_t& x, uint32_t& y) {
+  unsigned ax = 0, ay = 0;
+  const std::string forced = RTCVAR_GET(present_aspect);
+  if (std::sscanf(forced.c_str(), "%u:%u", &ax, &ay) == 2 && ax && ay && ax <= 1024 && ay <= 1024) {
+    x = ax;
+    y = ay;
+    return true;
+  }
+  const uint32_t mode = uint32_t(RTCVAR_GET(present_mode_size));
+  if (!(mode >> 16) || !(mode & 0xFFFF)) return false;
+  x = mode >> 16;
+  y = mode & 0xFFFF;
+  return true;
+}
+
 bool Presenter::RefreshGuestOutput(
     uint32_t frontbuffer_width, uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
     uint32_t display_aspect_ratio_y,
     std::function<bool(GuestOutputRefreshContext& context)> refresher) {
-  {
-    unsigned ax = 0, ay = 0;
-    const std::string forced = RTCVAR_GET(present_aspect);
-    if (std::sscanf(forced.c_str(), "%u:%u", &ax, &ay) == 2 && ax && ay && ax <= 1024 && ay <= 1024) {
-      display_aspect_ratio_x = ax;
-      display_aspect_ratio_y = ay;
-    }
-  }
+  ForcedPictureShape(display_aspect_ratio_x, display_aspect_ratio_y);
   GuestOutputProperties& writable_properties =
       guest_output_properties_[guest_output_mailbox_writable_];
   writable_properties.frontbuffer_width = frontbuffer_width;

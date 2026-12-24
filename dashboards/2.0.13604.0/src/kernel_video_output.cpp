@@ -61,10 +61,15 @@
 #include <runtime/system/function_dispatcher.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xthread.h>
+#include <runtime/ui/flags.h>
 
 #include "kernel_runtime_fn.h"
 
 static void QueryMode(PPCContext& __restrict ctx, uint8_t* base);
+
+namespace dash::xconfig {
+uint32_t ScreenSize();  // kernel_xconfig.cpp
+}  // namespace dash::xconfig
 
 namespace {
 // Mode demandé par VdSetDisplayModeOverride ; width == 0 : aucun (mode configuré du runtime).
@@ -82,6 +87,7 @@ void InitOverrideFromEnv() {
       g_override.height.store(h);
       g_override.refresh.store(60.f);
       g_override.width.store(w);
+      RTCVAR_SET(present_mode_size, int32_t(w << 16 | h));
     }
     return true;
   }();
@@ -271,14 +277,26 @@ RT_HOOK_RAW(__imp__VdQueryRealVideoMode) {
   QueryMode(ctx, base);
 }
 
-// X_VIDEO_MODE (48 octets, grand-boutiste) : le mode configuré du runtime, remplacé par le mode demandé s'il y en a un.
+// Mode annoncé au Dashboard : celui demandé, sinon celui gardé dans les réglages (sur console le noyau l'applique au démarrage).
+static bool AnnouncedMode(uint32_t& w, uint32_t& h) {
+  w = g_override.width.load();
+  h = g_override.height.load();
+  if (!w) {
+    const uint32_t saved = dash::xconfig::ScreenSize();
+    w = saved >> 16;
+    h = saved & 0xFFFF;
+  }
+  return w && h;
+}
+
+// X_VIDEO_MODE (48 octets, grand-boutiste) : le mode configuré du runtime, remplacé par le mode annoncé s'il y en a un.
 static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
   static PPCFunc* rt_mode = dash::RuntimeFunction("__imp__VdQueryVideoMode");
   const uint32_t p = ctx.r3.u32;
   InitOverrideFromEnv();
   rt_mode(ctx, base);
-  const uint32_t w = g_override.width.load(), h = g_override.height.load();
-  if (!Enabled() || !p || !w) return;
+  uint32_t w = 0, h = 0;
+  if (!Enabled() || !p || !AnnouncedMode(w, h)) return;
   auto put32 = [&](uint32_t off, uint32_t v) {
     v = __builtin_bswap32(v);
     std::memcpy(base + p + off, &v, 4);
@@ -286,7 +304,7 @@ static void QueryMode(PPCContext& __restrict ctx, uint8_t* base) {
   put32(0, w);
   put32(4, h);
   put32(8, 0);                                  // entrelacé
-  put32(12, w * 3 >= h * 4 ? 1 : 0);            // écran large (4:3 compris : annoncé « normal », le Dashboard ne dessine plus : écran gris, banc 18/12)
+  put32(12, 1);                                 // écran large, 4:3 et 5:4 compris : annoncé « normal », le Dashboard ne dessine plus (écran gris)
   put32(16, (w >= 1280 || h >= 720) ? 1 : 0);   // haute définition
   float hz = g_override.refresh.load();
   if (hz <= 0.f) hz = 60.f;
@@ -300,13 +318,12 @@ RT_HOOK_RAW(__imp__VdQueryVideoMode) { QueryMode(ctx, base); }
 RT_HOOK_RAW(__imp__VdQueryVideoFlags) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__VdQueryVideoFlags");
   InitOverrideFromEnv();
-  const uint32_t w = g_override.width.load();
-  if (!Enabled() || !w) {
+  uint32_t w = 0, h = 0;
+  if (!Enabled() || !AnnouncedMode(w, h)) {
     rt(ctx, base);
     return;
   }
-  const uint32_t h = g_override.height.load();
-  ctx.r3.u64 = (w * 3 >= h * 4 ? 1u : 0u) | (w >= 1024 ? 2u : 0u) | (w >= 1920 ? 4u : 0u);
+  ctx.r3.u64 = 1u | (w >= 1024 ? 2u : 0u) | (w >= 1920 ? 4u : 0u);
 }
 
 RT_HOOK_RAW(__imp__VdSetDisplayModeOverride) {

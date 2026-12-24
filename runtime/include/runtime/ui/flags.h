@@ -33,6 +33,16 @@ RTCVAR_DECLARE(bool, fullscreen_exclusive);
 RTCVAR_DECLARE(int32_t, monitor);
 RTCVAR_DECLARE(std::string, video_driver);
 
+// Picture shape (defined in src/ui/presenter.cpp)
+RTCVAR_DECLARE(std::string, present_aspect);
+RTCVAR_DECLARE(int32_t, present_mode_size);
+
+namespace runtime::ui {
+// Shape the picture must take in the window: present_aspect if it forces one, else the mode chosen in the console's
+// settings (present_mode_size). False: none chosen. Shared by the presenter and native_gpu's own swapchain.
+bool ForcedPictureShape(uint32_t& x, uint32_t& y);
+}  // namespace runtime::ui
+
 // Display (guest video mode; defined in src/ui/window.cpp)
 RTCVAR_DECLARE(int32_t, video_mode_width);
 RTCVAR_DECLARE(int32_t, video_mode_height);
