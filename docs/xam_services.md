@@ -76,6 +76,13 @@ Measured: Dashboard boot 90 s `--log_level=trace` no sensor → Welcome ✓; Hub
 
 Button with a XAM scene shown (Guide, box, sign-in; test = word `81BFCAE8`+164 like `818C3628`→`8189C358`; ✗ scene stack +36: 1 at rest once the HUD reloads, sensor present → button only asked for a close refused `80004005`, Guide never opened, 22-23/12) → `XamAppUnloadStack(1)` = closes everything, like XAM's own handler `818C3628` (✓ bench 22/12, box included; before: 2nd Guide stacked, two B to leave). HUD gets key `0x5808` but ignores it. Nothing shown: G → `ShowXamGuide` → `XamShowGuideUI` (772, `81898630`) → gatekeeper `8189F0D0` → msg `20004117` app 254 (`8187B960`) → `8000000B/80000007` (req `402E9B80`, scene +4) → `8189BE20` (scene 21015) → `818A21B0("hud.xex")`. Gatekeeper refuses (5) if `81BFCAE8`≠0 → `ShowXamGuide` sets it to 0 for call duration. Opener requires `81BFCAE8`+172≠0, +176≠0, +216=0; set by HUD thread (`818A2F90`→`818A2C98`) with `XeKeysGetStatus=4`. Boxes closed on B. `DASH_HUD_DISABLE=1`: Guide accepted invisible.
 
+## Console clock
+
+13604 `dashSysCslSetClockTime` (`src/dash_clock.cpp`):
+- Year list bounds = dash.xex `.data` `{day, month, year}` u16: min 92953BE8 (01/01/2005), max 92953BF0 (31/12/2025, original limit, read by `sub_92260648`; min/max applied by `sub_92264CC8`); max year 92953BF4 → 2099 at page init.
+- Validate `sub_922607B8` → `sub_927C91F0` → `NtSetSystemTime` (bias applied): accepted only inside this handler → guest clock offset (`Clock::SetGuestSystemTime`), stored `<DataRoot>/horloge.txt` (100 ns), reapplied at `OnPostSetup`. Host clock untouched; games (own process) do not read it.
+- Time zone / DST pages (`sub_92260938`/`sub_92260B28`) also rewrite local time → stays refused (accepting would move UTC by the bias delta).
+
 ## Media
 
 XMP → XAM: `MediaSourceSelection.xur` (`dashcommon.xzp`) sends `0007002B` (HLE: `8007065B`, back to Welcome). Table `81893EE0` (`81C06F78-B8*id`), object `81C07688`.

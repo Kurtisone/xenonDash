@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "dash_app_base.h"
+#include "dash_clock.h"
 
 class DashApp : public xenondash::DashAppBase {
  public:
@@ -18,5 +19,11 @@ class DashApp : public xenondash::DashAppBase {
   void OnPreSetup(runtime::RuntimeConfig& config) override {
     xenondash::DashAppBase::OnPreSetup(config);
     if (!std::getenv("DASH_NGPU_DISABLE")) config.gpu_plugin.clear();
+  }
+
+  // Date reglee par l'utilisateur (dash_clock.cpp).
+  void OnPostSetup() override {
+    xenondash::DashAppBase::OnPostSetup();
+    dash::clock::Restore();
   }
 };
