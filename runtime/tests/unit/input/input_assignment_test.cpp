@@ -23,6 +23,7 @@ using runtime::input::SlotAssignment;
 using runtime::input::X_INPUT_CAPABILITIES;
 using runtime::input::X_INPUT_GAMEPAD_A;
 using runtime::input::X_INPUT_GAMEPAD_B;
+using runtime::input::X_INPUT_GAMEPAD_X;
 using runtime::input::X_INPUT_KEYSTROKE;
 using runtime::input::X_INPUT_STATE;
 using runtime::input::X_INPUT_VIBRATION;
@@ -49,10 +50,11 @@ class FakeDriver final : public InputDriver {
 
   X_STATUS Setup() override { return X_STATUS_SUCCESS; }
 
-  void Add(uint64_t id, bool synthetic = false) {
+  void Add(uint64_t id, bool synthetic = false, bool builtin = false) {
     DeviceInfo info;
     info.id = static_cast<DeviceId>(id);
     info.synthetic = synthetic;
+    info.builtin = builtin;
     devices_.push_back(info);
     states_[static_cast<DeviceId>(id)] = {};
   }
@@ -235,4 +237,28 @@ TEST_CASE("A synthetic device does not push the first pad off guest user 0", "[i
   REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
   REQUIRE(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_B);
   REQUIRE(system->GetState(1, &state) == X_ERROR_DEVICE_NOT_CONNECTED);
+}
+
+TEST_CASE("Built-in controls share guest user 0 with the first external pad", "[input]") {
+  auto owned = std::make_unique<FakeDriver>();
+  FakeDriver* driver = owned.get();
+  auto system = std::make_unique<InputSystem>(nullptr);
+  system->AddDriver(std::move(owned));
+  system->SetDeviceAssignment(std::make_unique<SlotAssignment>());
+
+  // External pad enumerated first (Game Mode), then the handheld's own controls.
+  driver->Add(1);
+  driver->Add(2, false, true);
+  X_INPUT_STATE state = {};
+  driver->SetButtons(1, X_INPUT_GAMEPAD_A);
+  driver->SetButtons(2, X_INPUT_GAMEPAD_B);
+  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
+  REQUIRE(static_cast<uint16_t>(state.gamepad.buttons) == (X_INPUT_GAMEPAD_A | X_INPUT_GAMEPAD_B));
+  REQUIRE(system->GetState(1, &state) == X_ERROR_DEVICE_NOT_CONNECTED);
+
+  // The second external pad is player two.
+  driver->Add(3);
+  driver->SetButtons(3, X_INPUT_GAMEPAD_X);
+  REQUIRE(system->GetState(1, &state) == X_ERROR_SUCCESS);
+  REQUIRE(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_X);
 }

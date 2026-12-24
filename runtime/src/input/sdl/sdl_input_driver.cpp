@@ -307,6 +307,8 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
   // the user's Steam Input configuration.
   constexpr uint16_t kValveVendorId = 0x28DE;
   constexpr uint16_t kSteamVirtualGamepadProductId = 0x11FF;
+  // Steam Deck's own controls. Steam Input's virtual pad keeps this identity too.
+  constexpr uint16_t kSteamDeckControlsProductId = 0x1205;
   bool steam_virtual_present = false;
   if (RTCVAR_GET(hid_hide_steam_input_duplicates)) {
     for (const auto& controller : controllers_) {
@@ -333,6 +335,8 @@ void SDLInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     info.guid = guid_text;
     info.subtype = GamepadSubType(controller.sdl);
     info.synthetic = false;
+    info.builtin = SDL_GetGamepadVendor(controller.sdl) == kValveVendorId &&
+                   SDL_GetGamepadProduct(controller.sdl) == kSteamDeckControlsProductId;
     out.push_back(info);
   }
 }

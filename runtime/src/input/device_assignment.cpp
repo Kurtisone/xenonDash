@@ -21,7 +21,7 @@ void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
   // Key off the ordinal rather than list position, so unplugging pad one does
   // not promote pad two to player one.
   for (const auto& device : devices) {
-    if (device.synthetic) {
+    if (device.synthetic || device.builtin) {
       users_[0].push_back(device.id);
     } else if (device.ordinal < kMaxGuestUsers) {
       users_[device.ordinal].push_back(device.id);

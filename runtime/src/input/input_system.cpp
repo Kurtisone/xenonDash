@@ -217,9 +217,16 @@ void InputSystem::RefreshDevices() {
       fresh[i] = false;
       continue;
     }
+    // Built-in controls ride on guest user 0 next to whatever pad is plugged in,
+    // so they leave every ordinal to external pads.
+    if (seen[i].builtin) {
+      seen[i].ordinal = 0;
+      fresh[i] = false;
+      continue;
+    }
     auto taken = [&](uint32_t candidate) {
       for (size_t j = 0; j < seen.size(); j++) {
-        if (!fresh[j] && !seen[j].synthetic && seen[j].ordinal == candidate) {
+        if (!fresh[j] && !seen[j].synthetic && !seen[j].builtin && seen[j].ordinal == candidate) {
           return true;
         }
       }
