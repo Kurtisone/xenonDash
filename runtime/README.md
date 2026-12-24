@@ -20,4 +20,4 @@ This project is not intended to promote piracy nor unauthorized use of copyright
 
 # Credits
 
-Auteurs, origine et travaux repris : section « Crédits » du [README de XenonDash](../README.md#crédits).
+Origine et travaux repris : section « Crédits » du [README de XenonDash](../README.md#crédits).

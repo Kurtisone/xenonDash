@@ -73,10 +73,7 @@ personnel uniquement, ne les partagez pas. Utilisez du contenu dont vous êtes p
 
 XenonDash s'appuie sur le travail d'autres personnes. Merci à elles.
 
-**Runtime** (`runtime/`) : fork indépendant de [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), fondé par [Tom Clay (tomcl7)](https://github.com/tomcl7). Licence BSD 3 clauses (`runtime/LICENSE`).
-
-- Principaux contributeurs de ReXGlue : [Loreaxe](https://github.com/Loreaxe) (Linux), [mystixor](https://github.com/Mystixor) (Windows), [Graine25 / Rien Gupta](https://github.com/Graine25) (soutien), [Carlos Estrague (mrcmunir)](https://github.com/mrcmunir) (Linux, ARM64), [sanjay900 / Sanjay Govind](https://github.com/sanjay900) (Linux, SDL), [Toby](https://github.com/TbyDtch) (soutien), [Roxxsen](https://github.com/Roxxsen) (intégration continue).
-- Autres auteurs de ses commits : Alex Abbatiello, Bastian, beeeeswax, bomabomabomaboma, Cioscos, CradleKing24, datamothra, David (Creesic), dcmpbass, Dean K Pearce, dnb4ever, Dwreck, Dyotson, etonedemid, Fancy2209, gtguerreiro-max, Harrison Holgate, Igynx, ihatecompvir, jnack, Joseph Lee, LaLemniscata, Marco Andronaco, Mathieu Rancourt, Mavis, Minositu, mkalkhoven-po, Natan822, Paulo Gabriel Da Silva, perneky, RapidSamphire, Richard M, Ryan Fisher, scrieve, Simon3Sarkis, SolarCookies, The Great Wizard Azkali, theTwister, thorgny, Tiago Lima, tuhana, Twister, Tyler, Tzeentchnet, Ultra TM, Vi., WizardOfWor1969, Wolfie, YoshiCrystal9.
+**Runtime** (`runtime/`) : fork indépendant de [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) de [Tom Clay](https://github.com/tomcl7), licence BSD 3 clauses (`runtime/LICENSE`).
 
 **Travaux dont le projet est issu ou inspiré**
 
