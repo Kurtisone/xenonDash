@@ -61,6 +61,10 @@ RTCVAR_DEFINE_INT32(present_mode_size, 0, "UI/Presenter",
                     "Display mode chosen in the console's settings (width << 16 | height): the picture takes "
                     "its shape unless present_aspect forces one; 0 = none")
     .lifecycle(runtime::cvar::Lifecycle::kHotReload);
+RTCVAR_DEFINE_INT32(render_scale, 0, "UI/Presenter",
+                    "Internal resolution of native rendering, percent of the guest's own (100..300); "
+                    "0 = from the display mode chosen in the console's settings")
+    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 RTCVAR_DEFINE_BOOL(present_letterbox, true, "UI/Presenter",
                     "Enable letterboxing for non-native aspect ratios");
 
@@ -583,6 +587,16 @@ bool ForcedPictureShape(uint32_t& x, uint32_t& y) {
   x = mode >> 16;
   y = mode & 0xFFFF;
   return true;
+}
+
+float RenderScale() {
+  float scale = float(RTCVAR_GET(render_scale)) / 100.0f;
+  if (scale <= 0.0f) {
+    const uint32_t mode = uint32_t(RTCVAR_GET(present_mode_size));
+    scale = std::min(float(mode >> 16) / 1280.0f, float(mode & 0xFFFF) / 720.0f);
+  }
+  // Steps of 1/4: the render core keys its surfaces on them.
+  return std::clamp(std::floor(scale * 4.0f + 0.5f) / 4.0f, 1.0f, 3.0f);
 }
 
 bool Presenter::RefreshGuestOutput(

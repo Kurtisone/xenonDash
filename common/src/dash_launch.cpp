@@ -46,6 +46,7 @@
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
+#include <runtime/ui/flags.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/thread_state.h>
 #include <runtime/system/xthread.h>
@@ -865,12 +866,16 @@ bool LaunchGame(const Game& g0) {
   std::string cwd0 = fs::current_path().string();
   std::string relaunch = RelaunchCommand(exe, args);
   std::string game_cwd = g.cwd.empty() ? cwd0 : g.cwd;
+  // Le jeu a son propre dossier de réglages : la résolution choisie dans ceux du Dashboard lui passe par l'environnement
+  // (forme de l'image et résolution de rendu).
+  std::string screen;
+  if (const int32_t mode = RTCVAR_GET(present_mode_size)) screen = fmt::format("export RT_PRESENT_MODE_SIZE={}; ", mode);
   // Le jeu s'exécute dans un sous-shell (son environnement, son répertoire) ; le Dashboard est relancé
   // ensuite avec l'environnement d'origine (LD_LIBRARY_PATH compris).
   std::string script = fmt::format(
-      "sleep 1; ( {}cd {} || cd {}; {} ) ; rc=$? ; echo \"[dash] jeu {:08X} termine (code $rc), retour au Dashboard\" >&2; "
+      "sleep 1; ( {}{}cd {} || cd {}; {} ) ; rc=$? ; echo \"[dash] jeu {:08X} termine (code $rc), retour au Dashboard\" >&2; "
       "cd {}; DASH_RETURNED_FROM={:08X}; export DASH_RETURNED_FROM; {}",
-      g.keep_ld ? "" : "unset LD_LIBRARY_PATH; ", Q(game_cwd), Q(cwd0), g.command, g.title_id, Q(cwd0), g.title_id,
+      screen, g.keep_ld ? "" : "unset LD_LIBRARY_PATH; ", Q(game_cwd), Q(cwd0), g.command, g.title_id, Q(cwd0), g.title_id,
       relaunch);
   RTLOG_INFO("[dash] LANCEMENT de {:08X} « {} » ({}) : {}  [cwd={}]", g.title_id, g.name, g.kind, g.command, game_cwd);
   RTLOG_INFO("[dash] superviseur : sh -c \"{}\"", script);

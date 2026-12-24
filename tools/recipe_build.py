@@ -362,6 +362,7 @@ def recipe_rev(rdir):
     files += [(TEMPLATE, r) for _, r in tree_files(TEMPLATE)]
     # common/ (accroches du noyau et de XAM : licence du titre...) est aussi lie dans chaque jeu
     files += [(os.path.join(ROOT, "common"), r) for _, r in tree_files(os.path.join(ROOT, "common"))]
+    files += [(TOOLS, "recipe_profiles.py")]    # ecrit le profil et les crochets D3D compiles dans le jeu
     if os.path.basename(rdir) == "_generic":    # le mode generique depend aussi du matcher, de ses signatures et de la boucle de codegen
         files += [(TOOLS, "d3d_match.py"), (TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")] + [(TOOLS, os.path.join("d3d_signatures", f))
                                                                           for f in sorted(os.listdir(d3d_match.SIGDIR))]

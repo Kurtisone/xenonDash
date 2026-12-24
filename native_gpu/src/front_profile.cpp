@@ -45,6 +45,7 @@
 #include <xxhash.h>
 
 #include <runtime/system/kernel_state.h>
+#include <runtime/ui/flags.h>
 
 #include "device.h"
 #include "device_layout.h"
@@ -215,9 +216,7 @@ bool EnsureCore() {
   g.watcher = std::make_unique<PhysicalWriteWatcher>(memory);
   auto core = std::make_unique<ng::Core>();
   Front* self = &g;
-  ng::Profile profile;  // Dashboard : aucune echelle de scene ni liste d'interface (pas d'image elargie)
-  profile.scene_pitch_min = 1u << 30;
-  profile.scene_pitch_max = 0;
+  ng::Profile profile;  // Dashboard : echelle de scene (resolution choisie) ; aucune liste d'interface (pas d'image elargie)
   std::string error;
   if (!core->Initialize(
           memory->TranslatePhysical(0),
@@ -250,6 +249,7 @@ bool EnsureCore() {
 
 void BeginFrameIfNeeded() {
   if (!g.in_frame) {
+    g.core->renderer().SetRenderScale(runtime::ui::RenderScale());  // surfaces de 1024 a 1280 de large ; frontal PM4 (dashnui) non
     g.core->renderer().BeginFrame();
     g.in_frame = true;
   }

@@ -43,7 +43,8 @@ struct State {
   VkCommandBuffer cb = VK_NULL_HANDLE;
   VkFence fence = VK_NULL_HANDLE;
   VkPhysicalDeviceMemoryProperties memprops{};
-  // tampon d'image
+  // tampon d'image : 1280x720, agrandi quand le noyau de rendu présente une image plus grande (résolution choisie)
+  uint32_t bb_w = kBackbufferWidth, bb_h = kBackbufferHeight;
   VkImage bb = VK_NULL_HANDLE;
   VkDeviceMemory bbmem = VK_NULL_HANDLE;
   VkImageLayout bblayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -210,7 +211,7 @@ bool CreateInstanceDevice() {
 bool CreateBackbuffer() {
   VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R8G8B8A8_UNORM;
-  ii.extent = {kBackbufferWidth, kBackbufferHeight, 1}; ii.mipLevels = 1; ii.arrayLayers = 1;
+  ii.extent = {g.bb_w, g.bb_h, 1}; ii.mipLevels = 1; ii.arrayLayers = 1;
   ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.tiling = VK_IMAGE_TILING_OPTIMAL;
   ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -224,6 +225,27 @@ bool CreateBackbuffer() {
   Barrier(g.cb, g.bb, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   g.bblayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   return true;
+}
+
+// Vue de rendu du tampon d'image (ancien chemin de dessin).
+bool CreateBackbufferView() {
+  if (!CreateBackbufferView()) return false;
+  return true;
+}
+
+// Agrandit le tampon d'image à au moins w x h (jamais réduit : une image plus petite n'en occupe que le coin, cf. blit_w/h).
+bool GrowBackbuffer(uint32_t w, uint32_t h) {
+  if (w <= g.bb_w && h <= g.bb_h) return true;
+  if (!Submit()) return false;
+  vkDeviceWaitIdle(g.dev);
+  const bool view = g.bbview != VK_NULL_HANDLE;
+  if (view) vkDestroyImageView(g.dev, g.bbview, nullptr);
+  vkDestroyImage(g.dev, g.bb, nullptr);
+  vkFreeMemory(g.dev, g.bbmem, nullptr);
+  g.bbview = VK_NULL_HANDLE; g.bb = VK_NULL_HANDLE; g.bbmem = VK_NULL_HANDLE;
+  g.bb_w = std::max(g.bb_w, w); g.bb_h = std::max(g.bb_h, h);
+  std::fprintf(stderr, "[ngpu] tampon d'image %ux%u\n", g.bb_w, g.bb_h);
+  return CreateBackbuffer() && (!view || CreateBackbufferView());
 }
 
 void DestroySwapchain() {
@@ -283,7 +305,13 @@ bool EnsureSwapchain() {
   VkSurfaceCapabilitiesKHR caps;
   VKC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.phys, g.surf, &caps));
   VkExtent2D ext = caps.currentExtent;
-  if (ext.width == 0xFFFFFFFFu) ext = {kBackbufferWidth, kBackbufferHeight};
+  if (ext.width == 0xFFFFFFFFu) {  // Wayland : la surface prend la taille de la swapchain, donc celle de la fenêtre en pixels
+    int ww = 0, wh = 0;
+    ext = {kBackbufferWidth, kBackbufferHeight};
+    if (SDL_GetWindowSizeInPixels(g.win, &ww, &wh) && ww > 0 && wh > 0) ext = {uint32_t(ww), uint32_t(wh)};
+    ext.width = std::clamp(ext.width, caps.minImageExtent.width, caps.maxImageExtent.width);
+    ext.height = std::clamp(ext.height, caps.minImageExtent.height, caps.maxImageExtent.height);
+  }
   if (!ext.width || !ext.height) return false;
   if (g.sc && ext.width == g.scext.width && ext.height == g.scext.height) return true;
   DestroySwapchain();
@@ -493,17 +521,17 @@ VkPipeline GetPipeline(const DrawDesc& d) {
 
 // Copie le tampon d'image dans un fichier PPM (diagnostic, DASH_NGPU_DUMP).
 void DumpBackbuffer(const char* path) {
-  VkBuffer buf; VkDeviceMemory mem; uint8_t* ptr; const VkDeviceSize sz = (VkDeviceSize)kBackbufferWidth * kBackbufferHeight * 4;
+  VkBuffer buf; VkDeviceMemory mem; uint8_t* ptr; const VkDeviceSize sz = (VkDeviceSize)g.bb_w * g.bb_h * 4;
   if (!MakeBuffer(sz, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &buf, &mem, &ptr, nullptr)) return;
   if (!BeginCb()) return;
   EndRendering();
   Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   g.bblayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-  VkBufferImageCopy bc{}; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bc.imageExtent = {kBackbufferWidth, kBackbufferHeight, 1};
+  VkBufferImageCopy bc{}; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bc.imageExtent = {g.bb_w, g.bb_h, 1};
   vkCmdCopyImageToBuffer(g.cb, g.bb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &bc);
   Submit();
   if (FILE* f = std::fopen(path, "wb")) {
-    std::fprintf(f, "P6\n%u %u\n255\n", kBackbufferWidth, kBackbufferHeight);
+    std::fprintf(f, "P6\n%u %u\n255\n", g.bb_w, g.bb_h);
     for (VkDeviceSize i = 0; i < sz; i += 4) std::fwrite(ptr + i, 1, 3, f);
     std::fclose(f);
   }
@@ -611,7 +639,7 @@ uint64_t VkPresent() {
   bl.srcOffsets[1] = {(int32_t)(g.blit_w ? g.blit_w : kBackbufferWidth), (int32_t)(g.blit_h ? g.blit_h : kBackbufferHeight), 1};
   bl.dstOffsets[1] = {(int32_t)g.scext.width, (int32_t)g.scext.height, 1};
   // Forme choisie (« Screen Resolution » des réglages, ou present_aspect) : image centrée dans la fenêtre, bandes noires autour ;
-  // sans choix, toute la fenêtre. Calculée sur la taille de la fenêtre : sous Wayland la swapchain (1280x720) y est étirée.
+  // sans choix, toute la fenêtre. Calculée sur la taille de la fenêtre : la swapchain peut y être étirée.
   uint32_t ax = 0, ay = 0;
   if (runtime::ui::ForcedPictureShape(ax, ay)) {
     int ww = 0, wh = 0;
@@ -697,7 +725,8 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     if (!g.ring && !InitDraw()) return g.presented;
     if (!BeginCb()) return g.presented;
     EndRendering();
-    const uint32_t cw = std::min(w, kBackbufferWidth), ch = std::min(h, kBackbufferHeight);
+    if (!GrowBackbuffer(w, h) || !BeginCb()) return g.presented;
+    const uint32_t cw = std::min(w, g.bb_w), ch = std::min(h, g.bb_h);
     const VkDeviceSize bytes = VkDeviceSize(cw) * ch * 4;
     if (g.stgoff + bytes > g.stgsize) g.stgoff = 0;
     uint8_t* dst = g.stgptr + g.stgoff;

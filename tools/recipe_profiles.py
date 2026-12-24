@@ -88,9 +88,10 @@ def gen_generic_profile(report, dest, missing_dir):
     # objet shader de la XDK : decalage du pointeur vers sa partie physique (microcode patche par D3D)
     h.append(f"constexpr uint32_t kShader_physical_ptr = {report.get('shader_physical_ptr', 32)};")
     h.append(f"constexpr bool kDraw_indexed_base_arg = {'true' if report.get('draw_indexed_base_arg', True) else 'false'};   // false : sans sommet de base (LTCG)")
-    # aucune liste de shaders d'interface, aucune plage de pitch de scene : echelle de rendu 1
+    # surfaces de scene agrandies a la resolution choisie (pitch 1024..1280, comme le Dashboard) ; aucune liste de shaders
+    # d'interface : sans elargissement (SetWidth), l'agrandissement est uniforme et n'en a pas besoin
     h += ["constexpr uint64_t kInterfaceVertexShaders[] = {0};", "constexpr uint64_t kCornerVertexShaders[] = {0};",
-          "constexpr uint32_t kScenePitchMin = 1;", "constexpr uint32_t kScenePitchMax = 0;", "}  // namespace xd_profile"]
+          "constexpr uint32_t kScenePitchMin = 1024;", "constexpr uint32_t kScenePitchMax = 1280;", "}  // namespace xd_profile"]
     open(os.path.join(dest, "d3d_profile.generated.h"), "w").write("\n".join(h) + "\n")
     inc = ["// genere par tools/recipe_build.py (mode generique) : un crochet par fonction D3D retrouvee par d3d_match.py"]
     hooked = {}

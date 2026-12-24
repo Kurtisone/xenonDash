@@ -41,6 +41,9 @@ namespace runtime::ui {
 // Shape the picture must take in the window: present_aspect if it forces one, else the mode chosen in the console's
 // settings (present_mode_size). False: none chosen. Shared by the presenter and native_gpu's own swapchain.
 bool ForcedPictureShape(uint32_t& x, uint32_t& y);
+// Internal resolution of native rendering (1 = the guest's 1280x720): cvar render_scale, else the chosen mode.
+// 1280x720 and below, or none chosen: 1.
+float RenderScale();
 }  // namespace runtime::ui
 
 // Display (guest video mode; defined in src/ui/window.cpp)

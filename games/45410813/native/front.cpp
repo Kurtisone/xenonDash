@@ -35,6 +35,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+#include <runtime/ui/flags.h>
 #include <runtime/cvar.h>
 #include <runtime/hook.h>
 #include <runtime/logging.h>
@@ -52,10 +53,6 @@
 
 namespace ng = native_gpu;
 
-RTCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Skate1",
-                     "Render and display the scene at this percentage of the console's resolution, 200 being 1440p")
-    .range(100, 200)
-    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Skate1",
                      "Picture width for a height of 9: 16 is the game's own, 21 and 32 show more on the sides")
     .range(16, 32)
@@ -272,7 +269,7 @@ void WritePpm10(const std::string& path, const uint32_t* pixels, uint32_t width,
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetRenderScale(runtime::ui::RenderScale());  // résolution choisie dans les réglages (ou cvar render_scale)
   g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
   RenderDeferredCalls(frame);

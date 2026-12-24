@@ -28,6 +28,7 @@ Decoder (`82F54BC0`, role `CriMvDecodeFrame` `82F55B50`): +60 queue, +80 referen
 
 - `SpringfieldPlayerManager`: 2 feeds of 264 B at +148 (+4 player, +8 tracking id, +16 state: 0 Lost 1 Waiting (`JOIN IN`) 2 Spectator 3 Calibrating 4 Attached 5 Secondary 7 PlaySpaceWarning; +48/+52/+56 x/y/z histories); tick `82B6BBE8`, state `82B743F8`. Person created only if the measured speeds stay < 1 → any NaN = never.
 - Game copy of the skeleton frame `83AD1C90`, filter `82A55830`.
+- Hover buttons (24/12): progress float 0→1 (`433F7FE0` on START, writer `sub_823B8B50` ← `sub_82361478`, step formula ?) advances only on new skeleton frames (replay 7.5/s) and slower at low fps: cursor → activation ~5 s at ~95 FPS, ~9.5 s at ~44 FPS (render scale 2; same with a 20 ms sleep at 1x). ⚠ `parcours.toml` `main:…,5` lowers the hand too early at scale 2 → `vers:` fails (bench, not the game). ? timing at the real sensor's 30 Hz.
 - Hand cursor `83A385D8/DC` (left x,y), `83A385E4/E8` (right), [-1,1], y up. Pad: only X/Y act on the hand buttons.
 - Introduction = `Adventures101.usm` → `StartCalibration` (`SpringfieldCalibration2D`) → activities. Rallyball = `MiniPong.*` (`PongBall.Tick`; contact = native physics; `MiniPongPawn.AuthBallPawnHit` ends the service).
 

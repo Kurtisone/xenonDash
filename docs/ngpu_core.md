@@ -39,6 +39,16 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 - `ShaderProvider`: `Map` (files) | `Static` (Skate). `PhysicalWriteWatcher` (protected pages). `Profile`: `interface_/corner_vertex_shaders`, `scene_pitch_min/max` (empty for Dashboard), `msaa_grid` (PM4 4x MSAA surface = sample grid; true only in `games/_generic`, ✗ Dashboard/dashnui → `kinect_skeleton.md` CAUSE 12).
 - ⚠ Draw pipeline cache key = XXH3 of raw `RenderGraphicsPipelineDesc` bytes → desc storage zeroed before construction (padding = stack garbage → new pipeline per draw, +18 MB/s with avatar on screen; fixed 12/12: My Xbox stable 623 MB, was > 3 GB after 3 min).
 
+## Internal resolution (24/12)
+
+- Scale = `runtime::ui::RenderScale()`: cvar `render_scale` (%, env `RT_RENDER_SCALE`), else chosen display mode `min(w/1280, h/720)` (`present_mode_size`, `xam_services.md` « Display »); steps of 0.25, 1..3; none chosen / ≤ 1280x720 → 1 (surface keys identical to before).
+- Applies to surfaces of pitch in `Profile::scene_pitch_min..max` (1024..1280) before each `BeginFrame`: Dashboard 13604 (`front_profile.cpp`), games (`45410813`; `_generic` range written by `tools/recipe_profiles.py`, was empty = never scaled; per-game cvar `native_gpu_render_scale` removed; `recipe_rev` includes `recipe_profiles.py`). Unscaled: smaller passes, PM4 front draws (`honor_vte`: dashnui skeleton), XAM HUD core (852x480, composite upscales), 6770 facades.
+- Present: `presented()` = scaled front buffer → `VkPresentPacked` grows the image buffer (was cropped to 1280x720) → swapchain; Wayland (no `currentExtent`) swapchain = window pixel size (was 1280x720 stretched). CPU copy cost grows with area: conversion 1.5 ms (720p) → 5.6 ms (1440p), desktop GPU bench.
+- Games launched by the Dashboard get the mode by env `RT_PRESENT_MODE_SIZE` (`dash_launch.cpp` `LaunchGame`: a game has its own `xconfig.toml`). Guest readbacks of a scaled surface (`_generic` `ReadBack*Resolve`): 1 sample per guest pixel.
+- ✓ bench radv: `DASH_VIDEO_START=2560x1440` and `5120x1440` → frame 2560x1440, textures/geometry finer than 720p upscaled (`DASH_NGPU_DUMP`); menu text nearly identical (? glyphs rasterised at 720p). `squelette` forced to 2x = KO against the 1x references (edge antialiasing only, diff image looked at). ✗ Deck.
+- Cost, Kinect Adventures! `RT_PRESENT_MODE_SIZE` 2560x1440, internal frame 2560x1440 looked at, RADV Renoir: renderer thread ~2 → 12..23 ms/frame, GPU 1..4.5 → 1.5..16 ms, ~94 → ~44 FPS (screens not identical between runs).
+- ✗ true 32:9 (wider field of view): `SetWidth` unused here; needs each program's camera/layout widened (Skate1Native: patches the game's 16/9 constants + `interface_vertex_shaders`), Dashboard XUI unmeasured.
+
 ## Kinect Dashboard 13604 (`front_profile.cpp`), D3D 2.0.20158
 
 Family `dash-13604` (`d3d_signatures/references.toml`); `d3d_match analyze` (measured 2/12): supported, 11/11 required, 3/4 optional (✗ `GpuBeginShaderConstantF4`), 25/35 roles ≥0.85; with `--exclude dash-13604`: supported too (23/35). Circular for addresses; proof = rendering.

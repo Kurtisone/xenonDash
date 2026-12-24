@@ -53,6 +53,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+#include <runtime/ui/flags.h>
 #include <runtime/cvar.h>
 #include <runtime/graphics/native_guest_renderer.h>
 #include <runtime/hook.h>
@@ -80,10 +81,6 @@
 
 namespace ng = native_gpu;
 
-RTCVAR_DEFINE_INT32(native_gpu_render_scale, 100, "Generic",
-                     "Render and display the scene at this percentage of the console's resolution, 200 being 1440p")
-    .range(100, 200)
-    .lifecycle(runtime::cvar::Lifecycle::kHotReload);
 RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Generic",
                      "Picture width for a height of 9: 16 is the game's own, 21 and 32 show more on the sides")
     .range(16, 32)
@@ -591,7 +588,7 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
   uint32_t w = 0, h = 0, bpp = 0;
   plume::RenderFormat fmt = plume::RenderFormat::UNKNOWN;
   float sx = 1, sy = 1;
-  if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy) || sx != 1.0f || sy != 1.0f) {
+  if (!g_renderer->ReadResolvedNow(dest, data, w, h, fmt, bpp, sx, sy)) {
     if (++g_readbacks_refused <= 4)
       RTLOG_WARN("native_gpu: NUI resolve to {:08X} not read back (host format {}, scale {})", dest, int(fmt), sx);
     return;
@@ -604,11 +601,14 @@ void ReadBackResolve(const DeferredCall& call, const xenos::DeviceState& state) 
   }
   uint8_t* mem = g_memory->TranslatePhysical(dest);
   const uint32_t log2bpp = bpp == 1 ? 0 : bpp == 2 ? 1 : bpp == 4 ? 2 : bpp == 8 ? 3 : 4;
-  for (uint32_t row = 0; row < rh && y0 + row < h; ++row) {
-    for (uint32_t col = 0; col < rw && x0 + col < w; ++col) {
+  // Surface hote a l'echelle (sx, sy) de la resolution choisie : le jeu relit un echantillon par pixel de la console.
+  for (uint32_t row = 0; row < rh; ++row) {
+    for (uint32_t col = 0; col < rw; ++col) {
       const uint32_t px = x0 + col, py = y0 + row;
+      const uint32_t hx = uint32_t((float(px) + 0.5f) * sx), hy = uint32_t((float(py) + 0.5f) * sy);
+      if (hx >= w || hy >= h) continue;
       uint8_t pixel[16];
-      std::memcpy(pixel, data.data() + (size_t(py) * w + px) * bpp, bpp);
+      std::memcpy(pixel, data.data() + (size_t(hy) * w + hx) * bpp, bpp);
       if (bpp >= 4) xenos::SwapEndian(pixel, bpp, call.resolve_endian);
       else if (bpp == 2 && call.resolve_endian == 1) std::swap(pixel[0], pixel[1]);
       std::memcpy(mem + xenos::TiledOffset2D(int32_t(px), int32_t(py), pitch, log2bpp), pixel, bpp);
@@ -646,13 +646,15 @@ void ReadBackSmallResolve(const DeferredCall& call, const xenos::DeviceState& st
     static int printed = 0;
     if (printed++ < 40) RTLOG_INFO("[smallreadback] dest {:08X} {}x{} format {} lu {} hote {}x{} fmt {} bpp {} echelle {} {}", dest, pitch, height, destFormat, read, w, h, int(fmt), bpp, sx, sy);
   }
-  if (!read || sx != 1.0f || sy != 1.0f || fmt != plume::RenderFormat::R16G16_FLOAT || bpp != 4) return;
+  if (!read || fmt != plume::RenderFormat::R16G16_FLOAT || bpp != 4) return;
   const int32_t bias = int32_t(info << 10) >> 26;  // RB_COPY_DEST_INFO COPY_DEST_EXP_BIAS
   uint8_t* mem = g_memory->TranslatePhysical(dest);
   const uint32_t log2bpp = destFormat == 30 ? 1 : 2;
-  for (uint32_t y = 0; y < height && y < h; ++y) {
-    for (uint32_t x = 0; x < pitch && x < w; ++x) {
-      const uint8_t* src = data.data() + (size_t(y) * w + x) * 4;
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < pitch; ++x) {
+      const uint32_t hx = uint32_t((float(x) + 0.5f) * sx), hy = uint32_t((float(y) + 0.5f) * sy);
+      if (hx >= w || hy >= h) continue;
+      const uint8_t* src = data.data() + (size_t(hy) * w + hx) * 4;
       uint16_t half[2] = {uint16_t(src[0] | src[1] << 8), uint16_t(src[2] | src[3] << 8)};
       uint8_t pixel[4];
       if (fixed) {
@@ -1264,7 +1266,7 @@ void ForgetNuiWritten() {
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
   ForgetNuiWritten();
-  g_renderer->SetRenderScale(float(RTCVAR_GET(native_gpu_render_scale)) / 100.0f);
+  g_renderer->SetRenderScale(runtime::ui::RenderScale());  // résolution choisie dans les réglages (ou cvar render_scale)
   g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
   g_renderer->BeginFrame();
   for (Frame& other : frame.before) RenderDeferredCalls(other);
