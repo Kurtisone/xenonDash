@@ -379,9 +379,12 @@ uint32_t Start(uint8_t* base, uint32_t self, uint32_t desc) {
   static const uint32_t scratch = ks->memory()->SystemHeapAlloc(64);
   s->scratch = scratch;
   std::memset(base + scratch, 0, 64);
-  Write32(base, scratch + 24, decoder->Width());
-  Write32(base, scratch + 28, decoder->Height());
-  Write32(base, scratch + 32, 1);
+  // Rectangle de l'evenement 0 (scratch + 16) : {x0, y0, x1, y1, espace de couleur} du plan ou les controles sont dessines.
+  // Taille = ecran invite (1280x720), jamais celle du film (l'image hote est ajustee a part) ; espace 0 = RVB. Le presentateur
+  // d'origine annonce 1 (BT.601) : XUI dessine alors en (Cr, Y, Cb) pour la surface YUV du film (panneau violet, signes verts).
+  Write32(base, scratch + 24, 1280);
+  Write32(base, scratch + 28, 720);
+  Write32(base, scratch + 32, 0);
   if (const uint32_t at = Read32(base, desc + 32); at && Read32(base, desc + 36) == 8)
     s->position = double((uint64_t(Read32(base, at)) << 32 | Read32(base, at + 4)) / 10000);
   s->decoder = std::move(decoder);
