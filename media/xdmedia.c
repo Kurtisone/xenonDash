@@ -101,6 +101,28 @@ static int64_t frame_ms(const Reader* r, const AVFrame* frame, int64_t fallback)
   return av_rescale_q(frame->best_effort_timestamp, tb, (AVRational){1, 1000}) - r->origin / 1000;
 }
 
+/* Raw streams (.m2v, some .mpg) declare no duration: the packets are walked once, without decoding. Larger files keep
+ * an unknown duration rather than delaying the opening. */
+static uint32_t scanned_duration_ms(const char* path, enum AVMediaType type) {
+  Reader r = {0};
+  if (!reader_open(&r, path, type)) return 0;
+  int64_t last = 0, summed = 0;
+  if (r.fmt->pb && avio_size(r.fmt->pb) <= 512 * 1024 * 1024) {
+    const AVStream* st = r.fmt->streams[r.stream];
+    const int64_t start = st->start_time == AV_NOPTS_VALUE ? 0 : st->start_time;
+    while (av_read_frame(r.fmt, r.pkt) >= 0) {
+      if (r.pkt->stream_index == r.stream) {
+        summed += r.pkt->duration;
+        if (r.pkt->pts != AV_NOPTS_VALUE) last = FFMAX(last, r.pkt->pts + r.pkt->duration - start);
+      }
+      av_packet_unref(r.pkt);
+    }
+    last = av_rescale_q(FFMAX(last, summed), st->time_base, (AVRational){1, 1000});
+  }
+  reader_close(&r);
+  return (uint32_t)FFMIN(last, (int64_t)UINT32_MAX);
+}
+
 static void picture_size(xdm_file* f, uint32_t max_width, uint32_t max_height) {
   const AVStream* st = f->video.fmt->streams[f->video.stream];
   double width = f->video.dec->width, height = f->video.dec->height;
@@ -138,6 +160,7 @@ xdm_file* xdm_open(const char* path, uint32_t max_width, uint32_t max_height, xd
   memset(info, 0, sizeof(*info));
   const AVFormatContext* fmt = f->has_video ? f->video.fmt : f->audio.fmt;
   if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0) info->duration_ms = (uint32_t)(fmt->duration / 1000);
+  else info->duration_ms = scanned_duration_ms(path, f->has_video ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO);
   info->has_audio = f->has_audio;
   if (f->has_video) {
     picture_size(f, max_width, max_height);
