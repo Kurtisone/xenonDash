@@ -805,7 +805,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (result != 0) {
       switch (result) {
         case EPERM:
-          RTSYS_WARN("set_priority: permission denied");
+          // SCHED_FIFO demande CAP_SYS_NICE : sans lui les fils gardent la priorité ordinaire.
+          RTSYS_DEBUG("set_priority: permission denied");
           break;
         case EINVAL:
           assert_always();

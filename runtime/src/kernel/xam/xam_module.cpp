@@ -33,6 +33,11 @@ XamModule::XamModule(Runtime* emulator, KernelState* kernel_state)
     : KernelModule(kernel_state, "xe:\\xam.xex"), loader_data_() {
   RegisterExportTable(export_resolver_);
 
+  // g_XuiAutomation : pointeur vers le service d'automatisation XUI des consoles de développement, nul sur une console de détail.
+  const uint32_t pXuiAutomation = kernel_state->memory()->SystemHeapAlloc(4);
+  std::memset(kernel_state->memory()->TranslateVirtual(pXuiAutomation), 0, 4);
+  export_resolver_->SetVariableMapping("xam.xex", 0x03DB, pXuiAutomation);
+
   // Register all exported functions.
   // #define XE_MODULE_EXPORT_GROUP(m, n) \
 //  Register##n##Exports(export_resolver_, kernel_state_);

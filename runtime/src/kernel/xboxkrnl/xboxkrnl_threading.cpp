@@ -133,7 +133,7 @@ u32 ExCreateThread_entry(mapped_u32 handle_ptr, u32 stack_size, mapped_u32 threa
   // Determine target process based on creation flags.
   uint32_t guest_process = RT_KERNEL_STATE()->GetTitleProcess();
   if (creation_flags & 2) {
-    RTKRNL_WARN("[ExCreateThread] Guest is creating a system thread!");
+    RTKRNL_DEBUG("[ExCreateThread] Guest is creating a system thread!");
     guest_process = RT_KERNEL_STATE()->GetSystemProcess();
   }
   // RT_LOG_THREADS=1 : trace le point d'entree de chaque thread invite. Sans cela, un thread

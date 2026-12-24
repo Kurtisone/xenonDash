@@ -27,7 +27,7 @@ namespace runtime::kernel::xboxkrnl {
 X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer,
                                uint16_t buffer_size, uint16_t* required_size) {
   uint16_t setting_size = 0;
-  alignas(uint32_t) uint8_t value[4];
+  alignas(uint32_t) uint8_t value[8];
 
   // TODO(benvanik): have real structs here that just get copied from.
   // https://free60project.github.io/wiki/XConfig.html
@@ -36,12 +36,16 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
     case 0x0002:
       // XCONFIG_SECURED_CATEGORY
       switch (setting) {
+        case 0x0001:  // XCONFIG_SECURED_MAC_ADDRESS : celle de NetDll_XNetGetTitleXnAddr (xam_net.cpp)
+          setting_size = 6;
+          std::memset(value, 0xCC, 6);
+          break;
         case 0x0002:  // XCONFIG_SECURED_AV_REGION
           setting_size = 4;
           memory::store_and_swap<uint32_t>(value, 0x00001000);  // USA/Canada
           break;
         default:
-          RTKRNL_WARN("Unimplemented XConfig SECURED setting 0x{:04X}", setting);
+          RTKRNL_DEBUG("Unimplemented XConfig SECURED setting 0x{:04X}", setting);
           return X_STATUS_INVALID_PARAMETER_2;
       }
       break;
@@ -85,12 +89,12 @@ X_STATUS xeExGetXConfigSetting(uint16_t category, uint16_t setting, void* buffer
           value[0] = 0x03;
           break;
         default:
-          RTKRNL_WARN("Unimplemented XConfig USER setting 0x{:04X}", setting);
+          RTKRNL_DEBUG("Unimplemented XConfig USER setting 0x{:04X}", setting);
           return X_STATUS_INVALID_PARAMETER_2;
       }
       break;
     default:
-      RTKRNL_WARN("Unimplemented XConfig category 0x{:04X}", category);
+      RTKRNL_DEBUG("Unimplemented XConfig category 0x{:04X}", category);
       return X_STATUS_INVALID_PARAMETER_1;
   }
 

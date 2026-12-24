@@ -472,6 +472,11 @@ RT_HOOK_RAW(__imp__XdfLoadXexFromCache) {
     static std::atomic<int> unserved{0};
     if (unserved.fetch_add(1) < 32)
       RTLOG_INFO("[nui] XdfLoadXexFromCache : nom non servi \"{}\" (flags 0x{:X}, lr=0x{:08X})", req, ctx.r4.u32, lr);
+    // Module absent des données (dash.privacyui.xex) : échec net. Le bouchon laissait r3 = adresse du nom, lue comme un succès, puis
+    // l'appelant (924268E4) cherchait CreateDashAppInstance dans dash.xex.
+    if (const uint32_t out = ctx.r6.u32) std::memset(base + out, 0, 4);
+    ctx.r3.u64 = 0xC000000F;  // X_STATUS_NO_SUCH_FILE
+    return;
   }
   fn(ctx, base);
 }

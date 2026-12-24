@@ -201,8 +201,15 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   }
   if (XFAILED(result)) {
     // Games probe loose files before their archives: not finding one is routine.
+    // Routine aussi : créer un dossier déjà là, ouvrir une racine de volume comme un fichier (Content1:..6:), et l'accès refusé sur
+    // la clé USB (lecture seule voulue) ou la partition du cache web (absente : console hors ligne).
+    const bool refused_as_expected =
+        result == X_STATUS_ACCESS_DENIED && (target_path.starts_with("\\Device\\Mass0\\") ||
+                                             target_path == "\\Device\\Harddisk0\\SystemURLCachePartition");
     if (result == X_STATUS_NO_SUCH_FILE) {
       RTKRNL_DEBUG("[NtCreateFile] not found: path='{}'", target_path);
+    } else if (result == X_STATUS_OBJECT_NAME_COLLISION || result == X_STATUS_FILE_IS_A_DIRECTORY || refused_as_expected) {
+      RTKRNL_DEBUG("[NtCreateFile] path='{}' -> {:#x}", target_path, result);
     } else {
       RTKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
     }
@@ -766,7 +773,12 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, mapped_void device_obje
                                               mapped_void input_buffer, u32 input_length,
                                               mapped_void output_buffer, u32 output_length,
                                               mapped_u32 returned_length, u32 unk) {
-  RTKRNL_WARN("IoSynchronousDeviceIoControlRequest({:#x}) - stub", (uint32_t)ioctl);
+  // 0x2D001C (sonde de la clé USB par XAM) : succès sans écriture, sans effet connu.
+  if (ioctl == 0x2D001C) {
+    RTKRNL_DEBUG("IoSynchronousDeviceIoControlRequest({:#x}) - stub", (uint32_t)ioctl);
+  } else {
+    RTKRNL_WARN("IoSynchronousDeviceIoControlRequest({:#x}) - stub", (uint32_t)ioctl);
+  }
   return X_STATUS_SUCCESS;
 }
 

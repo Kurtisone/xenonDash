@@ -99,7 +99,7 @@ std::atomic<uint32_t> g_native_ring_base{0}, g_native_ring_size_log2{0}, g_nativ
 
 void WarnNoGpuEmulation(const char* export_name, std::atomic<bool>& warned) {
   if (!warned.exchange(true)) {
-    RTKRNL_WARN("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
+    RTKRNL_DEBUG("{}: no GPU emulation loaded (gpu_plugin not set); call ignored", export_name);
   }
 }
 }  // namespace
@@ -136,7 +136,7 @@ RT_EXPORT_STUB(__imp__VdSetHDCPOption);
 RT_EXPORT_STUB_RETURN(__imp__VdSetMacrovisionOption, 0);
 RT_EXPORT_STUB(__imp__VdSetSystemCommandBuffer);
 RT_EXPORT_STUB(__imp__VdSetWSSData);
-RT_EXPORT_STUB_RETURN(__imp__VdSetWSSOption, 0);
+RT_EXPORT_NOEFFECT(__imp__VdSetWSSOption, 0);  // sortie analogique absente
 RT_EXPORT_STUB(__imp__VdTurnDisplayOff);
 RT_EXPORT_STUB(__imp__VdTurnDisplayOn);
 RT_EXPORT_STUB(__imp__VdWriteDVERegisterUlong);
@@ -145,7 +145,7 @@ RT_EXPORT_STUB(__imp__VdReadEEDIDBlock);
 // Aucun mode énumérable (STATUS_UNSUCCESSFUL) : les 3 sites de dash.xex (9225E1A4, 923207F4, 9225E46C) ignorent r3, la liste vient de kernel_video_output.cpp.
 RT_EXPORT_NOEFFECT(__imp__VdEnumerateVideoModes, 0xC0000001);
 RT_EXPORT_STUB_RETURN(__imp__VdEnableHDCP, 0);
-RT_EXPORT_STUB_RETURN(__imp__VdRegisterHDCPNotification, 0);
+RT_EXPORT_NOEFFECT(__imp__VdRegisterHDCPNotification, 0);  // pas de HDCP à notifier
 RT_EXPORT_STUB_RETURN(__imp__VdGetDisplayDiscoveryData, 0xC0000001);
 RT_EXPORT_STUB(__imp__VdStartDisplayDiscovery);
 RT_EXPORT_STUB(__imp__VdSetHDCPRevocationList);

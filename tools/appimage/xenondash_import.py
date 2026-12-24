@@ -38,7 +38,7 @@ import dash_shaders as ds  # noqa: E402
 import hud_shaders as hs  # noqa: E402
 
 # À incrémenter si le format des shaders générés change (force une régénération chez les utilisateurs).
-SHADER_VERSION = "10"
+SHADER_VERSION = "11"
 # VS traduits en mode NGPU : export mémoire (dash.xex), fond en coordonnées de fenêtre (BiometricSetup.xex).
 DASH_NGPU_KEYS = {0xCE950F3EB8C7788D, 0x18D3D6C39B47C97A}
 

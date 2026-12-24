@@ -46,6 +46,7 @@ Open (order):
 6. 14/12 (`wt-kinect30`): audio calibration fixed (navigation flag was duplicated in `libdash_xam`); 10 more modules; buffers 14.2 → 11.4 ms. ✓ 30.0 skeletons/s on bench 15/12 (8.2 ms/buffer, `NOWSI=120`; 22.5/s at 45 Hz) → `kinect_skeleton.md`; Deck ?. ✗ Deck 60 fps under Kinect load (41 seen in log `212757`), unmeasured here.
 7. Hand cursor: bench shows only the resting icon (Guide, home); raised hand exists in recordings (rec5 images ~300, 1080, 1790; rec6 240-480), cursor in the Dashboard ✗ judged on them; wave → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
 8. Mic: frames reach XAM normally in Deck logs 14/12; voice was off part of the evening (XConfig 7/0x000C=4) → retest, log line `crêtes`.
+9. ✓ 24/12 Deck log warnings (build `575ebfca`) fixed or lowered to debug; `dash.privacyui.xex` ∉ assets nor update 13604 → refused cleanly. Oblique user clip planes ✓ (`ngpu_core.md`, Clip). Deck check: new AppImage, warnings in log, Hub opening.
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
 

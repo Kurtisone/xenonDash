@@ -48,5 +48,5 @@ RT_EXPORT_STUB(__imp__XUsbcamReadFrame);
 RT_EXPORT_STUB(__imp__XUsbcamSnapshot);
 RT_EXPORT_STUB(__imp__XUsbcamSetView);
 RT_EXPORT_STUB(__imp__XUsbcamGetView);
-RT_EXPORT_STUB(__imp__XUsbcamDestroy);
+RT_EXPORT_NOEFFECT(__imp__XUsbcamDestroy, 0);
 RT_EXPORT_STUB(__imp__XUsbcamReset);

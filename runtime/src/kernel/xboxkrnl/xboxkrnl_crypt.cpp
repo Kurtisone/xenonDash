@@ -25,6 +25,7 @@
 
 
 #include "bignum.h"
+#include "rotsum.h"
 #include "crypto/TinySHA1.hpp"
 #include "crypto/des/des.cpp"
 #include "crypto/des/des.h"
@@ -717,6 +718,36 @@ u32 XeKeysConsoleSignatureVerification_entry(mapped_void hash, mapped_void signa
 // Sans coffre : 12 octets à zéro (chaîne vide), succès. ⚠ Les autres clés (57 = clé publique RSA 272 octets de XeCryptBnDwLePkcs1Verify, 65, 66, 56)
 // ne sont PAS servies : r3 = identifiant (> 0, jamais un échec : un échec de la clé 57 = signature invalide, XAM 8196CE84/81AB7728/81A628CC) et
 // aucune écriture, comportement identique au stub d'origine ; l'avertissement « STUB » reste le témoin (clé publique Microsoft absente).
+// SHA-1 de : la somme RotSum des deux entrées (2 fois), les deux entrées, puis son complément (2 fois).
+void XeCryptRotSumSha_entry(mapped_void input_1, u32 input_1_size, mapped_void input_2, u32 input_2_size, mapped_void output,
+                            u32 output_size) {
+  const uint8_t* in1 = input_1 ? input_1.as<uint8_t*>() : nullptr;
+  const uint8_t* in2 = input_2 ? input_2.as<uint8_t*>() : nullptr;
+  const size_t n1 = in1 ? static_cast<uint32_t>(input_1_size) : 0;
+  const size_t n2 = in2 ? static_cast<uint32_t>(input_2_size) : 0;
+
+  RotSum sum;
+  sum.Update(in1, n1);
+  sum.Update(in2, n2);
+  uint8_t state[32];
+  sum.Store(state);
+
+  sha1::SHA1 sha;
+  sha.processBytes(state, sizeof(state));
+  sha.processBytes(state, sizeof(state));
+  if (n1) sha.processBytes(in1, n1);
+  if (n2) sha.processBytes(in2, n2);
+  for (uint8_t& b : state) b = static_cast<uint8_t>(~b);
+  sha.processBytes(state, sizeof(state));
+  sha.processBytes(state, sizeof(state));
+
+  uint8_t digest[0x14];
+  sha.finalize(digest);
+  if (output) {
+    std::copy_n(digest, std::min<size_t>(sizeof(digest), static_cast<uint32_t>(output_size)), output.as<uint8_t*>());
+  }
+}
+
 u32 XeKeysGetKey_entry(u32 key_id, mapped_void buffer, mapped_u32 length) {
   if ((key_id == 20 || key_id == 21) && buffer && length) {
     if (length.value() < 12) {
@@ -727,7 +758,12 @@ u32 XeKeysGetKey_entry(u32 key_id, mapped_void buffer, mapped_u32 length) {
     *length = 12;
     return 0;
   }
-  RTKRNL_WARN("XeKeysGetKey STUB - clé {} absente (non fabriquée) : succès sans écriture", key_id);
+  // Clé 57 (XeKeys du démarrage, vérification RSA toujours acceptée) : absente à dessein, jamais fabriquée. Les autres restent signalées.
+  if (key_id == 57) {
+    RTKRNL_DEBUG("XeKeysGetKey : clé 57 absente (non fabriquée)");
+  } else {
+    RTKRNL_WARN("XeKeysGetKey STUB - clé {} absente (non fabriquée) : succès sans écriture", key_id);
+  }
   return key_id;
 }
 
@@ -788,7 +824,6 @@ RT_EXPORT_STUB(__imp__XeCryptMd5Final);
 RT_EXPORT_STUB(__imp__XeCryptMd5);
 RT_EXPORT_STUB(__imp__XeCryptParveEcb);
 RT_EXPORT_STUB(__imp__XeCryptParveCbcMac);
-RT_EXPORT_STUB(__imp__XeCryptRotSumSha);
 RT_EXPORT_STUB(__imp__XeCryptSha256);
 RT_EXPORT_STUB(__imp__XeCryptSha384Init);
 RT_EXPORT_STUB(__imp__XeCryptSha384Update);
@@ -892,6 +927,7 @@ RT_EXPORT(__imp__XeCryptRc4, runtime::kernel::xboxkrnl::XeCryptRc4_entry)
 RT_EXPORT(__imp__XeCryptShaInit, runtime::kernel::xboxkrnl::XeCryptShaInit_entry)
 RT_EXPORT(__imp__XeCryptShaUpdate, runtime::kernel::xboxkrnl::XeCryptShaUpdate_entry)
 RT_EXPORT(__imp__XeCryptShaFinal, runtime::kernel::xboxkrnl::XeCryptShaFinal_entry)
+RT_EXPORT(__imp__XeCryptRotSumSha, runtime::kernel::xboxkrnl::XeCryptRotSumSha_entry)
 RT_EXPORT(__imp__XeCryptSha, runtime::kernel::xboxkrnl::XeCryptSha_entry)
 RT_EXPORT(__imp__XeCryptSha256Init, runtime::kernel::xboxkrnl::XeCryptSha256Init_entry)
 RT_EXPORT(__imp__XeCryptSha256Update, runtime::kernel::xboxkrnl::XeCryptSha256Update_entry)

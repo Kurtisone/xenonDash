@@ -77,6 +77,14 @@ std::unique_ptr<runtime::filesystem::StfsContainerDevice> OpenExistingStfs(const
   in.seekg(kVolumeDescriptorOffset);
   in.read(reinterpret_cast<char*>(descriptor->data()), descriptor->size());
   if (!in) return nullptr;
+  // En-tête seul : XAM annonce parfois une table de fichiers alors que le fichier s'arrête à l'en-tête (MicArrayCalibrate.mec,
+  // Bookmarks.dat : journaux Deck du 24/12). Vérifié avant le montage, sinon le lecteur STFS écrit des [error] pour un cas normal.
+  // Descripteur : [2] drapeaux (bit 0 = format en lecture seule, 1 table de hachage au lieu de 2), [3..4] blocs de table de
+  // fichiers, [5..7] premier bloc (petit-boutiens). Premier bloc < 170 ; au-delà, l'offset réel est plus grand (borne basse).
+  const auto& d = *descriptor;
+  const uint32_t table_count = d[3] | d[4] << 8, table_block = d[5] | d[6] << 8 | d[7] << 16;
+  const uint64_t table_offset = 0xB000 + (uint64_t(table_block) + (d[2] & 1 ? 1 : 2)) * 0x1000;
+  if (!table_count || fs::file_size(host, ec) < table_offset + 0x1000) return nullptr;
   auto dev = std::make_unique<runtime::filesystem::StfsContainerDevice>(name, host);
   if (!dev->Initialize()) return nullptr;
   auto* root = dev->ResolvePath("");

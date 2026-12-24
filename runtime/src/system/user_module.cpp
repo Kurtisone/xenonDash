@@ -57,7 +57,12 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
   if (!fs_entry) {
     // Module absent : résultat normal pour un module optionnel (XAM 13604 : secexp.xex, cert.xex, xstudio.xex) ; un échec
     // de l'image principale est signalé en erreur par Runtime::LoadXexImage.
-    RTSYS_WARN("Module introuvable : {} (X_STATUS_NO_SUCH_FILE)", path);
+    const std::string name = runtime::string::utf8_find_name_from_guest_path(path);
+    if (name == "secexp.xex" || name == "cert.xex" || name == "xstudio.xex") {
+      RTSYS_DEBUG("Module facultatif absent : {}", path);
+    } else {
+      RTSYS_WARN("Module introuvable : {} (X_STATUS_NO_SUCH_FILE)", path);
+    }
     return X_STATUS_NO_SUCH_FILE;
   }
 

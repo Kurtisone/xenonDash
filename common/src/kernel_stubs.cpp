@@ -211,7 +211,7 @@ RT_HOOK_RAW(__imp__XexGetProcedureAddress) {
 
 RT_EXPORT(__imp__XUsbcamCreate, dash::stubs::XUsbcamCreate_entry)
 RT_EXPORT(__imp__XUsbcamGetState, dash::stubs::XUsbcamGetState_entry)
-RT_EXPORT_STUB_RETURN(__imp__XUsbcamDestroy, 0)
+RT_EXPORT_NOEFFECT(__imp__XUsbcamDestroy, 0)
 RT_EXPORT_STUB_RETURN(__imp__XUsbcamGetConfig, dash::stubs::kErrorDeviceNotConnected)
 RT_EXPORT_STUB_RETURN(__imp__XUsbcamSetConfig, dash::stubs::kErrorDeviceNotConnected)
 RT_EXPORT_STUB_RETURN(__imp__XUsbcamSetView, dash::stubs::kErrorDeviceNotConnected)

@@ -550,8 +550,8 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
 
   auto& descriptor = header_.metadata.volume_descriptor.stfs;
   uint32_t table_block_index = descriptor.file_table_block_number();
-  size_t n = 0;
-  for (n = 0; n < descriptor.file_table_block_count; n++) {
+  size_t blocks_read = 0;
+  for (size_t n = 0; n < descriptor.file_table_block_count; n++) {
     auto offset = BlockToOffsetSTFS(table_block_index);
     runtime::filesystem::Seek(file, offset, SEEK_SET);
 
@@ -559,6 +559,7 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
       RTFS_ERROR("ReadSTFS failed to read directory block at 0x{:X}", offset);
       return Error::kErrorReadError;
     }
+    ++blocks_read;
 
     for (size_t m = 0; m < kEntriesPerDirectoryBlock; m++) {
       auto& dir_entry = directory.entries[m];
@@ -657,8 +658,9 @@ StfsContainerDevice::Error StfsContainerDevice::ReadSTFS() {
     }
   }
 
-  if (n + 1 != descriptor.file_table_block_count) {
-    RTFS_ERROR("STFS read {} file table blocks, but STFS headers expected {}!", n + 1,
+  // Table vide (0 bloc) ou chaîne sans marque de fin : le nombre lu, pas l'indice de boucle.
+  if (blocks_read != descriptor.file_table_block_count) {
+    RTFS_ERROR("STFS read {} file table blocks, but STFS headers expected {}!", blocks_read,
                 descriptor.file_table_block_count);
     return Error::kErrorDamagedFile;
   }

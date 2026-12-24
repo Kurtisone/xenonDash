@@ -201,7 +201,9 @@ RT_EXPORT_STUB(__imp__DbgLoadImageSymbols);
 RT_EXPORT_STUB(__imp__DbgUnLoadImageSymbols);
 RT_EXPORT_STUB(__imp__DmPrintData);
 
-RT_EXPORT_STUB(__imp__DumpGetRawDumpInfo);
+// r3 laissé tel quel (adresse du tampon, donc non nul) À DESSEIN : avec 0, XAM (81872294) démarre en type 0, lance systemupdate.xex et saute
+// la première utilisation (mesuré 14/12, docs/xam_recompile.md « Pitfalls »).
+RT_EXPORT_NOEFFECT(__imp__DumpGetRawDumpInfo, ctx.r3.u64);
 // (id, pointeur, taille) : XAM enregistre ses blocs de crash (id 3/4, 4 sites) sans lire le retour ; aucun vidage n'est jamais produit.
 RT_EXPORT_NOEFFECT(__imp__DumpRegisterDedicatedDataBlock, 0);
 RT_EXPORT_STUB(__imp__DumpSetCollectionFacility);

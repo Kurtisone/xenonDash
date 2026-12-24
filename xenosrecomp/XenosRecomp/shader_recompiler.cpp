@@ -1779,6 +1779,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     #endif
 
         out += "\tout float4 oPos : SV_Position";
+        // Plans de coupe utilisateur (SPIR-V seul, xeClipDistances de shader_common.h).
+        out += "\n#ifdef __spirv__\n\t,out float4 oClip0 : SV_ClipDistance0,\n\tout float2 oClip1 : SV_ClipDistance1\n#endif\n";
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             print(",\n\tout float4 o{0}{1} : {2}{1}", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
@@ -2460,6 +2462,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 }
                 else
                 {
+                    out += "\n#ifdef __spirv__\n\txeClipDistances(oPos, oClip0, oClip1);\n#endif\n";
                 #ifdef UNLEASHED_RECOMP
                     if (!hasMtxProjection)
                 #endif

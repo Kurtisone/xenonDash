@@ -84,9 +84,9 @@ u32 NtAllocateVirtualMemory_entry(mapped_u32 base_addr_ptr, mapped_u32 region_si
 
   // Set to TRUE when allocation is from devkit memory area.
   // assert_true(debug_memory == 0);
-  // just warn tf am i gunna do about it
+  // Console de détail : le drapeau est ignoré, l'allocation vient du tas ordinaire (XAM le passe à chaque démarrage).
   if ((uint32_t)debug_memory != 0)
-    RTKRNL_WARN("attmpted allocation to devkit memory area (debug_memory={})",
+    RTKRNL_DEBUG("attmpted allocation to devkit memory area (debug_memory={})",
                  (uint32_t)debug_memory);
 
   // This allocates memory from the kernel heap, which is initialized on startup

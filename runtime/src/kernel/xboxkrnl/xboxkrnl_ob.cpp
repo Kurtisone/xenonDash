@@ -186,9 +186,19 @@ u32 ObDereferenceObject_entry(u32 native_ptr) {
     return 0;
   }
 
-  auto object = XObject::GetNativeObject<XObject>(
-      RT_KERNEL_STATE(), RT_KERNEL_MEMORY()->TranslateVirtual(native_ptr));
-  if (object) {
+  // Release only an object already bound to this address; never create one here (GetNativeObject would). A header
+  // without the runtime signature has nothing to release: e.g. the STFS device object (zeroed memory) became a throwaway
+  // XEvent, destroyed at once, whose signature and dead handle stayed in guest memory ("stale header" warnings once the
+  // handle was reassigned). An object with another (or no) guest struct is not this one: its handle stays open.
+  auto* header = RT_KERNEL_MEMORY()->TranslateVirtual<X_DISPATCH_HEADER*>(native_ptr);
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
+  if (header->wait_list_flink != kXObjSignature) {
+    return 0;
+  }
+  auto object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(header->wait_list_blink);
+  // Timers bound by an external hook have no guest struct recorded (see GetNativeObject).
+  if (object && (object->guest_object() == native_ptr ||
+                 (object->guest_object() == 0 && object->type() == XObject::Type::Timer))) {
     object->ReleaseHandle();
   }
 

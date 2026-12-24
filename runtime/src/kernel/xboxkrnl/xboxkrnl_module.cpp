@@ -181,6 +181,11 @@ XboxkrnlModule::XboxkrnlModule(Runtime* emulator, KernelState* kernel_state)
   memory::store_and_swap<uint8_t>(lpXboxKrnlVersion + 6, 0x80);
   memory::store_and_swap<uint8_t>(lpXboxKrnlVersion + 7, 0x00);
 
+  // XboxKrnlBaseVersion (8b) : version du noyau d'origine, à zéro (aucun appelant connu n'en dépend).
+  uint32_t pXboxKrnlBaseVersion = memory_->SystemHeapAlloc(8);
+  std::memset(memory_->TranslateVirtual(pXboxKrnlBaseVersion), 0, 8);
+  export_resolver_->SetVariableMapping("xboxkrnl.exe", 0x0157, pXboxKrnlBaseVersion);
+
   // KeTimeStampBundle (24b)
   // This must be updated during execution, at 1ms intevals.
   // We setup a system timer here to do that.

@@ -178,6 +178,24 @@ class Traducteur(unittest.TestCase):
                 self.assertRegex(corps, r"r4\.xyzw = xeIndexedVertexFetch\(2, .*r0\.y")
                 self.assertRegex(corps, r"r5\.xyzw = xeIndexedVertexFetch\(3, .*r0\.x")
 
+    def test_plans_de_coupe(self):
+        """Tout vertex shader écrit les distances des plans de coupe utilisateur sur la position exportée, avant la mise à l'échelle
+        hôte (g_ScreenMul, demi-pixel) ; dxc les accepte, dans les deux modes."""
+        c = conteneur_sommets([cf(EXEC_END, 1, 1)], [alu(MAX, dest=62, masque=0xF, export=1)], [])
+        for env in ({}, {"XENOS_RECOMP_NGPU": "1"}):
+            with self.subTest(env=env):
+                r, hlsl = self.lancer(c, "clip%d.hlsl" % len(env), env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                corps = hlsl[hlsl.rindex("void main("):]
+                self.assertOrdre(corps, "out float4 oClip0 : SV_ClipDistance0", "out float2 oClip1 : SV_ClipDistance1",
+                                 "xeClipDistances(oPos, oClip0, oClip1);", "oPos.xy += g_HalfPixelOffset * oPos.w;")
+                if os.path.isfile(DXC):
+                    spv = os.path.join(self.t, "clip.spv")
+                    d = subprocess.run([DXC, "-T", "vs_6_0", "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
+                                        os.path.join(self.t, "clip%d.hlsl" % len(env)), "-Fo", spv],
+                                       capture_output=True, text=True, env=ENV, timeout=60)
+                    self.assertEqual(d.returncode, 0, d.stderr[:2000])
+
     def test_exec_hors_du_microcode(self):
         """Trials Fusion, PS 33753D4E… : exec jusqu'à l'instruction 138 pour 59 (HLSL arbitraire autrefois)."""
         self.refuse(conteneur([cf(EXEC_END, 1, 6)], [SORTIE]), "microcode tronque")

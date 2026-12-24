@@ -34,6 +34,7 @@ Steered player in a game (23/12, `games/_generic/native/nui_front.cpp`): `DASH_K
 `NATIVE_GPU_VERIFY_TEXTURES=1`: `STALE` line = guest buffer/texture changed without the write watch seeing it.
 
 ## ⚠ Pitfalls
+- ⚠ Suite `menus` point `gamelib` is unstable (24/12, same build: games swapped in « Recent Games », or list empty; passes on `--only gamelib` rerun): rerun before suspecting a change.
 
 Black « frozen » window after a crash (23/12): all threads state I / `do_exit` except one S / `anon_pipe_write` = core being written into the systemd-coredump pipe (~7 GiB mapped: guest memfd + private), not a freeze; SIGQUIT unanswered. Silent too: `seh_initialize` replaced `crash_trace`'s SEGV/BUS/FPE/ILL handlers without chaining (now chains). Now `RLIMIT_CORE=1` (no core, pipe included); `DASH_CORE=1` keeps one without shared guest memory. Check: `kill -SEGV <pid>` → `plantage` in the log, immediate exit. Still silent: fault inside a handler, stack overflow on a thread without altstack.
 

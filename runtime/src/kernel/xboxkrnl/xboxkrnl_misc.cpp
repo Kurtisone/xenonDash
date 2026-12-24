@@ -111,7 +111,7 @@ void NicUpdateMcastMembership_entry(u32 handle, mapped_void list, u32 count) {}
 // matériel. Paquet : [0] données, [4] u16 taille, [8] drapeaux, [16] argument et [20] routine de complétion de l'émetteur.
 u32 NicXmit_entry(u32 handle, u32 flag, u32 frame, u32 length, u32 packet) {
   if (g_nic_xmit_drops.fetch_add(1) == 0) {
-    RTKRNL_WARN("NicXmit : paquet abandonné (lien absent), len={} paquet={:08X}", length, packet);
+    RTKRNL_INFO("NicXmit : paquet abandonné (lien absent), len={} paquet={:08X}", length, packet);
   }
   auto* ks = RT_KERNEL_STATE();
   const u32 done = g_nic_xmit_done;
@@ -279,7 +279,7 @@ RT_EXPORT_STUB(__imp__WifiPrepareAuthenticationContext);
 RT_EXPORT_STUB(__imp__WifiRecvEAPOLPacket);
 RT_EXPORT_STUB(__imp__WifiSelectAdHocChannel);
 RT_EXPORT_STUB(__imp__XVoicedActivate);
-RT_EXPORT_STUB(__imp__XVoicedClose);
+RT_EXPORT_NOEFFECT(__imp__XVoicedClose, 0);  // aucun casque vocal ouvert
 RT_EXPORT_STUB(__imp__XVoicedGetBatteryStatus);
 RT_EXPORT_STUB(__imp__XVoicedGetDirectionalData);
 RT_EXPORT_STUB(__imp__XVoicedHeadsetPresent);

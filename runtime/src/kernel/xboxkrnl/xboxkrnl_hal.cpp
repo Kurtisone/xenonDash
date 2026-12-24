@@ -51,7 +51,8 @@ RT_EXPORT_STUB_RETURN(__imp__HalSendSMCMessage, 0);
 RT_EXPORT_STUB(__imp__HalSetAudioEnable);
 RT_EXPORT_STUB(__imp__HalIsExecutingPowerDownDpc);
 RT_EXPORT_STUB(__imp__HalGetPowerUpCause);
-RT_EXPORT_STUB_RETURN(__imp__HalRegisterPowerDownCallback, 0);
+// Pas d'extinction matérielle à notifier.
+RT_EXPORT_NOEFFECT(__imp__HalRegisterPowerDownCallback, 0);
 RT_EXPORT_NOEFFECT(__imp__HalRegisterBackgroundModeTransitionCallback, 0);
 RT_EXPORT_STUB(__imp__HalClampUnclampOutputDACs);
 RT_EXPORT_STUB(__imp__HalPowerDownToBackgroundMode);

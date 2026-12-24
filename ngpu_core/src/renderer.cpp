@@ -93,7 +93,10 @@ struct SharedConstants {
   uint32_t vsSamplerIndices[4]{};
   // Constantes de boucle des vertex shaders i0..i15 (XenosRecomp) : nombre de tours dans l'octet bas, comme pixelLoops.
   uint32_t vertexLoops[16]{};
+  // Plans de coupe utilisateur (XenosRecomp xeClipDistances), lus pour les seuls plans de SPEC_CONSTANT_CLIP_PLANES_SHIFT.
+  float clipPlanes[6][4]{};
 };
+static_assert(offsetof(SharedConstants, clipPlanes) == 3232, "XenosRecomp's xeClipDistances");
 static_assert(offsetof(SharedConstants, vertexLoops) == 3168, "XenosRecomp's vertex loop constants");
 static_assert(offsetof(SharedConstants, pixelLoops) == 1312, "XenosRecomp's pixel loop constants");
 static_assert(offsetof(SharedConstants, exportMemory) == 1376, "XenosRecomp's g_ExportMemory (XENOS_NGPU_EXT)");
@@ -3944,6 +3947,7 @@ void Renderer::Draw(const DrawCall& call) {
   uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
   if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
   if (byteNormals) specConstants |= 1 << 6;          // SPEC_CONSTANT_BYTE_NORMAL
+  specConstants |= (call.clip_mask & 0x3F) << 8;     // SPEC_CONSTANT_CLIP_PLANES_SHIFT
   // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais ... 6 >=, 7 toujours). Le shader ne sait que clip(a - ref),
   // soit >= ; toujours : aucun test (dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7).
   const uint32_t alphaFunc = colorControl & 7;
@@ -3999,6 +4003,10 @@ void Renderer::Draw(const DrawCall& call) {
     shared.vertexLoops[i] = state.U32(xenos::device::kVertexLoopConstants + 4 * i);
   }
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
+  if (call.clip_mask) {
+    std::memcpy(shared.clipPlanes, call.clip_planes, sizeof shared.clipPlanes);
+    ++stats_["draws with oblique user clip planes"];
+  }
   // Sommets en coordonnees de fenetre (PA_CL_VTE_CNTL sans echelle ni decalage x/y) : pixels -> NDC dans le VS, centre de pixel
   // D3D9 compris ; le viewport couvre alors la surface (plus bas).
   const uint32_t vteControl = (call.honor_vte || call.window_coords_vte) ? state.Reg(0x2206) : 0x3Fu;

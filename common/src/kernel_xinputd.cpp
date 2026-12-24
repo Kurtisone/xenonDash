@@ -218,7 +218,7 @@ RT_HOOK_RAW(__imp__XInputdReadState) {
     // Diagnostic manette (2026-11-21) : XAM interroge mais l'InputSystem n'a pas d'état — distinguer
     // ce cas d'un XAM qui ne pollé pas du tout (session du 14:20 sans aucune trace de lecture).
     static std::atomic<int> n{0};
-    if (n.fetch_add(1) < 5) RTLOG_WARN("[xinputd] XInputdReadState : l'InputSystem n'a pas d'etat (emplacement {})", slot);
+    if (n.fetch_add(1) < 5) RTLOG_INFO("[xinputd] XInputdReadState : l'InputSystem n'a pas d'etat (emplacement {})", slot);
     ctx.r3.u64 = kStatusNotConnected;
     return;
   }

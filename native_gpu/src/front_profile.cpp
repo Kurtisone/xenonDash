@@ -565,27 +565,30 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   BeginFrameIfNeeded();
   ng::DrawCall call;
   call.state.data = state;
-  {  // plans de coupe utilisateur (PA_CL_CLIP_CNTL 0x2204, bits 0-5) alignes sur les axes -> rectangle de coupe ; les autres sont ignores
+  {  // plans de coupe utilisateur (PA_CL_CLIP_CNTL 0x2204, bits 0-5) : alignes sur les axes -> rectangle de coupe ; obliques -> distances de
+     // coupe ecrites par le vertex shader (DrawCall::clip_mask)
     const xenos::DeviceState st{state};
     const uint32_t clip = st.Reg(0x2204);
     const uint32_t enabled = (clip & (1u << 16)) ? 0 : clip & 0x3F;
     if (enabled && planes) {
       float lo[2] = {-1e30f, -1e30f}, hi[2] = {1e30f, 1e30f};  // bornes en NDC (x, y)
-      bool empty = false, unsupported = false;
+      bool empty = false;
       for (int i = 0; i < 6; ++i) {
         if (!(enabled >> i & 1)) continue;
         const float a = planes[4 * i], b = planes[4 * i + 1], c = planes[4 * i + 2], d = planes[4 * i + 3];
-        if (c != 0.0f || (a != 0.0f && b != 0.0f)) { unsupported = true; continue; }
+        if (c != 0.0f || (a != 0.0f && b != 0.0f)) {
+          call.clip_mask |= 1u << i;
+          std::memcpy(call.clip_planes[i], planes + 4 * i, sizeof call.clip_planes[i]);
+          continue;
+        }
         if (a == 0.0f && b == 0.0f) { if (d < 0.0f) empty = true; continue; }   // plan constant : tout ou rien
         const int axis = a != 0.0f ? 0 : 1;
         const float k = axis ? b : a, bound = -d / k;                          // k * v + d >= 0
         if (k > 0.0f) lo[axis] = std::max(lo[axis], bound); else hi[axis] = std::min(hi[axis], bound);
       }
-      if (unsupported) {
-        static int warned = 0;
-        if (warned++ < 3) NGPU_ERR("plan de coupe utilisateur non aligne sur les axes : ignore");
+      if (call.clip_mask) {
         static int detailed = 0;
-        if (std::getenv("DASH_NGPU_DIAG") && detailed++ < 12) {  // mesure : quels plans, quel dessin (lien avec le Picture blanc du Tuner ?)
+        if (std::getenv("DASH_NGPU_DIAG") && detailed++ < 12) {  // mesure : quels plans, quel dessin
           std::fprintf(stderr, "[ngpu] plan oblique : dessin %llu vs %08X ps %08X masque %02X cntl %08X", (unsigned long long)g.draws, vs_obj, ps_obj, enabled, clip);
           for (int i = 0; i < 6; ++i)
             if (enabled >> i & 1) std::fprintf(stderr, " | p%d (%g %g %g %g)", i, planes[4 * i], planes[4 * i + 1], planes[4 * i + 2], planes[4 * i + 3]);

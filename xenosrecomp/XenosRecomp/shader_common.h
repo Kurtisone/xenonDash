@@ -7,6 +7,8 @@
 #define SPEC_CONSTANT_HALF_NORMAL       (1 << 5)
 // Same, fetched as integer bytes (0 to 255, not normalized): the shader scales them itself (Unreal Engine 3: * 1/127.5 - 1).
 #define SPEC_CONSTANT_BYTE_NORMAL       (1 << 6)
+// Bits 8..13: user clip planes (PA_CL_UCP_0..5) the vertex shader turns into clip distances (host: ngpu_core DrawCall::clip_mask).
+#define SPEC_CONSTANT_CLIP_PLANES_SHIFT 8
 
 #ifdef UNLEASHED_RECOMP
     #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
@@ -57,6 +59,19 @@ struct PushConstants
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
 
 #define g_SpecConstants() g_SpecConstants
+
+// Plans de coupe utilisateur (espace de coupe, comme le Xenos : sur la position exportee par le shader, avant g_ScreenMul et le demi-pixel).
+// SharedConstants + 3232 : 6 plans float4. Un plan absent du masque donne une distance constante positive, que le pilote elimine.
+void xeClipDistances(float4 position, out float4 distances0, out float2 distances1)
+{
+    uint mask = g_SpecConstants >> SPEC_CONSTANT_CLIP_PLANES_SHIFT;
+    float distances[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+    [unroll] for (uint i = 0; i < 6; ++i)
+        if (mask & (1u << i))
+            distances[i] = dot(position, vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3232 + i * 16));
+    distances0 = float4(distances[0], distances[1], distances[2], distances[3]);
+    distances1 = float2(distances[4], distances[5]);
+}
 
 #else
 

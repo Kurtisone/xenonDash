@@ -1445,7 +1445,7 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t alignme
     }
     // Fixed allocations can only be guaranteed page-aligned. If callers provide
     // a stricter alignment for an already-fixed address, fall back to page size.
-    RTSYS_WARN(
+    RTSYS_DEBUG(
         "BaseHeap::AllocFixed clamping alignment from {:08X} to page size {:08X} for "
         "base={:08X}",
         alignment, page_size_, base_address);

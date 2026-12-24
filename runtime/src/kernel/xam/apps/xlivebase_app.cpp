@@ -35,6 +35,12 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
   switch (message) {
+    case 0x00058003:  // démarrage et changement de fuseau (Dashboard 13604, sub_92260938)
+    case 0x00058056: {
+      // Services Xbox Live absents (hors ligne) : échec que l'appelant gère.
+      RTKRNL_DEBUG("XLiveBase {:08X}({:08X}, {:08X}) : hors ligne", message, buffer_ptr, buffer_length);
+      return X_E_FAIL;
+    }
     case 0x00058004: {
       // Called on startup, seems to just return a bool in the buffer.
       assert_true(!buffer_length || buffer_length == 4);
@@ -110,8 +116,7 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       return X_E_SUCCESS;
     }
   }
-  // Service Xbox Live absent (hors ligne) : X_E_FAIL, que l'appelant gère (Dashboard 13604 : 0x00058003 au démarrage et
-  // après un changement de fuseau, sub_92260938). Un avertissement par message.
+  // Message inconnu : X_E_FAIL et un avertissement par message.
   static std::mutex warned_mutex;
   static std::vector<uint32_t> warned;
   {

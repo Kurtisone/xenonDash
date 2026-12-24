@@ -61,6 +61,10 @@ struct DrawCall {
   // (le Dashboard 13604 coupe ses textes ainsi). Hors de la plage, ou has_scissor faux : toute la cible.
   bool has_scissor = false;
   int32_t scissor[4] = {};
+  // Plans de coupe utilisateur non alignes sur les axes (PA_CL_UCP_0..5, espace de coupe : a x + b y + c z + d w >= 0) : le VS en tire ses
+  // distances de coupe. Bit i de clip_mask = plan i actif ; 0 = aucun.
+  uint32_t clip_mask = 0;
+  float clip_planes[6][4] = {};
   // Cibles couleur simultanees (MRT) : 1 = RB_COLOR_INFO seule (facades D3D) ; 2..4 = aussi RB_COLOR1/2/3_INFO, masques et
   // melanges par cible (frontal PM4 des tampons de commande de dashnui) ; 0 = d'apres RB_COLOR_MASK et les sorties du pixel shader
   // (jeux recompiles par leur D3D : G-buffer de Trials HD, dont seule la premiere cible etait dessinee).
