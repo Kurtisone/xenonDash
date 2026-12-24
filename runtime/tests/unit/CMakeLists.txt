@@ -16,6 +16,7 @@ add_executable(unit_tests
     core/stream_test.cpp
     core/chrono_test.cpp
     core/event_wait_test.cpp
+    core/wait_wakeup_test.cpp
     core/signal_stack_test.cpp
     core/spin_wait_test.cpp
     core/thread_release_test.cpp
