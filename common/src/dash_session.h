@@ -35,7 +35,8 @@ bool Write(const Session& s);
 std::array<uint64_t, 4> SignedInXuids(const PPCContext& ctx, uint8_t* base);
 
 // Au démarrage : lit et supprime le fichier de session, pose les données de lancement, connecte les comptes dans XAM recompilé et
-// attend la fin de la connexion (30 s au plus) : le titre démarre ensuite avec l'utilisateur déjà connecté. Sans fichier : ne fait rien.
+// attend la fin de la connexion (30 s au plus) : le titre démarre ensuite avec l'utilisateur déjà connecté. Sans fichier (démarrage
+// à froid) : connecte le profil par défaut s'il y en a un (« Sign-in preferences »), sinon personne.
 void Restore(runtime::system::KernelState* ks);
 
 // Retour de l'éditeur d'avatar : les données de lancement rendues portent la commande 0x35, qu'aucun gestionnaire du Dashboard ne

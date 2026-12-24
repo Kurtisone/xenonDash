@@ -9,6 +9,7 @@
 #include <thread>
 
 #include <runtime/kernel/xam/module.h>
+#include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
 #include <runtime/system/kernel_state.h>
@@ -17,6 +18,8 @@
 
 #include "dash_xam_redirect.h"
 #include "dash_xam_runtime.h"
+
+RT_EXTERN(__imp__ExGetXConfigSetting);  // magasin persistant (kernel_xconfig.cpp)
 
 namespace dash::session {
 
@@ -89,10 +92,49 @@ std::atomic<bool> g_return_my_xbox{false};
 bool ReturnToMyXbox() { return g_return_my_xbox.load(); }
 void ReturnToMyXboxDone() { g_return_my_xbox.store(false); }
 
+namespace {
+// Réglage utilisateur (catégorie 3) de `size` octets (8 au plus), gros-boutiste ; 0 s'il est absent. `buf` : 8 octets invités.
+uint64_t UserSetting(const PPCContext& from, uint8_t* base, uint32_t buf, uint32_t setting, uint32_t size) {
+  std::memset(base + buf, 0, 8);
+  PPCContext c = from;
+  c.r1.u64 = static_cast<uint32_t>(c.r1.u64) - 0x200;
+  c.r3.u64 = 3;
+  c.r4.u64 = setting;
+  c.r5.u64 = buf;
+  c.r6.u64 = size;
+  c.r7.u64 = 0;
+  __imp__ExGetXConfigSetting(c, base);
+  if (c.r3.u32) return 0;
+  uint64_t v = 0;
+  for (uint32_t i = 0; i < size; ++i) v = v << 8 | base[buf + i];
+  return v;
+}
+
+// Préférence de connexion automatique : XUID hors ligne (0xE...) du profil par défaut, XConfig 3/0x0008. Comme sub_818B47E0 de XAM
+// 13604, seulement sur une console configurée (RETAIL_FLAGS 3/0x000C, bit 0x40) ; et seulement si le paquet du profil existe
+// (profil supprimé : pas d'attente au démarrage). 0 : personne à connecter.
+uint64_t DefaultProfile(const PPCContext& ctx, uint8_t* base) {
+  const uint32_t buf = RT_KERNEL_MEMORY()->SystemHeapAlloc(8);
+  const uint64_t flags = UserSetting(ctx, base, buf, 0x000C, 4);
+  const uint64_t xuid = UserSetting(ctx, base, buf, 0x0008, 8);
+  RT_KERNEL_MEMORY()->SystemHeapFree(buf);
+  if (!(flags & 0x40) || (xuid >> 60) != 0xE) return 0;
+  const std::string name = fmt::format("{:016X}", xuid);
+  std::error_code ec;
+  if (!std::filesystem::exists(dash::xamrt::DataRoot() / "Content" / name / "FFFE07D1" / "00010000" / name, ec)) {
+    RTLOG_INFO("[session] profil par défaut {} sans paquet de profil : pas de connexion automatique", name);
+    return 0;
+  }
+  return xuid;
+}
+}  // namespace
+
 void Restore(runtime::system::KernelState* ks) {
   Session s;
-  if (!Read(s)) return;
-  RTLOG_INFO("[session] lue : {} compte(s), {} octets de données de lancement", int(!!s.xuid[0]) + int(!!s.xuid[1]) + int(!!s.xuid[2]) + int(!!s.xuid[3]),
+  // Sans session léguée : démarrage à froid. Sur console, le chargeur de titres de XAM (sub_818B47E0) connecte alors le profil par
+  // défaut ; le titre est ici lancé par le runtime, ce chargeur ne tourne pas.
+  const bool cold = !Read(s);
+  if (!cold) RTLOG_INFO("[session] lue : {} compte(s), {} octets de données de lancement", int(!!s.xuid[0]) + int(!!s.xuid[1]) + int(!!s.xuid[2]) + int(!!s.xuid[3]),
               s.launch.size());
   if (s.launch.size() >= 8)
     RTLOG_INFO("[session] données de lancement : commande (+4) {:#x}, début {}", uint32_t(s.launch[4]) << 24 | uint32_t(s.launch[5]) << 16 | uint32_t(s.launch[6]) << 8 | s.launch[7],
@@ -105,11 +147,18 @@ void Restore(runtime::system::KernelState* ks) {
       ld.launch_data_present = true;
     }
   }
-  if (!s.Any() || !dash::xamredir::ProfileModeXam()) return;
+  if ((!cold && !s.Any()) || !dash::xamredir::ProfileModeXam()) return;
   static runtime::system::object_ref<runtime::system::XHostThread> host;
-  host.reset(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, s] {
+  host.reset(new runtime::system::XHostThread(ks, 256 * 1024, 0, [ks, s, cold] {
     auto* ts = runtime::exec::ThreadState::Get();
     if (!ts) return 0;
+    uint8_t* base = ks->memory()->virtual_membase();
+    const uint64_t preferred = cold ? DefaultProfile(*ts->context(), base) : 0;
+    if (cold && !preferred) {
+      RTLOG_INFO("[session] démarrage à froid : aucune connexion automatique");
+      g_logon_done.store(true);
+      return 0;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     auto ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(); };
     if (!dash::xamredir::WaitXam()) {  // point d'entrée de XAM exécuté, redirections configurées
@@ -117,7 +166,6 @@ void Restore(runtime::system::KernelState* ks) {
       g_logon_done.store(true);
       return 0;
     }
-    uint8_t* base = ks->memory()->virtual_membase();
     const uint32_t arr = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x40);
     std::memset(base + arr, 0, 0x40);
     for (int i = 0; i < 4; ++i) {
@@ -128,12 +176,14 @@ void Restore(runtime::system::KernelState* ks) {
     // compte : « The player signed out » dans l'éditeur d'avatar). Attente du compte lui-même, pas d'un délai fixe.
     const uint32_t account = RT_KERNEL_MEMORY()->SystemHeapAlloc(0x200);  // compte de 380 octets
     for (int i = 0; i < 4; ++i) {
-      if (!s.xuid[i]) continue;
+      // Démarrage à froid : le compte attendu est le profil par défaut, que XAM relit lui-même (tableau de XUID vide).
+      const uint64_t xuid = cold && !i ? preferred : s.xuid[i];
+      if (!xuid) continue;
       uint32_t r = 0;
       for (;;) {
         PPCContext c = *ts->context();
         c.r1.u64 = static_cast<uint32_t>(c.r1.u64) - 0x200;
-        c.r3.u64 = s.xuid[i];
+        c.r3.u64 = xuid;
         c.r4.u64 = account;
         c.r5.u64 = 0;
         if (!dash::xamredir::CallXamExport("XamProfileFindAccount", c, base)) break;
@@ -146,10 +196,16 @@ void Restore(runtime::system::KernelState* ks) {
     PPCContext ctx = *ts->context();
     ctx.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x200;
     ctx.r3.u64 = arr;
-    ctx.r4.u64 = 0x424;  // drapeaux de signin.xex (sub_90102xxx, XamUserLogon) : connexion locale, sans Xbox LIVE
+    // 0x424 : drapeaux de signin.xex (sub_90102xxx, XamUserLogon), connexion locale sans Xbox LIVE. 0xA44 : ceux de sub_818B47E0
+    // (0x200 = profil par défaut, lu par XAM dans 3/0x0008).
+    ctx.r4.u64 = cold ? 0xA44 : 0x424;
     ctx.r5.u64 = 0;
     const bool ok = dash::xamredir::CallXamExport("XamUserLogon", ctx, base);
-    RTLOG_INFO("[session] connexion rejouée : XamUserLogon -> {} 0x{:08X} après {} ms", ok ? "XAM" : "absent", ctx.r3.u32, ms());
+    if (cold)  // XAM n'applique la connexion qu'ensuite : les emplacements sont encore vides au retour de l'appel
+      RTLOG_INFO("[session] démarrage à froid : profil par défaut {:016X}, XamUserLogon -> {} 0x{:08X} après {} ms", preferred,
+                 ok ? "XAM" : "absent", ctx.r3.u32, ms());
+    else
+      RTLOG_INFO("[session] connexion rejouée : XamUserLogon -> {} 0x{:08X} après {} ms", ok ? "XAM" : "absent", ctx.r3.u32, ms());
     g_logon_done.store(true);
     return 0;
   }));
