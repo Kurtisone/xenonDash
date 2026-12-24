@@ -82,6 +82,7 @@ void NullGpuReset();
 void ResetTitle();
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev);
 void NextFrame();
+void SetVideoBackdrop(const uint8_t* base, uint32_t dev, const uint32_t* rgba, uint32_t width, uint32_t height);
 }  // namespace ngpu
 
 namespace {
@@ -1641,4 +1642,15 @@ namespace ngpu {
 static std::atomic<uint64_t> g_frame{0};
 uint64_t FrameCounter() { return g_frame.load(); }
 void NextFrame() { g_frame++; }
+}  // namespace ngpu
+
+namespace ngpu {
+// Image hote (lecteur multimedia, common/src/dash_media_player.cpp) dessinee sous l'interface invitee : apres le prochain
+// effacement de la couleur de ce peripherique.
+void SetVideoBackdrop(const uint8_t* base, uint32_t dev, const uint32_t* rgba, uint32_t width, uint32_t height) {
+  SelectFront(base, dev);
+  std::lock_guard<std::mutex> lock(g.mutex);
+  if (!IsDevice(base, dev) || !EnsureCore()) return;
+  g.core->renderer().SetBackdrop(rgba, width, height);
+}
 }  // namespace ngpu

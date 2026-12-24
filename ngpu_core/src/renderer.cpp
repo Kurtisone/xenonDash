@@ -2448,6 +2448,75 @@ void Renderer::Clear(const ClearCall& call) {
                                  &rect, 1);
   }
   ++stats_["clears"];
+  if (backdrop_pending_ && (call.flags & 0xF) && !call.color_target) DrawBackdrop(color, depth);
+}
+
+void Renderer::SetBackdrop(const uint32_t* rgba, uint32_t width, uint32_t height) {
+  backdrop_.assign(rgba, rgba + size_t(width) * height);
+  backdrop_width_ = width;
+  backdrop_height_ = height;
+  backdrop_pending_ = width && height;
+}
+
+void Renderer::DrawBackdrop(Texture& color, Texture& depth) {
+  backdrop_pending_ = false;
+  if (!backdrop_texture_ || backdrop_texture_width_ != backdrop_width_ || backdrop_texture_height_ != backdrop_height_) {
+    if (backdrop_texture_) {
+      layouts_.erase(backdrop_texture_.get());
+      retired_textures_.push_back(std::move(backdrop_texture_));
+      retired_views_.push_back(std::move(backdrop_view_));
+    }
+    backdrop_texture_width_ = backdrop_width_;
+    backdrop_texture_height_ = backdrop_height_;
+    backdrop_texture_ = device_->createTexture(
+        RenderTextureDesc::Texture2D(backdrop_width_, backdrop_height_, 1, RenderFormat::R8G8B8A8_UNORM));
+    RenderTextureViewDesc view;
+    view.format = RenderFormat::R8G8B8A8_UNORM;
+    view.dimension = RenderTextureViewDimension::TEXTURE_2D;
+    view.mipLevels = 1;
+    backdrop_view_ = backdrop_texture_->createTextureView(view);
+    WriteSlot(1, backdrop_index_, backdrop_texture_.get(), backdrop_view_.get());
+  }
+  Transition(backdrop_texture_.get(), RenderTextureLayout::COPY_DEST);
+  const uint64_t at = Allocate(backdrop_.data(), backdrop_.size() * 4, 512);
+  commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(backdrop_texture_.get(), 0, 0),
+                               RenderTextureCopyLocation::PlacedFootprint(upload_, RenderFormat::R8G8B8A8_UNORM, backdrop_width_,
+                                                                          backdrop_height_, 1, backdrop_width_, at));
+  Transition(backdrop_texture_.get(), RenderTextureLayout::SHADER_READ);
+  // The visible part of the surface (1280x720 guest pixels), the image fitted inside it.
+  const float screen_w = std::min(float(color.width), 1280.0f * color.scale_x);
+  const float screen_h = std::min(float(color.height), 720.0f * color.scale);
+  const float fit = std::min(screen_w / backdrop_width_, screen_h / backdrop_height_);
+  const float w = backdrop_width_ * fit, h = backdrop_height_ * fit;
+  const float x = (screen_w - w) * 0.5f, y = (screen_h - h) * 0.5f;
+  SetTargets(color.texture.get(), nullptr);
+  auto& pipeline = pipelines_[uint64_t(color.format) | 1ull << 62];  // the resolves'
+  if (!pipeline) {
+    RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = resolve_layout_.get();
+    desc.vertexShader = resolve_vs_.get();
+    desc.pixelShader = resolve_ps_.get();
+    desc.renderTargetFormat[0] = color.format;
+    desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+    desc.renderTargetCount = 1;
+    pipeline = device_->createGraphicsPipeline(desc);
+  }
+  // Mode 5: int2(position * scale) + offset, the texel as it is.
+  const ResolvePushConstants push{backdrop_index_, 5, 1.0f / fit, int32_t(-x / fit), int32_t(-y / fit), 0};
+  commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+  commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+  commands_->setPipeline(pipeline.get());
+  commands_->setGraphicsPushConstants(0, &push);
+  const RenderViewport viewport(0.0f, 0.0f, float(color.width), float(color.height));
+  commands_->setViewports(&viewport, 1);
+  const RenderRect area(int32_t(x), int32_t(y), int32_t(x + w), int32_t(y + h));
+  commands_->setScissors(&area, 1);
+  commands_->drawInstanced(3, 1, 0, 0);
+  main_layout_bound_ = false;
+  bound_pipeline_ = nullptr;
+  has_bound_viewport_ = has_bound_bias_ = false;
+  SetTargets(color.texture.get(), depth.texture.get());
+  ++stats_["host backdrops drawn"];
 }
 
 void Renderer::RetireResolved(Texture& dest) {

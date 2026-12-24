@@ -192,6 +192,8 @@ else()
 endif()
 
 target_link_libraries(dash PRIVATE xenondash_common)
+# Lecteur multimedia hote (adresses propres a 13604), sous l'interface de lecture d'origine.
+target_sources(dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src/dash_media_player.cpp)
 target_include_directories(dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
 
 # Rendu natif D3D : Dashboard par native_gpu/front_profile.cpp, HUD de XAM par native_gpu/src/hud_front.cpp (palier N2).

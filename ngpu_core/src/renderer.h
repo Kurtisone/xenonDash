@@ -150,6 +150,9 @@ class Renderer {
   void BeginFrame();
   void Draw(const DrawCall& call);
   void Clear(const ClearCall& call);
+  // Host image (RGBA8, R in the low byte) drawn, letterboxed, right after the next full color clear of target 0: what the
+  // following draws composite over (media player video under the guest's controls).
+  void SetBackdrop(const uint32_t* rgba, uint32_t width, uint32_t height);
   void Resolve(const ResolveCall& call);
   // Submits the frame and waits for it. With a front buffer address, also
   // packs that resolved texture as A2B10G10R10 for presented().
@@ -556,6 +559,13 @@ class Renderer {
   std::unique_ptr<plume::RenderTexture> gamma_texture_;
   std::unique_ptr<plume::RenderTextureView> gamma_view_;
   uint32_t gamma_index_ = 0;
+  void DrawBackdrop(Texture& color, Texture& depth);
+  std::vector<uint32_t> backdrop_;
+  uint32_t backdrop_width_ = 0, backdrop_height_ = 0, backdrop_texture_width_ = 0, backdrop_texture_height_ = 0;
+  bool backdrop_pending_ = false;
+  std::unique_ptr<plume::RenderTexture> backdrop_texture_;
+  std::unique_ptr<plume::RenderTextureView> backdrop_view_;
+  uint32_t backdrop_index_ = 0;
   float requested_scale_ = 1.0f, render_scale_ = 1.0f;
   std::vector<plume::RenderVertexBufferView> vertex_views_;
   Texture* last_color_ = nullptr;
