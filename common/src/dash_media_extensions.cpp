@@ -9,6 +9,13 @@
 
 #include "dash_media_player.h"
 
+// Le lecteur hote (dash_media_player.cpp) n'est compile que dans le Dashboard. En jeu (mode titre), XAM est charge dans un executable qui
+// ne l'a pas : references FAIBLES, sinon dlopen de libdash_xam.so echoue et tous les imports XAM du jeu sont refuses (24/12, Trials HD).
+namespace dash::media {
+bool Enabled() __attribute__((weak));
+bool HostOnlyVideo(std::string_view path) __attribute__((weak));
+}  // namespace dash::media
+
 namespace {
 
 constexpr uint32_t kVideoScan = 2;        // r4 : 1 musique, 2 video, 4 photo
@@ -30,6 +37,6 @@ extern "C" void __imp__sub_81A2D740(PPCContext& __restrict, uint8_t*);
 extern "C" void sub_81A2D740(PPCContext& __restrict ctx, uint8_t* base) {
   const uint32_t name = ctx.r3.u32, scan = ctx.r4.u32;
   __imp__sub_81A2D740(ctx, base);
-  if (!ctx.r3.u32 && scan == kVideoScan && dash::media::Enabled() && dash::media::HostOnlyVideo(GuestName(base, name)))
+  if (!ctx.r3.u32 && scan == kVideoScan && &dash::media::Enabled && dash::media::Enabled() && dash::media::HostOnlyVideo(GuestName(base, name)))
     ctx.r3.u64 = kTypeVideo;
 }

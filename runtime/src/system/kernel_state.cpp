@@ -48,6 +48,10 @@
 #include <runtime/system/xthread.h>
 #include <runtime/system/xtimer.h>
 
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
 namespace runtime::system {
 
 constexpr uint32_t kDeferredOverlappedDelayMillis = 100;
@@ -822,7 +826,12 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
       lib_path = std::filesystem::exists(beside_exe, ec) ? beside_exe : soname;
     }
     if (!library_local.Load(lib_path, runtime::platform::SymbolResolution::kImmediate)) {
-      RTSYS_ERROR("Failed to load shared library for module '{}'", recomp->pe_name);
+#if !defined(_WIN32)
+      const char* why = dlerror();  // symbole manquant, version de bibliotheque : sans elle l'echec est muet
+#else
+      const char* why = nullptr;
+#endif
+      RTSYS_ERROR("Failed to load shared library for module '{}' : {}", recomp->pe_name, why ? why : "raison inconnue");
     } else {
       auto register_func = reinterpret_cast<exec::FunctionDispatcher::RegisterFn>(
           library_local.GetRawSymbol("RuntimeModule_Register"));

@@ -96,7 +96,8 @@ bool Start(runtime::Runtime* runtime, const Options& o) {
     std::lock_guard lock(g_init_mutex);
     g_init_expected = run_entry;
   }
-  auto load = [ks, resolver, run_entry]() {
+  const bool title = o.title;
+  auto load = [ks, resolver, run_entry, title]() {
     // DASH_XAM_ALT=<nom> : charger un AUTRE module que xam.xex. Expérience contrôlée pour savoir si c'est le chargement (la machinerie)
     // ou XAM (son contenu) qui coupe l'affichage : si n'importe quel module produit le même effet, le coupable est la machinerie.
     std::string module_path = std::string(dash::xamrt::ModulePrefix()) + "\\xam.xex";
@@ -104,6 +105,12 @@ bool Start(runtime::Runtime* runtime, const Options& o) {
     auto xam = ks->LoadUserModule(module_path, run_entry);
     RTLOG_INFO("[dash] module xam.xex recompilé ({}) : {}", module_path, xam ? "chargé" : "ÉCHEC");
     if (xam) dash::xamrt::SetXamImageRange(xam->xex_module()->base_address(), xam->xex_module()->image_size());
+    if (!xam && title) {
+      // Sans XAM le jeu tourne (image, son) mais ne reçoit plus aucune commande : sortir, le superviseur relance le Dashboard.
+      RTLOG_ERROR("[xamhost] mode titre : XAM non chargé, jeu arrêté (retour au Dashboard)");
+      runtime::FlushLogging();
+      std::_Exit(3);
+    }
     if (!xam) TitleInitDone();  // pas de XAM : aucune initialisation du titre à attendre
     // Palier E : redirection des imports XAM (DASH_XAM_REDIRECT ; en mode titre, tous), voir dash_xam_redirect.h.
     dash::xamredir::Configure(ks, resolver, xam.get());
