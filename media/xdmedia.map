@@ -1,0 +1,4 @@
+{
+  global: xdm_*;
+  local: *;
+};

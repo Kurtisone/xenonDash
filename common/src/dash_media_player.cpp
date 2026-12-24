@@ -1,17 +1,23 @@
 // Remplacement du lecteur XMF du Dashboard 13604 (objet de vtable 92083AB8) par un lecteur hote : la page de lecture, ses
 // controles, sa barre et ses evenements restent ceux d'origine. L'objet invite est conserve (le lecteur XMF interne, +64,
-// n'est jamais ouvert) ; ses methodes sont remplacees ci-dessous. Actif avec DASH_MEDIA_HOST=1.
+// n'est jamais ouvert) ; ses methodes sont remplacees ci-dessous. DASH_MEDIA_HOST=0 (ou libxdmedia.so absente) : lecteur
+// d'origine.
 #include "dash_media_player.h"
+
+#include <SDL3/SDL.h>
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 
 #include <runtime/filesystem/devices/host_path_entry.h>
 #include <runtime/filesystem/vfs.h>
@@ -22,6 +28,8 @@
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xthread.h>
 
+#include "../../media/xdmedia.h"
+
 namespace ngpu {
 void SetVideoBackdrop(const uint8_t* base, uint32_t dev, const uint32_t* rgba, uint32_t width, uint32_t height);
 }
@@ -29,53 +37,129 @@ void SetVideoBackdrop(const uint8_t* base, uint32_t dev, const uint32_t* rgba, u
 namespace dash::media {
 namespace {
 
-// Source de synthese (en attendant FFmpeg) : 30 s, mire defilante, carre qui rebondit, temps en chiffres a sept segments.
-class TestPattern final : public Decoder {
- public:
-  uint32_t DurationMs() const override { return 30000; }
-  uint32_t Width() const override { return 1280; }
-  uint32_t Height() const override { return 720; }
-  double FrameRate() const override { return 30.0; }
-  void Seek(uint32_t) override {}
-  bool Frame(uint32_t ms, std::vector<uint32_t>& rgba) override {
-    static constexpr uint32_t kBars[8] = {0xFF606060, 0xFF007070, 0xFF707000, 0xFF007000, 0xFF700070, 0xFF000070, 0xFF700000, 0xFF202020};
-    rgba.resize(size_t(Width()) * Height());
-    const uint32_t shift = ms / 10;
-    for (uint32_t x = 0; x < 1280; ++x) rgba[x] = kBars[((x + shift) / 160) & 7];
-    for (uint32_t y = 1; y < 720; ++y) std::memcpy(&rgba[size_t(y) * 1280], rgba.data(), 1280 * 4);
-    auto fill = [&](int x, int y, int w, int h, uint32_t c) {
-      for (int j = std::max(y, 0); j < std::min(y + h, 720); ++j)
-        std::fill(rgba.begin() + j * 1280 + std::max(x, 0), rgba.begin() + j * 1280 + std::min(x + w, 1280), c);
-    };
-    const int t = int(ms / 4 % 2200), bx = t < 1100 ? t : 2200 - t;
-    fill(90 + bx, 90, 80, 80, 0xFFFFFFFF);
-    // "SS.d" secondes
-    static constexpr uint8_t kSegments[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-    const uint32_t tenths = ms / 100;
-    const uint32_t digits[3] = {tenths / 100 % 10, tenths / 10 % 10, tenths % 10};
-    fill(380, 220, 520, 220, 0xFF000000);
-    for (int i = 0; i < 3; ++i) {
-      const int x = 420 + i * 150 + (i == 2 ? 50 : 0), y = 250;
-      const uint8_t s = kSegments[digits[i]];
-      const int seg[7][4] = {{0, 0, 90, 16},  {74, 0, 16, 88},  {74, 72, 16, 88}, {0, 144, 90, 16},
-                             {0, 72, 16, 88}, {0, 0, 16, 88},   {0, 72, 90, 16}};
-      for (int k = 0; k < 7; ++k)
-        if (s & (1 << k)) fill(x + seg[k][0], y + seg[k][1], seg[k][2], seg[k][3], 0xFFFFFFFF);
+// libxdmedia.so (media/, FFmpeg complet, construite par tools/media_build.py), prise a cote de l'executable.
+struct Library {
+  decltype(&xdm_open) open = nullptr;
+  decltype(&xdm_frame) frame = nullptr;
+  decltype(&xdm_seek) seek = nullptr;
+  decltype(&xdm_seek_audio) seek_audio = nullptr;
+  decltype(&xdm_audio) audio = nullptr;
+  decltype(&xdm_close) close = nullptr;
+
+  Library() {
+    std::error_code ec;
+    const auto path = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() / "libxdmedia.so";
+    void* lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+      RTLOG_WARN("[media] {} : lecteur d'origine conserve", dlerror());
+      return;
     }
-    fill(720, 394, 18, 16, 0xFFFFFFFF);
-    return true;
+    auto load = [&](auto& fn, const char* name) {
+      fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(lib, name));
+      return fn != nullptr;
+    };
+    if (!(load(frame, "xdm_frame") && load(seek, "xdm_seek") && load(seek_audio, "xdm_seek_audio") && load(audio, "xdm_audio") &&
+          load(close, "xdm_close") && load(open, "xdm_open")))
+      open = nullptr;
   }
+};
+
+const Library& Lib() {
+  static const Library library;
+  return library;
+}
+
+class HostDecoder final : public Decoder {
+ public:
+  HostDecoder(xdm_file* file, const xdm_info& info) : file_(file), info_(info) {}
+  ~HostDecoder() override { Lib().close(file_); }
+  uint32_t DurationMs() const override { return info_.duration_ms; }
+  uint32_t Width() const override { return info_.width ? info_.width : 1280; }  // son seul : fond noir
+  uint32_t Height() const override { return info_.height ? info_.height : 720; }
+  double FrameRate() const override { return info_.width ? info_.frame_rate : 30.0; }
+  bool HasAudio() const override { return info_.has_audio != 0; }
+  bool Frame(uint32_t ms, std::vector<uint32_t>& rgba) override {
+    const bool fresh = rgba.size() != size_t(Width()) * Height();
+    if (fresh) rgba.assign(size_t(Width()) * Height(), 0xFF000000u);
+    const int flags = info_.width ? Lib().frame(file_, ms, rgba.data()) : 0;
+    ended_ = flags & XDM_ENDED;
+    return fresh || (flags & XDM_PICTURE);
+  }
+  bool VideoEnded() const override { return ended_ || !info_.width; }
+  void Seek(uint32_t ms) override { Lib().seek(file_, ms); }
+  void SeekAudio(uint32_t ms) override { Lib().seek_audio(file_, ms); }
+  int Audio(float* stereo, int frames, uint32_t* end_ms) override { return Lib().audio(file_, stereo, frames, end_ms); }
+
+ private:
+  xdm_file* file_;
+  xdm_info info_;
+  bool ended_ = false;
 };
 
 }  // namespace
 
 std::unique_ptr<Decoder> OpenDecoder(const std::filesystem::path& host_file) {
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(host_file, ec)) return nullptr;
-  return std::make_unique<TestPattern>();  // FFmpeg : ici
+  if (!Lib().open || !std::filesystem::is_regular_file(host_file, ec)) return nullptr;
+  xdm_info info{};
+  xdm_file* file = Lib().open(host_file.c_str(), 1920, 1080, &info);
+  return file ? std::make_unique<HostDecoder>(file, info) : nullptr;
 }
 
 namespace {
+
+// Sortie son de l'hote : la piste est decodee en avance de 300 ms dans un flux SDL, dont ce qui reste a jouer donne
+// l'horloge de la lecture.
+class Speaker {
+ public:
+  explicit Speaker(Decoder& decoder) : decoder_(decoder) {
+    if (!decoder.HasAudio()) return;
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, XDM_AUDIO_RATE};
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO))
+      stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!stream_) RTLOG_WARN("[media] pas de sortie son : {}", SDL_GetError());
+  }
+  ~Speaker() {
+    if (stream_) SDL_DestroyAudioStream(stream_);
+  }
+  Speaker(const Speaker&) = delete;
+
+  // `playing` : lecture a vitesse normale ; `jumped` : la position a change sans que le son l'ait suivie. Rend la position
+  // entendue, ou -1 quand le son ne mene pas l'horloge.
+  double Update(bool playing, bool paused, bool jumped, uint32_t position) {
+    if (!stream_) return -1;
+    if (jumped || (!playing && !paused)) {  // saut, avance ou retour rapides : muet, puis repris a la position
+      SDL_ClearAudioStream(stream_);
+      resync_ = true;
+    }
+    if (!playing) {
+      SDL_PauseAudioStreamDevice(stream_);
+      return -1;
+    }
+    if (resync_) {
+      decoder_.SeekAudio(position);
+      resync_ = ended_ = false;
+    }
+    constexpr int kChunk = 2048, kFrameBytes = 2 * sizeof(float), kAhead = XDM_AUDIO_RATE * 3 / 10 * kFrameBytes;
+    float samples[kChunk * 2];
+    while (!ended_ && SDL_GetAudioStreamQueued(stream_) < kAhead) {
+      const int got = decoder_.Audio(samples, kChunk, &end_ms_);
+      if (got <= 0)
+        ended_ = true;
+      else
+        SDL_PutAudioStreamData(stream_, samples, got * kFrameBytes);
+    }
+    SDL_ResumeAudioStreamDevice(stream_);
+    if (ended_) return -1;
+    return std::max(0.0, end_ms_ - SDL_GetAudioStreamQueued(stream_) / kFrameBytes * 1000.0 / XDM_AUDIO_RATE);
+  }
+
+ private:
+  Decoder& decoder_;
+  SDL_AudioStream* stream_ = nullptr;
+  uint32_t end_ms_ = 0;
+  bool resync_ = true, ended_ = false;
+};
 
 using Clock = std::chrono::steady_clock;
 
@@ -92,7 +176,7 @@ struct Session {
   bool seeked = false;
   std::condition_variable finished_cv;
   bool finished = false;
-  std::atomic<bool> stop{false};
+  std::atomic<bool> stop{false}, notify_end{false};  // notify_end : arret demande par le bouton, la page attend la fin
   std::thread::id thread;
 
   void Advance() {  // mutex tenu
@@ -104,8 +188,9 @@ struct Session {
       position -= ms;
       if (position <= 0) state = kPlaying, rate = 1000;
     }
-    position = std::clamp(position, 0.0, double(decoder->DurationMs()));
+    position = std::clamp(position, 0.0, Limit());
   }
+  double Limit() const { return decoder->DurationMs() ? double(decoder->DurationMs()) : 4e9; }  // duree inconnue
 };
 
 std::mutex g_mutex;
@@ -115,7 +200,7 @@ runtime::system::object_ref<runtime::system::XHostThread> g_thread;
 bool Enabled() {
   static const bool on = [] {
     const char* e = std::getenv("DASH_MEDIA_HOST");
-    return e && *e && *e != '0';
+    return !(e && *e == '0') && Lib().open;
   }();
   return on;
 }
@@ -177,7 +262,8 @@ void PlaybackLoop(const std::shared_ptr<Session>& s) {
   bool ended = false;
   auto next_position = Clock::now();
   std::vector<uint32_t> picture;
-  bool first = true;
+  bool first = true, drawn_once = false;
+  Speaker speaker(*s->decoder);
   while (!s->stop) {
     const auto frame_start = Clock::now();
     uint32_t state, position, rate;
@@ -193,7 +279,16 @@ void PlaybackLoop(const std::shared_ptr<Session>& s) {
     }
     const uint32_t duration = s->decoder->DurationMs();
     if (seeked) s->decoder->Seek(position);
-    if (s->decoder->Frame(position, picture) || !picture.empty()) {
+    if (const double heard = speaker.Update(state == kPlaying, state == kPaused, seeked, position); heard >= 0) {
+      std::lock_guard<std::mutex> lock(s->mutex);
+      if (s->state == kPlaying && !s->seeked) {
+        const double drift = heard - s->position;
+        s->position = std::clamp(s->position + (std::abs(drift) > 250 ? drift : drift / 8), 0.0, s->Limit());
+        position = uint32_t(s->position);
+      }
+    }
+    drawn_once |= s->decoder->Frame(position, picture);
+    if (drawn_once) {  // les controles sont redessines meme quand l'image ne change pas
       CallGuest(kAcquireDevice, s->device, 0xFFFFFFFFu);
       ngpu::SetVideoBackdrop(base, s->device, picture.data(), s->decoder->Width(), s->decoder->Height());
       CallGuest(kClear, s->device, 0x3F, 0, black, 0, 1.0);  // l'image passe sous ce que le dessin suivant ajoute
@@ -218,17 +313,19 @@ void PlaybackLoop(const std::shared_ptr<Session>& s) {
       Write32(base, progress + 4, 10000);
       event(kEventProgress, 0, progress);
     }
-    if (!ended && position >= duration && (state == kPlaying || state == kForward)) {
+    const bool over = duration ? position >= duration : s->decoder->VideoEnded();
+    if (!ended && over && (state == kPlaying || state == kForward)) {
       ended = true;
       RTLOG_INFO("[media] fin de lecture");
       event(kEventEnd, 0, 0);
     }
-    if (position < duration) ended = false;
+    if (!over) ended = false;
     std::this_thread::sleep_until(frame_start + std::chrono::milliseconds(33));
   }
+  if (s->notify_end) CallGuest(s->events, s->machine, kEventEnd);
 }
 
-void StopSession(uint32_t self, const char* why) {
+void StopSession(uint32_t self, const char* why, bool notify = false) {
   std::shared_ptr<Session> s;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -236,6 +333,7 @@ void StopSession(uint32_t self, const char* why) {
     s = std::move(g_session);
     g_session.reset();
   }
+  s->notify_end = notify;
   s->stop = true;
   RTLOG_INFO("[media] arret ({})", why);
   std::unique_lock<std::mutex> lock(s->mutex);
@@ -271,7 +369,7 @@ uint32_t Start(uint8_t* base, uint32_t self, uint32_t desc) {
   if (const uint32_t at = Read32(base, desc + 32); at && Read32(base, desc + 36) == 8)
     s->position = double((uint64_t(Read32(base, at)) << 32 | Read32(base, at + 4)) / 10000);
   s->decoder = std::move(decoder);
-  s->position = std::clamp(s->position, 0.0, double(s->decoder->DurationMs()));
+  s->position = std::clamp(s->position, 0.0, s->Limit());
   RTLOG_INFO("[media] '{}' -> {} ({} ms, {}x{}, depart {} ms)", guest, host->host_path().string(), s->decoder->DurationMs(),
              s->decoder->Width(), s->decoder->Height(), uint32_t(s->position));
   {
@@ -352,7 +450,7 @@ uint32_t GetInfo(uint8_t* base, uint32_t self, uint32_t out) {
 }  // namespace
 }  // namespace dash::media
 
-// Methodes de la vtable 92083AB8. Sans DASH_MEDIA_HOST : code d'origine.
+// Methodes de la vtable 92083AB8.
 #define MEDIA_HOOK(address, ...)                                              \
   extern "C" void __imp__sub_##address(PPCContext& __restrict, uint8_t*);     \
   extern "C" void sub_##address(PPCContext& __restrict ctx, uint8_t* base) {  \
@@ -365,12 +463,13 @@ uint32_t GetInfo(uint8_t* base, uint32_t self, uint32_t out) {
 
 MEDIA_HOOK(92435818, ctx.r3.u64 = Start(base, self, ctx.r4.u32);)
 MEDIA_HOOK(924355B8, ctx.r3.u64 = Start(base, self, ctx.r4.u32);)
-MEDIA_HOOK(92434950, StopSession(self, "stop"); ctx.r3.u64 = 0;)
+// Bouton stop (9233F188, retour 9233F208) : la page ne revient a la fiche du fichier que sur l'evenement de fin ; B navigue seul.
+MEDIA_HOOK(92434950, StopSession(self, "stop", uint32_t(ctx.lr) == 0x9233F208u); ctx.r3.u64 = 0;)
 MEDIA_HOOK(924364A8, StopSession(self, "destruction"); __imp__sub_924364A8(ctx, base);)
 MEDIA_HOOK(924348D8, uint32_t ms = 0; WithSession(self, [&](Session& s) { ms = uint32_t(s.position); });
            Write64(base, ctx.r4.u32, uint64_t(ms) * 10000); ctx.r3.u64 = 0;)
 MEDIA_HOOK(924357B8, ctx.r3.u64 = WithSession(self, [&](Session& s) {
-             s.position = std::clamp(double(ctx.r4.u64 / 10000), 0.0, double(s.decoder->DurationMs()));
+             s.position = std::clamp(double(ctx.r4.u64 / 10000), 0.0, s.Limit());
              s.seeked = true;
            });)
 MEDIA_HOOK(92434C30, CallGuest(kAcquireDevice, Read32(base, self + 68), 0xFFFFFFFFu); ctx.r3.u64 = 0;)

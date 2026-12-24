@@ -1,5 +1,5 @@
-// Lecteur multimedia hote sous l'interface de lecture d'origine du Dashboard 13604 (DASH_MEDIA_HOST=1).
-// Voir docs/xam_services.md « Media ». Le decodage passe par Decoder : un decodeur FFmpeg se branche dans OpenDecoder().
+// Lecteur multimedia hote sous l'interface de lecture d'origine du Dashboard 13604.
+// Voir docs/xam_services.md « Media ». Le decodage passe par Decoder (FFmpeg : media/xdmedia.h).
 #pragma once
 
 #include <cstdint>
@@ -18,10 +18,14 @@ class Decoder {
   virtual uint32_t Height() const = 0;
   virtual double FrameRate() const = 0;
   // The picture shown at `ms`: Width() x Height() RGBA8 (R in the low byte). Times rise between two Seek() in forward play;
-  // fast forward skips, rewind goes backwards. false: keep the previous picture.
+  // fast forward skips, rewind goes backwards. false: unchanged.
   virtual bool Frame(uint32_t ms, std::vector<uint32_t>& rgba) = 0;
+  virtual bool VideoEnded() const = 0;
   virtual void Seek(uint32_t ms) = 0;
-  // Audio (not wired yet): interleaved PCM pulled by the playback thread, its clock then drives the position.
+  // Stereo float PCM at 48 kHz; its own position: SeekAudio moves it alone. 0: ended.
+  virtual bool HasAudio() const = 0;
+  virtual void SeekAudio(uint32_t ms) = 0;
+  virtual int Audio(float* stereo, int frames, uint32_t* end_ms) = 0;
 };
 
 // nullptr: the file is not readable.

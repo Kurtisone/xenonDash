@@ -55,7 +55,7 @@ User's standing request (23/12): Sonnet and Haiku first, Opus last. It IS the ex
 |---|---|
 | `doctor` | what is missing to build from this clone (tools, submodules, assets, built outputs) + fix command; exit 1 if blocking |
 | `status` | git, branches, worktrees, runtime fingerprint, disk, test processes |
-| `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`) + Kinect ID (`biometric/`), XEX linked from data; `ccache` used if installed |
+| `build` | runtime + codegen if inputs changed (`tools/codegen_reuse.py`) + Dashboard 13604 + avatar editor (`avatar/`) + Kinect ID (`biometric/`) + `libxdmedia.so` (`media/`), XEX linked from data; `ccache` used if installed |
 | `runtime [--force]` | `tools/runtime.py ensure` |
 | `appimage [--no-build]` | build + `make_appimage.sh` → `~/XenonDash/XenonDash-Kinect.AppImage`, size, sha256 |
 | `test [module…]` | fast Python (~5 s, parallel; `test docs outils` = those only); `--suite [premiere menus squelette]` bench (default `menus` ~4 min); `--tout` all (~10 min); `--runtime` catch2 |

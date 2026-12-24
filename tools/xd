@@ -301,6 +301,9 @@ def c_build(a):
             absents.append(f"{xex} absent : {manque}")
     sh(["cmake", "--preset", PRESET] + cache, cwd=DASH, dry=a.dry_run)
     sh(["cmake", "--build", "--preset", PRESET, "-j", str(a.jobs)], cwd=DASH, dry=a.dry_run)
+    # lecteur multimédia : libxdmedia.so (FFmpeg complet) à côté de l'exécutable
+    sh([sys.executable, os.path.join(ICI, "media_build.py"), "-j", str(a.jobs), "--dest",
+        os.path.join(DASH, "out", "build", PRESET)], dry=a.dry_run)
     for message in absents:
         print(f"avertissement : {message}", file=sys.stderr)
     for dossier in prets:

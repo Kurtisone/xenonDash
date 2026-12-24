@@ -122,6 +122,12 @@ fi
 # Accès au capteur sans règle udev : ACL temporaire proposée par l'AppRun (tools/appimage/kinect_access.sh, docs/kinect_voice.md).
 USB=$(ldd "$A/usr/bin/dash" | awk '/libusb-1\.0/ {print $3}')
 [ -n "$USB" ] && cp -L "$USB" "$A/usr/bin/" && echo "libusb embarquée : $(basename "$USB")"
+# Lecteur multimédia : libxdmedia.so (FFmpeg complet de media/ffmpeg, LGPL) et libdav1d (AV1) à côté de l'exécutable.
+if [ -f "$BDIR/$BUILD/libxdmedia.so" ]; then
+  cp "$BDIR/$BUILD/libxdmedia.so" "$A/usr/bin/" && echo "lecteur multimédia embarqué (libxdmedia.so)"
+  AV1=$(ldd "$A/usr/bin/libxdmedia.so" | awk '/libdav1d/ {print $3}')
+  [ -n "$AV1" ] && cp -L "$AV1" "$A/usr/bin/" && echo "libdav1d embarquée : $(basename "$AV1")"
+fi
 # Portabilité SteamOS (glibc et libstdc++ plus anciennes que sur la machine de build Arch) : libstdc++/libgcc_s de la machine de
 # build dans usr/lib/compat (l'AppRun ne les active que si celles de l'hôte n'ont pas la version GLIBCXX la plus récente, notée
 # dans « needs ») ; versions de symboles glibc abaissées plus bas (glibc_compat.py).

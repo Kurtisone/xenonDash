@@ -4,3 +4,6 @@ Origin: fork of ReXGlue SDK (https://github.com/rexglue/rexglue-sdk), itself der
 Last upstream state merged: v0.12 (880528c8). Since 2026-12-18 independent: no upstream tracking, code renamed `runtime`.
 RotSum (`runtime/src/kernel/xboxkrnl/rotsum.h`): from ExCrypt, Copyright (c) 2020 emoose, BSD 3-Clause (text in the file).
 Original licences kept: `runtime/LICENSE`, plus per-directory licences in `runtime/thirdparty/` (see `runtime/thirdparty/VENDORED.md`).
+
+Media player (`libxdmedia.so`, `media/`): FFmpeg (submodule `media/ffmpeg`, unmodified, https://ffmpeg.org), built without
+GPL parts, LGPL 2.1 or later (`media/ffmpeg/COPYING.LGPLv2.1`); AV1 through dav1d (BSD 2-Clause), the build machine's library.
