@@ -2,8 +2,9 @@
 
 ## State (2026-12-24)
 
+- 24/12 runtime waits sleep until signaled (no 1 ms polling): bench, Dashboard and Crackdown on RADV ✓ → `technique.md` « Kernel and HLE ». Next: Deck ✗ (freeze, sound, CPU).
 - 24/12 Dashboard relaunched with a signed-in account (language/region change, return from a game) crashed ~2 s after start (Deck 23-24/12, 3/3): title started before XAM created its heap, loader held by the SD card scan → fixed, bench ✓ → `xam_recompile.md` « Loading ». Next: new AppImage, Deck: language change + return from Trials HD, signed in, SD card in.
-- 23/12 Gamerscore glyph ✓ bench (Guide, achievement list; in-game Guide `?`, Deck ✗) → `xam_services.md` « Fonts ». ⚠ XAM typeface changed: `menus` refs `guide signin signed_in` predate it (7/10) → after looking: `tools/xd test --suite menus` then `python3 tools/banc_suite.py refs menus`.
+- 23/12 Gamerscore glyph ✓ bench (Guide, achievement list; in-game Guide `?`, Deck ✗) → `xam_services.md` « Fonts ». `menus` refs redone 24/12 with the new XAM typeface (10/10).
 - 23/12 Deck: Trials HD 3D world black (runtime-compiled shaders) → translated in game, `jeux_generique.md`; bench RADV ✓ fresh build, Deck ✗. Window title = `XenonDash` (runtime version/build type: log only).
 - 23/12 generic recompiler: Crackdown, Trials HD, Kinect Adventures! play without a recipe → `jeux_generique.md`; active waits (`db16cyc`) release their core; provided/zeroed kernel variables unblock XAM's task dispatcher in every title (`technique.md` « Kernel and HLE »). Bench: `xd jeu <jeu> construit|lance|joue vers:…|image|trace|profil`; several sessions at once OK (`banc.md`). ✗ Deck: none of the three since.
 - 23/12 Kinect ID (Hub tile) recompiled, bench ✓ up to the pose game → `xam_recompile.md` « Kinect ID ». Next: new AppImage, Deck (enrolment, recognition, hand presses).
