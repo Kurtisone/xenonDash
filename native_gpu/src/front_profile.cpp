@@ -1606,6 +1606,13 @@ NGPU_HOOK(NGP_Swap) {
       }
     }
   }
+#ifdef NGP_SWAP_ACK
+  // Le presentateur video (XMF, 924BB510) demande au Swap d'attendre le GPU, dont l'interruption de fin d'echange
+  // n'existe pas en natif : lecture video figee sur un ecran noir. Notre presentation est synchrone, tout ce qui a ete
+  // envoye est fait.
+  if (ngpu::Be32(base + dev + ngpu_profile::kSwapFlags) & 4)
+    std::memcpy(base + dev + ngpu_profile::kSwapDone, base + dev + ngpu_profile::kSwapSent, 4);
+#endif
   NGPU_ORIG(NGP_Swap);
   ngpu::NextFrame();
   return true;

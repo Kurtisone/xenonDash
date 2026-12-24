@@ -19,6 +19,7 @@
 #define NGP_RunCommandBufferAsync 921A7F08  // 11561 (dev, jeton, tampon, selecteur) : tampon de commande de dashnui execute nativement
 #define NGP_Kick 92198738                   // 10780 (dev) : soumission du segment courant ; libere les rappels de dashnui
 #define NGP_Swap 9218EAB0                   // appelle VdSwap
+#define NGP_SWAP_ACK                        // Swap acquitte les echanges quand le titre attend le GPU (kSwap*)
 #define NGP_CreateVertexShader 9219D0F0     // (conteneur) -> objet
 #define NGP_CreatePixelShader 9219CF08
 #define NGP_SetVertexShader 9219C8C8
@@ -37,6 +38,9 @@ constexpr uint32_t kDrainWord = 60;          // mot +60 du bloc de retour : poin
 constexpr uint32_t kSecondWord = 4;          // mot +4 du bloc de retour : fence secondaire
 constexpr uint32_t kVblankHandler = 0x9218E290;
 constexpr uint32_t kSwapEntry = 0x9218EAB0;
+// dev + : echanges envoyes, echanges termines (avances sur console par l'interruption 9218E3B0), drapeaux (bit 4 : Swap
+// attend tant que envoyes - termines >= 15, boucle 9218F0D0)
+constexpr uint32_t kSwapSent = 16776, kSwapDone = 16784, kSwapFlags = 24200;
 constexpr uint32_t kSeqIgnore = 0;
 // Disposition du peripherique 2.0.20158 : blocs lus par le noyau identiques a la XDK 5632 (fetch constants +0x480, constantes
 // +0x780/+0x1780, groupes de registres 10368..10832) ; seuls les objets courants sont decales de 184 octets.
