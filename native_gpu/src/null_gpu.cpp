@@ -1,12 +1,13 @@
 // native_gpu : « GPU nul ». Le D3D invité écrit ses commandes dans un tampon d'anneau et attend, en scrutant un
 // compteur écrit en retour par le GPU (`*(dev+10896)` = adresse de l'identifiant, `dev+10908` = dernière position
 // émise), que le GPU ait consommé ses commandes. Ici personne ne lit ces commandes (le rendu natif remplace chaque
-// fonction de dessin/état) : un fil publie en permanence « tout est consommé » pour que le code invité ne bloque
-// jamais. Les offsets ci-dessous sont ceux de D3D 2.0.5526 lié dans dash.xex 6770.
+// fonction de dessin/état) : « tout est consommé » est publié aux attentes interceptées et au kick ; un fil le republie
+// en plus à intervalle fixe pour que le code invité qui lit le compteur ailleurs ne bloque jamais. Les offsets ci-dessous sont ceux de D3D 2.0.5526 lié dans dash.xex 6770.
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -25,7 +26,16 @@ constexpr int kMaxDevices = 4;
 std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
+// Periode du fil de publication, en microsecondes. A 100 us il faisait a lui seul la moitie des reveils du Dashboard au repos.
+// DASH_NGPU_FENCE_US change la periode (100 = ancienne valeur, pour comparer).
+std::chrono::microseconds FencePeriod() {
+  const char* e = std::getenv("DASH_NGPU_FENCE_US");
+  const long us = e ? std::atol(e) : 0;
+  return std::chrono::microseconds(us > 0 ? us : 1000);
+}
+
 void Loop() {
+  const auto period = FencePeriod();
   auto* mem = runtime::system::kernel_memory();
   for (;;) {
     for (auto& slot : g_devs) {
@@ -38,7 +48,7 @@ void Loop() {
         PutBe32(id, Be32(d + ngpu_profile::kFenceValue));
       }
     }
-    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    std::this_thread::sleep_for(period);
   }
 }
 // Vrai si `dev` vient d'etre ajoute.

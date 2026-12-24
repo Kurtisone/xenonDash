@@ -1471,11 +1471,13 @@ NGPU_HOOK(NGP_InsertCallback) {
 }
 #endif
 
-// 10780 (92198738, dev) : kick (soumission du segment courant de l'anneau). Libere les rappels inseres par dashnui sur ce peripherique.
+// 10780 (92198738, dev) : kick (soumission du segment courant de l'anneau). Publie la consommation (le GPU nul finit tout de suite) et
+// libere les rappels inseres par dashnui sur ce peripherique.
 #ifdef NGP_Kick
 NGPU_HOOK(NGP_Kick) {
   const uint32_t dev = ctx.r3.u32, lr = uint32_t(ctx.lr);
   NGPU_ORIG(NGP_Kick);
+  ngpu::NullGpuCompleteNow(base, dev);
   if (InNui(lr)) ngpu::NullGpuKick(dev);
   return true;
 }

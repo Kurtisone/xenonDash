@@ -11,7 +11,7 @@ xam.xex D3D 2099 → src_xam_d3d/ + hud_front.cpp → 2e instance ngpu_core → 
 ```
 - `app.h` empties `config.gpu_plugin` → runtime detached (SDL window), runtime unmodified.
 - Profile `NGPU_PROFILE` (default 6770; 13604 via CMakeLists): `profiles/{dash6770,dash13604,hud_xam13604}.h` (`NGP_*`).
-- Null GPU: thread publishes "consumed" (`*(dev+fence_ptr)`), vblank thread 60 Hz → guest handler. `CreateDevice` original. Attach waits `fence_ptr`≠0.
+- Null GPU: thread publishes "consumed" (`*(dev+fence_ptr)`), vblank thread 60 Hz → guest handler. `CreateDevice` original. Attach waits `fence_ptr`≠0. Published by the wait hooks, by the kick hook (profiles with `NGP_Kick`) and, as a net for unhooked reads, by the thread every 1 ms (`DASH_NGPU_FENCE_US`; 100 = old). 24/12, idle menu on RADV, 100 → 1000 µs: 11 240 → 6 110 wakeups/s, 60.0 images/s both, CPU total 49 → 48 % of a core (within noise); ✗ Deck. Games (`games/_generic/native/null_gpu.cpp`, Skate) still 100 µs.
 - Synchronous under lock (core not thread-safe); shadow copied each call, core has no D3D state.
 - Addresses for new version: `d3d_match.py` + manual validation.
 - Trace: `d3d6770_entries.inc` (3281), `d3d13604_entries.inc` (1492), `avatar13604_entries.inc`; `DASH_D3D_TRACE`, `DASH_D3D_SEQ=n`, `DASH_D3D_FIND{SHADER,DECL}`.
