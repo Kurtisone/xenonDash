@@ -19,7 +19,7 @@ name = "Skate"
 # environnement ; `keep_ld_library_path = true` pour le conserver).
 native = "./skate1"
 cwd = "../Skate1Recompiled/out/pc-profile"
-type = "arcade"        # arcade (défaut), demo, original, xna ou un nombre
+type = "game"          # game (défaut), arcade, demo, original, xna ou un nombre
 # icon = "icones/skate.png"   # PNG <= 16 Ko ; sinon l'icône du <TitleID>.gpd du profil (ou `spa = "..."`)
 
 # Jeu recompile a la demande par une recette (games/<TitleID>/, docs/jeux.md) : au premier lancement le Dashboard construit
@@ -28,7 +28,7 @@ type = "arcade"        # arcade (défaut), demo, original, xna ou un nombre
 # [game.45410813]
 # name = "Skate"
 # recipe = "/chemin/vers/le/dossier/du/jeu"
-# type = "arcade"
+# type = "game"
 
 [game.4D5307E6]
 name = "Halo 3 (Xenia)"

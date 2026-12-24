@@ -97,6 +97,7 @@ fs::path RegistryPath() { return dash::xamrt::DataRoot() / "games.toml"; }
 uint32_t ParseHex(const std::string& s) { return uint32_t(std::strtoul(s.c_str(), nullptr, 16)); }
 
 uint32_t TypeFromName(const std::string& s) {
+  if (s == "game") return 0x00004000;  // jeu complet (disque), installé sur le disque dur
   if (s == "arcade") return 0x000D0000;
   if (s == "demo") return 0x00080000;
   if (s == "original" || s == "xbox") return 0x00005000;

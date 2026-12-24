@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xcontainer as xc  # noqa: E402
 
-SCHEMA = 1
+SCHEMA = 2
 MAX_DEPTH = 8
 ICON_LIMIT = 16 * 1024
 README = """XenonDash : dossier de jeux
@@ -139,8 +139,10 @@ def version_key(v):
         return (0,)
 
 
-def game_type(content_type):
-    return {0x80000: "demo", 0xE0000: "xna"}.get(content_type, "arcade")
+def game_type(content_type, title_type=None):
+    """Catégorie dans la Games Library : le type du paquet, sinon le type de titre du XEX (dossier, ISO, GOD)."""
+    by_package = {0x80000: "demo", 0xD0000: "arcade", 0xE0000: "xna"}.get(content_type)
+    return by_package or {2: "demo", 3: "arcade"}.get(title_type, "game")
 
 
 def identify_source(path, kind):
@@ -185,7 +187,7 @@ def identify_source(path, kind):
             "kind": "game", "title_id": x["title_id"], "name": name or f"Titre {x['title_id']}",
             "name_origin": origin or "TitleID", "media_id": x["media_id"], "version": x["version"],
             "base_version": x["base_version"], "disc_number": x["disc_number"],
-            "type": game_type(ctype), "icon_bytes": len(icon) if icon else 0,
+            "type": game_type(ctype, c.title_type), "icon_bytes": len(icon) if icon else 0,
         })
         rec["sig"] = stat_sig(c.signature_files())
         return rec, icon

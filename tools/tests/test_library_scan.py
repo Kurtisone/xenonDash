@@ -32,6 +32,17 @@ def patched_xex(title_id):
     return bytes(x)
 
 
+class GameType(unittest.TestCase):
+    """XBLA = paquet 0xD0000, ou XEX « téléchargeable » (jeu XBLA extrait) ; un disque n'en est pas un."""
+
+    def test_game_type(self):
+        for ctype, title_type, attendu in (
+                (0xD0000, None, "arcade"), (0xD0000, 3, "arcade"), (None, 3, "arcade"),
+                (None, 1, "game"), (None, None, "game"), (0x7000, 1, "game"), (0x4000, None, "game"),
+                (0x80000, 3, "demo"), (None, 2, "demo"), (0xE0000, 3, "xna")):
+            self.assertEqual(gl.game_type(ctype, title_type), attendu, (ctype, title_type))
+
+
 @unittest.skipUnless(os.path.isfile(tf.SKATE_XEX) and os.path.isdir(tf.TRIALS_PKG_DIR) and tf.DECODEUR, "jeux réels ou décodeur XEX absents")
 class Scan(tf.TmpCase):
     def setUp(self):
@@ -69,7 +80,7 @@ class Scan(tf.TmpCase):
         lib = gl.scan()
         self.assertEqual(sorted(lib["games"]), ["45410813", "45410899", "58411401"])
         sk = lib["games"]["45410813"]
-        self.assertEqual((sk["name"], sk["format"], sk["version"], sk["type"]), ("skate.", "dir", "0.0.0.3", "arcade"))
+        self.assertEqual((sk["name"], sk["format"], sk["version"], sk["type"]), ("skate.", "dir", "0.0.0.3", "game"))
         self.assertEqual([a["format"] for a in sk["alternates"]], ["god"])
         tr = lib["games"]["58411401"]
         self.assertEqual((tr["name"], tr["format"], tr["type"]), ("Trials Fusion", "stfs", "arcade"))
@@ -92,7 +103,7 @@ class Scan(tf.TmpCase):
         self.assertEqual(t["game"]["45410813"]["icon"], os.path.join(self.out, "icons", "45410813.png"))
         with open(os.path.join(self.out, "library.json")) as f:
             j = json.load(f)
-        self.assertEqual(j["schema"], 1)
+        self.assertEqual(j["schema"], gl.SCHEMA)
         self.assertIn("sources", j)
 
     def test_cache_incremental(self):

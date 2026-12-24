@@ -20,7 +20,7 @@ Registry: `games.toml` (manual, priority) then `games.auto.toml` (`--dash_librar
 
 - `XamLoaderGetMediaInfoEx` (stub → hub gave up; `92236178 922447F8 92244748 923133E0`): out a=media type (1 game disc, 0 none), b=TitleID, c=0; ret 0 (inferred; c=-2 → "no game").
 - Play → `XamLoaderLaunchTitleEx(NULL,12)` = "disc" → `Resolve()` → `LaunchGame`.
-- Game Library: needs title record created by `CLoaderTask` for `XamContentAggregateCreateEnumerator` items type {4000,5000,7000,80000,D0000}, bits0-1 of +506 zero; reads 512 B (zero-fill). All = D0000 (7000 removed Skate icons, cause ?).
+- Game Library: needs title record created by `CLoaderTask` for `XamContentAggregateCreateEnumerator` items type {4000,5000,7000,80000,D0000}, bits0-1 of +506 zero; reads 512 B (zero-fill). Registry packages: disc game `4000` (`Xbox 360 Game`), XBLA `D0000` (`Arcade Game`, collection `Arcade Games`), icons ✓ both (bench 24/12); `7000` removed Skate icons, cause ?.
 - Hub stays black after LaunchTitle → immediate Dashboard relaunch, state `~/.local/share/xenondash/current_build.json` (pid, cache | refusal 1×); `ResumeBuild`.
 - Native: ✗ ImGui → Xbox dialog. `dash_auto_disc` removed.
 - Method: gdb batch, non-blocking breakpoint on 353 `__imp__X*` (`dash_init.cpp`), log r3..r6.
@@ -44,15 +44,16 @@ Identity: XEX2 (TitleID, MediaID, version); name/icon XDBF `0x8000` via `runtime
 xcontainer.py info <p> [--fast] | list <p> [--json] | cat <p> <f> | extract <p> <dst>   # marker .extracted.ok
 game_library.py init [--dir] | scan [--dir --out --force --json] | list [--out --json]
 ```
-Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, DLC, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. Outputs `games.auto.toml`, `library.json` (schema 1: games, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
+Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, DLC, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. Outputs `games.auto.toml`, `library.json` (schema 2: games, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
 ```toml
 library = true
 [game.45410813]
 name = "skate."
 recipe = "/abs/source"      # dir, default.xex, ISO, STFS, GOD header
-type = "arcade"             # arcade | demo(80000) | xna(E0000)
+type = "game"               # game(4000) | arcade(D0000) | demo(80000) | xna(E0000)
 icon = "/abs/icons/45410813.png"   # + format, media_id, version (info)
 ```
+`type`: package type `D0000`/`80000`/`E0000`, else XEX SPA `XTHD`+16 (1 full, 2 demo, 3 download = XBLA, covers an extracted XBLA), else `game`; measured: 3 disc games 1, Trials HD/Fusion 3.
 Limits: ISO/GOD/CON validated on synthetic only (LIVE/PIRS: 1 real); SVOD 2000 unverified; ✗ decryption, multi-disc, `.iso.0`, OG Xbox launch.
 
 ## Recipes (`games/<ID>/`) + `recipe_build.py`

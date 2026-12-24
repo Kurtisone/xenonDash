@@ -228,6 +228,12 @@ def xdbf_title(blob):
     return name or None, icon, lang
 
 
+def xdbf_title_type(blob):
+    """Type de titre de la section XTHD (1 jeu complet, 2 démo, 3 téléchargeable = XBLA) ; None si absente."""
+    xthd = parse_xdbf(blob).get((1, 0x58544844))
+    return u32(xthd, 16) if xthd and len(xthd) >= 20 else None
+
+
 def find_decoder():
     """Outil qui décode l'image d'un XEX : ('runtime'|'xexinfo', chemin, env) ou None."""
     # runtime du runtime déjà construit (out/runtime/stage, aussi dans l'AppImage) : jamais de construction ici (scan de bibliothèque)
@@ -268,7 +274,8 @@ def decode_xex_image(xex_path, workdir):
 
 
 def xex_title_data(xex_path, xex_info):
-    """Nom et icône de la ressource XDBF du XEX (par décodage de l'image) ; (None, None) si impossible."""
+    """Nom et icône de la ressource XDBF du XEX (par décodage de l'image) ; (None, None) si impossible.
+    Note au passage le type de titre dans xex_info["title_type"]."""
     res = xex_info.get("resources") or []
     r = next((x for x in res if x["name"].upper() == xex_info["title_id"]), None) or (res[0] if res else None)
     if not r:
@@ -285,7 +292,9 @@ def xex_title_data(xex_path, xex_info):
         off = r["addr"] - base
         if off < 0 or off + r["size"] > len(img):
             return None, None
-        name, icon, _ = xdbf_title(img[off:off + r["size"]])
+        blob = img[off:off + r["size"]]
+        name, icon, _ = xdbf_title(blob)
+        xex_info["title_type"] = xdbf_title_type(blob)
         return name, icon
     except (FormatError, struct.error, subprocess.SubprocessError, OSError):
         return None, None
@@ -615,6 +624,8 @@ class Container:
                 o.write(b)
         return p
 
+    title_type = None   # type de titre du XEX, connu après title_data()
+
     def title_data(self):
         """(nom, icône PNG, origine) : ressource du XEX, sinon repli de l'en-tête."""
         info = self.xex_info()
@@ -624,6 +635,7 @@ class Container:
                 name, icon = xex_title_data(self.extract_xex_to(tmp), info)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
+            self.title_type = info.get("title_type")
             if name:
                 fb_name, fb_icon = self.title_fallback()
                 return name, icon or fb_icon, "xex"

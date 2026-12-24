@@ -21,7 +21,7 @@ struct Game {
   std::string command;   // commande shell complète
   std::string cwd;       // répertoire de travail du jeu (vide = celui du Dashboard)
   bool keep_ld = false;  // conserver LD_LIBRARY_PATH du Dashboard dans l'environnement du jeu
-  uint32_t content_type = 0x000D0000;  // catégorie dans Games Library (arcade par défaut)
+  uint32_t content_type = 0x00004000;  // catégorie dans Games Library (jeu complet par défaut)
   std::string icon;      // icône PNG (<= 16 Ko) ; à défaut celle du GPD/SPA du jeu (`spa`, ou <TitleID>.gpd du profil)
   std::string spa;       // fichier XDBF (.spa/.gpd) d'où tirer l'icône
   bool from_library = false;  // vient de games.auto.toml (bibliothèque), pas de games.toml
