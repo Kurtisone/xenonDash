@@ -35,7 +35,7 @@ Export counters: `RT_EXPORT_STATS=<abs dir>` (run, suite, `jeu … lance --env`)
 `NATIVE_GPU_VERIFY_TEXTURES=1`: `STALE` line = guest buffer/texture changed without the write watch seeing it.
 
 ## ⚠ Pitfalls
-- Game without signed-in profile (Trials HD): `a` → Sign In dialog, `a` → back to the same menu: two `a` look like a no-op. `xd jeu lance` wipes the session dir; signed-in case = `radv.py sess start … --jeu <xdgame> --xuid <XUID>`.
+- Game without signed-in profile (Trials HD): `a` → Sign In dialog, `a` → back to the same menu: two `a` look like a no-op. `xd jeu lance` wipes the session dir (earlier captures in `work/banc/jeu-<TID>/` too: compose or copy them first); signed-in case = `radv.py sess start … --jeu <xdgame> --xuid <XUID>`.
 - ⚠ `test --suite` killed by a `timeout` leaves its Dashboard running (≈ 600 % CPU, skews every measure): `tools/xd banc fin <name>`, then `tools/xd status`.
 - ⚠ Suite `menus` point `gamelib` is unstable (24/12, same build: games swapped in « Recent Games », or list empty; passes on `--only gamelib` rerun): rerun before suspecting a change.
 

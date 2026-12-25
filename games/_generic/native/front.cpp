@@ -1928,7 +1928,9 @@ bool XdFrontResolveNested() { return t_resolve_nest > 0; }
 
 void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   if (!g_renderer) return;
-  ngpu::NotePresentInterval(base, device, xd_profile::kPresentIntervalOffset);   // avant le retour PM4 : sert aussi a XdFrontPm4Swap
+  // Cadence du titre, avant le retour PM4 (sert aussi a XdFrontPm4Swap) ; cadence console connue (recipe.toml) prioritaire.
+  if (xd_profile::kConsoleFps > 0) ngpu::g_title_fps.store(xd_profile::kConsoleFps, std::memory_order_relaxed);
+  else ngpu::NotePresentInterval(base, device, xd_profile::kPresentIntervalOffset);
   if (XdFrontPm4Mode()) {   // l'image vient du paquet de swap du flux ; ici seulement le GPU nul (vblank, fences)
     ngpu::NullGpuAttach(device, base);
     return;
@@ -2000,6 +2002,9 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
 // appelant est celui de l'affichage, l'image en cours est rendue en deux parties (le reste au Swap), les cibles de rendu persistant
 // d'une partie a l'autre. Kinect Adventures! insere ses rappels NUI (sub_82D24290) sur le peripherique d'affichage juste apres le
 // Swap : rien a rendre, aucune attente, tant que sa NUI n'emet pas de travail GPU.
+// Ce rendu synchrone (attente du GPU + relecture CPU de chaque Resolve) ne sert qu'a la NUI. Un jeu sans NUI qui insere un rappel
+// sur son peripherique d'affichage (signal de fin de tuilage, a chaque image) garde son travail dans l'image en cours : ses petits
+// Resolve sont relus sans attente (QueueD3dReadback).
 void XdFrontCommandBufferRecording(uint32_t device, bool recording) {
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (recording) g_command_buffer_devices.insert(device);
@@ -2111,7 +2116,7 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
   {
     std::lock_guard<std::mutex> lock(g_rec_mutex);
     auto it = g_recs.find(device);
-    if (it == g_recs.end()) return;
+    if (it == g_recs.end() || (it->second->swaps && !XdNuiPresent())) return;
     g_cur = it->second.get();
     FlushPendingConstants(base);
     CloseInlineDraw(base);

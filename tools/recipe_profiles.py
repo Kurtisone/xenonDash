@@ -12,7 +12,7 @@ import d3d_match
 AFTER_ROLES = ["BeginVertices", "DrawIndexedVertices", "DrawVertices", "EndVertices", "Clear", "BeginTiling", "Resolve", "BeginIndexedVertices"]
 
 
-def gen_generic_profile(report, dest, missing_dir):
+def gen_generic_profile(report, dest, missing_dir, console_fps=0):
     """Rapport de d3d_match.analyze -> d3d_profile.generated.h + d3d_hooks.generated.inc + d3d_nullgpu_hooks.generated.inc.
     Seules les fonctions retrouvees a haute confiance sont crochetees (les roles facultatifs absents n'ont pas de crochet)."""
     roles = {k: int(v["addr"], 16) for k, v in report["roles"].items()}
@@ -32,6 +32,7 @@ def gen_generic_profile(report, dest, missing_dir):
         h.append(f"constexpr uint32_t kNull_pending_segments = 0x{off['pending_segments']:X}u;")
     # cadence demandee par le titre (native_gpu/src/frame_pace.h) ; 0 : champ introuvable, limite par defaut
     h.append(f"constexpr uint32_t kPresentIntervalOffset = {off.get('present_interval', 0)}u;")
+    h.append(f"constexpr long kConsoleFps = {int(console_fps)};")   # recipe.toml [console_fps] ; 0 : celle du titre
     h.append(f"constexpr uint32_t kNull_vblank_handler = 0x{roles['VblankHandler']:08X}u;")
     # disposition de l'ombre du peripherique lue dans le code du jeu (ngpu_core/src/device_layout.h)
     for k in ("fetch_constants", "vertex_constants", "pixel_constants", "vertex_bool_constants", "pixel_bool_constants",

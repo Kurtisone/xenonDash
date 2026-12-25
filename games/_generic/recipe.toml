@@ -26,3 +26,6 @@ min_disk_gb = 4
 arch_flags = "-march=x86-64-v2"
 estimate_minutes = { codegen = 12, shaders = 6, compile = 35 }
 
+# Cadence console (images/s) des jeux dont le réglage D3D (PresentationInterval) autorise plus : une donnée, pas de code par jeu.
+[console_fps]
+45410813 = 30                        # Skate : PresentationInterval permet 60

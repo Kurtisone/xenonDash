@@ -846,7 +846,8 @@ class Build:
         genstage = os.path.join(self.cache, "gen.stage")
         shutil.rmtree(genstage, ignore_errors=True)
         os.makedirs(genstage)
-        hooked_roles = gen_generic_profile(rep, genstage, missing_dir)
+        console_fps = self.recipe.get("console_fps", {}).get(self.info["title_id"], 0)
+        hooked_roles = gen_generic_profile(rep, genstage, missing_dir, console_fps)
         pm4 = not rep["supported"] and bool(rep.get("pm4_supported"))
         open(os.path.join(genstage, "xd_mode.generated.h"), "w").write(
             "#pragma once\n// genere par tools/recipe_build.py : source de dessin du frontal generique\nconstexpr bool kXdPm4Default = %s;\n" % ("true" if pm4 else "false"))
