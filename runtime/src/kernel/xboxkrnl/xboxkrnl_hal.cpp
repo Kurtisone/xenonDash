@@ -40,12 +40,13 @@ RT_EXPORT(__imp__HalReturnToFirmware, runtime::kernel::xboxkrnl::HalReturnToFirm
 
 RT_EXPORT_STUB(__imp__HalGetCurrentAVPack);
 RT_EXPORT_STUB(__imp__HalGpioControl);
-RT_EXPORT_STUB_RETURN(__imp__HalOpenCloseODDTray, 0);
 RT_EXPORT_STUB(__imp__HalReadWritePCISpace);
 RT_EXPORT_STUB(__imp__HalRegisterPowerDownNotification);
 // Palier B : enregistrements sans effet (aucun SMC, aucune extinction, aucun lecteur HD DVD). Retours décodés aux sites de XAM : ignorés
 // (HalRegisterXamPowerDownCallback, HalRegisterHdDvdRomNotification, HalRegisterSMCNotification, HalRegisterBackgroundModeTransitionCallback),
 // HalFinalizePowerLossRecovery lu par `cmplwi r3,0` (sub_81872438) : 0 = pas de reprise après coupure.
+// Tuile « Open Tray » : lecteur vide et silencieux, aucun plateau à bouger ; retour non lu par les 3 sites de dash/hud.
+RT_EXPORT_NOEFFECT(__imp__HalOpenCloseODDTray, 0);
 RT_EXPORT_NOEFFECT(__imp__HalRegisterSMCNotification, 0);
 RT_EXPORT_STUB_RETURN(__imp__HalSendSMCMessage, 0);
 RT_EXPORT_STUB(__imp__HalSetAudioEnable);
