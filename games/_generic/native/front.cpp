@@ -1158,7 +1158,7 @@ void CopyLateExports() {
   bool done = false;
   std::erase_if(g_late_exports, [&](const LateExport& late) {
     if (late.frame >= now) return false;   // image en cours : pas encore soumise
-    if (late.frame + 1 == now) g_renderer->WaitPreviousFrame();
+    if (late.frame + 1 == now) g_renderer->WaitPreviousExports();
     size_t at = 0;
     for (const ExportStream& st : late.streams) {
       const auto [from, to] = Pages(st);
@@ -1187,7 +1187,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   LateExport batch;   // suite de dessins D3D exportant vers les memes flux, en cours
   const auto seal = [&] {
     if (batch.streams.empty()) return;
-    g_renderer->SealExports();
+    g_renderer->SubmitExports();   // le GPU commence tout de suite, et l'image suivante n'attend que ces exports-la
     batch.frame = g_renderer->frame_serial();
     g_late_exports.push_back(std::move(batch));
     batch = {};

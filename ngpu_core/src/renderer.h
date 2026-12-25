@@ -207,10 +207,11 @@ class Renderer {
   uint8_t* ExportWindow(uint32_t guest_base, bool& fresh);
   const uint8_t* ExportedBytes(uint32_t guest_address, uint32_t size) const;
   bool ExportsPending() const { return exports_pending_; }
-  // Recopie differee d'une image (facade des jeux) : au lieu de FinishExports, barriere vers l'hote sans attendre ; la recopie se fait pendant une
-  // image suivante, apres WaitPreviousFrame si c'est la toute suivante (`frame_serial` = celui de l'enregistrement + 1).
-  void SealExports();
-  void WaitPreviousFrame();
+  // Recopie differee d'une image (facade des jeux) : au lieu de FinishExports, SubmitExports soumet la suite d'exports sans attendre ; la recopie
+  // se fait pendant une image suivante, apres WaitPreviousExports si c'est la toute suivante (`frame_serial` = celui de l'enregistrement + 1).
+  void SealExports();     // barriere des ecritures des shaders vers l'hote
+  void SubmitExports();   // SealExports, puis soumission de la liste en cours avec sa propre barriere de fin
+  void WaitPreviousExports();   // attend les seuls exports de l'image precedente, pas sa fin
   uint64_t frame_serial() const { return frame_serial_; }
   // Memoire invitee reecrite hors du CPU (export memoire, relecture d'une copie) : les liaisons de textures memorisees par fetch
   // constante (bindings_) sont a refaire, le cache des textures invitees reverifiant ensuite ses pages.
@@ -390,7 +391,8 @@ class Renderer {
   void Transition(plume::RenderTexture* texture, plume::RenderTextureLayout layout);
   void SetTargets(plume::RenderTexture* color, plume::RenderTexture* depth);
   void SubmitAndWait();  // soumet la liste en cours, attend, puis la reprend (etat lie a refaire)
-  void SubmitPart();     // soumet la liste en cours sans attendre et continue l'image dans une autre (Profile::split_draws)
+  // Soumet la liste en cours sans attendre et continue l'image dans une autre (Profile::split_draws, SubmitExports).
+  void SubmitPart(plume::RenderCommandFence* fence = nullptr);
   void ForgetBoundState();
   double submit_wait_ms_ = 0;
   uint64_t submit_waits_ = 0;
@@ -455,6 +457,8 @@ class Renderer {
     bool pending = false;
     std::vector<std::unique_ptr<plume::RenderCommandList>> parts;  // listes suivantes de l'image (SubmitPart)
     size_t parts_used = 0;
+    std::vector<std::unique_ptr<plume::RenderCommandFence>> export_fences;  // une par SubmitExports
+    size_t export_fences_used = 0;
     // Released once the frame has completed.
     std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers;
     std::vector<std::unique_ptr<plume::RenderTexture>> retired_textures;

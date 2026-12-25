@@ -668,6 +668,8 @@ void Renderer::BeginFrame() {
   WaitFrame(frame);
   commands_ = frame.commands.get();
   frame.parts_used = 0;
+  for (size_t i = 0; i < frame.export_fences_used; ++i) queue_->waitForCommandFence(frame.export_fences[i].get());  // et remise a zero
+  frame.export_fences_used = 0;
   draws_since_submit_ = 0;
   UseUploadBuffer(frame.upload.get(), frame.upload_memory, kUploadSize);
   commands_->begin();
@@ -4576,12 +4578,12 @@ void Renderer::ForgetBoundState() {
   has_bound_viewport_ = has_bound_bias_ = false;
 }
 
-void Renderer::SubmitPart() {
+void Renderer::SubmitPart(RenderCommandFence* fence) {
   Frame& frame = frames_[frame_];
   commands_->end();
   const RenderCommandList* lists[] = {commands_};
-  // Sans barriere de fin propre : celle de l'image (EndFrame) couvre tout ce qui a ete soumis avant elle sur la file.
-  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+  // La barriere de fin de l'image (EndFrame) couvre tout ce qui a ete soumis avant elle sur la file ; `fence` ne sert qu'aux exports.
+  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
   if (frame.parts_used == frame.parts.size()) frame.parts.push_back(queue_->createCommandList());
   commands_ = frame.parts[frame.parts_used++].get();
   commands_->begin();
@@ -4632,11 +4634,18 @@ void Renderer::FinishExports() {
   ++stats_["memory export flushes"];
 }
 
-void Renderer::WaitPreviousFrame() {
+void Renderer::SubmitExports() {
+  SealExports();
+  Frame& frame = frames_[frame_];
+  if (frame.export_fences_used == frame.export_fences.size()) frame.export_fences.push_back(device_->createCommandFence());
+  SubmitPart(frame.export_fences[frame.export_fences_used++].get());
+}
+
+void Renderer::WaitPreviousExports() {
   const Frame& frame = frames_[(frame_ + kFramesInFlight - 1) % kFramesInFlight];
-  if (!frame.pending) return;
-  // sans remise a zero de la barriere : EndFrame l'attendra (et liberera les ressources de l'image)
-  auto* fence = static_cast<VulkanCommandFence*>(frame.fence.get());
+  if (!frame.pending || !frame.export_fences_used) return;
+  // La derniere barriere couvre les precedentes. Sans remise a zero : BeginFrame s'en charge quand l'image ressert.
+  auto* fence = static_cast<VulkanCommandFence*>(frame.export_fences[frame.export_fences_used - 1].get());
   vkWaitForFences(fence->device->vk, 1, &fence->vk, VK_TRUE, UINT64_MAX);
 }
 
