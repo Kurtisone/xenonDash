@@ -38,9 +38,10 @@ Sequence: stop title threads → terminate notifications (guest system thread) �
 - XConfig 5/1, 4/1 = RC4 with a 20 B HMAC key (`sub_81930F50`, `sub_81931048`; read `sub_81930C40`). `XeCryptRc4Key` used a wrong key schedule for key ≠ 16 B until 22/12 → values stored before = unreadable once, `sub_819311E8` rewrites defaults: network settings reset once at update.
 - ✗ not exercised: online path (link up), `XNetStartupEx` of games (title mode), `XNetLogon*` callers, `NicGetOpt` `0x0D010204` family (link-up only), recv callback, `premiere`/`squelette` suites.
 
-## Coverage (stubs called, measured 17/12)
+## Coverage (stubs called)
 
-Source: `dash.log` of banc `premiere menus squelette` + `tools/xd run` 120 s; `RT_STUB*` warnings `<name> STUB`; 46 names, 656 calls before palier B (XAM 366, kernel 130, other 160). ✗ per-export counters yet (palier A code); ✗ games (KA, Trials, Crackdown) measured.
+✓ 25/12 per-export counters (`tools/xd exports`, `banc.md`): `premiere menus squelette`, `xd run` 120 s, Crackdown, Kinect Adventures!, Trials Fusion, Trials HD, Skate (generic) → 0 stub called, 0 HLE XAM call; kernel 154..166 names used. ⚠ bench routes only: not walked = sensor on Deck, network link up, every Guide submenu. `(0xFC,0x00058003)` (XLiveBase offline) → `0x80150002` from XAM (runtime HLE: `0x80004005`), no visible effect in the suites.
+17/12 before palier B (`RT_STUB*` warnings): 46 names, 656 calls (XAM 366, kernel 130, other 160).
 - Before B, top: `NetDll_UpnpSearchGetDevices`/`NetDll_UpnpDoWork` 178 each (poll loop), `EtxConsumerFlushBuffers` 27, `XInputdFFDeviceControl` 23, `DrvSetSysReqCallback` 17, `IoDismountVolume` 16, `XeKeysGetKey`/`XeKeysExSetKey`/`XeCryptRotSumSha`/`DumpRegisterDedicatedDataBlock` 15, `AniBlockOnAnimation` 12, `NicGetOpt` 10.
 - Non-STUB unimplemented: `Unimplemented XConfig ...`, `Unimplemented XLIVEBASE message ...` (X_E_FAIL), `NetDll_XNetGetOpt: option 11004`.
 - ✓ 17/12 `RT_EXPORT_NOEFFECT(name, value)` = decoded no-op (r3 read at call sites in `generated/{dash,xam}`): `NetDll_Upnp{Startup,Cleanup,DoWork}` 0, `NetDll_UpnpSearchGetDevices` 0 + `*count=0`, `EtxConsumerFlushBuffers`, `XInputdFFDeviceControl`, `IoDismountVolume` 0. `Nic*` (13 stubs) → virtual NIC (« Network (virtual NIC) »).

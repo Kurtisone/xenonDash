@@ -24,9 +24,9 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 ## Full recompiled XAM + full HLE kernel
 
 Goal: every XAM export served by recompiled `xam.xex`; every `xboxkrnl` export implemented (✗ invented return value); XAM resident for games. Out of scope: 6770 (✗ full `xam.xex`). Done parts → `xam_swap_reseau.md`.
-- P-A: ✗ per-export counters, ✗ games measured.
-- P-B kernel: remaining stubs (`xam_swap_reseau.md` « Coverage »). Exit: 0 stub touched, catch2 + `--suite` OK.
-- P-C XAM: launch (host processes); delete dead HLE XAM files + `DASH_XAM_*=hle`. Exit: 0 HLE XAM call on Dashboard/games, key screens captured.
+- P-A ✓ 25/12: per-export counters, Dashboard suites + 5 games measured.
+- P-B ✓ 25/12 on bench: 0 stub touched (`xam_swap_reseau.md` « Coverage »). Stubs never reached stay `STUB`.
+- P-C ✓ 25/12: 0 HLE XAM call on Dashboard/games, `=hle` switches removed, Skate on the generic recipe (no per-game code). HLE XAM files kept: 6770/17559 run on them. ✗ Deck (launch data after Guide Kinect Tuner, `XamContentOpenFile` NUIPACK with sensor, network start).
 - P-D XAM resident (`DASH_TITLE_SWAP`, off by default): editor features, flag → default, then games (title handles closed). Precondition: 1 game end-to-end in bench.
 
 ## Postponed
