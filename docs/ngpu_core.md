@@ -98,7 +98,7 @@ Detail → `xam_recompile.md`. Layout `hud_xam13604.h`: canonical registers+1088
 
 ## 6770 facade (deferred)
 
-Addresses, tables, display ramp: `historique/ngpu_core.md`.
+Addresses, tables, display ramp: `git show a3b684cf:docs/historique/ngpu_core.md`.
 
 ## Shaders
 

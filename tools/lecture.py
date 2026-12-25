@@ -17,7 +17,7 @@ ACCOLADES = {"c", "cc", "cpp", "h", "hpp", "inc", "hlsl", "java"}
 JETONS = re.compile(r'//[^\n]*|/\*.*?\*/|\bR"(?P<d>[^()\\\s]*)\(.*?\)(?P=d)"|"(?:\\.|[^"\\\n])*"|\'(?:\\[^\n\']{1,5}|\\\'|[^\'\\\n])\''
                     r'|^[ \t]*#[^\n]*(?:\\\n[^\n]*)*|[{};]', re.S | re.M)
 CONTROLE = re.compile(r"^(if|else|for|while|do|switch|try|catch|return|case|default)\b")
-EXCLUS = [":!*third_party/*", ":!*thirdparty/*", ":!*/generated/*", ":!tools/d3d_signatures/*.json", ":!docs/historique/*", ":!LICENSE*"]
+EXCLUS = [":!*third_party/*", ":!*thirdparty/*", ":!*/generated/*", ":!tools/d3d_signatures/*.json", ":!LICENSE*"]
 GENERES = ("generated", "thirdparty", "third_party", ".git", "__pycache__")
 
 

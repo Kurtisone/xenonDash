@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Cohérence docs <-> code : fichiers et variables cités par les docs actives, renvois du code vers les docs.
 
-docs/historique/ (archive) est ignoré ; runtime/ n'est pas contrôlé côté renvois (le modifier reconstruit le runtime).
+runtime/ n'est pas contrôlé côté renvois (le modifier reconstruit le runtime).
 """
 import functools
 import os
@@ -103,11 +103,11 @@ class Docs(unittest.TestCase):
         self.assertEqual(sorted(set(casses)), [])
 
     def test_ancien_nom_du_runtime(self):
-        """Le runtime s'appelle `runtime` (fork indépendant) : ni `rexglue`, ni `rex::`, ni macros `REX*` hors NOTICE, mention d'origine (CLAUDE.md, PLAN.md, technique.md, crédits des README) et historique."""
+        """Le runtime s'appelle `runtime` (fork indépendant) : ni `rexglue`, ni `rex::`, ni macros `REX*` hors NOTICE, mention d'origine (CLAUDE.md, PLAN.md, technique.md, crédits des README)."""
         motif = re.compile(r"\brex::|\bREX(CVAR|LOG)|\bREX_[A-Z]")
         trouves = []
         for f in PRESENTS:
-            if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "README.md", "docs/technique.md") or f.startswith(("docs/historique/", "runtime/thirdparty/", "xenosrecomp/thirdparty/", "tools/tests/test_docs.py")):
+            if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "README.md", "docs/technique.md") or f.startswith(("runtime/thirdparty/", "xenosrecomp/thirdparty/", "tools/tests/test_docs.py")):
                 continue
             t = lire(f)
             if "rexglue" in t.lower() or (("rex::" in t or "REX" in t) and motif.search(t)):    # 28 Mo de texte : littéraux d'abord

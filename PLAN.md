@@ -1,6 +1,6 @@
 # Plan
 
-Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero variants, native (D3D + XAM recompiled), AppImage, launches recompiled games. Front: Kinect; Blades/Metro postponed (user request). State → `docs/REPRISE.md`; history: `docs/historique/plan-2026-12.md`.
+Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero variants, native (D3D + XAM recompiled), AppImage, launches recompiled games. Front: Kinect; Blades/Metro postponed (user request). State → `docs/REPRISE.md`.
 
 ## Decisions
 

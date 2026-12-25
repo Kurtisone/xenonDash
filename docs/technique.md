@@ -60,15 +60,13 @@ Tracked binaries: only `runtime/tools/binutils/powerpc-none-elf-{as,ld,nm}` (PPC
 
 ## Porting a new version
 
-`tools/port_dashboard.sh firmware/<v> <v>` (`port_dashboard.py --help`). Procedure: `historique/technique.md`. 13604: package `su20076000_00000000` sha256 `a2e9b70c…`, 3 iterations, ~4 min.
+`tools/port_dashboard.sh firmware/<v> <v>` (`port_dashboard.py --help`). 13604: package `su20076000_00000000` sha256 `a2e9b70c…`, 3 iterations, ~4 min.
 
 ## Recompiled XAM
 
 13604: `xam_recompile.md`. 17559 prototype (XAM module of `2.0.17559.0` manifest, postponed): `tools/codegen_module.py`, 19972 fn, 906 kernel imports supplied; `DASH_XAM_MODULE=1` loads, `=2` + entry `0x81696AF0` (7 threads); blocked: 1st thread reads `0x274` (uninit singleton: `Harddisk0\Partition1`, `Flash`, `Mu`, stubs). Dashboard imports bound to HLE at compile time → serving via XAM = `RT_HOOK_RAW` + `XexModule::GetProcAddress`.
 
 ## Kernel and HLE: fixes and causes
-
-Archived: `historique/technique.md`.
 
 - Kernel coverage (`work/dash_coverage.tsv`, ⚠ ignores overrides in `common/src/kernel_*.cpp`: ELF interposition on `libruntime.so`, `RT_HOOK_RAW(__imp__N)`): real gaps of `dash.xex` = coverage diff − overrides; variables (`XboxKrnlVersion`, `VdGlobalDevice`…) and `sprintf` ✓ already in `xboxkrnl_module.cpp`/`_strings.cpp`.
 - ✓ 6/12 runtime: `XeCryptDesKey/Ecb/Cbc` (single DES, state = 16 subkeys), `XeCryptHmacShaVerify` (recompute + compare), `XeCryptBnQwBeSigVerify` = TRUE (like `BnDwLePkcs1Verify`, ✗ MS key), `NtDeleteFile` (VFS `DeletePath`; missing 0xC0000034, denied 0xC0000022), `NtSetSystemTime` (0xC0000061, host clock untouched; Dashboard exception: `xam_services.md` « Console clock »), `KeSetPriorityThread` = `KeSetBasePriorityThread`.
@@ -83,7 +81,7 @@ Archived: `historique/technique.md`.
 
 ## Player profile, achievements and content
 
-6770 (HLE): `historique/technique.md`. 13604: recompiled XAM, `xam_recompile.md` « Profile / storage ».
+6770 (HLE): `git show a3b684cf:docs/historique/technique.md`. 13604: recompiled XAM, `xam_recompile.md` « Profile / storage ».
 
 ## Launching games (`common/src/dash_launch.cpp`; continued: `jeux.md`)
 
@@ -92,7 +90,7 @@ Archived: `historique/technique.md`.
 - Mechanism: detached supervisor (`/bin/sh -c`, new session), Dashboard `_Exit` (2 Vulkan windows/2 audio drivers block) → `(unset LD_LIBRARY_PATH; cd cwd; cmd)` → relaunch same exe+args (except `--dash_launch*`) + `DASH_RETURNED_FROM=<ID>`; exit code ignored; returns to Games. Logs « LANCEMENT de », « superviseur : sh -c ». Hooks replace runtime `LaunchTitle(Ex)`.
 - ⚠ Detached build (`recipe_build.py`, setsid, survives Dashboard exit/relaunch) runs tools served by the AppImage FUSE mount (`runtime-<v>` link → `/tmp/.mount_*`: toolchain, XenosRecomp, `usr/lib/compat` libstdc++); mount dies w/ its AppRun → SIGBUS (-7) on 1st non-resident page. AppRun `wait_builds`: stays (no window) while any `games/*/build.lock` held (flock -n poll 2 s; TERM/HUP exit).
 - Build/launch messages = XAM message boxes (`dash_xam_hud_ui.cpp`), text by console language (`dash_i18n.{h,cpp}`, XConfig 3/0x0009: en fr de es it pt, else en). Failure `kind` (unsupported unusable toolchain timeout build) → 1 sentence; French technical cause → log + `failure.json`. Start box deferred to 1st stage after scaffold or 30 s (Deck 11/12: refused game = start box then fail box ~15 s later, 2nd refused by XAM r3=5). Hub call → `FailBuild` saves `current_build.json` (`kind`) + relaunch; only new instance shows box. ✗ `notify-send` except « est prêt ». `progress.json` removed before fork (stale « echec » read 15 ms after start). Start box: no progress (XAM box text frozen at creation) → announces 1 toast per stage (`StageKey` = index/stage, ✗ 10 % slices) + « select the game again »; reselect during build → `status_seq`++ → status box (step, %, elapsed, ETA; snapshot at open); relaunch `DASH_RETURNED_FROM=build_status`, `ResumeBuild` sets `status_seq`=1 unless `build_started`. Library « Play Game » (`XamContentLaunchImageInternal{,Ex}`, `dash_library.cpp`): ✗ relaunch (dash not black, unlike hub): `LaunchGame` returns → E_FAIL → dash error box (`XamShowMessageBoxUI`, same thread) answered without display (`DismissNextMessageBox`); refusal/failure box per `fail_seq`. Hub path (`LaunchTitle*`, `tl_hub_call`) still relaunches. `DASH_TEST_BUILDBOX=status`. ? real « active downloads » Guide entry (XAM queue) not done.
-- 6770 (imports, disc, « My Games », ArcadeInfo.xml, HLE profile/GPD): `historique/technique.md`.
+- 6770 (imports, disc, « My Games », ArcadeInfo.xml, HLE profile/GPD, real disc protocol): `git show a3b684cf:docs/historique/technique.md`.
 
 ## Controls (`common/src/dash_input.h`, replaces runtime mapping)
 
@@ -138,7 +136,7 @@ Pads: external pad N = guest user N (`SlotAssignment`), up to 4; Steam Deck buil
 - Games from AppImage (`Play Game`, `--build-game <ISO|dir>`): `toolchain/bin` (`LD_LIBRARY_PATH` wrappers, clang/lld/cmake/ninja/pkg-config) + `toolchain/sysroot` (glibc/Linux/libstdc++/X11/Vulkan/libusb/xxhash headers, crt, libs); AppRun: `CFLAGS/CXXFLAGS=--sysroot`, `LDFLAGS=-fuse-ld=lld`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_{LIBDIR,SYSROOT_DIR}`. Post-link `recipe_build.py:portable_bin`: copies compat libstdc++ (`XD_COMPAT_LIBS`, prepended to `LD_LIBRARY_PATH`), lowers glibc (`XD_GLIBC_COMPAT`).
 - Title mode: `XD_XAM_LIBS=<AppImage>/usr/bin`, `XD_XAM_DATA=<données>`; embeds `common/`, `13604/src`, libmspack headers, `runtime/src/kernel/*/export_table*.inc`, `out/runtime/stage` at repo paths (✗ runtime rebuild). Cache `~/.local/share/xenondash/games/<ID>/<clé>/` (recipes: `min_disk_gb` = 4 free, `XD_MIN_DISK_GB` overrides).
 - Usage: Desktop Mode, AppImage + 13604 update in `~/XenonDash/`, `chmod +x`; games in `~/XenonDash/Games` (F6); Kinect plugged in BEFORE (temporary ACL, `passwd` required for `deck`; Game Mode: `--install-udev`, → `kinect_voice.md`); Steam: non-Steam game; without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 %command%`.
-- Build 1/12: 203598328 B (733 MB uncompressed, toolchain ~450), sha256 `d8b383fe…6108c9b`. Measured off-Deck: Kinect Adventures! built from AppImage, `/usr/include` hidden: 66077 fn, 793 shaders ✓. Measurements: `historique/{technique,reprise-2026-12}.md`.
+- Build 1/12: 203598328 B (733 MB uncompressed, toolchain ~450), sha256 `d8b383fe…6108c9b`. Measured off-Deck: Kinect Adventures! built from AppImage, `/usr/include` hidden: 66077 fn, 793 shaders ✓.
 
 ## Versions
 

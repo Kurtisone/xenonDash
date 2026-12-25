@@ -1,6 +1,6 @@
 # Games: library, recipes, on-demand recompilation
 
-13604: folder scan → native recompile on 1st launch (cache) → launch (`ngpu_core`) → return. ✗ emulation: not rendered = refusal with diagnostic. 0 game/shader/generated file in repo. Narrative: `historique/jeux.md`.
+13604: folder scan → native recompile on 1st launch (cache) → launch (`ngpu_core`) → return. ✗ emulation: not rendered = refusal with diagnostic. 0 game/shader/generated file in repo.
 
 ## Flow
 

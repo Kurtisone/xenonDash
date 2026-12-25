@@ -51,4 +51,4 @@ SAFETY: no flash/FW/persistent write to sensor (PsCam 19 ops 13/14/15/17 simulat
 
 Real sensor w/ tracked player: Kinect Guide by gesture (relay 6001A, Deck ?), silhouette; msg `41` emitter (Hub); hand navigation; Deck mics (loading, stream, byte order); Deck w/o udev; Kinect Adventures.
 22/12 sensor re-enumerated mid-stream: stream start retried after 1, 2, then 4 s while dashnui keeps requests pending (`StreamLoop`, `kernel_kinect.cpp`; before: request dropped → picture black until next launch); ✗ real sensor. ? drop < 2 s: XAM does not reload the mic firmware.
-NUI/Hub measurements 29/11: `historique/kinect.md`.
+NUI/Hub measurements 29/11: `git show a3b684cf:docs/historique/kinect.md`.

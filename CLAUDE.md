@@ -43,7 +43,7 @@ User's standing request (23/12): Sonnet and Haiku first, Opus last. It IS the ex
 | need | `tools/xd …` | ✗ instead of |
 |---|---|---|
 | read code, docs | `lis f…` (several targets): `f.cpp` outline; `f.cpp:Name` function; `f:120` function holding the line; `:Name` same file as previous; `f:40-80`; `d.md:title` section | guessed `sed -n`, `cat` of a file > 15 KB |
-| search | `cherche RE [paths]`: tracked files (✗ third-party, generated, archive) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named | `grep -rn` |
+| search | `cherche RE [paths]`: tracked files (✗ third-party, generated) with enclosing function, capped (`-n N`), `-i`, `-l` counts; ignored paths (`out/`, logs) if named | `grep -rn` |
 | read a log | `log f RE` | `grep`, `tail` in a row |
 | wait | `attend f RE --pid P --max S`: pattern and/or process end: 0 seen, 1 timeout, 3 died without it (Bash `timeout` > `--max`, default 110); or background | `sleep` loops |
 | noisy command | `muet [--garde RE] cmd…`: output to `out/xd/*.log`, errors + end on failure | raw output |
@@ -90,4 +90,4 @@ Off-terminal = quiet by default: tool output to `out/xd/*.log`, screen = 1 line 
 | `docs/kinect.md` | sensor index, facts, variables, open; split: `kinect_hle.md` (kernel, dashnui), `kinect_skeleton.md` (black view, CAUSES, cadence), `kinect_ui.md` (gestures, Hub, Tuner, OOBE), `kinect_voice.md` (mics, voice, USB access) |
 | `docs/banc.md` | bench, diagnostics, all traps |
 | `docs/ghidra.md` | decompilation, symbols |
-| `docs/historique/` | ARCHIVE (dated narratives, French): ✗ read unless needed |
+| `git show a3b684cf:docs/historique/<f>.md` | deleted archive (dated narratives, French: `jeux kinect ngpu_core plan-2026-12 reprise-2026-12 technique xam_recompile`): ✗ read unless needed |
