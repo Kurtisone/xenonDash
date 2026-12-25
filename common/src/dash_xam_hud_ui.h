@@ -10,6 +10,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
 
 namespace runtime::system {
 class KernelState;
@@ -27,5 +30,12 @@ void Init(runtime::system::KernelState* ks);
 // invité du HUD. Sans effet (et journalisé) si XAM n'est pas chargé. `user` : utilisateur (emplacement de manette 0 à 3) dont le
 // bouton Guide a été pressé, comme XamShowGuideUI(dwUserIndex) sur la console.
 void RequestGuide(uint32_t user = 0);
+
+// Boîtes de message possibles (Init a réussi : XAM recompilé).
+bool Available();
+// Boîte de message Xbox depuis n'importe quel fil (textes UTF-8, 3 boutons au plus). `then` reçoit le bouton choisi
+// (0xFFFFFFFF : B ou délai) sur le fil invité des boîtes.
+void Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons,
+         std::function<void(uint32_t)> then);
 
 }  // namespace dash::hudui

@@ -84,6 +84,7 @@ struct BoxRequest {
   std::u16string title, text;
   std::vector<std::u16string> buttons;
   int wait_ms = 600000;  // borne d'attente de la fermeture, côté thread invité
+  std::function<void(uint32_t)> then;  // suite (Ask)
 };
 
 std::mutex g_mu;
@@ -109,6 +110,7 @@ std::atomic<bool> g_close_requested{false};  // bouton Guide, scène affichée :
 // les unes après les autres. Vit jusqu'à la fin du processus (object_ref retenu par Init).
 // Demande de Guide en attente (posée par le rendu, servie par le thread invité).
 std::atomic<bool> g_guide_requested{false};
+std::atomic<bool> g_ready{false};  // Init a réussi
 std::atomic<uint32_t> g_guide_user{0};
 
 void GuestLoop() {
@@ -138,10 +140,17 @@ void GuestLoop() {
     std::vector<const char16_t*> buttons;
     for (const std::u16string& b : req.buttons) buttons.push_back(b.c_str());
     uint32_t choice = 0xFFFFFFFF;
-    if (dash::xamredir::ShowXamMessageBox(req.title.c_str(), req.text.c_str(), buttons.data(), buttons.size(), 0, 0,
-                                          &choice, req.wait_ms)) {
+    // XAM refuse (r3 = 5) une boîte demandée pendant que la précédente se ferme (suite d'Ask) : nouvel essai, 5 s au plus.
+    bool shown = false;
+    for (int attempt = 0; !shown && attempt < 20; ++attempt) {
+      if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      shown = dash::xamredir::ShowXamMessageBox(req.title.c_str(), req.text.c_str(), buttons.data(), buttons.size(), 0, 0,
+                                                &choice, req.wait_ms);
+    }
+    if (shown) {
       RTLOG_INFO("[hudui] boîte « {} » fermée (bouton {})", Narrow(req.title), choice);
     }
+    if (req.then) req.then(choice);
   }
 }
 
@@ -371,6 +380,18 @@ void TestThread(const char* scenario) {
 
 }  // namespace
 
+bool Available() { return g_ready.load(); }
+
+void Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons,
+         std::function<void(uint32_t)> then) {
+  BoxRequest req;
+  req.title = Wide(title);
+  req.text = Wide(text);
+  for (const std::string& b : buttons) req.buttons.push_back(Wide(b));
+  req.then = std::move(then);
+  Push(std::move(req));
+}
+
 void RequestGuide(uint32_t user) {
   if (!std::getenv("DASH_XAM_MODULE")) {
     RTLOG_WARN("[guide] demande de Guide ignorée : DASH_XAM_MODULE absent (pas de XAM recompilé)");
@@ -414,6 +435,7 @@ void Init(runtime::system::KernelState* ks) {
   toast_host->set_name("XAM hudui toast");
   toast_host->Create();
   std::thread(BuildWatcher).detach();
+  g_ready.store(true);
   if (const char* test = std::getenv("DASH_TEST_BUILDBOX"); test && *test) {
     const std::string scenario = test;
     std::thread([scenario] { TestThread(scenario.c_str()); }).detach();

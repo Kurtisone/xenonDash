@@ -181,6 +181,35 @@ class UpToDate(Case):
         self.assertEqual(rb.read_json(path)["xdk"], "2")
 
 
+class Update(Case):
+    """Mise à jour des outils : la version construite reste proposée (« Jouer sans recompiler »), avec les changements depuis."""
+
+    def test_current_build_is_not_an_update(self):
+        self.built()
+        self.assertIsNone(rb.previous_build(self.identified()))
+
+    def test_old_build_is_offered_and_survives_a_failed_rebuild(self):
+        b = self.built()
+        with mock.patch.object(rb, "runtime_id", lambda: ("cg2", "rt2")):    # nouvelle clé de cache
+            new = self.identified()
+            self.assertNotEqual(new.cache, b.cache)
+            d, ok = rb.previous_build(new)
+            self.assertEqual((d, ok["change"]), (b.cache, rb.change_level()))
+            os.makedirs(new.cache)
+            rb.purge_old_caches("41420001", new.key)    # début de la reconstruction : l'ancienne reste jouable
+            self.assertTrue(os.path.isfile(os.path.join(b.cache, "bin", "xdgame")))
+            tf.wfile(os.path.join(new.cache, "build.ok"), b"{}")
+            rb.purge_old_caches("41420001", new.key, after_success=True)
+            self.assertFalse(os.path.exists(b.cache))
+
+    def test_changes(self):
+        self.assertEqual(rb.changes_text(rb.change_level(), "fr"), "")
+        for lang in ("fr", "en"):
+            lines = rb.changes_text(0, lang).splitlines()
+            self.assertTrue(lines and all(l.startswith("- ") for l in lines))
+        self.assertGreaterEqual(rb.change_level(), rb.CHANGES_LIMIT)
+
+
 class Failure(unittest.TestCase):
     NINJA = "[1/3] Building CXX object a.o\n[2/3] Building CXX object b.o\n"
 

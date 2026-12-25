@@ -67,6 +67,7 @@
 #include "xenos_decode.h"
 #include "xd_project.h"
 #include "ngpu.h"
+#include "frame_pace.h"
 #include "shader_cache.h"
 #include "static_shader_provider.h"
 #include "vk_backend.h"
@@ -1966,6 +1967,7 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     }
   }
   ngpu::NullGpuAttach(device, base);
+  ngpu::PaceSwap();
   const auto swap_start = std::chrono::steady_clock::now();
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;
@@ -2399,6 +2401,7 @@ void XdFrontPm4Copy(const uint32_t* regs) {
 void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height) {
   (void)regs;
   if (!g_renderer) return;
+  ngpu::PaceSwap();   // ici c'est le lecteur du flux qui attend : le jeu suit par ses fences
   uint64_t& swaps = g_pm4_swaps;
   if (const char* trigger = std::getenv("XD_PM4_LOGSWAP_FILE"); trigger && ::unlink(trigger) == 0) g_pm4_log_next = swaps + 1;
   if (++swaps <= 3 || swaps % 600 == 0)

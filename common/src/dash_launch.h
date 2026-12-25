@@ -55,7 +55,20 @@ std::optional<Game> Find(uint32_t title_id);
 // Plus aucune notion de « jeu dans le lecteur » : la simulation de disque est supprimée (demande utilisateur,
 // 2026-11-21) — le lecteur ne réagira qu'à un véritable lecteur optique. Les lancements passent par LaunchGame.
 bool LibraryEnabled();
-bool LaunchGame(const Game& g);  // ne revient pas si le lancement réussit
+// Ce que le joueur a déjà choisi dans les boîtes (dash_game_options.cpp) avant ce lancement.
+struct LaunchChoice {
+  bool options_done = false;   // X maintenu : options déjà montrées
+  bool play_previous = false;  // jouer la version construite par une version précédente
+  bool rebuild = false;        // recompiler
+};
+bool LaunchGame(const Game& g, LaunchChoice choice = {});  // ne revient pas si le lancement réussit
+// Jeu construit par une version précédente des outils, encore jouable tel quel (tools/recipe_build.py launch-info).
+struct UpdateInfo {
+  std::string rev;                     // version des outils proposée (« Jouer sans recompiler » la retient)
+  std::string changes_fr, changes_en;  // changements depuis la construction (games/changements.json)
+  bool has_limit = false;              // la version construite connaît la limite d'images
+};
+std::optional<UpdateInfo> PendingUpdate(const Game& g);
 // Lancement demandé par l'interface du Dashboard (hub, « Jouer » de la bibliothèque). Le Dashboard attend un lancement réel : jeu
 // lancé, construction, refus ou suivi d'une construction en cours le relancent (sinon hub noir, ou boîte d'erreur de lancement du
 // Dashboard en plus de la nôtre). Revient seulement si la relance est impossible (l'appelant renvoie alors une erreur).

@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <utility>
 #include <cstdint>
 #include <functional>
@@ -632,6 +633,14 @@ class Renderer {
   double texture_frame_ms_ = 0.0, buffer_frame_ms_ = 0.0;
   std::atomic<uint32_t> pipelines_created_{0};
   std::atomic<double> pipeline_ms_{0.0};
+  // Frame pacing of presented frames, common to every front (see Pace).
+  struct Pacing {
+    std::chrono::steady_clock::time_point start{}, last{};
+    double worst_ms = 0.0;
+    uint32_t frames = 0, over_50 = 0, over_100 = 0, pauses = 0;
+  };
+  void Pace();
+  Pacing pace_;
 };
 
 }  // namespace native_gpu

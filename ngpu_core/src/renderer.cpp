@@ -807,6 +807,7 @@ void Renderer::EndFrame(uint32_t present_address) {
   texture_frame_ms_ = buffer_frame_ms_ = 0.0;
   WaitFrame(frames_[frame_]);
   presented_ = &frames_[frame_];
+  if (frame.present_ready) Pace();
 }
 
 void Renderer::SetGammaRamp(const uint32_t* entries) {
@@ -856,6 +857,40 @@ void Renderer::SavePipelineCache() {
     }
     pipeline_cache_saving_ = false;
   }).detach();
+}
+
+// One line every DASH_NGPU_PACING seconds (30, 0 = silent): what a player feels
+// (slowest frame, frames over 50/100 ms) and what usually causes it.
+void Renderer::Pace() {
+  static const double period = [] {
+    const char* e = std::getenv("DASH_NGPU_PACING");
+    return e ? std::atof(e) : 30.0;
+  }();
+  const auto now = std::chrono::steady_clock::now();
+  if (pace_.start == std::chrono::steady_clock::time_point{}) {
+    pace_.start = pace_.last = now;
+    return;
+  }
+  const double ms = std::chrono::duration<double, std::milli>(now - pace_.last).count();
+  pace_.last = now;
+  if (ms > 2000.0) {  // nothing was presented (HUD closed, loading screen): not a hitch, out of the average
+    ++pace_.pauses;
+    pace_.start += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double, std::milli>(ms));
+    return;
+  }
+  ++pace_.frames;
+  pace_.worst_ms = std::max(pace_.worst_ms, ms);
+  pace_.over_50 += ms > 50.0;
+  pace_.over_100 += ms > 100.0;
+  const double seconds = std::chrono::duration<double>(now - pace_.start).count();
+  if (period <= 0.0 || seconds < period) return;
+  const auto [pipelines, pipeline_ms] = TakePipelineStats();
+  std::fprintf(stderr,
+               "[ngpu] cadence %ux%u : %.1f images/s, la plus lente %.0f ms, %u > 50 ms, %u > 100 ms, %u pauses > 2 s ; "
+               "%u pipelines compiles en %.0f ms\n",
+               present_width_, present_height_, pace_.frames / seconds, pace_.worst_ms, pace_.over_50,
+               pace_.over_100, pace_.pauses, pipelines, pipeline_ms);
+  pace_ = {now, now};
 }
 
 Renderer::Submitted Renderer::submitted() const {

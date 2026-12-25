@@ -1,0 +1,11 @@
+[
+ {"n": 1,
+  "fr": "La résolution choisie s'applique aux jeux ; profil connecté au démarrage",
+  "en": "The chosen resolution applies to games; the profile signs in at startup"},
+ {"n": 2,
+  "fr": "Trials HD : flammes et ombres lointaines, jusqu'à 29 → 51 images/s",
+  "en": "Trials HD: flames and distant shadows, up to 29 → 51 fps"},
+ {"n": 3,
+  "fr": "Limite à 60 images/s réglable (jeux Kinect exceptés)",
+  "en": "Adjustable 60 fps limit (Kinect games excepted)"}
+]

@@ -273,6 +273,8 @@ def purge_old_caches(title_id, current, keep=None, after_success=False):
     build.lock du jeu : aucune autre construction de ce jeu n'est alors en cours, une cle sans build.ok est donc finie."""
     keep = max(1, int(os.environ.get("XD_KEEP_CACHES", keep or KEEP_CACHES)))
     gdir = os.path.join(data_home(), "games", title_id)
+    if not after_success and not os.path.isfile(os.path.join(gdir, current, "build.ok")):
+        keep += 1   # cle courante pas encore construite : la derniere version jouable reste (« Jouer sans recompiler »)
     done, failed = [], []
     for n in os.listdir(gdir) if os.path.isdir(gdir) else []:
         d = os.path.join(gdir, n)
@@ -341,6 +343,54 @@ def ccache_args():
     if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
         return ["-UCMAKE_C_COMPILER_LAUNCHER", "-UCMAKE_CXX_COMPILER_LAUNCHER"]
     return ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
+
+
+# games/changements.json : ce qu'une mise a jour change pour les jeux, annonce avant de recompiler. Ajouter une entree (n croissant)
+# quand un changement compte pour le joueur.
+CHANGES_LIMIT = 3   # n de l'entree a partir de laquelle un jeu construit connait la limite d'images
+
+
+def changes():
+    try:
+        with open(os.path.join(ROOT, "games", "changements.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def change_level():
+    return max((c["n"] for c in changes()), default=0)
+
+
+def changes_text(since, lang, most=4):
+    new = sorted((c for c in changes() if c["n"] > since), key=lambda c: -c["n"])
+    return "\n".join("- " + c[lang] for c in new[:most])
+
+
+def previous_build(b):
+    """(dossier, build.ok) de la derniere construction jouable faite par une AUTRE version des outils (mise a jour), sinon None : un
+    jeu de la version courante en retard sur ses shaders ou fonctions manques se reconstruit sans question."""
+    if b.image:
+        return None
+    exe = b.recipe["codegen"]["project"]
+    gdir = os.path.dirname(b.cache)
+    found = []
+    for n in os.listdir(gdir) if os.path.isdir(gdir) else []:
+        d = os.path.join(gdir, n)
+        try:
+            with open(os.path.join(d, "build.ok")) as f:
+                ok = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"] and ok.get("mode") == b.mode):
+            found.append((os.path.getmtime(os.path.join(d, "build.ok")), d, ok))
+    if not found:
+        return None
+    _, d, ok = max(found, key=lambda x: x[0])
+    parts = ok.get("keyparts", {})
+    current = (ok.get("key") == b.key and ok.get("recipe_rev") == recipe_rev(b.rdir)
+               and parts.get("xenosrecomp") == xenosrecomp_id() and parts.get("runtime") == runtime_id()[1])
+    return None if current else (d, ok)
 
 
 def recipe_codegen_rev(rdir, recipe):
@@ -1253,6 +1303,7 @@ class Build:
                     "title_id": info["title_id"], "name": self.name, "xex": info["sha256_image"], "version": info["version"], "key": self.key,
                     "keyparts": self.keyparts, "recipe_rev": recipe_rev(self.rdir), "mode": self.mode, "seconds": self.t,
                     "built": time.strftime("%F %T"), "game_dir": self.game_dir, "missing_added": self.missing_added(),
+                    "change": change_level(),
                     "user_functions": sorted(read_user_functions(info["title_id"]))})
             if self.stages == STAGES:
                 try:
@@ -1324,6 +1375,13 @@ def launch_info(b):
         print(f"[recipe] purge des journaux du jeu ignoree : {e}", file=sys.stderr)
     out = {"title_id": b.info["title_id"], "name": b.name, "native": f"./{exe}",
            "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok(), "mode": b.mode}
+    previous = None if out["built"] else previous_build(b)
+    if previous:    # le Dashboard propose « Recompiler » ou « Jouer sans recompiler »
+        d, ok = previous
+        since = ok.get("change", 0)
+        out.update(previous_cwd=os.path.join(d, "bin"), previous_limit=since >= CHANGES_LIMIT,
+                   update_rev=f"{b.key}-{recipe_rev(b.rdir)}-{xenosrecomp_id()}",
+                   changes_fr=changes_text(since, "fr"), changes_en=changes_text(since, "en"))
     if b.mode == "generic" and not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
         # refus deja mesure pour cette image et ces signatures (analyse en cache) : pas de construction relancee a chaque
         # lancement (sinon boite de depart puis boite d'echec ~15 s apres) ; le Dashboard affiche le refus directement

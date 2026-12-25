@@ -50,6 +50,12 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 - Cost, Kinect Adventures! `RT_PRESENT_MODE_SIZE` 2560x1440, internal frame 2560x1440 looked at, RADV Renoir: renderer thread ~2 → 12..23 ms/frame, GPU 1..4.5 → 1.5..16 ms, ~94 → ~44 FPS (screens not identical between runs).
 - ✗ true 32:9 (wider field of view): `SetWidth` unused here; needs each program's camera/layout widened (Skate1Native: patches the game's 16/9 constants + `interface_vertex_shaders`), Dashboard XUI unmeasured.
 
+## Frame cap, cadence log (25/12)
+
+- Recompiled games only (✗ Dashboard): `ngpu::PaceSwap` (`native_gpu/src/frame_pace.h`) once per guest frame: `XdFrontOnSwap` and, PM4 path, `XdFrontPm4Swap` (stream reader waits, game follows by fences). Default 60; none for a title linking `NUI*` static libs (Kinect Adventures!: hover buttons, `jeux_ka.md`). `DASH_NGPU_FPS=<n>` wins, 0 = none; set by the Dashboard from the player's choice (`jeux.md` « Game options »). Log `[ngpu] limite d'images : …`.
+- Cadence: `[ngpu] cadence WxH : … images/s, la plus lente … ms, … > 50 ms, … > 100 ms, … pauses > 2 s ; … pipelines compiles en … ms` every `DASH_NGPU_PACING` s (30; 0 = silent), Dashboard included; gaps > 2 s counted apart.
+- RADV desktop before the cap: KA 79-106 FPS, Skate 188-446, Trials 65-93; Trials worst frame 1051 ms in a window compiling 113 pipelines (991 ms). ✗ Deck.
+
 ## Kinect Dashboard 13604 (`front_profile.cpp`), D3D 2.0.20158
 
 Family `dash-13604` (`d3d_signatures/references.toml`); `d3d_match analyze` (measured 2/12): supported, 11/11 required, 3/4 optional (✗ `GpuBeginShaderConstantF4`), 25/35 roles ≥0.85; with `--exclude dash-13604`: supported too (23/35). Circular for addresses; proof = rendering.

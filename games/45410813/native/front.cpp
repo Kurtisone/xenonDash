@@ -46,6 +46,7 @@
 #include "device.h"
 #include "generated/default/skate1_init.h"
 #include "ngpu.h"
+#include "frame_pace.h"
 #include "shader_cache.h"
 #include "static_shader_provider.h"
 #include "vk_backend.h"
@@ -481,6 +482,7 @@ void XdFrontOnSwap(uint8_t* base) {
   if (!g_renderer) return;
   ApplyGameAspect(base);
   ngpu::NullGpuAttach(kDevice, base);
+  ngpu::PaceSwap();
   const auto swap_start = std::chrono::steady_clock::now();
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;

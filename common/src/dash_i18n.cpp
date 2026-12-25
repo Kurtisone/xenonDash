@@ -103,6 +103,38 @@ constexpr const char* kText[static_cast<int>(Msg::kCount)][kBase] = {
     {"{} is ready. Select it to play.", "{} est prêt. Sélectionnez-le pour jouer.",
      "{} ist bereit. Zum Spielen auswählen.", "{} está listo. Selecciónalo para jugar.",
      "{} è pronto. Selezionalo per giocare.", "{} está pronto. Selecione-o para jogar."},
+    // kUpdateTitle
+    {"{}: rebuild recommended", "{} : recompilation recommandée", "{}: Neukompilierung empfohlen", "{}: se recomienda recompilar", "{}: ricompilazione consigliata", "{}: recompilação recomendada"},
+    // kUpdateText
+    {"Changes since this game was built:", "Changements depuis la construction de ce jeu :", "Änderungen seit dem Kompilieren dieses Spiels:", "Cambios desde que se compiló este juego:", "Modifiche da quando il gioco è stato compilato:", "Alterações desde que o jogo foi compilado:"},
+    // kUpdateInternal
+    {"Internal improvements.", "Améliorations internes.", "Interne Verbesserungen.", "Mejoras internas.", "Miglioramenti interni.", "Melhorias internas."},
+    // kRebuild
+    {"Rebuild now", "Recompiler maintenant", "Jetzt neu kompilieren", "Recompilar ahora", "Ricompila ora", "Recompilar agora"},
+    // kPlayAsIs
+    {"Play without rebuilding", "Jouer sans recompiler", "Ohne Neukompilierung spielen", "Jugar sin recompilar", "Gioca senza ricompilare", "Jogar sem recompilar"},
+    // kOptionsHint
+    {"Hold X while starting a game to open its options.", "Maintenez X en lançant un jeu pour ouvrir ses options.", "X beim Starten eines Spiels gedrückt halten, um seine Optionen zu öffnen.", "Mantén X al iniciar un juego para abrir sus opciones.", "Tieni premuto X all'avvio di un gioco per aprirne le opzioni.", "Segure X ao iniciar um jogo para abrir as opções dele."},
+    // kOptionsTitle
+    {"{}: options", "{} : options", "{}: Optionen", "{}: opciones", "{}: opzioni", "{}: opções"},
+    // kOptionsText
+    {"Frame limit for this game: {}\nFor all games: {}", "Limite d'images de ce jeu : {}\nPour tous les jeux : {}", "Bildratenlimit für dieses Spiel: {}\nFür alle Spiele: {}", "Límite de fotogramas de este juego: {}\nPara todos los juegos: {}", "Limite di fotogrammi di questo gioco: {}\nPer tutti i giochi: {}", "Limite de quadros deste jogo: {}\nPara todos os jogos: {}"},
+    // kOptionsOld
+    {"The limit applies once the game is rebuilt.", "La limite s'appliquera après recompilation du jeu.", "Das Limit gilt erst nach der Neukompilierung.", "El límite se aplicará tras recompilar el juego.", "Il limite varrà dopo la ricompilazione del gioco.", "O limite valerá após recompilar o jogo."},
+    // kPlay
+    {"Play", "Jouer", "Spielen", "Jugar", "Gioca", "Jogar"},
+    // kThisGame
+    {"This game: {}", "Ce jeu : {}", "Dieses Spiel: {}", "Este juego: {}", "Questo gioco: {}", "Este jogo: {}"},
+    // kAllGames
+    {"All games: {}", "Tous les jeux : {}", "Alle Spiele: {}", "Todos los juegos: {}", "Tutti i giochi: {}", "Todos os jogos: {}"},
+    // kDefault
+    {"default", "réglage général", "Standard", "general", "predefinito", "padrão"},
+    // kAuto
+    {"automatic", "automatique", "automatisch", "automático", "automatico", "automático"},
+    // kNoLimit
+    {"no limit", "sans limite", "ohne Limit", "sin límite", "senza limite", "sem limite"},
+    // kFps
+    {"{} fps", "{} images/s", "{} FPS", "{} fps", "{} fps", "{} fps"},
 };
 
 constexpr const char* kTextMore[static_cast<int>(Msg::kCount)][kCols - kBase] = {
@@ -168,6 +200,38 @@ constexpr const char* kTextMore[static_cast<int>(Msg::kCount)][kCols - kBase] = 
     {"{} の準備ができました。選択してプレイしてください。", "{} 게임이 준비되었습니다. 선택하여 플레이하세요.",
      "{} 已就緒。選取即可開始遊玩。", "{} 已就绪。选择即可开始游玩。", "Gra {} jest gotowa. Wybierz ją, aby zagrać.",
      "{} готова. Выберите её, чтобы играть."},
+    // kUpdateTitle
+    {"{}：再ビルドを推奨", "{}: 다시 빌드 권장", "{}：建議重新建置", "{}：建议重新构建", "{}: zalecana rekompilacja", "{}: рекомендуется пересборка"},
+    // kUpdateText
+    {"このゲームのビルド以降の変更点：", "이 게임을 빌드한 이후의 변경 사항:", "此遊戲建置後的變更：", "此游戏构建后的更改：", "Zmiany od czasu zbudowania gry:", "Изменения со времени сборки игры:"},
+    // kUpdateInternal
+    {"内部の改善。", "내부 개선.", "內部改進。", "内部改进。", "Usprawnienia wewnętrzne.", "Внутренние улучшения."},
+    // kRebuild
+    {"今すぐ再ビルド", "지금 다시 빌드", "立即重新建置", "立即重新构建", "Zrekompiluj teraz", "Пересобрать сейчас"},
+    // kPlayAsIs
+    {"再ビルドせずにプレイ", "다시 빌드하지 않고 플레이", "不重新建置直接遊玩", "不重新构建直接游玩", "Graj bez rekompilacji", "Играть без пересборки"},
+    // kOptionsHint
+    {"ゲーム開始時にXを押し続けるとオプションが開きます。", "게임을 시작할 때 X를 누르고 있으면 옵션이 열립니다.", "啟動遊戲時按住 X 可開啟選項。", "启动游戏时按住 X 可打开选项。", "Przytrzymaj X podczas uruchamiania gry, aby otworzyć jej opcje.", "Удерживайте X при запуске игры, чтобы открыть её параметры."},
+    // kOptionsTitle
+    {"{}：オプション", "{}: 옵션", "{}：選項", "{}：选项", "{}: opcje", "{}: параметры"},
+    // kOptionsText
+    {"このゲームのフレーム上限：{}\nすべてのゲーム：{}", "이 게임의 프레임 제한: {}\n모든 게임: {}", "此遊戲的影格上限：{}\n所有遊戲：{}", "此游戏的帧率上限：{}\n所有游戏：{}", "Limit klatek tej gry: {}\nWszystkie gry: {}", "Ограничение кадров этой игры: {}\nДля всех игр: {}"},
+    // kOptionsOld
+    {"上限は再ビルド後に適用されます。", "제한은 다시 빌드한 후 적용됩니다.", "上限在重新建置後生效。", "上限在重新构建后生效。", "Limit zadziała po rekompilacji gry.", "Ограничение начнёт действовать после пересборки."},
+    // kPlay
+    {"プレイ", "플레이", "開始遊戲", "开始游戏", "Graj", "Играть"},
+    // kThisGame
+    {"このゲーム：{}", "이 게임: {}", "此遊戲：{}", "此游戏：{}", "Ta gra: {}", "Эта игра: {}"},
+    // kAllGames
+    {"すべてのゲーム：{}", "모든 게임: {}", "所有遊戲：{}", "所有游戏：{}", "Wszystkie gry: {}", "Все игры: {}"},
+    // kDefault
+    {"共通設定", "기본값", "預設", "默认", "domyślnie", "общий"},
+    // kAuto
+    {"自動", "자동", "自動", "自动", "automatycznie", "авто"},
+    // kNoLimit
+    {"無制限", "제한 없음", "無上限", "无上限", "bez limitu", "без ограничения"},
+    // kFps
+    {"{} fps", "{} fps", "{} fps", "{} fps", "{} kl./s", "{} кадр/с"},
 };
 
 struct StageText {
@@ -188,6 +252,8 @@ constexpr StageText kStages[] = {
 };
 
 }  // namespace
+
+bool French() { return Column() == kFr; }
 
 const char* Text(Msg m) {
   const Col c = Column();

@@ -44,6 +44,7 @@
 
 #include <runtime/cvar.h>
 #include <runtime/hook.h>
+#include <runtime/input/input_system.h>
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
 #include <runtime/ui/flags.h>
@@ -55,6 +56,7 @@
 #include <runtime/types.h>
 
 #include "dash_file.h"
+#include "dash_game_options.h"
 #include "dash_gpd.h"
 #include "dash_launch.h"
 #include "dash_session.h"
@@ -743,7 +745,36 @@ void BuildMonitor(Game g, long pid, std::string cache, bool restart_on_fail) {
 
 // Prépare un jeu à recette : renvoie vrai si son binaire est prêt (g.command/g.cwd remplis), faux si une construction a
 // été lancée (ou refusée/échouée : message à l'écran, le Dashboard continue).
-bool PrepareRecipeGame(Game& g) {
+UpdateInfo ReadUpdate(const std::string& info) {
+  UpdateInfo u;
+  u.rev = JsonField(info, "update_rev");
+  u.changes_fr = JsonField(info, "changes_fr");
+  u.changes_en = JsonField(info, "changes_en");
+  u.has_limit = JsonField(info, "previous_limit") == "true";
+  return u;
+}
+
+// Boîte à poser alors que le lancement vient du hub (tl_hub_call) : le Dashboard y attend un lancement réel et resterait noir ;
+// il est relancé, et la nouvelle instance reprend (Init, DASH_GAME_MENU).
+void ResumeInNewDashboard(const Game& g, bool options) {
+  const std::string value = fmt::format("{:08X}{}", g.title_id, options ? ":options" : "");
+  setenv("DASH_GAME_MENU", value.c_str(), 1);
+  RestartDashboard("game_menu");
+}
+
+// X tenu sur une manette au moment du lancement.
+bool OptionsButtonHeld() {
+  auto* rt = runtime::Runtime::instance();
+  auto* is = rt ? static_cast<runtime::input::InputSystem*>(rt->input_system()) : nullptr;
+  if (!is) return false;
+  for (uint32_t user = 0; user < 4; user++) {
+    runtime::input::X_INPUT_STATE st{};
+    if (is->GetStateForUI(user, &st) == 0 && (uint32_t(uint16_t(st.gamepad.buttons)) & 0x4000u)) return true;
+  }
+  return false;
+}
+
+bool PrepareRecipeGame(Game& g, const LaunchChoice& choice) {
   {
     std::unique_lock<std::mutex> lock(g_build_mutex);
     if (g_build.active) {
@@ -774,6 +805,22 @@ bool PrepareRecipeGame(Game& g) {
     g.kind = "native";
     RTLOG_INFO("[dash] {} : binaire du cache {}", g.name, g.cwd);
     return true;
+  }
+  // Mise à jour du Dashboard : la version déjà construite reste jouable, le joueur choisit (sans boîte possible : recompilation).
+  if (const std::string previous = JsonField(info, "previous_cwd"); !previous.empty() && !choice.rebuild) {
+    const UpdateInfo update = ReadUpdate(info);
+    if (choice.play_previous || dash::options::DeclinedUpdate(g.title_id) == update.rev) {
+      g.command = JsonField(info, "native");
+      g.cwd = previous;
+      g.kind = "native";
+      RTLOG_INFO("[dash] {} : version précédente conservée {}", g.name, g.cwd);
+      return true;
+    }
+    if (dash::options::BoxesAvailable()) {
+      if (tl_hub_call) ResumeInNewDashboard(g, false);
+      else dash::options::AskUpdate(g, update);
+      return false;
+    }
   }
   if (std::string miss = MissingToolchain(); !miss.empty()) {
     FailBuild(g, "toolchain", miss, "", tl_hub_call);
@@ -850,9 +897,24 @@ BuildStatus GetBuildStatus() {
   return g_build;
 }
 
-bool LaunchGame(const Game& g0) {
+std::optional<UpdateInfo> PendingUpdate(const Game& g) {
+  if (g.recipe.empty()) return std::nullopt;
+  int rc = 0;
+  std::string info;
+  RunWithTimeout({"python3", "-I", RecipeTool(), "launch-info", g.recipe}, 120, &rc, &info);
+  if (rc != 0 || JsonField(info, "previous_cwd").empty()) return std::nullopt;
+  return ReadUpdate(info);
+}
+
+bool LaunchGame(const Game& g0, LaunchChoice choice) {
   Game g = g0;
-  if (!g.recipe.empty() && g.command.empty() && !PrepareRecipeGame(g)) return true;  // construction en cours : le Dashboard continue
+  if (!g.recipe.empty() && !choice.options_done && dash::options::BoxesAvailable() && OptionsButtonHeld()) {
+    RTLOG_INFO("[dash] {} : X tenu au lancement, options du jeu", g.name);
+    if (tl_hub_call) ResumeInNewDashboard(g, true);
+    else dash::options::ShowMenu(g);
+    return true;
+  }
+  if (!g.recipe.empty() && g.command.empty() && !PrepareRecipeGame(g, choice)) return true;  // construction ou boîte : le Dashboard continue
   if (g_launching.exchange(true)) return true;  // déjà en cours
   TouchLastPlayed(g.title_id);
   HandOverSignIn();
@@ -870,6 +932,10 @@ bool LaunchGame(const Game& g0) {
   // (forme de l'image et résolution de rendu).
   std::string screen;
   if (const int32_t mode = RTCVAR_GET(present_mode_size)) screen = fmt::format("export RT_PRESENT_MODE_SIZE={}; ", mode);
+  // Limite d'images choisie par le joueur (DASH_NGPU_FPS déjà posé par un diagnostic : inchangé).
+  if (!std::getenv("DASH_NGPU_FPS")) {
+    if (const int fps = dash::options::EffectiveLimit(g.title_id); fps >= 0) screen += fmt::format("export DASH_NGPU_FPS={}; ", fps);
+  }
   // Le jeu s'exécute dans un sous-shell (son environnement, son répertoire) ; le Dashboard est relancé
   // ensuite avec l'environnement d'origine (LD_LIBRARY_PATH compris).
   std::string script = fmt::format(
@@ -1072,6 +1138,22 @@ void Init() {
   // lancement de développement ne crée ni dossier de jeux ni données utilisateur.
   const char* as = std::getenv("XENONDASH_AUTOSCAN");
   if (RTCVAR_GET(dash_library_scan) || (as && std::string(as) == "1")) RescanLibrary(true, 4);
+  // Boîte demandée par l'instance précédente (ResumeInNewDashboard), une fois XAM et le Dashboard affichés.
+  if (const char* m = std::getenv("DASH_GAME_MENU"); m && *m) {
+    const std::string value = m;
+    unsetenv("DASH_GAME_MENU");
+    std::thread([value] {
+      if (!dash::xamredir::WaitXam()) return;
+      std::this_thread::sleep_for(std::chrono::seconds(8));
+      auto g = Find(ParseHex(value.substr(0, value.find(':'))));
+      if (!g) return;
+      if (value.find(":options") != std::string::npos) {
+        dash::options::ShowMenu(*g);
+      } else if (const auto update = PendingUpdate(*g)) {
+        dash::options::AskUpdate(*g, *update);
+      }
+    }).detach();
+  }
   std::string t = RTCVAR_GET(dash_launch);
   if (t.empty()) return;
   uint32_t tid = ParseHex(t);

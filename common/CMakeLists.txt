@@ -21,6 +21,7 @@ add_library(xenondash_common OBJECT
     src/dash_xam_host.cpp
     src/dash_xam_redirect.cpp
     src/dash_xam_hud_ui.cpp
+    src/dash_game_options.cpp
     src/dash_i18n.cpp
     src/kernel_stubs.cpp
     src/kernel_timers.cpp

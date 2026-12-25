@@ -27,12 +27,29 @@ enum class Msg {
   kFailBuild,
   kFailDetails,
   kReady,          // « {jeu} »
+  kUpdateTitle,    // « {jeu} »
+  kUpdateText,
+  kUpdateInternal,
+  kRebuild,
+  kPlayAsIs,
+  kOptionsHint,
+  kOptionsTitle,   // « {jeu} »
+  kOptionsText,    // « {limite du jeu} », « {limite générale} »
+  kOptionsOld,
+  kPlay,
+  kThisGame,       // « {valeur} »
+  kAllGames,       // « {valeur} »
+  kDefault,
+  kAuto,
+  kNoLimit,
+  kFps,            // « {images/s} »
   kCount
 };
 
 // Texte du message (gabarit fmt : {} remplacés par Format).
 const char* Text(Msg m);
 std::string Format(Msg m, std::string_view a = {}, std::string_view b = {});
+bool French();  // la console est en français
 // Nom affiché d'une étape de tools/recipe_build.py (identify, prepare, extract, scaffold, codegen, shaders, compile).
 std::string StageName(std::string_view stage);
 // Phrase de la cause d'un échec (kind : unsupported, unusable, toolchain, timeout, build ; detail = outils manquants).
