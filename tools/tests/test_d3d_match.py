@@ -148,5 +148,35 @@ class Banc(unittest.TestCase):
                          (1, [("Swap", .9)], [("Resolve", .5), ("Draw", None), ("Lock", None)]))
 
 
+class Cadence(unittest.TestCase):
+    """present_interval_offset : la suite lwz puis cmplwi 0, 1, 2 donne le champ ; la plus proche de Swap l'emporte."""
+
+    @staticmethod
+    def emetteur(decalage, registre=11):
+        mots = [lwz(registre, 31, decalage)]
+        for k in range(3):
+            mots += [d_form(10, 6 << 2, registre, k), 16 << 26 | 12 << 21 | 8]     # cmplwi cr6,rX,k ; bc
+        return mots
+
+    def lire(self, mots, pres=0):
+        class Image:
+            text_words = mots + [0] * 8
+
+            @staticmethod
+            def addr_of(i):
+                return 0x82000000 + 4 * i
+        return m.present_interval_offset(Image, 0x82000000 + 4 * pres)
+
+    def test_un_seul(self):
+        self.assertEqual(self.lire([0] * 3 + self.emetteur(13572)), 13572)
+
+    def test_le_plus_proche_de_swap(self):
+        mots = self.emetteur(17328) + [0] * 200 + self.emetteur(14000, 9)
+        self.assertEqual(self.lire(mots, pres=len(mots)), 14000)
+
+    def test_absent(self):
+        self.assertIsNone(self.lire(self.emetteur(13572)[:5]))
+
+
 if __name__ == "__main__":
     unittest.main()

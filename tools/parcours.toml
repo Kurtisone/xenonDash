@@ -18,6 +18,8 @@ course = "wait:20 start wait:5 a wait:5 a wait:5 a wait:5 a wait:6 a wait:9"
 [4D5308ED]  # Kinect Adventures!
 kinect = "rec6:280"
 curseur = "83A385E4"     # main droite, x et y dans [-1, 1]
+# sans limite d'images : avec la cadence du titre (30) un survol ne se valide jamais au rejeu (7,5 squelettes/s)
+env = ["DASH_NGPU_FPS=0"]
 
 [4D5308ED.vers]
 # bouton de l'introduction, geste du Guide (bras gauche à 45°), écran « START »

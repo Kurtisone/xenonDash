@@ -482,6 +482,7 @@ void XdFrontOnSwap(uint8_t* base) {
   if (!g_renderer) return;
   ApplyGameAspect(base);
   ngpu::NullGpuAttach(kDevice, base);
+  ngpu::g_title_fps.store(30, std::memory_order_relaxed);   // 30 sur console, mais son PresentationInterval permet 60 (src/frame_cap.cpp)
   ngpu::PaceSwap();
   const auto swap_start = std::chrono::steady_clock::now();
   static auto stats_start = swap_start;

@@ -900,6 +900,24 @@ def vote_fields(res, sigs):
     return out
 
 
+def present_interval_offset(img, near):
+    """Decalage, dans le D3DDevice, du champ PresentationInterval, ou None. L'emetteur du flip le lit puis le compare a 0, 1 et 2
+    (lwz rX,D ; cmplwi rX,0 ; bc ; cmplwi rX,1 ; bc ; cmplwi rX,2 ; bc) ; plusieurs suites semblables : la plus proche de Swap."""
+    words = img.text_words
+    hits = []
+    for i in range(len(words) - 6):
+        x = words[i]
+        if x >> 26 != 32:      # lwz
+            continue
+        reg, disp = x >> 21 & 31, x & 0xFFFF
+        if not 0x3000 <= disp < 0x8000 or disp & 3:
+            continue
+        cmp_reg = 10 << 26 | reg << 16      # cmplwi crN,reg,k (champ cr quelconque)
+        if all(words[i + 1 + 2 * k] & ~(7 << 23) == cmp_reg | k and words[i + 2 + 2 * k] >> 26 == 16 for k in range(3)):
+            hits.append((abs(img.addr_of(i) - near), disp))
+    return min(hits)[1] if hits else None
+
+
 def analyze(img, sigs):
     """Rapport complet : fonctions, decalages lus, disposition de l'ombre, verdict `supported` et raison."""
     res = match_image(img, sigs)
@@ -910,6 +928,8 @@ def analyze(img, sigs):
             if plausible_offset(k, v) and r["confidence"] >= FIELD_MIN_CONFIDENCE and (k not in offsets or r["confidence"] > offsets[k][2]):
                 offsets[k] = (v, role, r["confidence"])
     offsets.update(vote_fields(res, sigs))
+    if "Swap" in res and (interval := present_interval_offset(img, res["Swap"]["addr"])):
+        offsets["present_interval"] = (interval, "emetteur du flip", 1.0)
     roles_out = {}
     for role, r in res.items():
         roles_out[role] = {"addr": f"0x{r['addr']:08X}", "score": r["score"], "confidence": r["confidence"], "family": r["family"],

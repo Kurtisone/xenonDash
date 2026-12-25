@@ -79,6 +79,8 @@ def gen_generic_profile(report, dest, missing_dir):
         h.append(f"constexpr uint32_t kNull_{k} = 0x{off[k]:X}u;")
     if "pending_segments" in off:   # lu dans SubmitSegment (XDK 2.0.4802) ; sans le role crochete, le decalage ne sert pas
         h.append(f"constexpr uint32_t kNull_pending_segments = 0x{off['pending_segments']:X}u;")
+    # cadence demandee par le titre (native_gpu/src/frame_pace.h) ; 0 : champ introuvable, limite par defaut
+    h.append(f"constexpr uint32_t kPresentIntervalOffset = {off.get('present_interval', 0)}u;")
     h.append(f"constexpr uint32_t kNull_vblank_handler = 0x{roles['VblankHandler']:08X}u;")
     # disposition de l'ombre du peripherique lue dans le code du jeu (ngpu_core/src/device_layout.h)
     for k in ("fetch_constants", "vertex_constants", "pixel_constants", "vertex_bool_constants", "pixel_bool_constants",

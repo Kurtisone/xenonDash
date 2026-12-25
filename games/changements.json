@@ -7,5 +7,8 @@
   "en": "Trials HD: flames and distant shadows, up to 29 → 51 fps"},
  {"n": 3,
   "fr": "Limite à 60 images/s réglable (jeux Kinect exceptés)",
-  "en": "Adjustable 60 fps limit (Kinect games excepted)"}
+  "en": "Adjustable 60 fps limit (Kinect games excepted)"},
+ {"n": 4,
+  "fr": "Chaque jeu tourne par défaut à sa cadence d'origine (30 ou 60 images/s)",
+  "en": "Each game now runs at its original frame rate by default (30 or 60 fps)"}
 ]

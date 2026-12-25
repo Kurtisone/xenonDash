@@ -1928,6 +1928,7 @@ bool XdFrontResolveNested() { return t_resolve_nest > 0; }
 
 void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   if (!g_renderer) return;
+  ngpu::NotePresentInterval(base, device, xd_profile::kPresentIntervalOffset);   // avant le retour PM4 : sert aussi a XdFrontPm4Swap
   if (XdFrontPm4Mode()) {   // l'image vient du paquet de swap du flux ; ici seulement le GPU nul (vblank, fences)
     ngpu::NullGpuAttach(device, base);
     return;
