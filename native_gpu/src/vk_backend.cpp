@@ -48,6 +48,9 @@ struct State {
   VkImage bb = VK_NULL_HANDLE;
   VkDeviceMemory bbmem = VK_NULL_HANDLE;
   VkImageLayout bblayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  // images du noyau de rendu (A2B10G10R10, VkPresentPacked), de la taille du tampon d'image : le GPU les convertit en le copiant
+  VkImage packed = VK_NULL_HANDLE;
+  VkDeviceMemory packedmem = VK_NULL_HANDLE;
   // fenêtre
   SDL_Window* win = nullptr;
   VkSurfaceKHR surf = VK_NULL_HANDLE;
@@ -221,6 +224,13 @@ bool CreateBackbuffer() {
   ma.allocationSize = mr.size; ma.memoryTypeIndex = FindMem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
   VKC(vkAllocateMemory(g.dev, &ma, nullptr, &g.bbmem));
   VKC(vkBindImageMemory(g.dev, g.bb, g.bbmem, 0));
+  ii.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;  // source de copie obligatoire dans Vulkan
+  ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  VKC(vkCreateImage(g.dev, &ii, nullptr, &g.packed));
+  vkGetImageMemoryRequirements(g.dev, g.packed, &mr);
+  ma.allocationSize = mr.size; ma.memoryTypeIndex = FindMem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  VKC(vkAllocateMemory(g.dev, &ma, nullptr, &g.packedmem));
+  VKC(vkBindImageMemory(g.dev, g.packed, g.packedmem, 0));
   if (!BeginCb()) return false;
   Barrier(g.cb, g.bb, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   g.bblayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -229,7 +239,10 @@ bool CreateBackbuffer() {
 
 // Vue de rendu du tampon d'image (ancien chemin de dessin).
 bool CreateBackbufferView() {
-  if (!CreateBackbufferView()) return false;
+  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vi.image = g.bb; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = VK_FORMAT_R8G8B8A8_UNORM;
+  vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VKC(vkCreateImageView(g.dev, &vi, nullptr, &g.bbview));
   return true;
 }
 
@@ -242,7 +255,10 @@ bool GrowBackbuffer(uint32_t w, uint32_t h) {
   if (view) vkDestroyImageView(g.dev, g.bbview, nullptr);
   vkDestroyImage(g.dev, g.bb, nullptr);
   vkFreeMemory(g.dev, g.bbmem, nullptr);
+  vkDestroyImage(g.dev, g.packed, nullptr);
+  vkFreeMemory(g.dev, g.packedmem, nullptr);
   g.bbview = VK_NULL_HANDLE; g.bb = VK_NULL_HANDLE; g.bbmem = VK_NULL_HANDLE;
+  g.packed = VK_NULL_HANDLE; g.packedmem = VK_NULL_HANDLE;
   g.bb_w = std::max(g.bb_w, w); g.bb_h = std::max(g.bb_h, h);
   std::fprintf(stderr, "[ngpu] tampon d'image %ux%u\n", g.bb_w, g.bb_h);
   return CreateBackbuffer() && (!view || CreateBackbufferView());
@@ -393,10 +409,7 @@ bool InitDraw() {
   g.ringsize = 32u << 20; g.stgsize = 64u << 20;
   if (!MakeBuffer(g.ringsize, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &g.ring, &g.ringmem, &g.ringptr, &g.ringaddr)) return false;
   if (!MakeBuffer(g.stgsize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &g.stg, &g.stgmem, &g.stgptr, nullptr)) return false;
-  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-  vi.image = g.bb; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = VK_FORMAT_R8G8B8A8_UNORM;
-  vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  VKC(vkCreateImageView(g.dev, &vi, nullptr, &g.bbview));
+  if (!CreateBackbufferView()) return false;
   // set 0 = textures 2D[16], set 1/2 = 3D/cube (jamais liés), set 3 = échantillonneurs[16]
   auto mk = [&](VkDescriptorType t, VkDescriptorSetLayout* out) -> bool {
     VkDescriptorSetLayoutBinding b{0, t, 16, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr};
@@ -731,26 +744,20 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     if (g.stgoff + bytes > g.stgsize) g.stgoff = 0;
     uint8_t* dst = g.stgptr + g.stgoff;
     const auto c0 = std::chrono::steady_clock::now();
-    // Conversion dans de la mémoire en cache puis une seule copie : le tampon d'envoi (HOST_VISIBLE|HOST_COHERENT) est non caché /
-    // à écriture combinée sur l'APU du Deck ; 4 écritures d'un octet par pixel y coûtaient 18,3 ms par image (mesuré 5/12, 30 i/s).
-    thread_local std::vector<uint32_t> conv;
-    conv.resize(size_t(cw) * ch);
-    for (uint32_t y = 0; y < ch; ++y) {
-      const uint32_t* src = pixels + size_t(y) * w;
-      uint32_t* row = conv.data() + size_t(y) * cw;
-      for (uint32_t x = 0; x < cw; ++x) {
-        const uint32_t p = src[x];
-        row[x] = ((p & 1023) >> 2) | ((((p >> 10) & 1023) >> 2) << 8) | ((((p >> 20) & 1023) >> 2) << 16) | 0xFF000000u;
-      }
-    }
-    std::memcpy(dst, conv.data(), size_t(bytes));
+    // Pixels copiés tels quels (la conversion en RGBA8 est faite par le GPU, plus bas). Le tampon d'envoi (HOST_VISIBLE|HOST_COHERENT)
+    // est non caché / à écriture combinée sur l'APU du Deck : n'y écrire que par blocs (4 écritures d'un octet par pixel y
+    // coûtaient 18,3 ms par image, mesuré 5/12).
+    if (cw == w)
+      std::memcpy(dst, pixels, size_t(bytes));
+    else
+      for (uint32_t y = 0; y < ch; ++y) std::memcpy(dst + size_t(y) * cw * 4, pixels + size_t(y) * w, size_t(cw) * 4);
     static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
-    if (diag) {  // conversion CPU A2B10G10R10 -> RGBA8 (partie de present_ms)
+    if (diag) {  // part processeur de l'envoi de l'image (partie de present_ms)
       static double s = 0;
       static int n = 0;
       s += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
       if (++n == 600) {
-        std::fprintf(stderr, "[ngpu-diag] present : conversion_ms=%.3f\n", s / n);
+        std::fprintf(stderr, "[ngpu-diag] present : envoi_ms=%.3f\n", s / n);
         s = 0;
         n = 0;
       }
@@ -774,12 +781,20 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)g.presented);
       }
     }
-    Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    Barrier(g.cb, g.packed, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy region{};
     region.bufferOffset = g.stgoff;
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {cw, ch, 1};
-    vkCmdCopyBufferToImage(g.cb, g.stg, g.bb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyBufferToImage(g.cb, g.stg, g.packed, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    Barrier(g.cb, g.packed, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit conv{};  // A2B10G10R10 -> RGBA8, même taille
+    conv.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    conv.dstSubresource = conv.srcSubresource;
+    conv.srcOffsets[1] = conv.dstOffsets[1] = {int32_t(cw), int32_t(ch), 1};
+    vkCmdBlitImage(g.cb, g.packed, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g.bb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &conv,
+                   VK_FILTER_NEAREST);
     g.bblayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     g.stgoff = 0;  // la copie est soumise par VkPresent avant tout autre usage du tampon d'envoi
     g.blit_w = cw;
