@@ -780,6 +780,7 @@ void Renderer::EndFrame(uint32_t present_address) {
   timings_.submit_ms += submit_ms;
   timings_.worst_submit_ms = std::max(timings_.worst_submit_ms, submit_ms);
   frame.pending = true;
+  ++frame_serial_;
   // What this frame's commands use is released once it has completed.
   for (auto& b : retired_buffers_) frame.retired_buffers.push_back(std::move(b));
   for (auto& t : retired_textures_) frame.retired_textures.push_back(std::move(t));
@@ -2588,7 +2589,8 @@ void Renderer::Resolve(const ResolveCall& call) {
   const uint32_t destFormat = (call.state.Reg(0x231B) >> 7) & 0x3F;
   const uint32_t destBlock = call.unscaled && !(call.flags & 4) && destFormat == 61 ? 4u : 1u;
   const uint32_t destPitch = (call.state.Reg(0x231A) & 0x3FFF) * destBlock;
-  const uint32_t destHeight = ((call.state.Reg(0x231A) >> 16) & 0x3FFF) * destBlock;
+  const uint32_t destHeight = ((call.state.Reg(0x231A) >> 16) & 0x3FFF) * destBlock + call.dest_base_rows;
+  address -= call.dest_base_offset;
   int32_t rect[4] = {0, 0, int32_t(destPitch), int32_t(destHeight)};
   if (call.has_rect) std::copy(call.rect, call.rect + 4, rect);
   // The source rect is in surface coordinates; the destination point (or
@@ -4600,10 +4602,18 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
   }
   for (uint32_t i = 0; i < export_count_; ++i)
     if (export_bases_[i] == guest_base) return export_memory_ + size_t(i) * kExportWindowSize;
-  if (export_count_ == kExportWindows) return nullptr;
-  export_bases_[export_count_] = guest_base;
+  uint32_t slot = export_count_;
+  if (export_count_ == kExportWindows) {
+    // Toutes prises (un titre qui realloue ses tampons d'un niveau a l'autre) : la plus ancienne ressert, jamais pendant que le GPU doit encore
+    // ecrire dans une fenetre.
+    if (exports_pending_) return nullptr;
+    slot = export_next_++ % kExportWindows;
+  } else {
+    ++export_count_;
+  }
+  export_bases_[slot] = guest_base;
   fresh = true;
-  return export_memory_ + size_t(export_count_++) * kExportWindowSize;
+  return export_memory_ + size_t(slot) * kExportWindowSize;
 }
 
 const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) const {
@@ -4616,6 +4626,21 @@ const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) co
 }
 
 void Renderer::FinishExports() {
+  SealExports();
+  SubmitAndWait();
+  ++texture_generation_;  // la memoire exportee est relue comme texture ensuite
+  ++stats_["memory export flushes"];
+}
+
+void Renderer::WaitPreviousFrame() {
+  const Frame& frame = frames_[(frame_ + kFramesInFlight - 1) % kFramesInFlight];
+  if (!frame.pending) return;
+  // sans remise a zero de la barriere : EndFrame l'attendra (et liberera les ressources de l'image)
+  auto* fence = static_cast<VulkanCommandFence*>(frame.fence.get());
+  vkWaitForFences(fence->device->vk, 1, &fence->vk, VK_TRUE, UINT64_MAX);
+}
+
+void Renderer::SealExports() {
   // Ecritures des shaders -> lecture par l'hote apres la barriere de fin (hors passe de rendu : barriere vers l'hote interdite dedans).
   static_cast<VulkanCommandList*>(commands_)->endActiveRenderPass();
   VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -4623,10 +4648,7 @@ void Renderer::FinishExports() {
   barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
   vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                        VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
-  SubmitAndWait();
   exports_pending_ = false;
-  ++texture_generation_;  // la memoire exportee est relue comme texture ensuite
-  ++stats_["memory export flushes"];
 }
 
 bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {

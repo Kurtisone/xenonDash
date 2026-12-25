@@ -121,6 +121,10 @@ struct ResolveCall {
   bool dest_signed = false;       // signes de x et y
   int32_t dest_exp_adjust = 0;    // la valeur lue est multipliee par 2^dest_exp_adjust
   bool dest_swap_rb = false;      // swizzle ARGB : la copie range x = bleu
+  // Appel D3D dont le point de destination est deja compte dans RB_COPY_DEST_BASE (et dans la hauteur de RB_COPY_DEST_PITCH) : octets et
+  // lignes a rendre pour retrouver la texture entiere. 0 = rien a corriger.
+  uint32_t dest_base_offset = 0;
+  uint32_t dest_base_rows = 0;
 };
 
 // Tells the renderer when the game writes guest memory it has converted
@@ -203,6 +207,11 @@ class Renderer {
   uint8_t* ExportWindow(uint32_t guest_base, bool& fresh);
   const uint8_t* ExportedBytes(uint32_t guest_address, uint32_t size) const;
   bool ExportsPending() const { return exports_pending_; }
+  // Recopie differee d'une image (facade des jeux) : au lieu de FinishExports, barriere vers l'hote sans attendre ; la recopie se fait pendant une
+  // image suivante, apres WaitPreviousFrame si c'est la toute suivante (`frame_serial` = celui de l'enregistrement + 1).
+  void SealExports();
+  void WaitPreviousFrame();
+  uint64_t frame_serial() const { return frame_serial_; }
   // Memoire invitee reecrite hors du CPU (export memoire, relecture d'une copie) : les liaisons de textures memorisees par fetch
   // constante (bindings_) sont a refaire, le cache des textures invitees reverifiant ensuite ses pages.
   void GuestMemoryWritten() { ++texture_generation_; }
@@ -539,7 +548,8 @@ class Renderer {
   uint8_t* export_memory_ = nullptr;
   uint64_t export_address_ = 0;
   std::array<uint32_t, kExportWindows> export_bases_{};
-  uint32_t export_count_ = 0;
+  uint32_t export_count_ = 0, export_next_ = 0;
+  uint64_t frame_serial_ = 0;   // images soumises (EndFrame)
   bool exports_pending_ = false;
   // The surface that last wrote each EDRAM tile (5120 bytes). Surfaces at
   // overlapping EDRAM ranges share memory on the GPU but not here.

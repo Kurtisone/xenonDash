@@ -164,6 +164,7 @@ struct DeferredCall {
   uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
   uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
   bool exports_memory = false;    // dessin dont un shader ecrit eA (memexport)
+  bool late_exports = false;      // ... par le D3D : resultats recopies en memoire invitee a l'image suivante (RenderDeferredCalls)
 };
 struct Frame {
   std::vector<DeferredCall> calls;
@@ -354,6 +355,7 @@ struct ShaderObject {
   uint64_t key = 0;             // 0 : absent du cache
   uint32_t physical_size = 0;   // taille de la partie physique (constantes litterales puis microcode)
   uint32_t microcode_offset = 0, microcode_dwords = 0;   // microcode dans la partie physique
+  bool exports = false;   // le microcode ecrit eA (memexport)
 };
 std::mutex g_shader_mutex;
 std::unordered_map<uint32_t, ShaderObject> g_objects;
@@ -475,7 +477,7 @@ void OnShaderCreate(uint8_t* base, uint32_t object, uint32_t container, uint32_t
   };
   const bool known = Known(hash) || TranslateNow(hash, pixel, whole());   // hors de g_shader_mutex : le fil de rendu le prend
   std::lock_guard<std::mutex> lock(g_shader_mutex);
-  g_objects[object] = {known ? hash : 0, physical_size, RT_LOAD_U32(shader), size / 4};
+  g_objects[object] = {known ? hash : 0, physical_size, RT_LOAD_U32(shader), size / 4, ngpu::MicrocodeExportsMemory(base + microcode, size / 4)};
   const bool nui = XdNuiShaderKnown(hash);   // aussi traduit pour les tampons de commandes de la NUI (nui_front.cpp)
   if ((known || nui) && (RT_LOAD_U32(container) & 1)) {
     const uint8_t* bytes = base + microcode;
@@ -1030,6 +1032,7 @@ void FlushResolveReadbacks() {
 // Apres le dessin, GPU attendu et plages des flux recopiees en memoire invitee (comme Pm4Reg de native_gpu). DASH_NGPU_PM4EXPORT=0 : desactive.
 struct ExportStream {
   uint32_t start, end;
+  bool operator==(const ExportStream&) const = default;
 };
 std::vector<ExportStream> ExportStreams(const xenos::DeviceState& state) {
   std::vector<ExportStream> out;
@@ -1056,14 +1059,30 @@ std::vector<ExportStream> ExportStreams(const xenos::DeviceState& state) {
   return out;
 }
 
-void ExportBefore(const xenos::DeviceState& state, std::vector<ExportStream>& streams) {
+bool ExportsEnabled() {
   static const bool on = [] { const char* e = std::getenv("DASH_NGPU_PM4EXPORT"); return !e || e[0] != '0'; }();
-  streams.clear();
-  if (!on) return;
-  streams = ExportStreams(state);
+  return on;
+}
+
+// Pages de 4 Kio d'un flux.
+std::pair<uint32_t, uint32_t> Pages(const ExportStream& st) { return {st.start & ~0xFFFu, (st.end + 0xFFFu) & ~0xFFFu}; }
+
+// `refresh` faux : les fenetres tiennent deja la memoire invitee d'avant la suite de dessins en cours (meme flux). `before` (recopie
+// differee) : recoit les pages des flux, bout a bout, telles que les fenetres les tiennent.
+void ExportBefore(const xenos::DeviceState& state, const std::vector<ExportStream>& streams, bool refresh, std::vector<uint8_t>* before) {
   if (streams.empty()) return;
-  // Fenetres de 4 Mio de chaque COHER_DEST_BASE jusqu'a la fin des flux (au plus 4 fenetres) ; relues depuis la memoire invitee a chaque dessin :
-  // le processeur ecrit lui aussi dans ces plages (pages decompressees), seules les differences apres le dessin sont des ecritures du GPU.
+  if (before && refresh) {
+    before->clear();
+    for (const ExportStream& st : streams) {
+      const auto [from, to] = Pages(st);
+      const uint8_t* guest = g_memory->TranslatePhysical(from);
+      before->insert(before->end(), guest, guest + (to - from));
+    }
+  }
+  // Fenetres de 4 Mio de chaque COHER_DEST_BASE jusqu'a la fin des flux (au plus 4 fenetres). Seules les pages des flux sont relues depuis la memoire
+  // invitee a chaque dessin (le processeur y ecrit aussi : pages decompressees) : ExportAfter ne regarde qu'elles, et des dizaines de dessins par
+  // image (simulation de particules) ne peuvent pas recopier 4 Mio chacun.
+  bool based = false;
   for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
     const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
     if (!b) continue;
@@ -1071,15 +1090,34 @@ void ExportBefore(const xenos::DeviceState& state, std::vector<ExportStream>& st
     for (const ExportStream& st : streams)
       if (st.end > b && st.start < b + 4 * ng::Renderer::kExportWindowSize) last = std::max(last, std::min<uint32_t>(st.end, b + 4 * ng::Renderer::kExportWindowSize));
     if (last == b) continue;   // aucun flux ne touche cette base (registre ancien)
+    based = true;
     for (uint32_t w = b; w < last; w += ng::Renderer::kExportWindowSize) {
       bool fresh = false;
       uint8_t* window = g_renderer->ExportWindow(w, fresh);
-      if (window) std::memcpy(window, g_memory->TranslatePhysical(w), std::min<uint32_t>(ng::Renderer::kExportWindowSize, 0x20000000u - w));
+      if (!window || (!refresh && !fresh)) continue;
+      const uint32_t window_end = std::min<uint32_t>(w + ng::Renderer::kExportWindowSize, 0x20000000u);
+      size_t at = 0;
+      for (const ExportStream& st : streams) {
+        const auto [first, last_page] = Pages(st);
+        const uint32_t from = std::max(first, w), to = std::min(last_page, window_end);
+        if (from < to) std::memcpy(window + (from - w), before ? before->data() + at + (from - first) : g_memory->TranslatePhysical(from), to - from);
+        at += last_page - first;
+      }
     }
+  }
+  static std::atomic<int> unbased{0};
+  if (!based && unbased++ < 4) {
+    std::string regs;
+    for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
+      char word[12];
+      std::snprintf(word, sizeof(word), " %08X", state.Reg(r));
+      regs += word;
+    }
+    RTLOG_INFO("native_gpu: flux d'export {:08X}-{:08X} sans COHER_DEST_BASE qui le couvre :{}", streams[0].start, streams[0].end, regs);
   }
 }
 
-void ExportAfter(const xenos::DeviceState& state, const std::vector<ExportStream>& streams) {
+void ExportAfter(const std::vector<ExportStream>& streams) {
   if (!g_renderer->ExportsPending()) return;
   g_renderer->FinishExports();
   static std::atomic<uint64_t> flushes{0}, bytes{0};
@@ -1102,23 +1140,79 @@ void ExportAfter(const xenos::DeviceState& state, const std::vector<ExportStream
     if (flushes <= 6)
       for (const ExportStream& st : streams) RTLOG_INFO("  flux {:08X}-{:08X}", st.start, st.end);
   }
-  (void)state;
+}
+
+// Exports des dessins D3D (simulation de particules de Trials HD) : attendre le GPU au milieu de l'image coutait ~14 ms par image (le
+// processeur ne prend plus d'avance). Les resultats sont recopies avant la suite d'exports suivante ou a la fin de l'image suivante, soit une
+// image de retard. Seuls les mots que le GPU a changes sont recopies : ce que le jeu a ecrit entre-temps reste.
+struct LateExport {
+  uint64_t frame = 0;   // frame_serial a l'enregistrement
+  std::vector<ExportStream> streams;
+  std::vector<uint8_t> before;   // pages des flux avant les dessins
+};
+std::vector<LateExport> g_late_exports;   // fil de rendu
+
+void CopyLateExports() {
+  const uint64_t now = g_renderer->frame_serial();
+  uint64_t copied = 0;
+  bool done = false;
+  std::erase_if(g_late_exports, [&](const LateExport& late) {
+    if (late.frame >= now) return false;   // image en cours : pas encore soumise
+    if (late.frame + 1 == now) g_renderer->WaitPreviousFrame();
+    size_t at = 0;
+    for (const ExportStream& st : late.streams) {
+      const auto [from, to] = Pages(st);
+      for (uint32_t a = from; a < to; a += 4096, at += 4096) {
+        const uint8_t* result = g_renderer->ExportedBytes(a, 4096);
+        const uint8_t* old = late.before.data() + at;
+        if (!result || !std::memcmp(result, old, 4096)) continue;
+        uint8_t* guest = g_memory->TranslatePhysical(a);
+        for (uint32_t i = 0; i < 4096; i += 4)
+          if (std::memcmp(result + i, old + i, 4)) std::memcpy(guest + i, result + i, 4);
+        copied += 4096;
+        if (g_watcher) g_watcher->Written(a, 4096);
+      }
+    }
+    return done = true;
+  });
+  if (!done) return;
+  g_renderer->GuestMemoryWritten();
+  static std::atomic<uint64_t> copies{0}, bytes{0};
+  bytes += copied;
+  if (const uint64_t n = ++copies; n <= 3 || n % 500 == 0)
+    RTLOG_INFO("native_gpu: export memoire D3D, recopie #{} ({} Kio, total {} Kio)", n, copied >> 10, bytes.load() >> 10);
 }
 
 void RenderDeferredCalls(Frame& frame, bool read_back = false) {
+  LateExport batch;   // suite de dessins D3D exportant vers les memes flux, en cours
+  const auto seal = [&] {
+    if (batch.streams.empty()) return;
+    g_renderer->SealExports();
+    batch.frame = g_renderer->frame_serial();
+    g_late_exports.push_back(std::move(batch));
+    batch = {};
+  };
   for (DeferredCall& call : frame.calls) {
     const xenos::DeviceState state{frame.arena.data() + call.state};
+    std::vector<ExportStream> streams;
+    if (call.kind == DeferredCall::Kind::kDraw && call.exports_memory && ExportsEnabled()) streams = ExportStreams(state);
+    if (streams != batch.streams) seal();
     switch (call.kind) {
       case DeferredCall::Kind::kDraw:
         call.draw.state = state;
         if (call.inline_vertices != SIZE_MAX) call.draw.inline_vertices = frame.arena.data() + call.inline_vertices;
         if (call.inline_indices != SIZE_MAX) call.draw.inline_indices = frame.arena.data() + call.inline_indices;
         if (call.vs_physical != SIZE_MAX) call.draw.vs_physical = frame.arena.data() + call.vs_physical;
-        {
-          std::vector<ExportStream> streams;
-          if (call.exports_memory) ExportBefore(call.draw.state, streams);
+        if (call.late_exports && !streams.empty()) {
+          const bool first = batch.streams.empty();
+          if (first) CopyLateExports();
+          ExportBefore(call.draw.state, streams, first, &batch.before);
           g_renderer->Draw(call.draw);
-          if (call.exports_memory) ExportAfter(call.draw.state, streams);
+          batch.streams = std::move(streams);
+        } else {
+          ExportBefore(call.draw.state, streams, true, nullptr);
+          g_renderer->Draw(call.draw);
+          if (!streams.empty()) ExportAfter(streams);
         }
         break;
       case DeferredCall::Kind::kClear:
@@ -1145,6 +1239,8 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         break;
     }
   }
+  seal();
+  CopyLateExports();   // ceux de l'image precedente si cette image n'exporte plus
 }
 
 // ---- fil de rendu : une image a la fois pendant que le jeu enregistre la suivante (le GPU de la console a une image de retard) ----
@@ -1557,6 +1653,8 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
       std::copy(microcode.begin(), microcode.end(), arena.begin() + deferred.vs_physical + vertex.microcode_offset);
     }
   }
+  // Memexport par le D3D (BeginExport) : particules simulees sur le GPU de Trials HD (flammes d'echappement, cercle de feu).
+  deferred.exports_memory = deferred.late_exports = vertex.exports || pixel.exports;
   g_cur->recording.calls.push_back(deferred);
 }
 
@@ -1794,6 +1892,22 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         const uint32_t fetch3 = RT_LOAD_U32(tex + 40);
         resolve.dest_exp_adjust = int32_t(fetch3 << 13) >> 26;
         resolve.dest_swap_rb = ((fetch3 >> 1) & 7) == 2 && ((fetch3 >> 7) & 7) == 0;
+        // Le D3D de Trials HD (XDK 2.0.8276) vise la tuile du point de destination en avancant RB_COPY_DEST_BASE et en reduisant la hauteur,
+        // et le point reste dans l'appel : ajoute une seconde fois, les cascades 2 et 3 de son atlas d'ombres (512x1536) tombaient hors de
+        // la texture lue (ombres fausses au loin). Reconnu seulement si la base du registre est exactement celle de la texture plus la tuile.
+        const int32_t dx = call.has_dest_point ? call.dest_x - (call.has_rect ? call.rect[0] : 0) : 0;
+        const int32_t dy = call.has_dest_point ? call.dest_y - (call.has_rect ? call.rect[1] : 0) : 0;
+        if (dx >= 0 && dy >= 0 && (dx || dy) && dx % 32 == 0 && dy % 32 == 0) {
+          const xenos::DeviceState state{g_cur->recording.arena.data() + snapshot};
+          const uint32_t pitch = ((state.Reg(0x231A) & 0x3FFF) + 31) & ~31u;
+          const uint32_t offset = (uint32_t(dy) * pitch + uint32_t(dx) * 32) * g_cur->recording.calls.back().resolve_bpp;
+          const uint32_t texture = fetch1 & 0xFFFFF000;
+          const uint32_t physical = (texture & 0x1FFFFFFF) + (texture >= 0xE0000000u ? 0x1000 : 0);
+          if (offset && (state.Reg(0x2319) & 0xFFFFF000) - offset == physical) {
+            resolve.dest_base_offset = offset;
+            resolve.dest_base_rows = uint32_t(dy);
+          }
+        }
       }
       if (!(call.flags & 4)) {
         g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
