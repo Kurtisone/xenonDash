@@ -45,14 +45,16 @@ struct PushConstants
 #define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
 #define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
 #define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
+// Transformation de position de tout VS (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du
+// viewport). Meme sans XENOS_RECOMP_NGPU : l'editeur d'avatar compose ses vignettes attenuees ainsi.
+#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
+#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
 #ifdef XENOS_NGPU_EXT
 // Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
-// position (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du viewport).
+// position : plus bas, dans tous les modes.
 #define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 1376)
 #define g_ExportRegions            (g_PushConstants.SharedConstants + 1392)
 #define EXPORT_REGION_COUNT        8
-#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
-#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
 // + 1552 : table des fetch constantes de sommets (xeRawVertexFetch), 96 x 16 octets.
 #endif
 

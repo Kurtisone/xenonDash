@@ -140,6 +140,20 @@ constexpr int kFronts = 4;
 Front g_fronts[kFronts + 1];  // [kFronts] : front neutre (device 0, jamais attribue) pour les appels d'un peripherique pas encore reconnu
 thread_local Front* t_front = &g_fronts[kFronts];
 
+// DASH_NGPU_DRAWINFO=<image> | <fichier> : etat de chaque dessin (et copie EDRAM) d'une image. Fichier : des qu'il existe, l'image suivante
+// est decrite et le fichier efface (le numero d'image n'est pas connu d'avance).
+bool DrawInfoFrame(uint64_t frame) {
+  static const char* di = std::getenv("DASH_NGPU_DRAWINFO");
+  if (!di || !*di) return false;
+  if (*di >= '0' && *di <= '9') return frame == uint64_t(std::atoll(di));
+  static uint64_t seen = ~0ull, dumped = ~0ull;
+  if (seen != frame) {
+    seen = frame;
+    if (std::remove(di) == 0) dumped = frame + 1;
+  }
+  return frame == dumped;
+}
+
 // Ecriture de la memoire invitee par l'hote (recopie d'export, relecture de copie EDRAM) : signalee aux surveillants de TOUS les
 // fronts. Chaque front a le sien ; la trame que dashnui exporte (1D1E0000 + n x 0x30000) est lue comme texture par dash (cadre
 // Kinect du menu, autre front) : signalee au seul front de dashnui, elle restait a sa premiere conversion chez dash (cadre noir).
@@ -620,6 +634,14 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   call.color_targets = src.color_targets;
   call.honor_vte = src.pm4;
   call.window_coords_vte = ngpu_profile::kWindowCoordsVte;
+  // Dessin en coordonnees de fenetre qu'un profil n'honore pas : sommets en pixels pris pour des NDC (rien de juste a l'ecran). Signale une
+  // fois par VS (8 au plus) : kWindowCoordsVte est alors a passer a vrai.
+  if (!ngpu_profile::kWindowCoordsVte && !src.pm4 && (xenos::DeviceState{state}.Reg(0x2206) & 0xF) == 0) {
+    static std::set<uint64_t> seen;
+    if (seen.size() < 8 && seen.insert(vs->key).second)
+      std::fprintf(stderr, "[ngpu] sommets en coordonnees de fenetre ignores par ce profil (vs %016llX ps %016llX)\n", (unsigned long long)vs->key,
+                   (unsigned long long)call.ps_key);
+  }
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
   uint32_t prim = src.primitive;
@@ -690,8 +712,10 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
     if (const char* rd = std::getenv("DASH_NGPU_REGDUMP"); rd && g.frames == uint64_t(std::atoll(rd)) && (k == 46 || k == 48)) {  // image fixe, dessins 46 et 48
       for (uint32_t o = 10368; o < 10960; o += 4) std::fprintf(stderr, "[regdump %llu] +%u %08X %g\n", (unsigned long long)k, o, Be32(state + o), BeF32(state + o));
     }
-    if (const char* di = std::getenv("DASH_NGPU_DRAWINFO"); di && g.frames == uint64_t(std::atoll(di))) {
+    if (DrawInfoFrame(g.frames)) {
       const xenos::DeviceState st{state};
+      std::fprintf(stderr, "[di %llu] surface=%08X color0=%08X vte=%08X mask=%08X alphactl=%08X blendRGBA=%g,%g,%g,%g ps_bool=%08X\n", (unsigned long long)k,
+                   st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2206), st.Reg(0x2104), st.Reg(0x2202), st.RegF(0x2105), st.RegF(0x2106), st.RegF(0x2107), st.RegF(0x2108), st.Reg(0x4908));
       std::fprintf(stderr, "[di %llu] prim=%u n=%u stride=%u vs=%016llX ps=%016llX blend=%08X cc=%08X dc=%08X mode=%08X vp=%g,%g,%g,%g r200E=%08X r200F=%08X r2011=%08X r2012=%08X r2080=%08X\n",
                    (unsigned long long)k, prim, src.count, src.stride, (unsigned long long)vs->key, (unsigned long long)(ps ? ps->key : 0), st.Reg(0x2201), st.Reg(0x2202), st.Reg(0x2200),
                    st.Reg(0x2205), st.RegF(0x210F), st.RegF(0x2110), st.RegF(0x2111), st.RegF(0x2112), st.Reg(0x200E), st.Reg(0x200F), st.Reg(0x2011), st.Reg(0x2012), st.Reg(0x2080));
@@ -717,7 +741,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       }
       for (uint32_t slot = 0; slot < 32; ++slot) {  // textures liees (consommateurs des exports, VTF)
         const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, slot);
-        if (t.valid && (slot == 0 || prim == 1))
+        if (t.valid)
           std::fprintf(stderr, "     tex%u fmt=%u %ux%u pitch=%u tiled=%d addr=%08X entier=%d signe=%d exp=%d\n", slot, t.format, t.width, t.height, t.pitch, t.tiled,
                        t.address, t.is_integer, t.is_signed, t.exp_adjust);
       }
@@ -1069,6 +1093,11 @@ NGPU_HOOK(NGP_ClearF) {
   if (Evlog() && g.clears <= 20)
     std::fprintf(stderr, "[ev] clear flags=%X rect=%d,%d,%d,%d color=%g,%g,%g,%g z=%g\n", flags, clear.rect[0], clear.rect[1], clear.rect[2], clear.rect[3],
                  clear.color[0], clear.color[1], clear.color[2], clear.color[3], z);
+  if (DrawInfoFrame(g.frames)) {
+    const xenos::DeviceState st{g.shadow};
+    std::fprintf(stderr, "[di clear] flags=%X has_rect=%d rect=%d,%d,%d,%d color=%g,%g,%g,%g surface=%08X color0=%08X depth=%08X\n", flags, int(clear.has_rect), clear.rect[0],
+                 clear.rect[1], clear.rect[2], clear.rect[3], clear.color[0], clear.color[1], clear.color[2], clear.color[3], st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2002));
+  }
   g.core->renderer().Clear(clear);
   return true;
 }
@@ -1192,6 +1221,11 @@ NGPU_HOOK(NGP_Resolve) {
   if (Evlog() && g.resolves <= 20)
     std::fprintf(stderr, "[ev] resolve flags=%X rect=%d,%d,%d,%d point=%d,%d dest=%08X pitch=%08X\n", flags, resolve.rect[0], resolve.rect[1], resolve.rect[2],
                  resolve.rect[3], resolve.dest_x, resolve.dest_y, dest, xenos::DeviceState{g.shadow}.Reg(0x231A));
+  if (DrawInfoFrame(g.frames)) {
+    const xenos::DeviceState st{g.shadow};
+    std::fprintf(stderr, "[di resolve] flags=%X rect=%d,%d,%d,%d point=%d,%d dest=%08X pitch=%08X info=%08X surface=%08X color0=%08X\n", flags, resolve.rect[0], resolve.rect[1],
+                 resolve.rect[2], resolve.rect[3], resolve.dest_x, resolve.dest_y, dest, st.Reg(0x231A), st.Reg(0x231B), st.Reg(0x2000), st.Reg(0x2001));
+  }
   g.core->renderer().Resolve(resolve);
   if (InNui(lr)) {
     g_nui_front = t_front;

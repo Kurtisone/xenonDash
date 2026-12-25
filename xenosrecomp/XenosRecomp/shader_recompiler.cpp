@@ -2467,9 +2467,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     if (!hasMtxProjection)
                 #endif
                     {
-                        // Vertices in window coordinates (PA_CL_VTE_CNTL) are put back through the viewport transform.
-                        if (ngpuExt)
-                            out += "\toPos.xyz = oPos.xyz * g_ScreenMul + g_ScreenAdd * oPos.w;\n";
+                        // Vertices in window coordinates (PA_CL_VTE_CNTL) are put back through the viewport transform, in every mode
+                        // (the host fills the identity when the viewport is on).
+                        out += "#ifdef __spirv__\n\toPos.xyz = oPos.xyz * g_ScreenMul + g_ScreenAdd * oPos.w;\n#endif\n";
                         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
                     }
                 }

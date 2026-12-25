@@ -44,5 +44,7 @@ struct AddressRange {
   uint32_t lo, hi;
 };
 constexpr AddressRange kNuiRanges[] = {{0x9E490000, 0x9E830000}};
-constexpr bool kWindowCoordsVte = false;  // PA_CL_VTE_CNTL ignore hors PM4 (voir biometric13604.h)
+// Vignettes attenuees (menu, previsualisation des pages) composees hors ecran en coordonnees de fenetre (PA_CL_VTE_CNTL 0x400, VS
+// 1154E5780AC352FF, ps 9A65B76BF6FFDDED) : ignore, le quad debordait la cible et la vignette resolue avait un alpha nul (invisible).
+constexpr bool kWindowCoordsVte = true;
 }  // namespace ngpu_profile

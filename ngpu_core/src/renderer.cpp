@@ -652,6 +652,11 @@ void Renderer::BeginFrame() {
     dump_frame_ = frame_number_;
     dump_serial_ = 0;
   }
+  // DASH_NGPU_RESOLVEDUMP_FRAME=<image> : meme vidage pour une image connue d'avance (la 1re d'un titre, avant tout declencheur).
+  if (static const char* n = std::getenv("DASH_NGPU_RESOLVEDUMP_FRAME"); n && frame_number_ == std::strtoull(n, nullptr, 10)) {
+    dump_frame_ = frame_number_;
+    dump_serial_ = 0;
+  }
   ++texture_generation_;  // what the game wrote is looked at once a frame
   pm4_fetch_uploads_.clear();
   world_draws_last_frame_ = std::exchange(world_draws_, 0);
