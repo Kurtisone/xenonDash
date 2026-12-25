@@ -1,62 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Profil D3D d'un jeu -> en-têtes générés (tools/recipe_build.py)."""
+"""Analyse D3D d'un jeu -> en-têtes générés (tools/recipe_build.py)."""
 import os
-import tomllib
 
 import d3d_match
 
 # --------------------------------------------------------------------------------------------------
 # Profil D3D -> en-tetes generes
 # --------------------------------------------------------------------------------------------------
-def gen_d3d_profile(rdir, recipe, dest):
-    """d3d_profile.toml -> d3d_profile.generated.h (constantes) + d3d_hooks.generated.inc (crochets D3D)."""
-    p = os.path.join(rdir, recipe.get("render", {}).get("profile", "d3d_profile.toml"))
-    with open(p, "rb") as f:
-        prof = tomllib.load(f)
-
-    def addr(v):
-        return int(v, 16) if isinstance(v, str) else int(v)
-    h = ["// genere par tools/recipe_build.py depuis d3d_profile.toml : ne pas versionner",
-         "#pragma once", "#include <cstdint>", "namespace xd_profile {"]
-    h.append(f"constexpr uint32_t kDevice = 0x{addr(prof['device']['address']):08X}u;")
-    h.append(f"constexpr uint32_t kStateSize = {prof['device'].get('state_size', 0x3400)};")
-    for k, v in prof.get("functions", {}).items():
-        h.append(f"constexpr uint32_t k_{k} = 0x{addr(v):08X}u;")
-    for k, v in prof.get("constants", {}).items():
-        if isinstance(v, int):
-            h.append(f"constexpr uint32_t k_{k} = 0x{v:X}u;")
-        elif isinstance(v, str):
-            h.append(f"constexpr uint32_t k_{k} = 0x{addr(v):08X}u;")
-    nl = prof.get("null_gpu", {})
-    for k, v in nl.items():
-        if isinstance(v, (int, str)):
-            h.append(f"constexpr uint32_t kNull_{k} = 0x{addr(v):X}u;")
-    pr = prof.get("profile", {})
-    h.append("constexpr uint64_t kInterfaceVertexShaders[] = {" +
-             ", ".join(f"0x{addr(x):016X}ull" for x in pr.get("interface_vertex_shaders", [])) + ", 0};")
-    h.append("constexpr uint64_t kCornerVertexShaders[] = {" +
-             ", ".join(f"0x{addr(x):016X}ull" for x in pr.get("corner_vertex_shaders", [])) + ", 0};")
-    h.append(f"constexpr uint32_t kScenePitchMin = {pr.get('scene_pitch_min', 1024)};")
-    h.append(f"constexpr uint32_t kScenePitchMax = {pr.get('scene_pitch_max', 1280)};")
-    h.append("}  // namespace xd_profile")
-    with open(os.path.join(dest, "d3d_profile.generated.h"), "w") as f:
-        f.write("\n".join(h) + "\n")
-    # crochets : chaque [[hook]] = adresse invitee -> appel du facade (avant/apres la fonction d'origine)
-    inc = ["// genere par tools/recipe_build.py depuis d3d_profile.toml : ne pas versionner"]
-    for hk in prof.get("hook", []):
-        a = f"{addr(hk['address']):08X}"
-        kind = hk.get("kind", "after")
-        if kind == "after":    # appelle la fonction, puis transmet (arguments avant, r3 apres) au facade
-            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const PPCContext before = ctx; __imp__sub_{a}(ctx, base);"
-                       f" XdFrontOnCall(0x{a}u, before, ctx.r3.u32, base); }}")
-        elif kind == "before":
-            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontOnCall(0x{a}u, ctx, 0, base); __imp__sub_{a}(ctx, base); }}")
-    with open(os.path.join(dest, "d3d_hooks.generated.inc"), "w") as f:
-        f.write("\n".join(inc) + "\n")
-    return prof
-
-
 # Roles dont l'appel est suivi par la facade apres la fonction d'origine (arguments d'avant, r3 apres) : methodes du peripherique
 AFTER_ROLES = ["BeginVertices", "DrawIndexedVertices", "DrawVertices", "EndVertices", "Clear", "BeginTiling", "Resolve", "BeginIndexedVertices"]
 

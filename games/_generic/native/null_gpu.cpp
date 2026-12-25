@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // XenonDash - « GPU nul » generique (games/_generic). Voir native_gpu/src/null_gpu.cpp (Dashboard 6770) et la version de Skate
-// (games/45410813/native/null_gpu.cpp) : les adresses et decalages viennent du profil genere par d3d_match.py.
+// (git 284759cb:games/45410813/native/null_gpu.cpp) : les adresses et decalages viennent du profil genere par d3d_match.py.
 //
 // Le D3D invite ecrit ses commandes dans un tampon d'anneau et attend, en scrutant un compteur ecrit en retour par le GPU
 // (`*(dev+fence_ptr)` = adresse du bloc de retour, `dev+fence_value` = derniere position emise), que le GPU ait consomme ses

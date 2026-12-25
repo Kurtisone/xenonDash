@@ -63,8 +63,7 @@ def perime(ok):
                 out.append(nom)
         except recipe_util.RecipeError:
             out.append(f"{nom} ? (non construit ici)")
-    rdir = os.path.join(rb.GAMES, "_generic" if ok.get("mode") == "generic" else ok.get("title_id", ""))
-    if os.path.isdir(rdir) and ok.get("recipe_rev") != rb.recipe_rev(rdir):
+    if ok.get("recipe_rev") != rb.recipe_rev(rb.GENERIC):
         out.append("recette ou noyau de rendu")
     return out
 
@@ -978,7 +977,7 @@ def shader(c, cles):
         os.makedirs(os.path.join(base, "conteneurs"))
         dossier_jeu = cibles.lit_json(os.path.join(c.cache, "build.ok")).get("game_dir") or cibles.lit_json(os.path.join(c.cache, "source.json")).get("game_dir") or "-"
         journal = os.path.join(base, "journal.log")
-        recipe_util.run_logged([sys.executable, "-I", os.path.join(rb.GAMES, "_generic", "tools", "scan_shaders.py"), dossier_jeu, images[0],
+        recipe_util.run_logged([sys.executable, "-I", os.path.join(rb.GENERIC, "tools", "scan_shaders.py"), dossier_jeu, images[0],
                                 os.path.join(base, "conteneurs"), manques, c.tid], journal)
         recipe_util.run_logged([rb.XENOSRECOMP, os.path.join(base, "conteneurs"), os.path.join(base, "vide.cpp"),
                                 os.path.join(rb.XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], journal,

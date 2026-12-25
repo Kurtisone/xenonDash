@@ -5,9 +5,9 @@
   scan_shaders.py <dossier du jeu | -> <image decodee> <sortie> [<dossier shaders manques> [<title ID>]]
 
 Un conteneur est accepte quand sa taille (virtuelle + physique) tient dans le fichier et que l'un des deux champs suivants de
-l'en-tete vaut 0x24 (taille de l'en-tete), comme les conteneurs de la XDK. Les archives compressees (RefPack, zlib...) ne sont pas
+l'en-tete vaut 0x24 (taille de l'en-tete), comme les conteneurs de la XDK. Les autres archives compressees ne sont pas
 decompressees : leurs shaders arrivent par la boucle « jouer -> reconstruire » (la facade ecrit le microcode manquant).
-Exception : les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
+Exceptions : les archives EA BIG (`BIGF`/`BIG4`) a entrees RefPack sont decompressees (Skate) ; les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
 decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage. Les paquets UE3 `.xxx` (Kinect Adventures!, 709 fichiers, 1,7 Go) sont lus
 par leur table d'exports : seul l'export `SeekFreeShaderCache` est decode (blocs LZX de 128 Ko a la demande), en parallele.
 Archives qui rangent les parties virtuelles d'un cote et les microcodes de l'autre (Crackdown : 555 conteneurs dans `vfx_shaders.spk` et
@@ -388,6 +388,76 @@ def pak_entries(buf):
                 continue
 
 
+# ---- Archives EA BIG (`BIGF`/`BIG4`, Skate : 39 fichiers `.big`) a entrees RefPack ----------------------------------------
+# En-tete : magie, u32 taille, u32 nombre d'entrees (grand-boutiste) a l'octet 8 ; a partir de l'octet 16, par entree : u32 decalage,
+# u32 taille, nom termine par zero. Entree RefPack (QFS) : `<drapeaux> FB <taille reelle 3 ou 4 o>` puis commandes litteraux/copies.
+# Format et decodeur repris de Skate1Native (Kurtisone/Skate1Recompiled, GPL-3.0, commit 81805f51).
+BIG_MAGICS = (b"BIGF", b"BIG4")
+REFPACK_FLAGS = (0x10, 0x11, 0x90, 0x91)
+REFPACK_MAX = 256 << 20
+
+
+def refpack_decode(src):
+    flags = src[0]
+    width = 4 if flags & 0x80 else 3
+    pos = 2 + (width if flags & 0x01 else 0)
+    size = int.from_bytes(src[pos:pos + width], "big")
+    pos += width
+    if size > REFPACK_MAX:
+        raise ValueError("taille RefPack invraisemblable")
+    out, n = bytearray(), len(src)
+    while pos < n and len(out) < size:
+        b0 = src[pos]
+        if b0 < 0x80:
+            b1 = src[pos + 1]
+            plain, copy, dist = b0 & 3, ((b0 >> 2) & 7) + 3, ((b0 & 0x60) << 3) + b1 + 1
+            pos += 2
+        elif b0 < 0xC0:
+            b1, b2 = src[pos + 1], src[pos + 2]
+            plain, copy, dist = b1 >> 6, (b0 & 0x3F) + 4, ((b1 & 0x3F) << 8) + b2 + 1
+            pos += 3
+        elif b0 < 0xE0:
+            b1, b2, b3 = src[pos + 1], src[pos + 2], src[pos + 3]
+            plain, copy, dist = b0 & 3, ((b0 & 0x0C) << 6) + b3 + 5, ((b0 & 0x10) << 12) + (b1 << 8) + b2 + 1
+            pos += 4
+        else:
+            plain, copy, dist = ((b0 & 0x1F) << 2) + 4 if b0 < 0xFC else b0 & 3, 0, 0
+            pos += 1
+        out += src[pos:pos + plain]
+        pos += plain
+        if copy:
+            start = len(out) - dist
+            if start < 0:
+                raise ValueError("correspondance RefPack hors bornes")
+            out += out[start:start + copy] if dist >= copy else (out[start:] * (copy // dist + 1))[:copy]
+        if b0 >= 0xFC:
+            break
+    return bytes(out[:size])
+
+
+def big_entries(buf):
+    """Contenu decode des entrees RefPack d'une archive BIG (les entrees en clair sont deja vues par le balayage du fichier) ;
+    vide si `buf` n'en est pas une."""
+    if len(buf) < 16 or bytes(buf[0:4]) not in BIG_MAGICS:
+        return
+    count = int.from_bytes(buf[8:12], "big")
+    pos = 16
+    for _ in range(min(count, 1 << 20)):
+        if pos + 8 > len(buf):
+            return
+        off, size = struct.unpack_from(">II", buf, pos)
+        end = buf.find(b"\0", pos + 8)
+        if end < 0:
+            return
+        pos = end + 1
+        head = bytes(buf[off:off + 2])
+        if off + size <= len(buf) and size > 5 and head[1:] == b"\xfb" and head[0] in REFPACK_FLAGS:
+            try:
+                yield refpack_decode(bytes(buf[off:off + size]))
+            except (ValueError, IndexError):
+                continue
+
+
 def container_headers(buf):
     """(decalage, taille virtuelle, taille physique) de chaque en-tete de conteneur plausible, dans l'ordre du fichier."""
     i = 0
@@ -718,6 +788,8 @@ def file_containers(task):
             if size <= PAK_MAX_FILE or "shader" in os.path.basename(path).lower():
                 for entry in pak_entries(m):
                     plain += [data for _, data in containers(entry, stats)]
+            for entry in big_entries(m):
+                plain += [data for _, data in containers(entry, stats)]
     except (OSError, ValueError):
         return 0, False, [], [], stats
     # paquet UE3 comprime (LZX) : seul le `SeekFreeShaderCache` (blocs de 128 Ko) est decode

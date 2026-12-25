@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Projet de jeu recompile d'une recette XenonDash (@NAME@) : gabarit de tools/recipe_build.py, copie dans le cache
+# Projet de jeu recompile XenonDash (@NAME@) : gabarit de tools/recipe_build.py, copie dans le cache
 # ~/.local/share/xenondash/games/<TitleID>/<cle>/project/. Runtime : cmake/xenondash_runtime.cmake du depot (runtime precompile,
 # reconstruit si ses sources ont change) ; boilerplate du codegen dans generated/runtime.cmake (runtime codegen).
 cmake_minimum_required(VERSION 3.25)
@@ -12,7 +12,7 @@ set(XD_ROOT "@XENONDASH_ROOT@")
 include(${XD_ROOT}/cmake/xenondash_runtime.cmake)
 include(generated/runtime.cmake)
 
-# Hooks du jeu (recette : games/<TitleID>/src)
+# Hote du jeu (games/_generic/src)
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/gen/*.cpp)
 
 # Rendu natif (ngpu_core) : aucun plugin GPU. Cache de shaders XenosRecomp compile avec le jeu.

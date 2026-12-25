@@ -5,8 +5,8 @@
 # usage : E2E_GAME=<dossier ou ISO du jeu> [E2E_OUT=<captures>] [E2E_HOME=<HOME de test>] [E2E_DISPLAY=94] \
 #         [E2E_CACHE_FROM=<cache xenondash/games à copier : test rapide sans recompilation>] [E2E_CORES=0-5] \
 #         dashboards/2.0.13604.0/e2e_jeux.sh [xebuild-6770]
-# Le HOME de test doit être sur un disque (la construction de Skate demande 40 Go libres annoncés, ~0,6 Go réels : XD_MIN_DISK_GB
-# peut être abaissé). Ne touche ni ~/XenonDash ni ~/.local/share/xenondash.
+# Le HOME de test doit être sur un disque (la construction demande des Go libres : XD_MIN_DISK_GB peut être abaissé).
+# Ne touche ni ~/XenonDash ni ~/.local/share/xenondash.
 set -u
 XB=${1:-xebuild-6770}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -57,7 +57,7 @@ while ! grep -a -q "LANCEMENT de" "$LOG" 2>/dev/null && [ $t -lt 3600 ]; do
 done
 log "lancement du jeu"; grep -a "LANCEMENT de" "$LOG" | tail -1 | cut -c30-200
 sleep 45; shot 07_jeu
-GP=$(for p in $(pgrep -x skate1); do ls -l /proc/$p/cwd 2>/dev/null | grep -q "$H" && echo $p; done | head -1)
+GP=$(for p in $(pgrep -x xdgame); do ls -l /proc/$p/cwd 2>/dev/null | grep -q "$H" && echo $p; done | head -1)
 log "jeu pid=${GP:-aucun}"
 [ -n "$GP" ] && kill "$GP"
 sleep 60; shot 08_retour_dashboard

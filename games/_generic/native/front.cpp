@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // XenonDash - facade de rendu natif GENERIQUE (recompilateur generique, games/_generic) sur le noyau ngpu_core.
 //
-// Generalisation de la facade de Skate (games/45410813/native/front.cpp, elle-meme reprise de la couche D3D native de Skate1Native,
+// Generalisation de la facade de l'ancienne recette de Skate (git 284759cb:games/45410813/native/front.cpp, elle-meme reprise de la couche D3D native de Skate1Native,
 // Kurtisone/Skate1Recompiled, GPL-3.0, commit 81805f51). Tout ce qui est propre a un jeu vient du profil genere par
 // tools/recipe_build.py a partir de tools/d3d_match.py (d3d_profile.generated.h, d3d_hooks.generated.inc) : adresses des fonctions
 // D3D, decalages. L'adresse du D3DDevice est capturee a l'execution : r3 d'une methode du peripherique retrouvee a haute confiance

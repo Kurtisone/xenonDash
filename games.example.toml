@@ -17,12 +17,12 @@ command = "xenia_canary"
 name = "Skate"
 # Jeu recompilé en natif : commande shell lancée dans `cwd` (LD_LIBRARY_PATH du Dashboard est retiré de son
 # environnement ; `keep_ld_library_path = true` pour le conserver).
-native = "./skate1"
-cwd = "../Skate1Recompiled/out/pc-profile"
+native = "./mon_jeu"
+cwd = "/chemin/vers/le/port"
 type = "game"          # game (défaut), arcade, demo, original, xna ou un nombre
-# icon = "icones/skate.png"   # PNG <= 16 Ko ; sinon l'icône du <TitleID>.gpd du profil (ou `spa = "..."`)
+# icon = "icones/jeu.png"   # PNG <= 16 Ko ; sinon l'icône du <TitleID>.gpd du profil (ou `spa = "..."`)
 
-# Jeu recompile a la demande par une recette (games/<TitleID>/, docs/jeux.md) : au premier lancement le Dashboard construit
+# Jeu recompile a la demande (recompilateur generique, docs/jeux.md) : au premier lancement le Dashboard construit
 # le binaire natif (cache ~/.local/share/xenondash/games/<TitleID>/, fenetre de progression), puis le lance. `recipe` = dossier du
 # jeu (default.xex + data/), default.xex, ou image (ISO, paquet STFS, GOD) extraite dans le cache ; le jeu n'est pas modifie.
 # [game.45410813]

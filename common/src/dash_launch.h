@@ -25,7 +25,7 @@ struct Game {
   std::string icon;      // icône PNG (<= 16 Ko) ; à défaut celle du GPD/SPA du jeu (`spa`, ou <TitleID>.gpd du profil)
   std::string spa;       // fichier XDBF (.spa/.gpd) d'où tirer l'icône
   bool from_library = false;  // vient de games.auto.toml (bibliothèque), pas de games.toml
-  std::string recipe;    // `recipe = "<source>"` : source du jeu (dossier avec default.xex, .xex ou .iso) ; recette games/<TitleID>/
+  std::string recipe;    // `recipe = "<source>"` : source du jeu (dossier avec default.xex, .xex ou .iso) ; recette games/_generic/
 };
 
 // État de la construction d'un jeu par le moteur de recettes (tools/recipe_build.py), pour l'écran de progression.

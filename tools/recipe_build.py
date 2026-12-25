@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Moteur de recettes de XenonDash (P8, etape « Moteur de recettes »).
 
-Voit un XEX de jeu, trouve sa recette `games/<TitleID>/`, le recompile en natif au premier lancement (cache), puis
-donne la commande de lancement. Aucun fichier du jeu, shader ni code genere n'est ecrit dans le depot : tout vit dans le
+Voit un XEX de jeu, le recompile en natif au premier lancement avec la recette generique `games/_generic/` (la seule : aucun
+jeu n'a de code a part), puis donne la commande de lancement (cache). Aucun fichier du jeu, shader ni code genere n'est ecrit dans le depot : tout vit dans le
 cache `$XDG_DATA_HOME/xenondash/games/<TitleID>/<cle>/` (defaut ~/.local/share).
 
   recipe_build.py identify <default.xex>                identifie le XEX (TitleID, version, hachage de l'image decodee)
@@ -37,13 +37,13 @@ import d3d_match
 import func_discover
 import runtime as xd_runtime
 import xcontainer
-from recipe_profiles import AFTER_ROLES, gen_d3d_profile, gen_generic_profile  # noqa: F401
+from recipe_profiles import gen_generic_profile
 from recipe_util import (JOB_GB, STAGES, Ahead, Progress, RecipeError, build_error, compiler_killed, data_home, free_gb, log,  # noqa: F401
-                         log_since, mem_available_gb, mem_gb, read_json, run_logged, sha256_file, sha256_tree, sync_tree, toml_value, tree_files, write_if_changed,
+                         log_since, mem_available_gb, mem_gb, read_json, run_logged, sha256_file, sha256_tree, sync_tree, tree_files, write_if_changed,
                          write_json)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAMES = os.path.join(ROOT, "games")
+GENERIC = os.path.join(ROOT, "games", "_generic")
 TOOLS = os.path.join(ROOT, "tools")
 TEMPLATE = os.path.join(TOOLS, "templates", "game")
 # Runtime (runtime/ du depot) : tools/runtime.py le construit ou le reconstruit si ses sources ont change (empreinte) ; dans
@@ -156,23 +156,13 @@ def identify(xex, work):
 # --------------------------------------------------------------------------------------------------
 # Recette
 # --------------------------------------------------------------------------------------------------
-def load_recipe(title_id):
-    d = os.path.join(GAMES, title_id if title_id.startswith("_") else title_id.upper())
-    p = os.path.join(d, "recipe.toml")
-    if not os.path.isfile(p):
-        return None, d
+def load_recipe():
+    p = os.path.join(GENERIC, "recipe.toml")
     with open(p, "rb") as f:
         r = tomllib.load(f)
     if r.get("schema") != RECIPE_SCHEMA:
         raise RecipeError(f"{p} : schema {r.get('schema')} non gere (attendu {RECIPE_SCHEMA})")
-    return r, d
-
-
-def match_xex(recipe, info):
-    for x in recipe.get("xex", []):
-        if x["sha256_image"].lower() == info["sha256_image"].lower():
-            return x
-    return None
+    return r
 
 
 _RUNTIME_READY = False
@@ -382,7 +372,7 @@ def previous_build(b):
                 ok = json.load(f)
         except (OSError, ValueError):
             continue
-        if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"] and ok.get("mode") == b.mode):
+        if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"]):
             found.append((os.path.getmtime(os.path.join(d, "build.ok")), d, ok))
     if not found:
         return None
@@ -413,9 +403,9 @@ def recipe_rev(rdir):
     # common/ (accroches du noyau et de XAM : licence du titre...) est aussi lie dans chaque jeu
     files += [(os.path.join(ROOT, "common"), r) for _, r in tree_files(os.path.join(ROOT, "common"))]
     files += [(TOOLS, "recipe_profiles.py")]    # ecrit le profil et les crochets D3D compiles dans le jeu
-    if os.path.basename(rdir) == "_generic":    # le mode generique depend aussi du matcher, de ses signatures et de la boucle de codegen
-        files += [(TOOLS, "d3d_match.py"), (TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")] + [(TOOLS, os.path.join("d3d_signatures", f))
-                                                                          for f in sorted(os.listdir(d3d_match.SIGDIR))]
+    # le matcher, ses signatures et la boucle de codegen
+    files += [(TOOLS, "d3d_match.py"), (TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")] + [(TOOLS, os.path.join("d3d_signatures", f))
+                                                                      for f in sorted(os.listdir(d3d_match.SIGDIR))]
     return hashlib.sha256((sha256_tree(files) + str(ENGINE_REV)).encode()).hexdigest()[:12]
 
 
@@ -426,11 +416,10 @@ def cache_key(info, recipe, rdir):
     # XenosRecomp n'entre PAS dans la cle : le code genere n'en depend pas (le stamp « codegen » ne le contient pas non plus) ; un
     # correctif du traducteur (11/12 : location Position 4) ne doit relancer que les shaders et la compilation (~2 min), pas le codegen
     # (~50 min sur le Deck). Il reste verifie dans build.ok (Build.ok) et dans le stamp « shaders ».
-    parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, recipe_codegen_rev(rdir, recipe)]
-    if recipe.get("generic"):
-        # recipe_rev (moteur + gabarit + ngpu_core) n'entre PAS dans la cle : une retouche du moteur ne doit pas refaire le codegen
-        # (~13 min). Elle reste verifiee dans build.ok (Build.ok) : elle ne relance que la compilation.
-        parts.append("generic")
+    # recipe_rev (moteur + gabarit + ngpu_core) n'entre PAS dans la cle : une retouche du moteur ne doit pas refaire le codegen
+    # (~13 min). Elle reste verifiee dans build.ok (Build.ok) : elle ne relance que la compilation. « generic » : valeur d'origine,
+    # gardee pour ne pas perimer les caches existants.
+    parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, recipe_codegen_rev(rdir, recipe), "generic"]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16], {
         "xex_image": info["sha256_image"], "runtime_codegen": rt_codegen, "runtime": rt_full, "xenosrecomp": xenosrecomp_id(),
         "codegen_rev": parts[-1]}
@@ -629,11 +618,8 @@ def extra_modules(game_dir, xex, image=None):
 # --------------------------------------------------------------------------------------------------
 
 class Build:
-    def __init__(self, source_arg, force=False, stages=None, jobs=None, container=None, generic=False):
+    def __init__(self, source_arg, force=False, stages=None, jobs=None, container=None):
         self.force = force
-        self.force_generic = generic or bool(os.environ.get("XD_GENERIC"))
-        self.mode = "recipe"
-        self.generic_reason = ""
         self.stages = stages or STAGES
         self.jobs = jobs
         self.container = container
@@ -646,37 +632,20 @@ class Build:
         os.makedirs(home, exist_ok=True)
         self.game_dir, self.xex, self.image = resolve_source(self.source_arg, os.path.join(home, "sources"))
         self.info = xex_header(self.xex)
-        recipe, rdir = load_recipe(self.info["title_id"])
         tmp = os.path.join(home, "tmp-identify")
         os.makedirs(tmp, exist_ok=True)
         info = identify(self.xex, tmp)
         shutil.rmtree(tmp, ignore_errors=True)
         info["image"] = None
         self.info = info
-        locked = match_xex(recipe, info) if recipe else None
-        if recipe is None:
-            self.generic_reason = f"pas de recette games/{self.info['title_id']}/"
-        elif not locked:
-            known = ", ".join(x["sha256_image"][:12] for x in recipe.get("xex", []))
-            self.generic_reason = (f"XEX {info['version']} (image {info['sha256_image'][:12]}) hors du verrou de la recette "
-                                   f"(connus : {known})")
-        elif self.force_generic:
-            self.generic_reason = "mode generique force (--generic / XD_GENERIC)"
-        if self.generic_reason:
-            self.mode = "generic"
-            recipe, rdir = load_recipe("_generic")
-            locked = None
-        elif locked.get("version") and locked["version"] != info["version"]:
-            raise RecipeError(f"version de l'en-tete {info['version']} differente de la recette {locked['version']}")
-        self.recipe, self.rdir = recipe, rdir
-        self.locked = locked
-        self.key, self.keyparts = cache_key(info, recipe, rdir)
-        if self.mode == "generic" and os.environ.get("XD_CACHE_KEY"):
-            # developpement du mode generique : garder le meme dossier de cache d'une revision des outils a l'autre (les etapes
-            # restent invalidees par leurs propres cachets) ; jamais utilise par le Dashboard
+        self.recipe, self.rdir = load_recipe(), GENERIC
+        self.key, self.keyparts = cache_key(info, self.recipe, self.rdir)
+        if os.environ.get("XD_CACHE_KEY"):
+            # developpement : garder le meme dossier de cache d'une revision des outils a l'autre (les etapes restent invalidees par
+            # leurs propres cachets) ; jamais utilise par le Dashboard
             self.key = os.environ["XD_CACHE_KEY"]
         self.cache = os.path.join(home, "games", info["title_id"], self.key)
-        self.name = recipe.get("name", info["title_id"]) if self.mode == "recipe" else f"Jeu {info['title_id']}"
+        self.name = f"Jeu {info['title_id']}"
         return True
 
     def stamp(self, name):
@@ -733,19 +702,19 @@ class Build:
             if ok.get("keyparts", {}).get("runtime") != runtime_id()[1]:   # runtime reconstruit : recompiler le jeu (pas de codegen)
                 log(f"reconstruction : runtime change ({ok.get('keyparts', {}).get('runtime')} -> {runtime_id()[1]})")
                 return False
-            if self.mode == "generic":    # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
-                missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
-                now = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
-                # nombre du dernier executable construit (build.ok), pas celui de shaders/ : une compilation interrompue apres la
-                # traduction laisserait croire que l'executable les contient ; repli : build.ok d'avant ce champ
-                was = ok["missing_added"] if "missing_added" in ok else self.missing_added()
-                if now != was:
-                    log(f"reconstruction : shaders manques {was} -> {now} ({missing})")
-                    return False
-                new_fn = set(read_user_functions(self.info["title_id"])) - set(ok.get("user_functions", []))
-                if new_fn:
-                    log(f"reconstruction : {len(new_fn)} fonction(s) a declarer au codegen (missing_functions.toml)")
-                    return False
+            # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
+            missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
+            now = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
+            # nombre du dernier executable construit (build.ok), pas celui de shaders/ : une compilation interrompue apres la
+            # traduction laisserait croire que l'executable les contient ; repli : build.ok d'avant ce champ
+            was = ok["missing_added"] if "missing_added" in ok else self.missing_added()
+            if now != was:
+                log(f"reconstruction : shaders manques {was} -> {now} ({missing})")
+                return False
+            new_fn = set(read_user_functions(self.info["title_id"])) - set(ok.get("user_functions", []))
+            if new_fn:
+                log(f"reconstruction : {len(new_fn)} fonction(s) a declarer au codegen (missing_functions.toml)")
+                return False
             return True
         except Exception as e:
             log(f"reconstruction : build.ok illisible ou cache incomplet ({e})")
@@ -755,7 +724,7 @@ class Build:
     def do_prepare(self, prog):
         b = self.recipe.get("build", {})
         need_disk, need_ram = b.get("min_disk_gb", 40), b.get("min_ram_gb", 16)
-        need_disk = float(os.environ.get("XD_MIN_DISK_GB", need_disk))   # abaisser pour un essai : la construction de Skate pese ~0,6 Go
+        need_disk = float(os.environ.get("XD_MIN_DISK_GB", need_disk))   # abaisser pour un essai
         os.makedirs(self.cache, exist_ok=True)
         fd = free_gb(self.cache)
         errs = []
@@ -805,7 +774,7 @@ class Build:
         os.makedirs(proj, exist_ok=True)
         r = self.recipe
         cg = r["codegen"]
-        # sources du jeu (hooks) : copiees depuis la recette (resynchronisees a chaque build)
+        # sources de l'hote et de la facade, copiees depuis la recette (resynchronisees a chaque build)
         sync_tree(os.path.join(self.rdir, "src"), os.path.join(proj, "src"))
         if os.path.isdir(os.path.join(self.rdir, "native")):
             sync_tree(os.path.join(self.rdir, "native"), os.path.join(proj, "native"))
@@ -814,26 +783,20 @@ class Build:
         gen = os.path.join(proj, "gen")
         os.makedirs(gen, exist_ok=True)
         name = cg["project"]
-        prof = {}
-        if self.mode == "generic":
-            self.scaffold_generic(proj, gen, name)
-        else:
-            prof = gen_d3d_profile(self.rdir, r, gen)
+        self.scaffold_generic(proj, gen, name)
         # mode titre (XAM recompile dans le processus du jeu) : sources de l'hote, table de dispatch deplacee
-        self.xam = False
-        if self.mode == "generic":
-            self.xam, why = xam_title_wanted()
-            if self.xam and not xam_libs_dir():
-                log(f"AVERTISSEMENT : XAM recompile voulu ({why}) mais libdash_xam.so introuvable (XD_XAM_LIBS) : le jeu demarrera "
-                    "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0)")
-            log(f"XAM 13604 recompile dans le processus du jeu : {'oui' if self.xam else 'non'} ({why})")
+        self.xam, why = xam_title_wanted()
+        if self.xam and not xam_libs_dir():
+            log(f"AVERTISSEMENT : XAM recompile voulu ({why}) mais libdash_xam.so introuvable (XD_XAM_LIBS) : le jeu demarrera "
+                "sans XAM et ses imports xam.xex seront REFUSES (construire dashboards/2.0.13604.0)")
+        log(f"XAM 13604 recompile dans le processus du jeu : {'oui' if self.xam else 'non'} ({why})")
         xam_dir = os.path.join(proj, "xam")
         if self.xam:
             sync_tree(os.path.join(self.rdir, "xam"), xam_dir)
         else:
             shutil.rmtree(xam_dir, ignore_errors=True)
         # manifeste Runtime
-        files = list(cg.get("files", [])) + (["functions.generated.toml"] if self.mode == "generic" else [])
+        files = list(cg.get("files", [])) + ["functions.generated.toml"]
         includes = ", ".join(f'"{n}"' for n in files)
         table = f"function_table_base = 0x{XAM_TITLE_TABLE_BASE:08X}\n" if self.xam else ""
         manifest = (f'[project]\nname = "{name}"\nsdk_version = "0.10.0"\ngame_root = "{self.game_dir}"\n\n'
@@ -851,15 +814,10 @@ class Build:
         if self.xam and os.environ.get("XD_XAM_DATA"):
             # dossier de donnees du Dashboard 13604 (flash, disque dur, partition systeme etendue) ; defaut du jeu sinon
             rt += f"xam_data_root = '{os.path.abspath(os.environ['XD_XAM_DATA'])}'\n"
-        if r.get("render", {}).get("mode") == "native":
-            # reglages d'execution propres au rendu natif (d3d_profile.toml [runtime]) : ils remplacent ceux de runtime.toml
-            for k, v in prof.get("runtime", {}).items():
-                rt = re.sub(rf"(?m)^{k}\s*=.*\n", "", rt)
-                rt += f"{k} = {toml_value(v)}\n"
         write_if_changed(os.path.join(proj, f"{name}.runtime.toml"), rt)
 
     def scaffold_generic(self, proj, gen, name):
-        """Mode generique : analyse D3D de l'image (d3d_match), profil et crochets generes ; refus net si non rendable nativement."""
+        """Analyse D3D de l'image (d3d_match), profil et crochets generes ; refus net si non rendable nativement."""
         imgdir = os.path.join(self.cache, "image")
         bins = [f for f in os.listdir(imgdir)] if os.path.isdir(imgdir) else []
         if not any(f.endswith(".bin") for f in bins):
@@ -935,16 +893,15 @@ class Build:
         name = self.recipe["codegen"]["project"]
         out = os.path.join(proj, self.recipe["codegen"]["out_directory"])
         rev = self.keyparts["codegen_rev"] + self.keyparts["runtime_codegen"]
-        if self.mode == "generic":
-            # ce qui change le code genere : la boucle, la decouverte, les fonctions crochetees/CRT/XAPI de l'analyse, les fonctions
-            # declarees a l'execution ; pas le noyau de rendu ni la facade (une retouche de ngpu_core ne refait pas le codegen)
-            rep_ = json.load(open(os.path.join(self.cache, "analysis.json")))
-            loop_rev = sha256_tree([(TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")])[:12]
-            rev = self.keyparts["runtime_codegen"] + loop_rev + hashlib.sha256(json.dumps(
-                [sorted(self.hooked_seeds()), sorted(self.crt_roles(rep_).items()), sorted(self.rtcrt_roles(rep_).items()),
-                 sorted(read_user_functions(self.info["title_id"]).items())]).encode()).hexdigest()[:12]
-            if getattr(self, "xam", False):
-                rev += f"t{XAM_TITLE_TABLE_BASE:08X}"   # table de dispatch deplacee (mode titre) : autre code genere
+        # ce qui change le code genere : la boucle, la decouverte, les fonctions crochetees/CRT/XAPI de l'analyse, les fonctions
+        # declarees a l'execution ; pas le noyau de rendu ni la facade (une retouche de ngpu_core ne refait pas le codegen)
+        rep_ = json.load(open(os.path.join(self.cache, "analysis.json")))
+        loop_rev = sha256_tree([(TOOLS, "codegen_loop.py"), (TOOLS, "func_discover.py")])[:12]
+        rev = self.keyparts["runtime_codegen"] + loop_rev + hashlib.sha256(json.dumps(
+            [sorted(self.hooked_seeds()), sorted(self.crt_roles(rep_).items()), sorted(self.rtcrt_roles(rep_).items()),
+             sorted(read_user_functions(self.info["title_id"]).items())]).encode()).hexdigest()[:12]
+        if getattr(self, "xam", False):
+            rev += f"t{XAM_TITLE_TABLE_BASE:08X}"   # table de dispatch deplacee (mode titre) : autre code genere
         if self.stamped("codegen", rev) and os.path.isfile(os.path.join(out, "sources.cmake")) and not self.force:
             log("codegen deja fait (cache)")
             return
@@ -954,38 +911,34 @@ class Build:
         passes = {"i": 0, "n": 1}   # compteur de passes du codegen : entre dans le pourcentage (jamais en dessous de l'estime au temps)
         prog.tick_fn = lambda: prog.sub(min(0.95, max((time.time() - t0) / est, passes["i"] / max(1, passes["n"]))), None)
         runtime_bin()
-        if self.mode == "generic":
-            img = d3d_match.Image(os.path.join(self.cache, "image", next(f for f in os.listdir(os.path.join(self.cache, "image"))
-                                                                          if f.endswith(".bin"))), xex=self.xex)
-            crt = self.crt_roles(rep_)
-            ldir = os.path.join(self.cache, "codegen_logs")
-            os.makedirs(ldir, exist_ok=True)
-            state = os.path.join(self.cache, "codegen_state.json")     # reprise : meme boucle, memes outils (sinon on repart de zero)
-            srev = os.path.join(self.cache, "codegen_state.rev")
-            if not (os.path.isfile(srev) and open(srev).read() == loop_rev) or self.force:
-                if os.path.isfile(state):
-                    os.remove(state)
-            open(srev, "w").write(loop_rev)
-            try:
-                stats = codegen_loop.run_loop(RUNTIME, xd_runtime.lib_dir(), proj, f"{name}_manifest.toml", out, f"{name}_init.cpp",
-                                              img, os.path.join(proj, "functions.generated.toml"), ldir, crt.get("setjmp"),
-                                              crt.get("longjmp"), log=log,
-                                              tick=lambda i, n: (passes.update(i=i, n=n),
-                                                 prog.sub(min(0.95, max((time.time() - t0) / est, i / max(1, n))),
-                                                          f"codegen, passe {i}/{n}")),
-                                              extra=read_user_functions(self.info["title_id"]), seeds=self.hooked_seeds(),
-                                              rtcrt=self.rtcrt_roles(rep_), state_path=state,
-                                              discover=not os.environ.get("XD_NO_DISCOVER"))
-            except codegen_loop.CodegenError as e:
-                raise RecipeError(f"codegen generique : {e}", details=getattr(e, "details", None))
-            json.dump(stats, open(os.path.join(self.cache, "codegen_stats.json"), "w"), indent=1)
-            shutil.copy(os.path.join(proj, "functions.generated.toml"), os.path.join(self.cache, "functions.final.toml"))
-            log(f"codegen generique : {stats['functions']} fonctions en {stats['iterations']} passes "
-                f"({stats['unresolved']} cibles, {stats['pointer']} par pointeur dont {stats['static']} par decouverte statique, "
-                f"{stats['continuations']} continuations, {stats['static_dropped']} candidats rejetes)")
-        else:
-            run_logged([RUNTIME, "--force", "codegen", f"{name}_manifest.toml"], os.path.join(self.cache, "codegen.log"),
-                       cwd=proj)
+        img = d3d_match.Image(os.path.join(self.cache, "image", next(f for f in os.listdir(os.path.join(self.cache, "image"))
+                                                                      if f.endswith(".bin"))), xex=self.xex)
+        crt = self.crt_roles(rep_)
+        ldir = os.path.join(self.cache, "codegen_logs")
+        os.makedirs(ldir, exist_ok=True)
+        state = os.path.join(self.cache, "codegen_state.json")     # reprise : meme boucle, memes outils (sinon on repart de zero)
+        srev = os.path.join(self.cache, "codegen_state.rev")
+        if not (os.path.isfile(srev) and open(srev).read() == loop_rev) or self.force:
+            if os.path.isfile(state):
+                os.remove(state)
+        open(srev, "w").write(loop_rev)
+        try:
+            stats = codegen_loop.run_loop(RUNTIME, xd_runtime.lib_dir(), proj, f"{name}_manifest.toml", out, f"{name}_init.cpp",
+                                          img, os.path.join(proj, "functions.generated.toml"), ldir, crt.get("setjmp"),
+                                          crt.get("longjmp"), log=log,
+                                          tick=lambda i, n: (passes.update(i=i, n=n),
+                                             prog.sub(min(0.95, max((time.time() - t0) / est, i / max(1, n))),
+                                                      f"codegen, passe {i}/{n}")),
+                                          extra=read_user_functions(self.info["title_id"]), seeds=self.hooked_seeds(),
+                                          rtcrt=self.rtcrt_roles(rep_), state_path=state,
+                                          discover=not os.environ.get("XD_NO_DISCOVER"))
+        except codegen_loop.CodegenError as e:
+            raise RecipeError(f"codegen : {e}", details=getattr(e, "details", None))
+        json.dump(stats, open(os.path.join(self.cache, "codegen_stats.json"), "w"), indent=1)
+        shutil.copy(os.path.join(proj, "functions.generated.toml"), os.path.join(self.cache, "functions.final.toml"))
+        log(f"codegen : {stats['functions']} fonctions en {stats['iterations']} passes "
+            f"({stats['unresolved']} cibles, {stats['pointer']} par pointeur dont {stats['static']} par decouverte statique, "
+            f"{stats['continuations']} continuations, {stats['static_dropped']} candidats rejetes)")
         if not os.path.isfile(os.path.join(out, "sources.cmake")):
             raise RecipeError("codegen : sources.cmake absent")
         self.set_stamp("codegen", rev)
@@ -998,48 +951,11 @@ class Build:
         if self.stamped("shaders", rev) and os.path.isfile(os.path.join(sh, "shader_cache.cpp")) and not self.force:
             log("cache de shaders deja fait")
             return
-        s = self.recipe.get("shaders")
-        if not s:
-            return
-        if self.mode == "generic":
-            return self.do_shaders_generic(prog, proj, sh)
-        shutil.rmtree(sh, ignore_errors=True)
-        os.makedirs(sh)
-        t0 = time.time()
-        est = self.recipe.get("build", {}).get("estimate_minutes", {}).get("shaders", 4) * 60
-        prog.tick_fn = lambda: prog.sub(min(0.95, (time.time() - t0) / est), None)   # a l'estime : les outils ne disent rien
-        lp = os.path.join(self.cache, "shaders.log")
-        py = [sys.executable, "-I"]
-        tools = os.path.join(self.rdir, "tools")
-        inp = os.path.join(sh, "input")
-        os.makedirs(inp)
-        # 1. conteneurs des archives du jeu (decompresses, jamais versionnes)
-        prog.update(message="recolte des shaders dans les archives du jeu")
-        harvested = os.path.join(sh, "harvest")
-        run_logged(py + [os.path.join(tools, s["harvest"]), os.path.join(self.game_dir, s["archives"]), harvested], lp)
-        for f in os.listdir(harvested):
-            if f.endswith(".bin"):
-                shutil.copy(os.path.join(harvested, f), inp)
-        # 2. shaders compiles dans l'executable (lus dans l'image decodee)
-        prog.update(message="shaders de l'executable")
-        img = os.path.join(sh, "image")
-        run_logged([runtime_bin(), "dump-xex", self.xex, img], lp)
-        run_logged(py + [os.path.join(tools, s["image_shaders"]), img, inp], lp)
-        # 3. XenosRecomp
-        prog.update(message="XenosRecomp (SPIR-V)")
-        env = xenosrecomp_env()
-        run_logged([XENOSRECOMP, inp, os.path.join(sh, "shader_cache.cpp"),
-                    os.path.join(XENOSRECOMP_DIR, "XenosRecomp", "shader_common.h")], lp, env=env)
-        n = len(re.findall(r"(?m)^\t\{ 0x", open(os.path.join(sh, "shader_cache.cpp")).read()))
-        log(f"{n} shaders dans le cache")
-        json.dump({"shaders": n}, open(os.path.join(sh, "info.json"), "w"))
-        shutil.rmtree(inp, ignore_errors=True)
-        shutil.rmtree(harvested, ignore_errors=True)
-        shutil.rmtree(img, ignore_errors=True)
-        self.set_stamp("shaders", rev)
+        if self.recipe.get("shaders"):
+            self.do_shaders_generic(prog, proj, sh)
 
     def do_shaders_generic(self, prog, proj, sh):
-        """Recolte generique (balayage des fichiers du jeu et de l'image) + shaders manques d'une partie precedente."""
+        """Recolte (balayage des fichiers du jeu et de l'image) + shaders manques d'une partie precedente."""
         missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
         try:
@@ -1146,8 +1062,7 @@ class Build:
         # priorite basse : le Deck (Dashboard ouvert pendant la compilation) reste reactif ; sans effet quand la machine est libre
         if shutil.which("nice"):
             build_cmd = ["nice", "-n", "15"] + build_cmd
-        if self.mode == "generic":
-            build_cmd += ["--", "-k", "0"]     # toutes les erreurs d'un coup (ninja s'arrete sinon au premier fichier en echec)
+        build_cmd += ["--", "-k", "0"]     # toutes les erreurs d'un coup (ninja s'arrete sinon au premier fichier en echec)
         started = os.path.getsize(lp)     # le journal est cumule : seule la sortie de cette construction decrit son echec
         rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
         for _ in range(2):      # compilateur tue sans erreur de source (memoire : Skate, 19/12) : le reste seul, avec moins de taches
@@ -1159,14 +1074,12 @@ class Build:
             build_cmd[build_cmd.index("-j") + 1] = str(jobs)
             started = os.path.getsize(lp)
             rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
-        if rc != 0 and self.mode != "generic":
-            raise build_error(build_cmd, rc, log_since(lp, started), lp)
-        # Mode generique : « use of undeclared identifier 'sub_XXXXXXXX' » = le codegen a emis un appel (branchement inconditionnel
+        # « use of undeclared identifier 'sub_XXXXXXXX' » = le codegen a emis un appel (branchement inconditionnel
         # vers un second point d'entree, Kinect Adventures! 0x82B33308) sans declarer la fonction. L'adresse devient une fonction
         # utilisateur, le codegen est refait (la boucle reprend son etat : une passe) puis la compilation reprend.
         repairs = 0
         patched = set()
-        while rc != 0 and self.mode == "generic" and repairs < 4:
+        while rc != 0 and repairs < 4:
             text = open(lp, errors="replace").read()
             hits = re.findall(r"(/\S*?generated/default)/xdgame_recomp\.(\d+)\.cpp:\d+:\d+: error: use of undeclared identifier '(sub_[0-9A-F]{8})'", text)
             if not hits:
@@ -1200,7 +1113,7 @@ class Build:
             run_logged(["cmake", "-S", proj, "-B", bdir], lp)
             started = os.path.getsize(lp)
             rc = run_logged(build_cmd, lp, on_line=on_line, check=False)
-        if rc != 0:   # mode generique : imports du XEX sans implementation (ordinaux inconnus) -> stubs generes, puis 2e passe
+        if rc != 0:   # imports du XEX sans implementation (ordinaux inconnus) -> stubs generes, puis 2e passe
             text = open(lp, errors="replace").read()
             undef = sorted(set(re.findall(r"undefined (?:reference to|symbol:) [`']?(sub_[0-9A-F]{8})", text)))
             if not undef:
@@ -1233,8 +1146,7 @@ class Build:
                     shutil.copy(os.path.join(libs, f), bin_dir)
                     n += 1
             log(f"{n} modules de XAM recompiles copies depuis {libs}")
-        if self.mode == "generic":
-            copy_runtime_translator(bin_dir)
+        copy_runtime_translator(bin_dir)
         portable_bin(bin_dir)
 
     # -- orchestration
@@ -1277,10 +1189,9 @@ class Build:
         steps = [("identify", None), ("prepare", self.do_prepare), ("extract", self.do_extract),
                  ("scaffold", self.do_scaffold), ("codegen", self.do_codegen), ("shaders", self.do_shaders),
                  ("compile", self.do_compile)]
-        msgs = {"identify": f"XEX {info['title_id']} v{info['version']} " + ("reconnu" if self.mode == "recipe" else
-                                                                       "sans recette : mode generique (" + self.generic_reason + ")"),
+        msgs = {"identify": f"XEX {info['title_id']} v{info['version']}",
                 "prepare": "controles", "extract": "source du jeu",
-                "scaffold": "projet de la recette" if self.mode == "recipe" else "analyse D3D (motifs de code) et projet generique",
+                "scaffold": "analyse D3D (motifs de code) et projet",
                 "codegen": "recompilation du XEX en C++ (runtime codegen)",
                 "shaders": "cache de shaders (XenosRecomp)", "compile": "compilation native"}
         ahead = None
@@ -1301,7 +1212,7 @@ class Build:
             if self.stages == STAGES:
                 write_json(os.path.join(self.cache, "build.ok"), {
                     "title_id": info["title_id"], "name": self.name, "xex": info["sha256_image"], "version": info["version"], "key": self.key,
-                    "keyparts": self.keyparts, "recipe_rev": recipe_rev(self.rdir), "mode": self.mode, "seconds": self.t,
+                    "keyparts": self.keyparts, "recipe_rev": recipe_rev(self.rdir), "seconds": self.t,
                     "built": time.strftime("%F %T"), "game_dir": self.game_dir, "missing_added": self.missing_added(),
                     "change": change_level(),
                     "user_functions": sorted(read_user_functions(info["title_id"]))})
@@ -1361,20 +1272,19 @@ def prune_game_logs(logs_dir, runs=GAME_LOG_RUNS, budget=None):
 
 def launch_info(b):
     exe = b.recipe["codegen"]["project"]
-    if b.mode == "generic":     # avant la purge des journaux et avant b.ok()
-        try:
-            new = harvest_runtime_calls(b)
-            if new:
-                print(f"[recipe] fonctions manquees relevees en jeu : {', '.join(f'0x{a:08X}' for a in new[:8])} ({len(new)})",
-                      file=sys.stderr)
-        except (OSError, ValueError, KeyError) as e:    # stdout = JSON lu par le Dashboard
-            print(f"[recipe] releve des appels sans fonction ignore : {e}", file=sys.stderr)
+    try:    # avant la purge des journaux et avant b.ok()
+        new = harvest_runtime_calls(b)
+        if new:
+            print(f"[recipe] fonctions manquees relevees en jeu : {', '.join(f'0x{a:08X}' for a in new[:8])} ({len(new)})",
+                  file=sys.stderr)
+    except (OSError, ValueError, KeyError) as e:    # stdout = JSON lu par le Dashboard
+        print(f"[recipe] releve des appels sans fonction ignore : {e}", file=sys.stderr)
     try:
         prune_game_logs(os.path.join(b.cache, "bin", "logs"))
     except OSError as e:    # stdout = JSON lu par le Dashboard
         print(f"[recipe] purge des journaux du jeu ignoree : {e}", file=sys.stderr)
     out = {"title_id": b.info["title_id"], "name": b.name, "native": f"./{exe}",
-           "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok(), "mode": b.mode}
+           "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok()}
     previous = None if out["built"] else previous_build(b)
     if previous:    # le Dashboard propose « Recompiler » ou « Jouer sans recompiler »
         d, ok = previous
@@ -1382,7 +1292,7 @@ def launch_info(b):
         out.update(previous_cwd=os.path.join(d, "bin"), previous_limit=since >= CHANGES_LIMIT,
                    update_rev=f"{b.key}-{recipe_rev(b.rdir)}-{xenosrecomp_id()}",
                    changes_fr=changes_text(since, "fr"), changes_en=changes_text(since, "en"))
-    if b.mode == "generic" and not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
+    if not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
         # refus deja mesure pour cette image et ces signatures (analyse en cache) : pas de construction relancee a chaque
         # lancement (sinon boite de depart puis boite d'echec ~15 s apres) ; le Dashboard affiche le refus directement
         rep = read_json(analysis_cache_path(b.info["sha256_image"]))
@@ -1391,18 +1301,14 @@ def launch_info(b):
     return out
 
 
-def identify_report(source, force_generic=False):
-    """identify : TitleID, version, hachage, mode (recette/generique), XDK, fonctions D3D retrouvees ou manquantes, verdict."""
+def identify_report(source):
+    """identify : TitleID, version, hachage, XDK, fonctions D3D retrouvees ou manquantes, verdict."""
     home = data_home()
     game_dir, xex, image = resolve_source(source, os.path.join(home, "sources"))
     tmp = os.path.join(home, "tmp-identify")
     os.makedirs(tmp, exist_ok=True)
     info = identify(xex, tmp)
     decoded = info.pop("image", None)
-    recipe, rdir = load_recipe(info["title_id"])
-    info["recipe"] = bool(recipe)
-    info["match"] = bool(recipe and match_xex(recipe, info))
-    info["mode"] = "recipe" if info["match"] and not (force_generic or os.environ.get("XD_GENERIC")) else "generic"
     rep = analyze_xex(xex, decoded)
     shutil.rmtree(tmp, ignore_errors=True)
     info["xdk"] = rep["xdk"]
@@ -1411,22 +1317,16 @@ def identify_report(source, force_generic=False):
                    # lot B2 : disposition de l'ombre, roles facultatifs absents, sources des decalages (absents des analyses en cache anciennes)
                    "layout": rep.get("layout"), "optional_missing": rep.get("optional_missing", []),
                    "offset_sources": rep.get("offset_sources", {})}
-    if info["mode"] == "recipe":
-        info["supported"] = True    # la recette fait foi (rendu natif de la recette), meme si le matcher generique est moins sur
-        info["reason"] = ""
-        info["generic_supported"] = rep["supported"]
-        info["generic_reason"] = rep["reason"]
-    else:
-        info["supported"] = rep["supported"] or bool(rep.get("pm4_supported"))
-        info["reason"] = "" if info["supported"] else rep["reason"]
-        if rep.get("pm4_supported") and not rep["supported"]:
-            info["mode_note"] = "mode flux de commandes (PM4), experimental : " + rep["reason"]
+    info["supported"] = rep["supported"] or bool(rep.get("pm4_supported"))
+    info["reason"] = "" if info["supported"] else rep["reason"]
+    if rep.get("pm4_supported") and not rep["supported"]:
+        info["mode_note"] = "mode flux de commandes (PM4), experimental : " + rep["reason"]
     try:
         info["extra_modules"] = extra_modules(game_dir, xex, image)
     except CONTAINER_ERRORS as e:
         raise RecipeError(f"lecture de {image} impossible : {e}")
     if info["extra_modules"]:
-        info["note"] = "XEX secondaires/DLL presents : non recompiles par le mode generique"
+        info["note"] = "XEX secondaires/DLL presents : non recompiles"
     return info
 
 
@@ -1456,11 +1356,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("identify")
     a.add_argument("source")
-    a.add_argument("--generic", action="store_true", help="ignore la recette games/<TitleID>/")
     for n in ("build", "status", "launch-info"):
         s = sub.add_parser(n)
         s.add_argument("source")
-        s.add_argument("--generic", action="store_true", help="ignore la recette games/<TitleID>/ (mode generique)")
         if n == "build":
             s.add_argument("--force", action="store_true")
             s.add_argument("--stages", default="")
@@ -1475,19 +1373,19 @@ def main():
             clean(args.title_id, args.all)
             return 0
         if args.cmd == "identify":
-            print(json.dumps(identify_report(args.source, args.generic), indent=1))
+            print(json.dumps(identify_report(args.source), indent=1))
             return 0
         if args.cmd == "build":
             ensure_engine()     # avant la cle du cache : elle depend du runtime et de XenosRecomp
         b = Build(args.source, force=getattr(args, "force", False),
                   stages=[s for s in getattr(args, "stages", "").split(",") if s] or None,
-                  jobs=getattr(args, "jobs", None), container=getattr(args, "container", False), generic=args.generic)
+                  jobs=getattr(args, "jobs", None), container=getattr(args, "container", False))
         if args.cmd == "build":
             b.run()
             return 0
         b.do_identify()
         if args.cmd == "status":
-            print(json.dumps({"cache": b.cache, "built": b.ok(), "key": b.key, "mode": b.mode}, indent=1))
+            print(json.dumps({"cache": b.cache, "built": b.ok(), "key": b.key}, indent=1))
         else:
             print(json.dumps(launch_info(b)))
         return 0

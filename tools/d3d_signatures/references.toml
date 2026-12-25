@@ -1,7 +1,7 @@
 # References des signatures D3D : adresses (invitees) de fonctions connues dans des XEX dont la XDK est identifiee, et valeurs
 # attendues des champs lus. Aucune octet de code : `d3d_match.py learn` en tire les masques (tools/d3d_signatures/*.json).
 # `cible` : image d'ou viennent les adresses (nom de tools/cibles.py : TitleID ou module@version), pour tools/d3d_bench.py et `xd desasm`.
-# Les adresses viennent de games/45410813/d3d_profile.toml (Skate) et de native_gpu/src/front6770.cpp (Dashboard 6770).
+# Les adresses viennent du profil de l'ancienne recette de Skate (git 284759cb:games/45410813/d3d_profile.toml) et de native_gpu/src/front6770.cpp (Dashboard 6770).
 
 [skate-5632]
 cible = "45410813"

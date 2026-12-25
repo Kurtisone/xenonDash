@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""games/_generic/tools/scan_shaders.py : paquets `.pak` à entrées `LZX!` et paquets UE3 `.xxx` (flux construits à la main, sans donnée de jeu)."""
+"""games/_generic/tools/scan_shaders.py : paquets `.pak` à entrées `LZX!`, archives BIG/RefPack et paquets UE3 `.xxx` (flux construits à la main, sans donnée de jeu)."""
 import contextlib
 import importlib.util
 import io
@@ -62,6 +62,46 @@ class TestPak(unittest.TestCase):
         buf[-3] ^= 0xFF
         list(ss.pak_entries(bytes(buf)))    # pas d'exception : entrée ignorée ou décodée
         self.assertEqual(list(ss.pak_entries(pak([(4, b"pas LZX", 7)]))), [])
+
+
+def refpack_litteraux(donnees):
+    """Flux RefPack fait de litteraux seuls (commandes 0xE0..0xFB puis fin 0xFC..0xFF)."""
+    out, i = bytearray(b"\x10\xfb" + len(donnees).to_bytes(3, "big")), 0
+    while len(donnees) - i >= 4:
+        n = min(112, (len(donnees) - i) & ~3)
+        out += bytes((0xE0 + (n - 4) // 4,)) + donnees[i:i + n]
+        i += n
+    return bytes(out) + bytes((0xFC + len(donnees) - i,)) + donnees[i:]
+
+
+def big(entrees, magie=b"BIG4"):
+    index_taille = 16 + sum(9 + len(str(i)) for i in range(len(entrees)))
+    index, corps = b"", b""
+    for i, e in enumerate(entrees):
+        index += struct.pack(">II", index_taille + len(corps), len(e)) + str(i).encode() + b"\0"
+        corps += e
+    return magie + struct.pack(">III", index_taille + len(corps), len(entrees), index_taille) + index + corps
+
+
+class TestBig(unittest.TestCase):
+    def test_copies(self):
+        # 4 litteraux `abcd` (0xE0), copie courte de 6 octets a la distance 4 puis de 5 a la distance 1, fin
+        flux = b"\x10\xfb" + (15).to_bytes(3, "big") + b"\xe0abcd" + bytes((0x0C, 3)) + bytes((0x08, 0)) + b"\xfc"
+        self.assertEqual(ss.refpack_decode(flux), b"abcdabcdab" + b"bbbbb")
+        for donnees in (b"", b"ab", bytes(range(250))):
+            self.assertEqual(ss.refpack_decode(refpack_litteraux(donnees)), donnees)
+
+    def test_entrees(self):
+        a = bytes(range(200))
+        for magie in ss.BIG_MAGICS:
+            self.assertEqual(list(ss.big_entries(big([refpack_litteraux(a), b"en clair"], magie))), [a])
+
+    def test_pas_une_archive_ou_corrompue(self):
+        self.assertEqual(list(ss.big_entries(b"autre chose, sans magie")), [])
+        self.assertEqual(list(ss.big_entries(big([b"\x10\xfb\x00\x00\x09\x00\x50"]))), [])    # copie avant le debut : entree ignoree
+        archive = big([refpack_litteraux(b"abcdefgh")])
+        for coupe in (17, 30, len(archive) - 3):
+            list(ss.big_entries(archive[:coupe]))    # pas d'exception
 
 
 def conteneur_factice(n):
