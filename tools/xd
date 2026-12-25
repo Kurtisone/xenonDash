@@ -494,6 +494,11 @@ def c_png(a):
     sh([sys.executable, os.path.join(ICI, "ppm2png.py"), a.entree, a.sortie])
 
 
+def c_exports(a):
+    cmd = [sys.executable, os.path.join(ICI, "exports.py"), *a.chemins] + (["--tous"] if a.tous else [])
+    sys.exit(subprocess.run(cmd).returncode)
+
+
 def lecture():
     sys.path.insert(0, ICI)
     import lecture as l
@@ -933,6 +938,9 @@ def main():
     p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
     p.add_argument("--appimage", nargs="?", const="auto", help="teste l'AppImage construite (--no-fullscreen --checklist, journal, enregistrement ; copie des données de ~/.local/share/xenondash) au lieu de dash ; f = chemin (défaut : out/appimage puis ~/XenonDash)")
     p.add_argument("--installe", action="store_true", help="télécharge weston + pulseaudio dans ~/.cache/xenondash/radv (automatique au premier lancement) puis quitte")
+    p = cmd("exports", c_exports, "appels des stubs et du XAM HLE (lancement avec --env RT_EXPORT_STATS=<dossier>)")
+    p.add_argument("chemins", nargs="+", help="dossier des exports-<pid>.bin, ou fichiers")
+    p.add_argument("--tous", action="store_true", help="liste aussi les exports du noyau")
     p = cmd("png", c_png, "PPM (ou XWD) vers PNG")
     p.add_argument("entree")
     p.add_argument("sortie")

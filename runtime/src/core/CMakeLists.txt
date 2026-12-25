@@ -9,6 +9,7 @@ add_library(rtcore OBJECT
     clock.cpp
     cvar.cpp
     exception_handler.cpp
+    export_stats.cpp
     filesystem.cpp
     filesystem_wildcard.cpp
     guest_presence.cpp

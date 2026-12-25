@@ -17,6 +17,7 @@
 
 #include <fmt/format.h>
 
+#include <runtime/export_stats.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 #include <runtime/ppc/function.h>
@@ -58,12 +59,14 @@
 #define RT_STUB_LOG(subroutine, msg)               \
   extern "C" RT_FUNC(subroutine) {                 \
     (void)base;                                     \
+    RT_EXPORT_COUNT(subroutine, 's');               \
     RTKRNL_WARN("{} STUB - {}", #subroutine, msg); \
   }
 
 #define RT_STUB_RETURN(subroutine, value)                                                \
   extern "C" RT_FUNC(subroutine) {                                                       \
     (void)base;                                                                           \
+    RT_EXPORT_COUNT(subroutine, 's');                                                     \
     const auto rt_stub_value_ = (value); /* évaluée une fois (amont 15e5db88) */         \
     RTKRNL_WARN("{} STUB - returning {:#x}", #subroutine,                                \
                  static_cast<uint32_t>(rt_stub_value_));                                 \
@@ -79,8 +82,11 @@
   static runtime::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 
 // Export: hook + register in global registry for kernel ordinal lookup.
-#define RT_EXPORT(name, function) \
-  RT_HOOK(name, function)         \
+#define RT_EXPORT(name, function)                              \
+  extern "C" RT_FUNC(name) {                                   \
+    RT_EXPORT_COUNT(name, 'e');                                \
+    runtime::ppc::HostToGuestFunction<function>(ctx, base);    \
+  }                                                            \
   static runtime::ppc::detail::PPCFuncRegistrar _ppc_reg_##name(#name, &name);
 
 #define RT_EXPORT_STUB(name) \
