@@ -16,7 +16,7 @@
 [[maybe_unused]] static const bool g_xam_defaults = [] {
   setenv("DASH_XAM_MODULE", "2", 0);
   setenv("DASH_PROFILE_MODE", "xam", 0);
-  // Éditeur d'avatar chargé en processus (DASH_TITLE_SWAP=1) : ses imports propres sont servis par XAM recompilé, comme dans l'exécutable
+  // Éditeur d'avatar chargé en processus (swap de titre, actif par défaut) : ses imports propres sont servis par XAM recompilé, comme dans l'exécutable
   // avatar (dashboards/2.0.13604.0/avatar/src/main.cpp). La liste n'est lue qu'au chargement de XAM, donc posée dès le démarrage.
   if (dash::titleswap::Enabled()) {
     std::string list =

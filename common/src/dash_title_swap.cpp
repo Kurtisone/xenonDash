@@ -7,12 +7,15 @@
 
 #include <filesystem>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
@@ -24,6 +27,10 @@
 #include "dash_launch.h"
 #include "dash_xam_redirect.h"
 #include "kernel_audio_guard.h"
+
+namespace dash::media {
+void ReleaseTitle() __attribute__((weak));  // dash_media_player.cpp (13604 seul) : arrête la lecture en cours
+}  // namespace dash::media
 
 namespace ngpu {
 // Façade de rendu du titre (native_gpu) ; faible : les variantes sans rendu natif lient common sans elle.
@@ -120,8 +127,19 @@ void Swap(runtime::system::KernelState* ks, Title next) {
   // XAM et hud (Partition1) restent : ils appartiennent à la console, pas au titre.
   {
     auto current = ks->GetExecutableModule();
-    for (auto& m : ks->UserModulesSnapshot()) {
-      if (m.get() == current.get() || m->path().find("SystemExtPartition") == std::string::npos) continue;
+    auto modules = ks->UserModulesSnapshot();
+    std::erase_if(modules, [&](const auto& m) { return m.get() == current.get() || m->path().find("SystemExtPartition") == std::string::npos; });
+    // Ce que l'hôte garde pour le titre (rappels à une adresse de ses images) est libéré avant que leur code disparaisse.
+    std::vector<std::pair<uint32_t, uint32_t>> images{{current->xex_module()->base_address(), current->xex_module()->image_size()}};
+    for (const auto& m : modules) images.emplace_back(m->xex_module()->base_address(), m->xex_module()->image_size());
+    const Owned owned = [&images](uint32_t a) {
+      return std::any_of(images.begin(), images.end(), [a](const auto& i) { return a - i.first < i.second; });
+    };
+    uint8_t* base = ks->memory()->virtual_membase();
+    if (dash::media::ReleaseTitle) dash::media::ReleaseTitle();
+    dash::kinect_hle::ReleaseTitleRegistrations(base, owned);
+    dash::timers::ReleaseTitleTimers(base, owned);
+    for (auto& m : modules) {
       RTLOG_INFO("[titre] module du titre déchargé : {}", m->name());
       ks->UnloadUserModule(m, false);
     }
@@ -182,7 +200,7 @@ void Swap(runtime::system::KernelState* ks, Title next) {
 bool Enabled() {
   static const bool on = [] {
     const char* e = std::getenv("DASH_TITLE_SWAP");
-    return e && *e && *e != '0';  // DASH_TITLE_SWAP=0 = coupé (il l'activait : variable seulement testée présente)
+    return !e || *e != '0';  // actif par défaut ; DASH_TITLE_SWAP=0 : éditeur dans un processus séparé
   }();
   return on;
 }
@@ -192,6 +210,7 @@ Title Current() { return g_current.load(); }
 bool EditorAvailable() {
   std::error_code ec;
   auto* runtime = runtime::Runtime::instance();
+  // Un jeu (mode titre) lie ce code mais n'a pas AvatarEditor.xex sous ses données : il n'est jamais remplacé par l'éditeur.
   const auto lib = SelfDir() / kEditorLib;
   const bool lib_ok = std::filesystem::exists(lib, ec);
   const auto xex = runtime ? runtime->game_data_root() / "SystemExtPartition" / "20352400" / "AvatarEditor.xex" : std::filesystem::path();

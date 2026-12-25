@@ -4,7 +4,7 @@
 usage: gen_title_xam_imports.py <code généré du jeu> <sortie.cpp>
        gen_title_xam_imports.py <code généré de dash.xex> <sortie.cpp> --dashboard <liste HLE> [--aussi <code généré>...]
 
---aussi : autres titres chargés dans le même processus (éditeur d'avatar sous DASH_TITLE_SWAP=1) ; leurs imports sont routés avec
+--aussi : autres titres chargés dans le même processus (éditeur d'avatar sous swap de titre) ; leurs imports sont routés avec
 ceux de dash.xex, sinon ils restent au HLE du runtime (le chargeur résout les imports du module dans l'exécutable).
 
 Avec --dashboard (mode profil XAM : dash.xex et l'éditeur d'avatar, docs/xam_recompile.md) : même routage, par CallDashImport, sauf les imports dont le nom

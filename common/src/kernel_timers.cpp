@@ -32,6 +32,10 @@
 #include <runtime/thread.h>
 #include <runtime/types.h>
 
+#include <cstring>
+
+#include "dash_title_swap.h"
+
 extern "C" RT_FUNC(__imp__KeInsertQueueDpc);
 
 namespace {
@@ -44,7 +48,11 @@ X_KTIMER* TimerAt(uint8_t* base, uint32_t guest) { return reinterpret_cast<X_KTI
 
 // Minuteries hôtes des DPC, par KTIMER invité.
 std::mutex g_dpc_mutex;
-std::map<uint32_t, std::unique_ptr<runtime::thread::Timer>> g_dpc_timers;
+struct DpcTimer {
+  std::unique_ptr<runtime::thread::Timer> timer;
+  uint32_t dpc = 0;
+};
+std::map<uint32_t, DpcTimer> g_dpc_timers;
 
 void QueueTimerDpc(uint8_t* base, uint32_t dpc) {
   const uint64_t now = runtime::chrono::Clock::QueryGuestSystemTime();
@@ -58,14 +66,16 @@ void QueueTimerDpc(uint8_t* base, uint32_t dpc) {
 void CancelTimerDpc(uint32_t ktimer) {
   std::lock_guard<std::mutex> lock(g_dpc_mutex);
   auto it = g_dpc_timers.find(ktimer);
-  if (it != g_dpc_timers.end()) it->second->Cancel();
+  if (it != g_dpc_timers.end()) it->second.timer->Cancel();
 }
 
 void ArmTimerDpc(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t period_ms, uint32_t dpc) {
   using runtime::chrono::WinSystemClock;
   using runtime::chrono::XSystemClock;
   std::lock_guard<std::mutex> lock(g_dpc_mutex);
-  auto& timer = g_dpc_timers[ktimer];
+  auto& entry = g_dpc_timers[ktimer];
+  entry.dpc = dpc;
+  auto& timer = entry.timer;
   if (!timer) timer = runtime::thread::Timer::CreateSynchronizationTimer();
   timer->Cancel();
   WinSystemClock::time_point due_tp;
@@ -103,6 +113,20 @@ uint32_t SetTimer(uint8_t* base, uint32_t ktimer, int64_t due_time, uint32_t per
   if (dpc) ArmTimerDpc(base, ktimer, due_time, period_ms, dpc);
   t->header.inserted = 1;
   return was_set ? 1 : 0;
+}
+
+// Bascule de titre : un DPC dont la routine (+0xC du KDPC) est dans le titre lirait et exécuterait une mémoire rendue.
+void ReleaseTitleTimers(uint8_t* base, const dash::titleswap::Owned& owned) {
+  std::lock_guard<std::mutex> lock(g_dpc_mutex);
+  const size_t armed = g_dpc_timers.size();
+  const size_t n = std::erase_if(g_dpc_timers, [&](auto& e) {
+    uint32_t routine;
+    std::memcpy(&routine, base + e.second.dpc + 0xC, 4);
+    if (!owned(__builtin_bswap32(routine))) return false;
+    e.second.timer->Cancel();
+    return true;
+  });
+  RTLOG_INFO("[titre] minuteries à DPC du titre annulées : {} sur {}", n, armed);
 }
 
 }  // namespace dash::timers

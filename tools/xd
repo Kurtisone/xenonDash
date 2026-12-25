@@ -275,7 +275,7 @@ def c_build(a):
         sh([sys.executable, os.path.join(ICI, "regen_xam_modules.py")], cwd=DASH, dry=a.dry_run)
     cache = options_ccache()
     # titres système (exe `avatar` et `biometric`, embarqués par l'AppImage ; bibliothèque libdash_avatar.so du Dashboard pour
-    # DASH_TITLE_SWAP=1) : sans l'éditeur « Customize Avatar » retombe sur le MiniCreator (Deck 6/12). Leur code est généré AVANT le
+    # le swap de titre, par défaut) : sans l'éditeur « Customize Avatar » retombe sur le MiniCreator (Deck 6/12). Leur code est généré AVANT le
     # configure du Dashboard (cible dash_avatar).
     ext = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "xenondash", VERSION,
                        "SystemExtPartition", "20352400")   # données Dashboard de l'utilisateur (hors dépôt)

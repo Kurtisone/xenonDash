@@ -1,10 +1,17 @@
-// dash - remplacement du titre avec XAM résident (docs/xam_recompile.md « Title swap »). En chantier : n'agit que si DASH_TITLE_SWAP=1.
+// dash - remplacement du titre avec XAM résident (docs/xam_swap_reseau.md « Title swap »). Actif par défaut ; DASH_TITLE_SWAP=0 le coupe.
 // Un seul processus : noyau et XAM restent, le titre en cours est déchargé et l'autre chargé à sa place (comme la console : Dashboard
 // terminé pour lancer l'éditeur, puis rechargé à sa sortie). Titres : dash.xex (code dans l'exécutable) et AvatarEditor.xex
 // (libdash_avatar.so, dashboards/2.0.13604.0/src_avatar/), tous deux à la base 0x92000000.
 #pragma once
 
+#include <cstdint>
+#include <functional>
+
 namespace dash::titleswap {
+
+// Vrai si l'adresse invitée tombe dans l'image d'un module que la bascule décharge (titre et ses modules SystemExtPartition) :
+// un rappel à cette adresse, gardé côté hôte, doit être oublié avant le déchargement (docs/xam_swap_reseau.md « Title swap »).
+using Owned = std::function<bool(uint32_t)>;
 
 enum class Title { Dashboard, AvatarEditor };
 
@@ -20,3 +27,11 @@ bool EditorAvailable();
 [[noreturn]] void SwitchTo(Title next);
 
 }  // namespace dash::titleswap
+
+// Enregistrements d'un titre tenus côté hôte, libérés à la bascule (fils du titre déjà arrêtés, images encore chargées).
+namespace dash::kinect_hle {
+void ReleaseTitleRegistrations(uint8_t* base, const dash::titleswap::Owned& owned);  // kernel_kinect.cpp
+}
+namespace dash::timers {
+void ReleaseTitleTimers(uint8_t* base, const dash::titleswap::Owned& owned);  // kernel_timers.cpp
+}

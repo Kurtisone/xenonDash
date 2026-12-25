@@ -179,7 +179,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(XD_DASH_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/dash_xam_imports.cpp)
 file(GLOB XD_DASH_GENERATED CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.cpp
      ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.h)
-# Éditeur d'avatar chargé dans le processus (DASH_TITLE_SWAP=1) : ses imports sont routés avec ceux de dash.xex.
+# Éditeur d'avatar chargé dans le processus (swap de titre, par défaut) : ses imports sont routés avec ceux de dash.xex.
 set(XD_AVATAR_GEN ${CMAKE_CURRENT_SOURCE_DIR}/avatar/generated/avatar)
 set(XD_AVATAR_ROUTE)
 set(XD_AVATAR_ROUTE_DEPENDS)
@@ -229,7 +229,7 @@ runtime_setup_target(dash)
 xd_runtime_beside(dash)
 
 # Éditeur d'avatar recompilé comme module (cible dash_avatar) : chargé à la place de dash.xex par le swap de titre
-# (common/src/dash_title_swap.cpp, DASH_TITLE_SWAP=1). Code = celui du projet avatar/ (`runtime codegen avatar_manifest.toml`, fait par
+# (common/src/dash_title_swap.cpp, par défaut). Code = celui du projet avatar/ (`runtime codegen avatar_manifest.toml`, fait par
 # tools/xd build avant ce configure) ; façade D3D = native_gpu profil avatar13604 liée dans la bibliothèque. -Bsymbolic : les symboles
 # sub_92xxxxxx de l'éditeur et ceux de dash.xex (même base 0x92000000) portent les mêmes noms ; chacun doit se lier à son propre code.
 if(TARGET xenondash_native_gpu_avatar)

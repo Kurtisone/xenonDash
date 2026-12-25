@@ -467,6 +467,17 @@ uint32_t GetInfo(uint8_t* base, uint32_t self, uint32_t out) {
 }
 
 }  // namespace
+
+// Bascule de titre : la session vit dans les objets du Dashboard (device, page), le fil de lecture les appellerait encore.
+void ReleaseTitle() {
+  uint32_t self = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_session) self = g_session->self;
+  }
+  if (self) StopSession(self, "changement de titre");
+}
+
 }  // namespace dash::media
 
 // Fiche d'un fichier (icone et metadonnees) : dash l'ouvre avec son resolveur de sources (sub_922966C0), qui ne connait ni EBML

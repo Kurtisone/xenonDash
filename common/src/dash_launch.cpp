@@ -1030,7 +1030,7 @@ void SetXamLaunchData(const std::vector<uint8_t>& data) {
 }
 
 bool LaunchAvatarEditor() {
-  // Un seul processus (DASH_TITLE_SWAP=1) : l'éditeur est chargé à la place du Dashboard, XAM et ses sessions restent résidents.
+  // Un seul processus (défaut ; DASH_TITLE_SWAP=0 le coupe) : l'éditeur est chargé à la place du Dashboard, XAM et ses sessions restent résidents.
   if (EditorInProcess()) {
     RTLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
     dash::titleswap::SwitchTo(dash::titleswap::Title::AvatarEditor);

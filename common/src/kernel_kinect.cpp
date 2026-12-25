@@ -59,6 +59,7 @@
 #include <runtime/system/xthread.h>
 
 #include "kernel_runtime_fn.h"
+#include "dash_title_swap.h"
 #include "dash_xam_runtime.h"
 #ifdef DASH_HAVE_LIBUSB
 #include "kinect/kinect_host.h"
@@ -690,6 +691,7 @@ void RegisterCallback(Dev d, uint32_t cb) {
 // Hypothèse : mots de profondeur = valeur brute de 11 bits (0..2047, 2047 = invalide), en grand-boutiste.
 struct StreamReq {
   uint32_t block = 0, cb = 0, buf = 0, len = 0, seq = 0;
+  uint32_t gen = 0;  // Streams::gen à la soumission
 };
 struct StreamDone {
   uint32_t block = 0, cb = 0, status = 0, nbytes = 0;
@@ -705,6 +707,7 @@ struct Streams {
   bool callbacks_set = false;
   bool want[2] = {false, false};
   bool stop_req = false;
+  uint32_t gen = 0;  // +1 à chaque bascule de titre : une image en cours de copie pour le titre parti n'est pas achevée
   std::atomic<uint32_t> delivered[2]{0, 0}, dropped[2]{0, 0};
 };
 Streams& ST() {
@@ -712,6 +715,10 @@ Streams& ST() {
   return *s;
 }
 constexpr uint32_t kDepthBytes = 0x96000u, kVideoBytes = 0x4B000u, kStatusCancelled = 0xC0000120u;
+
+// Tenu pendant tout appel d'un rappel invité enregistré par un titre (fils hôtes « Kinect stream » et « XAudio MEC », que la
+// bascule n'arrête pas) : ReleaseTitleRegistrations attend ainsi la fin de l'appel en cours avant que le module soit déchargé.
+std::timed_mutex g_dispatch;
 
 void CallGuest3(runtime::system::KernelState* ks, uint32_t cb, uint32_t r3, uint32_t r4, uint32_t r5) {
   auto* ts = runtime::exec::ThreadState::Get();
@@ -841,6 +848,7 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
   }
   if (status != 0) st.dropped[kind]++;
   std::lock_guard<std::mutex> l(st.mu);
+  if (r.gen != st.gen) return;
   st.done.push_back({r.block, r.cb, status, nbytes, kind});
   st.cv.notify_all();
 }
@@ -1186,14 +1194,12 @@ void StreamLoop(runtime::system::KernelState* ks) {
 #endif
   for (;;) {
     bool start[2] = {false, false}, stop = false;
-    std::deque<StreamDone> run;
     {
       std::unique_lock<std::mutex> l(st.mu);
       if (st.done.empty() && !st.stop_req && !MicWork()) st.cv.wait_for(l, std::chrono::milliseconds(250));
       for (int k = 0; k < 2; ++k) start[k] = st.want[k];
       stop = st.stop_req;
       st.stop_req = false;
-      run.swap(st.done);
     }
 #ifdef DASH_HAVE_LIBUSB
     Sensor& s = S();
@@ -1223,9 +1229,17 @@ void StreamLoop(runtime::system::KernelState* ks) {
       }
     }
 #endif
-    for (const auto& d : run) {
-      CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
-      if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
+    {
+      std::lock_guard<std::timed_mutex> dispatch(g_dispatch);
+      std::deque<StreamDone> run;
+      {
+        std::lock_guard<std::mutex> l(st.mu);
+        run.swap(st.done);
+      }
+      for (const auto& d : run) {
+        CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
+        if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
+      }
     }
     // Routine de capture audio déclarée à XAM 13604 (sub_818CBA98 : [81C06A70] = r3, horodatage, emplacements XVoiced) quand le flux des
     // micros démarre/s'arrête, comme le pilote audio de la console. Sans elle XamVoiceGetMicArrayStatus (ordinal 792, sub_818CBA60) rend 2
@@ -1243,6 +1257,7 @@ void StreamLoop(runtime::system::KernelState* ks) {
       }
     }
     for (;;) {  // trames de micro : bloc Mca 30 rempli puis rappel d'achèvement de XAM (rappel(bloc, 0))
+      std::lock_guard<std::timed_mutex> dispatch(g_dispatch);
       uint32_t b;
       MicFrame m;
       {
@@ -1486,6 +1501,7 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
     st.thread_started = true;
     set_cb = !st.callbacks_set;
     st.callbacks_set = true;
+    st.pend[kind].back().gen = st.gen;
   }
 #ifdef DASH_HAVE_LIBUSB
   if (set_cb && S().host) {
@@ -2017,6 +2033,7 @@ uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx) {
         const auto now = std::chrono::steady_clock::now();
         if (next < now - std::chrono::milliseconds(50)) next = now;  // retard (machine chargée) : pas de rattrapage en rafale
         std::this_thread::sleep_until(next);
+        std::lock_guard<std::timed_mutex> dispatch(g_dispatch);
         for (auto& c : g_mec)
           if (const uint32_t cb = c.cb.load()) CallGuest(ks, cb, c.ctx.load(), 0, "client MEC");
       }
@@ -2030,6 +2047,35 @@ uint32_t RegisterMecClient(uint32_t cb, uint32_t ctx) {
 
 void UnregisterMecClient(uint32_t h) {
   if (h >= 1 && h <= 4) g_mec[h - 1].cb = 0;
+}
+
+// Bascule de titre : la console arrête le titre et avec lui ses rappels ; ici ils sont gardés côté hôte (clients MEC de dashnui,
+// requêtes d'images en attente, rappels d'appareil). Ceux de XAM (hors des images déchargées) restent.
+void ReleaseTitleRegistrations(uint8_t* base, const dash::titleswap::Owned& owned) {
+  std::unique_lock<std::timed_mutex> dispatch(g_dispatch, std::chrono::seconds(2));
+  if (!dispatch) RTLOG_WARN("[kinect] bascule : rappel du titre toujours en cours après 2 s");
+  int mec = 0, images = 0, mics = 0, devices = 0;
+  for (auto& c : g_mec)
+    if (const uint32_t cb = c.cb.load(); cb && owned(cb)) {
+      c.cb = 0;
+      ++mec;
+    }
+  for (auto& c : S().cb)
+    if (const uint32_t cb = c.addr.load(); cb && owned(cb)) {
+      c.addr = 0;
+      ++devices;
+    }
+  Streams& st = ST();
+  std::lock_guard<std::mutex> l(st.mu);
+  ++st.gen;
+  for (int k = 0; k < 2; ++k) {
+    images += static_cast<int>(std::erase_if(st.pend[k], [&](const StreamReq& r) { return owned(r.cb); }));
+    st.want[k] = !st.pend[k].empty();
+  }
+  images += static_cast<int>(std::erase_if(st.done, [&](const StreamDone& d) { return owned(d.cb); }));
+  mics = static_cast<int>(std::erase_if(MI().pend, [&](uint32_t b) { return owned(R32(base, b + 16)); }));
+  RTLOG_INFO("[titre] Kinect : rappels du titre libérés : clients MEC {}, requêtes d'images {}, trames de micro {}, appareils {}", mec,
+              images, mics, devices);
 }
 
 uint32_t RenderDriverTic() {

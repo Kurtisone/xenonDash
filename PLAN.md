@@ -27,7 +27,7 @@ Goal: every XAM export served by recompiled `xam.xex`; every `xboxkrnl` export i
 - P-A ✓ 25/12: per-export counters, Dashboard suites + 5 games measured.
 - P-B ✓ 25/12 on bench: 0 stub touched (`xam_swap_reseau.md` « Coverage »). Stubs never reached stay `STUB`.
 - P-C ✓ 25/12: 0 HLE XAM call on Dashboard/games, `=hle` switches removed, Skate on the generic recipe (no per-game code). HLE XAM files kept: 6770/17559 run on them. ✗ Deck (launch data after Guide Kinect Tuner, `XamContentOpenFile` NUIPACK with sensor, network start).
-- P-D XAM resident (`DASH_TITLE_SWAP`, off by default): editor features, flag → default, then games (title handles closed). Precondition: 1 game end-to-end in bench.
+- P-D XAM resident: ✓ 25/12 editor in process by default (`xam_swap_reseau.md` « Title swap »). ✗ games in process (lib per title + facade profile, title handles closed). Precondition: 1 game end-to-end in bench (`e2e_jeux.sh` reads the old log path, needs an AppImage).
 
 ## Postponed
 

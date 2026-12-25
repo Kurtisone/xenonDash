@@ -88,7 +88,7 @@ bool LaunchBiometricSetup();
 // Dans un titre natif lancé par le superviseur (l'éditeur) : XamLoaderLaunchTitleEx(NULL) = retour au Dashboard (écrit la session,
 // quitte le processus).
 void SetChildMode(bool on);
-// Éditeur d'avatar chargé dans ce processus (DASH_TITLE_SWAP=1, common/src/dash_title_swap.cpp) plutôt que lancé comme exécutable.
+// Éditeur d'avatar chargé dans ce processus (défaut, common/src/dash_title_swap.cpp) plutôt que lancé comme exécutable.
 bool EditorInProcess();
 // Données de lancement du titre suivant (XamLoaderGetLaunchData) : posées dans le chargeur de XAM résident, sans fichier de session.
 void SetXamLaunchData(const std::vector<uint8_t>& data);
