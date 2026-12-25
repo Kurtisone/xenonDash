@@ -2,7 +2,10 @@
 """Produit le routage des imports `xam.xex` d'un jeu qui héberge XAM 13604 recompilé (mode titre, XD_XAM ; docs/jeux.md).
 
 usage: gen_title_xam_imports.py <code généré du jeu> <sortie.cpp>
-       gen_title_xam_imports.py <code généré de dash.xex> <sortie.cpp> --dashboard <liste HLE>
+       gen_title_xam_imports.py <code généré de dash.xex> <sortie.cpp> --dashboard <liste HLE> [--aussi <code généré>...]
+
+--aussi : autres titres chargés dans le même processus (éditeur d'avatar sous DASH_TITLE_SWAP=1) ; leurs imports sont routés avec
+ceux de dash.xex, sinon ils restent au HLE du runtime (le chargeur résout les imports du module dans l'exécutable).
 
 Avec --dashboard (mode profil XAM : dash.xex et l'éditeur d'avatar, docs/xam_recompile.md) : même routage, par CallDashImport, sauf les imports dont le nom
 correspond à une ligne de <liste HLE> (motifs fnmatch, commentaires `#`) : ceux-là restent au HLE du runtime.
@@ -31,7 +34,7 @@ def table(lib):
 def main():
     gen, out = sys.argv[1:3]
     dash = len(sys.argv) > 3 and sys.argv[3] == "--dashboard"
-    hle = []
+    hle, autres = [], []
     if dash:
         for line in open(sys.argv[4], encoding="utf-8"):
             line = line.split("#", 1)[0].strip()
@@ -39,9 +42,11 @@ def main():
                 hle.append(line)
     xam = table("xam")
     names = set()
-    for f in sorted(os.listdir(gen)):
-        if f.endswith((".cpp", ".h")):
-            names.update(re.findall(r"__imp__(\w+)", open(os.path.join(gen, f), errors="replace").read()))
+    autres = sys.argv[6:] if sys.argv[5:6] == ["--aussi"] else []
+    for d in [gen, *autres]:
+        for f in sorted(os.listdir(d)):
+            if f.endswith((".cpp", ".h")):
+                names.update(re.findall(r"__imp__(\w+)", open(os.path.join(d, f), errors="replace").read()))
     sel = sorted(n for n in names if n in xam and xam[n][1] == "kFunction")
     var = sorted(n for n in names if n in xam and xam[n][1] != "kFunction")
     kept = []
@@ -52,7 +57,7 @@ def main():
         kept = [n for n in sel if any(fnmatch.fnmatchcase(n, p) for p in hle)]
         sel = [n for n in sel if n not in kept]
         macro, call = "DASH_XAM_IMPORT", "CallDashImport"
-        title = (f"// Imports `xam.xex` de {os.path.basename(os.path.normpath(gen))} : routés vers XAM 13604 recompilé (mode profil XAM).\n"
+        title = (f"// Imports `xam.xex` de {', '.join(os.path.basename(os.path.normpath(d)) for d in [gen, *autres])} : routés vers XAM 13604 recompilé (mode profil XAM).\n"
                  f"// FICHIER PRODUIT par tools/gen_title_xam_imports.py --dashboard ({len(sel)} routés, {len(kept)} laissés au HLE) : "
                  "ne pas éditer.\n")
     else:

@@ -179,12 +179,21 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(XD_DASH_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/dash_xam_imports.cpp)
 file(GLOB XD_DASH_GENERATED CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.cpp
      ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*.h)
+# Éditeur d'avatar chargé dans le processus (DASH_TITLE_SWAP=1) : ses imports sont routés avec ceux de dash.xex.
+set(XD_AVATAR_GEN ${CMAKE_CURRENT_SOURCE_DIR}/avatar/generated/avatar)
+set(XD_AVATAR_ROUTE)
+set(XD_AVATAR_ROUTE_DEPENDS)
+if(EXISTS ${XD_AVATAR_GEN}/sources.cmake)
+    set(XD_AVATAR_ROUTE --aussi ${XD_AVATAR_GEN})
+    file(GLOB XD_AVATAR_ROUTE_DEPENDS CONFIGURE_DEPENDS ${XD_AVATAR_GEN}/*.cpp ${XD_AVATAR_GEN}/*.h)
+endif()
 add_custom_command(
     OUTPUT ${XD_DASH_IMPORTS}
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_title_xam_imports.py
             ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash ${XD_DASH_IMPORTS} --dashboard ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
+            ${XD_AVATAR_ROUTE}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_title_xam_imports.py ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
-            ${XD_DASH_GENERATED}
+            ${XD_DASH_GENERATED} ${XD_AVATAR_ROUTE_DEPENDS}
     VERBATIM)
 list(APPEND DASH_SOURCES ${XD_DASH_IMPORTS})
 
@@ -204,7 +213,6 @@ target_include_directories(dash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common
 set(NGPU_PROFILE 13604 CACHE STRING "Version du D3D invité (native_gpu/CMakeLists.txt)" FORCE)
 set(NGPU_HUD ON CACHE BOOL "Facade du HUD de XAM" FORCE)
 # Éditeur d'avatar en processus (swap de titre) : façade avatar13604 compilée pour libdash_avatar.so si son code est généré (avatar/).
-set(XD_AVATAR_GEN ${CMAKE_CURRENT_SOURCE_DIR}/avatar/generated/avatar)
 if(EXISTS ${XD_AVATAR_GEN}/sources.cmake)
     set(NGPU_AVATAR_MODULE ON CACHE BOOL "Façade avatar13604 pour libdash_avatar.so" FORCE)
 else()
