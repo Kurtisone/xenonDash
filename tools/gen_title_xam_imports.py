@@ -4,7 +4,7 @@
 usage: gen_title_xam_imports.py <code généré du jeu> <sortie.cpp>
        gen_title_xam_imports.py <code généré de dash.xex> <sortie.cpp> --dashboard <liste HLE>
 
-Avec --dashboard (mode profil XAM du Dashboard, docs/xam_recompile.md) : même routage, par CallDashImport, sauf les imports dont le nom
+Avec --dashboard (mode profil XAM : dash.xex et l'éditeur d'avatar, docs/xam_recompile.md) : même routage, par CallDashImport, sauf les imports dont le nom
 correspond à une ligne de <liste HLE> (motifs fnmatch, commentaires `#`) : ceux-là restent au HLE du runtime.
 
 Lit le code généré du jeu (`__imp__<Nom>`), garde les fonctions exportées par `xam.xex` (table d'exports du runtime, ordinaux de la
@@ -52,7 +52,7 @@ def main():
         kept = [n for n in sel if any(fnmatch.fnmatchcase(n, p) for p in hle)]
         sel = [n for n in sel if n not in kept]
         macro, call = "DASH_XAM_IMPORT", "CallDashImport"
-        title = ("// Imports `xam.xex` de dash.xex : routés vers XAM 13604 recompilé (mode profil XAM).\n"
+        title = (f"// Imports `xam.xex` de {os.path.basename(os.path.normpath(gen))} : routés vers XAM 13604 recompilé (mode profil XAM).\n"
                  f"// FICHIER PRODUIT par tools/gen_title_xam_imports.py --dashboard ({len(sel)} routés, {len(kept)} laissés au HLE) : "
                  "ne pas éditer.\n")
     else:

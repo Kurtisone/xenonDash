@@ -18,10 +18,24 @@ list(FILTER RUNTIME_ENTRYPOINT_GENERATED_SOURCES EXCLUDE REGEX "module_registry\
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../common xenondash_common)
 
+# Imports xam.xex de l'éditeur sans accroche de common/ : routage vers XAM recompilé, comme ceux de dash.xex. Sans lui ils restent au HLE
+# du runtime, qui écrit ailleurs que là où XAM lit (tenues et réglages du titre perdus au retour dans l'éditeur).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(XD_AVATAR_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/avatar_xam_imports.cpp)
+file(GLOB XD_AVATAR_GENERATED CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/generated/avatar/*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/generated/avatar/*.h)
+add_custom_command(
+    OUTPUT ${XD_AVATAR_IMPORTS}
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/gen_title_xam_imports.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/generated/avatar ${XD_AVATAR_IMPORTS} --dashboard ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/gen_title_xam_imports.py ${CMAKE_CURRENT_SOURCE_DIR}/xam_hle.txt
+            ${XD_AVATAR_GENERATED}
+    VERBATIM)
+
 # Sources partagées avec le Dashboard (sans rapport avec dash.xex : noyau vidéo, accroches de XAM, trace du HUD) ; pas dash_font_patch.cpp.
 set(DASH_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_executable(avatar
-    src/main.cpp src/module_registry.cpp
+    src/main.cpp src/module_registry.cpp ${XD_AVATAR_IMPORTS}
     ${DASH_SRC}/kernel_video_output.cpp ${DASH_SRC}/hud_d3d_trace.cpp ${DASH_SRC}/xam_neutralize.cpp)
 target_include_directories(avatar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(avatar PRIVATE xenondash_common)
