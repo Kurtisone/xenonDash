@@ -20,7 +20,7 @@
 - Native Kinect served (host driver, kernel HLE, `dashnui` 30 fps, Kinect Guide, Hub, Tuner recompiled) → `kinect.md` (index) and `kinect_*.md`. Kinect Adventures!: intro+copyright → `jeux.md`. Deck (glibc, libstdc++, sysroot, ACL) → `technique.md`.
 - Single repo, runtime in `runtime/` (✗ SDK submodule, `sdk/`, `XD_SDK`). UIs: Blades 1888-6770, NXE 7357-9199 (✗ ported), Kinect 12611-13604, Metro 14699-17559. `2.0.13604.0` = only Kinect version (avatar editor in `avatar/`) (`main.cpp`: `DASH_XAM_MODULE=2`, `DASH_PROFILE_MODE=xam`).
 - ⚠ Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
-- Top open: gesture → Hub ✓ replay 5/12 (`kinect_skeleton.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast: probably by design (`PLAN.md`). Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
+- Top open: gesture → Hub ✓ replay 5/12 (`kinect_skeleton.md` CAUSE 10), Deck to verify; profile of lone pad 2 missing from hub; « signed out » toast: probably by design (`xam_recompile.md` « Open »). Rest → `PLAN.md`. 17559: Clock crash w/ time-zone names (`technique.md` Versions).
 
 ## ⚠ Major traps (full list: `banc.md`)
 

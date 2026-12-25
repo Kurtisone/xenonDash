@@ -146,5 +146,6 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - Real `\Device\CdRom0`, media.
 - ✓ 7/12 `XexModule::ReadImage` no longer does `BaseHeap::Reset` (emptied images, function tables and aliases of already-loaded modules; overlaps undetected); aliases already freed by `DestroyFunctionTable`, image by `Unload`. Bench `--suite` OK, `[sys] clamping alignment base=92EA8000` ×2 unchanged. ✓ 22/12 load on an occupied base refused before any write (`AllocateImage`: reserve, then commit; one combined call accepted it: signin + createprofile = 111 KB overwritten) → whoever drops a module must drop every reference: `XexLoadImage` keeps none of its own, title swap releases the handle of `dash.xex`.
 - signin/createprofile/gamerprofile simultaneously impossible.
+- ? « signed out » toast (bench 15/12, `DASH_LOGON_TRACE=1`): Guide X → Yes = `XamUserLogon` flags `0x29` (`hud.xex`, lr `913F9D80`); `sub_818B0200` queues `XNotifyQueueUI` 6-9 only if flag `0x20` clear (`818B0308`); Guide sign-out and Switch Profile (`XamUserLogonEx` `0x25` then `0x425`) pass `0x20` → no toast. Toast seen at switch (user memory) ✗ reproduced, ✗ measured on console. Probably by design (XAM-initiated sign-out, e.g. pad loss): no fabricated toast.
 
 Old docs: `git show 9aed018:docs/{xam_recompile,xam_13604_compilation,xam_etat,avatar_hub}.md`.

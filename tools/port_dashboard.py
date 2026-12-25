@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chaîne de portage automatisée d'un Dashboard Xbox 360 (phase P2 du PLAN).
+"""Chaîne de portage automatisée d'un Dashboard Xbox 360.
 
 À partir d'une mise à jour système (dossier $SystemUpdate, paquet STFS) ou directement d'un dash.xex,
 produit un projet Runtime compilé et testé dans dashboards/<version>/ :

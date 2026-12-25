@@ -112,7 +112,7 @@ Same `+10896/+10908`; beyond ≠ (14884/14876) → per-game table.
 ⚠ AppImage mount path changes per launch: game CMake cache keeps stale `pkg-config` → relink fails `PkgConfig::LIBUSB … not found` → `recipe_build.py` purges `PKG_CONFIG_EXECUTABLE/__pkg_config*/LIBUSB*/pkgcfg_lib_*` (`-U`) each configure (✓ reproduced, Deck ?).
 
 AppImage 49.9 MB as measured before toolchain (19.8 `--no-build-tools`); current → `technique.md`. `usr/share/xenondash/`: `tools/*.py d3d_signatures templates xexinfo games/ ngpu_core native_gpu common cmake`, `out/runtime/stage`, XenosRecomp (+`shader_common.h` else SIGSEGV), `libdxcompiler/libdxil`; `TOOLS_DIRS/ROOT_DIRS`. AppRun: link `~/.local/share/xenondash/runtime-<v>` = `XENONDASH_ROOT` (stable paths), `XD_XENOSRECOMP`. Host outside embedded toolchain: python ≥3.11, clang, cmake, ninja, 4 GB free.
-- `dashboards/2.0.13604.0/e2e_jeux.sh`: Xvfb :94, temp HOME, `taskset` 6; `E2E_{GAME (requis),OUT,HOME,DISPLAY,CACHE_FROM,CORES}`. HOME on disk (tmpfs 16 GB refused).
+- `dashboards/2.0.13604.0/e2e_jeux.sh`: Xvfb :94, temp HOME, `taskset` 6; `E2E_{GAME (requis),OUT,HOME,DISPLAY,CACHE_FROM,CORES}`. HOME on disk (tmpfs 16 GB refused). ⚠ reads a missing `dash.log` (logs are `logs/.runtime-*.log`): fix before any game end-to-end.
 - `unittest -p 'test_library_*.py'` (`XD_TEST_TMP`).
 - Skate ref: scan 2 s, cold 25 min under load, native, return, 0 FATAL.
 

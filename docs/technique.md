@@ -161,7 +161,7 @@ Blades: fonts/flash via XeBuilds (`--flash-dir`).
 
 GPL-3.0 (Skate1Native code ← UnleashedRecomp); MIT/BSD/zlib/Apache/LGPL compatible, `ngpu_core/THIRD_PARTY.md`.
 ⚠ `TekRantGaming/Trials-ReVolution-Collection`: NO license (checked 2/12), no agreement → ✗ reuse its code. Its `sdk-patches/0001-0021` (entered `runtime/` via imports `3e7537e`/`9ffe3e4`) and our Vulkan port of its fixes (`72b3def`) removed 2/12. Remaining: our fork files (Linux port, `xenosrecomp/` 0003). `main` history (here and `xenondash-sdk`) rewritten 3/12 to remove it; ⚠ any earlier clone: re-clone, ✗ merge.
- Skate1Native/Trials = Runtime 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12 ported 3/12 (last one taken; independent since 18/12, `NOTICE`, `PLAN.md` « Maintenance »).
+ Skate1Native/Trials = Runtime 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12 ported 3/12 (last one taken; independent since 18/12, `NOTICE`).
 
 ## Known issues
 
