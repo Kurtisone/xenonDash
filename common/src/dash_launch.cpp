@@ -1172,8 +1172,11 @@ namespace {
 [[noreturn]] void ReturnToDashboard(PPCContext& ctx, uint8_t* base) {
   dash::session::Session s;
   s.xuid = dash::session::SignedInXuids(ctx, base);
-  if (auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex")) {
-    if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
+  // Titre hébergeant XAM : les données laissées par le jeu (XamLoaderSetLaunchData) sont chez XAM recompilé ; sinon module du runtime.
+  if (!dash::xamredir::ReadXamLaunchData(ctx, base, s.launch)) {
+    if (auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex")) {
+      if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
+    }
   }
   dash::session::Write(s);
   RTLOG_INFO("[dash] retour au Dashboard demandé par le titre : le processus se termine, le superviseur relance le Dashboard");

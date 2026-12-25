@@ -194,8 +194,16 @@ RT_HOOK_RAW(__imp__ObReferenceObjectByName) {
 // il quittait aussitôt avec 80004005 (« This feature is temporarily unavailable », palier N4). Même traitement que WSAStartup :
 // démarrage de Winsock sans réseau (les opérations de socket échouent ensuite d'elles-mêmes).
 RT_HOOK_RAW(__imp__NetDll_WSAStartupEx) {
-  DASH_XAM_TITLE(NetDll_WSAStartupEx);
+  DASH_XAM_FWD(NetDll_WSAStartupEx);
   static PPCFunc* fn = dash::RuntimeFunction("__imp__NetDll_WSAStartup");
+  fn(ctx, base);
+}
+
+// NetDll_XNetStartupEx : le Dashboard la prend par XexGetProcedureAddress(xam.xex, 80), comme signin.xex la précédente ; mode profil
+// XAM : la pile réseau de XAM, qui sert déjà ses sockets.
+RT_HOOK_RAW(__imp__NetDll_XNetStartupEx) {
+  DASH_XAM_FWD(NetDll_XNetStartupEx);
+  static PPCFunc* fn = dash::RuntimeFunction("__imp__NetDll_XNetStartupEx");
   fn(ctx, base);
 }
 

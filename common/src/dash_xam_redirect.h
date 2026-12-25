@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include <runtime/hook.h>
 #include <runtime/ppc/context.h>
@@ -72,7 +73,7 @@ void NoteBootErrorBox();
 bool BootErrorBoxPending(const uint8_t* base);
 
 // Vrai quand les notifications du titre sont celles de XAM recompilé (écouteurs, XNotifyGetNext, diffusions) : mode titre, ou mode
-// profil XAM sauf DASH_XAM_NOTIFY=hle ou DASH_XAM_IMPORTS=hle (comparaison : files du HLE du runtime).
+// profil XAM.
 bool XamNotifications();
 
 // Navigation demandée au Dashboard par XAM (XNotifyBroadcast 0x80040016) : vrai jusqu'à la relecture suivante des données de
@@ -90,6 +91,11 @@ bool WaitXam();
 
 // Exécute l'export `name` de XAM recompilé avec le contexte `ctx`. Faux (rien d'exécuté) si XAM n'est pas chargé ou n'a pas cet export.
 bool CallXamExport(const char* name, PPCContext& ctx, uint8_t* base);
+
+// Données de lancement. L'hôte (session, éditeur d'avatar) les écrit dans le module XAM du runtime : Push les dépose une fois dans
+// le chargeur de XAM recompilé. Read les relit chez lui (faux : aucune). Fil invité seulement.
+void PushHostLaunchData(PPCContext& ctx, uint8_t* base);
+bool ReadXamLaunchData(PPCContext& ctx, uint8_t* base, std::vector<uint8_t>& out);
 
 // Mode titre (dash::xamrt::TitleMode) : import `name` du titre servi par XAM recompilé, après l'attente de sa liaison ; sans export,
 // refus journalisé (E_FAIL), jamais le HLE du runtime. Rend toujours vrai (l'appel est traité).
@@ -134,7 +140,7 @@ bool ShowXamToast(const char16_t* text);
 uint64_t UserXuid(const PPCContext& ctx, uint8_t* base, uint32_t user);
 
 // Familles dont les données sont tenues par XAM recompilé en mode profil XAM (et toujours en mode titre) : le contenu et le
-// stockage (DASH_XAM_CONTENT=hle : accroches de common/, comparaison), les succès, jeux joués et images (DASH_XAM_GAMES=hle).
+// stockage, les succès, jeux joués et images.
 bool ContentViaXam();
 bool GamesViaXam();
 

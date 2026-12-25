@@ -108,7 +108,7 @@ void DashAppBase::OnPostSetup() {
   }
   dash::xamrt::InstallWindowModePersistence();
   // Réglages du profil du HLE (carte joueur : Gamerscore, zone, réputation). En mode profil XAM (DASH_PROFILE_MODE=xam, palier N4),
-  // XAM recompilé les sert lui-même (dash_xam_redirect.cpp) : ceux-ci ne servent alors que sous DASH_XAM_NOREDIRECT.
+  // XAM recompilé les sert lui-même (dash_xam_redirect.cpp) : ceux-ci ne servent qu'aux Dashboards sans XAM.
   dash::profile::ApplyProfileSettings();
   dash::launch::Init();
   runtime::ui::RegisterBind("bind_rescan_games", "F6", "Rescan the games folder", [] { dash::launch::RescanLibrary(false); });

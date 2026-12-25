@@ -1,5 +1,5 @@
 // Notifications de XAM recompilé destinées au Dashboard. Les écouteurs du Dashboard sont ceux de XAM (XamNotifications) : les
-// rediffusions ci-dessous ne servent qu'avec DASH_XAM_NOTIFY=hle ; l'armement de la relecture des données de lancement sert toujours.
+// rediffusions ci-dessous ne servent que hors mode profil XAM ; l'armement de la relecture des données de lancement sert toujours.
 //
 // Le Dashboard écoute les notifications du HLE du runtime (XNotifyGetNext HLE), pas celles de XAM recompilé (deux files distinctes) ;
 // seules XN_SYS_SIGNINCHANGED et PROFILESETTINGCHANGED sont déjà rediffusées (common/src/dash_xam_redirect.cpp).

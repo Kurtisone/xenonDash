@@ -28,6 +28,7 @@
 #include <fmt/format.h>
 
 #include <runtime/hook.h>
+#include <runtime/kernel/xam/module.h>
 #include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 #include <runtime/ppc/function.h>
@@ -111,12 +112,6 @@ PPCFunc* FindHle(const std::string& sym) {
 }
 
 void DispatchImpl(Slot& s, PPCContext& ctx, uint8_t* base);
-void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted);
-// Posé par XamProfileCreate (createprofile.xex), consommé à l'alignement sur le nouveau compte.
-std::atomic<bool> g_profile_created{false};
-void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base);
-void NoteAvatarManifestChanged(uint32_t hr);
-std::atomic<int> g_manifest_refresh{0};  // lectures du manifeste restant à tenter après XamAvatarSetManifest
 std::atomic<runtime::system::KernelState*> g_ks{nullptr};
 
 // Exécute l'import : XAM recompilé si redirigé, sinon le HLE du runtime (même fonction que sans ce fichier).
@@ -231,35 +226,6 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     }
     return;
   }
-  // Mode profil XAM, réglages de profil servis par le HLE (seulement si DASH_XAM_NOREDIRECT retire ces deux imports : par défaut, XAM
-  // les sert) : le Dashboard les demande pour le XUID du compte connecté dans XAM recompilé. Le HLE refusait ce XUID (le sien est celui de
-  // l'utilisateur fixe du runtime) : X_E_NO_SUCH_USER, carte joueur vide (ni gamertag ni avatar, « 0 » au lieu du Gamerscore).
-  // On aligne donc l'identité du profil HLE sur le compte connecté (XUID et gamertag lus dans XAM) avant de servir la requête.
-  if (ProfileModeXam() && !s.guest.load() &&
-      (std::string_view(s.name) == "XamUserReadProfileSettings" || std::string_view(s.name) == "XamUserReadProfileSettingsEx")) {
-    const uint32_t xuid_count = ctx.r5.u32, xuids = ctx.r6.u32, count = ctx.r7.u32, ids = ctx.r8.u32;
-    const uint64_t wanted = (xuid_count && xuids) ? __builtin_bswap64(*reinterpret_cast<const uint64_t*>(base + xuids)) : 0;
-    SyncHleProfileWithXam(ctx, base, wanted);
-    // Le hub lit le manifeste d'avatar du profil par ce réglage (0x63E80044, avec la carte joueur) : on le donne au HLE depuis XAM.
-    if (ids && count < 64)
-      for (uint32_t i = 0; i < count; ++i)
-        if (__builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + ids + 4 * i)) == 0x63E80044u) {
-          SyncHleAvatarManifest(ctx, base);
-          break;
-        }
-    DispatchImpl(s, ctx, base);
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 4)
-      RTLOG_INFO("[xamredir] {}(xuid {:016X}) par HLE -> 0x{:08X}", s.name, wanted, ctx.r3.u32);
-    // DASH_TRACE_SETTINGS=1 : identifiants des réglages demandés (ex. 0x63E80044, manifeste d'avatar du profil).
-    if (std::getenv("DASH_TRACE_SETTINGS") && ids && count && count < 64) {
-      std::string list;
-      for (uint32_t i = 0; i < count; ++i)
-        list += fmt::format(" {:08X}", __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + ids + 4 * i)));
-      RTLOG_INFO("[xamredir] {} : réglages{}", s.name, list);
-    }
-    return;
-  }
   DispatchImpl(s, ctx, base);
 }
 
@@ -275,121 +241,6 @@ uint64_t XamXuidOfUser(const PPCContext& ctx, uint8_t* base, uint32_t user) {
   tmp.r5.u64 = xuid_buf;
   if (!CallXamExport("XamUserGetXUID", tmp, base) || tmp.r3.u32 != 0) return 0;
   return __builtin_bswap64(*reinterpret_cast<const uint64_t*>(base + xuid_buf));
-}
-
-// Emplacement (0 à 3) du compte connecté dans XAM recompilé : celui de XUID `xuid`, ou le premier occupé si `xuid` = 0 ; -1 sinon.
-// Le profil HLE est unique, mais le compte peut être connecté à n'importe quel emplacement : celui de sa manette (mesure du Steam
-// Deck du 2026-11-27, seconde manette, emplacement 1 : XamAvatarGetManifestLocalUser(0) -> 0x80070525, avatar choisi jamais
-// donné au hub).
-int XamUserIndex(const PPCContext& ctx, uint8_t* base, uint64_t xuid, uint64_t* found = nullptr) {
-  for (uint32_t user = 0; user < 4; ++user) {
-    const uint64_t x = XamXuidOfUser(ctx, base, user);
-    if (x && (!xuid || x == xuid)) {
-      if (found) *found = x;
-      return static_cast<int>(user);
-    }
-  }
-  return -1;
-}
-
-// Lit dans XAM recompilé le XUID et le gamertag du compte connecté (`wanted`, sinon le premier emplacement occupé ; appels invités,
-// tampons pris sous la pile de l'appelant) et les donne au profil HLE. Un XUID étranger aux comptes connectés n'est pas adopté.
-void SyncHleProfileWithXam(const PPCContext& ctx, uint8_t* base, uint64_t wanted) {
-  runtime::system::KernelState* ks = g_ks.load();
-  auto* profile = ks ? ks->user_profile() : nullptr;
-  if (!profile) return;
-  const uint32_t sp = ctx.r1.u32;
-  const uint32_t tag_buf = sp - 0x80;
-  uint64_t xuid = 0;
-  const int user = XamUserIndex(ctx, base, wanted, &xuid);
-  if (user < 0 || xuid == profile->xuid()) return;
-  std::memset(base + tag_buf, 0, 32);
-  PPCContext tmp = ctx;
-  tmp.r1.u64 = sp - 0x400;
-  tmp.r3.u64 = static_cast<uint32_t>(user);
-  tmp.r4.u64 = tag_buf;
-  tmp.r5.u64 = 16;
-  std::string gamertag;
-  if (CallXamExport("XamUserGetGamerTag", tmp, base) && tmp.r3.u32 == 0) {
-    for (uint32_t i = 0; i < 15; ++i) {
-      const uint16_t c = static_cast<uint16_t>(base[tag_buf + 2 * i] << 8 | base[tag_buf + 2 * i + 1]);
-      if (!c) break;
-      gamertag += c < 0x80 ? static_cast<char>(c) : '?';
-    }
-  }
-  RTLOG_INFO("[xamredir] profil HLE aligné sur le compte XAM connecté (emplacement {}) : XUID {:016X} -> {:016X}, gamertag '{}'",
-              user, profile->xuid(), xuid, gamertag);
-  // Changement de compte sur le même emplacement (Switch Profile) : l'état de connexion reste « connecté », la rediffusion de
-  // XamUserGetSigninState ne part pas. Les XUID des profils de XAM commencent par 0xE (celui du HLE au démarrage, non).
-  const bool switched = (profile->xuid() >> 60) == 0xE;
-  profile->SetIdentity(xuid, gamertag);
-  if (switched && !XamNotifications()) {
-    RTLOG_INFO("[xamredir] compte changé sur l'emplacement {} : XN_SYS_SIGNINCHANGED rediffusé", user);
-    ks->BroadcastNotification(runtime::system::XNotificationID(0x0000000A), 1u << user);
-  }
-  // Le Dashboard n'énumère le stockage qu'au démarrage et ne relit la liste que sur XN_SYS_STORAGEDEVICESCHANGED (0xB, mesuré
-  // au banc ; 0xA, 0xE et 0x02000007 sans effet) ; la diffusion de XAM recompilé n'atteint pas ses écouteurs.
-  if (g_profile_created.exchange(false)) {
-    RTLOG_INFO("[xamredir] profil créé : XN_SYS_STORAGEDEVICESCHANGED diffusé (liste du stockage)");
-    Notify(0x0000000B, 0);
-  }
-}
-
-// Manifeste d'avatar (réglage 0x63E80044, 1000 octets) du compte connecté dans XAM recompilé, lu par XamAvatarGetManifestLocalUser
-// (XAM le lit dans le GPD du profil, écrit par XamAvatarSetManifest) et donné au profil HLE. Sans lui, le HLE ne connaît pas ce
-// réglage et le hub dessine la silhouette grise par défaut. Une fois par XUID ; rien n'est donné si XAM échoue ou si le manifeste
-// est vide (profil sans avatar : le Dashboard ouvre alors le choix d'avatar).
-void SyncHleAvatarManifest(const PPCContext& ctx, uint8_t* base) {
-  constexpr uint32_t kSetting = 0x63E80044u, kSize = 1000;
-  runtime::system::KernelState* ks = g_ks.load();
-  auto* profile = ks ? ks->user_profile() : nullptr;
-  if (!profile || !profile->xuid()) return;
-  static std::mutex mu;
-  static uint64_t synced = 0;
-  std::lock_guard<std::mutex> lock(mu);
-  const bool refresh = g_manifest_refresh.load() > 0;  // XamAvatarSetManifest vient de réussir : relire jusqu'à voir le nouveau
-  if (synced == profile->xuid() && !refresh) return;
-  const int user = XamUserIndex(ctx, base, profile->xuid());  // emplacement du compte dont le HLE a le XUID
-  if (user < 0) {
-    if (refresh) g_manifest_refresh.fetch_sub(1);
-    return;
-  }
-  const uint32_t buf = RT_KERNEL_MEMORY()->SystemHeapAlloc(kSize);
-  if (!buf) return;
-  std::memset(base + buf, 0, kSize);
-  PPCContext tmp = ctx;
-  tmp.r1.u64 = ctx.r1.u32 - 0x400;
-  tmp.r3.u64 = static_cast<uint32_t>(user);
-  tmp.r4.u64 = buf;
-  tmp.r5.u64 = 0;  // sans OVERLAPPED : appel synchrone
-  const bool called = CallXamExport("XamAvatarGetManifestLocalUser", tmp, base);
-  const uint32_t hr = tmp.r3.u32;
-  std::vector<uint8_t> manifest(base + buf, base + buf + kSize);
-  RT_KERNEL_MEMORY()->SystemHeapFree(buf);
-  const bool empty = std::all_of(manifest.begin(), manifest.end(), [](uint8_t b) { return b == 0; });
-  std::string head;
-  for (int i = 0; i < 16; ++i) head += fmt::format("{:02X}", manifest[i]);
-  RTLOG_INFO("[avatar] manifeste du profil {:016X} (emplacement {}) : XamAvatarGetManifestLocalUser -> 0x{:08X}{} ; {} ; début {}",
-              profile->xuid(), user, hr, called ? "" : " (export absent)", empty ? "vide" : "donné au HLE (réglage 0x63E80044)", head);
-  synced = profile->xuid();
-  static std::vector<uint8_t> given;  // dernier manifeste donné au HLE
-  if (!called || hr != 0 || empty || (refresh && manifest == given)) {
-    if (refresh) g_manifest_refresh.fetch_sub(1);  // pas encore écrit : nouvelle tentative à la prochaine lecture (bornée)
-    return;
-  }
-  profile->AddSetting(std::make_unique<runtime::system::xam::UserProfile::BinarySetting>(kSetting, manifest));
-  given = manifest;
-  if (refresh) g_manifest_refresh.store(0);
-}
-
-void NoteAvatarManifestChanged(uint32_t hr) {
-  if (static_cast<int32_t>(hr) < 0) return;
-  g_manifest_refresh.store(20);
-  // Les notifications de XAM recompilé n'atteignent pas l'écouteur du Dashboard (même cause que XN_SYS_SIGNINCHANGED plus haut) :
-  // XN_SYS_PROFILESETTINGCHANGED (0xE), utilisateur 0, pour que le hub relise le manifeste.
-  if (auto* ks = g_ks.load(); ks && !XamNotifications()) {
-    ks->BroadcastNotification(runtime::system::XNotificationID(0x0000000E), 1);
-  }
 }
 
 bool WaitConfiguredForTitle(uint32_t lr);
@@ -1320,7 +1171,6 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
 // permanence, et après une connexion par le hub (Sign In > profil : signin.xex sans scène visible, question Xbox LIVE répondue Non)
 // dash.xex attendait sans fin la fermeture (« freeze après la connexion au profil », Steam Deck du 1er/12, reproduit au banc).
 // Mesure (DASH_UIACTIVE_TRACE=1) : l'export vaut 0 au repos, 1 de 0,35 s après XamShowSigninUIp au déchargement de signin.xex.
-// DASH_UIACTIVE_SCENES=1 rétablit l'ancien critère (diagnostic).
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
   MaybeRunEcTest(ctx, base);      // DASH_TEST_EC (idem)
@@ -1331,29 +1181,11 @@ void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
     ctx.r3.u64 = (g_xam.load() && XamSceneAboveRest(base)) ? 1 : 0;
     return;
   }
-  static const bool scenes = [] {
-    const char* e = std::getenv("DASH_UIACTIVE_SCENES");
-    return e && *e && *e != '0';
-  }();
-  static const bool hle_or_word = [] {
-    const char* e = std::getenv("DASH_UIACTIVE_HLE");
-    return e && *e && *e != '0';
-  }();
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
-  // Défaut (palier C) : l'export de XAM seul. Mesuré (17/12, DASH_UIACTIVE_TRACE=1, suite « menus » + hub Sign In > profil, lr 9216F4C8,
-  // 923165D8, 923165F4) : réponse de l'export = mot 81BFCB8C+164 à chaque changement, le HLE vaut 0 partout (en mode profil XAM toutes
-  // les interfaces XamShow* vont à XAM, le compteur de boîtes du HLE ne bouge pas).
-  if (!scenes && !hle_or_word && g_xam.load() && g_configured.load() && CallXamExport("XamIsUIActive", ctx, base)) {
-    WatchModalWait(lr, ctx.r3.u32, base);
-    return;
-  }
-  // Repli : XAM pas encore lié, export absent, ou DASH_UIACTIVE_HLE=1 / DASH_UIACTIVE_SCENES=1 (anciens critères).
-  Dispatch(s, ctx, base);
-  if (ctx.r3.u32 == 0 && g_xam.load() && g_configured.load()) {
-    const bool xam_ui = scenes ? XamSceneAboveRest(base)
-                               : __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCB8Cu)) != 0;
-    if (xam_ui) ctx.r3.u64 = 1;
-  }
+  // L'export de XAM seul. Mesuré (17/12, DASH_UIACTIVE_TRACE=1, suite « menus » + hub Sign In > profil, lr 9216F4C8, 923165D8,
+  // 923165F4) : réponse de l'export = mot 81BFCB8C+164 à chaque changement, le HLE vaut 0 partout (en mode profil XAM toutes les
+  // interfaces XamShow* vont à XAM, le compteur de boîtes du HLE ne bouge pas). HLE : XAM pas encore lié, ou Dashboard sans XAM.
+  if (!(g_xam.load() && g_configured.load() && CallXamExport("XamIsUIActive", ctx, base))) Dispatch(s, ctx, base);
   WatchModalWait(lr, ctx.r3.u32, base);
 }
 
@@ -1433,35 +1265,13 @@ std::atomic<bool> g_xam_navigate_pending{false};
 void MarkXamNavigate() { g_xam_navigate_pending.store(true); }
 
 bool XamNotifications() {
-  static const bool on = [] {
-    const auto hle = [](const char* var) {
-      const char* e = std::getenv(var);
-      return e && std::string_view(e) == "hle";
-    };
-    return dash::xamrt::TitleMode() || (ProfileModeXam() && !hle("DASH_XAM_NOTIFY") && !hle("DASH_XAM_IMPORTS"));
-  }();
+  static const bool on = dash::xamrt::TitleMode() || ProfileModeXam();
   return on;
 }
 
-namespace {
-bool FamilyViaXam(const char* var) {
-  const auto hle = [](const char* v) {
-    const char* e = std::getenv(v);
-    return e && std::string_view(e) == "hle";
-  };
-  return dash::xamrt::TitleMode() || (ProfileModeXam() && !hle(var) && !hle("DASH_XAM_IMPORTS"));
-}
-}  // namespace
+bool ContentViaXam() { return XamNotifications(); }
 
-bool ContentViaXam() {
-  static const bool on = FamilyViaXam("DASH_XAM_CONTENT");
-  return on;
-}
-
-bool GamesViaXam() {
-  static const bool on = FamilyViaXam("DASH_XAM_GAMES");
-  return on;
-}
+bool GamesViaXam() { return XamNotifications(); }
 
 bool WaitXam() {
   const auto t0 = std::chrono::steady_clock::now();
@@ -1516,6 +1326,51 @@ bool CallTitleExport(const char* name, PPCContext& ctx, uint8_t* base) {
   WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
   if (!CallXamExport(name, ctx, base)) RefuseTitleImport(name, ctx);
   return true;
+}
+
+namespace {
+constexpr uint32_t kLaunchDataMax = 1020;  // XamLoaderSetLaunchData (81878D78) borne la taille
+}
+
+void PushHostLaunchData(PPCContext& ctx, uint8_t* base) {
+  auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex");
+  if (!xam || !xam->loader_data().launch_data_present) return;
+  auto& ld = xam->loader_data();
+  const uint32_t size = static_cast<uint32_t>(std::min<size_t>(ld.launch_data.size(), kLaunchDataMax));
+  const uint32_t buf = RT_KERNEL_MEMORY()->SystemHeapAlloc(kLaunchDataMax);
+  if (!buf) return;
+  std::memset(base + buf, 0, kLaunchDataMax);
+  if (size) std::memcpy(base + buf, ld.launch_data.data(), size);
+  PPCContext call = ctx;
+  call.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+  call.r3.u64 = buf;
+  call.r4.u64 = size;
+  if (CallXamExport("XamLoaderSetLaunchData", call, base)) {
+    ld.launch_data_present = false;
+    RTLOG_INFO("[launch] données de lancement de l'hôte ({} o) déposées dans XAM recompilé", size);
+  }
+  RT_KERNEL_MEMORY()->SystemHeapFree(buf);
+}
+
+bool ReadXamLaunchData(PPCContext& ctx, uint8_t* base, std::vector<uint8_t>& out) {
+  const uint32_t mem = RT_KERNEL_MEMORY()->SystemHeapAlloc(4 + kLaunchDataMax);
+  if (!mem) return false;
+  std::memset(base + mem, 0, 4 + kLaunchDataMax);
+  PPCContext call = ctx;
+  call.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+  call.r3.u64 = mem;
+  bool ok = CallXamExport("XamLoaderGetLaunchDataSize", call, base) && call.r3.u32 == 0;
+  const uint32_t size = ok ? std::min(__builtin_bswap32(*reinterpret_cast<uint32_t*>(base + mem)), kLaunchDataMax) : 0;
+  if (ok && size) {
+    call = ctx;
+    call.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
+    call.r3.u64 = mem + 4;
+    call.r4.u64 = size;
+    ok = CallXamExport("XamLoaderGetLaunchData", call, base) && call.r3.u32 == 0;
+    if (ok) out.assign(base + mem + 4, base + mem + 4 + size);
+  }
+  RT_KERNEL_MEMORY()->SystemHeapFree(mem);
+  return ok && size;
 }
 
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base) {
@@ -1882,7 +1737,6 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       imp.fn.store(fn);
     }
   }
-  if (std::string_view(imp.name) == "XamProfileCreate") g_profile_created.store(true);
   const uint64_t n = imp.calls.fetch_add(1) + 1;
   if (n == 1) {
     RTLOG_INFO("[xamredir] module : {} (ordinal {}) : appel 1 par {}, lr={:08X}", imp.name, imp.ordinal,
@@ -1935,13 +1789,6 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
     }
     return;
   }
-  // Choix d'un avatar (MiniCreator, XamAvatarSetManifest) : XAM écrit le manifeste dans le GPD du profil ; le HLE garde l'ancien
-  // (ou aucun : silhouette grise dans My Xbox). La copie donnée au HLE est relue aux prochaines lectures du réglage.
-  if (std::string_view(imp.name) == "XamAvatarSetManifest") {
-    fn(ctx, base);
-    NoteAvatarManifestChanged(ctx.r3.u32);
-    return;
-  }
   // DASH_XAM_TRACE_MODULE=<n> : journalise les n premiers appels de module (arguments r3..r6, retour r3), diagnostic.
   static const long trace_max = [] {
     const char* e = std::getenv("DASH_XAM_TRACE_MODULE");
@@ -1958,19 +1805,10 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
 }
 
 // Imports de dash.xex sans accroche de common/ (dash_xam_imports.cpp, produit par tools/gen_title_xam_imports.py --dashboard) : en mode
-// profil XAM ils vont à XAM recompilé, comme sur la console ; sinon (Dashboard sans XAM) et pour les noms de DASH_XAM_NOREDIRECT (ou tous
-// avec DASH_XAM_IMPORTS=hle, comparaison) au HLE du runtime. Un appel du Dashboard qui précède la liaison de XAM (chargement
+// profil XAM ils vont à XAM recompilé, comme sur la console ; sinon (Dashboard sans XAM) au HLE du runtime. Un appel du Dashboard qui précède la liaison de XAM (chargement
 // asynchrone) l'attend, 15 s au plus : une poignée créée par le HLE ne doit pas arriver ensuite à XAM.
 void CallDashImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
-  static const bool all_hle = [] {
-    const char* e = std::getenv("DASH_XAM_IMPORTS");
-    return !ProfileModeXam() || (e && std::string_view(e) == "hle");
-  }();
-  static const std::vector<std::string> off = [] {
-    const char* e = std::getenv("DASH_XAM_NOREDIRECT");
-    return e ? SplitList(e) : std::vector<std::string>{};
-  }();
-  if (all_hle || (!off.empty() && std::find(off.begin(), off.end(), imp.name) != off.end())) {
+  if (!ProfileModeXam()) {
     PPCFunc* hle = imp.fn.load();
     if (!hle) {
       hle = FindHle(std::string("__imp__") + imp.name);
@@ -2040,7 +1878,7 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
                     // Manettes : XAM lit et fait vibrer par XInputd* (kernel_xinputd.cpp).
                     "XamInputGetState,XamInputGetKeystrokeEx,XamInputGetCapabilities,XamInputSetState,"
                     "XGetAVPack,XGetVideoStandard,"
-                    "XamLoaderGetDvdTrayState,XamLoaderSetLaunchData,XamLoaderTerminateTitle,"
+                    "XamLoaderGetDvdTrayState,XamLoaderGetLaunchData,XamLoaderSetLaunchData,XamLoaderTerminateTitle,"
                     "XamUserAreUsersFriends,XamUserReadProfileSettings,XamUserReadProfileSettingsEx,XamWriteGamerTile,"
                     "XamVoiceCreate,XamVoiceClose,XamVoiceHeadsetPresent,XamVoiceSubmitPacket,"
                     // Interfaces Live / amis / invitations : hors ligne, XAM rend un code de refus sans ouvrir de fenêtre.
@@ -2060,24 +1898,6 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
     redirect_list = "XamShowMessageBoxUI,XamShowMessageBoxUIEx";
     if (const char* e = std::getenv("DASH_XAM_REDIRECT"); e && *e) redirect_list += std::string(",") + e;
     RTLOG_INFO("[xamredir] redirections de base (boîte de message du HUD) + DASH_XAM_REDIRECT : {}", redirect_list);
-  }
-  // DASH_XAM_NOREDIRECT=<nom>[,<nom>...] : retire des redirections, pour mesurer l'effet d'une
-  // seule d'entre elles. Sert au diagnostic (ex. XamShowMessageBoxUI, bloquante : si XAM ne
-  // l'affiche pas, le Dashboard l'attend indefiniment et n'atteint jamais son propre XUI).
-  if (const char* nr = std::getenv("DASH_XAM_NOREDIRECT"); nr && *nr) {
-    std::string kept;
-    for (const std::string& name : SplitList(redirect_list.c_str())) {
-      bool drop = false;
-      for (const std::string& skip : SplitList(nr))
-        if (skip == name) drop = true;
-      if (drop) {
-        RTLOG_INFO("[xamredir] {} : redirection RETIREE (DASH_XAM_NOREDIRECT)", name);
-        continue;
-      }
-      if (!kept.empty()) kept += ",";
-      kept += name;
-    }
-    redirect_list = kept;
   }
   const char* env = redirect_list.c_str();
   if (!xam) {
@@ -2296,33 +2116,22 @@ DASH_XAM_REDIRECT_HOOK(XamLoaderSetLaunchData)
 static dash::xamredir::Slot g_slot_XamLoaderGetLaunchData{"XamLoaderGetLaunchData"};
 RT_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
   const uint32_t buf = ctx.r3.u32, size = ctx.r4.u32, lr = static_cast<uint32_t>(ctx.lr);
+  // Servies par le chargeur de XAM (XamLoaderGetLaunchData, ordinal 424 ; sub_81879410), après dépôt de celles écrites par l'hôte.
+  if (g_slot_XamLoaderGetLaunchData.guest.load() || dash::xamrt::TitleMode()) dash::xamredir::PushHostLaunchData(ctx, base);
   dash::xamredir::Dispatch(g_slot_XamLoaderGetLaunchData, ctx, base);
-  // Données absentes du HLE (0x490) : celles déposées par une application système de XAM recompilé (Kinect Tuner du Guide :
-  // XamLoaderSetLaunchData {+4 = 0x3F} puis XNotifyBroadcast 0x80040016, sub_9010F3F0 ; dash.xex relit à la notification, lr 9216F058).
-  // Mesuré Deck 5/12 : Tuner du Guide fermé, rien ouvert (HLE -> 0x490). Repli sur l'export de XAM recompilé.
-  // XAM recompilé n'exporte pas XamLoaderGetLaunchData : lecture de l'état du chargeur (XamLoaderSetLaunchData 81878D78 ->
-  // sub_81877E78 : état *(0x81BFAA24), tampon *(état+4), +632 = 1 posé). Seulement juste après une navigation de
-  // XAM (MarkXamNavigate) : sinon d'anciennes données rouvriraient la même page à la navigation suivante.
-  if (ctx.r3.u32 == 0x490 && buf && size && dash::xamredir::g_xam_navigate_pending.exchange(false)) {
-    auto r32 = [base](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + a)); };
-    const uint32_t st = r32(0x81BFAA24);
-    const uint32_t obj = st ? r32(st + 4) : 0;  // tampon (sub_81874998) : +0 capacité, +4 taille, +8 données, +12 section critique
-    const uint32_t len = obj ? r32(obj + 4) : 0, data = obj ? r32(obj + 8) : 0;
-    if (data && len && r32(st + 632) == 1) {
+  // Kinect Tuner du Guide (XamLoaderSetLaunchData {+4 = 0x3F} puis XNotifyBroadcast 0x80040016, sub_9010F3F0 ; dash.xex relit à la
+  // notification, lr 9216F058) : mesuré Deck 6/12, le chargeur de XAM ne les avait plus à la relecture (0x490) -> copie prise à
+  // l'appel du module (CallModuleImport). Seulement juste après une navigation de XAM (MarkXamNavigate).
+  if (buf && size && dash::xamredir::g_xam_navigate_pending.exchange(false)) {
+    auto& c = dash::xamredir::ModuleLaunchData();
+    std::lock_guard<std::mutex> l(c.mu);
+    if (ctx.r3.u32 == 0x490 && !c.data.empty()) {
       std::memset(base + buf, 0, size);
-      std::memcpy(base + buf, base + data, std::min(size, len));
+      std::memcpy(base + buf, c.data.data(), std::min<size_t>(size, c.data.size()));
       ctx.r3.u64 = 0;
-    } else {  // état du chargeur vidé : copie prise à l'appel du module (CallModuleImport)
-      auto& c = dash::xamredir::ModuleLaunchData();
-      std::lock_guard<std::mutex> l(c.mu);
-      if (!c.data.empty()) {
-        std::memset(base + buf, 0, size);
-        std::memcpy(base + buf, c.data.data(), std::min<size_t>(size, c.data.size()));
-        c.data.clear();
-        ctx.r3.u64 = 0;
-        RTLOG_INFO("[launch] données du module servies à dash (état du chargeur de XAM vide : +632={}, taille {})", st ? r32(st + 632) : 0, len);
-      }
+      RTLOG_INFO("[launch] données du module servies à dash (chargeur de XAM vide, {} o)", c.data.size());
     }
+    c.data.clear();
   }
   static std::atomic<int> nlog{0};
   if (nlog.fetch_add(1) < 20)
@@ -2343,27 +2152,21 @@ RT_HOOK_RAW(__imp__XamLoaderGetLaunchData) {
 DASH_XAM_REDIRECT_HOOK(XamLoaderTerminateTitle)
 DASH_XAM_REDIRECT_HOOK(XamLoaderGetDvdTrayState)
 DASH_XAM_REDIRECT_HOOK(XamTaskCloseHandle)
-// ---- Lecteur multimédia de XAM (application 0xFA, XMP) ----
-// Les messages XMsg du Dashboard destinés à XMP vont à XAM recompilé : son application XMP est enregistrée (table des
-// applications de XAM, 0x81C06F78 - 0xB8 * id) et initialisée (objet du lecteur en 0x81C07688), alors que le HLE du runtime
-// (xmp_app.cpp, repris de Xenia) ne connaît que les messages des jeux. Mesure du 2026-11-26 : la Video Library
-// (EcNavToVideoLibrary, scène MediaSourceSelection.xur) envoie 0x0007002B pendant le chargement de sa scène ; le HLE rendait
-// X_E_FAIL, la scène échouait (0x8007065B) et le Dashboard revenait au canal Welcome. Les autres applications (0xFB, 0xFC,
-// 0xFE) restent au HLE. Une requête asynchrone confiée à XAM s'annule chez XAM : le HLE d'XMsgCancelIORequest n'annule rien
-// (il attend l'événement, que XAM ne signalerait peut-être jamais). Sans XAM recompilé, CallModuleImport se replie sur le
-// HLE. DASH_XMP_HLE=1 : XMP au HLE (comparaison).
+// ---- Messages XMsg des applications de XAM ----
+// Toutes les applications (0xFA lecteur multimédia, 0xFB, 0xFC, 0xFE...) sont servies par XAM recompilé : elles sont
+// enregistrées et initialisées chez XAM (table en 0x81C06F78 - 0xB8 * id). Le HLE du runtime ne connaît que les messages
+// des jeux (mesure du 2026-11-26 : la Video Library envoie 0x0007002B, le HLE rendait X_E_FAIL et le Dashboard revenait au
+// canal Welcome). Une requête asynchrone s'annule chez XAM : le HLE d'XMsgCancelIORequest n'annule rien (il attend
+// l'événement, que XAM ne signalerait peut-être jamais). Dashboards sans XAM recompilé : HLE.
 namespace {
 constexpr uint32_t kAppXmp = 0xFA, kAppNui = 0xFE;
 std::atomic<bool> g_nui_to_xam{false};  // dash::xamredir::RouteNuiMessagesToXam
 std::mutex g_xmp_mutex;
 std::vector<uint32_t> g_xmp_requests;  // XOVERLAPPED des requêtes asynchrones confiées à XAM
 
-bool XmpToXam(uint32_t app) {
-  // Mode titre : toutes les applications de XAM (0xFA lecteur multimédia, 0xFB, 0xFC, 0xFE...) reçoivent les messages du titre.
-  if (dash::xamrt::TitleMode()) return true;
-  if (app == kAppNui) return g_nui_to_xam.load(std::memory_order_relaxed);
-  static const bool hle = std::getenv("DASH_XMP_HLE") != nullptr;
-  return app == kAppXmp && !hle;
+bool MessageToXam(uint32_t app) {
+  if (dash::xamrt::TitleMode() || dash::xamredir::ProfileModeXam() || app == kAppXmp) return true;
+  return app == kAppNui && g_nui_to_xam.load(std::memory_order_relaxed);
 }
 
 // Mémorise (xam = true) ou oublie la requête asynchrone de ce XOVERLAPPED : une adresse réutilisée pour une requête du HLE
@@ -2387,11 +2190,11 @@ bool TakeXmpRequest(uint32_t overlapped) {
 
 // Journal : les 16 premiers messages XMP (tous avec DASH_XMP_LOG=1), puis chaque message en échec une fois.
 void LogXmp(const char* fn, uint32_t app, uint32_t message, uint32_t result, bool xam) {
-  static std::atomic<int> n{0};
+  static std::atomic<int> n{0}, n_hle{0};
   static std::mutex m;
   static std::vector<uint32_t> failed;
   static const bool all = std::getenv("DASH_XMP_LOG") != nullptr;  // DASH_XMP_LOG=1 : tous les messages XMP
-  bool log = n.fetch_add(1) < 16 || all;
+  bool log = (xam ? n : n_hle).fetch_add(1) < 16 || all;
   if (!log && int32_t(result) < 0) {
     std::lock_guard lock(m);
     if (std::find(failed.begin(), failed.end(), message) == failed.end()) {
@@ -2401,7 +2204,7 @@ void LogXmp(const char* fn, uint32_t app, uint32_t message, uint32_t result, boo
   }
   if (log)
     RTLOG_INFO("[xmp] {}(0x{:02X}, 0x{:08X}) -> 0x{:08X} par {}", fn, app, message, result,
-                xam ? "XAM recompilé" : "HLE (XAM absent)");
+                xam ? "XAM recompilé" : "HLE");
 }
 }  // namespace
 
@@ -2411,7 +2214,7 @@ void dash::xamredir::RouteNuiMessagesToXam() { g_nui_to_xam = true; }
   RT_HOOK_RAW(__imp__##fn) {                                           \
     const uint32_t overlapped = (overlapped_expr), message = ctx.r4.u32; \
     const uint32_t app = ctx.r3.u32;                                    \
-    if (XmpToXam(app)) {                                                \
+    if (MessageToXam(app)) {                                                \
       static dash::xamredir::ModuleImport imp{#fn, ordinal};            \
       dash::xamredir::CallModuleImport(imp, ctx, base);                 \
       NoteXmpRequest(overlapped, imp.guest.load());                     \
@@ -2425,6 +2228,7 @@ void dash::xamredir::RouteNuiMessagesToXam() { g_nui_to_xam = true; }
     } else {                                                            \
       ctx.r3.u64 = 0x80004005u;                                         \
     }                                                                   \
+    LogXmp(#fn, app, message, ctx.r3.u32, false);                       \
   }
 DASH_XMP_XMSG_HOOK(XMsgInProcessCall, 500, 0u)
 DASH_XMP_XMSG_HOOK(XMsgSystemProcessCall, 502, 0u)
@@ -2434,7 +2238,8 @@ DASH_XMP_XMSG_HOOK(XMsgStartIORequestEx, 508, ctx.r5.u32)
 
 static dash::xamredir::Slot g_slot_XMsgCancelIORequest{"XMsgCancelIORequest"};
 RT_HOOK_RAW(__imp__XMsgCancelIORequest) {
-  if (TakeXmpRequest(ctx.r3.u32)) {  // requête confiée à XAM (XMP) : annulée chez XAM
+  // Requête confiée à XAM, ou XAM servant tout : annulée chez XAM.
+  if (TakeXmpRequest(ctx.r3.u32) || dash::xamrt::TitleMode() || dash::xamredir::ProfileModeXam()) {
     static dash::xamredir::ModuleImport imp{"XMsgCancelIORequest", 504};
     dash::xamredir::CallModuleImport(imp, ctx, base);
     return;
@@ -2582,16 +2387,6 @@ RT_HOOK_RAW(__imp__XamIsIptvEnabled) {
   dash::xamredir::CallModuleImport(imp, ctx, base);
 }
 // Gestionnaire de paquets (XamPackageManagerGetExperienceMode, GetFileSize) : XAM recompilé sur tous les sites de dash.xex.
-// DASH_XAM_PACKAGES=hle : ancien filtrage par adresse de retour (XAM pour « Customize Avatar », le NUI et le premier usage seuls).
-static bool PackagesHle() {
-  static const bool hle = [] {
-    const char* e = std::getenv("DASH_XAM_PACKAGES");
-    const bool on = e && std::string_view(e) == "hle";
-    if (on) RTLOG_INFO("[xamredir] DASH_XAM_PACKAGES=hle : gestionnaire de paquets au HLE hors sites filtrés");
-    return on;
-  }();
-  return hle;
-}
 // XamPackageManagerGetExperienceMode (ordinal 1606) : XAM rend le « mode d'expérience » du paquet courant (sub_818BC250, mode 2 =
 // Kinect) ; le HLE du runtime rend 0 sans écrire *pMode, et dash lit alors un reste de pile. Aucune valeur forcée. Les deux sites
 // liés au capteur (NUI, premier usage) gardent leur garde ci-dessous.
@@ -2634,8 +2429,7 @@ RT_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
   }
   // Sans capteur (et premier usage écarté par DASH_FIRSTUSE=0), NUI et premier usage : r3 = 0 et *pMode non écrit (le runtime NUI ne
   // doit pas être chargé).
-  const bool sensor_site = lr == 0x921725B0u || lr == 0x923216B0u;
-  if (sensor_site || (PackagesHle() && lr != 0x9231DC44u)) {  // 0x9231DC44 : « Customize Avatar » (sub_9231DC28)
+  if (lr == 0x921725B0u || lr == 0x923216B0u) {
     ctx.r3.u64 = 0;
     return;
   }
@@ -2645,12 +2439,7 @@ RT_HOOK_RAW(__imp__XamPackageManagerGetExperienceMode) {
 // Le HLE du runtime n'écrit pas r3 (resté = pointeur du nom) : sub_9223B910 l'allouait comme une taille.
 RT_HOOK_RAW(__imp__XamPackageManagerGetFileSize) {
   DASH_XAM_TITLE(XamPackageManagerGetFileSize);
-  static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamPackageManagerGetFileSize");
   static dash::xamredir::ModuleImport imp{"XamPackageManagerGetFileSize", 1608};
-  if (PackagesHle() && static_cast<uint32_t>(ctx.lr) != 0x9231DC64u) {
-    if (hle) hle(ctx, base); else ctx.r3.u64 = 0;
-    return;
-  }
   const std::string name = ctx.r3.u32 ? reinterpret_cast<const char*>(base + ctx.r3.u32) : "";
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
   dash::xamredir::CallModuleImport(imp, ctx, base);
@@ -2676,20 +2465,20 @@ RT_HOOK_RAW(__imp__XamPackageManagerFindPackageContainingIndexedXEX) {
   RTLOG_INFO("[nui] XamPackageManagerFindPackageContainingIndexedXEX(\"{}\") lr=0x{:08X} -> 0x{:08X}, chemin \"{}\"", name, lr, ctx.r3.u32,
               out ? std::string(reinterpret_cast<const char*>(base + out), strnlen(reinterpret_cast<const char*>(base + out), 260)) : "");
 }
-// XamContentOpenFile (ordinal 617) : le runtime rend ERROR_FILE_NOT_FOUND (« arguments assumed »). sub_92177218 monte le paquet NUIPACK
-// sous la racine « NUIPACK » avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX : XAM recompilé
-// (XamContentOpenFileInternal) fait le montage. Seulement avec le capteur et pour cette racine ; le reste reste au runtime.
+// XamContentOpenFile (ordinal 617) : XAM recompilé monte le paquet sous la racine demandée (XamContentOpenFileInternal) ;
+// sub_92177218 monte ainsi NUIPACK avec le chemin rendu par XamPackageManagerFindPackageContainingIndexedXEX. Le runtime rend
+// ERROR_FILE_NOT_FOUND (« arguments assumed ») : Dashboards sans XAM seulement.
 RT_HOOK_RAW(__imp__XamContentOpenFile) {
-  DASH_XAM_TITLE(XamContentOpenFile);
-  static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
-  static dash::xamredir::ModuleImport imp{"XamContentOpenFile", 617};
-  if (ctx.r4.u32 && std::strcmp(reinterpret_cast<const char*>(base + ctx.r4.u32), "NUIPACK") == 0 &&
-      dash::kinect_hle::SensorPresent()) {
+  if (dash::xamrt::TitleMode() || dash::xamredir::ProfileModeXam()) {
+    static dash::xamredir::ModuleImport imp{"XamContentOpenFile", 617};
+    const std::string root = ctx.r4.u32 ? reinterpret_cast<const char*>(base + ctx.r4.u32) : "";
     const std::string path = ctx.r5.u32 ? reinterpret_cast<const char*>(base + ctx.r5.u32) : "";
     dash::xamredir::CallModuleImport(imp, ctx, base);
-    RTLOG_INFO("[nui] XamContentOpenFile(NUIPACK, \"{}\") -> 0x{:08X}", path, ctx.r3.u32);
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1) < 16) RTLOG_INFO("[nui] XamContentOpenFile({}, \"{}\") -> 0x{:08X}", root, path, ctx.r3.u32);
     return;
   }
+  static PPCFunc* const hle = dash::xamredir::FindHle("__imp__XamContentOpenFile");
   if (hle) hle(ctx, base);
 }
 #define DASH_XAM_AVATAR_HOOK(fn)                         \
