@@ -17,6 +17,7 @@ void XeCryptRc4_entry(mapped_void key, u32 key_size, mapped_void data, u32 size)
 
 RT_EXTERN(__imp___vsnprintf);
 RT_EXTERN(__imp___vsnwprintf);
+RT_EXTERN(__imp___snwprintf);
 
 using namespace runtime;
 
@@ -87,4 +88,27 @@ TEST_CASE("_vsnprintf reports a truncated result", "[kernel][crt]") {
   CHECK(call(__imp___vsnwprintf, 16) == 6);
   CHECK(call(__imp___vsnwprintf, 4) == -1);
   CHECK(std::memcmp(base + kOutput, "\0a\0b\0c\0d\x55", 9) == 0);
+}
+
+TEST_CASE("_snwprintf reads variadic arguments past r10 from the stack", "[kernel][crt]") {
+  std::vector<uint8_t> guest(0x1000);
+  uint8_t* base = guest.data();
+  constexpr uint32_t kFormat = 0x100, kOutput = 0x200, kStack = 0x800;
+  const char format[] = "\0%\0d\0%\0d\0%\0d\0%\0d\0%\0d\0 \0%\0d\0 \0%\0I\0006\0004\0d\0";  // big-endian UTF-16
+  std::memcpy(base + kFormat, format, sizeof(format));
+
+  PPCContext ctx{};
+  ctx.r1.u64 = kStack;
+  ctx.r3.u64 = kOutput;
+  ctx.r4.u64 = 64;
+  ctx.r5.u64 = kFormat;
+  ctx.r6.u64 = 1, ctx.r7.u64 = 2, ctx.r8.u64 = 3, ctx.r9.u64 = 4, ctx.r10.u64 = 5;
+  // 32-bit argument as compiled by the guest (`stw r11,84(r1)`), then a 64-bit one (`std` at 0x58).
+  const uint8_t slots[] = {0xAA, 0xAA, 0xAA, 0xAA, 0, 0, 0x07, 0xEA, 0, 0, 0, 1, 0, 0, 0, 0};
+  std::memcpy(base + kStack + 0x50, slots, sizeof(slots));
+  __imp___snwprintf(ctx, base);
+
+  std::string text;
+  for (int i = 0; i < ctx.r3.s32; ++i) text += char(base[kOutput + 2 * i + 1]);
+  CHECK(text == "12345 2026 4294967296");
 }

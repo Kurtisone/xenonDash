@@ -81,6 +81,7 @@ Button with a XAM scene shown (Guide, box, sign-in; test = word `81BFCAE8`+164 l
 13604 `dashSysCslSetClockTime` (`src/dash_clock.cpp`):
 - Year list bounds = dash.xex `.data` `{day, month, year}` u16: min 92953BE8 (01/01/2005), max 92953BF0 (31/12/2025, original limit, read by `sub_92260648`; min/max applied by `sub_92264CC8`); max year 92953BF4 → 2099 at page init.
 - Validate `sub_922607B8` → `sub_927C91F0` → `NtSetSystemTime` (bias applied): accepted only inside this handler → guest clock offset (`Clock::SetGuestSystemTime`), stored `<DataRoot>/horloge.txt` (100 ns), reapplied at `OnPostSetup`. Host clock untouched; games (own process) do not read it.
+- Summary panel date (Clock entry): `sub_92260090` → XAM `XamFormatDateString` `818969B8`, pattern by `XamGetLocaleDateFormat` (locale 3/0x000E; US 103 → all arguments in r3-r10, FR 34 → year is the 9th argument, `stw` 84(r1)). Year `-1843694112` in FR (measured 25/12, no `horloge.txt`, year 2026) = runtime `StackArgList` read stack varargs at r1+0x54 instead of the 8-byte slot r1+0x50 (every guest `printf` with arguments past r10); fixed (`runtime/include/runtime/system/format.h`, test in `xboxkrnl_exports_test.cpp`).
 - Time zone / DST pages (`sub_92260938`/`sub_92260B28`) also rewrite local time → stays refused (accepting would move UTC by the bias delta).
 
 ## Media
