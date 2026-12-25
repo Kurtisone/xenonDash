@@ -50,6 +50,13 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 - Cost, Kinect Adventures! `RT_PRESENT_MODE_SIZE` 2560x1440, internal frame 2560x1440 looked at, RADV Renoir: renderer thread ~2 → 12..23 ms/frame, GPU 1..4.5 → 1.5..16 ms, ~94 → ~44 FPS (screens not identical between runs).
 - ✗ true 32:9 (wider field of view): `SetWidth` unused here; needs each program's camera/layout widened (Skate1Native: patches the game's 16/9 constants + `interface_vertex_shaders`), Dashboard XUI unmeasured.
 
+## Shader constants (25/12)
+
+- Per draw, only the 256-byte blocks of `c0..c255` that the bound VS/PS can read are compared, byte-swapped and uploaded (`ngpu_core/src/constant_extent.h`, from the SPIR-V at shader load: `OpIAdd base constant`). Relative addressing (`a0`/`aL`) or any unknown use → whole 4 KB bank.
+- Crackdown, 118 shaders: 2.1 blocks read of 16 on average (Xbox compiler puts literals at c2xx → a prefix length saved nothing: 22.08 → 21.74 ms). Full bank: VS 9, PS 5 (8 + 2 dynamic).
+- Crackdown hall, RADV desktop, renderer thread, A/B ×2: 21.2 → 18.7..19.1 ms/image, 69..71 → 62..63 % of a core, libc share under `Draw` 8.7 → 4.3 %; 32.2 images/s both (game's own pace). ✗ Deck, ✗ Trials HD / KA / Dashboard timing.
+- `DASH_NGPU_FULLCONSTANTS=1` = 4 KB (A/B). `DASH_NGPU_POISONCONSTANTS=1` = `NaN` over everything not copied: a missed read shows (clean: Crackdown hall + pause, Dashboard Welcome).
+
 ## Frame cap, cadence log (25/12)
 
 - Recompiled games only (✗ Dashboard): `ngpu::PaceSwap` (`native_gpu/src/frame_pace.h`) once per guest frame: `XdFrontOnSwap` and, PM4 path, `XdFrontPm4Swap` (stream reader waits, game follows by fences). Default 60; none for a title linking `NUI*` static libs (Kinect Adventures!: hover buttons, `jeux_ka.md`). `DASH_NGPU_FPS=<n>` wins, 0 = none; set by the Dashboard from the player's choice (`jeux.md` « Game options »). Log `[ngpu] limite d'images : …`.

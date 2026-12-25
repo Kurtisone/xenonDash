@@ -29,6 +29,7 @@
 
 #include <plume_render_interface.h>
 
+#include "constant_extent.h"
 #include "profile.h"
 #include "shader_provider.h"
 #include "xenos_decode.h"
@@ -296,6 +297,7 @@ class Renderer {
     // Cibles couleur exportees (bit t : sortie Location t du SPIR-V). Xenos laisse intacte une cible que le pixel shader n'exporte pas ;
     // Vulkan y ecrirait une valeur indefinie (dashnui : passe BodyPartClear, oC0 seul sur 4 cibles liees).
     uint32_t color_outputs = 0xF;
+    ConstantExtent constants;  // blocs de constantes lus
   };
   struct Texture {
     float scale = 1.0f;  // host pixels per guest pixel, vertically
@@ -608,7 +610,8 @@ class Renderer {
   std::unordered_map<uint64_t, VertexLayout> vertex_layouts_;
   struct ConstantUpload {
     const void* upload = nullptr;
-    uint64_t offset = 0;
+    uint64_t address = 0;
+    uint32_t blocks = 0;  // blocs envoyes (ConstantExtent)
     std::array<uint8_t, 4096> source{};
   };
   ConstantUpload vs_constants_, ps_constants_;

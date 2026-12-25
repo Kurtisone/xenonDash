@@ -7,6 +7,7 @@
 // des tables compilees, listes de shaders d'interface et plage de pitch de la scene dans un Profile, taille du
 // tampon d'indices/sommets en ligne (UP) ; aucune dependance au jeu ni au runtime.
 
+#include <bit>
 #include <optional>
 #include "renderer.h"
 
@@ -468,6 +469,8 @@ void Renderer::UseUploadBuffer(RenderBuffer* buffer, uint8_t* memory, uint64_t s
   upload_address_ = buffer->getDeviceAddress();
   upload_size_ = size;
   upload_offset_ = 0;
+  // Un tampon repris est reecrit : les constantes qu'il portait ne sont plus reutilisables (meme pointeur apres une image sans dessin).
+  vs_constants_.upload = ps_constants_.upload = nullptr;
 }
 
 void Renderer::WaitFrame(Frame& frame) {
@@ -929,6 +932,10 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
     }
     info.valid = true;
     info.shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
+    // Constantes reellement lues (constant_extent.h). DASH_NGPU_FULLCONSTANTS=1 : 4 Ko par dessin, pour comparer.
+    static const bool fullConstants = std::getenv("DASH_NGPU_FULLCONSTANTS") != nullptr;
+    if (!fullConstants)
+      info.constants = ReadConstantExtent(reinterpret_cast<const uint32_t*>(spirv.data()), spirv.size() / 4);
     {
       // Sorties du SPIR-V : OpDecorate (71) Location (30), OpVariable (59) de classe Output (3) ; bits des Location des sorties.
       const uint32_t* w = reinterpret_cast<const uint32_t*>(spirv.data());
@@ -4096,19 +4103,36 @@ void Renderer::Draw(const DrawCall& call) {
 
   // Constants.
   // Draws in a row often share them: keep the upload.
-  const auto uploadConstants = [&](ConstantUpload& last, const uint8_t* source) {
-    if (last.upload != upload_ || std::memcmp(last.source.data(), source, 4096)) {
-      last.offset = Allocate(nullptr, 4096);
-      last.upload = upload_;
-      std::memcpy(last.source.data(), source, 4096);
-      CopySwapped32(upload_memory_ + last.offset, source, 4096);
+  // Seuls les blocs lus par l'un des deux shaders sont compares et envoyes (le reste de l'allocation n'est jamais lu).
+  const auto uploadConstants = [&](ConstantUpload& last, const uint8_t* source, uint32_t bank) {
+    constexpr uint32_t kBlock = ConstantExtent::kBlock;
+    const uint32_t blocks = vs->constants.blocks[bank] | (ps ? ps->constants.blocks[bank] : 0u);
+    bool reuse = last.upload == upload_ && !(blocks & ~last.blocks);
+    for (uint32_t rest = blocks; reuse && rest; rest &= rest - 1) {
+      const uint32_t offset = uint32_t(std::countr_zero(rest)) * kBlock;
+      reuse = !std::memcmp(last.source.data() + offset, source + offset, kBlock);
     }
-    return last.offset;
+    if (!reuse) {
+      const uint64_t size = std::max<uint64_t>(16, std::bit_width(blocks) * kBlock);
+      const uint64_t at = Allocate(nullptr, size);
+      // DASH_NGPU_POISONCONSTANTS=1 : NaN partout ou rien ne devrait etre lu (une lecture oubliee par l'analyse casse l'image).
+      static const bool poison = std::getenv("DASH_NGPU_POISONCONSTANTS") != nullptr;
+      if (poison) std::memset(upload_memory_ + at, 0xFF, size);
+      last.address = upload_address_ + at;  // adresse, pas decalage : une allocation suivante peut changer de tampon
+      last.upload = upload_;  // apres Allocate : un debordement change de tampon
+      last.blocks = blocks;
+      for (uint32_t rest = blocks; rest; rest &= rest - 1) {
+        const uint32_t offset = uint32_t(std::countr_zero(rest)) * kBlock;
+        std::memcpy(last.source.data() + offset, source + offset, kBlock);
+        CopySwapped32(upload_memory_ + at + offset, source + offset, kBlock);
+      }
+    }
+    return last.address;
   };
   const bool worldDraw = color.scale_x > color.scale && desc.depthEnabled &&
                          !profile_.IsInterface(call.vs_key);
-  const uint64_t vsConstants = uploadConstants(vs_constants_, state.data + xenos::device::kVertexConstants);
-  const uint64_t psConstants = uploadConstants(ps_constants_, state.data + xenos::device::kPixelConstants);
+  const uint64_t vsConstants = uploadConstants(vs_constants_, state.data + xenos::device::kVertexConstants, 0);
+  const uint64_t psConstants = uploadConstants(ps_constants_, state.data + xenos::device::kPixelConstants, 1);
   shared.booleans = (state.U32(xenos::device::kVertexBoolConstants) & 0xFFFF) |
                     ((state.U32(xenos::device::kPixelBoolConstants) & 0xFFFF) << 16);
   for (uint32_t i = 0; i < 16; ++i) {
@@ -4151,7 +4175,7 @@ void Renderer::Draw(const DrawCall& call) {
     }
   }
   const uint64_t sharedConstants = Allocate(&shared, sizeof(shared));
-  const uint64_t pushConstants[] = {upload_address_ + vsConstants, upload_address_ + psConstants,
+  const uint64_t pushConstants[] = {vsConstants, psConstants,
                                     upload_address_ + sharedConstants};
 
   // Z_WRITE_ENABLE counts only with Z_ENABLE: the Dashboard's off-screen passes leave the write bit set with the test off and a
