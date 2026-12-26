@@ -13,6 +13,9 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 ## To-Do Kinect 13604 (priority)
 
 - Games: Deck recompiles every launch (`jeux.md`); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
+- Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset (`jeux_generique.md`). Now: track times lost at next launch.
+- Game build disk use (user, 26/12): per game ≈ 0.75 GB+ (`project/{generated,out}` 0.5-0.7 GB, kept by decision); shared libs ✓ (`jeux.md`, Deck to verify).
+- Recompile time (user, 26/12): incremental = 2-3 files; full rebuild when a header of the recompiled code's PCH changes (66 `runtime/` headers, incl. `kernel_state.h`, `hook.h`; 6 of 14 header commits since 19/12; KA Deck 8.5 min). Lean PCH (23 headers, same object, 2 of 14): `pch_h.inja` + `ppc.h` moved to `init_h.inja`. ✗ ccache in the AppImage.
 - Kinect Hub: hand press on tiles (`kinect_ui.md`).
 - Achievements: hub button (`xam_recompile.md` « Open »); ✗ `XN_` notifications.
 - Avatar: branches `0x920E7EC0`/`0x92231D1C`, Family Settings.

@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import codegen_loop
 import d3d_match
 import func_discover
+import game_store
 import runtime as xd_runtime
 import xcontainer
 from recipe_profiles import gen_generic_profile
@@ -257,7 +258,7 @@ KEEP_CACHES = 1   # cles de cache conservees par jeu, courante comprise (une anc
 
 
 def purge_old_caches(title_id, current, keep=None, after_success=False):
-    """Supprime les anciennes cles de cache d'un jeu : au-dela de `keep` (defaut 2) cles construites (build.ok), et toutes les
+    """Supprime les anciennes cles de cache d'un jeu : au-dela de `keep` (defaut KEEP_CACHES) cles construites (build.ok), et toutes les
     cles inachevees (echec, construction interrompue) sauf la plus recente (aucune apres un succes : `current` est alors
     construite) ; `current` toujours gardee. A appeler sous
     build.lock du jeu : aucune autre construction de ce jeu n'est alors en cours, une cle sans build.ok est donc finie."""
@@ -1149,6 +1150,9 @@ class Build:
             log(f"{n} modules de XAM recompiles copies depuis {libs}")
         copy_runtime_translator(bin_dir)
         portable_bin(bin_dir)
+        # apres les retouches ELF de portable_bin : un fichier partage ne se modifie plus (tools/game_store.py)
+        n, saved = game_store.share_libs(data_home(), bin_dir)
+        log(f"base commune : {n} bibliotheques liees, {saved >> 20} Mo deja presents pour un autre jeu")
 
     # -- orchestration
     def run(self):
@@ -1220,6 +1224,7 @@ class Build:
             if self.stages == STAGES:
                 try:
                     purge_old_caches(info["title_id"], self.key, after_success=True)
+                    game_store.prune(data_home())
                 except OSError as e:
                     log(f"purge des anciens caches ignoree : {e}")
             prog.update(done=True, percent=100.0, message="termine", stage_times=self.t)
@@ -1343,6 +1348,7 @@ def clean(title_id, everything=False):
         if game and os.path.dirname(os.path.realpath(game)) == sources:    # jamais le dossier de l'utilisateur
             extracted.add(os.path.realpath(game))
     shutil.rmtree(d, ignore_errors=True)
+    game_store.prune(data_home())
     log(f"cache supprime : {d}")
     for game in sorted(extracted):
         if everything:
