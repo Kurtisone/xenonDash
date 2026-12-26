@@ -103,7 +103,13 @@ std::unique_ptr<Entry> HostPathEntry::CreateEntryInternal(const std::string_view
                                                           uint32_t attributes) {
   auto full_path = host_path_ / runtime::to_path(name);
   if (attributes & kFileAttributeDirectory) {
-    if (!std::filesystem::create_directories(full_path)) {
+    // No exception: it would unwind through guest frames (full disk, permissions, name too long).
+    std::error_code ec;
+    if (!std::filesystem::create_directories(full_path, ec)) {
+      if (ec) {
+        RTFS_ERROR("CreateEntryInternal: failed to create '{}': {}", runtime::path_to_utf8(full_path),
+                    ec.message());
+      }
       return nullptr;
     }
   } else {

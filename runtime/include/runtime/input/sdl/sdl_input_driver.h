@@ -96,13 +96,11 @@ class SDLInputDriver final : public InputDriver, public runtime::ui::WindowListe
   DeviceId AllocateDeviceId();
   bool TestSDLVersion() const;
   void UpdateXCapabilities(ControllerState& state);
-  void QueueControllerUpdate();
 
   runtime::ui::Window* attached_window_ = nullptr;
   bool sdl_events_initialized_;
   bool SDL_Gamepad_initialized_;
   std::atomic<int> sdl_events_unflushed_;
-  std::atomic<bool> sdl_pumpevents_queued_;
   // Appended in connection order, never re-sorted, and unbounded: the
   // assignment decides how many the guest sees.
   std::vector<ControllerState> controllers_;

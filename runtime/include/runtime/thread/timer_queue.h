@@ -77,4 +77,12 @@ std::weak_ptr<TimerQueueWaitItem> QueueTimerRecurring(std::move_only_function<vo
                                                       TimerQueueWaitItem::clock::time_point due,
                                                       TimerQueueWaitItem::clock::duration interval);
 
+// Short host-only periodic work (timestamp, fence publication), on its own
+// thread: a slow guest timer callback never delays it. Every tick is aligned on
+// multiples of its interval, so ticks of equal or multiple periods share one
+// wakeup; missed periods are skipped, not replayed.
+std::weak_ptr<TimerQueueWaitItem> QueueTickRecurring(std::move_only_function<void(void*)> callback,
+                                                     void* userdata,
+                                                     TimerQueueWaitItem::clock::duration interval);
+
 }  // namespace runtime::thread

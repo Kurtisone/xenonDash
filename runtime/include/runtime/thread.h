@@ -136,16 +136,13 @@ bool FreeTlsHandle(TlsHandle handle);
 uintptr_t GetTlsValue(TlsHandle handle);
 bool SetTlsValue(TlsHandle handle, uintptr_t value);
 
-// A high-resolution timer capable of firing at millisecond-precision. All
-// timers created in this way are executed in the same thread so callbacks must
-// be kept short or else all timers will be impacted. This is a simplified
-// wrapper around QueueTimerRecurring which automatically cancels the timer on
-// destruction.
+// A periodic host timer on the tick thread (QueueTickRecurring): callbacks must
+// be short and must never run guest code. Cancelled on destruction.
 class HighResolutionTimer {
-  HighResolutionTimer(std::chrono::milliseconds interval, std::function<void()> callback) {
+  HighResolutionTimer(std::chrono::microseconds interval, std::function<void()> callback) {
     assert_not_null(callback);
-    wait_item_ = QueueTimerRecurring([callback = std::move(callback)](void*) { callback(); },
-                                     nullptr, TimerQueueWaitItem::clock::now(), interval);
+    wait_item_ = QueueTickRecurring([callback = std::move(callback)](void*) { callback(); },
+                                    nullptr, interval);
   }
 
  public:
@@ -155,10 +152,7 @@ class HighResolutionTimer {
     }
   }
 
-  // Creates a new repeating timer with the given period.
-  // The given function will be called back as close to the given period as
-  // possible.
-  static std::unique_ptr<HighResolutionTimer> CreateRepeating(std::chrono::milliseconds period,
+  static std::unique_ptr<HighResolutionTimer> CreateRepeating(std::chrono::microseconds period,
                                                               std::function<void()> callback) {
     return std::unique_ptr<HighResolutionTimer>(
         new HighResolutionTimer(period, std::move(callback)));
@@ -188,7 +182,24 @@ enum class WaitResult {
   kAbandoned,
   // The function has failed.
   kFailed,
+  // Thread::Interrupt was called; only seen inside an InterruptibleScope.
+  kInterrupted,
 };
+
+// Waits made by the current thread inside this scope end on Thread::Interrupt.
+class InterruptibleScope {
+ public:
+  InterruptibleScope();
+  ~InterruptibleScope();
+  InterruptibleScope(const InterruptibleScope&) = delete;
+  InterruptibleScope& operator=(const InterruptibleScope&) = delete;
+
+ private:
+  bool previous_;
+};
+
+// Sleep that Thread::Interrupt ends early.
+void InterruptibleSleep(std::chrono::microseconds duration);
 
 class WaitHandle {
  public:
@@ -437,6 +448,11 @@ class Thread : public WaitHandle {
   // alertable state, the thread handles all pending APCs in first in, first out
   // (FIFO) order, and the wait operation returns WaitResult::kUserCallback.
   virtual void QueueUserCallback(std::function<void()> callback) = 0;
+
+  // Ends the current and every later interruptible wait of this thread
+  // (kInterrupted): one-way, for a thread that must stop. Waits outside an
+  // InterruptibleScope, host cleanup included, never see it.
+  virtual void Interrupt() = 0;
 
   // Decrements a thread's suspend count. When the suspend count is decremented
   // to zero, the execution of the thread is resumed.

@@ -38,38 +38,32 @@ void ObjectTable::Reset() {
   }
 
   table_capacity_ = 0;
-  last_free_entry_ = 0;
+  next_slot_ = 0;
   free(table_);
   table_ = nullptr;
 }
 
 X_STATUS ObjectTable::FindFreeSlot(uint32_t* out_slot) {
-  // Find a free slot.
-  uint32_t slot = last_free_entry_;
-  uint32_t scan_count = 0;
-  while (scan_count < table_capacity_) {
-    ObjectTableEntry& entry = table_[slot];
-    if (!entry.object) {
+  // Rotating cursor: a freed slot is only reused once the cursor has gone round the table, so a stale handle does not
+  // immediately name an unrelated object, and live handles are not rescanned on every allocation. Slot 0 is never used.
+  for (uint32_t scanned = 0; scanned < table_capacity_; scanned++) {
+    uint32_t slot = next_slot_;
+    next_slot_ = slot + 1 < table_capacity_ ? slot + 1 : 1;
+    if (slot && !table_[slot].object) {
       *out_slot = slot;
       return X_STATUS_SUCCESS;
-    }
-    scan_count++;
-    slot = (slot + 1) % table_capacity_;
-    if (slot == 0) {
-      // Never allow 0 handles.
-      scan_count++;
-      slot++;
     }
   }
 
   // Table out of slots, expand.
+  uint32_t old_capacity = table_capacity_;
   uint32_t new_table_capacity = std::max(16 * 1024u, table_capacity_ * 2);
   if (!Resize(new_table_capacity)) {
     return X_STATUS_NO_MEMORY;
   }
 
-  // Never allow 0 handles.
-  slot = ++last_free_entry_;
+  uint32_t slot = std::max(old_capacity, 1u);
+  next_slot_ = slot + 1;
   *out_slot = slot;
 
   return X_STATUS_SUCCESS;
@@ -88,7 +82,6 @@ bool ObjectTable::Resize(uint32_t new_capacity) {
     std::memset(reinterpret_cast<uint8_t*>(new_table) + old_size, 0, new_size - old_size);
   }
 
-  last_free_entry_ = table_capacity_;
   table_capacity_ = new_capacity;
   table_ = new_table;
 
@@ -183,12 +176,13 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
     return X_STATUS_INVALID_HANDLE;
   }
 
+  // Lock before the lookup: a concurrent Resize moves the table.
+  auto global_lock = global_critical_region_.Acquire();
   ObjectTableEntry* entry = LookupTable(handle);
   if (!entry) {
     return X_STATUS_INVALID_HANDLE;
   }
 
-  auto global_lock = global_critical_region_.Acquire();
   if (entry->object) {
     auto object = entry->object;
     entry->object = nullptr;

@@ -12,8 +12,10 @@
 // Limites : le corps n'est jamais libéré et le destructeur du type n'est pas appelé.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -296,6 +298,33 @@ RT_HOOK_RAW(__imp__ObReferenceObject) {
 // libère alors l'auto-référence du fil (RetainHandle dans XThread::Create), l'XThread est détruit pendant que son fil hôte
 // démarre ou se termine (SIGSEGV dans XThread::Create()::$_0 sur `thread_` nul, ou dans Thread::Exit ; 1 démarrage sur 6).
 // Ici : après l'appel du runtime, une référence de handle supplémentaire est prise pour ce cas.
+namespace {
+// La référence en plus d'un fil est rendue une fois son fil hôte terminé et joint (plus rien ne s'exécute dessus) : sans
+// cela chaque fil gardait à vie son XThread, ses pages invitées (TLS, PCR, KTHREAD) et sa pile hôte de 16 Mio. Les
+// derniers créés sont gardés, pour le code invité qui tient encore le pointeur d'un fil tout juste fini.
+void ReapThreads(runtime::system::XThread* created) {
+  constexpr size_t kKept = 32;
+  static std::mutex mutex;
+  static std::deque<runtime::system::XThread*> threads;
+  std::vector<runtime::system::XThread*> finished;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    threads.push_back(created);
+    // Deux candidats par création : la file décroît même après une rafale.
+    for (int i = 0; i < 2 && threads.size() > kKept; ++i) {
+      auto* thread = threads.front();
+      threads.pop_front();
+      auto* host = thread->thread();
+      if (host && runtime::thread::Wait(host, false, std::chrono::milliseconds(0)) == runtime::thread::WaitResult::kSuccess)
+        finished.push_back(thread);
+      else
+        threads.push_back(thread);  // vit encore : revu plus tard
+    }
+  }
+  for (auto* thread : finished) thread->Release();
+}
+}  // namespace
+
 RT_HOOK_RAW(__imp__ExCreateThread) {
   static PPCFunc* rt = dash::RuntimeFunction("__imp__ExCreateThread");
   const uint32_t handle_ptr = ctx.r3.u32, flags = ctx.r9.u32;  // 7e argument : r9
@@ -310,11 +339,11 @@ RT_HOOK_RAW(__imp__ExCreateThread) {
   }
   if (!object) return;
   if (flags & 0x80) object->RetainHandle();
-  // Le fil n'est jamais détruit : XThread::Exit du runtime libère le dernier handle puis appelle Thread::Exit sur le
-  // PosixThread que ~XThread vient de supprimer (use-after-free constaté par gdb : ~XThread dans XThread::Exit), et un
-  // NtClose du créateur avant le démarrage du fil hôte le prive de son XThread. Un compte de pointeurs en plus (jamais
-  // rendu) évite les deux ; fuite : quelques centaines d'octets par fil.
+  // XThread::Exit du runtime libère le dernier handle puis appelle Thread::Exit sur le PosixThread que ~XThread vient de
+  // supprimer (use-after-free constaté par gdb : ~XThread dans XThread::Exit), et un NtClose du créateur avant le
+  // démarrage du fil hôte le prive de son XThread. Un compte de pointeurs en plus évite les deux.
   object->Retain();
+  ReapThreads(static_cast<runtime::system::XThread*>(object.get()));
 }
 
 // ObDereferenceObject(objet) : un fil qui se libère lui-même (code de démarrage/sortie de fil du Dashboard et de XAM, appelé

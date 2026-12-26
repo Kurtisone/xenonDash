@@ -135,14 +135,14 @@ XThread* XThread::GetCurrentThread() {
   return thread;
 }
 
-namespace {
-std::atomic<bool> g_sliced_waits{false};
+void XThread::RequestExit() {
+  exit_requested_.store(true);
+  InterruptWaits();
 }
 
-void XThread::EnableSlicedWaits() { g_sliced_waits.store(true); }
-
-std::chrono::milliseconds XThread::WaitSlice(std::chrono::milliseconds left) {
-  return g_sliced_waits.load(std::memory_order_relaxed) ? std::min(left, std::chrono::milliseconds(50)) : left;
+void XThread::InterruptWaits() {
+  // Guest threads only: CheckTitleTermination never exits a host thread, which would then spin on its wait.
+  if (is_guest_thread() && thread_) thread_->Interrupt();
 }
 
 void XThread::CheckTitleTermination() {
@@ -1005,14 +1005,12 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
   timeout_ms = chrono::Clock::ScaleGuestDurationMillis(timeout_ms);
   CheckTitleTermination();
   if (alertable) {
-    auto left = std::chrono::milliseconds(timeout_ms);
     runtime::thread::SleepResult result;
-    do {
-      const auto step = WaitSlice(left);
-      result = runtime::thread::AlertableSleep(step);
-      CheckTitleTermination();
-      left -= step;
-    } while (result == runtime::thread::SleepResult::kSuccess && left.count() > 0);
+    {
+      runtime::thread::InterruptibleScope interruptible;
+      result = runtime::thread::AlertableSleep(std::chrono::milliseconds(timeout_ms));
+    }
+    CheckTitleTermination();
     switch (result) {
       default:
       case runtime::thread::SleepResult::kSuccess:
@@ -1030,12 +1028,7 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
         runtime::thread::MaybeYield();
       }
     } else {
-      for (auto left = std::chrono::milliseconds(timeout_ms); left.count() > 0;) {
-        const auto step = WaitSlice(left);
-        runtime::thread::Sleep(step);
-        CheckTitleTermination();
-        left -= step;
-      }
+      runtime::thread::InterruptibleSleep(std::chrono::milliseconds(timeout_ms));
     }
     CheckTitleTermination();
   }

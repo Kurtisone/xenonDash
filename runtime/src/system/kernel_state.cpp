@@ -468,10 +468,12 @@ void KernelState::RegisterTitleTerminateNotification(uint32_t routine, uint32_t 
   notify.guest_routine = routine;
   notify.priority = priority;
 
+  auto global_lock = global_critical_region_.Acquire();
   terminate_notifications_.push_back(notify);
 }
 
 void KernelState::RemoveTitleTerminateNotification(uint32_t routine) {
+  auto global_lock = global_critical_region_.Acquire();
   for (auto it = terminate_notifications_.begin(); it != terminate_notifications_.end(); it++) {
     if (it->guest_routine == routine) {
       terminate_notifications_.erase(it);
@@ -1141,7 +1143,11 @@ uint64_t KernelState::ReleaseTitleAllocations() {
 
 void KernelState::RunTitleTerminateNotifications(const std::vector<uint32_t>& skip) {
   auto* thread = XThread::GetCurrentThread();
-  const auto notifications = terminate_notifications_;  // un rappel peut se retirer
+  std::vector<TerminateNotification> notifications;  // un rappel peut se retirer
+  {
+    auto global_lock = global_critical_region_.Acquire();
+    notifications = terminate_notifications_;
+  }
   RTSYS_INFO("Titre : {} rappel(s) de fin de titre", notifications.size());
   for (const auto& n : notifications) {
     if (std::find(skip.begin(), skip.end(), n.guest_routine) != skip.end()) continue;
@@ -1149,6 +1155,7 @@ void KernelState::RunTitleTerminateNotifications(const std::vector<uint32_t>& sk
     function_dispatcher_->Execute(thread->thread_state(), n.guest_routine, args, 1);
   }
   // Ceux du titre (image au-dessus de 0x90000000) partent avec lui : le titre suivant enregistre les siens.
+  auto global_lock = global_critical_region_.Acquire();
   std::erase_if(terminate_notifications_, [](const TerminateNotification& n) { return n.guest_routine >= 0x90000000; });
 }
 
@@ -1176,6 +1183,8 @@ void KernelState::TerminateTitle() {
   // callback per target (alertable waits/delays).
   SignalAllWaitableObjects();
   for (auto& thread : target_threads) {
+    // Its own flag, not only the title one: a straggler must still leave at its next wait once that one is cleared.
+    thread->RequestExit();
     thread->thread()->QueueUserCallback([] {});
   }
 

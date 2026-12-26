@@ -61,7 +61,7 @@
 // savoir jusqu'ou sa boucle d'image va (BeginTiling, Resolve, Draw...).
 namespace {
 void TraceSeq(const char* what) {
-  static const bool on = std::getenv("DASH_NGPU_TRACE_SEQ") != nullptr;
+  static const bool on = NGPU_ENV("DASH_NGPU_TRACE_SEQ") != nullptr;
   if (!on) return;
   static std::atomic<long> n{0};
   if (++n <= 40) std::fprintf(stderr, "[seq] %s\n", what);
@@ -143,7 +143,7 @@ thread_local Front* t_front = &g_fronts[kFronts];
 // DASH_NGPU_DRAWINFO=<image> | <fichier> : etat de chaque dessin (et copie EDRAM) d'une image. Fichier : des qu'il existe, l'image suivante
 // est decrite et le fichier efface (le numero d'image n'est pas connu d'avance).
 bool DrawInfoFrame(uint64_t frame) {
-  static const char* di = std::getenv("DASH_NGPU_DRAWINFO");
+  static const char* di = NGPU_ENV("DASH_NGPU_DRAWINFO");
   if (!di || !*di) return false;
   if (*di >= '0' && *di <= '9') return frame == uint64_t(std::atoll(di));
   static uint64_t seen = ~0ull, dumped = ~0ull;
@@ -186,7 +186,7 @@ const xenos::DeviceLayout& Layout() {
 }
 
 bool Evlog() {
-  static const bool on = std::getenv("DASH_NGPU_EVLOG") != nullptr;
+  static const bool on = NGPU_ENV("DASH_NGPU_EVLOG") != nullptr;
   return on;
 }
 
@@ -213,7 +213,7 @@ void ReportMissingShader(uint64_t key, bool pixel, uint32_t object) {
 }
 
 std::string MissingDir() {
-  const char* e = std::getenv("DASH_NGPU_MISSING");
+  const char* e = NGPU_ENV("DASH_NGPU_MISSING");
   return e && *e ? e : "";
 }
 
@@ -248,7 +248,7 @@ bool EnsureCore() {
   // par une rampe PWL ecrite dans le tampon de commandes, non lu ici.
   {
     double power = 1.16;
-    if (const char* e = std::getenv("DASH_NGPU_GAMMA")) power = std::atof(e);
+    if (const char* e = NGPU_ENV("DASH_NGPU_GAMMA")) power = std::atof(e);
     if (power > 0.0 && power != 1.0) {
       uint32_t ramp[256];
       for (int i = 0; i < 256; ++i) {
@@ -283,7 +283,7 @@ int g_cands_next = 0;
 // Choisit le front du peripherique `device` (en tete de chaque crochet, avant de prendre le verrou). Un peripherique inconnu est
 // reconnu apres deux sightings de suite (comme avant) et prend le premier front libre : le Dashboard d'abord, dashnui ensuite.
 void SelectFront(const uint8_t* base, uint32_t device) {
-  static const bool trace_cand = std::getenv("DASH_NGPU_DEVCAND") != nullptr;
+  static const bool trace_cand = NGPU_ENV("DASH_NGPU_DEVCAND") != nullptr;
   t_front = &g_fronts[kFronts];
   for (Front& f : g_fronts) {
     if (f.device == device && device) {
@@ -415,7 +415,7 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
       info.vfetch.push_back({v & 0xFFF, (v >> 12) & 0xF});
     }
   }
-  static const bool shdebug = std::getenv("DASH_NGPU_SHDEBUG") != nullptr;
+  static const bool shdebug = NGPU_ENV("DASH_NGPU_SHDEBUG") != nullptr;
   if (shdebug) std::fprintf(stderr, "[shdebug] front %d objet %08X %s cle %016llX connue=%d\n", int(&g - g_fronts), object, pixel ? "PS" : "VS", (unsigned long long)info.key, int(g.containers.count(info.key)));
   if (!g.containers.count(info.key)) {
     std::vector<uint8_t> container(info.virtual_size + info.physical_size);
@@ -425,7 +425,7 @@ const ShaderObject* RegisterObject(const uint8_t* base, uint32_t object, bool pi
     std::snprintf(name, sizeof name, "/%016llX.spv", (unsigned long long)info.key);
     const std::string path = ShaderDir() + name;
     // DASH_NGPU_MISSING_ALL=1 : tous les conteneurs vus, pas seulement les manquants (retraduction complete, ex. XENOS_RECOMP_NGPU).
-    static const bool all = [] { const char* e = std::getenv("DASH_NGPU_MISSING_ALL"); return e && e[0] == '1'; }();
+    static const bool all = [] { const char* e = NGPU_ENV("DASH_NGPU_MISSING_ALL"); return e && e[0] == '1'; }();
     if (all) WriteMissingContainer(info.key, pixel, container);
     if (!is_neutral && EnsureCore()) {
       if (FileExists(path)) {
@@ -552,7 +552,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
     ++g.skipped;
     if (g.skipped < 20 || g.skipped % 1000 == 0) NGPU_ERR("dessin %llu ignore : %s (vs %08X ps %08X, %llu ignores)", (unsigned long long)g.draws, why, vs_obj, ps_obj, (unsigned long long)g.skipped);
   };
-  if (std::getenv("DASH_NGPU_NODRAW") || !EnsureCore()) return;
+  if (NGPU_ENV("DASH_NGPU_NODRAW") || !EnsureCore()) return;
   if (!vs_obj) return skip("aucun vertex shader lie");
   // Sans pixel shader (SetPixelShader(NULL)), le Xenos ne produit aucune couleur : passe de profondeur / stencil seule. Mesure du
   // 2026-11-27 (My Xbox, avatar du profil connecte) : 6 dessins par image (vs 410C3FD0 / 410C44E0 du Dashboard), RB_COLOR_MASK = 0,
@@ -603,7 +603,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       }
       if (call.clip_mask) {
         static int detailed = 0;
-        if (std::getenv("DASH_NGPU_DIAG") && detailed++ < 12) {  // mesure : quels plans, quel dessin
+        if (NGPU_ENV("DASH_NGPU_DIAG") && detailed++ < 12) {  // mesure : quels plans, quel dessin
           std::fprintf(stderr, "[ngpu] plan oblique : dessin %llu vs %08X ps %08X masque %02X cntl %08X", (unsigned long long)g.draws, vs_obj, ps_obj, enabled, clip);
           for (int i = 0; i < 6; ++i)
             if (enabled >> i & 1) std::fprintf(stderr, " | p%d (%g %g %g %g)", i, planes[4 * i], planes[4 * i + 1], planes[4 * i + 2], planes[4 * i + 3]);
@@ -686,13 +686,13 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
     static uint64_t frame = ~0ull, k = 0;
     if (frame != g.frames) { frame = g.frames; k = 0; }
     ++k;
-    static const char* range = std::getenv("DASH_NGPU_DRAWRANGE");
+    static const char* range = NGPU_ENV("DASH_NGPU_DRAWRANGE");
     if (range) {
       unsigned a = 0, b = ~0u;
       std::sscanf(range, "%u:%u", &a, &b);
       if (k < a || k > b) return;
     }
-    if (const char* rv = std::getenv("DASH_NGPU_REGVARY"); rv && g.frames == uint64_t(std::atoll(rv))) {  // registres qui varient d'un dessin a l'autre
+    if (const char* rv = NGPU_ENV("DASH_NGPU_REGVARY"); rv && g.frames == uint64_t(std::atoll(rv))) {  // registres qui varient d'un dessin a l'autre
       static uint8_t last[xenos::kCanonicalStateSize];
       static bool have = false;
       static std::map<uint32_t, int> changed;
@@ -703,13 +703,13 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       std::memcpy(last, state, xenos::kCanonicalStateSize);
       have = true;
     }
-    static const char* skip_range = std::getenv("DASH_NGPU_DRAWSKIP");
+    static const char* skip_range = NGPU_ENV("DASH_NGPU_DRAWSKIP");
     if (skip_range) {  // "a:b" : saute les dessins a..b de chaque image
       unsigned a = 0, b = 0;
       std::sscanf(skip_range, "%u:%u", &a, &b);
       if (k >= a && k <= b) return;
     }
-    if (const char* rd = std::getenv("DASH_NGPU_REGDUMP"); rd && g.frames == uint64_t(std::atoll(rd)) && (k == 46 || k == 48)) {  // image fixe, dessins 46 et 48
+    if (const char* rd = NGPU_ENV("DASH_NGPU_REGDUMP"); rd && g.frames == uint64_t(std::atoll(rd)) && (k == 46 || k == 48)) {  // image fixe, dessins 46 et 48
       for (uint32_t o = 10368; o < 10960; o += 4) std::fprintf(stderr, "[regdump %llu] +%u %08X %g\n", (unsigned long long)k, o, Be32(state + o), BeF32(state + o));
     }
     if (DrawInfoFrame(g.frames)) {
@@ -758,7 +758,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   // DASH_NGPU_D3DEXPORT=0 : desactive (diagnostic).
   uint32_t export_base = 0, export_size = 0;
   {
-    static const bool on = [] { const char* e = std::getenv("DASH_NGPU_D3DEXPORT"); return !e || e[0] != '0'; }();
+    static const bool on = [] { const char* e = NGPU_ENV("DASH_NGPU_D3DEXPORT"); return !e || e[0] != '0'; }();
     const xenos::DeviceState st{state};
     bool any = false;
     for (uint32_t r = 0x2006; on && r <= 0x200D; ++r) {
@@ -805,7 +805,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       }
       renderer.GuestMemoryWritten();
       // DASH_NGPU_D3DEXPORTLOG=N : N premiers exports D3D (plage, octets non nuls recopies, adresse du fetch 16 lu par le VS).
-      static const long log_n = [] { const char* e = std::getenv("DASH_NGPU_D3DEXPORTLOG"); return e ? std::atol(e) : 0L; }();
+      static const long log_n = [] { const char* e = NGPU_ENV("DASH_NGPU_D3DEXPORTLOG"); return e ? std::atol(e) : 0L; }();
       static long logged = 0;
       if (logged < log_n) {
         ++logged;
@@ -1139,7 +1139,7 @@ static NuiResolveInfo NuiInfoFrom(const uint8_t* base, const uint8_t* shadow, ui
 }
 // Ecrit `count` resultats dans les fichiers de DASH_NGPU_NUIDUMP (res_NNNN.bin : memoire invitee de la surface en pavage ; res_meta.txt).
 static void NuiDump(const NuiResolveInfo& i, int seq, const char* tag) {
-  const char* dir = std::getenv("DASH_NGPU_NUIDUMP");
+  const char* dir = NGPU_ENV("DASH_NGPU_NUIDUMP");
   if (!dir) return;
   const uint32_t bytes = ((i.pitch + 31) & ~31u) * ((i.height + 31) & ~31u) * 8;  // au plus 8 octets/pixel (16_16_16_16)
   const uint8_t* mem = runtime::system::kernel_memory()->TranslatePhysical(i.dest);
@@ -1158,8 +1158,8 @@ static void NuiDump(const NuiResolveInfo& i, int seq, const char* tag) {
 }
 static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace);  // plus bas (NuiHost)
 static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t flags, const ng::ResolveCall& resolve) {
-  static const bool trace = std::getenv("DASH_NGPU_NUITRACE") != nullptr;
-  static const bool readback = [] { const char* e = std::getenv("DASH_NGPU_NUIREADBACK"); return !e || std::strcmp(e, "0") != 0; }();
+  static const bool trace = NGPU_ENV("DASH_NGPU_NUITRACE") != nullptr;
+  static const bool readback = [] { const char* e = NGPU_ENV("DASH_NGPU_NUIREADBACK"); return !e || std::strcmp(e, "0") != 0; }();
   static std::atomic<int> seq{0};
   const int n = seq++;
   const NuiResolveInfo info = NuiInfoFrom(base, g.shadow, tex, flags, resolve);
@@ -1173,7 +1173,7 @@ static void NuiResolved(const uint8_t* base, uint32_t tex, uint32_t lr, uint32_t
 // 250 ms apres chaque Resolve de dashnui, la memoire invitee de la destination est ecrite dans les memes fichiers (orc_NNNN.bin).
 extern "C" void ngpu_oracle_resolve_after(uint32_t r3, uint32_t r4, uint32_t r8, uint32_t lr, uint8_t* base) {
   static std::atomic<int> seq{0};
-  if (!InNui(lr) || !std::getenv("DASH_NGPU_NUIDUMP")) return;
+  if (!InNui(lr) || !NGPU_ENV("DASH_NGPU_NUIDUMP")) return;
   const int n = seq++;
   if (n >= 64) return;
   alignas(16) static thread_local uint8_t shadow[xenos::kCanonicalStateSize];
@@ -1359,11 +1359,11 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
   Snapshot(base, state);
   g_nui_begin_ms += ms_since(b0);  // etat de depart : le peripherique d'enregistrement (le tampon ecrit ensuite ce qu'il utilise)
-  static const bool copies_log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '2' || e[0] == '3'); }();
+  static const bool copies_log = [] { const char* e = NGPU_ENV("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '2' || e[0] == '3'); }();
   // =3 : trace meme sans joueur (moteur leger du menu : parametre de joueur nul)
-  static const bool any_player = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && e[0] == '3'; }();
+  static const bool any_player = [] { const char* e = NGPU_ENV("DASH_NGPU_NUICMDLOG"); return e && e[0] == '3'; }();
   static std::map<uint32_t, uint64_t> traced;
-  static const uint64_t trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::strtoull(e, nullptr, 0) : 40ull; }();
+  static const uint64_t trace_at = [] { const char* e = NGPU_ENV("DASH_NGPU_NUICMDAT"); return e ? std::strtoull(e, nullptr, 0) : 40ull; }();
   // Trace d'une image : a partir de la trace_at-ieme execution, le premier tampon a selecteur (passe de tete) dont le parametre de
   // joueur (1DB9E000 + 0x20) n'est pas nul, puis le tampon suivant de chaque adresse (meme image).
   static int trace_phase = 0;  // 0 attente, 1 image en cours, 2 fait
@@ -1382,7 +1382,7 @@ void ExecuteNuiCommandBuffer(uint8_t* base, uint32_t cmdbuf, uint32_t select_hi)
   host.base = base;
   const nui::RunStats x = nui::ExecuteCommandBuffer(host, base, cmdbuf, select_hi, state, trace_now);
   g.resolves += x.copies;
-  static const bool log = [] { const char* e = std::getenv("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '1' || e[0] == '2'); }();
+  static const bool log = [] { const char* e = NGPU_ENV("DASH_NGPU_NUICMDLOG"); return e && (e[0] == '1' || e[0] == '2'); }();
   static std::map<uint32_t, uint64_t> runs;
   const uint64_t r = ++runs[cmdbuf];
   if (log && (r <= 3 || r % 300 == 0)) {
@@ -1412,7 +1412,7 @@ static bool NuiWriteBack(const NuiResolveInfo& info, int n, bool trace) {
 
 // Diagnostic (DASH_NGPU_NUIPARAMS=N) : 1DB9E000 (sommets/parametres de l'emplacement 94) aux N premiers appels 11561 / InsertCallback.
 static void NuiParamsTrace(const char* where, uint32_t a, uint32_t b) {
-  static const long limit = [] { const char* e = std::getenv("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
+  static const long limit = [] { const char* e = NGPU_ENV("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
   static std::atomic<long> n{0};
   if (!limit || where[0] != '1' || !a) return;  // appels 11561 avec un tampon seulement
   const long k = ++n;
@@ -1430,7 +1430,7 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
   const uint32_t cmdbuf = ctx.r5.u32, select_hi = ctx.r6.u32;
   NuiParamsTrace("11561", cmdbuf, select_hi);
   {
-    static const long limit = [] { const char* e = std::getenv("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
+    static const long limit = [] { const char* e = NGPU_ENV("DASH_NGPU_NUIPARAMS"); return e ? std::atol(e) : 0L; }();
     static std::atomic<long> calls{0};
     const long k = ++calls;
     if (limit && (k <= limit || k % 50 == 0))
@@ -1438,7 +1438,7 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
                    ctx.r6.u32, ctx.r7.u32, uint32_t(ctx.lr));
   }
   NGPU_ORIG(NGP_RunCommandBufferAsync);
-  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUICMD"); return !e || std::strcmp(e, "0") != 0; }();
+  static const bool on = [] { const char* e = NGPU_ENV("DASH_NGPU_NUICMD"); return !e || std::strcmp(e, "0") != 0; }();
   // Un seul fil a la fois sur le front de dashnui (normalement le relais des rappels ; voir NullGpuKick).
   static std::mutex exec_mutex;
   if (on && cmdbuf && g_nui_front) {
@@ -1451,7 +1451,7 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
     const auto t0 = std::chrono::steady_clock::now();
     ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
     nui::NoteRun(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-    static const bool diag = std::getenv("DASH_NGPU_DIAG") != nullptr;
+    static const bool diag = NGPU_ENV("DASH_NGPU_DIAG") != nullptr;
     if (diag) {  // cadence NUI (kinect_skeleton.md CAUSE 11) : tampons de dashnui executes, temps moyen/max, toutes les 10 s
       static auto since = t0;
       static double sum = 0, mx = 0;
@@ -1504,7 +1504,7 @@ NGPU_HOOK(NGP_InsertCallback) {
   const uint32_t dev = ctx.r3.u32, type = ctx.r4.u32, fn = ctx.r5.u32, context = ctx.r6.u32, lr = uint32_t(ctx.lr);
   if (InNui(lr)) NuiParamsTrace("InsertCallback", fn, context);
   NGPU_ORIG(NGP_InsertCallback);
-  static const bool relay = [] { const char* e = std::getenv("DASH_NGPU_GPUCALLBACKS"); return !e || std::strcmp(e, "0") != 0; }();  // =0 : diagnostic (ancien comportement)
+  static const bool relay = [] { const char* e = NGPU_ENV("DASH_NGPU_GPUCALLBACKS"); return !e || std::strcmp(e, "0") != 0; }();  // =0 : diagnostic (ancien comportement)
   if (relay && InNui(lr)) ngpu::NullGpuInsertCallback(type, fn, context, dev);
   return true;
 }
@@ -1551,7 +1551,7 @@ NGPU_HOOK(NGP_Swap) {
   // DASH_NGPU_TRACE_SWAP=1 : trace le Swap du Dashboard. Sans lui, le presentateur ne recoit
   // aucune image — d'ou un ecran noir meme quand le HUD dessine. Sert a savoir si le Dashboard
   // atteint sa fonction de presentation (0x9218EAB0, qui appelle VdSwap).
-  if (std::getenv("DASH_NGPU_TRACE_SWAP")) {
+  if (NGPU_ENV("DASH_NGPU_TRACE_SWAP")) {
     static std::atomic<long> n{0};
     if (++n <= 5) std::fprintf(stderr, "[swap] NGP_Swap atteint (%ld)\n", n.load());
   }
@@ -1594,7 +1594,7 @@ NGPU_HOOK(NGP_Swap) {
           }
           if (ngpu::GuideComposite(target, renderer.presented_width(), renderer.presented_height()) && target) pixels = target;
         }
-        if (const char* dm = std::getenv("DASH_NGPU_DUMP")) {  // "<image>:<fichier.ppm>" : image presentee par le noyau
+        if (const char* dm = NGPU_ENV("DASH_NGPU_DUMP")) {  // "<image>:<fichier.ppm>" : image presentee par le noyau
           char* colon = nullptr;
           const unsigned long want = std::strtoul(dm, &colon, 10);
           if (colon && *colon == ':' && want == g.frames) {
@@ -1617,7 +1617,7 @@ NGPU_HOOK(NGP_Swap) {
         VkPresent();
         diag_t3 = std::chrono::steady_clock::now();
       }
-      static const bool diag_on = std::getenv("DASH_NGPU_DIAG") != nullptr;  // mesure de temps par image : opt-in
+      static const bool diag_on = NGPU_ENV("DASH_NGPU_DIAG") != nullptr;  // mesure de temps par image : opt-in
       if (diag_on) {  // mesure seule : moyennes sur 600 images
         using ms = std::chrono::duration<double, std::milli>;
         static double s_rendu = 0, s_copie = 0, s_present = 0;
@@ -1637,7 +1637,7 @@ NGPU_HOOK(NGP_Swap) {
       }
       if (g.frames == 1 || g.frames % 600 == 0) {
         for (const auto& [what, n] : renderer.stats()) NGPU_LOG("noyau : %s : %u", what.c_str(), n);
-        if (std::getenv("DASH_NGPU_STATS"))
+        if (NGPU_ENV("DASH_NGPU_STATS"))
           for (const auto& [what, n] : renderer.stats()) std::fprintf(stderr, "[ngpu] image %llu : %s : %u\n", (unsigned long long)g.frames, what.c_str(), n);
       }
     }

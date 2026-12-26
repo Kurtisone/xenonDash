@@ -597,7 +597,28 @@ u32 KeTlsSetValue_entry(u32 tls_index, u32 tls_value) {
   return 0;
 }
 
+// A title re-initializing an event or semaphore in place: drop the reference the guest struct held on the object bound to
+// it, or that object stays in the object table forever (and a semaphore keeps its old count and limit). Waiters and
+// guest-held handles keep their own references. The caller holds the global critical region until the new object is bound.
+static void UnbindDispatcherObject(X_DISPATCH_HEADER* header, uint32_t guest_ptr) {
+  if (header->wait_list_flink != kXObjSignature) {
+    return;
+  }
+  uint32_t handle = header->wait_list_blink;
+  auto object = RT_KERNEL_OBJECTS()->LookupObject<XObject>(handle);
+  // A stale or copied header names an object bound elsewhere (or nothing): not ours to release.
+  // The runtime's own objects (NtCreate*) are left alone: their handle belongs to whoever created them.
+  if (!object || object->guest_object() != guest_ptr || object->owns_guest_object() ||
+      (object->type() != XObject::Type::Event && object->type() != XObject::Type::Semaphore)) {
+    return;
+  }
+  header->wait_list_flink = 0;
+  RT_KERNEL_OBJECTS()->ReleaseHandle(handle);
+}
+
 void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 initial_state) {
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
+  UnbindDispatcherObject(&event_ptr->header, event_ptr.guest_address());
   event_ptr.Zero();
   event_ptr->header.type = event_type;
   event_ptr->header.signal_state = (uint32_t)initial_state;
@@ -728,6 +749,8 @@ u32 NtClearEvent_entry(u32 handle) {
 
 // https://msdn.microsoft.com/en-us/library/windows/hardware/ff552150(v=vs.85).aspx
 void KeInitializeSemaphore_entry(ppc_ptr_t<X_KSEMAPHORE> semaphore_ptr, u32 count, u32 limit) {
+  auto global_lock = runtime::thread::global_critical_region::AcquireDirect();
+  UnbindDispatcherObject(&semaphore_ptr->header, semaphore_ptr.guest_address());
   semaphore_ptr->header.type = 5;  // SemaphoreObject
   semaphore_ptr->header.signal_state = (uint32_t)count;
   semaphore_ptr->limit = (uint32_t)limit;

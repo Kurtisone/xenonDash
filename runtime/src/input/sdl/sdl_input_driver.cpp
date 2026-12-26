@@ -170,7 +170,6 @@ SDLInputDriver::SDLInputDriver(runtime::ui::Window* window, size_t window_z_orde
       sdl_events_initialized_(false),
       SDL_Gamepad_initialized_(false),
       sdl_events_unflushed_(0),
-      sdl_pumpevents_queued_(false),
       controllers_(),
       controllers_mutex_() {}
 
@@ -268,10 +267,6 @@ void SDLInputDriver::OnWindowAvailable(runtime::ui::Window* window) {
 void SDLInputDriver::OnClosing(runtime::ui::UIEvent&) {
   if (attached_window_) {
     attached_window_->RemoveListener(this);
-    if (sdl_pumpevents_queued_) {
-      attached_window_->app_context().CallInUIThreadSynchronous(
-          [this]() { attached_window_->app_context().ExecutePendingFunctionsFromUIThread(); });
-    }
     for (auto& controller : controllers_) {
       StopRumbleLocked(controller);
       SDL_CloseGamepad(controller.sdl);
@@ -348,8 +343,6 @@ X_RESULT SDLInputDriver::GetDeviceCapabilities(DeviceId id, uint32_t flags,
     return X_ERROR_BAD_ARGUMENTS;
   }
 
-  QueueControllerUpdate();
-
   auto guard = DrainAndLock();
 
   auto controller = FindController(id);
@@ -370,10 +363,6 @@ X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
 
   auto is_active = this->is_active();
-
-  if (is_active) {
-    QueueControllerUpdate();
-  }
 
   auto guard = DrainAndLock();
 
@@ -402,8 +391,6 @@ X_RESULT SDLInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
 X_RESULT SDLInputDriver::GetDeviceStateUi(DeviceId id, X_INPUT_STATE* out_state) {
   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
 
-  QueueControllerUpdate();
-
   auto guard = DrainAndLock();
 
   auto controller = FindController(id);
@@ -418,8 +405,6 @@ X_RESULT SDLInputDriver::GetDeviceStateUi(DeviceId id, X_INPUT_STATE* out_state)
 
 X_RESULT SDLInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) {
   assert(sdl_events_initialized_ && SDL_Gamepad_initialized_);
-
-  QueueControllerUpdate();
 
   auto guard = DrainAndLock();
 
@@ -496,10 +481,6 @@ X_RESULT SDLInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
   };
 
   auto is_active = this->is_active();
-
-  if (is_active) {
-    QueueControllerUpdate();
-  }
 
   auto guard = DrainAndLock();
 
@@ -983,18 +964,6 @@ void SDLInputDriver::UpdateXCapabilities(ControllerState& state) {
   c.gamepad.thumb_ry = static_cast<int16_t>(0xFFFFu);
   c.vibration.left_motor_speed = 0xFFFFu;
   c.vibration.right_motor_speed = 0xFFFFu;
-}
-
-void SDLInputDriver::QueueControllerUpdate() {
-  // Pump SDL events to ensure controller state is up to date.
-  bool is_queued = false;
-  sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
-  if (!is_queued) {
-    attached_window_->app_context().CallInUIThread([this]() {
-      SDL_PumpEvents();
-      sdl_pumpevents_queued_ = false;
-    });
-  }
 }
 
 // Check if the analog inputs exceed their thresholds to become a button press

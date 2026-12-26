@@ -54,10 +54,15 @@ HostPathDevice::HostPathDevice(const std::string_view mount_path,
 HostPathDevice::~HostPathDevice() = default;
 
 bool HostPathDevice::Initialize() {
-  if (!std::filesystem::exists(host_path_)) {
+  std::error_code ec;  // no exception: this runs under guest frames
+  if (!std::filesystem::exists(host_path_, ec)) {
     if (!read_only_) {
       // Create the path.
-      std::filesystem::create_directories(host_path_);
+      std::filesystem::create_directories(host_path_, ec);
+      if (ec) {
+        RTFS_ERROR("Failed to create host path '{}': {}", runtime::path_to_utf8(host_path_), ec.message());
+        return false;
+      }
     } else {
       RTFS_ERROR("Host path does not exist");
       return false;

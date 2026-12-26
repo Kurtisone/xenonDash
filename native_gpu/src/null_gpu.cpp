@@ -15,6 +15,7 @@
 #include <runtime/system/function_dispatcher.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xthread.h>
+#include <runtime/thread.h>
 
 #include "ngpu.h"
 #include NGPU_PROFILE_HEADER
@@ -26,7 +27,7 @@ constexpr int kMaxDevices = 4;
 std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
-// Periode du fil de publication, en microsecondes. A 100 us il faisait a lui seul la moitie des reveils du Dashboard au repos.
+// Periode de publication, en microsecondes (a 1000, le meme reveil que le tic du noyau). A 100 us elle faisait a elle seule la moitie des reveils du Dashboard au repos.
 // DASH_NGPU_FENCE_US change la periode (100 = ancienne valeur, pour comparer).
 std::chrono::microseconds FencePeriod() {
   const char* e = std::getenv("DASH_NGPU_FENCE_US");
@@ -34,21 +35,17 @@ std::chrono::microseconds FencePeriod() {
   return std::chrono::microseconds(us > 0 ? us : 1000);
 }
 
-void Loop() {
-  const auto period = FencePeriod();
+void PublishFences() {
   auto* mem = runtime::system::kernel_memory();
-  for (;;) {
-    for (auto& slot : g_devs) {
-      const uint32_t dev = slot.load();
-      if (!dev) continue;
-      auto* d = mem->TranslateVirtual<uint8_t*>(dev);
-      uint32_t idp = Be32(d + ngpu_profile::kFencePtr);
-      if (idp) {
-        auto* id = mem->TranslateVirtual<uint8_t*>(idp);
-        PutBe32(id, Be32(d + ngpu_profile::kFenceValue));
-      }
+  for (auto& slot : g_devs) {
+    const uint32_t dev = slot.load();
+    if (!dev) continue;
+    auto* d = mem->TranslateVirtual<uint8_t*>(dev);
+    uint32_t idp = Be32(d + ngpu_profile::kFencePtr);
+    if (idp) {
+      auto* id = mem->TranslateVirtual<uint8_t*>(idp);
+      PutBe32(id, Be32(d + ngpu_profile::kFenceValue));
     }
-    std::this_thread::sleep_for(period);
   }
 }
 // Vrai si `dev` vient d'etre ajoute.
@@ -101,7 +98,9 @@ void NullGpuAttach(uint32_t dev) {
   // D3D n'a pas fini de s'initialiser tant que le pointeur de retour du GPU est nul : ne rien declencher avant.
   if (!Be32(runtime::system::kernel_memory()->TranslateVirtual<uint8_t*>(dev) + ngpu_profile::kFencePtr)) return;
   if (!AddDevice(dev)) return;  // deja connu
-  if (!g_started.exchange(true)) std::thread(Loop).detach();
+  // La publication dure autant que le processus (la file du tic, globale, survit a cette statique).
+  static std::unique_ptr<runtime::thread::HighResolutionTimer> fence_timer;
+  if (!g_started.exchange(true)) fence_timer = runtime::thread::HighResolutionTimer::CreateRepeating(FencePeriod(), PublishFences);
   if (!std::getenv("DASH_NGPU_NOVBLANK")) StartVblank(dev);
 }
 // ---- Rappels D3DDevice::InsertCallback (type 0 = immediat, 1 = differe) ----

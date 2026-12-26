@@ -146,7 +146,18 @@ X_STATUS XmaDecoder::Setup(system::KernelState* kernel_state) {
   return X_STATUS_SUCCESS;
 }
 
+bool XmaDecoder::HasEnabledContext() {
+  for (auto& context : contexts_) {
+    if (context.is_allocated() && context.is_enabled()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void XmaDecoder::WorkerThreadMain() {
+  using Clock = std::chrono::steady_clock;
+  auto last_work = Clock::now();
   while (worker_running_) {
     // Okay, let's loop through XMA contexts to find ones we need to decode!
     bool did_work = false;
@@ -166,13 +177,30 @@ void XmaDecoder::WorkerThreadMain() {
     }
 
     if (did_work) {
+      last_work = Clock::now();
       continue;
     }
+
+    if (!HasEnabledContext()) {
+      // Nothing to poll for: sleep until a kick. The flag is published before
+      // the contexts are looked at again, and a kick enables before it reads
+      // the flag (a fence on both sides), so no kick can fall in between.
+      worker_deep_sleep_.store(true, std::memory_order_relaxed);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      if (!HasEnabledContext()) {
+        runtime::thread::Wait(work_event_.get(), false, std::chrono::milliseconds(500));
+      }
+      worker_deep_sleep_.store(false, std::memory_order_relaxed);
+      last_work = Clock::now();
+      continue;
+    }
+
     // No work done this iteration. Contexts stay enabled until the game
     // disables them (hardware free-running semantics, see XmaContext::Work),
     // so poll on a short cadence to refill output rings as the game consumes
     // them - real hardware resumes by itself, there is no kick to wake us.
-    runtime::thread::Wait(work_event_.get(), false, std::chrono::milliseconds(2));
+    const bool idle = Clock::now() - last_work > std::chrono::milliseconds(100);
+    runtime::thread::Wait(work_event_.get(), false, std::chrono::milliseconds(idle ? 5 : 2));
   }
 }
 
@@ -339,6 +367,12 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
 
     if (decode_csr != guest_csr) {
       runtime::platform::FPSCRPlatform::setcsr(guest_csr);
+    }
+
+    // The worker refills these contexts from now on: wake it if it sleeps deep.
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (worker_deep_sleep_.load(std::memory_order_relaxed) && work_event_) {
+      work_event_->Set();
     }
   } else if (r >= XmaRegister::Context0Lock && r <= XmaRegister::Context9Lock) {
     // Context lock command.

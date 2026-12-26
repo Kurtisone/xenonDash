@@ -251,9 +251,10 @@ u32 NtDuplicateObject_entry(u32 handle, mapped_u32 new_handle_ptr, u32 options) 
     *new_handle_ptr = new_handle;
   }
 
-  if (options == 1 /* DUPLICATE_CLOSE_SOURCE */) {
-    // Always close the source object.
-    RT_KERNEL_OBJECTS()->RemoveHandle(handle);
+  // Close the source like NtClose would: references taken on it (ObReferenceObject...) keep it alive. Closing a pseudo
+  // handle (current process/thread) does nothing.
+  if (options == 1 /* DUPLICATE_CLOSE_SOURCE */ && handle != 0xFFFFFFFF && handle != 0xFFFFFFFE) {
+    RT_KERNEL_OBJECTS()->ReleaseHandle(handle);
   }
 
   return result;

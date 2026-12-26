@@ -22,6 +22,7 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 
 To verify on Deck (bench ✓). Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
 - Runtime waits (freeze, sound, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
+- Runtime 26/12 (`technique.md` « Kernel and HLE »): pad response and pad hotplug (SDL loop now polls every 4 ms), Guide button, game sound (voices, end of a stream), launch and return from a game, game fluidity (fence every 1 ms), CPU/battery.
 - Games: Crackdown, KA with player (`jeux_generique.md`, `jeux_ka.md`), KA rebuild time (lean PCH), shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.
 - Window mode followed by a game (Fullscreen chosen → game fullscreen; ✗ bench); Deck + USB pad: Deck silent until pressed (needs the game recompiled, new runtime).
 - Kinect: Tuner white picture / « Head not detected » (CAUSE 18), picture after a USB drop.

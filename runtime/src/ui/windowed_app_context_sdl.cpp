@@ -79,15 +79,39 @@ void SDLWindowedAppContext::PlatformQuitFromUIThread() {
 }
 
 int SDLWindowedAppContext::RunMainMessageLoop() {
+  // With a pad connected, SDL_WaitEvent re-polls every millisecond (joystick
+  // update): 1000 wakeups/s for nothing. Pads are sampled every 4 ms here
+  // instead (250 Hz, the Deck controls' report rate); events pushed by other
+  // threads (paint, pending functions) still wake the loop at once.
+  constexpr std::chrono::milliseconds kPadPollPeriod(4);
   while (!HasQuitFromUIThread()) {
     SDL_Event event;
-    if (!SDL_WaitEvent(&event)) {
-      RTLOG_ERROR("SDL_WaitEvent failed: {}", SDL_GetError());
-      return EXIT_FAILURE;
+    if (!SDL_HasJoystick()) {
+      if (!SDL_WaitEvent(&event)) {
+        RTLOG_ERROR("SDL_WaitEvent failed: {}", SDL_GetError());
+        return EXIT_FAILURE;
+      }
+    } else if (!SDL_PollEvent(&event)) {
+      WaitForWake(kPadPollPeriod);
+      continue;
     }
     ProcessEvent(event);
   }
   return EXIT_SUCCESS;
+}
+
+void SDLWindowedAppContext::WaitForWake(std::chrono::milliseconds timeout) {
+  std::unique_lock lock(wake_mutex_);
+  wake_cv_.wait_for(lock, timeout, [this] { return woken_; });
+  woken_ = false;
+}
+
+void SDLWindowedAppContext::Wake() {
+  {
+    std::lock_guard lock(wake_mutex_);
+    woken_ = true;
+  }
+  wake_cv_.notify_one();
 }
 
 void SDLWindowedAppContext::ProcessEvent(SDL_Event& event) {
@@ -182,6 +206,11 @@ bool SDLCALL SDLWindowedAppContext::WatchEvent(void* userdata, SDL_Event* event)
     // before rendering can enter another blocking nextDrawable call.
     ++context->synchronously_handled_quit_events_;
     context->ProcessQuitRequest();
+  }
+  // Pushed from another thread: end the pad-poll nap. The loop thread's own
+  // pushes are read by its next SDL_PollEvent anyway.
+  if (!SDL_IsMainThread()) {
+    context->Wake();
   }
   return true;
 }

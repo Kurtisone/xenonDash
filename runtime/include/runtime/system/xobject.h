@@ -152,7 +152,10 @@ class XObject {
   Type type() const;
 
   // Returns the primary handle of this object.
-  X_HANDLE handle() const { return handles_[0]; }
+  // 0 once the last handle is closed (the object may live on through pointer references).
+  X_HANDLE handle() const { return handles_.empty() ? 0 : handles_[0]; }
+  // True if the runtime allocated the guest struct (NtCreate*), false if it is bound to a title's own memory.
+  bool owns_guest_object() const { return allocated_guest_object_; }
 
   // Returns all associated handles with this object.
   std::vector<X_HANDLE> handles() const { return handles_; }

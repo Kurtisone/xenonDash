@@ -33,8 +33,11 @@ class TimerQueue {
   static_assert(clock::is_steady);
 
  public:
-  TimerQueue()
-      : buffer_(kWaitCount),
+  // `ticks`: missed periods are skipped instead of fired back to back.
+  explicit TimerQueue(const char* name, bool ticks = false)
+      : name_(name),
+        ticks_(ticks),
+        buffer_(kWaitCount),
         wait_strategy_(),
         claim_strategy_(kWaitCount, wait_strategy_),
         consumed_(wait_strategy_) {
@@ -62,7 +65,7 @@ class TimerQueue {
       return left->due_ < right->due_;
     };
 
-    set_current_thread_name("runtime::thread::TimerQueue");
+    set_current_thread_name(name_);
 
     while (!stop_token.stop_requested()) {
       {
@@ -105,6 +108,10 @@ class TimerQueue {
                     WaitItem::State::kInCallbackSelfDisarmed) {
               // Item is recurring and didn't self-disarm during callback:
               wait_item->due_ += wait_item->interval_;
+              if (const auto now = clock::now(); ticks_ && wait_item->due_ <= now) {
+                // Next point of the grid after now: the phase is kept.
+                wait_item->due_ += wait_item->interval_ * ((now - wait_item->due_) / wait_item->interval_ + 1);
+              }
               wait_item->state_.store(WaitItem::State::kIdle, std::memory_order_release);
               wait_item->state_.notify_all();
               wait_items.push_front(std::move(wait_item));
@@ -139,6 +146,9 @@ class TimerQueue {
   std::jthread::id dispatch_thread_id() const { return dispatch_thread_.get_id(); }
 
  private:
+  const char* name_;
+  bool ticks_;
+
   // This ring buffer will be used to introduce timers queued by the public API
   static constexpr size_t kWaitCount = 512;
   dp::ring_buffer<std::shared_ptr<WaitItem>> buffer_;
@@ -158,7 +168,8 @@ class TimerQueue {
   std::jthread dispatch_thread_;
 };
 
-runtime::thread::TimerQueue timer_queue_;
+runtime::thread::TimerQueue timer_queue_{"rt-timers"};
+runtime::thread::TimerQueue tick_queue_{"rt-tick", true};
 
 void TimerQueueWaitItem::Disarm() {
   State state;
@@ -204,6 +215,14 @@ std::weak_ptr<WaitItem> QueueTimerRecurring(std::move_only_function<void(void*)>
                                             WaitItem::clock::duration interval) {
   return timer_queue_.QueueTimer(
       std::make_shared<WaitItem>(std::move(callback), userdata, &timer_queue_, due, interval));
+}
+
+std::weak_ptr<WaitItem> QueueTickRecurring(std::move_only_function<void(void*)> callback,
+                                           void* userdata, WaitItem::clock::duration interval) {
+  const auto since_epoch = WaitItem::clock::now().time_since_epoch();
+  const WaitItem::clock::time_point due{(since_epoch / interval + 1) * interval};
+  return tick_queue_.QueueTimer(
+      std::make_shared<WaitItem>(std::move(callback), userdata, &tick_queue_, due, interval));
 }
 
 }  // namespace runtime::thread

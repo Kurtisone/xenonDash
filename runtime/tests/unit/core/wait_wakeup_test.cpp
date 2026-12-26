@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -223,4 +224,54 @@ TEST_CASE("Concurrent waits lose and duplicate no signal", "[thread][wait]") {
   CHECK(failures == 0);
   CHECK(tokens == kThreads * kPerThread);
   CHECK(events == sent);
+}
+
+// Thread::Interrupt ends the waits made inside an InterruptibleScope, and only those (guest thread termination).
+TEST_CASE("Interrupt ends interruptible waits only", "[thread][wait]") {
+  auto event = Event::CreateAutoResetEvent(false);
+  std::atomic<int> infinite{-1}, later{-1}, plain{-1};
+  std::atomic<bool> ready{false};
+  auto thread = Thread::Create({}, [&] {
+    ready = true;
+    {
+      InterruptibleScope interruptible;
+      infinite = static_cast<int>(Wait(event.get(), false));
+      // Sticky, and a signal stays for the others.
+      event->Set();
+      later = static_cast<int>(Wait(event.get(), false, 5000ms));
+    }
+    InterruptibleSleep(5s);
+    plain = static_cast<int>(Wait(event.get(), false, 100ms));
+  });
+  while (!ready) std::this_thread::yield();
+  std::this_thread::sleep_for(20ms);
+  const auto start = Clock::now();
+  thread->Interrupt();
+  REQUIRE(Wait(thread.get(), false, 5000ms) == WaitResult::kSuccess);
+  CHECK(Clock::now() - start < 2s);
+  CHECK(infinite == static_cast<int>(WaitResult::kInterrupted));
+  CHECK(later == static_cast<int>(WaitResult::kInterrupted));
+  CHECK(plain == static_cast<int>(WaitResult::kSuccess));
+}
+
+// Two ticks of the same period fire on the same grid point: one wakeup of the tick thread.
+TEST_CASE("Ticks of one period share a wakeup", "[thread][timer]") {
+  // Written by the tick thread only, read once both timers are destroyed.
+  std::vector<Clock::time_point> a, b;
+  a.reserve(256);
+  b.reserve(256);
+  auto first = HighResolutionTimer::CreateRepeating(5ms, [&] { a.push_back(Clock::now()); });
+  std::this_thread::sleep_for(2ms);
+  auto second = HighResolutionTimer::CreateRepeating(5ms, [&] { b.push_back(Clock::now()); });
+  std::this_thread::sleep_for(200ms);
+  first.reset();
+  second.reset();
+  REQUIRE(a.size() > 20);
+  REQUIRE(b.size() > 20);
+  // Either order within a tick: each firing of the second has one of the first right beside it.
+  size_t apart = 0;
+  for (const auto t : b) {
+    apart += std::none_of(a.begin(), a.end(), [t](auto u) { return u - t < 2ms && t - u < 2ms; });
+  }
+  CHECK(apart < b.size() / 4);
 }

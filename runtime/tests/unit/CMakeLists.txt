@@ -5,6 +5,7 @@ add_executable(unit_tests
     memory/heap_allocation_test.cpp
     memory/query_protect_test.cpp
     kernel/object_table_test.cpp
+    kernel/object_table_reuse_test.cpp
     kernel/bignum_test.cpp
     kernel/crt_wstring_test.cpp
     kernel/xboxkrnl_exports_test.cpp

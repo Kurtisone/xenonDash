@@ -17,6 +17,10 @@ inline uint16_t Be16(const void* p) { uint16_t v; std::memcpy(&v, p, 2); return 
 inline void PutBe32(void* p, uint32_t v) { v = __builtin_bswap32(v); std::memcpy(p, &v, 4); }
 inline float BeF32(const void* p) { uint32_t v = Be32(p); float f; std::memcpy(&f, &v, 4); return f; }
 
+// getenv des interrupteurs lus sur le chemin de dessin : cherché une fois (le bloc d'environnement est parcouru en entier).
+// Pas pour DASH_NGPU_SHADERS, que le processus change en route (titres remplaçables).
+#define NGPU_ENV(name) ([]() -> const char* { static const char* const v = std::getenv(name); return v; }())
+
 // Ensemble de l'état du backend natif.
 bool Verbose();
 bool Observe();  // DASH_NGPU_OBSERVE=N : mode observation (oracle xenos actif) ; les dessins au-delà du N-ième de chaque image sont supprimés

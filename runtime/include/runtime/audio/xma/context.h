@@ -322,6 +322,7 @@ class XmaContext {
   // Output buffer tracking
   int32_t remaining_subframe_blocks_in_output_buffer_ = 0;
   uint8_t current_frame_remaining_subframes_ = 0;
+  uint32_t logged_bad_offset_ = UINT32_MAX;  // last invalid read offset logged
 
   // Loop subframe precision state
   uint8_t loop_frame_output_limit_ = 0;

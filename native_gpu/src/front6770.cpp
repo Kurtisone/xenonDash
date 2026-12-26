@@ -187,7 +187,7 @@ bool EnsureCore() {
   // change l'exposant, 1 = pas de rampe.
   {
     double power = 1.16;
-    if (const char* e = std::getenv("DASH_NGPU_GAMMA")) power = std::atof(e);
+    if (const char* e = NGPU_ENV("DASH_NGPU_GAMMA")) power = std::atof(e);
     if (power > 0.0 && power != 1.0) {
       uint32_t ramp[256];
       for (int i = 0; i < 256; ++i) {
@@ -215,7 +215,7 @@ void BeginFrameIfNeeded() {
 // instantane du peripherique ; seules les adresses de textures de la region E sont corrigees (+0x1000, docs/ngpu_core.md).
 void BuildShadow(const uint8_t* base, uint32_t dev) {
   std::memcpy(g.shadow, base + dev, kShadowSize);
-  static const bool point = std::getenv("DASH_NGPU_POINT") != nullptr;
+  static const bool point = NGPU_ENV("DASH_NGPU_POINT") != nullptr;
   for (uint32_t slot = 0; slot < 16; ++slot) {
     uint8_t* fetch = g.shadow + xenos::device::kFetchConstants + 24 * slot;
     uint32_t d[6];
@@ -393,7 +393,7 @@ bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, uint32_t
             bool indices32) {
   std::lock_guard<std::mutex> lock(g.mutex);
   g.draws++;
-  if (std::getenv("DASH_NGPU_NODRAW")) return true;
+  if (NGPU_ENV("DASH_NGPU_NODRAW")) return true;
   auto skip = [&](const char* why) {
     g.skipped++;
     NGPU_LOG("dessin %llu ignore : %s", (unsigned long long)g.draws, why);
@@ -404,7 +404,7 @@ bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, uint32_t
     static uint64_t frame = ~0ull, k = 0;
     if (frame != g.frames) { frame = g.frames; k = 0; }
     ++k;
-    static const char* range = std::getenv("DASH_NGPU_DRAWRANGE");
+    static const char* range = NGPU_ENV("DASH_NGPU_DRAWRANGE");
     if (range) {
       unsigned a = 0, b = ~0u;
       std::sscanf(range, "%u:%u", &a, &b);
@@ -423,7 +423,7 @@ bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, uint32_t
   const uint8_t* vertices = base + data;
   ng::DrawCall call;
   BuildShadow(base, dev);
-  if (const char* rv = std::getenv("DASH_NGPU_REGVARY"); rv && g.frames == uint64_t(std::atoll(rv))) {  // diagnostic : registres qui varient d'un dessin a l'autre
+  if (const char* rv = NGPU_ENV("DASH_NGPU_REGVARY"); rv && g.frames == uint64_t(std::atoll(rv))) {  // diagnostic : registres qui varient d'un dessin a l'autre
     static uint8_t last[kShadowSize];
     static bool have = false;
     static std::map<uint32_t, int> changed;
@@ -468,7 +468,7 @@ bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, uint32_t
       call.indices_32bit = indices32;
     }
   }
-  if (const char* di = std::getenv("DASH_NGPU_DRAWINFO"); di && g.frames == uint64_t(std::atoll(di))) {  // diagnostic : etat du dessin
+  if (const char* di = NGPU_ENV("DASH_NGPU_DRAWINFO"); di && g.frames == uint64_t(std::atoll(di))) {  // diagnostic : etat du dessin
     const xenos::DeviceState& st = call.state;
     std::fprintf(stderr, "[di %llu] prim=%u n=%u stride=%u vs=%016llX ps=%016llX surf=%08X ci=%08X di=%08X blend=%08X cc=%08X dc=%08X mode=%08X vte=%08X mask=%X vp=%g,%g,%g,%g,%g,%g tex0=%08X\n",
                  (unsigned long long)g.draws, prim, count, stride, (unsigned long long)vs.key, (unsigned long long)ps.key, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2002), st.Reg(0x2201),
@@ -585,7 +585,7 @@ void FrontClear(const uint8_t* base, uint32_t dev, uint32_t nrects, uint32_t rec
   BuildShadow(base, dev);
   ng::ClearCall clear;
   clear.state.data = g.shadow;
-  if (const char* di = std::getenv("DASH_NGPU_DRAWINFO"); di && g.frames == uint64_t(std::atoll(di))) {
+  if (const char* di = NGPU_ENV("DASH_NGPU_DRAWINFO"); di && g.frames == uint64_t(std::atoll(di))) {
     const xenos::DeviceState st{g.shadow};
     std::fprintf(stderr, "[clear] flags=%X surf=%08X ci=%08X di=%08X vp=%g,%g,%g,%g rects=%u\n", flags, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2002), st.RegF(0x210F), st.RegF(0x2110), st.RegF(0x2111), st.RegF(0x2112), nrects);
   }
@@ -613,7 +613,7 @@ void FrontSwap(const uint8_t* base, uint32_t dev) {
   BuildShadow(base, dev);
   PutBe32(g.shadow + xenos::RegisterOffset(0x2300 + kCopyDestBase), kFrontBufferAddress);
   PutBe32(g.shadow + xenos::RegisterOffset(0x2300 + kCopyDestPitch), kBackbufferWidth | (kBackbufferHeight << 16));
-  if (const char* di = std::getenv("DASH_NGPU_DRAWINFO"); di && g.frames + 1 == uint64_t(std::atoll(di))) {
+  if (const char* di = NGPU_ENV("DASH_NGPU_DRAWINFO"); di && g.frames + 1 == uint64_t(std::atoll(di))) {
     const xenos::DeviceState st{g.shadow};
     std::fprintf(stderr, "[swap %llu] surf=%08X ci=%08X di=%08X vp=%g,%g,%g,%g\n", (unsigned long long)g.frames, st.Reg(0x2000), st.Reg(0x2001), st.Reg(0x2002), st.RegF(0x210F), st.RegF(0x2110), st.RegF(0x2111), st.RegF(0x2112));
   }
@@ -623,7 +623,7 @@ void FrontSwap(const uint8_t* base, uint32_t dev) {
   renderer.EndFrame(kFrontBufferAddress);
   g.in_frame = false;
   g.frames++;
-  if (const char* dm = std::getenv("DASH_NGPU_DUMPRES")) {  // "<image>:<fichier.ppm>" : texture resolue (avant l'empaquetage) de cette image
+  if (const char* dm = NGPU_ENV("DASH_NGPU_DUMPRES")) {  // "<image>:<fichier.ppm>" : texture resolue (avant l'empaquetage) de cette image
     char* colon = nullptr;
     const unsigned long want = std::strtoul(dm, &colon, 10);
     std::vector<uint8_t> rgba;
@@ -641,7 +641,7 @@ void FrontSwap(const uint8_t* base, uint32_t dev) {
     }
   }
   if (const uint32_t* pixels = renderer.presented()) {
-    if (const char* dm = std::getenv("DASH_NGPU_DUMP")) {  // "<image>:<fichier.ppm>" : image presentee par le noyau
+    if (const char* dm = NGPU_ENV("DASH_NGPU_DUMP")) {  // "<image>:<fichier.ppm>" : image presentee par le noyau
       char* colon = nullptr;
       const unsigned long want = std::strtoul(dm, &colon, 10);
       if (colon && *colon == ':' && want == g.frames) {
@@ -662,7 +662,7 @@ void FrontSwap(const uint8_t* base, uint32_t dev) {
   }
   if (g.frames == 1 || g.frames % 600 == 0) {
     for (const auto& [what, n] : renderer.stats()) NGPU_LOG("noyau : %s : %u", what.c_str(), n);
-    if (std::getenv("DASH_NGPU_STATS"))
+    if (NGPU_ENV("DASH_NGPU_STATS"))
       for (const auto& [what, n] : renderer.stats()) std::fprintf(stderr, "[ngpu] image %llu : %s : %u\n", (unsigned long long)g.frames, what.c_str(), n);
   }
 }

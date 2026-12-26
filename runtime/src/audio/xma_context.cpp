@@ -103,6 +103,10 @@ bool XmaContext::Work() {
   }
 
   std::lock_guard<std::mutex> lock(lock_);
+  // Again under the lock: XMADisableContext may have returned in between, and the guest is then editing the context.
+  if (!is_allocated() || !is_enabled()) {
+    return false;
+  }
   if (RTCVAR_GET(xma_use_old_decoder)) {
     return WorkOldFrameDecoder();
   }
@@ -148,18 +152,51 @@ bool XmaContext::Work() {
     return false;
   }
 
+  // Everything a Decode + Consume pass can move forward.
+  const auto progress_state = [this, &data] {
+    return std::array<uint32_t, 9>{data.input_buffer_read_offset,
+                                   data.current_buffer,
+                                   data.input_buffer_0_valid,
+                                   data.input_buffer_1_valid,
+                                   data.loop_count,
+                                   data.error_status,
+                                   carry_valid_,
+                                   current_frame_remaining_subframes_,
+                                   static_cast<uint32_t>(remaining_subframe_blocks_in_output_buffer_)};
+  };
+  bool progressed = false;
+  bool stalled = false;
   while (remaining_subframe_blocks_in_output_buffer_ >= minimum_subframe_decode_count) {
+    const auto before = progress_state();
     Decode(&data);
     Consume(&output_rb, &data);
+
+    // Read offset past the input buffer, empty buffer, decode error: the next pass would be identical.
+    if (progress_state() == before) {
+      stalled = true;
+      break;
+    }
+    progressed = true;
 
     if (!data.IsAnyInputBufferValid() || data.error_status == 4) {
       break;
     }
   }
 
+  // Nothing moved: report no work, or the worker would call again at once.
+  if (!progressed) {
+    // Input used up and output drained: close the output buffer, the title reads that as the end of the stream.
+    if (!data.IsAnyInputBufferValid() && output_rb.empty()) {
+      data.output_buffer_valid = 0;
+      StoreContextMerged(data, initial_data, context_ptr);
+    }
+    return false;
+  }
+
   data.output_buffer_write_offset = output_rb.write_offset() / kOutputBytesPerBlock;
 
-  if (output_rb.empty()) {
+  // empty() is also true of a ring nothing was written to: not a full one when the pass stalled.
+  if (!stalled && output_rb.empty()) {
     data.output_buffer_valid = 0;
   }
 
@@ -246,6 +283,7 @@ void XmaContext::ResetDecoderState() {
   old_split_frame_len_ = 0;
   old_split_frame_len_partial_ = 0;
   old_split_frame_padding_start_ = 0;
+  logged_bad_offset_ = UINT32_MAX;
   xma_frame_.fill(0);
 }
 
@@ -706,8 +744,12 @@ void XmaContext::Decode(XMA_CONTEXT_DATA* data) {
   const int16_t packet_index = GetPacketNumber(current_input_size, data->input_buffer_read_offset);
 
   if (packet_index == -1) {
-    RTAPU_ERROR("XmaContext {}: Invalid packet index. Input read offset: {}", id(),
-                 static_cast<uint32_t>(data->input_buffer_read_offset));
+    // The context stays enabled and is polled again: say it once per offset.
+    if (logged_bad_offset_ != data->input_buffer_read_offset) {
+      logged_bad_offset_ = data->input_buffer_read_offset;
+      RTAPU_ERROR("XmaContext {}: Invalid packet index. Input read offset: {}", id(),
+                   static_cast<uint32_t>(data->input_buffer_read_offset));
+    }
     return;
   }
 

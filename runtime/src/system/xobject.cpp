@@ -87,12 +87,12 @@ XObject::Type XObject::type() const {
 }
 
 void XObject::RetainHandle() {
-  kernel_state_->object_table()->RetainHandle(handles_[0]);
+  kernel_state_->object_table()->RetainHandle(handle());
 }
 
 bool XObject::ReleaseHandle() {
   // FIXME: Return true when handle is actually released.
-  return kernel_state_->object_table()->ReleaseHandle(handles_[0]) == X_STATUS_SUCCESS;
+  return kernel_state_->object_table()->ReleaseHandle(handle()) == X_STATUS_SUCCESS;
 }
 
 void XObject::Retain() {
@@ -207,20 +207,6 @@ uint32_t XObject::TimeoutTicksToMs(int64_t timeout_ticks) {
   }
 }
 
-namespace {
-// Attente découpée (XThread::WaitSlice) : l'arrêt d'un fil est vu même pendant une attente sans délai.
-template <class Wait, class TimedOut>
-auto SlicedWait(std::chrono::milliseconds left, Wait wait, TimedOut timed_out) {
-  for (;;) {
-    const auto step = XThread::WaitSlice(left);
-    auto result = wait(step);
-    if (!timed_out(result) || step == left) return result;
-    XThread::CheckTitleTermination();
-    if (left != std::chrono::milliseconds::max()) left -= step;
-  }
-}
-}  // namespace
-
 X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,
                        uint64_t* opt_timeout) {
   auto wait_handle = GetWaitHandle();
@@ -240,9 +226,11 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
   // signale. Inactif par defaut, aucun effet sur le comportement.
   static const bool log_wait = std::getenv("RT_LOG_WAITS") != nullptr;
   uint64_t wait_ms = 0;
-  auto result = SlicedWait(
-      timeout_ms, [&](auto step) { return runtime::thread::Wait(wait_handle, alertable ? true : false, step); },
-      [](auto r) { return r == runtime::thread::WaitResult::kTimeout; });
+  runtime::thread::WaitResult result;
+  {
+    runtime::thread::InterruptibleScope interruptible;
+    result = runtime::thread::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  }
   if (log_wait) {
     static std::mutex mu;
     static std::set<std::pair<uint64_t, uint32_t>> seen;
@@ -310,9 +298,14 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
     return X_STATUS_SUCCESS;
   }
 
-  auto result =
-      runtime::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
-                                 alertable ? true : false, timeout_ms);
+  XThread::CheckTitleTermination();
+  runtime::thread::WaitResult result;
+  {
+    runtime::thread::InterruptibleScope interruptible;
+    result = runtime::thread::SignalAndWait(signal_object->GetWaitHandle(), wait_object->GetWaitHandle(),
+                                            alertable ? true : false, timeout_ms);
+  }
+  XThread::CheckTitleTermination();
   switch (result) {
     case runtime::thread::WaitResult::kSuccess:
       wait_object->WaitCallback();
@@ -361,9 +354,11 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
 
   XThread::CheckTitleTermination();
   if (wait_type) {
-    auto result = SlicedWait(
-        timeout_ms, [&](auto step) { return runtime::thread::WaitAny(wait_handles, alertable ? true : false, step); },
-        [](auto r) { return r.first == runtime::thread::WaitResult::kTimeout; });
+    std::pair<runtime::thread::WaitResult, size_t> result;
+    {
+      runtime::thread::InterruptibleScope interruptible;
+      result = runtime::thread::WaitAny(wait_handles, alertable ? true : false, timeout_ms);
+    }
     XThread::CheckTitleTermination();
     switch (result.first) {
       case runtime::thread::WaitResult::kSuccess:
@@ -385,9 +380,11 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
         return X_STATUS_UNSUCCESSFUL;
     }
   } else {
-    auto result = SlicedWait(
-        timeout_ms, [&](auto step) { return runtime::thread::WaitAll(wait_handles, alertable ? true : false, step); },
-        [](auto r) { return r == runtime::thread::WaitResult::kTimeout; });
+    runtime::thread::WaitResult result;
+    {
+      runtime::thread::InterruptibleScope interruptible;
+      result = runtime::thread::WaitAll(wait_handles, alertable ? true : false, timeout_ms);
+    }
     XThread::CheckTitleTermination();
     switch (result) {
       case runtime::thread::WaitResult::kSuccess:

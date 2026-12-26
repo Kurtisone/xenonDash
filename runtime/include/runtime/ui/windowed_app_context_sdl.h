@@ -11,7 +11,10 @@
 
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <unordered_map>
 
 #include <SDL3/SDL_events.h>
@@ -52,6 +55,8 @@ class SDLWindowedAppContext final : public WindowedAppContext {
 
   void ProcessEvent(SDL_Event& event);
   void ProcessQuitRequest();
+  void WaitForWake(std::chrono::milliseconds timeout);
+  void Wake();
   static bool SDLCALL WatchEvent(void* userdata, SDL_Event* event);
 
   std::unordered_map<SDL_WindowID, WindowSDL*> windows_;
@@ -59,6 +64,9 @@ class SDLWindowedAppContext final : public WindowedAppContext {
   uint32_t paint_event_type_ = 0;
   uint32_t synchronously_handled_quit_events_ = 0;
   bool event_watch_registered_ = false;
+  std::mutex wake_mutex_;
+  std::condition_variable wake_cv_;
+  bool woken_ = false;  // wake_mutex_
 };
 
 }  // namespace runtime::ui

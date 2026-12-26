@@ -58,6 +58,7 @@ class XmaDecoder {
 
  private:
   void WorkerThreadMain();
+  bool HasEnabledContext();  // allocated && enabled, any of them
 
   static uint32_t MMIOReadRegisterThunk(void* ppc_context, XmaDecoder* as, uint32_t addr) {
     return as->ReadRegister(addr);
@@ -74,6 +75,7 @@ class XmaDecoder {
   std::atomic<bool> worker_running_ = {false};
   system::object_ref<system::XHostThread> worker_thread_;
   std::unique_ptr<runtime::thread::Event> work_event_ = nullptr;
+  std::atomic<bool> worker_deep_sleep_ = {false};  // a kick must set work_event_
 
   std::atomic<bool> paused_ = false;
   runtime::thread::Fence pause_fence_;   // Signaled when worker paused.

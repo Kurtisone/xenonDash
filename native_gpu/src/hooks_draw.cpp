@@ -165,12 +165,12 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
   // échantillonneur d'après la fetch constant : clamp (dword0 10..15), filtres (dword3 19..24)
   auto am = [](uint32_t c) -> uint8_t { return c == 0 ? 0 : (c == 1 ? 1 : (c == 3 ? 3 : 2)); };
   sd.addr_u = am((fc.d[0] >> 10) & 7); sd.addr_v = am((fc.d[0] >> 13) & 7);
-  sd.linear = !std::getenv("DASH_NGPU_POINT");  // TODO : lire l'état d'échantillonnage (SetSamplerState : 92125D18/92125EA8) ; linéaire par défaut
+  sd.linear = !NGPU_ENV("DASH_NGPU_POINT");  // TODO : lire l'état d'échantillonnage (SetSamplerState : 92125D18/92125EA8) ; linéaire par défaut
   if (!ti.ok) return nullptr;
   TexEntry& te = g.textures[texptr];
   uint64_t frame = ngpu::FrameCounter();
   bool same = te.tex && !std::memcmp(&te.fc, &fc, sizeof fc);
-  if (same && te.checked_frame == frame && std::getenv("DASH_NGPU_FRAMECACHE")) return te.tex;
+  if (same && te.checked_frame == frame && NGPU_ENV("DASH_NGPU_FRAMECACHE")) return te.tex;
   size_t sz = TextureDataSize(ti);
   // Les données peuvent résider dans l'une des trois vues de la mémoire physique (0xA/0xC/0xE...) ; lecture protégée
   // (process_vm_readv rend EFAULT au lieu de planter si la plage n'est pas mappée).
@@ -183,7 +183,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
     struct iovec lo{raw.data(), sz}, re{const_cast<uint8_t*>(src), sz};
     if (process_vm_readv(getpid(), &lo, 1, &re, 1, 0) == (ssize_t)sz) got = true;
   }
-  if (std::getenv("DASH_NGPU_VIEWS") && ti.width * ti.height <= 256) {
+  if (NGPU_ENV("DASH_NGPU_VIEWS") && ti.width * ti.height <= 256) {
     for (uint32_t viewbase : {0xA0000000u, 0xC0000000u, 0xE0000000u}) {
       uint32_t addr = viewbase | (ti.base & 0x1FFFFFFF);
       std::vector<uint8_t> tmp(sz + 8); struct iovec lo{tmp.data(), sz}, re{gb + addr, sz};
@@ -193,7 +193,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
       std::fputc('\n', stderr);
     }
   }
-  if (std::getenv("DASH_NGPU_VIEWS2") && ti.width * ti.height <= 256) {
+  if (NGPU_ENV("DASH_NGPU_VIEWS2") && ti.width * ti.height <= 256) {
     auto rd = [&](uint32_t a, std::vector<uint8_t>& o) { o.assign(sz + 8, 0); struct iovec lo{o.data(), sz}, re{gb + a, sz}; return process_vm_readv(getpid(), &lo, 1, &re, 1, 0) == (ssize_t)sz; };
     std::vector<uint8_t> e, a;
     if (rd(0xE0000000u | (ti.base & 0x1FFFFFFF), e)) {
@@ -209,7 +209,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
   if (same && te.hash == h) { te.checked_frame = frame; return te.tex; }
   std::vector<uint8_t> rgba;
   if (!DecodeTexture(raw.data(), fc, ti, rgba)) return nullptr;
-  if (std::getenv("DASH_NGPU_TEXPIX") && ti.width * ti.height <= 256) {
+  if (NGPU_ENV("DASH_NGPU_TEXPIX") && ti.width * ti.height <= 256) {
     std::fprintf(stderr, "[texpix %08X base %08X fmt %u e%u %ux%u raw %02X%02X%02X%02X]", texptr, ti.base, ti.format, ti.endian, ti.width, ti.height, raw[0], raw[1], raw[2], raw[3]);
     for (uint32_t i = 0; i < ti.width * ti.height; i += std::max(1u, ti.width * ti.height / 8)) std::fprintf(stderr, " %02X%02X%02X%02X", rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]);
     std::fputc('\n', stderr);
@@ -218,7 +218,7 @@ HostTexture* GetTexture(uint32_t texptr, SamplerDesc& sd) {
   if (!nt) return nullptr;
   if (te.tex) VkDestroyTexture(te.tex);
   te.tex = nt; te.hash = h; te.fc = fc; te.checked_frame = frame;
-  if (std::getenv("DASH_NGPU_TEXLOG")) std::fprintf(stderr, "[tex %08X] d= %08X %08X %08X %08X %08X %08X\n", texptr, fc.d[0], fc.d[1], fc.d[2], fc.d[3], fc.d[4], fc.d[5]);
+  if (NGPU_ENV("DASH_NGPU_TEXLOG")) std::fprintf(stderr, "[tex %08X] d= %08X %08X %08X %08X %08X %08X\n", texptr, fc.d[0], fc.d[1], fc.d[2], fc.d[3], fc.d[4], fc.d[5]);
   NGPU_LOG("texture %08X : %ux%u format %u %s", texptr, ti.width, ti.height, ti.format, ti.tiled ? "tuilée" : "linéaire");
   return nt;
 }
@@ -304,7 +304,7 @@ NGPU_HOOK(925CD0E0) {
   }
   std::vector<uint32_t> idx(nidx);
   for (uint32_t i = 0; i < nidx; i++) idx[i] = (fmt & 4) ? Be32(base + pidx + 4 * i) : Be16(base + pidx + 2 * i);
-  if (std::getenv("DASH_NGPU_LOGIDX")) std::fprintf(stderr, "[idxdraw] prim=%u nv=%u ni=%u fmt=%u stride=%u pv=%08X\n", prim, nverts, nidx, fmt, stride, pv);
+  if (NGPU_ENV("DASH_NGPU_LOGIDX")) std::fprintf(stderr, "[idxdraw] prim=%u nv=%u ni=%u fmt=%u stride=%u pv=%08X\n", prim, nverts, nidx, fmt, stride, pv);
   g_is_up = true;
   struct Reset { ~Reset() { g_is_up = false; } } reset;
   return DoDraw(base, ctx.r3.u32, prim, nidx, pv, stride, (uint32_t)ctx.lr, &idx);
@@ -329,7 +329,7 @@ NGPU_HOOK(925CCB58) {
 
 static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, uint32_t data, uint32_t stride, uint32_t lr, const std::vector<uint32_t>* indices) {
   g.draws++;
-  if (std::getenv("DASH_NGPU_NODRAW")) return true;
+  if (NGPU_ENV("DASH_NGPU_NODRAW")) return true;
   if (ngpu::Observe()) {  // l'oracle dessine ; on ne supprime que les dessins au-delà du N-ième de l'image
     if (!g_is_up) return false;
     return ObserveSkip();
@@ -340,10 +340,10 @@ static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, u
     k++;
     static uint64_t upfr = ~0ull, upk = 0;
     if (upfr != ngpu::FrameCounter()) { upfr = ngpu::FrameCounter(); upk = 0; }
-    if (g_is_up) { upk++; static const char* um = std::getenv("DASH_NGPU_UPMAX"); if (um && upk > (uint64_t)std::atoll(um)) return true; }
-    static const char* dr = std::getenv("DASH_NGPU_DRAWRANGE");
+    if (g_is_up) { upk++; static const char* um = NGPU_ENV("DASH_NGPU_UPMAX"); if (um && upk > (uint64_t)std::atoll(um)) return true; }
+    static const char* dr = NGPU_ENV("DASH_NGPU_DRAWRANGE");
     if (dr) { unsigned a = 0, b = ~0u; std::sscanf(dr, "%u:%u", &a, &b); if (k < a || k > b) return true; }
-    static const char* dl = std::getenv("DASH_NGPU_DRAWINFO");
+    static const char* dl = NGPU_ENV("DASH_NGPU_DRAWINFO");
     if (dl && ngpu::FrameCounter() == (uint64_t)std::atoll(dl)) std::fprintf(stderr, "[di %llu] prim=%u n=%u vs=%08X ps=%08X tex0=%08X tex1=%08X\n", (unsigned long long)k, prim, count, g.obj2container[g.vs], g.obj2container[g.ps], g.tex[0], g.tex[1]);
     if (dl && ngpu::FrameCounter() == (uint64_t)std::atoll(dl)) {
       auto R = [&](uint32_t r) { return Be32(base + dev + (r >= 0x2200 ? 10548 + 4 * (r - 0x2200) : 10444 + 4 * (r - 0x2100))); };
@@ -353,7 +353,7 @@ static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, u
       std::fprintf(stderr, "     psc0-3:"); for (int i = 0; i < 16; i++) std::fprintf(stderr, " %g", g.psc[i]); std::fputc('\n', stderr);
     }
   }
-  if (std::getenv("DASH_NGPU_EVLOG") && g.draws < 120) std::fprintf(stderr, "[ev] draw %llu\n", (unsigned long long)g.draws);
+  if (NGPU_ENV("DASH_NGPU_EVLOG") && g.draws < 120) std::fprintf(stderr, "[ev] draw %llu\n", (unsigned long long)g.draws);
   auto skip = [&](const char* why) { g.skipped++; NGPU_LOG("dessin %llu ignoré : %s", (unsigned long long)g.draws, why); return true; };
   auto vo = g.obj2container.find(g.vs), po = g.obj2container.find(g.ps);
   if (vo == g.obj2container.end() || po == g.obj2container.end()) return skip("shader inconnu");
@@ -364,7 +364,7 @@ static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, u
 
   DrawDesc d;
   d.vs_spv = vs->spv.data(); d.vs_words = vs->spv.size(); d.vs_id = vs->container | (1ull << 40);
-  if (std::getenv("DASH_NGPU_DRAWLOG") && g.draws <= 12 && g.decl) {
+  if (NGPU_ENV("DASH_NGPU_DRAWLOG") && g.draws <= 12 && g.decl) {
     std::fprintf(stderr, "[decl %08X]", g.decl);
     for (int i = 0; i < 24; i++) std::fprintf(stderr, " %08X", Be32(base + g.decl + 4 * i));
     std::fputc('\n', stderr);
@@ -436,20 +436,20 @@ static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, u
   d.blend.src_a = (bc >> 16) & 31; d.blend.op_a = (bc >> 21) & 7; d.blend.dst_a = (bc >> 24) & 31;
   d.blend.enable = !(d.blend.src_c == 1 && d.blend.dst_c == 0 && d.blend.op_c == 0 && d.blend.src_a == 1 && d.blend.dst_a == 0 && d.blend.op_a == 0);
   d.blend.color_mask = cm & 0xF;
-  if (std::getenv("DASH_NGPU_NOBLEND")) d.blend = BlendDesc{};
+  if (NGPU_ENV("DASH_NGPU_NOBLEND")) d.blend = BlendDesc{};
 
   for (int i = 0; i < 16; i++)
     if (g.tex[i]) d.tex[i] = GetTexture(g.tex[i], d.samp[i]);
 
-  if (std::getenv("DASH_NGPU_DRAWLOG") && g.draws <= 60)
+  if (NGPU_ENV("DASH_NGPU_DRAWLOG") && g.draws <= 60)
     std::fprintf(stderr, "[draw %llu] prim=%u n=%u stride=%u vs=%08X ps=%08X blend=%08X mask=%X tex0=%08X\n", (unsigned long long)g.draws, prim, count, stride,
                  vo->second, po->second, bc, cm, g.tex[0]);
-  if (std::getenv("DASH_NGPU_DRAWLOG") && g.draws <= 4) {
+  if (NGPU_ENV("DASH_NGPU_DRAWLOG") && g.draws <= 4) {
     for (int r = 0; r < 12; r++) std::fprintf(stderr, "   vsc[%d]= %g %g %g %g\n", r, g.vsc[r * 4], g.vsc[r * 4 + 1], g.vsc[r * 4 + 2], g.vsc[r * 4 + 3]);
     for (int r = 0; r < 4; r++) std::fprintf(stderr, "   psc[%d]= %g %g %g %g\n", r, g.psc[r * 4], g.psc[r * 4 + 1], g.psc[r * 4 + 2], g.psc[r * 4 + 3]);
     for (uint32_t i = 0; i < d.vcount && i < 4; i++) { std::fprintf(stderr, "   v%u:", i); for (uint32_t k = 0; k < hs / 4; k++) { float f; std::memcpy(&f, &verts[i * (hs / 4) + k], 4); std::fprintf(stderr, " %g", f); } std::fputc('\n', stderr); }
   }
-  if (std::getenv("DASH_NGPU_REGDUMP") && g.draws == (uint64_t)std::atoi(std::getenv("DASH_NGPU_REGDUMP"))) {
+  if (NGPU_ENV("DASH_NGPU_REGDUMP") && g.draws == (uint64_t)std::atoi(NGPU_ENV("DASH_NGPU_REGDUMP"))) {
     for (uint32_t o = 10300; o < 10800; o += 16) {
       std::fprintf(stderr, "[reg +%u]", o);
       for (int k = 0; k < 4; k++) std::fprintf(stderr, " %08X", Be32(base + dev + o + 4 * k));
@@ -457,7 +457,7 @@ static bool DoDraw(uint8_t* base, uint32_t dev, uint32_t prim, uint32_t count, u
     }
   }
   VkDraw(d);
-  if (const char* pl = std::getenv("DASH_NGPU_PIXLOG")) {  // "image:x,y" : valeur du pixel après chaque dessin de l'image
+  if (const char* pl = NGPU_ENV("DASH_NGPU_PIXLOG")) {  // "image:x,y" : valeur du pixel après chaque dessin de l'image
     unsigned fr = 0; int px = 0, py = 0; std::sscanf(pl, "%u:%d,%d", &fr, &px, &py);
     if (ngpu::FrameCounter() == fr) {
       static uint32_t last = 0; uint32_t v = VkReadPixel(px, py);

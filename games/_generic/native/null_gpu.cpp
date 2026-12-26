@@ -21,6 +21,7 @@
 #include <runtime/system/function_dispatcher.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xthread.h>
+#include <runtime/thread.h>
 
 #include "d3d_profile.generated.h"
 #include "xd_project.h"
@@ -36,26 +37,33 @@ constexpr int kMaxDevices = 8;
 std::atomic<uint32_t> g_devs[kMaxDevices] = {};
 std::atomic<bool> g_started{false};
 
-void Loop() {
+// Periode de publication, en microsecondes : a 1000, le meme reveil que le tic du noyau (a 100 us : plus de 6000 reveils par seconde).
+// XD_NGPU_FENCE_US change la periode (100 = ancienne valeur, pour comparer).
+std::chrono::microseconds FencePeriod() {
+  const char* e = std::getenv("XD_NGPU_FENCE_US");
+  const long us = e && e[0] ? std::strtol(e, nullptr, 10) : 0;
+  return std::chrono::microseconds(us > 0 ? us : 1000);
+}
+
+void PublishFences() {
   auto* mem = runtime::system::kernel_memory();
-  // Mode flux de commandes : le bloc de retour est ecrit par le lecteur (EVENT_WRITE_SHD / MEM_WRITE de l'anneau), a la place du GPU ;
-  // le publier d'office laisserait D3D reutiliser anneau, tampons indirects et memoire dynamique avant leur lecture. XD_PM4_FAKE_FENCE=1
-  // rend l'ancienne publication permanente (mesure A/B).
-  static const bool stream_fence = XdFrontPm4Mode() && !(std::getenv("XD_PM4_FAKE_FENCE") && std::getenv("XD_PM4_FAKE_FENCE")[0] == '1');
-  for (;;) {
-    if (stream_fence) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));   // plus rien a publier : seul NullGpuCompleteNow le fait, lecteur au repos
-      continue;
-    }
-    for (const auto& slot : g_devs) {
-      const uint32_t dev = slot.load();
-      if (!dev) break;
-      auto* d = mem->TranslateVirtual<uint8_t*>(dev);
-      const uint32_t idp = Be32(d + xd_profile::kNull_fence_ptr);
-      if (idp) PutBe32(mem->TranslateVirtual<uint8_t*>(idp), Be32(d + xd_profile::kNull_fence_value));
-    }
-    std::this_thread::sleep_for(std::chrono::microseconds(100));
+  for (const auto& slot : g_devs) {
+    const uint32_t dev = slot.load();
+    if (!dev) break;
+    auto* d = mem->TranslateVirtual<uint8_t*>(dev);
+    const uint32_t idp = Be32(d + xd_profile::kNull_fence_ptr);
+    if (idp) PutBe32(mem->TranslateVirtual<uint8_t*>(idp), Be32(d + xd_profile::kNull_fence_value));
   }
+}
+
+void StartFences() {
+  // Mode flux de commandes : le bloc de retour est ecrit par le lecteur (EVENT_WRITE_SHD / MEM_WRITE de l'anneau), a la place du GPU ;
+  // le publier d'office laisserait D3D reutiliser anneau, tampons indirects et memoire dynamique avant leur lecture ; seul
+  // NullGpuCompleteNow le fait, lecteur au repos. XD_PM4_FAKE_FENCE=1 rend l'ancienne publication permanente (mesure A/B).
+  const char* fake = std::getenv("XD_PM4_FAKE_FENCE");
+  if (XdFrontPm4Mode() && !(fake && fake[0] == '1')) return;
+  // La publication dure autant que le processus (la file du tic, globale, survit a cette statique).
+  static const auto timer = runtime::thread::HighResolutionTimer::CreateRepeating(FencePeriod(), PublishFences);
 }
 
 // Ajoute le peripherique a la liste (sans verrou : emplacements remplis dans l'ordre par echange atomique).
@@ -98,7 +106,7 @@ void NullGpuAttach(uint32_t dev, uint8_t* base) {
   AddDevice(dev);
   // Le fil de vblank sert le premier peripherique initialise (celui de l'affichage ; le D3D invite n'a qu'un rappel d'interruption).
   if (!g_started.exchange(true)) {
-    std::thread(Loop).detach();
+    StartFences();
     StartVblank(dev);
   }
 }

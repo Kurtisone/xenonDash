@@ -320,11 +320,10 @@ class XThread : public XObject {
   // If the title is terminating and this is a running guest thread, self-exits
   // via Exit(0) and DOES NOT RETURN. Called from the kernel wait primitives.
   static void CheckTitleTermination();
-  // Titres remplaçables (XAM résident) : arrêt d'un seul fil. Les attentes le voient en se découpant (WaitSlice), une fois
-  // EnableSlicedWaits appelé ; sans cela elles sont inchangées.
-  void RequestExit() { exit_requested_.store(true); }
-  static void EnableSlicedWaits();
-  static std::chrono::milliseconds WaitSlice(std::chrono::milliseconds left);
+  // Titres remplaçables (XAM résident) : arrêt d'un seul fil. Son attente en cours est interrompue et le fil sort.
+  void RequestExit();
+  // Ends this thread's kernel waits, now and later (title termination).
+  void InterruptWaits();
 
   static uint32_t GetLastError();
   static void SetLastError(uint32_t error_code);

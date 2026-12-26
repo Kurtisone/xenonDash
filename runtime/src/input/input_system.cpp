@@ -165,6 +165,7 @@ void InputSystem::SetMenuChordCallback(std::function<void()> callback) {
 }
 
 void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignment) {
+  std::lock_guard<std::mutex> devices_lock(devices_mutex_);
   assignment_ = std::move(assignment);
   if (assignment_) {
     assignment_->OnDevicesChanged(devices_);
@@ -279,22 +280,28 @@ InputDriver* InputSystem::DriverForDevice(DeviceId id) {
   return nullptr;
 }
 
-const DeviceInfo* InputSystem::DeviceInfoFor(DeviceId id) const {
+std::optional<DeviceInfo> InputSystem::DeviceInfoFor(DeviceId id) const {
   std::lock_guard<std::mutex> devices_lock(devices_mutex_);
   for (const auto& device : devices_) {
     if (device.id == id) {
-      return &device;
+      return device;
     }
   }
-  return nullptr;
+  return std::nullopt;
+}
+
+std::vector<DeviceId> InputSystem::DevicesOfUser(uint32_t user_index) const {
+  // RefreshDevices() rebuilds the assignment on hotplug, from any thread.
+  std::lock_guard<std::mutex> devices_lock(devices_mutex_);
+  std::vector<DeviceId> ids;
+  if (assignment_) {
+    assignment_->DevicesForUser(user_index, ids);
+  }
+  return ids;
 }
 
 DeviceId InputSystem::ChooseDeviceForUser(uint32_t user_index) const {
-  if (!assignment_) {
-    return DeviceId::kInvalid;
-  }
-  std::vector<DeviceId> ids;
-  assignment_->DevicesForUser(user_index, ids);
+  const std::vector<DeviceId> ids = DevicesOfUser(user_index);
   if (ids.empty()) {
     return DeviceId::kInvalid;
   }
@@ -393,8 +400,7 @@ X_RESULT InputSystem::GetStateForUI(uint32_t user_index, X_INPUT_STATE* out_stat
   }
 
   RefreshDevices();
-  std::vector<DeviceId> ids;
-  assignment_->DevicesForUser(user_index, ids);
+  const std::vector<DeviceId> ids = DevicesOfUser(user_index);
 
   X_INPUT_STATE merged = {};
   bool any = false;
@@ -582,15 +588,14 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   }
 
   RefreshDevices();
-  std::vector<DeviceId> ids;
-  assignment_->DevicesForUser(user_index, ids);
+  const std::vector<DeviceId> ids = DevicesOfUser(user_index);
 
   const X_INPUT_VIBRATION modified = ModifyVibrationLevel(vibration);
 
   // A handheld's built-in controls ride on user 0 next to the external pad. While
   // that pad is the one in use they stay still, until something on them is pressed.
   const bool external_pad = std::any_of(ids.begin(), ids.end(), [this](DeviceId id) {
-    const DeviceInfo* info = DeviceInfoFor(id);
+    const auto info = DeviceInfoFor(id);
     return info && !info->builtin && !info->synthetic;
   });
   const DeviceId in_hand = active_devices_.Active(user_index);
@@ -604,7 +609,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   X_RESULT pad_error = X_ERROR_DEVICE_NOT_CONNECTED;
   for (DeviceId id : ids) {
     auto* driver = DriverForDevice(id);
-    const DeviceInfo* info = DeviceInfoFor(id);
+    const auto info = DeviceInfoFor(id);
     if (!driver || !info) {
       continue;
     }
@@ -644,8 +649,7 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
   }
 
   RefreshDevices();
-  std::vector<DeviceId> ids;
-  assignment_->DevicesForUser(user_index, ids);
+  const std::vector<DeviceId> ids = DevicesOfUser(user_index);
 
   bool any_connected = false;
   for (DeviceId id : ids) {

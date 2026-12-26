@@ -150,8 +150,9 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
     auto root_file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(object_attrs->root_directory);
-    assert_not_null(root_file);
-    assert_true(root_file->type() == XObject::Type::File);
+    if (!root_file) {  // unknown handle, or not a file
+      return X_STATUS_INVALID_HANDLE;
+    }
 
     root_entry = root_file->entry();
   }
@@ -554,8 +555,9 @@ u32 NtQueryFullAttributesFile_entry(ppc_ptr_t<X_OBJECT_ATTRIBUTES> obj_attribs,
   if (obj_attribs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       obj_attribs->root_directory != 0) {
     root_file = RT_KERNEL_OBJECTS()->LookupObject<XFile>(obj_attribs->root_directory);
-    assert_not_null(root_file);
-    assert_true(root_file->type() == XObject::Type::File);
+    if (!root_file) {  // unknown handle, or not a file
+      return X_STATUS_INVALID_HANDLE;
+    }
     assert_always();
   }
 

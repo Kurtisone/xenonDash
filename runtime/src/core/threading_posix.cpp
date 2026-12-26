@@ -137,6 +137,7 @@ void Sleep(std::chrono::microseconds duration) {
 
 // TODO(bwrsandman) Implement by allowing alert interrupts from IO operations
 thread_local bool alertable_state_ = false;
+thread_local bool interruptible_ = false;
 
 TlsHandle AllocateTlsHandle() {
   auto key = static_cast<pthread_key_t>(-1);
@@ -246,7 +247,8 @@ class PosixConditionBase {
   // signale aussitôt l'objet attendu ne peut plus reprendre ce signal (SignalObjectAndWait ; le code invité y compte
   // pour ses poignées de main). De même un Set suivi d'un Reset pendant l'attente la satisfait (amont a7cae756).
   static std::pair<WaitResult, size_t> WaitUntil(Objects handles, bool wait_all, WaitDeadline deadline,
-                                                 AlertSource* alert, PosixConditionBase* to_signal) {
+                                                 AlertSource* alert, PosixConditionBase* to_signal,
+                                                 AlertSource* interrupt = nullptr) {
     // Un même objet peut figurer deux fois (deux handles du même événement) : verrou, inscription et consommation ne se
     // font qu'une fois par objet. Verrous pris par adresse croissante : deux attentes croisées ne se bloquent pas.
     std::vector<PosixConditionBase*> sorted;
@@ -261,7 +263,7 @@ class PosixConditionBase {
     // Annulation différée : un fil arrêté pendant l'attente l'est dans Waker::Sleep, où ~Registration le désinscrit.
     int cancel_type = PTHREAD_CANCEL_DEFERRED;
     pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, &cancel_type);
-    auto result = WaitRegistered(handles, objects, wait_all, deadline, alert, to_signal);
+    auto result = WaitRegistered(handles, objects, wait_all, deadline, alert, to_signal, interrupt);
     pthread_setcanceltype(cancel_type, nullptr);
     return result;
   }
@@ -296,20 +298,23 @@ class PosixConditionBase {
   class Registration {
    public:
     // Verrous des objets tenus.
-    Registration(Objects objects, AlertSource* alert) : objects_(objects), alert_(alert) {
+    Registration(Objects objects, AlertSource* alert, AlertSource* interrupt)
+        : objects_(objects), alert_(alert), interrupt_(interrupt) {
       for (auto* o : objects_) {
         o->OnWaitEnter();
         o->wakers_.push_back(&waker_);
       }
-      if (alert_) {
-        std::lock_guard lock(alert_->mutex);
-        alert_->waker = &waker_;
+      for (auto* source : {alert_, interrupt_}) {
+        if (!source) continue;
+        std::lock_guard lock(source->mutex);
+        source->waker = &waker_;
       }
     }
     ~Registration() {
-      if (alert_) {
-        std::lock_guard lock(alert_->mutex);
-        alert_->waker = nullptr;
+      for (auto* source : {alert_, interrupt_}) {
+        if (!source) continue;
+        std::lock_guard lock(source->mutex);
+        source->waker = nullptr;
       }
       if (!left_) {
         LockAll(objects_);
@@ -330,15 +335,16 @@ class PosixConditionBase {
    private:
     Objects objects_;
     AlertSource* alert_;
+    AlertSource* interrupt_;
     Waker waker_;
     bool left_ = false;
   };
 
   static std::pair<WaitResult, size_t> WaitRegistered(Objects handles, Objects objects, bool wait_all,
                                                       WaitDeadline deadline, AlertSource* alert,
-                                                      PosixConditionBase* to_signal) {
+                                                      PosixConditionBase* to_signal, AlertSource* interrupt) {
     LockAll(objects);
-    Registration registration(objects, alert);
+    Registration registration(objects, alert, interrupt);
     if (to_signal) {
       UnlockAll(objects);
       if (!to_signal->Signal()) return {WaitResult::kFailed, 0};
@@ -347,6 +353,11 @@ class PosixConditionBase {
 
     bool expired = deadline != kNoDeadline && std::chrono::steady_clock::now() >= deadline;
     while (true) {
+      // Tested before the objects: a stopping thread must not consume a signal.
+      if (interrupt && interrupt->pending.load(std::memory_order_acquire)) {
+        UnlockAll(objects);
+        return {WaitResult::kInterrupted, 0};
+      }
       const auto is_signaled = [](const PosixConditionBase* h) { return h->signaled(); };
       size_t index = 0;
       bool satisfied;
@@ -751,7 +762,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     WaitStarted();
     std::unique_lock<std::mutex> lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
-      pthread_setname_np(thread_, std::string(name).c_str());
+      pthread_setname_np(thread_, std::string(name).substr(0, 15).c_str());
     }
   }
 
@@ -985,9 +996,17 @@ class PosixCondition<Thread> : public PosixConditionBase {
   mutable std::condition_variable state_signal_;
   std::deque<std::function<void()>> user_callbacks_;
   AlertSource alert_;  // son verrou protège user_callbacks_
+  AlertSource interrupt_;
 
  public:
   AlertSource* alert_source() { return &alert_; }
+  AlertSource* interrupt_source() { return &interrupt_; }
+
+  void Interrupt() {
+    std::lock_guard lock(interrupt_.mutex);
+    interrupt_.pending.store(true, std::memory_order_release);
+    if (interrupt_.waker) interrupt_.waker->Wake();
+  }
 };
 
 class PosixWaitHandle {
@@ -1030,8 +1049,13 @@ class ScopedAlertableState {
 // file. `to_signal` est signalé une seule fois, même si un rappel ou l'échéance interrompt l'attente.
 std::pair<WaitResult, size_t> WaitOn(PosixConditionBase::Objects conditions, bool wait_all, bool is_alertable,
                                      WaitDeadline deadline, PosixConditionBase* to_signal = nullptr) {
+  AlertSource* interrupt = nullptr;
+  if (interruptible_) {
+    if (!current_thread_condition_) Thread::GetCurrentThread();
+    interrupt = current_thread_condition_->interrupt_source();
+  }
   if (!is_alertable) {
-    return PosixConditionBase::WaitUntil(conditions, wait_all, deadline, nullptr, to_signal);
+    return PosixConditionBase::WaitUntil(conditions, wait_all, deadline, nullptr, to_signal, interrupt);
   }
 
   ScopedAlertableState alertable_state_guard(true);
@@ -1041,7 +1065,7 @@ std::pair<WaitResult, size_t> WaitOn(PosixConditionBase::Objects conditions, boo
       return {WaitResult::kUserCallback, 0};
     }
     auto result = PosixConditionBase::WaitUntil(conditions, wait_all, deadline,
-                                                current_thread_condition_->alert_source(), to_signal);
+                                                current_thread_condition_->alert_source(), to_signal, interrupt);
     if (result.first != WaitResult::kUserCallback) return result;
     to_signal = nullptr;
   }
@@ -1086,6 +1110,14 @@ PosixConditionHandle<Event>::PosixConditionHandle(bool manual_reset, bool initia
 
 template <>
 PosixConditionHandle<Thread>::PosixConditionHandle(pthread_t thread) : handle_(thread) {}
+
+InterruptibleScope::InterruptibleScope() : previous_(interruptible_) { interruptible_ = true; }
+InterruptibleScope::~InterruptibleScope() { interruptible_ = previous_; }
+
+void InterruptibleSleep(std::chrono::microseconds duration) {
+  InterruptibleScope interruptible;
+  WaitOn({}, false, false, std::chrono::steady_clock::now() + duration);
+}
 
 SleepResult AlertableSleep(std::chrono::microseconds duration) {
   const auto result = WaitOn({}, false, true, std::chrono::steady_clock::now() + duration);
@@ -1269,6 +1301,7 @@ class PosixThread : public PosixConditionHandle<Thread> {
   void QueueUserCallback(std::function<void()> callback) override {
     handle_.QueueUserCallback(std::move(callback));
   }
+  void Interrupt() override { handle_.Interrupt(); }
 
   bool Resume(uint32_t* out_previous_suspend_count) override {
     return handle_.Resume(out_previous_suspend_count);
@@ -1420,8 +1453,13 @@ void Thread::Exit(int exit_code) {
   assert_always();
 }
 
+// Linux keeps 15 characters and rejects longer names (ERANGE): truncate.
+static std::string ShortThreadName(const std::string_view name) {
+  return std::string(name.substr(0, 15));
+}
+
 void set_current_thread_name(const std::string_view name) {
-  pthread_setname_np(pthread_self(), std::string(name).c_str());
+  pthread_setname_np(pthread_self(), ShortThreadName(name).c_str());
 }
 
 static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
