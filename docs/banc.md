@@ -51,11 +51,14 @@ Black « frozen » window after a crash (23/12): all threads state I / `do_exit`
 - "Enter pass code": signin expects `RtlCompareMemoryUlong`=4; runtime without `d787e8fe` returns 1. `RUNPATH=$ORIGIN`, but `LD_LIBRARY_PATH` wins.
 - `RT_EXPORT_STUB`: r3 (often output ptr) = "success", outputs unwritten → screen varies between builds; search `STUB`. No arg: r3=`this`<80000000 = HRESULT OK (`XamIsIptvEnabled`). Wrong prototype worse (`XamLoaderGetDvdTrayState`). Case: resolution list (`kernel_video_output.cpp`).
 - Keys (`common/src/dash_input.h`): Enter=A, P=Start, Tab=Back.
-- `dash.log` ≠ stdout (`[ngpu]` stderr; `> run.out 2>&1`), truncated without flush, cumulative (since last `dash starting`). Ask for file `~/.local/share/xenondash/2.0.13604.0/dash.log` (AppImage: `logs/`). Traces `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_HUD_RESOLVES`.
+- `dash.log` ≠ stdout (`[ngpu]` stderr; `> run.out 2>&1`), truncated without flush, cumulative (since last `dash starting`); stderr lines carry no timestamp. Ask for file `~/.local/share/xenondash/2.0.13604.0/dash.log` (AppImage: `logs/`). Traces `DASH_GUIDE_TRACE`, `DASH_LOGON_TRACE` (`818B2BF8`), `DASH_HUD_RESOLVES`.
 - Heaps `8…`/`9…` = 2 views (`RT_ALIAS_XEX_HEAPS=1`); `function_table_base` without physical overlap.
-- `--data`: copy of `work/banc/refs/2.0.13604.0/donnees` mandatory (snapshot damaged 26/11).
+- `--data D` MODIFIES D: pass a copy of `work/banc/refs/2.0.13604.0/donnees` (snapshot damaged 26/11).
+- Fresh worktree: submodules + `assets/` (copies/hardlinks, external symlink refused) = `tools/xd worktree`. « DLL XEX not found: …Guide.AvatarMiniCreator.xex » = assets not imported.
+- Deck Kinect on a bad USB port: undetected, or all 3 devices flapping (`USB : … débranché`), black box, no tilt, green LED blinking → change port first.
+- Lavapipe freezes on some transitions; RADV+Xvfb loses surface → bench = lavapipe, rest = Deck.
 - `banc.py` sets `DASH_FIRSTUSE=0` (snapshots have no first-use settings); `premiere` sets 1. After a relaunch the new dash has another PID (`banc_suite.vivant`, `banc.py stop` handles it). A stored 7/`0x000C` wins over `DASH_FIRSTUSE=0`.
-- ✗ `pgrep -f`/`pkill -f`; PID or `xd clean` (✗ `pkill -x dash`: other sessions); `xd status` before interacting; bounded waits.
+- ✗ `pgrep -f`/`pkill -f`; PID or `xd clean` (✗ `pkill -x dash`: other sessions); 1 dash only (~2 GB arena, keys to wrong window); `xd status` before interacting; bounded waits.
 - `dash_shaders.py`: needs `xxhsum` (`XD_XXHSUM` = path), any version.
 - `generated/**`: temp probes only.
 - Runtime: `runtime.py status` / `ensure --force`.
