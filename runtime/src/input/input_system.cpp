@@ -587,6 +587,14 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
 
   const X_INPUT_VIBRATION modified = ModifyVibrationLevel(vibration);
 
+  // A handheld's built-in controls ride on user 0 next to the external pad. While
+  // that pad is the one in use they stay still, until something on them is pressed.
+  const bool external_pad = std::any_of(ids.begin(), ids.end(), [this](DeviceId id) {
+    const DeviceInfo* info = DeviceInfoFor(id);
+    return info && !info->builtin && !info->synthetic;
+  });
+  const DeviceId in_hand = active_devices_.Active(user_index);
+
   // Every pad on this user belongs to the same player, so all of them buzz.
   // Only pads decide the result: synthetic devices accept any vibration and
   // would otherwise report success for a pad that never rumbled.
@@ -604,6 +612,10 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
     // vibration setting (settings menu) silences everything.
     X_INPUT_VIBRATION per_device = filtered_vibration;
     if (!modified.left_motor_speed && !modified.right_motor_speed) {
+      per_device = {};
+    }
+    // Zero rather than skip: it also stops a motor that was already running.
+    if (info->builtin && external_pad && id != in_hand) {
       per_device = {};
     }
     X_RESULT result = driver->SetDeviceVibration(id, &per_device);

@@ -23,8 +23,9 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 To verify on Deck (bench ✓). Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
 - Runtime waits (freeze, sound, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
 - Games: Crackdown, KA with player (`jeux_generique.md`, `jeux_ka.md`), KA rebuild time (lean PCH), shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.
+- Window mode followed by a game (Fullscreen chosen → game fullscreen; ✗ bench); Deck + USB pad: Deck silent until pressed (needs the game recompiled, new runtime).
 - Kinect: Tuner white picture / « Head not detected » (CAUSE 18), picture after a USB drop.
-- Dashboard: Display modes (`xam_services.md` « Display »), Guide button closes Guide, F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
+- Dashboard: Guide button closes Guide, F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
 - Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, profile Customize/Switch, achievements, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), launch data after Guide Kinect Tuner, network start; Vulkan present bounded wait (Wayland).
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)

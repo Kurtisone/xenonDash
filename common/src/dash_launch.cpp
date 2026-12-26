@@ -46,6 +46,7 @@
 #include <runtime/hook.h>
 #include <runtime/input/input_system.h>
 #include <runtime/logging.h>
+#include <runtime/rt_app.h>
 #include <runtime/runtime.h>
 #include <runtime/ui/flags.h>
 #include <runtime/system/kernel_state.h>
@@ -932,6 +933,9 @@ bool LaunchGame(const Game& g0, LaunchChoice choice) {
   // (forme de l'image et résolution de rendu).
   std::string screen;
   if (const int32_t mode = RTCVAR_GET(present_mode_size)) screen = fmt::format("export RT_PRESENT_MODE_SIZE={}; ", mode);
+  // Mode de fenêtre : les réglages d'un jeu le disent fenêtré, celui du joueur passe devant (l'environnement l'emporte sur le fichier).
+  const int window_mode = runtime::RuntimeApp::WindowMode();
+  screen += fmt::format("export RT_FULLSCREEN={} RT_FULLSCREEN_EXCLUSIVE={}; ", window_mode != 0, window_mode == 2);
   // Limite d'images choisie par le joueur (DASH_NGPU_FPS déjà posé par un diagnostic : inchangé).
   if (!std::getenv("DASH_NGPU_FPS")) {
     if (const int fps = dash::options::EffectiveLimit(g.title_id); fps >= 0) screen += fmt::format("export DASH_NGPU_FPS={}; ", fps);

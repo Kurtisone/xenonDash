@@ -95,9 +95,15 @@ class FakeDriver final : public InputDriver {
     return X_ERROR_SUCCESS;
   }
 
-  X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION*) override {
-    return states_.count(id) ? X_ERROR_SUCCESS : X_ERROR_DEVICE_NOT_CONNECTED;
+  X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) override {
+    if (!states_.count(id)) {
+      return X_ERROR_DEVICE_NOT_CONNECTED;
+    }
+    motors_[id] = static_cast<uint16_t>(vibration->left_motor_speed);
+    return X_ERROR_SUCCESS;
   }
+
+  uint16_t Motor(uint64_t id) { return motors_[static_cast<DeviceId>(id)]; }
 
   X_RESULT GetDeviceKeystroke(DeviceId id, uint32_t, X_INPUT_KEYSTROKE* out) override {
     if (states_.find(id) == states_.end()) {
@@ -115,6 +121,7 @@ class FakeDriver final : public InputDriver {
   std::vector<DeviceInfo> devices_;
   std::map<DeviceId, X_INPUT_STATE> states_;
   std::map<DeviceId, X_INPUT_KEYSTROKE> keystrokes_;
+  std::map<DeviceId, uint16_t> motors_;
 };
 
 std::unique_ptr<InputSystem> SharedSystem(FakeDriver** out_driver) {
@@ -261,4 +268,42 @@ TEST_CASE("Built-in controls share guest user 0 with the first external pad", "[
   driver->SetButtons(3, X_INPUT_GAMEPAD_X);
   REQUIRE(system->GetState(1, &state) == X_ERROR_SUCCESS);
   REQUIRE(static_cast<uint16_t>(state.gamepad.buttons) == X_INPUT_GAMEPAD_X);
+}
+
+TEST_CASE("Built-in controls stay still while an external pad is in use", "[input]") {
+  auto owned = std::make_unique<FakeDriver>();
+  FakeDriver* driver = owned.get();
+  auto system = std::make_unique<InputSystem>(nullptr);
+  system->AddDriver(std::move(owned));
+  system->SetDeviceAssignment(std::make_unique<SlotAssignment>());
+
+  X_INPUT_STATE state = {};
+  X_INPUT_VIBRATION rumble = {};
+  rumble.left_motor_speed = 0x8000;
+
+  // Alone, the handheld's controls rumble without having been touched.
+  driver->Add(1, false, true);
+  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
+  REQUIRE(system->SetState(0, &rumble) == X_ERROR_SUCCESS);
+  REQUIRE(driver->Motor(1) == 0x8000);
+
+  // A pad is plugged in: the built-in motors stop.
+  driver->Add(2);
+  REQUIRE(system->SetState(0, &rumble) == X_ERROR_SUCCESS);
+  REQUIRE(driver->Motor(1) == 0);
+  REQUIRE(driver->Motor(2) == 0x8000);
+
+  // A press on the built-in controls wakes them, and they stay awake once released.
+  driver->SetButtons(1, X_INPUT_GAMEPAD_A);
+  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
+  driver->SetButtons(1, 0);
+  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
+  REQUIRE(system->SetState(0, &rumble) == X_ERROR_SUCCESS);
+  REQUIRE(driver->Motor(1) == 0x8000);
+
+  // Back to the pad: still again.
+  driver->SetButtons(2, X_INPUT_GAMEPAD_B);
+  REQUIRE(system->GetState(0, &state) == X_ERROR_SUCCESS);
+  REQUIRE(system->SetState(0, &rumble) == X_ERROR_SUCCESS);
+  REQUIRE(driver->Motor(1) == 0);
 }
