@@ -1,6 +1,8 @@
 // dash - reglages des jeux recompiles et boites Xbox associees (voir dash_game_options.h, docs/jeux.md).
 #include "dash_game_options.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -151,6 +153,10 @@ void AskUpdate(const launch::Game& g, const launch::UpdateInfo& update, bool the
 }
 
 void ShowMenu(const launch::Game& g) {
+  // Une seule boîte par geste : X sur la page du jeu puis A, X encore tenu, demanderait la même deux fois.
+  static std::atomic<int64_t> last{0};
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (now - last.exchange(now) < 1500) return;
   if (const auto update = launch::PendingUpdate(g)) {
     AskUpdate(g, *update, true);
     return;
