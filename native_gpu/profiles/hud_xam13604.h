@@ -11,6 +11,7 @@ constexpr uint32_t kFrame = 0x818A1368;           // fonction d'image du HUD (bo
 constexpr uint32_t kBeginVertices = 0x819C8E38;   // (dev, prim, nombre, pas) -> pointeur d'ecriture des sommets (dans le tampon de commandes)
 constexpr uint32_t kEndVertices = 0x819C90B8;     // (dev)
 constexpr uint32_t kDrawVerticesUP = 0x819C90D8;  // (dev, prim, nombre, donnees, pas) : Begin + copie + End fondu
+constexpr uint32_t kDrawVertices = 0x819C9550;    // (dev, prim, premier sommet, nombre) : flux lie (curseur main du Guide Kinect)
 constexpr uint32_t kResolve = 0x819CA3E0;         // (dev, drapeaux, rect*, texture, point*, ..., f1 = z) : destination RB_COPY_DEST_* de l'ombre
 constexpr uint32_t kSubmit = 0x819CC490;          // (dev, texture, ...) -> VdSetSystemCommandBuffer(descripteur) : fin d'image du HUD
 

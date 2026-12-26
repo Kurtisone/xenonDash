@@ -338,7 +338,8 @@ void ExpandPrimitive(uint32_t prim, uint32_t count, const uint8_t* data, uint32_
 // ---- dessin ----
 // Appelee avec g.mutex tenu. `state` : ombre figee au BeginVertices ; `vs_physical` : microcode du vertex shader tel que D3D l'a patche.
 void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const uint8_t* state, const uint8_t* vs_physical, uint32_t vs_physical_size,
-                 uint32_t prim, uint32_t count, const uint8_t* vertices, uint32_t stride) {
+                 uint32_t prim, uint32_t count, const uint8_t* vertices, uint32_t stride, uint32_t start = 0) {
+  // vertices nul : DrawVertices, sommets lus du flux lie (constantes de recherche de l'etat) a partir de start.
   ++g.draws;
   auto skip = [&](const char* why) {
     ++g.skipped;
@@ -369,7 +370,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
     const bool first = frame != g.frames;
     frame = g.frames;
     if (first) g.frame_dim = 1.0f;
-    if (first && prim == 13 && count == 4 && stride == 16 && BeF32(vertices) < 0.0f && BeF32(vertices + 16) > 800.0f && BeF32(vertices + 36) > 470.0f) {
+    if (first && vertices && prim == 13 && count == 4 && stride == 16 && BeF32(vertices) < 0.0f && BeF32(vertices + 16) > 800.0f && BeF32(vertices + 36) > 470.0f) {
       const float factor = BeF32(state + xenos::device::kPixelConstants);
       if (factor > 0.0f && factor < 1.0f) g.frame_dim = factor;
       if (!std::getenv("DASH_HUD_NODIM_SKIP")) return;
@@ -393,7 +394,12 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
   call.window_coords_vte = true;  // Kinect Tuner : image de profondeur en coordonnees de fenetre (PA_CL_VTE_CNTL = 0, shaders NGPU)
-  if (prim == 5 || prim == 8 || prim == 13) {
+  if (!vertices) {
+    call.raw_fetch = true;  // flux lie : le VS le lit lui-meme (xeRawVertexFetch)
+    call.primitive = prim;
+    call.start = start;
+    call.count = count;
+  } else if (prim == 5 || prim == 8 || prim == 13) {
     uint32_t out_count = 0;
     ExpandPrimitive(prim, count, vertices, stride, Elements(*vs, vs_physical, vs_physical_size), g.scratch, out_count);
     if (!out_count) return;
@@ -434,7 +440,7 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
       const xenos::TextureFetch t = xenos::DecodeTextureFetch(st, slot);
       if (t.valid) std::fprintf(stderr, "[hud]      tex%u: fmt=%u %ux%u pitch=%u tiled=%d addr=%08X endian=%u\n", slot, t.format, t.width, t.height, t.pitch, t.tiled, t.address, t.endian);
     }
-    std::fprintf(stderr, "[hud]      v0:");
+    std::fprintf(stderr, "[hud]      v0:");  // vide pour un flux lie (stride 0)
     for (int c = 0; c < 8 && uint32_t(c) * 4 + 4 <= count * stride; ++c) std::fprintf(stderr, " %g", BeF32(vertices + 4 * c));
     std::fprintf(stderr, " | vsc0:");
     for (int c = 0; c < 8; ++c) std::fprintf(stderr, " %g", BeF32(state + xenos::device::kVertexConstants + 4 * c));
@@ -612,6 +618,22 @@ void Handle(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCConte
       g.inl.state.resize(xenos::kCanonicalStateSize);
       Snapshot(base, dev, g.inl.state.data());
       if (!CopyVsPhysical(base, g.inl.vs, g.inl.vs_physical)) g.inl.vs_physical.clear();
+      return;
+    }
+    case kDrawVertices: {
+      const uint32_t dev = ctx.r3.u32, prim = ctx.r4.u32, start = ctx.r5.u32, count = ctx.r6.u32;
+      {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        CloseInline(base);
+      }
+      orig(ctx, base);
+      std::lock_guard<std::mutex> lock(g.mutex);
+      if (!count || !EnsureCore()) return;
+      std::vector<uint8_t> state(xenos::kCanonicalStateSize), vs_physical;
+      Snapshot(base, dev, state.data());
+      const uint32_t vs = Be32(base + dev + kVertexShader), ps = Be32(base + dev + kPixelShader);
+      if (!CopyVsPhysical(base, vs, vs_physical)) return;
+      ExecuteDraw(base, vs, ps, state.data(), vs_physical.data(), uint32_t(vs_physical.size()), prim, count, nullptr, 0, start);
       return;
     }
     case kDrawVerticesUP: {
@@ -901,7 +923,7 @@ extern "C" void hudd3d_call(uint32_t addr, PPCContext& ctx, uint8_t* base, void 
   // Les 1348 fonctions de xam.xex passent aussi par ici, d'ou le bruit.
   if (trace) {
     const bool known = addr == hud_profile::kFrame || addr == hud_profile::kBeginVertices ||
-                       addr == hud_profile::kEndVertices || addr == hud_profile::kDrawVerticesUP ||
+                       addr == hud_profile::kEndVertices || addr == hud_profile::kDrawVerticesUP || addr == hud_profile::kDrawVertices ||
                        addr == hud_profile::kResolve || addr == hud_profile::kSubmit;
     if (known) {
       static std::atomic<uint64_t> kn{0};

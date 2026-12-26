@@ -82,6 +82,9 @@ struct DrawCall {
   // en NDC par g_ScreenMul / g_ScreenAdd (shaders XENOS_RECOMP_NGPU). HUD de XAM : image de profondeur du Kinect Tuner (VTE 0). Jeux recompiles :
   // passes plein ecran de Crackdown (VTE 0x400).
   bool window_coords_vte = false;
+  // VS lisant un flux lie par xeRawVertexFetch (vfetch absent de l'en-tete du conteneur, shader XENOS_RECOMP_NGPU) : table des fetch
+  // constantes et indices de rectangles comme au frontal PM4. HUD de XAM : curseur main du Guide Kinect.
+  bool raw_fetch = false;
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.

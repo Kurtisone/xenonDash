@@ -113,6 +113,11 @@ def fix_bools(text):
                   lambda m: f"#define {m.group(1)} (1 << {int(m.group(2)) - 128 if int(m.group(2)) >= 144 else int(m.group(2))})", text)
 
 
+# VS toujours traduits en mode NGPU : curseur main du Guide Kinect (flux lie absent de l'en-tete du conteneur ; sans xeRawVertexFetch ni
+# indice de sommet, le quad est degenere et rien n'est dessine).
+NGPU_KEYS = {0xD6C816C7537CAA0B}
+
+
 def translate(bindir, out, root, ngpu=False):
     """Conteneurs convertis (<bindir>/*.bin) -> <out>/<cle>.spv et <cle>.cont (lus par hud_front.cpp). `ngpu` : XENOS_RECOMP_NGPU
     (sommets en coordonnees de fenetre ramenes en NDC par g_ScreenMul / g_ScreenAdd : Kinect Tuner)."""
@@ -123,6 +128,14 @@ def translate(bindir, out, root, ngpu=False):
             if name.endswith(".bin"):
                 shutil.copyfile(os.path.join(bindir, name), os.path.join(tmp, "ui", name))
         fails = ds.batch(tmp, tmp + "-out", root, text_fix=fix_bools, ngpu=ngpu)
+        special = [] if ngpu else [n for n in os.listdir(os.path.join(tmp, "ui")) if n.endswith(".bin")
+                                   and microcode_key(open(os.path.join(tmp, "ui", n), "rb").read()) in NGPU_KEYS]
+        if special:  # memes sorties : le memo de batch distingue le mode et refait le .spv
+            os.makedirs(os.path.join(tmp, "ngpu", "ui"))
+            for name in special:
+                shutil.copyfile(os.path.join(tmp, "ui", name), os.path.join(tmp, "ngpu", "ui", name))
+            redone = {n[:-4] for n in special}
+            fails = [f for f in fails if f[0] not in redone] + ds.batch(os.path.join(tmp, "ngpu"), tmp + "-out", root, text_fix=fix_bools, ngpu=True)
         os.makedirs(out, exist_ok=True)
         done = 0
         for name in sorted(os.listdir(bindir)):

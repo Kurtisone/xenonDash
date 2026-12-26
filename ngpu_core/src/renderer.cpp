@@ -3556,10 +3556,12 @@ void Renderer::Draw(const DrawCall& call) {
     }
   }
   // Frontal PM4 : chaque fetch constante de sommets valide (type 3), donnees converties une fois par dessin (taille bornee).
-  if (call.honor_vte) {
+  if (call.honor_vte || call.raw_fetch) {
     // Rectangles : sommets hote 4r + k, indice invite start + 3r + k ; sinon SV_VertexID inclut deja start.
     shared.vertexBase = rects ? int32_t(call.start) : 0;
-    shared.vertexRects = rects ? 1u : 0u;
+    // Flux lie (raw_fetch), 1 rectangle : le VS calcule lui-meme les coins d'apres l'indice 0..3 (le 4e, code -1, redonnait le coin 1 :
+    // demi-curseur du Guide). Indices hote bruts.
+    shared.vertexRects = rects && !(call.raw_fetch && call.count == 3) ? 1u : 0u;
     // Listes de rectangles : le materiel complete (v0, v1, v2) par le 4e sommet oppose au coin d'angle droit (pivot P) : v_a + v_b - v_P.
     // xeVertexIndex / xeRawVertexFetch (shader) calculent v1 + v2 - v0 (pivot v0). Trials Fusion envoie (haut-gauche, haut-droite,
     // bas-droite) : pivot v1 (mesure 20/12 : 10 listes de rectangles de l'image, toutes v1). Les effacements z/stencil de la passe

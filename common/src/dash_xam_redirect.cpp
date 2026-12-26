@@ -282,6 +282,8 @@ void AdaptWaveStroke(double frames_per_s, uint8_t* base) {
   RTLOG_INFO("[nui] seuil du trait de coucou : {} -> {} trames ({:.1f} trames/s ; 3 à 30/s)", current, wanted, frames_per_s);
 }
 
+std::atomic<uint32_t> g_tracked_id{0};  // dernier squelette suivi vu par dash (essai du Guide au banc)
+
 void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
   if (!frame) return;
   static std::mutex mu;
@@ -297,6 +299,7 @@ void LogSkeletonFrame(uint32_t frame, uint8_t* base) {
     tracked += st == 2;
     positioned += st == 1;
     states += fmt::format("{}{}/{:X}", i ? " " : "", st, rd(frame + 0x34 + 448 * i));
+    if (st == 2) g_tracked_id = rd(frame + 0x34 + 448 * i);
   }
   std::lock_guard<std::mutex> lock(mu);
   // Joueur engagé vu par XAM ([[81BFB4B0]+280], ce que rend XamNuiHudGetEngagedTrackingID ; mesuré au banc 6/12) : chaque changement,
@@ -1973,7 +1976,9 @@ void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* 
     const char* i = std::getenv("DASH_TEST_XNOTIFY_ID");
     const char* p = std::getenv("DASH_TEST_XNOTIFY_PARAM");
     const uint32_t id = i ? static_cast<uint32_t>(std::strtoul(i, nullptr, 16)) : 0x6001Au;
-    const uint32_t param = p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0;
+    // PARAM=suivi : identifiant du squelette suivi, comme le vrai geste (XAM met en 6001A l'identifiant du joueur qui le fait).
+    const uint32_t param = p && std::string_view(p) == "suivi" ? g_tracked_id.load()
+                           : p ? static_cast<uint32_t>(std::strtoul(p, nullptr, 16)) : 0;
     // DASH_TEST_XNOTIFY_HOST=1 : diffusion par le runtime (écouteurs de dash.xex) au lieu de XAM recompilé.
     if (std::getenv("DASH_TEST_XNOTIFY_HOST")) {   // ID = liste « a,b,c » : une diffusion toutes les 6 s
       for (const char* q = i; q && *q;) {
