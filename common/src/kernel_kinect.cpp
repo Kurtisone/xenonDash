@@ -35,6 +35,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <sys/uio.h>
@@ -696,6 +697,7 @@ struct StreamReq {
 struct StreamDone {
   uint32_t block = 0, cb = 0, status = 0, nbytes = 0;
   int kind = -1;  // 0 profondeur, 1 couleur, -1 annulation
+  std::chrono::steady_clock::time_point arrival{};  // image complète reçue sur l'hôte (achèvements d'image seulement)
 };
 struct Streams {
   std::mutex mu;
@@ -715,6 +717,95 @@ Streams& ST() {
   return *s;
 }
 constexpr uint32_t kDepthBytes = 0x96000u, kVideoBytes = 0x4B000u, kStatusCancelled = 0xC0000120u;
+
+// Latence de la chaîne, toujours journalisée : de l'arrivée de l'image de profondeur complète sur l'hôte à sa remise au rappel, puis à la
+// publication du squelette qui la porte. dashnui recopie notre horodatage dans liTimeStamp (+0, 64 bits) de sa trame publiée
+// 9E7F5FB0 + n·0xAE0 : lecture seule, un horodatage inconnu est ignoré (NUI liée à un jeu : autre mémoire, rien n'est compté).
+constexpr uint32_t kNuiFrame = 0x9E7F5FB0u, kNuiFrameStride = 0xAE0u, kNuiFrames = 3;
+struct Span {
+  uint32_t n = 0;
+  double sum = 0, max = 0;
+  void Add(std::chrono::steady_clock::duration d) {
+    const double ms = std::chrono::duration<double, std::milli>(d).count();
+    ++n;
+    sum += ms;
+    max = std::max(max, ms);
+  }
+  double Mean() const { return n ? sum / n : 0; }
+};
+struct Latency {
+  std::mutex mu;  // arrivals, last, gap (fil libusb ou de rejeu) ; le reste : fil « Kinect stream » seul
+  std::pair<uint32_t, std::chrono::steady_clock::time_point> arrivals[64]{};  // horodatage servi (ms) -> arrivée
+  uint32_t next = 0;
+  std::chrono::steady_clock::time_point last{};
+  Span gap, handed, skeleton;
+  uint32_t seen[kNuiFrames] = {}, counted = 0;
+  uint32_t unasked = 0, usb_bad = 0, usb_lost = 0, usb_errors = 0;  // compteurs cumulés à la ligne précédente
+};
+Latency& LT() {
+  static Latency* l = new Latency;
+  return *l;
+}
+
+void NoteDepthArrival(uint32_t ms, std::chrono::steady_clock::time_point at) {
+  Latency& lt = LT();
+  std::lock_guard<std::mutex> l(lt.mu);
+  if (lt.last.time_since_epoch().count() && at - lt.last < std::chrono::seconds(1)) lt.gap.Add(at - lt.last);  // au-delà : flux arrêté
+  lt.last = at;
+  lt.arrivals[lt.next++ % std::size(lt.arrivals)] = {ms, at};
+}
+
+void WatchSkeletonAge(const uint8_t* mem) {
+  Latency& lt = LT();
+  for (uint32_t n = 0; n < kNuiFrames; ++n) {
+    uint32_t hi = 0, ms = 0;
+    const uint32_t a = kNuiFrame + n * kNuiFrameStride;
+    if (!SafeR32(mem, a, &hi) || hi || !SafeR32(mem, a + 4, &ms) || !ms || ms == lt.seen[n]) continue;
+    lt.seen[n] = ms;
+    if (ms == lt.counted) continue;
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> l(lt.mu);
+    for (const auto& [served, at] : lt.arrivals)
+      if (served == ms) {
+        lt.skeleton.Add(now - at);
+        lt.counted = ms;
+        break;
+      }
+  }
+}
+
+// Ligne toutes les 10 s tant que des images de profondeur sont remises.
+void LogLatency(double secs) {
+  Latency& lt = LT();
+  Span gap;
+  {
+    std::lock_guard<std::mutex> l(lt.mu);
+    gap = std::exchange(lt.gap, {});
+  }
+  const Span handed = std::exchange(lt.handed, {}), skeleton = std::exchange(lt.skeleton, {});
+  const auto delta = [](uint32_t now, uint32_t& before) {  // compteur remis à zéro au redémarrage du flux
+    const uint32_t d = now >= before ? now - before : now;
+    before = now;
+    return d;
+  };
+  const uint32_t unasked = delta(ST().dropped[0].load(), lt.unasked);
+  uint32_t bad = 0, lost = 0, errors = 0;
+#ifdef DASH_HAVE_LIBUSB
+  if (S().host && !S().replay) {
+    const auto d = S().host->DepthStats();
+    bad = delta(d.dropped, lt.usb_bad);
+    lost = delta(d.lost_packets, lt.usb_lost);
+    errors = delta(d.iso_errors, lt.usb_errors);
+  }
+#endif
+  if (!handed.n && !bad && !unasked) return;
+  const std::string skel = skeleton.n ? fmt::format("squelettes publiés {:.1f}/s, âge de leur image {:.0f} ms en moyenne (max {:.0f})",
+                                                    skeleton.n / secs, skeleton.Mean(), skeleton.max)
+                                      : std::string("squelette non observé (NUI liée à un jeu, ou moteur arrêté)");
+  RTLOG_INFO("[kinect] latence : profondeur {:.1f} images/s (écart moyen {:.0f} ms, max {:.0f} ; USB : {} incomplètes, {} paquets perdus, {} en "
+              "erreur ; {} sans requête), remise au rappel {:.1f} ms en moyenne (max {:.0f}) ; {}",
+              handed.n / secs, gap.Mean(), gap.max, bad, lost, errors, unasked, handed.Mean(), handed.max, skel);
+}
 
 // Tenu pendant tout appel d'un rappel invité enregistré par un titre (fils hôtes « Kinect stream » et « XAudio MEC », que la
 // bascule n'arrête pas) : ReleaseTitleRegistrations attend ainsi la fin de l'appel en cours avant que le module soit déchargé.
@@ -807,6 +898,7 @@ bool GuestRangeWritable(uint32_t a, uint32_t n) {
 
 // Remplit le tampon de la requête avec l'image `src` (déjà au format invité), écrit le numéro d'image et poste l'achèvement.
 void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t src_bytes, uint32_t index) {
+  const auto arrival = std::chrono::steady_clock::now();
   Streams& st = ST();
   const uint32_t need = kind == 0 ? kDepthBytes : kVideoBytes;
   uint8_t* base = RT_KERNEL_STATE()->memory()->virtual_membase();
@@ -845,11 +937,12 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
     const uint64_t ms = static_cast<uint64_t>(index) * 100u / 3u;
     W32(base, r.seq + 8, static_cast<uint32_t>(ms >> 32));
     W32(base, r.seq + 12, static_cast<uint32_t>(ms));
+    if (kind == 0) NoteDepthArrival(static_cast<uint32_t>(ms), arrival);
   }
   if (status != 0) st.dropped[kind]++;
   std::lock_guard<std::mutex> l(st.mu);
   if (r.gen != st.gen) return;
-  st.done.push_back({r.block, r.cb, status, nbytes, kind});
+  st.done.push_back({r.block, r.cb, status, nbytes, kind, arrival});
   st.cv.notify_all();
 }
 
@@ -1184,6 +1277,7 @@ void OnMicFrame(const dash::kinect::AudioFrame& f) {
 void StreamLoop(runtime::system::KernelState* ks) {
   Streams& st = ST();
   auto last_log = std::chrono::steady_clock::now();
+  auto last_latency = last_log;
   uint32_t last_n[2] = {0, 0};
 #ifdef DASH_HAVE_LIBUSB
   struct {
@@ -1196,7 +1290,8 @@ void StreamLoop(runtime::system::KernelState* ks) {
     bool start[2] = {false, false}, stop = false;
     {
       std::unique_lock<std::mutex> l(st.mu);
-      if (st.done.empty() && !st.stop_req && !MicWork()) st.cv.wait_for(l, std::chrono::milliseconds(250));
+      // Flux de profondeur actif : réveil toutes les 5 ms, pour dater la publication du squelette (WatchSkeletonAge).
+      if (st.done.empty() && !st.stop_req && !MicWork()) st.cv.wait_for(l, std::chrono::milliseconds(st.want[0] ? 5 : 250));
       for (int k = 0; k < 2; ++k) start[k] = st.want[k];
       stop = st.stop_req;
       st.stop_req = false;
@@ -1237,6 +1332,7 @@ void StreamLoop(runtime::system::KernelState* ks) {
         run.swap(st.done);
       }
       for (const auto& d : run) {
+        if (d.kind == 0 && d.status == 0) LT().handed.Add(std::chrono::steady_clock::now() - d.arrival);
         CallGuest3(ks, d.cb, d.block, d.status, d.nbytes);  // le rappel de dashnui (sub_9E6B0370 / sub_9E6B0718) a rendu la main
         if (d.kind >= 0 && d.status == 0) st.delivered[d.kind]++;
       }
@@ -1273,7 +1369,12 @@ void StreamLoop(runtime::system::KernelState* ks) {
       CallGuest3(ks, R32(mem, b + 16), b, 0, 0);
       MI().delivered++;
     }
+    WatchSkeletonAge(ks->memory()->virtual_membase());
     const auto now = std::chrono::steady_clock::now();
+    if (now - last_latency >= std::chrono::seconds(10)) {
+      LogLatency(std::chrono::duration<double>(now - last_latency).count());
+      last_latency = now;
+    }
     if (const char* peek = std::getenv("DASH_KINECT_PEEK"); peek && *peek) {  // diagnostic : mots invités lus toutes les 2 s (liste d'adresses hex)
       static auto last_peek = now;
       if (now - last_peek >= std::chrono::seconds(2)) {

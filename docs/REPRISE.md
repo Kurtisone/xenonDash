@@ -13,7 +13,7 @@ Once after update: shaders regenerated, installed games recompiled, network sett
 - Runtime waits (no 1 ms polling: freeze, sound, CPU) → `technique.md` « Kernel and HLE »; Dashboard fence thread (`ngpu_core.md`).
 - Signed in, SD card in: language change + return from Trials HD (crash at relaunch, fixed 24/12, `xam_recompile.md` « Loading »).
 - Games: Crackdown, Trials HD (world was black), Kinect Adventures! with a real player (`jeux_generique.md`, `jeux_ka.md`); if « NO STORAGE DEVICE » read `[stockage]`; sign-in handed to titles + title settings saved; 1st Play of a disc image; full-game licence.
-- Kinect: skeleton tracking, picture after a USB drop, Kinect ID (enrolment, recognition, hand presses), Tuner « Head not detected » (`kinect_skeleton.md` CAUSE 17).
+- Kinect: skeleton tracking, picture after a USB drop, Kinect ID (enrolment, recognition, hand presses), Tuner « Head not detected » (`kinect_skeleton.md` CAUSE 17), hand cursor in the Kinect Guide (`kinect_ui.md`), line `[kinect] latence` + user's « precision/latency not always right » (26/12, `kinect_skeleton.md` « Joints and latency »).
 - Dashboard: Region, 1st language change (→ restart, accounts kept), window mode kept at next launch, `Turn off console`, Display modes (`xam_services.md` « Display »), Guide button closes the Guide, F6 (library rescan), profile/save deletion, Gamerscore glyph, frame rate of Guide/boxes, avatar shadows.
 - Recompiled-XAM paths (Storage, Game Library, Play Game, profile Customize/Switch, achievements, game names), package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), Vulkan present bounded wait (Wayland). ✗ HLE A/B switch left (25/12): compare with the previous AppImage.
 

@@ -28,6 +28,13 @@ Split from `kinect.md` (CAUSES 1-12).
 
 - CAUSE 12 (0 % tracking 19/12 → 22/12, AppImage of 20/12 included): 4x surfaces as sample grid (`Renderer::MsaaGrid`, Trials Fusion) also applied to dashnui command buffers: its passes render to 4x surfaces and read the pixel position (doubled by the grid) → 1st frame, then none. → `Profile::msaa_grid`, set by the games' front only. RADV + `rec6`: 0 → 26 new frames/s, 100 %; `DASH_NGPU_NOMSAAGRID=1` = grid off. ⚠ unseen 3 days: only `xd test --suite squelette` sees it, run it after any change in `ngpu_core/`, `native_gpu/`, `xenosrecomp/`, `runtime/` (`xd sync` reminds).
 
+## Joints and latency (audit 26/12)
+
+- Joints: Dashboard menus = light engine, 10 of 20 (2-11, see above; spine, hips, legs never written). Games = full engine, all 20 (KA, replay `rec6`, game copy `83AD1C90`, 851 tracked samples: hip/spine/shoulder center always state 2; knees 2 in 82-88 %; ankles/feet mostly state 1, left 2 in 13-19 %, right 40-47 %). ⚠ `rec6:280` (frozen image): player lost after a few seconds.
+- Always on, every 10 s while depth flows: `[kinect] latence : …` (`kernel_kinect.cpp`): images/s and gap, USB incomplete/lost/error counts, images without pending request, arrival → callback, arrival → publication (skeletons/s, mean/max age; dashnui frame `9E7F5FB0`+n·`0xAE0` liTimeStamp polled every 5 ms; game NUI: `squelette non observé`). Age excludes sensor exposure/transfer before arrival and dash consumption/render after publication.
+- Bench (RADV APU, `rec6`): arrival → callback 2 ms (max 5); publication age 45-72 ms mean, max 106; skeletons/s = dash presents when presents are slow (8.1 = 8.1).
+- Guest timestamp = count of complete frames of that stream × 100/3 ms: ? incomplete USB frame → time compressed; stream restart → back to 1; depth and colour counted apart. Real sensor frequency unmeasured (USB counts of the line).
+
 ## NUI linked in a game (Kinect Adventures!, CAUSES 13-15, 22/12)
 
 - KA links its own NUI (XDK 11775.3), ✗ dashnui: same recorded buffers, replayed per image by `RunCommandBufferAsync` (`82C27890` = dash `921A7F08`; sole caller `sub_82D1F720` ← `82D24290`/callback `82D23FF8`): 5 per image = depth/mask (2 draws, 3 exports, sel. 0x20) + forest (23 draws, 11 copies) + 3 × classification (25 draws, 57 copies; only with a segmented player). Same structure and same order of non-zero outputs as dashnui full.
