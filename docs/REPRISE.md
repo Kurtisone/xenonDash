@@ -17,17 +17,16 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 3. Kinect Sign in, hand raised → handles/cursor, profile pick, `EnrollForSignIn`; OOBE wave → `kinect_ui.md`.
 4. Hand cursor: raised hand in recordings (rec5 images ~300, 1080, 1790; rec6 240-480), cursor ✗ judged on them; wave → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
 5. Voice: 13604 has no French (4 locales only, `kinect_voice.md` « Speech locale »): French console → ✗ speech. Deck test: English + US/Canada/UK. French UI + English commands (override `sub_9241BC68`) = user decision.
-6. 26/12: `[gel]` fires 6-8 s after a UI module closes, presents go on (user: no freeze recalled → false positive ?). Dashboard presents/s 60 → 31 during KA build, still 31 after it (cause ?).
+6. `[gel]` 6-8 s after a UI module closes = false positive (Deck 26/12: session goes on after each) → tighten the detector. Dashboard presents/s 60 → 31 during KA build, still 31 after it (cause ?).
 7. Profile of lone pad 2 missing from hub.
 8. Kinect Hub (user, Deck 26/12): hand press on tiles (`kinect_ui.md`); avatar tile opens the pad editor, hand-controlled one expected (? Kinect mode not passed to the editor, unread); tiles missing (which: not stated; signed-out hiding → `kinect_ui.md`).
 
 To verify on Deck (bench ✓). Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
 - Runtime waits (freeze, sound, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
-- Signed in, SD card in: language change + return from Trials HD (`xam_recompile.md` « Loading »).
-- Games: Crackdown, Trials HD picture + world (was black), KA with player (`jeux_generique.md`, `jeux_ka.md`), KA rebuild time (lean PCH), shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image, full-game licence.
+- Games: Crackdown, KA with player (`jeux_generique.md`, `jeux_ka.md`), KA rebuild time (lean PCH), shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.
 - Kinect: Tuner white picture / « Head not detected » (CAUSE 18), picture after a USB drop, hand cursor in Kinect Guide.
 - Dashboard: Region, window mode kept, `Turn off console`, Display modes (`xam_services.md` « Display »), Guide button closes Guide, F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
-- Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, Play Game, profile Customize/Switch, achievements, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), launch data after Guide Kinect Tuner, `XamContentOpenFile` NUIPACK with sensor, network start; Vulkan present bounded wait (Wayland).
+- Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, profile Customize/Switch, achievements, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), launch data after Guide Kinect Tuner, network start; Vulkan present bounded wait (Wayland).
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
 
