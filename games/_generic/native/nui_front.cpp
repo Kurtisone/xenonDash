@@ -27,8 +27,10 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #define XXH_INLINE_ALL
@@ -36,7 +38,9 @@
 
 #include <runtime/hook.h>
 #include <runtime/logging.h>
+#include <runtime/system/function_dispatcher.h>
 #include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
 
 #include "device.h"
 #include "device_layout.h"
@@ -351,6 +355,51 @@ void RepairFloorPlane(uint8_t* base, uint32_t frame) {
   if (lines++ < 8) RTLOG_WARN("[nui] plan du sol invalide (NaN) dans la trame {} : {}", RT_LOAD_U32(frame + 8), usable ? "verticale mesurée utilisée" : "sol déclaré inconnu");
 }
 }  // namespace
+
+// La bibliotheque NUI soumet la trame de squelettes suivante depuis son rappel de Swap ([peripherique+13724], D3DDevice_SetSwapCallback),
+// une fois par image presentee. Une trame plus longue qu'une image laisse alors le calcul inactif jusqu'a la suivante. Quand une image a
+// ete presentee pendant le calcul de la trame, et pendant que la limite d'images fait attendre le fil du Swap, le rappel est refait peu
+// apres le dernier tampon (la trame suivante est prete : squelette calcule puis commandes preparees en ~2 ms ; sans trame prete il ne
+// soumet rien). Une trame tenant dans une image garde la phase des images presentees : relancee, le titre en verrait moins (deux
+// trames entre deux de ses lectures). DASH_NGPU_NUIKICK=0 : desactive.
+void XdFrontNuiWhilePacing(uint8_t* base, uint32_t device, std::chrono::steady_clock::time_point deadline) {
+  using namespace std::chrono;
+  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUIKICK"); return !e || std::strcmp(e, "0") != 0; }();
+  if (!on || nui::LastRunEnd() == steady_clock::time_point{}) return;  // aucun tampon NUI : pas un titre a squelettes
+  // Le decalage vaut pour les D3D qui ont l'accesseur `stw r4,13724(r3) ; sync ; blr` (NUI 11626 a 21256).
+  static const bool known_layout = [base] {
+    auto module = runtime::system::kernel_state()->GetExecutableModule();
+    const uint32_t lo = module->xex_module()->base_address(), size = module->xex_module()->image_size();
+    for (uint32_t a = lo; a + 12 <= lo + size; a += 4)
+      if (RT_LOAD_U32(a) == 0x9083359C && RT_LOAD_U32(a + 4) == 0x7C0004AC && RT_LOAD_U32(a + 8) == 0x4E800020) return true;
+    return false;
+  }();
+  if (!known_layout) return;
+  const uint32_t callback = RT_LOAD_U32(device + 13724);
+  auto* thread = runtime::exec::ThreadState::Get();
+  PPCFunc* fn = callback && thread ? runtime::system::kernel_state()->function_dispatcher()->GetFunction(callback) : nullptr;
+  if (!fn) return;
+  static steady_clock::time_point served, last_present;  // last_present : fin de l'attente precedente, ou le rappel a ete appele
+  static int tries = 0;
+  const auto present = std::exchange(last_present, deadline);
+  for (;;) {
+    const auto end = nui::LastRunEnd();
+    if (end != served) served = end, tries = 0;
+    const auto now = steady_clock::now();
+    const auto due = end + milliseconds(tries == 0 ? 3 : 8);
+    const bool overran = nui::LastBurstStart() < present && end + milliseconds(3) > present;
+    if (overran && tries < 2 && now >= due) {
+      ++tries;
+      PPCContext ctx = *thread->context();
+      ctx.r1.u64 = uint32_t(ctx.r1.u64 - 0x200) & ~15u;
+      ctx.r3.u64 = 0;
+      fn(ctx, base);
+      continue;
+    }
+    if (now + milliseconds(1) >= deadline) return;
+    std::this_thread::sleep_for(milliseconds(1));
+  }
+}
 
 // NuiSkeletonGetNextFrame(delai, trame) du jeu, apres la fonction d'origine : trame = 6 squelettes de 448 octets a partir de +0x30, etat en +0
 // (2 = suivi, 1 = position seule), identifiant en +4. Journal borne : chaque changement du nombre de joueurs suivis (64 lignes), cadence

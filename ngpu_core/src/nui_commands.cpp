@@ -1073,7 +1073,23 @@ void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
 
 Costs& costs() { return g_costs; }
 
+namespace {
+std::atomic<int64_t> g_last_run_end{0}, g_last_burst_start{0};  // horloge steady_clock, ns
+int64_t SteadyNs(std::chrono::steady_clock::time_point t) { return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count(); }
+}  // namespace
+
+std::chrono::steady_clock::time_point LastBurstStart() {
+  return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(g_last_burst_start.load(std::memory_order_relaxed)));
+}
+
+std::chrono::steady_clock::time_point LastRunEnd() {
+  return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(g_last_run_end.load(std::memory_order_relaxed)));
+}
+
 void NoteRun(double ms) {
+  const int64_t end = SteadyNs(std::chrono::steady_clock::now()), start = end - int64_t(ms * 1e6);
+  if (start - g_last_run_end.load(std::memory_order_relaxed) > 3'000'000) g_last_burst_start.store(start, std::memory_order_relaxed);
+  g_last_run_end.store(end, std::memory_order_relaxed);
   static std::mutex mu;
   static auto since = std::chrono::steady_clock::now();
   static double sum = 0, worst = 0;

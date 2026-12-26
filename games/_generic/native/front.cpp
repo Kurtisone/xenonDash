@@ -1970,7 +1970,10 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     }
   }
   ngpu::NullGpuAttach(device, base);
-  ngpu::PaceSwap();
+  struct Pacing { uint8_t* base; uint32_t device; } pacing{base, device};
+  ngpu::PaceSwap([](void* p, std::chrono::steady_clock::time_point deadline) {
+    XdFrontNuiWhilePacing(static_cast<Pacing*>(p)->base, static_cast<Pacing*>(p)->device, deadline);
+  }, &pacing);
   const auto swap_start = std::chrono::steady_clock::now();
   static auto stats_start = swap_start;
   static uint32_t stats_frames = 0;

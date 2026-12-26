@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -84,5 +85,8 @@ Costs& costs();
 // Une exécution d'un tampon NUI (dashnui ou jeu), `ms` au total. Une ligne toutes les 30 s, toujours active : sans elle un journal
 // du Deck ne dit pas si la cadence des squelettes est limitée par le calcul.
 void NoteRun(double ms);
+// Debut de la derniere salve de tampons (ceux d'une trame de squelettes, sans 3 ms de pause entre eux) et fin du dernier (epoque : aucun).
+std::chrono::steady_clock::time_point LastBurstStart();
+std::chrono::steady_clock::time_point LastRunEnd();
 
 }  // namespace native_gpu::nui

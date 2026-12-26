@@ -40,7 +40,8 @@ inline void NotePresentInterval(const uint8_t* base, uint32_t device, uint32_t o
 
 // DASH_NGPU_FPS=<n> impose une limite (pose par le Dashboard selon le reglage du joueur), 0 la retire ; sans elle la cadence
 // demandee par le titre, sinon 60 (aucune pour un titre Kinect). Pas de dette d'images rapides apres un ralentissement.
-inline void PaceSwap() {
+// `while_waiting` (facultatif) occupe le fil pendant l'attente de la limite, jusqu'a l'echeance donnee.
+inline void PaceSwap(void (*while_waiting)(void*, std::chrono::steady_clock::time_point) = nullptr, void* arg = nullptr) {
   static const long forced = [] {
     const char* e = std::getenv("DASH_NGPU_FPS");
     return e ? std::atol(e) : -1l;
@@ -59,7 +60,12 @@ inline void PaceSwap() {
   if (fps <= 0) return;
   thread_local std::chrono::steady_clock::time_point next;
   const auto now = std::chrono::steady_clock::now();
-  if (next > now) std::this_thread::sleep_until(next); else next = now;
+  if (next > now) {
+    if (while_waiting) while_waiting(arg, next);
+    std::this_thread::sleep_until(next);
+  } else {
+    next = now;
+  }
   next += std::chrono::nanoseconds(1000000000 / fps);
 }
 

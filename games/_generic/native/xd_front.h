@@ -2,6 +2,7 @@
 // XenonDash - facade du rendu natif generique (generique) : voir native/front.cpp.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -28,6 +29,8 @@ void XdFrontCommandBufferRecording(uint32_t device, bool recording);
 void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
 // Tampon precompile du jeu rejoue par RunCommandBuffer (forme synchrone) : ses dessins rejoignent l'image en cours (front.cpp).
 void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
+// Attente de la limite d'images sur le fil du Swap (jusqu'a `deadline`) : relance la trame de squelettes suivante (nui_front.cpp).
+void XdFrontNuiWhilePacing(uint8_t* base, uint32_t device, std::chrono::steady_clock::time_point deadline);
 // NuiSkeletonGetNextFrame du jeu : journal du suivi.
 void XdFrontNuiSkeletonFrame(uint8_t* base, uint32_t frame, uint32_t result);
 bool XdNuiShaderKnown(uint64_t key);   // cle presente dans le cache de shaders NUI
