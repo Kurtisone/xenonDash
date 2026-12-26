@@ -57,10 +57,11 @@ bool ProfileModeXam();
 // Vrai si une scène de XAM est empilée au-dessus du niveau de repos (Guide, boîte, signin...) : pile de scènes de l'état UI
 // (0x81BFCAE8 +36) > repos. Repos = 1 au démarrage (la scène de boot de l'app 252 reste empilée, chrome du HUD) ; il tombe à 0
 // dès que la pile est vue vide après avoir été non vide : XamAppUnloadStack (signin.xex, sub_901047C0) vide toute la pile,
-// scène de boot comprise. Partagé par le compositeur du HUD, le portier des entrées et XamIsUIActive.
+// scène de boot comprise. Mode titre seulement (via XamSceneShown et XamIsUIActive) : le repos n'est appris qu'aux appels.
 bool XamSceneAboveRest(const uint8_t* base);
-// Interface de XAM affichée selon XAM lui-même (mot +164, celui de son bouton Guide ; mode titre : la pile ci-dessus), depuis n'importe quel
-// fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage (jamais montrée).
+// Interface de XAM affichée selon XAM lui-même (mot +164, celui de son bouton Guide et de XamIsUIActive ; mode titre : la pile
+// ci-dessus), depuis n'importe quel fil de l'hôte ; faux tant que XAM n'est pas chargé, et pour la boîte d'erreur de démarrage
+// (jamais montrée). Partagé par le compositeur du HUD, le portier des entrées et le bouton Guide.
 bool XamSceneShown();
 
 // Ferme toutes les scènes de XAM (XamAppUnloadStack(1)). Fil invité seulement.

@@ -126,11 +126,11 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     // Scene XAM ouverte = overlay visible ET masque « interfaces systeme actives » de XAM non nul (0x81BFCAE8 +0 : le portier
     // sub_8189F0D0 refuse toute ouverture tant qu'il est non nul, cf. ShowXamGuide). Le chrome permanent du HUD rend l'overlay
     // visible au repos : la visibilite seule ne suffit pas (mesure du 2026-11-22).
-    // Même critère que le compositeur (hud_front.cpp, PublishOverlay) : masque +0 non nul (ouverture) ou pile de scènes +36
-    // au-dessus du repos (XamSceneAboveRest : Guide ou boîte empilé sur la scène de boot ; le masque retombe à 0 Guide affiché).
+    // Même critère que le compositeur (hud_front.cpp, PublishOverlay) : masque +0 non nul (ouverture) ou scène affichée selon XAM
+    // (XamSceneShown ; le masque retombe à 0 Guide affiché).
     const uint32_t ui_mask = __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u));
     const bool visible = ngpu::HudActive();
-    const bool hud = visible && (ui_mask != 0 || XamSceneAboveRest(base));
+    const bool hud = visible && (ui_mask != 0 || XamSceneShown());
     if (hud) wait_release.store(true);
     if (std::getenv("DASH_HUD_INPUT_LOG")) {
       static std::atomic<int> prev{-1};
