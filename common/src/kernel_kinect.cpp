@@ -774,6 +774,11 @@ void WatchSkeletonAge(const uint8_t* mem) {
   }
 }
 
+// Niveau de la dernière image couleur brute (Bayer, 1 octet sur 61) : moyenne 0-255 et part saturée. Avec les réglages relus du
+// capteur, dit d'un journal si une plainte « image noire / blanche / Tuner » vient de la scène, du capteur ou de l'affichage.
+std::atomic<int> g_color_mean{-1}, g_color_sat_permille{0};
+std::string ColorLevelText();
+
 // Ligne toutes les 10 s tant que des images de profondeur sont remises.
 void LogLatency(double secs) {
   Latency& lt = LT();
@@ -805,6 +810,7 @@ void LogLatency(double secs) {
   RTLOG_INFO("[kinect] latence : profondeur {:.1f} images/s (écart moyen {:.0f} ms, max {:.0f} ; USB : {} incomplètes, {} paquets perdus, {} en "
               "erreur ; {} sans requête), remise au rappel {:.1f} ms en moyenne (max {:.0f}) ; {}",
               handed.n / secs, gap.Mean(), gap.max, bad, lost, errors, unasked, handed.Mean(), handed.max, skel);
+  if (const std::string color = ColorLevelText(); !color.empty()) RTLOG_INFO("[kinect] {}", color);
 }
 
 // Tenu pendant tout appel d'un rappel invité enregistré par un titre (fils hôtes « Kinect stream » et « XAudio MEC », que la
@@ -924,6 +930,15 @@ void CompleteRequest(int kind, const StreamReq& r, const uint8_t* src, uint32_t 
       std::memcpy(base + r.buf, src, need);
     }
     nbytes = need;
+    if (kind == 1) {
+      uint32_t sum = 0, n = 0, sat = 0;
+      for (uint32_t i = 0; i < need; i += 61, ++n) {
+        sum += src[i];
+        sat += src[i] >= 250;
+      }
+      g_color_mean = static_cast<int>(sum / n);
+      g_color_sat_permille = static_cast<int>(sat * 1000 / n);
+    }
     RecordFrame(kind, src, need, index);
   } else {
     status = 0xC0000206u;  // STATUS_INVALID_BUFFER_SIZE
@@ -1034,6 +1049,18 @@ void ColorCamWorker() {
   }
 }
 #endif
+
+// Vide tant qu'aucune image couleur n'a été remise depuis la dernière ligne.
+std::string ColorLevelText() {
+  const int mean = g_color_mean.exchange(-1);
+  if (mean < 0) return {};
+  ColorCam& c = CC();
+  std::lock_guard<std::mutex> l(c.mu);
+  std::string s = fmt::format("image couleur : moyenne {}/255, saturée {:.1f} % ; caméra {}", mean, g_color_sat_permille.load() / 10.0,
+                              c.manual ? fmt::format("manuelle, demandé gain {:.2f}× {:.1f} ms", c.gain, c.exposure_ms) : "automatique");
+  if (c.hw_known) s += fmt::format(", relu gain {:.2f}× {:.1f} ms", c.hw_gain, c.hw_exposure_ms);
+  return s;
+}
 
 // PsCam 35 : réglage demandé par dashnui (structure déjà mémorisée dans cam_settings).
 void ColorCamSet(const uint32_t* w) {
@@ -1147,7 +1174,7 @@ struct Mic {
   std::deque<uint32_t> pend;     // blocs en attente (sous ST().mu)
   std::deque<MicFrame> ring;     // trames du capteur (sous ST().mu)
   std::atomic<bool> on{false};   // flux du capteur actif
-  std::atomic<bool> mute{false}; // Mca 33
+  std::atomic<bool> chat_mute{false};  // Mca 33 : micro coupé pour la discussion seulement
   std::atomic<uint32_t> delivered{0}, dropped{0};
   // Niveau reçu du capteur depuis la dernière ligne de journal (crête absolue ; micros : 32 bits).
   std::atomic<uint32_t> peak_proc{0}, peak_mic{0};
@@ -1259,10 +1286,11 @@ void OnMicFrame(const dash::kinect::AudioFrame& f) {
   if (pm > mi.peak_mic) mi.peak_mic = pm;
   MicFrame m;
   m.tic = static_cast<uint16_t>(tic);
-  if (!mi.mute) {
-    std::memcpy(m.proc, f.cancelled, sizeof(m.proc));
-    std::memcpy(m.mic, f.mic, sizeof(m.mic));
-  }
+  // Mca 33 = XamVoiceMuteMicArray, appelée par la seule XamNuiEnableChatMic (bouton « NuiGuide.MuteChatMic » du guide Kinect,
+  // réglage gardé en 7/0x0009 et réappliqué à chaque démarrage) : elle coupe la discussion (canal traité), pas la commande
+  // vocale, qui lit les 4 micros bruts. Les couper aussi rendait la voix sourde pour toujours (Deck 26/12).
+  if (!mi.chat_mute) std::memcpy(m.proc, f.cancelled, sizeof(m.proc));
+  std::memcpy(m.mic, f.mic, sizeof(m.mic));
   Streams& st = ST();
   std::lock_guard<std::mutex> l(st.mu);
   mi.ring.push_back(m);
@@ -1404,7 +1432,7 @@ void StreamLoop(runtime::system::KernelState* ks) {
         }
         RTLOG_INFO("[kinect] micro : trames remises à XAM {:.1f}/s (total {}, perdues {}, requêtes en attente {}) ; crêtes : traité {}/32767, micros {}/2^31{}",
                     (nm - last_mic) / secs, nm, MI().dropped.load(), pend, MI().peak_proc.exchange(0), MI().peak_mic.exchange(0),
-                    MI().mute ? " ; coupé (Mca 33)" : "");
+                    MI().chat_mute ? " ; discussion coupée (Mca 33) : canal traité nul" : "");
         last_mic = nm;
       }
       const uint32_t n0 = st.delivered[0].load(), n1 = st.delivered[1].load();
@@ -2076,7 +2104,12 @@ uint32_t Mca(uint8_t* base, uint32_t b) {
     }
     case 26: W32(base, b + 20, 1); return 0;    // périphérique audio prêt
     case 30: return MicSubmit(b);               // trame du réseau de micros (asynchrone)
-    case 33: MI().mute = R32(base, b + 4) != 0; return 0;  // coupure : trames nulles
+    case 33: {                                  // micro coupé pour la discussion (+4) : voir OnMicFrame
+      const bool mute = R32(base, b + 4) != 0;
+      if (MI().chat_mute.exchange(mute) != mute)
+        RTLOG_INFO("[kinect] micro : discussion {} (Mca 33) ; la commande vocale garde les 4 micros", mute ? "coupée" : "rétablie");
+      return 0;
+    }
     case 32:  // statut du réseau de micros (XamVoiceGetMicArrayStatus = (+4≠0) | (+8≠0)<<1) : +4 = flux actif. Sans lui, la
               // calibration audio (Dash.NuiTroubleshooter.lex) affiche « Microphone not detected » (banc 6/12). +8 ? (0).
       W32(base, b + 4, MI().on.load() ? 1 : 0);

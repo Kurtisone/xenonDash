@@ -12,7 +12,7 @@
 Read the Deck log before any hypothesis. Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`) → `kinect_skeleton.md` « Black view », `kinect.md` « Variables ». ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`. Other work → `PLAN.md`.
 
 1. NUI cost: `[nui] calcul des tampons` median 17.5 ms Dashboard, 17.8 KA (target ≤ 11; bench 7.4). Game build in background: skeletons 9/s, image age 114 ms (after: 24/s, 48 ms) → likely « precision/latency not always right » (?, `kinect_skeleton.md` « Joints and latency »).
-2. Tuner: Picture white / « Head not detected » → CAUSE 18 fixed (26/12, replay; `kinect_skeleton.md`), Deck ✗. Still open (Deck 15/12): thumbnail black with 2 hand dots, no Guide hand cursor → `kinect.md`, `kinect_ui.md`.
+2. Tuner: Picture white / « Head not detected » → CAUSE 18 fixed (26/12, replay; `kinect_skeleton.md`), Deck ✗. Still open (Deck 15/12): thumbnail black with 2 hand dots, no Guide hand cursor → `kinect.md`, `kinect_ui.md`. Deck 26/12 (build `1feb3713`): AE still 32×; next log: « image couleur » lines + Tuner screen.
 3. Kinect Sign in, hand raised → handles/cursor, profile pick, `EnrollForSignIn`; OOBE wave → `kinect_ui.md`.
 4. Hand cursor: raised hand in recordings (rec5 images ~300, 1080, 1790; rec6 240-480), cursor ✗ judged on them; wave → ask `DASH_KINECT_RECORD=<dir> DASH_KINECT_RECORD_N=1800`.
 5. Voice: 13604 has no French (4 locales only, `kinect_voice.md` « Speech locale »): French console → ✗ speech. Deck test: English + US/Canada/UK. French UI + English commands (override `sub_9241BC68`) = user decision.

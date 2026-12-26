@@ -16,7 +16,7 @@ Split from `kinect.md`.
 | Deck 6/12 | ROM loader (empty version), 29 pages, re-enumeration 1 s, stream: 0 error, 11 packets rejected/3 s, 0 window lost | ✓ |
 | replay | `DASH_KINECT_REPLAY=d` + `d/mic.bin` → 16 ms loop via `OnMicFrame` (Mca 9 w/o hardware) | ✓ bench: 62 frames/s delivered (test sound) |
 | Mca 12 | `"Audios"` (else Mca 14 → 0x80004005) | ✓ |
-| Mca 33 | mute: zero frames | ✓ |
+| Mca 33 | chat mic mute (`XamVoiceMuteMicArray`): processed channel zeroed, 4 raw mics kept (recognition reads them) | ✓ |
 | Mca 14 "CEMD" (angle 5, reset 6); Mca 1 (render reference, AEC) | success w/o effect (USB protocol unknown) | ✗ |
 | Mca 32 | mic array status: +4 = 1 while mic stream active, +8/+12 = 0 | ✓ |
 | recognition | dash + dashnui + NUIPACK `speech\{en-us,en-gb,es-mx,ja-jp}` (grammars `cfgp\` of dashnui: same 4); French = not in 13604, see « Speech locale » below | ✓ cause 26/12 |
@@ -34,7 +34,8 @@ Steps: `git show a3b684cf:docs/historique/kinect.md`.
 - Bench (rec6 + `mic.bin`, gdb): FR/FR → `sub_9241BC68(4, 12, 0)` = `80045059`, 0 `micro :`; English/US → 0, `NuipSpeechEnable`, `NuiSpeechStartRecognition`, ~62 frames/s. 15/12 « Xbox » ✓ = no 3/0x0009 stored (default English; FR stored from 19/12).
 - User: Console Settings → Language and Locale → English AND United States / Canada / United Kingdom (English + France still rejected); whole UI turns English.
 - French voice ✗ without a later Dashboard's model + grammars (dashnui already knows enum 5 = 1036 `speech\fr-fr\ai031036`, table `9E7351C0`). French UI + English commands = override of `sub_9241BC68`, ? grammar vs French labels, not decided.
-- ? real words recognised on bench (`mic.bin` = test tone); ? who sends Mca 33 in the Tuner (Deck 26/12: only mic window of the logs, muted).
+- ? real words recognised on bench (`mic.bin` = test tone); ? real recognition with chat muted (Deck).
+- Mca 33 sender = only `XamNuiEnableChatMic` (`818C7C28`): flag 0x8 of XCONFIG 7/0x0009, persisted, reapplied at every NUI init (`sub_819D97D8`, `XamNuiIsChatMicEnabled` false). Toggled by the Kinect Guide mic button (nuihud `sub_90105330`, `NuiGuide.MuteChatMic`). Deck 26/12: pressed 11:36 → we zeroed raw mics too → voice dead at every boot (also Tuner noise calibration). Bench ✓ (flag set, `rec6mic`, peek dashnui raw ring ≠ 0, processed 0).
 
 ## Sensor access without udev (AppImage)
 
