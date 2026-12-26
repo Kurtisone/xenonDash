@@ -71,6 +71,8 @@ bool CloseXamScenes();
 // texte. Tant qu'elle est ouverte le compositeur du HUD n'affiche rien et le HUD reçoit un A.
 void NoteBootErrorBox();
 bool BootErrorBoxPending(const uint8_t* base);
+bool BootErrorBoxPending();
+bool BootErrorBoxSeen();  // XAM l'a posée (elle l'est peu après sa liaison)
 
 // Vrai quand les notifications du titre sont celles de XAM recompilé (écouteurs, XNotifyGetNext, diffusions) : mode titre, ou mode
 // profil XAM.

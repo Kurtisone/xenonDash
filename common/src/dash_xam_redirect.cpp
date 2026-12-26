@@ -588,9 +588,20 @@ void RunMessageBoxTest(runtime::system::KernelState* ks) {
 
 // Attend la fin d'une requête asynchrone (XOVERLAPPED : InternalLow à +0 vaut 0x3E5 tant qu'elle est en cours). Renvoie vrai si
 // elle s'est terminée avant `wait_ms`.
-bool WaitOverlapped(uint8_t* base, uint32_t overlapped, int wait_ms, const char* label = "test") {
+std::atomic<uint32_t> g_scene_closes{0};  // scènes de XAM déchargées par l'hôte (CloseXamScenes)
+
+// `closes` : abandon 1 s après un déchargement des scènes par l'hôte. Une boîte ouverte par-dessus le Guide est retirée avec
+// lui sans que XAM termine son overlapped (mesuré : attente de 600 s, plus aucune boîte affichée ensuite).
+bool WaitOverlapped(uint8_t* base, uint32_t overlapped, int wait_ms, const char* label = "test",
+                    const std::atomic<uint32_t>* closes = nullptr) {
   auto word = [&](uint32_t ea) { return __builtin_bswap32(*reinterpret_cast<volatile uint32_t*>(base + ea)); };
+  const uint32_t closes_before = closes ? closes->load() : 0;
+  int closed_ms = 0;
   for (int t = 0; t < wait_ms; t += 50) {
+    if (closes && closes->load() != closes_before && (closed_ms += 50) > 1000 && word(overlapped) == 0x3E5) {
+      RTLOG_WARN("[xamredir] {} : scène fermée sans réponse de XAM, attente abandonnée", label);
+      return false;
+    }
     if (word(overlapped) != 0x3E5) {
       RTLOG_INFO("[xamredir] {} : TERMINÉ après {} ms, overlapped.InternalLow=0x{:08X}, erreur étendue=0x{:08X}", label,
                   t, word(overlapped), word(overlapped + 0x18));
@@ -932,7 +943,8 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
     RTLOG_WARN("[xamredir] boîte de message : requête refusée, r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
     return false;
   }
-  if (wait_ms > 0 && WaitOverlapped(base, overlapped, wait_ms, "boîte de message")) {
+  RTLOG_INFO("[xamredir] boîte de message : ouverte par XAM");
+  if (wait_ms > 0 && WaitOverlapped(base, overlapped, wait_ms, "boîte de message", &g_scene_closes)) {
     if (choice) *choice = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + result));
   }
   return true;
@@ -1103,7 +1115,9 @@ bool CloseXamScenes() {
   ctx.r3.u64 = 1;
   if (!CallXamExport("XamAppUnloadStack", ctx, ks->memory()->virtual_membase())) return false;
   RTLOG_INFO("[guide] XamAppUnloadStack(1) = 0x{:08X}", ctx.r3.u32);
-  return static_cast<int32_t>(ctx.r3.u32) >= 0;
+  if (static_cast<int32_t>(ctx.r3.u32) < 0) return false;
+  ++g_scene_closes;
+  return true;
 }
 
 // Détecteur de boucle d'attente (journal toujours actif, borné à 16 signalements) : dash.xex appelle XamIsUIActive à chaque image depuis
@@ -1483,7 +1497,7 @@ bool LivePromptAnsweredNo(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
 // Boîte d'erreur de démarrage du HUD en attente de fermeture (voir NoteBootErrorBox) : instant du signalement (0 = aucune),
 // A déjà reçu par le HUD, prochain appui à donner.
 std::atomic<int64_t> g_boot_box_ms{0}, g_boot_box_next_a{0};
-std::atomic<bool> g_boot_box_pressed{false}, g_boot_box_down{false};
+std::atomic<bool> g_boot_box_pressed{false}, g_boot_box_down{false}, g_boot_box_seen{false};
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -1493,7 +1507,15 @@ void NoteBootErrorBox() {
   g_boot_box_down.store(false);
   g_boot_box_next_a.store(NowMs() + 300);
   g_boot_box_ms.store(NowMs());
+  g_boot_box_seen.store(true);
   RTLOG_INFO("[xamredir] boîte d'erreur de démarrage du HUD (ProcessDump.Xex absent) : masquée, fermeture par A au HUD");
+}
+
+bool BootErrorBoxSeen() { return g_boot_box_seen.load(); }
+
+bool BootErrorBoxPending() {
+  auto* ks = g_ks.load();
+  return ks && BootErrorBoxPending(ks->memory()->virtual_membase());
 }
 
 bool BootErrorBoxPending(const uint8_t* base) {

@@ -36,6 +36,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+#include <runtime/logging.h>
 #include <runtime/system/kernel_state.h>
 
 #include "device.h"
@@ -567,6 +568,7 @@ void PublishOverlay() {
     g_overlay.dim = visible ? g.frame_dim : 1.0f;
     ++g_overlay.seq;
   }
+  if (changed) RTLOG_INFO("[hud] surimpression {} (image {})", visible ? "affichée" : "masquée", g.frames);
   // Notification systeme « interface systeme affichee » (XN_SYS_UI, 9) : sur la console XAM la diffuse aux titres a l'ouverture et a la
   // fermeture du HUD ; le XAM recompile la garde dans ses propres ecouteurs, que le Dashboard (noyau du runtime) ne lit pas.
   //

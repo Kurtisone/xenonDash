@@ -85,6 +85,7 @@ struct BoxRequest {
   std::vector<std::u16string> buttons;
   int wait_ms = 600000;  // borne d'attente de la fermeture, côté thread invité
   std::function<void(uint32_t)> then;  // suite (Ask)
+  bool progress = false;               // boîte de départ ou d'état : remplacée par la boîte d'échec
 };
 
 std::mutex g_mu;
@@ -112,6 +113,19 @@ std::atomic<bool> g_close_requested{false};  // bouton Guide, scène affichée :
 std::atomic<bool> g_guide_requested{false};
 std::atomic<bool> g_ready{false};  // Init a réussi
 std::atomic<uint32_t> g_guide_user{0};
+std::atomic<bool> g_progress_open{false};  // boîte de départ ou d'état à l'écran
+std::chrono::steady_clock::time_point g_init_at{};
+
+// Au démarrage (reprise d'une construction après un lancement par le hub), XAM n'est pas encore lié, puis pose sa propre
+// boîte d'erreur, masquée et fermée par des A : une boîte demandée là les recevrait et se fermerait sans avoir été vue
+// (mesuré au banc). Attente de sa fermeture ; 5 s au plus pour une boîte qui ne vient pas.
+void WaitHudReady() {
+  dash::xamredir::WaitXam();
+  while (dash::xamredir::BootErrorBoxPending() ||
+         (!dash::xamredir::BootErrorBoxSeen() && std::chrono::steady_clock::now() - g_init_at < std::chrono::seconds(5))) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
 
 void GuestLoop() {
   for (;;) {
@@ -137,6 +151,8 @@ void GuestLoop() {
       }
       continue;
     }
+    WaitHudReady();
+    g_progress_open.store(req.progress);
     std::vector<const char16_t*> buttons;
     for (const std::u16string& b : req.buttons) buttons.push_back(b.c_str());
     uint32_t choice = 0xFFFFFFFF;
@@ -147,8 +163,11 @@ void GuestLoop() {
       shown = dash::xamredir::ShowXamMessageBox(req.title.c_str(), req.text.c_str(), buttons.data(), buttons.size(), 0, 0,
                                                 &choice, req.wait_ms);
     }
+    g_progress_open.store(false);
     if (shown) {
       RTLOG_INFO("[hudui] boîte « {} » fermée (bouton {})", Narrow(req.title), choice);
+    } else {
+      RTLOG_WARN("[hudui] boîte « {} » non affichée", Narrow(req.title));
     }
     if (req.then) req.then(choice);
   }
@@ -177,7 +196,24 @@ void ShowStartBox(const dash::launch::BuildStatus& st) {
   text += "\n" + std::string(Text(Msg::kStartNotify));
   req.text = Wide(text);
   req.buttons = {Wide(Text(Msg::kHide))};
+  req.progress = true;
+  RTLOG_INFO("[hudui] boîte de départ : {}", st.name);
   Push(std::move(req));
+}
+
+// Échec : la boîte de départ ou d'état, en file ou à l'écran, laisse la place à la boîte d'échec (sinon celle-ci attend
+// que la 1re soit masquée ; une 2e demandée pendant la fermeture de la 1re est refusée par XAM, r3=5 : nouvel essai).
+void DropProgressBox() {
+  {
+    std::lock_guard<std::mutex> lock(g_mu);
+    std::erase_if(g_queue, [](const BoxRequest& r) { return r.progress; });
+  }
+  if (!g_progress_open.load()) return;
+  {
+    std::lock_guard<std::mutex> lock(g_toast_mu);
+    g_close_requested.store(true);
+  }
+  g_toast_cv.notify_one();
 }
 
 // Boîte d'état (suivi « comme un téléchargement ») : instantané ouvert à la demande, donc avancement exact à l'ouverture.
@@ -196,6 +232,7 @@ void ShowStatusBox(const dash::launch::BuildStatus& st) {
   RTLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
   req.text = Wide(text);
   req.buttons = {Wide(Text(Msg::kHide))};
+  req.progress = true;
   Push(std::move(req));
 }
 
@@ -274,16 +311,6 @@ std::string ToastText(const dash::launch::BuildStatus& st) { return st.name + " 
 // boîte de démarrage, une notification Xbox à chaque étape, la boîte d'état à chaque demande (status_seq), la boîte
 // d'échec. Côté hôte, 500 ms ; le statut failed reste jusqu'au lancement suivant (g_build réinitialisé), d'où une boîte
 // par transition.
-// Boîte de départ différée jusqu'au verdict : un jeu refusé par l'analyse (étape scaffold, ~15 s sur le Deck) n'affiche que la boîte
-// d'échec, pas « premier lancement… » puis l'échec (Deck 11/12, deux boîtes ; la 2e refusée par XAM, r3=5, à la fermeture
-// de la 1re). Ouverte à la 1re étape après l'analyse, ou après kStartBoxDelay (extraction longue d'une image disque).
-bool PastVerdict(const dash::launch::BuildStatus& st) {
-  for (const char* s : {"codegen", "shaders", "compile"})
-    if (st.stage == s) return true;
-  return false;
-}
-constexpr auto kStartBoxDelay = std::chrono::seconds(30);
-
 // Boîte d'état d'une reprise : attend la 1re lecture de progress.json par BuildMonitor (étape connue), au plus kStatusWait.
 constexpr auto kStatusWait = std::chrono::seconds(3);
 constexpr auto kReadyDelay = std::chrono::seconds(10);
@@ -311,11 +338,11 @@ void BuildWatcher() {
     } else if (st.active && st.status_seq != last_seq) {
       // étape pas encore lue : ni boîte de départ ni notification avant la boîte d'état
     } else if (st.active && !start_shown) {
-      if (PastVerdict(st) || std::chrono::steady_clock::now() - started >= kStartBoxDelay) {
-        ShowStartBox(st);
-        start_shown = true;
-        last_key = StageKey(st);
-      }
+      // Tout de suite : différée jusqu'à la fin de l'analyse, rien à l'écran pendant 15 à 30 s après le lancement. Un jeu
+      // refusé ensuite : la boîte d'échec la remplace.
+      ShowStartBox(st);
+      start_shown = true;
+      last_key = StageKey(st);
     } else if (st.active && !st.stage.empty()) {
       const std::string key = StageKey(st);
       if (key != last_key) {
@@ -323,7 +350,10 @@ void BuildWatcher() {
         PushToast(ToastText(st));
       }
     }
-    if (st.failed && (!was_failed || st.fail_seq != last_fail_seq)) ShowFailBox(st);
+    if (st.failed && (!was_failed || st.fail_seq != last_fail_seq)) {
+      DropProgressBox();
+      ShowFailBox(st);
+    }
     last_fail_seq = st.fail_seq;
     // Construction finie Dashboard fermé : connue dès le démarrage, avant XAM (notification perdue, mesuré au banc) -> attente.
     if (st.ready_seq > last_ready_seq && std::chrono::steady_clock::now() - boot >= kReadyDelay) {
@@ -343,7 +373,7 @@ void TestThread(const char* scenario) {
   if (std::string_view(scenario) == "progress" || std::string_view(scenario) == "status") {
     const bool status = std::string_view(scenario) == "status";
     // Construction fictive : 5 étapes, 4 s chacune ; le BuildWatcher réel affiche la boîte puis les notifications.
-    // clés réelles de tools/recipe_build.py (noms traduits par StageName ; boîte de départ à codegen, après le verdict)
+    // clés réelles de tools/recipe_build.py (noms traduits par StageName)
     static const char* const kStages[] = {"extract", "scaffold", "codegen", "shaders", "compile"};
     for (int i = 0; i <= 5; i++) {
       {
@@ -417,6 +447,7 @@ void RequestGuide(uint32_t user) {
 
 void Init(runtime::system::KernelState* ks) {
   if (!ks || !std::getenv("DASH_XAM_MODULE")) return;  // sans XAM recompilé : pas de HUD
+  g_init_at = std::chrono::steady_clock::now();
   // L'unique thread invité des fenêtres (l'object_ref vit jusqu'à la fin du processus, comme les tests de
   // dash_xam_redirect.cpp). Le corps attend la première demande ; une demande antérieure au chargement de XAM échoue
   // avec un avertissement (ShowXamMessageBox).
