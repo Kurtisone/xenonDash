@@ -34,7 +34,7 @@ Once after update: shaders regenerated, installed games recompiled, network sett
 
 Skeleton chain ✓ on replay (`rec4`/`rec5`/`rec6`), CAUSES, variables → `kinect_skeleton.md` « Black view », `kinect.md` « Variables ». ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`. Read the Deck log before any hypothesis.
 Open (order):
-1. Wave → Hub: ask user. Target ≤ 11 ms/buffer unmeasured on Deck (`DASH_NGPU_DIAG=1`, line `[nui] cadence`).
+1. Wave → Hub: ask user. Target ≤ 11 ms/buffer unmeasured on Deck (line `[nui] calcul des tampons`, always on; bench 26/12: 7.4).
 2. Tuner (Deck 15/12, not working right): « Head not detected », Picture pane white, thumbnail black with 2 hand dots, no Guide hand cursor → `kinect.md`, `kinect_ui.md`.
 3. Kinect Sign in in front of the sensor, hand raised → handles/cursor, profile pick, `EnrollForSignIn` → `kinect_ui.md`.
 4. OOBE: wave on real sensor → `kinect_ui.md` « OOBE ».

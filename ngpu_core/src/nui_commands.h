@@ -81,4 +81,8 @@ struct Costs {
 };
 Costs& costs();
 
+// Une exécution d'un tampon NUI (dashnui ou jeu), `ms` au total. Une ligne toutes les 30 s, toujours active : sans elle un journal
+// du Deck ne dit pas si la cadence des squelettes est limitée par le calcul.
+void NoteRun(double ms);
+
 }  // namespace native_gpu::nui

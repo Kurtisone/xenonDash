@@ -1370,10 +1370,10 @@ Renderer::Texture* Renderer::GuestFromResolved(const xenos::TextureFetch& t, Tex
       ++stats_["PM4 stacked layers copied on the GPU"];
     } else if (upload[z]) {
       const uint64_t size = uint64_t(t.width) * t.height * block.bytes;
-      convert_buffer_.resize(size);
-      xenos::UntileTexture(physical_, t, z, convert_buffer_.data());
+      if (untile_buffer_.size() < size) untile_buffer_.resize(size);
+      xenos::UntileTexture(physical_, t, z, untile_buffer_.data());
       const uint64_t at = Allocate(nullptr, size, 512);
-      std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
+      std::memcpy(upload_memory_ + at, untile_buffer_.data(), size);
       commands_->copyTextureRegion(RenderTextureCopyLocation::Subresource(guest.texture.get()),
                                    RenderTextureCopyLocation::PlacedFootprint(upload_, format, t.width, t.height, 1, t.width, at), 0, 0, z);
       if (watcher_) guest.gpu_stamps[z] = watcher_->Watch((t.address + z * slice) & 0x1FFFFFFF, slice);
@@ -1744,7 +1744,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     const uint64_t guestSize = uint64_t(t.width) * t.height * t.depth * xenos::GetTextureBlock(t.format).bytes;
     const uint64_t size = scaled.components ? uint64_t(t.width) * t.height * t.depth * scaled.components * 4 : guestSize;
     const uint64_t at = Allocate(nullptr, size, 512);
-    convert_buffer_.resize(guestSize);
+    if (untile_buffer_.size() < guestSize) untile_buffer_.resize(guestSize);
     if (t.stacked) {
       const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
       if (block.size != 1 || !block.bytes) {
@@ -1752,16 +1752,16 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         return nullptr;
       }
       for (uint32_t z = 0; z < t.depth; ++z)
-        xenos::UntileTexture(physical_, t, z, convert_buffer_.data() + size_t(z) * t.width * t.height * block.bytes);
+        xenos::UntileTexture(physical_, t, z, untile_buffer_.data() + size_t(z) * t.width * t.height * block.bytes);
       if (inserted) ++stats_["textures (stacked 2D as 3D)"];
-    } else if (!xenos::UntileTexture3D(physical_, t, convert_buffer_.data())) {
+    } else if (!xenos::UntileTexture3D(physical_, t, untile_buffer_.data())) {
       ++stats_["texture skipped: compressed 3D"];
       return nullptr;
     }
     if (scaled.components)
-      ConvertScaled(t, scaled, convert_buffer_.data(), size / 4, reinterpret_cast<float*>(upload_memory_ + at));
+      ConvertScaled(t, scaled, untile_buffer_.data(), size / 4, reinterpret_cast<float*>(upload_memory_ + at));
     else
-      std::memcpy(upload_memory_ + at, convert_buffer_.data(), size);
+      std::memcpy(upload_memory_ + at, untile_buffer_.data(), size);
     const bool reuse3d = in_place && guest.dimension == 2 && guest.format == format && guest.width == t.width &&
                          guest.height == t.height && guest.depth == t.depth && guest.levels == 1;
     if (in_place && !reuse3d) RetireGuest(guest);
@@ -1848,17 +1848,17 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       // In cached memory: the upload buffer is slow to write out of order and to
       // read back (the byte swap), which froze the game at each new zone.
       const uint64_t levelSize = uint64_t(blocksX) * blocksY * block.bytes;
-      convert_buffer_.resize(levelSize);
-      xenos::UntileLevel(physical_, t, m, slice, convert_buffer_.data());
+      if (untile_buffer_.size() < levelSize) untile_buffer_.resize(levelSize);
+      xenos::UntileLevel(physical_, t, m, slice, untile_buffer_.data());
       uint64_t at;
       if (t.format == xenos::kTex_1_5_5_5 && scaled.components) {
         // Lecture en entiers (num_format 1) : R, G, B = champs de 5 bits tels quels (0..31), A = 0 ou 1, en flottants 32 bits, fois 2^exp_adjust.
         const size_t texels = size_t(blocksX) * blocksY;
         at = Allocate(nullptr, texels * 8, 512);
-        xenos::Expand1555Integer(convert_buffer_.data(), texels, std::ldexp(1.0f, t.exp_adjust), reinterpret_cast<uint16_t*>(upload_memory_ + at));
+        xenos::Expand1555Integer(untile_buffer_.data(), texels, std::ldexp(1.0f, t.exp_adjust), reinterpret_cast<uint16_t*>(upload_memory_ + at));
         if (static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
             statAddress && (t.address & 0x1FFFFFFF) == statAddress) {  // diagnostic : contenu de la table de pages (niveau 0 : comptes ; DASH_NGPU_TEXSTAT_DIR : tous les niveaux)
-          const uint8_t* raw = convert_buffer_.data();   // mots de 16 bits (ordre hote) : A R5 G5 B5
+          const uint8_t* raw = untile_buffer_.data();   // mots de 16 bits (ordre hote) : A R5 G5 B5
           uint64_t nonzero = 0, valid = 0, byLevel[32] = {};
           uint32_t maxXY = 0;
           for (size_t k = 0; k < texels; ++k) {
@@ -1884,17 +1884,17 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         }
       } else if (t.format == xenos::kTex_1_5_5_5) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * blocksY * 4);
-        xenos::Expand1555(convert_buffer_.data(), size_t(blocksX) * blocksY, texels.data());
+        xenos::Expand1555(untile_buffer_.data(), size_t(blocksX) * blocksY, texels.data());
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
       } else if (t.format == xenos::kTex_DXT5A) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4);
-        xenos::ExpandDXT5A(convert_buffer_.data(), blocksX, blocksY, texels.data());
+        xenos::ExpandDXT5A(untile_buffer_.data(), blocksX, blocksY, texels.data());
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
       } else if (expand1111) {
         std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
-        xenos::ExpandDXT3AAs1111(convert_buffer_.data(), blocksX, blocksY, texels.data(), low_red_masks_.count(t.address & 0x1FFFF000) != 0);
+        xenos::ExpandDXT3AAs1111(untile_buffer_.data(), blocksX, blocksY, texels.data(), low_red_masks_.count(t.address & 0x1FFFF000) != 0);
         if (static const uint32_t statMask = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
             statMask && level == 0 && (t.address & 0x1FFFFFFF) == statMask) {  // diagnostic : texels non nuls du masque envoye au GPU
           static int lines = 0;
@@ -1913,7 +1913,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       } else if (scaled.components) {
         const uint64_t count = levelSize * 8 / scaled.bits;
         at = Allocate(nullptr, count * 4, 512);
-        ConvertScaled(t, scaled, convert_buffer_.data(), count, reinterpret_cast<float*>(upload_memory_ + at));
+        ConvertScaled(t, scaled, untile_buffer_.data(), count, reinterpret_cast<float*>(upload_memory_ + at));
         // Diagnostic (DASH_NGPU_TEXSTAT=adresse hex) : valeurs envoyees au GPU, texels pairs du niveau 0, modulo 4.
         static const uint32_t statAddress = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
         static int statLines = 0;
@@ -1941,7 +1941,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         }
       } else {
         at = Allocate(nullptr, levelSize, 512);
-        std::memcpy(upload_memory_ + at, convert_buffer_.data(), levelSize);
+        std::memcpy(upload_memory_ + at, untile_buffer_.data(), levelSize);
       }
       commands_->copyTextureRegion(
           RenderTextureCopyLocation::Subresource(guest.texture.get(), level, slice),
@@ -4523,7 +4523,17 @@ bool Renderer::QueueResolvedRead(uint32_t address, QueuedRead& out) {
   out.bytes_per_pixel = bpp;
   out.scale_x = texture.scale_x;
   out.scale_y = texture.scale;
-  out.buffer = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(out.width) * out.height * bpp));
+  out.size = uint64_t(out.width) * out.height * bpp;
+  out.buffer.reset();
+  for (auto& [size, buffer] : read_pool_)
+    if (size == out.size) {
+      out.buffer = std::move(buffer);
+      std::swap(size, read_pool_.back().first);
+      std::swap(buffer, read_pool_.back().second);
+      read_pool_.pop_back();
+      break;
+    }
+  if (!out.buffer) out.buffer = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(out.size));
   Transition(texture.texture.get(), RenderTextureLayout::COPY_SOURCE);
   VkBufferImageCopy region{};
   region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

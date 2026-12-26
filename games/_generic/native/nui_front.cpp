@@ -247,7 +247,9 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
   if (trace) std::fprintf(stderr, "[nui-tampon] %08X selecteur %08X execution %ld\n", cmdbuf, select_hi, trace_at);
   const nui::RunStats stats = nui::ExecuteCommandBuffer(host, base, cmdbuf, select_hi, state, trace);
   g_core->renderer().EndFrame(0);   // une image par tampon : rend les tampons d'envoi et les textures retirees
-  LogRun(cmdbuf, select_hi, stats, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  nui::NoteRun(ms);
+  LogRun(cmdbuf, select_hi, stats, ms);
 }
 
 namespace {

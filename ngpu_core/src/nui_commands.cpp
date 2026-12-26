@@ -5,6 +5,8 @@
 
 #include "nui_commands.h"
 
+#include <emmintrin.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,6 +17,7 @@
 #include <cstring>
 #include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 
@@ -194,6 +197,21 @@ static uint32_t IntegerDest(uint32_t format, uint32_t& bits) {
     default: return 0;
   }
 }
+// Une composante d'une rangée : indice brut hôte (`Src`) -> valeur de destination (`Dst`, petit-boutiste) par la table.
+template <typename Src, typename Dst>
+static void ConvertIntegerComponent(const uint8_t* q, size_t stride, uint32_t count, const uint16_t* lut, uint8_t* o, size_t ostride) {
+  for (uint32_t i = 0; i < count; ++i, q += stride, o += ostride) {
+    Src raw;
+    std::memcpy(&raw, q, sizeof raw);
+    const Dst v = Dst(lut[raw]);
+    std::memcpy(o, &v, sizeof v);
+  }
+}
+template <typename Dst>
+static void FillIntegerComponent(uint32_t count, uint32_t value, uint8_t* o, size_t ostride) {
+  const Dst v = Dst(value);
+  for (uint32_t i = 0; i < count; ++i, o += ostride) std::memcpy(o, &v, sizeof v);
+}
 // Copie vers un format entier par tables. Faux : format hote ou de destination non couvert (chemin general).
 static bool WriteBackInteger(const CopyInfo& info, const uint8_t* data, uint32_t w, uint32_t h, plume::RenderFormat fmt, uint32_t bpp,
                              bool swap, uint8_t* mem) {
@@ -226,24 +244,19 @@ static bool WriteBackInteger(const CopyInfo& info, const uint8_t* data, uint32_t
   for (uint32_t row = row0; row < row1; ++row) {
     const uint32_t py = info.y + row;
     const uint8_t* line = data + size_t(py) * w * bpp;
-    uint8_t* o = line_out.data();
-    for (uint32_t px = info.x; px < x_end; ++px, o += dbpp) {
-      const uint8_t* q = line + size_t(px) * bpp;
-      for (uint32_t j = 0; j < dest_comps; ++j) {
-        uint32_t v;
-        if (src[j] < 0) v = constant[j];
-        else if (l.bits == 8) v = lut[q[src[j]]];
-        else {
-          uint16_t raw;
-          std::memcpy(&raw, q + 2 * src[j], 2);
-          v = lut[raw];
-        }
-        if (dest_bits == 8) o[j] = uint8_t(v);
-        else {
-          o[2 * j] = uint8_t(v);
-          o[2 * j + 1] = uint8_t(v >> 8);
-        }
+    // Composante par composante : aucune branche par pixel (format hôte et destination fixés pour toute la rangée).
+    for (uint32_t j = 0; j < dest_comps; ++j) {
+      uint8_t* o = line_out.data() + j * (dest_bits / 8);
+      if (src[j] < 0) {
+        if (dest_bits == 8) FillIntegerComponent<uint8_t>(count, constant[j], o, dbpp);
+        else FillIntegerComponent<uint16_t>(count, constant[j], o, dbpp);
+        continue;
       }
+      const uint8_t* q = line + size_t(info.x) * bpp + size_t(src[j]) * (l.bits / 8);
+      if (l.bits == 8 && dest_bits == 8) ConvertIntegerComponent<uint8_t, uint8_t>(q, bpp, count, lut.data(), o, dbpp);
+      else if (l.bits == 8) ConvertIntegerComponent<uint8_t, uint16_t>(q, bpp, count, lut.data(), o, dbpp);
+      else if (dest_bits == 8) ConvertIntegerComponent<uint16_t, uint8_t>(q, bpp, count, lut.data(), o, dbpp);
+      else ConvertIntegerComponent<uint16_t, uint16_t>(q, bpp, count, lut.data(), o, dbpp);
     }
     if (dbpp >= 4) xenos::SwapEndian(line_out.data(), size_t(count) * dbpp, info.endian);
     else if (dbpp == 2 && info.endian == 1) xenos::SwapEndian(line_out.data(), size_t(count) * 2, 1);
@@ -267,7 +280,7 @@ static uint64_t g_nui_host_nonzero = 0;
 static float g_nui_host_max = 0.0f;
 static char g_nui_host_box[96] = "";  // diagnostic : rectangle des pixels hote non nuls et taille de la relecture
 static std::atomic<uint64_t> g_wb_total_us{0}, g_wb_worst_us{0}, g_wb_refused{0}, g_wb_done{0};
-static bool WriteBackFrom(const CopyInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
+static bool WriteBackFrom(const CopyInfo& info, std::span<const uint8_t> data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
                              uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0);
 static bool WriteBackNow(const CopyInfo& info, int n, bool trace) {
   if (!info.dest || !info.pitch || !info.height) return false;
@@ -285,7 +298,7 @@ static bool WriteBackNow(const CopyInfo& info, int n, bool trace) {
   return WriteBackFrom(info, data, w, h, fmt, bpp, n, trace, t0);
 }
 // Conversion au format de la destination et ecriture en memoire invitee de pixels hote deja relus (immediat ou differe).
-static bool WriteBackFrom(const CopyInfo& info, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
+static bool WriteBackFrom(const CopyInfo& info, std::span<const uint8_t> data, uint32_t w, uint32_t h, plume::RenderFormat fmt,
                              uint32_t bpp, int n, bool trace, std::chrono::steady_clock::time_point t0) {
   auto& total_us = g_wb_total_us;
   auto& worst_us = g_wb_worst_us;
@@ -334,17 +347,34 @@ static bool WriteBackFrom(const CopyInfo& info, const std::vector<uint8_t>& data
         const uint32_t logical = fmt == plume::RenderFormat::R8G8B8A8_UNORM && (c == 0 || c == 2) ? 2 - c : c;
         src[c] = logical < l.comps ? int(l.order[logical]) : logical == 3 ? -2 : -1;
       }
+      // Quartet des composantes hôtes (bit = composante >= 128, soit son bit de poids fort) -> quartet de destination.
+      uint8_t remap[16];
+      for (uint32_t n4 = 0; n4 < 16; ++n4) {
+        uint32_t o = 0;
+        for (uint32_t c = 0; c < 4; ++c) o |= (src[c] >= 0 ? (n4 >> src[c]) & 1u : src[c] == -2 ? 1u : 0u) << c;
+        remap[n4] = uint8_t(o);
+      }
       for (uint32_t by = 0; by < info.rh; ++by) {
         for (uint32_t bx = 0; bx < info.rw; ++bx) {
           uint64_t bits = 0;
-          for (uint32_t i = 0; i < 16; ++i) {
-            const uint32_t px = (info.x + bx) * 4 + i % 4, py = (info.y + by) * 4 + i / 4;
-            if (px >= w || py >= h) continue;
-            const uint8_t* q = data.data() + (size_t(py) * w + px) * bpp;
-            uint64_t nibble = 0;
-            for (uint32_t c = 0; c < 4; ++c)
-              nibble |= uint64_t(src[c] >= 0 ? half[q[src[c]]] : src[c] == -2 ? 1u : 0u) << c;
-            bits |= nibble << (4 * i);
+          const uint32_t x0 = (info.x + bx) * 4, y0 = (info.y + by) * 4;
+          if (bpp == 4 && x0 + 4 <= w && y0 + 4 <= h) {
+            // Bloc entier : 4 pixels par instruction (movemask = les 16 bits de poids fort).
+            for (uint32_t j = 0; j < 4; ++j) {
+              const uint32_t m = uint32_t(_mm_movemask_epi8(_mm_loadu_si128(
+                  reinterpret_cast<const __m128i*>(data.data() + (size_t(y0 + j) * w + x0) * 4))));
+              for (uint32_t i = 0; i < 4; ++i) bits |= uint64_t(remap[(m >> (4 * i)) & 15u]) << (4 * (4 * j + i));
+            }
+          } else {
+            for (uint32_t i = 0; i < 16; ++i) {
+              const uint32_t px = x0 + i % 4, py = y0 + i / 4;
+              if (px >= w || py >= h) continue;
+              const uint8_t* q = data.data() + (size_t(py) * w + px) * bpp;
+              uint64_t nibble = 0;
+              for (uint32_t c = 0; c < 4; ++c)
+                nibble |= uint64_t(src[c] >= 0 ? half[q[src[c]]] : src[c] == -2 ? 1u : 0u) << c;
+              bits |= nibble << (4 * i);
+            }
           }
           uint8_t block[8];
           for (int k = 0; k < 8; ++k) block[k] = uint8_t(bits >> (8 * k));
@@ -498,14 +528,12 @@ void Pm4FlushCopies(Pm4Exec& x) {
   Renderer& renderer = t_host->renderer();
   renderer.WaitQueuedReads();
   ++x.flushes;
-  std::vector<uint8_t> data;
   for (Pm4Exec::PendingCopy& p : x.pending) {
     const Renderer::QueuedRead& r = p.read;
     bool ok = false;
     if (r.scale_x == 1.0f && r.scale_y == 1.0f) {
-      const uint8_t* m = static_cast<const uint8_t*>(r.buffer->map());
-      data.assign(m, m + size_t(r.width) * r.height * r.bytes_per_pixel);
-      r.buffer->unmap();
+      // Lu en place (mémoire de relecture en cache) : une recopie préalable coûtait autant que la conversion.
+      const std::span<const uint8_t> data(static_cast<const uint8_t*>(r.buffer->map()), size_t(r.width) * r.height * r.bytes_per_pixel);
       const auto w0 = std::chrono::steady_clock::now();
       static const bool wb_check = std::getenv("DASH_NGPU_WBCHECK") != nullptr;
       if (wb_check) {  // ancien chemin puis chemins rapides sur la meme destination : octets identiques attendus
@@ -545,7 +573,9 @@ void Pm4FlushCopies(Pm4Exec& x) {
         if (++count == 300) std::fprintf(stderr, "[nui-fmt] %s %.3f ms\n", k, ms / count);
       }
       g_costs.write_back_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
+      r.buffer->unmap();
     }
+    renderer.RecycleRead(p.read);
     if (!ok) continue;
     ++x.readback;
     t_host->Written(p.info.dest, p.info.pitch * p.info.height * 16);
@@ -1042,6 +1072,24 @@ void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
 }  // namespace
 
 Costs& costs() { return g_costs; }
+
+void NoteRun(double ms) {
+  static std::mutex mu;
+  static auto since = std::chrono::steady_clock::now();
+  static double sum = 0, worst = 0;
+  static uint32_t n = 0;
+  std::lock_guard<std::mutex> lock(mu);
+  sum += ms;
+  worst = std::max(worst, ms);
+  ++n;
+  const auto now = std::chrono::steady_clock::now();
+  const double secs = std::chrono::duration<double>(now - since).count();
+  if (secs < 30) return;
+  std::fprintf(stderr, "[nui] calcul des tampons : %.1f/s, %.1f ms en moyenne (max %.1f), occupation %.0f %%\n", n / secs, sum / n, worst, sum / (secs * 10));
+  since = now;
+  sum = worst = 0;
+  n = 0;
+}
 
 bool WriteBack(Host& host, const CopyInfo& info, int n, bool trace) {
   const HostScope scope(host);

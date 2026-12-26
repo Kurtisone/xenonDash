@@ -240,11 +240,17 @@ class Renderer {
   // 57 copies par tampon, ~70 ms par tampon sur le Deck, kinect_skeleton.md CAUSE 11).
   struct QueuedRead {
     std::unique_ptr<plume::RenderBuffer> buffer;
+    uint64_t size = 0;  // octets du tampon (réserve de RecycleRead)
     uint32_t width = 0, height = 0, bytes_per_pixel = 0;
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     float scale_x = 1, scale_y = 1;
   };
   bool QueueResolvedRead(uint32_t address, QueuedRead& out);
+  // Après WaitQueuedReads() et lecture : le tampon resservira (créer puis détruire un tampon de relecture par copie coûte cher :
+  // jusqu'à 57 copies par tampon NUI, plus d'un mégaoctet chacune).
+  void RecycleRead(QueuedRead& read) {
+    if (read.buffer && read_pool_.size() < kReadPool) read_pool_.emplace_back(read.size, std::move(read.buffer));
+  }
   void WaitQueuedReads() { SubmitAndWait(); }
   // Mesure (DASH_NGPU_DIAG) : temps cumule et nombre de SubmitAndWait (soumission + attente du GPU).
   double submit_wait_ms() const { return submit_wait_ms_; }
@@ -441,6 +447,8 @@ class Renderer {
   struct Created { uint64_t count = 0, bytes = 0; };
   std::map<std::tuple<char, uint32_t, uint32_t>, Created> created_;  // ('b' buffer | 't' texture, address, size)
   std::vector<std::unique_ptr<plume::RenderBuffer>> retired_buffers_;
+  static constexpr size_t kReadPool = 96;
+  std::vector<std::pair<uint64_t, std::unique_ptr<plume::RenderBuffer>>> read_pool_;  // RecycleRead
   // Alias couleur -> profondeur sur le GPU (shaders/alias_depth.comp) : pipeline de calcul Vulkan et tampons persistants.
   struct AliasGpu;  // renderer.cpp
   std::shared_ptr<AliasGpu> alias_gpu_;
@@ -565,6 +573,7 @@ class Renderer {
   std::map<std::string, uint32_t> stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
   std::vector<uint8_t> convert_buffer_;
+  std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
   float requested_wide_ = 1.0f, render_wide_ = 1.0f;
   uint32_t world_draws_ = 0, world_draws_last_frame_ = 0;
   bool interface_cover_ = false;  // a full-screen interface quad this frame
