@@ -30,7 +30,12 @@
 // SDK Headers
 //=============================================================================
 
-#include <runtime/ppc.h>
+// Surface minimale du code recompile : un en-tete inclus ici qui change recompile tous les fichiers de tous les jeux
+// (8 min 30 pour Kinect Adventures sur Deck). Le reste (ppc.h : crochets, noyau) vient de {{ project }}_init.h.
+#include <runtime/types.h>
+#include <runtime/ppc/context.h>
+#include <runtime/ppc/func.h>
+#include <runtime/ppc/intrinsics.h>
 #include <runtime/image_info.h>
 #include <runtime/logging.h>
 #include <runtime/chrono/clock.h>
