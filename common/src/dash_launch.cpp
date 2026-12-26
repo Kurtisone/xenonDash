@@ -763,18 +763,6 @@ void ResumeInNewDashboard(const Game& g, bool options) {
   RestartDashboard("game_menu");
 }
 
-// X tenu sur une manette au moment du lancement.
-bool OptionsButtonHeld() {
-  auto* rt = runtime::Runtime::instance();
-  auto* is = rt ? static_cast<runtime::input::InputSystem*>(rt->input_system()) : nullptr;
-  if (!is) return false;
-  for (uint32_t user = 0; user < 4; user++) {
-    runtime::input::X_INPUT_STATE st{};
-    if (is->GetStateForUI(user, &st) == 0 && (uint32_t(uint16_t(st.gamepad.buttons)) & 0x4000u)) return true;
-  }
-  return false;
-}
-
 bool PrepareRecipeGame(Game& g, const LaunchChoice& choice) {
   {
     std::unique_lock<std::mutex> lock(g_build_mutex);
@@ -891,6 +879,18 @@ void RestartDashboardLater(const char* why, int delay_ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
     RestartDashboard(why);
   }).detach();
+}
+
+// X tenu sur une manette au moment du lancement.
+bool OptionsButtonHeld() {
+  auto* rt = runtime::Runtime::instance();
+  auto* is = rt ? static_cast<runtime::input::InputSystem*>(rt->input_system()) : nullptr;
+  if (!is) return false;
+  for (uint32_t user = 0; user < 4; user++) {
+    runtime::input::X_INPUT_STATE st{};
+    if (is->GetStateForUI(user, &st) == 0 && (uint32_t(uint16_t(st.gamepad.buttons)) & 0x4000u)) return true;
+  }
+  return false;
 }
 
 BuildStatus GetBuildStatus() {

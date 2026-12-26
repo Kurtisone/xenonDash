@@ -82,6 +82,7 @@ std::string Narrow(const std::u16string& s) {
 // thread invité : une seule fenêtre à la fois, et l'appel XAM est bloquant côté invité.
 struct BoxRequest {
   std::u16string title, text;
+  std::u16string x_label;  // légende X, vide : A et B seuls
   std::vector<std::u16string> buttons;
   int wait_ms = 600000;  // borne d'attente de la fermeture, côté thread invité
   std::function<void(uint32_t)> then;  // suite (Ask)
@@ -161,7 +162,7 @@ void GuestLoop() {
     for (int attempt = 0; !shown && attempt < 20; ++attempt) {
       if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(250));
       shown = dash::xamredir::ShowXamMessageBox(req.title.c_str(), req.text.c_str(), buttons.data(), buttons.size(), 0, 0,
-                                                &choice, req.wait_ms);
+                                                &choice, req.wait_ms, req.x_label.empty() ? nullptr : req.x_label.c_str());
     }
     g_progress_open.store(false);
     if (shown) {
@@ -413,8 +414,9 @@ void TestThread(const char* scenario) {
 bool Available() { return g_ready.load(); }
 
 void Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons,
-         std::function<void(uint32_t)> then) {
+         std::function<void(uint32_t)> then, const std::string& x_label) {
   BoxRequest req;
+  req.x_label = Wide(x_label);
   req.title = Wide(title);
   req.text = Wide(text);
   for (const std::string& b : buttons) req.buttons.push_back(Wide(b));

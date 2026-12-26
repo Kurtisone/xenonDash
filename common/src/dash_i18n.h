@@ -32,7 +32,7 @@ enum class Msg {
   kUpdateInternal,
   kRebuild,
   kPlayAsIs,
-  kOptionsHint,
+  kOptionsKey,     // légende X d'une boîte
   kOptionsTitle,   // « {jeu} »
   kOptionsText,    // « {limite du jeu} », « {limite générale} »
   kOptionsOld,

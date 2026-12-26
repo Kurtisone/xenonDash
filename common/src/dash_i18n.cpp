@@ -113,8 +113,8 @@ constexpr const char* kText[static_cast<int>(Msg::kCount)][kBase] = {
     {"Rebuild now", "Recompiler maintenant", "Jetzt neu kompilieren", "Recompilar ahora", "Ricompila ora", "Recompilar agora"},
     // kPlayAsIs
     {"Play without rebuilding", "Jouer sans recompiler", "Ohne Neukompilierung spielen", "Jugar sin recompilar", "Gioca senza ricompilare", "Jogar sem recompilar"},
-    // kOptionsHint
-    {"Hold X while starting a game to open its options.", "Maintenez X en lançant un jeu pour ouvrir ses options.", "X beim Starten eines Spiels gedrückt halten, um seine Optionen zu öffnen.", "Mantén X al iniciar un juego para abrir sus opciones.", "Tieni premuto X all'avvio di un gioco per aprirne le opzioni.", "Segure X ao iniciar um jogo para abrir as opções dele."},
+    // kOptionsKey
+    {"Options", "Options", "Optionen", "Opciones", "Opzioni", "Opções"},
     // kOptionsTitle
     {"{}: options", "{} : options", "{}: Optionen", "{}: opciones", "{}: opzioni", "{}: opções"},
     // kOptionsText

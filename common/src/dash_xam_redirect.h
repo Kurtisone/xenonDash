@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <runtime/hook.h>
@@ -121,8 +122,16 @@ uint32_t PutWide(const char16_t* s);
 // la fonction invité lit le 9e argument sur la pile de l'appelant. Faux si XAM n'est pas chargé/redirigé ou si la
 // requête est refusée. `wait_ms` > 0 : attend la fermeture (borne) et écrit le bouton choisi dans *choice si non nul
 // (0xFFFFFFFF = aucun). Le rendu est celui du HUD natif (palier N2), par-dessus le Dashboard.
+// `x_label` non nul : légende X à côté de « A » et « B » (src_xam_patch/xam_box_legend.cpp) ; X ferme la boîte et donne
+// *choice = kChoiceX.
+constexpr uint32_t kChoiceX = 0xFFFFFFFEu;
 bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16_t* const* buttons, size_t button_count,
-                       uint32_t active_button, uint32_t flags, uint32_t* choice, int wait_ms);
+                       uint32_t active_button, uint32_t flags, uint32_t* choice, int wait_ms,
+                       const char16_t* x_label = nullptr);
+
+// Pour XAM recompilé, à la création d'une boîte (titre invité, UTF-16BE) : libellé X à poser si c'est la boîte de l'hôte qui le
+// demande, vide sinon.
+std::u16string TakeBoxXLabel(const uint8_t* title);
 
 // Referme sans l'afficher la prochaine XamShowMessageBoxUI que le Dashboard demande sur ce fil (5 s au plus) : boîte
 // d'erreur qui suit un « Play Game » dont le jeu part en construction (dash_library.cpp).

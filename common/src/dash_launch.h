@@ -62,6 +62,7 @@ struct LaunchChoice {
   bool rebuild = false;        // recompiler
 };
 bool LaunchGame(const Game& g, LaunchChoice choice = {});  // ne revient pas si le lancement réussit
+bool OptionsButtonHeld();                                  // X tenu sur une manette
 // Jeu construit par une version précédente des outils, encore jouable tel quel (tools/recipe_build.py launch-info).
 struct UpdateInfo {
   std::string rev;                     // version des outils proposée (« Jouer sans recompiler » la retient)

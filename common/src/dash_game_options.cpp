@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -13,6 +14,7 @@
 
 #include "dash_i18n.h"
 #include "dash_xam_hud_ui.h"
+#include "dash_xam_redirect.h"
 
 namespace fs = std::filesystem;
 
@@ -81,7 +83,8 @@ std::string LimitName(int fps, i18n::Msg unset) {
   return i18n::Format(i18n::Msg::kFps, std::to_string(fps));
 }
 
-void ShowOptions(const launch::Game& g, launch::LaunchChoice choice, bool old_build) {
+// `back` : retour (B) vers la boîte d'où viennent les options ; vide : retour au Dashboard.
+void ShowOptions(const launch::Game& g, launch::LaunchChoice choice, bool old_build, std::function<void()> back = {}) {
   using i18n::Msg;
   const std::string game_key = GameKey("limite", g.title_id);
   const std::string mine = LimitName(Limit(game_key), Msg::kDefault);
@@ -91,16 +94,19 @@ void ShowOptions(const launch::Game& g, launch::LaunchChoice choice, bool old_bu
   RTLOG_INFO("[options] {} : ce jeu « {} », tous les jeux « {} »", g.name, mine, all);
   hudui::Ask(i18n::Format(Msg::kOptionsTitle, g.name), text,
              {i18n::Text(Msg::kPlay), i18n::Format(Msg::kThisGame, mine), i18n::Format(Msg::kAllGames, all)},
-             [g, choice, old_build, game_key](uint32_t button) {
+             [g, choice, old_build, game_key, back](uint32_t button) {
                if (button == 0) {
                  launch::LaunchGame(g, choice);
                  return;
                }
-               if (button != 1 && button != 2) return;  // B : retour au Dashboard
+               if (button != 1 && button != 2) {  // B
+                 if (back) back();
+                 return;
+               }
                const std::string key = button == 1 ? game_key : std::string("limite");
                const int next = Next(Limit(key));
                Set(key, next < 0 ? std::string() : std::to_string(next));
-               ShowOptions(g, choice, old_build);
+               ShowOptions(g, choice, old_build, back);
              });
 }
 
@@ -119,8 +125,7 @@ void AskUpdate(const launch::Game& g, const launch::UpdateInfo& update, bool the
   using i18n::Msg;
   const std::string& changes = i18n::French() ? update.changes_fr : update.changes_en;
   const std::string text = std::string(i18n::Text(Msg::kUpdateText)) + "\n" +
-                           (changes.empty() ? std::string(i18n::Text(Msg::kUpdateInternal)) : changes) + "\n\n" +
-                           i18n::Text(Msg::kOptionsHint);
+                           (changes.empty() ? std::string(i18n::Text(Msg::kUpdateInternal)) : changes);
   RTLOG_INFO("[options] {} : recompilation recommandée ({})", g.name, update.rev);
   hudui::Ask(i18n::Format(Msg::kUpdateTitle, g.name), text, {i18n::Text(Msg::kRebuild), i18n::Text(Msg::kPlayAsIs)},
              [g, update, then_options](uint32_t button) {
@@ -136,8 +141,13 @@ void AskUpdate(const launch::Game& g, const launch::UpdateInfo& update, bool the
                  choice.play_previous = true;
                  if (then_options) ShowOptions(g, choice, !update.has_limit);
                  else launch::LaunchGame(g, choice);
+               } else if (button == xamredir::kChoiceX) {
+                 // X : les options sans retenir de refus ; « Jouer » lance la version construite, B revient à cette boîte.
+                 choice.play_previous = true;
+                 ShowOptions(g, choice, !update.has_limit, [g, update, then_options] { AskUpdate(g, update, then_options); });
                }
-             });
+             },
+             i18n::Text(Msg::kOptionsKey));
 }
 
 void ShowMenu(const launch::Game& g) {

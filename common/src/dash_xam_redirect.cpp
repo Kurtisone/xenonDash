@@ -590,6 +590,29 @@ void RunMessageBoxTest(runtime::system::KernelState* ks) {
 // elle s'est terminée avant `wait_ms`.
 std::atomic<uint32_t> g_scene_closes{0};  // scènes de XAM déchargées par l'hôte (CloseXamScenes)
 
+// Boîte de l'hôte à légende X (une seule à la fois : fil de dash_xam_hud_ui). `drawn` : XAM l'a créée avec la légende, X compte
+// alors. `armed` : X relâché depuis (X tenu au lancement ne doit pas passer la boîte).
+struct XBox {
+  std::mutex mu;
+  std::u16string title, label;
+  std::atomic<bool> drawn{false}, armed{false}, pressed{false};
+} g_x_box;
+
+void ClearXBox() {
+  g_x_box.drawn = g_x_box.armed = g_x_box.pressed = false;
+  std::lock_guard<std::mutex> l(g_x_box.mu);
+  g_x_box.title.clear();
+  g_x_box.label.clear();
+}
+
+// X devient B pour XAM, qui ferme la boîte comme à un retour ; ShowXamMessageBox rend alors kChoiceX.
+void XBoxKeystroke(uint8_t* k) {
+  if (!g_x_box.drawn.load() || k[0] != 0x58 || k[1] != 0x02 || !g_x_box.armed.load()) return;
+  const bool first_down = k[4] == 0 && k[5] == 0x01;
+  if (first_down) g_x_box.pressed = true;
+  if (g_x_box.pressed.load()) k[1] = 0x01;  // VK_PAD_B
+}
+
 // `closes` : abandon 1 s après un déchargement des scènes par l'hôte. Une boîte ouverte par-dessus le Guide est retirée avec
 // lui sans que XAM termine son overlapped (mesuré : attente de 600 s, plus aucune boîte affichée ensuite).
 bool WaitOverlapped(uint8_t* base, uint32_t overlapped, int wait_ms, const char* label = "test",
@@ -897,7 +920,7 @@ void StartTestThread(runtime::system::KernelState* ks, const char* env, const ch
 // le bouton choisi dans *choice (0xFFFFFFFF = aucun). Mémoire invitée non libérée : les boîtes sont rares (comme les
 // tests ci-dessus).
 bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16_t* const* buttons, size_t button_count,
-                       uint32_t active_button, uint32_t flags, uint32_t* choice, int wait_ms) {
+                       uint32_t active_button, uint32_t flags, uint32_t* choice, int wait_ms, const char16_t* x_label) {
   Slot* slot = FindSlot("XamShowMessageBoxUI");
   if (!slot || !slot->guest.load()) {
     RTLOG_WARN("[xamredir] boîte de message : XAM recompilé non chargé ou non redirigé");
@@ -938,16 +961,39 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
   ctx.r9.u64 = flags;
   ctx.r10.u64 = result;
 
+  ClearXBox();
+  if (x_label) {
+    std::lock_guard<std::mutex> l(g_x_box.mu);
+    g_x_box.title = title;
+    g_x_box.label = x_label;
+  }
   Dispatch(*slot, ctx, base);
   if (static_cast<uint32_t>(ctx.r3.u64) != 0x3E5) {
+    ClearXBox();
     RTLOG_WARN("[xamredir] boîte de message : requête refusée, r3=0x{:08X}", static_cast<uint32_t>(ctx.r3.u64));
     return false;
   }
   RTLOG_INFO("[xamredir] boîte de message : ouverte par XAM");
   if (wait_ms > 0 && WaitOverlapped(base, overlapped, wait_ms, "boîte de message", &g_scene_closes)) {
-    if (choice) *choice = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + result));
+    if (choice) {
+      *choice = __builtin_bswap32(*reinterpret_cast<uint32_t*>(base + result));
+      if (g_x_box.pressed.load() && *choice == 0xFFFFFFFFu) *choice = kChoiceX;
+    }
   }
+  ClearXBox();
   return true;
+}
+
+std::u16string TakeBoxXLabel(const uint8_t* title) {
+  std::lock_guard<std::mutex> l(g_x_box.mu);
+  if (g_x_box.label.empty()) return {};
+  for (size_t i = 0; i <= g_x_box.title.size(); ++i) {
+    const char16_t c = i < g_x_box.title.size() ? g_x_box.title[i] : u'\0';
+    if (((title[2 * i] << 8) | title[2 * i + 1]) != c) return {};
+  }
+  g_x_box.armed = !dash::launch::OptionsButtonHeld();
+  g_x_box.drawn = true;
+  return g_x_box.label;
 }
 
 // Notification (toast) Xbox du HUD : XNotifyQueueUI de XAM recompilé, appelée depuis l'hôte (même contrat de thread que
@@ -1805,7 +1851,9 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
       RTLOG_INFO("[xamredir] boîte de démarrage du HUD : A {}", down ? "enfoncé" : "relâché");
       return;
     }
+    if (g_x_box.drawn.load() && !g_x_box.armed.load() && !dash::launch::OptionsButtonHeld()) g_x_box.armed = true;
     fn(ctx, base);
+    if (ctx.r3.u32 == 0 && out) XBoxKeystroke(base + out);
     if (ctx.r3.u32 != 0x10D2 && out) {
       const uint8_t* k = base + out;
       RTLOG_INFO("[xamredir] XamInputGetKeystrokeHud(utilisateur {}) = 0x{:X} : VirtualKey=0x{:04X} unicode=0x{:04X} "

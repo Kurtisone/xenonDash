@@ -34,8 +34,9 @@ void RequestGuide(uint32_t user = 0);
 // Boîtes de message possibles (Init a réussi : XAM recompilé).
 bool Available();
 // Boîte de message Xbox depuis n'importe quel fil (textes UTF-8, 3 boutons au plus). `then` reçoit le bouton choisi
-// (0xFFFFFFFF : B ou délai) sur le fil invité des boîtes.
+// (0xFFFFFFFF : B ou délai) sur le fil invité des boîtes. `x_label` non vide : légende X en plus de A et B, et `then` reçoit
+// xamredir::kChoiceX.
 void Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons,
-         std::function<void(uint32_t)> then);
+         std::function<void(uint32_t)> then, const std::string& x_label = {});
 
 }  // namespace dash::hudui
