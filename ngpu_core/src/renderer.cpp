@@ -4170,6 +4170,8 @@ void Renderer::Draw(const DrawCall& call) {
         shared.exportRegions[regions++] = {export_bases_[i], export_bases_[i] + kExportWindowSize, i * kExportWindowSize, 0};
       }
     }
+    // Fenetres qui se recouvrent : le shader prend la premiere qui contient l'adresse ; la plus haute base d'abord, comme ExportedBytes.
+    std::sort(shared.exportRegions, shared.exportRegions + regions, [](const auto& a, const auto& b) { return a.start > b.start; });
     if (regions) {
       shared.exportMemory = export_address_;
       exports_pending_ = true;
@@ -4696,11 +4698,14 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
 
 const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) const {
   guest_address &= 0x1FFFFFFF;
+  // La fenetre de plus haute base parmi celles qui contiennent la plage : la meme que celle ou le shader a ecrit (voir Draw).
+  uint32_t best = export_count_;
   for (uint32_t i = 0; i < export_count_; ++i) {
-    if (guest_address >= export_bases_[i] && uint64_t(guest_address) + size <= uint64_t(export_bases_[i]) + kExportWindowSize)
-      return export_memory_ + size_t(i) * kExportWindowSize + (guest_address - export_bases_[i]);
+    if (guest_address >= export_bases_[i] && uint64_t(guest_address) + size <= uint64_t(export_bases_[i]) + kExportWindowSize &&
+        (best == export_count_ || export_bases_[i] > export_bases_[best]))
+      best = i;
   }
-  return nullptr;
+  return best < export_count_ ? export_memory_ + size_t(best) * kExportWindowSize + (guest_address - export_bases_[best]) : nullptr;
 }
 
 void Renderer::FinishExports() {

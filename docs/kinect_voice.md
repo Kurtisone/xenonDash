@@ -19,13 +19,22 @@ Split from `kinect.md`.
 | Mca 33 | mute: zero frames | ✓ |
 | Mca 14 "CEMD" (angle 5, reset 6); Mca 1 (render reference, AEC) | success w/o effect (USB protocol unknown) | ✗ |
 | Mca 32 | mic array status: +4 = 1 while mic stream active, +8/+12 = 0 | ✓ |
-| recognition | dashnui + NUIPACK `speech\{en-us,en-gb,es-mx,ja-jp}`; fr-fr absent from import | ? Deck |
+| recognition | dash + dashnui + NUIPACK `speech\{en-us,en-gb,es-mx,ja-jp}` (grammars `cfgp\` of dashnui: same 4); French = not in 13604, see « Speech locale » below | ✓ cause 26/12 |
 
 Protocol: facts from libfreenect (`loader.c`, `audio.c`; Apache 2.0 / GPL v2), no code taken. XAM/dashnui map: Mca no., blocks, `sub_819DAAE8` states 7→9, `MicArrayCalibrate` (package absent → 2 tries then ignored).
 Tuner audio calibration (Deck 6/12): `XamLoaderSetLaunchData {+4 0x3F}` + `XNotifyBroadcast 80040016` + `XamAppUnloadStack`; dash reads back → 0x490 (XAM loader state emptied) → main menu. Fix 1: copy taken at module call (`CallModuleImport`), served if state empty. Real cause: data `{+4 0x3F, +8 utilisateur, +12 nom du module 64 o (`dash.NuiTroubleshooter.lex` ou `dash.FieldCalibration.lex`), +76 taille 16, +80 "XDASHLAUNCHDATA"}` → `sub_92172D30` → `sub_92238028` → `sub_92174AA8` → `sub_9216BA28` (commands 0,1,2,41,63) → `sub_9216B740` → `XdfLoadXexFromCache(nom)`: extension not recompiled → msg, `XamAppUnloadStack`, home. ✓ `Dash.NuiTroubleshooter.lex` recompiled (module `Dash_NuiTroubleshooter`, base `0x9CB50000`, table `0x85700000`, 64 dash.xex imports): bench (`DASH_TEST_NAV=s DASH_TEST_NAV_PARAM=3F DASH_TEST_NAV_LEX=dash.NuiTroubleshooter.lex`) → "Kinect Tuner / Background Noise 1-5" ✓; test: `XamVoiceGetMicArrayStatus` (ordinal 792 = `sub_818CBA60`, not Mca 32) returns 2 if `[81C06A70]` = 0 → "Microphone not detected"; `[81C06A70]` written only by `sub_818CBA98` (capture routine, r3) → called by address (⚠ ordinal 793 = `0x818CBBD8`, other function) by thread "Kinect stream" at mic stream start/stop, if XAM 13604 (hub callback `0x819DBBE8`) → "Your background noise level is OK" ✓ bench, step 2 "Speaker Volume" shown; steps 2-5 (speakers → mics) ? Deck. `Dash.FieldCalibration.lex` ✓ recompiled, served (14/12); stops on `XeKeysGetKey` (console key, stub → box `80004005`).
 Identity (6/12, gdb): dashnui reads `NUIPACK:\NuiIdentity{DbVersion.txt,PCA.bin.be,NN.bin.be}` (package `…08`) ✓; `NuiIdentity.bin.be` never opened; `XamCacheOpenFile` → 2 = no enrolled face ? ⇒ Sign in list empty ≠ missing DB.
 
 Steps: `git show a3b684cf:docs/historique/kinect.md`.
+
+### Speech locale (13604, measured 26/12)
+
+- Chooser = dash `sub_9241BC68(language, country, live, &enum, &locale)`; offline (`live` 0): country = XC_LOCALE from `sub_92178518` (3/0x000E `0x22` FR → 12, `0x67` US → 36). English + 36 or 5 (Canada) → `en-us` 0; English + 35 → `en-gb` 2; Spanish + 22 → `es-mx` 3; Japanese + 20 → `ja-jp` 4; anything else → `80045059`. Live profile: online codes 103/16, 35, 71, 53.
+- `80045059` → `sub_9241EDD8` returns before `NuipSpeechEnable` (dashnui `sub_9E55CF70`): no engine, no mic requests (no `micro :` line, frames counted `perdues`). The stream itself runs.
+- Bench (rec6 + `mic.bin`, gdb): FR/FR → `sub_9241BC68(4, 12, 0)` = `80045059`, 0 `micro :`; English/US → 0, `NuipSpeechEnable`, `NuiSpeechStartRecognition`, ~62 frames/s. 15/12 « Xbox » ✓ = no 3/0x0009 stored (default English; FR stored from 19/12).
+- User: Console Settings → Language and Locale → English AND United States / Canada / United Kingdom (English + France still rejected); whole UI turns English.
+- French voice ✗ without a later Dashboard's model + grammars (dashnui already knows enum 5 = 1036 `speech\fr-fr\ai031036`, table `9E7351C0`). French UI + English commands = override of `sub_9241BC68`, ? grammar vs French labels, not decided.
+- ? real words recognised on bench (`mic.bin` = test tone); ? who sends Mca 33 in the Tuner (Deck 26/12: only mic window of the logs, muted).
 
 ## Sensor access without udev (AppImage)
 

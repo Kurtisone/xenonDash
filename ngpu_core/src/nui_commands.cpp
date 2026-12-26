@@ -496,7 +496,8 @@ struct Pm4Exec {
   bool trace_copies = false;
   uint32_t coher_size = 0, exports = 0, export_bytes = 0;
   bool exported = false;  // exports du dernier dessin (hors shaders internes) termines : ses plages de coherence suivantes sont a recopier
-  std::map<uint32_t, uint32_t> stream_end;  // flux d'export du dernier dessin : base -> fin (octets, base + compte x taille d'element)
+  std::map<uint32_t, uint32_t> stream_end;  // flux d'export des dessins en attente de leurs plages : base -> fin (octets, base + compte x taille d'element)
+  bool stream_flushed = false;              // une plage de coherence a ete recopiee : le prochain dessin repart d'une liste vide
   std::map<uint32_t, uint32_t> unknown_ops;
   std::map<uint32_t, uint32_t> unknown_microcode;
   // Copies (Resolve) dont la relecture est differee : ecrites en memoire invitee, dans l'ordre, au premier besoin (Pm4FlushCopies).
@@ -697,6 +698,7 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
   } else if (!x.exported) {
     return;
   }
+  x.stream_flushed = true;
   const auto c0 = std::chrono::steady_clock::now();
   ++x.exports;
   if (x.trace_copies) std::fprintf(stderr, "[nui-export] apres dessin #%u : %08X + %X\n", x.draws, v & 0x1FFFFFFF, x.coher_size);
@@ -747,7 +749,9 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
 void Pm4ExportWindows(Pm4Exec& x) {
   const xenos::DeviceState st{x.state};
   // Constantes de flux (eA) : x = 0x40000000 | adresse >> 2, y/z/w = 2^23 + index / format / compte (memExport de shader_common.h).
-  x.stream_end.clear();
+  // Plusieurs dessins exportent avant que les plages de coherence arrivent (dashnui : couleur puis profondeur, puis les trois plages) :
+  // leurs flux s'ajoutent. Oublier ceux de la couleur ne recopiait que l'emplacement 0 sur 4 (image de la camera blanche, Kinect Tuner).
+  if (x.stream_flushed) x.stream_end.clear(), x.stream_flushed = false;
   for (uint32_t bank : {xenos::device::kVertexConstants, xenos::device::kPixelConstants})
     for (uint32_t c = 0; c < 256; ++c) {
       const uint8_t* k = x.state + bank + 16 * c;
@@ -769,11 +773,16 @@ void Pm4ExportWindows(Pm4Exec& x) {
   for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
     const uint32_t b = st.Reg(r) & 0x1FFFFFFF;
     if (!b) continue;
-    bool fresh = false;
-    uint8_t* window = t_host->renderer().ExportWindow(b, fresh);
-    if (window && fresh) {
-      const uint32_t n = std::min<uint32_t>(Renderer::kExportWindowSize, 0x20000000u - b);
-      std::memcpy(window, t_host->Translate(b), n);
+    // Un flux plus long qu'une fenetre (couleur de dashnui : 4 x 640x480x4 = 4,7 Mio) prend aussi les suivantes, comme le Draw les nomme.
+    const auto stream = x.stream_end.find(b);
+    const uint32_t end = std::min<uint32_t>(stream != x.stream_end.end() ? std::max(stream->second, b + 1) : b + 1, b + 4 * Renderer::kExportWindowSize);
+    for (uint32_t w = b; w < end; w += Renderer::kExportWindowSize) {
+      bool fresh = false;
+      uint8_t* window = t_host->renderer().ExportWindow(w, fresh);
+      if (window && fresh) {
+        const uint32_t n = std::min<uint32_t>(Renderer::kExportWindowSize, 0x20000000u - w);
+        std::memcpy(window, t_host->Translate(w), n);
+      }
     }
   }
 }
