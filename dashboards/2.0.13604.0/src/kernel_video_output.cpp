@@ -22,15 +22,19 @@
 //
 // Détection de l'écran hôte (Deck 18/12 : liste PC fixe de 10 modes, « Screen Format » grisé). Les modes viennent maintenant de
 // l'écran réel (HostModes : /sys/class/drm/*/modes des sorties connectées, `DASH_VIDEO_MODES=1280x720,1920x1080` pour forcer) :
-//  - prise DVI (XGetAVPack 8, intitulé « DVI » dans les réglages), liaison 2 sans indicateur 0x100 → type 3 de sub_9225D778 :
-//    liste construite par VdEnumerateVideoModes, et « Screen Format » activé (mesuré banc 18/12 : grisé en VGA/liaison 1) ;
+//  - prise numérique (XGetAVPack 8), liaison 2 : liste construite par VdEnumerateVideoModes, et « Screen Format » activé
+//    (mesuré banc 18/12 : grisé en VGA/liaison 1) ;
+//  - indicateur 0x100 en +4 = écran HDMI : les réglages affichent « HDMI » au lieu de « DVI » (sub_9225C9B0) et la liste des
+//    résolutions passe sous « HDTV Settings » (480p, 720p, 1080i, 1080p, puis les modes hôte). La liaison 3 ajouterait « HDMI
+//    Color Space » (sub_9225DDA8), sans effet sur le rendu natif : non annoncée ;
 //  - VdEnumerateVideoModes(rappel 0x9225CB30, contexte) appelle le rappel du Dashboard pour chaque mode hôte (struct invitée :
 //    +2 largeur u16, +4 hauteur u16, +8 fréquence f32 = 60 exigée ±1, +12 indicateurs : bit 2 = progressif ; sub_9225CB30 ajoute
 //    à la liste 0x92979580, compteur 0x92953B4C, 20 au plus). Le rappel n'accepte que les modes de la table 0x9201D330 (10 entrées
 //    de 8 octets : largeur u16, hauteur u16, 0x02C8, indicateurs u16, 1080 = hauteur négative) : cette table est réécrite avec les
 //    modes hôte (au plus 10 : l'écran natif, 1280x720, 1920x1080 si l'écran le permet, puis les plus grands) ;
 //  - mode « réel » (VdQueryRealVideoMode) = mode configuré, ramené à la liste si absent.
-// DASH_AVPACK / DASH_VIDEO_LINK remplacent la prise et la liaison (mesure) ; DASH_VIDEO_LINK=1 rétablit la liste PC fixe VGA.
+// DASH_AVPACK / DASH_VIDEO_LINK / DASH_VIDEO_FLAGS remplacent la prise, la liaison et les indicateurs (mesure) ;
+// DASH_VIDEO_LINK=1 rétablit la liste PC fixe VGA, DASH_VIDEO_FLAGS=0 l'écran « DVI ».
 //
 // Changement de résolution (Paramètres > Console Settings > Display > Screen Resolution, mesure du 2026-11-27) : le Dashboard
 // (sub_9225EC80) appelle VdSetDisplayModeOverride(f1 = fréquence, r3 = largeur, r4 = hauteur) ; un retour nul signifie « mode refusé » et
@@ -95,12 +99,14 @@ void InitOverrideFromEnv() {
 }
 
 constexpr uint32_t kAvPackVga = 6;          // valeur du XGetAVPack du runtime (variante sans XAM)
-constexpr uint32_t kAvPackDvi = 8;          // « DVI » dans les réglages (« Screen Format » activé avec une liaison 2/3)
+constexpr uint32_t kAvPackDvi = 8;          // prise numérique : « HDMI » ou « DVI » dans les réglages selon l'indicateur 0x100
 constexpr uint32_t kPcTable = 0x9201D330;   // table des modes acceptés par le rappel d'énumération (10 x 8 octets)
 constexpr uint32_t kModeCount = 0x92953B4C; // compteur de la liste construite (tête 0x92953B48 + 4)
 constexpr int kTableEntries = 10;
 constexpr int kListEntries = 20;            // liste construite par sub_9225CB30 (92979580, refuse au-delà de 20 : compteur 0x13)
 constexpr uint32_t kDiscoverySize = 35;     // taille passée par tous les appelants (dash.xex et XAM)
+constexpr uint32_t kFlagsOffset = 4;        // u32 grand-boutiste : indicateurs de l'écran
+constexpr uint32_t kFlagHdmi = 0x100;
 constexpr uint32_t kLinkOffset = 29;        // u32 grand-boutiste non aligné : type de liaison
 constexpr uint32_t kLinkVga = 1;
 constexpr uint32_t kLinkDvi = 2;
@@ -261,9 +267,12 @@ RT_HOOK_RAW(__imp__VdGetDisplayDiscoveryData) {
   std::memset(d + 4, 0, kDiscoverySize - 4);  // jamais au-delà des 35 octets : le reste appartient à l'appelant
   const uint32_t link = __builtin_bswap32(LinkType());
   std::memcpy(d + kLinkOffset, &link, 4);
+  const uint32_t flags = EnvU32("DASH_VIDEO_FLAGS", LinkType() == kLinkVga ? 0 : kFlagHdmi);
+  const uint32_t flags_be = __builtin_bswap32(flags);
+  std::memcpy(d + kFlagsOffset, &flags_be, 4);
   if (LinkType() != kLinkVga) WriteModeTable(base);
   if (!logged.exchange(true))
-    RTLOG_INFO("[vd] découverte de l'affichage : liaison {} (+29), prise AV {} (lr {:08X})", LinkType(),
+    RTLOG_INFO("[vd] découverte de l'affichage : liaison {} (+29), indicateurs 0x{:X} (+4), prise AV {} (lr {:08X})", LinkType(), flags,
                 EnvU32("DASH_AVPACK", LinkType() == kLinkVga ? kAvPackVga : kAvPackDvi), static_cast<uint32_t>(ctx.lr));
   ctx.r3.u64 = 1;
 }

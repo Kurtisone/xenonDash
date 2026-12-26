@@ -100,7 +100,7 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 | `DASH_XAM_STATE`, `DASH_XAM_REDIRECT` | |
 | `DASH_XAM_SYNC`, `DASH_XAM_FIBER_FIX=0`, `DASH_XAM_INPUT_PATCH=0`, `DASH_XAM_GFXNOTIFY=0` | diagnostic (old behavior) |
 | `DASH_VIDEO_DISCOVERY=0` | |
-| `DASH_VIDEO_MODES=WxH,…`, `DASH_VIDEO_START=WxH`, `DASH_VIDEO_LINK=1\|2\|3`, `DASH_AVPACK=n` | display: host modes forced (default `/sys/class/drm/*/modes` of connected outputs), mode announced at boot (⚠ 4:3 start = grey screen if announced non-wide), link type (1 = VGA fixed PC list), AV pack (6 VGA, 8 DVI, 4 DVI+A) |
+| `DASH_VIDEO_MODES=WxH,…`, `DASH_VIDEO_START=WxH`, `DASH_VIDEO_LINK=1\|2\|3`, `DASH_AVPACK=n`, `DASH_VIDEO_FLAGS=n` | display: host modes forced (default `/sys/class/drm/*/modes` of connected outputs), mode announced at boot (⚠ 4:3 start = grey screen if announced non-wide), link type (1 = VGA fixed PC list), AV pack (6 VGA, 8 digital, 4 digital+A), display flags (default 0x100 = HDMI, 0 = DVI) |
 | `DASH_XEKEYS_STATUS=hex` | default 4 |
 | `DASH_XAM_TITLE_WAIT_MS=ms` | title mode: how long a title's call waits for XAM to be bound (60000) |
 | `DASH_MEDIA_NOTIFY=id:param`, `DASH_TRACE_MEDIA=1` | media notification test; every `XamLoaderGetMediaInfo` call logged |
