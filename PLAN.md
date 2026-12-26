@@ -15,6 +15,8 @@ Open items only: done → delete (git keeps it).
 ## To-Do Kinect 13604 (priority)
 
 - Games: Trials Evolution `STOP` at launch (`jeux_fusion.md`, needs its image); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
+- Games ignore the window mode (user, Deck 26/12: Fullscreen chosen, game windowed). Code read, ✗ reproduced: only the Dashboard reads `<DataRoot>/fenetre.txt` (`InstallWindowModePersistence`), ✗ `GenericApp`; `games/_generic/runtime.toml` `fullscreen = false`.
+- Deck + USB pad (user, 26/12): Deck controls silent (no vibration « entre autres ») as long as they are not pressed. Cause: both = user 0, `InputSystem::SetState` buzzes every pad of the user.
 - Games in the XAM process (lib per title + facade profile, title handles closed; `xam_swap_reseau.md` « Title swap »). Precondition: 1 game end-to-end in bench (`e2e_jeux.sh` reads the old log path, needs an AppImage).
 - Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset. Track times lost at next launch = console offline behaviour (`jeux_generique.md`); keeping them = new feature (local leaderboards), user's call.
 - Recompile time (user, 26/12): full rebuild when 1 of the 23 runtime headers of the recompiled code's PCH changes (Deck: Trials HD 3.6 min, Trials Evolution 4.7 min); ✗ ccache in the AppImage.
