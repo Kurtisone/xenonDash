@@ -39,6 +39,12 @@ Read by section (`tools/xd lis d.md:title`). Generic recompiler, d3d_match, fami
 
 Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Frame: shadow maps k_16_16, G-buffer MRT, lights, luminance, bloom 256x152, LUT 512x32, composite, final, HUD. VT: threads `VTLoader`/`VT*` (job pool `82BC26E8`), tables `1EABB000`, caches `1BF19000`/`1CF19000`, files `data\vtex\*_low.raw`.
 
+## Trials Evolution (`58410AAD`): Deck 26/12, launch returns to Dashboard
+
+- Log: D3D-hook path, layout vs/ps/ib `13072/13068/12812` (= Fusion), every draw `draw without a bound shader` (5 swaps), then `*** STOP: 0x00000000` (= `KeBugCheck(0)`, render thread, `lr=829B7AB4` stale?; host stack caller `sub_821EA650` ← `sub_821FC838` ← `sub_82868EB0`).
+- ✓ cause of the wrong path: experimental gate keyed on the exact XDK build (21256) → older XDK + same layout = `supported` → D3D hooks. Fixed: gate by XDK OR layout → PM4. Measured on Fusion image relabelled 20353 (D3D → PM4); Fusion `XD_PM4=0` = same unbound-shader lines.
+- ? Cause of the `KeBugCheck` itself: not reproduced (Fusion with D3D hooks: 40 s, no STOP; Evolution image absent from dev machine, XDK unread). ✗ Evolution in PM4 mode never run. Next: Deck launch after rebuild; if STOP persists, needs the XEX (disassemble `sub_821EA650` and callers).
+
 ## Open
 
 - Outdoors (Dirt Derby): composite output white, HDR input correct; ✗ bloom, ✗ LUT. ? pre-LUT scaling (luminance chain output tiny).

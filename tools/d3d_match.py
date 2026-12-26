@@ -918,6 +918,22 @@ def present_interval_offset(img, near):
     return min(hits)[1] if hits else None
 
 
+def familles_experimentales(sigs, xdk_build, vertex_shader):
+    """Familles experimentales qui concernent cette image : meme XDK, ou meme disposition du peripherique (decalage du vertex shader).
+    La XDK seule ne suffit pas : Trials Evolution a la disposition de Trials Fusion (+13072) avec une XDK anterieure, et passait par les
+    crochets D3D qui n'y voient aucun shader. Une autre disposition n'est pas concernee (une fonction de Skate peut correspondre a une
+    signature de Trials Fusion)."""
+    out = set()
+    for s in sigs:
+        if not s.get("experimental"):
+            continue
+        dispositions = {sig["fields"]["vertex_shader"]["ref"] for sig in s.get("signatures", {}).values()
+                        if "vertex_shader" in (sig.get("fields") or {})}
+        if s.get("xdk_build") == xdk_build or vertex_shader in dispositions:
+            out.add(s["family"])
+    return out
+
+
 def analyze(img, sigs):
     """Rapport complet : fonctions, decalages lus, disposition de l'ombre, verdict `supported` et raison."""
     res = match_image(img, sigs)
@@ -947,13 +963,12 @@ def analyze(img, sigs):
         reasons.append("fonctions D3D a faible confiance (< %.2f) : " % MIN_CONFIDENCE +
                        ", ".join(f"{r} ({res[r]['confidence']:.2f})" for r in weak))
     # famille expérimentale (rendu natif non validé) : le verdict la refuse, comme un rôle manquant
-    # (seulement pour la XDK de la famille : une fonction de Skate peut aussi correspondre à une signature de Trials Fusion)
     xdk_build, xdk_text = estimate_xdk(img.libs)
-    experimental = {s["family"] for s in sigs if s.get("experimental") and s.get("xdk_build") == xdk_build}
+    flat = {k: v[0] for k, v in offsets.items()}
+    experimental = familles_experimentales(sigs, xdk_build, flat.get("vertex_shader"))
     used_exp = sorted({r["family"] for r in res.values()} & experimental)
     if used_exp:
         reasons.append(f"XDK {xdk_text} : signatures expérimentales ({', '.join(used_exp)}), rendu natif non validé")
-    flat = {k: v[0] for k, v in offsets.items()}
     unread = [k for k in REQUIRED_OFFSETS + FREE_OFFSETS if k not in flat]
     if unread:
         reasons.append("decalages du peripherique non lus dans le code du jeu : " + ", ".join(unread))

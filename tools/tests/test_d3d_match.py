@@ -148,6 +148,21 @@ class Banc(unittest.TestCase):
                          (1, [("Swap", .9)], [("Resolve", .5), ("Draw", None), ("Lock", None)]))
 
 
+class Experimentale(unittest.TestCase):
+    """familles_experimentales : la XDK de la famille OU sa disposition du peripherique."""
+    SIGS = m.load_signatures(m.SIGDIR, [])
+
+    def test_meme_xdk(self):
+        self.assertIn("fusion-21256", m.familles_experimentales(self.SIGS, 21256, None))
+
+    def test_meme_disposition_xdk_anterieure(self):
+        self.assertIn("fusion-21256", m.familles_experimentales(self.SIGS, 20353, 13072))
+
+    def test_autre_disposition(self):
+        for vs in (12416, 12688, 12872, None):
+            self.assertEqual(m.familles_experimentales(self.SIGS, 11775, vs), set())
+
+
 class Cadence(unittest.TestCase):
     """present_interval_offset : la suite lwz puis cmplwi 0, 1, 2 donne le champ ; la plus proche de Swap l'emporte."""
 
