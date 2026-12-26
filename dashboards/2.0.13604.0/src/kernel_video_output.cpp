@@ -45,6 +45,10 @@
 // VdQueryVideoFlags, donc XGetVideoMode de XAM et la ligne « Current Setting » du Dashboard) devient celui demandé, retour non nul ;
 // (0, 0) revient au mode configuré du runtime. Le rendu natif ne change pas : le Dashboard dessine toujours dans son tampon de 1280x720
 // (le matériel le met à l'échelle) et la fenêtre hôte reste telle quelle.
+//
+// Variantes de synchronisation (mesure gdb du 2026-12-26) : sub_9225EC80 passe en r7 une structure { u32 taille = 16 ; …, u8 variante
+// en +12 } et, prise 4, 6 ou 8, réessaie après Non ou le délai avec la variante suivante, jusqu'à ce que le noyau réponde 0. Accepter
+// toutes les variantes rouvrait la question sans fin. Une seule synchronisation existe ici : variante > 0 refusée.
 
 #include <algorithm>
 #include <atomic>
@@ -108,6 +112,8 @@ constexpr uint32_t kDiscoverySize = 35;     // taille passée par tous les appel
 constexpr uint32_t kFlagsOffset = 4;        // u32 grand-boutiste : indicateurs de l'écran
 constexpr uint32_t kFlagHdmi = 0x100;
 constexpr uint32_t kLinkOffset = 29;        // u32 grand-boutiste non aligné : type de liaison
+constexpr uint32_t kTimingSize = 16;        // VdSetDisplayModeOverride, r7 : taille annoncée de la structure
+constexpr uint32_t kTimingVariant = 12;     // u8 : variante de synchronisation demandée
 constexpr uint32_t kLinkVga = 1;
 constexpr uint32_t kLinkDvi = 2;
 
@@ -354,6 +360,15 @@ RT_HOOK_RAW(__imp__VdSetDisplayModeOverride) {
     RTLOG_WARN("[vd] VdSetDisplayModeOverride({}x{}) refusé : hors limites", w, h);
     ctx.r3.u64 = 0;
     return;
+  }
+  if (const uint32_t t = ctx.r7.u32) {
+    uint32_t size;
+    std::memcpy(&size, base + t, 4);
+    if (__builtin_bswap32(size) == kTimingSize && base[t + kTimingVariant] != 0) {
+      RTLOG_INFO("[vd] VdSetDisplayModeOverride({}x{}) refusé : pas de variante {}", w, h, base[t + kTimingVariant]);
+      ctx.r3.u64 = 0;
+      return;
+    }
   }
   g_override.height.store(h);
   g_override.refresh.store(hz);
