@@ -12,11 +12,11 @@ Goal: 1 version/UI (Blades 6770, NXE 9199, Kinect 13604, Metro 17559), zero vari
 
 ## To-Do Kinect 13604 (priority)
 
-- Games: Deck recompiles every launch (`jeux.md`); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
+- Games: Trials Evolution `STOP` at launch (`jeux_fusion.md`, needs its image); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
 - Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset. Track times lost at next launch = console offline behaviour (`jeux_generique.md`); keeping them = new feature (local leaderboards), user's call.
 - Game build disk use (user, 26/12): per game ≈ 0.75 GB+ (`project/{generated,out}` 0.5-0.7 GB, kept by decision); shared libs ✓ (`jeux.md`, Deck to verify).
-- Recompile time (user, 26/12): incremental = 2-3 files; full rebuild when a header of the recompiled code's PCH changes (66 `runtime/` headers, incl. `kernel_state.h`, `hook.h`; 6 of 14 header commits since 19/12; KA Deck 8.5 min). Lean PCH ✓ (23 headers, same object, 2 of 14; desktop: Dashboard, Fusion, Trials HD build), Deck to verify (1 last full rebuild per game). ✗ ccache in the AppImage.
-- Kinect Hub: hand press on tiles (`kinect_ui.md`).
+- Recompile time (user, 26/12): incremental = 2-3 files; full rebuild when a header of the recompiled code's PCH changes (66 `runtime/` headers, incl. `kernel_state.h`, `hook.h`; 6 of 14 header commits since 19/12; KA Deck 8.5 min). Lean PCH ✓ (23 headers, same object, 2 of 14; desktop: Dashboard, Fusion, Trials HD build), Deck 26/12 (`2a6253cf`): Trials HD 3.6 min, Trials Evolution 4.7 min; KA ✗ rebuilt since. ✗ ccache in the AppImage.
+- Kinect Hub: hand press on tiles (`kinect_ui.md`); hand-controlled avatar editor + missing tiles (`REPRISE.md` item 8).
 - Achievements: hub button (`xam_recompile.md` « Open »); ✗ `XN_` notifications.
 - Avatar: branches `0x920E7EC0`/`0x92231D1C`, Family Settings.
 - UI: frozen box text (`xam_recompile.md` « Open »).

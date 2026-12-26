@@ -34,6 +34,7 @@ Steps: `git show a3b684cf:docs/historique/kinect.md`.
 - Bench (rec6 + `mic.bin`, gdb): FR/FR → `sub_9241BC68(4, 12, 0)` = `80045059`, 0 `micro :`; English/US → 0, `NuipSpeechEnable`, `NuiSpeechStartRecognition`, ~62 frames/s. 15/12 « Xbox » ✓ = no 3/0x0009 stored (default English; FR stored from 19/12).
 - User: Console Settings → Language and Locale → English AND United States / Canada / United Kingdom (English + France still rejected); whole UI turns English.
 - French voice ✗ without a later Dashboard's model + grammars (dashnui already knows enum 5 = 1036 `speech\fr-fr\ai031036`, table `9E7351C0`). French UI + English commands = override of `sub_9241BC68`, ? grammar vs French labels, not decided.
+- Deck 26/12 voice ✗ (user), not the accent: FR until 13:51 (no speech), then English + France (rejected), then + United States 13:52:00 → `micro :` frames from 13:52:01 but « coupé (Mca 33) » on build `1feb3713`, which zeroed the raw mics too (bullet below). ✗ sensor session since `b276fcac`.
 - ? real words recognised on bench (`mic.bin` = test tone); ? real recognition with chat muted (Deck).
 - Mca 33 sender = only `XamNuiEnableChatMic` (`818C7C28`): flag 0x8 of XCONFIG 7/0x0009, persisted, reapplied at every NUI init (`sub_819D97D8`, `XamNuiIsChatMicEnabled` false). Toggled by the Kinect Guide mic button (nuihud `sub_90105330`, `NuiGuide.MuteChatMic`). Deck 26/12: pressed 11:36 → we zeroed raw mics too → voice dead at every boot (also Tuner noise calibration). Bench ✓ (flag set, `rec6mic`, peek dashnui raw ring ≠ 0, processed 0).
 
