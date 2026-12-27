@@ -220,6 +220,33 @@ inline void SwapEndian(uint8_t* data, size_t size, uint32_t endian) {
   }
 }
 
+// Copie avec SwapEndian : une seule passe, sans relire `dst` (memoire d'envoi au GPU, non mise en cache).
+inline void CopySwapEndian(uint8_t* dst, const uint8_t* src, size_t size, uint32_t endian) {
+  size_t i = 0;
+  const auto pairs = [&](auto swap) {
+    for (; i + 8 <= size; i += 8) {
+      uint64_t v;
+      std::memcpy(&v, src + i, 8);
+      v = swap(v);
+      std::memcpy(dst + i, &v, 8);
+    }
+  };
+  switch (endian) {
+    case 0: std::memcpy(dst, src, size); return;
+    case 1: pairs([](uint64_t v) { return ((v & 0x00FF00FF00FF00FFull) << 8) | ((v >> 8) & 0x00FF00FF00FF00FFull); }); break;
+    case 2: pairs([](uint64_t v) { v = __builtin_bswap64(v); return (v << 32) | (v >> 32); }); break;
+    default: break;  // 3 : reste ci-dessous
+  }
+  if (i == size) return;
+  uint8_t rest[256];
+  for (; i < size; i += sizeof(rest)) {
+    const size_t n = std::min(sizeof(rest), size - i);
+    std::memcpy(rest, src + i, n);
+    SwapEndian(rest, n, endian);
+    std::memcpy(dst + i, rest, n);
+  }
+}
+
 // Texture fetch constant (6 dwords, xe_gpu_texture_fetch_t in the runtime).
 struct TextureFetch {
   bool valid;         // type == texture

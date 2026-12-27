@@ -1044,21 +1044,30 @@ uint32_t Renderer::StreamSize(const DrawCall& call, uint32_t address, uint32_t s
   return uint32_t(std::min<uint64_t>(size, uint64_t(drawn_vertices_) * stride + margin));
 }
 
-const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
-                                             const std::function<void(uint8_t*)>& convert, bool part) {
+Renderer::GuestRange Renderer::GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout, uint32_t endian, bool plain,
+                                              const std::function<void(uint8_t*)>& convert, bool part) {
   const uint64_t key = XXH3_64bits_withSeed(&address, 4, layout ^ uint64_t(size) << 32);
-  GuestBuffer& cached = guest_buffers_[key];
+  BufferLookup& lookup = buffer_lookup_[key & (buffer_lookup_.size() - 1)];
+  if (!lookup.buffer || lookup.key != key) lookup = {key, &guest_buffers_[key]};
+  GuestBuffer& cached = *lookup.buffer;
+  const bool new_frame = cached.last_used != frame_number_;
   cached.last_used = frame_number_;
-  if (cached.buffer && !(watcher_ && watcher_->Dirty(address, size, cached.watch_stamp))) {
-    static const bool verify = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
-    if (verify) {
-      const uint64_t hash = XXH3_64bits(physical_ + address, size);
-      if (hash != cached.content_hash) {
-        fprintf(stderr, "STALE buffer %08X size %X stamp %u\n", address, size, cached.watch_stamp);
-        cached.content_hash = hash;
+  const bool known = cached.buffer || cached.stream_frame;
+  const bool dirty = known && watcher_ && watcher_->Dirty(address, size, cached.watch_stamp);
+  if (known && !dirty) {
+    if (cached.buffer) {
+      static const bool verify = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
+      if (verify) {
+        const uint64_t hash = XXH3_64bits(physical_ + address, size);
+        if (hash != cached.content_hash) {
+          fprintf(stderr, "STALE buffer %08X size %X stamp %u\n", address, size, cached.watch_stamp);
+          cached.content_hash = hash;
+        }
       }
+      return {cached.buffer.get(), 0, 0};
     }
-    return cached.buffer.get();
+    if (cached.stream_frame == frame_number_) return {cached.stream, cached.stream_offset, cached.stream_address};
+    if (new_frame) ++cached.steady_frames;
   }
   struct BufferTimer {
     Renderer* renderer;
@@ -1069,39 +1078,62 @@ const RenderBuffer* Renderer::GetGuestBuffer(uint32_t address, uint32_t size, ui
       renderer->buffer_frame_ms_ += ms;
     }
   } buffer_timer{this};
-  if (cached.buffer) {
-    // A write nearby or of the same data (pages are watched as a whole): keep it.
-    // Watched again before the hash: a write in between would be lost.
-    const uint32_t stamp = watcher_->Watch(address, size);
-    const uint64_t hash = XXH3_64bits(physical_ + address, size);
-    if (hash == cached.content_hash) {
-      cached.watch_stamp = stamp;
-      return cached.buffer.get();
+  // Converted in cached memory: reading the mapped buffer back is uncached, and
+  // that alone took 5 ms a frame on the Deck.
+  const auto fill = [&](uint8_t* data) {
+    if (plain) {
+      xenos::CopySwapEndian(data, physical_ + address, size, endian);
+      return;
     }
-    // Written to by the game: the frame may still use the old copy.
-    retired_buffers_.push_back(std::move(cached.buffer));
-    ++stats_["buffers re-uploaded"];
-    ++cached.rewrites;
-  } else {
+    convert_buffer_.assign(physical_ + address, physical_ + address + size);
+    convert(convert_buffer_.data());
+    std::memcpy(data, convert_buffer_.data(), size);
+  };
+  bool hashed = false;
+  if (dirty) {
+    cached.steady_frames = 0;
+    // A write nearby or of the same data (pages are watched as a whole): keep it.
+    // Watched again before the contents are read: a write in between would be lost.
+    cached.watch_stamp = watcher_->Watch(address, size);
+    if (cached.buffer) {
+      const uint64_t hash = XXH3_64bits(physical_ + address, size);
+      if (hash == cached.content_hash) return {cached.buffer.get(), 0, 0};
+      cached.content_hash = hash;
+      hashed = true;
+      // Written to by the game: the frame may still use the old copy.
+      retired_buffers_.push_back(std::move(cached.buffer));
+      ++stats_["buffers re-uploaded"];
+      ++cached.rewrites;
+    }
+  } else if (!known) {
     ++stats_["buffers"];
     cached.address = address;
     cached.size = size;
     cached.part = part;
     guest_buffer_bytes_ += size;
+    if (watcher_) cached.watch_stamp = watcher_->Watch(address, size);
+  }
+  static const bool streaming = [] { const char* e = getenv("DASH_NGPU_STREAM"); return !e || e[0] != '0'; }();
+  if (streaming && cached.rewrites >= kStreamRewrites && cached.steady_frames < kSteadyFrames) {
+    // Rewritten again and again (dynamic vertices, bone palettes): a copy in the frame's upload memory is cheaper than a new buffer.
+    const uint64_t at = Allocate(nullptr, std::max(size, 4u), 16);  // may move to another upload buffer
+    fill(upload_memory_ + at);
+    cached.stream = upload_;
+    cached.stream_offset = at;
+    cached.stream_address = upload_address_ + at;
+    cached.stream_frame = frame_number_;
+    ++stats_["buffers streamed"];
+    return {cached.stream, cached.stream_offset, cached.stream_address};
   }
   NoteCreated('b', address, size, size);
-  if (watcher_) cached.watch_stamp = watcher_->Watch(address, size);
-  cached.content_hash = XXH3_64bits(physical_ + address, size);
+  if (!hashed) cached.content_hash = XXH3_64bits(physical_ + address, size);
+  cached.stream_frame = 0;
+  cached.steady_frames = 0;
   cached.buffer = device_->createBuffer(
       RenderBufferDesc::UploadBuffer(std::max(size, 4u), RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
-  // Converted in cached memory: reading the mapped buffer back is uncached, and
-  // that alone took 5 ms a frame on the Deck.
-  convert_buffer_.assign(physical_ + address, physical_ + address + size);
-  convert(convert_buffer_.data());
-  uint8_t* data = static_cast<uint8_t*>(cached.buffer->map());
-  std::memcpy(data, convert_buffer_.data(), size);
+  fill(static_cast<uint8_t*>(cached.buffer->map()));
   cached.buffer->unmap();
-  return cached.buffer.get();
+  return {cached.buffer.get(), 0, 0};
 }
 
 void Renderer::TrimGuestCaches() {
@@ -1111,7 +1143,9 @@ void Renderer::TrimGuestCaches() {
   if (!urgent && frame_number_ % 60) return;
   const uint64_t part_frames = 300, frames = urgent ? 8 : 120;
   const auto dropBuffer = [&](auto it) {
-    if (it->second.buffer) guest_buffer_bytes_ -= it->second.size, retired_buffers_.push_back(std::move(it->second.buffer));
+    if (it->second.buffer) retired_buffers_.push_back(std::move(it->second.buffer));
+    guest_buffer_bytes_ -= it->second.size;  // counted once, buffer or stream
+    std::fill(buffer_lookup_.begin(), buffer_lookup_.end(), BufferLookup{});
     return guest_buffers_.erase(it);
   };
   for (auto it = guest_buffers_.begin(); it != guest_buffers_.end();)
@@ -1173,17 +1207,8 @@ void Renderer::LogMemory() {
 
 uint64_t Renderer::GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian, bool part) {
   constexpr uint64_t kLayout = 0x7665727465786964ull;  // no input slot's layout
-  const auto swap = [&](uint8_t* data) { xenos::SwapEndian(data, size, endian); };
-  // Rewritten again and again (bone palettes): a copy in the frame's upload memory is cheaper than a new buffer.
-  const uint64_t key = XXH3_64bits_withSeed(&address, 4, (kLayout ^ endian) ^ uint64_t(size) << 32);
-  if (const auto it = guest_buffers_.find(key); it != guest_buffers_.end() && it->second.rewrites >= 3) {
-    convert_buffer_.assign(physical_ + address, physical_ + address + size);
-    swap(convert_buffer_.data());
-    const uint64_t at = Allocate(convert_buffer_.data(), size, 16);  // may move to another upload buffer
-    return upload_address_ + at;
-  }
-  const RenderBuffer* buffer = GetGuestBuffer(address, size, kLayout ^ endian, swap, part);
-  return buffer ? buffer->getDeviceAddress() : 0;
+  const GuestRange range = GetGuestBuffer(address, size, kLayout ^ endian, endian, true, {}, part);
+  return range.address ? range.address : range.buffer ? range.buffer->getDeviceAddress() + range.offset : 0;
 }
 
 uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
@@ -3595,9 +3620,10 @@ void Renderer::Draw(const DrawCall& call) {
     const uint32_t address = fetch.address & 0x1FFFFFFF;
     const uint32_t size = StreamSize(call, address, fetch.size, stride);
     const auto fill = [&](uint8_t* data) { convert(data, size, fetch.endian); };
-    const RenderBuffer* buffer =
-        GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, std::ref(fill), size != fetch.size);
-    vertexViews.push_back({buffer, size});
+    const bool plain = narrowed[slot].empty() && packed[slot].empty() && halfSwaps[slot].empty();
+    const GuestRange range =
+        GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, fetch.endian, plain, std::ref(fill), size != fetch.size);
+    vertexViews.push_back({RenderBufferReference(range.buffer, range.offset), size});
   }
 
   // Textures (resolved ones by address first) and samplers.
@@ -4447,19 +4473,18 @@ void Renderer::Draw(const DrawCall& call) {
       ++stats_["draws (indexed quad list)"];
     }
   } else if (call.indices_size) {
-    const auto fill =[&](uint8_t* data) { xenos::SwapEndian(data, call.indices_size, call.indices_32bit ? 2 : 1); };
     const RenderFormat indexFormat = call.indices_32bit ? RenderFormat::R32_UINT : RenderFormat::R16_UINT;
     RenderIndexBufferView view;
     if (call.inline_indices) {
       // User memory indices: converted at every draw into the frame's upload buffer.
       convert_buffer_.assign(call.inline_indices, call.inline_indices + call.indices_size);
-      fill(convert_buffer_.data());
+      xenos::SwapEndian(convert_buffer_.data(), call.indices_size, call.indices_32bit ? 2 : 1);
       const uint64_t at = Allocate(convert_buffer_.data(), call.indices_size, 16);
       view = RenderIndexBufferView{upload_->at(at), call.indices_size, indexFormat};
     } else {
-      const RenderBuffer* buffer =
-          GetGuestBuffer(call.indices_address, call.indices_size, call.indices_32bit ? 2 : 1, std::ref(fill));
-      view = RenderIndexBufferView{buffer, call.indices_size, indexFormat};
+      const uint32_t endian = call.indices_32bit ? 2 : 1;
+      const GuestRange range = GetGuestBuffer(call.indices_address, call.indices_size, endian, endian, true, {});
+      view = RenderIndexBufferView{RenderBufferReference(range.buffer, range.offset), call.indices_size, indexFormat};
     }
     commands_->setIndexBuffer(&view);
     commands_->drawIndexedInstanced(call.count, 1, call.start, int32_t(call.base_vertex), 0);

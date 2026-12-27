@@ -1152,12 +1152,15 @@ struct LateExport {
   std::vector<uint8_t> before;   // pages des flux avant les dessins
 };
 std::vector<LateExport> g_late_exports;   // fil de rendu
+// Tampons `before` rendus par CopyLateExports : un vecteur neuf par suite de dessins agrandi page a page coutait 30 000 fautes de page par
+// seconde (Trials HD, 23 % du coeur du fil de rendu dans le noyau).
+std::vector<std::vector<uint8_t>> g_spare_before;   // fil de rendu
 
 void CopyLateExports() {
   const uint64_t now = g_renderer->frame_serial();
   uint64_t copied = 0;
   bool done = false;
-  std::erase_if(g_late_exports, [&](const LateExport& late) {
+  std::erase_if(g_late_exports, [&](LateExport& late) {
     if (late.frame >= now) return false;   // image en cours : pas encore soumise
     if (late.frame + 1 == now) g_renderer->WaitPreviousExports();
     size_t at = 0;
@@ -1174,6 +1177,7 @@ void CopyLateExports() {
         if (g_watcher) g_watcher->Written(a, 4096);
       }
     }
+    if (g_spare_before.size() < 8) g_spare_before.push_back(std::move(late.before));
     return done = true;
   });
   if (!done) return;
@@ -1207,6 +1211,10 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         if (call.late_exports && !streams.empty()) {
           const bool first = batch.streams.empty();
           if (first) CopyLateExports();
+          if (first && batch.before.capacity() == 0 && !g_spare_before.empty()) {
+            batch.before = std::move(g_spare_before.back());
+            g_spare_before.pop_back();
+          }
           ExportBefore(call.draw.state, streams, first, &batch.before);
           g_renderer->Draw(call.draw);
           batch.streams = std::move(streams);

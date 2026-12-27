@@ -32,6 +32,7 @@
 #include "constant_extent.h"
 #include "profile.h"
 #include "shader_provider.h"
+#include "stats.h"
 #include "xenos_decode.h"
 
 
@@ -277,7 +278,7 @@ class Renderer {
   }
 
   // Why draws or textures were skipped, and counts, for reports.
-  const std::map<std::string, uint32_t>& stats() const { return stats_; }
+  std::map<std::string, uint32_t> stats() const { return stats_.All(); }
   // Where the renderer thread's time goes, for the pacing log.
   struct Timings {
     double gpu_wait_ms = 0.0, texture_ms = 0.0, buffer_ms = 0.0, submit_ms = 0.0, worst_texture_frame_ms = 0.0,
@@ -371,11 +372,17 @@ class Renderer {
   uint64_t resolve_serial_ = 0;
   bool depth_fetched_ = false;  // a k_24_8 / k_24_8_FLOAT fetch was seen: D3D depth resolves also keep a float copy
   bool serve_query_ = false;  // ServesFromResolved en cours (diagnostic)
+  // Converted guest memory: `buffer` + `offset`, or its device address.
+  struct GuestRange {
+    const plume::RenderBuffer* buffer = nullptr;
+    uint64_t offset = 0, address = 0;
+  };
   // A guest vertex or index buffer converted to host order by `convert`.
   // Device address of a guest buffer in host order, for the shader to read (computed vertex indices); 0: none.
   uint64_t GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian, bool part);
-  const plume::RenderBuffer* GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout,
-                                            const std::function<void(uint8_t*)>& convert, bool part = false);
+  // `plain`: `convert` only swaps bytes, as `endian` says (copied straight to its place).
+  GuestRange GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout, uint32_t endian, bool plain,
+                            const std::function<void(uint8_t*)>& convert, bool part = false);
   // Bytes of a vertex stream the draw needs. A fetch constant runs to the end of its buffer: streams packed in one buffer (Crackdown: 5.7 MB
   // shared by every dynamic draw, each at its own offset) all have the same end, and copying each up to there took 768 MB a second.
   // Only buffers seen from several offsets are cut to what the draw can read; the others are copied whole, once for every draw.
@@ -436,13 +443,25 @@ class Renderer {
     uint32_t address = 0, size = 0;
     uint64_t last_used = 0;  // frame
     bool part = false;       // only the vertices one draw could read (StreamSize)
+    // Rewritten again and again (rewrites >= kStreamRewrites): a converted copy per frame in the upload memory instead of a buffer.
+    const plume::RenderBuffer* stream = nullptr;
+    uint64_t stream_offset = 0, stream_address = 0;
+    uint64_t stream_frame = 0;   // frame of that copy
+    uint32_t steady_frames = 0;  // frames in a row without a write: back to a buffer
   };
+  static constexpr uint32_t kStreamRewrites = 3, kSteadyFrames = 16;
 
   plume::RenderDevice* device_ = nullptr;
   WriteWatcher* watcher_ = nullptr;
   ShaderProvider* shader_provider_ = nullptr;
   Profile profile_;
   std::unordered_map<uint64_t, GuestBuffer> guest_buffers_;
+  // Direct-mapped front of guest_buffers_ (several lookups a draw); emptied when an entry is erased.
+  struct BufferLookup {
+    uint64_t key = 0;
+    GuestBuffer* buffer = nullptr;
+  };
+  std::vector<BufferLookup> buffer_lookup_ = std::vector<BufferLookup>(4096);
   // Copies of guest memory (buffers, textures) are kept until written to; a title that streams its world leaves them behind at addresses
   // it no longer draws from. Past the budget (DASH_NGPU_CACHE_MB), the ones unused for the longest time go. Called between two frames.
   void TrimGuestCaches();
@@ -577,7 +596,7 @@ class Renderer {
   // overlapping EDRAM ranges share memory on the GPU but not here.
   std::vector<const Texture*> edram_owners_ = std::vector<const Texture*>(2048);
   bool main_layout_bound_ = false;
-  std::map<std::string, uint32_t> stats_;
+  Stats stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
   std::vector<uint8_t> convert_buffer_;
   std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
