@@ -164,6 +164,18 @@ class Renderer {
   // following draws composite over (media player video under the guest's controls).
   void SetBackdrop(const uint32_t* rgba, uint32_t width, uint32_t height);
   void Resolve(const ResolveCall& call);
+  // Requetes d'occlusion : `key` designe la requete ouverte, `id` la reponse attendue. Tous les dessins emis entre les deux appels comptent. Un
+  // dessin que le moteur n'a pas pu emettre, une requete sans dessin ou a cheval sur deux images : reponse « visible ».
+  void BeginOcclusionQuery(uint32_t key);
+  void EndOcclusionQuery(uint32_t key, uint64_t id);
+  struct OcclusionResult {
+    uint64_t id;
+    uint32_t samples;   // echantillons de l'EDRAM ayant passe le test de profondeur
+  };
+  // Reponses des images que le GPU a terminees, sans attente (fil de rendu, hors BeginFrame..EndFrame).
+  void TakeOcclusionResults(std::vector<OcclusionResult>& out);
+  bool occlusion_pending() const { return !occlusion_[0].spans.empty() || !occlusion_[1].spans.empty(); }
+
   // Submits the frame and waits for it. With a front buffer address, also
   // packs that resolved texture as A2B10G10R10 for presented().
   void EndFrame(uint32_t present_address = 0);
@@ -527,6 +539,25 @@ class Renderer {
     GpuProfScope(Renderer* renderer, uint64_t label) : r(renderer) { if (r->gpuprof_on_) r->GpuProfBegin(label); }
     ~GpuProfScope() { if (r->gpuprof_on_) r->GpuProfEnd(); }
   };
+  // Requetes d'occlusion : une requete Vulkan par dessin (une requete ne traverse pas une passe de rendu), sommees par `Span`.
+  struct Occlusion {
+    void* pool = nullptr;  // VkQueryPool
+    struct Segment { float scale_x, scale_y; uint32_t msaa; };
+    std::vector<Segment> segments;  // une par requete Vulkan employee
+    struct Span { uint64_t id; uint32_t first, end; };
+    std::vector<Span> spans;
+  };
+  static_assert(kFramesInFlight == 2);
+  Occlusion occlusion_[kFramesInFlight];
+  struct OpenOcclusion {
+    uint32_t key, first;
+    uint64_t requested, emitted;  // dessins demandes et emis au debut : un ecart = un dessin perdu
+  };
+  std::vector<OpenOcclusion> occlusion_open_;
+  std::vector<OcclusionResult> occlusion_ready_;
+  uint64_t draws_requested_ = 0, draws_emitted_ = 0;
+  bool occlusion_full_ = false, occlusion_precise_ = false;
+  void ReadOcclusion(uint32_t slot);
   // Tampon de relecture de ReadHostTexture, reutilise tant que la taille ne change pas (WaitIdle avant chaque relecture : jamais en vol).
   std::unique_ptr<plume::RenderBuffer> host_readback_;
   uint64_t host_readback_size_ = 0;

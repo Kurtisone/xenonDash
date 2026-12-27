@@ -10,6 +10,7 @@
 #include <bit>
 #include <optional>
 #include "renderer.h"
+#include "occlusion.h"
 
 #include "stat_clock.h"
 
@@ -676,6 +677,81 @@ void Renderer::GpuProfCollect(uint32_t slot) {
   }
 }
 
+static constexpr uint32_t kOcclusionQueries = 8192;
+
+void Renderer::BeginOcclusionQuery(uint32_t key) {
+  std::erase_if(occlusion_open_, [&](const OpenOcclusion& o) { return o.key == key; });
+  Occlusion& o = occlusion_[frame_];
+  if (!o.pool) {
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_OCCLUSION;
+    info.queryCount = kOcclusionQueries;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    if (vkCreateQueryPool(static_cast<VulkanDevice*>(device_)->vk, &info, nullptr, &pool) != VK_SUCCESS) return;
+    o.pool = pool;
+    VkPhysicalDeviceFeatures features{};
+    vkGetPhysicalDeviceFeatures(static_cast<VulkanDevice*>(device_)->physicalDevice, &features);
+    occlusion_precise_ = features.occlusionQueryPrecise;   // plume active tout ce que le pilote propose
+    auto* list = static_cast<VulkanCommandList*>(commands_);
+    list->endActiveRenderPass();   // une remise a zero ne s'enregistre pas dans une passe ; le dessin suivant la rouvre
+    vkCmdResetQueryPool(list->vk, pool, 0, kOcclusionQueries);
+  }
+  occlusion_open_.push_back({key, uint32_t(o.segments.size()), draws_requested_, draws_emitted_});
+}
+
+void Renderer::EndOcclusionQuery(uint32_t key, uint64_t id) {
+  const auto it = std::find_if(occlusion_open_.begin(), occlusion_open_.end(), [&](const OpenOcclusion& o) { return o.key == key; });
+  ++stats_["occlusion queries"];
+  if (it == occlusion_open_.end()) {
+    ++stats_["occlusion queries answered visible (no start in this frame)"];
+    occlusion_ready_.push_back({id, ngpu_core::occlusion::kVisible});
+    return;
+  }
+  const OpenOcclusion open = *it;
+  occlusion_open_.erase(it);
+  Occlusion& o = occlusion_[frame_];
+  const uint64_t requested = draws_requested_ - open.requested, emitted = draws_emitted_ - open.emitted;
+  if (occlusion_full_ || !requested || requested != emitted) {
+    ++stats_[occlusion_full_ ? "occlusion queries answered visible (pool full)"
+             : requested     ? "occlusion queries answered visible (a draw was not emitted)"
+                             : "occlusion queries answered visible (no draw)"];
+    occlusion_ready_.push_back({id, ngpu_core::occlusion::kVisible});
+    return;
+  }
+  o.spans.push_back({id, open.first, uint32_t(o.segments.size())});
+}
+
+// L'image `slot` est terminee.
+void Renderer::ReadOcclusion(uint32_t slot) {
+  Occlusion& o = occlusion_[slot];
+  if (o.spans.empty()) return;
+  std::vector<uint64_t> counts(o.segments.size());
+  const bool read = !counts.empty() && vkGetQueryPoolResults(static_cast<VulkanDevice*>(device_)->vk, static_cast<VkQueryPool>(o.pool), 0,
+                                                             uint32_t(counts.size()), counts.size() * 8, counts.data(), 8,
+                                                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+  for (const Occlusion::Span& span : o.spans) {
+    double samples = read ? 0.0 : ngpu_core::occlusion::kVisible;
+    for (uint32_t i = span.first; read && i < span.end; ++i)
+      samples += ngpu_core::occlusion::GuestSamples(counts[i], o.segments[i].scale_x, o.segments[i].scale_y, o.segments[i].msaa);
+    if (samples == 0.0) ++stats_["occlusion queries without a visible sample"];
+    occlusion_ready_.push_back({span.id, uint32_t(std::min(samples, 2147483647.0))});
+  }
+  o.spans.clear();
+}
+
+void Renderer::TakeOcclusionResults(std::vector<OcclusionResult>& out) {
+  for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+    if (occlusion_[slot].spans.empty()) continue;
+    // Terminee et deja attendue (WaitFrame), ou soumise et sa barriere levee. Jamais avant : la remise a zero est une commande de l'image.
+    if (frames_[slot].pending &&
+        vkGetFenceStatus(static_cast<VulkanDevice*>(device_)->vk, static_cast<VulkanCommandFence*>(frames_[slot].fence.get())->vk) != VK_SUCCESS)
+      continue;
+    ReadOcclusion(slot);
+  }
+  out.insert(out.end(), occlusion_ready_.begin(), occlusion_ready_.end());
+  occlusion_ready_.clear();
+}
+
 void Renderer::BeginFrame() {
   ++frame_number_;
   if (const char* trigger = std::getenv("DASH_NGPU_RESOLVEDUMP_FILE"); trigger && ::unlink(trigger) == 0) {  // diagnostic
@@ -712,6 +788,13 @@ void Renderer::BeginFrame() {
     gpuprof_on_ = true;
     GpuProfCollect(frame_);
   }
+  if (Occlusion& o = occlusion_[frame_]; o.pool) {
+    ReadOcclusion(frame_);
+    if (!o.segments.empty()) vkCmdResetQueryPool(static_cast<VulkanCommandList*>(commands_)->vk, static_cast<VkQueryPool>(o.pool), 0, uint32_t(o.segments.size()));
+    o.segments.clear();
+  }
+  occlusion_full_ = false;
+  occlusion_open_.clear();   // ouverte dans l'image d'avant : sa fin repondra « visible »
   current_targets_ = {};
   main_layout_bound_ = false;
 }
@@ -3147,6 +3230,7 @@ void Renderer::FlushClears() {
 }
 
 void Renderer::Draw(const DrawCall& call) {
+  ++draws_requested_;
   FlushClears();
   if (profile_.split_draws && ++draws_since_submit_ > profile_.split_draws) SubmitPart();
   GpuProfScope gpuprof(this, (call.vs_key & 0x7FFFFFFF) << 32 | uint32_t(call.ps_key));
@@ -4463,6 +4547,24 @@ void Renderer::Draw(const DrawCall& call) {
     ++stats_["draws with a constant blend factor"];
   }
   commands_->setVertexBuffers(0, vertexViews.data(), uint32_t(vertexViews.size()), inputSlots.data());
+  // Requete d'occlusion ouverte : la passe de rendu d'abord (debut et fin d'une requete y restent), puis une requete autour du seul dessin.
+  const auto counted = [&](auto&& draw) {
+    Occlusion& o = occlusion_[frame_];
+    const bool count = !occlusion_open_.empty() && o.segments.size() < kOcclusionQueries;
+    if (!occlusion_open_.empty() && !count) occlusion_full_ = true;
+    auto* list = static_cast<VulkanCommandList*>(commands_);
+    const uint32_t index = uint32_t(o.segments.size());
+    if (count) {
+      list->checkActiveRenderPass();
+      vkCmdBeginQuery(list->vk, static_cast<VkQueryPool>(o.pool), index, occlusion_precise_ ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    }
+    draw();
+    if (count) {
+      vkCmdEndQuery(list->vk, static_cast<VkQueryPool>(o.pool), index);
+      o.segments.push_back({color.scale_x, color.scale, (state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3});
+    }
+    ++draws_emitted_;
+  };
   if (quads && call.indices_size) {
     // Liste de quads indexee : indices invites (gros-boutistes) developpes ici en deux triangles par quad.
     const uint32_t width = call.indices_32bit ? 4 : 2;
@@ -4485,7 +4587,7 @@ void Renderer::Draw(const DrawCall& call) {
       const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
       RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
       commands_->setIndexBuffer(&view);
-      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, int32_t(call.base_vertex), 0);
+      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, int32_t(call.base_vertex), 0); });
       ++stats_["draws (indexed quad list)"];
     }
   } else if (call.indices_size) {
@@ -4503,7 +4605,7 @@ void Renderer::Draw(const DrawCall& call) {
       view = RenderIndexBufferView{RenderBufferReference(range.buffer, range.offset), call.indices_size, indexFormat};
     }
     commands_->setIndexBuffer(&view);
-    commands_->drawIndexedInstanced(call.count, 1, call.start, int32_t(call.base_vertex), 0);
+    counted([&] { commands_->drawIndexedInstanced(call.count, 1, call.start, int32_t(call.base_vertex), 0); });
   } else if (rects) {
     const uint32_t rectCount = std::min<uint32_t>(call.count / 3, 16383);
     std::vector<uint16_t> indices;
@@ -4515,7 +4617,7 @@ void Renderer::Draw(const DrawCall& call) {
       const uint64_t at = Allocate(indices.data(), indices.size() * 2, 16);
       RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 2), RenderFormat::R16_UINT};
       commands_->setIndexBuffer(&view);
-      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0);
+      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0); });
     }
   } else if (quads) {
     const uint32_t quadCount = call.count / 4;
@@ -4529,10 +4631,10 @@ void Renderer::Draw(const DrawCall& call) {
       const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
       RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
       commands_->setIndexBuffer(&view);
-      commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0);
+      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0); });
     }
   } else {
-    commands_->drawInstanced(call.count, 1, call.start, 0);
+    counted([&] { commands_->drawInstanced(call.count, 1, call.start, 0); });
   }
   ++stats_["draws"];
 }

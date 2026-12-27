@@ -153,7 +153,7 @@ struct PendingConstants {
 
 // ---- enregistrement de l'image, par peripherique ----
 struct DeferredCall {
-  enum class Kind { kDraw, kClear, kResolve } kind;
+  enum class Kind { kDraw, kClear, kResolve, kQueryBegin, kQueryEnd } kind;
   size_t state;  // decalage de l'ombre dans l'arene de l'image
   ng::DrawCall draw;
   ng::ClearCall clear;
@@ -165,6 +165,8 @@ struct DeferredCall {
   uint32_t resolve_endian = 2;    // Resolve : endianness de la texture de destination (constante de fetch, bits 6-7 du mot 1)
   uint32_t lr = 0;                // adresse de retour invitee de l'appel (diagnostic)
   bool exports_memory = false;    // dessin dont un shader ecrit eA (memexport)
+  uint32_t query = 0;             // requete d'occlusion : objet D3DQuery
+  uint64_t query_id = 0;          // ... et reponse attendue (query_front.cpp)
   bool late_exports = false;      // ... par le D3D : resultats recopies en memoire invitee a l'image suivante (RenderDeferredCalls)
 };
 struct Frame {
@@ -1198,6 +1200,14 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
     batch = {};
   };
   for (DeferredCall& call : frame.calls) {
+    if (call.kind == DeferredCall::Kind::kQueryBegin) {
+      g_renderer->BeginOcclusionQuery(call.query);
+      continue;
+    }
+    if (call.kind == DeferredCall::Kind::kQueryEnd) {
+      g_renderer->EndOcclusionQuery(call.query, call.query_id);
+      continue;
+    }
     const xenos::DeviceState state{frame.arena.data() + call.state};
     std::vector<ExportStream> streams;
     if (call.kind == DeferredCall::Kind::kDraw && call.exports_memory && ExportsEnabled()) streams = ExportStreams(state);
@@ -1246,6 +1256,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
           QueueD3dReadback(call, state);
         }
         break;
+      default: break;   // requetes : traitees plus haut
     }
   }
   seal();
@@ -1368,6 +1379,15 @@ void ForgetNuiWritten() {
   if (!written.empty()) g_renderer->GuestMemoryWritten();
 }
 
+// Reponses des requetes d'occlusion finies par le GPU. `idle` : le fil de rendu n'a rien d'autre a faire (delais des requetes jamais confiees).
+void AnswerQueries(bool idle) {
+  static std::vector<ng::Renderer::OcclusionResult> results;   // fil de rendu
+  results.clear();
+  g_renderer->TakeOcclusionResults(results);
+  for (const auto& r : results) XdFrontQueryAnswer(r.id, r.samples);
+  if (idle && !g_renderer->occlusion_pending()) XdFrontQueryTimeouts();
+}
+
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
   ForgetNuiWritten();
@@ -1378,6 +1398,7 @@ void RenderFrame(Frame& frame) {
   RenderDeferredCalls(frame);
   const auto t1 = std::chrono::steady_clock::now();
   g_renderer->EndFrame(frame.front_buffer);
+  AnswerQueries(false);
   FlushResolveReadbacks();
   ++g_readback_serial;
   const auto t2 = std::chrono::steady_clock::now();
@@ -1438,7 +1459,19 @@ void RendererThread() {
     {
       const auto wait_start = std::chrono::steady_clock::now();
       std::unique_lock<std::mutex> lock(g_queue_mutex);
-      g_queue_cv.wait(lock, [] { return g_queued.has_value() || !g_nui_jobs.empty(); });
+      const auto work = [] { return g_queued.has_value() || !g_nui_jobs.empty(); };
+      // Requetes d'occlusion : le jeu attend leurs reponses sans rien confier (GetData en boucle). Sans travail, elles sont relevees ici.
+      while (!work()) {
+        const auto pause = XdFrontQueryPause(g_renderer->occlusion_pending());
+        if (pause.count() == 0) {
+          g_queue_cv.wait(lock, [&] { return work() || XdFrontQueryPause(false).count() != 0; });
+          continue;
+        }
+        if (g_queue_cv.wait_for(lock, pause, work)) break;
+        lock.unlock();
+        AnswerQueries(true);
+        lock.lock();
+      }
       if (g_diag_on) g_diag.wait_ms += MsSince(wait_start);
       // Une image deja confiee passe d'abord : elle porte le travail NUI plus ancien (Frame::before).
       if (g_queued) {
@@ -1972,7 +2005,7 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
       static size_t last_calls = size_t(-1);
       if (rec.recording.calls.size() != last_calls && swaps++ < 3000) {
         last_calls = rec.recording.calls.size();
-        size_t kinds[3] = {};
+        size_t kinds[5] = {};
         for (const DeferredCall& recorded : rec.recording.calls) ++kinds[size_t(recorded.kind)];
         RTLOG_INFO("native_gpu trace: swap {} : {} calls recorded ({} draws, {} clears, {} resolves), device {:08X}, front buffer {:08X}",
                     swaps, rec.recording.calls.size(), kinds[0], kinds[1], kinds[2], device, rec.recording.front_buffer);
@@ -2027,6 +2060,27 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
 // Ce rendu synchrone (attente du GPU + relecture CPU de chaque Resolve) ne sert qu'a la NUI. Un jeu sans NUI qui insere un rappel
 // sur son peripherique d'affichage (signal de fin de tuilage, a chaque image) garde son travail dans l'image en cours : ses petits
 // Resolve sont relus sans attente (QueueD3dReadback).
+// D3DQuery::Issue : la borne prend sa place parmi les dessins. Faux si rien n'enregistre ce peripherique.
+bool XdFrontRecordQuery(uint8_t* base, uint32_t device, uint32_t query, bool begin, uint64_t id) {
+  if (!g_renderer) return false;
+  std::lock_guard<std::mutex> lock(g_rec_mutex);
+  const auto it = g_recs.find(device);
+  if (it == g_recs.end() || !it->second->swaps) return false;   // jamais emporte par un Swap : la reponse n'arriverait pas
+  g_cur = it->second.get();
+  FlushPendingConstants(base);
+  CloseInlineDraw(base);
+  DeferredCall call{begin ? DeferredCall::Kind::kQueryBegin : DeferredCall::Kind::kQueryEnd, 0, {}, {}, {}};
+  call.query = query;
+  call.query_id = id;
+  g_cur->recording.calls.push_back(call);
+  return true;
+}
+uint8_t* XdFrontPhysical(uint32_t address) { return g_memory ? g_memory->TranslatePhysical(address & 0x1FFFFFFF) : nullptr; }
+void XdFrontWakeRenderer() {
+  { std::lock_guard<std::mutex> lock(g_queue_mutex); }
+  g_queue_cv.notify_all();
+}
+
 void XdFrontCommandBufferRecording(uint32_t device, bool recording) {
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (recording) g_command_buffer_devices.insert(device);

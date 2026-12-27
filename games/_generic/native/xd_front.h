@@ -64,6 +64,16 @@ void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector
 // ---- source « flux de commandes » (pm4_reader.cpp) : etat registres GPU, pas de peripherique D3D ----
 // Vrai quand le dessin vient du lecteur PM4 : les crochets D3D (dessin, effacement, resolution, swap) n'enregistrent plus rien.
 bool XdFrontPm4Mode();
+
+// ---- requetes d'occlusion (query_front.cpp) ----
+bool XdFrontRecordQuery(uint8_t* base, uint32_t device, uint32_t query, bool begin, uint64_t id);
+uint8_t* XdFrontPhysical(uint32_t address);
+void XdFrontWakeRenderer();
+// Fil de rendu : reponse mesuree ; requetes jamais confiees depuis trop longtemps ; delai avant le prochain releve (0 : aucune requete encore vue).
+void XdFrontQueryAnswer(uint64_t id, uint32_t samples);
+void XdFrontQueryTimeouts();
+std::chrono::microseconds XdFrontQueryPause(bool on_gpu);
+
 struct Pm4Draw {
   const uint32_t* regs;        // fichier de registres du GPU (indice = registre), mots hote
   uint32_t initiator;          // VGT_DRAW_INITIATOR : type 0-5, source 6-7, 32 bits d'indices bit 11, nombre d'indices 16-31
