@@ -1206,9 +1206,14 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
     desc.anisotropyEnabled = true;
     desc.maxAnisotropy = 1u << (t.aniso_filter - 1);
   }
+  // Couleur de bordure de la fetch constant (modes 6 et 7) : 1 = blanc (cartes d'ombres : hors de la carte = eclaire), sinon noir
+  // transparent. Niveau le plus fin permis : les niveaux au-dessus ne sont pas encore charges (flux de textures).
+  desc.borderColor = t.border_color == 1 ? RenderBorderColor::OPAQUE_WHITE : RenderBorderColor::TRANSPARENT_BLACK;
+  desc.minLOD = t.mip_filter == 2 ? 0.0f : float(t.mip_min_level);
   const uint32_t fields[] = {uint32_t(desc.addressU), uint32_t(desc.addressV), uint32_t(desc.addressW),
                              uint32_t(desc.magFilter), uint32_t(desc.minFilter), uint32_t(desc.mipmapMode),
-                             uint32_t(desc.maxLOD), uint32_t(t.aniso_filter), uint32_t(int32_t(t.lod_bias * 32.0f))};
+                             uint32_t(desc.maxLOD), uint32_t(t.aniso_filter), uint32_t(int32_t(t.lod_bias * 32.0f)),
+                             uint32_t(desc.borderColor), uint32_t(desc.minLOD)};
   auto [it, inserted] = sampler_indices_.try_emplace(XXH3_64bits(fields, sizeof(fields)), 0);
   if (inserted && samplers_.size() < kSamplerHeapSize) {
     it->second = uint32_t(samplers_.size());
@@ -4149,11 +4154,17 @@ void Renderer::Draw(const DrawCall& call) {
   if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
   if (byteNormals) specConstants |= 1 << 6;          // SPEC_CONSTANT_BYTE_NORMAL
   specConstants |= (call.clip_mask & 0x3F) << 8;     // SPEC_CONSTANT_CLIP_PLANES_SHIFT
-  // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais ... 6 >=, 7 toujours). Le shader ne sait que clip(a - ref),
-  // soit >= ; toujours : aucun test (dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7).
+  // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais, 1 <, 2 ==, 3 <=, 4 >, 5 !=, 6 >=, 7 toujours = aucun test ;
+  // dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7). La fonction va au shader (xeAlphaTest) : lue comme >=,
+  // « > 0 » (grillages, feuillages, effets) laissait passer les texels transparents, qui ecrivaient la profondeur.
   const uint32_t alphaFunc = colorControl & 7;
-  if (((colorControl >> 3) & 1) && alphaFunc != 7) specConstants |= 2;  // SPEC_CONSTANT_ALPHA_TEST
-  if (call.honor_vte && ((colorControl >> 3) & 1)) ++stats_["PM4 alpha test function " + std::to_string(alphaFunc)];
+  if (((colorControl >> 3) & 1) && alphaFunc != 7) {
+    specConstants |= 2 | alphaFunc << 16;  // SPEC_CONSTANT_ALPHA_TEST, SPEC_CONSTANT_ALPHA_FUNC_SHIFT
+    static constexpr const char* kAlphaStats[7] = {"alpha test never", "alpha test <", "alpha test ==", "alpha test <=",
+                                                   "alpha test >", "alpha test !=", "alpha test >="};
+    ++stats_[kAlphaStats[alphaFunc]];
+  }
+  if ((colorControl >> 4) & 1) ++stats_["draws with alpha to mask (ignored)"];
   RenderSpecConstant spec(0, specConstants);
   desc.specConstants = &spec;
   desc.specConstantsCount = 1;
@@ -4355,13 +4366,14 @@ void Renderer::Draw(const DrawCall& call) {
   }
   // Polygon offset, or coplanar layers (decals, ground) fight in the distance.
   // Enabled per face; the game sets both alike. The offset is in depth units,
-  // and a D32F constant unit is 2^-24 at the far depths where this matters.
+  // and a D32F constant unit is 2^-24 at the far depths where this matters. The slope term is per guest pixel: a host pixel of a
+  // scaled (or sample grid) surface spans less depth, so the factor grows by the same ratio (else decals and shadows fight above 720p).
   const uint32_t mode = state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL);
   const bool front_offset = mode & (1u << 11), back_offset = mode & (1u << 12);
   if (front_offset || back_offset) {
     const uint32_t base = front_offset ? xenos::reg::PA_SU_POLY_OFFSET_FRONT_SCALE
                                        : xenos::reg::PA_SU_POLY_OFFSET_BACK_SCALE;
-    const float bias[2] = {state.RegF(base + 1) * 16777216.0f, state.RegF(base) / 16.0f};
+    const float bias[2] = {state.RegF(base + 1) * 16777216.0f, state.RegF(base) / 16.0f * std::max(depth.scale, depth.scale_x)};
     if (!has_bound_bias_ || std::memcmp(bound_bias_, bias, sizeof(bias))) {
       commands_->setDepthBias(bias[0], 0.0f, bias[1]);
       std::memcpy(bound_bias_, bias, sizeof(bias));

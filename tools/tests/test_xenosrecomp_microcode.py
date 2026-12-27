@@ -51,6 +51,13 @@ def conteneur(controle, instructions, table=None, taille_table=None):
     return struct.pack(">9I", 0x102A1100, virtuel, len(ucode), 0, decalage, 0, 0x24, 0, 0) + shader + donnees + ucode
 
 
+def tfetch(op=1, dest=0, source=1, mag=3, mini=3, niveau_calcule=1, registre=0, biais=0, denorm=0):
+    """Fetch de texture 2D s0, coordonnées r<source>.xy ; filtres à 3 = ceux de la fetch constant ; `biais` en 1/16 de niveau."""
+    m0 = op | source << 5 | dest << 12 | denorm << 25 | 0x24 << 26
+    m1 = 0o3210 | mag << 12 | mini << 14 | 3 << 16 | 7 << 18 | niveau_calcule << 28 | registre << 29
+    return m0, m1, (biais & 0x7F) << 2 | 1 << 14
+
+
 def vfetch(dest, source=0, composante=0, emplacement=0, swizzle=0o3210):
     return source << 5 | dest << 12 | 1 << 19 | emplacement << 20 | composante << 30, swizzle, 0
 
@@ -95,9 +102,9 @@ class Traducteur(unittest.TestCase):
                 texte = f.read()
         return r, texte
 
-    def corps(self, contenu):
+    def corps(self, contenu, env=None):
         """Corps de la fonction principale, une fois dxc satisfait."""
-        r, texte = self.lancer(contenu, "out.hlsl")
+        r, texte = self.lancer(contenu, "out.hlsl", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         if os.path.isfile(DXC):
             d = subprocess.run([DXC, "-T", "ps_6_0", "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
@@ -133,6 +140,38 @@ class Traducteur(unittest.TestCase):
     def test_maxa(self):
         """maxa sans destination : a0 vient de la composante w des sources (`(r1.x).w` était refusé par dxc)."""
         self.assertIn("a0 = (int)clamp(floor(r1.w + 0.5), -256.0, 255.0);", self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(MAXA)])))
+
+    # ---- lectures de texture ----
+    def lecture(self, **champs):
+        """Traduction des jeux (XENOS_RECOMP_NGPU, rendu natif)."""
+        return self.corps(conteneur([cf(EXEC_END, 1, 1) | 1 << 16], [tfetch(**champs)]), env={"XENOS_RECOMP_NGPU": "1"})
+
+    def test_niveau_de_texture(self):
+        """Niveau : celui des dérivées seulement si demandé, plus le registre, plus le biais de l'instruction."""
+        for champs, attendu in (({}, r"tfetch2D\(.*float2\(0, 0\)\)"),
+                                ({"biais": 8}, r"tfetch2DBias\(.*, 0\.0 \+ \(0\.5\), false\)"),
+                                ({"registre": 1}, r"tfetch2DBias\(.*, texLod, false\)"),
+                                ({"niveau_calcule": 0}, r"tfetch2DLevel\(.*, 0\.0, false\)"),
+                                ({"niveau_calcule": 0, "biais": -16, "denorm": 1}, r"tfetch2D(Level|Denorm)\("),
+                                ({"niveau_calcule": 0, "registre": 1}, r"tfetch2DLod\(.*, texLod, false\)")):
+            with self.subTest(**champs):
+                self.assertRegex(self.lecture(**champs), attendu)
+
+    def test_filtre_point_impose(self):
+        """mag et min à 0 dans l'instruction : lecture au centre du texel, même avec un échantillonneur linéaire."""
+        self.assertIn("tfetch2DPoint(", self.lecture(mag=0, mini=0))
+        self.assertNotIn("tfetch2DPoint(", self.lecture(mag=1, mini=1))
+
+    def test_gradients(self):
+        """getGradients : (ddx u, ddy u, ddx v, ddy v) ; supprimée, la destination gardait son ancienne valeur."""
+        self.assertIn("r0.xyzw = float4(ddx_coarse(r1.x), ddy_coarse(r1.x), ddx_coarse(r1.y), ddy_coarse(r1.y)).xyzw;", self.lecture(op=18))
+
+    def test_test_alpha(self):
+        """Le test alpha suit la fonction du jeu (masque < = >) : « > 0 » lu comme >= gardait les texels transparents."""
+        self.assertIn("xeAlphaTest(oC0.w, g_AlphaThreshold);", self.corps(conteneur([cf(EXEC_END, 1, 1)], [SORTIE])))
+        with open(COMMON, encoding="utf-8") as f:
+            commun = f.read()
+        self.assertIn("uint func = g_SpecConstants() >> SPEC_CONSTANT_ALPHA_FUNC_SHIFT;", commun)
 
     def test_kill(self):
         """kill sans masque d'écriture : les quatre composantes sont comparées."""

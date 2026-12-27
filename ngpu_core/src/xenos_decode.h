@@ -234,6 +234,7 @@ struct TextureFetch {
   uint32_t clamp[3];  // ClampMode
   uint32_t mag_filter, min_filter, mip_filter, aniso_filter;
   float lod_bias;
+  uint32_t border_color;  // 0 noir transparent, 1 blanc, 2-3 noirs YUV (modes de bordure)
   bool is_signed;     // all components signed
   uint32_t signs;     // TextureSign par composante memoire (2 bits chacune) : 0 non signe, 1 signe, 2 non signe biaise, 3 gamma
   bool is_integer;    // num_format (dword 3 bit 0) : 1 = valeurs entieres brutes, pas normalisees
@@ -288,6 +289,7 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   t.mip_max_level = (d[4] >> 6) & 0xF;
   t.packed_mips = t.dimension != 0 && ((d[5] >> 11) & 1);  // pas de queue de mips empaquetée en 1D
   t.mip_address = d[5] & 0xFFFFF000;
+  t.border_color = d[5] & 3;
   return t;
 }
 

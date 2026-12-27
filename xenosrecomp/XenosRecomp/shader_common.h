@@ -9,6 +9,9 @@
 #define SPEC_CONSTANT_BYTE_NORMAL       (1 << 6)
 // Bits 8..13: user clip planes (PA_CL_UCP_0..5) the vertex shader turns into clip distances (host: ngpu_core DrawCall::clip_mask).
 #define SPEC_CONSTANT_CLIP_PLANES_SHIFT 8
+// Bits 16..18, read with SPEC_CONSTANT_ALPHA_TEST: the guest compare function (RB_COLORCONTROL bits 0-2). Bit 0 passes alpha < reference,
+// bit 1 alpha == reference, bit 2 alpha > reference (0 never, 4 greater, 6 greater or equal).
+#define SPEC_CONSTANT_ALPHA_FUNC_SHIFT  16
 
 #ifdef UNLEASHED_RECOMP
     #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
@@ -92,6 +95,13 @@ void xeClipDistances(float4 position, out float4 distances0, out float2 distance
 uint g_SpecConstants();
 
 #endif
+
+void xeAlphaTest(float alpha, float reference)
+{
+    uint func = g_SpecConstants() >> SPEC_CONSTANT_ALPHA_FUNC_SHIFT;
+    bool pass = ((func & 1) != 0 && alpha < reference) || ((func & 2) != 0 && alpha == reference) || ((func & 4) != 0 && alpha > reference);
+    clip(pass ? 1 : -1);
+}
 
 Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);
 Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
@@ -183,6 +193,45 @@ float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, fl
     float2 uv = denormalized ? (texCoord + offset + XE_TEXEL_ROUNDING) / dimensions : texCoord + offset / dimensions;
     return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod));
 }
+
+// Coordonnee normalisee d'un fetch 2D (decalage en texels compris).
+float2 xeTexCoord2D(Texture2D<float4> texture, uint resourceDescriptorIndex, float2 texCoord, float2 offset, bool denormalized)
+{
+    float2 dimensions = xeGuestDimensions(resourceDescriptorIndex, getTexture2DDimensions(texture));
+    return denormalized ? (texCoord + offset + XE_TEXEL_ROUNDING) / dimensions : texCoord + offset / dimensions;
+}
+
+// Niveau donne par l'instruction seule (sans derivees) : borne par la texture, contrairement a tfetch2DLod.
+float4 tfetch2DLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    float2 uv = xeTexCoord2D(texture, resourceDescriptorIndex, texCoord, offset, denormalized);
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod));
+}
+
+// Filtre point impose par l'instruction : centre du texel du niveau 0 (meme resultat que le point, quel que soit l'echantillonneur).
+float4 tfetch2DPoint(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    float2 uv = xeTexCoord2D(texture, resourceDescriptorIndex, texCoord, offset, denormalized);
+    float2 size = getTexture2DDimensions(texture);
+    float2 centre = (floor(uv * size + XE_TEXEL_ROUNDING) + 0.5) / size;
+#ifdef XENOS_VERTEX_SHADER
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], centre, 0));
+#else
+    // Derivees de la coordonnee d'origine : celles du centre sautent d'un texel.
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleGrad(g_SamplerDescriptorHeap[samplerDescriptorIndex], centre, ddx(uv), ddy(uv)));
+#endif
+}
+
+#ifndef XENOS_VERTEX_SHADER
+float4 tfetch2DBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float bias, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    float2 uv = xeTexCoord2D(texture, resourceDescriptorIndex, texCoord, offset, denormalized);
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleBias(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, bias));
+}
+#endif
 
 float4 tfetch1DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {

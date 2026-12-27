@@ -350,6 +350,35 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         return;
     }
 
+    // getGradients : derivees ecran de la source, (ddx u, ddy u, ddx v, ddy v) comme le traducteur de reference ; aucune texture lue.
+    // Supprimee, la destination gardait son ancienne valeur (Kinect Adventures! : 37 pixel shaders).
+    if (ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureGradients)
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+            indent();
+            out += "{\n";
+            ++indentation;
+        }
+        const char u = SWIZZLES[instr.srcSwizzle & 0x3], v = SWIZZLES[(instr.srcSwizzle >> 2) & 0x3];
+        indent();
+        print("r{}.", instr.dstRegister);
+        printDstSwizzle(instr.dstSwizzle, false);
+        print(" = float4(ddx_coarse(r{0}.{1}), ddy_coarse(r{0}.{1}), ddx_coarse(r{0}.{2}), ddy_coarse(r{0}.{2})).", instr.srcRegister, u, v);
+        printDstSwizzle(instr.dstSwizzle, true);
+        out += ";\n";
+        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        if (instr.isPredicated)
+        {
+            --indentation;
+            indent();
+            out += "}\n";
+        }
+        return;
+    }
+
     const bool computedLod = ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureComputedLod &&
         (instr.dimension == TextureDimension::Texture1D || instr.dimension == TextureDimension::Texture2D);
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights && !computedLod)
@@ -475,11 +504,25 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     // Coordonnees en texels (UnnormalizedTextureCoords) : rendu natif ngpu en 1D/2D/3D (dashnui : indices de texel).
     const bool denormalized = instr.opcode == FetchOpcode::TextureFetch && instr.texCoordDenorm &&
         ngpuExt && instr.dimension != TextureDimension::TextureCube;
-    // Niveau explicite (useRegLod sans useCompLod : `texLod` de setTexLOD), 2D seulement ; les coordonnees en texels y sont celles du niveau lu.
-    const bool explicitLod = ngpuExt && instr.opcode == FetchOpcode::TextureFetch && instr.dimension == TextureDimension::Texture2D &&
-        instr.useRegLod && !instr.useCompLod;
+    // Niveau lu (2D), comme le traducteur de reference : niveau des derivees seulement si le fetch le demande (useCompLod, pixel shader),
+    // plus `texLod` de setTexLOD (useRegLod), plus le biais de l'instruction (lodBias, 1/16 de niveau ; celui de la fetch constant est
+    // applique par l'echantillonneur hote). Ignores : reflets et lueurs lus au mauvais mip, texel flou la ou le niveau 0 est demande.
+    const bool tex2D = ngpuExt && instr.opcode == FetchOpcode::TextureFetch && instr.dimension == TextureDimension::Texture2D;
+    const bool derivativeLod = isPixelShader && instr.useCompLod;
+    const bool explicitLod = tex2D && !derivativeLod && instr.useRegLod;   // un niveau au-dela du dernier lit zero (tfetch2DLod)
+    const bool fixedLod = tex2D && !derivativeLod && !instr.useRegLod && (isPixelShader || instr.lodBias != 0);
+    const bool biasedLod = tex2D && derivativeLod && (instr.useRegLod || instr.lodBias != 0);
+    // Filtre point impose par l'instruction (mag et min a 0 ; 3 = celui de la fetch constant) : l'echantillonneur hote suit la fetch
+    // constant, la coordonnee est donc ramenee au centre du texel (cartes d'ombres et profondeurs, sinon melangees).
+    const bool pointFetch = tex2D && !explicitLod && !biasedLod && instr.lodBias == 0 && instr.magFilter == 0 && instr.minFilter == 0;
     if (explicitLod)
         out += "Lod";
+    else if (biasedLod)
+        out += "Bias";
+    else if (pointFetch)
+        out += "Point";
+    else if (fixedLod)
+        out += "Level";
     else if (denormalized)
         out += "Denorm";
 
@@ -496,14 +539,16 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     case TextureDimension::Texture1D:  // échantillonnée comme une 2D (voir plus haut) : offset inclus
     case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
-        if (explicitLod)
+        if (explicitLod || biasedLod || fixedLod)
         {
-            // lodBias : 7 bits signes en 1/16 de niveau (le biais de la fetch constant est applique par l'echantillonneur hote)
+            const char* reg = instr.useRegLod ? "texLod" : "0.0";
             if (instr.lodBias)
-                print(", texLod + ({}), {}", float(instr.lodBias) / 16.0f, denormalized ? "true" : "false");
+                print(", {} + ({})", reg, float(instr.lodBias) / 16.0f);
             else
-                print(", texLod, {}", denormalized ? "true" : "false");
+                print(", {}", reg);
         }
+        if (explicitLod || biasedLod || fixedLod || pointFetch)
+            print(", {}", denormalized ? "true" : "false");
         break;
     case TextureDimension::TextureCube:
         out += ", cubeMapData";
@@ -2430,7 +2475,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += '{';
 
                     indent();
-                    out += "\tclip(oC0.w - g_AlphaThreshold);\n";
+                    out += "\txeAlphaTest(oC0.w, g_AlphaThreshold);\n";
 
                     indent();
                     out += "}";
