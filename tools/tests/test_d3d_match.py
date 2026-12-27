@@ -87,6 +87,13 @@ class Traits(unittest.TestCase):
         self.assertEqual((tenus, attendus), (0, 5))
 
 
+class Voisines(unittest.TestCase):
+    def test_avant_ou_apres_l_ancre(self):
+        # EndVertices (3 instructions) 16 octets avant BeginVertices (XDK 8276) ou juste apres sa fin (XDK plus anciennes)
+        ancre = {"addr": 0x82130D90, "count": 100}
+        self.assertEqual(m.neighbours_of(ancre, 3), (0x82130D90 + 400, 0x82130D80))
+
+
 class Vote(unittest.TestCase):
     def test_trois_voix_voisines(self):
         voisins = [("f", 0x2F00, -8), ("f", 0x2F04, -8), ("f", 0x2F08, -8), ("autre", 0x2F00, 64)]

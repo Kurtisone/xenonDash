@@ -394,6 +394,8 @@ class Renderer {
   bool msaa_grid_ = false;  // PM4 : 4x MSAA = grille d'echantillons (MsaaGrid)
   bool msaa_own_ = false;   // D3D clear of a whole color target: nothing of the EDRAM is kept, no MsaaAlias
   float MsaaGrid(const xenos::DeviceState& state) const;
+  bool DataTarget(const xenos::DeviceState& state) const;
+  uint32_t ScalePitch(const xenos::DeviceState& state, float grid) const;
   bool MsaaAlias(const xenos::DeviceState& state) const;
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
   Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);

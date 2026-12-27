@@ -118,6 +118,10 @@ int main() {
   load({inline3, 0, 3, 7, 8, 9, im_load, at | 1, 3, im_load, at + 64, 3, im_load, at, 6}, Kind::kInline, 3, "autres shaders");
   load({inline3, 1, 3, 7, 8, 9}, Kind::kNone, -1, "pixel shader en ligne");
   load({inline3, 0, 3, 7, 8}, Kind::kNone, -1, "paquet coupe");
+  // microcode de l'objet : un shader en ligne de meme taille mais d'un autre flux de controle n'est pas le sien (shader interne du D3D)
+  const std::vector<uint8_t> object = Bytes({7, 8, 9}), own = Bytes({inline3, 0, 3, 7, 8, 9, inline3, 0, 3, 1, 8, 9});
+  CHECK(LastVertexShaderLoad(own.data(), 12, at, 3, object.data()).microcode == own.data() + 12, "shader d'un autre pris");
+  CHECK(LastVertexShaderLoad(own.data(), 12, at, 3).microcode == own.data() + 36, "sans objet : le dernier en ligne");
   std::printf("%d erreur(s)\n", errors);
   return errors ? 1 : 0;
 }

@@ -133,8 +133,12 @@ struct VertexShaderLoad {
 };
 // Dernier chargement, dans `words` mots de flux, du shader de sommets de `dwords` mots dont le microcode est en `address` (physique). Recherche
 // par signature de trois mots (en-tete avec sa longueur, type ou adresse, taille) et non de paquet en paquet : le bourrage entre deux segments
-// n'est pas initialise. Les autres shaders (taille ou adresse differentes, variante de la passe de profondeur) sont ignores.
-inline VertexShaderLoad LastVertexShaderLoad(const uint8_t* stream, size_t words, uint32_t address, uint32_t dwords) {
+// n'est pas initialise. Les autres shaders (taille ou adresse differentes, variante de la passe de profondeur) sont ignores. La taille ne
+// designe pas un shader en ligne : `object` (microcode de l'objet) doit avoir le meme premier mot de flux de controle, que la correction du
+// D3D ne touche pas. Sans cela un shader interne du D3D de meme taille (effacement, resolution) etait pris pour le shader lie : tuiles
+// d'eclairage de Trials HD sautees (« vertex element is not a vfetch »).
+inline VertexShaderLoad LastVertexShaderLoad(const uint8_t* stream, size_t words, uint32_t address, uint32_t dwords,
+                                             const uint8_t* object = nullptr) {
   using Kind = VertexShaderLoad::Kind;
   if (!dwords || dwords > 0x3FFE || words < 3) return {};
   const uint32_t immediate = 0xC0002B00u | (dwords + 1) << 16;
@@ -144,7 +148,8 @@ inline VertexShaderLoad LastVertexShaderLoad(const uint8_t* stream, size_t words
     if (header != immediate && header != 0xC0012700u) continue;
     const uint32_t first = xenos::LoadBE32(p + 4), size = xenos::LoadBE32(p + 8);
     if (size != dwords) continue;
-    if (header == immediate && !first && i + 3 + dwords <= words) return {Kind::kInline, p + 12};
+    if (header == immediate && !first && i + 3 + dwords <= words && (!object || !std::memcmp(object, p + 12, std::min(dwords, 3u) * 4)))
+      return {Kind::kInline, p + 12};
     if (header == 0xC0012700u && first == address) return {Kind::kObject, nullptr};
   }
   return {};

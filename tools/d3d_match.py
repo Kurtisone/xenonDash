@@ -687,8 +687,14 @@ def monolithic_resolve(img, chosen, pools):
         chosen["Resolve"], pools["Resolve"] = chosen.pop("ResolveInner"), pools["ResolveInner"]     # marge : contre les candidats de la meme signature
 
 
+def neighbours_of(anchor, words):
+    """Adresses ou chercher une fonction de `words` instructions voisine de l'ancre (relation « after_end ») : juste apres (XDK jusqu'a
+    11775) ou juste avant, fonctions alignees sur 8 (EndVertices des XDK 8276 et 20158)."""
+    return (anchor["addr"] + 4 * anchor["count"], anchor["addr"] - (4 * words + 7 & ~7))
+
+
 def assign_roles(mt, roles, pools):
-    """Deux passes : meilleur candidat de chaque role, puis relations (« commence apres la fin de X », « apres X ») et unicite (une fonction
+    """Deux passes : meilleur candidat de chaque role, puis relations (« voisine de X », « apres X ») et unicite (une fonction
     ne sert qu'un role)."""
     img = mt.img
     pools = {r: [dict(e) for e in p] for r, p in pools.items()}
@@ -702,13 +708,14 @@ def assign_roles(mt, roles, pools):
                 continue
             anchor = chosen[rel["role"]]
             if rel["kind"] == "after_end":
-                want = anchor["addr"] + 4 * anchor["count"]
-                if not any(e["addr"] == want for e in pool):
-                    sig = roles[role][0][1]
-                    l, t, mapping = mt.verify(sig, want, len(sig["loose"]))
-                    pool.append({"addr": want, "score": round(0.5 * l + 0.5 * t, 4), "loose": round(l, 4), "tight": round(t, 4),
-                                 "count": len(sig["loose"]), "mapping": mapping, "family": roles[role][0][0], "sig": sig,
-                                 "ok": 0, "total": 0, "notes": []})
+                sig = roles[role][0][1]
+                neighbours = neighbours_of(anchor, len(sig["loose"]))
+                for want in neighbours:
+                    if img.base + img.text_lo <= want < img.base + img.text_hi and not any(e["addr"] == want for e in pool):
+                        l, t, mapping = mt.verify(sig, want, len(sig["loose"]))
+                        pool.append({"addr": want, "score": round(0.5 * l + 0.5 * t, 4), "loose": round(l, 4), "tight": round(t, 4),
+                                     "count": len(sig["loose"]), "mapping": mapping, "family": roles[role][0][0], "sig": sig,
+                                     "ok": 0, "total": 0, "notes": []})
             if rel["kind"] == "callee_of":
                 sig = roles[role][0][1]
                 for t in set(callees(img, anchor["addr"], anchor["count"])):
@@ -722,7 +729,7 @@ def assign_roles(mt, roles, pools):
                 if rel["kind"] == "callee_of":
                     good = e["addr"] in set(callees(img, anchor["addr"], anchor["count"]))
                 elif rel["kind"] == "after_end":
-                    good = e["addr"] == anchor["addr"] + 4 * anchor["count"]
+                    good = e["addr"] in neighbours
                 else:
                     good = e["addr"] > anchor["addr"]
                 e["rel_ok"] = good

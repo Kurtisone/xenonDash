@@ -49,6 +49,9 @@ constexpr uint32_t kSamplerHeapSize = 256;
 // Largest EDRAM surface height: 10 MB of EDRAM.
 constexpr uint32_t kMaxSurfaceHeight = 2048;
 
+// XenosRecomp XE_RENDER_SCALED : texture resolue a l'echelle de rendu (indice de descripteur du shader).
+constexpr uint32_t kRenderScaledTexture = 1u << 27;
+
 // XenosRecomp's shared constants (SharedConstants in Unleashed's video.cpp).
 struct SharedConstants {
   uint32_t texture2DIndices[16]{};
@@ -60,7 +63,10 @@ struct SharedConstants {
   float halfPixelOffsetX{};
   float halfPixelOffsetY{};
   float alphaThreshold{};
-  uint32_t padding[3]{};
+  // Pixel hote -> pixel invite (XenosRecomp g_PixelScale) : 1 / echelle de rendu de la cible, pour la position du pixel lue par un PS.
+  float pixelScaleX = 1.0f;
+  float pixelScaleY = 1.0f;
+  uint32_t padding{};
   // XenosRecomp's xeIndexedVertexFetch table (SharedConstants + 288), by vertex element rank.
   struct IndexedFetch {
     uint32_t address_low, address_high, stride_format;
@@ -96,7 +102,12 @@ struct SharedConstants {
   uint32_t vertexLoops[16]{};
   // Plans de coupe utilisateur (XenosRecomp xeClipDistances), lus pour les seuls plans de SPEC_CONSTANT_CLIP_PLANES_SHIFT.
   float clipPlanes[6][4]{};
+  // Texels hote par texel invite des textures kRenderScaledTexture (XenosRecomp g_TexelScale).
+  float texelScaleX = 1.0f;
+  float texelScaleY = 1.0f;
 };
+static_assert(offsetof(SharedConstants, texelScaleX) == 3328, "XenosRecomp's g_TexelScale");
+static_assert(offsetof(SharedConstants, pixelScaleX) == 276, "XenosRecomp's g_PixelScale");
 static_assert(offsetof(SharedConstants, clipPlanes) == 3232, "XenosRecomp's xeClipDistances");
 static_assert(offsetof(SharedConstants, vertexLoops) == 3168, "XenosRecomp's vertex loop constants");
 static_assert(offsetof(SharedConstants, pixelLoops) == 1312, "XenosRecomp's pixel loop constants");
@@ -2027,8 +2038,26 @@ static uint32_t SurfaceWidth(const xenos::DeviceState& state, uint32_t pitch, ui
 // viewport registers (1x 1024 wide), which made the 4x clear target a 2048 wide image of its own.
 float Renderer::MsaaGrid(const xenos::DeviceState& state) const {
   static const bool off = getenv("DASH_NGPU_NOMSAAGRID") != nullptr;
-  return profile_.msaa_grid && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 && (msaa_grid_ || MsaaAlias(state)) ? 2.0f
-                                                                                                                                   : 1.0f;
+  return profile_.msaa_grid && !off && ((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 && (msaa_grid_ || DataTarget(state) || MsaaAlias(state))
+             ? 2.0f
+             : 1.0f;
+}
+
+// D3D games: the 4x targets of one or two channels (k_16_16, k_16_16_FLOAT, k_32_FLOAT, k_32_32_FLOAT) hold data filtered later (variance
+// shadow maps). With one sample per pixel their edges are stair-stepped once sampled (Trials HD shadow atlas). DASH_NGPU_DATAGRID=1
+// gives them the sample grid as well; off by default: +40 % GPU time on the desktop, no visible gain measured.
+bool Renderer::DataTarget(const xenos::DeviceState& state) const {
+  static const bool on = getenv("DASH_NGPU_DATAGRID") != nullptr;
+  if (!on) return false;
+  const uint32_t format = (state.Reg(xenos::reg::RB_COLOR_INFO) >> 16) & 0xF;
+  return !msaa_grid_ && (format == 4 || format == 6 || format == 14 || format == 15);
+}
+
+// Pitch that decides the render scale: in samples of the grid, except for the data targets, whose grid is antialiasing and not a larger
+// scene (a 512 wide shadow map would pass for the 1024 wide scene: 16 times its pixels at 2560x1440, 11 ms of GPU per frame).
+uint32_t Renderer::ScalePitch(const xenos::DeviceState& state, float grid) const {
+  const uint32_t pitch = std::max(state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF, 1u);
+  return DataTarget(state) ? pitch : pitch * uint32_t(grid);
 }
 
 // D3D games: a 4x surface has its own image at the guest size (a grid would cost four times the pixels), unless it is a view of what the 1x
@@ -2069,22 +2098,23 @@ Renderer::Texture& Renderer::GetColorSurface(const xenos::DeviceState& state, ui
   const uint32_t format = (color >> 16) & 0xF;
   const float grid = MsaaGrid(state);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u) * uint32_t(grid);  // in samples of the grid
-  const float scale = SurfaceScale(pitch);
+  const uint32_t scale_pitch = ScalePitch(state, grid);
+  const float scale = SurfaceScale(scale_pitch);
   const uint32_t width = grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width);
-  const uint64_t key = ColorSurfaceKey(color, pitch, width);
+  const uint64_t key = ColorSurfaceKey(color, scale_pitch, width);
   if (target & 3) {  // MRT : sans le cache de la cible 0
-    Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
+    Texture& other = CreateSurface(key, uint32_t(width * scale * SurfaceWide(scale_pitch)), uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
     other.scale = scale * grid;
-    other.scale_x = scale * SurfaceWide(pitch) * grid;
+    other.scale_x = scale * SurfaceWide(scale_pitch) * grid;
     return other;
   }
   if (key != last_color_key_ || !last_color_) {
-    last_color_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)),
+    last_color_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(scale_pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), SurfaceFormat(format), false);
     last_color_key_ = key;
   }
   last_color_->scale = scale * grid;  // per use: the same image serves the 1x and the 4x views
-  last_color_->scale_x = scale * SurfaceWide(pitch) * grid;
+  last_color_->scale_x = scale * SurfaceWide(scale_pitch) * grid;
   return *last_color_;
 }
 
@@ -2093,17 +2123,18 @@ Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, ui
   const uint32_t depth = state.Reg(xenos::reg::RB_DEPTH_INFO);
   const float grid = MsaaGrid(state);
   const uint32_t pitch = std::max(surface & 0x3FFF, 1u) * uint32_t(grid);
-  const float scale = SurfaceScale(pitch);
+  const uint32_t scale_pitch = ScalePitch(state, grid);
+  const float scale = SurfaceScale(scale_pitch);
   const uint32_t width = grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width);
   const uint64_t key = uint64_t(depth & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(scale * 4.0f) << 40 |
-                       uint64_t(SurfaceWide(pitch) * 16.0f) << 48;
+                       uint64_t(SurfaceWide(scale_pitch) * 16.0f) << 48;
   if (key != last_depth_key_ || !last_depth_) {
-    last_depth_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(pitch)),
+    last_depth_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(scale_pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), RenderFormat::D32_FLOAT_S8_UINT, true);
     last_depth_key_ = key;
   }
   last_depth_->scale = scale * grid;
-  last_depth_->scale_x = scale * SurfaceWide(pitch) * grid;
+  last_depth_->scale_x = scale * SurfaceWide(scale_pitch) * grid;
   return *last_depth_;
 }
 
@@ -3852,6 +3883,11 @@ void Renderer::Draw(const DrawCall& call) {
     const bool depth_fetch = t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23);
     if (depth_fetch) depth_fetched_ = true;
     auto depth_copy = depth_fetch ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
+    // Image resolue a l'echelle de rendu : les coordonnees en texels du shader restent invitees (kRenderScaledTexture).
+    const auto scaled = [&](const Texture& image) {
+      const bool render = render_scale_ != 1.0f || render_wide_ != 1.0f;
+      return render && image.scale == render_scale_ && image.scale_x == render_scale_ * render_wide_ ? kRenderScaledTexture : 0u;
+    };
     if (static const char* bk = getenv("DASH_NGPU_BINDLOG"); bk && call.vs_key == strtoull(bk, nullptr, 16)) {  // diagnostic : texture reellement liee (cle de VS hexa)
       const Texture* chosen = depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end() ? &depth_copy->second
                               : color_copy_usable ? &color_copy->second
@@ -3864,9 +3900,9 @@ void Renderer::Draw(const DrawCall& call) {
     if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed))
       ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
     if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
-      t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle);
+      t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle) | scaled(depth_copy->second);
     } else if (color_copy_usable) {
-      t2d[slot] = ResolvedIndex(color_copy->second, t.swizzle);
+      t2d[slot] = ResolvedIndex(color_copy->second, t.swizzle) | scaled(color_copy->second);
     } else if (resolved_usable) {
       if (static const bool keep_log = getenv("DASH_NGPU_PM4KEEP_LOG") != nullptr; keep_log && resolved->second.pm4_guest_format) {
         static std::set<uint64_t> seen;
@@ -3875,7 +3911,7 @@ void Renderer::Draw(const DrawCall& call) {
                   slot, t.address, t.width, t.height, t.format, t.endian, t.pitch, t.swizzle, t.is_signed, t.is_integer, t.clamp[0], t.clamp[1],
                   t.mag_filter, t.min_filter, resolved->second.width, resolved->second.height, int(resolved->second.format));
       }
-      t2d[slot] = ResolvedIndex(resolved->second, t.swizzle);
+      t2d[slot] = ResolvedIndex(resolved->second, t.swizzle) | scaled(resolved->second);
     } else if (Texture* texture = GetGuestTexture(t)) {
       (texture->dimension == 3   ? tcube
        : texture->dimension == 2 ? t3d
@@ -4142,6 +4178,12 @@ void Renderer::Draw(const DrawCall& call) {
     shared.vertexLoops[i] = state.U32(xenos::device::kVertexLoopConstants + 4 * i);
   }
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
+  // Echelle de rendu seule, sans la grille MSAA (MsaaGrid) comprise dans color.scale.
+  const float grid = MsaaGrid(state);
+  shared.pixelScaleX = grid / color.scale_x;
+  shared.pixelScaleY = grid / color.scale;
+  shared.texelScaleX = render_scale_ * render_wide_;
+  shared.texelScaleY = render_scale_;
   if (call.clip_mask) {
     std::memcpy(shared.clipPlanes, call.clip_planes, sizeof shared.clipPlanes);
     ++stats_["draws with oblique user clip planes"];

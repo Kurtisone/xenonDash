@@ -1696,9 +1696,10 @@ void TrackVertexShaderLoad(uint8_t* base, uint32_t device, uint32_t vs) {
     start = same ? start : from;
   }
   const ShaderObject shader = FindShaderObject(vs);
-  const uint32_t address = g_memory->GetPhysicalAddress(RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr) + shader.microcode_offset);
-  const ngpu::VertexShaderLoad load = ngpu::LastVertexShaderLoad(g_memory->TranslateVirtual<const uint8_t*>(start), (end - start) / 4,
-                                                                         address, shader.microcode_dwords);
+  const uint32_t code = RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr) + shader.microcode_offset;
+  const ngpu::VertexShaderLoad load =
+      ngpu::LastVertexShaderLoad(g_memory->TranslateVirtual<const uint8_t*>(start), (end - start) / 4, g_memory->GetPhysicalAddress(code),
+                                 shader.microcode_dwords, g_memory->TranslateVirtual<const uint8_t*>(code));
   if (load.kind == ngpu::VertexShaderLoad::Kind::kNone) return;   // pas recharge : la version precedente reste en place
   g_cur->inline_vs = 0;
   g_cur->inline_microcode.clear();

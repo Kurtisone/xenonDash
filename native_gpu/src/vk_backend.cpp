@@ -869,6 +869,8 @@ bool VkDraw(const DrawDesc& d) {
   uint32_t shared[128] = {};
   for (uint32_t i = 0; i < 16; i++) { shared[i] = i; shared[16 + i] = i; shared[32 + i] = i; shared[48 + i] = i; }
   std::memcpy(&shared[66], d.half_pixel, 8);  // +264 : g_HalfPixelOffset
+  const float pixel_scale[2] = {1.0f, 1.0f};
+  std::memcpy(&shared[69], pixel_scale, 8);  // +276 : g_PixelScale (pas d'echelle de rendu ici)
   std::memcpy(g.ringptr + o_sh, shared, sizeof(shared));
   std::memcpy(g.ringptr + o_vb, d.vdata, vbytes);
   g.ringoff = o_vb + vbytes;

@@ -45,6 +45,8 @@ struct PushConstants
 #define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
 #define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
 #define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
+// Pixel hote -> pixel invite (1 / echelle de rendu de la cible) : la position du pixel lue par un PS (param_gen) reste celle de la console.
+#define g_PixelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 276)
 // Transformation de position de tout VS (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du
 // viewport). Meme sans XENOS_RECOMP_NGPU : l'editeur d'avatar compose ses vignettes attenuees ainsi.
 #define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
@@ -56,6 +58,8 @@ struct PushConstants
 #define g_ExportRegions            (g_PushConstants.SharedConstants + 1392)
 #define EXPORT_REGION_COUNT        8
 // + 1552 : table des fetch constantes de sommets (xeRawVertexFetch), 96 x 16 octets.
+// Texels hote par texel invite des textures marquees XE_RENDER_SCALED (resolutions a l'echelle de rendu) : coordonnees en texels.
+#define g_TexelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 3328)
 #endif
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
@@ -81,7 +85,8 @@ void xeClipDistances(float4 position, out float4 distances0, out float2 distance
     uint g_Booleans : packoffset(c16.x); \
     uint g_SwappedTexcoords : packoffset(c16.y); \
     float2 g_HalfPixelOffset : packoffset(c16.z); \
-    float g_AlphaThreshold : packoffset(c17.x);
+    float g_AlphaThreshold : packoffset(c17.x); \
+    float2 g_PixelScale : packoffset(c17.y);
 
 
 uint g_SpecConstants();
@@ -93,10 +98,11 @@ Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
 SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 
-// Indice de descripteur ecrit par l'hote : bits 0-27 = place dans le tas, bits 28-31 = composantes lues (apres permutation) de signe gamma
+// Indice de descripteur ecrit par l'hote : bits 0-26 = place dans le tas, bit 27 = XE_RENDER_SCALED, bits 28-31 = composantes lues (apres permutation) de signe gamma
 // (TextureSign 3 de la fetch constant) : l'octet suit la courbe du Xenos, lineaire par morceaux (ni sRGB ni puissance 2,2 : deux
 // fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
-#define XE_HEAP_INDEX(index) ((index) & 0x0FFFFFFFu)
+#define XE_HEAP_INDEX(index) ((index) & 0x07FFFFFFu)
+#define XE_RENDER_SCALED 0x08000000u
 
 [noinline]  // une copie par echantillonnage sinon : traduction plus longue, meme resultat
 float4 xeGammaToLinear(uint index, float4 value)
@@ -151,10 +157,16 @@ float4 tfetch1D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
 // (runtime/src/graphics/pipeline/shader/spirv_translator_fetch.cpp, kRoundingOffset).
 static const float XE_TEXEL_ROUNDING = 1.5 / 1024.0;
 
+// Taille d'une texture en texels invites : les coordonnees en texels du shader (dont la position du pixel) sont celles de la console.
+float2 xeGuestDimensions(uint resourceDescriptorIndex, float2 dimensions)
+{
+    return (resourceDescriptorIndex & XE_RENDER_SCALED) != 0 ? dimensions / g_TexelScale : dimensions;
+}
+
 float4 tfetch2DDenorm(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
     Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
-    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset + XE_TEXEL_ROUNDING) / getTexture2DDimensions(texture)));
+    return xeGammaToLinear(resourceDescriptorIndex, XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], (texCoord + offset + XE_TEXEL_ROUNDING) / xeGuestDimensions(resourceDescriptorIndex, getTexture2DDimensions(texture))));
 }
 
 // Niveau choisi par le shader (setTexLOD) ; coordonnees en texels (`denormalized`) ou normalisees. Un niveau au-dela du dernier lit zero
@@ -167,7 +179,7 @@ float4 tfetch2DLod(uint resourceDescriptorIndex, uint samplerDescriptorIndex, fl
     if (uint(max(lod, 0.0)) >= levels)
         return 0.0;
     texture.GetDimensions(uint(max(lod, 0.0)), width, height, levels);
-    float2 dimensions = float2(width, height);
+    float2 dimensions = xeGuestDimensions(resourceDescriptorIndex, float2(width, height));
     float2 uv = denormalized ? (texCoord + offset + XE_TEXEL_ROUNDING) / dimensions : texCoord + offset / dimensions;
     return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv, lod));
 }

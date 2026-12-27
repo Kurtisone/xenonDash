@@ -170,6 +170,18 @@ def analyse_wav(chemin):
     print("\n".join(lignes))
 
 
+def _taille_ecran(env=()):
+    """Arguments de weston : taille de l'écran simulé (XD_ECRAN=LxH, environnement ou --env ; défaut 1280x720)."""
+    t = os.environ.get("XD_ECRAN") or "1280x720"
+    for k, _, v in (kv.partition("=") for kv in env):
+        if k == "XD_ECRAN":
+            t = v
+    largeur, _, hauteur = t.partition("x")
+    if not (largeur.isdigit() and hauteur.isdigit()):
+        erreur(f"XD_ECRAN={t} : attendu <largeur>x<hauteur>")
+    return [f"--width={largeur}", f"--height={hauteur}"]
+
+
 def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
     """Lance weston (+ pulse), dash ; mesure ; capture ; arrête ce qui a été lancé. Renvoie le dossier de sortie."""
     if not prêt():
@@ -189,8 +201,8 @@ def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
     try:
         socket = "wl-xdradv"
         w = RACINE_PKG
-        démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280", "--height=720",
-                 "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
+        démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}",
+                 *_taille_ecran([f"{k}={v}" for k, v in env_sup.items()]), "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
         _attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
         env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV,
                    DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam", XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12",
@@ -329,7 +341,7 @@ def _demarre_session(a, d, f, st, base):
         return p
 
     w = RACINE_PKG
-    démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280", "--height=720",
+    démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", *_taille_ecran(a.env),
              "--shell=kiosk-shell.so", "--debug"], dict(base, **_env_weston()), "weston.log")
     _attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
     env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV, DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam",
