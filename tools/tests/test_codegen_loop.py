@@ -49,6 +49,26 @@ class Closure(unittest.TestCase):
         self.assertEqual(got, {})
 
 
+class EhStateMaps(unittest.TestCase):
+    """Les ip d'une table « IP -> etat » (exceptions C++) ne sont pas des pointeurs de fonction."""
+
+    def test_only_map_words_cleared(self):
+        # .rdata en BASE + 16 : FuncInfo (7 mots), table de 2 entrees, puis un vrai pointeur vers la meme adresse
+        ip = BASE + 8
+        info = [0x19930522, 1, 0, 0, 0, 2, BASE + 16 + 28]
+        rdata = info + [ip, 0, ip + 4, 0xFFFFFFFF, ip]
+        data = image([NOP] * 4 + rdata)
+        img = mock.Mock(base=BASE, data=data, sections={".rdata": (16, 4 * len(rdata))})
+        out, n = codegen_loop.without_eh_state_maps(img)
+        self.assertEqual(n, 2)
+        self.assertEqual(out, image([NOP] * 4 + info + [0, 0, 0, 0xFFFFFFFF, ip]))
+
+    def test_bad_table_ignored(self):
+        data = image([0x19930522, 1, 0, 0, 0, 2, BASE + 0x1000])
+        img = mock.Mock(base=BASE, data=data, sections={".rdata": (0, len(data))})
+        self.assertEqual(codegen_loop.without_eh_state_maps(img), (data, 0))
+
+
 class FalsePositive(unittest.TestCase):
     """Un candidat statique qui casse le codegen, que l'etape 2 repropose : la boucle converge sans lui et garde les candidats sains."""
 

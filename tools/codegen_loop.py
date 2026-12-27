@@ -7,6 +7,7 @@ d'overrides genere jusqu'a un codegen propre :
   1. cibles de branchements non resolues (« 0x... from 0x...: b ») -> fonctions ;
   2. fonctions atteintes seulement par pointeur (vtables, callbacks, adresses construites par lis/addi) : tools/find_ptr_funcs.py,
      puis tools/filter_inside.py ecarte celles situees dans une fonction deja generee (continuations de catch, tables SEH) ;
+     les tables « IP -> etat » des exceptions C++ ne comptent pas comme pointeurs (without_eh_state_maps) ;
   3. continuations de funclets (« Unresolved b target T from S » ou « Unresolved conditional branch to T from S » avec T dans une
      fonction generee) -> fonction jusqu'au 1er blr/b ; les blocs que ces fonctions atteignent a leur tour sont declares dans la meme
      passe (close_continuations : balayage des branchements), sans quoi chaque niveau de la cascade coutait une passe entiere ;
@@ -20,6 +21,7 @@ Les imports sans thunk et les ordinaux inconnus sont traites par le runtime (run
 (`write_auto_stubs`). Aucune dependance a port_dashboard.py (ses fonctions sont couplees a son contexte) : ce module est le
 pendant generique, a factoriser dans l'autre sens plus tard.
 """
+import copy
 import json
 import os
 import re
@@ -89,6 +91,29 @@ def block_end(data, base, start):
     return a
 
 
+def without_eh_state_maps(image):
+    """(octets de l'image avec les tables « IP -> etat » des exceptions C++ mises a zero, nombre de mots effaces).
+    FuncInfo MSVC (magie 0x1993052x) : +20 nombre d'entrees, +24 table {ip, etat}. Ces ip sont des adresses situees au milieu
+    d'une fonction de .pdata, apres un « b » : prises pour des pointeurs de fonction, elles la coupaient en deux, et les
+    branchements arriere devenaient des RT_FATAL (editeur d'avatar : 920E7EF0 -> 920E7EC0). Seuls ces mots sont effaces : une
+    vraie reference a la meme adresse, ailleurs, reste vue."""
+    d, base = image.data, image.base
+    va, vs = image.sections.get(".rdata", (0, 0))
+    out, n = bytearray(d), 0
+    for m in re.finditer(rb"\x19\x93\x05[\x20-\x22]", d[va:va + vs]):
+        o = va + m.start()
+        if o & 3 or o + 28 > len(d):
+            continue
+        count, table = struct.unpack(">II", d[o + 20:o + 28])
+        t = table - base
+        if not (0 < count < 0x1000 and not table & 3 and va <= t <= va + vs - 8 * count and t + 8 * count <= len(d)):
+            continue
+        for k in range(t, t + 8 * count, 8):
+            out[k:k + 4] = bytes(4)
+            n += 1
+    return bytes(out), n
+
+
 def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, overrides, log_dir, setjmp=None, longjmp=None,
              max_iter=14, log=print, tick=None, extra=None, seeds=None, rtcrt=None, state_path=None, discover=True):
     """image : tools/d3d_match.Image. Renvoie un dict de statistiques ; leve CodegenError si pas de convergence."""
@@ -99,6 +124,16 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
     extra = dict(extra or {})
     rtcrt = dict(rtcrt or {})
     extra = {a: v for a, v in extra.items() if a not in rtcrt.values()}
+    # copie de l'image lue par les deux recherches de pointeurs (decouverte statique, find_ptr_funcs)
+    scan_data, n_eh = without_eh_state_maps(image)
+    scan_image, scan_path = image, image.path
+    if n_eh:
+        scan_image = copy.copy(image)
+        scan_image.data = scan_data
+        scan_path = os.path.join(log_dir, "image_sans_etats.bin")
+        with open(scan_path, "wb") as f:
+            f.write(scan_data)
+        log(f"  tables d'etats des exceptions C++ : {n_eh} adresses ignorees")
     unresolved, ptr, cont = {}, dict(seeds or {}), {}     # seeds : fonctions imposees (crochets) declarees des la 1re passe
     static, dropped = {}, []
     banned, returned = set(), set()     # candidats ecartes pour de bon ; candidats retires puis reproposes a la derniere passe
@@ -119,7 +154,7 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
     if discover and not resumed:
         taken = set(extra) | set(rtcrt.values()) | {a for a in (setjmp, longjmp) if a}
         kinds = set((os.environ.get("XD_DISCOVER_KINDS") or "data,code,data-in").split(","))     # essais : restreindre les natures
-        found = {a: v for a, v in func_discover.discover(image).items() if a not in ptr and a not in taken and v[0] in kinds}
+        found = {a: v for a, v in func_discover.discover(scan_image).items() if a not in ptr and a not in taken and v[0] in kinds}
         static = {a: k for a, (k, _) in found.items()}
         ptr.update({a: r for a, (_, r) in found.items()})
         log(f"  decouverte statique : {len(found)} fonctions hors .pdata declarees ("
@@ -213,7 +248,7 @@ def run_loop(runtime, runtime_lib, proj, manifest, gen_dir, init_name, image, ov
         # XD_CODEGEN_PTR_LAST=1 : seulement a la derniere passe (−21 s sur KA, outils sans resultat) ; ⚠ un candidat trouve apres des
         # continuations arrive une passe plus tard (Crackdown : 3 passes, 17 fonctions changent de fichier, sortie non identique).
         if not (newc and os.environ.get("XD_CODEGEN_PTR_LAST")):
-            cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), image.path, f"{image.base:X}", init,
+            cand = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "find_ptr_funcs.py"), scan_path, f"{image.base:X}", init,
                                    f"{ts:X}", f"{te:X}"] + ranges, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
             cpath = os.path.join(log_dir, "ptr_candidates.toml")
             _write(cpath, cand)

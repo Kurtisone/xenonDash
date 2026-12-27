@@ -89,6 +89,10 @@ Button with a XAM scene shown (Guide, box, sign-in; test = word `81BFCAE8`+164 l
 - Summary panel date (Clock entry): `sub_92260090` → XAM `XamFormatDateString` `818969B8`, pattern by `XamGetLocaleDateFormat` (locale 3/0x000E; US 103 → all arguments in r3-r10, FR 34 → year is the 9th argument, `stw` 84(r1)). Year `-1843694112` in FR (measured 25/12, no `horloge.txt`, year 2026) = runtime `StackArgList` read stack varargs at r1+0x54 instead of the 8-byte slot r1+0x50 (every guest `printf` with arguments past r10); fixed (`runtime/include/runtime/system/format.h`, test in `xboxkrnl_exports_test.cpp`).
 - Time zone / DST pages (`sub_92260938`/`sub_92260B28`) also rewrite local time → stays refused (accepting would move UTC by the bias delta).
 
+## Family Settings
+
+✓ bench 27/12 (13604, pad by keys X Y / Q E = LB RB / 1 3 = LT RT / arrows): My Xbox tile left of System Settings → Console Safety On → Save and Exit → `Set Pass Code` (4 buttons, confirm, reset question + answer by virtual keyboard) → saved (tile `Game Rating: T`); Dashboard relaunched → `Enter Pass Code`, wrong code refused, right code opens. Stored XConfig 3/0x17 (code, X Y LB RB = `01020B0C`), 3/0x1C (answer, UTF-16). Button → digit = XAM's own table `817E6780` (`XamGetPasscodeKeyFromVirtualKey`). ✗ exercised: Family Timer, restriction applied to a game or film, reset by answer, Deck.
+
 ## Media
 
 XMP → XAM: `MediaSourceSelection.xur` (`dashcommon.xzp`) sends `0007002B` (HLE: `8007065B`, back to Welcome). Table `81893EE0` (`81C06F78-B8*id`), object `81C07688`.
