@@ -9,7 +9,7 @@ Unreal Engine 3 (5860, game package « Springfield »), Scaleform UI, CRI Mana v
 - `D3DRESOLVE_EXPONENTBIAS`: UE3 scene resolved at 2^-3 → applied to color resolves (else image 8x too bright).
 - Null pixel shader = depth-only draw (UE3 prepass), no color written.
 - `GpuLoadVertexShaderConstantF4` (`82C36328`, `LOAD_ALU_CONSTANT`): bones read from memory by the GPU, device shadow not written → copied to the shadow at the call, last write wins.
-- Occlusion queries (`query_front.cpp`): every query answered « visible ». Unanswered → UE3 stops animating the skeleton after 1 s (avatar frozen). ? cost: no culling.
+- Occlusion queries (`query_front.cpp`, 28/12): bounds recorded among the draws, 1 Vulkan query per draw, answer = one 32-bit store in end pass A once the GPU has finished the frame. Draw not emitted / no draw / no Swap → « visible » (unanswered → UE3 stops animating the skeleton after 1 s: avatar frozen). Awaited before Swap: visible after 100 ms, immediate after 3 in a row. `XD_OCCLUSION=0` = always visible. Rallyball: 380 000 answers, 3 % hidden, 13.6 ms latency, FPS 75.3 vs 75.7 without. ✗ exercised: render-target scale, tiled titles, PM4 (Trials Fusion unchanged).
 - VS samplers: avatars read a per-bone colour texture (fetch constant 16) → `ngpu_core.md` « VTF ».
 - Normals/tangents = `k_8_8_8_8` unsigned **integer** (num_format 1), shader does `/127.5 - 1`, 4th byte = binormal sign → `SPEC_CONSTANT_BYTE_NORMAL`. Read as 0..1: all normals (-1 -1 -1) = dark balls, wrong light everywhere.
 - Instanced foliage: vfetch index computed in `r0` (`r0.w` instance, `r0.z` mesh vertex; `c10` = 1/vertices, `c11` = vertices) → `vertex_index.h`. Read as vertex inputs: black fans over the river. ~160 of 2330 VS use such an index.
