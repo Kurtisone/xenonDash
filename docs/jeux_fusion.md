@@ -36,6 +36,7 @@ Read by section (`tools/xd lis d.md:title`). Generic recompiler, d3d_match, fami
 | textures scrambled | D3D rewrites the vfetch swizzle at link time → `kComponentPermutation` (`DASH_NGPU_NOVTXSWZ=1`) |
 | pastel veil (bloom saturated) | EXPAND fetch 27..29 = float 30..32 (`DASH_NGPU_NOEXPANDFLOAT=1`) + guest-size colour copy (`DASH_NGPU_NO_SCALED_COLORCOPY=1`) |
 | export draws (loading screen) | memexport ranges copied back to guest memory (`DASH_NGPU_PM4EXPORT=0`) |
+| race: flat black surfaces (format 7 decodable), before that blue haze + no emissive glow (format 7 skipped) | G-buffer resolve k_2_10_10_10 (`14F9D000`, 1024x608, never written back) read by the light pass (ps `3743B184CA54EBEC`, signs x/y biased, `exp_adjust` 1, w = material id) → GPU conversion of the resolved image (resolve mode 11, RGBA32F, w truncated: 2*`3EAAAAAA` == `3F2AAAAA` = emissive; `DASH_NGPU_GPURES_OFF=k2101010`) |
 
 Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Frame: shadow maps k_16_16, G-buffer MRT, lights, luminance, bloom 256x152, LUT 512x32, composite, final, HUD. VT: threads `VTLoader`/`VT*` (job pool `82BC26E8`), tables `1EABB000`, caches `1BF19000`/`1CF19000`, files `data\vtex\*_low.raw`.
 

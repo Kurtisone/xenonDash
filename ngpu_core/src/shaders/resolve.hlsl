@@ -15,6 +15,9 @@
 //   mode 7: EDRAM bits of a 2_10_10_10_FLOAT target (7e3 components, 2-bit alpha) as an 8_8_8_8 target at the same tiles sees them.
 //   mode 8: the opposite. Unreal Engine 3 accumulates its full-size distortion over the scene's tiles, without a clear, and goes on
 //           with the scene afterwards.
+//   mode 11: k_2_10_10_10 copy (kept in floats by the host) as its fetch reads it: quantized to 10/10/10/2 bits, TextureSign of each
+//           component (StencilIndex = the fetch's 8 sign bits: 1 signed, 2 biased 2x-1; gamma is applied by the game's shader), times
+//           Scale (exp_adjust).
 //   mode 1: depth packed as D24S8 (depth << 8 | stencil) in an 8_8_8_8
 //           texture, as a depth resolve read through an 8_8_8_8 fetch sees
 //           it (Skate tags objects in the stencil and reads the tag back).
@@ -81,6 +84,28 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
         return g_Push.Mode == 10 ? sum.bgra : sum;
     }
     float4 value = g_Textures[g_Push.SourceIndex].Load(int3(p, 0));
+    if (g_Push.Mode == 11)
+    {
+        const float4 maximum = float4(1023.0, 1023.0, 1023.0, 3.0);
+        const float4 raw = floor(saturate(value) * maximum + 0.5);
+        float4 result = raw / maximum;
+        // Alpha as the console's fetch gives it, truncated: the light pass compares 2 * 1/3 with 0x3F2AAAAA (material identifier).
+        const uint alpha_bits[4] = {0x00000000, 0x3EAAAAAA, 0x3F2AAAAA, 0x3F800000};
+        result.a = asfloat(alpha_bits[uint(raw.a)]);
+        for (uint c = 0; c < 4; ++c)
+        {
+            const uint sign = (g_Push.StencilIndex >> (2 * c)) & 3;
+            if (sign == 2)
+                result[c] = result[c] * 2.0 - 1.0;
+            else if (sign == 1)
+            {
+                const float half_range = c < 3 ? 511.0 : 1.0;
+                const float signed_raw = raw[c] > half_range ? raw[c] - (maximum[c] + 1.0) : raw[c];
+                result[c] = max(signed_raw, -half_range) / half_range;
+            }
+        }
+        return result * g_Push.Scale;
+    }
     if (g_Push.Mode == 5)
         return value;
     if (g_Push.Mode == 1)

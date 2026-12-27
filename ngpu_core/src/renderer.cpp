@@ -1465,16 +1465,18 @@ bool Renderer::DirectUsable(const Texture& r, const xenos::TextureFetch& t) {
 Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFormat& format, uint32_t& mode, float& scale) {
   scale = 1.0f;
   static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
-  if (!enabled || t.stacked || t.dimension != 1 || (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25) || !t.tiled ||
-      t.mip_address || GpuResOff(t.format == 2 ? "k8" : t.format == 25 ? "k1616" : "masque") || t.mip_max_level || t.mip_min_level ||
-      (t.exp_adjust && t.format != 25) || (t.address & 0xFFF) || !t.width || !t.height)
+  const bool packed1010102 = xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10;
+  if (!enabled || t.stacked || t.dimension != 1 ||
+      (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25 && !packed1010102) || !t.tiled || t.mip_address ||
+      GpuResOff(t.format == 2 ? "k8" : t.format == 25 ? "k1616" : packed1010102 ? "k2101010" : "masque") || t.mip_max_level || t.mip_min_level ||
+      (t.exp_adjust && t.format != 25 && !packed1010102) || (t.address & 0xFFF) || !t.width || !t.height)
     return nullptr;
   auto it = resolved_.find(t.address & 0xFFFFF000);
   if (it == resolved_.end()) return nullptr;
   Texture& r = it->second;
   if (t.format == 25 && t.is_signed && t.is_integer && r.texture && r.format != RenderFormat::R16G16_FLOAT)
     signed_k1616_.insert(t.address & 0xFFFFF000);   // le prochain resolve vers cette adresse garde le flottant (Resolve)
-  if (!r.texture || r.gpu_guest_format != (t.format | (t.endian & 3u) << 8)) {
+  if (!r.texture || r.gpu_guest_format != (xenos::BaseTextureFormat(t.format) | (t.endian & 3u) << 8)) {
     if (t.format == 25 && t.is_signed && t.is_integer) ++stats_["signed k_16_16 fetch skipped (resolved image not marked as covering the copy)"];
     return nullptr;
   }
@@ -1503,6 +1505,15 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
       return nullptr;
     format = ScaledFormat(sc);
     mode = 0;
+    scale = std::ldexp(1.0f, t.exp_adjust);
+    return &r;
+  }
+  if (packed1010102) {
+    // G-buffer de Trials Fusion (normales) : copie k_2_10_10_10 jamais ecrite en memoire invitee. Flottants 32 bits : le shader
+    // compare l'alpha (2 bits, identifiant de matiere) par egalite. Signes et exp_adjust appliques par la passe (mode 11).
+    if (r.format != RenderFormat::R16G16B16A16_FLOAT || t.is_integer || r.cover_w < t.width || r.cover_h < t.height) return nullptr;
+    format = RenderFormat::R32G32B32A32_FLOAT;
+    mode = 11;
     scale = std::ldexp(1.0f, t.exp_adjust);
     return &r;
   }
@@ -1562,7 +1573,8 @@ Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t,
     desc.renderTargetCount = 1;
     pipeline = device_->createGraphicsPipeline(desc);
   }
-  ResolvePushConstants push{source.index, mode, scale, mode == 4 ? int32_t(source.cover_w) : 0, mode == 4 ? int32_t(source.cover_h) : 0, 0};
+  ResolvePushConstants push{source.index, mode, scale, mode == 4 ? int32_t(source.cover_w) : 0, mode == 4 ? int32_t(source.cover_h) : 0,
+                            mode == 11 ? t.signs : 0u};
   commands_->setGraphicsPipelineLayout(resolve_layout_.get());
   commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
   main_layout_bound_ = false;
@@ -1601,7 +1613,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     }
   }
   const uint32_t fields[] = {t.format, t.endian, t.tiled, t.pitch, t.address, t.mip_address, t.dimension,
-                             t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust)};
+                             t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust),
+                             xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10 ? t.signs : 0u};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
   guest.last_used = frame_number_;
@@ -2871,6 +2884,7 @@ void Renderer::Resolve(const ResolveCall& call) {
       else if (format == RenderFormat::R16G16_UNORM && destFormat == 25 && number_type == 0) covers = direct = true;  // k_16_16 as is
       else if (format == RenderFormat::R16G16_FLOAT && (destFormat == 30 || destFormat == 31)) covers = direct = true;  // k_16_FLOAT / k_16_16_FLOAT as is (luminance de Trials Fusion)
       else if (format == RenderFormat::R8G8B8A8_UNORM && (destFormat == 61 || (destFormat == 2 && number_type == 0))) covers = true;
+      else if (format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 7 && number_type == 0) covers = true;  // k_2_10_10_10 (G-buffer)
     } else if (!swap_rb && format == RenderFormat::R16G16_FLOAT && destFormat == 25 && (number_type == 1 || number_type == 3) &&
                signed_k1616_.count(address & 0xFFFFF000)) {
       // Chaine de luminance de Trials Fusion : RB_COPY_DEST_INFO k_16_16 entier signe, biais +10 (octets bruts = valeur * 2^10). Flottant
@@ -3921,8 +3935,8 @@ void Renderer::Draw(const DrawCall& call) {
       const Texture* chosen = depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end() ? &depth_copy->second
                               : color_copy_usable ? &color_copy->second
                               : resolved_usable ? &resolved->second : nullptr;
-      fprintf(stderr, "[bindlog f%llu] slot %u %08X %ux%u f%u : %s hote %ux%u fmt %d ; resolu %s, copie profondeur %s\n", (unsigned long long)frame_number_, slot, t.address, t.width,
-              t.height, t.format, chosen == (depth_copy != resolved_.end() ? &depth_copy->second : nullptr) && chosen ? "copie flottante de profondeur" : chosen ? "image resolue" : "memoire invitee",
+      fprintf(stderr, "[bindlog f%llu] slot %u %08X %ux%u f%u signes %02X exp %d : %s hote %ux%u fmt %d ; resolu %s, copie profondeur %s\n", (unsigned long long)frame_number_, slot, t.address, t.width,
+              t.height, t.format, t.signs, t.exp_adjust, chosen == (depth_copy != resolved_.end() ? &depth_copy->second : nullptr) && chosen ? "copie flottante de profondeur" : chosen ? "image resolue" : ServesFromResolved(t) ? "image resolue convertie" : "memoire invitee",
               chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
               depth_copy != resolved_.end() ? "oui" : "non");
     }
