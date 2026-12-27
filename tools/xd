@@ -462,7 +462,9 @@ def c_radv(a):
         radv.installe()
         return
     if a.appimage:
-        cmd_ai = [sys.executable, "-I", os.path.join(ICI, "radv_appimage.py"), "--secs", str(a.secs)]
+        cmd_ai = [sys.executable, "-I", os.path.join(ICI, "radv_appimage.py")]
+        if a.secs:
+            cmd_ai += ["--secs", str(a.secs)]
         if a.appimage != "auto":
             cmd_ai += ["--appimage", a.appimage]
         if a.out:
@@ -487,7 +489,7 @@ def c_radv(a):
     shutil.rmtree(dossier, ignore_errors=True)
     copie_donnees(ref, donnees)
     env = dict(e.partition("=")[::2] for e in a.env)
-    radv.lance(RACINE, dash_dir, donnees, a.secs, a.audio, env, a.out, dossier)
+    radv.lance(RACINE, dash_dir, donnees, a.secs or 60, a.audio, env, a.out, dossier)
 
 
 def c_png(a):
@@ -931,7 +933,7 @@ def main():
     p.add_argument("--data-ref", help="instantané de données (défaut : work/banc/refs/<v>/donnees de la copie principale)")
     p = cmd("radv", c_radv, "lance le Dashboard sous weston headless + RADV (GPU réel) ; --audio : son réel capturé dans un puits nul (WAV analysé, rien ne sort)")
     p.add_argument("nom", nargs="?", default="xdradv")
-    p.add_argument("--secs", type=int, default=60, help="attente avant mesures et capture (défaut 60)")
+    p.add_argument("--secs", type=int, help="attente avant mesures et capture (défaut 60 ; 90 avec --appimage)")
     p.add_argument("--audio", action="store_true", help="audio réel (PulseAudio privé, puits nul) : WAV dans work/banc/<nom>/audio.wav")
     p.add_argument("--env", action="append", default=[], help="K=V ajouté à l'environnement de dash")
     p.add_argument("--out", help="copie de la capture PNG")

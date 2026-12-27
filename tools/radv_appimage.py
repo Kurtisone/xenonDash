@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--appimage", default=appimage_par_défaut())
     ap.add_argument("--data", default=os.path.expanduser(f"~/.local/share/xenondash/{VERSION}"), help="données importées à copier")
-    ap.add_argument("--secs", type=int, default=45)
+    ap.add_argument("--secs", type=int, default=90, help="attente avant capture (1er lancement : écran encore noir à 60 s)")
     ap.add_argument("-v", "--verbeux", action="store_true", help="toujours afficher la fin du journal de session")
     ap.add_argument("--args", default="--no-fullscreen --checklist", help="arguments de l'AppImage (défaut : --no-fullscreen --checklist ; les contrôles du journal valent pour ce défaut)")
     ap.add_argument("--env", action="append", default=[], help="K=V ajouté à l'environnement de l'AppImage")
@@ -82,8 +82,9 @@ def main():
             lancés.append(p)
             return p
 
+        # --debug : sans lui weston-screenshooter est refusé en silence et la capture est un PNG transparent (affiché blanc).
         démarre([os.path.join(w, "usr/bin/weston"), "--backend=headless", "--renderer=gl", f"--socket={socket}", "--width=1280",
-                 "--height=720", "--shell=kiosk-shell.so"], dict(base, **radv._env_weston()), "weston.log")
+                 "--height=720", "--shell=kiosk-shell.so", "--debug"], dict(base, **radv._env_weston()), "weston.log")
         radv._attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
         env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=radv.ICD_RADV, HOME=home, TMPDIR=os.path.join(home, "tmp"),
                    XENONDASH_DATA=données, APPIMAGE_EXTRACT_AND_RUN="1", DASH_AUDIO="nop", XENONDASH_CHECKLIST_RECORD_N="60")

@@ -166,6 +166,9 @@ RT_HOOK_RAW(__imp__IoDismountVolumeByName) { (void)base; ctx.r3.u64 = 0; }
 // ancienne (0xBEBEBEBE, pointeurs d'objets précédents). Ce déréférencement décrémente le compte de handles d'un objet
 // quelconque (dont le thread en cours de création du Dashboard, qui est alors détruit). Ici : nom lu comme ANSI_STRING,
 // et *objet = 0 en cas d'échec.
+// \Device\… absent : STATUS_NO_SUCH_DEVICE. XAM ouvre \Device\HdDvdRom dès le démarrage et, sur tout autre échec,
+// reboucle sans pause pendant 30 s (sub_81884EF0 -> sub_81883CB8) : un cœur occupé 30 s. Les autres
+// appelants (XAM, Dashboard) ne testent que le signe du statut.
 RT_HOOK_RAW(__imp__ObReferenceObjectByName) {
   const u32 name_addr = ctx.r3.u32, out = ctx.r7.u32;
   const std::string_view name = runtime::system::util::TranslateAnsiStringAddress(RT_KERNEL_MEMORY(), name_addr);
@@ -186,7 +189,8 @@ RT_HOOK_RAW(__imp__ObReferenceObjectByName) {
     }
   }
   if (out) *reinterpret_cast<uint32_t*>(base + out) = 0;
-  ctx.r3.u64 = kStatusNameNotFound;
+  constexpr uint32_t kStatusNoSuchDevice = 0xC000000Eu;  // X_STATUS_NO_SUCH_DEVICE
+  ctx.r3.u64 = name.starts_with("\\Device\\") ? kStatusNoSuchDevice : kStatusNameNotFound;
 }
 
 // NetDll_WSAStartupEx(appelant, version, &WSADATA, drapeaux) : le runtime n'implémente que NetDll_WSAStartup (succès, WSADATA rempli) et
