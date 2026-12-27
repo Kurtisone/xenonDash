@@ -1890,6 +1890,16 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         g_cur->recording.calls.back().resolve_bpp = GuestBytesPerPixel(fetch1 & 0x3F);
         ng::ResolveCall& resolve = g_cur->recording.calls.back().resolve;
         resolve.dest_format = fetch1 & 0x3F;
+        if (static const bool audit = std::getenv("DASH_NGPU_AUDIT") != nullptr; audit) {  // destinations autres que le niveau 0 d'une 2D simple
+          const uint32_t dimension = (RT_LOAD_U32(tex + 48) >> 9) & 3, max_level = (RT_LOAD_U32(tex + 44) >> 6) & 0xF;
+          const uint32_t base_reg = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);
+          static std::map<std::array<uint32_t, 6>, uint32_t> seen;
+          const std::array<uint32_t, 6> what{dimension, fetch1 & 0x3F, max_level, before.r8.u32, before.r9.u32, fetch1 & 0xFFFFF000};
+          if ((dimension != 1 || max_level || ((fetch1 >> 10) & 1)) && ++seen[what] == 1 && seen.size() < 200)
+            RTLOG_INFO("[audit-resolve] dimension {} stacked {} format {} mips {} size {:08X} args r7 {:08X} r8 {:08X} r9 {:08X} r10 {:08X} base {:08X} reg {:08X} mip base {:08X}",
+                       dimension, (fetch1 >> 10) & 1, fetch1 & 0x3F, max_level, RT_LOAD_U32(tex + 36), before.r7.u32, before.r8.u32, before.r9.u32, before.r10.u32, fetch1 & 0xFFFFF000, base_reg,
+                       RT_LOAD_U32(tex + 48) & 0xFFFFF000);
+        }
         resolve.dest_signed = ((RT_LOAD_U32(tex + 28) >> 2) & 0xF) == 5;   // signes de x et y (2 bits chacun, 1 = signe)
         const uint32_t fetch3 = RT_LOAD_U32(tex + 40);
         resolve.dest_exp_adjust = int32_t(fetch3 << 13) >> 26;

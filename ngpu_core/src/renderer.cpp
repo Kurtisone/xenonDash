@@ -174,6 +174,11 @@ bool IsRawUsage(uint32_t usage) { return usage == 3 || usage == 6 || usage == 7;
 // hote doit donc valoir entree[swizzle_conteneur(i)] = brut[swizzle_execution(i)]. DASH_NGPU_NOVTXSWZ=1 = ancien comportement.
 constexpr uint32_t kComponentPermutation = 0x10000;
 
+bool AuditEnabled() {
+  static const bool on = getenv("DASH_NGPU_AUDIT") != nullptr;
+  return on;
+}
+
 RenderFormat RawVertexFormat(uint32_t format) {
   using namespace xenos;
   switch (format) {
@@ -695,7 +700,7 @@ void Renderer::BeginFrame() {
   draws_since_submit_ = 0;
   UseUploadBuffer(frame.upload.get(), frame.upload_memory, kUploadSize);
   commands_->begin();
-  if (static const bool prof = std::getenv("DASH_NGPU_GPUPROF") != nullptr; prof) {
+  if (static const bool prof = [] { const char* e = std::getenv("DASH_NGPU_GPUPROF"); return e && e[0] != '0'; }(); prof) {
     gpuprof_on_ = true;
     GpuProfCollect(frame_);
   }
@@ -4165,6 +4170,22 @@ void Renderer::Draw(const DrawCall& call) {
     ++stats_[kAlphaStats[alphaFunc]];
   }
   if ((colorControl >> 4) & 1) ++stats_["draws with alpha to mask (ignored)"];
+  if (AuditEnabled()) {  // DASH_NGPU_AUDIT=1 : etats du Xenos sans equivalent ici, comptes par dessin
+    const uint32_t modeCntl = state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL);
+    ++stats_["audit: primitive " + std::to_string(call.primitive) + (call.indices_size ? " indexed" : "")];
+    ++stats_["audit: msaa " + std::to_string((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3)];
+    if (call.primitive == 1) ++stats_["audit: point size " + std::to_string(state.Reg(0x2280))];
+    if ((modeCntl >> 21) & 1) ++stats_["audit: primitive reset index " + std::to_string(state.Reg(0x2103)) + " primitive " + std::to_string(call.primitive)];
+    if ((modeCntl >> 3) & 3) ++stats_["audit: polygon mode " + std::to_string((modeCntl >> 3) & 0xFF)];
+    static constexpr uint32_t kInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
+    for (uint32_t t = 0; t < colorTargets; ++t) {
+      const int32_t bias = int32_t(state.Reg(kInfo[t]) << 6) >> 26;
+      if (bias) ++stats_["audit: target exponent bias " + std::to_string(bias)];
+      const uint32_t control = state.Reg(kBlendControl[t]);
+      for (const uint32_t shift : {0u, 8u})
+        if (((control >> shift) & 0x1F) == 14 || ((control >> shift) & 0x1F) == 15) ++stats_["audit: constant alpha as a color blend factor"];
+    }
+  }
   RenderSpecConstant spec(0, specConstants);
   desc.specConstants = &spec;
   desc.specConstantsCount = 1;
