@@ -29,6 +29,7 @@
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
 #include <runtime/system/kernel_state.h>
+#include <runtime/system/user_module.h>
 #include <runtime/system/xenumerator.h>
 #include <runtime/system/xobject.h>
 #include <runtime/system/xtypes.h>
