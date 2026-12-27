@@ -2071,6 +2071,21 @@ bool Renderer::MsaaAlias(const xenos::DeviceState& state) const {
   return it != surfaces_.end() && it->second.edram_frame == frame_number_ && edram_owners_[color & 2047] == &it->second;
 }
 
+// A clear that leaves Z alone keeps the depth the 1x scene wrote in those tiles, so its 4x view stays on that image: Trials HD clears the
+// colour of its 640x336 particle target, then depth-tests smoke, fire and electricity against the scene (else drawn over it).
+bool Renderer::KeepsSceneDepth(const ClearCall& call) const {
+  if (call.flags & 0x10) return false;
+  const uint32_t depth = call.state.Reg(xenos::reg::RB_DEPTH_INFO);
+  const uint32_t pitch = 2 * std::max(call.state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF, 1u);
+  const auto it = surfaces_.find(DepthSurfaceKey(depth, pitch, pitch));
+  return it != surfaces_.end() && edram_owners_[depth & 2047] == &it->second;
+}
+
+uint64_t Renderer::DepthSurfaceKey(uint32_t depth_info, uint32_t scene_pitch, uint32_t width) const {
+  return uint64_t(depth_info & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(SurfaceScale(scene_pitch) * 4.0f) << 40 |
+         uint64_t(SurfaceWide(scene_pitch) * 16.0f) << 48;
+}
+
 // Formats de meme disposition EDRAM et de meme format hote = une seule image : le jeu change le format d'une cible a la meme base
 // en cours de passe (Trials Fusion : 2_10_10_10_FLOAT puis sa variante AS_16_16_16_16, bandes de post-traitement puis ciel) ; une
 // image par format guest laissait la seconde passe sur une image vide.
@@ -2126,8 +2141,7 @@ Renderer::Texture& Renderer::GetDepthSurface(const xenos::DeviceState& state, ui
   const uint32_t scale_pitch = ScalePitch(state, grid);
   const float scale = SurfaceScale(scale_pitch);
   const uint32_t width = grid > 1.0f ? pitch : SurfaceWidth(state, pitch, tiled_width);
-  const uint64_t key = uint64_t(depth & 0xFFF) | uint64_t(width) << 16 | 1ull << 63 | uint64_t(scale * 4.0f) << 40 |
-                       uint64_t(SurfaceWide(scale_pitch) * 16.0f) << 48;
+  const uint64_t key = DepthSurfaceKey(depth, scale_pitch, width);
   if (key != last_depth_key_ || !last_depth_) {
     last_depth_ = &CreateSurface(key, uint32_t(width * scale * SurfaceWide(scale_pitch)),
                                  uint32_t(kMaxSurfaceHeight * scale), RenderFormat::D32_FLOAT_S8_UINT, true);
@@ -2490,9 +2504,10 @@ void Renderer::Clear(const ClearCall& call) {
   if (unscaled_ != call.unscaled) last_color_ = last_depth_ = nullptr;
   unscaled_ = call.unscaled;  // facades D3D : echelle de scene
   msaa_grid_ = call.unscaled;
-  msaa_own_ = (call.flags & 0xF) && (!call.has_rect || (call.rect[0] <= 0 && call.rect[1] <= 0 &&
-                                                        call.rect[2] >= int32_t(call.state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) &&
-                                                        call.rect[3] >= int32_t(ViewportBottom(call.state))));
+  msaa_own_ = (call.flags & 0xF) && !KeepsSceneDepth(call) &&
+              (!call.has_rect || (call.rect[0] <= 0 && call.rect[1] <= 0 &&
+                                  call.rect[2] >= int32_t(call.state.Reg(xenos::reg::RB_SURFACE_INFO) & 0x3FFF) &&
+                                  call.rect[3] >= int32_t(ViewportBottom(call.state))));
   Texture& color = GetColorSurface(call.state, call.color_target, call.surface_width);
   Texture& depth = GetDepthSurface(call.state, call.surface_width);
   msaa_own_ = false;

@@ -389,14 +389,16 @@ class Renderer {
   float SurfaceScale(uint32_t pitch) const;
   float SurfaceWide(uint32_t pitch) const;
   uint64_t ColorSurfaceKey(uint32_t color_info, uint32_t scene_pitch, uint32_t width) const;
+  uint64_t DepthSurfaceKey(uint32_t depth_info, uint32_t scene_pitch, uint32_t width) const;
   uint32_t draws_since_submit_ = 0;
   bool keep_edram_color_ = false;  // DrawCall::keep_edram_color du dessin en cours
   bool msaa_grid_ = false;  // PM4 : 4x MSAA = grille d'echantillons (MsaaGrid)
-  bool msaa_own_ = false;   // D3D clear of a whole color target: nothing of the EDRAM is kept, no MsaaAlias
+  bool msaa_own_ = false;   // D3D clear of a whole color target that keeps no scene depth (KeepsSceneDepth): no MsaaAlias
   float MsaaGrid(const xenos::DeviceState& state) const;
   bool DataTarget(const xenos::DeviceState& state) const;
   uint32_t ScalePitch(const xenos::DeviceState& state, float grid) const;
   bool MsaaAlias(const xenos::DeviceState& state) const;
+  bool KeepsSceneDepth(const ClearCall& call) const;
   bool unscaled_ = false;  // dessin ou copie du frontal PM4 en cours : SurfaceScale/SurfaceWide = 1
   Texture& GetColorSurface(const xenos::DeviceState& state, uint32_t target = 0, uint32_t tiled_width = 0);
   Texture& GetDepthSurface(const xenos::DeviceState& state, uint32_t tiled_width = 0);
