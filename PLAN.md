@@ -14,11 +14,11 @@ Open items only: done → delete (git keeps it).
 
 ## To-Do Kinect 13604 (priority)
 
-- Games: Trials Evolution `STOP` at launch (`jeux_fusion.md`, needs its image); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
+- Games: Trials Evolution `STOP` at launch (still Deck 27/12; `jeux_fusion.md`, needs its image from the Deck); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
 - Games in the XAM process (lib per title + facade profile, title handles closed; `xam_swap_reseau.md` « Title swap »). Precondition: 1 game end-to-end in bench (`e2e_jeux.sh` reads the old log path, needs an AppImage).
 - Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset. Track times lost at next launch = console offline behaviour (`jeux_generique.md`); keeping them = new feature (local leaderboards), user's call.
 - Trials HD with a screen resolution other than 1280x720 (user, Deck 26/12): water-like mirrored band at the bottom of the screen. Cause ? (not reproduced; ? internal render scale, `ngpu_core.md` « Internal resolution »).
-- Recompile time (user, 26/12): ccache in the AppImage since 27/12 (`jeux.md`), ✗ measured on Deck (first build after that version = full; gain from the next one).
+- Recompile time (user, 26/12): ccache in the AppImage since 27/12 (`jeux.md`), gain ✗ measured on Deck. 27/12, first builds with ccache: Trials HD 4.4 min, Trials Evolution 4.5 (13:00-13:10), Crackdown 3.9 (13:25). Before ccache, sensor running: Trials HD 3.5 min (12:28), Kinect Adventures 8.5 (12:09).
 - Avatar: branches `0x920E7EC0`/`0x92231D1C`, Family Settings.
 - UI: frozen box text (`xam_recompile.md` « Open »).
 - Media: disc sources, real drive `\Device\CdRom0`.

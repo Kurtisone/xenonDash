@@ -44,6 +44,7 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 - Log 13:27 (before the fix below): D3D-hook path, layout vs/ps/ib `13072/13068/12812` (= Fusion), every draw `draw without a bound shader` (5 swaps), then `*** STOP: 0x00000000` (= `KeBugCheck(0)`, render thread, `lr=829B7AB4` stale?; host stack caller `sub_821EA650` ← `sub_821FC838` ← `sub_82868EB0`).
 - ✓ cause of the wrong path: experimental gate keyed on the exact XDK build (21256) → older XDK + same layout = `supported` → D3D hooks. Fixed: gate by XDK OR layout → PM4. Measured on Fusion image relabelled 20353 (D3D → PM4); Fusion `XD_PM4=0` = same unbound-shader lines.
 - Deck 26/12 15:51 (`2a6253cf`, rebuilt, PM4 reader): shaders translated, no `draw without a bound shader`, 1st native frame 1152x672, 6 `VdSwap`, then same `*** STOP: 0x00000000` (`lr=829B7AB4`, same host stack) 6 s after launch → rendering path not the cause.
+- Deck 27/12 13:25 (`f47790b9`, runtime `4652515787cb5e84`, rebuilt): same `KeBugCheckEx` ← `sub_821EA650`, SIGABRT (code 134), back to the Dashboard.
 - ? Cause of the `KeBugCheck`: not reproduced (Fusion with D3D hooks: 40 s, no STOP). Next: needs the XEX (Evolution image absent from dev machine: copy from user), disassemble `sub_821EA650` and callers; XDK unread.
 
 ## Open
