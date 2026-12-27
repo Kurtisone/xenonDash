@@ -1025,7 +1025,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluVectorOpcode::Cube:
-            print("cube(r{}, cubeMapData){}", instr.src1Register, vectorLanes != 0b1111 ? vectorComponents : "");
+            // Operands are Rs.zzxy / Rs.yxzz of the direction: lanes z, w, x of the first one give it back, whatever
+            // register components the microcode swizzle takes them from.
+            print("cube(({}).zwxx, cubeMapData){}", op(VECTOR_0, 0b1111), vectorLanes != 0b1111 ? vectorComponents : "");
             break;
 
         case AluVectorOpcode::Max4:
