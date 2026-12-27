@@ -19,6 +19,7 @@ Open items only: done → delete (git keeps it).
 - Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset. Track times lost at next launch = console offline behaviour (`jeux_generique.md`); keeping them = new feature (local leaderboards), user's call.
 - Trials HD with a screen resolution other than 1280x720 (user, Deck 26/12): water-like mirrored band at the bottom of the screen. Cause ? (not reproduced; ? internal render scale, `ngpu_core.md` « Internal resolution »).
 - Recompile time (user, 26/12): ccache in the AppImage since 27/12 (`jeux.md`), ✗ measured on Deck (first build after that version = full; gain from the next one).
+- Achievement texts do not follow the console language (user 27/12; `xam_services.md` « Achievement language »): host rewrite of GPD strings from the title's SPA = departs from console, writes the profile → user's call.
 - Avatar: branches `0x920E7EC0`/`0x92231D1C`, Family Settings.
 - UI: frozen box text (`xam_recompile.md` « Open »).
 - Media: disc sources, real drive `\Device\CdRom0`.
