@@ -43,6 +43,7 @@ XAM's own D3D9 2.0.2099.16. `native_gpu/profiles/hud_xam13604.h`: BeginVertices 
 - Aggregate item (512 B) +0x158 = game name (library, else header +0x1691): group title in Storage (`sub_922D3268`; empty → « Unknown Game »); type 0x6/0x7xxxx read metadata +0x1691 instead.
 - Switch profile: same slot keeps signin state → host `XN_SYS_SIGNINCHANGED` on XUID change (✓ bench: back to My Xbox).
 - Bench ✓: "No Profiles Found" → createprofile + vk → `XamProfileCreate` → Logon → My Xbox; restart "1 Profile Found". XMB gamertag: HLE sync (`cbb8d3e`). `DASH_TEST_SIGNIN`.
+- Achievements: screen and notifications ✓ (user 27/12). Per-title unlock (✓ bench 23/12 Trials Fusion, RADV, title mode, `DASH_TEST_ACHIEVEMENT`): `XMsgStartIORequest(FB, 000B0008)` → XGI `sub_81AC6720` → `sub_81ACC790` writes title GPD (flags `0x120000`, date, image) + `FFFE07D1.gpd` (count, score) → `sub_81ACAFD0` toast `XNotifyQueueUI` type 27 (1) / 39 (several: « 2 for 30G »); already unlocked → extended result 1, no toast; no profile → `65B` / `80070490`.
 
 ## Extended system partition
 

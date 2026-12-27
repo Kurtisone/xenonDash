@@ -27,7 +27,7 @@ To verify on Deck (bench ✓). Once after update: shaders regenerated, games rec
 - Window mode followed by a game (Fullscreen chosen → game fullscreen; ✗ bench); Deck + USB pad: Deck silent until pressed (needs the game recompiled, new runtime).
 - Kinect: Tuner white picture / « Head not detected » (CAUSE 18), picture after a USB drop.
 - Dashboard: Guide button closes Guide, F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
-- Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, profile Customize/Switch, achievements, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), launch data after Guide Kinect Tuner, network start; Vulkan present bounded wait (Wayland).
+- Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, profile Customize/Switch, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), launch data after Guide Kinect Tuner, network start; Vulkan present bounded wait (Wayland).
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
 
