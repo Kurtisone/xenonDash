@@ -84,6 +84,15 @@ if(NOT XD_RECOMP_O3 AND TARGET @NAME@_recomp)
     target_compile_options(@NAME@_recomp PRIVATE -O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops)
 endif()
 
+# En-tete precompile limite aux en-tetes <...> de @NAME@_pch.h (memes chemins d'un dossier de cache a l'autre : ccache reprend les
+# objets d'une construction precedente) ; les #define propres au jeu restent lus par chaque fichier, aucun en-tete du runtime n'en depend.
+if(TARGET @NAME@_recomp)
+    file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/@OUT@/@NAME@_pch.h XD_PCH_HEADERS REGEX "^#include <")
+    list(FILTER XD_PCH_HEADERS EXCLUDE REGEX "tracy/")
+    list(TRANSFORM XD_PCH_HEADERS REPLACE "^#include (<[^>]+>).*" "\\1")
+    set_target_properties(@NAME@_recomp PROPERTIES PRECOMPILE_HEADERS "${XD_PCH_HEADERS}")
+endif()
+
 # XD_XAM : XAM 13604 recompile charge dans le processus du jeu (mode titre, common/src/dash_xam_host.h). Le runtime partage des Dashboards
 # (common/ : accroches du noyau, capteur Kinect, redirection des imports xam.xex), le HUD de XAM en rendu natif (hud_front.cpp), les
 # fonctions de l'executable appelees par les modules recompiles (libdash_*.so, poses a cote de l'executable) et le routage des imports

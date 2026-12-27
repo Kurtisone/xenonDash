@@ -334,5 +334,32 @@ class CodegenOnce(unittest.TestCase):
         self.assertIn('"-DRUNTIME_CODEGEN_IN_BUILD=OFF"', inspect.getsource(rb.Build.do_compile))
 
 
+class Ccache(tf.TmpCase):
+    def test_appimage_paths_without_version(self):
+        for v in ("v1", "v2"):
+            for gcc in ("9", "14"):
+                os.makedirs(os.path.join(self.tmp, "mnt-" + v, "toolchain/sysroot/usr/lib/gcc/x86_64-linux-gnu", gcc))
+            root = os.path.join(self.tmp, "runtime-" + v)
+            os.symlink(os.path.join(self.tmp, "mnt-" + v), root)
+            env = {"CC": root + "/toolchain/bin/clang", "CXXFLAGS": f"--sysroot={root}/toolchain/sysroot"}
+            with mock.patch.dict(os.environ, env, clear=True):
+                link = recipe_util.stable_root(root)
+                self.assertEqual(os.path.join(self.tmp, "build-root"), link)
+                self.assertEqual(link + "/toolchain/bin/clang", os.environ["CC"])
+                sr = link + "/toolchain/sysroot"
+                self.assertEqual(f"--sysroot={sr} -no-canonical-prefixes --gcc-install-dir={sr}/usr/lib/gcc/x86_64-linux-gnu/14",
+                                 os.environ["CXXFLAGS"])
+            self.assertEqual(os.path.realpath(os.path.join(self.tmp, "mnt-" + v)), os.path.realpath(link))
+
+    def test_preprocess_command(self):
+        line = ("/x/ccache /t/clang++ -I/a -O2 -Winvalid-pch -Xclang -emit-pch -Xclang -include -Xclang /b/cmake_pch.hxx -x c++-header "
+                "-MD -MT c.pch -MF c.pch.d -o c.pch -c /b/cmake_pch.hxx.cxx")
+        self.assertEqual(["/t/clang++", "-I/a", "-O2", "-Winvalid-pch", "-Xclang", "-include", "-Xclang", "/b/cmake_pch.hxx",
+                          "-E", "-P", "-dD", "-x", "c++", "/b/cmake_pch.hxx.cxx"], recipe_util.preprocess_command(line))
+
+    def test_checkout_root_unchanged(self):
+        self.assertEqual(self.tmp, recipe_util.stable_root(self.tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

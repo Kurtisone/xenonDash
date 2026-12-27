@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Utilitaires du moteur de recettes (tools/recipe_build.py) : erreur, fichiers et hachages, progression, journaux, mémoire."""
 import collections
+import glob
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -31,6 +33,109 @@ def data_home():
 
 def log(msg):
     print(f"[recipe] {msg}", flush=True)
+
+
+# Variables d'environnement qui portent des chemins de l'AppImage jusque sur la ligne de compilation (tools/appimage/AppRun)
+BUILD_PATH_VARS = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "PATH", "CMAKE_PREFIX_PATH", "CMAKE_ROOT", "PKG_CONFIG_LIBDIR",
+                   "PKG_CONFIG_SYSROOT_DIR")
+
+
+def stable_root(root):
+    """AppImage : la racine est le lien <donnees>/runtime-<version>, et clang remonte au point de montage, different a chaque
+    lancement. La compilation passe par le lien sans version <donnees>/build-root (memes chemins d'une version a l'autre : ccache
+    retrouve ses objets). Hors AppImage : racine inchangee."""
+    if not (os.path.basename(root).startswith("runtime-") and os.path.islink(root)):
+        return root
+    link = os.path.join(os.path.dirname(root), "build-root")
+    real = os.path.realpath(root)
+    if os.path.realpath(link) != real:
+        tmp = f"{link}.{os.getpid()}"
+        os.symlink(real, tmp)
+        os.replace(tmp, link)
+    for k in BUILD_PATH_VARS:
+        if k in os.environ:
+            os.environ[k] = os.environ[k].replace(root + "/", link + "/")
+    # clang garde le chemin par lequel on l'appelle (en-tetes et lld cherches sous le lien). Dossier GCC donne sous usr/ : trouve par
+    # le lien lib -> usr/lib du sysroot, les en-tetes C++ ont des « .. » que ninja reduit sans suivre le lien (tout serait perime)
+    extra = " -no-canonical-prefixes"
+    gcc = glob.glob(os.path.join(link, "toolchain", "sysroot", "usr", "lib", "gcc", "*", "*"))
+    if gcc:
+        extra += " --gcc-install-dir=" + max(gcc, key=lambda d: [int(n) for n in re.findall(r"\d+", os.path.basename(d))])
+    for k in ("CFLAGS", "CXXFLAGS"):
+        if k in os.environ:
+            os.environ[k] += extra
+    return link
+
+
+def ccache_works():
+    """ccache utilisable (celui de l'AppImage ou du systeme)."""
+    if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
+        return False
+    try:
+        return subprocess.run(["ccache", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def compiler_version():
+    return subprocess.run(["clang++", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.split("\n")[0]
+
+
+def ccache_setup(base):
+    """Reglages de ccache pour compiler un jeu dont le dossier de cache est `base` : les chemins sous ce dossier sont rendus relatifs,
+    donc les objets d'une construction precedente (autre cle de cache) sont repris si le code est le meme."""
+    os.environ.setdefault("CCACHE_DIR", os.path.join(data_home(), "ccache"))
+    os.environ.setdefault("CCACHE_MAXSIZE", "2G")
+    os.environ.update({
+        "CCACHE_BASEDIR": base, "CCACHE_NOHASHDIR": "1",
+        "CCACHE_SLOPPINESS": "pch_defines,time_macros,include_file_mtime,include_file_ctime",
+        # la date et le dossier du clang de l'AppImage changent a chaque lancement : sa version seule
+        "CCACHE_COMPILERCHECK": "string:" + compiler_version()})
+
+
+def preprocess_command(command):
+    """Commande qui construit un .pch (ligne de ninja) -> arguments qui ecrivent son contenu preprocesse, sans aucun numero de ligne ni
+    chemin d'inclusion."""
+    args = shlex.split(command)
+    if os.path.basename(args[0]) == "ccache":
+        args = args[1:]
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-o", "-MT", "-MF", "-x"):
+            i += 2
+        elif a == "-Xclang" and args[i + 1] == "-emit-pch":
+            i += 2
+        elif a in ("-c", "-MD"):
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out[:-1] + ["-E", "-P", "-dD", "-x", "c++", out[-1]]     # le dernier argument est la source
+
+
+def write_pch_sums(bdir, run):
+    """Construit les en-tetes precompiles du projet, puis ecrit a cote de chacun la somme (.sum) de son contenu preprocesse. clang ne
+    produit pas deux fois le meme .pch : ccache lit cette somme a la place (CCACHE_PCH_EXTSUM). Pas la liste des dependances de ninja :
+    il reduit les « .. » sans suivre les liens du sysroot de l'AppImage (lib -> usr/lib). `run(cmd, env)` execute une commande de
+    construction. Rend True si toutes les sommes sont ecrites."""
+    targets = [os.path.relpath(os.path.join(dp, f), bdir) + ".pch" for dp, _, fs in os.walk(bdir) for f in fs if f == "cmake_pch.hxx"]
+    if not targets:
+        return False
+    for t in targets:
+        if os.path.exists(os.path.join(bdir, t + ".sum")):
+            os.remove(os.path.join(bdir, t + ".sum"))
+    # sans ccache : un .pch repris d'un autre dossier garderait les chemins de ce dossier
+    run(["cmake", "--build", bdir, "--target", *targets], {"CCACHE_DISABLE": "1"})
+    version = compiler_version()
+    for t in targets:
+        commands = subprocess.run(["ninja", "-C", bdir, "-t", "commands", t], stdout=subprocess.PIPE, text=True, check=True).stdout
+        pre = subprocess.run(preprocess_command(commands.splitlines()[-1]), cwd=bdir, stdout=subprocess.PIPE)
+        if pre.returncode != 0 or not pre.stdout:
+            return False
+        with open(os.path.join(bdir, t + ".sum"), "w") as f:
+            f.write(hashlib.sha256(version.encode() + pre.stdout).hexdigest())
+    return True
 
 
 def sha256_file(path):

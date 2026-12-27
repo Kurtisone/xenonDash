@@ -39,6 +39,7 @@ WANTED = {
     "ninja": ["/usr/bin/ninja", "/usr/local/bin/ninja"],
     "lld": ["/usr/bin/lld"],
     "pkg-config": ["/usr/bin/pkgconf"],
+    "ccache": ["/usr/bin/ccache"],   # objets repris d'une recompilation de jeu a l'autre (recipe_util.ccache_setup)
 }
 # Bibliothèques système à ne PAS copier dans toolchain/lib (fournies par la distribution cible ; libstdc++/libgcc_s : dossier
 # de compatibilité de l'AppImage si celles de l'hôte sont trop anciennes, voir AppRun).
@@ -233,7 +234,7 @@ def embed(sources_root: pathlib.Path, dest: pathlib.Path, extra=()):
         copy_bin(src, libexec / name)
         wrapper = bin_dir / name
         wrapper.write_text("#!/bin/sh\n# Enveloppe de la toolchain embarquée de XenonDash (tools/appimage/embed_toolchain.py)\n"
-                           "d=$(dirname \"$(readlink -f \"$0\")\")/..\n"
+                           "d=$(dirname \"$0\")/..\n"
                            "LD_LIBRARY_PATH=$d/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} exec \"$d/real/bin/" + name + "\" \"$@\"\n")
         wrapper.chmod(0o755)
         print(f"toolchain : {name} <- {src} ({src.stat().st_size // 1024} Ko)")

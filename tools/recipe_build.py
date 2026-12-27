@@ -41,9 +41,9 @@ import xcontainer
 from recipe_profiles import gen_generic_profile
 from recipe_util import (JOB_GB, STAGES, Ahead, Progress, RecipeError, build_error, compiler_killed, data_home, free_gb, log,  # noqa: F401
                          log_since, mem_available_gb, mem_gb, read_json, run_logged, sha256_file, sha256_tree, sync_tree, tree_files, write_if_changed,
-                         write_json)
+                         write_json, ccache_setup, ccache_works, stable_root, write_pch_sums)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = stable_root(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GENERIC = os.path.join(ROOT, "games", "_generic")
 TOOLS = os.path.join(ROOT, "tools")
 TEMPLATE = os.path.join(TOOLS, "templates", "game")
@@ -331,7 +331,7 @@ def ngpu_prebuilt(b, env_flags, logp):
 def ccache_args():
     """ccache s'il est installe (cache de compilation partage entre constructions) ; sinon rien, sans erreur (un projet configure
     avec ccache en garderait le lanceur dans son cache)."""
-    if os.environ.get("XD_NO_CCACHE") or not shutil.which("ccache"):
+    if not ccache_works():
         return ["-UCMAKE_C_COMPILER_LAUNCHER", "-UCMAKE_CXX_COMPILER_LAUNCHER"]
     return ["-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"]
 
@@ -1029,6 +1029,9 @@ class Build:
         lp = os.path.join(self.cache, "compile.log")
         native = self.recipe.get("render", {}).get("mode") == "native"
         arch = b.get("arch_flags", "-march=x86-64-v2")
+        cached = ccache_works()
+        if cached:
+            ccache_setup(self.cache)
         pre = ngpu_prebuilt(self, (os.environ.get("CXXFLAGS", "") + " " + arch).strip(), lp) if native else None
         cm = ["cmake", "-S", proj, "-B", bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
               "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
@@ -1049,6 +1052,9 @@ class Build:
                         os.path.join(proj, self.recipe["codegen"]["out_directory"]), os.path.join(proj, "xam", "title_xam_imports.cpp")], lp)
         prog.sub(0.0, "configuration (cmake)")
         run_logged(cm, lp)
+        os.environ.pop("CCACHE_PCH_EXTSUM", None)
+        if cached and write_pch_sums(bdir, lambda cmd, env: run_logged(cmd, lp, env=env)):
+            os.environ["CCACHE_PCH_EXTSUM"] = "1"
         jobs = self.jobs or int(b.get("jobs", 0)) or max(2, min(os.cpu_count() or 4, int(mem_available_gb() / JOB_GB)))
         log(f"compilation avec {jobs} taches")
         total = {"n": 0}
