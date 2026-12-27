@@ -310,7 +310,40 @@ enum TextureFormat : uint32_t {
   kTex_32_32_32_32_FLOAT = 38,  // couleurs par os lues par les vertex shaders (avatars de Kinect Adventures!)
   kTex_DXT5A = 59,             // un canal, bloc 4x4 de 8 octets (alpha de DXT4_5) : polices de Trials Fusion
   kTex_DXT3A_AS_1_1_1_1 = 61,  // blocs DXT3A (4 bits par texel), chaque bit une composante de 1 bit
+  // Formats tasses : la 1re composante (X) est dans les bits de poids faible (runtime/src/graphics/vulkan/texture_cache.cpp).
+  kTex_5_6_5 = 4,               // etendu en RGBA8 (ExpandPacked), W = Z
+  kTex_2_10_10_10 = 7,          // etendu en RGBA16 (UNORM ou SNORM)
+  kTex_4_4_4_4 = 15,            // etendu en RGBA8
+  kTex_DXN = 49,                // BC5 (cartes de normales), Z = W = Y
+  kTex_8_8_8_8_AS_16 = 50,      // _AS_16_16_16_16 : memes octets que le format de base, seule la precision du filtrage change
+  kTex_DXT1_AS_16 = 51,
+  kTex_DXT2_3_AS_16 = 52,
+  kTex_DXT4_5_AS_16 = 53,
+  kTex_2_10_10_10_AS_16 = 54,
+  kTex_DXT3A = 58,              // blocs de 8 octets, 4 bits par texel, etendu en RGBA8 (X = Y = Z = W)
 };
+
+inline uint32_t BaseTextureFormat(uint32_t format) {
+  switch (format) {
+    case kTex_8_8_8_8_AS_16: return kTex_8_8_8_8;
+    case kTex_DXT1_AS_16: return kTex_DXT1;
+    case kTex_DXT2_3_AS_16: return kTex_DXT2_3;
+    case kTex_DXT4_5_AS_16: return kTex_DXT4_5;
+    case kTex_2_10_10_10_AS_16: return kTex_2_10_10_10;
+    default: return format;
+  }
+}
+
+// Permutation d'une fetch constant pour un hote a `components` composantes : celles qui manquent repetent la derniere (Xenos).
+inline uint32_t ReplicateSwizzle(uint32_t swizzle, uint32_t components) {
+  uint32_t out = 0;
+  for (uint32_t c = 0; c < 4; ++c) {
+    uint32_t select = (swizzle >> (3 * c)) & 7;
+    if (select < 4 && select >= components) select = components - 1;
+    out |= select << (3 * c);
+  }
+  return out;
+}
 
 // Block size (texels) and bytes per block of a texture format, 0 bytes if
 // unsupported.
@@ -320,14 +353,14 @@ struct TextureBlock {
 };
 
 inline TextureBlock GetTextureBlock(uint32_t format) {
-  switch (format) {
+  switch (BaseTextureFormat(format)) {
     case kTex_8: return {1, 1};
-    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: return {1, 2};
-    case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: return {1, 4};
+    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: case kTex_5_6_5: case kTex_4_4_4_4: return {1, 2};
+    case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: case kTex_2_10_10_10: return {1, 4};
     case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: case kTex_32_32_FLOAT: return {1, 8};
     case kTex_32_32_32_32_FLOAT: return {1, 16};
-    case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: return {4, 8};
-    case kTex_DXT2_3: case kTex_DXT4_5: return {4, 16};
+    case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: case kTex_DXT3A: return {4, 8};
+    case kTex_DXT2_3: case kTex_DXT4_5: case kTex_DXN: return {4, 16};
     default: return {1, 0};
   }
 }
@@ -507,6 +540,60 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
         const uint32_t nibble = uint32_t(bits >> (4 * i)) & 0xF;
         uint8_t* texel = out + ((size_t(by) * 4 + i / 4) * row_texels + size_t(bx) * 4 + i % 4) * 4;
         for (uint32_t c = 0; c < 4; ++c) texel[c] = (nibble & (red_low ? 1u << c : 8u >> c)) ? 255 : 0;
+      }
+    }
+  }
+}
+
+// Octets par texel hote des formats etendus par ExpandPacked (0 : le format n'en est pas).
+inline uint32_t PackedTexelBytes(uint32_t format) {
+  switch (BaseTextureFormat(format)) {
+    case kTex_5_6_5: case kTex_4_4_4_4: case kTex_DXT3A: return 4;
+    case kTex_2_10_10_10: return 8;
+    default: return 0;
+  }
+}
+
+// `blocks_x` x `blocks_y` blocs en ordre hote -> texels hotes, rangees de blocks_x * (taille de bloc) texels.
+inline void ExpandPacked(uint32_t format, bool is_signed, const uint8_t* in, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
+  const uint32_t base = BaseTextureFormat(format);
+  const size_t blocks = size_t(blocks_x) * blocks_y;
+  if (base == kTex_DXT3A) {
+    const size_t row_texels = size_t(blocks_x) * 4;
+    for (size_t k = 0; k < blocks; ++k)
+      for (uint32_t i = 0; i < 16; ++i) {
+        const uint32_t nibble = (in[8 * k + i / 2] >> (4 * (i & 1))) & 0xF;
+        uint8_t* texel = out + ((k / blocks_x * 4 + i / 4) * row_texels + k % blocks_x * 4 + i % 4) * 4;
+        std::memset(texel, int(nibble * 17), 4);
+      }
+  } else if (base == kTex_2_10_10_10) {
+    for (size_t i = 0; i < blocks; ++i) {
+      uint32_t v;
+      std::memcpy(&v, in + 4 * i, 4);
+      uint16_t texel[4];
+      for (uint32_t c = 0; c < 4; ++c) {
+        const uint32_t bits = c < 3 ? 10 : 2, field = (v >> (10 * c)) & ((1u << bits) - 1);
+        if (is_signed) {
+          const int32_t max = (1 << (bits - 1)) - 1;
+          const int32_t s = std::max(int32_t(field << (32 - bits)) >> (32 - bits), -max);
+          texel[c] = uint16_t(int16_t(s * 32767 / max));
+        } else {
+          texel[c] = uint16_t(c < 3 ? field << 6 | field >> 4 : field * 0x5555);
+        }
+      }
+      std::memcpy(out + 8 * i, texel, 8);
+    }
+  } else {
+    const bool rgb565 = base == kTex_5_6_5;
+    for (size_t i = 0; i < blocks; ++i) {
+      const uint32_t v = uint32_t(in[2 * i]) | uint32_t(in[2 * i + 1]) << 8;
+      if (rgb565) {
+        const uint32_t x = v & 31, y = (v >> 5) & 63, z = v >> 11;
+        out[4 * i + 0] = uint8_t(x << 3 | x >> 2);
+        out[4 * i + 1] = uint8_t(y << 2 | y >> 4);
+        out[4 * i + 2] = out[4 * i + 3] = uint8_t(z << 3 | z >> 2);
+      } else {
+        for (uint32_t c = 0; c < 4; ++c) out[4 * i + c] = uint8_t(((v >> (4 * c)) & 0xF) * 17);
       }
     }
   }

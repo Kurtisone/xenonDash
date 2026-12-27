@@ -352,3 +352,74 @@ CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
 
 ClearInner = ["callee_of", "Clear"]
 ClearEmit = ["callee_of", "ClearInner"]
+
+# Trials HD : chaque adresse lue au desassemblage (ecarts avec 13604/11775/21256, arguments des roles crochetes). Meme disposition que 13604, 168 octets
+# plus bas (VS 12704, PS 12700) ; compilateur et forme des shaders de Fusion (CreateXShaderInPlace : objet, partie physique).
+[trials-8276]
+cible = "5841095A"
+description = "Trials HD (5841095A), D3D9 2.0.8276.0"
+[trials-8276.roles]
+BeginVertices = 0x82130D90   # (dev, prim, nombre, pas) -> sommets
+EndVertices = 0x82130D80     # 3 instructions, 16 octets AVANT BeginVertices
+DrawVerticesUP = 0x82131228
+DrawIndexedVerticesUP = 0x82131788
+DrawVertices = 0x82131828
+DrawIndexedVertices = 0x82131C18   # avec sommet de base (dev, prim, base, premier indice, nombre)
+# (dev, prim, base, nb sommets, nb indices, drapeaux : 4 = indices 32 bits, pas en octets, &indices, pile+84 = &sommets), comme 11775
+BeginIndexedVertices = 0x82131270
+Clear = 0x8214F7F0
+ClearInner = 0x8214F140
+ClearEmit = 0x8214EBC8
+# Resolve public, sans ResolveInner : la grande fonction recoit elle-meme (dev, drapeaux, rect, texture r6, point r7...)
+Resolve = 0x8214D738
+Swap = 0x82143E10
+VblankHandler = 0x82143670
+CreateVertexShader = 0x8213AD38
+CreatePixelShader = 0x8213AB50
+CreateVertexShaderInPlace = 0x8213AC40
+CreatePixelShaderInPlace = 0x82139060
+SetTexture = 0x821340F0
+SetVertexShader = 0x821392A0
+SetPixelShader = 0x82139098
+SetDepthStencilSurface = 0x8212F668
+WaitFence = 0x821349A8
+WaitDrain = 0x82134308
+WaitSecond = 0x82134270
+GpuLoadShaders = 0x82142C90
+EmitRegisterGroup = 0x82141AD0
+# appele par Swap seul (reamorce le pavage), pas l API publique BeginTiling
+BeginTilingInternal = 0x82147428
+BeginTilingClear = 0x82146D30
+InsertCallbackInner = 0x82135378
+InsertCallback = 0x82135A40
+# ABSENTS (ne pas rechercher) : BeginTiling public (BeginTilingInternal n a que Swap comme appelant, Clear n est appele par aucune fonction de pavage),
+# ResolveInner, GpuBeginShaderConstantF4 (aucun SET_SHADER_CONSTANTS 0x5600 ; 82144A80 = IM_LOAD_IMMEDIATE 0x2B00, 82144BD0 = constantes de fetch),
+# GpuLoadVertexShaderConstantF4 (seul LOAD_ALU_CONSTANT = 82142A08, litteraux de GpuLoadShaders), Set{V,P}ConstantF (en ligne),
+# Create*ShaderInner (remplaces par InPlace), RunCommandBuffer{,Sync}/{Begin,End}CommandBuffer (aucune fonction n emet SET_BIN_SELECT_HI puis
+# INDIRECT_BUFFER ; 82139640 = emetteur interne a 14 appelants), NuiSkeletonGetNextFrame, CriMvDecodeFrame (pas de NUI ni de CRI).
+# NON LISTE : SubmitSegment = 821352A0 (compteur dev+11012) : ses deux appelants (82135720, 82135598) passent 0 segment, le compteur ne monte pas,
+# le crochet ne servirait a rien ; le vote donne 11000 pour ce champ (faux, il faudrait 11012) si un jour le role passait le seuil.
+# INCONNU : QueryIssue (la marque 0xFFFFFEED de la forme 11775 n existe nulle part dans 82120000..82830000).
+[trials-8276.relations]
+EndVertices = ["after_end", "BeginVertices"]
+SetVertexShader = ["after", "SetPixelShader"]
+CreateVertexShader = ["after", "CreatePixelShader"]
+CreateVertexShaderInPlace = ["callee_of", "CreateVertexShader"]
+CreatePixelShaderInPlace = ["callee_of", "CreatePixelShader"]
+ClearInner = ["callee_of", "Clear"]
+ClearEmit = ["callee_of", "ClearInner"]
+[trials-8276.fields]
+vertex_shader = ["SetVertexShader", 12704, "disp"]
+pixel_shader = ["SetPixelShader", 12700, "disp"]
+index_buffer = ["DrawIndexedVertices", 12444, "disp"]
+fence_ptr = ["WaitFence", 10896, "disp"]
+fence_value = ["WaitFence", 10908, "disp"]
+drain_ptr_word = ["WaitDrain", 60, "disp"]
+second_word = ["WaitSecond", 4, "disp"]
+fetch_base_slot = ["SetTexture", 48, "imm"]
+fetch_stride = ["SetTexture", 24, "imm"]
+texture_table = ["SetTexture", 3138, "imm"]
+vertex_constants = ["BeginVertices", 1920, "imm"]
+pixel_constants = ["BeginVertices", 6016, "imm"]
+reg_surface_info = ["SetDepthStencilSurface", 10368, "disp"]
+reg_copy_dest_base = ["Resolve", 10780, "disp"]

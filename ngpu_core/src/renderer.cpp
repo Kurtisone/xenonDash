@@ -226,7 +226,10 @@ RenderFormat VertexFormat(const xenos::VertexFetchInstruction& fetch, uint32_t u
 RenderFormat TextureFormat(const xenos::TextureFetch& t) {
   using namespace xenos;
   const bool s = t.is_signed;
-  switch (t.format) {
+  switch (BaseTextureFormat(t.format)) {
+    case kTex_5_6_5: case kTex_4_4_4_4: case kTex_DXT3A: return RenderFormat::R8G8B8A8_UNORM;  // etendus au chargement (ExpandPacked)
+    case kTex_2_10_10_10: return s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM;  // idem
+    case kTex_DXN: return s ? RenderFormat::BC5_SNORM : RenderFormat::BC5_UNORM;
     case kTex_8: return s ? RenderFormat::R8_SNORM : RenderFormat::R8_UNORM;
     case kTex_8_8: return s ? RenderFormat::R8G8_SNORM : RenderFormat::R8G8_UNORM;
     case kTex_8_8_8_8: return s ? RenderFormat::R8G8B8A8_SNORM : RenderFormat::R8G8B8A8_UNORM;
@@ -1749,6 +1752,11 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   const ScaledTexture scaled = TextureScaling(t);
   const RenderFormat format = scaled.components ? ScaledFormat(scaled) : TextureFormat(t);
   if (scaled.components && inserted) ++stats_["textures read as integers or scaled (num_format, exp_adjust)"];
+  // Les formats etendus au chargement n'ont pas de chemin 3D : la copie brute deborderait leur taille hote.
+  if ((t.dimension == 2 || t.stacked) && !scaled.components && (xenos::PackedTexelBytes(t.format) || t.format == xenos::kTex_1_5_5_5)) {
+    ++stats_["texture skipped: 3D or stacked, format " + std::to_string(t.format)];
+    return nullptr;
+  }
   if ((t.dimension == 2 || t.stacked) && format != RenderFormat::UNKNOWN) {
     // Volume (color grading LUTs), ou 2D empilee chargee couche par couche (pavage 2D, couches alignees sur 4 Ko) dans une texture 3D
     // hote : le shader la lit par tfetch3D ; fetchs ponctuels, coordonnee z = couche (k / profondeur, ou k en texels).
@@ -1921,6 +1929,12 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         }
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+      } else if (const uint32_t texelBytes = xenos::PackedTexelBytes(t.format)) {
+        const uint64_t size = uint64_t(blocksX) * block.size * blocksY * block.size * texelBytes;
+        at = Allocate(nullptr, size, 512);
+        std::vector<uint8_t> texels(size);
+        xenos::ExpandPacked(t.format, t.is_signed, untile_buffer_.data(), blocksX, blocksY, texels.data());
+        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
       } else if (scaled.components) {
         const uint64_t count = levelSize * 8 / scaled.bits;
         at = Allocate(nullptr, count * 4, 512);
@@ -1970,7 +1984,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   view.format = format;
   view.dimension = cube ? RenderTextureViewDimension::TEXTURE_CUBE : RenderTextureViewDimension::TEXTURE_2D;
   view.mipLevels = uint32_t(levels.size());
-  view.componentMapping = SwizzleMapping(t.swizzle);
+  view.componentMapping = SwizzleMapping(t.format == xenos::kTex_DXN ? xenos::ReplicateSwizzle(t.swizzle, 2) : t.swizzle);
   guest.view = guest.texture->createTextureView(view);
   WriteSlot(cube ? 3 : 1, guest.index, guest.texture.get(), guest.view.get());
   if (inserted) ++stats_[cube ? "textures (cube)" : "textures (2D)"];
