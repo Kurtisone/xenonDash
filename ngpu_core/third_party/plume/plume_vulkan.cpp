@@ -80,6 +80,7 @@ namespace plume {
         VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME,
         VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
         VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME,
+        VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME,  // XenonDash
         VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME,
         VK_KHR_PRESENT_ID_EXTENSION_NAME,
         VK_KHR_PRESENT_WAIT_EXTENSION_NAME,
@@ -1334,6 +1335,18 @@ namespace plume {
         samplerInfo.maxLod = desc.maxLOD;
         samplerInfo.borderColor = toVk(desc.borderColor);
         samplerInfo.unnormalizedCoordinates = VK_FALSE;
+
+        // XenonDash : bordure hors de [0, 1], pour les textures gardees en valeurs brutes.
+        VkSamplerCustomBorderColorCreateInfoEXT customBorderInfo = {};
+        if (desc.customBorder != 0.0f && device->capabilities.customBorderColor) {
+            customBorderInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT;
+            for (float &value : customBorderInfo.customBorderColor.float32) {
+                value = desc.customBorder;
+            }
+            customBorderInfo.format = VK_FORMAT_UNDEFINED;
+            samplerInfo.pNext = &customBorderInfo;
+            samplerInfo.borderColor = VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
+        }
 
         VkResult res = vkCreateSampler(device->vk, &samplerInfo, nullptr, &vk);
         if (res != VK_SUCCESS) {
@@ -3848,6 +3861,15 @@ namespace plume {
             featuresChain = &presentWaitFeatures;
         }
 
+        // XenonDash : bordure de valeur quelconque, sans format declare.
+        VkPhysicalDeviceCustomBorderColorFeaturesEXT customBorderFeatures = {};
+        const bool customBorderSupported = supportedOptionalExtensions.find(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME) != supportedOptionalExtensions.end();
+        if (customBorderSupported) {
+            customBorderFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT;
+            customBorderFeatures.pNext = featuresChain;
+            featuresChain = &customBorderFeatures;
+        }
+
         VkPhysicalDeviceRobustness2FeaturesEXT robustnessFeatures = {};
         robustnessFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
         robustnessFeatures.pNext = featuresChain;
@@ -3928,6 +3950,12 @@ namespace plume {
 
             presentWaitFeatures.pNext = createDeviceChain;
             createDeviceChain = &presentWaitFeatures;
+        }
+
+        const bool customBorder = customBorderFeatures.customBorderColors && customBorderFeatures.customBorderColorWithoutFormat;
+        if (customBorder) {
+            customBorderFeatures.pNext = createDeviceChain;
+            createDeviceChain = &customBorderFeatures;
         }
 
         const bool nullDescriptor = robustnessFeatures.nullDescriptor;
@@ -4109,6 +4137,7 @@ namespace plume {
         capabilities.scalarBlockLayout = scalarBlockLayout;
         capabilities.bufferDeviceAddress = bufferDeviceAddress;
         capabilities.presentWait = presentWait;
+        capabilities.customBorderColor = customBorder;
         capabilities.displayTiming = supportedOptionalExtensions.find(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) != supportedOptionalExtensions.end();
         capabilities.maxTextureSize = physicalDeviceProperties.limits.maxImageDimension2D;
         capabilities.preferHDR = memoryHeapSize > (512 * 1024 * 1024);

@@ -1400,6 +1400,7 @@ namespace plume {
         RenderComparisonFunction comparisonFunc = RenderComparisonFunction::NEVER;
         bool comparisonEnabled = false;
         RenderBorderColor borderColor = RenderBorderColor::OPAQUE_BLACK;
+        float customBorder = 0.0f;  // XenonDash : non nul = bordure (v, v, v, v), si capabilities.customBorderColor
         float minLOD = 0.0f;
         float maxLOD = FLT_MAX;
         RenderShaderVisibility shaderVisibility = RenderShaderVisibility::ALL;
@@ -1907,6 +1908,7 @@ namespace plume {
 
         // Present.
         bool presentWait = false;
+        bool customBorderColor = false;  // XenonDash
         bool displayTiming = false;
 
         // Framebuffers.

@@ -291,6 +291,14 @@ static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
     default: return {};
   }
 }
+// Blanc de bordure dans l'echelle hote de la texture : 1.0 normalise vaut le maximum entier d'une texture lue en entiers
+// (profondeur k_16 du squelette Kinect : hors de l'image = 65535, tres loin ; 1 = tout pres, joueur jamais trouve).
+static float BorderWhite(const xenos::TextureFetch& t) {
+  const ScaledTexture s = TextureScaling(t);
+  if (!s.components) return 1.0f;
+  if (s.half) return 31.0f;
+  return std::ldexp(t.is_integer ? float((1u << (s.bits - (t.is_signed ? 1 : 0))) - 1) : 1.0f, t.exp_adjust);
+}
 static RenderFormat ScaledFormat(const ScaledTexture& s) {
   if (s.half) return RenderFormat::R16G16B16A16_FLOAT;
   return s.components == 1 ? RenderFormat::R32_FLOAT : s.components == 2 ? RenderFormat::R32G32_FLOAT : RenderFormat::R32G32B32A32_FLOAT;
@@ -1239,11 +1247,19 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
   // Couleur de bordure de la fetch constant (modes 6 et 7) : 1 = blanc (cartes d'ombres : hors de la carte = eclaire), sinon noir
   // transparent. Niveau le plus fin permis : les niveaux au-dessus ne sont pas encore charges (flux de textures).
   desc.borderColor = t.border_color == 1 ? RenderBorderColor::OPAQUE_WHITE : RenderBorderColor::TRANSPARENT_BLACK;
+  const bool border = std::any_of(std::begin(t.clamp), std::end(t.clamp), [](uint32_t c) { return c >= 6; });
+  if (const float white = BorderWhite(t); border && t.border_color == 1 && white != 1.0f) {
+    if (device_->getCapabilities().customBorderColor) desc.customBorder = white;
+    else {
+      desc.borderColor = RenderBorderColor::OPAQUE_BLACK;  // 0 = mesure absente, moins faux que 1
+      ++stats_["white border of a raw integer texture replaced by black (no VK_EXT_custom_border_color)"];
+    }
+  }
   desc.minLOD = t.mip_filter == 2 ? 0.0f : float(t.mip_min_level);
   const uint32_t fields[] = {uint32_t(desc.addressU), uint32_t(desc.addressV), uint32_t(desc.addressW),
                              uint32_t(desc.magFilter), uint32_t(desc.minFilter), uint32_t(desc.mipmapMode),
                              uint32_t(desc.maxLOD), uint32_t(t.aniso_filter), uint32_t(int32_t(t.lod_bias * 32.0f)),
-                             uint32_t(desc.borderColor), uint32_t(desc.minLOD)};
+                             uint32_t(desc.borderColor), uint32_t(desc.minLOD), std::bit_cast<uint32_t>(desc.customBorder)};
   auto [it, inserted] = sampler_indices_.try_emplace(XXH3_64bits(fields, sizeof(fields)), 0);
   if (inserted && samplers_.size() < kSamplerHeapSize) {
     it->second = uint32_t(samplers_.size());
