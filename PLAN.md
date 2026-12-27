@@ -14,7 +14,8 @@ Open items only: done → delete (git keeps it).
 
 ## To-Do Kinect 13604 (priority)
 
-- Games: Trials Evolution `STOP` at launch (still Deck 27/12; `jeux_fusion.md`, needs its image from the Deck); Trials Fusion leftovers (`jeux_fusion.md`); Crackdown; real ISO/GOD (`jeux.md`).
+- Games: Trials Evolution `STOP` at launch (still Deck 27/12; `jeux_fusion.md`, needs its image from the Deck); Trials Fusion leftovers (`jeux_fusion.md`); real ISO/GOD (`jeux.md`).
+- Crackdown (user, Deck 27/12): picture not right (? viewport, user's guess); large fps drop on leaving the Agency. Log, last window before quit: 21.6 img/s (30 before), 174 frames > 50 ms, 95 pipelines compiled in 1.9 s, swapchain 2560x1358 (1280x720 at start). Cause ?.
 - Games in the XAM process (lib per title + facade profile, title handles closed; `xam_swap_reseau.md` « Title swap »). Precondition: 1 game end-to-end in bench (`e2e_jeux.sh` reads the old log path, needs an AppImage).
 - Trials HD, later (user, Deck 26/12): time + fault counter vanish now and then; « pixelated » shadow at times; flames/smoke offset. Track times lost at next launch = console offline behaviour (`jeux_generique.md`); keeping them = new feature (local leaderboards), user's call.
 - Trials HD with a screen resolution other than 1280x720 (user, Deck 26/12): water-like mirrored band at the bottom of the screen. Cause ? (not reproduced; ? internal render scale, `ngpu_core.md` « Internal resolution »).
