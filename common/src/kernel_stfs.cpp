@@ -53,6 +53,10 @@
 #include <runtime/system/xfile.h>
 #include "dash_xam_runtime.h"
 
+namespace dash::achievements {
+void LocalizeTitleGpd(const std::filesystem::path& profile_dir);
+}
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -266,6 +270,8 @@ RT_HOOK_RAW(__imp__StfsCreateDevice) {
     if (!g_registered.count(name)) {
       std::error_code ec;
       fs::create_directories(dir, ec);
+      // Avant le montage : le volume retient la taille des fichiers.
+      if (profile && dash::xamrt::TitleMode()) dash::achievements::LocalizeTitleGpd(dir);
       auto dev = std::make_unique<runtime::filesystem::HostPathDevice>(name, dir, /*read_only=*/false);
       if (!dev->Initialize() || !RT_KERNEL_FS()->RegisterDevice(std::move(dev))) {
         RTLOG_ERROR("[stfs] impossible de monter '{}' sur {}", name, dir.string());

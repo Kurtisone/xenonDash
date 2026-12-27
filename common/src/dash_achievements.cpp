@@ -36,6 +36,7 @@
 
 #include "dash_file.h"
 #include "dash_gpd.h"
+#include "dash_gpd_lang.h"
 #include "dash_xam_redirect.h"
 
 namespace dash::profile {
@@ -43,6 +44,10 @@ std::filesystem::path ProfileDir(uint64_t xuid);
 uint64_t LocalXuid();
 std::vector<uint8_t> LoadGamerPic(uint64_t xuid, bool small);
 }  // namespace dash::profile
+
+namespace dash::xconfig {
+uint32_t Language();
+}
 
 namespace dash::disc {
 std::vector<uint8_t> IconFor(const launch::Game& g);
@@ -379,6 +384,52 @@ int32_t GpdGamerscore() {
   int32_t total = 0;
   for (auto& t : Data().dash.Titles()) total += int32_t(t.gamerscore_earned);
   return total;
+}
+
+// Profil monté par un jeu : les textes de ses succès passent dans la langue de la console, d'après ses données de titre (XAM les
+// laisse dans la langue de leur dernière écriture, voir dash_gpd_lang.h). La version d'avant est gardée dans
+// <données>/gpd-backup/<XUID>/, hors du volume du profil.
+void LocalizeTitleGpd(const std::filesystem::path& profile_dir) {
+  auto* ks = system::kernel_state();
+  auto module = ks->GetExecutableModule();
+  if (!module) return;
+  const auto db = ks->title_xdbf();
+  if (!db.is_valid()) return;
+  const auto name = fmt::format("{:08X}.gpd", module->title_id());
+  const auto path = profile_dir / name;
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return;  // jeu jamais lancé : XAM le créera dans la bonne langue
+  gpd::File file;
+  if (!file.Load(path)) return;
+
+  const auto wanted = static_cast<system::XLanguage>(dash::xconfig::Language());
+  const auto lang = db.GetExistingLanguage(wanted);
+  std::map<uint32_t, gpd::AchievementText> texts;
+  for (const auto& a : db.GetAchievements()) {
+    auto text = [&](uint16_t id) { return Utf8ToUtf16(db.GetStringTableEntry(lang, id)); };
+    texts[a.id] = {text(a.label_id), text(a.description_id), text(a.unachieved_id)};
+  }
+  std::vector<uint8_t> bytes = file.Bytes();
+  if (!gpd::Localize(bytes, texts)) return;
+
+  const auto backup = profile_dir.parent_path().parent_path() / "gpd-backup" / profile_dir.filename();
+  std::filesystem::create_directories(backup, ec);
+  if (!ec) std::filesystem::copy_file(path, backup / name, std::filesystem::copy_options::overwrite_existing, ec);
+  const auto tmp = backup / (name + ".tmp");
+  bool written = false;
+  if (!ec) {
+    if (FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
+      written = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+      written = std::fclose(f) == 0 && written;
+    }
+    if (written) std::filesystem::rename(tmp, path, ec);
+  }
+  if (!written || ec) {
+    RTLOG_WARN("[succes] textes de {} laisses tels quels : ecriture impossible ({})", name, ec.message());
+    return;
+  }
+  RTLOG_INFO("[succes] textes de {} reecrits dans la langue {} (avant : {})", name, static_cast<uint32_t>(lang),
+              (backup / name).string());
 }
 
 }  // namespace dash::achievements

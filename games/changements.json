@@ -13,5 +13,8 @@
   "en": "Each game now runs at its original frame rate by default (30 or 60 fps)"},
  {"n": 5,
   "fr": "Skate passe par le recompilateur commun : plus de réglages vidéo dans son menu pause, XAM et le Guide de la console",
-  "en": "Skate now uses the common recompiler: no more video settings in its pause menu, console XAM and Guide"}
+  "en": "Skate now uses the common recompiler: no more video settings in its pause menu, console XAM and Guide"},
+ {"n": 6,
+  "fr": "Les textes des succès suivent la langue de la console",
+  "en": "Achievement texts follow the console language"}
 ]
