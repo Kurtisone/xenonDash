@@ -16,5 +16,8 @@
   "en": "Skate now uses the common recompiler: no more video settings in its pause menu, console XAM and Guide"},
  {"n": 6,
   "fr": "Les textes des succès suivent la langue de la console",
-  "en": "Achievement texts follow the console language"}
+  "en": "Achievement texts follow the console language"},
+ {"n": 7,
+  "fr": "Guide en jeu : visible au premier appui, et « Xbox Dashboard » ramène au Dashboard",
+  "en": "In-game Guide: shows on the first press, and \"Xbox Dashboard\" returns to the Dashboard"}
 ]

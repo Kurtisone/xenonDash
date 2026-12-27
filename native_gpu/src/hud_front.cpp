@@ -511,9 +511,9 @@ void PublishOverlay() {
     // + fond atténué) que XAM laisse tourner : il ne doit ni s'afficher ni atténuer le hub. Meme signal que le portier des entrees
     // (dash_xam_redirect.cpp, Dispatch). DASH_HUD_CHROME=1 : ancien comportement (overlay affiche des qu'il a des pixels).
     // Le masque +0 ne vaut non nul que pendant l'ouverture et retombe à 0 Guide ou boîte affichés : l'état « affiché » est celui de XAM
-    // (XamSceneShown, dash_xam_redirect.cpp : mot +164, mode titre : pile de scènes au-dessus du repos).
-    // ✗ pile +36 comparée à un repos appris en mode Dashboard : appris seulement aux images publiées, donc parfois jamais, et toute
-    // boîte suivante restait masquée alors qu'elle prenait les entrées (Deck 26/12, docs/xam_services.md).
+    // (XamSceneShown, dash_xam_redirect.cpp : mot +164).
+    // ✗ pile +36 comparée à un repos appris : la boîte ou le Guide restait masqué alors qu'il prenait les entrées ou mettait le jeu
+    // en pause (Deck 26 et 27/12, docs/xam_services.md).
     uint32_t ui_mask = 0, depth = 0;
     bool scene_shown = false;
     if (auto* ks = runtime::system::kernel_state()) {

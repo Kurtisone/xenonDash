@@ -21,9 +21,10 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 7. Kinect Hub (user, Deck 26/12): hand press on tiles (`kinect_ui.md`); avatar tile opens the pad editor, hand-controlled one expected (? Kinect mode not passed to the editor, unread); tiles missing (which: not stated; signed-out hiding → `kinect_ui.md`).
 
 To verify on Deck (bench ✓). Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
-- Runtime waits (freeze, sound, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
-- Runtime 26/12 (`technique.md` « Kernel and HLE »): pad response (SDL loop now polls every 4 ms), game sound (voices, end of a stream), game fluidity (fence every 1 ms), CPU/battery.
+- Runtime waits (freeze, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
+- Runtime 26/12 (`technique.md` « Kernel and HLE »): game fluidity (fence every 1 ms), CPU/battery.
 - Games: shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.
+- In-game Guide (games rebuilt): shown on 1st press, one B closes; « Xbox Dashboard » and Y return to the Dashboard (✓ bench Trials HD only).
 - Window mode followed by a game (Fullscreen chosen → game fullscreen; ✗ bench).
 - Kinect: Tuner « Head not detected » (CAUSE 18).
 - Dashboard: F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.

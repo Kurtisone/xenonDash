@@ -1129,27 +1129,14 @@ bool ShowXamGuide(uint32_t user_index, int wait_ms) {
   return true;
 }
 
-// Mesure du 2026-11-23 (profil sans avatar, Sign In depuis le XMB) : avant XamAppUnloadStack la pile vaut 2 (boot + signin) ;
-// juste après, 0 ; le Guide ouvert ensuite n'en fait que 1. Avec un repos figé à 1, le Guide restait masqué par le compositeur.
-bool XamSceneAboveRest(const uint8_t* base) {
-  static std::atomic<bool> seen_scene{false};
-  static std::atomic<uint32_t> rest{1};
-  const uint32_t depth = __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + 36));
-  if (depth) seen_scene.store(true);
-  else if (seen_scene.load()) rest.store(0);
-  return depth > rest.load();
-}
-
 bool XamSceneShown() {
   auto* ks = g_ks.load();
   if (!ks || !g_xam.load()) return false;
   const uint8_t* base = ks->memory()->virtual_membase();
   if (BootErrorBoxPending(base)) return false;
-  // Même critère que le gestionnaire du bouton Guide de XAM (sub_818C3628 -> 8189C358 : mot +164 de l'état UI). La pile +36 reste à 1
-  // sans aucune scène visible dès que le HUD est rechargé (repos appris retombé à 0) : avec un capteur, le bouton Guide demandait
-  // sans fin une fermeture refusée (0x80004005) au lieu d'ouvrir le Guide (banc du 2026-12-23). Mode titre : +164 vaut 1 au repos
-  // (scène de boot de l'application 252), la pile reste le critère.
-  if (dash::xamrt::TitleMode()) return XamSceneAboveRest(base);
+  // Même critère que le gestionnaire du bouton Guide de XAM (sub_818C3628 -> 8189C358 : mot +164 de l'état UI), en mode Dashboard
+  // comme en mode titre. ✗ pile de scènes +36 : son repos vaut 0 ou 1 selon le titre et change quand le HUD est rechargé ; en jeu,
+  // le premier Guide restait masqué (27/12) et, avec un capteur, le bouton Guide ne l'ouvrait plus (23/12).
   return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + 0x81BFCAE8u + 164)) != 0;
 }
 
@@ -1237,11 +1224,10 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
   MaybeRunEcTest(ctx, base);      // DASH_TEST_EC (idem)
-  // Mode titre : l'export de XAM (+164 de l'état UI) vaut 1 au repos (scène de boot de l'application 252 toujours empilée, voir plus
-  // haut) : le titre se croirait sous une interface système en permanence. L'état réel est la pile de scènes au-dessus du repos.
+  // Mode titre : le même mot (0 au repos), sans la boîte d'erreur de démarrage que le joueur ne voit pas.
   if (dash::xamrt::TitleMode()) {
     WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));
-    ctx.r3.u64 = (g_xam.load() && XamSceneAboveRest(base)) ? 1 : 0;
+    ctx.r3.u64 = XamSceneShown() ? 1 : 0;
     return;
   }
   const uint32_t lr = static_cast<uint32_t>(ctx.lr);
@@ -1415,25 +1401,21 @@ void PushHostLaunchData(PPCContext& ctx, uint8_t* base) {
   RT_KERNEL_MEMORY()->SystemHeapFree(buf);
 }
 
-bool ReadXamLaunchData(PPCContext& ctx, uint8_t* base, std::vector<uint8_t>& out) {
-  const uint32_t mem = RT_KERNEL_MEMORY()->SystemHeapAlloc(4 + kLaunchDataMax);
-  if (!mem) return false;
-  std::memset(base + mem, 0, 4 + kLaunchDataMax);
-  PPCContext call = ctx;
-  call.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
-  call.r3.u64 = mem;
-  bool ok = CallXamExport("XamLoaderGetLaunchDataSize", call, base) && call.r3.u32 == 0;
-  const uint32_t size = ok ? std::min(__builtin_bswap32(*reinterpret_cast<uint32_t*>(base + mem)), kLaunchDataMax) : 0;
-  if (ok && size) {
-    call = ctx;
-    call.r1.u64 = static_cast<uint32_t>(ctx.r1.u64) - 0x100;
-    call.r3.u64 = mem + 4;
-    call.r4.u64 = size;
-    ok = CallXamExport("XamLoaderGetLaunchData", call, base) && call.r3.u32 == 0;
-    if (ok) out.assign(base + mem + 4, base + mem + 4 + size);
-  }
-  RT_KERNEL_MEMORY()->SystemHeapFree(mem);
-  return ok && size;
+// Lu dans la mémoire de XAM, pas par XamLoaderGetLaunchData(Size) : ces exports prennent le verrou du chargeur (chargeur+784, non
+// récursif), que le fil chargeur de XAM tient pendant XexLoadExecutable ; « Xbox Dashboard » du Guide s'y bloquait (mesuré le
+// 2026-12-27). Chargeur = [0x81BFAA24] ; +4 = tampon {+4 taille, +8 adresse} ; second magasin [+8] rempli : XAM ignore le tampon
+// (sub_818867C8).
+bool ReadXamLaunchData(uint8_t* base, std::vector<uint8_t>& out) {
+  if (!g_xam.load()) return false;
+  auto load = [&](uint32_t a) { return __builtin_bswap32(*reinterpret_cast<const volatile uint32_t*>(base + a)); };
+  const uint32_t loader = load(0x81BFAA24u);
+  if (!loader) return false;
+  const uint32_t buffer = load(loader + 4), persisted = load(loader + 8);
+  if (!buffer || (persisted && load(persisted))) return false;
+  const uint32_t size = std::min(load(buffer + 4), kLaunchDataMax), data = load(buffer + 8);
+  if (!size || !data) return false;
+  out.assign(base + data, base + data + size);
+  return true;
 }
 
 bool TitleXamProcedureAddress(PPCContext& ctx, uint8_t* base) {

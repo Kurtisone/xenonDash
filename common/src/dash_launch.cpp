@@ -1177,7 +1177,7 @@ namespace {
   dash::session::Session s;
   s.xuid = dash::session::SignedInXuids(ctx, base);
   // Titre hébergeant XAM : les données laissées par le jeu (XamLoaderSetLaunchData) sont chez XAM recompilé ; sinon module du runtime.
-  if (!dash::xamredir::ReadXamLaunchData(ctx, base, s.launch)) {
+  if (!dash::xamredir::ReadXamLaunchData(base, s.launch)) {
     if (auto xam = RT_KERNEL_STATE()->GetKernelModule<runtime::kernel::xam::XamModule>("xam.xex")) {
       if (xam->loader_data().launch_data_present) s.launch = xam->loader_data().launch_data;
     }
