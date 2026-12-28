@@ -22,5 +22,8 @@
   "en": "In-game Guide: shows on the first press, and \"Xbox Dashboard\" returns to the Dashboard"},
  {"n": 8,
   "fr": "Trials HD : plus de bande en miroir ni de flammes décalées au-delà de 1280x720, plus de blocs sans éclairage par moments",
-  "en": "Trials HD: no more mirrored band or offset flames above 1280x720, no more unlit blocks now and then"}
+  "en": "Trials HD: no more mirrored band or offset flames above 1280x720, no more unlit blocks now and then"},
+ {"n": 9,
+  "fr": "Kinect détecte de nouveau le joueur ; images et stabilité corrigées (textures, exceptions et attentes des jeux)",
+  "en": "Kinect detects the player again; picture and stability fixes (textures, game exceptions and waits)"}
 ]
