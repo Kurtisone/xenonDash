@@ -19,6 +19,7 @@ Unreal Engine 3 (5860, game package « Springfield »), Scaleform UI, CRI Mana v
 - Meshes with one UV set: other TEXCOORDs read the same words → `convertOnce` (banner « JUMP TO START » transposed, scrambled crates and rocks before).
 - UE3 effect shaders in containers without constant table → `scan_shaders.py` `bare_container` (150 missing at first play before).
 - Missing texts: texture watch lost (`xmemory.cpp`: page protection + watch now under one lock).
+- NUI under `XD_PM4=1` (not KA's path; ✓ 29/12 RADV, replay `rec6:280`: player 83-91 %, D3D 85-87 %): buffers still replayed by `nui_front.cpp` at `RunCommandBufferAsync` (PM4 renderer never reads NUI resolves back, renders after the callback); their segments skipped by the PM4 reader (`XdFrontNuiSegment`, `ExecuteIndirectBuffer`), else second execution writes over results (`14215000`). Start state = recording device (`40A45E80`, most resolves): `XdFrontOnCall` must count resolves under PM4 too; without → main device `409DBC80`, other fetch constants, classification buffer `40A2CF50` wrong from copy 1 (depth, forest bit-identical), `IS ANYBODY THERE?`. ? 30 skeleton calls/s vs 120 (`XdFrontNuiWhilePacing` = D3D Swap only). ⚠ skipped segment addresses kept for the session: memory reused for another indirect buffer would be skipped too (`?` never seen).
 
 ## Videos: frame lost by CRI Mana
 

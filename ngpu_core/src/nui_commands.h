@@ -67,6 +67,12 @@ class Host {
 // format et avec l'endianness de la destination. n / trace : journal [nui-resolve]. Faux : relecture ou format refuse.
 bool WriteBack(Host& host, const CopyInfo& info, int n, bool trace);
 
+// Segments d'un tampon de commandes : un INDIRECT_BUFFER par segment dans l'anneau (adresse telle qu'ecrite dans le tampon, longueur en mots).
+struct Segment {
+  uint32_t address, words;
+};
+std::vector<Segment> Segments(const Host& host, const uint8_t* base, uint32_t cmdbuf);
+
 struct RunStats {
   uint32_t segments = 0, draws = 0, copies = 0, readback = 0, predicated = 0, unknown_shader = 0, immediate = 0, other_mode = 0;
   uint32_t exports = 0, export_bytes = 0;

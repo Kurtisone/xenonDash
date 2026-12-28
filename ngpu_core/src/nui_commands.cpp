@@ -1118,6 +1118,17 @@ bool WriteBack(Host& host, const CopyInfo& info, int n, bool trace) {
   return WriteBackNow(info, n, trace);
 }
 
+std::vector<Segment> Segments(const Host& host, const uint8_t* base, uint32_t cmdbuf) {
+  std::vector<Segment> v;
+  const uint32_t address_at = host.segment_address_first() ? 8 : 12, size_at = 20 - address_at;
+  for (uint32_t p = Be32(base + cmdbuf + 0x74); p && v.size() < 256; p = Be32(base + p)) {
+    const uint32_t n = Be32(base + p + 4);
+    for (uint32_t k = 0; k < n && v.size() < 256; ++k)
+      v.push_back({Be32(base + p + address_at + 8 * k), Be32(base + p + size_at + 8 * k) & 0xFFFFFF});
+  }
+  return v;
+}
+
 RunStats ExecuteCommandBuffer(Host& host, const uint8_t* base, uint32_t cmdbuf, uint32_t select_hi, uint8_t* state, bool trace) {
   const HostScope scope(host);
   Pm4Exec x;
@@ -1126,11 +1137,9 @@ RunStats ExecuteCommandBuffer(Host& host, const uint8_t* base, uint32_t cmdbuf, 
   x.select = 0xFFFFFFFFull | uint64_t(select_hi) << 32;  // le creneau ne fixe que SET_BIN_SELECT_HI
   x.trace_copies = trace;
   RunStats r;
-  const uint32_t address_at = host.segment_address_first() ? 8 : 12, size_at = 20 - address_at;
-  for (uint32_t p = Be32(base + cmdbuf + 0x74); p && r.segments < 256; p = Be32(base + p)) {
-    const uint32_t n = Be32(base + p + 4);
-    for (uint32_t k = 0; k < n && r.segments < 256; ++k, ++r.segments)
-      Pm4Run(x, Be32(base + p + address_at + 8 * k), Be32(base + p + size_at + 8 * k) & 0xFFFFFF, 0);
+  for (const Segment& s : Segments(host, base, cmdbuf)) {
+    ++r.segments;
+    Pm4Run(x, s.address, s.words, 0);
   }
   Pm4FlushCopies(x);  // la NUI lit ses resultats apres le tampon (rappels)
   g_costs.flushes += x.flushes;

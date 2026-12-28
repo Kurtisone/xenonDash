@@ -1832,8 +1832,15 @@ void CloseInlineDraw(uint8_t* base) {
 
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base) {
   using namespace xd_profile;
-  if (XdFrontPm4Mode()) return;   // le dessin vient du flux de commandes (pm4_gpu.cpp)
   const uint32_t device = before.r3.u32;   // seules des methodes du peripherique retrouvees a haute confiance sont crochetees
+  if (XdFrontPm4Mode()) {   // le dessin vient du flux de commandes (pm4_gpu.cpp)
+    // Reste a designer le peripherique d'enregistrement de la NUI, etat de depart de ses tampons (XdFrontCanonicalState).
+    if (function == k_Resolve || function == k_ResolveInner) {
+      std::lock_guard<std::mutex> lock(g_rec_mutex);
+      if (g_command_buffer_devices.count(device)) ++Rec(device).resolves;
+    }
+    return;
+  }
   if (!g_renderer) return;
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (!g_recs.count(device)) {

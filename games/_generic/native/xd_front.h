@@ -27,6 +27,8 @@ void XdFrontOnInsertCallback(uint8_t* base, uint32_t device);
 void XdFrontCommandBufferRecording(uint32_t device, bool recording);
 // Tampon de commandes enregistre rejoue par la bibliotheque NUI d'un jeu Kinect (RunCommandBufferAsync) : nui_front.cpp.
 void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
+// Segment d'un tampon ainsi rejoue (chemin PM4 : le lecteur ne le dessine pas une seconde fois).
+bool XdFrontNuiSegment(uint32_t address);
 // Tampon precompile du jeu rejoue par RunCommandBuffer (forme synchrone) : ses dessins rejoignent l'image en cours (front.cpp).
 void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi);
 // Attente de la limite d'images sur le fil du Swap (jusqu'a `deadline`) : relance la trame de squelettes suivante (nui_front.cpp).

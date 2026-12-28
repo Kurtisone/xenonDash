@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -232,17 +233,32 @@ void LogRun(uint32_t cmdbuf, uint32_t select_hi, const nui::RunStats& s, double 
 }
 }  // namespace
 
+namespace {
+std::mutex g_segments_mutex;
+std::set<uint32_t> g_segments;   // adresses physiques des segments rejoues ici : le lecteur PM4 les saute
+}  // namespace
+
+bool XdFrontNuiSegment(uint32_t address) {
+  std::lock_guard<std::mutex> lock(g_segments_mutex);
+  return g_segments.count(address & 0x1FFFFFFF) != 0;
+}
+
 // RunCommandBufferAsync(device, jeton, tampon, selecteur), apres la fonction d'origine : le resultat est en memoire invitee au retour,
 // donc avant le rappel InsertCallback que la NUI insere ensuite pour le lire.
 void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi) {
   static const bool on = [] { const char* e = std::getenv("DASH_NGPU_NUICMD"); return !(e && e[0] == '0'); }();
-  if (!on || !cmdbuf || XdFrontPm4Mode()) return;   // le lecteur PM4 execute deja les INDIRECT_BUFFER de l'anneau
+  if (!on || !cmdbuf) return;
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!EnsureCore()) return;
   const auto start = std::chrono::steady_clock::now();
   alignas(16) static uint8_t state[xenos::kCanonicalStateSize];
   XdFrontCanonicalState(base, device, state);   // etat de depart : le peripherique d'enregistrement ; le tampon ecrit ensuite ce qu'il utilise
   static GameNuiHost host;
+  if (XdFrontPm4Mode()) {
+    const std::vector<nui::Segment> segments = nui::Segments(host, base, cmdbuf);
+    std::lock_guard<std::mutex> segments_lock(g_segments_mutex);
+    for (const nui::Segment& s : segments) g_segments.insert(s.address & 0x1FFFFFFF);
+  }
   g_core->renderer().BeginFrame();
   // Diagnostic : trace complete (dessins, copies, stderr) de l'execution numero DASH_NGPU_NUICMDAT de chaque tampon (NUICMDLOG=2 : contenu).
   static const long trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::atol(e) : -1; }();

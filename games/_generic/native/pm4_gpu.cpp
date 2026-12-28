@@ -86,7 +86,17 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     return nullptr;
   }
 
+  // Tampons de la NUI (Kinect) : deja executes, resultats en memoire invitee, par nui_front.cpp au retour de RunCommandBufferAsync (la NUI les lit
+  // au rappel suivant, avant tout rendu differe de ce chemin) : ni dessins ni copies ici.
+  void ExecuteIndirectBuffer(uint32_t ptr, uint32_t length) override {
+    const bool nui = XdFrontNuiSegment(ptr);
+    nui_depth_ += nui;
+    rg::CommandProcessor::ExecuteIndirectBuffer(ptr, length);
+    nui_depth_ -= nui;
+  }
+
   bool IssueDraw(rg::xenos::PrimitiveType, uint32_t, IndexBufferInfo* index_buffer, bool) override {
+    if (nui_depth_) return true;
     const uint32_t* regs = register_file_->values;
     const uint32_t mode = regs[rg::XE_GPU_REG_RB_MODECONTROL] & 7;
     if (mode == 6) return IssueCopy();
@@ -127,6 +137,7 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
   }
 
   bool IssueCopy() override {
+    if (nui_depth_) return true;
     ++copies_;
     XdFrontPm4Copy(register_file_->values);
     return true;
@@ -177,6 +188,7 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
 
   Microcode shader_[2];   // fil du processeur de commandes seul, comme tout ce qui suit
   uint64_t draws_ = 0, draws_complete_ = 0, copies_ = 0, swaps_ = 0, im_loads_ = 0, im_immediate_ = 0;
+  uint32_t nui_depth_ = 0;   // dans un segment de la NUI (nui_front.cpp)
   std::set<uint64_t> unknown_, truncated_, fetch_seen_;
   std::chrono::steady_clock::time_point last_log_ = std::chrono::steady_clock::now();
 };
