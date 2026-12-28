@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 
 #include <runtime/chrono/clock.h>
+#include <runtime/chrono/guest_timeout.h>
 #include <runtime/cvar.h>
 #include <runtime/dbg.h>
 #include <runtime/perf/counter.h>
@@ -989,26 +990,17 @@ uint32_t XThread::SelfSuspend() {
 }
 
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t interval) {
-  int64_t timeout_ticks = interval;
-  uint32_t timeout_ms;
-  if (timeout_ticks > 0) {
-    // Absolute time, based on January 1, 1601.
-    // TODO(benvanik): convert time to relative time.
-    assert_always();
-    timeout_ms = 0;
-  } else if (timeout_ticks < 0) {
-    // Relative time.
-    timeout_ms = uint32_t(-timeout_ticks / 10000);  // Ticks -> MS
-  } else {
-    timeout_ms = 0;
+  const auto timeout_ticks = static_cast<int64_t>(interval);
+  auto timeout = chrono::GuestTimeoutMicros(timeout_ticks, timeout_ticks > 0 ? chrono::Clock::QueryGuestSystemTime() : 0);
+  if (const double scalar = chrono::Clock::guest_time_scalar(); scalar != 1.0) {
+    timeout = std::chrono::microseconds(static_cast<int64_t>(timeout.count() * scalar));
   }
-  timeout_ms = chrono::Clock::ScaleGuestDurationMillis(timeout_ms);
   CheckTitleTermination();
   if (alertable) {
     runtime::thread::SleepResult result;
     {
       runtime::thread::InterruptibleScope interruptible;
-      result = runtime::thread::AlertableSleep(std::chrono::milliseconds(timeout_ms));
+      result = runtime::thread::AlertableSleep(timeout);
     }
     CheckTitleTermination();
     switch (result) {
@@ -1019,7 +1011,7 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
         return X_STATUS_USER_APC;
     }
   } else {
-    if (timeout_ms == 0) {
+    if (timeout.count() == 0) {
       // priority_ est à l'échelle invitée (0 = normale) : la comparer à ThreadPriority (valeurs hôte, POSIX kBelowNormal = 8)
       // faisait dormir 100 µs presque tous les fils sous Linux au lieu de céder la main (runtime a114a9b6).
       if (priority_ < 0) {
@@ -1028,7 +1020,7 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
         runtime::thread::MaybeYield();
       }
     } else {
-      runtime::thread::InterruptibleSleep(std::chrono::milliseconds(timeout_ms));
+      runtime::thread::InterruptibleSleep(timeout);
     }
     CheckTitleTermination();
   }

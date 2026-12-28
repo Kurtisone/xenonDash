@@ -276,6 +276,8 @@ class PosixConditionBase {
   // Called with mutex_ held when a thread enters/leaves a wait on this object.
   virtual void OnWaitEnter() {}
   virtual void OnWaitExit() {}
+  // Objet pris par une attente (verrou tenu) : vrai une fois s'il avait été abandonné par un fil fini.
+  virtual bool TakeAbandoned() { return false; }
   // Après une attente satisfaite, sans aucun verrou.
   virtual void AfterWait() {}
 
@@ -369,11 +371,15 @@ class PosixConditionBase {
       }
       if (satisfied) {
         const Objects taken = wait_all ? objects : handles.subspan(index, 1);
-        for (auto* o : taken) o->post_execution();
+        bool abandoned = false;
+        for (auto* o : taken) {
+          o->post_execution();
+          abandoned |= o->TakeAbandoned();
+        }
         registration.Leave();
         UnlockAll(objects);
         for (auto* o : taken) o->AfterWait();
-        return {WaitResult::kSuccess, index};
+        return {abandoned ? WaitResult::kAbandoned : WaitResult::kSuccess, index};
       }
       UnlockAll(objects);
 
@@ -555,32 +561,93 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
   const uint32_t maximum_count_;
 };
 
+// Annulation différée le temps d'une section qui ne doit pas être coupée (les fils sont annulables à tout instant).
+class DeferCancel {
+ public:
+  DeferCancel() { pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, &previous_); }
+  ~DeferCancel() { pthread_setcanceltype(previous_, nullptr); }
+  DeferCancel(const DeferCancel&) = delete;
+  DeferCancel& operator=(const DeferCancel&) = delete;
+
+ private:
+  int previous_ = PTHREAD_CANCEL_DEFERRED;
+};
+
 template <>
 class PosixCondition<Mutant> : public PosixConditionBase {
  public:
-  explicit PosixCondition(bool initial_owner) : count_(0) {
+  explicit PosixCondition(bool initial_owner) {
     if (initial_owner) {
       count_ = 1;
       owner_ = std::this_thread::get_id();
+      Register();
     }
   }
+  ~PosixCondition() override { Unregister(); }
 
   bool Signal() override { return Release(); }
 
   bool Release() {
-    if (owner_ == std::this_thread::get_id() && count_ > 0) {
-      auto lock = std::unique_lock(mutex_);
-      --count_;
-      // Free to be acquired by another thread
-      if (count_ == 0) {
-        WakeWaiters();
+    DeferCancel defer;
+    {
+      std::lock_guard lock(mutex_);
+      if (count_ == 0 || owner_ != std::this_thread::get_id()) return false;
+      if (count_ > 1) {
+        --count_;
+        return true;
       }
-      return true;
     }
-    return false;
+    // Retiré de la liste avant d'être libre : le preneur suivant s'y inscrit pour lui-même.
+    Unregister();
+    std::lock_guard lock(mutex_);
+    count_ = 0;
+    owner_ = {};
+    WakeWaiters();
+    return true;
+  }
+
+  // Fin du fil courant : les mutants qu'il tient encore deviennent libres et « abandonnés » (l'attente suivante les obtient
+  // et rend kAbandoned). Sans cela leurs attentes ne finissent jamais.
+  static void AbandonOwned() {
+    DeferCancel defer;
+    std::lock_guard registry(registry_mutex());
+    for (auto* mutant : owned_.mutants) {
+      std::lock_guard lock(mutant->mutex_);
+      mutant->count_ = 0;
+      mutant->owner_ = {};
+      mutant->abandoned_ = true;
+      mutant->holder_ = nullptr;
+      mutant->WakeWaiters();
+    }
+    owned_.mutants.clear();
   }
 
  private:
+  // Mutants tenus par un fil. Son destructeur couvre les fils arrêtés par un autre (pthread_cancel).
+  struct Owned {
+    std::vector<PosixCondition*> mutants;
+    ~Owned() { AbandonOwned(); }
+  };
+
+  // Protège les listes et holder_. Ordre : ce verrou, puis celui du mutant ; jamais l'inverse. Jamais détruit : le fil
+  // principal rend ses mutants pendant la fin du processus.
+  static RobustMutex& registry_mutex() {
+    static auto* mutex = new RobustMutex();
+    return *mutex;
+  }
+  void Register() {
+    std::lock_guard registry(registry_mutex());
+    if (holder_) return;  // prise récursive
+    holder_ = &owned_;
+    owned_.mutants.push_back(this);
+  }
+  void Unregister() {
+    std::lock_guard registry(registry_mutex());
+    if (!holder_) return;
+    std::erase(holder_->mutants, this);
+    holder_ = nullptr;
+  }
+
   inline bool signaled() const override {
     return count_ == 0 || owner_ == std::this_thread::get_id();
   }
@@ -588,9 +655,17 @@ class PosixCondition<Mutant> : public PosixConditionBase {
     count_++;
     owner_ = std::this_thread::get_id();
   }
-  uint32_t count_;
+  bool TakeAbandoned() override { return std::exchange(abandoned_, false); }
+  void AfterWait() override { Register(); }
+
+  uint32_t count_ = 0;
   std::thread::id owner_;
+  bool abandoned_ = false;
+  Owned* holder_ = nullptr;
+  static thread_local Owned owned_;
 };
+
+thread_local PosixCondition<Mutant>::Owned PosixCondition<Mutant>::owned_;
 
 template <>
 class PosixCondition<Timer> : public PosixConditionBase {
@@ -935,6 +1010,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
       }
       state_ = State::kFinished;
     }
+    if (is_current_thread) PosixCondition<Mutant>::AbandonOwned();  // avant que la fin du fil soit visible
 
     {
       std::lock_guard lock(mutex_);
@@ -1391,6 +1467,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   }
 
   start_routine();
+  PosixCondition<Mutant>::AbandonOwned();  // avant que la fin du fil soit visible
 
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);

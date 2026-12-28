@@ -19,6 +19,7 @@
 #include <runtime/logging.h>
 
 #include <runtime/chrono/clock.h>
+#include <runtime/chrono/guest_timeout.h>
 #include <runtime/stream.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/util/string_utils.h>  // For TranslateAnsiStringAddress
@@ -194,17 +195,7 @@ void XObject::SetAttributes(uint32_t obj_attributes_ptr) {
 }
 
 uint32_t XObject::TimeoutTicksToMs(int64_t timeout_ticks) {
-  if (timeout_ticks > 0) {
-    // Absolute time, based on January 1, 1601.
-    // TODO(benvanik): convert time to relative time.
-    assert_always();
-    return 0;
-  } else if (timeout_ticks < 0) {
-    // Relative time.
-    return (uint32_t)(-timeout_ticks / 10000);  // Ticks -> MS
-  } else {
-    return 0;
-  }
+  return chrono::GuestTimeoutMillis(timeout_ticks, timeout_ticks > 0 ? chrono::Clock::QueryGuestSystemTime() : 0);
 }
 
 X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t alertable,
@@ -279,8 +270,10 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
     case runtime::thread::WaitResult::kTimeout:
       runtime::thread::MaybeYield();
       return X_STATUS_TIMEOUT;
+    case runtime::thread::WaitResult::kAbandoned:  // obtenu malgré tout
+      WaitCallback();
+      return X_STATUS_ABANDONED_WAIT_0;
     default:
-    case runtime::thread::WaitResult::kAbandoned:
     case runtime::thread::WaitResult::kFailed:
       return X_STATUS_ABANDONED_WAIT_0;
   }
@@ -316,8 +309,10 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
     case runtime::thread::WaitResult::kTimeout:
       runtime::thread::MaybeYield();
       return X_STATUS_TIMEOUT;
+    case runtime::thread::WaitResult::kAbandoned:  // obtenu malgré tout
+      wait_object->WaitCallback();
+      return X_STATUS_ABANDONED_WAIT_0;
     default:
-    case runtime::thread::WaitResult::kAbandoned:
     case runtime::thread::WaitResult::kFailed:
       return X_STATUS_ABANDONED_WAIT_0;
   }
@@ -371,11 +366,10 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
       case runtime::thread::WaitResult::kTimeout:
         runtime::thread::MaybeYield();
         return X_STATUS_TIMEOUT;
+      case runtime::thread::WaitResult::kAbandoned:  // obtenu malgré tout
+        objects[wait_indices[result.second]]->WaitCallback();
+        return X_STATUS(X_STATUS_ABANDONED_WAIT_0 + wait_indices[result.second]);
       default:
-      case runtime::thread::WaitResult::kAbandoned:
-        return X_STATUS(X_STATUS_ABANDONED_WAIT_0 +
-                        (result.second < wait_indices.size() ? wait_indices[result.second]
-                                                             : result.second));
       case runtime::thread::WaitResult::kFailed:
         return X_STATUS_UNSUCCESSFUL;
     }
@@ -399,8 +393,12 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
       case runtime::thread::WaitResult::kTimeout:
         runtime::thread::MaybeYield();
         return X_STATUS_TIMEOUT;
+      case runtime::thread::WaitResult::kAbandoned:  // tous obtenus malgré tout
+        for (uint32_t i : wait_indices) {
+          objects[i]->WaitCallback();
+        }
+        return X_STATUS_ABANDONED_WAIT_0;
       default:
-      case runtime::thread::WaitResult::kAbandoned:
       case runtime::thread::WaitResult::kFailed:
         return X_STATUS_ABANDONED_WAIT_0;
     }

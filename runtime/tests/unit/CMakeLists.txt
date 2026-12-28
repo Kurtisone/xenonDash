@@ -18,6 +18,8 @@ add_executable(unit_tests
     core/chrono_test.cpp
     core/event_wait_test.cpp
     core/wait_wakeup_test.cpp
+    core/mutant_abandon_test.cpp
+    core/guest_timeout_test.cpp
     core/signal_stack_test.cpp
     core/spin_wait_test.cpp
     core/thread_release_test.cpp
