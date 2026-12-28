@@ -47,10 +47,17 @@ target_sources(rtcore PRIVATE
     threading_posix.cpp
 )
 
-# Xenos data-format layer (stateless; headers under include/runtime/graphics/).
-# The GPU emulation consuming it lives in the rtgpu-xenos plugin.
+# Xenos data-format layer and guest side of the GPU (PM4 command processor, ring,
+# interrupts, vertical blank), headers under include/runtime/graphics/. What is
+# drawn is left to a CommandProcessor subclass: native renderer (games/) or the
+# rtgpu-xenos emulation plugin.
 target_sources(rtcore PRIVATE
     ${PROJECT_SOURCE_DIR}/src/graphics/xenos.cpp
+    ${PROJECT_SOURCE_DIR}/src/graphics/guest_gpu.cpp
+    ${PROJECT_SOURCE_DIR}/src/graphics/command_processor.cpp
+    ${PROJECT_SOURCE_DIR}/src/graphics/native_guest_renderer.cpp
+    ${PROJECT_SOURCE_DIR}/src/graphics/register_file.cpp
+    ${PROJECT_SOURCE_DIR}/src/graphics/registers.cpp
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/info.cpp
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/info_formats.cpp
     ${PROJECT_SOURCE_DIR}/src/graphics/pipeline/texture/extent.cpp

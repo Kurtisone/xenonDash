@@ -7,7 +7,8 @@ Open items only: done → delete (git keeps it).
 
 - Runtime: own `runtime/` (independent fork of ReXGlue since 18/12, no upstream tracking, `NOTICE`); XAM recompiled if full `xam.xex`, else HLE (6770).
 - Every XAM export served by recompiled `xam.xex` (6770 excepted: ✗ full `xam.xex`); every `xboxkrnl` export implemented (✗ invented return value). Stubs never reached stay `STUB`; HLE XAM files kept (6770/17559 run on them).
-- Native GPU (`ngpu_core`); game w/o native rendering = refused; Xenia/`xenos` = oracle.
+- Native GPU (`ngpu_core`); Xenia/`xenos` = oracle.
+- 28/12 (user): PM4 = native HLE of the GPU boundary, like kernel/XAM; D3D match only picks D3D hooks vs PM4, ✗ game refused.
 - Optical drive empty and silent; games via `~/XenonDash/Games`.
 - 17/12: XAM resident in 1 process (title swap), ✗ one process per title.
 - GPL-3.0; recompiled binaries = personal use, never published.
@@ -26,7 +27,7 @@ Open items only: done → delete (git keeps it).
   3. Resolves to cube face / mip / 3D slice (D3D path): key = address only today; ✗ exercised by the 4 bench games (needs a racing game).
   4. Alpha to mask ignored, MSAA 2x = 1 sample; blend factors 14/15, primitives 7/12/14, indexed rectangles, patches (0 draws so far); point sprites 1 pixel.
   5. Present through CPU (~5 % of the renderer thread): blit to swapchain.
-  6. PM4 reader as generic fallback for D3D the matcher refuses (LTCG; Trials Fusion only today): command processor in the shipped path vs « native, zero emulation » = user decision.
+  6. PM4 path (28/12, generic fallback): ✗ measured on a game other than Fusion; ✗ Deck; ✗ NUI results written back before interrupts (`?`); Vulkan validation of forced `XD_PM4=1` on D3D games.
   Not a blocker (measured, 12 535 shaders): translator fetch ops; D3D matcher leave-one-out 162/180 roles, 0 wrong.
 - Recompile time (user, 26/12): ccache in the AppImage since 27/12 (`jeux.md`), gain ✗ measured on Deck. 27/12, first builds with ccache: Trials HD 4.4 min, Trials Evolution 4.5 (13:00-13:10), Crackdown 3.9 (13:25). Before ccache, sensor running: Trials HD 3.5 min (12:28), Kinect Adventures 8.5 (12:09).
 - Family Settings: ✗ verified that ratings / Family Timer restrict anything; ? library games ignore them (`dash_launch.cpp` reads no rating).

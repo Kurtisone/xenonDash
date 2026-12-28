@@ -2,14 +2,14 @@
 
 Read by section (`tools/xd lis d.md:title`). Generic recompiler, d3d_match, families → `jeux_generique.md`. Investigation narrative: `git show a3b684cf:docs/jeux_fusion.md`.
 
-## PM4 reader (native, ✗ plugin xenos, ✗ command processor)
+## PM4 path: GPU HLE (native, ✗ plugin xenos, ✗ GPU emulation)
 
-- Automatic: `d3d_match.analyze` → `pm4_supported` (experimental family `fusion-21256`, no missing required role, fence offsets read); `recipe_build.scaffold_generic` accepts (`supported` stays false), writes `xd_mode.generated.h` (`kXdPm4Default`). `XD_PM4=1` forces, `0` = D3D hooks (off in PM4 mode: `XdFrontOnCall`, swap).
-- Runtime (`xboxkrnl_video.cpp`): ring kept (`VdInitializeRingBuffer`/`VdEnableRingBufferRPtrWriteBack`; phys `1FC9B000`, 8192 words) + host MMIO range `0x7FC80000` (register `0x1C5` = CP_RB_WPTR; ⚠ without it the store is lost).
-- `games/_generic/native/pm4_reader.cpp`: thread polls WPTR; type0/1/2/3 + INDIRECT_BUFFER; SET_CONSTANT 0x2D, 0x55/0x56 (index `& 0xFFFF`), LOAD_ALU_CONSTANT 0x2F, IM_LOAD 0x27, IM_LOAD_IMMEDIATE 0x2B, DRAW_INDX 0x22/0x36, copy = `RB_MODECONTROL(0x2208)&7 == 6`, XE_SWAP 0x64. Unknown 0x45/0x48 ignored.
-- Fence driven by the stream (EVENT_WRITE_SHD 0x58, MEM_WRITE 0x3D, `NullGpuCompleteNow`): ring/IB memory is reused once the fence is published (`XD_PM4_FAKE_FENCE=1` = permanent publication, A/B). INTERRUPT 0x54 = 1 per swap → D3D callbacks, not vblank (60 Hz timer).
+- Automatic (28/12, user decision): `supported` false (matcher) → PM4, ✗ refusal; `recipe_build` writes `xd_mode.generated.h` (`kXdPm4Default`) and generates only `STREAM_ROLES` hooks (`recipe_profiles.py`: shader creation, `Swap` cadence, NUI/video logs; ✗ draw/wait hooks). `XD_PM4=1` forces (D3D hooks then inert), `0` = D3D hooks.
+- Boundary = the console's hardware, like kernel/XAM HLE: `Vd*` exports (`xboxkrnl_video.cpp`: ring `VdInitializeRingBuffer`/`VdEnableRingBufferRPtrWriteBack`, interrupt callback) + MMIO `0x7FC80000` (register `0x1C5` = CP_RB_WPTR). `runtime/src/graphics/guest_gpu.cpp` (`GuestGpu`, in `rtcore`): MMIO, vblank thread, interrupts, `CommandProcessor` (ring, type0-3, registers, scratch write-back, COHER, WAIT_REG_MEM, EVENT_WRITE_SHD fences, MEM_WRITE, INTERRUPT, XE_SWAP). Plugin `rtgpu-xenos` = `GraphicsSystem : GuestGpu` + presentation (oracle only).
+- `games/_generic/native/pm4_gpu.cpp`: `NativeCommandProcessor` (`LoadShader` = microcode key only, `IssueDraw`, copy = `RB_MODECONTROL(0x2208)&7 == 6`, `IssueSwap`) → `XdFrontPm4Draw`/`Copy`/`Swap`; installed by `generic_app.h` (`RuntimeConfig::graphics = CreateNativeGuestGpu()`). Null GPU (`null_gpu.cpp`) inactive in PM4: no fake vblank/fence.
+- Fences written when the packet is parsed; renderer reads vertex/texture memory later (? effect unmeasured). `IssueSwap` blocks the command processor until the renderer takes the frame. `VdSwap`/interrupt delivery = runtime's.
 - Shaders: synthetic containers (`BuildContainer`) for inline and by-address IM_LOAD; vfetch absent from header → `xeRawVertexFetch`. Untranslated dumps → `missing_shaders/` → rebuild. `OnShaderCreate` (`front.cpp`) ignores an object whose control flow leaves `shader->size` (`ngpu::MicrocodeEnd`: microcode not written yet); XenosRecomp discards such a shader (`microcode tronque`, `tools/tests/test_xenosrecomp_microcode.py`).
-- State: `Pm4Snapshot`, `XdFrontPm4Draw`/`Copy`/`Swap` (`front.cpp`). `recipe_rev` covers `native_gpu/src`; generic project copies `games/_generic/native/` whole (AppImage ✗ tried on Deck).
+- State: `Pm4Snapshot` (`front.cpp`). `recipe_rev` covers `native_gpu/src`; generic project copies `games/_generic/native/` whole (AppImage ✗ tried on Deck).
 - Formats added: `DXT5A` → R8, `k_1_5_5_5` → RGBA8 (integer fetch → R16G16B16A16_FLOAT raw fields, `Expand1555Integer`), linear 3D textures (`UntileTexture3D`), 2_10_10_10 normals/tangents, `setTexLOD` + `lodBias` (xenosrecomp 0017), fetch 17 `getCompTexLOD` (18, 25, 26 still ignored).
 
 ## Fusion freeze = guest fiber switch (✓ fixed)
@@ -44,7 +44,7 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 
 - Log 13:27 (before the fix below): D3D-hook path, layout vs/ps/ib `13072/13068/12812` (= Fusion), every draw `draw without a bound shader` (5 swaps), then `*** STOP: 0x00000000` (= `KeBugCheck(0)`, render thread, `lr=829B7AB4` stale?; host stack caller `sub_821EA650` ← `sub_821FC838` ← `sub_82868EB0`).
 - ✓ cause of the wrong path: experimental gate keyed on the exact XDK build (21256) → older XDK + same layout = `supported` → D3D hooks. Fixed: gate by XDK OR layout → PM4. Measured on Fusion image relabelled 20353 (D3D → PM4); Fusion `XD_PM4=0` = same unbound-shader lines.
-- Deck 26/12 15:51 (`2a6253cf`, rebuilt, PM4 reader): shaders translated, no `draw without a bound shader`, 1st native frame 1152x672, 6 `VdSwap`, then same `*** STOP: 0x00000000` (`lr=829B7AB4`, same host stack) 6 s after launch → rendering path not the cause.
+- Deck 26/12 15:51 (`2a6253cf`, rebuilt, PM4 reader, before `pm4_gpu.cpp`): shaders translated, no `draw without a bound shader`, 1st native frame 1152x672, 6 `VdSwap`, then same `*** STOP: 0x00000000` (`lr=829B7AB4`, same host stack) 6 s after launch → rendering path not the cause.
 - Deck 27/12 13:25 (`f47790b9`, runtime `4652515787cb5e84`, rebuilt): same `KeBugCheckEx` ← `sub_821EA650`, SIGABRT (code 134), back to the Dashboard.
 - ? Cause of the `KeBugCheck`: not reproduced (Fusion with D3D hooks: 40 s, no STOP). Next: needs the XEX (Evolution image absent from dev machine: copy from user), disassemble `sub_821EA650` and callers; XDK unread.
 
@@ -66,13 +66,13 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 ## Diagnostics
 
 - Frame: `XD_PM4_LOGSWAP_FILE=<f>` (touch = log draws/copies of next swap), `XD_PM4_LOGSWAP=N`, `DASH_NGPU_RESOLVEDUMP_FILE` + `_DIR` (`_RAW=1`), `DASH_NGPU_DRAWTEX=100000` (`_NZ=1`, `_VERTS=1|2`), `DASH_NGPU_RESOLVELOG`, `DASH_NGPU_BINDLOG=<vs key>`, `DASH_NGPU_GPUPROF=1`, `DASH_NGPU_DIAG=1`, `DASH_NGPU_STATS=1`.
-- Shaders: `DASH_NGPU_SKIPVS`/`ONLYVS`/`DUMPVC=<low 32 bits of VS key>`, `DASH_NGPU_DUMPPC`, `DASH_NGPU_SPVDUMP=<dir>`, `DASH_NGPU_SHADEROVR=<key16>:<f.spv>`, `DASH_NGPU_VFLOG=1`, `XD_PM4_TRACE=<dir>`, `XD_FETCHOPS=1`.
+- Shaders: `DASH_NGPU_SKIPVS`/`ONLYVS`/`DUMPVC=<low 32 bits of VS key>`, `DASH_NGPU_DUMPPC`, `DASH_NGPU_SPVDUMP=<dir>`, `DASH_NGPU_SHADEROVR=<key16>:<f.spv>`, `DASH_NGPU_VFLOG=1`, `XD_FETCHOPS=1`.
 - State: `DASH_NGPU_NODEPTHTEST`, `NOSTENCIL`, `STENCILDUMP`, `TEXSTAT=<phys>` (`_DIR`), `XD_PM4_TABLELOG`, `XD_PM4_READBACK_LOG=1`.
 - Guest: `XD_IOTRACE=1` (file opens/reads, thread names), `XD_READTRACE=1|2` (who reads a resolve), `XD_WRITETRACE=<phys>:<size>`, `XD_MEMDUMP=<trigger file>`, `tools/stacksample.c`. Validation: `--env VK_LOADER_LAYERS_ENABLE=VK_LAYER_KHRONOS_validation`.
 
 ## `XD_GPU_SINK=1` (oracle only)
 
-Command-processor events (`NativeCommandSink`, `librtgpu-xenos.so`, ✗ shipped): VS keys matched by `MaskedUcodeKey` (D3D rewrites vfetch). Superseded by the PM4 reader for rendering.
+Command-processor events (`NativeCommandSink`, `librtgpu-xenos.so`, ✗ shipped): VS keys matched by `MaskedUcodeKey` (D3D rewrites vfetch). Superseded by the PM4 path for rendering.
 
 ## Game sign-in hand-over (13/12)
 

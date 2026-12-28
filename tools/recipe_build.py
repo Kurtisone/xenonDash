@@ -859,22 +859,15 @@ class Build:
         write_json(os.path.join(self.cache, "analysis.json"), rep)
         found = len(rep["roles"])
         log(f"analyse D3D : XDK {rep['xdk']}, {found} fonctions retrouvees, manquantes : {rep['missing'] or 'aucune'}")
-        if not rep["supported"] and rep.get("pm4_supported"):
-            log("mode flux de commandes (PM4) : famille experimentale, rendu natif lu dans l'anneau du GPU (" + rep["reason"] + ")")
-        elif not rep["supported"]:
-            # XD_ALLOW_UNSUPPORTED=1 : essai de diagnostic (codegen, compilation, demarrage) sans garantie de rendu correct ; ne contourne
-            # que le verdict, jamais le besoin des fonctions et des decalages (et ne bascule jamais sur l'emulation)
-            if not os.environ.get("XD_ALLOW_UNSUPPORTED") or rep["missing"] or any(
-                    k not in rep["offsets"] or rep["offsets"][k] is None for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word")):
-                raise RecipeError("jeu non rendable nativement par le mode generique (aucun repli sur l'emulation) : " + rep["reason"])
-            log("AVERTISSEMENT (XD_ALLOW_UNSUPPORTED) : verdict ignore pour un essai de diagnostic : " + rep["reason"])
+        if not rep["supported"]:
+            log("mode flux de commandes (PM4) : GPU repris a sa frontiere materielle, rendu natif (" + rep["reason"] + ")")
         missing_dir = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
         genstage = os.path.join(self.cache, "gen.stage")
         shutil.rmtree(genstage, ignore_errors=True)
         os.makedirs(genstage)
         console_fps = self.recipe.get("console_fps", {}).get(self.info["title_id"], 0)
         hooked_roles = gen_generic_profile(rep, genstage, missing_dir, console_fps)
-        pm4 = not rep["supported"] and bool(rep.get("pm4_supported"))
+        pm4 = not rep["supported"]
         open(os.path.join(genstage, "xd_mode.generated.h"), "w").write(
             "#pragma once\n// genere par tools/recipe_build.py : source de dessin du frontal generique\nconstexpr bool kXdPm4Default = %s;\n" % ("true" if pm4 else "false"))
         json.dump({k: f"0x{a:08X}" for k, a in hooked_roles.items()}, open(os.path.join(self.cache, "hooked.json"), "w"), indent=1)
@@ -987,7 +980,7 @@ class Build:
         nmiss = len([f for f in os.listdir(missing) if f.endswith(".bin")]) if os.path.isdir(missing) else 0
         try:
             analysis = json.load(open(os.path.join(self.cache, "analysis.json")))
-            pm4 = not analysis["supported"] and bool(analysis.get("pm4_supported"))
+            pm4 = not analysis["supported"]
         except (OSError, ValueError, KeyError):
             analysis, pm4 = {}, False
         nui = not pm4 and "RunCommandBuffer" in analysis.get("roles", {}) and "RunCommandBuffer" not in analysis.get("optional_missing", [])
@@ -1329,12 +1322,6 @@ def launch_info(b):
         out.update(previous_cwd=os.path.join(d, "bin"), previous_limit=since >= CHANGES_LIMIT,
                    update_rev=f"{b.key}-{recipe_rev(b.rdir)}-{xenosrecomp_id()}",
                    changes_fr=changes_text(since, "fr"), changes_en=changes_text(since, "en"))
-    if not out["built"] and not os.environ.get("XD_ALLOW_UNSUPPORTED"):
-        # refus deja mesure pour cette image et ces signatures (analyse en cache) : pas de construction relancee a chaque
-        # lancement (sinon boite de depart puis boite d'echec ~15 s apres) ; le Dashboard affiche le refus directement
-        rep = read_json(analysis_cache_path(b.info["sha256_image"]))
-        if rep is not None and not rep.get("supported") and not rep.get("pm4_supported"):
-            out.update(supported=False, reason=rep.get("reason", ""))
     return out
 
 
@@ -1354,10 +1341,10 @@ def identify_report(source):
                    # lot B2 : disposition de l'ombre, roles facultatifs absents, sources des decalages (absents des analyses en cache anciennes)
                    "layout": rep.get("layout"), "optional_missing": rep.get("optional_missing", []),
                    "offset_sources": rep.get("offset_sources", {})}
-    info["supported"] = rep["supported"] or bool(rep.get("pm4_supported"))
-    info["reason"] = "" if info["supported"] else rep["reason"]
-    if rep.get("pm4_supported") and not rep["supported"]:
-        info["mode_note"] = "mode flux de commandes (PM4), experimental : " + rep["reason"]
+    info["supported"] = True   # aucun refus : sans fonctions D3D reconnues le jeu est rendu depuis son flux de commandes
+    info["reason"] = ""
+    if not rep["supported"]:
+        info["mode_note"] = "mode flux de commandes (PM4) : " + rep["reason"]
     try:
         info["extra_modules"] = extra_modules(game_dir, xex, image)
     except CONTAINER_ERRORS as e:

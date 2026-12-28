@@ -743,7 +743,7 @@ def raw_microcode(buf):
 
 
 def synthetic_container(vertex, ucode_be):
-    """Meme conteneur que BuildContainer (pm4_reader.cpp) : en-tete D3D minimal + microcode."""
+    """Meme conteneur que BuildContainer (pm4_gpu.cpp) : en-tete D3D minimal + microcode."""
     fields = 3 if vertex else 2
     shader_bytes = 6 * 4 + fields * 4 + 16 * 4
     virtual_size, physical_size = 0x24 + shader_bytes, len(ucode_be)

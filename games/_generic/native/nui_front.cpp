@@ -46,7 +46,7 @@
 #include "device_layout.h"
 #include "ngpu.h"
 #include "nui_commands.h"
-#include "pm4_reader.h"
+#include "pm4_gpu.h"
 #include "write_watcher.h"
 #include "xd_front.h"
 #include "xd_project.h"

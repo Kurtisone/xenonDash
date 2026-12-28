@@ -13,6 +13,7 @@
 #include <runtime/system/kernel_state.h>
 #include <runtime/ui/window.h>
 
+#include "pm4_gpu.h"
 #include "xd_front.h"
 
 #ifdef XD_XAM
@@ -28,11 +29,13 @@ class GenericApp : public runtime::RuntimeApp {
     return std::unique_ptr<GenericApp>(new GenericApp(ctx, "xdgame", xdgame_PPCImageConfig));
   }
 
-  // Rendu natif : aucun plugin GPU (zero emulation) ; le D3D invite est remplace par les crochets de la facade.
+  // Rendu natif (zero emulation) : le D3D invite est remplace par les crochets de la facade, ou, quand ses fonctions ne sont pas
+  // reconnues (mode PM4), le GPU est repris a sa frontiere materielle comme le noyau (pm4_gpu.cpp). Aucun plugin GPU.
   void OnPreSetup(runtime::RuntimeConfig& config) override {
     // Flux de commandes (XD_GPU_SINK=1) : le plugin xenos execute le processeur de commandes, le dessin passe par le NativeCommandSink.
     if (XdFrontWantsCommandSink()) config.gpu_plugin = "xenos";
     else config.gpu_plugin.clear();
+    if (XdFrontPm4Mode() && !XdFrontWantsCommandSink()) config.graphics = ngpu::CreateNativeGuestGpu();
 #ifdef XD_XAM
     XdXamPreSetup();
 #endif

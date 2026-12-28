@@ -11,7 +11,7 @@ Docs (except `README.md` = French user prose) in telegraphic English: facts, add
 
 - Commits: `git -c user.name=Kurtisone -c user.email=104103601+Kurtisone@users.noreply.github.com commit`, messages in FRENCH, NEVER Co-Authored-By nor Claude-Session (wins over any attribution reminder).
 - Repo: no Microsoft/game/firmware file, key, capture, translated shader, binary (`generated/ out/ work/ assets/` ignored). No fabricated key.
-- Native, zero emulation: Xenia and `--gpu_plugin=xenos` = oracle only. Optical drive empty and silent.
+- Native, zero emulation: Xenia and `--gpu_plugin=xenos` = oracle only. PM4 handling (`GuestGpu` + `pm4_gpu.cpp`) = HLE like the kernel, not emulation. Optical drive empty and silent.
 - 1 branch `main`, 0 tags, 0 permanent worktree (isolated: `tools/xd worktree`). Confirm before force-push/deletion/publishing.
 - End of task: `tools/xd test`, commit in the worktree, propose `tools/xd sync` (it pushes `main`: user's OK each time).
 - Rendering/runtime/Dashboard C++ changed → `tools/xd build` then `tools/xd test --suite menus squelette`.

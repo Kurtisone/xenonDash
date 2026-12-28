@@ -29,7 +29,7 @@ Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extra
 Le Dashboard les repère au démarrage (**F6** relance l'analyse) et ils apparaissent dans la **Game Library**.
 
 Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu ; il faut 4 Go libres, plus la taille de l'image si le jeu en est une) ; une notification annonce qu'il est prêt : sélectionnez-le de nouveau pour jouer. Le Dashboard revient
-quand vous le quittez. Un jeu non rendu nativement est refusé avec une explication : aucun repli sur un émulateur. Journal : `~/.local/share/xenondash/games/<TitleID>/<clé>/build.log`.
+quand vous le quittez. Un jeu dont les fonctions graphiques ne sont pas reconnues est affiché à partir des commandes qu'il envoie au processeur graphique : aucun repli sur un émulateur. Journal : `~/.local/share/xenondash/games/<TitleID>/<clé>/build.log`.
 
 ## Ce qui marche
 

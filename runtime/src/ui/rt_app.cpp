@@ -804,9 +804,9 @@ bool RuntimeApp::SetupPresentation() {
       }
     }
     window_->SetPresenter(presenter);
-  } else if (!graphics_system) {
-    // Detached mode: the app brings its own renderer and drives its own paint
-    // loop. RuntimeApp owns the returned drawer via immediate_drawer_.
+  } else {
+    // Detached mode (no graphics system, or a guest GPU without presenter): the
+    // app brings its own renderer and drives its own paint loop. RuntimeApp owns the returned drawer via immediate_drawer_.
     immediate_drawer_ = OnCreateImmediateDrawer();
     if (immediate_drawer_) {
       SetupOverlays(/*presenter=*/nullptr, immediate_drawer_.get());

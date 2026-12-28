@@ -2,15 +2,14 @@
 # Namespace: runtime::graphics
 #
 # Runtime-loaded via runtime::system::LoadGpuPlugin; consumers never link this
-# target. The Xenos format layer is compiled into rtcore.
+# target. The Xenos format layer and the guest side of the GPU (command processor,
+# ring, interrupts: guest_gpu.cpp) are compiled into rtcore; the plugin adds drawing.
 
 set(RTGPU_XENOS_SOURCES
     plugin_main.cpp
 
     # Core GPU types
     flags.cpp
-    register_file.cpp
-    registers.cpp
     pipeline/shader/shader.cpp
     format/ucode.cpp
     sampler_info.cpp
@@ -19,11 +18,9 @@ set(RTGPU_XENOS_SOURCES
     graphics_system.cpp
     gpu_clock_telemetry.cpp
     nvidia_app_profile.cpp
-    command_processor.cpp
     util/draw_extent_estimator.cpp
     util/draw.cpp
     packet_disassembler.cpp
-    native_guest_renderer.cpp
     primitive_processor.cpp
     pipeline/render_target/cache.cpp
     shared_memory.cpp

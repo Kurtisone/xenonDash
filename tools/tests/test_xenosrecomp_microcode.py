@@ -1,4 +1,4 @@
-"""XenosRecomp sur des conteneurs synthétiques (même disposition que BuildContainer, games/_generic/native/pm4_reader.cpp) : sens des
+"""XenosRecomp sur des conteneurs synthétiques (même disposition que BuildContainer, games/_generic/native/pm4_gpu.cpp) : sens des
 instructions (HLSL produit, accepté par dxc), conteneurs malformés écartés avec une cause lisible, sortie impossible à écrire signalée.
 Ignoré sans binaire construit."""
 import os

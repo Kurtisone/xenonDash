@@ -295,7 +295,7 @@ tile_predicate = ["SetPredication", 12884, "disp"]
 [fusion-21256]
 cible = "58411401"
 description = "Trials Fusion XBLA (58411401 default.xex v0.0.0.3), D3D9 2.0.21256 ; adresses du travail de Kurtisone sur Fusion (table « D3D entry points » de son fork, git blame : Kurtisone seul), Swap et VblankHandler derives au desassemblage"
-experimental = true   # rendu natif non valide (image noire mesuree avec XD_ALLOW_UNSUPPORTED=1)
+experimental = true   # rendu natif non valide (image noire mesuree avec les crochets D3D) : le jeu passe par PM4
 xdk_build = 21256   # repli si l image decodee n a pas ses bibliotheques (learn depuis un .bin)
 [fusion-21256.roles]
 BeginVertices = 0x822272B8

@@ -26,7 +26,6 @@
 #include "d3d_profile.generated.h"
 #include "xd_project.h"
 #include "ngpu.h"
-#include "pm4_reader.h"
 #include "xd_front.h"
 
 namespace ngpu {
@@ -57,11 +56,6 @@ void PublishFences() {
 }
 
 void StartFences() {
-  // Mode flux de commandes : le bloc de retour est ecrit par le lecteur (EVENT_WRITE_SHD / MEM_WRITE de l'anneau), a la place du GPU ;
-  // le publier d'office laisserait D3D reutiliser anneau, tampons indirects et memoire dynamique avant leur lecture ; seul
-  // NullGpuCompleteNow le fait, lecteur au repos. XD_PM4_FAKE_FENCE=1 rend l'ancienne publication permanente (mesure A/B).
-  const char* fake = std::getenv("XD_PM4_FAKE_FENCE");
-  if (XdFrontPm4Mode() && !(fake && fake[0] == '1')) return;
   // La publication dure autant que le processus (la file du tic, globale, survit a cette statique).
   static const auto timer = runtime::thread::HighResolutionTimer::CreateRepeating(FencePeriod(), PublishFences);
 }
@@ -99,8 +93,9 @@ void StartVblank(uint32_t dev) {
 }  // namespace
 
 // Memorise le peripherique D3D invite et demarre les fils (premier appel avec un peripherique initialise).
+// Flux de commandes (PM4) : rien de tout cela, le GPU HLE (pm4_gpu.cpp) ecrit les fences, leve les interruptions et le vblank.
 void NullGpuAttach(uint32_t dev, uint8_t* base) {
-  if (!dev || !base) return;
+  if (!dev || !base || XdFrontPm4Mode()) return;
   // D3D n'a pas fini de s'initialiser tant que le pointeur de retour est nul : ne rien declencher avant.
   if (!Be32(base + dev + xd_profile::kNull_fence_ptr)) return;
   AddDevice(dev);
@@ -112,9 +107,8 @@ void NullGpuAttach(uint32_t dev, uint8_t* base) {
 }
 
 void NullGpuCompleteNow(uint8_t* base, uint32_t dev) {
+  if (XdFrontPm4Mode()) return;   // l'attente d'origine voit les vraies fences
   NullGpuAttach(dev, base);
-  if (XdFrontPm4Mode())   // le jeu attend que le GPU ait fini : le lecteur doit avoir consomme ses commandes
-    for (int i = 0; i < 2000 && !ngpu::Pm4ReaderIdle(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
   const uint32_t idp = Be32(base + dev + xd_profile::kNull_fence_ptr);
   if (idp) PutBe32(base + idp, Be32(base + dev + xd_profile::kNull_fence_value));
 }
@@ -158,7 +152,7 @@ void CallbackLoop() {
 }  // namespace
 
 void NullGpuInsertCallback(uint32_t type, uint32_t fn, uint32_t context) {
-  if (!fn) return;
+  if (!fn || XdFrontPm4Mode()) return;
   {
     std::lock_guard<std::mutex> lock(g_cb_mu);
     g_cb_queue.push_back({type, fn, context});

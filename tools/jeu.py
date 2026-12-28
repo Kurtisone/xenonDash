@@ -195,7 +195,7 @@ def liste():
     for c in tous:
         n, manques, inclus, _ = shaders(c)
         a = cibles.lit_json(os.path.join(c.cache, "analysis.json"))
-        rendu = "" if not a else "D3D" if a.get("supported") else "PM4" if a.get("pm4_supported") else "rendu refusé"
+        rendu = "" if not a else "D3D" if a.get("supported") else "PM4"
         print(f"{c.tid}  {c.nom[:34]:34}  {'isolé ' if isole(c) else 'installé'}  {etape(c)}"
               + (f", {n} shaders" if n else "") + (f", {manques - inclus} manqués à intégrer" if manques > inclus else "") + (f", {rendu}" if rendu else "")
               + ("  (ancienne clé)" if c.ancien else ""))
@@ -219,7 +219,7 @@ def etat(c):
         print(f"  mode {ok.get('mode')}, v{ok.get('version')}, construit {ok.get('built')}" + (f" ; périmé : {', '.join(vieux)}" if vieux else " ; à jour"))
     if a:
         faibles = [f"{r} {v}" for r, v in (a["weak"].items() if isinstance(a.get("weak"), dict) else ((x, "") for x in a.get("weak", [])))]
-        verdict = "D3D natif" if a.get("supported") else "flux PM4" if a.get("pm4_supported") else "REFUSÉ"
+        verdict = "D3D natif" if a.get("supported") else "flux PM4"
         print(f"  rendu {verdict}, XDK {a.get('xdk')}" + (f" : {a['reason']}" if a.get("reason") else ""))
         for nom, l in (("absents", a.get("missing")), ("peu sûrs", faibles), ("facultatifs absents", a.get("optional_missing"))):
             if l:

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <string_view>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -24,7 +25,7 @@
 #include <runtime/graphics/command_processor.h>
 #include <runtime/graphics/native_guest_renderer.h>
 #include <runtime/graphics/flags.h>
-#include <runtime/graphics/graphics_system.h>
+#include <runtime/graphics/guest_gpu.h>
 #include <runtime/graphics/pipeline/texture/info.h>
 #include <runtime/graphics/sampler_info.h>
 #include <runtime/graphics/xenos.h>
@@ -176,7 +177,7 @@ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
 
 }  // namespace
 
-CommandProcessor::CommandProcessor(GraphicsSystem* graphics_system,
+CommandProcessor::CommandProcessor(GuestGpu* graphics_system,
                                    system::KernelState* kernel_state)
     : memory_(graphics_system->memory()),
       kernel_state_(kernel_state),
@@ -1241,7 +1242,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
       PROFILE_SCOPE_COUNTER(kCpuGuestWaitUs);
       if (wait >= 0x100) {
         PrepareForWait();
-        if (!RTCVAR_GET(vsync)) {
+        if (!graphics_system_->VsyncEnabled()) {
           // User wants it fast and dangerous.
           runtime::thread::MaybeYield();
         } else {
@@ -1792,8 +1793,19 @@ bool CommandProcessor::ExecutePacketType3_IM_LOAD_IMMEDIATE(memory::RingBuffer* 
   assert_true(start == 0);
   assert_true(reader->read_count() >= size_dwords * 4);
   assert_true(count - 2 >= size_dwords);
-  auto shader = LoadShader(shader_type, uint32_t(reader->read_ptr()),
-                           reinterpret_cast<uint32_t*>(reader->read_ptr()), size_dwords);
+  // Microcode split by the end of the ring: hand the backend a contiguous copy.
+  const uint32_t* code = reinterpret_cast<uint32_t*>(reader->read_ptr());
+  std::vector<uint32_t> wrapped;
+  const size_t bytes = size_t(size_dwords) * 4, head = reader->capacity() - reader->read_offset();
+  if (head < bytes) {
+    wrapped.resize(size_dwords);
+    std::memcpy(wrapped.data(), code, head);
+    std::memcpy(reinterpret_cast<uint8_t*>(wrapped.data()) + head, reinterpret_cast<const uint8_t*>(reader->read_ptr()) - reader->read_offset(), bytes - head);
+    code = wrapped.data();
+  }
+  loading_immediate_shader_ = true;
+  auto shader = LoadShader(shader_type, uint32_t(reader->read_ptr()), code, size_dwords);
+  loading_immediate_shader_ = false;
   switch (shader_type) {
     case xenos::ShaderType::kVertex:
       active_vertex_shader_ = shader;

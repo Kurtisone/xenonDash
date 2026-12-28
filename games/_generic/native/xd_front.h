@@ -57,11 +57,11 @@ void XdFrontOnLoadVertexConstants(uint8_t* base, uint32_t device, uint32_t start
 // reecrit par D3D celle du conteneur du jeu qui ne differe que par ses lectures de sommets. `known` : la cle a un shader dans le cache.
 uint64_t XdFrontShaderKey(const uint8_t* ucode_be, uint32_t dwords, bool vertex, bool* known);
 // Shader charge en ligne dans le flux de commandes (IM_LOAD_IMMEDIATE), sans conteneur du jeu : `container` est le conteneur synthetique
-// (pm4_reader.cpp). Enregistre pour le rendu (declaration des sommets) et, si la cle n'est pas au cache, ecrit dans missing_shaders/
+// (pm4_gpu.cpp). Enregistre pour le rendu (declaration des sommets) et, si la cle n'est pas au cache, ecrit dans missing_shaders/
 // pour la prochaine reconstruction.
 void XdFrontRegisterSyntheticShader(uint64_t key, bool vertex, const std::vector<uint8_t>& container);
 
-// ---- source « flux de commandes » (pm4_reader.cpp) : etat registres GPU, pas de peripherique D3D ----
+// ---- source « flux de commandes » (pm4_gpu.cpp) : etat registres GPU, pas de peripherique D3D ----
 // Vrai quand le dessin vient du lecteur PM4 : les crochets D3D (dessin, effacement, resolution, swap) n'enregistrent plus rien.
 bool XdFrontPm4Mode();
 

@@ -1,6 +1,6 @@
 # Native rendering: `ngpu_core`, D3D facades, shaders
 
-D3D level, ✗ PM4/emulation: XDK D3D functions (statically linked) → host code → Vulkan. `xenos` = oracle (`DASH_NGPU_DISABLE=1 --gpu_plugin=xenos` in native build; build `-DDASH_NATIVE_GPU=OFF` for versions having the option). Consumers: 13604 (main, native by default), 6770, Skate.
+D3D level first: XDK D3D functions (statically linked) → host code → Vulkan; games not recognised: PM4 stream (`jeux_fusion.md`). ✗ emulation. `xenos` = oracle (`DASH_NGPU_DISABLE=1 --gpu_plugin=xenos` in native build; build `-DDASH_NATIVE_GPU=OFF` for versions having the option). Consumers: 13604 (main, native by default), 6770, Skate.
 
 ## Architecture
 
@@ -62,7 +62,7 @@ auto& r=core.renderer(); r.BeginFrame(); r.Clear(c); r.Draw(d); r.Resolve(rc); r
 
 ## Frame cap, cadence log (25/12)
 
-- Recompiled games only (✗ Dashboard): `ngpu::PaceSwap` (`native_gpu/src/frame_pace.h`) once per guest frame: `XdFrontOnSwap` and, PM4 path, `XdFrontPm4Swap` (stream reader waits, game follows by fences). Default = the title's own rate; unreadable → 60, none for a title linking `NUI*` static libs. `DASH_NGPU_FPS=<n>` wins, 0 = none; set by the Dashboard from the player's choice (`jeux.md` « Game options »). Log `[ngpu] limite d'images : …` (on change, ≤ 20).
+- Recompiled games only (✗ Dashboard): `ngpu::PaceSwap` (`native_gpu/src/frame_pace.h`) once per guest frame: `XdFrontOnSwap` and, PM4 path, `XdFrontPm4Swap` (command processor waits, game follows by fences). Default = the title's own rate; unreadable → 60, none for a title linking `NUI*` static libs. `DASH_NGPU_FPS=<n>` wins, 0 = none; set by the Dashboard from the player's choice (`jeux.md` « Game options »). Log `[ngpu] limite d'images : …` (on change, ≤ 20).
 - Title rate = D3DDevice `PresentationInterval`, re-read every frame (`NotePresentInterval`): 0/1 → 60, 2 → 30, 4 → 20, other (0x80000000 immediate) → unreadable. Offset: `d3d_match.py present_interval_offset` (flip emitter `lwz D; cmplwi 0; bc; cmplwi 1; bc; cmplwi 2; bc`, hit nearest `Swap`) → `kPresentIntervalOffset`; Offsets: KA 13808, Trials HD 13596, Fusion 14000, Crackdown 13220, Skate 13572. Measured: KA, Crackdown = 2; Fusion = 1. Skate: field ≤ 1 (presents every vblank when quick), 30 on console → `games/_generic/recipe.toml [console_fps]` (data; wins over the field, `kConsoleFps`). Game built before → rebuild (`changements.json` 4).
 - Cadence: `[ngpu] cadence WxH : … images/s, la plus lente … ms, … > 50 ms, … > 100 ms, … pauses > 2 s ; … pipelines compiles en … ms` every `DASH_NGPU_PACING` s (30; 0 = silent), Dashboard included; gaps > 2 s counted apart.
 - RADV desktop before the cap: KA 79-106 FPS, Skate 188-446, Trials 65-93; Trials worst frame 1051 ms in a window compiling 113 pipelines (991 ms). ✗ Deck.

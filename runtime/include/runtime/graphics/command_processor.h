@@ -37,7 +37,7 @@ class ByteStream;
 
 namespace runtime::graphics {
 
-class GraphicsSystem;
+class GuestGpu;
 class Shader;
 
 enum class ReadbackResolveMode {
@@ -83,7 +83,7 @@ class CommandProcessor {
     kFxaaExtreme,
   };
 
-  CommandProcessor(GraphicsSystem* graphics_system, system::KernelState* kernel_state);
+  CommandProcessor(GuestGpu* graphics_system, system::KernelState* kernel_state);
   virtual ~CommandProcessor();
 
   uint32_t counter() const { return counter_; }
@@ -234,7 +234,7 @@ class CommandProcessor {
 
   memory::Memory* memory_ = nullptr;
   system::KernelState* kernel_state_ = nullptr;
-  GraphicsSystem* graphics_system_ = nullptr;
+  GuestGpu* graphics_system_ = nullptr;
   RegisterFile* register_file_ = nullptr;
 
   std::atomic<bool> worker_running_;
@@ -268,6 +268,8 @@ class CommandProcessor {
 
   Shader* active_vertex_shader_ = nullptr;
   Shader* active_pixel_shader_ = nullptr;
+  // Set around LoadShader when the microcode comes from the packet itself (IM_LOAD_IMMEDIATE), not from guest memory.
+  bool loading_immediate_shader_ = false;
 
   bool paused_ = false;
 
@@ -289,14 +291,15 @@ class CommandProcessor {
   // cvar): manages the runtime::perf::cpu_profile enable state and logs the
   // per-bucket breakdown every kCpuProfileLogFrameInterval frames. Called once
   // per guest frame from the XE_SWAP packet handler.
+  // Members are unconditional: subclasses built outside the runtime (native renderer of the games) must agree on the layout.
 #ifdef RUNTIME_ENABLE_PERF_COUNTERS
   void CpuProfileOnFrameEnd();
+#endif
 
   static constexpr uint32_t kCpuProfileLogFrameInterval = 120;
   uint32_t cpu_profile_frames_ = 0;
   uint64_t cpu_profile_window_start_ticks_ = 0;
   std::chrono::steady_clock::time_point cpu_profile_window_start_time_{};
-#endif
 
   reg::DC_LUT_30_COLOR gamma_ramp_256_entry_table_[256] = {};
   reg::DC_LUT_PWL_DATA gamma_ramp_pwl_rgb_[128][3] = {};

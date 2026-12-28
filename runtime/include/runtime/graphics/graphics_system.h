@@ -13,6 +13,7 @@
 
 #include "runtime/system/function_dispatcher.h"
 
+#include <runtime/graphics/guest_gpu.h>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -44,17 +45,12 @@ class WindowedAppContext;
 
 namespace runtime::graphics {
 
-class CommandProcessor;
-
-class GraphicsSystem : public system::IGraphicsSystem {
+class GraphicsSystem : public GuestGpu {
  public:
-  virtual ~GraphicsSystem();
+  ~GraphicsSystem() override;
 
   virtual std::string name() const = 0;
 
-  memory::Memory* memory() const { return memory_; }
-  exec::FunctionDispatcher* function_dispatcher() const { return function_dispatcher_; }
-  system::KernelState* kernel_state() const { return kernel_state_; }
   ::runtime::ui::GraphicsProvider* provider() const override { return provider_.get(); }
   ::runtime::ui::Presenter* presenter() const override { return presenter_.get(); }
 
@@ -66,29 +62,15 @@ class GraphicsSystem : public system::IGraphicsSystem {
 
   // May be called from any thread any number of times, even during recovery
   // from a device loss.
-  void OnHostGpuLossFromAnyThread(bool is_responsible);
+  void OnHostGpuLossFromAnyThread(bool is_responsible) override;
 
-  RegisterFile* register_file() { return &register_file_; }
-  CommandProcessor* command_processor() const { return command_processor_.get(); }
-
-  void InitializeRingBuffer(uint32_t ptr, uint32_t size_log2) override;
-  void EnableReadPointerWriteBack(uint32_t ptr, uint32_t block_size_log2) override;
-
-  void SetInterruptCallback(uint32_t callback, uint32_t user_data) override;
-  void DispatchInterruptCallback(uint32_t source, uint32_t cpu);
+  bool VsyncEnabled() const override;
 
   virtual void ClearCaches();
   virtual void InvalidateGpuMemory();
 
   void InitializeShaderStorage(const std::filesystem::path& cache_root, uint32_t title_id,
                                bool blocking) override;
-
-  bool is_paused() const { return paused_; }
-  void Pause();
-  void Resume();
-
-  bool Save(::runtime::stream::ByteStream* stream);
-  bool Restore(::runtime::stream::ByteStream* stream);
 
  protected:
   GraphicsSystem();
@@ -97,35 +79,9 @@ class GraphicsSystem : public system::IGraphicsSystem {
   // entry point; with_presentation is false only on headless guest-GPU paths.
   virtual void CreateProvider(bool with_presentation) = 0;
 
-  virtual std::unique_ptr<CommandProcessor> CreateCommandProcessor() = 0;
-
-  static uint32_t ReadRegisterThunk(void* ppc_context, GraphicsSystem* gs, uint32_t addr);
-  static void WriteRegisterThunk(void* ppc_context, GraphicsSystem* gs, uint32_t addr,
-                                 uint32_t value);
-
-  uint32_t ReadRegister(uint32_t addr);
-  void WriteRegister(uint32_t addr, uint32_t value);
-
-  void MarkVblank();
-
-  memory::Memory* memory_ = nullptr;
-  exec::FunctionDispatcher* function_dispatcher_ = nullptr;
-  system::KernelState* kernel_state_ = nullptr;
   ::runtime::ui::WindowedAppContext* app_context_ = nullptr;
   std::unique_ptr<::runtime::ui::GraphicsProvider> provider_;
   bool provider_supports_presentation_ = false;
-
-  uint32_t interrupt_callback_ = 0;
-  uint32_t interrupt_callback_data_ = 0;
-
-  std::atomic<bool> shutting_down_{false};
-  std::atomic<bool> vsync_worker_running_;
-  system::object_ref<system::XHostThread> vsync_worker_thread_;
-
-  RegisterFile register_file_;
-  std::unique_ptr<CommandProcessor> command_processor_;
-
-  bool paused_ = false;
 
  private:
   std::unique_ptr<::runtime::ui::Presenter> presenter_;

@@ -969,7 +969,8 @@ def analyze(img, sigs):
     if weak:
         reasons.append("fonctions D3D a faible confiance (< %.2f) : " % MIN_CONFIDENCE +
                        ", ".join(f"{r} ({res[r]['confidence']:.2f})" for r in weak))
-    # famille expérimentale (rendu natif non validé) : le verdict la refuse, comme un rôle manquant
+    # `supported` : rendu par les crochets D3D ; sinon le jeu est rendu depuis son flux de commandes (PM4, games/_generic/native/pm4_gpu.cpp)
+    # famille expérimentale (crochets D3D non validés) : écartée, comme un rôle manquant
     xdk_build, xdk_text = estimate_xdk(img.libs)
     flat = {k: v[0] for k, v in offsets.items()}
     experimental = familles_experimentales(sigs, xdk_build, flat.get("vertex_shader"))
@@ -981,14 +982,11 @@ def analyze(img, sigs):
         reasons.append("decalages du peripherique non lus dans le code du jeu : " + ", ".join(unread))
     block = constant_block(img, res, offsets)
     layout = device_layout(flat, block and block[0])
-    # Flux de commandes (PM4, games/_generic/native/pm4_reader.cpp) : le rendu ne depend pas des fonctions D3D faiblement retrouvees ; il lui faut
-    # les fonctions requises presentes et les decalages de fence. Reserve a la famille experimentale validee a la capture (fusion-21256).
-    pm4 = bool(used_exp) and not missing and all(k in flat for k in ("fence_ptr", "fence_value", "drain_ptr_word", "second_word"))
     return {"xdk": estimate_xdk(img.libs)[1], "libs": [f"{n} {v}" for n, v in img.libs if n in ("D3D9", "XGRAPHC", "D3DX9", "XBOXKRNL")],
             "roles": roles_out, "draw_indexed_base_arg": "DrawIndexedVertices" not in res or
             indexed_draw_has_base(img.words(res["DrawIndexedVertices"]["addr"], 60)), "offsets": flat, "offset_sources": {k: v[1] for k, v in offsets.items()} | ({"constant_block": block[1]} if block else {}), "layout": layout,
             "missing": missing, "weak": weak, "optional_missing": sorted(set(optional_missing)),
-            "supported": not reasons, "pm4_supported": pm4, "reason": " ; ".join(reasons), "_raw": res}
+            "supported": not reasons, "reason": " ; ".join(reasons), "_raw": res}
 
 
 PROFILE_ROLE = {"BeginVertices": "BeginVertices", "DrawIndexedVertices": "DrawIndexedVertices", "DrawVertices": "DrawVertices",

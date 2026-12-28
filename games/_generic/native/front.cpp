@@ -75,7 +75,7 @@
 #include "frame_arena.h"
 #include "gpu_stream.h"
 #include "nui_commands.h"
-#include "pm4_reader.h"
+#include "pm4_gpu.h"
 #include "runtime_translate.h"
 #include "xd_mode.generated.h"
 #include <runtime/kernel/xboxkrnl/threading.h>
@@ -1803,7 +1803,7 @@ void CloseInlineDraw(uint8_t* base) {
 
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base) {
   using namespace xd_profile;
-  if (XdFrontPm4Mode()) return;   // le dessin vient du flux de commandes (pm4_reader.cpp)
+  if (XdFrontPm4Mode()) return;   // le dessin vient du flux de commandes (pm4_gpu.cpp)
   const uint32_t device = before.r3.u32;   // seules des methodes du peripherique retrouvees a haute confiance sont crochetees
   if (!g_renderer) return;
   std::lock_guard<std::mutex> lock(g_rec_mutex);
@@ -2011,10 +2011,7 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
   // Cadence du titre, avant le retour PM4 (sert aussi a XdFrontPm4Swap) ; cadence console connue (recipe.toml) prioritaire.
   if (xd_profile::kConsoleFps > 0) ngpu::g_title_fps.store(xd_profile::kConsoleFps, std::memory_order_relaxed);
   else ngpu::NotePresentInterval(base, device, xd_profile::kPresentIntervalOffset);
-  if (XdFrontPm4Mode()) {   // l'image vient du paquet de swap du flux ; ici seulement le GPU nul (vblank, fences)
-    ngpu::NullGpuAttach(device, base);
-    return;
-  }
+  if (XdFrontPm4Mode()) return;   // l'image vient du paquet de swap du flux (XdFrontPm4Swap)
   Frame frame;
   {
     std::lock_guard<std::mutex> lock(g_rec_mutex);
@@ -2215,7 +2212,7 @@ void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf,
 }
 
 void XdFrontOnInsertCallback(uint8_t* base, uint32_t device) {
-  if (!g_renderer) return;
+  if (!g_renderer || XdFrontPm4Mode()) return;   // PM4 : le rappel vient de l'interruption du flux
   NuiJob job;
   {
     std::lock_guard<std::mutex> lock(g_rec_mutex);
@@ -2376,9 +2373,9 @@ bool XdFrontWantsCommandSink() {
   return e && e[0] == '1';
 }
 
-// ---- source « flux de commandes » : dessins, copies et swaps lus dans l'anneau (pm4_reader.cpp) ----
+// ---- source « flux de commandes » : dessins, copies et swaps lus dans l'anneau (pm4_gpu.cpp) ----
 bool XdFrontPm4Mode() {
-  static const bool on = [] {   // famille experimentale (verdict d3d_match pm4_supported) ou XD_PM4=1 ; XD_PM4=0 force les crochets D3D
+  static const bool on = [] {   // fonctions D3D non reconnues (d3d_match) ou XD_PM4=1 ; XD_PM4=0 force les crochets D3D
     const char* e = std::getenv("XD_PM4");
     return e && e[0] ? e[0] == '1' : kXdPm4Default;
   }();
@@ -2386,7 +2383,7 @@ bool XdFrontPm4Mode() {
 }
 
 namespace {
-Frame g_pm4_frame;   // fil du lecteur PM4 seul
+Frame g_pm4_frame;   // fil du processeur de commandes seul
 uint64_t g_pm4_swaps = 0;
 // Image a journaliser (XD_PM4_LOGSWAP=<n>) ; XD_PM4_LOGSWAP_FILE=<fichier> : des que le fichier existe il est supprime et l'image
 // suivante est journalisee (course atteinte a la main, numero d'image inconnu).
@@ -2511,7 +2508,9 @@ void XdFrontPm4Copy(const uint32_t* regs) {
 void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height) {
   (void)regs;
   if (!g_renderer) return;
-  ngpu::PaceSwap();   // ici c'est le lecteur du flux qui attend : le jeu suit par ses fences
+  // cadence console connue (recipe.toml) : sans crochet Swap, XdFrontOnSwap ne la pose pas
+  if (xd_profile::kConsoleFps > 0) ngpu::g_title_fps.store(xd_profile::kConsoleFps, std::memory_order_relaxed);
+  ngpu::PaceSwap();   // ici c'est le processeur de commandes qui attend : le jeu suit par ses fences
   uint64_t& swaps = g_pm4_swaps;
   if (const char* trigger = std::getenv("XD_PM4_LOGSWAP_FILE"); trigger && ::unlink(trigger) == 0) g_pm4_log_next = swaps + 1;
   if (++swaps <= 3 || swaps % 600 == 0)
@@ -2626,6 +2625,5 @@ void XdFrontStart(runtime::Runtime* runtime) {
     }).detach();
   }
   if (XdFrontWantsCommandSink()) InstallCommandSink();
-  if (XdFrontPm4Mode()) ngpu::Pm4ReaderStart();
   RTLOG_INFO("native_gpu: ngpu_core on '{}', {} shaders, no GPU plugin", g_core->device_name(), g_known.size());
 }
