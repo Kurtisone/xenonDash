@@ -13,6 +13,8 @@
 #include <string>
 #include <filesystem>
 #include <mutex>
+#include <span>
+#include <vector>
 
 #include <runtime/filesystem/device.h>
 #include <runtime/filesystem/entry.h>
@@ -99,6 +101,11 @@ class XFile : public XObject {
   X_STATUS Write(uint32_t buffer_guess_address, uint32_t buffer_length, uint64_t byte_offset,
                  uint32_t* out_bytes_written, uint32_t apc_context);
 
+  // Content of a FILE_SEGMENT_ELEMENT array (one 4 KiB page per entry, the last one possibly partial).
+  static std::vector<uint8_t> Gather(const runtime::memory::Memory& memory, uint32_t segments_guest_address, uint32_t length);
+  X_STATUS WriteGather(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
+                       uint32_t* out_bytes_written, uint32_t apc_context);
+
   X_STATUS SetLength(size_t length);
   X_STATUS SetAllocation(size_t size);
 
@@ -128,6 +135,9 @@ class XFile : public XObject {
 
  private:
   XFile();
+
+  X_STATUS WriteHost(std::span<const uint8_t> data, uint64_t byte_offset, uint32_t* out_bytes_written,
+                     uint32_t apc_context);
 
   X_STATUS ReadInternal(uint32_t buffer_guest_address, uint32_t buffer_length, uint64_t byte_offset,
                         uint32_t* out_bytes_read, uint32_t apc_context, bool notify_completion);

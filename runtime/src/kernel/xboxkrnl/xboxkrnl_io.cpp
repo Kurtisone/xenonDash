@@ -426,9 +426,11 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, mapped_void apc_r
   return AsyncCompletionStatus(file.get(), signal_event, result);
 }
 
-u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
-                      ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_void buffer,
-                      u32 buffer_length, mapped_u64 byte_offset_ptr) {
+// Partie commune de NtWriteFile et NtWriteFileGather : seule l'écriture elle-même diffère.
+template <typename Write>
+static u32 WriteFileCommon(const char* name, u32 file_handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
+                           ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, u32 length, mapped_u64 byte_offset_ptr,
+                           Write&& write) {
   X_STATUS result = X_STATUS_SUCCESS;
 
   // Grab event to signal.
@@ -447,11 +449,9 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
   // Execute write.
   if (XSUCCEEDED(result)) {
     uint32_t bytes_written = 0;
-    result = file->Write(buffer.guest_address(), buffer_length,
-                         byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
-                         &bytes_written, apc_context.guest_address());
+    result = write(*file, byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : uint64_t(-1), &bytes_written);
     if (IoTrace())
-      RTLOG_INFO("[iotrace] NtWriteFile {} len={:X} off={} -> {:08X} ({:X} ecrits)", file->path(), uint32_t(buffer_length),
+      RTLOG_INFO("[iotrace] {} {} len={:X} off={} -> {:08X} ({:X} ecrits)", name, file->path(), uint32_t(length),
                  byte_offset_ptr ? int64_t(byte_offset_ptr.value()) : -1, uint32_t(result), bytes_written);
 
     if (!IsErrorStatus(result)) {
@@ -482,6 +482,26 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped
   }
 
   return AsyncCompletionStatus(file.get(), signal_event, result);
+}
+
+u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
+                      ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_void buffer,
+                      u32 buffer_length, mapped_u64 byte_offset_ptr) {
+  return WriteFileCommon("NtWriteFile", file_handle, event_handle, apc_routine, apc_context, io_status_block, buffer_length,
+                         byte_offset_ptr, [&](XFile& file, uint64_t offset, uint32_t* written) {
+                           return file.Write(buffer.guest_address(), buffer_length, offset, written, apc_context.guest_address());
+                         });
+}
+
+// WriteFileGather : tableau de pages de 4 Kio, comme NtReadFileScatter.
+u32 NtWriteFileGather_entry(u32 file_handle, u32 event_handle, u32 apc_routine, mapped_void apc_context,
+                            ppc_ptr_t<X_IO_STATUS_BLOCK> io_status_block, mapped_u32 segment_array, u32 length,
+                            mapped_u64 byte_offset_ptr) {
+  return WriteFileCommon("NtWriteFileGather", file_handle, event_handle, apc_routine, apc_context, io_status_block, length,
+                         byte_offset_ptr, [&](XFile& file, uint64_t offset, uint32_t* written) {
+                           return file.WriteGather(segment_array.guest_address(), length, offset, written,
+                                                   apc_context.guest_address());
+                         });
 }
 
 u32 NtCreateIoCompletion_entry(mapped_u32 out_handle, u32 desired_access,
@@ -805,6 +825,7 @@ RT_EXPORT(__imp__NtOpenFile, runtime::kernel::xboxkrnl::NtOpenFile_entry)
 RT_EXPORT(__imp__NtReadFile, runtime::kernel::xboxkrnl::NtReadFile_entry)
 RT_EXPORT(__imp__NtReadFileScatter, runtime::kernel::xboxkrnl::NtReadFileScatter_entry)
 RT_EXPORT(__imp__NtWriteFile, runtime::kernel::xboxkrnl::NtWriteFile_entry)
+RT_EXPORT(__imp__NtWriteFileGather, runtime::kernel::xboxkrnl::NtWriteFileGather_entry)
 RT_EXPORT(__imp__NtCreateIoCompletion, runtime::kernel::xboxkrnl::NtCreateIoCompletion_entry)
 RT_EXPORT(__imp__NtSetIoCompletion, runtime::kernel::xboxkrnl::NtSetIoCompletion_entry)
 RT_EXPORT(__imp__NtRemoveIoCompletion, runtime::kernel::xboxkrnl::NtRemoveIoCompletion_entry)
@@ -848,7 +869,6 @@ RT_EXPORT_STUB(__imp__IoStartNextPacket);
 RT_EXPORT_STUB(__imp__IoStartNextPacketByKey);
 RT_EXPORT_STUB(__imp__IoStartPacket);
 RT_EXPORT_STUB(__imp__IoSynchronousFsdRequest);
-RT_EXPORT_STUB(__imp__NtWriteFileGather);
 RT_EXPORT_STUB(__imp__IoAcquireCancelSpinLock);
 RT_EXPORT_STUB(__imp__IoReleaseCancelSpinLock);
 RT_EXPORT_STUB(__imp__NtCancelIoFile);

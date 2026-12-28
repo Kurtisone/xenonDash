@@ -145,6 +145,12 @@ u32 XexUnloadImage_entry(mapped_void hmodule) {
   return X_STATUS_SUCCESS;
 }
 
+// FreeLibraryAndExitThread : le module peut contenir le code de l'appelant, d'où l'appel unique. Ne rend jamais.
+u32 XexUnloadImageAndExitThread_entry(mapped_void hmodule, u32 exit_code) {
+  XexUnloadImage_entry(hmodule);
+  return XThread::GetCurrentThread()->Exit(exit_code);
+}
+
 u32 XexGetProcedureAddress_entry(mapped_void hmodule, u32 ordinal, mapped_u32 out_function_ptr) {
   // May be entry point?
   assert_not_zero(ordinal);
@@ -219,6 +225,8 @@ RT_EXPORT(__imp__XexGetModuleHandle, runtime::kernel::xboxkrnl::XexGetModuleHand
 RT_EXPORT(__imp__XexGetModuleSection, runtime::kernel::xboxkrnl::XexGetModuleSection_entry)
 RT_EXPORT(__imp__XexLoadImage, runtime::kernel::xboxkrnl::XexLoadImage_entry)
 RT_EXPORT(__imp__XexUnloadImage, runtime::kernel::xboxkrnl::XexUnloadImage_entry)
+RT_EXPORT(__imp__XexUnloadImageAndExitThread,
+           runtime::kernel::xboxkrnl::XexUnloadImageAndExitThread_entry)
 RT_EXPORT(__imp__XexGetProcedureAddress, runtime::kernel::xboxkrnl::XexGetProcedureAddress_entry)
 RT_EXPORT(__imp__ExRegisterTitleTerminateNotification,
            runtime::kernel::xboxkrnl::ExRegisterTitleTerminateNotification_entry)
@@ -231,7 +239,6 @@ RT_EXPORT_STUB(__imp__XexRegisterPatchDescriptor);
 // Aucune notification différée (aucun module chargé à la volée) ; XAM (81879B04) n'utilise pas r3.
 RT_EXPORT_NOEFFECT(__imp__XexSendDeferredNotifications, 0);
 RT_EXPORT_STUB(__imp__XexStartExecutable);
-RT_EXPORT_STUB(__imp__XexUnloadImageAndExitThread);
 RT_EXPORT_STUB(__imp__XexUnloadTitleModules);
 // Vérification de l'en-tête XEX (signature RSA + hachages) : NON faite (clés publiques Microsoft absentes), succès comme
 // XeKeysVerifyRSASignature (common/src/xam_kernel_stubs.cpp). Sites (`blt` = échec) : XAM 8187761C/818A6580, dash.xex 92332AA0 (`cmpwi r3,0`).

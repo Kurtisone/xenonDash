@@ -268,15 +268,19 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length, ui
 
 X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length, uint64_t byte_offset,
                       uint32_t* out_bytes_written, uint32_t apc_context) {
+  return WriteHost({memory()->TranslateVirtual<const uint8_t*>(buffer_guest_address), buffer_length}, byte_offset,
+                   out_bytes_written, apc_context);
+}
+
+X_STATUS XFile::WriteHost(std::span<const uint8_t> data, uint64_t byte_offset, uint32_t* out_bytes_written,
+                          uint32_t apc_context) {
   std::lock_guard<std::mutex> lock(file_lock_);
   if (IsCurrentPosition(byte_offset)) {
     byte_offset = position_;
   }
 
   size_t bytes_written = 0;
-  X_STATUS result = file_->WriteSync(
-      std::span<const uint8_t>(memory()->TranslateVirtual(buffer_guest_address), buffer_length),
-      size_t(byte_offset), &bytes_written);
+  X_STATUS result = file_->WriteSync(data, size_t(byte_offset), &bytes_written);
   if (XSUCCEEDED(result)) {
     position_ = byte_offset + bytes_written;
   }
@@ -294,6 +298,22 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length, uin
 
   async_event_->Set();
   return result;
+}
+
+std::vector<uint8_t> XFile::Gather(const runtime::memory::Memory& memory, uint32_t segments_guest_address, uint32_t length) {
+  constexpr uint32_t kPageSize = 4096;
+  const auto* segments = memory.TranslateVirtual<const runtime::be<uint32_t>*>(segments_guest_address);
+  std::vector<uint8_t> data(length);
+  for (uint32_t done = 0; done < length; done += kPageSize) {
+    std::memcpy(data.data() + done, memory.TranslateVirtual(uint32_t(segments[done / kPageSize])),
+                std::min(kPageSize, length - done));
+  }
+  return data;
+}
+
+X_STATUS XFile::WriteGather(uint32_t segments_guest_address, uint32_t length, uint64_t byte_offset,
+                            uint32_t* out_bytes_written, uint32_t apc_context) {
+  return WriteHost(Gather(*memory(), segments_guest_address, length), byte_offset, out_bytes_written, apc_context);
 }
 
 X_STATUS XFile::SetLength(size_t length) {

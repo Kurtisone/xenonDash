@@ -354,9 +354,35 @@ RT_HOOK_RAW(__imp___vscwprintf) {
 }
 
 //=============================================================================
-// Export stubs
+// _scprintf / _vscprintf / _scwprintf : length only
 //=============================================================================
 
-RT_EXPORT_STUB(__imp___scprintf);
-RT_EXPORT_STUB(__imp___scwprintf);
-RT_EXPORT_STUB(__imp___vscprintf);
+RT_HOOK_RAW(__imp___scprintf) {
+  if (!ctx.r3.u32) {
+    ctx.r3.u64 = static_cast<uint64_t>(-1);
+    return;
+  }
+  StackArgList args(ctx, base, 1);
+  StringFormatData data(GuestPtr<const u8*>(base, ctx.r3.u32));
+  ctx.r3.u64 = format_core(base, data, args, false);
+}
+
+RT_HOOK_RAW(__imp___vscprintf) {
+  if (!ctx.r3.u32) {
+    ctx.r3.u64 = static_cast<uint64_t>(-1);
+    return;
+  }
+  ArrayArgList args(base, ctx.r4.u32);
+  StringFormatData data(GuestPtr<const u8*>(base, ctx.r3.u32));
+  ctx.r3.u64 = format_core(base, data, args, false);
+}
+
+RT_HOOK_RAW(__imp___scwprintf) {
+  if (!ctx.r3.u32) {
+    ctx.r3.u64 = static_cast<uint64_t>(-1);
+    return;
+  }
+  StackArgList args(ctx, base, 1);
+  WideCountFormatData data(GuestPtr<const u16*>(base, ctx.r3.u32));
+  ctx.r3.u64 = format_core(base, data, args, true);
+}

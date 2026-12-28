@@ -280,6 +280,17 @@ u32 RtlUnicodeToMultiByteN_entry(ppc_ptr_t<uint8_t> destination_ptr, u32 destina
   return 0;
 }
 
+// Tailles en octets qu'écriraient les deux conversions ci-dessus (un octet par caractère), sans nul final ajouté.
+u32 RtlMultiByteToUnicodeSize_entry(mapped_u32 size_ptr, mapped_void, u32 source_len) {
+  *size_ptr = source_len << 1;
+  return X_STATUS_SUCCESS;
+}
+
+u32 RtlUnicodeToMultiByteSize_entry(mapped_u32 size_ptr, mapped_void, u32 source_len) {
+  *size_ptr = source_len >> 1;
+  return X_STATUS_SUCCESS;
+}
+
 // https://undocumented.ntinternals.net/UserMode/Undocumented%20Functions/Executable%20Images/RtlImageNtHeader.html
 u32 RtlImageNtHeader_entry(mapped_void module) {
   if (!module) {
@@ -586,8 +597,6 @@ RT_EXPORT_STUB(__imp__RtlDowncaseUnicodeChar);
 RT_EXPORT_STUB(__imp__RtlGetCallersAddress);
 RT_EXPORT_STUB(__imp__RtlGetStackLimits);
 RT_EXPORT_STUB(__imp__RtlLookupFunctionEntry);
-RT_EXPORT_STUB(__imp__RtlMultiByteToUnicodeSize);
-RT_EXPORT_STUB(__imp__RtlUnicodeToMultiByteSize);
 RT_EXPORT_STUB(__imp__RtlUnicodeToUtf8);
 RT_EXPORT_STUB(__imp__RtlUnicodeToUtf8Size);
 RT_EXPORT_STUB(__imp__RtlUnwind2);
@@ -617,6 +626,8 @@ RT_EXPORT(__imp__RtlUnicodeStringToAnsiString,
            runtime::kernel::xboxkrnl::RtlUnicodeStringToAnsiString_entry)
 RT_EXPORT(__imp__RtlMultiByteToUnicodeN, runtime::kernel::xboxkrnl::RtlMultiByteToUnicodeN_entry)
 RT_EXPORT(__imp__RtlUnicodeToMultiByteN, runtime::kernel::xboxkrnl::RtlUnicodeToMultiByteN_entry)
+RT_EXPORT(__imp__RtlMultiByteToUnicodeSize, runtime::kernel::xboxkrnl::RtlMultiByteToUnicodeSize_entry)
+RT_EXPORT(__imp__RtlUnicodeToMultiByteSize, runtime::kernel::xboxkrnl::RtlUnicodeToMultiByteSize_entry)
 RT_EXPORT(__imp__RtlImageNtHeader, runtime::kernel::xboxkrnl::RtlImageNtHeader_entry)
 RT_EXPORT(__imp__RtlImageXexHeaderField, runtime::kernel::xboxkrnl::RtlImageXexHeaderField_entry)
 RT_EXPORT(__imp__RtlInitializeCriticalSection,
