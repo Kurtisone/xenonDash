@@ -1411,7 +1411,7 @@ uint32_t Renderer::GetSampler(const xenos::TextureFetch& t) {
   return it->second;
 }
 
-uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const {
+uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size, const uint8_t* memory) const {
   const auto t0 = StatClock::now();
   // Grandes textures : empreinte par quarts en parallèle puis empreinte des quatre (comparée seulement à elle-même).
   const auto content = [&](const uint8_t* p) -> uint64_t {
@@ -1423,8 +1423,8 @@ uint64_t Renderer::TextureContentHash(const xenos::TextureFetch& t, uint32_t byt
     });
     return XXH3_64bits(parts, sizeof(parts));
   };
-  uint64_t hash = content(physical_ + (t.address & 0x1FFFFFFF));
-  if (t.mip_address) hash ^= content(physical_ + (t.mip_address & 0x1FFFFFFF));
+  uint64_t hash = content(memory + (t.address & 0x1FFFFFFF));
+  if (t.mip_address) hash ^= content(memory + (t.mip_address & 0x1FFFFFFF));
   const_cast<Renderer*>(this)->tex_hash_ms += StatClock::MsSince(t0);
   return hash;
 }
@@ -1794,7 +1794,7 @@ Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t,
   return &guest;
 }
 
-Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
+Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, const uint8_t* snapshot) {
   struct Timer {
     Renderer& r;
     StatClock::time_point t0 = StatClock::now();
@@ -1839,13 +1839,16 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   const bool gpu_built = !guest.gpu_serials.empty();
   guest.gpu_serials.clear();
   const uint32_t byteSize = xenos::TextureByteSize(t);
+  // Base that guest addresses are added to. A snapshot (or an image made from one) is compared by content: the page watch only knows the memory.
+  const uint8_t* memory = snapshot ? snapshot - (t.address & 0x1FFFFFFF) : physical_;
+  const bool compare = snapshot || guest.from_snapshot;
   static const bool verifyTextures = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
   // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies). Ces ecritures sont signalees au surveillant
   // (NotifyHostWrite de front_profile.cpp, tous les fronts) : le surveillant suffit, sans report. Ancien chemin
   // (DASH_NGPU_PM4HASH=1) : empreinte du contenu entier a chaque dessin (640x240 RGBA16F = 1,2 Mo par texture et par dessin).
   static const bool pm4_hash = [] { const char* e = getenv("DASH_NGPU_PM4HASH"); return e && e[0] == '1'; }();
   const bool exact = unscaled_ && pm4_hash;
-  const bool no_defer = unscaled_;
+  const bool no_defer = unscaled_ || compare;
   if (static const uint32_t traceAddress = [] { const char* e = getenv("DASH_NGPU_TEXTRACE"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
       traceAddress && (t.address & 0x1FFFFFFF) == traceAddress) {  // diagnostic : chemin pris pour cette texture a chaque recherche
     static int lines = 0;
@@ -1853,7 +1856,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       fprintf(stderr, "[textrace f%llu] %08X inserted %d texture %d gpu_built %d dirty %d stamp %u\n", (unsigned long long)frame_number_, t.address, int(inserted),
               int(bool(guest.texture)), int(gpu_built), int(watcher_ && watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp)), guest.watch_stamp);
   }
-  if (!inserted && !verifyTextures && !exact && !gpu_built && guest.texture &&
+  if (!inserted && !verifyTextures && !exact && !gpu_built && !compare && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
     return &guest;
@@ -1873,8 +1876,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   std::optional<uint64_t> known_hash;  // empreinte du contenu deja calculee ci-dessous
   bool in_place = false;               // frontal PM4 : nouveau contenu envoye dans l'image existante
   if (!inserted) {
-    if (verifyTextures && guest.texture) {
-      const uint64_t hash = TextureContentHash(t, byteSize);
+    if (verifyTextures && guest.texture && !compare) {
+      const uint64_t hash = TextureContentHash(t, byteSize, memory);
       if (hash != guest.content_hash &&
           !(watcher_ && watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp))) {
         fprintf(stderr, "STALE %08X %ux%u fmt %u size %X stamp %u\n", t.address, t.width, t.height, t.format,
@@ -1883,7 +1886,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       }
     }
     if (!guest.texture ||
-        !(exact || gpu_built || (watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
+        !(exact || gpu_built || compare || (watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                        (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp)))))) {
       return guest.texture ? &guest : nullptr;
     }
@@ -1911,10 +1914,13 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         stamp = watcher_->Watch(t.address & 0x1FFFFFFF, byteSize);
         if (t.mip_address) watcher_->Watch(t.mip_address & 0x1FFFFFFF, byteSize);
       }
-      const uint64_t hash = TextureContentHash(t, byteSize);
+      const uint64_t hash = TextureContentHash(t, byteSize, memory);
       known_hash = hash;
       if (hash == guest.content_hash && !gpu_built) {
-        guest.watch_stamp = stamp;
+        if (!snapshot) {
+          guest.watch_stamp = stamp;
+          guest.from_snapshot = false;
+        }
         ++timings_.textures_unchanged;
         if (exact) ++stats_["PM4 textures compared: unchanged"];
         return &guest;
@@ -1957,7 +1963,9 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   guest_texture_bytes_ -= guest.guest_bytes;
   guest.guest_bytes = uint64_t(byteSize) + (t.mip_address ? byteSize / 3 : 0);
   guest_texture_bytes_ += guest.guest_bytes;
-  guest.content_hash = known_hash ? *known_hash : TextureContentHash(t, byteSize);
+  guest.content_hash = known_hash ? *known_hash : TextureContentHash(t, byteSize, memory);
+  guest.from_snapshot = snapshot != nullptr;
+  if (snapshot) ++stats_["PM4 textures uploaded from the contents at the draw"];
   guest.upload_frame = inserted ? 0 : frame_number_;  // seules les réécritures comptent (budget ci-dessus)
   // Une texture 1D est une 2D d'une rangée : XenosRecomp l'échantillonne comme une 2D (emplacements 2D).
   const uint32_t previous_dimension = guest.dimension;
@@ -1994,8 +2002,8 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
     const uint64_t slice_size = uint64_t((t.width + block.size - 1) / block.size) * ((t.height + block.height() - 1) / block.height()) * block.bytes;
     slices.resize(slice_size * depth);
     if (t.stacked) {
-      for (uint32_t z = 0; z < depth; ++z) xenos::UntileTexture(physical_, t, z, slices.data() + z * slice_size);
-    } else if (!xenos::UntileTexture3D(physical_, t, slices.data())) {
+      for (uint32_t z = 0; z < depth; ++z) xenos::UntileTexture(memory, t, z, slices.data() + z * slice_size);
+    } else if (!xenos::UntileTexture3D(memory, t, slices.data())) {
       ++stats_["texture skipped: 3D, format " + std::to_string(t.format)];
       return nullptr;
     }
@@ -2053,7 +2061,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       if (volume)
         std::memcpy(untile_buffer_.data(), slices.data() + slice * levelSize, levelSize);
       else
-        xenos::UntileLevel(physical_, t, m, slice, untile_buffer_.data());
+        xenos::UntileLevel(memory, t, m, slice, untile_buffer_.data());
       uint64_t at;
       if (t.format == xenos::kTex_1_5_5_5 && scaled.components) {
         // Lecture en entiers (num_format 1) : R, G, B = champs de 5 bits tels quels (0..31), A = 0 ou 1, en flottants 32 bits, fois 2^exp_adjust.
@@ -4198,8 +4206,11 @@ void Renderer::Draw(const DrawCall& call) {
     std::memcpy(words, fetchConstant, 12);
     // The tile only matters for a texture with an image per tile; none in most games.
     const int32_t tile = tile_images_.empty() ? -1 : call.tile;
+    const uint8_t* snapshot = nullptr;  // never remembered: these contents are this draw's only
+    for (const DrawCall::TextureSnapshot& s : call.texture_snapshots)
+      if (s.data && s.slot == slot) snapshot = s.data;
     SlotBinding& binding = bindings_[((words[0] * 2654435761u) ^ (words[1] * 40503u) ^ words[2] ^ (uint32_t(tile + 1) << 22)) >> 22];
-    if (binding.generation == texture_generation_ && binding.tile == tile && !std::memcmp(binding.fetch, fetchConstant, 24)) {
+    if (!snapshot && binding.generation == texture_generation_ && binding.tile == tile && !std::memcmp(binding.fetch, fetchConstant, 24)) {
       t2d[slot] = binding.texture_2d;
       t3d[slot] = binding.texture_3d;
       tcube[slot] = binding.texture_cube;
@@ -4279,7 +4290,7 @@ void Renderer::Draw(const DrawCall& call) {
                   t.mag_filter, t.min_filter, resolved->second.width, resolved->second.height, int(resolved->second.format));
       }
       t2d[slot] = ResolvedIndex(resolved->second, t.swizzle) | scaled(resolved->second);
-    } else if (Texture* texture = GetGuestTexture(t)) {
+    } else if (Texture* texture = GetGuestTexture(t, snapshot)) {
       (texture->dimension == 3   ? tcube
        : texture->dimension == 2 ? t3d
                                  : t2d)[slot] = texture->index;
@@ -4295,6 +4306,7 @@ void Renderer::Draw(const DrawCall& call) {
     if (!t.is_signed && !offset_bytes && xenos::SignComponents(t, 1))
       ++stats_["texture signs " + std::to_string(t.signs) + " format " + std::to_string(t.format) + " (signed components read as unsigned)"];
     tsamp[slot] = GetSampler(t);
+    if (snapshot) continue;
     std::memcpy(binding.fetch, fetchConstant, 24);
     binding.tile = tile;
     binding.generation = texture_generation_;

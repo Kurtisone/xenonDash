@@ -89,6 +89,14 @@ struct DrawCall {
   bool raw_fetch = false;
   // Predicated tiling: the only tile this draw is for (SetPredication), -1 = all. It then reads what that tile resolved (ResolveCall::tile).
   int32_t tile = -1;
+  // Contents of small textures as they were when the game issued the draw (PM4 front: the draw is rendered later, and the guest may reuse
+  // the memory meanwhile). Read instead of guest memory; an image resolved there keeps priority.
+  struct TextureSnapshot {
+    uint32_t slot = 0;              // fetch constant
+    const uint8_t* data = nullptr;  // TextureByteSize bytes; null = read guest memory
+  };
+  static constexpr uint32_t kMaxTextureSnapshots = 4;
+  TextureSnapshot texture_snapshots[kMaxTextureSnapshots];
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.
@@ -354,6 +362,7 @@ class Renderer {
     bool linear_stored = false;     // copy of an 8_8_8_8_GAMMA target: linear values where the hardware has the gamma curve
     uint32_t pm4_guest_format = 0;  // resolved textures kept by KeepResolved: the guest texture format they stand for (0: any fetch)
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
+    bool from_snapshot = false;  // guest textures: contents from a DrawCall::texture_snapshots, not from guest memory
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
     uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
     uint64_t last_used = 0;      // guest textures: frame of the last fetch (TrimGuestCaches)
@@ -384,7 +393,8 @@ class Renderer {
   Shader* GetShader(uint64_t key);
   // The pixel shader as linked with this vertex shader: its own, or a copy reading other locations (interpolator_link.h).
   const plume::RenderShader* LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key);
-  Texture* GetGuestTexture(const xenos::TextureFetch& fetch);
+  // snapshot: contents of the texture (single level) to use instead of guest memory (DrawCall::texture_snapshots).
+  Texture* GetGuestTexture(const xenos::TextureFetch& fetch, const uint8_t* snapshot = nullptr);
   void RetireGuest(Texture& guest);
   // Stacked 2D fetch whose layers are all fully rewritten resolved images of the equivalent format: those images (layers in order).
   bool ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers);
@@ -655,7 +665,7 @@ class Renderer {
   Texture edram_cleared_;
   bool main_layout_bound_ = false;
   Stats stats_;
-  uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
+  uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size, const uint8_t* memory) const;
   std::vector<uint8_t> convert_buffer_;
   std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
   float requested_wide_ = 1.0f, render_wide_ = 1.0f;

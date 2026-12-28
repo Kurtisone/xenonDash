@@ -101,6 +101,16 @@ int main() {
   CHECK(!exports(2, 0, {0, vector_ea}, 1), "instruction hors du bloc prise en compte");
   CHECK(!exports(2, 0, {vector_ea}, 0), "bloc vide : aucune instruction");
 
+  // Textures lues : tfetch (opcode 1) seulement, constante aux bits 20-24 ; ni vfetch (0), ni ALU, ni instruction hors du bloc.
+  const auto slots = [](uint32_t sequence, const std::vector<uint32_t>& code, uint32_t count) {
+    const std::vector<uint8_t> u = Ucode({Cf(2, 1, count, sequence), 0}, code);
+    return MicrocodeTextureSlots(u.data(), uint32_t(u.size() / 4));
+  };
+  CHECK(slots(5, {1u | 3u << 20, 1u | 17u << 20}, 2) == (1u << 3 | 1u << 17), "tfetch 3 et 17 non vus");
+  CHECK(slots(1, {0u | 3u << 20}, 1) == 0, "vfetch pris pour un tfetch");
+  CHECK(slots(0, {1u | 3u << 20}, 1) == 0, "ALU prise pour un tfetch");
+  CHECK(slots(5, {0, 1u | 3u << 20}, 1) == 0, "tfetch hors du bloc pris en compte");
+
   // Shader de sommets charge : le dernier chargement gagne, en ligne ou depuis l'objet ; type, adresse et taille d'un autre shader ignores.
   using Kind = VertexShaderLoad::Kind;
   const uint32_t at = 0x1BB0BD40, im_load = 0xC0012700, inline3 = 0xC0002B00 | 4u << 16;

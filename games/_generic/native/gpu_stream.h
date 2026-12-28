@@ -123,6 +123,20 @@ inline bool MicrocodeExportsMemory(const uint8_t* ucode, uint32_t dwords) {
   return exports;
 }
 
+// Constantes de fetch de texture (bit = 0-31) lues par les tfetch du microcode : opcode 1 (bits 0-4), constante aux bits 20-24 du 1er mot.
+inline uint32_t MicrocodeTextureSlots(const uint8_t* ucode, uint32_t dwords) {
+  uint32_t slots = 0;
+  ForEachExecBlock(ucode, dwords, [&](uint32_t address, uint32_t count, uint32_t sequence) {
+    for (uint32_t i = 0; i < count && (address + i + 1) * 3 <= dwords; ++i) {
+      if (!((sequence >> (2 * i)) & 1)) continue;   // ALU
+      const uint32_t w = xenos::LoadBE32(ucode + 12 * size_t(address + i));
+      if ((w & 0x1F) == 1) slots |= 1u << ((w >> 20) & 0x1F);
+    }
+    return true;
+  });
+  return slots;
+}
+
 // Version du shader de sommets que le D3D du jeu charge vraiment, lue dans son tampon de commandes. Il corrige le microcode (vfetch : format,
 // pas, decalage ; sorties reliees aux entrees du pixel shader) au moment du dessin : sur place dans l'objet quand il le peut, sinon (sorties a
 // relier, GPU suppose encore lire l'objet) dans une copie mise en ligne dans le flux (IM_LOAD_IMMEDIATE), l'objet gardant des vfetch de

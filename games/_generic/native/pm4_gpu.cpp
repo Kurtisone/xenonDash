@@ -72,6 +72,7 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     sh.immediate = immediate;
     sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
     sh.exports = MicrocodeExportsMemory(sh.ucode.data(), dwords);
+    sh.texture_slots = MicrocodeTextureSlots(sh.ucode.data(), dwords);
     const uint32_t cf_end = MicrocodeEnd(sh.ucode.data(), dwords);
     const bool coherent = cf_end * 3 <= dwords;
     if (static const bool fetch_ops = std::getenv("XD_FETCHOPS") != nullptr; fetch_ops) LogFetchOps(sh, type, dwords);
@@ -105,6 +106,7 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     d.vs_ucode = vs.ucode.data();
     d.vs_dwords = uint32_t(vs.ucode.size() / 4);
     d.exports_memory = vs.exports || ps.exports;
+    d.texture_slots = vs.texture_slots | ps.texture_slots;
     XdFrontPm4Draw(d);
     ++draws_;
     if (vs.known && (mode != 4 || ps.known)) ++draws_complete_;
@@ -155,6 +157,7 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     std::vector<uint8_t> ucode;
     uint64_t key = 0;
     bool known = false, immediate = false, exports = false;
+    uint32_t texture_slots = 0;   // constantes de fetch de texture lues
   };
 
   // Diagnostic XD_FETCHOPS : opcodes de fetch (VS et PS) au dela de TextureFetch / VertexFetch.

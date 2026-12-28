@@ -168,6 +168,11 @@ struct DeferredCall {
   uint32_t query = 0;             // requete d'occlusion : objet D3DQuery
   uint64_t query_id = 0;          // ... et reponse attendue (query_front.cpp)
   bool late_exports = false;      // ... par le D3D : resultats recopies en memoire invitee a l'image suivante (RenderDeferredCalls)
+  // Contenu des petites textures d'un dessin PM4 exportant (SnapshotTextures) : adresse, taille, decalage dans l'arene et horloge des
+  // ecritures de l'hote quand il a ete copie (g_host_writes).
+  struct TextureCopy { uint32_t slot, address, size; size_t at; uint32_t clock; };
+  TextureCopy textures[ng::DrawCall::kMaxTextureSnapshots];
+  uint32_t texture_count = 0;
 };
 struct Frame {
   std::vector<DeferredCall> calls;
@@ -350,6 +355,25 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
   std::array<std::atomic<uint32_t>, kPages / 64> blocks_{};
 };
 std::unique_ptr<PhysicalWriteWatcher> g_watcher;
+// Memoire invitee ecrite par le rendu (exports, copies de resolutions) : horloge, et sa valeur a la derniere ecriture de chaque page de 4 Kio.
+struct HostWrites {
+  std::atomic<uint32_t> clock{0};
+  std::atomic<uint32_t> pages[0x20000000 >> 12];
+  void Note(uint32_t address, uint32_t size) {
+    const uint32_t now = ++clock, first = (address & 0x1FFFFFFF) >> 12;
+    for (uint32_t p = first, last = std::min<uint32_t>(((address & 0x1FFFFFFF) + size - 1) >> 12, 0x1FFFF); size && p <= last; ++p) pages[p] = now;
+  }
+  bool Since(uint32_t address, uint32_t size, uint32_t since) const {
+    for (uint32_t p = address >> 12, last = std::min<uint32_t>((address + size - 1) >> 12, 0x1FFFF); p <= last; ++p)
+      if (int32_t(pages[p] - since) > 0) return true;
+    return false;
+  }
+} g_host_writes;
+// A appeler apres l'ecriture.
+void HostWrote(uint32_t address, uint32_t size) {
+  g_host_writes.Note(address, size);
+  if (g_watcher) g_watcher->Written(address, size);
+}
 
 // ---- registre des shaders ----
 // Skate construit ses objets shader en place (CreateVertexShader/CreatePixelShader : objet, taille, &info, info[0] = conteneur).
@@ -1024,7 +1048,7 @@ void FlushResolveReadbacks() {
       }
     p.read.buffer->unmap();
     for (PendingReadback* q : later) q->before = GuestTexels(*q);
-    if (written_hi > written_lo && g_watcher) g_watcher->Written(p.dest + written_lo, written_hi - written_lo);
+    if (written_hi > written_lo) HostWrote(p.dest + written_lo, written_hi - written_lo);
     if (p.dest_format == 3) {
       static std::atomic<uint64_t> table_writes{0};
       static const bool trace_table = std::getenv("XD_PM4_TABLELOG") != nullptr;   // diagnostic : copies k_1_5_5_5 ecrites en memoire invitee
@@ -1143,7 +1167,7 @@ void ExportAfter(const std::vector<ExportStream>& streams) {
       if (!from || !to || !std::memcmp(to, from, n)) continue;   // hors fenetre ou inchange
       std::memcpy(to, from, n);
       copied += n;
-      if (g_watcher) g_watcher->Written(a, n);
+      HostWrote(a, n);
     }
   }
   g_renderer->GuestMemoryWritten();
@@ -1186,7 +1210,7 @@ void CopyLateExports() {
         for (uint32_t i = 0; i < 4096; i += 4)
           if (std::memcmp(result + i, old + i, 4)) std::memcpy(guest + i, result + i, 4);
         copied += 4096;
-        if (g_watcher) g_watcher->Written(a, 4096);
+        HostWrote(a, 4096);
       }
     }
     if (g_spare_before.size() < 8) g_spare_before.push_back(std::move(late.before));
@@ -1228,6 +1252,11 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         if (call.inline_vertices != SIZE_MAX) call.draw.inline_vertices = frame.arena.data() + call.inline_vertices;
         if (call.inline_indices != SIZE_MAX) call.draw.inline_indices = frame.arena.data() + call.inline_indices;
         if (call.vs_physical != SIZE_MAX) call.draw.vs_physical = frame.arena.data() + call.vs_physical;
+        for (uint32_t i = 0; i < call.texture_count; ++i) {
+          const DeferredCall::TextureCopy& t = call.textures[i];
+          // Ecrite par le rendu depuis (export ou resolution d'un dessin precedent) : la memoire, plus recente que la copie.
+          call.draw.texture_snapshots[i] = {t.slot, g_host_writes.Since(t.address, t.size, t.clock) ? nullptr : frame.arena.data() + t.at};
+        }
         if (call.late_exports && !streams.empty()) {
           const bool first = batch.streams.empty();
           if (first) CopyLateExports();
@@ -2351,7 +2380,7 @@ void XdFrontCanonicalState(uint8_t* base, uint32_t device, uint8_t* state) {
 }
 
 void XdFrontGuestWritten(uint32_t address, uint32_t size) {
-  if (g_watcher) g_watcher->Written(address, size);
+  HostWrote(address, size);
   std::lock_guard<std::mutex> lock(g_nui_written_mutex);
   g_nui_written.insert(address & 0x1FFFF000);
 }
@@ -2428,6 +2457,23 @@ bool XdFrontPm4RecordQuery(uint32_t key, bool begin, uint64_t id) {
   g_pm4_frame.calls.push_back(call);
   return true;
 }
+// Textures d'un dessin PM4 exportant, copiees des la lecture du flux : la barriere qui suit est signalee au jeu avant le rendu de l'image, et
+// il reecrit aussitot la memoire (Trials Fusion : anneau de pages de texture virtuelle, une adresse reprise jusqu'a 5 fois par image ; les pages
+// du cache recevaient le contenu d'autres pages). Petites et sans mips seulement : une copie par dessin.
+static void SnapshotTextures(DeferredCall& deferred, uint32_t slots, xd_front::Arena& arena) {
+  constexpr uint32_t kMaxBytes = 64 * 1024;
+  for (uint32_t slot = 0; slot < 20 && deferred.texture_count < ng::DrawCall::kMaxTextureSnapshots; ++slot) {
+    if (!((slots >> slot) & 1)) continue;
+    const xenos::TextureFetch t = xenos::DecodeTextureFetch(xenos::DeviceState{arena.data() + deferred.state}, slot);
+    if (!t.valid || t.dimension != 1 || t.stacked || t.mip_address) continue;
+    const uint32_t address = t.address & 0x1FFFFFFF, size = xenos::TextureByteSize(t);
+    if (!address || size > kMaxBytes || address + size > 0x20000000 || xenos::GetMipLevels(t).size() != 1) continue;
+    const uint32_t clock = g_host_writes.clock;   // avant la copie : une ecriture de l'hote pendant celle-ci l'ecarte
+    const uint8_t* source = g_memory->TranslatePhysical(address);
+    deferred.textures[deferred.texture_count++] = {slot, address, size, arena.size(), clock};
+    arena.insert(arena.end(), source, source + size);
+  }
+}
 void XdFrontPm4Draw(const Pm4Draw& d) {
   if (!g_renderer) return;
   static std::atomic<uint64_t> skipped{0}, drawn{0};
@@ -2494,6 +2540,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
   deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
   deferred.exports_memory = d.exports_memory;
+  if (d.exports_memory) SnapshotTextures(deferred, d.texture_slots, arena);
   // Le rendu lit des indices grand boutistes (8in16 ou 8in32 selon leur taille). Un autre echange, ou des indices pris dans le
   // paquet (source 1, dont la memoire est reprise avant le rejeu) : copie dans l'arene, remise dans cet ordre.
   const uint32_t natural = call.indices_32bit ? 2 : 1;

@@ -39,6 +39,7 @@ Read by section (`tools/xd lis d.md:title`). Generic recompiler, d3d_match, fami
 | pastel veil (bloom saturated) | EXPAND fetch 27..29 = float 30..32 (`DASH_NGPU_NOEXPANDFLOAT=1`) + guest-size colour copy (`DASH_NGPU_NO_SCALED_COLORCOPY=1`) |
 | export draws (loading screen) | memexport ranges copied back to guest memory (`DASH_NGPU_PM4EXPORT=0`) |
 | race: flat black surfaces (format 7 decodable), before that blue haze + no emissive glow (format 7 skipped) | G-buffer resolve k_2_10_10_10 (`14F9D000`, 1024x608, never written back) read by the light pass (ps `3743B184CA54EBEC`, signs x/y biased, `exp_adjust` 1, w = material id) → GPU conversion of the resolved image (resolve mode 11, RGBA32F, w truncated: 2*`3EAAAAAA` == `3F2AAAAA` = emissive; `DASH_NGPU_GPURES_OFF=k2101010`) |
+| race: B/W « cow » patches, wrong pages on floor/ramps/crates (28/12) | fence written when the PM4 is parsed, draws rendered at swap: game reuses its upload ring (`1E20E000`-`1E325000`, 1 page = 16_16_16_16 32x32; up to 5 uses of 1 address per swap) → page upload draws (VS `0B97B324A220D326` / PS `BCFF66D9EE89B905`, memexport) copied another page into the VT caches: input changed in 503 of 586 draws → small mipless textures of export draws copied at parse (`SnapshotTextures`, `DrawCall::texture_snapshots`), unless the host wrote there since (`g_host_writes`) |
 
 Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Frame: shadow maps k_16_16, G-buffer MRT, lights, luminance, bloom 256x152, LUT 512x32, composite, final, HUD. VT: threads `VTLoader`/`VT*` (job pool `82BC26E8`), tables `1EABB000`, caches `1BF19000`/`1CF19000`, files `data\vtex\*_low.raw`.
 
@@ -52,11 +53,10 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 
 ## Open
 
-- PM4 race (28/12): B/W « cow » patches on some faces (PS `0846B7F85458F590`, VT page holding noise, `1CF2E000` cache; base cache holds such pages too). Absent in 1 run each of `4b01ca8e` and `aa7bebed`, present at `8fb44595`; 1 run: gone after ~60 s (`?` streaming timing). ✗ shader translation, formats, occlusion. `?` PM4 window scissor (off: crate patch gone, 1 unrepeated run). Builds `5c1f403d..a983faf5` stay in the fly-over (cause `?`).
 - Outdoors (Dirt Derby): composite output white, HDR input correct; ✗ bloom, ✗ LUT. ? pre-LUT scaling (luminance chain output tiny).
 - FPS: median 16-18 swaps/s, Training 1, GPU-bound: deferred light quads (VS `7CE52FE8` / ps `CA54EBEC`) = 68 % of 48 ms (`DASH_NGPU_GPUPROF=1`), shaded per sample of the 4x grid (Xenos: per pixel). ? Decision to submit: real host MSAA 4x, or lighting at guest resolution.
 - HUD speed stays 0 `?`; rare SIGSEGV while the race loads (not reproduced, 5 runs); small blue box under the title logo.
-- ? Writes by the game into a texture after its frame closed (~18 % of dirty tests, visible effect unmeasured): copy textures/IB at record time, or delay the fence = architecture decision.
+- ? Writes by the game into a texture after its frame closed (~18 % of dirty tests): fixed for the small textures of export draws only (table above, `SnapshotTextures`); other draws (textures > 64 KB or with mips, vertices, indices) still read memory at render. Copy all at record time, or delay the fence = architecture decision.
 - ✗ Deck; AppImage; 2 PS `33753D4E`, `9BC808A0` never translated as pak variants; outdoor terrain not judged varied.
 - ✗ `premiere`/`squelette` and other PM4 games not re-run since the rect/MSAA fixes.
 
