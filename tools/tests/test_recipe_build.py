@@ -210,6 +210,42 @@ class Update(Case):
         self.assertGreaterEqual(rb.change_level(), rb.CHANGES_LIMIT)
 
 
+class CpuLevel(Case):
+    """Jeu compilé pour le processeur présent : FMA si elle existe, jamais d'exécutable v3 lancé ou proposé sur une machine v2."""
+
+    def cpuinfo(self, flags):
+        p = os.path.join(self.tmp, "cpuinfo")
+        tf.wfile(p, f"processor\t: 0\nvmx flags\t: avx2 fma\nflags\t\t: {flags}\nbugs\t\t:\n".encode())
+        return p
+
+    def test_detection(self):
+        v3 = "fpu sse4_2 xsave avx f16c movbe abm bmi1 avx2 bmi2 fma"
+        self.assertEqual(rb.cpu_level(self.cpuinfo(v3)), "v3")
+        for missing in ("fma", "avx2", "abm"):
+            self.assertEqual(rb.cpu_level(self.cpuinfo(" ".join(f for f in v3.split() if f != missing))), "v2", missing)
+        self.assertEqual(rb.cpu_level(os.path.join(self.tmp, "absent")), "v2")
+
+    def test_every_level_has_flags(self):
+        flags = rb.load_recipe()["build"]["arch_flags"]
+        self.assertEqual(set(flags), {"v2", "v3"})
+        self.assertIn("-ffp-contract=off", flags["v3"])    # sinon clang fusionne ce que la console arrondit deux fois
+
+    def test_cache_from_another_processor(self):
+        with mock.patch.object(rb, "cpu_level", lambda: "v3"):
+            b = self.built()
+            self.assertTrue(self.identified().ok())
+        with mock.patch.object(rb, "cpu_level", lambda: "v2"):
+            old = self.identified()
+            self.assertEqual(old.cache, b.cache)           # même code généré : seule la compilation est refaite
+            self.assertFalse(old.ok())
+            self.assertIsNone(rb.previous_build(old))      # instruction illégale : pas proposé par « Jouer sans recompiler »
+            self.built()
+        with mock.patch.object(rb, "cpu_level", lambda: "v3"):
+            new = self.identified()
+            self.assertFalse(new.ok())
+            self.assertEqual(rb.previous_build(new)[0], b.cache)    # l'inverse reste jouable
+
+
 class Failure(unittest.TestCase):
     NINJA = "[1/3] Building CXX object a.o\n[2/3] Building CXX object b.o\n"
 

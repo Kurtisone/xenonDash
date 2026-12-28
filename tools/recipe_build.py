@@ -254,6 +254,25 @@ def xenosrecomp_id():
     return h.hexdigest()[:12]
 
 
+V3_FLAGS = {"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave"}   # x86-64-v3, noms de /proc/cpuinfo (abm = LZCNT)
+
+
+def cpu_level(cpuinfo="/proc/cpuinfo"):
+    """Niveau x86-64 du processeur qui compile, donc de celui qui joue : « v3 » (FMA materielle : `vmaddfp` arrondi une seule fois, comme
+    la console) ou « v2 », aussi en cas de doute."""
+    try:
+        with open(cpuinfo, encoding="utf-8", errors="replace") as f:
+            flags = next((set(l.partition(":")[2].split()) for l in f if l.partition(":")[0].strip() == "flags"), set())
+    except OSError:
+        flags = set()
+    return "v3" if V3_FLAGS <= flags else "v2"
+
+
+def built_level(ok):
+    """Niveau d'une construction d'apres son build.ok (champ absent : avant 28/12, toujours v2)."""
+    return ok.get("keyparts", {}).get("cpu", "v2")
+
+
 KEEP_CACHES = 1   # cles de cache conservees par jeu, courante comprise (une ancienne cle pese 0,4 a 0,6 Go) ; XD_KEEP_CACHES pour changer
 
 
@@ -373,14 +392,16 @@ def previous_build(b):
                 ok = json.load(f)
         except (OSError, ValueError):
             continue
-        if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"]):
+        # cache venu d'une machine plus recente : instruction illegale au lancement, a ne pas proposer
+        if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"]
+                and built_level(ok) in ("v2", b.keyparts["cpu"])):
             found.append((os.path.getmtime(os.path.join(d, "build.ok")), d, ok))
     if not found:
         return None
     _, d, ok = max(found, key=lambda x: x[0])
     parts = ok.get("keyparts", {})
     current = (ok.get("key") == b.key and ok.get("recipe_rev") == recipe_rev(b.rdir)
-               and parts.get("xenosrecomp") == xenosrecomp_id() and parts.get("runtime") == runtime_id()[1])
+               and built_level(ok) == b.keyparts["cpu"] and parts.get("xenosrecomp") == xenosrecomp_id() and parts.get("runtime") == runtime_id()[1])
     return None if current else (d, ok)
 
 
@@ -419,11 +440,12 @@ def cache_key(info, recipe, rdir):
     # (~50 min sur le Deck). Il reste verifie dans build.ok (Build.ok) et dans le stamp « shaders ».
     # recipe_rev (moteur + gabarit + ngpu_core) n'entre PAS dans la cle : une retouche du moteur ne doit pas refaire le codegen
     # (~13 min). Elle reste verifiee dans build.ok (Build.ok) : elle ne relance que la compilation. « generic » : valeur d'origine,
-    # gardee pour ne pas perimer les caches existants.
+    # gardee pour ne pas perimer les caches existants. Le niveau du processeur (« cpu ») n'y entre pas non plus : verifie dans build.ok,
+    # il ne relance que la compilation.
     parts = [info["sha256_image"], str(recipe["schema"]), rt_codegen, recipe_codegen_rev(rdir, recipe), "generic"]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16], {
         "xex_image": info["sha256_image"], "runtime_codegen": rt_codegen, "runtime": rt_full, "xenosrecomp": xenosrecomp_id(),
-        "codegen_rev": parts[-1]}
+        "codegen_rev": parts[-1], "cpu": cpu_level()}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -702,6 +724,9 @@ class Build:
                 return False
             if ok.get("keyparts", {}).get("runtime") != runtime_id()[1]:   # runtime reconstruit : recompiler le jeu (pas de codegen)
                 log(f"reconstruction : runtime change ({ok.get('keyparts', {}).get('runtime')} -> {runtime_id()[1]})")
+                return False
+            if built_level(ok) != self.keyparts["cpu"]:   # cache copie d'une autre machine, ou construit avant le choix du niveau
+                log(f"reconstruction : processeur x86-64-{built_level(ok)} -> {self.keyparts['cpu']} (codegen conserve)")
                 return False
             # boucle jouer -> reconstruire : de nouveaux microcodes manques depuis la derniere construction
             missing = os.path.join(data_home(), "games", self.info["title_id"], "missing_shaders")
@@ -1028,7 +1053,7 @@ class Build:
         b = self.recipe.get("build", {})
         lp = os.path.join(self.cache, "compile.log")
         native = self.recipe.get("render", {}).get("mode") == "native"
-        arch = b.get("arch_flags", "-march=x86-64-v2")
+        arch = b["arch_flags"][self.keyparts["cpu"]]
         cached = ccache_works()
         if cached:
             ccache_setup(self.cache)
@@ -1036,8 +1061,8 @@ class Build:
         cm = ["cmake", "-S", proj, "-B", bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
               "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
               # concatene aux flags de l'environnement (CFLAGS/CXXFLAGS : -isystem et -resource-dir de la toolchain embarquee)
-              f"-DCMAKE_C_FLAGS={(os.environ.get('CFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
-              f"-DCMAKE_CXX_FLAGS={(os.environ.get('CXXFLAGS', '') + ' ' + b.get('arch_flags', '-march=x86-64-v2')).strip()}",
+              f"-DCMAKE_C_FLAGS={(os.environ.get('CFLAGS', '') + ' ' + arch).strip()}",
+              f"-DCMAKE_CXX_FLAGS={(os.environ.get('CXXFLAGS', '') + ' ' + arch).strip()}",
               "-DRUNTIME_ENABLE_TRACY=OFF", "-DRUNTIME_ENABLE_PERF_COUNTERS=OFF", "-DRUNTIME_RECOMP_DEBUG_INFO=none",
               "-DRUNTIME_CODEGEN_IN_BUILD=OFF",   # do_codegen vient de le faire ; sinon ninja refait une passe entiere avant de compiler
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
