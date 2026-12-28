@@ -2947,6 +2947,8 @@ void Renderer::Resolve(const ResolveCall& call) {
   ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * source.scale_x), int32_t((rect[1] - y) * source.scale),
                             source.stencil_index};
   const uint32_t k1616Format = call.dest_format ? call.dest_format : destFormat;
+  // PM4 color copy : RB_COPY_DEST_INFO exponent bias still to apply to what the destination image holds.
+  int32_t copy_bias = call.unscaled && !depth ? int32_t(call.state.Reg(0x231B) << 10) >> 26 : 0;
   // D3DRESOLVE_EXPONENTBIAS (bits 26-31, signed) of the D3D call: color * 2^bias. The scene of UE3 games (Kinect Adventures!) is resolved at
   // -3, then multiplied by 8 by the shaders that read it. PM4 copies build their own flags, their bias is in RB_COPY_DEST_INFO (below).
   if (!depth && !call.unscaled) push.scale = std::ldexp(1.0f, int32_t(call.flags) >> 26);
@@ -2977,7 +2979,18 @@ void Renderer::Resolve(const ResolveCall& call) {
       push.scale = std::ldexp(push.scale, call.dest_exp_adjust);
       ++stats_["resolves (signed k_16_16)"];
     } else if (!(destFormat == 25 && signed_k1616_.count(address & 0xFFFFF000))) {
-      format = RenderFormat::R16G16_UNORM;
+      // The copy applies its exponent bias before converting: the UNORM image clamps to 0..1, so it must hold the biased value.
+      // dashnui renders its k_16_16 depth pyramid with a target bias of +5 (g_ColorScale) and resolves it with -5: clamped first, the
+      // image kept at most 1/32 and no player was tracked. Other number types keep the float image, biased when written back.
+      const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
+      if (!copy_bias) {
+        format = RenderFormat::R16G16_UNORM;
+      } else if (number_type == 0) {
+        format = RenderFormat::R16G16_UNORM;
+        push.scale = std::ldexp(push.scale, copy_bias);
+        copy_bias = 0;
+        if (call.bias_applied) *call.bias_applied = true;
+      }
     }
   }
 
@@ -3066,8 +3079,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width &&
       uint32_t(rect[3] - rect[1]) == height) {
     const bool swap_rb = (call.state.Reg(0x231B) >> 24) & 1;  // RB_COPY_DEST_INFO : composantes R et B echangees (copie A8R8G8B8 de D3D)
-    // L'image porte deja le biais de la cible (g_ColorScale) : la memoire invitee = image * 2^biais de la copie.
-    const int32_t copy_bias = int32_t(call.state.Reg(0x231B) << 10) >> 26;
+    // L'image porte deja le biais de la cible (g_ColorScale) : la memoire invitee = image * 2^copy_bias (ce qui reste a appliquer).
     const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
     bool covers = false, direct = false;
     if (copy_bias == 0) {

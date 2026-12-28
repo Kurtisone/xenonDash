@@ -799,6 +799,8 @@ void Pm4Copy(Pm4Exec& x) {
   resolve.color_target = source < 4 ? source : 0;
   resolve.unscaled = true;
   ++x.copies;
+  bool bias_applied = false;
+  resolve.bias_applied = &bias_applied;
   t_host->renderer().Resolve(resolve);
   static const bool defer = [] { const char* e = std::getenv("DASH_NGPU_NUIDEFER"); return !e || std::strcmp(e, "0") != 0; }();
   CopyInfo info;
@@ -812,7 +814,7 @@ void Pm4Copy(Pm4Exec& x) {
   info.format = (dest_info >> 7) & 0x3F;
   info.number_type = (dest_info >> 13) & 7;
   info.swap_red_blue = (dest_info >> 24) & 1;
-  info.scale = std::ldexp(1.0f, int32_t(dest_info << 10) >> 26);  // RB_COPY_DEST_INFO bits 16-21, signe
+  info.scale = bias_applied ? 1.0f : std::ldexp(1.0f, int32_t(dest_info << 10) >> 26);  // RB_COPY_DEST_INFO bits 16-21, signe
   if (defer && !x.trace_copies && info.dest && info.pitch && info.height) {
     Pm4Exec::PendingCopy p;
     p.info = info;

@@ -139,6 +139,9 @@ struct ResolveCall {
   // here everything runs once, so the renderer keeps one image per tile. dest_base_offset is then negative (modulo 2^32).
   int32_t tile = -1;
   uint32_t tile_height = 0;
+  // Sortie, copie PM4 : mis a vrai quand l'image porte deja le biais de RB_COPY_DEST_INFO (conversion en UNORM 16_16, qui borne a
+  // 0..1 : la console applique le biais avant) ; la relecture en memoire ne l'applique alors plus. nullptr = ignore.
+  bool* bias_applied = nullptr;
 };
 
 // Tells the renderer when the game writes guest memory it has converted
