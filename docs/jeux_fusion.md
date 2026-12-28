@@ -52,6 +52,7 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 
 ## Open
 
+- PM4 race (28/12): B/W « cow » patches on some faces (PS `0846B7F85458F590`, VT page holding noise, `1CF2E000` cache; base cache holds such pages too). Absent in 1 run each of `4b01ca8e` and `aa7bebed`, present at `8fb44595`; 1 run: gone after ~60 s (`?` streaming timing). ✗ shader translation, formats, occlusion. `?` PM4 window scissor (off: crate patch gone, 1 unrepeated run). Builds `5c1f403d..a983faf5` stay in the fly-over (cause `?`).
 - Outdoors (Dirt Derby): composite output white, HDR input correct; ✗ bloom, ✗ LUT. ? pre-LUT scaling (luminance chain output tiny).
 - FPS: median 16-18 swaps/s, Training 1, GPU-bound: deferred light quads (VS `7CE52FE8` / ps `CA54EBEC`) = 68 % of 48 ms (`DASH_NGPU_GPUPROF=1`), shaded per sample of the 4x grid (Xenos: per pixel). ? Decision to submit: real host MSAA 4x, or lighting at guest resolution.
 - HUD speed stays 0 `?`; rare SIGSEGV while the race loads (not reproduced, 5 runs); small blue box under the title logo.
