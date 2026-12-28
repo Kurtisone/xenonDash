@@ -2461,6 +2461,17 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   call.ps_key = mode == 4 ? d.ps_key : 0;
   call.keep_edram_color = true;
   call.honor_vte = true;   // frontal PM4 : surfaces sans echelle de scene, PA_CL_VTE_CNTL respecte
+  // PA_SC_WINDOW_SCISSOR (Trials HD: one quad per light and per 80x48 screen tile, cut by it only). The draws ignore
+  // PA_SC_WINDOW_OFFSET: a rectangle given in surface coordinates (TL bit 31) is brought back to screen coordinates.
+  if (const uint32_t tl = d.regs[0x2081], br = d.regs[0x2082]; tl || br) {
+    const uint32_t offset = d.regs[0x2080];
+    const int32_t ox = (tl >> 31) ? int32_t(offset << 17) >> 17 : 0, oy = (tl >> 31) ? int32_t(offset << 1) >> 17 : 0;
+    call.has_scissor = true;
+    call.scissor[0] = int32_t(tl & 0x7FFF) - ox;
+    call.scissor[1] = int32_t((tl >> 16) & 0x7FFF) - oy;
+    call.scissor[2] = int32_t(br & 0x7FFF) - ox;
+    call.scissor[3] = int32_t((br >> 16) & 0x7FFF) - oy;
+  }
   call.color_targets = 1;
   const uint32_t color_mask = d.regs[0x2104];
   for (uint32_t t = 1; t < 4; ++t)

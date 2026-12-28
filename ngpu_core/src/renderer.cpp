@@ -1653,14 +1653,14 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
   static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
   const bool packed1010102 = xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10;
   if (!enabled || t.stacked || t.dimension != 1 ||
-      (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25 && !packed1010102) || !t.tiled || t.mip_address ||
+      (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25 && t.format != xenos::kTex_8_8_8_8 && !packed1010102) || !t.tiled || t.mip_address ||
       GpuResOff(t.format == 2 ? "k8" : t.format == 25 ? "k1616" : packed1010102 ? "k2101010" : "masque") || t.mip_max_level || t.mip_min_level ||
       (t.exp_adjust && t.format != 25 && !packed1010102) || (t.address & 0xFFF) || !t.width || !t.height)
     return nullptr;
   auto it = resolved_.find(t.address & 0xFFFFF000);
   if (it == resolved_.end()) return nullptr;
   Texture& r = it->second;
-  if (t.format == 25 && t.is_signed && t.is_integer && r.texture && r.format != RenderFormat::R16G16_FLOAT)
+  if (t.format == 25 && t.is_signed && t.is_integer && r.texture)   // also an image already in floats (copy with an exponent bias)
     signed_k1616_.insert(t.address & 0xFFFFF000);   // le prochain resolve vers cette adresse garde le flottant (Resolve)
   if (!r.texture || (r.gpu_guest_format >> 8) != (t.endian & 3u) ||
       xenos::BaseTextureFormat(r.gpu_guest_format & 0xFF) != xenos::BaseTextureFormat(t.format)) {
@@ -1705,6 +1705,15 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
     return &r;
   }
   if (r.format != RenderFormat::R8G8B8A8_UNORM) return nullptr;
+  if (t.format == xenos::kTex_8_8_8_8) {
+    // PM4 copy narrower than the destination pitch, fetched at its real size (Trials HD luminance 16x16, 4x4, 1x1 in 32 texels): the
+    // image in memory order, cut. Read from the guest memory it was never written: average luminance 0, white scene.
+    if (!r.pm4_guest_format || t.exp_adjust || r.cover_w < t.width || r.cover_h < t.height || (r.width == t.width && r.height == t.height))
+      return nullptr;
+    format = RenderFormat::R8G8B8A8_UNORM;
+    mode = 0;
+    return &r;
+  }
   if (t.format == 2 && (r.cover_w < t.width || r.cover_h < t.height)) return nullptr;
   if (t.format == 2) {
     if (TextureFormat(t) != RenderFormat::R8_UNORM || TextureScaling(t).components) return nullptr;
@@ -2381,11 +2390,11 @@ bool Renderer::TransferColorBits(Texture& source, Texture& color, Texture& depth
 }
 
 void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool colorWritten,
-                          bool depthWritten, uint32_t height, bool check) {
+                          bool depthWritten, uint32_t height, bool check, bool clears_color) {
   const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO);
   // Draws in a row on the same targets: every tile is already theirs.
   const EdramUse use{&color, &depth, surfaceInfo, state.Reg(xenos::reg::RB_COLOR_INFO),
-                     state.Reg(xenos::reg::RB_DEPTH_INFO), height, colorWritten, depthWritten};
+                     state.Reg(xenos::reg::RB_DEPTH_INFO), height, colorWritten, depthWritten, clears_color};
   if (check && !std::memcmp(&use, &last_edram_use_, sizeof(use))) return;
   last_edram_use_ = use;
   const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u);
@@ -2414,7 +2423,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
       // surface's last contents; passes that keep what is in EDRAM (Skate's
       // untiled scene path clears depth only, and foliage writes no alpha)
       // must not get an old frame. Clear them, as the tiled path does.
-      std::vector<RenderRect> stale, moved;
+      std::vector<RenderRect> stale, moved, zeroed;
       Texture* source = nullptr;  // color surface with the same layout: its bits are kept
       const bool keepBits = profile_.edram_color_bits && !keep_edram_color_ && !mrt_bound_ && !wide;
       tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t column, uint32_t row, uint32_t w, uint32_t h) {
@@ -2423,7 +2432,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         const bool move = keepBits && owner->edram_layout == layout && owner->width == color.width && owner->height == color.height &&
                           owner->scale == color.scale && owner->scale_x == color.scale_x && (!source || source == owner);
         if (move) source = const_cast<Texture*>(owner);
-        std::vector<RenderRect>& list = move ? moved : stale;
+        std::vector<RenderRect>& list = owner == &edram_cleared_ ? zeroed : move ? moved : stale;
         const int32_t x = int32_t(column * w * color.scale_x), y = int32_t(row * h * color.scale);
         const int32_t right = std::min(int32_t((column + 1) * w * color.scale_x), int32_t(color.width));
         const int32_t bottom = std::min(int32_t((row + 1) * h * color.scale), int32_t(color.height));
@@ -2439,6 +2448,10 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), stale.data(), uint32_t(stale.size()));
         ++stats_["EDRAM: color target overwritten by another surface"];
       }
+      if (!zeroed.empty()) {
+        commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), zeroed.data(), uint32_t(zeroed.size()));
+        ++stats_["EDRAM: color cleared by depth writes"];
+      }
     }
     tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
       edram_owners_[tile] = &color;
@@ -2448,7 +2461,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   }
   if (depthWritten) {
     tiles(state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF, false,
-          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) { edram_owners_[tile] = &depth; });
+          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) { edram_owners_[tile] = clears_color ? &edram_cleared_ : &depth; });
   }
 }
 
@@ -2929,7 +2942,11 @@ void Renderer::Resolve(const ResolveCall& call) {
   const uint32_t height = call.tile_height ? call.tile_height : partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
   RenderFormat format = source.format;
   // D3D color resolve of a 4x view of a 1x image (MsaaAlias): the mean of the samples, at the size of the texture (modes 9 and 10).
-  const float mean = !depth && !call.unscaled ? MsaaGrid(call.state) : 1.0f;
+  // PM4 copy of a 4x MSAA surface drawn on the sample grid, averaging its samples (RB_COPY_CONTROL sample select >= 4): guest size too.
+  // Kept at the host size, no fetch could use the image and read the guest memory, never written (Trials HD HDR: black scene).
+  const bool pm4_average = call.unscaled && !depth && source.scale == 2.0f && source.scale_x == 2.0f &&
+                           ((call.state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3) == 2 && ((call.state.Reg(0x2318) >> 4) & 7) >= 4;
+  const float mean = pm4_average ? 2.0f : !depth && !call.unscaled ? MsaaGrid(call.state) : 1.0f;
   const float scale = source.scale / mean, scaleX = source.scale_x / mean;
   const uint32_t hostWidth = uint32_t(width * scaleX), hostHeight = uint32_t(height * scale);
   ResolvePushConstants push{source.index, 0, 1.0f, int32_t((rect[0] - x) * source.scale_x), int32_t((rect[1] - y) * source.scale),
@@ -2942,13 +2959,17 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (!depth && !call.unscaled) push.scale = std::ldexp(1.0f, int32_t(call.flags) >> 26);
   // D3D call: the copy converts to the format of the destination texture and swaps red and blue when its swizzle is ARGB. Trials HD resolves its
   // 2_10_10_10_FLOAT lighting to A8R8G8B8 textures: kept in floats and unswapped, the image was read back with red and blue exchanged.
-  const bool toUnorm8 = !depth && !call.unscaled && call.dest_format == 6 && format == RenderFormat::R16G16B16A16_FLOAT;
+  // Same for a PM4 copy to k_8_8_8_8 (RB_COPY_DEST_INFO, bit 24: red and blue swapped): kept in floats it covered nothing and the fetch
+  // read the guest memory, never written (Trials HD's tone-mapped scene).
+  const bool toUnorm8 = !depth && format == RenderFormat::R16G16B16A16_FLOAT &&
+                        (call.unscaled ? destFormat == 6 && !((call.state.Reg(0x231B) >> 13) & 7) : call.dest_format == 6);
+  const bool toUnorm8Swap = call.unscaled ? (call.state.Reg(0x231B) >> 24) & 1 : call.dest_swap_rb;
   if (depth) {
     format = RenderFormat::R8G8B8A8_UNORM;
     push.mode = 1;
   } else if (toUnorm8 || (!call.unscaled && call.dest_format && format == RenderFormat::R16G16B16A16_FLOAT)) {
     if (toUnorm8) format = RenderFormat::R8G8B8A8_UNORM;
-    push.mode = call.dest_swap_rb ? 3 : 0;
+    push.mode = (toUnorm8 ? toUnorm8Swap : call.dest_swap_rb) ? 3 : 0;
   } else if (format == RenderFormat::R8G8B8A8_UNORM) {
     // Copie k_8_8_8_8 sans echange R/B (RB_COPY_DEST_INFO bit 24 nul, ex. image de requetes VT de Trials Fusion lue par le CPU) : couleur telle
     // quelle (x = rouge) ; avec echange (copies A8R8G8B8 de D3D), ordre memoire x = bleu.
@@ -2982,11 +3003,19 @@ void Renderer::Resolve(const ResolveCall& call) {
     }
   }
 
+  // k_2_10_10_10 copy kept in floats, k_8_8_8_8 copy of a float target: the exponent bias goes into the image, which then stands for the
+  // memory copy (a 2_10_10_10 fetch clamps it, mode 11 of the resolve shader).
+  if (copy_bias && !((call.state.Reg(0x231B) >> 13) & 7) && ((destFormat == 7 && format == RenderFormat::R16G16B16A16_FLOAT) || toUnorm8)) {
+    push.scale = std::ldexp(push.scale, copy_bias);
+    copy_bias = 0;
+    if (call.bias_applied) *call.bias_applied = true;
+  }
+
   if (mean > 1.0f) {
     push.mode = push.mode == 3 ? 10 : 9;
     std::memcpy(&push.stencil_index, &push.scale, sizeof(float));
     push.scale = mean;
-    ++stats_["resolves (4x view of a 1x image)"];
+    ++stats_[pm4_average ? "resolves (PM4 4x samples averaged)" : "resolves (4x view of a 1x image)"];
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
@@ -3091,6 +3120,8 @@ void Renderer::Resolve(const ResolveCall& call) {
       dest.cover_h = hostHeight;
       dest.gpu_guest_format = destFormat | (call.state.Reg(0x231B) & 3u) << 8;
       if (direct && !GpuResOff("direct")) dest.pm4_guest_format = dest.gpu_guest_format;
+      // First slice of a taller image (below): the rows under it keep the other slices, which the game may not redraw every frame.
+      if (partialH && dest.height >= destHeight) dest.cover_h = destHeight;
       // The textures built from this image (GetGuestTexture) change: the bindings memorized by fetch constant are to be redone, as
       // after the write-back of the copy (GuestMemoryWritten) that used to precede every reader.
       ++texture_generation_;
@@ -3107,6 +3138,51 @@ void Renderer::Resolve(const ResolveCall& call) {
   commands_->drawInstanced(3, 1, 0, 0);
   Transition(dest.texture.get(), RenderTextureLayout::SHADER_READ);
   ++stats_[depth ? "resolves (depth)" : "resolves (color)"];
+  // PM4 copy of one slice of a taller image (Trials HD shadow atlas 512x1536: three 512x512 copies, the base moved one slice further and
+  // the height reduced each time, as D3D does): written into the image of the first slice too, which the fetch of the whole texture reads.
+  dest.partial_pitch = partialH ? destPitch : 0;
+  dest.partial_height = partialH ? destHeight : 0;
+  if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f) {
+    Texture* whole = nullptr;
+    uint32_t rows = 0;
+    for (auto& [base, other] : resolved_) {
+      if (base >= image || (base & 0xFFF) || other.partial_pitch != destPitch || other.partial_height <= destHeight || other.format != format ||
+          other.width != dest.width || (whole && other.partial_height <= whole->partial_height))
+        continue;
+      const uint32_t skipped = other.partial_height - destHeight;
+      if (image - base != skipped * destPitch * ResolveDestBits(destFormat) / 8) continue;
+      whole = &other;
+      rows = skipped;
+    }
+    if (whole) {
+      if (whole->height < whole->partial_height) {  // first time: the first slice comes back with the next frame
+        RetireResolved(*whole);
+        whole->texture = device_->createTexture(RenderTextureDesc::ColorTarget(whole->width, whole->partial_height, format));
+        whole->height = whole->partial_height;
+        RenderTextureViewDesc view;
+        view.format = format;
+        view.dimension = RenderTextureViewDimension::TEXTURE_2D;
+        view.mipLevels = 1;
+        whole->view = whole->texture->createTextureView(view);
+        WriteSlot(1, whole->index, whole->texture.get(), whole->view.get());
+      }
+      const uint32_t copied = uint32_t(rect[3] - rect[1]);
+      ResolvePushConstants slice = push;
+      slice.offset_y -= int32_t(rows * (mean > 1.0f ? uint32_t(mean) : 1u));
+      SetTargets(whole->texture.get(), nullptr);
+      commands_->setGraphicsPushConstants(0, &slice);
+      const RenderViewport wholeViewport(0.0f, 0.0f, float(whole->width), float(whole->height));
+      const RenderRect wholeScissor(0, int32_t(rows), int32_t(rect[2] - rect[0]), int32_t(rows + copied));
+      commands_->setViewports(&wholeViewport, 1);
+      commands_->setScissors(&wholeScissor, 1);
+      commands_->drawInstanced(3, 1, 0, 0);
+      Transition(whole->texture.get(), RenderTextureLayout::SHADER_READ);
+      whole->serial = ++resolve_serial_;
+      if (whole->cover_h) whole->cover_h = std::max(whole->cover_h, rows + copied);
+      ++texture_generation_;
+      ++stats_["resolves (slice of a taller image)"];
+    }
+  }
   // Surface rendue a N x la taille invitee (Trials Fusion : profondeur 512x304 a l'echelle 2, entree de la pyramide Hi-Z) : la copie flottante est
   // faite a la taille invitee (mode 5 du shader de resolution : texel (pixel * N)), les offsets des fetchs du jeu etant en texels invites.
   // Avant : pas de copie, le fetch lisait la memoire invitee (jamais ecrite en retour) = zero = pyramide uniforme (tout au plan lointain).
@@ -4173,6 +4249,10 @@ void Renderer::Draw(const DrawCall& call) {
               t.height, t.format, t.signs, t.exp_adjust, chosen == (depth_copy != resolved_.end() ? &depth_copy->second : nullptr) && chosen ? "copie flottante de profondeur" : chosen ? "image resolue" : ServesFromResolved(t) ? "image resolue convertie" : "memoire invitee",
               chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
               depth_copy != resolved_.end() ? "oui" : "non");
+      if (resolved != resolved_.end())
+        fprintf(stderr, "[bindlog] %08X resolu %ux%u echelle %.2f fmt %d pm4 %d invite %03X couvre %ux%u serie %llu\n", t.address, resolved->second.width, resolved->second.height,
+                resolved->second.scale, int(resolved->second.format), int(resolved->second.pm4), resolved->second.gpu_guest_format, resolved->second.cover_w,
+                resolved->second.cover_h, (unsigned long long)resolved->second.serial);
     }
     if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed))
       ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
@@ -4561,9 +4641,14 @@ void Renderer::Draw(const DrawCall& call) {
   // Stencil ecrit seulement si une operation n'est pas KEEP (RB_DEPTHCONTROL bits 11-19 avant, 23-31 arriere si actif) : les dessins
   // de dashnui en mode 5 (stencil ALWAYS/KEEP, z coupe) ne prennent pas les tuiles de la couleur qu'ils relisent ensuite en stencil.
   const bool stencilOps = (depthControl & 0x000FF800u) || ((depthControl & 0x80u) && (depthControl & 0xFF800000u));
+  // PM4 path: D3D clears a color target by a rectangle list without color writes, depth at the color's EDRAM base, Z ALWAYS with
+  // Z write (Trials HD: HDR 7e3 target, mode 5, 4x MSAA). The color surface is another image here: without this it keeps the last
+  // frame, and additive light passes pile up to the half float maximum (black scene).
+  const bool clears_color = keep_edram_color_ && call.primitive == 8 && !blend.renderTargetWriteMask && (depthControl & 0x76u) == 0x76u &&
+                            (state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF) == (state.Reg(xenos::reg::RB_COLOR_INFO) & 0xFFF);
   TrackEdram(state, color, depth, blend.renderTargetWriteMask != 0,
              (desc.depthEnabled && desc.depthWriteEnabled) || (desc.stencilEnabled && desc.stencilWriteMask && stencilOps),
-             ViewportBottom(state), true);
+             ViewportBottom(state), true, clears_color);
   // MRT (frontal PM4) : les tuiles des cibles 1-3 ecrites passent aussi a leur surface. Sans cela une passe suivante dont la cible 0
   // reprend ces tuiles (dashnui : BodyPartClear, cible 0 en 0xC0 = cible 3 du dessin precedent) les croyait a une autre surface et
   // les effacait (centroides perdus).

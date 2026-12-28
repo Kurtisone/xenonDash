@@ -366,6 +366,8 @@ class Renderer {
     bool pm4 = false;  // resolved by the PM4 front (dashnui): fetched through GetGuestTexture, directly only once kept (KeepResolved)
     uint32_t cover_w = 0, cover_h = 0, gpu_guest_format = 0;
     int32_t fixed_bias = 0;  // resolve k_16_16 entier signe garde en flottant : octets bruts = image * 2^fixed_bias (RB_COPY_DEST_INFO ; image deja mise a l'echelle de RB_COLOR_INFO)
+    // PM4 copy of the first rows of a taller image (guest pitch and height of RB_COPY_DEST_PITCH): the next slices are written below.
+    uint32_t partial_pitch = 0, partial_height = 0;
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
     uint64_t edram_layout = 0;  // color surfaces: base tile, pitch, MSAA and sample size of the last write (TrackEdram)
@@ -451,14 +453,15 @@ class Renderer {
   void SetMainLayout();
   // Records which EDRAM tiles the pass's targets write (`height` rows from the
   // top). With `check`, first clears the color target's tiles that another
-  // surface wrote since it did.
+  // surface wrote since it did. `clears_color`: the draw is a D3D color clear
+  // done by depth writes (see Draw); the tiles it writes then read as zero.
   // Alias EDRAM : couleur 8888 relue comme D24S8 aux memes tuiles (frontal PM4 de dashnui : stencil ecrit en couleur).
   void AliasColorToDepth(const xenos::DeviceState& state, Texture& depth);
   void DumpStencil(Texture& depth, const char* tag, bool files = true);  // diagnostic DASH_NGPU_STENCILDUMP
   // Hands the EDRAM bits of `source` over to `color`, a surface of another format at the same tiles; false: formats not handled.
   bool TransferColorBits(Texture& source, Texture& color, Texture& depth, const std::vector<plume::RenderRect>& rects);
   void TrackEdram(const xenos::DeviceState& state, Texture& color, Texture& depth, bool color_written,
-                  bool depth_written, uint32_t height, bool check);
+                  bool depth_written, uint32_t height, bool check, bool clears_color = false);
   // Tiles of colour target `target` (0-3, RB_COLORn_INFO) now hold `color`: what TrackEdram does for target 0, without its checks.
   void OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
@@ -647,6 +650,9 @@ class Renderer {
   // The surface that last wrote each EDRAM tile (5120 bytes). Surfaces at
   // overlapping EDRAM ranges share memory on the GPU but not here.
   std::vector<const Texture*> edram_owners_ = std::vector<const Texture*>(2048);
+  // Owner of the tiles of a color clear done by depth writes (PM4 path): no
+  // surface, the next color target over them starts from zero.
+  Texture edram_cleared_;
   bool main_layout_bound_ = false;
   Stats stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
@@ -706,7 +712,7 @@ class Renderer {
     const void* color = nullptr;
     const void* depth = nullptr;
     uint32_t surface_info = 0, color_info = 0, depth_info = 0, height = 0;
-    uint32_t color_written = 0, depth_written = 0;
+    uint32_t color_written = 0, depth_written = 0, clears_color = 0;
   };
   EdramUse last_edram_use_;
   struct SlotBinding {
