@@ -2416,6 +2416,18 @@ size_t Pm4Snapshot(const uint32_t* regs) {
 }
 }  // namespace
 
+namespace {
+uint64_t g_pm4_skipped = 0;   // dessins PM4 absents de l'image (shader inconnu) : une requete qui les couvre repond « visible »
+}
+uint64_t XdFrontPm4SkippedDraws() { return g_pm4_skipped; }
+bool XdFrontPm4RecordQuery(uint32_t key, bool begin, uint64_t id) {
+  if (!g_renderer) return false;
+  DeferredCall call{begin ? DeferredCall::Kind::kQueryBegin : DeferredCall::Kind::kQueryEnd, 0, {}, {}, {}};
+  call.query = key;
+  call.query_id = id;
+  g_pm4_frame.calls.push_back(call);
+  return true;
+}
 void XdFrontPm4Draw(const Pm4Draw& d) {
   if (!g_renderer) return;
   static std::atomic<uint64_t> skipped{0}, drawn{0};
@@ -2428,6 +2440,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
         RTLOG_INFO("native_gpu pm4: dessin ignore : mode {} vs {:016X} ({}) ps {:016X} ({})", mode, d.vs_key, d.vs_key && Known(d.vs_key) ? "connu" : "absent du cache", d.ps_key,
                     d.ps_key && Known(d.ps_key) ? "connu" : "absent du cache");
     }
+    ++g_pm4_skipped;
     if (++skipped % 20000 == 1) RTLOG_INFO("native_gpu pm4: draw skipped (mode {}, vs {:016X}, ps {:016X}) : {} skipped, {} drawn", mode, d.vs_key, d.ps_key, skipped.load(), drawn.load());
     return;
   }

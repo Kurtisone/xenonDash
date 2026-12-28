@@ -116,6 +116,14 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     return true;
   }
 
+  // Requete d'occlusion : comptee par le moteur au lieu du nombre fixe du runtime.
+  bool ExecutePacketType3_EVENT_WRITE_ZPD(runtime::memory::RingBuffer* reader, uint32_t packet, uint32_t count) override {
+    if (!XdFrontPm4Query(register_file_->values[rg::XE_GPU_REG_RB_SAMPLE_COUNT_ADDR]))
+      return rg::CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
+    WriteRegister(rg::XE_GPU_REG_VGT_EVENT_INITIATOR, reader->ReadAndSwap<uint32_t>() & 0x3F);
+    return true;
+  }
+
   bool IssueCopy() override {
     ++copies_;
     XdFrontPm4Copy(register_file_->values);

@@ -10,9 +10,11 @@
 //
 // Un jeu qui attend une reponse avant son Swap attend une image jamais confiee : apres kPatience, « visible » ; apres kGiveUp delais de suite,
 // toutes les requetes repondent « visible » aussitot. XD_OCCLUSION=0 : ce mode des le depart (comparaison).
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
 
@@ -44,13 +46,18 @@ uint32_t g_serial = 0, g_timeouts_in_a_row = 0;
 uint64_t g_answers = 0, g_hidden = 0, g_timeouts = 0;
 double g_wait_ms = 0;
 bool g_seen = false, g_immediate = false;
+std::unordered_map<uint32_t, uint64_t> g_open;   // flux PM4 : adresse du debut -> dessins ignores a ce moment-la
+bool Off() {
+  static const bool off = [] { const char* e = std::getenv("XD_OCCLUSION"); return e && e[0] == '0'; }();
+  return off;
+}
 }  // namespace
 
 // Apres D3DQuery::Issue (role QueryIssue).
 void XdFrontOnQueryIssued(uint8_t* base, uint32_t query, uint32_t flags) {
   if (XdFrontPm4Mode()) return;   // le flux du jeu est lu et execute (Trials Fusion)
   if (!query || RT_LOAD_U32(query + kType) != kOcclusion) return;
-  static const bool off = [] { const char* e = std::getenv("XD_OCCLUSION"); return e && e[0] == '0'; }();
+  const bool off = Off();
   const uint32_t device = RT_LOAD_U32(query + kDevice);
   if (flags & kIssueBegin) {
     if (!off) XdFrontRecordQuery(base, device, query, true, 0);
@@ -87,6 +94,47 @@ void XdFrontOnQueryIssued(uint8_t* base, uint32_t query, uint32_t flags) {
   if (immediate) return;
   if (!XdFrontRecordQuery(base, device, query, false, id)) XdFrontQueryAnswer(id, oq::kVisible);
   if (first) XdFrontWakeRenderer();   // le fil de rendu releve desormais les reponses pendant ses attentes
+}
+
+// Flux PM4 (jeux non reconnus par le matcher D3D) : les bornes sont les evenements eux-memes, une reponse par enregistrement de fin (une par
+// bande en rendu tuile, le D3D les additionne).
+bool XdFrontPm4Query(uint32_t address) {
+  if (Off() || !address) return false;
+  uint8_t* record = XdFrontPhysical(address);
+  if (!record) return false;
+  static std::atomic<bool> announced{false};
+  if (!announced.exchange(true)) RTLOG_INFO("native_gpu pm4: premier EVENT_WRITE_ZPD (compteurs {:08X}) : requetes d'occlusion comptees par le moteur", address);
+  uint64_t id = 0;
+  bool first = false;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto open = g_open.find(address + oq::kRecordBytes);
+    if (open == g_open.end() && !oq::Marked(record)) {   // debut
+      std::memset(record, 0, oq::kRecordBytes);
+      g_open[address] = XdFrontPm4SkippedDraws();
+      if (!g_immediate) XdFrontPm4RecordQuery(address, true, 0);
+      return true;
+    }
+    const bool complete = open != g_open.end() && open->second == XdFrontPm4SkippedDraws();
+    if (open != g_open.end()) g_open.erase(open);
+    oq::ArmEnd(record);
+    if (complete && !g_immediate) {
+      g_pending[address] = {++g_serial, Clock::now()};
+      id = uint64_t(g_serial) << 32 | address;
+      if (!XdFrontPm4RecordQuery(address + oq::kRecordBytes, false, id)) {
+        g_pending.erase(address);
+        id = 0;
+      }
+    }
+    if (!id) {
+      oq::Answer(record, oq::kVisible);
+      return true;
+    }
+    first = !g_seen;
+    g_seen = true;
+  }
+  if (first) XdFrontWakeRenderer();
+  return true;
 }
 
 void XdFrontQueryAnswer(uint64_t id, uint32_t samples) {

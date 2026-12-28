@@ -73,6 +73,11 @@ void XdFrontWakeRenderer();
 void XdFrontQueryAnswer(uint64_t id, uint32_t samples);
 void XdFrontQueryTimeouts();
 std::chrono::microseconds XdFrontQueryPause(bool on_gpu);
+// Flux PM4 (pm4_gpu.cpp) : EVENT_WRITE_ZPD, `address` = RB_SAMPLE_COUNT_ADDR. Faux : a traiter par le runtime (nombre fixe).
+bool XdFrontPm4Query(uint32_t address);
+// Borne placee parmi les dessins PM4 de l'image en cours, et dessins PM4 ignores depuis le lancement (shader absent) ; fil du flux seul.
+bool XdFrontPm4RecordQuery(uint32_t key, bool begin, uint64_t id);
+uint64_t XdFrontPm4SkippedDraws();
 
 struct Pm4Draw {
   const uint32_t* regs;        // fichier de registres du GPU (indice = registre), mots hote

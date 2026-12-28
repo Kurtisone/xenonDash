@@ -59,6 +59,23 @@ int main() {
     writer.join();
   }
 
+  // Flux PM4 : debut remis a zero 32 octets plus loin, D3D marque la fin, l'evenement la prepare, la reponse arrive ; deux bandes.
+  std::memset(tiles, 0xCD, sizeof tiles);
+  for (int i = 0; i < 2; ++i) std::memset(tiles[i] + kRecordBytes, 0, kRecordBytes);
+  CHECK(!Marked(tiles[1]));
+  const uint8_t mark[4] = {0xFF, 0xFF, 0xFE, 0xED};
+  std::memcpy(tiles[1] + kEndPassA, mark, 4);
+  std::memcpy(tiles[1] + kEndPassB, mark, 4);
+  CHECK(Marked(tiles[1]));
+  CHECK(GetData(tiles, 2) == -1);
+  ArmEnd(tiles[0]);
+  Answer(tiles[0], 40);
+  ArmEnd(tiles[1]);
+  CHECK(GetData(tiles, 2) == -1);
+  Answer(tiles[1], 2);
+  CHECK(GetData(tiles, 2) == 42);
+  CHECK(Big(tiles[1]) == 0 && Big(tiles[1] + 8) == 0 && Big(tiles[1] + 24) == 0);
+
   CHECK(GuestSamples(0, 1, 1, 0) == 0.0);
   CHECK(GuestSamples(100, 1, 1, 0) == 100.0);
   CHECK(GuestSamples(400, 2, 2, 0) == 100.0);        // échelle de rendu 2
