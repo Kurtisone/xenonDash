@@ -166,6 +166,63 @@ static constexpr std::string_view TEXTURE_DIMENSIONS[] =
     "Cube" 
 };
 
+// GPR operand. Relative to the loop counter (bit 6 of an ALU source, *DestRelative, fetch *Am): r[n + aL], read through the
+// array declared at //@GPR_ARRAY. Dropped, the shader silently read or wrote r[n].
+static std::string Gpr(uint32_t reg, bool relative)
+{
+    return relative ? fmt::format("xeR[({} + aL) & 63]", reg) : fmt::format("r{}", reg);
+}
+
+// Whether the control flow can be written as nested blocks: no call, only forward conditional jumps, and every loop and jumped-over
+// range strictly inside or outside one another. Otherwise the shader runs as a pc machine.
+static bool isStructuredControlFlow(const std::vector<ControlFlowInstruction>& code)
+{
+    std::vector<std::pair<uint32_t, uint32_t>> loops, jumps;   // (start, end) and (jump, target)
+    std::vector<uint32_t> open;
+    for (uint32_t i = 0; i < code.size(); i++)
+    {
+        switch (code[i].opcode)
+        {
+        case ControlFlowOpcode::CondCall:
+        case ControlFlowOpcode::Return:
+            return false;
+        case ControlFlowOpcode::LoopStart:
+            open.push_back(i);
+            break;
+        case ControlFlowOpcode::LoopEnd:
+            if (open.empty())
+                return false;
+            loops.emplace_back(open.back(), i);
+            open.pop_back();
+            break;
+        case ControlFlowOpcode::CondJmp:
+        {
+            const auto& jump = code[i].condJmp;
+            if (jump.isUnconditional || jump.direction || jump.address <= i || jump.address >= code.size())
+                return false;
+            jumps.emplace_back(i, uint32_t(jump.address));
+            break;
+        }
+        }
+    }
+
+    for (const auto& [jump, target] : jumps)
+    {
+        for (const auto& [start, end] : loops)
+        {
+            if (!(target <= start || jump > end || (jump < start && target > end) || (jump > start && target <= end)))
+                return false;
+        }
+        for (const auto& [other, otherTarget] : jumps)
+        {
+            if (jump < other && other < target && target < otherTarget)
+                return false;
+        }
+    }
+
+    return open.empty();
+}
+
 static FetchDestinationSwizzle getDestSwizzle(uint32_t dstSwizzle, uint32_t index)
 {
     return FetchDestinationSwizzle((dstSwizzle >> (index * 3)) & 0x7);
@@ -181,7 +238,7 @@ void ShaderRecompiler::printDstSwizzle(uint32_t dstSwizzle, bool operand)
     }
 }
 
-void ShaderRecompiler::printDstSwizzle01(uint32_t dstRegister, uint32_t dstSwizzle)
+void ShaderRecompiler::printDstSwizzle01(const std::string& dstRegister, uint32_t dstSwizzle)
 {
     for (size_t i = 0; i < 4; i++)
     {
@@ -189,12 +246,12 @@ void ShaderRecompiler::printDstSwizzle01(uint32_t dstRegister, uint32_t dstSwizz
         if (swizzle == FetchDestinationSwizzle::Zero)
         {
             indent();
-            println("r{}.{} = 0.0;", dstRegister, SWIZZLES[i]);
+            println("{}.{} = 0.0;", dstRegister, SWIZZLES[i]);
         }
         else if (swizzle == FetchDestinationSwizzle::One)
         {
             indent();
-            println("r{}.{} = 1.0;", dstRegister, SWIZZLES[i]);
+            println("{}.{} = 1.0;", dstRegister, SWIZZLES[i]);
         }
     }
 }
@@ -211,8 +268,11 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         ++indentation;
     }
 
+    const std::string dst = Gpr(instr.dstRegister, instr.dstRegisterAam);
+    const std::string src = Gpr(instr.srcRegister, instr.srcRegisterAm);
+
     indent();
-    print("r{}.", instr.dstRegister);
+    print("{}.", dst);
     printDstSwizzle(instr.dstSwizzle, false);
 
     out += " = ";
@@ -223,13 +283,13 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     // constante et le microcode patché par D3D.
     if (auto indexed = indexedElements.find(address); indexed != indexedElements.end())
     {
-        const std::string index = !ngpuExt ? fmt::format("r{}.{}", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3])
+        const std::string index = !ngpuExt ? fmt::format("{}.{}", src, SWIZZLES[instr.srcSwizzle & 3])
             : instr.isMiniFetch ? std::string("xeFetchIndex")
-            : fmt::format("(xeFetchIndex = r{}.{})", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3]);
+            : fmt::format("(xeFetchIndex = {}.{})", src, SWIZZLES[instr.srcSwizzle & 3]);
         print("xeIndexedVertexFetch({}, {}, {}).", indexed->second, index, instr.isIndexRounded ? "true" : "false");
         printDstSwizzle(instr.dstSwizzle, true);
         out += ";\n";
-        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        printDstSwizzle01(dst, instr.dstSwizzle);
         if (instr.isPredicated)
         {
             --indentation;
@@ -254,15 +314,15 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         // Indice : celui du dernier vfetch complet, saisi a son execution (le mini-fetch reprend l'adresse calculee par le
         // materiel, meme si le registre source a ete reecrit depuis, p. ex. par le vfetch complet lui-meme).
         static const bool oldMini = getenv("XENOS_RECOMP_OLD_MINI") != nullptr;  // essai A/B (diagnostic)
-        const std::string index = oldMini ? fmt::format("r{}.{}", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3])
+        const std::string index = oldMini ? fmt::format("{}.{}", src, SWIZZLES[instr.srcSwizzle & 3])
             : instr.isMiniFetch ? std::string("xeFetchIndex")
-            : fmt::format("(xeFetchIndex = r{}.{})", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle & 3]);
+            : fmt::format("(xeFetchIndex = {}.{})", src, SWIZZLES[instr.srcSwizzle & 3]);
         print("xeRawVertexFetch({}, {}, {}, {}, {}, {}, {}, {}).", rawFetchSlot, index,
             instr.isIndexRounded ? "true" : "false", rawFetchStride, int32_t(instr.offset),
             uint32_t(instr.format), flags, int32_t(instr.expAdjust));
         printDstSwizzle(instr.dstSwizzle, true);
         out += ";\n";
-        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        printDstSwizzle01(dst, instr.dstSwizzle);
         if (instr.isPredicated)
         {
             --indentation;
@@ -277,7 +337,7 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         // renverrait une donnée indéfinie pour un élément inexistant — on écrit zéro au lieu de
         // déréférencer end() (assert inopérant en Release, SIGSEGV mesuré le 2026-11-21).
         out += "0.0;\n";
-        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        printDstSwizzle01(dst, instr.dstSwizzle);
         if (instr.isPredicated)
         {
             --indentation;
@@ -322,7 +382,7 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
 
     out += ";\n";
 
-    printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+    printDstSwizzle01(dst, instr.dstSwizzle);
 
     if (instr.isPredicated)
     {
@@ -334,6 +394,9 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
 
 void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicubic)
 {
+    const std::string dst = Gpr(instr.dstRegister, instr.dstRegisterAm);
+    const std::string src = Gpr(instr.srcRegister, instr.srcRegisterAm);
+
     // getCompTexLOD (GetTextureComputedLod) : niveau de detail calcule d'une coordonnee 2D, pixel shader seulement (derivees) ; Trials Fusion
     // (memoire virtuelle de textures, shaders vtpagerequest) en deduit le niveau de page demande : ignoree, la demande etait uniforme.
     // setTexLOD (SetTextureLod, 0012) : niveau choisi par le shader (registre, composante x de l'operande), lu par les fetchs suivants qui portent
@@ -346,7 +409,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
             println("if ({}p0)", instr.predCondition ? "" : "!");
         }
         indent();
-        println("texLod = r{}.{};", instr.srcRegister, SWIZZLES[instr.srcSwizzle & 0x3]);
+        println("texLod = {}.{};", src, SWIZZLES[instr.srcSwizzle & 0x3]);
         return;
     }
 
@@ -364,12 +427,12 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         }
         const char u = SWIZZLES[instr.srcSwizzle & 0x3], v = SWIZZLES[(instr.srcSwizzle >> 2) & 0x3];
         indent();
-        print("r{}.", instr.dstRegister);
+        print("{}.", dst);
         printDstSwizzle(instr.dstSwizzle, false);
-        print(" = float4(ddx_coarse(r{0}.{1}), ddy_coarse(r{0}.{1}), ddx_coarse(r{0}.{2}), ddy_coarse(r{0}.{2})).", instr.srcRegister, u, v);
+        print(" = float4(ddx_coarse({0}.{1}), ddy_coarse({0}.{1}), ddx_coarse({0}.{2}), ddy_coarse({0}.{2})).", src, u, v);
         printDstSwizzle(instr.dstSwizzle, true);
         out += ";\n";
-        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+        printDstSwizzle01(dst, instr.dstSwizzle);
         if (instr.isPredicated)
         {
             --indentation;
@@ -396,7 +459,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 
     auto printSrcRegister = [&](size_t componentCount)
         {
-            print("r{}.", instr.srcRegister);
+            print("{}.", src);
 
             for (size_t i = 0; i < componentCount; i++)
                 out += SWIZZLES[((instr.srcSwizzle >> (i * 2))) & 0x3];
@@ -441,7 +504,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 #endif
 
     indent();
-    print("r{}.", instr.dstRegister);
+    print("{}.", dst);
     printDstSwizzle(instr.dstSwizzle, false);
 
     out += " = ";
@@ -566,7 +629,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 
     out += ";\n";
 
-    printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+    printDstSwizzle01(dst, instr.dstSwizzle);
 
     if (instr.isPredicated)
     {
@@ -671,6 +734,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             bool select = true;
             bool negate = false;
             bool abs = false;
+            bool relativeTemp = false;
 
             switch (operand)
             {
@@ -718,6 +782,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 if (select)
                 {
                     abs = (reg & 0x80) != 0;
+                    relativeTemp = (reg & 0x40) != 0;
                     reg &= 0x3F;
                 }
                 else
@@ -732,9 +797,11 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
             if (select)
             {
-                regFormatted = fmt::format("r{}", reg);
+                regFormatted = Gpr(reg, relativeTemp);
 
-                if (operand >= SCALAR_0 && !instr.exportData && reg == instr.vectorDest)
+                // A relative register may be any of them, the vector destination included.
+                if (operand >= SCALAR_0 && !instr.exportData &&
+                    (reg == instr.vectorDest || relativeTemp || instr.vectorDestRelative))
                 {
                     const bool first = operand == SCALAR_0 || operand == SCALAR_CONSTANT_0;
                     scalarReadsVectorResult |= ((vectorLanes >> (first ? ((swizzle >> 6) + 3) & 0x3 : swizzle & 0x3)) & 0x1) != 0;
@@ -918,6 +985,11 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         {
             switch (ExportRegister(instr.vectorDest))
             {
+            case ExportRegister::VSPointSizeEdgeFlagKillVertex:
+                exportRegister = "xeVertexExport";
+                writesVertexExport = true;
+                break;
+
             case ExportRegister::VSPosition:
                 exportRegister = "oPos";
 
@@ -947,19 +1019,20 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     // prédiqué, ouvert en tête de fonction, doit être refermé.
                     std::fprintf(stderr, "XenosRecomp : export vers l'interpolateur %u non déclaré, instruction ignorée\n",
                         instr.vectorDest);
-                    if (instr.isPredicated)
-                    {
-                        --indentation;
-                        indent();
-                        out += "}\n";
-                    }
-                    return;
+                    break;   // written to xeDiscard: the predicate, a0 and kills of the pair still apply
                 }
                 exportRegister = findResult->second;
                 break;
             }
             }
         }
+    }
+
+    // An export without a host output goes to a scratch register: it used to overwrite the GPR of the same number.
+    if (instr.exportData && exportRegister.empty())
+    {
+        exportRegister = "xeDiscard";
+        usesDiscard = true;
     }
 
     if (instr.vectorOpcode >= AluVectorOpcode::SetpEqPush && instr.vectorOpcode <= AluVectorOpcode::SetpGePush)
@@ -980,7 +1053,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
     if (vectorLanes != 0)
     {
-        vectorRegister = exportRegister.empty() ? fmt::format("r{}", instr.vectorDest) : std::string(exportRegister);
+        vectorRegister = exportRegister.empty() ? Gpr(instr.vectorDest, instr.vectorDestRelative) : std::string(exportRegister);
         vectorComponents = ".";
         for (size_t i = 0; i < 4; i++)
         {
@@ -1373,7 +1446,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         }
         else
         {
-            print("r{}.", instr.scalarDest);
+            print("{}.", Gpr(instr.scalarDest, instr.scalarDestRelative));
         }
 
         for (size_t i = 0; i < 4; i++)
@@ -1936,9 +2009,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     uint32_t value;
                     struct
                     {
-                        int8_t x;
-                        int8_t y;
-                        int8_t z;
+                        uint8_t x;   // count
+                        uint8_t y;   // start
+                        int8_t z;    // step
                         int8_t w;
                     };
                 };
@@ -1967,7 +2040,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         for (int n = first; n < first + 16; n++)
         {
             if (!int4Definitions.count(n))
-                println("\tint4 i{} = int4(vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {}) & 0xFF, 0, 0, 0);", n, table + (n - first) * 4);
+            {
+                // Count (bits 0-7), start of aL (8-15), signed step (16-23).
+                println("\tuint xeLoopBits{} = vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {});", n, table + (n - first) * 4);
+                println("\tint4 i{0} = int4(xeLoopBits{0} & 0xFF, (xeLoopBits{0} >> 8) & 0xFF, asint(xeLoopBits{0} << 8) >> 24, 0);", n);
+            }
         }
         out += "#endif\n";
     }
@@ -2058,11 +2135,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             }
         }
     }
+    out += "//@GPR_ARRAY\n";
 
     out += "\tint a0 = 0;\n";
     out += "\tint aL = 0;\n";
     if (memExportExt)
         out += "//@MEMORY_EXPORT_DECLARATIONS\n";
+    out += "//@EXPORT_DECLARATIONS\n";
     out += "\tbool p0 = false;\n";
     out += "\tfloat ps = 0.0;\n";
     if (ngpuExt)
@@ -2092,7 +2171,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     auto controlFlowCode = code;
     uint32_t instrAddress = 0;
     uint32_t instrSize = shader->size / 12 * 12;
-    bool simpleControlFlow = true;
+    std::vector<ControlFlowInstruction> controlFlowList;
 
     while (instrAddress < instrSize)
     {
@@ -2129,15 +2208,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 break;
 
             case ControlFlowOpcode::CondJmp:
-            {
-                if (cfInstr.condJmp.isUnconditional || cfInstr.condJmp.direction)
-                    simpleControlFlow = false;
-                else
-                    ++ifEndLabels[cfInstr.condJmp.address];
-
+                ++ifEndLabels[cfInstr.condJmp.address];
                 break;
             }
-            }
+            controlFlowList.push_back(cfInstr);
 
             if (address != 0)
                 instrSize = std::min<uint32_t>(instrSize, address * 12);
@@ -2157,6 +2231,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         instrAddress += 12;
     }
 
+    const bool simpleControlFlow = isStructuredControlFlow(controlFlowList);
+    std::vector<uint32_t> openLoops;
+
     if (simpleControlFlow)
     {
         out += '\n';
@@ -2164,7 +2241,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     }
     else
     {
-        out += "\n\tuint pc = 0;\n";
+        // Loop and call stacks of the console, four deep each.
+        out += "\n\tint xeLoopAL[4] = { 0, 0, 0, 0 };\n\tint xeLoopLeft[4] = { 0, 0, 0, 0 };\n\tuint xeLoopDepth = 0;\n";
+        out += "\tuint xeReturn[4] = { 0, 0, 0, 0 };\n\tuint xeCallDepth = 0;\n";
+        out += "\tuint pc = 0;\n";
         out += "\twhile (true)\n";
         out += "\t{\n";
         out += "\t\tswitch (pc)\n";
@@ -2318,22 +2398,42 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 break;
 
             case ControlFlowOpcode::LoopStart:
+            {
+                // aL starts at the loop constant's start (kept from the outer loop with `repeat`) and moves by its step.
+                const uint32_t loop = cfInstr.loopStart.loopId;
                 if (simpleControlFlow)
                 {
+                    openLoops.push_back(pc);
+                    indent();
+                    out += "{\n";
+                    ++indentation;
+                    indent();
+                    println("int xeOuterLoop{} = aL;", pc);
+                    if (!cfInstr.loopStart.isRepeat)
+                    {
+                        indent();
+                        println("aL = i{}.y;", loop);
+                    }
                     indent();
                 #ifdef UNLEASHED_RECOMP
                     print("[unroll] ");
                 #endif
-                    println("for (aL = 0; aL < i{}.x; aL++)", uint32_t(cfInstr.loopStart.loopId));
+                    println("for (int xeLoop{0} = 0; xeLoop{0} < i{1}.x; ++xeLoop{0}, aL += i{1}.z)", pc, loop);
                     indent();
                     out += "{\n";
                     ++indentation;
                 }
-                else 
+                else
                 {
-                    out += "\t\t\taL = 0;\n";
+                    println("\t\t\tif (i{}.x == 0)\n\t\t\t{{\n\t\t\t\tpc = {};\n\t\t\t\tcontinue;\n\t\t\t}}", loop, uint32_t(cfInstr.loopStart.address));
+                    out += "\t\t\txeLoopAL[xeLoopDepth & 3] = aL;\n";
+                    println("\t\t\txeLoopLeft[xeLoopDepth & 3] = i{}.x;", loop);
+                    out += "\t\t\t++xeLoopDepth;\n";
+                    if (!cfInstr.loopStart.isRepeat)
+                        println("\t\t\taL = i{}.y;", loop);
                 }
                 break;
+            }
 
             case ControlFlowOpcode::LoopEnd:
                 if (simpleControlFlow)
@@ -2348,17 +2448,39 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     --indentation;
                     indent();
                     out += "}\n";
+                    indent();
+                    println("aL = xeOuterLoop{};", openLoops.back());
+                    openLoops.pop_back();
+                    --indentation;
+                    indent();
+                    out += "}\n";
                 }
                 else
                 {
-                    out += "\t\t\t++aL;\n";
-                    println("\t\t\tif (aL < i{}.x{})", uint32_t(cfInstr.loopEnd.loopId),
+                    println("\t\t\tif (--xeLoopLeft[(xeLoopDepth - 1) & 3] > 0{})",
                         !cfInstr.loopEnd.isPredicatedBreak ? "" : cfInstr.loopEnd.condition ? " && !p0" : " && p0");
                     out += "\t\t\t{\n";
+                    println("\t\t\t\taL += i{}.z;", uint32_t(cfInstr.loopEnd.loopId));
                     println("\t\t\t\tpc = {};", uint32_t(cfInstr.loopEnd.address));
                     out += "\t\t\t\tcontinue;\n";
                     out += "\t\t\t}\n";
+                    out += "\t\t\taL = xeLoopAL[--xeLoopDepth & 3];\n";
                 }
+                break;
+
+            case ControlFlowOpcode::CondCall:
+                if (cfInstr.condCall.isUnconditional)
+                    out += "\t\t\t{\n";
+                else if (cfInstr.condCall.isPredicated)
+                    println("\t\t\tif ({}p0)\n\t\t\t{{", cfInstr.condCall.condition ? "" : "!");
+                else
+                    println("\t\t\tif ({})\n\t\t\t{{", boolTest(cfInstr.condCall.boolAddress, cfInstr.condCall.condition));
+                println("\t\t\t\txeReturn[xeCallDepth & 3] = {};\n\t\t\t\t++xeCallDepth;", pc);
+                println("\t\t\t\tpc = {};\n\t\t\t\tcontinue;\n\t\t\t}}", uint32_t(cfInstr.condCall.address));
+                break;
+
+            case ControlFlowOpcode::Return:
+                out += "\t\t\tif (xeCallDepth != 0)\n\t\t\t{\n\t\t\t\tpc = xeReturn[--xeCallDepth & 3];\n\t\t\t\tcontinue;\n\t\t\t}\n";
                 break;
 
             case ControlFlowOpcode::CondJmp:
@@ -2525,6 +2647,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 else
                 {
                     out += "\n#ifdef __spirv__\n\txeClipDistances(oPos, oClip0, oClip1);\n#endif\n";
+                    out += "//@VERTEX_KILL\n";
                 #ifdef UNLEASHED_RECOMP
                     if (!hasMtxProjection)
                 #endif
@@ -2586,6 +2709,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     out += "}";
 
+    const bool relativeGpr = out.find("xeR[") != std::string::npos;
+
     // Shaders without memory export carry none of it.
     const auto replaceAll = [&](const std::string& marker, const std::string& text)
     {
@@ -2594,4 +2719,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     };
     replaceAll("//@MEMORY_EXPORT_DECLARATIONS", usesMemoryExport ? "\tfloat4 eA = 0.0;\n\tfloat4 eM0 = 0.0, eM1 = 0.0, eM2 = 0.0, eM3 = 0.0, eM4 = 0.0;\n\tuint eMw = 0;" : "");
     replaceAll("//@MEMORY_EXPORT_STORE", usesMemoryExport ? "if (eMw != 0) { memExport(eA, eM0, eM1, eM2, eM3, eM4, eMw); eMw = 0; }" : "");
+
+    std::string declarations;
+    if (writesVertexExport)
+        declarations += "\tfloat4 xeVertexExport = 0.0;\n";   // x: point size, y: edge flag, z: kill vertex
+    if (usesDiscard)
+        declarations += "\tfloat4 xeDiscard = 0.0;\n";
+    replaceAll("//@EXPORT_DECLARATIONS\n", declarations);
+    // Kill vertex (any bit of z but the sign): the primitive is dropped by a NaN position (PA_CL_CLIP_CNTL.VTX_KILL_OR).
+    replaceAll("//@VERTEX_KILL\n", writesVertexExport ? "\tif ((asuint(xeVertexExport.z) & 0x7FFFFFFF) != 0)\n\t\toPos.w = asfloat(0x7FC00000u);\n" : "");
+
+    std::string gprArray;
+    if (relativeGpr)
+    {
+        gprArray = "\tfloat4 xeR[64] = { r0";
+        for (int i = 1; i < 64; i++)
+            gprArray += fmt::format(", r{}", i);
+        gprArray += " };\n";
+        for (int i = 0; i < 64; i++)
+            gprArray += fmt::format("#define r{0} xeR[{0}]\n", i);
+        out += '\n';
+        for (int i = 0; i < 64; i++)
+            out += fmt::format("#undef r{}\n", i);
+    }
+    replaceAll("//@GPR_ARRAY\n", gprArray);
 }

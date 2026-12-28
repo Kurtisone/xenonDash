@@ -2,7 +2,9 @@
 instructions (HLSL produit, accepté par dxc), conteneurs malformés écartés avec une cause lisible, sortie impossible à écrire signalée.
 Ignoré sans binaire construit."""
 import os
+import re
 import resource
+import shutil
 import signal
 import struct
 import subprocess
@@ -18,6 +20,42 @@ LIB = os.path.join(XR_DIR, "thirdparty", "dxc-bin", "lib", "x64")
 ENV = dict(os.environ, LD_LIBRARY_PATH=LIB + ":" + os.environ.get("LD_LIBRARY_PATH", ""))
 
 EXEC, EXEC_END, COND_EXEC, PRED_CLEAN_END = 1, 2, 3, 14
+LOOP_START, LOOP_END, COND_CALL, RETURN, COND_JMP = 7, 8, 9, 10, 11
+CLANG = shutil.which("clang++")
+
+# Ce que le corps d'un pixel shader emploie, en C++ : c[n] indexée vaut n.
+PREAMBULE = """#include <cstdio>
+#include <cstdlib>
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float4 __attribute__((ext_vector_type(4)));
+typedef int int4 __attribute__((ext_vector_type(4)));
+typedef unsigned uint;
+struct CubeMapData { int unused; };
+float4 iPos, iColor0, iColor1;
+""" + "".join(f"float4 iTexCoord{n};\n" for n in range(16)) + "".join(f"int4 i{n};\n" for n in range(16, 32)) + """bool iFace;
+float2 g_PixelScale;
+uint g_Booleans;
+float g_AlphaThreshold;
+static float4 xr_crel(int n) { float4 v = float(n); return v; }
+static float4 xeStoreColor(float4 c) { return c; }
+static void xeAlphaTest(float, float) {}
+static uint g_SpecConstants() { return 0; }
+static float4 max(float4 a, float4 b) { return __builtin_elementwise_max(a, b); }
+#define SPEC_CONSTANT_ALPHA_TEST 1u
+"""
+# Arguments : g_Booleans puis (tours, départ, pas) de i16, i17...
+PRINCIPALE = """
+int main(int argc, char** argv)
+{
+    g_Booleans = strtoul(argv[1], nullptr, 0);
+    int4* boucles[] = { &i16, &i17, &i18, &i19 };
+    for (int n = 0; n < (argc - 2) / 3; n++)
+        *boucles[n] = int4{ atoi(argv[2 + 3 * n]), atoi(argv[3 + 3 * n]), atoi(argv[4 + 3 * n]), 0 };
+    float4 oC0 = 0.0f;
+    shader(oC0);
+    printf("%g", oC0.x);
+}
+"""
 ADD, MAX, SETP_EQ_PUSH, KILL_GT, MAXA = 0, 2, 20, 25, 29
 RCP, RETAIN_PREV = 19, 50
 
@@ -26,10 +64,11 @@ def cf(op, adresse, nombre, booleen=0, condition=0):
     return adresse | nombre << 12 | booleen << 34 | condition << 42 | op << 44
 
 
-def alu(op=MAX, dest=0, masque=0, src=(1, 1, 0), constantes=0, scalaire=RETAIN_PREV, dest_s=0, masque_s=0, export=0, relatif=0):
-    """`src` : registres 1 à 3 ; `constantes` : bits 1 et 2 = la source 1 ou 2 est une constante ; `relatif` : idem, indexée par a0."""
+def alu(op=MAX, dest=0, masque=0, src=(1, 1, 0), constantes=0, scalaire=RETAIN_PREV, dest_s=0, masque_s=0, export=0, relatif=0, boucle=0):
+    """`src` : registres 1 à 3 ; `constantes` : bits 1 et 2 = la source 1 ou 2 est une constante ; `relatif` : idem, indexée par a0
+    (par aL avec `boucle`). Registre relatif à aL : +0x40 sur `src` ou `dest`."""
     m0 = dest | dest_s << 8 | export << 15 | masque << 16 | masque_s << 20 | scalaire << 26
-    m1 = (relatif != 0) << 29 | (relatif >> 1 & 1) << 30 | (relatif & 1) << 31
+    m1 = (relatif != 0 and not boucle) << 29 | (relatif >> 1 & 1) << 30 | (relatif & 1) << 31
     selection = 1 << 29 | (not constantes >> 1 & 1) << 30 | (not constantes & 1) << 31
     return m0, m1, src[2] | src[1] << 8 | src[0] << 16 | op << 24 | selection
 
@@ -74,7 +113,32 @@ def conteneur_sommets(controle, instructions, elements):
     return struct.pack(">9I", 0x102A1101, 0x24 + len(shader), len(ucode), 0, 0, 0, 0x24, 0, 0) + shader + ucode
 
 
+def boucle(saut, constante, reprise=0):
+    return saut | reprise << 13 | constante << 16 | LOOP_START << 44
+
+
+def fin_boucle(corps, constante, rupture=0, condition=0):
+    return corps | constante << 16 | rupture << 21 | condition << 42 | LOOP_END << 44
+
+
+def saut(adresse, booleen=None, condition=1, appel=False):
+    """Saut ou appel vers l'instruction de contrôle `adresse` : inconditionnel, ou selon un booléen."""
+    op = COND_CALL if appel else COND_JMP
+    if booleen is None:
+        return adresse | 1 << 13 | op << 44
+    return adresse | booleen << 34 | condition << 42 | op << 44
+
+
+def programme(controle, instructions):
+    """Pixel shader : les adresses des blocs exec comptent à partir de la première instruction ALU."""
+    base = (len(controle) + 1) // 2
+    return conteneur([c + base if c >> 44 in (EXEC, EXEC_END) else c for c in controle], instructions)
+
+
 SORTIE = alu(MAX, masque=0xF, export=1)    # oC0 = r1
+RENDRE_R0 = alu(MAX, masque=0xF, export=1, src=(0, 0, 0))
+# r0 += c[aL] (vaut aL dans le banc d'exécution).
+AJOUTER_AL = alu(ADD, 0, 0xF, (0, 0, 0), constantes=2, relatif=1, boucle=1)
 
 
 @unittest.skipUnless(os.path.isfile(XR), "XenosRecomp non construit (tools/build_xenosrecomp.sh)")
@@ -102,12 +166,26 @@ class Traducteur(unittest.TestCase):
                 texte = f.read()
         return r, texte
 
-    def corps(self, contenu, env=None):
+    def executer(self, contenu, boucles=(), booleens=0):
+        """oC0.x du pixel shader traduit, exécuté en C++ ; le HLSL est d'abord soumis à dxc."""
+        self.corps(contenu)
+        with open(os.path.join(self.t, "out.hlsl"), encoding="utf-8") as f:
+            corps = f.read().rsplit("out float4 oC0 : SV_Target0)", 1)[1]
+        source = PREAMBULE + "void shader(float4& oC0)" + re.sub(r"\[(branch|loop|unroll)\]", "", corps) + PRINCIPALE
+        cpp, binaire = os.path.join(self.t, "s.cpp"), os.path.join(self.t, "s")
+        with open(cpp, "w", encoding="utf-8") as f:
+            f.write(source)
+        c = subprocess.run([CLANG, "-std=c++20", "-w", cpp, "-o", binaire], capture_output=True, text=True, timeout=60)
+        self.assertEqual(c.returncode, 0, c.stderr[:2000])
+        valeurs = [str(v) for b in boucles for v in b]
+        return float(subprocess.run([binaire, str(booleens)] + valeurs, capture_output=True, text=True, timeout=10, check=True).stdout)
+
+    def corps(self, contenu, env=None, profil="ps_6_0"):
         """Corps de la fonction principale, une fois dxc satisfait."""
         r, texte = self.lancer(contenu, "out.hlsl", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         if os.path.isfile(DXC):
-            d = subprocess.run([DXC, "-T", "ps_6_0", "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
+            d = subprocess.run([DXC, "-T", profil, "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
                                 os.path.join(self.t, "out.hlsl"), "-Fo", os.path.join(self.t, "out.spv")],
                                capture_output=True, text=True, env=ENV, timeout=60)
             self.assertEqual(d.returncode, 0, d.stderr[:2000])
@@ -120,7 +198,81 @@ class Traducteur(unittest.TestCase):
             self.assertNotEqual(trouve, -1, f"« {m} » absent (ou avant le précédent) dans :\n{texte}")
             position = trouve + len(m)
 
+    # ---- flux de contrôle, exécuté ----
+    def boucles_imbriquees(self, avant=(), reprise=0):
+        """2 boucles : r0 += aL dans l'intérieure (i17), puis une fois par tour de l'extérieure (i16)."""
+        n = len(avant)
+        return programme(list(avant) + [boucle(n + 6, 16), boucle(n + 4, 17, reprise), cf(EXEC, 0, 1), fin_boucle(n + 2, 17),
+                                        cf(EXEC, 1, 1), fin_boucle(n + 1, 16), cf(EXEC_END, 2, 1)], [AJOUTER_AL, AJOUTER_AL, RENDRE_R0])
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_boucle_depart_et_pas(self):
+        """aL vaut départ + tour x pas ; 0 tour saute la boucle."""
+        p = programme([boucle(3, 16), cf(EXEC, 0, 1), fin_boucle(1, 16), cf(EXEC_END, 1, 1)], [AJOUTER_AL, RENDRE_R0])
+        self.assertEqual(self.executer(p, [(4, 10, 3)]), 10 + 13 + 16 + 19)
+        self.assertEqual(self.executer(p, [(3, 20, -2)]), 20 + 18 + 16)
+        self.assertEqual(self.executer(p, [(0, 7, 1)]), 0)
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_boucles_imbriquees(self):
+        """La boucle intérieure rend son aL à l'extérieure ; `repeat` la fait partir de celui-ci. Blocs imbriqués ou machine à pc."""
+        for avant in ((), (saut(1),)):   # le saut inconditionnel impose la machine à pc
+            self.assertEqual(self.executer(self.boucles_imbriquees(avant), [(3, 10, 5), (2, 0, 1)]), 3 * 1 + (10 + 15 + 20))
+            self.assertEqual(self.executer(self.boucles_imbriquees(avant, reprise=1), [(3, 10, 5), (2, 99, 1)]),
+                             (10 + 11) + (15 + 16) + (20 + 21) + (10 + 15 + 20))
+            self.assertEqual(self.executer(self.boucles_imbriquees(avant), [(3, 10, 5), (0, 0, 1)]), 10 + 15 + 20)
+            self.assertEqual(("uint pc" in self.corps(self.boucles_imbriquees(avant))), bool(avant))
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_rupture_de_boucle(self):
+        """Fin de boucle prédiquée (p0 faux au départ) : sortie quand p0 vaut la condition."""
+        for condition, attendu in ((0, 10), (1, 10 + 11 + 12)):
+            for avant in ((), (saut(1),)):
+                n = len(avant)
+                p = programme(list(avant) + [boucle(n + 3, 16), cf(EXEC, 0, 1), fin_boucle(n + 1, 16, 1, condition), cf(EXEC_END, 1, 1)],
+                              [AJOUTER_AL, RENDRE_R0])
+                self.assertEqual(self.executer(p, [(3, 10, 1)]), attendu)
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_saut_hors_d_une_boucle(self):
+        """Un saut avant qui traverse une fin de boucle ne s'écrit pas en blocs : machine à pc."""
+        p = programme([boucle(4, 16), cf(EXEC, 0, 1), saut(4, booleen=128), fin_boucle(1, 16), cf(EXEC_END, 1, 1)],
+                      [AJOUTER_AL, RENDRE_R0])
+        self.assertIn("uint pc", self.corps(p))
+        self.assertEqual(self.executer(p, [(3, 10, 1)], booleens=1 << 16), 10)
+        self.assertEqual(self.executer(p, [(3, 10, 1)]), 10 + 11 + 12)
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_appel_et_retour(self):
+        """ccall empile l'instruction suivante, return y revient ; return hors sous-programme ne fait rien."""
+        p = programme([boucle(4, 16), saut(5, appel=True), saut(5, booleen=129, appel=True), fin_boucle(1, 16), cf(EXEC_END, 1, 1),
+                       cf(EXEC, 0, 1), RETURN << 44], [AJOUTER_AL, RENDRE_R0])
+        self.assertEqual(self.executer(p, [(3, 10, 1)]), 10 + 11 + 12)
+        self.assertEqual(self.executer(p, [(3, 10, 1)], booleens=1 << 17), 2 * (10 + 11 + 12))
+        seul = programme([RETURN << 44, cf(EXEC, 0, 1), cf(EXEC_END, 1, 1)], [alu(ADD, 0, 0xF, (0, 7, 0), constantes=2, relatif=1, boucle=1), RENDRE_R0])
+        self.assertEqual(self.executer(seul), 7)
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_registre_relatif(self):
+        """r[aL + n] en destination et en source (ignoré, c'était r[n])."""
+        ecrire = alu(ADD, 0x40 | 10, 0xF, (2, 0, 0), constantes=2, relatif=1, boucle=1)     # r[aL+10] = c[aL]
+        lire = alu(ADD, 0, 0xF, (0, 0x40 | 10, 0))                                          # r0 += r[aL+10]
+        p = programme([boucle(3, 16), cf(EXEC, 0, 2), fin_boucle(1, 16), cf(EXEC_END, 2, 1)], [ecrire, lire, RENDRE_R0])
+        self.assertEqual(self.executer(p, [(4, 1, 2)]), 1 + 3 + 5 + 7)
+
     # ---- sens des instructions ----
+    def test_export_non_declare(self):
+        """Un export sans sortie hôte n'écrase pas le registre de même numéro."""
+        c = self.corps(conteneur([cf(EXEC_END, 1, 2)], [alu(MAX, 40, 0xF, export=1), SORTIE]))
+        self.assertIn("xeDiscard.xyzw = ", c)
+        self.assertNotIn("r40.xyzw =", c)
+
+    def test_sommet_supprime(self):
+        """Export 63 : un bit de z autre que le signe supprime la primitive (position NaN)."""
+        p = conteneur_sommets([cf(EXEC_END, 1, 1)], [alu(MAX, 63, 0b0101, export=1)], [])
+        c = self.corps(p, profil="vs_6_0")
+        self.assertOrdre(c, "xeVertexExport.xz = ", "if ((asuint(xeVertexExport.z) & 0x7FFFFFFF) != 0)", "oPos.w = asfloat(0x7FC00000u);")
+
     def test_paire_simultanee(self):
         """Les deux moitiés d'une instruction lisent leurs sources avant que l'une ou l'autre écrive : rcp lit l'ancien r0."""
         c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(ADD, 0, 0xF, (1, 2, 0), scalaire=RCP, dest_s=3, masque_s=1)]))

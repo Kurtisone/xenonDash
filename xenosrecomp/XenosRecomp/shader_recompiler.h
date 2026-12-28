@@ -30,6 +30,8 @@ struct ShaderRecompiler : StringBuffer
     std::string invalidReason;   // cause lisible de `invalid`
     bool invalid = false;   // conteneur incohérent (table de définitions hors bornes) : le shader est écarté par l'appelant
     bool usesMemoryExport = false;
+    bool writesVertexExport = false;
+    bool usesDiscard = false;
     bool memExportExt = false;  // export memoire (eA/eM) : rendu natif des Dashboards (XENOS_RECOMP_NGPU)
     bool ngpuExt = false;       // XENOS_RECOMP_NGPU : constantes partagees de ngpu_core (export memoire, transformation VTE)
     const uint8_t* constantTableData = nullptr;
@@ -62,7 +64,7 @@ struct ShaderRecompiler : StringBuffer
     }
 
     void printDstSwizzle(uint32_t dstSwizzle, bool operand);
-    void printDstSwizzle01(uint32_t dstRegister, uint32_t dstSwizzle);
+    void printDstSwizzle01(const std::string& dstRegister, uint32_t dstSwizzle);
 
     void recompile(const VertexFetchInstruction& instr, uint32_t address);
     void recompile(const TextureFetchInstruction& instr, bool bicubic);
