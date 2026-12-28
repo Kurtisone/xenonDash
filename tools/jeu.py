@@ -957,7 +957,7 @@ def propre_au_shader(texte):
             if not re.search(r"Texture(3D|Cube)Descriptor|SamplerDescriptor|^xr_c\d+$", n)]
     corps = texte[max(0, texte.rfind("\nvoid main(") + 1):]
     bruit = re.compile(r"^\t(out float4 o\w+ : \w+,|in float4 i(TexCoord|Color)\d+ : \w+,|o\w+ = 0\.0;|(float4 )?r\d+ = 0\.0;|int4 i\d+ = int4\(vk::Raw.*"
-                       r"|(int|bool|float|CubeMapData) (a0|aL|p0|ps|xeFetchIndex|texLod|cubeMapData) = .*)$|^#|^,$")
+                       r"|(int|bool|float|float3|CubeMapData) (a0|aL|p0|ps|xeFetchIndex|texLod|xeGradH|xeGradV|cubeMapData) = .*)$|^#|^,$")
     return ("constantes : " + " ".join(noms) + "\n" if noms else "") + "\n".join(l for l in corps.splitlines() if l.strip() and not bruit.match(l))
 
 

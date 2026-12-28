@@ -413,6 +413,20 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         return;
     }
 
+    // setGradientsH / setGradientsV : derivees lues par les fetchs suivants qui portent useRegGradients.
+    if (ngpuExt && (instr.opcode == FetchOpcode::SetTextureGradientsHorz || instr.opcode == FetchOpcode::SetTextureGradientsVert))
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+        }
+        indent();
+        println("{} = {}.{}{}{};", instr.opcode == FetchOpcode::SetTextureGradientsHorz ? "xeGradH" : "xeGradV", src,
+            SWIZZLES[instr.srcSwizzle & 0x3], SWIZZLES[(instr.srcSwizzle >> 2) & 0x3], SWIZZLES[(instr.srcSwizzle >> 4) & 0x3]);
+        return;
+    }
+
     // getGradients : derivees ecran de la source, (ddx u, ddy u, ddx v, ddy v) comme le traducteur de reference ; aucune texture lue.
     // Supprimee, la destination gardait son ancienne valeur (Kinect Adventures! : 37 pixel shaders).
     if (ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureGradients)
@@ -442,10 +456,37 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         return;
     }
 
-    const bool computedLod = ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureComputedLod &&
-        (instr.dimension == TextureDimension::Texture1D || instr.dimension == TextureDimension::Texture2D);
-    if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights && !computedLod)
+    const bool computedLod = ngpuExt && isPixelShader && instr.opcode == FetchOpcode::GetTextureComputedLod;
+    // getBCF : un cube n'a pas de bord.
+    const bool borderFraction = ngpuExt && instr.opcode == FetchOpcode::GetTextureBorderColorFrac;
+    if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights && !computedLod && !borderFraction)
         return;
+
+    if (borderFraction && instr.dimension == TextureDimension::TextureCube)
+    {
+        if (instr.isPredicated)
+        {
+            indent();
+            println("if ({}p0)", instr.predCondition ? "" : "!");
+            indent();
+            out += "{\n";
+            ++indentation;
+        }
+        indent();
+        print("{}.", dst);
+        printDstSwizzle(instr.dstSwizzle, false);
+        out += " = float4(0.0, 0.0, 0.0, 0.0).";
+        printDstSwizzle(instr.dstSwizzle, true);
+        out += ";\n";
+        printDstSwizzle01(dst, instr.dstSwizzle);
+        if (instr.isPredicated)
+        {
+            --indentation;
+            indent();
+            out += "}\n";
+        }
+        return;
+    }
 
     if (instr.isPredicated)
     {
@@ -530,6 +571,11 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         out += "getLod";
         break;
     }
+    case FetchOpcode::GetTextureBorderColorFrac:
+    {
+        out += "getBCF";
+        break;
+    }
     }
 
     std::string_view dimension;
@@ -544,7 +590,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         // qu'une image hôte, repliée par le rendu natif en plusieurs rangées (dashnui).
         dimension = "2D";
         componentCount = 2;
-        if (instr.opcode == FetchOpcode::TextureFetch)
+        if (instr.opcode == FetchOpcode::TextureFetch || borderFraction)
             out += "1D";
         break;
     case TextureDimension::Texture2D:
@@ -561,32 +607,38 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         break;
     }
 
-    if (instr.dimension != TextureDimension::Texture1D || instr.opcode != FetchOpcode::TextureFetch)
+    if (instr.dimension != TextureDimension::Texture1D || (instr.opcode != FetchOpcode::TextureFetch && !borderFraction))
         out += dimension;
 
-    // Coordonnees en texels (UnnormalizedTextureCoords) : rendu natif ngpu en 1D/2D/3D (dashnui : indices de texel).
-    const bool denormalized = instr.opcode == FetchOpcode::TextureFetch && instr.texCoordDenorm &&
-        ngpuExt && instr.dimension != TextureDimension::TextureCube;
-    // Niveau lu (2D), comme le traducteur de reference : niveau des derivees seulement si le fetch le demande (useCompLod, pixel shader),
-    // plus `texLod` de setTexLOD (useRegLod), plus le biais de l'instruction (lodBias, 1/16 de niveau ; celui de la fetch constant est
-    // applique par l'echantillonneur hote). Ignores : reflets et lueurs lus au mauvais mip, texel flou la ou le niveau 0 est demande.
-    const bool tex2D = ngpuExt && instr.opcode == FetchOpcode::TextureFetch && instr.dimension == TextureDimension::Texture2D;
-    const bool derivativeLod = isPixelShader && instr.useCompLod;
-    const bool explicitLod = tex2D && !derivativeLod && instr.useRegLod;   // un niveau au-dela du dernier lit zero (tfetch2DLod)
-    const bool fixedLod = tex2D && !derivativeLod && !instr.useRegLod && (isPixelShader || instr.lodBias != 0);
-    const bool biasedLod = tex2D && derivativeLod && (instr.useRegLod || instr.lodBias != 0);
+    // Coordonnees en texels (UnnormalizedTextureCoords) : rendu natif ngpu (dashnui : indices de texel) ; un cube se lit en (s, t, face).
+    const bool textureFetch = instr.opcode == FetchOpcode::TextureFetch;
+    const bool cube = instr.dimension == TextureDimension::TextureCube;
+    const bool denormalized = instr.texCoordDenorm && ngpuExt && !cube;
+    // Niveau lu, comme le traducteur de reference : niveau des derivees seulement si le fetch le demande (useCompLod) : celles de l'ecran (pixel
+    // shader) ou celles du shader (useRegGradients, les deux etapes) ; plus `texLod` de setTexLOD (useRegLod), plus le biais de l'instruction
+    // (lodBias, 1/16 de niveau ; celui de la fetch constant est applique par l'echantillonneur hote). Ignores : reflets et lueurs lus au mauvais
+    // mip, texel flou la ou le niveau 0 est demande.
+    const bool nativeFetch = ngpuExt && textureFetch;
+    const bool gradientLod = nativeFetch && instr.useCompLod && instr.useRegGradients;
+    const bool derivativeLod = isPixelShader && instr.useCompLod && !instr.useRegGradients;
+    const bool explicitLod = nativeFetch && !gradientLod && !derivativeLod && instr.useRegLod;
+    const bool fixedLod = nativeFetch && !gradientLod && !derivativeLod && !instr.useRegLod && (isPixelShader || instr.lodBias != 0);
+    const bool biasedLod = nativeFetch && derivativeLod && (instr.useRegLod || instr.lodBias != 0);
     // Filtre point impose par l'instruction (mag et min a 0 ; 3 = celui de la fetch constant) : l'echantillonneur hote suit la fetch
     // constant, la coordonnee est donc ramenee au centre du texel (cartes d'ombres et profondeurs, sinon melangees).
-    const bool pointFetch = tex2D && !explicitLod && !biasedLod && instr.lodBias == 0 && instr.magFilter == 0 && instr.minFilter == 0;
-    if (explicitLod)
-        out += "Lod";
+    const bool pointFetch = nativeFetch && instr.dimension == TextureDimension::Texture2D && !gradientLod && !explicitLod && !biasedLod &&
+        instr.lodBias == 0 && instr.magFilter == 0 && instr.minFilter == 0;
+    if (gradientLod)
+        out += "Grad";
+    else if (explicitLod)   // en 2D, un niveau au-dela du dernier lit zero (tfetch2DLod)
+        out += instr.dimension == TextureDimension::Texture2D ? "Lod" : "Level";
     else if (biasedLod)
         out += "Bias";
     else if (pointFetch)
         out += "Point";
     else if (fixedLod)
         out += "Level";
-    else if (denormalized)
+    else if (denormalized && textureFetch)
         out += "Denorm";
 
 #ifdef UNLEASHED_RECOMP
@@ -597,31 +649,30 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     print("({0}_Texture{1}DescriptorIndex, {0}_SamplerDescriptorIndex, ", constNamePtr, dimension);
     printSrcRegister(componentCount);
 
-    switch (instr.dimension)
+    const bool hasOffset = instr.offsetX || instr.offsetY || instr.offsetZ;
+    const bool explicitArguments = gradientLod || explicitLod || biasedLod || fixedLod;
+    if (instr.dimension == TextureDimension::Texture1D || instr.dimension == TextureDimension::Texture2D)
     {
-    case TextureDimension::Texture1D:  // échantillonnée comme une 2D (voir plus haut) : offset inclus
-    case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
-        if (explicitLod || biasedLod || fixedLod)
-        {
-            const char* reg = instr.useRegLod ? "texLod" : "0.0";
-            if (instr.lodBias)
-                print(", {} + ({})", reg, float(instr.lodBias) / 16.0f);
-            else
-                print(", {}", reg);
-        }
-        if (explicitLod || biasedLod || fixedLod || pointFetch)
-            print(", {}", denormalized ? "true" : "false");
-        break;
-    case TextureDimension::TextureCube:
-        out += ", cubeMapData";
-        break;
-    case TextureDimension::Texture3D:
-        // Décalage en texels, couche comprise (dashnui : les 4 couches d'une 2D empilée lues à la même coordonnée).
-        if (instr.opcode == FetchOpcode::TextureFetch && (instr.offsetX || instr.offsetY || instr.offsetZ))
-            print(", float3({}, {}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f, instr.offsetZ * 0.5f);
-        break;
     }
+    else if (instr.dimension == TextureDimension::Texture3D && textureFetch && (hasOffset || explicitArguments))
+    {
+        // Décalage en texels, couche comprise (dashnui : les 4 couches d'une 2D empilée lues à la même coordonnée).
+        print(", float3({}, {}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f, instr.offsetZ * 0.5f);
+    }
+
+    // Niveau (ou echelle des derivees) : texLod de setTexLOD et biais de l'instruction.
+    std::string lod = instr.useRegLod ? "texLod" : "0.0";
+    if (instr.lodBias)
+        lod += fmt::format(" + ({})", float(instr.lodBias) / 16.0f);
+    if (gradientLod)
+        print(", xeGradH, xeGradV, exp2({})", lod);
+    else if (explicitLod || biasedLod || fixedLod)
+        print(", {}", lod);
+
+    // Coordonnees en texels : dit a l'aide (les cubes n'en ont pas).
+    if (instr.opcode == FetchOpcode::GetTextureWeights || borderFraction || (!cube && (explicitArguments || pointFetch)))
+        print(", {}", denormalized ? "true" : "false");
 
     out += ").";
 
@@ -1145,7 +1196,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluVectorOpcode::Cube:
             // Operands are Rs.zzxy / Rs.yxzz of the direction: lanes z, w, x of the first one give it back, whatever
             // register components the microcode swizzle takes them from.
-            print("cube(({}).zwxx, cubeMapData){}", op(VECTOR_0, 0b1111), vectorLanes != 0b1111 ? vectorComponents : "");
+            print("cube(({}).zwx){}", op(VECTOR_0, 0b1111), vectorLanes != 0b1111 ? vectorComponents : "");
             break;
 
         case AluVectorOpcode::Max4:
@@ -2145,14 +2196,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tbool p0 = false;\n";
     out += "\tfloat ps = 0.0;\n";
     if (ngpuExt)
-        out += "\tfloat xeFetchIndex = 0.0;\n\tfloat texLod = 0.0;\n";
-    if (isPixelShader)
-    {
+        out += "\tfloat xeFetchIndex = 0.0;\n\tfloat texLod = 0.0;\n\tfloat3 xeGradH = 0.0;\n\tfloat3 xeGradV = 0.0;\n";
 #ifdef UNLEASHED_RECOMP
+    if (isPixelShader)
         out += "\tfloat2 pixelCoord = 0.0;\n";
 #endif
-        out += "\tCubeMapData cubeMapData = (CubeMapData)0;\n";
-    }
 
     const be<uint32_t>* code = reinterpret_cast<const be<uint32_t>*>(shaderData + shaderContainer->virtualSize + shader->physicalOffset);
 

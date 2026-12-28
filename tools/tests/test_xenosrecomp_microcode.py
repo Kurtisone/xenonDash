@@ -90,11 +90,11 @@ def conteneur(controle, instructions, table=None, taille_table=None):
     return struct.pack(">9I", 0x102A1100, virtuel, len(ucode), 0, decalage, 0, 0x24, 0, 0) + shader + donnees + ucode
 
 
-def tfetch(op=1, dest=0, source=1, mag=3, mini=3, niveau_calcule=1, registre=0, biais=0, denorm=0):
+def tfetch(op=1, dest=0, source=1, mag=3, mini=3, niveau_calcule=1, registre=0, biais=0, denorm=0, dim=1, derivees=0):
     """Fetch de texture 2D s0, coordonnées r<source>.xy ; filtres à 3 = ceux de la fetch constant ; `biais` en 1/16 de niveau."""
     m0 = op | source << 5 | dest << 12 | denorm << 25 | 0x24 << 26
     m1 = 0o3210 | mag << 12 | mini << 14 | 3 << 16 | 7 << 18 | niveau_calcule << 28 | registre << 29
-    return m0, m1, (biais & 0x7F) << 2 | 1 << 14
+    return m0, m1, derivees | (biais & 0x7F) << 2 | dim << 14
 
 
 def vfetch(dest, source=0, composante=0, emplacement=0, swizzle=0o3210):
@@ -189,7 +189,7 @@ class Traducteur(unittest.TestCase):
                                 os.path.join(self.t, "out.hlsl"), "-Fo", os.path.join(self.t, "out.spv")],
                                capture_output=True, text=True, env=ENV, timeout=60)
             self.assertEqual(d.returncode, 0, d.stderr[:2000])
-        return texte.rsplit("CubeMapData cubeMapData", 1)[1]
+        return texte.rsplit("float ps = 0.0;", 1)[1]
 
     def assertOrdre(self, texte, *morceaux):
         position = 0
@@ -317,6 +317,72 @@ class Traducteur(unittest.TestCase):
     def test_gradients(self):
         """getGradients : (ddx u, ddy u, ddx v, ddy v) ; supprimée, la destination gardait son ancienne valeur."""
         self.assertIn("r0.xyzw = float4(ddx_coarse(r1.x), ddy_coarse(r1.x), ddx_coarse(r1.y), ddy_coarse(r1.y)).xyzw;", self.lecture(op=18))
+
+    def test_derivees_du_shader(self):
+        """setGradientsH/V gardés, lus par les fetchs à useRegGradients, à l'échelle 2^(registre + biais) ; vertex shader compris."""
+        self.assertIn("xeGradH = r1.xyz;", self.lecture(op=25))
+        self.assertIn("xeGradV = r1.xyz;", self.lecture(op=26))
+        for champs, attendu in (({}, "tfetch2DGrad("), ({"dim": 0}, "tfetch1DGrad("), ({"dim": 2}, "tfetch3DGrad("), ({"dim": 3}, "tfetchCubeGrad(")):
+            with self.subTest(**champs):
+                c = self.lecture(derivees=1, registre=1, biais=8, **champs)
+                self.assertIn(attendu, c)
+                self.assertIn("xeGradH, xeGradV, exp2(texLod + (0.5))", c)
+
+    def test_toutes_les_lectures(self):
+        """Chaque dimension × niveau × coordonnées, et les requêtes (poids, niveau, bord) : acceptées par dxc."""
+        modes = ({}, {"biais": 8}, {"niveau_calcule": 0}, {"niveau_calcule": 0, "registre": 1}, {"derivees": 1})
+        lectures = [dict(dim=d, denorm=n, **m) for d in range(4) for n in (0, 1) for m in modes]
+        lectures += [dict(op=op, dim=d, denorm=n) for op in (16, 17, 19) for d in range(4) for n in (0, 1)]
+        instructions = [tfetch(**l) for l in lectures] + [tfetch(op=25), tfetch(op=26), SORTIE]
+        controle = [cf(EXEC, i, min(6, len(instructions) - i)) for i in range(0, len(instructions), 6)]
+        controle[-1] += (EXEC_END - EXEC) << 44
+        for i, c in enumerate(controle):
+            premier = c & 0xFFF
+            for j in range((c >> 12) & 7):
+                if premier + j < len(lectures) + 2:
+                    controle[i] |= 1 << (16 + 2 * j)
+        c = self.corps(programme(controle, instructions), env={"XENOS_RECOMP_NGPU": "1"})
+        for nom in ("tfetch1D", "tfetch2D", "tfetch3D", "tfetchCube", "getBCF1D", "getBCF2D", "getBCF3D", "getLod2D", "getLod3D",
+                    "getLodCube", "getWeights2D", "getWeights3D", "getWeightsCube"):
+            self.assertIn(nom, c)
+
+    @unittest.skipUnless(CLANG, "clang++ absent")
+    def test_cube_aller_retour(self):
+        """cube (tc, sc, 2 ma, face) puis (s, t) = (sc, tc) / |2 ma| + 1,5 : le fetch retrouve la direction, pour les 6 faces."""
+        with open(COMMON, encoding="utf-8") as f:
+            commun = f.read()
+        fonctions = commun[commun.index("float4 cube(float3 direction)"):commun.index("float4 tfetchCube(")]
+        source = """#include <cstdio>
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float3 __attribute__((ext_vector_type(3)));
+typedef float float4 __attribute__((ext_vector_type(4)));
+typedef unsigned int uint;
+float3 abs(float3 v) { return __builtin_elementwise_abs(v); }
+float clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+float4 f4(double x, double y, double z, double w) { return float4{float(x), float(y), float(z), float(w)}; }
+float3 f3(double x, double y, double z) { return float3{float(x), float(y), float(z)}; }
+""" + fonctions.replace("float4(", "f4(").replace("float3(", "f3(") + """
+int main()
+{
+    const float3 d[] = { {2, .5f, -1}, {-2, .5f, 1}, {.5f, 2, -1}, {.5f, -2, 1}, {-1, .5f, 2}, {1, .5f, -2} };
+    for (float3 v : d)
+    {
+        float4 c = cube(v);
+        float ma = c.z < 0 ? -c.z : c.z;
+        float3 r = xeCubeDirection(float3{c.y / ma + 1.5f, c.x / ma + 1.5f, c.w});
+        float3 attendu = v / (ma / 2);
+        float3 ecart = abs(r - attendu);
+        printf("%d %d\\n", int(c.w), ecart.x + ecart.y + ecart.z < 1e-5f);
+    }
+}
+"""
+        cpp, binaire = os.path.join(self.t, "cube.cpp"), os.path.join(self.t, "cube")
+        with open(cpp, "w", encoding="utf-8") as f:
+            f.write(source)
+        c = subprocess.run([CLANG, "-std=c++20", "-w", cpp, "-o", binaire], capture_output=True, text=True, timeout=60)
+        self.assertEqual(c.returncode, 0, c.stderr[:2000])
+        sortie = subprocess.run([binaire], capture_output=True, text=True, timeout=10, check=True).stdout.split("\n")
+        self.assertEqual(sortie[:6], [f"{face} 1" for face in range(6)])
 
     def test_test_alpha(self):
         """Le test alpha suit la fonction du jeu (masque < = >) : « > 0 » lu comme >= gardait les texels transparents."""
