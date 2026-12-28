@@ -261,6 +261,14 @@ namespace plume {
             return VK_FORMAT_R16G16B16A16_USCALED;
         case RenderFormat::R16G16B16A16_SSCALED:
             return VK_FORMAT_R16G16B16A16_SSCALED;
+        case RenderFormat::A2B10G10R10_UNORM:
+            return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        case RenderFormat::A2B10G10R10_SNORM:
+            return VK_FORMAT_A2B10G10R10_SNORM_PACK32;
+        case RenderFormat::A2B10G10R10_USCALED:
+            return VK_FORMAT_A2B10G10R10_USCALED_PACK32;
+        case RenderFormat::A2B10G10R10_SSCALED:
+            return VK_FORMAT_A2B10G10R10_SSCALED_PACK32;
         default:
             assert(false && "Unknown format.");
             return VK_FORMAT_UNDEFINED;

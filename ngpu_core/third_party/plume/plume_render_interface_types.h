@@ -167,6 +167,10 @@ namespace plume {
         R16G16_SSCALED,
         R16G16B16A16_USCALED,
         R16G16B16A16_SSCALED,
+        A2B10G10R10_UNORM,
+        A2B10G10R10_SNORM,
+        A2B10G10R10_USCALED,
+        A2B10G10R10_SSCALED,
         MAX
     };
 
@@ -569,6 +573,10 @@ namespace plume {
         case RenderFormat::R8G8B8A8_SINT:
         case RenderFormat::R8G8B8A8_USCALED:
         case RenderFormat::R8G8B8A8_SSCALED:
+        case RenderFormat::A2B10G10R10_UNORM:
+        case RenderFormat::A2B10G10R10_SNORM:
+        case RenderFormat::A2B10G10R10_USCALED:
+        case RenderFormat::A2B10G10R10_SSCALED:
         case RenderFormat::R16G16_USCALED:
         case RenderFormat::R16G16_SSCALED:
         case RenderFormat::B8G8R8A8_UNORM:
@@ -658,6 +666,10 @@ namespace plume {
         case RenderFormat::R8G8B8A8_SINT:
         case RenderFormat::R8G8B8A8_USCALED:
         case RenderFormat::R8G8B8A8_SSCALED:
+        case RenderFormat::A2B10G10R10_UNORM:
+        case RenderFormat::A2B10G10R10_SNORM:
+        case RenderFormat::A2B10G10R10_USCALED:
+        case RenderFormat::A2B10G10R10_SSCALED:
         case RenderFormat::R16G16_USCALED:
         case RenderFormat::R16G16_SSCALED:
         case RenderFormat::B8G8R8A8_UNORM:

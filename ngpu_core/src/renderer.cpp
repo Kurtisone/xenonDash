@@ -22,6 +22,7 @@
 #include <type_traits>
 #include "parallel.h"
 #include "vertex_index.h"
+#include "vertex_convert.h"
 #include <chrono>
 #include <algorithm>
 #include <cmath>
@@ -205,6 +206,7 @@ RenderFormat RawVertexFormat(uint32_t format) {
     case k_10_11_11: return RenderFormat::R32_UINT;
     case k_8_8_8_8: return RenderFormat::R32_UINT;  // packed to 10_11_11 (see Draw)
     case k_2_10_10_10: return RenderFormat::R32_UINT;  // idem (normales et tangentes de Trials Fusion)
+    case k_11_11_10: case k_16_16: case k_16_16_16_16: return RenderFormat::R32_UINT;  // idem (vertex_convert.h)
     case k_32_FLOAT: return RenderFormat::R32_UINT;
     case k_32_32_FLOAT: return RenderFormat::R32G32_UINT;
     case k_32_32_32_FLOAT: return RenderFormat::R32G32B32_UINT;
@@ -233,13 +235,18 @@ RenderFormat VertexFormat(const xenos::VertexFetchInstruction& fetch, uint32_t u
     case k_16_16_16_16:
       return i ? (s ? RenderFormat::R16G16B16A16_SSCALED : RenderFormat::R16G16B16A16_USCALED)
                : (s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM);
-    case k_10_11_11:  // no such host format: the buffer is narrowed to 8 bits (see Draw)
-      return s ? RenderFormat::R8G8B8A8_SNORM : RenderFormat::R8G8B8A8_UNORM;
+    case k_10_11_11:  // no such host format: the buffer is repacked to 2_10_10_10 (see Draw), normalized values only
+    case k_11_11_10:
+      return i ? RenderFormat::UNKNOWN : s ? RenderFormat::A2B10G10R10_SNORM : RenderFormat::A2B10G10R10_UNORM;
+    case k_2_10_10_10:
+      return i ? (s ? RenderFormat::A2B10G10R10_SSCALED : RenderFormat::A2B10G10R10_USCALED)
+               : (s ? RenderFormat::A2B10G10R10_SNORM : RenderFormat::A2B10G10R10_UNORM);
     case k_16_16_FLOAT: return RenderFormat::R16G16_FLOAT;
     case k_16_16_16_16_FLOAT: return RenderFormat::R16G16B16A16_FLOAT;
-    case k_32: return s ? RenderFormat::R32_SINT : RenderFormat::R32_UINT;
-    case k_32_32: return s ? RenderFormat::R32G32_SINT : RenderFormat::R32G32_UINT;
-    case k_32_32_32_32: return s ? RenderFormat::R32G32B32A32_SINT : RenderFormat::R32G32B32A32_UINT;
+    case k_32: return usage != 2 ? RenderFormat::R32_FLOAT : s ? RenderFormat::R32_SINT : RenderFormat::R32_UINT;
+    case k_32_32: return usage != 2 ? RenderFormat::R32G32_FLOAT : s ? RenderFormat::R32G32_SINT : RenderFormat::R32G32_UINT;
+    case k_32_32_32_32:
+      return usage != 2 ? RenderFormat::R32G32B32A32_FLOAT : s ? RenderFormat::R32G32B32A32_SINT : RenderFormat::R32G32B32A32_UINT;
     case k_32_FLOAT: return RenderFormat::R32_FLOAT;
     case k_32_32_FLOAT: return RenderFormat::R32G32_FLOAT;
     case k_32_32_32_32_FLOAT: return RenderFormat::R32G32B32A32_FLOAT;
@@ -3662,8 +3669,11 @@ void Renderer::Draw(const DrawCall& call) {
     // Ramenes a 0..1 comme les fractions, toutes les normales valaient (-1 -1 -1).
     const bool bytes = raw && fetch.format == xenos::k_8_8_8_8 && fetch.is_integer && !fetch.is_signed;
     const RenderFormat format = bytes ? RenderFormat::R8G8B8A8_UINT : raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
+    // Normales d'un autre format : reecrites en 10_11_11 (valeurs normalisees).
+    const bool repacked = raw && !bytes && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10 ||
+                                            fetch.format == xenos::k_11_11_10 || fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_16_16);
     if (bytes) byteNormals = true;
-    else if (raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) packedNormals = true;
+    else if (repacked || (raw && fetch.format == xenos::k_10_11_11)) packedNormals = true;
     if (raw && (fetch.format == xenos::k_16_16_FLOAT || fetch.format == xenos::k_16_16_16_16_FLOAT)) {
       halfNormals = true;
     }
@@ -3685,13 +3695,22 @@ void Renderer::Draw(const DrawCall& call) {
       narrowed.emplace_back();
       packed.emplace_back();
     }
-    if (raw && !bytes && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10)) {
-      // bit 0 : signe ; bit 1 : source 2_10_10_10 (10 bits par composante, alpha 2 bits ignore) au lieu de 8_8_8_8
-      convertOnce(packed[slot], uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | (fetch.format == xenos::k_2_10_10_10 ? 2u : 0u));
+    if (repacked) {
+      // bit 0 : signe ; bits 1.. : format source
+      convertOnce(packed[slot], uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed) | fetch.format << 1);
     }
-    if (fetch.format == xenos::k_10_11_11 && !raw) {
-      convertOnce(narrowed[slot], uint32_t(fetch.offset * 4), uint32_t(fetch.is_signed));
+    // narrowed : signe | entier << 1 | format << 2 | exposant << 8 (6 bits), un mot par entree.
+    const uint32_t conversion = uint32_t(fetch.is_signed) | uint32_t(fetch.is_integer) << 1 | fetch.format << 2 | (uint32_t(fetch.exp_adjust) & 0x3F) << 8;
+    if (!raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_11_11_10)) {
+      convertOnce(narrowed[slot], uint32_t(fetch.offset * 4), conversion);
     }
+    const uint32_t intWords = raw || element.usage == 2              ? 0
+                              : fetch.format == xenos::k_32          ? 1
+                              : fetch.format == xenos::k_32_32       ? 2
+                              : fetch.format == xenos::k_32_32_32_32 ? 4
+                                                                     : 0;
+    for (uint32_t d = 0; d < intWords; ++d) convertOnce(narrowed[slot], uint32_t((fetch.offset + int32_t(d)) * 4), conversion);
+    if (intWords) rectFloats[slot].emplace_back(uint32_t(fetch.offset * 4), intWords);
     if (!raw) {
       const uint32_t components = fetch.format == xenos::k_32_FLOAT           ? 1
                                   : fetch.format == xenos::k_32_32_FLOAT      ? 2
@@ -3714,7 +3733,9 @@ void Renderer::Draw(const DrawCall& call) {
       if (valid && changed)
         convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), kComponentPermutation | source[0] | source[1] << 3 | source[2] << 6 | source[3] << 9);
     }
-    if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
+    if (repacked) {
+      // demi-mots deja lus dans l'ordre par la reecriture
+    } else if (fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_FLOAT) {
       convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), 1);
     } else if (fetch.format == xenos::k_16_16_16_16 || fetch.format == xenos::k_16_16_16_16_FLOAT) {
       convertOnce(halfSwaps[slot], uint32_t(fetch.offset * 4), 1);   // un mot a la fois : un autre element peut n'en lire qu'un
@@ -3776,40 +3797,29 @@ void Renderer::Draw(const DrawCall& call) {
     }
     auto convert = [&](uint8_t* data, uint32_t size, uint32_t endian) {
       xenos::SwapEndian(data, size, endian);
-      for (const auto& [offset, is_signed] : narrowed[slot]) {
+      for (const auto& [offset, flags] : narrowed[slot]) {
+        const bool is_signed = flags & 1, is_integer = flags & 2;
+        const uint32_t format = (flags >> 2) & 0x3F;
+        const int32_t exp_adjust = int32_t(flags << 18) >> 26;
         for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
           uint32_t v;
           std::memcpy(&v, p, 4);
-          // x and y are 11 bits, z 10, in that order from the low bit.
-          p[0] = uint8_t((v >> 3) & 0xFF);
-          p[1] = uint8_t((v >> 14) & 0xFF);
-          p[2] = uint8_t(v >> 24);
-          p[3] = is_signed ? 127 : 255;
+          v = format == xenos::k_10_11_11 || format == xenos::k_11_11_10 ? ngpu_core::vertex_convert::To2101010(v, format, is_signed)
+                                                                        : ngpu_core::vertex_convert::IntToFloat(v, is_signed, is_integer, exp_adjust);
+          std::memcpy(p, &v, 4);
         }
       }
-      // 8_8_8_8 normals, in the 10_11_11 layout the shaders' normal fetch decodes.
+      // Normals of other formats, in the 10_11_11 layout the shaders' normal fetch decodes.
       for (const auto& [offset, flags] : packed[slot]) {
-        const bool is_signed = flags & 1;
-        const auto scaled = [is_signed](uint32_t byte, int32_t one, uint32_t mask) {
-          const float value = is_signed ? std::max(float(int8_t(byte)) / 127.0f, -1.0f) : float(byte) / 255.0f;
-          return uint32_t(std::clamp(int32_t(std::lround(value * float(one))), -one, one - 1)) & mask;
-        };
-        // 2_10_10_10 : composantes de 10 bits (x bits 0-9, y 10-19, z 20-29), signees (complement a deux) ou non.
-        const auto scaled10 = [is_signed](uint32_t bits, int32_t one, uint32_t mask) {
-          const float value = is_signed ? std::max(float((int32_t(bits << 22)) >> 22) / 511.0f, -1.0f) : float(bits) / 1023.0f;
-          return uint32_t(std::clamp(int32_t(std::lround(value * float(one))), -one, one - 1)) & mask;
-        };
-        for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
+        const uint32_t format = flags >> 1;
+        const uint32_t bytes = format == xenos::k_16_16_16_16 ? 8 : 4;
+        for (uint32_t vertex = 0; stride && vertex * stride + offset + bytes <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
-          uint32_t v;
-          if (flags & 2) {
-            std::memcpy(&v, p, 4);
-            v = scaled10(v & 0x3FF, 1024, 0x7FF) | scaled10((v >> 10) & 0x3FF, 1024, 0x7FF) << 11 | scaled10((v >> 20) & 0x3FF, 512, 0x3FF) << 22;
-          } else {
-            v = scaled(p[0], 1024, 0x7FF) | scaled(p[1], 1024, 0x7FF) << 11 | scaled(p[2], 512, 0x3FF) << 22;
-          }
-          std::memcpy(p, &v, 4);
+          uint32_t v[2] = {};
+          std::memcpy(v, p, bytes);
+          v[0] = ngpu_core::vertex_convert::ToNormal(v[0], v[1], format, flags & 1);
+          std::memcpy(p, v, 4);
         }
       }
       for (const auto& [offset, dwords] : halfSwaps[slot]) {
