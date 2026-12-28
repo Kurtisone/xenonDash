@@ -106,8 +106,12 @@ struct SharedConstants {
   // Texels hote par texel invite des textures kRenderScaledTexture (XenosRecomp g_TexelScale).
   float texelScaleX = 1.0f;
   float texelScaleY = 1.0f;
+  uint32_t padding4[2]{};
+  // Les 256 booleens (XenosRecomp xeBooleanWord) : 4 mots de vertex shader puis 4 de pixel shader ; `booleans` en garde 16 par etape.
+  uint32_t booleanWords[8]{};
 };
 static_assert(offsetof(SharedConstants, texelScaleX) == 3328, "XenosRecomp's g_TexelScale");
+static_assert(offsetof(SharedConstants, booleanWords) == 3344, "XenosRecomp's xeBooleanWord");
 static_assert(offsetof(SharedConstants, pixelScaleX) == 276, "XenosRecomp's g_PixelScale");
 static_assert(offsetof(SharedConstants, clipPlanes) == 3232, "XenosRecomp's xeClipDistances");
 static_assert(offsetof(SharedConstants, vertexLoops) == 3168, "XenosRecomp's vertex loop constants");
@@ -4430,6 +4434,10 @@ void Renderer::Draw(const DrawCall& call) {
   const uint64_t psConstants = uploadConstants(ps_constants_, state.data + xenos::device::kPixelConstants, 1);
   shared.booleans = (state.U32(xenos::device::kVertexBoolConstants) & 0xFFFF) |
                     ((state.U32(xenos::device::kPixelBoolConstants) & 0xFFFF) << 16);
+  for (uint32_t i = 0; i < 4; ++i) {
+    shared.booleanWords[i] = state.U32(xenos::device::kVertexBoolConstants + 4 * i);
+    shared.booleanWords[4 + i] = state.U32(xenos::device::kPixelBoolConstants + 4 * i);
+  }
   for (uint32_t i = 0; i < 16; ++i) {
     shared.pixelLoops[i] = state.U32(xenos::device::kPixelLoopConstants + 4 * i);
     shared.vertexLoops[i] = state.U32(xenos::device::kVertexLoopConstants + 4 * i);

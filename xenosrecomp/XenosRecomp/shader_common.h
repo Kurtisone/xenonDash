@@ -54,6 +54,8 @@ struct PushConstants
 // viewport). Meme sans XENOS_RECOMP_NGPU : l'editeur d'avatar compose ses vignettes attenuees ainsi.
 #define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
 #define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
+// Les 256 booleens de la console (8 mots, vertex puis pixel).
+#define xeBooleanWord(word)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3344 + (word) * 4)
 #ifdef XENOS_NGPU_EXT
 // Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
 // position : plus bas, dans tous les modes.
@@ -91,6 +93,7 @@ void xeClipDistances(float4 position, out float4 distances0, out float2 distance
     float g_AlphaThreshold : packoffset(c17.x); \
     float2 g_PixelScale : packoffset(c17.y);
 
+#define xeBooleanWord(word) 0u
 
 uint g_SpecConstants();
 

@@ -384,6 +384,14 @@ int main()
         sortie = subprocess.run([binaire], capture_output=True, text=True, timeout=10, check=True).stdout.split("\n")
         self.assertEqual(sortie[:6], [f"{face} 1" for face in range(6)])
 
+    def test_booleens(self):
+        """16 par étape dans g_Booleans, les autres des 256 dans la table (adresses 128-255 : pixel shader)."""
+        def corps(adresse):
+            return self.corps(conteneur([cf(COND_EXEC + 1, 1, 1, booleen=adresse, condition=1)], [SORTIE]))
+        self.assertIn("(g_Booleans & (1u << 19)) != 0", corps(131))
+        self.assertIn("(xeBooleanWord(4) & (1u << 16)) != 0", corps(144))
+        self.assertIn("(xeBooleanWord(7) & (1u << 31)) != 0", corps(255))
+
     def test_test_alpha(self):
         """Le test alpha suit la fonction du jeu (masque < = >) : « > 0 » lu comme >= gardait les texels transparents."""
         self.assertIn("xeAlphaTest(oC0.w, g_AlphaThreshold);", self.corps(conteneur([cf(EXEC_END, 1, 1)], [SORTIE])))

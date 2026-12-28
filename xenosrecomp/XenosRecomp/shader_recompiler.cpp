@@ -2302,17 +2302,19 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     // Test of a boolean constant; `set`: true when the constant must be set.
     const auto boolTest = [&](uint32_t address, bool set)
         {
+            // Les 16 premiers booleens de chaque etape vivent dans g_Booleans (bits 0-15 vertex, 16-31 pixel, adresses 128 a 143) ; les autres
+            // des 256 de la console dans la table xeBooleanWord (0-127 vertex, 128-255 pixel).
             const char* comparison = set ? "!=" : "==";
-            auto findResult = boolConstants.find(address);
-            if (findResult != boolConstants.end())
-                return fmt::format("(g_Booleans & {}) {} 0", findResult->second, comparison);
-
-            // Booleen sans nom (shader sans table de constantes, ou constante non listee) : il vit dans g_Booleans, fourni par
-            // le rendu : bits 0-15 pour les 16 premiers booleens du vertex shader, 16-31 pour ceux du pixel shader (adresses 128 a 143).
             const uint32_t index = isPixelShader && address >= 128 ? address - 128 : address;
             if (index < 16)
+            {
+                auto findResult = boolConstants.find(address);
+                if (findResult != boolConstants.end())
+                    return fmt::format("(g_Booleans & {}) {} 0", findResult->second, comparison);
                 return fmt::format("(g_Booleans & (1u << {})) {} 0", index + (isPixelShader ? 16 : 0), comparison);
-            return fmt::format("(g_Booleans & 0u) {} 0", comparison);
+            }
+            const uint32_t absolute = isPixelShader && address < 128 ? address + 128 : address;
+            return fmt::format("(xeBooleanWord({}) & (1u << {})) {} 0", (absolute >> 5) & 7, absolute & 31, comparison);
         };
 
     // Whether an exec block guarded by p0 holds an instruction that does not carry that predicate itself (the compiler repeats it on
