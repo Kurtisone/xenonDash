@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <unistd.h>
 
 #define XXH_INLINE_ALL
@@ -252,7 +253,12 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
   const bool s = t.is_signed;
   switch (BaseTextureFormat(t.format)) {
     case kTex_5_6_5: case kTex_4_4_4_4: case kTex_DXT3A: return RenderFormat::R8G8B8A8_UNORM;  // etendus au chargement (ExpandPacked)
-    case kTex_2_10_10_10: return s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM;  // idem
+    case kTex_6_5_5: case kTex_Cr_Y1_Cb_Y0_REP: case kTex_Y1_Cr_Y0_Cb_REP: return RenderFormat::R8G8B8A8_UNORM;  // idem
+    case kTex_2_10_10_10: case kTex_10_11_11: case kTex_11_11_10:  // idem
+      return s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM;
+    case kTex_CTX1: return RenderFormat::R8G8_UNORM;                       // idem
+    case kTex_32_32_32_FLOAT: return RenderFormat::R32G32B32A32_FLOAT;     // idem
+    case kTex_24_8: case kTex_24_8_FLOAT: return RenderFormat::R32_FLOAT;  // idem : la profondeur
     case kTex_DXN: return s ? RenderFormat::BC5_SNORM : RenderFormat::BC5_UNORM;
     case kTex_8: return s ? RenderFormat::R8_SNORM : RenderFormat::R8_UNORM;
     case kTex_8_8: return s ? RenderFormat::R8G8_SNORM : RenderFormat::R8G8_UNORM;
@@ -300,6 +306,11 @@ struct ScaledTexture {
 };
 static ScaledTexture TextureScaling(const xenos::TextureFetch& t) {
   static const bool kOff1555Int = getenv("DASH_NGPU_NO1555INT") != nullptr;  // diagnostic / A-B : ancien chargement normalise des k_1_5_5_5 entiers
+  switch (t.format) {  // entiers 32 bits : aucun format hote normalise, toujours convertis
+    case xenos::kTex_32: return {1, 32};
+    case xenos::kTex_32_32: return {2, 32};
+    case xenos::kTex_32_32_32_32: return {4, 32};
+  }
   if (!t.is_integer && !t.exp_adjust) return {};
   switch (t.format) {
     case xenos::kTex_8: return {1, 8};
@@ -318,7 +329,7 @@ static float BorderWhite(const xenos::TextureFetch& t) {
   const ScaledTexture s = TextureScaling(t);
   if (!s.components) return 1.0f;
   if (s.half) return 31.0f;
-  return std::ldexp(t.is_integer ? float((1u << (s.bits - (t.is_signed ? 1 : 0))) - 1) : 1.0f, t.exp_adjust);
+  return std::ldexp(t.is_integer ? float((uint64_t(1) << (s.bits - (t.is_signed ? 1 : 0))) - 1) : 1.0f, t.exp_adjust);
 }
 static RenderFormat ScaledFormat(const ScaledTexture& s) {
   if (s.half) return RenderFormat::R16G16B16A16_FLOAT;
@@ -328,7 +339,7 @@ static RenderFormat ScaledFormat(const ScaledTexture& s) {
 // la vectorise) et les tranches sont reparties entre les fils : c'etait le premier poste des textures de dashnui.
 template <typename T, bool Integer>
 static void ConvertRange(const uint8_t* in, size_t begin, size_t end, float scale, float* out) {
-  constexpr float kMax = std::is_signed_v<T> ? (sizeof(T) == 1 ? 127.0f : 32767.0f) : (sizeof(T) == 1 ? 255.0f : 65535.0f);
+  constexpr float kMax = float(std::numeric_limits<T>::max());
   for (size_t i = begin; i < end; ++i) {
     T raw;
     std::memcpy(&raw, in + sizeof(T) * i, sizeof(T));
@@ -346,8 +357,11 @@ static void ConvertScaled(const xenos::TextureFetch& t, const ScaledTexture& s, 
   const Fn fn = s.bits == 8
                     ? (t.is_signed ? (t.is_integer ? ConvertRange<int8_t, true> : ConvertRange<int8_t, false>)
                                    : (t.is_integer ? ConvertRange<uint8_t, true> : ConvertRange<uint8_t, false>))
-                    : (t.is_signed ? (t.is_integer ? ConvertRange<int16_t, true> : ConvertRange<int16_t, false>)
-                                   : (t.is_integer ? ConvertRange<uint16_t, true> : ConvertRange<uint16_t, false>));
+                    : s.bits == 16
+                    ? (t.is_signed ? (t.is_integer ? ConvertRange<int16_t, true> : ConvertRange<int16_t, false>)
+                                   : (t.is_integer ? ConvertRange<uint16_t, true> : ConvertRange<uint16_t, false>))
+                    : (t.is_signed ? (t.is_integer ? ConvertRange<int32_t, true> : ConvertRange<int32_t, false>)
+                                   : (t.is_integer ? ConvertRange<uint32_t, true> : ConvertRange<uint32_t, false>));
   constexpr size_t kBlock = 4096;
   ngpu_core::ParallelRows(uint32_t((count + kBlock - 1) / kBlock), 4, [&](uint32_t b0, uint32_t b1) {
     fn(in, size_t(b0) * kBlock, std::min(size_t(b1) * kBlock, count), scale, out);
@@ -1648,7 +1662,8 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
   Texture& r = it->second;
   if (t.format == 25 && t.is_signed && t.is_integer && r.texture && r.format != RenderFormat::R16G16_FLOAT)
     signed_k1616_.insert(t.address & 0xFFFFF000);   // le prochain resolve vers cette adresse garde le flottant (Resolve)
-  if (!r.texture || r.gpu_guest_format != (xenos::BaseTextureFormat(t.format) | (t.endian & 3u) << 8)) {
+  if (!r.texture || (r.gpu_guest_format >> 8) != (t.endian & 3u) ||
+      xenos::BaseTextureFormat(r.gpu_guest_format & 0xFF) != xenos::BaseTextureFormat(t.format)) {
     if (t.format == 25 && t.is_signed && t.is_integer) ++stats_["signed k_16_16 fetch skipped (resolved image not marked as covering the copy)"];
     return nullptr;
   }
@@ -1786,7 +1801,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   }
   const uint32_t fields[] = {t.format, t.endian, t.tiled, t.pitch, t.address, t.mip_address, t.dimension,
                              t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust),
-                             xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10 ? t.signs : xenos::OffsetSignedBytes(t)};
+                             xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10 || xenos::BaseTextureFormat(t.format) == xenos::kTex_10_11_11 ||
+                             xenos::BaseTextureFormat(t.format) == xenos::kTex_11_11_10
+                         ? t.signs
+                         : xenos::OffsetSignedBytes(t)};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
   guest.last_used = frame_number_;
@@ -1937,74 +1955,35 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   const ScaledTexture scaled = TextureScaling(t);
   const RenderFormat format = scaled.components ? ScaledFormat(scaled) : TextureFormat(t);
   if (scaled.components && inserted) ++stats_["textures read as integers or scaled (num_format, exp_adjust)"];
-  // Les formats etendus au chargement n'ont pas de chemin 3D : la copie brute deborderait leur taille hote.
-  if ((t.dimension == 2 || t.stacked) && !scaled.components && (xenos::PackedTexelBytes(t.format) || t.format == xenos::kTex_1_5_5_5)) {
-    ++stats_["texture skipped: 3D or stacked, format " + std::to_string(t.format)];
-    return nullptr;
-  }
-  if ((t.dimension == 2 || t.stacked) && format != RenderFormat::UNKNOWN) {
-    // Volume (color grading LUTs), ou 2D empilee chargee couche par couche (pavage 2D, couches alignees sur 4 Ko) dans une texture 3D
-    // hote : le shader la lit par tfetch3D ; fetchs ponctuels, coordonnee z = couche (k / profondeur, ou k en texels).
-    const uint64_t guestSize = uint64_t(t.width) * t.height * t.depth * xenos::GetTextureBlock(t.format).bytes;
-    const uint64_t size = scaled.components ? uint64_t(t.width) * t.height * t.depth * scaled.components * 4 : guestSize;
-    const uint64_t at = Allocate(nullptr, size, 512);
-    if (untile_buffer_.size() < guestSize) untile_buffer_.resize(guestSize);
-    if (t.stacked) {
-      const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
-      if (block.size != 1 || !block.bytes) {
-        ++stats_["texture skipped: compressed stacked 2D"];
-        return nullptr;
-      }
-      for (uint32_t z = 0; z < t.depth; ++z)
-        xenos::UntileTexture(physical_, t, z, untile_buffer_.data() + size_t(z) * t.width * t.height * block.bytes);
-      if (inserted) ++stats_["textures (stacked 2D as 3D)"];
-    } else if (!xenos::UntileTexture3D(physical_, t, untile_buffer_.data())) {
-      ++stats_["texture skipped: compressed 3D"];
-      return nullptr;
-    }
-    if (scaled.components)
-      ConvertScaled(t, scaled, untile_buffer_.data(), size / 4, reinterpret_cast<float*>(upload_memory_ + at));
-    else
-      std::memcpy(upload_memory_ + at, untile_buffer_.data(), size);
-    const bool reuse3d = in_place && guest.dimension == 2 && guest.format == format && guest.width == t.width &&
-                         guest.height == t.height && guest.depth == t.depth && guest.levels == 1;
-    if (in_place && !reuse3d) RetireGuest(guest);
-    guest.format = format;
-    guest.width = t.width;
-    guest.height = t.height;
-    guest.depth = t.depth;
-    guest.levels = 1;
-    if (!reuse3d) guest.texture = device_->createTexture(RenderTextureDesc::Texture3D(t.width, t.height, t.depth, 1, format));
-    Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
-    commands_->copyTextureRegion(
-        RenderTextureCopyLocation::Subresource(guest.texture.get()),
-        RenderTextureCopyLocation::PlacedFootprint(upload_, format, t.width, t.height, t.depth, t.width, at));
-    Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
-    if (reuse3d) {
-      ++stats_["PM4 textures re-uploaded in place (3D)"];
-      return &guest;
-    }
-    RenderTextureViewDesc view;
-    view.format = format;
-    view.dimension = RenderTextureViewDimension::TEXTURE_3D;
-    view.mipLevels = 1;
-    view.componentMapping = SwizzleMapping(t.swizzle);
-    guest.view = guest.texture->createTextureView(view);
-    WriteSlot(2, guest.index, guest.texture.get(), guest.view.get());
-    if (inserted) ++stats_["textures (3D)"];
-    return &guest;
-  }
   if (t.dimension == 0 && t.width > 16384) {  // 1D plus large qu'une image 2D hote et sans repli exact (voir plus haut)
     ++stats_["texture skipped: 1D wider than 16384, format " + std::to_string(t.format)];
     return nullptr;
   }
-  if (t.dimension == 2 || format == RenderFormat::UNKNOWN) {
+  // Volume (LUT d'etalonnage), ou 2D empilee chargee couche par couche (pavage 2D, couches alignees sur 4 Ko) dans une texture 3D
+  // hote : le shader la lit par tfetch3D ; niveau 0 seul, coordonnee z = couche (k / profondeur, ou k en texels).
+  const bool volume = t.dimension == 2 || t.stacked;
+  std::vector<xenos::MipLevel> levels = xenos::GetMipLevels(t);
+  if (volume && levels.size() > 1) levels.resize(1);
+  if (format == RenderFormat::UNKNOWN || levels.empty()) {
     ++stats_["texture skipped: dimension " + std::to_string(t.dimension) + " format " +
              std::to_string(t.format)];
     return nullptr;
   }
-  const bool cube = t.dimension == 3;
-  const std::vector<xenos::MipLevel> levels = xenos::GetMipLevels(t);
+  const bool cube = !volume && t.dimension == 3;
+  const uint32_t depth = volume ? t.depth : 1;
+  const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
+  // Volume : toutes les tranches depavees d'abord (rangees de blocs, tranche apres tranche).
+  std::vector<uint8_t> slices;
+  if (volume) {
+    const uint64_t slice_size = uint64_t((t.width + block.size - 1) / block.size) * ((t.height + block.height() - 1) / block.height()) * block.bytes;
+    slices.resize(slice_size * depth);
+    if (t.stacked) {
+      for (uint32_t z = 0; z < depth; ++z) xenos::UntileTexture(physical_, t, z, slices.data() + z * slice_size);
+    } else if (!xenos::UntileTexture3D(physical_, t, slices.data())) {
+      ++stats_["texture skipped: 3D, format " + std::to_string(t.format)];
+      return nullptr;
+    }
+  }
   static const bool textureLog = getenv("DASH_NGPU_TEXLOG") != nullptr;  // debugging
   if (textureLog)
     fprintf(stderr, "[tex f%llu] %08X %ux%u fmt %u endian %u %s pitch %u mips %zu mip_address %08X swizzle %03X\n", (unsigned long long)frame_number_, t.address, t.width,
@@ -2026,35 +2005,39 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       }
     }
   }
-  const bool reuse2d = in_place && guest.dimension == (cube ? 3u : 1u) && guest.format == format && guest.width == t.width &&
-                       guest.height == t.height && guest.levels == levels.size() && guest.depth == 1;
-  if (in_place && !reuse2d) RetireGuest(guest);
+  const uint32_t dimension = volume ? 2u : cube ? 3u : 1u;
+  const bool reuse = in_place && guest.dimension == dimension && guest.format == format && guest.width == t.width &&
+                     guest.height == t.height && guest.levels == levels.size() && guest.depth == depth;
+  if (in_place && !reuse) RetireGuest(guest);
   guest.format = format;
   guest.width = t.width;
   guest.height = t.height;
-  guest.depth = 1;
+  guest.depth = depth;
   guest.levels = uint32_t(levels.size());
   const auto create_start = std::chrono::steady_clock::now();
-  if (!reuse2d)
-    guest.texture = device_->createTexture(RenderTextureDesc::Texture(
-        RenderTextureDimension::TEXTURE_2D, t.width, t.height, 1, uint32_t(levels.size()), cube ? 6 : 1, format,
-        cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE));
+  if (!reuse)
+    guest.texture = device_->createTexture(
+        volume ? RenderTextureDesc::Texture3D(t.width, t.height, depth, 1, format)
+               : RenderTextureDesc::Texture(RenderTextureDimension::TEXTURE_2D, t.width, t.height, 1, uint32_t(levels.size()), cube ? 6 : 1,
+                                            format, cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE));
   timings_.texture_create_ms +=
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - create_start).count();
   Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
-  const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
   guest.offset_bytes = xenos::OffsetSignedBytes(t);
   const bool expand1111 = t.format == xenos::kTex_DXT3A_AS_1_1_1_1;  // blocs de 8 octets -> texels RGBA8
   for (uint32_t level = 0; level < levels.size(); ++level) {
     const xenos::MipLevel& m = levels[level];
     const uint32_t blocksX = (m.width + block.size - 1) / block.size;
-    const uint32_t blocksY = (m.height + block.size - 1) / block.size;
-    for (uint32_t slice = 0; slice < (cube ? 6u : 1u); ++slice) {
+    const uint32_t blocksY = (m.height + block.height() - 1) / block.height();
+    for (uint32_t slice = 0; slice < (volume ? depth : cube ? 6u : 1u); ++slice) {
       // In cached memory: the upload buffer is slow to write out of order and to
       // read back (the byte swap), which froze the game at each new zone.
       const uint64_t levelSize = uint64_t(blocksX) * blocksY * block.bytes;
       if (untile_buffer_.size() < levelSize) untile_buffer_.resize(levelSize);
-      xenos::UntileLevel(physical_, t, m, slice, untile_buffer_.data());
+      if (volume)
+        std::memcpy(untile_buffer_.data(), slices.data() + slice * levelSize, levelSize);
+      else
+        xenos::UntileLevel(physical_, t, m, slice, untile_buffer_.data());
       uint64_t at;
       if (t.format == xenos::kTex_1_5_5_5 && scaled.components) {
         // Lecture en entiers (num_format 1) : R, G, B = champs de 5 bits tels quels (0..31), A = 0 ou 1, en flottants 32 bits, fois 2^exp_adjust.
@@ -2116,7 +2099,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         at = Allocate(nullptr, texels.size(), 512);
         std::memcpy(upload_memory_ + at, texels.data(), texels.size());
       } else if (const uint32_t texelBytes = xenos::PackedTexelBytes(t.format)) {
-        const uint64_t size = uint64_t(blocksX) * block.size * blocksY * block.size * texelBytes;
+        const uint64_t size = uint64_t(blocksX) * block.size * blocksY * block.height() * texelBytes;
         at = Allocate(nullptr, size, 512);
         std::vector<uint8_t> texels(size);
         xenos::ExpandPacked(t.format, t.is_signed, untile_buffer_.data(), blocksX, blocksY, texels.data());
@@ -2156,25 +2139,30 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
         std::memcpy(upload_memory_ + at, untile_buffer_.data(), levelSize);
       }
       commands_->copyTextureRegion(
-          RenderTextureCopyLocation::Subresource(guest.texture.get(), level, slice),
+          RenderTextureCopyLocation::Subresource(guest.texture.get(), level, volume ? 0 : slice),
           RenderTextureCopyLocation::PlacedFootprint(upload_, format, m.width, m.height, 1,
-                                                     blocksX * block.size, at));
+                                                     blocksX * block.size, at),
+          0, 0, volume ? slice : 0);
     }
   }
   Transition(guest.texture.get(), RenderTextureLayout::SHADER_READ);
-  if (reuse2d) {
-    ++stats_["PM4 textures re-uploaded in place (2D)"];
+  if (reuse) {
+    ++stats_[volume ? "PM4 textures re-uploaded in place (3D)" : "PM4 textures re-uploaded in place (2D)"];
     return &guest;
   }
   if (inserted) ++stats_["texture levels " + std::to_string(levels.size())];
   RenderTextureViewDesc view;
   view.format = format;
-  view.dimension = cube ? RenderTextureViewDimension::TEXTURE_CUBE : RenderTextureViewDimension::TEXTURE_2D;
+  view.dimension = volume ? RenderTextureViewDimension::TEXTURE_3D
+                   : cube ? RenderTextureViewDimension::TEXTURE_CUBE
+                          : RenderTextureViewDimension::TEXTURE_2D;
   view.mipLevels = uint32_t(levels.size());
-  view.componentMapping = SwizzleMapping(t.format == xenos::kTex_DXN ? xenos::ReplicateSwizzle(t.swizzle, 2) : t.swizzle);
+  // Hote a une ou deux composantes : les autres repetent la derniere, comme la console.
+  const uint32_t components = xenos::HostComponents(t.format);
+  view.componentMapping = SwizzleMapping(components < 4 ? xenos::ReplicateSwizzle(t.swizzle, components) : t.swizzle);
   guest.view = guest.texture->createTextureView(view);
-  WriteSlot(cube ? 3 : 1, guest.index, guest.texture.get(), guest.view.get());
-  if (inserted) ++stats_[cube ? "textures (cube)" : "textures (2D)"];
+  WriteSlot(volume ? 2 : cube ? 3 : 1, guest.index, guest.texture.get(), guest.view.get());
+  if (inserted) ++stats_[t.stacked ? "textures (stacked 2D as 3D)" : volume ? "textures (3D)" : cube ? "textures (cube)" : "textures (2D)"];
   return &guest;
 }
 

@@ -341,6 +341,26 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
 
 enum TextureFormat : uint32_t {
   kTex_8 = 2,
+  kTex_6_5_5 = 5,               // etendu en RGBA8, W = Z
+  kTex_8_A = 8,                 // memes octets que k_8
+  kTex_8_B = 9,                 // idem (? aucune reference : l'oracle ne le lit pas)
+  kTex_Cr_Y1_Cb_Y0_REP = 11,    // 4:2:2, bloc 2x1 -> RGBA8 (Cr, Y, Cb, Cb)
+  kTex_Y1_Cr_Y0_Cb_REP = 12,
+  kTex_8_8_8_8_A = 14,          // ? memes octets que k_8_8_8_8
+  kTex_10_11_11 = 16,           // etendu en RGBA16 (UNORM ou SNORM), W = Z
+  kTex_11_11_10 = 17,
+  kTex_24_8 = 22,               // profondeur -> R32F (stencil non lu)
+  kTex_24_8_FLOAT = 23,         // profondeur 20e4 -> R32F
+  kTex_16_EXPAND = 27,          // memes octets que les formats FLOAT (hotes du runtime identiques)
+  kTex_16_16_EXPAND = 28,
+  kTex_16_16_16_16_EXPAND = 29,
+  kTex_32 = 33,                 // entiers 32 bits : convertis en flottants (TextureScaling)
+  kTex_32_32 = 34,
+  kTex_32_32_32_32 = 35,
+  kTex_10_11_11_AS_16 = 55,
+  kTex_11_11_10_AS_16 = 56,
+  kTex_32_32_32_FLOAT = 57,     // 12 octets, lineaire seulement -> RGBA32F, W = Z
+  kTex_CTX1 = 60,               // normales : deux extremites 8:8 et indices 2 bits -> RG8
   kTex_1_5_5_5 = 3,            // A1 R5 G5 B5 (bit 15 = alpha) sur 16 bits, etendu en RGBA8 au chargement (Expand1555)
   kTex_8_8_8_8 = 6,
   kTex_8_8 = 10,
@@ -378,6 +398,13 @@ inline uint32_t BaseTextureFormat(uint32_t format) {
     case kTex_DXT2_3_AS_16: return kTex_DXT2_3;
     case kTex_DXT4_5_AS_16: return kTex_DXT4_5;
     case kTex_2_10_10_10_AS_16: return kTex_2_10_10_10;
+    case kTex_10_11_11_AS_16: return kTex_10_11_11;
+    case kTex_11_11_10_AS_16: return kTex_11_11_10;
+    case kTex_8_A: case kTex_8_B: return kTex_8;
+    case kTex_8_8_8_8_A: return kTex_8_8_8_8;
+    case kTex_16_EXPAND: return kTex_16_FLOAT;
+    case kTex_16_16_EXPAND: return kTex_16_16_FLOAT;
+    case kTex_16_16_16_16_EXPAND: return kTex_16_16_16_16_FLOAT;
     default: return format;
   }
 }
@@ -412,20 +439,37 @@ inline uint32_t ReplicateSwizzle(uint32_t swizzle, uint32_t components) {
 // Block size (texels) and bytes per block of a texture format, 0 bytes if
 // unsupported.
 struct TextureBlock {
-  uint32_t size;
+  uint32_t size;  // largeur en texels
   uint32_t bytes;
+  uint32_t rows = 0;  // hauteur en texels si elle differe de la largeur (4:2:2 : 2x1)
+  uint32_t height() const { return rows ? rows : size; }
 };
 
 inline TextureBlock GetTextureBlock(uint32_t format) {
   switch (BaseTextureFormat(format)) {
     case kTex_8: return {1, 1};
-    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: case kTex_5_6_5: case kTex_4_4_4_4: return {1, 2};
-    case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_FLOAT: case kTex_2_10_10_10: return {1, 4};
-    case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: case kTex_32_32_FLOAT: return {1, 8};
-    case kTex_32_32_32_32_FLOAT: return {1, 16};
-    case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: case kTex_DXT3A: return {4, 8};
+    case kTex_8_8: case kTex_16: case kTex_16_FLOAT: case kTex_1_5_5_5: case kTex_5_6_5: case kTex_6_5_5:
+    case kTex_4_4_4_4: return {1, 2};
+    case kTex_8_8_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32: case kTex_32_FLOAT: case kTex_2_10_10_10:
+    case kTex_10_11_11: case kTex_11_11_10: case kTex_24_8: case kTex_24_8_FLOAT: return {1, 4};
+    case kTex_16_16_16_16: case kTex_16_16_16_16_FLOAT: case kTex_32_32: case kTex_32_32_FLOAT: return {1, 8};
+    case kTex_32_32_32_FLOAT: return {1, 12};
+    case kTex_32_32_32_32: case kTex_32_32_32_32_FLOAT: return {1, 16};
+    case kTex_Cr_Y1_Cb_Y0_REP: case kTex_Y1_Cr_Y0_Cb_REP: return {2, 4, 1};
+    case kTex_DXT1: case kTex_DXT5A: case kTex_DXT3A_AS_1_1_1_1: case kTex_DXT3A: case kTex_CTX1: return {4, 8};
     case kTex_DXT2_3: case kTex_DXT4_5: case kTex_DXN: return {4, 16};
-    default: return {1, 0};
+    default: return {1, 0};  // 1 bit, MPEG, entrelaces, formats EDRAM : aucun
+  }
+}
+
+// Composantes stockees : un hote a une ou deux composantes repete la derniere, comme la console (ReplicateSwizzle).
+inline uint32_t HostComponents(uint32_t format) {
+  switch (BaseTextureFormat(format)) {
+    case kTex_8: case kTex_16: case kTex_16_FLOAT: case kTex_32: case kTex_32_FLOAT: case kTex_DXT5A: case kTex_24_8:
+    case kTex_24_8_FLOAT: return 1;
+    case kTex_8_8: case kTex_16_16: case kTex_16_16_FLOAT: case kTex_32_32: case kTex_32_32_FLOAT: case kTex_DXN:
+    case kTex_CTX1: return 2;
+    default: return 4;
   }
 }
 
@@ -450,7 +494,7 @@ inline uint32_t TextureByteSize(const TextureFetch& t) {
   const TextureBlock block = GetTextureBlock(t.format);
   const uint32_t bytes = block.bytes ? block.bytes : 4;
   const uint32_t pitch_blocks = (std::max(t.pitch, t.width) + block.size - 1) / block.size;
-  const uint32_t blocks_y = (t.height + block.size - 1) / block.size;
+  const uint32_t blocks_y = (t.height + block.height() - 1) / block.height();
   const uint32_t rows = t.dimension == 0 ? 1 : ((blocks_y + 31) & ~31u);  // 1D : une rangée, sans pavage
   const uint32_t slice = (((pitch_blocks + 31) & ~31u) * rows * bytes + 4095) & ~4095u;
   const uint32_t slices = t.dimension == 2 ? ((t.depth + 3) & ~3u) : t.depth;
@@ -476,7 +520,7 @@ struct MipLevel {
 
 // Offset of packed level `mip` in its tail, in blocks.
 inline void PackedMipOffset(uint32_t width, uint32_t height, uint32_t block_size, uint32_t mip,
-                            uint32_t& x_blocks, uint32_t& y_blocks) {
+                            uint32_t& x_blocks, uint32_t& y_blocks, uint32_t block_height = 0) {
   const uint32_t log2_width = Log2Ceil(width), log2_height = Log2Ceil(height);
   const uint32_t log2_size = std::min(log2_width, log2_height);
   const uint32_t packed_base = log2_size > 4 ? log2_size - 4 : 0;
@@ -492,16 +536,16 @@ inline void PackedMipOffset(uint32_t width, uint32_t height, uint32_t block_size
     }
   }
   x_blocks /= block_size;
-  y_blocks /= block_size;
+  y_blocks /= block_height ? block_height : block_size;
 }
 
 // The levels the host texture gets (base first), empty if unsupported.
 inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
   std::vector<MipLevel> levels;
   const TextureBlock block = GetTextureBlock(t.format);
-  if (!block.bytes) return levels;
+  if (!block.bytes || (block.bytes == 12 && t.tiled)) return levels;  // le pavage veut une puissance de 2
   const uint32_t max_for_size = Log2Ceil(std::max(t.width, t.height) + 1) - 1;
-  uint32_t max_level = t.mip_address ? std::min(t.mip_max_level, max_for_size) : 0;
+  uint32_t max_level = t.mip_address && block.bytes != 12 ? std::min(t.mip_max_level, max_for_size) : 0;
   const uint32_t packed_level =
       t.packed_mips ? (Log2Ceil(std::min(t.width, t.height)) > 4 ? Log2Ceil(std::min(t.width, t.height)) - 4 : 0)
                     : UINT32_MAX;
@@ -525,7 +569,7 @@ inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
     if (!t.tiled && stored != 0) row_bytes = align(row_bytes, 256);
     if (!t.tiled) m.pitch_blocks = row_bytes / block.bytes;
     // Les rangées sont comptées par tuiles de 32, sauf en 1D (une rangée, GetGuestTextureLayout du runtime).
-    const uint32_t rows = t.dimension == 0 ? 1 : align(align(rows_texels, block.size) / block.size, 32);
+    const uint32_t rows = t.dimension == 0 ? 1 : align(align(rows_texels, block.height()) / block.height(), 32);
     m.slice_bytes = align(row_bytes * rows, 4096);
     if (stored == 0) {
       m.address = t.address;
@@ -537,13 +581,13 @@ inline std::vector<MipLevel> GetMipLevels(const TextureFetch& t) {
         uint32_t rb = p * block.bytes;
         if (!t.tiled) rb = align(rb, 256);
         const uint32_t r =
-            t.dimension == 0 ? 1 : align(align(std::max(NextPow2(t.height) >> l, 1u), block.size) / block.size, 32);
+            t.dimension == 0 ? 1 : align(align(std::max(NextPow2(t.height) >> l, 1u), block.height()) / block.height(), 32);
         offset += align(rb * r, 4096) * (t.dimension == 3 ? 6 : 1);
       }
       m.address = t.mip_address + offset;
     }
     if (level >= packed_level) {
-      PackedMipOffset(t.width, t.height, block.size, level, m.x_blocks, m.y_blocks);
+      PackedMipOffset(t.width, t.height, block.size, level, m.x_blocks, m.y_blocks, block.height());
     }
     levels.push_back(m);
   }
@@ -558,7 +602,7 @@ inline uint32_t UntileLevel(const uint8_t* physical, const TextureFetch& t, cons
   uint32_t log2 = 0;
   while ((1u << log2) < block.bytes) ++log2;
   const uint32_t blocks_x = (m.width + block.size - 1) / block.size;
-  const uint32_t blocks_y = (m.height + block.size - 1) / block.size;
+  const uint32_t blocks_y = (m.height + block.height() - 1) / block.height();
   const uint32_t row_bytes = blocks_x * block.bytes;
   const uint8_t* src = physical + (m.address & 0x1FFFFFFF) + size_t(slice) * m.slice_bytes;
   // Plages contigues (TiledRun) quand le decalage de la queue de mips les garde alignees ; rangees lineaires d'un seul tenant.
@@ -612,13 +656,41 @@ inline void ExpandDXT3AAs1111(const uint8_t* blocks, uint32_t blocks_x, uint32_t
 // Octets par texel hote des formats etendus par ExpandPacked (0 : le format n'en est pas).
 inline uint32_t PackedTexelBytes(uint32_t format) {
   switch (BaseTextureFormat(format)) {
-    case kTex_5_6_5: case kTex_4_4_4_4: case kTex_DXT3A: return 4;
-    case kTex_2_10_10_10: return 8;
+    case kTex_CTX1: return 2;
+    case kTex_5_6_5: case kTex_6_5_5: case kTex_4_4_4_4: case kTex_DXT3A: case kTex_Cr_Y1_Cb_Y0_REP: case kTex_Y1_Cr_Y0_Cb_REP:
+    case kTex_24_8: case kTex_24_8_FLOAT: return 4;
+    case kTex_2_10_10_10: case kTex_10_11_11: case kTex_11_11_10: return 8;
+    case kTex_32_32_32_FLOAT: return 16;
     default: return 0;
   }
 }
 
-// `blocks_x` x `blocks_y` blocs en ordre hote -> texels hotes, rangees de blocks_x * (taille de bloc) texels.
+// Champ de `bits` bits -> UNORM 16 (bits hauts repliques) ou SNORM 16 (-max et en dessous -> -1).
+inline uint16_t FieldTo16(uint32_t field, uint32_t bits, bool is_signed) {
+  if (is_signed) {
+    const int32_t max = (1 << (bits - 1)) - 1;
+    const int32_t s = std::max(int32_t(field << (32 - bits)) >> (32 - bits), -max);
+    return uint16_t(int16_t(s * 32767 / max));
+  }
+  return uint16_t(field << (16 - bits) | field >> (2 * bits - 16));
+}
+
+// Profondeur 20e4 (24 bits) -> flottant (xenos::Float20e4To32 du runtime).
+inline float Depth20e4(uint32_t f24) {
+  uint32_t mantissa = f24 & 0xFFFFF, exponent = (f24 >> 20) & 0xF;
+  if (!exponent) {
+    if (!mantissa) return 0.0f;
+    exponent = 1;
+    while (!(mantissa & 0x100000)) mantissa <<= 1, --exponent;
+    mantissa &= 0xFFFFF;
+  }
+  const uint32_t bits = ((exponent + 112) << 23) | (mantissa << 3);
+  float value;
+  std::memcpy(&value, &bits, 4);
+  return value;
+}
+
+// `blocks_x` x `blocks_y` blocs en ordre hote -> texels hotes, rangees de blocks_x * (largeur de bloc) texels.
 inline void ExpandPacked(uint32_t format, bool is_signed, const uint8_t* in, uint32_t blocks_x, uint32_t blocks_y, uint8_t* out) {
   const uint32_t base = BaseTextureFormat(format);
   const size_t blocks = size_t(blocks_x) * blocks_y;
@@ -646,6 +718,65 @@ inline void ExpandPacked(uint32_t format, bool is_signed, const uint8_t* in, uin
         }
       }
       std::memcpy(out + 8 * i, texel, 8);
+    }
+  } else if (base == kTex_10_11_11 || base == kTex_11_11_10) {
+    const uint32_t x_bits = base == kTex_10_11_11 ? 11 : 10, z_bits = base == kTex_10_11_11 ? 10 : 11;
+    for (size_t i = 0; i < blocks; ++i) {
+      uint32_t v;
+      std::memcpy(&v, in + 4 * i, 4);
+      uint16_t texel[4];
+      texel[0] = FieldTo16(v & ((1u << x_bits) - 1), x_bits, is_signed);
+      texel[1] = FieldTo16((v >> x_bits) & 0x7FF, 11, is_signed);
+      texel[2] = texel[3] = FieldTo16(v >> (32 - z_bits), z_bits, is_signed);
+      std::memcpy(out + 8 * i, texel, 8);
+    }
+  } else if (base == kTex_Cr_Y1_Cb_Y0_REP || base == kTex_Y1_Cr_Y0_Cb_REP) {
+    // Octets du bloc : Y0 Cb Y1 Cr (G8B8G8R8_422 de l'hote du runtime) ou Cb Y0 Cr Y1 (B8G8R8G8_422).
+    const bool gbgr = base == kTex_Cr_Y1_Cb_Y0_REP;
+    for (size_t i = 0; i < blocks; ++i) {
+      const uint8_t* p = in + 4 * i;
+      const uint8_t cr = p[gbgr ? 3 : 2], cb = p[gbgr ? 1 : 0];
+      for (uint32_t k = 0; k < 2; ++k) {
+        uint8_t* texel = out + 8 * i + 4 * k;
+        texel[0] = cr;
+        texel[1] = p[(gbgr ? 0 : 1) + 2 * k];
+        texel[2] = texel[3] = cb;
+      }
+    }
+  } else if (base == kTex_CTX1) {
+    const size_t row_texels = size_t(blocks_x) * 4;
+    for (size_t k = 0; k < blocks; ++k) {
+      const uint8_t* b = in + 8 * k;
+      uint8_t palette[4][2] = {{b[1], b[0]}, {b[3], b[2]}};
+      for (uint32_t c = 0; c < 2; ++c) {
+        palette[2][c] = uint8_t((2 * palette[0][c] + palette[1][c]) / 3);
+        palette[3][c] = uint8_t((palette[0][c] + 2 * palette[1][c]) / 3);
+      }
+      for (uint32_t i = 0; i < 16; ++i)
+        std::memcpy(out + ((k / blocks_x * 4 + i / 4) * row_texels + k % blocks_x * 4 + i % 4) * 2,
+                    palette[(b[4 + i / 4] >> (2 * (i % 4))) & 3], 2);
+    }
+  } else if (base == kTex_24_8 || base == kTex_24_8_FLOAT) {
+    for (size_t i = 0; i < blocks; ++i) {
+      uint32_t v;
+      std::memcpy(&v, in + 4 * i, 4);
+      const uint32_t depth = v >> 8;
+      // UNORM24 comme le runtime (UNorm24To32) : n + (n >> 23), sur 2^24.
+      const float value = base == kTex_24_8 ? float(depth + (depth >> 23)) * (1.0f / float(1 << 24)) : Depth20e4(depth);
+      std::memcpy(out + 4 * i, &value, 4);
+    }
+  } else if (base == kTex_32_32_32_FLOAT) {
+    for (size_t i = 0; i < blocks; ++i) {
+      std::memcpy(out + 16 * i, in + 12 * i, 12);
+      std::memcpy(out + 16 * i + 12, in + 12 * i + 8, 4);
+    }
+  } else if (base == kTex_6_5_5) {
+    for (size_t i = 0; i < blocks; ++i) {
+      const uint32_t v = uint32_t(in[2 * i]) | uint32_t(in[2 * i + 1]) << 8;
+      const uint32_t x = v & 31, y = (v >> 5) & 31, z = v >> 10;
+      out[4 * i + 0] = uint8_t(x << 3 | x >> 2);
+      out[4 * i + 1] = uint8_t(y << 3 | y >> 2);
+      out[4 * i + 2] = out[4 * i + 3] = uint8_t(z << 2 | z >> 4);
     }
   } else {
     const bool rgb565 = base == kTex_5_6_5;
@@ -748,34 +879,36 @@ inline int32_t TiledOffset3D(int32_t x, int32_t y, int32_t z, uint32_t pitch, ui
 }
 
 // Copies the base level of a tiled 3D texture into a linear host layout
-// (rows, then slices), in host byte order. Returns the row pitch in bytes, or
-// 0 if unsupported (block-compressed or linear volumes).
+// (rows of blocks, then slices), in host byte order. Returns the row pitch in
+// bytes, or 0 if unsupported.
 inline uint32_t UntileTexture3D(const uint8_t* physical, const TextureFetch& t, uint8_t* out) {
   const TextureBlock block = GetTextureBlock(t.format);
-  if (!block.bytes || block.size != 1) return 0;
+  if (!block.bytes || (block.bytes == 12 && t.tiled)) return 0;
   uint32_t log2 = 0;
   while ((1u << log2) < block.bytes) ++log2;
-  const uint32_t pitch = std::max(t.pitch, t.width);
-  const uint32_t row_bytes = t.width * block.bytes;
+  const uint32_t pitch = (std::max(t.pitch, t.width) + block.size - 1) / block.size;
+  const uint32_t blocks_x = (t.width + block.size - 1) / block.size;
+  const uint32_t blocks_y = (t.height + block.height() - 1) / block.height();
+  const uint32_t row_bytes = blocks_x * block.bytes;
   const uint8_t* src = physical + (t.address & 0x1FFFFFFF);
   // Lineaire (LUT 16x16x16 de Trials Fusion) : rangees alignees sur 256 octets, tranches sur 32 rangees.
   const size_t linear_row = (size_t(pitch) * block.bytes + 255) & ~size_t(255);
-  const size_t linear_slice = linear_row * ((t.height + 31) & ~31u);
+  const size_t linear_slice = linear_row * ((blocks_y + 31) & ~31u);
   for (uint32_t z = 0; z < t.depth; ++z) {
-    for (uint32_t y = 0; y < t.height; ++y) {
-      uint8_t* row = out + (size_t(z) * t.height + y) * row_bytes;
+    for (uint32_t y = 0; y < blocks_y; ++y) {
+      uint8_t* row = out + (size_t(z) * blocks_y + y) * row_bytes;
       if (!t.tiled) {
         std::memcpy(row, src + z * linear_slice + y * linear_row, row_bytes);
         continue;
       }
-      for (uint32_t x = 0; x < t.width; ++x) {
+      for (uint32_t x = 0; x < blocks_x; ++x) {
         std::memcpy(row + x * block.bytes,
-                    src + TiledOffset3D(int32_t(x), int32_t(y), int32_t(z), pitch, t.height, log2),
+                    src + TiledOffset3D(int32_t(x), int32_t(y), int32_t(z), pitch, blocks_y, log2),
                     block.bytes);
       }
     }
   }
-  SwapEndian(out, size_t(row_bytes) * t.height * t.depth, t.endian);
+  SwapEndian(out, size_t(row_bytes) * blocks_y * t.depth, t.endian);
   return row_bytes;
 }
 
@@ -785,11 +918,11 @@ inline uint32_t UntileTexture3D(const uint8_t* physical, const TextureFetch& t, 
 inline uint32_t UntileTexture(const uint8_t* physical, const TextureFetch& t, uint32_t slice,
                               uint8_t* out) {
   const TextureBlock block = GetTextureBlock(t.format);
-  if (!block.bytes) return 0;
+  if (!block.bytes || (block.bytes == 12 && t.tiled)) return 0;
   uint32_t log2 = 0;
   while ((1u << log2) < block.bytes) ++log2;
   const uint32_t blocks_x = (t.width + block.size - 1) / block.size;
-  const uint32_t blocks_y = (t.height + block.size - 1) / block.size;
+  const uint32_t blocks_y = (t.height + block.height() - 1) / block.height();
   const uint32_t pitch_blocks = std::max(t.pitch, t.width) / block.size;
   const uint32_t row_bytes = blocks_x * block.bytes;
   // Slices of the base level are padded to 32x32-block tiles and 4 KB.

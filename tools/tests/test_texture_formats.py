@@ -11,6 +11,7 @@ CXX = next((c for c in (os.environ.get("CXX"), "clang++", "g++") if c and shutil
 
 SOURCE = r"""
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include "xenos_decode.h"
 #include <cstdio>
@@ -84,6 +85,59 @@ int main() {
       CopySwapEndian(copy, source, size, endian);
       CHECK(!std::memcmp(copy, expected, 1024));
     }
+  // 6_5_5 : X, Y sur 5 bits, Z sur 6 (poids forts), W = Z.
+  const uint8_t c655[2] = {0x1F, 0xFC};  // X = 31, Y = 0, Z = 63
+  ExpandPacked(kTex_6_5_5, false, c655, 1, 1, out);
+  CHECK(Is(out, 255, 0, 255, 255));
+  const uint32_t r11 = 2047u | 1024u << 11 | 1023u << 22;
+  ExpandPacked(kTex_10_11_11_AS_16, false, reinterpret_cast<const uint8_t*>(&r11), 1, 1, out);
+  std::memcpy(w, out, 8);
+  CHECK(w[0] == 65535 && w[1] == 32784 && w[2] == 65535 && w[3] == 65535);
+  const uint32_t r10 = 1023u | 0x400u << 10 | 0x3FFu << 21;  // X 10 bits, Y 11, Z 11 ; en signe : -1/511, -1, +1023/1023
+  ExpandPacked(kTex_11_11_10, true, reinterpret_cast<const uint8_t*>(&r10), 1, 1, out);
+  std::memcpy(w, out, 8);
+  CHECK(int16_t(w[0]) == -64 && int16_t(w[1]) == -32767 && int16_t(w[2]) == 32767 && w[3] == w[2]);
+  // 4:2:2 : bloc 2x1 de 4 octets, R = Cr, G = Y du texel, B = Cb.
+  const uint8_t yuv[4] = {10, 20, 30, 40};
+  ExpandPacked(kTex_Cr_Y1_Cb_Y0_REP, false, yuv, 1, 1, out);
+  CHECK(Is(out, 40, 10, 20, 20) && Is(out + 4, 40, 30, 20, 20));
+  ExpandPacked(kTex_Y1_Cr_Y0_Cb_REP, false, yuv, 1, 1, out);
+  CHECK(Is(out, 30, 20, 10, 10) && Is(out + 4, 30, 40, 10, 10));
+  CHECK(GetTextureBlock(kTex_Cr_Y1_Cb_Y0_REP).size == 2 && GetTextureBlock(kTex_Cr_Y1_Cb_Y0_REP).height() == 1);
+  CHECK(GetTextureBlock(kTex_DXT1).height() == 4 && GetTextureBlock(kTex_CTX1).bytes == 8);
+  // CTX1 : extremites G0 R0 G1 R1, une rangee d'indices par octet, texel 0 dans les bits faibles.
+  const uint8_t ctx1[8] = {30, 90, 60, 180, 0xE4, 0, 0, 0x55};  // rangee 0 : indices 0 1 2 3 ; rangee 3 : 1
+  uint8_t rg[16 * 2];
+  ExpandPacked(kTex_CTX1, false, ctx1, 1, 1, rg);
+  CHECK(rg[0] == 90 && rg[1] == 30 && rg[2] == 180 && rg[3] == 60);
+  CHECK(rg[4] == 120 && rg[5] == 40 && rg[6] == 150 && rg[7] == 50);
+  CHECK(rg[8] == 90 && rg[24] == 180 && rg[25] == 60);
+  float f[4];
+  const uint32_t d24 = 0xFFFFFFu << 8 | 0x7F;  // profondeur au maximum, stencil ignore
+  ExpandPacked(kTex_24_8, false, reinterpret_cast<const uint8_t*>(&d24), 1, 1, reinterpret_cast<uint8_t*>(f));
+  CHECK(f[0] == 1.0f);
+  const uint32_t half = 0xE00000u << 8, denormal = 0x000001u << 8;  // 20e4 : exposant 14 -> 0.5 ; le plus petit denormal = 2^-34
+  ExpandPacked(kTex_24_8_FLOAT, false, reinterpret_cast<const uint8_t*>(&half), 1, 1, reinterpret_cast<uint8_t*>(f));
+  CHECK(f[0] == 0.5f);
+  CHECK(Depth20e4(denormal >> 8) == std::ldexp(1.0f, -34));
+  const float xyz[3] = {1.5f, -2.0f, 3.0f};
+  ExpandPacked(kTex_32_32_32_FLOAT, false, reinterpret_cast<const uint8_t*>(xyz), 1, 1, reinterpret_cast<uint8_t*>(f));
+  CHECK(f[0] == 1.5f && f[1] == -2.0f && f[2] == 3.0f && f[3] == 3.0f);
+  CHECK(GetTextureBlock(kTex_16_16_EXPAND).bytes == 4 && GetTextureBlock(kTex_8_A).bytes == 1);
+  CHECK(GetTextureBlock(kTex_32_32_32_32).bytes == 16 && HostComponents(kTex_32_32) == 2 && HostComponents(kTex_8_A) == 1);
+  CHECK(HostComponents(kTex_8_8_8_8) == 4 && HostComponents(kTex_DXN) == 2);
+  // Volume compresse lineaire : 8x8x2 en DXT1 = 2x2 blocs par tranche, rangees de 256 octets, tranches de 32 rangees.
+  static uint8_t volume[2 * 32 * 256];
+  for (uint32_t z = 0; z < 2; ++z)
+    for (uint32_t y = 0; y < 2; ++y)
+      for (uint32_t i = 0; i < 16; ++i) volume[z * 32 * 256 + y * 256 + i] = uint8_t(64 * z + 32 * y + i);
+  TextureFetch v{};
+  v.format = kTex_DXT1, v.width = 8, v.height = 8, v.depth = 2, v.dimension = 2, v.pitch = 128;
+  uint8_t blocks[2 * 2 * 16];
+  CHECK(UntileTexture3D(volume, v, blocks) == 16);
+  CHECK(blocks[0] == 0 && blocks[16] == 32 && blocks[32] == 64 && blocks[63] == 64 + 32 + 15);
+  v.format = kTex_32_32_32_FLOAT, v.dimension = 1, v.depth = 1, v.tiled = true;
+  CHECK(GetMipLevels(v).empty());
   std::printf(errors ? "%d erreurs\n" : "OK\n", errors);
   return errors != 0;
 }
