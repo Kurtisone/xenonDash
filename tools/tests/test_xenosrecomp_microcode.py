@@ -39,6 +39,9 @@ float g_AlphaThreshold;
 static float4 xr_crel(int n) { float4 v = float(n); return v; }
 static float4 xeStoreColor(float4 c) { return c; }
 static void xeAlphaTest(float, float) {}
+static void xeAlphaToMask(float, float2) {}
+float4 g_ColorScale = 1.0f;
+#define SPEC_CONSTANT_ALPHA_TO_MASK 128u
 static uint g_SpecConstants() { return 0; }
 static float4 max(float4 a, float4 b) { return __builtin_elementwise_max(a, b); }
 #define SPEC_CONSTANT_ALPHA_TEST 1u
@@ -266,6 +269,38 @@ class Traducteur(unittest.TestCase):
         c = self.corps(conteneur([cf(EXEC_END, 1, 2)], [alu(MAX, 40, 0xF, export=1), SORTIE]))
         self.assertIn("xeDiscard.xyzw = ", c)
         self.assertNotIn("r40.xyzw =", c)
+
+    def spirv(self, profil):
+        """Désassemblage du dernier HLSL produit (None sans dxc)."""
+        if not os.path.isfile(DXC):
+            return None
+        d = subprocess.run([DXC, "-T", profil, "-HV", "2021", "-all-resources-bound", "-spirv", "-fvk-use-dx-layout",
+                            os.path.join(self.t, "out.hlsl")], capture_output=True, text=True, env=ENV, timeout=60)
+        self.assertEqual(d.returncode, 0, d.stderr[:2000])
+        return d.stdout
+
+    def test_taille_de_point_et_suppression_en_et(self):
+        """Tout VS écrit la taille de point ; la suppression de sommet a son mode « tous les sommets » (distance d'élimination)."""
+        p = conteneur_sommets([cf(EXEC_END, 1, 1)], [alu(MAX, 63, 0b0101, export=1)], [])
+        c = self.corps(p, profil="vs_6_0")
+        self.assertOrdre(c, "xePointSizeOutput = xePointSize(xeVertexExport.x);", "if (g_VertexKillAnd != 0)", "oCull = -1.0;",
+                         "oPos.w = asfloat(0x7FC00000u);")
+        code = self.spirv("vs_6_0")
+        if code is not None:
+            for nom in ("PointSize", "CullDistance", "ClipDistance"):
+                self.assertIn("BuiltIn " + nom, code)
+
+    def test_sortie_du_pixel_shader(self):
+        """Alpha-to-mask, biais d'exposant de la cible et coordonnées de point (registre param_gen)."""
+        p = bytearray(conteneur([cf(EXEC_END, 1, 1)], [RENDRE_R0]))  # oC0 = r0, sinon dxc élimine param_gen
+        struct.pack_into(">I", p, 0x24 + 12, 0)  # registre param_gen = r0 (0xFF00 : aucun)
+        c = self.corps(bytes(p))
+        self.assertOrdre(c, "xeAlphaTest(", "xeAlphaToMask(oC0.w, iPos.xy * g_PixelScale);", "oC0 = xeStoreColor(oC0 * g_ColorScale.x);")
+        with open(os.path.join(self.t, "out.hlsl"), encoding="utf-8") as f:
+            self.assertIn("= xeParamGen(iPos.xy * g_PixelScale - 0.5, iFace ? 1.0 : -1.0);", f.read())
+        code = self.spirv("ps_6_0")
+        if code is not None:
+            self.assertIn("BuiltIn PointCoord", code)
 
     def test_sommet_supprime(self):
         """Export 63 : un bit de z autre que le signe supprime la primitive (position NaN)."""

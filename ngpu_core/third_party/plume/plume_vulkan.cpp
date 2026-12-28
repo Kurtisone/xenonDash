@@ -391,6 +391,10 @@ namespace plume {
             return VK_BLEND_FACTOR_SRC1_ALPHA;
         case RenderBlend::INV_SRC1_ALPHA:
             return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
+        case RenderBlend::CONSTANT_ALPHA:
+            return VK_BLEND_FACTOR_CONSTANT_ALPHA;
+        case RenderBlend::INV_CONSTANT_ALPHA:
+            return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
         default:
             assert(false && "Unknown blend factor.");
             return VK_BLEND_FACTOR_MAX_ENUM;
@@ -1520,7 +1524,8 @@ namespace plume {
         rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         rasterization.depthClampEnable = !desc.depthClipEnabled;
         rasterization.rasterizerDiscardEnable = VK_FALSE;
-        rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+        rasterization.polygonMode = desc.fillMode == RenderFillMode::LINE ? VK_POLYGON_MODE_LINE
+            : desc.fillMode == RenderFillMode::POINT ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
         rasterization.lineWidth = 1.0f;
         rasterization.cullMode = toVk(desc.cullMode);
         rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;

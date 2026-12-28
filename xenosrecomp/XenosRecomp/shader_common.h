@@ -7,6 +7,8 @@
 #define SPEC_CONSTANT_HALF_NORMAL       (1 << 5)
 // Same, fetched as integer bytes (0 to 255, not normalized): the shader scales them itself (Unreal Engine 3: * 1/127.5 - 1).
 #define SPEC_CONSTANT_BYTE_NORMAL       (1 << 6)
+// RB_COLORCONTROL.alpha_to_mask_enable : le pixel shader rejette d'apres son alpha et la position (xeAlphaToMask).
+#define SPEC_CONSTANT_ALPHA_TO_MASK     (1 << 7)
 // Bits 8..13: user clip planes (PA_CL_UCP_0..5) the vertex shader turns into clip distances (host: ngpu_core DrawCall::clip_mask).
 #define SPEC_CONSTANT_CLIP_PLANES_SHIFT 8
 // Bits 16..18, read with SPEC_CONSTANT_ALPHA_TEST: the guest compare function (RB_COLORCONTROL bits 0-2). Bit 0 passes alpha < reference,
@@ -56,6 +58,16 @@ struct PushConstants
 #define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
 // Les 256 booleens de la console (8 mots, vertex puis pixel).
 #define xeBooleanWord(word)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3344 + (word) * 4)
+// 2^color_exp_bias des 4 cibles (RB_COLOR_INFO) : multiplie la couleur ecrite par le pixel shader.
+#define g_ColorScale               vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3376)
+// Points : x diametre constant, y pixels hote par pixel invite, z / w diametres minimal et maximal (PA_SU_POINT_SIZE / MINMAX).
+#define g_PointParameters          vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3392)
+// 0 triangles, 1 points, 2 lignes (param_gen).
+#define g_PrimitiveClass           vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3408)
+// PA_CL_CLIP_CNTL.vtx_kill_or nul : la primitive n'est supprimee que si tous ses sommets le sont.
+#define g_VertexKillAnd            vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3412)
+// RB_COLORCONTROL bits 24-31 : les 4 decalages de seuil de l'alpha-to-mask (2 bits par pixel d'un carre 2x2).
+#define g_AlphaToMaskOffsets       vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3416)
 #ifdef XENOS_NGPU_EXT
 // Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
 // position : plus bas, dans tous les modes.
@@ -94,6 +106,9 @@ void xeClipDistances(float4 position, out float4 distances0, out float2 distance
     float2 g_PixelScale : packoffset(c17.y);
 
 #define xeBooleanWord(word) 0u
+#define g_ColorScale float4(1.0, 1.0, 1.0, 1.0)
+#define g_PrimitiveClass 0u
+#define g_AlphaToMaskOffsets 0u
 
 uint g_SpecConstants();
 
@@ -105,6 +120,46 @@ void xeAlphaTest(float alpha, float reference)
     bool pass = ((func & 1) != 0 && alpha < reference) || ((func & 2) != 0 && alpha == reference) || ((func & 4) != 0 && alpha > reference);
     clip(pass ? 1 : -1);
 }
+
+// Alpha-to-mask d'une surface a 1 echantillon : seuil 1 - decalage / 4, decalage du pixel (x, y) du carre 2x2 lu au rang 2x + y.
+// `?` la formule du seuil n'a pas de source lue mot pour mot ; les champs du registre en ont une.
+void xeAlphaToMask(float alpha, float2 position)
+{
+    uint2 pixel = uint2(position) & 1u;
+    uint offset = (g_AlphaToMaskOffsets >> (2u * (pixel.x * 2u + pixel.y))) & 3u;
+    clip(alpha >= 1.0 - float(offset) * 0.25 ? 1 : -1);
+}
+
+#ifndef XENOS_VERTEX_SHADER
+#ifdef __spirv__
+[[vk::ext_builtin_input(/* PointCoord */ 16)]] static const float2 xePointCoord;
+#endif
+
+// Registre param_gen : position du pixel (signe de x : face arriere) ; bit de signe de y : point, avec ses coordonnees en zw ;
+// bit de signe de z : ligne.
+float4 xeParamGen(float2 position, float face)
+{
+#ifdef __spirv__
+    if (g_PrimitiveClass == 1u)
+        return float4(position.x, asfloat(asuint(abs(position.y)) | 0x80000000u), saturate(xePointCoord));
+    if (g_PrimitiveClass == 2u)
+        return float4(position.x, position.y, asfloat(0x80000000u), 0.0);
+#endif
+    return float4(position.x * face, position.y, 0.0, 0.0);
+}
+#else
+#ifdef __spirv__
+// Sortie PointSize de tout VS (DXC n'accepte pas ce builtin sur un parametre, et ignore la semantique PSIZE).
+[[vk::ext_builtin_output(/* PointSize */ 1)]] static float xePointSizeOutput;
+
+// Diametre du point en pixels hote : taille exportee par le shader (oPts.x), bornee, sinon celle du registre.
+float xePointSize(float exported)
+{
+    float4 parameters = g_PointParameters;
+    return (exported > 0.0 ? clamp(exported, parameters.z, parameters.w) : parameters.x) * parameters.y;
+}
+#endif
+#endif
 
 Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);
 Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);

@@ -25,7 +25,7 @@ namespace native_gpu::nui {
 struct CopyInfo {
   uint32_t flags = 0, dest = 0, pitch = 0, height = 0, x = 0, y = 0, rw = 0, rh = 0, endian = 2, format = 0xFF;
   // Tampons de commandes : RB_COPY_DEST_INFO bits 13-15 (0 UNORM, 1 SNORM, 2 USCALED, 3 SSCALED, 4 UINT, 5 SINT) et echelle
-  // 2^(biais de la copie, bits 16-21 + biais de la cible, RB_COLOR_INFO bits 20-25) ; la cible hote garde la valeur du shader.
+  // 2^biais de la copie (bits 16-21) ; la cible hote porte deja le biais de la cible (RB_COLOR_INFO bits 20-25, g_ColorScale).
   uint32_t number_type = 0;
   float scale = 1.0f;
   bool swap_red_blue = false;  // RB_COPY_DEST_INFO bit 24 (dashnui : 01034302, profondeur/joueur relue en .x par swizzle 0x60A)

@@ -273,7 +273,17 @@ namespace plume {
         SRC1_COLOR,
         INV_SRC1_COLOR,
         SRC1_ALPHA,
-        INV_SRC1_ALPHA
+        INV_SRC1_ALPHA,
+        // XenonDash : facteurs 14 et 15 du Xenos (alpha de la couleur constante, aussi pour les composantes couleur).
+        CONSTANT_ALPHA,
+        INV_CONSTANT_ALPHA
+    };
+
+    // XenonDash : mode de remplissage des triangles (PA_SU_SC_MODE_CNTL).
+    enum class RenderFillMode {
+        FILL,
+        LINE,
+        POINT
     };
 
     enum class RenderBlendOperation {
@@ -1300,6 +1310,7 @@ namespace plume {
         bool alphaToCoverageEnabled = false;
         RenderPrimitiveTopology primitiveTopology = RenderPrimitiveTopology::TRIANGLE_LIST;
         RenderCullMode cullMode = RenderCullMode::NONE;
+        RenderFillMode fillMode = RenderFillMode::FILL;
         RenderFormat renderTargetFormat[MaxRenderTargets] = {};
         RenderBlendDesc renderTargetBlend[MaxRenderTargets] = {};
         uint32_t renderTargetCount = 0;

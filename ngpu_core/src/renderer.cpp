@@ -109,7 +109,19 @@ struct SharedConstants {
   uint32_t padding4[2]{};
   // Les 256 booleens (XenosRecomp xeBooleanWord) : 4 mots de vertex shader puis 4 de pixel shader ; `booleans` en garde 16 par etape.
   uint32_t booleanWords[8]{};
+  // 2^color_exp_bias par cible (XenosRecomp g_ColorScale).
+  float colorScale[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  // XenosRecomp g_PointParameters : diametre constant, pixels hote par pixel invite, diametres minimal et maximal.
+  float pointParameters[4] = {1.0f, 1.0f, 0.0f, 1024.0f};
+  uint32_t primitiveClass = 0;   // 0 triangles, 1 points, 2 lignes (param_gen)
+  uint32_t vertexKillAnd = 0;    // PA_CL_CLIP_CNTL.vtx_kill_or nul
+  uint32_t alphaToMaskOffsets = 0;  // RB_COLORCONTROL bits 24-31
+  uint32_t padding5 = 0;
 };
+static_assert(offsetof(SharedConstants, colorScale) == 3376 && offsetof(SharedConstants, pointParameters) == 3392 &&
+                  offsetof(SharedConstants, primitiveClass) == 3408 && offsetof(SharedConstants, vertexKillAnd) == 3412 &&
+                  offsetof(SharedConstants, alphaToMaskOffsets) == 3416,
+              "XenosRecomp's g_ColorScale, g_PointParameters, g_PrimitiveClass, g_VertexKillAnd, g_AlphaToMaskOffsets");
 static_assert(offsetof(SharedConstants, texelScaleX) == 3328, "XenosRecomp's g_TexelScale");
 static_assert(offsetof(SharedConstants, booleanWords) == 3344, "XenosRecomp's xeBooleanWord");
 static_assert(offsetof(SharedConstants, pixelScaleX) == 276, "XenosRecomp's g_PixelScale");
@@ -377,8 +389,10 @@ RenderBlend BlendFactor(uint32_t factor) {
     case 9: return RenderBlend::INV_DEST_COLOR;
     case 10: return RenderBlend::DEST_ALPHA;
     case 11: return RenderBlend::INV_DEST_ALPHA;
-    case 12: case 14: return RenderBlend::BLEND_FACTOR;
-    case 13: case 15: return RenderBlend::INV_BLEND_FACTOR;
+    case 12: return RenderBlend::BLEND_FACTOR;
+    case 13: return RenderBlend::INV_BLEND_FACTOR;
+    case 14: return RenderBlend::CONSTANT_ALPHA;
+    case 15: return RenderBlend::INV_CONSTANT_ALPHA;
     case 16: return RenderBlend::SRC_ALPHA_SAT;
     default: return RenderBlend::ONE;
   }
@@ -3050,12 +3064,11 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (call.unscaled && !depth && !crop && x == 0 && y == 0 && scale == 1.0f && scaleX == 1.0f && uint32_t(rect[2] - rect[0]) == width &&
       uint32_t(rect[3] - rect[1]) == height) {
     const bool swap_rb = (call.state.Reg(0x231B) >> 24) & 1;  // RB_COPY_DEST_INFO : composantes R et B echangees (copie A8R8G8B8 de D3D)
-    static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
+    // L'image porte deja le biais de la cible (g_ColorScale) : la memoire invitee = image * 2^biais de la copie.
     const int32_t copy_bias = int32_t(call.state.Reg(0x231B) << 10) >> 26;
-    const int32_t target_bias = call.color_target < 4 ? int32_t(call.state.Reg(kColorInfo[call.color_target]) << 6) >> 26 : 0;
     const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
     bool covers = false, direct = false;
-    if (copy_bias + target_bias == 0) {
+    if (copy_bias == 0) {
       if (swap_rb) {
         // Le mode 3 du shader de resolution range la couleur dans l'ordre memoire d'une copie echangee : x = bleu.
         if (format == RenderFormat::R8G8B8A8_UNORM && destFormat == 6 && number_type == 0) covers = direct = true;  // k_8_8_8_8 (composite LDR, bloom de Trials Fusion)
@@ -3069,7 +3082,7 @@ void Renderer::Resolve(const ResolveCall& call) {
       // Chaine de luminance de Trials Fusion : RB_COPY_DEST_INFO k_16_16 entier signe, biais +10 (octets bruts = valeur * 2^10). Flottant
       // de la cible garde, biais applique par ResolvedPass (fixed_bias).
       covers = true;
-      dest.fixed_bias = copy_bias + target_bias;
+      dest.fixed_bias = copy_bias;
     }
     if (covers) {
       dest.cover_w = hostWidth;
@@ -3353,6 +3366,7 @@ void Renderer::Draw(const DrawCall& call) {
   RenderPrimitiveTopology topology;
   bool quads = false;
   bool rects = false;
+  bool lineLoop = false;
   switch (call.primitive) {
     case 1: topology = RenderPrimitiveTopology::POINT_LIST; break;
     case 2: topology = RenderPrimitiveTopology::LINE_LIST; break;
@@ -3368,17 +3382,38 @@ void Renderer::Draw(const DrawCall& call) {
       topology = RenderPrimitiveTopology::TRIANGLE_LIST;
       quads = true;
       break;
+    case 12:  // line loop: the closing index is appended below
+      topology = RenderPrimitiveTopology::LINE_STRIP;
+      lineLoop = true;
+      break;
+    case 14: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;  // quad strip: the same triangles
+    case 15: topology = RenderPrimitiveTopology::TRIANGLE_FAN; break;    // polygon
     default:
       ++stats_["draw skipped: primitive " + std::to_string(call.primitive)];
       return;
   }
-  if (rects && call.indices_size) {
-    ++stats_["draw skipped: indexed rectangle list"];
-    if (getenv("NATIVE_GPU_TRACE_SKIPS"))
-      fprintf(stderr, "SKIP indexed rectangle list vs %016llX ps %016llX count %u\n", (unsigned long long)call.vs_key,
-              (unsigned long long)call.ps_key, call.count);
-    return;
+  // Indices invites (gros-boutistes) du dessin, pour les developpements faits sur l'hote.
+  const auto guestIndices = [&]() {
+    const uint32_t width = call.indices_32bit ? 4 : 2;
+    const uint8_t* source = call.inline_indices ? call.inline_indices : physical_ + (call.indices_address & 0x1FFFFFFF);
+    const uint64_t first = uint64_t(call.start) * width;
+    const uint32_t available = call.indices_size > first ? uint32_t((call.indices_size - first) / width) : 0;
+    std::vector<uint32_t> indices(std::min(call.count, available));
+    for (size_t i = 0; i < indices.size(); ++i) {
+      const uint8_t* p = source + first + i * width;
+      indices[i] = width == 4 ? xenos::LoadBE32(p) : uint32_t(p[0]) << 8 | p[1];
+    }
+    return indices;
+  };
+  // Liste de rectangles indexee : les sommets sont rassembles par index avant d'ajouter le quatrieme.
+  const bool indexedRects = rects && call.indices_size;
+  std::vector<uint32_t> rectIndices;
+  if (indexedRects) {
+    rectIndices = guestIndices();
+    for (uint32_t& index : rectIndices) index += call.base_vertex;
+    ++stats_["draws (indexed rectangle list)"];
   }
+  const uint32_t rectTotal = std::min<uint32_t>((indexedRects ? uint32_t(rectIndices.size()) : call.count) / 3, 16383);
   Shader* vs = GetShader(call.vs_key);
   Shader* ps = call.ps_key ? GetShader(call.ps_key) : nullptr;  // ps_key 0 : sans pixel shader (profondeur / stencil seuls)
   if (!vs || (call.ps_key && !ps)) {
@@ -3718,11 +3753,17 @@ void Renderer::Draw(const DrawCall& call) {
     if (rects) {
       // Rectangle list: v0, v1, v2 of each rectangle are read from the guest, converted, and a 4th vertex
       // (v1 + v2 - v0 on the float elements, v2 for the others) is appended: 4 vertices per rectangle.
-      const uint8_t* source = call.inline_vertices ? call.inline_vertices
-                                                    : physical_ + (fetch.address & 0x1FFFFFFF) + size_t(call.start) * stride;
-      const size_t available = call.inline_vertices ? call.inline_size : (fetch.size > call.start * stride ? fetch.size - call.start * stride : 0);
-      const uint32_t rectCount = stride ? uint32_t(std::min<size_t>(call.count / 3, std::min<size_t>(available / stride / 3, 16383))) : 0;
-      std::vector<uint8_t> in(source, source + size_t(rectCount) * 3 * stride);
+      const uint8_t* source = call.inline_vertices ? call.inline_vertices : physical_ + (fetch.address & 0x1FFFFFFF);
+      const size_t bytes = call.inline_vertices ? call.inline_size : fetch.size;
+      const size_t firstVertex = call.inline_vertices ? 0 : call.start;
+      // Sans index : les sommets qui tiennent dans le flux ; avec : un index hors flux lit des zeros.
+      const uint32_t rectCount = !stride ? 0 : indexedRects ? rectTotal
+          : uint32_t(std::min<size_t>(rectTotal, bytes > firstVertex * stride ? (bytes - firstVertex * stride) / stride / 3 : 0));
+      std::vector<uint8_t> in(size_t(rectCount) * 3 * stride);
+      for (size_t n = 0; n < size_t(rectCount) * 3; ++n) {
+        const size_t vertex = indexedRects ? rectIndices[n] : firstVertex + n;
+        if ((vertex + 1) * stride <= bytes) std::memcpy(&in[n * stride], source + vertex * stride, stride);
+      }
       convert(in.data(), uint32_t(in.size()), call.inline_vertices ? 2 : fetch.endian);
       std::vector<uint8_t> out(size_t(rectCount) * 4 * stride);
       for (uint32_t r = 0; r < rectCount; ++r) {
@@ -3813,10 +3854,10 @@ void Renderer::Draw(const DrawCall& call) {
   // Frontal PM4 : chaque fetch constante de sommets valide (type 3), donnees converties une fois par dessin (taille bornee).
   if (call.honor_vte || call.raw_fetch) {
     // Rectangles : sommets hote 4r + k, indice invite start + 3r + k ; sinon SV_VertexID inclut deja start.
-    shared.vertexBase = rects ? int32_t(call.start) : 0;
+    shared.vertexBase = rects && !indexedRects ? int32_t(call.start) : 0;
     // Flux lie (raw_fetch), 1 rectangle : le VS calcule lui-meme les coins d'apres l'indice 0..3 (le 4e, code -1, redonnait le coin 1 :
     // demi-curseur du Guide). Indices hote bruts.
-    shared.vertexRects = rects && !(call.raw_fetch && call.count == 3) ? 1u : 0u;
+    shared.vertexRects = rects && !indexedRects && !(call.raw_fetch && call.count == 3) ? 1u : 0u;
     // Listes de rectangles : le materiel complete (v0, v1, v2) par le 4e sommet oppose au coin d'angle droit (pivot P) : v_a + v_b - v_P.
     // xeVertexIndex / xeRawVertexFetch (shader) calculent v1 + v2 - v0 (pivot v0). Trials Fusion envoie (haut-gauche, haut-droite,
     // bas-droite) : pivot v1 (mesure 20/12 : 10 listes de rectangles de l'image, toutes v1). Les effacements z/stencil de la passe
@@ -3825,7 +3866,7 @@ void Renderer::Draw(const DrawCall& call) {
     // pas = taille / nombre de sommets, flux dimensionne par le dessin) ; si non trouve : pivot v0 (avant). Les sommets du flux sont
     // permutes par rectangle (P, v_{P+1}, v_{P+2}) dans une copie propre au dessin : le shader et ses indices restent inchanges.
     std::vector<uint8_t> rectPivot;
-    if (static const bool noRectPivot = getenv("DASH_NGPU_NORECTPIVOT") != nullptr; rects && !noRectPivot && call.count >= 3 && call.count % 3 == 0 && call.count <= 3 * 4096) {
+    if (static const bool noRectPivot = getenv("DASH_NGPU_NORECTPIVOT") != nullptr; rects && !indexedRects && !noRectPivot && call.count >= 3 && call.count % 3 == 0 && call.count <= 3 * 4096) {
       for (uint32_t slot = 0; slot < 96; ++slot) {
         if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
         const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
@@ -4318,6 +4359,16 @@ void Renderer::Draw(const DrawCall& call) {
     // Frontal PM4 : listes de rectangles (developpees ici en triangles, sens non garanti) jamais eliminees.
     desc.cullMode = (call.honor_vte && call.primitive == 8) ? RenderCullMode::NONE : front ? RenderCullMode::FRONT : RenderCullMode::BACK;
   }
+  // PA_SU_SC_MODE_CNTL bits 3-4 : mode double ; bits 5-7 / 8-10 : points, lignes ou triangles des faces avant / arriere. Vulkan n'a
+  // qu'un mode : celui de la face avant, sauf si elle est eliminee.
+  const uint32_t modeCntlFill = state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL);
+  if (((modeCntlFill >> 3) & 3) && !rects) {
+    const uint32_t type = (modeCntlFill >> (cullBits == 1 ? 8 : 5)) & 7;
+    if (type < 2) {
+      desc.fillMode = type == 0 ? RenderFillMode::POINT : RenderFillMode::LINE;
+      ++stats_["draws with a point or line fill mode"];
+    }
+  }
   desc.renderTargetCount = colorTargets;
   desc.depthTargetFormat = depth.format;
   // RB_BLENDCONTROL0..3 (0x2201, 0x2209, 0x220A, 0x220B) ; RB_COLOR_MASK : 4 bits par cible.
@@ -4355,21 +4406,20 @@ void Renderer::Draw(const DrawCall& call) {
                                                    "alpha test >", "alpha test !=", "alpha test >="};
     ++stats_[kAlphaStats[alphaFunc]];
   }
-  if ((colorControl >> 4) & 1) ++stats_["draws with alpha to mask (ignored)"];
+  if ((colorControl >> 4) & 1) {
+    specConstants |= 1 << 7;  // SPEC_CONSTANT_ALPHA_TO_MASK
+    ++stats_["draws with alpha to mask"];
+  }
   if (AuditEnabled()) {  // DASH_NGPU_AUDIT=1 : etats du Xenos sans equivalent ici, comptes par dessin
     const uint32_t modeCntl = state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL);
     ++stats_["audit: primitive " + std::to_string(call.primitive) + (call.indices_size ? " indexed" : "")];
     ++stats_["audit: msaa " + std::to_string((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3)];
     if (call.primitive == 1) ++stats_["audit: point size " + std::to_string(state.Reg(0x2280))];
     if ((modeCntl >> 21) & 1) ++stats_["audit: primitive reset index " + std::to_string(state.Reg(0x2103)) + " primitive " + std::to_string(call.primitive)];
-    if ((modeCntl >> 3) & 3) ++stats_["audit: polygon mode " + std::to_string((modeCntl >> 3) & 0xFF)];
     static constexpr uint32_t kInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
     for (uint32_t t = 0; t < colorTargets; ++t) {
       const int32_t bias = int32_t(state.Reg(kInfo[t]) << 6) >> 26;
       if (bias) ++stats_["audit: target exponent bias " + std::to_string(bias)];
-      const uint32_t control = state.Reg(kBlendControl[t]);
-      for (const uint32_t shift : {0u, 8u})
-        if (((control >> shift) & 0x1F) == 14 || ((control >> shift) & 0x1F) == 15) ++stats_["audit: constant alpha as a color blend factor"];
     }
   }
   RenderSpecConstant spec(0, specConstants);
@@ -4443,10 +4493,25 @@ void Renderer::Draw(const DrawCall& call) {
     shared.vertexLoops[i] = state.U32(xenos::device::kVertexLoopConstants + 4 * i);
   }
   shared.alphaThreshold = state.RegF(xenos::reg::RB_ALPHA_REF);
+  shared.alphaToMaskOffsets = colorControl >> 24;
   // Echelle de rendu seule, sans la grille MSAA (MsaaGrid) comprise dans color.scale.
   const float grid = MsaaGrid(state);
   shared.pixelScaleX = grid / color.scale_x;
   shared.pixelScaleY = grid / color.scale;
+  // Biais d'exposant des cibles (RB_COLOR_INFO bits 20-25), frontal PM4 seul : la resolution des facades D3D ne connait que
+  // D3DRESOLVE_EXPONENTBIAS, pas le biais compensateur que D3D met lui-meme dans RB_COPY_DEST_INFO.
+  static constexpr uint32_t kColorInfoRegisters[4] = {0x2001, 0x2003, 0x2004, 0x2005};
+  for (uint32_t t = 0; call.honor_vte && t < 4; ++t)
+    shared.colorScale[t] = std::ldexp(1.0f, int32_t(state.Reg(kColorInfoRegisters[t]) << 6) >> 26);
+  // Points : PA_SU_POINT_SIZE (0x2280, largeur en bits 16-31) et MINMAX (0x2281), demi-diametres en 12.4.
+  const uint32_t pointSize = state.Reg(0x2280), pointMinMax = state.Reg(0x2281);
+  shared.pointParameters[0] = pointSize >> 16 ? float(pointSize >> 16) / 8.0f : 1.0f;
+  shared.pointParameters[1] = color.scale_x / grid;
+  shared.pointParameters[2] = float(pointMinMax & 0xFFFF) / 8.0f;
+  shared.pointParameters[3] = pointMinMax >> 16 ? float(pointMinMax >> 16) / 8.0f : 1024.0f;
+  shared.primitiveClass = topology == RenderPrimitiveTopology::POINT_LIST ? 1u
+      : topology == RenderPrimitiveTopology::LINE_LIST || topology == RenderPrimitiveTopology::LINE_STRIP ? 2u : 0u;
+  shared.vertexKillAnd = (state.Reg(0x2204) >> 21) & 1 ? 0u : 1u;
   shared.texelScaleX = render_scale_ * render_wide_;
   shared.texelScaleY = render_scale_;
   if (call.clip_mask) {
@@ -4603,7 +4668,8 @@ void Renderer::Draw(const DrawCall& call) {
   for (uint32_t t = 0; t < desc.renderTargetCount; ++t) {
     const RenderBlendDesc& b = desc.renderTargetBlend[t];
     for (RenderBlend f : {b.srcBlend, b.dstBlend, b.srcBlendAlpha, b.dstBlendAlpha})
-      blendConstant |= b.blendEnabled && (f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR);
+      blendConstant |= b.blendEnabled && (f == RenderBlend::BLEND_FACTOR || f == RenderBlend::INV_BLEND_FACTOR ||
+                                          f == RenderBlend::CONSTANT_ALPHA || f == RenderBlend::INV_CONSTANT_ALPHA);
   }
   if (blendConstant) {
     const float constants[4] = {state.RegF(0x2105), state.RegF(0x2106), state.RegF(0x2107), state.RegF(0x2108)};
@@ -4629,30 +4695,66 @@ void Renderer::Draw(const DrawCall& call) {
     }
     ++draws_emitted_;
   };
-  if (quads && call.indices_size) {
-    // Liste de quads indexee : indices invites (gros-boutistes) developpes ici en deux triangles par quad.
-    const uint32_t width = call.indices_32bit ? 4 : 2;
-    const uint8_t* source = call.inline_indices ? call.inline_indices : physical_ + (call.indices_address & 0x1FFFFFFF);
-    const uint64_t first = uint64_t(call.start) * width;
-    const uint32_t available = call.indices_size > first ? uint32_t((call.indices_size - first) / width) : 0;
-    const uint32_t quadCount = std::min(call.count, available) / 4;
+  // PA_SU_SC_MODE_CNTL bit 21 : index de coupure VGT_MULTI_PRIM_IB_RESET_INDX. Vulkan coupe les bandes a 0xFFFF / 0xFFFFFFFF : un autre
+  // index impose de reecrire le tampon.
+  const uint32_t indexMask = call.indices_32bit ? 0xFFFFFFFFu : 0xFFFFu;
+  const bool restarts = call.indices_size && ((state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL) >> 21) & 1) &&
+                        (topology == RenderPrimitiveTopology::LINE_STRIP || topology == RenderPrimitiveTopology::TRIANGLE_STRIP);
+  const uint32_t resetIndex = state.Reg(0x2103) & indexMask;
+  const bool rewriteRestart = restarts && resetIndex != indexMask;
+  // Bande de quads : un sommet impair en trop ne fait pas de quad.
+  const uint32_t drawCount = call.primitive == 14 ? call.count & ~1u : call.count;
+  if (rects) {
+    const uint32_t rectCount = rectTotal;
+    std::vector<uint16_t> indices;
+    for (uint32_t r = 0; r < rectCount; ++r) {
+      const uint16_t v = uint16_t(4 * r);
+      for (uint16_t i : {0, 1, 2, 1, 3, 2}) indices.push_back(uint16_t(v + i));
+    }
+    if (!indices.empty()) {
+      const uint64_t at = Allocate(indices.data(), indices.size() * 2, 16);
+      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 2), RenderFormat::R16_UINT};
+      commands_->setIndexBuffer(&view);
+      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0); });
+    }
+  } else if (quads || lineLoop || rewriteRestart) {
+    // Developpement en indices 32 bits : quads en deux triangles, boucle refermee, index de coupure de l'invite rendu a Vulkan.
+    std::vector<uint32_t> guest;
+    if (call.indices_size) {
+      guest = guestIndices();
+    } else {
+      guest.resize(call.count);
+      for (uint32_t i = 0; i < call.count; ++i) guest[i] = call.start + i;
+    }
     std::vector<uint32_t> indices;
-    indices.reserve(size_t(quadCount) * 6);
-    for (uint32_t q = 0; q < quadCount; ++q) {
-      uint32_t v[4];
-      for (uint32_t i = 0; i < 4; ++i) {
-        const uint8_t* p = source + first + uint64_t(q * 4 + i) * width;
-        v[i] = width == 4 ? uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]
-                          : uint32_t(p[0]) << 8 | p[1];
+    if (quads) {
+      indices.reserve(guest.size() / 4 * 6);
+      for (size_t q = 0; q + 4 <= guest.size(); q += 4)
+        for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(guest[q + i]);
+    } else {
+      size_t loopStart = 0;  // debut, dans indices, de la boucle en cours
+      const auto close = [&] {
+        if (lineLoop && indices.size() > loopStart + 1) indices.push_back(indices[loopStart]);
+      };
+      for (const uint32_t index : guest) {
+        if (restarts && index == resetIndex) {
+          close();
+          indices.push_back(0xFFFFFFFFu);
+          loopStart = indices.size();
+        } else {
+          indices.push_back(index);
+        }
       }
-      for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(v[i]);
+      close();
     }
     if (!indices.empty()) {
       const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
       RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
       commands_->setIndexBuffer(&view);
-      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, int32_t(call.base_vertex), 0); });
-      ++stats_["draws (indexed quad list)"];
+      counted([&] {
+        commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, call.indices_size ? int32_t(call.base_vertex) : 0, 0);
+      });
+      ++stats_["draws (expanded indices)"];
     }
   } else if (call.indices_size) {
     const RenderFormat indexFormat = call.indices_32bit ? RenderFormat::R32_UINT : RenderFormat::R16_UINT;
@@ -4669,36 +4771,9 @@ void Renderer::Draw(const DrawCall& call) {
       view = RenderIndexBufferView{RenderBufferReference(range.buffer, range.offset), call.indices_size, indexFormat};
     }
     commands_->setIndexBuffer(&view);
-    counted([&] { commands_->drawIndexedInstanced(call.count, 1, call.start, int32_t(call.base_vertex), 0); });
-  } else if (rects) {
-    const uint32_t rectCount = std::min<uint32_t>(call.count / 3, 16383);
-    std::vector<uint16_t> indices;
-    for (uint32_t r = 0; r < rectCount; ++r) {
-      const uint16_t v = uint16_t(4 * r);
-      for (uint16_t i : {0, 1, 2, 1, 3, 2}) indices.push_back(uint16_t(v + i));
-    }
-    if (!indices.empty()) {
-      const uint64_t at = Allocate(indices.data(), indices.size() * 2, 16);
-      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 2), RenderFormat::R16_UINT};
-      commands_->setIndexBuffer(&view);
-      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0); });
-    }
-  } else if (quads) {
-    const uint32_t quadCount = call.count / 4;
-    std::vector<uint32_t> indices;  // 32 bits : un sommet au-dela de 65535 (16384 quads, ou depart eleve) reviendrait au debut
-    indices.reserve(size_t(quadCount) * 6);
-    for (uint32_t q = 0; q < quadCount; ++q) {
-      const uint32_t v = call.start + 4 * q;
-      for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(v + i);
-    }
-    if (!indices.empty()) {
-      const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
-      RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
-      commands_->setIndexBuffer(&view);
-      counted([&] { commands_->drawIndexedInstanced(uint32_t(indices.size()), 1, 0, 0, 0); });
-    }
+    counted([&] { commands_->drawIndexedInstanced(drawCount, 1, call.start, int32_t(call.base_vertex), 0); });
   } else {
-    counted([&] { commands_->drawInstanced(call.count, 1, call.start, 0); });
+    counted([&] { commands_->drawInstanced(drawCount, 1, call.start, 0); });
   }
   ++stats_["draws"];
 }

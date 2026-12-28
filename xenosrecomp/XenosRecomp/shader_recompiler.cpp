@@ -1951,7 +1951,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
         out += "\tout float4 oPos : SV_Position";
         // Plans de coupe utilisateur (SPIR-V seul, xeClipDistances de shader_common.h).
-        out += "\n#ifdef __spirv__\n\t,out float4 oClip0 : SV_ClipDistance0,\n\tout float2 oClip1 : SV_ClipDistance1\n#endif\n";
+        out += "\n#ifdef __spirv__\n\t,out float4 oClip0 : SV_ClipDistance0,\n\tout float2 oClip1 : SV_ClipDistance1\n"
+               "//@CULL_OUTPUT\n#endif\n";
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
             print(",\n\tout float4 o{0}{1} : {2}{1}", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
@@ -2169,7 +2170,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             print("\tfloat4 r{} = ", i);
             if (isPixelShader && i == ((shader->fieldC >> 8) & 0xFF))
             {
-                out += "float4((iPos.xy * g_PixelScale - 0.5) * float2(iFace ? 1.0 : -1.0, 1.0), 0.0, 0.0);\n";
+                out += "xeParamGen(iPos.xy * g_PixelScale - 0.5, iFace ? 1.0 : -1.0);\n";
             }
             else if (ngpuExt && !isPixelShader && i == 0)
             {
@@ -2688,10 +2689,18 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
                 if (isPixelShader)
                 {
+                    if (pixelOutputs & PIXEL_SHADER_OUTPUT_COLOR0)
+                    {
+                        specConstantsMask |= SPEC_CONSTANT_ALPHA_TO_MASK;
+                        indent();
+                        out += "[branch] if (g_SpecConstants() & SPEC_CONSTANT_ALPHA_TO_MASK)\n";
+                        indent();
+                        out += "\txeAlphaToMask(oC0.w, iPos.xy * g_PixelScale);\n";
+                    }
                     for (uint32_t target = 0; target < 4; ++target)
                     {
                         if (pixelOutputs & (PIXEL_SHADER_OUTPUT_COLOR0 << target))
-                            println("\n\t\toC{0} = xeStoreColor(oC{0});", target);
+                            println("\n\t\toC{0} = xeStoreColor(oC{0} * g_ColorScale.{1});", target, "xyzw"[target]);
                     }
                 }
                 else
@@ -2777,7 +2786,14 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         declarations += "\tfloat4 xeDiscard = 0.0;\n";
     replaceAll("//@EXPORT_DECLARATIONS\n", declarations);
     // Kill vertex (any bit of z but the sign): the primitive is dropped by a NaN position (PA_CL_CLIP_CNTL.VTX_KILL_OR).
-    replaceAll("//@VERTEX_KILL\n", writesVertexExport ? "\tif ((asuint(xeVertexExport.z) & 0x7FFFFFFF) != 0)\n\t\toPos.w = asfloat(0x7FC00000u);\n" : "");
+    // Taille de point de tout VS, et suppression de sommet : position NaN (un sommet suffit) ou distance d'elimination (tous les sommets).
+    std::string vertexEpilogue = writesVertexExport ? "#ifdef __spirv__\n\txePointSizeOutput = xePointSize(xeVertexExport.x);\n\toCull = 0.0;\n#endif\n"
+                                                      "\tif ((asuint(xeVertexExport.z) & 0x7FFFFFFF) != 0)\n\t{\n"
+                                                      "#ifdef __spirv__\n\t\tif (g_VertexKillAnd != 0)\n\t\t\toCull = -1.0;\n\t\telse\n#endif\n"
+                                                      "\t\t\toPos.w = asfloat(0x7FC00000u);\n\t}\n"
+                                                    : "#ifdef __spirv__\n\txePointSizeOutput = xePointSize(0.0);\n#endif\n";
+    replaceAll("//@VERTEX_KILL\n", vertexEpilogue);
+    replaceAll("//@CULL_OUTPUT\n", writesVertexExport ? "\t,out float oCull : SV_CullDistance0\n" : "");
 
     std::string gprArray;
     if (relativeGpr)

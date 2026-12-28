@@ -812,12 +812,7 @@ void Pm4Copy(Pm4Exec& x) {
   info.format = (dest_info >> 7) & 0x3F;
   info.number_type = (dest_info >> 13) & 7;
   info.swap_red_blue = (dest_info >> 24) & 1;
-  {
-    static constexpr uint32_t kColorInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
-    const int32_t copy_bias = int32_t(dest_info << 10) >> 26;  // bits 16-21, signe
-    const int32_t target_bias = source < 4 ? int32_t(st.Reg(kColorInfo[source]) << 6) >> 26 : 0;  // bits 20-25, signe
-    info.scale = std::ldexp(1.0f, copy_bias + target_bias);
-  }
+  info.scale = std::ldexp(1.0f, int32_t(dest_info << 10) >> 26);  // RB_COPY_DEST_INFO bits 16-21, signe
   if (defer && !x.trace_copies && info.dest && info.pitch && info.height) {
     Pm4Exec::PendingCopy p;
     p.info = info;

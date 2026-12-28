@@ -362,7 +362,7 @@ class Renderer {
     uint64_t serial = 0;
     bool pm4 = false;  // resolved by the PM4 front (dashnui): fetched through GetGuestTexture, directly only once kept (KeepResolved)
     uint32_t cover_w = 0, cover_h = 0, gpu_guest_format = 0;
-    int32_t fixed_bias = 0;  // resolve k_16_16 entier signe garde en flottant : octets bruts = valeur * 2^fixed_bias (RB_COPY_DEST_INFO + RB_COLOR_INFO)
+    int32_t fixed_bias = 0;  // resolve k_16_16 entier signe garde en flottant : octets bruts = image * 2^fixed_bias (RB_COPY_DEST_INFO ; image deja mise a l'echelle de RB_COLOR_INFO)
     // Guest textures built on the GPU from resolved images (GuestFromResolved): serials of the resolves they were copied from.
     std::vector<uint64_t> gpu_serials;
     uint64_t edram_layout = 0;  // color surfaces: base tile, pitch, MSAA and sample size of the last write (TrackEdram)
