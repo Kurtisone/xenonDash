@@ -23,6 +23,7 @@
 #include <runtime/logging.h>
 #include <runtime/hook.h>
 #include <runtime/types.h>
+#include <runtime/system/guest_exception.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xexception.h>
 #include <runtime/system/xthread.h>
@@ -44,7 +45,7 @@ typedef struct {
 } X_THREADNAME_INFO;
 static_assert_size(X_THREADNAME_INFO, 0x10);
 
-void HandleSetThreadName(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
+void HandleSetThreadName(X_EXCEPTION_RECORD* record) {
   // SetThreadName. FFS.
   // https://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
 
@@ -87,77 +88,15 @@ void HandleSetThreadName(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
   // TODO(benvanik): unwinding required here?
 }
 
-typedef struct {
-  runtime::be<int32_t> mdisp;
-  runtime::be<int32_t> pdisp;
-  runtime::be<int32_t> vdisp;
-} x_PMD;
-
-typedef struct {
-  runtime::be<uint32_t> properties;
-  runtime::be<uint32_t> type_ptr;
-  x_PMD this_displacement;
-  runtime::be<int32_t> size_or_offset;
-  runtime::be<uint32_t> copy_function_ptr;
-} x_s__CatchableType;
-
-typedef struct {
-  runtime::be<int32_t> number_catchable_types;
-  runtime::be<uint32_t> catchable_type_ptrs[1];
-} x_s__CatchableTypeArray;
-
-typedef struct {
-  runtime::be<uint32_t> attributes;
-  runtime::be<uint32_t> unwind_ptr;
-  runtime::be<uint32_t> forward_compat_ptr;
-  runtime::be<uint32_t> catchable_type_array_ptr;
-} x_s__ThrowInfo;
-
-void HandleCppException(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
-  // C++ exception.
-  // https://blogs.msdn.com/b/oldnewthing/archive/2010/07/30/10044061.aspx
-  // http://www.drdobbs.com/visual-c-exception-handling-instrumentat/184416600
-  // http://www.openrce.org/articles/full_view/21
-
-  assert_true(record->number_parameters == 3);
-  assert_true(record->exception_information[0] == 0x19930520);
-
-  auto thrown_ptr = record->exception_information[1];
-  auto thrown = RT_KERNEL_MEMORY()->TranslateVirtual(thrown_ptr);
-  auto vftable_ptr = *reinterpret_cast<runtime::be<uint32_t>*>(thrown);
-
-  auto throw_info_ptr = record->exception_information[2];
-  auto throw_info = RT_KERNEL_MEMORY()->TranslateVirtual<x_s__ThrowInfo*>(throw_info_ptr);
-  auto catchable_types = RT_KERNEL_MEMORY()->TranslateVirtual<x_s__CatchableTypeArray*>(
-      throw_info->catchable_type_array_ptr);
-
-  runtime::debug::Break();
-}
-
-void RtlRaiseException_entry(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
-  switch (record->code) {
-    case 0x406D1388: {
-      HandleSetThreadName(record);
-      return;
-    }
-    case 0xE06D7363: {
-      HandleCppException(record);
-      return;
-    }
+// SetThreadName (406D1388) est un message au débogueur ; tout le reste (`throw` C++ E06D7363, RaiseException) cherche son gestionnaire
+// dans la pile invitée, et s'arrête (*** STOP) s'il n'y en a pas.
+void RtlRaiseException_raw(PPCContext& ctx) {
+  auto* record = RT_KERNEL_MEMORY()->TranslateVirtual<X_EXCEPTION_RECORD*>(ctx.r3.u32);
+  if (record->code == 0x406D1388) {
+    HandleSetThreadName(record);
+    return;
   }
-
-  // Exception non gérée : la journaliser (code, drapeaux, adresse, paramètres) avant Break (amont d6315951).
-  const uint32_t count = std::min<uint32_t>(record->number_parameters,
-                                            static_cast<uint32_t>(std::size(record->exception_information)));
-  std::string parameters;
-  for (uint32_t i = 0; i < count; ++i) {
-    parameters += fmt::format("{}{:08X}", i ? " " : "", static_cast<uint32_t>(record->exception_information[i]));
-  }
-  RTKRNL_ERROR("RtlRaiseException : code {:08X}, drapeaux {:08X}, adresse {:08X}, paramètres [{}]",
-                static_cast<uint32_t>(record->code), static_cast<uint32_t>(record->exception_flags),
-                static_cast<uint32_t>(record->exception_address), parameters);
-  // TODO(benvanik): unwinding.
-  runtime::debug::Break();
+  GuestExceptions(RT_KERNEL_MEMORY(), RT_KERNEL_STATE()->function_dispatcher()).RaiseException(ctx, ctx.r3.u32);
 }
 
 // KeBugCheck / KeBugCheckEx : écran STOP de la console, qui ne revient jamais. Revenir (ancien comportement : journal
@@ -191,7 +130,11 @@ void RtlRaiseException_entry(ppc_ptr_t<X_EXCEPTION_RECORD> record) {
 }  // namespace runtime::kernel::xboxkrnl
 
 RT_EXPORT(__imp__DbgBreakPoint, runtime::kernel::xboxkrnl::DbgBreakPoint_entry)
-RT_EXPORT(__imp__RtlRaiseException, runtime::kernel::xboxkrnl::RtlRaiseException_entry)
+RT_HOOK_RAW(__imp__RtlRaiseException) {
+  RT_EXPORT_COUNT(__imp__RtlRaiseException, 'e');
+  runtime::kernel::xboxkrnl::RtlRaiseException_raw(ctx);
+}
+static runtime::ppc::detail::PPCFuncRegistrar rt_reg_RtlRaiseException("__imp__RtlRaiseException", &__imp__RtlRaiseException);
 RT_EXPORT(__imp__KeBugCheckEx, runtime::kernel::xboxkrnl::KeBugCheckEx_entry)
 RT_EXPORT(__imp__KeBugCheck, runtime::kernel::xboxkrnl::KeBugCheck_entry)
 

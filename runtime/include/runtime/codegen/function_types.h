@@ -129,8 +129,6 @@ struct SehExceptionInfo {
   uint32_t handlerThunk;    // e.g. __C_specific_handler thunk address
   uint32_t scopeTableAddr;  // Pointer to scope table in .rdata
   std::vector<SehScope> scopes;
-  uint32_t frameSize = 0;      // Stack frame size for r12 setup during unwind
-  uint32_t restoreHelper = 0;  // __restgprlr_N address to call on unwind
 };
 
 //=============================================================================

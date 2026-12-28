@@ -90,39 +90,4 @@ inline void initialize_seh() {
   platform::seh_initialize();
 }
 
-//=============================================================================
-// SEH Guard Scope and Macros
-//=============================================================================
-
-
-class SehGuard {
- public:
-  SehGuard() {
-    was_active_ = platform::seh_active();
-    platform::seh_active() = true;
-  }
-
-  ~SehGuard() { platform::seh_active() = was_active_; }
-
-  SehGuard(const SehGuard&) = delete;
-  SehGuard& operator=(const SehGuard&) = delete;
-
- private:
-  bool was_active_ = false;
-};
-
-#define SEH_TRY                  \
-  {                              \
-    ::runtime::SehGuard __seh_guard; \
-    try
-
-#define SEH_CATCH catch (const ::runtime::SehException&)
-
-#define SEH_CATCH_ALL catch (...)
-
-#define SEH_RETHROW throw
-
-#define SEH_END }
-
-
 }  // namespace runtime

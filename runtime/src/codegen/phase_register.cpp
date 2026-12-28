@@ -21,6 +21,7 @@
 #include <runtime/logging.h>
 
 #include "codegen_logging.h"
+#include "resume_points.h"
 #include <runtime/memory/utils.h>
 #include <runtime/system/export_resolver.h>
 #include <runtime/types.h>
@@ -63,61 +64,6 @@ struct ParsedExceptionInfo {
   uint32_t maxAddress;
   std::vector<uint32_t> discoveredFuncs;
 };
-
-// Prolog info extracted from function prologue for SEH unwinding
-struct PrologInfo {
-  uint32_t frameSize = 0;   // From addi r31, r1, -N
-  uint32_t saveHelper = 0;  // From bl __savegprlr_N
-  bool valid = false;       // True if frame size was successfully detected
-};
-
-// Scan function prolog to extract frame size and save helper
-// Only called for functions with ExceptionFlag set
-PrologInfo scanProlog(const BinaryView& binary, uint32_t funcAddr, uint32_t prologLength) {
-  PrologInfo info;
-
-  auto* section = binary.findSection(funcAddr);
-  if (!section || !section->data) {
-    return info;
-  }
-
-  uint32_t offset = funcAddr - section->baseAddress;
-  if (offset + prologLength * 4 > section->size) {
-    return info;
-  }
-
-  const uint8_t* code = section->data + offset;
-
-  // Use pdata prolog length - if 0, we can't safely scan
-  if (prologLength == 0) {
-    RTCODEGEN_WARN("SEH function 0x{:08X}: PrologLength=0, cannot determine frame size", funcAddr);
-    return info;
-  }
-
-  for (uint32_t i = 0; i < prologLength; i++) {
-    uint32_t raw = load_and_swap<uint32_t>(code + i * 4);
-    uint32_t addr = funcAddr + i * 4;
-    auto decoded = decode_instruction(addr, raw);
-
-    // Check for addi r31, r1, -N (frame pointer setup)
-    if (decoded.opcode == Opcode::addi && decoded.D.RT == 31 && decoded.D.RA == 1) {
-      int16_t simm = decoded.D.SIMM();
-      if (simm < 0) {
-        info.frameSize = static_cast<uint32_t>(-simm);
-        info.valid = true;
-      }
-    }
-
-    // Check for bl - save helper call
-    if (decoded.is_call() && decoded.branch_target.has_value()) {
-      info.saveHelper = decoded.branch_target.value();
-    }
-  }
-
-  // NOTE(tomc): info.valid may be false for handler functions that receive frame in r12
-  // The caller should warn only if frameSize is actually needed (i.e., function has SEH scopes)
-  return info;
-}
 
 std::optional<ParsedExceptionInfo> parseSehScopeTable(uint32_t handlerThunk,
                                                       uint32_t scopeTableAddr, uint32_t count,
@@ -347,6 +293,68 @@ std::optional<ParsedExceptionInfo> parseExceptionInfo(const BinaryView& binary,
     return parseSehScopeTable(handlerThunk, tableAddr, count, rdataBase, rdataStart, rdataSize,
                               functionBeginAddr, discoveredFuncs);
   }
+}
+
+//=============================================================================
+// Resume Points
+//=============================================================================
+
+// Points de reprise de chaque fonction, d'après ses tables d'exception et l'étendue exacte (.pdata) de son code.
+void registerResumePoints(FunctionGraph& graph, const BinaryView& binary,
+                          std::span<const IMAGE_CE_RUNTIME_FUNCTION> entries) {
+  std::unordered_map<uint32_t, uint32_t> extents;  // début -> fin
+  for (const auto& entry : entries) {
+    IMAGE_CE_RUNTIME_FUNCTION fn;
+    fn.Data = byte_swap(entry.Data);
+    const uint32_t begin = byte_swap(entry.BeginAddress);
+    extents[begin] = begin + fn.FunctionLength * 4;
+  }
+  auto code = [&](uint32_t begin) -> std::span<const uint32_t> {
+    auto it = extents.find(begin);
+    const auto* data = it != extents.end() ? reinterpret_cast<const uint32_t*>(binary.translate(begin)) : nullptr;
+    if (!data) return {};
+    return {data, (it->second - begin) / 4};
+  };
+
+  size_t excepts = 0, unwinds = 0, continuations = 0;
+  for (const auto& [begin, end] : extents) {
+    const FunctionNode* node = graph.getFunction(begin);
+    if (!node || !node->hasExceptionInfo()) continue;
+    if (const auto* seh = node->exceptionInfo()->asSeh()) {
+      for (const auto& scope : seh->scopes) {
+        if (scope.filter == 0) continue;
+        if (scope.handler < begin || scope.handler >= end) {
+          RTCODEGEN_WARN("__except 0x{:08X} hors de sa fonction 0x{:08X}", scope.handler, begin);
+          continue;
+        }
+        graph.addResumePointToFunction(begin, scope.handler);
+        ++excepts;
+      }
+      for (uint32_t target : CodeConstants(code(begin), 4, begin, end, true)) {
+        graph.addResumePointToFunction(begin, target);
+        ++unwinds;
+      }
+    } else if (const auto* cxx = node->exceptionInfo()->asCxx()) {
+      // La suite d'un `catch` est dans la fonction, ou dans un autre funclet pour un `try` imbriqué.
+      std::vector<uint32_t> family{begin};
+      for (const auto& block : cxx->tryBlocks)
+        for (const auto& handler : block.handlers)
+          if (extents.contains(handler.handlerAddress)) family.push_back(handler.handlerAddress);
+      for (size_t i = 1; i < family.size(); ++i) {
+        size_t found = 0;
+        for (uint32_t owner : family) {
+          if (owner == family[i]) continue;
+          for (uint32_t target : CodeConstants(code(family[i]), 3, owner, extents[owner], false)) {
+            graph.addResumePointToFunction(owner, target);
+            ++found;
+          }
+        }
+        continuations += found;
+        if (!found) RTCODEGEN_INFO("catch 0x{:08X} de 0x{:08X} : aucune suite trouvée (relance ou sans retour)", family[i], begin);
+      }
+    }
+  }
+  RTCODEGEN_INFO("Analyze: reprises après exception : {} __except, {} _local_unwind, {} catch", excepts, unwinds, continuations);
 }
 
 //=============================================================================
@@ -607,16 +615,11 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
     if (size == 0)
       size = 4;
 
-    if (graph.getFunction(beginAddr) != nullptr) {
-      continue;
-    }
+    // Une fonction déjà connue (point d'entrée, configuration) garde sa taille mais a les mêmes besoins de reprise que les autres.
+    const bool known = graph.getFunction(beginAddr) != nullptr;
 
     std::optional<ParsedExceptionInfo> exInfo;
-    PrologInfo prologInfo;
     if (fn.ExceptionFlag) {
-      // Scan prolog to get frame size for SEH unwinding
-      prologInfo = scanProlog(binary, beginAddr, fn.PrologLength);
-
       exInfo = parseExceptionInfo(binary, beginAddr);
       if (exInfo) {
         if (exInfo->maxAddress > beginAddr + size) {
@@ -627,31 +630,12 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
         for (uint32_t addr : exInfo->discoveredFuncs) {
           ehDiscoveredFuncs.push_back(addr);
         }
-
-        // Populate SEH frame info for unwinding
-        if (exInfo->info.isSeh()) {
-          // Need non-const access to set frame info
-          auto& sehInfo = std::get<SehExceptionInfo>(exInfo->info.data);
-          sehInfo.frameSize = prologInfo.frameSize;
-
-          // Warn if we have SEH scopes but couldn't determine frame size
-          if (!prologInfo.valid && !sehInfo.scopes.empty()) {
-            RTCODEGEN_WARN("SEH function 0x{:08X}: could not determine frame size from prolog",
-                            beginAddr);
-          }
-
-          // Compute restore helper from save helper
-          // Save helpers and restore helpers are at matching offsets from their base addresses
-          if (prologInfo.saveHelper != 0 && state.restGpr14Address != 0 &&
-              state.saveGpr14Address != 0) {
-            sehInfo.restoreHelper =
-                prologInfo.saveHelper + (state.restGpr14Address - state.saveGpr14Address);
-          }
-        }
       }
     }
 
-    graph.addFunction(beginAddr, size, FunctionAuthority::PDATA, true);
+    if (!known) {
+      graph.addFunction(beginAddr, size, FunctionAuthority::PDATA, true);
+    }
     graph.setFunctionHasExceptionHandler(beginAddr, fn.ExceptionFlag);
 
     if (exInfo && exInfo->info.hasInfo()) {
@@ -661,10 +645,6 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
             graph.addLabelToFunction(beginAddr, scope.tryStart);
           if (scope.tryEnd != 0)
             graph.addLabelToFunction(beginAddr, scope.tryEnd);
-          // For __except (filter!=0), handler is inline code - add as label
-          if (scope.filter != 0 && scope.handler != 0) {
-            graph.addLabelToFunction(beginAddr, scope.handler);
-          }
         }
       } else if (auto* cxx = exInfo->info.asCxx()) {
         for (const auto& entry : cxx->ipToStateMap) {
@@ -674,12 +654,16 @@ VoidResult registerEntryPoints(CodegenContext& ctx) {
       }
       graph.setFunctionExceptionInfo(beginAddr, std::move(exInfo->info));
     }
+    if (known) {
+      continue;
+    }
 
     ctx.scan.pdataSizes[beginAddr] = size;
     pdataAdded++;
   }
 
   RTCODEGEN_TRACE("Analyze: added {} functions from PDATA", pdataAdded);
+  registerResumePoints(graph, binary, {entries, count});
 
   // Queue EH-discovered functions
   size_t ehFuncsQueued = 0;

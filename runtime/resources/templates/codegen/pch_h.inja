@@ -35,6 +35,7 @@
 #include <runtime/types.h>
 #include <runtime/ppc/context.h>
 #include <runtime/ppc/func.h>
+#include <runtime/ppc/guest_unwind.h>
 #include <runtime/ppc/intrinsics.h>
 #include <runtime/image_info.h>
 #include <runtime/logging.h>

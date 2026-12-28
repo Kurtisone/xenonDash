@@ -258,13 +258,15 @@ struct BlockDiscoveryResult {
  * @param knownFunctions Set of known function entry points (to detect tail calls)
  * @param noReturnTargets Cibles sans retour (FunctionGraph::noReturnTargets) : un bl inconditionnel vers l'une d'elles
  *        termine le bloc, sans chemin vers l'instruction suivante
+ * @param extraEntries Autres points d'entrée du corps, qu'aucune branche n'atteint (reprises après une exception)
  * @return BlockDiscoveryResult containing blocks, branches, and jump tables
  */
 BlockDiscoveryResult discoverBlocks(
     DecodedBinary& decoded, uint32_t entryPoint, const CodeRegion& containingRegion,
     const std::unordered_set<uint32_t>& knownFunctions, uint32_t pdataSize = 0,
     const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables = nullptr,
-    const std::unordered_set<uint32_t>* noReturnTargets = nullptr);
+    const std::unordered_set<uint32_t>* noReturnTargets = nullptr,
+    const std::set<uint32_t>* extraEntries = nullptr);
 
 //=============================================================================
 // Jump Table Detection

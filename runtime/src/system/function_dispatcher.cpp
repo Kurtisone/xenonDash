@@ -25,6 +25,7 @@
 #include <runtime/ppc/context.h>
 #include <runtime/runtime.h>
 #include <runtime/system/function_dispatcher.h>
+#include <runtime/system/guest_exception.h>
 #include <runtime/system/thread_state.h>
 #include <runtime/system/xmemory.h>
 
@@ -109,20 +110,31 @@ bool FunctionDispatcher::Execute(ThreadState* thread_state, uint32_t address) {
   auto* ctx = thread_state->context();
   auto* previous_thread_state = ThreadState::Get();
 
-  // Rebind the active guest thread for cross-module callbacks.
+  // Rebind the active guest thread for cross-module callbacks. Restored too when a guest exception
+  // (ppc::GuestUnwind) crosses this call.
+  struct Rebind {
+    ThreadState* previous;
+    ~Rebind() { ThreadState::Bind(previous); }
+  } rebind{previous_thread_state};
   ThreadState::Bind(thread_state);
 
   // Pad out stack a bit, as some games seem to overwrite the caller by about 16 to 32b.
-  ctx->r1.u64 -= 64 + 112;
+  using Record = system::GuestCallRecord;
+  const uint64_t previous_r1 = ctx->r1.u64, previous_lr = ctx->lr;
+  ctx->r1.u64 -= Record::kGap;
+  ctx->lr = Record::kReturn;
 
-  uint64_t previous_lr = ctx->lr;
-  ctx->lr = 0xBCBCBCBC;
+  // The gap also says who called, for the guest stack walk.
+  auto* record = memory_->TranslateVirtual<Record*>(ctx->r1.u32 + Record::kOffset);
+  *record = {};
+  record->magic = Record::kMagic;
+  record->caller_lr = static_cast<uint32_t>(previous_lr);
+  record->caller_r1 = static_cast<uint32_t>(previous_r1);
 
   fn(*ctx, memory_->virtual_membase());
 
   ctx->lr = previous_lr;
-  ctx->r1.u64 += 64 + 112;
-  ThreadState::Bind(previous_thread_state);
+  ctx->r1.u64 += Record::kGap;
 
   return true;
 }
@@ -223,13 +235,15 @@ uint64_t FunctionDispatcher::ExecuteInterruptBody(ThreadState* thread_state, uin
   auto pcr_address = memory_->TranslateVirtual(static_cast<uint32_t>(ctx->r13.u64));
   uint32_t old_tls_ptr = memory::load_and_swap<uint32_t>(pcr_address);
   memory::store_and_swap<uint32_t>(pcr_address, 0);
+  struct RestoreTls {
+    uint8_t* pcr;
+    uint32_t tls;
+    ~RestoreTls() { memory::store_and_swap<uint32_t>(pcr, tls); }
+  } restore_tls{pcr_address, old_tls_ptr};
 
   if (!Execute(thread_state, address)) {
     return 0xDEADBABE;
   }
-
-  // Restore TLS ptr.
-  memory::store_and_swap<uint32_t>(pcr_address, old_tls_ptr);
 
   return ctx->r3.u64;
 }
@@ -334,6 +348,12 @@ uint32_t FunctionDispatcher::FindCallerModuleBase(uint32_t guest_address) {
     return mod->code_base;
   }
   return 0;
+}
+
+uint32_t FunctionDispatcher::FindImageBase(uint32_t guest_address) {
+  std::lock_guard<std::recursive_mutex> lock(dispatch_mutex_);
+  auto* mod = FindModuleByAddress(guest_address);
+  return mod && guest_address < mod->code_base + mod->code_size ? mod->image_base : 0;
 }
 
 bool FunctionDispatcher::SetFunction(uint32_t guest_address, ::PPCFunc* func) {

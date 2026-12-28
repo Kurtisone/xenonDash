@@ -139,6 +139,9 @@ class FunctionNode {
   const std::optional<ExceptionInfo>& exceptionInfo() const { return exceptionInfo_; }
   bool hasExceptionInfo() const { return exceptionInfo_.has_value() && exceptionInfo_->hasInfo(); }
 
+  /// Adresses de cette fonction où une exception invitée peut reprendre (codegen/resume_points.h)
+  const std::set<uint32_t>& resumePoints() const { return resumePoints_; }
+
   void setName(std::string name) { name_ = std::move(name); }
 
   // This is an SEH funclet: non-volatiles stay in ctx so it sees what its owner
@@ -154,6 +157,7 @@ class FunctionNode {
   void setCode(const uint8_t* ptr) { code_ = ptr; }
   void setHasExceptionHandler(bool val) { hasExceptionHandler_ = val; }
   void setExceptionInfo(ExceptionInfo info) { exceptionInfo_ = std::move(info); }
+  void addResumePoint(uint32_t addr) { resumePoints_.insert(addr); }
 
   // Block/label management
   void addBlock(Block block);
@@ -201,6 +205,7 @@ class FunctionNode {
   std::vector<UnresolvedJump> unresolvedJumps_;
 
   std::optional<ExceptionInfo> exceptionInfo_;
+  std::set<uint32_t> resumePoints_;
 
   // Computed at seal()
   std::optional<FunctionAnalysis> analysis_;

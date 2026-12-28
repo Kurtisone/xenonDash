@@ -148,7 +148,8 @@ void discoverFunction(CodegenContext& ctx, uint32_t funcAddr,
   }
   auto result = discoverBlocks(decoded, funcAddr, *region,
                                effectiveKnownFunctions ? *effectiveKnownFunctions : knownFunctions,
-                               pdataSize, &ctx.Config().switchTables, &graph.noReturnTargets());
+                               pdataSize, &ctx.Config().switchTables, &graph.noReturnTargets(),
+                               &node->resumePoints());
 
   if (result.blocks.empty()) {
     RTCODEGEN_WARN("Analyze: no blocks found for function 0x{:08X}", funcAddr);

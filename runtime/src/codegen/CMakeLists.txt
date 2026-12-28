@@ -26,6 +26,7 @@ set(CODEGEN_CORE_SOURCES
     phase_gapfill.cpp
     phase_merge.cpp
     phase_validate.cpp
+    resume_points.cpp
     template_registry.cpp
     manifest.cpp
     project_recompiler.cpp

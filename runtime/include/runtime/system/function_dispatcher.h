@@ -104,6 +104,9 @@ class FunctionDispatcher : public IModuleRegistrar {
    */
   uint32_t FindCallerModuleBase(uint32_t guest_address);
 
+  /// Base de l'image recompilée dont le code contient `guest_address`, 0 si aucune.
+  uint32_t FindImageBase(uint32_t guest_address);
+
   /**
    * Register a module while recording guest addresses written via SetFunction.
    * `code_base` must equal the value previously passed to InitializeFunctionTable

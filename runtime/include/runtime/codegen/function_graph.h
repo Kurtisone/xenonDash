@@ -133,6 +133,9 @@ class FunctionGraph {
   // Set parsed exception info (SEH or C++ EH)
   void setFunctionExceptionInfo(uint32_t entry, ExceptionInfo info);
 
+  /// Add an address where a guest exception may resume this function
+  void addResumePointToFunction(uint32_t entry, uint32_t addr);
+
   // Add a block to a function
   void addBlockToFunction(uint32_t entry, Block block);
 

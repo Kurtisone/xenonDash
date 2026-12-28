@@ -344,7 +344,13 @@ TEST_CASE("FunctionDispatcher: ExecuteTrap restores the interrupted register sta
   constexpr uint32_t kAddr = kTrapModBase + 0x40;
   REQUIRE(dispatcher.SetFunction(kAddr, &ScribbleFn));
 
-  runtime::exec::ThreadState thread_state(1, 0x70000000u, 0x60000000u, &memory);
+  // Execute writes its call record on the guest stack.
+  constexpr uint32_t kStackPage = 0x89200000u;
+  REQUIRE(memory.LookupHeap(kStackPage)
+              ->AllocFixed(kStackPage, 0x10000, 0,
+                           runtime::memory::kMemoryAllocationReserve | runtime::memory::kMemoryAllocationCommit,
+                           runtime::memory::kMemoryProtectRead | runtime::memory::kMemoryProtectWrite));
+  runtime::exec::ThreadState thread_state(1, kStackPage + 0x10000u, 0x60000000u, &memory);
   auto* ctx = thread_state.context();
   ctx->r14.u64 = 0x14141414;
   ctx->r31.u64 = 0x2E0B57D0;

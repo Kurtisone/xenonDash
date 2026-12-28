@@ -24,6 +24,7 @@
 #include <runtime/hook.h>
 #include <runtime/types.h>
 #include <runtime/string.h>
+#include <runtime/system/guest_exception.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/user_module.h>
 #include <runtime/system/util/string_utils.h>
@@ -573,21 +574,6 @@ u32 RtlComputeCrc32_entry(u32 seed, mapped_void buffer, u32 length) {
   return ~hash;
 }
 
-void RtlCaptureContext_entry() {
-  // TODO(tomc): do we even need this?
-  RTKRNL_WARN("[STUB] RtlCaptureContext called - not implemented");
-}
-
-void RtlUnwind_entry() {
-  // TODO(tomc): do we even need this?
-  RTKRNL_WARN("[STUB] RtlUnwind called - not implemented");
-}
-
-void __C_specific_handler_entry() {
-  // TODO(tomc): do we even need this?
-  RTKRNL_WARN("[STUB] __C_specific_handler called - not implemented");
-}
-
 RT_EXPORT_STUB(__imp__RtlAnsiStringToUnicodeString);
 RT_EXPORT_STUB(__imp__RtlAppendStringToString);
 RT_EXPORT_STUB(__imp__RtlAppendUnicodeStringToString);
@@ -644,6 +630,24 @@ RT_EXPORT(__imp__RtlLeaveCriticalSection, runtime::kernel::xboxkrnl::RtlLeaveCri
 RT_EXPORT(__imp__RtlTimeToTimeFields, runtime::kernel::xboxkrnl::RtlTimeToTimeFields_entry)
 RT_EXPORT(__imp__RtlTimeFieldsToTime, runtime::kernel::xboxkrnl::RtlTimeFieldsToTime_entry)
 RT_EXPORT(__imp__RtlComputeCrc32, runtime::kernel::xboxkrnl::RtlComputeCrc32_entry)
-RT_EXPORT(__imp__RtlCaptureContext, runtime::kernel::xboxkrnl::RtlCaptureContext_entry)
-RT_EXPORT(__imp__RtlUnwind, runtime::kernel::xboxkrnl::RtlUnwind_entry)
-RT_EXPORT(__imp____C_specific_handler, runtime::kernel::xboxkrnl::__C_specific_handler_entry)
+
+// Exceptions de l'invité (system/guest_exception.h) : ces exports lisent et remplacent les registres de leur appelant.
+static runtime::system::GuestExceptions guest_exceptions() {
+  return {RT_KERNEL_MEMORY(), RT_KERNEL_STATE()->function_dispatcher()};
+}
+
+RT_HOOK_RAW(__imp__RtlCaptureContext) {
+  RT_EXPORT_COUNT(__imp__RtlCaptureContext, 'e');
+  guest_exceptions().StoreContext(ctx.r3.u32, ctx, static_cast<uint32_t>(ctx.lr));
+}
+RT_HOOK_RAW(__imp__RtlUnwind) {
+  RT_EXPORT_COUNT(__imp__RtlUnwind, 'e');
+  guest_exceptions().Unwind(ctx, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u64);
+}
+RT_HOOK_RAW(__imp____C_specific_handler) {
+  RT_EXPORT_COUNT(__imp____C_specific_handler, 'e');
+  ctx.r3.u64 = guest_exceptions().CSpecificHandler(ctx, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+}
+static runtime::ppc::detail::PPCFuncRegistrar rt_reg_RtlCaptureContext("__imp__RtlCaptureContext", &__imp__RtlCaptureContext);
+static runtime::ppc::detail::PPCFuncRegistrar rt_reg_RtlUnwind("__imp__RtlUnwind", &__imp__RtlUnwind);
+static runtime::ppc::detail::PPCFuncRegistrar rt_reg_C_specific_handler("__imp____C_specific_handler", &__imp____C_specific_handler);

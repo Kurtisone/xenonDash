@@ -29,11 +29,13 @@ add_executable(unit_tests
     system/mmio_load_test.cpp
     system/achievement_manager_test.cpp
     system/function_dispatcher_test.cpp
+    system/guest_exception_test.cpp
     input/input_assignment_test.cpp
     codegen/codegen_writer_test.cpp
     codegen/output_partition_test.cpp
     codegen/output_stamp_test.cpp
     codegen/mmio_access_test.cpp
+    codegen/resume_points_test.cpp
     codegen/spin_loop_test.cpp
     codegen/register_liveness_test.cpp
 )

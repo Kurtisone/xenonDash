@@ -81,7 +81,6 @@ std::string FingerprintModule(const RecompilerConfig& cfg,
                               std::string_view sdkVersion) {
   std::vector<std::string> flags{
       fmt::format("templates={}", EmbeddedTemplatesHash()),
-      fmt::format("generate_exception_handlers={}", cfg.generateExceptionHandlers),
       fmt::format("max_jump_extension={}", cfg.maxJumpExtension),
       fmt::format("data_region_threshold={}", cfg.dataRegionThreshold),
       fmt::format("max_file_size_bytes={}", RTCVAR_GET(max_file_size_bytes)),
@@ -315,8 +314,6 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
 
     auto entry_display = make_display_name(targeted[0].config.filePath);
     RecompilerConfig cfg = std::move(targeted[0].config);
-    if (opts.enableExceptionHandlers)
-      cfg.generateExceptionHandlers = true;
 
     auto ctx = CodegenContext::Create(std::move(bv), std::move(cfg));
     ctx.setResolver(resolver);
@@ -335,8 +332,6 @@ Result<void> ProjectRecompiler::Run(const ProjectRecompilerOptions& opts) {
   for (size_t i = 0; i < dllViews.size(); ++i) {
     auto dll_display = make_display_name(targeted[i + 1].config.filePath);
     RecompilerConfig cfg = std::move(targeted[i + 1].config);
-    if (opts.enableExceptionHandlers)
-      cfg.generateExceptionHandlers = true;
 
     auto ctx = CodegenContext::Create(std::move(dllViews[i]), std::move(cfg));
     ctx.setResolver(resolver);

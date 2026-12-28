@@ -1836,7 +1836,7 @@ BlockDiscoveryResult discoverBlocks(
     DecodedBinary& decoded, uint32_t entryPoint, const CodeRegion& containingRegion,
     const std::unordered_set<uint32_t>& knownFunctions, uint32_t pdataSize,
     const std::unordered_map<uint32_t, JumpTable>* manualSwitchTables,
-    const std::unordered_set<uint32_t>* noReturnTargets) {
+    const std::unordered_set<uint32_t>* noReturnTargets, const std::set<uint32_t>* extraEntries) {
   BlockDiscoveryResult result;
   std::unordered_set<uint32_t> visited;
   std::unordered_set<uint32_t> blockStarts;
@@ -1857,6 +1857,13 @@ BlockDiscoveryResult discoverBlocks(
   // Start with entry point
   worklist.push(entryPoint);
   blockStarts.insert(entryPoint);
+  if (extraEntries) {
+    for (uint32_t entry : *extraEntries) {
+      result.labels.insert(entry);
+      blockStarts.insert(entry);
+      worklist.push(entry);
+    }
+  }
 
   while (!worklist.empty()) {
     uint32_t blockStart = worklist.front();

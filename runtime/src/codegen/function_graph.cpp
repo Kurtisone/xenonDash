@@ -18,6 +18,7 @@
 #include <unordered_set>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <runtime/codegen/binary_view.h>
 #include <runtime/codegen/code_emitter.h>
@@ -27,6 +28,7 @@
 #include <runtime/memory/utils.h>
 
 #include "codegen_logging.h"
+#include "resume_points.h"
 
 #include <dis-asm.h>
 #include <ppc.h>
@@ -385,17 +387,8 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
     return out;
   }
 
-  // --- Check for SEH exception info ---
-  const SehExceptionInfo* sehInfo = nullptr;
-  if (hasExceptionInfo()) {
-    sehInfo = exceptionInfo()->asSeh();
-    if (sehInfo && !sehInfo->scopes.empty()) {
-      RTCODEGEN_TRACE("Function 0x{:08X} has {} SEH scopes", base(), sehInfo->scopes.size());
-    }
-  }
-
   // --- First pass: collect labels from all blocks ---
-  std::unordered_set<size_t> labels;
+  std::unordered_set<size_t> labels(resumePoints_.begin(), resumePoints_.end());
   labels.reserve(64);
 
   for (const auto& block : blocks()) {
@@ -509,6 +502,9 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
   ppc_insn insn;
   std::unordered_set<size_t> emittedLabels;
 
+  const auto* code = reinterpret_cast<const uint32_t*>(ctx.binary.translate(base()));
+  const bool jumpsToContinuation = code && JumpsToContinuation({code, size() / 4});
+
   for (const auto& block : blocks()) {
     auto blockBase = block.base;
     auto blockEnd = block.end();
@@ -576,7 +572,9 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
           builderCtx.emit_mid_asm_hook();
         }
 
-        if (!DispatchInstruction(id, builderCtx)) {
+        if (jumpsToContinuation && id == PPC_INST_BLR) {
+          emit_println(body, "\trt_guest_resume(ctx, base);");
+        } else if (!DispatchInstruction(id, builderCtx)) {
           RTCODEGEN_WARN("Unrecognized instruction at 0x{:X}: {}", blockBase, insn.opcode->name);
           allRecompiled = false;
         }
@@ -590,41 +588,6 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
       blockBase += 4;
       ++data;
     }
-  }
-
-  // --- Close function body (or SEH try block) ---
-  bool generateSeh = sehInfo && !sehInfo->scopes.empty() && ctx.config.generateExceptionHandlers;
-  if (generateSeh) {
-    emit_println(body, "\t\t}} SEH_CATCH_ALL {{");
-    emit_println(body, "\t\t\tRTLOG_WARN(\"SEH exception caught in sub_{:08X}\");", base());
-
-    if (sehInfo->frameSize > 0) {
-      emit_println(body, "\t\t\tctx.r12.s64 = ctx.r31.s64 + {};  // Establisher frame pointer",
-                   sehInfo->frameSize);
-    }
-
-    for (auto it = sehInfo->scopes.rbegin(); it != sehInfo->scopes.rend(); ++it) {
-      const auto& scope = *it;
-      if (scope.filter == 0 && scope.handler != 0) {
-        ctx.reference(fmt::format("{}sub_{:08X}", ctx.config.symbolPrefix, scope.handler));
-        emit_println(body, "\t\t\t{}sub_{:08X}(ctx, base);  // __finally handler",
-                     ctx.config.symbolPrefix, scope.handler);
-      }
-    }
-
-    if (sehInfo->restoreHelper != 0) {
-      auto* restoreFn = ctx.graph.getFunction(sehInfo->restoreHelper);
-      if (restoreFn && !restoreFn->name().empty()) {
-        ctx.reference(restoreFn->name());
-        emit_println(body, "\t\t\t{}(ctx, base);  // Restore caller registers", restoreFn->name());
-      }
-    }
-
-    emit_println(body, "\t\t\tSEH_RETHROW;");
-    emit_println(body, "\t\t}} SEH_END");
-    emit_println(body, "\t}}\n");
-  } else {
-    emit_println(body, "}}\n");
   }
 
   // --- Emit local variable declarations, then body ---
@@ -664,21 +627,38 @@ std::string FunctionNode::emitCpp(const EmitContext& ctx) const {
   if (localVariables.ea)
     emit_println(out, "\tuint32_t ea{{}};");
 
-  // If SEH, emit SEH_TRY and indent body
-  if (generateSeh) {
-    emit_println(out, "\tSEH_TRY {{");
-    std::string indentedBody;
-    indentedBody.reserve(body.size() + body.size() / 20);
-    for (size_t i = 0; i < body.size(); ++i) {
-      indentedBody += body[i];
-      if (body[i] == '\n' && i + 1 < body.size() && body[i + 1] == '\t') {
-        indentedBody += '\t';
-      }
+  // Reprise après une exception invitée : le corps est relancé à l'adresse visée si ce cadre en est le propriétaire.
+  std::vector<uint32_t> resumes;
+  for (uint32_t address : resumePoints_) {
+    if (emittedLabels.contains(address)) {
+      resumes.push_back(address);
+    } else {
+      RTCODEGEN_WARN("Reprise 0x{:08X} de la fonction 0x{:08X} sans code émis", address, base());
     }
-    out += indentedBody;
-  } else {
-    out += body;
   }
+  if (resumes.empty()) {
+    out += body;
+    emit_println(out, "}}\n");
+    return out;
+  }
+  emit_println(out, "\tstatic constexpr uint32_t kResume[] = {{0x{:X}}};", fmt::join(resumes, ", 0x"));
+  emit_println(out, "\tconst uint32_t entry_sp = ctx.r1.u32;");
+  emit_println(out, "\tuint32_t resume = 0;");
+  emit_println(out, "\tfor (;;) try {{");
+  emit_println(out, "\tswitch (resume) {{");
+  for (uint32_t address : resumes) {
+    emit_println(out, "\tcase 0x{:X}: goto loc_{:X};", address, address);
+  }
+  emit_println(out, "\tdefault: break;");
+  emit_println(out, "\t}}");
+  out += body;
+  emit_println(out, "\treturn;");
+  emit_println(out, "\t}} catch (const runtime::ppc::GuestUnwind& unwind) {{");
+  emit_println(out, "\t\tif (!unwind.Targets(entry_sp, kResume, {})) throw;", resumes.size());
+  emit_println(out, "\t\tunwind.Restore(ctx);");
+  emit_println(out, "\t\tresume = unwind.ip;");
+  emit_println(out, "\t}}");
+  emit_println(out, "}}\n");
 
   return out;
 }
@@ -908,6 +888,12 @@ void FunctionGraph::setFunctionHasExceptionHandler(uint32_t entry, bool val) {
 void FunctionGraph::setFunctionExceptionInfo(uint32_t entry, ExceptionInfo info) {
   if (auto* node = getFunction(entry)) {
     node->setExceptionInfo(std::move(info));
+  }
+}
+
+void FunctionGraph::addResumePointToFunction(uint32_t entry, uint32_t addr) {
+  if (auto* node = getFunction(entry)) {
+    node->addResumePoint(addr);
   }
 }
 
