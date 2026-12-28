@@ -61,6 +61,18 @@ class SubmitSegment(unittest.TestCase):
         self.assertNotIn("SubmitSegment", inc)
 
 
+class TuilesPredites(unittest.TestCase):
+    def test_masque_de_predication(self):
+        """Tuile en cours : seulement si SetPredication et son champ sont retrouvés avec confiance."""
+        r = rapport()
+        self.assertIn("kTilePredicateOffset = 0u;", genere(r)[0])
+        r["offsets"]["tile_predicate"] = 12428
+        self.assertIn("kTilePredicateOffset = 0u;", genere(r)[0])
+        for confiance, attendu in ((0.4, 0), (1.0, 12428)):
+            r["roles"]["SetPredication"] = {"addr": "0x00002300", "confidence": confiance, "family": "x"}
+            self.assertIn(f"kTilePredicateOffset = {attendu}u;", genere(r)[0])
+
+
 def mr(rd, rs):
     return 31 << 26 | rs << 21 | rd << 16 | rs << 11 | 444 << 1
 

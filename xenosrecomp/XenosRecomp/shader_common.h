@@ -108,18 +108,22 @@ Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
 SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 
-// Indice de descripteur ecrit par l'hote : bits 0-26 = place dans le tas, bit 27 = XE_RENDER_SCALED, bits 28-31 = composantes lues (apres permutation) de signe gamma
+// Indice de descripteur ecrit par l'hote : bits 0-14 = place dans le tas, bits 15-18 = composantes lues signees rangees decalees de 128
+// (texture au signe melange, octets), bits 19-22 = composantes lues non signees biaisees (TextureSign 2 : 2x - 1), bit 27 = XE_RENDER_SCALED,
+// bits 28-31 = composantes lues (apres permutation) de signe gamma
 // (TextureSign 3 de la fetch constant) : l'octet suit la courbe du Xenos, lineaire par morceaux (ni sRGB ni puissance 2,2 : deux
 // fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
-#define XE_HEAP_INDEX(index) ((index) & 0x07FFFFFFu)
+#define XE_HEAP_INDEX(index) ((index) & 0x7FFFu)
 #define XE_RENDER_SCALED 0x08000000u
 
 [noinline]  // une copie par echantillonnage sinon : traduction plus longue, meme resultat
 float4 xeGammaToLinear(uint index, float4 value)
 {
     uint components = index >> 28;
-    if (components == 0)
+    if ((index & 0xF07F8000u) == 0)
         return value;
+    value = select(((index >> 19).xxxx & uint4(1, 2, 4, 8)) != 0, value * 2.0 - 1.0, value);
+    value = select(((index >> 15).xxxx & uint4(1, 2, 4, 8)) != 0, max((value * 255.0 - 128.0) / 127.0, -1.0), value);
     float4 gamma = saturate(value) * 255.0;
     float4 slope = select(gamma >= 96.0, select(gamma >= 192.0, 8.0, 4.0), select(gamma >= 64.0, 2.0, 1.0));
     float4 start = select(gamma >= 96.0, select(gamma >= 192.0, -1024.0, -256.0), select(gamma >= 64.0, -64.0, 0.0));

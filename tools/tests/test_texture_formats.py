@@ -55,6 +55,35 @@ int main() {
   // permutation identite (XYZW = 0x688) sur 2 composantes -> XYYY ; 0 et 1 gardes
   CHECK(ReplicateSwizzle(0x688, 2) == (0u | 1u << 3 | 1u << 6 | 1u << 9));
   CHECK(ReplicateSwizzle(4u | 5u << 3 | 2u << 6 | 3u << 9, 2) == (4u | 5u << 3 | 1u << 6 | 1u << 9));
+
+  // Signes par composante (0 non signe, 1 signe, 2 biaise, 3 gamma), apres permutation (XYZW = 0x688, XY11 = 0xB48).
+  const auto fetch = [](uint32_t format, uint32_t signs, uint32_t swizzle) {
+    static uint8_t memory[0x4000];
+    const uint32_t d[6] = {2u | signs << 2, format, 0, swizzle << 1, 0, 1u << 9};
+    for (uint32_t i = 0; i < 6; ++i)
+      for (uint32_t b = 0; b < 4; ++b) memory[device::kFetchConstants + 4 * i + b] = uint8_t(d[i] >> (24 - 8 * b));
+    return DecodeTextureFetch(DeviceState{memory}, 0);
+  };
+  CHECK(fetch(kTex_8_8_8_8, 0x55, 0x688).is_signed && !fetch(kTex_8_8_8_8, 0, 0x688).is_signed);
+  CHECK(fetch(kTex_8_8, 0x05, 0xB48).is_signed);    // V8U8 : z et w constants, leur signe ne compte pas
+  CHECK(!fetch(kTex_8_8, 0x05, 0x688).is_signed);   // w lu, non signe
+  CHECK(!fetch(kTex_8_8_8_8, 0, 0xB6D).is_signed);  // aucune composante lue
+  CHECK(SignComponents(fetch(kTex_8_8_8_8, 0x0A, 0x688), 2) == 3 && SignComponents(fetch(kTex_4_4_4_4, 0x20, 0x688), 2) == 4);
+  CHECK(SignComponents(fetch(kTex_8_8_8_8, 0x20, 0x60A), 2) == 1);  // ZYXW : z lu en x
+  CHECK(OffsetSignedBytes(fetch(kTex_8_8_8_8, 0x05, 0x688)) == 3 && OffsetSignedBytes(fetch(kTex_8_8_8_8, 0x55, 0x688)) == 0);
+  CHECK(OffsetSignedBytes(fetch(kTex_DXT1, 0x05, 0x688)) == 0);
+  uint8_t texels[8] = {0x80, 0x7F, 0x10, 0xFF, 0, 0xFF, 0x20, 0};
+  OffsetBytes(texels, 8, 4, 3);  // -128 -> 0, 127 -> 255, 0 -> 128, -1 -> 127
+  CHECK(Is(texels, 0, 255, 0x10, 0xFF) && Is(texels + 4, 128, 127, 0x20, 0));
+  for (uint32_t endian = 0; endian < 4; ++endian)  // copie = deplacement puis SwapEndian, toute taille multiple de 4
+    for (uint32_t size : {0u, 2u, 4u, 6u, 12u, 252u, 260u, 1020u}) {
+      uint8_t source[1024], expected[1024], copy[1024];
+      for (uint32_t i = 0; i < 1024; ++i) source[i] = uint8_t(i * 7 + i / 256), copy[i] = expected[i] = 0xCC;
+      std::memcpy(expected, source, size);
+      SwapEndian(expected, size, endian);
+      CopySwapEndian(copy, source, size, endian);
+      CHECK(!std::memcmp(copy, expected, 1024));
+    }
   std::printf(errors ? "%d erreurs\n" : "OK\n", errors);
   return errors != 0;
 }

@@ -30,6 +30,7 @@
 #include <plume_render_interface.h>
 
 #include "constant_extent.h"
+#include "interpolator_link.h"
 #include "profile.h"
 #include "shader_provider.h"
 #include "stats.h"
@@ -86,6 +87,8 @@ struct DrawCall {
   // VS lisant un flux lie par xeRawVertexFetch (vfetch absent de l'en-tete du conteneur, shader XENOS_RECOMP_NGPU) : table des fetch
   // constantes et indices de rectangles comme au frontal PM4. HUD de XAM : curseur main du Guide Kinect.
   bool raw_fetch = false;
+  // Predicated tiling: the only tile this draw is for (SetPredication), -1 = all. It then reads what that tile resolved (ResolveCall::tile).
+  int32_t tile = -1;
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.
@@ -131,6 +134,11 @@ struct ResolveCall {
   // lignes a rendre pour retrouver la texture entiere. 0 = rien a corriger.
   uint32_t dest_base_offset = 0;
   uint32_t dest_base_rows = 0;
+  // Predicated tiling: the only tile this copy is for, -1 = all. tile_height != 0: a tile below the first resolved at the top of a texture of
+  // that height, over what the tiles above put there. The console replays the frame per tile, so the draws of each tile read their own copy;
+  // here everything runs once, so the renderer keeps one image per tile. dest_base_offset is then negative (modulo 2^32).
+  int32_t tile = -1;
+  uint32_t tile_height = 0;
 };
 
 // Tells the renderer when the game writes guest memory it has converted
@@ -250,7 +258,7 @@ class Renderer {
   std::string DebugColorStats(const xenos::DeviceState& state, uint32_t target);
   void FinishExports();
   bool ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
-                       uint32_t& bytes_per_pixel, float& scale_x, float& scale_y);
+                       uint32_t& bytes_per_pixel, float& scale_x, float& scale_y, uint32_t tile_image = 0);
   // Lecture differee d'un Resolve : la copie vers un tampon de relecture est enregistree sans attente ; WaitQueuedReads() (une seule
   // soumission + attente pour toutes) rend les donnees lisibles par QueuedData(). Evite une attente du GPU par copie (dashnui : jusqu'a
   // 57 copies par tampon, ~70 ms par tampon sur le Deck, kinect_skeleton.md CAUSE 11).
@@ -285,7 +293,8 @@ class Renderer {
   // The guest addresses of the resolved textures (debugging: dumps).
   std::vector<uint32_t> ResolvedAddresses() const {
     std::vector<uint32_t> addresses;
-    for (const auto& entry : resolved_) addresses.push_back(entry.first);
+    for (const auto& entry : resolved_)
+      if (!(entry.first & 0xFFF)) addresses.push_back(entry.first);
     return addresses;
   }
 
@@ -320,6 +329,7 @@ class Renderer {
     // Vulkan y ecrirait une valeur indefinie (dashnui : passe BodyPartClear, oC0 seul sur 4 cibles liees).
     uint32_t color_outputs = 0xF;
     ConstantExtent constants;  // blocs de constantes lus
+    std::vector<ngpu_core::Interpolator> interpolators;  // table of the container (interpolator_link.h)
   };
   struct Texture {
     float scale = 1.0f;  // host pixels per guest pixel, vertically
@@ -345,6 +355,7 @@ class Renderer {
     uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
     uint64_t last_used = 0;      // guest textures: frame of the last fetch (TrimGuestCaches)
     uint64_t guest_bytes = 0;    // and the size they are counted for
+    uint32_t offset_bytes = 0;       // guest textures: signed bytes of the texel stored offset by 128 (xenos::OffsetSignedBytes)
     uint32_t levels = 0, depth = 0;  // guest textures: mip levels and depth of the host image (re-upload in place)
     // PM4 resolves (Resolve, call.unscaled): serial of the last resolve into this image, the destination region it fully rewrote
     // (host pixels from (0,0); 0 = not usable) and the guest format+endian its memory copy stands for (format | endian << 8).
@@ -366,6 +377,8 @@ class Renderer {
   void RetireResolved(Texture& texture);
 
   Shader* GetShader(uint64_t key);
+  // The pixel shader as linked with this vertex shader: its own, or a copy reading other locations (interpolator_link.h).
+  const plume::RenderShader* LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key);
   Texture* GetGuestTexture(const xenos::TextureFetch& fetch);
   void RetireGuest(Texture& guest);
   // Stacked 2D fetch whose layers are all fully rewritten resolved images of the equivalent format: those images (layers in order).
@@ -597,13 +610,18 @@ class Renderer {
   std::vector<std::pair<uint32_t, uint32_t>> retired_slots_;
 
   std::unordered_map<uint64_t, Shader> shaders_;
+  std::map<std::pair<uint64_t, std::array<uint8_t, 16>>, std::unique_ptr<plume::RenderShader>> linked_shaders_;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_map<uint64_t, Texture> guest_textures_;
   std::unordered_map<uint64_t, uint32_t> sampler_indices_;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers_;
   std::unordered_map<uint64_t, Texture> surfaces_;   // EDRAM render targets
   std::unordered_set<uint32_t> low_red_masks_;       // masques de dashnui a rouge au bit 0 (MarkLowRedMask)
-  std::unordered_map<uint32_t, Texture> resolved_;   // by destination address
+  // By destination address (4 KB aligned); tags: 0x80000000 float copy of a depth, 0x40000000 copy at the guest size, low bits = tile + 1
+  // for the image of one tile (ResolveCall::tile_height).
+  std::unordered_map<uint32_t, Texture> resolved_;
+  std::unordered_map<uint32_t, uint32_t> tile_images_;  // address -> mask of the tiles that have their own image in resolved_
+  void ForgetTileImages(uint32_t address);
   std::map<std::pair<plume::RenderTexture*, plume::RenderTexture*>,
            std::unique_ptr<plume::RenderFramebuffer>> framebuffers_;
   std::unordered_map<plume::RenderTexture*, plume::RenderTextureLayout> layouts_;
@@ -691,6 +709,7 @@ class Renderer {
   struct SlotBinding {
     uint32_t generation = 0;
     uint8_t fetch[24] = {};
+    int32_t tile = -1;
     uint32_t texture_2d = 0, texture_3d = 0, texture_cube = 0, sampler = 0;
   };
   std::array<SlotBinding, 1024> bindings_;

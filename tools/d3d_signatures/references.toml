@@ -35,6 +35,7 @@ WaitSecond = 0x82CAFF88
 # setjmp/longjmp du CRT (functions.toml de la recette)
 setjmp = 0x82E50F20
 longjmp = 0x82E48B60
+SetPredication = 0x82CC4E78   # (peripherique, masque de tuiles 3 << 2i ; 0 = toutes) : SET_BIN_MASK_LO, masque courant en `tile_predicate`
 [skate-5632.relations]
 # role = [nature, autre role] : after_end = commence juste apres la fin de l'autre ; after = adresse plus haute
 EndVertices = ["after_end", "BeginVertices"]
@@ -59,6 +60,7 @@ vertex_constants_slot = ["SetVertexShaderConstantF", 120, "imm"]
 pixel_constants_slot = ["SetPixelShaderConstantF", 376, "imm"]
 reg_surface_info = ["BeginTiling", 10368, "disp"]
 reg_copy_dest_base = ["Resolve", 10780, "disp"]
+tile_predicate = ["SetPredication", 12700, "disp"]
 
 [dash-6770]
 cible = "dash@6770"
@@ -190,6 +192,7 @@ WaitSecond = 0x826BA678
 # INDIRECT_BUFFER par segment (liste a tampon+116). Seul appelant : le decor (sub_823B3328), tampons precompiles dans les donnees du jeu.
 RunCommandBufferSync = 0x826C3750
 SubmitSegment = 0x826BB348   # (peripherique, fin, debut physique, ...) : soumet un segment du tampon de commandes au GPU, compte `pending_segments`
+SetPredication = 0x826BD300   # (peripherique, masque de tuiles 3 << 2i ; 0 = toutes) : SET_BIN_MASK_LO, masque courant en `tile_predicate`
 [kinect-4802.relations]
 EndVertices = ["after_end", "BeginVertices"]
 SetVertexShader = ["after", "SetPixelShader"]
@@ -204,6 +207,7 @@ drain_ptr_word = ["WaitDrain", 60, "disp"]
 second_word = ["WaitSecond", 4, "disp"]
 reg_copy_dest_base = ["Resolve", 10652, "disp"]
 pending_segments = ["SubmitSegment", 10872, "disp"]
+tile_predicate = ["SetPredication", 12428, "disp"]
 
 [kinect-11775]
 cible = "4D5308ED"
@@ -266,6 +270,7 @@ GpuLoadShaders = 0x82C395D0
 # emetteur d'un groupe de registres sale (Fusion 822280A8)
 EmitRegisterGroup = 0x82C381E0
 # ABSENTS par construction en 11775 (ne pas rechercher) : GpuBeginShaderConstantF4 (aucun ori ...,0x5600 dans 82C20000..82C50000 ; seul candidat .255 = 82516660 hors zone D3D, faux positif), DrawIndexedVerticesUP public (82ACF428 = enveloppe du jeu, appelle 82C36928 via 82ACEE20 ; 3 appels directs de 82C36928 par le jeu 82ACF05C/12C/4DC), Set{V,P}ConstantF (.16/.12 hors zone), SubmitSegment .37, Create*Inner
+SetPredication = 0x82C3D048   # (peripherique, masque de tuiles 3 << 2i ; 0 = toutes) : SET_BIN_MASK_LO, masque courant en `tile_predicate`
 [kinect-11775.relations]
 SetVertexShader = ["after", "SetPixelShader"]
 CreateVertexShader = ["after", "CreatePixelShader"]
@@ -285,6 +290,7 @@ second_word = ["WaitSecond", 4, "disp"]
 fetch_base_slot = ["SetTexture", 48, "imm"]
 fetch_stride = ["SetTexture", 24, "imm"]
 texture_table = ["SetTexture", 3180, "imm"]
+tile_predicate = ["SetPredication", 12884, "disp"]
 
 [fusion-21256]
 cible = "58411401"

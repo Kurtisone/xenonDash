@@ -187,6 +187,19 @@ class Traducteur(unittest.TestCase):
         c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(ADD, 0, 0xF, (10, 20, 0), constantes=3, relatif=2)], table=(20, 8)))
         self.assertIn("r0.xyzw = xr_c10.xyzw + g_Bones(0 + a0).xyzw;", c)
 
+    def test_interpolants_par_registre(self):
+        """Clé = microcode : r0 lit TEXCOORD0 (o0 du VS) quelle que soit la sémantique du conteneur ; sans cette clé, la sémantique."""
+        c = bytearray(conteneur([cf(EXEC_END, 1, 1)], [SORTIE]))
+        virtuel, ombre = struct.unpack_from(">I", c, 4)[0], struct.unpack_from(">I", c, 0x18)[0]
+        struct.pack_into(">I", c, ombre + 0x14, 1 << 5)
+        c[ombre + 0x20:virtuel] = struct.pack(">I", 0x51)   # TEXCOORD1 dans r0
+        struct.pack_into(">I", c, 4, ombre + 0x24)
+        for env, attendu in (({}, "iTexCoord1"), ({"XENOS_RECOMP_MICROCODE_KEY": "1"}, "iTexCoord0")):
+            with self.subTest(env=env):
+                r, hlsl = self.lancer(bytes(c), "lien%d.hlsl" % len(env), env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("float4 r0 = %s;" % attendu, hlsl)
+
     # ---- conteneurs malformés ----
     def refuse(self, contenu, cause):
         r, texte = self.lancer(contenu, "out.hlsl")

@@ -262,7 +262,7 @@ struct TextureFetch {
   uint32_t mag_filter, min_filter, mip_filter, aniso_filter;
   float lod_bias;
   uint32_t border_color;  // 0 noir transparent, 1 blanc, 2-3 noirs YUV (modes de bordure)
-  bool is_signed;     // all components signed
+  bool is_signed;     // every component the swizzle reads is signed
   uint32_t signs;     // TextureSign par composante memoire (2 bits chacune) : 0 non signe, 1 signe, 2 non signe biaise, 3 gamma
   bool is_integer;    // num_format (dword 3 bit 0) : 1 = valeurs entieres brutes, pas normalisees
   int32_t exp_adjust; // dword 3 bits 13-18 (signe) : valeur lue multipliee par 2^exp_adjust
@@ -272,13 +272,30 @@ struct TextureFetch {
   bool stacked;       // 2D empilee (tableau, mot 1 bit 10) : `depth` couches 2D pavees, lues par tfetch3D (dashnui : centroides)
 };
 
+// Shader components (bit 0 = x) taken from memory by the fetch constant's swizzle (sources 4 to 7 are constants).
+inline uint32_t ReadComponents(uint32_t swizzle) {
+  uint32_t components = 0;
+  for (uint32_t c = 0; c < 4; ++c)
+    if (((swizzle >> (3 * c)) & 7) < 4) components |= 1u << c;
+  return components;
+}
+
+// Shader components whose memory component has this TextureSign, once swizzled.
+inline uint32_t SignComponents(const TextureFetch& t, uint32_t sign) {
+  uint32_t components = 0;
+  for (uint32_t c = 0; c < 4; ++c) {
+    const uint32_t source = (t.swizzle >> (3 * c)) & 7;
+    if (source < 4 && ((t.signs >> (2 * source)) & 3) == sign) components |= 1u << c;
+  }
+  return components;
+}
+
 inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) {
   uint32_t d[6];
   for (uint32_t i = 0; i < 6; ++i) d[i] = state.U32(device::kFetchConstants + 24 * slot + 4 * i);
   TextureFetch t{};
   t.valid = (d[0] & 3) == 2;
   t.signs = (d[0] >> 2) & 0xFF;
-  t.is_signed = t.signs == 0x55;  // TextureSign::kSigned on xyzw
   t.clamp[0] = (d[0] >> 10) & 7;
   t.clamp[1] = (d[0] >> 13) & 7;
   t.clamp[2] = (d[0] >> 16) & 7;
@@ -305,6 +322,8 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
     if (t.stacked) t.depth = ((d[2] >> 26) & 0x3F) + 1;  // size_stack : 13 + 13 + 6 bits
   }
   t.swizzle = (d[3] >> 1) & 0xFFF;
+  // Components never read do not count: two-component formats (V8U8, signed DXN) declare z and w unsigned.
+  t.is_signed = t.signs == 0x55 || (SignComponents(t, 1) && SignComponents(t, 1) == ReadComponents(t.swizzle));
   t.is_integer = d[3] & 1;
   t.exp_adjust = int32_t(d[3] << 13) >> 26;
   t.mag_filter = (d[3] >> 19) & 3;
@@ -361,6 +380,22 @@ inline uint32_t BaseTextureFormat(uint32_t format) {
     case kTex_2_10_10_10_AS_16: return kTex_2_10_10_10;
     default: return format;
   }
+}
+
+// Bytes of an 8-bit texel (bit 0 = x) stored offset by 128 for the host: the signed components of a texture that also has unsigned ones,
+// which no host format has. The shader takes the offset back (xeGammaToLinear).
+inline uint32_t OffsetSignedBytes(const TextureFetch& t) {
+  if (t.is_signed || t.is_integer || t.exp_adjust || (BaseTextureFormat(t.format) != kTex_8_8_8_8 && BaseTextureFormat(t.format) != kTex_8_8)) return 0;
+  uint32_t bytes = 0;
+  for (uint32_t c = 0; c < (BaseTextureFormat(t.format) == kTex_8_8_8_8 ? 4u : 2u); ++c)
+    if (((t.signs >> (2 * c)) & 3) == 1) bytes |= 1u << c;
+  return bytes;
+}
+
+inline void OffsetBytes(uint8_t* data, size_t size, uint32_t texel_bytes, uint32_t bytes) {
+  uint8_t mask[4];
+  for (uint32_t i = 0; i < 4; ++i) mask[i] = (bytes >> (i % texel_bytes)) & 1 ? 0x80 : 0;
+  for (size_t i = 0; i < size; ++i) data[i] ^= mask[i & 3];
 }
 
 // Permutation d'une fetch constant pour un hote a `components` composantes : celles qui manquent repetent la derniere (Xenos).

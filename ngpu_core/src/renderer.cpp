@@ -261,13 +261,15 @@ RenderFormat TextureFormat(const xenos::TextureFetch& t) {
 // Composantes lues par le shader (bit 0 = x) dont le signe est gamma, apres la permutation de la fetch constant.
 static uint32_t GammaComponents(const xenos::TextureFetch& t) {
   static const bool off = getenv("DASH_NGPU_NOTEXGAMMA") != nullptr;  // comparaison A/B
-  uint32_t components = 0;
-  if (off || t.is_integer) return 0;
-  for (uint32_t c = 0; c < 4; ++c) {
-    const uint32_t source = (t.swizzle >> (3 * c)) & 7;
-    if (source < 4 && ((t.signs >> (2 * source)) & 3) == 3) components |= 1u << c;
-  }
-  return components;
+  return off || t.is_integer ? 0 : xenos::SignComponents(t, 3);
+}
+
+// Bits de l'indice de descripteur (XE_HEAP_INDEX, shader_common.h) pour les signes hors gamma : biaise (2x - 1), ou signe dans une texture
+// au signe melange, dont `offset_bytes` donne les octets ranges decales de 128. Sans eux une composante signee est lue de 0 a 1.
+static uint32_t SignBits(const xenos::TextureFetch& t, uint32_t offset_bytes) {
+  static const bool off = getenv("DASH_NGPU_NOTEXSIGN") != nullptr;  // comparaison A/B
+  if (off || t.is_integer || !t.signs) return 0;
+  return xenos::SignComponents(t, 2) << 19 | (offset_bytes ? xenos::SignComponents(t, 1) << 15 : 0u);
 }
 
 // Texture lue en entiers (num_format 1) ou mise a l'echelle (exp_adjust) : formats 8/16 bits sans equivalent hote direct, convertis
@@ -1067,6 +1069,7 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
     if (const uint8_t* data = container_ ? container_(key) : nullptr) {
       const uint32_t shader = xenos::LoadBE32(data + 0x18);
       info.microcode_offset = xenos::LoadBE32(data + shader);
+      info.interpolators = ngpu_core::ReadInterpolators(data);
       if (xenos::LoadBE32(data) & 1) {
         // VertexShader: field18 at +0x18 and the element count at +0x1C of
         // the Shader struct; elements after field18 dwords from +0x24.
@@ -1093,6 +1096,21 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
     }
   }
   return info.valid ? &info : nullptr;
+}
+
+const plume::RenderShader* Renderer::LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key) {
+  const auto link = ngpu_core::LinkInterpolators(vs.interpolators, ps.interpolators);
+  if (!link) return ps.shader.get();
+  auto& shader = linked_shaders_[{ps_key, *link}];
+  if (!shader) {
+    std::vector<uint8_t> spirv;
+    if (!shader_provider_->Find(ps_key, spirv)) return ps.shader.get();
+    ngpu_core::LinkInputLocations(spirv, *link);
+    shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
+    static const bool log = std::getenv("DASH_NGPU_LINKLOG") != nullptr;
+    if (log) fprintf(stderr, "[link] vs %016llX ps %016llX : registres differents, semantiques suivies\n", (unsigned long long)vs_key, (unsigned long long)ps_key);
+  }
+  return shader.get();
 }
 
 uint32_t Renderer::ResolvedIndex(Texture& texture, uint32_t swizzle) {
@@ -1748,7 +1766,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
   }
   const uint32_t fields[] = {t.format, t.endian, t.tiled, t.pitch, t.address, t.mip_address, t.dimension,
                              t.width, t.height, t.depth, t.swizzle, t.is_signed, t.is_integer, uint32_t(t.exp_adjust),
-                             xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10 ? t.signs : 0u};
+                             xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10 ? t.signs : xenos::OffsetSignedBytes(t)};
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
   guest.last_used = frame_number_;
@@ -2005,6 +2023,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - create_start).count();
   Transition(guest.texture.get(), RenderTextureLayout::COPY_DEST);
   const xenos::TextureBlock block = xenos::GetTextureBlock(t.format);
+  guest.offset_bytes = xenos::OffsetSignedBytes(t);
   const bool expand1111 = t.format == xenos::kTex_DXT3A_AS_1_1_1_1;  // blocs de 8 octets -> texels RGBA8
   for (uint32_t level = 0; level < levels.size(); ++level) {
     const xenos::MipLevel& m = levels[level];
@@ -2112,6 +2131,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch) {
                   t.address, m.width, m.height, t.format, t.endian, int(t.is_integer), nonzero, mod[0], mod[1], mod[2], mod[3], f[0], f[1], f[2], f[3]);
         }
       } else {
+        if (guest.offset_bytes) xenos::OffsetBytes(untile_buffer_.data(), levelSize, block.bytes, guest.offset_bytes);
         at = Allocate(nullptr, levelSize, 512);
         std::memcpy(upload_memory_ + at, untile_buffer_.data(), levelSize);
       }
@@ -2831,6 +2851,19 @@ void Renderer::ForgetResolved(uint32_t address) {
   ++stats_["PM4 resolved textures replaced by the guest copy"];
 }
 
+void Renderer::ForgetTileImages(uint32_t address) {
+  const auto images = tile_images_.find(address);
+  if (images == tile_images_.end()) return;
+  for (uint32_t tile = 0; tile < 16; ++tile)
+    for (const uint32_t tag : {0u, 0x80000000u, 0x40000000u})
+      if (auto stale = images->second >> tile & 1 ? resolved_.find(address | tag | (tile + 1)) : resolved_.end(); stale != resolved_.end()) {
+        RetireResolved(stale->second);
+        resolved_.erase(stale);
+      }
+  tile_images_.erase(images);
+  ++texture_generation_;
+}
+
 void Renderer::Resolve(const ResolveCall& call) {
   GpuProfScope gpuprof(this, 1ull << 63 | (call.state.Reg(0x2319) & 0xFFFFF000));
   // Frontal PM4 (dashnui) : surfaces sans echelle de scene ; la cle de surface (echelle comprise) change, d'ou last_* oublies.
@@ -2885,7 +2918,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   const uint32_t width = partialW ? rectWidth : crop ? cropWidth : (rect[0] == 0 && destPitch == ((rectWidth + 31) & ~31u)) ? rectWidth : destPitch;
   // Predicated tiling resolves the tiles of one image into the same texture: the destination height is
   // then the image's, and the tile's point lies inside it. Otherwise it counts from the point.
-  const uint32_t height = partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
+  const uint32_t height = call.tile_height ? call.tile_height : partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
   RenderFormat format = source.format;
   // D3D color resolve of a 4x view of a 1x image (MsaaAlias): the mean of the samples, at the size of the texture (modes 9 and 10).
   const float mean = !depth && !call.unscaled ? MsaaGrid(call.state) : 1.0f;
@@ -2936,10 +2969,10 @@ void Renderer::Resolve(const ResolveCall& call) {
   }
 
   if (static const bool resolveLog = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog)  // debugging
-    fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X dest_format %u%s%s e%d\n",
+    fprintf(stderr, "[resolve f%llu] dest %08X pitch %u height %u rect %d,%d,%d,%d point %d,%d -> %ux%u %s source %ux%u fmt %u flags %X dest_format %u%s%s e%d tile %d%s\n",
             (unsigned long long)frame_number_, address, destPitch, destHeight, rect[0], rect[1], rect[2], rect[3], x, y, width, height,
             depth ? "depth" : "color", source.width, source.height, unsigned(source.format), call.flags, call.dest_format,
-            call.dest_swap_rb ? " swap" : "", call.dest_signed ? " signed" : "", call.dest_exp_adjust);
+            call.dest_swap_rb ? " swap" : "", call.dest_signed ? " signed" : "", call.dest_exp_adjust, call.tile, call.tile_height ? " local" : "");
   if (static const bool resolveLog3 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog3 && depth)
     fprintf(stderr, "[resolvedepth f%llu] dest %08X unscaled %d crop %d x %d y %d scale %g scaleX %g host %ux%u\n", (unsigned long long)frame_number_, address, int(call.unscaled), int(crop), x, y, scale, scaleX, hostWidth, hostHeight);
   if (static const bool resolveLog2 = getenv("DASH_NGPU_RESOLVELOG") != nullptr; resolveLog2)
@@ -2947,16 +2980,24 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (static const bool resolveRegs = getenv("DASH_NGPU_RESOLVELOG") != nullptr && getenv("DASH_NGPU_RESOLVEREGS"); resolveRegs)
     fprintf(stderr, "[resolveregs] SURF %08X COLOR %08X DEPTH %08X COPY_CONTROL %08X DEST_BASE %08X PITCH %08X INFO %08X 231C %08X 231D %08X 2318 %08X\n", call.state.Reg(xenos::reg::RB_SURFACE_INFO), call.state.Reg(xenos::reg::RB_COLOR_INFO), call.state.Reg(xenos::reg::RB_DEPTH_INFO), call.state.Reg(0x2318), call.state.Reg(0x2319),
             call.state.Reg(0x231A), call.state.Reg(0x231B), call.state.Reg(0x231C), call.state.Reg(0x231D), call.state.Reg(0x2317));
+  // Tile-local copy: its own image, for the draws of that tile. A copy for no particular tile replaces those of all.
+  if (call.tile_height) {
+    tile_images_[address] |= 1u << call.tile;
+    ++stats_["resolves (tile-local image)"];
+  } else if (call.tile < 0 && !tile_images_.empty()) {
+    ForgetTileImages(address);
+  }
+  const uint32_t image = call.tile_height ? address | uint32_t(call.tile + 1) : address;
   if (!depth) {
     // Copie flottante d'une ancienne profondeur, copie a la taille invitee d'un ancien resolve couleur.
     for (const uint32_t tag : {0x80000000u, 0x40000000u})
-      if (auto stale = resolved_.find(address | tag); stale != resolved_.end()) {
+      if (auto stale = resolved_.find(image | tag); stale != resolved_.end()) {
         RetireResolved(stale->second);
         resolved_.erase(stale);
         ++texture_generation_;
       }
   }
-  Texture& dest = resolved_[address];
+  Texture& dest = resolved_[image];
   dest.pm4_guest_format = 0;
   dest.linear_stored = !depth && ((call.state.Reg(xenos::reg::RB_COLOR_INFO) >> 16) & 0xF) == 1;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
@@ -3059,7 +3100,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     const uint32_t auxWidth = downscale ? width : hostWidth, auxHeight = downscale ? height : hostHeight;
     // Texture de profondeur lue par un fetch k_24_8 / k_24_8_FLOAT (22 / 23) : sur Xenos la profondeur en flottant dans .x. Copie R32_FLOAT
     // a part (le paquet D24S8 en RGBA8 ci-dessus sert les fetchs 8_8_8_8), cle adresse | 0x80000000, servie par DepthFetch.
-    Texture& aux = resolved_[address | 0x80000000u];
+    Texture& aux = resolved_[image | 0x80000000u];
     aux.pm4_guest_format = 0;
     if (!aux.texture || aux.width != auxWidth || aux.height < auxHeight) {
       ++texture_generation_;
@@ -3117,7 +3158,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   if (scaledColorCopy && !depth && call.unscaled && !crop && x == 0 && y == 0 && scale == scaleX && scale > 1.0f && scale == std::floor(scale) &&
       format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32 && !((call.state.Reg(0x231B) >> 24) & 1) && ((call.state.Reg(0x231B) >> 13) & 7) == 7 &&
       (int32_t(call.state.Reg(0x231B) << 10) >> 26) == 0 && uint32_t(rect[2] - rect[0]) == width && uint32_t(rect[3] - rect[1]) == height) {
-    Texture& aux = resolved_[address | 0x40000000u];
+    Texture& aux = resolved_[image | 0x40000000u];
     if (!aux.texture || aux.format != format || aux.width != width || aux.height < height) {
       ++texture_generation_;
       if (aux.texture) RetireResolved(aux);
@@ -3163,7 +3204,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     uint32_t w = 0, h = 0, bpp = 0;
     RenderFormat fmt = RenderFormat::UNKNOWN;
     float sx = 1, sy = 1;
-    if (ReadResolvedNow(address, data, w, h, fmt, bpp, sx, sy)) {
+    if (ReadResolvedNow(address, data, w, h, fmt, bpp, sx, sy, image & 0xFFF)) {
       auto half = [](uint16_t v) {
         const uint32_t e = (v >> 10) & 31, m = v & 1023;
         float f = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
@@ -3880,8 +3921,8 @@ void Renderer::Draw(const DrawCall& call) {
   }
   if (drawTex && (drawTexFrame == frame_number_ || dump_frame_ == frame_number_)) {
     static uint64_t drawIndex = 0;
-    fprintf(stderr, "[drawtex f%llu %llu] vs %016llX ps %016llX", (unsigned long long)frame_number_, (unsigned long long)drawIndex++,
-            (unsigned long long)call.vs_key, (unsigned long long)call.ps_key);
+    fprintf(stderr, "[drawtex f%llu %llu] tile %d vs %016llX ps %016llX", (unsigned long long)frame_number_, (unsigned long long)drawIndex++,
+            call.tile, (unsigned long long)call.vs_key, (unsigned long long)call.ps_key);
     fprintf(stderr, " prim %u count %u %s surface %08X color_info %08X blend %08X mask %08X", call.primitive, call.count,
             call.inline_vertices ? "inline" : "fetch", state.Reg(xenos::reg::RB_SURFACE_INFO), state.Reg(xenos::reg::RB_COLOR_INFO),
             state.Reg(xenos::reg::RB_BLENDCONTROL0), state.Reg(xenos::reg::RB_COLOR_MASK));
@@ -4022,8 +4063,10 @@ void Renderer::Draw(const DrawCall& call) {
     const uint8_t* fetchConstant = state.data + xenos::device::kFetchConstants + 24 * slot;
     uint32_t words[3];
     std::memcpy(words, fetchConstant, 12);
-    SlotBinding& binding = bindings_[((words[0] * 2654435761u) ^ (words[1] * 40503u) ^ words[2]) >> 22];
-    if (binding.generation == texture_generation_ && !std::memcmp(binding.fetch, fetchConstant, 24)) {
+    // The tile only matters for a texture with an image per tile; none in most games.
+    const int32_t tile = tile_images_.empty() ? -1 : call.tile;
+    SlotBinding& binding = bindings_[((words[0] * 2654435761u) ^ (words[1] * 40503u) ^ words[2] ^ (uint32_t(tile + 1) << 22)) >> 22];
+    if (binding.generation == texture_generation_ && binding.tile == tile && !std::memcmp(binding.fetch, fetchConstant, 24)) {
       t2d[slot] = binding.texture_2d;
       t3d[slot] = binding.texture_3d;
       tcube[slot] = binding.texture_cube;
@@ -4032,7 +4075,15 @@ void Renderer::Draw(const DrawCall& call) {
     }
     const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
     if (!t.valid) continue;
-    auto resolved = resolved_.find(t.address);
+    uint32_t offset_bytes = 0;  // guest texture only: a resolved image keeps its own encoding
+    uint32_t image = t.address;  // key in resolved_
+    if (!tile_images_.empty()) {
+      if (auto own = tile_images_.find(t.address); own != tile_images_.end()) {
+        if (tile >= 0 && (own->second >> tile & 1)) image |= uint32_t(tile + 1);
+        else if (tile < 0) ++stats_["texture resolved per tile read by a draw of all tiles (first tile's image)"];
+      }
+    }
+    auto resolved = resolved_.find(image);
     if (resolved != resolved_.end() && watcher_ &&
         watcher_->Dirty(t.address & 0x1FFFFFFF, resolved->second.resolved_size,
                         resolved->second.watch_stamp)) {
@@ -4041,7 +4092,7 @@ void Renderer::Draw(const DrawCall& call) {
       resolved_.erase(resolved);
       resolved = resolved_.end();
       for (const uint32_t tag : {0x80000000u, 0x40000000u})
-        if (auto stale = resolved_.find(t.address | tag); stale != resolved_.end()) {
+        if (auto stale = resolved_.find(image | tag); stale != resolved_.end()) {
           RetireResolved(stale->second);
           resolved_.erase(stale);
         }
@@ -4050,7 +4101,7 @@ void Renderer::Draw(const DrawCall& call) {
     }
     // Gardee par KeepResolved : seulement pour un fetch 2D du format equivalent et de la taille de la cible, sinon la memoire.
     // Resolve couleur d'une surface a l'echelle N : la copie moyennee a la taille invitee sert les fetchs de la taille invitee.
-    auto color_copy = resolved != resolved_.end() && !(resolved->second.pm4_guest_format && DirectUsable(resolved->second, t)) ? resolved_.find(t.address | 0x40000000u)
+    auto color_copy = resolved != resolved_.end() && !(resolved->second.pm4_guest_format && DirectUsable(resolved->second, t)) ? resolved_.find(image | 0x40000000u)
                                                                                                                                 : resolved_.end();
     const bool color_copy_usable = color_copy != resolved_.end() && color_copy->second.texture && DirectUsable(color_copy->second, t);
     const bool resolved_usable =
@@ -4061,7 +4112,7 @@ void Renderer::Draw(const DrawCall& call) {
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
     const bool depth_fetch = t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23);
     if (depth_fetch) depth_fetched_ = true;
-    auto depth_copy = depth_fetch ? resolved_.find(t.address | 0x80000000u) : resolved_.end();
+    auto depth_copy = depth_fetch ? resolved_.find(image | 0x80000000u) : resolved_.end();
     // Image resolue a l'echelle de rendu : les coordonnees en texels du shader restent invitees (kRenderScaledTexture).
     const auto scaled = [&](const Texture& image) {
       const bool render = render_scale_ != 1.0f || render_wide_ != 1.0f;
@@ -4095,15 +4146,20 @@ void Renderer::Draw(const DrawCall& call) {
       (texture->dimension == 3   ? tcube
        : texture->dimension == 2 ? t3d
                                  : t2d)[slot] = texture->index;
+      if (texture->gpu_serials.empty()) offset_bytes = texture->offset_bytes;
     }
+    uint32_t& bound = (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot];
+    bound |= SignBits(t, offset_bytes);
     if (const uint32_t gamma = GammaComponents(t); gamma && !linear_stored) {
-      (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot] |= gamma << 28;  // xeGammaToLinear (shader_common.h)
+      bound |= gamma << 28;  // xeGammaToLinear (shader_common.h)
     } else if (linear_stored && !gamma) {
       ++stats_["8_8_8_8_GAMMA target read without the gamma sign"];
     }
-    if (t.signs != 0 && t.signs != 0x55 && (t.signs & 0x3F) != 0x3F) ++stats_["texture signs " + std::to_string(t.signs) + " format " + std::to_string(t.format)];
+    if (!t.is_signed && !offset_bytes && xenos::SignComponents(t, 1))
+      ++stats_["texture signs " + std::to_string(t.signs) + " format " + std::to_string(t.format) + " (signed components read as unsigned)"];
     tsamp[slot] = GetSampler(t);
     std::memcpy(binding.fetch, fetchConstant, 24);
+    binding.tile = tile;
     binding.generation = texture_generation_;
     binding.texture_2d = t2d[slot];
     binding.texture_3d = t3d[slot];
@@ -4196,7 +4252,7 @@ void Renderer::Draw(const DrawCall& call) {
   RenderGraphicsPipelineDesc& desc = *new (descStorage) RenderGraphicsPipelineDesc;
   desc.pipelineLayout = layout_.get();
   desc.vertexShader = vs->shader.get();
-  desc.pixelShader = ps ? ps->shader.get() : nullptr;
+  desc.pixelShader = ps ? LinkedPixelShader(*vs, call.vs_key, *ps, call.ps_key) : nullptr;
   desc.depthEnabled = (depthControl >> 1) & 1;
   desc.depthWriteEnabled = (depthControl >> 2) & 1;
   desc.depthFunction = RenderComparisonFunction(((depthControl >> 4) & 7) + 1);
@@ -4649,8 +4705,8 @@ bool Renderer::ReadResolved(uint32_t address, std::vector<uint8_t>& rgba, uint32
 }
 
 bool Renderer::ReadResolvedNow(uint32_t address, std::vector<uint8_t>& data, uint32_t& width, uint32_t& height, plume::RenderFormat& format,
-                               uint32_t& bytes_per_pixel, float& scale_x, float& scale_y) {
-  auto it = resolved_.find(address & 0xFFFFF000);
+                               uint32_t& bytes_per_pixel, float& scale_x, float& scale_y, uint32_t tile_image) {
+  auto it = resolved_.find((address & 0xFFFFF000) | tile_image);
   if (it == resolved_.end() || !it->second.texture) return false;
   Texture& texture = it->second;
   width = texture.width;

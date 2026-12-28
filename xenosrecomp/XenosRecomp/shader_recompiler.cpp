@@ -1974,6 +1974,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
     uint32_t interpolatorCount = (shader->interpolatorInfo >> 5) & 0x1F;
 
+    // Cle = microcode : plusieurs conteneurs ont le meme microcode et des semantiques differentes (Crackdown, PS BBC18FB5FF744C5B : TEXCOORD0 ou
+    // TEXCOORD1 dans r0), une seule traduction est gardee. Lien par numero de registre, comme le GPU ; l'hote suit les semantiques
+    // d'un couple dont les registres different (ngpu_core/src/interpolator_link.h).
+    const bool linkByRegister = getenv("XENOS_RECOMP_MICROCODE_KEY") != nullptr;
+
     for (uint32_t i = 0; i < interpolatorCount; i++)
     {
         union
@@ -1987,6 +1992,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             value = reinterpret_cast<const PixelShader*>(shader)->interpolators[i];
             DeclUsage usage = interpolator.usage;
             uint32_t usageIndex = interpolator.usageIndex;
+            if (linkByRegister)
+            {
+                usage = DeclUsage::TexCoord;
+                usageIndex = interpolator.reg;
+            }
             CanonicalInterpolator(usage, usageIndex);
             println("\tfloat4 r{} = i{}{};", uint32_t(interpolator.reg), USAGE_VARIABLES[uint32_t(usage)], usageIndex);
             printedRegisters[interpolator.reg] = true;
@@ -2001,6 +2011,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             // faisait rater la recherche et planter le recompilateur (SIGSEGV, 64 VS mesurés).
             DeclUsage usage = interpolator.usage;
             uint32_t usageIndex = interpolator.usageIndex;
+            if (linkByRegister)
+            {
+                usage = DeclUsage::TexCoord;
+                usageIndex = interpolator.reg;
+            }
             CanonicalInterpolator(usage, usageIndex);
             interpolators.emplace(uint32_t(interpolator.reg), fmt::format("o{}{}", USAGE_VARIABLES[uint32_t(usage)], usageIndex));
         }

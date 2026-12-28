@@ -30,6 +30,8 @@ def gen_generic_profile(report, dest, missing_dir, console_fps=0):
         h.append(f"constexpr uint32_t kNull_{k} = 0x{off[k]:X}u;")
     if "pending_segments" in off:   # lu dans SubmitSegment (XDK 2.0.4802) ; sans le role crochete, le decalage ne sert pas
         h.append(f"constexpr uint32_t kNull_pending_segments = 0x{off['pending_segments']:X}u;")
+    # masque de predication par tuile en cours (SetPredication) ; 0 : role ou champ introuvable, dessins et copies sans tuile connue
+    h.append(f"constexpr uint32_t kTilePredicateOffset = {off.get('tile_predicate', 0) if ok('SetPredication') else 0}u;")
     # cadence demandee par le titre (native_gpu/src/frame_pace.h) ; 0 : champ introuvable, limite par defaut
     h.append(f"constexpr uint32_t kPresentIntervalOffset = {off.get('present_interval', 0)}u;")
     h.append(f"constexpr long kConsoleFps = {int(console_fps)};")   # recipe.toml [console_fps] ; 0 : celle du titre

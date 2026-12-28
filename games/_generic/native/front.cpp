@@ -201,6 +201,7 @@ struct InlineDraw {
   // BeginIndexedVertices (DrawIndexedVerticesUP en deux temps) : indices ecrits par le jeu apres le DRAW_INDX, `count` = nombre de sommets.
   uint32_t indices = 0, index_count = 0, base_vertex = 0;
   bool indices_32bit = false;
+  int32_t tile = -1;   // predication a l'ouverture (CurrentTile) : l'enregistrement a lieu a l'appel suivant, apres le SetPredication de la tuile suivante
 };
 struct DeviceRec {
   uint32_t device = 0;
@@ -548,6 +549,15 @@ size_t SnapshotState(uint8_t* base) {
                 16 * (g_cur->gpu_last[pixel] - g_cur->gpu_first[pixel]));
   }
   return offset;
+}
+
+// Predicated tiling: the only tile the current calls are for (SetPredication(D3DPRED_TILE(i)), bits 2i and 2i+1), -1 = all or unknown.
+int32_t CurrentTile(uint8_t* base) {
+  if (!xd_profile::kTilePredicateOffset) return -1;
+  const uint32_t mask = RT_LOAD_U32(g_cur->device + xd_profile::kTilePredicateOffset);
+  if (!mask) return -1;
+  const int tile = std::countr_zero(mask) / 2;
+  return mask & ~(3u << (2 * tile)) ? -1 : tile;
 }
 
 bool ReadRect(uint8_t* base, uint32_t address, int32_t rect[4]) {
@@ -1779,6 +1789,7 @@ void CloseInlineDraw(uint8_t* base) {
   call.count = inl.count;
   call.inline_vertices = base + inl.vertices;
   call.inline_size = inl.count * inl.stride;
+  call.tile = inl.tile;
   if (inl.indices) {   // dessin indexe : `count` = sommets, `index_count` = indices
     call.count = inl.index_count;
     call.base_vertex = inl.base_vertex;
@@ -1834,6 +1845,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
   switch (function) {
     case k_BeginVertices:  // (device, prim, count, stride) -> pointeur de sommets
       g_cur->inl = {true, SnapshotState(base), result, before.r4.u32, before.r5.u32, before.r6.u32, vs, ps};
+      g_cur->inl.tile = CurrentTile(base);
       break;
     case k_BeginIndexedVertices: {  // (device, prim, base vertex, nb sommets, nb indices, drapeaux, pas en octets, &indices ; pile+84 = &sommets)
       // Comme BeginVertices : le DRAW_INDX est deja emis, le jeu ecrit sommets et indices ensuite (pointeurs rendus par memoire).
@@ -1841,6 +1853,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       if (result != 0 || !index_slot || !vertex_slot) break;
       g_cur->inl = {true, SnapshotState(base), RT_LOAD_U32(vertex_slot), before.r4.u32, before.r6.u32, before.r9.u32, vs, ps,
                     RT_LOAD_U32(index_slot), before.r7.u32, before.r5.u32, (before.r8.u32 & 4) != 0};
+      g_cur->inl.tile = CurrentTile(base);
       break;
     }
     case k_EndVertices:  // (device)
@@ -1867,6 +1880,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         call.count = before.r6.u32;
       }
       call.color_targets = 0;   // plusieurs cibles a la fois si le pixel shader les ecrit
+      call.tile = CurrentTile(base);
       RecordDraw(base, call, SnapshotState(base), vs, ps);
       break;
     }
@@ -1918,6 +1932,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
       }
       call.clear_depth = float(before.f1.f64);
       call.tiled = g_cur->recording.tiled;
+      call.tile = CurrentTile(base);
       ++g_cur->resolves;
       const size_t snapshot = SnapshotState(base);
       g_cur->recording.calls.push_back({DeferredCall::Kind::kResolve, snapshot, {}, {}, call});
@@ -1959,6 +1974,19 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
           if (offset && (state.Reg(0x2319) & 0xFFFFF000) - offset == physical) {
             resolve.dest_base_offset = offset;
             resolve.dest_base_rows = uint32_t(dy);
+          }
+        }
+        // Tile below the first copied to the top of the texture (Crackdown: two tiles of 1280x484 and 1280x240 into one 1280x484 texture, then
+        // one quad per tile): D3D moves RB_COPY_DEST_BASE up by the lines above the tile. Same check on the register.
+        if (call.tile > 0 && dx == 0 && dy < 0 && dy % 32 == 0) {
+          const xenos::DeviceState state{g_cur->recording.arena.data() + snapshot};
+          const uint32_t pitch = ((state.Reg(0x231A) & 0x3FFF) + 31) & ~31u;
+          const uint32_t offset = uint32_t(dy) * pitch * g_cur->recording.calls.back().resolve_bpp;
+          const uint32_t texture = fetch1 & 0xFFFFF000;
+          const uint32_t physical = (texture & 0x1FFFFFFF) + (texture >= 0xE0000000u ? 0x1000 : 0);
+          if (offset && (state.Reg(0x2319) & 0xFFFFF000) - offset == physical) {
+            resolve.dest_base_offset = offset;
+            resolve.tile_height = ((RT_LOAD_U32(tex + 36) >> 13) & 0x1FFF) + 1;
           }
         }
       }
