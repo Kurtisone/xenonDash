@@ -348,6 +348,8 @@ class Traducteur(unittest.TestCase):
         """mag et min à 0 dans l'instruction : lecture au centre du texel, même avec un échantillonneur linéaire."""
         self.assertIn("tfetch2DPoint(", self.lecture(mag=0, mini=0))
         self.assertNotIn("tfetch2DPoint(", self.lecture(mag=1, mini=1))
+        # Sans LOD calculé, le niveau est passé à l'aide (dxc refusait l'appel : 2 shaders de Trials Fusion ignorés).
+        self.assertRegex(self.lecture(mag=0, mini=0, niveau_calcule=0), r"tfetch2DPoint\(.*, 0\.0, false\)")
 
     def test_gradients(self):
         """getGradients : (ddx u, ddy u, ddx v, ddy v) ; supprimée, la destination gardait son ancienne valeur."""

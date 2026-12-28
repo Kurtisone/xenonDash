@@ -286,6 +286,16 @@ float4 tfetch2DPoint(uint resourceDescriptorIndex, uint samplerDescriptorIndex, 
 #endif
 }
 
+// Meme filtre avec le niveau donne par l'instruction (pixel shader sans LOD calcule) : pas de derivees.
+float4 tfetch2DPoint(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float lod, bool denormalized)
+{
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[XE_HEAP_INDEX(resourceDescriptorIndex)];
+    float2 uv = xeTexCoord2D(texture, resourceDescriptorIndex, texCoord, offset, denormalized);
+    float2 size = getTexture2DDimensions(texture);
+    float2 centre = (floor(uv * size + XE_TEXEL_ROUNDING) + 0.5) / size;
+    return xeGammaToLinear(resourceDescriptorIndex, texture.SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex], centre, lod));
+}
+
 #ifndef XENOS_VERTEX_SHADER
 float4 tfetch2DBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset, float bias, bool denormalized)
 {

@@ -110,6 +110,10 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
     { DeclUsage::Position, 4, 22 },
     // TessFactor 0 : 3 VS de corps/tete d'avatar de BiometricSetup.xex (923B7EE9, 923B8489, 923B8C55), meme raison.
     { DeclUsage::TessFactor, 0, 23 },
+    // Position 5..7 : 2 VS de Trials Fusion (58411401), meme raison.
+    { DeclUsage::Position, 5, 24 },
+    { DeclUsage::Position, 6, 25 },
+    { DeclUsage::Position, 7, 26 },
 };
 
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
