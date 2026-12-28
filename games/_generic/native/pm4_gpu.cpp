@@ -95,7 +95,11 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     d.regs = regs;
     d.initiator = regs[rg::XE_GPU_REG_VGT_DRAW_INITIATOR];
     d.dma = index_buffer != nullptr;
-    if (d.dma) d.dma_base = regs[rg::XE_GPU_REG_VGT_DMA_BASE], d.dma_size = regs[rg::XE_GPU_REG_VGT_DMA_SIZE];
+    if (d.dma) {   // memoire d'indices : VGT_DMA_BASE / SIZE, ou le paquet lui-meme (indices immediats)
+      d.index_address = index_buffer->guest_base;
+      d.index_bytes = uint32_t(index_buffer->length);
+      d.index_endian = uint32_t(index_buffer->endianness);
+    }
     d.vs_key = vs.key;
     d.ps_key = ps.key;
     d.vs_ucode = vs.ucode.data();
@@ -116,6 +120,14 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     ++copies_;
     XdFrontPm4Copy(register_file_->values);
     return true;
+  }
+
+  std::vector<uint32_t> LoadedMicrocode(rg::xenos::ShaderType shader_type) const override {
+    const uint32_t type = uint32_t(shader_type);
+    if (type > 1) return {};
+    std::vector<uint32_t> words(shader_[type].ucode.size() / 4);
+    std::memcpy(words.data(), shader_[type].ucode.data(), words.size() * 4);
+    return words;
   }
 
   void IssueSwap(uint32_t front_buffer, uint32_t width, uint32_t height) override {

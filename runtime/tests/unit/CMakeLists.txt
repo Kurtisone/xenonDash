@@ -38,6 +38,7 @@ add_executable(unit_tests
     codegen/resume_points_test.cpp
     codegen/spin_loop_test.cpp
     codegen/register_liveness_test.cpp
+    graphics/pm4_packets_test.cpp
 )
 
 target_sources(unit_tests PRIVATE

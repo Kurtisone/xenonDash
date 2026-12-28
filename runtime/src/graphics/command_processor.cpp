@@ -983,6 +983,61 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, uint32_t p
       break;
     }
 
+    // Attentes de registre du CP : adresse, reference, masque, intervalle (KGSL adreno_wait_reg_eq).
+    case PM4_WAIT_REG_EQ:
+      result = ExecutePacketType3_WAIT_REG(reader, count, 0x3);
+      break;
+    case PM4_WAIT_REG_GTE:  // `?` meme disposition que WAIT_REG_EQ
+      result = ExecutePacketType3_WAIT_REG(reader, count, 0x5);
+      break;
+    case PM4_LOAD_CONSTANT_CONTEXT:
+      result = ExecutePacketType3_LOAD_CONSTANT_CONTEXT(reader, count);
+      break;
+    case PM4_DRAW_INDX_BIN:
+      result = ExecutePacketType3_DRAW_INDX_BIN(reader, packet, count);
+      break;
+    case PM4_IM_STORE:
+      result = ExecutePacketType3_IM_STORE(reader, count);
+      break;
+    case PM4_EVENT_WRITE_CFL:  // `?` meme disposition que EVENT_WRITE_SHD quand une adresse suit
+      if (count >= 3) {
+        result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
+        reader->AdvanceRead((count - 3) * sizeof(uint32_t));
+      } else {
+        WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, reader->ReadAndSwap<uint32_t>() & 0x3F);
+        reader->AdvanceRead((count - 1) * sizeof(uint32_t));
+        result = true;
+      }
+      break;
+    case PM4_MEM_WRITE_CNTR: {  // "write CP_PROG_COUNTER value to memory" ; `?` un mot : adresse et boutisme
+      const uint32_t address = reader->ReadAndSwap<uint32_t>();
+      const uint32_t value = GpuSwap(ReadRegisterValue(XE_GPU_REG_CP_PROG_COUNTER),
+                                     static_cast<xenos::Endian>(address & 0x3));
+      memory::store(memory_->TranslatePhysical(address & ~uint32_t(0x3)), value);
+      reader->AdvanceRead((count - 1) * sizeof(uint32_t));
+      result = true;
+    } break;
+    // Barrieres de lecture et de prechargement : les paquets s'executent ici l'un apres l'autre, elles sont
+    // toujours deja satisfaites.
+    case PM4_WAIT_UNTIL_READ:
+    case PM4_WAIT_IB_PFD_COMPLETE:
+    // Partage de la memoire d'instructions entre VS et PS : chaque shader est ici traduit entier.
+    case PM4_SET_SHADER_BASES:
+    // Decalage des identifiants de tuile de DRAW_INDX_BIN : le dessin est ici fait entier.
+    case PM4_SET_BIN_BASE_OFFSET:
+      reader->AdvanceRead(count * sizeof(uint32_t));
+      result = true;
+      break;
+    // Disposition inconnue (aucune source lisible) : mots sautes. COND_EXEC laisse donc executer les paquets
+    // qu'il conditionne.
+    case PM4_COND_EXEC:
+    case PM4_SET_STATE:
+    case PM4_DRAW_INDX_2_BIN:
+      RTGPU_WARN("PM4 0x{:02X} non traite ({} mots)", opcode, count);
+      reader->AdvanceRead(count * sizeof(uint32_t));
+      result = true;
+      break;
+
     default:
       RTGPU_INFO("Unimplemented GPU OPCODE: 0x{:02X}\t\tCOUNT: {}\n", opcode, count);
       assert_always();
@@ -1194,6 +1249,23 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
   uint32_t mask = reader->ReadAndSwap<uint32_t>();
   uint32_t wait = reader->ReadAndSwap<uint32_t>();
 
+  return WaitForCondition(wait_info, poll_reg_addr, ref, mask, wait);
+}
+
+bool CommandProcessor::ExecutePacketType3_WAIT_REG(memory::RingBuffer* reader, uint32_t count,
+                                                   uint32_t function) {
+  const uint32_t reg = reader->ReadAndSwap<uint32_t>();
+  const uint32_t ref = count > 1 ? reader->ReadAndSwap<uint32_t>() : 0;
+  const uint32_t mask = count > 2 ? reader->ReadAndSwap<uint32_t>() : ~uint32_t(0);
+  const uint32_t interval = count > 3 ? reader->ReadAndSwap<uint32_t>() : 1;
+  if (count > 4) {
+    reader->AdvanceRead((count - 4) * sizeof(uint32_t));
+  }
+  return WaitForCondition(function, reg, ref, mask, interval);
+}
+
+bool CommandProcessor::WaitForCondition(uint32_t wait_info, uint32_t poll_reg_addr, uint32_t ref,
+                                        uint32_t mask, uint32_t wait) {
   bool is_memory = (wait_info & 0x10) != 0;
 
   bool matched = false;
@@ -1493,7 +1565,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
 
 bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32_t packet,
                                               const char* opcode_name, uint32_t viz_query_condition,
-                                              uint32_t count_remaining) {
+                                              uint32_t count_remaining, uint32_t bin_words) {
   // if viz_query_condition != 0, this is a conditional draw based on viz query.
   // This ID matches the one issued in PM4_VIZ_QUERY
   // uint32_t viz_id = viz_query_condition & 0x3F;
@@ -1510,6 +1582,14 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
   --count_remaining;
   WriteRegister(XE_GPU_REG_VGT_DRAW_INITIATOR, vgt_draw_initiator.value);
   PROFILE_GUEST_DRAW_PACKET();
+  if (bin_words) {  // base et taille des identifiants de tuile
+    if (count_remaining < bin_words) {
+      RTGPU_ERROR("{}: Packet too small", opcode_name);
+      return false;
+    }
+    reader->AdvanceRead(bin_words * sizeof(uint32_t));
+    count_remaining -= bin_words;
+  }
 
   bool draw_succeeded = true;
   // TODO(Triang3l): Remove IndexBufferInfo and replace handling of all this
@@ -1554,13 +1634,25 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader, uint32
       index_buffer_info.count = vgt_draw_initiator.num_indices;
     } break;
     case xenos::SourceSelect::kImmediate: {
-      // TODO(Triang3l): VGT_IMMED_DATA.
-      RTGPU_ERROR(
-          "{}: Using immediate vertex indices, which are not supported yet. "
-          "Report the game to Xenia developers!",
-          opcode_name, uint32_t(vgt_draw_initiator.source_select));
-      draw_succeeded = false;
-      assert_always();
+      // Indices portes par le paquet : lus comme un DMA depuis le paquet lui-meme. Le CP echange les octets de
+      // chaque mot (k8in32) ; `?` premier indice 16 bits dans la moitie basse (convention R6xx).
+      const uint32_t width =
+          vgt_draw_initiator.index_size == xenos::IndexFormat::kInt16 ? 2 : 4;
+      const uint32_t bytes = (uint32_t(vgt_draw_initiator.num_indices) * width + 3) & ~uint32_t(3);
+      if (bytes > count_remaining * sizeof(uint32_t) ||
+          reader->read_offset() + bytes > reader->capacity()) {
+        RTGPU_ERROR("{}: {} indices immediats hors du paquet", opcode_name,
+                    uint32_t(vgt_draw_initiator.num_indices));
+        draw_succeeded = false;
+        break;
+      }
+      is_indexed = true;
+      index_buffer_info.guest_base = uint32_t(reinterpret_cast<const uint8_t*>(reader->read_ptr()) -
+                                              memory_->TranslatePhysical(0));
+      index_buffer_info.endianness = xenos::Endian::k8in32;
+      index_buffer_info.format = vgt_draw_initiator.index_size;
+      index_buffer_info.length = bytes;
+      index_buffer_info.count = vgt_draw_initiator.num_indices;
     } break;
     case xenos::SourceSelect::kAutoIndex: {
       // Auto draw.
@@ -1667,6 +1759,18 @@ bool CommandProcessor::ExecutePacketType3_DRAW_INDX_2(memory::RingBuffer* reader
   return ExecutePacketType3Draw(reader, packet, "PM4_DRAW_INDX_2", 0, count);
 }
 
+// Requete de visibilite, initiateur, base et taille des identifiants de tuile, base et taille des indices (KGSL
+// adreno.c). Le tri par tuile est un raccourci du materiel : dessiner tout donne la meme image.
+bool CommandProcessor::ExecutePacketType3_DRAW_INDX_BIN(memory::RingBuffer* reader, uint32_t packet,
+                                                        uint32_t count) {
+  if (count < 2) {
+    reader->AdvanceRead(count * sizeof(uint32_t));
+    return false;
+  }
+  const uint32_t viz_query_condition = reader->ReadAndSwap<uint32_t>();
+  return ExecutePacketType3Draw(reader, packet, "PM4_DRAW_INDX_BIN", viz_query_condition, count - 1, 2);
+}
+
 bool CommandProcessor::ExecutePacketType3_SET_CONSTANT(memory::RingBuffer* reader, uint32_t packet,
                                                        uint32_t count) {
   // load constant into chip and to memory
@@ -1718,6 +1822,27 @@ bool CommandProcessor::ExecutePacketType3_LOAD_ALU_CONSTANT(memory::RingBuffer* 
   uint32_t size_dwords = reader->ReadAndSwap<uint32_t>();
   size_dwords &= 0xFFF;
   uint32_t type = (offset_type >> 16) & 0xFF;
+  LoadConstants(type, index, address, size_dwords);
+  return true;
+}
+
+// Comme LOAD_ALU_CONSTANT, mais l'adresse est la base de la copie memoire de tout le bloc : la constante `index`
+// se lit a base + 4 * index (Mesa fd2_draw.c, clear_fast). Compte nul : la base seule est posee, rien a charger.
+bool CommandProcessor::ExecutePacketType3_LOAD_CONSTANT_CONTEXT(memory::RingBuffer* reader,
+                                                                uint32_t count) {
+  const uint32_t base = reader->ReadAndSwap<uint32_t>() & 0x3FFFFFFF;
+  const uint32_t offset_type = reader->ReadAndSwap<uint32_t>();
+  const uint32_t size_dwords = reader->ReadAndSwap<uint32_t>() & 0xFFF;
+  reader->AdvanceRead((count - 3) * sizeof(uint32_t));
+  const uint32_t index = offset_type & 0x7FF;
+  if (size_dwords) {
+    LoadConstants((offset_type >> 16) & 0xFF, index, base + 4 * index, size_dwords);
+  }
+  return true;
+}
+
+void CommandProcessor::LoadConstants(uint32_t type, uint32_t index, uint32_t address,
+                                     uint32_t size_dwords) {
   uint32_t* xlat_address = memory_->TranslatePhysical<uint32_t*>(address);
   switch (type) {
     case 0:  // ALU
@@ -1737,8 +1862,39 @@ bool CommandProcessor::ExecutePacketType3_LOAD_ALU_CONSTANT(memory::RingBuffer* 
       break;
     default:
       assert_always();
-      return true;
+      break;
   }
+}
+
+std::vector<uint32_t> CommandProcessor::LoadedMicrocode(xenos::ShaderType type) const {
+  const Shader* shader =
+      type == xenos::ShaderType::kVertex ? active_vertex_shader_ : active_pixel_shader_;
+  if (!shader) {
+    return {};
+  }
+  std::vector<uint32_t> words = shader->ucode_data();
+  for (uint32_t& word : words) {
+    word = runtime::byte_swap(word);
+  }
+  return words;
+}
+
+// Copie de la memoire d'instructions vers la memoire : adresse | type (0 VS, 1 PS), puis l'adresse du mot
+// debut/taille que IM_LOAD relit (KGSL, sauvegarde de contexte a2xx). Ce qui est ecrit, IM_LOAD le recharge.
+bool CommandProcessor::ExecutePacketType3_IM_STORE(memory::RingBuffer* reader, uint32_t count) {
+  const uint32_t addr_type = reader->ReadAndSwap<uint32_t>();
+  const uint32_t start_size_address = reader->ReadAndSwap<uint32_t>() & ~uint32_t(0x3);
+  reader->AdvanceRead((count - 2) * sizeof(uint32_t));
+  std::vector<uint32_t> words;
+  if ((addr_type & 0x3) <= 1) {
+    words = LoadedMicrocode(static_cast<xenos::ShaderType>(addr_type & 0x3));
+  }
+  if (!words.empty()) {
+    std::memcpy(memory_->TranslatePhysical(addr_type & ~uint32_t(0x3)), words.data(),
+                words.size() * sizeof(uint32_t));
+  }
+  memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(start_size_address),
+                                   uint32_t(words.size()));
   return true;
 }
 

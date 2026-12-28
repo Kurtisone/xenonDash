@@ -78,7 +78,8 @@ struct Pm4Draw {
   const uint32_t* regs;        // fichier de registres du GPU (indice = registre), mots hote
   uint32_t initiator;          // VGT_DRAW_INITIATOR : type 0-5, source 6-7, 32 bits d'indices bit 11, nombre d'indices 16-31
   bool dma = false;            // indices en memoire (base, taille) ; sinon automatiques
-  uint32_t dma_base = 0, dma_size = 0;   // VGT_DMA_BASE, VGT_DMA_SIZE (mots, boutisme bits 30-31)
+  uint32_t index_address = 0, index_bytes = 0;   // memoire d'indices invitee (adresse physique, taille)
+  uint32_t index_endian = 0;   // echange d'octets du GPU a la lecture : 0 aucun, 1 8in16, 2 8in32, 3 16in32
   uint64_t vs_key = 0, ps_key = 0;
   const uint8_t* vs_ucode = nullptr;      // microcode du VS tel que le GPU le charge (octets invites)
   uint32_t vs_dwords = 0;

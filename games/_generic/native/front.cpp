@@ -2455,8 +2455,8 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   if (d.dma) {
     call.base_vertex = d.regs[0x2102];   // VGT_INDX_OFFSET
     call.indices_32bit = (d.initiator >> 11) & 1;
-    call.indices_address = d.dma_base & 0x1FFFFFFF;
-    call.indices_size = (d.dma_size & 0xFFFFFF) * (call.indices_32bit ? 4 : 2);
+    call.indices_address = d.index_address & 0x1FFFFFFF;
+    call.indices_size = d.index_bytes;
   } else {
     call.start = d.regs[0x2102];
   }
@@ -2470,6 +2470,19 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
   deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
   deferred.exports_memory = d.exports_memory;
+  // Le rendu lit des indices grand boutistes (8in16 ou 8in32 selon leur taille). Un autre echange, ou des indices pris dans le
+  // paquet (source 1, dont la memoire est reprise avant le rejeu) : copie dans l'arene, remise dans cet ordre.
+  const uint32_t natural = call.indices_32bit ? 2 : 1;
+  if (d.dma && (d.index_endian != natural || ((d.initiator >> 6) & 3) == 1)) {
+    const size_t at = arena.size();
+    const uint8_t* source = g_memory->TranslatePhysical(call.indices_address);
+    arena.insert(arena.end(), source, source + call.indices_size);
+    if (d.index_endian != natural) {
+      xenos::SwapEndian(arena.data() + at, call.indices_size, d.index_endian);
+      xenos::SwapEndian(arena.data() + at, call.indices_size, natural);
+    }
+    deferred.inline_indices = at;
+  }
   g_pm4_frame.calls.push_back(deferred);
   ++drawn;
 }

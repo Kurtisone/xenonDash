@@ -198,7 +198,8 @@ class CommandProcessor {
   virtual bool ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader, uint32_t packet,
                                                   uint32_t count);
   bool ExecutePacketType3Draw(memory::RingBuffer* reader, uint32_t packet, const char* opcode_name,
-                              uint32_t viz_query_condition, uint32_t count_remaining);
+                              uint32_t viz_query_condition, uint32_t count_remaining,
+                              uint32_t bin_words = 0);
   bool ExecutePacketType3_DRAW_INDX(memory::RingBuffer* reader, uint32_t packet, uint32_t count);
   bool ExecutePacketType3_DRAW_INDX_2(memory::RingBuffer* reader, uint32_t packet, uint32_t count);
   bool ExecutePacketType3_SET_CONSTANT(memory::RingBuffer* reader, uint32_t packet, uint32_t count);
@@ -215,6 +216,17 @@ class CommandProcessor {
   bool ExecutePacketType3_INVALIDATE_STATE(memory::RingBuffer* reader, uint32_t packet,
                                            uint32_t count);
   bool ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader, uint32_t packet, uint32_t count);
+  bool ExecutePacketType3_WAIT_REG(memory::RingBuffer* reader, uint32_t count, uint32_t function);
+  bool ExecutePacketType3_LOAD_CONSTANT_CONTEXT(memory::RingBuffer* reader, uint32_t count);
+  bool ExecutePacketType3_DRAW_INDX_BIN(memory::RingBuffer* reader, uint32_t packet,
+                                        uint32_t count);
+  bool ExecutePacketType3_IM_STORE(memory::RingBuffer* reader, uint32_t count);
+  // Waits until the register (or memory word, wait_info bit 4) compares with `ref` as wait_info bits 0-2 say.
+  bool WaitForCondition(uint32_t wait_info, uint32_t poll_reg_addr, uint32_t ref, uint32_t mask,
+                        uint32_t wait);
+  void LoadConstants(uint32_t type, uint32_t index, uint32_t address, uint32_t size_dwords);
+  // Microcode of the last shader loaded, in guest (big-endian) words, for IM_STORE.
+  virtual std::vector<uint32_t> LoadedMicrocode(xenos::ShaderType type) const;
 
   virtual Shader* LoadShader(xenos::ShaderType shader_type, uint32_t guest_address,
                              const uint32_t* host_address, uint32_t dword_count) = 0;
