@@ -1610,7 +1610,9 @@ NGPU_HOOK(NGP_Swap) {
           }
         }
         diag_t2 = std::chrono::steady_clock::now();
-        VkPresentPacked(pixels, renderer.presented_width(), renderer.presented_height());
+        const auto image = renderer.presented_image();
+        if (pixels == image.pixels) VkPresentPacked(pixels, image.width, image.height, image.memory, image.memory_bytes);
+        else VkPresentPacked(pixels, image.width, image.height);
         diag_t3 = std::chrono::steady_clock::now();
       } else {
         diag_t2 = std::chrono::steady_clock::now();

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace ngpu {
 
@@ -17,8 +18,10 @@ void VkClear(const float rgba[4]);
 // Présente le tampon d'image dans la fenêtre SDL (blit + file de présentation) ; renvoie le nombre d'images présentées.
 uint64_t VkPresent();
 // Remplace le contenu du tampon d'image par une image A2B10G10R10 (w x h, 4 octets par pixel, sortie du noyau ngpu_core : au plus
-// kBackbufferWidth x kBackbufferHeight, recadree sinon), puis la presente.
-uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h);
+// kBackbufferWidth x kBackbufferHeight, recadree sinon), puis la presente. `memory` (pages de ngpu_core/src/host_memory.h, `memory_bytes`)
+// commence par ces pixels : le GPU les lit alors sur place ; sans elle, ou si le peripherique la refuse, ils sont copies par le processeur.
+// Les pixels ne sont plus lus au retour.
+uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h, const std::shared_ptr<void>& memory = {}, size_t memory_bytes = 0);
 
 
 // --- dessin ---

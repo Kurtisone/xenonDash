@@ -1351,12 +1351,12 @@ void WritePpm10(const std::string& path, const uint32_t* pixels, uint32_t width,
 }
 
 // Fil de presentation : VkPresentPacked attend le compositeur (file FIFO, 60 Hz) -- mesure RADV 19/12 : 13 a 20 ms par image
-// sur le fil de rendu, serialise avec les 10 ms d'enregistrement des dessins (31-44 i/s au lieu de 60). L'image est copiee ici
-// puis presentee par un fil a part ; le fil de rendu n'attend que si l'image precedente n'est pas encore prise en charge
-// (1 image en attente au plus : le fil de rendu garde ainsi le rythme du compositeur).
+// sur le fil de rendu, serialise avec les 10 ms d'enregistrement des dessins (31-44 i/s au lieu de 60). L'image est retenue ici
+// (copiee si sa memoire n'est pas partageable) puis presentee par un fil a part ; le fil de rendu n'attend que si l'image precedente
+// n'est pas encore prise en charge (1 image en attente au plus : le fil de rendu garde ainsi le rythme du compositeur).
 struct PresentJob {
-  std::vector<uint32_t> pixels;
-  uint32_t width = 0, height = 0;
+  ng::Renderer::PresentedImage image;  // sans `memory` : les pixels sont dans `copy`
+  std::vector<uint32_t> copy;
   bool pending = false;
 };
 PresentJob g_present_job;
@@ -1364,35 +1364,42 @@ std::mutex g_present_mutex;
 std::condition_variable g_present_cv;
 
 void PresentThread() {
-  std::vector<uint32_t> pixels;
+  std::vector<uint32_t> copy;
   for (;;) {
-    uint32_t w, h;
+    ng::Renderer::PresentedImage image;
     {
       std::unique_lock<std::mutex> lock(g_present_mutex);
       g_present_cv.wait(lock, [] { return g_present_job.pending; });
-      pixels.swap(g_present_job.pixels);
-      w = g_present_job.width;
-      h = g_present_job.height;
+      copy.swap(g_present_job.copy);
+      image = std::move(g_present_job.image);
+      g_present_job.image = {};
       g_present_job.pending = false;
     }
     g_present_cv.notify_all();
-    ngpu::VkPresentPacked(pixels.data(), w, h);
+    ngpu::VkPresentPacked(image.memory ? image.pixels : copy.data(), image.width, image.height, image.memory, image.memory_bytes);
   }
 }
 
-void SubmitPresent(const uint32_t* pixels, uint32_t w, uint32_t h) {
+// `composed` : image refaite par le processeur (HUD), a presenter a la place de celle du moteur ; son tampon est echange, sans copie.
+void SubmitPresent(ng::Renderer::PresentedImage image, std::vector<uint32_t>* composed) {
   static const bool threaded = [] { const char* e = std::getenv("XD_PRESENT_THREAD"); return !(e && e[0] == '0'); }();
   if (!threaded) {
-    ngpu::VkPresentPacked(pixels, w, h);
+    if (composed) ngpu::VkPresentPacked(composed->data(), image.width, image.height);
+    else ngpu::VkPresentPacked(image.pixels, image.width, image.height, image.memory, image.memory_bytes);
     return;
   }
   static std::once_flag started;
   std::call_once(started, [] { std::thread(PresentThread).detach(); });
   std::unique_lock<std::mutex> lock(g_present_mutex);
   g_present_cv.wait(lock, [] { return !g_present_job.pending; });
-  g_present_job.pixels.assign(pixels, pixels + size_t(w) * h);
-  g_present_job.width = w;
-  g_present_job.height = h;
+  if (composed) {
+    g_present_job.copy.swap(*composed);
+    image.lease.reset();
+    image.memory.reset();
+  } else if (!image.memory) {
+    g_present_job.copy.assign(image.pixels, image.pixels + size_t(image.width) * image.height);
+  }
+  g_present_job.image = std::move(image);
   g_present_job.pending = true;
   lock.unlock();
   g_present_cv.notify_all();
@@ -1402,7 +1409,8 @@ void SubmitPresent(const uint32_t* pixels, uint32_t w, uint32_t h) {
 // comme un travail NUI seul : l'image d'affichage d'avant est alors presentee apres ce travail).
 void PresentFinished() {
   if (const uint32_t* pixels = g_renderer->presented()) {
-    const uint32_t w = g_renderer->presented_width(), h = g_renderer->presented_height();
+    ng::Renderer::PresentedImage image = g_renderer->presented_image();
+    const uint32_t w = image.width, h = image.height;
     const uint64_t n = ++g_rendered;
     static std::vector<uint32_t> composed;  // comme le Dashboard (native_gpu/src/front_profile.cpp) : le HUD de XAM par-dessus l'image du titre
     if (ngpu::HudComposite && ngpu::HudComposite(pixels, w, h, composed)) pixels = composed.data();
@@ -1411,7 +1419,7 @@ void PresentFinished() {
       WritePpm10(RTCVAR_GET(native_gpu_dump_path), pixels, w, h);
       RTLOG_INFO("native_gpu: frame {} written to {}", n, RTCVAR_GET(native_gpu_dump_path));
     }
-    SubmitPresent(pixels, w, h);
+    SubmitPresent(std::move(image), pixels == composed.data() ? &composed : nullptr);
     if (n == 1) RTLOG_INFO("native_gpu: first native frame presented ({}x{})", w, h);
   }
 }
@@ -2289,6 +2297,8 @@ class RecordHost final : public ng::nui::Host {
     uint64_t key = 0;
     uint32_t offset = 0;   // debut du microcode dans la partie physique
     bool known = false;
+    uint64_t serial = 0;       // enregistrement qui tient deja sa partie physique, a physical_at dans l'arene
+    size_t physical_at = 0;
   };
   std::unordered_map<uint64_t, Shader> shaders_;   // empreinte du microcode charge -> cle du cache
   size_t physical_at_ = 0;   // celle du dernier FindShader(vertex)
@@ -2297,8 +2307,6 @@ class RecordHost final : public ng::nui::Host {
 
 void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi) {
   if (!g_renderer || !cmdbuf || XdFrontPm4Mode()) return;
-    uint64_t serial = 0;       // enregistrement qui tient deja sa partie physique, a physical_at dans l'arene
-    size_t physical_at = 0;
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (!g_recs.count(device)) return;   // peripherique pas encore capture
   g_cur = &Rec(device);

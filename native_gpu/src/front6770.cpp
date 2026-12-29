@@ -656,7 +656,8 @@ void FrontSwap(const uint8_t* base, uint32_t dev) {
         }
       }
     }
-    VkPresentPacked(pixels, renderer.presented_width(), renderer.presented_height());
+    const auto image = renderer.presented_image();
+    VkPresentPacked(pixels, image.width, image.height, image.memory, image.memory_bytes);
   } else {
     VkPresent();
   }

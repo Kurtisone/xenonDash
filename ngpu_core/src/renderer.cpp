@@ -40,6 +40,7 @@
 #include <xxhash.h>
 
 #include <plume_vulkan.h>
+#include "host_memory.h"
 
 #include "shaders/native_shaders.h"
 #include "shaders/alias_depth_cs.h"
@@ -858,6 +859,51 @@ void Renderer::BeginFrame() {
   main_layout_bound_ = false;
 }
 
+Renderer::PresentBuffer* Renderer::AcquirePresentBuffer(uint32_t width, uint32_t height) {
+  const auto free = [](const std::unique_ptr<PresentBuffer>& b) { return b->lease.use_count() == 1; };
+  // The release of a lease by the thread that displays comes before what follows.
+  PresentBuffer* found = nullptr;
+  for (const auto& b : present_buffers_)
+    if (!found && b->width == width && b->height == height && free(b)) found = b.get();
+  std::atomic_thread_fence(std::memory_order_acquire);
+  if (found) return found;
+  std::erase_if(present_buffers_, [&](const auto& b) { return (b->width != width || b->height != height) && free(b); });
+  auto made = std::make_unique<PresentBuffer>();
+  made->width = width;
+  made->height = height;
+  const size_t bytes = size_t(width) * height * 4;
+  if (present_import_) {
+    auto* device = static_cast<VulkanDevice*>(device_);
+    ngpu_host_memory::Import import;
+    made->memory_bytes = bytes;
+    made->memory = ngpu_host_memory::AllocatePages(made->memory_bytes);
+    if (made->memory && ngpu_host_memory::ImportPages(device->physicalDevice, device->vk, made->memory.get(), made->memory_bytes,
+                                                      VK_BUFFER_USAGE_TRANSFER_DST_BIT, import)) {
+      made->vk = import.buffer;
+      made->pixels = static_cast<const uint32_t*>(made->memory.get());
+      made->release = [vk = device->vk, import]() mutable { ngpu_host_memory::Release(vk, import); };
+    } else {
+      made->memory.reset();
+      made->memory_bytes = 0;
+      present_import_ = false;
+      std::fprintf(stderr, "[ngpu] presentation : memoire hote non importable, image copiee par le processeur\n");
+    }
+  }
+  if (!made->vk) {
+    made->readback = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(bytes));
+    made->pixels = static_cast<const uint32_t*>(made->readback->map());
+    made->vk = static_cast<VulkanBuffer*>(made->readback.get())->vk;
+  }
+  present_buffers_.push_back(std::move(made));
+  return present_buffers_.back().get();
+}
+
+Renderer::PresentedImage Renderer::presented_image() const {
+  if (!presented()) return {};
+  const PresentBuffer& b = *presented_->present;
+  return {b.pixels, b.width, b.height, presented_->present_lease, b.memory, b.memory_bytes};
+}
+
 void Renderer::EndFrame(uint32_t present_address) {
   FlushClears();
   Frame& frame = frames_[frame_];
@@ -906,14 +952,9 @@ void Renderer::EndFrame(uint32_t present_address) {
       present_texture_ = device_->createTexture(
           RenderTextureDesc::ColorTarget(present_width_, present_height_, RenderFormat::R32_UINT));
     }
-    if (frame.present_width != present_width_ || frame.present_height != present_height_) {
-      if (frame.present_readback) frame.retired_buffers.push_back(std::move(frame.present_readback));
-      frame.present_width = present_width_;
-      frame.present_height = present_height_;
-      frame.present_readback = device_->createBuffer(
-          RenderBufferDesc::ReadbackBuffer(uint64_t(present_width_) * present_height_ * 4));
-      frame.present_pixels = static_cast<const uint32_t*>(frame.present_readback->map());
-    }
+    frame.present_lease.reset();
+    frame.present = AcquirePresentBuffer(present_width_, present_height_);
+    frame.present_lease = frame.present->lease;
     Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
     SetTargets(present_texture_.get(), nullptr);
     auto& pipeline = pipelines_[uint64_t(RenderFormat::R32_UINT) | 1ull << 61];
@@ -947,7 +988,12 @@ void Renderer::EndFrame(uint32_t present_address) {
     vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk,
                            static_cast<VulkanTexture*>(present_texture_.get())->vk,
                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           static_cast<VulkanBuffer*>(frame.present_readback.get())->vk, 1, &region);
+                           static_cast<VkBuffer>(frame.present->vk), 1, &region);
+    VkMemoryBarrier visible{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    visible.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    visible.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &visible,
+                         0, nullptr, 0, nullptr);
     frame.present_ready = true;
   }
   commands_->end();
@@ -1068,7 +1114,7 @@ void Renderer::Pace() {
 Renderer::Submitted Renderer::submitted() const {
   const Frame& frame = frames_[(frame_ + kFramesInFlight - 1) % kFramesInFlight];
   if (!frame.present_ready) return {};
-  return {frame.fence.get(), frame.present_pixels, frame.present_width, frame.present_height};
+  return {frame.fence.get(), frame.present->pixels, frame.present->width, frame.present->height};
 }
 
 void Renderer::WaitSubmitted(const Submitted& submitted) {

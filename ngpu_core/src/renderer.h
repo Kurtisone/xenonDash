@@ -206,8 +206,17 @@ class Renderer {
   // The packed front buffer of the frame before the last EndFrame's (frames
   // are pipelined; row pitch = width * 4), or null.
   const uint32_t* presented() const {
-    return presented_ && presented_->present_ready ? presented_->present_pixels : nullptr;
+    return presented_ && presented_->present_ready ? presented_->present->pixels : nullptr;
   }
+  // The same image to keep beyond the next EndFrame: with `memory`, its pixels do not change while `lease` is held, and another Vulkan device can
+  // import the pages (host_memory.h). Without, they are only good until the next EndFrame: to copy.
+  struct PresentedImage {
+    const uint32_t* pixels = nullptr;
+    uint32_t width = 0, height = 0;
+    std::shared_ptr<void> lease, memory;
+    size_t memory_bytes = 0;
+  };
+  PresentedImage presented_image() const;
   // Scene surfaces are rendered and displayed this many times larger.
   // Takes effect at the next frame; smaller passes (shadows) keep their size.
   void SetRenderScale(float scale) { requested_scale_ = scale; }
@@ -229,8 +238,8 @@ class Renderer {
   };
   Submitted submitted() const;
   void WaitSubmitted(const Submitted& submitted);
-  uint32_t presented_width() const { return presented_ ? presented_->present_width : 0; }
-  uint32_t presented_height() const { return presented_ ? presented_->present_height : 0; }
+  uint32_t presented_width() const { return presented_ && presented_->present ? presented_->present->width : 0; }
+  uint32_t presented_height() const { return presented_ && presented_->present ? presented_->present->height : 0; }
 
   // Waits for all submitted frames.
   void WaitIdle();
@@ -546,6 +555,22 @@ class Renderer {
   std::unordered_map<uint64_t, uint64_t> pm4_fetch_uploads_;  // frontal PM4 : fetch constantes de sommets deja envoyees dans cette image
   std::function<const uint8_t*(uint64_t)> container_;
 
+  // Where a frame reads its packed front buffer back: pages of ours when the device imports them, else a buffer of plume.
+  struct PresentBuffer {
+    uint32_t width = 0, height = 0;
+    const uint32_t* pixels = nullptr;
+    std::shared_ptr<void> memory;
+    size_t memory_bytes = 0;
+    void* vk = nullptr;              // VkBuffer
+    std::function<void()> release;   // of the import
+    std::unique_ptr<plume::RenderBuffer> readback;
+    std::shared_ptr<void> lease = std::make_shared<int>();  // held by the frame that writes it and by who displays it: alone here = free
+    ~PresentBuffer() { if (release) release(); }
+  };
+  std::vector<std::unique_ptr<PresentBuffer>> present_buffers_;
+  bool present_import_ = true;  // until the device refuses
+  PresentBuffer* AcquirePresentBuffer(uint32_t width, uint32_t height);
+
   // Frames in flight: the game's render thread records frame N while the GPU
   // runs frame N-1. Each slot owns what its commands use.
   struct Frame {
@@ -565,9 +590,8 @@ class Renderer {
     std::vector<std::unique_ptr<plume::RenderFramebuffer>> retired_framebuffers;
     std::vector<std::pair<uint32_t, uint32_t>> retired_slots;  // heap (dimension), index
     // The packed front buffer read back by this frame.
-    std::unique_ptr<plume::RenderBuffer> present_readback;
-    const uint32_t* present_pixels = nullptr;
-    uint32_t present_width = 0, present_height = 0;
+    PresentBuffer* present = nullptr;
+    std::shared_ptr<void> present_lease;
     bool present_ready = false;
   };
   static constexpr uint32_t kFramesInFlight = 2;

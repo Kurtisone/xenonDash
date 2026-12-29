@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "ngpu.h"
+#include "../../ngpu_core/src/host_memory.h"
 
 namespace ngpu {
 namespace {
@@ -75,6 +76,10 @@ struct State {
   VkDeviceSize ringsize = 0, ringoff = 0;
   // anneau d'envoi de textures
   VkBuffer stg = VK_NULL_HANDLE; VkDeviceMemory stgmem = VK_NULL_HANDLE; uint8_t* stgptr = nullptr; VkDeviceSize stgsize = 0, stgoff = 0;
+  // Images du noyau de rendu lues sur place (VkPresentPacked) : ses pages, importées ici ; rendues quand plus personne d'autre ne les tient.
+  struct SharedPages { std::shared_ptr<void> memory; ngpu_host_memory::Import import; };
+  std::vector<SharedPages> shared;
+  bool import_ok = false;
   VkDescriptorSetLayout dsl_tex = VK_NULL_HANDLE, dsl_samp = VK_NULL_HANDLE, dsl_unused = VK_NULL_HANDLE;
   VkPipelineLayout playout = VK_NULL_HANDLE;
   VkDescriptorPool dpool = VK_NULL_HANDLE;
@@ -167,7 +172,8 @@ bool CreateInstanceDevice() {
   float prio = 1.f;
   VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex = g.qfam; qi.queueCount = 1; qi.pQueuePriorities = &prio;
-  const char* dexts[] = {"VK_KHR_swapchain"};
+  const char* dexts[] = {"VK_KHR_swapchain", VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
+  g.import_ok = ngpu_host_memory::Supported(g.phys);
   VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
   VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
   f12.pNext = &f13;
@@ -194,7 +200,7 @@ bool CreateInstanceDevice() {
   e2.pNext = &e12;
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
   di.pNext = &e2;
-  di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = dexts;
+  di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.enabledExtensionCount = g.import_ok ? 2 : 1; di.ppEnabledExtensionNames = dexts;
   VKC(vkCreateDevice(g.phys, &di, nullptr, &g.dev));
   vkGetDeviceQueue(g.dev, g.qfam, 0, &g.queue);
   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -730,8 +736,33 @@ uint64_t VkPresent() {
 
 
 // Envoi d'une image du noyau de rendu (A2B10G10R10 : rouge bits 0-9, vert 10-19, bleu 20-29) dans le tampon d'image,
-// converti en RGBA8 par le CPU (le noyau et ce backend sont deux peripheriques Vulkan distincts : copie par la memoire).
-uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
+// converti en RGBA8 par le GPU. Le noyau et ce backend sont deux peripheriques Vulkan distincts : memoire hote importee par les deux.
+namespace {
+// Tampon sur les pages de `memory`, ou nul. Sous g.mu, tampon de commandes précédent terminé.
+VkBuffer SharedBuffer(const std::shared_ptr<void>& memory, size_t bytes) {
+  std::erase_if(g.shared, [](State::SharedPages& s) {
+    if (s.memory.use_count() > 1) return false;
+    ngpu_host_memory::Release(g.dev, s.import);
+    return true;
+  });
+  // DASH_NGPU_PRESENT_COPY=1 : copie par le processeur, pour comparer (pilote qui importe mal ces pages).
+  static const bool copy = [] { const char* e = std::getenv("DASH_NGPU_PRESENT_COPY"); return e && *e && *e != '0'; }();
+  if (!memory || !g.import_ok || copy) return VK_NULL_HANDLE;
+  for (const auto& s : g.shared)
+    if (s.memory == memory) return s.import.buffer;
+  State::SharedPages s{memory, {}};
+  if (!ngpu_host_memory::ImportPages(g.phys, g.dev, memory.get(), bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, s.import)) {
+    g.import_ok = false;
+    std::fprintf(stderr, "[ngpu] présentation : mémoire du noyau de rendu non importable, image copiée par le processeur\n");
+    return VK_NULL_HANDLE;
+  }
+  if (g.shared.empty()) std::fprintf(stderr, "[ngpu] présentation : images lues sur place, sans copie par le processeur\n");
+  g.shared.push_back(std::move(s));
+  return g.shared.back().import.buffer;
+}
+}  // namespace
+
+uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h, const std::shared_ptr<void>& memory, size_t memory_bytes) {
   if (!VkInit()) return 0;
   {
     std::lock_guard<std::mutex> l(g.mu);
@@ -747,7 +778,10 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     // Pixels copiés tels quels (la conversion en RGBA8 est faite par le GPU, plus bas). Le tampon d'envoi (HOST_VISIBLE|HOST_COHERENT)
     // est non caché / à écriture combinée sur l'APU du Deck : n'y écrire que par blocs (4 écritures d'un octet par pixel y
     // coûtaient 18,3 ms par image, mesuré 5/12).
-    if (cw == w)
+    const VkBuffer shared = SharedBuffer(memory, memory_bytes);
+    if (shared)
+      ;
+    else if (cw == w)
       std::memcpy(dst, pixels, size_t(bytes));
     else
       for (uint32_t y = 0; y < ch; ++y) std::memcpy(dst + size_t(y) * cw * 4, pixels + size_t(y) * w, size_t(cw) * 4);
@@ -783,10 +817,11 @@ uint64_t VkPresentPacked(const uint32_t* pixels, uint32_t w, uint32_t h) {
     }
     Barrier(g.cb, g.packed, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy region{};
-    region.bufferOffset = g.stgoff;
+    region.bufferOffset = shared ? 0 : g.stgoff;
+    region.bufferRowLength = shared ? w : 0;
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {cw, ch, 1};
-    vkCmdCopyBufferToImage(g.cb, g.stg, g.packed, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyBufferToImage(g.cb, shared ? shared : g.stg, g.packed, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
     Barrier(g.cb, g.packed, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     Barrier(g.cb, g.bb, g.bblayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit conv{};  // A2B10G10R10 -> RGBA8, même taille
