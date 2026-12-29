@@ -51,5 +51,5 @@ struct AddressRange {
   uint32_t lo, hi;
 };
 constexpr AddressRange kNuiRanges[] = {{0x9E490000, 0x9E830000}};
-constexpr bool kWindowCoordsVte = false;  // PA_CL_VTE_CNTL ignore hors PM4 (voir biometric13604.h)
+constexpr bool kWindowCoordsVte = true;  // PA_CL_VTE_CNTL respecte hors PM4 (voir biometric13604.h)
 }  // namespace ngpu_profile
