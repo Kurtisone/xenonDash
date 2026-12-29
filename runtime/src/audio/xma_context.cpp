@@ -1072,34 +1072,6 @@ std::tuple<int, int> XmaContext::GetFrameNumberOld(uint8_t* block, size_t size_b
   return {packet_idx, frame_idx};
 }
 
-std::tuple<int, bool> XmaContext::GetPacketFrameCountOld(uint8_t* packet) {
-  const uint32_t first_frame_offset = xma::GetPacketFrameOffset(packet);
-  if (first_frame_offset > kBitsPerPacket - kBitsPerPacketHeader) {
-    return {0, false};
-  }
-
-  BitStream stream(packet, kBitsPerPacket);
-  stream.SetOffset(first_frame_offset);
-  int frame_count = 0;
-  while (true) {
-    if (stream.BitsRemaining() < kBitsPerFrameHeader) {
-      return {frame_count, false};
-    }
-
-    frame_count++;
-    const uint64_t size = stream.Read(kBitsPerFrameHeader);
-    if (size == xma::kMaxFrameLength || size < kBitsPerFrameHeader + 1 ||
-        (size - kBitsPerFrameHeader) > stream.BitsRemaining()) {
-      return {frame_count, true};
-    }
-
-    stream.Advance(size - (kBitsPerFrameHeader + 1));
-    if (stream.Read(1) == 0 || !stream.BitsRemaining()) {
-      return {frame_count, false};
-    }
-  }
-}
-
 uint32_t XmaContext::GetPacketFirstFrameOffsetOld(const XMA_CONTEXT_DATA* data) {
   uint8_t* current_input_buffer =
       data->IsCurrentInputBufferValid()
@@ -1227,7 +1199,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
         return;
       }
       packet = current_input_buffer + packet_idx * kBytesPerPacket;
-      std::tie(frame_count, frame_last_split) = GetPacketFrameCountOld(packet);
+      std::tie(frame_count, frame_last_split) = xma::GetPacketFrames(packet);
       frame_idx = -1;
 
       stream = BitStream(current_input_buffer, (packet_idx + 1) * kBitsPerPacket);
@@ -1290,7 +1262,7 @@ void XmaContext::DecodeOldFrame(XMA_CONTEXT_DATA* data) {
         return;
       }
       packet = current_input_buffer + packet_idx * kBytesPerPacket;
-      std::tie(frame_count, frame_last_split) = GetPacketFrameCountOld(packet);
+      std::tie(frame_count, frame_last_split) = xma::GetPacketFrames(packet);
       if (frame_count < 0) {
         return;
       }

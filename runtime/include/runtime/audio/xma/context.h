@@ -286,7 +286,6 @@ class XmaContext {
   static int GetFramePacketNumberOld(uint8_t* block, size_t size_bytes, size_t bit_offset);
   static std::tuple<int, int> GetFrameNumberOld(uint8_t* block, size_t size_bytes,
                                                 size_t bit_offset);
-  static std::tuple<int, bool> GetPacketFrameCountOld(uint8_t* packet);
   uint32_t GetPacketFirstFrameOffsetOld(const XMA_CONTEXT_DATA* data);
 
   memory::Memory* memory_ = nullptr;
