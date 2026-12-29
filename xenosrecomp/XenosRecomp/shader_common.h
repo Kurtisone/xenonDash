@@ -840,9 +840,7 @@ float4 xeVertexDecode(uint4 w, uint format, uint flags, int expAdjust)
     case 57: v = float4(asfloat(w.xyz), 1.0); break;
     case 38: v = asfloat(w); break;
     }
-    if (format != 36 && format != 37 && format != 57 && format != 38 && format != 31 && format != 32)
-        v *= exp2(float(expAdjust));
-    return v;
+    return v * exp2(float(expAdjust));
 }
 
 // vfetch à indice calculé (palette d'os, instances) : table de 32 entrées de 32 octets à SharedConstants + 288, remplie
