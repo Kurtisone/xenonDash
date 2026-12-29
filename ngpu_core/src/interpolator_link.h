@@ -65,18 +65,36 @@ inline std::optional<std::array<uint8_t, 16>> LinkInterpolators(const std::vecto
   return link;
 }
 
-// Applies the link to the pixel shader's SPIR-V: Location (30) of its Input (1) variables.
-inline void LinkInputLocations(std::vector<uint8_t>& spirv, const std::array<uint8_t, 16>& link) {
+// Pixel shader registers taken flat from the first vertex: SQ_INTERPOLATOR_CNTL (0x2182) bits 0-15, param_shade, set = interpolated
+// (freedreno a2xx, whose inputs are all smooth, writes 0xFFFFFFFF). `ps` empty (synthetic container): the first registers, as many as the
+// vertex shader exports (SQ_PROGRAM_CNTL 0x2180 bits 20-23, count - 1).
+inline uint16_t FlatInterpolators(uint32_t interpolator_cntl, uint32_t program_cntl, const std::vector<Interpolator>& ps) {
+  uint32_t used = 0;
+  for (const Interpolator& in : ps) used |= 1u << in.reg;
+  if (ps.empty()) used = (2u << (program_cntl >> 20 & 0xF)) - 1;
+  return uint16_t(used & ~interpolator_cntl);
+}
+
+// Applies the link to the pixel shader's SPIR-V: Location (30) of its Input (1) variables. `flat`: registers to decorate Flat (14).
+inline void LinkInputLocations(std::vector<uint8_t>& spirv, const std::array<uint8_t, 16>& link, uint16_t flat = 0) {
   uint32_t* w = reinterpret_cast<uint32_t*>(spirv.data());
+  std::vector<uint32_t> decorations;
+  size_t annotations = 0;  // first word of an OpDecorate
   const size_t n = spirv.size() / 4;
   std::unordered_map<uint32_t, size_t> locations;  // variable -> word of its location
   for (size_t i = 5; i < n && w[i] >> 16; i += w[i] >> 16) {
     const uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
     if (i + count > n) break;
+    if (op == 71 && !annotations) annotations = i;
     if (op == 71 && count >= 4 && w[i + 2] == 30) locations[w[i + 1]] = i + 3;
     if (op != 59 || count < 4 || w[i + 3] != 1) continue;
-    if (const auto it = locations.find(w[i + 2]); it != locations.end() && w[it->second] < 16) w[it->second] = link[w[it->second]];
+    if (const auto it = locations.find(w[i + 2]); it != locations.end() && w[it->second] < 16) {
+      if (flat >> w[it->second] & 1) decorations.insert(decorations.end(), {3u << 16 | 71, w[i + 2], 14});
+      w[it->second] = link[w[it->second]];
+    }
   }
+  const uint8_t* added = reinterpret_cast<const uint8_t*>(decorations.data());
+  spirv.insert(spirv.begin() + ptrdiff_t(annotations * 4), added, added + decorations.size() * 4);
 }
 
 }  // namespace ngpu_core

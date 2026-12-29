@@ -47,6 +47,19 @@ int main() {
   LinkInputLocations(spirv, *link);
   std::memcpy(w.data(), spirv.data(), spirv.size());
   assert(w[8] == 2 && w[12] == 1);
+  // plat : bit de param_shade a 0 ; decoration ajoutee avant la premiere, sur l'entree seulement ; une autre entree reste lissee
+  assert(FlatInterpolators(0xFFFF0003, 0, moved) == 4 && FlatInterpolators(0xFFFFFFFF, 0, moved) == 0);
+  assert(FlatInterpolators(1, 2u << 20, {}) == 6);
+  std::array<uint8_t, 16> as_is;
+  for (uint8_t k = 0; k < 16; ++k) as_is[k] = k;
+  auto smooth = spirv, flat = spirv;
+  LinkInputLocations(smooth, as_is, 2);   // l'entree est en 2 apres le lien : rien a decorer
+  assert(smooth == spirv);
+  LinkInputLocations(flat, as_is, 4);
+  std::vector<uint32_t> f(w.size() + 3);
+  assert(flat.size() == f.size() * 4);
+  std::memcpy(f.data(), flat.data(), flat.size());
+  assert(f[5] == (3u << 16 | 71) && f[6] == 7 && f[7] == 14 && std::equal(w.begin() + 5, w.end(), f.begin() + 8));
 }
 """
 

@@ -403,7 +403,7 @@ class Renderer {
 
   Shader* GetShader(uint64_t key);
   // The pixel shader as linked with this vertex shader: its own, or a copy reading other locations (interpolator_link.h).
-  const plume::RenderShader* LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key);
+  const plume::RenderShader* LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key, const xenos::DeviceState& state);
   // snapshot: contents of the texture (single level) to use instead of guest memory (DrawCall::texture_snapshots).
   Texture* GetGuestTexture(const xenos::TextureFetch& fetch, const uint8_t* snapshot = nullptr);
   void RetireGuest(Texture& guest);
@@ -647,7 +647,7 @@ class Renderer {
   std::vector<std::pair<uint32_t, uint32_t>> retired_slots_;
 
   std::unordered_map<uint64_t, Shader> shaders_;
-  std::map<std::pair<uint64_t, std::array<uint8_t, 16>>, std::unique_ptr<plume::RenderShader>> linked_shaders_;
+  std::map<std::tuple<uint64_t, uint16_t, std::array<uint8_t, 16>>, std::unique_ptr<plume::RenderShader>> linked_shaders_;  // key, flat, link
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_map<uint64_t, Texture> guest_textures_;
   std::unordered_map<uint64_t, Texture> composites_;  // ComposeResolved

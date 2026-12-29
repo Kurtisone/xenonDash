@@ -17,6 +17,7 @@
 
 #include <string_view>
 #include <set>
+#include <numeric>
 #include <tuple>
 #include <cfloat>
 #include <thread>
@@ -1154,17 +1155,23 @@ Renderer::Shader* Renderer::GetShader(uint64_t key) {
   return info.valid ? &info : nullptr;
 }
 
-const plume::RenderShader* Renderer::LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key) {
-  const auto link = ngpu_core::LinkInterpolators(vs.interpolators, ps.interpolators);
-  if (!link) return ps.shader.get();
-  auto& shader = linked_shaders_[{ps_key, *link}];
+const plume::RenderShader* Renderer::LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key,
+                                                       const xenos::DeviceState& state) {
+  auto link = ngpu_core::LinkInterpolators(vs.interpolators, ps.interpolators);
+  static const bool noFlat = [] { const char* e = std::getenv("DASH_NGPU_FLAT"); return e && *e == '0'; }();  // comparison: all smooth
+  const uint16_t flat = noFlat ? 0 : ngpu_core::FlatInterpolators(state.Reg(0x2182), state.Reg(0x2180), ps.interpolators);
+  if (flat) ++stats_["draws with flat pixel inputs"];
+  if (!link && !flat) return ps.shader.get();
+  if (!link) std::iota(link.emplace().begin(), link->end(), uint8_t(0));
+  auto& shader = linked_shaders_[{ps_key, flat, *link}];
   if (!shader) {
     std::vector<uint8_t> spirv;
     if (!shader_provider_->Find(ps_key, spirv)) return ps.shader.get();
-    ngpu_core::LinkInputLocations(spirv, *link);
+    ngpu_core::LinkInputLocations(spirv, *link, flat);
     shader = device_->createShader(spirv.data(), spirv.size(), "main", RenderShaderFormat::SPIRV);
     static const bool log = std::getenv("DASH_NGPU_LINKLOG") != nullptr;
-    if (log) fprintf(stderr, "[link] vs %016llX ps %016llX : registres differents, semantiques suivies\n", (unsigned long long)vs_key, (unsigned long long)ps_key);
+    if (log) fprintf(stderr, "[link] vs %016llX ps %016llX : variante du shader de pixels, registres plats %04X (param_shade %04X)\n", (unsigned long long)vs_key,
+                     (unsigned long long)ps_key, flat, state.Reg(0x2182) & 0xFFFF);
   }
   return shader.get();
 }
@@ -4689,7 +4696,7 @@ void Renderer::Draw(const DrawCall& call) {
   RenderGraphicsPipelineDesc& desc = *new (descStorage) RenderGraphicsPipelineDesc;
   desc.pipelineLayout = layout_.get();
   desc.vertexShader = vs->shader.get();
-  desc.pixelShader = ps ? LinkedPixelShader(*vs, call.vs_key, *ps, call.ps_key) : nullptr;
+  desc.pixelShader = ps ? LinkedPixelShader(*vs, call.vs_key, *ps, call.ps_key, state) : nullptr;
   desc.depthEnabled = (depthControl >> 1) & 1;
   desc.depthWriteEnabled = (depthControl >> 2) & 1;
   desc.depthFunction = RenderComparisonFunction(((depthControl >> 4) & 7) + 1);
