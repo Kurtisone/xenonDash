@@ -19,6 +19,8 @@ void XdFrontStart(runtime::Runtime* runtime);
 bool XdFrontWantsCommandSink();
 // Un appel D3D crochete s'est execute : `before` = ses arguments, `result` = r3 (d3d_hooks.generated.inc).
 void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result, uint8_t* base);
+// SetGammaRamp / SetPWLGamma du jeu : `address` = rampe composee dans le D3DDevice (d3d_hooks.generated.inc).
+void XdFrontOnGammaRamp(uint8_t* base, uint32_t address, bool pwl);
 // Appele depuis le crochet de Swap (`device` = r3), avant le Swap d'origine.
 void XdFrontOnSwap(uint8_t* base, uint32_t device);
 // Rappel InsertCallback du peripherique `device` : rend et relit son travail (peripherique sans Swap, NUI) avant le rappel.

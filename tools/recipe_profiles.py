@@ -11,7 +11,8 @@ import d3d_match
 # Jeu rendu depuis son flux de commandes : seuls crochets utiles, sans effet sur le dessin (conteneurs de shaders du jeu, cadence
 # demandee, journaux) ; le GPU HLE (pm4_gpu.cpp) fait le reste
 STREAM_ROLES = ["Swap", "CreateVertexShader", "CreatePixelShader", "CreateVertexShaderInner", "CreatePixelShaderInner",
-                "CreateVertexShaderInPlace", "CreatePixelShaderInPlace", "NuiSkeletonGetNextFrame", "CriMvDecodeFrame"]
+                "CreateVertexShaderInPlace", "CreatePixelShaderInPlace", "NuiSkeletonGetNextFrame", "CriMvDecodeFrame",
+                "SetGammaRamp", "SetPWLGamma"]
 # Roles dont l'appel est suivi par la facade apres la fonction d'origine (arguments d'avant, r3 apres) : methodes du peripherique
 AFTER_ROLES = ["BeginVertices", "DrawIndexedVertices", "DrawVertices", "EndVertices", "Clear", "BeginTiling", "Resolve", "BeginIndexedVertices"]
 
@@ -81,6 +82,12 @@ def gen_generic_profile(report, dest, missing_dir, console_fps=0):
         hooked["Swap"] = roles["Swap"]
         # Le peripherique (r3) est passe : un jeu peut en piloter plusieurs depuis plusieurs fils (front.cpp, DeviceRec).
         inc.append(f"RT_HOOK_RAW(sub_{a}) {{ XdFrontOnSwap(base, ctx.r3.u32); __imp__sub_{a}(ctx, base); }}  // Swap")
+    for r, pwl in (("SetGammaRamp", "false"), ("SetPWLGamma", "true")):   # (peripherique, drapeaux, rampe) ; composee lue ensuite
+        if ok(r):
+            a = f"{roles[r]:08X}"
+            hooked[r] = roles[r]
+            inc.append(f"RT_HOOK_RAW(sub_{a}) {{ const uint32_t device = ctx.r3.u32; __imp__sub_{a}(ctx, base);"
+                       f" XdFrontOnGammaRamp(base, device + {off['gamma_ramp']}, {pwl}); }}  // {r}")
     if ok("GpuBeginShaderConstantF4"):   # (peripherique, pixel, premier registre, nombre) -> adresse des constantes a ecrire
         a = f"{roles['GpuBeginShaderConstantF4']:08X}"
         hooked["GpuBeginShaderConstantF4"] = roles["GpuBeginShaderConstantF4"]

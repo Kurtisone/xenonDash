@@ -925,6 +925,36 @@ def present_interval_offset(img, near):
     return min(hits)[1] if hits else None
 
 
+GAMMA_ROLES = ["SetGammaRamp", "SetPWLGamma"]
+
+
+def gamma_ramp_functions(img):
+    """D3DDevice_SetGammaRamp / SetPWLGamma, retrouvees par leur structure, sans signature : {role: (adresse, decalage)}.
+
+    D3D compose la rampe du jeu avec le gamma de l'ecran (« composeur » : appelle VdGetCurrentDisplayGamma, directement ou un
+    niveau plus bas, et boucle sur 256 entrees, ou 128 segments pour la variante PWL). Les deux fonctions publiques, petites,
+    l'appellent puis rangent les 1536 octets (3 canaux de 256 mots) dans le peripherique : `addi rX,rDev,decalage`."""
+    thunks = {a for a in img.thunks if img.thunk_name(a) == "VdGetCurrentDisplayGamma"}
+    if not thunks:
+        return {}
+    calls, words = {}, {}
+    for s in img.fstarts:
+        words[s] = img.words(s, img.flen[s] // 4)
+        calls[s] = {branch_target(s + 4 * k, w) for k, w in enumerate(words[s]) if w >> 26 == 18 and w & 1}
+    direct = {s for s, c in calls.items() if c & thunks}
+    composers = direct | {s for s, c in calls.items() if c & direct}
+    li = lambda s, v: any(w >> 26 == 14 and not w >> 16 & 31 and w & 0xFFFF == v for w in words[s])
+    found = collections.defaultdict(list)
+    for s, c in calls.items():
+        if len(words[s]) > 100 or not li(s, 1536):
+            continue
+        offsets = [w & 0xFFFF for w in words[s] if w >> 26 == 14 and w >> 16 & 31 > 1 and 0x3000 <= w & 0xFFFF < 0x8000]
+        used = [t for t in c & composers if li(t, 128) or li(t, 256)]
+        if len(offsets) == 1 and len(used) == 1:
+            found[GAMMA_ROLES[li(used[0], 128)]].append((s, offsets[0]))
+    return {role: hits[0] for role, hits in found.items() if len(hits) == 1}
+
+
 def familles_experimentales(sigs, xdk_build, vertex_shader):
     """Familles experimentales qui concernent cette image : meme XDK, ou meme disposition du peripherique (decalage du vertex shader).
     La XDK seule ne suffit pas : Trials Evolution a la disposition de Trials Fusion (+13072) avec une XDK anterieure, et passait par les
@@ -980,6 +1010,12 @@ def analyze(img, sigs):
     unread = [k for k in REQUIRED_OFFSETS + FREE_OFFSETS if k not in flat]
     if unread:
         reasons.append("decalages du peripherique non lus dans le code du jeu : " + ", ".join(unread))
+    gamma = gamma_ramp_functions(img)
+    for role, (addr, disp) in gamma.items():
+        roles_out[role] = {"addr": f"0x{addr:08X}", "score": 1.0, "confidence": 1.0, "family": "structure", "checks": "0/0", "margin": None}
+        flat["gamma_ramp"] = disp
+        offsets["gamma_ramp"] = (disp, role, 1.0)
+    optional_missing += [r for r in GAMMA_ROLES if r not in gamma]
     block = constant_block(img, res, offsets)
     layout = device_layout(flat, block and block[0])
     return {"xdk": estimate_xdk(img.libs)[1], "libs": [f"{n} {v}" for n, v in img.libs if n in ("D3D9", "XGRAPHC", "D3DX9", "XBOXKRNL")],

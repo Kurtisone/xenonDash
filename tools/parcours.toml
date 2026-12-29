@@ -10,6 +10,7 @@ env = ["DASH_NGPU_MEMLOG=1"]    # lignes `caches : N tampons` : > 99 = décor 3D
 
 [4D5307DC.vers]
 hangar = "wait:18 start wait:4 a wait:4 a wait:4 a wait:3 a wait:3 a wait:3 a jusqua:a:caches\\s:\\s[1-9][0-9][0-9]+\\stampons wait:1 a wait:3 a wait:12"
+garage = "vers:hangar wait:3 axis:ly:-32767 wait:2.6 axis:ly:0 wait:1 axis:ly:-30000 axis:lx:11000 wait:1.4 axis:ly:0 axis:lx:0 wait:1 axis:ly:-24000 axis:lx:24000 wait:0.8 axis:ly:0 axis:lx:0 wait:3 y wait:4"   # liste des vehicules de l'agence (marqueur violet)
 
 [5841095A.vers]  # Trials HD
 # connexion, PLAY GAME, BEGINNER, « Tutorial », moto, départ ; puis axis:rt:19000 (gaz ; plein gaz = chute), b = dernier point de contrôle

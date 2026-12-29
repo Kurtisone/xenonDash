@@ -89,7 +89,7 @@ RTCVAR_DEFINE_INT32(native_gpu_aspect, 16, "Generic",
 RTCVAR_DEFINE_INT32(native_gpu_stats_seconds, 10, "Generic",
                      "Log frame rate and native renderer time every this many seconds (0 = off)");
 RTCVAR_DEFINE_INT32(native_gpu_gamma, 116,
-                     "Generic", "Display ramp approximated by a power, in hundredths (116 = 1.16, 100 = none)");
+                     "Generic", "Display ramp approximated by a power until the game's own ramp is read, in hundredths (116 = 1.16, 100 = none)");
 RTCVAR_DEFINE_STRING(native_gpu_dump_path, "", "Generic",
                       "Write the presented frame to this PPM file (see native_gpu_dump_frame)");
 RTCVAR_DEFINE_INT32(native_gpu_dump_frame, 0, "Generic", "Frame number to write to native_gpu_dump_path (0 = none)");
@@ -1306,6 +1306,8 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
 std::optional<Frame> g_queued;
+// Rampe d'affichage du jeu a appliquer par le fil de rendu (XdFrontOnGammaRamp), 10 bits par canal, rouge en haut. Sous g_queue_mutex.
+std::optional<std::array<uint32_t, 256>> g_ramp_pending;
 // Travail d'un peripherique NUI a rendre et relire avant un rappel InsertCallback (XdFrontOnInsertCallback attend `done`).
 struct NuiJob {
   Frame frame;
@@ -1495,6 +1497,7 @@ void RendererThread() {
   for (;;) {
     Frame frame;
     NuiJob* job = nullptr;
+    std::optional<std::array<uint32_t, 256>> ramp;
     {
       const auto wait_start = std::chrono::steady_clock::now();
       std::unique_lock<std::mutex> lock(g_queue_mutex);
@@ -1520,7 +1523,9 @@ void RendererThread() {
         job = g_nui_jobs.front();
         g_nui_jobs.pop_front();
       }
+      ramp.swap(g_ramp_pending);
     }
+    if (ramp) g_renderer->SetGammaRamp(ramp->data());
     if (job) {
       RenderNuiJob(job->frame);
       RecycleFrame(job->frame);
@@ -1546,6 +1551,36 @@ void RendererThread() {
 }
 
 }  // namespace
+
+// Rampe d'affichage composee par le D3D (rampe du jeu puis gamma de l'ecran) et rangee dans le D3DDevice : lue apres SetGammaRamp et
+// SetPWLGamma, retrouvees par leur structure (tools/d3d_match.py, gamma_ramp_functions) ; le D3D les appelle des la creation du
+// peripherique. 3 canaux (rouge, vert, bleu) de 256 mots de 16 bits, valeur sur 10 bits en haut : 256 entrees (SetGammaRamp, tampon
+// avant en 8 bits), ou 128 segments {base, ecart} (SetPWLGamma, tampon avant en 10 bits) echantillonnes ici aux 256 niveaux.
+void XdFrontOnGammaRamp(uint8_t* base, uint32_t address, bool pwl) {
+  std::array<uint32_t, 256> ramp{};
+  uint32_t any = 0;
+  for (uint32_t c = 0; c < 3; ++c) {
+    const uint32_t channel = address + 512 * c;
+    for (uint32_t i = 0; i < 256; ++i) {
+      uint32_t v;
+      if (!pwl) {
+        v = RT_LOAD_U16(channel + 2 * i) >> 6;
+      } else {
+        const uint32_t x = (i * 1023 + 127) / 255, segment = channel + 4 * (x >> 3);
+        v = std::min<uint32_t>(1023, (RT_LOAD_U16(segment) >> 6) + (RT_LOAD_U16(segment + 2) >> 6) * (x & 7) / 8);
+      }
+      any |= v;
+      ramp[i] |= v << (20 - 10 * c);
+    }
+  }
+  if (!any) return;   // peripherique pas encore rempli : l'approximation reste
+  std::lock_guard<std::mutex> lock(g_queue_mutex);
+  static std::array<uint32_t, 256> last{};
+  if (ramp == last) return;
+  last = ramp;
+  g_ramp_pending = ramp;
+  RTLOG_INFO("native_gpu : rampe d'affichage du jeu ({}), niveau 32 -> {}, niveau 128 -> {} sur 1023", pwl ? "PWL" : "256 entrees", ramp[32] & 1023, ramp[128] & 1023);
+}
 
 // ---- crochets de la XDK D3D (d3d_hooks.generated.inc : ils appellent XdFrontOnCall apres l'appel d'origine) ----
 #include "d3d_hooks.generated.inc"
