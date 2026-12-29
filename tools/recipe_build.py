@@ -113,7 +113,7 @@ def xam_title_wanted():
 # Identification du XEX
 # --------------------------------------------------------------------------------------------------
 def xex_header(path):
-    """TitleID, version, MediaID lus dans l'en-tete du XEX (en clair)."""
+    """TitleID, version, MediaID, classification (hexa) lus dans l'en-tete du XEX (en clair)."""
     with open(path, "rb") as f:
         head = f.read(0x40000)
     if head[:4] != b"XEX2":
@@ -126,11 +126,12 @@ def xex_header(path):
     if 0x40006 not in opt:
         raise RecipeError("en-tete d'execution absent du XEX")
     media_id, version, base_version, title_id = struct.unpack(">IIII", head[opt[0x40006]:opt[0x40006] + 16])
+    ratings = opt.get(0x40310)     # 64 octets, un par organisme ; controle parental du Dashboard (common/src/dash_parental.cpp)
 
     def ver(v):
         return f"{v >> 28}.{(v >> 24) & 0xF}.{(v >> 8) & 0xFFFF}.{v & 0xFF}"
     return {"title_id": f"{title_id:08X}", "media_id": f"{media_id:08X}", "version": ver(version),
-            "base_version": ver(base_version)}
+            "base_version": ver(base_version), "ratings": head[ratings:ratings + 64].hex() if ratings else ""}
 
 
 def decode_image(xex, work):
@@ -1314,7 +1315,8 @@ def launch_info(b):
     except OSError as e:    # stdout = JSON lu par le Dashboard
         print(f"[recipe] purge des journaux du jeu ignoree : {e}", file=sys.stderr)
     out = {"title_id": b.info["title_id"], "name": b.name, "native": f"./{exe}",
-           "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok()}
+           "cwd": os.path.join(b.cache, "bin"), "cache": b.cache, "built": b.ok(),
+           "ratings": b.info.get("ratings", "")}
     previous = None if out["built"] else previous_build(b)
     if previous:    # le Dashboard propose « Recompiler » ou « Jouer sans recompiler »
         d, ok = previous

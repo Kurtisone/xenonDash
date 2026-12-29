@@ -3,6 +3,7 @@
 import inspect
 import json
 import os
+import struct
 import subprocess
 import sys
 import threading
@@ -119,6 +120,20 @@ class Source(Case):
         self.assertEqual((b.info["title_id"], b.image), ("41420001", self.iso))
         self.assertEqual(sorted(os.listdir(b.game_dir)), [".extracting", "Default.xex", "default.xex"])
         self.assertFalse(rb.launch_info(b)["built"])
+
+    def test_ratings_for_console_parental_control(self):
+        b = self.identified()
+        self.assertEqual(rb.launch_info(b)["ratings"], "")     # en-tete sans classification
+        with open(b.xex, "rb") as f:
+            x = bytearray(f.read())
+        ratings = bytes([8, 14] + [255] * 62)
+        struct.pack_into(">I", x, 0x14, 2)
+        struct.pack_into(">II", x, 0x20, 0x40310, 0x200)
+        x[0x200:0x240] = ratings
+        path = os.path.join(self.tmp, "classe.xex")
+        with open(path, "wb") as f:
+            f.write(x)
+        self.assertEqual(rb.xex_header(path)["ratings"], ratings.hex())
 
     def test_report_without_extraction(self):
         rep = {"xdk": "", "libs": [], "roles": {}, "missing": [], "weak": [], "offsets": {}, "supported": True}

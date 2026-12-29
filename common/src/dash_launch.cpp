@@ -61,7 +61,9 @@
 #include "dash_game_options.h"
 #include "dash_gpd.h"
 #include "dash_launch.h"
+#include "dash_parental.h"
 #include "dash_session.h"
+#include "dash_xam_hud_ui.h"
 #include "dash_xam_runtime.h"
 #include "dash_xam_redirect.h"
 
@@ -763,10 +765,22 @@ UpdateInfo ReadUpdate(const std::string& info) {
 
 // Boîte à poser alors que le lancement vient du hub (tl_hub_call) : le Dashboard y attend un lancement réel et resterait noir ;
 // il est relancé, et la nouvelle instance reprend (Init, DASH_GAME_MENU).
-void ResumeInNewDashboard(const Game& g, bool options) {
-  const std::string value = fmt::format("{:08X}{}", g.title_id, options ? ":options" : "");
+void ResumeInNewDashboard(const Game& g, const char* what) {
+  const std::string value = fmt::format("{:08X}{}", g.title_id, what);
   setenv("DASH_GAME_MENU", value.c_str(), 1);
   RestartDashboard("game_menu");
+}
+
+// Contrôle parental de la console : vrai si le lancement continue. Sinon XAM demande le code, et le bon code relance `g`, dont la
+// commande est remplie (LaunchGame ne repasse pas par ici).
+bool AllowedByConsole(const Game& g, const std::string& ratings) {
+  if (ratings.empty() || !dash::hudui::Available()) return true;
+  if (runtime::exec::ThreadState::Get() && !dash::parental::Restricted(g.title_id, ratings)) return true;
+  if (tl_hub_call) ResumeInNewDashboard(g, ":launch");
+  dash::hudui::RunGuest([g, ratings] {
+    if (!dash::parental::Restricted(g.title_id, ratings) || dash::parental::AskPassCode(g.title_id)) LaunchGame(g);
+  });
+  return false;
 }
 
 bool PrepareRecipeGame(Game& g, const LaunchChoice& choice) {
@@ -799,7 +813,7 @@ bool PrepareRecipeGame(Game& g, const LaunchChoice& choice) {
     g.cwd = JsonField(info, "cwd");
     g.kind = "native";
     RTLOG_INFO("[dash] {} : binaire du cache {}", g.name, g.cwd);
-    return true;
+    return AllowedByConsole(g, JsonField(info, "ratings"));
   }
   // Mise à jour du Dashboard : la version déjà construite reste jouable, le joueur choisit (sans boîte possible : recompilation).
   if (const std::string previous = JsonField(info, "previous_cwd"); !previous.empty() && !choice.rebuild) {
@@ -809,10 +823,10 @@ bool PrepareRecipeGame(Game& g, const LaunchChoice& choice) {
       g.cwd = previous;
       g.kind = "native";
       RTLOG_INFO("[dash] {} : version précédente conservée {}", g.name, g.cwd);
-      return true;
+      return AllowedByConsole(g, JsonField(info, "ratings"));
     }
     if (dash::options::BoxesAvailable()) {
-      if (tl_hub_call) ResumeInNewDashboard(g, false);
+      if (tl_hub_call) ResumeInNewDashboard(g, "");
       else dash::options::AskUpdate(g, update);
       return false;
     }
@@ -917,11 +931,11 @@ bool LaunchGame(const Game& g0, LaunchChoice choice) {
   Game g = g0;
   if (!g.recipe.empty() && !choice.options_done && dash::options::BoxesAvailable() && OptionsButtonHeld()) {
     RTLOG_INFO("[dash] {} : X tenu au lancement, options du jeu", g.name);
-    if (tl_hub_call) ResumeInNewDashboard(g, true);
+    if (tl_hub_call) ResumeInNewDashboard(g, ":options");
     else dash::options::ShowMenu(g);
     return true;
   }
-  if (!g.recipe.empty() && g.command.empty() && !PrepareRecipeGame(g, choice)) return true;  // construction ou boîte : le Dashboard continue
+  if (!g.recipe.empty() && g.command.empty() && !PrepareRecipeGame(g, choice)) return true;  // construction, boîte ou code parental : le Dashboard continue
   if (g_launching.exchange(true)) return true;  // déjà en cours
   TouchLastPlayed(g.title_id);
   HandOverSignIn();
@@ -942,6 +956,10 @@ bool LaunchGame(const Game& g0, LaunchChoice choice) {
   // Mode de fenêtre : les réglages d'un jeu le disent fenêtré, celui du joueur passe devant (l'environnement l'emporte sur le fichier).
   const int window_mode = runtime::RuntimeApp::WindowMode();
   screen += fmt::format("export RT_FULLSCREEN={} RT_FULLSCREEN_EXCLUSIVE={}; ", window_mode != 0, window_mode == 2);
+  // Même console pour le jeu : disque dur, réglages, profils et XAM du Dashboard qui le lance (sinon il prend le dossier par défaut
+  // et, s'il n'y est pas, attend XAM 60 s).
+  std::error_code ec;
+  if (const auto data = fs::absolute(dash::xamrt::DataRoot(), ec); !ec) screen += fmt::format("export RT_XAM_DATA_ROOT={}; ", Q(data.string()));
   // Limite d'images choisie par le joueur (DASH_NGPU_FPS déjà posé par un diagnostic : inchangé).
   if (!std::getenv("DASH_NGPU_FPS")) {
     if (const int fps = dash::options::EffectiveLimit(g.title_id); fps >= 0) screen += fmt::format("export DASH_NGPU_FPS={}; ", fps);
@@ -1159,6 +1177,8 @@ void Init() {
       if (!g) return;
       if (value.find(":options") != std::string::npos) {
         dash::options::ShowMenu(*g);
+      } else if (value.find(":launch") != std::string::npos) {
+        LaunchGame(*g);
       } else if (const auto update = PendingUpdate(*g)) {
         dash::options::AskUpdate(*g, *update);
       }
