@@ -200,6 +200,8 @@ void Start(uint8_t* base) {
 
 namespace dash::usbmass {
 
+std::vector<std::string> HostDirs() { return Enabled() ? HostMounts() : std::vector<std::string>(); }
+
 uint32_t DeviceBody(uint8_t* base, std::string_view name) {
   (void)base;
   std::lock_guard lock(g_mutex);

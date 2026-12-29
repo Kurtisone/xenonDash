@@ -25,11 +25,13 @@
 
 #include <fmt/format.h>
 
+#include "dash_export.h"
 #include "dash_launch.h"
 
 #include <runtime/hook.h>
 #include <runtime/logging.h>
 #include <runtime/runtime.h>
+#include <runtime/string/utf8.h>
 #include <runtime/system/kernel_state.h>
 #include <runtime/system/xam/content_manager.h>
 #include <runtime/system/xenumerator.h>
@@ -77,6 +79,7 @@ struct Item {
 };
 
 constexpr uint32_t kTypeGamerProfile = 0x10000;
+constexpr uint32_t kTypeSavedGame = 1;
 constexpr uint32_t kTitleDash = 0xFFFE07D1;
 
 namespace {
@@ -595,7 +598,8 @@ u32 XamContentDeleteInternal_entry(mapped_void item_ptr, u32 overlapped) {
 //   n'est donné que si l'utilisateur n'est pas déjà propriétaire (« vous deviendrez le nouveau propriétaire »),
 //   le second que si l'appareil change. Un seul disque est inscriptible : les autres appareils (lecteur
 //   optique factice) refusent l'écriture ; sur le disque, seul un changement de propriétaire est possible
-//   (le paquet passe d'un profil à l'autre ; DLC partagés = XUID 0).
+//   (le paquet passe d'un profil à l'autre ; DLC partagés = XUID 0). Clé USB et dossier du PC (dash_export.cpp) :
+//   copie d'une sauvegarde seule.
 u32 CopyOrMove(mapped_void owner_ptr, mapped_void device_ptr, mapped_void item_ptr, u32 overlapped, bool move) {
   X_RESULT result = X_ERROR_FUNCTION_FAILED;
   const char* what = move ? "Move" : "Copy";
@@ -610,6 +614,15 @@ u32 CopyOrMove(mapped_void owner_ptr, mapped_void device_ptr, mapped_void item_p
     const uint64_t owner = uint64_t(d->xuid);
     for (auto& it : List(title, type, true)) {
       if (it.file_name != file || (owner && it.xuid && it.xuid != owner) || it.path.empty()) continue;
+      if (exportsave::IsDestination(dest_device)) {
+        if (move || it.type != kTypeSavedGame) { result = X_ERROR_ACCESS_DENIED; break; }
+        exportsave::Save save{it.path, VolumeOf(it.path), string::to_utf8(TitleName(it)), it.file_name, it.title_id};
+        if (!overlapped) return exportsave::Write(dest_device, save);
+        // Écriture et vidage sur une clé : plusieurs secondes, hors du thread du Dashboard.
+        system::kernel_state()->CompleteOverlappedDeferred(
+            [dest_device, save = std::move(save)]() -> X_RESULT { return exportsave::Write(dest_device, save); }, overlapped);
+        return X_ERROR_IO_PENDING;
+      }
       // Un profil ne change pas de propriétaire ; un paquet de XAM a un en-tête et un volume liés à son propriétaire.
       if (it.type == kTypeGamerProfile || !VolumeOf(it.path).empty()) { result = X_ERROR_ACCESS_DENIED; break; }
       if (device_ptr && dest_device != kDeviceHdd) {
@@ -696,8 +709,16 @@ DASH_CONTENT_ENUMERATOR(XamContentCreateEnumeratorInternal)
 DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentGetMetaDataInternal, dash::content::XamContentGetMetaDataInternal_entry)
 DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentDeleteInternal, dash::content::XamContentDeleteInternal_entry)
 DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentGetLocalizedString, dash::content::XamContentGetLocalizedString_entry)
-DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentCopyInternal, dash::content::XamContentCopyInternal_entry)
-DASH_XAM_FAMILY_HOOK(ContentViaXam, XamContentMoveInternal, dash::content::XamContentMoveInternal_entry)
+// Copie et déplacement : XAM recompilé, sauf vers une destination d'exportation (inconnue de lui).
+#define DASH_CONTENT_TRANSFER(name)                                                                    \
+  RT_HOOK_RAW(__imp__##name) {                                                                        \
+    const bool to_export = ctx.r4.u32 && dash::exportsave::IsDestination(                              \
+        __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + ctx.r4.u32)));                     \
+    if (!to_export) { DASH_XAM_FAMILY(ContentViaXam, name); }                                          \
+    runtime::ppc::HostToGuestFunction<dash::content::name##_entry>(ctx, base);                             \
+  }
+DASH_CONTENT_TRANSFER(XamContentCopyInternal)
+DASH_CONTENT_TRANSFER(XamContentMoveInternal)
 DASH_XAM_FWD_HOOK(XamUniSortCmpString, dash::content::XamUniSortCmpString_entry)
 DASH_CONTENT_ENUMERATOR(XamContentCreateEnumerator)
 

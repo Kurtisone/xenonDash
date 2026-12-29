@@ -11,6 +11,7 @@ add_library(xenondash_common OBJECT
     src/dash_user.cpp
     src/dash_achievements.cpp
     src/dash_content.cpp
+    src/dash_export.cpp
     src/dash_disc.cpp
     src/dash_launch.cpp
     src/dash_session.cpp

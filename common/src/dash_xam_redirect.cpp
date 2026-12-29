@@ -1,5 +1,6 @@
 // xenondash common - redirection des imports XAM du Dashboard vers XAM recompilé (voir dash_xam_redirect.h).
 
+#include "dash_export.h"
 #include "dash_launch.h"
 #include "dash_session.h"
 #include "dash_xam_redirect.h"
@@ -226,6 +227,9 @@ void Dispatch(Slot& s, PPCContext& ctx, uint8_t* base) {
     }
     return;
   }
+  if ((std::string_view(s.name) == "XamShowDeviceSelectorUI" || std::string_view(s.name) == "XamContentGetDeviceState") &&
+      dash::exportsave::Import(s.name, ctx, base, nullptr))
+    return;
   DispatchImpl(s, ctx, base);
 }
 
@@ -1796,6 +1800,7 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
                 imp.guest.load() ? "XAM recompilé" : "HLE", static_cast<uint32_t>(ctx.lr));
   }
   LogDeviceSelectorResult(base);
+  if (dash::exportsave::Import(imp.name, ctx, base, fn)) return;  // copie d'une sauvegarde vers une clé ou le PC
   if (std::string_view(imp.name) == "XamShowNuiDeviceSelectorUI") {
     CallDeviceSelector(fn, ctx, base);
     return;
