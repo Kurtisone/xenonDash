@@ -24,6 +24,7 @@
 #include "parallel.h"
 #include "vertex_index.h"
 #include "vertex_convert.h"
+#include "index_rewrite.h"
 #include "resolve_target.h"
 #include <chrono>
 #include <algorithm>
@@ -2495,6 +2496,8 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
     tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
       edram_owners_[tile] = &color;
     });
+    if (color.edram_frame == frame_number_ && (color.edram_layout ^ layout) >> 28 & 3 && !((color.edram_layout ^ layout) & ~(3ull << 28)))
+      ++stats_["EDRAM: image seen in MSAA mode " + std::to_string(color.edram_layout >> 28 & 3) + " then " + std::to_string(msaa)];
     color.edram_layout = layout;
     color.edram_frame = frame_number_;
   }
@@ -3692,12 +3695,18 @@ void Renderer::Draw(const DrawCall& call) {
   bool quads = false;
   bool rects = false;
   bool lineLoop = false;
+  // PA_SU_SC_MODE_CNTL bit 21: the index VGT_MULTI_PRIM_IB_RESET_INDX starts a new strip, fan or loop.
+  const bool resets = call.indices_size && ((state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL) >> 21) & 1);
+  // Fans are not restarted by the pipeline (plume: strips only): cut into triangles below.
+  const bool cutFans = resets && (call.primitive == 5 || call.primitive == 15);
+  // VGT_OUTPUT_PATH_CNTL: tessellation, not done. Counted only: it applies in the explicit major mode, and games leave the register set.
+  if ((state.Reg(0x2284) & 3) == 1) ++stats_["draw with the tessellation path set, primitive " + std::to_string(call.primitive)];
   switch (call.primitive) {
     case 1: topology = RenderPrimitiveTopology::POINT_LIST; break;
     case 2: topology = RenderPrimitiveTopology::LINE_LIST; break;
     case 3: topology = RenderPrimitiveTopology::LINE_STRIP; break;
-    case 4: topology = RenderPrimitiveTopology::TRIANGLE_LIST; break;
-    case 5: topology = RenderPrimitiveTopology::TRIANGLE_FAN; break;
+    case 4: case 7: topology = RenderPrimitiveTopology::TRIANGLE_LIST; break;  // 7: a triangle list too, with W flags
+    case 5: topology = cutFans ? RenderPrimitiveTopology::TRIANGLE_LIST : RenderPrimitiveTopology::TRIANGLE_FAN; break;
     case 6: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;
     case 8:  // rectangle list: 3 vertices per rectangle, the 4th (v1 + v2 - v0) is built below
       topology = RenderPrimitiveTopology::TRIANGLE_LIST;
@@ -3712,7 +3721,9 @@ void Renderer::Draw(const DrawCall& call) {
       lineLoop = true;
       break;
     case 14: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;  // quad strip: the same triangles
-    case 15: topology = RenderPrimitiveTopology::TRIANGLE_FAN; break;    // polygon
+    case 15: topology = cutFans ? RenderPrimitiveTopology::TRIANGLE_LIST : RenderPrimitiveTopology::TRIANGLE_FAN; break;  // polygon
+    case 0x15: topology = RenderPrimitiveTopology::LINE_STRIP; break;      // 2D line strip
+    case 0x16: topology = RenderPrimitiveTopology::TRIANGLE_STRIP; break;  // 2D triangle strip
     default:
       ++stats_["draw skipped: primitive " + std::to_string(call.primitive)];
       return;
@@ -5096,13 +5107,12 @@ void Renderer::Draw(const DrawCall& call) {
     }
     ++draws_emitted_;
   };
-  // PA_SU_SC_MODE_CNTL bit 21 : index de coupure VGT_MULTI_PRIM_IB_RESET_INDX. Vulkan coupe les bandes a 0xFFFF / 0xFFFFFFFF : un autre
-  // index impose de reecrire le tampon.
+  // Vulkan coupe les bandes a 0xFFFF / 0xFFFFFFFF : un autre index de coupure impose de reecrire le tampon. Une bande de quads aussi : le
+  // sommet impair en trop de chaque morceau y ferait un triangle.
   const uint32_t indexMask = call.indices_32bit ? 0xFFFFFFFFu : 0xFFFFu;
-  const bool restarts = call.indices_size && ((state.Reg(xenos::reg::PA_SU_SC_MODE_CNTL) >> 21) & 1) &&
-                        (topology == RenderPrimitiveTopology::LINE_STRIP || topology == RenderPrimitiveTopology::TRIANGLE_STRIP);
+  const bool restarts = cutFans || (resets && (topology == RenderPrimitiveTopology::LINE_STRIP || topology == RenderPrimitiveTopology::TRIANGLE_STRIP));
   const uint32_t resetIndex = state.Reg(0x2103) & indexMask;
-  const bool rewriteRestart = restarts && resetIndex != indexMask;
+  const bool rewriteRestart = restarts && (resetIndex != indexMask || cutFans || call.primitive == 14);
   // Bande de quads : un sommet impair en trop ne fait pas de quad.
   const uint32_t drawCount = call.primitive == 14 ? call.count & ~1u : call.count;
   if (rects) {
@@ -5127,27 +5137,7 @@ void Renderer::Draw(const DrawCall& call) {
       guest.resize(call.count);
       for (uint32_t i = 0; i < call.count; ++i) guest[i] = call.start + i;
     }
-    std::vector<uint32_t> indices;
-    if (quads) {
-      indices.reserve(guest.size() / 4 * 6);
-      for (size_t q = 0; q + 4 <= guest.size(); q += 4)
-        for (uint32_t i : {0, 1, 2, 0, 2, 3}) indices.push_back(guest[q + i]);
-    } else {
-      size_t loopStart = 0;  // debut, dans indices, de la boucle en cours
-      const auto close = [&] {
-        if (lineLoop && indices.size() > loopStart + 1) indices.push_back(indices[loopStart]);
-      };
-      for (const uint32_t index : guest) {
-        if (restarts && index == resetIndex) {
-          close();
-          indices.push_back(0xFFFFFFFFu);
-          loopStart = indices.size();
-        } else {
-          indices.push_back(index);
-        }
-      }
-      close();
-    }
+    const std::vector<uint32_t> indices = xenos::RewriteIndices(call.primitive, guest, resets, resetIndex);
     if (!indices.empty()) {
       const uint64_t at = Allocate(indices.data(), indices.size() * 4, 16);
       RenderIndexBufferView view{upload_->at(at), uint32_t(indices.size() * 4), RenderFormat::R32_UINT};
