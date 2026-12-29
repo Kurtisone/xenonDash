@@ -126,7 +126,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - gdb: `handle SIGSEGV nostop noprint pass`; watchpoint host alias (`182000D64`, not `192000D64`); ptrace forbidden → SIGINT to gdb.
 - Stale runtime next to exe → "Enter Pass Code" (missing `d787e8fe`).
 - `Partition1`/`game:` mask flash; `GAME:`≠`game:`.
-- `.xexp` = delta, unusable. `common/` hooks linked into all Dashboards; XAM ones active only if caller in XAM.
+- `.xexp` alone = delta, unusable (beside its `.xex`: applied, `jeux.md`). `common/` hooks linked into all Dashboards; XAM ones active only if caller in XAM.
 - `XeKeysVerifyRSASignature`=TRUE (content SHA-1 verified; `8185A4C4`, `818BF0C0`). `XexLoadExecutable` (lr `818783AC`) reads empty name: ✗ make it fail before fix; `XexStartExecutable` (lr `8187A028`) on system thread.
 - XAM single instance: ✗ per-title/process state.
 - `ObReferenceObjectByName` (`kernel_stubs.cpp`): absent `\Device\…` → `C000000E`, other names `C0000034`. XAM polls `\Device\HdDvdRom` from boot (task `81885168` → `81884EF0` → `81883CB8`, no sleep); only `C000000E` ends it, else 30 s on 1 core (~106 000 calls). Side effect: HD DVD state `+12` stays 0, no notify `80010014` (timeout: 3 + notify; dash `921703E0` acts on 5/10 only). Other callers test the sign only. ✓ 27/12: spinning thread 1974 ticks @20 s → none; boot timing unchanged (≠ cause of the black screen).
@@ -141,7 +141,7 @@ Repro: build then `DASH_DISPLAY=92 DASH_RUNS=d DASH_ENV="…" ./run_headless.sh 
 - Still HLE, by blocker: launch (host processes); link-up path ✗ (virtual NIC = cable unplugged).
 - Option 2 without B; creating profile with existing name "a" → "must begin with a letter" ("name taken" error code ? unmeasured).
 - HUD: PS booleans (`+2780/+2790` ?, `CopyAlpha 817E59F0/817E5B70` ?), gamma, MSAA, clip; ~34 fps lavapipe (`ReadResolved`+`WaitIdle`) → wait vsync.
-- Box text frozen (`XuiTextElementSetText` ✗ tried); toast covers "Hide".
+- Box text is live since 29/12 (`xam_box_legend.cpp`: hook `sub_819A53C0`, control `MessageText` filled by `sub_818F7F18` as at creation; `XuiTextElementSetText` → `80300016`, it is a control). Left: toast covers "Hide".
 - Real `\Device\CdRom0`, media.
 - ✓ 7/12 `XexModule::ReadImage` no longer does `BaseHeap::Reset` (emptied images, function tables and aliases of already-loaded modules; overlaps undetected); aliases already freed by `DestroyFunctionTable`, image by `Unload`. Bench `--suite` OK, `[sys] clamping alignment base=92EA8000` ×2 unchanged. ✓ 22/12 load on an occupied base refused before any write (`AllocateImage`: reserve, then commit; one combined call accepted it: signin + createprofile = 111 KB overwritten) → whoever drops a module must drop every reference: `XexLoadImage` keeps none of its own, title swap releases the handle of `dash.xex`.
 - signin/createprofile/gamerprofile simultaneously impossible.

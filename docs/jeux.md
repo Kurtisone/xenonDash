@@ -44,7 +44,7 @@ Identity: XEX2 (TitleID, MediaID, version); name/icon XDBF `0x8000` via `runtime
 xcontainer.py info <p> [--fast] | list <p> [--json] | cat <p> <f> | extract <p> <dst>   # marker .extracted.ok
 game_library.py init [--dir] | scan [--dir --out --force --json] | list [--out --json]
 ```
-Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. Outputs `games.auto.toml`, `library.json` (schema 3: games, dlc, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
+Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. A `default.xexp` beside the `default.xex` is applied at build (key = patched image; damaged one = build refused). ✗ update packages `B0000`, further discs of a game: no sample here. Outputs `games.auto.toml`, `library.json` (schema 3: games, dlc, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
 ```toml
 library = true
 [game.45410813]
@@ -128,7 +128,8 @@ Same `+10896/+10908`; beyond ≠ (14884/14876) → per-game table.
 ⚠ AppImage mount path changes per launch: game CMake cache keeps stale `pkg-config` → relink fails `PkgConfig::LIBUSB … not found` → `recipe_build.py` purges `PKG_CONFIG_EXECUTABLE/__pkg_config*/LIBUSB*/pkgcfg_lib_*` (`-U`) each configure (✓ reproduced, Deck ?).
 
 AppImage 49.9 MB as measured before toolchain (19.8 `--no-build-tools`); current → `technique.md`. `usr/share/xenondash/`: `tools/*.py d3d_signatures templates xexinfo games/ ngpu_core native_gpu common cmake`, `out/runtime/stage`, XenosRecomp (+`shader_common.h` else SIGSEGV), `libdxcompiler/libdxil`; `TOOLS_DIRS/ROOT_DIRS`. AppRun: link `~/.local/share/xenondash/runtime-<v>` = `XENONDASH_ROOT` (stable paths), `XD_XENOSRECOMP`. Host outside embedded toolchain: python ≥3.11, clang, cmake, ninja, 4 GB free.
-- `dashboards/2.0.13604.0/e2e_jeux.sh`: Xvfb :94, temp HOME, `taskset` 6; `E2E_{GAME (requis),OUT,HOME,DISPLAY,CACHE_FROM,CORES}`. HOME on disk (tmpfs 16 GB refused). ⚠ reads a missing `dash.log` (logs are `logs/.runtime-*.log`): fix before any game end-to-end.
+- `dashboards/2.0.13604.0/e2e_jeux.sh`: Xvfb :94, temp HOME, `taskset` 6; `E2E_{GAME (requis),OUT,HOME,DISPLAY,CACHE_FROM,CORES}`. HOME on disk (tmpfs 16 GB refused). Reads `logs/{xenondash-,.runtime-}*.log` since 29/12, ✗ rerun since (needs an AppImage).
+- Without AppImage (✓ 29/12, Crackdown: Dashboard → game with XAM → killed → Dashboard back → game again): `python3 tools/radv.py sess start <n> --data <d> --env XDG_DATA_HOME=$PWD/out/jeux` + the cvars `dash_launch` (title ID) and `dash_launch_delay` (12) as `--env RT_<CVAR>=…` (inherited: the returned Dashboard launches again).
 - `unittest -p 'test_library_*.py'` (`XD_TEST_TMP`).
 - ✗ Skate end-to-end from the Dashboard not remeasured since it became generic (25/12).
 
