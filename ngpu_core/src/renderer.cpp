@@ -24,6 +24,7 @@
 #include "parallel.h"
 #include "vertex_index.h"
 #include "vertex_convert.h"
+#include "resolve_target.h"
 #include <chrono>
 #include <algorithm>
 #include <cmath>
@@ -1306,6 +1307,15 @@ void Renderer::TrimGuestCaches() {
   const bool urgent = guest_buffer_bytes_ + guest_texture_bytes_ > budget / 2 * 3;
   if (!urgent && frame_number_ % 60) return;
   const uint64_t part_frames = 300, frames = urgent ? 8 : 120;
+  for (auto it = composites_.begin(); it != composites_.end();) {  // made again from the resolved images if fetched later
+    if (it->second.last_used + part_frames >= frame_number_) {
+      ++it;
+    } else {
+      RetireGuest(it->second);
+      it = composites_.erase(it);
+      ++texture_generation_;  // a memorized binding may still hold its slot
+    }
+  }
   const auto dropBuffer = [&](auto it) {
     if (it->second.buffer) retired_buffers_.push_back(std::move(it->second.buffer));
     guest_buffer_bytes_ -= it->second.size;  // counted once, buffer or stream
@@ -2871,6 +2881,197 @@ void Renderer::RetireResolved(Texture& dest) {
   dest.swizzled_views.clear();
 }
 
+Renderer::Texture* Renderer::ResolvedPart(uint32_t key, bool depth) {
+  auto it = resolved_.find(key);
+  if (it == resolved_.end() || !it->second.texture || it->second.pm4) return nullptr;
+  if (watcher_ && watcher_->Dirty(key & 0x1FFFF000, it->second.resolved_size, it->second.watch_stamp)) {
+    for (const uint32_t tag : {0u, 0x80000000u, 0x40000000u})
+      if (auto stale = resolved_.find(key | tag); stale != resolved_.end()) {
+        RetireResolved(stale->second);
+        resolved_.erase(stale);
+      }
+    ++texture_generation_;
+    ++stats_["resolved textures overwritten by the game"];
+    return nullptr;
+  }
+  // A plain copy to the address of a group of 3D slices, later than this one: other use of the memory.
+  if (key & 0x1E0)
+    if (auto plain = resolved_.find(key & 0xFFFFF000); plain != resolved_.end() && plain->second.serial > it->second.serial) return nullptr;
+  if (!depth) return &it->second;
+  auto copy = resolved_.find(key | 0x80000000u);
+  return copy != resolved_.end() && copy->second.texture ? &copy->second : nullptr;
+}
+
+void Renderer::ConvertResolved(Texture& source, RenderFormat format, uint32_t width, uint32_t height, float scale_x, float scale, Texture& out) {
+  out.format = format;
+  out.width = width;
+  out.height = height;
+  out.texture = device_->createTexture(RenderTextureDesc::ColorTarget(width, height, format));
+  Transition(source.texture.get(), RenderTextureLayout::SHADER_READ);
+  SetTargets(out.texture.get(), nullptr);
+  auto& pipeline = pipelines_[uint64_t(format) | 1ull << 62];
+  if (!pipeline) {
+    RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = resolve_layout_.get();
+    desc.vertexShader = resolve_vs_.get();
+    desc.pixelShader = resolve_ps_.get();
+    desc.renderTargetFormat[0] = format;
+    desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
+    desc.renderTargetCount = 1;
+    pipeline = device_->createGraphicsPipeline(desc);
+  }
+  // Mode 5: the texel under the center of the pixel, one ratio for both axes; the wide scene is only wider (scale_x), so its excess is cut.
+  if (source.scale_x * scale != source.scale * scale_x) ++stats_["resolved part converted with a wrong width (widened scene)"];
+  ResolvePushConstants push{source.index, 5, source.scale / scale, 0, 0, 0};
+  commands_->setGraphicsPipelineLayout(resolve_layout_.get());
+  commands_->setGraphicsDescriptorSet(texture_2d_set_.get(), 0);
+  main_layout_bound_ = false;
+  commands_->setPipeline(pipeline.get());
+  commands_->setGraphicsPushConstants(0, &push);
+  const RenderViewport viewport(0.0f, 0.0f, float(width), float(height));
+  const RenderRect scissor(0, 0, int32_t(width), int32_t(height));
+  commands_->setViewports(&viewport, 1);
+  commands_->setScissors(&scissor, 1);
+  commands_->drawInstanced(3, 1, 0, 0);
+}
+
+static uint64_t CompositeKey(const xenos::TextureFetch& t) {
+  const uint32_t fields[] = {t.format,    t.endian,  t.tiled, t.pitch,  t.address, t.mip_address, t.mip_max_level,
+                             t.dimension, t.stacked, t.width, t.height, t.depth,   t.swizzle};
+  return XXH3_64bits(fields, sizeof(fields));
+}
+
+uint32_t Renderer::ComposeForTest(const xenos::TextureFetch& t) {
+  if (t.format == 22 || t.format == 23) depth_fetched_ = true;
+  const Texture* composed = ComposeResolved(t);
+  return composed ? std::max(composed->levels, 1u) : 0;
+}
+
+bool Renderer::ReadComposed(const xenos::TextureFetch& t, uint32_t level, uint32_t slice, std::vector<uint8_t>& texels, uint32_t& width,
+                            uint32_t& height, RenderFormat& format) {
+  auto it = composites_.find(CompositeKey(t));
+  if (it == composites_.end() || level >= it->second.levels) return false;
+  format = it->second.format;
+  return ReadHostTexture(it->second, texels, width, height, level, slice);
+}
+
+Renderer::Texture* Renderer::ComposeResolved(const xenos::TextureFetch& t) {
+  const bool volume = t.dimension == 2 || t.stacked, cube = t.dimension == 3;
+  if (t.dimension == 0 || (t.dimension == 2 && !sliced_resolves_) || (t.address & 0xFFF)) return nullptr;
+  // The first level after the base starts at the mip address: a mipmapped 2D texture without an image there is a plain one.
+  if (!volume && !cube && (!t.mip_address || !t.mip_max_level || !resolved_.count(t.mip_address))) return nullptr;
+  std::vector<xenos::MipLevel> levels = xenos::ResolvableLevels(t);
+  if (levels.empty()) return nullptr;
+  const uint32_t slices = xenos::PartSlices(t);
+  const bool depth = t.format == 22 || t.format == 23;
+  std::vector<Texture*> parts(levels.size() * slices, nullptr);
+  Texture* first = nullptr;
+  size_t used = 0;  // levels up to the last with an image; a tail or levels never resolved are left out, not read as noise
+  for (size_t level = 0; level < levels.size(); ++level)
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      const xenos::MipLevel& m = levels[level];
+      const uint32_t key = xenos::PartAddress(t, m, slice) | (t.dimension == 2 ? ((slice & 7) + 1) << 5 : 0);
+      Texture* part = ResolvedPart(key, depth);
+      if (!part) continue;
+      if (part->width < uint32_t(m.width * part->scale_x) || part->height < uint32_t(m.height * part->scale) ||
+          uint32_t(part->width / part->scale_x) > std::max(m.pitch_blocks, m.width)) {
+        ++stats_["resolved part of another size ignored"];
+        continue;
+      }
+      parts[level * slices + slice] = part;
+      if (!first) first = part;
+      used = level + 1;
+    }
+  if (!first || (!volume && !cube && used < 2)) return nullptr;
+  const RenderFormat format = first->format;
+  const float scale = first->scale, scale_x = first->scale_x;
+  // Parts the game loaded itself: from guest memory, if its host image is comparable.
+  Texture* memory = nullptr;
+  if (std::count(parts.begin(), parts.begin() + used * slices, nullptr) && scale == 1.0f && scale_x == 1.0f && !depth &&
+      !TextureScaling(t).components && TextureFormat(t) == format) {
+    memory = GetGuestTexture(t);
+    if (memory && (memory->format != format || memory->width != t.width || memory->height != t.height || memory->offset_bytes)) memory = nullptr;
+  }
+  const auto missing = [&](size_t level, uint32_t slice) { return !parts[level * slices + slice] && !(memory && level < memory->levels); };
+  for (size_t level = 1; level < used; ++level)
+    for (uint32_t slice = 0; slice < slices; ++slice)
+      if (missing(level, slice)) used = level;
+  const uint32_t width = uint32_t(t.width * scale_x), height = uint32_t(t.height * scale);
+  used = std::min<size_t>(used, xenos::Log2Ceil(std::max(width, height) + 1));
+
+  Texture& out = composites_[CompositeKey(t)];
+  out.last_used = frame_number_;
+  const uint32_t dimension = volume ? 2u : cube ? 3u : 1u;
+  const bool same = out.texture && out.format == format && out.width == width && out.height == height && out.levels == used;
+  if (!same) {
+    out.dimension = dimension;
+    RetireGuest(out);
+    out.format = format;
+    out.width = width;
+    out.height = height;
+    out.depth = volume ? slices : 1;
+    out.levels = uint32_t(used);
+    out.texture = device_->createTexture(volume ? RenderTextureDesc::Texture3D(width, height, slices, 1, format)
+                                                : RenderTextureDesc::Texture(RenderTextureDimension::TEXTURE_2D, width, height, 1, uint32_t(used), cube ? 6 : 1,
+                                                                             format, cube ? RenderTextureFlag::CUBE : RenderTextureFlag::NONE));
+    RenderTextureViewDesc view;
+    view.format = format;
+    view.dimension = volume ? RenderTextureViewDimension::TEXTURE_3D : cube ? RenderTextureViewDimension::TEXTURE_CUBE : RenderTextureViewDimension::TEXTURE_2D;
+    view.mipLevels = uint32_t(used);
+    view.componentMapping = SwizzleMapping(t.swizzle);
+    out.view = out.texture->createTextureView(view);
+    WriteSlot(dimension, out.index, out.texture.get(), out.view.get());
+    out.gpu_serials.assign(used * slices, 0);
+    ++texture_generation_;
+    ++stats_[cube ? "cube maps composed from resolves" : volume ? "3D textures composed from resolves" : "mipmapped textures composed from resolves"];
+  }
+  out.scale = scale;
+  out.scale_x = scale_x;
+  out.linear_stored = first->linear_stored;
+  constexpr uint64_t kBlack = ~0ull;
+  for (size_t level = 0; level < used; ++level)
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      Texture* part = parts[level * slices + slice];
+      const bool black = missing(level, slice);
+      // What the game loaded: told apart by content. Never the serial of an image, which counts up from 1.
+      const uint64_t serial = part ? part->serial : black ? kBlack : memory->content_hash | 1ull << 63;
+      if (part) part->in_composite = true;
+      uint64_t& stored = out.gpu_serials[level * slices + slice];
+      if (stored == serial) continue;
+      stored = serial;
+      const uint32_t w = std::max(width >> level, 1u), h = std::max(height >> level, 1u);
+      const RenderTextureCopyLocation to = RenderTextureCopyLocation::Subresource(out.texture.get(), uint32_t(level), volume ? 0 : slice);
+      const uint32_t z = volume ? slice : 0;
+      if (black) {
+        const uint64_t row = (uint64_t(w) * RenderFormatSize(format) + 255) & ~255ull, at = Allocate(nullptr, row * h, 512);
+        std::memset(upload_memory_ + at, 0, row * h);
+        Transition(out.texture.get(), RenderTextureLayout::COPY_DEST);
+        commands_->copyTextureRegion(to, RenderTextureCopyLocation::PlacedFootprint(upload_, format, w, h, 1, uint32_t(row / RenderFormatSize(format)), at), 0, 0, z);
+        ++stats_["parts of a composed texture neither resolved nor readable (black)"];
+        continue;
+      }
+      Texture converted;
+      Texture* source = part ? part : memory;
+      if (part && (part->format != format || part->scale != scale || part->scale_x != scale_x)) {
+        ConvertResolved(*part, format, w, h, scale_x, scale, converted);
+        source = &converted;
+        ++stats_["resolved parts converted for a composed texture"];
+      }
+      const bool inside = source == memory;  // one texture of the same shape, not one image per part
+      const uint32_t front = inside && volume ? slice : 0;
+      const RenderBox box(0, 0, int32_t(w), int32_t(h), int32_t(front), int32_t(front + 1));
+      Transition(source->texture.get(), RenderTextureLayout::COPY_SOURCE);
+      Transition(out.texture.get(), RenderTextureLayout::COPY_DEST);
+      commands_->copyTextureRegion(to, RenderTextureCopyLocation::Subresource(source->texture.get(), inside ? uint32_t(level) : 0, inside && !volume ? slice : 0), 0, 0,
+                                   z, &box);
+      if (source == &converted) RetireResolved(converted);
+      else Transition(source->texture.get(), RenderTextureLayout::SHADER_READ);
+      ++stats_[part ? "resolved parts copied into a composed texture" : "parts of a composed texture from guest memory"];
+    }
+  Transition(out.texture.get(), RenderTextureLayout::SHADER_READ);
+  return &out;
+}
+
 // Bits per texel of a resolve destination (GPUTEXTUREFORMAT). Unlisted formats: 32, the common case.
 static uint32_t ResolveDestBits(uint32_t format) {
   switch (format) {
@@ -2943,7 +3144,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   // starts at that tile: the game fetches it there, as a texture of the crop's size.
   const uint32_t cropWidth = uint32_t(rect[2] - rect[0]), cropHeight = uint32_t(rect[3] - rect[1]);
   bool crop = false;
-  if (!depth && x >= 0 && y >= 0 && x % 32 == 0 && y % 32 == 0 && destPitch % 32 == 0 && destPitch &&
+  if (!depth && !call.dest_width && x >= 0 && y >= 0 && x % 32 == 0 && y % 32 == 0 && destPitch % 32 == 0 && destPitch &&
       uint32_t(x) + cropWidth > destPitch && cropWidth <= destPitch) {
     crop = true;
     crop_source_ = &source;
@@ -2965,10 +3166,10 @@ void Renderer::Resolve(const ResolveCall& call) {
                        rect[2] > 0 && rect[3] > 0 && !getenv("DASH_NGPU_NOPARTIALRESOLVE");
   const bool partialW = partial && ((uint32_t(rect[2]) + 31) & ~31u) < destPitch;
   const bool partialH = partial && ((uint32_t(rect[3]) + 31) & ~31u) < destHeight;
-  const uint32_t width = partialW ? rectWidth : crop ? cropWidth : (rect[0] == 0 && destPitch == ((rectWidth + 31) & ~31u)) ? rectWidth : destPitch;
+  const uint32_t width = call.dest_width ? call.dest_width : partialW ? rectWidth : crop ? cropWidth : (rect[0] == 0 && destPitch == ((rectWidth + 31) & ~31u)) ? rectWidth : destPitch;
   // Predicated tiling resolves the tiles of one image into the same texture: the destination height is
   // then the image's, and the tile's point lies inside it. Otherwise it counts from the point.
-  const uint32_t height = call.tile_height ? call.tile_height : partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
+  const uint32_t height = call.dest_width ? call.dest_height : call.tile_height ? call.tile_height : partialH ? uint32_t(rect[3]) : crop ? cropHeight : uint32_t(y) + uint32_t(rect[3] - rect[1]) <= destHeight ? destHeight : uint32_t(y) + destHeight;
   RenderFormat format = source.format;
   // D3D color resolve of a 4x view of a 1x image (MsaaAlias): the mean of the samples, at the size of the texture (modes 9 and 10).
   // PM4 copy of a 4x MSAA surface drawn on the sample grid, averaging its samples (RB_COPY_CONTROL sample select >= 4): guest size too.
@@ -2999,6 +3200,10 @@ void Renderer::Resolve(const ResolveCall& call) {
   } else if (toUnorm8 || (!call.unscaled && call.dest_format && format == RenderFormat::R16G16B16A16_FLOAT)) {
     if (toUnorm8) format = RenderFormat::R8G8B8A8_UNORM;
     push.mode = (toUnorm8 ? toUnorm8Swap : call.dest_swap_rb) ? 3 : 0;
+  } else if (format == RenderFormat::R8G8B8A8_UNORM && !call.unscaled && call.dest_format && call.dest_format != 6) {
+    // D3D copy of an 8-bit target into another format: red and blue as the swizzle of the texture says, RB_COPY_DEST_INFO not being about k_8_8_8_8.
+    push.mode = call.dest_swap_rb ? 3 : 0;
+    ++stats_["resolves (8-bit target to format " + std::to_string(call.dest_format) + (call.dest_swap_rb ? ", swapped)" : ")")];
   } else if (format == RenderFormat::R8G8B8A8_UNORM) {
     // Copie k_8_8_8_8 sans echange R/B (RB_COPY_DEST_INFO bit 24 nul, ex. image de requetes VT de Trials Fusion lue par le CPU) : couleur telle
     // quelle (x = rouge) ; avec echange (copies A8R8G8B8 de D3D), ordre memoire x = bleu.
@@ -3066,7 +3271,13 @@ void Renderer::Resolve(const ResolveCall& call) {
   } else if (call.tile < 0 && !tile_images_.empty()) {
     ForgetTileImages(address);
   }
-  const uint32_t image = call.tile_height ? address | uint32_t(call.tile + 1) : address;
+  const uint32_t image = (call.tile_height ? address | uint32_t(call.tile + 1) : address) | call.dest_slice << 5;
+  if (call.dest_slice) {
+    sliced_resolves_ = true;
+    ++stats_["resolves (3D slice)"];
+  } else if (call.dest_width) {
+    ++stats_["resolves (cube face, layer or mip level)"];
+  }
   if (!depth) {
     // Copie flottante d'une ancienne profondeur, copie a la taille invitee d'un ancien resolve couleur.
     for (const uint32_t tag : {0x80000000u, 0x40000000u})
@@ -3077,6 +3288,8 @@ void Renderer::Resolve(const ResolveCall& call) {
       }
   }
   Texture& dest = resolved_[image];
+  // Textures made of this image and others (ComposeResolved): the bindings memorized by fetch constant do not see its new contents.
+  if (std::exchange(dest.in_composite, false)) ++texture_generation_;
   dest.pm4_guest_format = 0;
   dest.linear_stored = !depth && ((call.state.Reg(xenos::reg::RB_COLOR_INFO) >> 16) & 0xF) == 1;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
@@ -3225,6 +3438,7 @@ void Renderer::Resolve(const ResolveCall& call) {
     // Texture de profondeur lue par un fetch k_24_8 / k_24_8_FLOAT (22 / 23) : sur Xenos la profondeur en flottant dans .x. Copie R32_FLOAT
     // a part (le paquet D24S8 en RGBA8 ci-dessus sert les fetchs 8_8_8_8), cle adresse | 0x80000000, servie par DepthFetch.
     Texture& aux = resolved_[image | 0x80000000u];
+    if (std::exchange(aux.in_composite, false)) ++texture_generation_;
     aux.pm4_guest_format = 0;
     if (!aux.texture || aux.width != auxWidth || aux.height < auxHeight) {
       ++texture_generation_;
@@ -3369,6 +3583,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   // The guest memory this resolve stands for, watched from now on: once the game writes it again (the avatar editor reuses the memory of
   // a thumbnail for a glyph atlas), the fetches read the guest copy. Tiled destinations cover whole 32x32 tiles.
   dest.resolved_size = ((width + 31) & ~31u) * ((height + 31) & ~31u) * ResolveDestBits(destFormat) / 8;
+  if (call.dest_group_bytes) dest.resolved_size = call.dest_group_bytes;
   if (watcher_) dest.watch_stamp = watcher_->Watch(address & 0x1FFFFFFF, dest.resolved_size);
 
   // Clears that ride on the resolve, limited to the resolved rect (with
@@ -4276,6 +4491,9 @@ void Renderer::Draw(const DrawCall& call) {
     if (!t.valid) continue;
     uint32_t offset_bytes = 0;  // guest texture only: a resolved image keeps its own encoding
     uint32_t image = t.address;  // key in resolved_
+    const bool depth_format = t.format == 22 || t.format == 23;
+    if (depth_format) depth_fetched_ = true;
+    Texture* const composed = snapshot || unscaled_ ? nullptr : ComposeResolved(t);
     if (!tile_images_.empty()) {
       if (auto own = tile_images_.find(t.address); own != tile_images_.end()) {
         if (tile >= 0 && (own->second >> tile & 1)) image |= uint32_t(tile + 1);
@@ -4304,13 +4522,13 @@ void Renderer::Draw(const DrawCall& call) {
                                                                                                                                 : resolved_.end();
     const bool color_copy_usable = color_copy != resolved_.end() && color_copy->second.texture && DirectUsable(color_copy->second, t);
     const bool resolved_usable =
-        resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
+        t.dimension <= 1 && !t.stacked && resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
     // Cible 8_8_8_8_GAMMA : le materiel y ecrit la courbe gamma, l'hote garde la valeur lineaire ; rien a convertir a la lecture.
-    const bool linear_stored = (color_copy_usable || resolved_usable) && resolved != resolved_.end() && resolved->second.linear_stored;
+    const bool linear_stored =
+        composed ? composed->linear_stored : (color_copy_usable || resolved_usable) && resolved != resolved_.end() && resolved->second.linear_stored;
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
-    const bool depth_fetch = t.dimension == 1 && !t.stacked && (t.format == 22 || t.format == 23);
-    if (depth_fetch) depth_fetched_ = true;
+    const bool depth_fetch = t.dimension == 1 && !t.stacked && depth_format;
     auto depth_copy = depth_fetch ? resolved_.find(image | 0x80000000u) : resolved_.end();
     // Image resolue a l'echelle de rendu : les coordonnees en texels du shader restent invitees (kRenderScaledTexture).
     const auto scaled = [&](const Texture& image) {
@@ -4332,7 +4550,11 @@ void Renderer::Draw(const DrawCall& call) {
     }
     if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed))
       ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
-    if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
+    if (composed) {
+      (composed->dimension == 3   ? tcube
+       : composed->dimension == 2 ? t3d
+                                  : t2d)[slot] = composed->index | (composed->dimension == 1 ? scaled(*composed) : 0u);
+    } else if (depth_copy != resolved_.end() && depth_copy->second.texture && resolved != resolved_.end()) {
       t2d[slot] = ResolvedIndex(depth_copy->second, t.swizzle) | scaled(depth_copy->second);
     } else if (color_copy_usable) {
       t2d[slot] = ResolvedIndex(color_copy->second, t.swizzle) | scaled(color_copy->second);
@@ -5325,10 +5547,10 @@ bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint3
   return ReadHostTexture(*crop_source_, rgba, width, height);
 }
 
-bool Renderer::ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
-  width = texture.width;
-  height = texture.height;
-  const uint64_t readback_size = uint64_t(width) * height * 4;
+bool Renderer::ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height, uint32_t level, uint32_t slice) {
+  width = std::max(texture.width >> level, 1u);
+  height = std::max(texture.height >> level, 1u);
+  const uint64_t readback_size = uint64_t(width) * height * RenderFormatSize(texture.format);
   WaitIdle();
   if (!host_readback_ || host_readback_size_ != readback_size) {
     host_readback_ = device_->createBuffer(RenderBufferDesc::ReadbackBuffer(readback_size));
@@ -5345,6 +5567,9 @@ bool Renderer::ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uin
   VkBufferImageCopy region{};
   region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   region.imageSubresource.layerCount = 1;
+  region.imageSubresource.mipLevel = level;
+  region.imageSubresource.baseArrayLayer = texture.dimension == 2 ? 0 : slice;
+  region.imageOffset.z = texture.dimension == 2 ? int32_t(slice) : 0;
   region.imageExtent = {width, height, 1};
   vkCmdCopyImageToBuffer(static_cast<VulkanCommandList*>(commands_)->vk,
                          static_cast<VulkanTexture*>(texture.texture.get())->vk,
@@ -5356,7 +5581,7 @@ bool Renderer::ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uin
   queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, frame.fence.get());
   queue_->waitForCommandFence(frame.fence.get());
   const uint8_t* data = static_cast<const uint8_t*>(readback->map());
-  rgba.assign(data, data + size_t(width) * height * 4);
+  rgba.assign(data, data + readback_size);
   readback->unmap();
   return true;
 }

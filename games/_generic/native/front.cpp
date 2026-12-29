@@ -67,6 +67,7 @@
 #include "xenos_decode.h"
 #include "xd_project.h"
 #include "ngpu.h"
+#include "resolve_target.h"
 #include "frame_pace.h"
 #include "shader_cache.h"
 #include "static_shader_provider.h"
@@ -833,7 +834,7 @@ void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state)
     return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 4096u;
   }();
   const ng::ResolveCall& resolve = call.resolve;
-  if ((resolve.flags & 4) || !resolve.dest_format) return;
+  if ((resolve.flags & 4) || !resolve.dest_format || resolve.dest_slice) return;  // a 3D slice is tiled with its neighbours
   const uint32_t dest = state.Reg(0x2319) & 0xFFFFF000, pitch = state.Reg(0x231A) & 0x3FFF, height = (state.Reg(0x231A) >> 16) & 0x3FFF;
   if (!dest || !pitch || !height || uint64_t(pitch) * height > max_texels) return;   // toute la texture est relue
   const uint32_t w = resolve.has_rect ? uint32_t(resolve.rect[2] - resolve.rect[0]) : pitch, h = resolve.has_rect ? uint32_t(resolve.rect[3] - resolve.rect[1]) : height;
@@ -2053,17 +2054,33 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         // Le D3D de Trials HD (XDK 2.0.8276) vise la tuile du point de destination en avancant RB_COPY_DEST_BASE et en reduisant la hauteur,
         // et le point reste dans l'appel : ajoute une seconde fois, les cascades 2 et 3 de son atlas d'ombres (512x1536) tombaient hors de
         // la texture lue (ombres fausses au loin). Reconnu seulement si la base du registre est exactement celle de la texture plus la tuile.
+        // Same for a cube face, an array layer, a 3D slice or a mip level, whose address is found from the register (resolve_target.h).
         const int32_t dx = call.has_dest_point ? call.dest_x - (call.has_rect ? call.rect[0] : 0) : 0;
         const int32_t dy = call.has_dest_point ? call.dest_y - (call.has_rect ? call.rect[1] : 0) : 0;
-        if (dx >= 0 && dy >= 0 && (dx || dy) && dx % 32 == 0 && dy % 32 == 0) {
+        {
           const xenos::DeviceState state = RecordedState(snapshot);
           const uint32_t pitch = ((state.Reg(0x231A) & 0x3FFF) + 31) & ~31u;
-          const uint32_t offset = (uint32_t(dy) * pitch + uint32_t(dx) * 32) * g_cur->recording.calls.back().resolve_bpp;
-          const uint32_t texture = fetch1 & 0xFFFFF000;
-          const uint32_t physical = (texture & 0x1FFFFFFF) + (texture >= 0xE0000000u ? 0x1000 : 0);
-          if (offset && (state.Reg(0x2319) & 0xFFFFF000) - offset == physical) {
-            resolve.dest_base_offset = offset;
+          const bool counted = dx >= 0 && dy >= 0 && dx % 32 == 0 && dy % 32 == 0;
+          const uint32_t offset = counted ? (uint32_t(dy) * pitch + uint32_t(dx) * 32) * g_cur->recording.calls.back().resolve_bpp : 0;
+          uint32_t words[6];
+          for (uint32_t w = 0; w < 6; ++w) words[w] = RT_LOAD_U32(tex + 28 + 4 * w);
+          xenos::TextureFetch fetch = xenos::DecodeTextureWords(words);
+          fetch.address = xenos::PhysicalTextureAddress(fetch.address);
+          if (fetch.mip_address) fetch.mip_address = xenos::PhysicalTextureAddress(fetch.mip_address);
+          // Level and slice: r8, r9 of the public call; r10 and the stack of the caller for the inner one. Only a hint.
+          const bool inner = function == k_ResolveInner;
+          const xenos::ResolveTarget target =
+              xenos::FindResolveTarget(fetch, state.Reg(0x2319), offset, state.Reg(0x231B), inner ? before.r10.u32 : before.r8.u32,
+                                       inner ? RT_LOAD_U32(before.r1.u32 + 84) : before.r9.u32);
+          if (target.found && target.offset) {
+            resolve.dest_base_offset = target.offset;
             resolve.dest_base_rows = uint32_t(dy);
+          }
+          if (target.found && (target.level || fetch.stacked || fetch.dimension == 2 || fetch.dimension == 3)) {
+            resolve.dest_width = target.width;
+            resolve.dest_height = target.height;
+            if (fetch.dimension == 2) resolve.dest_slice = (target.slice & 7) + 1;
+            resolve.dest_group_bytes = target.group_bytes;
           }
         }
         // Tile below the first copied to the top of the texture (Crackdown: two tiles of 1280x484 and 1280x240 into one 1280x484 texture, then

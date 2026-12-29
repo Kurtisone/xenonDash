@@ -292,9 +292,7 @@ inline uint32_t SignComponents(const TextureFetch& t, uint32_t sign) {
   return components;
 }
 
-inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) {
-  uint32_t d[6];
-  for (uint32_t i = 0; i < 6; ++i) d[i] = state.U32(device::kFetchConstants + 24 * slot + 4 * i);
+inline TextureFetch DecodeTextureWords(const uint32_t (&d)[6]) {
   TextureFetch t{};
   t.valid = (d[0] & 3) == 2;
   t.signs = (d[0] >> 2) & 0xFF;
@@ -339,6 +337,12 @@ inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) 
   t.mip_address = d[5] & 0xFFFFF000;
   t.border_color = d[5] & 3;
   return t;
+}
+
+inline TextureFetch DecodeTextureFetch(const DeviceState& state, uint32_t slot) {
+  uint32_t d[6];
+  for (uint32_t i = 0; i < 6; ++i) d[i] = state.U32(device::kFetchConstants + 24 * slot + 4 * i);
+  return DecodeTextureWords(d);
 }
 
 enum TextureFormat : uint32_t {

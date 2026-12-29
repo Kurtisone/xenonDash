@@ -142,6 +142,10 @@ struct ResolveCall {
   // lignes a rendre pour retrouver la texture entiere. 0 = rien a corriger.
   uint32_t dest_base_offset = 0;
   uint32_t dest_base_rows = 0;
+  // D3D call into a cube face, an array layer, a 3D slice or a mip level (resolve_target.h): size of the level (0 = plain 2D texture, unknown).
+  // A 3D slice shares its address with the 7 others of its group: 1 + its rank there (0 = not 3D), and the memory of the group.
+  uint32_t dest_width = 0, dest_height = 0;
+  uint32_t dest_slice = 0, dest_group_bytes = 0;
   // Predicated tiling: the only tile this copy is for, -1 = all. tile_height != 0: a tile below the first resolved at the top of a texture of
   // that height, over what the tiles above put there. The console replays the frame per tile, so the draws of each tile read their own copy;
   // here everything runs once, so the renderer keeps one image per tile. dest_base_offset is then negative (modulo 2^32).
@@ -309,6 +313,12 @@ class Renderer {
     return addresses;
   }
 
+  // Test (tools/compose): the texture made of resolved parts for this fetch, as a draw binds it, between BeginFrame and EndFrame; then, after
+  // EndFrame, the texels of one part. levels = 0: nothing was composed.
+  uint32_t ComposeForTest(const xenos::TextureFetch& t);
+  bool ReadComposed(const xenos::TextureFetch& t, uint32_t level, uint32_t slice, std::vector<uint8_t>& texels, uint32_t& width, uint32_t& height,
+                    plume::RenderFormat& format);
+
   // Why draws or textures were skipped, and counts, for reports.
   std::map<std::string, uint32_t> stats() const { return stats_.All(); }
   // Where the renderer thread's time goes, for the pacing log.
@@ -383,9 +393,10 @@ class Renderer {
     uint64_t edram_frame = 0;   // frame of that write
     bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
     std::vector<uint32_t> gpu_stamps;  // stacked: watch stamp of the layers read from guest memory
+    bool in_composite = false;  // resolved textures: copied into a texture of composites_, to be redone after the next resolve
   };
   uint32_t ResolvedIndex(Texture& texture, uint32_t swizzle);
-  bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
+  bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height, uint32_t level = 0, uint32_t slice = 0);
   Texture* crop_source_ = nullptr;
   // Releases a resolved texture once the recording frame has completed.
   void RetireResolved(Texture& texture);
@@ -407,6 +418,14 @@ class Renderer {
   // host format and resolve shader mode that make the texture the memory copy would give.
   Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode, float& scale);
   Texture* GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, plume::RenderFormat format, uint32_t mode, float scale);
+  // D3D fetch of a cube map, an array, a 3D or a mipmapped texture whose faces, layers, slices or levels were resolved, each into a 2D image of
+  // its own: one host texture made of them (composites_). nullptr: nothing there that a plain fetch would miss.
+  Texture* ComposeResolved(const xenos::TextureFetch& t);
+  // The image of one part, dropped if the game wrote over it; `depth`: its float copy.
+  Texture* ResolvedPart(uint32_t key, bool depth);
+  // The image drawn at another size or format, for copies only (retired with the frame).
+  void ConvertResolved(Texture& source, plume::RenderFormat format, uint32_t width, uint32_t height, float scale_x, float scale, Texture& out);
+  bool sliced_resolves_ = false;  // a 3D slice was resolved
   // 2D fetch of the same size and format as a kept resolved image (sampled directly).
   static bool DirectUsable(const Texture& resolved, const xenos::TextureFetch& t);
   uint64_t resolve_serial_ = 0;
@@ -631,12 +650,13 @@ class Renderer {
   std::map<std::pair<uint64_t, std::array<uint8_t, 16>>, std::unique_ptr<plume::RenderShader>> linked_shaders_;
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_map<uint64_t, Texture> guest_textures_;
+  std::unordered_map<uint64_t, Texture> composites_;  // ComposeResolved
   std::unordered_map<uint64_t, uint32_t> sampler_indices_;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers_;
   std::unordered_map<uint64_t, Texture> surfaces_;   // EDRAM render targets
   std::unordered_set<uint32_t> low_red_masks_;       // masques de dashnui a rouge au bit 0 (MarkLowRedMask)
-  // By destination address (4 KB aligned); tags: 0x80000000 float copy of a depth, 0x40000000 copy at the guest size, low bits = tile + 1
-  // for the image of one tile (ResolveCall::tile_height).
+  // By destination address (4 KB aligned); tags: 0x80000000 float copy of a depth, 0x40000000 copy at the guest size, bits 0-4 = tile + 1
+  // for the image of one tile (ResolveCall::tile_height), bits 5-8 = ResolveCall::dest_slice.
   std::unordered_map<uint32_t, Texture> resolved_;
   std::unordered_map<uint32_t, uint32_t> tile_images_;  // address -> mask of the tiles that have their own image in resolved_
   void ForgetTileImages(uint32_t address);
