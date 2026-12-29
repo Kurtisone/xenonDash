@@ -600,10 +600,14 @@ struct XBox {
   std::mutex mu;
   std::u16string title, label;
   std::atomic<bool> drawn{false}, armed{false}, pressed{false};
+  // Texte remplacé pendant l'affichage (SetXamBoxText). `live` : la dernière boîte créée par XAM est celle de l'hôte.
+  std::u16string text;
+  std::atomic<bool> live{false}, text_pending{false};
 } g_x_box;
 
 void ClearXBox() {
   g_x_box.drawn = g_x_box.armed = g_x_box.pressed = false;
+  g_x_box.live = g_x_box.text_pending = false;
   std::lock_guard<std::mutex> l(g_x_box.mu);
   g_x_box.title.clear();
   g_x_box.label.clear();
@@ -966,10 +970,10 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
   ctx.r10.u64 = result;
 
   ClearXBox();
-  if (x_label) {
+  {
     std::lock_guard<std::mutex> l(g_x_box.mu);
     g_x_box.title = title;
-    g_x_box.label = x_label;
+    if (x_label) g_x_box.label = x_label;
   }
   Dispatch(*slot, ctx, base);
   if (static_cast<uint32_t>(ctx.r3.u64) != 0x3E5) {
@@ -990,14 +994,31 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
 
 std::u16string TakeBoxXLabel(const uint8_t* title) {
   std::lock_guard<std::mutex> l(g_x_box.mu);
-  if (g_x_box.label.empty()) return {};
+  g_x_box.live = false;
+  if (g_x_box.title.empty()) return {};
   for (size_t i = 0; i <= g_x_box.title.size(); ++i) {
     const char16_t c = i < g_x_box.title.size() ? g_x_box.title[i] : u'\0';
     if (((title[2 * i] << 8) | title[2 * i + 1]) != c) return {};
   }
+  g_x_box.live = true;
+  if (g_x_box.label.empty()) return {};
   g_x_box.armed = !dash::launch::OptionsButtonHeld();
   g_x_box.drawn = true;
   return g_x_box.label;
+}
+
+void SetXamBoxText(std::u16string text) {
+  std::lock_guard<std::mutex> l(g_x_box.mu);
+  g_x_box.text = std::move(text);
+  g_x_box.text_pending = true;
+}
+
+bool TakeBoxText(std::u16string& text) {
+  if (!g_x_box.text_pending.load() || !g_x_box.live.load()) return false;
+  std::lock_guard<std::mutex> l(g_x_box.mu);
+  if (!g_x_box.text_pending.exchange(false)) return false;
+  text = std::move(g_x_box.text);
+  return true;
 }
 
 // Notification (toast) Xbox du HUD : XNotifyQueueUI de XAM recompilé, appelée depuis l'hôte (même contrat de thread que

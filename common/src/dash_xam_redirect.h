@@ -125,8 +125,15 @@ bool ShowXamMessageBox(const char16_t* title, const char16_t* text, const char16
                        const char16_t* x_label = nullptr);
 
 // Pour XAM recompilé, à la création d'une boîte (titre invité, UTF-16BE) : libellé X à poser si c'est la boîte de l'hôte qui le
-// demande, vide sinon.
+// demande, vide sinon. Note au passage si la boîte à l'écran est celle de l'hôte (SetXamBoxText).
 std::u16string TakeBoxXLabel(const uint8_t* title);
+
+// Nouveau texte de la boîte de l'hôte affichée, posé par XAM recompilé à l'image suivante de son HUD (tout fil ; le dernier texte
+// demandé l'emporte). Sans boîte de l'hôte à l'écran : gardé jusqu'à sa création, oublié à sa fermeture.
+void SetXamBoxText(std::u16string text);
+
+// Pour XAM recompilé, à chaque image de son HUD : vrai et `text` rempli s'il y a un texte à poser.
+bool TakeBoxText(std::u16string& text);
 
 // Referme sans l'afficher la prochaine XamShowMessageBoxUI que le Dashboard demande sur ce fil (5 s au plus) : boîte
 // d'erreur qui suit un « Play Game » dont le jeu part en construction (dash_library.cpp).

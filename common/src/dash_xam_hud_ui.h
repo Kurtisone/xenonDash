@@ -39,4 +39,7 @@ bool Available();
 void Ask(const std::string& title, const std::string& text, const std::vector<std::string>& buttons,
          std::function<void(uint32_t)> then, const std::string& x_label = {});
 
+// Exécute `task` sur le fil invité des boîtes, à son tour, une fois XAM prêt (appels de XAM qui posent eux-mêmes leur boîte).
+void RunGuest(std::function<void()> task);
+
 }  // namespace dash::hudui

@@ -86,6 +86,7 @@ struct BoxRequest {
   std::vector<std::u16string> buttons;
   int wait_ms = 600000;  // borne d'attente de la fermeture, côté thread invité
   std::function<void(uint32_t)> then;  // suite (Ask)
+  std::function<void()> task;          // RunGuest : à exécuter à la place d'une boîte
   bool progress = false;               // boîte de départ ou d'état : remplacée par la boîte d'échec
 };
 
@@ -153,6 +154,10 @@ void GuestLoop() {
       continue;
     }
     WaitHudReady();
+    if (req.task) {
+      req.task();
+      continue;
+    }
     g_progress_open.store(req.progress);
     std::vector<const char16_t*> buttons;
     for (const std::u16string& b : req.buttons) buttons.push_back(b.c_str());
@@ -177,8 +182,8 @@ void GuestLoop() {
 // Palier N5 : la fenêtre ImGui de progression (ImGui, retirée) devient la boîte de message
 // Xbox du HUD. Une boîte au démarrage de la construction (nom du jeu, durée estimée ; « Masquer » la ferme sans toucher à la
 // construction), une boîte d'état sur demande (jeu resélectionné), une à l'échec (erreur + journal) ; au succès une simple
-// notification « prêt » (le jeu n'est pas lancé : ready_seq, BuildMonitor de dash_launch.cpp). Le texte d'une boîte XAM est figé à sa création : la boîte de départ ne
-// porte pas d'avancement (il serait faux aussitôt), elle annonce les notifications d'étape et la boîte d'état.
+// notification « prêt » (le jeu n'est pas lancé : ready_seq, BuildMonitor de dash_launch.cpp). Tant qu'une boîte de progression est
+// à l'écran, son texte suit l'avancement (UpdateProgressBox) et les notifications d'étape, qui la couvriraient, se taisent.
 // Étape courante : « étape i/n : nom ».
 std::string StepLine(const dash::launch::BuildStatus& st) {
   using namespace dash::i18n;
@@ -188,14 +193,38 @@ std::string StepLine(const dash::launch::BuildStatus& st) {
   return line;
 }
 
+std::string PercentText(const dash::launch::BuildStatus& st) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.0f %%", st.percent);
+  return buf;
+}
+
+std::string StartText(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
+  std::string text = std::string(Text(Msg::kStartFirst)) + " " + Text(Msg::kStartLong);
+  text += " " + std::string(Text(Msg::kStartAuto));
+  text += "\n" + std::string(Text(Msg::kStartNotify));
+  if (const std::string step = StepLine(st); !step.empty()) text += "\n" + step + " (" + PercentText(st) + ")";
+  return text;
+}
+
+std::string StatusText(const dash::launch::BuildStatus& st) {
+  using namespace dash::i18n;
+  std::string text = Text(Msg::kStatusHead);
+  if (const std::string step = StepLine(st); !step.empty()) text += "\n" + step;
+  text += "\n" + Format(Msg::kProgress, PercentText(st));
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.0f", st.elapsed / 60.0);
+  text += "\n" + Format(Msg::kElapsed, buf);
+  text += "\n" + std::string(Text(Msg::kStartAuto));
+  return text;
+}
+
 void ShowStartBox(const dash::launch::BuildStatus& st) {
   using namespace dash::i18n;
   BoxRequest req;
   req.title = Wide(st.name);
-  std::string text = std::string(Text(Msg::kStartFirst)) + " " + Text(Msg::kStartLong);
-  text += " " + std::string(Text(Msg::kStartAuto));
-  text += "\n" + std::string(Text(Msg::kStartNotify));
-  req.text = Wide(text);
+  req.text = Wide(StartText(st));
   req.buttons = {Wide(Text(Msg::kHide))};
   req.progress = true;
   RTLOG_INFO("[hudui] boîte de départ : {}", st.name);
@@ -217,21 +246,13 @@ void DropProgressBox() {
   g_toast_cv.notify_one();
 }
 
-// Boîte d'état (suivi « comme un téléchargement ») : instantané ouvert à la demande, donc avancement exact à l'ouverture.
+// Boîte d'état (suivi « comme un téléchargement »), ouverte à la demande.
 void ShowStatusBox(const dash::launch::BuildStatus& st) {
   using namespace dash::i18n;
   BoxRequest req;
   req.title = Wide(st.name);
-  std::string text = Text(Msg::kStatusHead);
-  if (const std::string step = StepLine(st); !step.empty()) text += "\n" + step;
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%.0f %%", st.percent);
-  text += "\n" + Format(Msg::kProgress, buf);
-  std::snprintf(buf, sizeof buf, "%.0f", st.elapsed / 60.0);
-  text += "\n" + Format(Msg::kElapsed, buf);
-  text += "\n" + std::string(Text(Msg::kStartAuto));
   RTLOG_INFO("[hudui] boîte d'état : {} ({:.0f} %, {})", st.name, st.percent, st.stage);
-  req.text = Wide(text);
+  req.text = Wide(StatusText(st));
   req.buttons = {Wide(Text(Msg::kHide))};
   req.progress = true;
   Push(std::move(req));
@@ -302,7 +323,7 @@ dash::launch::BuildStatus CurrentStatus() {
 }
 
 // Clé d'une étape : une notification par changement d'étape (pas par tranche d'avancement : la boîte de départ annonce une
-// notification par étape ; l'avancement chiffré est dans la boîte d'état).
+// notification par étape ; l'avancement chiffré est dans les boîtes).
 std::string StageKey(const dash::launch::BuildStatus& st) { return std::to_string(st.index) + "/" + st.stage; }
 
 std::string ToastText(const dash::launch::BuildStatus& st) { return st.name + " : " + StepLine(st); }
@@ -322,6 +343,13 @@ void BuildWatcher() {
   std::string last_key;
   const auto boot = std::chrono::steady_clock::now();
   int last_seq = 0, last_fail_seq = 0, last_ready_seq = 0;
+  std::string (*box_text)(const dash::launch::BuildStatus&) = StartText;  // dernière boîte de progression demandée
+  std::string shown_text;
+  const auto update_box = [&](std::string text) {
+    if (!g_progress_open.load() || text == shown_text) return;
+    dash::xamredir::SetXamBoxText(Wide(text));
+    shown_text = std::move(text);
+  };
   for (;;) {
     const dash::launch::BuildStatus st = CurrentStatus();
     if (st.active && !was_active) {
@@ -336,21 +364,26 @@ void BuildWatcher() {
       start_shown = true;
       last_key = StageKey(st);
       ShowStatusBox(st);
+      box_text = StatusText;
+      shown_text.clear();
     } else if (st.active && st.status_seq != last_seq) {
       // étape pas encore lue : ni boîte de départ ni notification avant la boîte d'état
     } else if (st.active && !start_shown) {
       // Tout de suite : différée jusqu'à la fin de l'analyse, rien à l'écran pendant 15 à 30 s après le lancement. Un jeu
       // refusé ensuite : la boîte d'échec la remplace.
       ShowStartBox(st);
+      box_text = StartText;
+      shown_text.clear();
       start_shown = true;
       last_key = StageKey(st);
     } else if (st.active && !st.stage.empty()) {
       const std::string key = StageKey(st);
       if (key != last_key) {
         last_key = key;
-        PushToast(ToastText(st));
+        if (!g_progress_open.load()) PushToast(ToastText(st));
       }
     }
+    if (st.active && !st.stage.empty()) update_box(box_text(st));
     if (st.failed && (!was_failed || st.fail_seq != last_fail_seq)) {
       DropProgressBox();
       ShowFailBox(st);
@@ -359,7 +392,9 @@ void BuildWatcher() {
     // Construction finie Dashboard fermé : connue dès le démarrage, avant XAM (notification perdue, mesuré au banc) -> attente.
     if (st.ready_seq > last_ready_seq && std::chrono::steady_clock::now() - boot >= kReadyDelay) {
       last_ready_seq = st.ready_seq;
-      PushToast(dash::i18n::Format(dash::i18n::Msg::kReady, st.name));
+      const std::string ready = dash::i18n::Format(dash::i18n::Msg::kReady, st.name);
+      update_box(ready);
+      PushToast(ready);
     }
     was_active = st.active;
     was_failed = st.failed;
@@ -421,6 +456,12 @@ void Ask(const std::string& title, const std::string& text, const std::vector<st
   req.text = Wide(text);
   for (const std::string& b : buttons) req.buttons.push_back(Wide(b));
   req.then = std::move(then);
+  Push(std::move(req));
+}
+
+void RunGuest(std::function<void()> task) {
+  BoxRequest req;
+  req.task = std::move(task);
   Push(std::move(req));
 }
 

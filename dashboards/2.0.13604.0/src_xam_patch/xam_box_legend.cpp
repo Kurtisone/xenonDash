@@ -1,10 +1,13 @@
-// Légende X d'une boîte de message de l'hôte, à côté de « A » et « B » (docs/xam_services.md). La scène de la boîte (skin de
+// Boîtes de message de l'hôte : texte remplacé pendant l'affichage (sub_819A53C0, en bas) et légende X, à côté de « A » et « B »
+// (docs/xam_services.md). La scène de la boîte (skin de
 // XAM) a déjà un bouton `btnX`, jamais mis en page par XAM : libellé, place à la suite de « B » (calcul de sub_8186DB90, qui
 // place « B » après « A ») puis visuel rattaché — celui posé à la création ne dessine que la lettre.
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 
+#include <runtime/logging.h>
 #include <runtime/ppc/context.h>
 #include <runtime/ppc/func.h>
 
@@ -21,6 +24,7 @@ extern "C" void sub_8198B748(PPCContext& __restrict, uint8_t*);         // XuiCo
 extern "C" void sub_8198B850(PPCContext& __restrict, uint8_t*);         // XuiControlAttachVisual
 extern "C" void sub_8187F198(PPCContext& __restrict, uint8_t*);         // texte d'un bouton
 extern "C" void sub_8198BF30(PPCContext& __restrict, uint8_t*);         // encombrement d'un texte dans un présentateur
+extern "C" void __imp__sub_819A53C0(PPCContext& __restrict, uint8_t*);  // XuiTimersRun
 
 namespace {
 
@@ -93,4 +97,22 @@ extern "C" void sub_8186E320(PPCContext& __restrict ctx, uint8_t* base) {
   xui.Call(sub_81988C40, x, mem + 0xA0);
   xui.Call(sub_81988B68, x);
   xui.Call(sub_8198B850, x);
+}
+
+// Texte de la boîte affichée : contrôle « MessageText », frère de « btnA », rempli comme à la création (sub_81999A90 : message par
+// sub_818F7F18 ; XuiTextElementSetText le refuse, 0x80300016 : ce n'est pas un élément de texte). Posé avant
+// XuiTimersRun, appelée par la seule fonction d'image du HUD (818A1368, déjà prise par src_xam_d3d) juste avant la mise en page.
+// Boîte en cours de fermeture : poignée refusée par XUI, sans suite.
+extern "C" void sub_819A53C0(PPCContext& __restrict ctx, uint8_t* base) {
+  if (std::u16string text; dash::xamredir::TakeBoxText(text)) {
+    text.resize(std::min<size_t>(text.size(), 1023));
+    Xui xui{ctx, base, (ctx.r1.u32 - 0xC00) & ~15u};
+    const uint32_t element = xui.Child(xui.Word(kBoxElement), u"MessageText");
+    const uint32_t hr = element ? xui.Call(sub_818F7F18, element, xui.Str(xui.mem + 0x100, text)) : 0x80300016u;
+    static bool failed = false;
+    if (static_cast<int32_t>(hr) < 0 && !std::exchange(failed, true)) {
+      RTLOG_WARN("[xamredir] boîte de message : texte non remplacé, élément {:08X}, r3=0x{:08X}", element, hr);
+    }
+  }
+  __imp__sub_819A53C0(ctx, base);
 }
