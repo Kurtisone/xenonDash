@@ -104,6 +104,13 @@ def installe():
     print(f"radv : prêt dans {CACHE}")
 
 
+def _env_presentation():
+    """Horloge de weston (MONOTONIC_RAW) en retard sur celle de Mesa (MONOTONIC) : écart qui grandit avec la durée d'allumage (57 s
+    après 183 h). En FIFO, weston retient chaque image d'autant : écran noir pendant ce temps. MAILBOX n'attend pas (docs/banc.md)."""
+    écart = time.clock_gettime(time.CLOCK_MONOTONIC) - time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+    return {"MESA_VK_WSI_PRESENT_MODE": "mailbox"} if écart > 1 and "MESA_VK_WSI_PRESENT_MODE" not in os.environ else {}
+
+
 def _env_weston():
     lib = os.path.join(RACINE_PKG, "usr/lib")
     dossiers = [d for d in glob.glob(os.path.join(lib, "libweston-*")) if os.path.isdir(d)]     # libweston-15, -17... selon la version
@@ -207,7 +214,7 @@ def lance(racine, dash_dir, donnees, secs, audio, env_sup, sortie_png, dossier):
         env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=ICD_RADV,
                    DASH_XAM_MODULE="2", DASH_PROFILE_MODE="xam", XENONDASH_ROOT=racine, DASH_FIRSTUSE="0", XKEYS_HOLD="0.12",
                    XENONDASH_LIBRARY_DIR=os.path.join(dossier, "bibliotheque"), DASH_AUDIO="nop",
-                   LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"), **etat_xam(dossier))
+                   LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"), **_env_presentation(), **etat_xam(dossier))
         os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
         parec = None
         wav = os.path.join(dossier, "audio.wav")
@@ -349,7 +356,7 @@ def _demarre_session(a, d, f, st, base):
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1", XENONDASH_AUTOSCAN="1",
                XENONDASH_GAMES_DIR=os.path.expanduser(os.environ.get("XENONDASH_GAMES_DIR", "~/XenonDash/Games")),
                XENONDASH_LIBRARY_DIR=os.path.join(d, "bibliotheque"), LD_LIBRARY_PATH=os.path.join(racine, "out/runtime/stage/lib"),
-               **etat_xam(d))
+               **_env_presentation(), **etat_xam(d))
     os.makedirs(env["XENONDASH_LIBRARY_DIR"], exist_ok=True)
     for kv in a.env:
         k, _, v = kv.partition("=")
