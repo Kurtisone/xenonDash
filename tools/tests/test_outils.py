@@ -37,6 +37,42 @@ class Temp(unittest.TestCase):
         self.t = t.name
 
 
+class Traducteur(Temp):
+    """`xd test` refait le traducteur de shaders déjà construit avant de l'essayer."""
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.t, "tools"))
+        self.temoin = os.path.join(self.t, "construit")
+        self.script("touch " + self.temoin)
+        for p in (mock.patch.object(xd, "RACINE", self.t), mock.patch.dict(os.environ, {"XD_QUIET": "1"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def script(self, texte):
+        with open(os.path.join(self.t, "tools", "build_xenosrecomp.sh"), "w") as f:
+            f.write(texte + "\n")
+
+    def deja_construit(self):
+        os.makedirs(os.path.join(self.t, "xenosrecomp", "build"))
+        open(os.path.join(self.t, "xenosrecomp", "build", "build.ninja"), "w").close()
+
+    def test_jamais_construit(self):
+        xd.traducteur_a_jour()
+        self.assertFalse(os.path.exists(self.temoin))
+
+    def test_refait(self):
+        self.deja_construit()
+        xd.traducteur_a_jour()
+        self.assertTrue(os.path.exists(self.temoin))
+
+    def test_echec_arrete(self):
+        self.deja_construit()
+        self.script("echo 'error: a.cpp'; exit 3")
+        with mock.patch("sys.stdout"), self.assertRaises(SystemExit) as e:
+            xd.traducteur_a_jour()
+        self.assertEqual(e.exception.code, 3)
+
+
 class CopieCreuse(Temp):
     def test_trous_gardes(self):
         """Une partition virtuelle de jeu fait 16 Go dont quelques Mo écrits : la copie ne doit pas la remplir de zéros."""

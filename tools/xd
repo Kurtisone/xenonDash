@@ -349,6 +349,13 @@ def suite(nom):
     return rc
 
 
+def traducteur_a_jour():
+    """Traducteur de shaders déjà construit ici : refait si ses sources ont changé (0,1 s sinon), pour ne jamais essayer l'ancien.
+    Jamais construit : ses tests sont ignorés, le banc prend celui de la copie principale."""
+    if os.path.isfile(os.path.join(RACINE, "xenosrecomp", "build", "build.ninja")):
+        sh(["bash", os.path.join(RACINE, "tools", "build_xenosrecomp.sh")])
+
+
 def tests_python(noms=()):
     """Tests rapides, un processus par module, en parallèle ; sorties réunies dans out/xd, écran = bilan, détail des seuls échecs."""
     from concurrent.futures import ThreadPoolExecutor
@@ -357,6 +364,7 @@ def tests_python(noms=()):
     inconnus = [n for n in noms if n not in tous]
     if inconnus:
         erreur(f"test inconnu : {' '.join(inconnus)} (connus : {' '.join(tous)})")
+    traducteur_a_jour()
     debut = time.time()
 
     def lance(n):
@@ -395,6 +403,7 @@ def c_test(a):
     inconnus = [n for n in noms if n not in banc_suite.PARCOURS]
     if inconnus:
         erreur(f"parcours inconnu : {' '.join(inconnus)} (connus : {' '.join(banc_suite.PARCOURS)})")
+    traducteur_a_jour()
     codes = {}
     for n in noms:
         place_libre()    # ici et non dans banc_suite.py seul : l'attente se lit à l'écran, pas dans le journal
@@ -884,6 +893,8 @@ def c_worktree(a):
         sh(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], cwd=chem if not a.dry_run else base, dry=a.dry_run)
         # celui du worktree : le script allège les sous-modules du dépôt où il se trouve, quel que soit le dossier courant
         sh([sys.executable, os.path.join(chem, "tools", "sous_modules.py")], cwd=chem if not a.dry_run else base, dry=a.dry_run)
+        # son propre traducteur de shaders (11 s) : sans lui, 33 tests ignorés et le banc traduit avec celui de la copie principale
+        sh(["bash", os.path.join(chem, "tools", "build_xenosrecomp.sh")], check=False, dry=a.dry_run)
     if a.dry_run:
         print(f"[simulation] reprise du runtime construit et du code généré de {base}")
     elif not a.no_submodules:  # l'empreinte du générateur comprend les sous-modules
