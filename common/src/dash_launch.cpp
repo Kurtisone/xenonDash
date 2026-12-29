@@ -30,6 +30,7 @@
 #include <fstream>
 #include <csignal>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -411,7 +412,12 @@ void ScanWorker(int timeout_s, bool init_first) {
       g_lib.games_dir = dir;
     }
   }
-  bool done = RunWithTimeout({"python3", "-I", tool, "scan", "--out", out_dir}, timeout_s, &rc);
+  // --content : les DLC du dossier de jeux sont copiés sur le disque dur de la console, où XAM les énumère pour leur jeu.
+  const std::string content = (dash::xamrt::DataRoot() / "Content").string();
+  bool done = RunWithTimeout({"python3", "-I", tool, "scan", "--out", out_dir, "--content", content}, timeout_s, &rc, &out);
+  std::istringstream report(out);
+  for (std::string line; std::getline(report, line);)
+    if (line.starts_with("  DLC ")) RTLOG_INFO("[dash] bibliothèque : {}", line.substr(2));
   std::lock_guard lock(g_lib_mutex);
   g_lib.scanning = false;
   g_lib.count = CountLibraryGames();

@@ -44,7 +44,7 @@ Identity: XEX2 (TitleID, MediaID, version); name/icon XDBF `0x8000` via `runtime
 xcontainer.py info <p> [--fast] | list <p> [--json] | cat <p> <f> | extract <p> <dst>   # marker .extracted.ok
 game_library.py init [--dir] | scan [--dir --out --force --json] | list [--out --json]
 ```
-Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, DLC, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. Outputs `games.auto.toml`, `library.json` (schema 2: games, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
+Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. Outputs `games.auto.toml`, `library.json` (schema 3: games, dlc, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
 ```toml
 library = true
 [game.45410813]
@@ -116,6 +116,12 @@ Same `+10896/+10908`; beyond ≠ (14884/14876) → per-game table.
 ## Licence
 
 `XamContentGetLicenseMask` (`dash_library.cpp`, strong hook, bypasses hosted XAM) = 1 (full game) for every title (user decision 13/12: extracted folders carry no licence header); `RT_LICENSE_MASK=0` → trial. ✗ verified in a game. `recipe_rev` covers `common/` (hook change → cached games relink, no codegen).
+
+## DLC
+
+- Marketplace package (STFS, content type 2) anywhere under the games folder (not inside a game folder, ✗ zip/rar) → scan `--content <XAM data root>/Content` (Dashboard passes it) copies it to `0000000000000000/<TID>/00000002/<file name, else ContentID + TID[:2]>` → XAM enumerates and mounts it read-only for the title. No recipe or rebuild involved.
+- `<data>/dlc.json` = copies made: deleted from Dashboard Storage → not copied again while the source stays; source removed, then a scan → forgotten (re-adding reinstalls). Games folder absent → nothing installed nor forgotten.
+- Verified 29/12 (bench, Trials HD 0.0.1.2, Big Pack + Big Thrills): tracks marked « + » at the end of the difficulty lists, `Ode to Joy` (Beginner) plays; no title update needed. Deck ✗.
 
 ## AppImage / e2e
 

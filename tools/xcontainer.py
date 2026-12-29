@@ -388,6 +388,7 @@ def parse_package_header(head):
         "magic": head[:4].decode("latin1").strip(),
         "header_size": hsize,
         "content_type": u32(head, 0x344),
+        "content_id": head[0x32C:0x340].hex().upper(),
         "media_id": f"{u32(head, 0x354):08X}",
         "version": fmt_version(u32(head, 0x358)),
         "base_version": fmt_version(u32(head, 0x35C)),

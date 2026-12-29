@@ -3,18 +3,21 @@
 """Bibliothèque de jeux de XenonDash : inventaire du dossier de jeux de l'utilisateur.
 
   game_library.py init [--dir D]                  crée le dossier de jeux (et LISEZMOI.txt) s'il manque
-  game_library.py scan [--dir D] [--out O] [--force] [--json]
-                                                  identifie les jeux, écrit games.auto.toml, icons/, library.json
+  game_library.py scan [--dir D] [--out O] [--content C] [--force] [--json]
+                                                  identifie les jeux, écrit games.auto.toml, icons/, library.json ;
+                                                  --content : copie les DLC trouvés dans le disque dur de la console
   game_library.py list [--out O] [--json]         affiche le dernier inventaire
 
 Dossier de jeux : $XENONDASH_GAMES_DIR, sinon ~/XenonDash/Games. Sortie : ${XDG_DATA_HOME:-~/.local/share}/xenondash/library/.
-Aucun fichier de jeu n'est copié ni modifié : l'inventaire référence les sources par chemin absolu.
+Aucun fichier du dossier de jeux n'est modifié : l'inventaire référence les sources par chemin absolu. Seuls les DLC sont
+copiés, dans le dossier Content donné par --content (voir install_dlc).
 Formats : voir tools/xcontainer.py et docs/jeux.md.
 """
 import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -22,9 +25,11 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xcontainer as xc  # noqa: E402
 
-SCHEMA = 2
+SCHEMA = 3
 MAX_DEPTH = 8
 ICON_LIMIT = 16 * 1024
+DLC_TYPE = 0x2                                              # contenu Marketplace
+DLC_NAME = re.compile(r"[0-9A-Za-z_-][0-9A-Za-z_.-]{0,41}")   # nom de contenu : 42 caractères au plus
 README = """XenonDash : dossier de jeux
 
 Deposez ici vos jeux Xbox 360, tels quels, dans n'importe quel sous-dossier :
@@ -36,11 +41,15 @@ Deposez ici vos jeux Xbox 360, tels quels, dans n'importe quel sous-dossier :
   - une arborescence de disque dur (<TitleID>/<type>/<paquet>).
 
 Le format est reconnu par le contenu des fichiers, pas par leur extension. Les liens symboliques sont suivis.
-Aucun fichier n'est copie ni modifie. Le Dashboard Kinect 13604 (Game Library > My Games) voit les jeux au lancement
+Aucun fichier de ce dossier n'est modifie. Le Dashboard Kinect 13604 (Game Library > My Games) voit les jeux au lancement
 (l'inventaire est refait automatiquement ; seuls les fichiers nouveaux ou changes sont relus).
 
-Les sauvegardes, contenus telechargeables (DLC), mises a jour de titre ou du systeme ne sont pas des jeux : ils
-sont ignores et signales dans le rapport de l'inventaire.
+Contenus telechargeables (DLC) : deposez les paquets ici aussi (deja extraits de leur archive zip ou rar). Ils sont
+copies dans le disque dur de la console, ou le jeu les trouve. Un DLC supprime depuis le Stockage du Dashboard n'est
+pas recopie ; pour le reinstaller, retirez-le de ce dossier, attendez un scan, puis remettez-le.
+
+Les sauvegardes, mises a jour de titre ou du systeme ne sont pas prises en charge : elles sont ignorees et signalees
+dans le rapport de l'inventaire.
 """
 
 PREFERENCE = {"dir": 0, "xex": 1, "xdvdfs": 2, "god": 2, "stfs": 3}
@@ -146,7 +155,7 @@ def game_type(content_type, title_type=None):
 
 
 def identify_source(path, kind):
-    """Renvoie (enregistrement, icône | None). Enregistrement : kind = game | not_game | unknown | error."""
+    """Renvoie (enregistrement, icône | None). Enregistrement : kind = game | dlc | not_game | unknown | error."""
     rec = {"source": path}
     if kind == "nom":
         return {**rec, "kind": "error", "error": "nom illisible (il n'est pas en UTF-8) : renommer le fichier ou le dossier"}, None
@@ -167,6 +176,10 @@ def identify_source(path, kind):
         if ctype is not None:
             rec["content_type"] = f"0x{ctype:X}"
             rec["content_type_name"] = meta.get("content_type_name")
+        tid = meta.get("title_id")
+        if fmt == "stfs" and ctype == DLC_TYPE and tid != "00000000" and not tid.startswith("FFFE"):
+            return {**rec, "kind": "dlc", "title_id": tid, "content_id": meta["content_id"],
+                    "name": meta.get("display_name") or os.path.basename(path)}, None
         if ctype is not None and ctype not in xc.GAME_TYPES:
             return {**rec, "kind": "not_game", "title_id": meta.get("title_id"),
                     "reason": f"contenu de type {meta.get('content_type_name')} (pas un jeu)"}, None
@@ -221,7 +234,62 @@ def load_library(out=None):
         return None
 
 
-def scan(gdir=None, out=None, force=False):
+def install_dlc(sources, content):
+    """Copie les DLC dans <content>/0000000000000000/<TitleID>/00000002/, où XAM les énumère pour le jeu. Les copies faites
+    sont notées dans <content>/../dlc.json tant que la source reste dans le dossier de jeux : un DLC supprimé depuis le
+    Stockage du Dashboard ne revient pas. `content` None : les DLC sont seulement listés."""
+    state = os.path.join(os.path.dirname(content), "dlc.json") if content else None
+    done = {}
+    if state:
+        try:
+            with open(state, encoding="utf-8") as f:
+                done = json.load(f)
+        except (OSError, ValueError):
+            pass
+    items, seen = [], {}
+    for path, r in sorted(sources.items()):
+        if r["kind"] != "dlc":
+            continue
+        tid, key = r["title_id"], f"{r['title_id']}/{r['content_id']}"
+        if key in seen:
+            continue                                        # même contenu déposé deux fois
+        name = os.path.basename(path)
+        if not DLC_NAME.fullmatch(name):
+            name = r["content_id"] + tid[:2]
+        item = {"source": path, "title_id": tid, "name": r["name"], "status": "trouvé", "path": None}
+        items.append(item)
+        seen[key] = name
+        if not content:
+            continue
+        dest = os.path.join(content, "0000000000000000", tid, f"{DLC_TYPE:08X}", name)
+        item["path"] = dest
+        if os.path.exists(dest):
+            item["status"] = "installé"
+        elif key in done:
+            item["status"] = "supprimé"
+            continue
+        else:
+            part = os.path.join(content, ".dlc.part")       # hors des dossiers énumérés tant que la copie est incomplète
+            try:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(path, part)
+                os.replace(part, dest)
+            except OSError as e:
+                item["status"], item["error"] = "erreur", str(e)
+                if os.path.exists(part):
+                    os.remove(part)
+                continue
+            item["status"] = "copié"
+        done[key] = name
+    if state:
+        kept = {k: v for k, v in done.items() if k in seen}
+        if kept or os.path.exists(state):
+            os.makedirs(os.path.dirname(state), exist_ok=True)
+            atomic_write(state, json.dumps(kept, indent=1))
+    return items
+
+
+def scan(gdir=None, out=None, force=False, content=None):
     gdir, out = games_dir(gdir), library_dir(out)
     t0 = time.time()
     os.makedirs(os.path.join(out, "icons", ".cache"), exist_ok=True)
@@ -284,10 +352,13 @@ def scan(gdir=None, out=None, force=False):
         if f not in live:
             os.remove(os.path.join(cache_icons, f))
 
+    # dossier de jeux absent (carte SD retirée...) : ne rien installer, et surtout ne pas oublier les DLC supprimés
+    content = os.path.abspath(content) if content and os.path.isdir(gdir) else None
     lib = {
         "schema": SCHEMA, "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "scan_seconds": round(time.time() - t0, 3),
         "games_dir": gdir, "out_dir": out, "sources_reused": reused, "sources_total": len(sources),
         "games": games,
+        "dlc": install_dlc(sources, content),
         "not_games": [{"source": r["source"], "format": r.get("format"), "title_id": r.get("title_id"),
                        "reason": r["reason"]} for r in sources.values() if r["kind"] == "not_game"],
         "errors": [{"source": r["source"], "format": r.get("format"), "error": r["error"]}
@@ -331,6 +402,8 @@ def print_report(lib):
     print(f"{len(g)} jeu(x) dans {lib['games_dir']} ({lib['sources_total']} sources, {lib['sources_reused']} en cache, "
           f"{lib['scan_seconds']} s)")
     print_table(g)
+    for d in lib["dlc"]:
+        print(f"  DLC     {d['title_id']} {d['name']} : {d['status']}" + (f" ({d['error']})" if d.get("error") else ""))
     for label, items, fmt in (("ignoré ", lib["not_games"], lambda n: f"{n['source']} : {n['reason']}"),
                               ("erreur ", lib["errors"], lambda e: f"{e['source']} : {e['error']}"),
                               ("inconnu", lib["unrecognized"], lambda u: u)):
@@ -355,13 +428,14 @@ def main(argv=None):
     s = sub.add_parser("init"); s.add_argument("--dir"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("scan"); s.add_argument("--dir"); s.add_argument("--out"); s.add_argument("--force", action="store_true")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--content")
     s = sub.add_parser("list"); s.add_argument("--out"); s.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         r = init(a.dir)
         print(json.dumps(r, ensure_ascii=False) if a.json else f"dossier de jeux : {r['games_dir']}")
     elif a.cmd == "scan":
-        lib = scan(a.dir, a.out, a.force)
+        lib = scan(a.dir, a.out, a.force, a.content)
         if a.json:
             print(json.dumps(lib, indent=1, ensure_ascii=False))
         else:

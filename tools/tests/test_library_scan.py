@@ -175,6 +175,60 @@ class Relecture(tf.TmpCase):
         self.assertEqual(list(gl.scan(self.games, self.out)["games"]), ["41420001"])
 
 
+class Dlc(tf.TmpCase):
+    NOM = "0123456789ABCDEF0123456789ABCDEF0123456741"
+
+    def setUp(self):
+        super().setUp()
+        self.games, self.out = os.path.join(self.tmp, "Games"), os.path.join(self.tmp, "out")
+        self.content = os.path.join(self.tmp, "data", "Content")
+        self.src = os.path.join(self.games, "Pack", "41420001", "00000002", self.NOM)
+        os.makedirs(os.path.dirname(self.src))
+        b = tf.StfsBuilder(content_type=0x2, title_id=0x41420001, title="Synth DLC")
+        b.add("pack.pak", b"x" * 100)
+        b.build(self.src)
+        self.dest = os.path.join(self.content, "0000000000000000", "41420001", "00000002", self.NOM)
+
+    def scan(self):
+        lib = gl.scan(self.games, self.out, content=self.content)
+        self.assertEqual((lib["games"], lib["not_games"], lib["errors"]), ({}, [], []))
+        return [(d["name"], d["status"]) for d in lib["dlc"]]
+
+    def test_copie_une_fois(self):
+        self.assertEqual(self.scan(), [("Synth DLC", "copié")])
+        self.assertEqual(tf.rfile(self.dest), tf.rfile(self.src))
+        self.assertEqual(self.scan(), [("Synth DLC", "installé")])
+
+    def test_supprime_depuis_le_dashboard(self):
+        self.scan()
+        os.remove(self.dest)
+        self.assertEqual(self.scan(), [("Synth DLC", "supprimé")])
+        self.assertFalse(os.path.exists(self.dest))
+        # retiré du dossier de jeux puis remis : réinstallé
+        ailleurs = os.path.join(self.tmp, "ailleurs")
+        os.rename(self.src, ailleurs)
+        self.assertEqual(self.scan(), [])
+        os.rename(ailleurs, self.src)
+        self.assertEqual(self.scan(), [("Synth DLC", "copié")])
+
+    def test_dossier_de_jeux_absent(self):
+        self.scan()
+        os.remove(self.dest)
+        os.rename(self.games, self.games + ".ailleurs")
+        gl.scan(self.games, self.out, content=self.content)
+        os.rename(self.games + ".ailleurs", self.games)
+        self.assertEqual(self.scan(), [("Synth DLC", "supprimé")])
+
+    def test_sans_disque_dur_et_nom_trop_long(self):
+        os.rename(self.src, self.src + " (copie)")
+        lib = gl.scan(self.games, self.out)
+        self.assertEqual([d["status"] for d in lib["dlc"]], ["trouvé"])
+        self.assertFalse(os.path.exists(self.content))
+        [d] = gl.scan(self.games, self.out, content=self.content)["dlc"]
+        self.assertTrue(gl.DLC_NAME.fullmatch(os.path.basename(d["path"])))
+        self.assertTrue(os.path.basename(d["path"]).endswith("41"))
+
+
 class Init(tf.TmpCase):
     def test_init(self):
         d = os.path.join(self.tmp, "a", "Games")
