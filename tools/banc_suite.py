@@ -403,7 +403,9 @@ def vivant(st):
     return 0
 
 
-REPRISES = 4      # captures de plus d'un point qui diffère : la pulsation de l'élément choisi passe, un vrai défaut reste sur toutes
+# Captures de plus d'un point qui diffère : la pulsation de l'élément choisi passe, un vrai défaut reste sur toutes. Sa période vaut 10
+# captures, dont 6 de suite au-dessus du seuil (écran « settings », pire zone 0,25 à 2,65, mesuré le 29/12) : 4 reprises échouaient parfois.
+REPRISES = 10
 
 
 def joue(st, mots, conforme=None):
