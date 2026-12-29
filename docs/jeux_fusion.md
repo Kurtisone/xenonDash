@@ -43,13 +43,13 @@ Read by section (`tools/xd lis d.md:title`). Generic recompiler, d3d_match, fami
 
 Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Frame: shadow maps k_16_16, G-buffer MRT, lights, luminance, bloom 256x152, LUT 512x32, composite, final, HUD. VT: threads `VTLoader`/`VT*` (job pool `82BC26E8`), tables `1EABB000`, caches `1BF19000`/`1CF19000`, files `data\vtex\*_low.raw`.
 
-## Trials Evolution (`58410AAD`): Deck 26/12, launch returns to Dashboard
+## Trials Evolution (`58410AAD`): Deck 26-27/12, launch returns to Dashboard
 
-- Log 13:27 (before the fix below): D3D-hook path, layout vs/ps/ib `13072/13068/12812` (= Fusion), every draw `draw without a bound shader` (5 swaps), then `*** STOP: 0x00000000` (= `KeBugCheck(0)`, render thread, `lr=829B7AB4` stale?; host stack caller `sub_821EA650` ← `sub_821FC838` ← `sub_82868EB0`).
-- ✓ cause of the wrong path: experimental gate keyed on the exact XDK build (21256) → older XDK + same layout = `supported` → D3D hooks. Fixed: gate by XDK OR layout → PM4. Measured on Fusion image relabelled 20353 (D3D → PM4); Fusion `XD_PM4=0` = same unbound-shader lines.
-- Deck 26/12 15:51 (`2a6253cf`, rebuilt, PM4 reader, before `pm4_gpu.cpp`): shaders translated, no `draw without a bound shader`, 1st native frame 1152x672, 6 `VdSwap`, then same `*** STOP: 0x00000000` (`lr=829B7AB4`, same host stack) 6 s after launch → rendering path not the cause.
-- Deck 27/12 13:25 (`f47790b9`, runtime `4652515787cb5e84`, rebuilt): same `KeBugCheckEx` ← `sub_821EA650`, SIGABRT (code 134), back to the Dashboard.
-- ? Cause of the `KeBugCheck`: not reproduced (Fusion with D3D hooks: 40 s, no STOP). Next: needs the XEX (Evolution image absent from dev machine: copy from user), disassemble `sub_821EA650` and callers; XDK unread.
+- ✓ 1st cause (D3D-hook path, every draw `draw without a bound shader`): experimental gate keyed on the exact XDK build (21256) → older XDK + same layout = `supported`. Fixed: gate by XDK OR layout → PM4 (Fusion image relabelled 20353: D3D → PM4).
+- Then `*** STOP: 0x00000000` (`KeBugCheck(0)`, `lr=829B7AB4`), `sub_82868EB0` → `sub_821FC838` → `sub_821EA650`, after 1st frames: Deck 26/12 (`2a6253cf`), 27/12 (`f47790b9`).
+- ✓ cause: `sub_821EA650` = game dlmalloc `free`, `sub_829B8288` = CRT `abort()` (10 check sites). ActionScript interpreter `sub_8223A508` (Scaleform, `.pdata` `8223A508`-`822408E0`, C++ EH) split by false function entries = its IP→state table (`.rdata` `820C4598`-`820C50C0`, `xam_recompile.md`) → branches between pieces emitted as calls → returns without epilogue → caller `r31` = interpreter frame (`r1` - `0x1A30`) → `free()` of a bytecode pointer. Codegen fix `9568036e` (`without_eh_state_maps`, 27/12 14:32, after both Deck builds).
+- ✓ bench: `f47790b9` → STOP 150 ms after 1st frame (4/4); same + only the `codegen_loop.py` of `9568036e` → 5400 swaps, no STOP (black screen, old renderer); current → title, main menu. Rejected: language, signed-in profile, late USB mount, real 6 ch audio, formerly stubbed kernel exports (`a14ab66f`).
+- ✗ Deck retest with a current AppImage.
 
 ## Open
 
