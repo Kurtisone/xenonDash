@@ -43,6 +43,12 @@ class Bornes(unittest.TestCase):
     def test_fin_estimee_saut_final(self):
         self.assertEqual(code([NOP, b(-0x100), NOP, BLR]).fin_estimee(BASE), BASE + 8)      # b vers l'arrière = fin (appel terminal)
 
+    def test_fin_estimee_en_fin_d_image(self):
+        c = code([NOP, NOP, BLR])
+        lus = c.img.words
+        c.img.words = lambda d, n: self.assertLessEqual((d - BASE) // 4 + n, 3) or lus(d, n)       # la vraie lecture échoue au-delà de l'image
+        self.assertEqual(c.fin_estimee(BASE + 4), BASE + 12)
+
     def test_pdata_puis_table_puis_rien(self):
         c = code([NOP, BLR, NOP, NOP, BLR, NOP], pdata=[(BASE, 8)])
         self.assertEqual(c.fonction(BASE + 4), (BASE, BASE + 8, ".pdata"))
@@ -54,6 +60,26 @@ class Bornes(unittest.TestCase):
     def test_appelants(self):
         c = code([b(8, 1), BLR, NOP, b(-4), BLR], pdata=[(BASE, 8), (BASE + 8, 12)])
         self.assertEqual([(a, l) for a, t, l in c.branches if t == BASE + 8], [(BASE, 1), (BASE + 12, 0)])
+
+
+class Chargement(unittest.TestCase):
+    def image(self, option):
+        xex = b"XEX2" + bytes(16) + struct.pack(">I", len(option)) + b"".join(struct.pack(">II", k, v) for k, v in option.items())
+        return types.SimpleNamespace(base=0x10000000, xex_bytes=xex, _read_imports=mock.Mock(), _pdata=mock.Mock())
+
+    def test_base_du_xex(self):
+        i = self.image({0x10201: 0x913E0000})       # hud : base PE 10000000
+        cibles.recale(i)
+        self.assertEqual(i.base, 0x913E0000)
+        i._read_imports.assert_called_once()
+        i._pdata.assert_called_once()
+
+    def test_base_identique_ou_absente(self):
+        for option in ({0x10201: 0x10000000}, {}):
+            i = self.image(option)
+            cibles.recale(i)
+            self.assertEqual(i.base, 0x10000000)
+            i._pdata.assert_not_called()
 
 
 class Texte(unittest.TestCase):

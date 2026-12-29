@@ -41,6 +41,16 @@ def lit_json(chemin):
         return {}
 
 
+def recale(img):
+    """Module dont la base PE (hud 10000000, dashnui 98000000) n'est pas l'adresse de chargement du XEX (en-tête 0x10201), celle du code et des
+    pointeurs. Fait ici : `d3d_match.py` entre dans l'empreinte des recettes (jeux construits déclarés périmés)."""
+    base = d3d_match.xex_options(img.xex_bytes).get(0x10201) if img.xex_bytes else None
+    if base and base != img.base:
+        img.base = base
+        img._read_imports()
+        img._pdata()
+
+
 class Cible:
     def __init__(self, nom, xex, image=None, gen=None, cache=None, version=None, module=None, tid=None):
         self.nom, self.xex, self.gen, self.cache = nom, xex, gen, cache
@@ -61,6 +71,7 @@ class Cible:
     def img(self):
         if self._img is None:
             self._img = d3d_match.Image(self.image_path, xex=self.xex)
+            recale(self._img)
         return self._img
 
     def roles(self):

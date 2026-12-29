@@ -95,7 +95,7 @@ class Code:
 
     def fin_estimee(self, d, maxi=0x400):
         """Fin d'une fonction absente de .pdata : premier blr/bctr/b sans condition qu'aucun saut conditionnel déjà vu ne dépasse."""
-        loin = d
+        loin, maxi = d, max(0, min(maxi, (len(self.img.data) - (d - self.img.base)) // 4))      # imports en fin d'image : moins de 4 Ko derrière
         for k, w in enumerate(self.img.words(d, maxi)):
             a = d + 4 * k
             if w >> 26 == 16 and not w & 1:
