@@ -25,9 +25,9 @@ Open items only: done → delete (git keeps it).
   1. First-use pipeline creation synchronous inside `Draw`: per-title persistent pipeline list, prewarmed on worker threads (Fossilize possible, not needed).
   2. Vertex input: ✗ `exp_adjust` on 8/10/16-bit formats (counted `vertex exp_adjust`), integer 10_11_11/11_11_10, `format 0` fetch (VS 9EE6BE1181237E3F, slot 95, stride 0; 1 POSITION + 1 TEXCOORD0 per run, every title; ? drawn before D3D patched the microcode); formats added 28/12 (Crackdown `usage 5.0 format 7 integer`) ✗ seen in a game; texture formats 0/1/13/21/39-48/62/63.
   3. Resolves to cube face / mip / 3D slice (D3D path): key = address only today; ✗ exercised by the 4 bench games (needs a racing game).
-  4. MSAA 2x = 1 sample; primitives 7 and 0x10-0x16, patches (0 draws so far), line width, flat shading.
+  4. MSAA 2x = 1 sample; primitives 7 and 0x10-0x16, patches (0 draws so far), flat shading (`ngpu_core.md`: sense of `param_shade`).
   5. Present through CPU (~5 % of the renderer thread): blit to swapchain.
-  6. PM4 path (28/12, generic fallback): Fusion + forced Trials HD ✓; ✗ forced KA (no skeleton); ✗ occlusion seen in a game; ✗ Deck; ✗ NUI results written back before interrupts (`?`).
+  6. PM4 path (28/12, generic fallback): Fusion + forced Trials HD ✓; ✗ occlusion seen in a game; ✗ Deck; ✗ NUI results written back before interrupts (`?`).
   Not a blocker (measured, 12 535 shaders): translator fetch ops; D3D matcher leave-one-out 162/180 roles, 0 wrong.
 - Recompile time (user, 26/12): ccache in the AppImage since 27/12 (`jeux.md`), gain ✗ measured on Deck. 27/12, first builds with ccache: Trials HD 4.4 min, Trials Evolution 4.5 (13:00-13:10), Crackdown 3.9 (13:25). Before ccache, sensor running: Trials HD 3.5 min (12:28), Kinect Adventures 8.5 (12:09).
 - Family Settings: ✗ verified that ratings / Family Timer restrict anything; ? library games ignore them (`dash_launch.cpp` reads no rating).

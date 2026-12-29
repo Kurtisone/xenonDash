@@ -4475,6 +4475,11 @@ void Renderer::Draw(const DrawCall& call) {
   }
   desc.renderTargetCount = colorTargets;
   desc.depthTargetFormat = depth.format;
+  // PA_SU_LINE_CNTL (0x2282) bits 0-15 : demi-largeur en 12.4, soit largeur = valeur / 8 pixels invites ; 0 (jamais ecrit) = 1 pixel.
+  if (desc.fillMode == RenderFillMode::LINE || topology == RenderPrimitiveTopology::LINE_LIST || topology == RenderPrimitiveTopology::LINE_STRIP) {
+    const uint32_t width = state.Reg(0x2282) & 0xFFFF;
+    desc.lineWidth = std::max(1.0f, (width ? float(width) / 8.0f : 1.0f) * color.scale);
+  }
   // RB_BLENDCONTROL0..3 (0x2201, 0x2209, 0x220A, 0x220B) ; RB_COLOR_MASK : 4 bits par cible.
   static constexpr uint32_t kBlendControl[4] = {xenos::reg::RB_BLENDCONTROL0, 0x2209, 0x220A, 0x220B};
   for (uint32_t t = 0; t < colorTargets; ++t) {
@@ -4519,6 +4524,16 @@ void Renderer::Draw(const DrawCall& call) {
     ++stats_["audit: primitive " + std::to_string(call.primitive) + (call.indices_size ? " indexed" : "")];
     ++stats_["audit: msaa " + std::to_string((state.Reg(xenos::reg::RB_SURFACE_INFO) >> 16) & 3)];
     if (call.primitive == 1) ++stats_["audit: point size " + std::to_string(state.Reg(0x2280))];
+    // PA_SU_LINE_CNTL (0x2282) des lignes ; SQ_INTERPOLATOR_CNTL (0x2182) bits 0-15 = param_shade ; bit 19 : sommet provocant = dernier.
+    if (call.primitive == 2 || call.primitive == 3 || call.primitive == 12) ++stats_["audit: line width " + std::to_string(state.Reg(0x2282))];
+    ++stats_["audit: param_shade " + std::to_string(state.Reg(0x2182) & 0xFFFF)];
+    if ((modeCntl >> 19) & 1) ++stats_["audit: provoking vertex last"];
+    if (ps)
+      for (const ngpu_core::Interpolator& in : ps->interpolators)
+        if (!((state.Reg(0x2182) >> in.reg) & 1)) {
+          ++stats_["audit: pixel input with param_shade bit clear"];
+          break;
+        }
     if ((modeCntl >> 21) & 1) ++stats_["audit: primitive reset index " + std::to_string(state.Reg(0x2103)) + " primitive " + std::to_string(call.primitive)];
     static constexpr uint32_t kInfo[4] = {0x2001, 0x2003, 0x2004, 0x2005};
     for (uint32_t t = 0; t < colorTargets; ++t) {

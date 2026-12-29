@@ -1534,7 +1534,9 @@ namespace plume {
         rasterization.rasterizerDiscardEnable = VK_FALSE;
         rasterization.polygonMode = desc.fillMode == RenderFillMode::LINE ? VK_POLYGON_MODE_LINE
             : desc.fillMode == RenderFillMode::POINT ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
-        rasterization.lineWidth = 1.0f;
+        rasterization.lineWidth = device->capabilities.wideLines
+            ? std::clamp(desc.lineWidth, device->physicalDeviceProperties.limits.lineWidthRange[0], device->physicalDeviceProperties.limits.lineWidthRange[1])
+            : 1.0f;
         rasterization.cullMode = toVk(desc.cullMode);
         rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
 
@@ -4142,6 +4144,7 @@ namespace plume {
 
         // Fill capabilities.
         capabilities.geometryShader = deviceFeatures.features.geometryShader;
+        capabilities.wideLines = deviceFeatures.features.wideLines;
         capabilities.raytracing = rtSupported;
         capabilities.raytracingStateUpdate = false;
         capabilities.sampleLocations = sampleLocationsSupported;

@@ -1329,6 +1329,8 @@ namespace plume {
         bool logicOpEnabled = false;
         RenderLogicOperation logicOp = RenderLogicOperation::NOOP;
         RenderFormat depthTargetFormat = RenderFormat::UNKNOWN;
+        // Host pixels; other than 1 needs the wideLines capability (clamped to the device range otherwise ignored).
+        float lineWidth = 1.0f;
         const RenderInputSlot *inputSlots = nullptr;
         uint32_t inputSlotsCount = 0;
         const RenderInputElement *inputElements = nullptr;
@@ -1911,6 +1913,9 @@ namespace plume {
     struct RenderDeviceCapabilities {
         // Geometry shaders.
         bool geometryShader = false;
+
+        // Lines wider than one pixel.
+        bool wideLines = false;
 
         // Raytracing.
         bool raytracing = false;
