@@ -43,26 +43,33 @@ static_assert(device::kVertexLoopConstants == device::kPixelBoolConstants + 16 &
 // Taille d'un instantane canonique (jusqu'aux shaders courants compris).
 constexpr uint32_t kCanonicalStateSize = 0x3400;
 
-// Ecrit dans `out` (kCanonicalStateSize octets) l'instantane canonique du peripherique `device` (octets invites) decrit par `layout`.
-inline void Canonicalize(const DeviceLayout& layout, const uint8_t* device, uint8_t* out) {
+// Appelle put(decalage canonique, source, taille) pour chaque plage de l'instantane du peripherique `device` (octets invites) decrit par
+// `layout` ; le reste de l'instantane est a zero.
+template <class Put>
+void ForEachCanonicalSegment(const DeviceLayout& layout, const uint8_t* device, Put&& put) {
   if (layout.IsCanonical()) {
-    std::memcpy(out, device, kCanonicalStateSize);
+    put(0u, device, kCanonicalStateSize);
     return;
   }
-  std::memset(out, 0, kCanonicalStateSize);
-  std::memcpy(out + device::kFetchConstants, device + layout.fetch_constants, 32 * 24);
-  std::memcpy(out + device::kVertexConstants, device + layout.vertex_constants, 256 * 16);
-  std::memcpy(out + device::kPixelConstants, device + layout.pixel_constants, 256 * 16);
-  std::memcpy(out + device::kVertexBoolConstants, device + layout.vertex_bool_constants, 16);
-  std::memcpy(out + device::kPixelBoolConstants, device + layout.pixel_bool_constants, 16);
-  std::memcpy(out + device::kVertexLoopConstants, device + layout.pixel_bool_constants + 16, 64);
-  std::memcpy(out + device::kPixelLoopConstants, device + layout.pixel_bool_constants + 80, 64);
+  put(device::kFetchConstants, device + layout.fetch_constants, 32 * 24);
+  put(device::kVertexConstants, device + layout.vertex_constants, 256 * 16);
+  put(device::kPixelConstants, device + layout.pixel_constants, 256 * 16);
+  put(device::kVertexBoolConstants, device + layout.vertex_bool_constants, 16);
+  put(device::kPixelBoolConstants, device + layout.pixel_bool_constants, 16);
+  put(device::kVertexLoopConstants, device + layout.pixel_bool_constants + 16, 64);
+  put(device::kPixelLoopConstants, device + layout.pixel_bool_constants + 80, 64);
   for (uint32_t g = 0; g < 7; ++g) {
-    std::memcpy(out + kRegisterGroups[g].offset, device + layout.register_groups[g], 4 * kRegisterGroups[g].count);
+    put(kRegisterGroups[g].offset, device + layout.register_groups[g], 4 * kRegisterGroups[g].count);
   }
-  std::memcpy(out + device::kIndexBuffer, device + layout.index_buffer, 4);
-  std::memcpy(out + device::kPixelShader, device + layout.pixel_shader, 4);
-  std::memcpy(out + device::kVertexShader, device + layout.vertex_shader, 4);
+  put(device::kIndexBuffer, device + layout.index_buffer, 4);
+  put(device::kPixelShader, device + layout.pixel_shader, 4);
+  put(device::kVertexShader, device + layout.vertex_shader, 4);
+}
+
+// Ecrit dans `out` (kCanonicalStateSize octets) l'instantane canonique.
+inline void Canonicalize(const DeviceLayout& layout, const uint8_t* device, uint8_t* out) {
+  if (!layout.IsCanonical()) std::memset(out, 0, kCanonicalStateSize);
+  ForEachCanonicalSegment(layout, device, [out](uint32_t at, const uint8_t* source, uint32_t size) { std::memcpy(out + at, source, size); });
 }
 
 }  // namespace xenos

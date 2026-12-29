@@ -73,6 +73,7 @@
 #include "vk_backend.h"
 #include "xd_front.h"
 #include "frame_arena.h"
+#include "state_blocks.h"
 #include "gpu_stream.h"
 #include "nui_commands.h"
 #include "pm4_gpu.h"
@@ -154,7 +155,7 @@ struct PendingConstants {
 // ---- enregistrement de l'image, par peripherique ----
 struct DeferredCall {
   enum class Kind { kDraw, kClear, kResolve, kQueryBegin, kQueryEnd } kind;
-  size_t state;  // decalage de l'ombre dans l'arene de l'image
+  size_t state;  // decalage, dans l'arene de l'image, de la table des blocs de l'ombre (state_blocks.h)
   ng::DrawCall draw;
   ng::ClearCall clear;
   ng::ResolveCall resolve;
@@ -174,9 +175,13 @@ struct DeferredCall {
   TextureCopy textures[ng::DrawCall::kMaxTextureSnapshots];
   uint32_t texture_count = 0;
 };
+using StateRecorder = xd_front::StateRecorder<xenos::kCanonicalStateSize>;
+using StateAssembler = xd_front::StateAssembler<xenos::kCanonicalStateSize>;
+std::atomic<uint64_t> g_recording_serial{0};
 struct Frame {
   std::vector<DeferredCall> calls;
   xd_front::Arena arena;
+  uint64_t serial = ++g_recording_serial;   // un par enregistrement : les blocs d'etat d'un autre sont a recopier
   uint32_t front_buffer = 0;
   uint32_t watch_stamp = 0;   // cachet du surveillant d'ecritures quand le lecteur PM4 a termine l'image (mesure du risque Swap a 1 image)
   bool dump = false;
@@ -212,6 +217,7 @@ struct DeviceRec {
   uint32_t device = 0;
   bool swaps = false;  // a deja appele Swap : peripherique d'affichage
   Frame recording;
+  StateRecorder state;   // dernier etat enregistre : seuls ses blocs changes vont dans l'arene
   InlineDraw inl;
   std::vector<PendingConstants> pending;
   uint8_t gpu_constants[2][256 * 16] = {};   // [0] sommets, [1] pixels : octets invites
@@ -560,19 +566,31 @@ ShaderObject FindShaderObject(uint32_t object) {
   return it == g_objects.end() ? ShaderObject{} : it->second;
 }
 
-size_t SnapshotState(uint8_t* base) {
-  xd_front::Arena& arena = g_cur->recording.arena;
-  const size_t offset = arena.size();
-  arena.resize(offset + xenos::kCanonicalStateSize);
-  uint8_t* state = arena.data() + offset;
-  xenos::Canonicalize(Layout(), base + g_cur->device, state);
+// Etat du peripherique a cet appel (constantes ecrites dans son dos comprises), dans g_cur->state.
+void UpdateState(uint8_t* base) {
+  xd_front::StatePatch patches[2];   // dans l'ordre de l'etat : sommets, puis pixels
   for (int pixel = 0; pixel < 2; ++pixel) {
-    if (g_cur->gpu_first[pixel] >= g_cur->gpu_last[pixel]) continue;
+    const uint32_t first = g_cur->gpu_first[pixel], last = g_cur->gpu_last[pixel];
+    if (first >= last) continue;
     const uint32_t block = pixel ? xenos::device::kPixelConstants : xenos::device::kVertexConstants;
-    std::memcpy(state + block + 16 * g_cur->gpu_first[pixel], g_cur->gpu_constants[pixel] + 16 * g_cur->gpu_first[pixel],
-                16 * (g_cur->gpu_last[pixel] - g_cur->gpu_first[pixel]));
+    patches[pixel] = {block + 16 * first, block + 16 * last, g_cur->gpu_constants[pixel] + 16 * first};
   }
-  return offset;
+  xenos::ForEachCanonicalSegment(Layout(), base + g_cur->device,
+                                 [&](uint32_t at, const uint8_t* source, uint32_t size) { g_cur->state.Write(at, source, size, patches); });
+}
+
+// Instantane pour un appel enregistre : decalage de sa table dans l'arene de l'image.
+size_t SnapshotState(uint8_t* base) {
+  UpdateState(base);
+  return g_cur->state.Commit(g_cur->recording.arena, g_cur->recording.serial);
+}
+
+// Etat contigu d'un instantane de l'enregistrement en cours : le dernier, sinon reconstitue.
+xenos::DeviceState RecordedState(size_t snapshot) {
+  if (snapshot == g_cur->state.last_table()) return {g_cur->state.last()};
+  static StateAssembler assembler;   // sous g_rec_mutex
+  assembler = {};
+  return {assembler.Load(g_cur->recording.arena, snapshot)};
 }
 
 // Predicated tiling: the only tile the current calls are for (SetPredication(D3DPRED_TILE(i)), bits 2i and 2i+1), -1 = all or unknown.
@@ -1233,6 +1251,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
     g_late_exports.push_back(std::move(batch));
     batch = {};
   };
+  StateAssembler assembler;   // l'etat de l'appel, mis a jour bloc par bloc
   for (DeferredCall& call : frame.calls) {
     if (call.kind == DeferredCall::Kind::kQueryBegin) {
       g_renderer->BeginOcclusionQuery(call.query);
@@ -1242,7 +1261,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
       g_renderer->EndOcclusionQuery(call.query, call.query_id);
       continue;
     }
-    const xenos::DeviceState state{frame.arena.data() + call.state};
+    const xenos::DeviceState state{assembler.Load(frame.arena, call.state)};
     std::vector<ExportStream> streams;
     if (call.kind == DeferredCall::Kind::kDraw && call.exports_memory && ExportsEnabled()) streams = ExportStreams(state);
     if (streams != batch.streams) seal();
@@ -1750,7 +1769,7 @@ void RecordDraw(uint8_t* base, ng::DrawCall call, size_t state_offset, uint32_t 
   }
   call.vs_physical = base + RT_LOAD_U32(vs + xd_profile::kShader_physical_ptr);
   call.vs_physical_size = vertex.physical_size;
-  call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{g_cur->recording.arena.data() + state_offset}, call.scissor);
+  call.has_scissor = xenos::EffectiveScissor(RecordedState(state_offset), call.scissor);
   DeferredCall deferred{DeferredCall::Kind::kDraw, state_offset, call, {}, {}};
   xd_front::Arena& arena = g_cur->recording.arena;
   if (call.inline_vertices) {
@@ -1830,7 +1849,7 @@ void TrackVertexShaderLoad(uint8_t* base, uint32_t device, uint32_t vs) {
 // cible) ; RB_COLOR1..3_INFO garde la valeur du dernier SetRenderTarget et ne dit rien. Un appel du noyau = une cible couleur.
 void RecordClear(uint8_t* base, ng::ClearCall call) {
   const size_t snapshot = SnapshotState(base);
-  const uint32_t mask = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(xenos::reg::RB_COLOR_MASK);
+  const uint32_t mask = RecordedState(snapshot).Reg(xenos::reg::RB_COLOR_MASK);
   const uint32_t targets = call.flags & 0xF;
   if (!(targets & 1)) call.flags &= ~0xFu;
   if (call.flags) g_cur->recording.calls.push_back({DeferredCall::Kind::kClear, snapshot, {}, call, {}});
@@ -2019,7 +2038,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         resolve.dest_format = fetch1 & 0x3F;
         if (static const bool audit = std::getenv("DASH_NGPU_AUDIT") != nullptr; audit) {  // destinations autres que le niveau 0 d'une 2D simple
           const uint32_t dimension = (RT_LOAD_U32(tex + 48) >> 9) & 3, max_level = (RT_LOAD_U32(tex + 44) >> 6) & 0xF;
-          const uint32_t base_reg = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);
+          const uint32_t base_reg = RecordedState(snapshot).Reg(0x2319);
           static std::map<std::array<uint32_t, 6>, uint32_t> seen;
           const std::array<uint32_t, 6> what{dimension, fetch1 & 0x3F, max_level, before.r8.u32, before.r9.u32, fetch1 & 0xFFFFF000};
           if ((dimension != 1 || max_level || ((fetch1 >> 10) & 1)) && ++seen[what] == 1 && seen.size() < 200)
@@ -2037,7 +2056,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         const int32_t dx = call.has_dest_point ? call.dest_x - (call.has_rect ? call.rect[0] : 0) : 0;
         const int32_t dy = call.has_dest_point ? call.dest_y - (call.has_rect ? call.rect[1] : 0) : 0;
         if (dx >= 0 && dy >= 0 && (dx || dy) && dx % 32 == 0 && dy % 32 == 0) {
-          const xenos::DeviceState state{g_cur->recording.arena.data() + snapshot};
+          const xenos::DeviceState state = RecordedState(snapshot);
           const uint32_t pitch = ((state.Reg(0x231A) & 0x3FFF) + 31) & ~31u;
           const uint32_t offset = (uint32_t(dy) * pitch + uint32_t(dx) * 32) * g_cur->recording.calls.back().resolve_bpp;
           const uint32_t texture = fetch1 & 0xFFFFF000;
@@ -2050,7 +2069,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         // Tile below the first copied to the top of the texture (Crackdown: two tiles of 1280x484 and 1280x240 into one 1280x484 texture, then
         // one quad per tile): D3D moves RB_COPY_DEST_BASE up by the lines above the tile. Same check on the register.
         if (call.tile > 0 && dx == 0 && dy < 0 && dy % 32 == 0) {
-          const xenos::DeviceState state{g_cur->recording.arena.data() + snapshot};
+          const xenos::DeviceState state = RecordedState(snapshot);
           const uint32_t pitch = ((state.Reg(0x231A) & 0x3FFF) + 31) & ~31u;
           const uint32_t offset = uint32_t(dy) * pitch * g_cur->recording.calls.back().resolve_bpp;
           const uint32_t texture = fetch1 & 0xFFFFF000;
@@ -2062,7 +2081,7 @@ void XdFrontOnCall(uint32_t function, const PPCContext& before, uint32_t result,
         }
       }
       if (!(call.flags & 4)) {
-        g_cur->recording.front_buffer = xenos::DeviceState{g_cur->recording.arena.data() + snapshot}.Reg(0x2319);  // RB_COPY_DEST_BASE
+        g_cur->recording.front_buffer = RecordedState(snapshot).Reg(0x2319);  // RB_COPY_DEST_BASE
       }
       break;
     }
@@ -2231,8 +2250,8 @@ class RecordHost final : public ng::nui::Host {
     call.window_coords_vte = true;   // comme les autres dessins du jeu (RecordDraw)
     call.vs_physical_size = vs.physical_size;
     call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{state}, call.scissor);
-    DeferredCall deferred{DeferredCall::Kind::kDraw, arena.size(), call, {}, {}};
-    arena.insert(arena.end(), state, state + xenos::kCanonicalStateSize);
+    g_cur->state.Write(0, state, xenos::kCanonicalStateSize);
+    DeferredCall deferred{DeferredCall::Kind::kDraw, g_cur->state.Commit(arena, g_cur->recording.serial), call, {}, {}};
     deferred.vs_physical = arena.size();
     arena.insert(arena.end(), vs.physical, vs.physical + vs.physical_size);
     g_cur->recording.calls.push_back(deferred);
@@ -2257,10 +2276,8 @@ void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf,
   FlushPendingConstants(base);
   CloseInlineDraw(base);
   static std::vector<uint8_t> state;   // copie de travail : le tampon y ecrit ses registres
-  const size_t snapshot = SnapshotState(base);
-  xd_front::Arena& arena = g_cur->recording.arena;
-  state.assign(arena.begin() + snapshot, arena.end());
-  arena.resize(snapshot);
+  UpdateState(base);
+  state.assign(g_cur->state.last(), g_cur->state.last() + xenos::kCanonicalStateSize);
   static RecordHost host;
   // Execution tracee (stderr) : DASH_NGPU_NUICMDAT=n, numero de l'execution depuis le lancement.
   static const long trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::atol(e) : -1; }();
@@ -2455,6 +2472,7 @@ bool XdFrontPm4Mode() {
 
 namespace {
 Frame g_pm4_frame;   // fil du processeur de commandes seul
+StateRecorder g_pm4_state;   // meme fil
 uint64_t g_pm4_swaps = 0;
 // Image a journaliser (XD_PM4_LOGSWAP=<n>) ; XD_PM4_LOGSWAP_FILE=<fichier> : des que le fichier existe il est supprime et l'image
 // suivante est journalisee (course atteinte a la main, numero d'image inconnu).
@@ -2467,11 +2485,8 @@ bool Pm4LogThisSwap() {
 // Fichier de registres du GPU -> ombre canonique (octets invites) : groupes de registres, constantes (sommets 0x4000, pixels 0x4400),
 // constantes de fetch (0x4800), booleens (0x4900) et boucles (0x4908). Meme correspondance que Pm4WriteReg (native_gpu/src/front_profile.cpp).
 size_t Pm4Snapshot(const uint32_t* regs) {
-  xd_front::Arena& arena = g_pm4_frame.arena;
-  const size_t offset = arena.size();
-  arena.resize(offset + xenos::kCanonicalStateSize);
-  uint8_t* st = arena.data() + offset;
-  std::memset(st, 0, xenos::kCanonicalStateSize);
+  // Chaque plage ci-dessous est reecrite a chaque appel, le reste du tampon ne l'est jamais : il reste a zero.
+  alignas(16) static uint8_t st[xenos::kCanonicalStateSize];
   const auto put = [&](uint32_t at, uint32_t first_reg, uint32_t count) {
     for (uint32_t k = 0; k < count; ++k) ngpu::PutBe32(st + at + 4 * k, regs[first_reg + k]);
   };
@@ -2483,7 +2498,8 @@ size_t Pm4Snapshot(const uint32_t* regs) {
   put(xenos::device::kPixelBoolConstants, 0x4904, 4);
   put(xenos::device::kVertexLoopConstants, 0x4908, 16);
   put(xenos::device::kPixelLoopConstants, 0x4918, 16);
-  return offset;
+  g_pm4_state.Write(0, st, sizeof st);
+  return g_pm4_state.Commit(g_pm4_frame.arena, g_pm4_frame.serial);
 }
 }  // namespace
 
@@ -2502,11 +2518,11 @@ bool XdFrontPm4RecordQuery(uint32_t key, bool begin, uint64_t id) {
 // Textures d'un dessin PM4 exportant, copiees des la lecture du flux : la barriere qui suit est signalee au jeu avant le rendu de l'image, et
 // il reecrit aussitot la memoire (Trials Fusion : anneau de pages de texture virtuelle, une adresse reprise jusqu'a 5 fois par image ; les pages
 // du cache recevaient le contenu d'autres pages). Petites et sans mips seulement : une copie par dessin.
-static void SnapshotTextures(DeferredCall& deferred, uint32_t slots, xd_front::Arena& arena) {
+static void SnapshotTextures(DeferredCall& deferred, uint32_t slots, const xenos::DeviceState& state, xd_front::Arena& arena) {
   constexpr uint32_t kMaxBytes = 64 * 1024;
   for (uint32_t slot = 0; slot < 20 && deferred.texture_count < ng::DrawCall::kMaxTextureSnapshots; ++slot) {
     if (!((slots >> slot) & 1)) continue;
-    const xenos::TextureFetch t = xenos::DecodeTextureFetch(xenos::DeviceState{arena.data() + deferred.state}, slot);
+    const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
     if (!t.valid || t.dimension != 1 || t.stacked || t.mip_address) continue;
     const uint32_t address = t.address & 0x1FFFFFFF, size = xenos::TextureByteSize(t);
     if (!address || size > kMaxBytes || address + size > 0x20000000 || xenos::GetMipLevels(t).size() != 1) continue;
@@ -2582,7 +2598,7 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
   deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
   deferred.exports_memory = d.exports_memory;
-  if (d.exports_memory) SnapshotTextures(deferred, d.texture_slots, arena);
+  if (d.exports_memory) SnapshotTextures(deferred, d.texture_slots, {g_pm4_state.last()}, arena);
   // Le rendu lit des indices grand boutistes (8in16 ou 8in32 selon leur taille). Un autre echange, ou des indices pris dans le
   // paquet (source 1, dont la memoire est reprise avant le rejeu) : copie dans l'arene, remise dans cet ordre.
   const uint32_t natural = call.indices_32bit ? 2 : 1;

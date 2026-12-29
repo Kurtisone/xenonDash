@@ -429,7 +429,8 @@ class Renderer {
   uint32_t StreamSize(const DrawCall& call, uint32_t address, uint32_t size, uint32_t stride, uint32_t margin = 0);
   struct StreamEnd { uint32_t address = 0; bool shared = false; };
   std::unordered_map<uint32_t, StreamEnd> stream_ends_;  // by end address
-  std::vector<ClearCall> pending_clears_;  // ResolveCall::tiled
+  // ResolveCall::tiled. L'etat de l'appel est copie : il ne reste valable que le temps de Resolve.
+  std::vector<std::pair<ClearCall, std::vector<uint8_t>>> pending_clears_;
   void FlushClears();
   int64_t drawn_vertices_ = -1;  // vertices the current draw can read (StreamSize; -1: not counted yet)
   uint32_t GetSampler(const xenos::TextureFetch& fetch);

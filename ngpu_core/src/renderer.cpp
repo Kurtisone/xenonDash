@@ -10,6 +10,7 @@
 #include <bit>
 #include <optional>
 #include "renderer.h"
+#include "device_layout.h"
 #include "occlusion.h"
 
 #include "stat_clock.h"
@@ -3371,13 +3372,16 @@ void Renderer::Resolve(const ResolveCall& call) {
     clear.flags |= (call.flags & 0x200) ? 0x20 : 0;
     clear.color_target = call.color_target;
     clear.unscaled = call.unscaled;
-    if (call.tiled) pending_clears_.push_back(clear);
+    if (call.tiled) pending_clears_.emplace_back(clear, std::vector<uint8_t>(clear.state.data, clear.state.data + xenos::kCanonicalStateSize));
     else Clear(clear);
   }
 }
 
 void Renderer::FlushClears() {
-  for (const ClearCall& clear : std::exchange(pending_clears_, {})) Clear(clear);
+  for (auto& [clear, state] : std::exchange(pending_clears_, {})) {
+    clear.state.data = state.data();
+    Clear(clear);
+  }
 }
 
 void Renderer::Draw(const DrawCall& call) {
