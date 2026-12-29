@@ -9,7 +9,7 @@ usage: tools/xd [-q] <commande> [options]  (tools/xd help : liste ; tools/xd <co
   cherche   grep des fichiers suivis (hors tiers, généré), groupé par fichier et fonction, lignes coupées
   desasm    code invité d'un module, d'un jeu ou d'un XEX : adresse, sub_X, rôle D3D, nom ou "texte" -> fonction, appelants, assembleur
   attend    attente bornée en un appel : motif dans un journal et/ou fin d'un processus
-  muet      lance une commande quelconque, sortie dans out/xd/*.log, erreurs et fin si échec
+  muet      lance une commande quelconque (ou une ligne de shell entre guillemets), sortie dans out/xd/*.log, erreurs et fin si échec
 
   doctor    ce qui manque dans ce clone pour construire (outils, sous-modules, assets), avec le remède
   status    git, branches, worktrees, empreinte du runtime, disque, processus de test
@@ -127,6 +127,7 @@ def sh_silencieux(cmd, aff, cwd, check, env, bilan=None):
     dossier = os.path.join(RACINE, "out", "xd")
     os.makedirs(dossier, exist_ok=True)
     outil = next((os.path.basename(x) for x in cmd if not x.startswith("-") and x != sys.executable), "python3")
+    outil = re.sub(r"[^\w.-]+", "-", outil)[:40]     # `python3 -c <texte>` : le texte ne tient pas dans un nom de fichier
     base = os.path.join(dossier, f"{outil}-{time.strftime('%Y%m%d-%H%M%S')}")
     debut = time.time()
     for n in range(1, 100):     # deux commandes dans la même seconde : chacune son journal
@@ -560,11 +561,20 @@ def c_muet(a):
     cmd = a.args[1:] if a.args[:1] == ["--"] else a.args
     if not cmd:
         erreur("muet : commande absente")
+    if len(cmd) == 1 and re.search(r"\s", cmd[0]) and not os.path.exists(cmd[0]):   # une ligne de shell entre guillemets
+        cmd = ["bash", "-o", "pipefail", "-c", cmd[0]]
+    elif re.match(r"[A-Za-z_]\w*=", cmd[0]):      # VAR=valeur commande…
+        cmd = ["env", *cmd]
+    elif not shutil.which(cmd[0]):
+        erreur(f"muet : commande introuvable ou non exécutable : {cmd[0]}", 127)
     os.environ["XD_QUIET"] = "1"
     sh(cmd, cwd=os.getcwd(), bilan=a.garde)
 
 
 def c_planche(a):
+    absents = [x for x in a.images if not os.path.isfile(x)]
+    if absents:
+        erreur(f"planche : image introuvable : {' '.join(absents)}")
     sys.path.insert(0, ICI)
     import framecmp
     framecmp.montage(a.images, a.sortie, scale=a.echelle, cols=min(a.colonnes, len(a.images)))

@@ -134,6 +134,22 @@ class Silence(unittest.TestCase):
         r = subprocess.run([sys.executable, "-B", os.path.join(TOOLS, "xd"), "status"], capture_output=True, text=True, env=env)
         self.assertLess(r.stdout.index("== runtime"), r.stdout.index("== disque"))
 
+    def test_formes_de_commande(self):
+        ligne = "echo oups-$((1 + 1)); false | cat; " + ": rien; " * 60       # plus longue qu'un nom de fichier
+        self.assertEqual(self.xd("muet", ligne)[0], 0)
+        rc, s = self.xd("muet", "echo oups-$((1 + 1)); false | cat")
+        self.assertEqual(rc, 1)          # échec du premier maillon du tube
+        self.assertIn("\noups-2\n", s)
+        rc, s = self.xd("muet", "XD_ESSAI=oui", "sh", "-c", "echo $XD_ESSAI; exit 4")
+        self.assertEqual((rc, "\noui\n" in s), (4, True))
+
+    def test_refus_sans_trace(self):
+        for args, code, cause in ((("muet", "commande-absente"), 127, "introuvable"),
+                                  (("planche", "/nonexistent/o.png", "/nonexistent/i.png"), 1, "image introuvable : /nonexistent/i.png")):
+            r = subprocess.run([sys.executable, "-B", os.path.join(TOOLS, "xd"), *args], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stderr.count("\n")), (code, 1), r.stderr)
+            self.assertIn(cause, r.stderr)
+
     def test_lecteur_parti(self):
         r = subprocess.run(f"{sys.executable} -B {TOOLS}/xd lis {TOOLS}/xd:main | head -1", shell=True, capture_output=True, text=True)
         self.assertEqual((r.stdout.count("\n"), r.stderr), (1, ""))
