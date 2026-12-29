@@ -99,6 +99,19 @@ inline simde__m128 simde_mm_vrsqrtefp_ps(simde__m128 value) {
   return simde_mm_load_ps(lanes);
 }
 
+// vmaxfp / vminfp: a NaN operand gives a QNaN, +0 is above -0. SSE returns the second operand in both cases.
+inline simde__m128 ppc_quiet_nan_or(simde__m128 a, simde__m128 b, simde__m128 ordered) {
+  return simde_mm_blendv_ps(ordered, simde_mm_add_ps(a, b), simde_mm_cmpunord_ps(a, b));
+}
+
+inline simde__m128 simde_mm_vmaxfp_ps(simde__m128 a, simde__m128 b) {
+  return ppc_quiet_nan_or(a, b, simde_mm_and_ps(simde_mm_max_ps(a, b), simde_mm_max_ps(b, a)));
+}
+
+inline simde__m128 simde_mm_vminfp_ps(simde__m128 a, simde__m128 b) {
+  return ppc_quiet_nan_or(a, b, simde_mm_or_ps(simde_mm_min_ps(a, b), simde_mm_min_ps(b, a)));
+}
+
 // Overflow becomes the default QNaN, denormal results are flushed to a signed zero.
 inline float ppc_vmsumfp_result(float value) {
   constexpr uint32_t qnan_bits = 0x7FC00000u;

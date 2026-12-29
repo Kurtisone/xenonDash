@@ -112,7 +112,7 @@ bool build_vnmsubfp(BuilderContext& ctx) {
 bool build_vmaxfp(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, simde_mm_max_ps(simde_mm_load_ps({}.f32), "
+      "\tsimde_mm_store_ps({}.f32, runtime::ppc::simde_mm_vmaxfp_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_load_ps({}.f32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;
@@ -121,7 +121,7 @@ bool build_vmaxfp(BuilderContext& ctx) {
 bool build_vminfp(BuilderContext& ctx) {
   ctx.emit_set_flush_mode(true);
   ctx.println(
-      "\tsimde_mm_store_ps({}.f32, simde_mm_min_ps(simde_mm_load_ps({}.f32), "
+      "\tsimde_mm_store_ps({}.f32, runtime::ppc::simde_mm_vminfp_ps(simde_mm_load_ps({}.f32), "
       "simde_mm_load_ps({}.f32)));",
       ctx.v(ctx.insn.operands[0]), ctx.v(ctx.insn.operands[1]), ctx.v(ctx.insn.operands[2]));
   return true;

@@ -195,13 +195,19 @@ u32 NtQueryInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> i
       out_length = sizeof(*info);
       break;
     }
-    default: {
-      // Unsupported, for now.
-      assert_always();
+    case XFileAllocationInformation: {
+      file->entry()->update();
+      auto info = info_ptr.as<X_FILE_ALLOCATION_INFORMATION*>();
+      info->allocation_size = file->entry()->allocation_size();
+      out_length = sizeof(*info);
+      break;
+    }
+    default:
+      // Name, mode, I/O priority: layout or value unknown, no caller seen.
+      RTKRNL_WARN("NtQueryInformationFile: class {} refused", info_class);
       status = X_STATUS_INVALID_PARAMETER;
       out_length = 0;
       break;
-    }
   }
 
   if (io_status_block_ptr) {
@@ -360,9 +366,15 @@ u32 NtSetInformationFile_entry(u32 file_handle, ppc_ptr_t<X_IO_STATUS_BLOCK> io_
       }
       break;
     }
+    case XFileModeInformation:
+    case XFileIoPriorityInformation:
+      // Caching and scheduling hints: nothing to do on the host.
+      out_length = 0;
+      break;
     default:
-      // Unsupported, for now.
-      assert_always();
+      // Hard links, partition mounts: refused as by a file system without them, not reported as done.
+      RTKRNL_WARN("NtSetInformationFile: class {} refused", info_class);
+      result = X_STATUS_INVALID_PARAMETER;
       out_length = 0;
       break;
   }

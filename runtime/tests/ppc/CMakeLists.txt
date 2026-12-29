@@ -39,7 +39,7 @@ add_custom_command(
             --output=${PPC_GEN_DIR}
             --bin-dir=${PPC_BIN_DIR}
             --asm-dir=${CMAKE_CURRENT_SOURCE_DIR}/asm
-    DEPENDS ${TEST_BINS} ${TEST_MAPS} ${ASM_FILES} runtime
+    DEPENDS ${TEST_BINS} ${TEST_MAPS} ${ASM_FILES} runtime_cli
     COMMENT "Generating Catch2 test code with runtime"
     VERBATIM
 )

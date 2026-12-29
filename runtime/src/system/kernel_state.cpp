@@ -884,6 +884,12 @@ object_ref<UserModule> KernelState::LoadUserModule(const std::string_view raw_na
     }
   }
 
+  // Resources of such a module are still readable; its functions are not callable, say so once instead of one line per call.
+  if (call_entry && !wired_recomp && module->is_dll_module() && module->entry_point() && !function_dispatcher_->GetFunction(module->entry_point())) {
+    RTSYS_ERROR("Module '{}' loaded without recompiled code: its functions are not callable", path);
+    call_entry = false;
+  }
+
   {
     auto global_lock = global_critical_region_.Acquire();
     user_modules_.push_back(module);
