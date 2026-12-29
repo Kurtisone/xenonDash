@@ -10,6 +10,7 @@
 //
 // Un jeu qui attend une reponse avant son Swap attend une image jamais confiee : apres kPatience, « visible » ; apres kGiveUp delais de suite,
 // toutes les requetes repondent « visible » aussitot. XD_OCCLUSION=0 : ce mode des le depart (comparaison).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -28,7 +29,16 @@ namespace {
 namespace oq = ngpu_core::occlusion;
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t kDevice = 0, kType = 4, kBuffers = 28, kTiles = 148, kMaxTiles = 30;   // D3DQuery : nature, compteurs par bande, nombre de bandes
+constexpr uint32_t kDevice = 0, kType = 4, kMaxTiles = 30;   // D3DQuery : peripherique, nature
+// D3DQuery : compteurs par bande, nombre de bandes. Deux dispositions selon la XDK :
+//  - 11775 : compteurs a +28, bandes a +148 ; Issue(fin) pose le marqueur dans la ZPass de la fin (+16, +20) ; +24 = fence de la fin ;
+//  - 4802 : compteurs a +24, bandes a +144 ; Issue(debut) pose le marqueur dans les quatre premiers mots (Total, ZFail) de chaque enregistrement,
+//    et GetData lit « pas pret » tant que les quatre le portent.
+struct Layout {
+  uint32_t buffers, tiles;
+  bool begin_marked;
+};
+constexpr Layout kEndMarked{28, 148, false}, kBeginMarked{24, 144, true};
 constexpr uint32_t kOcclusion = 9, kIssueEnd = 1, kIssueBegin = 2;
 constexpr auto kPatience = std::chrono::milliseconds(100);
 constexpr uint32_t kGiveUp = 3;
@@ -39,6 +49,7 @@ uint32_t Physical(uint32_t address) { return (((address >> 20) + 512) & 0x1000) 
 struct Pending {
   uint32_t serial;
   Clock::time_point issued;
+  bool begin_marked;
 };
 std::mutex g_mutex;
 std::unordered_map<uint32_t, Pending> g_pending;   // adresse physique des compteurs -> derniere fin de requete
@@ -51,6 +62,37 @@ bool Off() {
   static const bool off = [] { const char* e = std::getenv("XD_OCCLUSION"); return e && e[0] == '0'; }();
   return off;
 }
+// Disposition 4802 si +24 designe un enregistrement que Issue(debut) a marque (en 11775, +24 est une fence : jamais une adresse physique).
+Layout QueryLayout(uint8_t* base, uint32_t query) {
+  const uint32_t buffer = RT_LOAD_U32(query + kBeginMarked.buffers);
+  if (buffer < 0xA0000000) return kEndMarked;
+  const uint8_t* counters = XdFrontPhysical(Physical(buffer));
+  if (!counters) return kEndMarked;
+  for (uint32_t i = 0; i < 4; ++i) {
+    uint32_t word;
+    std::memcpy(&word, counters + 4 * i, 4);
+    if (word != oq::BigEndian(oq::kNotReady)) return kEndMarked;
+  }
+  return kBeginMarked;
+}
+
+// Compteurs d'une bande a la fin d'une requete 4802 : tout a zero (GetData de 16 octets rend aussi Total, +0/+4) ; seule la derniere bande
+// garde le marqueur pose au debut.
+void ArmBeginMarked(uint8_t* counters, bool last) {
+  const uint32_t from = last ? oq::kEndPassA : 0;
+  std::memset(counters + from, 0, 2 * oq::kRecordBytes - from);
+}
+
+// Reponse dans la derniere bande. En 4802 les jeux peuvent diviser les pixels visibles par Total (halos de Crackdown) ; le moteur ne compte que
+// les echantillons visibles : Total = les memes, au moins 1 (rien de visible -> 0, sinon 1 ; pas de visibilite partielle). Les deux moities de
+// Total sont ecrites d'un coup : leur arrivee publie la reponse.
+void Publish(uint8_t* counters, uint32_t samples, bool begin_marked) {
+  oq::Answer(counters, samples);
+  if (!begin_marked) return;
+  const uint32_t total = oq::LittleEndian(std::clamp(samples, 1u, 0x7FFFFFFFu));
+  std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t*>(counters)).store(total, std::memory_order_release);   // hote petit-boutiste : +4 = 0
+  std::memset(counters + 8, 0, 8);
+}
 }  // namespace
 
 // Apres D3DQuery::Issue (role QueryIssue).
@@ -59,12 +101,18 @@ void XdFrontOnQueryIssued(uint8_t* base, uint32_t query, uint32_t flags) {
   if (!query || RT_LOAD_U32(query + kType) != kOcclusion) return;
   const bool off = Off();
   const uint32_t device = RT_LOAD_U32(query + kDevice);
+  const Layout layout = QueryLayout(base, query);
   if (flags & kIssueBegin) {
+    if (layout.begin_marked) {   // le debut vient de marquer les enregistrements : une reponse en retard ne doit plus l'effacer
+      std::lock_guard<std::mutex> lock(g_mutex);
+      const uint32_t tiles = std::min(RT_LOAD_U32(query + layout.tiles), kMaxTiles);
+      for (uint32_t i = 0; i < tiles; ++i) g_pending.erase(Physical(RT_LOAD_U32(query + layout.buffers + 4 * i)));
+    }
     if (!off) XdFrontRecordQuery(base, device, query, true, 0);
     return;
   }
   if (!(flags & kIssueEnd)) return;
-  const uint32_t tiles = RT_LOAD_U32(query + kTiles);
+  const uint32_t tiles = RT_LOAD_U32(query + layout.tiles);
   if (!tiles || tiles > kMaxTiles) return;
   uint8_t* last = nullptr;
   uint32_t key = 0;
@@ -74,18 +122,21 @@ void XdFrontOnQueryIssued(uint8_t* base, uint32_t query, uint32_t flags) {
     // Sous le verrou : une reponse en retard a la fin precedente du meme objet ne peut plus passer apres le marqueur.
     std::lock_guard<std::mutex> lock(g_mutex);
     for (uint32_t i = 0; i < tiles; ++i) {
-      const uint32_t buffer = RT_LOAD_U32(query + kBuffers + 4 * i);
+      const uint32_t buffer = RT_LOAD_U32(query + layout.buffers + 4 * i);
       uint8_t* counters = buffer ? XdFrontPhysical(Physical(buffer)) : nullptr;
       if (!counters) return;
-      oq::Arm(counters, i + 1 == tiles);
+      if (layout.begin_marked)
+        ArmBeginMarked(counters, i + 1 == tiles);
+      else
+        oq::Arm(counters, i + 1 == tiles);
       last = counters;
       key = Physical(buffer);
     }
     immediate = off || g_immediate;
     if (immediate) {
-      oq::Answer(last, oq::kVisible);
+      Publish(last, oq::kVisible, layout.begin_marked);
     } else {
-      g_pending[key] = {++g_serial, Clock::now()};
+      g_pending[key] = {++g_serial, Clock::now(), layout.begin_marked};
       id = uint64_t(g_serial) << 32 | key;
       first = !g_seen;
       g_seen = true;
@@ -119,7 +170,7 @@ bool XdFrontPm4Query(uint32_t address) {
     if (open != g_open.end()) g_open.erase(open);
     oq::ArmEnd(record);
     if (complete && !g_immediate) {
-      g_pending[address] = {++g_serial, Clock::now()};
+      g_pending[address] = {++g_serial, Clock::now(), false};
       id = uint64_t(g_serial) << 32 | address;
       if (!XdFrontPm4RecordQuery(address + oq::kRecordBytes, false, id)) {
         g_pending.erase(address);
@@ -141,7 +192,7 @@ void XdFrontQueryAnswer(uint64_t id, uint32_t samples) {
   std::lock_guard<std::mutex> lock(g_mutex);
   const auto it = g_pending.find(uint32_t(id));
   if (it == g_pending.end() || it->second.serial != uint32_t(id >> 32)) return;   // relancee depuis, ou deja repondue
-  if (uint8_t* counters = XdFrontPhysical(uint32_t(id))) oq::Answer(counters, samples);
+  if (uint8_t* counters = XdFrontPhysical(uint32_t(id))) Publish(counters, samples, it->second.begin_marked);
   g_wait_ms += std::chrono::duration<double, std::milli>(Clock::now() - it->second.issued).count();
   g_pending.erase(it);
   g_timeouts_in_a_row = 0;
@@ -157,7 +208,7 @@ void XdFrontQueryTimeouts() {
   const uint64_t before = g_timeouts;
   std::erase_if(g_pending, [&](const auto& entry) {
     if (entry.second.issued > limit) return false;
-    if (uint8_t* counters = XdFrontPhysical(entry.first)) oq::Answer(counters, oq::kVisible);
+    if (uint8_t* counters = XdFrontPhysical(entry.first)) Publish(counters, oq::kVisible, entry.second.begin_marked);
     ++g_timeouts;
     return true;
   });

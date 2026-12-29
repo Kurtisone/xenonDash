@@ -193,6 +193,9 @@ WaitSecond = 0x826BA678
 RunCommandBufferSync = 0x826C3750
 SubmitSegment = 0x826BB348   # (peripherique, fin, debut physique, ...) : soumet un segment du tampon de commandes au GPU, compte `pending_segments`
 SetPredication = 0x826BD300   # (peripherique, masque de tuiles 3 << 2i ; 0 = toutes) : SET_BIN_MASK_LO, masque courant en `tile_predicate`
+# D3DQuery::Issue (requete, 1 fin / 2 debut), forme 4802 : compteurs par bande a +24, nombre a +144 ; le debut marque FFFFFEED les 16 premiers
+# octets de chaque enregistrement, lus par GetData (826C0D38 : « pas pret » tant que les quatre mots le portent) ; EVENT_WRITE_ZPD par 826C05C8.
+QueryIssue = 0x826C0B38
 [kinect-4802.relations]
 EndVertices = ["after_end", "BeginVertices"]
 SetVertexShader = ["after", "SetPixelShader"]

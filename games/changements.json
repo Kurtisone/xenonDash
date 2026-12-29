@@ -25,5 +25,8 @@
   "en": "Trials HD: no more mirrored band or offset flames above 1280x720, no more unlit blocks now and then"},
  {"n": 9,
   "fr": "Kinect détecte de nouveau le joueur ; images et stabilité corrigées (textures, exceptions et attentes des jeux)",
-  "en": "Kinect detects the player again; picture and stability fixes (textures, game exceptions and waits)"}
+  "en": "Kinect detects the player again; picture and stability fixes (textures, game exceptions and waits)"},
+ {"n": 10,
+  "fr": "Halos des lumières de Crackdown : le jeu reçoit enfin la réponse de ses tests de visibilité",
+  "en": "Crackdown light halos: the game now gets the answer to its visibility tests"}
 ]
