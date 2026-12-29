@@ -219,6 +219,21 @@ RenderFormat RawVertexFormat(uint32_t format) {
   }
 }
 
+// Element with no exact host format, read as 4 x 32 bits from a stream of its own (vertex_convert.h, Widen). In a rectangle list, every packed
+// format: the 4th vertex is v1 + v2 - v0 on decoded values. 32-bit integers are converted in place, exponent included.
+bool NeedsWideVertex(const xenos::VertexFetchInstruction& fetch, uint32_t usage, bool rects) {
+  using namespace xenos;
+  switch (fetch.format) {
+    case k_32: case k_32_32: case k_32_32_32_32: return usage == 2 && fetch.exp_adjust;
+    case k_32_FLOAT: case k_32_32_FLOAT: case k_32_32_32_FLOAT: case k_32_32_32_32_FLOAT: return fetch.exp_adjust || usage == 2;
+    case k_10_11_11: case k_11_11_10: return true;
+    case k_8_8_8_8: return fetch.exp_adjust || (rects && usage != 2);
+    case k_2_10_10_10: case k_16_16: case k_16_16_16_16: case k_16_16_FLOAT: case k_16_16_16_16_FLOAT:
+      return fetch.exp_adjust || rects || usage == 2;  // BLENDINDICES: the shader input is uint4
+    default: return false;
+  }
+}
+
 RenderFormat VertexFormat(const xenos::VertexFetchInstruction& fetch, uint32_t usage) {
   using namespace xenos;
   const bool s = fetch.is_signed, i = fetch.is_integer;
@@ -236,9 +251,6 @@ RenderFormat VertexFormat(const xenos::VertexFetchInstruction& fetch, uint32_t u
     case k_16_16_16_16:
       return i ? (s ? RenderFormat::R16G16B16A16_SSCALED : RenderFormat::R16G16B16A16_USCALED)
                : (s ? RenderFormat::R16G16B16A16_SNORM : RenderFormat::R16G16B16A16_UNORM);
-    case k_10_11_11:  // no such host format: the buffer is repacked to 2_10_10_10 (see Draw), normalized values only
-    case k_11_11_10:
-      return i ? RenderFormat::UNKNOWN : s ? RenderFormat::A2B10G10R10_SNORM : RenderFormat::A2B10G10R10_UNORM;
     case k_2_10_10_10:
       return i ? (s ? RenderFormat::A2B10G10R10_SSCALED : RenderFormat::A2B10G10R10_USCALED)
                : (s ? RenderFormat::A2B10G10R10_SNORM : RenderFormat::A2B10G10R10_UNORM);
@@ -1196,7 +1208,8 @@ uint32_t Renderer::StreamSize(const DrawCall& call, uint32_t address, uint32_t s
 }
 
 Renderer::GuestRange Renderer::GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout, uint32_t endian, bool plain,
-                                              const std::function<void(uint8_t*)>& convert, bool part) {
+                                              const std::function<void(uint8_t*)>& convert, bool part, uint32_t host_size) {
+  if (!host_size) host_size = size;
   const uint64_t key = XXH3_64bits_withSeed(&address, 4, layout ^ uint64_t(size) << 32);
   BufferLookup& lookup = buffer_lookup_[key & (buffer_lookup_.size() - 1)];
   if (!lookup.buffer || lookup.key != key) lookup = {key, &guest_buffers_[key]};
@@ -1238,7 +1251,7 @@ Renderer::GuestRange Renderer::GetGuestBuffer(uint32_t address, uint32_t size, u
     }
     convert_buffer_.assign(physical_ + address, physical_ + address + size);
     convert(convert_buffer_.data());
-    std::memcpy(data, convert_buffer_.data(), size);
+    std::memcpy(data, convert_buffer_.data(), host_size);
   };
   bool hashed = false;
   if (dirty) {
@@ -1259,15 +1272,15 @@ Renderer::GuestRange Renderer::GetGuestBuffer(uint32_t address, uint32_t size, u
   } else if (!known) {
     ++stats_["buffers"];
     cached.address = address;
-    cached.size = size;
+    cached.size = host_size;
     cached.part = part;
-    guest_buffer_bytes_ += size;
+    guest_buffer_bytes_ += host_size;
     if (watcher_) cached.watch_stamp = watcher_->Watch(address, size);
   }
   static const bool streaming = [] { const char* e = getenv("DASH_NGPU_STREAM"); return !e || e[0] != '0'; }();
   if (streaming && cached.rewrites >= kStreamRewrites && cached.steady_frames < kSteadyFrames) {
     // Rewritten again and again (dynamic vertices, bone palettes): a copy in the frame's upload memory is cheaper than a new buffer.
-    const uint64_t at = Allocate(nullptr, std::max(size, 4u), 16);  // may move to another upload buffer
+    const uint64_t at = Allocate(nullptr, std::max(host_size, 4u), 16);  // may move to another upload buffer
     fill(upload_memory_ + at);
     cached.stream = upload_;
     cached.stream_offset = at;
@@ -1276,12 +1289,12 @@ Renderer::GuestRange Renderer::GetGuestBuffer(uint32_t address, uint32_t size, u
     ++stats_["buffers streamed"];
     return {cached.stream, cached.stream_offset, cached.stream_address};
   }
-  NoteCreated('b', address, size, size);
+  NoteCreated('b', address, size, host_size);
   if (!hashed) cached.content_hash = XXH3_64bits(physical_ + address, size);
   cached.stream_frame = 0;
   cached.steady_frames = 0;
   cached.buffer = device_->createBuffer(
-      RenderBufferDesc::UploadBuffer(std::max(size, 4u), RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
+      RenderBufferDesc::UploadBuffer(std::max(host_size, 4u), RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
   fill(static_cast<uint8_t*>(cached.buffer->map()));
   cached.buffer->unmap();
   return {cached.buffer.get(), 0, 0};
@@ -3535,8 +3548,8 @@ void Renderer::Draw(const DrawCall& call) {
   // 16-bit elements per slot (byte offset, dwords): Xenos keeps the first
   // component in the high half of each dword, so after the 32-bit swap their
   // halves are put back in order.
-  // (VertexLayout::half_swaps; narrowed holds the 10_11_11 elements fed to float
-  // inputs per slot, byte offset and signed, packed the 8_8_8_8 normals.)
+  // (VertexLayout::half_swaps; narrowed holds the 32-bit integers fed to float
+  // inputs per slot, byte offset and conversion, packed the 8_8_8_8 normals.)
   uint32_t lastStride = 0, lastSlot = 0;
   // What the GPU loads is the object's physical part as D3D patched it.
   static const bool traceSkips = getenv("NATIVE_GPU_TRACE_SKIPS") != nullptr;  // debugging
@@ -3554,7 +3567,7 @@ void Renderer::Draw(const DrawCall& call) {
   const size_t microcodeSize = call.vs_physical_size - std::min<size_t>(call.vs_physical_size, vs->microcode_offset);
   size_t fetchesEnd = 0;
   for (const Shader::Element& element : vs->elements) fetchesEnd = std::max<size_t>(fetchesEnd, (element.address + 1) * 12);
-  const uint64_t layoutKey = XXH3_64bits_withSeed(microcode, std::min(fetchesEnd, microcodeSize), call.vs_key);
+  const uint64_t layoutKey = XXH3_64bits_withSeed(microcode, std::min(fetchesEnd, microcodeSize), rects ? ~call.vs_key : call.vs_key);  // NeedsWideVertex
   VertexLayout& vertexLayout = vertex_layouts_[layoutKey];
   const bool freshLayout = !vertexLayout.valid;
   if (freshLayout) vertexLayout = VertexLayout();
@@ -3564,6 +3577,8 @@ void Renderer::Draw(const DrawCall& call) {
   auto& halfSwaps = vertexLayout.half_swaps;
   auto& rectFloats = vertexLayout.rect_floats;   // rectangle lists: float elements per slot, for the 4th vertex
   auto& narrowed = vertexLayout.narrowed;
+  auto& wideElements = vertexLayout.wide;
+  auto& guestStrides = vertexLayout.guest_strides;
   auto& packed = vertexLayout.packed;
   bool& packedNormals = vertexLayout.packed_normals;
   bool& halfNormals = vertexLayout.half_normals;
@@ -3639,11 +3654,19 @@ void Renderer::Draw(const DrawCall& call) {
       lastStride = fetch.stride;
       lastSlot = fetch.fetch_slot;
     }
-    if (fetch.exp_adjust) {
-      ++stats_["vertex exp_adjust " + std::to_string(fetch.exp_adjust) + ": usage " +
-               std::to_string(element.usage) + "." + std::to_string(element.usage_index) + " format " +
-               std::to_string(fetch.format)];
-    }
+    // The container's swizzle picks among the input's components: give each the one the patched fetch writes there.
+    const auto componentChoice = [&](const char* conflict) {
+      const uint32_t patched = xenos::LoadBE32(microcode + at + 4) & 0xFFF;
+      uint32_t choice = ngpu_core::vertex_convert::kIdentityChoice, chosen = 0;
+      for (uint32_t i = 0; i < 4; ++i) {
+        const uint32_t r = (patched >> (3 * i)) & 7, c = (element.dst_swizzle >> (3 * i)) & 7;
+        if (c > 3 || r > 5) continue;
+        if ((chosen >> c & 1) && ((choice >> (3 * c)) & 7) != r) ++stats_[conflict];
+        chosen |= 1u << c;
+        choice = (choice & ~(7u << (3 * c))) | r << (3 * c);
+      }
+      return choice;
+    };
     if (element.indexed) {
       // Read by the shader from memory (xeIndexedVertexFetch): not a vertex input.
       if (((xenos::LoadBE32(microcode + at) >> 12) & 0x3F) != element.dst_register) {
@@ -3651,16 +3674,7 @@ void Renderer::Draw(const DrawCall& call) {
       }
       const uint32_t rank = uint32_t(&element - vs->elements.data());
       if (rank < 32) {
-        // The container's swizzle picks among these components: give each the one the patched fetch writes there.
-        const uint32_t patched = xenos::LoadBE32(microcode + at + 4) & 0xFFF;
-        uint32_t choice = 0 | 1 << 3 | 2 << 6 | 3 << 9, chosen = 0;
-        for (uint32_t i = 0; i < 4; ++i) {
-          const uint32_t r = (patched >> (3 * i)) & 7, c = (element.dst_swizzle >> (3 * i)) & 7;
-          if (c > 3 || r > 5) continue;
-          if ((chosen >> c & 1) && ((choice >> (3 * c)) & 7) != r) ++stats_["indexed vertex fetch: component read two ways"];
-          chosen |= 1u << c;
-          choice = (choice & ~(7u << (3 * c))) | r << (3 * c);
-        }
+        const uint32_t choice = componentChoice("indexed vertex fetch: component read two ways");
         vertexLayout.indexed.push_back({rank, fetch.fetch_slot, fetch.stride, fetch.format, fetch.offset,
                                         uint32_t(fetch.is_signed) | uint32_t(fetch.is_integer) << 1 |
                                             (uint32_t(fetch.exp_adjust) & 0x3F) << 2 | choice << 8});
@@ -3680,7 +3694,13 @@ void Renderer::Draw(const DrawCall& call) {
     // Octets entiers 0..255 (num_format 1) : le shader fait lui-meme * 1/127.5 - 1 (Unreal Engine 3), composante w comprise (signe de la binormale).
     // Ramenes a 0..1 comme les fractions, toutes les normales valaient (-1 -1 -1).
     const bool bytes = raw && fetch.format == xenos::k_8_8_8_8 && fetch.is_integer && !fetch.is_signed;
-    const RenderFormat format = bytes ? RenderFormat::R8G8B8A8_UINT : raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
+    const bool wide = !raw && NeedsWideVertex(fetch, element.usage, rects);
+    if (raw && fetch.exp_adjust) {  // normals are packed as 10_11_11 fractions
+      ++stats_["vertex exp_adjust " + std::to_string(fetch.exp_adjust) + " ignored: usage " + std::to_string(element.usage) + "." +
+               std::to_string(element.usage_index) + " format " + std::to_string(fetch.format)];
+    }
+    const RenderFormat format = wide ? (element.usage == 2 ? RenderFormat::R32G32B32A32_UINT : RenderFormat::R32G32B32A32_FLOAT)
+                                : bytes ? RenderFormat::R8G8B8A8_UINT : raw ? RawVertexFormat(fetch.format) : VertexFormat(fetch, element.usage);
     // Normales d'un autre format : reecrites en 10_11_11 (valeurs normalisees).
     const bool repacked = raw && !bytes && (fetch.format == xenos::k_8_8_8_8 || fetch.format == xenos::k_2_10_10_10 ||
                                             fetch.format == xenos::k_11_11_10 || fetch.format == xenos::k_16_16 || fetch.format == xenos::k_16_16_16_16);
@@ -3698,14 +3718,26 @@ void Renderer::Draw(const DrawCall& call) {
       continue;
     }
     uint32_t slot = 0;
-    while (slot < slotFetch.size() && slotFetch[slot] != fetch.fetch_slot) ++slot;
+    while (slot < slotFetch.size() && (slotFetch[slot] != fetch.fetch_slot || wideElements[slot].empty() == wide)) ++slot;
     if (slot == slotFetch.size()) {
       slotFetch.push_back(fetch.fetch_slot);
-      inputSlots.emplace_back(slot, fetch.stride * 4);
+      guestStrides.push_back(fetch.stride * 4);
+      inputSlots.emplace_back(slot, wide ? 0 : fetch.stride * 4);
       halfSwaps.emplace_back();
       rectFloats.emplace_back();
       narrowed.emplace_back();
       packed.emplace_back();
+      wideElements.emplace_back();
+    }
+    if (wide) {
+      const uint32_t rank = uint32_t(wideElements[slot].size());
+      wideElements[slot].emplace_back(uint32_t(fetch.offset * 4), ngpu_core::vertex_convert::PackConversion(
+                                          fetch, element.usage == 2, componentChoice("wide vertex fetch: component read two ways")));
+      if (guestStrides[slot]) inputSlots[slot].stride = (rank + 1) * 16;
+      if (element.usage != 2) rectFloats[slot].emplace_back(rank * 16, 4);
+      inputElements.emplace_back("", 0, uint32_t(location), format, slot, rank * 16);
+      ++stats_["vertex elements widened: format " + std::to_string(fetch.format)];
+      continue;
     }
     if (repacked) {
       // bit 0 : signe ; bits 1.. : format source
@@ -3713,9 +3745,6 @@ void Renderer::Draw(const DrawCall& call) {
     }
     // narrowed : signe | entier << 1 | format << 2 | exposant << 8 (6 bits), un mot par entree.
     const uint32_t conversion = uint32_t(fetch.is_signed) | uint32_t(fetch.is_integer) << 1 | fetch.format << 2 | (uint32_t(fetch.exp_adjust) & 0x3F) << 8;
-    if (!raw && (fetch.format == xenos::k_10_11_11 || fetch.format == xenos::k_11_11_10)) {
-      convertOnce(narrowed[slot], uint32_t(fetch.offset * 4), conversion);
-    }
     const uint32_t intWords = raw || element.usage == 2              ? 0
                               : fetch.format == xenos::k_32          ? 1
                               : fetch.format == xenos::k_32_32       ? 2
@@ -3773,7 +3802,8 @@ void Renderer::Draw(const DrawCall& call) {
   drawn_vertices_ = -1;
   for (uint32_t slot = 0; slot < slotFetch.size(); ++slot) {
     const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slotFetch[slot]);
-    const uint32_t stride = inputSlots[slot].stride;
+    const uint32_t stride = guestStrides[slot], hostStride = inputSlots[slot].stride;
+    const bool wide = !wideElements[slot].empty();
     if (static const char* vk = getenv("DASH_NGPU_VTXLOG"); vk && call.vs_key == strtoull(vk, nullptr, 16) && fetch.size) {  // diagnostic : mots du flux a chaque dessin du VS (cle hexa)
       static int logged = 0;
       if (logged++ < 200) {
@@ -3811,14 +3841,12 @@ void Renderer::Draw(const DrawCall& call) {
       xenos::SwapEndian(data, size, endian);
       for (const auto& [offset, flags] : narrowed[slot]) {
         const bool is_signed = flags & 1, is_integer = flags & 2;
-        const uint32_t format = (flags >> 2) & 0x3F;
         const int32_t exp_adjust = int32_t(flags << 18) >> 26;
         for (uint32_t vertex = 0; stride && (vertex + 1) * stride <= size; ++vertex) {
           uint8_t* p = data + vertex * stride + offset;
           uint32_t v;
           std::memcpy(&v, p, 4);
-          v = format == xenos::k_10_11_11 || format == xenos::k_11_11_10 ? ngpu_core::vertex_convert::To2101010(v, format, is_signed)
-                                                                        : ngpu_core::vertex_convert::IntToFloat(v, is_signed, is_integer, exp_adjust);
+          v = ngpu_core::vertex_convert::IntToFloat(v, is_signed, is_integer, exp_adjust);
           std::memcpy(p, &v, 4);
         }
       }
@@ -3850,6 +3878,12 @@ void Renderer::Draw(const DrawCall& call) {
         }
       }
     };
+    // The slot's own stream, from guest vertices already in host order.
+    const uint32_t wideBytes = uint32_t(wideElements[slot].size()) * 16;
+    const auto widen = [&](const uint8_t* data, uint32_t size) {
+      wide_buffer_.resize(size_t(ngpu_core::vertex_convert::WideVertices(size, stride)) * wideBytes);
+      ngpu_core::vertex_convert::WidenStream(data, size, stride, wideElements[slot], wide_buffer_.data());
+    };
     if (rects) {
       // Rectangle list: v0, v1, v2 of each rectangle are read from the guest, converted, and a 4th vertex
       // (v1 + v2 - v0 on the float elements, v2 for the others) is appended: 4 vertices per rectangle.
@@ -3865,24 +3899,28 @@ void Renderer::Draw(const DrawCall& call) {
         if ((vertex + 1) * stride <= bytes) std::memcpy(&in[n * stride], source + vertex * stride, stride);
       }
       convert(in.data(), uint32_t(in.size()), call.inline_vertices ? 2 : fetch.endian);
-      std::vector<uint8_t> out(size_t(rectCount) * 4 * stride);
+      if (wide && rectCount) {
+        widen(in.data(), uint32_t(in.size()));
+        in.swap(wide_buffer_);
+      }
+      std::vector<uint8_t> out(size_t(rectCount) * 4 * hostStride);
       for (uint32_t r = 0; r < rectCount; ++r) {
-        const uint8_t* v = in.data() + size_t(r) * 3 * stride;
-        uint8_t* o = out.data() + size_t(r) * 4 * stride;
-        std::memcpy(o, v, size_t(3) * stride);
-        std::memcpy(o + 3 * stride, v + 2 * stride, stride);
+        const uint8_t* v = in.data() + size_t(r) * 3 * hostStride;
+        uint8_t* o = out.data() + size_t(r) * 4 * hostStride;
+        std::memcpy(o, v, size_t(3) * hostStride);
+        std::memcpy(o + 3 * hostStride, v + 2 * hostStride, hostStride);
         for (const auto& [offset, components] : rectFloats.size() > slot ? rectFloats[slot] : std::vector<std::pair<uint32_t, uint32_t>>{}) {
           for (uint32_t c = 0; c < components; ++c) {
             float a, b, d;
             std::memcpy(&a, v + offset + 4 * c, 4);
-            std::memcpy(&b, v + stride + offset + 4 * c, 4);
-            std::memcpy(&d, v + 2 * stride + offset + 4 * c, 4);
+            std::memcpy(&b, v + hostStride + offset + 4 * c, 4);
+            std::memcpy(&d, v + 2 * hostStride + offset + 4 * c, 4);
             const float e = b + d - a;
-            std::memcpy(o + 3 * stride + offset + 4 * c, &e, 4);
+            std::memcpy(o + 3 * hostStride + offset + 4 * c, &e, 4);
           }
         }
       }
-      if (out.empty()) out.resize(stride ? stride : 4);
+      if (out.empty()) out.resize(std::max({hostStride, wideBytes, 16u}));
       const uint64_t at = Allocate(out.data(), out.size(), 16);
       vertexViews.push_back({upload_->at(at), uint32_t(out.size())});
       continue;
@@ -3891,8 +3929,13 @@ void Renderer::Draw(const DrawCall& call) {
       // Inline vertices live in the command buffer: converted every time.
       convert_buffer_.assign(call.inline_vertices, call.inline_vertices + call.inline_size);
       convert(convert_buffer_.data(), call.inline_size, 2);
-      const uint64_t at = Allocate(convert_buffer_.data(), call.inline_size, 16);
-      vertexViews.push_back({upload_->at(at), call.inline_size});
+      if (wide) {
+        widen(convert_buffer_.data(), call.inline_size);
+        convert_buffer_.swap(wide_buffer_);
+      }
+      const uint32_t bytes = uint32_t(convert_buffer_.size());
+      const uint64_t at = Allocate(convert_buffer_.data(), bytes, 16);
+      vertexViews.push_back({upload_->at(at), bytes});
       continue;
     }
     // Guest vertex buffers are converted once and kept until written to.
@@ -3901,15 +3944,23 @@ void Renderer::Draw(const DrawCall& call) {
                                              halfSwaps[slot].size() * sizeof(halfSwaps[slot][0]), stride);
       layout ^= XXH3_64bits(narrowed[slot].data(), narrowed[slot].size() * sizeof(narrowed[slot][0]));
       layout ^= XXH3_64bits_withSeed(packed[slot].data(), packed[slot].size() * sizeof(packed[slot][0]), 1);
+      if (wide) layout ^= XXH3_64bits_withSeed(wideElements[slot].data(), wideElements[slot].size() * sizeof(wideElements[slot][0]), 2);
       vertexLayout.slot_layouts[slot] = layout;
     }
     const uint32_t address = fetch.address & 0x1FFFFFFF;
     const uint32_t size = StreamSize(call, address, fetch.size, stride);
-    const auto fill = [&](uint8_t* data) { convert(data, size, fetch.endian); };
-    const bool plain = narrowed[slot].empty() && packed[slot].empty() && halfSwaps[slot].empty();
+    const uint32_t hostSize = wide && size ? ngpu_core::vertex_convert::WideVertices(size, stride) * wideBytes : size;
+    const auto fill = [&](uint8_t* data) {
+      convert(data, size, fetch.endian);
+      if (!wide || !size) return;
+      widen(data, size);
+      convert_buffer_.swap(wide_buffer_);
+    };
+    const bool plain = !wide && narrowed[slot].empty() && packed[slot].empty() && halfSwaps[slot].empty();
     const GuestRange range =
-        GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, fetch.endian, plain, std::ref(fill), size != fetch.size);
-    vertexViews.push_back({RenderBufferReference(range.buffer, range.offset), size});
+        GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, fetch.endian, plain, std::ref(fill), size != fetch.size,
+                       hostSize);
+    vertexViews.push_back({RenderBufferReference(range.buffer, range.offset), hostSize});
   }
 
   // Textures (resolved ones by address first) and samplers.
@@ -4703,7 +4754,7 @@ void Renderer::Draw(const DrawCall& call) {
   bool interfaceDraw = profile_.IsInterface(call.vs_key);
   // Except what covers the whole screen, like the dimming behind the pause menu.
   if (interfaceDraw && call.inline_vertices && !inputSlots.empty() && call.count <= 6) {
-    const uint32_t stride = inputSlots[0].stride;
+    const uint32_t stride = guestStrides[0];
     float left = FLT_MAX, right = -FLT_MAX;
     for (uint32_t vertex = 0; stride && vertex < call.count && (vertex + 1) * stride <= call.inline_size; ++vertex) {
       const float x = xenos::LoadBEFloat(call.inline_vertices + vertex * stride);

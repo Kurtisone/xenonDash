@@ -421,8 +421,9 @@ class Renderer {
   // Device address of a guest buffer in host order, for the shader to read (computed vertex indices); 0: none.
   uint64_t GuestBufferAddress(uint32_t address, uint32_t size, uint32_t endian, bool part);
   // `plain`: `convert` only swaps bytes, as `endian` says (copied straight to its place).
+  // `host_size` (0: `size`): what `convert` leaves in convert_buffer_.
   GuestRange GetGuestBuffer(uint32_t address, uint32_t size, uint64_t layout, uint32_t endian, bool plain,
-                            const std::function<void(uint8_t*)>& convert, bool part = false);
+                            const std::function<void(uint8_t*)>& convert, bool part = false, uint32_t host_size = 0);
   // Bytes of a vertex stream the draw needs. A fetch constant runs to the end of its buffer: streams packed in one buffer (Crackdown: 5.7 MB
   // shared by every dynamic draw, each at its own offset) all have the same end, and copying each up to there took 768 MB a second.
   // Only buffers seen from several offsets are cut to what the draw can read; the others are copied whole, once for every draw.
@@ -667,7 +668,7 @@ class Renderer {
   bool main_layout_bound_ = false;
   Stats stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size, const uint8_t* memory) const;
-  std::vector<uint8_t> convert_buffer_;
+  std::vector<uint8_t> convert_buffer_, wide_buffer_;
   std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
   float requested_wide_ = 1.0f, render_wide_ = 1.0f;
   uint32_t world_draws_ = 0, world_draws_last_frame_ = 0;
@@ -698,7 +699,10 @@ class Renderer {
     std::vector<plume::RenderInputElement> elements;
     std::vector<plume::RenderInputSlot> slots;
     std::vector<uint32_t> slot_fetch;
+    std::vector<uint32_t> guest_strides;  // bytes
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> half_swaps, narrowed, packed;
+    // Elements without an exact host format (vertex_convert.h, Widen): a slot of their own, 16 bytes each, made from the same guest stream.
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> wide;
     // Float elements per slot (byte offset, components): the 4th vertex of a rectangle list is extrapolated from them.
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> rect_floats;
     std::vector<uint64_t> slot_layouts;

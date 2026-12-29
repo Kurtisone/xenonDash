@@ -138,6 +138,7 @@ struct VertexFetchInstruction {
   uint32_t stride;      // dwords
   int32_t offset;       // dwords
   int32_t exp_adjust;   // the fetched value is scaled by 2^exp_adjust
+  bool no_zero;         // signed_rf_mode_all: signed fractions are (2c + 1) / (2^n - 1)
 };
 
 inline VertexFetchInstruction DecodeVertexFetchInstruction(const uint8_t* instruction) {
@@ -149,6 +150,7 @@ inline VertexFetchInstruction DecodeVertexFetchInstruction(const uint8_t* instru
   result.fetch_slot = ((w0 >> 20) & 0x1F) * 3 + ((w0 >> 25) & 3);
   result.is_signed = (w1 >> 12) & 1;
   result.is_integer = (w1 >> 13) & 1;
+  result.no_zero = (w1 >> 14) & 1;
   result.format = (w1 >> 16) & 0x3F;
   result.is_mini = (w1 >> 30) & 1;
   result.exp_adjust = int32_t(w1 << 2) >> 26;  // bits 24..29, signed
