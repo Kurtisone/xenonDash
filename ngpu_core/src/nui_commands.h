@@ -45,6 +45,8 @@ struct DrawParams {
   uint32_t indices_address = 0, indices_size = 0;
   bool indices32 = false;
   uint32_t color_targets = 1;
+  // Blocs de xenos::kStateBlockSize octets de l'etat ecrits depuis le dessin precedent, ou depuis le debut du tampon.
+  uint64_t changed_blocks = ~uint64_t(0);
 };
 
 class Host {

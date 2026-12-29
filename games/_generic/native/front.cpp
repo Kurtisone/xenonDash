@@ -67,6 +67,7 @@
 #include "xenos_decode.h"
 #include "xd_project.h"
 #include "ngpu.h"
+#include "register_store.h"
 #include "resolve_target.h"
 #include "frame_pace.h"
 #include "shader_cache.h"
@@ -2234,7 +2235,8 @@ class RecordHost final : public ng::nui::Host {
   bool FindShader(bool vertex, uint32_t address, uint32_t dwords, ng::nui::ShaderRef& out) override {
     if (!dwords || dwords > 8192) return false;
     const uint8_t* ucode = Translate(address & 0x1FFFFFFF);
-    const auto [it, fresh] = shaders_.try_emplace(XXH3_64bits(ucode, size_t(dwords) * 4));
+    const uint32_t bytes = dwords * 4;
+    const auto [it, fresh] = shaders_.try_emplace(XXH3_64bits(ucode, bytes));
     Shader& shader = it->second;
     if (fresh || !shader.known) {   // inconnu : le conteneur du jeu a pu etre cree entre-temps
       shader.key = XdFrontShaderKey(ucode, dwords, vertex, &shader.known);
@@ -2245,10 +2247,16 @@ class RecordHost final : public ng::nui::Host {
     if (!shader.known) return false;
     out.key = shader.key;
     if (vertex) {   // partie physique lue par le moteur : constantes litterales (posees par le tampon) puis le microcode charge
-      physical_.assign(shader.offset, 0);
-      physical_.insert(physical_.end(), ucode, ucode + size_t(dwords) * 4);
-      out.physical = physical_.data();
-      out.physical_size = uint32_t(physical_.size());
+      Frame& recording = g_cur->recording;
+      if (shader.serial != recording.serial) {   // une copie par image, commune a ses dessins
+        shader.serial = recording.serial;
+        shader.physical_at = recording.arena.size();
+        recording.arena.resize(shader.physical_at + shader.offset, 0);
+        recording.arena.insert(recording.arena.end(), ucode, ucode + bytes);
+      }
+      physical_at_ = shader.physical_at;
+      out.physical = recording.arena.data() + shader.physical_at;
+      out.physical_size = shader.offset + bytes;
     }
     return true;
   }
@@ -2267,10 +2275,12 @@ class RecordHost final : public ng::nui::Host {
     call.window_coords_vte = true;   // comme les autres dessins du jeu (RecordDraw)
     call.vs_physical_size = vs.physical_size;
     call.has_scissor = xenos::EffectiveScissor(xenos::DeviceState{state}, call.scissor);
-    g_cur->state.Write(0, state, xenos::kCanonicalStateSize);
+    for (uint64_t blocks = p.changed_blocks; blocks; blocks &= blocks - 1) {   // le recepteur part de l'etat remis au tampon
+      const uint32_t at = uint32_t(std::countr_zero(blocks)) * xenos::kStateBlockSize;
+      if (at < xenos::kCanonicalStateSize) g_cur->state.Write(at, state + at, xenos::kStateBlockSize);
+    }
     DeferredCall deferred{DeferredCall::Kind::kDraw, g_cur->state.Commit(arena, g_cur->recording.serial), call, {}, {}};
-    deferred.vs_physical = arena.size();
-    arena.insert(arena.end(), vs.physical, vs.physical + vs.physical_size);
+    deferred.vs_physical = physical_at_;
     g_cur->recording.calls.push_back(deferred);
   }
 
@@ -2281,12 +2291,14 @@ class RecordHost final : public ng::nui::Host {
     bool known = false;
   };
   std::unordered_map<uint64_t, Shader> shaders_;   // empreinte du microcode charge -> cle du cache
-  std::vector<uint8_t> physical_;
+  size_t physical_at_ = 0;   // celle du dernier FindShader(vertex)
 };
 }  // namespace
 
 void XdFrontReplayCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, uint32_t select_hi) {
   if (!g_renderer || !cmdbuf || XdFrontPm4Mode()) return;
+    uint64_t serial = 0;       // enregistrement qui tient deja sa partie physique, a physical_at dans l'arene
+    size_t physical_at = 0;
   std::lock_guard<std::mutex> lock(g_rec_mutex);
   if (!g_recs.count(device)) return;   // peripherique pas encore capture
   g_cur = &Rec(device);

@@ -20,9 +20,11 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include "device_layout.h"
 #include "parallel.h"
+#include "register_store.h"
 #include "stat_clock.h"
 
 namespace native_gpu::nui {
@@ -487,6 +489,7 @@ static bool WriteBackFrom(const CopyInfo& info, std::span<const uint8_t> data, u
 struct Pm4Exec {
   uint32_t cmdbuf = 0;        // adresse du tampon (traces)
   uint8_t* state = nullptr;   // ombre canonique (kCanonicalStateSize octets)
+  uint64_t changed = 0;       // blocs de l'ombre ecrits depuis le dessin precedent (DrawParams::changed_blocks)
   uint64_t mask = ~0ull;      // SET_BIN_MASK_HI:LO
   uint64_t select = ~0ull;    // SET_BIN_SELECT_HI:LO
   uint32_t vs = 0, ps = 0;    // adresses physiques du microcode charge par IM_LOAD
@@ -661,16 +664,9 @@ bool DrawReadsPending(const Pm4Exec& x) {
   return false;
 }
 
-void Pm4WriteReg(uint8_t* st, uint32_t reg, uint32_t v) {
-  uint32_t off = 0;
-  if (reg >= 0x4000 && reg < 0x4400) off = xenos::device::kVertexConstants + 4 * (reg - 0x4000);
-  else if (reg >= 0x4400 && reg < 0x4800) off = xenos::device::kPixelConstants + 4 * (reg - 0x4400);
-  else if (reg >= 0x4800 && reg < 0x48C0) off = xenos::device::kFetchConstants + 4 * (reg - 0x4800);
-  else if (reg >= 0x4900 && reg < 0x4908) off = xenos::device::kVertexBoolConstants + 4 * (reg - 0x4900);  // VS 4 mots puis PS 4 mots
-  else if (reg >= 0x4908 && reg < 0x4928) off = xenos::device::kVertexLoopConstants + 4 * (reg - 0x4908);  // VS 16 puis PS 16
-  else off = xenos::RegisterOffset(reg);
-  if (off) PutBe32(st + off, v);
-}
+static_assert(xenos::kCanonicalStateSize <= 64 * xenos::kStateBlockSize);  // Pm4Exec::changed
+// Registres reg, reg + 1... <- mots gros-boutistes du paquet, sans autre effet.
+void Pm4WriteRegs(Pm4Exec& x, uint32_t reg, const uint8_t* words, uint32_t n) { x.changed |= xenos::StoreRegisters(x.state, reg, words, n); }
 // Registre de base d'un type de constante (SET_CONSTANT, LOAD_ALU_CONSTANT) : 0 ALU, 1 fetch, 2 booleens, 3 boucles, 4 registres.
 uint32_t Pm4ConstBase(uint32_t type) {
   static constexpr uint32_t kBase[5] = {0x4000, 0x4800, 0x4900, 0x4908, 0x2000};
@@ -683,8 +679,9 @@ uint32_t Pm4ConstBase(uint32_t type) {
 // Un dessin a plusieurs flux d'export est suivi d'une plage par flux, separees par des dessins de synchronisation internes
 // (PS 5DA98975 de dashnui : 1E7B0000 + 28000 puis 1D780000 + 30000, la trame profondeur + joueur) : toutes sont recopiees.
 // Mesure DASH_NGPU_DIAG (ligne [ngpu-diag] nui) : temps cumule de FinishExports (soumission + attente GPU) et des recopies.
-void Pm4Reg(Pm4Exec& x, uint32_t reg, uint32_t v) {
-  Pm4WriteReg(x.state, reg, v);
+void Pm4Reg(Pm4Exec& x, uint32_t reg, const uint8_t* word) {
+  Pm4WriteRegs(x, reg, word, 1);
+  const uint32_t v = Be32(word);
   if (reg == 0x0A2F) x.coher_size = v;
   if (reg != 0x0A30 || t_host->records_only()) return;
   Pm4FlushCopies(x);
@@ -969,6 +966,7 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
                  st.Reg(0x2201), st.Reg(0x2205), st.Reg(0x2206), st.Reg(0x2111), st.Reg(0x2112), st.Reg(0x2113), st.Reg(0x2114), st.Reg(0x210D), st.Reg(0x2002));
   }
   const auto d0 = StatClock::now();
+  src.changed_blocks = std::exchange(x.changed, 0);
   t_host->Draw(vs, has_ps ? &ps : nullptr, x.state, src);
   g_costs.draw_ms += StatClock::MsSince(d0);
   if (x.trace_copies && mode == 4) {
@@ -986,15 +984,15 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
   switch (op) {
     case 0x2D: {  // SET_CONSTANT (decalage | type << 16, valeurs)
       const uint32_t ot = A(0), first = Pm4ConstBase((ot >> 16) & 0xFF);
-      if (first)
-        for (uint32_t k = 1; k < n; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k - 1, A(k));
+      if (first && n > 1)
+        Pm4WriteRegs(x, first + (ot & 0x7FF), a + 4, n - 1);
       break;
     }
     case 0x2F: {  // LOAD_ALU_CONSTANT (adresse, decalage | type << 16, taille en mots)
       const uint32_t ot = A(1), first = Pm4ConstBase((ot >> 16) & 0xFF), size = A(2) & 0xFFF;
       const uint8_t* src = t_host->Translate(A(0) & 0x1FFFFFFF);
-      if (first && src)
-        for (uint32_t k = 0; k < size; ++k) Pm4WriteReg(x.state, first + (ot & 0x7FF) + k, Be32(src + 4 * size_t(k)));
+      if (first && src && size)
+        Pm4WriteRegs(x, first + (ot & 0x7FF), src, size);
       break;
     }
     case 0x27: {  // IM_LOAD (adresse | type, debut << 16 | taille)
@@ -1052,14 +1050,20 @@ void Pm4Run(Pm4Exec& x, uint32_t address, uint32_t words, int depth) {
       case 0: {  // ecriture de registres consecutifs (ou d'un seul, bit 15)
         const uint32_t n = ((h >> 16) & 0x3FFF) + 1, reg = h & 0x7FFF;
         const bool one = h & 0x8000;
-        for (uint32_t k = 0; k < n && i + 1 + k < words; ++k) Pm4Reg(x, reg + (one ? 0 : k), W(i + 1 + k));
+        const uint32_t held = std::min(n, words - i - 1);
+        const uint8_t* values = p + 4 * size_t(i + 1);
+        if (one || (reg <= 0x0A30 && reg + held > 0x0A2F)) {  // un seul registre, ou plage de coherence (Pm4Reg) : un par un
+          for (uint32_t k = 0; k < held; ++k) Pm4Reg(x, reg + (one ? 0 : k), values + 4 * size_t(k));
+        } else if (held) {
+          Pm4WriteRegs(x, reg, values, held);
+        }
         i += 1 + n;
         break;
       }
       case 1:  // deux registres
         if (i + 2 < words) {
-          Pm4Reg(x, h & 0x7FF, W(i + 1));
-          Pm4Reg(x, (h >> 11) & 0x7FF, W(i + 2));
+          Pm4Reg(x, h & 0x7FF, p + 4 * size_t(i + 1));
+          Pm4Reg(x, (h >> 11) & 0x7FF, p + 4 * size_t(i + 2));
         }
         i += 3;
         break;
