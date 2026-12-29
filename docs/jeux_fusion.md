@@ -79,7 +79,7 @@ Command-processor events (`NativeCommandSink`, `librtgpu-xenos.so`, ✗ shipped)
 
 ## Game sign-in hand-over (13/12)
 
-`LaunchGame` writes `session.txt` (`HandOverSignIn`; ✓ game side `XamUserLogon` 0; ✗ Dashboard → game end to end). Title settings write: `NotifyTitleLoaded` (`dash_xam_redirect.cpp`) waits XGI entry `81BFBB10`, title heap `sub_818BAFE8`, then `sub_81894848(0x80000002,0,0)` before title imports are released (else title id 0 → `0x65B`). ✓ bench, ✗ Deck.
+`LaunchGame` writes `session.txt` (`HandOverSignIn`; ✓ Deck logs 27/12, game and way back: `[session] lue`, replayed `XamUserLogon` 0 in 273-425 ms; `dash_launch` cvar = no guest thread → hands over nobody). Title settings write: `NotifyTitleLoaded` (`dash_xam_redirect.cpp`) waits XGI entry `81BFBB10`, title heap `sub_818BAFE8`, then `sub_81894848(0x80000002,0,0)` before title imports are released (else title id 0 → `0x65B`). ✓ bench, ✗ Deck.
 
 ## XBLA, D3D-hook path (superseded by PM4)
 
