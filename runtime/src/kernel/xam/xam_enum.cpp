@@ -82,9 +82,33 @@ u32 XamEnumerate_entry(u32 handle, u32 flags, mapped_void buffer, u32 buffer_len
   return result;
 }
 
-u32 XamCreateEnumeratorHandle_entry(u32 unk1, u32 unk2, u32 unk3, u32 unk4, u32 unk5, u32 unk6,
-                                    u32 unk7, u32 unk8) {
-  return X_ERROR_INVALID_PARAMETER;
+// Largest private block accepted; titles' wrappers ask for a few KB.
+constexpr uint32_t kMaxEnumeratorPrivateSize = 1 << 20;
+
+// Lists served by a system app (marketplace, music player...). No such app exists here, so the list is
+// empty and XamEnumerate answers "no more files". Failing the creation instead leaves a title that
+// waits for the answer stuck. The zeroed private block after X_KENUMERATOR belongs to the title: it
+// gets it from XamGetPrivateEnumStructureFromHandle and writes its request there.
+u32 XamCreateEnumeratorHandle_entry(u32 user_index, u32 app_id, u32 open_message, u32 close_message,
+                                    u32 private_size, u32 items_per_enumerate, u32 flags,
+                                    mapped_u32 out_handle) {
+  if (!out_handle || private_size > kMaxEnumeratorPrivateSize) {
+    return X_ERROR_INVALID_PARAMETER;
+  }
+  *out_handle = 0;
+
+  auto e = make_object<XStaticUntypedEnumerator>(RT_KERNEL_STATE(), items_per_enumerate, 0);
+  auto result = e->Initialize(user_index, app_id, open_message, close_message, flags, private_size,
+                              nullptr);
+  if (XFAILED(result)) {
+    e->ReleaseHandle();
+    return result;
+  }
+
+  RTKRNL_DEBUG("XamCreateEnumeratorHandle: app {:02X} message {:08X}, {} private bytes: empty list",
+               uint32_t(app_id), uint32_t(open_message), uint32_t(private_size));
+  *out_handle = e->handle();
+  return X_ERROR_SUCCESS;
 }
 
 u32 XamGetPrivateEnumStructureFromHandle_entry(u32 handle, mapped_u32 out_object_ptr) {

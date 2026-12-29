@@ -71,5 +71,26 @@ TEST_CASE("QueryProtect fails for an unmapped address", "[memory][protect]") {
   CHECK(length == 0);
 }
 
+TEST_CASE("AllocFixed commits inside a reservation and refuses one with a gap",
+          "[memory][protect]") {
+  using runtime::memory::AllocationType;
+  const size_t page = runtime::memory::page_size();
+  void* base = runtime::memory::AllocFixed(nullptr, page * 3, AllocationType::kReserve,
+                                           PageAccess::kReadWrite);
+  REQUIRE(base != nullptr);
+  auto* bytes = static_cast<uint8_t*>(base);
+
+  REQUIRE(runtime::memory::AllocFixed(bytes + page, page, AllocationType::kCommit,
+                                      PageAccess::kReadWrite) == bytes + page);
+  bytes[page] = 1;
+
+  REQUIRE(munmap(bytes + page, page) == 0);
+  CHECK(runtime::memory::AllocFixed(base, page * 3, AllocationType::kCommit,
+                                    PageAccess::kReadWrite) == nullptr);
+
+  munmap(bytes, page);
+  munmap(bytes + page * 2, page);
+}
+
 }  // namespace
 #endif
