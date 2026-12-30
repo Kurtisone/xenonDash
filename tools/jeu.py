@@ -869,7 +869,7 @@ def passes(journal, image):
         if m := re.search(r"\[resolvedump\] .*/(r\d+_\w+)\.ppm moyenne (\S+)", l):
             out.append(("resolution", m[1], m[2]))
             vus = {}
-        elif m := re.search(r"\[drawtex f(\d+) (\d+)\] vs (\w+) ps (\w+) prim (\d+) count (\d+).*?surface (\w+) color_info (\w+) blend (\w+) mask (\w+) "
+        elif m := re.search(r"\[drawtex f(\d+) (\d+)\] (?:tile \d+ )?vs (\w+) ps (\w+) prim (\d+) count (\d+).*?surface (\w+) color_info (\w+) blend (\w+) mask (\w+) "
                             r"depth_info (\w+) depthctl (\w+)", l):
             if image and int(m[1]) != image:
                 continue

@@ -65,7 +65,7 @@ class Journaux(Dossier):
 
 
 class Image(Dossier):
-    DESSIN = ("[drawtex f7 {n}] vs 00000000AAAA0001 ps 00000000BBBB0002 prim 4 count {c} x surface 00020500 color_info 00060000 blend 00010001 "
+    DESSIN = ("[drawtex f7 {n}] tile 0 vs 00000000AAAA0001 ps 00000000BBBB0002 prim 4 count {c} x surface 00020500 color_info 00060000 blend 00010001 "
               "mask 0000000F depth_info 0 depthctl 00000076\n")
 
     def test_passes_reunies(self):
