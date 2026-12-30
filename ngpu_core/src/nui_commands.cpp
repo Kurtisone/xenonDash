@@ -4,6 +4,7 @@
 // DASH_NGPU_NUICMDLOG, DASH_NGPU_NUIDUMP, DASH_NGPU_NUIDRAWREAD, DASH_NGPU_WBCHECK, DASH_NGPU_FLUSHWHY... : docs/kinect.md « Variables ».
 
 #include "nui_commands.h"
+#include "index_rewrite.h"
 
 #include <emmintrin.h>
 
@@ -496,6 +497,7 @@ struct Pm4Exec {
   uint32_t vs_dwords = 0, ps_dwords = 0;
   bool vs_known = false, ps_known = false;  // faux apres IM_LOAD_IMMEDIATE (shader interne du D3D, sans objet)
   uint32_t draws = 0, copies = 0, predicated = 0, unknown_shader = 0, immediate = 0, readback = 0, other_mode = 0;
+  std::vector<uint8_t> reordered_indices;  // Pm4Draw : index convertis du dessin en cours
   bool trace_copies = false;
   uint32_t coher_size = 0, exports = 0, export_bytes = 0;
   bool exported = false;  // exports du dernier dessin (hors shaders internes) termines : ses plages de coherence suivantes sont a recopier
@@ -836,7 +838,7 @@ void Pm4Copy(Pm4Exec& x) {
   }
 }
 
-void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
+void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, uint32_t index_info, bool dma) {
   if (!(x.mask & x.select)) {
     ++x.predicated;
     return;
@@ -883,6 +885,14 @@ void Pm4Draw(Pm4Exec& x, uint32_t initiator, uint32_t index_base, bool dma) {
     src.indices32 = idx32;
     src.indices_address = index_base & 0x1FFFFFFF;
     src.indices_size = count * (idx32 ? 4 : 2);
+    if (const uint32_t order = index_info >> 30; !xenos::UsualIndexOrder(order, idx32)) {
+      static std::atomic<uint32_t> reported{0};  // une ligne par ordre et par largeur
+      if (const uint32_t bit = 1u << (order * 2 + idx32); !(reported.fetch_or(bit) & bit))
+        std::fprintf(stderr, "[pm4] index %u bits demandes dans l'ordre %u : convertis\n", idx32 ? 32 : 16, order);
+      x.reordered_indices.resize(src.indices_size);
+      xenos::CanonicalIndices(t_host->Translate(0), src.indices_address, count, idx32, order, x.reordered_indices.data());
+      src.inline_indices = x.reordered_indices.data();
+    }
   } else {
     ++x.other_mode;  // indices en ligne : absents des tampons de dashnui
     return;
@@ -1007,8 +1017,8 @@ void Pm4Op(Pm4Exec& x, uint32_t op, const uint8_t* a, uint32_t n, int depth) {
       else if (type == 1) x.ps_known = false;
       break;
     }
-    case 0x22: Pm4Draw(x, A(1), A(2), n >= 4); break;  // DRAW_INDX (requete de visibilite, initiateur, [base, taille d'indices])
-    case 0x36: Pm4Draw(x, A(0), 0, false); break;       // DRAW_INDX_2 (initiateur, [indices en ligne])
+    case 0x22: Pm4Draw(x, A(1), A(2), n >= 4 ? A(3) : 0, n >= 4); break;  // DRAW_INDX (requete de visibilite, initiateur, [base, taille d'indices])
+    case 0x36: Pm4Draw(x, A(0), 0, 0, false); break;    // DRAW_INDX_2 (initiateur, [indices en ligne])
     case 0x60: x.mask = (x.mask & ~0xFFFFFFFFull) | A(0); break;                      // SET_BIN_MASK_LO
     case 0x61: x.mask = (x.mask & 0xFFFFFFFFull) | uint64_t(A(0)) << 32; break;       // SET_BIN_MASK_HI
     case 0x62: x.select = (x.select & ~0xFFFFFFFFull) | A(0); break;                  // SET_BIN_SELECT_LO

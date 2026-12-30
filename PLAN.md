@@ -24,7 +24,6 @@ Waiting for a decision (user):
 - Per-game « Mods » entry (asked 29/12): third item of the Game page next to `Play Game` / `Delete Game` (`jeux.md` « Game options »; the X box is full, 3 buttons max), fetching per-title 60 fps / ultrawide / etc. from online sources. Proposed: declarative patches only (address → value, keyed title id + XEX hash), applied to the image before codegen (`?`) → game rebuild; ✗ downloaded code. Source `xenia-canary/game-patches` (TOML): ✗ license stated (fetch on demand, never bundle); Crackdown has no 60 fps / ultrawide there (its 60 fps = C++ hooks + physics fixes, `gitlab.com/pacific-city-recompiled/crackdown-recomp`, BSD-3, same XEX). True 32:9 (wider field of view, per program) = same mechanism.
 - Trials HD: keep track times across launches (local leaderboards)? Lost today = console offline behaviour (`jeux_generique.md`).
 - Trials Fusion frame rate (16-18 swaps/s, GPU): shading rate, real MSAA 4x or lighting at guest resolution → `jeux_fusion.md` « Open ».
-- French UI + English voice commands? → `REPRISE.md` item 4.
 
 ## Network: decentralised Insignia (asked 30/12, not started)
 

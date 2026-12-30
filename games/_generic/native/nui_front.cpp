@@ -184,6 +184,7 @@ class GameNuiHost final : public nui::Host {
     call.base_vertex = p.base_vertex;
     call.indices_address = p.indices_address;
     call.indices_size = p.indices_size;
+    call.inline_indices = p.inline_indices;
     call.indices_32bit = p.indices32;
     call.color_targets = p.color_targets;
     call.honor_vte = true;

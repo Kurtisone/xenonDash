@@ -44,6 +44,8 @@ struct DrawParams {
   uint32_t primitive = 0, count = 0, start = 0, base_vertex = 0;
   uint32_t indices_address = 0, indices_size = 0;
   bool indices32 = false;
+  // Index demandes dans un autre ordre d'octets : convertis (big-endian), a la place de indices_address ; valides pendant Draw.
+  const uint8_t* inline_indices = nullptr;
   uint32_t color_targets = 1;
   // Blocs de xenos::kStateBlockSize octets de l'etat ecrits depuis le dessin precedent, ou depuis le debut du tampon.
   uint64_t changed_blocks = ~uint64_t(0);

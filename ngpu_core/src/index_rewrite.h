@@ -1,9 +1,10 @@
 // Index lists Vulkan cannot draw as the Xenos does: quads, line loops, fans and quad strips cut by a reset index, reset index other than
-// 0xFFFF / 0xFFFFFFFF. Header only (tools/tests/test_index_rewrite.py).
+// 0xFFFF / 0xFFFFFFFF. Also the indices of a PM4 draw asked in another byte order than the usual one. Header only (tools/tests/test_index_rewrite.py).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace xenos {
@@ -54,6 +55,25 @@ inline std::vector<uint32_t> RewriteIndices(uint32_t primitive, const std::vecto
   }
   close();
   return out;
+}
+
+// Byte order of a PM4 index fetch (VGT_DMA_SIZE bits 30-31): 0 none, 1 8in16, 2 8in32, 3 16in32. The renderer reads big-endian indices,
+// which the usual order gives (8in16 for 16 bits, 8in32 for 32 bits).
+inline bool UsualIndexOrder(uint32_t endian, bool wide) { return endian == (wide ? 2u : 1u); }
+
+// Writes to `out` the `count` indices at physical address `address` as the GPU fetches them, stored big-endian. The GPU swaps the 32-bit
+// words of MEMORY (4-byte aligned), not words counted from the first index: a 16-bit range may start on the second half of a word.
+inline void CanonicalIndices(const uint8_t* physical, uint32_t address, uint32_t count, bool wide, uint32_t endian, uint8_t* out) {
+  const uint32_t width = wide ? 4 : 2;
+  address &= ~(width - 1);
+  for (uint32_t i = 0; i < count; ++i, address += width) {
+    uint32_t word;  // as a little-endian host reads it
+    std::memcpy(&word, physical + (address & ~3u), 4);
+    if (endian == 1 || endian == 2) word = (word & 0x00FF00FFu) << 8 | (word & 0xFF00FF00u) >> 8;
+    if (endian == 2 || endian == 3) word = word << 16 | word >> 16;
+    const uint32_t index = wide ? word : (address & 2 ? word >> 16 : word & 0xFFFF);
+    for (uint32_t b = 0; b < width; ++b) *out++ = uint8_t(index >> (8 * (width - 1 - b)));
+  }
 }
 
 }  // namespace xenos
