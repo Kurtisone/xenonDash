@@ -93,8 +93,11 @@ struct Pm4Draw {
   const uint8_t* vs_ucode = nullptr;      // microcode du VS tel que le GPU le charge (octets invites)
   uint32_t vs_dwords = 0;
   bool exports_memory = false;   // VS ou PS ecrit dans eA (memexport)
-  uint32_t texture_slots = 0;    // constantes de fetch de texture lues par le VS et le PS (bit = constante)
 };
 void XdFrontPm4Draw(const Pm4Draw& draw);
 void XdFrontPm4Copy(const uint32_t* regs);   // resolution (RB_MODECONTROL copie)
 void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width, uint32_t height);
+// Avant une ecriture du flux que le jeu attend (barriere) : rend la main quand les dessins qui precedent ont lu leur memoire.
+void XdFrontPm4Signal();
+// Barriere du flux (mot deja dans l'ordre invite) : ecrite dans l'ordre du flux quand les dessins qui precedent ont lu leur memoire, sans attendre ici.
+void XdFrontPm4Fence(uint32_t* target, uint32_t value);

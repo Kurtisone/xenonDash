@@ -4,13 +4,45 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 #include "xenos_decode.h"
 
 namespace ngpu {
+
+// Recopie tardive d'une copie du GPU en memoire invitee, texel de 16 bits par texel de 16 bits. La recopie a une image de retard : ce que le
+// processeur a ecrit depuis que le GPU a lu la memoire est plus recent qu'elle et reste (Trials Fusion : table de pages recopiee en entier par
+// le GPU a chaque image, entrees que le chargeur y ajoute entre-temps).
+class LateStores {
+ public:
+  // `before` : octets que la memoire avait quand le GPU l'a lue. Vrai si la memoire change.
+  bool Store(uint8_t* at, uint32_t address, uint16_t before, uint16_t value) {
+    if (value == before) return false;   // le GPU a recopie le texel tel quel
+    std::atomic_ref<uint16_t> texel(*reinterpret_cast<uint16_t*>(at));
+    uint16_t now = texel.load(std::memory_order_relaxed);
+    if (now == value || (now != before && !Own(own_, address, now) && !Own(previous_, address, now))) return false;
+    if (!texel.compare_exchange_strong(now, value, std::memory_order_relaxed)) return false;
+    own_[address] = value;
+    return true;
+  }
+  // Entre deux images : une copie demandee pendant l'une est recopiee a la fin de la suivante, apres celles de l'image d'avant.
+  void NextFrame() {
+    previous_.swap(own_);
+    own_.clear();
+  }
+
+ private:
+  using Texels = std::unordered_map<uint32_t, uint16_t>;   // texels changes par nos recopies : adresse, octets ecrits
+  static bool Own(const Texels& texels, uint32_t address, uint16_t now) {
+    const auto it = texels.find(address);
+    return it != texels.end() && it->second == now;
+  }
+  Texels own_, previous_;
+};
 
 // Paquets de `words` mots : write(registre, valeur) par mot des paquets de type 0 et 1, packet(opcode, arguments, nombre) par paquet de
 // type 3. Un paquet de type 3 que la fin du tampon coupe n'est pas execute. Renvoie le nombre de paquets.
@@ -121,20 +153,6 @@ inline bool MicrocodeExportsMemory(const uint8_t* ucode, uint32_t dwords) {
     return !exports;
   });
   return exports;
-}
-
-// Constantes de fetch de texture (bit = 0-31) lues par les tfetch du microcode : opcode 1 (bits 0-4), constante aux bits 20-24 du 1er mot.
-inline uint32_t MicrocodeTextureSlots(const uint8_t* ucode, uint32_t dwords) {
-  uint32_t slots = 0;
-  ForEachExecBlock(ucode, dwords, [&](uint32_t address, uint32_t count, uint32_t sequence) {
-    for (uint32_t i = 0; i < count && (address + i + 1) * 3 <= dwords; ++i) {
-      if (!((sequence >> (2 * i)) & 1)) continue;   // ALU
-      const uint32_t w = xenos::LoadBE32(ucode + 12 * size_t(address + i));
-      if ((w & 0x1F) == 1) slots |= 1u << ((w >> 20) & 0x1F);
-    }
-    return true;
-  });
-  return slots;
 }
 
 // Version du shader de sommets que le D3D du jeu charge vraiment, lue dans son tampon de commandes. Il corrige le microcode (vfetch : format,

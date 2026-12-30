@@ -30,6 +30,7 @@
 #include <plume_render_interface.h>
 
 #include "constant_extent.h"
+#include "fetch_filters.h"
 #include "interpolator_link.h"
 #include "profile.h"
 #include "shader_provider.h"
@@ -89,14 +90,9 @@ struct DrawCall {
   bool raw_fetch = false;
   // Predicated tiling: the only tile this draw is for (SetPredication), -1 = all. It then reads what that tile resolved (ResolveCall::tile).
   int32_t tile = -1;
-  // Contents of small textures as they were when the game issued the draw (PM4 front: the draw is rendered later, and the guest may reuse
-  // the memory meanwhile). Read instead of guest memory; an image resolved there keeps priority.
-  struct TextureSnapshot {
-    uint32_t slot = 0;              // fetch constant
-    const uint8_t* data = nullptr;  // TextureByteSize bytes; null = read guest memory
-  };
-  static constexpr uint32_t kMaxTextureSnapshots = 4;
-  TextureSnapshot texture_snapshots[kMaxTextureSnapshots];
+  // The result outlives the frame (memexport: pages copied once into a virtual texture cache): a rewritten texture is uploaded now, never
+  // left for a later frame (upload budget of GetGuestTexture).
+  bool exact_textures = false;
 };
 
 // ClearF(flags, rect, color): flags 0xF color targets, 0x10 depth, 0x20 stencil.
@@ -266,6 +262,11 @@ class Renderer {
   // Memoire invitee reecrite hors du CPU (export memoire, relecture d'une copie) : les liaisons de textures memorisees par fetch
   // constante (bindings_) sont a refaire, le cache des textures invitees reverifiant ensuite ses pages.
   void GuestMemoryWritten() { ++texture_generation_; }
+  // The game was told within the frame that the draws so far are done: it may have written new contents at the addresses they read.
+  void GuestMemoryReused() {
+    ++texture_generation_;
+    pm4_fetch_uploads_.clear();
+  }
   // Copie PM4 reecrite en memoire invitee (format de destination converti sur le CPU) : la texture resolue hote, au format de la
   // cible source, n'est plus celle que les passes suivantes echantillonnent (masque DXT3A_AS_1_1_1_1 de dashnui) ; la memoire fait foi.
   void ForgetResolved(uint32_t address);
@@ -273,6 +274,9 @@ class Renderer {
   // echange) : la texture resolue hote est gardee pour les fetchs 2D de ce format et de cette taille (sans depavage ni conversion
   // a chaque re-ecriture) ; les autres lecteurs (vfetch, 1D, CPU) lisent la memoire. DASH_NGPU_PM4KEEP=0 : ForgetResolved.
   void KeepResolved(uint32_t address, uint32_t guest_format);
+  // Integer k_1_5_5_5 guest texture (a page table) fetched this frame whose base level or mip chain holds `address`: the WriteWatcher stamp
+  // its host image was read from memory at (the oldest one if several fetches read it). False: none.
+  bool IntegerTextureStamp(uint32_t address, uint32_t& stamp) const;
   // Masque DXT3A_AS_1_1_1_1 ecrit en memoire par une copie de dashnui, rouge au bit 0 (voir ExpandDXT3AAs1111).
   // True if GetGuestTexture builds this fetch from resolved host images alone (no guest memory read): a pending PM4 copy it reads
   // need not be written back first. DASH_NGPU_GPURES=0 disables the whole path.
@@ -360,6 +364,7 @@ class Renderer {
     uint32_t color_outputs = 0xF;
     ConstantExtent constants;  // blocs de constantes lus
     std::vector<ngpu_core::Interpolator> interpolators;  // table of the container (interpolator_link.h)
+    ngpu_core::FetchFilters filters;  // per fetch constant, what its tfetch force (fetch_filters.h)
   };
   struct Texture {
     float scale = 1.0f;  // host pixels per guest pixel, vertically
@@ -381,8 +386,8 @@ class Renderer {
     bool linear_stored = false;     // copy of an 8_8_8_8_GAMMA target: linear values where the hardware has the gamma curve
     uint32_t pm4_guest_format = 0;  // resolved textures kept by KeepResolved: the guest texture format they stand for (0: any fetch)
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
-    bool from_snapshot = false;  // guest textures: contents from a DrawCall::texture_snapshots, not from guest memory
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's
+    uint32_t table_base = 0, table_mips = 0, table_bytes = 0;  // integer k_1_5_5_5 guest textures (IntegerTextureStamp)
     uint64_t upload_frame = 0;   // guest textures: frame of the last re-upload (0: never re-uploaded)
     uint64_t last_used = 0;      // guest textures: frame of the last fetch (TrimGuestCaches)
     uint64_t guest_bytes = 0;    // and the size they are counted for
@@ -413,8 +418,8 @@ class Renderer {
   Shader* GetShader(uint64_t key);
   // The pixel shader as linked with this vertex shader: its own, or a copy reading other locations (interpolator_link.h).
   const plume::RenderShader* LinkedPixelShader(const Shader& vs, uint64_t vs_key, const Shader& ps, uint64_t ps_key, const xenos::DeviceState& state);
-  // snapshot: contents of the texture (single level) to use instead of guest memory (DrawCall::texture_snapshots).
-  Texture* GetGuestTexture(const xenos::TextureFetch& fetch, const uint8_t* snapshot = nullptr);
+  // exact_contents: DrawCall::exact_textures.
+  Texture* GetGuestTexture(const xenos::TextureFetch& fetch, bool exact_contents = false);
   void RetireGuest(Texture& guest);
   // Stacked 2D fetch whose layers are all fully rewritten resolved images of the equivalent format: those images (layers in order).
   bool ResolvedLayers(const xenos::TextureFetch& t, std::vector<Texture*>& layers);
@@ -423,6 +428,9 @@ class Renderer {
   // en bande (512x32) : couche z = colonnes 32 z.. de l'image resolue.
   Texture* ResolvedStrip(const xenos::TextureFetch& t);
   Texture* GuestFromResolvedStrip(const xenos::TextureFetch& t, Texture& guest, Texture& strip);
+  // PM4 image resolved wider or taller than the texture read from it (EDRAM copy padded to 32 texels): its top-left corner, cut on the GPU.
+  Texture* ResolvedCrop(const xenos::TextureFetch& t);
+  Texture* GuestFromResolvedCrop(const xenos::TextureFetch& t, Texture& guest, Texture& source);
   // dashnui mask (k_DXT3A_AS_1_1_1_1) or k_8 fetch whose memory is a fully rewritten resolved 8_8_8_8 image: that image, and the
   // host format and resolve shader mode that make the texture the memory copy would give.
   Texture* ResolvedPass(const xenos::TextureFetch& t, plume::RenderFormat& format, uint32_t& mode, float& scale);
@@ -674,6 +682,7 @@ class Renderer {
   std::map<std::tuple<uint64_t, uint16_t, std::array<uint8_t, 16>>, std::unique_ptr<plume::RenderShader>> linked_shaders_;  // key, flat, link
   std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_map<uint64_t, Texture> guest_textures_;
+  std::vector<uint64_t> integer_tables_;  // keys in guest_textures_ of the integer k_1_5_5_5 textures
   std::unordered_map<uint64_t, Texture> composites_;  // ComposeResolved
   std::unordered_map<uint64_t, uint32_t> sampler_indices_;
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers_;
@@ -711,7 +720,7 @@ class Renderer {
   Texture edram_cleared_;
   bool main_layout_bound_ = false;
   Stats stats_;
-  uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size, const uint8_t* memory) const;
+  uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
   std::vector<uint8_t> convert_buffer_, wide_buffer_;
   std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
   float requested_wide_ = 1.0f, render_wide_ = 1.0f;
@@ -778,6 +787,7 @@ class Renderer {
     uint32_t generation = 0;
     uint8_t fetch[24] = {};
     int32_t tile = -1;
+    uint16_t filters = 0;
     uint32_t texture_2d = 0, texture_3d = 0, texture_cube = 0, sampler = 0;
   };
   std::array<SlotBinding, 1024> bindings_;

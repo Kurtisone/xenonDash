@@ -169,6 +169,12 @@ class CommandProcessor {
 
   virtual void MakeCoherent();
   virtual void PrepareForWait();
+  // The stream is about to tell the guest where the GPU is (fence, memory write, scratch register, interrupt): from
+  // then on the guest may reuse the memory of everything before. The console only gets there once that work is done.
+  virtual void OnGuestSignal() {}
+  // Fence of EVENT_WRITE_SHD: `value`, in guest byte order, at physical `address`. An implementation may store it
+  // later, in stream order, instead of holding the stream until the work before it is done.
+  virtual void WriteFence(uint32_t address, uint32_t value);
   virtual void ReturnFromWait();
 
   uint32_t ExecutePrimaryBuffer(uint32_t start_index, uint32_t end_index);

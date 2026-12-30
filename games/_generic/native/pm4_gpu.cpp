@@ -56,6 +56,10 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
   bool SetupContext() override { return true; }
   void ShutdownContext() override {}
 
+  // Le jeu ne doit apprendre l'avancement du GPU qu'une fois ses dessins lus en memoire.
+  void OnGuestSignal() override { XdFrontPm4Signal(); }
+  void WriteFence(uint32_t address, uint32_t value) override { XdFrontPm4Fence(memory_->TranslatePhysical<uint32_t*>(address), value); }
+
   // Aucun objet shader : le rendu retrouve le sien par la cle du microcode.
   rg::Shader* LoadShader(rg::xenos::ShaderType shader_type, uint32_t guest_address, const uint32_t* host_address, uint32_t dwords) override {
     const uint32_t type = uint32_t(shader_type);
@@ -72,7 +76,6 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     sh.immediate = immediate;
     sh.key = XdFrontShaderKey(sh.ucode.data(), dwords, type == 0, &sh.known);
     sh.exports = MicrocodeExportsMemory(sh.ucode.data(), dwords);
-    sh.texture_slots = MicrocodeTextureSlots(sh.ucode.data(), dwords);
     const uint32_t cf_end = MicrocodeEnd(sh.ucode.data(), dwords);
     const bool coherent = cf_end * 3 <= dwords;
     if (static const bool fetch_ops = std::getenv("XD_FETCHOPS") != nullptr; fetch_ops) LogFetchOps(sh, type, dwords);
@@ -116,7 +119,6 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     d.vs_ucode = vs.ucode.data();
     d.vs_dwords = uint32_t(vs.ucode.size() / 4);
     d.exports_memory = vs.exports || ps.exports;
-    d.texture_slots = vs.texture_slots | ps.texture_slots;
     XdFrontPm4Draw(d);
     ++draws_;
     if (vs.known && (mode != 4 || ps.known)) ++draws_complete_;
@@ -168,7 +170,6 @@ class NativeCommandProcessor final : public rg::CommandProcessor {
     std::vector<uint8_t> ucode;
     uint64_t key = 0;
     bool known = false, immediate = false, exports = false;
-    uint32_t texture_slots = 0;   // constantes de fetch de texture lues
   };
 
   // Diagnostic XD_FETCHOPS : opcodes de fetch (VS et PS) au dela de TextureFetch / VertexFetch.

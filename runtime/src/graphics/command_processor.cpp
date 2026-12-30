@@ -462,6 +462,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
       // Enabled - write to address.
       uint32_t scratch_addr = regs.values[XE_GPU_REG_SCRATCH_ADDR];
       uint32_t mem_addr = scratch_addr + (scratch_reg * 4);
+      OnGuestSignal();
       memory::store_and_swap<uint32_t>(memory_->TranslatePhysical(mem_addr), value);
     }
   } else {
@@ -662,6 +663,11 @@ void CommandProcessor::WriteLoopRangeFromMem(uint32_t start_index, uint32_t* bas
 void CommandProcessor::WriteREGISTERSRangeFromMem(uint32_t start_index, uint32_t* base,
                                                   uint32_t num_registers) {
   WriteRegistersFromMem(start_index + 0x2000, base, num_registers);
+}
+
+void CommandProcessor::WriteFence(uint32_t address, uint32_t value) {
+  OnGuestSignal();
+  memory::store(memory_->TranslatePhysical(address), value);
 }
 
 void CommandProcessor::MakeCoherent() {
@@ -1075,6 +1081,7 @@ bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader, 
 
   // generate interrupt from the command stream
   uint32_t cpu_mask = reader->ReadAndSwap<uint32_t>();
+  OnGuestSignal();
   for (int n = 0; n < 6; n++) {
     if (cpu_mask & (1 << n)) {
       if (graphics_system_) {
@@ -1375,6 +1382,7 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
   auto endianness = static_cast<xenos::Endian>(mem_addr & 0x3);
   mem_addr &= ~0x3;
   reg_val = GpuSwap(reg_val, endianness);
+  OnGuestSignal();
   memory::store(memory_->TranslatePhysical(mem_addr), reg_val);
 
   return true;
@@ -1383,6 +1391,7 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
 bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader, uint32_t packet,
                                                     uint32_t count) {
   uint32_t write_addr = reader->ReadAndSwap<uint32_t>();
+  OnGuestSignal();
   for (uint32_t i = 0; i < count - 1; i++) {
     uint32_t write_data = reader->ReadAndSwap<uint32_t>();
 
@@ -1450,6 +1459,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
       auto endianness = static_cast<xenos::Endian>(write_reg_addr & 0x3);
       write_reg_addr &= ~0x3;
       write_data = GpuSwap(write_data, endianness);
+      OnGuestSignal();
       memory::store(memory_->TranslatePhysical(write_reg_addr), write_data);
     } else {
       // Register.
@@ -1494,8 +1504,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
   }
   auto endianness = static_cast<xenos::Endian>(address & 0x3);
   address &= ~0x3;
-  data_value = GpuSwap(data_value, endianness);
-  memory::store(memory_->TranslatePhysical(address), data_value);
+  WriteFence(address, GpuSwap(data_value, endianness));
   return true;
 }
 

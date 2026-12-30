@@ -171,11 +171,6 @@ struct DeferredCall {
   uint32_t query = 0;             // requete d'occlusion : objet D3DQuery
   uint64_t query_id = 0;          // ... et reponse attendue (query_front.cpp)
   bool late_exports = false;      // ... par le D3D : resultats recopies en memoire invitee a l'image suivante (RenderDeferredCalls)
-  // Contenu des petites textures d'un dessin PM4 exportant (SnapshotTextures) : adresse, taille, decalage dans l'arene et horloge des
-  // ecritures de l'hote quand il a ete copie (g_host_writes).
-  struct TextureCopy { uint32_t slot, address, size; size_t at; uint32_t clock; };
-  TextureCopy textures[ng::DrawCall::kMaxTextureSnapshots];
-  uint32_t texture_count = 0;
 };
 using StateRecorder = xd_front::StateRecorder<xenos::kCanonicalStateSize>;
 using StateAssembler = xd_front::StateAssembler<xenos::kCanonicalStateSize>;
@@ -188,6 +183,10 @@ struct Frame {
   uint32_t watch_stamp = 0;   // cachet du surveillant d'ecritures quand le lecteur PM4 a termine l'image (mesure du risque Swap a 1 image)
   bool dump = false;
   bool tiled = false;         // BeginTiling de plusieurs tuiles vu dans l'image (ResolveCall::tiled)
+  // Flux PM4 : image confiee en morceaux (Pm4HandOver). `ticket` : numero du morceau, rendu au lecteur du flux quand la memoire du jeu est lue.
+  uint64_t ticket = 0;
+  bool part = false;          // la suite de l'image arrive
+  bool after_fence = false;   // le jeu a pu reecrire sa memoire depuis le morceau precedent
   // Travail des peripheriques qui ne presentent pas (NUI) enregistre depuis le Swap precedent : rendu avant l'image, dans l'ordre.
   std::vector<Frame> before;
 };
@@ -363,23 +362,8 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
   std::array<std::atomic<uint32_t>, kPages / 64> blocks_{};
 };
 std::unique_ptr<PhysicalWriteWatcher> g_watcher;
-// Memoire invitee ecrite par le rendu (exports, copies de resolutions) : horloge, et sa valeur a la derniere ecriture de chaque page de 4 Kio.
-struct HostWrites {
-  std::atomic<uint32_t> clock{0};
-  std::atomic<uint32_t> pages[0x20000000 >> 12];
-  void Note(uint32_t address, uint32_t size) {
-    const uint32_t now = ++clock, first = (address & 0x1FFFFFFF) >> 12;
-    for (uint32_t p = first, last = std::min<uint32_t>(((address & 0x1FFFFFFF) + size - 1) >> 12, 0x1FFFF); size && p <= last; ++p) pages[p] = now;
-  }
-  bool Since(uint32_t address, uint32_t size, uint32_t since) const {
-    for (uint32_t p = address >> 12, last = std::min<uint32_t>((address + size - 1) >> 12, 0x1FFFF); p <= last; ++p)
-      if (int32_t(pages[p] - since) > 0) return true;
-    return false;
-  }
-} g_host_writes;
-// A appeler apres l'ecriture.
+// Memoire invitee ecrite par le rendu (exports, copies de resolutions) ; a appeler apres l'ecriture.
 void HostWrote(uint32_t address, uint32_t size) {
-  g_host_writes.Note(address, size);
   if (g_watcher) g_watcher->Written(address, size);
 }
 
@@ -749,12 +733,15 @@ struct PendingReadback {
   uint64_t serial;   // image de rendu qui a enregistre la copie
   uint32_t number = 0;   // RB_COPY_DEST_INFO.copy_dest_number : 0 fraction non signee (mise a l'echelle), 2 entier non signe (octet repris tel quel)
   bool d3d = false;      // jeu D3D : texels de l'hote deja dans la disposition de la texture (Resolve), seul le boutisme change
-  std::vector<uint8_t> before = {};   // d3d : octets invites de la destination quand la copie a ete demandee (GuestTexels)
+  std::vector<uint8_t> before = {};   // d3d, table de pages : octets invites de la destination quand la copie a ete demandee (GuestTexels)
+  std::vector<uint32_t> stale_pages = {};   // table de pages : pages ecrites entre l'envoi de la table au GPU et la copie (triees)
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
+ngpu::LateStores g_table_stores;                   // recopies de la table de pages
 uint64_t g_readback_serial = 0;
 
 int Rb16Mode();
+std::vector<uint8_t> GuestTexels(const PendingReadback& p);
 
 void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& state) {
   if (static const bool log = std::getenv("XD_PM4_READBACK_LOG") != nullptr; log) {   // diagnostic : toutes les formes de petits resolves (une ligne par forme)
@@ -786,15 +773,30 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
   // aplat). Mesure 21/12 avec setTexLOD (xenosrecomp 0017) et copy_dest_number 2 : 35968 entrees non nulles sur 4194304 au lieu de 0-19, albedo
   // du terrain visible. Cout : la texture 2048x2048 est renvoyee en entier a chaque image.
   static const bool page_table = [] { const char* e = std::getenv("XD_PM4_PAGETABLE"); return !(e && e[0] == '0'); }();
-  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && !(dest_format == 3 && page_table) && !(dest_format == 25 && Rb16Mode() != 0))) return;
+  if (!dest || !pitch || !height || (dest_format != 6 && dest_format != 2 && dest_format != 30 && !(dest_format == 3 && page_table) && !(dest_format == 25 && Rb16Mode() != 0))) return;
   const uint32_t texels = call.resolve.has_rect ? uint32_t(call.resolve.rect[2] - call.resolve.rect[0]) * uint32_t(call.resolve.rect[3] - call.resolve.rect[1]) : pitch * height;
   if (texels > max_texels && std::find(wanted.begin(), wanted.end(), dest) == wanted.end()) return;
   PendingReadback pending{{}, dest, dest_format, info & 7, pitch, height, bool((info >> 24) & 1),
                            call.resolve.has_rect ? uint32_t(call.resolve.rect[2]) : 0u, call.resolve.has_rect ? uint32_t(call.resolve.rect[3]) : 0u, g_readback_serial, (info >> 13) & 7};
   if (!g_renderer->QueueResolvedRead(dest, pending.read)) return;
+  // k_16_FLOAT : luminance adaptee de Trials Fusion, relue par le processeur pour l'exposition du composite (image hote R16G16F, composante R).
+  const bool half_pair = pending.read.format == plume::RenderFormat::R16G16_FLOAT;
   if (pending.read.bytes_per_pixel != 4 ||
-      (pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (pending.read.format == plume::RenderFormat::R16G16_FLOAT || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
+      (dest_format == 30 ? !half_pair
+                         : pending.read.format != plume::RenderFormat::R8G8B8A8_UNORM && !(dest_format == 25 && (half_pair || pending.read.format == plume::RenderFormat::R16G16_UNORM))))
     return;   // tampon deja cree, simplement ignore
+  // Table de pages : le GPU la recopie en partant de ce qu'il en a lu a l'envoi de la texture. Memoire relevee AVANT le test du surveillant :
+  // une page intacte depuis l'envoi donne ce que le GPU a lu ; une page ecrite depuis n'est pas recopiee (le jeu refait la copie a l'image
+  // suivante). XD_PM4_TABLE_MERGE=0 : tout texel recopie, sans condition.
+  static const bool merge = [] { const char* e = std::getenv("XD_PM4_TABLE_MERGE"); return !(e && e[0] == '0'); }();
+  uint32_t stamp = 0;
+  if (dest_format == 3 && merge && g_watcher && g_renderer->IntegerTextureStamp(dest, stamp)) {
+    pending.before = GuestTexels(pending);
+    const uint32_t rows = pending.region_h ? std::min(pending.region_h, height) : height;
+    const uint32_t span = ((pitch + 31) & ~31u) * ((rows + 31) & ~31u) * 2;
+    for (uint32_t page = dest; page < dest + span; page += 4096)
+      if (g_watcher->Dirty(page, 4096, stamp)) pending.stale_pages.push_back(page);
+  }
   g_pending_readbacks.push_back(std::move(pending));
 }
 
@@ -816,7 +818,7 @@ bool SameTexels(uint32_t guest_format, plume::RenderFormat host) {
 // Octets que la recopie de `p` remplacera. La recopie a une image de retard : si le jeu les a changes entre-temps, la zone est a lui (reecrite
 // ou reattribuee). Compares eux-memes : le surveillant d'ecritures travaille par page, un voisin suffirait a annuler la recopie.
 std::vector<uint8_t> GuestTexels(const PendingReadback& p) {
-  const uint32_t bpp = p.read.bytes_per_pixel, scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f);
+  const uint32_t bpp = p.dest_format == 3 ? 2 : p.read.bytes_per_pixel, scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f);
   const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
   const uint8_t* mem = g_memory->TranslatePhysical(p.dest);
   std::vector<uint8_t> out;
@@ -982,6 +984,9 @@ void FlushResolveReadbacks() {
     ReadTrapDisarm();
     const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f), w = p.read.width, h = p.read.height;
     uint32_t written_lo = ~0u, written_hi = 0;   // octets ecrits (k_1_5_5_5) : signales au surveillant, la texture qui les lit est a renvoyer
+    std::set<uint32_t> written_pages;            // et, table de pages : seulement les pages ou un texel change
+    size_t texel_index = 0;
+    uint32_t kept = 0;   // texels que le processeur a ecrits entre-temps
     const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
     for (uint32_t y = 0; y < limit_y && y * scale_y < h; ++y)
       for (uint32_t x = 0; x < limit_x && x * scale_x < w; ++x) {
@@ -1037,6 +1042,12 @@ void FlushResolveReadbacks() {
           std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
           continue;
         }
+        if (p.dest_format == 30) {   // k_16_FLOAT
+          uint8_t pixel[2] = {src[0], src[1]};
+          xenos::SwapEndian(pixel, 2, p.endian);
+          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1), pixel, 2);
+          continue;
+        }
         if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
           // copy_dest_number 2 (entier non signe) : l'octet de la cible 8_8_8_8 est la valeur du champ (saturee a 31, alpha a 1), pas une fraction.
           // La table de pages de Trials Fusion se met a jour en lecture-modification-ecriture : le shader recopie les champs bruts 0..31 de la
@@ -1055,6 +1066,16 @@ void FlushResolveReadbacks() {
           uint8_t pixel[2] = {uint8_t(bits & 0xFF), uint8_t(bits >> 8)};   // ordre hote, puis boutisme de la destination
           xenos::SwapEndian(pixel, 2, p.endian);
           const uint32_t offset = xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1);
+          if (!p.before.empty()) {
+            uint16_t before, value;
+            std::memcpy(&before, &p.before[2 * texel_index++], 2);
+            std::memcpy(&value, pixel, 2);
+            const uint32_t page = (p.dest + offset) & ~4095u;
+            if (std::binary_search(p.stale_pages.begin(), p.stale_pages.end(), page)) continue;
+            if (g_table_stores.Store(mem + offset, p.dest + offset, before, value)) written_pages.insert(page);
+            else kept += std::memcmp(mem + offset, &value, 2) != 0;
+            continue;
+          }
           std::memcpy(mem + offset, pixel, 2);
           written_lo = std::min(written_lo, offset);
           written_hi = std::max(written_hi, offset + 2);
@@ -1069,16 +1090,18 @@ void FlushResolveReadbacks() {
     p.read.buffer->unmap();
     for (PendingReadback* q : later) q->before = GuestTexels(*q);
     if (written_hi > written_lo) HostWrote(p.dest + written_lo, written_hi - written_lo);
+    for (const uint32_t page : written_pages) HostWrote(page, 4096);
     if (p.dest_format == 3) {
       static std::atomic<uint64_t> table_writes{0};
       static const bool trace_table = std::getenv("XD_PM4_TABLELOG") != nullptr;   // diagnostic : copies k_1_5_5_5 ecrites en memoire invitee
-      if (trace_table && ++table_writes <= 300) RTLOG_INFO("[pagetable] copie {:08X} pitch {} region {}x{} octets {:X}..{:X} image {}", p.dest, p.pitch, p.region_w, p.region_h, written_lo, written_hi, p.serial);
+      if (trace_table && ++table_writes <= 300) RTLOG_INFO("[pagetable] copie {:08X} pitch {} region {}x{} octets {:X}..{:X} image {} ; {} pages changees, {} pages ecrites avant la copie, {} texels gardes au processeur", p.dest, p.pitch, p.region_w, p.region_h, written_lo, written_hi, p.serial, written_pages.size(), p.stale_pages.size(), kept);
       else if (!trace_table) ++table_writes;
     }
     if (!p.d3d && p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
     if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
     g_pending_readbacks.pop_front();
   }
+  g_table_stores.NextFrame();
 }
 
 // ---- export memoire (memexport) d'un dessin PM4 ----
@@ -1273,11 +1296,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         if (call.inline_vertices != SIZE_MAX) call.draw.inline_vertices = frame.arena.data() + call.inline_vertices;
         if (call.inline_indices != SIZE_MAX) call.draw.inline_indices = frame.arena.data() + call.inline_indices;
         if (call.vs_physical != SIZE_MAX) call.draw.vs_physical = frame.arena.data() + call.vs_physical;
-        for (uint32_t i = 0; i < call.texture_count; ++i) {
-          const DeferredCall::TextureCopy& t = call.textures[i];
-          // Ecrite par le rendu depuis (export ou resolution d'un dessin precedent) : la memoire, plus recente que la copie.
-          call.draw.texture_snapshots[i] = {t.slot, g_host_writes.Since(t.address, t.size, t.clock) ? nullptr : frame.arena.data() + t.at};
-        }
+        call.draw.exact_textures = call.exports_memory;
         if (call.late_exports && !streams.empty()) {
           const bool first = batch.streams.empty();
           if (first) CopyLateExports();
@@ -1327,6 +1346,15 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
 std::mutex g_queue_mutex;
 std::condition_variable g_queue_cv;
 std::optional<Frame> g_queued;
+uint64_t g_pm4_read = 0;      // dernier morceau PM4 dont les dessins ont lu la memoire du jeu (sous g_queue_mutex)
+struct Pm4Fence {
+  uint64_t ticket;            // ecrite quand ce morceau a lu sa memoire
+  uint32_t* target;
+  uint32_t value;
+};
+std::deque<Pm4Fence> g_pm4_fences;   // dans l'ordre du flux (sous g_queue_mutex)
+void StoreFence(uint32_t* target, uint32_t value) { std::atomic_ref(*target).store(value, std::memory_order_release); }
+bool g_frame_open = false;    // fil de rendu : image PM4 commencee, sa suite arrive
 // Rampe d'affichage du jeu a appliquer par le fil de rendu (XdFrontOnGammaRamp), 10 bits par canal, rouge en haut. Sous g_queue_mutex.
 std::optional<std::array<uint32_t, 256>> g_ramp_pending;
 // Travail d'un peripherique NUI a rendre et relire avant un rappel InsertCallback (XdFrontOnInsertCallback attend `done`).
@@ -1460,13 +1488,37 @@ void AnswerQueries(bool idle) {
 
 void RenderFrame(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  ForgetNuiWritten();
-  g_renderer->SetRenderScale(runtime::ui::RenderScale());  // résolution choisie dans les réglages (ou cvar render_scale)
-  g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
-  g_renderer->BeginFrame();
+  static double parts_ms = 0;        // morceaux precedents de l'image (diagnostic)
+  static size_t parts_calls = 0;
+  if (!g_frame_open) {
+    ForgetNuiWritten();
+    g_renderer->SetRenderScale(runtime::ui::RenderScale());  // résolution choisie dans les réglages (ou cvar render_scale)
+    g_renderer->SetWidth(float(RTCVAR_GET(native_gpu_aspect)) / 16.0f);
+    g_renderer->BeginFrame();
+    parts_ms = 0;
+    parts_calls = 0;
+  } else if (frame.after_fence) {
+    g_renderer->GuestMemoryReused();
+  }
   for (Frame& other : frame.before) RenderDeferredCalls(other);
   RenderDeferredCalls(frame);
+  if (frame.ticket) {
+    {
+      std::lock_guard<std::mutex> lock(g_queue_mutex);
+      g_pm4_read = frame.ticket;
+      for (; !g_pm4_fences.empty() && g_pm4_fences.front().ticket <= frame.ticket; g_pm4_fences.pop_front())
+        StoreFence(g_pm4_fences.front().target, g_pm4_fences.front().value);
+    }
+    g_queue_cv.notify_all();
+  }
   const auto t1 = std::chrono::steady_clock::now();
+  g_frame_open = frame.part;
+  if (frame.part) {
+    g_thread_time += t1 - start;
+    parts_ms += std::chrono::duration<double, std::milli>(t1 - start).count();
+    parts_calls += frame.calls.size();
+    return;
+  }
   g_renderer->EndFrame(frame.front_buffer);
   AnswerQueries(false);
   FlushResolveReadbacks();
@@ -1476,10 +1528,10 @@ void RenderFrame(Frame& frame) {
   const auto t3 = std::chrono::steady_clock::now();
   g_thread_time += t3 - start;
   if (g_diag_on) {
-    g_diag.calls_ms += std::chrono::duration<double, std::milli>(t1 - start).count();
+    g_diag.calls_ms += parts_ms + std::chrono::duration<double, std::milli>(t1 - start).count();
     g_diag.end_ms += std::chrono::duration<double, std::milli>(t2 - t1).count();
     g_diag.present_ms += std::chrono::duration<double, std::milli>(t3 - t2).count();
-    g_diag.calls += frame.calls.size();
+    g_diag.calls += parts_calls + frame.calls.size();
     if (++g_diag.frames == 300) {
       const double n = 300;
       RTLOG_INFO("native_gpu diag : par image {:.2f} ms appels (dont {:.2f} ms en {:.1f} soumissions-attentes), {:.2f} ms EndFrame, {:.2f} ms presentation, {:.2f} ms attente d'image ; lecteur bloque {:.2f} ms ; {:.0f} appels",
@@ -1495,11 +1547,13 @@ void RenderFrame(Frame& frame) {
 // Travail NUI seul, ses Resolve relus en memoire invitee au fil de l'eau (un Resolve suivant peut lire la cible d'un precedent).
 void RenderNuiJob(Frame& frame) {
   const auto start = std::chrono::steady_clock::now();
-  g_renderer->BeginFrame();
+  if (!g_frame_open) g_renderer->BeginFrame();
   for (Frame& other : frame.before) RenderDeferredCalls(other, true);
   RenderDeferredCalls(frame, true);
-  g_renderer->EndFrame(0);
-  PresentFinished();
+  if (!g_frame_open) {
+    g_renderer->EndFrame(0);
+    PresentFinished();
+  }
   if (static const int delay_ms = [] { const char* e = std::getenv("XD_PM4_RENDER_DELAY_MS"); return e ? std::atoi(e) : 0; }(); delay_ms > 0)  // diagnostic
     std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
   g_thread_time += std::chrono::steady_clock::now() - start;
@@ -1533,14 +1587,16 @@ void RendererThread() {
       const auto work = [] { return g_queued.has_value() || !g_nui_jobs.empty(); };
       // Requetes d'occlusion : le jeu attend leurs reponses sans rien confier (GetData en boucle). Sans travail, elles sont relevees ici.
       while (!work()) {
-        const auto pause = XdFrontQueryPause(g_renderer->occlusion_pending());
+        // Image commencee : ses requetes ne sont pas encore au GPU, seuls les delais comptent.
+        const auto pause = XdFrontQueryPause(!g_frame_open && g_renderer->occlusion_pending());
         if (pause.count() == 0) {
           g_queue_cv.wait(lock, [&] { return work() || XdFrontQueryPause(false).count() != 0; });
           continue;
         }
         if (g_queue_cv.wait_for(lock, pause, work)) break;
         lock.unlock();
-        AnswerQueries(true);
+        if (g_frame_open) XdFrontQueryTimeouts();
+        else AnswerQueries(true);
         lock.lock();
       }
       if (g_diag_on) g_diag.wait_ms += MsSince(wait_start);
@@ -1569,7 +1625,7 @@ void RendererThread() {
       RenderFrame(frame);
       g_render_stamp = 0;
       static uint32_t rendered = 0;
-      if (++rendered % 300 == 0) {
+      if (!frame.part && ++rendered % 300 == 0) {
         LogRendererIssues();
         if (frame.watch_stamp)
           RTLOG_INFO("native_gpu pm4: image {} : {} tests de page sale, {} vrais, {} ecrits apres la fin de l'image rendue par le jeu ({} par le fil de rendu)", rendered, g_dirty_checks.load(), g_dirty_true.load(), g_dirty_late.load(), g_dirty_late_render.load());
@@ -2511,6 +2567,38 @@ namespace {
 Frame g_pm4_frame;   // fil du processeur de commandes seul
 StateRecorder g_pm4_state;   // meme fil
 uint64_t g_pm4_swaps = 0;
+uint64_t g_pm4_ticket = 0;   // morceaux confies au fil de rendu
+size_t g_pm4_calls = 0;      // appels de l'image dans ses morceaux precedents
+// Une barriere n'est rendue au jeu qu'une fois lue la memoire des dessins qui la precedent. XD_PM4_FENCE=0 : des sa lecture (ancien comportement).
+bool Pm4HeldFences() {
+  static const bool on = [] { const char* e = std::getenv("XD_PM4_FENCE"); return !e || e[0] != '0'; }();
+  return on;
+}
+constexpr size_t kPm4PartCalls = 24;   // plus petit morceau confie sans barriere (mesure : 24 et 128 equivalents)
+uint32_t g_diag_fences = 0, g_diag_parts = 0;   // DASH_NGPU_DIAG
+// L'image en cours d'enregistrement (ou son dernier morceau) au fil de rendu.
+void Pm4HandOver(bool part) {
+  Frame frame = std::move(g_pm4_frame);
+  g_pm4_frame = NextFrame(frame);
+  frame.part = part;
+  frame.ticket = ++g_pm4_ticket;
+  ++g_diag_parts;
+  g_pm4_calls = part ? g_pm4_calls + frame.calls.size() : 0;
+  if (g_watcher) frame.watch_stamp = g_watcher->Stamp();
+  const auto block_start = std::chrono::steady_clock::now();
+  std::unique_lock<std::mutex> lock(g_queue_mutex);
+  g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
+  if (g_diag_on) g_diag_block_us += uint64_t(MsSince(block_start) * 1000.0);
+  g_queued = std::move(frame);
+  lock.unlock();
+  g_queue_cv.notify_all();
+}
+void Pm4WaitRead() {
+  const auto start = std::chrono::steady_clock::now();
+  std::unique_lock<std::mutex> lock(g_queue_mutex);
+  g_queue_cv.wait(lock, [] { return g_pm4_read >= g_pm4_ticket; });
+  if (g_diag_on) g_diag_block_us += uint64_t(MsSince(start) * 1000.0);
+}
 // Image a journaliser (XD_PM4_LOGSWAP=<n>) ; XD_PM4_LOGSWAP_FILE=<fichier> : des que le fichier existe il est supprime et l'image
 // suivante est journalisee (course atteinte a la main, numero d'image inconnu).
 uint64_t g_pm4_log_next = ~0ull;
@@ -2551,23 +2639,6 @@ bool XdFrontPm4RecordQuery(uint32_t key, bool begin, uint64_t id) {
   call.query_id = id;
   g_pm4_frame.calls.push_back(call);
   return true;
-}
-// Textures d'un dessin PM4 exportant, copiees des la lecture du flux : la barriere qui suit est signalee au jeu avant le rendu de l'image, et
-// il reecrit aussitot la memoire (Trials Fusion : anneau de pages de texture virtuelle, une adresse reprise jusqu'a 5 fois par image ; les pages
-// du cache recevaient le contenu d'autres pages). Petites et sans mips seulement : une copie par dessin.
-static void SnapshotTextures(DeferredCall& deferred, uint32_t slots, const xenos::DeviceState& state, xd_front::Arena& arena) {
-  constexpr uint32_t kMaxBytes = 64 * 1024;
-  for (uint32_t slot = 0; slot < 20 && deferred.texture_count < ng::DrawCall::kMaxTextureSnapshots; ++slot) {
-    if (!((slots >> slot) & 1)) continue;
-    const xenos::TextureFetch t = xenos::DecodeTextureFetch(state, slot);
-    if (!t.valid || t.dimension != 1 || t.stacked || t.mip_address) continue;
-    const uint32_t address = t.address & 0x1FFFFFFF, size = xenos::TextureByteSize(t);
-    if (!address || size > kMaxBytes || address + size > 0x20000000 || xenos::GetMipLevels(t).size() != 1) continue;
-    const uint32_t clock = g_host_writes.clock;   // avant la copie : une ecriture de l'hote pendant celle-ci l'ecarte
-    const uint8_t* source = g_memory->TranslatePhysical(address);
-    deferred.textures[deferred.texture_count++] = {slot, address, size, arena.size(), clock};
-    arena.insert(arena.end(), source, source + size);
-  }
 }
 void XdFrontPm4Draw(const Pm4Draw& d) {
   if (!g_renderer) return;
@@ -2635,7 +2706,6 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   arena.insert(arena.end(), d.vs_ucode, d.vs_ucode + size_t(d.vs_dwords) * 4);
   deferred.draw.vs_physical_size = microcode_offset + d.vs_dwords * 4;
   deferred.exports_memory = d.exports_memory;
-  if (d.exports_memory) SnapshotTextures(deferred, d.texture_slots, {g_pm4_state.last()}, arena);
   // Le rendu lit des indices grand boutistes (8in16 ou 8in32 selon leur taille). Un autre echange, ou des indices pris dans le
   // paquet (source 1, dont la memoire est reprise avant le rejeu) : copie dans l'arene, remise dans cet ordre.
   const uint32_t natural = call.indices_32bit ? 2 : 1;
@@ -2651,6 +2721,37 @@ void XdFrontPm4Draw(const Pm4Draw& d) {
   }
   g_pm4_frame.calls.push_back(deferred);
   ++drawn;
+  // Le rendu suit la lecture du flux : la barriere n'attend que la fin.
+  if (Pm4HeldFences() && g_pm4_frame.calls.size() >= kPm4PartCalls) {
+    std::unique_lock<std::mutex> lock(g_queue_mutex);
+    const bool free = !g_queued.has_value() && g_pm4_read >= g_pm4_ticket;
+    lock.unlock();
+    if (free) Pm4HandOver(true);
+  }
+}
+
+// Le flux va prevenir le jeu : il peut des lors reecrire la memoire des dessins qui precedent. La console ne le previent qu'une fois ces dessins
+// executes ; ici, une fois leur memoire lue. Interruption, mot que le flux peut relire lui-meme : attente ici.
+void XdFrontPm4Signal() {
+  if (!g_renderer || !Pm4HeldFences()) return;
+  if (!g_pm4_frame.calls.empty()) Pm4HandOver(true);
+  Pm4WaitRead();
+  g_pm4_frame.after_fence = true;
+}
+
+void XdFrontPm4Fence(uint32_t* target, uint32_t value) {
+  if (!g_renderer || !Pm4HeldFences()) {
+    StoreFence(target, value);
+    return;
+  }
+  ++g_diag_fences;
+  if (!g_pm4_frame.calls.empty()) Pm4HandOver(true);
+  {
+    std::lock_guard<std::mutex> lock(g_queue_mutex);
+    if (g_pm4_read >= g_pm4_ticket) StoreFence(target, value);
+    else g_pm4_fences.push_back({g_pm4_ticket, target, value});
+  }
+  g_pm4_frame.after_fence = true;
 }
 
 void XdFrontPm4Copy(const uint32_t* regs) {
@@ -2693,19 +2794,14 @@ void XdFrontPm4Swap(const uint32_t* regs, uint32_t front_buffer, uint32_t width,
   uint64_t& swaps = g_pm4_swaps;
   if (const char* trigger = std::getenv("XD_PM4_LOGSWAP_FILE"); trigger && ::unlink(trigger) == 0) g_pm4_log_next = swaps + 1;
   if (++swaps <= 3 || swaps % 600 == 0)
-    RTLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_frame.calls.size(),
+    RTLOG_INFO("native_gpu pm4: swap #{} front {:08X} {}x{} : {} calls, {} KB", swaps, front_buffer, width, height, g_pm4_calls + g_pm4_frame.calls.size(),
                 g_pm4_frame.arena.size() >> 10);
-  Frame frame = std::move(g_pm4_frame);
-  g_pm4_frame = NextFrame(frame);
-  frame.front_buffer = front_buffer & 0x1FFFFFFF;
-  if (g_watcher) frame.watch_stamp = g_watcher->Stamp();
-  const auto block_start = std::chrono::steady_clock::now();
-  std::unique_lock<std::mutex> lock(g_queue_mutex);
-  g_queue_cv.wait(lock, [] { return !g_queued.has_value(); });
-  if (g_diag_on) g_diag_block_us += uint64_t(MsSince(block_start) * 1000.0);
-  g_queued = std::move(frame);
-  lock.unlock();
-  g_queue_cv.notify_all();
+  g_pm4_frame.front_buffer = front_buffer & 0x1FFFFFFF;
+  Pm4HandOver(false);
+  if (g_diag_on && swaps % 300 == 0) {
+    RTLOG_INFO("native_gpu diag : {:.1f} barrieres, {:.1f} morceaux par image", g_diag_fences / 300.0, g_diag_parts / 300.0);
+    g_diag_fences = g_diag_parts = 0;
+  }
 }
 
 void XdFrontStart(runtime::Runtime* runtime) {

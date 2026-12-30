@@ -1,4 +1,4 @@
-// Where a D3D Resolve lands in its texture: mip level, and cube face, array layer or 3D slice. Header only (tools/tests/test_resolve_target.py).
+// Where a D3D Resolve lands in its texture: mip level, and cube face, array layer or 3D slice; what part of a resolved image a texture reads. Header only (tools/tests/test_resolve_target.py).
 #pragma once
 
 #include "xenos_decode.h"
@@ -64,6 +64,20 @@ inline ResolveTarget FindResolveTarget(const TextureFetch& t, uint32_t base, uin
     target.group_bytes = std::min(8u, ((slices + 3) & ~3u) - group) * levels[0].slice_bytes;
   }
   return target;
+}
+
+// A texture narrower or lower than the resolved image at its address, with the same texels at the same place: the copy pitch is a multiple of 32
+// texels, and tiled memory puts a texel by that pitch. True: the texture is the top-left corner of the image (`width` x `height`).
+inline bool IsCornerOfResolved(const TextureFetch& t, uint32_t width, uint32_t height) {
+  return !t.stacked && t.dimension == 1 && t.width && t.height && t.pitch == width && ((t.width + 31) & ~31u) == width && t.height <= height &&
+         (t.width != width || t.height != height);
+}
+
+// The converse: a texture whose top-left `cover_w` x `cover_h` texels alone were copied, `pitch` x `height` being what the copy declared
+// (RB_COPY_DEST_PITCH). Same pitch: its texels are at the same place; the rest of the texture is not in the image.
+inline bool IsPartlyResolved(const TextureFetch& t, uint32_t cover_w, uint32_t cover_h, uint32_t pitch, uint32_t height) {
+  return !t.stacked && t.dimension == 1 && cover_w && cover_h && pitch && t.pitch == pitch && t.width <= pitch && t.height == height && cover_w <= t.width &&
+         cover_h <= t.height && (cover_w < t.width || cover_h < t.height);
 }
 
 }  // namespace xenos

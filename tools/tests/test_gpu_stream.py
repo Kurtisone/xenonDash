@@ -101,16 +101,6 @@ int main() {
   CHECK(!exports(2, 0, {0, vector_ea}, 1), "instruction hors du bloc prise en compte");
   CHECK(!exports(2, 0, {vector_ea}, 0), "bloc vide : aucune instruction");
 
-  // Textures lues : tfetch (opcode 1) seulement, constante aux bits 20-24 ; ni vfetch (0), ni ALU, ni instruction hors du bloc.
-  const auto slots = [](uint32_t sequence, const std::vector<uint32_t>& code, uint32_t count) {
-    const std::vector<uint8_t> u = Ucode({Cf(2, 1, count, sequence), 0}, code);
-    return MicrocodeTextureSlots(u.data(), uint32_t(u.size() / 4));
-  };
-  CHECK(slots(5, {1u | 3u << 20, 1u | 17u << 20}, 2) == (1u << 3 | 1u << 17), "tfetch 3 et 17 non vus");
-  CHECK(slots(1, {0u | 3u << 20}, 1) == 0, "vfetch pris pour un tfetch");
-  CHECK(slots(0, {1u | 3u << 20}, 1) == 0, "ALU prise pour un tfetch");
-  CHECK(slots(5, {0, 1u | 3u << 20}, 1) == 0, "tfetch hors du bloc pris en compte");
-
   // Shader de sommets charge : le dernier chargement gagne, en ligne ou depuis l'objet ; type, adresse et taille d'un autre shader ignores.
   using Kind = VertexShaderLoad::Kind;
   const uint32_t at = 0x1BB0BD40, im_load = 0xC0012700, inline3 = 0xC0002B00 | 4u << 16;
@@ -132,6 +122,24 @@ int main() {
   const std::vector<uint8_t> object = Bytes({7, 8, 9}), own = Bytes({inline3, 0, 3, 7, 8, 9, inline3, 0, 3, 1, 8, 9});
   CHECK(LastVertexShaderLoad(own.data(), 12, at, 3, object.data()).microcode == own.data() + 12, "shader d'un autre pris");
   CHECK(LastVertexShaderLoad(own.data(), 12, at, 3).microcode == own.data() + 36, "sans objet : le dernier en ligne");
+
+  // Recopies tardives : ce que le processeur a ecrit depuis la lecture du GPU reste ; nos propres recopies s'enchainent.
+  LateStores stores;
+  alignas(2) uint8_t cell[2] = {};
+  const auto set = [&](uint16_t v) { std::memcpy(cell, &v, 2); };
+  const auto get = [&] { uint16_t v; std::memcpy(&v, cell, 2); return v; };
+  set(5);
+  CHECK(!stores.Store(cell, 64, 0, 0) && get() == 5, "texel recopie tel quel : entree du processeur effacee");
+  CHECK(!stores.Store(cell, 64, 0, 7) && get() == 5, "ecriture du processeur ecrasee par une copie plus ancienne");
+  CHECK(stores.Store(cell, 64, 5, 7) && get() == 7, "changement du GPU perdu");
+  CHECK(!stores.Store(cell, 64, 5, 5) && get() == 7, "recopie telle quelle apres notre changement");
+  CHECK(stores.Store(cell, 64, 5, 8) && get() == 8, "deuxieme copie de la meme image");
+  stores.NextFrame();
+  CHECK(stores.Store(cell, 64, 5, 9) && get() == 9, "copie de l'image suivante, demandee avant notre ecriture");
+  stores.NextFrame();
+  stores.NextFrame();
+  CHECK(!stores.Store(cell, 64, 5, 6) && get() == 9, "notre ecriture d'il y a deux images prise pour celle de l'image");
+  CHECK(!stores.Store(cell, 128, 5, 6), "autre adresse");
   std::printf("%d erreur(s)\n", errors);
   return errors ? 1 : 0;
 }

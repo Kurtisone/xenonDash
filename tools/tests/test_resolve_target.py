@@ -97,6 +97,23 @@ int main() {
   CHECK(ResolvableLevels(Make(k2D, 256, 256, 1, 8, false)).size() == 9, "unpacked 256: %zu levels", ResolvableLevels(Make(k2D, 256, 256, 1, 8, false)).size());
   CHECK(PhysicalTextureAddress(0xE1234000) == 0x01235000 && PhysicalTextureAddress(0xA1234000) == 0x01234000 && PhysicalTextureAddress(0x1ABCD000) == 0x1ABCD000,
         "physical addresses");
+  // Luminance chain of Trials Fusion: images copied 32 texels wide, read at their useful size. Expected: every texel of the texture at the
+  // address it has in the image, and no texture whose memory is laid out otherwise.
+  const auto corner = [](uint32_t tw, uint32_t th, uint32_t w, uint32_t h) { return IsCornerOfResolved(Make(k2D, tw, th, 1, 0, false), w, h); };
+  CHECK(corner(16, 16, 32, 16) && corner(4, 4, 32, 32) && corner(1, 1, 32, 1) && corner(1000, 600, 1024, 608), "corner refused");
+  CHECK(!corner(32, 16, 32, 16) && !corner(1024, 608, 1024, 608), "whole image taken for a corner");
+  CHECK(!corner(32, 16, 64, 16) && !corner(16, 16, 64, 16), "corner of an image with another pitch");
+  CHECK(!corner(16, 32, 32, 16) && !corner(40, 16, 32, 16), "texture larger than the image");
+  CHECK(!IsCornerOfResolved(Make(kCube, 16, 16, 6, 0, false), 32, 32) && !IsCornerOfResolved(Make(kArray, 16, 16, 4, 0, false), 32, 32), "cube or array");
+  // Shadow image of Trials Fusion: 512x512 texture, 256x256 of it copied with the pitch and height of the whole.
+  const auto partly = [](uint32_t tw, uint32_t th, uint32_t cw, uint32_t ch, uint32_t pitch, uint32_t h) {
+    return IsPartlyResolved(Make(k2D, tw, th, 1, 0, false), cw, ch, pitch, h);
+  };
+  CHECK(partly(512, 512, 256, 256, 512, 512) && partly(512, 512, 512, 128, 512, 512) && partly(500, 512, 256, 256, 512, 512), "partial copy refused");
+  CHECK(!partly(512, 512, 512, 512, 512, 512) && !partly(512, 512, 0, 0, 512, 512), "whole or empty copy taken for a partial one");
+  CHECK(!partly(512, 512, 256, 256, 256, 256) && !partly(512, 512, 256, 256, 1024, 512) && !partly(512, 512, 256, 256, 512, 2048), "copy of another layout");
+  CHECK(!partly(512, 512, 256, 256, 0, 0), "copy of unknown layout");
+  CHECK(!IsPartlyResolved(Make(kCube, 512, 512, 6, 0, false), 256, 256, 512, 512), "cube");
   std::printf("%d errors\n", errors);
   return errors != 0;
 }
