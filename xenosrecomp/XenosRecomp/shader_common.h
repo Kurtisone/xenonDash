@@ -490,15 +490,21 @@ uint4 exportPack(float4 v, uint format, bool swapRedBlue, bool isSigned, bool is
     return packed;
 }
 
-// Where a guest address (and the bytes after it) are in the export buffer, 0 outside every region.
-uint64_t exportAddress(uint address, uint size)
+// Where a guest address (and the bytes after it) are in the export buffer, 0 outside every region. `page`: the word that tells the
+// host that this 4 KiB page was written (region.w: offset of the region's page words; 0 = the host does not ask).
+uint64_t exportAddress(uint address, uint size, out uint64_t page)
 {
+    page = 0;
     [unroll]
     for (uint i = 0; i < EXPORT_REGION_COUNT; ++i)
     {
         uint4 region = vk::RawBufferLoad<uint4>(g_ExportRegions + i * 16);
         if (address >= region.x && address + size <= region.y)
+        {
+            if (region.w != 0)
+                page = g_ExportMemory + region.w + (((address - region.x) >> 12) << 2);
             return g_ExportMemory + region.z + (address - region.x);
+        }
     }
     return 0;
 }
@@ -530,9 +536,12 @@ void memExport(float4 eA, float4 eM0, float4 eM1, float4 eM2, float4 eM3, float4
         if (log2Size > 4)
             continue;
         uint address = (stream.x << 2) + ((index + i) << log2Size);
-        uint64_t target = exportAddress(address, 1u << log2Size);
+        uint64_t page;
+        uint64_t target = exportAddress(address, 1u << log2Size, page);
         if (target == 0)
             continue;
+        if (page != 0)
+            vk::RawBufferStore<uint>(page, 1u);   // same value from every invocation: no race
 #ifdef __HLSL_ENABLE_16_BIT
         // 16-bit element: stored alone. A read-modify-write of its dword races with the neighbouring element written by another
         // invocation (Kinect view of the Dashboard menu: k_16 per vertex, every other texel lost).

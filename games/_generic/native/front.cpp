@@ -296,6 +296,9 @@ class PhysicalWriteWatcher : public ng::WriteWatcher {
   // Ecriture faite par l'hote (export memoire, relecture de copie) : invisible aux rappels d'acces, signalee ici.
   void Written(uint32_t address, uint32_t size) { OnWrite(this, address, size, false); }
 
+  // Page ecrite depuis le Watch qui a rendu `stamp` (sans le diagnostic de Dirty).
+  bool Changed(uint32_t address, uint32_t stamp) const { return pages_[(address & 0x1FFFFFFF) >> 12].load(std::memory_order_relaxed) > stamp; }
+
   bool Dirty(uint32_t address, uint32_t size, uint32_t stamp) override {
     if (!size) return false;
     ++g_dirty_checks;
@@ -1147,6 +1150,34 @@ bool ExportsEnabled() {
 // Pages de 4 Kio d'un flux.
 std::pair<uint32_t, uint32_t> Pages(const ExportStream& st) { return {st.start & ~0xFFFu, (st.end + 0xFFFu) & ~0xFFFu}; }
 
+// Exports par pages : une fenetre n'est reremplie que la ou la memoire invitee a change, et seules les pages ecrites par le GPU sont recopiees. Les
+// flux couvrent jusqu'a 16 Mio (cache de sommets decompresses de Trials Evolution) pour quelques Kio ecrits par dessin : tout recopier et tout
+// comparer a chaque dessin prenait 60 % du fil de rendu. DASH_NGPU_EXPORT_FULL=1 : tout, a chaque dessin (ancien comportement).
+bool ExportByPages() {
+  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_EXPORT_FULL"); return !e || e[0] != '1'; }();
+  return on && g_watcher;
+}
+// Par fenetre (adresse de base) : cachet de la derniere copie memoire invitee -> fenetre de chaque page, 0 = jamais.
+std::unordered_map<uint32_t, std::vector<uint32_t>> g_window_stamps;   // fil de rendu
+
+void FillExportWindow(uint8_t* window, uint32_t window_base, uint32_t from, uint32_t to, std::vector<uint32_t>& stamps) {
+  const auto current = [&](uint32_t page) {
+    const uint32_t stamp = stamps[(page - window_base) >> 12];
+    return stamp && !g_watcher->Changed(page, stamp);
+  };
+  for (uint32_t page = from; page < to;) {
+    if (current(page)) {
+      page += 4096;
+      continue;
+    }
+    uint32_t end = page + 4096;
+    while (end < to && !current(end)) end += 4096;
+    const uint32_t stamp = g_watcher->Watch(page, end - page);   // avant la lecture : une ecriture pendant la copie la refera
+    std::memcpy(window + (page - window_base), g_memory->TranslatePhysical(page), end - page);
+    for (; page < end; page += 4096) stamps[(page - window_base) >> 12] = stamp;
+  }
+}
+
 // `refresh` faux : les fenetres tiennent deja la memoire invitee d'avant la suite de dessins en cours (meme flux). `before` (recopie
 // differee) : recoit les pages des flux, bout a bout, telles que les fenetres les tiennent.
 void ExportBefore(const xenos::DeviceState& state, const std::vector<ExportStream>& streams, bool refresh, std::vector<uint8_t>* before) {
@@ -1174,13 +1205,22 @@ void ExportBefore(const xenos::DeviceState& state, const std::vector<ExportStrea
     for (uint32_t w = b; w < last; w += ng::Renderer::kExportWindowSize) {
       bool fresh = false;
       uint8_t* window = g_renderer->ExportWindow(w, fresh);
-      if (!window || (!refresh && !fresh)) continue;
+      if (!window) continue;
+      std::vector<uint32_t>* stamps = nullptr;
+      if (before || !ExportByPages()) {
+        if (!g_window_stamps.empty()) g_window_stamps.erase(w);
+      } else {
+        stamps = &g_window_stamps[w];
+        if (fresh || stamps->empty()) stamps->assign(ng::Renderer::kExportWindowPages, 0);
+      }
+      if (!refresh && !fresh) continue;
       const uint32_t window_end = std::min<uint32_t>(w + ng::Renderer::kExportWindowSize, 0x20000000u);
       size_t at = 0;
       for (const ExportStream& st : streams) {
         const auto [first, last_page] = Pages(st);
         const uint32_t from = std::max(first, w), to = std::min(last_page, window_end);
-        if (from < to) std::memcpy(window + (from - w), before ? before->data() + at + (from - first) : g_memory->TranslatePhysical(from), to - from);
+        if (from < to && stamps) FillExportWindow(window, w, from, to, *stamps);
+        else if (from < to) std::memcpy(window + (from - w), before ? before->data() + at + (from - first) : g_memory->TranslatePhysical(from), to - from);
         at += last_page - first;
       }
     }
@@ -1205,7 +1245,7 @@ void ExportAfter(const std::vector<ExportStream>& streams) {
   for (const ExportStream& st : streams) {
     for (uint32_t a = st.start & ~0xFFFu; a < st.end; a += 4096) {
       const uint32_t n = 4096;
-      const uint8_t* from = g_renderer->ExportedBytes(a, n);
+      const uint8_t* from = ExportByPages() ? g_renderer->TakeExportedPage(a) : g_renderer->ExportedBytes(a, n);
       uint8_t* to = g_memory->TranslatePhysical(a);
       if (!from || !to || !std::memcmp(to, from, n)) continue;   // hors fenetre ou inchange
       std::memcpy(to, from, n);
@@ -1267,7 +1307,38 @@ void CopyLateExports() {
     RTLOG_INFO("native_gpu: export memoire D3D, recopie #{} ({} Kio, total {} Kio)", n, copied >> 10, bytes.load() >> 10);
 }
 
+// Le dessin lit-il (fetch constantes de sommets ou base de texture) dans un des flux ?
+bool FetchesStreams(const xenos::DeviceState& state, const std::vector<ExportStream>& streams) {
+  const auto overlaps = [&](uint32_t from, uint32_t to) {
+    for (const ExportStream& st : streams)
+      if (from < st.end && to > st.start) return true;
+    return false;
+  };
+  for (uint32_t r = 0x4800; r < 0x48C0; r += 6) {
+    const uint32_t word = state.Reg(r);
+    if ((word & 3) == 2) {
+      const uint32_t base = state.Reg(r + 1) & 0x1FFFF000;
+      if (overlaps(base, base + 4096)) return true;
+      continue;
+    }
+    for (uint32_t v = r; v < r + 6; v += 2) {
+      const uint32_t address = state.Reg(v), size = state.Reg(v + 1);
+      if ((address & 3) == 3 && overlaps(address & 0x1FFFFFFC, (address & 0x1FFFFFFC) + (size & 0x3FFFFFC))) return true;
+    }
+  }
+  return false;
+}
+
 void RenderDeferredCalls(Frame& frame, bool read_back = false) {
+  // Flux des dessins exportants enregistres dont le resultat n'est pas encore en memoire invitee : une suite de dessins vers les memes flux ne
+  // demande qu'une attente du GPU, avant le premier appel qui peut les lire (Trials Evolution : 12 dessins de suite, une attente chacun = le GPU
+  // et le fil de rendu l'un apres l'autre). DASH_NGPU_EXPORT_FULL=1 : attente apres chaque dessin.
+  std::vector<ExportStream> pending;
+  const auto finish = [&] {
+    if (pending.empty()) return;
+    ExportAfter(pending);
+    pending.clear();
+  };
   LateExport batch;   // suite de dessins D3D exportant vers les memes flux, en cours
   const auto seal = [&] {
     if (batch.streams.empty()) return;
@@ -1278,6 +1349,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   };
   StateAssembler assembler;   // l'etat de l'appel, mis a jour bloc par bloc
   for (DeferredCall& call : frame.calls) {
+    if (call.kind != DeferredCall::Kind::kDraw || !call.exports_memory) finish();
     if (call.kind == DeferredCall::Kind::kQueryBegin) {
       g_renderer->BeginOcclusionQuery(call.query);
       continue;
@@ -1290,6 +1362,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
     std::vector<ExportStream> streams;
     if (call.kind == DeferredCall::Kind::kDraw && call.exports_memory && ExportsEnabled()) streams = ExportStreams(state);
     if (streams != batch.streams) seal();
+    if (!pending.empty() && (call.late_exports || streams != pending || FetchesStreams(state, pending))) finish();
     switch (call.kind) {
       case DeferredCall::Kind::kDraw:
         call.draw.state = state;
@@ -1310,7 +1383,10 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
         } else {
           ExportBefore(call.draw.state, streams, true, nullptr);
           g_renderer->Draw(call.draw);
-          if (!streams.empty()) ExportAfter(streams);
+          if (!streams.empty()) {
+            pending = std::move(streams);
+            if (!ExportByPages()) finish();
+          }
         }
         break;
       case DeferredCall::Kind::kClear:
@@ -1338,6 +1414,7 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
       default: break;   // requetes : traitees plus haut
     }
   }
+  finish();
   seal();
   CopyLateExports();   // ceux de l'image precedente si cette image n'exporte plus
 }

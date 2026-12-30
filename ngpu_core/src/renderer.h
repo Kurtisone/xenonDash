@@ -249,9 +249,11 @@ class Renderer {
   // servies aux shaders (g_ExportMemory / g_ExportRegions) des dessins dont COHER_DEST_BASE_0..7 (0x2006-0x200D) en nomme une.
   // ExportWindow ouvre une fenetre (fresh : nouvelle, a remplir depuis la memoire invitee ; nullptr : plus de place) ;
   // FinishExports soumet et attend le GPU, puis ExportedBytes donne les octets ecrits (nullptr hors fenetre).
-  static constexpr uint32_t kExportWindowSize = 4u << 20, kExportWindows = 8;
+  static constexpr uint32_t kExportWindowSize = 4u << 20, kExportWindows = 8, kExportWindowPages = kExportWindowSize >> 12;
   uint8_t* ExportWindow(uint32_t guest_base, bool& fresh);
   const uint8_t* ExportedBytes(uint32_t guest_address, uint32_t size) const;
+  // La page de 4 Kio de `guest_address` telle que le GPU l'a laissee, nullptr s'il ne l'a pas ecrite depuis le dernier appel.
+  const uint8_t* TakeExportedPage(uint32_t guest_address);
   bool ExportsPending() const { return exports_pending_; }
   // Recopie differee d'une image (facade des jeux) : au lieu de FinishExports, SubmitExports soumet la suite d'exports sans attendre ; la recopie
   // se fait pendant une image suivante, apres WaitPreviousExports si c'est la toute suivante (`frame_serial` = celui de l'enregistrement + 1).
@@ -512,6 +514,8 @@ class Renderer {
                   bool depth_written, uint32_t height, bool check, bool clears_color = false);
   // Tiles of colour target `target` (0-3, RB_COLORn_INFO) now hold `color`: what TrackEdram does for target 0, without its checks.
   void OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height);
+  // Tiles a zero clear of colour target `target` wrote: the other surfaces laid over them hold zeros.
+  void MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
 
   struct GuestBuffer {
@@ -709,6 +713,10 @@ class Renderer {
   uint8_t* export_memory_ = nullptr;
   uint64_t export_address_ = 0;
   std::array<uint32_t, kExportWindows> export_bases_{};
+  // Un mot par page de chaque fenetre, a la suite des fenetres dans le tampon : mis a 1 par le shader qui y ecrit.
+  uint32_t* ExportWrittenWords(uint32_t window) {
+    return reinterpret_cast<uint32_t*>(export_memory_ + size_t(kExportWindowSize) * kExportWindows) + size_t(window) * kExportWindowPages;
+  }
   uint32_t export_count_ = 0, export_next_ = 0;
   uint64_t frame_serial_ = 0;   // images soumises (EndFrame)
   bool exports_pending_ = false;
@@ -718,6 +726,8 @@ class Renderer {
   // Owner of the tiles of a color clear done by depth writes (PM4 path): no
   // surface, the next color target over them starts from zero.
   Texture edram_cleared_;
+  // The surface through which each tile was cleared to zero, until the next write (MarkEdramCleared).
+  std::vector<const Texture*> edram_zeroed_ = std::vector<const Texture*>(2048);
   bool main_layout_bound_ = false;
   Stats stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;

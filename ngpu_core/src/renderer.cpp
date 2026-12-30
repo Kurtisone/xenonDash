@@ -87,7 +87,7 @@ struct SharedConstants {
   uint64_t exportMemory{};
   uint64_t padding2{};
   struct ExportRegion {
-    uint32_t start, end, offset, padding;
+    uint32_t start, end, offset, written;   // written : decalage des mots « page ecrite » de la fenetre
   } exportRegions[8]{};
   // Transformation de position des VS (XenosRecomp g_ScreenMul / g_ScreenAdd) : identite, sauf sommets en coordonnees de fenetre.
   float screenMul[4] = {1.0f, 1.0f, 1.0f, 0.0f};
@@ -2607,7 +2607,10 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
       const bool keepBits = profile_.edram_color_bits && !keep_edram_color_ && !mrt_bound_ && !wide;
       tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t column, uint32_t row, uint32_t w, uint32_t h) {
         const Texture* owner = edram_owners_[tile];
-        if (!owner || owner == &color || owner == &depth) return;
+        // Cleared to zero through another surface since the last write: this one holds zeros too.
+        const bool cleared = edram_zeroed_[tile] && edram_zeroed_[tile] != &color;
+        if (!cleared && (!owner || owner == &color || owner == &depth)) return;
+        if (cleared) owner = &edram_cleared_;
         const bool move = keepBits && owner->edram_layout == layout && owner->width == color.width && owner->height == color.height &&
                           owner->scale == color.scale && owner->scale_x == color.scale_x && (!source || source == owner);
         if (move) source = const_cast<Texture*>(owner);
@@ -2634,6 +2637,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
     }
     tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
       edram_owners_[tile] = &color;
+      edram_zeroed_[tile] = nullptr;
     });
     if (color.edram_frame == frame_number_ && (color.edram_layout ^ layout) >> 28 & 3 && !((color.edram_layout ^ layout) & ~(3ull << 28)))
       ++stats_["EDRAM: image seen in MSAA mode " + std::to_string(color.edram_layout >> 28 & 3) + " then " + std::to_string(msaa)];
@@ -2642,7 +2646,10 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   }
   if (depthWritten) {
     tiles(state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF, false,
-          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) { edram_owners_[tile] = clears_color ? &edram_cleared_ : &depth; });
+          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
+            edram_owners_[tile] = clears_color ? &edram_cleared_ : &depth;
+            edram_zeroed_[tile] = nullptr;
+          });
   }
 }
 
@@ -2655,7 +2662,35 @@ void Renderer::OwnEdram(const xenos::DeviceState& state, uint32_t target, Textur
   const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
   const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (height + tileHeight - 1) / tileHeight;
   for (uint32_t row = 0; row < rows; ++row)
-    for (uint32_t column = 0; column < columns; ++column) edram_owners_[((info & 0xFFF) + row * columns + column) & 2047] = &color;
+    for (uint32_t column = 0; column < columns; ++column) {
+      const uint32_t tile = ((info & 0xFFF) + row * columns + column) & 2047;
+      edram_owners_[tile] = &color;
+      edram_zeroed_[tile] = nullptr;
+    }
+  last_edram_use_ = {};
+}
+
+// A zero clear writes EDRAM, seen by every surface laid over those tiles, not only by the host image it was done on: Trials Evolution clears
+// its normal target (RT1) in the normals resolve, then accumulates its particles front to back in another surface at the same base. Without
+// this the particle buffer kept every earlier frame and saturated (huge white and black blobs).
+void Renderer::MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom) {
+  static const bool enabled = getenv("DASH_NGPU_NOCLEARALIAS") == nullptr;
+  if (!enabled) return;
+  static constexpr uint32_t kColorInfoMrt[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
+  const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO), info = state.Reg(kColorInfoMrt[target & 3]);
+  const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u), msaa = (surfaceInfo >> 16) & 3, format = (info >> 16) & 0xF;
+  const bool wide = format == 5 || format == 7 || format == 15;
+  const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
+  const int32_t left = rect ? rect[0] : 0, top = rect ? rect[1] : 0;
+  const int32_t right = rect ? rect[2] : int32_t(pitch), end = int32_t(std::min(rect ? uint32_t(std::max(rect[3], 0)) : bottom, kMaxSurfaceHeight));
+  const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (uint32_t(end) + tileHeight - 1) / tileHeight;
+  for (uint32_t row = 0; row < rows; ++row) {
+    for (uint32_t column = 0; column < columns; ++column) {
+      const int32_t x = int32_t(column * tileWidth), y = int32_t(row * tileHeight);
+      if (x >= right || x + int32_t(tileWidth) <= left || y >= end || y + int32_t(tileHeight) <= top) continue;
+      edram_zeroed_[((info & 0xFFF) + row * columns + column) & 2047] = &color;
+    }
+  }
   last_edram_use_ = {};
 }
 
@@ -2919,6 +2954,8 @@ void Renderer::Clear(const ClearCall& call) {
   if ((call.flags & 0xF) && call.color_target) OwnEdram(call.state, call.color_target, color, bottom);
   if (call.flags & 0xF) {
     commands_->clearColor(0, RenderColor(call.color[0], call.color[1], call.color[2], call.color[3]), &rect, 1);
+    if (!call.color[0] && !call.color[1] && !call.color[2] && !call.color[3])
+      MarkEdramCleared(call.state, call.color_target, color, call.has_rect ? call.rect : nullptr, bottom);
   }
   if (call.flags & 0x30) {
     // The Z and stencil arguments: RB_DEPTH_CLEAR in the shadow only follows
@@ -5094,7 +5131,8 @@ void Renderer::Draw(const DrawCall& call) {
       // Un COHER_DEST_BASE nomme sa fenetre et les suivantes ouvertes jusqu'a 4 fenetres plus loin (flux de 16 Mio : caches de pages de Trials Fusion).
       for (uint32_t i = 0; b && i < export_count_ && regions < kExportWindows; ++i) {
         if (export_bases_[i] < b || export_bases_[i] >= b + 4 * kExportWindowSize || (export_bases_[i] - b) % kExportWindowSize) continue;
-        shared.exportRegions[regions++] = {export_bases_[i], export_bases_[i] + kExportWindowSize, i * kExportWindowSize, 0};
+        shared.exportRegions[regions++] = {export_bases_[i], export_bases_[i] + kExportWindowSize, i * kExportWindowSize,
+                                           kExportWindowSize * kExportWindows + i * kExportWindowPages * 4};
       }
     }
     // Fenetres qui se recouvrent : le shader prend la premiere qui contient l'adresse ; la plus haute base d'abord, comme ExportedBytes.
@@ -5615,7 +5653,7 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
     // Tas READBACK (memoire cachee) : l'hote relit les fenetres a chaque recopie. En UPLOAD (ecriture combinee, non cachee), la
     // lecture coutait ~70 ms par tampon de dashnui sur l'APU du Deck (mesure 5/12, kinect_skeleton.md CAUSE 11).
     export_buffer_ = device_->createBuffer(
-        RenderBufferDesc::ReadbackBuffer(uint64_t(kExportWindowSize) * kExportWindows, RenderBufferFlag::CONSTANT));
+        RenderBufferDesc::ReadbackBuffer(uint64_t(kExportWindowSize + kExportWindowPages * 4) * kExportWindows, RenderBufferFlag::CONSTANT));
     export_memory_ = static_cast<uint8_t*>(export_buffer_->map());  // garde mappe (compteur de VMA sur 8 bits)
     export_address_ = export_buffer_->getDeviceAddress();
   }
@@ -5631,6 +5669,7 @@ uint8_t* Renderer::ExportWindow(uint32_t guest_base, bool& fresh) {
     ++export_count_;
   }
   export_bases_[slot] = guest_base;
+  std::memset(ExportWrittenWords(slot), 0, size_t(kExportWindowPages) * 4);
   fresh = true;
   return export_memory_ + size_t(slot) * kExportWindowSize;
 }
@@ -5643,6 +5682,21 @@ const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) co
     if (guest_address >= export_bases_[i] && uint64_t(guest_address) + size <= uint64_t(export_bases_[i]) + kExportWindowSize &&
         (best == export_count_ || export_bases_[i] > export_bases_[best]))
       best = i;
+  }
+  return best < export_count_ ? export_memory_ + size_t(best) * kExportWindowSize + (guest_address - export_bases_[best]) : nullptr;
+}
+
+const uint8_t* Renderer::TakeExportedPage(uint32_t guest_address) {
+  guest_address &= 0x1FFFF000;
+  // La fenetre de plus haute base parmi celles que le GPU a ecrites a cette page ; toutes sont remises a zero.
+  uint32_t best = export_count_;
+  for (uint32_t i = 0; i < export_count_; ++i) {
+    const uint32_t offset = guest_address - export_bases_[i];
+    if (guest_address < export_bases_[i] || offset >= kExportWindowSize) continue;
+    uint32_t& word = ExportWrittenWords(i)[offset >> 12];
+    if (!word) continue;
+    word = 0;
+    if (best == export_count_ || export_bases_[i] > export_bases_[best]) best = i;
   }
   return best < export_count_ ? export_memory_ + size_t(best) * kExportWindowSize + (guest_address - export_bases_[best]) : nullptr;
 }
