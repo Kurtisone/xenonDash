@@ -30,7 +30,6 @@ To verify on Deck (bench ✓). Once after update: shaders regenerated, games rec
 - Runtime waits (freeze, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
 - Runtime 26/12 (`technique.md` « Kernel and HLE »): game fluidity (fence every 1 ms), CPU/battery.
 - Games: shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.
-- In-game Guide (games rebuilt): shown on 1st press, one B closes; « Xbox Dashboard » and Y return to the Dashboard (✓ bench Trials HD only).
 - Window mode followed by a game (Fullscreen chosen → game fullscreen; ✗ bench).
 - Kinect: Tuner « Head not detected » (CAUSE 18).
 - Dashboard: F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
