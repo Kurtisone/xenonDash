@@ -36,6 +36,7 @@ import codegen_loop
 import d3d_match
 import func_discover
 import game_store
+import project_store
 import runtime as xd_runtime
 import xcontainer
 from recipe_profiles import gen_generic_profile
@@ -304,9 +305,17 @@ def purge_old_caches(title_id, current, keep=None, after_success=False):
         log(f"ancienne cle de cache {kind} supprimee : {n}")
 
 
+def purge_prebuilt(root, current):
+    """Ne garde que la cle `current` (et le verrou) ; a appeler sous ce verrou."""
+    for n in os.listdir(root):
+        if n not in (current, ".lock"):
+            shutil.rmtree(os.path.join(root, n), ignore_errors=True)
+
+
 def ngpu_prebuilt(b, env_flags, logp):
     """Bibliotheque ngpu_core (+ plume) precompilee, partagee entre les jeux : <donnees>/ngpu_prebuilt/<cle>/. La cle couvre les sources de
-    ngpu_core, le compilateur et les flags. Renvoie le dossier, ou None (construction impossible : le jeu recompile ngpu_core lui-meme)."""
+    ngpu_core, le compilateur et les flags. Seule la derniere cle demandee reste (les jeux la lient en statique : une ancienne ne sert
+    plus, et se refait au besoin). Renvoie le dossier, ou None (construction impossible : le jeu recompile ngpu_core lui-meme)."""
     if os.environ.get("XD_NO_NGPU_PREBUILT"):
         return None
     try:
@@ -316,13 +325,12 @@ def ngpu_prebuilt(b, env_flags, logp):
         key = hashlib.sha256((sha256_tree(files) + ver + env_flags + str(ENGINE_REV)).encode()).hexdigest()[:16]
         root = os.path.join(data_home(), "ngpu_prebuilt")
         d = os.path.join(root, key)
-        if all(os.path.isfile(os.path.join(d, f)) for f in ("libngpu_core.a", "libplume.a")):
-            return d
         os.makedirs(root, exist_ok=True)
         import fcntl
         with open(os.path.join(root, ".lock"), "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            if all(os.path.isfile(os.path.join(d, f)) for f in ("libngpu_core.a", "libplume.a")):   # fait par un autre processus
+            if all(os.path.isfile(os.path.join(d, f)) for f in ("libngpu_core.a", "libplume.a")):
+                purge_prebuilt(root, key)
                 return d
             tmp = os.path.join(root, f"build-{key}")
             shutil.rmtree(tmp, ignore_errors=True)
@@ -342,6 +350,7 @@ def ngpu_prebuilt(b, env_flags, logp):
             shutil.rmtree(d, ignore_errors=True)
             os.rename(out, d)
             shutil.rmtree(tmp, ignore_errors=True)
+            purge_prebuilt(root, key)
             return d
     except Exception as e:   # sans precompile : on retombe sur la compilation de ngpu_core dans le jeu (comportement d'avant)
         log(f"ngpu_core precompile indisponible ({type(e).__name__}: {e}) : compilation dans le jeu")
@@ -1180,6 +1189,15 @@ class Build:
         log(f"base commune : {n} bibliotheques liees, {saved >> 20} Mo deja presents pour un autre jeu")
 
     # -- orchestration
+    def pack_project(self):
+        try:
+            packed = project_store.pack(self.cache, self.recipe["codegen"]["project"])
+        except OSError as e:   # disque plein : le dossier reste tel quel, le jeu est construit
+            log(f"rangement du dossier de construction ignore : {e}")
+            return
+        if packed:
+            log(f"dossier de construction range : {packed[0] >> 20} -> {packed[1] >> 20} Mo (project.tar.gz)")
+
     def run(self):
         self.do_identify()
         info = self.info
@@ -1213,8 +1231,11 @@ class Build:
         prog.start_heartbeat()
         if self.ok() and not self.force and self.stages == STAGES:
             log(f"{self.name} : cache a jour ({self.cache})")
+            self.pack_project()     # caches construits avant le rangement
             prog.update(done=True, percent=100.0, message="deja construit")
             return self.cache
+        if project_store.unpack(self.cache):
+            log("dossier de construction deballe (project.tar.gz)")
         t0 = time.time()
         steps = [("identify", None), ("prepare", self.do_prepare), ("extract", self.do_extract),
                  ("scaffold", self.do_scaffold), ("codegen", self.do_codegen), ("shaders", self.do_shaders),
@@ -1252,6 +1273,7 @@ class Build:
                     game_store.prune(data_home())
                 except OSError as e:
                     log(f"purge des anciens caches ignoree : {e}")
+                self.pack_project()
             prog.update(done=True, percent=100.0, message="termine", stage_times=self.t)
             log(f"{self.name} : " + (f"construit en {time.time() - t0:.0f} s" if self.stages == STAGES else
                                     "etapes " + ",".join(self.stages) + f" faites en {time.time() - t0:.0f} s") + f" ({self.cache})")

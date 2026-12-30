@@ -52,6 +52,42 @@ class Case(tf.TmpCase):
         return b
 
 
+class Compact(Case):
+    """`project/` rangé après la construction, rétabli pour la suivante."""
+
+    def test_project_packed_then_restored_for_the_next_build(self):
+        seen = []
+        none = lambda s, prog: None
+
+        def codegen(s, prog):
+            seen.append(sorted(os.listdir(os.path.join(s.cache, "project"))) if os.path.isdir(os.path.join(s.cache, "project")) else None)
+            os.makedirs(os.path.join(s.cache, "project"), exist_ok=True)
+            tf.wfile(os.path.join(s.cache, "project", "gen.cpp"), b"x")
+
+        def compile_(s, prog):
+            os.makedirs(os.path.join(s.cache, "bin"), exist_ok=True)
+            tf.wfile(os.path.join(s.cache, "bin", s.recipe["codegen"]["project"]), b"x")
+
+        with mock.patch.object(rb.Build, "do_prepare", none), mock.patch.object(rb.Build, "do_scaffold", none), \
+                mock.patch.object(rb.Build, "do_shaders", none), mock.patch.object(rb.Build, "do_codegen", codegen), \
+                mock.patch.object(rb.Build, "do_compile", compile_):
+            cache = rb.Build(self.iso).run()
+            self.assertTrue(os.path.isfile(os.path.join(cache, "project.tar.gz")))
+            self.assertFalse(os.path.exists(os.path.join(cache, "project")))
+            b = rb.Build(self.iso)
+            b.force = True
+            b.run()
+        self.assertEqual(seen, [None, ["gen.cpp"]])
+
+    def test_only_the_last_prebuilt_library_stays(self):
+        root = os.path.join(self.tmp, "pre")
+        for n in ("ancien", "build-ancien", "actuel"):
+            os.makedirs(os.path.join(root, n))
+        tf.wfile(os.path.join(root, ".lock"), b"")
+        rb.purge_prebuilt(root, "actuel")
+        self.assertEqual(sorted(os.listdir(root)), [".lock", "actuel"])
+
+
 class ShadersDuringCodegen(Case):
     """Les shaders se traduisent pendant le codegen : même résultat que l'un après l'autre, erreurs et durées comprises."""
 

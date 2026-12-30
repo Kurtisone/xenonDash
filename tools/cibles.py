@@ -4,6 +4,7 @@
 prennent « dash », « hud@17559 », « 4D5308ED » ou « crackdown » au lieu de quatre chemins.
 
 Écriture : images décodées dans `out/images/` seulement ; caches des jeux, assets et copie principale sont lus."""
+import functools
 import glob
 import json
 import os
@@ -14,6 +15,7 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import d3d_match  # noqa: E402
+import project_store  # noqa: E402
 import recipe_util  # noqa: E402
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,10 +55,17 @@ def recale(img):
 
 class Cible:
     def __init__(self, nom, xex, image=None, gen=None, cache=None, version=None, module=None, tid=None):
-        self.nom, self.xex, self.gen, self.cache = nom, xex, gen, cache
+        self.nom, self.xex, self._gen, self.cache = nom, xex, gen, cache
         self.version, self.module, self.tid = version, module, tid
         self._image_path = image
         self._img = None
+
+    @property
+    def gen(self):
+        """Dossier du code généré ; d'un jeu dont `project/` est rangé, extrait au premier usage."""
+        if callable(self._gen):
+            self._gen = self._gen()
+        return self._gen
 
     @property
     def image_path(self):
@@ -135,13 +144,15 @@ def jeux():
         for s in glob.glob(os.path.join(base, "games", "*", "*", "source.json")):
             par_tid.setdefault(s.split(os.sep)[-3], []).append(os.path.dirname(s))
     for tid, revs in sorted(par_tid.items()):
-        revs.sort(key=lambda c: (bool(glob.glob(os.path.join(c, "project", "generated", "*", "*_init.cpp"))),
+        revs.sort(key=lambda c: (bool(glob.glob(os.path.join(c, "project", "generated", "*", "*_init.cpp")) or project_store.archive(c)),
                                  os.path.getmtime(os.path.join(c, "source.json"))), reverse=True)
         for i, cache in enumerate(revs):
             src = lit_json(os.path.join(cache, "source.json"))
             xex = src.get("xex")
             bins = glob.glob(os.path.join(cache, "image", "*.bin"))
             gen = next((os.path.dirname(p) for p in glob.glob(os.path.join(cache, "project", "generated", "*", "*_init.cpp"))), None)
+            if not gen and project_store.archive(cache):   # le cache est lu, jamais écrit : extraction sous out/ de ce dépôt
+                gen = functools.partial(project_store.generated, cache, os.path.join(ISOLE, ".genere", tid, os.path.basename(cache)))
             out.append(Cible(titre(tid, src), xex if xex and os.path.isfile(xex) else None, image=bins[0] if bins else None, gen=gen, cache=cache, tid=tid))
             out[-1].ancien = i > 0
     return out
