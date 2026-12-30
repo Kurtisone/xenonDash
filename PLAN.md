@@ -26,6 +26,15 @@ Waiting for a decision (user):
 - Trials Fusion frame rate (16-18 swaps/s, GPU): shading rate, real MSAA 4x or lighting at guest resolution → `jeux_fusion.md` « Open ».
 - French UI + English voice commands? → `REPRISE.md` item 4.
 
+## Network: decentralised Insignia (asked 30/12, not started)
+
+Goal: players find each other and share, PC + Android, no central service. Measured today (code read): sockets real, XNet addressing fake (`XNetGetTitleXnAddr` = 127.0.0.1, MAC `CC`×6, `XnAddrToInAddr` fails), `XSessionSearch` returns nothing.
+
+1. System Link on a LAN (bench: 2 instances, Crackdown).
+2. Same over Internet: key pair per profile, DHT + volunteer bootstrap/relay nodes, NAT hole punching; the game still sees a LAN. Protocol platform-neutral (Android).
+3. Signed per-XEX-hash sheets shared between peers (compatibility, `missing_functions`, settings): facts only, ✗ game code, recompiled binaries or translated shaders.
+4. XSession matchmaking (Xbox LIVE menus): last.
+
 ## Postponed
 
 P3 Blades (partial); 6770 on recompiled XAM (full `xam.xex` to find); 17559 booting by default on recompiled XAM (`DASH_XAM_MODULE` in `main.cpp`, measure); 9199 NXE port. Ideas from upstream: suspended POSIX thread tokens (d48a36c4 + `SuspendIf`), disc image/overlay mounts. Real optical drive (`\Device\CdRom0`, media from disc): contradicts « Optical drive empty and silent », only if the user asks.
