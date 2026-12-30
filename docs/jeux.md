@@ -41,7 +41,7 @@ STFS: hash every 170 blocks (L0), 28900, 4913000; 1 block/table LIVE/PIRS (bit0 
 Identity: XEX2 (TitleID, MediaID, version); name/icon XDBF `0x8000` via `runtime dump-xex` (`XD_RUNTIME`) | `xexinfo` (`XD_XEXINFO`) | STFS/GOD header | `Titre <ID>`.
 
 ```
-xcontainer.py info <p> [--fast] | list <p> [--json] | cat <p> <f> | extract <p> <dst>   # marker .extracted.ok
+xcontainer.py info <p> [--fast] | list <p> [--json] | cat <p> <f> | extract <p> <dst>   # marker .extracted.ok (.extracting = partial)
 game_library.py init [--dir] | scan [--dir --out --force --json] | list [--out --json]
 ```
 Scan: → `library/`; depth 8, links followed, hidden ignored; 1 game/TitleID (max version then dir,xex,xdvdfs/god,stfs; rest `alternates`); `not_games` (saves, profiles, themes, updates `B0000`/`default.xexp`, `default.xbe`, module, `FFFExxxx`); `errors`/`unrecognized` non-fatal; cache (path,size,mtime) 144 sources 1.3 s / 0.14 s. A `default.xexp` beside the `default.xex` is applied at build (key = patched image; damaged one = build refused). ✗ update packages `B0000`, further discs of a game: no sample here. Outputs `games.auto.toml`, `library.json` (schema 3: games, dlc, not_games, errors, unrecognized, sources), `icons/<ID>.png` (`icon_oversize` >16 KB), `icons/.cache/`.
@@ -54,14 +54,19 @@ type = "game"               # game(4000) | arcade(D0000) | demo(80000) | xna(E00
 icon = "/abs/icons/45410813.png"   # + format, media_id, version (info)
 ```
 `type`: package type `D0000`/`80000`/`E0000`, else XEX SPA `XTHD`+16 (1 full, 2 demo, 3 download = XBLA, covers an extracted XBLA), else `game`; measured: 3 disc games 1, Trials HD/Fusion 3.
-Limits: ISO/GOD/CON validated on synthetic only (LIVE/PIRS: 1 real); SVOD 2000 unverified; ✗ decryption, multi-disc, `.iso.0`, OG Xbox launch.
+Limits: GOD/CON validated on synthetic only; real: ISO (Kinect Adventures!, bench 30/12: build, launch, activities), LIVE/PIRS (Trials HD: menu); SVOD 2000 unverified; ✗ decryption, multi-disc, `.iso.0`, OG Xbox launch.
 
 ## Generic recipe (`games/_generic/`) + `recipe_build.py`
 
 One recipe for every title, ✗ per-game code or recipe (user 25/12; Skate's former recipe: `git show 284759cb:games/…`). `recipe.toml` (schema 1: `[codegen] [runtime] [shaders] mode="scan" [render] mode="native" [build] min_ram_gb,min_disk_gb,arch_flags,estimate_minutes`), `runtime.toml`, `native/{front,null_gpu}.cpp`, `src/` (GenericApp), `games/_generic/tools/scan_shaders.py`; pipeline → `jeux_generique.md`.
 
-`recipe_build.py identify|build|status|launch-info <src>` (build `--force --stages --jobs`); `clean <TitleID> [--all]` (`--all` = + image extracted in `sources/`).
-Image (ISO/STFS/GOD) → `sources/src-<path hash>`, kept by plain `clean`. Variables: `XD_BUILD_TIMEOUT_S` (Dashboard side, 4 h), `XD_NO_NGPU_PREBUILT` (shared `ngpu_prebuilt/<key>`), `XD_NO_DISCOVER`, `XD_DISCOVER_KINDS` (`data,code,data-in`).
+`recipe_build.py identify|build|status|launch-info <src>` (build `--force --stages --jobs`); `clean <TitleID> [--all]` (`--all` = + what is left in `sources/`).
+Image (ISO/STFS/GOD) → `sources/src-<path hash>`, extracted for the build only: codegen and shader scan want a folder. The built game reads the image:
+- `game_data_root` = the image; `runtime/src/filesystem/devices/game_source.cpp` `CreateGameDevice` (folder | XDVDFS | STFS/SVOD) mounts it on `Partition1` (`Runtime::SetupVfs`) and `\Device\CdRom0` (`MountTitleDevices`).
+- A package stored on the disc and opened by path (`XContentOpenFile` → `StfsCreateDevice`; Kinect Adventures! `Database.xmplr`) → `HostFileFor`: memfd copy, nothing on disk.
+- Success → `drop_extraction`: only `default.xex` stays + `.extracting` (that folder given as a source → back to the image, `xcontainer.pruned_source`). Any rebuild re-extracts.
+- `build.ok` `data_root`/`data_sig`: image moved or modified → rebuild; absent (build made before 30/12) → keeps its extraction until rebuilt.
+ Variables: `XD_BUILD_TIMEOUT_S` (Dashboard side, 4 h), `XD_NO_NGPU_PREBUILT` (shared `ngpu_prebuilt/<key>`), `XD_NO_DISCOVER`, `XD_DISCOVER_KINDS` (`data,code,data-in`).
 Stages: identify → prepare → extract → scaffold (`templates/game/`) → codegen → shaders (`shader_cache.cpp`) → compile (`arch_flags` per CPU level `cpu_level`: `x86-64-v3` + FMA if the compiling CPU has it, else v2; `-ffp-contract=off`, else clang fuses `a*b+c`; level checked in `build.ok` → CPU change recompiles; j=min(cores, MemAvailable/1.0 GB = `JOB_GB`; clang peak 0.74 GB measured; `nice -n 15`; recompiled code `-O2 -fno-vectorize -fno-slp-vectorize -fno-unroll-loops` (template, `XD_RECOMP_O3=ON` = old): KA A/B 15/12 (12 threads, no ccache): CPU 2974 → 2600 s (−12.6 %), wall 261 → 230 s; 3 isolated files −10…−26 %; headless run (lavapipe, black both ways) identical to `-O3` build, ? speed unmeasured on Deck. Trials Fusion Deck 15/12 before: 7076 CPU-s, 1905 s wall (3.7 jobs/8 threads) → target ≤ 15 min; ⚠ template change = rebuild (compile only) of games already built)). ✗ `--container`. ✗ launch test after compile (removed 13/12: failed w/o Kinect sensor, user request) → unresolved guest call shows only at play (game log `invalid or unregistered function`; add to `missing_functions.toml`).
 Cache `$XDG_DATA_HOME/xenondash/games/<ID>/<clé>/{project,shaders,bin,build.ok,progress.json,*.log,stamps}`; key = SHA-256(XEX image, schema, codegen fingerprint, `[codegen]`+files) (✗ XenosRecomp since 11/12: translator fix = same cache, `Build.ok` + stamp `shaders` → shaders+compile ~2 min, was new key = full codegen ~50 min Deck). Hooks/facade → ✗ re-codegen.
 Shared base (`tools/game_store.py`): `bin/` libs + XenosRecomp + `shader_common.h` = hard links into `<data>/common/<hash>-<name>` (identical in every game of one AppImage; measured 156 MB per 2nd game); linked after `portable_bin` (⚠ never patch a `bin/` file in place afterwards); entries with 1 link pruned after a successful build and `clean`; ✗ hard links → copy stays. `project/{generated,out}` kept (user, 26/12: rebuild stays incremental).
@@ -136,7 +141,7 @@ AppImage 49.9 MB as measured before toolchain (19.8 `--no-build-tools`); current
 
 ## Remaining
 
-Trials; Dash 17559 generic (✗ Swap); 13604: generic verdict ✓, generic build not tried; `lis/addi` flow; RefPack/zlib; pipeline cache; incremental codegen; `--container`; ISO/GOD/STFS e2e unverified; My Xbox/"All Games" tile; AppImage options not replayed on relaunch; Skate: minimap disc patches, fresh-install missing shaders.
+Trials; Dash 17559 generic (✗ Swap); 13604: generic verdict ✓, generic build not tried; `lis/addi` flow; RefPack/zlib; pipeline cache; incremental codegen; `--container`; GOD e2e unverified; My Xbox/"All Games" tile; AppImage options not replayed on relaunch; Skate: minimap disc patches, fresh-install missing shaders.
 
 Old docs: `git show 9aed018:docs/{nxe_jeux,recompilateur_generique,recettes,bibliotheque}.md`.
 

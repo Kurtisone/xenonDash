@@ -178,19 +178,27 @@ class Source(Case):
         self.assertEqual(info["extra_modules"], ["data/annexe.xex"])
         self.assertFalse(os.path.exists(os.path.join(self.identified().game_dir, "data")))
 
-    def test_build_extracts_with_progress(self):
-        self.built()
+    def test_build_extracts_then_reads_the_image(self):
+        """L'extraction ne dure que la construction : le jeu construit lit son image."""
+        built = self.built()
         b = self.identified()
-        self.assertIsNone(b.image)
-        self.assertEqual(os.path.getsize(os.path.join(b.game_dir, "data", "gros.bin")), 3 << 20)
+        self.assertEqual(sorted(os.listdir(b.game_dir)), [".extracting", "Default.xex", "default.xex"])
+        self.assertEqual((b.package[0], b.image), (self.iso, self.iso))
         self.assertTrue(rb.launch_info(b)["built"])
-        with open(os.path.join(b.cache, "progress.json")) as f:
+        ok = rb.read_json(os.path.join(built.cache, "build.ok"))
+        self.assertEqual(ok["data_root"], self.iso)
+        with open(os.path.join(built.cache, "progress.json")) as f:
             self.assertTrue(json.load(f)["done"])
 
-    def test_lost_extraction(self):
-        """Image extraite supprimée à la main : le jeu n'est plus lançable tant qu'une construction ne l'a pas refaite."""
+    def test_pruned_folder_given_as_source(self):
+        """Le dossier elague n'est pas le jeu : donne comme source, il renvoie a l'image."""
         b = self.built()
-        rb.shutil.rmtree(b.game_dir)
+        again = rb.resolve_source(b.game_dir, os.path.join(self.home, "sources"))
+        self.assertEqual((again[0], again[3][0]), (b.game_dir, self.iso))
+
+    def test_changed_or_moved_image(self):
+        self.built()
+        os.utime(self.iso, ns=(1, 1))
         self.assertFalse(self.identified().ok())
         self.built()
         self.assertTrue(self.identified().ok())

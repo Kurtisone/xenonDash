@@ -390,8 +390,6 @@ def changes_text(since, lang, most=4):
 def previous_build(b):
     """(dossier, build.ok) de la derniere construction jouable faite par une AUTRE version des outils (mise a jour), sinon None : un
     jeu de la version courante en retard sur ses shaders ou fonctions manques se reconstruit sans question."""
-    if b.image:
-        return None
     exe = b.recipe["codegen"]["project"]
     gdir = os.path.dirname(b.cache)
     found = []
@@ -404,7 +402,9 @@ def previous_build(b):
             continue
         # cache venu d'une machine plus recente : instruction illegale au lancement, a ne pas proposer
         if (os.path.isfile(os.path.join(d, "bin", exe)) and ok.get("xex") == b.info["sha256_image"]
-                and built_level(ok) in ("v2", b.keyparts["cpu"])):
+                and built_level(ok) in ("v2", b.keyparts["cpu"])
+                # ses donnees sont la : son image, ou (construction d'avant) l'extraction complete
+                and (os.path.isfile(ok["data_root"]) if "data_root" in ok else not b.image)):
             found.append((os.path.getmtime(os.path.join(d, "build.ok")), d, ok))
     if not found:
         return None
@@ -473,16 +473,23 @@ def ensure_default_xex(game):
 
 
 def resolve_source(arg, sources):
-    """Renvoie (dossier du jeu, chemin de default.xex, image restant a extraire ou None). Un dossier contenant default.xex et un .xex
-    servent tels quels ; d'une image (ISO, STFS, GOD), seul default.xex est extrait ici, dans sources/src-<hachage du chemin> :
-    identifier un jeu ne demande pas ses 7 Go. extract_source fait le reste."""
+    """Renvoie (dossier du jeu, chemin de default.xex, image restant a extraire ou None, image d'origine (chemin, signature) ou None).
+    Un dossier contenant default.xex et un .xex servent tels quels ; d'une image (ISO, STFS, GOD), seul default.xex est extrait ici,
+    dans sources/src-<hachage du chemin> : identifier un jeu ne demande pas ses 7 Go. extract_source fait le reste, le temps de la
+    construction : le jeu construit lit son image (prune_extraction)."""
     arg = os.path.abspath(os.path.expanduser(arg))
     if os.path.isdir(arg):
+        package = xcontainer.pruned_source(arg)
+        if package:     # extraction elaguee donnee comme source : ce n'est pas le jeu entier
+            return resolve_source(package, sources)
         x = xcontainer.default_xex(arg)
         if x:
-            return arg, x, None
+            return arg, x, None, None
     if arg.lower().endswith(".xex") and os.path.isfile(arg):
-        return os.path.dirname(arg), arg, None
+        package = xcontainer.pruned_source(os.path.dirname(arg))
+        if package:
+            return resolve_source(package, sources)
+        return os.path.dirname(arg), arg, None, None
     if xcontainer.detect(arg) is None:
         raise RecipeError(f"source non reconnue : {arg} (dossier avec default.xex, .xex, ISO, STFS, GOD)")
     try:
@@ -502,7 +509,7 @@ def resolve_source(arg, sources):
             done = c.extracted(out)
             if not done:
                 c.extract(out, only=[xex])
-            return out, ensure_default_xex(out), None if done else arg
+            return out, ensure_default_xex(out), None if done else arg, (arg, c._extract_sig())
         finally:
             c.close()
     except CONTAINER_ERRORS as e:
@@ -519,6 +526,18 @@ def extract_source(image, out, progress=None):
             c.close()
     except CONTAINER_ERRORS as e:
         raise RecipeError(f"extraction de {image} impossible : {e}")
+
+
+def prune_extraction(package, out):
+    """Le jeu construit lit son image : l'extraction ne sert qu'a la construction. Seul default.xex reste (identification, releves)."""
+    try:
+        c = xcontainer.open(package)
+        try:
+            return c.prune(out, [c.find_xex()])
+        finally:
+            c.close()
+    except CONTAINER_ERRORS as e:
+        raise RecipeError(f"menage de l'extraction de {package} impossible : {e}")
 
 
 def source_size(image):
@@ -663,7 +682,7 @@ class Build:
     def do_identify(self):
         home = data_home()
         os.makedirs(home, exist_ok=True)
-        self.game_dir, self.xex, self.image = resolve_source(self.source_arg, os.path.join(home, "sources"))
+        self.game_dir, self.xex, self.image, self.package = resolve_source(self.source_arg, os.path.join(home, "sources"))
         self.info = xex_header(self.xex)
         tmp = os.path.join(home, "tmp-identify")
         os.makedirs(tmp, exist_ok=True)
@@ -717,15 +736,19 @@ class Build:
         if not os.path.isfile(p):
             log("reconstruction : pas de build.ok")
             return False
-        if self.image:
-            log(f"reconstruction : {self.image} n'est pas (ou plus) extrait")
-            return False
         if not os.path.isfile(os.path.join(self.cache, "bin", self.recipe["codegen"]["project"])):
             log("reconstruction : executable absent du cache")
             return False
         try:
             with open(p) as f:
                 ok = json.load(f)
+            if "data_root" in ok:   # le jeu lit son image : la meme, au meme endroit
+                if not self.package or [ok["data_root"], ok.get("data_sig")] != [self.package[0], self.package[1]]:
+                    log(f"reconstruction : image du jeu changee ou deplacee ({ok['data_root']})")
+                    return False
+            elif self.image:        # jeu construit sur une extraction qui n'est plus la
+                log(f"reconstruction : {self.image} n'est pas (ou plus) extrait")
+                return False
             if ok.get("recipe_rev") != recipe_rev(self.rdir):
                 log(f"reconstruction : recette/noyau de rendu changes ({ok.get('recipe_rev')} -> {recipe_rev(self.rdir)})")
                 return False
@@ -846,7 +869,8 @@ class Build:
         # configuration d'execution : runtime de la recette + game_data_root absolu (le jeu reste ou il est)
         rt = open(os.path.join(self.rdir, r.get("runtime", {}).get("file", "runtime.toml"))).read()
         rt = re.sub(r"(?m)^game_data_root\s*=.*\n", "", rt)
-        rt += f"\ngame_data_root = '{self.game_dir}'\n"
+        # chaine TOML echappee : un nom d'image porte souvent une apostrophe
+        rt += f"\ngame_data_root = {json.dumps(self.package[0] if self.package else self.game_dir, ensure_ascii=False)}\n"
         if self.xam and os.environ.get("XD_XAM_DATA"):
             # dossier de donnees du Dashboard 13604 (flash, disque dur, partition systeme etendue) ; defaut du jeu sinon
             rt += f"xam_data_root = '{os.path.abspath(os.environ['XD_XAM_DATA'])}'\n"
@@ -1189,6 +1213,20 @@ class Build:
         log(f"base commune : {n} bibliotheques liees, {saved >> 20} Mo deja presents pour un autre jeu")
 
     # -- orchestration
+    def drop_extraction(self):
+        """Jeu construit qui lit son image : l'extraction de la construction, plusieurs Go, est retiree."""
+        sources = os.path.realpath(os.path.join(data_home(), "sources"))
+        if (not self.package or os.path.dirname(os.path.realpath(self.game_dir)) != sources
+                or not os.path.isfile(os.path.join(self.game_dir, ".extracted.ok"))
+                or "data_root" not in (read_json(os.path.join(self.cache, "build.ok")) or {})):
+            return
+        try:
+            freed = prune_extraction(self.package[0], self.game_dir)
+        except (OSError, RecipeError) as e:     # le jeu est construit : l'extraction reste, sans consequence
+            log(f"menage de l'extraction ignore : {e}")
+            return
+        log(f"extraction retiree ({freed >> 20} Mo) : le jeu lit {self.package[0]}")
+
     def pack_project(self):
         try:
             packed = project_store.pack(self.cache, self.recipe["codegen"]["project"])
@@ -1232,6 +1270,7 @@ class Build:
         if self.ok() and not self.force and self.stages == STAGES:
             log(f"{self.name} : cache a jour ({self.cache})")
             self.pack_project()     # caches construits avant le rangement
+            self.drop_extraction()
             prog.update(done=True, percent=100.0, message="deja construit")
             return self.cache
         if project_store.unpack(self.cache):
@@ -1266,6 +1305,7 @@ class Build:
                     "keyparts": self.keyparts, "recipe_rev": recipe_rev(self.rdir), "seconds": self.t,
                     "built": time.strftime("%F %T"), "game_dir": self.game_dir, "missing_added": self.missing_added(),
                     "change": change_level(),
+                    **({"data_root": self.package[0], "data_sig": self.package[1]} if self.package else {}),
                     "user_functions": sorted(read_user_functions(info["title_id"]))})
             if self.stages == STAGES:
                 try:
@@ -1274,6 +1314,7 @@ class Build:
                 except OSError as e:
                     log(f"purge des anciens caches ignoree : {e}")
                 self.pack_project()
+                self.drop_extraction()
             prog.update(done=True, percent=100.0, message="termine", stage_times=self.t)
             log(f"{self.name} : " + (f"construit en {time.time() - t0:.0f} s" if self.stages == STAGES else
                                     "etapes " + ",".join(self.stages) + f" faites en {time.time() - t0:.0f} s") + f" ({self.cache})")
@@ -1352,7 +1393,7 @@ def launch_info(b):
 def identify_report(source):
     """identify : TitleID, version, hachage, XDK, fonctions D3D retrouvees ou manquantes, verdict."""
     home = data_home()
-    game_dir, xex, image = resolve_source(source, os.path.join(home, "sources"))
+    game_dir, xex, image, _ = resolve_source(source, os.path.join(home, "sources"))
     tmp = os.path.join(home, "tmp-identify")
     os.makedirs(tmp, exist_ok=True)
     info = identify(xex, tmp)

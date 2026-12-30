@@ -41,6 +41,7 @@
 #include "dash_sha256.h"
 
 #include <runtime/cvar.h>
+#include <runtime/filesystem/devices/game_source.h>
 #include <runtime/filesystem/devices/host_path_device.h>
 #include <runtime/filesystem/devices/host_path_entry.h>
 #include <runtime/filesystem/devices/stfs_container_device.h>
@@ -218,7 +219,7 @@ RT_HOOK_RAW(__imp__StfsCreateDevice) {
   if (auto file = RT_KERNEL_OBJECTS()->LookupObject<runtime::system::XFile>(handle)) {
     package = file->entry()->absolute_path();
     created = file->file()->created();
-    if (auto* he = dynamic_cast<runtime::filesystem::HostPathEntry*>(file->entry())) host = he->host_path();
+    host = runtime::filesystem::HostFileFor(file->entry());  // paquet posé sur le disque d'un jeu lu dans son image
   }
   const fs::path dir = package.empty() ? fs::path() : VolumeDir(package);
   const bool profile = IsProfileVolume(dir);

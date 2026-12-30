@@ -28,5 +28,8 @@
   "en": "Kinect detects the player again; picture and stability fixes (textures, game exceptions and waits)"},
  {"n": 10,
   "fr": "Halos des lumières de Crackdown : le jeu reçoit enfin la réponse de ses tests de visibilité",
-  "en": "Crackdown light halos: the game now gets the answer to its visibility tests"}
+  "en": "Crackdown light halos: the game now gets the answer to its visibility tests"},
+ {"n": 11,
+  "fr": "ISO, XBLA et Games on Demand : le jeu est lu dans son image, plus de copie extraite sur le disque",
+  "en": "ISO, XBLA and Games on Demand: the game is read from its image, no more extracted copy on disk"}
 ]

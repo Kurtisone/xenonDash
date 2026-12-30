@@ -25,10 +25,10 @@ En ligne de commande : `--import '/chemin/vers/$SystemUpdate'`, `--help`, `--rei
 
 ## Ajouter des jeux
 
-Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extrait avec `default.xex`, `.xex`, ISO, paquet XBLA, Games on Demand. Vos fichiers ne sont jamais modifiés ; une image (ISO, XBLA, Games on Demand) est extraite dans le cache au premier **Play Game**.
+Déposez-les dans `~/XenonDash/Games` (ou `XENONDASH_GAMES_DIR`) : dossier extrait avec `default.xex`, `.xex`, ISO, paquet XBLA, Games on Demand. Vos fichiers ne sont jamais modifiés ni recopiés : le jeu est lu là où il est, image comprise (ISO, XBLA, Games on Demand) ; gardez-le à sa place. Une image est seulement extraite le temps de la recompilation, puis l'extraction est supprimée.
 Le Dashboard les repère au démarrage (**F6** relance l'analyse) et ils apparaissent dans la **Game Library**.
 
-Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu ; il faut 4 Go libres, plus la taille de l'image si le jeu en est une) ; une notification annonce qu'il est prêt : sélectionnez-le de nouveau pour jouer. Le Dashboard revient
+Pour lancer : Game Library, le jeu, **A**, **Play Game**. Au premier lancement, le jeu est **recompilé pour votre machine** (10 à 20 minutes, environ 1 Go par jeu ; il faut 4 Go libres, plus, le temps de la recompilation, la taille du jeu si c'est une image) ; une notification annonce qu'il est prêt : sélectionnez-le de nouveau pour jouer. Le Dashboard revient
 quand vous le quittez. Un jeu dont les fonctions graphiques ne sont pas reconnues est affiché à partir des commandes qu'il envoie au processeur graphique : aucun repli sur un émulateur. Journal : `~/.local/share/xenondash/games/<TitleID>/<clé>/build.log`.
 
 ## Ce qui marche
@@ -40,7 +40,7 @@ quand vous le quittez. Un jeu dont les fonctions graphiques ne sont pas reconnue
 | Profil local, création de profil et connexion comme sur console (clavier virtuel, fenêtres XAM) | fonctionne (hors ligne) |
 | Guide (bouton Xbox, `G`, ou Back+Start sous Steam), « Éteindre la console » (quitte le Dashboard), icône Gamerscore, avatar et éditeur d'avatar | fonctionne (au banc ; extinction, éditeur et Back+Start à confirmer sur Steam Deck) |
 | Capteur Kinect (modèle 1414) | images reçues et joueur suivi sur Steam Deck ; gestes et menus Kinect en cours de validation |
-| Bibliothèque : dossiers, XEX, XBLA | fonctionne ; ISO et GOD vérifiés sur fichiers de test seulement |
+| Bibliothèque : dossiers, XEX, XBLA, ISO | fonctionne (ISO : vérifiée au banc) ; Games on Demand vérifié sur fichiers de test seulement |
 | Jeux | Skate : joue au banc (menus et partie ; pas encore vérifié sur Steam Deck depuis qu'il passe par le recompilateur commun) ; Kinect Adventures! : jouable au banc avec un joueur simulé (les cinq activités), à confirmer avec un vrai capteur et sur Steam Deck ; Trials Fusion : expérimental (la course s'affiche au banc ; rendu encore incomplet et cadence basse ; à confirmer sur Steam Deck) |
 | Xbox LIVE, achats, succès en ligne ; Dashboards Blades (6770) et Metro (17559) | indisponibles ; non prioritaires |
 

@@ -533,6 +533,14 @@ def bi_next_ok(fs, chain, k):
 # ---------------------------------------------------------------------------------------------
 # Conteneurs
 # ---------------------------------------------------------------------------------------------
+def pruned_source(folder):
+    """Image d'origine d'un dossier d'extraction incomplet (élagué après construction, ou interrompu), sinon None."""
+    if os.path.lexists(os.path.join(folder, ".extracted.ok")):
+        return None
+    sig = _marker_source(os.path.join(folder, ".extracting"))
+    return sig[0][0] if sig else None
+
+
 def _marker_source(path):
     """Signature de la source notée dans un marqueur d'extraction ; None s'il est absent ou illisible."""
     try:
@@ -657,10 +665,7 @@ class Container:
             return dest
         sig = self._extract_sig()
         marker, partial = os.path.join(dest, ".extracted.ok"), os.path.join(dest, ".extracting")
-        for f in self.list():
-            parts = f["name"].split("/")
-            if ".." in parts or "" in parts:     # « /x » et « x//y » donnent aussi un élément vide
-                raise FormatError(f"nom de fichier refusé : {f['name']!r}")
+        self._check_names()
         files = [f for f in self.list() if only is None or f["name"] in only]
         total = sum(f["size"] for f in files)
         done = 0
@@ -697,6 +702,35 @@ class Container:
             _write_marker(marker, {"source": sig, "files": len(files), "bytes": total, "date": time.strftime("%Y-%m-%dT%H:%M:%S")})
             os.remove(partial)
         return dest
+
+    def prune(self, dest, keep):
+        """Après construction : retire de l'extraction tout sauf `keep`, le jeu étant lu à sa source. Le marqueur .extracting reste :
+        l'extraction suivante ne refait que ce qui manque, et le dossier, donné comme source, renvoie à l'image. Renvoie les octets
+        libérés."""
+        self._check_names()
+        marker, partial = os.path.join(dest, ".extracted.ok"), os.path.join(dest, ".extracting")
+        if os.path.lexists(marker):     # d'abord : interrompu ici, le dossier n'est jamais tenu pour complet
+            os.remove(marker)
+        _write_marker(partial, {"source": self._extract_sig()})
+        freed = 0
+        for f in self.list():
+            p = os.path.join(dest, *f["name"].split("/"))
+            if f["name"] not in keep and os.path.isfile(p) and not os.path.islink(p):
+                freed += os.path.getsize(p)
+                os.remove(p)
+        for d, _, _ in os.walk(dest, topdown=False):
+            if d != dest:
+                try:
+                    os.rmdir(d)     # seuls les dossiers vidés partent
+                except OSError:
+                    pass
+        return freed
+
+    def _check_names(self):
+        for f in self.list():
+            parts = f["name"].split("/")
+            if ".." in parts or "" in parts:     # « /x » et « x//y » donnent aussi un élément vide
+                raise FormatError(f"nom de fichier refusé : {f['name']!r}")
 
     def _extract_sig(self):
         out = []

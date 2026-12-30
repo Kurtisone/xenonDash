@@ -20,6 +20,7 @@
 #include <system_error>
 #include <utility>
 
+#include <runtime/filesystem/devices/game_source.h>
 #include <runtime/filesystem/devices/host_path_device.h>
 #include <runtime/filesystem/entry.h>
 #include <runtime/hook.h>
@@ -176,8 +177,10 @@ void MountTitleDevices(runtime::filesystem::VirtualFileSystem* vfs, const fs::pa
   MountSystemExtPartition(vfs, data_root / "SystemExtPartition");
   // Lecteur de disque : le jeu (lecture seule), comme sur la console qui exécute un jeu sur disque. game:, d: (minuscules, posés par le
   // runtime) et GAME:, D: (majuscules, comparaison des liens sensible à la casse) désignent le lecteur. UnregisterSymbolicLink compare
-  // sans tenir compte de la casse : on retire toutes les variantes avant de reposer les quatre liens.
-  Mount(vfs, "\\Device\\CdRom0", game_root, true);
+  // sans tenir compte de la casse : on retire toutes les variantes avant de reposer les quatre liens. game_root : dossier extrait, ou
+  // l'image ou le paquet du jeu, lus sur place.
+  if (auto disc = runtime::filesystem::CreateGameDevice("\\Device\\CdRom0", game_root, true); !disc || !vfs->RegisterDevice(std::move(disc)))
+    RTLOG_ERROR("[xamhost] jeu illisible : {} (\\Device\\CdRom0 non monté)", game_root.string());
   for (const char* link : {"game:", "d:"}) {
     while (vfs->UnregisterSymbolicLink(link)) {
     }

@@ -21,6 +21,7 @@
 #include <runtime/ui/flags.h>
 #include <runtime/kernel/crt/heap.h>
 #include <runtime/filesystem.h>
+#include <runtime/filesystem/vfs.h>
 #include <runtime/logging/sink.h>
 #include <runtime/logging.h>
 #include <runtime/platform.h>
@@ -549,7 +550,9 @@ bool RuntimeApp::ConstructRuntime(const PathConfig& paths) {
   // The error_code form: on Android an inaccessible folder (permissions) makes
   // the throwing form abort the app before anything is shown.
   std::error_code game_dir_error;
-  if (!std::filesystem::is_directory(paths.game_data_root, game_dir_error)) {
+  // A file is a disc image or a package, read in place (Runtime::SetupVfs).
+  if (!std::filesystem::is_directory(paths.game_data_root, game_dir_error) &&
+      !std::filesystem::is_regular_file(paths.game_data_root, game_dir_error)) {
     auto msg = game_dir_error
                    ? fmt::format("--game_data_root cannot be read: {} ({})",
                                  paths.game_data_root.string(), game_dir_error.message())
@@ -639,25 +642,13 @@ bool RuntimeApp::ConstructRuntime(const PathConfig& paths) {
   std::string xex_image = "game:\\default.xex";
   OnLoadXexImage(xex_image);
 
-  // Mirrors the game:\ / d:\ -> game_data_root mapping in Runtime::SetupVfs.
-  {
-    constexpr std::string_view kGameDevice = "game:\\";
-    constexpr std::string_view kDDevice = "d:\\";
-    std::string_view tail = xex_image;
-    if (tail.starts_with(kGameDevice)) {
-      tail.remove_prefix(kGameDevice.size());
-    } else if (tail.starts_with(kDDevice)) {
-      tail.remove_prefix(kDDevice.size());
-    }
-    std::string host_tail{tail};
-    std::replace(host_tail.begin(), host_tail.end(), '\\', '/');
-    auto xex_host = paths.game_data_root / host_tail;
-    if (!std::filesystem::is_regular_file(xex_host)) {
-      auto msg = fmt::format("Entrypoint XEX not found: {}", xex_host.string());
-      RTLOG_ERROR("{}", msg);
-      runtime::ShowSimpleMessageBox(runtime::SimpleMessageBoxType::Error, msg);
-      return false;
-    }
+  // Looked up through the VFS: game_data_root may be a disc image or a package.
+  if (auto* entry = runtime_->file_system()->ResolvePath(xex_image);
+      !entry || (entry->attributes() & runtime::filesystem::kFileAttributeDirectory)) {
+    auto msg = fmt::format("Entrypoint XEX not found: {} in {}", xex_image, paths.game_data_root.string());
+    RTLOG_ERROR("{}", msg);
+    runtime::ShowSimpleMessageBox(runtime::SimpleMessageBoxType::Error, msg);
+    return false;
   }
 
   status = runtime_->LoadXexImage(xex_image);

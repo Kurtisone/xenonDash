@@ -488,6 +488,19 @@ class Extraction(TmpCase):
         self.assertEqual(sorted(os.listdir(self.dest)), [".extracted.ok", "Default.xex", "a.bin"])
         self.assertEqual(os.stat(os.path.join(self.dest, "Default.xex")).st_ino, ino)     # pas relu
 
+    def test_elaguer_puis_reextraire(self):
+        c = xc.open(self.image(a__bin=b"alpha", **{"data/b.bin": b"beta"}))
+        c.extract(self.dest)
+        self.assertIsNone(xc.pruned_source(self.dest))
+        self.assertEqual(c.prune(self.dest, [c.find_xex()]), 5 + 4)
+        self.assertEqual(sorted(os.listdir(self.dest)), [".extracting", "Default.xex"])
+        self.assertFalse(c.extracted(self.dest))
+        self.assertEqual(xc.pruned_source(self.dest), c.path)
+        ino = os.stat(os.path.join(self.dest, "Default.xex")).st_ino
+        c.extract(self.dest)
+        self.assertEqual(self.content("data/b.bin"), b"beta")
+        self.assertEqual(os.stat(os.path.join(self.dest, "Default.xex")).st_ino, ino)     # pas relu
+
     def test_autre_image_identifiee_puis_extraite(self):
         """L'identification (default.xex seul) ne doit pas faire passer les autres fichiers de l'ancienne image pour ceux de la nouvelle."""
         xc.open(self.image(a__bin=b"OLD!")).extract(self.dest)

@@ -73,7 +73,7 @@ Entry* DiscImageDevice::ResolvePath(const std::string_view path) {
 DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
   // Find sector 32 of the game partition - try at a few points.
   static const size_t likely_offsets[] = {
-      0x00000000, 0x0000FB20, 0x00020600, 0x02080000, 0x0FD90000,
+      0x00000000, 0x0000FB20, 0x00020600, 0x02080000, 0x0FD90000, 0x18300000,
   };
   bool magic_found = false;
   for (size_t n = 0; n < runtime::countof(likely_offsets); n++) {
@@ -109,7 +109,7 @@ DiscImageDevice::Error DiscImageDevice::Verify(ParseState* state) {
 }
 
 bool DiscImageDevice::VerifyMagic(ParseState* state, size_t offset) {
-  if (offset >= state->size) {
+  if (offset + 20 > state->size) {
     return false;
   }
 

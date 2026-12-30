@@ -287,10 +287,12 @@ def cherche_source(nom):
 
 def construit(nom, options):
     """Construction dans ISOLE. Les microcodes et fonctions relevés en jeu par l'utilisateur y sont copiés une fois."""
-    try:
-        c = cibles.trouve(nom)
-    except cibles.Introuvable:
-        c = None
+    c = None
+    if not os.path.exists(nom):     # une source donnée par son chemin se construit telle quelle
+        try:
+            c = cibles.trouve(nom)
+        except cibles.Introuvable:
+            pass
     if c is not None and not c.cache:
         raise Refus(f"{c.nom} n'est pas un jeu")
     source = cibles.lit_json(os.path.join(c.cache, "source.json")).get("game_dir") if c else None
@@ -314,7 +316,9 @@ def construit(nom, options):
         with open(journal, encoding="utf-8", errors="replace") as f:
             print("\n".join(recipe_util.log_excerpt(f.read())[0]))
     try:
-        etat(cibles.trouve(c.tid if c else nom))
+        t = cibles.trouve(c.tid if c else nom)
+        if t.cache:     # une source donnée par son chemin n'a pas d'état à montrer
+            etat(t)
     except cibles.Introuvable:
         pass
     return rc

@@ -11,6 +11,7 @@
 
 #include <runtime/chrono/clock.h>
 #include <runtime/cvar.h>
+#include <runtime/filesystem/devices/game_source.h>
 #include <runtime/filesystem/devices/host_path_device.h>
 #include <runtime/filesystem/devices/null_device.h>
 #include <runtime/filesystem/vfs.h>
@@ -319,14 +320,14 @@ bool Runtime::SetupVfs() {
 
   // Mount game_data_root as \Device\Harddisk0\Partition1
   auto mount_path = "\\Device\\Harddisk0\\Partition1";
-  auto device = std::make_unique<runtime::filesystem::HostPathDevice>(
-      mount_path, abs_game_root, !RTCVAR_GET(allow_game_relative_writes));
-  if (!device->Initialize()) {
-    RTSYS_ERROR("Runtime::SetupVfs: Failed to initialize host path device");
+  auto device = runtime::filesystem::CreateGameDevice(mount_path, abs_game_root,
+                                                     !RTCVAR_GET(allow_game_relative_writes));
+  if (!device) {
+    RTSYS_ERROR("Runtime::SetupVfs: {} is neither a folder nor a readable disc image or package", abs_game_root.string());
     return false;
   }
   if (!file_system_->RegisterDevice(std::move(device))) {
-    RTSYS_ERROR("Runtime::SetupVfs: Failed to register host path device");
+    RTSYS_ERROR("Runtime::SetupVfs: Failed to register the game device");
     return false;
   }
   RTSYS_DEBUG("  Mounted {} at {}", abs_game_root.string(), mount_path);

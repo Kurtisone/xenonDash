@@ -10,7 +10,7 @@
  */
 
 #include <runtime/cvar.h>
-#include <runtime/filesystem/devices/host_path_entry.h>
+#include <runtime/filesystem/devices/game_source.h>
 #include <runtime/kernel/xam/private.h>
 #include <runtime/logging.h>
 #include <runtime/math.h>
@@ -267,8 +267,8 @@ u32 XamContentOpenFile_entry(u32 user_index, mapped_string root_name, mapped_str
   auto run = [root, guest_path](uint32_t& extended_error, uint32_t& length) -> X_RESULT {
     X_RESULT result = X_ERROR_FILE_NOT_FOUND;
     auto* entry = RT_KERNEL_STATE()->file_system()->ResolvePath(guest_path);
-    if (auto* host_entry = dynamic_cast<runtime::filesystem::HostPathEntry*>(entry)) {
-      result = RT_KERNEL_STATE()->content_manager()->OpenContentFile(root, host_entry->host_path());
+    if (const auto host = runtime::filesystem::HostFileFor(entry); !host.empty()) {
+      result = RT_KERNEL_STATE()->content_manager()->OpenContentFile(root, host);
     }
     RTKRNL_DEBUG("XamContentOpenFile({}, {}) -> {:08X}", root, guest_path, static_cast<uint32_t>(result));
     extended_error = X_HRESULT_FROM_WIN32(result);
