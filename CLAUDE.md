@@ -33,7 +33,8 @@ User's standing request (23/12): Sonnet and Haiku first, Opus last. It IS the ex
 | 1 question `xd-re` measured and failed | `xd-re` with `model: opus`: its report in the brief, stop condition |
 
 - 1-2 calls of work → do it yourself; from 3 on → agent (its output stays out of this context). Exception: build, AppImage, extraction = ALWAYS `xd-mecanique`, even 1 call.
-- Brief = goal, files it may edit, known commands, expected result, stop condition; ✗ repeat the rules (in its definition). Follow-up on the same subject: `SendMessage` to the same agent.
+- Brief = goal, files it may edit, known commands, expected result, stop condition; ✗ repeat the rules (in its definition). Follow-up on the same subject: `SendMessage` to the same agent (`xd-re`: below).
+- `xd-re` brief = 1 question: symptom (user's words), reproduction command, working reference, done criterion, already measured/rejected. 2 symptoms = 2 briefs; feature or fix with known cause = main session. `SendMessage` = short correction of that question; new question or budget handback → new agent given report + notes path.
 - ≤ 2 agents at once, disjoint files, 1 heavy build. ✗ untyped agent or workflow on Opus.
 
 ## Read, search, wait
@@ -69,7 +70,7 @@ User's standing request (23/12): Sonnet and Haiku first, Opus last. It IS the ex
 | `log f [RE]` | Deck log summary: errors, freezes, skeletons, presents, Kinect/mics/launches/modules; RE: its lines, repeats merged (count, last) |
 | `deck-report f` | Deck checklist: session log → report (`AppImage --checklist` writes it); report `.json` → `REPRISE.md` « Deck validation » table (`--apply` writes) |
 | `kinect-check [args]` | `tools/kinect/kinect_probe.cpp` built in `out/kinect_probe` (default `check`; `audio [s] [f.wav]`, `info`…), no Dashboard |
-| `tokens [--jours 7]` | Claude Code tokens spent on this repo (local transcripts, worktrees included): last period vs previous, context size, agents, sessions |
+| `tokens [--jours 7]` | Claude Code tokens spent on this repo (local transcripts, worktrees included): last period vs previous, context size, agents, `xd-re` runs (count, median calls, cost share of those > 150), sessions |
 | `exports <dossier> [--tous]` | stub and HLE XAM calls summed from `RT_EXPORT_STATS=<dossier>` runs |
 | `clean [--tout]` | test processes of this checkout, unused temp files, worktree `out/`; `--tout`: other sessions' processes too (⚠ kills their work) |
 | `sync [--garde]` | clean tree needed; bench reminder if rendering/runtime changed; `test` (failure = no push), `push origin HEAD:main`, ff local main (if main checkout clean); then no trace: finished worktrees INCLUDING the current one (Claude session: `ExitWorktree` keep afterwards; `--garde` = keep it, mid-work delivery), merged or rebased-equivalent branches local + origin, tool temp files idle > 2 h, `out/xd` logs > 1 day + its own; ends with what stays and why: undelivered commits, uncommitted work, own data in `work/`, in use by a process, brand new (`tools/nettoyage.py`) |

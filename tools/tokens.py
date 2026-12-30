@@ -64,7 +64,7 @@ def appels(dirs, depuis):
                     p, contexte = poids(usage)
                     if not contexte:
                         continue
-                    a = vus.setdefault(cle, {"t": t, "session": session, "agent": qui, "modele": (m.get("model") or "?").removeprefix("claude-"),
+                    a = vus.setdefault(cle, {"t": t, "session": session, "agent": qui, "passage": f, "modele": (m.get("model") or "?").removeprefix("claude-"),
                                              "outils": set()})
                     a["poids"], a["contexte"] = p, contexte     # un message est écrit en plusieurs lignes : la dernière fait foi
                     a["outils"] |= {b.get("id") for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"}
@@ -81,6 +81,18 @@ def resume(l):
             "groupes": sum(x > 1 for x in outils) / len(outils) if outils else 0,
             "opus": sum(sum(a["poids"]) for a in l if a["agent"] != "session" and a["modele"].startswith("opus")) / total if total else 0,
             "parts": [sum(a["poids"][i] for a in l) / total if total else 0 for i in range(3)]}
+
+
+def passages(l, agent, seuil=150):
+    """(nombre de passages d'un agent, appels par passage médian, part de son coût dans les passages de plus de `seuil` appels)."""
+    p = collections.defaultdict(list)
+    for a in l:
+        if a["agent"] == agent:
+            p[a["passage"]].append(sum(a["poids"]))
+    if not p:
+        return 0, 0, 0
+    tailles = sorted(len(x) for x in p.values())
+    return len(p), tailles[len(tailles) // 2], sum(sum(x) for x in p.values() if len(x) > seuil) / sum(map(sum, p.values()))
 
 
 def tete(l, cle, n):
@@ -110,5 +122,9 @@ def bilan(depot, jours=7, racine=None, maintenant=None):
     print("coût : " + ", ".join(f"{n} {v:.0%}" for n, v in zip(("relecture", "écriture", "sortie"), A["parts"])))
     print("modèles (appels) : " + tete(apres, lambda a: a["modele"], 5))
     print("agents (appels) : " + tete(apres, lambda a: a["agent"], 6))
+    for nom, per in (("", apres), (" avant", avant)):
+        n, mediane, longs = passages(per, "xd-re")
+        if n:
+            print(f"xd-re{nom} : {n} passages, {mediane} appels au médian, {longs:.0%} de son coût dans ceux de plus de 150 appels")
     print("sessions (appels) : " + tete(apres, lambda a: a["session"], 5))
     return 0

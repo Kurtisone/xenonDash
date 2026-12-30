@@ -53,6 +53,7 @@ class Tokens(unittest.TestCase):
         r = tokens.resume(a)
         self.assertAlmostEqual(r["opus"], 0.5, 3)
         self.assertEqual((r["groupes"], r["appels"]), (1.0, 2))
+        self.assertEqual(tokens.passages(a, "xd-re", seuil=0), (1, 1, 1.0))
         f = io.StringIO()
         with contextlib.redirect_stdout(f):
             self.assertEqual(tokens.bilan("/r/x", 7, self.racine, T0), 0)
