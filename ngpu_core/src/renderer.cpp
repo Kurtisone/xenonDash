@@ -2280,39 +2280,42 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
           }
         }
       } else if (t.format == xenos::kTex_1_5_5_5) {
-        std::vector<uint8_t> texels(uint64_t(blocksX) * blocksY * 4);
-        xenos::Expand1555(untile_buffer_.data(), size_t(blocksX) * blocksY, texels.data());
-        at = Allocate(nullptr, texels.size(), 512);
-        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+        const uint64_t size = uint64_t(blocksX) * blocksY * 4;
+        uint8_t* texels = ExpandBuffer(size);
+        xenos::Expand1555(untile_buffer_.data(), size_t(blocksX) * blocksY, texels);
+        at = Allocate(nullptr, size, 512);
+        std::memcpy(upload_memory_ + at, texels, size);
       } else if (t.format == xenos::kTex_DXT5A) {
-        std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4);
-        xenos::ExpandDXT5A(untile_buffer_.data(), blocksX, blocksY, texels.data());
-        at = Allocate(nullptr, texels.size(), 512);
-        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+        const uint64_t size = uint64_t(blocksX) * 4 * blocksY * 4;
+        uint8_t* texels = ExpandBuffer(size);
+        xenos::ExpandDXT5A(untile_buffer_.data(), blocksX, blocksY, texels);
+        at = Allocate(nullptr, size, 512);
+        std::memcpy(upload_memory_ + at, texels, size);
       } else if (expand1111) {
-        std::vector<uint8_t> texels(uint64_t(blocksX) * 4 * blocksY * 4 * 4);
-        xenos::ExpandDXT3AAs1111(untile_buffer_.data(), blocksX, blocksY, texels.data(), low_red_masks_.count(t.address & 0x1FFFF000) != 0);
+        const uint64_t size = uint64_t(blocksX) * 4 * blocksY * 4 * 4;
+        uint8_t* texels = ExpandBuffer(size);
+        xenos::ExpandDXT3AAs1111(untile_buffer_.data(), blocksX, blocksY, texels, low_red_masks_.count(t.address & 0x1FFFF000) != 0);
         if (static const uint32_t statMask = [] { const char* e = getenv("DASH_NGPU_TEXSTAT"); return e ? uint32_t(strtoul(e, nullptr, 16)) : 0u; }();
             statMask && level == 0 && (t.address & 0x1FFFFFFF) == statMask) {  // diagnostic : texels non nuls du masque envoye au GPU
           static int lines = 0;
           uint32_t x0 = ~0u, x1 = 0, y0 = ~0u, y1 = 0, n = 0;
           for (uint32_t y = 0; y < blocksY * 4; ++y)
             for (uint32_t x = 0; x < blocksX * 4; ++x)
-              if (std::memcmp(texels.data() + (size_t(y) * blocksX * 4 + x) * 4, "\0\0\0\0", 4)) {
+              if (std::memcmp(texels + (size_t(y) * blocksX * 4 + x) * 4, "\0\0\0\0", 4)) {
                 ++n; x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
               }
           if (lines++ < 200)
             fprintf(stderr, "[texstat] masque %08X %ux%u pas %u blocs, tuiles %d : %u non nuls x %u-%u y %u-%u\n", t.address, m.width, m.height,
                     m.pitch_blocks, int(t.tiled), n, x0, x1, y0, y1);
         }
-        at = Allocate(nullptr, texels.size(), 512);
-        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+        at = Allocate(nullptr, size, 512);
+        std::memcpy(upload_memory_ + at, texels, size);
       } else if (const uint32_t texelBytes = xenos::PackedTexelBytes(t.format)) {
         const uint64_t size = uint64_t(blocksX) * block.size * blocksY * block.height() * texelBytes;
         at = Allocate(nullptr, size, 512);
-        std::vector<uint8_t> texels(size);
-        xenos::ExpandPacked(t.format, t.is_signed, untile_buffer_.data(), blocksX, blocksY, texels.data());
-        std::memcpy(upload_memory_ + at, texels.data(), texels.size());
+        uint8_t* texels = ExpandBuffer(size);
+        xenos::ExpandPacked(t.format, t.is_signed, untile_buffer_.data(), blocksX, blocksY, texels);
+        std::memcpy(upload_memory_ + at, texels, size);
       } else if (scaled.components) {
         const uint64_t count = levelSize * 8 / scaled.bits;
         at = Allocate(nullptr, count * 4, 512);
@@ -4598,11 +4601,11 @@ void Renderer::Draw(const DrawCall& call) {
     }
   }
   static const char* drawTex = getenv("DASH_NGPU_DRAWTEX");  // debugging: textures of each draw of the first frame after that many seconds
-  static const auto processStart = std::chrono::steady_clock::now();
+  static const auto processStart = StatClock::now();  // coarse: read on every draw while the bench holds DRAWTEX (hpet: 1 us each)
   static uint64_t drawTexFrame = 0;
   static double drawTexNext = drawTex ? atof(drawTex) : 0.0;
   if (drawTex && drawTexFrame != frame_number_ + 1 && drawTexFrame < frame_number_ &&
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - processStart).count() >= drawTexNext) {
+      StatClock::MsSince(processStart) >= drawTexNext * 1000.0) {
     drawTexFrame = frame_number_ + 1;  // next frame, in full
     drawTexNext += atof(drawTex);
   }

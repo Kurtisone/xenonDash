@@ -772,6 +772,13 @@ class Renderer {
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
   std::vector<uint8_t> convert_buffer_, wide_buffer_;
   std::vector<uint8_t> untile_buffer_;  // dépavage des textures : ne fait que grandir (resize remettait à zéro à chaque texture)
+  // Texels convertis avant la copie vers l'envoi, même règle : un tampon neuf par texture passait par mmap (seuil fixé à 1 Mo par
+  // dash_title_swap.cpp) = fautes de page sur 4 Mo à chaque envoi.
+  std::vector<uint8_t> expand_buffer_;
+  uint8_t* ExpandBuffer(uint64_t bytes) {
+    if (expand_buffer_.size() < bytes) expand_buffer_.resize(bytes);
+    return expand_buffer_.data();
+  }
   float requested_wide_ = 1.0f, render_wide_ = 1.0f;
   uint32_t world_draws_ = 0, world_draws_last_frame_ = 0;
   bool interface_cover_ = false;  // a full-screen interface quad this frame
