@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-XR_DIR = os.path.join(ROOT, "xenosrecomp")
+XR_DIR = os.path.join(ROOT, "ngpu_core", "translator")
 XR = os.environ.get("XD_XENOSRECOMP", os.path.join(XR_DIR, "build", "XenosRecomp", "XenosRecomp"))
 COMMON = os.path.join(XR_DIR, "XenosRecomp", "shader_common.h")
 DXC = os.path.join(XR_DIR, "thirdparty", "dxc-bin", "bin", "x64", "dxc-linux")

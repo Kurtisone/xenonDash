@@ -247,7 +247,7 @@ mkdir -p "$(dirname "$LINK")" 2>/dev/null
 ln -sfn "$SHARE" "$LINK"
 # Ancien nom (variante « -xam », jusqu'au 10/12/2026) : les jeux déjà recompilés y pointent ; tenu à jour s'il existe.
 [ -L "$LINK-xam" ] && ln -sfn "$SHARE" "$LINK-xam"
-XRE=$LINK/xenosrecomp/build/XenosRecomp
+XRE=$LINK/ngpu_core/translator/build/XenosRecomp
 if [ -x "$XRE/XenosRecomp" ]; then
   export XD_XENOSRECOMP=$XRE/XenosRecomp
   LD_LIBRARY_PATH=$XRE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}; export LD_LIBRARY_PATH

@@ -47,7 +47,8 @@ class Docs(unittest.TestCase):
     def test_chemins_cites(self):
         dossiers = {os.path.dirname(f) for f in PRESENTS}
         dossiers |= {"/".join(d.split("/")[:i]) for d in dossiers for i in range(1, d.count("/") + 1)}
-        connus = set(PRESENTS) | dossiers
+        sous_modules = {f for f in SUIVIS if os.path.isdir(os.path.join(RACINE, f))}
+        connus = set(PRESENTS) | dossiers | sous_modules
         absents = []
         for doc in DOCS:
             for mot in extraits(lire(doc)):
@@ -107,7 +108,7 @@ class Docs(unittest.TestCase):
         motif = re.compile(r"\brex::|\bREX(CVAR|LOG)|\bREX_[A-Z]")
         trouves = []
         for f in PRESENTS:
-            if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "README.md", "docs/technique.md") or f.startswith(("runtime/thirdparty/", "xenosrecomp/thirdparty/", "tools/tests/test_docs.py")):
+            if f in ("NOTICE", "CLAUDE.md", "PLAN.md", "README.md", "docs/technique.md") or f.startswith(("runtime/thirdparty/", "ngpu_core/translator/thirdparty/", "tools/tests/test_docs.py")):
                 continue
             t = lire(f)
             if "rexglue" in t.lower() or (("rex::" in t or "REX" in t) and motif.search(t)):    # 28 Mo de texte : littéraux d'abord

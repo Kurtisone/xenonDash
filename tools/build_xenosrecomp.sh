@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# XenosRecomp (traducteur de shaders Xenos -> HLSL/SPIR-V) : sources dans xenosrecomp/ (origine : xenosrecomp/ORIGIN.md),
-# dependances en sous-modules. Compile xenosrecomp/build/XenosRecomp/XenosRecomp ; incremental (sans effet si a jour).
+# XenosRecomp (traducteur de shaders Xenos -> HLSL/SPIR-V) : sources dans ngpu_core/translator/ (origine : ngpu_core/translator/ORIGIN.md),
+# dependances en sous-modules. Compile ngpu_core/translator/build/XenosRecomp/XenosRecomp ; incremental (sans effet si a jour).
 #
 # Comportements facultatifs du binaire (variables d'environnement à l'exécution) :
 #   XENOS_RECOMP_MICROCODE_KEY=1  clés de cache = hachage du microcode (Skate)
@@ -11,12 +11,12 @@
 # Sans variable : sortie adaptée au Dashboard 360 (tables de constantes absentes, échantillonneurs non nommés).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR="$ROOT/xenosrecomp"
+DIR="$ROOT/ngpu_core/translator"
 B="$DIR/build"
 
 for m in dxc-bin fmt smol-v xxHash zstd; do
   if [[ -z $(ls -A "$DIR/thirdparty/$m" 2>/dev/null) ]]; then
-    echo "sous-module absent : xenosrecomp/thirdparty/$m : git submodule update --init --recursive" >&2
+    echo "sous-module absent : ngpu_core/translator/thirdparty/$m : git submodule update --init --recursive" >&2
     exit 1
   fi
 done

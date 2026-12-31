@@ -53,8 +53,8 @@ class Traducteur(Temp):
             f.write(texte + "\n")
 
     def deja_construit(self):
-        os.makedirs(os.path.join(self.t, "xenosrecomp", "build"))
-        open(os.path.join(self.t, "xenosrecomp", "build", "build.ninja"), "w").close()
+        os.makedirs(os.path.join(self.t, "ngpu_core", "translator", "build"))
+        open(os.path.join(self.t, "ngpu_core", "translator", "build", "build.ninja"), "w").close()
 
     def test_jamais_construit(self):
         xd.traducteur_a_jour()

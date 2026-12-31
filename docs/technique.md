@@ -15,7 +15,7 @@ Static recompilation: `runtime/` (independent fork of ReXGlue ← Xenia: codegen
 | `media/` | `xdmedia.{h,c}` + submodule `ffmpeg/` (upstream, ~110 MB) → `libxdmedia.so` (host media player, `xam_services.md` « Media »; `tools/media_build.py`) |
 | `tools/` | flat chain: `xd`, `runtime.py`, codegen (`codegen_*`, `regen_xam_modules.py`, `gen_*_imports.py`, `port_dashboard.*`), bench (`banc*.py`, `framecmp.py`, `xkeys.py`, `*2png.py`), AppImage (`make_appimage.sh`, `appimage/`, `container/`), games (`recipe_build.py`, `game_library.py`), embedded formats (`stfs`, `xex_*`, `xzp_alias`, `xcontainer`); `tools/re/` = one-off analyses (disassembly, call graph, coverage, inventory, NAND, XZP, SPA); `tools/tests/`, `tools/templates/`, `tools/ghidra/`, `tools/kinect/`, `tools/splash/` (launch screen), `tools/d3d_signatures/` |
 | `cmake/xenondash_runtime.cmake`, `tools/runtime.py` | auto runtime build → `out/runtime/` |
-| `xenosrecomp/` | shader translator (integrated sources, `ORIGIN.md`) |
+| `ngpu_core/translator/` | shader translator (integrated sources, `ORIGIN.md`) |
 | `firmware/<v>/`, `firmware/xebuild-<n>/`, `work/` | unversioned |
 | `symbols/2.0.13604.0/` | RE names |
 
@@ -44,7 +44,7 @@ cmake --preset linux-amd64-relwithdebinfo && cmake --build --preset linux-amd64-
 - `--codegen` fingerprint (without kernel HLE, audio, GPU, UI, input) = game cache key; kernel tweak → recompile without codegen (~20 min saved; `build.ok` carries full fingerprint).
 - MMIO accesses (GPU `7FC8`-`7FCF`, XMA `7FEA`; base register tracked from `lis`/`oris`/`ori`/`mr`, or `eieio` next) → `RT_MM_{LOAD,STORE}_*` (range callback, no fault; no range registered = read 0, write dropped: native rendering before `VdInitializeRingBuffer`). 18-22/12 ✗: prefix length fixed at 9 in `context.cpp` after the `REX_` → `RT_` rename → D/X-form accesses emitted as plain memory (KA: 0 of its `lwz`/`stw` marked) → page fault decoded by `mmio_handler.cpp`, which only knows `mov`/`movbe` → crash when clang folds the load (`or mem,reg`: XAM `819D7080`, oracle). Fixed 22/12 (`mmio_access_test.cpp`, `mmio_load_test.cpp`); game caches generated 18-22/12 regenerate by key.
 - Codegen 1 module: `python3 tools/runtime.py runtime codegen dash_manifest.toml` (⚠ isolated `--target`: see `xam_recompile.md`).
-- On-demand tools: `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compiles `xenosrecomp/`, submodules required).
+- On-demand tools: `tools/build_xexinfo.sh` (XenonRecomp `ddd128b` → `third_party/XenonRecomp`), `tools/build_xenosrecomp.sh` (compiles `ngpu_core/translator/`, submodules required).
 - Runtime history: `git log -- runtime/<p>` from the import `5aeab707` (24/12: one commit, earlier history squashed). ⚠ Runtime-era hashes that no longer resolve (e.g. `d787e8fe`, `6ae5586d`): only in `work/archives/avant-reecriture-contributeurs-2026-12-24.bundle`, ✗ merge it.
 - Tests: `python3 -m unittest discover -s tools/tests`; `runtime.py test` (`out/runtime/tests`; 23/12: 1762 cases, 0 failure, 6 skipped; incremental: `ninja -C out/runtime/tests`, then `ctest` there).
 - Build logs: `out/build/<preset>/logs/`; `--log_level=trace`.
@@ -166,7 +166,7 @@ Blades: fonts/flash via XeBuilds (`--flash-dir`).
 ## Licenses
 
 GPL-3.0 (Skate1Native code ← UnleashedRecomp); MIT/BSD/zlib/Apache/LGPL compatible, `ngpu_core/THIRD_PARTY.md`.
-⚠ `TekRantGaming/Trials-ReVolution-Collection`: NO license (checked 2/12), no agreement → ✗ reuse its code. Its `sdk-patches/0001-0021` (entered `runtime/` via imports `3e7537e`/`9ffe3e4`) and our Vulkan port of its fixes (`72b3def`) removed 2/12. Remaining: our fork files (Linux port, `xenosrecomp/` 0003). `main` history (here and `xenondash-sdk`) rewritten 3/12 to remove it; ⚠ any earlier clone: re-clone, ✗ merge.
+⚠ `TekRantGaming/Trials-ReVolution-Collection`: NO license (checked 2/12), no agreement → ✗ reuse its code. Its `sdk-patches/0001-0021` (entered `runtime/` via imports `3e7537e`/`9ffe3e4`) and our Vulkan port of its fixes (`72b3def`) removed 2/12. Remaining: our fork files (Linux port, `ngpu_core/translator/` 0003). `main` history (here and `xenondash-sdk`) rewritten 3/12 to remove it; ⚠ any earlier clone: re-clone, ✗ merge.
  Skate1Native/Trials = Runtime 0.10.0 `c94f5eb`, fixes in `runtime/`; upstream v0.12 ported 3/12 (last one taken; independent since 18/12, `NOTICE`).
 
 ## Known issues

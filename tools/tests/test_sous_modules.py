@@ -31,7 +31,7 @@ class TestSousModules(unittest.TestCase):
             self.assertEqual(s.get("shallow"), "true", c)
 
     def test_motifs(self):
-        m = sous_modules.motifs("xenosrecomp/thirdparty/dxc-bin")
+        m = sous_modules.motifs("ngpu_core/translator/thirdparty/dxc-bin")
         self.assertEqual(m[0], "/*")
         self.assertIn("!/bin/arm64", m)
         self.assertNotIn("!/bin/x64/dxc-linux", m)

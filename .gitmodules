@@ -73,23 +73,23 @@
 	url = https://github.com/wolfpld/tracy.git
 	shallow = true
 [submodule "xenosrecomp/thirdparty/dxc-bin"]
-	path = xenosrecomp/thirdparty/dxc-bin
+	path = ngpu_core/translator/thirdparty/dxc-bin
 	url = https://github.com/renderbag/dxc-bin.git
 	shallow = true
 [submodule "xenosrecomp/thirdparty/fmt"]
-	path = xenosrecomp/thirdparty/fmt
+	path = ngpu_core/translator/thirdparty/fmt
 	url = https://github.com/fmtlib/fmt.git
 	shallow = true
 [submodule "xenosrecomp/thirdparty/smol-v"]
-	path = xenosrecomp/thirdparty/smol-v
+	path = ngpu_core/translator/thirdparty/smol-v
 	url = https://github.com/aras-p/smol-v
 	shallow = true
 [submodule "xenosrecomp/thirdparty/xxHash"]
-	path = xenosrecomp/thirdparty/xxHash
+	path = ngpu_core/translator/thirdparty/xxHash
 	url = https://github.com/Cyan4973/xxHash.git
 	shallow = true
 [submodule "xenosrecomp/thirdparty/zstd"]
-	path = xenosrecomp/thirdparty/zstd
+	path = ngpu_core/translator/thirdparty/zstd
 	url = https://github.com/facebook/zstd.git
 	shallow = true
 [submodule "media/ffmpeg"]

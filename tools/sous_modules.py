@@ -28,7 +28,7 @@ EXCLUS = {
     T + "fmt": ["test", "doc"],
     T + "catch2": ["docs"],
     # dxc-bin : seuls bin/x64/dxc-linux, lib/x64/libdxcompiler.so et libdxil.so servent (dxc-bin/CMakeLists.txt, tools/dash_shaders.py)
-    "xenosrecomp/thirdparty/dxc-bin": ["lib/arm64", "lib/x86", "bin/arm64", "bin/x86", "bin/x64/dxc.exe", "bin/x64/dxc-macos",
+    "ngpu_core/translator/thirdparty/dxc-bin": ["lib/arm64", "lib/x86", "bin/arm64", "bin/x86", "bin/x64/dxc.exe", "bin/x64/dxc-macos",
                                        "bin/x64/dxcompiler.dll", "bin/x64/dxil.dll", "lib/x64/dxcompiler.lib",
                                        "lib/x64/libdxcompiler.dylib"],
 }

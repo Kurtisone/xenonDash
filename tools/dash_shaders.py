@@ -7,7 +7,7 @@ La facade (front_profile.cpp) cherche le SPIR-V d'un shader dans <game_data_root
 produit n'est versionne (derives de microcode Microsoft).
 
 Outils externes : xxhsum (XXH3 ; $XD_XXHSUM, sinon xxhsum du PATH) ; XenosRecomp (racine : $XD_XENOSRECOMP, sinon
-xenosrecomp/, comme tools/recipe_build.py) avec son dxc-linux.
+ngpu_core/translator/, comme tools/recipe_build.py) avec son dxc-linux.
 
   dash_shaders.py extract <image.pe> <dossier>        conteneurs 0x102A11xx de l'image -> <dossier>/<adresse>_<VS|PS>.bin
   dash_shaders.py translate <dossier_bin> <sortie> [racine XenosRecomp]   XenosRecomp + dxc puis <cle>.spv (progression sur stdout)
@@ -38,11 +38,11 @@ def xxhsum_bin():
 
 
 def xenos_root():
-    """Racine de XenosRecomp : dérivée de XD_XENOSRECOMP (le binaire, comme tools/recipe_build.py), sinon xenosrecomp/."""
+    """Racine de XenosRecomp : dérivée de XD_XENOSRECOMP (le binaire, comme tools/recipe_build.py), sinon ngpu_core/translator/."""
     x = os.environ.get("XD_XENOSRECOMP")
     if x:
         return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(x))))
-    return os.path.join(ROOT, "xenosrecomp")
+    return os.path.join(ROOT, "ngpu_core", "translator")
 
 
 def xenos_missing(root):

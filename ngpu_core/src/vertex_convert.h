@@ -1,5 +1,5 @@
 // Formats de sommets Xenos sans équivalent hôte : réécrits sur place, mot par mot (32 bits déjà petit-boutistes), au chargement du flux.
-// Même décodage que xeVertexDecode (xenosrecomp/XenosRecomp/shader_common.h).
+// Même décodage que xeVertexDecode (ngpu_core/translator/XenosRecomp/shader_common.h).
 #pragma once
 
 #include <algorithm>

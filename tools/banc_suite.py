@@ -36,6 +36,7 @@ contiennent des images et des données du Dashboard. Exécutions : dossier de to
 import argparse
 import contextlib
 import dataclasses
+import hashlib
 import io
 import json
 import os
@@ -168,15 +169,19 @@ def points(nom):
 
 
 def shaders_perimes(data, dossier="shaders"):
-    """Parties dont les shaders d'un dossier de données n'ont pas la version du code (SHADER_VERSION)."""
+    """Parties dont les shaders d'un dossier de données n'ont pas la version du code (SHADER_VERSION) ou son shader_common.h."""
     with open(os.path.join(banc.ROOT, "tools/appimage/xenondash_import.py"), encoding="utf-8") as f:
         v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
+    with open(os.path.join(banc.ROOT, "ngpu_core/translator/XenosRecomp/shader_common.h"), "rb") as f:
+        contrat = hashlib.sha256(f.read()).hexdigest()
     res = []
     for part in ("dash", "hud"):
         try:
             with open(os.path.join(data, dossier, f"{part}.stamp"), encoding="utf-8") as f:
-                m = re.search(r"\|v(\w+)", f.read())  # XEX|XenosRecomp|vN[|autres XEX]
+                m = re.search(r"\|v(\w+)(?:\|(\w+))?", f.read())  # XEX|XenosRecomp|vN|shader_common.h[|autres XEX]
             eu = m.group(1) if m else "illisible"
+            if m and eu == v and m.group(2) != contrat:
+                eu = f"{v} avec un autre shader_common.h"
         except OSError:
             eu = "absent"
         if eu != v:
@@ -216,7 +221,7 @@ def prepare_donnees(etat, dest):
 def outils_de_shaders():
     """Copie dont XenosRecomp et xexinfo sont construits : celle-ci d'abord (traducteur du code essayé), sinon la principale."""
     for base in (banc.ROOT, main_checkout()):
-        if all(os.path.isfile(os.path.join(base, x)) for x in ("xenosrecomp/build/XenosRecomp/XenosRecomp", "tools/xexinfo/build/xexinfo")):
+        if all(os.path.isfile(os.path.join(base, x)) for x in ("ngpu_core/translator/build/XenosRecomp/XenosRecomp", "tools/xexinfo/build/xexinfo")):
             return base
     return None
 

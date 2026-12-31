@@ -15,6 +15,68 @@
 // bit 1 alpha == reference, bit 2 alpha > reference (0 never, 4 greater, 6 greater or equal).
 #define SPEC_CONSTANT_ALPHA_FUNC_SHIFT  16
 
+// -------------------------------------------------------------------------------------------------------------------------------------
+// Contrat traducteur <-> rendu (ngpu_core). Cette partie est lue par le traducteur (C++), par le rendu (ngpu_core/src/renderer.cpp,
+// static_assert sur chaque champ) et par le HLSL produit : un decalage, un bit ou un emplacement ne s'ecrit qu'ici.
+// -------------------------------------------------------------------------------------------------------------------------------------
+
+// SharedConstants : decalages en octets.
+#define XE_SC_TEXTURE2D_INDICES      0      // 16 registres d'echantillonneur
+#define XE_SC_TEXTURE3D_INDICES      64
+#define XE_SC_TEXTURECUBE_INDICES    128
+#define XE_SC_SAMPLER_INDICES        192
+#define XE_SC_BOOLEANS               256
+#define XE_SC_SWAPPED_TEXCOORDS      260
+#define XE_SC_HALF_PIXEL_OFFSET      264
+#define XE_SC_ALPHA_THRESHOLD        272
+#define XE_SC_PIXEL_SCALE            276
+#define XE_SC_INDEXED_FETCHES        288    // table de xeIndexedVertexFetch
+#define XE_SC_PIXEL_LOOPS            1312   // i16..i31
+#define XE_SC_EXPORT_MEMORY          1376
+#define XE_SC_EXPORT_REGIONS         1392
+#define XE_SC_SCREEN_MUL             1520
+#define XE_SC_SCREEN_ADD             1536
+#define XE_SC_RAW_FETCHES            1552   // table de xeRawVertexFetch
+#define XE_SC_VERTEX_BASE            3088   // {base, listes de rectangles}
+#define XE_SC_VS_TEXTURE_INDICES     3104   // 2D, 3D, cube : 4 registres chacun
+#define XE_SC_VS_SAMPLER_INDICES     3152
+#define XE_SC_VERTEX_LOOPS           3168   // i0..i15
+#define XE_SC_CLIP_PLANES            3232
+#define XE_SC_TEXEL_SCALE            3328
+#define XE_SC_BOOLEAN_WORDS          3344
+#define XE_SC_COLOR_SCALE            3376
+#define XE_SC_POINT_PARAMETERS       3392
+#define XE_SC_PRIMITIVE_CLASS        3408
+#define XE_SC_VERTEX_KILL_AND        3412
+#define XE_SC_ALPHA_TO_MASK_OFFSETS  3416
+
+#define XE_INDEXED_FETCH_COUNT       32
+#define XE_INDEXED_FETCH_SIZE        32     // octets par entree
+#define XE_RAW_FETCH_COUNT           96
+#define XE_RAW_FETCH_SIZE            16
+#define XE_EXPORT_REGION_COUNT       8
+
+// Indice de descripteur ecrit par le rendu : bits 0-14 = place dans le tas, bits 15-18 = composantes lues signees rangees decalees de
+// 128 (texture au signe melange, octets), bits 19-22 = composantes lues non signees biaisees (TextureSign 2 : 2x - 1), bit 27 = texture
+// a l'echelle de rendu, bits 28-31 = composantes lues (apres permutation) de signe gamma (TextureSign 3 de la fetch constant).
+#define XE_HEAP_SLOT_MASK            0x7FFFu
+#define XE_SIGNED_COMPONENTS_SHIFT   15
+#define XE_BIASED_COMPONENTS_SHIFT   19
+#define XE_RENDER_SCALED             0x08000000u
+#define XE_GAMMA_COMPONENTS_SHIFT    28
+#define XE_HEAP_INDEX(index)         ((index) & XE_HEAP_SLOT_MASK)
+// Tous les bits de composantes (les trois champs de 4 bits). Litteral : une expression de decalages change le SPIR-V de dxc.
+#define XE_COMPONENT_BITS            0xF07F8000u
+
+// Entrees de sommets : X(usage D3D9, indice, location SPIR-V). Une paire absente : dxc refuse la signature du shader.
+// TexCoord 8+ : VS skinnes du Dashboard 13604 ; Position 2/3 : Kinect Adventures! ; Position 4-7 : Trials Fusion ;
+// TessFactor 0 : avatars de BiometricSetup.xex (ORIGIN.md).
+#define XE_VERTEX_USAGE_LOCATIONS(X) \
+    X(0, 0, 0) X(3, 0, 1) X(6, 0, 2) X(7, 0, 3) X(5, 0, 4) X(5, 1, 5) X(5, 2, 6) X(5, 3, 7) \
+    X(10, 0, 8) X(2, 0, 9) X(1, 0, 10) X(10, 1, 11) X(5, 4, 12) X(5, 5, 13) X(5, 6, 14) X(5, 7, 15) X(0, 1, 15) \
+    X(5, 8, 16) X(5, 9, 17) X(5, 10, 18) X(5, 11, 19) X(0, 2, 20) X(0, 3, 21) \
+    X(0, 4, 22) X(8, 0, 23) X(0, 5, 24) X(0, 6, 25) X(0, 7, 26)
+
 #ifdef UNLEASHED_RECOMP
     #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
     #define SPEC_CONSTANT_ALPHA_TO_COVERAGE (1 << 3)
@@ -46,37 +108,37 @@ struct PushConstants
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> g_PushConstants;
 
-#define g_Booleans                 vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 256)
-#define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 260)
-#define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 264)
-#define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 272)
+#define g_Booleans                 vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_BOOLEANS)
+#define g_SwappedTexcoords         vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_SWAPPED_TEXCOORDS)
+#define g_HalfPixelOffset          vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + XE_SC_HALF_PIXEL_OFFSET)
+#define g_AlphaThreshold           vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + XE_SC_ALPHA_THRESHOLD)
 // Pixel hote -> pixel invite (1 / echelle de rendu de la cible) : la position du pixel lue par un PS (param_gen) reste celle de la console.
-#define g_PixelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 276)
+#define g_PixelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + XE_SC_PIXEL_SCALE)
 // Transformation de position de tout VS (1, 1, 1 / 0 par defaut ; sommets en coordonnees de fenetre quand PA_CL_VTE_CNTL coupe l'echelle du
 // viewport). Meme sans XENOS_RECOMP_NGPU : l'editeur d'avatar compose ses vignettes attenuees ainsi.
-#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1520)
-#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + 1536)
+#define g_ScreenMul                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + XE_SC_SCREEN_MUL)
+#define g_ScreenAdd                vk::RawBufferLoad<float3>(g_PushConstants.SharedConstants + XE_SC_SCREEN_ADD)
 // Les 256 booleens de la console (8 mots, vertex puis pixel).
-#define xeBooleanWord(word)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3344 + (word) * 4)
+#define xeBooleanWord(word)        vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_BOOLEAN_WORDS + (word) * 4)
 // 2^color_exp_bias des 4 cibles (RB_COLOR_INFO) : multiplie la couleur ecrite par le pixel shader.
-#define g_ColorScale               vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3376)
+#define g_ColorScale               vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + XE_SC_COLOR_SCALE)
 // Points : x diametre constant, y pixels hote par pixel invite, z / w diametres minimal et maximal (PA_SU_POINT_SIZE / MINMAX).
-#define g_PointParameters          vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3392)
+#define g_PointParameters          vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + XE_SC_POINT_PARAMETERS)
 // 0 triangles, 1 points, 2 lignes (param_gen).
-#define g_PrimitiveClass           vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3408)
+#define g_PrimitiveClass           vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_PRIMITIVE_CLASS)
 // PA_CL_CLIP_CNTL.vtx_kill_or nul : la primitive n'est supprimee que si tous ses sommets le sont.
-#define g_VertexKillAnd            vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3412)
+#define g_VertexKillAnd            vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_VERTEX_KILL_AND)
 // RB_COLORCONTROL bits 24-31 : les 4 decalages de seuil de l'alpha-to-mask (2 bits par pixel d'un carre 2x2).
-#define g_AlphaToMaskOffsets       vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 3416)
+#define g_AlphaToMaskOffsets       vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + XE_SC_ALPHA_TO_MASK_OFFSETS)
 #ifdef XENOS_NGPU_EXT
 // Rendu natif des Dashboards (ngpu_core SharedConstants) : apres la table de boucles PS (1312 + 64). Transformation de
 // position : plus bas, dans tous les modes.
-#define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 1376)
-#define g_ExportRegions            (g_PushConstants.SharedConstants + 1392)
-#define EXPORT_REGION_COUNT        8
+#define g_ExportMemory             vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + XE_SC_EXPORT_MEMORY)
+#define g_ExportRegions            (g_PushConstants.SharedConstants + XE_SC_EXPORT_REGIONS)
+#define EXPORT_REGION_COUNT        XE_EXPORT_REGION_COUNT
 // + 1552 : table des fetch constantes de sommets (xeRawVertexFetch), 96 x 16 octets.
 // Texels hote par texel invite des textures marquees XE_RENDER_SCALED (resolutions a l'echelle de rendu) : coordonnees en texels.
-#define g_TexelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + 3328)
+#define g_TexelScale               vk::RawBufferLoad<float2>(g_PushConstants.SharedConstants + XE_SC_TEXEL_SCALE)
 #endif
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
@@ -91,7 +153,7 @@ void xeClipDistances(float4 position, out float4 distances0, out float2 distance
     float distances[6] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
     [unroll] for (uint i = 0; i < 6; ++i)
         if (mask & (1u << i))
-            distances[i] = dot(position, vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 3232 + i * 16));
+            distances[i] = dot(position, vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + XE_SC_CLIP_PLANES + i * 16));
     distances0 = float4(distances[0], distances[1], distances[2], distances[3]);
     distances1 = float2(distances[4], distances[5]);
 }
@@ -166,22 +228,17 @@ Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
 SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 
-// Indice de descripteur ecrit par l'hote : bits 0-14 = place dans le tas, bits 15-18 = composantes lues signees rangees decalees de 128
-// (texture au signe melange, octets), bits 19-22 = composantes lues non signees biaisees (TextureSign 2 : 2x - 1), bit 27 = XE_RENDER_SCALED,
-// bits 28-31 = composantes lues (apres permutation) de signe gamma
-// (TextureSign 3 de la fetch constant) : l'octet suit la courbe du Xenos, lineaire par morceaux (ni sRGB ni puissance 2,2 : deux
-// fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
-#define XE_HEAP_INDEX(index) ((index) & 0x7FFFu)
-#define XE_RENDER_SCALED 0x08000000u
+// Signe gamma d'un indice de descripteur (contrat en tete) : l'octet suit la courbe du Xenos, lineaire par morceaux (ni sRGB ni
+// puissance 2,2 : deux fois plus claire que le sRGB dans le noir), et le shader recoit la valeur lineaire. Appliquee apres filtrage.
 
 [noinline]  // une copie par echantillonnage sinon : traduction plus longue, meme resultat
 float4 xeGammaToLinear(uint index, float4 value)
 {
-    uint components = index >> 28;
-    if ((index & 0xF07F8000u) == 0)
+    uint components = index >> XE_GAMMA_COMPONENTS_SHIFT;
+    if ((index & XE_COMPONENT_BITS) == 0)
         return value;
-    value = select(((index >> 19).xxxx & uint4(1, 2, 4, 8)) != 0, value * 2.0 - 1.0, value);
-    value = select(((index >> 15).xxxx & uint4(1, 2, 4, 8)) != 0, max((value * 255.0 - 128.0) / 127.0, -1.0), value);
+    value = select(((index >> XE_BIASED_COMPONENTS_SHIFT).xxxx & uint4(1, 2, 4, 8)) != 0, value * 2.0 - 1.0, value);
+    value = select(((index >> XE_SIGNED_COMPONENTS_SHIFT).xxxx & uint4(1, 2, 4, 8)) != 0, max((value * 255.0 - 128.0) / 127.0, -1.0), value);
     float4 gamma = saturate(value) * 255.0;
     float4 slope = select(gamma >= 96.0, select(gamma >= 192.0, 8.0, 4.0), select(gamma >= 64.0, 2.0, 1.0));
     float4 start = select(gamma >= 96.0, select(gamma >= 192.0, -1024.0, -256.0), select(gamma >= 64.0, -64.0, 0.0));
@@ -867,7 +924,7 @@ float xeVertexSelect(float4 v, uint source)
 [noinline]
 float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
 {
-    uint64_t entry = g_PushConstants.SharedConstants + 288 + element * 32;
+    uint64_t entry = g_PushConstants.SharedConstants + XE_SC_INDEXED_FETCHES + element * XE_INDEXED_FETCH_SIZE;
     uint4 e = vk::RawBufferLoad<uint4>(entry);
     uint2 f = vk::RawBufferLoad<uint2>(entry + 16);
     uint64_t base = (uint64_t(e.y) << 32) | uint64_t(e.x);
@@ -900,7 +957,7 @@ float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
 // (v1 + v2 - v0, apres le VS sur le materiel) est code -(1 + indice de v0) et recompose par xeRawVertexFetch.
 float xeVertexIndex(uint vertexId)
 {
-    int2 v = vk::RawBufferLoad<int2>(g_PushConstants.SharedConstants + 3088);
+    int2 v = vk::RawBufferLoad<int2>(g_PushConstants.SharedConstants + XE_SC_VERTEX_BASE);
     if (v.y == 0)
         return float(int(vertexId) + v.x);
     int first = v.x + int(vertexId / 4) * 3;
@@ -912,7 +969,7 @@ float4 xeRawVertexFetchAt(uint4 e, int i, uint stride, int offset, uint format, 
 
 float4 xeRawVertexFetch(uint slot, float index, bool rounded, uint stride, int offset, uint format, uint flags, int expAdjust)
 {
-    uint4 e = vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 1552 + slot * 16);
+    uint4 e = vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + XE_SC_RAW_FETCHES + slot * XE_RAW_FETCH_SIZE);
     if (e.x == 0 && e.y == 0)
         return 0.0;  // table vide (hors frontal PM4) : comme un vfetch hors en-tete avant (zero)
     if (index < 0.0)

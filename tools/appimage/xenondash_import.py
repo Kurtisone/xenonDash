@@ -73,7 +73,8 @@ def check_xex(src, pd, pe, log_path):
 def part_stamp(xex, xenos_root, extra_xex=None, ngpu_from=None):
     """Empreinte des entrées d'une partie (contenu de <part>.stamp)."""
     xenos_bin = os.path.join(xenos_root, "build", "XenosRecomp", "XenosRecomp")
-    return "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}"] + [sha(x) for x in (extra_xex or []) + (ngpu_from or [])])
+    contrat = os.path.join(xenos_root, "XenosRecomp", "shader_common.h")   # HLSL commun et contrat avec le rendu
+    return "|".join([sha(xex), sha(xenos_bin), f"v{SHADER_VERSION}", sha(contrat)] + [sha(x) for x in (extra_xex or []) + (ngpu_from or [])])
 
 
 def up_to_date(root, part, xex, xenos_root, extra_xex=None, ngpu_from=None):
@@ -99,7 +100,7 @@ def generate_part(root, part, xex, xenos_root, tmp, force, extra_xex=None, ngpu_
             return
         # Cause écrite dans le journal : une régénération à chaque lancement serait un défaut (le tampon est sur le disque des données).
         o, n = old.split("|"), stamp.split("|")
-        names = ["XEX source", "XenosRecomp", "version du format"] + [os.path.basename(x) for x in (extra_xex or []) + (ngpu_from or [])]
+        names = ["XEX source", "XenosRecomp", "version du format", "shader_common.h"] + [os.path.basename(x) for x in (extra_xex or []) + (ngpu_from or [])]
         changed = [names[i] if i < len(names) else f"entrée {i}" for i in range(max(len(o), len(n)))
                    if i >= len(o) or i >= len(n) or o[i] != n[i]]
         why = "changé : " + ", ".join(changed)

@@ -8,7 +8,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CXX = shutil.which("clang++") or shutil.which("g++")
-DXC_DIR = os.path.join(ROOT, "xenosrecomp", "thirdparty", "dxc-bin")
+DXC_DIR = os.path.join(ROOT, "ngpu_core", "translator", "thirdparty", "dxc-bin")
 DXC = os.path.join(DXC_DIR, "bin", "x64", "dxc-linux")
 
 MAIN = r"""

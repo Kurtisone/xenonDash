@@ -353,7 +353,7 @@ def suite(nom):
 def traducteur_a_jour():
     """Traducteur de shaders déjà construit ici : refait si ses sources ont changé (0,1 s sinon), pour ne jamais essayer l'ancien.
     Jamais construit : ses tests sont ignorés, le banc prend celui de la copie principale."""
-    if os.path.isfile(os.path.join(RACINE, "xenosrecomp", "build", "build.ninja")):
+    if os.path.isfile(os.path.join(RACINE, "ngpu_core", "translator", "build", "build.ninja")):
         sh(["bash", os.path.join(RACINE, "tools", "build_xenosrecomp.sh")])
 
 
@@ -724,7 +724,7 @@ def charge_nettoyage():
     return nettoyage
 
 
-RENDU = ("ngpu_core/", "native_gpu/", "xenosrecomp/", "runtime/")   # changent l'image ou le squelette Kinect sans qu'un test rapide le voie
+RENDU = ("ngpu_core/", "native_gpu/", "runtime/")   # changent l'image ou le squelette Kinect sans qu'un test rapide le voie
 
 
 def rappel_banc(fichiers):

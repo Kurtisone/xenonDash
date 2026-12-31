@@ -1,7 +1,7 @@
 #include <set>
 #include "shader_recompiler.h"
 #include "shader_common.h"
-#include "../../ngpu_core/src/vertex_index.h"
+#include "../../src/vertex_index.h"
 
 static constexpr char SWIZZLES[] = 
 { 
@@ -76,44 +76,12 @@ struct DeclUsageLocation
     uint32_t location;
 };
 
-// NOTE: These are specialized Vulkan locations for Unleashed Recompiled. Change as necessary. Likely not going to work with other games.
+// Table partagee avec le rendu (shader_common.h, XE_VERTEX_USAGE_LOCATIONS).
 static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
 {
-    { DeclUsage::Position, 0, 0 },
-    { DeclUsage::Normal, 0, 1 },
-    { DeclUsage::Tangent, 0, 2 },
-    { DeclUsage::Binormal, 0, 3 },
-    { DeclUsage::TexCoord, 0, 4 },
-    { DeclUsage::TexCoord, 1, 5 },
-    { DeclUsage::TexCoord, 2, 6 },
-    { DeclUsage::TexCoord, 3, 7 },
-    { DeclUsage::Color, 0, 8 },
-    { DeclUsage::BlendIndices, 0, 9 },
-    { DeclUsage::BlendWeight, 0, 10 },
-    { DeclUsage::Color, 1, 11 },
-    { DeclUsage::TexCoord, 4, 12 },
-    { DeclUsage::TexCoord, 5, 13 },
-    { DeclUsage::TexCoord, 6, 14 },
-    { DeclUsage::TexCoord, 7, 15 },
-    { DeclUsage::Position, 1, 15 },
-    // TexCoord 8+ : les VS de maillages skinnés du Dashboard 13604 (920636B0 et consorts) déclarent
-    // TEXCOORD8/9... — dxc refuse une signature mélangeant des entrées localisées et non localisées.
-    // D'accord avec le côté hôte (ngpu_core/src/renderer.cpp, UsageLocation).
-    { DeclUsage::TexCoord, 8, 16 },
-    { DeclUsage::TexCoord, 9, 17 },
-    { DeclUsage::TexCoord, 10, 18 },
-    { DeclUsage::TexCoord, 11, 19 },
-    // Position 2/3 : VS de Kinect Adventures! (1B3EFBE49C412B37 : POSITION1..3), meme raison.
-    { DeclUsage::Position, 2, 20 },
-    { DeclUsage::Position, 3, 21 },
-    // Position 4 : 11 VS de Trials Fusion (data_shaders.pak ; 227B6B2BE638DB44 et 10 autres), meme raison.
-    { DeclUsage::Position, 4, 22 },
-    // TessFactor 0 : 3 VS de corps/tete d'avatar de BiometricSetup.xex (923B7EE9, 923B8489, 923B8C55), meme raison.
-    { DeclUsage::TessFactor, 0, 23 },
-    // Position 5..7 : 2 VS de Trials Fusion (58411401), meme raison.
-    { DeclUsage::Position, 5, 24 },
-    { DeclUsage::Position, 6, 25 },
-    { DeclUsage::Position, 7, 26 },
+#define XE_LOCATION(usage, index, location) { DeclUsage(usage), index, location },
+    XE_VERTEX_USAGE_LOCATIONS(XE_LOCATION)
+#undef XE_LOCATION
 };
 
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
@@ -1715,12 +1683,12 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
             {
                 println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                    constantName, TEXTURE_DIMENSIONS[j], vsTable ? 3104 + j * 16 + constantInfo->registerIndex * 4 : j * 64 + constantInfo->registerIndex * 4);
+                    constantName, TEXTURE_DIMENSIONS[j], vsTable ? XE_SC_VS_TEXTURE_INDICES + j * 16 + constantInfo->registerIndex * 4 : j * 64 + constantInfo->registerIndex * 4);
             }
 
             println("#define {}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                constantName, vsTable ? 3104 + std::size(TEXTURE_DIMENSIONS) * 16 + constantInfo->registerIndex * 4
-                                      : std::size(TEXTURE_DIMENSIONS) * 64 + constantInfo->registerIndex * 4);
+                constantName, vsTable ? XE_SC_VS_SAMPLER_INDICES + constantInfo->registerIndex * 4
+                                      : XE_SC_SAMPLER_INDICES + constantInfo->registerIndex * 4);
 
             samplers.emplace(constantInfo->registerIndex, constantName);
             break;
@@ -1751,13 +1719,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 continue;
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
                 println("#define s{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, TEXTURE_DIMENSIONS[j], j * 64 + r * 4);
-            println("#define s{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, std::size(TEXTURE_DIMENSIONS) * 64 + r * 4);
+            println("#define s{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, XE_SC_SAMPLER_INDICES + r * 4);
         }
         for (uint32_t r = 0; r < 4 && !isPixelShader; r++)
         {
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
-                println("#define sv{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, TEXTURE_DIMENSIONS[j], 3104 + j * 16 + r * 4);
-            println("#define sv{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, 3104 + std::size(TEXTURE_DIMENSIONS) * 16 + r * 4);
+                println("#define sv{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, TEXTURE_DIMENSIONS[j], XE_SC_VS_TEXTURE_INDICES + j * 16 + r * 4);
+            println("#define sv{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})", r, XE_SC_VS_SAMPLER_INDICES + r * 4);
         }
     }
 
@@ -1936,7 +1904,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     break;
                 }
             }
-            if (!hasLocation)  // dxc refuse la signature : ajouter la paire à USAGE_LOCATIONS et à ngpu_core/src/renderer.cpp
+            if (!hasLocation)  // dxc refuse la signature : ajouter la paire à XE_VERTEX_USAGE_LOCATIONS (shader_common.h)
                 fprintf(stderr, "avertissement : entree de sommet sans location : usage %u index %u\n",
                     uint32_t(vertexElement.usage), uint32_t(vertexElement.usageIndex));
 
@@ -2091,7 +2059,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     // and kept per draw in SharedConstants: pixelLoops (+1312), vertexLoops (+3168).
     {
         const int first = isPixelShader ? 16 : 0;
-        const int table = isPixelShader ? 1312 : 3168;
+        const int table = isPixelShader ? XE_SC_PIXEL_LOOPS : XE_SC_VERTEX_LOOPS;
         out += "#ifdef __spirv__\n";
         for (int n = first; n < first + 16; n++)
         {

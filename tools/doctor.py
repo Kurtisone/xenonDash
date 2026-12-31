@@ -94,7 +94,7 @@ def verifie(root, disque_libre=None):
         ajoute("avert", "firmware/", "absent (données utilisateur : seulement pour les essais qui en lisent)")
     pas_a_pas = (("runtime", "out/runtime/stage/bin/runtime", "tools/xd runtime"),
                  ("tools/xexinfo", "tools/xexinfo/build/xexinfo", "tools/xd build"),
-                 ("XenosRecomp", "xenosrecomp/build/XenosRecomp/XenosRecomp", "tools/build_xenosrecomp.sh"))
+                 ("XenosRecomp", "ngpu_core/translator/build/XenosRecomp/XenosRecomp", "tools/build_xenosrecomp.sh"))
     for nom, chemin, remede in pas_a_pas:
         if os.path.exists(os.path.join(root, chemin)):
             ajoute("ok", nom)

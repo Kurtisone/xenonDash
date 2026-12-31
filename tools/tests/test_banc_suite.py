@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/banc_suite.py sans Dashboard : parcours, états de console et version des shaders (dossiers fabriqués ici)."""
+import hashlib
 import os
 import re
 import sys
@@ -55,16 +56,18 @@ class Etats(unittest.TestCase):
         self.shaders(os.path.join(self.t, "refs/donnees"), self.v)
 
     def depot(self):
-        """Copie de travail factice : la version des shaders du vrai code, un dossier out/ à elle."""
+        """Copie de travail factice : la version des shaders du vrai code, un shader_common.h et un dossier out/ à elle."""
         chemin = "tools/appimage/xenondash_import.py"
         with open(os.path.join(bs.banc.ROOT, chemin), encoding="utf-8") as f:
             self.v = re.search(r'^SHADER_VERSION = "(\w+)"', f.read(), re.M).group(1)
         ecrit(os.path.join(self.t, "depot", chemin), f'SHADER_VERSION = "{self.v}"\n')
+        ecrit(os.path.join(self.t, "depot", "ngpu_core/translator/XenosRecomp/shader_common.h"), "// contrat\n")
+        self.contrat = hashlib.sha256(b"// contrat\n").hexdigest()
         return os.path.join(self.t, "depot")
 
-    def shaders(self, data, version):
-        for part in ("dash", "hud"):
-            ecrit(os.path.join(data, "shaders", f"{part}.stamp"), f"aa|bb|v{version}|cc|dd\n")  # après la version : autres XEX
+    def shaders(self, data, version, contrat=None):
+        for part in ("dash", "hud"):   # XEX|XenosRecomp|version|shader_common.h|autres XEX
+            ecrit(os.path.join(data, "shaders", f"{part}.stamp"), f"aa|bb|v{version}|{contrat or self.contrat}|dd\n")
 
     def version(self, data):
         with open(os.path.join(data, "shaders/dash.stamp")) as f:
@@ -89,6 +92,9 @@ class Etats(unittest.TestCase):
     def test_version_des_shaders(self):
         d = os.path.join(self.t, "refs/donnees")
         self.assertEqual(bs.shaders_perimes(d), [])
+        self.shaders(d, self.v, "autre")
+        self.assertEqual(bs.shaders_perimes(d), [f"{p} : version {self.v} avec un autre shader_common.h, code {self.v}" for p in ("dash", "hud")])
+        self.shaders(d, self.v)
         ecrit(os.path.join(d, "shaders/hud.stamp"), "aa|bb|v0\n")
         self.assertEqual(bs.shaders_perimes(d), [f"hud : version 0, code {self.v}"])
 

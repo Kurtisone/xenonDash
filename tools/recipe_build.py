@@ -52,7 +52,7 @@ TEMPLATE = os.path.join(TOOLS, "templates", "game")
 # l'AppImage, runtime precompile embarque (out/runtime/stage). RUNTIME n'est utilisable qu'apres runtime_bin().
 RUNTIME = xd_runtime.runtime()
 XENOSRECOMP = os.environ.get(
-    "XD_XENOSRECOMP", os.path.join(ROOT, "xenosrecomp", "build", "XenosRecomp", "XenosRecomp"))
+    "XD_XENOSRECOMP", os.path.join(ROOT, "ngpu_core", "translator", "build", "XenosRecomp", "XenosRecomp"))
 XENOSRECOMP_DIR = os.path.dirname(os.path.dirname(os.path.dirname(XENOSRECOMP)))
 RECIPE_SCHEMA = 1
 ENGINE_REV = 2   # a incrementer quand la disposition des produits du cache (bin/, build.ok...) change
@@ -187,7 +187,7 @@ def runtime_bin():
 def ensure_engine():
     """Moteur de recompilation a jour avant le calcul de la cle du cache (developpement seulement ; l'AppImage embarque des outils
     precompiles) : runtime (tools/runtime.py, reconstruit si ses sources ont change) et XenosRecomp (tools/build_xenosrecomp.sh,
-    compilation incrementale de xenosrecomp/). XD_XENOSRECOMP designe un binaire fourni : rien a construire."""
+    compilation incrementale de ngpu_core/translator/). XD_XENOSRECOMP designe un binaire fourni : rien a construire."""
     runtime_bin()
     script = os.path.join(TOOLS, "build_xenosrecomp.sh")
     if xd_runtime.packaged() or os.environ.get("XD_XENOSRECOMP") or not os.path.isfile(script):
@@ -315,6 +315,14 @@ def purge_prebuilt(root, current):
 HOST_LIBS = ("libngpu_core.a", "libplume.a", "libxd_host.a", "libxd_xam.a")
 HOST_PROJECT = os.path.join(TOOLS, "templates", "host")
 HOST_SHIPPED = os.path.join(ROOT, "out", "host")     # livre dans l'AppImage (tools/make_appimage.sh, commande `host`)
+# Du traducteur (ngpu_core/translator/), seul le contrat avec le rendu est compile dans les jeux ; le reste a sa propre empreinte
+# (xenosrecomp_id) et ne doit ni changer la cle de l'hote ni relancer la compilation.
+NGPU_CONTRACT = os.path.join("translator", "XenosRecomp", "shader_common.h")
+
+
+def ngpu_files(top):
+    """(racine, chemin relatif) des fichiers de ngpu_core/, native_gpu/... : sans les outils, et du traducteur le seul contrat."""
+    return [(root, r) for root, r in tree_files(top) if not r.startswith(("tools/", "translator/")) or r == NGPU_CONTRACT]
 
 
 def host_key(flags, shipped):
@@ -324,7 +332,7 @@ def host_key(flags, shipped):
     ver = subprocess.run(["clang++", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.splitlines()[0]
     files = [(ROOT, os.path.join("cmake", "xenondash_runtime.cmake"))]
     for top in ("ngpu_core", "common", "native_gpu", os.path.join("dashboards", "2.0.13604.0", "src"), os.path.relpath(HOST_PROJECT, ROOT)):
-        files += [(ROOT, os.path.join(top, r)) for _, r in tree_files(os.path.join(ROOT, top)) if not r.startswith(("tools/", "tests/"))]
+        files += [(ROOT, os.path.join(top, r)) for _, r in ngpu_files(os.path.join(ROOT, top)) if not r.startswith("tests/")]
     flags = " ".join(f for f in flags.split() if not f.startswith(("--sysroot=", "--gcc-install-dir=")) and f != "-no-canonical-prefixes")
     usb = bool(shutil.which("pkg-config")) and subprocess.run(["pkg-config", "--exists", "libusb-1.0"]).returncode == 0
     parts = [sha256_tree(files), runtime_id()[1], ver, flags, str(usb), str(ENGINE_REV), "" if shipped else ROOT]
@@ -477,8 +485,7 @@ def recipe_codegen_rev(rdir, recipe):
 def recipe_rev(rdir):
     """Revision complete de la recette (tous ses fichiers) + du noyau de rendu : invalide la compilation incrementale."""
     files = [(rdir, r) for _, r in tree_files(rdir)]
-    files += [(os.path.join(ROOT, "ngpu_core"), r) for _, r in tree_files(os.path.join(ROOT, "ngpu_core"))
-              if not r.startswith("tools/")]
+    files += ngpu_files(os.path.join(ROOT, "ngpu_core"))
     # native_gpu/src (vk_backend.cpp : presentation, hud_front.cpp) est compile dans chaque jeu par le gabarit
     files += [(os.path.join(ROOT, "native_gpu"), r) for _, r in tree_files(os.path.join(ROOT, "native_gpu")) if r.startswith("src/")]
     files += [(TEMPLATE, r) for _, r in tree_files(TEMPLATE)] + [(HOST_PROJECT, r) for _, r in tree_files(HOST_PROJECT)]

@@ -24,6 +24,7 @@
 #include <type_traits>
 #include "parallel.h"
 #include "vertex_index.h"
+#include "../translator/XenosRecomp/shader_common.h"  // contrat traducteur <-> rendu
 #include "vertex_convert.h"
 #include "index_rewrite.h"
 #include "resolve_target.h"
@@ -57,8 +58,8 @@ constexpr uint32_t kSamplerHeapSize = 256;
 // Largest EDRAM surface height: 10 MB of EDRAM.
 constexpr uint32_t kMaxSurfaceHeight = 2048;
 
-// XenosRecomp XE_RENDER_SCALED : texture resolue a l'echelle de rendu (indice de descripteur du shader).
-constexpr uint32_t kRenderScaledTexture = 1u << 27;
+// Texture resolue a l'echelle de rendu (indice de descripteur du shader).
+constexpr uint32_t kRenderScaledTexture = XE_RENDER_SCALED;
 
 // XenosRecomp's shared constants (SharedConstants in Unleashed's video.cpp).
 struct SharedConstants {
@@ -125,24 +126,43 @@ struct SharedConstants {
   uint32_t alphaToMaskOffsets = 0;  // RB_COLORCONTROL bits 24-31
   uint32_t padding5 = 0;
 };
-static_assert(offsetof(SharedConstants, colorScale) == 3376 && offsetof(SharedConstants, pointParameters) == 3392 &&
-                  offsetof(SharedConstants, primitiveClass) == 3408 && offsetof(SharedConstants, vertexKillAnd) == 3412 &&
-                  offsetof(SharedConstants, alphaToMaskOffsets) == 3416,
-              "XenosRecomp's g_ColorScale, g_PointParameters, g_PrimitiveClass, g_VertexKillAnd, g_AlphaToMaskOffsets");
-static_assert(offsetof(SharedConstants, texelScaleX) == 3328, "XenosRecomp's g_TexelScale");
-static_assert(offsetof(SharedConstants, booleanWords) == 3344, "XenosRecomp's xeBooleanWord");
-static_assert(offsetof(SharedConstants, pixelScaleX) == 276, "XenosRecomp's g_PixelScale");
-static_assert(offsetof(SharedConstants, clipPlanes) == 3232, "XenosRecomp's xeClipDistances");
-static_assert(offsetof(SharedConstants, vertexLoops) == 3168, "XenosRecomp's vertex loop constants");
-static_assert(offsetof(SharedConstants, pixelLoops) == 1312, "XenosRecomp's pixel loop constants");
-static_assert(offsetof(SharedConstants, exportMemory) == 1376, "XenosRecomp's g_ExportMemory (XENOS_NGPU_EXT)");
-static_assert(offsetof(SharedConstants, exportRegions) == 1392, "XenosRecomp's g_ExportRegions (XENOS_NGPU_EXT)");
-static_assert(offsetof(SharedConstants, rawFetches) == 1552, "XenosRecomp's xeRawVertexFetch table (XENOS_NGPU_EXT)");
-static_assert(offsetof(SharedConstants, vertexBase) == 3088, "XenosRecomp's xeVertexIndex (XENOS_NGPU_EXT)");
-static_assert(offsetof(SharedConstants, vsTexture2DIndices) == 3104 && offsetof(SharedConstants, vsSamplerIndices) == 3152,
-              "XenosRecomp's vertex shader sampler table");
-static_assert(offsetof(SharedConstants, screenMul) == 1520 && offsetof(SharedConstants, screenAdd) == 1536, "XenosRecomp's g_ScreenMul/Add (XENOS_NGPU_EXT)");
-static_assert(offsetof(SharedConstants, indexedFetches) == 288, "XenosRecomp's xeIndexedVertexFetch table");
+// Chaque champ a la place que le HLSL lit (shader_common.h).
+#define XE_AT(field, name) static_assert(offsetof(SharedConstants, field) == XE_SC_##name, #name)
+XE_AT(texture2DIndices, TEXTURE2D_INDICES);
+XE_AT(texture3DIndices, TEXTURE3D_INDICES);
+XE_AT(textureCubeIndices, TEXTURECUBE_INDICES);
+XE_AT(samplerIndices, SAMPLER_INDICES);
+XE_AT(booleans, BOOLEANS);
+XE_AT(swappedTexcoords, SWAPPED_TEXCOORDS);
+XE_AT(halfPixelOffsetX, HALF_PIXEL_OFFSET);
+XE_AT(alphaThreshold, ALPHA_THRESHOLD);
+XE_AT(pixelScaleX, PIXEL_SCALE);
+XE_AT(indexedFetches, INDEXED_FETCHES);
+XE_AT(pixelLoops, PIXEL_LOOPS);
+XE_AT(exportMemory, EXPORT_MEMORY);
+XE_AT(exportRegions, EXPORT_REGIONS);
+XE_AT(screenMul, SCREEN_MUL);
+XE_AT(screenAdd, SCREEN_ADD);
+XE_AT(rawFetches, RAW_FETCHES);
+XE_AT(vertexBase, VERTEX_BASE);
+XE_AT(vsTexture2DIndices, VS_TEXTURE_INDICES);
+XE_AT(vsSamplerIndices, VS_SAMPLER_INDICES);
+XE_AT(vertexLoops, VERTEX_LOOPS);
+XE_AT(clipPlanes, CLIP_PLANES);
+XE_AT(texelScaleX, TEXEL_SCALE);
+XE_AT(booleanWords, BOOLEAN_WORDS);
+XE_AT(colorScale, COLOR_SCALE);
+XE_AT(pointParameters, POINT_PARAMETERS);
+XE_AT(primitiveClass, PRIMITIVE_CLASS);
+XE_AT(vertexKillAnd, VERTEX_KILL_AND);
+XE_AT(alphaToMaskOffsets, ALPHA_TO_MASK_OFFSETS);
+#undef XE_AT
+static_assert(offsetof(SharedConstants, vertexRects) == XE_SC_VERTEX_BASE + 4);
+static_assert(sizeof(SharedConstants::IndexedFetch) == XE_INDEXED_FETCH_SIZE && std::size(SharedConstants{}.indexedFetches) == XE_INDEXED_FETCH_COUNT);
+static_assert(sizeof(SharedConstants::RawFetch) == XE_RAW_FETCH_SIZE && std::size(SharedConstants{}.rawFetches) == XE_RAW_FETCH_COUNT);
+static_assert(std::size(SharedConstants{}.exportRegions) == XE_EXPORT_REGION_COUNT);
+static_assert(kTextureHeapSize <= XE_HEAP_SLOT_MASK + 1);
+static_assert(XE_COMPONENT_BITS == (0xFu << XE_GAMMA_COMPONENTS_SHIFT | 0xFu << XE_BIASED_COMPONENTS_SHIFT | 0xFu << XE_SIGNED_COMPONENTS_SHIFT));
 
 struct ResolvePushConstants {
   uint32_t source_index;
@@ -162,25 +182,14 @@ RenderStencilFaceDesc StencilFace(uint32_t func, uint32_t fail, uint32_t zpass, 
   return face;
 }
 
-// XenosRecomp's USAGE_LOCATIONS: vertex input location of (usage, index).
+// Vertex input location of (usage, index): shader_common.h, XE_VERTEX_USAGE_LOCATIONS.
 int32_t UsageLocation(uint32_t usage, uint32_t index) {
   static constexpr struct {
     uint32_t usage, index, location;
   } kLocations[] = {
-      {0, 0, 0},  {3, 0, 1},  {6, 0, 2},  {7, 0, 3},  {5, 0, 4},  {5, 1, 5},
-      {5, 2, 6},  {5, 3, 7},  {10, 0, 8}, {2, 0, 9},  {1, 0, 10}, {10, 1, 11},
-      {5, 4, 12}, {5, 5, 13}, {5, 6, 14}, {5, 7, 15}, {0, 1, 15},
-      // TexCoord 8+ : VS de maillages skinnés du Dashboard 13604 (920636B0...) — d'accord avec le
-      // côté invité (xenosrecomp/ORIGIN.md 0007, USAGE_LOCATIONS de XenosRecomp).
-      {5, 8, 16}, {5, 9, 17}, {5, 10, 18}, {5, 11, 19},
-      // Position 2/3 : VS de Kinect Adventures! (xenosrecomp/ORIGIN.md 0012).
-      {0, 2, 20}, {0, 3, 21},
-      // Position 4 : VS de Trials Fusion (xenosrecomp/ORIGIN.md 0016).
-      {0, 4, 22},
-      // TessFactor 0 : VS d'avatar de BiometricSetup.xex (xenosrecomp/ORIGIN.md 0024).
-      {8, 0, 23},
-      // Position 5..7 : VS de Trials Fusion (xenosrecomp/ORIGIN.md 0036).
-      {0, 5, 24}, {0, 6, 25}, {0, 7, 26},
+#define XE_LOCATION(usage, index, location) {usage, index, location},
+      XE_VERTEX_USAGE_LOCATIONS(XE_LOCATION)
+#undef XE_LOCATION
   };
   for (const auto& entry : kLocations) {
     if (entry.usage == usage && entry.index == index) return int32_t(entry.location);
@@ -317,7 +326,7 @@ static uint32_t GammaComponents(const xenos::TextureFetch& t) {
 static uint32_t SignBits(const xenos::TextureFetch& t, uint32_t offset_bytes) {
   static const bool off = getenv("DASH_NGPU_NOTEXSIGN") != nullptr;  // comparaison A/B
   if (off || t.is_integer || !t.signs) return 0;
-  return xenos::SignComponents(t, 2) << 19 | (offset_bytes ? xenos::SignComponents(t, 1) << 15 : 0u);
+  return xenos::SignComponents(t, 2) << XE_BIASED_COMPONENTS_SHIFT | (offset_bytes ? xenos::SignComponents(t, 1) << XE_SIGNED_COMPONENTS_SHIFT : 0u);
 }
 
 // Texture lue en entiers (num_format 1) ou mise a l'echelle (exp_adjust) : formats 8/16 bits sans equivalent hote direct, convertis
@@ -4772,7 +4781,7 @@ void Renderer::Draw(const DrawCall& call) {
     uint32_t& bound = (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot];
     bound |= SignBits(t, offset_bytes);
     if (const uint32_t gamma = GammaComponents(t); gamma && !linear_stored) {
-      bound |= gamma << 28;  // xeGammaToLinear (shader_common.h)
+      bound |= gamma << XE_GAMMA_COMPONENTS_SHIFT;  // xeGammaToLinear
     } else if (linear_stored && !gamma) {
       ++stats_["8_8_8_8_GAMMA target read without the gamma sign"];
     }
@@ -4974,22 +4983,22 @@ void Renderer::Draw(const DrawCall& call) {
     }
   }
   RenderBlendDesc& blend = desc.renderTargetBlend[0];
-  uint32_t specConstants = packedNormals ? 1 : 0;  // SPEC_CONSTANT_R11G11B10_NORMAL
-  if (halfNormals) specConstants |= 1 << 5;          // SPEC_CONSTANT_HALF_NORMAL
-  if (byteNormals) specConstants |= 1 << 6;          // SPEC_CONSTANT_BYTE_NORMAL
-  specConstants |= (call.clip_mask & 0x3F) << 8;     // SPEC_CONSTANT_CLIP_PLANES_SHIFT
+  uint32_t specConstants = packedNormals ? SPEC_CONSTANT_R11G11B10_NORMAL : 0;
+  if (halfNormals) specConstants |= SPEC_CONSTANT_HALF_NORMAL;
+  if (byteNormals) specConstants |= SPEC_CONSTANT_BYTE_NORMAL;
+  specConstants |= (call.clip_mask & 0x3F) << SPEC_CONSTANT_CLIP_PLANES_SHIFT;
   // Test alpha (RB_COLORCONTROL bit 3, fonction bits 0-2 : 0 jamais, 1 <, 2 ==, 3 <=, 4 >, 5 !=, 6 >=, 7 toujours = aucun test ;
   // dashnui : passes de classification qui ecrivent alpha 0 avec la fonction 7). La fonction va au shader (xeAlphaTest) : lue comme >=,
   // « > 0 » (grillages, feuillages, effets) laissait passer les texels transparents, qui ecrivaient la profondeur.
   const uint32_t alphaFunc = colorControl & 7;
   if (((colorControl >> 3) & 1) && alphaFunc != 7) {
-    specConstants |= 2 | alphaFunc << 16;  // SPEC_CONSTANT_ALPHA_TEST, SPEC_CONSTANT_ALPHA_FUNC_SHIFT
+    specConstants |= SPEC_CONSTANT_ALPHA_TEST | alphaFunc << SPEC_CONSTANT_ALPHA_FUNC_SHIFT;
     static constexpr const char* kAlphaStats[7] = {"alpha test never", "alpha test <", "alpha test ==", "alpha test <=",
                                                    "alpha test >", "alpha test !=", "alpha test >="};
     ++stats_[kAlphaStats[alphaFunc]];
   }
   if ((colorControl >> 4) & 1) {
-    specConstants |= 1 << 7;  // SPEC_CONSTANT_ALPHA_TO_MASK
+    specConstants |= SPEC_CONSTANT_ALPHA_TO_MASK;
     ++stats_["draws with alpha to mask"];
   }
   if (AuditEnabled()) {  // DASH_NGPU_AUDIT=1 : etats du Xenos sans equivalent ici, comptes par dessin

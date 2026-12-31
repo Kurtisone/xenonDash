@@ -185,6 +185,11 @@ if [ $BUILD_TOOLS = 1 ]; then
   cp "$R"/tools/*.py "$S/tools/"
   for d in $TOOLS_DIRS; do cp -a "$R/tools/$d" "$S/tools/"; done
   for d in $ROOT_DIRS; do cp -a "$R/$d" "$S/"; done
+  # Du traducteur (ngpu_core/translator) : le contrat ici (compile avec ngpu_core, cle de l'hote commun), les outils plus bas ;
+  # sources, dependances et dossier de construction restent dehors.
+  XR=ngpu_core/translator
+  rm -rf "$S/$XR"; mkdir -p "$S/$XR/XenosRecomp"
+  cp "$R/$XR/XenosRecomp/shader_common.h" "$S/$XR/XenosRecomp/"   # aussi lu par XenosRecomp à l'exécution (3e argument)
   # xxhsum (XXH3 des shaders, ne dépend que de libc) et dxc-linux (XenosRecomp) : embarqués pour l'import hors système
   XXH=$(command -v xxhsum) || { echo "manquant : xxhsum (paquet xxhash)" >&2; exit 1; }
   cp "$XXH" "$S/tools/xxhsum"
@@ -213,11 +218,9 @@ if [ $BUILD_TOOLS = 1 ]; then
     PATH="$S/toolchain/bin:$PATH" CXXFLAGS="--sysroot=$SR" PKG_CONFIG_LIBDIR="$SR/usr/lib/pkgconfig:$SR/usr/share/pkgconfig" \
       PKG_CONFIG_SYSROOT_DIR="$SR" python3 -B "$S/tools/recipe_build.py" host "$S/out/host" --check >&2 || exit 1
   fi
-  XR=xenosrecomp
   mkdir -p "$S/$XR/build/XenosRecomp"
   cp "$R/$XR/build/XenosRecomp/XenosRecomp" "$S/$XR/build/XenosRecomp/"
   cp "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxcompiler.so" "$R/$XR/thirdparty/dxc-bin/lib/x64/libdxil.so" "$S/$XR/build/XenosRecomp/"
-  mkdir -p "$S/$XR/XenosRecomp"; cp "$R/$XR/XenosRecomp/shader_common.h" "$S/$XR/XenosRecomp/"   # lu par XenosRecomp à l'exécution (3e argument)
   mkdir -p "$S/$XR/thirdparty/dxc-bin/bin/x64"; cp "$R/$XR/thirdparty/dxc-bin/bin/x64/dxc-linux" "$S/$XR/thirdparty/dxc-bin/bin/x64/"
   if [ $STRIP = 1 ]; then strip --strip-unneeded "$S/$XR/build/XenosRecomp/XenosRecomp" "$S/out/runtime/stage/bin/runtime" 2>/dev/null || true; fi
   echo "outils de recompilation embarqués : $(du -sh "$S" | cut -f1) (non compressé)"

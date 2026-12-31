@@ -1,6 +1,6 @@
 # XenonDash
 
-X360 dashboards → native Linux: `dash.xex`+`xam.xex`+XUI modules recompiled to C++ (own runtime `runtime/`, independent fork of ReXGlue, see `NOTICE`), native D3D on Vulkan (`ngpu_core`), shaders translated by `xenosrecomp/`, AppImage (Steam Deck).
+X360 dashboards → native Linux: `dash.xex`+`xam.xex`+XUI modules recompiled to C++ (own runtime `runtime/`, independent fork of ReXGlue, see `NOTICE`), native D3D on Vulkan (`ngpu_core`), shaders translated by `ngpu_core/translator/`, AppImage (Steam Deck).
 Front: Kinect 2.0.13604 (`dashboards/2.0.13604.0`), native Kinect sensor, recompiled games. Blades/Metro postponed.
 Continue the project: `docs/REPRISE.md` first. Bounded task: straight to its doc (Map, below), section by section.
 

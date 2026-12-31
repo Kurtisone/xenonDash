@@ -17,7 +17,7 @@ Method, 1 question per run:
 1. First `AVANCEMENT-<subject>.md` in scratchpad: question, done criterion, reproduction command. Symptom not reproduced (log, capture) → reproducing it is the job.
 2. Divergence before code reading: working reference (oracle, without `XD_PM4`, other game, older commit) against broken → first pass/call/word that differs (`desasm --vs`, `trace`, `image`); range of commits → bisect.
 3. 1 hypothesis at a time, cheapest measurement that can refute it, expected observation written BEFORE measuring; mismatch = rejected, not patched around.
-4. No fix before the cause is measured. Fixed = same route rerun, original symptom gone, capture looked at. Change in `ngpu_core/ native_gpu/ runtime/ xenosrecomp/` (shared by Dashboard and all games) → also rerun a case that worked (bench `menus`; Kinect Adventures player detection for depth/texture formats).
+4. No fix before the cause is measured. Fixed = same route rerun, original symptom gone, capture looked at. Change in `ngpu_core/ native_gpu/ runtime/ ngpu_core/translator/` (shared by Dashboard and all games) → also rerun a case that worked (bench `menus`; Kinect Adventures player detection for depth/texture formats).
 5. Notes and report keep measured ✓, supposed `?`, absent ✗ apart. Notes updated after each measurement (values, addresses, rejected leads): context is compacted, this file is not.
 
 Tools:

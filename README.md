@@ -89,10 +89,10 @@ Merci aux projets sur lesquels XenonDash s'appuie :
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) de [Tom Clay](https://github.com/tomcl7) (BSD 3 clauses), dont `runtime/` est un fork indépendant (`runtime/LICENSE`).
 - [Xenia](https://xenia.jp) (Ben Vanik et les contributeurs), fondation du runtime.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) et le [recompilateur de rexdex](https://github.com/rexdex/recompiler) : recompilation statique.
-- [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) (MIT), repris et modifié dans `xenosrecomp/` (`xenosrecomp/ORIGIN.md`) ; Skate1Native (GPL-3.0) pour un correctif.
+- [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) (MIT), repris et modifié dans `ngpu_core/translator/` (`ngpu_core/translator/ORIGIN.md`) ; Skate1Native (GPL-3.0) pour un correctif.
 - [OpenKinect / libfreenect](https://github.com/OpenKinect/libfreenect) : protocole du capteur Kinect.
 
-Les bibliothèques de `runtime/thirdparty/` et `xenosrecomp/thirdparty/` gardent leurs auteurs et leurs licences.
+Les bibliothèques de `runtime/thirdparty/` et `ngpu_core/translator/thirdparty/` gardent leurs auteurs et leurs licences.
 
 ## Développeurs
 
