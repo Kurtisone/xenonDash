@@ -736,7 +736,8 @@ struct PendingReadback {
   uint64_t serial;   // image de rendu qui a enregistre la copie
   uint32_t number = 0;   // RB_COPY_DEST_INFO.copy_dest_number : 0 fraction non signee (mise a l'echelle), 2 entier non signe (octet repris tel quel)
   bool d3d = false;      // jeu D3D : texels de l'hote deja dans la disposition de la texture (Resolve), seul le boutisme change
-  std::vector<uint8_t> before = {};   // d3d, table de pages : octets invites de la destination quand la copie a ete demandee (GuestTexels)
+  bool superseded = false;   // d3d : une copie de la meme image relit la meme zone apres celle-ci, rien a ecrire
+  std::vector<uint8_t> before = {};   // octets invites de la destination a la demande : d3d = surface tuilee (GuestSpan), table de pages = texels en ordre (GuestTexels)
   std::vector<uint32_t> stale_pages = {};   // table de pages : pages ecrites entre l'envoi de la table au GPU et la copie (triees)
 };
 std::deque<PendingReadback> g_pending_readbacks;   // fil de rendu
@@ -805,7 +806,8 @@ void QueueResolveReadback(const DeferredCall& call, const xenos::DeviceState& st
 
 // Jeux D3D : une petite copie couleur peut etre lue par le processeur (Trials HD : luminance moyenne 1x1 en k_8_8_8_8, d'ou le jeu tire son
 // exposition ; memoire a zero = exposition au maximum, image brulee). RB_COPY_DEST_INFO y est nul : format et boutisme viennent de la texture.
-// XD_D3D_READBACK_MAX : nombre de texels au plus (4096 ; 0 = aucune copie).
+// XD_D3D_READBACK_MAX : nombre de texels au plus (65536 ; 0 = aucune copie). Crackdown calcule son exposition sur une copie 320x180
+// (`sub_825AA008`) : non recopiee, elle reste noire et l'image est brulee.
 bool SameTexels(uint32_t guest_format, plume::RenderFormat host) {
   using F = plume::RenderFormat;
   switch (guest_format) {
@@ -834,10 +836,46 @@ std::vector<uint8_t> GuestTexels(const PendingReadback& p) {
   return out;
 }
 
+// Jeux D3D : texels de la destination que la recopie de `p` remplacera, et octets de la surface tuilee qui les portent (calcules une fois par
+// forme). Releve et compare en bloc : texel par texel, une 320x180 coutait 16 % d'un coeur a Crackdown (30 -> 26 img/s).
+struct ReadbackShape { uint32_t cx, cy, bpp; size_t span; };
+ReadbackShape ShapeOf(const PendingReadback& p) {
+  const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f);
+  uint32_t cx = std::min(p.region_w, p.pitch), cy = std::min(p.region_h, p.height);
+  if (scale_x) cx = std::min(cx, (p.read.width + scale_x - 1) / scale_x);
+  if (scale_y) cy = std::min(cy, (p.read.height + scale_y - 1) / scale_y);
+  ReadbackShape shape{cx, cy, p.read.bytes_per_pixel, 0};
+  static std::map<std::array<uint32_t, 4>, size_t> spans;   // fil de rendu
+  size_t& span = spans[{cx, cy, p.pitch, shape.bpp}];
+  if (!span)
+    for (uint32_t y = 0; y < cy; ++y)
+      for (uint32_t x = 0; x < cx; ++x)
+        span = std::max(span, size_t(xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(shape.bpp)))) + shape.bpp);
+  shape.span = span;
+  return shape;
+}
+std::vector<uint8_t> GuestSpan(const PendingReadback& p) {
+  const uint8_t* mem = g_memory->TranslatePhysical(p.dest);
+  return std::vector<uint8_t>(mem, mem + ShapeOf(p).span);
+}
+// Les texels de la zone sont-ils ceux du releve ? Un voisin ecrit dans la meme etendue ne compte pas : verification texel par texel alors.
+bool Unchanged(const PendingReadback& p) {
+  const ReadbackShape shape = ShapeOf(p);
+  const uint8_t* mem = g_memory->TranslatePhysical(p.dest);
+  if (p.before.size() != shape.span) return false;
+  if (std::memcmp(mem, p.before.data(), shape.span) == 0) return true;
+  for (uint32_t y = 0; y < shape.cy; ++y)
+    for (uint32_t x = 0; x < shape.cx; ++x) {
+      const uint32_t at = xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(shape.bpp)));
+      if (std::memcmp(mem + at, p.before.data() + at, shape.bpp) != 0) return false;
+    }
+  return true;
+}
+
 void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state) {
   static const uint32_t max_texels = [] {
     const char* e = std::getenv("XD_D3D_READBACK_MAX");
-    return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 4096u;
+    return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 65536u;
   }();
   const ng::ResolveCall& resolve = call.resolve;
   if ((resolve.flags & 4) || !resolve.dest_format || resolve.dest_slice) return;  // a 3D slice is tiled with its neighbours
@@ -848,7 +886,16 @@ void QueueD3dReadback(const DeferredCall& call, const xenos::DeviceState& state)
   const uint32_t y0 = uint32_t(resolve.has_dest_point ? resolve.dest_y : resolve.has_rect ? resolve.rect[1] : 0);
   PendingReadback pending{{}, dest, resolve.dest_format, call.resolve_endian, pitch, height, false, x0 + w, y0 + h, g_readback_serial, 0, true};
   if (!g_renderer->QueueResolvedRead(dest, pending.read) || !SameTexels(resolve.dest_format, pending.read.format)) return;
-  pending.before = GuestTexels(pending);
+  // La relecture porte sur toute la texture : elle couvre les copies de cette image vers une zone contenue dans la sienne (Crackdown : 14 par
+  // image vers la meme 128x128). A zone egale, le releve « avant » est repris.
+  for (auto q = g_pending_readbacks.rbegin(); q != g_pending_readbacks.rend() && q->serial == g_readback_serial; ++q) {
+    if (!q->d3d || q->superseded || q->dest != dest || q->dest_format != pending.dest_format || q->endian != pending.endian || q->pitch != pitch ||
+        q->height != height || q->region_w > pending.region_w || q->region_h > pending.region_h)
+      continue;
+    q->superseded = true;
+    if (q->region_w == pending.region_w && q->region_h == pending.region_h) pending.before = std::move(q->before);
+  }
+  if (pending.before.empty()) pending.before = GuestSpan(pending);
   g_pending_readbacks.push_back(std::move(pending));
 }
 
@@ -971,16 +1018,22 @@ void FlushResolveReadbacks() {
   while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
     PendingReadback& p = g_pending_readbacks.front();
     std::vector<PendingReadback*> later;   // copies suivantes vers la meme destination, encore intactes : notre ecriture n'est pas celle du jeu
+    if (p.superseded) {
+      g_renderer->RecycleRead(p.read);
+      g_pending_readbacks.pop_front();
+      continue;
+    }
     if (p.d3d) {
-      if (GuestTexels(p) != p.before) {
+      if (!Unchanged(p)) {
         static std::atomic<uint64_t> skipped{0};
         if (const uint64_t n = ++skipped; n <= 4 || n % 1000 == 0)
           RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} non recopie : le jeu a ecrit la zone depuis ({} fois)", p.dest, p.pitch, p.height, p.dest_format, n);
+        g_renderer->RecycleRead(p.read);
         g_pending_readbacks.pop_front();
         continue;
       }
       for (size_t i = 1; i < g_pending_readbacks.size(); ++i)
-        if (PendingReadback& q = g_pending_readbacks[i]; q.d3d && q.dest == p.dest && GuestTexels(q) == q.before) later.push_back(&q);
+        if (PendingReadback& q = g_pending_readbacks[i]; q.d3d && !q.superseded && q.dest == p.dest && Unchanged(q)) later.push_back(&q);
     }
     const uint8_t* data = static_cast<const uint8_t*>(p.read.buffer->map());
     uint8_t* mem = g_memory->TranslatePhysical(p.dest);
@@ -1091,7 +1144,7 @@ void FlushResolveReadbacks() {
         }
       }
     p.read.buffer->unmap();
-    for (PendingReadback* q : later) q->before = GuestTexels(*q);
+    for (PendingReadback* q : later) q->before = GuestSpan(*q);
     if (written_hi > written_lo) HostWrote(p.dest + written_lo, written_hi - written_lo);
     for (const uint32_t page : written_pages) HostWrote(page, 4096);
     if (p.dest_format == 3) {
@@ -1102,6 +1155,7 @@ void FlushResolveReadbacks() {
     }
     if (!p.d3d && p.dest_format != 2 && p.pitch == 256 && p.height == 128) ReadTrapArm(p.dest, p.pitch * p.height * 4);
     if (++logged <= 4) RTLOG_INFO("native_gpu: resolve {:08X} {}x{} format {} relu et ecrit en memoire invitee (hote {}x{})", p.dest, p.pitch, p.height, p.dest_format, p.read.width, p.read.height);
+    g_renderer->RecycleRead(p.read);
     g_pending_readbacks.pop_front();
   }
   g_table_stores.NextFrame();
