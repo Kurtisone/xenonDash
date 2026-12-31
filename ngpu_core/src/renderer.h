@@ -31,6 +31,7 @@
 
 #include "constant_extent.h"
 #include "fetch_filters.h"
+#include "frame_map.h"
 #include "interpolator_link.h"
 #include "profile.h"
 #include "shader_provider.h"
@@ -286,7 +287,7 @@ class Renderer {
   // The game was told within the frame that the draws so far are done: it may have written new contents at the addresses they read.
   void GuestMemoryReused() {
     ++texture_generation_;
-    pm4_fetch_uploads_.clear();
+    pm4_fetch_uploads_.Clear();
   }
   // Copie PM4 reecrite en memoire invitee (format de destination converti sur le CPU) : la texture resolue hote, au format de la
   // cible source, n'est plus celle que les passes suivantes echantillonnent (masque DXT3A_AS_1_1_1_1 de dashnui) ; la memoire fait foi.
@@ -428,7 +429,7 @@ class Renderer {
     uint64_t edram_frame = 0;   // frame of that write
     bool render_target = false;        // created as a color target (GuestPassFromResolved): can be drawn into
     std::vector<uint32_t> gpu_stamps;  // stacked: watch stamp of the layers read from guest memory
-    bool in_composite = false;  // resolved textures: copied into a texture of composites_, to be redone after the next resolve
+    bool in_composite = false;  // resolved textures: copied into another texture (composites_, guest textures), to be redone after the next resolve
   };
   uint32_t ResolvedIndex(Texture& texture, uint32_t swizzle);
   bool ReadHostTexture(Texture& texture, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height, uint32_t level = 0, uint32_t slice = 0);
@@ -583,7 +584,7 @@ class Renderer {
   bool AliasColorToDepthGpu(const Texture& owner, Texture& depth, uint32_t width, uint32_t height);
   const uint8_t* physical_ = nullptr;
   std::unordered_set<uint32_t> signed_k1616_;  // adresses (page) de resolves k_16_16 relus en entier signe : le resolve garde le flottant
-  std::unordered_map<uint64_t, uint64_t> pm4_fetch_uploads_;  // frontal PM4 : fetch constantes de sommets deja envoyees dans cette image
+  FrameMap pm4_fetch_uploads_;  // frontal PM4 : fetch constantes de sommets deja envoyees dans cette image
   std::function<const uint8_t*(uint64_t)> container_;
 
   // Where a frame reads its packed front buffer back: pages of ours when the device imports them, else a buffer of plume.

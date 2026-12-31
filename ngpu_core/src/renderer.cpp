@@ -835,7 +835,7 @@ void Renderer::BeginFrame() {
     dump_serial_ = 0;
   }
   ++texture_generation_;  // what the game wrote is looked at once a frame
-  pm4_fetch_uploads_.clear();
+  pm4_fetch_uploads_.Clear();
   world_draws_last_frame_ = std::exchange(world_draws_, 0);
   interface_cover_ = false;
   if (render_scale_ != requested_scale_ || render_wide_ != requested_wide_) {
@@ -1998,29 +1998,41 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
                              xenos::BaseTextureFormat(t.format) == xenos::kTex_11_11_10
                          ? t.signs
                          : xenos::OffsetSignedBytes(t)};
-  auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
-  Texture& guest = it->second;
-  guest.last_used = frame_number_;
-  guest.linear_stored = false;  // sauf copie d'images resolues ci-dessous, lineaires comme elles
-  const auto from = [](Texture* made, const Texture& source) {
+  const uint64_t key = XXH3_64bits(fields, sizeof(fields));
+  auto [it, inserted] = guest_textures_.try_emplace(key);
+  Texture* entry = &it->second;  // l'image faite des images resolues, ou celle de la memoire si jamais resolue
+  entry->last_used = frame_number_;
+  entry->linear_stored = false;  // sauf copie d'images resolues ci-dessous, lineaires comme elles
+  // in_composite : la resolution suivante de la source perime les liaisons memorisees, donc la copie est refaite.
+  const auto from = [](Texture* made, Texture& source) {
     made->linear_stored = source.linear_stored;
+    source.in_composite = true;
     return made;
   };
   if (t.stacked) {
     std::vector<Texture*> layers;
-    if (ResolvedLayers(t, layers)) return from(GuestFromResolved(t, guest, layers), *layers.front());
-    if (Texture* strip = ResolvedStrip(t)) return from(GuestFromResolvedStrip(t, guest, *strip), *strip);
+    if (ResolvedLayers(t, layers)) {
+      for (Texture* layer : layers) layer->in_composite = true;
+      return from(GuestFromResolved(t, *entry, layers), *layers.front());
+    }
+    if (Texture* strip = ResolvedStrip(t)) return from(GuestFromResolvedStrip(t, *entry, *strip), *strip);
   } else {
     RenderFormat pass_format;
     uint32_t pass_mode;
     float pass_scale;
-    if (Texture* source = ResolvedPass(t, pass_format, pass_mode, pass_scale))
-      return GuestPassFromResolved(t, guest, *source, pass_format, pass_mode, pass_scale);
-    if (Texture* source = ResolvedCrop(t)) return from(GuestFromResolvedCrop(t, guest, *source), *source);
+    if (Texture* source = ResolvedPass(t, pass_format, pass_mode, pass_scale)) {
+      source->in_composite = true;
+      return GuestPassFromResolved(t, *entry, *source, pass_format, pass_mode, pass_scale);
+    }
+    if (Texture* source = ResolvedCrop(t)) return from(GuestFromResolvedCrop(t, *entry, *source), *source);
   }
-  // Built on the GPU from resolved images until now: the memory (written back since) decides again, whatever the page watch says.
-  const bool gpu_built = !guest.gpu_serials.empty();
-  guest.gpu_serials.clear();
+  // Built on the GPU from resolved images until now: the memory decides again, in an image of its own. Sharing one image sent the
+  // same bytes again each time the fetch went from one to the other (Trials Evolution: a depth resolve over its colour image,
+  // 1024x608 untiled and expanded every frame); its own page watch says when those bytes change.
+  if (!entry->gpu_serials.empty()) std::tie(it, inserted) = guest_textures_.try_emplace(key ^ 0x6D656D6F72790001ull);
+  Texture& guest = it->second;
+  guest.last_used = frame_number_;
+  guest.linear_stored = false;
   const uint32_t byteSize = xenos::TextureByteSize(t);
   if (!export_live_.empty() && (ExportOverlaps(t.address, byteSize) || (t.mip_address && ExportOverlaps(t.mip_address, byteSize)))) {
     export_retry_ = true;   // Draw s'arrete avant de dessiner
@@ -2037,10 +2049,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
       traceAddress && (t.address & 0x1FFFFFFF) == traceAddress) {  // diagnostic : chemin pris pour cette texture a chaque recherche
     static int lines = 0;
     if (lines++ < 400)
-      fprintf(stderr, "[textrace f%llu] %08X inserted %d texture %d gpu_built %d dirty %d stamp %u\n", (unsigned long long)frame_number_, t.address, int(inserted),
-              int(bool(guest.texture)), int(gpu_built), int(watcher_ && watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp)), guest.watch_stamp);
+      fprintf(stderr, "[textrace f%llu] %08X inserted %d texture %d dirty %d stamp %u\n", (unsigned long long)frame_number_, t.address, int(inserted),
+              int(bool(guest.texture)), int(watcher_ && watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp)), guest.watch_stamp);
   }
-  if (!inserted && !verifyTextures && !exact && !gpu_built && guest.texture &&
+  if (!inserted && !verifyTextures && !exact && guest.texture &&
       !(watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                      (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp))))) {
     return &guest;
@@ -2070,7 +2082,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
       }
     }
     if (!guest.texture ||
-        !(exact || gpu_built || (watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
+        !(exact || (watcher_ && (watcher_->Dirty(t.address & 0x1FFFFFFF, byteSize, guest.watch_stamp) ||
                        (t.mip_address && watcher_->Dirty(t.mip_address & 0x1FFFFFFF, byteSize, guest.watch_stamp)))))) {
       return guest.texture ? &guest : nullptr;
     }
@@ -2100,7 +2112,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
       }
       const uint64_t hash = TextureContentHash(t, byteSize);
       known_hash = hash;
-      if (hash == guest.content_hash && !gpu_built) {
+      if (hash == guest.content_hash) {
         guest.watch_stamp = stamp;
         ++timings_.textures_unchanged;
         if (exact) ++stats_["PM4 textures compared: unchanged"];
@@ -4541,8 +4553,7 @@ void Renderer::Draw(const DrawCall& call) {
     // (texture_generation_), la memoire invitee est lue une fois par image ; l'adresse hote reste valide jusqu'a la fin de l'image
     // (tampons de depassement retenus dans retired_buffers_).
     static const bool noFetchCache = getenv("DASH_NGPU_NOFETCHCACHE") != nullptr;  // essai diagnostic : une conversion par dessin (avant le 19/12)
-    std::unordered_map<uint64_t, uint64_t> perDraw;
-    std::unordered_map<uint64_t, uint64_t>& uploaded = noFetchCache ? perDraw : pm4_fetch_uploads_;
+    if (noFetchCache) pm4_fetch_uploads_.Clear();
     for (uint32_t slot = 0; slot < 96; ++slot) {
       if ((state.U32(xenos::device::kFetchConstants + 8 * slot) & 3) != 3) continue;
       const xenos::VertexFetch fetch = xenos::DecodeVertexFetch(state, slot);
@@ -4578,13 +4589,13 @@ void Renderer::Draw(const DrawCall& call) {
           continue;
         }
       }
-      auto [it, fresh] = uploaded.try_emplace(key, 0);
+      const auto [sent, fresh] = pm4_fetch_uploads_.Insert(key);
       if (fresh) {
         const uint64_t at = Allocate(nullptr, fetch.size, 16);   // une seule passe : ces flux font l'essentiel des octets envoyes
         xenos::CopySwapEndian(upload_memory_ + at, physical_ + address, fetch.size, fetch.endian);
-        it->second = upload_address_ + at;
+        *sent = upload_address_ + at;
       }
-      shared.rawFetches[slot] = {uint32_t(it->second), uint32_t(it->second >> 32), fetch.size, 0};
+      shared.rawFetches[slot] = {uint32_t(*sent), uint32_t(*sent >> 32), fetch.size, 0};
     }
   }
   if (static const bool coherLog = getenv("DASH_NGPU_COHERLOG") != nullptr; coherLog) {  // diagnostic : dessins qui nomment une destination d'export memoire
