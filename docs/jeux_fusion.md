@@ -60,6 +60,7 @@ Facts: ps `414F4E49` = composite, `c1.w`/`c12.w` = game time (✗ exposure). Fra
 
 - Outdoors: Track Editor world correct (30/12, exposure fix above). Dirt Derby itself (white composite 21/12) not rechecked: track locked in a new career.
 - FPS: median 16-18 swaps/s, Training 1, GPU-bound: deferred light quads (VS `7CE52FE8` / ps `CA54EBEC`) = 68 % of 48 ms (`DASH_NGPU_GPUPROF=1`), shaded per sample of the 4x grid (Xenos: per pixel). User's choice: 2x2 shading rate on these quads (`VK_KHR_fragment_shading_rate`: absent from Renoir RADV and lavapipe, `?` Deck RDNA2 → ✗ checkable here), real host MSAA 4x (rewrite of the MSAA grid), or lighting at guest resolution.
+- D License test 1 (31/12): night in the xenos reference too (sky, fog, lit windows, fire) → the dark look alone = no native defect; xenos draws the geometry black, misses trees/containers → ✗ oracle for object lighting. Native differs (captures): fire smoke black / absent (xenos beige, lit; 576x336 particle buffer holds a grey plume), sky/fog darker, mountains barely visible (`?` game gamma ramp missing in xenos). ✗ console footage.
 - Page table: base + mips (11 MB) uploaded again at each change.
 - HUD speed stays 0 `?`; rare SIGSEGV while the race loads (not reproduced, 5 runs); small blue box under the title logo.
 - ✗ Deck; AppImage; 2 PS `33753D4E`, `9BC808A0` never translated as pak variants; outdoor terrain not judged varied.
