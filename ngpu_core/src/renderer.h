@@ -728,6 +728,12 @@ class Renderer {
   Texture edram_cleared_;
   // The surface through which each tile was cleared to zero, until the next write (MarkEdramCleared).
   std::vector<const Texture*> edram_zeroed_ = std::vector<const Texture*>(2048);
+  void SetEdramOwner(uint32_t tile, const Texture* owner) {
+    if (edram_owners_[tile] == owner && !edram_zeroed_[tile]) return;
+    edram_owners_[tile] = owner;
+    edram_zeroed_[tile] = nullptr;
+    ++edram_version_;
+  }
   bool main_layout_bound_ = false;
   Stats stats_;
   uint64_t TextureContentHash(const xenos::TextureFetch& t, uint32_t byte_size) const;
@@ -791,8 +797,17 @@ class Renderer {
     const void* depth = nullptr;
     uint32_t surface_info = 0, color_info = 0, depth_info = 0, height = 0;
     uint32_t color_written = 0, depth_written = 0, clears_color = 0;
+    uint64_t version = 0;  // edram_version_ after the walk
   };
+  // `use` is covered by the walk `done`: same targets and writes, no more rows, and no tile has changed hands since.
+  bool SameEdramUse(const EdramUse& use, const EdramUse& done) const {
+    return done.version == edram_version_ && use.height <= done.height && use.color == done.color && use.depth == done.depth &&
+           use.surface_info == done.surface_info && use.color_info == done.color_info && use.depth_info == done.depth_info &&
+           use.color_written == done.color_written && use.depth_written == done.depth_written && use.clears_color == done.clears_color;
+  }
   EdramUse last_edram_use_;
+  std::array<EdramUse, 4> own_edram_use_;  // OwnEdram, per colour target
+  uint64_t edram_version_ = 1;             // bumped each time a tile changes owner or is marked cleared
   struct SlotBinding {
     uint32_t generation = 0;
     uint8_t fetch[24] = {};

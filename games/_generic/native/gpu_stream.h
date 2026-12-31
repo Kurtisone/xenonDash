@@ -44,6 +44,15 @@ class LateStores {
   Texels own_, previous_;
 };
 
+// Une rangee de `cols` blocs (1 << `log2` octets) d'une surface pavee : fn(decalage dans la surface, premier bloc, nombre) par plage contigue en
+// memoire (TiledRun). L'adresse pavee est calculee une fois par plage, pas par bloc (table de pages de Trials : 560 000 texels par image).
+template <typename Fn>
+void ForTiledRow(uint32_t cols, uint32_t y, uint32_t pitch, uint32_t log2, Fn&& fn) {
+  const uint32_t run = xenos::TiledRun(log2);
+  for (uint32_t x = 0; x < cols; x += run)
+    fn(uint32_t(xenos::TiledOffset2D(int32_t(x), int32_t(y), pitch, log2)), x, std::min(run, cols - x));
+}
+
 // Paquets de `words` mots : write(registre, valeur) par mot des paquets de type 0 et 1, packet(opcode, arguments, nombre) par paquet de
 // type 3. Un paquet de type 3 que la fin du tampon coupe n'est pas execute. Renvoie le nombre de paquets.
 template <typename Write, typename Packet>

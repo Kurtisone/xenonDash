@@ -826,13 +826,13 @@ std::vector<uint8_t> GuestTexels(const PendingReadback& p) {
   const uint32_t bpp = p.dest_format == 3 ? 2 : p.read.bytes_per_pixel, scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f);
   const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
   const uint8_t* mem = g_memory->TranslatePhysical(p.dest);
-  std::vector<uint8_t> out;
-  out.reserve(size_t(limit_x) * limit_y * bpp);
-  for (uint32_t y = 0; y < limit_y && y * scale_y < p.read.height; ++y)
-    for (uint32_t x = 0; x < limit_x && x * scale_x < p.read.width; ++x) {
-      const uint8_t* texel = mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(bpp)));
-      out.insert(out.end(), texel, texel + bpp);
-    }
+  const uint32_t cols = std::min(limit_x, scale_x ? (p.read.width + scale_x - 1) / scale_x : limit_x);
+  const uint32_t rows = std::min(limit_y, scale_y ? (p.read.height + scale_y - 1) / scale_y : limit_y);
+  std::vector<uint8_t> out(size_t(cols) * rows * bpp);
+  for (uint32_t y = 0; y < rows; ++y)
+    ngpu::ForTiledRow(cols, y, p.pitch, uint32_t(std::countr_zero(bpp)), [&](uint32_t offset, uint32_t x, uint32_t n) {
+      std::memcpy(&out[(size_t(y) * cols + x) * bpp], mem + offset, size_t(n) * bpp);
+    });
   return out;
 }
 
@@ -1041,48 +1041,50 @@ void FlushResolveReadbacks() {
     const uint32_t scale_x = uint32_t(p.read.scale_x + 0.5f), scale_y = uint32_t(p.read.scale_y + 0.5f), w = p.read.width, h = p.read.height;
     uint32_t written_lo = ~0u, written_hi = 0;   // octets ecrits (k_1_5_5_5) : signales au surveillant, la texture qui les lit est a renvoyer
     std::set<uint32_t> written_pages;            // et, table de pages : seulement les pages ou un texel change
-    size_t texel_index = 0;
     uint32_t kept = 0;   // texels que le processeur a ecrits entre-temps
     const uint32_t limit_x = p.region_w ? std::min(p.region_w, p.pitch) : p.pitch, limit_y = p.region_h ? std::min(p.region_h, p.height) : p.height;
-    for (uint32_t y = 0; y < limit_y && y * scale_y < h; ++y)
-      for (uint32_t x = 0; x < limit_x && x * scale_x < w; ++x) {
-        if (p.d3d) {
-          const uint32_t bpp = p.read.bytes_per_pixel;
-          uint8_t pixel[8];
-          std::memcpy(pixel, data + (size_t(y * scale_y) * w + x * scale_x) * bpp, bpp);
-          if (bpp > 1) xenos::SwapEndian(pixel, bpp, p.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, uint32_t(std::countr_zero(bpp))), pixel, bpp);
-          continue;
+    // Rangee par rangee : les texels sont convertis dans `line` (ordre lineaire), puis ecrits par plages pavees contigues.
+    const uint32_t cols = std::min(limit_x, scale_x ? (w + scale_x - 1) / scale_x : limit_x);
+    const uint32_t rows = std::min(limit_y, scale_y ? (h + scale_y - 1) / scale_y : limit_y);
+    const uint32_t src_bpp = p.d3d ? p.read.bytes_per_pixel : 4;
+    const uint32_t out_bpp = p.d3d ? p.read.bytes_per_pixel : p.dest_format == 2 ? 1 : p.dest_format == 3 || p.dest_format == 30 ? 2 : 4;
+    const uint32_t out_log2 = uint32_t(std::countr_zero(out_bpp));
+    static std::vector<uint8_t> line;   // fil de rendu
+    line.resize(size_t(cols) * out_bpp);
+    static const bool noInt = std::getenv("XD_PM4_TABLE_NOINT") != nullptr, tableLog = std::getenv("XD_PM4_TABLELOG") != nullptr;
+    const int rb16 = Rb16Mode();
+    for (uint32_t y = 0; y < rows; ++y) {
+      const uint8_t* row = data + size_t(y * scale_y) * w * src_bpp;
+      if (p.d3d) {
+        for (uint32_t x = 0; x < cols; ++x) {
+          uint8_t* pixel = &line[size_t(x) * out_bpp];
+          std::memcpy(pixel, row + size_t(x * scale_x) * src_bpp, out_bpp);
+          if (out_bpp > 1) xenos::SwapEndian(pixel, out_bpp, p.endian);
         }
-        const uint8_t* src = data + (size_t(y * scale_y) * w + x * scale_x) * 4;
-        if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
-          const int mode = Rb16Mode();
+      } else if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
+        static std::atomic<int> stat_logs{0}, stat_calls{0};
+        if (y == 0 && ((stat_logs < 6) || (p.pitch == 256 && ++stat_calls % 150 == 0 && stat_logs < 40))) {
+          ++stat_logs;
+          uint32_t rmin = 65535, rmax = 0, gmin = 65535, gmax = 0, n = 0;
+          double rsum = 0, gsum = 0;
+          for (uint32_t yy = 0; yy < p.height && yy * scale_y < h; ++yy)
+            for (uint32_t xx = 0; xx < p.pitch && xx * scale_x < w; ++xx) {
+              uint16_t r2[2]; std::memcpy(r2, data + (size_t(yy * scale_y) * w + xx * scale_x) * 4, 4);
+              rmin = std::min<uint32_t>(rmin, r2[0]); rmax = std::max<uint32_t>(rmax, r2[0]); rsum += r2[0];
+              gmin = std::min<uint32_t>(gmin, r2[1]); gmax = std::max<uint32_t>(gmax, r2[1]); gsum += r2[1]; ++n;
+            }
+          RTLOG_INFO("[rb16] dest {:08X} {}x{} format hote {} R {}..{} moy {:.0f} G {}..{} moy {:.0f} (mode {})", p.dest, p.pitch, p.height, int(p.read.format), rmin, rmax, n ? rsum / n : 0.0, gmin, gmax, n ? gsum / n : 0.0, rb16);
+        }
+        if (rb16 == 0) continue;
+        for (uint32_t x = 0; x < cols; ++x) {
           uint16_t raw[2];
-          std::memcpy(raw, src, 4);
-          float f[2];
-          for (int c = 0; c < 2; ++c) {
-            if (p.read.format == plume::RenderFormat::R16G16_UNORM) { f[c] = raw[c] / 65535.0f; continue; }
-            const uint32_t h = raw[c], e = (h >> 10) & 31, m = h & 1023;
-            const float mag = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.0f : std::ldexp(float(m | 1024), int(e) - 25);
-            f[c] = (h & 0x8000) ? -mag : mag;
-          }
-          static std::atomic<int> stat_logs{0}, stat_calls{0};
-          if (x == 0 && y == 0 && ((stat_logs < 6) || (p.pitch == 256 && ++stat_calls % 150 == 0 && stat_logs < 40))) {
-            ++stat_logs;
-            uint32_t rmin = 65535, rmax = 0, gmin = 65535, gmax = 0, n = 0;
-            double rsum = 0, gsum = 0;
-            for (uint32_t yy = 0; yy < p.height && yy * scale_y < h; ++yy)
-              for (uint32_t xx = 0; xx < p.pitch && xx * scale_x < w; ++xx) {
-                uint16_t r2[2]; std::memcpy(r2, data + (size_t(yy * scale_y) * w + xx * scale_x) * 4, 4);
-                rmin = std::min<uint32_t>(rmin, r2[0]); rmax = std::max<uint32_t>(rmax, r2[0]); rsum += r2[0];
-                gmin = std::min<uint32_t>(gmin, r2[1]); gmax = std::max<uint32_t>(gmax, r2[1]); gsum += r2[1]; ++n;
-              }
-            RTLOG_INFO("[rb16] dest {:08X} {}x{} format hote {} R {}..{} moy {:.0f} G {}..{} moy {:.0f} (mode {})", p.dest, p.pitch, p.height, int(p.read.format), rmin, rmax, n ? rsum / n : 0.0, gmin, gmax, n ? gsum / n : 0.0, mode);
-          }
+          std::memcpy(raw, row + size_t(x * scale_x) * 4, 4);
           int16_t out[2];
           for (int c = 0; c < 2; ++c) {
-            float v = f[c];
-            switch (mode) {
+            float v;
+            if (p.read.format == plume::RenderFormat::R16G16_UNORM) v = raw[c] / 65535.0f;
+            else v = HalfBitsToFloat(raw[c]);
+            switch (rb16) {
               case 1: out[c] = int16_t(std::lround(std::clamp(v / 32.0f, -1.0f, 1.0f) * 32767.0f)); break;
               case 2: out[c] = int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); break;
               case 3:
@@ -1090,59 +1092,68 @@ void FlushResolveReadbacks() {
               default: out[c] = int16_t(raw[c]); break;
             }
           }
-          if (mode == 0) continue;
-          if (mode == 5 && out[1] == 0) out[1] = out[0];   // le test d'occlusion du jeu lit le 2e demi-mot (G) : a 0 = « tout au plan proche » = tout occulte
-          uint8_t pixel[4];
-          std::memcpy(pixel, out, 4);
-          xenos::SwapEndian(pixel, 4, p.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
-          continue;
+          if (rb16 == 5 && out[1] == 0) out[1] = out[0];   // le test d'occlusion du jeu lit le 2e demi-mot (G) : a 0 = « tout au plan proche » = tout occulte
+          std::memcpy(&line[size_t(x) * 4], out, 4);
+          xenos::SwapEndian(&line[size_t(x) * 4], 4, p.endian);
         }
-        if (p.dest_format == 30) {   // k_16_FLOAT
-          uint8_t pixel[2] = {src[0], src[1]};
-          xenos::SwapEndian(pixel, 2, p.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1), pixel, 2);
-          continue;
+      } else if (p.dest_format == 30) {   // k_16_FLOAT
+        for (uint32_t x = 0; x < cols; ++x) {
+          std::memcpy(&line[size_t(x) * 2], row + size_t(x * scale_x) * 4, 2);
+          xenos::SwapEndian(&line[size_t(x) * 2], 2, p.endian);
         }
-        if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
-          // copy_dest_number 2 (entier non signe) : l'octet de la cible 8_8_8_8 est la valeur du champ (saturee a 31, alpha a 1), pas une fraction.
-          // La table de pages de Trials Fusion se met a jour en lecture-modification-ecriture : le shader recopie les champs bruts 0..31 de la
-          // table, valeur * 1/255 (PS 6398EA62924808FA, c255.x = 0x3B808081) ; la mise a l'echelle * 31 / 255 les ecrasait vers 0 (1..8 -> 0 ou 1).
-          static const bool noInt = std::getenv("XD_PM4_TABLE_NOINT") != nullptr;
-          const bool integer = p.number == 2 && !noInt;
+      } else if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
+        // copy_dest_number 2 (entier non signe) : l'octet de la cible 8_8_8_8 est la valeur du champ (saturee a 31, alpha a 1), pas une fraction.
+        // La table de pages de Trials Fusion se met a jour en lecture-modification-ecriture : le shader recopie les champs bruts 0..31 de la
+        // table, valeur * 1/255 (PS 6398EA62924808FA, c255.x = 0x3B808081) ; la mise a l'echelle * 31 / 255 les ecrasait vers 0 (1..8 -> 0 ou 1).
+        const bool integer = p.number == 2 && !noInt;
+        const int red = p.swap_rb ? 0 : 2, blue = p.swap_rb ? 2 : 0;
+        for (uint32_t x = 0; x < cols; ++x) {
+          const uint8_t* src = row + size_t(x * scale_x) * 4;
           auto q5 = [integer](uint8_t v) { return integer ? std::min<uint32_t>(v, 31u) : uint32_t(v * 31u + 127u) / 255u; };
-          const uint32_t b0 = q5(src[0]), g5 = q5(src[1]), b2 = q5(src[2]);
-          const uint32_t r5 = p.swap_rb ? b0 : b2, bl5 = p.swap_rb ? b2 : b0;
           const bool alpha = integer ? src[3] != 0 : src[3] >= 128;
-          const uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | r5 << 10 | g5 << 5 | bl5);
-          if (static const bool tl = std::getenv("XD_PM4_TABLELOG") != nullptr; tl && (src[0] | src[1] | src[2])) {
+          const uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | q5(src[red]) << 10 | q5(src[1]) << 5 | q5(src[blue]));
+          if (tableLog && (src[0] | src[1] | src[2])) {
             static std::atomic<int> lines{0}, lines_g{0};
-            if (src[1] ? lines_g++ < 40 : lines++ < 20) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> r5 {} g5 {} b5 {} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], r5, g5, bl5, p.number, integer ? 1 : 0);
+            if (src[1] ? lines_g++ < 40 : lines++ < 20) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> {:04X} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], bits, p.number, integer ? 1 : 0);
           }
-          uint8_t pixel[2] = {uint8_t(bits & 0xFF), uint8_t(bits >> 8)};   // ordre hote, puis boutisme de la destination
-          xenos::SwapEndian(pixel, 2, p.endian);
-          const uint32_t offset = xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 1);
-          if (!p.before.empty()) {
-            uint16_t before, value;
-            std::memcpy(&before, &p.before[2 * texel_index++], 2);
-            std::memcpy(&value, pixel, 2);
-            const uint32_t page = (p.dest + offset) & ~4095u;
-            if (std::binary_search(p.stale_pages.begin(), p.stale_pages.end(), page)) continue;
-            if (g_table_stores.Store(mem + offset, p.dest + offset, before, value)) written_pages.insert(page);
-            else kept += std::memcmp(mem + offset, &value, 2) != 0;
-            continue;
-          }
-          std::memcpy(mem + offset, pixel, 2);
-          written_lo = std::min(written_lo, offset);
-          written_hi = std::max(written_hi, offset + 2);
-        } else if (p.dest_format == 2) {
-          mem[xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 0)] = src[0];
-        } else {
-          uint8_t pixel[4] = {src[0], src[1], src[2], src[3]};
-          xenos::SwapEndian(pixel, 4, p.endian);
-          std::memcpy(mem + xenos::TiledOffset2D(int32_t(x), int32_t(y), p.pitch, 2), pixel, 4);
+          std::memcpy(&line[size_t(x) * 2], &bits, 2);   // ordre hote, puis boutisme de la destination
+        }
+        if (p.endian == 1) for (size_t k = 0; k < line.size(); k += 2) std::swap(line[k], line[k + 1]);
+        else for (uint32_t x = 0; x < cols; ++x) xenos::SwapEndian(&line[size_t(x) * 2], 2, p.endian);
+      } else if (p.dest_format == 2) {
+        for (uint32_t x = 0; x < cols; ++x) line[x] = row[size_t(x * scale_x) * 4];
+      } else {
+        for (uint32_t x = 0; x < cols; ++x) {
+          std::memcpy(&line[size_t(x) * 4], row + size_t(x * scale_x) * 4, 4);
+          xenos::SwapEndian(&line[size_t(x) * 4], 4, p.endian);
         }
       }
+      if (p.dest_format == 3 && !p.d3d && !p.before.empty()) {
+        // `before` en ordre (GuestTexels, memes rangees et colonnes) : une rangee que le GPU a recopiee telle quelle ne change rien.
+        const uint8_t* before = &p.before[size_t(y) * cols * 2];
+        if (!std::memcmp(line.data(), before, line.size())) continue;
+        ngpu::ForTiledRow(cols, y, p.pitch, 1, [&](uint32_t offset, uint32_t x, uint32_t n) {
+          if (!std::memcmp(&line[size_t(x) * 2], before + size_t(x) * 2, size_t(n) * 2)) return;
+          for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t at = offset + 2 * i, page = (p.dest + at) & ~4095u;
+            if (std::binary_search(p.stale_pages.begin(), p.stale_pages.end(), page)) continue;
+            uint16_t old, value;
+            std::memcpy(&old, before + size_t(x + i) * 2, 2);
+            std::memcpy(&value, &line[size_t(x + i) * 2], 2);
+            if (g_table_stores.Store(mem + at, p.dest + at, old, value)) written_pages.insert(page);
+            else kept += std::memcmp(mem + at, &value, 2) != 0;
+          }
+        });
+        continue;
+      }
+      ngpu::ForTiledRow(cols, y, p.pitch, out_log2, [&](uint32_t offset, uint32_t x, uint32_t n) {
+        std::memcpy(mem + offset, &line[size_t(x) * out_bpp], size_t(n) * out_bpp);
+        if (p.dest_format == 3 && !p.d3d) {
+          written_lo = std::min(written_lo, offset);
+          written_hi = std::max(written_hi, offset + n * 2);
+        }
+      });
+    }
     p.read.buffer->unmap();
     for (PendingReadback* q : later) q->before = GuestSpan(*q);
     if (written_hi > written_lo) HostWrote(p.dest + written_lo, written_hi - written_lo);
@@ -2960,7 +2971,10 @@ void XdFrontStart(runtime::Runtime* runtime) {
   profile.msaa_grid = true;
   profile.edram_color_bits = true;
   const char* split = std::getenv("DASH_NGPU_SPLIT");   // mesure : dessins par soumission, 0 = une seule par image
-  profile.split_draws = split ? uint32_t(std::atoi(split)) : XdNuiPresent() ? 100 : 0;
+  // Flux PM4 : une soumission tous les 300 dessins fait travailler le GPU pendant l'enregistrement, et l'attente des exports memoire
+  // (FinishExports, au milieu de l'image) ne porte plus que sur la fin (Trials Evolution : 10,8 -> 7,1 ms par image). 100 gagnait
+  // 1,5 ms de plus pour 260 Mio de memoire GPU en plus.
+  profile.split_draws = split ? uint32_t(std::atoi(split)) : XdNuiPresent() ? 100 : XdFrontPm4Mode() ? 300 : 0;
   std::string error;
   if (!g_core->Initialize(g_memory->TranslatePhysical(0), FindShaderContainer, g_watcher.get(), profile, &error)) {
     RTLOG_ERROR("native_gpu: core initialization failed: {}", error);

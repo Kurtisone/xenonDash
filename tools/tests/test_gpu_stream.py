@@ -140,6 +140,20 @@ int main() {
   stores.NextFrame();
   CHECK(!stores.Store(cell, 64, 5, 6) && get() == 9, "notre ecriture d'il y a deux images prise pour celle de l'image");
   CHECK(!stores.Store(cell, 128, 5, 6), "autre adresse");
+  // Rangee pavee par plages : memes adresses que bloc par bloc, pour chaque taille de bloc (1 a 16 octets).
+  for (uint32_t log2 = 0; log2 <= 4; ++log2)
+    for (uint32_t pitch : {32u, 96u, 256u, 1280u})
+      for (uint32_t y : {0u, 1u, 7u, 8u, 31u, 33u, 200u}) {
+        const uint32_t cols = pitch - 3;
+        uint32_t next = 0;
+        ngpu::ForTiledRow(cols, y, pitch, log2, [&](uint32_t offset, uint32_t x, uint32_t n) {
+          CHECK(x == next && n > 0, "rangee pavee : plages non contigues");
+          next = x + n;
+          for (uint32_t i = 0; i < n; ++i)
+            CHECK(offset + (i << log2) == uint32_t(xenos::TiledOffset2D(int32_t(x + i), int32_t(y), pitch, log2)), "rangee pavee : adresse fausse");
+        });
+        CHECK(next == cols, "rangee pavee : blocs oublies");
+      }
   std::printf("%d erreur(s)\n", errors);
   return errors ? 1 : 0;
 }

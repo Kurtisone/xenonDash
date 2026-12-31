@@ -842,6 +842,7 @@ void Renderer::BeginFrame() {
     last_color_ = last_depth_ = nullptr;
   }
   last_edram_use_ = {};
+  own_edram_use_ = {};
   TrimGuestCaches();
   LogMemory();
   Frame& frame = frames_[frame_];
@@ -2583,8 +2584,9 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   // Draws in a row on the same targets: every tile is already theirs.
   const EdramUse use{&color, &depth, surfaceInfo, state.Reg(xenos::reg::RB_COLOR_INFO),
                      state.Reg(xenos::reg::RB_DEPTH_INFO), height, colorWritten, depthWritten, clears_color};
-  if (check && !std::memcmp(&use, &last_edram_use_, sizeof(use))) return;
-  last_edram_use_ = use;
+  // Nor are they when only the height shrinks (the viewport of the draw): the rows already walked are theirs, as long as no tile has changed
+  // hands since (edram_version_). Walking all of them again for each of 2000 draws took 5 ms a frame (Trials Evolution, 4x targets).
+  if (check && SameEdramUse(use, last_edram_use_)) return;
   const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u);
   const uint32_t msaa = (surfaceInfo >> 16) & 3;
   height = std::min(height, kMaxSurfaceHeight);
@@ -2644,10 +2646,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         ++stats_["EDRAM: color cleared by depth writes"];
       }
     }
-    tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
-      edram_owners_[tile] = &color;
-      edram_zeroed_[tile] = nullptr;
-    });
+    tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) { SetEdramOwner(tile, &color); });
     if (color.edram_frame == frame_number_ && (color.edram_layout ^ layout) >> 28 & 3 && !((color.edram_layout ^ layout) & ~(3ull << 28)))
       ++stats_["EDRAM: image seen in MSAA mode " + std::to_string(color.edram_layout >> 28 & 3) + " then " + std::to_string(msaa)];
     color.edram_layout = layout;
@@ -2655,11 +2654,10 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
   }
   if (depthWritten) {
     tiles(state.Reg(xenos::reg::RB_DEPTH_INFO) & 0xFFF, false,
-          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) {
-            edram_owners_[tile] = clears_color ? &edram_cleared_ : &depth;
-            edram_zeroed_[tile] = nullptr;
-          });
+          [&](uint32_t tile, uint32_t, uint32_t, uint32_t, uint32_t) { SetEdramOwner(tile, clears_color ? &edram_cleared_ : &depth); });
   }
+  last_edram_use_ = use;
+  last_edram_use_.version = edram_version_;
 }
 
 void Renderer::OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height) {
@@ -2670,13 +2668,12 @@ void Renderer::OwnEdram(const xenos::DeviceState& state, uint32_t target, Textur
   const bool wide = format == 5 || format == 7 || format == 15;
   const uint32_t tileWidth = (wide ? 40 : 80) / (msaa >= 2 ? 2 : 1), tileHeight = 16 / (msaa >= 1 ? 2 : 1);
   const uint32_t columns = (pitch + tileWidth - 1) / tileWidth, rows = (height + tileHeight - 1) / tileHeight;
+  const EdramUse use{&color, nullptr, surfaceInfo, info, 0, height, 1};
+  if (SameEdramUse(use, own_edram_use_[target & 3])) return;
   for (uint32_t row = 0; row < rows; ++row)
-    for (uint32_t column = 0; column < columns; ++column) {
-      const uint32_t tile = ((info & 0xFFF) + row * columns + column) & 2047;
-      edram_owners_[tile] = &color;
-      edram_zeroed_[tile] = nullptr;
-    }
-  last_edram_use_ = {};
+    for (uint32_t column = 0; column < columns; ++column) SetEdramOwner(((info & 0xFFF) + row * columns + column) & 2047, &color);
+  own_edram_use_[target & 3] = use;
+  own_edram_use_[target & 3].version = edram_version_;
 }
 
 // A zero clear writes EDRAM, seen by every surface laid over those tiles, not only by the host image it was done on: Trials Evolution clears
@@ -2697,10 +2694,11 @@ void Renderer::MarkEdramCleared(const xenos::DeviceState& state, uint32_t target
     for (uint32_t column = 0; column < columns; ++column) {
       const int32_t x = int32_t(column * tileWidth), y = int32_t(row * tileHeight);
       if (x >= right || x + int32_t(tileWidth) <= left || y >= end || y + int32_t(tileHeight) <= top) continue;
-      edram_zeroed_[((info & 0xFFF) + row * columns + column) & 2047] = &color;
+      const Texture*& mark = edram_zeroed_[((info & 0xFFF) + row * columns + column) & 2047];
+      edram_version_ += mark != &color;
+      mark = &color;
     }
   }
-  last_edram_use_ = {};
 }
 
 // Les tuiles EDRAM de la profondeur appartiennent a une couleur 32 bits (8_8_8_8) de meme taille : sur le materiel, la profondeur
@@ -2867,7 +2865,7 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
   if (alias_gpu && AliasColorToDepthGpu(*owner, depth, width, height)) {
     for (size_t t = 0; t < edram_owners_.size(); ++t)
       if (edram_owners_[t] == owner) edram_owners_[t] = &depth;
-    last_edram_use_ = {};
+    ++edram_version_;
     ++stats_["EDRAM alias color -> depth (stencil, GPU)"];
     return;
   }
@@ -2914,7 +2912,7 @@ void Renderer::AliasColorToDepth(const xenos::DeviceState& state, Texture& depth
   retired_buffers_.push_back(std::move(upload));
   for (size_t t = 0; t < edram_owners_.size(); ++t)
     if (edram_owners_[t] == owner) edram_owners_[t] = &depth;
-  last_edram_use_ = {};
+  ++edram_version_;
   ++stats_["EDRAM alias color -> depth (stencil)"];
   if (static const bool log = getenv("DASH_NGPU_NUICMDLOG") != nullptr; log && marked)
     ++stats_["EDRAM alias color -> depth: non-zero stencil"];
