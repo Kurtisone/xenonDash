@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """libdash_xam.so doit se charger dans un jeu (mode titre) : chacun de ses symboles non résolus est fourni par le runtime, le système ou
-une source que le gabarit de jeu compile (common/ + sa liste). Sinon dlopen échoue sur le Deck et le jeu ne reçoit aucune commande
+une source de l'hôte commun des jeux (common/ + tools/templates/host). Sinon dlopen échoue sur le Deck et le jeu ne reçoit aucune commande
 (24/12 : dash::media, compilé dans le seul Dashboard). Sauté sans Dashboard construit (XD_DASH_BUILD pour en désigner un autre)."""
 import glob
 import os
@@ -25,7 +25,7 @@ def title_sources():
     """Noms des .cpp que le jeu en mode titre compile avec ses propres accroches."""
     with open(os.path.join(ROOT, "common", "CMakeLists.txt")) as f:
         common = re.findall(r"src/(\w+\.cpp)", f.read())
-    with open(os.path.join(ROOT, "tools", "templates", "game", "CMakeLists.txt")) as f:
+    with open(os.path.join(ROOT, "tools", "templates", "host", "CMakeLists.txt")) as f:
         template = re.findall(r"/(\w+\.cpp)", f.read())
     return set(common) | set(template)
 
