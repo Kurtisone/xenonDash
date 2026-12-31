@@ -208,6 +208,10 @@ if [ $BUILD_TOOLS = 1 ]; then
   if [ -d "$S/toolchain" ]; then
     python3 "$R/tools/recipe_build.py" host "$R/out/host" >&2 || { echo "hôte commun des jeux : construction impossible (out/host/host.log)" >&2; exit 1; }
     mkdir -p "$S/out/host"; cp -a "$R"/out/host/*/ "$S/out/host/"
+    # Même clé avec les outils et la toolchain embarqués (environnement de tools/appimage/AppRun) : sinon chaque jeu le recompilerait sans bruit.
+    SR=$S/toolchain/sysroot
+    PATH="$S/toolchain/bin:$PATH" CXXFLAGS="--sysroot=$SR" PKG_CONFIG_LIBDIR="$SR/usr/lib/pkgconfig:$SR/usr/share/pkgconfig" \
+      PKG_CONFIG_SYSROOT_DIR="$SR" python3 -B "$S/tools/recipe_build.py" host "$S/out/host" --check >&2 || exit 1
   fi
   XR=xenosrecomp
   mkdir -p "$S/$XR/build/XenosRecomp"

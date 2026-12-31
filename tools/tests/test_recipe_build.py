@@ -429,6 +429,19 @@ class CodegenOnce(unittest.TestCase):
         self.assertIn('"-DRUNTIME_CODEGEN_IN_BUILD=OFF"', inspect.getsource(rb.Build.do_compile))
 
 
+class HostCommun(Case):
+    def test_cle_independante_du_chemin_de_la_toolchain(self):
+        embarque = "--sysroot=/mnt/x/toolchain/sysroot -no-canonical-prefixes --gcc-install-dir=/mnt/x/gcc/14 -march=x86-64-v3"
+        self.assertEqual(rb.host_key("-march=x86-64-v3", True), rb.host_key(embarque, True))
+        self.assertNotEqual(rb.host_key("-march=x86-64-v3", True), rb.host_key("-march=x86-64-v2", True))
+        self.assertNotEqual(rb.host_key("-march=x86-64-v3", True), rb.host_key("-march=x86-64-v3", False))
+
+    def test_check_ne_construit_rien(self):
+        out = os.path.join(self.tmp, "host")
+        with mock.patch.object(rb, "build_host", side_effect=AssertionError("construction")), self.assertRaises(rb.RecipeError):
+            rb.ship_host(out, check=True)
+
+
 class Ccache(tf.TmpCase):
     def test_appimage_paths_without_version(self):
         for v in ("v1", "v2"):

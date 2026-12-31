@@ -34,4 +34,7 @@ add_library(xd_xam STATIC $<TARGET_OBJECTS:xenondash_common>
     ${XD_DASH_SRC}/hud_d3d_trace.cpp ${XD_DASH_SRC}/xam_neutralize.cpp ${XD_DASH_SRC}/kernel_video_output.cpp)
 target_include_directories(xd_xam PRIVATE ${XD_ROOT}/native_gpu/profiles ${XD_ROOT}/native_gpu/src ${XD_ROOT}/common/src)
 target_link_libraries(xd_xam PRIVATE ngpu_core Vulkan::Vulkan runtime::runtime)
+if(TARGET PkgConfig::LIBUSB)   # capteur Kinect : les objets de xenondash_common n'apportent pas ses bibliothèques
+    target_link_libraries(xd_xam PUBLIC PkgConfig::LIBUSB)
+endif()
 runtime_apply_target_settings(xd_xam)

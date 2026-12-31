@@ -5093,8 +5093,11 @@ void Renderer::Draw(const DrawCall& call) {
   // Biais d'exposant des cibles (RB_COLOR_INFO bits 20-25), frontal PM4 seul : la resolution des facades D3D ne connait que
   // D3DRESOLVE_EXPONENTBIAS, pas le biais compensateur que D3D met lui-meme dans RB_COPY_DEST_INFO.
   static constexpr uint32_t kColorInfoRegisters[4] = {0x2001, 0x2003, 0x2004, 0x2005};
-  for (uint32_t t = 0; call.honor_vte && t < 4; ++t)
-    shared.colorScale[t] = std::ldexp(1.0f, int32_t(state.Reg(kColorInfoRegisters[t]) << 6) >> 26);
+  for (uint32_t t = 0; t < 4; ++t) {
+    const int32_t bias = int32_t(state.Reg(kColorInfoRegisters[t]) << 6) >> 26;
+    if (call.honor_vte) shared.colorScale[t] = std::ldexp(1.0f, bias);
+    else if (t == 0 && bias) ++stats_["D3D draws with a colour exp bias (not applied)"];
+  }
   // Points : PA_SU_POINT_SIZE (0x2280, largeur en bits 16-31) et MINMAX (0x2281), demi-diametres en 12.4.
   const uint32_t pointSize = state.Reg(0x2280), pointMinMax = state.Reg(0x2281);
   shared.pointParameters[0] = pointSize >> 16 ? float(pointSize >> 16) / 8.0f : 1.0f;

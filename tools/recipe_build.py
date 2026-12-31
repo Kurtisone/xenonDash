@@ -385,8 +385,9 @@ def host_prebuilt(env_flags, logp):
         return None
 
 
-def ship_host(out):
-    """Commande `host` (tools/make_appimage.sh) : l'hote commun pour chaque niveau de processeur, dans <out>/<cle>/."""
+def ship_host(out, check=False):
+    """Commande `host` (tools/make_appimage.sh) : l'hote commun pour chaque niveau de processeur, dans <out>/<cle>/. check : ne construit
+    rien, echoue si une version manque (outils de l'AppImage : leur cle doit retrouver ce qui a ete construit depuis le depot)."""
     with open(os.path.join(ROOT, "games", "_generic", "recipe.toml"), "rb") as f:
         arch = tomllib.load(f)["build"]["arch_flags"]
     os.makedirs(out, exist_ok=True)
@@ -395,8 +396,12 @@ def ship_host(out):
         flags = (os.environ.get("CXXFLAGS", "") + " " + flags).strip()
         keys.append(host_key(flags, True))
         if not host_ready(os.path.join(out, keys[-1])):
+            if check:
+                raise RecipeError(f"hote commun {level} : cle {keys[-1]} absente de {out} ({', '.join(sorted(os.listdir(out)))})")
             build_host(out, keys[-1], flags, os.path.join(out, "host.log"))
         log(f"hote commun {level} : {keys[-1]}")
+    if check:
+        return
     for n in os.listdir(out):
         if n not in keys and n != "host.log":
             shutil.rmtree(os.path.join(out, n), ignore_errors=True)
@@ -1504,10 +1509,11 @@ def main():
     c.add_argument("--all", action="store_true", help="aussi l'image du jeu extraite par une construction (sources/)")
     h = sub.add_parser("host", help="hote commun precompile, livre dans l'AppImage")
     h.add_argument("out")
+    h.add_argument("--check", action="store_true", help="ne construit rien, echoue si une version manque")
     args = ap.parse_args()
     try:
         if args.cmd == "host":
-            ship_host(os.path.abspath(args.out))
+            ship_host(os.path.abspath(args.out), args.check)
             return 0
         if args.cmd == "clean":
             clean(args.title_id, args.all)
