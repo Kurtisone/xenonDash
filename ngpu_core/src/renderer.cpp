@@ -466,6 +466,52 @@ void CopySwapped32(uint8_t* dst, const uint8_t* src, size_t bytes) {
   }
 }
 
+// Colour of a raw 32-bit EDRAM word read through a colour target of the given format (RB_COLOR_INFO bits 16-19). False: 64 bpp or
+// 8_8_8_8 (the caller's 8_8_8_8 reading stays).
+bool DecodeEdramWord(uint32_t format, uint32_t word, float out[4]) {
+  auto set = [&](float r, float g, float b, float a) { out[0] = r, out[1] = g, out[2] = b, out[3] = a; return true; };
+  // Unsigned small float of a 7e3 component, IEEE half.
+  auto float7e3 = [](uint32_t v) {
+    const uint32_t e = (v >> 7) & 7, m = v & 127;
+    return e ? std::ldexp(float(m | 128), int(e) - 10) : std::ldexp(float(m), -9);
+  };
+  auto half = [](uint32_t v) {
+    const uint32_t e = (v >> 10) & 31, m = v & 1023;
+    const float f = e ? std::ldexp(float(m | 1024), int(e) - 25) : std::ldexp(float(m), -24);
+    return (v & 0x8000) ? -f : f;
+  };
+  switch (format) {
+    case 2: case 10:  // 2_10_10_10
+      return set(float(word & 1023) / 1023.0f, float((word >> 10) & 1023) / 1023.0f, float((word >> 20) & 1023) / 1023.0f, float(word >> 30) / 3.0f);
+    case 3: case 12:  // 2_10_10_10_FLOAT
+      return set(float7e3(word & 1023), float7e3((word >> 10) & 1023), float7e3((word >> 20) & 1023), float(word >> 30) / 3.0f);
+    case 4:  // 16_16 fixed, -32..32
+      return set(std::max(float(int16_t(word)) / 32767.0f, -1.0f) * 32.0f, std::max(float(int16_t(word >> 16)) / 32767.0f, -1.0f) * 32.0f, 0.0f, 0.0f);
+    case 6:  // 16_16_FLOAT
+      return set(half(word & 0xFFFF), half(word >> 16), 0.0f, 0.0f);
+    case 14:  // 32_FLOAT
+      return set(std::bit_cast<float>(word), 0.0f, 0.0f, 0.0f);
+    default: return false;
+  }
+}
+bool Is64BppColor(uint32_t format) { return format == 5 || format == 7 || format == 15; }
+
+// Clear values of a copy read from RB_DEPTH_CLEAR (24 bits of depth, D24S8 or D24FS8, then stencil) and RB_COLOR_CLEAR (the raw
+// EDRAM word of the copied target, decoded as its format). 64 bpp targets keep the 8_8_8_8 reading already set.
+void PackedClearValues(const xenos::DeviceState& state, uint32_t color_target, ClearCall& clear) {
+  const uint32_t depth = state.Reg(0x231D);  // RB_DEPTH_CLEAR
+  const bool float24 = (state.Reg(xenos::reg::RB_DEPTH_INFO) >> 16) & 1;
+  clear.depth = std::min(float24 ? xenos::Depth20e4(depth >> 8) : float(depth >> 8) / 16777215.0f, 1.0f);
+  clear.stencil = depth & 0xFF;
+  const uint32_t format = (state.Reg(color_target ? 0x2002 + color_target : xenos::reg::RB_COLOR_INFO) >> 16) & 0xF;
+  const uint32_t word = state.Reg(0x231E);  // RB_COLOR_CLEAR
+  DecodeEdramWord(format, word, clear.color);
+  if (!Is64BppColor(format)) {
+    clear.edram_word = word;
+    clear.has_edram_word = true;
+  }
+}
+
 }  // namespace
 
 bool Renderer::Initialize(RenderDevice* device, const uint8_t* physical,
@@ -1819,7 +1865,8 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
   static const bool enabled = [] { const char* e = getenv("DASH_NGPU_GPURES"); return !(e && e[0] == '0'); }();
   const bool packed1010102 = xenos::BaseTextureFormat(t.format) == xenos::kTex_2_10_10_10;
   if (!enabled || t.stacked || t.dimension != 1 ||
-      (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25 && t.format != xenos::kTex_8_8_8_8 && !packed1010102) || !t.tiled || t.mip_address ||
+      (t.format != xenos::kTex_DXT3A_AS_1_1_1_1 && t.format != 2 && t.format != 25 && t.format != xenos::kTex_8_8_8_8 && t.format != xenos::kTex_5_6_5 &&
+       !packed1010102) || !t.tiled || t.mip_address ||
       GpuResOff(t.format == 2 ? "k8" : t.format == 25 ? "k1616" : packed1010102 ? "k2101010" : "masque") || t.mip_max_level || t.mip_min_level ||
       (t.exp_adjust && t.format != 25 && !packed1010102) || (t.address & 0xFFF) || !t.width || !t.height)
     return nullptr;
@@ -1889,6 +1936,12 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
     // image in memory order, cut. Read from the guest memory it was never written: average luminance 0, white scene.
     if (!r.pm4_guest_format || t.exp_adjust || r.cover_w < t.width || r.cover_h < t.height || (r.width == t.width && r.height == t.height))
       return nullptr;
+    format = RenderFormat::R8G8B8A8_UNORM;
+    mode = 0;
+    return &r;
+  }
+  if (t.format == xenos::kTex_5_6_5) {  // the image in memory order (x = low bits), as ExpandPacked gives it; 8 bits per component
+    if (r.cover_w < t.width || r.cover_h < t.height) return nullptr;
     format = RenderFormat::R8G8B8A8_UNORM;
     mode = 0;
     return &r;
@@ -2639,7 +2692,8 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
       // surface's last contents; passes that keep what is in EDRAM (Skate's
       // untiled scene path clears depth only, and foliage writes no alpha)
       // must not get an old frame. Clear them, as the tiled path does.
-      std::vector<RenderRect> stale, moved, zeroed;
+      std::vector<RenderRect> stale, moved, zeroed, filled;
+      uint32_t word = 0;  // of the `filled` tiles
       Texture* source = nullptr;  // color surface with the same layout: its bits are kept
       const bool keepBits = profile_.edram_color_bits && !keep_edram_color_ && !mrt_bound_ && !wide;
       tiles(info & 0xFFF, wide, [&](uint32_t tile, uint32_t column, uint32_t row, uint32_t w, uint32_t h) {
@@ -2647,6 +2701,17 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         // Cleared to zero through another surface since the last write: this one holds zeros too.
         const bool cleared = edram_zeroed_[tile] && edram_zeroed_[tile] != &color;
         if (!cleared && (!owner || owner == &color || owner == &depth)) return;
+        // Cleared to another value (PM4 copy) through a surface of another format: this one reads the same bits.
+        if (cleared && edram_words_[tile]) {
+          word = edram_words_[tile];
+          const int32_t x = int32_t(column * w * color.scale_x), y = int32_t(row * h * color.scale);
+          const int32_t right = std::min(int32_t((column + 1) * w * color.scale_x), int32_t(color.width));
+          const int32_t bottom = std::min(int32_t((row + 1) * h * color.scale), int32_t(color.height));
+          if (x >= right || y >= bottom) return;
+          if (!filled.empty() && filled.back().right == x && filled.back().top == y) filled.back().right = right;
+          else filled.emplace_back(x, y, right, bottom);
+          return;
+        }
         if (cleared) owner = &edram_cleared_;
         const bool move = keepBits && owner->edram_layout == layout && owner->width == color.width && owner->height == color.height &&
                           owner->scale == color.scale && owner->scale_x == color.scale_x && (!source || source == owner);
@@ -2667,6 +2732,7 @@ void Renderer::TrackEdram(const xenos::DeviceState& state, Texture& color, Textu
         commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), stale.data(), uint32_t(stale.size()));
         ++stats_["EDRAM: color target overwritten by another surface"];
       }
+      if (!filled.empty()) FillWithEdramWord(format, word, filled.data(), uint32_t(filled.size()));
       if (!zeroed.empty()) {
         commands_->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 0.0f), zeroed.data(), uint32_t(zeroed.size()));
         ++stats_["EDRAM: color cleared by depth writes"];
@@ -2702,10 +2768,50 @@ void Renderer::OwnEdram(const xenos::DeviceState& state, uint32_t target, Textur
   own_edram_use_[target & 3].version = edram_version_;
 }
 
+// PM4 copy of tiles not drawn since a clear through another surface: the EDRAM holds that clear word, not this image's last contents
+// (Trials Evolution: the translucent-caster map of a view without such casters). Only the copied tiles, and no new mark: the host image may
+// be taller than the surface, and marking all of it wrapped around EDRAM onto other surfaces (Trials Fusion: white screen).
+void Renderer::FillClearedTiles(const xenos::DeviceState& state, uint32_t target, Texture& color, const int32_t* rect) {
+  const uint32_t surfaceInfo = state.Reg(xenos::reg::RB_SURFACE_INFO);
+  const uint32_t info = state.Reg(target ? 0x2002 + target : xenos::reg::RB_COLOR_INFO);
+  if (Is64BppColor((info >> 16) & 0xF)) return;
+  const uint32_t pitch = std::max(surfaceInfo & 0x3FFF, 1u), msaa = (surfaceInfo >> 16) & 3;
+  const int32_t w = 80 / (msaa >= 2 ? 2 : 1), h = 16 / (msaa >= 1 ? 2 : 1);
+  const uint32_t columns = (pitch + w - 1) / w;
+  const int32_t end = std::min(rect[3], int32_t(kMaxSurfaceHeight));
+  uint32_t word = 0;
+  std::vector<RenderRect> filled;
+  for (uint32_t offset = 0; offset < 2048 && int32_t(offset / columns) * h < end; ++offset) {
+    const int32_t x = int32_t(offset % columns) * w, y = int32_t(offset / columns) * h;
+    const uint32_t tile = ((info & 0xFFF) + offset) & 2047;
+    if (x >= rect[2] || x + w <= rect[0] || y + h <= rect[1]) continue;
+    if (!edram_words_[tile] || !edram_zeroed_[tile] || edram_zeroed_[tile] == &color) continue;
+    word = edram_words_[tile];
+    const int32_t left = int32_t(x * color.scale_x), top = int32_t(y * color.scale);
+    const int32_t right = std::min(int32_t((x + w) * color.scale_x), int32_t(color.width));
+    const int32_t bottom = std::min(int32_t((y + h) * color.scale), int32_t(color.height));
+    if (left >= right || top >= bottom) continue;
+    if (!filled.empty() && filled.back().right == left && filled.back().top == top) filled.back().right = right;
+    else filled.emplace_back(left, top, right, bottom);
+  }
+  if (filled.empty()) return;
+  SetTargets(color.texture.get(), nullptr);
+  FillWithEdramWord((info >> 16) & 0xF, word, filled.data(), uint32_t(filled.size()));
+}
+
+void Renderer::FillWithEdramWord(uint32_t format, uint32_t word, const RenderRect* rects, uint32_t count) {
+  if (Is64BppColor(format)) return;  // the word of a 64 bpp clear is split over two registers: not followed
+  float c[4] = {float(word & 0xFF) / 255.0f, float((word >> 8) & 0xFF) / 255.0f, float((word >> 16) & 0xFF) / 255.0f, float(word >> 24) / 255.0f};
+  DecodeEdramWord(format, word, c);
+  commands_->clearColor(0, RenderColor(c[0], c[1], c[2], c[3]), rects, count);
+  ++stats_["EDRAM: color read from another surface's clear"];
+}
+
 // A zero clear writes EDRAM, seen by every surface laid over those tiles, not only by the host image it was done on: Trials Evolution clears
 // its normal target (RT1) in the normals resolve, then accumulates its particles front to back in another surface at the same base. Without
 // this the particle buffer kept every earlier frame and saturated (huge white and black blobs).
-void Renderer::MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom) {
+void Renderer::MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom,
+                                uint32_t word) {
   static const bool enabled = getenv("DASH_NGPU_NOCLEARALIAS") == nullptr;
   if (!enabled) return;
   static constexpr uint32_t kColorInfoMrt[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
@@ -2720,9 +2826,10 @@ void Renderer::MarkEdramCleared(const xenos::DeviceState& state, uint32_t target
     for (uint32_t column = 0; column < columns; ++column) {
       const int32_t x = int32_t(column * tileWidth), y = int32_t(row * tileHeight);
       if (x >= right || x + int32_t(tileWidth) <= left || y >= end || y + int32_t(tileHeight) <= top) continue;
-      const Texture*& mark = edram_zeroed_[((info & 0xFFF) + row * columns + column) & 2047];
-      edram_version_ += mark != &color;
-      mark = &color;
+      const uint32_t tile = ((info & 0xFFF) + row * columns + column) & 2047;
+      edram_version_ += edram_zeroed_[tile] != &color || edram_words_[tile] != word;
+      edram_zeroed_[tile] = &color;
+      edram_words_[tile] = word;
     }
   }
 }
@@ -2987,8 +3094,9 @@ void Renderer::Clear(const ClearCall& call) {
   if ((call.flags & 0xF) && call.color_target) OwnEdram(call.state, call.color_target, color, bottom);
   if (call.flags & 0xF) {
     commands_->clearColor(0, RenderColor(call.color[0], call.color[1], call.color[2], call.color[3]), &rect, 1);
-    if (!call.color[0] && !call.color[1] && !call.color[2] && !call.color[3])
-      MarkEdramCleared(call.state, call.color_target, color, call.has_rect ? call.rect : nullptr, bottom);
+    if (call.has_edram_word || (!call.color[0] && !call.color[1] && !call.color[2] && !call.color[3]))
+      MarkEdramCleared(call.state, call.color_target, color, call.has_rect ? call.rect : nullptr, bottom,
+                       call.has_edram_word ? call.edram_word : 0);
   }
   if (call.flags & 0x30) {
     // The Z and stencil arguments: RB_DEPTH_CLEAR in the shadow only follows
@@ -3345,6 +3453,7 @@ void Renderer::Resolve(const ResolveCall& call) {
   address -= call.dest_base_offset;
   int32_t rect[4] = {0, 0, int32_t(destPitch), int32_t(destHeight)};
   if (call.has_rect) std::copy(call.rect, call.rect + 4, rect);
+  if (call.unscaled && !depth) FillClearedTiles(call.state, call.color_target, source, rect);
   // The source rect is in surface coordinates; the destination point (or
   // the rect's origin) is where it lands. RB_COPY_DEST_PITCH's height counts
   // from that point (predicated tiling resolves the bands one by one).
@@ -3560,6 +3669,8 @@ void Renderer::Resolve(const ResolveCall& call) {
       if (swap_rb) {
         // Le mode 3 du shader de resolution range la couleur dans l'ordre memoire d'une copie echangee : x = bleu.
         if (format == RenderFormat::R8G8B8A8_UNORM && destFormat == 6 && number_type == 0) covers = direct = true;  // k_8_8_8_8 (composite LDR, bloom de Trials Fusion)
+        // k_5_6_5, same memory order (Trials Evolution: colour of the translucent shadow casters, which the sun light is multiplied by).
+        if (format == RenderFormat::R8G8B8A8_UNORM && destFormat == 4 && number_type == 0) covers = true;
       } else if (format == RenderFormat::R16G16B16A16_FLOAT && destFormat == 32) covers = direct = true;  // k_16_16_16_16_FLOAT as is
       else if (format == RenderFormat::R16G16_UNORM && destFormat == 25 && number_type == 0) covers = direct = true;  // k_16_16 as is
       else if (format == RenderFormat::R16G16_FLOAT && (destFormat == 30 || destFormat == 31)) covers = direct = true;  // k_16_FLOAT / k_16_16_FLOAT as is (luminance de Trials Fusion)
@@ -3813,6 +3924,9 @@ void Renderer::Resolve(const ResolveCall& call) {
     for (int c = 0; c < 4; ++c) clear.color[c] = float((color >> (8 * c)) & 0xFF) / 255.0f;
     clear.depth = call.clear_depth;
     clear.flags |= (call.flags & 0x200) ? 0x20 : 0;
+    // PM4 copy (no D3D argument): the clear values are those of the registers, raw EDRAM words. A reverse-Z surface is
+    // cleared to 0, not 1 (Trials Evolution: the spot shadow maps drawn after such a copy stayed empty).
+    if (call.unscaled) PackedClearValues(call.state, call.color_target, clear);
     clear.color_target = call.color_target;
     clear.unscaled = call.unscaled;
     if (call.tiled) pending_clears_.emplace_back(clear, std::vector<uint8_t>(clear.state.data, clear.state.data + xenos::kCanonicalStateSize));

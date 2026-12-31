@@ -107,6 +107,9 @@ struct ClearCall {
   uint32_t stencil = 0;  // the stencil argument
   uint32_t color_target = 0;  // cible couleur effacee (0..3, RB_COLORn_INFO)
   bool unscaled = false;      // effacement demande par une copie du frontal PM4 (ResolveCall::unscaled) : memes surfaces qu'elle
+  // PM4 copy: the raw word (RB_COLOR_CLEAR) the clear leaves in EDRAM, read by the next colour target laid there, whatever its format.
+  uint32_t edram_word = 0;
+  bool has_edram_word = false;
   // Predicated tiling: width of the tiled image (right of the union of the tiles) for the clear BeginTiling issues, the
   // viewport then being its own; 0 = from the viewport (SurfaceWidth). The draws use that image's host surface.
   uint32_t surface_width = 0;
@@ -534,8 +537,13 @@ class Renderer {
                   bool depth_written, uint32_t height, bool check, bool clears_color = false);
   // Tiles of colour target `target` (0-3, RB_COLORn_INFO) now hold `color`: what TrackEdram does for target 0, without its checks.
   void OwnEdram(const xenos::DeviceState& state, uint32_t target, Texture& color, uint32_t height);
-  // Tiles a zero clear of colour target `target` wrote: the other surfaces laid over them hold zeros.
-  void MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom);
+  // Tiles a clear of colour target `target` wrote: the other surfaces laid over them hold `word`, each read in its own format.
+  // PM4 copy: the tiles of `rect` still holding a clear word written through another surface are filled with it.
+  void FillClearedTiles(const xenos::DeviceState& state, uint32_t target, Texture& color, const int32_t* rect);
+  // Clears rects of the bound colour target 0 with the raw EDRAM word `word` read in `format` (RB_COLOR_INFO bits 16-19).
+  void FillWithEdramWord(uint32_t format, uint32_t word, const plume::RenderRect* rects, uint32_t count);
+  void MarkEdramCleared(const xenos::DeviceState& state, uint32_t target, const Texture& color, const int32_t* rect, uint32_t bottom,
+                        uint32_t word = 0);
   uint64_t Allocate(const void* data, uint64_t size, uint64_t alignment = 256);
 
   struct GuestBuffer {
@@ -760,8 +768,9 @@ class Renderer {
   // Owner of the tiles of a color clear done by depth writes (PM4 path): no
   // surface, the next color target over them starts from zero.
   Texture edram_cleared_;
-  // The surface through which each tile was cleared to zero, until the next write (MarkEdramCleared).
+  // The surface through which each tile was cleared, until the next write, and the word it holds (MarkEdramCleared).
   std::vector<const Texture*> edram_zeroed_ = std::vector<const Texture*>(2048);
+  std::vector<uint32_t> edram_words_ = std::vector<uint32_t>(2048);
   void SetEdramOwner(uint32_t tile, const Texture* owner) {
     if (edram_owners_[tile] == owner && !edram_zeroed_[tile]) return;
     edram_owners_[tile] = owner;
