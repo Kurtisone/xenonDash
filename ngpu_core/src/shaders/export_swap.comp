@@ -1,0 +1,45 @@
+// Copie d'une plage d'une fenetre d'export memoire vers un tampon de sommets : un dessin lit ce que le GPU vient d'ecrire sans repasser par le
+// processeur. Memes conversions que le chemin processeur pour les flux qui n'en ont pas d'autres : octets remis dans l'ordre de l'hote (endian
+// Xenos : 1 = 8in16, 2 = 8in32, 3 = 16in32), puis, mot par mot dans chaque sommet entier, demi-mots echanges ou octets permutes.
+// Regenerer : tools/compile_ngpu_compute_shaders.sh
+#version 450
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Target { uint words[]; };
+layout(push_constant) uniform Params {
+  Source source;
+  Target target;
+  uint count;    // mots de 32 bits
+  uint endian;
+  uint stride;   // mots par sommet
+  uint opCount;
+  uint limit;    // mots des sommets entiers
+  uint ops[16];  // bits 0-7 : mot dans le sommet ; bit 24 : permutation d'octets (bits 8-19, 3 bits par octet de destination), sinon demi-mots
+} p;
+
+void main() {
+  const uint first = gl_GlobalInvocationID.x;
+  if (first >= p.count) return;
+  uint v = p.source.words[first];
+  if (p.endian == 1u || p.endian == 2u) v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+  if (p.endian == 2u || p.endian == 3u) v = (v << 16) | (v >> 16);
+  if (first < p.limit) {
+    const uint word = first % p.stride;
+    for (uint i = 0u; i < p.opCount; ++i) {
+      const uint op = p.ops[i];
+      if ((op & 0xFFu) != word) continue;
+      if ((op & 0x01000000u) == 0u) {
+        v = (v << 16) | (v >> 16);
+        continue;
+      }
+      uint r = v;
+      for (uint d = 0u; d < 4u; ++d) {
+        const uint from = (op >> (8u + 3u * d)) & 7u;
+        if (from < 4u) r = bitfieldInsert(r, bitfieldExtract(v, int(from * 8u), 8), int(d * 8u), 8);
+      }
+      v = r;
+    }
+  }
+  p.target.words[first] = v;
+}

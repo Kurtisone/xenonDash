@@ -946,6 +946,12 @@ float4 xeIndexedVertexFetch(uint element, float index, bool rounded)
     uint64_t at = base + uint64_t(dword) * 4;
     uint4 w = uint4(vk::RawBufferLoad<uint>(at), bytes > 4 ? vk::RawBufferLoad<uint>(at + 4) : 0u,
                     bytes > 8 ? vk::RawBufferLoad<uint>(at + 8) : 0u, bytes > 12 ? vk::RawBufferLoad<uint>(at + 12) : 0u);
+    // Export memoire consomme sur le GPU : la donnee est lue dans la fenetre d'export, encore dans l'ordre des octets de l'invite.
+    uint endian = vk::RawBufferLoad<uint>(entry + 24);
+    if (endian == 1u || endian == 2u)
+        w = ((w & 0x00FF00FFu) << 8) | ((w >> 8) & 0x00FF00FFu);
+    if (endian == 2u || endian == 3u)
+        w = (w << 16) | (w >> 16);
     float4 v = xeVertexDecode(w, format, f.y, int(f.y << 24) >> 26);
     uint s = f.y >> 8;
     return float4(xeVertexSelect(v, s), xeVertexSelect(v, s >> 3), xeVertexSelect(v, s >> 6), xeVertexSelect(v, s >> 9));

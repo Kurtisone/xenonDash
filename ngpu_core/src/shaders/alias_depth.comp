@@ -1,6 +1,6 @@
 // Alias EDRAM couleur 8_8_8_8 -> profondeur D32_FLOAT_S8 sur le GPU (Renderer::AliasColorToDepth, meme calcul que le chemin
 // processeur) : profondeur = 24 bits hauts / (2^24 - 1), stencil = octet bas (R), moities de 40 colonnes des tuiles de 80 echangees.
-// Regenerer : tools/compile_alias_shader.sh
+// Regenerer : tools/compile_ngpu_compute_shaders.sh
 #version 450
 layout(local_size_x = 64) in;
 layout(std430, set = 0, binding = 0) readonly buffer Color { uint color[]; };

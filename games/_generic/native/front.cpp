@@ -19,6 +19,7 @@
 // sur la console le GPU ne lit sommets, indices et textures que lorsqu'il execute l'image.
 
 #include <algorithm>
+#include <bitset>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -1013,6 +1014,29 @@ int Rb16Mode() {
   return mode;
 }
 
+// Une rangee de la copie vers k_1_5_5_5, dans le boutisme de la destination (sur 16 bits, seul l'endian 1 echange). Ecrite pour etre
+// vectorisee : la table de pages et les copies relues coutaient un cinquieme du fil de rendu (Trials Evolution).
+template <bool kInteger, bool kSwap>
+void Row1555(uint8_t* out, const uint8_t* row, uint32_t cols, uint32_t step, int red_shift) {
+  for (uint32_t x = 0; x < cols; ++x) {
+    uint32_t texel;
+    std::memcpy(&texel, row + size_t(x) * step * 4, 4);
+    const auto q5 = [](uint32_t v) { return kInteger ? std::min(v, 31u) : (v * 31u + 127u) / 255u; };
+    const bool alpha = kInteger ? (texel >> 24) != 0 : (texel >> 24) >= 128;
+    uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | q5((texel >> red_shift) & 255) << 10 | q5((texel >> 8) & 255) << 5 |
+                             q5((texel >> (16 - red_shift)) & 255));
+    if (kSwap) bits = __builtin_bswap16(bits);
+    std::memcpy(out + size_t(x) * 2, &bits, 2);
+  }
+}
+
+// Rangee de texels de `bpp` octets, un sur `step`.
+void GatherRow(uint8_t* out, const uint8_t* row, uint32_t cols, uint32_t step, uint32_t bpp) {
+  if (step == 1) std::memcpy(out, row, size_t(cols) * bpp);
+  else if (bpp == 4) for (uint32_t x = 0; x < cols; ++x) std::memcpy(out + size_t(x) * 4, row + size_t(x) * step * 4, 4);
+  else for (uint32_t x = 0; x < cols; ++x) std::memcpy(out + size_t(x) * bpp, row + size_t(x) * step * bpp, bpp);
+}
+
 void FlushResolveReadbacks() {
   static std::atomic<uint64_t> logged{0};
   while (!g_pending_readbacks.empty() && g_pending_readbacks.front().serial < g_readback_serial) {
@@ -1056,11 +1080,9 @@ void FlushResolveReadbacks() {
     for (uint32_t y = 0; y < rows; ++y) {
       const uint8_t* row = data + size_t(y * scale_y) * w * src_bpp;
       if (p.d3d) {
-        for (uint32_t x = 0; x < cols; ++x) {
-          uint8_t* pixel = &line[size_t(x) * out_bpp];
-          std::memcpy(pixel, row + size_t(x * scale_x) * src_bpp, out_bpp);
-          if (out_bpp > 1) xenos::SwapEndian(pixel, out_bpp, p.endian);
-        }
+        GatherRow(line.data(), row, cols, scale_x, out_bpp);   // src_bpp == out_bpp
+        // Un texel de 2 octets : seul l'endian 1 l'echange (une rangee entiere en endian 2 ou 3 echangerait des voisins).
+        if (out_bpp >= 4 || (out_bpp == 2 && p.endian == 1)) xenos::SwapEndian(line.data(), line.size(), p.endian);
       } else if (p.dest_format == 25) {   // k_16_16 : tampon d'occlusion de Trials Fusion lu par le processeur (essai de conversion XD_PM4_RB16)
         static std::atomic<int> stat_logs{0}, stat_calls{0};
         if (y == 0 && ((stat_logs < 6) || (p.pitch == 256 && ++stat_calls % 150 == 0 && stat_logs < 40))) {
@@ -1097,36 +1119,29 @@ void FlushResolveReadbacks() {
           xenos::SwapEndian(&line[size_t(x) * 4], 4, p.endian);
         }
       } else if (p.dest_format == 30) {   // k_16_FLOAT
-        for (uint32_t x = 0; x < cols; ++x) {
-          std::memcpy(&line[size_t(x) * 2], row + size_t(x * scale_x) * 4, 2);
-          xenos::SwapEndian(&line[size_t(x) * 2], 2, p.endian);
-        }
+        for (uint32_t x = 0; x < cols; ++x) std::memcpy(&line[size_t(x) * 2], row + size_t(x * scale_x) * 4, 2);
+        if (p.endian == 1) xenos::SwapEndian(line.data(), line.size(), 1);
       } else if (p.dest_format == 3) {   // k_1_5_5_5 (table de pages de Trials Fusion) : hote RGBA8 mode 3 du shader de resolution = (B, G, R, A) ; l'echange R/B de la copie est deja fait
         // copy_dest_number 2 (entier non signe) : l'octet de la cible 8_8_8_8 est la valeur du champ (saturee a 31, alpha a 1), pas une fraction.
         // La table de pages de Trials Fusion se met a jour en lecture-modification-ecriture : le shader recopie les champs bruts 0..31 de la
         // table, valeur * 1/255 (PS 6398EA62924808FA, c255.x = 0x3B808081) ; la mise a l'echelle * 31 / 255 les ecrasait vers 0 (1..8 -> 0 ou 1).
         const bool integer = p.number == 2 && !noInt;
-        const int red = p.swap_rb ? 0 : 2, blue = p.swap_rb ? 2 : 0;
-        for (uint32_t x = 0; x < cols; ++x) {
+        const int red_shift = p.swap_rb ? 0 : 16;
+        const auto convert = p.endian == 1 ? (integer ? &Row1555<true, true> : &Row1555<false, true>)
+                                           : (integer ? &Row1555<true, false> : &Row1555<false, false>);
+        convert(line.data(), row, cols, scale_x, red_shift);
+        for (uint32_t x = 0; tableLog && x < cols; ++x) {
           const uint8_t* src = row + size_t(x * scale_x) * 4;
-          auto q5 = [integer](uint8_t v) { return integer ? std::min<uint32_t>(v, 31u) : uint32_t(v * 31u + 127u) / 255u; };
-          const bool alpha = integer ? src[3] != 0 : src[3] >= 128;
-          const uint16_t bits = uint16_t((alpha ? 0x8000u : 0u) | q5(src[red]) << 10 | q5(src[1]) << 5 | q5(src[blue]));
-          if (tableLog && (src[0] | src[1] | src[2])) {
-            static std::atomic<int> lines{0}, lines_g{0};
-            if (src[1] ? lines_g++ < 40 : lines++ < 20) RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> {:04X} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], bits, p.number, integer ? 1 : 0);
-          }
-          std::memcpy(&line[size_t(x) * 2], &bits, 2);   // ordre hote, puis boutisme de la destination
+          if (!(src[0] | src[1] | src[2])) continue;
+          static std::atomic<int> lines{0}, lines_g{0};
+          if (src[1] ? lines_g++ < 40 : lines++ < 20)
+            RTLOG_INFO("[pagetable] texel ({},{}) octets {} {} {} {} -> {:02X}{:02X} (nombre {}, entier {})", x, y, src[0], src[1], src[2], src[3], line[x * 2], line[x * 2 + 1], p.number, integer ? 1 : 0);
         }
-        if (p.endian == 1) for (size_t k = 0; k < line.size(); k += 2) std::swap(line[k], line[k + 1]);
-        else for (uint32_t x = 0; x < cols; ++x) xenos::SwapEndian(&line[size_t(x) * 2], 2, p.endian);
       } else if (p.dest_format == 2) {
         for (uint32_t x = 0; x < cols; ++x) line[x] = row[size_t(x * scale_x) * 4];
       } else {
-        for (uint32_t x = 0; x < cols; ++x) {
-          std::memcpy(&line[size_t(x) * 4], row + size_t(x * scale_x) * 4, 4);
-          xenos::SwapEndian(&line[size_t(x) * 4], 4, p.endian);
-        }
+        GatherRow(line.data(), row, cols, scale_x, 4);
+        xenos::SwapEndian(line.data(), line.size(), p.endian);
       }
       if (p.dest_format == 3 && !p.d3d && !p.before.empty()) {
         // `before` en ordre (GuestTexels, memes rangees et colonnes) : une rangee que le GPU a recopiee telle quelle ne change rien.
@@ -1372,6 +1387,176 @@ void CopyLateExports() {
     RTLOG_INFO("native_gpu: export memoire D3D, recopie #{} ({} Kio, total {} Kio)", n, copied >> 10, bytes.load() >> 10);
 }
 
+// Export memoire consomme sur le GPU (dessins PM4) : les resultats restent dans les fenetres, ou les dessins suivants les lisent (Renderer::
+// SetExportLive) ; ils sont recopies en memoire invitee avant la suite d'exports de l'image suivante (une image de retard, comme les fences du GPU
+// de la console). Attendre le GPU au milieu de l'image (deux fois par image en course de Trials Evolution) coutait 7 a 11 ms. Ce que le
+// processeur ecrit entre-temps est pousse dans les fenetres mot a mot par les commandes du GPU : ce que le GPU a ecrit a cote reste.
+// DASH_NGPU_EXPORT_SYNC=1 : attente et recopie apres chaque suite de dessins (ancien comportement).
+bool ExportsOnGpu() {
+  static const bool on = [] { const char* e = std::getenv("DASH_NGPU_EXPORT_SYNC"); return !e || e[0] != '1'; }();
+  return on && ExportByPages();
+}
+struct GpuExportWindow {
+  std::vector<uint32_t> stamps;   // par page : cachet de la derniere copie memoire invitee -> fenetre, 0 = jamais
+  std::vector<uint8_t> shadow;    // ce qui a ete pousse (ou repris) : un mot de la fenetre qui en differe a ete ecrit par le GPU
+  std::bitset<ng::Renderer::kExportWindowPages> live;   // pages dont les resultats ne sont peut-etre que dans la fenetre
+};
+std::map<uint32_t, GpuExportWindow> g_gpu_windows;   // par adresse de base ; fil de rendu
+uint64_t g_gpu_export_frame = UINT64_MAX;            // image des derniers exports pas encore recopies
+bool g_gpu_live_changed = false;
+
+// Pousse dans la fenetre les pages de [from, to) que le processeur a changees.
+void RefreshExportWindow(const uint8_t* window, uint32_t base, GpuExportWindow& w, uint32_t from, uint32_t to) {
+  const auto index = [base](uint32_t page) { return (page - base) >> 12; };
+  const auto current = [&](uint32_t page) { return w.stamps[index(page)] && !g_watcher->Changed(page, w.stamps[index(page)]); };
+  for (uint32_t page = from; page < to;) {
+    if (current(page)) {
+      page += 4096;
+      continue;
+    }
+    const bool never = !w.stamps[index(page)];
+    uint32_t end = page + 4096;
+    while (end < to && !current(end) && !w.stamps[index(end)] == never) end += 4096;
+    const uint32_t stamp = g_watcher->Watch(page, end - page);   // avant la lecture : une ecriture pendant la copie la refera
+    const uint8_t* guest = g_memory->TranslatePhysical(page);
+    uint8_t* shadow = w.shadow.data() + (page - base);
+    const uint8_t* dest = window + (page - base);
+    const uint32_t size = end - page;
+    if (never) {
+      std::memcpy(shadow, guest, size);
+      g_renderer->ExportUpload(dest, shadow, size);
+    } else {
+      for (uint32_t i = 0; i < size;) {
+        if (!(i & 255) && !std::memcmp(guest + i, shadow + i, 256)) {
+          i += 256;
+          continue;
+        }
+        if (!std::memcmp(guest + i, shadow + i, 4)) {
+          i += 4;
+          continue;
+        }
+        uint32_t j = i + 4;
+        while (j < size && std::memcmp(guest + j, shadow + j, 4)) j += 4;
+        std::memcpy(shadow + i, guest + i, j - i);
+        g_renderer->ExportUpload(dest + i, shadow + i, j - i);
+        i = j;
+      }
+    }
+    for (; page < end; page += 4096) w.stamps[index(page)] = stamp;
+  }
+}
+
+// Attendre les exports pas encore recopies et reprendre en memoire invitee les mots que le GPU a changes.
+void SettleExports() {
+  if (g_gpu_export_frame == UINT64_MAX) return;
+  if (g_gpu_export_frame >= g_renderer->frame_serial())
+    g_renderer->FinishExports();   // image en cours : la soumettre et l'attendre
+  else
+    g_renderer->WaitPreviousExports();
+  uint64_t copied = 0;
+  for (auto& [base, w] : g_gpu_windows) {
+    if (w.live.none()) continue;
+    for (uint32_t p = 0; p < ng::Renderer::kExportWindowPages; ++p) {
+      if (!w.live[p]) continue;
+      const uint32_t page = base + (p << 12);
+      uint32_t from_base = 0;
+      const uint8_t* result = g_renderer->TakeExportedPage(page, &from_base);
+      if (!result) continue;
+      const auto owner = g_gpu_windows.find(from_base);
+      if (owner == g_gpu_windows.end()) continue;
+      uint8_t* shadow = owner->second.shadow.data() + (page - from_base);
+      if (!std::memcmp(result, shadow, 4096)) continue;
+      uint8_t* guest = g_memory->TranslatePhysical(page);
+      bool wrote = false;
+      for (uint32_t i = 0; i < 4096; i += 4) {
+        if (!std::memcmp(result + i, shadow + i, 4)) continue;
+        if (!std::memcmp(guest + i, shadow + i, 4)) {   // le processeur n'a rien ecrit depuis : le mot du GPU
+          std::memcpy(guest + i, result + i, 4);
+          wrote = true;
+        }
+        std::memcpy(shadow + i, result + i, 4);
+      }
+      if (!wrote) continue;
+      copied += 4096;
+      HostWrote(page, 4096);
+    }
+    w.live.reset();
+  }
+  g_gpu_export_frame = UINT64_MAX;
+  g_renderer->SetExportLive({});
+  g_renderer->GuestMemoryWritten();
+  static std::atomic<uint64_t> copies{0}, bytes{0};
+  bytes += copied;
+  if (const uint64_t n = ++copies; n <= 3 || n % 500 == 0)
+    RTLOG_INFO("native_gpu pm4: export memoire sur le GPU, recopie #{} ({} Kio, total {} Kio)", n, copied >> 10, bytes.load() >> 10);
+}
+
+// Fenetres d'un dessin exportant : les ouvrir et y pousser ce que le processeur a change dans les pages de ses flux.
+void ExportBeforeGpu(const xenos::DeviceState& state, const std::vector<ExportStream>& streams) {
+  if (g_gpu_export_frame != UINT64_MAX && g_gpu_export_frame < g_renderer->frame_serial()) SettleExports();   // ceux de l'image d'avant
+  if (!g_renderer->export_refresh)
+    g_renderer->export_refresh = [](uint32_t base, uint32_t from, uint32_t to) {
+      const auto it = g_gpu_windows.find(base);
+      const uint8_t* window = g_renderer->ExportedBytes(base, ng::Renderer::kExportWindowSize);
+      if (it == g_gpu_windows.end() || !window) return;
+      RefreshExportWindow(window, base, it->second, from & ~0xFFFu, (to + 0xFFFu) & ~0xFFFu);
+      g_renderer->ExportUploadDone();
+    };
+  for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
+    const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
+    if (!b) continue;
+    uint32_t last = b;
+    for (const ExportStream& st : streams)
+      if (st.end > b && st.start < b + 4 * ng::Renderer::kExportWindowSize) last = std::max(last, std::min<uint32_t>(st.end, b + 4 * ng::Renderer::kExportWindowSize));
+    for (uint32_t at = b; at < last; at += ng::Renderer::kExportWindowSize) {
+      if (g_renderer->ExportWindowsFull(at)) {   // une fenetre va etre reprise : tout recopier d'abord
+        SettleExports();
+        g_gpu_windows.clear();
+      }
+      bool fresh = false;
+      uint8_t* window = g_renderer->ExportWindow(at, fresh);
+      if (!window) continue;
+      GpuExportWindow& w = g_gpu_windows[at];
+      if (fresh || w.stamps.empty()) {
+        w.stamps.assign(ng::Renderer::kExportWindowPages, 0);
+        w.shadow.resize(ng::Renderer::kExportWindowSize);
+        w.live.reset();
+      }
+      const uint32_t window_end = std::min<uint32_t>(at + ng::Renderer::kExportWindowSize, 0x20000000u);
+      for (const ExportStream& st : streams) {
+        const auto [first, last_page] = Pages(st);
+        const uint32_t from = std::max(first, at), to = std::min(last_page, window_end);
+        if (from >= to) continue;
+        RefreshExportWindow(window, at, w, from, to);
+        for (uint32_t page = from; page < to; page += 4096) {
+          g_gpu_live_changed |= !w.live[(page - at) >> 12];
+          w.live.set((page - at) >> 12);
+        }
+      }
+    }
+  }
+  g_renderer->ExportUploadDone();
+  g_gpu_export_frame = g_renderer->frame_serial();
+}
+
+// Apres le dessin exportant : les pages dont la derniere version est dans les fenetres.
+void PublishExports() {
+  if (!std::exchange(g_gpu_live_changed, false)) return;
+  std::vector<ng::Renderer::ExportLive> ranges;
+  for (const auto& [base, w] : g_gpu_windows)
+    for (uint32_t p = 0; p < ng::Renderer::kExportWindowPages;) {
+      if (!w.live[p]) {
+        ++p;
+        continue;
+      }
+      uint32_t end = p + 1;
+      while (end < ng::Renderer::kExportWindowPages && w.live[end]) ++end;
+      ranges.push_back({base + (p << 12), base + (end << 12), base});
+      p = end;
+    }
+  g_renderer->SetExportLive(ranges);
+}
+
 // Le dessin lit-il (fetch constantes de sommets ou base de texture) dans un des flux ?
 bool FetchesStreams(const xenos::DeviceState& state, const std::vector<ExportStream>& streams) {
   const auto overlaps = [&](uint32_t from, uint32_t to) {
@@ -1404,6 +1589,20 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
     ExportAfter(pending);
     pending.clear();
   };
+  bool gpu_batch = false;   // suite de dessins exportant sur le GPU pas encore soumise
+  const auto submit = [&] {
+    if (!std::exchange(gpu_batch, false)) return;
+    g_renderer->SubmitExports();   // le GPU commence tout de suite
+  };
+  // Dessin qui n'a rien dessine : il lit par le processeur (texture, indices, sommets a convertir) une plage exportee.
+  const auto retried = [&] {
+    if (!g_renderer->TakeExportRetry()) return false;
+    static std::atomic<uint64_t> retries{0};
+    if (const uint64_t n = ++retries; n <= 3 || n % 500 == 0) RTLOG_INFO("native_gpu pm4: export relu par le processeur, attente #{}", n);
+    SettleExports();
+    gpu_batch = false;
+    return true;
+  };
   LateExport batch;   // suite de dessins D3D exportant vers les memes flux, en cours
   const auto seal = [&] {
     if (batch.streams.empty()) return;
@@ -1414,7 +1613,10 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
   };
   StateAssembler assembler;   // l'etat de l'appel, mis a jour bloc par bloc
   for (DeferredCall& call : frame.calls) {
-    if (call.kind != DeferredCall::Kind::kDraw || !call.exports_memory) finish();
+    if (call.kind != DeferredCall::Kind::kDraw || !call.exports_memory) {
+      finish();
+      submit();
+    }
     if (call.kind == DeferredCall::Kind::kQueryBegin) {
       g_renderer->BeginOcclusionQuery(call.query);
       continue;
@@ -1444,10 +1646,21 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
           }
           ExportBefore(call.draw.state, streams, first, &batch.before);
           g_renderer->Draw(call.draw);
+          if (retried()) g_renderer->Draw(call.draw);
           batch.streams = std::move(streams);
+        } else if (!streams.empty() && ExportsOnGpu()) {
+          ExportBeforeGpu(call.draw.state, streams);
+          g_renderer->Draw(call.draw);
+          if (retried()) {
+            ExportBeforeGpu(call.draw.state, streams);
+            g_renderer->Draw(call.draw);
+          }
+          PublishExports();
+          gpu_batch = true;
         } else {
           ExportBefore(call.draw.state, streams, true, nullptr);
           g_renderer->Draw(call.draw);
+          if (retried()) g_renderer->Draw(call.draw);
           if (!streams.empty()) {
             pending = std::move(streams);
             if (!ExportByPages()) finish();
@@ -1480,8 +1693,10 @@ void RenderDeferredCalls(Frame& frame, bool read_back = false) {
     }
   }
   finish();
+  submit();
   seal();
   CopyLateExports();   // ceux de l'image precedente si cette image n'exporte plus
+  if (g_gpu_export_frame != UINT64_MAX && g_gpu_export_frame < g_renderer->frame_serial()) SettleExports();
 }
 
 // ---- fil de rendu : une image a la fois pendant que le jeu enregistre la suivante (le GPU de la console a une image de retard) ----

@@ -45,6 +45,7 @@
 
 #include "shaders/native_shaders.h"
 #include "shaders/alias_depth_cs.h"
+#include "shaders/export_swap_cs.h"
 
 using namespace plume;
 
@@ -2021,6 +2022,10 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
   const bool gpu_built = !guest.gpu_serials.empty();
   guest.gpu_serials.clear();
   const uint32_t byteSize = xenos::TextureByteSize(t);
+  if (!export_live_.empty() && (ExportOverlaps(t.address, byteSize) || (t.mip_address && ExportOverlaps(t.mip_address, byteSize)))) {
+    export_retry_ = true;   // Draw s'arrete avant de dessiner
+    return nullptr;
+  }
   static const bool verifyTextures = getenv("NATIVE_GPU_VERIFY_TEXTURES") != nullptr;  // debugging
   // Frontal PM4 (dashnui) : textures ecrites par le GPU lui-meme (export, copies). Ces ecritures sont signalees au surveillant
   // (NotifyHostWrite de front_profile.cpp, tous les fronts) : le surveillant suffit, sans report. Ancien chemin
@@ -3807,6 +3812,29 @@ void Renderer::FlushClears() {
   }
 }
 
+struct Renderer::ExportSwap {
+  VkDevice device = VK_NULL_HANDLE;
+  VkShaderModule module = VK_NULL_HANDLE;
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  bool tried = false;
+  // Un tampon par image en vol, alloue dans l'ordre et repris quand l'image ressert.
+  static constexpr uint64_t kSize = 32u << 20;
+  std::array<std::unique_ptr<RenderBuffer>, kFramesInFlight> buffers;
+  uint64_t used = 0, used_frame = ~0ull;
+  struct Params {   // constantes d'export_swap.comp
+    uint64_t source, target;
+    uint32_t count, endian, stride, opCount, limit, ops[16];
+  };
+  // (source, octets, endian, stride, conversions) -> copie, tant que les fenetres ne changent pas.
+  std::map<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, std::vector<uint32_t>>, Swapped> done;
+  ~ExportSwap() {
+    if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+    if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
+    if (module) vkDestroyShaderModule(device, module, nullptr);
+  }
+};
+
 void Renderer::Draw(const DrawCall& call) {
   ++draws_requested_;
   FlushClears();
@@ -3817,6 +3845,11 @@ void Renderer::Draw(const DrawCall& call) {
   unscaled_ = call.honor_vte;  // frontal PM4 : surfaces sans echelle de scene
   msaa_grid_ = call.honor_vte;
   const xenos::DeviceState& state = call.state;
+  export_retry_ = false;
+  if (!export_live_.empty() && call.indices_size && !call.inline_indices && ExportOverlaps(call.indices_address, call.indices_size)) {
+    export_retry_ = true;   // indices exportes : lus ici par le processeur
+    return;
+  }
   // BeginConditionalSurvey(id, 1) : le GPU compte ce qui passe le test de profondeur puis tue les pixels, rien ne s'ecrit (Trials HD : un quad par
   // lampe, sinon carre noir dans l'albedo).
   if ((state.Reg(xenos::reg::PA_SC_VIZ_QUERY) & 0x81) == 0x81) return;
@@ -4375,6 +4408,25 @@ void Renderer::Draw(const DrawCall& call) {
       convert_buffer_.swap(wide_buffer_);
     };
     const bool plain = !wide && narrowed[slot].empty() && packed[slot].empty() && halfSwaps[slot].empty();
+    if (!export_live_.empty() && ExportOverlaps(address, size)) {
+      // Flux dans une plage exportee : copie sur le GPU depuis la fenetre ; une autre conversion passe par la memoire invitee.
+      // Demi-mots et octets permutes se convertissent aussi sur le GPU.
+      std::vector<uint32_t> ops;
+      for (const auto& [offset, dwords] : halfSwaps[slot]) {
+        if (dwords & kComponentPermutation) ops.push_back(offset / 4 | (dwords & 0xFFF) << 8 | 0x01000000);
+        else for (uint32_t d = 0; d < dwords; ++d) ops.push_back((offset / 4 + d) | 1u << 8);
+      }
+      const bool gpuConvert = !wide && narrowed[slot].empty() && packed[slot].empty() && ops.size() <= 16 &&
+                              (ops.empty() || (stride && !(stride & 3) && stride <= 1020));
+      const uint64_t source = gpuConvert ? ExportSource(address, size) : 0;
+      const Swapped copy = source ? SwapExported(source, size, fetch.endian, stride, ops) : Swapped{};
+      if (copy.buffer) {
+        vertexViews.push_back({RenderBufferReference(copy.buffer, copy.offset), hostSize});
+        continue;
+      }
+      export_retry_ = true;
+      return;
+    }
     const GuestRange range =
         GetGuestBuffer(address, size, vertexLayout.slot_layouts[slot] ^ fetch.endian, fetch.endian, plain, std::ref(fill), size != fetch.size,
                        hostSize);
@@ -4388,6 +4440,7 @@ void Renderer::Draw(const DrawCall& call) {
     uint32_t lastSlot = ~0u;
     uint64_t lastAddress = 0;
     uint32_t lastSize = 0;
+    uint32_t lastSwap = 0;   // export lu dans sa fenetre : le shader remet les octets dans l'ordre
     for (const VertexLayout::Indexed& indexed : vertexLayout.indexed) {
       if (indexed.fetch_slot != lastSlot) {
         lastSlot = indexed.fetch_slot;
@@ -4395,6 +4448,7 @@ void Renderer::Draw(const DrawCall& call) {
         const uint32_t address = fetch.address & 0x1FFFFFFF;
         lastAddress = 0;
         lastSize = 0;
+        lastSwap = 0;
         if (call.inline_vertices) {
           convert_buffer_.assign(call.inline_vertices, call.inline_vertices + call.inline_size);
           xenos::SwapEndian(convert_buffer_.data(), call.inline_size, 2);
@@ -4407,7 +4461,16 @@ void Renderer::Draw(const DrawCall& call) {
           // The index is computed (particle = vertex / 4, plus an offset from a constant): not provably below the vertex count, hence the
           // margin on a shared stream. Past `size` the shader reads zeros.
           lastSize = StreamSize(call, address, fetch.size, indexed.stride * 4, 64u << 10);
-          lastAddress = GuestBufferAddress(address, lastSize, fetch.endian, lastSize != fetch.size);
+          if (!export_live_.empty() && ExportOverlaps(address, lastSize)) {
+            lastAddress = ExportSource(address, lastSize);
+            lastSwap = fetch.endian;
+            if (!lastAddress) {
+              export_retry_ = true;
+              return;
+            }
+          } else {
+            lastAddress = GuestBufferAddress(address, lastSize, fetch.endian, lastSize != fetch.size);
+          }
         }
         ++stats_["indexed vertex fetches"];
       }
@@ -4418,6 +4481,7 @@ void Renderer::Draw(const DrawCall& call) {
       entry.offset = indexed.offset;
       entry.size = lastSize;
       entry.flags = indexed.flags;
+      entry.padding[0] = lastSwap;
     }
   }
   // Frontal PM4 : chaque fetch constante de sommets valide (type 3), donnees converties une fois par dessin (taille bornee).
@@ -4483,6 +4547,16 @@ void Renderer::Draw(const DrawCall& call) {
       // Borne : toutes les fetch constantes valides sont envoyees a chaque dessin (rectangles de dashnui : 0x144 octets).
       if (!fetch.size || fetch.size > (256u << 10) || uint64_t(address) + fetch.size > 0x20000000ull) continue;
       const uint64_t key = uint64_t(address) | uint64_t(fetch.size) << 29 | uint64_t(fetch.endian) << 62;
+      if (!export_live_.empty() && ExportOverlaps(address, fetch.size)) {
+        const uint64_t source = rectPivot.empty() ? ExportSource(address, fetch.size) : 0;
+        const Swapped copy = source ? SwapExported(source, fetch.size, fetch.endian) : Swapped{};
+        if (!copy.buffer) {
+          export_retry_ = true;
+          return;
+        }
+        shared.rawFetches[slot] = {uint32_t(copy.address), uint32_t(copy.address >> 32), fetch.size, 0};
+        continue;
+      }
       if (!rectPivot.empty()) {  // liste de rectangles a pivot v1/v2 : copie propre au dessin, sommets permutes (voir plus haut)
         const uint32_t stride = fetch.size / (call.start + call.count) / 4 * 4;
         if (stride && uint64_t(stride) * (call.start + call.count) == fetch.size) {
@@ -4503,9 +4577,8 @@ void Renderer::Draw(const DrawCall& call) {
       }
       auto [it, fresh] = uploaded.try_emplace(key, 0);
       if (fresh) {
-        convert_buffer_.assign(physical_ + address, physical_ + address + fetch.size);
-        xenos::SwapEndian(convert_buffer_.data(), fetch.size, fetch.endian);
-        const uint64_t at = Allocate(convert_buffer_.data(), fetch.size, 16);
+        const uint64_t at = Allocate(nullptr, fetch.size, 16);   // une seule passe : ces flux font l'essentiel des octets envoyes
+        xenos::CopySwapEndian(upload_memory_ + at, physical_ + address, fetch.size, fetch.endian);
         it->second = upload_address_ + at;
       }
       shared.rawFetches[slot] = {uint32_t(it->second), uint32_t(it->second >> 32), fetch.size, 0};
@@ -5159,7 +5232,7 @@ void Renderer::Draw(const DrawCall& call) {
     for (uint32_t r = 0x2006; r <= 0x200D; ++r) {
       const uint32_t b = state.Reg(r) & 0x1FFFFFFF;
       // Un COHER_DEST_BASE nomme sa fenetre et les suivantes ouvertes jusqu'a 4 fenetres plus loin (flux de 16 Mio : caches de pages de Trials Fusion).
-      for (uint32_t i = 0; b && i < export_count_ && regions < kExportWindows; ++i) {
+      for (uint32_t i = 0; b && i < export_count_ && regions < std::size(shared.exportRegions); ++i) {
         if (export_bases_[i] < b || export_bases_[i] >= b + 4 * kExportWindowSize || (export_bases_[i] - b) % kExportWindowSize) continue;
         shared.exportRegions[regions++] = {export_bases_[i], export_bases_[i] + kExportWindowSize, i * kExportWindowSize,
                                            kExportWindowSize * kExportWindows + i * kExportWindowPages * 4};
@@ -5170,6 +5243,7 @@ void Renderer::Draw(const DrawCall& call) {
     if (regions) {
       shared.exportMemory = export_address_;
       exports_pending_ = true;
+      if (export_swap_) export_swap_->done.clear();
       ++stats_["draws with memory export windows"];
     }
   }
@@ -5255,6 +5329,7 @@ void Renderer::Draw(const DrawCall& call) {
     scissor.right = std::clamp(int32_t(std::lround(call.scissor[2] * xScale)), scissor.left, int32_t(color.width));
     scissor.bottom = std::clamp(int32_t(std::lround(call.scissor[3] * scaleXy)), scissor.top, int32_t(color.height));
   }
+  if (export_retry_) return;   // une texture exportee : redessine apres recopie en memoire invitee
   const float boundViewport[] = {ox, oy, sx, sy, oz, sz, float(color.width), float(color.height),
                                  float(scissor.left), float(scissor.top), float(scissor.right), float(scissor.bottom)};
   if (!has_bound_viewport_ || std::memcmp(bound_viewport_, boundViewport, sizeof(boundViewport))) {
@@ -5716,7 +5791,7 @@ const uint8_t* Renderer::ExportedBytes(uint32_t guest_address, uint32_t size) co
   return best < export_count_ ? export_memory_ + size_t(best) * kExportWindowSize + (guest_address - export_bases_[best]) : nullptr;
 }
 
-const uint8_t* Renderer::TakeExportedPage(uint32_t guest_address) {
+const uint8_t* Renderer::TakeExportedPage(uint32_t guest_address, uint32_t* window_base) {
   guest_address &= 0x1FFFF000;
   // La fenetre de plus haute base parmi celles que le GPU a ecrites a cette page ; toutes sont remises a zero.
   uint32_t best = export_count_;
@@ -5728,6 +5803,7 @@ const uint8_t* Renderer::TakeExportedPage(uint32_t guest_address) {
     word = 0;
     if (best == export_count_ || export_bases_[i] > export_bases_[best]) best = i;
   }
+  if (best < export_count_ && window_base) *window_base = export_bases_[best];
   return best < export_count_ ? export_memory_ + size_t(best) * kExportWindowSize + (guest_address - export_bases_[best]) : nullptr;
 }
 
@@ -5758,10 +5834,132 @@ void Renderer::SealExports() {
   static_cast<VulkanCommandList*>(commands_)->endActiveRenderPass();
   VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                          VK_ACCESS_TRANSFER_WRITE_BIT;
   vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                       VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+                       VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       0, 1, &barrier, 0, nullptr, 0, nullptr);
   exports_pending_ = false;
+}
+
+void Renderer::SetExportLive(const std::vector<ExportLive>& ranges) {
+  if (ranges == export_live_) return;
+  export_live_ = ranges;
+  ++texture_generation_;   // les liaisons de textures memorisees sont a refaire (une texture peut etre dans une plage)
+}
+
+bool Renderer::ExportWindowsFull(uint32_t guest_base) const {
+  guest_base &= 0x1FFFFFFF;
+  for (uint32_t i = 0; i < export_count_; ++i)
+    if (export_bases_[i] == guest_base) return false;
+  return export_count_ == kExportWindows;
+}
+
+bool Renderer::ExportOverlaps(uint32_t address, uint64_t size) const {
+  address &= 0x1FFFFFFF;
+  for (const ExportLive& r : export_live_)
+    if (address < r.to && address + size > r.from) return true;
+  return false;
+}
+
+uint64_t Renderer::ExportSource(uint32_t address, uint32_t size) {
+  address &= 0x1FFFFFFF;
+  // Comme le shader : la fenetre de plus haute base.
+  const ExportLive* best = nullptr;
+  for (const ExportLive& r : export_live_)
+    if (address >= r.from && uint64_t(address) + size <= r.to && (!best || r.window_base > best->window_base)) best = &r;
+  if (!best) return 0;
+  if (export_refresh) export_refresh(best->window_base, address, address + size);
+  if (exports_pending_) SealExports();   // ecrits par un dessin de la meme suite
+  for (uint32_t i = 0; i < export_count_; ++i)
+    if (export_bases_[i] == best->window_base) return export_address_ + uint64_t(i) * kExportWindowSize + (address - best->window_base);
+  return 0;
+}
+
+void Renderer::ExportUpload(const uint8_t* at, const uint8_t* data, uint32_t size) {
+  auto* list = static_cast<VulkanCommandList*>(commands_);
+  const uint64_t from = Allocate(data, size, 4);
+  if (!export_uploading_) {
+    export_uploading_ = true;
+    list->endActiveRenderPass();
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(list->vk, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                       VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+  }
+  const VkBufferCopy region{from, VkDeviceSize(at - export_memory_), size};
+  vkCmdCopyBuffer(list->vk, static_cast<VulkanBuffer*>(upload_)->vk, static_cast<VulkanBuffer*>(export_buffer_.get())->vk, 1, &region);
+  if (export_swap_) export_swap_->done.clear();
+}
+
+void Renderer::ExportUploadDone() {
+  if (!export_uploading_) return;
+  export_uploading_ = false;
+  VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+  vkCmdPipelineBarrier(static_cast<VulkanCommandList*>(commands_)->vk, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                           VK_PIPELINE_STAGE_HOST_BIT,
+                       0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+
+Renderer::Swapped Renderer::SwapExported(uint64_t source, uint32_t size, uint32_t endian, uint32_t stride, const std::vector<uint32_t>& ops) {
+  if (!export_swap_) export_swap_ = std::make_shared<ExportSwap>();
+  ExportSwap& s = *export_swap_;
+  if (!s.tried) {
+    s.tried = true;
+    s.device = static_cast<VulkanDevice*>(device_)->vk;
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = sizeof(k_export_swap_cs);
+    mi.pCode = reinterpret_cast<const uint32_t*>(k_export_swap_cs);
+    VkPushConstantRange pc{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ExportSwap::Params)};
+    VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    li.pushConstantRangeCount = 1;
+    li.pPushConstantRanges = &pc;
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    if (vkCreateShaderModule(s.device, &mi, nullptr, &s.module) == VK_SUCCESS && vkCreatePipelineLayout(s.device, &li, nullptr, &s.layout) == VK_SUCCESS) {
+      ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, s.module, "main", nullptr};
+      ci.layout = s.layout;
+      if (vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &ci, nullptr, &s.pipeline) != VK_SUCCESS) s.pipeline = VK_NULL_HANDLE;
+    }
+    if (!s.pipeline) fprintf(stderr, "[ngpu] copie d'export sur le GPU indisponible : retour par la memoire invitee\n");
+  }
+  if (!s.pipeline) return {};
+  if (s.used_frame != frame_number_) {
+    s.used_frame = frame_number_;
+    s.used = 0;
+    s.done.clear();
+  }
+  const auto key = std::make_tuple(source, size, endian, stride, ops);
+  if (const auto it = s.done.find(key); it != s.done.end()) return it->second;
+  const uint64_t bytes = (uint64_t(size) + 15) & ~15ull;
+  if (s.used + bytes > ExportSwap::kSize) return {};
+  auto& buffer = s.buffers[frame_];
+  if (!buffer)
+    buffer = device_->createBuffer(RenderBufferDesc::DefaultBuffer(ExportSwap::kSize, RenderBufferFlag::CONSTANT | RenderBufferFlag::VERTEX));
+  const Swapped out{buffer.get(), s.used, buffer->getDeviceAddress() + s.used};
+  s.used += bytes;
+  auto* list = static_cast<VulkanCommandList*>(commands_);
+  list->endActiveRenderPass();
+  ExportSwap::Params params{source, out.address, (size + 3) / 4, endian, stride / 4, uint32_t(ops.size()), 0, {}};
+  if (!ops.empty()) params.limit = size / stride * params.stride;
+  std::copy(ops.begin(), ops.end(), params.ops);
+  vkCmdBindPipeline(list->vk, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipeline);
+  vkCmdPushConstants(list->vk, s.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof params, &params);
+  vkCmdDispatch(list->vk, (params.count + 63) / 64, 1, 1);
+  VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(list->vk, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &barrier,
+                       0, nullptr, 0, nullptr);
+  ++stats_["exported ranges copied on the GPU"];
+  s.done.emplace(key, out);
+  return out;
 }
 
 bool Renderer::ReadCropSource(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {

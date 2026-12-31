@@ -249,11 +249,30 @@ class Renderer {
   // servies aux shaders (g_ExportMemory / g_ExportRegions) des dessins dont COHER_DEST_BASE_0..7 (0x2006-0x200D) en nomme une.
   // ExportWindow ouvre une fenetre (fresh : nouvelle, a remplir depuis la memoire invitee ; nullptr : plus de place) ;
   // FinishExports soumet et attend le GPU, puis ExportedBytes donne les octets ecrits (nullptr hors fenetre).
-  static constexpr uint32_t kExportWindowSize = 4u << 20, kExportWindows = 8, kExportWindowPages = kExportWindowSize >> 12;
+  static constexpr uint32_t kExportWindowSize = 4u << 20, kExportWindows = 16, kExportWindowPages = kExportWindowSize >> 12;
   uint8_t* ExportWindow(uint32_t guest_base, bool& fresh);
   const uint8_t* ExportedBytes(uint32_t guest_address, uint32_t size) const;
   // La page de 4 Kio de `guest_address` telle que le GPU l'a laissee, nullptr s'il ne l'a pas ecrite depuis le dernier appel.
-  const uint8_t* TakeExportedPage(uint32_t guest_address);
+  const uint8_t* TakeExportedPage(uint32_t guest_address, uint32_t* window_base = nullptr);
+  // Export consomme sur le GPU (frontal PM4) : tant que les resultats ne sont que dans les fenetres, les dessins les y lisent au lieu
+  // d'attendre le GPU et de repasser par la memoire invitee.
+  // Plage de memoire invitee dont la derniere version est dans la fenetre `window_base` ; la plus recente en dernier.
+  struct ExportLive {
+    uint32_t from, to, window_base;
+    bool operator==(const ExportLive&) const = default;
+  };
+  void SetExportLive(const std::vector<ExportLive>& ranges);
+  // Ecrit `data` dans la fenetre (`at` : octet rendu par ExportWindow) a la place que les commandes lui donnent : les dessins deja
+  // enregistres lisent l'ancien contenu. ExportUploadDone avant le dessin suivant.
+  void ExportUpload(const uint8_t* at, const uint8_t* data, uint32_t size);
+  void ExportUploadDone();
+  // Toutes les fenetres sont prises et aucune ne commence a `guest_base` : la prochaine en reprend une (resultats a recopier avant).
+  bool ExportWindowsFull(uint32_t guest_base) const;
+  // Appele avant qu'un dessin lise [from, to) dans la fenetre `window_base` : le frontal y pousse ce que le processeur a ecrit depuis.
+  std::function<void(uint32_t window_base, uint32_t from, uint32_t to)> export_refresh;
+  // Vrai une fois si le dernier Draw n'a rien dessine parce qu'il lit par le processeur une plage d'ExportLive (texture, indices,
+  // flux converti) : recopier les resultats en memoire invitee puis redessiner.
+  bool TakeExportRetry() { return std::exchange(export_retry_, false); }
   bool ExportsPending() const { return exports_pending_; }
   // Recopie differee d'une image (facade des jeux) : au lieu de FinishExports, SubmitExports soumet la suite d'exports sans attendre ; la recopie
   // se fait pendant une image suivante, apres WaitPreviousExports si c'est la toute suivante (`frame_serial` = celui de l'enregistrement + 1).
@@ -713,6 +732,20 @@ class Renderer {
   uint8_t* export_memory_ = nullptr;
   uint64_t export_address_ = 0;
   std::array<uint32_t, kExportWindows> export_bases_{};
+  std::vector<ExportLive> export_live_;
+  bool export_retry_ = false;
+  bool export_uploading_ = false;
+  bool ExportOverlaps(uint32_t address, uint64_t size) const;
+  uint64_t ExportSource(uint32_t address, uint32_t size);   // adresse GPU dans la fenetre, 0 : pas d'un seul tenant
+  // Copie octets remis dans l'ordre de l'hote (export_swap.comp) de `source` ; buffer nul : plus de place.
+  struct Swapped {
+    const plume::RenderBuffer* buffer = nullptr;
+    uint64_t offset = 0, address = 0;
+  };
+  // ops : conversions par mot d'un sommet de stride octets (voir export_swap.comp).
+  Swapped SwapExported(uint64_t source, uint32_t size, uint32_t endian, uint32_t stride = 0, const std::vector<uint32_t>& ops = {});
+  struct ExportSwap;
+  std::shared_ptr<ExportSwap> export_swap_;
   // Un mot par page de chaque fenetre, a la suite des fenetres dans le tampon : mis a 1 par le shader qui y ecrit.
   uint32_t* ExportWrittenWords(uint32_t window) {
     return reinterpret_cast<uint32_t*>(export_memory_ + size_t(kExportWindowSize) * kExportWindows) + size_t(window) * kExportWindowPages;

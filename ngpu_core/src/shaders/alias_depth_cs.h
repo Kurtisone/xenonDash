@@ -1,4 +1,4 @@
-// Genere par tools/compile_alias_shader.sh depuis alias_depth.comp - ne pas modifier.
+// Genere par tools/compile_ngpu_compute_shaders.sh depuis alias_depth.comp - ne pas modifier.
 #pragma once
 
 #include <cstdint>
