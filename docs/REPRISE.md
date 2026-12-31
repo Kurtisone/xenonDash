@@ -27,6 +27,8 @@ To verify on Deck (bench ✓). Once after update: shaders regenerated, games rec
 - Trials Evolution launch (`STOP` fixed 29/12), race (white blobs + 16 img/s fixed 30/12, bench 27; dark picture: ? correct), Trials Fusion (`jeux_fusion.md`: colours of bike / rails / crates, exposure, no black frame while driving, frame rate, Dirt Derby outdoors), KA player detection (CAUSE 19) and occlusion queries (`jeux_ka.md`).
 - Family Settings: limit applied to a game launch (`xam_services.md`); live text of the build box; XMA sound (clicks, drift).
 - Recompile time with ccache (`jeux.md`): first builds 27/12 4.4 / 4.5 / 3.9 min (Trials HD, Evolution, Crackdown), ✗ measured on a second build. Runtime: guest exceptions, x86-64-v3 build.
+- Common host shipped (31/12, `jeux.md`): log line `hote commun : version precompilee livree avec les outils` on each game build, skeletons/s and presents/s during it (items 1, 5).
+- `[gel]` watches the main update only (31/12): any line = real freeze to read.
 - Runtime waits (freeze, CPU; `technique.md` « Kernel and HLE »), Dashboard fence thread (`ngpu_core.md`).
 - Runtime 26/12 (`technique.md` « Kernel and HLE »): game fluidity (fence every 1 ms), CPU/battery.
 - Games: shared libs between games (`jeux.md`); « NO STORAGE DEVICE » → `[stockage]`; sign-in handed to titles, title settings saved, 1st Play of a disc image.

@@ -87,7 +87,8 @@ def main():
                  "--height=720", "--shell=kiosk-shell.so", "--debug"], dict(base, **radv._env_weston()), "weston.log")
         radv._attend(lambda: os.path.exists(os.path.join(rt, socket)), 20, "weston")
         env = dict(base, WAYLAND_DISPLAY=socket, SDL_VIDEODRIVER="wayland", VK_ICD_FILENAMES=radv.ICD_RADV, HOME=home, TMPDIR=os.path.join(home, "tmp"),
-                   XENONDASH_DATA=données, APPIMAGE_EXTRACT_AND_RUN="1", DASH_AUDIO="nop", XENONDASH_CHECKLIST_RECORD_N="60")
+                   XENONDASH_DATA=données, APPIMAGE_EXTRACT_AND_RUN="1", DASH_AUDIO="nop", XENONDASH_CHECKLIST_RECORD_N="60",
+                   **radv._env_presentation())
         env.update(e.partition("=")[::2] for e in a.env)
         env.pop("DISPLAY", None)
         dash = démarre([a.appimage, *shlex.split(a.args)], env, "appimage.out")
