@@ -1964,6 +1964,7 @@ Renderer::Texture* Renderer::ResolvedPass(const xenos::TextureFetch& t, RenderFo
 Renderer::Texture* Renderer::GuestPassFromResolved(const xenos::TextureFetch& t, Texture& guest, Texture& source, RenderFormat format, uint32_t mode, float scale) {
   const bool same = guest.texture && guest.render_target && guest.dimension == 1 && guest.format == format && guest.width == t.width &&
                     guest.height == t.height && guest.depth == 1 && guest.levels == 1;
+  guest.signs_applied = mode == 11;
   if (same && guest.gpu_serials.size() == 1 && guest.gpu_serials[0] == source.serial) {
     ++stats_["PM4 converted textures resident on the GPU (unchanged)"];
     return &guest;
@@ -2056,6 +2057,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
   Texture* entry = &it->second;  // l'image faite des images resolues, ou celle de la memoire si jamais resolue
   entry->last_used = frame_number_;
   entry->linear_stored = false;  // sauf copie d'images resolues ci-dessous, lineaires comme elles
+  entry->signs_applied = false;  // sauf la passe mode 11 (GuestPassFromResolved)
   // in_composite : la resolution suivante de la source perime les liaisons memorisees, donc la copie est refaite.
   const auto from = [](Texture* made, Texture& source) {
     made->linear_stored = source.linear_stored;
@@ -2086,6 +2088,7 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
   Texture& guest = it->second;
   guest.last_used = frame_number_;
   guest.linear_stored = false;
+  guest.signs_applied = false;
   const uint32_t byteSize = xenos::TextureByteSize(t);
   if (!export_live_.empty() && (ExportOverlaps(t.address, byteSize) || (t.mip_address && ExportOverlaps(t.mip_address, byteSize)))) {
     export_retry_ = true;   // Draw s'arrete avant de dessiner
@@ -4903,6 +4906,7 @@ void Renderer::Draw(const DrawCall& call) {
                       : std::string("texture filter forced by the shader")];
     }
     uint32_t offset_bytes = 0;  // guest texture only: a resolved image keeps its own encoding
+    bool signs_applied = false;
     uint32_t image = t.address;  // key in resolved_
     const bool depth_format = t.format == 22 || t.format == 23;
     if (depth_format) depth_fetched_ = true;
@@ -4987,9 +4991,10 @@ void Renderer::Draw(const DrawCall& call) {
                                  : t2d)[slot] = texture->index;
       if (texture->gpu_serials.empty()) offset_bytes = texture->offset_bytes;
       linear_stored = texture->linear_stored;
+      signs_applied = texture->signs_applied;
     }
     uint32_t& bound = (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot];
-    bound |= SignBits(t, offset_bytes);
+    if (!signs_applied) bound |= SignBits(t, offset_bytes);
     if (const uint32_t gamma = GammaComponents(t); gamma && !linear_stored) {
       bound |= gamma << XE_GAMMA_COMPONENTS_SHIFT;  // xeGammaToLinear
     } else if (linear_stored && !gamma) {

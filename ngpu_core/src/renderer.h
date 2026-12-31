@@ -417,6 +417,7 @@ class Renderer {
     uint64_t last_used = 0;      // guest textures: frame of the last fetch (TrimGuestCaches)
     uint64_t guest_bytes = 0;    // and the size they are counted for
     uint32_t offset_bytes = 0;       // guest textures: signed bytes of the texel stored offset by 128 (xenos::OffsetSignedBytes)
+    bool signs_applied = false;      // guest textures: the conversion pass already applied TextureSign (mode 11): no SignBits on the draw
     uint32_t levels = 0, depth = 0;  // guest textures: mip levels and depth of the host image (re-upload in place)
     // PM4 resolves (Resolve, call.unscaled): serial of the last resolve into this image, the destination region it fully rewrote
     // (host pixels from (0,0); 0 = not usable) and the guest format+endian its memory copy stands for (format | endian << 8).
