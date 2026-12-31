@@ -385,7 +385,7 @@ class Renderer {
     std::unordered_map<uint32_t, std::pair<std::unique_ptr<plume::RenderTextureView>, uint32_t>>
         swizzled_views;
     uint32_t resolved_size = 0;  // the guest memory a resolve writes
-    bool linear_stored = false;     // copy of an 8_8_8_8_GAMMA target: linear values where the hardware has the gamma curve
+    bool linear_stored = false;     // 8_8_8_8_GAMMA target (last draw) and its copies: linear values where the hardware has the gamma curve
     uint32_t pm4_guest_format = 0;  // resolved textures kept by KeepResolved: the guest texture format they stand for (0: any fetch)
     uint64_t content_hash = 0;   // guest textures, NATIVE_GPU_VERIFY_TEXTURES
     uint32_t watch_stamp = 0;    // guest and resolved textures: WriteWatcher::Watch's

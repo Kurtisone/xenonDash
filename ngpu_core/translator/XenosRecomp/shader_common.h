@@ -58,15 +58,17 @@
 
 // Indice de descripteur ecrit par le rendu : bits 0-14 = place dans le tas, bits 15-18 = composantes lues signees rangees decalees de
 // 128 (texture au signe melange, octets), bits 19-22 = composantes lues non signees biaisees (TextureSign 2 : 2x - 1), bit 27 = texture
-// a l'echelle de rendu, bits 28-31 = composantes lues (apres permutation) de signe gamma (TextureSign 3 de la fetch constant).
+// a l'echelle de rendu, bits 28-31 = composantes lues (apres permutation) de signe gamma (TextureSign 3 de la fetch constant),
+// bits 23-26 = composantes lues a remettre sur la courbe gamma (copie hote lineaire d'une cible 8_8_8_8_GAMMA lue sans ce signe).
 #define XE_HEAP_SLOT_MASK            0x7FFFu
 #define XE_SIGNED_COMPONENTS_SHIFT   15
 #define XE_BIASED_COMPONENTS_SHIFT   19
+#define XE_ENCODED_COMPONENTS_SHIFT  23
 #define XE_RENDER_SCALED             0x08000000u
 #define XE_GAMMA_COMPONENTS_SHIFT    28
 #define XE_HEAP_INDEX(index)         ((index) & XE_HEAP_SLOT_MASK)
-// Tous les bits de composantes (les trois champs de 4 bits). Litteral : une expression de decalages change le SPIR-V de dxc.
-#define XE_COMPONENT_BITS            0xF07F8000u
+// Tous les bits de composantes (les quatre champs de 4 bits). Litteral : une expression de decalages change le SPIR-V de dxc.
+#define XE_COMPONENT_BITS            0xF7FF8000u
 
 // Entrees de sommets : X(usage D3D9, indice, location SPIR-V). Une paire absente : dxc refuse la signature du shader.
 // TexCoord 8+ : VS skinnes du Dashboard 13604 ; Position 2/3 : Kinect Adventures! ; Position 4-7 : Trials Fusion ;
@@ -244,7 +246,12 @@ float4 xeGammaToLinear(uint index, float4 value)
     float4 start = select(gamma >= 96.0, select(gamma >= 192.0, -1024.0, -256.0), select(gamma >= 64.0, -64.0, 0.0));
     float4 l = gamma * slope + start;
     l = (l + floor(l * slope / 1024.0)) / 1023.0;
-    return select((components.xxxx & uint4(1, 2, 4, 8)) != 0, l, value);
+    value = select((components.xxxx & uint4(1, 2, 4, 8)) != 0, l, value);
+    // Inverse de la courbe : la console lit les octets gamma d'une cible resolue, l'hote garde la valeur lineaire.
+    float4 x = saturate(value) * 1023.0;
+    float4 scale = select(x >= 128.0, select(x >= 512.0, 0.125, 0.25), select(x >= 64.0, 0.5, 1.0));
+    float4 offset = select(x >= 128.0, select(x >= 512.0, 128.0, 64.0), select(x >= 64.0, 32.0, 0.0));
+    return select(((index >> XE_ENCODED_COMPONENTS_SHIFT).xxxx & uint4(1, 2, 4, 8)) != 0, (x * scale + offset) / 255.0, value);
 }
 
 uint2 getTexture2DDimensions(Texture2D<float4> texture)

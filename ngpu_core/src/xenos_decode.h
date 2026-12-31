@@ -291,6 +291,13 @@ inline uint32_t SignComponents(const TextureFetch& t, uint32_t sign) {
   }
   return components;
 }
+// Composantes lues qui viennent des composantes memoire x, y ou z (la couleur : l'alpha n'a pas de courbe gamma).
+inline uint32_t ColorComponents(const TextureFetch& t) {
+  uint32_t components = 0;
+  for (uint32_t c = 0; c < 4; ++c)
+    if (((t.swizzle >> (3 * c)) & 7) < 3) components |= 1u << c;
+  return components;
+}
 
 inline TextureFetch DecodeTextureWords(const uint32_t (&d)[6]) {
   TextureFetch t{};

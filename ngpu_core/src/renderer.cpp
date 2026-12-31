@@ -162,7 +162,8 @@ static_assert(sizeof(SharedConstants::IndexedFetch) == XE_INDEXED_FETCH_SIZE && 
 static_assert(sizeof(SharedConstants::RawFetch) == XE_RAW_FETCH_SIZE && std::size(SharedConstants{}.rawFetches) == XE_RAW_FETCH_COUNT);
 static_assert(std::size(SharedConstants{}.exportRegions) == XE_EXPORT_REGION_COUNT);
 static_assert(kTextureHeapSize <= XE_HEAP_SLOT_MASK + 1);
-static_assert(XE_COMPONENT_BITS == (0xFu << XE_GAMMA_COMPONENTS_SHIFT | 0xFu << XE_BIASED_COMPONENTS_SHIFT | 0xFu << XE_SIGNED_COMPONENTS_SHIFT));
+static_assert(XE_COMPONENT_BITS == (0xFu << XE_GAMMA_COMPONENTS_SHIFT | 0xFu << XE_ENCODED_COMPONENTS_SHIFT | 0xFu << XE_BIASED_COMPONENTS_SHIFT |
+                                    0xFu << XE_SIGNED_COMPONENTS_SHIFT));
 
 struct ResolvePushConstants {
   uint32_t source_index;
@@ -1708,7 +1709,7 @@ Renderer::Texture* Renderer::ResolvedCrop(const xenos::TextureFetch& t) {
   auto it = resolved_.find(t.address & 0xFFFFF000);
   if (it == resolved_.end()) return nullptr;
   Texture& r = it->second;
-  if (!r.texture || !r.pm4_guest_format || r.linear_stored || !xenos::IsCornerOfResolved(t, r.width, r.height)) return nullptr;
+  if (!r.texture || !r.pm4_guest_format || !xenos::IsCornerOfResolved(t, r.width, r.height)) return nullptr;
   xenos::TextureFetch whole = t;  // memes criteres que la lecture directe, a la taille pres
   whole.width = r.width;
   whole.height = r.height;
@@ -1999,17 +2000,22 @@ Renderer::Texture* Renderer::GetGuestTexture(const xenos::TextureFetch& fetch, b
   auto [it, inserted] = guest_textures_.try_emplace(XXH3_64bits(fields, sizeof(fields)));
   Texture& guest = it->second;
   guest.last_used = frame_number_;
+  guest.linear_stored = false;  // sauf copie d'images resolues ci-dessous, lineaires comme elles
+  const auto from = [](Texture* made, const Texture& source) {
+    made->linear_stored = source.linear_stored;
+    return made;
+  };
   if (t.stacked) {
     std::vector<Texture*> layers;
-    if (ResolvedLayers(t, layers)) return GuestFromResolved(t, guest, layers);
-    if (Texture* strip = ResolvedStrip(t)) return GuestFromResolvedStrip(t, guest, *strip);
+    if (ResolvedLayers(t, layers)) return from(GuestFromResolved(t, guest, layers), *layers.front());
+    if (Texture* strip = ResolvedStrip(t)) return from(GuestFromResolvedStrip(t, guest, *strip), *strip);
   } else {
     RenderFormat pass_format;
     uint32_t pass_mode;
     float pass_scale;
     if (Texture* source = ResolvedPass(t, pass_format, pass_mode, pass_scale))
       return GuestPassFromResolved(t, guest, *source, pass_format, pass_mode, pass_scale);
-    if (Texture* source = ResolvedCrop(t)) return GuestFromResolvedCrop(t, guest, *source);
+    if (Texture* source = ResolvedCrop(t)) return from(GuestFromResolvedCrop(t, guest, *source), *source);
   }
   // Built on the GPU from resolved images until now: the memory (written back since) decides again, whatever the page watch says.
   const bool gpu_built = !guest.gpu_serials.empty();
@@ -3477,7 +3483,10 @@ void Renderer::Resolve(const ResolveCall& call) {
   // Textures made of this image and others (ComposeResolved): the bindings memorized by fetch constant do not see its new contents.
   if (std::exchange(dest.in_composite, false)) ++texture_generation_;
   dest.pm4_guest_format = 0;
-  dest.linear_stored = !depth && ((call.state.Reg(xenos::reg::RB_COLOR_INFO) >> 16) & 0xF) == 1;
+  // Du dernier dessin de la surface, pas de RB_COLOR_INFO a la copie : la resolution PM4 le remet en 8_8_8_8 (copie des octets tels
+  // quels), alors que les dessins en 8_8_8_8_GAMMA ont laisse du lineaire dans l'image hote.
+  if (dest.linear_stored != (!depth && source.linear_stored)) ++texture_generation_;  // le descripteur memorise en depend
+  dest.linear_stored = !depth && source.linear_stored;
   if (!dest.texture || dest.format != format || dest.width != hostWidth || dest.height < hostHeight) {
     ++texture_generation_;
     if (dest.texture) RetireResolved(dest);
@@ -4727,8 +4736,9 @@ void Renderer::Draw(const DrawCall& call) {
     const bool resolved_usable =
         t.dimension <= 1 && !t.stacked && resolved != resolved_.end() && !(resolved->second.pm4 && !resolved->second.pm4_guest_format) &&
         (!resolved->second.pm4_guest_format || DirectUsable(resolved->second, t));
-    // Cible 8_8_8_8_GAMMA : le materiel y ecrit la courbe gamma, l'hote garde la valeur lineaire ; rien a convertir a la lecture.
-    const bool linear_stored =
+    // Cible 8_8_8_8_GAMMA : le materiel y ecrit la courbe gamma, l'hote garde la valeur lineaire. Lue avec le signe gamma : rien a
+    // convertir ; sans lui le shader attend les octets gamma (composite de la fumee de Trials Evolution : rgb * rgb), remis a la lecture.
+    bool linear_stored =
         composed ? composed->linear_stored : (color_copy_usable || resolved_usable) && resolved != resolved_.end() && resolved->second.linear_stored;
     // Profondeur lue en k_24_8 / k_24_8_FLOAT : la copie flottante de la derniere resolution de profondeur a cette adresse.
     const bool depth_fetch = t.dimension == 1 && !t.stacked && depth_format;
@@ -4747,9 +4757,9 @@ void Renderer::Draw(const DrawCall& call) {
               chosen ? chosen->width : 0, chosen ? chosen->height : 0, chosen ? int(chosen->format) : -1, resolved != resolved_.end() ? "oui" : "non",
               depth_copy != resolved_.end() ? "oui" : "non");
       if (resolved != resolved_.end())
-        fprintf(stderr, "[bindlog] %08X resolu %ux%u echelle %.2f fmt %d pm4 %d invite %03X couvre %ux%u serie %llu\n", t.address, resolved->second.width, resolved->second.height,
+        fprintf(stderr, "[bindlog] %08X resolu %ux%u echelle %.2f fmt %d pm4 %d invite %03X couvre %ux%u serie %llu lineaire %d\n", t.address, resolved->second.width, resolved->second.height,
                 resolved->second.scale, int(resolved->second.format), int(resolved->second.pm4), resolved->second.gpu_guest_format, resolved->second.cover_w,
-                resolved->second.cover_h, (unsigned long long)resolved->second.serial);
+                resolved->second.cover_h, (unsigned long long)resolved->second.serial, int(linear_stored));
     }
     if (resolved_usable && !resolved->second.pm4 && t.exp_adjust && !(t.format == 25 && t.is_signed))
       ++stats_["resolved texture read with an exponent (ignored), format " + std::to_string(t.format) + " exponent " + std::to_string(t.exp_adjust)];
@@ -4775,13 +4785,16 @@ void Renderer::Draw(const DrawCall& call) {
        : texture->dimension == 2 ? t3d
                                  : t2d)[slot] = texture->index;
       if (texture->gpu_serials.empty()) offset_bytes = texture->offset_bytes;
+      linear_stored = texture->linear_stored;
     }
     uint32_t& bound = (t.dimension == 3 ? tcube : t.dimension == 2 || t.stacked ? t3d : t2d)[slot];
     bound |= SignBits(t, offset_bytes);
     if (const uint32_t gamma = GammaComponents(t); gamma && !linear_stored) {
       bound |= gamma << XE_GAMMA_COMPONENTS_SHIFT;  // xeGammaToLinear
     } else if (linear_stored && !gamma) {
-      ++stats_["8_8_8_8_GAMMA target read without the gamma sign"];
+      static const bool off = getenv("DASH_NGPU_NOGAMMAENCODE") != nullptr;  // comparaison A/B
+      if (!off) bound |= xenos::ColorComponents(t) << XE_ENCODED_COMPONENTS_SHIFT;  // xeGammaToLinear (sens inverse)
+      ++stats_["8_8_8_8_GAMMA target read without the gamma sign (curve applied on read)"];
     }
     if (!t.is_signed && !offset_bytes && xenos::SignComponents(t, 1))
       ++stats_["texture signs " + std::to_string(t.signs) + " format " + std::to_string(t.format) + " (signed components read as unsigned)"];
@@ -4848,10 +4861,17 @@ void Renderer::Draw(const DrawCall& call) {
       if (((ps->color_outputs >> t) & 1) && ((mask >> (4 * t)) & 0xF)) colorTargets = t + 1;
   }
   Texture* colors[4] = {&color, nullptr, nullptr, nullptr};
+  // Contenu lineaire a la place de la courbe gamma (Texture::linear_stored) : selon le format du dernier dessin qui ecrit la surface.
+  const auto mark_gamma = [&](Texture& target, uint32_t index) {
+    static constexpr uint32_t kColorInfo[4] = {xenos::reg::RB_COLOR_INFO, 0x2003, 0x2004, 0x2005};
+    if ((state.Reg(xenos::reg::RB_COLOR_MASK) >> (4 * index)) & 0xF) target.linear_stored = ((state.Reg(kColorInfo[index]) >> 16) & 0xF) == 1;
+  };
+  mark_gamma(color, 0);
   if (colorTargets > 1) {  // MRT (frontal PM4) : cibles 1..3 = RB_COLOR1/2/3_INFO
     RenderTexture* attachments[4] = {color.texture.get()};
     for (uint32_t t = 1; t < colorTargets; ++t) {
       colors[t] = &GetColorSurface(state, t);
+      mark_gamma(*colors[t], t);
       attachments[t] = colors[t]->texture.get();
       // Cibles inutilisees du jeu (RB_COLORn_INFO a 0) : deux fois la meme surface, interdit par Vulkan (G-buffer de Trials
       // Fusion entierement noir) ; la liste s'arrete au premier doublon.
