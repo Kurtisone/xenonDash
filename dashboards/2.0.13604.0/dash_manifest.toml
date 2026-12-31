@@ -28,7 +28,7 @@ file_path = "assets/flash/hud.xex"
 guest_path = "game:\\flash\\hud.xex"
 out_directory_path = "generated/dash/hud"
 function_table_base = 0x84800000
-includes = ["overrides/hud_overrides.toml", "overrides/hud_auto_overrides.toml"]
+includes = ["overrides/hud_auto_overrides.toml"]
 
 # Modules XUI du HUD de XAM (palier N3), recompilés comme modules. XAM les charge à la demande par XexLoadImage("<nom>.xex")
 # (nom nu renvoyé vers game:\flash\<nom>.xex par common/src/dash_xam_runtime.cpp) et les décharge ensuite (XexUnloadImage).
@@ -42,42 +42,42 @@ file_path = "assets/flash/vk.xex"
 guest_path = "game:\\flash\\vk.xex"
 out_directory_path = "generated/dash/vk"
 function_table_base = 0x84900000
-includes = ["overrides/vk_overrides.toml", "overrides/vk_auto_overrides.toml"]
+includes = ["overrides/vk_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/flash/signin.xex"
 guest_path = "game:\\flash\\signin.xex"
 out_directory_path = "generated/dash/signin"
 function_table_base = 0x84A00000
-includes = ["overrides/signin_overrides.toml", "overrides/signin_auto_overrides.toml"]
+includes = ["overrides/signin_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/flash/createprofile.xex"
 guest_path = "game:\\flash\\createprofile.xex"
 out_directory_path = "generated/dash/createprofile"
 function_table_base = 0x84B00000
-includes = ["overrides/createprofile_overrides.toml", "overrides/createprofile_auto_overrides.toml"]
+includes = ["overrides/createprofile_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/flash/gamerprofile.xex"
 guest_path = "game:\\flash\\gamerprofile.xex"
 out_directory_path = "generated/dash/gamerprofile"
 function_table_base = 0x84C00000
-includes = ["overrides/gamerprofile_overrides.toml", "overrides/gamerprofile_auto_overrides.toml"]
+includes = ["overrides/gamerprofile_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/flash/deviceselector.xex"
 guest_path = "game:\\flash\\deviceselector.xex"
 out_directory_path = "generated/dash/deviceselector"
 function_table_base = 0x84D00000
-includes = ["overrides/deviceselector_overrides.toml", "overrides/deviceselector_auto_overrides.toml"]
+includes = ["overrides/deviceselector_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/flash/ximecore.xex"
 guest_path = "game:\\flash\\ximecore.xex"
 out_directory_path = "generated/dash/ximecore"
 function_table_base = 0x84E00000
-includes = ["overrides/ximecore_overrides.toml", "overrides/ximecore_auto_overrides.toml"]
+includes = ["overrides/ximecore_auto_overrides.toml"]
 
 # Guide.AvatarMiniCreator.xex (création d'avatar du Guide, partition système étendue 20352400) recompilé comme module. Après la
 # connexion d'un profil sans avatar, signin.xex appelle XamShowAvatarMiniCreatorUI ; XAM se décharge de signin puis charge
@@ -89,7 +89,7 @@ file_path = "assets/sep/Guide.AvatarMiniCreator.xex"
 guest_path = "\\sep\\20352400\\Guide.AvatarMiniCreator.xex"
 out_directory_path = "generated/dash/Guide_AvatarMiniCreator"
 function_table_base = 0x84F00000
-includes = ["overrides/Guide_AvatarMiniCreator_overrides.toml", "overrides/Guide_AvatarMiniCreator_auto_overrides.toml"]
+includes = ["overrides/Guide_AvatarMiniCreator_auto_overrides.toml"]
 
 # dashnui.xex (runtime NUI de Kinect : flux de profondeur/couleur, suivi du squelette, voix, identité) recompilé comme module.
 # dash.xex le charge par XexLoadImage("dashnui.xex") (nom nu, quand le mode d'expérience annonce le Kinect) ; common/src/dash_xam_runtime.cpp
@@ -101,7 +101,7 @@ file_path = "assets/sep/dashnui.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dashnui.xex"
 out_directory_path = "generated/dash/dashnui"
 function_table_base = 0x85000000
-includes = ["overrides/dashnui_overrides.toml", "overrides/dashnui_auto_overrides.toml"]
+includes = ["overrides/dashnui_auto_overrides.toml"]
 
 # nuihud.xex (fenêtres du Guide Kinect : XamShowNuiGuideUI -> message 0x21030 de l'application 254 -> sub_8189BE20 charge « nuihud.xex »)
 # recompilé comme module. Fichier de la partition système étendue (copie dans assets/sep/, non versionné). Base fixe 0x90100000 : la même que
@@ -112,29 +112,29 @@ file_path = "assets/sep/nuihud.xex"
 guest_path = "\\sep\\20352400\\nuihud.xex"
 out_directory_path = "generated/dash/nuihud"
 function_table_base = 0x85500000
-includes = ["overrides/nuihud_overrides.toml", "overrides/nuihud_auto_overrides.toml"]
+includes = ["overrides/nuihud_auto_overrides.toml"]
 
 # dash.nuihub.xex (Kinect Hub : application du Dashboard, chargée par dash.xex via XdfLoadXexFromCache("dash.nuihub.xex"), message 0x41 de
 # sub_9216B190 -> sub_9216E270) recompilé comme module. Base fixe 0x9CE80000 (0x68000), sans recouvrement ; table 0x85400000 (après celle de dashnui, 0x85000000-0x853D9038). Ses imports de
-# dash.xex (132 fonctions par ordinal) et de dashnui.xex (5) sont définis dans src_xui/dash_nuihub_dash_imports.cpp
+# dash.xex (132 fonctions par ordinal) et de dashnui.xex (5) sont définis dans generated/imports/dash_nuihub_dash_imports.cpp
 # (tools/gen_nui_dash_imports.py).
 [[modules]]
 file_path = "assets/sep/dash.nuihub.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.nuihub.xex"
 out_directory_path = "generated/dash/dash_nuihub"
 function_table_base = 0x85400000
-includes = ["overrides/dash_nuihub_overrides.toml", "overrides/dash_nuihub_auto_overrides.toml"]
+includes = ["overrides/dash_nuihub_auto_overrides.toml"]
 
 # Dash.NuiTroubleshooter.lex (extension du Dashboard : calibration audio du Kinect Tuner ; commande de lancement 0x3F {+12 nom du module,
 # +76 taille, +80 "XDASHLAUNCHDATA"} -> sub_9216B740 -> XdfLoadXexFromCache("dash.NuiTroubleshooter.lex")). Base fixe 0x9CB50000 (0x296000),
 # sans recouvrement (dash.nuihub 0x9CE80000, dashnui 0x9E490000) : même groupe que dashnui. Table 0x85700000 (après celle du Tuner du Guide,
-# 0x85600000 + 0x87EF8 ; la sienne fait 2 × 0x59AF8). Imports de dash.xex (128) : src_xui/Dash_NuiTroubleshooter_dash_imports.cpp.
+# 0x85600000 + 0x87EF8 ; la sienne fait 2 × 0x59AF8). Imports de dash.xex (128) : generated/imports/Dash_NuiTroubleshooter_dash_imports.cpp.
 [[modules]]
 file_path = "assets/sep/Dash.NuiTroubleshooter.lex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.NuiTroubleshooter.lex"
 out_directory_path = "generated/dash/Dash_NuiTroubleshooter"
 function_table_base = 0x85700000
-includes = ["overrides/Dash_NuiTroubleshooter_overrides.toml", "overrides/Dash_NuiTroubleshooter_auto_overrides.toml"]
+includes = ["overrides/Dash_NuiTroubleshooter_auto_overrides.toml"]
 
 # Guide.NuiTroubleshooter.xex (Kinect Tuner : XUI de XAM ; XamShowNuiTroubleshooterUI, sub_8189A9E0, charge
 # XexLoadImage("\sep\20352400\Guide.NuiTroubleshooter.xex") : ce chemin est le guest_path). Fichier de la partition système étendue (copie
@@ -146,7 +146,7 @@ file_path = "assets/sep/Guide.NuiTroubleshooter.xex"
 guest_path = "\\sep\\20352400\\Guide.NuiTroubleshooter.xex"
 out_directory_path = "generated/dash/Guide_NuiTroubleshooter"
 function_table_base = 0x85600000
-includes = ["overrides/Guide_NuiTroubleshooter_overrides.toml", "overrides/Guide_NuiTroubleshooter_auto_overrides.toml"]
+includes = ["overrides/Guide_NuiTroubleshooter_auto_overrides.toml"]
 
 # dash.NuiFirstUse.xex (étape Kinect de l'OOBE : calibration et reconnaissance du joueur) et dash.natalpregame.xex (avant-jeu Kinect) :
 # applications du Dashboard (partition système étendue 20352400, copies dans assets/sep/, non versionné), recompilées comme modules.
@@ -158,14 +158,14 @@ file_path = "assets/sep/dash.NuiFirstUse.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.NuiFirstUse.xex"
 out_directory_path = "generated/dash/dash_NuiFirstUse"
 function_table_base = 0x85800000
-includes = ["overrides/dash_NuiFirstUse_overrides.toml", "overrides/dash_NuiFirstUse_auto_overrides.toml"]
+includes = ["overrides/dash_NuiFirstUse_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/dash.natalpregame.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.natalpregame.xex"
 out_directory_path = "generated/dash/dash_natalpregame"
 function_table_base = 0x85C00000
-includes = ["overrides/dash_natalpregame_overrides.toml", "overrides/dash_natalpregame_auto_overrides.toml"]
+includes = ["overrides/dash_natalpregame_auto_overrides.toml"]
 
 # dash.firstuse.xex (OOBE : scènes DashFirstUse.*, Welcome, ContinueBtn ; chargé par CDashModule::DashDllsInitWorkerProc, sub_92170DC0) : base
 # fixe 0x9B760000 (0x1F0000), sans recouvrement (natalpregame 0x9C7D0000, dash.xex 0x92000000-0x92EA8000). Table de fonctions 0x85E00000
@@ -175,7 +175,7 @@ file_path = "assets/sep/dash.firstuse.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.firstuse.xex"
 out_directory_path = "generated/dash/dash_firstuse"
 function_table_base = 0x85E00000
-includes = ["overrides/dash_firstuse_overrides.toml", "overrides/dash_firstuse_auto_overrides.toml"]
+includes = ["overrides/dash_firstuse_auto_overrides.toml"]
 
 # Reste de la partition système étendue (14/12 : tout module à code est recompilé ; docs/xam_recompile.md). Tables de fonctions à la suite
 # de celle de dash.firstuse (0x86200000-0x87920000). BiometricSetup.xex (base 0x92000000 = dash.xex) n'est pas un module.
@@ -185,67 +185,67 @@ file_path = "assets/sep/Dash.FieldCalibration.lex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.FieldCalibration.lex"
 out_directory_path = "generated/dash/Dash_FieldCalibration"
 function_table_base = 0x86200000
-includes = ["overrides/Dash_FieldCalibration_overrides.toml", "overrides/Dash_FieldCalibration_auto_overrides.toml"]
+includes = ["overrides/Dash_FieldCalibration_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Dash.Kiosk.lex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.Kiosk.lex"
 out_directory_path = "generated/dash/Dash_Kiosk"
 function_table_base = 0x86400000
-includes = ["overrides/Dash_Kiosk_overrides.toml", "overrides/Dash_Kiosk_auto_overrides.toml"]
+includes = ["overrides/Dash_Kiosk_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Dash.AttractionScreen.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.AttractionScreen.xex"
 out_directory_path = "generated/dash/Dash_AttractionScreen"
 function_table_base = 0x86500000
-includes = ["overrides/Dash_AttractionScreen_overrides.toml", "overrides/Dash_AttractionScreen_auto_overrides.toml"]
+includes = ["overrides/Dash_AttractionScreen_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/dash.ExtraAVCodecs.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\dash.ExtraAVCodecs.xex"
 out_directory_path = "generated/dash/dash_ExtraAVCodecs"
 function_table_base = 0x86600000
-includes = ["overrides/dash_ExtraAVCodecs_overrides.toml", "overrides/dash_ExtraAVCodecs_auto_overrides.toml"]
+includes = ["overrides/dash_ExtraAVCodecs_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Dash.MP.Offline.lex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\Dash.MP.Offline.lex"
 out_directory_path = "generated/dash/Dash_MP_Offline"
 function_table_base = 0x86A00000
-includes = ["overrides/Dash_MP_Offline_overrides.toml", "overrides/Dash_MP_Offline_auto_overrides.toml"]
+includes = ["overrides/Dash_MP_Offline_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/livepack.xex"
 guest_path = "\\Device\\Harddisk0\\SystemExtPartition\\20352400\\livepack.xex"
 out_directory_path = "generated/dash/livepack"
 function_table_base = 0x86C00000
-includes = ["overrides/livepack_overrides.toml", "overrides/livepack_auto_overrides.toml"]
+includes = ["overrides/livepack_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Xam.Community.xex"
 guest_path = "\\sep\\20352400\\Xam.Community.xex"
 out_directory_path = "generated/dash/Xam_Community"
 function_table_base = 0x87600000
-includes = ["overrides/Xam_Community_overrides.toml", "overrides/Xam_Community_auto_overrides.toml"]
+includes = ["overrides/Xam_Community_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Xam.LiveMessenger.xex"
 guest_path = "\\sep\\20352400\\Xam.LiveMessenger.xex"
 out_directory_path = "generated/dash/Xam_LiveMessenger"
 function_table_base = 0x87700000
-includes = ["overrides/Xam_LiveMessenger_overrides.toml", "overrides/Xam_LiveMessenger_auto_overrides.toml"]
+includes = ["overrides/Xam_LiveMessenger_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/Xam.WordRegister.xex"
 guest_path = "\\sep\\20352400\\Xam.WordRegister.xex"
 out_directory_path = "generated/dash/Xam_WordRegister"
 function_table_base = 0x87800000
-includes = ["overrides/Xam_WordRegister_overrides.toml", "overrides/Xam_WordRegister_auto_overrides.toml"]
+includes = ["overrides/Xam_WordRegister_auto_overrides.toml"]
 
 [[modules]]
 file_path = "assets/sep/natalsu.xex"
 guest_path = "\\sep\\20352400\\natalsu.xex"
 out_directory_path = "generated/dash/natalsu"
 function_table_base = 0x87900000
-includes = ["overrides/natalsu_overrides.toml", "overrides/natalsu_auto_overrides.toml"]
+includes = ["overrides/natalsu_auto_overrides.toml"]

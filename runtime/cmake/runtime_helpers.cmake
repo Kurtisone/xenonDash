@@ -35,15 +35,18 @@ endfunction()
 # Adds:
 #   - SDL3 entry point source (windowed_app_main_sdl.cpp)
 #   - RuntimeApp base class source (rt_app.cpp)
+#     (NO_ENTRY_SOURCES: neither, the caller links them, tools/templates/host)
 #   - Build-config define for the version stamp
 #   - $ORIGIN RPATH on UNIX so the host finds libruntime.so next to itself
 #==========================================================
 function(runtime_configure_target target_name)
-    cmake_parse_arguments(ARG "" "" "GPU_PLUGINS" ${ARGN})
+    cmake_parse_arguments(ARG "NO_ENTRY_SOURCES" "" "GPU_PLUGINS" ${ARGN})
 
-    target_sources(${target_name} PRIVATE
-        ${RUNTIME_SHARE_DIR}/windowed_app_main_sdl.cpp
-        ${RUNTIME_SHARE_DIR}/rt_app.cpp)
+    if(NOT ARG_NO_ENTRY_SOURCES)
+        target_sources(${target_name} PRIVATE
+            ${RUNTIME_SHARE_DIR}/windowed_app_main_sdl.cpp
+            ${RUNTIME_SHARE_DIR}/rt_app.cpp)
+    endif()
 
     target_compile_definitions(${target_name} PRIVATE
         RUNTIME_BUILD_CONFIG="$<CONFIG>")

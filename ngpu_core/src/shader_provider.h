@@ -3,7 +3,7 @@
 //
 // Le noyau retrouve un shader par la cle de microcode (XXH3-64 du microcode du shader, cle de cache de
 // XenosRecomp avec XENOS_RECOMP_MICROCODE_KEY=1) et attend du SPIR-V non compresse. D'ou il vient depend du
-// jeu : tables compilees dans l'executable (Skate, profiles/skate1), fichiers lus au disque (Dashboard 6770).
+// jeu : tables compilees dans l'executable (static_shader_provider.h), fichiers lus au disque (Dashboard 6770).
 // Piece nouvelle de XenonDash (le code de Skate1Native lisait des tables generees, g_shaderCacheEntries).
 
 #pragma once

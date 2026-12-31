@@ -8,7 +8,7 @@ project(Runtime
     DESCRIPTION "Xbox 360 Recompilation SDK"
 )
 # Floor only: bump MAJOR.MINOR for API changes. Patch is derived from git tags
-# in cmake/rt_version.cmake. See docs/RELEASING.md.
+# in cmake/rt_version.cmake.
 
 #==========================================================
 # Build Options

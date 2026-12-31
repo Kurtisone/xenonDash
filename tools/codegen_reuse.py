@@ -3,7 +3,7 @@
 """Fraîcheur du code généré du Dashboard 13604 et reprise d'un dépôt à l'autre (tools/xd worktree, build).
 
 generated/inputs.sha256 : entrées (manifeste, overrides, XEX). generated/codegen.runtime : ce qui l'a produit (empreinte
-« codegen » du runtime et correctif de XAM). Les deux égaux à ceux d'un dépôt : son generated/ peut y être copié tel quel
+« codegen » du runtime, correctif de XAM, générateurs d'imports). Les deux égaux à ceux d'un dépôt : son generated/ peut y être copié tel quel
 (les tampons de runtime portent sur le contenu ; seuls les codegen.d ont des chemins absolus, réécrits).
 """
 import glob
@@ -41,11 +41,14 @@ def inputs_digest(root):
 
 
 def marque(root):
-    """Ce qui produit le code généré d'un dépôt : empreinte codegen du runtime + correctif des instructions de XAM."""
+    """Ce qui produit le code généré d'un dépôt : empreinte codegen du runtime + outils qui complètent le codegen."""
     fp = subprocess.run([sys.executable, os.path.join(root, "tools/runtime.py"), "fingerprint", "--codegen"],
                         capture_output=True, text=True, check=True).stdout.strip()
-    with open(os.path.join(root, "tools/xam_unimpl_patch.py"), "rb") as f:
-        return f"{fp} {hashlib.sha256(f.read()).hexdigest()[:16]}"
+    h = hashlib.sha256()
+    for outil in ("xam_unimpl_patch", "regen_xam_modules", "gen_module_xam_imports", "gen_nui_dash_imports"):
+        with open(os.path.join(root, "tools", outil + ".py"), "rb") as f:
+            h.update(f.read())
+    return f"{fp} {h.hexdigest()[:16]}"
 
 
 def lit(chemin):

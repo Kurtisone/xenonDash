@@ -312,49 +312,94 @@ def purge_prebuilt(root, current):
             shutil.rmtree(os.path.join(root, n), ignore_errors=True)
 
 
-def ngpu_prebuilt(b, env_flags, logp):
-    """Bibliotheque ngpu_core (+ plume) precompilee, partagee entre les jeux : <donnees>/ngpu_prebuilt/<cle>/. La cle couvre les sources de
-    ngpu_core, le compilateur et les flags. Seule la derniere cle demandee reste (les jeux la lient en statique : une ancienne ne sert
-    plus, et se refait au besoin). Renvoie le dossier, ou None (construction impossible : le jeu recompile ngpu_core lui-meme)."""
-    if os.environ.get("XD_NO_NGPU_PREBUILT"):
+HOST_LIBS = ("libngpu_core.a", "libplume.a", "libxd_host.a", "libxd_xam.a")
+HOST_PROJECT = os.path.join(TOOLS, "templates", "host")
+HOST_SHIPPED = os.path.join(ROOT, "out", "host")     # livre dans l'AppImage (tools/make_appimage.sh, commande `host`)
+
+
+def host_key(flags, shipped):
+    """Cle de l'hote commun : ses sources, le runtime, le compilateur, les options et la presence de libusb. Les options qui ne portent
+    qu'un chemin de la toolchain sont ecartees : l'AppImage est montee ailleurs que la ou l'hote a ete construit. Hors AppImage, la racine
+    des outils compte (common/ la garde en repli de XENONDASH_ROOT, que l'AppImage pose toujours)."""
+    ver = subprocess.run(["clang++", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.splitlines()[0]
+    files = [(ROOT, os.path.join("cmake", "xenondash_runtime.cmake"))]
+    for top in ("ngpu_core", "common", "native_gpu", os.path.join("dashboards", "2.0.13604.0", "src"), os.path.relpath(HOST_PROJECT, ROOT)):
+        files += [(ROOT, os.path.join(top, r)) for _, r in tree_files(os.path.join(ROOT, top)) if not r.startswith(("tools/", "tests/"))]
+    flags = " ".join(f for f in flags.split() if not f.startswith(("--sysroot=", "--gcc-install-dir=")) and f != "-no-canonical-prefixes")
+    usb = bool(shutil.which("pkg-config")) and subprocess.run(["pkg-config", "--exists", "libusb-1.0"]).returncode == 0
+    parts = [sha256_tree(files), runtime_id()[1], ver, flags, str(usb), str(ENGINE_REV), "" if shipped else ROOT]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
+
+
+def host_ready(d):
+    return all(os.path.isfile(os.path.join(d, f)) for f in HOST_LIBS)
+
+
+def build_host(root, key, env_flags, logp):
+    """Construit l'hote commun (tools/templates/host) dans <root>/<key>/ ; renvoie ce dossier."""
+    d, tmp = os.path.join(root, key), os.path.join(root, f"build-{key}")
+    shutil.rmtree(tmp, ignore_errors=True)
+    run_logged(["cmake", "-S", HOST_PROJECT, "-B", tmp, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
+                "-DCMAKE_CXX_COMPILER=clang++", f"-DCMAKE_C_FLAGS={env_flags}", f"-DCMAKE_CXX_FLAGS={env_flags}"] + ccache_args(), logp)
+    nice = ["nice", "-n", "15"] if shutil.which("nice") else []
+    run_logged(nice + ["cmake", "--build", tmp, "-j", str(max(2, min(os.cpu_count() or 4, int(mem_available_gb() / JOB_GB))))], logp)
+    out = d + ".tmp"
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    for f in HOST_LIBS:
+        found = [os.path.join(dp, f) for dp, _, fs in os.walk(tmp) if f in fs]
+        if not found:
+            raise RecipeError(f"{f} introuvable apres la construction de l'hote commun")
+        shutil.copy(found[0], out)
+    shutil.rmtree(d, ignore_errors=True)
+    os.rename(out, d)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return d
+
+
+def host_prebuilt(env_flags, logp):
+    """Hote commun precompile : celui de l'AppImage si sa cle convient, sinon <donnees>/host_prebuilt/<cle>/, construit une fois et partage
+    entre les jeux (seule la derniere cle reste : ils le lient en statique). None : le jeu le compile lui-meme."""
+    if os.environ.get("XD_NO_HOST_PREBUILT"):
         return None
     try:
-        ver = subprocess.run(["clang++", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        src = os.path.join(ROOT, "ngpu_core")
-        files = [(src, r) for _, r in tree_files(src) if not r.startswith("tools/")]
-        key = hashlib.sha256((sha256_tree(files) + ver + env_flags + str(ENGINE_REV)).encode()).hexdigest()[:16]
-        root = os.path.join(data_home(), "ngpu_prebuilt")
-        d = os.path.join(root, key)
+        shipped = os.path.join(HOST_SHIPPED, host_key(env_flags, True))
+        if host_ready(shipped):
+            log("hote commun : version precompilee livree avec les outils")
+            return shipped
+        key = host_key(env_flags, False)
+        root = os.path.join(data_home(), "host_prebuilt")
         os.makedirs(root, exist_ok=True)
+        shutil.rmtree(os.path.join(data_home(), "ngpu_prebuilt"), ignore_errors=True)    # ancien nom (jusqu'au 31/12/2026)
         import fcntl
         with open(os.path.join(root, ".lock"), "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            if all(os.path.isfile(os.path.join(d, f)) for f in ("libngpu_core.a", "libplume.a")):
-                purge_prebuilt(root, key)
-                return d
-            tmp = os.path.join(root, f"build-{key}")
-            shutil.rmtree(tmp, ignore_errors=True)
-            log("ngpu_core precompile : construction unique (partagee entre les jeux)")
-            run_logged(["cmake", "-S", src, "-B", tmp, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
-                        "-DCMAKE_CXX_COMPILER=clang++", f"-DCMAKE_C_FLAGS={env_flags}", f"-DCMAKE_CXX_FLAGS={env_flags}",
-                        ] + ccache_args(), logp)
-            run_logged(["cmake", "--build", tmp, "-j", str(max(2, min(os.cpu_count() or 4, int(mem_available_gb() / JOB_GB))))], logp)
-            out = d + ".tmp"
-            shutil.rmtree(out, ignore_errors=True)
-            os.makedirs(out)
-            for f in ("libngpu_core.a", "libplume.a"):
-                found = [os.path.join(dp, f) for dp, _, fs in os.walk(tmp) if f in fs]
-                if not found:
-                    raise RecipeError(f"{f} introuvable apres la construction de ngpu_core")
-                shutil.copy(found[0], out)
-            shutil.rmtree(d, ignore_errors=True)
-            os.rename(out, d)
-            shutil.rmtree(tmp, ignore_errors=True)
+            d = os.path.join(root, key)
+            if not host_ready(d):
+                log("hote commun : construction unique (partagee entre les jeux)")
+                build_host(root, key, env_flags, logp)
             purge_prebuilt(root, key)
             return d
-    except Exception as e:   # sans precompile : on retombe sur la compilation de ngpu_core dans le jeu (comportement d'avant)
-        log(f"ngpu_core precompile indisponible ({type(e).__name__}: {e}) : compilation dans le jeu")
+    except Exception as e:
+        log(f"hote commun precompile indisponible ({type(e).__name__}: {e}) : compilation dans le jeu")
         return None
+
+
+def ship_host(out):
+    """Commande `host` (tools/make_appimage.sh) : l'hote commun pour chaque niveau de processeur, dans <out>/<cle>/."""
+    with open(os.path.join(ROOT, "games", "_generic", "recipe.toml"), "rb") as f:
+        arch = tomllib.load(f)["build"]["arch_flags"]
+    os.makedirs(out, exist_ok=True)
+    keys = []
+    for level, flags in arch.items():
+        flags = (os.environ.get("CXXFLAGS", "") + " " + flags).strip()
+        keys.append(host_key(flags, True))
+        if not host_ready(os.path.join(out, keys[-1])):
+            build_host(out, keys[-1], flags, os.path.join(out, "host.log"))
+        log(f"hote commun {level} : {keys[-1]}")
+    for n in os.listdir(out):
+        if n not in keys and n != "host.log":
+            shutil.rmtree(os.path.join(out, n), ignore_errors=True)
 
 
 def ccache_args():
@@ -431,7 +476,7 @@ def recipe_rev(rdir):
               if not r.startswith("tools/")]
     # native_gpu/src (vk_backend.cpp : presentation, hud_front.cpp) est compile dans chaque jeu par le gabarit
     files += [(os.path.join(ROOT, "native_gpu"), r) for _, r in tree_files(os.path.join(ROOT, "native_gpu")) if r.startswith("src/")]
-    files += [(TEMPLATE, r) for _, r in tree_files(TEMPLATE)]
+    files += [(TEMPLATE, r) for _, r in tree_files(TEMPLATE)] + [(HOST_PROJECT, r) for _, r in tree_files(HOST_PROJECT)]
     # common/ (accroches du noyau et de XAM : licence du titre...) est aussi lie dans chaque jeu
     files += [(os.path.join(ROOT, "common"), r) for _, r in tree_files(os.path.join(ROOT, "common"))]
     files += [(TOOLS, "recipe_profiles.py")]    # ecrit le profil et les crochets D3D compiles dans le jeu
@@ -1084,7 +1129,7 @@ class Build:
         cached = ccache_works()
         if cached:
             ccache_setup(self.cache)
-        pre = ngpu_prebuilt(self, (os.environ.get("CXXFLAGS", "") + " " + arch).strip(), lp) if native else None
+        pre = host_prebuilt((os.environ.get("CXXFLAGS", "") + " " + arch).strip(), lp) if native else None
         cm = ["cmake", "-S", proj, "-B", bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
               "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
               # concatene aux flags de l'environnement (CFLAGS/CXXFLAGS : -isystem et -resource-dir de la toolchain embarquee)
@@ -1094,7 +1139,7 @@ class Build:
               "-DRUNTIME_CODEGEN_IN_BUILD=OFF",   # do_codegen vient de le faire ; sinon ninja refait une passe entiere avant de compiler
               f"-DXD_NATIVE_GPU={'ON' if native else 'OFF'}",
               f"-DXD_SHADER_CACHE={os.path.join(self.cache, 'shaders', 'shader_cache.cpp')}",
-              f"-DXD_NGPU_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
+              f"-DXD_HOST_PREBUILT={pre or ''}", f"-DXD_XAM={'ON' if getattr(self, 'xam', False) else 'OFF'}"] + ccache_args()
         # pkg-config vient de la toolchain de l'AppImage, montee sous un chemin different a chaque lancement : le chemin garde
         # dans le cache CMake du jeu n'existe plus a la recompilation suivante (« PkgConfig::LIBUSB ... not found », 13/12)
         cm += ["-UPKG_CONFIG_EXECUTABLE", "-U__pkg_config*", "-ULIBUSB*", "-Upkgcfg_lib_*"]
@@ -1457,8 +1502,13 @@ def main():
     c = sub.add_parser("clean")
     c.add_argument("title_id")
     c.add_argument("--all", action="store_true", help="aussi l'image du jeu extraite par une construction (sources/)")
+    h = sub.add_parser("host", help="hote commun precompile, livre dans l'AppImage")
+    h.add_argument("out")
     args = ap.parse_args()
     try:
+        if args.cmd == "host":
+            ship_host(os.path.abspath(args.out))
+            return 0
         if args.cmd == "clean":
             clean(args.title_id, args.all)
             return 0

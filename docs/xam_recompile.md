@@ -37,9 +37,9 @@ palier A XAM decoded + codegen · palier B black hub = function tables overlappi
 
 ## Regeneration
 
-- `python3 tools/regen_xam_modules.py` after any manifest/overrides change, then build. One codegen pass for all XEX, same base or not (22/12: each image copied, module unloaded before the next; `--target` groups dropped, each regenerated `dash.xex` too). ABSOLUTE manifest path (else fingerprint ≠ → CMake regenerates all). Then `xam_unimpl_patch.py` (replaces leftover `RT_UNIMPLEMENTED`; now 0: codegen emits crmove, crnot, vavguw itself), `gen_module_xam_imports.py` (→ `src_hud/ src_xui/`), NUI: `gen_nui_dash_imports.py`.
+- `python3 tools/regen_xam_modules.py` after any manifest/overrides change, then build. One codegen pass for all XEX, same base or not (22/12: each image copied, module unloaded before the next; `--target` groups dropped, each regenerated `dash.xex` too). ABSOLUTE manifest path (else fingerprint ≠ → CMake regenerates all). Then `xam_unimpl_patch.py` (replaces leftover `RT_UNIMPLEMENTED`; now 0: codegen emits crmove, crnot, vavguw itself), `gen_module_xam_imports.py` (→ `generated/imports/`, ignored, compiled into each module by CMake glob), NUI: `gen_nui_dash_imports.py`.
 - ⚠ standalone `runtime codegen --target` overwrites `dll_targets.cmake` and `module_registry.cpp`: go through script.
-- Overrides `overrides/<m>_overrides.toml` (manual) / `<m>_auto_overrides.toml` (written) via `tools/codegen_module.py`; XAM 16914 fn, 9 unresolved, 83 via pointer.
+- Overrides `overrides/<m>_auto_overrides.toml` (written), manual only `xam_overrides.toml` (new `<m>_overrides.toml` → add to manifest `includes`) via `tools/codegen_module.py`; XAM 16914 fn, 9 unresolved, 83 via pointer.
 - CMake adds `generated/<d>/dash_register.cpp`; `ENABLE_EXPORTS ON` on `dash` (`xam_skip_device_auth`, `hudd3d_call`, `CallModuleImport`).
 - `xam.xex` (XEX1 key): `tools/xex_rekey.py` (AES `cryptography`|libcrypto|python; `XEX_REKEY_AES=`) → retail; `assets/flash/xam.xex` AND root (`assets/xam.xex`); load code 2 = block hash (wrong key). Source `xeBuild-Data-13604.zip`. Version: `xexinfo` (`xboxkrnl v2.0.13604`).
 

@@ -203,6 +203,12 @@ if [ $BUILD_TOOLS = 1 ]; then
   # Runtime précompilé (runtime, libruntime.so, en-têtes, bibliothèques statiques, paquet CMake) au chemin du dépôt : le projet d'un
   # jeu l'importe par cmake/xenondash_runtime.cmake ; tools/runtime.py y lit l'empreinte (fingerprint.json), sans reconstruction.
   mkdir -p "$S/out/runtime/stage"; cp -a "$RT/." "$S/out/runtime/stage/"
+  # Hôte commun des jeux précompilé (tools/templates/host : ngpu_core, common/, HUD de XAM), un par niveau de processeur : le Deck ne
+  # compile plus que le jeu. Clé recalculée à l'usage : si elle diffère, le jeu le reconstruit lui-même. Seulement avec la toolchain embarquée.
+  if [ -d "$S/toolchain" ]; then
+    python3 "$R/tools/recipe_build.py" host "$R/out/host" >&2 || { echo "hôte commun des jeux : construction impossible (out/host/host.log)" >&2; exit 1; }
+    mkdir -p "$S/out/host"; cp -a "$R"/out/host/*/ "$S/out/host/"
+  fi
   XR=xenosrecomp
   mkdir -p "$S/$XR/build/XenosRecomp"
   cp "$R/$XR/build/XenosRecomp/XenosRecomp" "$S/$XR/build/XenosRecomp/"

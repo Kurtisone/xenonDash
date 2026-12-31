@@ -62,18 +62,9 @@ if(TARGET dash_xam)
     target_sources(dash_xam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/generated/xam/dash_register.cpp)
 endif()
 
-# Module hud.xex (cible dash_hud, palier G) : même contournement du registre, plus les imports XAM routés vers XAM
-# recompilé (src_hud/hud_xam_imports.cpp, produit par tools/gen_module_xam_imports.py).
-if(TARGET dash_hud)
-    target_sources(dash_hud PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/hud/dash_register.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src_hud/hud_xam_imports.cpp)
-    target_include_directories(dash_hud PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
-endif()
-
 # Modules XUI du HUD de XAM (palier N3) : vk.xex (clavier virtuel), ..., Guide.AvatarMiniCreator.xex (cible nommée par le codegen
-# d'après le fichier : Guide_AvatarMiniCreator). Même procédé que dash_hud ; imports `xam.xex`
-# produits par tools/gen_module_xam_imports.py dans src_xui/<nom>_xam_imports.cpp.
+# d'après le fichier : Guide_AvatarMiniCreator). Imports `xam.xex` routés vers XAM
+# recompilé (tools/gen_module_xam_imports.py).
 # Guide.AvatarMiniCreator.xex n'est pas versionné (fichier Microsoft) : sans lui, le module d'avatar n'est pas généré et XAM
 # refuse la création d'avatar (XexLoadImage refusé : module non recompilé). On le signale au lieu de l'omettre en silence.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex)
@@ -83,29 +74,35 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.AvatarMiniCreator.xex
 elseif(NOT TARGET dash_Guide_AvatarMiniCreator)
     message(WARNING "assets/sep/Guide.AvatarMiniCreator.xex présent mais module d'avatar non généré : relancer tools/regen_xam_modules.py")
 endif()
-foreach(xui_mod vk signin createprofile gamerprofile deviceselector ximecore Guide_AvatarMiniCreator dashnui nuihud dash_nuihub Dash_NuiTroubleshooter dash_NuiFirstUse dash_natalpregame dash_firstuse Guide_NuiTroubleshooter
-        Dash_FieldCalibration Dash_Kiosk Dash_AttractionScreen dash_ExtraAVCodecs Dash_MP_Offline livepack Xam_Community Xam_LiveMessenger Xam_WordRegister natalsu)
-    if(TARGET dash_${xui_mod})
-        target_sources(dash_${xui_mod} PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/${xui_mod}/dash_register.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${xui_mod}_xam_imports.cpp)
-        target_include_directories(dash_${xui_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
+# hud.xex (palier G) et modules XUI : contournement du registre (comme dash_xam) et fichiers d'imports generated/imports/, écrits après
+# le codegen par tools/regen_xam_modules.py : <module>_xam_imports.cpp (toujours), <module>_dash_imports.cpp (imports de dash.xex par ordinal).
+file(GLOB _xd_registres ${CMAKE_CURRENT_SOURCE_DIR}/generated/dash/*/dash_register.cpp)
+foreach(_reg ${_xd_registres})
+    get_filename_component(_mod ${_reg} DIRECTORY)
+    get_filename_component(_mod ${_mod} NAME)
+    if(TARGET dash_${_mod})
+        set(_imports ${CMAKE_CURRENT_SOURCE_DIR}/generated/imports/${_mod})
+        if(NOT EXISTS ${_imports}_xam_imports.cpp)
+            message(FATAL_ERROR "${_imports}_xam_imports.cpp absent : lancer python3 tools/regen_xam_modules.py --imports-only")
+        endif()
+        target_sources(dash_${_mod} PRIVATE ${_reg} ${_imports}_xam_imports.cpp)
+        if(EXISTS ${_imports}_dash_imports.cpp)
+            target_sources(dash_${_mod} PRIVATE ${_imports}_dash_imports.cpp)
+        endif()
+        target_include_directories(dash_${_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common/src)
     endif()
 endforeach()
 
 # dashnui.xex (runtime NUI de Kinect, chargé par dash.xex) : fichier non versionné (assets/sep/dashnui.xex, copie de 20352400/dashnui.xex de la
-# mise à jour). Ses 100 imports par ordinal de dash.xex (D3D du Dashboard) sont définis dans src_xui/dashnui_dash_imports.cpp (produit par
+# mise à jour). Ses 100 imports par ordinal de dash.xex (D3D du Dashboard) sont définis dans generated/imports/dashnui_dash_imports.cpp (produit par
 # tools/gen_nui_dash_imports.py) : ils appellent dash::nui::CallDashExport (common/src/kernel_nui_imports.cpp).
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/dashnui.xex)
     message(WARNING "assets/sep/dashnui.xex absent : module NUI (dash_dashnui) non construit, pas de Kinect dans le Dashboard.")
 endif()
-if(TARGET dash_dashnui)
-    target_sources(dash_dashnui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dashnui_dash_imports.cpp)
-endif()
 
 # nuihud.xex (fenêtres du Guide Kinect, chargé par XAM pour XamShowNuiGuideUI) et dash.nuihub.xex (Kinect Hub, chargé par dash.xex) : fichiers
 # non versionnés (assets/sep/, copies de 20352400/ de la mise à jour). Les imports de dash.xex (132) et de dashnui.xex (5) de dash.nuihub.xex sont
-# définis dans src_xui/dash_nuihub_dash_imports.cpp (tools/gen_nui_dash_imports.py ; dash::nui::CallDashExport / CallModuleExport).
+# définis dans generated/imports/dash_nuihub_dash_imports.cpp (tools/gen_nui_dash_imports.py ; dash::nui::CallDashExport / CallModuleExport).
 foreach(nui_xex nuihud dash.nuihub)
     if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/${nui_xex}.xex)
         message(WARNING "assets/sep/${nui_xex}.xex absent : module ${nui_xex} non construit (Guide Kinect / Kinect Hub indisponibles).")
@@ -115,33 +112,15 @@ endforeach()
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Guide.NuiTroubleshooter.xex)
     message(WARNING "assets/sep/Guide.NuiTroubleshooter.xex absent : module Guide_NuiTroubleshooter non construit (Kinect Tuner indisponible).")
 endif()
-if(TARGET dash_dash_nuihub)
-    target_sources(dash_dash_nuihub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/dash_nuihub_dash_imports.cpp)
-endif()
 # Dash.NuiTroubleshooter.lex (calibration audio du Kinect Tuner, chargé par dash.xex via XdfLoadXexFromCache) : assets/sep/, non versionné.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/Dash.NuiTroubleshooter.lex)
     message(WARNING "assets/sep/Dash.NuiTroubleshooter.lex absent : calibration audio du Kinect Tuner indisponible (retour à l'accueil).")
 endif()
-if(TARGET dash_Dash_NuiTroubleshooter)
-    target_sources(dash_Dash_NuiTroubleshooter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/Dash_NuiTroubleshooter_dash_imports.cpp)
-endif()
 # dash.NuiFirstUse.xex et dash.natalpregame.xex (OOBE Kinect, applications du Dashboard) : assets/sep/, non versionnés ; imports de dash.xex
-# (et de dashnui.xex) par ordinal : src_xui/<module>_dash_imports.cpp (tools/gen_nui_dash_imports.py).
+# (et de dashnui.xex) par ordinal : generated/imports/<module>_dash_imports.cpp (tools/gen_nui_dash_imports.py).
 foreach(fu_xex dash.NuiFirstUse dash.natalpregame dash.firstuse)
     if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/sep/${fu_xex}.xex)
         message(WARNING "assets/sep/${fu_xex}.xex absent : module ${fu_xex} non construit (OOBE Kinect indisponible).")
-    endif()
-endforeach()
-foreach(fu_mod dash_NuiFirstUse dash_natalpregame dash_firstuse)
-    if(TARGET dash_${fu_mod})
-        target_sources(dash_${fu_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${fu_mod}_dash_imports.cpp)
-    endif()
-endforeach()
-
-# Autres extensions et applications du Dashboard (partition système étendue) : imports de dash.xex par ordinal.
-foreach(sep_mod Dash_FieldCalibration Dash_Kiosk Dash_AttractionScreen dash_ExtraAVCodecs Dash_MP_Offline livepack)
-    if(TARGET dash_${sep_mod})
-        target_sources(dash_${sep_mod} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src_xui/${sep_mod}_dash_imports.cpp)
     endif()
 endforeach()
 

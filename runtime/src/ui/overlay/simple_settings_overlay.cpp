@@ -76,7 +76,6 @@ constexpr std::array<std::string_view, 25> kOptionalSimpleSettingsCvars = {
     "mnk_sensitivity",
     "hid_rumble_enabled",
     "menu_chord",
-    "input_backend",
     "audio_mute",
     "audio_device_sample_frames",
     "user_language"};
@@ -590,17 +589,6 @@ void SetBoolCvar(std::string_view name, bool value) {
   runtime::cvar::SetFlagByName(name, value ? "true" : "false");
 }
 
-// The Controller Backend row is Windows-only: every other platform always
-// runs the SDL input driver, so there is nothing to choose.
-bool HasInputBackendChoice() {
-  return false;
-}
-
-// 0 = XInput, 1 = SDL.
-int InputBackendIndexFromCvar() {
-  return runtime::cvar::Query<std::string>("input_backend") == "sdl" ? 1 : 0;
-}
-
 // The Graphics API row only exists on builds with both backends compiled in;
 // each backend's UI provider registers its device cvar, so their joint
 // presence identifies such a build.
@@ -1065,7 +1053,6 @@ void SimpleSettingsDialog::LoadSettingsFromCvars() {
                          : 1.0f;
   chord_custom_.clear();
   chord_index_ = HasCvar("menu_chord") ? MenuChordIndexFromCvar(&chord_custom_) : 0;
-  input_backend_index_ = HasInputBackendChoice() ? InputBackendIndexFromCvar() : 0;
 }
 
 bool SimpleSettingsDialog::HasSettingsChanges() const {
@@ -1860,31 +1847,8 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         };
         rows.push_back(std::move(row));
       }
-      if (HasInputBackendChoice() || HasCvar("hid_rumble_enabled") || HasCvar("menu_chord")) {
+      if (HasCvar("hid_rumble_enabled") || HasCvar("menu_chord")) {
         header("Controller");
-      }
-      if (HasInputBackendChoice()) {
-        RowSpec row;
-        row.kind = RowSpec::kEnum;
-        row.label = "Controller Backend";
-        row.desc =
-            "Which API reads controllers. XInput supports Xbox controllers; "
-            "SDL also supports PlayStation, Switch and most generic "
-            "controllers without extra software. Applies after restarting "
-            "the game.";
-        row.value_note = "Restart to apply";
-        row.options = {"XInput", "SDL"};
-        row.index = &input_backend_index_;
-        row.on_enum_change = [this](int value) {
-          runtime::cvar::SetFlagByName("input_backend", value == 1 ? "sdl" : "xinput");
-          SaveSimpleSettingsConfig(config_path_);
-        };
-        row.reset = [this] {
-          input_backend_index_ = 0;
-          runtime::cvar::SetFlagByName("input_backend", "xinput");
-          SaveSimpleSettingsConfig(config_path_);
-        };
-        rows.push_back(std::move(row));
       }
       if (HasCvar("hid_rumble_enabled")) {
         RowSpec row;

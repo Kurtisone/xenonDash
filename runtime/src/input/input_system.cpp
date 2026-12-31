@@ -27,22 +27,11 @@
 #include <runtime/input/nop/nop_input_driver.h>
 #include <runtime/input/sdl/sdl_input_driver.h>
 #include <runtime/input/state_merge.h>
-#include <runtime/input/xinput/xinput_input_driver.h>
 #include <runtime/logging.h>
 #include <runtime/platform.h>
 #include <runtime/ui/ui_event.h>
 #include <runtime/ui/window_listener.h>
 #include <runtime/system/kernel_state.h>
-
-namespace {
-
-constexpr const char* kDefaultInputBackend =
-    "sdl";
-
-}  // namespace
-
-RTCVAR_DEFINE_STRING(input_backend, kDefaultInputBackend, "Input", "Input backend: sdl, xinput")
-    .allowed({"sdl", "xinput"});
 
 RTCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
 RTCVAR_DEFINE_BOOL(guide_chord_steam, true, "Input",
@@ -674,11 +663,9 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
 
   if (!tool_mode) {
 
-    if (RTCVAR_GET(input_backend) == "sdl") {
-      auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
-      if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
-        input->AddDriver(std::move(sdl_driver));
-      }
+    auto sdl_driver = std::make_unique<sdl::SDLInputDriver>(nullptr, 0);
+    if (sdl_driver->Setup() == X_STATUS_SUCCESS) {
+      input->AddDriver(std::move(sdl_driver));
     }
 
     // MnK driver (keyboard/mouse -> controller emulation)

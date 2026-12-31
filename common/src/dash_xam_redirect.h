@@ -35,7 +35,7 @@ namespace dash::xamredir {
 void Configure(runtime::system::KernelState* ks, runtime::exec::ExportResolver* resolver, runtime::system::UserModule* xam);
 
 // Palier G : imports `xam.xex` d'un module recompilé (hud.xex...). Le module définit, pour chaque import XAM, un
-// `__imp__<Nom>` masqué (dashboards/<projet>/src/hud_xam_imports.cpp, produit par tools/gen_module_xam_imports.py) qui
+// `__imp__<Nom>` masqué (dashboards/<projet>/generated/imports/hud_xam_imports.cpp, produit par tools/gen_module_xam_imports.py) qui
 // appelle CallModuleImport : l'export de même ordinal de XAM recompilé s'exécute avec le même contexte ; si XAM n'en
 // a pas, repli sur le symbole visible de l'exécutable (accroche de common/ ou HLE du runtime).
 struct ModuleImport {

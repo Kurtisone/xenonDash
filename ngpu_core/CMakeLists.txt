@@ -4,7 +4,7 @@
 # formats, cibles de rendu (EDRAM), resolves, pipelines, shaders XenosRecomp par cle de microcode.
 #
 # Utilisation : add_subdirectory(ngpu_core) puis target_link_libraries(<cible> PRIVATE ngpu_core).
-# Options : NGPU_BUILD_REPLAY (outil de rejeu hors ligne, demande un cache de shaders de Skate) ; NGPU_BUILD_COMPOSE (essai sans donnees de jeu).
+# Options : NGPU_BUILD_COMPOSE (essai sans donnees de jeu).
 
 cmake_minimum_required(VERSION 3.25)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -64,10 +64,6 @@ set_target_properties(ngpu_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(ngpu_core PUBLIC plume)
 target_compile_options(ngpu_core PRIVATE -include "${NGPU_VOLK_RENAME}")
 
-option(NGPU_BUILD_REPLAY "Construire l'outil de rejeu hors ligne ngpu_replay" OFF)
-if(NGPU_BUILD_REPLAY)
-  add_subdirectory(tools/replay)
-endif()
 option(NGPU_BUILD_COMPOSE "Construire l'essai hors ligne des resolutions vers cube, mips et 3D (tools/compose)" OFF)
 if(NGPU_BUILD_COMPOSE)
   add_executable(ngpu_compose tools/compose/compose.cpp)

@@ -18,7 +18,6 @@ Pas de commit amont enregistré : ne pas « mettre à jour » par recopie sans d
 | dossier | rôle | licence dans le dossier |
 |---|---|---|
 | `aes_128/` | AES-128 (openluopworld/aes_128) | `LICENSE` |
-| `tiny-aes-c/` | AES (tiny-AES-c), 1 référence CMake : candidat à suppression | ✗ |
 | `crypto/` | primitives du chargeur XEX/conteneurs | ✗ |
 | `disasm/` | désassembleur PowerPC (binutils, lib `disasm`) | ✗ (en-têtes de fichier) |
 | `disruptorplus/` | file multi-producteurs | ✗ |

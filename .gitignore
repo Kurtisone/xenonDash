@@ -18,6 +18,7 @@ dashboards/*/assets/
 # Code C++ généré depuis dash.xex (traduction du binaire Microsoft, ~117 Mo) : régénérer avec runtime codegen
 dashboards/*/generated/dash/
 dashboards/*/generated/xam/
+dashboards/*/generated/imports/
 
 # Produits de compilation, exécutions, sorties d'analyse
 dashboards/*/out/

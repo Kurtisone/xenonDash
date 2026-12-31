@@ -1,4 +1,4 @@
-# Parsed by scripts/check_vulkan_stack.py.
+# Vulkan SDK release the pinned submodules of thirdparty/ come from.
 include_guard(GLOBAL)
 
 set(RUNTIME_VULKAN_SDK_VERSION "1.4.357.0")

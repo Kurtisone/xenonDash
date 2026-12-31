@@ -12,7 +12,7 @@ Console: camera driver = kernel; XAM manages (presence, version, FW, calib, moto
 |---|---|---|
 | host | `common/src/kinect/kinect_host.{h,cpp}` | libusb: PS1080, registers, depth 11 bits + Bayer 640x480@30, motor, LED, accel, hotplug |
 | HLE | `common/src/kernel_kinect.cpp` | `UsbdGetNatal*`, `UsbdNatalHubRegisterNotificationCallback`, `PsCam/Detroit/McaDeviceRequest` |
-| imports | `kernel_nui_imports.cpp`, `src_xui/dashnui_*_imports.cpp` | missing + 100 D3D ordinals from dash |
+| imports | `kernel_nui_imports.cpp`, `generated/imports/dashnui_*_imports.cpp` | missing + 100 D3D ordinals from dash |
 | module | manifest | `9E490000`, table `85000000`, `assets/sep/dashnui.xex` |
 | render | `front_profile.cpp`, `renderer.cpp` | dashnui D3D front, 41 shaders (patch 0011), Resolves read back in guest memory |
 

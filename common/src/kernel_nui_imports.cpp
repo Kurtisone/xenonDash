@@ -3,7 +3,7 @@
 // dashnui.xex (runtime NUI de Kinect, chargé par dash.xex) importe 100 fonctions de dash.xex par ordinal (bibliothèque D3D du
 // Dashboard) et des fonctions noyau/XAM. Ici :
 //   - dash::nui::CallDashExport : exécute la fonction recompilée de dash.xex portant l'ordinal (table d'exports de dash.xex, base
-//     10000) ; appelée par les thunks de dashboards/.../src_xui/dashnui_dash_imports.cpp (produit par tools/gen_nui_dash_imports.py) ;
+//     10000) ; appelée par les thunks de dashboards/.../generated/imports/dashnui_dash_imports.cpp (produit par tools/gen_nui_dash_imports.py) ;
 //   - les imports noyau dont le runtime n'a qu'un stub (qui laisse r3, souvent « succès » à tort, et n'écrit pas ses sorties) :
 //     KeSetTimer, EtxProducerLog/Unregister, KeSave/RestoreFloatingPointState, RtlUpcase/DowncaseUnicodeChar, XeKeysGetConsoleID,
 //     XAudio*RenderDriver*. Les imports `xam.xex` de dashnui passent par XAM recompilé (tools/gen_module_xam_imports.py).
@@ -100,7 +100,7 @@ void CallDashExport(uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* 
 }
 
 // Exécute la fonction d'ordinal `ordinal` du module recompilé `module` (chemin invité ou nom reconnu par KernelState::GetModule), avec le
-// contexte de l'appelant : imports de dashnui.xex par dash.nuihub.xex (src_xui/dash_nuihub_dash_imports.cpp). Même cache de thunks que
+// contexte de l'appelant : imports de dashnui.xex par dash.nuihub.xex (generated/imports/dash_nuihub_dash_imports.cpp). Même cache de thunks que
 // CallDashExport (les adresses de thunk de modules distincts ne se recouvrent pas). Module absent (non chargé) : r3 = 0, avertissement.
 void CallModuleExport(const char* module, uint16_t ordinal, uint32_t thunk, PPCContext& ctx, uint8_t* base) {
   Cache* c = nullptr;

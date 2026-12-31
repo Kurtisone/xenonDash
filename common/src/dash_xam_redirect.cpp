@@ -1179,19 +1179,17 @@ bool CloseXamScenes() {
 }
 
 // Détecteur de boucle d'attente (journal toujours actif, borné à 16 signalements) : dash.xex appelle XamIsUIActive à chaque image depuis
-// plusieurs points ; sa mise à jour principale (ex. 0x9216F4C8) s'arrête quand il entre dans une boucle qui ne fait qu'attendre une
-// interface de XAM en redessinant (connexion par le hub, sub_92316428 : 0x923165D8 « attendre ouverte », 0x923165F4 « attendre
-// fermée »). L'écran semble alors figé alors que les images continuent d'être présentées (Steam Deck, 1er/12). Un point d'appel
-// « régulier » (≥ 10 appels/s sur 3 s) muet depuis 8 s pendant que d'autres appellent encore est signalé, avec l'état de
-// l'interface de XAM, puis sa reprise.
+// sa mise à jour principale (retour kMainUpdate), qui s'arrête quand il entre dans une boucle qui ne fait qu'attendre une interface de
+// XAM en redessinant (connexion par le hub, sub_92316428 : 0x923165D8 « attendre ouverte », 0x923165F4 « attendre fermée »). L'écran
+// semble alors figé alors que les images continuent d'être présentées (Steam Deck, 1er/12). Signalé quand cet appel, régulier (≥ 10/s
+// sur 3 s), est muet depuis 8 s pendant que d'autres appellent encore, avec l'état de l'interface de XAM, puis sa reprise. Les autres
+// appelants (0x923FA7D8, 0x924092C8...) se taisent dès que leur écran se ferme : 32 des 35 signalements des journaux du Deck, tous faux.
 void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
-  struct LrStat {
-    int64_t first = 0, last = 0;
-    uint64_t calls = 0;
-    bool regular = false, reported = false;
-  };
+  constexpr uint32_t kMainUpdate = 0x9216F4C8;
   static std::mutex mu;
-  static std::unordered_map<uint32_t, LrStat> stats;
+  static int64_t first = 0, last = 0;
+  static uint64_t calls = 0;
+  static bool regular = false, reported = false;
   static int reports = 0;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1213,28 +1211,27 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
       RTLOG_INFO("[uiactive] lr {:08X} -> {} ; masque +0 {:08X}, pile +36 {}, export +164 {}", lr, answer, m0, d, e);
     }
   }
-  LrStat& st = stats[lr];
-  if (st.reported) {
-    RTLOG_INFO("[gel] reprise : dash.xex rappelle XamIsUIActive depuis lr {:08X} après {} s", lr, (now - st.last) / 1000);
-    st.reported = false;
+  if (lr == kMainUpdate) {
+    if (reported) {
+      RTLOG_INFO("[gel] reprise : dash.xex rappelle XamIsUIActive depuis lr {:08X} après {} s", lr, (now - last) / 1000);
+      reported = false;
+    }
+    if (!calls || now - last > 2000) {  // série interrompue : on recommence la mesure de régularité
+      first = now;
+      calls = 0;
+    }
+    ++calls;
+    last = now;
+    if (now - first >= 3000 && calls * 1000 >= 10 * static_cast<uint64_t>(now - first)) regular = true;
+    return;
   }
-  if (!st.calls || now - st.last > 2000) {  // série interrompue : on recommence la mesure de régularité
-    st.first = now;
-    st.calls = 0;
-  }
-  ++st.calls;
-  st.last = now;
-  if (!st.regular && now - st.first >= 3000 && st.calls * 1000 >= 10 * static_cast<uint64_t>(now - st.first)) st.regular = true;
-  if (reports >= 16) return;
-  for (auto& [where, o] : stats) {
-    if (where == lr || !o.regular || o.reported || now - o.last < 8000) continue;
-    o.reported = true;
-    ++reports;
-    RTLOG_WARN("[gel] dash.xex n'appelle plus XamIsUIActive depuis lr {:08X} (appel régulier) depuis {} s, mais encore depuis lr {:08X} "
-                "(réponse {}) : boucle d'attente d'une interface de XAM ? XAM : masque +0 = {:08X}, pile de scènes +36 = {}, "
-                "export XamIsUIActive (+164) = {}",
-                where, (now - o.last) / 1000, lr, answer, ui(0), ui(36), ui(164));
-  }
+  if (!regular || reported || reports >= 16 || now - last < 8000) return;
+  reported = true;
+  ++reports;
+  RTLOG_WARN("[gel] dash.xex n'appelle plus XamIsUIActive depuis lr {:08X} (mise à jour principale) depuis {} s, mais encore depuis lr "
+              "{:08X} (réponse {}) : boucle d'attente d'une interface de XAM ? XAM : masque +0 = {:08X}, pile de scènes +36 = {}, "
+              "export XamIsUIActive (+164) = {}",
+              kMainUpdate, (now - last) / 1000, lr, answer, ui(0), ui(36), ui(164));
 }
 
 // XamIsUIActive du Dashboard = export de XAM recompilé (mot 0x81BFCB8C, +164 de l'état UI : posé au chargement d'une application

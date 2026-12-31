@@ -16,7 +16,7 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 2. Tuner (user, Deck 27/12): Tracking calibration → picture turns white (CAUSE 18 fix in that build); mic calibration loops at step 3. `[kinect] image couleur` of the logged sessions: mean ≤ 66/255, saturation ≤ 0.5 % → ? white made after the sensor. Manual camera asks 32× 133.3 ms, reads back 7.88× 33.3 ms. → `kinect.md`, `kinect_ui.md`, `kinect_skeleton.md` CAUSE 18.
 3. Kinect Sign in, hand raised → handles/cursor, profile pick, `EnrollForSignIn`; OOBE wave → `kinect_ui.md`.
 4. Voice: 13604 has no French (4 locales only, `kinect_voice.md` « Speech locale »): French console → ✗ speech. Deck test: English + US/Canada/UK.
-5. `[gel]` 6-8 s after a UI module closes = false positive (Deck 26/12 and 27/12 12:06: session goes on after each) → tighten the detector. Dashboard presents/s during a game build: median 38 then 25 (27/12 KA; 26/12: 31); 27/12 back to 59 as soon as the KA build ended (26/12 « still 31 after it » not reproduced).
+5. Dashboard presents/s during a game build: median 38 then 25 (27/12 KA; 26/12: 31); 27/12 back to 59 as soon as the KA build ended (26/12 « still 31 after it » not reproduced).
 6. Profile of lone pad 2 missing from hub.
 7. Kinect Hub (user, Deck 26/12): hand press on tiles (`kinect_ui.md`); avatar tile opens the pad editor, hand-controlled one expected (? Kinect mode not passed to the editor, unread); tiles missing (which: not stated; signed-out hiding → `kinect_ui.md`).
 
