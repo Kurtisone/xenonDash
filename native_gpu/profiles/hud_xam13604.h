@@ -18,6 +18,7 @@ constexpr uint32_t kSubmit = 0x819CC490;          // (dev, texture, ...) -> VdSe
 // Disposition du peripherique (D3D 2099). Les blocs lus par le noyau sont a la place canonique, sauf les groupes de registres
 // (decales de 1088 octets) et les objets shader courants.
 constexpr uint32_t kRegisterShift = 1088;  // groupes de registres : canonique + 1088 (0x2000 a 11456, 0x2100 a 11532, ...)
+constexpr uint32_t kClipPlanes = 12848;   // dev + : plans de coupe utilisateur PA_CL_UCP_0..5 (6 x 4 flottants)
 constexpr uint32_t kPixelShader = 12944;   // dev + : objet pixel shader courant
 constexpr uint32_t kVertexShader = 12948;  // dev + : objet vertex shader courant
 constexpr uint32_t kIndexBuffer = 12940;   // sans objet (le HUD ne dessine aucun indexe) : emplacement quelconque lu par Canonicalize

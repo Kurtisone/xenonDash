@@ -64,6 +64,7 @@ struct InlineDraw {
   bool open = false;
   uint32_t vertices = 0, primitive = 0, count = 0, stride = 0, vs = 0, ps = 0;
   std::vector<uint8_t> state, vs_physical;
+  float clip_planes[24] = {};
 };
 
 struct Hud {
@@ -206,6 +207,11 @@ void Snapshot(const uint8_t* base, uint32_t dev, uint8_t* out) {
   }
 }
 
+// Plans de coupe utilisateur : hors des groupes de registres que Snapshot copie.
+void ReadClipPlanes(const uint8_t* base, uint32_t dev, float* out) {
+  for (int i = 0; i < 24; ++i) out[i] = BeF32(base + dev + hud_profile::kClipPlanes + 4 * i);
+}
+
 // ---- objets shader : conteneur (ancien format) copie dans l'objet, pointeur du microcode dans l'objet ----
 // Cle = XXH3-64 du microcode, instructions vfetch des vertex shaders mises a zero (D3D les remplit) : voir tools/hud_shaders.py.
 const HudObject* RegisterObject(const uint8_t* base, uint32_t object, bool pixel) {
@@ -338,8 +344,8 @@ void ExpandPrimitive(uint32_t prim, uint32_t count, const uint8_t* data, uint32_
 
 // ---- dessin ----
 // Appelee avec g.mutex tenu. `state` : ombre figee au BeginVertices ; `vs_physical` : microcode du vertex shader tel que D3D l'a patche.
-void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const uint8_t* state, const uint8_t* vs_physical, uint32_t vs_physical_size,
-                 uint32_t prim, uint32_t count, const uint8_t* vertices, uint32_t stride, uint32_t start = 0) {
+void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const uint8_t* state, const float* clip_planes, const uint8_t* vs_physical,
+                 uint32_t vs_physical_size, uint32_t prim, uint32_t count, const uint8_t* vertices, uint32_t stride, uint32_t start = 0) {
   // vertices nul : DrawVertices, sommets lus du flux lie (constantes de recherche de l'etat) a partir de start.
   ++g.draws;
   auto skip = [&](const char* why) {
@@ -394,6 +400,12 @@ void ExecuteDraw(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj, const ui
   call.ps_key = ps->key;
   call.vs_physical = vs_physical;
   call.vs_physical_size = vs_physical_size;
+  {  // Plans de coupe utilisateur (PA_CL_CLIP_CNTL 0x2204 : bits 0-5 = plans actifs, bit 16 = coupe desactivee). XUI coupe ainsi les deux moities
+     // tournantes de l'anneau du geste « Kinect Guide » : sans eux, une moitie et un trait blanc depassent jusqu'a la mi-parcours.
+    const uint32_t clip = xenos::DeviceState{state}.Reg(0x2204);
+    call.clip_mask = (clip & (1u << 16)) ? 0 : clip & 0x3F;
+    std::memcpy(call.clip_planes, clip_planes, sizeof call.clip_planes);
+  }
   call.window_coords_vte = true;  // Kinect Tuner : image de profondeur en coordonnees de fenetre (PA_CL_VTE_CNTL = 0, shaders NGPU)
   if (!vertices) {
     call.raw_fetch = true;  // flux lie : le VS le lit lui-meme (xeRawVertexFetch)
@@ -461,7 +473,7 @@ void CloseInline(const uint8_t* base) {
   if (!g.inl.open) return;
   g.inl.open = false;
   if (!g.inl.vertices || !g.inl.count || !g.inl.stride) return;
-  ExecuteDraw(base, g.inl.vs, g.inl.ps, g.inl.state.data(), g.inl.vs_physical.data(), uint32_t(g.inl.vs_physical.size()), g.inl.primitive, g.inl.count,
+  ExecuteDraw(base, g.inl.vs, g.inl.ps, g.inl.state.data(), g.inl.clip_planes, g.inl.vs_physical.data(), uint32_t(g.inl.vs_physical.size()), g.inl.primitive, g.inl.count,
               base + g.inl.vertices, g.inl.stride);
 }
 
@@ -643,6 +655,7 @@ void Handle(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCConte
       g.inl.ps = Be32(base + dev + kPixelShader);
       g.inl.state.resize(xenos::kCanonicalStateSize);
       Snapshot(base, dev, g.inl.state.data());
+      ReadClipPlanes(base, dev, g.inl.clip_planes);
       if (!CopyVsPhysical(base, g.inl.vs, g.inl.vs_physical)) g.inl.vs_physical.clear();
       return;
     }
@@ -659,7 +672,9 @@ void Handle(uint32_t addr, PPCContext& ctx, uint8_t* base, void (*orig)(PPCConte
       Snapshot(base, dev, state.data());
       const uint32_t vs = Be32(base + dev + kVertexShader), ps = Be32(base + dev + kPixelShader);
       if (!CopyVsPhysical(base, vs, vs_physical)) return;
-      ExecuteDraw(base, vs, ps, state.data(), vs_physical.data(), uint32_t(vs_physical.size()), prim, count, nullptr, 0, start);
+      float clip_planes[24];
+      ReadClipPlanes(base, dev, clip_planes);
+      ExecuteDraw(base, vs, ps, state.data(), clip_planes, vs_physical.data(), uint32_t(vs_physical.size()), prim, count, nullptr, 0, start);
       return;
     }
     case kDrawVerticesUP: {
