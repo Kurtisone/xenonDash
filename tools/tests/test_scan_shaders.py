@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 RACINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,6 +56,14 @@ class TestPak(unittest.TestCase):
         a, b = b"\x10\x2a\x11\x00" + bytes(60), b"zz"
         buf = pak([(4, entree_lzx(a), len(a)), (0, b, len(b))])
         self.assertEqual(list(ss.pak_entries(buf)), [a, b])
+
+    def test_entrees_sans_signature_et_zlib(self):
+        a, b = bytes(range(200)), b"conteneur zlib " * 20
+        trames = trame(a, ff=True)
+        sans = struct.pack("<II", len(a), len(trames)) + trames
+        buf = pak([(4, sans, len(a)), (1, zlib.compress(b), len(b))])
+        self.assertEqual(list(ss.pak_entries(buf)), [a, b])
+        self.assertEqual(list(ss.pak_entries(buf, 1, 2)), [b])
 
     def test_pas_un_pak_ou_corrompu(self):
         self.assertEqual(list(ss.pak_entries(b"autre chose, sans magie")), [])
@@ -226,7 +235,7 @@ class FichiersDuJeu(unittest.TestCase):
             self.assertNotIn("ecartes", texte)
             with mock.patch.object(ss.os, "cpu_count", return_value=1):     # un seul coeur : sans processus, memes resultats
                 chemins = [os.path.join(d, "jeu", n) for n in sorted(contenus)]
-                self.assertEqual([len(r[2]) for r in ss.scan_files(chemins, 0x4D5308ED)], [1, 0, 1, 1, 1, 1, 1, 1, 0])
+                self.assertEqual([len(r[2]) for _, r in ss.scan_files(chemins, 0x4D5308ED)], [1, 0, 1, 1, 1, 1, 1, 1, 0])
 
 
 class MicrocodeBrut(unittest.TestCase):

@@ -8,7 +8,8 @@ Un conteneur est accepte quand sa taille (virtuelle + physique) tient dans le fi
 l'en-tete vaut 0x24 (taille de l'en-tete), comme les conteneurs de la XDK. Les autres archives compressees ne sont pas
 decompressees : leurs shaders arrivent par la boucle « jouer -> reconstruire » (la facade ecrit le microcode manquant).
 Exceptions : les archives EA BIG (`BIGF`/`BIG4`) a entrees RefPack sont decompressees (Skate) ; les paquets `.pak` a entrees `LZX!` (Trials Fusion, data_shaders.pak : 30 conteneurs lisibles en clair sur 391) sont
-decodes (LZX 128 Ko, cadrage XMemCompress) avant le balayage. Les paquets UE3 `.xxx` (Kinect Adventures!, 709 fichiers, 1,7 Go) sont lus
+decodes (LZX 128 Ko, cadrage XMemCompress, avec ou sans signature `LZX!` ; zlib) avant le balayage, quelle que soit leur taille
+(Trials Evolution, data.pak 208 Mo : 391 conteneurs, sans signature). Les paquets UE3 `.xxx` (Kinect Adventures!, 709 fichiers, 1,7 Go) sont lus
 par leur table d'exports : seul l'export `SeekFreeShaderCache` est decode (blocs LZX de 128 Ko a la demande), en parallele.
 Archives qui rangent les parties virtuelles d'un cote et les microcodes de l'autre (Crackdown : 555 conteneurs dans `vfx_shaders.spk` et
 `RTWUberShader.bin`) : la region des microcodes est retrouvee par validation, sans connaitre le format (`split_containers`).
@@ -23,6 +24,7 @@ import os
 import re
 import struct
 import sys
+import zlib
 
 MAGIC = b"\x10\x2a\x11"
 
@@ -33,7 +35,7 @@ MAGIC = b"\x10\x2a\x11"
 # (fenetre 128 Ko, trames de 32 Ko, sans reinitialisation).
 PAK_MAGIC = 0x12345678
 PAK_WINDOW_BITS = 17
-PAK_MAX_FILE = 16 << 20       # paquets plus gros (sauf nom « shader ») : non decodes
+PAK_PART_SIZE = 16 << 20      # paquet plus gros : decode en plusieurs taches (le decodeur est en Python)
 PAK_MAX_ENTRY = 1 << 20      # entrees plus grosses : pas des shaders, non decodees (le decodeur est en Python)
 
 
@@ -357,15 +359,16 @@ def ue3_shader_caches(buf):
         return
 
 
-def pak_entries(buf):
-    """Contenu decode des entrees d'un paquet `.pak` (generateur de bytes) ; vide si `buf` n'en est pas un."""
+def pak_entries(buf, part=0, parts=1):
+    """Contenu decode des entrees d'un paquet `.pak` (generateur de bytes) ; vide si `buf` n'en est pas un. `parts` > 1 :
+    seulement une entree sur `parts`, a partir de la `part`-ieme."""
     if len(buf) < 12 or int.from_bytes(buf[0:4], "little") != PAK_MAGIC:
         return
     start = int.from_bytes(buf[4:8], "little")
     count = int.from_bytes(buf[8:12], "little")
     if start != 12 + 17 * count or start > len(buf):
         return
-    for i in range(count):
+    for i in range(part, count, parts):
         e = 12 + 17 * i
         csize = int.from_bytes(buf[e + 4:e + 8], "little")
         usize = int.from_bytes(buf[e + 8:e + 12], "little")
@@ -376,14 +379,23 @@ def pak_entries(buf):
         data = buf[off:off + csize]
         if flag == 0:
             yield bytes(data)
-        elif flag == 4 and data[:4] == b"LZX!":
+        elif flag == 1:         # Trials HD : zlib
             try:
-                chunks, p = [], 12
-                while p + 5 <= len(data) and data[p] == 0xFF:
-                    c = (data[p + 3] << 8) | data[p + 4]
-                    chunks.append(data[p + 5:p + 5 + c])
-                    p += 5 + c
-                yield lzx_decode(b"".join(chunks), int.from_bytes(data[4:8], "little"))
+                yield zlib.decompressobj().decompress(data, usize)
+            except zlib.error:
+                continue
+        elif flag == 4:
+            try:
+                if data[:4] == b"LZX!":
+                    chunks, p = [], 12
+                    while p + 5 <= len(data) and data[p] == 0xFF:
+                        c = (data[p + 3] << 8) | data[p + 4]
+                        chunks.append(data[p + 5:p + 5 + c])
+                        p += 5 + c
+                    yield lzx_decode(b"".join(chunks), int.from_bytes(data[4:8], "little"))
+                elif (len(data) >= 8 and int.from_bytes(data[:4], "little") == usize          # Trials Evolution : meme flux,
+                        and int.from_bytes(data[4:8], "little") == csize - 8):                  # sans signature
+                    yield lzx_decode(xcompress_unframe(data[8:]), usize)
             except (LzxError, IndexError, KeyError):
                 continue
 
@@ -774,7 +786,7 @@ def foreign_package(buf, title_id):
 
 def file_containers(task):
     """(taille lue, ecarte, conteneurs en clair, conteneurs UE3, statistiques) d'un fichier du jeu ; taille 0 : trop petit ou illisible."""
-    path, title_id = task
+    path, title_id, part, parts = task
     stats = {}
     try:
         size = os.path.getsize(path)
@@ -783,23 +795,36 @@ def file_containers(task):
         with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
             if foreign_package(m, title_id):
                 return size, True, [], [], stats
-            plain = [data for _, data in containers(m, stats)]
-            # paquet a entrees LZX : petit (<= PAK_MAX_FILE) ou nomme « shader » (data_shaders.pak, 0,5 Mo)
-            if size <= PAK_MAX_FILE or "shader" in os.path.basename(path).lower():
-                for entry in pak_entries(m):
-                    plain += [data for _, data in containers(entry, stats)]
-            for entry in big_entries(m):
+            plain = [data for _, data in containers(m, stats)] if part == 0 else []
+            for entry in pak_entries(m, part, parts):
                 plain += [data for _, data in containers(entry, stats)]
+            if part == 0:
+                for entry in big_entries(m):
+                    plain += [data for _, data in containers(entry, stats)]
     except (OSError, ValueError):
         return 0, False, [], [], stats
     # paquet UE3 comprime (LZX) : seul le `SeekFreeShaderCache` (blocs de 128 Ko) est decode
-    return size, False, plain, ue3_containers(path) if path.lower().endswith(".xxx") else [], stats
+    return size if part == 0 else 0, False, plain, ue3_containers(path) if path.lower().endswith(".xxx") else [], stats
+
+
+def pak_parts(path, workers):
+    """Nombre de taches d'un fichier : plusieurs pour un gros paquet `.pak` (Trials Evolution, data.pak, 208 Mo), 1 sinon."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(4) != PAK_MAGIC.to_bytes(4, "little"):
+                return 1
+            return min(workers, 1 + os.fstat(f.fileno()).st_size // PAK_PART_SIZE)
+    except OSError:
+        return 1
 
 
 def scan_files(paths, title_id):
-    """`file_containers` de chaque fichier, dans l'ordre, sur tous les coeurs (un fichier par tache : les tailles vont de 1 Ko a 600 Mo)."""
-    tasks = [(p, title_id) for p in paths]
-    workers = min(len(tasks), os.cpu_count() or 1)
+    """(chemin, `file_containers`) de chaque fichier, dans l'ordre, sur tous les coeurs (un fichier par tache, un gros paquet
+    `.pak` en plusieurs : les tailles vont de 1 Ko a 600 Mo)."""
+    cores = os.cpu_count() or 1
+    tasks = [(p, title_id, k, n) for p in paths for n in (pak_parts(p, cores),) for k in range(n)]
+    names = [t[0] for t in tasks]
+    workers = min(len(tasks), cores)
     if workers > 1:
         try:
             pool = multiprocessing.Pool(workers)
@@ -807,9 +832,9 @@ def scan_files(paths, title_id):
             pool = None
         if pool:
             with pool:
-                yield from pool.imap(file_containers, tasks)
+                yield from zip(names, pool.imap(file_containers, tasks))
             return
-    yield from map(file_containers, tasks)
+    yield from zip(names, map(file_containers, tasks))
 
 
 def main():
@@ -849,13 +874,13 @@ def main():
     ue3, foreign = 0, []
     if game and game != "-":
         paths = [os.path.join(dp, name) for dp, _, files in os.walk(game) for name in sorted(files)]
-        for path, (size, skipped, plain, packed, found) in zip(paths, scan_files(paths, title_id)):
+        for path, (size, skipped, plain, packed, found) in scan_files(paths, title_id):
             if skipped:
                 foreign.append(size)
                 continue
             stats["files"] += size > 0
             stats["bytes"] += size
-            ue3 += path.lower().endswith(".xxx")
+            ue3 += size > 0 and path.lower().endswith(".xxx")
             for k, n in found.items():
                 stats[k] += n
             for data in plain:
