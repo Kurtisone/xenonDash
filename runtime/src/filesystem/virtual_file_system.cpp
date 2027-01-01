@@ -156,6 +156,8 @@ bool VirtualFileSystem::UnregisterSymbolicLink(const std::string_view path) {
 }
 
 bool VirtualFileSystem::FindSymbolicLink(const std::string_view path, std::string& target) {
+  // Sous verrou : un montage de paquet sur un autre fil modifie symlinks_ pendant le parcours.
+  auto global_lock = global_critical_region_.Acquire();
   // Correspondance SENSIBLE a la casse : les liens de noms ne différant que par la casse (ex.
   // « game: » monte par l'hote et « GAME: » pose par XAM pour le lecteur de disque) sont deux
   // volumes DISTINCTS. En insensible, le choix entre les deux est arbitraire (ordre de la map) :
