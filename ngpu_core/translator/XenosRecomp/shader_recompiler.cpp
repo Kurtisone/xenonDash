@@ -602,7 +602,7 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         instr.lodBias == 0 && instr.magFilter == 0 && instr.minFilter == 0;
     if (gradientLod)
         out += "Grad";
-    else if (explicitLod)   // en 2D, un niveau au-dela du dernier lit zero (tfetch2DLod)
+    else if (explicitLod)   // en 2D, tfetch2DLod : coordonnees en texels du niveau lu, borne au dernier
         out += instr.dimension == TextureDimension::Texture2D ? "Lod" : "Level";
     else if (biasedLod)
         out += "Bias";

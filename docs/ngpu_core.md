@@ -177,7 +177,7 @@ native_gpu/tools/run_headless_native.sh <display> <s> <nom>                     
 
 Old docs: `git show 9aed018:docs/{ngpu_core,rendu_natif}.md`.
 
-- XenosRecomp fetch opcodes: 17 (getCompTexLOD) handled by `getLod2D` (`shader_recompiler.cpp` `computedLod`, 19/12); 24 (`setTexLOD`) → `texLod` (0017); 16, 18, 19, 25, 26 (0034; 18 pixel stage only); all extensions only under `XENOS_RECOMP_NGPU`.
+- XenosRecomp fetch opcodes: 17 (getCompTexLOD) handled by `getLod2D` (`shader_recompiler.cpp` `computedLod`, 19/12); 24 (`setTexLOD`) → `texLod` (0017; level past `mip_max_level` clamped, hardware clamp assumed `?`; zero until 01/01 → Trials Evolution far virtual-texture pages black: layers fetch LOD 4 of 4-level atlases); 16, 18, 19, 25, 26 (0034; 18 pixel stage only); all extensions only under `XENOS_RECOMP_NGPU`.
 
 - Resolve of an 8_8_8_8 target (`resolve.hlsl`): mode 3 (x = blue) = D3D A8R8G8B8 copy (`RB_COPY_DEST_INFO` bit 24 = 1); dest k_8_8_8_8 WITHOUT swap = mode 0 (x = red, 20/12). Before: R/B exchanged in guest memory for the Trials Fusion VT request image (256x128, `0x231B` = `302`, CPU reads (R,G,B,A) = (Xlocal, Ylocal, cellY*16+cellX, L)) → B = 12 instead of 16 → page never requested, terrain albedo ✗. After: request image (12,233,16,10), `vtex_terrain0_*` read (94 reads/race vs 0), objects pages read. `DASH_NGPU_RESOLVE_SWAP8888=1` = old behaviour. Menus suite OK 20/12.
 - PM4 copy to k_8 with `RB_COPY_DEST_INFO` bit 24 = D3DFMT_A8 (fetch 000X) → source alpha (`resolve.hlsl` modes 12/13), host image marked covering (Trials Evolution bike list shape mask; before: guest memory, all 0 → list invisible). Alpha on hardware `?` (inferred from the console reference). `?` k_8 copy without the bit still swaps R/B.
