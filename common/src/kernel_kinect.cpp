@@ -1957,8 +1957,9 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
 // XAM garde le sol en mémoire (XamNuiCameraRememberFloor 818CA278 : accéléromètre 81C06860, plan du sol 81C06870, puis
 // [81BE1F18] = 0) et TiltGetStatus (818CA638) le corrige de l'inclinaison courante. Sur console XAM reste résident d'un titre à
 // l'autre ; ici chaque titre est un processus neuf, drapeau à 1, et le NUI du jeu redescend le moteur à -25 degrés pour chercher
-// le sol. Les deux vecteurs et le drapeau sont donc repris du processus précédent de la même session (XENONDASH_SESSION, posé par
-// AppRun, hérité des lancements). Appelé par le GetStatus du moteur, que XAM demande AVANT de lire ces globales.
+// le sol. Les deux vecteurs et le drapeau sont donc repris du dernier processus depuis le démarrage de la machine (boot_id),
+// l'équivalent de la console restée allumée : fermer puis rouvrir l'AppImage ne relance pas la recherche ; redémarrer la machine
+// (capteur déplacé) la relance. Appelé par le GetStatus du moteur, que XAM demande AVANT de lire ces globales.
 void CarryFloor(uint8_t* base) {
   constexpr uint32_t kUnknown = 0x81BE1F18, kFloor = 0x81C06860;  // 32 octets : accéléromètre puis sol
   uint32_t probe = 0, unknown = 0;
@@ -1966,10 +1967,10 @@ void CarryFloor(uint8_t* base) {
   if (!SafeR32(base, 0x818CA254, &probe) || probe != 0x916A1F18u || !SafeR32(base, kUnknown, &unknown)) return;
   static std::mutex mu;
   std::lock_guard lock(mu);
-  static const std::string session = [] {
-    if (const char* e = std::getenv("XENONDASH_SESSION"); e && *e) return std::string(e);
-    const std::string id = std::to_string(getpid()) + "-" + std::to_string(std::time(nullptr));  // sans AppRun (banc)
-    setenv("XENONDASH_SESSION", id.c_str(), 1);
+  static const std::string boot = [] {  // vide (illisible) : rien n'est repris
+    std::ifstream in("/proc/sys/kernel/random/boot_id");
+    std::string id;
+    std::getline(in, id);
     return id;
   }();
   static bool first = true, kept = false;
@@ -1980,11 +1981,11 @@ void CarryFloor(uint8_t* base) {
     first = false;
     std::ifstream in(file, std::ios::binary);
     std::string line;
-    if (unknown != 0 && std::getline(in, line) && line == session && in.read(last.data(), last.size())) {
+    if (unknown != 0 && std::getline(in, line) && !boot.empty() && line == boot && in.read(last.data(), last.size())) {
       std::memcpy(base + kFloor, last.data(), last.size());
       W32(base, kUnknown, 0);
       kept = true;
-      RTLOG_INFO("[kinect] sol repris du titre précédent : le moteur n'a pas à le rechercher");
+      RTLOG_INFO("[kinect] sol repris d'un titre précédent : le moteur n'a pas à le rechercher");
     }
     return;
   }
@@ -1998,12 +1999,12 @@ void CarryFloor(uint8_t* base) {
   const fs::path tmp = file.string() + ".tmp";
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << session << '\n';
+    out << boot << '\n';
     out.write(last.data(), last.size());
     if (!out) return;
   }
   fs::rename(tmp, file, ec);
-  if (!ec && !kept) RTLOG_INFO("[kinect] sol connu : mémorisé pour les titres suivants de la session");
+  if (!ec && !kept) RTLOG_INFO("[kinect] sol connu : mémorisé jusqu'au redémarrage de la machine");
   kept = !ec;
 }
 
