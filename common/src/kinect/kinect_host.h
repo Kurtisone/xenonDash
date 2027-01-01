@@ -127,8 +127,9 @@ class Host {
   // écriture {1, reg|0x8000, valeur}, lecture {1, reg, 0}, valeur = 3e mot de la réponse).
   bool ReadCmosRegister(uint16_t reg, uint16_t* value);
   bool WriteCmosRegister(uint16_t reg, uint16_t value);
-  // Exposition de la caméra couleur. manual = false : automatique du capteur (état d'origine rétabli).
-  // manual = true : automatiques d'exposition et d'anti-scintillement coupées, temps et gain écrits (bornés au matériel).
+  // Exposition de la caméra couleur. manual = false : automatique du capteur (temps et gain d'avant le 1er réglage manuel réécrits,
+  // puis automatiques rétablies). manual = true : automatiques d'exposition et d'anti-scintillement coupées, temps et gain écrits
+  // (bornés au matériel). ⚠ effet sur l'image jamais obtenu sur un capteur réel (docs/kinect.md) : l'appelant n'écrit que sur demande.
   // `applied` (facultatif) : valeurs relues après écriture. ReadColorControl : valeurs courantes du capteur.
   struct ColorControl {
     bool manual = false;
@@ -137,6 +138,9 @@ class Host {
   };
   bool ApplyColorControl(const ColorControl& want, ColorControl* applied);
   bool ReadColorControl(ColorControl* out);
+  // Rétablit l'exposition et l'anti-scintillement automatiques s'ils sont coupés (capteur laissé en manuel par un processus
+  // précédent : il garde ses registres tant qu'il est alimenté). `state` : registres lus, pour le journal.
+  bool EnsureColorAutoExposure(std::string* state);
   // Données de calibration, brutes, en lecture seule : registration (opcode 0x16, id 0x40 : 2 octets d'en-tête + 29 int32
   // LE) et paramètres fixes (opcode 0x04, plan zéro à +94). FetchAlgorithmParam : opcode 0x16 {id, 0, résolution, i/s, 0}.
   bool FetchRegInfoRaw(std::vector<uint8_t>* out);

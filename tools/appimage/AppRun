@@ -100,6 +100,9 @@ ROOTDATA=${XENONDASH_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/xenondash}
 LOGDIR=$ROOTDATA/logs
 SESSION_LOG= RUNTIME_LOG=
 STAMP=$(date +%Y%m%d-%H%M%S)
+# Identifiant du démarrage à froid, hérité par les jeux lancés et les retours au Dashboard : le noyau n'y reprend le sol Kinect
+# connu d'un titre à l'autre que dans la même session (common/src/kernel_kinect.cpp CarryFloor).
+export XENONDASH_SESSION=${XENONDASH_SESSION:-$STAMP-$$}
 if [ -z "${XENONDASH_NO_LOG:-}" ] && mkdir -p "$LOGDIR" 2>/dev/null; then
   # rotation courte : les 9 plus récents restent, plus celui-ci
   ls -1t "$LOGDIR"/xenondash-*.log 2>/dev/null | tail -n +10 | while IFS= read -r f; do rm -f "$f"; done

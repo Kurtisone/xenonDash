@@ -179,6 +179,7 @@ struct Host::Impl {
   uint16_t seq = 0;
   std::mutex color_mu;         // ApplyColorControl
   int opmode_saved = -1;       // 0x0106 d'origine (avant le premier réglage manuel), rétabli en automatique
+  int shutter_saved = -1, gain_saved = -1;  // registres d'exposition d'avant le 1er réglage manuel
   std::mutex stream_mu;        // démarrage/arrêt des flux
   bool iface_claimed = false;
 
@@ -1063,10 +1064,20 @@ bool Host::ApplyColorControl(const ColorControl& want, ColorControl* applied) {
   if (impl_->opmode_saved < 0) impl_->opmode_saved = mode;
   bool ok = true;
   if (!want.manual) {
+    // Valeurs d'avant le 1er réglage manuel réécrites tant que l'automatique est coupée : elle repart de là.
+    if (impl_->shutter_saved >= 0) ok = WriteCmosRegister(kCmosShutterWidth, static_cast<uint16_t>(impl_->shutter_saved)) && ok;
+    if (impl_->gain_saved >= 0) ok = WriteCmosRegister(kCmosGlobalGain, static_cast<uint16_t>(impl_->gain_saved)) && ok;
+    impl_->shutter_saved = impl_->gain_saved = -1;
     const uint16_t auto_bits = static_cast<uint16_t>(impl_->opmode_saved & (kOpModeAutoExposure | kOpModeAutoFlicker));
     const uint16_t m = static_cast<uint16_t>((mode & ~(kOpModeAutoExposure | kOpModeAutoFlicker)) | auto_bits);
-    if (m != mode) ok = WriteCmosRegister(kCmosOperMode, m);
+    if (m != mode) ok = WriteCmosRegister(kCmosOperMode, m) && ok;
   } else {
+    if (impl_->shutter_saved < 0) {
+      uint16_t sw0 = 0, gain0 = 0;
+      if (!ReadCmosRegister(kCmosShutterWidth, &sw0) || !ReadCmosRegister(kCmosGlobalGain, &gain0)) return false;
+      impl_->shutter_saved = sw0;
+      impl_->gain_saved = gain0;
+    }
     const uint16_t m = static_cast<uint16_t>(mode & ~(kOpModeAutoExposure | kOpModeAutoFlicker));
     if (m != mode) ok = WriteCmosRegister(kCmosOperMode, m);
     // Temps borné à une période d'image ; le reste du produit gain × temps passe au gain (borné au gain maximal).
@@ -1084,6 +1095,24 @@ bool Host::ApplyColorControl(const ColorControl& want, ColorControl* applied) {
   if (applied && !ReadColorControl(applied)) return false;
   return ok;
 }
+bool Host::EnsureColorAutoExposure(std::string* state) {
+  std::lock_guard<std::mutex> l(impl_->color_mu);
+  uint16_t mode = 0, sw = 0, gain = 0;
+  if (!ReadCmosRegister(kCmosOperMode, &mode) || !ReadCmosRegister(kCmosShutterWidth, &sw) ||
+      !ReadCmosRegister(kCmosGlobalGain, &gain))
+    return false;
+  const uint16_t want = static_cast<uint16_t>(mode | kOpModeAutoExposure | kOpModeAutoFlicker);
+  const bool ok = want == mode || WriteCmosRegister(kCmosOperMode, want);
+  if (state) {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "mode 0x%04X%s, obturateur 0x%04X (%.1f ms), gain 0x%04X (%.2fx)", mode,
+                  want == mode ? "" : ok ? " (automatique coupée, rétablie)" : " (automatique coupée, rétablissement en échec)", sw,
+                  sw * kShutterRowUs / 1000.0, gain, static_cast<double>(DecodeGain(gain)) / kGainUnit);
+    *state = buf;
+  }
+  return ok;
+}
+
 // Registration (OpenKinect : opcode 0x16, id 0x40, résolution 1 = VGA, 30 i/s) : réponse de 118 octets attendue.
 bool Host::FetchRegInfoRaw(std::vector<uint8_t>* out) { return FetchAlgorithmParam(0x40, 1, 30, out) && out->size() >= 118; }
 bool Host::FetchAlgorithmParam(uint16_t id, uint16_t resolution, uint16_t fps, std::vector<uint8_t>* out) {

@@ -28,6 +28,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <array>
+#include <ctime>
+#include <system_error>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -989,9 +992,11 @@ void OnFrame(int kind, const dash::kinect::FramePtr& f) {
 // +20 compensation [-1,75 ; 1,75] 16.16, +24 mode (1 : temps et gains refusés par le setter), +28 énuméré, +48/+52/+56 gains
 // linéaires 16.16 (2^v, v ∈ [-6, 6] ; +52 = gain de l'AE de dashnui sub_9E6BC368, +48/+56 = +52 décalé), +60 temps d'intégration
 // en ms 16.16 (AE : secondes × 1000), +64 lu par le GET seulement, +68 ? (60,0), +72 énuméré.
-// Console : la caméra applique ces réglages ; ici : capteur réel (Host::ApplyColorControl, fil dédié) ou, en rejeu, gain × temps
-// appliqué à la luminosité des images couleur enregistrées (approximation de banc : enregistrement supposé pris au point nominal
-// que rend le GET avant tout réglage manuel, 1× et 33,3 ms). DASH_KINECT_CAMCTL=0 : réglages seulement mémorisés (ancien comportement).
+// Console : la caméra applique ces réglages. Ici, capteur réel : mémorisés seulement, le capteur garde son exposition automatique
+// (Deck : nos écritures n'ont jamais changé l'image voulue et l'ont laissée noire, docs/kinect.md) ; DASH_KINECT_CAMCTL=1 les écrit
+// (Host::ApplyColorControl, fil dédié). Rejeu : gain × temps appliqué à la luminosité des images couleur enregistrées (approximation
+// de banc : enregistrement supposé pris au point nominal que rend le GET avant tout réglage manuel, 1× et 33,3 ms).
+// DASH_KINECT_CAMCTL=0 : ni l'un ni l'autre.
 constexpr double kNominalExposureMs = 1000.0 / 30.0;
 struct ColorCam {
   std::mutex mu;
@@ -1011,6 +1016,14 @@ bool CamCtlEnabled() {
   static const bool on = [] {
     const char* e = std::getenv("DASH_KINECT_CAMCTL");
     return !(e && *e == '0');
+  }();
+  return on;
+}
+// Écriture des réglages dans les registres du capteur réel : sur demande seulement.
+bool CamCtlSensor() {
+  static const bool on = [] {
+    const char* e = std::getenv("DASH_KINECT_CAMCTL");
+    return e && *e == '1';
   }();
   return on;
 }
@@ -1057,7 +1070,9 @@ std::string ColorLevelText() {
   ColorCam& c = CC();
   std::lock_guard<std::mutex> l(c.mu);
   std::string s = fmt::format("image couleur : moyenne {}/255, saturée {:.1f} % ; caméra {}", mean, g_color_sat_permille.load() / 10.0,
-                              c.manual ? fmt::format("manuelle, demandé gain {:.2f}× {:.1f} ms", c.gain, c.exposure_ms) : "automatique");
+                              c.manual ? fmt::format("manuelle, demandé gain {:.2f}× {:.1f} ms{}", c.gain, c.exposure_ms,
+                                                     CamCtlSensor() || S().replay ? "" : " (capteur laissé en automatique)")
+                                       : "automatique");
   if (c.hw_known) s += fmt::format(", relu gain {:.2f}× {:.1f} ms", c.hw_gain, c.hw_exposure_ms);
   return s;
 }
@@ -1084,7 +1099,7 @@ void ColorCamSet(const uint32_t* w) {
     RTLOG_INFO("[kinect] PsCam code 35 : caméra {} gain {:.3f}× (R/B {:.3f}/{:.3f}), temps {:.2f} ms, compensation {:.2f} (drapeaux 0x{:X}, +24 {})",
                 manual ? "manuelle" : "automatique", gain, Fix16(w[12]), Fix16(w[14]), exp_ms, Fix16(w[5]), w[0], w[6]);
 #ifdef DASH_HAVE_LIBUSB
-  if (!S().replay && S().host) {
+  if (CamCtlSensor() && !S().replay && S().host) {
     std::lock_guard<std::mutex> l(c.mu);
     if (!c.worker) {
       c.worker = true;
@@ -1339,6 +1354,19 @@ void StreamLoop(runtime::system::KernelState* ks) {
         if (result != retry[k].result)
           RTLOG_INFO("[kinect] flux {} 640x480 démarré pour dashnui : {}", k == 0 ? "de profondeur" : "couleur (Bayer)", result);
         retry[k].result = ok ? std::string() : result;
+        if (ok && k == 1) {
+          // Aucun réglage écrit dans ce processus : le capteur doit être en exposition automatique.
+          bool written = false;
+          if (CamCtlSensor()) {
+            std::lock_guard<std::mutex> l(CC().mu);
+            written = CC().gen != 0;
+          }
+          std::string regs;
+          if (!written) {
+            s.host->EnsureColorAutoExposure(&regs);
+            RTLOG_INFO("[kinect] caméra couleur à l'ouverture : {}", regs.empty() ? "registres illisibles" : regs);
+          }
+        }
         // Échec (capteur débranché ou ré-énuméré en plein flux) : dashnui attend la fin des requêtes déjà soumises avant d'en
         // soumettre d'autres. Tant qu'il en reste, on retente (1, 2 puis 4 s) ; sinon l'image resterait noire au retour du capteur.
         if (ok) {
@@ -1654,7 +1682,7 @@ uint32_t StreamSubmit(uint8_t* base, uint32_t b) {
         std::lock_guard<std::mutex> l(CC().mu);
         return CC().gen != 0;
       }();
-      if (cam_set && !S().replay) S().host->ApplyColorControl({}, nullptr);  // exposition automatique du capteur rétablie
+      if (cam_set && CamCtlSensor() && !S().replay) S().host->ApplyColorControl({}, nullptr);  // exposition automatique du capteur rétablie
       S().host->WriteRegister(0x06, 0);  // profondeur (projecteur IR)
       S().host->WriteRegister(0x05, 0);  // couleur
       S().host->SetLed(0);
@@ -1925,6 +1953,60 @@ uint32_t PsCam(uint8_t* base, uint32_t b, uint32_t lr) {
 }
 
 // ---- DetroitDeviceRequest ---------------------------------------------------------------------------------------------------
+// ---- sol connu, d'un processus au suivant ---------------------------------------------------------------------------------
+// XAM garde le sol en mémoire (XamNuiCameraRememberFloor 818CA278 : accéléromètre 81C06860, plan du sol 81C06870, puis
+// [81BE1F18] = 0) et TiltGetStatus (818CA638) le corrige de l'inclinaison courante. Sur console XAM reste résident d'un titre à
+// l'autre ; ici chaque titre est un processus neuf, drapeau à 1, et le NUI du jeu redescend le moteur à -25 degrés pour chercher
+// le sol. Les deux vecteurs et le drapeau sont donc repris du processus précédent de la même session (XENONDASH_SESSION, posé par
+// AppRun, hérité des lancements). Appelé par le GetStatus du moteur, que XAM demande AVANT de lire ces globales.
+void CarryFloor(uint8_t* base) {
+  constexpr uint32_t kUnknown = 0x81BE1F18, kFloor = 0x81C06860;  // 32 octets : accéléromètre puis sol
+  uint32_t probe = 0, unknown = 0;
+  // 818CA254 = « stw r11, 0x1F18(r10) » de la remise à zéro : une autre version de XAM n'a pas ces globales à ces adresses
+  if (!SafeR32(base, 0x818CA254, &probe) || probe != 0x916A1F18u || !SafeR32(base, kUnknown, &unknown)) return;
+  static std::mutex mu;
+  std::lock_guard lock(mu);
+  static const std::string session = [] {
+    if (const char* e = std::getenv("XENONDASH_SESSION"); e && *e) return std::string(e);
+    const std::string id = std::to_string(getpid()) + "-" + std::to_string(std::time(nullptr));  // sans AppRun (banc)
+    setenv("XENONDASH_SESSION", id.c_str(), 1);
+    return id;
+  }();
+  static bool first = true, kept = false;
+  static std::array<char, 32> last{};
+  const fs::path file = dash::xamrt::DataRoot() / "kinect_floor.bin";
+  std::error_code ec;
+  if (first) {
+    first = false;
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    if (unknown != 0 && std::getline(in, line) && line == session && in.read(last.data(), last.size())) {
+      std::memcpy(base + kFloor, last.data(), last.size());
+      W32(base, kUnknown, 0);
+      kept = true;
+      RTLOG_INFO("[kinect] sol repris du titre précédent : le moteur n'a pas à le rechercher");
+    }
+    return;
+  }
+  if (unknown != 0) {  // XAM a oublié le sol (capteur retiré...) : le titre suivant non plus ne doit pas le reprendre
+    if (kept) fs::remove(file, ec);
+    kept = false;
+    return;
+  }
+  if (kept && std::memcmp(last.data(), base + kFloor, last.size()) == 0) return;
+  std::memcpy(last.data(), base + kFloor, last.size());
+  const fs::path tmp = file.string() + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << session << '\n';
+    out.write(last.data(), last.size());
+    if (!out) return;
+  }
+  fs::rename(tmp, file, ec);
+  if (!ec && !kept) RTLOG_INFO("[kinect] sol connu : mémorisé pour les titres suivants de la session");
+  kept = !ec;
+}
+
 uint32_t Detroit(uint8_t* base, uint32_t b) {
   const uint32_t code = R32(base, b + 8);
   Sensor& s = S();
@@ -2004,6 +2086,7 @@ uint32_t Detroit(uint8_t* base, uint32_t b) {
       if (TiltSim()) status = 0;
       base[ptr + 37] = (status & 4) ? 1 : 0;
       base[ptr + 38] = status <= 9 ? status : 0;
+      CarryFloor(base);
       static std::atomic<int> n{0};
       if (Trace() && n.fetch_add(1) < 3) {
         RTLOG_INFO("[kinect-trace] Detroit 0xF0410 : accel ({}, {}, {}) angle matériel {:.1f} statut {} ; table 0x81BE7A08 : {} ; vecteur 0x81C06860 : {}",
