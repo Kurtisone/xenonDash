@@ -83,8 +83,14 @@ bool build_cctpl(BuilderContext& ctx) {
 }
 
 bool build_cctpm(BuilderContext& ctx) {
-  // Xenon-specific cache control thread priority medium, no effect in recompiled code
-  (void)ctx;
+  // Thread priority back to medium: no effect, except at the end of a priority-low wait (D3D fence wait), where the host thread
+  // yields like in a polling loop (rt_spin_wait, once per pass of the caller's loop).
+  if (ctx.base < ctx.fn.base() || ctx.base >= ctx.fn.end())
+    return true;
+  const size_t before = (ctx.base - ctx.fn.base()) / 4;
+  const uint32_t* first = ctx.data - before;
+  if (EndsPriorityWait([first](size_t i) { return memory::load_and_swap<uint32_t>(first + i); }, before))
+    ctx.println("\trt_spin_wait();");
   return true;
 }
 

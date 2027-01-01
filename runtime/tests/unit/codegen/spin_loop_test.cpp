@@ -13,6 +13,7 @@
 
 #include <codegen/spin_loop.h>
 
+using runtime::codegen::EndsPriorityWait;
 using runtime::codegen::IsPollingLoop;
 
 namespace {
@@ -62,6 +63,20 @@ TEST_CASE("A counted delay is not a wait", "[spin_loop]") {
   CHECK_FALSE(Polls({kDb16cyc, D(13, 11, 11, -1), Bc(-2), kBlr}));                       // addic.
   CHECK_FALSE(Polls({kDb16cyc, kLwz, D(14, 11, 11, -1), kStw, kLwz, kCmpwi, Bc(-6), kBlr}));  // compteur en mémoire
   CHECK_FALSE(Polls({kDb16cyc, kLwz, D(14, 9, 9, 1), kCmpwi, Bc(-4), kBlr}));             // essais comptés
+}
+
+TEST_CASE("A delay between cctpl and cctpm is the wait of the caller's loop", "[spin_loop]") {
+  const uint32_t kCctpl = 0x7C210B78, kCctpm = 0x7C421378, kLi = D(14, 11, 0, 4), kMtctr = 0x7D6903A6;
+  const auto ends = [&](const std::vector<uint32_t>& code) {
+    size_t at = 0;
+    while (code[at] != kCctpm)
+      ++at;
+    return EndsPriorityWait([&](size_t i) { return code[i]; }, at);
+  };
+  CHECK(ends({kCctpl, kLi, kMtctr, kDb16cyc, kDb16cyc, Bdnz(-2), kCctpm, kBlr}));
+  CHECK_FALSE(ends({kCctpl, kLwz, kDb16cyc, kCctpm, kBlr}));  // du travail en priorité basse
+  CHECK_FALSE(ends({kCctpl, kLi, kCctpm, kBlr}));             // aucune indication d'attente
+  CHECK_FALSE(ends({kDb16cyc, kCctpm, kBlr}));                // sans priorité basse
 }
 
 TEST_CASE("Without a loop around it the hint does nothing", "[spin_loop]") {

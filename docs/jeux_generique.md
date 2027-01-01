@@ -79,6 +79,7 @@ Guest writes SignalState itself (cause of the calls into nowhere) ✓ 23/12:
 Active waits (`db16cyc` = `or r31,r31,r31`) ✓ 23/12:
 - Console: hint gives the core to the other hardware thread for 16 cycles. Was translated to nothing → a thread waiting for another one took a full host core (Crackdown hall: 2 threads at 100 % in the processor barrier `sub_82A50000`, called by `sub_82A509D8`).
 - Codegen (`runtime/src/codegen/spin_loop.h`, `build_db16cyc`): smallest loop around the hint rereads a state (load, `lwarx`, `mftb`) and counts nothing → `rt_spin_wait()`; counted delay (`bdnz`, `addic.`, `addi rN,rN,x`, counter stored in memory) → nothing, sleeping there would lengthen it. Waits / hints: Crackdown 2/10, KA 10/31, Trials HD 2/17.
+- XDK D3D waits (fence, full ring): counted delay inside `cctpl` … `cctpm`, state reread by the caller (Trials Evolution `sub_8258D128` ← `WaitFence`, `Render` thread at 100 %) → `EndsPriorityWait`, `rt_spin_wait()` at the `cctpm`.
 - `rt_spin_wait` (`runtime/src/core/spin_wait_posix.cpp`): `pause`, then after 2^18 TSC ticks (~0.1 ms) of continuous waiting 20 µs sleeps. `XD_SPIN_WAIT=0` = `pause` only.
 - Crackdown hall, 1 session, behaviour switched live every 10 s, calm machine: CPU of the game 392 → 193 %, same FPS (31.5 / 31.4). Trials HD race (60 FPS, 250 %) and KA menus: no difference. ⚠ neighbour builds (9 cores) halve the FPS: compare only within 1 session. Same trick for any wait helper: `LD_PRELOAD` a library redefining it (`--env LD_PRELOAD=…`), it lives in `libruntime.so`.
 
