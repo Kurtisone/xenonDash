@@ -1820,6 +1820,13 @@ void CallModuleImport(ModuleImport& imp, PPCContext& ctx, uint8_t* base) {
                 imp.guest.load() ? "XAM recompilé" : "HLE", static_cast<uint32_t>(ctx.lr));
   }
   LogDeviceSelectorResult(base);
+  // Éditeur d'avatar chargé dans ce processus : pour XAM le titre courant reste le Dashboard, et « Xbox Dashboard » du Guide ne
+  // demanderait qu'une navigation. Le Dashboard est rechargé à la place de l'éditeur.
+  if (std::string_view(imp.name) == "XamLoaderRebootToDash" && dash::titleswap::Enabled() &&
+      dash::titleswap::Current() == dash::titleswap::Title::AvatarEditor) {
+    dash::titleswap::SwitchTo(dash::titleswap::Title::Dashboard);
+    return;  // fil système : bascule remise au fil principal du titre
+  }
   if (dash::exportsave::Import(imp.name, ctx, base, fn)) return;  // copie d'une sauvegarde vers une clé ou le PC
   if (std::string_view(imp.name) == "XamShowNuiDeviceSelectorUI") {
     CallDeviceSelector(fn, ctx, base);

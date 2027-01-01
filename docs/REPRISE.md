@@ -21,7 +21,7 @@ Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Bl
 6. Profile of lone pad 2 missing from hub.
 7. Kinect Hub (user, Deck 26/12): hand press on tiles (`kinect_ui.md`); avatar tile opens the pad editor, hand-controlled one expected (? Kinect mode not passed to the editor, unread); tiles missing (which: not stated; signed-out hiding → `kinect_ui.md`).
 
-To verify on Deck (bench ✓). Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
+To verify on Deck (bench ✓). KA launch after an AppImage reopen, no Deck reboot: no floor sweep (`[kinect] sol repris`). Edit Profile > Avatar → editor; Guide « Xbox Dashboard » there → Dashboard. Once after update: shaders regenerated, games recompiled, network settings reset (`xam_swap_reseau.md`).
 - Rendering since 27/12, bench ✓ (captures `DASH_NGPU_*` A/B in `ngpu_core.md`): alpha test function, texture LOD / gradients / point filter, sampler border + min level + filters forced by the shader, slope depth bias above 720p, D3D command buffers replayed in blocks; picture presented without CPU copy (log `présentation : images lues sur place`; black or torn → `DASH_NGPU_PRESENT_COPY=1`, compare `envoi_ms`).
 - Crackdown (user 27/12: picture not right, fps drop on leaving the Agency, 21.6 img/s): 3 rendering causes fixed since (render scale 27/12, tile normals and interpolator link 28/12), CPU per frame lower (29/12); Still wrong → capture + log. « Trop clair » (streets white) fixed 31/12: CPU exposure copy-back (`jeux_generique.md`); street frame rate slightly lower at bench (28.5 img/s). Deck log 30/12: game ramp applied (32→49).
 - Trials HD: mirrored band, flames/smoke offset above 1280x720, smoke through geometry, checkerboard at the Ski Jump crash (all fixed 27/12); « pixelated » shadow at times (? same dark tiles; still there → `DASH_NGPU_DATAGRID=1`); time + fault counter vanishing (✗ reproduced, `jeux_generique.md`).
@@ -37,6 +37,14 @@ To verify on Deck (bench ✓). Once after update: shaders regenerated, games rec
 - Kinect: Tuner « Head not detected » (CAUSE 18).
 - Dashboard: F6 (library rescan), profile/save deletion, Gamerscore glyph, Guide/boxes frame rate, avatar shadows, Media, resolutions.
 - Recompiled-XAM paths (✗ HLE switch: compare with previous AppImage): Storage, Game Library, profile Customize/Switch, game names, package manager + first use (stuck: `DASH_FIRSTUSE=0`), post-sign-in freeze (`XamIsUIActive`), network start; Vulkan present bounded wait (Wayland).
+
+## Open: Dashboard on PC
+
+Screen tour 01/01 (bench, pad, ~160 screens, 0 STOP). Console behaviour `?` for all three: check before changing.
+- System Settings > Computers: A does nothing, no page, no log line.
+- Music Library > Hard Drive > Songs and Genres, empty library: empty « Now Playing » (Albums: « No albums found »).
+- Kinect mode: pad d-pad / A do nothing on the Kinect Hub tiles.
+- ✗ toured: Xbox LIVE channels, Network test, Clock, Initial Setup, LIVE Vision, Media Center past intro, Kinect-mode Sign In / Kinect ID / Settings / Tuner pages.
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
 
