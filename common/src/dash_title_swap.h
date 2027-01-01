@@ -23,8 +23,13 @@ Title Current();
 // L'éditeur peut être chargé en processus : libdash_avatar.so à côté de l'exécutable et AvatarEditor.xex dans les données.
 bool EditorAvailable();
 
-// Depuis un fil invité du titre : arrête le titre, charge l'autre à sa place et le relance. Ne revient pas.
-[[noreturn]] void SwitchTo(Title next);
+// Arrête le titre, charge l'autre à sa place et le relance. Depuis un fil du titre : ne revient pas. Depuis un fil SYSTÈME
+// (interface de XAM : « Avatar » du Guide) : note la demande et revient, l'appelant doit finir son travail ; le fil principal
+// du titre l'exécute (RunPending).
+void SwitchTo(Title next);
+
+// Fil principal du titre, à chaque image (XamIsUIActive) : exécute la bascule notée, une fois l'interface de XAM fermée.
+void RunPending();
 
 }  // namespace dash::titleswap
 

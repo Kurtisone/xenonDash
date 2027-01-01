@@ -3,6 +3,7 @@
 #include "dash_export.h"
 #include "dash_launch.h"
 #include "dash_session.h"
+#include "dash_title_swap.h"
 #include "dash_xam_redirect.h"
 #include "dash_xam_runtime.h"
 
@@ -1246,6 +1247,7 @@ void WatchModalWait(uint32_t lr, uint32_t answer, uint8_t* base) {
 void IsUIActive(Slot& s, PPCContext& ctx, uint8_t* base) {
   MaybeRunNuiHubTest(ctx, base);  // DASH_TEST_NUIHUB (diagnostic, désarmé par défaut)
   MaybeRunEcTest(ctx, base);      // DASH_TEST_EC (idem)
+  dash::titleswap::RunPending();  // bascule demandée depuis le Guide : ne revient pas quand elle part
   // Mode titre : le même mot (0 au repos), sans la boîte d'erreur de démarrage que le joueur ne voit pas.
   if (dash::xamrt::TitleMode()) {
     WaitConfiguredForTitle(static_cast<uint32_t>(ctx.lr));

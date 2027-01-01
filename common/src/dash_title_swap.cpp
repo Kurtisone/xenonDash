@@ -53,6 +53,13 @@ void LogGuestHeaps(const char* when) {
 }
 
 std::atomic<Title> g_current{Title::Dashboard};
+// Bascule demandée par un fil système (indice de Title, -1 : aucune) et son instant.
+std::atomic<int> g_pending{-1};
+std::atomic<int64_t> g_pending_ms{0};
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 bool g_editor_registered = false;
 
 constexpr const char* kEditorPath = "game:\\SystemExtPartition\\20352400\\AvatarEditor.xex";
@@ -222,11 +229,38 @@ bool EditorAvailable() {
 }
 
 void SwitchTo(Title next) {
+  auto* self = runtime::system::XThread::GetCurrentThread();
+  // Fil d'interface de XAM (résident) : le terminer figeait le Guide sur un panneau blanc sans retour, et le fil principal du
+  // titre, qui ne passe par aucune attente dans sa boucle de rendu, ne s'arrêtait pas sous la bascule.
+  if (self->guest_object<runtime::system::X_KTHREAD>()->process_type == runtime::system::X_PROCTYPE_SYSTEM) {
+    RTLOG_INFO("[titre] bascule demandée par un fil système : remise au fil principal du titre");
+    g_pending_ms.store(NowMs());
+    g_pending.store(static_cast<int>(next));
+    return;
+  }
   auto* ks = RT_KERNEL_STATE();
   ks->set_keep_alive_after_title();
   std::thread(Swap, ks, next).detach();
-  runtime::system::XThread::GetCurrentThread()->Exit(0);
+  self->Exit(0);
   std::abort();  // Exit ne revient pas
+}
+
+void RunPending() {
+  const int next = g_pending.load();
+  if (next < 0) return;
+  auto* self = runtime::system::XThread::GetCurrentThread();
+  if (!self || !self->main_thread()) return;
+  // L'appelant ferme son écran après le retour : 1 s, puis XAM est fermé d'ici (le HUD résident couvrirait l'autre titre) ;
+  // 5 s au plus.
+  static bool closed = false;
+  const int64_t age = NowMs() - g_pending_ms.load();
+  if (dash::xamredir::XamSceneShown() && age < 5000) {
+    if (age >= 1000 && !closed) closed = dash::xamredir::CloseXamScenes();
+    return;
+  }
+  closed = false;
+  g_pending.store(-1);
+  SwitchTo(static_cast<Title>(next));
 }
 
 }  // namespace dash::titleswap

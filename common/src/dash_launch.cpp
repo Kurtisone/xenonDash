@@ -1062,6 +1062,7 @@ bool LaunchAvatarEditor() {
   if (EditorInProcess()) {
     RTLOG_INFO("[dash] éditeur d'avatar : chargé dans ce processus (swap de titre)");
     dash::titleswap::SwitchTo(dash::titleswap::Title::AvatarEditor);
+    return true;  // fil système : bascule remise au fil principal du titre
   }
   return LaunchSystemTitle(AvatarEditorExe(), "avatar", 0x584D07D1, "Avatar Editor");
 }
@@ -1287,8 +1288,11 @@ RT_HOOK_RAW(__imp__XamLoaderLaunchTitleEx) {
   // processus quitte et le superviseur relance le Dashboard.
   if (dash::launch::ChildMode() && ctx.r3.u32 == 0) {
     // Éditeur chargé en processus : le Dashboard est rechargé à sa place, sans relancer le processus.
-    if (dash::titleswap::Enabled() && dash::titleswap::Current() == dash::titleswap::Title::AvatarEditor)
+    if (dash::titleswap::Enabled() && dash::titleswap::Current() == dash::titleswap::Title::AvatarEditor) {
       dash::titleswap::SwitchTo(dash::titleswap::Title::Dashboard);
+      ctx.r3.u64 = 0;  // fil système : bascule remise au fil principal du titre
+      return;
+    }
     ReturnToDashboard(ctx, base);
   }
   if (TitleModeLaunch("XamLoaderLaunchTitleEx", ctx, base, ctx.r3.u32)) return;
