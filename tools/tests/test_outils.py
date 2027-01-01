@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Outils du chantier sans Dashboard : copies creuses, manette virtuelle, worktrees de `xd sync`, chemins de xd_ghidra."""
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -218,6 +219,17 @@ class Ghidra(unittest.TestCase):
         g = charge("xd_ghidra", os.path.join(TOOLS, "ghidra", "xd_ghidra.py"))
         self.assertTrue(os.path.isfile(os.path.join(g.DASH, "dash_manifest.toml")))
         self.assertTrue(os.path.isfile(os.path.join(g.DASH, "avatar", "avatar_manifest.toml")))
+
+    def test_roles_d_un_jeu(self):
+        """Rôle sûr = nom ; sous le seuil = commentaire seul ; adresse de references.toml reprise si l'analyse ne l'a pas."""
+        g = charge("xd_ghidra", os.path.join(TOOLS, "ghidra", "xd_ghidra.py"))
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "analysis.json"), "w") as f:
+                json.dump({"roles": {"Swap": {"addr": "0x82000010", "confidence": 1.0},
+                                     "Clear": {"addr": "0x82000020", "confidence": 0.3}}}, f)
+            r = g.role_entries(d, {"Swap": 0x82000010, "Resolve": 0x82000030}, 0.85)
+        self.assertEqual({a: n for a, (n, _) in r.items()}, {0x82000010: "Swap", 0x82000020: "", 0x82000030: "Resolve"})
+        self.assertIn("candidat Clear", r[0x82000020][1])
 
 
 if __name__ == "__main__":

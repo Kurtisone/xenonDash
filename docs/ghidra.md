@@ -1,5 +1,7 @@
 # Ghidra (understanding only, nothing executed)
 
+Built games (01/01/27): `python3 tools/ghidra/xd_ghidra.py import|decompile <TitleID|word>` → `work/ghidra/jeux/xdjeux.gpr`, program `<TitleID>.img`. Starts = `.pdata`, names = imports + `d3d_match` roles (`analysis.json` ≥ 0.85, else comment; `references.toml`) + `symbols/jeux/<TitleID>.tsv`. Image = the build's decoded one. Measured: 6/6 games (`entries`), 25-40 roles named; Trials Evolution import 2 min, 36 115 fn. ✗ needs a built game.
+
 Requires: Ghidra 12.2 (`/opt/ghidra`|`GHIDRA_INSTALL_DIR`), Java 21, `tools/xexinfo/build/xexinfo`, 13604 `generated/`, `xam.xex`+`dash.xex` from data (`--data`, default `~/.local/share/xenondash/2.0.13604.0`).
 
 ```sh

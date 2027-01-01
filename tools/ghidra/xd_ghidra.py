@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Projet Ghidra des modules du Dashboard Kinect 2.0.13604 (xam.xex, dash.xex), sans auto-analyse.
+"""Projet Ghidra des modules du Dashboard Kinect 2.0.13604 (xam.xex, dash.xex) et de tout jeu construit, sans auto-analyse.
 
 Les modules sont chargés tels qu'en mémoire (image produite par tools/xexinfo, la même que celle que Runtime recompile)
 à leur adresse de base, en PowerPC:BE:64:A2ALT-32addr (Altivec, adresses 32 bits ; les instructions VMX128 du Xenon ne
@@ -12,13 +12,17 @@ sont pas décodées : une fonction qui en contient s'arrête à la première). L
   4. exports de XAM (table d'exports du XEX, noms d'après les ordinaux du runtime : runtime/src/kernel/xam/export_table.inc) ;
   5. le fichier de symboles versionné symbols/<version>/<module>.tsv (noms et commentaires de notre analyse).
 
+Un jeu (TitleID, mot du nom ou initiales, comme pour `tools/xd desasm`) va dans un projet à part (work/ghidra/jeux/xdjeux.gpr,
+programme <TitleID>.img) : débuts de fonctions de .pdata, aides de registres, imports, rôles D3D/CRT reconnus par d3d_match
+(analysis.json de la construction ; sous le seuil de confiance : commentaire seul) et symbols/jeux/<TitleID>.tsv.
+
 Sous-commandes :
   entries   <module>                    écrit <travail>/<module>.entries.tsv (sans Ghidra)
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
 Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
-nuihub, nuifirstuse). Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
+nuihub, nuifirstuse), ou un jeu. Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
 projet (xd13604.gpr) et les images restent hors du dépôt : ils contiennent du code Microsoft. Ghidra : GHIDRA_INSTALL_DIR,
 sinon /opt/ghidra. Le projet ne doit pas être ouvert dans l'interface de Ghidra pendant une commande (verrou).
@@ -27,6 +31,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -36,6 +41,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSION = "2.0.13604.0"
 DASH = os.path.join(ROOT, "dashboards", VERSION)
 PROJECT = "xd13604"
+GAME_PROJECT = "xdjeux"
+GAME = None     # cible (tools/cibles.py) du jeu demandé : projet et dossier de travail à part
 LANG = "PowerPC:BE:64:A2ALT-32addr"
 MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/20352400/AvatarEditor.xex",  # éditeur d'avatar (même D3D que dash.xex)
            "biometric": "SystemExtPartition/20352400/BiometricSetup.xex"}  # Kinect ID (D3D de dash.xex, NUI lié dans le titre)
@@ -71,7 +78,7 @@ def main_checkout():
 def work_dir():
     # Un seul projet pour tous les worktrees, dans work/ de la copie principale : Ghidra refuse un chemin de projet
     # dont un élément commence par « . » (.claude/worktrees/...).
-    d = os.environ.get("XD_GHIDRA_WORK") or os.path.join(main_checkout(), "work", "ghidra", VERSION)
+    d = os.environ.get("XD_GHIDRA_WORK") or os.path.join(main_checkout(), "work", "ghidra", "jeux" if GAME else VERSION)
     if any(part.startswith(".") for part in d.split(os.sep) if part):
         sys.exit(f"Ghidra refuse ce chemin de projet (élément commençant par « . ») : {d} ; choisir XD_GHIDRA_WORK")
     os.makedirs(d, exist_ok=True)
@@ -79,7 +86,39 @@ def work_dir():
 
 
 def symbols_path(module):
-    return os.path.join(ROOT, "symbols", VERSION, module + ".tsv")
+    return os.path.join(ROOT, "symbols", "jeux" if GAME else VERSION, module + ".tsv")
+
+
+def find_game(name):
+    """Cible d'un jeu construit (TitleID, mot, initiales) ; arrêt avec la liste des jeux si inconnu."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import cibles
+    try:
+        c = cibles.trouve(name)
+    except cibles.Introuvable as e:
+        sys.exit(str(e))
+    if not (c.tid and c.cache and c.xex):
+        sys.exit(f"« {name} » : jeu construit avec son XEX requis (`tools/xd jeu` les liste) ; modules du Dashboard : {' '.join(sorted(MODULES))}")
+    return c
+
+
+def role_entries(cache, known, minimum):
+    """{adresse: (nom, commentaire)} des rôles d'un jeu : analysis.json (confiance sous `minimum` : nom vide, commentaire seul),
+    puis `known` = {rôle: adresse} validés (references.toml) que l'analyse n'a pas."""
+    try:
+        with open(os.path.join(cache, "analysis.json"), encoding="utf-8") as f:
+            roles = json.load(f).get("roles", {})
+    except (OSError, ValueError):
+        roles = {}
+    found = [(role, int(v["addr"], 16), v.get("confidence", 0) >= minimum,
+              f"score {v.get('score', 0):.2f} ({v.get('family', '?')})") for role, v in roles.items()]
+    found += [(role, addr, True, "references.toml") for role, addr in known.items() if role not in roles]
+    out = {}
+    for role, addr, sure, why in sorted(found, key=lambda r: r[2]):
+        note = f"d3d_match : {'' if sure else 'candidat '}{role}, {why}"
+        name, before = out.get(addr, ("", ""))
+        out[addr] = (role if sure else name, f"{before} ; {note}" if before else note)
+    return out
 
 
 def load_symbols(path):
@@ -126,16 +165,21 @@ def parse_xexinfo(text):
 
 def image(module, data):
     """Image mémoire du module (xexinfo) et ses informations ; refaite si le XEX est plus récent."""
-    xex = os.path.join(data, MODULES[module])
+    xex = GAME.xex if GAME else os.path.join(data, MODULES[module])
     if not os.path.isfile(xex):
         sys.exit(f"XEX absent : {xex} (--data : dossier de données de l'AppImage)")
     w = work_dir()
     img, info_path = os.path.join(w, module + ".img"), os.path.join(w, module + ".xexinfo.txt")
-    if not (os.path.exists(img) and os.path.exists(info_path) and os.path.getmtime(img) >= os.path.getmtime(xex)):
+    if GAME:    # image déjà décodée par la construction, recopiée sous le nom du programme
+        src = GAME.image_path
+        if not (os.path.exists(img) and os.path.getmtime(img) >= os.path.getmtime(src)):
+            shutil.copy(src, img)
+    if not (os.path.exists(img) and os.path.exists(info_path) and os.path.getmtime(img) >= os.path.getmtime(xex)
+            and os.path.getmtime(info_path) >= os.path.getmtime(xex)):
         xi = os.path.join(ROOT, "tools/xexinfo/build/xexinfo")
         if not os.access(xi, os.X_OK):
             sys.exit(f"xexinfo absent : {xi} (cmake -S tools/xexinfo -B tools/xexinfo/build && cmake --build tools/xexinfo/build)")
-        r = subprocess.run([xi, xex, img], capture_output=True, text=True)
+        r = subprocess.run([xi, xex] + ([] if GAME else [img]), capture_output=True, text=True, errors="replace")
         if r.returncode != 0:
             sys.exit(f"xexinfo a échoué : {r.stderr.strip()}")
         with open(info_path, "w") as f:
@@ -273,7 +317,7 @@ def dash_imports(xex, img, info):
 def build_entries(module, data):
     xex, img, info = image(module, data)
     base = info["base"]
-    pd = module in PDATA_MODULES
+    pd = GAME is not None or module in PDATA_MODULES     # sans code généré : .pdata et motifs des aides
     if pd:
         gen = None
     elif module in ("avatar", "biometric"):  # autres exécutables (dashboards/2.0.13604.0/{avatar,biometric})
@@ -310,12 +354,12 @@ def build_entries(module, data):
             put(a, "imp", n, 16, P_IMPORT)
         else:
             put(a, "lbl", n, prio=P_IMPORT)
-    if pd:
+    if module in PDATA_MODULES:
         for a, (lib, o) in dash_imports(xex, img, info).items():
             if lib == "dash.xex":
                 put(a, "imp", f"dash_ord{o}", 16, P_IMPORT)
     nexp = 0
-    if pd:
+    if module in PDATA_MODULES:
         for a, n in pe_exports(img, info):
             put(a, "fn", n, prio=P_EXPORT)
             nexp += 1
@@ -323,6 +367,16 @@ def build_entries(module, data):
         for a, n, kind in xam_exports(xex, img, base):
             put(a, "fn" if kind == "kFunction" else "lbl", n, prio=P_EXPORT)
             nexp += 1
+    if GAME:
+        import d3d_match
+        for a, (name, comment) in role_entries(GAME.cache, GAME.roles(), d3d_match.MIN_CONFIDENCE).items():
+            if not any(lo <= a < hi for lo, hi in code):
+                continue
+            put(a, "fn", "sub_%08X" % a)
+            if name:
+                put(a, "fn", name, prio=P_EXPORT)
+                nexp += 1
+            E[a]["comment"] = comment
     syms = load_symbols(symbols_path(module))
     for a, (name, comment) in syms.items():
         cur = E.get(a)
@@ -334,7 +388,7 @@ def build_entries(module, data):
                           "size": 0, "comment": "", "prio": P_SYMBOLS}
         if name:
             cur.update(name=name, prio=P_SYMBOLS)
-        cur["comment"] = comment
+        cur["comment"] = comment or cur["comment"]
     # Noms en double (Ghidra refuse deux fonctions de même nom) : le moins prioritaire prend le suffixe _<adresse>.
     by_name = {}
     for a, e in E.items():
@@ -346,14 +400,14 @@ def build_entries(module, data):
                 E[a]["name"] = f"{name}_{a:08X}"
     out = os.path.join(work_dir(), module + ".entries.tsv")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(f"# entrées Ghidra de {module} ({VERSION}), produites par tools/ghidra/xd_ghidra.py : genre, adresse, nom, taille, commentaire\n")
+        f.write(f"# entrées Ghidra de {module} ({GAME.nom if GAME else VERSION}), produites par tools/ghidra/xd_ghidra.py : genre, adresse, nom, taille, commentaire\n")
         for a in sorted(E):
             e = E[a]
             f.write(f"{e['kind']}\t{a:08X}\t{e['name']}\t{e['size'] or ''}\t{e['comment']}\n")
     kinds = {k: sum(1 for e in E.values() if e["kind"] == k) for k in ("fn", "inl", "imp", "lbl")}
     print(f"{module} : base 0x{base:08X}, {kinds['fn']} fonctions, {kinds['inl']} aides inline, {kinds['imp']} thunks d'import, "
           f"{kinds['lbl']} étiquettes, "
-          f"{nexp} exports, {len(syms)} symboles versionnés -> {out}")
+          f"{nexp} {'rôles nommés' if GAME else 'exports'}, {len(syms)} symboles versionnés -> {out}")
     return img, info, out
 
 
@@ -363,7 +417,7 @@ def headless(args, log_name):
         sys.exit(f"Ghidra absent : {exe} (GHIDRA_INSTALL_DIR)")
     w = work_dir()
     log = os.path.join(w, log_name)
-    r = subprocess.run([exe, w, PROJECT] + args + ["-scriptPath", HERE, "-log", log + ".ghidra"],
+    r = subprocess.run([exe, w, GAME_PROJECT if GAME else PROJECT] + args + ["-scriptPath", HERE, "-log", log + ".ghidra"],
                        capture_output=True, text=True)
     out = r.stdout + r.stderr
     with open(log, "w") as f:
@@ -381,12 +435,16 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     for c in ("entries", "import", "apply"):
         p = sp.add_parser(c)
-        p.add_argument("module", choices=sorted(MODULES))
+        p.add_argument("module", help="module du Dashboard, ou jeu")
     p = sp.add_parser("decompile")
-    p.add_argument("module", choices=sorted(MODULES))
+    p.add_argument("module", help="module du Dashboard, ou jeu")
     p.add_argument("targets", nargs="+")
     p.add_argument("-o", "--out", default=None)
     a = ap.parse_args()
+    if a.module not in MODULES:
+        global GAME
+        GAME = find_game(a.module)
+        a.module = GAME.tid
 
     if a.cmd == "decompile":
         out = os.path.abspath(a.out or os.path.join(work_dir(), "decomp", a.module))
@@ -398,7 +456,7 @@ def main():
         headless(["-import", img, "-overwrite", "-loader", "BinaryLoader", "-loader-baseAddr", f"0x{info['base']:08X}",
                   "-loader-blockName", a.module, "-processor", LANG, "-cspec", "default", "-noanalysis",
                   "-postScript", "XdApplySymbols.java", ent], f"import_{a.module}.log")
-        print(f"projet : {os.path.join(work_dir(), PROJECT + '.gpr')} (programme {a.module}.img)")
+        print(f"projet : {os.path.join(work_dir(), (GAME_PROJECT if GAME else PROJECT) + '.gpr')} (programme {a.module}.img)")
     elif a.cmd == "apply":
         headless(["-process", a.module + ".img", "-noanalysis", "-postScript", "XdApplySymbols.java", ent],
                  f"apply_{a.module}.log")
