@@ -18,6 +18,8 @@
 //   mode 11: k_2_10_10_10 copy (kept in floats by the host) as its fetch reads it: quantized to 10/10/10/2 bits, TextureSign of each
 //           component (StencilIndex = the fetch's 8 sign bits: 1 signed, 2 biased 2x-1; gamma is applied by the game's shader), times
 //           Scale (exp_adjust).
+//   mode 12: alpha of the texel in every component, times Scale (PM4 copy to a single 8-bit channel with red/blue swap: D3D's
+//            copy of an A8R8G8B8 target into a D3DFMT_A8 texture, whose fetch reads 000X). 13: mode 6 on that alpha.
 //   mode 1: depth packed as D24S8 (depth << 8 | stencil) in an 8_8_8_8
 //           texture, as a depth resolve read through an 8_8_8_8 fetch sees
 //           it (Skate tags objects in the stencil and reads the tag back).
@@ -69,7 +71,7 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
         if (p.x >= g_Push.OffsetX || p.y >= g_Push.OffsetY)
             return float4(0, 0, 0, 0);
     }
-    if (g_Push.Mode == 6 || g_Push.Mode == 9 || g_Push.Mode == 10)
+    if (g_Push.Mode == 6 || g_Push.Mode == 9 || g_Push.Mode == 10 || g_Push.Mode == 13)
     {
         int n = int(g_Push.Scale + 0.5);
         int2 q = int2(position.xy) * n + int2(g_Push.OffsetX, g_Push.OffsetY);
@@ -81,7 +83,7 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
         if (g_Push.Mode == 6)
             return sum;
         sum *= asfloat(g_Push.StencilIndex);
-        return g_Push.Mode == 10 ? sum.bgra : sum;
+        return g_Push.Mode == 10 ? sum.bgra : g_Push.Mode == 13 ? sum.aaaa : sum;
     }
     float4 value = g_Textures[g_Push.SourceIndex].Load(int3(p, 0));
     if (g_Push.Mode == 11)
@@ -118,6 +120,10 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
     if (g_Push.Mode == 4)
     {
         return float4(value.b >= 0.5, value.g >= 0.5, value.r >= 0.5, value.a >= 0.5);
+    }
+    if (g_Push.Mode == 12)
+    {
+        return value.aaaa * g_Push.Scale;
     }
     if (g_Push.Mode == 3)
     {

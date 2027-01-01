@@ -1117,7 +1117,7 @@ void Renderer::LoadPipelineCache(const std::string& path) {
 
 void Renderer::SavePipelineCache() {
   auto* device = static_cast<VulkanDevice*>(device_);
-  if (!unsaved_pipelines_ || !device->pipelineCache || pipeline_cache_saving_.exchange(true)) return;
+  if (pipeline_cache_path_.empty() || !unsaved_pipelines_ || !device->pipelineCache || pipeline_cache_saving_.exchange(true)) return;
   unsaved_pipelines_ = 0;
   std::thread([this, device] {
     size_t size = 0;
@@ -1143,6 +1143,11 @@ void Renderer::Pace() {
     return e ? std::atof(e) : 30.0;
   }();
   const auto now = std::chrono::steady_clock::now();
+  // Here, not in the title's swap hook: a PM4 title never reaches it and would recompile every pipeline at each launch.
+  if (now - pipeline_cache_saved_ >= std::chrono::seconds(10)) {
+    pipeline_cache_saved_ = now;
+    SavePipelineCache();
+  }
   if (pace_.start == std::chrono::steady_clock::time_point{}) {
     pace_.start = pace_.last = now;
     return;
@@ -1161,11 +1166,14 @@ void Renderer::Pace() {
   const double seconds = std::chrono::duration<double>(now - pace_.start).count();
   if (period <= 0.0 || seconds < period) return;
   const auto [pipelines, pipeline_ms] = TakePipelineStats();
-  std::fprintf(stderr,
-               "[ngpu] cadence %ux%u : %.1f images/s, la plus lente %.0f ms, %u > 50 ms, %u > 100 ms, %u pauses > 2 s ; "
-               "%u pipelines compiles en %.0f ms\n",
-               present_width_, present_height_, pace_.frames / seconds, pace_.worst_ms, pace_.over_50,
-               pace_.over_100, pace_.pauses, pipelines, pipeline_ms);
+  char line[256];
+  std::snprintf(line, sizeof(line),
+                "[ngpu] cadence %ux%u : %.1f images/s, la plus lente %.0f ms, %u > 50 ms, %u > 100 ms, %u pauses > 2 s ; "
+                "%u pipelines compiles en %.0f ms",
+                present_width_, present_height_, pace_.frames / seconds, pace_.worst_ms, pace_.over_50,
+                pace_.over_100, pace_.pauses, pipelines, pipeline_ms);
+  std::fprintf(stderr, "%s\n", line);
+  if (pace_log_) pace_log_(line);
   pace_ = {now, now};
 }
 
@@ -3569,8 +3577,16 @@ void Renderer::Resolve(const ResolveCall& call) {
     if (call.bias_applied) *call.bias_applied = true;
   }
 
+  // PM4 copy of a colour target to k_8 with RB_COPY_DEST_INFO bit 24: D3D's copy into a D3DFMT_A8 texture (fetch 000X), which takes the
+  // alpha. Trials Evolution draws the shape mask of its bike list with black textures (alpha only): taking red or blue, the list vanished.
+  if (call.unscaled && !depth && destFormat == 2 && ((call.state.Reg(0x231B) >> 24) & 1) &&
+      (format == RenderFormat::R8G8B8A8_UNORM || format == RenderFormat::R16G16B16A16_FLOAT)) {
+    push.mode = 12;
+    ++stats_["resolves (k_8 copy of alpha)"];
+  }
+
   if (mean > 1.0f) {
-    push.mode = push.mode == 3 ? 10 : 9;
+    push.mode = push.mode == 3 ? 10 : push.mode == 12 ? 13 : 9;
     std::memcpy(&push.stencil_index, &push.scale, sizeof(float));
     push.scale = mean;
     ++stats_[pm4_average ? "resolves (PM4 4x samples averaged)" : "resolves (4x view of a 1x image)"];
@@ -3669,7 +3685,10 @@ void Renderer::Resolve(const ResolveCall& call) {
     const uint32_t number_type = (call.state.Reg(0x231B) >> 13) & 7;
     bool covers = false, direct = false;
     if (copy_bias == 0) {
-      if (swap_rb) {
+      // k_8 copy of alpha (modes 12, 13): the image holds it in every component. Not covering, the fetch read the guest memory, never written.
+      if ((push.mode == 12 || push.mode == 13) && number_type == 0) {
+        covers = true;
+      } else if (swap_rb) {
         // Le mode 3 du shader de resolution range la couleur dans l'ordre memoire d'une copie echangee : x = bleu.
         if (format == RenderFormat::R8G8B8A8_UNORM && destFormat == 6 && number_type == 0) covers = direct = true;  // k_8_8_8_8 (composite LDR, bloom de Trials Fusion)
         // k_5_6_5, same memory order (Trials Evolution: colour of the translucent shadow casters, which the sun light is multiplied by).

@@ -3,8 +3,9 @@
 // (Trials HD : sources HLSL dans ses paquets) : leur microcode n'existe alors qu'en memoire, aucun balayage ne le trouve, et la
 // premiere partie n'affichait que le HUD (le decor attendait la reconstruction du lancement suivant). XenosRecomp, copie a cote de
 // l'executable par tools/recipe_build.py, traduit le conteneur a la creation du shader (~60 ms, pendant les chargements du jeu).
-// Traductions gardees dans <dossier de l'executable>/shader_runtime/<cle>.s (masque u32 + SPIR-V smol-v) : effacees avec bin/ a
-// chaque reconstruction, donc jamais d'un autre traducteur. XD_RUNTIME_SHADERS=0 : desactive.
+// Traductions gardees dans <cache_root>/shader_runtime/<empreinte>/<cle>.s (masque u32 + SPIR-V smol-v) : le dossier survit aux
+// reconstructions (mise a jour de l'AppImage), l'empreinte (shader_common.h + XenosRecomp) ecarte celles d'un autre traducteur.
+// XD_RUNTIME_SHADERS=0 : desactive.
 
 #pragma once
 
@@ -33,6 +34,12 @@ inline const std::filesystem::path& ExeDir() {
     return std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
   }();
   return dir;
+}
+
+// Racine des traductions gardees (XdFrontStart) ; vide : a cote de l'executable.
+inline std::filesystem::path& CacheRoot() {
+  static std::filesystem::path root;
+  return root;
 }
 
 inline bool Available() {
@@ -90,18 +97,22 @@ inline bool RunTranslator(const std::filesystem::path& work) {
 inline bool Translate(uint64_t key, std::vector<uint8_t> container, std::vector<uint8_t>& spirv) {
   if (!Available() || container.size() < 0x24) return false;
   std::error_code ec;
-  // Un sous-dossier par version de shader_common.h (contrat avec le rendu) : une traduction faite avec un autre n'est pas reprise.
+  // Un sous-dossier par version de shader_common.h (contrat avec le rendu) et du traducteur.
   static const std::string contract = [] {
     uint64_t h = 0xCBF29CE484222325ull;   // FNV-1a
-    if (FILE* f = std::fopen((ExeDir() / "shader_common.h").c_str(), "rb")) {
-      for (int c; (c = std::fgetc(f)) != EOF;) h = (h ^ uint8_t(c)) * 0x100000001B3ull;
-      std::fclose(f);
+    for (const char* part : {"shader_common.h", "XenosRecomp"}) {
+      if (FILE* f = std::fopen((ExeDir() / part).c_str(), "rb")) {
+        uint8_t buffer[65536];
+        for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), f)) > 0;)
+          for (size_t i = 0; i < n; ++i) h = (h ^ buffer[i]) * 0x100000001B3ull;
+        std::fclose(f);
+      }
     }
     char text[20];
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(h));
     return std::string(text);
   }();
-  const std::filesystem::path cache = ExeDir() / "shader_runtime" / contract;
+  const std::filesystem::path cache = (CacheRoot().empty() ? ExeDir() : CacheRoot()) / "shader_runtime" / contract;
   char name[32];
   std::snprintf(name, sizeof(name), "%016llX", static_cast<unsigned long long>(key));
   const std::filesystem::path kept = cache / (std::string(name) + ".s");

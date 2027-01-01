@@ -228,6 +228,8 @@ class Renderer {
   // no compilation. Saving needs no pause and only happens after new pipelines.
   void LoadPipelineCache(const std::string& path);
   void SavePipelineCache();
+  // Receives the pacing line, on top of stderr (a game's session log holds no stderr).
+  void (*pace_log_)(const char*) = nullptr;
   // The frame EndFrame just submitted, to read as soon as the GPU finishes it.
   // Its pixels stay valid until the next EndFrame, which the caller must not
   // enter before WaitSubmitted has returned.
@@ -794,6 +796,7 @@ class Renderer {
   uint32_t world_draws_ = 0, world_draws_last_frame_ = 0;
   bool interface_cover_ = false;  // a full-screen interface quad this frame
   std::string pipeline_cache_path_;
+  std::chrono::steady_clock::time_point pipeline_cache_saved_{};
   uint32_t unsaved_pipelines_ = 0;
   std::atomic<bool> pipeline_cache_saving_{false};
   std::array<uint32_t, 256> gamma_ramp_{};

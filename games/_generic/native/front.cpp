@@ -2590,7 +2590,6 @@ void XdFrontOnSwap(uint8_t* base, uint32_t device) {
     const double seconds = std::chrono::duration<double>(elapsed).count();
     RTLOG_INFO("native_gpu: {:.1f} FPS, {:.1f} ms/frame on the renderer thread", stats_frames / seconds,
                 std::chrono::duration<double, std::milli>(g_thread_time).count() / stats_frames);
-    g_renderer->SavePipelineCache();
     g_thread_time = {};
     stats_start = swap_start;
     stats_frames = 0;
@@ -3209,6 +3208,8 @@ void XdFrontStart(runtime::Runtime* runtime) {
     std::error_code ec;
     std::filesystem::create_directories(runtime->cache_root(), ec);
     g_renderer->LoadPipelineCache((runtime->cache_root() / "native_pipelines.bin").string());
+  xd_translate::CacheRoot() = runtime->cache_root();
+  g_renderer->pace_log_ = [](const char* line) { RTLOG_INFO("{}", line); };
   }
   // Rampe d'affichage : le D3D regle l'ecran par une rampe ecrite dans le tampon de commandes (non lu ici) ; approximation par une
   // puissance (docs/ngpu_core.md, « 6770 facade », rampe d'affichage).
