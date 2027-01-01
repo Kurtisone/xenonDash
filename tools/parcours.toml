@@ -29,3 +29,11 @@ titre = "ecran:425,500=0F090F+470,300=72991B main:790,530,5 ecran:446,360=749719
 epreuves = "vers:titre main:640,500,5 ecran:470,560=231715+640,498=DFE0A9 main:500,590,5 ecran:1180,60=18131A+150,460=782771 main:672,360,5 ecran:1180,60=18141A+150,460=68A912"
 # Rallyball, « Treasure Chest », règles, « ROOM FOR TWO? » NO ; puis bouge:<s> pour jouer
 rallyball = "vers:epreuves main:672,360,5 ecran:1220,130=171513+1120,640=191715 main:660,400,5 ecran:1060,330=161F1F+190,290=151D1E"
+
+[58410AAD.vers]  # Trials Evolution (carrière neuve ou déjà commencée) ; gâchettes au repos : axis:lt:-32768 (0 = à moitié)
+# titre, profil, Single Player, Garage : écran « MY RIDER »
+garage = "start wait:5 wait:8 a wait:5 wait:25 start wait:6 a wait:8 a wait:8 right wait:2 a wait:8"
+# Go Race, D License Test : écran « LICENSE TEST BIKE »
+moto = "vers:garage b wait:3 left wait:2 a wait:8 a wait:10"
+# départ de la course : compte à rebours puis « 0/7 »
+course = "vers:moto a wait:20"
